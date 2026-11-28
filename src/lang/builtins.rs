@@ -168,7 +168,7 @@ fn one(text: &str) -> Result<Sig, String> {
         match &p.ty {
             Ty::MaybeTerm if result == Ty::Num => {}
             Ty::Term | Ty::MaybeTerm => return Err(format!("{name}: {p}: only the input is a term, or a term? parameter of a function that gives a number")),
-            t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes one input, term or group, and gives num, term, term? or group")),
+            t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes numbers, terms, groups, texts, tuples and functions, and gives one of those or term?")),
             Ty::Any if p.rep != Rep::Many || i + 1 != params.len() => return Err(format!("{name}: {p}: any is only for a last parameter any...")),
             t if p.rep == Rep::Many && !t.is_pipe() && *t != Ty::Any || p.rep == Rep::Opt && (t.is_expr() || *t == Ty::Text) => return Err(format!("{name}: {p}: only pipe and any take ..., only pipe, group and name take ?")),
             _ => {}
@@ -580,6 +580,7 @@ fn print(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
                 f => unreachable!("a function value is a def or a built-in: {f:?}"),
             },
             Pipe::Var(Slot::Local(g, Holds::Group)) => infix(&env.reg(g)),
+            a if let Some(t) = super::elab::gives_fn(a) => t.to_string(),
             a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?, super::ast::value_ty(a).as_ref(), env),
             s if super::flow::is_group_step(s) => infix(&super::eval::go(s, set.clone(), env)?),
             Pipe::App(Fun::Builtin(b), _) if b.sig.is_text() => env.text_of(a, &set)?,
@@ -738,7 +739,7 @@ mod tests {
         assert_eq!(parse("# a\n(extern (x f:term->term g:group) group)").unwrap()[0].to_string(), "(x f:term->term g:group) group");
         assert!(Ty::parse("term->term").unwrap().fits(&Ty::pipe()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("group->num").unwrap()) && !Ty::pipe().fits(&Ty::parse("term->term").unwrap()));
         for (bad, msg) in [
-            ("# a\n(extern (x p:num->term g:group) group)", "a function takes one input, term or group"),
+            ("# a\n(extern (x p:name->term g:group) group)", "a function takes numbers, terms, groups"),
             ("# a\n(extern (x c:term->num? g:group) group)", "only pipe and any take"),
             ("# a\n(extern (x g:group) term->num)", "a function gives num"),
         ] {

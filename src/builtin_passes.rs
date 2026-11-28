@@ -326,6 +326,9 @@ enum Body<'a> {
     Def(&'a crate::lang::defs::Def),
     /// A term as written, and the function without parameters it is the body of, if any.
     Term(Pipe, Option<Arc<crate::lang::defs::Def>>),
+    /// A call with parameters left, the input the last (`ast::Apply`), and the arguments it
+    /// was given so far.
+    Partial(crate::lang::eval::Closure),
 }
 
 impl Body<'_> {
@@ -333,6 +336,7 @@ impl Body<'_> {
         match self {
             Body::Def(d) => &d.body,
             Body::Term(p, _) => p,
+            Body::Partial(c) => &c.body,
         }
     }
 }
@@ -349,12 +353,21 @@ impl<'a> Sub<'a> {
                     let f = lex.as_ref().and_then(|l| l.frame.clone()).expect("a parameter outside the body of its function");
                     (&f.args[*i] as *const Pipe as u64, f.args[*i].clone(), Some(f.caller.clone()))
                 }
-                Pipe::Var(Slot::Local(n, Holds::Fn(_))) => {
-                    let c = match lex.as_ref().and_then(|l| l.regs.borrow().get(n).cloned()) {
-                        Some(Value::Fn(c)) => c,
-                        _ => unreachable!("{n} holds no function value"),
+                Pipe::Var(x @ (Slot::Local(_, Holds::Fn(_)) | Slot::Given(_))) => {
+                    let c = match (x, lex.as_ref()) {
+                        (Slot::Local(n, _), Some(l)) => l.regs.borrow().get(n).cloned(),
+                        (Slot::Given(k), Some(l)) => l.given.get(*k).cloned().flatten(),
+                        _ => None,
                     };
+                    let Some(Value::Fn(c)) = c else { unreachable!("{p:?} holds no function value") };
+                    if matches!(*c.body, Pipe::Apply(_)) {
+                        return Sub { id: None, passes, body: Body::Partial(c), lex: None, fns: Default::default() };
+                    }
                     (Arc::as_ptr(&c.body) as u64, (*c.body).clone(), Some(c.lex.clone()))
+                }
+                Pipe::Apply(a) => {
+                    let c = crate::lang::eval::partial_closure(a, lex.as_ref().expect("a call written in a run"));
+                    return Sub { id: None, passes, body: Body::Partial(c), lex: None, fns: Default::default() };
                 }
                 Pipe::App(Fun::Def(c), _) if c.def.late() => {
                     let d = c.latest_def(&passes.defs);
@@ -394,6 +407,12 @@ impl<'a> Sub<'a> {
     }
 
     fn run_body(&self, set: Vec<Cand>, env: &Env) -> Steps {
+        if let Body::Partial(c) = &self.body {
+            return env.run_closure(c, crate::lang::eval::In::Own(set), false).map(|v| match v {
+                Value::Group(g) => g,
+                _ => Vec::new(),
+            });
+        }
         match &self.lex {
             None => go(self.body.pipe(), set, env),
             Some(l) => {
@@ -411,6 +430,7 @@ impl<'a> Sub<'a> {
             Body::Def(d) => d.name.clone(),
             Body::Term(_, Some(d)) => d.name.clone(),
             Body::Term(p, None) => crate::lang::ast::show(p),
+            Body::Partial(c) => crate::lang::ast::show(&c.body),
         }
     }
 
@@ -441,7 +461,7 @@ impl<'a> Sub<'a> {
                     Pipe::App(Fun::Builtin(b), args) => run(self.fns.get_or_init(|| Box::new(Fns::new(b, args, None, self.passes)))),
                     _ => unreachable!(),
                 },
-                Body::Term(..) => run(&Fns::new(b, args, self.lex.as_ref(), self.passes)),
+                Body::Term(..) | Body::Partial(_) => run(&Fns::new(b, args, self.lex.as_ref(), self.passes)),
             };
             return Some((r, 0));
         }

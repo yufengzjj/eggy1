@@ -256,4 +256,4 @@ keep = 1
 (import "default")
 (def (pipeline) (retry mixed id))
 
-# expect error: retry takes 4 arguments; | gives the last: (retry c:group->num a:pipe b:pipe g:group) group
+# expect error: retry got 3 of its 4 arguments, so it gives pipe->group, not a group

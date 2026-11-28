@@ -68,6 +68,8 @@ enum It {
     Var(usize),
     Ty(Ty),
     Fn(Box<It>, Box<It>),
+    /// `Ty::Returned`.
+    Returned(Box<It>),
     Tuple(Vec<It>),
 }
 
@@ -75,6 +77,7 @@ impl It {
     fn of(t: &Ty) -> It {
         match t {
             Ty::Fn(a, b) => It::Fn(Box::new(It::of(a)), Box::new(It::of(b))),
+            Ty::Returned(f) => It::Returned(Box::new(It::of(f))),
             Ty::Tuple(ts) => It::Tuple(ts.iter().map(It::of).collect()),
             Ty::MaybeTerm => It::Ty(Ty::Term),
             t => It::Ty(t.clone()),
@@ -151,6 +154,7 @@ impl Infer {
                 (It::Ty(Ty::Group), It::Ty(Ty::Group)) => "pipe".into(),
                 _ => format!("{}->{}", self.show(&a), self.show(&b)),
             },
+            It::Returned(f) => format!("({})", self.show(&f)),
             It::Tuple(ts) => format!("({})", ts.iter().map(|t| self.show(t)).collect::<Vec<_>>().join(", ")),
         }
     }
@@ -164,6 +168,7 @@ impl Infer {
             }
             (It::Ty(x), It::Ty(y)) => x == y,
             (It::Fn(a, b), It::Fn(c, d)) => self.unify(&a, &c) && self.unify(&b, &d),
+            (It::Returned(f), It::Returned(g)) => self.unify(&f, &g),
             (It::Tuple(xs), It::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(&ys).all(|(x, y)| self.unify(x, y)),
             _ => false,
         }
@@ -177,6 +182,7 @@ impl Infer {
             It::Ty(Ty::Num) => Flow::Num,
             It::Ty(Ty::Text) => Flow::Text,
             It::Tuple(_) => Flow::Tuple,
+            It::Fn(..) | It::Returned(_) => Flow::Fn,
             _ => Flow::Unknown,
         }
     }
@@ -188,7 +194,7 @@ impl Infer {
             Flow::One => It::Ty(Ty::Term),
             Flow::Num => It::Ty(Ty::Num),
             Flow::Text => It::Ty(Ty::Text),
-            Flow::Tuple | Flow::Unknown | Flow::None => return None,
+            Flow::Tuple | Flow::Unknown | Flow::None | Flow::Fn => return None,
         })
     }
 
@@ -235,7 +241,7 @@ impl Infer {
     pub(crate) fn value(&mut self, n: &str) -> Result<Option<Flow>, String> {
         let Some(&(_, i)) = self.values.iter().find(|(m, _)| m == n) else { return Ok(None) };
         match self.resolve(&self.params[i].clone()) {
-            It::Fn(..) => Err(format!("parameter {n} is used as {} and as a group or a term", self.show(&self.params[i].clone()))),
+            It::Fn(..) | It::Returned(_) => Err(format!("parameter {n} is used as {} and as a group or a term", self.show(&self.params[i].clone()))),
             t => Ok(Some(self.flow_of(&t))),
         }
     }
@@ -256,7 +262,7 @@ impl Infer {
                 (a, b)
             }
             It::Fn(a, b) => (*a, *b),
-            It::Ty(_) | It::Tuple(_) => return Err(format!("parameter {n} is used as {} and as a step", self.show(&t))),
+            It::Ty(_) | It::Tuple(_) | It::Returned(_) => return Err(format!("parameter {n} is used as {} and as a step", self.show(&t))),
         };
         self.link(Infer::it_of(input), &a)?;
         let each = matches!(self.resolve(&a), It::Ty(Ty::Term)) && self.now(input) == Flow::Group;
@@ -264,6 +270,19 @@ impl Infer {
             Flow::One if each => Flow::Group,
             f => f,
         })
+    }
+
+    /// The parameter `i` applied to arguments of types `args`, all its parameters: a function
+    /// of those, whose result the flow gives.
+    pub(crate) fn param_call(&mut self, i: usize, args: &[Ty]) -> Result<Flow, String> {
+        let t = self.params[i].clone();
+        let r = self.fresh(i);
+        let f = args.iter().rev().fold(r.clone(), |r, a| It::Fn(Box::new(It::of(a)), Box::new(r)));
+        let was = self.show(&t);
+        if !self.unify(&t, &f) {
+            return Err(format!("parameter {} is used as {was} and as {}", self.names[i], self.show(&f)));
+        }
+        Ok(self.flow_of(&r))
     }
 
     /// The parameter `i` given where a function of type `t` is taken: of that type, where its
@@ -288,6 +307,7 @@ impl Infer {
             It::Var(_) => None,
             It::Ty(t) => Some(t),
             It::Fn(a, b) => Some(Ty::Fn(Box::new(self.ty_of(&a)?), Box::new(self.ty_of(&b)?))),
+            It::Returned(f) => Some(Ty::Returned(Box::new(self.ty_of(&f)?))),
             It::Tuple(ts) => Some(Ty::Tuple(ts.iter().map(|t| self.ty_of(t)).collect::<Option<_>>()?)),
         }
     }

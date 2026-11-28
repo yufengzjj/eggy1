@@ -313,7 +313,7 @@ impl<'t> Reader<'t> {
                         self.at += 1;
                         let t = self.type_text()?;
                         match Ty::parse(&t) {
-                            Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes one input, term or group, and gives num, term, term? or group")),
+                            Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes numbers, terms, groups, texts, tuples and functions, and gives one of those or term?")),
                             Ok(ty) if !matches!(ty, Ty::MaybeTerm | Ty::Text | Ty::Any) => Some(ty),
                             Err(e) if t.contains('(') => return Err(format!("type {t} of parameter {n}: {e}")),
                             _ => return Err(format!("unknown type {t} of parameter {n}; known: pipe group term num name, and A->B as in term->num")),

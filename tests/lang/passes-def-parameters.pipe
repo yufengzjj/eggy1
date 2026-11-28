@@ -64,7 +64,7 @@
 (def (f n p) (fix n p))
 (def (prepass_steps) (f 3))
 
-# expect error: f takes 3 arguments; | gives the last: (f n:num p:pipe g:group) group
+# expect error: f got 2 of its 3 arguments, so it gives pipe->group, not a group
 
 # ---
 (import "default")
@@ -173,21 +173,21 @@
 (import "default")
 (def (f p) (p id))
 
-# expect error: parameter p takes a group value: (p g)
+# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "default")
 (def (f p:pipe) p)
 (def (prepass_steps) f)
 
-# expect error: f needs parentheses: (f ...); (f p:pipe g:group) group
+# expect error: f got 1 of its 2 arguments, so it gives pipe->group, not a group
 
 # ---
 (import "default")
 (def (f p:pipe) p)
 (def (prepass_steps) (f))
 
-# expect error: f takes 2 arguments; | gives the last: (f p:pipe g:group) group
+# expect error: f got 1 of its 2 arguments, so it gives pipe->group, not a group
 
 # ---
 (import "default")
@@ -208,7 +208,7 @@
 (def (f r:group p:pipe) (seq r) | p)
 (def (prepass_steps) (f t))
 
-# expect error: f takes 2 arguments: (f r:group p:pipe) group
+# expect error: def (prepass_steps): f takes p:pipe; its input here is a group
 
 # ---
 (import "default")

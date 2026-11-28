@@ -26,13 +26,13 @@
 (import "default")
 (def (f c:term->num->num) c)
 
-# expect error: type term->num->num of parameter c: a function takes one input, term or group, and gives num, term, term? or group
+# expect error: def (f c): c takes num; its input here is a group
 
 # ---
 (import "default")
 (def (f c:num->term) c)
 
-# expect error: type num->term of parameter c: a function takes one input, term or group, and gives num, term, term? or group
+# expect error: def (f c): c takes num; its input here is a group
 
 # ---
 (import "default")

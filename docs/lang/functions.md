@@ -47,9 +47,9 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
   - 输入参数的类型是接收它的那一步要的输入类型（第 1 节）。
   - 这样推不出来时报 `cannot infer the type of p in f: write p:TYPE`：函数体的结尾不要求任何类型，所以 `(def (f n p) rewrites = n | p)`、`(def (f p q) p | q)`、`(def (k g) g)` 都要写类型（`p:pipe`、`g:group`）。`(def (f p g) g | lowbits | p | (best 1 p))` 推得出：`best` 定下 `p:pipe`，`lowbits` 给出的项可以交给它，`g` 是项。
   - 用法互相矛盾时报错，写出两种用法：`parameter p is used as term->num and as pipe`、`parameter p is used as a group or a term and as a step`、`parameter r is used as name and as a step`；写了注解的 `parameter c:term->term is used where term->num is wanted`。函数体里没用到也报错（`parameter q is never used in the body`，写了注解的没用到不报）。
-- 可以写类型：`p:pipe`（也可写 `p:group->group`）、`r:group`、`t:term`、`n:num`、`x:name`，以及别的函数类型（`pred:term->num`、`c:group->num`、`f:term->term`，第 8 节）。写了的类型就是它的类型，用法照样要和它接得上。
+- 可以写类型：`p:pipe`（也可写 `p:group->group`）、`r:group`、`t:term`、`n:num`、`x:name`，以及别的函数类型（`pred:term->num`、`c:group->num`、`f:term->term`、结果是函数的 `f:num->(pipe->group)`，第 8 节）。写了的类型就是它的类型，用法照样要和它接得上。
 - 参数只在函数体里看得见（词法绑定），不参与存数变量的查找，不能赋值（`(save a)`、`a = ...`、`n = 3` 都报 `parameter a cannot be assigned`）；不能和变量、函数、宏、`let` 名、`def` 名、`none`、`def`、`let`、`extern` 或函数自己同名，也不能重复。
-- 读参数的规则和内置函数一样（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）：数值参数是一个 `earg`（`(f size / 2)` 要写成 `(f (size / 2))`），只有一个管线参数、且它是最后一个参数时读到 `)` 为止，其他管线参数各是一个步骤，组参数和名字参数各是一个名字。个数、种类不对时按个数报错附上签名：`f takes 3 arguments; | gives the last: (f r:group p:pipe g:group) group`；表达式参数处写了管线时还先给出那个表达式的错误。有参数的函数单独写出时报 `NAME needs parentheses`，没有参数的写了参数报 `f takes 1 argument; | gives the last: (f g:group) group`。
+- 读参数的规则和内置函数一样（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）：数值参数是一个 `earg`（`(f size / 2)` 要写成 `(f (size / 2))`），只有一个管线参数、且它是最后一个参数时读到 `)` 为止，其他管线参数各是一个步骤，组参数和名字参数各是一个名字。多写了参数、种类不对时按个数报错附上签名：`f takes 3 arguments; | gives the last: (f r:group p:pipe g:group) group`；表达式参数处写了管线时还先给出那个表达式的错误。少写了参数的调用、单独写出的有参数的函数是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；没有参数的写了参数报 `f takes 1 argument; | gives the last: (f g:group) group`。
 
 **数值参数**是值，不是变量：函数体里读到的是调用时算出的值，函数体先改了输入也不变（`(def (f n p) p | (filter (n == 7)))` 调用成 `(f (size main) rewrite)` 时 `n` 是调用时输入的大小）；被调用的函数看不到它（写了就是未知的名字）；对缓存没有影响（缓存只记读过的全局变量；参数经过赋值影响 pass 时，记下的是被赋值的变量）。赋给有上限的变量时不检查（《[变量与作用域](variables.md)》 第 2 节）；要检查就在赋值后写 `check_limits`（`(def (f n) max_leaves = n | check_limits | rewrite)` 调用成 `(f 8)` 时这次运行报 `max_leaves is at most 6`）。
 
@@ -125,17 +125,19 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 
 ## 8. 函数类型和函数值
 
-函数值的类型是 `A->B`：输入 `A` 是 `term` 或 `group`，结果 `B` 是 `num`、`term`、`term?` 或 `group`；`pipe` 就是 `group->group`。多个输入的函数类型（`num->term`、`term->num->num`）报 `a function takes one input, term or group`。
+函数值的类型是 `A->B`：参数可以有多个，`A->B->C` 取 `A` 和 `B`，给出 `C`；每个参数是 `num`、`term`、`group`、`text`、元组或函数类型，结果是这些或 `term?`，也可以是函数，写在括号里：`A->(B->C)` 只取 `A`，给出 `B->C` 的函数值，和 `A->B->C` 是不同的类型。`pipe` 就是 `group->group`。只有一个项或组参数、结果不是函数的函数类型（`term->num`、`pipe`）的参数照下面读成对输入的函数；别的（`num->num`、`num->pipe->group`、`text->group`、`group->(pipe->group)`）写的就是函数值本身，它从部分应用或给出函数值的 `def` 来（《[求值](evaluation.md)》 第 8 节）。
 
 **函数值从哪里来**：
 
-- **少写了输入的调用**：写在函数类型的位置时是函数值，类型是"输入 -> 返回"：`size` 是 `term->num`，`(rewrite_top rewrite)` 是 `term->term`，`rewrite`、`(best 1 a b)` 是 `pipe`，`(big 20)` 是 `group->num`，`(with_budget 8 rewrite)` 是 `pipe`。只能少写输入（《[求值](evaluation.md)》 第 1 节）。
+- **少写了输入的调用**：写在函数类型的位置时是函数值，类型是"输入 -> 返回"：`size` 是 `term->num`，`(rewrite_top rewrite)` 是 `term->term`，`rewrite`、`(best 1 a b)` 是 `pipe`，`(big 20)` 是 `group->num`，`(with_budget 8 rewrite)` 是 `pipe`。
+- **部分应用**：写出的参数加上输入填不满参数的调用给出剩下参数的函数值：`(parse "x") | (fix 2)` 是 `pipe->group`，`f1` 写在取 `num->pipe->group->group` 的参数位置时是它整个的函数值（《[求值](evaluation.md)》 第 8 节）。
 - **写在函数类型位置的表达式或管线**：以隐式输入为参数的函数（《[求值](evaluation.md)》 第 5 节）：`(keep_if (size <= 20))`。
 - **函数参数**（第 2 节）和**函数变量**：函数变量是存函数值的局部变量（《[变量与作用域](variables.md)》 第 5 节），要写类型：`f:term->num = size`、`small:term->num = (size <= 20)`、`f:term->num = (under 20)`、`g:term->term = (relate rewrite)`（右边是表达式或一步，类型要接得上）。不写类型时右边的意思只由右边定：`f = size` 是数变量，`t = rewrite` 是组变量。同一个名字只能存一种（`f is a function variable, so it cannot name a group variable`、`t is a group variable, so it cannot hold a function value`）。
 - **单独写的函数名**（内置函数和 `def` 一样）：什么时候是函数值、什么时候求值，见《[求值](evaluation.md)》 第 4 节。
+- **给出函数值的 `def`**：函数体给出函数值（`(def (h x) (f1 x))`）时，这个函数值就是结果，签名是 `(h x:num g:group) pipe->group`，`h` 的类型是 `num->group->(pipe->group)`（《[求值](evaluation.md)》 第 8 节）。
 - **返回函数的 `def`**：函数体是表达式而读了隐含的输入时（`(def (under k) size <= k)`），签名是 `(under k:num t:term) num`：输入只读一个项时是 `t:term`，读整组时是 `g:group`。写在要数的地方时取这一步的输入（一个项，`main | (if (under 9) p)`），得一个数；写在函数类型的位置时是 `term->num` 的函数值（`(filter (under 20))`、`(keep_if (under 20))`）。函数体不读隐含输入（`(def (f) keep + 1)`、`(def (big k g:group) (size (main g)) > k)`，后者的输入是 `g`）时照旧返回数。
 
-**调用**：`(pred t)` 或 `t | pred`（表达式里写在括号里，`((pred t) > 5)`、`(t | pred)`），和 `(p g)` 一样；单独写在要数的地方时用在这一步的输入上（`(filter (f < 5))`）。没写注解的参数被这样调用时推成 `group->num`。函数变量的值是闭包：绑定时抓下它读到的局部变量当时的值和调用的参数，在哪里用都一样，之后再给那些变量赋值也不影响它；`(def (f n) small:term->num = (size <= n) | (keep_if small))` 里的 `small` 在 `keep_if` 里面求值时读的仍是 `f` 的 `n`。函数参数传进去的是参数和写下它的运行（第 3 节）。`wins`、`moved`、`scope` 的缓存这些没有名字的状态，按它实际运行的位置算（第 3 节）。
+**调用**：`(pred t)` 或 `t | pred`（表达式里写在括号里，`((pred t) > 5)`、`(t | pred)`），和 `(p g)` 一样；单独写在要数的地方时用在这一步的输入上（`(filter (f < 5))`）。没写注解的参数被这样调用时推成 `group->num`。参数不止一个的函数值照调用函数的规则调用：`(h 3 drop_identities)` 从左填参数，少写时这一步的输入填最后一个，还剩参数时给出新的函数值；没写注解的参数带着参数调用时，写出的就是它的全部参数（`(def (k h) (h 3 drop_identities))` 的 `h` 是 `num->pipe->group`）。函数变量的值是闭包：绑定时抓下它读到的局部变量当时的值和调用的参数，在哪里用都一样，之后再给那些变量赋值也不影响它；`(def (f n) small:term->num = (size <= n) | (keep_if small))` 里的 `small` 在 `keep_if` 里面求值时读的仍是 `f` 的 `n`。函数参数传进去的是参数和写下它的运行（第 3 节）。`wins`、`moved`、`scope` 的缓存这些没有名字的状态，按它实际运行的位置算（第 3 节）。
 
 **转换**：传参、存进变量和相邻步骤用同一套规则（《[求值](evaluation.md)》 第 3 节），给的类型能接到要的类型时隐式转换：
 
@@ -150,7 +152,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 
 接不上时报错写出两边的类型：`each takes f:term->term: (each f:term->term g:group) group; (best 1 rewrite) is pipe`、`keep_if takes pred:term->num: ...; f is term->term`、`f holds term->term; (best 1 rewrite) is pipe`。给数的函数值写在步骤位置报 `f gives a number, not a group: it holds term->num`。
 
-**不做的**：多态（每个参数只有一个类型，`(def (f p) p)` 报 `cannot infer the type of p in f`）；多个输入的函数；在语言里遍历组的元素。
+**不做的**：多态（每个参数只有一个类型，`(def (f p) p)` 报 `cannot infer the type of p in f`）；返回函数值的 `def`（函数体给出函数值时报错）；在语言里遍历组的元素。
 
 例子（各段都能读进来）：
 

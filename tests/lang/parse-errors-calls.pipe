@@ -20,7 +20,7 @@
 (import "default")
 (parse "x") | main | (if mixed)
 
-# expect error: if takes 3 or 4 arguments; | gives the last: (if c:group->num a:pipe b:pipe? g:group) group
+# expect value: function
 
 # ---
 (import "default")
@@ -32,19 +32,19 @@
 (import "default")
 (parse "x") | main | (retry mixed id)
 
-# expect error: retry takes 4 arguments; | gives the last: (retry c:group->num a:pipe b:pipe g:group) group
+# expect value: function
 
 # ---
 (import "default")
 (parse "x") | main | (fix 3)
 
-# expect error: fix takes 3 arguments; | gives the last: (fix n:num p:pipe g:group) group
+# expect value: function
 
 # ---
 (import "default")
 (parse "x") | main | (fix)
 
-# expect error: fix takes 3 arguments; | gives the last: (fix n:num p:pipe g:group) group
+# expect value: function
 
 # ---
 (import "default")
@@ -110,7 +110,7 @@
 (import "default")
 (parse "x") | main | fix
 
-# expect error: fix needs parentheses: (fix ...); (fix n:num p:pipe g:group) group
+# expect value: function
 
 # ---
 (import "default")
@@ -218,7 +218,7 @@
 (import "default")
 (parse "x") | main | relate
 
-# expect error: relate needs parentheses: (relate ...); (relate sub:pipe t:term) term
+# expect value: function
 
 # ---
 (import "default")

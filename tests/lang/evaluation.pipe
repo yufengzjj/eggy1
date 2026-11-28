@@ -173,17 +173,18 @@ size + 1
 # expect error: size takes t:term? and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
 
 # ---
-# 4. A call that leaves out more than its input is an error.
+# 8. A call that leaves out more than its input gives the function value of the parameters
+# left (section 8).
 (import "default")
 (parse "x") | (fix 3)
 
-# expect error: fix takes 3 arguments; | gives the last: (fix n:num p:pipe g:group) group
+# expect value: function
 
 # ---
 (def (add k n:num) n + k)
 3 | add
 
-# expect error: add takes 2 arguments: (add k:num n:num) num
+# expect value: function
 
 # ---
 (import "default")
@@ -219,10 +220,11 @@ t | (if (size > 1) none)
 # expect stderr: hello
 
 # ---
+# A function alone with no input is its function value.
 (import "default")
 rewrite
 
-# expect error: rewrite has no input here: the top level of the program starts with none; write its input, as in (rewrite t), or start from a value, as in t | rewrite; (rewrite g:group) group
+# expect value: function
 
 # ---
 (import "default")

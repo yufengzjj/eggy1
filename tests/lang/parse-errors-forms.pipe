@@ -20,13 +20,13 @@
 (import "default")
 (parse "x") | main | (relate)
 
-# expect error: relate takes 2 arguments; | gives the last: (relate sub:pipe t:term) term
+# expect value: function
 
 # ---
 (import "default")
 (parse "x") | main | relate
 
-# expect error: relate needs parentheses: (relate ...); (relate sub:pipe t:term) term
+# expect value: function
 
 # ---
 (import "default")
@@ -56,7 +56,7 @@
 (import "default")
 (parse "x") | main | (retry minimal id)
 
-# expect error: retry takes 4 arguments; | gives the last: (retry c:group->num a:pipe b:pipe g:group) group
+# expect value: function
 
 # ---
 (import "default")

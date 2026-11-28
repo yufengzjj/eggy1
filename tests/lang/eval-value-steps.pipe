@@ -64,7 +64,16 @@ t | size | double
 (def (double n:num) n * 2)
 size | double
 
-# expect error: size is a function value here, term->num, since the top level of the program starts with no input; double takes n:num
+# expect error: size got 0 of its 1 argument, so it gives term->num; double takes n:num
+
+# ---
+# A function variable alone at the start of the top level is its function value too.
+(import "default")
+(def (double n:num) n * 2)
+f:term->num = size
+f | double
+
+# expect error: f got 0 of its 1 argument, so it gives term->num; double takes n:num
 
 # ---
 (import "default")

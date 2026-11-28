@@ -137,7 +137,7 @@ fn noted(p: &Pipe, s: &str, inline: bool) -> Pipe {
         ),
         Pipe::Index(q, i) => Pipe::Index(Arc::new(noted(q, s, inline)), *i),
         Pipe::Unpack(x, q) => Pipe::Unpack(x.clone(), Arc::new(noted(q, s, inline))),
-        Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) | Pipe::FnValue(_) => p.clone(),
+        Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) | Pipe::FnValue(_) | Pipe::Apply(_) => p.clone(),
     }
 }
 

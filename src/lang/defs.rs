@@ -42,9 +42,10 @@ pub struct Def {
     /// The input `value` reads where it is not written, so that a call takes it implicitly
     /// (`(def (under k) size <= k)`).
     pub implicit: Option<super::types::Ty>,
-    /// The type of the tuple the body gives (`body` then is that tuple or a pipeline that ends
-    /// in one); `None` for a function that gives a group or a number.
-    pub tuple: Option<super::types::Ty>,
+    /// The type of the tuple or the function value the body gives (`body` then is that tuple,
+    /// a call that gives the function value or a pipeline that ends in one); `None` for a
+    /// function that gives a group or a number.
+    pub gives: Option<super::types::Ty>,
     /// `@timed`: a call past the time limit is skipped and gives its input.
     pub timed: bool,
     /// The position in `Passes::defs`, which a later definition of the name takes over; a call
@@ -60,7 +61,7 @@ impl Def {
 
     /// Whether a run of its body alone is a call: no parameters, no input, candidates.
     pub fn bare(&self) -> bool {
-        self.params.is_empty() && self.input.is_none() && self.value.is_none() && self.tuple.is_none()
+        self.params.is_empty() && self.input.is_none() && self.value.is_none() && self.gives.is_none()
     }
 
     /// Whether a parameter is a name, which a call puts in place in its own copy of the body;
@@ -172,8 +173,8 @@ pub struct Definition {
     /// The input a body that gives a number reads where it is not written (`size <= k`), so
     /// that the function takes it implicitly.
     pub implicit: Option<Ty>,
-    /// The type of the tuple the body gives.
-    pub tuple: Option<Ty>,
+    /// The type of the tuple or the function value the body gives.
+    pub gives: Option<Ty>,
     /// `@timed`.
     pub timed: bool,
     /// Warnings of reading it.
@@ -207,7 +208,7 @@ pub fn sig_of(d: &Def) -> Sig {
     if d.value.is_some() {
         sig.result = Ty::Num;
     }
-    if let Some(t) = &d.tuple {
+    if let Some(t) = &d.gives {
         sig.result = t.clone();
     }
     if let Some(t) = &d.implicit {
@@ -233,7 +234,7 @@ pub(crate) fn declared(h: &Head, slot: usize) -> Option<Def> {
         return None;
     }
     let params: Vec<Param> = h.params.iter().zip(&h.types).map(|(n, t)| Param { name: n.clone(), ty: t.clone().unwrap(), rep: Rep::One }).collect();
-    Some(Def { name: h.name.clone(), params, body: Arc::new(Pipe::id()), inline: false, flat: false, input: None, step: true, steps: false, value: None, implicit: None, tuple: None, timed: h.timed, slot: Some(slot) })
+    Some(Def { name: h.name.clone(), params, body: Arc::new(Pipe::id()), inline: false, flat: false, input: None, step: true, steps: false, value: None, implicit: None, gives: None, timed: h.timed, slot: Some(slot) })
 }
 
 /// The definition item `s`, lexed as `toks` or here when `None`; the names of `defs` it uses
@@ -365,9 +366,10 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
             check_tuple(&ty)?;
         }
     }
-    let tuple = value_ty(&pipe).filter(|t| value.is_none() && tail.is_none() && t.positions().is_some());
-    if tuple.is_some() && kind != DefKind::Run {
-        return Err(format!("{what}: a function that gives a tuple is a run of its own, so it cannot be @inline or a let"));
+    let tuple = value_ty(&pipe).filter(|t| t.positions().is_some()).or_else(|| super::elab::gives_fn(&pipe)).filter(|_| value.is_none() && tail.is_none());
+    if let Some(t) = tuple.as_ref().filter(|_| kind != DefKind::Run) {
+        let gives = if t.positions().is_some() { "a tuple" } else { "a function value" };
+        return Err(format!("{what}: a function that gives {gives} is a run of its own, so it cannot be @inline or a let"));
     }
     let implicit = match &tuple {
         Some(_) => p.tuple_reads(&pipe).then_some(Ty::Group),
@@ -392,7 +394,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
     }
     // A call skipped past the time limit gives what it takes: its group input, or the tuple
     // its last parameter takes.
-    let takes_tuple = tuple.is_some() && p.params.last().and_then(|u| u.ty.as_ref()) == tuple.as_ref();
+    let takes_tuple = tuple.as_ref().is_some_and(|t| t.positions().is_some()) && p.params.last().and_then(|u| u.ty.as_ref()) == tuple.as_ref();
     if timed && (value.is_some() || tuple.is_some() && !takes_tuple) {
         return Err(format!("{what}: @timed is for a function that gives what it takes, which a call past the time limit gives instead: a group, or the tuple its last parameter takes"));
     }
@@ -411,7 +413,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
         super::flow::body_of(&params, input.as_deref(), implicit.as_ref(), value.as_ref(), &pipe).map_err(|e| format!("{name}: {e}"))?;
     }
     used.extend(p.used);
-    Ok(Definition { name, kind, params, pipe, flat, input, step, value, implicit, tuple, timed, notes: Vec::new() })
+    Ok(Definition { name, kind, params, pipe, flat, input, step, value, implicit, gives: tuple, timed, notes: Vec::new() })
 }
 
 /// An error for a tuple type with a position that holds no value a tuple holds.
@@ -602,6 +604,7 @@ impl<'s> Subst<'s> {
             Pipe::Bind(Slot::Local(n, Holds::Group), q) => Pipe::Bind(Slot::Local(self.name(n), Holds::Group), Arc::new(self.pipe(q)?)),
             Pipe::Bind(x, q) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?)),
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
+            Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| self.pipe(q))?)),
             Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(_) => p.clone(),
         })
     }

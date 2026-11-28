@@ -16,8 +16,11 @@ pub enum Ty {
     Text,
     /// A value only formatted (`print`): a number, a text, a name, candidates or a function.
     Any,
-    /// `A->B`, `A->B->C` being `A->(B->C)`.
+    /// `A->B`; `A->B->C` takes `A` and `B` and gives `C`.
     Fn(Box<Ty>, Box<Ty>),
+    /// The result of a function type that is itself a function, `B->C` in `A->(B->C)`: the
+    /// function takes `A` alone and gives that function value. Only as the result of `Fn`.
+    Returned(Box<Ty>),
     /// `(A, B, ...)`: a tuple of two or more values, each position of its own type.
     Tuple(Box<[Ty]>),
     /// The result of a function declared without one (`print`, `assert`): a step that gives it
@@ -52,10 +55,44 @@ impl Ty {
         matches!(self, Ty::Fn(_, b) if **b != Ty::Num)
     }
 
-    /// Whether this is a function value's type: one input, term or group, to num, term,
-    /// term? or group.
+    /// Whether this is a function value's type: its parameters numbers, terms, groups, texts,
+    /// tuples or functions, its result a number, a term, term?, a group, a text or a tuple.
     pub fn is_function(&self) -> bool {
-        matches!(self, Ty::Fn(a, b) if matches!(**a, Ty::Term | Ty::Group) && matches!(**b, Ty::Num | Ty::Term | Ty::MaybeTerm | Ty::Group))
+        let value = |t: &Ty| matches!(t, Ty::Num | Ty::Term | Ty::Group | Ty::Text | Ty::Tuple(_)) || t.is_function();
+        match self {
+            Ty::Fn(a, b) => value(a) && (matches!(&**b, Ty::MaybeTerm) || value(b) || matches!(&**b, Ty::Returned(f) if f.is_function())),
+            _ => false,
+        }
+    }
+
+    /// Whether an argument of this function type is written as a step or an expression on the
+    /// implicit input: one parameter, a term or a group, and a result that is no function.
+    pub fn reads_input(&self) -> bool {
+        matches!(self, Ty::Fn(a, b) if matches!(**a, Ty::Term | Ty::Group) && !matches!(**b, Ty::Fn(..) | Ty::Returned(_)))
+    }
+
+    /// The parameter types of a function type, in order, and its result: `A->B->C` takes `A`
+    /// and `B`, `A->(B->C)` takes `A` and gives `B->C`.
+    pub fn params_of(&self) -> (Vec<&Ty>, &Ty) {
+        let (mut ps, mut t) = (Vec::new(), self);
+        while let Ty::Fn(a, b) = t {
+            ps.push(&**a);
+            t = b;
+        }
+        match t {
+            Ty::Returned(f) => (ps, f),
+            t => (ps, t),
+        }
+    }
+
+    /// The function type that takes `params` in order and gives `result`; `result` itself
+    /// without parameters.
+    pub fn function(params: &[Ty], result: Ty) -> Ty {
+        let result = match result {
+            f @ Ty::Fn(..) if !params.is_empty() => Ty::Returned(Box::new(f)),
+            r => r,
+        };
+        params.iter().rev().fold(result, |r, p| Ty::Fn(Box::new(if *p == Ty::MaybeTerm { Ty::Term } else { p.clone() }), Box::new(r)))
     }
 
     /// Whether a value of this type can be given where `want` is wanted, converted as a joint
@@ -84,12 +121,12 @@ impl Ty {
         }
     }
 
-    /// Reads `num`, `pipe`, `term->num`, `term->group->num`, `(num, group)`, ...
+    /// Reads `num`, `pipe`, `term->num`, `term->group->num`, `num->(num->num)`, `(num, group)`, ...
     pub fn parse(s: &str) -> Result<Ty, String> {
         if s.contains('(') {
             let cs: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).collect();
             let mut at = 0;
-            let ty = Ty::parse_at(&cs, &mut at, s)?;
+            let (ty, _) = Ty::parse_at(&cs, &mut at, s)?;
             return match at == cs.len() {
                 true => Ok(ty),
                 false => Err(format!("unknown type {s}")),
@@ -109,22 +146,28 @@ impl Ty {
         Ok(ty)
     }
 
-    /// The type at `at` of `cs` (`s` without spaces): `A`, `A->B`, `(A)` or `(A, B, ...)`.
-    fn parse_at(cs: &[char], at: &mut usize, s: &str) -> Result<Ty, String> {
+    /// The type at `at` of `cs` (`s` without spaces): `A`, `A->B`, `(A)` or `(A, B, ...)`, and
+    /// whether it is a function in parentheses, which as a result is a function given whole.
+    fn parse_at(cs: &[char], at: &mut usize, s: &str) -> Result<(Ty, bool), String> {
+        let mut closed = false;
         let first = match cs.get(*at) {
             Some('(') => {
                 *at += 1;
-                let mut ts = vec![Ty::parse_at(cs, at, s)?];
+                let mut ts = vec![Ty::parse_at(cs, at, s)?.0];
                 while cs.get(*at) == Some(&',') {
                     *at += 1;
-                    ts.push(Ty::parse_at(cs, at, s)?);
+                    ts.push(Ty::parse_at(cs, at, s)?.0);
                 }
                 if cs.get(*at) != Some(&')') {
                     return Err(format!("unknown type {s}"));
                 }
                 *at += 1;
                 match ts.len() {
-                    1 => ts.pop().unwrap(),
+                    1 => {
+                        let t = ts.pop().unwrap();
+                        closed = matches!(t, Ty::Fn(..));
+                        t
+                    }
                     _ => Ty::tuple(ts)?,
                 }
             }
@@ -135,13 +178,17 @@ impl Ty {
             }
         };
         if cs.get(*at..*at + 2) != Some(&['-', '>']) {
-            return Ok(first);
+            return Ok((first, closed));
         }
         *at += 2;
         if first == Ty::MaybeTerm {
             return Err(format!("term? is only a result, in {s}"));
         }
-        Ok(Ty::Fn(Box::new(first), Box::new(Ty::parse_at(cs, at, s)?)))
+        let result = match Ty::parse_at(cs, at, s)? {
+            (f, true) => Ty::Returned(Box::new(f)),
+            (r, false) => r,
+        };
+        Ok((Ty::Fn(Box::new(first), Box::new(result)), false))
     }
 
     /// The tuple type of `ts`: positions hold numbers, groups, texts, functions or tuples.
@@ -174,6 +221,7 @@ impl fmt::Display for Ty {
             _ if self.is_pipe() => write!(f, "pipe"),
             Ty::Fn(a, b) if matches!(**a, Ty::Fn(..)) && !a.is_pipe() => write!(f, "({a})->{b}"),
             Ty::Fn(a, b) => write!(f, "{a}->{b}"),
+            Ty::Returned(r) => write!(f, "({r})"),
             Ty::Tuple(ts) => write!(f, "({})", ts.iter().map(Ty::to_string).collect::<Vec<_>>().join(", ")),
             Ty::Nothing => Ok(()),
             t => write!(f, "{}", Ty::WORDS.iter().find(|(_, w)| w == t).unwrap().0),
@@ -404,6 +452,9 @@ mod tests {
             ("(num,group)", "(num, group)"),
             ("(num, (group, text), term->num)", "(num, (group, text), term->num)"),
             ("(term->num)->num", "(term->num)->num"),
+            ("num->(pipe->group)", "num->(pipe->group)"),
+            ("group->(group->group)", "group->(pipe)"),
+            ("num->(num->num)->num", "num->(num->num)->num"),
         ] {
             let t = Ty::parse(s).unwrap();
             assert_eq!(t.to_string(), shown, "{s}");
@@ -412,6 +463,10 @@ mod tests {
         let curried = Ty::parse("term->group->num").unwrap();
         assert_eq!(curried, Ty::Fn(Box::new(Ty::Term), Box::new(Ty::Fn(Box::new(Ty::Group), Box::new(Ty::Num)))));
         assert_eq!(Ty::Fn(Box::new(Ty::parse("term->num").unwrap()), Box::new(Ty::Num)).to_string(), "(term->num)->num");
+        let returned = Ty::parse("num->(num->num)").unwrap();
+        assert_ne!(returned, Ty::parse("num->num->num").unwrap());
+        assert_eq!(returned.params_of(), (vec![&Ty::Num], &Ty::parse("num->num").unwrap()));
+        assert_eq!(Ty::function(&[Ty::Num], Ty::parse("num->num").unwrap()), returned);
         assert!(Ty::parse("pipe").unwrap().is_pipe() && Ty::parse("term->num").unwrap().is_expr() && !Ty::parse("term->term").unwrap().is_expr());
         for (bad, msg) in [("int", "unknown type int"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("term?->num", "term? is only a result"), ("(num, term)", "a tuple holds"), ("(num, group", "unknown type (num, group"), ("(num, int)", "unknown type int")] {
             let e = Ty::parse(bad).unwrap_err();

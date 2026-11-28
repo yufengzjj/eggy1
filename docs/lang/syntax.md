@@ -39,7 +39,7 @@ CMP     := '<' | '<=' | '>' | '>=' | '==' | '!='
 def     := '(' 'def' ATTR* '(' NAME param* ')' body ')'     # 定义函数（《[函数定义](functions.md)》），是 --passes 的一项
          | '(' 'let' NAME program ')'
 ATTR    := '@inline' | '@timed'
-param   := NAME | NAME ':' TYPE            # TYPE 是 pipe、group、num、name，或函数类型 A->B（《[函数定义](functions.md)》 第 8 节）
+param   := NAME | NAME ':' TYPE            # TYPE 是 pipe、group、num、name，或函数类型 A->B、A->(B->C)（《[函数定义](functions.md)》 第 8 节）
 body    := program | numpipe | expr
 ```
 
@@ -47,7 +47,7 @@ body    := program | numpipe | expr
 - 带参数的函数里，表达式参数（`if`、`retry`、`filter` 的条件，`fix`、`wins`、`best` 的次数，`def` 的数值参数）是一个 `earg`：数、名字、`!` 加一个参数，或括号里的表达式。所以写 `(if ((mul main) < 1) ...)`、`(fix (restarts - 1) ...)`、`(f ((size main) / 2))`，不写 `(if (mul main) < 1 ...)`。
 - 序列的每一步可以是任何 `step`：函数调用、赋值、宏、分组都能接在一起。
 - 表达式只有一种：条件和数是同一种东西（《[表达式](expressions.md)》）。
-- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）或宏名时是调用，否则是分组。表达式里只有可选参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal t)` 是调用（后面是一个组变量、名字或 `(` 时）。内置函数名、宏名、`extern` 和 `def` 是保留字，不能用作 `let`、`def` 名；必须写参数的函数单独写出时报 `NAME needs parentheses`（只有可选参数的，如 `egglog`，也可以不带参数）；参数个数不对时按个数报，最后一个参数（输入）可以由 `|` 给出：`(lowbits x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`，`(fix 3)` 报 `fix takes 3 arguments; | gives the last: ...`（个数写成 `N arguments`、`N or more arguments`、`N or N+1 arguments`；输入不是项或组时没有后半句）。
+- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）或宏名时是调用，否则是分组。表达式里只有可选参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal t)` 是调用（后面是一个组变量、名字或 `(` 时）。内置函数名、宏名、`extern` 和 `def` 是保留字，不能用作 `let`、`def` 名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节；只有可选参数的，如 `egglog`，也可以不带参数）；多写了参数时按个数报，最后一个参数（输入）可以由 `|` 给出：`(lowbits x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`、`N or N+1 arguments`；输入不是项或组时没有后半句）。
 - 作为参数的管线如果含 `|`，要加括号：`(best 1 (a | b) c)`。只有一个管线参数、且它是最后一个参数的函数（`fix`、`wins`、`tag`、`smallest`……）例外：这个参数读到 `)` 为止，`(fix 3 a | b)` 就是 `(fix 3 (a | b))`。
 
 ### 2.1 名字

@@ -29,7 +29,7 @@
 
 - 参数可以是元组：写类型 `t:(num, num)`，或由用法推出（把它传给要元组的参数时，类型就是那个参数的类型，`(def (swap2 u) (swap u))` 推出 `u:(num, num)`）。推断照常：每个参数一个类型，不做多态，元组类型按位置合一。`@inline` 函数不能有元组参数。
 - 函数体是元组（或以元组结束）时，函数返回元组：`(def (mk n) (n + 1, n))` 的签名是 `(mk n:num) (num, num)`。返回元组的函数是一次运行，不能带 `@inline`，也不能是 `let`。函数体的位置读这一步的输入时，函数照常取输入：`(def (pair n g:group) (g, n))` 是 `(pair n:num g:group) (group, num)`，`p | (pair 3)` 即 `(pair 3 p)`。
-- **在步骤之间传递**：元组怎样在步骤之间传、接它的步骤是哪些，见《[求值](evaluation.md)》 第 2、7 节：`p | (pair 3) | (index 0)`、`(mk 2) | swap | sum`，`(def (f a) (mk a) | (print a) | swap)`。原样传下元组的步骤（`print`、`assert`、赋值）的参数和右边的输入是这个元组，读输入的函数照常报类型错误（`size takes t:term?; its input here is a tuple: (size t:term?) num`）。
+- **在步骤之间传递**：元组怎样在步骤之间传、接它的步骤是哪些，见《[求值](evaluation.md)》 第 2、7 节；接它的调用把它直接作为最后一个参数（同函数值，《[求值](evaluation.md)》 第 8 节），少写了别的参数时给出函数值（`(1, 2) | (mix 5)`）：`p | (pair 3) | (index 0)`、`(mk 2) | swap | sum`，`(def (f a) (mk a) | (print a) | swap)`。原样传下元组的步骤（`print`、`assert`、赋值）的参数和右边的输入是这个元组，读输入的函数照常报类型错误（`size takes t:term?; its input here is a tuple: (size t:term?) num`）。
 - 管线以给出元组的一步结束（或之后只有原样传下它的步骤）时，整条管线给出这个元组（顶层语句、函数体、`t = (... | (mk 3))`）；要组的地方（高阶函数的管线参数等）给元组报错。括号不特殊：括号里给出元组的管线也是元组，写在哪里都一样：`(index 1 ((mk 8) | (print "x")))`、`t = ((mk 1) | keep = 7)`、`((1, 2) | (print "a"))`。
 - 打印照写下的样子：`(mk a) | (print a) | (index 1)`。
 - **`@timed`**：过了截止时刻跳过的调用给出它的输入（《[变量与作用域](variables.md)》 第 3 节），所以函数给出的要和它取的同类型：给出组的函数，或最后一个参数取的元组类型和返回的元组类型相同的函数（`(def @timed (bump t:(num, num)) ((index 0 t) + 1, (index 1 t)))`，跳过时给出 `t`）。返回元组而输入是组的函数，同返回数的函数一样，不能带 `@timed`（`@timed is for a function that gives what it takes, which a call past the time limit gives instead: a group, or the tuple its last parameter takes`）。

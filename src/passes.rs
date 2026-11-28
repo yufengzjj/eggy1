@@ -445,7 +445,7 @@ times = extra + 1 # a new variable
         assert!(Passes::parse("times=1").is_err(), "a variable of one parse is unknown in another");
         let bad = [
             ("off=relate\n", "off names a function or a definition"),
-            ("lowbits | rewrite\n", "lowbits has no input here"),
+            ("lowbits | rewrite\n", "lowbits got 0 of its 1 argument, so it gives term->term; rewrite takes g:group"),
             ("prepass_steps = lowbits\n", "a source file defines it as (def (prepass_steps) ...)"),
             ("(def (prepass_steps)\n  lowbits\n", "unclosed form"),
             ("(extern (x g:group) group)\n", "only read from src/builtins.pipe"),

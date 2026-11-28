@@ -21,7 +21,7 @@ impl<'a> Elab<'a> {
 
     /// Whether `n` is a function defined that gives a tuple.
     pub(crate) fn tuple_def(&self, n: &str) -> bool {
-        self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.tuple.is_some())
+        self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.gives.as_ref().is_some_and(|t| t.positions().is_some()))
     }
 
     /// Whether the name `n` alone gives a tuple: a variable or parameter that holds one, or a
@@ -390,17 +390,27 @@ impl<'a> Elab<'a> {
         let args = match open {
             true => {
                 let mut c = Items::of(x);
+                self.open_args = Some(true);
                 let a = match rest.params.is_empty() {
                     true => Vec::new(),
                     false => self.inside(|e| e.args(&rest, true, &mut c))?,
                 };
+                self.open_args = None;
                 self.close(&c)?;
                 a
             }
             false => Vec::new(),
         };
+        if args.iter().any(|a| matches!(a, super::elab::Arg::Hole)) {
+            let outer = std::mem::replace(&mut self.input, true);
+            let p = self.partial(&n, &super::defs::sig_of(&d), args, false);
+            self.input = outer;
+            let p = p?;
+            let gives = self.stage_ty(&p);
+            return Ok((p, gives));
+        }
         self.used.push(n.clone());
-        let gives = match (&d.tuple, &d.value) {
+        let gives = match (&d.gives, &d.value) {
             (Some(t), _) => t.clone(),
             (None, Some(_)) => Ty::Num,
             (None, None) => Ty::Group,
@@ -418,7 +428,8 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// Whether the tuple `p` gives reads the input of the step: one of its positions does.
+    /// Whether the tuple or function value `p` gives reads the input of the step: one of the
+    /// tuple's positions does, or the call that gives it takes the input.
     pub(crate) fn tuple_reads(&self, p: &Pipe) -> bool {
         match p {
             Pipe::Tuple(ps) => ps.iter().any(|(q, t)| match t {
@@ -430,6 +441,7 @@ impl<'a> Elab<'a> {
             }),
             Pipe::Index(t, _) => self.tuple_reads(t),
             Pipe::App(Fun::Def(c), args) => c.def.step && args.len() <= c.def.params.len(),
+            Pipe::Apply(a) => a.takes_input,
             Pipe::Seq(ps) => !ps.first().is_some_and(starts_with_value),
             _ => false,
         }
@@ -483,6 +495,7 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse], bound: &mut Vec<
         Pipe::Unpack(x, q) => Pipe::Unpack(x.clone(), Arc::new(fill(q, params, bound))),
         Pipe::Expanded(m) => Pipe::Expanded(Box::new(super::ast::Expanded { args: all(&m.args, bound), steps: all(&m.steps, bound), ..(**m).clone() })),
         Pipe::FnValue(q) => Pipe::FnValue(Arc::new(fill(q, params, bound))),
+        Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| Ok::<_, ()>(fill(q, params, &mut Vec::new()))).unwrap())),
         Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) => p.clone(),
     }
 }

@@ -1,0 +1,245 @@
+# Partial application (docs/lang/evaluation.md section 8): a call whose written arguments
+# and input do not fill its parameters gives the function value of the ones left.
+# A built-in in a step: (fix 2) on the input gives pipe->group, which use applies.
+(import "default")
+(def (use h:pipe->group) (h drop_identities))
+(parse "x + 0") | (fix 2) | use | main | show
+
+# expect value: x
+
+# ---
+# A def in a step: the written argument fills x, the input g, p is left.
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def (f2 h:pipe->group) (h drop_identities))
+(parse "x + 0") | (f1 3) | f2 | main | show
+
+# expect stderr: 3
+# expect value: x
+
+# ---
+# A function written alone after | takes the input as its last parameter.
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def (f3 h:num->pipe->group) (h 5 drop_identities))
+(print ((parse "x") | f1) (f1 3) f1)
+(parse "x + 0") | f1 | f3 | main | show
+
+# expect stderr: num->pipe->group pipe->pipe (f1 x:num p:pipe g:group) group
+# expect stderr: 5
+# expect value: x
+
+# ---
+# A pipeline may end with a function value; so may the program.
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(parse "x") | (f1 3)
+
+# expect value: function
+
+# ---
+# With no input at the top level, a function alone is its function value.
+(import "default")
+rewrite
+
+# expect value: function
+
+# ---
+# A partial application passed to a function-typed parameter and called there, the call's
+# input filling the last parameter.
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def (call2 h:num->pipe->group->group g:group) g | (h 7 drop_identities))
+(parse "x + 0") | (call2 f1) | main | show
+(parse "y * 1") | (call2 (f1)) | main | show
+
+# expect stderr: 7
+# expect stderr: 7
+# expect value: y
+
+# ---
+# A function value called with fewer arguments than it takes gives the rest.
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+h:num->pipe->group->group = f1
+k:pipe->group->group = (h 2)
+(parse "x + 0") | (k drop_identities) | main | show
+(print h k)
+
+# expect stderr: 2
+# expect stderr: h:num->pipe->pipe k:pipe->pipe
+# expect value: x
+
+# ---
+# Parameters of several types: a number, a function of a text, a tuple; the tuple given
+# fills the last.
+(import "default")
+(def (mix n:num h:text->group t:(num, num)) (h "x + 0") | (print n (index 0 t)))
+(def (feed f:(text->group)->group) (f parse))
+(1, 2) | (mix 5) | feed | main | show
+
+# expect stderr: 5 1
+# expect value: (x + 0)
+
+# ---
+# parse alone with no input is text->group, given to mix as a written argument.
+(import "default")
+(def (mix n:num h:text->group t:(num, num)) (h "x + 0") | (print n (index 1 t)))
+(3, 4) | (mix 1 parse) | main | show
+
+# expect stderr: 1 4
+# expect value: (x + 0)
+
+# ---
+# Numbers: 3 fills n, the last parameter of add, which leaves num->num.
+(def (add k n:num) n + k)
+(def (apply1 f:num->num) (f 10))
+3 | add | apply1
+
+# expect value: 13
+
+# ---
+# The next step does not take the function value: the error says how many arguments the call got.
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def (f2 g:group) g)
+(parse "x") | (f1 3) | f2
+
+# expect error: f1 got 2 of its 3 arguments, so it gives pipe->group; f2 takes g:group
+
+# ---
+(import "default")
+(parse "x") | (best 1 fix)
+
+# expect error: fix got 1 of its 3 arguments, so it gives num->pipe->group; best takes p:pipe...
+
+# ---
+# The input fills the last parameter, which must take it.
+(import "default")
+(def (mix n:num h:text->group t:(num, num)) (h "x + 0") | (print n (index 0 t)))
+parse | (mix 1 (2, 3))
+
+# expect error: parse got 0 of its 1 argument, so it gives text->group; mix takes t:(num, num)
+
+# ---
+# A def whose body gives a function value gives it: h takes x and its input and gives
+# pipe->group, which the next step takes.
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def (h x) (f1 x))
+(def (mk) (parse "x + 0") | (f1 3))
+(def (use f:pipe->group) (f drop_identities))
+(print h mk ((parse "x") | (h 4)))
+(parse "y * 1") | (h 5) | use | main | show
+mk | use | main | show
+
+# expect stderr: (h x:num g:group) pipe->group (mk g:group) pipe->group pipe->group
+# expect stderr: 5
+# expect stderr: 3
+# expect value: x
+
+# ---
+# A function's parameters are part of its type: h takes num and group and gives
+# pipe->group, num->group->(pipe->group); v | h fills the group and gives num->(pipe->group),
+# applied by use3 to 9, and h2 alone after | gives pipe->group.
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def (h x) (f1 x))
+(def (h2 g:group) g | (f1 3))
+(def (use f:pipe->group) (f drop_identities))
+(def (use3 f:num->(pipe->group)) (f 9) | use)
+(print h2 ((parse "x") | h) ((parse "x") | h2))
+(parse "x + 0") | h | use3 | main | show
+(parse "y * 1") | h2 | use | main | show
+
+# expect stderr: (h2 g:group) pipe->group num->(pipe->group) pipe->group
+# expect stderr: 9
+# expect stderr: 3
+# expect value: y
+
+# ---
+# A written type with a function result in parentheses: a function variable, a parameter, and
+# one inferred from where it is passed.
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def (h x) (f1 x))
+(def (h2 g:group) g | (f1 3))
+(def (use f:pipe->group) (f drop_identities))
+(def (use6 f:group->(pipe->group) g:group) g | (f g) | use)
+(def (k6 f g:group) g | (use6 f))
+k:num->group->(pipe->group) = h
+(print k k6)
+(parse "x * 1") | (k 6) | use | main | show
+(parse "x + 0") | (k6 h2) | main | show
+
+# expect stderr: k:num->group->(pipe->group) (k6 f:group->(pipe->group) g:group) group
+# expect stderr: 6
+# expect stderr: 3
+# expect value: x
+
+# ---
+# The next step does not take the function value a def gives, or the partial application of
+# one: the error names the type with its parentheses.
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def (h x) (f1 x))
+(def (f2 g:group) g)
+(parse "x") | h | f2
+
+# expect error: h got 1 of its 2 arguments, so it gives num->(pipe->group); f2 takes g:group
+
+# ---
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def (h x) (f1 x))
+(def (f2 g:group) g)
+(parse "x") | (h 1) | f2
+
+# expect error: (h 1) gives pipe->group; f2 takes g:group
+
+# ---
+# A function of three parameters is not one of two that gives a function.
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def (h x) (f1 x))
+(def (use4 f:num->group->pipe->group g:group) g | (f 1 g drop_identities))
+(parse "x") | (use4 h)
+
+# expect error: use4 takes f:num->group->pipe->group: (use4 f:num->group->pipe->group g:group) group; h is num->group->(pipe->group)
+
+# ---
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def (h x) (f1 x))
+w:num->group->pipe->group = h
+
+# expect error: w holds num->group->pipe->group; h is num->group->(pipe->group)
+
+# ---
+# A def that gives a function value runs as one of its own.
+(import "default")
+(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def @inline (h x) (f1 x))
+
+# expect error: def @inline (h x): a function that gives a function value is a run of its own, so it cannot be @inline or a let
+
+# ---
+# A local variable holds a function value only with its type written.
+(import "default")
+x = ((parse "x") | (fix 2))
+
+# expect error: ((parse "x") | (fix 2)) gives pipe->group, a function value: a variable holds one where its type is written, as in x:pipe->group = ...
+
+# ---
+# Inference: a parameter called with arguments takes them in order, its result from where
+# the call stands; one passed where a function type is taken gets that type.
+(import "default")
+(def (k h) (h 3 drop_identities))
+(def (k2 h) (call3 h))
+(def (call3 h:num->pipe->group) (h 4 drop_identities))
+(print k k2)
+(parse "x + 0") | fix | k | main | show
+(parse "y * 1") | fix | k2 | main | show
+
+# expect stderr: (k h:num->pipe->group) group (k2 h:num->pipe->group) group
+# expect value: y

@@ -53,6 +53,74 @@ pub enum Pipe {
     /// `(a, b, ...) = t`: each local variable bound to its position of the tuple `t`, the input
     /// passing on.
     Unpack(std::sync::Arc<[Slot]>, std::sync::Arc<Pipe>),
+    /// A function applied to fewer arguments than it takes, or a function value applied to
+    /// arguments (`docs/lang/evaluation.md` section 8).
+    Apply(std::sync::Arc<Apply>),
+}
+
+/// A function applied to the arguments written and, where `takes_input`, the step's input:
+/// the parameters left (`holes`) make the function value the step gives; a function value
+/// applied so that none are left gives its result.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Apply {
+    /// A named function: its call with each parameter not written read as `Slot::Given(k)`,
+    /// `k` the position among `holes`; or the function value applied (`Head::Value`).
+    pub head: Head,
+    /// The parameters left after the arguments written, in order, the input last when it is
+    /// one of them.
+    pub holes: Vec<Param>,
+    /// The step's input fills the last of `holes`.
+    pub takes_input: bool,
+    /// What the function gives once every parameter is filled.
+    pub result: Ty,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Head {
+    /// The call with every parameter, the call as written (`(f1 3)`), how many parameters it
+    /// takes, and whether the last hole is the group the call runs on rather than an argument.
+    Call { call: Pipe, written: Pipe, arity: usize, on_set: bool },
+    /// A function value (a parameter, a function variable) and the arguments written for its
+    /// first parameters, with their types.
+    Value(Pipe, Vec<(Pipe, Ty)>),
+}
+
+impl Apply {
+    /// The type of what the step gives: the function of the parameters left, or the result.
+    pub fn gives(&self) -> Ty {
+        let left = self.holes.len() - usize::from(self.takes_input);
+        Ty::function(&self.holes[..left].iter().map(|p| p.ty.clone()).collect::<Vec<_>>(), self.result.clone())
+    }
+
+    /// The function's name, for errors.
+    pub fn name(&self) -> String {
+        match &self.head {
+            Head::Call { written: Pipe::App(Fun::Builtin(b), _), .. } => b.name.to_string(),
+            Head::Call { written: Pipe::App(Fun::Def(c), _), .. } => c.def.name.clone(),
+            Head::Call { written, .. } => show(written),
+            Head::Value(f, _) => show(f),
+        }
+    }
+
+    /// `f` on each term inside, the rest as it is.
+    pub fn map<E>(&self, mut f: impl FnMut(&Pipe) -> Result<Pipe, E>) -> Result<Apply, E> {
+        let head = match &self.head {
+            Head::Call { call, written, arity, on_set } => Head::Call { call: f(call)?, written: f(written)?, arity: *arity, on_set: *on_set },
+            Head::Value(h, args) => Head::Value(f(h)?, args.iter().map(|(q, t)| Ok((f(q)?, t.clone()))).collect::<Result<_, E>>()?),
+        };
+        Ok(Apply { head, ..self.clone() })
+    }
+
+    /// How many arguments it got, the input among them, and how many it takes: `got 2 of its
+    /// 3 arguments`.
+    pub fn got(&self) -> String {
+        let all = match &self.head {
+            Head::Call { arity, .. } => *arity,
+            Head::Value(_, args) => args.len() + self.holes.len(),
+        };
+        let got = all - self.holes.len() + usize::from(self.takes_input);
+        format!("got {got} of its {all} argument{}", if all == 1 { "" } else { "s" })
+    }
 }
 
 /// A variable or parameter, resolved when parsed.
@@ -68,6 +136,9 @@ pub enum Slot {
     /// pipeline argument runs where the call is written, a numeric one gives the value it had
     /// at the call.
     Param(usize, String),
+    /// The argument a function value was given for its parameter `k` (`Apply::holes`), in the
+    /// run of the call it completes.
+    Given(usize),
 }
 
 /// What a local variable holds.
@@ -218,6 +289,18 @@ impl Pipe {
                 }
             }
             Pipe::Index(q, _) | Pipe::Unpack(_, q) => f(q),
+            Pipe::Apply(a) => match &a.head {
+                Head::Call { call, .. } => call.each(f),
+                Head::Value(h, args) => {
+                    f(h);
+                    for (q, t) in args {
+                        match t.is_expr() || matches!(t, Ty::Num) {
+                            true => q.each_in_expr(f),
+                            false => f(q),
+                        }
+                    }
+                }
+            },
             Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) | Pipe::FnValue(_) => {}
         }
     }
@@ -253,6 +336,7 @@ pub fn starts_with_value(p: &Pipe) -> bool {
         Pipe::Expanded(m) if m.is_call() => m.steps.first().is_some_and(starts_with_value),
         Pipe::App(Fun::Def(c), _) => !c.def.step,
         Pipe::App(Fun::Builtin(b), _) => b.sig.kind() == super::types::Kind::FromText,
+        Pipe::Apply(a) => !a.takes_input,
         _ => false,
     }
 }
@@ -265,7 +349,7 @@ pub fn value_ty(p: &Pipe) -> Option<Ty> {
         Pipe::Tuple(ps) => Some(Ty::Tuple(ps.iter().map(|(_, t)| t.clone()).collect())),
         Pipe::Var(Slot::Local(_, Holds::Tuple(t))) => Some((**t).clone()),
         Pipe::Index(t, i) => value_ty(t)?.positions()?.get(*i).cloned(),
-        Pipe::App(Fun::Def(c), _) => c.def.tuple.clone(),
+        Pipe::App(Fun::Def(c), _) => c.def.gives.clone(),
         Pipe::App(Fun::Builtin(b), _) => b.sig.result.positions().map(|_| b.sig.result.clone()),
         Pipe::Seq(ps) => ps.iter().rev().find(|q| !passes_on(q)).and_then(value_ty),
         _ => None,
@@ -454,6 +538,10 @@ pub fn show(p: &Pipe) -> String {
         Pipe::Expanded(m) if m.args.is_empty() => m.head.to_string(),
         Pipe::Expanded(m) => form(m.head, &m.args.iter().map(|a| if m.is_call() { stage(a) } else { show(a) }).collect::<Vec<_>>()),
         Pipe::FnValue(q) => show(q),
+        Pipe::Apply(a) => match &a.head {
+            Head::Call { written, .. } => show(written),
+            Head::Value(h, args) => form(&show(h), &args.iter().map(|(q, t)| show_value_arg(q, t)).collect::<Vec<_>>()),
+        },
         Pipe::Tuple(ps) => format!("({})", ps.iter().map(|(q, t)| if t.is_expr() { show_expr(q, 1) } else { stage(q) }).collect::<Vec<_>>().join(", ")),
         Pipe::Index(q, i) if is_input(q) => format!("(index {i})"),
         Pipe::Index(q, i) => format!("(index {i} {})", show_tuple_input(q)),
@@ -468,6 +556,7 @@ pub fn show(p: &Pipe) -> String {
             if all.is_empty() { c.def.name.clone() } else { form(&c.def.name, &all) }
         }
         Pipe::Var(Slot::Param(_, n) | Slot::Local(n, _)) | Pipe::Name(n) => n.clone(),
+        Pipe::Var(Slot::Given(k)) => format!("#{k}"),
         Pipe::Text(t) => quoted(t),
         Pipe::Bind(Slot::Local(n, Holds::Num), e) => format!("{n} = {}", show_assigned(e)),
         Pipe::Bind(Slot::Local(n, Holds::Group), q) => format!("{n} = {}", bound(q, show(q))),
@@ -476,6 +565,15 @@ pub fn show(p: &Pipe) -> String {
         Pipe::Bind(Slot::Global(i), v) => format!("{} = {}", var(*i).name, show_assigned(v)),
         Pipe::Bind(Slot::Param(..), _) => unreachable!("a parameter is not assigned"),
         e => show_expr(e, 1),
+    }
+}
+
+/// The argument `q` of type `t` of a function value.
+fn show_value_arg(q: &Pipe, t: &Ty) -> String {
+    match (t, q) {
+        (Ty::Num | Ty::Text, q) => show_arg(q),
+        (_, Pipe::Var(Slot::Local(n, _))) => n.clone(),
+        (_, q) => stage(q),
     }
 }
 
