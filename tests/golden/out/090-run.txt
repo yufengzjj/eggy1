@@ -1,0 +1,7 @@
+==== command
+eggy1 run
+==== exit
+2
+==== stdout
+==== stderr
+usage: eggy1 run FILE.pipe | eggy1 run -e SOURCE | eggy1 run -

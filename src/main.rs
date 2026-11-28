@@ -2,6 +2,10 @@ use clap::{CommandFactory, FromArgMatches};
 use eggy1::{Cli, cli, lang};
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "run") {
+        std::process::exit(cli::run(&args[2..]));
+    }
     let matches = Cli::command().get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     let given = matches.value_source("passes") == Some(clap::parser::ValueSource::CommandLine);

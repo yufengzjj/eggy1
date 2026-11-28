@@ -2,6 +2,8 @@
 
 `--passes` 的值是若干**项**。命令行把每一项写成程序源文本里的一项（下表），排在 `(import "default")`、`-n`、`-m`、`-i` 的赋值之后、化简的语句之前（《[管线语言](lang/README.md)》 第 1 节）；`NAME=VALUE`、`pipeline=P`、`off=a,b` 这样的项只是命令行的简写。
 
+`eggy1 run FILE.pipe` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`eggy1 run -e SOURCE` 执行一段源代码字符串，`eggy1 run -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数、文本照写，`none` 写成 `none`，组的每个元素按程序的 `num_type` 写成中缀、一行一个，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
+
 ## 1. 分项
 
 - `;` 总是分项。
