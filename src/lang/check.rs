@@ -123,7 +123,7 @@ pub(crate) struct Uses {
     pub(crate) saved: Vec<String>,
     /// The first group variable read where nothing can have bound it before.
     pub(crate) unsaved: Option<String>,
-    /// Every group variable read, also by `pre_done` (`t0`, which it may find unbound).
+    /// Every group variable read.
     pub(crate) reads: Vec<String>,
     /// The assignments that end their sequence, so change nothing.
     pub(crate) idle_assign: Vec<String>,
@@ -272,9 +272,7 @@ impl Uses {
         };
         match b.name {
             "show" | "parse" => args.iter().for_each(|a| self.walk(a)),
-            "pre_done" => self.seen("t0"),
             "save" => self.bound(name(0)),
-            "label" => self.read(name(0)),
             "union" => args.iter().for_each(|p| self.walk(p)),
             "first" => {
                 self.walk(&args[0]);
@@ -283,10 +281,6 @@ impl Uses {
             "best" => {
                 args[1..].iter().for_each(|p| self.walk(p));
                 self.expr(&args[0]);
-            }
-            "fix" | "wins" => {
-                self.expr(&args[0]);
-                self.repeated(&args[1]);
             }
             "if" => {
                 self.expr(&args[0]);
@@ -316,7 +310,7 @@ impl Uses {
                 e => self.expr(e),
             }),
             "scope" => self.walk(&args[0]),
-            "tag" | "smaller" | "origin" => self.walk(&args[1]),
+            "tag" | "origin" => self.walk(&args[1]),
             "regions" => {
                 self.repeated(&args[0]);
                 self.repeated(&args[1]);
@@ -332,8 +326,9 @@ impl Uses {
     /// The function arguments of a call of `b`, which may run any number of times.
     fn functions(&mut self, b: &super::builtins::Builtin, args: &[Pipe]) {
         for (i, a) in args.iter().enumerate() {
-            match b.sig.param(i) {
-                p if p.ty.is_step() => self.repeated(a),
+            match (b.sig.param(i), a) {
+                (p, _) if p.ty.is_step() => self.repeated(a),
+                (p, Pipe::Name(r)) if p.ty == super::types::Ty::Group => self.read(r),
                 _ => {}
             }
         }

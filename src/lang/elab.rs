@@ -2665,6 +2665,10 @@ mod tests {
                     let Pipe::App(_, args) = parse(&format!("(filter {call})")).unwrap_or_else(|e| panic!("{call}: {e}")) else { panic!("{call}") };
                     args[0].clone()
                 }
+                false if s.result.positions().is_some() => match parse(&format!("{call} | (index 0)")).unwrap_or_else(|e| panic!("{call}: {e}")) {
+                    Pipe::Seq(ps) => ps[0].clone(),
+                    p => panic!("{call}: {p:?}"),
+                },
                 false => parse(&call).unwrap_or_else(|e| panic!("{call}: {e}")),
             };
             match &p {

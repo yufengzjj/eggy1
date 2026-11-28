@@ -41,10 +41,10 @@ restarts = 2            # -m
 iter_limit = 10         # -i
 trace = 1               # 只在 --trace 时
 <--passes 的各项写成的源文本>（《[命令行和 --passes](../cli.md)》）
-(parse "EXPR") | simplify | time_limit = none | (if was_cut (print "time limit reached: ...")) | main | show
+(parse "EXPR") | simplify | main | show
 ```
 
-`eggy1` 打印程序给出的文本。bench 的子进程、测试写同样的程序（没有截断提示那两步）；`fuzz --prepass` 写 `(parse "EXPR") | (prepass prepass_steps)`。
+`eggy1` 打印程序给出的文本。运行是否因时限截断（开关 `cut` 开着时有一步过了截止时刻被跳过）是运行的结果，不是语言里能读的值：`lang::run`、`lang::execute` 的返回值里带着它（`cut`），`eggy1` 截断时在 stderr 写 `time limit reached: ...`，bench 据此记 `cut`。bench 的子进程、测试写同样的程序；`fuzz --prepass` 写 `(parse "EXPR") | (prepass prepass_steps)`。
 
 `--show-passes` 先打印一行注释 `# The program: <上面的程序，EXPR 照写>`，再打印 `--passes` 写法的全部设置（从 `--passes` 的项开始），所以它的输出可以原样传给 `--passes`。`--show-builtins` 按调用方式列出全部内置函数的签名和说明（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节），最后列出 `def` 的签名：`default.pipe` 的（`cand`、`simplify`）一组，`--passes` 里有 `def` 时再一组。
 

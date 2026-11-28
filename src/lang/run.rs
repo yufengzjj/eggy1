@@ -50,10 +50,19 @@ impl Top {
 }
 
 /// What a program gave: the value of its last top-level statement (none when that is a
-/// definition or an assignment), and the warnings of reading it.
+/// definition or an assignment), whether a step was skipped past a time limit with the switch
+/// `cut` on, and the warnings of reading it.
 pub struct Outcome {
     pub value: Option<Value>,
+    pub cut: bool,
     pub warnings: Vec<String>,
+}
+
+/// What running a program gave: the value of its last top-level statement, and whether a step
+/// was skipped past a time limit with the switch `cut` on.
+pub struct Ran {
+    pub value: Option<Value>,
+    pub cut: bool,
 }
 
 /// Reads, checks and runs the program `source`; `globals` are `NAME = VALUE` assignments
@@ -62,23 +71,23 @@ pub fn run(source: &str, globals: &[(&str, &str)]) -> Result<Outcome, String> {
     let mut prog = Program::new();
     prog.read(source)?;
     let (passes, warnings) = prog.finish()?;
-    let value = execute(&passes, globals)?;
-    Ok(Outcome { value, warnings })
+    let Ran { value, cut } = execute(&passes, globals)?;
+    Ok(Outcome { value, cut, warnings })
 }
 
 /// Runs the program `p` read before (`run`).
-pub fn execute(p: &Passes, globals: &[(&str, &str)]) -> Result<Option<Value>, String> {
+pub fn execute(p: &Passes, globals: &[(&str, &str)]) -> Result<Ran, String> {
     execute_then(p, globals, || ()).map(|(v, ())| v)
 }
 
 /// `execute`, then `f` in the program's outermost scope, where its global variables still
 /// have the values it gave them.
-pub fn execute_then<R>(p: &Passes, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Option<Value>, R), String> {
+pub fn execute_then<R>(p: &Passes, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
     host::start();
     host::set_current(p);
     clear_failed();
     scoped(|| {
-        let lex = Lex::new("", None);
+        let lex = Lex::new(None);
         let mut set = Vec::new();
         for (name, val) in globals {
             let step = parsing(&mut p.globals.clone(), || parse_assign(name, val))?;
@@ -89,9 +98,7 @@ pub fn execute_then<R>(p: &Passes, globals: &[(&str, &str)], f: impl FnOnce() ->
         let (mut last, mut value) = (Gives::Nothing, None);
         for t in &p.program {
             if settings() != at {
-                let moved = env.moved.get();
                 env = top_env(p, &lex);
-                env.moved.set(moved);
                 at = settings();
             }
             match t.gives {
@@ -111,7 +118,7 @@ pub fn execute_then<R>(p: &Passes, globals: &[(&str, &str)], f: impl FnOnce() ->
             last = t.gives;
         }
         let value = if last == Gives::Nothing { None } else { value };
-        Ok((value, f()))
+        Ok((Ran { value, cut: host::cut() }, f()))
     })
 }
 
@@ -124,7 +131,7 @@ pub(crate) fn within<R>(p: &Passes, f: impl FnOnce() -> R) -> R {
 /// `p.prepass()` on `input` at width `w` (`signed` as in `linear_mba::Ctx`), after the program `p`.
 #[cfg(test)]
 pub(crate) fn prepass_of(p: &Passes, input: host::Cand, w: u32, signed: Option<bool>) -> Result<Vec<host::Cand>, host::Error> {
-    within(p, || super::eval::run(&p.prepass(), vec![input.clone()], &Env::with(p, w, signed, false, input.term())))
+    within(p, || super::eval::run(&p.prepass(), vec![input.clone()], &Env::with(p, w, signed, false)))
 }
 
 /// The value the program `source` gives.
@@ -144,7 +151,7 @@ fn top_env<'a>(p: &'a Passes, lex: &std::rc::Rc<Lex>) -> Env<'a> {
     let ty = host::num_type();
     let signed = host::NumType::from_name(ty).map(|t| t.signed);
     let trace = !matches!(get(TRACE), 0 | NONE);
-    let env = Env::with(p, host::width_of(ty), signed, trace, "");
+    let env = Env::with(p, host::width_of(ty), signed, trace);
     env.lex.replace(lex.clone());
     env
 }

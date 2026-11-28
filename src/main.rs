@@ -10,7 +10,7 @@ fn main() {
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     let given = matches.value_source("passes") == Some(clap::parser::ValueSource::CommandLine);
     let runs = !(cli.show_builtins || cli.show_passes || cli.expr.trim().is_empty());
-    let statement = runs.then(|| cli::statement(&cli.expr, true));
+    let statement = runs.then(|| cli::statement(&cli.expr));
     let (passes, warnings, text) = cli::parse(&cli, statement.as_deref()).unwrap_or_else(|e| {
         eprintln!("error: invalid value '{}' for '--passes <PASSES>': {e}\n\nFor more information, try '--help'.", cli.passes);
         std::process::exit(2)
@@ -34,7 +34,7 @@ fn main() {
         return;
     }
     if cli.show_passes {
-        println!("# The program: {}\n{passes:#}", cli::one_line(&format!("{text}{}", cli::statement("EXPR", true))));
+        println!("# The program: {}\n{passes:#}", cli::one_line(&format!("{text}{}", cli::statement("EXPR"))));
         return;
     }
     if cli.expr.is_empty() {
@@ -49,11 +49,14 @@ fn main() {
         eggy1::stats::enable();
     }
     let result = lang::execute(&passes, &[]);
+    if result.as_ref().is_ok_and(|r| r.cut) {
+        eprintln!("time limit reached: the result is the smallest form found by then");
+    }
     if cli.stats {
         eprint!("{}", eggy1::stats::report(&eggy1::stats::take()));
     }
     match result {
-        Ok(Some(lang::Value::Text(v))) => println!("\n{v}"),
+        Ok(lang::Ran { value: Some(lang::Value::Text(v)), .. }) => println!("\n{v}"),
         Ok(_) => {
             eprintln!("error: the program gave no text");
             std::process::exit(1)

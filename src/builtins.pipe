@@ -55,8 +55,6 @@
 (extern @timed (best k:num p:pipe... g:group) group)
 # The first result that is not empty and differs from the input, else the input.
 (extern @timed (first p:pipe... g:group) group)
-# p repeated at most n times while the first element changes.
-(extern @timed (fix n:num p:pipe g:group) group)
 # a where c holds for the input, else b (id when left out).
 (extern @timed (if c:group->num a:pipe b:pipe? g:group) group)
 # a, and where c holds for its result, b on the same input, taken when no larger.
@@ -65,18 +63,16 @@
 (extern @timed (smallest p:pipe g:group) group)
 # p on one shared context of memos; a scope.
 (extern @timed (scope p:pipe g:group) group)
+# The group p gives, and which passes gave a form a choice among forms kept while p ran: 1 for clustered, 2 for wide_blocks, added.
+(extern (used p:pipe g:group) (group, num))
 # Each element that is a linear region rebuilt by p with its atom leaves rebuilt by sub, else its operands rebuilt by sub.
 (extern @timed (regions sub:pipe p:pipe g:group) group)
 # p, then sub on its first element where it changed an arithmetic leaf of a bitwise operation, kept when smaller.
 (extern @timed (again sub:pipe p:pipe g:group) group)
-# p timed as n/run; a changed first element is counted in n/won and gets origin n.
+# p timed as n/run; a changed first element is counted in n/won and n/won/ORIGIN, the nodes it saved in n/gain, and gets origin n.
 (extern @timed (tag n:name p:pipe g:group) group)
 # p with origin n on every element, timed as pre/n/made (a pre-pass term, cand).
 (extern @timed (origin n:name p:pipe g:group) group)
-# p taken only when its first element is smaller than the input's, with origin n.
-(extern @timed (smaller n:name p:pipe g:group) group)
-# p repeated while a smaller inside takes a result, until n are taken.
-(extern @timed (wins n:num p:pipe g:group) group)
 # The elements c holds for, each taken alone.
 (extern (filter c:term->num g:group) group)
 # Binds the group variable r to the group (r = id).
@@ -114,8 +110,8 @@
 (extern (settle g:group) group)
 # The empty group once the rewrites budget is used up, else the input.
 (extern (within g:group) group)
-# The end of the pre-pass: counts the elements kept and gives them origins pre/NAME.
-(extern (pre_done g:group) group)
+# The end of the pre-pass from the input t0: counts the elements kept and gives them origins pre/NAME.
+(extern (pre_done t0:group g:group) group)
 
 # Texts.
 
@@ -258,34 +254,18 @@
 (extern (mixed t:term?) num)
 # The pre-pass p changes it.
 (extern (rebuilds p:pipe t:term?) num)
-# The last fix stopped at its count with the first element still changing.
-(extern (moved g:group) num)
-# A step of the program was skipped past the time limit with the switch cut on.
-(extern (was_cut g:group) num)
-# It is the input of the run.
-(extern (input t:term?) num)
 # At most tiny_size nodes.
 (extern (tiny t:term?) num)
 # At most split_size nodes.
 (extern (fits_split t:term?) num)
-# wide_blocks gave a kept form in the passes that made some element.
-(extern (used_wide g:group) num)
-# clustered gave a kept form in the passes that made some element.
-(extern (used_clustered g:group) num)
-# The passes that made it made at most unclustered_after uncached rewrite calls.
-(extern (few_rewrites t:term?) num)
 # The whole term has a smaller T-function form.
 (extern (replaceable t:term?) num)
-# It comes from a rebuild with abstracted subterms.
-(extern (abstracted t:term?) num)
 # It is a linear region without leaves.
 (extern (no_leaves t:term?) num)
 # It is a linear region of more than max_leaves leaves.
 (extern (wide t:term?) num)
 # It has a bitwise operation with a constant operand.
 (extern (const_bitwise t:term?) num)
-# The run rebuilds a linear cofactor of poly_mba.
-(extern (cofactor g:group) num)
 
 # Candidates of a group, as an argument a function takes as term? (main, (main r) is
 # (index 0 r), is defined in the language's prelude).

@@ -22,17 +22,12 @@ pub struct Env<'a> {
     pub(crate) w: u32,
     pub(crate) signed: Option<bool>,
     pub(crate) trace: bool,
-    /// The run's input, group variables and arguments; those of the call where a pipeline argument
+    /// The run's group variables and arguments; those of the call where a pipeline argument
     /// is written while it runs.
     pub(crate) lex: RefCell<Rc<Lex>>,
-    pub(crate) moved: Cell<bool>,
-    /// Results the `smaller` inside the innermost `wins` took.
-    pub(crate) wins: Cell<usize>,
     /// Set inside a `regions`: the `won` its `best` would count, left for `regions` to count
     /// with the form it builds.
     pub(crate) deferred: RefCell<Option<Option<Won>>>,
-    /// The run rebuilds a linear cofactor of `poly_mba`.
-    pub(crate) cofactor: bool,
     /// The runs of the enclosing `scope`s, innermost last.
     pub(crate) ctxs: RefCell<Vec<Ctx>>,
 }
@@ -98,9 +93,8 @@ impl In<'_> {
 }
 
 /// What a function value or pipeline argument takes along from the run where it is written
-/// (a closure): the run's input and variables and the arguments of the call that run is.
+/// (a closure): the run's variables and the arguments of the call that run is.
 pub(crate) struct Lex {
-    pub(crate) input: String,
     /// The group variables (`(save R)`, `R = p`) and function variables (`f = size`); shared
     /// with the caller in the call of an `@inline` function, as `notes` is.
     pub(crate) regs: Rc<RefCell<HashMap<String, Value>>>,
@@ -113,13 +107,13 @@ pub(crate) struct Lex {
 }
 
 impl Lex {
-    pub(crate) fn new(input: &str, frame: Option<Frame>) -> Rc<Lex> {
-        Rc::new(Lex { input: input.to_string(), regs: Default::default(), notes: Default::default(), frame, given: Vec::new() })
+    pub(crate) fn new(frame: Option<Frame>) -> Rc<Lex> {
+        Rc::new(Lex { regs: Default::default(), notes: Default::default(), frame, given: Vec::new() })
     }
 
     /// This run with `given` as the arguments of the function value it calls.
     pub(crate) fn giving(&self, given: Vec<Option<Value>>) -> Rc<Lex> {
-        Rc::new(Lex { input: self.input.clone(), regs: self.regs.clone(), notes: self.notes.clone(), frame: self.frame.clone(), given })
+        Rc::new(Lex { regs: self.regs.clone(), notes: self.notes.clone(), frame: self.frame.clone(), given })
     }
 }
 
@@ -135,9 +129,9 @@ pub(crate) struct Frame {
 }
 
 impl<'a> Env<'a> {
-    pub(crate) fn with(passes: &'a Passes, w: u32, signed: Option<bool>, trace: bool, input: &str) -> Env<'a> {
-        let lex = RefCell::new(Lex::new(input, None));
-        Env { passes, w, signed, trace, lex, moved: Cell::new(false), wins: Cell::new(0), deferred: Default::default(), cofactor: false, ctxs: Default::default() }
+    pub(crate) fn with(passes: &'a Passes, w: u32, signed: Option<bool>, trace: bool) -> Env<'a> {
+        let lex = RefCell::new(Lex::new(None));
+        Env { passes, w, signed, trace, lex, deferred: Default::default(), ctxs: Default::default() }
     }
 
     /// The text `p` gives on `set`: a string literal, or a function that gives a text on its
@@ -437,7 +431,7 @@ impl<'a> Env<'a> {
                     }
                     let caller = self.lex.borrow().clone();
                     let frame = Frame { call: c.clone(), args: args.clone(), caller: caller.clone(), values: arg_values(c, args, set, self) };
-                    let lex = Lex { input: caller.input.clone(), regs: Default::default(), notes: caller.notes.clone(), frame: Some(frame), given: Vec::new() };
+                    let lex = Lex { regs: Default::default(), notes: caller.notes.clone(), frame: Some(frame), given: Vec::new() };
                     bind_args(c, args, &lex, set, &caller, self);
                     let outer = self.lex.replace(Rc::new(lex));
                     let v = self.value(c.def.value.as_ref().expect("a function whose body is an expression"), set);
@@ -497,6 +491,7 @@ impl<'a> Env<'a> {
                 });
             }
             Pipe::Seq(ps) => scoped(|| run_seq(ps, Value::Group(set.to_vec()), self))?,
+            Pipe::App(Fun::Builtin(b), args) => apply(b, args, In::Own(set.to_vec()), self)?,
             p => unreachable!("{p:?} gives no tuple"),
         })
     }
@@ -522,22 +517,20 @@ impl<'a> Env<'a> {
 
     /// The run of a call of `c` on `set`, with its own group variables and the call's arguments.
     fn call_env(&self, c: &std::sync::Arc<super::defs::Call>, args: &std::sync::Arc<[Pipe]>, set: &[Cand]) -> Env<'a> {
-        let run = self.run_env(set);
+        let run = self.run_env();
         if !args.is_empty() || c.def.input.is_some() {
             let caller = self.lex.borrow().clone();
             let frame = Frame { call: c.clone(), args: args.clone(), caller: caller.clone(), values: arg_values(c, args, set, self) };
-            let lex = Lex::new(&run.lex.borrow().input, Some(frame));
+            let lex = Lex::new(Some(frame));
             bind_args(c, args, &lex, set, &caller, self);
             run.lex.replace(lex);
         }
         run
     }
 
-    /// The run of a call on `set` without arguments.
-    fn run_env(&self, set: &[Cand]) -> Env<'a> {
-        let input = set.first().map_or_else(String::new, |c| c.term().to_string());
-        let mut run = Env::with(self.passes, self.w, self.signed, self.trace, &input);
-        run.cofactor = self.cofactor;
+    /// The run of a call without arguments.
+    fn run_env(&self) -> Env<'a> {
+        let run = Env::with(self.passes, self.w, self.signed, self.trace);
         if let Some(c) = self.ctxs.borrow().last() {
             run.ctxs.borrow_mut().push(c.narrow(c.w));
         }
@@ -816,7 +809,7 @@ pub(crate) fn go(p: &Pipe, set: Vec<Cand>, env: &Env) -> Steps {
             let caller = env.lex.borrow().clone();
             let values = arg_values(c, args, &set, env);
             let frame = Frame { call: c.clone(), args: args.clone(), caller: caller.clone(), values };
-            let lex = Lex { input: caller.input.clone(), regs: caller.regs.clone(), notes: caller.notes.clone(), frame: Some(frame), given: Vec::new() };
+            let lex = Lex { regs: caller.regs.clone(), notes: caller.notes.clone(), frame: Some(frame), given: Vec::new() };
             let outer = env.lex.replace(Rc::new(lex));
             let out = match &*c.body {
                 Pipe::Seq(ps) if c.def.flat => ps.iter().try_fold(set, |s, p| go(p, s, env)),
@@ -830,7 +823,7 @@ pub(crate) fn go(p: &Pipe, set: Vec<Cand>, env: &Env) -> Steps {
             deeper(|| d.name.clone(), || {
                 // Without arguments or input a call has no frame, and its body is the definition's.
                 if args.is_empty() && d.input.is_none() {
-                    let run = env.run_env(&set);
+                    let run = env.run_env();
                     return scoped(|| go(&d.body, set, &run));
                 }
                 let c = c.latest(args, &env.passes.defs);
@@ -909,10 +902,10 @@ fn capture(body: &std::sync::Arc<Pipe>, lex: &Lex) -> Closure {
         names.into_iter().filter_map(|n| all.get(&n).cloned().map(|v| (n, v))).collect()
     };
     let frame = lex.frame.as_ref().filter(|_| !params.is_empty()).map(|f| match params.iter().all(|i| f.call.def.params[*i].ty == Ty::Num) {
-        true => Frame { caller: Lex::new("", None), ..f.clone() },
+        true => Frame { caller: Lex::new(None), ..f.clone() },
         false => f.clone(),
     });
-    let lex = Lex { input: lex.input.clone(), regs: Rc::new(RefCell::new(regs)), notes: lex.notes.clone(), frame, given: lex.given.clone() };
+    let lex = Lex { regs: Rc::new(RefCell::new(regs)), notes: lex.notes.clone(), frame, given: lex.given.clone() };
     Closure { body: body.clone(), lex: Rc::new(lex) }
 }
 
@@ -963,6 +956,7 @@ fn apply(b: &Builtin, args: &[Pipe], input: In, env: &Env) -> Result<Value, Erro
         Impl::Num(f) => return Ok(Value::Num(f(args, input.slice(), env))),
         Impl::FromText(f) => return f(&env.text_of(&args[0], input.slice())?, env).map(Value::Group),
         Impl::TermText(f) => return Ok(Value::Text(input.slice().first().map(|m| f(m, env)).unwrap_or_default())),
+        Impl::Tuple(f) => return f(args, input.vec(), env),
         _ => input.vec(),
     };
     Ok(Value::Group(match b.imp {
@@ -1068,7 +1062,7 @@ mod tests {
     #[test]
     fn time_limit_ends_with_its_sequence() {
         let passes = Passes::default();
-        let env = Env::prepass(&passes, 32, None, false, "(Var \"x\")");
+        let env = Env::prepass(&passes, 32, None, false);
         let limit = |ms| Pipe::assign(crate::rust_vars::DEADLINE, Pipe::Num(if ms > 0 { ms } else { NONE }));
         let wait = || std::thread::sleep(std::time::Duration::from_millis(5));
         crate::rust_vars::in_default_run(|| {
@@ -1094,7 +1088,7 @@ mod tests {
     #[test]
     fn switches_reach_the_runs_started_inside() {
         let passes = Passes::default();
-        let env = Env::prepass(&passes, 32, None, false, "(Var \"x\")");
+        let env = Env::prepass(&passes, 32, None, false);
         let step = |p: &str| go(&parse_default(p), vec![Cand::new("(Var \"x\")", "input")], &env).unwrap();
         use crate::rust_vars::is_off;
         crate::rust_vars::in_default_run(|| {
@@ -1117,7 +1111,7 @@ mod tests {
         let x = "(Sub (Var \"x\") (Var \"y\"))";
         let run = |spec: &str| {
             let p = Passes::parse(&format!("prepass=main | {spec}")).unwrap();
-            let env = Env::prepass(&p, 32, None, false, x);
+            let env = Env::prepass(&p, 32, None, false);
             PRINTED.with(|l| l.borrow_mut().clear());
             let out = crate::lang::run::within(&p, || go(&p.prepass(), vec![Cand::new(x, "input")], &env).unwrap());
             (out.iter().map(|c| c.origin.clone()).collect::<Vec<_>>(), PRINTED.with(|l| l.take()))
@@ -1140,7 +1134,7 @@ mod tests {
         use crate::rust_vars::RESTARTS;
         let passes = Passes::default();
         let x = "(Sub (Var \"x\") (Var \"y\"))";
-        let env = Env::prepass(&passes, 32, None, false, x);
+        let env = Env::prepass(&passes, 32, None, false);
         let extra = var_index("extra").unwrap();
         crate::lang::run::within(&passes, || {
             go(&parse_default("extra = 0"), vec![Cand::new(x, "input")], &env).unwrap();
@@ -1160,9 +1154,9 @@ mod tests {
     fn restarts_less_one_counts_the_later_rounds() {
         let passes = Passes::default();
         let x = "(Var \"x\")";
-        let env = Env::prepass(&passes, 32, None, false, x);
+        let env = Env::prepass(&passes, 32, None, false);
         let input = || Cand::new(x, "input");
-        let Pipe::App(_, args) = crate::lang::elab::parse("(fix (restarts - 1) id)").unwrap() else { unreachable!() };
+        let Pipe::App(_, args) = crate::lang::elab::parse("(best (restarts - 1) id)").unwrap() else { unreachable!() };
         let count = &args[0];
         let rounds = |m: usize| {
             let cli = crate::Cli { max_restarts: m, ..Default::default() };
@@ -1176,7 +1170,7 @@ mod tests {
     #[test]
     fn a_limit_cuts_the_run_only_with_cut_on() {
         let passes = Passes::default();
-        let env = Env::prepass(&passes, 32, None, false, "(Var \"x\")");
+        let env = Env::prepass(&passes, 32, None, false);
         let step = |p: &str| go(&parse_default(p), vec![Cand::new("(Var \"x\")", "input")], &env).unwrap();
         for on in [false, true] {
             start();
@@ -1206,7 +1200,7 @@ mod tests {
     /// The elements `prepass` gives for `SUB` where `spec` defines it.
     fn prepass_of(spec: &str) -> Vec<Cand> {
         let passes = Passes::parse(spec).unwrap_or_else(|e| panic!("{spec}: {e}"));
-        let env = Env::prepass(&passes, 32, None, false, SUB);
+        let env = Env::prepass(&passes, 32, None, false);
         crate::rust_vars::in_default_run(|| go(&passes.prepass(), vec![Cand::new(SUB, "input")], &env).unwrap())
     }
 
@@ -1229,7 +1223,7 @@ mod tests {
     #[test]
     fn none_as_a_count_is_no_limit() {
         let passes = Passes::default();
-        let env = Env::prepass(&passes, 32, None, false, SUB);
+        let env = Env::prepass(&passes, 32, None, false);
         let Pipe::App(_, args) = crate::lang::elab::parse("(filter none)").unwrap() else { unreachable!() };
         crate::rust_vars::in_default_run(|| assert_eq!(env.times(&args[0], &[]), usize::MAX));
     }
@@ -1238,7 +1232,7 @@ mod tests {
     fn time_limit_skips_only_timed_calls() {
         let passes = Passes::default();
         let x = "(Sub (Or (Var \"x\") (Var \"y\")) (And (Var \"x\") (Var \"y\")))";
-        let env = Env::prepass(&passes, 32, None, false, x);
+        let env = Env::prepass(&passes, 32, None, false);
         let step = |p: &str, set: Vec<Cand>| -> Vec<String> {
             go(&parse_default(p), set, &env).unwrap().iter().map(|c| c.term().to_string()).collect()
         };

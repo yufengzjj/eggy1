@@ -207,7 +207,7 @@ mod tests {
             assert!(is_off("relate") && is_off("semi_peel_shapes"), "the program runs first");
             in_scope(|| {
                 turn_on("relate");
-                let env = crate::lang::eval::Env::prepass(&p, 64, None, false, x().term());
+                let env = crate::lang::eval::Env::prepass(&p, 64, None, false);
                 let r = crate::lang::eval::run(&parse("(if relate id none)").unwrap(), vec![x()], &env).unwrap();
                 assert_eq!(r.len(), 1, "a run inside the program keeps the bindings of its caller");
                 turn_off("tfunc");
@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(steps, ["poly_masked", "semi_grouped", "semi_peel_grouped", "semi_shapes", "semi_pairs", "semi_peel_shapes", "semi_split", "semi_scaled", "semi_bit_split", "semi_short_consts"], "the switches of steps inside passes are defined in default.pipe");
         let only_pipelines: Vec<&str> = p.globals.iter().filter(|i| **i >= RUST_VARS).map(|i| var(*i).name).collect();
         let pre = ["pre_unified", "pre_no_wide", "pre_split_bits", "pre_halve_first", "pre_over_products", "pre_over_const_bitwise", "pre_over_shared_bitwise", "pre_halve_input", "pre_unclustered"];
-        assert_eq!(only_pipelines, [&["extra", "printed"][..], &pre, &["unclustered_relate_leaves", "unclustered_rewrites", "unified_rewrites", "cand_bit_splits", "polish_rewrites", "polish_wins"]].concat());
+        assert_eq!(only_pipelines, [&["extra", "printed"][..], &pre, &["unclustered_relate_leaves", "unclustered_rewrites", "unclustered_after", "unified_rewrites", "cand_bit_splits", "polish_rewrites", "polish_wins"]].concat());
         let mut all = p.clone();
         all.default_globals = 0;
         assert_eq!(all.unread_globals(), Vec::<&str>::new(), "a pipeline reads each variable the Rust code does not");
@@ -279,7 +279,7 @@ mod tests {
         let r = crate::lang::run::within(&p, || {
             swap_read(ReadSet::EMPTY);
             let e = Pipe::global(var_index("memo_contexts").unwrap());
-            let env = crate::lang::eval::Env::prepass(&p, 64, None, false, x().term());
+            let env = crate::lang::eval::Env::prepass(&p, 64, None, false);
             crate::lang::eval::run(&Pipe::app("filter", vec![e]), vec![x()], &env).unwrap();
             swap_read(ReadSet::EMPTY)
         });
@@ -343,7 +343,7 @@ mod tests {
         let plain = Passes::default();
         crate::lang::run::within(&plain, || {
             assert_eq!(limit(Limit::LowbitsMaxTry), 256);
-            crate::lang::eval::run(&parse("lowbits_max_try = 1 | id").unwrap(), vec![t()], &crate::lang::eval::Env::prepass(&plain, 8, None, false, t().term())).unwrap();
+            crate::lang::eval::run(&parse("lowbits_max_try = 1 | id").unwrap(), vec![t()], &crate::lang::eval::Env::prepass(&plain, 8, None, false)).unwrap();
             assert_eq!(limit(Limit::LowbitsMaxTry), 256, "a run ends the bindings made in it");
         });
     }
@@ -405,8 +405,8 @@ mod tests {
         assert_eq!(p.pipeline().to_string(), "lowbits | (best 2 rewrite ((off relate tfunc) | (rebuild rewrite))) | (fix 3 egglog) | polish_factor");
         assert_eq!((after_entry(&p, "keep"), after_entry(&p, "extra")), (1, 0));
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        let p = Passes::parse("pipeline=(smallest (fix restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog later))) | (if !(input main) (tag t (polish polish_steps)) id))").unwrap();
-        assert_eq!(p.pipeline().to_string(), "(smallest (fix restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog later))) | (if !(input main) (tag t (polish polish_steps))))");
+        let p = Passes::parse("pipeline=(smallest (fix restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog later))) | (if !(mixed main) (tag t (polish polish_steps)) id))").unwrap();
+        assert_eq!(p.pipeline().to_string(), "(smallest (fix restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog later))) | (if !(mixed main) (tag t (polish polish_steps))))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(parse_default(&Passes::default().pipeline().to_string()), Passes::default().pipeline());
         assert_eq!(Passes::parse(&format!("prepass={}", Passes::default().prepass())).unwrap().prepass(), Passes::default().prepass());

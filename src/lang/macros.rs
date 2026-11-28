@@ -182,12 +182,12 @@ mod tests {
 
     #[test]
     fn smallest_notes_each_step_that_computes() {
-        let p = parse("(smallest lowbits | id | (save r) | (fix 2 tfunc) | (best 1 unshift id (seq r)) | (if (mixed main) (polish id)))").unwrap();
+        let p = parse("(smallest lowbits | id | (save r) | (scope tfunc) | (best 1 unshift id (seq r)) | (if (mixed main) (polish id)))").unwrap();
         assert_eq!(
             expansion(&p),
-            "(clear s) | lowbits | (note s) | id | (save r) | (fix 2 tfunc | (note s)) | (best 1 (unshift | (note s)) id (seq r)) | (if (mixed main) ((polish id) | (note s))) | (take_min s)"
+            "(clear s) | lowbits | (note s) | id | (save r) | (scope tfunc | (note s)) | (best 1 (unshift | (note s)) id (seq r)) | (if (mixed main) ((polish id) | (note s))) | (take_min s)"
         );
-        assert_eq!(show(&p), "(smallest lowbits | id | (save r) | (fix 2 tfunc) | (best 1 unshift id (seq r)) | (if (mixed main) (polish id)))", "shown as written");
+        assert_eq!(show(&p), "(smallest lowbits | id | (save r) | (scope tfunc) | (best 1 unshift id (seq r)) | (if (mixed main) (polish id)))", "shown as written");
         assert_eq!(p, parse(&show(&p)).unwrap(), "compared as written");
         let one = parse("(smallest (union (prepass id) take_minimal))").unwrap();
         assert_eq!(expansion(&one), "(clear s) | (union ((prepass id) | (note s)) (take_minimal | (note s))) | (take_min s)");

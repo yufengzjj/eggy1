@@ -24,6 +24,11 @@ impl<'a> Elab<'a> {
         self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.gives.as_ref().is_some_and(|t| t.positions().is_some()))
     }
 
+    /// Whether `n` is a built-in function that gives a tuple.
+    fn tuple_builtin(&self, n: &str) -> bool {
+        self.param(n).is_none() && !self.defs.contains_key(n) && super::builtins::get(n).is_some_and(|s| s.result.positions().is_some())
+    }
+
     /// Whether the name `n` alone gives a tuple: a variable or parameter that holds one, or a
     /// function without parameters that gives one and is applied here.
     pub(crate) fn tuple_term_name(&self, n: &str) -> bool {
@@ -36,7 +41,7 @@ impl<'a> Elab<'a> {
         match &x.node {
             Node::Name(n) => self.tuple_term_name(n),
             Node::Tuple(_) => true,
-            Node::Paren(_) => x.head_name().is_some_and(|n| self.tuple_def(n)) || self.index_of_known(x),
+            Node::Paren(_) => x.head_name().is_some_and(|n| self.tuple_def(n) || self.tuple_builtin(n)) || self.index_of_known(x),
             _ => false,
         }
     }
@@ -143,6 +148,11 @@ impl<'a> Elab<'a> {
                 Some((p, ty)) => Err(format!("{} gives {ty}, not a tuple", show(&p))),
                 None => Err(not_tuple(self)),
             },
+            Node::Paren(_) if x.head_name().is_some_and(|n| self.tuple_builtin(n)) => {
+                let p = self.stage(x)?;
+                let ty = value_ty(&p).expect("a call of a function that gives a tuple");
+                Ok((p, ty))
+            }
             Node::Paren(_) if x.head_name().is_some_and(|n| self.tuple_def(n)) => {
                 let n = x.head_name().unwrap().to_string();
                 let mut c = Items::of(x);

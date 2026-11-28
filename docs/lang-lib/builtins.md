@@ -23,7 +23,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 ```
 
 - 类型（作结果还有 `text`：`show`）：`num`（一个数）、`term`（组的一个元素）、`term?`（一个项或 none：作返回类型，或返回数的函数声明成 `term?` 的参数和输入，写成 `(main g)`、`(index i g)`；组从不当作项，要一个组的元素就写 `main`、`index`）、`group`（一个有序集合，元素是项）、`name`（统计名、来源名或记录寄存器名）、`text`（一个字符串，写成字符串字面量）、`any`（只用来格式化的值，见 `print`；只能是最后一个参数 `x:any...`，不是多态），以及函数类型 `A->B`（`A->B->C` 是 `A->(B->C)`）。`pipe` 是 `group->group` 的简写：管线，原样传进去，在函数里运行；两种写法相同，打印成 `pipe`。`group` 写在参数里（不是最后一个）时是一个组变量，调用时写它的名字（`(label r:group g:group) group`）。`TYPE...` 是一个或多个，`TYPE?` 可以省略（`if` 的 `b:pipe?`、`egglog` 的 `label:name?`）。
-- 作参数时，`num` 是调用时对输入求一次值的表达式（`best` 的个数、`fix` 和 `wins` 的次数）；`term->num` 是对每个元素单独求值的条件（`filter`、`any`、`all`）；`group->num` 是对一个组求值的条件（`if` 对输入，`retry` 对 `a` 的结果）。这两种函数类型的参数也写成表达式，就是以隐式输入为参数的函数（《[函数定义](../lang/functions.md)》 第 3 节的隐式输入），所以写法和 `num` 参数一样。内置函数的参数只用 `pipe`、`term->num`、`group->num` 这几种函数类型，其他函数类型的参数还不支持。
+- 作参数时，`num` 是调用时对输入求一次值的表达式（`best` 的个数）；`term->num` 是对每个元素单独求值的条件（`filter`、`any`、`all`）；`group->num` 是对一个组求值的条件（`if` 对输入，`retry` 对 `a` 的结果）。这两种函数类型的参数也写成表达式，就是以隐式输入为参数的函数（《[函数定义](../lang/functions.md)》 第 3 节的隐式输入），所以写法和 `num` 参数一样。内置函数的参数只用 `pipe`、`term->num`、`group->num` 这几种函数类型，其他函数类型的参数还不支持。
 - 最后一个参数是**输入**（`term`、`term?`、`group`，`parse` 的是 `text`），调用少写它时由这一步的输入填入；也可以显式写出（《[函数定义](../lang/functions.md)》 第 3 节）。返回类型写在最后；不写返回类型的声明（`(extern (print x:any...))`、`(extern (assert c:num msg:text))`）没有输入也没有返回值，作一步时原样传下输入。
 - 声明前紧挨着的一行注释是它的说明。
 - 属性：`@timed`：过了截止时刻调用被跳过、原样返回输入（《[变量与作用域](../lang/variables.md)》 第 3 节），不带它的函数照常执行；`@uncounted`：只和 `@timed` 一起写，这次跳过不把运行记为截断，也不计入 `time_limit/skipped`（`note`）；`@switch`：单项 pass，有一个同名的开关变量（《[化简库的变量](variables.md)》 第 1 节）。
@@ -39,18 +39,19 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | `term → term?` | 对每个元素调用；没有结果时去掉这个元素（alternative） |
 | `term → group` | 对每个元素调用，结果组接起来（`prepass`、`reprint`） |
 | `term → num`、`term? → num` | 对一个项求值；none 时得 0（`size`、`mixed` 等形状和性质）；组上报错 |
-| `group → num` | 对整组求值；组为空时得 0（`any`、`all`、`minimal`、`used_wide`、`used_clustered`，以及不看元素的 `moved`、`cofactor`） |
+| `group → num` | 对整组求值；组为空时得 0（`any`、`all`、`minimal`） |
 | `group → term?` | 从整组里取一个元素，没有时为 none（`index`；序言里的 `main`） |
 | `text → group` | 从文本读出组（`parse`） |
 | `term? → text` | 对一个项给出文本；none 时是空文本（`show`） |
 | 没有返回值 | 没有输入，作一步时原样传下输入（`print`、`assert`） |
+| `group → (A, B, ...)` | 对整组，给出元组（`used`） |
 | 运算符 | 没有输入，在所在表达式的输入上对操作数求值 |
 
 声明成 `term` 或 `term?` 的参数和显式输入只收 `(main g)`、`(index i g)`、单独的 `main` 这种项，写一个组（组变量、括号里的管线）报 `size takes t:term?; r is a group — write (main r)`。
 
 解析照签名读参数：`num`、`term->num`、`group->num` 参数是一个 `earg`（数值函数 `any`、`all` 的参数是整个表达式），`group`、`name` 参数是一个名字，`pipe...` 是一个或多个步骤，《[词法和语法](../lang/syntax.md)》 第 2 节末尾说的那种 `pipe` 参数读到 `)` 为止，其他 `pipe` 参数各是一个步骤。位置、参数个数和种类的检查都照签名做（《[检查与警告](../lang/errors.md)》），报错时附上签名。
 
-解析后，每个内置函数的调用（包括 `best`、`fix`、`if` 这些带管线参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时按上表的调用方式交给它输入，再经 Rust 里的一张分派表（`lang::builtins::BUILTINS`，每个声明一项）调用它的实现，运算符的表项由求值直接算（不经函数指针，没有分配）。`seq` 解析成序列，`smallest` 是宏，它们在表里没有实现。测试检查每个声明都有调用方式相符的实现，每个实现都有声明。
+解析后，每个内置函数的调用（包括 `best`、`if` 这些带管线参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时按上表的调用方式交给它输入，再经 Rust 里的一张分派表（`lang::builtins::BUILTINS`，每个声明一项）调用它的实现，运算符的表项由求值直接算（不经函数指针，没有分配）。`seq` 解析成序列，`smallest` 是宏，它们在表里没有实现。测试检查每个声明都有调用方式相符的实现，每个实现都有声明。
 
 解析结果（`lang::ast::Pipe`）只有这几种节点：应用（内置函数或 `def`；返回数的函数写出的输入跟在参数后面，`(size (main r))`；不带参数写在 `print` 里、又求不了值时是函数值）、字面量（数、名字、字符串）、变量的读（全局变量按下标，局部变量按名字并记下它存的是数、组还是函数值，参数按位置）、管线字面量（序列；最后一步返回数时整个序列返回数，`(lowbits | size)`：前面的步骤作为一个作用域在当前运行里跑完，再在它们的结果上求最后一步）、一种绑定 `x = e`（全局变量、局部数变量、组变量、函数变量都是它，种类在解析时由左边和右边的类型定，《[变量与作用域](../lang/variables.md)》 第 5、6 节）、宏展开（《[变量与作用域](../lang/variables.md)》 第 4 节；在调用处展开的 `@inline` 函数也是，如 `main`）和单独写成值的函数（`Pipe::FnValue`，《[函数定义](../lang/functions.md)》 第 8 节）。
 
@@ -63,17 +64,15 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | `a \| b`、`(seq a b ...)` | 依次执行，前一步的值交给后一步（《[求值](../lang/evaluation.md)》 第 2 节）；是作用域。`(seq t)` 是括号里以值开头的管线，从 `t` 开始 | — |
 | `(union a b ...)` | 每个都在同一组输入上运行，输出按分支顺序连起来，去重时留先出现的 | 某支给出空组时只是不贡献 |
 | `(best K a b ...)` | 同 `union`，再按大小排序（同样大小时保持原来的先后），保留最小的 `K` 个，至少 1 个。保留的第一个元素来自某个 alternative 时，记它一次 `won` | — |
-| `(first a b ...)` | 依次运行，返回第一个非空、且与输入不同的结果；都没有就返回输入。"不同"比较项和来源 | — |
-| `(fix N p)` | 重复 `p` 至多 `N` 次，第一个元素不再变化时停；停在次数上（还在变）时 `moved` 为 1 | 输入和结果都空算不变 |
+| `(first a b ...)` | 依次运行，返回第一个非空、且与输入不同的结果；都没有就返回输入。"不同"只比较项 | — |
 | `(if C a)`、`(if C a b)` | 对输入求 `C`，真时运行 `a`，否则运行 `b`（省略时是 `id`） | — |
 | `(retry C a b)` | 运行 `a`；`C` 对 `a` 的结果成立时，在原输入上运行 `b`，`b` 的第一个元素不比 `a` 的大时取 `b` | `b` 给出空组时取 `a`；`a` 给出空组、`b` 不空时取 `b` |
 | `(filter C)` | 对每个元素单独求 `C`，只保留成立的 | — |
 | `(smallest p)` | 宏（《[变量与作用域](../lang/variables.md)》 第 4 节）：运行 `p`；`p` 的文字里计算的步骤给出过比结果的第一个元素严格更小的项时，把其中第一个最小的放到结果最前面（去重） | 结果为空时原样返回 |
-| `(smaller NAME p)` | 运行 `p`，第一个元素严格变小才采用，否则返回输入。采用时来源改为 `NAME`，记 `NAME/won`、`NAME/gain` | 输入或结果为空时返回输入 |
-| `(wins N p)` | 重复 `p`，直到其中的 `smaller` 这一遍没有采用结果，或一共采用了 `N` 次 | `N` 为 0 时不运行 `p`，原样返回 |
-| `(tag NAME p)` | 运行 `p`，记时间 `NAME/run`；第一个元素变了时记 `NAME/won/来源`，来源改为 `NAME` | — |
+| `(tag NAME p)` | 运行 `p`，记时间 `NAME/run`；第一个元素变了时记 `NAME/won` 和 `NAME/won/来源`，变小时把少掉的节点数记进 `NAME/gain`（`--trace` 时打印 `NAME: 原大小 -> 新大小`），来源改为 `NAME` | — |
 | `(origin NAME p)` | 运行 `p`，结果的来源都改为 `NAME`，记时间 `pre/NAME/made` | — |
-| `(scope p)` | `p` 里对同一个项的各 pass 共用一个运行上下文（缓存）；是作用域 | — |
+| `(scope p)` | `p` 里对同一个项的各 pass 共用一个运行上下文（缓存）；是作用域。里面记下的 `used` 位也算在外面的 `scope` 上 | — |
+| `(used p)` | 给出元组 `(p 给出的组, 位)`：`p` 运行期间哪些 pass 给出了形式，`clustered` 是 1，`wide_blocks` 是 2，相加。位记在最里层 `scope` 的运行上下文上（不在 `scope` 里时是 0）：alternative `clustered`、`wide_blocks` 给出形式时、`cluster_regions` 采用分组重建时记下（`memo` 命中时照记，所以和缓存状态无关）；`p` 里没被选中的分支记的也算。`default.pipe` 里 `(def (clustered_bit u:num) ...)`、`(def (wide_bit u:num) ...)` 用算术取出各位 | 空组照常 |
 | `(regions sub p)` | 对每个元素：如果它是一个线性区域，整体用 `p` 的第一个元素、其中的原子叶子用 `sub` 重建；否则对它的操作数用 `sub` | — |
 | `(again sub p)` | 运行 `p`；第一个元素在"位运算的算术叶子"处有变化时，对它再做一次 `sub`，变小才保留 | — |
 | `(save R)` | 《[变量与作用域](../lang/variables.md)》 第 5 节：即 `R = id`；读 `R` 就写 `R`（管线开头、括号里或管线参数里），没绑定时是空组 | — |
@@ -85,7 +84,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | `(print X ...)` | 没有返回值（`(print x:any...)`）：把各个值用空格隔开、换行结尾写到 stderr，输入原样传下。每个值：表达式照 `num` 参数在这一步的输入上求值，写成数（`none` 写 `none`）；字符串原样；组变量和给出组的步骤（`(drop_identities t)`、括号里的管线）写成各元素的中缀，用 `, ` 隔开（常数照最后输出的写法，按这次运行的数值类型）；单独写的函数名照《[求值](../lang/evaluation.md)》 第 4 节的规则：只少输入、这一步又有输入时求值，写成数或组的各元素（`(print rewrite)`）；否则（程序顶层开头没有输入、还少别的参数）是函数值，写它的签名（`(lowbits t:term) term`、`(size t:term?) num`，内置函数、`def`、`let` 一样；函数变量写 `f:term->num`）；其他名字照写。不带 `@timed`，过了截止时刻照样打印 | — |
 | `(egglog LABEL)`、`egglog` | 一轮 egglog：组里所有元素并入一个 e-graph，饱和，提取出一个项。统计计在 `egglog/LABEL` 下 | — |
 
-`tag`、`label`、`smaller`、`origin` 记的统计不影响结果；它们改的来源会影响结果（《[组、元素和管线](../lang/pipeline.md)》 第 1.2 节）。统计键里的名字就是语言里的名字（`polish_factor/run`、`final/polish_factor`、`pass/semi_shapes`），只有复合的键用 `/` 分隔各部分（`pre/NAME/made`、`NAME/won/ORIGIN`）。
+`tag`、`label`、`origin` 记的统计和改的来源都不影响结果（来源只用于统计和 `--trace`，《[组、元素和管线](../lang/pipeline.md)》 第 1.2 节）。统计键里的名字就是语言里的名字（`polish_factor/run`、`final/polish_factor`、`pass/semi_shapes`），只有复合的键用 `/` 分隔各部分（`pre/NAME/made`、`NAME/won/ORIGIN`）。
 
 **`cand`** 不是内置函数，是 `default.pipe` 里的 `@inline @timed` 函数：
 
@@ -94,6 +93,25 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 ```
 
 `(cand pre_unified unified p)` 是预处理的一种重建：开关 `pre_unified` 为 0 时给出空组，否则在 `bit_split_budget = cand_bit_splits` 下运行 `p`（括号里的序列是作用域，预算到此为止），来源都改为 `unified`，记 `pre/unified/made`。开关作为数值参数显式写出，因为语言里不能由名字参数 `n` 拼出变量名 `pre_n`；没有开关的写 `(cand 1 first p)`。
+
+**循环**也不是内置函数，是 `default.pipe` 里递归的 `def`（没有循环的语法）：
+
+```
+(def (fix_then n:num p:pipe rest:pipe)
+  (if (n > 0)
+    (old = id | p | (if (same (main old) main) id (if (n > 1) (fix_then (n - 1) p rest) rest)))
+    rest))
+(def (fix n:num p:pipe) (fix_then n p id))
+(def (smaller n:name p:pipe) (tag n (old = id | p | (if ((any 1) && (size main) < (size (main old))) id old))))
+(def (wins n:num p:pipe) (if (n > 0) (old = id | p | (if ((size main) < (size (main old))) (wins (n - 1) p)))))
+```
+
+- `(fix_then N p rest)` 重复 `p` 至多 `N` 次，第一个元素不再变化时停；第 `N` 次还在变时接着运行 `rest`（`N` 为 0 时直接运行 `rest`）。"不再变化"用 `same` 比较（输入为空时不算不变）。默认 `pipeline` 用它把各轮接起来：`(fix_then 1 first_round (fix_then (restarts - 1) later (fix extra ...)))`，后面的轮只在前面的轮次数用完、结果还在变时运行。
+- `(fix N p)` 是没有后续的 `fix_then`。
+- `(smaller NAME p)` 运行 `p`，第一个元素严格变小才采用，否则返回输入；外面的 `tag` 记时间 `NAME/run`，采用时记 `NAME/won`、`NAME/gain`，来源改为 `NAME`。
+- `(wins N p)` 重复 `p`，一轮让第一个元素变小就再来一轮，至多 `N` 轮；`N` 为 0 时不运行 `p`。
+
+次数在调用时求一次值；嵌套的调用数在运行时的深度上限之内（《[函数定义](../lang/functions.md)》 第 2 节）。过了截止时刻，循环体里带 `@timed` 的调用被跳过，第一个元素不再变化，循环自己停下。
 
 ## 4. 组函数（pass）
 
@@ -112,7 +130,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | `take_minimal` | 第一个被证明最小的元素（`minimal`）；没有就原样返回 |
 | `reprint` | 每个元素打印成中缀再读回 |
 | `within` | 当前的 `rewrites` 用完时给出空组，否则原样返回 |
-| `pre_done` | 预处理的结尾：统计保留的元素，来源改为 `pre/来源`；第一个元素与输入相同时，按组变量 `t0` 里输入原来的写法给出 |
+| `(pre_done t0)` | 预处理的结尾：统计保留的元素，来源改为 `pre/来源`；`--trace` 时打印组变量 `t0`（预处理的输入）的大小和保留的元素。第一个元素与输入是同一个项时换回 `t0` 里输入原来的写法，这一步写在 `default.pipe` 里：`(if (same (main t0) main) (union (t0 \| main) id))` |
 
 ### 4.2 单项
 
@@ -149,10 +167,10 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 |---|---|
 | `(simba p)` | 在线性区域上运行 `p`（默认 `simba_steps`） |
 | `small_blocks` | 按合取基里的块（≤ 3 个叶子）逐块重建 |
-| `wide_blocks` | 宽区域的分块重建；被保留时置 `used` 的 wide 位 |
-| `(poly_mba sub sub_region)` | 多项式 MBA 的展开（叶子和带常数位运算的因子用 `sub` 重建）、约化和因式分解，线性余因子用 `sub_region` 重建（按项和 `sub_region` 缓存） |
+| `wide_blocks` | 宽区域的分块重建；给出形式时记 `used` 的位 2 |
+| `(poly_mba sub sub_region)` | 多项式 MBA 的展开（叶子和带常数位运算的因子用 `sub` 重建）、约化和因式分解，线性余因子用 `sub_region` 重建（按项和 `sub_region` 缓存；默认传 `cofactor_steps`，即不带 `one_wide_term` 的 `simba_steps`） |
 | `(drop_unused sub)` | 把值不依赖的叶子置 0 后用 `sub` 重建 |
-| `(clustered sub)` | 按用到的叶子把项分组，各组用 `sub` 分别重建；被保留时置 `used` 的 clustered 位 |
+| `(clustered sub)` | 按用到的叶子把项分组，各组用 `sub` 分别重建；给出形式时记 `used` 的位 1 |
 | `(peel sub_region)`、`(peel_clustered sub_region)` | 剥掉一个项，其余部分用 `sub_region` 重建 |
 | `(semi_linear sub)` | 带常数掩码区域的逐位重建，`bit_split` 的两边用 `sub` 重建 |
 | `rebuild_values` | 按区域在 {0,1}^n 上的取值重建 |
@@ -198,7 +216,7 @@ lowbits | time_limit = 500 | (relate rewrite) | tfunc | time_limit = none | (fin
 # 只在这一段里改限值，值按输入算
 (split_runs = (vars main) * 2 | (split_bits (rebuild rewrite))) | rewrite
 
-# 局部改写：每步只在变小时采用，至多采用 8 次
+# 局部改写：每步只在变小时采用，一轮变小了就再来一轮，至多 8 轮
 (scope rewrites = polish_rewrites
   | (wins 8
       (smaller polish_push_not polish_push_not)

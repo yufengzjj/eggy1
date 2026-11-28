@@ -1,0 +1,26 @@
+# used gives the group p gives and the passes that gave a form while p ran, in chosen
+# branches or not: 1 for clustered, 2 for wide_blocks, added.
+(import "default")
+num_type = u32
+x = (parse "(a ^ b) + 2*(a & b) + (c ^ d) + 2*(c & d) + (e | f) - (e & f) + g")
+x | (scope (g, n) = (used (best 1 (clustered rewrite) id)) | (print "kept:" g n (clustered_bit n) (wide_bit n)))
+x | (scope (g, n) = (used wide_blocks) | (print "an alternative alone:" g n (clustered_bit n) (wide_bit n)))
+x | (scope (g, n) = (used (best 1 (clustered rewrite) wide_blocks)) | (print "the smaller of two:" n))
+x | (scope (g, n) = (used (union ((clustered rewrite) | none) id)) | (print "a branch that gives nothing:" n))
+x | (scope (g, n) = (used (first none (clustered rewrite))) | (print "the branch first takes:" n))
+x | (scope (g, n) = (used rewrite) | (print "rewrite keeps a clustered form:" n))
+
+# expect stderr: kept: (((((g + a) + b) + c) + d) + (e ^ f)) 1 1 0
+# expect stderr: an alternative alone: ((((((e ^ f) + a) + b) + c) + d) + g) 2 0 1
+# expect stderr: the smaller of two: 3
+# expect stderr: a branch that gives nothing: 1
+# expect stderr: the branch first takes: 1
+# expect stderr: rewrite keeps a clustered form: 3
+# expect value: group [(Add (Sub (Add (Add (Add (Add (Xor (Var "a") (Var "b")) (Mul (Num 2) (And (Var "a") (Var "b")))) (Xor (Var "c") (Var "d"))) (Mul (Num 2) (And (Var "c") (Var "d")))) (Or (Var "e") (Var "f"))) (And (Var "e") (Var "f"))) (Var "g"))]
+
+# ---
+# The bits of the number used gives.
+(import "default")
+(print (clustered_bit 0) (clustered_bit 1) (clustered_bit 2) (clustered_bit 3) (wide_bit 0) (wide_bit 1) (wide_bit 2) (wide_bit 3))
+
+# expect stderr: 0 1 0 1 0 0 1 1

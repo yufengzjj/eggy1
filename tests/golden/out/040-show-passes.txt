@@ -3,41 +3,39 @@ eggy1 --show-passes
 ==== exit
 0
 ==== stdout
-# The program: (import "default"); num_type = i64; restarts = 2; iter_limit = 10; (parse "EXPR") | simplify | time_limit = none | (if was_cut (print "time limit reached: the result is the smallest form found by then")) | main | show
+# The program: (import "default"); num_type = i64; restarts = 2; iter_limit = 10; (parse "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify
-pipeline=cut = 1
+pipeline=(save input)
+| cut = 1
 | (smallest
-    (fix 1
+    (fix_then 1
       (if (opaque prepass_steps main)
         ((union id (main | (prepass prepass_steps))) | (if minimal take_minimal (egglog first)))
         (retry (rerun_input && (mixed main) && !minimal)
           (main | (prepass prepass_steps) | (if minimal take_minimal (egglog first)))
-          ((union id (main | (prepass prepass_steps))) | (egglog rerun_input)))))
-    | (if moved
-        (fix (restarts - 1)
-          main | (prepass prepass_steps) | (if minimal take_minimal (egglog later))))
-    | (if moved
+          ((union id (main | (prepass prepass_steps))) | (egglog rerun_input))))
+      (fix_then (restarts - 1)
+        (main | (prepass prepass_steps) | (if minimal take_minimal (egglog later)))
         (fix extra
           (if (rebuilds prepass_steps main)
-            (main | (prepass prepass_steps) | (if minimal take_minimal (egglog later))))))
+            (main | (prepass prepass_steps) | (if minimal take_minimal (egglog later)))))))
     | (polish polish_steps))
-| (if (printed && !(input main))
+| (if (printed && !(same (main input) main))
     (tag rerun_printed
       (best 1
         id
         (main
         | reprint
         | (smallest
-            (fix 1
+            (fix_then 1
               (if (opaque prepass_steps main)
                 ((union id (main | (prepass prepass_steps)))
                 | (if minimal take_minimal (egglog first)))
                 (retry (rerun_input && (mixed main) && !minimal)
                   (main | (prepass prepass_steps) | (if minimal take_minimal (egglog first)))
-                  ((union id (main | (prepass prepass_steps))) | (egglog rerun_input)))))
-            | (if moved
-                (fix (printed - 1)
-                  main | (prepass prepass_steps) | (if minimal take_minimal (egglog later))))
+                  ((union id (main | (prepass prepass_steps))) | (egglog rerun_input))))
+              (fix (printed - 1)
+                main | (prepass prepass_steps) | (if minimal take_minimal (egglog later))))
             | (polish polish_steps))))))
 prepass=(scope
   (save t0)
@@ -47,63 +45,82 @@ prepass=(scope
   | lowbits
   | unshift
   | (save t)
-  | (cand 1 first
-      (first tfunc_whole ((rewrite_top rewrite) | (cluster_top rewrite) | (relate rewrite) | tfunc)))
-  | (best 1
-      id
-      (cand pre_unified unified
-        t
-        | unify_operands
-        | (filter !(same (main t)))
-        | (rewrites = unified_rewrites
-          | (first
+  | before = rewrites
+  | (r, used_r) = (used
+        (best 1
+          ((cand 1 first
+            (first
               tfunc_whole
-              (rewrite | within | (cluster_regions rewrite) | (relate rewrite) | within | tfunc)))))
-  | (save r)
-  | (union
-      id
-      (cand pre_no_wide no_wide
-        (if used_wide
-          (t
-          | ((off wide_blocks)
-            | (first
-                tfunc_whole
-                ((rewrite_top rewrite) | (cluster_top rewrite) | (relate rewrite) | tfunc)))
-          | (save n)
-          | (filter (size < (size (main r)))))
-          none))
-      (cand 1 no_wide_abstracted
-        n
-        | ((off wide_blocks)
-          | (union (over_const_bitwise (rebuild rewrite)) (over_shared_bitwise (rebuild rewrite))))
-        | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4)))
-      (cand pre_split_bits split_bits
-        (if (fits_split main) ((split_bits (rebuild rewrite)) | (filter !(same (main r)))) none))
-      (cand pre_halve_first halve_first
-        (halve rewrite)
-        | (filter !(same (main r)))
-        | (first tfunc_whole ((rewrite_top rewrite) | (cluster_top rewrite) | tfunc)))
-      (cand pre_over_products over_products
-        (over_products (rebuild rewrite)) | (filter !(same (main r))))
-      (cand pre_over_const_bitwise over_const_bitwise
-        (over_const_bitwise (rebuild rewrite)) | (filter !(same (main r))))
-      (cand pre_over_shared_bitwise over_shared_bitwise
-        (over_shared_bitwise (rebuild rewrite)) | (filter !(same (main r))))
-      (cand pre_halve_input halve_input
-        semi_leaves = 2
-        | (if (tiny main)
-            none
-            (t
-            | (halve rewrite)
+              ((rewrite_top rewrite) | (cluster_top rewrite) | (relate rewrite) | tfunc)))
+          | after = rewrites)
+          (cand pre_unified unified
+            t
+            | unify_operands
             | (filter !(same (main t)))
-            | (first tfunc_whole ((rewrite_top rewrite) | (cluster_top rewrite) | tfunc))))))
-  | (finish rewrite)
-  | (save f)
-  | (filter (!abstracted || size <= (size (main f)) * 3 / 4))
-  | (save b)
+            | (rewrites = unified_rewrites
+              | (first
+                  tfunc_whole
+                  (rewrite | within | (cluster_regions rewrite) | (relate rewrite) | within | tfunc))))))
+  | (b, used_b) = (used
+        r
+        | (union
+            id
+            (cand pre_no_wide no_wide
+              (if (wide_bit used_r)
+                (t
+                | ((off wide_blocks)
+                  | (first
+                      tfunc_whole
+                      ((rewrite_top rewrite) | (cluster_top rewrite) | (relate rewrite) | tfunc)))
+                | (save n)
+                | (filter (size < (size (main r)))))
+                none))
+            (cand 1 no_wide_abstracted
+              n
+              | ((off wide_blocks)
+                | (union
+                    (over_const_bitwise (rebuild rewrite))
+                    (over_shared_bitwise (rebuild rewrite))))
+              | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4)))
+            (cand pre_split_bits split_bits
+              (if (fits_split main)
+                ((split_bits (rebuild rewrite)) | (filter !(same (main r))))
+                none))
+            (cand pre_halve_first halve_first
+              (halve rewrite)
+              | (filter !(same (main r)))
+              | (first tfunc_whole ((rewrite_top rewrite) | (cluster_top rewrite) | tfunc)))
+            (cand pre_over_products over_products
+              (over_products (rebuild rewrite)) | (filter !(same (main r)))))
+        | (finish rewrite)
+        | (save f)
+        | a = (r
+            | (union
+                (cand pre_over_const_bitwise over_const_bitwise
+                  (over_const_bitwise (rebuild rewrite))
+                  | (filter !(same (main r)))
+                  | (finish rewrite)
+                  | (filter (size <= (size (main f)) * 3 / 4)))
+                (cand pre_over_shared_bitwise over_shared_bitwise
+                  (over_shared_bitwise (rebuild rewrite))
+                  | (filter !(same (main r)))
+                  | (finish rewrite)
+                  | (filter (size <= (size (main f)) * 3 / 4)))))
+        | h = (r
+            | (cand pre_halve_input halve_input
+                semi_leaves = 2
+                | (if (tiny main)
+                    none
+                    (t
+                    | (halve rewrite)
+                    | (filter !(same (main t)))
+                    | (first tfunc_whole ((rewrite_top rewrite) | (cluster_top rewrite) | tfunc)))))
+            | (finish rewrite))
+        | (union id a h))
+  | b
   | (label b)
   | (cand pre_unclustered unclustered
-      (if (used_clustered && (few_rewrites main))
+      (if (((clustered_bit used_r) || (clustered_bit used_b)) && after + unclustered_after >= before)
         (t
         | (if !(replaceable main)
             (relate_leaves = unclustered_relate_leaves
@@ -127,7 +144,8 @@ prepass=(scope
       (u | (filter (size < (size (main m)))))
       m
       (u | (filter (size > (size (main m)) && size < (size (main t0))))))
-  | pre_done)
+  | (pre_done t0)
+  | (if (same (main t0) main) (union (t0 | main) id)))
 polish=(scope
   rewrites = polish_rewrites
   | (wins polish_wins
@@ -149,7 +167,7 @@ rewrite=(memo rewrite
     rewrite
     (best 1
       (regions rewrite (best 1 (simba simba_steps) small_blocks wide_blocks))
-      (poly_mba rewrite simba_steps))))
+      (poly_mba rewrite cofactor_steps))))
 simba=(if (no_leaves main)
   none
   (if (wide main)
@@ -166,6 +184,6 @@ simba=(if (no_leaves main)
     ((save in)
     | (if (const_bitwise main)
         (best 1 (semi_linear rewrite))
-        (best 1 rebuild_values common_multiple related_leaves (if !cofactor one_wide_term none)))
+        (best 1 rebuild_values common_multiple related_leaves one_wide_term))
     | (filter (size < (size (main in)))))))
 ==== stderr

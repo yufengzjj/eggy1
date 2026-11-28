@@ -659,6 +659,10 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
             nested(&c.def.name, args[..names].iter().zip(params).map(|(a, p)| show_call_arg(a, p)).collect(), pipes)
         }
         Pipe::Bind(Slot::Local(n, Holds::Group), q) => format!("{n} = {}", bound(q, pretty_at(q, indent + 2))),
+        Pipe::Unpack(slots, q) if matches!(&**q, Pipe::App(..)) => {
+            let names: Vec<&str> = slots.iter().map(|x| if let Slot::Local(n, _) = x { n.as_str() } else { unreachable!("a tuple binds local variables") }).collect();
+            format!("({}) = {}", names.join(", "), pretty_at(q, indent + 2))
+        }
         _ => one,
     }
 }

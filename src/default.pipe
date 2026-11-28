@@ -213,6 +213,27 @@ minimal_max_size_8bit = 5
   | (assert (minimal_lanes <= 16) "minimal_lanes is at most 16")
   | (assert (minimal_max_vars <= 31) "minimal_max_vars is at most 31"))
 
+# p repeated while it changes the first element, at most n times; rest after the n-th when
+# that one still changed it.
+(def (fix_then n:num p:pipe rest:pipe)
+  (if (n > 0)
+    (old = id | p | (if (same (main old) main) id (if (n > 1) (fix_then (n - 1) p rest) rest)))
+    rest))
+
+# p repeated while it changes the first element, at most n times.
+(def (fix n:num p:pipe) (fix_then n p id))
+
+# p, timed as n/run, taken only when it makes the first element smaller, then with origin n
+# and counted in n/won and n/gain.
+(def (smaller n:name p:pipe) (tag n (old = id | p | (if ((any 1) && (size main) < (size (main old))) id old))))
+
+# p repeated while it makes the first element smaller, at most n times.
+(def (wins n:num p:pipe) (if (n > 0) (old = id | p | (if ((size main) < (size (main old))) (wins (n - 1) p)))))
+
+# The bits of the number `used` gives: `clustered`, `wide_blocks`.
+(def (clustered_bit u:num) u - u / 2 * 2)
+(def (wide_bit u:num) u / 2 - u / 4 * 2)
+
 # A pre-pass term with origin n, built when `enabled` (a `pre_NAME` switch, or 1) is not
 # 0, on its own budget of bit_split pairs.
 (def @inline @timed (cand enabled:num n p) (if enabled (origin n (bit_split_budget = cand_bit_splits | p)) none))
@@ -239,20 +260,17 @@ minimal_max_size_8bit = 5
 # run stops starting passes MS ms after it starts, keeps the smallest form so far and, with
 # `cut` on, counts as cut.
 (def (pipeline)
-  cut = 1
+  (save input) | cut = 1
   | (smallest
-    (fix 1 first_round)
-    | (if moved (fix (restarts - 1) later))
-    | (if moved (fix extra (if (rebuilds prepass_steps main) later)))
+    (fix_then 1 first_round (fix_then (restarts - 1) later (fix extra (if (rebuilds prepass_steps main) later))))
     | (polish polish_steps))
-  | (if (printed && !(input main))
+  | (if (printed && !(same (main input) main))
       (tag rerun_printed
         (best 1 id
           (main
            | reprint
            | (smallest
-               (fix 1 first_round)
-               | (if moved (fix (printed - 1) later))
+               (fix_then 1 first_round (fix (printed - 1) later))
                | (polish polish_steps)))))))
 
 # The simplification of a group: the limits checked, `pipeline`, the input itself where that
@@ -276,47 +294,62 @@ minimal_max_size_8bit = 5
 
 # The pre-pass (`prepass`), on one run (`scope`). Group variables: `t0` the input, `t` with
 # low bits and shifts rewritten, `r` the first rebuild, `n` the rebuild without `wide_blocks`,
-# `f`/`b` the terms finished, `u` the rebuild without clusters, `m` the ones kept.
+# `f` the terms finished, `a` those from abstracted subterms, `h` the halved input, `b` all
+# of them, `u` with the rebuild without clusters, `m` the ones kept. `before` and `after` are
+# the `rewrites` budget around the first rebuild, which takes one for each uncached call;
+# `used_r` and `used_b` the passes that gave kept forms for `r` and for the rest of `b`.
 (def (prepass_steps)
   (scope
     (save t0) | gates | lowbits | unshift | (save t)
-    | (cand 1 first rebuild_main)
+    | before = rewrites
     # Unified operands let the regions around them share leaves, but the rebuild of the
     # input as written is sometimes smaller; dropped once it needs `unified_rewrites` rewrites.
-    | (best 1 id
-        (cand pre_unified unified
-          t | unify_operands | (filter !(same (main t)))
-          | (rewrites = unified_rewrites
-             | (first tfunc_whole (rewrite | within | (cluster_regions rewrite) | (relate rewrite) | within | tfunc)))))
-    | (save r)
-    | (union id
-        # A region rebuilt by `wide_blocks` is smaller there, but the other rebuilds can
-        # leave subterms the abstracted rebuilds share across terms; a larger one unioned
-        # beside the first rebuild made the rules finish worse as often as better.
-        (cand pre_no_wide no_wide
-          (if used_wide
-            (t | ((off wide_blocks) | rebuild_main) | (save n) | (filter (size < (size (main r)))))
-            none))
-        (cand 1 no_wide_abstracted
-          n
-          | ((off wide_blocks) | (union (over_const_bitwise (rebuild rewrite)) (over_shared_bitwise (rebuild rewrite))))
-          | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4)))
-        (cand pre_split_bits split_bits (if (fits_split main) ((split_bits (rebuild rewrite)) | (filter !(same (main r)))) none))
-        (cand pre_halve_first halve_first (halve rewrite) | (filter !(same (main r))) | rebuild_plain)
-        (cand pre_over_products over_products (over_products (rebuild rewrite)) | (filter !(same (main r))))
-        (cand pre_over_const_bitwise over_const_bitwise (over_const_bitwise (rebuild rewrite)) | (filter !(same (main r))))
-        (cand pre_over_shared_bitwise over_shared_bitwise (over_shared_bitwise (rebuild rewrite)) | (filter !(same (main r))))
+    | (r, used_r) = (used
+        (best 1
+          ((cand 1 first rebuild_main) | after = rewrites)
+          (cand pre_unified unified
+            t | unify_operands | (filter !(same (main t)))
+            | (rewrites = unified_rewrites
+               | (first tfunc_whole (rewrite | within | (cluster_regions rewrite) | (relate rewrite) | within | tfunc))))))
+    | (b, used_b) = (used
+        r
+        | (union id
+            # A region rebuilt by `wide_blocks` is smaller there, but the other rebuilds can
+            # leave subterms the abstracted rebuilds share across terms; a larger one unioned
+            # beside the first rebuild made the rules finish worse as often as better.
+            (cand pre_no_wide no_wide
+              (if (wide_bit used_r)
+                (t | ((off wide_blocks) | rebuild_main) | (save n) | (filter (size < (size (main r)))))
+                none))
+            (cand 1 no_wide_abstracted
+              n
+              | ((off wide_blocks) | (union (over_const_bitwise (rebuild rewrite)) (over_shared_bitwise (rebuild rewrite))))
+              | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4)))
+            (cand pre_split_bits split_bits (if (fits_split main) ((split_bits (rebuild rewrite)) | (filter !(same (main r)))) none))
+            (cand pre_halve_first halve_first (halve rewrite) | (filter !(same (main r))) | rebuild_plain)
+            (cand pre_over_products over_products (over_products (rebuild rewrite)) | (filter !(same (main r)))))
+        | (finish rewrite) | (save f)
+        # A form from abstracted subterms only a little smaller than the first rebuild, or
+        # larger, made the rules finish worse at least as often as better (Ensia, LLVM Pluto).
+        | a = (r
+            | (union
+                (cand pre_over_const_bitwise over_const_bitwise
+                  (over_const_bitwise (rebuild rewrite)) | (filter !(same (main r))) | (finish rewrite) | (filter (size <= (size (main f)) * 3 / 4)))
+                (cand pre_over_shared_bitwise over_shared_bitwise
+                  (over_shared_bitwise (rebuild rewrite)) | (filter !(same (main r))) | (finish rewrite) | (filter (size <= (size (main f)) * 3 / 4)))))
         # Halving the whole input can give semi-linear regions that are slow to search.
-        (cand pre_halve_input halve_input
-          (semi_leaves = 2
-           | (if (tiny main) none (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain)))))
-    # A form from abstracted subterms only a little smaller than the first rebuild, or
-    # larger, made the rules finish worse at least as often as better (Ensia, LLVM Pluto).
-    | (finish rewrite) | (save f) | (filter (!abstracted || size <= (size (main f)) * 3 / 4)) | (save b) | (label b)
+        | h = (r
+            | (cand pre_halve_input halve_input
+                (semi_leaves = 2
+                 | (if (tiny main) none (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain))))
+            | (finish rewrite))
+        | (union id a h))
+    | b | (label b)
     # A region rebuilt in clusters is smaller there but can leave the rules a worse start
-    # than rebuilding it whole.
+    # than rebuilding it whole. A budget of none less the calls made is no longer none, so
+    # the count is compared as a sum.
     | (cand pre_unclustered unclustered
-        (if (used_clustered && (few_rewrites main))
+        (if (((clustered_bit used_r) || (clustered_bit used_b)) && after + unclustered_after >= before)
           (t
            | (if !(replaceable main)
                (relate_leaves = unclustered_relate_leaves
@@ -332,10 +365,12 @@ minimal_max_size_8bit = 5
         (u | (filter (size < (size (main m)))))
         m
         (u | (filter (size > (size (main m)) && size < (size (main t0))))))
-    | pre_done))
+    | (pre_done t0)
+    # The input's form where the pre-pass gives it back.
+    | (if (same (main t0) main) (union (t0 | main) id))))
 
 # The final polish (`polish`), on one term: the polish passes in turn, each kept when
-# smaller, repeated while one is, until `polish_wins` are; on one run whose `rewrite` calls are
+# smaller, repeated while a round makes it smaller, at most `polish_wins` rounds; on one run whose `rewrite` calls are
 # limited. `join_linear` rewrites every pair of leaf groups many times, and semi-linear groups
 # of many leaves take seconds there. `polish=a,b,...` in --passes writes the same for other
 # passes.
@@ -356,16 +391,17 @@ minimal_max_size_8bit = 5
 
 # The rebuild of one term, memoized, which the passes inside it run on subterms: a linear
 # region rebuilt by the smallest of `simba`, `small_blocks` and `wide_blocks`, or else its
-# operands rewritten; `poly_mba` taken instead when strictly smaller.
-(def (rewrite) (memo rewrite (again rewrite (best 1 (regions rewrite (best 1 (simba simba_steps) small_blocks wide_blocks)) (poly_mba rewrite simba_steps)))))
+# operands rewritten; `poly_mba` taken instead when strictly smaller, its linear cofactors
+# rebuilt by `cofactor_steps`.
+(def (rewrite) (memo rewrite (again rewrite (best 1 (regions rewrite (best 1 (simba simba_steps) small_blocks wide_blocks)) (poly_mba rewrite cofactor_steps)))))
 
-# The rebuild of one linear region, the `simba` pass. Past `max_leaves` leaves: the
-# smallest of the region with unused leaves dropped, clustered, and peeled (only when no
-# leaf is unused: then the rewrite of the dropped form peels), the region itself or else
-# its clustered form, which a region too large to evaluate needs. Otherwise the
-# semi-linear rebuild, or the smallest rebuild from its values, kept when smaller than
-# the region; `one_wide_term` costs more than it gains on the cofactors of `poly_mba`.
-(def (simba_steps)
+# The methods of `simba` on a linear region, `wide_term` beside the rebuilds from its values.
+# Past `max_leaves` leaves: the smallest of the region with unused leaves dropped, clustered,
+# and peeled (only when no leaf is unused: then the rewrite of the dropped form peels), the
+# region itself or else its clustered form, which a region too large to evaluate needs.
+# Otherwise the semi-linear rebuild, or the smallest rebuild from its values, kept when
+# smaller than the region.
+(def @inline (region_steps wide_term:pipe)
   (if (no_leaves main) none
     (if (wide main)
       ((save in)
@@ -378,5 +414,13 @@ minimal_max_size_8bit = 5
       ((save in)
        | (if (const_bitwise main)
            (best 1 (semi_linear rewrite))
-           (best 1 rebuild_values common_multiple related_leaves (if !cofactor one_wide_term none)))
+           (best 1 rebuild_values common_multiple related_leaves wide_term))
        | (filter (size < (size (main in))))))))
+
+# The rebuild of one linear region, the `simba` pass, with `one_wide_term` among the
+# rebuilds from its values.
+(def (simba_steps) (region_steps one_wide_term))
+
+# The rebuild of a linear cofactor of `poly_mba`: `simba_steps` without `one_wide_term`,
+# which costs more there than it gains.
+(def (cofactor_steps) (region_steps none))

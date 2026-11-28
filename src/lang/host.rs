@@ -3,7 +3,7 @@
 //! registers. Every use of it in `lang` goes through here.
 
 pub(crate) use crate::{Error, stats, width_of};
-pub(crate) use crate::builtin_passes::{FEATURES, Fns, Won, count_won, implementation, skipped, start, term_pass};
+pub(crate) use crate::builtin_passes::{FEATURES, Fns, Won, count_won, cut, implementation, skipped, start, term_pass};
 pub(crate) use crate::cand::Cand;
 pub(crate) use crate::eval::{NumType, Term};
 pub(crate) use crate::linear_mba::Ctx;

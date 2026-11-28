@@ -9,7 +9,7 @@ use clap::Parser;
 use eggy1::dag::{NodeId, NodeTable};
 use eggy1::eval::{self, NumType, Term};
 use eggy1::expr_convert::infix_to_egglog;
-use eggy1::{Cli, simplify};
+use eggy1::{Cli, simplify_cut};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read, Write};
 use std::process::{Command, Stdio};
@@ -337,7 +337,7 @@ fn run_one(args: &Args) {
     if stats_path.is_some() {
         eggy1::stats::enable();
     }
-    let out = match simplify(&in_egg, &cli) {
+    let (out, cut) = match simplify_cut(&in_egg, &cli) {
         Ok(o) => o,
         Err(e) => {
             println!("error\t{}", e.to_string().replace(['\n', '\t'], " "));
@@ -354,7 +354,7 @@ fn run_one(args: &Args) {
         "badgt"
     } else if s_out <= s_gt {
         "solved"
-    } else if eggy1::last_run_cut() {
+    } else if cut {
         "cut"
     } else if s_out < s_in {
         "partial"

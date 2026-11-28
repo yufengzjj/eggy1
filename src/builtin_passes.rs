@@ -9,7 +9,7 @@ use crate::lang::ast::{Fun, Holds, Pipe, Slot};
 use crate::lang::builtins::{Builtin, Impl, name};
 use crate::lang::eval::{Env, Lex, Steps, Value, fail, failed, go, kept, past, reads, scoped};
 use crate::lang::types::Ty;
-use crate::linear_mba::{CLUSTERED, Ctx, WIDE};
+use crate::linear_mba::{Ctx, GIVEN};
 use crate::passes::Passes;
 use crate::rust_vars::{Limit, limit, num_type};
 use std::cell::Cell;
@@ -36,11 +36,11 @@ pub(crate) fn implementation(name: &str) -> Option<Impl> {
 /// by name.
 pub(crate) const IMPLS: &[(&str, Impl)] = &[
     ("scope", Impl::Group(scope)),
+    ("used", Impl::Tuple(used)),
     ("regions", Impl::Group(regions)),
     ("again", Impl::Group(again)),
     ("tag", Impl::Group(tag)),
     ("origin", Impl::Group(origin)),
-    ("smaller", Impl::Group(smaller)),
     ("label", Impl::Group(label)),
     ("prepass", Impl::Join(prepass)),
     ("egglog", Impl::Group(egglog)),
@@ -50,7 +50,6 @@ pub(crate) const IMPLS: &[(&str, Impl)] = &[
     ("settle", Impl::Group(settle)),
     ("parse", Impl::FromText(parse_text)),
     ("show", Impl::TermText(|c, _| crate::egglog_to_infix(c.term(), &|n| crate::norm_const(n, num_type())))),
-    ("was_cut", Impl::GroupNum(|_, _| cut() as u64)),
     ("within", Impl::Group(|_, set, _| Ok(if crate::lang::vars::get(crate::rust_vars::REWRITES) > 0 { set } else { Vec::new() }))),
     ("pre_done", Impl::Group(pre_done)),
     ("size", Impl::TermNum(|m, _| m.size() as u64)),
@@ -67,15 +66,10 @@ pub(crate) const IMPLS: &[(&str, Impl)] = &[
     ("rebuilds", Impl::Num(|a, set, env| set.first().is_some_and(|m| env.prepass_of(&a[0], m.term()).0 != m.term()) as u64)),
     ("tiny", Impl::TermNum(|m, _| (m.size() <= limit(Limit::TinySize)) as u64)),
     ("fits_split", Impl::TermNum(|m, _| (m.size() <= limit(Limit::SplitSize)) as u64)),
-    ("used_wide", Impl::GroupNum(|set, _| set.iter().any(|c| c.used & WIDE != 0) as u64)),
-    ("used_clustered", Impl::GroupNum(|set, _| set.iter().any(|c| c.used & CLUSTERED != 0) as u64)),
-    ("few_rewrites", Impl::TermNum(|m, _| (m.rewrites <= limit(Limit::UnclusteredAfter)) as u64)),
     ("replaceable", Impl::TermNum(|m, env| env.ctx(|c| crate::tfunc::replacement(m.tree(), c).is_some()) as u64)),
-    ("abstracted", Impl::TermNum(|m, _| linear_mba::ABSTRACTED.contains(&m.origin.as_str()) as u64)),
     ("no_leaves", Impl::TermNum(|m, env| env.ctx(|w| linear_mba::leaf_count(m.tree(), w) == 0) as u64)),
     ("wide", Impl::TermNum(|m, env| env.ctx(|w| linear_mba::leaf_count(m.tree(), w) > limit(Limit::MaxLeaves)) as u64)),
     ("const_bitwise", Impl::TermNum(|m, env| env.ctx(|w| linear_mba::const_bitwise(m.tree(), w)) as u64)),
-    ("cofactor", Impl::GroupNum(|_, env| env.cofactor as u64)),
 ];
 
 /// The input features of `stats::shape` that conditions compare (`mul >= 4`).
@@ -90,9 +84,9 @@ pub fn step_name(f: &str, args: &[Pipe]) -> String {
 }
 
 impl<'a> Env<'a> {
-    /// A pre-pass run on `input` at width `w`, `signed` as in `linear_mba::Ctx`.
-    pub fn prepass(p: &'a Passes, w: u32, signed: Option<bool>, trace: bool, input: &str) -> Env<'a> {
-        Env::with(p, w, signed, trace, input)
+    /// A pre-pass run at width `w`, `signed` as in `linear_mba::Ctx`.
+    pub fn prepass(p: &'a Passes, w: u32, signed: Option<bool>, trace: bool) -> Env<'a> {
+        Env::with(p, w, signed, trace)
     }
 
     /// The pre-pass `p`, written in this run, on the egglog term `s`.
@@ -183,8 +177,27 @@ pub(crate) fn skipped(env: &Env) {
 pub(crate) fn scope(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     env.ctxs.borrow_mut().push(Ctx::typed(env.w, env.signed));
     let out = scoped(|| go(&args[0], set, env));
-    env.ctxs.borrow_mut().pop();
+    let inner = env.ctxs.borrow_mut().pop().map_or(0, |c| c.swap_used(0));
+    put_used(env, take_used(env) | inner);
     out
+}
+
+/// The `used` bits of the run's innermost scope set since the last call, which clears them.
+fn take_used(env: &Env) -> u8 {
+    env.ctx(|c| c.swap_used(0))
+}
+
+fn put_used(env: &Env, bits: u8) {
+    env.ctx(|c| c.swap_used(bits));
+}
+
+/// `(p's group, the bits of clustered (1) and wide_blocks (2) whose forms a pass kept while p ran)`.
+fn used(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Result<Value, crate::Error> {
+    let outer = take_used(env);
+    let out = go(&args[0], set, env);
+    let bits = take_used(env);
+    put_used(env, outer | bits);
+    Ok(Value::Tuple(Rc::from([Value::Group(out?), Value::Num((bits & !GIVEN) as u64)])))
 }
 
 pub(crate) fn tag(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
@@ -195,7 +208,14 @@ pub(crate) fn tag(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     let mut out = go(p, set, env)?;
     stats::add(&format!("{name}/run"), stats::since(clock));
     if let Some(m) = out.first_mut().filter(|m| !before.as_ref().is_some_and(|b| b.same(m))) {
+        stats::add(&format!("{name}/won"), 0.0);
         stats::add(&format!("{name}/won/{}", m.origin), 0.0);
+        if let Some(b) = before.filter(|b| m.size() < b.size()) {
+            if env.trace {
+                eprintln!("{name}: {} -> {}", b.size(), m.size());
+            }
+            stats::produced(name, m.tree(), b.size() - m.size());
+        }
         m.origin = name.to_string();
     }
     Ok(out)
@@ -210,42 +230,18 @@ pub(crate) fn origin(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     Ok(out.into_iter().map(|c| Cand { origin: name.to_string(), ..c }).collect())
 }
 
-pub(crate) fn smaller(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
-    let [n, p] = args else { unreachable!() };
-    let name = name(n);
-    let clock = std::time::Instant::now();
-    let mut out = go(p, set.clone(), env)?;
-    stats::add(&format!("{name}/run"), stats::since(clock));
-    let (Some(m), Some(before)) = (out.first_mut(), set.first()) else { return Ok(set) };
-    if m.size() >= before.size() {
-        return Ok(set);
-    }
-    if env.trace {
-        eprintln!("{name}: {} -> {}", before.size(), m.size());
-    }
-    stats::add(&format!("{name}/won"), 0.0);
-    stats::produced(name, m.tree(), before.size() - m.size());
-    m.origin = name.to_string();
-    env.wins.set(env.wins.get() + 1);
-    Ok(out)
-}
-
 pub(crate) fn regions(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     let (sub, p) = (Sub::of(&args[0], env), &args[1]);
     let w = env.ctx(|c| c.narrow(c.w));
     let mut out = Vec::with_capacity(set.len());
     for c in set {
-        let outer = w.swap_used(0);
         let (mut err, mut won) = (None, None);
         let r = linear_mba::on_region(c.tree(), &w, &sub, || {
             let before = env.deferred.replace(Some(None));
             let rebuilt = go(p, vec![c.clone()], env);
             won = env.deferred.replace(before).flatten();
             match rebuilt {
-                Ok(o) => o.into_iter().next().map(|b| {
-                    w.swap_used(w.swap_used(0) | b.used);
-                    b.tree().clone()
-                }),
+                Ok(o) => o.into_iter().next().map(|b| b.tree().clone()),
                 Err(e) => {
                     err = Some(e);
                     None
@@ -259,9 +255,7 @@ pub(crate) fn regions(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
             let sizes: Vec<(&str, usize)> = sizes.iter().map(|(n, s)| (n.as_str(), *s)).collect();
             stats::won_among(&name, &sizes, input, &r);
         }
-        let used = w.swap_used(0);
-        w.swap_used(outer | used);
-        out.push(Cand::of(r, &c, used, 0));
+        out.push(Cand::of(r, &c));
     }
     Ok(out)
 }
@@ -271,7 +265,7 @@ pub(crate) fn again(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     let mut out = go(&args[1], set.clone(), env)?;
     if let (Some(m), Some(t)) = (out.first_mut(), set.first()) {
         if let Some(r) = env.ctx(|w| linear_mba::again(t.tree(), m.tree(), w, &sub)) {
-            *m = Cand::of(r, m, 0, 0);
+            *m = Cand::of(r, m);
         }
     }
     Ok(out)
@@ -434,22 +428,21 @@ impl<'a> Sub<'a> {
         }
     }
 
-    /// Its main result on the term `t` of the run `w` and the `State::used` bits of that
-    /// result: a pass over one term runs at once, without the counts of a step; anything else
-    /// as a run of its own (`cofactor`: `Env::cofactor`).
-    fn on(&self, t: &Term, w: &Ctx, cofactor: bool) -> Option<(Term, u8)> {
-        crate::lang::eval::deeper(|| self.name(), || Ok(self.on_once(t, w, cofactor))).unwrap_or_else(|e| {
+    /// Its main result on the term `t` of the run `w`: a pass over one term runs at once,
+    /// without the counts of a step; anything else as a run of its own.
+    fn on(&self, t: &Term, w: &Ctx) -> Option<Term> {
+        crate::lang::eval::deeper(|| self.name(), || Ok(self.on_once(t, w))).unwrap_or_else(|e| {
             fail(&e);
             None
         })
     }
 
-    fn on_once(&self, t: &Term, w: &Ctx, cofactor: bool) -> Option<(Term, u8)> {
+    fn on_once(&self, t: &Term, w: &Ctx) -> Option<Term> {
         if let Pipe::App(Fun::Builtin(b), args) = self.body.pipe()
             && matches!(b.imp, Impl::Each(_) | Impl::Polish(_))
         {
             if b.sig.switch && crate::rust_vars::is_off(b.name) {
-                return Some((t.clone(), 0));
+                return Some(t.clone());
             }
             let run = |fns: &Fns| match b.imp {
                 Impl::Each(f) => f(t, w, fns).unwrap_or_else(|| t.clone()),
@@ -463,38 +456,23 @@ impl<'a> Sub<'a> {
                 },
                 Body::Term(..) | Body::Partial(_) => run(&Fns::new(b, args, self.lex.as_ref(), self.passes)),
             };
-            return Some((r, 0));
+            return Some(r);
         }
-        let mut env = Env::with(self.passes, w.w, w.signed, false, "");
-        env.cofactor = cofactor;
+        let env = Env::with(self.passes, w.w, w.signed, false);
         env.ctxs.borrow_mut().push(w.narrow(w.w));
-        let input = Cand::of(t.clone(), &Cand::new("", "input"), 0, 0);
+        let input = Cand::of(t.clone(), &Cand::new("", "input"));
         let out = scoped(|| self.run_body(vec![input], &env));
-        let c = out.inspect_err(fail).ok()?.into_iter().next()?;
-        let used = c.used;
-        Some((c.into_tree(), used))
+        Some(out.inspect_err(fail).ok()?.into_iter().next()?.into_tree())
     }
 
     /// Its main result on `t`, or `t` when it gives none.
     pub(crate) fn term(&self, t: &Term, w: &Ctx) -> Term {
-        self.on(t, w, false).map_or_else(|| t.clone(), |(r, _)| r)
+        self.on(t, w).unwrap_or_else(|| t.clone())
     }
 
-    /// Its main result on `t`, `None` when it gives none; the `State::used` bits of that result
-    /// count for the run.
+    /// Its main result on `t`, `None` when it gives none.
     pub(crate) fn alt(&self, t: &Term, w: &Ctx) -> Option<Term> {
-        self.alt_as(t, w, false)
-    }
-
-    /// `alt` for a linear cofactor of `poly_mba` (`Env::cofactor`).
-    pub(crate) fn cofactor(&self, t: &Term, w: &Ctx) -> Option<Term> {
-        self.alt_as(t, w, true)
-    }
-
-    fn alt_as(&self, t: &Term, w: &Ctx, cofactor: bool) -> Option<Term> {
-        let (r, used) = self.on(t, w, cofactor)?;
-        w.swap_used(w.swap_used(0) | used);
-        Some(r)
+        self.on(t, w)
     }
 }
 
@@ -541,11 +519,11 @@ pub(crate) fn with_fns<R>(names: &[&str], f: impl FnOnce(&[Sub]) -> R) -> R {
     f(&subs)
 }
 
-/// The polish `args[0]` on `c` alone, as a run of its own (its group variables, `smallest`,
-/// `wins`), when it makes it smaller.
+/// The polish `args[0]` on `c` alone, as a run of its own (its group variables, `smallest`),
+/// when it makes it smaller.
 pub(crate) fn polish_one(args: &[Pipe], c: &Cand, env: &Env) -> Option<Cand> {
     let f = Sub::of(&args[0], env);
-    let run = Env::with(env.passes, env.w, env.signed, env.trace, c.term());
+    let run = Env::with(env.passes, env.w, env.signed, env.trace);
     let out = scoped(|| f.run_in(vec![c.clone()], &run));
     out.inspect_err(fail).ok()?.into_iter().next().filter(|r| r.size() < c.size())
 }
@@ -566,7 +544,7 @@ fn prepass_run(f: &Sub, egg: &str, w: u32, signed: Option<bool>, trace: bool) ->
     if let Some(r) = LAST.with(|c| c.borrow().as_ref().filter(hit).map(|l| l.7.clone())) {
         return r;
     }
-    let env = Env::with(f.passes, w, signed, trace, egg);
+    let env = Env::with(f.passes, w, signed, trace);
     let out = scoped(|| f.run_in(vec![Cand::new(egg, "input")], &env)).and_then(|out| failed().map_or(Ok(out), Err));
     let mut out = out.inspect_err(fail).unwrap_or_default().into_iter().map(|c| c.term().to_string());
     let r = (out.next().unwrap_or_else(|| egg.to_string()), out.collect());
@@ -602,22 +580,21 @@ pub(crate) fn label(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     Ok(set)
 }
 
-pub(crate) fn pre_done(_: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+pub(crate) fn pre_done(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     if set.is_empty() {
         return Ok(set);
     }
     if env.trace {
         let kept: Vec<String> = set.iter().map(|c| format!("{} {}", c.origin, c.size())).collect();
-        eprintln!("prepass: input {} chosen {}", size_of(&env.lex.borrow().input), kept.join(", then "));
+        let input = env.reg_main(name(&args[0])).map_or(0, |t| t.size());
+        eprintln!("prepass: input {input} chosen {}", kept.join(", then "));
     }
-    let t0 = env.reg_main("t0").unwrap_or_else(|| Cand::new(&env.lex.borrow().input, "input"));
     Ok(set
         .iter()
         .enumerate()
         .map(|(i, c)| {
             stats::add(&format!("pre/{}/{}", c.origin, if i == 0 { "main" } else { "kept" }), 0.0);
-            let term = if i == 0 && c.same(&t0) { t0.term().to_string() } else { show(c.tree()) };
-            Cand::new(&term, &format!("pre/{}", c.origin))
+            Cand::new(&show(c.tree()), &format!("pre/{}", c.origin))
         })
         .collect())
 }
@@ -695,19 +672,18 @@ pub(crate) fn term_pass(name: &str, f: impl Fn(&Term, &Ctx) -> Option<Term>, alt
         set.iter()
             .filter_map(|c| {
                 let t = c.tree();
-                let (outer, left) = (ctx.swap_used(0), crate::lang::vars::get(crate::rust_vars::REWRITES) as usize);
                 let r: Option<Term> = match alt {
                     Some(_) => stats::try_pass(name, t, || f(t, ctx)),
                     None => stats::pass(name, t, || f(t, ctx)),
                 };
-                let used = ctx.swap_used(0);
-                ctx.swap_used(outer | used);
-                let made = left.saturating_sub(crate::lang::vars::get(crate::rust_vars::REWRITES) as usize);
                 match (r, alt) {
-                    (Some(r), Some(bit)) => Some(Cand { origin: name.to_string(), ..Cand::of(r, c, used | bit, made) }),
+                    (Some(r), Some(bit)) => {
+                        ctx.mark_used(bit);
+                        Some(Cand { origin: name.to_string(), ..Cand::of(r, c) })
+                    }
                     (None, Some(_)) => None,
-                    (Some(r), None) if r != *t => Some(Cand::of(r, c, used, made)),
-                    _ => Some(Cand { used: c.used | used, rewrites: c.rewrites + made, ..c.clone() }),
+                    (Some(r), None) if r != *t => Some(Cand::of(r, c)),
+                    _ => Some(c.clone()),
                 }
             })
             .collect()

@@ -69,10 +69,13 @@ impl Ctx {
     pub(crate) fn narrow(&self, w: u32) -> Ctx {
         Ctx { st: self.st.clone(), ..Ctx::typed(w, self.signed.filter(|_| w == self.w)) }
     }
-    /// Which of `clustered` (`CLUSTERED`) and `wide_blocks` (`WIDE`) gave a kept form since
-    /// the last call, which sets it to `v`.
+    /// `State::used` since the last call, which sets it to `v`.
     pub(crate) fn swap_used(&self, v: u8) -> u8 {
         self.st.used.swap(v, Relaxed)
+    }
+    /// Records that `bit`'s pass gave a form here.
+    pub(crate) fn mark_used(&self, bit: u8) {
+        self.st.used.fetch_or(bit | bit << 4, Relaxed);
     }
     pub(crate) fn low_values(&self) -> &crate::lowbits::ValuesMemo {
         &self.st.low_values
@@ -180,6 +183,8 @@ struct Entry<V> {
 /// Bits of `State::used`.
 pub(crate) const CLUSTERED: u8 = 1;
 pub(crate) const WIDE: u8 = 2;
+/// The bits of `State::used` that record a form given, kept or not.
+pub(crate) const GIVEN: u8 = 0xf0;
 // The memos below record no reads, so their keys hold `crate::lang::vars::limits_key`.
 type RebuiltKey = (Vec<u64>, Vec<(usize, bool)>, u64, u32, u64);
 type GroupedKey = (Vec<(Vec<u64>, u64)>, Vec<T>, u64, u32, u64);
@@ -199,7 +204,9 @@ struct State {
     /// The regions `clustered` is running on, with their hashes.
     clustering: std::sync::Mutex<Vec<(u64, T)>>,
     deps: std::sync::Mutex<Deps>,
-    /// Which of `clustered` and `wide_blocks` gave a kept form since the last reset.
+    /// Which of `clustered` and `wide_blocks` gave a form since the last reset: `CLUSTERED`,
+    /// `WIDE` where the combinators that chose among forms kept it, the same bits under `GIVEN`
+    /// wherever it was given, which the memos' reads follow.
     used: AtomicU8,
 }
 
@@ -735,7 +742,7 @@ fn cluster_regions(t: &T, w: &Ctx, in_lin: bool, sub: &Sub) -> T {
     }
     match stats::pass("cluster_regions", &node, || clustered(&node, w, sub)) {
         Some(c) => {
-            w.st.used.fetch_or(CLUSTERED, Relaxed);
+            w.mark_used(CLUSTERED);
             c
         }
         None => node,
@@ -835,7 +842,7 @@ fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(memo: &Memo<K, V>, key: K, w:
     // `clustered` and `wide_blocks` are alternatives: a result neither gave holds without them.
     for (bit, name) in [(CLUSTERED, "clustered"), (WIDE, "wide_blocks")] {
         let i = crate::rust_vars::inner_index(name);
-        if used & bit == 0 && crate::lang::vars::get(i) != 0 {
+        if used & bit << 4 == 0 && crate::lang::vars::get(i) != 0 {
             read.remove(i);
         }
     }
@@ -882,10 +889,6 @@ fn substitute_atoms(t: &T, w: &Ctx, sub: &Sub) -> T {
         _ => t.clone(),
     }
 }
-
-/// Pre-pass candidates rebuilt with subterms abstracted to variables, kept only when at most
-/// 3/4 the size of the first rebuild.
-pub(crate) const ABSTRACTED: [&str; 2] = ["over_const_bitwise", "over_shared_bitwise"];
 
 /// The rebuild `simplify_linear` applies to its input, without `relate`, its regions
 /// rebuilt by `sub`.

@@ -69,9 +69,6 @@ macro_rules! limits {
 }
 
 limits! {
-    /// Most `rewrite` calls of the other rebuilds after which the one without `clustered`
-    /// is still tried: inputs that need more are slow to rebuild without it.
-    UnclusteredAfter "unclustered_after";
     /// Most combinations `related_leaves` rebuilds.
     RelatedRebuilds "related_rebuilds";
     /// Most arithmetic leaves `relate_region` tries.

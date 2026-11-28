@@ -24,6 +24,6 @@ pub mod vars;
 pub mod warn;
 
 pub use eval::Value;
-pub use run::{Outcome, execute, run};
+pub use run::{Outcome, Ran, execute, run};
 pub use source::Program;
 

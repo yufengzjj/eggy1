@@ -283,7 +283,7 @@ pub(crate) enum Impl {
     /// unchanged result keeping it.
     Each(fn(&Term, &Ctx, &Fns<'_>) -> Option<Term>),
     /// `term -> term?`: on each candidate, no result dropping it; the `State::used` bit its
-    /// form sets when kept (`linear_mba::ALTERNATIVES`).
+    /// form sets (`linear_mba::ALTERNATIVES`).
     Alt(fn(&Term, &Ctx, &Fns<'_>) -> Option<Term>, u8),
     /// A polish pass (`term -> term`), as `Each`.
     Polish(fn(&Term, &Ctx, &Fns<'_>) -> Term),
@@ -300,6 +300,8 @@ pub(crate) enum Impl {
     FromText(fn(&str, &Env) -> Steps),
     /// `term -> text`: on the one term it is given, the empty text for none.
     TermText(fn(&Cand, &Env) -> String),
+    /// `group -> (A, B, ...)`, with the call's arguments.
+    Tuple(fn(&[Pipe], Vec<Cand>, &Env) -> Result<super::eval::Value, super::host::Error>),
     /// An operator; its applications hold it (`Fun::Op`) and `Env::value` evaluates them inline.
     Operator(Operator),
 }
@@ -375,10 +377,8 @@ const IMPLS: &[(&str, Impl)] = &[
     ("union", Impl::Group(union)),
     ("best", Impl::Group(best)),
     ("first", Impl::Group(first)),
-    ("fix", Impl::Group(fix)),
     ("if", Impl::Group(|a, set, env| go(if env.holds(&a[0], &set) { &a[1] } else { &a[2] }, set, env))),
     ("retry", Impl::Group(retry)),
-    ("wins", Impl::Group(wins)),
     ("filter", Impl::Group(|a, set, env| Ok(set.into_iter().filter(|x| env.holds(&a[0], std::slice::from_ref(x))).collect()))),
     ("save", Impl::Group(save)),
     ("clear", Impl::Group(clear)),
@@ -391,8 +391,6 @@ const IMPLS: &[(&str, Impl)] = &[
     ("same", Impl::Num(|a, set, env| set.first().zip(env.group_of(&a[0], set).first()).is_some_and(|(m, c)| c.same(m)) as u64)),
     ("any", Impl::Num(|a, set, env| set.iter().any(|x| env.holds(&a[0], std::slice::from_ref(x))) as u64)),
     ("all", Impl::Num(|a, set, env| (!set.is_empty() && set.iter().all(|x| env.holds(&a[0], std::slice::from_ref(x)))) as u64)),
-    ("moved", Impl::GroupNum(|_, env| env.moved.get() as u64)),
-    ("input", Impl::TermNum(|m, env| (m.term() == env.lex.borrow().input) as u64)),
     ("index", Impl::Group(|a, set, env| {
         let i = env.value(&a[0], &set);
         Ok(usize::try_from(i).ok().filter(|_| i != NONE).and_then(|i| set.into_iter().nth(i)).into_iter().collect())
@@ -500,26 +498,8 @@ fn best(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
 pub(crate) fn first(ps: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     for p in ps {
         let out = go(p, set.clone(), env)?;
-        if !out.is_empty() && out != set {
+        if !out.is_empty() && (out.len() != set.len() || out.iter().zip(&set).any(|(a, b)| !a.same(b))) {
             return Ok(out);
-        }
-    }
-    Ok(set)
-}
-
-fn fix(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
-    let [n, p] = args else { unreachable!() };
-    let mut set = set;
-    for _ in 0..env.times(n, &set) {
-        let out = go(p, set.clone(), env)?;
-        let same = match (out.first(), set.first()) {
-            (Some(a), Some(b)) => a.same(b),
-            (a, b) => a.is_none() && b.is_none(),
-        };
-        env.moved.set(!same);
-        set = out;
-        if same {
-            break;
         }
     }
     Ok(set)
@@ -537,25 +517,6 @@ fn retry(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
         (b, _) => b.is_some(),
     };
     Ok(if take { again } else { out })
-}
-
-pub(crate) fn wins(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
-    let [n, p] = args else { unreachable!() };
-    let n = env.times(n, &set);
-    if n == 0 {
-        return Ok(set);
-    }
-    let outer = env.wins.replace(0);
-    let mut set = set;
-    loop {
-        let before = env.wins.get();
-        set = go(p, set, env)?;
-        if env.wins.get() == before || env.wins.get() >= n {
-            break;
-        }
-    }
-    env.wins.set(outer + env.wins.get());
-    Ok(set)
 }
 
 pub(crate) fn assert(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
@@ -730,9 +691,7 @@ mod tests {
         for f in ["if", "retry"] {
             assert_eq!(ty(f), Ty::parse("group->num").unwrap(), "{f}");
         }
-        for f in ["best", "fix", "wins"] {
-            assert_eq!(ty(f), Ty::Num, "{f}");
-        }
+        assert_eq!(ty("best"), Ty::Num);
         assert_eq!(get("filter").unwrap().arity(), "2 arguments; | gives the last");
         let sigs = parse("# a\n(extern (x c:term->num p:group->group... g:group) group)").unwrap();
         assert_eq!(sigs[0].to_string(), "(x c:term->num p:pipe... g:group) group");
@@ -772,6 +731,7 @@ mod tests {
                 }
                 Impl::TermNum(_) => kind == Kind::TermNum && b.sig.params.is_empty(),
                 Impl::GroupNum(_) => kind == Kind::GroupNum && b.sig.params.is_empty(),
+                Impl::Tuple(_) => kind == Kind::Tuple,
                 Impl::FromText(_) => kind == Kind::FromText && b.sig.params.is_empty(),
                 Impl::TermText(_) => kind == Kind::TermText && b.sig.params.is_empty(),
             };
@@ -793,7 +753,14 @@ mod tests {
     fn timed_matches_the_attribute() {
         for s in crate::lang::builtins::all().iter().filter(|s| !s.is_number() && !s.is_text()) {
             let call = crate::lang::builtins::sample(s);
-            assert_eq!(timed(&crate::lang::elab::parse(&call).unwrap()), s.timed, "{}", s.decl());
+            let p = match s.result.positions() {
+                Some(_) => match crate::lang::elab::parse(&format!("{call} | (index 0)")).unwrap() {
+                    Pipe::Seq(ps) => ps[0].clone(),
+                    p => panic!("{p:?}"),
+                },
+                None => crate::lang::elab::parse(&call).unwrap(),
+            };
+            assert_eq!(timed(&p), s.timed, "{}", s.decl());
         }
     }
 }

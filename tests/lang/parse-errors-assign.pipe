@@ -20,7 +20,7 @@
 (import "default")
 (parse "x") | main | (fix n = 3 id)
 
-# expect error: an assignment is a step; compare with ==
+# expect error: an assignment is a step; compare with ==; fix takes 3 arguments; | gives the last: (fix n:num p:pipe g:group) group
 
 # ---
 (import "default")

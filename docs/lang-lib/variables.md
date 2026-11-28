@@ -1,6 +1,6 @@
 # 化简库的变量
 
-全局变量都在 `src/default.pipe` 里定义（《[命令行和 --passes](../cli.md)》 第 3 节），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码读其中大部分，它读哪些名字、怎样用（开关、预算、时限、只决定缓存大小）列在 Rust 的一张表里（`rust_vars::INNER`、`FLAGS`、`LIMITS`、`UNREAD`、`SETTINGS`、`RUN`、`time_limit`），启动时按名字对上：表里的名字都要在源文件里有定义，否则启动就报错。`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读。上限（`max_leaves` 最多 6 等）由 `default.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
+全局变量都在 `src/default.pipe` 里定义（《[命令行和 --passes](../cli.md)》 第 3 节），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码读其中大部分，它读哪些名字、怎样用（开关、预算、时限、只决定缓存大小）列在 Rust 的一张表里（`rust_vars::INNER`、`FLAGS`、`LIMITS`、`UNREAD`、`SETTINGS`、`RUN`、`time_limit`），启动时按名字对上：表里的名字都要在源文件里有定义，否则启动就报错。`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读。上限（`max_leaves` 最多 6 等）由 `default.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
 
 ## 1. 开关
 
@@ -25,7 +25,7 @@
 
 | 名字 | 默认 | 含义 |
 |---|---|---|
-| `restarts` | 来自 `-m` | 总轮数；默认 `pipeline` 写 `(fix (restarts - 1) later)`，因为第一轮单独写出。程序没给时它和 `iter_limit` 是 `none` |
+| `restarts` | 来自 `-m` | 总轮数；默认 `pipeline` 写 `(fix_then (restarts - 1) later ...)`，因为第一轮单独写出。程序没给时它和 `iter_limit` 是 `none` |
 | `iter_limit` | 来自 `-i` | 每轮 egglog 重复调度几次 |
 | `keep` | 2 | 预处理保留几个重建；读出时至少是 1（`keep = 0` 读作 1） |
 | `extra` | 2 | 预处理还在改变结果时，额外跑几轮 |
@@ -51,7 +51,7 @@
 | `relate_leaves` | `max_wide_leaves` | `relate` 只处理叶子不多于此的区域 |
 | `unclustered_relate_leaves` | 10 | 不带 `clustered` 的重建里，`relate` 只处理这么多叶子以内的区域 |
 | `unclustered_rewrites` | 256 | 不带 `clustered` 的重建最多调用 `rewrite` 的次数，超过就放弃 |
-| `unclustered_after` | 1024 | 其他重建的 `rewrite` 次数不超过此值时，才尝试不带 `clustered` 的重建 |
+| `unclustered_after` | 1024 | 第一个重建未缓存的 `rewrite` 调用（重建前后 `rewrites` 之差）不超过此值时，才尝试不带 `clustered` 的重建 |
 | `unified_rewrites` | 128 | 统一操作数后重建的最多 `rewrite` 次数 |
 | `related_rebuilds` | 8 | `related_leaves` 最多重建几种组合 |
 | `related` | 4 | `relate` 每个区域最多试几个算术叶子 |
@@ -71,7 +71,7 @@
 | `poly_builds` | 512 | `poly_mba` 穷举选择时最多构造几个乘积，之后每层只取第一种 |
 | `poly_branch_monos` | 128 | 展开的单项式多于此时，从一开始就每层只取第一种 |
 | `polish_rewrites` | 2000 | 一次 `polish` 最多几次未缓存的 `rewrite` |
-| `polish_wins` | 8 | 默认 `polish`（和 `polish=a,b,...`）最多采用几次 `smaller` 的结果 |
+| `polish_wins` | 8 | 默认 `polish`（和 `polish=a,b,...`）的 `wins` 至多重复几轮：一轮让元素变小才再来一轮 |
 | `tiny_size` | 3 | 不大于此的重建不再细找：函数 `tiny`，`opaque` 要求重建大于它 |
 | `max_leaves` | 6，上限 6 | 线性区域最多几个叶子才按 {0,1}^n 上的值重建（真值表是 `u64`） |
 | `max_wide_leaves` | 16，上限 64 | 宽区域最多几个叶子才整体求值（`drop_unused`、`relate`、`peel`；用到的叶子是 `u64` 掩码） |

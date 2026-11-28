@@ -78,9 +78,9 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 - 里面的参数（管线参数和数值参数）指写下它的那个函数的参数，参数再往下传时层层回到写下它的地方：`(def (f n) (g (if ((size main) <= n) x)))` 里的条件在 `g` 里面运行，读的仍是 `f` 的 `n`；
 - `smallest` 按文字算：写下它的地方外面的 `smallest` 看得到它里面的步骤，函数体里包住参数的 `smallest` 只看到参数返回的组（《[变量与作用域](variables.md)》 第 4 节）。
 
-没有名字的运行状态跟着它实际运行的位置走：`wins` 的计数、`fix` 的 `moved`、`scope` 的缓存，和内置的 `best`、`wins` 拿到管线参数时一样；所以 `(def (w p) (wins 3 p))` 里 `p` 中的 `smaller` 由 `w` 里的 `wins` 数到。存数的变量沿调用链动态查找（《[变量与作用域](variables.md)》 第 1 节），读的是它运行时的绑定。
+没有名字的运行状态只有 `scope` 的缓存，它跟着管线参数实际运行的位置走，和内置的 `best` 拿到管线参数时一样。存数的变量沿调用链动态查找（《[变量与作用域](variables.md)》 第 1 节），读的是它运行时的绑定。
 
-组变量的读写检查对管线参数在调用处做：它可能在调用里的任何时候运行，也可能运行多次或不运行（同 `fix` 的体）。
+组变量的读写检查对管线参数在调用处做：它可能在调用里的任何时候运行，也可能运行多次或不运行（同 `fix` 的 `p`）。
 
 ## 4. 运行与展开
 
@@ -88,8 +88,8 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 
 - 它是作用域：函数体里的赋值、`on`、`off` 在返回时撤销；函数体读得到调用处的绑定（动态作用域）。
 - 它有自己的组变量和记录寄存器：调用处的组变量看不到（组参数除外），函数体里绑定的在返回后也看不到。
-- 外面的 `smallest` 看不到函数里面，只看到调用给出的组（调用是计算的步骤，《[变量与作用域](variables.md)》 第 4 节）；`wins`、`moved` 只看本次运行。
-- 条件 `(input main)` 在函数体里比的是调用时的第一个元素。在 `scope` 里调用时，单项 pass 仍共用那个 `scope` 的缓存。
+- 外面的 `smallest` 看不到函数里面，只看到调用给出的组（调用是计算的步骤，《[变量与作用域](variables.md)》 第 4 节）。
+- 在 `scope` 里调用时，单项 pass 仍共用那个 `scope` 的缓存。
 
 **`@inline` 函数和 `let`** 不开新的运行，共享调用处的作用域、组变量、记录寄存器和 `smallest`：
 
@@ -137,7 +137,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 - **给出函数值的 `def`**：函数体给出函数值（`(def (h x) (f1 x))`）时，这个函数值就是结果，签名是 `(h x:num g:group) pipe->group`，`h` 的类型是 `num->group->(pipe->group)`（《[求值](evaluation.md)》 第 8 节）。
 - **返回函数的 `def`**：函数体是表达式而读了隐含的输入时（`(def (under k) size <= k)`），签名是 `(under k:num t:term) num`：输入只读一个项时是 `t:term`，读整组时是 `g:group`。写在要数的地方时取这一步的输入（一个项，`main | (if (under 9) p)`），得一个数；写在函数类型的位置时是 `term->num` 的函数值（`(filter (under 20))`、`(keep_if (under 20))`）。函数体不读隐含输入（`(def (f) keep + 1)`、`(def (big k g:group) (size (main g)) > k)`，后者的输入是 `g`）时照旧返回数。
 
-**调用**：`(pred t)` 或 `t | pred`（表达式里写在括号里，`((pred t) > 5)`、`(t | pred)`），和 `(p g)` 一样；单独写在要数的地方时用在这一步的输入上（`(filter (f < 5))`）。没写注解的参数被这样调用时推成 `group->num`。参数不止一个的函数值照调用函数的规则调用：`(h 3 drop_identities)` 从左填参数，少写时这一步的输入填最后一个，还剩参数时给出新的函数值；没写注解的参数带着参数调用时，写出的就是它的全部参数（`(def (k h) (h 3 drop_identities))` 的 `h` 是 `num->pipe->group`）。函数变量的值是闭包：绑定时抓下它读到的局部变量当时的值和调用的参数，在哪里用都一样，之后再给那些变量赋值也不影响它；`(def (f n) small:term->num = (size <= n) | (keep_if small))` 里的 `small` 在 `keep_if` 里面求值时读的仍是 `f` 的 `n`。函数参数传进去的是参数和写下它的运行（第 3 节）。`wins`、`moved`、`scope` 的缓存这些没有名字的状态，按它实际运行的位置算（第 3 节）。
+**调用**：`(pred t)` 或 `t | pred`（表达式里写在括号里，`((pred t) > 5)`、`(t | pred)`），和 `(p g)` 一样；单独写在要数的地方时用在这一步的输入上（`(filter (f < 5))`）。没写注解的参数被这样调用时推成 `group->num`。参数不止一个的函数值照调用函数的规则调用：`(h 3 drop_identities)` 从左填参数，少写时这一步的输入填最后一个，还剩参数时给出新的函数值；没写注解的参数带着参数调用时，写出的就是它的全部参数（`(def (k h) (h 3 drop_identities))` 的 `h` 是 `num->pipe->group`）。函数变量的值是闭包：绑定时抓下它读到的局部变量当时的值和调用的参数，在哪里用都一样，之后再给那些变量赋值也不影响它；`(def (f n) small:term->num = (size <= n) | (keep_if small))` 里的 `small` 在 `keep_if` 里面求值时读的仍是 `f` 的 `n`。函数参数传进去的是参数和写下它的运行（第 3 节）。`scope` 的缓存这种没有名字的状态，按它实际运行的位置算（第 3 节）。
 
 **转换**：传参、存进变量和相邻步骤用同一套规则（《[求值](evaluation.md)》 第 3 节），给的类型能接到要的类型时隐式转换：
 

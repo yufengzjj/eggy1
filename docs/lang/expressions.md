@@ -3,7 +3,7 @@
 ## 1. 求值
 
 - 表达式的结果是一个数或 `none`；它对哪个输入求值（这一步的输入、每个元素、`retry` 里 `a` 的结果），见《[求值](evaluation.md)》 第 5 节。
-- `fix`、`wins` 的次数在进入形式时求值，`best` 的个数在各支运行之后求值。
+- `def` 的数值参数（`fix`、`wins` 的次数）在调用时求值，`best` 的个数在各支运行之后求值。
 - 作条件用时，非 0 为真（`none` 为真）。
 - 作次数用时，`none` 是不限。
 
@@ -34,18 +34,12 @@
 | `(rebuilds p)` | 预处理 `p` 会改变它（会运行 `(prepass p)`；组上写 `(rebuilds p main)`） |
 | `minimal` | 组里某个元素被证明最小：没有更小的项与它相等（`prove_minimal` 开着时才证明） |
 | `mixed` | 位运算下直接有算术或常数 |
-| `moved` | 上一个 `fix` 停在次数上，第一个元素还在变 |
-| `input` | 它就是本次运行的输入：`pipeline` 里是 `simplify` 的输入，`prepass` 里是预处理的那个项，`polish` 里是那个项；pass 在子项上运行的函数（`rewrite`、`simba_steps`……）里总是 0 |
 | `tiny` | 至多 `tiny_size` 个节点 |
 | `fits_split` | 至多 `split_size` 个节点 |
-| `used_wide`、`used_clustered` | 组里有一个元素的 `used` 里有这一位（看整组） |
-| `few_rewrites` | 它的 `rewrites` 至多 `unclustered_after` |
 | `replaceable` | 整体有更小的 T-函数形式 |
-| `abstracted` | 来源是抽象了子项的重建（`over_const_bitwise`、`over_shared_bitwise`） |
 | `no_leaves` | 是没有叶子的线性区域 |
 | `wide` | 是叶子多于 `max_leaves` 个的线性区域 |
 | `const_bitwise` | 有与常数的位运算 |
-| `cofactor` | 本次运行在重建 `poly_mba` 的线性余因子 |
 
 性质之中，`opaque`、`rebuilds` 要跑一次预处理，比较贵；其余只看项本身或它的附带信息。
 

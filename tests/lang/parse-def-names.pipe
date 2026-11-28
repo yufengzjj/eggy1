@@ -150,15 +150,15 @@
 
 # ---
 (import "default")
-(let fix id)
+(let retry id)
 
-# expect error: let fix: the name of a pass, form or macro
+# expect error: let retry: the name of a pass, form or macro
 
 # ---
 (import "default")
-(def @inline (fix) id)
+(def @inline (retry) id)
 
-# expect error: def @inline (fix): the name of a pass, form or macro
+# expect error: def @inline (retry): the name of a pass, form or macro
 
 # ---
 (import "default")
@@ -228,9 +228,9 @@
 
 # ---
 (import "default")
-(def (fix) id)
+(def (retry) id)
 
-# expect error: def (fix): the name of a pass, form or macro
+# expect error: def (retry): the name of a pass, form or macro
 
 # ---
 (import "default")

@@ -39,13 +39,9 @@ pub fn preamble(cli: &Cli) -> String {
 }
 
 /// The statement that simplifies `expr` (infix or an egglog term) and gives the infix of the
-/// result; with `cut_note`, writing to stderr when the time limit cut the run short.
-pub fn statement(expr: &str, cut_note: bool) -> String {
-    let input = format!("(parse {})", quoted(&expr.replace(['\n', '\r'], " ")));
-    match cut_note {
-        true => format!("{input} | simplify | time_limit = none | (if was_cut (print \"time limit reached: the result is the smallest form found by then\")) | main | show\n"),
-        false => format!("{input} | simplify | main | show\n"),
-    }
+/// result.
+pub fn statement(expr: &str) -> String {
+    format!("(parse {}) | simplify | main | show\n", quoted(&expr.replace(['\n', '\r'], " ")))
 }
 
 /// The program `cli` stands for, read and checked: `preamble`, the `--passes` items, then
@@ -128,11 +124,11 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("warning: {w}");
     }
     match crate::lang::run::execute_then(&passes, &[], crate::rust_vars::num_type) {
-        Ok((Some(v), ty)) => {
+        Ok((crate::lang::Ran { value: Some(v), .. }, ty)) => {
             println!("{}", shown(&v, ty));
             0
         }
-        Ok((None, _)) => 0,
+        Ok(_) => 0,
         Err(e) => {
             eprintln!("error: {e}");
             1

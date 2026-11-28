@@ -11,10 +11,6 @@ use std::rc::Rc;
 pub struct Cand {
     pub(crate) forms: Rc<Forms>,
     pub origin: String,
-    /// Which of `clustered` and `wide_blocks` gave a kept form in the passes that made it.
-    pub(crate) used: u8,
-    /// The uncached `rewrite` calls of the passes that made it.
-    pub(crate) rewrites: usize,
 }
 
 #[derive(Debug, Default)]
@@ -26,13 +22,13 @@ pub(crate) struct Forms {
 
 impl Cand {
     pub fn new(text: &str, origin: &str) -> Cand {
-        Cand { forms: Rc::new(Forms { text: OnceCell::from(text.to_string()), ..Default::default() }), origin: origin.to_string(), used: 0, rewrites: 0 }
+        Cand { forms: Rc::new(Forms { text: OnceCell::from(text.to_string()), ..Default::default() }), origin: origin.to_string() }
     }
 
-    /// `tree` made from `from` by a pass with these `used` bits and `rewrites` calls.
-    pub(crate) fn of(tree: Term, from: &Cand, used: u8, rewrites: usize) -> Cand {
+    /// `tree` made from `from` by a pass.
+    pub(crate) fn of(tree: Term, from: &Cand) -> Cand {
         let forms = Rc::new(Forms { tree: OnceCell::from(tree), ..Default::default() });
-        Cand { forms, origin: from.origin.clone(), used: from.used | used, rewrites: from.rewrites + rewrites }
+        Cand { forms, origin: from.origin.clone() }
     }
 
     /// The egglog text.
@@ -65,11 +61,5 @@ impl Cand {
             return true;
         }
         self.size() == o.size() && self.tree() == o.tree()
-    }
-}
-
-impl PartialEq for Cand {
-    fn eq(&self, o: &Cand) -> bool {
-        self.origin == o.origin && self.same(o)
     }
 }

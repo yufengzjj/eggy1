@@ -1015,19 +1015,19 @@ pub(crate) fn egg_program(num_type: &str) -> std::rc::Rc<str> {
 }
 
 /// `expr` (infix or an egglog term) simplified as the command line `cli` does: the program
-/// `cli::program` writes for it, run.
+/// `cli::parse` writes for it, run.
 pub fn simplify(expr: &str, cli: &Cli) -> Result<String, String> {
-    let (passes, _, _) = cli::parse(cli, Some(&cli::statement(expr, false)))?;
-    match lang::execute(&passes, &[])? {
-        Some(lang::Value::Text(t)) => Ok(t),
-        _ => Err("the program gave no text".into()),
-    }
+    simplify_cut(expr, cli).map(|(t, _)| t)
 }
 
-/// Whether the last program on this thread was cut short: a step skipped past a
-/// `time_limit` with the switch `cut` on (the default `pipeline` with `--passes time_limit=MS`).
-pub fn last_run_cut() -> bool {
-    builtin_passes::cut()
+/// `simplify`, and whether the run was cut short: a step skipped past a `time_limit` with the
+/// switch `cut` on (the default `pipeline` with `--passes time_limit=MS`).
+pub fn simplify_cut(expr: &str, cli: &Cli) -> Result<(String, bool), String> {
+    let (passes, _, _) = cli::parse(cli, Some(&cli::statement(expr)))?;
+    match lang::execute(&passes, &[])? {
+        lang::Ran { value: Some(lang::Value::Text(t)), cut } => Ok((t, cut)),
+        _ => Err("the program gave no text".into()),
+    }
 }
 
 /// Whether `t` has an arithmetic operation or a constant directly under a bitwise one.

@@ -209,7 +209,7 @@ impl Passes {
 }
 
 /// The polish `polish=a,b,...` writes: the polish passes `names` in turn, each kept when
-/// smaller, repeated while one is, until `polish_wins` are, as the default in `default.pipe`,
+/// smaller, repeated while a round makes it smaller, at most `polish_wins` rounds, as the default in `default.pipe`,
 /// with the functions it gives them.
 pub fn polish(names: &[&str]) -> String {
     let step = |n: &&str| {

@@ -5,7 +5,7 @@ use super::*;
 /// The linear cofactor `t` of `poly_mba` rebuilt by `region`, memoized in the run: the same
 /// ones come back across its factoring choices and across regions.
 pub(crate) fn simba_memo(t: &T, w: &Ctx, region: &Sub) -> Option<T> {
-    let f = || region.cofactor(t, w);
+    let f = || region.alt(t, w);
     let Some(id) = region.id else { return f() };
     let key = (w.w, id, t.clone());
     if let Some(r) = memo_get(&w.st.simba_memo, &key, w, "simba", f) {

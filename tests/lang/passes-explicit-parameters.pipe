@@ -69,7 +69,7 @@
 (import "default")
 (def (f p:pipe) (fix p id))
 
-# expect error: parameter p is used as a pipeline and as an expression
+# expect error: parameter p is used as a pipeline and as an expression; fix takes 3 arguments; | gives the last: (fix n:num p:pipe g:group) group
 
 # ---
 (import "default")
