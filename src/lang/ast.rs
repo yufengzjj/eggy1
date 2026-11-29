@@ -17,8 +17,7 @@ use std::fmt;
 pub enum Pipe {
     /// A number; `INF` is `inf`.
     Num(u64),
-    /// The group variable a built-in binds or reads (`(label t)`), or a switch name
-    /// of `on`/`off`.
+    /// The group variable a built-in binds or reads (`(label t)`).
     Name(String),
     /// A string literal (`text`), its escapes read.
     Text(String),
@@ -34,13 +33,11 @@ pub enum Pipe {
     /// give, those as a scope that ends before it.
     Seq(Vec<Pipe>),
     /// `NAME = VALUE`, the input passing on unchanged. A global binds in the enclosing scope
-    /// to the number the right side gives (a switch is on for any value but 0), a local number variable likewise in the run's table, a
+    /// to the number the right side gives, a local number variable likewise in the run's table, a
     /// group variable to the candidates the right side gives as a scope of its own, a
     /// function variable to the right side as a closure over the values of the variables it
     /// reads (`crate::lang::eval::Closure`).
     Bind(Slot, std::sync::Arc<Pipe>),
-    /// A macro call as written and what it expands to, which is what runs.
-    Expanded(Box<Expanded>),
     /// A function, built-in or `def`, written alone in an `any` argument (`print`) where
     /// it is not applied: it lacks other arguments, or the step has no input.
     FnValue(std::sync::Arc<Pipe>),
@@ -183,22 +180,6 @@ impl Fun {
     }
 }
 
-/// A macro call (`(off NAME ...)`, `(on NAME ...)`) as written, `head` and `args`, which
-/// `--show-passes`, errors, checks and warnings read, and its expansion, which runs in the
-/// enclosing sequence.
-#[derive(Clone, Debug)]
-pub struct Expanded {
-    pub head: &'static str,
-    pub args: Vec<Pipe>,
-    pub steps: Vec<Pipe>,
-}
-
-impl PartialEq for Expanded {
-    fn eq(&self, o: &Expanded) -> bool {
-        self.head == o.head && self.args == o.args
-    }
-}
-
 impl Pipe {
     /// The built-in function `name` applied to `args`; `name` must be declared.
     pub fn app(name: &str, args: Vec<Pipe>) -> Pipe {
@@ -275,7 +256,6 @@ impl Pipe {
                 }
             }
             Pipe::Seq(ps) => ps.iter().for_each(f),
-            Pipe::Expanded(m) => m.args.iter().filter(|a| !matches!(a, Pipe::Name(_))).for_each(f),
             Pipe::Bind(Slot::Local(_, Holds::Group), p) => f(p),
             Pipe::Bind(Slot::Local(_, Holds::Fn(t)), p) if t.is_step() => f(p),
             Pipe::Bind(_, e) => e.each_in_expr(f),
@@ -369,11 +349,10 @@ pub(crate) fn is_input(p: &Pipe) -> bool {
 }
 
 /// Whether the step `p` gives no value of its own, passing on the one it is given: an
-/// assignment, a switch, `print` or `assert`.
+/// assignment, `print` or `assert`.
 pub(crate) fn passes_on(p: &Pipe) -> bool {
     match p {
         Pipe::Bind(..) | Pipe::Unpack(..) => true,
-        Pipe::Expanded(m) => m.switch_names().is_some(),
         Pipe::App(Fun::Builtin(b), _) => b.sig.kind() == super::types::Kind::Effect,
         _ => false,
     }
@@ -542,8 +521,6 @@ pub fn show(p: &Pipe) -> String {
         p if let Some(s) = input_written(p) => s,
         Pipe::Seq(ps) if ps.len() > 1 => stages(ps).join(" | "),
         Pipe::Seq(ps) => format!("({})", stages(ps).join(" | ")),
-        Pipe::Expanded(m) if m.args.is_empty() => m.head.to_string(),
-        Pipe::Expanded(m) => form(m.head, &m.args.iter().map(show).collect::<Vec<_>>()),
         Pipe::FnValue(q) => show(q),
         Pipe::Apply(a) => match &a.head {
             Head::Call { written, .. } => show(written),

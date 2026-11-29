@@ -26,9 +26,9 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 - 作参数时，`num` 是调用时对输入求一次值的表达式（`best` 的个数），`text` 也在调用时求一次值；`term->num` 是对每个元素单独求值的条件（`filter`、`any`、`all`）；`group->num` 是对一个组求值的条件（`if` 对输入，`retry` 对 `a` 的结果）。这两种函数类型的参数也写成表达式，就是以隐式输入为参数的函数（《[函数定义](../lang/functions.md)》 第 3 节的隐式输入），所以写法和 `num` 参数一样。内置函数的参数只用 `group->group`、`term->num`、`group->num` 这几种函数类型。
 - 最后一个参数是**输入**（`term`、`group`，`parse` 的是 `text`），调用少写它时由这一步的输入填入；也可以显式写出（《[函数定义](../lang/functions.md)》 第 3 节）。返回类型写在最后；不写返回类型的声明（`(extern (print x:any...))`、`(extern (assert c:num msg:text))`）没有输入也没有返回值，作一步时原样传下输入。没有参数也没有输入的声明（`(extern (empty) group)`、`(extern (clock) num)`）是一个值。
 - 声明前紧挨着的一行注释是它的说明。
-- 属性：`@timed`：过了截止时刻调用被跳过、原样返回输入（《[变量与作用域](../lang/variables.md)》 第 3 节），不带它的函数照常执行；`@switch`：单项 pass，有一个同名的开关变量（《[化简库的变量](variables.md)》 第 1 节）。
+- 属性：`@timed`：过了截止时刻调用被跳过、原样返回输入（《[变量与作用域](../lang/variables.md)》 第 3 节），不带它的函数照常执行。单项 pass 和 alternative 的开关是 `default.pipe` 定义的变量 `use_NAME`（《[化简库的变量](variables.md)》 第 1 节），不是声明的属性。
 - **运算符**：《[表达式](../lang/expressions.md)》 第 2 节的 `+ - * / < <= > >= == != && || !` 也是内置函数，名字是这些符号的声明就是运算符：`(extern (+ a:num b:num) num)`、`(extern (! a:num) num)`。运算符没有输入，参数全部写出，不带属性，只在表达式里照《[表达式](../lang/expressions.md)》 第 2 节写成中缀（`!` 写在前面），不能按名字调用（`(+ 1 2)` 报错）。`&&`、`||` 声明成 `(extern (&& a:num b:group->num...) num)`：第一个操作数是数，后面的是以输入为参数的函数，由运算符决定调不调用——从左到右求值，结果一旦确定（`&&` 遇到 0、`||` 遇到非 0）就不再求后面的（短路）；其余运算符每个操作数都求值。
-- `extern` 只能写在 `builtins.pipe` 里，写在 `--passes` 或管线里报错。宏 `on`、`off` 和赋值不是函数，没有声明。
+- `extern` 只能写在 `builtins.pipe` 里，写在 `--passes` 或管线里报错。赋值不是函数，没有声明。
 
 调用方式由输入和返回类型按组和元素的规则（《[求值](../lang/evaluation.md)》 第 3 节）得出，`--show-builtins` 按它分组：
 
@@ -54,7 +54,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 解析后，每个内置函数的调用（包括 `best`、`if` 这些带管线参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时按上表的调用方式交给它输入，再经 Rust 里的一张分派表（`lang::builtins::BUILTINS`，每个声明一项）调用它的实现，运算符的表项由求值直接算（不经函数指针，没有分配）。测试检查每个声明都有调用方式相符的实现，每个实现都有声明。
 
-解析结果（`lang::ast::Pipe`）只有这几种节点：应用（内置函数或 `def`；返回数的函数写出的输入跟在参数后面，`(size (main r))`；不带参数写在 `print` 里、又求不了值时是函数值）、字面量（数、名字（`(r = id)` 这样按名字读的组变量）、字符串）、变量的读（全局变量按下标，局部变量按名字并记下它存的是数、组还是函数值，参数按位置）、管线字面量（序列；最后一步返回数时整个序列返回数，`(lowbits | size)`：前面的步骤作为一个作用域在当前运行里跑完，再在它们的结果上求最后一步）、一种绑定 `x = e`（全局变量、局部数变量、组变量、函数变量都是它，种类在解析时由左边和右边的类型定，《[变量与作用域](../lang/variables.md)》 第 5、6 节）、宏 `on`、`off` 的展开（《[变量与作用域](../lang/variables.md)》 第 4 节）和单独写成值的函数（`Pipe::FnValue`，《[函数定义](../lang/functions.md)》 第 8 节）。
+解析结果（`lang::ast::Pipe`）只有这几种节点：应用（内置函数或 `def`；返回数的函数写出的输入跟在参数后面，`(size (main r))`；不带参数写在 `print` 里、又求不了值时是函数值）、字面量（数、名字（`(r = id)` 这样按名字读的组变量）、字符串）、变量的读（全局变量按下标，局部变量按名字并记下它存的是数、组还是函数值，参数按位置）、管线字面量（序列；最后一步返回数时整个序列返回数，`(lowbits | size)`：前面的步骤作为一个作用域在当前运行里跑完，再在它们的结果上求最后一步）、一种绑定 `x = e`（全局变量、局部数变量、组变量、函数变量都是它，种类在解析时由左边和右边的类型定，《[变量与作用域](../lang/variables.md)》 第 5、6 节）和单独写成值的函数（`Pipe::FnValue`，《[函数定义](../lang/functions.md)》 第 8 节）。
 
 ## 3. 带参数的组函数
 
@@ -206,10 +206,10 @@ pass 重建子项（或由子项得到的形式）时运行它的 `sub` 参数�
 
 ```
 # 只在没有乘积时关掉 poly_mba（按输入形状选 pass）
-(if ((mul main) < 1) (off poly_mba) id)
+use_poly_mba = use_poly_mba && (mul main) > 0
 
 # 从同一个起点做两种重建，取小的
-t = id | (best 1 rewrite (t | (off clustered) | rewrite))
+t = id | (best 1 rewrite (t | use_clustered = 0 | rewrite))
 
 # 另一种重建，只在它确实不同且更小时加进组里
 t = id | (union id (cand pre_halve_input "halve_input" (t | (halve rewrite) | (filter (!(same (main t)) && size < (size (main t)))) | (rebuild rewrite))))
@@ -239,7 +239,7 @@ lowbits | time_limit = clock + 500 | (relate rewrite) | tfunc | time_limit = inf
 eggy1 --show-passes                                         # 命令行写的程序（注释行）和当前的全部设置
 eggy1 --passes "extra=0 off=relate" -n u32 "expr"
 eggy1 --passes "prepass=lowbits | (if (mixed main) rewrite id)" -n u32 "expr"
-eggy1 --passes "prepass=lowbits | relate=0 | rewrite time_limit=2000" -n u32 "expr"   # 前一项里的赋值，后一项是时限
+eggy1 --passes "prepass=lowbits | use_relate=0 | rewrite time_limit=2000" -n u32 "expr"   # 前一项里的赋值，后一项是时限
 eggy1 --passes "file=my.pipe" -n u32 "expr"
 cargo run --release --example bench -- --passes "pre-=halve_input" bench-data/a.txt
 python -I scripts/bench-shards.py ... "--passes=off=relate;extra=0"   # 写成一个参数

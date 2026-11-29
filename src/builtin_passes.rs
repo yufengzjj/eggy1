@@ -147,40 +147,29 @@ pub(crate) fn proved_minimal<'s>(set: &'s [Cand], _: &Env) -> Option<&'s Cand> {
 }
 
 thread_local! {
-    /// Some pass was skipped past a limit while the switch `cut` was on.
-    static CUT: Cell<bool> = const { Cell::new(false) };
     /// Seconds the last egglog round took.
     static LAST_ROUND: Cell<f64> = const { Cell::new(0.0) };
 }
 
-/// Starts a program on this thread: no limit, no cut, no egglog round timed yet.
+/// Starts a program on this thread: no limit, no egglog round timed yet.
 pub fn start() {
     crate::lang::vars::set(crate::rust_vars::DEADLINE, crate::lang::vars::INF);
-    CUT.with(|c| c.set(false));
     LAST_ROUND.with(|r| r.set(0.0));
 }
 
-/// Whether a step was skipped past a limit with `cut` on since the program started.
-pub fn cut() -> bool {
-    CUT.with(|c| c.get())
-}
-
-/// Whether work taking `secs` more would end past the `time_limit` in force; counts the
-/// skipped step (`time_limit/skipped`), and records a cut of the run when the switch `cut` is
-/// on. Results computed then are not memoized (`Ctx::mark_cut`).
+/// Whether work taking `secs` more would end past the `time_limit` in force; the step is then
+/// skipped (`crate::lang::eval::skip`).
 pub(crate) fn past_deadline(secs: f64, env: &Env) -> bool {
     past(secs) && {
-        skipped(env);
+        crate::lang::eval::skip(env);
         true
     }
 }
 
-/// Counts a step skipped past the time limit, as `past_deadline` does.
+/// What a step skipped past the time limit means here: a count in `time_limit/skipped`, and
+/// results computed in the run's scope are not memoized (`Ctx::mark_cut`).
 pub(crate) fn skipped(env: &Env) {
     stats::add("time_limit/skipped", 0.0);
-    if crate::rust_vars::is_on("cut") {
-        CUT.with(|c| c.set(true));
-    }
     env.ctx(|c| c.mark_cut());
 }
 
@@ -451,7 +440,7 @@ impl<'a> Sub<'a> {
         if let Pipe::App(Fun::Builtin(b), args) = self.body.pipe()
             && matches!(b.imp, Impl::Each(_) | Impl::Polish(_))
         {
-            if b.sig.switch && crate::rust_vars::is_off(b.name) {
+            if crate::rust_vars::is_off(b.name) {
                 return Some(t.clone());
             }
             let run = |fns: &Fns| match b.imp {
@@ -560,7 +549,7 @@ fn prepass_run(f: &Sub, egg: &str, w: u32, signed: Option<bool>, trace: bool) ->
     thread_local! {
         static LAST: std::cell::RefCell<Last> = const { std::cell::RefCell::new(None) };
     }
-    // A variable bound where it is called (an assignment, `(off NAME)`) changes the result as the program does.
+    // A variable bound where it is called (an assignment) changes the result as the program does.
     let vars = crate::lang::vars::key();
     let hit = |(e, bits, s, t, q, id, v, _): &&(String, u32, Option<bool>, bool, Passes, u64, Vec<u64>, Result)| e == egg && *bits == w && *s == signed && *t == trace && f.id == Some(*id) && q == f.passes && *v == vars;
     if let Some(r) = LAST.with(|c| c.borrow().as_ref().filter(hit).map(|l| l.7.clone())) {
@@ -650,7 +639,7 @@ pub(crate) fn settle(_: &[Pipe], set: Vec<Cand>, _: &Env) -> Steps {
         stats::add(&format!("final/{}", r.origin), 0.0);
         stats::settle(r.tree());
     }
-    if cut() {
+    if crate::lang::eval::skips() > 0 {
         stats::add("time/cut", 0.0);
     }
     Ok(set)

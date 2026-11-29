@@ -104,10 +104,9 @@ thread_local! {
 }
 
 /// The position of the variable `name` that `default.pipe` or the source files of the parse
-/// under way define, or a switch `builtins.pipe` declares.
+/// under way define.
 pub fn var_index(name: &str) -> Option<usize> {
     let i = match RUST_INDEX.get(name) {
-        Some(i) if super::host::is_extern_switch(name) => return Some(*i),
         Some(i) => *i,
         None => {
             defaults_read();
@@ -187,12 +186,7 @@ pub fn var_names() -> Vec<&'static str> {
         None => mark(&DEFAULT.0.globals),
     });
     let name = |i: usize| if i < RUST_VARS { rust_var(i).0 } else { globals[i - RUST_VARS] };
-    (0..defined.len()).filter(|i| defined[*i] || *i < RUST_VARS && super::host::is_extern_switch(name(*i))).map(name).collect()
-}
-
-/// Whether the variable at `i` is a switch: an `INNER` pass or a `FLAGS` switch.
-pub fn is_switch(i: usize) -> bool {
-    matches!(kind(i), VarKind::Pass | VarKind::Flag)
+    (0..defined.len()).filter(|i| defined[*i]).map(name).collect()
 }
 
 thread_local! {

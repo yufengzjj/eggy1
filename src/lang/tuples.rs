@@ -505,7 +505,6 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse], bound: &mut Vec<
         Pipe::Bind(x, q) => Pipe::Bind(x.clone(), Arc::new(fill(q, params, bound))),
         Pipe::Index(q, i) => Pipe::Index(Arc::new(fill(q, params, bound)), *i),
         Pipe::Unpack(x, q) => Pipe::Unpack(x.clone(), Arc::new(fill(q, params, bound))),
-        Pipe::Expanded(m) => Pipe::Expanded(Box::new(super::ast::Expanded { args: all(&m.args, bound), steps: all(&m.steps, bound), ..(**m).clone() })),
         Pipe::FnValue(q) => Pipe::FnValue(Arc::new(fill(q, params, bound))),
         Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| Ok::<_, ()>(fill(q, params, &mut Vec::new()))).unwrap())),
         Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) => p.clone(),

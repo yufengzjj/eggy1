@@ -6,9 +6,9 @@
 
 # ---
 (import "default")
-(def (prepass_steps) (off relate))
+(def (prepass_steps) use_relate = 0)
 
-# expect warning: prepass_steps: (off relate) ends its sequence and changes nothing
+# expect warning: prepass_steps: use_relate = 0 ends its sequence and changes nothing
 
 # ---
 (import "default")
@@ -18,9 +18,9 @@
 
 # ---
 (import "default")
-(def (prepass_steps) (off relate) | relate = 1 | rewrite)
+(def (prepass_steps) use_relate = 0 | use_relate = 1 | rewrite)
 
-# expect warning: prepass_steps: relate is assigned again before anything reads it
+# expect warning: prepass_steps: use_relate is assigned again before anything reads it
 
 # ---
 (import "default")
@@ -36,7 +36,7 @@
 
 # ---
 (import "default")
-(def (prepass_steps) cut = 1 | rewrite)
+(def (prepass_steps) use_relate = 0 | rewrite)
 
 # ---
 (import "default")

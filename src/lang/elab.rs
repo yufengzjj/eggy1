@@ -4,7 +4,7 @@
 //! a function value.
 
 use super::ast::{Apply, Fun, Head, Holds, Pipe, Slot, gives_tuple, piped, show, show_expr, stage, starts_with_value, value_ty};
-use super::builtins::{MACROS, get, number_names, resolve, step_names};
+use super::builtins::{get, number_names, resolve, step_names};
 use super::defs::{Call, Defs, def_sig, sig_of};
 use super::host::FEATURES;
 use super::infer::ParamUse;
@@ -13,7 +13,7 @@ use super::reader::NO_ASSIGN;
 use super::run::{Gives, Top};
 use super::syntax::{Lhs, Node, Pipeline, Stage, Syn};
 use super::types::{Kind, Param, Rep, Sig, Ty};
-use super::vars::{INF, is_switch, var_index};
+use super::vars::{INF, var_index};
 use std::sync::Arc;
 
 const NO_IMPORT: &str = "(import \"PATH\") is a top-level item of a program, not a step";
@@ -1028,12 +1028,11 @@ impl<'a> Elab<'a> {
         Err(super::flow::mismatch(&given, &self.takes(&ss.at(*i + 1)[0])))
     }
 
-    /// Whether the step `x` gives no value: an assignment, a switch, or a call of `print` or
-    /// `assert`.
+    /// Whether the step `x` gives no value: an assignment, or a call of `print` or `assert`.
     fn no_value(&self, x: &Syn) -> bool {
         match &x.node {
             Node::Assign(Lhs::Name(n) | Lhs::Typed(n, _), _) => self.param(n).is_none(),
-            Node::Paren(_) => x.head_name().is_some_and(|n| n == "on" || n == "off" || get(n).is_some_and(|s| s.kind() == Kind::Effect)),
+            Node::Paren(_) => x.head_name().is_some_and(|n| get(n).is_some_and(|s| s.kind() == Kind::Effect)),
             _ => false,
         }
     }
@@ -1114,7 +1113,6 @@ impl<'a> Elab<'a> {
                     };
                     bodies[i].1.iter().for_each(|n| add(n));
                 }
-                Pipe::Expanded(m) => m.steps.iter().for_each(|q| walk(q, bodies, add)),
                 _ => {}
             }
             p.each(&mut |q| walk(q, bodies, add));
@@ -1237,7 +1235,6 @@ impl<'a> Elab<'a> {
             _ => return self.paren_pipe(x.paren().unwrap()),
         };
         let p = match () {
-            _ if n == "on" || n == "off" => self.switches(n, &mut c)?,
             _ if self.defs.get(n).is_some_and(|d| !d.params.is_empty() || (d.run || d.input.is_some()) && args_follow) => self.def_call(n, &mut c)?,
             _ if self.param(n).is_none() && self.fn_var(n).is_some_and(|t| !t.reads_input()) && any_args => {
                 let t = self.fn_var(n).unwrap();
@@ -1593,7 +1590,7 @@ impl<'a> Elab<'a> {
             false
         } else if var_index(n).is_some() {
             resolve(n).is_none() || number_var
-        } else if ["inf", "def", "extern"].contains(&n) || MACROS.contains(&n) {
+        } else if ["inf", "def", "extern"].contains(&n) {
             true
         } else if !self.unknown(n) {
             false
@@ -1659,7 +1656,7 @@ impl<'a> Elab<'a> {
     /// which gives a number where it ends in one (`(a | size)`), a group variable alone, or
     /// one step.
     pub(crate) fn rhs_step(&mut self, x: &Syn) -> Result<Rhs, String> {
-        if let Some(pl) = x.paren().filter(|_| !self.is_call(x) && !matches!(x.head_name(), Some("on" | "off"))) {
+        if let Some(pl) = x.paren().filter(|_| !self.is_call(x)) {
             let (stages, tail) = self.inside(|e| e.stages(Stages::of(pl), Vec::new()))?;
             let p = seq_of(stages);
             return Ok(match tail {
@@ -1688,14 +1685,7 @@ impl<'a> Elab<'a> {
 
     /// `n = e` for the variable `n` that holds a number.
     fn assign_number(&mut self, n: &str, e: Pipe) -> Result<Pipe, String> {
-        let i = assignable(n)?;
-        if let Pipe::Num(k) = e
-            && is_switch(i)
-            && k == INF
-        {
-            return Err(format!("{n} is a switch: assign it 0 (off) or 1 (on)"));
-        }
-        Ok(Pipe::assign(i, e))
+        Ok(Pipe::assign(assignable(n)?, e))
     }
 
     /// `n:t = f`: the variable `n` bound to the function `f` of that type.
@@ -2334,7 +2324,7 @@ pub fn free_name(n: &str) -> bool {
 }
 
 pub(crate) fn known_name(n: &str) -> bool {
-    var_index(n).or_else(|| super::vars::rust_index(n)).is_some() || get(n).is_some() || MACROS.contains(&n)
+    var_index(n).or_else(|| super::vars::rust_index(n)).is_some() || get(n).is_some()
 }
 
 /// `p` on the group value `input` instead of the step's input (`(f x g)`, `g | (f x)`).
@@ -2365,7 +2355,6 @@ fn bare(n: &str) -> Result<Pipe, String> {
     }
     Err(match n {
         _ if n == "extern" => NO_EXTERN.into(),
-        _ if MACROS.contains(&n) => format!("{n} needs parentheses: ({n} ...)"),
         _ if var_index(n).is_some() => format!("{n} is a variable, not a step: assign it with {n} = VALUE, or read it in an expression"),
         _ => super::warn::unknown(format!("unknown pass {n}"), n, step_names()),
     })
@@ -2468,7 +2457,7 @@ pub(crate) fn parse_on(s: &str, defs: &Defs, used: &mut Vec<String>, input: supe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lang::ast::{Expanded, op_of, pretty};
+    use crate::lang::ast::{op_of, pretty};
     use crate::lang::builtins::{Operator, all, sample};
     use crate::lang::defs::parse_definition;
     use crate::lang::lexer::lex;
@@ -2516,7 +2505,7 @@ mod tests {
         same("(if (mixed main) rewrite id)", "(if (mixed main) rewrite id)");
         same("(if (!minimal || (tiny main)) (rewrite | tfunc) id)", "(if (!minimal || ((tiny main))) (rewrite | tfunc) id)");
         same("(filter (mul >= 4 && vars < 3))", "(filter ((mul >= 4) && (vars < 3)))");
-        assert_eq!(parse("(off lowbits relate)").unwrap(), Expanded::switches(false, &["lowbits", "relate"]));
+        same("use_lowbits = 0 | use_relate = 0", "(use_lowbits = 0) | (use_relate = 0)");
         same("(fix restarts (prepass prepass_steps) | (egglog \"round\"))", "((fix restarts (prepass prepass_steps)) | (egglog \"round\"))");
         same("# comment
 (best 2 rewrite (scope unshift)) # more", "(best 2 rewrite (scope unshift))");
@@ -2583,8 +2572,8 @@ mod tests {
         let rhs = op("+", vec![op("*", vec![Pipe::app("vars", vec![]), Pipe::Num(2)]), Pipe::Num(1)]);
         assert_eq!(p, Pipe::Seq(vec![assign("split_runs", rhs), parse("(split_bits rewrite)").unwrap()]));
         assert_eq!(parse("rewrites = inf").unwrap(), assign("rewrites", Pipe::Num(INF)));
-        assert_eq!(parse("relate = 0").unwrap(), assign("relate", Pipe::Num(0)));
-        assert_eq!(parse("cut = 1").unwrap(), assign("cut", Pipe::Num(1)));
+        assert_eq!(parse("use_relate = 0").unwrap(), assign("use_relate", Pipe::Num(0)));
+        assert_eq!(parse("use_relate = inf").unwrap(), assign("use_relate", Pipe::Num(INF)));
         assert_eq!(parse("split_runs = inf + 1").unwrap(), assign("split_runs", op("+", vec![Pipe::Num(INF), Pipe::Num(1)])));
         assert_eq!(parse("split_runs = mixed").unwrap(), assign("split_runs", Pipe::app("mixed", vec![])));
         same("(if mixed split_runs = 3 id)", "(if mixed (split_runs = 3) id)");
@@ -2593,13 +2582,13 @@ mod tests {
         for ok in [
             "split_runs = 4 | rewrite",
             "split_runs = vars * 2 | (split_bits rewrite)",
-            "rewrites = inf | relate = 0 | cut = 1 | time_limit = (size (main t)) * 10 | rewrite",
+            "rewrites = inf | use_relate = 0 | relate_parts = 1 | time_limit = (size (main t)) * 10 | rewrite",
             "(if mixed semi_leaves = 2 (time_limit = inf | rewrite))",
             "(best 1 (bit_split_budget = cand_bit_splits | rewrite) (time_limit = time_limit / 2 | rewrite))",
             "semi_shapes = 0 | rewrite",
             "keep = 1 | restarts = restarts - 1 | iter_limit = 3 | match_limit = 8 | prove_minimal = 0 | rewrite",
-            "(if (rerun_input && printed && !relate) id id)",
-            "split_runs = relate + cut | rewrite",
+            "(if (rerun_input && printed && !use_relate) id id)",
+            "split_runs = use_relate + relate_parts | rewrite",
         ] {
             let p = parse(ok).unwrap();
             assert_eq!(parse(&show(&p)).unwrap(), p, "{ok}: {}", show(&p));
@@ -2626,7 +2615,6 @@ mod tests {
             match &p {
                 Pipe::App(Fun::Builtin(b) | Fun::Op(_, b), _) => assert_eq!(b.name, s.name, "{}", s.decl()),
                 Pipe::Seq(_) => assert_eq!(s.name, "seq"),
-                Pipe::Expanded(m) => assert_eq!(m.head, s.name),
                 p => panic!("{}: {p:?}", s.decl()),
             }
         }
@@ -2645,11 +2633,11 @@ mod tests {
         same("(tag \"t\" lowbits | rewrite)", "(tag \"t\" lowbits) | rewrite");
         same("(union lowbits | rewrite)", "(union lowbits) | rewrite");
         same("(if (size) id id)", "(if size id id)");
-        same("(relate = 0 | rewrite)", "relate = 0 | rewrite");
+        same("(use_relate = 0 | rewrite)", "use_relate = 0 | rewrite");
         same("(rewrite | unshift)", "rewrite | unshift");
         assert_eq!(parse("(if (size + 1) id id)").unwrap(), Pipe::app("if", vec![op("+", vec![Pipe::app("size", vec![]), Pipe::Num(1)]), id(), id()]));
         same("(filter (any mul > 1 && tiny))", "(filter (any (mul > 1 && tiny)))");
-        assert_eq!(parse("(if lowbits id id)").unwrap(), Pipe::app("if", vec![Pipe::global(var_index("lowbits").unwrap()), id(), id()]), "a switch in an expression");
+        assert_eq!(parse("(if use_lowbits id id)").unwrap(), Pipe::app("if", vec![Pipe::global(var_index("use_lowbits").unwrap()), id(), id()]), "a switch in an expression");
         for (bad, msg) in [
             ("mixed", "mixed gives a number, not a group: (mixed t:term) num"),
             ("(any 1)", "any gives a number"),
@@ -2678,10 +2666,10 @@ mod tests {
         assert_eq!(parse("t = u | rewrite").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("t".into(), Holds::Group), Arc::new(group("u".into()))), parse("rewrite").unwrap()]), "t = u binds u's group");
         assert_eq!(show(&parse("(u = id) | t = (u | unshift)").unwrap()), "u = id | t = (u | unshift)");
         assert_eq!(parse("t = unshift").unwrap(), bind("t", "unshift"), "unshift after a group variable is the pass");
-        assert_eq!(parse("t = (relate = 0 | rewrite)").unwrap(), bind("t", "relate = 0 | rewrite"));
+        assert_eq!(parse("t = (use_relate = 0 | rewrite)").unwrap(), bind("t", "use_relate = 0 | rewrite"));
         assert_eq!(parse("t = (best 1 id rewrite)").unwrap(), bind("t", "(best 1 id rewrite)"));
         assert!(matches!(parse("keep = keep + 1").unwrap(), Pipe::Bind(Slot::Global(_), _)), "a variable that holds a number takes an expression");
-        assert!(matches!(parse("relate = (size > 3)").unwrap(), Pipe::Bind(Slot::Global(_), _)));
+        assert!(matches!(parse("use_relate = (size > 3)").unwrap(), Pipe::Bind(Slot::Global(_), _)));
         for s in ["t = (lowbits | unshift) | (t | rewrite)", "t = rewrite | unshift", "(if mixed (t = rewrite) id) | u = (v = t) | (filter (same (main u)))", "t = u | rewrite"] {
             assert_eq!(show(&parse(s).unwrap()), s, "{s}");
             assert_eq!(parse(&show(&parse(s).unwrap())).unwrap(), parse(s).unwrap(), "{s}");
@@ -2695,7 +2683,7 @@ mod tests {
         let (mut group, mut number) = ("rewrite".to_string(), "keep = 1".to_string());
         for i in 0..24 {
             group = format!("t{i} = ({group} | unshift)");
-            number = format!("keep = (relate = 0 | ({number}) | size) + 1");
+            number = format!("keep = (use_relate = 0 | ({number}) | size) + 1");
         }
         let start = std::time::Instant::now();
         for s in [&group, &number] {

@@ -150,12 +150,6 @@
 
 # ---
 (import "default")
-(parse "x") | main | off
-
-# expect error: off needs parentheses: (off ...)
-
-# ---
-(import "default")
 (parse "x") | main | egglog/x
 
 # expect error: unexpected / after the pipeline
@@ -165,12 +159,6 @@
 (parse "x") | main | label/b
 
 # expect error: label needs parentheses: (label ...); (label r:group g:group) group
-
-# ---
-(import "default")
-(parse "x") | main | off/relate | rewrite
-
-# expect error: off needs parentheses: (off ...)
 
 # ---
 (import "default")

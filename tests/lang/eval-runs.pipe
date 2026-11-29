@@ -20,10 +20,10 @@ num_type = u32
 sub = (parse "(x | y) - (x & y)")
 sub | f | r = id | (print "a def runs on the group, with its own assignments and group variables:" r)
 sub | p = id | f | p | r = id | (print "a def has its own group variables:" r)
-(sub | f | (if (split_runs == 3) (s1 = id) id) | s1) | r = id | (print "an assignment in a def ends with its run:" r)
+(sub | s1 = empty | f | (if (split_runs == 3) (s1 = id) id) | s1) | r = id | (print "an assignment in a def ends with its run:" r)
 (sub | split_runs = 5 | k) | r = id | (print "a def reads the caller's bindings:" r)
 sub | p = id | g | p | r = id | (print "an @inline def shares the caller's group variables:" r)
-(sub | g | (if (split_runs == 3) (s4 = id) id) | s4) | r = id | (print "and its sequence: the assignment reaches the steps after it:" r)
+(sub | s4 = empty | g | (if (split_runs == 3) (s4 = id) id) | s4) | r = id | (print "and its sequence: the assignment reaches the steps after it:" r)
 
 # expect stderr: a def runs on the group, with its own assignments and group variables: (x ^ y)
 # expect stderr: a def has its own group variables: ((x | y) - (x & y))

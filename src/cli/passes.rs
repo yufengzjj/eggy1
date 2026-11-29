@@ -129,14 +129,15 @@ pub fn translate(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
             }
             continue;
         }
-        // `off=a,b` turns every `INNER` pass on and then `a`, `b` off.
+        // `off=a,b` sets the switches `use_a`, `use_b` to 0 and the other `use_*` to 1.
         if key == "off" {
             let ns = names(&INNER)?;
-            if op == "=" {
-                line(&format!("(on {})", INNER.join(" ")));
-            }
-            if !ns.is_empty() {
-                line(&format!("({} {})", if op == "-=" { "on" } else { "off" }, ns.join(" ")));
+            let set: Vec<(&str, bool)> = match op {
+                "=" => INNER.iter().map(|n| (*n, !ns.contains(n))).collect(),
+                _ => ns.iter().map(|n| (*n, op == "-=")).collect(),
+            };
+            for (n, on) in set {
+                line(&format!("use_{n} = {}", u8::from(on)));
             }
             continue;
         }
@@ -229,27 +230,35 @@ impl fmt::Display for Passes {
         let spec: Vec<&Pipe> = self.program[self.shown_from..].iter().map(|t| &t.pipe).collect();
         let mut i = 0;
         while i < spec.len() {
-            let names = |ns: &[&str]| ns.join(",");
-            fn switches<'a>(p: Option<&&'a Pipe>) -> Option<(bool, Vec<&'a str>)> {
-                match p {
-                    Some(Pipe::Expanded(m)) => m.switch_names(),
+            // The switches `off=`, `off+=` and `off-=` set: every `use_*` in order, or a run of
+            // them set to 0 or to 1.
+            let switch = |k: usize| match spec.get(k) {
+                Some(Pipe::Bind(Slot::Global(v), val)) if *v < INNER.len() && !self.defines.contains(&(self.shown_from + k)) => match **val {
+                    Pipe::Num(on @ (0 | 1)) => Some((*v, on == 1)),
                     _ => None,
-                }
-            }
-            match (spec[i], switches(spec.get(i))) {
-                (_, Some((true, ns))) if ns == INNER => match switches(spec.get(i + 1)) {
-                    Some((false, off)) if off.iter().all(|n| INNER.contains(n)) => {
-                        write!(f, " off={}", names(&off))?;
-                        i += 1;
-                    }
-                    _ => write!(f, " off=")?,
                 },
-                (_, Some((false, ns))) => write!(f, " off+={}", names(&ns))?,
-                (_, Some((true, ns))) => write!(f, " off-={}", names(&ns))?,
-                (Pipe::Bind(Slot::Global(_), _), _) if self.defines.contains(&(self.shown_from + i)) => write!(f, " {}", show(spec[i]))?,
-                (Pipe::Bind(Slot::Global(v), val), _) if *v == crate::rust_vars::DEADLINE && let Some(ms) = from_clock(val) => write!(f, " time_limit={}", show_assigned(ms))?,
-                (Pipe::Bind(Slot::Global(v), val), _) => write!(f, " {}={}", var(*v).name, show_assigned(val))?,
-                (p, _) => write!(f, " {}", show(p))?,
+                _ => None,
+            };
+            if (0..INNER.len()).all(|j| switch(i + j).is_some_and(|(v, _)| v == j)) {
+                let off: Vec<&str> = (0..INNER.len()).filter(|j| switch(i + j).is_some_and(|(_, on)| !on)).map(|j| INNER[j]).collect();
+                write!(f, " off={}", off.join(","))?;
+                i += INNER.len();
+                continue;
+            }
+            if let Some((_, on)) = switch(i) {
+                let mut ns = Vec::new();
+                while let Some((v, _)) = switch(i).filter(|(_, o)| *o == on) {
+                    ns.push(INNER[v]);
+                    i += 1;
+                }
+                write!(f, " off{}={}", if on { "-" } else { "+" }, ns.join(","))?;
+                continue;
+            }
+            match spec[i] {
+                Pipe::Bind(Slot::Global(_), _) if self.defines.contains(&(self.shown_from + i)) => write!(f, " {}", show(spec[i]))?,
+                Pipe::Bind(Slot::Global(v), val) if *v == crate::rust_vars::DEADLINE && let Some(ms) = from_clock(val) => write!(f, " time_limit={}", show_assigned(ms))?,
+                Pipe::Bind(Slot::Global(v), val) => write!(f, " {}={}", var(*v).name, show_assigned(val))?,
+                p => write!(f, " {}", show(p))?,
             }
             i += 1;
         }

@@ -76,7 +76,7 @@
 (def (twice p g) (p (p g)))
 (def (prepass_steps) id | (twice rewrite t))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ...)
+# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "default")
@@ -84,14 +84,14 @@
 (def (h a:group) (f id a))
 (def (prepass_steps) (h u))
 
-# expect error: prepass_steps reads group variable u before it is bound (u = ...)
+# expect error: prepass_steps reads group variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "default")
 (def (f p:group->group g:group) g | p)
 (def (prepass_steps) (f id u))
 
-# expect error: prepass_steps reads group variable u before it is bound (u = ...)
+# expect error: prepass_steps reads group variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "default")

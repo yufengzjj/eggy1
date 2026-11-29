@@ -107,12 +107,11 @@ fn one(text: &str) -> Result<Sig, String> {
         return Err(bad());
     }
     let mut rest = rest.iter().copied().peekable();
-    let (mut timed, mut switch) = (false, false);
+    let mut timed = false;
     while let Some(a) = rest.next_if(|t| t.starts_with('@')) {
         match a {
             "@timed" => timed = true,
-            "@switch" => switch = true,
-            _ => return Err(format!("unknown attribute {a}; known: @timed @switch")),
+            _ => return Err(format!("unknown attribute {a}; known: @timed")),
         }
     }
     if rest.next() != Some("(") {
@@ -141,16 +140,16 @@ fn one(text: &str) -> Result<Sig, String> {
         return Err(bad());
     }
     let Some(result) = result else {
-        if switch || params.iter().any(|p| matches!(p.ty, Ty::Term | Ty::MaybeTerm | Ty::Group)) {
-            return Err(format!("{name}: a function without a result has no input and no @switch"));
+        if params.iter().any(|p| matches!(p.ty, Ty::Term | Ty::MaybeTerm | Ty::Group)) {
+            return Err(format!("{name}: a function without a result has no input"));
         }
-        return Ok(Sig { name, params, input: None, result: Ty::Nothing, timed, switch, doc: String::new() });
+        return Ok(Sig { name, params, input: None, result: Ty::Nothing, timed, doc: String::new() });
     };
     if OPERATORS.contains(&name.as_str()) {
-        return operator(name, params, result, timed || switch);
+        return operator(name, params, result, timed);
     }
     if params.is_empty() && matches!(result, Ty::Group | Ty::Num) {
-        return Ok(Sig { name, params, input: None, result, timed, switch, doc: String::new() });
+        return Ok(Sig { name, params, input: None, result, timed, doc: String::new() });
     }
     let input = params.pop().ok_or_else(|| format!("{name}: the last parameter is the input, term or group"))?;
     if input.rep != Rep::One || !matches!(input.ty, Ty::Term | Ty::Group) && !(input.ty == Ty::MaybeTerm && matches!(result, Ty::Num | Ty::Text)) && !(input.ty == Ty::Text && result == Ty::Group) {
@@ -172,10 +171,7 @@ fn one(text: &str) -> Result<Sig, String> {
             _ => {}
         }
     }
-    if switch && !matches!(input.ty, Ty::Term) {
-        return Err(format!("{name}: @switch is for a pass over one term"));
-    }
-    Ok(Sig { name, params, input: Some(input), result, timed, switch, doc: String::new() })
+    Ok(Sig { name, params, input: Some(input), result, timed, doc: String::new() })
 }
 
 /// The operators of the language, as the reader reads them.
@@ -191,7 +187,7 @@ fn operator(name: String, params: Vec<Param>, result: Ty, attrs: bool) -> Result
     if attrs || result != Ty::Num || params.is_empty() || !params.iter().enumerate().all(operand) {
         return Err(format!("{name}: an operator takes numbers to num, without attributes; only its last operand may be group->num..."));
     }
-    Ok(Sig { name, params, input: None, result, timed: false, switch: false, doc: String::new() })
+    Ok(Sig { name, params, input: None, result, timed: false, doc: String::new() })
 }
 
 pub(crate) fn param(p: &str) -> Result<Param, String> {
@@ -225,12 +221,9 @@ pub fn index(name: &str) -> Option<usize> {
     TABLE.1.get(name).copied()
 }
 
-/// The names that expand when parsed instead of naming functions or variables.
-pub const MACROS: [&str; 2] = ["on", "off"];
-
-/// The names of the functions a step can call, and of `on` and `off`, for error messages.
+/// The names of the functions a step can call, for error messages.
 pub fn step_names() -> impl Iterator<Item = &'static str> {
-    all().iter().filter(|s| !s.is_number()).map(|s| s.name.as_str()).chain(["on", "off"])
+    all().iter().filter(|s| !s.is_number()).map(|s| s.name.as_str())
 }
 
 /// The names of the functions an expression can call, for error messages.
@@ -586,8 +579,7 @@ mod tests {
         assert_eq!(get("id").unwrap().arity(), "1 argument; | gives the last");
         assert_eq!(get("print").unwrap().arity(), "1 or more arguments");
         assert_eq!(get("label").unwrap().decl(), "(extern (label r:group g:group) group)");
-        assert_eq!(get("relate").unwrap().decl(), "(extern @switch @timed (relate sub:group->group t:term) term)");
-        assert!(get("simba").unwrap().switch && !get("finish").unwrap().switch);
+        assert_eq!(get("relate").unwrap().decl(), "(extern @timed (relate sub:group->group t:term) term)");
         assert_eq!(get("print").unwrap().to_string(), "(print x:any...)");
         assert_eq!(get("assert").unwrap().kind(), Kind::Effect);
         assert!(get("load").is_none() && get("main").is_none());
@@ -616,7 +608,7 @@ mod tests {
             ("# a\n(extern (x n:int g:group) group)", "unknown type int"),
             ("# a\n(extern @pure (x g:group) group)", "unknown attribute"),
             ("# a\n(extern @uncounted (x g:group) group)", "unknown attribute @uncounted"),
-            ("# a\n(extern @switch (x g:group) group)", "@switch is for a pass over one term"),
+            ("# a\n(extern @switch (x g:group) group)", "unknown attribute @switch"),
             ("# a\n(extern (x g:group) group", "unclosed"),
             ("# a\n(def (x g:group) group)", "expected (extern"),
             ("# a

@@ -47,33 +47,33 @@ eggy1 --show-builtins
 # The polish p on the term, as a run of its own, kept when smaller.
 (extern @timed (polish p:group->group t:term) term)
 # Known-bits reasoning: bitwise operations on known bits as additions, low bits cut.
-(extern @switch @timed (lowbits t:term) term)
+(extern @timed (lowbits t:term) term)
 # Shifts written as masks, so regions become semi-linear.
-(extern @switch @timed (unshift t:term) term)
+(extern @timed (unshift t:term) term)
 # The whole term replaced by a smaller T-function form.
-(extern @switch @timed (tfunc_whole t:term) term)
+(extern @timed (tfunc_whole t:term) term)
 # p on the term, memoized in the scope by the term, p and the variables read, each result computed taking one from the rewrites budget; counted as n.
 (extern @timed (memo n:text p:group->group t:term) term)
 # p, counted as rewrite_top.
 (extern @timed (rewrite_top p:group->group t:term) term)
 # Each region of the term rebuilt in clusters of the leaves its terms use, each cluster by sub.
-(extern @switch @timed (cluster_regions sub:group->group t:term) term)
+(extern @timed (cluster_regions sub:group->group t:term) term)
 # cluster_regions, counted apart.
 (extern @timed (cluster_top sub:group->group t:term) term)
 # Arithmetic leaves of bitwise operations replaced by placeholders and related to the region, rebuilt by sub.
-(extern @switch @timed (relate sub:group->group t:term) term)
+(extern @timed (relate sub:group->group t:term) term)
 # Subterms replaced by smaller T-function forms.
-(extern @switch @timed (tfunc t:term) term)
+(extern @timed (tfunc t:term) term)
 # Operands of bitwise operations written alike, so regions share more leaves.
-(extern @switch @timed (unify_operands t:term) term)
+(extern @timed (unify_operands t:term) term)
 # Sums of two products joined back into one product, proved and rebuilt by sub.
-(extern @switch @timed (recombine sub:group->group t:term) term)
+(extern @timed (recombine sub:group->group t:term) term)
 # Constants of product factors cut below the other factor's trailing zeros, the cut factors rebuilt by sub.
-(extern @switch @timed (cut_products sub:group->group t:term) term)
+(extern @timed (cut_products sub:group->group t:term) term)
 # 2^k*(a ^ K) + c written as (2^k*a) ^ (2^k*K + c).
-(extern @switch @timed (shifted_xor t:term) term)
+(extern @timed (shifted_xor t:term) term)
 # The lowbits steps for rebuilt terms only, such as cut multipliers.
-(extern @switch @timed (simplify_rebuilt t:term) term)
+(extern @timed (simplify_rebuilt t:term) term)
 # The end of a pre-pass rebuild: recombine and cut_products with sub, shifted_xor, then lowbits.
 (extern @timed (finish sub:group->group t:term) term)
 # Operands 2^k*a + c of bitwise operations split into high and low parts, rebuilt by sub.
@@ -113,31 +113,31 @@ eggy1 --show-builtins
 
 # --- alternatives, on each element, none when no form is found (term -> term?)
 # p on a linear region.
-(extern @switch @timed (simba p:group->group t:term) term?)
+(extern @timed (simba p:group->group t:term) term?)
 # One bitwise term per block of at most 3 leaves of the conjunction basis.
-(extern @switch @timed (small_blocks t:term) term?)
+(extern @timed (small_blocks t:term) term?)
 # Block rebuild of a wide region.
-(extern @switch @timed (wide_blocks t:term) term?)
+(extern @timed (wide_blocks t:term) term?)
 # Polynomial MBA: expanded over leaves rebuilt by sub, reduced and factored, its linear cofactors rebuilt by sub_region.
-(extern @switch @timed (poly_mba sub:group->group sub_region:group->group t:term) term?)
+(extern @timed (poly_mba sub:group->group sub_region:group->group t:term) term?)
 # The leaves the values do not depend on set to 0, then rebuilt by sub.
-(extern @switch @timed (drop_unused sub:group->group t:term) term?)
+(extern @timed (drop_unused sub:group->group t:term) term?)
 # Terms grouped by the leaves they use, each group rebuilt by sub.
-(extern @switch @timed (clustered sub:group->group t:term) term?)
+(extern @timed (clustered sub:group->group t:term) term?)
 # One term peeled off and the rest rebuilt by sub_region.
-(extern @switch @timed (peel sub_region:group->group t:term) term?)
+(extern @timed (peel sub_region:group->group t:term) term?)
 # peel on the clustered form.
-(extern @switch @timed (peel_clustered sub_region:group->group t:term) term?)
+(extern @timed (peel_clustered sub_region:group->group t:term) term?)
 # Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub.
-(extern @switch @timed (semi_linear sub:group->group t:term) term?)
+(extern @timed (semi_linear sub:group->group t:term) term?)
 # Rebuild from the region's values on {0,1}^n.
-(extern @switch @timed (rebuild_values t:term) term?)
+(extern @timed (rebuild_values t:term) term?)
 # A common multiple c*(v_1 + ... + v_k) of close coefficients pulled out.
-(extern @switch @timed (common_multiple t:term) term?)
+(extern @timed (common_multiple t:term) term?)
 # Small multiples of zero relations between leaves added, then rebuilt.
-(extern @switch @timed (related_leaves t:term) term?)
+(extern @timed (related_leaves t:term) term?)
 # The whole region as one bitwise term.
-(extern @switch @timed (one_wide_term t:term) term?)
+(extern @timed (one_wide_term t:term) term?)
 
 # --- on each element, the result groups joined (term -> group)
 # The pre-pass p of the term, as a run of its own: the main rebuild, then those to union with it, by their sources.

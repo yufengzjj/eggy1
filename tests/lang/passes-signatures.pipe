@@ -1,6 +1,6 @@
 # Signatures inferred for definitions with group, pipeline and numeric parameters, printed as function values.
 (import "default")
-(def (try_without p) (best 1 p ((off relate) | p)))
+(def (try_without p) (best 1 p (use_relate = 0 | p)))
 (def (hold r:group p:group->group) p | (union id r))
 (def (prepass_steps) (try_without rewrite) | t = id | (hold t (lowbits | rewrite)))
 (print try_without hold)

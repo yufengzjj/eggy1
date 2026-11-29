@@ -7,9 +7,8 @@ use super::vars::{parsing, var, var_names};
 
 impl Passes {
     /// Parts of the pipelines that do nothing: a group variable never read in its pipeline or
-    /// bound again before any read on every path, an assignment (also `(on NAME)`, `(off
-    /// NAME)`) that ends its sequence, and one assigned again in its sequence before any
-    /// read of it or any other step.
+    /// bound again before any read on every path, an assignment that ends its sequence, and
+    /// one assigned again in its sequence before any read of it or any other step.
     pub fn warnings(&self) -> Vec<String> {
         self.warnings_of(&self.uses())
     }
@@ -19,7 +18,7 @@ impl Passes {
         let mut out = Vec::new();
         let globals = parsing(&mut self.globals.clone(), var_names);
         for (name, uses) in all {
-            let mut unread: Vec<&String> = uses.saved.iter().filter(|r| !uses.reads.contains(r) && !r.contains('#')).collect();
+            let mut unread: Vec<&String> = uses.bound.iter().filter(|r| !uses.reads.contains(r) && !r.contains('#')).collect();
             unread.dedup();
             out.extend(unread.into_iter().map(|r| format!("{name}: {} {r} is bound and never read", uses.kind(r))));
             let mut dead: Vec<String> = uses.dead.iter().filter(|r| !r.contains('#')).cloned().collect();
@@ -29,7 +28,7 @@ impl Passes {
             out.extend(uses.reassigned.iter().map(|v| format!("{name}: {v} is assigned again before anything reads it")));
             out.extend(uses.dropping.iter().map(|v| format!("{name}: {v} does not use its input; the value of the step before is dropped")));
             let params = self.defs.iter().find(|d| d.name == *name).map_or_else(Vec::new, |d| d.bound());
-            let mut locals: Vec<&String> = uses.saved.iter().filter(|r| !params.contains(r)).collect();
+            let mut locals: Vec<&String> = uses.bound.iter().filter(|r| !params.contains(r)).collect();
             locals.sort();
             locals.dedup();
             for r in locals {

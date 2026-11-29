@@ -76,7 +76,7 @@
 # ---
 (import "default")
 (def (f n) (fix n id))
-(def (prepass_steps) (f relate = 1))
+(def (prepass_steps) (f use_relate = 1))
 
 # expect error: an assignment is a step; compare with ==
 
@@ -92,14 +92,14 @@
 (def (f n) (fix n id))
 (def (prepass_steps) (f ((size (main t)) + 1)))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ...)
+# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "default")
 (def @inline (f n) (filter (same (main t))) | (fix n id))
 (def (prepass_steps) (f 1))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ...)
+# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "default")
@@ -107,7 +107,7 @@
 (def @inline (i n) (k t) | (fix n id))
 (def (prepass_steps) (i 1))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ...)
+# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "default")
@@ -229,14 +229,14 @@
 (def (f r:group) r)
 (def (prepass_steps) (f t))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ...)
+# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "default")
 (def (f a:group b:group) a | b)
 (def (prepass_steps) (t = id) | (f t u))
 
-# expect error: prepass_steps reads group variable u before it is bound (u = ...)
+# expect error: prepass_steps reads group variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "default")
@@ -255,7 +255,7 @@
 (def (f p:group->group) id | p)
 (def (prepass_steps) (f (filter (same (main t)))))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ...)
+# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "default")

@@ -69,12 +69,6 @@ keep = 1
 
 # ---
 (import "default")
-(def (prepass_steps) (off nope))
-
-# expect error: unknown off name nope
-
-# ---
-(import "default")
 (def (prepass_steps) (if (mul >= x) id id))
 
 # expect error: unknown name x in an expression
@@ -182,27 +176,9 @@ keep = 1
 
 # ---
 (import "default")
-(def (prepass_steps) (on nope))
+(def (prepass_steps) rewrite | (scope (rewrites = 8 | use_relate = 0)) | use_lowbits = 0 | lowbits)
 
-# expect error: unknown on name nope
-
-# ---
-(import "default")
-(def (prepass_steps) (on))
-
-# expect error: on needs a pass name
-
-# ---
-(import "default")
-(def (prepass_steps) on/relate)
-
-# expect error: on needs parentheses: (on ...)
-
-# ---
-(import "default")
-(def (prepass_steps) rewrite | (scope (rewrites = 8 | (off relate))) | (off cut) | lowbits)
-
-# expect warning: prepass_steps: (off relate) ends its sequence and changes nothing
+# expect warning: prepass_steps: use_relate = 0 ends its sequence and changes nothing
 
 # ---
 (import "default")

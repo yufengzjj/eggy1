@@ -50,7 +50,7 @@ fn main() {
         eggy1::stats::enable();
     }
     let result = lang::execute(&passes, &[]);
-    if result.as_ref().is_ok_and(|r| r.cut) {
+    if result.as_ref().is_ok_and(|r| r.skipped > 0) {
         eprintln!("time limit reached: the result is the smallest form found by then");
     }
     if cli.stats {

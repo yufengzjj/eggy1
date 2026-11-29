@@ -42,12 +42,6 @@
 
 # ---
 (import "default")
-(parse "x") | main | (off nope)
-
-# expect error: unknown off name nope
-
-# ---
-(import "default")
 (parse "x") | main | seq
 
 # expect error: unknown pass seq

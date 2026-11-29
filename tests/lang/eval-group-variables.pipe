@@ -14,7 +14,7 @@ sub | c4 | r = id | (print "t = rewrite | (filter ...):" r)
 (def (c5b) main | rewrite | t = id | empty | t)
 sub | c5a | r = id | (print "(save t) is t = id:" r)
 sub | c5b | r = id | (print "(save t) is t = id:" r)
-(def (c6) main | t = (relate = 0 | rewrite) | t = (union t id) | t)
+(def (c6) main | t = (use_relate = 0 | rewrite) | t = (union t id) | t)
 sub | c6 | r = id | (print "t = (union t id):" r)
 (def (f7) t = rewrite | t)
 (def (c7) main | t = id | f7 | empty | t)
@@ -23,7 +23,7 @@ sub | c7 | r = id | (print "a def binds its own group variables:" r)
 (def (c8) main | t = f8 | t)
 sub | c8 | r = id | (print "t = f8:" r)
 (def (f9 p:group->group) p | empty)
-(def (c9) main | (f9 t = rewrite) | t)
+(def (c9) main | t = empty | (f9 t = rewrite) | t)
 sub | c9 | r = id | (print "an argument binds the caller's:" r)
 (def (f10 r:group p:group->group) u = (r | p) | u)
 (def (c10) main | t = id | (f10 t rewrite))
@@ -38,10 +38,10 @@ sub | c14 | r = id | (print "a group variable on the right side:" r)
 (def (f15 r) u = r | u)
 (def (c15) main | rewrite | t = id | (f15 t))
 sub | c15 | r = id | (print "(f15 t):" r)
-(def (c16) main | t = (off tfunc) | tfunc)
+(def (c16) main | t = (use_tfunc = 0) | tfunc)
 sub | c16 | r = id | (print "the right side is a scope:" r)
-(def (c17) main | (off tfunc) | tfunc)
-sub | c17 | r = id | (print "(off tfunc) | tfunc:" r)
+(def (c17) main | use_tfunc = 0 | tfunc)
+sub | c17 | r = id | (print "use_tfunc = 0 | tfunc:" r)
 (def (c18) main | t = (split_runs = 3 | id) | (if (split_runs == 3) empty id))
 sub | c18 | r = id | (print "t = (split_runs = 3 | id):" r)
 
@@ -61,7 +61,7 @@ sub | c18 | r = id | (print "t = (split_runs = 3 | id):" r)
 # expect stderr: a group variable on the right side: (x ^ y)
 # expect stderr: (f15 t): (x ^ y)
 # expect stderr: the right side is a scope: (x ^ y)
-# expect stderr: (off tfunc) | tfunc: ((x | y) - (x & y))
+# expect stderr: use_tfunc = 0 | tfunc: ((x | y) - (x & y))
 # expect stderr: t = (split_runs = 3 | id): ((x | y) - (x & y))
 # expect warning: c1: t does not use its input; the value of the step before is dropped
 # expect warning: c2: group variable t is bound and never read
@@ -73,6 +73,6 @@ sub | c18 | r = id | (print "t = (split_runs = 3 | id):" r)
 # expect warning: c9: t does not use its input; the value of the step before is dropped
 # expect warning: c14: u does not use its input; the value of the step before is dropped
 # expect warning: c16: group variable t is bound and never read
-# expect warning: c16: (off tfunc) ends its sequence and changes nothing
+# expect warning: c16: use_tfunc = 0 ends its sequence and changes nothing
 # expect warning: c18: group variable t is bound and never read
 # expect value: group [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]

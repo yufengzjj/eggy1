@@ -2,7 +2,7 @@
 //! parameters inferred from the body, and their calls with the arguments put in place.
 
 use super::ast::{Fun, Holds, Pipe, Slot, WIDTH, piped, pretty_at, show, show_expr, starts_with_value, value_ty};
-use super::builtins::{MACROS, get, resolve};
+use super::builtins::{get, resolve};
 use super::elab::{Elab, Items, Stages, group, number_seq, seq_of};
 
 use super::infer::ParamUse;
@@ -291,8 +291,8 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
         DefKind::Run => format!("def ({head})"),
     };
     let function = get(&name);
-    if function.is_some_and(|s| !s.is_number()) || resolve(&name).is_some() || MACROS.contains(&name.as_str()) || name == "extern" || name == "def" {
-        return Err(format!("{what}: the name of a pass, form or macro"));
+    if function.is_some_and(|s| !s.is_number()) || resolve(&name).is_some() || name == "extern" || name == "def" {
+        return Err(format!("{what}: the name of a pass or form"));
     }
     if var_index(&name).is_some() || function.is_some() || name == "inf" {
         return Err(format!("{what}: the name of a variable or function"));
@@ -302,7 +302,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
         _ => {}
     }
     for (i, n) in params.iter().enumerate() {
-        let taken = var_index(n).is_some() || get(n).is_some() || MACROS.contains(&n.as_str()) || resolve(n).is_some() || defs.contains_key(n);
+        let taken = var_index(n).is_some() || get(n).is_some() || resolve(n).is_some() || defs.contains_key(n);
         if taken || ["inf", "def", "extern"].contains(&n.as_str()) {
             return Err(format!("{what}: parameter {n} is the name of a variable, function or definition"));
         }
@@ -458,7 +458,6 @@ pub fn def_sig(name: &str, params: &[Param]) -> Sig {
         input: Some(Param { name: "g".into(), ty: Ty::Group, rep: Rep::One }),
         result: Ty::Group,
         timed: false,
-        switch: false,
         doc: String::new(),
     }
 }
@@ -583,7 +582,7 @@ impl<'s> Subst<'s> {
                 super::ast::Head::Call { call, written, .. } => one(call) || one(written),
                 super::ast::Head::Value(h, args) => one(h) || args.iter().any(|(q, _)| one(q)),
             },
-            Pipe::Expanded(_) | Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(_) => false,
+            Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(_) => false,
         }
     }
 
@@ -609,7 +608,6 @@ impl<'s> Subst<'s> {
             Pipe::App(Fun::Def(c), args) if args.len() < c.def.params.len() => p.clone(),
             Pipe::App(Fun::Def(c), args) => self.call(c, args)?,
             Pipe::Seq(ps) => Pipe::Seq(all(ps)?),
-            Pipe::Expanded(_) => p.clone(),
             Pipe::Tuple(ps) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into()),
             Pipe::Index(q, i) => Pipe::Index(Arc::new(self.pipe(q)?), *i),
             Pipe::Unpack(slots, q) => {
@@ -712,7 +710,6 @@ fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> bool {
                 }
         }
         Pipe::Seq(ps) => any_of(ps.iter(), bodies, f),
-        Pipe::Expanded(m) => any_of(m.args.iter().chain(&m.steps), bodies, f),
         Pipe::Tuple(ps) => any_of(ps.iter().map(|(q, _)| q), bodies, f),
         Pipe::Bind(_, q) | Pipe::Index(q, _) | Pipe::Unpack(_, q) | Pipe::FnValue(q) => any(q, bodies, f),
         Pipe::Apply(a) => match &a.head {

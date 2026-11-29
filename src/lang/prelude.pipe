@@ -1,4 +1,8 @@
 # The prelude of the pipeline language, which every program reads before its own text.
 
+# The deadline past which a call of a @timed function is skipped, in the ms of `clock`; inf
+# for none. An assignment gives the rest of its scope a deadline no later than the outer one.
+time_limit = inf
+
 # The first element of the group g; none for an empty group.
 (def @inline (main g) (index 0 g))

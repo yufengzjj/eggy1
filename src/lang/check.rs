@@ -5,11 +5,11 @@ use super::ast::{Fun, Holds, Pipe, Slot, show};
 use super::defs::{Call, expand};
 use super::host::Passes;
 use super::run::Gives;
-use super::vars::{var, var_index};
+use super::vars::var;
 
 impl Passes {
-    /// Rejects pipelines that cannot run: a read of a group variable that nothing may have
-    /// bound.
+    /// Rejects pipelines that cannot run: a read of a local variable that is not bound on every
+    /// way there.
     pub(crate) fn check(&self) -> Result<(), String> {
         self.check_uses(&self.uses())
     }
@@ -20,12 +20,7 @@ impl Passes {
         self.check_flow()?;
         for (name, uses) in all {
             if let Some(r) = &uses.unsaved {
-                let how = match uses.kind(r) {
-                    GROUP => format!("{r} = ..."),
-                    FUNCTION => format!("{r}:TYPE = ..."),
-                    _ => format!("{r} = ..."),
-                };
-                return Err(format!("{name} reads {} {r} before it is bound ({how})", uses.kind(r)));
+                return Err(format!("{name} reads {} {r} where it may be unbound: {}", uses.kind(r), bind_before(uses, r)));
             }
         }
         Ok(())
@@ -58,7 +53,7 @@ impl Passes {
                 _ => uses.walk(&t.pipe),
             }
             if let Some(r) = &uses.unsaved {
-                return Err(format!("the program reads {} {r} before it is bound", uses.kind(r)));
+                return Err(format!("the program reads {} {r} where it may be unbound: {}", uses.kind(r), bind_before(&uses, r)));
             }
         }
         Ok(())
@@ -93,6 +88,7 @@ impl Passes {
             let mut uses = Uses::default();
             let bound = bound(name);
             uses.saved.extend(bound.iter().cloned());
+            uses.bound.extend(bound.iter().cloned());
             uses.reads.extend(bound);
             uses.walk(p);
             if binds(p) {
@@ -153,7 +149,6 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
             }
         }
         Pipe::Seq(ps) => all(ps, read, bound, seen),
-        Pipe::Expanded(m) => all(&m.steps, read, bound, seen),
         Pipe::Index(q, _) | Pipe::Unpack(_, q) | Pipe::FnValue(q) => globals_read(q, defs, read, bound, seen),
         Pipe::Tuple(ps) => ps.iter().for_each(|(q, _)| globals_read(q, defs, read, bound, seen)),
         Pipe::Apply(a) => match &a.head {
@@ -167,22 +162,26 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
     }
 }
 
-/// Whether `p` only binds globals: an assignment, `(on NAME)` or `(off NAME)`.
+/// How to bind `r` before its read: outside the arguments of calls, which may not run.
+fn bind_before(uses: &Uses, r: &str) -> String {
+    let how = if uses.kind(r) == FUNCTION { format!("{r}:TYPE = ...") } else { format!("{r} = ...") };
+    format!("bind it ({how}) before the read, not in an argument of a call")
+}
+
+/// Whether `p` only binds a global: an assignment.
 fn binds(p: &Pipe) -> bool {
-    match p {
-        Pipe::Bind(x, _) => matches!(x, Slot::Global(_)),
-        Pipe::Expanded(m) => m.switch_names().is_some(),
-        _ => false,
-    }
+    matches!(p, Pipe::Bind(Slot::Global(_), _))
 }
 
 /// What a pipeline uses, for `Passes::check` and `Passes::warnings`.
 #[derive(Default)]
 pub(crate) struct Uses {
-    /// The group variables a `R = p` may have bound by now, in run order; each
-    /// pipeline has its own.
+    /// The local variables bound by now on every way here: by a step before in the sequence
+    /// or in one enclosing it, not in an argument of a call; each pipeline has its own.
     pub(crate) saved: Vec<String>,
-    /// The first group variable read where nothing can have bound it before.
+    /// Every local variable bound, in order, also in arguments.
+    pub(crate) bound: Vec<String>,
+    /// The first local variable read where it may be unbound.
     pub(crate) unsaved: Option<String>,
     /// Every group variable read.
     pub(crate) reads: Vec<String>,
@@ -201,8 +200,6 @@ pub(crate) struct Uses {
     /// The local variables bound or read as numbers or function values; the others are
     /// group variables.
     pub(crate) kinds: Vec<(String, &'static str)>,
-    /// Only `saved` is wanted: the group variables a walk binds, in order.
-    collecting: bool,
 }
 
 const GROUP: &str = "group variable";
@@ -255,12 +252,13 @@ impl Uses {
                 }
             }
             Pipe::Seq(ps) => self.seq(ps),
-            Pipe::Expanded(m) if m.switch_names().is_some() => {}
-            Pipe::Expanded(m) => m.args.iter().for_each(|a| self.walk(a)),
             // An `@inline` body is checked as written out where it is called.
             Pipe::App(Fun::Def(c), args) if c.def.inline => {
-                args.iter().zip(&c.def.params).for_each(|(a, p)| if p.ty.is_expr() { self.expr(a) });
-                self.walk(&expand(c, args));
+                args.iter().zip(&c.def.params).for_each(|(a, p)| if p.ty.is_expr() { self.arg(|u| u.expr(a)) });
+                match c.def.timed {
+                    true => self.arg(|u| u.walk(&expand(c, args))),
+                    false => self.walk(&expand(c, args)),
+                }
             }
             // A pipeline argument runs with the caller's group variables, at any point of the call
             // and any number of times.
@@ -285,7 +283,7 @@ impl Uses {
     /// The steps `ps` of a sequence.
     fn seq(&mut self, ps: &[Pipe]) {
         let flat: Vec<Pipe>;
-        let ps = match ps.iter().any(|p| p.call().is_some_and(|(c, _)| c.def.inline)) {
+        let ps = match ps.iter().any(|p| p.call().is_some_and(|(c, _)| c.def.inline && !c.def.timed)) {
             true => {
                 flat = ps.iter().flat_map(flat_stages).collect();
                 &flat
@@ -301,7 +299,6 @@ impl Uses {
                     }
                     self.assigned(&mut pending, *i);
                 }
-                Pipe::Expanded(m) if m.switch_names().is_some() => m.switch_names().unwrap().1.into_iter().filter_map(var_index).for_each(|i| self.assigned(&mut pending, i)),
                 _ => pending.clear(),
             }
         }
@@ -328,24 +325,31 @@ impl Uses {
         }
     }
 
+    /// `f` on an argument of a call: what it binds counts in it only, since the call may not
+    /// run it, or run it after the others.
+    fn arg(&mut self, f: impl FnOnce(&mut Self)) {
+        let n = self.saved.len();
+        f(self);
+        self.saved.truncate(n);
+    }
+
     fn app(&mut self, b: &super::builtins::Builtin, args: &[Pipe]) {
         match b.name {
-            "show" | "parse" => args.iter().for_each(|a| self.walk(a)),
-            "union" => args.iter().for_each(|p| self.walk(p)),
+            "show" | "parse" | "union" => args.iter().for_each(|a| self.arg(|u| u.walk(a))),
             "first" => {
-                self.walk(&args[0]);
+                self.arg(|u| u.walk(&args[0]));
                 args[1..].iter().for_each(|p| self.maybe(p));
             }
             "best" => {
-                args[1..].iter().for_each(|p| self.walk(p));
-                self.expr(&args[0]);
+                args[1..].iter().for_each(|p| self.arg(|u| u.walk(p)));
+                self.arg(|u| u.expr(&args[0]));
             }
             "if" => {
-                self.expr(&args[0]);
+                self.arg(|u| u.expr(&args[0]));
                 let (before, n) = (std::mem::take(&mut self.pending), self.reads.len());
-                self.walk(&args[1]);
+                self.arg(|u| u.walk(&args[1]));
                 let after_a = std::mem::take(&mut self.pending);
-                self.walk(&args[2]);
+                self.arg(|u| u.walk(&args[2]));
                 let both: Vec<String> = self.pending.drain(..).filter(|r| after_a.contains(r)).collect();
                 self.pending = before.into_iter().filter(|r| !self.reads[n..].contains(r)).collect();
                 for r in both {
@@ -355,27 +359,27 @@ impl Uses {
                 }
             }
             "retry" => {
-                self.walk(&args[1]);
-                self.expr(&args[0]);
+                self.arg(|u| u.walk(&args[1]));
+                self.arg(|u| u.expr(&args[0]));
                 self.maybe(&args[2]);
             }
-            "filter" | "assert" => self.expr(&args[0]),
+            "filter" | "assert" => self.arg(|u| u.expr(&args[0])),
             "print" => args.iter().for_each(|a| match a {
                 Pipe::Var(Slot::Local(r, Holds::Group)) => self.read(r),
                 Pipe::Name(_) | Pipe::Text(_) => {}
                 f if f.is_function_value() => {}
-                s if super::flow::is_group_step(s) => self.walk(s),
-                e => self.expr(e),
+                s if super::flow::is_group_step(s) => self.arg(|u| u.walk(s)),
+                e => self.arg(|u| u.expr(e)),
             }),
-            "scope" => self.walk(&args[0]),
-            "tag" | "origin" => self.walk(&args[1]),
+            "scope" => self.arg(|u| u.walk(&args[0])),
+            "tag" | "origin" => self.arg(|u| u.walk(&args[1])),
             "regions" => {
                 self.repeated(&args[0]);
                 self.repeated(&args[1]);
             }
             "again" => {
                 self.repeated(&args[0]);
-                self.walk(&args[1]);
+                self.arg(|u| u.walk(&args[1]));
             }
             _ => self.functions(b, args),
         }
@@ -396,7 +400,7 @@ impl Uses {
         use super::types::Ty;
         for (a, p) in args.iter().zip(&c.def.params) {
             match (&p.ty, a) {
-                (t, e) if t.is_expr() => self.expr(e),
+                (t, e) if t.is_expr() => self.arg(|u| u.expr(e)),
                 (Ty::Group, Pipe::Var(Slot::Local(r, _))) => self.read(r),
                 (Ty::Group, _) => {}
                 (_, p) => self.repeated(p),
@@ -412,32 +416,23 @@ impl Uses {
         }
     }
 
-    /// `p` run more than once: a read can see a binding of an earlier run.
+    /// A function argument `p`, run any number of times.
     fn repeated(&mut self, p: &Pipe) {
-        // One walk adds the names `p` binds twice, as the two walks of a full `repeated` do;
-        // full walks here would walk nested arguments 2^depth times.
-        if self.collecting {
-            let start = self.saved.len();
-            self.walk(p);
-            self.saved.extend_from_within(start..);
-            return;
-        }
-        let mut body = Uses { collecting: true, ..Uses::default() };
-        body.walk(p);
-        self.saved.extend(body.saved);
         self.maybe(p);
     }
 
-    /// `p` run or not. A binding in `p` does not make an earlier one dead (`t = id | (if c
-    /// (t = id) id)` keeps a default), and only what is pending either way stays pending.
+    /// An argument `p` run or not. A binding in `p` does not make an earlier one dead (`t = id
+    /// | (if c (t = id) id)` keeps a default), and only what is pending either way stays
+    /// pending.
     fn maybe(&mut self, p: &Pipe) {
         let (before, n) = (std::mem::take(&mut self.pending), self.reads.len());
-        self.walk(p);
+        self.arg(|u| u.walk(p));
         self.pending = before.into_iter().filter(|r| !self.reads[n..].contains(r)).collect();
     }
 
     fn bound(&mut self, r: &str) {
         self.saved.push(r.to_string());
+        self.bound.push(r.to_string());
         if self.pending.iter().any(|s| s == r) {
             self.dead.push(r.to_string());
         } else {
@@ -477,7 +472,7 @@ impl Uses {
             Pipe::App(Fun::Builtin(b), args) => {
                 let args = match b.input_at(args) {
                     Some(k) => {
-                        self.walk(&args[k]);
+                        self.arg(|u| u.walk(&args[k]));
                         &args[..k]
                     }
                     None => &args[..],
@@ -486,11 +481,11 @@ impl Uses {
                     match a {
                         _ if b.sig.param(i).ty.is_step() => self.repeated(a),
                         Pipe::Name(r) => self.read(r),
-                        a => self.expr(a),
+                        a => self.arg(|u| u.expr(a)),
                     }
                 }
             }
-            Pipe::App(Fun::Op(..), args) => args.iter().for_each(|a| self.expr(a)),
+            Pipe::App(Fun::Op(..), args) => args.iter().for_each(|a| self.arg(|u| u.expr(a))),
             Pipe::Seq(ps) => {
                 let (e, steps) = ps.split_last().expect("a sequence that gives a number has a last step");
                 match steps {
@@ -500,7 +495,7 @@ impl Uses {
                 self.expr(e);
             }
             Pipe::App(Fun::Def(c), args) => {
-                args.get(c.def.params.len()).iter().for_each(|p| self.walk(p));
+                args.get(c.def.params.len()).iter().for_each(|p| self.arg(|u| u.walk(p)));
                 self.call_args(c, args);
             }
             Pipe::Var(Slot::Local(r, Holds::Fn(_))) => self.read_as(r, FUNCTION),
@@ -518,7 +513,7 @@ impl Uses {
 /// out, after a `filter` of each numeric argument (read at the call, a step there).
 fn flat_stages(p: &Pipe) -> Vec<Pipe> {
     match p {
-        Pipe::App(Fun::Def(c), args) if c.def.inline => {
+        Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.timed => {
             let num = args.iter().zip(&c.def.params).filter(|(_, p)| p.ty.is_expr());
             let filters = num.map(|(e, _)| Pipe::app("filter", vec![e.clone()]));
             let body = expand(c, args);
@@ -572,7 +567,6 @@ fn uses_input(p: &Pipe) -> bool {
         }
         Pipe::Bind(Slot::Local(_, Holds::Fn(_)), _) => false,
         Pipe::Bind(_, e) => uses_input(e),
-        Pipe::Expanded(m) if m.switch_names().is_some() => false,
         Pipe::App(Fun::Builtin(b), args) if b.sig.kind() == super::types::Kind::Effect => args.iter().any(uses_input),
         Pipe::App(Fun::Op(..), args) => args.iter().any(uses_input),
         Pipe::App(Fun::Builtin(b), args) => match b.input_at(args) {

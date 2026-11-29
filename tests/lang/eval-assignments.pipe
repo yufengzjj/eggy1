@@ -1,19 +1,19 @@
-# Assignments, on and off bind in their sequence: a group, scope or pipeline argument ends them, a branch that is no sequence does not.
+# Assignments bind in their sequence: a group, scope or pipeline argument ends them, a branch that is no sequence does not.
 (import "default")
 num_type = u32
 v = (parse "x")
-(v | main | ((off relate) | id))
-(print "a group ends its off:" (relate + 0))
-(v | main | (rewrites = 8 | (off relate)))
-(print "a sequence ends its off:" (relate + 0))
-(v | main | (scope (off relate)))
-(print "scope ends its off:" (relate + 0))
-v | main | (if 1 (off relate) id)
-(print "a branch that is no sequence does not:" (relate + 0))
+(v | main | (use_relate = 0 | id))
+(print "a group ends its assignment:" use_relate)
+(v | main | (rewrites = 8 | use_relate = 0))
+(print "a sequence ends its assignment:" use_relate)
+(v | main | (scope use_relate = 0))
+(print "scope ends its assignment:" use_relate)
+v | main | (if 1 use_relate = 0 id)
+(print "a branch that is no sequence does not:" use_relate)
 
-# expect stderr: a group ends its off: inf
-# expect stderr: a sequence ends its off: inf
-# expect stderr: scope ends its off: inf
+# expect stderr: a group ends its assignment: 1
+# expect stderr: a sequence ends its assignment: 1
+# expect stderr: scope ends its assignment: 1
 # expect stderr: a branch that is no sequence does not: 0
 # expect value: group [(Var "x")]
 
@@ -21,18 +21,13 @@ v | main | (if 1 (off relate) id)
 (import "default")
 num_type = u32
 v = (parse "x")
-v | (off relate tfunc)
-(print "several names in one off:" (relate + 0) (tfunc + 0))
-v | (on relate)
-(print "the later switch counts:" (relate + 0) (tfunc + 0))
-(print cut)
-v | (on cut)
-(print cut)
+v | use_relate = 0 | use_tfunc = 0
+(print "a switch is a variable:" use_relate use_tfunc)
+v | use_relate = 1
+(print "the later assignment counts:" use_relate use_tfunc)
 
-# expect stderr: several names in one off: 0 0
-# expect stderr: the later switch counts: 1 0
-# expect stderr: 0
-# expect stderr: 1
+# expect stderr: a switch is a variable: 0 0
+# expect stderr: the later assignment counts: 1 0
 # expect value: group [(Var "x")]
 
 # ---
@@ -43,11 +38,10 @@ d | main | split_runs = vars * 3
 (print "the right side is evaluated on the group:" split_runs)
 d | main | (split_runs = 1 | id)
 (print "a group ends its assignment:" split_runs)
-(d | main | relate = 0 | cut = 2)
-(print "a sequence ends its assignments:" (relate + 0) cut)
-d | main | relate = 0
-d | main | cut = 2
-(print "a switch is on for any value but 0:" (relate + 0) cut)
+(d | main | use_relate = 0 | split_runs = 2)
+(print "a sequence ends its assignments:" use_relate split_runs)
+d | main | use_relate = 2
+(print "a switch holds the number assigned:" use_relate)
 d | main | rewrites = 5
 d | main | rewrites = 9
 (print rewrites)
@@ -58,8 +52,8 @@ d | main | (origin "x" (bit_split_budget = bit_split_budget + 1))
 
 # expect stderr: the right side is evaluated on the group: 6
 # expect stderr: a group ends its assignment: 6
-# expect stderr: a sequence ends its assignments: inf 0
-# expect stderr: a switch is on for any value but 0: 0 1
+# expect stderr: a sequence ends its assignments: 1 6
+# expect stderr: a switch holds the number assigned: 2
 # expect stderr: 9
 # expect stderr: inf
 # expect stderr: a pipeline argument is a scope: inf

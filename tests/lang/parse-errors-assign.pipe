@@ -42,15 +42,9 @@
 
 # ---
 (import "default")
-(parse "x") | main | relate = inf
-
-# expect error: relate is a switch: assign it 0 (off) or 1 (on)
-
-# ---
-(import "default")
 (parse "x") | main | split_runs = on
 
-# expect error: unknown name on in an expression
+# expect error: split_runs is a variable that holds a number, so it cannot be bound to a group: on gives a group
 
 # ---
 (import "default")
@@ -168,9 +162,9 @@
 
 # ---
 (import "default")
-(parse "x") | main | (if (same (main relate)) id id)
+(parse "x") | main | (if (same (main use_relate)) id id)
 
-# expect error: relate is a variable that holds a number, so it cannot name a group variable
+# expect error: use_relate is a variable that holds a number, so it cannot name a group variable
 
 # ---
 (import "default")

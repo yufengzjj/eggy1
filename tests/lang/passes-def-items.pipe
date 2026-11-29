@@ -43,7 +43,7 @@
 (import "default")
 (def (lowbits) id)
 
-# expect error: def (lowbits): the name of a pass, form or macro
+# expect error: def (lowbits): the name of a pass or form
 
 # ---
 (import "default")
@@ -67,20 +67,20 @@
 (import "default")
 (def @inline (polish) id)
 
-# expect error: def @inline (polish): the name of a pass, form or macro
+# expect error: def @inline (polish): the name of a pass or form
 
 # ---
 (import "default")
 (def (f) (filter (same (main t))))
 
-# expect error: f reads group variable t before it is bound (t = ...)
+# expect error: f reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "default")
 (def (f) (t = id))
 (def (prepass_steps) f | (filter (same (main t))))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ...)
+# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "default")

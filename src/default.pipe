@@ -4,8 +4,9 @@
 # which may span lines, and lines `NAME = VALUE`, each defining a variable with the value it
 # has from the import on; a later definition of the name in the program takes its place. A
 # `def` without parameters can be called before its definition in this file, and a later
-# item of a program may define it again (`--passes prepass=P`), which every call then runs. How the Rust code uses a variable it reads (a switch,
-# a budget, the deadline, a cache size) is in its list of them (`rust_vars`).
+# item of a program may define it again (`--passes prepass=P`), which every call then runs.
+# How the Rust code uses a variable it reads (a switch, a budget, a cache size) is in its list
+# of them (`rust_vars`).
 
 # Settings of the simplification.
 keep = 2
@@ -15,21 +16,45 @@ rerun_input = 1
 prove_minimal = 1
 match_limit = 64
 ban_length = 3
-cut = 0
 relate_parts = 1
 
-# Switches of steps inside passes (the passes themselves are switches of their extern
-# @switch): the sources of `semi_linear`'s forms and `poly_mba`'s masked expansion.
-semi_grouped = 1
-semi_peel_grouped = 1
-semi_shapes = 1
-semi_pairs = 1
-semi_peel_shapes = 0
-semi_split = 1
-semi_scaled = 1
-semi_bit_split = 1
-semi_short_consts = 1
-poly_masked = 1
+# The switches `use_NAME` of the passes over one term and of steps inside them (the sources of
+# `semi_linear`'s forms, `poly_mba`'s masked expansion), which `--passes off=NAME` sets to 0:
+# a pass turned off gives its input in a chain and no form among alternatives.
+use_lowbits = 1
+use_unshift = 1
+use_tfunc_whole = 1
+use_relate = 1
+use_tfunc = 1
+use_unify_operands = 1
+use_recombine = 1
+use_cut_products = 1
+use_shifted_xor = 1
+use_simplify_rebuilt = 1
+use_cluster_regions = 1
+use_simba = 1
+use_small_blocks = 1
+use_wide_blocks = 1
+use_poly_mba = 1
+use_poly_masked = 1
+use_rebuild_values = 1
+use_common_multiple = 1
+use_related_leaves = 1
+use_one_wide_term = 1
+use_semi_linear = 1
+use_drop_unused = 1
+use_clustered = 1
+use_peel = 1
+use_peel_clustered = 1
+use_semi_grouped = 1
+use_semi_peel_grouped = 1
+use_semi_shapes = 1
+use_semi_pairs = 1
+use_semi_peel_shapes = 0
+use_semi_split = 1
+use_semi_scaled = 1
+use_semi_bit_split = 1
+use_semi_short_consts = 1
 
 # The pre-pass terms `cand` builds, by origin name (`--passes pre=a,b` sets these).
 pre_unified = 1
@@ -42,12 +67,10 @@ pre_over_shared_bitwise = 1
 pre_halve_input = 1
 pre_unclustered = 1
 
-# Variables a pipeline or the program sets: the budgets, the deadline (in the ms of `clock`),
-# `restarts` and `iter_limit` (`-m`, `-i`), inf for no limit; `num_type` and `trace` (`-n`,
-# `--trace`).
+# Variables a pipeline or the program sets: the budgets, `restarts` and `iter_limit` (`-m`,
+# `-i`), inf for no limit; `num_type` and `trace` (`-n`, `--trace`).
 rewrites = inf
 bit_split_budget = inf
-time_limit = inf
 restarts = inf
 iter_limit = inf
 num_type = i64
@@ -261,10 +284,9 @@ minimal_max_size_8bit = 5
 # while the pre-pass still rebuilds it, polish, all keeping the smallest form seen in `low`
 # (the extraction prefers fewer non-constant nodes, results are compared by node count); then
 # the same from the printed result, kept when smaller. With `--passes time_limit=MS` the
-# run stops starting passes MS ms after it starts, keeps the smallest form so far and, with
-# `cut` on, counts as cut.
+# run stops starting passes MS ms after it starts and keeps the smallest form so far.
 (def (pipeline)
-  input = id | cut = 1 | low = empty
+  input = id | low = empty
   | (fix_then 1 (first_round (low = (newest = id | low | (best 1 id newest))))
       (fix_then (restarts - 1) (later (low = (newest = id | low | (best 1 id newest))))
         (fix extra (if (rebuilds prepass_steps main) (later (low = (newest = id | low | (best 1 id newest)))) id))))
@@ -298,20 +320,22 @@ minimal_max_size_8bit = 5
 # shifts and bitwise operations with a constant operand, and `small_blocks` with more than
 # 3 products and no shift.
 (def @inline (gates)
-  (if ((mul main) < 1) (off poly_mba) id)
-  | (if ((mul main) < 1 && (shift main) < 1 && (bitconst main) < 1) (off lowbits) id)
-  | (if ((mul main) >= 4 && (shift main) < 1) (off small_blocks) id))
+  use_poly_mba = use_poly_mba && (mul main) > 0
+  | use_lowbits = use_lowbits && ((mul main) > 0 || (shift main) > 0 || (bitconst main) > 0)
+  | use_small_blocks = use_small_blocks && !((mul main) >= 4 && (shift main) < 1))
 
 # The pre-pass (`prepass`), on one run (`scope`). Group variables: `t0` the input, `t` with
-# low bits and shifts rewritten, `r` the first rebuild, `n` the rebuild without `wide_blocks`,
-# `f` the terms finished, `a` those from abstracted subterms, `h` the halved input, `b` all
-# of them, `u` with the rebuild without clusters, `m` the ones kept. `before` and `after` are
-# the `rewrites` budget around the first rebuild, which takes one for each uncached call;
+# low bits and shifts rewritten, `r` the first rebuild, `n` the rebuild without `wide_blocks`
+# (empty unless `r` used it), `f` the terms finished, `a` those from abstracted subterms, `h`
+# the halved input, `b` all of them, `u` with the rebuild without clusters, `m` the ones kept.
+# `before` and `after` are the `rewrites` budget around the first rebuild, which takes one for
+# each uncached call;
 # `used_r` and `used_b` the passes that gave kept forms for `r` and for the rest of `b`.
 (def (prepass_steps)
   (scope
     (t0 = id | gates | lowbits | unshift | t = id
     | before = rewrites
+    | after = before
     # Unified operands let the regions around them share leaves, but the rebuild of the
     # input as written is sometimes smaller; dropped once it needs `unified_rewrites` rewrites.
     | (r, used_r) = (used
@@ -321,6 +345,7 @@ minimal_max_size_8bit = 5
             (t | unify_operands | (filter !(same (main t)))
             | (rewrites = unified_rewrites
                | (first tfunc_whole (rewrite | within | (cluster_regions rewrite) | (relate rewrite) | within | tfunc)))))))
+    | n = empty
     | (b, used_b) = (used
         (r
         | (union id
@@ -329,11 +354,11 @@ minimal_max_size_8bit = 5
             # beside the first rebuild made the rules finish worse as often as better.
             (cand pre_no_wide "no_wide"
               (if (wide_bit used_r)
-                (t | ((off wide_blocks) | rebuild_main) | n = id | (filter (size < (size (main r)))))
+                (t | (use_wide_blocks = 0 | rebuild_main) | n = id | (filter (size < (size (main r)))))
                 empty))
             (cand 1 "no_wide_abstracted"
               (n
-              | ((off wide_blocks) | (union (over_const_bitwise (rebuild rewrite)) (over_shared_bitwise (rebuild rewrite))))
+              | (use_wide_blocks = 0 | (union (over_const_bitwise (rebuild rewrite)) (over_shared_bitwise (rebuild rewrite))))
               | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4))))
             (cand pre_split_bits "split_bits" (if (fits_split main) ((split_bits (rebuild rewrite)) | (filter !(same (main r)))) empty))
             (cand pre_halve_first "halve_first" ((halve rewrite) | (filter !(same (main r))) | rebuild_plain))
@@ -365,7 +390,7 @@ minimal_max_size_8bit = 5
                (relate_leaves = unclustered_relate_leaves
                 | relate_parts = 0
                 | rewrites = unclustered_rewrites
-                | clustered = 0
+                | use_clustered = 0
                 | rewrite | within | (relate rewrite) | within | tfunc | (finish rewrite) | drop_identities)
                empty))
           empty))
@@ -415,9 +440,9 @@ minimal_max_size_8bit = 5
   (if (no_leaves main) empty
     (if (wide main)
       (in = id
-       | (best 1
-           ((drop_unused rewrite) | d = id)
-           ((clustered rewrite) | c = id)
+       | d = (drop_unused rewrite)
+       | c = (clustered rewrite)
+       | (best 1 d c
            (d
             | (if (any 1) empty
                 (in | (first (peel simba_steps) (c | (peel_clustered simba_steps))) | (filter !(same (main in))))))))

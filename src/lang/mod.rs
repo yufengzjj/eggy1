@@ -1,6 +1,5 @@
 //! The pipeline language (`docs/lang/`): its tree, types, syntax tree and reader,
-//! elaboration, definitions,
-//! macros, checks, warnings, global variables and evaluator, and the built-in functions that
+//! elaboration, definitions, checks, warnings, global variables and evaluator, and the built-in functions that
 //! do not depend on the simplification. `host` is all it reads of the rest of the crate.
 
 pub mod ast;
@@ -13,7 +12,6 @@ pub(crate) mod flow;
 pub(crate) mod host;
 pub(crate) mod infer;
 pub mod lexer;
-pub mod macros;
 pub(crate) mod reader;
 pub mod run;
 pub mod source;

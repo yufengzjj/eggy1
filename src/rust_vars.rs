@@ -2,59 +2,61 @@
 //! the pass switches `INNER`, the `FLAGS`, the numeric `LIMITS`, the `SETTINGS`, the `RUN`
 //! settings and the deadline; and the accessors the passes read them by.
 
-use crate::lang::vars::{VarKind, bind, get, in_scope, read};
+use crate::lang::vars::{VarKind, get, read};
 
-/// Passes inside a rebuild that `off` can turn off: one in a chain then returns its input,
-/// one of several alternatives gives no form. Each is an `extern @switch` of `builtins.pipe`
-/// or a step inside one, a switch `default.pipe` defines (`DEFAULT` checks both).
-pub const INNER: [&str; 34] = [
-    "lowbits",
-    "unshift",
-    "tfunc_whole",
-    "relate",
-    "tfunc",
-    "unify_operands",
-    "recombine",
-    "cut_products",
-    "shifted_xor",
-    "simplify_rebuilt",
-    "cluster_regions",
-    "simba",
-    "small_blocks",
-    "wide_blocks",
-    "poly_mba",
-    "poly_masked",
-    "rebuild_values",
-    "common_multiple",
-    "related_leaves",
-    "one_wide_term",
-    "semi_linear",
-    "drop_unused",
-    "clustered",
-    "peel",
-    "peel_clustered",
-    "semi_grouped",
-    "semi_peel_grouped",
-    "semi_shapes",
-    "semi_pairs",
-    "semi_peel_shapes",
-    "semi_split",
-    "semi_scaled",
-    "semi_bit_split",
-    "semi_short_consts",
-];
-
-/// Switches besides the `INNER` passes: `cut` (off unless turned on: a step skipped past a
-/// `time_limit` makes the run cut, `crate::builtin_passes::cut`), `rerun_input` (rerun the first round
-/// with the input when its result still mixes arithmetic into bitwise operations),
-/// `prove_minimal` (take a rebuild proved minimal as the extraction without saturating),
-/// `relate_parts` (`relate` on parts of a region wider than `relate_leaves`).
-pub const FLAGS: [&str; 4] = ["cut", "rerun_input", "prove_minimal", "relate_parts"];
-
-/// The `INNER` pass or `FLAGS` switch named `name`, which `(on NAME)` and `(off NAME)` take.
-pub fn switch(name: &str) -> Option<&'static str> {
-    INNER.iter().chain(&FLAGS).find(|k| **k == name).copied()
+macro_rules! inner {
+    ($($name:literal)*) => {
+        /// Passes inside a rebuild that a switch turns off: one in a chain then returns its
+        /// input, one of several alternatives gives no form; a built-in of the name or a step
+        /// inside one. `stats` and `--passes off=` name them so.
+        pub const INNER: [&str; [$($name),*].len()] = [$($name),*];
+        /// The switch of each `INNER` pass, `use_NAME`, which `default.pipe` defines.
+        pub const INNER_VARS: [&str; INNER.len()] = [$(concat!("use_", $name)),*];
+    };
 }
+
+inner! {
+    "lowbits"
+    "unshift"
+    "tfunc_whole"
+    "relate"
+    "tfunc"
+    "unify_operands"
+    "recombine"
+    "cut_products"
+    "shifted_xor"
+    "simplify_rebuilt"
+    "cluster_regions"
+    "simba"
+    "small_blocks"
+    "wide_blocks"
+    "poly_mba"
+    "poly_masked"
+    "rebuild_values"
+    "common_multiple"
+    "related_leaves"
+    "one_wide_term"
+    "semi_linear"
+    "drop_unused"
+    "clustered"
+    "peel"
+    "peel_clustered"
+    "semi_grouped"
+    "semi_peel_grouped"
+    "semi_shapes"
+    "semi_pairs"
+    "semi_peel_shapes"
+    "semi_split"
+    "semi_scaled"
+    "semi_bit_split"
+    "semi_short_consts"
+}
+
+/// Switches besides the `INNER` passes: `rerun_input` (rerun the first round with the input
+/// when its result still mixes arithmetic into bitwise operations), `prove_minimal` (take a
+/// rebuild proved minimal as the extraction without saturating), `relate_parts` (`relate` on
+/// parts of a region wider than `relate_leaves`).
+pub const FLAGS: [&str; 3] = ["rerun_input", "prove_minimal", "relate_parts"];
 
 macro_rules! limits {
     ($($(#[doc = $doc:literal])* $id:ident $name:literal;)*) => {
@@ -341,9 +343,8 @@ pub const SEMI_LEAVES: usize = SETTING0 + 1;
 pub const RELATE_LEAVES: usize = SETTING0 + 2;
 pub const BIT_SPLIT_BUDGET: usize = SETTING0 + 3;
 const RUN0: usize = SETTING0 + SETTINGS.len();
-pub const CUT: usize = FLAG0;
-pub const RERUN_INPUT: usize = FLAG0 + 1;
-pub const PROVE_MINIMAL: usize = FLAG0 + 2;
+pub const RERUN_INPUT: usize = FLAG0;
+pub const PROVE_MINIMAL: usize = FLAG0 + 1;
 pub const KEEP: usize = RUN0;
 pub const MATCH_LIMIT: usize = RUN0 + 1;
 pub const BAN_LENGTH: usize = RUN0 + 2;
@@ -369,7 +370,7 @@ pub(crate) const fn is_unread(i: usize) -> bool {
 /// The name and kind of the variable at position `i` below `RUST_VARS`.
 pub(crate) const fn rust_var(i: usize) -> (&'static str, VarKind) {
     match i {
-        _ if i < FLAG0 => (INNER[i], VarKind::Pass),
+        _ if i < FLAG0 => (INNER_VARS[i], VarKind::Pass),
         _ if i < LIMIT0 => (FLAGS[i - FLAG0], VarKind::Flag),
         _ if i < SETTING0 && is_unread(i) => (LIMITS[i - LIMIT0], VarKind::Unread),
         _ if i < SETTING0 => (LIMITS[i - LIMIT0], VarKind::Limit),
@@ -408,38 +409,13 @@ pub(crate) fn in_default_run<R>(f: impl FnOnce() -> R) -> R {
     crate::lang::run::within(&crate::passes::Passes::default(), f)
 }
 
-/// `f` with the `INNER` passes `names` turned off, as `((off NAMES) | f)` would run it.
-pub fn with_off<R>(names: &[&str], f: impl FnOnce() -> R) -> R {
-    in_scope(|| {
-        names.iter().for_each(|n| turn_off(n));
+/// `f` with the `INNER` passes `names` turned off, as `(use_NAME = 0 | ... | f)` would run it.
+#[cfg(test)]
+pub(crate) fn with_off<R>(names: &[&str], f: impl FnOnce() -> R) -> R {
+    crate::lang::vars::in_scope(|| {
+        names.iter().for_each(|n| crate::lang::vars::bind(inner_index(n), 0));
         f()
     })
-}
-
-/// Whether the `INNER` switch `name` is defined by an `extern @switch` of `builtins.pipe`, not
-/// by `default.pipe`.
-pub(crate) fn is_extern_switch(name: &str) -> bool {
-    crate::lang::builtins::get(name).is_some_and(|s| s.switch)
-}
-
-pub(crate) fn switch_index(name: &str) -> Option<usize> {
-    INNER.iter().chain(&FLAGS).position(|k| *k == name)
-}
-
-/// Turns off the `INNER` pass or `FLAGS` switch `name` until the end of the scope under way
-/// (`in_scope`: the enclosing sequence or pipeline run), also in the runs it starts (the
-/// pass `(off NAME)`).
-pub fn turn_off(name: &str) {
-    if let Some(i) = switch_index(name) {
-        bind(i, 0);
-    }
-}
-
-/// `turn_off` the other way (the pass `(on NAME)`): the later of the two in a scope counts.
-pub fn turn_on(name: &str) {
-    if let Some(i) = switch_index(name) {
-        bind(i, 1);
-    }
 }
 
 /// Whether the `FLAGS` switch `name` is on on this thread.

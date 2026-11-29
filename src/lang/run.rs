@@ -33,12 +33,11 @@ pub struct Top {
 }
 
 impl Top {
-    /// A step of a pipeline: an assignment or a switch gives nothing, an expression a number or
+    /// A step of a pipeline: an assignment gives nothing, an expression a number or
     /// a text, any other step candidates.
     pub(crate) fn step(pipe: Pipe) -> Top {
         let gives = match &pipe {
             Pipe::Bind(..) | Pipe::Unpack(..) => Gives::Nothing,
-            Pipe::Expanded(m) if m.switch_names().is_some() => Gives::Nothing,
             p if super::ast::gives_text(p) => Gives::Text,
             p if super::ast::gives_tuple(p) => Gives::Tuple,
             p @ Pipe::Index(..) => match super::ast::value_ty(p) {
@@ -71,19 +70,19 @@ impl Top {
 }
 
 /// What a program gave: the value of its last top-level statement (none when that is a
-/// definition or an assignment), whether a step was skipped past a time limit with the switch
-/// `cut` on, and the warnings of reading it.
+/// definition or an assignment), the steps skipped past a time limit, and the warnings of
+/// reading it.
 pub struct Outcome {
     pub value: Option<Value>,
-    pub cut: bool,
+    pub skipped: u64,
     pub warnings: Vec<String>,
 }
 
-/// What running a program gave: the value of its last top-level statement, and whether a step
-/// was skipped past a time limit with the switch `cut` on.
+/// What running a program gave: the value of its last top-level statement, and the steps
+/// skipped past a time limit.
 pub struct Ran {
     pub value: Option<Value>,
-    pub cut: bool,
+    pub skipped: u64,
 }
 
 /// Reads, checks and runs the program `source`; `globals` are `NAME = VALUE` assignments
@@ -92,8 +91,8 @@ pub fn run(source: &str, globals: &[(&str, &str)]) -> Result<Outcome, String> {
     let mut prog = Program::new();
     prog.read(source)?;
     let (passes, warnings) = prog.finish()?;
-    let Ran { value, cut } = execute(&passes, globals)?;
-    Ok(Outcome { value, cut, warnings })
+    let Ran { value, skipped } = execute(&passes, globals)?;
+    Ok(Outcome { value, skipped, warnings })
 }
 
 /// Runs the program `p` read before (`run`).
@@ -139,7 +138,7 @@ pub fn execute_then<R>(p: &Passes, globals: &[(&str, &str)], f: impl FnOnce() ->
             last = t.gives;
         }
         let value = if last == Gives::Nothing { None } else { value };
-        Ok((Ran { value, cut: host::cut() }, f()))
+        Ok((Ran { value, skipped: super::eval::skips() }, f()))
     })
 }
 
@@ -209,7 +208,7 @@ mod tests {
         std::fs::write(dir.join("sub/d.pipe"), "(import \"c.pipe\")\n").unwrap();
         let a = dir.join("a.pipe").display().to_string().replace('\\', "/");
         let p = passes(&format!("(import \"{a}\")\n(import \"{a}\")"));
-        assert_eq!(p.program.len(), 2, "a file is imported once per program, its imports relative to it");
+        assert_eq!(p.program.len(), 3, "the prelude's time_limit, then a file imported once per program, its imports relative to it");
         let c = dir.join("sub/c.pipe").display().to_string().replace('\\', "/");
         let e = value(&format!("(import \"{c}\")")).err().unwrap();
         assert!(e.contains("import cycle: ") && e.contains("c.pipe -> ") && e.contains("d.pipe -> "), "{e}");

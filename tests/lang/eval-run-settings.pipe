@@ -3,7 +3,7 @@
 num_type = u32
 d = (parse "x - y")
 (print "a run without -m leaves restarts inf:" keep extra restarts)
-(d | keep = 0 | extra = keep + 3 | (if (extra == 3 && keep == 1) (ok = id) id) | ok)
+(d | keep = 0 | extra = keep + 3 | ok = empty | (if (extra == 3 && keep == 1) (ok = id) id) | ok)
 (print "assignments end with their sequence:" extra)
 r1 = (d | keep = 0 | (best keep id (union id rewrite)))
 (print "keep reads as at least 1:" r1)

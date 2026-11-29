@@ -14,7 +14,6 @@ eggy1 --show-passes --passes "pre-=halve_input polish=push_not,factor extra=0"
 # (parse "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify pre_halve_input=0 extra=0
 pipeline=input = id
-| cut = 1
 | low = empty
 | (fix_then 1
     (first_round (low = (newest = id | low | (best 1 id newest))))
@@ -50,6 +49,7 @@ prepass=(scope
   | unshift
   | t = id
   | before = rewrites
+  | after = before
   | (r, used_r) = (used
         (best 1
           ((cand 1 "first" rebuild_main) | after = rewrites)
@@ -61,17 +61,21 @@ prepass=(scope
               | (first
                   tfunc_whole
                   (rewrite | within | (cluster_regions rewrite) | (relate rewrite) | within | tfunc)))))))
+  | n = empty
   | (b, used_b) = (used
         (r
         | (union
             id
             (cand pre_no_wide "no_wide"
               (if (wide_bit used_r)
-                (t | ((off wide_blocks) | rebuild_main) | n = id | (filter (size < (size (main r)))))
+                (t
+                | (use_wide_blocks = 0 | rebuild_main)
+                | n = id
+                | (filter (size < (size (main r)))))
                 empty))
             (cand 1 "no_wide_abstracted"
               (n
-              | ((off wide_blocks)
+              | (use_wide_blocks = 0
                 | (union
                     (over_const_bitwise (rebuild rewrite))
                     (over_shared_bitwise (rebuild rewrite))))
@@ -115,7 +119,7 @@ prepass=(scope
             (relate_leaves = unclustered_relate_leaves
             | relate_parts = 0
             | rewrites = unclustered_rewrites
-            | clustered = 0
+            | use_clustered = 0
             | rewrite
             | within
             | (relate rewrite)

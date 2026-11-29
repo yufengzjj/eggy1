@@ -47,11 +47,11 @@ t = (parse "x + 0")
   (parse "x + y") | main | show | parse | main | show   # (x + y)
   ```
 
-- **没有值的步骤**：`print`、`assert`、赋值（也包括 `(a, b) = ...`）、开关 `(on NAME)`、`(off NAME)`。它们照常执行，把收到的值原样传给下一步：
+- **没有值的步骤**：`print`、`assert`、赋值（也包括 `(a, b) = ...`）。它们照常执行，把收到的值原样传给下一步：
 
   ```
   (def (add k n:num) n + k)
-  2 | (print "a") | k = 5 | (on lowbits) | (assert (k > 0) "positive") | (add k)   # 写 a，给出 7
+  2 | (print "a") | k = 5 | time_limit = inf | (assert (k > 0) "positive") | (add k)   # 写 a，给出 7
   ```
 
 - **括号不特殊**：括号里的管线是一步，给出它最后一步给出或传下的值（组、数、文本或元组），写在哪里都一样。以值开头的括号管线不用外面的输入：
@@ -249,7 +249,7 @@ t | (if (size > 1) empty id)    # size takes t:term and gives num; its input her
   show                # 程序的值：(x + y)
   ```
 
-- **程序的值**是最后一步给出或传下的值：最后一步是 `print`、`assert` 时是传下的值；最后一步是赋值或开关时，以及从没有一步给出过值时，程序没有值。
+- **程序的值**是最后一步给出或传下的值：最后一步是 `print`、`assert` 时是传下的值；最后一步是赋值时，以及从没有一步给出过值时，程序没有值。
 
   ```
   (parse "x") | (print "a")     # 写 a，程序的值是 [x]

@@ -36,7 +36,7 @@ show
 # ---
 (size (main t))
 
-# expect error: the program reads group variable t before it is bound
+# expect error: the program reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 num_type = u7

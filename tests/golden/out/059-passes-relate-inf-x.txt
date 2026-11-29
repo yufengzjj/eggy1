@@ -4,6 +4,6 @@ eggy1 --passes relate=inf x
 2
 ==== stdout
 ==== stderr
-error: invalid value 'relate=inf' for '--passes <PASSES>': relate = inf: relate is a switch: assign it 0 (off) or 1 (on)
+error: invalid value 'relate=inf' for '--passes <PASSES>': relate = inf: relate names a function or a definition, not a variable
 
 For more information, try '--help'.

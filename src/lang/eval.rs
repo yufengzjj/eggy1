@@ -7,7 +7,7 @@
 
 use super::ast::{Apply, Fun, Head, Holds, Pipe, Slot};
 use super::builtins::{Builtin, Impl, Operator};
-use super::host::{self, Cand, Ctx, Error, Fns, Passes, Won, skipped, term_pass};
+use super::host::{self, Cand, Ctx, Error, Fns, Passes, Won, term_pass};
 use super::types::Ty;
 use super::vars::INF;
 use std::cell::{Cell, RefCell};
@@ -140,7 +140,7 @@ impl<'a> Env<'a> {
             Pipe::Text(t) => Ok(t.clone()),
             Pipe::Var(Slot::Local(n, Holds::Text)) => match self.lex.borrow().regs.borrow().get(n) {
                 Some(Value::Text(t)) => Ok(t.clone()),
-                _ => Ok(String::new()),
+                _ => Err(unbound(n)),
             },
             Pipe::Var(Slot::Local(n, Holds::Fn(_))) => match self.apply_var(n, In::Ref(set), &Ty::Text)? {
                 Value::Text(t) => Ok(t),
@@ -189,14 +189,20 @@ impl<'a> Env<'a> {
     pub(crate) fn reg(&self, r: &str) -> Vec<Cand> {
         match self.lex.borrow().regs.borrow().get(r) {
             Some(Value::Group(g)) => g.clone(),
-            _ => Vec::new(),
+            _ => {
+                fail(&unbound(r));
+                Vec::new()
+            }
         }
     }
 
     pub(crate) fn reg_main(&self, r: &str) -> Option<Cand> {
         match self.lex.borrow().regs.borrow().get(r) {
             Some(Value::Group(g)) => g.first().cloned(),
-            _ => None,
+            _ => {
+                fail(&unbound(r));
+                None
+            }
         }
     }
 
@@ -426,7 +432,10 @@ impl<'a> Env<'a> {
             },
             Pipe::Var(Slot::Local(n, _)) => match self.lex.borrow().regs.borrow().get(n) {
                 Some(Value::Num(v)) => *v,
-                _ => 0,
+                _ => {
+                    fail(&unbound(n));
+                    0
+                }
             },
             Pipe::Seq(ps) => {
                 let (e, steps) = ps.split_last().expect("a sequence that gives a number has a last step");
@@ -486,7 +495,7 @@ impl<'a> Env<'a> {
         failed().map_or(Ok(()), Err)?;
         Ok(match p {
             Pipe::Tuple(ps) => Value::Tuple(ps.iter().map(|(q, t)| self.position(q, t, set)).collect::<Result<Rc<[Value]>, Error>>()?),
-            Pipe::Var(Slot::Local(n, _)) => self.lex.borrow().regs.borrow().get(n).cloned().unwrap_or_else(|| Value::Tuple(Rc::from([]))),
+            Pipe::Var(Slot::Local(n, _)) => self.lex.borrow().regs.borrow().get(n).cloned().ok_or_else(|| unbound(n))?,
             Pipe::Var(Slot::Given(k)) => self.given(*k),
             Pipe::Apply(a) => self.apply_step(a, Value::Group(set.to_vec()))?,
             Pipe::Index(t, i) => match self.tuple_value(t, set)? {
@@ -496,7 +505,7 @@ impl<'a> Env<'a> {
             Pipe::App(Fun::Def(c), args) => {
                 let c = c.latest(args, &self.passes.defs);
                 if c.def.timed && past(0.0) {
-                    skipped(self);
+                    skip(self);
                     return self.tuple_value(args.last().expect("a @timed function that gives a tuple takes one"), set);
                 }
                 return deeper(|| c.def.name.clone(), || {
@@ -618,6 +627,24 @@ pub(crate) fn scoped<R>(f: impl FnOnce() -> R) -> R {
 thread_local! {
     /// The first error of the run under way that a nested run could not return.
     static FAILED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// The steps skipped past the time limit since the program started.
+    static SKIPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// A step skipped past the time limit: counted (`skips`), and passed on to the host.
+pub fn skip(env: &Env) {
+    SKIPS.with(|s| s.set(s.get() + 1));
+    host::skipped(env);
+}
+
+/// The steps skipped past the time limit since the program started.
+pub fn skips() -> u64 {
+    SKIPS.with(|s| s.get())
+}
+
+/// The error of a read of the local `n` before it is bound, which the check rules out.
+fn unbound(n: &str) -> Error {
+    Error::BackendError(format!("internal error: {n} is read before it is bound, which the check should have reported"))
 }
 
 /// Records `e` as the run's error: every later step and `run` give it.
@@ -632,9 +659,10 @@ pub(crate) fn failed() -> Option<Error> {
     FAILED.with(|f| f.borrow().clone()).map(Error::BackendError)
 }
 
-/// Forgets the error `fail` recorded, for a program that starts.
+/// Forgets the error `fail` recorded and the steps skipped, for a program that starts.
 pub(crate) fn clear_failed() {
     FAILED.with(|f| f.borrow_mut().take());
+    SKIPS.with(|s| s.set(0));
 }
 
 /// The candidates `p` gives for `set`, as a scope of the program under way.
@@ -674,7 +702,7 @@ pub(crate) fn deeper<R>(name: impl FnOnce() -> String, f: impl FnOnce() -> Resul
     stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, f)
 }
 
-/// Whether `p` calls a `@timed` function (a built-in, `def` or macro), which past the time
+/// Whether `p` calls a `@timed` function (a built-in or `def`), which past the time
 /// limit is skipped and gives its input.
 pub(crate) fn timed(p: &Pipe) -> bool {
     match p {
@@ -691,7 +719,7 @@ pub(crate) enum StepKind {
     Group,
     /// A number or a text.
     Value,
-    /// Nothing of its own: the value it is given (`print`, assignments, switches).
+    /// Nothing of its own: the value it is given (`print`, assignments).
     Nothing,
     /// A parameter: the number or text argument, or the function argument run as a step.
     Param,
@@ -711,7 +739,6 @@ fn takes_value(p: &Pipe, v: &Value) -> bool {
 pub(crate) fn step_kind(p: &Pipe) -> StepKind {
     match p {
         Pipe::Bind(..) | Pipe::Unpack(..) => StepKind::Nothing,
-        Pipe::Expanded(m) if m.switch_names().is_some() => StepKind::Nothing,
         Pipe::App(Fun::Builtin(b), _) if b.sig.kind() == super::types::Kind::Effect => StepKind::Nothing,
         Pipe::Var(Slot::Param(..)) => StepKind::Param,
         Pipe::Apply(a) => match a.gives() {
@@ -817,7 +844,7 @@ pub(crate) fn go(p: &Pipe, set: Vec<Cand>, env: &Env) -> Steps {
         _ => None,
     };
     if late.map_or_else(|| timed(p), |d| d.timed) && past(0.0) {
-        skipped(env);
+        skip(env);
         return Ok(set);
     }
     match p {
@@ -826,10 +853,6 @@ pub(crate) fn go(p: &Pipe, set: Vec<Cand>, env: &Env) -> Steps {
             Value::Group(g) => Ok(g),
             _ => Err(Error::BackendError(format!("{} gives a number or a text where a group is wanted", super::ast::show(p)))),
         },
-        Pipe::Expanded(m) => {
-            let steps = || m.steps.iter().try_fold(set, |s, p| go(p, s, env));
-            steps()
-        }
         Pipe::App(Fun::Def(c), _) if c.def.implicit == Some(Ty::Term) && c.def.value.is_none() && set.len() > 1 => {
             let mut out = Vec::new();
             for t in &set {
@@ -903,10 +926,7 @@ pub(crate) fn go(p: &Pipe, set: Vec<Cand>, env: &Env) -> Steps {
                         Pipe::Name(t) => host::NUM_TYPES.iter().position(|n| n == t).map_or(INF, |k| k as u64),
                         e => env.value(e, &set),
                     };
-                    match *i {
-                        i if super::vars::is_switch(i) => super::vars::bind(i, (v != 0) as u64),
-                        i => super::vars::bind(i, v),
-                    }
+                    super::vars::bind(*i, v)
                 }
                 Slot::Local(r, held) => {
                     let v = match held {
@@ -968,7 +988,6 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
             }
         }
         Pipe::Seq(ps) => all(ps),
-        Pipe::Expanded(m) => all(&m.steps),
         Pipe::Bind(_, q) | Pipe::Index(q, _) | Pipe::Unpack(_, q) => reads(q, names, params),
         Pipe::Tuple(ps) => ps.iter().for_each(|(q, _)| reads(q, names, params)),
         Pipe::Apply(a) => match &a.head {
@@ -1075,7 +1094,10 @@ fn bind_args(c: &super::defs::Call, args: &[Pipe], lex: &Lex, set: &[Cand], call
         if let (Ty::Group, Pipe::Var(Slot::Local(r, _))) = (&p.ty, a) {
             let g = match caller.regs.borrow().get(r) {
                 Some(Value::Group(g)) => g.clone(),
-                _ => Vec::new(),
+                _ => {
+                    fail(&unbound(r));
+                    Vec::new()
+                }
             };
             regs.insert(p.name.clone(), Value::Group(g));
         }
@@ -1094,7 +1116,7 @@ fn bind_args(c: &super::defs::Call, args: &[Pipe], lex: &Lex, set: &[Cand], call
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builtin_passes::{cut, past_deadline, start};
+    use crate::builtin_passes::past_deadline;
     use crate::lang::builtins::PRINTED;
 
     /// `s` parsed with the names `default.pipe` defines, as a pipeline on one term.
@@ -1117,26 +1139,23 @@ mod tests {
     fn time_limit_ends_with_its_sequence() {
         let passes = Passes::default();
         let env = Env::prepass(&passes, 32, None, false);
-        let limit = |ms| Pipe::assign(crate::rust_vars::DEADLINE, Pipe::Num(if ms > 0 { ms } else { INF }));
-        let wait = || std::thread::sleep(std::time::Duration::from_millis(5));
+        let at = super::super::vars::var_index("time_limit").unwrap();
+        let limit = |ms: Option<u64>| Pipe::assign(at, Pipe::Num(ms.unwrap_or(INF)));
         crate::rust_vars::in_default_run(|| {
-            go(&limit(1), vec![], &env).unwrap();
-            wait();
-            assert!(past_deadline(0.0, &env));
+            go(&limit(Some(0)), vec![], &env).unwrap();
+            assert!(past_deadline(0.0, &env), "a deadline at 0 ms of clock is past");
             scoped(|| {
-                go(&limit(0), vec![], &env).unwrap();
+                go(&limit(None), vec![], &env).unwrap();
                 assert!(past_deadline(0.0, &env), "a clear inside keeps the outer limit");
-                go(&limit(100_000), vec![], &env).unwrap();
+                go(&limit(Some(100_000)), vec![], &env).unwrap();
                 assert!(past_deadline(0.0, &env), "an inner limit is never later than the outer one");
             });
             assert!(past_deadline(0.0, &env));
-            go(&limit(0), vec![], &env).unwrap();
+            go(&limit(None), vec![], &env).unwrap();
             assert!(!past_deadline(0.0, &env));
-            go(&limit(1), vec![], &env).unwrap();
+            go(&limit(Some(0)), vec![], &env).unwrap();
         });
-        wait();
         assert!(!past_deadline(0.0, &env), "a limit ends with its sequence");
-        assert!(!cut());
     }
 
     #[test]
@@ -1146,18 +1165,18 @@ mod tests {
         let step = |p: &str| go(&parse_default(p), vec![Cand::new("(Var \"x\")", "input")], &env).unwrap();
         use crate::rust_vars::is_off;
         crate::rust_vars::in_default_run(|| {
-            step("(off relate tfunc)");
-            step("(on relate)");
-            assert!(crate::lang::run::within(&passes, || !is_off("relate") && is_off("tfunc")), "a run started here keeps them");
+            step("use_tfunc = 0");
+            assert!(is_off("tfunc"), "an assignment alone binds in the enclosing scope");
+            assert_eq!(step("(filter !use_tfunc)").len(), 1, "the steps after it read it");
+            assert!(crate::lang::run::within(&passes, || !is_off("relate") && !is_off("tfunc")), "a program started here defines them as default.pipe does");
             crate::rust_vars::with_off(&["relate"], || {
                 assert!(is_off("relate"));
-                step("(on relate)");
+                step("use_relate = 1");
                 assert!(!is_off("relate"));
             });
             assert!(!is_off("relate"));
-            step("(on cut)");
         });
-        assert!(crate::lang::vars::get(crate::rust_vars::CUT) == crate::lang::vars::INF && !is_off("tfunc"));
+        assert!(!is_off("tfunc"));
     }
 
     #[test]
@@ -1222,29 +1241,18 @@ mod tests {
     }
 
     #[test]
-    fn a_limit_cuts_the_run_only_with_cut_on() {
+    fn steps_past_the_limit_are_counted() {
         let passes = Passes::default();
         let env = Env::prepass(&passes, 32, None, false);
         let step = |p: &str| go(&parse_default(p), vec![Cand::new("(Var \"x\")", "input")], &env).unwrap();
-        for on in [false, true] {
-            start();
-            crate::rust_vars::in_default_run(|| {
-                if on {
-                    step("(on cut)");
-                }
-                step("time_limit = 1");
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                step("rewrite");
-            });
-            assert_eq!(cut(), on);
-        }
-        start();
         crate::rust_vars::in_default_run(|| {
-            step("(on cut) | time_limit = 0 | rewrite");
-            assert!(cut(), "a pass skipped past the limit cuts the run");
+            step("rewrite | (time_limit = 0 | id)");
+            assert_eq!(skips(), 0, "an untimed step past the limit runs");
+            step("time_limit = 0 | rewrite | rewrite");
+            assert_eq!(skips(), 2, "each step skipped past the limit counts");
         });
-        start();
-        assert!(!cut());
+        assert_eq!(crate::lang::run("(import \"default\")\n(parse \"x\") | (time_limit = 0 | rewrite)", &[]).unwrap().skipped, 1, "a program gives the steps it skipped");
+        assert_eq!(crate::lang::run("(import \"default\")\n(parse \"x\") | rewrite", &[]).unwrap().skipped, 0, "and starts with none");
     }
 
     const SUB: &str = "(Sub (Or (Var \"x\") (Var \"y\")) (And (Var \"x\") (Var \"y\")))";
@@ -1292,8 +1300,7 @@ mod tests {
         crate::rust_vars::in_default_run(|| {
             assert_eq!(step("rewrite", input()), ["(Xor (Var \"x\") (Var \"y\"))"]);
             step("(t = id)", input());
-            step("time_limit = 1", input());
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            step("time_limit = 0", input());
             assert_eq!(step("rewrite", input()), [x], "work past the limit is skipped");
             assert_eq!(step("(t = id) | empty | t | (filter 1)", input()), [x], "untimed functions still run");
             assert_eq!(step("time_limit = inf | rewrite", input()), [x], "a clear restores the limit outside its sequence");

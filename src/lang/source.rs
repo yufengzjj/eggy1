@@ -5,7 +5,7 @@ use super::ast::{Holds, Pipe, Slot};
 use super::defs::{Call, Def, DefKind, Defs, Named, declared, has_steps, sig_of};
 use super::reader::head_of;
 use super::syntax::Head;
-use super::host::{self, FLAG0, INNER, Passes, RUST_VARS, is_extern_switch};
+use super::host::{self, Passes, RUST_VARS};
 use super::lexer::{NO_EXTERN, Tok, code_part, depth_of, lex};
 use super::elab::{TopNames, can_be_local, free_name, parse_assign_on, parse_statement};
 use super::run::{Gives, Top};
@@ -28,7 +28,7 @@ impl Default for Program {
 impl Program {
     /// A program with no items yet but those of the prelude.
     pub fn new() -> Program {
-        Program { passes: Passes::base(), defs: prelude(), state: Lets::default() }
+        Program { passes: PRELUDE.0.clone(), defs: prelude(), state: Lets::default() }
     }
 
     /// The top-level items of `text` added in order; it imports files relative to the current
@@ -328,7 +328,7 @@ impl Passes {
         if lets.imported.contains(&key) {
             return Ok(());
         }
-        let library = lets.importing.is_empty() && self.program.is_empty() && self.defs.is_empty() && defs.len() == PRELUDE.len() && PARSED.with(|g| g.borrow().as_ref().is_none_or(Vec::is_empty));
+        let library = lets.importing.is_empty() && self.program.len() == PRELUDE.0.program.len() && self.defs.is_empty() && defs.len() == PRELUDE.1.len() && PARSED.with(|g| g.borrow().as_ref().is_none_or(|g| g.len() == PRELUDE.0.globals.len()));
         if library && let Some(l) = LIBRARIES.lock().unwrap().iter().find(|l| l.0.0 == key && l.0.1 == *text) {
             (*self, *defs) = (l.1.clone(), l.2.clone());
             lets.imported.extend(l.3.iter().cloned());
@@ -384,7 +384,6 @@ impl Passes {
         let defined = parsed_defines(name);
         let new = match var_index(name).or_else(|| rust_index(name)) {
             _ if defined => false,
-            Some(i) if i < FLAG0 && is_extern_switch(INNER[i]) => false,
             Some(i) if i < RUST_VARS => {
                 PARSED.with(|p| p.borrow_mut().get_or_insert_with(Vec::new).push(i));
                 true
@@ -414,14 +413,18 @@ impl Passes {
 type Library = ((String, String), Passes, Defs, Vec<String>, Vec<String>, TopNames, Vec<usize>);
 static LIBRARIES: std::sync::Mutex<Vec<Library>> = std::sync::Mutex::new(Vec::new());
 
-/// The names the prelude (`src/lang/prelude.pipe`) defines, which every program starts with.
-static PRELUDE: std::sync::LazyLock<Defs> = std::sync::LazyLock::new(|| {
+/// What the prelude (`src/lang/prelude.pipe`) defines, which every program starts with: its
+/// variables, and the names of its functions.
+static PRELUDE: std::sync::LazyLock<(Passes, Defs)> = std::sync::LazyLock::new(|| {
     let (mut passes, mut defs, mut lets) = (Passes::base(), Defs::default(), Lets::default());
     lets.importing.push(("prelude".into(), None, true));
     let mut globals = Vec::new();
     parsing(&mut globals, || passes.apply_source(include_str!("prelude.pipe"), &mut defs, &mut lets, true)).unwrap_or_else(|e| panic!("src/lang/prelude.pipe: {e}"));
-    assert!(passes.defs.iter().all(|d| d.inline) && passes.program.is_empty(), "the prelude only defines @inline functions");
-    defs
+    assert!(passes.defs.iter().all(|d| d.inline), "the prelude only defines variables and @inline functions");
+    let mut p = Passes::base();
+    (p.defaults, p.shown_from) = (passes.program.len(), passes.program.len());
+    (p.program, p.globals, p.default_globals) = (passes.program, globals.clone(), globals.len());
+    (p, defs)
 });
 
 /// The items of a program's text and the lines they start at: forms `(def ...)` and
@@ -464,7 +467,7 @@ pub(crate) fn items_of(text: &str) -> Result<Vec<(usize, String)>, String> {
 
 /// The names the prelude defines.
 pub fn prelude() -> Defs {
-    PRELUDE.clone()
+    PRELUDE.1.clone()
 }
 
 /// `NAME = VALUE` split into its name and value.

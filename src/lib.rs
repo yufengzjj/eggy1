@@ -1020,12 +1020,12 @@ pub fn simplify(expr: &str, cli: &Cli) -> Result<String, String> {
     simplify_cut(expr, cli).map(|(t, _)| t)
 }
 
-/// `simplify`, and whether the run was cut short: a step skipped past a `time_limit` with the
-/// switch `cut` on (the default `pipeline` with `--passes time_limit=MS`).
+/// `simplify`, and whether the run was cut short: a step skipped past the `time_limit`
+/// (`--passes time_limit=MS`).
 pub fn simplify_cut(expr: &str, cli: &Cli) -> Result<(String, bool), String> {
     let (passes, _, _) = cli::parse(cli, Some(&cli::statement(expr)))?;
     match lang::execute(&passes, &[])? {
-        lang::Ran { value: Some(lang::Value::Text(t)), cut } => Ok((t, cut)),
+        lang::Ran { value: Some(lang::Value::Text(t)), skipped } => Ok((t, skipped > 0)),
         _ => Err("the program gave no text".into()),
     }
 }

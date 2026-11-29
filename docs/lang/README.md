@@ -14,7 +14,7 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 - [化简库的变量](../lang-lib/variables.md)
 - [命令行和 --passes](../cli.md)
 
-语言里的名字只有三类：**变量**（《[变量与作用域](variables.md)》，《[化简库的变量](../lang-lib/variables.md)》）、**函数**（内置的见《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节，《[表达式](expressions.md)》 第 3 节，《[化简库的内置函数](../lang-lib/builtins.md)》 第 3、4 节，用户定义的见《[函数定义](functions.md)》）、**宏**（`on`、`off`，《[变量与作用域](variables.md)》 第 4 节）。值是数、文本、函数值、**组**（一个有序集合，它的元素是**项**（`term`），第一个元素在前；空组是值 `empty`），或**元组**（固定个数的值，各位置类型可以不同，《[元组](tuples.md)》）。函数的最后一个参数是**输入**（《[求值](evaluation.md)》 第 1 节）；函数返回一个数、一个组、一个项、一段文本或一个元组，也可以没有返回值（`print`、`assert`）。eggy1 的化简流程由几个**定义的函数**（管线）描述。
+语言里的名字只有两类：**变量**（《[变量与作用域](variables.md)》，《[化简库的变量](../lang-lib/variables.md)》）、**函数**（内置的见《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节，《[表达式](expressions.md)》 第 3 节，《[化简库的内置函数](../lang-lib/builtins.md)》 第 3、4 节，用户定义的见《[函数定义](functions.md)》）。值是数、文本、函数值、**组**（一个有序集合，它的元素是**项**（`term`），第一个元素在前；空组是值 `empty`），或**元组**（固定个数的值，各位置类型可以不同，《[元组](tuples.md)》）。函数的最后一个参数是**输入**（《[求值](evaluation.md)》 第 1 节）；函数返回一个数、一个组、一个项、一段文本或一个元组，也可以没有返回值（`print`、`assert`）。eggy1 的化简流程由几个**定义的函数**（管线）描述。
 
 ## 1. 程序
 
@@ -48,7 +48,7 @@ trace = 1               # 只在 --trace 时
 
 这些定义照第 1.1 节在 `default.pipe` 里同名定义的位置替换它们，所以 `default.pipe` 里排在后面、读它们的定义（`semi_leaves = max_leaves`）读到的是命令行给的值。
 
-`eggy1` 打印程序给出的文本。运行是否因时限截断（开关 `cut` 开着时有一步过了截止时刻被跳过）是运行的结果，不是语言里能读的值：`lang::run`、`lang::execute` 的返回值里带着它（`cut`），`eggy1` 截断时在 stderr 写 `time limit reached: ...`，bench 据此记 `cut`。bench 的子进程、测试写同样的程序；`fuzz --prepass` 写 `(parse "EXPR") | (prepass prepass_steps)`。
+`eggy1` 打印程序给出的文本。一次运行里因时限跳过了几步是运行的结果，不是语言里能读的值：`lang::run`、`lang::execute` 的返回值里带着它（`skipped`）；算不算截断由调用方定：`eggy1` 有跳过时在 stderr 写 `time limit reached: ...`，bench 据此记 `cut`。bench 的子进程、测试写同样的程序；`fuzz --prepass` 写 `(parse "EXPR") | (prepass prepass_steps)`。
 
 `--show-passes` 先打印注释行 `# The program:`，再把上面的程序（`EXPR` 照写）每项写成一行注释（`# (import "default")`、`# num_type = i64`……，去掉 `# ` 就能当程序读），再打印 `--passes` 写法的全部设置（从 `--passes` 的项开始），所以它的输出可以原样传给 `--passes`。`--show-builtins` 按调用方式列出全部内置函数的签名和说明（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节），最后列出 `def` 的签名：`default.pipe` 的（`cand`、`simplify`）一组，`--passes` 里有 `def` 时再一组。
 

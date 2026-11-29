@@ -189,7 +189,6 @@ pub(crate) fn step(cx: &mut Infer, p: &Pipe, input: Flow) -> Result<Flow, String
             expr(cx, p, input)?;
             Flow::Num
         }
-        Pipe::Expanded(_) => input,
         Pipe::Var(Slot::Local(n, Holds::Group)) => cx.value(n)?.unwrap_or(Flow::Group),
         Pipe::Var(Slot::Param(i, _)) => cx.param_step(*i, input, p)?,
         Pipe::Var(_) => Flow::Unknown,
@@ -301,7 +300,6 @@ pub(crate) fn is_group_step(p: &Pipe) -> bool {
     match p {
         Pipe::App(Fun::Builtin(b), _) => !b.sig.is_number() && !b.sig.is_text(),
         Pipe::App(Fun::Def(c), _) => c.def.value.is_none(),
-        Pipe::Expanded(_) => true,
         Pipe::Seq(ps) => ps.last().is_some_and(|q| !is_expr(q)),
         Pipe::Apply(a) => matches!(a.gives(), Ty::Group | Ty::Term | Ty::MaybeTerm),
         _ => false,

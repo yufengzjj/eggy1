@@ -194,7 +194,7 @@ n = 1
 (def (f a) (mk a) | (print "made" a) | k = a * 2 | (assert (k > 0) "positive") | swap)
 (print f)
 (print (f 3))
-(mk 2) | (print "a") | n = 5 | (on lowbits) | (print n) | sum
+(mk 2) | (print "a") | n = 5 | time_limit = inf | (print n) | sum
 
 # expect stderr: (f a:num) (num, num)
 # expect stderr: made 3

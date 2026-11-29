@@ -104,97 +104,85 @@
 (import "default")
 (def @inline (empty) id)
 
-# expect error: def @inline (empty): the name of a pass, form or macro
+# expect error: def @inline (empty): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (empty) id)
 
-# expect error: def @inline (empty): the name of a pass, form or macro
+# expect error: def @inline (empty): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (prepass) id)
 
-# expect error: def @inline (prepass): the name of a pass, form or macro
+# expect error: def @inline (prepass): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (prepass) id)
 
-# expect error: def @inline (prepass): the name of a pass, form or macro
+# expect error: def @inline (prepass): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (polish) id)
 
-# expect error: def @inline (polish): the name of a pass, form or macro
+# expect error: def @inline (polish): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (polish) id)
 
-# expect error: def @inline (polish): the name of a pass, form or macro
+# expect error: def @inline (polish): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (relate) id)
 
-# expect error: def @inline (relate): the name of a pass, form or macro
+# expect error: def @inline (relate): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (relate) id)
 
-# expect error: def @inline (relate): the name of a pass, form or macro
+# expect error: def @inline (relate): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (retry) id)
 
-# expect error: def @inline (retry): the name of a pass, form or macro
+# expect error: def @inline (retry): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (retry) id)
 
-# expect error: def @inline (retry): the name of a pass, form or macro
-
-# ---
-(import "default")
-(def @inline (on) id)
-
-# expect error: def @inline (on): the name of a pass, form or macro
-
-# ---
-(import "default")
-(def @inline (on) id)
-
-# expect error: def @inline (on): the name of a pass, form or macro
+# expect error: def @inline (retry): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (def) id)
 
-# expect error: def @inline (def): the name of a pass, form or macro
+# expect error: def @inline (def): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (def) id)
 
-# expect error: def @inline (def): the name of a pass, form or macro
+# expect error: def @inline (def): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (extern) id)
 
-# expect error: def @inline (extern): the name of a pass, form or macro
+# expect error: def @inline (extern): the name of a pass or form
 
 # ---
 (import "default")
 (def @inline (extern) id)
 
-# expect error: def @inline (extern): the name of a pass, form or macro
+# expect error: def @inline (extern): the name of a pass or form
 
 # ---
 (import "default")
@@ -218,49 +206,43 @@
 (import "default")
 (def (empty) id)
 
-# expect error: def (empty): the name of a pass, form or macro
+# expect error: def (empty): the name of a pass or form
 
 # ---
 (import "default")
 (def (lowbits) id)
 
-# expect error: def (lowbits): the name of a pass, form or macro
+# expect error: def (lowbits): the name of a pass or form
 
 # ---
 (import "default")
 (def (retry) id)
 
-# expect error: def (retry): the name of a pass, form or macro
-
-# ---
-(import "default")
-(def (on) id)
-
-# expect error: def (on): the name of a pass, form or macro
+# expect error: def (retry): the name of a pass or form
 
 # ---
 (import "default")
 (def (def) id)
 
-# expect error: def (def): the name of a pass, form or macro
+# expect error: def (def): the name of a pass or form
 
 # ---
 (import "default")
 (def (simba) id)
 
-# expect error: def (simba): the name of a pass, form or macro
+# expect error: def (simba): the name of a pass or form
 
 # ---
 (import "default")
 (def (memo) id)
 
-# expect error: def (memo): the name of a pass, form or macro
+# expect error: def (memo): the name of a pass or form
 
 # ---
 (import "default")
 (def (id) id)
 
-# expect error: def (id): the name of a pass, form or macro
+# expect error: def (id): the name of a pass or form
 
 # ---
 (import "default")

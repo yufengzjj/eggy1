@@ -437,7 +437,6 @@ mod tests {
             Pipe::App(Fun::Def(c), args) => applied(&c.def.name, args),
             Pipe::Seq(ps) => steps(ps.iter().map(built)),
             Pipe::Bind(s, rhs) => Shape::Assign(slot(s), Box::new(built(rhs))),
-            Pipe::Expanded(m) => applied(m.head, &m.args),
             Pipe::FnValue(q) => built(q),
             Pipe::Tuple(ps) => Shape::Tuple(ps.iter().map(|(q, _)| built(q)).collect()),
             Pipe::Index(q, _) if is_input(q) => call(vec![leaf("index"), leaf("N")]),

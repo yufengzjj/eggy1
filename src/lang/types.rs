@@ -328,8 +328,6 @@ pub struct Sig {
     pub result: Ty,
     /// `@timed`: a call past the time limit is skipped, giving its input.
     pub timed: bool,
-    /// `@switch`: a pass with a switch of its name (`rust_vars::INNER`), on until turned off.
-    pub switch: bool,
     /// The comment line before the declaration.
     pub doc: String,
 }
@@ -400,9 +398,6 @@ impl Sig {
     /// The declaration as `src/builtins.pipe` writes it.
     pub fn decl(&self) -> String {
         let mut attrs = String::new();
-        if self.switch {
-            attrs += "@switch ";
-        }
         if self.timed {
             attrs += "@timed ";
         }

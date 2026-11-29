@@ -30,7 +30,7 @@ e = ((parse "x") | empty)
 (import "default")
 (parse "x") | main | (print (size (main u)))
 
-# expect error: the program reads group variable u before it is bound
+# expect error: the program reads group variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "default")

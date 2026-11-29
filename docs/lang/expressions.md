@@ -22,7 +22,7 @@
 
 ## 3. 数值函数
 
-数值函数对当前输入现算，什么都不存。输入是 `term` 的数值函数要一个项：在组上写 `(size main)`、`(size (index i r))`（《[求值](evaluation.md)》 第 3 节）。**项为 none 时（组为空、组变量没绑定、`index` 超出），输入是项的数值函数报错**：`size takes a term; its input is an empty group`。输入是组的数值函数（`any`、`all`、`minimal`）在空组上照常求值，得 0。要处理空组的地方显式写：`((any 1) && (size main) < (size (main old)))`（`&&` 在 `(any 1)` 为 0 时不再求后面的）、`(if (any 1) ...)`。程序顶层开头没有输入，不是空组（《[求值](evaluation.md)》 第 6 节）；要在空组上求值就从 `empty` 开始：`e = ((parse "x") | empty)` 之后 `(print (any 1 e))` 写 0。
+数值函数对当前输入现算，什么都不存。输入是 `term` 的数值函数要一个项：在组上写 `(size main)`、`(size (index i r))`（《[求值](evaluation.md)》 第 3 节）。**项为 none 时（组为空、`index` 超出），输入是项的数值函数报错**：`size takes a term; its input is an empty group`。输入是组的数值函数（`any`、`all`、`minimal`）在空组上照常求值，得 0。要处理空组的地方显式写：`((any 1) && (size main) < (size (main old)))`（`&&` 在 `(any 1)` 为 0 时不再求后面的）、`(if (any 1) ...)`。程序顶层开头没有输入，不是空组（《[求值](evaluation.md)》 第 6 节）；要在空组上求值就从 `empty` 开始：`e = ((parse "x") | empty)` 之后 `(print (any 1 e))` 写 0。
 
 **形状**（一个项的数）：`size`（节点数）、`vars`、`depth`、`mul`（乘积数）、`bitconst`（与常数的位运算数）、`arith_in_bit`（位运算下的算术数）、`shift`、`div`。
 
