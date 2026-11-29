@@ -50,7 +50,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 声明成 `term` 或 `term?` 的参数和显式输入只收 `(main g)`、`(index i g)`、单独的 `main` 这种项，写一个组（组变量、括号里的管线）报 `size takes t:term; r is a group — write (main r)`。`term?`（`main`、`index` 给出的）可以交给要 `term` 的输入，none 时数值函数和文本函数在运行时报 `size takes a term; its input is an empty group`。
 
-解析照签名读参数：`num`、`term->num`、`group->num` 参数是一个 `earg`（数值函数 `any`、`all` 的参数是整个表达式），`group` 参数是一个名字，`text` 参数是字符串字面量、文本参数或给出文本的调用（`(show main)`），`group->group...` 是一个或多个步骤，其他 `group->group` 参数各是一项（含 `|` 的管线写在括号里，《[词法和语法](../lang/syntax.md)》 第 3 节）。位置、参数个数和种类的检查都照签名做（《[检查与警告](../lang/errors.md)》），报错时附上签名。
+解析照签名读参数：`num`、`term->num`、`group->num` 参数是一项，运算符表达式也是一项（`(filter size > 2)` 是 `(filter (size > 2))`），`group` 参数是一个名字，`text` 参数是字符串字面量、文本参数或给出文本的调用（`(show main)`），`group->group...` 是一个或多个步骤，其他 `group->group` 参数各是一项（含 `|` 的管线写在括号里，《[词法和语法](../lang/syntax.md)》 第 3 节）。位置、参数个数和种类的检查都照签名做（《[检查与警告](../lang/errors.md)》），报错时附上签名。
 
 解析后，每个内置函数的调用（包括 `best`、`if` 这些带管线参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时按上表的调用方式交给它输入，再经 Rust 里的一张分派表（`lang::builtins::BUILTINS`，每个声明一项）调用它的实现，运算符的表项由求值直接算（不经函数指针，没有分配）。测试检查每个声明都有调用方式相符的实现，每个实现都有声明。
 

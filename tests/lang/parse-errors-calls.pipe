@@ -194,7 +194,7 @@
 (import "default")
 (parse "x") | main | (if poly/masked id id)
 
-# expect error: expected a pass or (, found /
+# expect error: unknown name poly in an expression
 
 # ---
 (import "default")

@@ -73,7 +73,7 @@ impl<'a> Elab<'a> {
             return self.index_tuple(x, Some((p, ty))).map(Some);
         }
         let mut c = Items::of(x);
-        let i = self.earg_of(&mut c)?;
+        let i = self.expr_next(&mut c)?;
         let st = x.head_stage().unwrap();
         if let Some(y) = st.items.get(3) {
             return Err(format!("expected ), found {}", self.tok(y.at)));
@@ -91,7 +91,7 @@ impl<'a> Elab<'a> {
             Node::Num(i) => *i,
             _ => {
                 let mut c = Items::of(x);
-                let e = self.earg_of(&mut c)?;
+                let e = self.expr_next(&mut c)?;
                 let (t, ty) = match given {
                     Some(g) => g,
                     None => self.tuple_term(tx)?,
@@ -382,7 +382,7 @@ impl<'a> Elab<'a> {
         {
             let Node::Num(i) = st.items[1].node else {
                 let mut c = Items::of(x);
-                let e = self.earg_of(&mut c)?;
+                let e = self.expr_next(&mut c)?;
                 return Err(format!("{shown} | (index {}): a position of a tuple is a number written out, as in (index 0), since each position has its own type ({shown} is {ty})", show_expr(&e, 7)));
             };
             return self.index_of(input_of(ty.clone()), i, &shown);

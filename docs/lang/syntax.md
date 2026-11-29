@@ -49,7 +49,6 @@ atom    := NUM | 'inf'
          | '(' NUMFUNC arg* input? ')'     # 数值函数的调用：(size (main R))、(same (main R))、(any C)、(minimal g)、(big 3)（《[表达式](expressions.md)》 第 3 节）
          | '(' expr ')'
          | '(' numpipe ')'                 # 括号里在最外层有 | 时
-earg    := atom | '!' earg                 # 带参数的函数里的表达式参数
 CMP     := '<' | '<=' | '>' | '>=' | '==' | '!='
 def     := '(' 'def' ATTR* '(' NAME param* ')' body ')'     # 定义函数（《[函数定义](functions.md)》），是 --passes 的一项
 ATTR    := '@inline' | '@timed'
@@ -57,8 +56,12 @@ param   := NAME | NAME ':' TYPE            # TYPE 是 num、term、group、text�
 body    := program | numpipe | expr
 ```
 
-- 优先级从低到高：`|`；表达式里 `||`、`&&`、`!`、比较、`+ -`、`* /`。同级左结合；比较不能连写（`a < b < c` 报错），`!a < b` 是 `!(a < b)`。
-- 带参数的函数里，表达式参数（`if`、`retry`、`filter` 的条件，`fix`、`wins`、`best` 的次数，`def` 的数值参数）是一个 `earg`：数、名字、`!` 加一个参数，或括号里的表达式。所以写 `(if ((mul main) < 1) ...)`、`(fix (restarts - 1) ...)`、`(f ((size main) / 2))`，不写 `(if (mul main) < 1 ...)`。
+- 优先级从松到紧，只看字面：
+  1. `|`：分开它所在括号里的步骤；
+  2. 并排写的项：一个函数和它的参数（`(fix 3 a)`、`(best 1 a b)`）；
+  3. 表达式的运算符：`||`、`&&`、`!`、比较、`+ -`、`* /`（从松到紧）。同级左结合；比较不能连写（`a < b < c` 报错），`!a < b` 是 `!(a < b)`。
+  
+  所以 `(fix 3 a | b)` 是 `(fix 3 a) | b`，`(filter size > 2)` 是 `(filter (size > 2))`，`(fix restarts - 1 later)` 是 `(fix (restarts - 1) later)`。`=` 的右边是一项：`rewrites = n | p` 是 `(rewrites = n) | p`。和 Haskell 不同：Haskell 里函数应用比运算符紧（`any mul > 1` 是 `(any mul) > 1`）。
 - 序列的每一步可以是任何 `step`：函数调用、赋值、宏、分组都能接在一起。
 - 表达式只有一种：条件和数是同一种东西（《[表达式](expressions.md)》）。
 - `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）或宏名时是调用，否则是分组。表达式里只有输入参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal t)` 是调用（后面是一个组变量、名字或 `(` 时）。内置函数名、宏名、`extern` 和 `def` 是保留字，不能用作 `def` 名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数（输入）可以由 `|` 给出：`(lowbits x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；输入不是项或组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。

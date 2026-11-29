@@ -215,15 +215,6 @@ fn leftmost<'s>(x: &'s Syn<'s>) -> Option<(&'s Syn<'s>, usize)> {
     }
 }
 
-/// Where an expression argument (a number, a name, `!` and an argument, or one in
-/// parentheses) ends before the end of `x`: the token of the operator after it.
-fn earg_cut(x: &Syn) -> Option<usize> {
-    match &x.node {
-        Node::Not(e) => earg_cut(e),
-        _ => leftmost(x).map(|(_, at)| at),
-    }
-}
-
 pub(crate) struct Elab<'a> {
     pub(crate) toks: &'a [Tok],
     pub(crate) defs: &'a Defs,
@@ -549,7 +540,7 @@ impl<'a> Elab<'a> {
             let t = ps[i].clone();
             let whose = || format!("{shown} takes {t}; it is {ty}");
             let q = match &t {
-                Ty::Num => self.earg_of(c)?,
+                Ty::Num => self.expr_next(c)?,
                 Ty::Text => match c.next() {
                     Some(x) => self.text_value(x)?,
                     None => unreachable!(),
@@ -563,7 +554,7 @@ impl<'a> Elab<'a> {
                     let outer = std::mem::replace(&mut self.input, t.reads_input());
                     let q = match self.function_name(c, t, &whose)? {
                         Some(q) => Ok(q),
-                        None if t.is_expr() => self.earg_of(c),
+                        None if t.is_expr() => self.expr_next(c),
                         None => self.stage_next(c),
                     };
                     self.input = outer;
@@ -1518,15 +1509,6 @@ impl<'a> Elab<'a> {
         self.step_cut(x, &|e, n| !e.number_step_name(n)).is_none() && self.is_number_step(x)
     }
 
-    /// The expression argument the next item of `c` is.
-    pub(crate) fn earg_of(&mut self, c: &mut Items) -> Result<Pipe, String> {
-        match c.next() {
-            Some(x) if let Some(at) = earg_cut(x) => Err(format!("expected ), found {}", self.tok(at))),
-            Some(x) => self.earg(x),
-            None => Err(format!("expected an expression, found {}", self.tok(c.end))),
-        }
-    }
-
     /// Whether the step `x` gives a number: a number, `!`, an operator, a variable that holds
     /// a number, a function that gives one (applied to the step's input), or such a call or
     /// expression in parentheses.
@@ -1794,7 +1776,7 @@ impl<'a> Elab<'a> {
         let f = s.name.as_str();
         let arity = || format!("{f} takes {}: {s}", s.arity());
         let mut args = Vec::new();
-        for (i, p) in s.params.iter().enumerate() {
+        for p in &s.params {
             let whole_value = matches!(p.ty, Ty::Fn(..)) && !p.ty.reads_input();
             self.input = !whole_value && (input || p.ty.reads_input());
             if let Some(groups) = holes
@@ -1854,18 +1836,7 @@ impl<'a> Elab<'a> {
                 }
                 (_, Rep::One) if c.at_close() => return Err(arity()),
                 (t @ Ty::Tuple(_), _) => Arg::Num(self.tuple_arg(c, t, &whose)?),
-                (t, _) if t.is_expr() => {
-                    if let Some(x) = c.peek()
-                        && let Some(at) = earg_cut(x)
-                    {
-                        return Err(self.cut_arg(s, i, at));
-                    }
-                    let e = match c.next() {
-                        Some(x) => self.earg(x),
-                        None => Err(format!("expected an expression, found {}", self.tok(c.end))),
-                    };
-                    Arg::Num(e?)
-                }
+                (t, _) if t.is_expr() => Arg::Num(self.expr_next(c)?),
                 (t, _) if t.is_step() && matches!(c.peek().map(|x| &x.node), Some(Node::Num(_))) => return Err(arity()),
                 (Ty::Group, _) => {
                     let n = self.name_item(c, &format!("a group variable after {f}"))?;
@@ -1905,19 +1876,6 @@ impl<'a> Elab<'a> {
         Ok(args)
     }
 
-    /// The error for an expression argument for parameter `i` of `s` that goes on past an
-    /// argument with the operator at token `at`: what the parameter after it reads there.
-    fn cut_arg(&self, s: &Sig, i: usize, at: usize) -> String {
-        let op = self.tok(at);
-        match s.params.get(i + 1) {
-            Some(q) if q.ty.is_expr() => format!("expected an expression, found {op}"),
-            Some(q) if q.ty == Ty::Text => format!("{} takes {q}: {s}; found {op}", s.name),
-            Some(q) if q.ty == Ty::Group => format!("expected a group variable after {}, found {op}", s.name),
-            Some(_) => format!("expected a pass or (, found {op}"),
-            None => format!("{} takes {}: {s}", s.name, s.arity()),
-        }
-    }
-
     /// The name the next item of `c` is; `what` names what is expected otherwise.
     pub(crate) fn name_item(&self, c: &mut Items, what: &str) -> Result<String, String> {
         match c.peek() {
@@ -1952,12 +1910,7 @@ impl<'a> Elab<'a> {
         let n = match &x.node {
             Node::Str(t) => return Ok(Pipe::Text(t.to_string())),
             Node::Name(n) => *n,
-            _ => {
-                if let Some(at) = earg_cut(x) {
-                    return Err(format!("expected an expression, found {}", self.tok(at)));
-                }
-                return self.earg(x);
-            }
+            _ => return self.expr(x),
         };
         if self.group_value(n) {
             self.use_param(n, Ty::Group)?;
@@ -1972,13 +1925,13 @@ impl<'a> Elab<'a> {
                 if s.result == Ty::Text {
                     return Ok(Pipe::App(Fun::Builtin(super::builtins::builtin(n).expect("a function that gives a text is built in")), Vec::new().into()));
                 }
-                return if s.result == Ty::Num { self.earg(x) } else { self.stage(x) };
+                return if s.result == Ty::Num { self.expr(x) } else { self.stage(x) };
             }
             if let Some(f) = self.function_value(n) {
                 return Ok(f);
             }
         }
-        self.earg(x)
+        self.expr(x)
     }
 
     /// The arguments of a call of the number function `s` after its name: names, and
@@ -2044,7 +1997,7 @@ impl<'a> Elab<'a> {
         Ok(e)
     }
 
-    fn expr_next(&mut self, c: &mut Items) -> Result<Pipe, String> {
+    pub(crate) fn expr_next(&mut self, c: &mut Items) -> Result<Pipe, String> {
         match c.next() {
             Some(x) => self.expr(x),
             None => Err(format!("expected an expression, found {}", self.tok(c.end))),
@@ -2077,16 +2030,6 @@ impl<'a> Elab<'a> {
         match (p, x) {
             (Some(p), Pipe::Var(Slot::Local(n, _))) if p.ty == Ty::Group && self.term_param(x) => Err(format!("{f} takes {p}; {n} is a term, not a group")),
             _ => Ok(()),
-        }
-    }
-
-    /// An expression argument of a form: a number, a name, `!` and an argument, or a
-    /// parenthesized expression.
-    fn earg(&mut self, x: &Syn) -> Result<Pipe, String> {
-        match &x.node {
-            Node::Not(e) => Ok(op("!", vec![self.earg(e)?])),
-            Node::Assign(..) => Err(NO_ASSIGN.into()),
-            _ => self.atom(x),
         }
     }
 
