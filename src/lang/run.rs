@@ -54,10 +54,17 @@ impl Top {
 
     /// The name a whole top-level item `NAME = VALUE` defines, and what it holds.
     pub(crate) fn defined(&self) -> Option<(&str, String)> {
+        match self.defined_slot()? {
+            Slot::Global(i) => Some((super::vars::var(*i).name, "a number".into())),
+            Slot::Local(n, h) => Some((n, h.what())),
+            _ => None,
+        }
+    }
+
+    /// The variable a whole top-level item `NAME = VALUE` defines.
+    pub(crate) fn defined_slot(&self) -> Option<&Slot> {
         match &self.pipe {
-            _ if !self.defines => None,
-            Pipe::Bind(Slot::Global(i), _) => Some((super::vars::var(*i).name, "a number".into())),
-            Pipe::Bind(Slot::Local(n, h), _) => Some((n, h.what())),
+            Pipe::Bind(x @ (Slot::Global(_) | Slot::Local(..)), _) if self.defines => Some(x),
             _ => None,
         }
     }

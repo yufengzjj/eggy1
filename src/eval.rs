@@ -2,9 +2,10 @@
 //! `wrapping-<op>-<type>` primitives in `lib.rs`.
 
 /// Multiply-rotate hasher (as in rustc's FxHash) for the in-memory memo tables, which
-/// hash many large terms and never need resistance to chosen keys.
+/// hash many large terms, and the language's tables of names; neither needs resistance to
+/// chosen keys.
 #[derive(Default, Clone, Copy)]
-pub(crate) struct FastHasher(u64);
+pub struct FastHasher(u64);
 
 impl FastHasher {
     fn add(&mut self, v: u64) {
@@ -42,7 +43,7 @@ impl std::hash::Hasher for FastHasher {
     }
 }
 
-pub(crate) type FastMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
+pub type FastMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
 pub(crate) type FastSet<K> = std::collections::HashSet<K, std::hash::BuildHasherDefault<FastHasher>>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

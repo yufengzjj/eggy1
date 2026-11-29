@@ -10,13 +10,9 @@ use super::defs::Def;
 use super::infer::Infer;
 use super::types::{Kind, Param, Ty};
 
-/// Checks the body of `d` on its input: one term where the input is a term, else a group.
-pub(crate) fn body(d: &Def) -> Result<(), String> {
-    body_of(&d.params, d.input.as_deref(), d.implicit.as_ref(), d.value.as_ref(), &d.body).map(|_| ())
-}
-
-/// `body` for a function with parameters `params`, the input parameter `input`, the implicit
-/// input `implicit`, and the expression `value` or else the steps `steps`.
+/// Checks the body of a function with parameters `params`, the input parameter `input`, the
+/// implicit input `implicit`, and the expression `value` or else the steps `steps`, on its
+/// input: one term where the input is a term, else a group.
 pub(crate) fn body_of(params: &[Param], input: Option<&str>, implicit: Option<&Ty>, value: Option<&Pipe>, steps: &Pipe) -> Result<Option<Flow>, String> {
     let cx = &mut Infer::of_params(params, input, implicit);
     let input = if implicit == Some(&Ty::Term) { Flow::One } else { Flow::Group };

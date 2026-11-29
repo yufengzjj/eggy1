@@ -49,6 +49,31 @@
 # expect error: h takes t:term and gives num; its input here is a group: write the element, as in (h main) or (h (index i r))
 
 # ---
+# A call with its other arguments written and its last parameter, a term, left out is applied
+# to the step's element by the same rule, in a condition to each element.
+(import "default")
+(def (h k t:term) (size t) + k)
+(parse "x + 0") | (union id rewrite) | (filter ((h 2) < 4)) | (print (h 2 main)) | main | (print (h 1) h) | (h 3)
+
+# expect stderr: 3
+# expect stderr: 2 (h k:num t:term) num
+# expect value: 4
+
+# ---
+(import "default")
+(def (h k t:term) (size t) + k)
+(parse "x + 0") | (union id rewrite) | (h 2)
+
+# expect error: h takes t:term and gives num; its input here is a group: write the element, as in (h main) or (h (index i r))
+
+# ---
+(import "default")
+(def (h k t:term) (size t) + k)
+(h 2)
+
+# expect error: h has no input here: the top level of the program starts with none; write its input, as in (h (main t)), or start from a value, as in t | main | h; (h k:num t:term) num
+
+# ---
 # A term parameter is a term in the body: it goes where a term is taken.
 (import "default")
 (def (sz t:term) (size t))

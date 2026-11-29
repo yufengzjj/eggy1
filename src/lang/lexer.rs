@@ -34,7 +34,7 @@ pub(crate) fn name_char(c: char) -> bool {
 
 pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
     let cs: Vec<char> = s.chars().collect();
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(cs.len() / 4 + 4);
     let mut i = 0;
     while i < cs.len() {
         let c = cs[i];

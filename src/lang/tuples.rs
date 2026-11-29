@@ -304,8 +304,9 @@ impl<'a> Elab<'a> {
             _ => return Err(takes(self)),
         };
         let ts = ty.positions().expect("a tuple type").to_vec();
-        let shown = show_tuple_input(&e);
+        let shown = || show_tuple_input(&e);
         if ts.len() != names.len() {
+            let shown = shown();
             return Err(format!("{lhs} = {shown} binds {} names, but {shown} is {ty}, which has {} positions", names.len(), ts.len()));
         }
         let mut slots = Vec::new();
@@ -316,10 +317,10 @@ impl<'a> Elab<'a> {
                 Ty::Group => (Holds::Group, "group"),
                 Ty::Tuple(_) => (Holds::Tuple(Box::new(t.clone())), "tuple"),
                 t if t.is_function() => (Holds::Fn(t.clone()), "function"),
-                t => return Err(format!("{n} would hold position {i} of {shown}, which is {t}: a variable holds a number, a text, a group, a function or a tuple")),
+                t => return Err(format!("{n} would hold position {i} of {}, which is {t}: a variable holds a number, a text, a group, a function or a tuple", shown())),
             };
             if let Some(k) = self.local_kind(n).filter(|k| *k != kind) {
-                return Err(format!("{n} is a {k} variable, so it cannot hold position {i} of {shown}, which is {t}"));
+                return Err(format!("{n} is a {k} variable, so it cannot hold position {i} of {}, which is {t}", shown()));
             }
             if var_index(n).is_some() {
                 return Err(format!("{n} is a global variable; {lhs} = ... binds local variables"));

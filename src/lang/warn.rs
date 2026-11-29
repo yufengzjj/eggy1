@@ -3,7 +3,7 @@
 use super::ast::{Pipe, Slot, show};
 use super::defs::show_def;
 use super::host::{Passes, RUST_VARS};
-use super::vars::{var, var_names};
+use super::vars::{parsing, var, var_names};
 
 impl Passes {
     /// Parts of the pipelines that do nothing: a `(save R)` never read in its pipeline or
@@ -11,9 +11,14 @@ impl Passes {
     /// NAME)`) that ends its sequence, and one assigned again in its sequence before any
     /// read of it or any other step.
     pub fn warnings(&self) -> Vec<String> {
+        self.warnings_of(&self.uses())
+    }
+
+    /// `warnings` with what each function's body uses (`uses`).
+    pub(crate) fn warnings_of(&self, all: &[(String, super::check::Uses)]) -> Vec<String> {
         let mut out = Vec::new();
-        let globals = var_names();
-        for (name, uses) in self.uses() {
+        let globals = parsing(&mut self.globals.clone(), var_names);
+        for (name, uses) in all {
             let mut unread: Vec<&String> = uses.saved.iter().filter(|r| !uses.reads.contains(r) && !r.contains('#')).collect();
             unread.dedup();
             out.extend(unread.into_iter().map(|r| format!("{name}: {} {r} is bound and never read", uses.kind(r))));
@@ -23,7 +28,7 @@ impl Passes {
             out.extend(uses.idle_assign.iter().map(|t| format!("{name}: {t} ends its sequence and changes nothing")));
             out.extend(uses.reassigned.iter().map(|v| format!("{name}: {v} is assigned again before anything reads it")));
             out.extend(uses.dropping.iter().map(|v| format!("{name}: {v} does not use its input; the value of the step before is dropped")));
-            let params = self.defs.iter().find(|d| d.name == name).map_or_else(Vec::new, |d| d.bound());
+            let params = self.defs.iter().find(|d| d.name == *name).map_or_else(Vec::new, |d| d.bound());
             let mut locals: Vec<&String> = uses.saved.iter().filter(|r| !params.contains(r)).collect();
             locals.sort();
             locals.dedup();
@@ -78,7 +83,15 @@ fn typo_distance(r: &str, g: &str) -> Option<usize> {
     if r.contains('#') || r.len().abs_diff(g.len()) > most {
         return None;
     }
-    let (a, b): (Vec<char>, Vec<char>) = (r.chars().collect(), g.chars().collect());
+    if !(r.is_ascii() && g.is_ascii()) {
+        let (a, b): (Vec<char>, Vec<char>) = (r.chars().collect(), g.chars().collect());
+        return Some(edits(&a, &b)).filter(|d| (1..=most).contains(d));
+    }
+    Some(edits(r.as_bytes(), g.as_bytes())).filter(|d| (1..=most).contains(d))
+}
+
+/// The edit distance from `a` to `b`.
+fn edits<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, ca) in a.iter().enumerate() {
         let mut prev = row[0];
@@ -89,5 +102,5 @@ fn typo_distance(r: &str, g: &str) -> Option<usize> {
             prev = cur;
         }
     }
-    Some(row[b.len()]).filter(|d| (1..=most).contains(d))
+    row[b.len()]
 }

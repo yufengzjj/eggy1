@@ -9,7 +9,6 @@ use super::eval::{Env, Steps, Value, dedup, go};
 use super::host::{self, Cand, Ctx, Error, Fns, Term, count_won, stats};
 use super::types::{Kind, Param, Rep, Sig, Ty};
 use super::vars::INF;
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
 /// The declarations of `text` in order: `(extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE)
@@ -206,7 +205,7 @@ pub(crate) fn param(p: &str) -> Result<Param, String> {
     Ok(Param { name: name.to_string(), ty, rep })
 }
 
-static TABLE: LazyLock<(Vec<Sig>, HashMap<String, usize>)> = LazyLock::new(|| {
+static TABLE: LazyLock<(Vec<Sig>, super::host::FastMap<String, usize>)> = LazyLock::new(|| {
     let sigs = parse(include_str!("../builtins.pipe")).unwrap_or_else(|e| panic!("src/builtins.pipe: {e}"));
     let index = sigs.iter().enumerate().map(|(i, s)| (s.name.clone(), i)).collect();
     (sigs, index)

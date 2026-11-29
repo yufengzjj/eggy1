@@ -266,6 +266,8 @@ pub(crate) struct Elab<'a> {
     /// The arguments of the call read next may leave parameters to the function value it
     /// gives (`Arg::Hole`); `Some(true)` also group parameters, which a `def` takes by value.
     pub(crate) open_args: Option<bool>,
+    /// The `@inline` bodies `note_bound` walked, with the group variables each binds.
+    bodies: Vec<(Arc<Pipe>, Vec<String>)>,
 }
 
 /// The local variables the top-level statements of a program bound so far, which the later
@@ -283,7 +285,7 @@ pub(crate) struct TopNames {
 
 impl<'a> Elab<'a> {
     pub(crate) fn new(toks: &'a [Tok], defs: &'a Defs) -> Elab<'a> {
-        Elab { toks, defs, used: Vec::new(), params: Vec::new(), groups: Vec::new(), fns: Vec::new(), locals: Vec::new(), texts: Vec::new(), tuples: Vec::new(), holes: Vec::new(), text_tail: false, input: true, top: false, open_args: None }
+        Elab { toks, defs, used: Vec::new(), params: Vec::new(), groups: Vec::new(), fns: Vec::new(), locals: Vec::new(), texts: Vec::new(), tuples: Vec::new(), holes: Vec::new(), text_tail: false, input: true, top: false, open_args: None, bodies: Vec::new() }
     }
 
     pub(crate) fn tok(&self, i: usize) -> String {
@@ -662,24 +664,20 @@ impl<'a> Elab<'a> {
     }
 
     /// The signature of the function `n` defined.
-    pub(crate) fn sig_named(&self, n: &str) -> Sig {
-        let d = &self.defs[n];
-        let mut sig = d.def.as_ref().map_or_else(|| def_sig(n, &d.params), |d| sig_of(d));
-        if d.input.is_some() && d.pipe.picks() {
-            sig.result = Ty::MaybeTerm;
-        }
-        sig
+    pub(crate) fn sig_named(&self, n: &str) -> &'a Sig {
+        let defs: &'a Defs = self.defs;
+        &defs[n].sig
     }
 
     /// The signature of the function `n` names when it lacks at most its input written alone:
     /// a built-in or a `def` (one that gives a number without parameters); `None` for
     /// another name.
-    pub(crate) fn bare_fn(&self, n: &str) -> Option<Sig> {
+    pub(crate) fn bare_fn(&self, n: &str) -> Option<&'a Sig> {
         if self.param(n).is_some() || self.locals.iter().any(|l| l == n) || self.fn_var(n).is_some() {
             return None;
         }
         if let Some(s) = get(n) {
-            return (!s.is_op() && !s.required()).then(|| s.clone());
+            return (!s.is_op() && !s.required()).then_some(s);
         }
         if !self.defs.contains_key(n) {
             return None;
@@ -872,7 +870,7 @@ impl<'a> Elab<'a> {
         let input = match &x.node {
             Node::Name(n) if self.param(n).is_none() => match get(n) {
                 Some(s) => s.input.as_ref().map(|i| i.to_string()),
-                None => self.defs.get(*n).map(|_| self.sig_named(n)).and_then(|s| s.input.map(|i| i.to_string())),
+                None => self.defs.get(*n).map(|_| self.sig_named(n)).and_then(|s| s.input.as_ref().map(|i| i.to_string())),
             },
             _ => None,
         };
@@ -969,7 +967,7 @@ impl<'a> Elab<'a> {
 
     /// The function after the `|` whose input takes a value of type `ty` (a number or a text):
     /// its name and signature.
-    fn taker(&self, x: &Syn, ty: &Ty) -> Option<(String, Sig)> {
+    fn taker(&self, x: &Syn, ty: &Ty) -> Option<(String, &'a Sig)> {
         let n = match &x.node {
             Node::Name(n) => *n,
             Node::Paren(_) => x.head_name()?,
@@ -979,7 +977,7 @@ impl<'a> Elab<'a> {
             return None;
         }
         let s = match get(n) {
-            Some(s) => s.clone(),
+            Some(s) => s,
             None if self.defs.contains_key(n) => self.sig_named(n),
             None => return None,
         };
@@ -1123,27 +1121,43 @@ impl<'a> Elab<'a> {
     /// Adds the group variables `p` binds in this run to those a name can read: those of the
     /// bodies of `@inline` functions, which share it.
     fn note_bound(&mut self, p: &Pipe) {
-        let mut found = Vec::new();
-        fn walk(p: &Pipe, found: &mut Vec<String>) {
+        // A stage is walked again inside every stage around it, so each `@inline` body is
+        // walked once and the names it binds kept.
+        fn walk(p: &Pipe, bodies: &mut Vec<(Arc<Pipe>, Vec<String>)>, add: &mut dyn FnMut(&str)) {
             match p {
-                Pipe::Bind(Slot::Local(n, Holds::Group), _) => found.push(n.clone()),
+                Pipe::Bind(Slot::Local(n, Holds::Group), _) => add(n),
                 Pipe::App(Fun::Builtin(b), a) if b.name == "save" => {
                     if let Some(Pipe::Name(n)) = a.first() {
-                        found.push(n.clone());
+                        add(n);
                     }
                 }
-                Pipe::App(Fun::Def(c), _) if c.def.inline => walk(&c.body, found),
-                Pipe::Expanded(m) => m.steps.iter().for_each(|q| walk(q, found)),
+                Pipe::App(Fun::Def(c), _) if c.def.inline => {
+                    let i = match bodies.iter().position(|(b, _)| Arc::ptr_eq(b, &c.body)) {
+                        Some(i) => i,
+                        None => {
+                            let mut names = Vec::new();
+                            walk(&c.body, bodies, &mut |n| names.push(n.to_string()));
+                            bodies.push((c.body.clone(), names));
+                            bodies.len() - 1
+                        }
+                    };
+                    bodies[i].1.iter().for_each(|n| add(n));
+                }
+                Pipe::Expanded(m) => m.steps.iter().for_each(|q| walk(q, bodies, add)),
                 _ => {}
             }
-            p.each(&mut |q| walk(q, found));
+            p.each(&mut |q| walk(q, bodies, add));
         }
-        walk(p, &mut found);
-        for n in found {
-            if !n.contains('#') && !self.groups.contains(&n) && self.param(&n).is_none() {
-                self.groups.push(n);
+        let mut bodies = std::mem::take(&mut self.bodies);
+        let mut found: Vec<String> = Vec::new();
+        let known = |n: &str| n.contains('#') || self.groups.iter().any(|g| g == n) || self.param(n).is_some();
+        walk(p, &mut bodies, &mut |n| {
+            if !known(n) && !found.iter().any(|f| f == n) {
+                found.push(n.to_string());
             }
-        }
+        });
+        self.groups.extend(found);
+        self.bodies = bodies;
     }
 
     fn stage_of(&mut self, x: &Syn) -> Result<Pipe, String> {
@@ -2332,11 +2346,11 @@ impl<'a> Elab<'a> {
         if d.params.is_empty() && !self.input_next(c, takes_input) {
             return Err(format!("{n} takes {}: {sig}", sig.arity()));
         }
-        let reading = def_sig(n, &d.params);
+        let reading = &d.reading;
         self.open_args = d.def.is_some().then_some(true);
         let args = match d.params.is_empty() && takes_input {
             true => Vec::new(),
-            false => self.args(&reading, c).map_err(|e| e.replace(&reading.to_string(), &sig.to_string()).replace(&format!("{n} takes {}", reading.arity()), &format!("{n} takes {}", sig.arity())))?,
+            false => self.args(reading, c).map_err(|e| e.replace(&reading.to_string(), &sig.to_string()).replace(&format!("{n} takes {}", reading.arity()), &format!("{n} takes {}", sig.arity())))?,
         };
         self.open_args = None;
         if args.iter().any(|a| matches!(a, Arg::Hole)) {
@@ -2364,13 +2378,22 @@ impl<'a> Elab<'a> {
     }
 
     /// The arguments of a call of the function `n` defined whose body gives a number or a
-    /// text, after its name, and its input when written.
+    /// text, after its name, and its input when written; a last term parameter not written is
+    /// the step's element, as a built-in's term input is.
     fn value_def_call(&mut self, n: &str, c: &mut Items) -> Result<Pipe, String> {
         let defs = self.defs;
         let d = &defs[n];
         let sig = self.sig_named(n);
-        let reading = def_sig(n, &d.params);
-        let args = self.args(&reading, c).map_err(|e| e.replace(&reading.to_string(), &sig.to_string()).replace(&format!("{n} takes {}", reading.arity()), &format!("{n} takes {}", sig.arity())))?;
+        let term_input = d.def.as_ref().is_some_and(|f| !f.step) && d.params.last().is_some_and(|p| p.ty == Ty::Term) && c.items.len() - c.k + 1 == d.params.len();
+        let shorter;
+        let reading = match term_input {
+            true => {
+                shorter = def_sig(n, &d.params[..d.params.len() - 1]);
+                &shorter
+            }
+            false => &d.reading,
+        };
+        let args = self.args(reading, c).map_err(|e| e.replace(&reading.to_string(), &sig.to_string()).replace(&format!("{n} takes {}", reading.arity()), &format!("{n} takes {}", sig.arity())))?;
         let step = d.def.as_ref().is_none_or(|d| d.step);
         let input = match step {
             true => self.group_input_of(c, !d.params.is_empty())?,
@@ -2745,7 +2768,7 @@ mod tests {
             }
         }
         for s in all().iter().filter(|s| s.is_text()) {
-            let tops = parse_statement(&format!("(parse \"x\") | {}", s.name), None, &Defs::new(), &mut TopNames::default(), &mut Vec::new()).unwrap();
+            let tops = parse_statement(&format!("(parse \"x\") | {}", s.name), None, &Defs::default(), &mut TopNames::default(), &mut Vec::new()).unwrap();
             assert!(matches!(&tops.last().unwrap().pipe, Pipe::App(Fun::Builtin(b), _) if b.name == s.name), "{}", s.decl());
         }
     }
@@ -2799,7 +2822,7 @@ mod tests {
             assert_eq!(show(&parse(s).unwrap()), s, "{s}");
             assert_eq!(parse(&show(&parse(s).unwrap())).unwrap(), parse(s).unwrap(), "{s}");
         }
-        let d = parse_definition("(def (f p:group->group g:group) g | p)", &Defs::new(), &mut Vec::new()).unwrap();
+        let d = parse_definition("(def (f p:group->group g:group) g | p)", &Defs::default(), &mut Vec::new()).unwrap();
         assert_eq!((d.input.as_deref(), def_sig(&d.name, &d.params).to_string().as_str()), (Some("g"), "(f p:group->group g:group) group"), "a last group parameter the body starts with is its input");
     }
 

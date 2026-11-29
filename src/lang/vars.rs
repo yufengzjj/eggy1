@@ -83,6 +83,9 @@ pub fn kind(i: usize) -> VarKind {
 /// them in this process; each keeps its position.
 static GLOBALS: std::sync::RwLock<Vec<&'static str>> = std::sync::RwLock::new(Vec::new());
 
+/// The position in `GLOBALS` of each name, written with it.
+static GLOBAL_INDEX: std::sync::LazyLock<std::sync::RwLock<super::host::FastMap<&'static str, usize>>> = std::sync::LazyLock::new(Default::default);
+
 /// The number of variables with a position so far.
 fn count() -> usize {
     RUST_VARS + GLOBALS.read().unwrap().len()
@@ -124,11 +127,11 @@ pub(crate) fn rust_index(name: &str) -> Option<usize> {
 }
 
 /// The positions of the variables the Rust code reads, by name.
-static RUST_INDEX: std::sync::LazyLock<std::collections::HashMap<&'static str, usize>> = std::sync::LazyLock::new(|| (0..RUST_VARS).rev().map(|i| (rust_var(i).0, i)).collect());
+static RUST_INDEX: std::sync::LazyLock<super::host::FastMap<&'static str, usize>> = std::sync::LazyLock::new(|| (0..RUST_VARS).rev().map(|i| (rust_var(i).0, i)).collect());
 
 /// The position of the variable past `RUST_VARS` named `name`, whichever source file defined it.
 fn global_position(name: &str) -> Option<usize> {
-    Some(GLOBALS.read().unwrap().iter().position(|n| *n == name)? + RUST_VARS)
+    Some(*GLOBAL_INDEX.read().unwrap().get(name)? + RUST_VARS)
 }
 
 /// Whether the parse under way has defined the variable `name`.
@@ -151,10 +154,13 @@ pub(crate) fn parsing<R>(globals: &mut Vec<usize>, f: impl FnOnce() -> R) -> R {
 pub(crate) fn global_slot(name: &str) -> usize {
     let i = {
         let mut g = GLOBALS.write().unwrap();
-        match g.iter().position(|n| *n == name) {
+        let mut index = GLOBAL_INDEX.write().unwrap();
+        match index.get(name) {
             Some(i) => RUST_VARS + i,
             None => {
-                g.push(intern(name));
+                let n = intern(name);
+                index.insert(n, g.len());
+                g.push(n);
                 RUST_VARS + g.len() - 1
             }
         }
@@ -173,7 +179,15 @@ fn defaults_read() {
 /// The names of all variables `var_index` finds, in order.
 pub fn var_names() -> Vec<&'static str> {
     defaults_read();
-    (0..count()).map(|i| var(i).name).filter(|n| var_index(n).is_some()).collect()
+    let globals = GLOBALS.read().unwrap();
+    let mut defined = vec![false; RUST_VARS + globals.len()];
+    let mut mark = |g: &[usize]| g.iter().for_each(|i| defined[*i] = true);
+    PARSED.with(|p| match p.borrow().as_deref() {
+        Some(g) => mark(g),
+        None => mark(&DEFAULT.0.globals),
+    });
+    let name = |i: usize| if i < RUST_VARS { rust_var(i).0 } else { globals[i - RUST_VARS] };
+    (0..defined.len()).filter(|i| defined[*i] || *i < RUST_VARS && super::host::is_extern_switch(name(*i))).map(name).collect()
 }
 
 /// Whether the variable at `i` is a switch: an `INNER` pass or a `FLAGS` switch.

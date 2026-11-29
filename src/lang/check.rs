@@ -11,9 +11,14 @@ impl Passes {
     /// Rejects pipelines that cannot run: a read of a group variable that nothing may have
     /// bound.
     pub(crate) fn check(&self) -> Result<(), String> {
+        self.check_uses(&self.uses())
+    }
+
+    /// `check` with what each function's body uses (`uses`).
+    pub(crate) fn check_uses(&self, all: &[(String, Uses)]) -> Result<(), String> {
         self.check_top()?;
         self.check_flow()?;
-        for (name, uses) in self.uses() {
+        for (name, uses) in all {
             if let Some(r) = &uses.unsaved {
                 let how = match uses.kind(r) {
                     GROUP => format!("{r} = ... or (save {r})"),
@@ -59,14 +64,11 @@ impl Passes {
         Ok(())
     }
 
-    /// What each step gives against what the next takes (`flow`), in the bodies of the
-    /// functions and the top-level steps.
+    /// What each step gives against what the next takes (`flow`) in the top-level steps; each
+    /// function's body is checked where it is defined.
     fn check_flow(&self) -> Result<(), String> {
         use super::flow::{Flow, expr, step};
         let cx = &mut super::infer::Infer::none();
-        for d in &self.defs {
-            super::flow::body(d).map_err(|e| format!("{}: {e}", d.name))?;
-        }
         let mut f = Flow::None;
         for t in &self.program {
             match t.gives {
@@ -199,6 +201,8 @@ pub(crate) struct Uses {
     /// The local variables bound or read as numbers or function values; the others are
     /// group variables.
     pub(crate) kinds: Vec<(String, &'static str)>,
+    /// Only `saved` is wanted: the group variables a walk binds, in order.
+    collecting: bool,
 }
 
 const GROUP: &str = "group variable";
@@ -416,7 +420,15 @@ impl Uses {
 
     /// `p` run more than once: a read can see a save of an earlier run.
     fn repeated(&mut self, p: &Pipe) {
-        let mut body = Uses::default();
+        // One walk adds the names `p` binds twice, as the two walks of a full `repeated` do;
+        // full walks here would walk nested arguments 2^depth times.
+        if self.collecting {
+            let start = self.saved.len();
+            self.walk(p);
+            self.saved.extend_from_within(start..);
+            return;
+        }
+        let mut body = Uses { collecting: true, ..Uses::default() };
         body.walk(p);
         self.saved.extend(body.saved);
         self.maybe(p);
@@ -515,9 +527,10 @@ fn flat_stages(p: &Pipe) -> Vec<Pipe> {
         Pipe::App(Fun::Def(c), args) if c.def.inline => {
             let num = args.iter().zip(&c.def.params).filter(|(_, p)| p.ty.is_expr());
             let filters = num.map(|(e, _)| Pipe::app("filter", vec![e.clone()]));
-            let body = match expand(c, args) {
+            let body = expand(c, args);
+            let body = match &*body {
                 Pipe::Seq(ps) if c.def.flat => ps.iter().flat_map(flat_stages).collect(),
-                q => flat_stages(&q),
+                q => flat_stages(q),
             };
             filters.chain(body).collect()
         }

@@ -149,10 +149,27 @@ pub struct Named {
     /// For an `@inline` function put in place whose body starts from its last parameter, a
     /// group: that parameter, which a call gives or leaves to the step's input (`main`).
     pub input: Option<String>,
+    /// The signature of the function.
+    pub sig: Sig,
+    /// The signature its arguments are read by: every parameter, then a group input.
+    pub reading: Sig,
+}
+
+impl Named {
+    /// What the name of the function `def` stands for: the call `pipe` of it without
+    /// arguments, its parameters `params` and its `input` put in place.
+    pub fn of(pipe: Pipe, run: bool, params: Vec<Param>, def: Arc<Def>, input: Option<String>) -> Named {
+        let mut sig = sig_of(&def);
+        if input.is_some() && pipe.picks() {
+            sig.result = Ty::MaybeTerm;
+        }
+        let reading = def_sig(&def.name, &params);
+        Named { pipe, flat: false, run, params, def: Some(def), input, sig, reading }
+    }
 }
 
 /// The names `def` defined.
-pub type Defs = std::collections::HashMap<String, Named>;
+pub type Defs = super::host::FastMap<String, Named>;
 
 /// How a definition item defines its name.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -488,10 +505,13 @@ fn def_body(d: &Def, s: String) -> String {
 
 /// The body of a call of an `@inline` function with its pipeline arguments in place, as the
 /// checks of group variables and assignments see it.
-pub fn expand(c: &Call, args: &[Pipe]) -> Pipe {
+pub fn expand<'c>(c: &'c Call, args: &[Pipe]) -> std::borrow::Cow<'c, Pipe> {
     let pipes = args.iter().zip(&c.def.params).map(|(a, p)| p.ty.is_step().then_some(a)).collect();
-    let s = Subst { owned: Vec::new(), pipes };
-    s.pipe(&c.body).expect("no name to put in place")
+    let s = Subst { owned: Vec::new(), pipes, runs: false };
+    match s.changed(&c.body).expect("no name to put in place") {
+        Some(p) => std::borrow::Cow::Owned(p),
+        None => std::borrow::Cow::Borrowed(&c.body),
+    }
 }
 
 /// The body of a call of `def` with `args`: for an `@inline` one with group or term
@@ -502,7 +522,7 @@ pub(crate) fn instance(def: &Def, args: &[Pipe]) -> Result<Arc<Pipe>, String> {
     }
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let fresh = |g: &str| format!("{g}#{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    let mut s = Subst { owned: Vec::new(), pipes: vec![None; def.params.len()] };
+    let mut s = Subst { owned: Vec::new(), pipes: vec![None; def.params.len()], runs: true };
     // An `@inline` call shares the caller's group variables, so its input and group arguments
     // are copied under names of its own there.
     let mut binds = Vec::new();
@@ -528,18 +548,58 @@ pub(crate) fn instance(def: &Def, args: &[Pipe]) -> Result<Arc<Pipe>, String> {
 }
 
 /// What a copy of a body puts in place: group variables renamed, and by parameter position
-/// the pipeline arguments (`expand`).
+/// the pipeline arguments (`expand`). `runs`: the copy runs, so it is made whole, each term at
+/// an address of its own (memo keys hold the addresses of function arguments), and its calls
+/// get their `direct` bodies; else it is only read by the checks.
 pub(crate) struct Subst<'s> {
     owned: Vec<(String, String)>,
     pipes: Vec<Option<&'s Pipe>>,
+    runs: bool,
 }
 
 impl<'s> Subst<'s> {
+    fn renamed(&self, n: &str) -> Option<&String> {
+        self.owned.iter().find(|(p, _)| p == n).map(|(_, a)| a)
+    }
+
     fn name(&self, n: &str) -> String {
-        self.owned.iter().find(|(p, _)| p == n).map_or(n, |(_, a)| a).to_string()
+        self.renamed(n).map_or(n, |a| a).to_string()
+    }
+
+    /// Whether the copy of `p` puts anything in place.
+    fn touches(&self, p: &Pipe) -> bool {
+        let one = |q: &Pipe| self.touches(q);
+        match p {
+            Pipe::Name(n) | Pipe::Var(Slot::Local(n, Holds::Group)) => self.renamed(n).is_some(),
+            Pipe::Var(Slot::Param(i, _)) => self.pipes.get(*i).copied().flatten().is_some(),
+            Pipe::App(Fun::Def(c), args) if args.len() < c.def.params.len() => false,
+            Pipe::App(_, ps) => ps.iter().any(one),
+            Pipe::Seq(ps) => ps.iter().any(one),
+            Pipe::Tuple(ps) => ps.iter().any(|(q, _)| one(q)),
+            Pipe::Unpack(slots, q) => slots.iter().any(|x| matches!(x, Slot::Local(n, Holds::Group) if self.renamed(n).is_some())) || one(q),
+            Pipe::Bind(Slot::Local(n, Holds::Group), q) => self.renamed(n).is_some() || one(q),
+            Pipe::Index(q, _) | Pipe::Bind(_, q) | Pipe::FnValue(q) => one(q),
+            Pipe::Apply(a) => match &a.head {
+                super::ast::Head::Call { call, written, .. } => one(call) || one(written),
+                super::ast::Head::Value(h, args) => one(h) || args.iter().any(|(q, _)| one(q)),
+            },
+            Pipe::Expanded(_) | Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(_) => false,
+        }
+    }
+
+    /// The copy of `p` for the checks: `None` where it is `p`, else `p` with the parts that
+    /// change made anew and the others shared.
+    fn changed(&self, p: &Pipe) -> Result<Option<Pipe>, String> {
+        Ok(match self.touches(p) {
+            false => None,
+            true => Some(self.pipe(p)?),
+        })
     }
 
     pub(crate) fn pipe(&self, p: &Pipe) -> Result<Pipe, String> {
+        if !self.runs && !self.touches(p) {
+            return Ok(p.clone());
+        }
         let all = |ps: &[Pipe]| ps.iter().map(|q| self.pipe(q)).collect::<Result<Vec<_>, String>>();
         Ok(match p {
             Pipe::Name(n) => Pipe::Name(self.name(n)),
@@ -569,9 +629,13 @@ impl<'s> Subst<'s> {
 
     fn call(&self, c: &Call, given: &[Pipe]) -> Result<Pipe, String> {
         let args = given.iter().map(|a| self.pipe(a)).collect::<Result<Vec<_>, String>>()?;
-        let changed = args.iter().zip(given).any(|(a, b)| a != b);
+        let changed = args.iter().zip(given).any(|(a, b)| self.touches(b) && a != b);
         let body = if c.def.has_names() || changed { instance(&c.def, &args)? } else { c.body.clone() };
-        let direct = if changed { direct(&c.def, &args) } else { c.direct.clone() };
+        let direct = match changed {
+            true if self.runs => direct(&c.def, &args),
+            true => None,
+            false => c.direct.clone(),
+        };
         Ok(Pipe::App(Fun::Def(Arc::new(Call { def: c.def.clone(), body, direct })), args.into()))
     }
 }
@@ -587,7 +651,7 @@ fn direct(def: &Def, args: &[Pipe]) -> Option<Arc<Pipe>> {
         return None;
     }
     let assigned = |i: usize| std::iter::once(&*def.body).chain(args).any(|q| any(q, true, &mut |b| matches!(b, Pipe::Bind(Slot::Global(j), _) if *j == i)));
-    let mut s = Subst { owned: Vec::new(), pipes: vec![None; args.len()] };
+    let mut s = Subst { owned: Vec::new(), pipes: vec![None; args.len()], runs: true };
     for (i, (p, a)) in def.params.iter().zip(args).enumerate() {
         match (&p.ty, a) {
             (Ty::Num, Pipe::Num(_)) | (Ty::Text, Pipe::Text(_)) => s.pipes[i] = Some(a),
@@ -710,7 +774,7 @@ mod tests {
 
     #[test]
     fn a_definition_read_alone_checks_what_its_steps_take() {
-        let e = parse_definition("(def (f k:num) (if (size <= k) lowbits))", &Defs::new(), &mut Vec::new()).err().unwrap();
+        let e = parse_definition("(def (f k:num) (if (size <= k) lowbits))", &Defs::default(), &mut Vec::new()).err().unwrap();
         assert!(e.starts_with("f: size takes t:term and gives num; its input here is a group"), "{e}");
     }
 }

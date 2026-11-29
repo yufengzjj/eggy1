@@ -37,10 +37,9 @@ impl Program {
         self.parsing(|p, defs, state| p.apply_source(text, defs, state, false))
     }
 
-    /// `(import "name")` of a source the host registers, read whole, not from a library read
-    /// before.
+    /// `(import "name")` of a source the host registers.
     pub(crate) fn read_registered(&mut self, name: &str) -> Result<(), String> {
-        self.parsing(|p, defs, state| p.import(name, defs, state, false))
+        self.parsing(|p, defs, state| p.import(name, defs, state))
     }
 
     fn parsing(&mut self, f: impl FnOnce(&mut Passes, &mut Defs, &mut Lets) -> Result<(), String>) -> Result<(), String> {
@@ -61,7 +60,8 @@ impl Program {
     /// what `Passes::warnings` finds.
     pub fn finish(self) -> Result<(Passes, Vec<String>), String> {
         let Program { passes, state: lets, .. } = self;
-        passes.check()?;
+        let uses = passes.uses();
+        passes.check_uses(&uses)?;
         let unused = lets.defined.iter().filter(|(head, _)| !lets.used.iter().any(|n| head.split(' ').next() == Some(n)));
         let mut notes: Vec<String> = unused
             .map(|(n, k)| match k {
@@ -70,7 +70,7 @@ impl Program {
             })
             .collect();
         notes.extend(lets.notes);
-        notes.extend(passes.warnings());
+        notes.extend(passes.warnings_of(&uses));
         notes.dedup();
         Ok((passes, notes))
     }
@@ -113,7 +113,7 @@ impl Passes {
             (Call::bare(&def), Some(def))
         };
         let input = if inline { d.input.clone() } else { None };
-        defs.insert(d.name.clone(), Named { pipe, flat: false, run: d.kind == DefKind::Run, params: d.params, def, input });
+        defs.insert(d.name.clone(), Named::of(pipe, d.kind == DefKind::Run, d.params, def.expect("a definition"), input));
         if !lets.in_library() && (ahead || earlier.is_none()) {
             lets.defined.push((head, d.kind));
         }
@@ -126,6 +126,37 @@ impl Passes {
     fn called_ahead(items: &[(usize, String)], lexed: &mut [Option<Lexed>], defs: &Defs) -> Vec<(usize, Head)> {
         // Only an item starting with `(` lexes to one starting with `Tok::Open`.
         let mut heads: Vec<Option<Head>> = (0..items.len()).map(|k| if items[k].1.starts_with('(') { head_of(tokens(items, lexed, k), &items[k].1) } else { None }).collect();
+        // A name token is a word of the item's text, which rules out most items unlexed: for
+        // each name a `def` defines, the items it is a word of and how many times.
+        let mut names: Vec<String> = heads.iter().flatten().filter(|h| h.kind == DefKind::Run).map(|h| h.name.clone()).collect();
+        names.sort();
+        names.dedup();
+        let mut words: Vec<Vec<(usize, usize)>> = vec![Vec::new(); names.len()];
+        let lengths = names.iter().fold(0u64, |m, n| m | 1u64.checked_shl(n.len() as u32).unwrap_or(0));
+        let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+        for (j, (_, s)) in items.iter().enumerate() {
+            let b = s.as_bytes();
+            let mut i = 0;
+            while i < b.len() {
+                let start = i;
+                while i < b.len() && word(b[i]) {
+                    i += 1;
+                }
+                if i == start {
+                    i += 1;
+                    continue;
+                }
+                if lengths & 1u64.checked_shl((i - start) as u32).unwrap_or(0) == 0 {
+                    continue;
+                }
+                if let Ok(n) = names.binary_search_by(|n| n.as_bytes().cmp(&b[start..i])) {
+                    match words[n].last_mut() {
+                        Some((at, count)) if *at == j => *count += 1,
+                        _ => words[n].push((j, 1)),
+                    }
+                }
+            }
+        }
         let mut out = Vec::new();
         for k in 0..heads.len() {
             let Some(n) = heads[k].as_ref().filter(|h| h.kind == DefKind::Run).map(|h| h.name.clone()) else { continue };
@@ -133,10 +164,10 @@ impl Passes {
             if !free {
                 continue;
             }
-            // A name token is a part of the item's text, which rules out most items unlexed.
             let mut uses = |j: usize| tokens(items, lexed, j).iter().filter(|t| matches!(t, Tok::Name(m) if *m == n)).count();
-            let own = items[k].1.matches(n.as_str()).count() > 1 && uses(k) > 1;
-            let Some(first) = (0..k).find(|j| items[*j].1.contains(n.as_str()) && uses(*j) > 0).or(own.then_some(k)) else { continue };
+            let found = &words[names.binary_search(&n).expect("the name of a def")];
+            let own = found.iter().any(|&(j, count)| j == k && count > 1) && uses(k) > 1;
+            let Some(first) = found.iter().map(|&(j, _)| j).take_while(|j| *j < k).find(|j| uses(*j) > 0).or(own.then_some(k)) else { continue };
             // After the imports before that item, which must not see it.
             let at = items[..first].iter().rposition(|(_, s)| s.starts_with("(import")).map_or(0, |i| i + 1);
             out.push((at, heads[k].take().unwrap()));
@@ -162,7 +193,7 @@ impl Passes {
             };
             let def = std::sync::Arc::new(def);
             self.defs.push(def.clone());
-            defs.insert(h.name.clone(), Named { pipe: Call::bare(&def), flat: false, run: true, params: def.params.clone(), def: Some(def), input: None });
+            defs.insert(h.name.clone(), Named::of(Call::bare(&def), true, def.params.clone(), def, None));
             lets.ahead.declared.push(h.name.clone());
         }
     }
@@ -303,15 +334,14 @@ impl Passes {
         let [Tok::Open, Tok::Name(_), Tok::Str(path), Tok::Close] = toks.as_slice() else {
             return Err(format!("expected (import \"PATH\"): {item}"));
         };
-        self.import(path, defs, lets, true)
+        self.import(path, defs, lets)
     }
 
     /// The items of the file `path` (relative to the directory of the file importing it, or
     /// of the current one), else of the source the host registers by that name, in place;
     /// nothing when this program imported it before. An import at the start of a program is
-    /// its library: what it gives is kept per file and text, which `cached` lets later
-    /// programs start from.
-    pub(crate) fn import(&mut self, path: &str, defs: &mut Defs, lets: &mut Lets, cached: bool) -> Result<(), String> {
+    /// its library: what it gives is kept per file and text, which later programs start from.
+    pub(crate) fn import(&mut self, path: &str, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
         let dir = lets.importing.last().and_then(|(_, d, _)| d.clone());
         let file = dir.map_or_else(|| std::path::PathBuf::from(path), |d| d.join(path));
         let (key, text, dir) = if file.is_file() {
@@ -331,8 +361,7 @@ impl Passes {
             return Ok(());
         }
         let library = lets.importing.is_empty() && self.program.is_empty() && self.defs.is_empty() && defs.len() == PRELUDE.len() && PARSED.with(|g| g.borrow().as_ref().is_none_or(Vec::is_empty));
-        let entry = (key.clone(), std::hash::BuildHasher::hash_one(&std::hash::BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default(), &*text));
-        if cached && library && let Some(l) = LIBRARIES.lock().unwrap().iter().find(|l| l.0 == entry) {
+        if library && let Some(l) = LIBRARIES.lock().unwrap().iter().find(|l| l.0.0 == key && l.0.1 == *text) {
             (*self, *defs) = (l.1.clone(), l.2.clone());
             lets.imported.extend(l.3.iter().cloned());
             lets.used.extend(l.4.iter().cloned());
@@ -351,7 +380,7 @@ impl Passes {
             self.shown_from = self.program.len();
             self.default_defs = self.defs.len();
             self.default_globals = globals.len();
-            LIBRARIES.lock().unwrap().push((entry, self.clone(), defs.clone(), lets.imported.clone(), lets.used.clone(), lets.top.clone(), globals));
+            LIBRARIES.lock().unwrap().push(((key, text.into_owned()), self.clone(), defs.clone(), lets.imported.clone(), lets.used.clone(), lets.top.clone(), globals));
         }
         Ok(())
     }
@@ -360,12 +389,18 @@ impl Passes {
     /// the name, in its place (it must hold the same kind of value) and kept here only as
     /// written, else here.
     fn place(&mut self, t: Top) -> Result<(), String> {
-        let (name, now) = t.defined().expect("a definition");
-        let Some(k) = self.program.iter().position(|e| e.run && e.defined().is_some_and(|(n, _)| n == name)) else {
+        let slot = t.defined_slot().expect("a definition");
+        let same = |e: &Top| match (e.defined_slot(), slot) {
+            (Some(Slot::Global(i)), Slot::Global(j)) => i == j,
+            (Some(Slot::Local(m, _)), Slot::Local(n, _)) => m == n,
+            (Some(Slot::Global(i)), Slot::Local(n, _)) | (Some(Slot::Local(n, _)), Slot::Global(i)) => super::vars::var(*i).name == n,
+            _ => false,
+        };
+        let Some(k) = self.program.iter().position(|e| e.run && same(e)) else {
             self.program.push(t);
             return Ok(());
         };
-        let was = self.program[k].defined().unwrap().1;
+        let ((name, now), (_, was)) = (t.defined().unwrap(), self.program[k].defined().unwrap());
         if was != now {
             return Err(format!("{name} is defined before as {was}; a later definition replaces it only with the same kind of value, not {now}"));
         }
@@ -406,14 +441,14 @@ impl Passes {
     }
 }
 
-/// What each library a program started with gave (`Passes::import`): the file and a hash of its
+/// What each library a program started with gave (`Passes::import`): the file and its
 /// text, the passes, names, imports, names used, top-level locals and globals.
-type Library = ((String, u64), Passes, Defs, Vec<String>, Vec<String>, TopNames, Vec<usize>);
+type Library = ((String, String), Passes, Defs, Vec<String>, Vec<String>, TopNames, Vec<usize>);
 static LIBRARIES: std::sync::Mutex<Vec<Library>> = std::sync::Mutex::new(Vec::new());
 
 /// The names the prelude (`src/lang/prelude.pipe`) defines, which every program starts with.
 static PRELUDE: std::sync::LazyLock<Defs> = std::sync::LazyLock::new(|| {
-    let (mut passes, mut defs, mut lets) = (Passes::base(), Defs::new(), Lets::default());
+    let (mut passes, mut defs, mut lets) = (Passes::base(), Defs::default(), Lets::default());
     lets.importing.push(("prelude".into(), None, true));
     let mut globals = Vec::new();
     parsing(&mut globals, || passes.apply_source(include_str!("prelude.pipe"), &mut defs, &mut lets, true)).unwrap_or_else(|e| panic!("src/lang/prelude.pipe: {e}"));
@@ -483,4 +518,3 @@ impl Lets {
         self.importing.iter().any(|(_, _, library)| *library)
     }
 }
-
