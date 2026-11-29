@@ -16,13 +16,13 @@ v = (parse "x")
 # expect stderr: 4
 # expect stderr: past the time limit:
 # expect stderr: 1
-# expect value: group [(Var "x")]
+# expect value: [(Var "x")]
 
 # ---
 (import "mba")
 (def @timed (n) size + 1)
 
-# expect error: def (n): @timed is for a function that gives what it takes, which a call past the time limit gives instead: a group, or the tuple its last parameter takes
+# expect error: def (n): @timed is for a function that gives what it takes, which a call past the time limit gives instead: a list, or the tuple its last parameter takes
 
 # ---
 (import "mba")
@@ -32,4 +32,4 @@ v = (parse "x")
 (v | time_limit = 0 | prepass_steps)
 
 # expect stderr: a function of mba.pipe defined again may be @timed
-# expect value: group [(Var "x")]
+# expect value: [(Var "x")]

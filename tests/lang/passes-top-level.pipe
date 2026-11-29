@@ -5,12 +5,12 @@ mba.extra = 5
 more = extra + 1
 (print "a later item reads an earlier:" more)
 (parse "x - y") | split_runs = (vars main) * 3
-(print "evaluated on the group a statement gives:" split_runs)
+(print "evaluated on the list a statement gives:" split_runs)
 
 # expect stderr: mba.pipe comes first: 2
 # expect stderr: a later item reads an earlier: 6
-# expect stderr: evaluated on the group a statement gives: 6
-# expect value: group [(Sub (Var "x") (Var "y"))]
+# expect stderr: evaluated on the list a statement gives: 6
+# expect value: [(Sub (Var "x") (Var "y"))]
 
 # ---
 (import "mba")

@@ -1,8 +1,8 @@
 # Names of modules written in full, MODULE.NAME: functions, variables and forms.
 (import "mba")
 t = (parse "(x ^ y) + 2*(x & y)")
-(print (term.size (group.index 0 t)) mba.keep (tuple.index 1 (1, 2)))
-t | mba.rewrite | pipe.id | group.main | term.show
+(print (term.size (list.index 0 t)) mba.keep (tuple.index 1 (1, 2)))
+t | mba.rewrite | pipe.id | list.main | term.show
 
 # expect stderr: 9 2 2
 # expect value: (x + y)
@@ -21,27 +21,27 @@ t | mba.rewrite | pipe.id | group.main | term.show
 
 # ---
 # No white space around the '.'.
-(parse "x") | group. main
+(parse "x") | list. main
 
 # expect error: unexpected character '.' in pipeline
 
 # ---
-# index is a name of group and of tuple, both opened: written alone it is an error.
+# index is a name of list and of tuple, both opened: written alone it is an error.
 (parse "x") | (index 0)
 
-# expect error: index is ambiguous: group.index and tuple.index are both visible; write one of them
+# expect error: index is ambiguous: list.index and tuple.index are both visible; write one of them
 
 # ---
 # A module not read.
-(parse "x") | (gruop.index 0)
+(parse "x") | (lst.index 0)
 
-# expect error: no module gruop; did you mean group?
+# expect error: no module lst; did you mean list?
 
 # ---
 # A name the module does not have.
-(parse "x") | (group.indx 0)
+(parse "x") | (list.indx 0)
 
-# expect error: group has no indx; did you mean group.index?
+# expect error: list has no indx; did you mean list.index?
 
 # ---
 # A function of a module the program does not import.
@@ -88,9 +88,9 @@ t | mba.rewrite | pipe.id | group.main | term.show
 
 # ---
 # A program defines new names only in its own module.
-(def (group.foo) id)
+(def (list.foo) id)
 
-# expect error: def (group.foo): group has no foo: a program defines new names only in its own module
+# expect error: def (list.foo): list has no foo: a program defines new names only in its own module
 
 # ---
 (import "mba")

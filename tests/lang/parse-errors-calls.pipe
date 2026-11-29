@@ -2,19 +2,19 @@
 (import "mba")
 (parse "x") | main | (filter (size vars))
 
-# expect error: size takes t:term; vars is a group — write (main vars)
+# expect error: size takes t:term; vars is a list — write (main vars)
 
 # ---
 (import "mba")
 (parse "x") | main | (if (egglog "round") id id)
 
-# expect error: egglog gives a group, not a number: (egglog label:text g:group) group; an expression reads variables and number functions
+# expect error: egglog gives a list, not a number: (egglog label:text g:[term]) [term]; an expression reads variables and number functions
 
 # ---
 (import "mba")
 (parse "x") | main | (if (best 1 id) id id)
 
-# expect error: best gives a group, not a number: (best k:num p:group->group... g:group) group; an expression reads variables and number functions
+# expect error: best gives a list, not a number: (best k:num p:[term]->[term]... g:[term]) [term]; an expression reads variables and number functions
 
 # ---
 (import "mba")
@@ -26,7 +26,7 @@
 (import "mba")
 (parse "x") | main | (if mixed id id id)
 
-# expect error: if takes 4 arguments; | gives the last: (if c:group->num a:group->group b:group->group g:group) group
+# expect error: if takes 4 arguments; | gives the last: (if c:[term]->num a:[term]->[term] b:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
@@ -56,19 +56,19 @@
 (import "mba")
 (parse "x") | main | (best 1)
 
-# expect error: best takes 3 or more arguments; | gives the last: (best k:num p:group->group... g:group) group
+# expect error: best takes 3 or more arguments; | gives the last: (best k:num p:[term]->[term]... g:[term]) [term]
 
 # ---
 (import "mba")
 (parse "x") | main | (label t 1)
 
-# expect error: label takes 2 arguments; | gives the last: (label r:group g:group) group
+# expect error: label takes 2 arguments; | gives the last: (label r:[term] g:[term]) [term]
 
 # ---
 (import "mba")
 (parse "x") | main | (label)
 
-# expect error: label takes 2 arguments; | gives the last: (label r:group g:group) group
+# expect error: label takes 2 arguments; | gives the last: (label r:[term] g:[term]) [term]
 
 # ---
 (import "mba")
@@ -86,7 +86,7 @@
 (import "mba")
 (parse "x") | main | (id 1)
 
-# expect error: id takes 1 argument; | gives the last: (id g:group) group
+# expect error: id takes 1 argument; | gives the last: (id g:[term]) [term]
 
 # ---
 (import "mba")
@@ -98,7 +98,7 @@
 (import "mba")
 (parse "x") | main | rewrite | size | rewrite
 
-# expect error: size gives num; rewrite takes g:group
+# expect error: size gives num; rewrite takes g:[term]
 
 # ---
 (import "mba")
@@ -116,7 +116,7 @@
 (import "mba")
 (parse "x") | main | (if any id id)
 
-# expect error: any needs parentheses: (any ...); (any c:term->num g:group) num
+# expect error: any needs parentheses: (any ...); (any c:term->num g:[term]) num
 
 # ---
 (import "mba")
@@ -128,25 +128,25 @@
 (import "mba")
 (parse "x") | main | (if (same t 1) id id)
 
-# expect error: same takes r:term?; t is a group — write (main t)
+# expect error: same takes r:term?; t is a list — write (main t)
 
 # ---
 (import "mba")
 (parse "x") | main | (if (size t) id id)
 
-# expect error: size takes t:term; t is a group — write (main t)
+# expect error: size takes t:term; t is a list — write (main t)
 
 # ---
 (import "mba")
 (parse "x") | main | (if (size (rewrite)) id id)
 
-# expect error: size takes t:term; (rewrite) is a group — write (main (rewrite))
+# expect error: size takes t:term; (rewrite) is a list — write (main (rewrite))
 
 # ---
 (import "mba")
 (parse "x") | main | (if (minimal (main t)) id id)
 
-# expect error: minimal takes g:group; (main t) is term?, not a group
+# expect error: minimal takes g:[term]; (main t) is term?, not a list
 
 # ---
 (import "mba")
@@ -158,7 +158,7 @@
 (import "mba")
 (parse "x") | main | label/b
 
-# expect error: label needs parentheses: (label ...); (label r:group g:group) group
+# expect error: label needs parentheses: (label ...); (label r:[term] g:[term]) [term]
 
 # ---
 (import "mba")
@@ -170,7 +170,7 @@
 (import "mba")
 (parse "x") | main | (smaller polish/factor polish_factor)
 
-# expect error: smaller takes n:text: (smaller n:text p:group->group g:group) group; found polish
+# expect error: smaller takes n:text: (smaller n:text p:[term]->[term] g:[term]) [term]; found polish
 
 # ---
 (import "mba")
@@ -192,7 +192,7 @@
 
 # ---
 (import "mba")
-(parse "x") | main | (extern (x g:group) group)
+(parse "x") | main | (extern (x g:[term]) [term])
 
 # expect error: extern declarations are only read from the sources the language and the host register
 
@@ -200,7 +200,7 @@
 (import "mba")
 (parse "x") | main | rewrite = 1
 
-# expect error: rewrite is a function and cannot be assigned: (rewrite g:group) group
+# expect error: rewrite is a function and cannot be assigned: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
@@ -212,7 +212,7 @@
 (import "mba")
 (parse "x") | main | same = 1
 
-# expect error: same is computed from the group and cannot be assigned: (same r:term? t:term) num
+# expect error: same is computed from the list and cannot be assigned: (same r:term? t:term) num
 
 # ---
 (import "mba")

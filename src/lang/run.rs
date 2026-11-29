@@ -9,12 +9,12 @@ use super::elab::parse_assign;
 use super::source::Program;
 use super::vars::{INF, get, parsing};
 
-/// What a top-level step gives: nothing (an assignment), the candidates the next step takes,
+/// What a top-level step gives: nothing (an assignment), the list the next step takes,
 /// or a value that leaves them as they are.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Gives {
     Nothing,
-    Group,
+    List,
     Num,
     Text,
     Fn,
@@ -35,7 +35,7 @@ pub struct Top {
 
 impl Top {
     /// A step of a pipeline: an assignment gives nothing, an expression a number or
-    /// a text, any other step candidates.
+    /// a text, any other step a list.
     pub(crate) fn step(pipe: Pipe) -> Top {
         let gives = match &pipe {
             Pipe::Bind(..) | Pipe::Unpack(..) => Gives::Nothing,
@@ -44,10 +44,10 @@ impl Top {
             p @ Pipe::Index(..) => match super::ast::value_ty(p) {
                 Some(super::types::Ty::Num) => Gives::Num,
                 Some(super::types::Ty::Text) => Gives::Text,
-                _ => Gives::Group,
+                _ => Gives::List,
             },
             p if step_kind(p) == StepKind::Value => Gives::Num,
-            _ => Gives::Group,
+            _ => Gives::List,
         };
         Top { pipe, gives, defines: false, run: true }
     }
@@ -134,7 +134,7 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
                 }
                 _ => {
                     let had = value.is_some();
-                    let v = step_on(&t.pipe, value.take().unwrap_or(Value::Group(Vec::new())), &env).map_err(|e| e.to_string())?;
+                    let v = step_on(&t.pipe, value.take().unwrap_or(Value::List(Vec::new())), &env).map_err(|e| e.to_string())?;
                     value = (had || step_kind(&t.pipe) != StepKind::Nothing).then_some(v);
                 }
             }
@@ -166,7 +166,7 @@ fn settings() -> (u64, u64) {
 }
 
 /// The run of the top-level steps: the numeric type and `trace` as the variables have them,
-/// the program's group variables.
+/// the program's list variables.
 fn top_env<'a>(p: &'a Compiled, lex: &std::rc::Rc<Lex>) -> Env<'a> {
     let ty = host::num_type();
     let signed = host::NumType::from_name(ty).map(|t| t.signed);

@@ -7,7 +7,7 @@ use super::program::Compiled;
 use super::vars::{parsing, var, var_names};
 
 impl Compiled {
-    /// Parts of the pipelines that do nothing: a group variable never read in its pipeline or
+    /// Parts of the pipelines that do nothing: a list variable never read in its pipeline or
     /// bound again before any read on every path, an assignment that ends its sequence, and
     /// one assigned again in its sequence before any read of it or any other step.
     pub fn warnings(&self) -> Vec<String> {

@@ -1,21 +1,21 @@
-# print writes numbers, inf, variables, group variables in infix, names and function signatures; assert passes its input on.
+# print writes numbers, inf, variables, list variables in infix, names and function signatures; assert passes its input on.
 (import "mba")
 x3 = (parse "x + 253")
 r = (x3 | main | (assert (size == 3) "three"))
 (print r)
 
-# expect stderr: (x + 0xfd)
+# expect stderr: [(x + 0xfd)]
 
 # ---
 (import "mba")
 mba.num_type = u8
 x3 = (parse "x + 253")
 r = (x3 | main | t = id | (print "size" size inf max_leaves (size * 2) t rewrite) | (print t))
-(print "print passes the group on:" r)
+(print "print passes the list on:" r)
 
-# expect stderr: size 3 inf 6 6 (x + 0xfd) (x + 0xfd)
-# expect stderr: (x + 0xfd)
-# expect stderr: print passes the group on: (x + 0xfd)
+# expect stderr: size 3 inf 6 6 [(x + 0xfd)] [(x + 0xfd)]
+# expect stderr: [(x + 0xfd)]
+# expect stderr: print passes the list on: [(x + 0xfd)]
 
 # ---
 (import "mba")
@@ -23,16 +23,16 @@ mba.num_type = i8
 x3 = (parse "x + 253")
 x3 | main | t = id | (print t)
 
-# expect stderr: (x - 3)
-# expect value: group [(Add (Var "x") (Num 253))]
+# expect stderr: [(x - 3)]
+# expect value: [(Add (Var "x") (Num 253))]
 
 # ---
 (import "mba")
 two = (parse "(x & y) + (x | y)")
 two | main | (union id rewrite) | u = id | (print u)
 
-# expect stderr: ((x & y) + (x | y)), (x + y)
-# expect value: group [(Add (And (Var "x") (Var "y")) (Or (Var "x") (Var "y"))), (Add (Var "x") (Var "y"))]
+# expect stderr: [((x & y) + (x | y)), (x + y)]
+# expect value: [(Add (And (Var "x") (Var "y")) (Or (Var "x") (Var "y"))), (Add (Var "x") (Var "y"))]
 
 # ---
 (import "mba")
@@ -40,33 +40,40 @@ two | main | (union id rewrite) | u = id | (print u)
 x3 = (parse "x + 253")
 x3 | main | f:term->num = size | (print f g) | g
 
-# expect stderr: f:term->num (x + 0xfd)
-# expect value: group [(Add (Var "x") (Num 253))]
+# expect stderr: f:term->num [(x + 0xfd)]
+# expect value: [(Add (Var "x") (Num 253))]
 
 # ---
 (import "mba")
 (def @inline (l) rewrite | lowbits)
-(def @inline (k p:group->group) p | rewrite)
+(def @inline (k p:[term]->[term]) p | rewrite)
 x3 = (parse "x + 253")
 x3 | main | (print repeat l k rewrite)
 
-# expect stderr: (repeat n:num p:group->group g:group) group (x + 0xfd) (k p:group->group g:group) group (x + 0xfd)
-# expect value: group [(Add (Var "x") (Num 253))]
+# expect stderr: (repeat n:num p:[term]->[term] g:[term]) [term] [(x + 0xfd)] (k p:[term]->[term] g:[term]) [term] [(x + 0xfd)]
+# expect value: [(Add (Var "x") (Num 253))]
 
 # ---
 (import "mba")
 x3 = (parse "x + 253")
 x3 | main | t = id | (print t) | (assert (size (main t)) "m")
 
-# expect stderr: (x + 0xfd)
-# expect value: group [(Add (Var "x") (Num 253))]
+# expect stderr: [(x + 0xfd)]
+# expect value: [(Add (Var "x") (Num 253))]
 
 # ---
 # At the top-level start, before any value, a function written alone is a function value.
 (import "mba")
 (def (g) id)
 (def @inline (l) rewrite | lowbits)
-(def @inline (k p:group->group) p | rewrite)
+(def @inline (k p:[term]->[term]) p | rewrite)
 (print repeat l k rewrite g)
 
-# expect stderr: (repeat n:num p:group->group g:group) group (l g:group) group (k p:group->group g:group) group (rewrite g:group) group (g g:group) group
+# expect stderr: (repeat n:num p:[term]->[term] g:[term]) [term] (l g:[term]) [term] (k p:[term]->[term] g:[term]) [term] (rewrite g:[term]) [term] (g g:[term]) [term]
+
+# ---
+# A list is written in brackets, an element alone without.
+(parse "x + y") | t = (union id id) | (print t (main t) main (list.index 1 t) empty)
+
+# expect stderr: [(x + y), (x + y)] (x + y) (x + y) (x + y) []
+# expect value: [(Add (Var "x") (Var "y"))]

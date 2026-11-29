@@ -1,5 +1,5 @@
-# Top-level programs: a function alone with no group to work on is its function value; the
-# others are errors (no input, unbound group variables, wrong kinds).
+# Top-level programs: a function alone with no list to work on is its function value; the
+# others are errors (no input, unbound list variables, wrong kinds).
 (import "mba")
 lowbits
 
@@ -33,12 +33,12 @@ show
 (import "mba")
 (parse "x") | show
 
-# expect error: show takes t:term and gives text; its input here is a group: write the element, as in (show main) or (show (group.index i r))
+# expect error: show takes t:term and gives text; its input here is a list: write the element, as in (show main) or (show (list.index i r))
 
 # ---
 (size (main t))
 
-# expect error: the program reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: the program reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -50,10 +50,10 @@ mba.num_type = u7
 (import "mba")
 (parse "x") | main | show | rewrite
 
-# expect error: show gives text; rewrite takes g:group
+# expect error: show gives text; rewrite takes g:[term]
 
 # ---
 (import "mba")
 (parse "x") | (repeat 2 show)
 
-# expect error: show gives a text, not a group: (show t:term) text
+# expect error: show gives a text, not a list: (show t:term) text

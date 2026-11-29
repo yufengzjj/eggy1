@@ -3,6 +3,6 @@ eggy1 run tests/golden/fixtures/run.pipe
 ==== exit
 0
 ==== stdout
-(a + b)
+[(a + b)]
 ==== stderr
 start

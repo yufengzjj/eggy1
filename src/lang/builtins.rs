@@ -66,7 +66,7 @@ pub fn parse(text: &str, module: &str) -> Result<Vec<Sig>, String> {
     Ok(out)
 }
 
-/// `text` with each tuple type `(A, B)` written `[A,B]`, one word for the split into tokens.
+/// `text` with each tuple type `(A, B)` written `{A,B}`, one word for the split into tokens.
 fn tuple_words(text: &str) -> String {
     let cs: Vec<char> = text.chars().collect();
     let mut out = String::new();
@@ -91,8 +91,8 @@ fn tuple_words(text: &str) -> String {
         match close {
             Some(j) if top_comma(j) => {
                 out.extend(cs[i..=j].iter().filter(|c| !c.is_whitespace()).map(|c| match c {
-                    '(' => '[',
-                    ')' => ']',
+                    '(' => '{',
+                    ')' => '}',
                     c => *c,
                 }));
                 i = j + 1;
@@ -108,7 +108,7 @@ fn tuple_words(text: &str) -> String {
 
 /// A type word of `tuple_words` read back.
 fn unword(w: &str) -> String {
-    w.replace('[', "(").replace(']', ")")
+    w.replace('{', "(").replace('}', ")")
 }
 
 fn one(text: &str) -> Result<Sig, String> {
@@ -157,7 +157,7 @@ fn one(text: &str) -> Result<Sig, String> {
         return Err(bad());
     }
     let Some(result) = result else {
-        if params.iter().any(|p| matches!(p.ty, Ty::Term(_) | Ty::MaybeTerm(_) | Ty::Group(_))) {
+        if params.iter().any(|p| matches!(p.ty, Ty::Term(_) | Ty::MaybeTerm(_) | Ty::List(_))) {
             return Err(format!("{name}: a function without a result has no input"));
         }
         return Ok(Sig { name, params, input: None, result: Ty::Nothing, timed, doc: String::new(), module: String::new() });
@@ -165,15 +165,15 @@ fn one(text: &str) -> Result<Sig, String> {
     if OPERATORS.contains(&name.as_str()) {
         return operator(name, params, result, timed);
     }
-    if params.is_empty() && matches!(result, Ty::Group(_) | Ty::Num) {
+    if params.is_empty() && matches!(result, Ty::List(_) | Ty::Num) {
         return Ok(Sig { name, params, input: None, result, timed, doc: String::new(), module: String::new() });
     }
-    let input = params.pop().ok_or_else(|| format!("{name}: the last parameter is the input, term or group"))?;
-    if input.rep != Rep::One || !matches!(input.ty, Ty::Term(_) | Ty::Group(_)) && !(input.ty == Ty::MAYBE_TERM && matches!(result, Ty::Num | Ty::Text)) && !(input.ty == Ty::Text && result == Ty::GROUP) {
-        return Err(format!("{name}: the input {input} must be term or group, term? for a function that gives a number or a text, or text for one that gives a group"));
+    let input = params.pop().ok_or_else(|| format!("{name}: the last parameter is the input, term or [term]"))?;
+    if input.rep != Rep::One || !matches!(input.ty, Ty::Term(_) | Ty::List(_)) && !(input.ty == Ty::MAYBE_TERM && matches!(result, Ty::Num | Ty::Text)) && !(input.ty == Ty::Text && result == Ty::LIST) {
+        return Err(format!("{name}: the input {input} must be term or [term], term? for a function that gives a number or a text, or text for one that gives a list"));
     }
-    if !matches!(result, Ty::Num | Ty::Term(_) | Ty::MaybeTerm(_) | Ty::Group(_) | Ty::Text | Ty::Tuple(_)) {
-        return Err(format!("{name}: a function gives num, term, term?, group, text or a tuple"));
+    if !matches!(result, Ty::Num | Ty::Term(_) | Ty::MaybeTerm(_) | Ty::List(_) | Ty::Text | Ty::Tuple(_)) {
+        return Err(format!("{name}: a function gives num, term, term?, [term], text or a tuple"));
     }
     if Kind::of(&input.ty, &result).is_none() {
         return Err(format!("{name}: no calling kind takes {} to {}", input.ty, result));
@@ -182,9 +182,9 @@ fn one(text: &str) -> Result<Sig, String> {
         match &p.ty {
             Ty::MaybeTerm(_) if result == Ty::Num => {}
             Ty::Term(_) | Ty::MaybeTerm(_) => return Err(format!("{name}: {p}: only the input is a term, or a term? parameter of a function that gives a number")),
-            t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes numbers, terms, groups, texts, tuples and functions, and gives one of those or term?")),
+            t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes numbers, terms, lists, texts, tuples and functions, and gives one of those or term?")),
             Ty::Any if p.rep != Rep::Many || i + 1 != params.len() => return Err(format!("{name}: {p}: any is only for a last parameter any...")),
-            t if p.rep == Rep::Many && !t.is_pipe() && *t != Ty::Any => return Err(format!("{name}: {p}: only group->group and any take ...")),
+            t if p.rep == Rep::Many && !t.is_pipe() && *t != Ty::Any => return Err(format!("{name}: {p}: only [term]->[term] and any take ...")),
             _ => {}
         }
     }
@@ -195,14 +195,14 @@ fn one(text: &str) -> Result<Sig, String> {
 pub const OPERATORS: [&str; 13] = ["+", "-", "*", "/", "<", "<=", ">", ">=", "==", "!=", "&&", "||", "!"];
 
 /// The declaration of an operator: numbers to a number, no input and no attribute; only the
-/// last operand may be `group->num...`, a function of the operator's own input that it
+/// last operand may be `[term]->num...`, a function of the operator's own input that it
 /// calls while the result is still open (`&&`, `||`).
 fn operator(name: String, params: Vec<Param>, result: Ty, attrs: bool) -> Result<Sig, String> {
-    let lazy = |p: &Param| p.rep == Rep::Many && p.ty == Ty::Fn(Box::new(Ty::GROUP), Box::new(Ty::Num));
+    let lazy = |p: &Param| p.rep == Rep::Many && p.ty == Ty::Fn(Box::new(Ty::LIST), Box::new(Ty::Num));
     let n = params.len();
     let operand = |(i, p): (usize, &Param)| p.ty == Ty::Num && p.rep == Rep::One || i + 1 == n && lazy(p);
     if attrs || result != Ty::Num || params.is_empty() || !params.iter().enumerate().all(operand) {
-        return Err(format!("{name}: an operator takes numbers to num, without attributes; only its last operand may be group->num..."));
+        return Err(format!("{name}: an operator takes numbers to num, without attributes; only its last operand may be [term]->num..."));
     }
     Ok(Sig { name, params, input: None, result, timed: false, doc: String::new(), module: String::new() })
 }
@@ -302,12 +302,12 @@ pub(crate) fn sample(s: &Sig) -> String {
 pub(crate) enum Impl {
     /// Declared but not implemented, which parsing a call reports.
     Missing,
-    /// `group -> group`, with the call's arguments.
-    Group(GroupFn),
+    /// `[term] -> [term]`, with the call's arguments.
+    List(ListFn),
     /// `term -> term` and `term -> term?`: on each element, `None` keeping it (`Kind::Each`) or
     /// dropping it (`Kind::Alt`).
     Each(EachFn),
-    /// `term -> group`: on each element, the result groups joined.
+    /// `term -> [term]`: on each element, the result lists joined.
     Join(JoinFn),
     /// A number, a text or a tuple, with the call's arguments, on the input given; a term
     /// input must not be empty.
@@ -316,14 +316,14 @@ pub(crate) enum Impl {
     Operator(Operator),
 }
 
-pub(crate) type GroupFn = Arc<dyn Fn(&[Pipe], Vec<Obj>, &Env) -> Steps + Send + Sync>;
+pub(crate) type ListFn = Arc<dyn Fn(&[Pipe], Vec<Obj>, &Env) -> Steps + Send + Sync>;
 pub(crate) type EachFn = Arc<dyn Fn(&[Pipe], &Obj, &Env) -> Result<Option<Obj>, Error> + Send + Sync>;
 pub(crate) type JoinFn = Arc<dyn Fn(&[Pipe], &Obj, &Env) -> Steps + Send + Sync>;
 pub(crate) type ValueFn = Arc<dyn Fn(&[Pipe], In<'_>, &Env) -> Result<Value, Error> + Send + Sync>;
 
 impl Impl {
-    pub(crate) fn group(f: impl Fn(&[Pipe], Vec<Obj>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
-        Impl::Group(Arc::new(f))
+    pub(crate) fn list(f: impl Fn(&[Pipe], Vec<Obj>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+        Impl::List(Arc::new(f))
     }
 
     pub(crate) fn each(f: impl Fn(&[Pipe], &Obj, &Env) -> Result<Option<Obj>, Error> + Send + Sync + 'static) -> Impl {
@@ -431,22 +431,22 @@ fn implementation(sig: &'static Sig) -> Option<Impl> {
 pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
     let op = Impl::Operator;
     vec![
-        ("pipe.union", Impl::group(union)),
-        ("pipe.first", Impl::group(first)),
-        ("pipe.if", Impl::group(|a, set, env| go(if env.holds(&a[0], &set) { &a[1] } else { &a[2] }, set, env))),
-        ("pipe.id", Impl::group(|_, set, _| Ok(set))),
-        ("group.filter", Impl::group(|a, set, env| Ok(set.into_iter().filter(|x| env.holds(&a[0], std::slice::from_ref(x))).collect()))),
-        ("group.empty", Impl::group(|_, _, _| Ok(Vec::new()))),
-        ("group.distinct", Impl::group(|_, set, _| Ok(distinct(set)))),
-        ("group.any", Impl::num(|a, set, env| set.iter().any(|x| env.holds(&a[0], std::slice::from_ref(x))) as u64)),
-        ("group.all", Impl::num(|a, set, env| (!set.is_empty() && set.iter().all(|x| env.holds(&a[0], std::slice::from_ref(x)))) as u64)),
-        ("group.index", Impl::group(|a, set, env| {
+        ("pipe.union", Impl::list(union)),
+        ("pipe.first", Impl::list(first)),
+        ("pipe.if", Impl::list(|a, set, env| go(if env.holds(&a[0], &set) { &a[1] } else { &a[2] }, set, env))),
+        ("pipe.id", Impl::list(|_, set, _| Ok(set))),
+        ("list.filter", Impl::list(|a, set, env| Ok(set.into_iter().filter(|x| env.holds(&a[0], std::slice::from_ref(x))).collect()))),
+        ("list.empty", Impl::list(|_, _, _| Ok(Vec::new()))),
+        ("list.distinct", Impl::list(|_, set, _| Ok(distinct(set)))),
+        ("list.any", Impl::num(|a, set, env| set.iter().any(|x| env.holds(&a[0], std::slice::from_ref(x))) as u64)),
+        ("list.all", Impl::num(|a, set, env| (!set.is_empty() && set.iter().all(|x| env.holds(&a[0], std::slice::from_ref(x)))) as u64)),
+        ("list.index", Impl::list(|a, set, env| {
             let i = env.value(&a[0], &set);
             Ok(usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| set.into_iter().nth(i)).into_iter().collect())
         })),
         ("time.clock", Impl::num(|_, _, _| super::vars::epoch_ns() / 1_000_000)),
-        ("io.assert", Impl::group(assert)),
-        ("io.print", Impl::group(print)),
+        ("io.assert", Impl::list(assert)),
+        ("io.print", Impl::list(print)),
         ("num.+", op(Operator::Arith('+'))),
         ("num.-", op(Operator::Arith('-'))),
         ("num.*", op(Operator::Arith('*'))),
@@ -551,7 +551,7 @@ fn assert(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
 }
 
 fn print(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
-    let infix = |g: &[Obj]| g.iter().map(Obj::show).collect::<Vec<_>>().join(", ");
+    let infix = |g: &[Obj]| format!("[{}]", g.iter().map(Obj::show).collect::<Vec<_>>().join(", "));
     let show = |a: &Pipe| -> Result<String, Error> {
         Ok(match a {
             Pipe::Text(t) => t.clone(),
@@ -563,10 +563,11 @@ fn print(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
                 Pipe::App(Fun::Builtin(b), _) => b.sig.to_string(),
                 f => unreachable!("a function value is a def or a built-in: {f:?}"),
             },
-            Pipe::Var(Slot::Local(g, Holds::Group)) => infix(&env.reg(g)),
+            Pipe::Var(Slot::Local(g, Holds::List)) => infix(&env.reg(g)),
             a if let Some(t) = super::elab::gives_fn(a) => t.to_string(),
             a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?, super::ast::value_ty(a).as_ref()),
-            s if super::flow::is_group_step(s) => infix(&super::eval::go(s, set.clone(), env)?),
+            s if s.picks() => super::eval::go(s, set.clone(), env)?.iter().map(Obj::show).collect(),
+            s if super::flow::is_list_step(s) => infix(&super::eval::go(s, set.clone(), env)?),
             e => match env.value(e, &set) {
                 INF => "inf".into(),
                 v => v.to_string(),
@@ -582,13 +583,13 @@ fn print(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     Ok(set)
 }
 
-/// The value `v` of type `ty` as `print` writes it: a group's elements and a foreign value as
-/// their type shows them, a function by its type, a tuple as `(a, b, ...)`.
+/// The value `v` of type `ty` as `print` writes it: a list as `[a, b, ...]`, its elements and a
+/// foreign value as their type shows them, a function by its type, a tuple as `(a, b, ...)`.
 fn shown(v: &Value, ty: Option<&Ty>) -> String {
     match v {
         Value::Num(INF) => "inf".into(),
         Value::Num(n) => n.to_string(),
-        Value::Group(g) => g.iter().map(Obj::show).collect::<Vec<_>>().join(", "),
+        Value::List(g) => format!("[{}]", g.iter().map(Obj::show).collect::<Vec<_>>().join(", ")),
         Value::Foreign(o) => o.show(),
         Value::Text(t) => t.clone(),
         Value::Fn(_) => ty.map_or_else(|| "function".into(), Ty::to_string),

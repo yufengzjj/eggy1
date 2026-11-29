@@ -4,7 +4,7 @@
 
 use super::ast::{Fun, Holds, Pipe, Slot, gives_tuple, input_of, show, show_expr, show_tuple_input, stage, starts_with_value, value_ty};
 use super::defs::def_sig;
-use super::elab::{Elab, Items, Rhs, group};
+use super::elab::{Elab, Items, Rhs, list};
 use super::syntax::{Node, Pipeline, Syn};
 use super::types::Ty;
 use super::vars::var_index;
@@ -181,7 +181,7 @@ impl<'a> Elab<'a> {
 
     /// A position of a tuple and its type, `want` where the tuple is taken by a parameter of a
     /// tuple type: a text, a tuple, `(index i t)` of a tuple, a function written alone, a
-    /// function variable or parameter, a group variable, an expression, or else one step (a
+    /// function variable or parameter, a list variable, an expression, or else one step (a
     /// pipeline in parentheses), as the right side of an assignment reads it. A function
     /// written alone that lacks at most its input is applied to the step's input where `want`
     /// is no function type and the step has an input, else it is the function value.
@@ -195,11 +195,11 @@ impl<'a> Elab<'a> {
                 None if self.input || s.input.is_none() => match s.result {
                     Ty::Num => (self.expr(x)?, Ty::Num),
                     Ty::Text => (self.text_value(x)?, Ty::Text),
-                    _ => (self.stage(x)?, Ty::GROUP),
+                    _ => (self.stage(x)?, Ty::LIST),
                 },
                 w => {
                     let ty = w.cloned().unwrap_or_else(|| {
-                        let input = if s.input.as_ref().is_some_and(|i| i.ty == Ty::GROUP) { Ty::GROUP } else { Ty::TERM };
+                        let input = if s.input.as_ref().is_some_and(|i| i.ty == Ty::LIST) { Ty::LIST } else { Ty::TERM };
                         Ty::Fn(Box::new(input), Box::new(s.result.clone()))
                     });
                     let outer = std::mem::replace(&mut self.input, true);
@@ -222,13 +222,13 @@ impl<'a> Elab<'a> {
                 self.count_param(n);
                 (Pipe::Var(Slot::Param(i, n.to_string())), self.params[i].ty.clone().unwrap())
             }
-            Node::Name(n) if alone && self.group_value(n) => {
-                self.use_param(n, Ty::GROUP)?;
-                (group(n.to_string()), Ty::GROUP)
+            Node::Name(n) if alone && self.list_value(n) => {
+                self.use_param(n, Ty::LIST)?;
+                (list(n.to_string()), Ty::LIST)
             }
             Node::Name(n) if alone && self.param(n).is_none() && self.unknown(n) && self.local_kind(n).is_none() => {
-                self.group_name(n)?;
-                (group(n.to_string()), Ty::GROUP)
+                self.list_name(n)?;
+                (list(n.to_string()), Ty::LIST)
             }
             Node::Name(n) if alone && self.param(n).is_some_and(|i| self.params[i].ty.is_none()) => {
                 self.count_param(n);
@@ -238,11 +238,11 @@ impl<'a> Elab<'a> {
             _ if self.rhs_number(x, true) => (self.expr(x)?, Ty::Num),
             _ => match self.rhs_step(x)? {
                 Rhs::Value(e) => (e, Ty::Num),
-                Rhs::Group(p) if gives_tuple(&p) => {
+                Rhs::List(p) if gives_tuple(&p) => {
                     let t = value_ty(&p).unwrap();
                     (p, t)
                 }
-                Rhs::Group(p) => (p, Ty::GROUP),
+                Rhs::List(p) => (p, Ty::LIST),
             },
         };
         if pl.stages.len() > 1 {
@@ -308,10 +308,10 @@ impl<'a> Elab<'a> {
             let (holds, kind) = match t {
                 Ty::Num => (Holds::Num, "number"),
                 Ty::Text => (Holds::Text, "text"),
-                Ty::Group(_) => (Holds::Group, "group"),
+                Ty::List(_) => (Holds::List, "list"),
                 Ty::Tuple(_) => (Holds::Tuple(Box::new(t.clone())), "tuple"),
                 t if t.is_function() => (Holds::Fn(t.clone()), "function"),
-                t => return Err(format!("{n} would hold position {i} of {}, which is {t}: a variable holds a number, a text, a group, a function or a tuple", shown())),
+                t => return Err(format!("{n} would hold position {i} of {}, which is {t}: a variable holds a number, a text, a list, a function or a tuple", shown())),
             };
             if let Some(k) = self.local_kind(n).filter(|k| *k != kind) {
                 return Err(format!("{n} is a {k} variable, so it cannot hold position {i} of {}, which is {t}", shown()));
@@ -323,7 +323,7 @@ impl<'a> Elab<'a> {
             match &holds {
                 Holds::Num if !self.locals.iter().any(|l| l == n) => self.locals.push(n.to_string()),
                 Holds::Text if !self.texts.iter().any(|l| l == n) => self.texts.push(n.to_string()),
-                Holds::Group if !self.groups.iter().any(|g| g == n) => self.groups.push(n.to_string()),
+                Holds::List if !self.lists.iter().any(|g| g == n) => self.lists.push(n.to_string()),
                 Holds::Fn(t) => self.fns.push((n.to_string(), t.clone())),
                 Holds::Tuple(t) => self.tuples.push((n.to_string(), (**t).clone())),
                 _ => {}
@@ -418,7 +418,7 @@ impl<'a> Elab<'a> {
         let gives = match (&d.gives, &d.value) {
             (Some(t), _) => t.clone(),
             (None, Some(_)) => Ty::Num,
-            (None, None) => Ty::GROUP,
+            (None, None) => Ty::LIST,
         };
         Ok((self.call_of(&n, args, None)?, gives))
     }
@@ -439,7 +439,7 @@ impl<'a> Elab<'a> {
         match p {
             Pipe::Tuple(ps) => ps.iter().any(|(q, t)| match t {
                 Ty::Num => self.input_ty(q).is_some(),
-                Ty::Group(_) => !starts_with_value(q),
+                Ty::List(_) => !starts_with_value(q),
                 Ty::Text => matches!(q, Pipe::App(_, a) if a.is_empty()),
                 Ty::Tuple(_) => self.tuple_reads(q),
                 _ => matches!(q, Pipe::Index(..)) && self.tuple_reads(q),
@@ -465,11 +465,11 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse], bound: &mut Vec<
                     (Ty::Any, Pipe::Var(Slot::Param(i, n))) => {
                         let ty = params[*i].ty.clone().unwrap_or(Ty::Any);
                         let read = match &ty {
-                            Ty::Group(_) | Ty::Term(_) => group(n.clone()),
+                            Ty::List(_) | Ty::Term(_) => list(n.clone()),
                             t @ Ty::Tuple(_) => Pipe::Var(Slot::Local(n.clone(), Holds::Tuple(Box::new(t.clone())))),
                             _ => q.clone(),
                         };
-                        let ty = if ty == Ty::TERM { Ty::GROUP } else { ty };
+                        let ty = if ty == Ty::TERM { Ty::LIST } else { ty };
                         (read, ty)
                     }
                     (t, q) => {

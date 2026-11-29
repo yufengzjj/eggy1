@@ -3,14 +3,14 @@
 (def (f) id)
 (def (f n:num) (repeat n id))
 
-# expect error: f is defined before as (f g:group) group; a later definition replaces it only with the same signature, not (f n:num g:group) group
+# expect error: f is defined before as (f g:[term]) [term]; a later definition replaces it only with the same signature, not (f n:num g:[term]) [term]
 
 # ---
 (import "mba")
 (def (f) id)
 (def (f) size + 1)
 
-# expect error: size gives a number, not a group: (size t:term) num; a step calls a function that gives a group
+# expect error: size gives a number, not a list: (size t:term) num; a step calls a function that gives a list
 
 # ---
 (import "mba")
@@ -61,7 +61,7 @@
 (import "mba")
 (def (mba.prepass_steps n:num) id)
 
-# expect error: prepass_steps is defined before as (prepass_steps g:group) group; a later definition replaces it only with the same signature, not (prepass_steps n:num g:group) group
+# expect error: prepass_steps is defined before as (prepass_steps g:[term]) [term]; a later definition replaces it only with the same signature, not (prepass_steps n:num g:[term]) [term]
 
 # ---
 (import "mba")
@@ -73,35 +73,35 @@
 (import "mba")
 (def (f) (filter (same (main t))))
 
-# expect error: f reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: f reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
 (def (f) (t = id))
 (def (mba.prepass_steps) f | (filter (same (main t))))
 
-# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
 (def (f) id)
 (def (mba.prepass_steps) (f 1))
 
-# expect error: f takes 1 argument; | gives the last: (f g:group) group
+# expect error: f takes 1 argument; | gives the last: (f g:[term]) [term]
 
 # ---
 (import "mba")
 (def (f) id)
 (def (mba.prepass_steps) (if f id id))
 
-# expect error: f gives a group, not a number: (f g:group) group; an expression reads variables and number functions
+# expect error: f gives a list, not a number: (f g:[term]) [term]; an expression reads variables and number functions
 
 # ---
 (import "mba")
 (def (f) id)
 (def (mba.prepass_steps) f = 1)
 
-# expect error: f is a function and cannot be assigned: (f g:group) group
+# expect error: f is a function and cannot be assigned: (f g:[term]) [term]
 
 # ---
 (import "mba")
@@ -165,4 +165,4 @@
 (def (f) (t = id) | rewrite)
 (def (mba.prepass_steps) f)
 
-# expect warning: f: group variable t is bound and never read
+# expect warning: f: list variable t is bound and never read

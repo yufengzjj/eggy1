@@ -1,23 +1,23 @@
-# main and index pick an element of a group; a number function of none is an error, same gives 0 for none.
+# main and index pick an element of a list; a number function of none is an error, same gives 0 for none.
 (import "mba")
 (parse "(x ^ y) + 2*(x & y)") | t = id | (union id rewrite) | u = id | empty | e = id
-(print "the first:" (size (main t)) ((main t) | size) ((group.index 1 u) | size))
-(t | (print u (size (main t)) (size (group.index 0 u)) (size (group.index 1 u))))
-(t | main | (print (same (main t)) (same (main e)) (same (group.index 1 u)) (same (group.index 2 u)) (rewrite | main | (same (group.index 1 u)))))
+(print "the first:" (size (main t)) ((main t) | size) ((list.index 1 u) | size))
+(t | (print u (size (main t)) (size (list.index 0 u)) (size (list.index 1 u))))
+(t | main | (print (same (main t)) (same (main e)) (same (list.index 1 u)) (same (list.index 2 u)) (rewrite | main | (same (list.index 1 u)))))
 
 # expect stderr: the first: 9 9 3
-# expect stderr: ((x ^ y) + (2 * (x & y))), (x + y) 9 9 3
+# expect stderr: [((x ^ y) + (2 * (x & y))), (x + y)] 9 9 3
 # expect stderr: 1 0 0 0 1
-# expect value: group [(Add (Xor (Var "x") (Var "y")) (Mul (Num 2) (And (Var "x") (Var "y"))))]
+# expect value: [(Add (Xor (Var "x") (Var "y")) (Mul (Num 2) (And (Var "x") (Var "y"))))]
 
 # ---
 (import "mba")
-(parse "x") | t = id | (print (size (group.index 1 t)))
+(parse "x") | t = id | (print (size (list.index 1 t)))
 
-# expect error: size takes a term; its input is an empty group
+# expect error: size takes an element; its input is an empty list
 
 # ---
 (import "mba")
-(parse "x") | t = id | (print (size (group.index inf t)))
+(parse "x") | t = id | (print (size (list.index inf t)))
 
-# expect error: size takes a term; its input is an empty group
+# expect error: size takes an element; its input is an empty list

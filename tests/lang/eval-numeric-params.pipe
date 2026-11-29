@@ -1,18 +1,18 @@
-# Numeric parameters are evaluated once at the call, on the caller's group, in the frame the argument is written in.
+# Numeric parameters are evaluated once at the call, on the caller's list, in the frame the argument is written in.
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
-(def (with_budget n p:group->group) rewrites = n | p)
+(def (with_budget n p:[term]->[term]) rewrites = n | p)
 (def (c1) main | (with_budget 0 rewrite))
 sub | c1 | r = id | (print "the argument limits the rewrites:" r)
 (def (c2) main | (with_budget 8 rewrite))
 sub | c2 | r = id | (print "(with_budget 8 rewrite):" r)
 (def (c3) main | (with_budget inf rewrite))
 sub | c3 | r = id | (print "inf is an argument too:" r)
-(def (f4 n p:group->group) p | (filter (n == 7)))
+(def (f4 n p:[term]->[term]) p | (filter (n == 7)))
 (def (c4) main | (f4 size rewrite))
-sub | c4 | r = id | (print "evaluated once at the call, on the caller's group:" r)
-(def @inline (f5 n p:group->group) p | (filter (n == 7)))
+sub | c4 | r = id | (print "evaluated once at the call, on the caller's list:" r)
+(def @inline (f5 n p:[term]->[term]) p | (filter (n == 7)))
 (def (c5) main | (f5 size rewrite))
 sub | c5 | r = id | (print "also for an @inline function:" r)
 (def (f6 n p) (if (n == 9) p id))
@@ -39,12 +39,12 @@ sub | c10 | r = id | (print "(f10 7):" r)
 sub | c11 | r = id | (print "k is 6, under the size:" r)
 (def (c12) main | (f10 4))
 sub | c12 | r = id | (print "n is 4: the filter drops the input:" r)
-(def @inline (lim n p:group->group) split_runs = n | p)
+(def @inline (lim n p:[term]->[term]) split_runs = n | p)
 (def (c13) main | (lim 3 id) | (if (split_runs == 3) id empty))
 sub | c13 | r = id | (print "an @inline body shares the caller's sequence:" r)
 (def @inline (hold n) (s = id) | (filter (size == n)))
 (def (c14) main | rewrite | (hold 3) | (union id s))
-sub | c14 | r = id | (print "and its group variables:" r)
+sub | c14 | r = id | (print "and its list variables:" r)
 (def (c15) main | (hold 4) | s)
 sub | c15 | r = id | (print "(hold 4) | s:" r)
 (def @inline (i16 m p) p | (filter (m == 1)))
@@ -52,24 +52,24 @@ sub | c15 | r = id | (print "(hold 4) | s:" r)
 (def (c16) main | (f16 size))
 sub | c16 | r = id | (print "an argument of an @inline call reads the frame it is written in:" r)
 
-# expect stderr: the argument limits the rewrites: ((x | y) - (x & y))
-# expect stderr: (with_budget 8 rewrite): (x ^ y)
-# expect stderr: inf is an argument too: (x ^ y)
-# expect stderr: evaluated once at the call, on the caller's group: (x ^ y)
-# expect stderr: also for an @inline function: (x ^ y)
-# expect stderr: arithmetic in an argument: (x ^ y)
-# expect stderr: (inf - 1) is inf: (x ^ y)
-# expect stderr: a parameter in an argument is read in the caller's frame: ((x | y) - (x & y))
-# expect stderr: an argument reads the frame of the function it is written in, through two calls: (x ^ y)
-# expect stderr: (f10 7): (x ^ y), ((x | y) - (x & y))
-# expect stderr: k is 6, under the size: ((x | y) - (x & y))
-# expect stderr: n is 4: the filter drops the input: ((x | y) - (x & y))
-# expect stderr: an @inline body shares the caller's sequence: ((x | y) - (x & y))
-# expect stderr: and its group variables: (x ^ y), (x ^ y)
-# expect stderr: (hold 4) | s: ((x | y) - (x & y))
-# expect stderr: an argument of an @inline call reads the frame it is written in: ((x | y) - (x & y))
+# expect stderr: the argument limits the rewrites: [((x | y) - (x & y))]
+# expect stderr: (with_budget 8 rewrite): [(x ^ y)]
+# expect stderr: inf is an argument too: [(x ^ y)]
+# expect stderr: evaluated once at the call, on the caller's list: [(x ^ y)]
+# expect stderr: also for an @inline function: [(x ^ y)]
+# expect stderr: arithmetic in an argument: [(x ^ y)]
+# expect stderr: (inf - 1) is inf: [(x ^ y)]
+# expect stderr: a parameter in an argument is read in the caller's frame: [((x | y) - (x & y))]
+# expect stderr: an argument reads the frame of the function it is written in, through two calls: [(x ^ y)]
+# expect stderr: (f10 7): [(x ^ y), ((x | y) - (x & y))]
+# expect stderr: k is 6, under the size: [((x | y) - (x & y))]
+# expect stderr: n is 4: the filter drops the input: [((x | y) - (x & y))]
+# expect stderr: an @inline body shares the caller's sequence: [((x | y) - (x & y))]
+# expect stderr: and its list variables: [(x ^ y), (x ^ y)]
+# expect stderr: (hold 4) | s: [((x | y) - (x & y))]
+# expect stderr: an argument of an @inline call reads the frame it is written in: [((x | y) - (x & y))]
 # expect warning: c15: s does not use its input; the value of the step before is dropped
-# expect value: group [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
+# expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---
 (import "mba")

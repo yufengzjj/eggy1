@@ -14,27 +14,27 @@
 # ---
 # show is a term -> text function: its text goes to the next step, a text parameter or print.
 (import "mba")
-(def (shown g:group) g | main | show | parse)
+(def (shown g:[term]) g | main | show | parse)
 (def (said t:text) (print t))
 (parse "x + 0") | shown | main | (said (show main)) | (print (show main))
 
 # expect stderr: (x + 0)
 # expect stderr: (x + 0)
-# expect value: group [(Add (Var "x") (Num 0))]
+# expect value: [(Add (Var "x") (Num 0))]
 
 # ---
 (import "mba")
 (parse "x") | empty | main | show
 
-# expect error: show takes a term; its input is an empty group
+# expect error: show takes an element; its input is an empty list
 
 # ---
 # A call with all its arguments and only its input left gives a function value where there is no input.
 (import "mba")
-(def (h n g:group) g | (filter (size < n)))
+(def (h n g:[term]) g | (filter (size < n)))
 (print (repeat 2 rewrite) (h 4))
 
-# expect stderr: group->group group->group
+# expect stderr: [term]->[term] [term]->[term]
 
 # ---
 # A later top-level definition replaces the earlier one in its place: every reader sees it.
@@ -50,7 +50,7 @@ n = 3
 r = (parse "x")
 r = 5
 
-# expect error: r is a group variable, so it cannot hold a number: 5 gives a number
+# expect error: r is a list variable, so it cannot hold a number: 5 gives a number
 
 # ---
 # time_limit holds a deadline in the ms of clock.
@@ -60,10 +60,10 @@ time.time_limit = clock + 60000
 # expect stderr: 1 1
 
 # ---
-# An @inline call takes its group arguments by value, also passed on to another one.
+# An @inline call takes its list arguments by value, also passed on to another one.
 (import "mba")
-(def @inline (inner r:group) r | main)
-(def @inline (outer s:group) (inner s))
+(def @inline (inner r:[term]) r | main)
+(def @inline (outer s:[term]) (inner s))
 (parse "x + 0") | q = id | empty | (outer q) | show
 
 # expect value: (x + 0)

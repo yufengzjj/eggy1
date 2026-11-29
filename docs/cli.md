@@ -2,7 +2,7 @@
 
 `--passes` 的值是若干**项**。命令行把每一项写成程序源文本里的一项（下表），排在 `(import "mba")`、`-n`、`-m`、`-i` 的定义之后、化简的语句之前（《[管线语言](lang/README.md)》 第 1 节）；`NAME=VALUE`、`pipeline=P`、`off=a,b` 这样的项只是命令行的简写。
 
-`eggy1 run FILE.pipe` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`eggy1 run -e SOURCE` 执行一段源代码字符串，`eggy1 run -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数、文本照写，`inf` 写成 `inf`，组的每个元素按程序的 `num_type` 写成中缀、一行一个，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
+`eggy1 run FILE.pipe` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`eggy1 run -e SOURCE` 执行一段源代码字符串，`eggy1 run -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数、文本照写，`inf` 写成 `inf`，列表写成 `[a, b, ...]`，元素按程序的 `num_type` 写成中缀，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
 
 ## 1. 分项
 
@@ -27,7 +27,7 @@
 | `pre=a,b`、`pre+=a`、`pre-=a` | 预处理造哪些重建，对开关 `pre_NAME`（《[化简库的变量](lang-lib/variables.md)》 第 1 节）的定义（写成 `mba.pre_NAME = ...`）：`pre=a,b` 把 `pre_a`、`pre_b` 设成 1、其余 `pre_*` 设成 0，`pre+=a` 是 `pre_a = 1`，`pre-=a` 是 `pre_a = 0`；名字是 `unified no_wide split_bits halve_first over_products over_const_bitwise over_shared_bitwise halve_input unclustered` |
 | `schedule=...`、`schedule+=`、`schedule-=` | 每轮 egglog 的步骤，逗号分隔的 `run:RS`（back-off 调度）、`once:RS`、`sat:RS`（饱和），`RS` 是 `default-ruleset canonicalization constant-folding analysis identity-zero-element simplify` 之一 |
 
-各项按出现顺序成为程序的项；`schedule` 项没有语言的写法，由命令行直接改程序的调度。`--show-passes` 怎样写出 `def` 见《[函数定义](lang/functions.md)》 第 1 节。顶层的定义在表达式之前执行，那时程序还没有输入，所以读输入的 `split_runs=(vars main)*3` 报 `main has no input here`（要按输入算就写进管线里）；单独的 `vars` 在组上报错（《[求值](lang/evaluation.md)》 第 3、6 节）。
+各项按出现顺序成为程序的项；`schedule` 项没有语言的写法，由命令行直接改程序的调度。`--show-passes` 怎样写出 `def` 见《[函数定义](lang/functions.md)》 第 1 节。顶层的定义在表达式之前执行，那时程序还没有输入，所以读输入的 `split_runs=(vars main)*3` 报 `main has no input here`（要按输入算就写进管线里）；单独的 `vars` 在列表上报错（《[求值](lang/evaluation.md)》 第 3、6 节）。
 
 命令行的 `-n T`、`-m N`、`-i N`、`--trace` 也是程序里的定义（`mba.num_type = T`、`mba.restarts = N`、`mba.iter_limit = N`、`mba.trace = 1`），同样替换 `mba.pipe` 里的定义。
 
@@ -46,7 +46,7 @@ use_relate = 1
 max_leaves = 6
 semi_leaves = max_leaves
 rewrites = inf
-(def @inline (later seen:group->group) main | (prepass prepass_steps) | seen | (if minimal take_minimal (egglog "later")) | seen)
+(def @inline (later seen:[term]->[term]) main | (prepass prepass_steps) | seen | (if minimal take_minimal (egglog "later")) | seen)
 (def (pipeline)
   input = id
   | ...)

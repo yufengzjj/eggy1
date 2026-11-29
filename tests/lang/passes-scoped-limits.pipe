@@ -11,10 +11,10 @@ r3 = (t | (scope (lowbits_max_try = 1 | lowbits)))
 r4 = (t | (scope ((lowbits_max_try = 1 | lowbits) | lowbits)))
 (print r4)
 
-# expect stderr: x*x*x + x is even: 0
-# expect stderr: the assignment ends with its sequence: 0
-# expect stderr: with nothing enumerated nothing folds: (((x * (x * x)) + x) & 1)
-# expect stderr: 0
+# expect stderr: x*x*x + x is even: [0]
+# expect stderr: the assignment ends with its sequence: [0]
+# expect stderr: with nothing enumerated nothing folds: [(((x * (x * x)) + x) & 1)]
+# expect stderr: [0]
 
 # ---
 (import "mba")
@@ -29,10 +29,10 @@ r3 = (t | (scope ((poly_max_monos = 0 | id) | (best 1 id (poly_mba rewrite simba
 r4 = (t | (scope ((poly_max_monos = 0 | (best 1 id (poly_mba rewrite simba_steps))) | (best 1 id (poly_mba rewrite simba_steps)))))
 (print "the memo keeps the scopes apart:" r4)
 
-# expect stderr: (y * y)
-# expect stderr: no product is multiplied out: (((x + y) * (x + y)) - ((x * x) + (2 * (x * y))))
-# expect stderr: the assignment ends with its sequence: (y * y)
-# expect stderr: the memo keeps the scopes apart: (y * y)
+# expect stderr: [(y * y)]
+# expect stderr: no product is multiplied out: [(((x + y) * (x + y)) - ((x * x) + (2 * (x * y))))]
+# expect stderr: the assignment ends with its sequence: [(y * y)]
+# expect stderr: the memo keeps the scopes apart: [(y * y)]
 
 # ---
 (import "mba")
@@ -66,10 +66,10 @@ r3 = (t | (scope ((tfunc_max_size = 2 | id) | tfunc)))
 r4 = (t | (scope ((tfunc_max_size = 2 | tfunc) | tfunc)))
 (print "the tables keep the values apart:" r4)
 
-# expect stderr: (x & y)
-# expect stderr: no table entry is small enough: (x & -(x & -(x & y)))
-# expect stderr: the assignment ends with its sequence: (x & y)
-# expect stderr: the tables keep the values apart: (x & y)
+# expect stderr: [(x & y)]
+# expect stderr: no table entry is small enough: [(x & -(x & -(x & y)))]
+# expect stderr: the assignment ends with its sequence: [(x & y)]
+# expect stderr: the tables keep the values apart: [(x & y)]
 
 # ---
 (import "mba")

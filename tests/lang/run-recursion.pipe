@@ -54,7 +54,7 @@
 # ---
 (def (f) (f 1))
 
-# expect error: f takes 1 argument; | gives the last: (f g:group) group; f is called before its definition, where a call reads it by its head: a function that gives a group, its parameters of the types written
+# expect error: f takes 1 argument; | gives the last: (f g:[term]) [term]; f is called before its definition, where a call reads it by its head: a function that gives a list, its parameters of the types written
 
 # ---
 (import "mba")
@@ -65,7 +65,7 @@
 
 # ---
 (import "mba")
-(def (app p:group->group) p)
+(def (app p:[term]->[term]) p)
 (def (f) (app f))
 (parse "x") | f
 

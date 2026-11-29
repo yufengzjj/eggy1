@@ -1,11 +1,11 @@
 //! Foreign values: Rust values of a library that the language holds, passes and puts in
-//! groups without knowing what they are.
+//! lists without knowing what they are.
 
 use std::any::Any;
 use std::rc::Rc;
 
 /// A library's Rust type as a value of the language: `same` tells equal elements apart in
-/// groups (`distinct`, `first`), `show` writes one for `print`.
+/// lists (`distinct`, `first`), `show` writes one for `print`.
 pub trait Foreign: Any {
     fn same(&self, o: &Self) -> bool;
     fn show(&self) -> String;

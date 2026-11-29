@@ -1,42 +1,42 @@
-# Pipeline arguments are closures: they read and write the caller's group variables, run where they are called.
+# Pipeline arguments are closures: they read and write the caller's list variables, run where they are called.
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
 (def (f1 p) (t = id) | p | (union id t))
 (def (c1) main | t = id | rewrite | (f1 t))
-sub | c1 | r = id | (print "the argument reads the caller's group variable, the body its own:" r)
-(def (f2 p:group->group) p | empty)
+sub | c1 | r = id | (print "the argument reads the caller's list variable, the body its own:" r)
+(def (f2 p:[term]->[term]) p | empty)
 (def (c2) main | rewrite | s = empty | (f2 (s = id)) | s)
 sub | c2 | r = id | (print "and writes the caller's:" r)
-(def (g3 q:group->group) (u = id) | empty | q)
+(def (g3 q:[term]->[term]) (u = id) | empty | q)
 (def (h3 p) (u = id) | empty | (g3 (union u p)))
 (def (c3) main | t = id | rewrite | (h3 t))
 sub | c3 | r = id | (print "a parameter in an argument is the enclosing call's argument:" r)
-(def (f4 r:group p:group->group) p | r)
+(def (f4 r:[term] p:[term]->[term]) p | r)
 (def (c4) main | rewrite | t = id | (f4 t empty))
-sub | c4 | r = id | (print "a group parameter is the caller's group, by value:" r)
+sub | c4 | r = id | (print "a list parameter is the caller's list, by value:" r)
 (def (c6) main | tfunc)
 sub | c6 | r = id | (print "main | tfunc:" r)
-(def @inline (g7 r:group p:group->group) p | r)
+(def @inline (g7 r:[term] p:[term]->[term]) p | r)
 (def (c7) main | rewrite | s = id | (g7 s empty))
-sub | c7 | r = id | (print "an @inline function shares the caller's group variables:" r)
-(def @inline (g8 p:group->group) split_runs = 3 | p)
+sub | c7 | r = id | (print "an @inline function shares the caller's list variables:" r)
+(def @inline (g8 p:[term]->[term]) split_runs = 3 | p)
 (def (c8) main | (g8 id) | (if (split_runs == 3) id empty))
 sub | c8 | r = id | (print "and its sequence:" r)
-(def (g9 p:group->group) split_runs = 3 | p)
+(def (g9 p:[term]->[term]) split_runs = 3 | p)
 (def (c9) main | (g9 id) | (if (split_runs == 3) id empty))
 sub | c9 | r = id | (print "a def's assignment ends with its run:" r)
 
-# expect stderr: the argument reads the caller's group variable, the body its own: ((x | y) - (x & y)), (x ^ y)
-# expect stderr: and writes the caller's: (x ^ y)
-# expect stderr: a parameter in an argument is the enclosing call's argument: (x ^ y), ((x | y) - (x & y))
-# expect stderr: a group parameter is the caller's group, by value: (x ^ y)
-# expect stderr: main | tfunc: (x ^ y)
-# expect stderr: an @inline function shares the caller's group variables: (x ^ y)
-# expect stderr: and its sequence: ((x | y) - (x & y))
-# expect stderr: a def's assignment ends with its run: 
+# expect stderr: the argument reads the caller's list variable, the body its own: [((x | y) - (x & y)), (x ^ y)]
+# expect stderr: and writes the caller's: [(x ^ y)]
+# expect stderr: a parameter in an argument is the enclosing call's argument: [(x ^ y), ((x | y) - (x & y))]
+# expect stderr: a list parameter is the caller's list, by value: [(x ^ y)]
+# expect stderr: main | tfunc: [(x ^ y)]
+# expect stderr: an @inline function shares the caller's list variables: [(x ^ y)]
+# expect stderr: and its sequence: [((x | y) - (x & y))]
+# expect stderr: a def's assignment ends with its run: []
 # expect warning: f2: empty does not use its input; the value of the step before is dropped
 # expect warning: c2: s does not use its input; the value of the step before is dropped
-# expect warning: g3: group variable u is bound and never read
+# expect warning: g3: list variable u is bound and never read
 # expect warning: f4: r does not use its input; the value of the step before is dropped
-# expect value: group []
+# expect value: []

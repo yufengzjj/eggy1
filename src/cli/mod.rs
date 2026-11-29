@@ -166,15 +166,15 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-/// A program's value as `run` writes it: a group's elements in infix in the program's
-/// `num_type`, one per line.
+/// A program's value as `run` writes it: a list as `[a, b, ...]`, its elements in infix in the
+/// program's `num_type`.
 fn shown(v: &crate::lang::Value, ty: &str) -> String {
     use crate::lang::Value;
     match v {
         Value::Num(u64::MAX) => "inf".into(),
         Value::Num(n) => n.to_string(),
         Value::Text(t) => t.clone(),
-        Value::Group(g) => g.iter().map(|c| crate::egglog_to_infix(crate::cand::of(c).term(), &|n| crate::norm_const(n, ty))).collect::<Vec<_>>().join("\n"),
+        Value::List(g) => format!("[{}]", g.iter().map(|c| crate::egglog_to_infix(crate::cand::of(c).term(), &|n| crate::norm_const(n, ty))).collect::<Vec<_>>().join(", ")),
         Value::Fn(_) => "function".into(),
         Value::Foreign(o) => o.show(),
         Value::Tuple(vs) => format!("({})", vs.iter().map(|v| shown(v, ty)).collect::<Vec<_>>().join(", ")),

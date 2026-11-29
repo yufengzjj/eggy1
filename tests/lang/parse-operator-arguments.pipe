@@ -21,15 +21,15 @@ sub | c6 | r = id | (print "(f size / 2 rewrite):" r)
 sub | c7 | r = id | (print "(f size / 3 rewrite):" r)
 (print f)
 
-# expect stderr: (filter size < 5): (x ^ y)
-# expect stderr: the whole expression: (x ^ y)
-# expect stderr: (repeat 2 + 1 rewrite): (x ^ y)
-# expect stderr: (repeat 1 - 1 rewrite): ((x | y) - (x & y))
-# expect stderr: (repeat restarts - 1 again_rw): ((x | y) - (x & y))
-# expect stderr: (f size / 2 rewrite): (x ^ y)
-# expect stderr: (f size / 3 rewrite): ((x | y) - (x & y))
-# expect stderr: (f n:num p:group->group g:group) group
-# expect value: group [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
+# expect stderr: (filter size < 5): [(x ^ y)]
+# expect stderr: the whole expression: [(x ^ y)]
+# expect stderr: (repeat 2 + 1 rewrite): [(x ^ y)]
+# expect stderr: (repeat 1 - 1 rewrite): [((x | y) - (x & y))]
+# expect stderr: (repeat restarts - 1 again_rw): [((x | y) - (x & y))]
+# expect stderr: (f size / 2 rewrite): [(x ^ y)]
+# expect stderr: (f size / 3 rewrite): [((x | y) - (x & y))]
+# expect stderr: (f n:num p:[term]->[term] g:[term]) [term]
+# expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---
 # Printed back with the expression arguments in parentheses.
@@ -39,4 +39,4 @@ mba.restarts = 2
 (parse "x") | k
 
 # expect warning: k: split_runs = ((filter (size > 0 && !mixed)) | (repeat (restarts - 1) rewrite) | main | size) ends its sequence and changes nothing
-# expect value: group [(Var "x")]
+# expect value: [(Var "x")]

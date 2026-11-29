@@ -1,4 +1,4 @@
-//! The terms the pipelines run on, the element type of the language's groups.
+//! The terms the pipelines run on, the element type of the language's lists.
 
 use crate::eval::{Term, parse, show, size};
 use crate::lang::value::{Foreign, Obj};
@@ -81,10 +81,10 @@ impl Cand {
     }
 }
 
-/// The term an element of a group is.
+/// The term an element of a list is.
 #[inline]
 pub fn of(o: &Obj) -> &Cand {
-    o.get::<Cand>().expect("a group holds terms")
+    o.get::<Cand>().expect("a list holds terms")
 }
 
 /// The tree of the element `o`, taken without a copy where nothing else holds it.

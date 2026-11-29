@@ -2,7 +2,7 @@
 //! parameters inferred from the body, and their calls with the arguments put in place.
 
 use super::ast::{Fun, Holds, Pipe, Slot, WIDTH, piped, pretty_at, show, show_expr, starts_with_value, value_ty};
-use super::elab::{Elab, Items, Stages, group, number_seq, seq_of};
+use super::elab::{Elab, Items, Stages, list, number_seq, seq_of};
 use super::names::{get, step as resolve};
 
 use super::infer::ParamUse;
@@ -27,9 +27,9 @@ pub struct Def {
     /// sequence.
     pub inline: bool,
     pub flat: bool,
-    /// The last parameter when it is the group the body starts from (`(def (f p g) g | ...)`),
-    /// bound to the step's group; `None` where the body runs on the input as it is (the input
-    /// left implicit) or reads no group input.
+    /// The last parameter when it is the list the body starts from (`(def (f p g) g | ...)`),
+    /// bound to the step's list; `None` where the body runs on the input as it is (the input
+    /// left implicit) or reads no list input.
     pub input: Option<String>,
     /// A call takes the step's input: the body does not start with a value, or starts from
     /// `input`, or is an expression that reads the input.
@@ -46,7 +46,7 @@ pub struct Def {
     pub implicit: Option<super::types::Ty>,
     /// The type of the tuple or the function value the body gives (`body` then is that tuple,
     /// a call that gives the function value or a pipeline that ends in one); `None` for a
-    /// function that gives a group or a number.
+    /// function that gives a list or a number.
     pub gives: Option<super::types::Ty>,
     /// `@timed`: a call past the time limit is skipped and gives its input.
     pub timed: bool,
@@ -78,28 +78,28 @@ impl Def {
         self.slot.is_some() && !self.inline
     }
 
-    /// Whether a run of its body alone is a call: no parameters, no input, candidates.
+    /// Whether a run of its body alone is a call: no parameters, no input, a list.
     pub fn bare(&self) -> bool {
         self.params.is_empty() && self.input.is_none() && self.value.is_none() && self.gives.is_none()
     }
 
-    /// Whether a call has its own copy of the body: an `inline` one with a group or term
+    /// Whether a call has its own copy of the body: an `inline` one with a list or term
     /// parameter or an input, which it binds under names of its own in the caller's run.
     pub fn has_names(&self) -> bool {
-        self.inline && (self.params.iter().any(|p| matches!(p.ty, Ty::Group(_) | Ty::Term(_))) || self.input.is_some())
+        self.inline && (self.params.iter().any(|p| matches!(p.ty, Ty::List(_) | Ty::Term(_))) || self.input.is_some())
     }
 
-    /// The group variables bound when the body starts: the group parameters and the input.
+    /// The list variables bound when the body starts: the list parameters and the input.
     pub fn bound(&self) -> Vec<String> {
-        let groups = self.params.iter().filter(|p| matches!(p.ty, super::types::Ty::Group(_) | super::types::Ty::Term(_) | super::types::Ty::Tuple(_))).map(|p| p.name.clone());
-        groups.chain(self.input.clone()).collect()
+        let lists = self.params.iter().filter(|p| matches!(p.ty, super::types::Ty::List(_) | super::types::Ty::Term(_) | super::types::Ty::Tuple(_))).map(|p| p.name.clone());
+        lists.chain(self.input.clone()).collect()
     }
 }
 
 /// The `Def` an `App` calls, and its body with the name arguments in place of the name
 /// parameters. The `App`'s arguments are one per parameter, as its type reads it: a name as
-/// `Pipe::Name`, a group variable of the caller (passed by value) as its read, a pipeline,
-/// or an expression evaluated once at the call on the caller's candidates.
+/// `Pipe::Name`, a list variable of the caller (passed by value) as its read, a pipeline,
+/// or an expression evaluated once at the call on the caller's list.
 #[derive(Debug)]
 pub struct Call {
     pub def: std::sync::Arc<Def>,
@@ -164,11 +164,11 @@ pub struct Named {
     /// The function `(def (NAME ...) p)` defines.
     pub def: Option<Arc<Def>>,
     /// For an `@inline` function put in place whose body starts from its last parameter, a
-    /// group: that parameter, which a call gives or leaves to the step's input (`main`).
+    /// list: that parameter, which a call gives or leaves to the step's input (`main`).
     pub input: Option<String>,
     /// The signature of the function.
     pub sig: Sig,
-    /// The signature its arguments are read by: every parameter, then a group input.
+    /// The signature its arguments are read by: every parameter, then a list input.
     pub reading: Sig,
 }
 
@@ -249,7 +249,7 @@ pub struct Definition {
     pub params: Vec<Param>,
     pub pipe: Pipe,
     pub flat: bool,
-    /// The last parameter when it is the group input, not among `params`.
+    /// The last parameter when it is the list input, not among `params`.
     pub input: Option<String>,
     /// A call takes the step's input.
     pub step: bool,
@@ -307,7 +307,7 @@ pub fn parse_definition(s: &str, defs: &Defs, used: &mut Vec<String>) -> Result<
 }
 
 /// The function a `(def ...)` item declares by its head alone, at `slot`, for the calls read
-/// before its body: one that gives a group, as a step. `None` for an `@inline`
+/// before its body: one that gives a list, as a step. `None` for an `@inline`
 /// one and one with a parameter without a type.
 pub(crate) fn declared(h: &Head, slot: usize) -> Option<Def> {
     if h.kind != DefKind::Run || h.types.iter().any(|t| t.is_none() || *t == Some(Ty::TERM)) {
@@ -380,8 +380,8 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
     }
     let mut p = Elab::new(toks, defs);
     p.params = params.iter().zip(types).map(|(name, ty)| ParamUse { name: name.clone(), annotated: ty.is_some(), ty: ty.clone(), uses: 0 }).collect();
-    // A definition of a function that gives a group again reads a pipeline of them.
-    let candidates = defs.get_full(&full).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_none());
+    // A definition of a function that gives a list again reads a pipeline of them.
+    let gives_list = defs.get_full(&full).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_none());
     let ss = Stages::of(&item.body);
     let x = &ss.at(0)[0];
     let single = ss.len() == 1 && ss.at(0).len() == 1;
@@ -391,17 +391,17 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
             false => None,
         };
         let (value, indexed) = match indexed {
-            Some((e, Ty::Num)) if !candidates => (Some(e), None),
+            Some((e, Ty::Num)) if !gives_list => (Some(e), None),
             Some(i) => (None, Some(i)),
-            None if !candidates && single && p.text_item(x) => (Some(p.text_value(x)?), None),
-            None if !candidates && single && p.value_body(x) => (Some(p.expr(x)?), None),
+            None if !gives_list && single && p.text_item(x) => (Some(p.text_value(x)?), None),
+            None if !gives_list && single && p.value_body(x) => (Some(p.expr(x)?), None),
             None => (None, None),
         };
         if let Some(v) = value.as_ref().filter(|_| kind == DefKind::Inline) {
             return Err(format!("{what}: a function that gives {} is a run of its own, so it cannot be @inline", if p.is_text(v) { "a text" } else { "a number" }));
         }
         let implicit = value.as_ref().and_then(|e| p.input_ty(e));
-        let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Term(_) | Ty::Group(_))));
+        let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Term(_) | Ty::List(_))));
         let (pipe, flat, tail, lead) = match (value.as_ref(), indexed) {
             (Some(_), _) => (Pipe::id(), false, None, None),
             (None, Some((e, t))) => (p.index_step(e, t)?, false, None, None),
@@ -409,15 +409,15 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
             () if lead => {
                 let g = x.name().unwrap().to_string();
                 p.count_param(&g);
-                let first = vec![group(g.clone())];
+                let first = vec![list(g.clone())];
                 let (stages, tail) = if ss.len() == 1 { (first, None) } else { p.stages(ss.from(1), first)? };
-                if let (true, Some(e)) = (candidates, &tail) {
-                    return Err(format!("{} | {} gives a number, not a group: a pipeline that ends in a number goes where a number does, as in x = (a | size)", super::ast::show(&seq_of(stages)), super::ast::show_expr(e, 1)));
+                if let (true, Some(e)) = (gives_list, &tail) {
+                    return Err(format!("{} | {} gives a number, not a list: a pipeline that ends in a number goes where a number does, as in x = (a | size)", super::ast::show(&seq_of(stages)), super::ast::show_expr(e, 1)));
                 }
-                let flat = !candidates && kind != DefKind::Run && stages.len() > 1;
+                let flat = !gives_list && kind != DefKind::Run && stages.len() > 1;
                 (seq_of(stages), flat, tail, Some(g))
             }
-            () if candidates => (p.pipe(ss)?, false, None, None),
+            () if gives_list => (p.pipe(ss)?, false, None, None),
             () => {
                 let (stages, tail) = p.stages(ss, Vec::new())?;
                 let flat = kind != DefKind::Run && stages.len() > 1;
@@ -456,14 +456,14 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
         return Err(format!("{what}: a function that gives {gives} is a run of its own, so it cannot be @inline"));
     }
     let implicit = match &tuple {
-        Some(_) => p.tuple_reads(&pipe).then_some(Ty::GROUP),
+        Some(_) => p.tuple_reads(&pipe).then_some(Ty::LIST),
         None => implicit,
     };
     let value_param = |q: &Pipe| matches!(q, Pipe::Var(Slot::Param(i, _)) if matches!(p.params[*i].ty, Some(Ty::Num | Ty::Text)));
     let starts = starts_with_value(&pipe) || value_param(&pipe) || matches!(&pipe, Pipe::Seq(ps) if ps.first().is_some_and(value_param));
-    // The last parameter is the input where it is a group the body starts from or reads.
+    // The last parameter is the input where it is a list the body starts from or reads.
     let input = match p.params.last() {
-        Some(u) if (value.is_some() || tuple.is_some() || starts) && u.ty == Some(Ty::GROUP) || lead.is_some() => Some(u.name.clone()),
+        Some(u) if (value.is_some() || tuple.is_some() || starts) && u.ty == Some(Ty::LIST) || lead.is_some() => Some(u.name.clone()),
         _ => None,
     };
     let implicit = match p.params.last().and_then(|u| u.ty.clone()) {
@@ -478,11 +478,11 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
         value = Some(number_seq(std::mem::replace(&mut pipe, Pipe::id()), e));
     }
     let vty = if value.as_ref().is_some_and(|e| p.is_text(e)) { Ty::Text } else { Ty::Num };
-    // A call skipped past the time limit gives what it takes: its group input, or the tuple
+    // A call skipped past the time limit gives what it takes: its list input, or the tuple
     // its last parameter takes.
     let takes_tuple = tuple.as_ref().is_some_and(|t| t.positions().is_some()) && p.params.last().and_then(|u| u.ty.as_ref()) == tuple.as_ref();
     if timed && (value.is_some() || tuple.is_some() && !takes_tuple) {
-        return Err(format!("{what}: @timed is for a function that gives what it takes, which a call past the time limit gives instead: a group, or the tuple its last parameter takes"));
+        return Err(format!("{what}: @timed is for a function that gives what it takes, which a call past the time limit gives instead: a list, or the tuple its last parameter takes"));
     }
     let mut params = std::mem::take(&mut p.params);
     if input.is_some() {
@@ -519,15 +519,15 @@ impl<'a> Elab<'a> {
     }
 }
 
-/// The signature of a function `(def (NAME PARAM ...) p)`: its parameters, then the
-/// candidates.
+/// The signature of a function `(def (NAME PARAM ...) p)`: its parameters, then the list
+/// it takes and gives.
 pub fn def_sig(name: &str, params: &[Param]) -> Sig {
     Sig {
         name: name.into(),
         module: String::new(),
         params: params.to_vec(),
-        input: Some(Param { name: "g".into(), ty: Ty::GROUP, rep: Rep::One }),
-        result: Ty::GROUP,
+        input: Some(Param { name: "g".into(), ty: Ty::LIST, rep: Rep::One }),
+        result: Ty::LIST,
         timed: false,
         doc: String::new(),
     }
@@ -540,7 +540,7 @@ fn def_head(d: &Def) -> String {
         Ty::Num | Ty::Text => p.name.clone(),
         t => format!("{}:{t}", p.name),
     });
-    let input = d.input.as_ref().map(|g| format!("{g}:{}", d.implicit.clone().unwrap_or(Ty::GROUP)));
+    let input = d.input.as_ref().map(|g| format!("{g}:{}", d.implicit.clone().unwrap_or(Ty::LIST)));
     let head = std::iter::once(super::names::shown_defined(&d.module, &d.name)).chain(params).chain(input).collect::<Vec<_>>().join(" ");
     let attrs = [(d.inline, "@inline "), (d.timed, "@timed ")];
     let attrs: String = attrs.iter().filter(|(on, _)| *on).map(|(_, a)| *a).collect();
@@ -574,7 +574,7 @@ fn def_body(d: &Def, s: String) -> String {
 }
 
 /// The body of a call of an `@inline` function with its pipeline arguments in place, as the
-/// checks of group variables and assignments see it.
+/// checks of list variables and assignments see it.
 pub fn expand<'c>(c: &'c Call, args: &[Pipe]) -> std::borrow::Cow<'c, Pipe> {
     let pipes = args.iter().zip(&c.def.params).map(|(a, p)| p.ty.is_step().then_some(a)).collect();
     let s = Subst { owned: Vec::new(), pipes, runs: false };
@@ -584,7 +584,7 @@ pub fn expand<'c>(c: &'c Call, args: &[Pipe]) -> std::borrow::Cow<'c, Pipe> {
     }
 }
 
-/// The body of a call of `def` with `args`: for an `@inline` one with group or term
+/// The body of a call of `def` with `args`: for an `@inline` one with list or term
 /// parameters or an input, its own copy that binds them first.
 pub(crate) fn instance(def: &Def, args: &[Pipe]) -> Result<Arc<Pipe>, String> {
     if !def.has_names() {
@@ -593,22 +593,22 @@ pub(crate) fn instance(def: &Def, args: &[Pipe]) -> Result<Arc<Pipe>, String> {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let fresh = |g: &str| format!("{g}#{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let mut s = Subst { owned: Vec::new(), pipes: vec![None; def.params.len()], runs: true };
-    // An `@inline` call shares the caller's group variables, so its input and group arguments
+    // An `@inline` call shares the caller's list variables, so its input and list arguments
     // are copied under names of its own there.
     let mut binds = Vec::new();
     if let Some(g) = &def.input {
         let n = fresh(g);
         s.owned.push((g.clone(), n.clone()));
-        binds.push(Pipe::Bind(Slot::Local(n, Holds::Group), Arc::new(Pipe::id())));
+        binds.push(Pipe::Bind(Slot::Local(n, Holds::List), Arc::new(Pipe::id())));
     }
-    for (p, a) in def.params.iter().zip(args).filter(|(p, _)| matches!(p.ty, Ty::Group(_) | Ty::Term(_))) {
+    for (p, a) in def.params.iter().zip(args).filter(|(p, _)| matches!(p.ty, Ty::List(_) | Ty::Term(_))) {
         let n = fresh(&p.name);
         s.owned.push((p.name.clone(), n.clone()));
         let value = match p.ty {
-            Ty::Term(_) => Pipe::Seq(vec![a.clone(), Pipe::app("group.index", vec![Pipe::Num(0)])]),
+            Ty::Term(_) => Pipe::Seq(vec![a.clone(), Pipe::app("list.index", vec![Pipe::Num(0)])]),
             _ => a.clone(),
         };
-        binds.push(Pipe::Bind(Slot::Local(n, Holds::Group), Arc::new(value)));
+        binds.push(Pipe::Bind(Slot::Local(n, Holds::List), Arc::new(value)));
     }
     let body = s.pipe(&def.body)?;
     Ok(Arc::new(match body {
@@ -617,7 +617,7 @@ pub(crate) fn instance(def: &Def, args: &[Pipe]) -> Result<Arc<Pipe>, String> {
     }))
 }
 
-/// What a copy of a body puts in place: group variables renamed, and by parameter position
+/// What a copy of a body puts in place: list variables renamed, and by parameter position
 /// the pipeline arguments (`expand`). `runs`: the copy runs, so it is made whole, each term at
 /// an address of its own (memo keys hold the addresses of function arguments), and its calls
 /// get their `direct` bodies; else it is only read by the checks.
@@ -640,14 +640,14 @@ impl<'s> Subst<'s> {
     fn touches(&self, p: &Pipe) -> bool {
         let one = |q: &Pipe| self.touches(q);
         match p {
-            Pipe::Name(n) | Pipe::Var(Slot::Local(n, Holds::Group)) => self.renamed(n).is_some(),
+            Pipe::Name(n) | Pipe::Var(Slot::Local(n, Holds::List)) => self.renamed(n).is_some(),
             Pipe::Var(Slot::Param(i, _)) => self.pipes.get(*i).copied().flatten().is_some(),
             Pipe::App(Fun::Def(c), args) if args.len() < c.def.params.len() => false,
             Pipe::App(_, ps) => ps.iter().any(one),
             Pipe::Seq(ps) => ps.iter().any(one),
             Pipe::Tuple(ps) => ps.iter().any(|(q, _)| one(q)),
-            Pipe::Unpack(slots, q) => slots.iter().any(|x| matches!(x, Slot::Local(n, Holds::Group) if self.renamed(n).is_some())) || one(q),
-            Pipe::Bind(Slot::Local(n, Holds::Group), q) => self.renamed(n).is_some() || one(q),
+            Pipe::Unpack(slots, q) => slots.iter().any(|x| matches!(x, Slot::Local(n, Holds::List) if self.renamed(n).is_some())) || one(q),
+            Pipe::Bind(Slot::Local(n, Holds::List), q) => self.renamed(n).is_some() || one(q),
             Pipe::Index(q, _) | Pipe::Bind(_, q) | Pipe::FnValue(q) => one(q),
             Pipe::Apply(a) => match &a.head {
                 super::ast::Head::Call { call, written, .. } => one(call) || one(written),
@@ -673,7 +673,7 @@ impl<'s> Subst<'s> {
         let all = |ps: &[Pipe]| ps.iter().map(|q| self.pipe(q)).collect::<Result<Vec<_>, String>>();
         Ok(match p {
             Pipe::Name(n) => Pipe::Name(self.name(n)),
-            Pipe::Var(Slot::Local(n, Holds::Group)) => group(self.name(n)),
+            Pipe::Var(Slot::Local(n, Holds::List)) => list(self.name(n)),
             Pipe::Var(Slot::Param(i, _)) => self.pipes.get(*i).copied().flatten().map_or_else(|| p.clone(), Pipe::clone),
             Pipe::App(f @ (Fun::Builtin(_) | Fun::Op(..)), args) => Pipe::App(f.clone(), all(args)?.into()),
             Pipe::App(Fun::Def(c), args) if args.len() < c.def.params.len() => p.clone(),
@@ -683,12 +683,12 @@ impl<'s> Subst<'s> {
             Pipe::Index(q, i) => Pipe::Index(Arc::new(self.pipe(q)?), *i),
             Pipe::Unpack(slots, q) => {
                 let slots = slots.iter().map(|x| match x {
-                    Slot::Local(n, Holds::Group) => Slot::Local(self.name(n), Holds::Group),
+                    Slot::Local(n, Holds::List) => Slot::Local(self.name(n), Holds::List),
                     x => x.clone(),
                 });
                 Pipe::Unpack(slots.collect(), Arc::new(self.pipe(q)?))
             }
-            Pipe::Bind(Slot::Local(n, Holds::Group), q) => Pipe::Bind(Slot::Local(self.name(n), Holds::Group), Arc::new(self.pipe(q)?)),
+            Pipe::Bind(Slot::Local(n, Holds::List), q) => Pipe::Bind(Slot::Local(self.name(n), Holds::List), Arc::new(self.pipe(q)?)),
             Pipe::Bind(x, q) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?)),
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
             Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| self.pipe(q))?)),
@@ -712,7 +712,7 @@ impl<'s> Subst<'s> {
 /// The body of the `@inline` call of `def` with `args` with each argument in place of its
 /// parameter, where running it in the caller's run is the same as the call: numbers and texts
 /// written as literals, variables that only assignments change and none in the body or an
-/// argument does, group variables that neither the body nor an argument binds or names,
+/// argument does, list variables that neither the body nor an argument binds or names,
 /// pipelines that are not function values or arguments given to one, and the input only where
 /// the body starts from it and reads it nowhere else. `None` otherwise.
 fn direct(def: &Def, args: &[Pipe]) -> Option<Arc<Pipe>> {
@@ -725,7 +725,7 @@ fn direct(def: &Def, args: &[Pipe]) -> Option<Arc<Pipe>> {
         match (&p.ty, a) {
             (Ty::Num, Pipe::Num(_)) | (Ty::Text, Pipe::Text(_)) => s.pipes[i] = Some(a),
             (Ty::Num, Pipe::Var(Slot::Global(j))) if !matches!(super::vars::kind(*j), super::vars::VarKind::Budget | super::vars::VarKind::Deadline) && !assigned(*j) => s.pipes[i] = Some(a),
-            (Ty::Group(_), Pipe::Var(Slot::Local(r, Holds::Group))) => {
+            (Ty::List(_), Pipe::Var(Slot::Local(r, Holds::List))) => {
                 if names(&def.body, r, *r != p.name) || args.iter().any(|q| names(q, r, false)) {
                     return None;
                 }
@@ -743,7 +743,7 @@ fn direct(def: &Def, args: &[Pipe]) -> Option<Arc<Pipe>> {
         Some(g) => {
             let Pipe::Seq(ps) = &*def.body else { return None };
             let rest = match ps.split_first() {
-                Some((Pipe::Var(Slot::Local(n, Holds::Group)), rest)) if n == g && !rest.iter().any(|q| names(q, g, true)) => rest,
+                Some((Pipe::Var(Slot::Local(n, Holds::List)), rest)) if n == g && !rest.iter().any(|q| names(q, g, true)) => rest,
                 _ => return None,
             };
             match rest {
@@ -795,15 +795,15 @@ fn any_of<'p>(mut ps: impl Iterator<Item = &'p Pipe>, bodies: bool, f: &mut dyn 
     ps.any(|q| any(q, bodies, f))
 }
 
-/// Whether the expression `e` runs steps: a pipeline other than a group value inside it.
+/// Whether the expression `e` runs steps: a pipeline other than a list value inside it.
 pub fn has_steps(e: &Pipe) -> bool {
-    let group = |p: &Pipe| matches!(p, Pipe::Var(Slot::Local(_, Holds::Group)));
+    let list = |p: &Pipe| matches!(p, Pipe::Var(Slot::Local(_, Holds::List)));
     match e {
-        Pipe::Seq(ps) => !matches!(&ps[..ps.len() - 1], [g] if group(g)) || has_steps(&ps[ps.len() - 1]),
+        Pipe::Seq(ps) => !matches!(&ps[..ps.len() - 1], [g] if list(g)) || has_steps(&ps[ps.len() - 1]),
         Pipe::App(f, args) => args.iter().enumerate().any(|(i, a)| match f.param_ty(args, i) {
             Some(t) if !t.is_step() => has_steps(a),
             _ if a.picks() => has_steps(a),
-            _ => !group(a),
+            _ => !list(a),
         }),
         _ => false,
     }

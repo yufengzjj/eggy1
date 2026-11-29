@@ -1,7 +1,7 @@
 # The module term: the functions of the host's element type, a term, which the host
 # registers and every program opens.
 
-# The node count; (size (main r)) of the first element of the group variable r.
+# The node count; (size (main r)) of the first element of the list variable r.
 (extern (size t:term) num)
 
 # The number of variables.
@@ -28,8 +28,8 @@
 # 1 when the term is r, as in (same (main r) main); 0 when r is none.
 (extern (same r:term? t:term) num)
 
-# The expression s, infix or an egglog term, read in the type num_type: a group of one term.
-(extern (parse s:text) group)
+# The expression s, infix or an egglog term, read in the type num_type: a list of one term.
+(extern (parse s:text) [term])
 
 # The term as infix, its constants written as the type num_type prints them.
 (extern (show t:term) text)

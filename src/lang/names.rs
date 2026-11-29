@@ -12,7 +12,7 @@ pub const PROGRAM: &str = "program";
 
 /// The modules every program opens: the language's and the one the host registers for its
 /// element type.
-pub const CORE: [&str; 7] = ["group", "pipe", "tuple", "num", "io", "time", "term"];
+pub const CORE: [&str; 7] = ["list", "pipe", "tuple", "num", "io", "time", "term"];
 
 /// The forms that have a name in a module, which the reader reads by their own rules:
 /// `(tuple.index i t)`, whose type is that of the position `i` written.

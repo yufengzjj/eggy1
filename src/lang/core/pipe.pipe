@@ -1,24 +1,24 @@
 # The module pipe: the language's combinators of pipelines (docs/lang-lib/builtins.md).
 # Every program opens it.
 
-# The group unchanged.
-(extern (id g:group) group)
+# The list unchanged.
+(extern (id g:[term]) [term])
 
-# Every pipeline on the same input, their groups joined in order.
-(extern (union p:group->group... g:group) group)
+# Every pipeline on the same input, their lists joined in order.
+(extern (union p:[term]->[term]... g:[term]) [term])
 
 # The first result that is not empty and differs from the input, else the input.
-(extern @timed (first p:group->group... g:group) group)
+(extern @timed (first p:[term]->[term]... g:[term]) [term])
 
 # a where c holds for the input, else b.
-(extern @timed (if c:group->num a:group->group b:group->group g:group) group)
+(extern @timed (if c:[term]->num a:[term]->[term] b:[term]->[term] g:[term]) [term])
 
 # p repeated while it changes the first element, at most n times; rest after the n-th when
 # that one still changed it.
-(def (repeat_then n:num p:group->group rest:group->group)
+(def (repeat_then n:num p:[term]->[term] rest:[term]->[term])
   (if (n > 0)
     (old = id | p | (if ((any 1) && (same (main old) main)) id (if (n > 1) (repeat_then (n - 1) p rest) rest)))
     rest))
 
 # p repeated while it changes the first element, at most n times.
-(def (repeat n:num p:group->group) (repeat_then n p id))
+(def (repeat n:num p:[term]->[term]) (repeat_then n p id))

@@ -1,5 +1,5 @@
 //! The built-in functions of the pipeline language that run the passes of the simplification:
-//! the passes over one term, the pre-pass, egglog rounds, polish, the conditions on candidates,
+//! the passes over one term, the pre-pass, egglog rounds, polish, the conditions on terms,
 //! and the combinators that count stats or need a `linear_mba::Ctx`.
 
 use crate::{linear_mba, minimal, stats};
@@ -54,26 +54,26 @@ fn term_num(f: impl Fn(&Cand, &Env) -> u64 + Send + Sync + 'static) -> Impl {
 /// by name.
 pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
     vec![
-        ("scope", Impl::group(scope)),
-        ("best", Impl::group(best)),
-        ("retry", Impl::group(retry)),
-        ("same", Impl::num(|a, set, env| set.first().zip(env.group_of(&a[0], set).first()).is_some_and(|(m, c)| c.same(m)) as u64)),
+        ("scope", Impl::list(scope)),
+        ("best", Impl::list(best)),
+        ("retry", Impl::list(retry)),
+        ("same", Impl::num(|a, set, env| set.first().zip(env.list_of(&a[0], set).first()).is_some_and(|(m, c)| c.same(m)) as u64)),
         ("used", Impl::value(|a, i, env| used(a, i.vec(), env))),
-        ("regions", Impl::group(regions)),
-        ("again", Impl::group(again)),
-        ("tag", Impl::group(tag)),
-        ("origin", Impl::group(origin)),
-        ("label", Impl::group(label)),
+        ("regions", Impl::list(regions)),
+        ("again", Impl::list(again)),
+        ("tag", Impl::list(tag)),
+        ("origin", Impl::list(origin)),
+        ("label", Impl::list(label)),
         ("prepass", Impl::join(prepass)),
-        ("egglog", Impl::group(egglog)),
-        ("take_minimal", Impl::group(take_minimal)),
-        ("polish", Impl::group(polish)),
+        ("egglog", Impl::list(egglog)),
+        ("take_minimal", Impl::list(take_minimal)),
+        ("polish", Impl::list(polish)),
         ("reprint", Impl::join(|_, m, _| reprint(m))),
-        ("settle", Impl::group(settle)),
-        ("parse", Impl::value(|a, i, env| parse_text(&env.text_of(&a[0], i.slice())?).map(Value::Group))),
+        ("settle", Impl::list(settle)),
+        ("parse", Impl::value(|a, i, env| parse_text(&env.text_of(&a[0], i.slice())?).map(Value::List))),
         ("show", Impl::value(|_, i, _| Ok(Value::Text(i.slice()[0].show())))),
-        ("within", Impl::group(|_, set, _| Ok(if crate::lang::vars::get(crate::rust_vars::REWRITES) > 0 { set } else { Vec::new() }))),
-        ("pre_done", Impl::group(pre_done)),
+        ("within", Impl::list(|_, set, _| Ok(if crate::lang::vars::get(crate::rust_vars::REWRITES) > 0 { set } else { Vec::new() }))),
+        ("pre_done", Impl::list(pre_done)),
         ("size", term_num(|m, _| m.size() as u64)),
         ("vars", term_num(|m, _| stats::shape(m.tree()).vars as u64)),
         ("depth", term_num(|m, _| stats::shape(m.tree()).depth as u64)),
@@ -218,13 +218,13 @@ fn put_used(env: &Env, bits: u8) {
     with_ctx(env, |c| c.swap_used(bits));
 }
 
-/// `(p's group, the bits of clustered (1) and wide_blocks (2) whose forms a pass kept while p ran)`.
+/// `(p's list, the bits of clustered (1) and wide_blocks (2) whose forms a pass kept while p ran)`.
 fn used(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Result<Value, crate::lang::Error> {
     let outer = take_used(env);
     let out = go(&args[0], set, env);
     let bits = take_used(env);
     put_used(env, outer | bits);
-    Ok(Value::Tuple(Rc::from([Value::Group(out?), Value::Num((bits & !GIVEN) as u64)])))
+    Ok(Value::Tuple(Rc::from([Value::List(out?), Value::Num((bits & !GIVEN) as u64)])))
 }
 
 fn tag(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
@@ -367,7 +367,7 @@ fn retry(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
 }
 
 /// A function of the language that a pass runs on parts of its term: the argument of a
-/// parameter such as `sub` in `(relate sub:group->group t:term) term`, resolved where the pass is
+/// parameter such as `sub` in `(relate sub:[term]->[term] t:term) term`, resolved where the pass is
 /// called.
 pub(crate) struct Sub<'a> {
     /// Tells functions apart in memo keys: the definition run, or the term written; `None` for
@@ -463,7 +463,7 @@ impl<'a> Sub<'a> {
         Sub::new(arg, Some(&env.lex.borrow()), env.passes)
     }
 
-    /// The group it gives for `set` in the run `env`; it reads the variables of the run it is
+    /// The list it gives for `set` in the run `env`; it reads the variables of the run it is
     /// written in.
     pub(crate) fn run_in(&self, set: Vec<Obj>, env: &Env) -> Steps {
         crate::lang::eval::deeper(|| self.name(), || self.run_body(set, env))
@@ -471,8 +471,8 @@ impl<'a> Sub<'a> {
 
     fn run_body(&self, set: Vec<Obj>, env: &Env) -> Steps {
         if let Body::Partial(c) = &self.body {
-            return env.run_closure(c, crate::lang::eval::In::Own(set), &crate::lang::types::Ty::GROUP).map(|v| match v {
-                Value::Group(g) => g,
+            return env.run_closure(c, crate::lang::eval::In::Own(set), &crate::lang::types::Ty::LIST).map(|v| match v {
+                Value::List(g) => g,
                 _ => Vec::new(),
             });
         }
@@ -606,7 +606,7 @@ fn polish(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     Ok(cand::kept(set.iter().map(|c| polish_one(args, c, env).unwrap_or_else(|| c.clone())).collect(), &set))
 }
 
-/// The polish `args[0]` on `c` alone, as a run of its own (its group variables),
+/// The polish `args[0]` on `c` alone, as a run of its own (its list variables),
 /// when it makes it smaller.
 fn polish_one(args: &[Pipe], c: &Obj, env: &Env) -> Option<Obj> {
     let f = Sub::of(&args[0], env);
@@ -616,7 +616,7 @@ fn polish_one(args: &[Pipe], c: &Obj, env: &Env) -> Option<Obj> {
 }
 
 /// The pre-pass `f` on the egglog term `egg` at width `w` (`signed` as in `Ctx`), as a run of
-/// its own: its main rebuild and the others to union with it, candidates to stderr when
+/// its own: its main rebuild and the others to union with it, the terms to stderr when
 /// `trace` is set; `egg` itself when it gives none. The result for the last input is kept on
 /// this thread, since a round asks the conditions and the step for the same one.
 fn prepass_run(f: &Sub, egg: &str, w: u32, signed: Option<bool>, trace: bool) -> (String, Vec<String>) {

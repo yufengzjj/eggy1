@@ -1,11 +1,11 @@
 # Parameters of definitions: their uses, arguments at calls, errors and warnings.
 (import "mba")
-(def (f a:group->group b:group->group) a | b)
+(def (f a:[term]->[term] b:[term]->[term]) a | b)
 (def (mba.prepass_steps) (t = id) | (f t t))
 
 # ---
 (import "mba")
-(def (f p:group->group) (t = id) | p | t)
+(def (f p:[term]->[term]) (t = id) | p | t)
 (def (mba.prepass_steps) (t = id) | (f (t | rewrite)))
 
 # expect warning: f: t does not use its input; the value of the step before is dropped
@@ -50,28 +50,28 @@
 (def (f n p) (repeat n p))
 (def (mba.prepass_steps) (f id id))
 
-# expect error: id gives a group, not a number: (id g:group) group; an expression reads variables and number functions
+# expect error: id gives a list, not a number: (id g:[term]) [term]; an expression reads variables and number functions
 
 # ---
 (import "mba")
 (def (f n p) (repeat n p))
 (def (mba.prepass_steps) (f 3 4))
 
-# expect error: f takes 3 arguments; | gives the last: (f n:num p:group->group g:group) group
+# expect error: f takes 3 arguments; | gives the last: (f n:num p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
 (def (f n p) (repeat n p))
 (def (mba.prepass_steps) (f 3))
 
-# expect error: f got 2 of its 3 arguments, so it gives (group->group)->group, not a group
+# expect error: f got 2 of its 3 arguments, so it gives ([term]->[term])->[term], not a list
 
 # ---
 (import "mba")
-(def (f r:group n) r | (repeat n id))
+(def (f r:[term] n) r | (repeat n id))
 (def (mba.prepass_steps) (f 3 3))
 
-# expect error: expected a group variable after f, found 3
+# expect error: expected a list variable after f, found 3
 
 # ---
 (import "mba")
@@ -92,34 +92,34 @@
 (def (f n) (repeat n id))
 (def (mba.prepass_steps) (f ((size (main t)) + 1)))
 
-# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
 (def @inline (f n) (filter (same (main t))) | (repeat n id))
 (def (mba.prepass_steps) (f 1))
 
-# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (k r:group) r)
+(def (k r:[term]) r)
 (def @inline (i n) (k t) | (repeat n id))
 (def (mba.prepass_steps) (i 1))
 
-# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
 (def (f p) id | p | (filter (same (main p))))
 
-# expect error: def (f p): parameter p is used as a group or a term and as a step p
+# expect error: def (f p): parameter p is used as a list or an element and as a step p
 
 # ---
 (import "mba")
 (def (f r) r | (tag r id))
 
-# expect error: def (f r): tag takes g:group; its input here is a text: (tag n:text p:group->group g:group) group
+# expect error: def (f r): tag takes g:[term]; its input here is a text: (tag n:text p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
@@ -161,13 +161,13 @@
 (import "mba")
 (def (f f) id)
 
-# expect error: def (f f): parameter f is written twice; f is called before its definition, where a call reads it by its head: a function that gives a group, its parameters of the types written
+# expect error: def (f f): parameter f is written twice; f is called before its definition, where a call reads it by its head: a function that gives a list, its parameters of the types written
 
 # ---
 (import "mba")
-(def (mba.prepass_steps p:group->group) p)
+(def (mba.prepass_steps p:[term]->[term]) p)
 
-# expect error: prepass_steps is defined before as (prepass_steps g:group) group; a later definition replaces it only with the same signature, not (prepass_steps p:group->group g:group) group
+# expect error: prepass_steps is defined before as (prepass_steps g:[term]) [term]; a later definition replaces it only with the same signature, not (prepass_steps p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
@@ -177,66 +177,66 @@
 
 # ---
 (import "mba")
-(def (f p:group->group) p)
+(def (f p:[term]->[term]) p)
 (def (mba.prepass_steps) f)
 
-# expect error: f got 1 of its 2 arguments, so it gives (group->group)->group, not a group
+# expect error: f got 1 of its 2 arguments, so it gives ([term]->[term])->[term], not a list
 
 # ---
 (import "mba")
-(def (f p:group->group) p)
+(def (f p:[term]->[term]) p)
 (def (mba.prepass_steps) (f))
 
-# expect error: f got 1 of its 2 arguments, so it gives (group->group)->group, not a group
+# expect error: f got 1 of its 2 arguments, so it gives ([term]->[term])->[term], not a list
 
 # ---
 (import "mba")
-(def (f p:group->group) p)
+(def (f p:[term]->[term]) p)
 (def (mba.prepass_steps) (f id id))
 
-# expect error: f takes 2 arguments; | gives the last: (f p:group->group g:group) group
+# expect error: f takes 2 arguments; | gives the last: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
-(def (f r:group p:group->group) r | p)
+(def (f r:[term] p:[term]->[term]) r | p)
 (def (mba.prepass_steps) (f (id) id))
 
-# expect error: expected a group variable after f, found (
+# expect error: expected a list variable after f, found (
 
 # ---
 (import "mba")
-(def (f r:group p:group->group) r | p)
+(def (f r:[term] p:[term]->[term]) r | p)
 (def (mba.prepass_steps) (f t))
 
-# expect error: def (mba.prepass_steps): f takes p:group->group; its input here is a group
+# expect error: def (mba.prepass_steps): f takes p:[term]->[term]; its input here is a list
 
 # ---
 (import "mba")
-(def (f p:group->group) p)
+(def (f p:[term]->[term]) p)
 (def (mba.prepass_steps) (if f id id))
 
-# expect error: f gives a group, not a number: (f p:group->group g:group) group; an expression reads variables and number functions
+# expect error: f gives a list, not a number: (f p:[term]->[term] g:[term]) [term]; an expression reads variables and number functions
 
 # ---
 (import "mba")
-(def (f p:group->group) p)
+(def (f p:[term]->[term]) p)
 (def (mba.prepass_steps) f = 1)
 
-# expect error: f is a function and cannot be assigned: (f p:group->group g:group) group
+# expect error: f is a function and cannot be assigned: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
-(def (f r:group) r)
+(def (f r:[term]) r)
 (def (mba.prepass_steps) (f t))
 
-# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (f a:group b:group) a | b)
+(def (f a:[term] b:[term]) a | b)
 (def (mba.prepass_steps) (t = id) | (f t u))
 
-# expect error: prepass_steps reads group variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads list variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -252,22 +252,22 @@
 
 # ---
 (import "mba")
-(def (f p:group->group) id | p)
+(def (f p:[term]->[term]) id | p)
 (def (mba.prepass_steps) (f (filter (same (main t)))))
 
-# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (f p:group->group) (t = id) | p)
+(def (f p:[term]->[term]) (t = id) | p)
 (def (mba.prepass_steps) (f id))
 
-# expect warning: f: group variable t is bound and never read
+# expect warning: f: list variable t is bound and never read
 
 # ---
 (import "mba")
-(def (f p:group->group) p)
-(def @inline (g p:group->group) p)
+(def (f p:[term]->[term]) p)
+(def @inline (g p:[term]->[term]) p)
 (def (mba.prepass_steps) id)
 
 # expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
@@ -285,7 +285,7 @@
 (def @inline (f n) (s = id) | (repeat n id))
 (def (mba.prepass_steps) (f 2) | rewrite)
 
-# expect warning: prepass_steps: group variable s is bound and never read
+# expect warning: prepass_steps: list variable s is bound and never read
 
 # ---
 (import "mba")

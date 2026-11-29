@@ -15,7 +15,7 @@ use super::vars::{PARSED, Parsed, define, global_slot, is_defined, parsed_define
 
 /// The sources of the language's modules, which every program opens.
 pub(crate) const CORE_SOURCES: [(&str, &str); 5] = [
-    ("group", include_str!("core/group.pipe")),
+    ("list", include_str!("core/list.pipe")),
     ("pipe", include_str!("core/pipe.pipe")),
     ("num", include_str!("core/num.pipe")),
     ("io", include_str!("core/io.pipe")),
@@ -249,7 +249,7 @@ impl Compiled {
             PARSED.with(|g| *g.borrow_mut() = saved.3);
             lets.ahead.second = true;
             self.items(&items, &lexed, &ahead, &found, defs, lets, lines, false).map_err(|e| match ahead.iter().map(|(_, h)| h).find(|h| !found.iter().any(|d| d.is(&h.name)) && e.contains(split(&h.name).1)) {
-                Some(h) => format!("{e}; {} is called before its definition, where a call reads it by its head: a function that gives a group, its parameters of the types written", split(&h.name).1),
+                Some(h) => format!("{e}; {} is called before its definition, where a call reads it by its head: a function that gives a list, its parameters of the types written", split(&h.name).1),
                 None => e,
             })
         };

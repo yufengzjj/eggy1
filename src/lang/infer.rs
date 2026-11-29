@@ -30,8 +30,8 @@ impl<'a> Elab<'a> {
         p.uses += 1;
         match &p.ty {
             Some(t) if *t == ty || matches!(t, Ty::Fn(..)) && t.fits(&ty) => Ok(()),
-            // A term is read where a group value is, as the group of it.
-            Some(Ty::Term(_)) if ty == Ty::GROUP => Ok(()),
+            // A term is read where a list value is, as the list of it.
+            Some(Ty::Term(_)) if ty == Ty::LIST => Ok(()),
             Some(t) if p.annotated && matches!(t, Ty::Fn(..)) && !t.is_pipe() => Err(format!("parameter {n}:{t} is used where {ty} is wanted")),
             Some(t) if t.what() == ty.what() || matches!(t, Ty::Fn(..)) && !t.is_pipe() => Err(format!("parameter {n} is used as {t} and as {ty}")),
             Some(t) => Err(format!("parameter {n} is used as {} and as {}", t.what(), ty.what())),
@@ -93,11 +93,11 @@ pub(crate) struct Infer {
     owner: Vec<usize>,
     params: Vec<It>,
     names: Vec<String>,
-    /// The parameters read as values (a group or a term), by name.
+    /// The parameters read as values (a list or a term), by name.
     values: Vec<(String, usize)>,
     solving: bool,
     /// While only the positions that take one type exactly (arguments) are read, before the
-    /// joints between steps, which also join a group and a term.
+    /// joints between steps, which also join a list and a term.
     exact: bool,
 }
 
@@ -112,10 +112,10 @@ impl Infer {
     pub(crate) fn of_params(params: &[Param], input: Option<&str>, implicit: Option<&Ty>) -> Infer {
         let mut cx = Infer::none();
         for p in params {
-            cx.add(&p.name, It::of(&p.ty), matches!(p.ty, Ty::Group(_) | Ty::Term(_)));
+            cx.add(&p.name, It::of(&p.ty), matches!(p.ty, Ty::List(_) | Ty::Term(_)));
         }
         if let Some(g) = input {
-            cx.add(g, It::Ty(if implicit == Some(&Ty::TERM) { Ty::TERM } else { Ty::GROUP }), true);
+            cx.add(g, It::Ty(if implicit == Some(&Ty::TERM) { Ty::TERM } else { Ty::LIST }), true);
         }
         cx
     }
@@ -174,7 +174,7 @@ impl Infer {
     fn flow_of(&self, t: &It) -> Flow {
         match self.resolve(t) {
             It::Var(k) => Flow::Var(k),
-            It::Ty(Ty::Group(_)) => Flow::Group,
+            It::Ty(Ty::List(_)) => Flow::List,
             It::Ty(Ty::Term(_)) => Flow::One,
             It::Ty(Ty::Num) => Flow::Num,
             It::Ty(Ty::Text) => Flow::Text,
@@ -187,7 +187,7 @@ impl Infer {
     fn it_of(f: Flow) -> Option<It> {
         Some(match f {
             Flow::Var(k) => It::Var(k),
-            Flow::Group => It::Ty(Ty::GROUP),
+            Flow::List => It::Ty(Ty::LIST),
             Flow::One => It::Ty(Ty::TERM),
             Flow::Num => It::Ty(Ty::Num),
             Flow::Text => It::Ty(Ty::Text),
@@ -204,8 +204,8 @@ impl Infer {
     }
 
     /// A value `given` that flows where `takes` is taken: where either is not known yet it
-    /// becomes the other; else a group may go where a term is (each element) and a term where
-    /// a group is. The error names the parameter whose uses disagree.
+    /// becomes the other; else a list may go where a term is (each element) and a term where
+    /// a list is. The error names the parameter whose uses disagree.
     fn link(&mut self, given: Option<It>, takes: &It) -> Result<(), String> {
         let Some(g) = given.filter(|_| !self.exact) else { return Ok(()) };
         let (gr, tr) = (self.resolve(&g), self.resolve(takes));
@@ -229,26 +229,26 @@ impl Infer {
     }
 
     /// The value a step gives, `gives`, where `takes` is taken (a pipeline argument's result,
-    /// the group a group variable binds).
+    /// the list a list variable binds).
     pub(crate) fn result(&mut self, gives: Flow, takes: &Ty) -> Result<(), String> {
         self.link(Infer::it_of(gives), &It::of(takes))
     }
 
-    /// What the group variable `n` read as a value gives: the type of a parameter read so.
+    /// What the list variable `n` read as a value gives: the type of a parameter read so.
     pub(crate) fn value(&mut self, n: &str) -> Result<Option<Flow>, String> {
         let Some(&(_, i)) = self.values.iter().find(|(m, _)| m == n) else { return Ok(None) };
         match self.resolve(&self.params[i].clone()) {
-            It::Fn(..) | It::Returned(_) => Err(format!("parameter {n} is used as {} and as a group or a term", self.show(&self.params[i].clone()))),
+            It::Fn(..) | It::Returned(_) => Err(format!("parameter {n} is used as {} and as a list or an element", self.show(&self.params[i].clone()))),
             t => Ok(Some(self.flow_of(&t))),
         }
     }
 
-    /// What the parameter `i` gives as a step on `input`: a function from `input`, a group
+    /// What the parameter `i` gives as a step on `input`: a function from `input`, a list
     /// going where its input is a term giving each element's results.
     pub(crate) fn param_step(&mut self, i: usize, input: Flow, at: &Pipe) -> Result<Flow, String> {
         let n = self.names[i].clone();
         if self.values.iter().any(|(_, j)| *j == i) {
-            return Err(format!("parameter {n} is used as a group or a term and as a step {}", show_stage(at)));
+            return Err(format!("parameter {n} is used as a list or an element and as a step {}", show_stage(at)));
         }
         let t = self.params[i].clone();
         let (a, b) = match self.resolve(&t) {
@@ -264,9 +264,9 @@ impl Infer {
             It::Ty(_) | It::Tuple(_) | It::Returned(_) => return Err(format!("parameter {n} is used as {} and as a step", self.show(&t))),
         };
         self.link(Infer::it_of(input), &a)?;
-        let each = matches!(self.resolve(&a), It::Ty(Ty::Term(_))) && self.now(input) == Flow::Group;
+        let each = matches!(self.resolve(&a), It::Ty(Ty::Term(_))) && self.now(input) == Flow::List;
         Ok(match self.flow_of(&b) {
-            Flow::One if each => Flow::Group,
+            Flow::One if each => Flow::List,
             f => f,
         })
     }
@@ -329,10 +329,10 @@ pub(crate) fn solve(params: &mut [ParamUse], what: &str, name: &str, body: Optio
             Some(t) => It::of(t),
             None => cx.fresh(i),
         };
-        let value = lead == Some(p.name.as_str()) || matches!(p.ty, Some(Ty::Group(_) | Ty::Term(_)));
+        let value = lead == Some(p.name.as_str()) || matches!(p.ty, Some(Ty::List(_) | Ty::Term(_)));
         cx.add(&p.name, t, value);
     }
-    let input = if one { Flow::One } else { Flow::Group };
+    let input = if one { Flow::One } else { Flow::List };
     for exact in [true, false] {
         cx.exact = exact;
         let walked = match (body, value) {

@@ -10,27 +10,27 @@ sub | main | (print "a term:" size (mixed main) !(tiny main))
 # expect stderr: a variable is read without elements too: 16
 # expect stderr: any and all on no elements: 0 0
 # expect stderr: a term: 7 0 1
-# expect value: group [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
+# expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---
 (import "mba")
 e = ((parse "x") | empty)
 e | (print (size main))
 
-# expect error: size takes a term; its input is an empty group
+# expect error: size takes an element; its input is an empty list
 
 # ---
 (import "mba")
 e = ((parse "x") | empty)
 (parse "x") | main | (print (same (main e) main) (size (main e)))
 
-# expect error: size takes a term; its input is an empty group
+# expect error: size takes an element; its input is an empty list
 
 # ---
 (import "mba")
 (parse "x") | main | (print (size (main u)))
 
-# expect error: the program reads group variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: the program reads list variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -45,10 +45,10 @@ x | main | (repeat (mul < 1) rewrite) | (filter (size == 5)) | r = id | (print "
 
 # expect stderr: 2 5
 # expect stderr: 0 1 1 1 2
-# expect stderr: a number holds where it is not 0: 
-# expect stderr: (if mul empty): (x - y)
-# expect stderr: a comparison counts as 1: 
-# expect value: group []
+# expect stderr: a number holds where it is not 0: []
+# expect stderr: (if mul empty): [(x - y)]
+# expect stderr: a comparison counts as 1: []
+# expect value: []
 
 # ---
 (import "mba")

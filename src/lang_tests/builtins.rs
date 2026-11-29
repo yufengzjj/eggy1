@@ -8,52 +8,52 @@ use crate::lang::eval::timed;
 fn declarations() {
     crate::passes::mba_names();
     let s = get("if").unwrap();
-    assert_eq!(s.to_string(), "(if c:group->num a:group->group b:group->group g:group) group");
+    assert_eq!(s.to_string(), "(if c:[term]->num a:[term]->[term] b:[term]->[term] g:[term]) [term]");
     assert_eq!(s.arity(), "4 arguments; | gives the last");
     assert_eq!(get("best").unwrap().arity(), "3 or more arguments; | gives the last");
     assert_eq!(get("retry").unwrap().arity(), "4 arguments; | gives the last");
     assert_eq!(get("id").unwrap().arity(), "1 argument; | gives the last");
     assert_eq!(get("print").unwrap().arity(), "1 or more arguments");
-    assert_eq!(get("label").unwrap().decl(), "(extern (label r:group g:group) group)");
-    assert_eq!(get("relate").unwrap().decl(), "(extern @timed (relate sub:group->group t:term) term)");
+    assert_eq!(get("label").unwrap().decl(), "(extern (label r:[term] g:[term]) [term])");
+    assert_eq!(get("relate").unwrap().decl(), "(extern @timed (relate sub:[term]->[term] t:term) term)");
     assert_eq!(get("print").unwrap().to_string(), "(print x:any...)");
     assert_eq!(get("assert").unwrap().kind(), Kind::Effect);
     assert!(get("load").is_none() && get("main").is_none());
-    assert_eq!(get("&&").unwrap().decl(), "(extern (&& a:num b:group->num...) num)");
+    assert_eq!(get("&&").unwrap().decl(), "(extern (&& a:num b:[term]->num...) num)");
     assert_eq!(get("!").unwrap().kind(), Kind::Op);
     assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.name.as_str()).collect::<Vec<_>>(), OPERATORS);
     assert_eq!(get("simba").unwrap().kind(), Kind::Alt);
     assert_eq!(get("prepass").unwrap().kind(), Kind::Join);
     assert!(get("egglog").unwrap().required());
     assert!(all().iter().all(|s| !s.doc.is_empty()));
-    let ok = "# The input.\n(extern (x g:group) group)\n\n# Two lines\n# The second describes it.\n(extern @timed (y n:text\n  t:term) term?)";
+    let ok = "# The input.\n(extern (x g:[term]) [term])\n\n# Two lines\n# The second describes it.\n(extern @timed (y n:text\n  t:term) term?)";
     let sigs = parse(ok, "").unwrap();
     assert_eq!(sigs[1].doc, "The second describes it.");
     assert_eq!(sigs[1].decl(), "(extern @timed (y n:text t:term) term?)");
-    let tuples = parse("# A tuple.\n(extern (z lims:(num, (num, group->group)) g:group) (group, num))", "").unwrap();
-    assert_eq!(tuples[0].decl(), "(extern (z lims:(num, (num, group->group)) g:group) (group, num))");
+    let tuples = parse("# A tuple.\n(extern (z lims:(num, (num, [term]->[term])) g:[term]) ([term], num))", "").unwrap();
+    assert_eq!(tuples[0].decl(), "(extern (z lims:(num, (num, [term]->[term])) g:[term]) ([term], num))");
     assert_eq!(tuples[0].kind(), Kind::Tuple);
     for (bad, msg) in [
-        ("# a\n(extern (x g:group) (group, term))", "a tuple holds"),
-        ("(extern (x g:group) group)", "no description"),
-        ("# a\n(extern (x g:group) group)\n# b\n(extern (x g:group) group)", "declared twice"),
-        ("# a\n(extern (x g:group) term)", "no calling kind"),
-        ("# a\n(extern (x n:num) num)", "must be term or group"),
-        ("# a\n(extern (x t:term g:group) group)", "only the input"),
-        ("# a\n(extern (x n:num... g:group) group)", "only group->group and any take"),
-        ("# a\n(extern (x n:int g:group) group)", "unknown type int"),
-        ("# a\n(extern @pure (x g:group) group)", "unknown attribute"),
-        ("# a\n(extern @uncounted (x g:group) group)", "unknown attribute @uncounted"),
-        ("# a\n(extern @switch (x g:group) group)", "unknown attribute @switch"),
-        ("# a\n(extern (x g:group) group", "unclosed"),
+        ("# a\n(extern (x g:[term]) ([term], term))", "a tuple holds"),
+        ("(extern (x g:[term]) [term])", "no description"),
+        ("# a\n(extern (x g:[term]) [term])\n# b\n(extern (x g:[term]) [term])", "declared twice"),
+        ("# a\n(extern (x g:[term]) term)", "no calling kind"),
+        ("# a\n(extern (x n:num) num)", "must be term or [term]"),
+        ("# a\n(extern (x t:term g:[term]) [term])", "only the input"),
+        ("# a\n(extern (x n:num... g:[term]) [term])", "only [term]->[term] and any take"),
+        ("# a\n(extern (x n:int g:[term]) [term])", "unknown type int"),
+        ("# a\n(extern @pure (x g:[term]) [term])", "unknown attribute"),
+        ("# a\n(extern @uncounted (x g:[term]) [term])", "unknown attribute @uncounted"),
+        ("# a\n(extern @switch (x g:[term]) [term])", "unknown attribute @switch"),
+        ("# a\n(extern (x g:[term]) [term]", "unclosed"),
         ("# a
 (extern @timed (+ a:num b:num) num)", "an operator takes"),
-        ("# a\n(extern @pipe (x g:group) group)", "unknown attribute"),
-        ("# a\n(extern (x g:group))", "a function without a result has no input"),
+        ("# a\n(extern @pipe (x g:[term]) [term])", "unknown attribute"),
+        ("# a\n(extern (x g:[term]))", "a function without a result has no input"),
         ("# a
-(extern (+ a:num g:group) num)", "an operator takes"),
+(extern (+ a:num g:[term]) num)", "an operator takes"),
         ("# a
-(extern (+ a:group->num... b:num) num)", "an operator takes"),
+(extern (+ a:[term]->num... b:num) num)", "an operator takes"),
     ] {
         let e = parse(bad, "").unwrap_err();
         assert!(e.contains(msg), "{bad}: {e}");
@@ -68,19 +68,19 @@ fn condition_signatures() {
         assert_eq!(ty(f), Ty::parse("term->num").unwrap(), "{f}");
     }
     for f in ["if", "retry"] {
-        assert_eq!(ty(f), Ty::parse("group->num").unwrap(), "{f}");
+        assert_eq!(ty(f), Ty::parse("[term]->num").unwrap(), "{f}");
     }
     assert_eq!(ty("best"), Ty::Num);
     assert_eq!(get("filter").unwrap().arity(), "2 arguments; | gives the last");
-    let sigs = parse("# a\n(extern (x c:term->num p:group->group... g:group) group)", "").unwrap();
-    assert_eq!(sigs[0].to_string(), "(x c:term->num p:group->group... g:group) group");
-    assert_eq!(parse("# a\n(extern (x f:term->term g:group) group)", "").unwrap()[0].to_string(), "(x f:term->term g:group) group");
-    assert!(Ty::parse("term->term").unwrap().fits(&Ty::pipe()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("group->num").unwrap()) && !Ty::pipe().fits(&Ty::parse("term->term").unwrap()));
+    let sigs = parse("# a\n(extern (x c:term->num p:[term]->[term]... g:[term]) [term])", "").unwrap();
+    assert_eq!(sigs[0].to_string(), "(x c:term->num p:[term]->[term]... g:[term]) [term]");
+    assert_eq!(parse("# a\n(extern (x f:term->term g:[term]) [term])", "").unwrap()[0].to_string(), "(x f:term->term g:[term]) [term]");
+    assert!(Ty::parse("term->term").unwrap().fits(&Ty::pipe()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("[term]->num").unwrap()) && !Ty::pipe().fits(&Ty::parse("term->term").unwrap()));
     for (bad, msg) in [
-        ("# a\n(extern (x p:any->term g:group) group)", "a function takes numbers, terms, groups"),
-        ("# a\n(extern (x c:term->num... g:group) group)", "only group->group and any take ..."),
-        ("# a\n(extern (x p:group->group? g:group) group)", "unknown type group->group?"),
-        ("# a\n(extern (x g:group) term->num)", "a function gives num"),
+        ("# a\n(extern (x p:any->term g:[term]) [term])", "a function takes numbers, terms, lists"),
+        ("# a\n(extern (x c:term->num... g:[term]) [term])", "only [term]->[term] and any take ..."),
+        ("# a\n(extern (x p:[term]->[term]? g:[term]) [term])", "unknown type [term]->[term]?"),
+        ("# a\n(extern (x g:[term]) term->num)", "a function gives num"),
     ] {
         let e = parse(bad, "").unwrap_err();
         assert!(e.contains(msg), "{bad}: {e}");
@@ -96,10 +96,10 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
         let runs_as_declared = match &b.imp {
             Impl::Missing => false,
             // polish gives an element equal to one of its input as that one (`kept`), which `Each` does not.
-            Impl::Group(_) => matches!(kind, Kind::Group | Kind::Pick | Kind::Effect | Kind::Value) || b.sig.full() == "mba.polish",
+            Impl::List(_) => matches!(kind, Kind::List | Kind::Pick | Kind::Effect | Kind::Value) || b.sig.full() == "mba.polish",
             Impl::Join(_) => kind == Kind::Join,
             Impl::Each(_) => matches!(kind, Kind::Each | Kind::Alt) && b.drops == (kind == Kind::Alt),
-            Impl::Value(_) => !matches!(kind, Kind::Group | Kind::Each | Kind::Alt | Kind::Join | Kind::Op | Kind::Effect),
+            Impl::Value(_) => !matches!(kind, Kind::List | Kind::Each | Kind::Alt | Kind::Join | Kind::Op | Kind::Effect),
             Impl::Operator(o) => {
                 let reps: Vec<Rep> = b.sig.params.iter().map(|p| p.rep).collect();
                 let arity: &[Rep] = match o {

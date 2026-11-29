@@ -7,6 +7,9 @@ use super::vars::INF;
 pub(crate) enum Tok {
     Open,
     Close,
+    /// `[` and `]`, only in a list type `[E]`.
+    OpenList,
+    CloseList,
     Bar,
     Or,
     And,
@@ -57,6 +60,8 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
             }
             '(' => (Tok::Open, 1),
             ')' => (Tok::Close, 1),
+            '[' => (Tok::OpenList, 1),
+            ']' => (Tok::CloseList, 1),
             '|' if two('|') => (Tok::Or, 2),
             '|' => (Tok::Bar, 1),
             '&' if two('&') => (Tok::And, 2),
@@ -179,6 +184,8 @@ pub(crate) fn show_tok(t: Option<&Tok>) -> String {
         Some(t) => match t {
             Tok::Open => "(".into(),
             Tok::Close => ")".into(),
+            Tok::OpenList => "[".into(),
+            Tok::CloseList => "]".into(),
             Tok::Bar => "|".into(),
             Tok::Or => "||".into(),
             Tok::And => "&&".into(),

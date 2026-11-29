@@ -9,15 +9,15 @@ use super::vars::{INF, var};
 use std::fmt;
 
 /// A term of the pipeline language (`crate::lang`): a step, which maps a list of
-/// equivalent candidate terms (the first is the main one) to another, so any step can follow
+/// equivalent terms (the first is the main one) to another, so any step can follow
 /// any other (`lowbits | rewrite | (repeat 3 egglog)`), or an expression, evaluated on the
-/// candidates to a number or `INF` (true when not 0). Every function, built-in (the
+/// elements to a number or `INF` (true when not 0). Every function, built-in (the
 /// operators too) or defined, is applied by an `App`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pipe {
     /// A number; `INF` is `inf`.
     Num(u64),
-    /// The group variable a built-in binds or reads (`(label t)`).
+    /// The list variable a built-in binds or reads (`(label t)`).
     Name(String),
     /// A string literal (`text`), its escapes read.
     Text(String),
@@ -28,13 +28,13 @@ pub enum Pipe {
     /// (`(minimal g)`, `(size (main g))`; `builtins::Builtin::input_at`). Written without the
     /// arguments it is a function value (`print`).
     App(Fun, std::sync::Arc<[Pipe]>),
-    /// Each in turn on the candidates of the one before (`a | b`), as a scope. Where the last
+    /// Each in turn on the elements of the one before (`a | b`), as a scope. Where the last
     /// gives a number (`(lowbits | size)`), so does the sequence: the last on what the others
     /// give, those as a scope that ends before it.
     Seq(Vec<Pipe>),
     /// `NAME = VALUE`, the input passing on unchanged. A global binds in the enclosing scope
     /// to the number the right side gives, a local number variable likewise in the run's table, a
-    /// group variable to the candidates the right side gives as a scope of its own, a
+    /// list variable to the elements the right side gives as a scope of its own, a
     /// function variable to the right side as a closure over the values of the variables it
     /// reads (`crate::lang::eval::Closure`).
     Bind(Slot, std::sync::Arc<Pipe>),
@@ -73,7 +73,7 @@ pub struct Apply {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Head {
     /// The call with every parameter, the call as written (`(f1 3)`), how many parameters it
-    /// takes, and whether the last hole is the group the call runs on rather than an argument.
+    /// takes, and whether the last hole is the list the call runs on rather than an argument.
     Call { call: Pipe, written: Pipe, arity: usize, on_set: bool },
     /// A function value (a parameter, a function variable) and the arguments written for its
     /// first parameters, with their types.
@@ -124,8 +124,8 @@ pub enum Slot {
     /// A global variable, by its position in `VARS`, looked up along the calls; `time_limit`
     /// reads as the milliseconds left, `keep` as at least 1.
     Global(usize),
-    /// A local variable of the run, looked up in the text. A group variable read gives its
-    /// candidates whatever the input; a function variable is applied to the input.
+    /// A local variable of the run, looked up in the text. A list variable read gives its
+    /// elements whatever the input; a function variable is applied to the input.
     Local(String, Holds),
     /// A parameter of the function whose body this is, by its position, and its name: a
     /// pipeline argument runs where the call is written, a numeric one gives the value it had
@@ -141,7 +141,7 @@ pub enum Slot {
 pub enum Holds {
     Num,
     Text,
-    Group,
+    List,
     Fn(super::types::Ty),
     Tuple(Box<super::types::Ty>),
 }
@@ -152,7 +152,7 @@ impl Holds {
         match self {
             Holds::Num => "a number".into(),
             Holds::Text => "a text".into(),
-            Holds::Group => "a group".into(),
+            Holds::List => "a list".into(),
             Holds::Fn(t) => format!("a function {t}"),
             Holds::Tuple(t) => format!("a tuple {t}"),
         }
@@ -214,7 +214,7 @@ impl Pipe {
     }
 
     /// Whether this gives a term? (`(main r)`, `(index i r)`, `main`): steps whose last picks
-    /// one element of a group.
+    /// one element of a list.
     pub fn picks(&self) -> bool {
         match self {
             Pipe::App(Fun::Builtin(b), _) => b.sig.kind() == super::types::Kind::Pick,
@@ -256,7 +256,7 @@ impl Pipe {
                 }
             }
             Pipe::Seq(ps) => ps.iter().for_each(f),
-            Pipe::Bind(Slot::Local(_, Holds::Group), p) => f(p),
+            Pipe::Bind(Slot::Local(_, Holds::List), p) => f(p),
             Pipe::Bind(Slot::Local(_, Holds::Fn(t)), p) if t.is_step() => f(p),
             Pipe::Bind(_, e) => e.each_in_expr(f),
             Pipe::Tuple(ps) => {
@@ -309,7 +309,7 @@ pub(crate) fn op_of(p: &Pipe) -> Option<(Operator, &[Pipe])> {
 /// Whether `p` gives what it gives whatever its input: it starts with a value.
 pub fn starts_with_value(p: &Pipe) -> bool {
     match p {
-        Pipe::Var(Slot::Local(_, Holds::Group | Holds::Tuple(_) | Holds::Num | Holds::Text)) | Pipe::Text(_) | Pipe::Num(_) => true,
+        Pipe::Var(Slot::Local(_, Holds::List | Holds::Tuple(_) | Holds::Num | Holds::Text)) | Pipe::Text(_) | Pipe::Num(_) => true,
         Pipe::Index(t, _) => starts_with_value(t) && !value_ty(p).is_some_and(|t| t.is_function()),
         Pipe::Seq(ps) => ps.first().is_some_and(starts_with_value),
         Pipe::App(Fun::Def(c), _) => !c.def.step,
@@ -403,14 +403,14 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
                 }
             }
         }
-        Pipe::App(Fun::Builtin(b), args) if b.input_at(args).is_some_and(|k| !matches!(args[k], Pipe::Var(Slot::Local(_, Holds::Group))) && !args[k].picks()) => (format!("({})", piped(e).unwrap()), 7),
+        Pipe::App(Fun::Builtin(b), args) if b.input_at(args).is_some_and(|k| !matches!(args[k], Pipe::Var(Slot::Local(_, Holds::List))) && !args[k].picks()) => (format!("({})", piped(e).unwrap()), 7),
         Pipe::App(Fun::Builtin(b), args) if args.is_empty() => (b.shown(), 7),
         Pipe::App(Fun::Builtin(b), args) => (form(&b.shown(), &args.iter().map(|a| if let Pipe::Name(n) = a { n.clone() } else { show_expr(a, 1) }).collect::<Vec<_>>()), 7),
         Pipe::Var(Slot::Global(i)) => (var(*i).shown(), 7),
         Pipe::Var(Slot::Param(_, n)) => (n.clone(), 7),
         p @ Pipe::Seq(_) if let Some(s) = input_written(p) => (s, 7),
         Pipe::Seq(ps) => match &ps[..] {
-            [Pipe::Var(Slot::Local(r, Holds::Group)), f] if matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.input.as_ref().is_some_and(|i| i.ty == Ty::GROUP)) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) => {
+            [Pipe::Var(Slot::Local(r, Holds::List)), f] if matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.input.as_ref().is_some_and(|i| i.ty == Ty::LIST)) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) => {
                 let s = show_expr(f, 7);
                 let inner = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or(&s);
                 (format!("({inner} {r})"), 7)
@@ -424,7 +424,7 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
 }
 
 /// The expression `e` written as steps and the number of them, `p | e`: a sequence that gives
-/// a number, or a number function with its input written other than a group value.
+/// a number, or a number function with its input written other than a list value.
 pub(crate) fn piped(e: &Pipe) -> Option<String> {
     match e {
         Pipe::Seq(ps) => {
@@ -459,7 +459,7 @@ pub fn show_stage(p: &Pipe) -> String {
 /// A call of an `@inline` function with its input written, `(main r)`, as written.
 fn input_written(p: &Pipe) -> Option<String> {
     let Pipe::Seq(ps) = p else { return None };
-    let [Pipe::Var(Slot::Local(g, Holds::Group)), call @ Pipe::App(Fun::Def(c), _)] = &ps[..] else { return None };
+    let [Pipe::Var(Slot::Local(g, Holds::List)), call @ Pipe::App(Fun::Def(c), _)] = &ps[..] else { return None };
     if !(c.def.inline && c.def.input.is_some()) {
         return None;
     }
@@ -503,7 +503,7 @@ fn show_fixed(a: &Pipe) -> String {
 /// The argument `a` of a call for the parameter `p`.
 fn show_call_arg(a: &Pipe, p: &Param) -> String {
     match (&p.ty, a) {
-        (_, Pipe::Name(n)) | (Ty::Group(_), Pipe::Var(Slot::Local(n, Holds::Group))) => n.clone(),
+        (_, Pipe::Name(n)) | (Ty::List(_), Pipe::Var(Slot::Local(n, Holds::List))) => n.clone(),
         (t, a) if t.is_step() => arg_stage(a),
         (_, a) => show_arg(a),
     }
@@ -542,7 +542,7 @@ pub fn show(p: &Pipe) -> String {
         Pipe::Var(Slot::Given(k)) => format!("#{k}"),
         Pipe::Text(t) => quoted(t),
         Pipe::Bind(Slot::Local(n, Holds::Num | Holds::Text), e) => format!("{n} = {}", show_assigned(e)),
-        Pipe::Bind(Slot::Local(n, Holds::Group), q) => format!("{n} = {}", bound(q, show(q))),
+        Pipe::Bind(Slot::Local(n, Holds::List), q) => format!("{n} = {}", bound(q, show(q))),
         Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) if t.is_step() => format!("{n}:{t} = {}", stage(q)),
         Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) => format!("{n}:{t} = {}", show_assigned(q)),
         Pipe::Bind(Slot::Global(i), v) => format!("{} = {}", var(*i).shown(), show_assigned(v)),
@@ -564,7 +564,7 @@ fn show_value_arg(q: &Pipe, t: &Ty) -> String {
 /// (`(f x g)`), else as a stage.
 fn show_input(q: &Pipe) -> String {
     match q {
-        Pipe::Seq(ps) if matches!(&ps[..], [Pipe::Var(Slot::Local(_, Holds::Group)), Pipe::App(..)]) => {
+        Pipe::Seq(ps) if matches!(&ps[..], [Pipe::Var(Slot::Local(_, Holds::List)), Pipe::App(..)]) => {
             let (Pipe::Var(Slot::Local(g, _)), call) = (&ps[0], show(&ps[1])) else { unreachable!() };
             match call.strip_suffix(')') {
                 Some(c) if call.starts_with('(') => format!("{c} {g})"),
@@ -578,7 +578,7 @@ fn show_input(q: &Pipe) -> String {
 /// `q` written where a tuple is taken: as `show_input`, a sequence in parentheses.
 pub(crate) fn show_tuple_input(q: &Pipe) -> String {
     match q {
-        Pipe::Seq(ps) if ps.len() == 2 && matches!(ps[0], Pipe::Var(Slot::Local(_, Holds::Group))) => show_input(q),
+        Pipe::Seq(ps) if ps.len() == 2 && matches!(ps[0], Pipe::Var(Slot::Local(_, Holds::List))) => show_input(q),
         q => stage(q),
     }
 }
@@ -638,7 +638,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
             }
             nested(&c.def.shown(), args[..names].iter().zip(params).map(|(a, p)| show_call_arg(a, p)).collect(), pipes)
         }
-        Pipe::Bind(Slot::Local(n, Holds::Group), q) => format!("{n} = {}", bound(q, pretty_at(q, indent + 2))),
+        Pipe::Bind(Slot::Local(n, Holds::List), q) => format!("{n} = {}", bound(q, pretty_at(q, indent + 2))),
         Pipe::Unpack(slots, q) if matches!(&**q, Pipe::App(..)) => {
             let names: Vec<&str> = slots.iter().map(|x| if let Slot::Local(n, _) = x { n.as_str() } else { unreachable!("a tuple binds local variables") }).collect();
             format!("({}) = {}", names.join(", "), pretty_at(q, indent + 2))

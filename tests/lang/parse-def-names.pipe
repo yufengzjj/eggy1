@@ -102,15 +102,15 @@
 
 # ---
 (import "mba")
-(def @inline (group.empty) id)
+(def @inline (list.empty) id)
 
-# expect error: def @inline (group.empty): the name of a pass or form
+# expect error: def @inline (list.empty): the name of a pass or form
 
 # ---
 (import "mba")
-(def @inline (group.empty) id)
+(def @inline (list.empty) id)
 
-# expect error: def @inline (group.empty): the name of a pass or form
+# expect error: def @inline (list.empty): the name of a pass or form
 
 # ---
 (import "mba")
@@ -204,9 +204,9 @@
 
 # ---
 (import "mba")
-(def (group.empty) id)
+(def (list.empty) id)
 
-# expect error: def (group.empty): the name of a pass or form
+# expect error: def (list.empty): the name of a pass or form
 
 # ---
 (import "mba")

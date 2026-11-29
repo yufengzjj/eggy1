@@ -1,4 +1,4 @@
-# A program runs once from the top: its value, a new global, text, the empty group, no value.
+# A program runs once from the top: its value, a new global, text, the empty list, no value.
 1 + 2
 
 # expect value: 3

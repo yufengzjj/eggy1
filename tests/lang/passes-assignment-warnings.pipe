@@ -50,7 +50,7 @@
 (def (mba.prepass_steps) (rewrits = id) | rewrite | rewrits)
 
 # expect warning: prepass_steps: rewrits does not use its input; the value of the step before is dropped
-# expect warning: prepass_steps: group variable rewrits is a new local variable; did you mean rewrites?
+# expect warning: prepass_steps: list variable rewrits is a new local variable; did you mean rewrites?
 
 # ---
 (import "mba")

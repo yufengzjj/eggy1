@@ -2,14 +2,14 @@
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
-(def (f p:group->group g:group) g | p)
+(def (f p:[term]->[term] g:[term]) g | p)
 (def (c1) main | (f rewrite))
 sub | c1 | r = id | (print "| fills in the input:" r)
 (def (c2) main | rewrite | t = id | empty | ((f id t) | id))
 sub | c2 | r = id | (print "an explicit input:" r)
 (def (c3) main | rewrite | t = id | empty | (t | (f id)))
 sub | c3 | r = id | (print "a pipeline starting with a value:" r)
-(def (f4 p:group->group g) g | p | rewrite)
+(def (f4 p:[term]->[term] g) g | p | rewrite)
 (def (c4) main | (f4 id))
 (def (c4b) main | rewrite)
 sub | c4 | r = id | (print "an input the body starts from:" r)
@@ -25,15 +25,15 @@ sub | c6 | r = id | (print "a term argument:" r)
 (def (h7 g) g | size)
 (def (c7) main | x = (h7 main) | (if (x == (size main) && ((h7 main) < 100)) rewrite id))
 sub | c7 | r = id | (print "a term input written in an expression:" r)
-(def (k8 g:group) (size (main g)))
+(def (k8 g:[term]) (size (main g)))
 (def (c8) main | t = id | (if ((k8 t) == (size main) && ((k8 main) < 100)) rewrite id))
-sub | c8 | r = id | (print "a group input written in an expression:" r)
+sub | c8 | r = id | (print "a list input written in an expression:" r)
 (def (twice p g) (p (p g)))
 (def (c9) main | t = id | u = (twice rewrite t) | u)
 sub | c9 | r = id | (print "a function value called as (p g):" r)
 (def (c10) main | t = id | empty | (twice rewrite t))
 sub | c10 | r = id | (print "a call with its input written gives its value, the value before is dropped:" r)
-(def (big k g:group) (size (main g)) > k)
+(def (big k g:[term]) (size (main g)) > k)
 (def (c11) main | (if (big 5) rewrite id))
 sub | c11 | r = id | (print "a function giving a number, its input the step's:" r)
 (def (c12) main | (if (big 9) rewrite id))
@@ -42,7 +42,7 @@ sub | c12 | r = id | (print "(if (big 9) rewrite):" r)
 sub | c13 | r = id | (print "its input written:" r)
 (def (c14) main | (filter (big 9)))
 sub | c14 | r = id | (print "(filter (big 9)):" r)
-(def (m15 g:group) (mixed (main g)) || (size (main g)) > 100)
+(def (m15 g:[term]) (mixed (main g)) || (size (main g)) > 100)
 (def (c15) main | (if (m15) rewrite id))
 sub | c15 | r = id | (print "(if (m15) rewrite):" r)
 (def (k16 n:num) split_runs = n | (if (split_runs == 3) rewrite id))
@@ -50,47 +50,47 @@ sub | c15 | r = id | (print "(if (m15) rewrite):" r)
 sub | c16 | r = id | (print "an annotated parameter:" r)
 (def (c17) main | (f rewrite (lowbits | unshift)))
 sub | c17 | r = id | (print "an input that is a pipeline on the step's input:" r)
-(def (h18 a:group) (f id a))
+(def (h18 a:[term]) (f id a))
 (def (c18) main | rewrite | t = id | empty | u = (h18 t) | u)
-sub | c18 | r = id | (print "a group parameter as an input:" r)
+sub | c18 | r = id | (print "a list parameter as an input:" r)
 (def (c19) main | (if ((size (main (rewrite))) < size) rewrite id))
 sub | c19 | r = id | (print "an input of a number function:" r)
-(def @inline (k20 p:group->group g:group) g | p | (union id g))
+(def @inline (k20 p:[term]->[term] g:[term]) g | p | (union id g))
 (def (c20) main | (k20 rewrite))
-sub | c20 | r = id | (print "@inline with an input: bound in the caller's group variables:" r)
+sub | c20 | r = id | (print "@inline with an input: bound in the caller's list variables:" r)
 (def (c21) main | (k20 (k20 rewrite)))
 sub | c21 | r = id | (print "each call binds its own:" r)
 (def (c22) main | rewrite | t = id | empty | ((k20 id t) | id))
 sub | c22 | r = id | (print "an explicit input:" r)
-(def @inline (k23 g:group) g | u = id)
+(def @inline (k23 g:[term]) g | u = id)
 (def (c23) main | rewrite | k23 | empty | u)
-sub | c23 | r = id | (print "it shares the caller's group variables:" r)
+sub | c23 | r = id | (print "it shares the caller's list variables:" r)
 
-# expect stderr: | fills in the input: (x ^ y)
-# expect stderr: an explicit input: (x ^ y)
-# expect stderr: a pipeline starting with a value: (x ^ y)
-# expect stderr: an input the body starts from: (x ^ y)
-# expect stderr: main | rewrite: (x ^ y)
-# expect stderr: a term input runs on each element: (x ^ y), (x ^ y)
-# expect stderr: (union id rewrite) | rewrite: (x ^ y), (x ^ y)
-# expect stderr: a term argument: (x ^ y)
-# expect stderr: a term input written in an expression: (x ^ y)
-# expect stderr: a group input written in an expression: (x ^ y)
-# expect stderr: a function value called as (p g): (x ^ y)
-# expect stderr: a call with its input written gives its value, the value before is dropped: (x ^ y)
-# expect stderr: a function giving a number, its input the step's: (x ^ y)
-# expect stderr: (if (big 9) rewrite): ((x | y) - (x & y))
-# expect stderr: its input written: (x ^ y)
-# expect stderr: (filter (big 9)): 
-# expect stderr: (if (m15) rewrite): ((x | y) - (x & y))
-# expect stderr: an annotated parameter: (x ^ y)
-# expect stderr: an input that is a pipeline on the step's input: (x ^ y)
-# expect stderr: a group parameter as an input: (x ^ y)
-# expect stderr: an input of a number function: (x ^ y)
-# expect stderr: @inline with an input: bound in the caller's group variables: (x ^ y), ((x | y) - (x & y))
-# expect stderr: each call binds its own: (x ^ y), ((x | y) - (x & y)), ((x | y) - (x & y))
-# expect stderr: an explicit input: (x ^ y), (x ^ y)
-# expect stderr: it shares the caller's group variables: (x ^ y)
+# expect stderr: | fills in the input: [(x ^ y)]
+# expect stderr: an explicit input: [(x ^ y)]
+# expect stderr: a pipeline starting with a value: [(x ^ y)]
+# expect stderr: an input the body starts from: [(x ^ y)]
+# expect stderr: main | rewrite: [(x ^ y)]
+# expect stderr: a term input runs on each element: [(x ^ y), (x ^ y)]
+# expect stderr: (union id rewrite) | rewrite: [(x ^ y), (x ^ y)]
+# expect stderr: a term argument: [(x ^ y)]
+# expect stderr: a term input written in an expression: [(x ^ y)]
+# expect stderr: a list input written in an expression: [(x ^ y)]
+# expect stderr: a function value called as (p g): [(x ^ y)]
+# expect stderr: a call with its input written gives its value, the value before is dropped: [(x ^ y)]
+# expect stderr: a function giving a number, its input the step's: [(x ^ y)]
+# expect stderr: (if (big 9) rewrite): [((x | y) - (x & y))]
+# expect stderr: its input written: [(x ^ y)]
+# expect stderr: (filter (big 9)): []
+# expect stderr: (if (m15) rewrite): [((x | y) - (x & y))]
+# expect stderr: an annotated parameter: [(x ^ y)]
+# expect stderr: an input that is a pipeline on the step's input: [(x ^ y)]
+# expect stderr: a list parameter as an input: [(x ^ y)]
+# expect stderr: an input of a number function: [(x ^ y)]
+# expect stderr: @inline with an input: bound in the caller's list variables: [(x ^ y), ((x | y) - (x & y))]
+# expect stderr: each call binds its own: [(x ^ y), ((x | y) - (x & y)), ((x | y) - (x & y))]
+# expect stderr: an explicit input: [(x ^ y), (x ^ y)]
+# expect stderr: it shares the caller's list variables: [(x ^ y)]
 # expect warning: c2: (t | (f id)) | id does not use its input; the value of the step before is dropped
 # expect warning: c3: t | (f id) does not use its input; the value of the step before is dropped
 # expect warning: c6: (f6 (main t) id) | id does not use its input; the value of the step before is dropped
@@ -98,7 +98,7 @@ sub | c23 | r = id | (print "it shares the caller's group variables:" r)
 # expect warning: c18: u does not use its input; the value of the step before is dropped
 # expect warning: c22: (k20 id t) | id does not use its input; the value of the step before is dropped
 # expect warning: c23: u does not use its input; the value of the step before is dropped
-# expect value: group [(Xor (Var "x") (Var "y"))]
+# expect value: [(Xor (Var "x") (Var "y"))]
 
 # ---
 (import "mba")

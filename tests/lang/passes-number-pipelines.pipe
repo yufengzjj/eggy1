@@ -22,25 +22,25 @@
 (import "mba")
 (def (mba.prepass_steps) (repeat 3 (rewrite | size)))
 
-# expect error: mba.prepass_steps: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
+# expect error: mba.prepass_steps: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) rewrite | size | rewrite)
 
-# expect error: size gives num; rewrite takes g:group
+# expect error: size gives num; rewrite takes g:[term]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) (if ((rewrite | id) < 3) id id))
 
-# expect error: (rewrite | id) gives a group, not a number: end it with a step that gives a number, as in (a | size)
+# expect error: (rewrite | id) gives a list, not a number: end it with a step that gives a number, as in (a | size)
 
 # ---
 (import "mba")
-(def (f g:group) (size (main g)) > (rewrite | size))
+(def (f g:[term]) (size (main g)) > (rewrite | size))
 
-# expect error: f: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
+# expect error: f: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")
@@ -52,26 +52,26 @@
 (import "mba")
 (def (mba.prepass_steps) t = (rewrite | size) | t = id)
 
-# expect error: t is a number variable, so it cannot be bound to a group: id gives a group
+# expect error: t is a number variable, so it cannot be bound to a list: id gives a list
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) (t = id) | t = 1 | t)
 
-# expect error: t is a group variable, so it cannot hold a number: 1 gives a number
+# expect error: t is a list variable, so it cannot hold a number: 1 gives a number
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) keep = (lowbits | unshift))
 
-# expect error: keep is a variable that holds a number, so it cannot be bound to a group: (lowbits | unshift) gives a group
+# expect error: keep is a variable that holds a number, so it cannot be bound to a list: (lowbits | unshift) gives a list
 
 # ---
 (import "mba")
-(def (f p:group->group g:group) g | p)
+(def (f p:[term]->[term] g:[term]) g | p)
 (def (mba.prepass_steps) (f id rewrite))
 
-# expect error: f takes 2 arguments; | gives the last: (f p:group->group g:group) group
+# expect error: f takes 2 arguments; | gives the last: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
@@ -93,7 +93,7 @@
 
 # ---
 (import "mba")
-(def @inline (k g:group) g | rewrite)
+(def @inline (k g:[term]) g | rewrite)
 (def (mba.prepass_steps) rewrite | k)
 
 # ---

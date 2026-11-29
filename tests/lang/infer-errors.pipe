@@ -1,6 +1,6 @@
 # A parameter type that no use fixes, or that two uses disagree on, is an error.
 (import "mba")
-(def @inline (f t:term p:group->group) t | p)
+(def @inline (f t:term p:[term]->[term]) t | p)
 
 # expect warning: (def @inline (f t p) ...) is never used: it runs only where a later item calls it
 
@@ -32,28 +32,28 @@
 (import "mba")
 (def (f g) g | (best 1 g))
 
-# expect error: def (f g): parameter g is used as a group or a term and as a step g
+# expect error: def (f g): parameter g is used as a list or an element and as a step g
 
 # ---
 (import "mba")
 (def (f p) (best 1 p) | (filter p))
 
-# expect error: def (f p): parameter p is used as term->num and as group->group
+# expect error: def (f p): parameter p is used as term->num and as [term]->[term]
 
 # ---
 (import "mba")
 (def (f p) id | p | (filter (same (main p))))
 
-# expect error: def (f p): parameter p is used as a group or a term and as a step p
+# expect error: def (f p): parameter p is used as a list or an element and as a step p
 
 # ---
 (import "mba")
 (def (f r) r | (tag r id))
 
-# expect error: def (f r): tag takes g:group; its input here is a text: (tag n:text p:group->group g:group) group
+# expect error: def (f r): tag takes g:[term]; its input here is a text: (tag n:text p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
 (def (f p q) q | (best 1 p) | p | lowbits | (filter p))
 
-# expect error: def (f p q): parameter p is used as term->num and as group->group
+# expect error: def (f p q): parameter p is used as term->num and as [term]->[term]

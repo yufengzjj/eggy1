@@ -1,33 +1,33 @@
 # An @inline call is written, printed and checked as written, whatever runs it.
 (import "mba")
-(def @inline (two r:group p:group->group) p | (union id r))
+(def @inline (two r:[term] p:[term]->[term]) p | (union id r))
 (def (k) (r = id) | (two r rewrite) | split_runs = ((two r rewrite) | (filter !(same (main r))) | main | size))
 (parse "x + 0") | k
 
 # expect warning: k: split_runs = ((two r rewrite) | (filter !(same (main r))) | main | size) ends its sequence and changes nothing
-# expect value: group [(Var "x"), (Add (Var "x") (Num 0))]
+# expect value: [(Var "x"), (Add (Var "x") (Num 0))]
 
 # ---
-# The group argument is the group the variable holds at the call, also where an argument
+# The list argument is the list the variable holds at the call, also where an argument
 # binds the variable again before the body reads it.
 (import "mba")
-(def @inline (two r:group p:group->group) p | (union id r))
+(def @inline (two r:[term] p:[term]->[term]) p | (union id r))
 (parse "x + 0") | r = id | rewrite | (two r (r = empty | id)) | (print r)
 
-# expect stderr: 
-# expect value: group [(Var "x"), (Add (Var "x") (Num 0))]
+# expect stderr: []
+# expect value: [(Var "x"), (Add (Var "x") (Num 0))]
 
 # ---
 # A number argument is its value at the call, also where the body assigns its variable.
 (import "mba")
-(def @inline (lim n:num p:group->group) split_runs = 3 | (print n split_runs) | p)
-(def @inline (show_n n:num p:group->group) (print n) | p)
+(def @inline (lim n:num p:[term]->[term]) split_runs = 3 | (print n split_runs) | p)
+(def @inline (show_n n:num p:[term]->[term]) (print n) | p)
 (parse "x") | (lim split_runs id) | (show_n split_runs id) | (show_n 7 id)
 
 # expect stderr: 16 3
 # expect stderr: 3
 # expect stderr: 7
-# expect value: group [(Var "x")]
+# expect value: [(Var "x")]
 
 # ---
 # A function that gives a number of one term, written alone after a step that gives one, is
@@ -46,7 +46,7 @@
 (def (h t:term) (size t) + 1)
 (parse "x + 0") | (union id rewrite) | h
 
-# expect error: h takes t:term and gives num; its input here is a group: write the element, as in (h main) or (h (group.index i r))
+# expect error: h takes t:term and gives num; its input here is a list: write the element, as in (h main) or (h (list.index i r))
 
 # ---
 # A call with its other arguments written and its last parameter, a term, left out is applied
@@ -64,7 +64,7 @@
 (def (h k t:term) (size t) + k)
 (parse "x + 0") | (union id rewrite) | (h 2)
 
-# expect error: h takes t:term and gives num; its input here is a group: write the element, as in (h main) or (h (group.index i r))
+# expect error: h takes t:term and gives num; its input here is a list: write the element, as in (h main) or (h (list.index i r))
 
 # ---
 (import "mba")
@@ -81,11 +81,11 @@
 (parse "x") | (print (sz main) (first_of main))
 
 # expect stderr: 1 1
-# expect value: group [(Var "x")]
+# expect value: [(Var "x")]
 
 # ---
 (import "mba")
 (def (sz t:term) (size (main t)))
 (parse "x") | (sz main)
 
-# expect error: main takes g:group; t is a term, not a group
+# expect error: main takes g:[term]; t is an element, not a list

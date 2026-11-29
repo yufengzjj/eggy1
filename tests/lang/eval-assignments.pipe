@@ -1,9 +1,9 @@
-# Assignments bind in their sequence: a group, scope or pipeline argument ends them, a branch that is no sequence does not.
+# Assignments bind in their sequence: a list, scope or pipeline argument ends them, a branch that is no sequence does not.
 (import "mba")
 mba.num_type = u32
 v = (parse "x")
 (v | main | (use_relate = 0 | id))
-(print "a group ends its assignment:" use_relate)
+(print "a list ends its assignment:" use_relate)
 (v | main | (rewrites = 8 | use_relate = 0))
 (print "a sequence ends its assignment:" use_relate)
 (v | main | (scope use_relate = 0))
@@ -11,11 +11,11 @@ v = (parse "x")
 v | main | (if 1 use_relate = 0 id)
 (print "a branch that is no sequence does not:" use_relate)
 
-# expect stderr: a group ends its assignment: 1
+# expect stderr: a list ends its assignment: 1
 # expect stderr: a sequence ends its assignment: 1
 # expect stderr: scope ends its assignment: 1
 # expect stderr: a branch that is no sequence does not: 0
-# expect value: group [(Var "x")]
+# expect value: [(Var "x")]
 
 # ---
 (import "mba")
@@ -28,16 +28,16 @@ v | use_relate = 1
 
 # expect stderr: a switch is a variable: 0 0
 # expect stderr: the later assignment counts: 1 0
-# expect value: group [(Var "x")]
+# expect value: [(Var "x")]
 
 # ---
 (import "mba")
 mba.num_type = u32
 d = (parse "x - y")
 d | main | split_runs = vars * 3
-(print "the right side is evaluated on the group:" split_runs)
+(print "the right side is evaluated on the list:" split_runs)
 d | main | (split_runs = 1 | id)
-(print "a group ends its assignment:" split_runs)
+(print "a list ends its assignment:" split_runs)
 (d | main | use_relate = 0 | split_runs = 2)
 (print "a sequence ends its assignments:" use_relate split_runs)
 d | main | use_relate = 2
@@ -50,11 +50,11 @@ d | main | rewrites = inf
 d | main | (origin "x" (bit_split_budget = bit_split_budget + 1))
 (print "a pipeline argument is a scope:" bit_split_budget)
 
-# expect stderr: the right side is evaluated on the group: 6
-# expect stderr: a group ends its assignment: 6
+# expect stderr: the right side is evaluated on the list: 6
+# expect stderr: a list ends its assignment: 6
 # expect stderr: a sequence ends its assignments: 1 6
 # expect stderr: a switch holds the number assigned: 2
 # expect stderr: 9
 # expect stderr: inf
 # expect stderr: a pipeline argument is a scope: inf
-# expect value: group [(Sub (Var "x") (Var "y"))]
+# expect value: [(Sub (Var "x") (Var "y"))]

@@ -1,13 +1,13 @@
-# polish and a def are runs of their own: own group variables and assignments; @inline shares the caller's.
+# polish and a def are runs of their own: own list variables and assignments; @inline shares the caller's.
 (import "mba")
 mba.num_type = u32
 (def (mba.polish_steps) rewrite | p = id | empty)
 sub = (parse "(x | y) - (x & y)")
-sub | main | p = id | (polish polish_steps) | p | r = id | (print "polish has its own group variables:" r)
+sub | main | p = id | (polish polish_steps) | p | r = id | (print "polish has its own list variables:" r)
 
-# expect stderr: polish has its own group variables: ((x | y) - (x & y))
-# expect warning: polish_steps: group variable p is bound and never read
-# expect value: group [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
+# expect stderr: polish has its own list variables: [((x | y) - (x & y))]
+# expect warning: polish_steps: list variable p is bound and never read
+# expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---
 (import "mba")
@@ -18,20 +18,20 @@ mba.num_type = u32
 (def @inline (g) rewrite | p = id | split_runs = 3)
 (def @inline (h2) rewrite | empty)
 sub = (parse "(x | y) - (x & y)")
-sub | f | r = id | (print "a def runs on the group, with its own assignments and group variables:" r)
-sub | p = id | f | p | r = id | (print "a def has its own group variables:" r)
+sub | f | r = id | (print "a def runs on the list, with its own assignments and list variables:" r)
+sub | p = id | f | p | r = id | (print "a def has its own list variables:" r)
 (sub | s1 = empty | f | (if (split_runs == 3) (s1 = id) id) | s1) | r = id | (print "an assignment in a def ends with its run:" r)
 (sub | split_runs = 5 | k) | r = id | (print "a def reads the caller's bindings:" r)
-sub | p = id | g | p | r = id | (print "an @inline def shares the caller's group variables:" r)
+sub | p = id | g | p | r = id | (print "an @inline def shares the caller's list variables:" r)
 (sub | s4 = empty | g | (if (split_runs == 3) (s4 = id) id) | s4) | r = id | (print "and its sequence: the assignment reaches the steps after it:" r)
 
-# expect stderr: a def runs on the group, with its own assignments and group variables: (x ^ y)
-# expect stderr: a def has its own group variables: ((x | y) - (x & y))
-# expect stderr: an assignment in a def ends with its run: 
-# expect stderr: a def reads the caller's bindings: ((x | y) - (x & y))
-# expect stderr: an @inline def shares the caller's group variables: (x ^ y)
-# expect stderr: and its sequence: the assignment reaches the steps after it: (x ^ y)
+# expect stderr: a def runs on the list, with its own assignments and list variables: [(x ^ y)]
+# expect stderr: a def has its own list variables: [((x | y) - (x & y))]
+# expect stderr: an assignment in a def ends with its run: []
+# expect stderr: a def reads the caller's bindings: [((x | y) - (x & y))]
+# expect stderr: an @inline def shares the caller's list variables: [(x ^ y)]
+# expect stderr: and its sequence: the assignment reaches the steps after it: [(x ^ y)]
 # expect warning: (def (h) ...) is never used: it runs only where a later item calls it
 # expect warning: (def @inline (h2) ...) is never used: it runs only where a later item calls it
 # expect warning: h: empty does not use its input; the value of the step before is dropped
-# expect value: group [(Xor (Var "x") (Var "y"))]
+# expect value: [(Xor (Var "x") (Var "y"))]

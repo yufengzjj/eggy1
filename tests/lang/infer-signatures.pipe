@@ -1,23 +1,23 @@
 # The parameter types inferred from their uses, printed as the signature.
 (import "mba")
-(def (f p:group->group g) g | p | rewrite)
+(def (f p:[term]->[term] g) g | p | rewrite)
 (print f)
 
-# expect stderr: (f p:group->group g:group) group
+# expect stderr: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
 (def (f g) g | lowbits)
 (print f)
 
-# expect stderr: (f g:term) group
+# expect stderr: (f g:term) [term]
 
 # ---
 (import "mba")
 (def (f g) g | x = 3 | (print "a") | lowbits)
 (print f)
 
-# expect stderr: (f g:term) group
+# expect stderr: (f g:term) [term]
 # expect warning: f: number variable x is bound and never read
 
 # ---
@@ -25,71 +25,71 @@
 (def (f g) g | x = (size main) | lowbits)
 (print f)
 
-# expect stderr: (f g:group) group
+# expect stderr: (f g:[term]) [term]
 # expect warning: f: number variable x is bound and never read
 
 # ---
 (import "mba")
-(def (f g:group) g | lowbits)
+(def (f g:[term]) g | lowbits)
 (print f)
 
-# expect stderr: (f g:group) group
+# expect stderr: (f g:[term]) [term]
 
 # ---
 (import "mba")
-(def (f p:group->group) p | rewrite)
+(def (f p:[term]->[term]) p | rewrite)
 (print f)
 
-# expect stderr: (f p:group->group g:group) group
+# expect stderr: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
 (def (k g:term) g)
 (print k)
 
-# expect stderr: (k g:term) group
+# expect stderr: (k g:term) [term]
 
 # ---
 (import "mba")
 (def (f t:term p) t | p | (best 1 p))
 (print f)
 
-# expect stderr: (f t:term p:group->group) group
+# expect stderr: (f t:term p:[term]->[term]) [term]
 
 # ---
 (import "mba")
 (def (f p g) g | lowbits | p | (best 1 p))
 (print f)
 
-# expect stderr: (f p:group->group g:term) group
+# expect stderr: (f p:[term]->[term] g:term) [term]
 
 # ---
 (import "mba")
 (def (f p g) g | p | lowbits | (best 1 p))
 (print f)
 
-# expect stderr: (f p:group->group g:group) group
+# expect stderr: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
 (def (twice p g) (p (p g)))
 (print twice)
 
-# expect stderr: (twice p:group->group g:group) group
+# expect stderr: (twice p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
 (def (f r) t = r | t)
 (print f)
 
-# expect stderr: (f r:group->group g:group) group
+# expect stderr: (f r:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
 (def (f p g) g | x = (p | size) | lowbits)
 (print f)
 
-# expect stderr: (f p:term->term g:term) group
+# expect stderr: (f p:term->term g:term) [term]
 # expect warning: f: number variable x is bound and never read
 
 # ---

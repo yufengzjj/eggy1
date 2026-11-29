@@ -1,4 +1,4 @@
-# used gives the group p gives and the passes that gave a form while p ran, in chosen
+# used gives the list p gives and the passes that gave a form while p ran, in chosen
 # branches or not: 1 for clustered, 2 for wide_blocks, added.
 (import "mba")
 mba.num_type = u32
@@ -10,13 +10,13 @@ x | (scope ((g, n) = (used (union ((clustered rewrite) | empty) id)) | (print "a
 x | (scope ((g, n) = (used (first empty (clustered rewrite))) | (print "the branch first takes:" n)))
 x | (scope ((g, n) = (used rewrite) | (print "rewrite keeps a clustered form:" n)))
 
-# expect stderr: kept: (((((g + a) + b) + c) + d) + (e ^ f)) 1 1 0
-# expect stderr: an alternative alone: ((((((e ^ f) + a) + b) + c) + d) + g) 2 0 1
+# expect stderr: kept: [(((((g + a) + b) + c) + d) + (e ^ f))] 1 1 0
+# expect stderr: an alternative alone: [((((((e ^ f) + a) + b) + c) + d) + g)] 2 0 1
 # expect stderr: the smaller of two: 3
 # expect stderr: a branch that gives nothing: 1
 # expect stderr: the branch first takes: 1
 # expect stderr: rewrite keeps a clustered form: 3
-# expect value: group [(Add (Sub (Add (Add (Add (Add (Xor (Var "a") (Var "b")) (Mul (Num 2) (And (Var "a") (Var "b")))) (Xor (Var "c") (Var "d"))) (Mul (Num 2) (And (Var "c") (Var "d")))) (Or (Var "e") (Var "f"))) (And (Var "e") (Var "f"))) (Var "g"))]
+# expect value: [(Add (Sub (Add (Add (Add (Add (Xor (Var "a") (Var "b")) (Mul (Num 2) (And (Var "a") (Var "b")))) (Xor (Var "c") (Var "d"))) (Mul (Num 2) (And (Var "c") (Var "d")))) (Or (Var "e") (Var "f"))) (And (Var "e") (Var "f"))) (Var "g"))]
 
 # ---
 # The bits of the number used gives.

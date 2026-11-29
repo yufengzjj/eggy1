@@ -1,4 +1,4 @@
-# Group variables: R = p binds p's result and passes the input on, its right side a scope; defs bind their own, arguments and @inline the caller's.
+# List variables: R = p binds p's result and passes the input on, its right side a scope; defs bind their own, arguments and @inline the caller's.
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
@@ -18,23 +18,23 @@ sub | c5b | r = id | (print "(save t) is t = id:" r)
 sub | c6 | r = id | (print "t = (union t id):" r)
 (def (f7) t = rewrite | t)
 (def (c7) main | t = id | f7 | empty | t)
-sub | c7 | r = id | (print "a def binds its own group variables:" r)
+sub | c7 | r = id | (print "a def binds its own list variables:" r)
 (def (f8) rewrite)
 (def (c8) main | t = f8 | t)
 sub | c8 | r = id | (print "t = f8:" r)
-(def (f9 p:group->group) p | empty)
+(def (f9 p:[term]->[term]) p | empty)
 (def (c9) main | t = empty | (f9 t = rewrite) | t)
 sub | c9 | r = id | (print "an argument binds the caller's:" r)
-(def (f10 r:group p:group->group) u = (r | p) | u)
+(def (f10 r:[term] p:[term]->[term]) u = (r | p) | u)
 (def (c10) main | t = id | (f10 t rewrite))
-sub | c10 | r = id | (print "a group parameter as a value:" r)
+sub | c10 | r = id | (print "a list parameter as a value:" r)
 (def @inline (g11 p) u = p)
 (def (c11) main | (g11 rewrite) | u)
 sub | c11 | r = id | (print "an @inline function binds the caller's:" r)
 (def (c13) main | time_limit = 0 | t = rewrite | t)
 sub | c13 | r = id | (print "past the limit the right side's steps are skipped:" r)
 (def (c14) main | rewrite | t = id | u = t | empty | u)
-sub | c14 | r = id | (print "a group variable on the right side:" r)
+sub | c14 | r = id | (print "a list variable on the right side:" r)
 (def (f15 r) u = r | u)
 (def (c15) main | rewrite | t = id | (f15 t))
 sub | c15 | r = id | (print "(f15 t):" r)
@@ -45,26 +45,26 @@ sub | c17 | r = id | (print "use_tfunc = 0 | tfunc:" r)
 (def (c18) main | t = (split_runs = 3 | id) | (if (split_runs == 3) empty id))
 sub | c18 | r = id | (print "t = (split_runs = 3 | id):" r)
 
-# expect stderr: t = (lowbits | unshift): ((x | y) - (x & y))
-# expect stderr: the input passes on: ((x | y) - (x & y))
-# expect stderr: t = rewrite | t: (x ^ y)
-# expect stderr: t = rewrite | (filter ...): ((x | y) - (x & y))
-# expect stderr: (save t) is t = id: (x ^ y)
-# expect stderr: (save t) is t = id: (x ^ y)
-# expect stderr: t = (union t id): (x ^ y), ((x | y) - (x & y))
-# expect stderr: a def binds its own group variables: ((x | y) - (x & y))
-# expect stderr: t = f8: (x ^ y)
-# expect stderr: an argument binds the caller's: (x ^ y)
-# expect stderr: a group parameter as a value: (x ^ y)
-# expect stderr: an @inline function binds the caller's: (x ^ y)
-# expect stderr: past the limit the right side's steps are skipped: ((x | y) - (x & y))
-# expect stderr: a group variable on the right side: (x ^ y)
-# expect stderr: (f15 t): (x ^ y)
-# expect stderr: the right side is a scope: (x ^ y)
-# expect stderr: use_tfunc = 0 | tfunc: ((x | y) - (x & y))
-# expect stderr: t = (split_runs = 3 | id): ((x | y) - (x & y))
+# expect stderr: t = (lowbits | unshift): [((x | y) - (x & y))]
+# expect stderr: the input passes on: [((x | y) - (x & y))]
+# expect stderr: t = rewrite | t: [(x ^ y)]
+# expect stderr: t = rewrite | (filter ...): [((x | y) - (x & y))]
+# expect stderr: (save t) is t = id: [(x ^ y)]
+# expect stderr: (save t) is t = id: [(x ^ y)]
+# expect stderr: t = (union t id): [(x ^ y), ((x | y) - (x & y))]
+# expect stderr: a def binds its own list variables: [((x | y) - (x & y))]
+# expect stderr: t = f8: [(x ^ y)]
+# expect stderr: an argument binds the caller's: [(x ^ y)]
+# expect stderr: a list parameter as a value: [(x ^ y)]
+# expect stderr: an @inline function binds the caller's: [(x ^ y)]
+# expect stderr: past the limit the right side's steps are skipped: [((x | y) - (x & y))]
+# expect stderr: a list variable on the right side: [(x ^ y)]
+# expect stderr: (f15 t): [(x ^ y)]
+# expect stderr: the right side is a scope: [(x ^ y)]
+# expect stderr: use_tfunc = 0 | tfunc: [((x | y) - (x & y))]
+# expect stderr: t = (split_runs = 3 | id): [((x | y) - (x & y))]
 # expect warning: c1: t does not use its input; the value of the step before is dropped
-# expect warning: c2: group variable t is bound and never read
+# expect warning: c2: list variable t is bound and never read
 # expect warning: c5a: t does not use its input; the value of the step before is dropped
 # expect warning: c5b: t does not use its input; the value of the step before is dropped
 # expect warning: c7: empty does not use its input; the value of the step before is dropped
@@ -72,7 +72,7 @@ sub | c18 | r = id | (print "t = (split_runs = 3 | id):" r)
 # expect warning: f9: empty does not use its input; the value of the step before is dropped
 # expect warning: c9: t does not use its input; the value of the step before is dropped
 # expect warning: c14: u does not use its input; the value of the step before is dropped
-# expect warning: c16: group variable t is bound and never read
+# expect warning: c16: list variable t is bound and never read
 # expect warning: c16: use_tfunc = 0 ends its sequence and changes nothing
-# expect warning: c18: group variable t is bound and never read
-# expect value: group [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
+# expect warning: c18: list variable t is bound and never read
+# expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]

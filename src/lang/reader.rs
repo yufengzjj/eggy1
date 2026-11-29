@@ -274,7 +274,7 @@ impl<'t> Reader<'t> {
         Ok(Syn { node, at, end: self.at })
     }
 
-    /// A type written after `:`: a name, a tuple type `(A, B, ...)`, or `A->B`.
+    /// A type written after `:`: a name, a list type `[E]`, a tuple type `(A, B, ...)`, or `A->B`.
     fn type_text(&mut self) -> Result<String, String> {
         let mut t = self.type_atom("a type after :")?;
         while self.peek() == Some(&Tok::Arrow) {
@@ -285,6 +285,12 @@ impl<'t> Reader<'t> {
     }
 
     fn type_atom(&mut self, what: &str) -> Result<String, String> {
+        if self.peek() == Some(&Tok::OpenList) {
+            self.at += 1;
+            let e = self.name("an element type after [")?;
+            self.expect(Tok::CloseList, "] after a list type")?;
+            return Ok(format!("[{e}]"));
+        }
         if self.peek() != Some(&Tok::Open) {
             return self.name(what);
         }
@@ -323,10 +329,10 @@ impl<'t> Reader<'t> {
                         self.at += 1;
                         let t = self.type_text()?;
                         match Ty::parse(&t) {
-                            Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes numbers, terms, groups, texts, tuples and functions, and gives one of those or term?")),
+                            Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes numbers, terms, lists, texts, tuples and functions, and gives one of those or term?")),
                             Ok(ty) if !matches!(ty, Ty::MaybeTerm(_) | Ty::Any) => Some(ty),
                             Err(e) if t.contains('(') => return Err(format!("type {t} of parameter {n}: {e}")),
-                            _ => return Err(format!("unknown type {t} of parameter {n}; known: num term group text, tuples (A, B) and A->B as in term->num")),
+                            _ => return Err(format!("unknown type {t} of parameter {n}; known: num term [term] text, tuples (A, B) and A->B as in term->num")),
                         }
                     } else {
                         None

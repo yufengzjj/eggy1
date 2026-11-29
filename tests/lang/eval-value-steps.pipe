@@ -22,7 +22,7 @@ t | main | size | double
 (parse "x") | f
 
 # expect warning: f: (parse "y") does not use its input; the value of the step before is dropped
-# expect value: group [(Var "y")]
+# expect value: [(Var "y")]
 
 # ---
 (import "mba")
@@ -30,7 +30,7 @@ t = (parse "x + y")
 t | main | show | parse | main | (print size)
 
 # expect stderr: 3
-# expect value: group [(Add (Var "x") (Var "y"))]
+# expect value: [(Add (Var "x") (Var "y"))]
 
 # ---
 (import "mba")
@@ -40,7 +40,7 @@ t | main | show | parse | main | (print size)
 
 # expect stderr: inside a def:
 # expect stderr: 12
-# expect value: group [(Add (Var "x") (Var "y"))]
+# expect value: [(Add (Var "x") (Var "y"))]
 
 # ---
 (import "mba")
@@ -57,7 +57,7 @@ x
 t = (parse "x + y")
 t | size | double
 
-# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
+# expect error: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")
@@ -86,7 +86,7 @@ f | double
 (import "mba")
 (print (minimal))
 
-# expect error: minimal has no input here: the top level of the program starts with none; write its input, as in (minimal t), or start from a value, as in t | minimal; (minimal g:group) num
+# expect error: minimal has no input here: the top level of the program starts with none; write its input, as in (minimal t), or start from a value, as in t | minimal; (minimal g:[term]) num
 
 # ---
 (import "mba")
@@ -99,4 +99,4 @@ f | double
 (import "mba")
 (print (size main))
 
-# expect error: main has no input here: the top level of the program starts with none; write its input, as in (main t), or start from a value, as in t | main; (main g:group) term?
+# expect error: main has no input here: the top level of the program starts with none; write its input, as in (main t), or start from a value, as in t | main; (main g:[term]) term?

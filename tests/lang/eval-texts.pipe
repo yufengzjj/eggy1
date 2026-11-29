@@ -17,7 +17,7 @@ t | parse | main | show
 # expect value: (x + 0)
 
 # ---
-# A text variable is one kind of value: it holds no number, group or tuple, and no number
+# A text variable is one kind of value: it holds no number, list or tuple, and no number
 # variable holds a text.
 s = "a"
 s = 3
@@ -28,7 +28,7 @@ s = 3
 (import "mba")
 (parse "x") | (s = "a" | s = id)
 
-# expect error: s is a text variable, so it cannot be bound to a group
+# expect error: s is a text variable, so it cannot be bound to a list
 
 # ---
 (import "mba")
@@ -45,7 +45,7 @@ mba.keep = "a"
 (print p1 p2 p3)
 (p1 "x") | main | show | p2 | main | show | p3 | main | show
 
-# expect stderr: (p1 s:text) group (p2 s:text) group (p3 s:text) group
+# expect stderr: (p1 s:text) [term] (p2 s:text) [term] (p3 s:text) [term]
 # expect value: x
 
 # ---
@@ -57,7 +57,7 @@ mba.keep = "a"
 (print q (parse q) shown)
 q | parse | (shown main) | parse | (assert 1 q) | (tag q id) | main | show
 
-# expect stderr: x + 2 (x + 2) (shown t:term) text
+# expect stderr: x + 2 [(x + 2)] (shown t:term) text
 # expect value: (x + 2)
 
 # ---
@@ -76,7 +76,7 @@ q | parse | (shown main) | parse | (assert 1 q) | (tag q id) | main | show
 (print a b)
 (parse "x + 0") | shown | both | (tuple.index 1) | main | show
 
-# expect stderr: y y
+# expect stderr: y [y]
 # expect value: (x + 0)
 
 # ---

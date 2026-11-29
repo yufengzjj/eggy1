@@ -22,4 +22,4 @@ v = (parse "x")
 # expect stderr: b + c > 0:
 # expect stderr: b
 # expect stderr: c
-# expect value: group [(Var "x")]
+# expect value: [(Var "x")]

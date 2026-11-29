@@ -1,30 +1,30 @@
-# Written parameter types, function types and group parameters, printed as the signature.
+# Written parameter types, function types and list parameters, printed as the signature.
 (import "mba")
-(def (f p:group->group) p | lowbits)
+(def (f p:[term]->[term]) p | lowbits)
 (print f)
 
-# expect stderr: (f p:group->group g:group) group
+# expect stderr: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
-(def (f p:group -> group) (best 1 p))
+(def (f p:[term] -> [term]) (best 1 p))
 (print f)
 
-# expect stderr: (f p:group->group g:group) group
+# expect stderr: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
-(def (f r:group) u = r | (u | id))
+(def (f r:[term]) u = r | (u | id))
 (print f)
 
-# expect stderr: (f r:group g:group) group
+# expect stderr: (f r:[term] g:[term]) [term]
 
 # ---
 (import "mba")
-(def (f a:group p:group->group) p | (a | id))
+(def (f a:[term] p:[term]->[term]) p | (a | id))
 (print f)
 
-# expect stderr: (f a:group p:group->group g:group) group
+# expect stderr: (f a:[term] p:[term]->[term] g:[term]) [term]
 # expect warning: f: a | id does not use its input; the value of the step before is dropped
 
 # ---
@@ -32,10 +32,26 @@
 (def (f k:num) (if ((size main) <= k) lowbits id))
 (print f)
 
-# expect stderr: (f k:num g:group) group
+# expect stderr: (f k:num g:[term]) [term]
 
 # ---
 (import "mba")
 (def (f k:num) (if (size <= k) lowbits id))
 
-# expect error: f: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
+# expect error: f: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+
+# ---
+# A list type is written [term]; group is no type.
+(def (f g:group) g)
+
+# expect error: unknown type group of parameter g; known: num term [term] text, tuples (A, B) and A->B as in term->num
+
+# ---
+(def (f g:[num]) g)
+
+# expect error: unknown type [num] of parameter g; known: num term [term] text, tuples (A, B) and A->B as in term->num
+
+# ---
+(def (f g:[term) g)
+
+# expect error: expected ] after a list type, found )

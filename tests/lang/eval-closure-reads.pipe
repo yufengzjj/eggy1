@@ -1,9 +1,9 @@
-# A function value reads the group variables of its body where it is bound: no warning that they are unread.
+# A function value reads the list variables of its body where it is bound: no warning that they are unread.
 (import "mba")
 mba.num_type = u32
 (def (c) main | t = id | small:term->num = (same (main t)) | t = rewrite | (union id rewrite) | (filter small) | t)
 (parse "(x | y) - (x & y)") | c | r = id | (print r)
 
-# expect stderr: (x ^ y)
+# expect stderr: [(x ^ y)]
 # expect warning: c: t does not use its input; the value of the step before is dropped
-# expect value: group [(Xor (Var "x") (Var "y"))]
+# expect value: [(Xor (Var "x") (Var "y"))]

@@ -4,6 +4,6 @@ eggy1 --passes sub_nope=rewrite x
 2
 ==== stdout
 ==== stderr
-error: invalid value 'sub_nope=rewrite' for '--passes <PASSES>': rewrite gives group->group, a function value: a variable holds one where its type is written, as in sub_nope:group->group = ...
+error: invalid value 'sub_nope=rewrite' for '--passes <PASSES>': rewrite gives [term]->[term], a function value: a variable holds one where its type is written, as in sub_nope:[term]->[term] = ...
 
 For more information, try '--help'.

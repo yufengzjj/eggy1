@@ -1,51 +1,51 @@
 # Calls with explicit inputs and functions that give numbers: errors where kinds do not fit.
 (import "mba")
-(def (k r:group n:num p:group->group x:text) r | (repeat n p) | (tag x id))
+(def (k r:[term] n:num p:[term]->[term] x:text) r | (repeat n p) | (tag x id))
 (def (mba.prepass_steps) (t = id) | (k t 2 id "x"))
 
 # ---
 (import "mba")
-(def (big k g:group) (size (main g)) > k)
+(def (big k g:[term]) (size (main g)) > k)
 (def (mba.prepass_steps) keep = (big 3) | id)
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) size | rewrite)
 
-# expect error: size gives a number, not a group: (size t:term) num; a step calls a function that gives a group
+# expect error: size gives a number, not a list: (size t:term) num; a step calls a function that gives a list
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) rewrite | size | rewrite)
 
-# expect error: size gives num; rewrite takes g:group
+# expect error: size gives num; rewrite takes g:[term]
 
 # ---
 (import "mba")
-(def (big k g:group) (size (main g)) > k)
+(def (big k g:[term]) (size (main g)) > k)
 (def (mba.prepass_steps) big | rewrite)
 
-# expect error: big needs parentheses: (big ...); (big k:num g:group) num
+# expect error: big needs parentheses: (big ...); (big k:num g:[term]) num
 
 # ---
 (import "mba")
-(def (big k g:group) (size (main g)) > k)
+(def (big k g:[term]) (size (main g)) > k)
 (def (mba.prepass_steps) (big 3 (lowbits | unshift)))
 
-# expect error: big gives a number, not a group: (big k:num g:group) num; a step calls a function that gives a group
+# expect error: big gives a number, not a list: (big k:num g:[term]) num; a step calls a function that gives a list
 
 # ---
 (import "mba")
-(def (big k g:group) (size (main g)) > k)
+(def (big k g:[term]) (size (main g)) > k)
 (def (mba.prepass_steps) t = (big 3 (lowbits | unshift)) | t = id)
 
-# expect error: t is a number variable, so it cannot be bound to a group: id gives a group
+# expect error: t is a number variable, so it cannot be bound to a list: id gives a list
 
 # ---
 (import "mba")
-(def (big k g:group) size > k)
+(def (big k g:[term]) size > k)
 
-# expect error: big: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
+# expect error: big: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")
@@ -55,7 +55,7 @@
 
 # ---
 (import "mba")
-(def @inline (f g:group) g | size)
+(def @inline (f g:[term]) g | size)
 
 # expect error: def @inline (f g): a function that gives a number is a run of its own, so it cannot be @inline
 
@@ -63,11 +63,11 @@
 (import "mba")
 (def (f x:bogus) id)
 
-# expect error: unknown type bogus of parameter x; known: num term group text, tuples (A, B) and A->B as in term->num
+# expect error: unknown type bogus of parameter x; known: num term [term] text, tuples (A, B) and A->B as in term->num
 
 # ---
 (import "mba")
-(def (f p:group->group) (repeat p id))
+(def (f p:[term]->[term]) (repeat p id))
 
 # expect error: parameter p is used as a pipeline and as an expression
 
@@ -76,40 +76,40 @@
 (def (twice p g) (p (p g)))
 (def (mba.prepass_steps) id | (twice rewrite t))
 
-# expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (f p:group->group g:group) g | p)
-(def (h a:group) (f id a))
+(def (f p:[term]->[term] g:[term]) g | p)
+(def (h a:[term]) (f id a))
 (def (mba.prepass_steps) (h u))
 
-# expect error: prepass_steps reads group variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads list variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (f p:group->group g:group) g | p)
+(def (f p:[term]->[term] g:[term]) g | p)
 (def (mba.prepass_steps) (f id u))
 
-# expect error: prepass_steps reads group variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads list variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (f p:group->group g:group) g | p)
+(def (f p:[term]->[term] g:[term]) g | p)
 (def (mba.prepass_steps) (f id 1))
 
-# expect error: f takes 2 arguments; | gives the last: (f p:group->group g:group) group
+# expect error: f takes 2 arguments; | gives the last: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
-(def (big k g:group) (size (main g)) > k)
+(def (big k g:[term]) (size (main g)) > k)
 (def (mba.prepass_steps) t = (big 3) | t = id)
 
-# expect error: t is a number variable, so it cannot be bound to a group: id gives a group
+# expect error: t is a number variable, so it cannot be bound to a list: id gives a list
 
 # ---
 (import "mba")
-(def (big k g:group) (size (main g)) > k)
+(def (big k g:[term]) (size (main g)) > k)
 (def (mba.prepass_steps) t = (k + 1))
 
 # expect error: unknown name k in an expression

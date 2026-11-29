@@ -22,17 +22,17 @@
 
 ## 3. 数值函数
 
-数值函数对当前输入现算，什么都不存。输入是 `term` 的数值函数要一个项：在组上写 `(size main)`、`(size (group.index i r))`（《[求值](evaluation.md)》 第 3 节）。**项为 none 时（组为空、`index` 超出），输入是项的数值函数报错**：`size takes a term; its input is an empty group`。输入是组的数值函数（`any`、`all`、`minimal`）在空组上照常求值，得 0。要处理空组的地方显式写：`((any 1) && (size main) < (size (main old)))`（`&&` 在 `(any 1)` 为 0 时不再求后面的）、`(if (any 1) ...)`。程序顶层开头没有输入，不是空组（《[求值](evaluation.md)》 第 6 节）；要在空组上求值就从 `empty` 开始：`e = ((parse "x") | empty)` 之后 `(print (any 1 e))` 写 0。
+数值函数对当前输入现算，什么都不存。输入是 `term` 的数值函数要一个项：在列表上写 `(size main)`、`(size (list.index i r))`（《[求值](evaluation.md)》 第 3 节）。**项为 none 时（列表为空、`index` 超出），输入是项的数值函数报错**：`size takes an element; its input is an empty list`。输入是列表的数值函数（`any`、`all`、`minimal`）在空列表上照常求值，得 0。要处理空列表的地方显式写：`((any 1) && (size main) < (size (main old)))`（`&&` 在 `(any 1)` 为 0 时不再求后面的）、`(if (any 1) ...)`。程序顶层开头没有输入，不是空列表（《[求值](evaluation.md)》 第 6 节）；要在空列表上求值就从 `empty` 开始：`e = ((parse "x") | empty)` 之后 `(print (any 1 e))` 写 0。
 
 **形状**（一个项的数）：`size`（节点数）、`vars`、`depth`、`mul`（乘积数）、`bitconst`（与常数的位运算数）、`arith_in_bit`（位运算下的算术数）、`shift`、`div`。
 
-**性质**（1 或 0；除另有说明外看一个项，在组上写 `(mixed main)` 等）：
+**性质**（1 或 0；除另有说明外看一个项，在列表上写 `(mixed main)` 等）：
 
 | 名字 | 为 1 时 |
 |---|---|
-| `(opaque p)` | 有移位、除法或 `mulhi`，且预处理 `p` 的重建大于 `tiny_size` 个节点（会运行 `(prepass p)`；组上写 `(opaque p main)`） |
-| `(rebuilds p)` | 预处理 `p` 会改变它（会运行 `(prepass p)`；组上写 `(rebuilds p main)`） |
-| `minimal` | 组里某个元素被证明最小：没有更小的项与它相等（`prove_minimal` 开着时才证明） |
+| `(opaque p)` | 有移位、除法或 `mulhi`，且预处理 `p` 的重建大于 `tiny_size` 个节点（会运行 `(prepass p)`；列表上写 `(opaque p main)`） |
+| `(rebuilds p)` | 预处理 `p` 会改变它（会运行 `(prepass p)`；列表上写 `(rebuilds p main)`） |
+| `minimal` | 列表里某个元素被证明最小：没有更小的项与它相等（`prove_minimal` 开着时才证明） |
 | `mixed` | 位运算下直接有算术或常数 |
 | `tiny` | 至多 `tiny_size` 个节点 |
 | `fits_split` | 至多 `split_size` 个节点 |
@@ -44,10 +44,10 @@
 性质之中，`opaque`、`rebuilds` 要跑一次预处理，比较贵；其余只看项本身或它的附带信息。
 
 **带参数的函数**：
-- `main` 是模块 `group` 里的 `(def @inline (main g) (group.index 0 g))`，签名 `(main g:group) term?`：`(main R)` 是组变量 `R` 的第一个元素，单独写在要项的地方是这一步输入的第一个元素（`(size main)`），单独作一步时给出它（`a | main | prepass ...`）；`R` 为空或没绑定时是 none。`(group.index I R)` 是第 `I` 个（从 0 起）元素；`I` 为 `inf` 或超出时是 none。
+- `main` 是模块 `list` 里的 `(def @inline (main g) (list.index 0 g))`，签名 `(main g:[term]) term?`：`(main R)` 是列表变量 `R` 的第一个元素，单独写在要项的地方是这一步输入的第一个元素（`(size main)`），单独作一步时给出它（`a | main | prepass ...`）；`R` 为空或没绑定时是 none。`(list.index I R)` 是第 `I` 个（从 0 起）元素；`I` 为 `inf` 或超出时是 none。
 - `(size (main R))`：`R` 第一个元素的大小；none 时报错。
 - `(same r t)`：`t` 和 `r` 是同一个项时为 1（`(same (main R) main)`，在 `filter` 里 `(same (main R))`）；`r` 为 none 时为 0（`r` 的类型是 `term?`），`t` 要是一个项。
-- `(any C)`：有一个元素单独满足 `C`；`(all C)`：组不空，且每个元素都单独满足（`C` 是 `term->num`）；空组上都得 0。`(any 1)` 就是"组不空"。
+- `(any C)`：有一个元素单独满足 `C`；`(all C)`：列表不空，且每个元素都单独满足（`C` 是 `term->num`）；空列表上都得 0。`(any 1)` 就是"列表不空"。
 
 默认管线在可能为空的地方都先写 `(any 1)`：`repeat_then` 比较 `((any 1) && (same (main old) main))`，`smaller`、`repeat_smaller` 比较 `((any 1) && (size main) < (size (main old)))`，`pipeline` 写 `(printed && (any 1) && !(same (main input) main))`。
 
@@ -55,6 +55,6 @@
 
 **以数结束的管线**：管线的最后一步可以是用到输入、给出数的步骤（数值函数、返回数的函数，可以带运算：`a | main | size > 3`），整条管线就给出一个数（《[求值](evaluation.md)》 第 2 节）。在表达式里写在括号里，凡是要数的地方都能写：赋值右边 `x = (rewrite | main | size)`、表达式参数 `(repeat (rewrite | main | size) p)`、比较和运算的一边 `((rewrite | main | size) < (size main))`、`def` 的数值参数、`filter`、`any`、`all` 的条件。括号里 `|` 之前的位置是一个数值函数或返回数的函数时，那仍是它的调用（`(f 3 a | b)` 是 `f` 的最后一个管线参数）；否则括号里有一个不在更深括号里的 `|` 时就是这种管线。
 
-- 在当前输入上运行（以值开头的 `(t | rewrite | main | size)` 从那个值开始），各步是所在运行的步骤：读写所在运行的组变量和参数（`((t = rewrite | main | size) > 0)` 之后 `t` 可读），过了截止时刻各步照常跳过，最后的数在当时的输入上算。管线本身是一个作用域，里面的赋值不漏出来。
+- 在当前输入上运行（以值开头的 `(t | rewrite | main | size)` 从那个值开始），各步是所在运行的步骤：读写所在运行的列表变量和参数（`((t = rewrite | main | size) > 0)` 之后 `t` 可读），过了截止时刻各步照常跳过，最后的数在当时的输入上算。管线本身是一个作用域，里面的赋值不漏出来。
 - 在 `filter`、`any`、`all` 里对每个元素单独运行。
 - `--show-passes` 照写下的样子打印；`(minimal (lowbits | unshift))` 这样给数值函数显式写的管线输入打印成 `(lowbits | unshift | minimal)`，意思相同。

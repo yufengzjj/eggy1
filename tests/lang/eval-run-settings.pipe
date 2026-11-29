@@ -21,10 +21,10 @@ r5 = (d | (if (time_limit && prove_minimal) empty id))
 
 # expect stderr: a run without -m leaves restarts inf: 2 2 inf
 # expect stderr: assignments end with their sequence: 2
-# expect stderr: keep reads as at least 1: (x - y)
+# expect stderr: keep reads as at least 1: [(x - y)]
 # expect stderr: 0
-# expect stderr: a number variable holds where it is not 0: (x - y)
-# expect stderr: (if !extra empty): 
-# expect stderr: (if rerun_input empty): (x - y)
-# expect stderr: inf holds: 
-# expect value: group [(Sub (Var "x") (Var "y"))]
+# expect stderr: a number variable holds where it is not 0: [(x - y)]
+# expect stderr: (if !extra empty): []
+# expect stderr: (if rerun_input empty): [(x - y)]
+# expect stderr: inf holds: []
+# expect value: [(Sub (Var "x") (Var "y"))]

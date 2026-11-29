@@ -5,7 +5,7 @@ use crate::passes::Passes;
 #[test]
 fn a_def_call_is_an_application() {
     crate::passes::mba_names();
-    let p = Passes::parse("(def (f n:num) n + 1) (def (g p:group->group) p | rewrite) prepass=(if (f 2) (g tfunc) id)").unwrap();
+    let p = Passes::parse("(def (f n:num) n + 1) (def (g p:[term]->[term]) p | rewrite) prepass=(if (f 2) (g tfunc) id)").unwrap();
     let Pipe::App(Fun::Builtin(b), args) = &p.prepass() else { panic!("{:?}", p.prepass()) };
     assert_eq!(b.name, "if");
     let Some((f, [two])) = args[0].call() else { panic!("{:?}", args[0]) };
@@ -18,7 +18,7 @@ fn a_def_call_is_an_application() {
 #[test]
 fn inline_calls_run_in_place_where_that_is_the_same() {
     crate::passes::mba_names();
-    let p = Passes::parse("(def @inline (k n p:group->group) (if (n > 1) p id)) (def @inline (two r:group p:group->group) p | (union id r)) prepass=(r = id) | (filter (size < (size (main r)))) | (k 2 rewrite) | (k rewrites rewrite) | (two r rewrite) | (two r (r = id)) | main").unwrap();
+    let p = Passes::parse("(def @inline (k n p:[term]->[term]) (if (n > 1) p id)) (def @inline (two r:[term] p:[term]->[term]) p | (union id r)) prepass=(r = id) | (filter (size < (size (main r)))) | (k 2 rewrite) | (k rewrites rewrite) | (two r rewrite) | (two r (r = id)) | main").unwrap();
     let mut shown = Vec::new();
     any(&p.prepass(), false, &mut |q| {
         if let Some((c, _)) = q.call().filter(|(c, _)| c.def.inline) {
@@ -26,7 +26,7 @@ fn inline_calls_run_in_place_where_that_is_the_same() {
         }
         false
     });
-    assert_eq!(shown, ["main: (group.index 0)", "k: (if (2 > 1) rewrite id)", "k: -", "two: rewrite | (union id r)", "two: -", "main: (group.index 0)"]);
+    assert_eq!(shown, ["main: (list.index 0)", "k: (if (2 > 1) rewrite id)", "k: -", "two: rewrite | (union id r)", "two: -", "main: (list.index 0)"]);
     assert_eq!(show(&p.prepass()), "r = id | (filter (size < (size (main r)))) | (k 2 rewrite) | (k rewrites rewrite) | (two r rewrite) | (two r (r = id)) | main", "printed as written");
 }
 
@@ -34,5 +34,5 @@ fn inline_calls_run_in_place_where_that_is_the_same() {
 fn a_definition_read_alone_checks_what_its_steps_take() {
     crate::passes::mba_names();
     let e = parse_definition("(def (f k:num) (if (size <= k) lowbits id))", &Defs::default(), &mut Vec::new()).err().unwrap();
-    assert!(e.starts_with("f: size takes t:term and gives num; its input here is a group"), "{e}");
+    assert!(e.starts_with("f: size takes t:term and gives num; its input here is a list"), "{e}");
 }

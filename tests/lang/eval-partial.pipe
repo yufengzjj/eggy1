@@ -1,8 +1,8 @@
 # Partial application (docs/lang/evaluation.md section 8): a call whose written arguments
 # and input do not fill its parameters gives the function value of the ones left.
-# A built-in in a step: (repeat 2) on the input gives (group->group)->group, which use applies.
+# A built-in in a step: (repeat 2) on the input gives ([term]->[term])->[term], which use applies.
 (import "mba")
-(def (use h:(group->group)->group) (h drop_identities))
+(def (use h:([term]->[term])->[term]) (h drop_identities))
 (parse "x + 0") | (repeat 2) | use | main | show
 
 # expect value: x
@@ -10,8 +10,8 @@
 # ---
 # A def in a step: the written argument fills x, the input g, p is left.
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
-(def (f2 h:(group->group)->group) (h drop_identities))
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
+(def (f2 h:([term]->[term])->[term]) (h drop_identities))
 (parse "x + 0") | (f1 3) | f2 | main | show
 
 # expect stderr: 3
@@ -20,19 +20,19 @@
 # ---
 # A function written alone after | takes the input as its last parameter.
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
-(def (f3 h:num->(group->group)->group) (h 5 drop_identities))
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
+(def (f3 h:num->([term]->[term])->[term]) (h 5 drop_identities))
 (print ((parse "x") | f1) (f1 3) f1)
 (parse "x + 0") | f1 | f3 | main | show
 
-# expect stderr: num->(group->group)->group (group->group)->group->group (f1 x:num p:group->group g:group) group
+# expect stderr: num->([term]->[term])->[term] ([term]->[term])->[term]->[term] (f1 x:num p:[term]->[term] g:[term]) [term]
 # expect stderr: 5
 # expect value: x
 
 # ---
 # A pipeline may end with a function value; so may the program.
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (parse "x") | (f1 3)
 
 # expect value: function
@@ -48,8 +48,8 @@ rewrite
 # A partial application passed to a function-typed parameter and called there, the call's
 # input filling the last parameter.
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
-(def (call2 h:num->(group->group)->group->group g:group) g | (h 7 drop_identities))
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
+(def (call2 h:num->([term]->[term])->[term]->[term] g:[term]) g | (h 7 drop_identities))
 (parse "x + 0") | (call2 f1) | main | show
 (parse "y * 1") | (call2 (f1)) | main | show
 
@@ -60,31 +60,31 @@ rewrite
 # ---
 # A function value called with fewer arguments than it takes gives the rest.
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
-h:num->(group->group)->group->group = f1
-k:(group->group)->group->group = (h 2)
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
+h:num->([term]->[term])->[term]->[term] = f1
+k:([term]->[term])->[term]->[term] = (h 2)
 (parse "x + 0") | (k drop_identities) | main | show
 (print h k)
 
 # expect stderr: 2
-# expect stderr: h:num->(group->group)->group->group k:(group->group)->group->group
+# expect stderr: h:num->([term]->[term])->[term]->[term] k:([term]->[term])->[term]->[term]
 # expect value: x
 
 # ---
 # Parameters of several types: a number, a function of a text, a tuple; the tuple given
 # fills the last.
 (import "mba")
-(def (mix n:num h:text->group t:(num, num)) (h "x + 0") | (print n (tuple.index 0 t)))
-(def (feed f:(text->group)->group) (f parse))
+(def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 0 t)))
+(def (feed f:(text->[term])->[term]) (f parse))
 (1, 2) | (mix 5) | feed | main | show
 
 # expect stderr: 5 1
 # expect value: (x + 0)
 
 # ---
-# parse alone with no input is text->group, given to mix as a written argument.
+# parse alone with no input is text->[term], given to mix as a written argument.
 (import "mba")
-(def (mix n:num h:text->group t:(num, num)) (h "x + 0") | (print n (tuple.index 1 t)))
+(def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 1 t)))
 (3, 4) | (mix 1 parse) | main | show
 
 # expect stderr: 1 4
@@ -101,58 +101,58 @@ k:(group->group)->group->group = (h 2)
 # ---
 # The next step does not take the function value: the error says how many arguments the call got.
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
-(def (f2 g:group) g)
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
+(def (f2 g:[term]) g)
 (parse "x") | (f1 3) | f2
 
-# expect error: f1 got 2 of its 3 arguments, so it gives (group->group)->group; f2 takes g:group
+# expect error: f1 got 2 of its 3 arguments, so it gives ([term]->[term])->[term]; f2 takes g:[term]
 
 # ---
 (import "mba")
 (parse "x") | (best 1 repeat)
 
-# expect error: repeat got 1 of its 3 arguments, so it gives num->(group->group)->group; best takes p:group->group...
+# expect error: repeat got 1 of its 3 arguments, so it gives num->([term]->[term])->[term]; best takes p:[term]->[term]...
 
 # ---
 # The input fills the last parameter, which must take it.
 (import "mba")
-(def (mix n:num h:text->group t:(num, num)) (h "x + 0") | (print n (tuple.index 0 t)))
+(def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 0 t)))
 parse | (mix 1 (2, 3))
 
-# expect error: parse got 0 of its 1 argument, so it gives text->group; mix takes t:(num, num)
+# expect error: parse got 0 of its 1 argument, so it gives text->[term]; mix takes t:(num, num)
 
 # ---
 # A def whose body gives a function value gives it: h takes x and its input and gives
-# (group->group)->group, which the next step takes.
+# ([term]->[term])->[term], which the next step takes.
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (h x) (f1 x))
 (def (mk) (parse "x + 0") | (f1 3))
-(def (use f:(group->group)->group) (f drop_identities))
+(def (use f:([term]->[term])->[term]) (f drop_identities))
 (print h mk ((parse "x") | (h 4)))
 (parse "y * 1") | (h 5) | use | main | show
 mk | use | main | show
 
-# expect stderr: (h x:num g:group) (group->group)->group (mk g:group) (group->group)->group (group->group)->group
+# expect stderr: (h x:num g:[term]) ([term]->[term])->[term] (mk g:[term]) ([term]->[term])->[term] ([term]->[term])->[term]
 # expect stderr: 5
 # expect stderr: 3
 # expect value: x
 
 # ---
-# A function's parameters are part of its type: h takes num and group and gives
-# (group->group)->group, num->group->((group->group)->group); v | h fills the group and gives num->((group->group)->group),
-# applied by use3 to 9, and h2 alone after | gives (group->group)->group.
+# A function's parameters are part of its type: h takes num and list and gives
+# ([term]->[term])->[term], num->[term]->(([term]->[term])->[term]); v | h fills the list and gives num->(([term]->[term])->[term]),
+# applied by use3 to 9, and h2 alone after | gives ([term]->[term])->[term].
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (h x) (f1 x))
-(def (h2 g:group) g | (f1 3))
-(def (use f:(group->group)->group) (f drop_identities))
-(def (use3 f:num->((group->group)->group)) (f 9) | use)
+(def (h2 g:[term]) g | (f1 3))
+(def (use f:([term]->[term])->[term]) (f drop_identities))
+(def (use3 f:num->(([term]->[term])->[term])) (f 9) | use)
 (print h2 ((parse "x") | h) ((parse "x") | h2))
 (parse "x + 0") | h | use3 | main | show
 (parse "y * 1") | h2 | use | main | show
 
-# expect stderr: (h2 g:group) (group->group)->group num->((group->group)->group) (group->group)->group
+# expect stderr: (h2 g:[term]) ([term]->[term])->[term] num->(([term]->[term])->[term]) ([term]->[term])->[term]
 # expect stderr: 9
 # expect stderr: 3
 # expect value: y
@@ -161,18 +161,18 @@ mk | use | main | show
 # A written type with a function result in parentheses: a function variable, a parameter, and
 # one inferred from where it is passed.
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (h x) (f1 x))
-(def (h2 g:group) g | (f1 3))
-(def (use f:(group->group)->group) (f drop_identities))
-(def (use6 f:group->((group->group)->group) g:group) g | (f g) | use)
-(def (k6 f g:group) g | (use6 f))
-k:num->group->((group->group)->group) = h
+(def (h2 g:[term]) g | (f1 3))
+(def (use f:([term]->[term])->[term]) (f drop_identities))
+(def (use6 f:[term]->(([term]->[term])->[term]) g:[term]) g | (f g) | use)
+(def (k6 f g:[term]) g | (use6 f))
+k:num->[term]->(([term]->[term])->[term]) = h
 (print k k6)
 (parse "x * 1") | (k 6) | use | main | show
 (parse "x + 0") | (k6 h2) | main | show
 
-# expect stderr: k:num->group->((group->group)->group) (k6 f:group->((group->group)->group) g:group) group
+# expect stderr: k:num->[term]->(([term]->[term])->[term]) (k6 f:[term]->(([term]->[term])->[term]) g:[term]) [term]
 # expect stderr: 6
 # expect stderr: 3
 # expect value: x
@@ -181,44 +181,44 @@ k:num->group->((group->group)->group) = h
 # The next step does not take the function value a def gives, or the partial application of
 # one: the error names the type with its parentheses.
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (h x) (f1 x))
-(def (f2 g:group) g)
+(def (f2 g:[term]) g)
 (parse "x") | h | f2
 
-# expect error: h got 1 of its 2 arguments, so it gives num->((group->group)->group); f2 takes g:group
+# expect error: h got 1 of its 2 arguments, so it gives num->(([term]->[term])->[term]); f2 takes g:[term]
 
 # ---
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (h x) (f1 x))
-(def (f2 g:group) g)
+(def (f2 g:[term]) g)
 (parse "x") | (h 1) | f2
 
-# expect error: (h 1) gives (group->group)->group; f2 takes g:group
+# expect error: (h 1) gives ([term]->[term])->[term]; f2 takes g:[term]
 
 # ---
 # A function of three parameters is not one of two that gives a function.
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (h x) (f1 x))
-(def (use4 f:num->group->(group->group)->group g:group) g | (f 1 g drop_identities))
+(def (use4 f:num->[term]->([term]->[term])->[term] g:[term]) g | (f 1 g drop_identities))
 (parse "x") | (use4 h)
 
-# expect error: use4 takes f:num->group->(group->group)->group: (use4 f:num->group->(group->group)->group g:group) group; h is num->group->((group->group)->group)
+# expect error: use4 takes f:num->[term]->([term]->[term])->[term]: (use4 f:num->[term]->([term]->[term])->[term] g:[term]) [term]; h is num->[term]->(([term]->[term])->[term])
 
 # ---
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (h x) (f1 x))
-w:num->group->(group->group)->group = h
+w:num->[term]->([term]->[term])->[term] = h
 
-# expect error: w holds num->group->(group->group)->group; h is num->group->((group->group)->group)
+# expect error: w holds num->[term]->([term]->[term])->[term]; h is num->[term]->(([term]->[term])->[term])
 
 # ---
 # A def that gives a function value runs as one of its own.
 (import "mba")
-(def (f1 x:num p:group->group g:group) g | p | (print x))
+(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def @inline (h x) (f1 x))
 
 # expect error: def @inline (h x): a function that gives a function value is a run of its own, so it cannot be @inline
@@ -228,7 +228,7 @@ w:num->group->(group->group)->group = h
 (import "mba")
 x = ((parse "x") | (repeat 2))
 
-# expect error: ((parse "x") | (repeat 2)) gives (group->group)->group, a function value: a variable holds one where its type is written, as in x:(group->group)->group = ...
+# expect error: ((parse "x") | (repeat 2)) gives ([term]->[term])->[term], a function value: a variable holds one where its type is written, as in x:([term]->[term])->[term] = ...
 
 # ---
 # Inference: a parameter called with arguments takes them in order, its result from where
@@ -236,10 +236,10 @@ x = ((parse "x") | (repeat 2))
 (import "mba")
 (def (k h) (h 3 drop_identities))
 (def (k2 h) (call3 h))
-(def (call3 h:num->(group->group)->group) (h 4 drop_identities))
+(def (call3 h:num->([term]->[term])->[term]) (h 4 drop_identities))
 (print k k2)
 (parse "x + 0") | repeat | k | main | show
 (parse "y * 1") | repeat | k2 | main | show
 
-# expect stderr: (k h:num->(group->group)->group) group (k2 h:num->(group->group)->group) group
+# expect stderr: (k h:num->([term]->[term])->[term]) [term] (k2 h:num->([term]->[term])->[term]) [term]
 # expect value: y

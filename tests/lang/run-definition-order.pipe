@@ -71,13 +71,13 @@ mba.keep = 3
 # ---
 # Inside a pipeline, a binding reads the value outside it.
 (import "mba")
-(def (twice g:group) g | keep = keep * 2 | (print keep))
+(def (twice g:[term]) g | keep = keep * 2 | (print keep))
 mba.keep = 3
 (parse "x") | twice | (print keep)
 
 # expect stderr: 6
 # expect stderr: 3
-# expect value: group [(Var "x")]
+# expect value: [(Var "x")]
 
 # ---
 # A new local variable cannot read itself.

@@ -14,7 +14,7 @@
 (import "mba")
 (parse "x") | main | (union rewrite | unshift)
 
-# expect value: group [(Var "x")]
+# expect value: [(Var "x")]
 
 # ---
 (import "mba")
