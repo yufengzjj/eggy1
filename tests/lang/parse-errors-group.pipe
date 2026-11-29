@@ -1,47 +1,47 @@
 # Number functions on a group: the errors name the element to write.
-(import "default")
+(import "mba")
 (parse "x") | (if ((lowbits | size) > 3) id id)
 
-# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | (if (opaque id) id id)
 
-# expect error: opaque takes t:term and gives num; its input here is a group: write the element, as in (opaque id main) or (opaque id (index i r))
+# expect error: opaque takes t:term and gives num; its input here is a group: write the element, as in (opaque id main) or (opaque id (group.index i r))
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | rewrite | size | lowbits
 
 # expect error: size gives num; lowbits takes t:term
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | g = id | (if (g | mixed) id id)
 
-# expect error: mixed takes t:term and gives num; its input here is a group: write the element, as in (mixed main) or (mixed (index i r))
+# expect error: mixed takes t:term and gives num; its input here is a group: write the element, as in (mixed main) or (mixed (group.index i r))
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | (if mixed id id)
 
-# expect error: mixed takes t:term and gives num; its input here is a group: write the element, as in (mixed main) or (mixed (index i r))
+# expect error: mixed takes t:term and gives num; its input here is a group: write the element, as in (mixed main) or (mixed (group.index i r))
 
 # ---
-(import "default")
-(parse "x") | (fix size id)
+(import "mba")
+(parse "x") | (repeat size id)
 
-# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | (filter (any size))
 
 # expect value: group [(Var "x")]
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | (if (size + 1) id id)
 
-# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))

@@ -12,15 +12,30 @@ use crate::passes::{DEFAULT, Passes, RULESETS, STEPS, Step};
 use crate::rust_vars::INNER;
 use std::fmt;
 
-/// The items `NAME=P` that define a function of `default.pipe` without parameters, `(def (DEF)
-/// P)`, by `NAME` and `DEF`.
-pub const PIPELINES: [(&str, &str); 5] = [("pipeline", "pipeline"), ("prepass", "prepass_steps"), ("polish", "polish_steps"), ("rewrite", "rewrite"), ("simba", "simba_steps")];
+/// The items `NAME=P` that define a function of `mba.pipe` without parameters again, `(def
+/// (DEF) P)`, by `NAME` and the full name `DEF`.
+pub const PIPELINES: [(&str, &str); 5] = [("pipeline", "mba.pipeline"), ("prepass", "mba.prepass_steps"), ("polish", "mba.polish_steps"), ("rewrite", "mba.rewrite"), ("simba", "mba.simba_steps")];
+
+/// The full name of the variable `key` of `mba` or a module of the language, as an item
+/// `key=value` assigns it; `key` itself where it names its module, or where no module has it
+/// (a variable of the program); an error where it names a function.
+fn variable(key: &str) -> Result<String, String> {
+    if key.contains('.') {
+        return Ok(key.to_string());
+    }
+    let found = crate::lang::names::with(|s| s.candidates(key));
+    match found.iter().find(|f| crate::lang::vars::position(f).is_some()) {
+        Some(f) => Ok(f.clone()),
+        None if found.is_empty() => Ok(key.to_string()),
+        None => Err(format!("{key} names a function or a definition, not a variable")),
+    }
+}
 
 /// A change of the egglog schedule a `schedule` item makes.
 pub type ScheduleEdit = Box<dyn Fn(&mut Vec<(Step, &'static str)>)>;
 
 /// The items of `spec`: separated by `;`, or by white space before a `key=`, `NAME =`
-/// or `(def` outside parentheses that does not follow a `|` (so `prepass=a | split_runs=4 | b`
+/// or `(def`, `(extern` or `(import` outside parentheses that does not follow a `|` (so `prepass=a | split_runs=4 | b`
 /// is one item); `#` starts a comment to the end of the line.
 fn items(spec: &str) -> Vec<String> {
     let spec: String = spec.lines().map(code_part).collect::<Vec<_>>().join("\n");
@@ -48,8 +63,8 @@ fn items(spec: &str) -> Vec<String> {
     let spaced: Vec<bool> = (0..chunks.len()).map(|k| is_name(&chunks[k].0) && chunks.get(k + 1).is_some_and(|(c, _)| c == "=")).collect();
     for (k, (chunk, ends)) in chunks.into_iter().enumerate() {
         if !chunk.is_empty() {
-            let key: String = chunk.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '/').collect();
-            let def = ["(def", "(extern"].iter().any(|s| chunk.starts_with(s));
+            let key: String = chunk.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '/' || *c == '.').collect();
+            let def = ["(def", "(extern", "(import"].iter().any(|s| chunk.starts_with(s));
             let starts = def || spaced[k] || !key.is_empty() && ["=", "+=", "-="].iter().any(|op| chunk[key.len()..].starts_with(op));
             let bar = chunk.ends_with('|');
             match items.last_mut() {
@@ -97,8 +112,8 @@ pub fn translate(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
             let names: Vec<&str> = val.split(',').filter(|s| !s.is_empty()).collect();
             let all_polish = names.iter().all(|n| crate::linear_mba::POLISH.iter().any(|(m, _)| m == n));
             match all_polish {
-                true => line(&format!("(def (polish_steps) {})", polish(&names))),
-                false => line(&format!("(def (polish_steps) {val})")),
+                true => line(&format!("(def (mba.polish_steps) {})", polish(&names))),
+                false => line(&format!("(def (mba.polish_steps) {val})")),
             }
             continue;
         }
@@ -125,7 +140,7 @@ pub fn translate(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
                 _ => ns.iter().map(|n| (*n, op == "+=")).collect(),
             };
             for (n, on) in set {
-                line(&format!("pre_{n} = {}", u8::from(on)));
+                line(&format!("{} = {}", variable(&format!("pre_{n}"))?, u8::from(on)));
             }
             continue;
         }
@@ -137,7 +152,7 @@ pub fn translate(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
                 _ => ns.iter().map(|n| (*n, op == "-=")).collect(),
             };
             for (n, on) in set {
-                line(&format!("use_{n} = {}", u8::from(on)));
+                line(&format!("{} = {}", variable(&format!("use_{n}"))?, u8::from(on)));
             }
             continue;
         }
@@ -164,16 +179,17 @@ pub fn translate(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
         }
         let val = val.replace(['\n', '\r'], " ");
         // `time_limit` holds a deadline; the item gives the milliseconds from when it runs.
-        match key {
-            "time_limit" => line(&format!("time_limit = clock + ({val})")),
-            _ => line(&format!("{key} = {val}")),
+        let var = variable(key).map_err(|e| format!("{key} = {val}: {e}"))?;
+        match var.as_str() {
+            "time.time_limit" => line(&format!("{var} = clock + ({val})")),
+            _ => line(&format!("{var} = {val}")),
         }
     }
     Ok((out, edits))
 }
 
 impl Passes {
-    /// The program `(import "default")` changed by the `--passes` items of `spec` (`translate`).
+    /// The program `(import "mba")` changed by the `--passes` items of `spec` (`translate`).
     pub fn parse(spec: &str) -> Result<Passes, String> {
         Passes::parse_noting(spec).map(|(p, _)| p)
     }
@@ -185,7 +201,7 @@ impl Passes {
         }
         let (source, schedule) = translate(spec)?;
         let mut prog = Program::new();
-        prog.read("(import \"default\")")?;
+        prog.read("(import \"mba\")")?;
         prog.read(&source)?;
         schedule.into_iter().for_each(|edit| edit(&mut prog.passes.schedule));
         prog.finish()
@@ -193,7 +209,7 @@ impl Passes {
 }
 
 /// The polish `polish=a,b,...` writes: the polish passes `names` in turn, each kept when
-/// smaller, repeated while a round makes it smaller, at most `polish_wins` rounds, as the default in `default.pipe`,
+/// smaller, repeated while a round makes it smaller, at most `polish_wins` rounds, as the default in `mba.pipe`,
 /// with the functions it gives them.
 pub fn polish(names: &[&str]) -> String {
     let step = |n: &&str| {
@@ -209,11 +225,11 @@ pub fn polish(names: &[&str]) -> String {
     let steps: Vec<String> = names.iter().map(step).collect();
     let steps = steps.join("
   | ");
-    format!("(scope (rewrites = polish_rewrites\n  | (wins polish_wins\n  ({steps}))))")
+    format!("(scope (rewrites = polish_rewrites\n  | (repeat_smaller polish_wins\n  ({steps}))))")
 }
 
 /// The spec `Passes::parse` reads back to these passes: the top-level steps from `shown_from`
-/// on as `--passes` items, the functions defined past `default`, the pipelines; `{:#}` puts
+/// on as `--passes` items, the functions defined past `mba`, the pipelines; `{:#}` puts
 /// each pipeline on its own lines.
 /// `ms` where `val` is `clock + ms`, as `time_limit=MS` writes it.
 fn from_clock(val: &Pipe) -> Option<&Pipe> {
@@ -223,13 +239,35 @@ fn from_clock(val: &Pipe) -> Option<&Pipe> {
     }
 }
 
+/// `m` as a `--passes` item: `file=PATH`, or the form `(import ...)` where the path does not
+/// fit an item or the import is `@qualified`.
+fn write_import(f: &mut fmt::Formatter, m: &crate::passes::Import) -> fmt::Result {
+    let plain = !m.qualified && !m.path.is_empty() && !m.path.contains(|c: char| c.is_whitespace() || ";#\"()".contains(c));
+    match plain {
+        true => write!(f, " file={}", m.path),
+        false => write!(f, " (import {}{})", if m.qualified { "@qualified " } else { "" }, quoted(&m.path)),
+    }
+}
+
 impl fmt::Display for Passes {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        crate::lang::vars::parsing(&mut self.globals.clone(), || self.write_spec(f))
+    }
+}
+
+impl Passes {
+    fn write_spec(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let steps: Vec<String> = self.schedule.iter().map(|(s, rs)| format!("{}:{rs}", STEPS.iter().find(|(k, _)| k == s).unwrap().1)).collect();
         write!(f, "schedule={}", steps.join(","))?;
         let spec: Vec<&Pipe> = self.program[self.shown_from..].iter().map(|t| &t.pipe).collect();
+        let mut imports = self.imports.iter().filter(|m| m.steps.start >= self.shown_from).peekable();
         let mut i = 0;
         while i < spec.len() {
+            if let Some(m) = imports.next_if(|m| m.steps.start <= self.shown_from + i) {
+                write_import(f, m)?;
+                i = i.max(m.steps.end - self.shown_from);
+                continue;
+            }
             // The switches `off=`, `off+=` and `off-=` set: every `use_*` in order, or a run of
             // them set to 0 or to 1.
             let switch = |k: usize| match spec.get(k) {
@@ -255,16 +293,24 @@ impl fmt::Display for Passes {
                 continue;
             }
             match spec[i] {
-                Pipe::Bind(Slot::Global(_), _) if self.defines.contains(&(self.shown_from + i)) => write!(f, " {}", show(spec[i]))?,
+                Pipe::Bind(Slot::Global(v), val) if self.defines.contains(&(self.shown_from + i)) => {
+                    let v = var(*v);
+                    write!(f, " {} = {}", crate::lang::names::shown_defined(v.module, v.name), show_assigned(val))?
+                }
                 Pipe::Bind(Slot::Global(v), val) if *v == crate::rust_vars::DEADLINE && let Some(ms) = from_clock(val) => write!(f, " time_limit={}", show_assigned(ms))?,
-                Pipe::Bind(Slot::Global(v), val) => write!(f, " {}={}", var(*v).name, show_assigned(val))?,
+                Pipe::Bind(Slot::Global(v), val) => write!(f, " {}={}", var(*v).shown(), show_assigned(val))?,
                 p => write!(f, " {}", show(p))?,
             }
             i += 1;
         }
+        imports.try_for_each(|m| write_import(f, m))?;
         let show = if f.alternate() { pretty } else { show };
         let sep = if f.alternate() { "\n" } else { " " };
-        for d in &self.defs[self.default_defs..] {
+        let imported = |j: usize| self.imports.iter().any(|m| j >= m.defs_from && m.defs.get(j - m.defs_from) == Some(&self.defs[j]));
+        for (j, d) in self.defs.iter().enumerate().skip(self.default_defs) {
+            if imported(j) {
+                continue;
+            }
             if f.alternate() {
                 write!(f, "\n# {}\n{}", sig_of(d), pretty_def(d))?;
             } else {

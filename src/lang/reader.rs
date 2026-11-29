@@ -401,13 +401,13 @@ mod tests {
             Node::Num(_) => leaf("N"),
             Node::Name("inf" | "none") => leaf("N"),
             Node::Str(_) => leaf("S"),
-            Node::Name(n) => leaf(n),
+            Node::Name(n) => leaf(&full_name(n)),
             Node::Not(_) | Node::Op(..) | Node::And(_) | Node::Or(_) => leaf("E"),
             Node::Paren(p) => written(p),
             Node::Tuple(ps) => Shape::Tuple(ps.iter().map(written).collect()),
             Node::Assign(lhs, rhs) => {
                 let n = match lhs {
-                    Lhs::Name(n) | Lhs::Typed(n, _) => n.to_string(),
+                    Lhs::Name(n) | Lhs::Typed(n, _) => full_name(n),
                     Lhs::Names(ns) => ns.join(","),
                 };
                 Shape::Assign(n, Box::new(item(rhs)))
@@ -415,9 +415,14 @@ mod tests {
         }
     }
 
+    /// The full name a name written stands for in the parse under way; a local name as it is.
+    fn full_name(n: &str) -> String {
+        crate::lang::names::with(|s| s.resolve(n)).ok().flatten().unwrap_or_else(|| n.to_string())
+    }
+
     fn slot(s: &Slot) -> String {
         match s {
-            Slot::Global(i) => var(*i).name.to_string(),
+            Slot::Global(i) => var(*i).full(),
             Slot::Local(n, _) | Slot::Param(_, n) => n.clone(),
             Slot::Given(k) => format!("#{k}"),
         }
@@ -433,14 +438,14 @@ mod tests {
             Pipe::Name(n) => leaf(n),
             Pipe::Var(s) => leaf(&slot(s)),
             Pipe::App(Fun::Op(..), _) => leaf("E"),
-            Pipe::App(Fun::Builtin(b), args) => applied(b.name, args),
-            Pipe::App(Fun::Def(c), args) => applied(&c.def.name, args),
+            Pipe::App(Fun::Builtin(b), args) => applied(&b.sig.full(), args),
+            Pipe::App(Fun::Def(c), args) => applied(&c.def.full(), args),
             Pipe::Seq(ps) => steps(ps.iter().map(built)),
             Pipe::Bind(s, rhs) => Shape::Assign(slot(s), Box::new(built(rhs))),
             Pipe::FnValue(q) => built(q),
             Pipe::Tuple(ps) => Shape::Tuple(ps.iter().map(|(q, _)| built(q)).collect()),
-            Pipe::Index(q, _) if is_input(q) => call(vec![leaf("index"), leaf("N")]),
-            Pipe::Index(q, _) => call(vec![leaf("index"), leaf("N"), built(q)]),
+            Pipe::Index(q, _) if is_input(q) => call(vec![leaf("tuple.index"), leaf("N")]),
+            Pipe::Index(q, _) => call(vec![leaf("tuple.index"), leaf("N"), built(q)]),
             Pipe::Unpack(ss, q) => Shape::Assign(ss.iter().map(slot).collect::<Vec<_>>().join(","), Box::new(built(q))),
             Pipe::Apply(a) => match &a.head {
                 Applied::Call { written, .. } => built(written),
@@ -454,16 +459,32 @@ mod tests {
     /// whether it reads.
     fn compare(what: &str, text: &str) -> bool {
         let mut prog = Program::new();
-        if prog.read(text).is_err() {
+        let read = match what {
+            "src/mba.pipe" => prog.read_registered("mba"),
+            _ => prog.read(text),
+        };
+        if read.is_err() {
             return false;
         }
+        let mut globals = prog.passes.globals.clone();
+        if what == "src/mba.pipe" {
+            globals.space.own = "mba".into();
+        }
+        crate::lang::vars::parsing(&mut globals, || compare_read(what, text, &prog));
+        true
+    }
+
+    fn compare_read(what: &str, text: &str, prog: &Program) {
         let mut last = std::collections::BTreeMap::new();
         let mut tops = Vec::new();
         for (_, it) in items_of(text).unwrap() {
+            if it.starts_with("(extern") {
+                continue;
+            }
             let toks = lex(&it).unwrap();
             if it.starts_with("(def") {
                 let d = definition(&toks, &it).unwrap();
-                last.insert(d.head.name.clone(), written(&d.body));
+                last.insert(crate::lang::names::defined(&d.head.name).unwrap(), written(&d.body));
             } else if !it.starts_with("(import") {
                 let p = statement(&toks).unwrap();
                 // A whole item `NAME = VALUE` defines `NAME`, and a later one replaces it in place.
@@ -473,7 +494,7 @@ mod tests {
             }
         }
         for (name, want) in &last {
-            let named = &prog.defs()[name];
+            let named = prog.defs().get_full(name).unwrap();
             let got = match &named.def {
                 Some(d) => built(d.value.as_ref().unwrap_or(&d.body)),
                 None => built(&named.pipe),
@@ -483,12 +504,11 @@ mod tests {
         let program = &prog.passes.program[prog.passes.defaults..];
         let got = steps(program.iter().filter(|t| !t.defines).map(|t| built(&t.pipe)));
         assert_eq!(got, steps(tops), "{what}: the top-level statements");
-        true
     }
 
     #[test]
     fn elaboration_keeps_the_division_the_reader_gives() {
-        assert!(compare("src/default.pipe", include_str!("../default.pipe")));
+        assert!(compare("src/mba.pipe", include_str!("../mba.pipe")));
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lang");
         let mut read = 0;
         for f in std::fs::read_dir(dir).unwrap() {

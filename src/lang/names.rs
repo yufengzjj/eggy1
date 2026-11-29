@@ -1,0 +1,343 @@
+//! Modules and the names in them (`docs/lang/syntax.md` section 3): every function and global
+//! variable belongs to a module and has the full name `MODULE.NAME`. A name written without a
+//! module is looked up in the module of the text being read and the modules it opened; one
+//! found in more than one of them is an error. The modules of the parse under way are in
+//! `vars::PARSED` beside its variables, so that a snapshot of the parse holds both.
+
+use super::host::FastMap;
+use super::vars::{PARSED, Parsed};
+
+/// The module of a program the caller gives as a text, not read from a file.
+pub const PROGRAM: &str = "program";
+
+/// The modules every program opens: the language's and the one the host registers for its
+/// element type.
+pub const CORE: [&str; 7] = ["group", "pipe", "tuple", "num", "io", "time", "term"];
+
+/// The forms that have a name in a module, which the reader reads by their own rules:
+/// `(tuple.index i t)`, whose type is that of the position `i` written.
+pub const FORMS: [(&str, &str); 1] = [("tuple", "index")];
+
+/// Whether the full name `f` names a form.
+pub fn is_form(f: &str) -> bool {
+    FORMS.iter().any(|(m, n)| f == full(m, n))
+}
+
+/// The modules of a parse: the module whose text is read, the modules that text opened, every
+/// module read and where from, and which modules define each name that is not built in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Space {
+    pub own: String,
+    pub opened: Vec<String>,
+    /// Each module read, the key of its source (a file, or a source the host registers) and
+    /// how the import wrote it.
+    pub loaded: Vec<(String, String, String)>,
+    /// For each name a `def`, `let` or variable defines, the modules it is defined in; shared
+    /// by the copies of a parse until one defines more.
+    defined: std::sync::Arc<FastMap<String, Vec<String>>>,
+}
+
+impl Space {
+    /// Whether the module `m` has been read.
+    pub fn is_loaded(&self, m: &str) -> bool {
+        self.loaded.iter().any(|(n, ..)| n == m)
+    }
+
+    /// The modules a name written without one is looked up in: its own first, then those it
+    /// opened.
+    fn visible(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.own.as_str()).chain(self.opened.iter().map(String::as_str).filter(move |m| *m != self.own))
+    }
+
+    /// Whether the module `m` has the name `n`: a built-in declared there, or a definition.
+    pub fn has(&self, m: &str, n: &str) -> bool {
+        self.defined.get(n).is_some_and(|ms| ms.iter().any(|x| x == m)) || self.is_loaded(m) && (super::builtins::modules_of(n).contains(&m) || FORMS.contains(&(m, n)))
+    }
+
+    /// Records that the module `m` defines `n`.
+    pub(crate) fn define(&mut self, m: &str, n: &str) {
+        RESOLVED.with(|r| r.borrow_mut().forget(m, n));
+        if !self.defined.get(n).is_some_and(|ms| ms.iter().any(|x| x == m)) {
+            std::sync::Arc::make_mut(&mut self.defined).entry(n.to_string()).or_default().push(m.to_string());
+        }
+    }
+
+    /// The modules seen here that have `n`.
+    fn having<'a>(&'a self, n: &'a str) -> impl Iterator<Item = &'a str> {
+        let defined = self.defined.get(n).map_or(&[][..], Vec::as_slice);
+        let built = super::builtins::modules_of(n);
+        let form = FORMS.iter().any(|(_, f)| *f == n);
+        let any = !defined.is_empty() || !built.is_empty() || form;
+        self.visible().filter(move |m| any && (defined.iter().any(|x| x == m) || (built.contains(m) || form && FORMS.contains(&(*m, n))) && self.is_loaded(m)))
+    }
+
+    /// Whether a module seen here has `n`.
+    pub fn sees(&self, n: &str) -> bool {
+        self.having(n).next().is_some()
+    }
+
+    /// The full names `n` written without a module stands for here.
+    pub fn candidates(&self, n: &str) -> Vec<String> {
+        self.having(n).map(|m| full(m, n)).collect()
+    }
+
+    /// Every module read, by name.
+    fn modules(&self) -> impl Iterator<Item = &str> {
+        self.loaded.iter().map(|(m, ..)| m.as_str())
+    }
+
+    /// The names of the module `m`, built in or defined.
+    fn members(&self, m: &str) -> Vec<String> {
+        let mut out: Vec<String> = super::builtins::all().iter().filter(|s| s.module == m && !s.is_op()).map(|s| s.name.clone()).collect();
+        out.extend(FORMS.iter().filter(|(fm, _)| *fm == m).map(|(_, n)| n.to_string()));
+        out.extend(self.defined.iter().filter(|(_, ms)| ms.iter().any(|x| x == m)).map(|(n, _)| n.clone()));
+        out.sort();
+        out
+    }
+
+    /// The full name the written name `w` stands for: `M.n` for a module read that has `n`,
+    /// else the one module seen here that has `n`; `None` where none does. An error for an
+    /// unknown module, a name its module lacks, or a name in more than one module seen here.
+    pub fn resolve(&self, w: &str) -> Result<Option<String>, String> {
+        let Some((m, n)) = w.split_once('.') else {
+            let mut found = self.having(w);
+            return match (found.next(), found.next()) {
+                (None, _) => Ok(None),
+                (Some(m), None) => Ok(Some(full(m, w))),
+                _ => {
+                    let found = self.candidates(w);
+                    let (last, rest) = found.split_last().unwrap();
+                    Err(format!("{w} is ambiguous: {} and {last} are both visible; write one of them", rest.join(", ")))
+                }
+            };
+        };
+        if !self.is_loaded(m) {
+            return Err(super::warn::unknown(format!("no module {m}"), m, self.modules()));
+        }
+        if !self.has(m, n) {
+            let members = self.members(m);
+            let near = super::warn::unknown(String::new(), n, members.iter().map(String::as_str));
+            return Err(match near.strip_prefix("; did you mean ") {
+                Some(g) => format!("{m} has no {n}; did you mean {m}.{g}"),
+                None => format!("{m} has no {n}"),
+            });
+        }
+        Ok(Some(w.to_string()))
+    }
+
+    /// How the full name `M.n` is written here: `n` where `M` is seen here and no other module
+    /// seen here has `n`, else in full.
+    pub fn shown(&self, m: &str, n: &str) -> String {
+        match m.is_empty() || self.visible().any(|v| v == m) && self.having(n).all(|c| c == m) {
+            true => n.to_string(),
+            false => full(m, n),
+        }
+    }
+
+    /// How the head of a definition of `M.n` is written here: `n` in the module of the text
+    /// read, which a definition written without a module defines.
+    pub fn shown_defined(&self, m: &str, n: &str) -> String {
+        if m == self.own || m.is_empty() { n.to_string() } else { full(m, n) }
+    }
+
+    /// What a name `n` written without a module that names nothing here may be: a name of a
+    /// module read but not opened, or of a module the host registers that the program does
+    /// not import.
+    pub fn hint(&self, n: &str) -> Option<String> {
+        if n.contains('.') {
+            return None;
+        }
+        if let Some(m) = self.modules().find(|m| self.has(m, n) && !self.visible().any(|v| v == *m)) {
+            return Some(format!("{n} is not opened: write {m}.{n}"));
+        }
+        let m = super::builtins::modules_of(n).iter().find(|m| !self.is_loaded(m))?;
+        Some(format!("{n} is {m}.{n}, which this program does not import: (import \"{m}\")"))
+    }
+}
+
+/// `m.n`.
+pub fn full(m: &str, n: &str) -> String {
+    format!("{m}.{n}")
+}
+
+/// Whether `f` is `m.n`.
+pub fn is_full(f: &str, m: &str, n: &str) -> bool {
+    f.len() == m.len() + 1 + n.len() && f.starts_with(m) && f[m.len()..].starts_with('.') && f.ends_with(n)
+}
+
+/// The module and name of the full name `f`; no module for a name without one.
+pub fn split(f: &str) -> (&str, &str) {
+    f.split_once('.').unwrap_or(("", f))
+}
+
+/// `f` on the modules of the parse under way on this thread, else of the program
+/// `(import "mba")` the host reads first.
+pub fn with<R>(f: impl FnOnce(&Space) -> R) -> R {
+    if PARSED.with(|p| p.borrow().is_none()) {
+        std::sync::LazyLock::force(&super::host::DEFAULT);
+    }
+    PARSED.with(|p| match p.borrow().as_ref() {
+        Some(p) => f(&p.space),
+        None => f(&super::host::DEFAULT.0.globals.space),
+    })
+}
+
+/// `f` on the modules of the parse under way, which it may change.
+pub(crate) fn with_mut<R>(f: impl FnOnce(&mut Space) -> R) -> R {
+    forget_all();
+    PARSED.with(|p| f(&mut p.borrow_mut().get_or_insert_with(Parsed::default).space))
+}
+
+/// Records that the module `m` of the parse under way defines `n`.
+pub(crate) fn define(m: &str, n: &str) {
+    parsed_mut(|p| p.space.define(m, n));
+}
+
+/// `f` on the parse under way, a new one where there is none.
+pub(crate) fn parsed_mut<R>(f: impl FnOnce(&mut Parsed) -> R) -> R {
+    PARSED.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.is_none() {
+            forget_all();
+        }
+        f(p.get_or_insert_with(Parsed::default))
+    })
+}
+
+/// What `resolve` found for each name written, and the last name it was asked for.
+struct Resolved {
+    found: FastMap<String, Option<std::rc::Rc<str>>>,
+    last: String,
+    last_found: Option<Option<std::rc::Rc<str>>>,
+}
+
+impl Resolved {
+    fn get(&mut self, w: &str) -> Option<Option<std::rc::Rc<str>>> {
+        if self.last_found.is_some() && self.last == w {
+            return self.last_found.clone();
+        }
+        let f = self.found.get(w)?.clone();
+        self.last.clear();
+        self.last.push_str(w);
+        self.last_found = Some(f.clone());
+        Some(f)
+    }
+
+    /// Forgets what a lookup of `n` or `m.n` found.
+    fn forget(&mut self, m: &str, n: &str) {
+        self.last_found = None;
+        if !self.found.is_empty() {
+            self.found.remove(n);
+            self.found.remove(&full(m, n));
+        }
+    }
+}
+
+thread_local! {
+    /// What `resolve` found since the modules of the parse under way were last replaced or
+    /// changed other than by `Space::define`, which forgets its name.
+    static RESOLVED: std::cell::RefCell<Resolved> = const { std::cell::RefCell::new(Resolved { found: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()), last: String::new(), last_found: None }) };
+}
+
+/// Forgets what `resolve` found: the modules of the parse under way are replaced or change.
+pub(crate) fn forget_all() {
+    RESOLVED.with(|m| {
+        let mut m = m.borrow_mut();
+        m.found.clear();
+        m.last_found = None;
+    });
+}
+
+/// The module of the text being read.
+pub fn own() -> String {
+    with(|s| s.own.clone())
+}
+
+thread_local! {
+    /// The first error a lookup of a name met in the item read (`checked`).
+    static FAILED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The full name `w` stands for, as `Space::resolve`; an error is kept for `checked`, which
+/// ends the item read with it.
+pub fn resolve(w: &str) -> Option<std::rc::Rc<str>> {
+    let r = match RESOLVED.with(|m| m.borrow_mut().get(w)) {
+        Some(f) => Ok(f),
+        None => with(|s| s.resolve(w)).map(|f| {
+            let f: Option<std::rc::Rc<str>> = f.map(Into::into);
+            RESOLVED.with(|m| m.borrow_mut().found.insert(w.to_string(), f.clone()));
+            f
+        }),
+    };
+    match r {
+        Ok(f) => f,
+        Err(e) => {
+            FAILED.with(|f| {
+                f.borrow_mut().get_or_insert(e);
+            });
+            None
+        }
+    }
+}
+
+/// `f`, then the error a lookup of a name met, which takes the place of what `f` gave.
+pub fn checked<R>(f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    let outer = FAILED.with(|f| f.borrow_mut().take());
+    let r = f();
+    let failed = FAILED.with(|f| std::mem::replace(&mut *f.borrow_mut(), outer));
+    match failed {
+        Some(e) => Err(e),
+        None => r,
+    }
+}
+
+/// The full name written as `w` where a definition stands: `M.n` for a name of a module `M`
+/// read where `M` has it or is the module of the text read, else `n` in the module of the
+/// text read.
+pub fn defined(w: &str) -> Result<String, String> {
+    with(|s| match w.split_once('.') {
+        None => Ok(full(&s.own, w)),
+        Some((m, _)) if m == s.own => Ok(w.to_string()),
+        Some((m, _)) if !s.is_loaded(m) => Err(super::warn::unknown(format!("no module {m}"), m, s.modules())),
+        Some((m, n)) if !s.has(m, n) => Err(format!("{m} has no {n}: a program defines new names only in its own module")),
+        Some(_) => Ok(w.to_string()),
+    })
+}
+
+/// The built-in function `w` names.
+pub fn builtin(w: &str) -> Option<&'static super::builtins::Builtin> {
+    super::builtins::builtin(&resolve(w)?)
+}
+
+/// The declaration of the built-in function `w` names.
+pub fn get(w: &str) -> Option<&'static super::types::Sig> {
+    super::builtins::get(&resolve(w)?)
+}
+
+/// The step a built-in function `w` names called without arguments is.
+pub fn step(w: &str) -> Option<super::ast::Pipe> {
+    super::builtins::resolve(&resolve(w)?)
+}
+
+/// How the full name of module `m` and name `n` is written in the parse under way.
+pub fn shown(m: &str, n: &str) -> String {
+    with(|s| s.shown(m, n))
+}
+
+/// How the head of a definition of `m.n` is written in the parse under way.
+pub fn shown_defined(m: &str, n: &str) -> String {
+    with(|s| s.shown_defined(m, n))
+}
+
+/// Whether `s` is one part of a name: a letter or `_`, then letters, digits and `_`.
+pub fn is_part(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Whether `s` is a name: a part, or two parts joined by `.`.
+pub fn is_name(s: &str) -> bool {
+    match s.split_once('.') {
+        Some((m, n)) => is_part(m) && is_part(n),
+        None => is_part(s),
+    }
+}

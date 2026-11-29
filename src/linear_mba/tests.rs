@@ -3,7 +3,7 @@ use crate::eval::{NumType, eval, parse};
 use std::collections::HashMap;
 
 /// `f` in a run of the default passes, given the functions `rewrite` and `simba_steps` of
-/// `default.pipe` as a pass is given them.
+/// `mba.pipe` as a pass is given them.
 fn with_defaults<R>(f: impl FnOnce(&Sub, &Sub) -> R) -> R {
     crate::rust_vars::in_default_run(|| crate::builtin_passes::with_fns(&["rewrite", "simba_steps"], |s| f(&s[0], &s[1])))
 }
@@ -489,7 +489,7 @@ fn bool_expr_matches_table() {
 
 /// The main candidate of the pre-pass of the default passes on the egglog term `egg` in `u8`.
 fn prepass_u8(egg: &str) -> String {
-    let code = format!("(import \"default\")\nnum_type = u8\n(parse {}) | (prepass prepass_steps)", crate::lang::lexer::quoted(egg));
+    let code = format!("(import \"mba\")\nmba.num_type = u8\n(parse {}) | (prepass prepass_steps)", crate::lang::lexer::quoted(egg));
     match crate::lang::run::value(&code) {
         Ok(Some(crate::lang::Value::Group(g))) => g[0].term().to_string(),
         r => panic!("{code}: {}", r.err().unwrap_or_default()),

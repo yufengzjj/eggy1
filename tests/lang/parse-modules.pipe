@@ -1,0 +1,126 @@
+# Names of modules written in full, MODULE.NAME: functions, variables and forms.
+(import "mba")
+t = (parse "(x ^ y) + 2*(x & y)")
+(print (term.size (group.index 0 t)) mba.keep (tuple.index 1 (1, 2)))
+t | mba.rewrite | pipe.id | group.main | term.show
+
+# expect stderr: 9 2 2
+# expect value: (x + y)
+
+# ---
+# A name has one '.' at most.
+(parse "x") | a.b.c
+
+# expect error: a name has one '.' at most: MODULE.NAME
+
+# ---
+# A part of a name starts with a letter or _.
+(parse "x") | x.2
+
+# expect error: a name part starts with a letter or _: x.2
+
+# ---
+# No white space around the '.'.
+(parse "x") | group. main
+
+# expect error: unexpected character '.' in pipeline
+
+# ---
+# index is a name of group and of tuple, both opened: written alone it is an error.
+(parse "x") | (index 0)
+
+# expect error: index is ambiguous: group.index and tuple.index are both visible; write one of them
+
+# ---
+# A module not read.
+(parse "x") | (gruop.index 0)
+
+# expect error: no module gruop; did you mean group?
+
+# ---
+# A name the module does not have.
+(parse "x") | (group.indx 0)
+
+# expect error: group has no indx; did you mean group.index?
+
+# ---
+# A function of a module the program does not import.
+(parse "x") | lowbits
+
+# expect error: unknown pass lowbits; lowbits is mba.lowbits, which this program does not import: (import "mba")
+
+# ---
+# @qualified reads a module without opening it: its names are written in full.
+(import @qualified "mba")
+(parse "x + 0") | mba.drop_identities | main | show
+
+# expect value: x
+
+# ---
+(import @qualified "mba")
+(parse "x + 0") | drop_identities
+
+# expect error: unknown pass drop_identities; drop_identities is not opened: write mba.drop_identities
+
+# ---
+# An unknown attribute of import.
+(import @open "mba")
+
+# expect error: unknown attribute @open of import; known: @qualified
+
+# ---
+# A def without a module defines a name of the program's own module, which may share it with
+# another module; written alone it is then ambiguous.
+(import "mba")
+(def (rewrite) lowbits)
+(parse "x") | rewrite
+
+# expect error: rewrite is ambiguous: program.rewrite and mba.rewrite are both visible; write one of them
+
+# ---
+# Written in full, each is the one named.
+(import "mba")
+(def (rewrite) (print "mine") | id)
+(parse "x") | program.rewrite | mba.rewrite | main | show
+
+# expect stderr: mine
+# expect value: x
+
+# ---
+# A program defines new names only in its own module.
+(def (group.foo) id)
+
+# expect error: def (group.foo): group has no foo: a program defines new names only in its own module
+
+# ---
+(import "mba")
+mba.foo = 3
+
+# expect error: mba.foo = 3: mba has no foo: a program defines new names only in its own module
+
+# ---
+# A variable of the program's own module beside one of mba of the same name.
+(import "mba")
+keep = 3
+(print program.keep mba.keep)
+
+# expect stderr: 3 2
+
+# ---
+(import "mba")
+keep = 3
+(print keep)
+
+# expect error: keep is ambiguous: program.keep and mba.keep are both visible; write one of them
+
+# ---
+# A local name has no '.'.
+(def (f a.b) id)
+
+# expect error: def (f a.b): a local name has no '.': a.b
+
+# ---
+# A form cannot be defined again.
+(def (tuple.index) id)
+
+# expect error: def (tuple.index): the name of a pass or form

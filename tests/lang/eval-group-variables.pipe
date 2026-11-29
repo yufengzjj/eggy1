@@ -1,6 +1,6 @@
 # Group variables: R = p binds p's result and passes the input on, its right side a scope; defs bind their own, arguments and @inline the caller's.
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
 (def (c1) main | t = (lowbits | unshift) | (filter (size == (size (main t)))) | t)
 sub | c1 | r = id | (print "t = (lowbits | unshift):" r)

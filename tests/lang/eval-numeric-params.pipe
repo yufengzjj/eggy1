@@ -1,6 +1,6 @@
 # Numeric parameters are evaluated once at the call, on the caller's group, in the frame the argument is written in.
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
 (def (with_budget n p:group->group) rewrites = n | p)
 (def (c1) main | (with_budget 0 rewrite))
@@ -21,11 +21,11 @@ sub | c6 | r = id | (print "arithmetic in an argument:" r)
 (def (f7 n p) (if (n == inf) p id))
 (def (c7) main | (f7 (inf - 1) rewrite))
 sub | c7 | r = id | (print "(inf - 1) is inf:" r)
-(def (f8 n p) (fix n p))
+(def (f8 n p) (repeat n p))
 (def (g8 m) (f8 (m - 1) rewrite))
 (def (c8) main | (g8 1))
 sub | c8 | r = id | (print "a parameter in an argument is read in the caller's frame:" r)
-(def (g9 m q) rewrite | (fix m q))
+(def (g9 m q) rewrite | (repeat m q))
 (def (h9 k r) (g9 (k + 1) r))
 (def (f9 n) (h9 5 (filter (n == 7))))
 (def (c9) main | (f9 size))
@@ -72,8 +72,8 @@ sub | c16 | r = id | (print "an argument of an @inline call reads the frame it i
 # expect value: group [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
 (def (f n) max_leaves = n | check_limits | rewrite)
 sub | main | (f 8)

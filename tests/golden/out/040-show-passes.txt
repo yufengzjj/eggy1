@@ -4,19 +4,19 @@ eggy1 --show-passes
 0
 ==== stdout
 # The program:
-# (import "default")
-# num_type = i64
-# restarts = 2
-# iter_limit = 10
+# (import "mba")
+# mba.num_type = i64
+# mba.restarts = 2
+# mba.iter_limit = 10
 # (parse "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify
 pipeline=input = id
 | low = empty
-| (fix_then 1
+| (repeat_then 1
     (first_round (low = (newest = id | low | (best 1 id newest))))
-    (fix_then (restarts - 1)
+    (repeat_then (restarts - 1)
       (later (low = (newest = id | low | (best 1 id newest))))
-      (fix extra
+      (repeat extra
         (if (rebuilds prepass_steps main)
           (later (low = (newest = id | low | (best 1 id newest))))
           id))))
@@ -31,9 +31,9 @@ pipeline=input = id
         (main
         | reprint
         | low = empty
-        | (fix_then 1
+        | (repeat_then 1
             (first_round (low = (newest = id | low | (best 1 id newest))))
-            (fix (printed - 1) (later (low = (newest = id | low | (best 1 id newest))))))
+            (repeat (printed - 1) (later (low = (newest = id | low | (best 1 id newest))))))
         | low = (newest = id | low | (best 1 id newest))
         | (polish polish_steps)
         | low = (newest = id | low | (best 1 id newest))
@@ -138,7 +138,7 @@ prepass=(scope
   | (if (same (main t0) main) (union (main t0) id) id)))
 polish=(scope
   (rewrites = polish_rewrites
-  | (wins polish_wins
+  | (repeat_smaller polish_wins
       ((smaller "polish_push_not" (polish_push_not | drop_identities))
       | (smaller "polish_join_constants" ((polish_join_constants rewrite) | drop_identities))
       | (smaller "polish_join_linear"

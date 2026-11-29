@@ -1,6 +1,6 @@
 # Explicit inputs: | fills in the input, a value or pipeline written as the input, function values called as (p g), number functions on the step's input.
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
 (def (f p:group->group g:group) g | p)
 (def (c1) main | (f rewrite))
@@ -101,6 +101,6 @@ sub | c23 | r = id | (print "it shares the caller's group variables:" r)
 # expect value: group [(Xor (Var "x") (Var "y"))]
 
 # ---
-(import "default")
+(import "mba")
 (def (twice p g) (p (p g)))
-(def (prepass_steps) (t = id) | (twice rewrite t))
+(def (mba.prepass_steps) (t = id) | (twice rewrite t))

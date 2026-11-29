@@ -1,5 +1,5 @@
 //! The command line as a program of the language: `-n`, `-m`, `-i` and `--trace` as
-//! assignments after `(import "default")`, the `--passes` items as the source they stand for
+//! assignments after `(import "mba")`, the `--passes` items as the source they stand for
 //! (`passes::translate`), then the statement that simplifies the expression; and the listing of
 //! `--show-builtins`.
 
@@ -12,28 +12,49 @@ use crate::passes::Passes;
 
 pub mod passes;
 
-/// Every declaration with its description, grouped by calling kind (`--show-builtins`).
-pub fn listing() -> String {
-    let mut out = String::from("# The built-in functions (src/builtins.pipe), by how they are called.\n");
-    for (kind, title) in Kind::ALL {
-        let sigs: Vec<_> = all().iter().filter(|s| s.kind() == kind).collect();
-        if sigs.is_empty() {
-            continue;
+/// Every declaration with its description by module, in each by calling kind, and the forms
+/// (`--show-builtins`); the functions `passes` defines follow, by module.
+pub fn listing(passes: &Passes) -> String {
+    let mut out = String::from("# The built-in functions by module, in each by how they are called, written with their full names.\n");
+    for m in crate::lang::names::CORE.iter().chain(["mba"].iter()) {
+        let by = match *m {
+            "term" => " (the host's element type, which every program opens)",
+            "mba" => " (the library of the simplification, which (import \"mba\") reads)",
+            _ => " (the language, which every program opens)",
+        };
+        out += &format!("\n# --- module {m}{by}\n");
+        for (kind, title) in Kind::ALL {
+            for s in all().iter().filter(|s| s.module == *m && s.kind() == kind) {
+                out += &format!("# {}: {}\n{}\n", title, s.doc, s.decl_full());
+            }
         }
-        out += &format!("\n# --- {title}\n");
-        for s in sigs {
-            out += &format!("# {}\n{}\n", s.doc, s.decl());
+        if crate::lang::names::FORMS.contains(&(*m, "index")) {
+            out += "# a form: the position i of the tuple t, a number written out, whose type is that of the position\n(tuple.index i t)\n";
+        }
+        let defs: Vec<_> = passes.defs.iter().filter(|d| d.module == *m).collect();
+        if !defs.is_empty() {
+            out += "# defined by def:\n";
+            for d in defs {
+                out += &format!("{}\n", crate::lang::defs::sig_of(d).full_written());
+            }
+        }
+    }
+    let rest: Vec<_> = passes.defs.iter().filter(|d| !crate::lang::names::CORE.contains(&d.module.as_str()) && d.module != "mba").collect();
+    if !rest.is_empty() {
+        out += "\n# --- defined by def in the program\n";
+        for d in rest {
+            out += &format!("{}\n", crate::lang::defs::sig_of(d).full_written());
         }
     }
     out
 }
 
-/// The items the program starts with: the import of `default`, then the numeric type, the
+/// The items the program starts with: the import of `mba`, then the numeric type, the
 /// rounds, the iteration limit and the trace of `cli`.
 pub fn preamble(cli: &Cli) -> String {
-    let mut out = format!("(import \"default\")\nnum_type = {}\nrestarts = {}\niter_limit = {}\n", cli.num_type, cli.max_restarts, cli.iter_limit);
+    let mut out = format!("(import \"mba\")\nmba.num_type = {}\nmba.restarts = {}\nmba.iter_limit = {}\n", cli.num_type, cli.max_restarts, cli.iter_limit);
     if cli.trace {
-        out += "trace = 1\n";
+        out += "mba.trace = 1\n";
     }
     out
 }
@@ -77,9 +98,10 @@ pub fn comment_lines(text: &str) -> String {
 }
 
 /// `eggy1 run FILE`, `eggy1 run -e SOURCE` or `eggy1 run -` (the program from stdin): runs
-/// the program (a file's imports relative to its directory, the others' to the current one)
+/// the program (in the module the file's name without `.pipe` names, else `program`) (a file's imports relative to its directory, the others' to the current one)
 /// and writes its warnings and errors to stderr and its value to stdout; the exit code.
 pub fn run(args: &[String]) -> i32 {
+    let mut prog = Program::new();
     let text = match args {
         [flag, source] if flag == "-e" => source.clone(),
         [dash] if dash == "-" => {
@@ -99,6 +121,13 @@ pub fn run(args: &[String]) -> i32 {
                     return 1;
                 }
             };
+            prog = match Program::of_file(path) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return 1;
+                }
+            };
             if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
                 if let Err(e) = std::env::set_current_dir(dir) {
                     eprintln!("error: cannot enter {}: {}", dir.display(), e.kind());
@@ -112,7 +141,6 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let mut prog = Program::new();
     let read = prog.read(&text).and_then(|_| prog.finish());
     let (passes, warnings) = match read {
         Ok(r) => r,

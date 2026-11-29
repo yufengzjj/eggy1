@@ -319,6 +319,8 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sig {
     pub name: String,
+    /// The module that declares or defines it.
+    pub module: String,
     /// The parameters written in a call.
     pub params: Vec<Param>,
     /// The last parameter, which a call may leave out to take the step's input; `None` for an
@@ -395,27 +397,49 @@ impl Sig {
         }
     }
 
-    /// The declaration as `src/builtins.pipe` writes it.
+    /// `MODULE.NAME`.
+    pub fn full(&self) -> String {
+        super::names::full(&self.module, &self.name)
+    }
+
+    /// The declaration as its source writes it.
     pub fn decl(&self) -> String {
-        let mut attrs = String::new();
-        if self.timed {
-            attrs += "@timed ";
+        self.decl_as(&self.name)
+    }
+
+    /// The declaration with the full name.
+    pub fn decl_full(&self) -> String {
+        self.decl_as(&self.full())
+    }
+
+    /// `(MODULE.NAME PARAM:TYPE ...) RESULT`.
+    pub fn full_written(&self) -> String {
+        self.written(&self.full())
+    }
+
+    fn decl_as(&self, name: &str) -> String {
+        let attrs = if self.timed { "@timed " } else { "" };
+        format!("(extern {attrs}{})", self.written(name))
+    }
+
+    /// `(NAME PARAM:TYPE ... INPUT:TYPE) RESULT` with the name `name`.
+    fn written(&self, name: &str) -> String {
+        let mut s = format!("({name}");
+        for p in self.params.iter().chain(&self.input) {
+            s += &format!(" {p}");
         }
-        format!("(extern {attrs}{self})")
+        match self.result {
+            Ty::Nothing => s + ")",
+            ref r => format!("{s}) {r}"),
+        }
     }
 }
 
-/// `(NAME PARAM:TYPE ... INPUT:TYPE) RESULT`.
+/// `(NAME PARAM:TYPE ... INPUT:TYPE) RESULT`, the name as the parse under way writes it.
 impl fmt::Display for Sig {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "({}", self.name)?;
-        for p in self.params.iter().chain(&self.input) {
-            write!(f, " {p}")?;
-        }
-        match self.result {
-            Ty::Nothing => write!(f, ")"),
-            ref r => write!(f, ") {r}"),
-        }
+        let name = if self.module.is_empty() { self.name.clone() } else { super::names::shown(&self.module, &self.name) };
+        f.write_str(&self.written(&name))
     }
 }
 

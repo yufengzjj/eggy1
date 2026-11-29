@@ -1,0 +1,7 @@
+# The module io: what a program writes and checks. Every program opens it.
+
+# The values x written to stderr, separated by spaces.
+(extern (print x:any...))
+
+# Nothing when c is not 0; else the run ends with the error msg.
+(extern (assert c:num msg:text))

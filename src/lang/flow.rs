@@ -370,7 +370,7 @@ pub(crate) fn expr(cx: &mut Infer, e: &Pipe, input: Flow) -> Result<(), String> 
             }
             if own == Flow::Group && lacks {
                 let s = super::defs::sig_of(&c.def);
-                cx.fail(format!("{} takes {} and gives {}; its input here is a group: write the element, as in ({} main) or ({} (index i r))", c.def.name, s.input.as_ref().unwrap(), s.result, c.def.name, c.def.name))?;
+                cx.fail(format!("{} takes {} and gives {}; its input here is a group: write the element, as in ({} main) or ({} (group.index i r))", c.def.name, s.input.as_ref().unwrap(), s.result, c.def.name, c.def.name))?;
             }
             def_args(cx, c, args, input)
         }
@@ -410,7 +410,7 @@ fn element(b: &Builtin, args: &[Pipe]) -> String {
         None => format!("({call} {x})"),
     };
     let input = b.sig.input.as_ref().unwrap();
-    format!("{} takes {input} and gives {}; its input here is a group: write the element, as in {} or {}", b.name, b.sig.result, with("main"), with("(index i r)"))
+    format!("{} takes {input} and gives {}; its input here is a group: write the element, as in {} or {}", b.name, b.sig.result, with("main"), with("(group.index i r)"))
 }
 
 /// Checks the arguments of a call of the built-in `b` whose input is `input`.

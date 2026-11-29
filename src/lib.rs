@@ -1090,7 +1090,7 @@ pub struct Cli {
     pub passes: String,
     #[arg(long, help = "Print the pass pipeline in --passes form and exit")]
     pub show_passes: bool,
-    #[arg(long, help = "Print the signatures of the built-in pipeline functions (src/builtins.pipe) and exit")]
+    #[arg(long, help = "Print the declarations of the built-in functions by module and exit")]
     pub show_builtins: bool,
     #[arg(long, help = "Print per-pass counts, times and wins to stderr")]
     pub stats: bool,

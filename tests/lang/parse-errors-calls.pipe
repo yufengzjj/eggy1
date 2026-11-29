@@ -1,227 +1,227 @@
 # Calls are checked against the signatures; the errors name them.
-(import "default")
+(import "mba")
 (parse "x") | main | (filter (size vars))
 
 # expect error: size takes t:term; vars is a group — write (main vars)
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if (egglog "round") id id)
 
 # expect error: egglog gives a group, not a number: (egglog label:text g:group) group; an expression reads variables and number functions
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if (best 1 id) id id)
 
 # expect error: best gives a group, not a number: (best k:num p:group->group... g:group) group; an expression reads variables and number functions
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if mixed)
 
 # expect value: function
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if mixed id id id)
 
 # expect error: if takes 4 arguments; | gives the last: (if c:group->num a:group->group b:group->group g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (retry mixed id)
 
 # expect value: function
 
 # ---
-(import "default")
-(parse "x") | main | (fix 3)
+(import "mba")
+(parse "x") | main | (repeat 3)
 
 # expect value: function
 
 # ---
-(import "default")
-(parse "x") | main | (fix)
+(import "mba")
+(parse "x") | main | (repeat)
 
 # expect value: function
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (seq)
 
 # expect error: unknown pass seq
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (best 1)
 
 # expect error: best takes 3 or more arguments; | gives the last: (best k:num p:group->group... g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (label t 1)
 
 # expect error: label takes 2 arguments; | gives the last: (label r:group g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (label)
 
 # expect error: label takes 2 arguments; | gives the last: (label r:group g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (tag)
 
 # expect value: function
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (lowbits x)
 
 # expect error: lowbits takes 1 argument; | gives the last: (lowbits t:term) term
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (id 1)
 
 # expect error: id takes 1 argument; | gives the last: (id g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (print)
 
 # expect error: print takes 1 or more arguments: (print x:any...)
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | rewrite | size | rewrite
 
 # expect error: size gives num; rewrite takes g:group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (load t)
 
 # expect error: unknown pass load
 
 # ---
-(import "default")
-(parse "x") | main | fix
+(import "mba")
+(parse "x") | main | repeat
 
 # expect value: function
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if any id id)
 
 # expect error: any needs parentheses: (any ...); (any c:term->num g:group) num
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if (same) id id)
 
 # expect error: same takes 2 arguments; | gives the last: (same r:term? t:term) num
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if (same t 1) id id)
 
 # expect error: same takes r:term?; t is a group — write (main t)
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if (size t) id id)
 
 # expect error: size takes t:term; t is a group — write (main t)
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if (size (rewrite)) id id)
 
 # expect error: size takes t:term; (rewrite) is a group — write (main (rewrite))
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if (minimal (main t)) id id)
 
 # expect error: minimal takes g:group; (main t) is term?, not a group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | egglog/x
 
 # expect error: unexpected / after the pipeline
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | label/b
 
 # expect error: label needs parentheses: (label ...); (label r:group g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | polish/factor
 
 # expect error: unexpected / after the pipeline
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (smaller polish/factor polish_factor)
 
 # expect error: smaller takes n:text: (smaller n:text p:group->group g:group) group; found polish
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | semi/bit_split = 0 | rewrite
 
 # expect error: an assignment is a step; compare with ==
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if poly/masked id id)
 
 # expect error: unknown name poly in an expression
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | extern
 
-# expect error: extern declarations are only read from src/builtins.pipe
+# expect error: extern declarations are only read from the sources the language and the host register
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (extern (x g:group) group)
 
-# expect error: extern declarations are only read from src/builtins.pipe
+# expect error: extern declarations are only read from the sources the language and the host register
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | rewrite = 1
 
 # expect error: rewrite is a function and cannot be assigned: (rewrite g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | relate
 
 # expect value: function
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | same = 1
 
 # expect error: same is computed from the group and cannot be assigned: (same r:term? t:term) num
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | nope
 
 # expect error: unknown pass nope
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if nope id id)
 
 # expect error: unknown name nope in an expression

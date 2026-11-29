@@ -1,6 +1,6 @@
 # A local variable holds a text like a number: a string literal, or what a pipeline that ends in
 # a text gives.
-(import "default")
+(import "mba")
 s = "x + 1"
 t = (s | parse | main | show)
 (print s t)
@@ -10,7 +10,7 @@ t | parse | main | show
 # expect value: (x + 1)
 
 # ---
-(import "default")
+(import "mba")
 (parse "x + 0") | (s = (main | show) | (print s) | (tag s id)) | main | show
 
 # expect stderr: (x + 0)
@@ -25,20 +25,20 @@ s = 3
 # expect error: s = 3: s is defined before as a text; a later definition replaces it only with the same kind of value, not a number
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | (s = "a" | s = id)
 
 # expect error: s is a text variable, so it cannot be bound to a group
 
 # ---
-(import "default")
-keep = "a"
+(import "mba")
+mba.keep = "a"
 
-# expect error: keep = "a": keep is a variable that holds a number, so it cannot hold a text: "a" gives a text
+# expect error: mba.keep = "a": mba.keep is a variable that holds a number, so it cannot hold a text: "a" gives a text
 
 # ---
 # A text parameter is parse's input, as an argument or as the value of the step before.
-(import "default")
+(import "mba")
 (def (p1 s:text) s | parse)
 (def (p2 s:text) (parse s))
 (def (p3 s) (parse s))
@@ -51,7 +51,7 @@ keep = "a"
 # ---
 # A def that gives a text gives a value: an argument where a text is taken, a step whose text
 # goes to the next, a value of print.
-(import "default")
+(import "mba")
 (def (q) "x + 2")
 (def (shown t:term) (show t))
 (print q (parse q) shown)
@@ -61,7 +61,7 @@ q | parse | (shown main) | parse | (assert 1 q) | (tag q id) | main | show
 # expect value: (x + 2)
 
 # ---
-(import "default")
+(import "mba")
 (def (q) "message")
 (parse "x") | (assert 0 q)
 
@@ -69,19 +69,19 @@ q | parse | (shown main) | parse | (assert 1 q) | (tag q id) | main | show
 
 # ---
 # A def that gives a text from its input, and texts in tuples.
-(import "default")
+(import "mba")
 (def (shown g) g | main | show)
 (def (both s:text) (s, (parse s)))
 (a, b) = (both "y")
 (print a b)
-(parse "x + 0") | shown | both | (index 1) | main | show
+(parse "x + 0") | shown | both | (tuple.index 1) | main | show
 
 # expect stderr: y y
 # expect value: (x + 0)
 
 # ---
 # A function variable or parameter that gives a text, applied.
-(import "default")
+(import "mba")
 f:term->text = show
 (def (ap h:term->text t:term) (h t))
 (parse "x") | (print (f main) (ap show main) (ap f main)) | main | f
@@ -90,7 +90,7 @@ f:term->text = show
 # expect value: x
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (i) "a")
 
 # expect error: def @inline (i): a function that gives a text is a run of its own, so it cannot be @inline

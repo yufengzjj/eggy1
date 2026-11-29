@@ -41,7 +41,7 @@ pub(crate) enum Lhs<'t> {
     Names(Vec<&'t str>),
 }
 
-/// The items of a step written side by side (`fix 3 p` in `(fix 3 p)`), and the token that
+/// The items of a step written side by side (`fix 3 p` in `(repeat 3 p)`), and the token that
 /// ends them: a `|`, `)`, `,` or the end.
 #[derive(Clone, Debug)]
 pub(crate) struct Stage<'t> {

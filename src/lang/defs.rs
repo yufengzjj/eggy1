@@ -2,8 +2,8 @@
 //! parameters inferred from the body, and their calls with the arguments put in place.
 
 use super::ast::{Fun, Holds, Pipe, Slot, WIDTH, piped, pretty_at, show, show_expr, starts_with_value, value_ty};
-use super::builtins::{get, resolve};
 use super::elab::{Elab, Items, Stages, group, number_seq, seq_of};
+use super::names::{get, step as resolve};
 
 use super::infer::ParamUse;
 use super::lexer::{Tok, lex};
@@ -13,10 +13,12 @@ use super::types::{Param, Rep, Sig, Ty};
 use super::vars::var_index;
 use std::sync::Arc;
 
-/// A function `(def (NAME PARAM ...) body)` defined in `--passes` or `default.pipe`.
+/// A function `(def (NAME PARAM ...) body)` defined in `--passes` or `mba.pipe`.
 #[derive(Debug, PartialEq)]
 pub struct Def {
     pub name: String,
+    /// The module it is defined in.
+    pub module: String,
     /// The parameters, their types inferred from the body or written.
     pub params: Vec<super::types::Param>,
     /// The body.
@@ -56,6 +58,21 @@ pub struct Def {
 }
 
 impl Def {
+    /// `MODULE.NAME`.
+    pub fn full(&self) -> String {
+        super::names::full(&self.module, &self.name)
+    }
+
+    /// Whether its full name is `f`.
+    pub fn is(&self, f: &str) -> bool {
+        super::names::is_full(f, &self.module, &self.name)
+    }
+
+    /// The name as the parse under way writes it (`names::shown`).
+    pub fn shown(&self) -> String {
+        super::names::shown(&self.module, &self.name)
+    }
+
     /// Whether a call runs the definition at `slot` when it runs, not the one it was read with.
     pub fn late(&self) -> bool {
         self.slot.is_some() && !self.inline
@@ -99,7 +116,7 @@ pub struct Call {
 impl PartialEq for Call {
     fn eq(&self, o: &Call) -> bool {
         match self.def.late() && o.def.late() {
-            true => self.def.slot == o.def.slot && self.def.name == o.def.name,
+            true => self.def.slot == o.def.slot && self.def.name == o.def.name && self.def.module == o.def.module,
             false => self.def == o.def,
         }
     }
@@ -123,7 +140,7 @@ impl Call {
     /// The definition the call runs: the one at its place in `defs`.
     pub fn latest_def<'d>(&'d self, defs: &'d [Arc<Def>]) -> &'d Arc<Def> {
         match self.def.slot.filter(|_| !self.def.inline).and_then(|i| defs.get(i)) {
-            Some(d) if d.name == self.def.name => d,
+            Some(d) if d.name == self.def.name && d.module == self.def.module => d,
             _ => &self.def,
         }
     }
@@ -163,13 +180,57 @@ impl Named {
         if input.is_some() && pipe.picks() {
             sig.result = Ty::MaybeTerm;
         }
-        let reading = def_sig(&def.name, &params);
+        let mut reading = def_sig(&def.name, &params);
+        reading.module = def.module.clone();
         Named { pipe, flat: false, run, params, def: Some(def), input, sig, reading }
     }
 }
 
-/// The names `def` defined.
-pub type Defs = super::host::FastMap<String, Named>;
+/// The functions `def` defined, by full name; a name written is looked up by what it stands
+/// for (`names::resolve`).
+#[derive(Clone, Default)]
+pub struct Defs(super::host::FastMap<String, Named>);
+
+impl Defs {
+    /// The function the name `w` stands for.
+    pub fn get(&self, w: &str) -> Option<&Named> {
+        self.0.get(&*super::names::resolve(w)?)
+    }
+
+    /// Whether the name `w` stands for a function defined.
+    pub fn contains_key(&self, w: &str) -> bool {
+        self.get(w).is_some()
+    }
+
+    /// The function of the full name `f`.
+    pub fn get_full(&self, f: &str) -> Option<&Named> {
+        self.0.get(f)
+    }
+
+    /// Defines the function of the full name `f`, in its module of the parse under way.
+    pub fn insert(&mut self, f: String, n: Named) {
+        let (m, s) = super::names::split(&f);
+        super::names::define(m, s);
+        self.0.insert(f, n);
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl std::ops::Index<&str> for Defs {
+    type Output = Named;
+
+    /// The function the name `w` stands for, which must be defined.
+    fn index(&self, w: &str) -> &Named {
+        self.get(w).unwrap_or_else(|| panic!("{w} is not defined"))
+    }
+}
 
 /// How a definition item defines its name.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -183,6 +244,7 @@ pub enum DefKind {
 /// A definition item read by `parse_definition`.
 pub struct Definition {
     pub name: String,
+    pub module: String,
     pub kind: DefKind,
     pub params: Vec<Param>,
     pub pipe: Pipe,
@@ -213,6 +275,7 @@ pub struct Definition {
 /// value the body gives.
 pub fn sig_of(d: &Def) -> Sig {
     let mut sig = def_sig(&d.name, &d.params);
+    sig.module = d.module.clone();
     if let Some(g) = &d.input {
         sig.input.as_mut().unwrap().name = g.clone();
     } else if !d.step && (!d.params.is_empty() || d.value.is_some()) {
@@ -251,14 +314,15 @@ pub(crate) fn declared(h: &Head, slot: usize) -> Option<Def> {
         return None;
     }
     let params: Vec<Param> = h.params.iter().zip(&h.types).map(|(n, t)| Param { name: n.clone(), ty: t.clone().unwrap(), rep: Rep::One }).collect();
-    Some(Def { name: h.name.clone(), params, body: Arc::new(Pipe::id()), inline: false, flat: false, input: None, step: true, steps: false, value: None, value_ty: Ty::Num, implicit: None, gives: None, timed: h.timed, picks: false, slot: Some(slot) })
+    let (module, name) = super::names::split(&h.name);
+    Some(Def { name: name.to_string(), module: module.to_string(), params, body: Arc::new(Pipe::id()), inline: false, flat: false, input: None, step: true, steps: false, value: None, value_ty: Ty::Num, implicit: None, gives: None, timed: h.timed, picks: false, slot: Some(slot) })
 }
 
 /// The definition item `s`, lexed as `toks` or here when `None`; the names of `defs` it uses
 /// are added to `used`. A `def` may define a function `defs` has again; the caller checks the
 /// signatures agree.
 pub(crate) fn definition(s: &str, toks: Option<&[Tok]>, defs: &Defs, used: &mut Vec<String>) -> Result<Definition, String> {
-    let mut go = || {
+    let go = || {
         let lexed;
         let toks = match toks {
             Some(t) => t,
@@ -270,7 +334,7 @@ pub(crate) fn definition(s: &str, toks: Option<&[Tok]>, defs: &Defs, used: &mut 
         let item = super::reader::definition(toks, s)?;
         elaborate(&item, toks, defs, used)
     };
-    go()
+    super::names::checked(go)
 }
 
 impl<'a> Elab<'a> {
@@ -290,18 +354,22 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
         DefKind::Inline => format!("def @inline ({head})"),
         DefKind::Run => format!("def ({head})"),
     };
-    let function = get(&name);
-    if function.is_some_and(|s| !s.is_number()) || resolve(&name).is_some() || name == "extern" || name == "def" {
+    let full = super::names::defined(&name).map_err(|e| format!("{what}: {e}"))?;
+    let function = super::builtins::get(&full);
+    if function.is_some_and(|s| !s.is_number()) || super::builtins::resolve(&full).is_some() || super::names::is_form(&full) || name == "extern" || name == "def" {
         return Err(format!("{what}: the name of a pass or form"));
     }
-    if var_index(&name).is_some() || function.is_some() || name == "inf" {
+    if super::vars::position(&full).is_some_and(super::vars::is_defined) || function.is_some() || name == "inf" {
         return Err(format!("{what}: the name of a variable or function"));
     }
-    match defs.get(&name) {
+    match defs.get_full(&full) {
         Some(d) if d.run != (kind == DefKind::Run) => return Err(format!("{what}: {name} is already defined as a function {}; a later definition replaces it only with the same attributes", if d.run { "that runs on its own" } else { "@inline" })),
         _ => {}
     }
     for (i, n) in params.iter().enumerate() {
+        if n.contains('.') {
+            return Err(format!("{what}: a local name has no '.': {n}"));
+        }
         let taken = var_index(n).is_some() || get(n).is_some() || resolve(n).is_some() || defs.contains_key(n);
         if taken || ["inf", "def", "extern"].contains(&n.as_str()) {
             return Err(format!("{what}: parameter {n} is the name of a variable, function or definition"));
@@ -313,7 +381,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
     let mut p = Elab::new(toks, defs);
     p.params = params.iter().zip(types).map(|(name, ty)| ParamUse { name: name.clone(), annotated: ty.is_some(), ty: ty.clone(), uses: 0 }).collect();
     // A definition of a function that gives a group again reads a pipeline of them.
-    let candidates = defs.get(&name).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_none());
+    let candidates = defs.get_full(&full).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_none());
     let ss = Stages::of(&item.body);
     let x = &ss.at(0)[0];
     let single = ss.len() == 1 && ss.at(0).len() == 1;
@@ -427,7 +495,9 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
     let gives = super::flow::body_of(&params, input.as_deref(), implicit.as_ref(), value.as_ref(), &pipe).map_err(|e| format!("{name}: {e}"))?;
     let picks = kind == DefKind::Inline && value.is_none() && tuple.is_none() && gives == Some(super::flow::Flow::One);
     used.extend(p.used);
-    Ok(Definition { name, kind, params, pipe, flat, input, step, value, value_ty: vty, implicit, gives: tuple, timed, picks, notes: Vec::new() })
+    let (module, name) = super::names::split(&full);
+    let (module, name) = (module.to_string(), name.to_string());
+    Ok(Definition { name, module, kind, params, pipe, flat, input, step, value, value_ty: vty, implicit, gives: tuple, timed, picks, notes: Vec::new() })
 }
 
 /// An error for a tuple type with a position that holds no value a tuple holds.
@@ -454,6 +524,7 @@ impl<'a> Elab<'a> {
 pub fn def_sig(name: &str, params: &[Param]) -> Sig {
     Sig {
         name: name.into(),
+        module: String::new(),
         params: params.to_vec(),
         input: Some(Param { name: "g".into(), ty: Ty::Group, rep: Rep::One }),
         result: Ty::Group,
@@ -470,7 +541,7 @@ fn def_head(d: &Def) -> String {
         t => format!("{}:{t}", p.name),
     });
     let input = d.input.as_ref().map(|g| format!("{g}:{}", d.implicit.clone().unwrap_or(Ty::Group)));
-    let head = std::iter::once(d.name.clone()).chain(params).chain(input).collect::<Vec<_>>().join(" ");
+    let head = std::iter::once(super::names::shown_defined(&d.module, &d.name)).chain(params).chain(input).collect::<Vec<_>>().join(" ");
     let attrs = [(d.inline, "@inline "), (d.timed, "@timed ")];
     let attrs: String = attrs.iter().filter(|(on, _)| *on).map(|(_, a)| *a).collect();
     format!("{attrs}({head})")
@@ -534,7 +605,7 @@ pub(crate) fn instance(def: &Def, args: &[Pipe]) -> Result<Arc<Pipe>, String> {
         let n = fresh(&p.name);
         s.owned.push((p.name.clone(), n.clone()));
         let value = match p.ty {
-            Ty::Term => Pipe::Seq(vec![a.clone(), Pipe::app("index", vec![Pipe::Num(0)])]),
+            Ty::Term => Pipe::Seq(vec![a.clone(), Pipe::app("group.index", vec![Pipe::Num(0)])]),
             _ => a.clone(),
         };
         binds.push(Pipe::Bind(Slot::Local(n, Holds::Group), Arc::new(value)));
@@ -765,7 +836,7 @@ mod tests {
             }
             false
         });
-        assert_eq!(shown, ["main: (index 0)", "k: (if (2 > 1) rewrite id)", "k: -", "two: rewrite | (union id r)", "two: -", "main: (index 0)"]);
+        assert_eq!(shown, ["main: (group.index 0)", "k: (if (2 > 1) rewrite id)", "k: -", "two: rewrite | (union id r)", "two: -", "main: (group.index 0)"]);
         assert_eq!(show(&p.prepass()), "r = id | (filter (size < (size (main r)))) | (k 2 rewrite) | (k rewrites rewrite) | (two r rewrite) | (two r (r = id)) | main", "printed as written");
     }
 

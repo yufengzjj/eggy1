@@ -1,6 +1,6 @@
 # A program file run by `eggy1 run`.
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 (print "start")
 t = (parse "(a ^ b) + 2*(a & b)")
 t | simplify

@@ -1,6 +1,6 @@
 # Function values: conditions as functions, stored function values, defs that return functions, built-ins without their input.
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
 (def (keep_if pred g:group) g | (filter pred))
 (def (under k) (size <= k))
@@ -65,82 +65,82 @@ sub | c16 | r = id | (print "(pick (vars main)):" r)
 # expect value: group [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---
-(import "default")
+(import "mba")
 (def (when c:group->num p) (if (c > 5) p id))
-(def (prepass_steps) (when size rewrite))
+(def (mba.prepass_steps) (when size rewrite))
 
-# expect error: prepass_steps: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: mba.prepass_steps: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
 
 # ---
-(import "default")
+(import "mba")
 (def (each f:term->term g:group) g | f)
-(def (prepass_steps) main | (each (best 1 rewrite)))
+(def (mba.prepass_steps) main | (each (best 1 rewrite)))
 
 # expect error: each takes f:term->term: (each f:term->term g:group) group; (best 1 rewrite) is group->group
 
 # ---
-(import "default")
+(import "mba")
 (def (keep_if pred g:group) g | (filter pred))
-(def (prepass_steps) main | f:term->term = (rewrite_top rewrite) | (keep_if f))
+(def (mba.prepass_steps) main | f:term->term = (rewrite_top rewrite) | (keep_if f))
 
 # expect error: keep_if takes pred:term->num: (keep_if pred:term->num g:group) group; f is term->term
 
 # ---
-(import "default")
-(def (prepass_steps) main | f:term->num = size | (union id rewrite) | f)
+(import "mba")
+(def (mba.prepass_steps) main | f:term->num = size | (union id rewrite) | f)
 
 # expect error: main | f:term->num = size | (union id rewrite) | f gives a number, not a group: a pipeline that ends in a number goes where a number does, as in x = (a | size)
 
 # ---
-(import "default")
-(def (prepass_steps) main | f:term->num = size | (best 1 f))
+(import "mba")
+(def (mba.prepass_steps) main | f:term->num = size | (best 1 f))
 
 # expect error: f gives a number, not a group: it holds term->num; a step calls a function that gives a group
 
 # ---
-(import "default")
-(def (prepass_steps) main | f:term->term = (best 1 rewrite))
+(import "mba")
+(def (mba.prepass_steps) main | f:term->term = (best 1 rewrite))
 
 # expect error: f holds term->term; (best 1 rewrite) is group->group
 
 # ---
-(import "default")
-(def (prepass_steps) main | f:term->num = size | f = id)
+(import "mba")
+(def (mba.prepass_steps) main | f:term->num = size | f = id)
 
 # expect error: f is a function variable, so it cannot be bound to a group: id gives a group
 
 # ---
-(import "default")
-(def (prepass_steps) main | f = size | f = id)
+(import "mba")
+(def (mba.prepass_steps) main | f = size | f = id)
 
 # expect error: f is a number variable, so it cannot be bound to a group: id gives a group
 
 # ---
-(import "default")
-(def (prepass_steps) main | f:term->num = size | f = 3)
+(import "mba")
+(def (mba.prepass_steps) main | f:term->num = size | f = 3)
 
 # expect error: f is a function variable, so it cannot hold a number: 3 gives a number; write f:TYPE = ... for a function
 
 # ---
-(import "default")
-(def (prepass_steps) main | f = id | f:term->num = size)
+(import "mba")
+(def (mba.prepass_steps) main | f = id | f:term->num = size)
 
 # expect error: f is a group variable, so it cannot hold a function value
 
 # ---
-(import "default")
-(def (prepass_steps) main | keep:term->num = size)
+(import "mba")
+(def (mba.prepass_steps) main | keep:term->num = size)
 
 # expect error: keep cannot be assigned
 
 # ---
-(import "default")
-(def (prepass_steps) main | f = id | f = size)
+(import "mba")
+(def (mba.prepass_steps) main | f = id | f = size)
 
 # expect error: f is a group variable, so it cannot hold a number: size gives a number
 
 # ---
-(import "default")
+(import "mba")
 (def (f p) (filter p) | (best 1 p))
 
 # expect error: parameter p is used as term->num and as group->group

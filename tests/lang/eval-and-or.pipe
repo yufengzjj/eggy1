@@ -1,5 +1,5 @@
 # && and || evaluate their later operands only while the result is open; other operators evaluate every operand.
-(import "default")
+(import "mba")
 v = (parse "x")
 (print "0 && b && c:")
 (v | main | (if (0 && ((print "b") | size) && ((print "c") | size)) id id))

@@ -12,19 +12,19 @@
 pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)，NAME 见《[化简库的内置函数](../lang-lib/builtins.md)》 第 1 节
 ```
 
-- `def` 和 `NAME=P` 一样是 `--passes` 的一项，也是源文件（`default.pipe`、`file=PATH`）的顶层项（《[命令行和 --passes](../cli.md)》 第 3 节），不是管线里的步骤；之后的项里能用它定义的名字。属性写在 `(NAME ...)` 前，顺序随意；别的属性报 `unknown attribute`。
+- `def` 和 `NAME=P` 一样是 `--passes` 的一项，也是源文件（`mba.pipe`、`file=PATH`）的顶层项（《[命令行和 --passes](../cli.md)》 第 3 节），不是管线里的步骤；之后的项里能用它定义的名字。属性写在 `(NAME ...)` 前，顺序随意；别的属性报 `unknown attribute`。
 - `BODY` 是三种之一，它的类型就是函数的返回类型（第 5 节）：
   - 管线：返回一个组（`@inline` 函数的函数体只给出一个项或 none 时，返回 `term?`，第 4 节）。
   - 以数或文本结束的管线（`lowbits | main | size`、`g | lowbits | main | size > 3`、`main | show`，《[表达式](expressions.md)》 第 3 节）：返回数或文本。
   - 表达式（以数、`!`、存数的变量、数值函数、返回数的函数或数值参数开头）：返回数；一个文本（字符串、文本变量或参数、`(show (main t))`、返回文本的函数）：返回文本。返回数或文本的函数一样：是自己的一次运行（不能 `@inline`、`@timed`），调用给出一个值，写在要这种值的地方（`(def (q) "x + 1")` 之后 `(parse q)`、`q | parse`、`(tag q p)`），不读输入的不带输入（`(q) text`）。
 - 每个函数的最后一个参数是它的**输入**：
-  - **简写**：函数体是不以值开头的管线时，输入是隐含的：`(def (NAME P ...) BODY)` 就是 `(def (NAME P ... g:group) g | BODY)`。`default.pipe` 里的定义、`prepass=P` 这样的项都是这种。
+  - **简写**：函数体是不以值开头的管线时，输入是隐含的：`(def (NAME P ...) BODY)` 就是 `(def (NAME P ... g:group) g | BODY)`。`mba.pipe` 里的定义、`prepass=P` 这样的项都是这种。
   - 最后一个参数单独写在函数体开头（没写类型，或写成 `g:group`、`g:term`）时，它是输入：调用少写它时绑定这一步的值（`(f x)` 在 `a | (f x)` 里即 `(f x a)`），写全时就是写出的值。没写类型时，它的类型是接收它的那一步要的输入类型，和值在步骤之间流动时的规则一样：`(def (f p:group->group g) g | p | rewrite)` 的 `p` 要组，所以是 `(f p:group->group g:group) group`，`t | (f lowbits)` 就是 `t | lowbits | rewrite`；`(def (h g) g | size)` 的 `size` 要项，所以是 `(h g:term) num`。只把输入往下传的步骤（赋值、`print`、`assert`）不算接收它，看再下一步。输入是项的函数拿到一个组时，照《[求值](evaluation.md)》 第 3 节对每个元素运行。
-  - 最后一个参数是组（写成 `g:group`，或由用法推出，如 `(main g)`、`(index 0 g)`、`(p g)`），而函数体是读它的表达式时，它也是输入。`(def (twice p g) (p (p g)))` 的 `g` 由 `(p g)` 推成组，签名是 `(twice p:group->group g:group) group`。
+  - 最后一个参数是组（写成 `g:group`，或由用法推出，如 `(main g)`、`(group.index 0 g)`、`(p g)`），而函数体是读它的表达式时，它也是输入。`(def (twice p g) (p (p g)))` 的 `g` 由 `(p g)` 推成组，签名是 `(twice p:group->group g:group) group`。
   - 函数体以值开头（值也包括数、文本、数值参数和文本参数：`(def (p s:text) s | parse)`）、最后一个参数不是组时，最后一个参数照常是输入：`(def (double n:num) n * 2)` 写全是 `(double 3)`，写在 `|` 后面时取前一步给出的数（`main | size | double`，《[求值](evaluation.md)》 第 1、2 节）。
   - 函数体是读隐含输入的表达式时，函数像内置的数值函数那样取输入：`(def (under k) size <= k)` 是 `(under k:num t:term) num`（第 8 节）。
-- 函数体里的名字在读到定义时解析。`@inline` 函数只能用在定义之后，用的是那时的定义（重新定义 `gates` 这样的 `@inline` 函数，不会改变已经读好的 `prepass_steps`）。不带 `@inline` 的 `def` 在定义之前也能调用，调用在运行时取这个名字最后的定义（第 6 节）：`default.pipe` 里 `rewrite` 和 `simba_steps` 互相调用。
-- `--show-passes` 和 `Display` 把 `def` 写在各条管线之前，每个前一行注释是它的签名（`# (twice g:group) group`），照写下的样子打印（除了数和文本，参数都带类型，如 `p:group->group`、`r:group`、`t:term`，这样读回来不变；`@inline` 函数也一样，`(def @inline (lim n p:group->group) split_runs = n | p)`）。`--show-builtins` 在最后单列 `def` 的签名，`src/default.pipe` 的（`cand`）和 `--passes` 的各一组。`def` 调用里唯一的、也是最后一个的管线参数照内置函数的写法打印，不加括号（它读到 `)` 为止）。
+- 函数体里的名字在读到定义时解析。`@inline` 函数只能用在定义之后，用的是那时的定义（重新定义 `gates` 这样的 `@inline` 函数，不会改变已经读好的 `prepass_steps`）。不带 `@inline` 的 `def` 在定义之前也能调用，调用在运行时取这个名字最后的定义（第 6 节）：`mba.pipe` 里 `rewrite` 和 `simba_steps` 互相调用。
+- `--show-passes` 和 `Display` 把 `def` 写在各条管线之前，每个前一行注释是它的签名（`# (twice g:group) group`），照写下的样子打印（除了数和文本，参数都带类型，如 `p:group->group`、`r:group`、`t:term`，这样读回来不变；`@inline` 函数也一样，`(def @inline (lim n p:group->group) split_runs = n | p)`）。`--show-builtins` 在最后单列 `def` 的签名，`src/mba.pipe` 的（`cand`）和 `--passes` 的各一组。`def` 调用里唯一的、也是最后一个的管线参数照内置函数的写法打印，不加括号（它读到 `)` 为止）。
 
 ## 2. 参数
 
@@ -33,7 +33,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 | 种类 | 类型 | 推出它的用法 | 调用时 |
 |---|---|---|---|
 | 管线参数 | `group->group` | 写在步骤位置；当函数值调用（`(p g)`、`g \| p`） | 不求值，原样传进去，是闭包（第 3 节），函数体里每用一次就运行一次 |
-| 数值参数 | `num` | 写在表达式里（赋值右边、`(fix N p)`、`(best K ...)`、`(if C ...)`、`filter`、`any`、`all` 的条件……） | 在调用处、对调用时的输入求一次值（同赋值右边） |
+| 数值参数 | `num` | 写在表达式里（赋值右边、`(repeat N p)`、`(best K ...)`、`(if C ...)`、`filter`、`any`、`all` 的条件……） | 在调用处、对调用时的输入求一次值（同赋值右边） |
 | 文本参数 | `text` | 写在要文本的位置（`(tag n p)`、`(origin n p)`、`(smaller n p)`、`(egglog n)`、`(memo n p)`）；写注解 `n:text` | 在调用处求一次值：字符串字面量、文本参数，或 `(show ...)` 这样给出文本的调用 |
 | 函数参数 | `term->num`、`group->num`、`term->term`…… | 单独一个名字写在函数类型的参数位置（`(filter pred)`、`(if c p id)`）；被调用（表达式里的 `(pred t)`、`t \| pred`）；写注解 | 不求值，是闭包，每次用到时用在给它的输入上（第 8 节） |
 | 组参数 | `group` | 写在组变量位置（`(label R)`、`(main R)`、`(size (main R))`）；作函数值或函数的显式输入（`(p r)` 的 `r`）；写注解 `r:group` | 按值：调用处那个组变量的组；最后一个参数是输入时由这一步的组填入 |
@@ -76,7 +76,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 
 没有名字的运行状态只有 `scope` 的缓存，它跟着管线参数实际运行的位置走，和内置的 `best` 拿到管线参数时一样。存数的变量沿调用链动态查找（《[变量与作用域](variables.md)》 第 1 节），读的是它运行时的绑定。
 
-组变量的读写检查对管线参数在调用处做：它可能在调用里的任何时候运行，也可能运行多次或不运行（同 `fix` 的 `p`）。`default.pipe` 的 `pipeline` 就这样把更新组变量 `low` 的一步 `low = (newest = id | low | (best 1 id newest))` 作为参数 `seen` 传给 `first_round`、`later`，它们每做完一次预处理、一次提取就运行它（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
+组变量的读写检查对管线参数在调用处做：它可能在调用里的任何时候运行，也可能运行多次或不运行（同 `repeat` 的 `p`）。`mba.pipe` 的 `pipeline` 就这样把更新组变量 `low` 的一步 `low = (newest = id | low | (best 1 id newest))` 作为参数 `seen` 传给 `first_round`、`later`，它们每做完一次预处理、一次提取就运行它（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
 
 ## 4. 运行与 `@inline`
 
@@ -91,7 +91,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 - 函数体的各步接在调用处的序列里（调用写成 `NAME` 或 `(NAME ARG ...)` 都是；函数体写成 `a | b` 还是 `(a | b)` 都一样），里面的赋值作用到那条序列的末尾，里面绑定的组变量调用之后也能读。
 - 参数照第 2 节传：数值参数和文本参数在调用时求一次值，放进这次调用自己的帧里；管线参数和函数参数是闭包；组参数、项参数和输入按值传，调用时复制到调用处组变量表里它们各自的名字下（`g#N`，用户写不出），函数体里的 `g` 读它，所以嵌套的调用互不覆盖。
 - 组变量和赋值的检查、警告按写出的样子在调用处做。
-- 函数体只给出一个项或 none 时（如序言的 `(def @inline (main g) (index 0 g))`），函数返回 `term?`：`(main r)` 是 `r` 的第一个元素，单独写在要项的地方是这一步输入的第一个元素；签名是 `(main g:group) term?`，照写下的样子打印（`(main r)`、`main`）。
+- 函数体只给出一个项或 none 时（如 `group` 里的 `(def @inline (main g) (group.index 0 g))`），函数返回 `term?`：`(main r)` 是 `r` 的第一个元素，单独写在要项的地方是这一步输入的第一个元素；签名是 `(main g:group) term?`，照写下的样子打印（`(main r)`、`main`）。
 - 给出数、元组或函数值的函数是自己的一次运行，不能带 `@inline`（`a function that gives a number is a run of its own, so it cannot be @inline`，给出元组、函数值的同样报）。
 
 要让赋值影响后面的步骤、共用组变量，用 `@inline`；要隔离，用不带属性的 `def`。
@@ -108,10 +108,10 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 
 ## 6. 名字和递归
 
-- 函数名和变量、函数（内置的和已定义的 `def`）不能重复（报 `the name of a pass or form`、`the name of a variable or function`）。`def @inline` 可以重新定义已有的 `@inline` 函数，之后的项用新的定义，已经读好的调用不变；带不带 `@inline` 的定义不能互相替换（`f is already defined as a function that runs on its own; a later definition replaces it only with the same attributes`，反过来是 `... as a function @inline; ...`）。
-- **不带 `@inline` 的 `def` 名是全局的，调用时才取定义**：程序先整个读完、检查，再执行；`def` 的调用在运行时取这个名字**最后的**定义。后面的 `def` 重新定义同一个名字时（同一个或之后的源文本、`import` 的文件、`--passes` 的项），替换它的所有调用，也包括在它之前读好的调用（别的函数的函数体、`default.pipe` 里的、传给 pass 的函数参数）。新的定义要和原来的签名相同：参数的个数和类型、输入、返回类型（参数名和 `@timed` 可以不同），否则报两个签名（`f is defined before as (f g:group) group; a later definition replaces it only with the same signature, not (f n:num g:group) group`）。原来的函数给出组时，新的函数体按给出组的管线读（以数结束报 `gives a number, not a group`）。《[化简库的内置函数](../lang-lib/builtins.md)》 第 1 节的 `pipeline`、`prepass_steps`、`polish_steps`、`rewrite`、`simba_steps` 就这样被替换。
+- 函数名和同一个模块里的变量、函数（内置的和已定义的 `def`）不能重复（报 `the name of a pass or form`、`the name of a variable or function`）；不同模块可以有同名的函数，不带模块的 `(def (f) ...)` 定义本模块的 `f`，`(def (mba.rewrite) ...)` 重新定义 `mba` 的 `rewrite`（《[词法和语法](syntax.md)》 第 3.2 节）。`def @inline` 可以重新定义已有的 `@inline` 函数，之后的项用新的定义，已经读好的调用不变；带不带 `@inline` 的定义不能互相替换（`f is already defined as a function that runs on its own; a later definition replaces it only with the same attributes`，反过来是 `... as a function @inline; ...`）。
+- **不带 `@inline` 的 `def` 按全名是全局的，调用时才取定义**：程序先整个读完、检查，再执行；`def` 的调用在运行时取这个全名**最后的**定义。后面的 `def` 重新定义同一个名字时（同一个或之后的源文本、`import` 的文件、`--passes` 的项），替换它的所有调用，也包括在它之前读好的调用（别的函数的函数体、`mba.pipe` 里的、传给 pass 的函数参数）。新的定义要和原来的签名相同：参数的个数和类型、输入、返回类型（参数名和 `@timed` 可以不同），否则报两个签名（`f is defined before as (f g:group) group; a later definition replaces it only with the same signature, not (f n:num g:group) group`）。原来的函数给出组时，新的函数体按给出组的管线读（以数结束报 `gives a number, not a group`）。《[化简库的内置函数](../lang-lib/builtins.md)》 第 1 节的 `pipeline`、`prepass_steps`、`polish_steps`、`rewrite`、`simba_steps` 就这样被替换。
 - **先调用后定义**：同一个源文本里，前面的项和函数自己的函数体可以调用后面才定义的 `def`。调用按定义的签名读：先按定义的头读整个源文本（参数都写了类型的，当作给出组的函数），某个定义推出的签名和头给的不同，或因为头不够（有参数没写类型）读不下去时，用第一遍得到的签名再读一遍。两遍都读不下去时（参数没写类型的函数调用自己；互相调用的返回数的函数，头只能当作给出组的函数）报错并说明（`f is called before its definition, where a call reads it by its head: ...`）。
-- **递归**：任何 `def` 都可以调用自己，直接、经过别的函数或经过函数参数（`rewrite` 经过 `(again rewrite p)`、`(regions rewrite p)`、`(poly_mba rewrite cofactor_steps)` 回到自己，`simba_steps` 经过 `peel` 回到自己；`default.pipe` 的 `fix_then`、`wins` 是递归写的循环）。解析时不检查会不会停；运行时嵌套的调用（`def` 的调用、函数值的调用、pass 运行它的函数参数）多于 2000 层时，运行以错误 `recursion deeper than 2000 calls in f` 结束，`f` 是超出的那一层调用的函数（函数值写出它的项），所以 `prepass=lowbits | prepass_steps`、`rewrite=(again rewrite rewrite)` 在运行时报错。正常的程序嵌套的层数和它重建的项的深度相当（deep、Tigress、LLVM 数据上最多 128 层）。剩下的栈不到 1 MB 时，调用在新分配的 8 MB 栈段上继续，所以到 2000 层也不会栈溢出（Windows 主线程的栈只有 1 MB）。
+- **递归**：任何 `def` 都可以调用自己，直接、经过别的函数或经过函数参数（`rewrite` 经过 `(again rewrite p)`、`(regions rewrite p)`、`(poly_mba rewrite cofactor_steps)` 回到自己，`simba_steps` 经过 `peel` 回到自己；`mba.pipe` 的 `repeat_then`、`repeat_smaller` 是递归写的循环）。解析时不检查会不会停；运行时嵌套的调用（`def` 的调用、函数值的调用、pass 运行它的函数参数）多于 2000 层时，运行以错误 `recursion deeper than 2000 calls in f` 结束，`f` 是超出的那一层调用的函数（函数值写出它的项），所以 `prepass=lowbits | prepass_steps`、`rewrite=(again rewrite rewrite)` 在运行时报错。正常的程序嵌套的层数和它重建的项的深度相当（deep、Tigress、LLVM 数据上最多 128 层）。剩下的栈不到 1 MB 时，调用在新分配的 8 MB 栈段上继续，所以到 2000 层也不会栈溢出（Windows 主线程的栈只有 1 MB）。
 
 ## 7. 错误和警告
 
@@ -126,7 +126,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 **函数值从哪里来**：
 
 - **少写了输入的调用**：写在函数类型的位置时是函数值，类型是"输入 -> 返回"：`size` 是 `term->num`，`(rewrite_top rewrite)` 是 `term->term`，`rewrite`、`(best 1 a b)` 是 `group->group`，`(big 20)` 是 `group->num`，`(with_budget 8 rewrite)` 是 `group->group`。顶层开头没有输入时，写在步骤位置、只差输入的调用也是这样的函数值（《[求值](evaluation.md)》 第 4 节）。
-- **部分应用**：写出的参数加上输入填不满参数的调用给出剩下参数的函数值：`(parse "x") | (fix 2)` 是 `(group->group)->group`，`f1` 写在取 `num->(group->group)->group->group` 的参数位置时是它整个的函数值（《[求值](evaluation.md)》 第 8 节）。
+- **部分应用**：写出的参数加上输入填不满参数的调用给出剩下参数的函数值：`(parse "x") | (repeat 2)` 是 `(group->group)->group`，`f1` 写在取 `num->(group->group)->group->group` 的参数位置时是它整个的函数值（《[求值](evaluation.md)》 第 8 节）。
 - **写在函数类型位置的表达式或管线**：以隐式输入为参数的函数（《[求值](evaluation.md)》 第 5 节）：`(keep_if (size <= 20))`。
 - **函数参数**（第 2 节）和**函数变量**：函数变量是存函数值的局部变量（《[变量与作用域](variables.md)》 第 5 节），要写类型：`f:term->num = size`、`small:term->num = (size <= 20)`、`f:term->num = (under 20)`、`g:term->term = (relate rewrite)`（右边是表达式或一步，类型要接得上）。不写类型时右边的意思只由右边定：`f = size` 是数变量，`t = rewrite` 是组变量。同一个名字只能存一种（`f is a function variable, so it cannot name a group variable`、`t is a group variable, so it cannot hold a function value`）。
 - **单独写的函数名**（内置函数和 `def` 一样）：什么时候是函数值、什么时候求值，见《[求值](evaluation.md)》 第 4 节。
@@ -144,7 +144,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 | `term->term?` | `term->term` | 原样 |
 | `num` | `term->num`、`group->num` | 用在这一步的输入上（`term->num` 只在输入是一个项时） |
 
-`term->num` 不能给要 `group->num` 的地方（`(when size rewrite)` 报 `size takes t:term and gives num; its input here is a group ...`；写 `(when (size main) rewrite)`）。参数本身不转换：组不会隐式当作项，要项的参数写 `(main g)`、`(index i g)`、`main`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）。
+`term->num` 不能给要 `group->num` 的地方（`(when size rewrite)` 报 `size takes t:term and gives num; its input here is a group ...`；写 `(when (size main) rewrite)`）。参数本身不转换：组不会隐式当作项，要项的参数写 `(main g)`、`(group.index i g)`、`main`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）。
 
 接不上时报错写出两边的类型：`each takes f:term->term: (each f:term->term g:group) group; (best 1 rewrite) is group->group`、`keep_if takes pred:term->num: ...; f is term->term`、`f holds term->term; (best 1 rewrite) is group->group`。给数的函数值写在步骤位置报 `f gives a number, not a group: it holds term->num`。
 

@@ -1,191 +1,191 @@
 # Wrong assignments and old forms are errors that name the form to write.
-(import "default")
+(import "mba")
 (parse "x") | main | (if (size = 3) id id)
 
 # expect error: an assignment is a step; compare with ==
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (filter (vars = 2 || mul > 1))
 
 # expect error: an assignment is a step; compare with ==
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if size = 3 id id)
 
 # expect error: an assignment is a step; compare with ==
 
 # ---
-(import "default")
-(parse "x") | main | (fix n = 3 id)
+(import "mba")
+(parse "x") | main | (repeat n = 3 id)
 
 # expect error: an assignment is a step; compare with ==
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | size = 1
 
 # expect error: size is computed from the group and cannot be assigned: (size t:term) num
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | mixed = 1
 
 # expect error: mixed is computed from the group and cannot be assigned: (mixed t:term) num
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | minimal = 1
 
 # expect error: minimal is computed from the group and cannot be assigned: (minimal g:group) num
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | split_runs = on
 
 # expect error: split_runs is a variable that holds a number, so it cannot be bound to a group: on gives a group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if nope id id)
 
 # expect error: unknown name nope in an expression
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if same id id)
 
 # expect error: same needs parentheses: (same ...); (same r:term? t:term) num
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | split_runs = 18446744073709551615
 
 # expect error: number too large: 18446744073709551615
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | split_runs =
 
 # expect error: expected an expression, found the end
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (with rewrites=8 semi_leaves=2 rewrite)
 
 # expect error: unknown pass with
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | rewrite | (with bit_splits=2 rewrite)
 
 # expect error: unknown pass with
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | with
 
 # expect error: unknown pass with
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (time-limit 500) | rewrite
 
 # expect error: unknown pass time
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | rewrite | time-limit
 
 # expect error: unknown pass time
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if true id id)
 
 # expect error: unknown name true in an expression
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (filter (true && mixed))
 
 # expect error: unknown name true in an expression
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | split_runs = size-mul-x
 
 # expect error: unknown name x in an expression
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | tfunc-whole
 
 # expect error: unexpected - after the pipeline
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | split_runs = size-mul | tfunc-whole
 
 # expect error: unexpected - after the pipeline
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if (prove-minimal) id id)
 
 # expect error: unknown name prove in an expression
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | t = u + 1
 
 # expect error: unknown name u in an expression
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | t = (u)
 
 # expect error: unknown name u in an expression
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | keep = rewrite
 
 # expect error: keep is a variable that holds a number, so it cannot be bound to a group: rewrite gives a group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | keep = id
 
 # expect error: keep is a variable that holds a number, so it cannot be bound to a group: id gives a group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if (same (main use_relate)) id id)
 
 # expect error: use_relate is a variable that holds a number, so it cannot name a group variable
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | rewrite = id
 
 # expect error: rewrite is a function and cannot be assigned: (rewrite g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | size = id
 
 # expect error: size is computed from the group and cannot be assigned: (size t:term) num
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | t = rewrite = 1
 
 # expect error: rewrite is a function and cannot be assigned: (rewrite g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (g) lowbits)
 (parse "x") | main | g = id
 

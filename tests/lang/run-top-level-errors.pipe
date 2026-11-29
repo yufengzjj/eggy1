@@ -1,23 +1,25 @@
 # Top-level programs: a function alone with no group to work on is its function value; the
 # others are errors (no input, unbound group variables, wrong kinds).
+(import "mba")
 lowbits
 
 # expect value: function
 
 # ---
-(import "default")
+(import "mba")
 simplify
 
 # expect value: function
 
 # ---
-(import "default")
+(import "mba")
 t = (parse "x")
 simplify
 
 # expect value: function
 
 # ---
+(import "mba")
 t = (lowbits | unshift)
 
 # expect error: lowbits got 0 of its 1 argument, so it gives term->term; unshift takes t:term
@@ -28,10 +30,10 @@ show
 # expect value: function
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | show
 
-# expect error: show takes t:term and gives text; its input here is a group: write the element, as in (show main) or (show (index i r))
+# expect error: show takes t:term and gives text; its input here is a group: write the element, as in (show main) or (show (group.index i r))
 
 # ---
 (size (main t))
@@ -39,18 +41,19 @@ show
 # expect error: the program reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-num_type = u7
+(import "mba")
+mba.num_type = u7
 
-# expect error: num_type = u7: num_type takes a numeric type, not u7; known: i64 u64 i32 u32 i16 u16 i8 u8
+# expect error: mba.num_type = u7: num_type takes a numeric type, not u7; known: i64 u64 i32 u32 i16 u16 i8 u8
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | show | rewrite
 
 # expect error: show gives text; rewrite takes g:group
 
 # ---
-(import "default")
-(parse "x") | (fix 2 show)
+(import "mba")
+(parse "x") | (repeat 2 show)
 
 # expect error: show gives a text, not a group: (show t:term) text

@@ -1,0 +1,35 @@
+# The module term: the functions of the host's element type, a term, which the host
+# registers and every program opens.
+
+# The node count; (size (main r)) of the first element of the group variable r.
+(extern (size t:term) num)
+
+# The number of variables.
+(extern (vars t:term) num)
+
+# The depth of the tree.
+(extern (depth t:term) num)
+
+# The number of products.
+(extern (mul t:term) num)
+
+# The number of bitwise operations with a constant operand.
+(extern (bitconst t:term) num)
+
+# The number of arithmetic operations under a bitwise one.
+(extern (arith_in_bit t:term) num)
+
+# The number of shifts.
+(extern (shift t:term) num)
+
+# The number of divisions.
+(extern (div t:term) num)
+
+# 1 when the term is r, as in (same (main r) main); 0 when r is none.
+(extern (same r:term? t:term) num)
+
+# The expression s, infix or an egglog term, read in the type num_type: a group of one term.
+(extern (parse s:text) group)
+
+# The term as infix, its constants written as the type num_type prints them.
+(extern (show t:term) text)

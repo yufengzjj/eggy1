@@ -1,7 +1,7 @@
 # polish and a def are runs of their own: own group variables and assignments; @inline shares the caller's.
-(import "default")
-num_type = u32
-(def (polish_steps) rewrite | p = id | empty)
+(import "mba")
+mba.num_type = u32
+(def (mba.polish_steps) rewrite | p = id | empty)
 sub = (parse "(x | y) - (x & y)")
 sub | main | p = id | (polish polish_steps) | p | r = id | (print "polish has its own group variables:" r)
 
@@ -10,8 +10,8 @@ sub | main | p = id | (polish polish_steps) | p | r = id | (print "polish has it
 # expect value: group [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 (def (f) rewrite | p = id | split_runs = 3 | (if (split_runs == 3) p empty))
 (def (h) rewrite | empty)
 (def (k) (if (split_runs == 5) id empty))

@@ -10,7 +10,7 @@ use std::fmt;
 
 /// A term of the pipeline language (`crate::lang`): a step, which maps a list of
 /// equivalent candidate terms (the first is the main one) to another, so any step can follow
-/// any other (`lowbits | rewrite | (fix 3 egglog)`), or an expression, evaluated on the
+/// any other (`lowbits | rewrite | (repeat 3 egglog)`), or an expression, evaluated on the
 /// candidates to a number or `INF` (true when not 0). Every function, built-in (the
 /// operators too) or defined, is applied by an `App`.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,8 +90,8 @@ impl Apply {
     /// The function's name, for errors.
     pub fn name(&self) -> String {
         match &self.head {
-            Head::Call { written: Pipe::App(Fun::Builtin(b), _), .. } => b.name.to_string(),
-            Head::Call { written: Pipe::App(Fun::Def(c), _), .. } => c.def.name.clone(),
+            Head::Call { written: Pipe::App(Fun::Builtin(b), _), .. } => b.shown(),
+            Head::Call { written: Pipe::App(Fun::Def(c), _), .. } => c.def.shown(),
             Head::Call { written, .. } => show(written),
             Head::Value(f, _) => show(f),
         }
@@ -404,9 +404,9 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
             }
         }
         Pipe::App(Fun::Builtin(b), args) if b.input_at(args).is_some_and(|k| !matches!(args[k], Pipe::Var(Slot::Local(_, Holds::Group))) && !args[k].picks()) => (format!("({})", piped(e).unwrap()), 7),
-        Pipe::App(Fun::Builtin(b), args) if args.is_empty() => (b.name.to_string(), 7),
-        Pipe::App(Fun::Builtin(b), args) => (form(b.name, &args.iter().map(|a| if let Pipe::Name(n) = a { n.clone() } else { show_expr(a, 1) }).collect::<Vec<_>>()), 7),
-        Pipe::Var(Slot::Global(i)) => (var(*i).name.to_string(), 7),
+        Pipe::App(Fun::Builtin(b), args) if args.is_empty() => (b.shown(), 7),
+        Pipe::App(Fun::Builtin(b), args) => (form(&b.shown(), &args.iter().map(|a| if let Pipe::Name(n) = a { n.clone() } else { show_expr(a, 1) }).collect::<Vec<_>>()), 7),
+        Pipe::Var(Slot::Global(i)) => (var(*i).shown(), 7),
         Pipe::Var(Slot::Param(_, n)) => (n.clone(), 7),
         p @ Pipe::Seq(_) if let Some(s) = input_written(p) => (s, 7),
         Pipe::Seq(ps) => match &ps[..] {
@@ -513,10 +513,10 @@ fn show_call_arg(a: &Pipe, p: &Param) -> String {
 pub fn show(p: &Pipe) -> String {
     let stages = |ps: &[Pipe]| ps.iter().map(stage).collect::<Vec<_>>();
     match p {
-        Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(b.name, &args.iter().map(|a| if let Pipe::Text(t) = a { quoted(t) } else { show_expr(a, 7) }).collect::<Vec<_>>()),
+        Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(&b.shown(), &args.iter().map(|a| if let Pipe::Text(t) = a { quoted(t) } else { show_expr(a, 7) }).collect::<Vec<_>>()),
         Pipe::App(Fun::Builtin(b), args) if !b.sig.is_number() => {
             let shown: Vec<String> = args.iter().enumerate().map(|(i, a)| if b.sig.param(i).ty.is_step() { arg_stage(a) } else { show_fixed(a) }).collect();
-            if shown.is_empty() { b.name.to_string() } else { form(b.name, &shown) }
+            if shown.is_empty() { b.shown() } else { form(&b.shown(), &shown) }
         }
         p if let Some(s) = input_written(p) => s,
         Pipe::Seq(ps) if ps.len() > 1 => stages(ps).join(" | "),
@@ -527,8 +527,8 @@ pub fn show(p: &Pipe) -> String {
             Head::Value(h, args) => form(&show(h), &args.iter().map(|(q, t)| show_value_arg(q, t)).collect::<Vec<_>>()),
         },
         Pipe::Tuple(ps) => format!("({})", ps.iter().map(|(q, t)| if t.is_expr() { show_expr(q, 1) } else { stage(q) }).collect::<Vec<_>>().join(", ")),
-        Pipe::Index(q, i) if is_input(q) => format!("(index {i})"),
-        Pipe::Index(q, i) => format!("(index {i} {})", show_tuple_input(q)),
+        Pipe::Index(q, i) if is_input(q) => format!("({} {i})", super::names::shown("tuple", "index")),
+        Pipe::Index(q, i) => format!("({} {i} {})", super::names::shown("tuple", "index"), show_tuple_input(q)),
         Pipe::Unpack(slots, q) => {
             let names: Vec<&str> = slots.iter().map(|x| if let Slot::Local(n, _) = x { n.as_str() } else { unreachable!("a tuple binds local variables") }).collect();
             format!("({}) = {}", names.join(", "), show_tuple_input(q))
@@ -536,7 +536,7 @@ pub fn show(p: &Pipe) -> String {
         Pipe::Bind(Slot::Local(n, Holds::Tuple(_)), q) => format!("{n} = {}", show_tuple_input(q)),
         Pipe::App(Fun::Def(c), args) => {
             let all: Vec<String> = args.iter().zip(&c.def.params).map(|(a, p)| show_call_arg(a, p)).chain(args.get(c.def.params.len()).map(stage)).collect();
-            if all.is_empty() { c.def.name.clone() } else { form(&c.def.name, &all) }
+            if all.is_empty() { c.def.shown() } else { form(&c.def.shown(), &all) }
         }
         Pipe::Var(Slot::Param(_, n) | Slot::Local(n, _)) | Pipe::Name(n) => n.clone(),
         Pipe::Var(Slot::Given(k)) => format!("#{k}"),
@@ -545,7 +545,7 @@ pub fn show(p: &Pipe) -> String {
         Pipe::Bind(Slot::Local(n, Holds::Group), q) => format!("{n} = {}", bound(q, show(q))),
         Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) if t.is_step() => format!("{n}:{t} = {}", stage(q)),
         Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) => format!("{n}:{t} = {}", show_assigned(q)),
-        Pipe::Bind(Slot::Global(i), v) => format!("{} = {}", var(*i).name, show_assigned(v)),
+        Pipe::Bind(Slot::Global(i), v) => format!("{} = {}", var(*i).shown(), show_assigned(v)),
         Pipe::Bind(Slot::Param(..), _) => unreachable!("a parameter is not assigned"),
         e => show_expr(e, 1),
     }
@@ -627,7 +627,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
             let step = |i: usize| b.sig.param(i).ty.is_step();
             let fixed = args.iter().enumerate().filter(|(i, _)| !step(*i)).map(|(_, a)| show_fixed(a)).collect();
             let ps = args.iter().enumerate().filter(|(i, _)| step(*i)).map(|(_, a)| a).collect();
-            nested(b.name, fixed, ps)
+            nested(&b.shown(), fixed, ps)
         }
         Pipe::App(Fun::Def(c), args) if !args.is_empty() && args.len() <= c.def.params.len() => {
             let params = &c.def.params;
@@ -636,7 +636,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
             if names + pipes.len() < args.len() {
                 return one;
             }
-            nested(&c.def.name, args[..names].iter().zip(params).map(|(a, p)| show_call_arg(a, p)).collect(), pipes)
+            nested(&c.def.shown(), args[..names].iter().zip(params).map(|(a, p)| show_call_arg(a, p)).collect(), pipes)
         }
         Pipe::Bind(Slot::Local(n, Holds::Group), q) => format!("{n} = {}", bound(q, pretty_at(q, indent + 2))),
         Pipe::Unpack(slots, q) if matches!(&**q, Pipe::App(..)) => {

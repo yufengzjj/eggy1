@@ -1,7 +1,7 @@
 # used gives the group p gives and the passes that gave a form while p ran, in chosen
 # branches or not: 1 for clustered, 2 for wide_blocks, added.
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 x = (parse "(a ^ b) + 2*(a & b) + (c ^ d) + 2*(c & d) + (e | f) - (e & f) + g")
 x | (scope ((g, n) = (used (best 1 (clustered rewrite) id)) | (print "kept:" g n (clustered_bit n) (wide_bit n))))
 x | (scope ((g, n) = (used wide_blocks) | (print "an alternative alone:" g n (clustered_bit n) (wide_bit n))))
@@ -20,7 +20,7 @@ x | (scope ((g, n) = (used rewrite) | (print "rewrite keeps a clustered form:" n
 
 # ---
 # The bits of the number used gives.
-(import "default")
+(import "mba")
 (print (clustered_bit 0) (clustered_bit 1) (clustered_bit 2) (clustered_bit 3) (wide_bit 0) (wide_bit 1) (wide_bit 2) (wide_bit 3))
 
 # expect stderr: 0 1 0 1 0 0 1 1

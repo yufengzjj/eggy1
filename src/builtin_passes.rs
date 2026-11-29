@@ -520,12 +520,12 @@ impl<'a> Fns<'a> {
     }
 }
 
-/// `f` given the functions `default.pipe` defines by `names`, as a pass is given them, in the
+/// `f` given the functions `mba.pipe` defines by `names`, as a pass is given them, in the
 /// run under way.
 #[cfg(test)]
 pub(crate) fn with_fns<R>(names: &[&str], f: impl FnOnce(&[Sub]) -> R) -> R {
     let passes = crate::passes::current();
-    let calls: Vec<Pipe> = names.iter().map(|n| crate::lang::defs::Call::bare(passes.defs.iter().find(|d| d.name == *n).unwrap())).collect();
+    let calls: Vec<Pipe> = names.iter().map(|n| crate::lang::defs::Call::bare(passes.defs.iter().find(|d| d.full() == format!("mba.{n}")).unwrap())).collect();
     let subs: Vec<Sub> = calls.iter().map(|c| Sub::new(c, None, &passes)).collect();
     f(&subs)
 }

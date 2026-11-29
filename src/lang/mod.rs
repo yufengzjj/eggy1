@@ -12,6 +12,7 @@ pub(crate) mod flow;
 pub(crate) mod host;
 pub(crate) mod infer;
 pub mod lexer;
+pub mod names;
 pub(crate) mod reader;
 pub mod run;
 pub mod source;

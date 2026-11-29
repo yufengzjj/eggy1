@@ -1,6 +1,6 @@
 //! The program a simplification runs: the egglog schedule of a round, the top-level steps and
-//! the functions of `default.pipe` and the source after it. `Passes::default()` is the library
-//! `default.pipe`; `--passes` changes it with a spec such as `pre-=halve_input
+//! the functions of `mba.pipe` and the source after it. `Passes::default()` is the library
+//! `mba.pipe`; `--passes` changes it with a spec such as `pre-=halve_input
 //! polish=push_not,factor extra=0`.
 
 use crate::lang::ast::Pipe;
@@ -31,32 +31,46 @@ pub struct Passes {
     /// The steps each of a round's `iter_limit` repetitions runs, in order.
     pub schedule: Vec<(Step, &'static str)>,
     /// The top-level steps of the program, in order, imports in place: the first `defaults`
-    /// from the import of `default`; `Display` writes those from `shown_from` on.
+    /// from the import of `mba`; `Display` writes those from `shown_from` on.
     pub program: Vec<Top>,
     pub defaults: usize,
     pub shown_from: usize,
     /// The functions `(def ...)` defines, in order (`Def::slot`); a later definition of a
     /// function without parameters takes the place of the earlier one. The first
-    /// `default_defs` come from `default.pipe`.
+    /// `default_defs` come from `mba.pipe`.
     pub defs: Vec<std::sync::Arc<Def>>,
     pub default_defs: usize,
     /// The variables the source files define (`NAME = VALUE` items), in order; the first
-    /// `default_globals` in `default.pipe`.
-    pub globals: Vec<usize>,
+    /// `default_globals` in `mba.pipe`.
+    pub globals: crate::lang::vars::Parsed,
     pub default_globals: usize,
-    /// The positions in `program` of the items past `default` that define a variable.
+    /// The positions in `program` of the items past `mba` that define a variable.
     pub defines: Vec<usize>,
+    /// The imports of the program's own text, in order.
+    pub imports: Vec<Import>,
 }
 
-/// The program `(import "default")`: the default passes, and the names `default.pipe`
+/// An import of the program's own text: the path as written, `@qualified`, the positions in
+/// `program` of the steps its items gave, and the functions it added to `defs` from
+/// `defs_from` on, as it left them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Import {
+    pub path: String,
+    pub qualified: bool,
+    pub steps: std::ops::Range<usize>,
+    pub defs_from: usize,
+    pub defs: Vec<std::sync::Arc<Def>>,
+}
+
+/// The program `(import "mba")`: the default passes, and the names `mba.pipe`
 /// defines for the items after it, which a program that starts with that import starts from.
 pub(crate) static DEFAULT: std::sync::LazyLock<(Passes, Defs)> = std::sync::LazyLock::new(|| {
     crate::lang::builtins::all();
     let mut prog = Program::new();
-    prog.read_registered("default").unwrap_or_else(|e| panic!("src/{e}"));
+    prog.read_registered("mba").unwrap_or_else(|e| panic!("src/{e}"));
     let defs = prog.defs().clone();
     let p = prog.passes;
-    p.check().unwrap_or_else(|e| panic!("src/default.pipe: {e}"));
+    p.check().unwrap_or_else(|e| panic!("src/mba.pipe: {e}"));
     if let Some(e) = p.undefined().first() {
         panic!("{e}");
     }
@@ -87,9 +101,10 @@ impl Passes {
             shown_from: 0,
             defs: Vec::new(),
             default_defs: 0,
-            globals: Vec::new(),
+            globals: Default::default(),
             default_globals: 0,
             defines: Vec::new(),
+            imports: Vec::new(),
         }
     }
 
@@ -115,16 +130,16 @@ impl Passes {
 
     /// The variables the Rust code reads that the source files do not define, as errors.
     fn undefined(&self) -> Vec<String> {
-        (0..RUST_VARS).filter(|i| !self.globals.contains(i)).map(|i| format!("src/default.pipe: {} is read by the Rust code and not defined", var(i).name)).collect()
+        (0..RUST_VARS).filter(|i| !self.globals.vars.contains(i)).map(|i| format!("src/mba.pipe: {} is read by the Rust code and not defined", var(i).full())).collect()
     }
 
-    /// The body of the function `name`.
+    /// The body of the function of the full name `name`.
     pub fn body(&self, name: &str) -> Option<&Pipe> {
-        self.defs.iter().find(|d| d.name == name).map(|d| &*d.body)
+        self.defs.iter().find(|d| d.is(name)).map(|d| &*d.body)
     }
 }
 
-/// The bodies of the functions `default.pipe` defines without parameters, by the names of their
+/// The bodies of the functions `mba.pipe` defines without parameters, by the names of their
 /// `--passes` items (`cli::passes::PIPELINES`).
 #[cfg(test)]
 impl Passes {
@@ -182,7 +197,7 @@ mod tests {
         crate::cand::Cand::new("(Sub (Var \"x\") (Var \"y\"))", "input")
     }
 
-    /// `s` parsed with the names `default.pipe` defines, as a pipeline on one term.
+    /// `s` parsed with the names `mba.pipe` defines, as a pipeline on one term.
     fn parse_default(s: &str) -> Pipe {
         crate::lang::elab::parse_on(s, &DEFAULT.1, &mut Vec::new(), crate::lang::flow::Flow::One).unwrap()
     }
@@ -239,11 +254,11 @@ mod tests {
         let (m, i) = crate::lang::run::within(&passes, || (get(RESTARTS), get(ITER_LIMIT)));
         assert_eq!((m, i), (5, 6), "a --passes item replaces the definition -i writes");
         let shown = crate::cli::comment_lines(&text);
-        assert_eq!(shown, "# (import \"default\")
-# num_type = i64
-# restarts = 5
-# iter_limit = 3
-# iter_limit = 6
+        assert_eq!(shown, "# (import \"mba\")
+# mba.num_type = i64
+# mba.restarts = 5
+# mba.iter_limit = 3
+# mba.iter_limit = 6
 ", "{shown}");
         assert_eq!(Passes::parse(&passes.to_string()).unwrap().to_string(), passes.to_string());
     }
@@ -251,7 +266,7 @@ mod tests {
     #[test]
     fn default_pipe_assigns_every_variable() {
         let p = Passes::default();
-        let all = || (0..RUST_VARS).chain(p.globals.iter().copied().filter(|i| *i >= RUST_VARS));
+        let all = || (0..RUST_VARS).chain(p.globals.vars.iter().copied().filter(|i| *i >= RUST_VARS));
         let unset: Vec<&str> = crate::lang::run::within(&p, || all().filter(|&i| var(i).kind != VarKind::Pass && get(i) == INF).map(|i| var(i).name).collect());
         assert_eq!(unset, ["rewrites", "bit_split_budget", "restarts", "iter_limit", "time_limit"]);
         let (cli, _, _) = crate::cli::parse(&crate::Cli::default(), None).unwrap();
@@ -264,16 +279,16 @@ mod tests {
     fn source_defines_every_variable_rust_reads() {
         let p = Passes::default();
         assert_eq!(p.undefined(), Vec::<String>::new(), "every name the Rust code reads is defined");
-        let defined: Vec<&str> = p.globals.iter().map(|i| var(*i).name).collect();
+        let defined: Vec<&str> = p.globals.vars.iter().map(|i| var(*i).name).collect();
         assert!((0..RUST_VARS).all(|i| defined.contains(&var(i).name)));
         assert!(INNER_VARS.iter().enumerate().all(|(i, n)| var(i).name == *n && *n == format!("use_{}", INNER[i])), "the switch of a pass is use_NAME");
-        let only_pipelines: Vec<&str> = p.globals.iter().filter(|i| **i >= RUST_VARS).map(|i| var(*i).name).collect();
+        let only_pipelines: Vec<&str> = p.globals.vars.iter().filter(|i| **i >= RUST_VARS).map(|i| var(*i).name).collect();
         let pre = ["pre_unified", "pre_no_wide", "pre_split_bits", "pre_halve_first", "pre_over_products", "pre_over_const_bitwise", "pre_over_shared_bitwise", "pre_halve_input", "pre_unclustered"];
         assert_eq!(only_pipelines, [&["extra", "printed"][..], &pre, &["unclustered_relate_leaves", "unclustered_rewrites", "unclustered_after", "unified_rewrites", "cand_bit_splits", "polish_rewrites", "polish_wins"]].concat());
         let mut all = p.clone();
         all.default_globals = 0;
         assert_eq!(all.unread_globals(), Vec::<&str>::new(), "a pipeline reads each variable the Rust code does not");
-        assert_eq!(Passes::parse_noting("").unwrap().1, Vec::<String>::new(), "default.pipe gives no warnings");
+        assert_eq!(Passes::parse_noting("").unwrap().1, Vec::<String>::new(), "mba.pipe gives no warnings");
         let kinds = [("use_relate", VarKind::Pass), ("use_semi_shapes", VarKind::Pass), ("rerun_input", VarKind::Flag), ("max_leaves", VarKind::Limit), ("memo_contexts", VarKind::Unread), ("wide_blocks_cache_size", VarKind::Unread), ("semi_leaves", VarKind::Setting), ("keep", VarKind::Setting), ("rewrites", VarKind::Budget), ("bit_split_budget", VarKind::Budget), ("time_limit", VarKind::Deadline), ("extra", VarKind::Global)];
         for (n, k) in kinds {
             assert_eq!(kind(var_index(n).unwrap()), k, "{n}");
@@ -312,11 +327,11 @@ mod tests {
         ];
         let prepass = |spec: &str| {
             let (source, _) = crate::cli::passes::translate(spec).unwrap();
-            crate::lang::run(&format!("(import \"default\")\n{source}(parse \"x - y\") | check_limits"), &[]).err()
+            crate::lang::run(&format!("(import \"mba\")\n{source}(parse \"x - y\") | check_limits"), &[]).err()
         };
         for (name, cap) in caps {
             let msg = format!("{name} is at most {cap}");
-            assert!(include_str!("default.pipe").contains(&format!("(assert ({name} <= {cap}) \"{msg}\")")), "{name}");
+            assert!(include_str!("mba.pipe").contains(&format!("(assert ({name} <= {cap}) \"{msg}\")")), "{name}");
             assert_eq!(prepass(&format!("{name}={cap}")), None, "{name}");
             for bad in [(cap + 1).to_string(), "inf".into()] {
                 assert_eq!(prepass(&format!("{name}={bad}")).as_deref(), Some(msg.as_str()), "{name}={bad}");
@@ -330,7 +345,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("many.pipe");
         let mut text: String = (0..300).map(|i| format!("many_g{i} = {i}\n")).collect();
-        text.push_str("(def (prepass_steps) (fix (many_g299 - many_g298) rewrite) | (if many_g150 lowbits id))\n");
+        text.push_str("(import \"mba\")\n(def (mba.prepass_steps) (repeat (many_g299 - many_g298) rewrite) | (if many_g150 lowbits id))\n");
         std::fs::write(&f, text).unwrap();
         let p = Passes::parse(&format!("file={}", f.display())).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
@@ -404,53 +419,62 @@ mod tests {
         let got = crate::lang::run::within(&p, || (limit(Limit::SplitRuns), limit(Limit::PolyBuilds), limit(Limit::SplitDepth)));
         assert_eq!(got, (4, 64, 2));
         assert_eq!(limit(Limit::SplitRuns), usize::MAX);
-        let p = Passes::parse("keep=1 pipeline=lowbits | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild rewrite))) | (fix 3 (egglog \"round\")) | polish_factor extra=0").unwrap();
-        assert_eq!(p.pipeline().to_string(), "lowbits | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild rewrite))) | (fix 3 (egglog \"round\")) | polish_factor");
+        let p = Passes::parse("keep=1 pipeline=lowbits | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild rewrite))) | (repeat 3 (egglog \"round\")) | polish_factor extra=0").unwrap();
+        assert_eq!(p.pipeline().to_string(), "lowbits | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild rewrite))) | (repeat 3 (egglog \"round\")) | polish_factor");
         assert_eq!((after_entry(&p, "keep"), after_entry(&p, "extra")), (1, 0));
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        let p = Passes::parse("pipeline=(fix restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog \"later\"))) | (if !(mixed main) (tag \"t\" (polish polish_steps)) id)").unwrap();
-        assert_eq!(p.pipeline().to_string(), "(fix restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog \"later\"))) | (if !(mixed main) (tag \"t\" (polish polish_steps)) id)");
+        let p = Passes::parse("pipeline=(repeat restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog \"later\"))) | (if !(mixed main) (tag \"t\" (polish polish_steps)) id)").unwrap();
+        assert_eq!(p.pipeline().to_string(), "(repeat restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog \"later\"))) | (if !(mixed main) (tag \"t\" (polish polish_steps)) id)");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(parse_default(&Passes::default().pipeline().to_string()), Passes::default().pipeline());
         assert_eq!(Passes::parse(&format!("prepass={}", Passes::default().prepass())).unwrap().prepass(), Passes::default().prepass());
         let d = Passes::default();
         assert_eq!(Passes::parse(&d.to_string()).unwrap(), d);
         assert_eq!(Passes::parse(&format!("{d:#}")).unwrap(), d);
-        let p = Passes::parse("extra=0 prepass=lowbits | (if (mixed main) rewrite id) # a comment\n| (polish polish_steps) keep=3;pipeline=(fix 2 ((prepass prepass_steps) | (egglog \"round\")))").unwrap();
+        let p = Passes::parse("extra=0 prepass=lowbits | (if (mixed main) rewrite id) # a comment\n| (polish polish_steps) keep=3;pipeline=(repeat 2 ((prepass prepass_steps) | (egglog \"round\")))").unwrap();
         assert_eq!((after_entry(&p, "extra"), after_entry(&p, "keep")), (0, 3));
         assert_eq!(p.prepass(), parse_default("lowbits | (if (mixed main) rewrite id) | (polish polish_steps)"));
-        assert_eq!(p.pipeline(), parse_default("(fix 2 ((prepass prepass_steps) | (egglog \"round\")))"));
+        assert_eq!(p.pipeline(), parse_default("(repeat 2 ((prepass prepass_steps) | (egglog \"round\")))"));
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
         let p = Passes::parse("prepass=(scope (t = id | (rewrites = unified_rewrites | semi_leaves = 2 | rewrite) | (filter (size < (size (main t)) || size <= (size (main t)) * 3 / 4 && !tiny)) | (cand pre_halve_input \"halve_input\" t)))").unwrap();
         assert_eq!(p.prepass().to_string(), "(scope (t = id | (rewrites = unified_rewrites | semi_leaves = 2 | rewrite) | (filter (size < (size (main t)) || size <= (size (main t)) * 3 / 4 && !tiny)) | (cand pre_halve_input \"halve_input\" t)))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(Passes::default().check(), Ok(()));
         assert_eq!(Passes::default().polish(), parse_default(&polish(&crate::linear_mba::POLISH.map(|(n, _)| n))));
-        let p = Passes::parse("(def @inline (twice) (fix 2 rewrite)) prepass=twice | (best 1 twice (simba simba_steps)) pipeline=(fix 1 (first_round id)) | (polish polish_steps)").unwrap();
+        let p = Passes::parse("(def @inline (twice) (repeat 2 rewrite)) prepass=twice | (best 1 twice (simba simba_steps)) pipeline=(repeat 1 (first_round id)) | (polish polish_steps)").unwrap();
         assert_eq!(p.prepass().to_string(), "twice | (best 1 twice (simba simba_steps))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let dir = std::env::temp_dir().join(format!("eggy1-passes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.pipe");
         std::fs::write(&f, "# a file
+(import \"mba\")
 (def @inline (r2) rewrite | rewrite)
-extra = 1
+(def (r3) r2 | rewrite)
+mba.extra = 1
 times = extra + 1 # a new variable
-(def (prepass_steps)
-  lowbits | r2 | (fix times rewrite))
+(def (mba.prepass_steps)
+  lowbits | r2 | r3 | (repeat times rewrite))
 ").unwrap();
         let (p, notes) = Passes::parse_noting(&format!("file={} keep=3", f.display())).unwrap();
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!((after_entry(&p, "extra"), after_entry(&p, "keep"), after_entry(&p, "times")), (1, 3, 2));
-        assert_eq!(show(&p.prepass()), "lowbits | r2 | (fix times rewrite)");
-        assert!(p.to_string().contains(" extra=1 times = extra + 1 keep=3 "), "{p}");
+        assert_eq!(crate::lang::vars::parsing(&mut p.globals.clone(), || show(&p.prepass())), "lowbits | r2 | r3 | (repeat times rewrite)", "as the program writes it");
+        assert!(p.to_string().contains(&format!(" file={} keep=3 ", f.display())), "{p}");
+        assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
+        assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
+        let p = Passes::parse("mba.extra = 5 (def (mba.rewrite) lowbits) newvar = 3 (def (r4) (repeat newvar rewrite)) prepass=r4").unwrap();
+        assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "{p}");
+        let spec = format!("extra=2 (import @qualified {}) rewrite=(best 1 a.r3 rewrite) (import {})", crate::lang::lexer::quoted(&f.display().to_string()), crate::lang::lexer::quoted(&f.display().to_string()));
+        let p = Passes::parse(&spec).unwrap();
+        assert!(p.to_string().contains(&format!(" extra=2 (import @qualified {}) file={} ", crate::lang::lexer::quoted(&f.display().to_string()), f.display())), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let bad = [
-            ("off=relate\n", "a variable holds one where its type is written"),
-            ("lowbits | rewrite\n", "lowbits got 0 of its 1 argument, so it gives term->term; rewrite takes g:group"),
-            ("prepass_steps = lowbits\n", "a source file defines it as (def (prepass_steps) ...)"),
-            ("(def (prepass_steps)\n  lowbits\n", "unclosed form"),
-            ("(extern (x g:group) group)\n", "only read from src/builtins.pipe"),
+            ("(import \"mba\")\noff=relate\n", "a variable holds one where its type is written"),
+            ("(import \"mba\")\nlowbits | rewrite\n", "lowbits got 0 of its 1 argument, so it gives term->term; rewrite takes g:group"),
+            ("mba.prepass_steps = lowbits\n", "a source file defines it as (def (prepass_steps) ...)"),
+            ("(def (mba.prepass_steps)\n  lowbits\n", "unclosed form"),
+            ("(extern (x g:group) group)\n", "only read from the sources the language and the host register"),
         ];
         for (text, msg) in bad {
             std::fs::write(&f, text).unwrap();
@@ -462,10 +486,11 @@ times = extra + 1 # a new variable
         assert_eq!(notes, ["unused_one is defined and never read", "kep is defined and never read; did you mean keep?"]);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(Passes::default().warnings(), Vec::<String>::new());
-        let mut prog = crate::lang::Program::new();
-        prog.read(include_str!("default.pipe")).unwrap();
+        let mut prog = crate::lang::Program::named("mba");
+        let (defs, _externs) = include_str!("mba.pipe").split_once("# The built-in functions of the library").unwrap();
+        prog.read(defs).unwrap();
         let unused: Vec<String> = prog.finish().unwrap().1.into_iter().filter(|w| w.contains("never used")).collect();
-        assert_eq!(unused, ["(def (simplify) ...) is never used: it runs only where a later item calls it"], "default.pipe uses its definitions but the one a program calls");
+        assert_eq!(unused, ["(def (simplify) ...) is never used: it runs only where a later item calls it"], "mba.pipe uses its definitions but the one a program calls");
         let p = Passes::parse("prepass=rewrite | time_limit = 500 | (relate rewrite) | time_limit = (size main)-1 * 2 | tfunc | time_limit = inf | lowbits").unwrap();
         assert_eq!(p.prepass().to_string(), "rewrite | time_limit = 500 | (relate rewrite) | time_limit = (size main) - 1 * 2 | tfunc | time_limit = inf | lowbits");
         assert_eq!(p, Passes::parse(&p.prepass().to_string().replace("rewrite |", "prepass=rewrite |")).unwrap());
@@ -495,7 +520,7 @@ times = extra + 1 # a new variable
         assert!(p.to_string().contains(" time_limit=2000 cand_bit_splits=3 "), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(after_entry(&Passes::parse("bit_split_budget=8").unwrap(), "bit_split_budget"), 8, "any variable is an item");
-        let p = Passes::parse("fresh = 3 prepass=(fix fresh rewrite)").unwrap();
+        let p = Passes::parse("fresh = 3 prepass=(repeat fresh rewrite)").unwrap();
         assert_eq!(after_entry(&p, "fresh"), 3);
         assert!(p.to_string().contains(" fresh = 3 "), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);

@@ -1,7 +1,7 @@
 # A definition that replaces an earlier one runs in its place, so its right side cannot read the
 # name it defines.
-(import "default")
-iter_limit = iter_limit * 2
+(import "mba")
+mba.iter_limit = iter_limit * 2
 
 # expect error: iter_limit = iter_limit * 2 reads iter_limit, the name it defines
 
@@ -13,8 +13,8 @@ n = n + 1
 
 # ---
 # Nor a name whose definition now comes after it.
-(import "default")
-max_leaves = semi_leaves
+(import "mba")
+mba.max_leaves = semi_leaves
 
 # expect error: max_leaves = semi_leaves reads semi_leaves before it is defined
 
@@ -43,18 +43,18 @@ keep = 3
 # expect error: x = f reads keep before it is defined
 
 # ---
-# A replacing definition takes the place of the one it replaces: default.pipe defines iter_limit
+# A replacing definition takes the place of the one it replaces: mba.pipe defines iter_limit
 # before max_leaves.
-(import "default")
-max_leaves = 5
-iter_limit = max_leaves * 2
+(import "mba")
+mba.max_leaves = 5
+mba.iter_limit = max_leaves * 2
 
 # expect error: iter_limit = max_leaves * 2 reads max_leaves before it is defined
 
 # ---
 # A new definition comes last, after every definition it reads.
-(import "default")
-max_leaves = 5
+(import "mba")
+mba.max_leaves = 5
 wide_limit = max_leaves * 2
 (print wide_limit semi_leaves)
 
@@ -62,17 +62,17 @@ wide_limit = max_leaves * 2
 
 # ---
 # A step that binds the variable itself reads its own binding.
-(import "default")
+(import "mba")
 (keep = 2 | (print keep))
-keep = 3
+mba.keep = 3
 
 # expect stderr: 2
 
 # ---
 # Inside a pipeline, a binding reads the value outside it.
-(import "default")
+(import "mba")
 (def (twice g:group) g | keep = keep * 2 | (print keep))
-keep = 3
+mba.keep = 3
 (parse "x") | twice | (print keep)
 
 # expect stderr: 6
@@ -81,7 +81,7 @@ keep = 3
 
 # ---
 # A new local variable cannot read itself.
-(import "default")
+(import "mba")
 (parse "x") | (n = n + 1) | main | show
 
 # expect error: unknown name n in an expression

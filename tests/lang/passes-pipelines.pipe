@@ -1,235 +1,235 @@
 # Pipelines of the --passes functions that read, and ones that give errors or warnings.
-(import "default")
-(def (prepass_steps) (fix (restarts - 1) rewrite))
+(import "mba")
+(def (mba.prepass_steps) (repeat (restarts - 1) rewrite))
 
 # ---
-(import "default")
-(def (prepass_steps) lowbits | prepass_steps)
+(import "mba")
+(def (mba.prepass_steps) lowbits | prepass_steps)
 
 # ---
-(import "default")
-(def (polish_steps) (polish polish_steps))
+(import "mba")
+(def (mba.polish_steps) (polish polish_steps))
 
 # ---
-(import "default")
-(def (rewrite) (again rewrite rewrite))
+(import "mba")
+(def (mba.rewrite) (again rewrite rewrite))
 
 # ---
-(import "default")
-(def (simba_steps) (simba simba_steps))
+(import "mba")
+(def (mba.simba_steps) (simba simba_steps))
 
 # ---
-(import "default")
-(def (pipeline) (fix restarts ((prepass prepass_steps) | (egglog "round") | (polish polish_steps))))
+(import "mba")
+(def (mba.pipeline) (repeat restarts ((prepass prepass_steps) | (egglog "round") | (polish polish_steps))))
 
 # ---
-(import "default")
-(def (prepass_steps) (egglog "x"))
+(import "mba")
+(def (mba.prepass_steps) (egglog "x"))
 
 # ---
-(import "default")
-(def (simba_steps) reprint)
+(import "mba")
+(def (mba.simba_steps) reprint)
 
 # ---
-(import "default")
-(def (polish_steps) (if (mixed main) reprint id))
+(import "mba")
+(def (mba.polish_steps) (if (mixed main) reprint id))
 
 # ---
-(import "default")
-(def (rewrite) (memo "rewrite" (regions rewrite (relate rewrite))))
+(import "mba")
+(def (mba.rewrite) (memo "rewrite" (regions rewrite (relate rewrite))))
 
 # ---
-(import "default")
-(def (simba_steps) (peel simba_steps))
+(import "mba")
+(def (mba.simba_steps) (peel simba_steps))
 
 # ---
-(import "default")
+(import "mba")
 (extern (x g:group) group)
 
-# expect error: extern declarations are only read from src/builtins.pipe
+# expect error: extern declarations are only read from the sources the language and the host register
 
 # ---
-(import "default")
-keep = 1
+(import "mba")
+mba.keep = 1
 (extern (x g:group) group)
 
-# expect error: extern declarations are only read from src/builtins.pipe
+# expect error: extern declarations are only read from the sources the language and the host register
 
 # ---
-(import "default")
-(def (pipeline) extern)
+(import "mba")
+(def (mba.pipeline) extern)
 
-# expect error: extern declarations are only read from src/builtins.pipe
+# expect error: extern declarations are only read from the sources the language and the host register
 
 # ---
-(import "default")
-(def (prepass_steps) (if (nope >= 1) id id))
+(import "mba")
+(def (mba.prepass_steps) (if (nope >= 1) id id))
 
 # expect error: unknown name nope in an expression
 
 # ---
-(import "default")
-(def (prepass_steps) (if (mul >= x) id id))
+(import "mba")
+(def (mba.prepass_steps) (if (mul >= x) id id))
 
 # expect error: unknown name x in an expression
 
 # ---
-(import "default")
-(def (prepass_steps) (filter lt))
+(import "mba")
+(def (mba.prepass_steps) (filter lt))
 
 # expect error: unknown name lt in an expression
 
 # ---
-(import "default")
-(def (prepass_steps) (filter (size <=)))
+(import "mba")
+(def (mba.prepass_steps) (filter (size <=)))
 
 # expect error: expected an expression, found )
 
 # ---
-(import "default")
-(def (prepass_steps) (rewrites = x | id))
+(import "mba")
+(def (mba.prepass_steps) (rewrites = x | id))
 
 # expect error: rewrites is a variable that holds a number, so it cannot be bound to a group: x gives a group
 
 # ---
-(import "default")
-(def (prepass_steps) (label))
+(import "mba")
+(def (mba.prepass_steps) (label))
 
 # expect error: label takes 2 arguments; | gives the last: (label r:group g:group) group
 
 # ---
-(import "default")
-(def (prepass_steps) (scope id id))
+(import "mba")
+(def (mba.prepass_steps) (scope id id))
 
 # expect error: scope takes 2 arguments; | gives the last: (scope p:group->group g:group) group
 
 # ---
-(import "default")
-(def @inline (rewrite) id)
+(import "mba")
+(def @inline (mba.rewrite) id)
 
-# expect error: def @inline (rewrite): rewrite is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
+# expect error: def @inline (mba.rewrite): mba.rewrite is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (x) id)
 (def @inline (y) nope)
 
 # expect error: unknown pass nope
 
 # ---
-(import "default")
-(def (pipeline) undefined_name)
+(import "mba")
+(def (mba.pipeline) undefined_name)
 
 # expect error: unknown pass undefined_name
 
 # ---
-(import "default")
-(def (prepass_steps) (time-limit 500) | rewrite)
+(import "mba")
+(def (mba.prepass_steps) (time-limit 500) | rewrite)
 
 # expect error: unknown pass time
 
 # ---
-(import "default")
-(def (prepass_steps) time-limit)
+(import "mba")
+(def (mba.prepass_steps) time-limit)
 
 # expect error: unknown pass time
 
 # ---
-(import "default")
-(def (prepass_steps) (time-limit))
+(import "mba")
+(def (mba.prepass_steps) (time-limit))
 
 # expect error: unknown name time in an expression
 
 # ---
-(import "default")
-(def (prepass_steps) main | (if (size-x > 1) id id))
+(import "mba")
+(def (mba.prepass_steps) main | (if (size-x > 1) id id))
 
 # expect error: unknown name x in an expression
 
 # ---
-(import "default")
-(def (prepass_steps) (with rewrites=8 rewrite))
+(import "mba")
+(def (mba.prepass_steps) (with rewrites=8 rewrite))
 
 # expect error: unknown pass with
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (w) (with semi_leaves=2 rewrite))
 
 # expect error: unknown pass with
 
 # ---
-(import "default")
-(def (pipeline) (if true id id))
+(import "mba")
+(def (mba.pipeline) (if true id id))
 
 # expect error: unknown name true in an expression
 
 # ---
-(import "default")
-(def (prepass_steps) rewrite | time_limit = 100)
+(import "mba")
+(def (mba.prepass_steps) rewrite | time_limit = 100)
 
 # expect warning: prepass_steps: time_limit = 100 ends its sequence and changes nothing
 
 # ---
-(import "default")
-(def (prepass_steps) rewrite | (if (mixed main) time_limit = 100 id) | (relate rewrite))
+(import "mba")
+(def (mba.prepass_steps) rewrite | (if (mixed main) time_limit = 100 id) | (relate rewrite))
 
 # ---
-(import "default")
-(def (prepass_steps) rewrite | (scope (rewrites = 8 | use_relate = 0)) | use_lowbits = 0 | lowbits)
+(import "mba")
+(def (mba.prepass_steps) rewrite | (scope (rewrites = 8 | use_relate = 0)) | use_lowbits = 0 | lowbits)
 
 # expect warning: prepass_steps: use_relate = 0 ends its sequence and changes nothing
 
 # ---
-(import "default")
-(def (prepass_steps) label/t)
+(import "mba")
+(def (mba.prepass_steps) label/t)
 
 # expect error: label needs parentheses: (label ...); (label r:group g:group) group
 
 # ---
-(import "default")
-(def (pipeline) nope)
+(import "mba")
+(def (mba.pipeline) nope)
 
 # expect error: unknown pass nope
 
 # ---
-(import "default")
-(def (pipeline) (best x rewrite))
+(import "mba")
+(def (mba.pipeline) (best x rewrite))
 
 # expect error: unknown name x in an expression
 
 # ---
-(import "default")
-(def (pipeline) (fix 2 a b))
+(import "mba")
+(def (mba.pipeline) (repeat 2 a b))
 
 # expect error: unknown pass a
 
 # ---
-(import "default")
-(def (pipeline) (loop rewrite))
+(import "mba")
+(def (mba.pipeline) (loop rewrite))
 
 # expect error: unknown pass loop
 
 # ---
-(import "default")
-(def (pipeline) (fix many id))
+(import "mba")
+(def (mba.pipeline) (repeat many id))
 
 # expect error: unknown name many in an expression; did you mean any?
 
 # ---
-(import "default")
-(def (pipeline) (if nope id id))
+(import "mba")
+(def (mba.pipeline) (if nope id id))
 
 # expect error: unknown name nope in an expression
 
 # ---
-(import "default")
-(def (pipeline) (if mixed id id id))
+(import "mba")
+(def (mba.pipeline) (if mixed id id id))
 
 # expect error: if takes 4 arguments; | gives the last: (if c:group->num a:group->group b:group->group g:group) group
 
 # ---
-(import "default")
-(def (pipeline) (retry mixed id))
+(import "mba")
+(def (mba.pipeline) (retry mixed id))
 
 # expect error: retry got 3 of its 4 arguments, so it gives (group->group)->group, not a group

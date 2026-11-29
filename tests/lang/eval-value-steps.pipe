@@ -1,5 +1,5 @@
 # A step passes its value on, a number or a text too, to a step whose input takes it; a step with no value passes on the value it is given.
-(import "default")
+(import "mba")
 (def (double n:num) n * 2)
 t = (parse "x + y")
 t | main | size | double
@@ -7,7 +7,7 @@ t | main | size | double
 # expect value: 6
 
 # ---
-(import "default")
+(import "mba")
 (def (double n:num) n * 2)
 (def (add k n:num) n + k)
 (parse "x") | 1 | double | (print "no value of its own") | (add 1)
@@ -17,7 +17,7 @@ t | main | size | double
 
 # ---
 # A step that does not use its input gives its own value: the value before is dropped.
-(import "default")
+(import "mba")
 (def (f) main | (union id rewrite) | (parse "y") | main)
 (parse "x") | f
 
@@ -25,7 +25,7 @@ t | main | size | double
 # expect value: group [(Var "y")]
 
 # ---
-(import "default")
+(import "mba")
 t = (parse "x + y")
 t | main | show | parse | main | (print size)
 
@@ -33,7 +33,7 @@ t | main | show | parse | main | (print size)
 # expect value: group [(Add (Var "x") (Var "y"))]
 
 # ---
-(import "default")
+(import "mba")
 (def (double n:num) n * 2)
 (def (f) main | size | double | (print "inside a def:") | double)
 (parse "x + y") | (print (f))
@@ -43,7 +43,7 @@ t | main | show | parse | main | (print size)
 # expect value: group [(Add (Var "x") (Var "y"))]
 
 # ---
-(import "default")
+(import "mba")
 (def (double n:num) n * 2)
 x = ((parse "x + y") | main | size | double)
 x
@@ -52,15 +52,15 @@ x
 
 # ---
 # Only a type that does not fit is an error.
-(import "default")
+(import "mba")
 (def (double n:num) n * 2)
 t = (parse "x + y")
 t | size | double
 
-# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
 
 # ---
-(import "default")
+(import "mba")
 (def (double n:num) n * 2)
 size | double
 
@@ -68,7 +68,7 @@ size | double
 
 # ---
 # A function variable alone at the start of the top level is its function value too.
-(import "default")
+(import "mba")
 (def (double n:num) n * 2)
 f:term->num = size
 f | double
@@ -76,27 +76,27 @@ f | double
 # expect error: f got 0 of its 1 argument, so it gives term->num; double takes n:num
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | 1 | lowbits
 
 # expect error: 1 gives num; lowbits takes t:term
 
 # ---
 # The top level starts with no input: a call that reads it is an error there.
-(import "default")
+(import "mba")
 (print (minimal))
 
 # expect error: minimal has no input here: the top level of the program starts with none; write its input, as in (minimal t), or start from a value, as in t | minimal; (minimal g:group) num
 
 # ---
-(import "default")
+(import "mba")
 (def (h) size + 1)
 (print (h))
 
 # expect error: h has no input here: the top level of the program starts with none; write its input, as in (h (main t)), or start from a value, as in t | main | h; (h t:term) num
 
 # ---
-(import "default")
+(import "mba")
 (print (size main))
 
 # expect error: main has no input here: the top level of the program starts with none; write its input, as in (main t), or start from a value, as in t | main; (main g:group) term?

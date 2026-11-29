@@ -80,7 +80,7 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 (Tok::Num(v), len)
             }
             c if name_start(c) => {
-                let len = cs[i..].iter().take_while(|c| name_char(**c)).count();
+                let len = name_len(&cs[i..])?;
                 (Tok::Name(cs[i..i + len].iter().collect()), len)
             }
             _ if s.contains("(extern") => return Err(NO_EXTERN.into()),
@@ -90,6 +90,25 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
         i += len;
     }
     Ok(out)
+}
+
+/// The length of the name at the start of `cs`: a part, or `MODULE.NAME`, two parts joined by
+/// a `.`.
+fn name_len(cs: &[char]) -> Result<usize, String> {
+    let part = |at: usize| cs[at..].iter().take_while(|c| name_char(**c)).count();
+    let first = part(0);
+    if cs.get(first) != Some(&'.') || !cs.get(first + 1).is_some_and(|c| name_char(*c)) {
+        return Ok(first);
+    }
+    let len = first + 1 + part(first + 1);
+    let written = || cs[..len].iter().collect::<String>();
+    if !name_start(cs[first + 1]) {
+        return Err(format!("a name part starts with a letter or _: {}", written()));
+    }
+    if cs.get(len) == Some(&'.') && cs.get(len + 1).is_some_and(|c| name_char(*c)) {
+        return Err("a name has one '.' at most: MODULE.NAME".into());
+    }
+    Ok(len)
 }
 
 /// The string literal at the start of `cs`, a `"`, and the characters it takes: `\"` and
@@ -124,12 +143,12 @@ pub fn quoted(s: &str) -> String {
 /// `s` up to a `#` that starts a comment, outside string literals.
 pub(crate) fn code_part(s: &str) -> &str {
     let (mut in_str, mut esc) = (false, false);
-    for (i, c) in s.char_indices() {
+    for (i, c) in s.bytes().enumerate() {
         match c {
             _ if esc => esc = false,
-            '\\' if in_str => esc = true,
-            '"' => in_str = !in_str,
-            '#' if !in_str => return &s[..i],
+            b'\\' if in_str => esc = true,
+            b'"' => in_str = !in_str,
+            b'#' if !in_str => return &s[..i],
             _ => {}
         }
     }
@@ -139,20 +158,20 @@ pub(crate) fn code_part(s: &str) -> &str {
 /// The parentheses opened less those closed in `s`, outside string literals.
 pub fn depth_of(s: &str) -> i32 {
     let (mut d, mut in_str, mut esc) = (0, false, false);
-    for c in s.chars() {
+    for c in s.bytes() {
         match c {
             _ if esc => esc = false,
-            '\\' if in_str => esc = true,
-            '"' => in_str = !in_str,
-            '(' if !in_str => d += 1,
-            ')' if !in_str => d -= 1,
+            b'\\' if in_str => esc = true,
+            b'"' => in_str = !in_str,
+            b'(' if !in_str => d += 1,
+            b')' if !in_str => d -= 1,
             _ => {}
         }
     }
     d
 }
 
-pub(crate) const NO_EXTERN: &str = "extern declarations are only read from src/builtins.pipe";
+pub(crate) const NO_EXTERN: &str = "extern declarations are only read from the sources the language and the host register";
 
 pub(crate) fn show_tok(t: Option<&Tok>) -> String {
     match t {

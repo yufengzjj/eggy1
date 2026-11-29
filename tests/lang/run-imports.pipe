@@ -12,7 +12,7 @@ imported_a
 # expect error: import "nowhere.pipe": no file nowhere.pipe and no source named nowhere.pipe
 
 # ---
-(import "default")
-(def (f) (import "default"))
+(import "mba")
+(def (f) (import "mba"))
 
 # expect error: (import "PATH") is a top-level item of a program, not a step

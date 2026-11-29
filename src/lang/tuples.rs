@@ -1,4 +1,4 @@
-//! Tuples in elaboration (`docs/lang/tuples.md`): `(a, b, ...)`; `(index i t)` of a tuple,
+//! Tuples in elaboration (`docs/lang/tuples.md`): `(a, b, ...)`; the form `(tuple.index i t)`,
 //! whose position `i` is a number written out so that its type is known; `(a, b) = t`; and a
 //! step that gives a tuple followed by one that takes it.
 
@@ -51,35 +51,29 @@ impl<'a> Elab<'a> {
         self.index_form(x).is_some_and(|t| self.tuple_term_known(t))
     }
 
-    /// The tuple of `(index i t)` where `x` is written so.
-    fn index_form<'s>(&self, x: &'s Syn<'s>) -> Option<&'s Syn<'s>> {
-        let st = x.head_stage()?;
-        (st.items[0].name() == Some("index") && self.param("index").is_none() && st.items.len() >= 3).then(|| &st.items[2])
+    /// Whether the name `n` written is the form `tuple.index`.
+    pub(crate) fn is_tuple_index(&self, n: &str) -> bool {
+        self.param(n).is_none() && super::names::resolve(n).as_deref() == Some("tuple.index")
     }
 
-    /// `(index i t)` where `x` is written so and `t` gives a tuple: its position `i` and the
-    /// type of that position; where `t` is a pipeline in parentheses that gives a group, the
-    /// `index` of the group, as a step. `None` for anything else.
+    /// The tuple of `(tuple.index i t)` where `x` is written so.
+    fn index_form<'s>(&self, x: &'s Syn<'s>) -> Option<&'s Syn<'s>> {
+        let st = x.head_stage()?;
+        (st.items.len() >= 3 && st.items[0].name().is_some_and(|n| self.is_tuple_index(n))).then(|| &st.items[2])
+    }
+
+    /// `(tuple.index i t)` where `x` is written so: its position `i` and the type of that
+    /// position; an error where `t` gives no tuple. `None` for anything else.
     pub(crate) fn tuple_index(&mut self, x: &Syn) -> Result<Option<(Pipe, Ty)>, String> {
         let Some(t) = self.index_form(x) else { return Ok(None) };
         if self.tuple_term_known(t) {
             return self.index_tuple(x, None).map(Some);
         }
-        if t.paren().is_none_or(|p| p.stages.len() < 2) {
-            return Ok(None);
-        }
         let p = self.stage(t)?;
-        if let Some(ty) = value_ty(&p).filter(|ty| ty.positions().is_some()) {
-            return self.index_tuple(x, Some((p, ty))).map(Some);
+        match value_ty(&p).filter(|ty| ty.positions().is_some()) {
+            Some(ty) => self.index_tuple(x, Some((p, ty))).map(Some),
+            None => Err(format!("tuple.index takes a tuple: (tuple.index i t); {} is no tuple", show_tuple_input(&p))),
         }
-        let mut c = Items::of(x);
-        let i = self.expr_next(&mut c)?;
-        let st = x.head_stage().unwrap();
-        if let Some(y) = st.items.get(3) {
-            return Err(format!("expected ), found {}", self.tok(y.at)));
-        }
-        let index = Pipe::App(Fun::Builtin(super::builtins::builtin("index").unwrap()), vec![i].into());
-        Ok(Some((Pipe::Seq(vec![p, index]), Ty::Group)))
     }
 
     /// `(index i t)` of a tuple `t`, `t` elaborated when given, and the type of its position
@@ -97,7 +91,7 @@ impl<'a> Elab<'a> {
                     None => self.tuple_term(tx)?,
                 };
                 let t = show_tuple_input(&t);
-                return Err(format!("(index {} {t}): a position of a tuple is a number written out, as in (index 0 {t}), since each position has its own type ({t} is {ty})", show_expr(&e, 7)));
+                return Err(format!("(tuple.index {} {t}): a position of a tuple is a number written out, as in (tuple.index 0 {t}), since each position has its own type ({t} is {ty})", show_expr(&e, 7)));
             }
         };
         let (t, _) = match given {
@@ -117,7 +111,7 @@ impl<'a> Elab<'a> {
         let ts = ty.positions().expect("a tuple type");
         match usize::try_from(i).ok().filter(|i| *i < ts.len()) {
             Some(k) => Ok((Pipe::Index(Arc::new(t), k), ts[k].clone())),
-            None => Err(format!("(index {i} {shown}) is out of range: {ty} has positions 0 to {}", ts.len() - 1)),
+            None => Err(format!("(tuple.index {i} {shown}) is out of range: {ty} has positions 0 to {}", ts.len() - 1)),
         }
     }
 
@@ -376,14 +370,13 @@ impl<'a> Elab<'a> {
     pub(crate) fn tuple_taker(&mut self, origin: &Pipe, ty: &Ty, x: &Syn) -> Result<(Pipe, Ty), String> {
         let shown = stage(origin);
         if let Some(st) = x.head_stage()
-            && st.items[0].name() == Some("index")
-            && self.param("index").is_none()
             && st.items.len() == 2
+            && st.items[0].name().is_some_and(|n| self.is_tuple_index(n))
         {
             let Node::Num(i) = st.items[1].node else {
                 let mut c = Items::of(x);
                 let e = self.expr_next(&mut c)?;
-                return Err(format!("{shown} | (index {}): a position of a tuple is a number written out, as in (index 0), since each position has its own type ({shown} is {ty})", show_expr(&e, 7)));
+                return Err(format!("{shown} | (tuple.index {}): a position of a tuple is a number written out, as in (tuple.index 0), since each position has its own type ({shown} is {ty})", show_expr(&e, 7)));
             };
             return self.index_of(input_of(ty.clone()), i, &shown);
         }
@@ -518,15 +511,15 @@ mod tests {
 
     #[test]
     fn tuples_print_back_as_written() {
-        let spec = "(def (mk n) (n + 1, (lowbits | unshift), n)) (def (swap t:(num, num)) ((index 1 t), (index 0 t))) (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (index 1)) id)) prepass=f";
+        let spec = "(def (mk n) (n + 1, (lowbits | unshift), n)) (def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t))) (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (tuple.index 1)) id)) prepass=f";
         let p = Passes::parse(spec).unwrap();
         let shown: Vec<String> = p.defs[p.defs.len() - 3..].iter().map(|d| format!("{} {}", sig_of(d), show_def(d))).collect();
         assert_eq!(
             shown,
             [
                 "(mk n:num g:group) (num, group, num) (def (mk n) (n + 1, (lowbits | unshift), n))",
-                "(swap t:(num, num)) (num, num) (def (swap t:(num, num)) ((index 1 t), (index 0 t)))",
-                "(f g:group) group (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (index 1)) id))",
+                "(swap t:(num, num)) (num, num) (def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))",
+                "(f g:group) group (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (tuple.index 1)) id))",
             ]
         );
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "tuples are written back as read");
@@ -534,10 +527,10 @@ mod tests {
 
     #[test]
     fn steps_that_pass_a_tuple_on_print_back_as_written() {
-        let spec = "(def (mk n) (n + 1, n)) (def (swap t:(num, num)) ((index 1 t), (index 0 t))) (def (f a) (mk a) | (print \"made\" a) | k = a * 2 | swap | (print k)) (def (g) x = ((mk 1) | (print 1) | (index 0)) + 1 | (print (index 1 ((2, 3) | (print x))))) prepass=g";
+        let spec = "(def (mk n) (n + 1, n)) (def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t))) (def (f a) (mk a) | (print \"made\" a) | k = a * 2 | swap | (print k)) (def (g) x = ((mk 1) | (print 1) | (tuple.index 0)) + 1 | (print (tuple.index 1 ((2, 3) | (print x))))) prepass=g";
         let p = Passes::parse(spec).unwrap();
         let shown: Vec<String> = p.defs[p.defs.len() - 2..].iter().map(|d| show_def(d)).collect();
-        assert_eq!(shown, ["(def (f a) (mk a) | (print \"made\" a) | k = a * 2 | swap | (print k))", "(def (g) x = ((mk 1) | (print 1) | (index 0)) + 1 | (print (index 1 ((2, 3) | (print x)))))"]);
+        assert_eq!(shown, ["(def (f a) (mk a) | (print \"made\" a) | k = a * 2 | swap | (print k))", "(def (g) x = ((mk 1) | (print 1) | (tuple.index 0)) + 1 | (print (tuple.index 1 ((2, 3) | (print x)))))"]);
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "the joints are written back as read");
     }
 }

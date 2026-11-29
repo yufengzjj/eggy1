@@ -1,0 +1,61 @@
+# A file is a module named by its file name; its imports open it.
+(import "imports/modf.pipe")
+(parse "y") | f | main | show
+(print modf.count count)
+
+# expect stderr: modf g
+# expect stderr: 1 1
+# expect value: y
+
+# ---
+# A definition of a name of another module, written in full, takes its place: every call runs
+# the latest, also those in that module (late binding).
+(import "imports/modf.pipe")
+(def (modf.g) (print "the program's g") | id)
+(parse "y") | modf.f | main | show
+
+# expect stderr: the program's g
+# expect value: y
+
+# ---
+# The same with a variable: modf.f reads modf.count, which the program defines again.
+(import "imports/modf.pipe")
+modf.count = 5
+(print modf.count)
+
+# expect stderr: 5
+
+# ---
+# Imported @qualified, a module's names are written in full; an unqualified one says so.
+(import @qualified "imports/modf.pipe")
+(parse "y") | modf.f | main | show
+
+# expect stderr: modf g
+# expect value: y
+
+# ---
+(import @qualified "imports/modf.pipe")
+(parse "y") | f
+
+# expect error: unknown pass f; f is not opened: write modf.f
+
+# ---
+# A file whose name is not a name cannot be a module.
+(import "imports/bad-name.pipe")
+
+# expect error: the module name of "bad-name.pipe" is bad-name, not a name: rename the file
+
+# ---
+# Two files may not give one module name.
+(import "imports/modf.pipe")
+(import "imports/sub/modf.pipe")
+
+# expect error: module modf is read from imports/modf.pipe and from imports/sub/modf.pipe
+
+# ---
+# The program's own module is program; a program defines its names there.
+(def (h) (print "h") | id)
+(parse "x") | program.h | main | show
+
+# expect stderr: h
+# expect value: x

@@ -4,22 +4,22 @@ eggy1 --show-passes --passes "pre-=halve_input polish=push_not,factor extra=0"
 0
 ==== stdout
 # The program:
-# (import "default")
-# num_type = i64
-# restarts = 2
-# iter_limit = 10
-# pre_halve_input = 0
-# (def (polish_steps) (scope (rewrites = polish_rewrites | (wins polish_wins ((smaller "polish_push_not" (polish_push_not | drop_identities)) | (smaller "polish_factor" (polish_factor | drop_identities)))))))
-# extra = 0
+# (import "mba")
+# mba.num_type = i64
+# mba.restarts = 2
+# mba.iter_limit = 10
+# mba.pre_halve_input = 0
+# (def (mba.polish_steps) (scope (rewrites = polish_rewrites | (repeat_smaller polish_wins ((smaller "polish_push_not" (polish_push_not | drop_identities)) | (smaller "polish_factor" (polish_factor | drop_identities)))))))
+# mba.extra = 0
 # (parse "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify pre_halve_input=0 extra=0
 pipeline=input = id
 | low = empty
-| (fix_then 1
+| (repeat_then 1
     (first_round (low = (newest = id | low | (best 1 id newest))))
-    (fix_then (restarts - 1)
+    (repeat_then (restarts - 1)
       (later (low = (newest = id | low | (best 1 id newest))))
-      (fix extra
+      (repeat extra
         (if (rebuilds prepass_steps main)
           (later (low = (newest = id | low | (best 1 id newest))))
           id))))
@@ -34,9 +34,9 @@ pipeline=input = id
         (main
         | reprint
         | low = empty
-        | (fix_then 1
+        | (repeat_then 1
             (first_round (low = (newest = id | low | (best 1 id newest))))
-            (fix (printed - 1) (later (low = (newest = id | low | (best 1 id newest))))))
+            (repeat (printed - 1) (later (low = (newest = id | low | (best 1 id newest))))))
         | low = (newest = id | low | (best 1 id newest))
         | (polish polish_steps)
         | low = (newest = id | low | (best 1 id newest))
@@ -141,7 +141,7 @@ prepass=(scope
   | (if (same (main t0) main) (union (main t0) id) id)))
 polish=(scope
   (rewrites = polish_rewrites
-  | (wins polish_wins
+  | (repeat_smaller polish_wins
       ((smaller "polish_push_not" (polish_push_not | drop_identities))
       | (smaller "polish_factor" (polish_factor | drop_identities))))))
 rewrite=(memo "rewrite"

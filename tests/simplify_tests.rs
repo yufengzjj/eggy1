@@ -1566,8 +1566,8 @@ fn extract_restart() {
     // The final answer must be a fixpoint: one more round on a fresh
     // e-graph seeded with it extracts the same term again.
     let seed = infix_to_egglog(&result, true);
-    let round = format!("(import \"default\")
-iter_limit = 2
+    let round = format!("(import \"mba\")
+mba.iter_limit = 2
 (parse {}) | (union id (prepass prepass_steps)) | (egglog \"round\")",eggy1::lang::lexer::quoted(&seed));
     let again = match eggy1::lang::run(&round, &[]).unwrap().value {
         Some(eggy1::lang::Value::Group(g)) => g[0].term().to_string(),

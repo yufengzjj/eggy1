@@ -1,16 +1,16 @@
 # 化简库的变量
 
-全局变量都在 `src/default.pipe` 里定义（《[命令行和 --passes](../cli.md)》 第 3 节），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码读其中大部分，它读哪些名字、怎样用（开关、预算、时限、只决定缓存大小）列在 Rust 的一张表里（`rust_vars::INNER_VARS`、`FLAGS`、`LIMITS`、`UNREAD`、`SETTINGS`、`RUN`、`time_limit`），启动时按名字对上：表里的名字都要在源文件里有定义（`time_limit` 在语言的序言里），否则启动就报错。`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读。上限（`max_leaves` 最多 6 等）由 `default.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
+全局变量都在 `src/mba.pipe` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[词法和语法](../lang/syntax.md)》 第 3.2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码读其中大部分，它读哪些名字、怎样用（开关、预算、时限、只决定缓存大小）列在 Rust 的一张表里（`rust_vars::INNER_VARS`、`FLAGS`、`LIMITS`、`UNREAD`、`SETTINGS`、`RUN`、`time_limit`），启动时按全名对上：表里的名字都要在 `mba` 里有定义（`time_limit` 是语言的模块 `time` 的 `time.time_limit`），否则启动就报错。`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读。上限（`max_leaves` 最多 6 等）由 `mba.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
 
 ## 1. 开关
 
-每个内部 pass `NAME` 有一个开关变量 `use_NAME`，和其他全局变量一样在 `default.pipe` 里定义（`use_relate = 1`），值为 0 时它被关掉：在一串步骤里返回输入，作为 alternative 时不给出形式。开关和函数不同名，所以 `relate` 只是函数，`use_relate` 只是变量。`poly_masked`、`semi_*` 不是函数，是 `poly_mba`、`semi_linear` 里的步骤，开关同样是 `use_poly_masked`、`use_semi_bit_split`……。Rust 的变量表（`rust_vars::INNER` 列出 pass 名，`INNER_VARS` 是对应的 `use_NAME`）把它们标成开关，启动时检查都定义了；Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` 也写 pass 名。全部 pass（开关是前面加 `use_`）：
+每个内部 pass `NAME` 有一个开关变量 `use_NAME`，和其他全局变量一样在 `mba.pipe` 里定义（`use_relate = 1`），值为 0 时它被关掉：在一串步骤里返回输入，作为 alternative 时不给出形式。开关和函数不同名，所以 `relate` 只是函数，`use_relate` 只是变量。`poly_masked`、`semi_*` 不是函数，是 `poly_mba`、`semi_linear` 里的步骤，开关同样是 `use_poly_masked`、`use_semi_bit_split`……。Rust 的变量表（`rust_vars::INNER` 列出 pass 名，`INNER_VARS` 是对应的 `use_NAME`）把它们标成开关，启动时检查都定义了；Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` 也写 pass 名。全部 pass（开关是前面加 `use_`）：
 
 `lowbits unshift tfunc_whole relate tfunc unify_operands recombine cut_products shifted_xor simplify_rebuilt cluster_regions simba small_blocks wide_blocks poly_mba poly_masked rebuild_values common_multiple related_leaves one_wide_term semi_linear drop_unused clustered peel peel_clustered semi_grouped semi_peel_grouped semi_shapes semi_pairs semi_peel_shapes semi_split semi_scaled semi_bit_split semi_short_consts`
 
-`default.pipe` 关掉的是 `semi_peel_shapes`（定义成 `use_semi_peel_shapes = 0`），其余的开关定义成 1。预处理按输入形状关掉几个（`gates`：`use_poly_mba = use_poly_mba && (mul main) > 0` 这样的赋值）。
+`mba.pipe` 关掉的是 `semi_peel_shapes`（定义成 `use_semi_peel_shapes = 0`），其余的开关定义成 1。预处理按输入形状关掉几个（`gates`：`use_poly_mba = use_poly_mba && (mul main) > 0` 这样的赋值）。
 
-**预处理各种重建的开关**（开的是 `cand` 造的一种项，不是一个 pass，所以前缀是 `pre_`，和 pass 的 `use_` 分开：`over_const_bitwise` 这样的名字既是 pass 又是一种重建）：`pre_unified pre_no_wide pre_split_bits pre_halve_first pre_over_products pre_over_const_bitwise pre_over_shared_bitwise pre_halve_input pre_unclustered`，在 `default.pipe` 里定义成 1，只有默认 `prepass` 读：`(cand pre_unified "unified" p)` 在 `pre_unified` 为 0 时不造这种重建（《[化简库的内置函数](builtins.md)》 第 3 节）。`--passes` 的 `pre=`、`pre+=`、`pre-=` 是对它们赋值的简写（《[命令行和 --passes](../cli.md)》 第 2 节）。`first`、`no_wide_abstracted` 两种没有开关（写成 `(cand 1 ...)`）。
+**预处理各种重建的开关**（开的是 `cand` 造的一种项，不是一个 pass，所以前缀是 `pre_`，和 pass 的 `use_` 分开：`over_const_bitwise` 这样的名字既是 pass 又是一种重建）：`pre_unified pre_no_wide pre_split_bits pre_halve_first pre_over_products pre_over_const_bitwise pre_over_shared_bitwise pre_halve_input pre_unclustered`，在 `mba.pipe` 里定义成 1，只有默认 `prepass` 读：`(cand pre_unified "unified" p)` 在 `pre_unified` 为 0 时不造这种重建（《[化简库的内置函数](builtins.md)》 第 3 节）。`--passes` 的 `pre=`、`pre+=`、`pre-=` 是对它们赋值的简写（《[命令行和 --passes](../cli.md)》 第 2 节）。`first`、`no_wide_abstracted` 两种没有开关（写成 `(cand 1 ...)`）。
 
 其他开关：
 
@@ -24,15 +24,15 @@
 
 | 名字 | 默认 | 含义 |
 |---|---|---|
-| `restarts` | 来自 `-m` | 总轮数；默认 `pipeline` 写 `(fix_then (restarts - 1) later ...)`，因为第一轮单独写出。程序没给时它和 `iter_limit` 是 `inf` |
+| `restarts` | 来自 `-m` | 总轮数；默认 `pipeline` 写 `(repeat_then (restarts - 1) later ...)`，因为第一轮单独写出。程序没给时它和 `iter_limit` 是 `inf` |
 | `iter_limit` | 来自 `-i` | 每轮 egglog 重复调度几次 |
 | `keep` | 2 | 预处理保留几个重建（`(best keep id)`；`best` 至少保留一个，所以 `keep = 0` 也留一个） |
 | `extra` | 2 | 预处理还在改变结果时，额外跑几轮 |
-| `printed` | 2 | 从打印结果再跑几轮（0 不跑）；默认 `pipeline` 写 `(fix (printed - 1) later)` |
+| `printed` | 2 | 从打印结果再跑几轮（0 不跑）；默认 `pipeline` 写 `(repeat (printed - 1) later)` |
 | `match_limit` | 64 | back-off 调度：一条规则每次运行最多匹配几次，超过就被禁用；下一轮 egglog 起生效 |
 | `ban_length` | 3 | back-off 调度：被禁用的规则先停几次运行；下一轮 egglog 起生效 |
-| `num_type` | 来自 `-n`（`default.pipe` 定义成 `i64`） | 数值类型，值是类型名（《[管线语言](../lang/README.md)》 第 1.2 节） |
-| `trace` | 来自 `--trace`（`default.pipe` 定义成 0，关） | 把预处理的各个重建和每轮的大小写到 stderr |
+| `num_type` | 来自 `-n`（`mba.pipe` 定义成 `i64`） | 数值类型，值是类型名（《[管线语言](../lang/README.md)》 第 1.2 节） |
+| `trace` | 来自 `--trace`（`mba.pipe` 定义成 0，关） | 把预处理的各个重建和每轮的大小写到 stderr |
 
 ## 3. 预算与时限
 
@@ -40,7 +40,7 @@
 |---|---|---|
 | `rewrites` | `inf` | 剩下的未缓存 `rewrite` 调用次数，用完后 `rewrite` 原样返回（《[变量与作用域](../lang/variables.md)》 第 1 节） |
 | `bit_split_budget` | `inf` | 剩下的 `bit_split` 拆分对数；每个 `cand` 设成 `cand_bit_splits`（默认管线读的限值，Rust 不读） |
-| `time_limit` | `inf`（语言的序言 `src/lang/prelude.pipe` 定义） | 截止时刻，`clock` 的毫秒（《[变量与作用域](../lang/variables.md)》 第 3 节）：`time_limit = clock + 2000`。`--passes time_limit=MS` 写成 `time_limit = clock + (MS)`。bench 用 `-t` 乘以它的 `--time-limit` 比例（默认 0.8）作 `time_limit=MS` 传给子进程，比例为 0 时传 `inf`；写在 `--passes` 里的在它之后，所以优先。`time_limit = 0` 是已经过去的截止时刻 |
+| `time_limit` | `inf`（语言的模块 `time` 定义，`src/lang/core/time.pipe`；全名 `time.time_limit`） | 截止时刻，`clock` 的毫秒（《[变量与作用域](../lang/variables.md)》 第 3 节）：`time_limit = clock + 2000`。`--passes time_limit=MS` 写成 `time_limit = clock + (MS)`。bench 用 `-t` 乘以它的 `--time-limit` 比例（默认 0.8）作 `time_limit=MS` 传给子进程，比例为 0 时传 `inf`；写在 `--passes` 里的在它之后，所以优先。`time_limit = 0` 是已经过去的截止时刻 |
 
 ## 4. 限值
 
@@ -70,7 +70,7 @@
 | `poly_builds` | 512 | `poly_mba` 穷举选择时最多构造几个乘积，之后每层只取第一种 |
 | `poly_branch_monos` | 128 | 展开的单项式多于此时，从一开始就每层只取第一种 |
 | `polish_rewrites` | 2000 | 一次 `polish` 最多几次未缓存的 `rewrite` |
-| `polish_wins` | 8 | 默认 `polish`（和 `polish=a,b,...`）的 `wins` 至多重复几轮：一轮让元素变小才再来一轮 |
+| `polish_wins` | 8 | 默认 `polish`（和 `polish=a,b,...`）的 `repeat_smaller` 至多重复几轮：一轮让元素变小才再来一轮 |
 | `tiny_size` | 3 | 不大于此的重建不再细找：函数 `tiny`，`opaque` 要求重建大于它 |
 | `max_leaves` | 6，上限 6 | 线性区域最多几个叶子才按 {0,1}^n 上的值重建（真值表是 `u64`） |
 | `max_wide_leaves` | 16，上限 64 | 宽区域最多几个叶子才整体求值（`drop_unused`、`relate`、`peel`；用到的叶子是 `u64` 掩码） |

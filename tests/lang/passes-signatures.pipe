@@ -1,27 +1,27 @@
 # Signatures inferred for definitions with group, pipeline and numeric parameters, printed as function values.
-(import "default")
+(import "mba")
 (def (try_without p) (best 1 p (use_relate = 0 | p)))
 (def (hold r:group p:group->group) p | (union id r))
-(def (prepass_steps) (try_without rewrite) | t = id | (hold t (lowbits | rewrite)))
+(def (mba.prepass_steps) (try_without rewrite) | t = id | (hold t (lowbits | rewrite)))
 (print try_without hold)
 
 # expect stderr: (try_without p:group->group g:group) group (hold r:group p:group->group g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (def (with_budget n p:group->group) rewrites = n | p)
 (def (if_small k p) (if ((size main) <= k) p id))
 (def (g q:group->group) q | rewrite)
 (def (f n) (if_small (n * 2) (g ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))
 (def @inline (lim n p:group->group) split_runs = n | p)
 (def @inline (lim2 n p:group->group) (split_runs = n | p))
-(def (prepass_steps) (f 3) | (lim inf id) | (lim2 ((size main) - 1) (with_budget 8 rewrite)))
+(def (mba.prepass_steps) (f 3) | (lim inf id) | (lim2 ((size main) - 1) (with_budget 8 rewrite)))
 (print with_budget f lim)
 
 # expect stderr: (with_budget n:num p:group->group g:group) group (f n:num g:group) group (lim n:num p:group->group g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (def (f p:group->group g:group) g | p)
 (def (twice p g) (p (p g)))
 (def (big k g:group) (size (main g)) > k)
@@ -30,7 +30,7 @@
 # expect stderr: (f p:group->group g:group) group (twice p:group->group g:group) group (big k:num g:group) num
 
 # ---
-(import "default")
+(import "mba")
 (def (f) rewrite | main | size)
 (def (h g:group) g | lowbits | main | size > 3)
 (def @inline (k p:group->group g:group) g | p | (union id g))

@@ -103,6 +103,12 @@ pub fn execute(p: &Passes, globals: &[(&str, &str)]) -> Result<Ran, String> {
 /// `execute`, then `f` in the program's outermost scope, where its global variables still
 /// have the values it gave them.
 pub fn execute_then<R>(p: &Passes, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
+    parsing(&mut p.globals.clone(), || run_program(p, globals, f))
+}
+
+/// `execute_then` with the names of `p` the ones the parse under way defines, as the program
+/// writes them.
+fn run_program<R>(p: &Passes, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
     host::start();
     host::set_current(p);
     clear_failed();
@@ -110,7 +116,7 @@ pub fn execute_then<R>(p: &Passes, globals: &[(&str, &str)], f: impl FnOnce() ->
         let lex = Lex::new(None);
         let mut set = Vec::new();
         for (name, val) in globals {
-            let step = parsing(&mut p.globals.clone(), || parse_assign(name, val))?;
+            let step = parse_assign(name, val)?;
             set = go(&step, set, &top_env(p, &lex)).map_err(|e| e.to_string())?;
         }
         let (mut env, mut at) = (top_env(p, &lex), settings());
@@ -188,13 +194,13 @@ mod tests {
 
     #[test]
     fn caller_globals_come_first() {
-        let r = execute_then(&passes("(import \"default\")\ntrace = 0\nnum_type = u16"), &[("num_type", "u8"), ("restarts", "5")], || (host::num_type(), get(crate::rust_vars::RESTARTS))).unwrap().1;
+        let r = execute_then(&passes("(import \"mba\")\nmba.trace = 0\nmba.num_type = u16"), &[("num_type", "u8"), ("restarts", "5")], || (host::num_type(), get(crate::rust_vars::RESTARTS))).unwrap().1;
         assert_eq!(r, ("u16", INF), "the caller's globals come first; the program's definitions replace them");
     }
 
     #[test]
     fn a_call_before_its_definition_needs_its_arguments() {
-        let e = value("(def (f n) (fix n (f n)))").err().unwrap();
+        let e = value("(def (f n) (repeat n (f n)))").err().unwrap();
         assert!(e.contains("f is called before its definition"), "{e}");
     }
 
@@ -213,7 +219,7 @@ mod tests {
         let e = value(&format!("(import \"{c}\")")).err().unwrap();
         assert!(e.contains("import cycle: ") && e.contains("c.pipe -> ") && e.contains("d.pipe -> "), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
-        let twice = passes("(import \"default\")\n(import \"default\")");
+        let twice = passes("(import \"mba\")\n(import \"mba\")");
         assert_eq!(twice, host::DEFAULT.0, "the default library is read once");
     }
 }

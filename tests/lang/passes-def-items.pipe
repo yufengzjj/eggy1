@@ -1,168 +1,168 @@
 # Definitions that replace, clash with or are checked against earlier names, and their warnings.
-(import "default")
+(import "mba")
 (def (f) id)
-(def (f n:num) (fix n id))
+(def (f n:num) (repeat n id))
 
 # expect error: f is defined before as (f g:group) group; a later definition replaces it only with the same signature, not (f n:num g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (def (f) id)
 (def (f) size + 1)
 
 # expect error: size gives a number, not a group: (size t:term) num; a step calls a function that gives a group
 
 # ---
-(import "default")
+(import "mba")
 (def (f) id)
 (def @inline (f) id)
 
 # expect error: def @inline (f): f is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
 
 # ---
-(import "default")
+(import "mba")
 (def (f) id)
 (def @inline (f) id)
 
 # expect error: def @inline (f): f is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (f) id)
 (def (f) id)
 
 # expect error: def (f): f is already defined as a function @inline; a later definition replaces it only with the same attributes
 
 # ---
-(import "default")
-(def (gates) id)
+(import "mba")
+(def (mba.gates) id)
 
-# expect error: def (gates): gates is already defined as a function @inline; a later definition replaces it only with the same attributes
-
-# ---
-(import "default")
-(def (lowbits) id)
-
-# expect error: def (lowbits): the name of a pass or form
+# expect error: def (mba.gates): mba.gates is already defined as a function @inline; a later definition replaces it only with the same attributes
 
 # ---
-(import "default")
-(def (split_runs) id)
+(import "mba")
+(def (mba.lowbits) id)
 
-# expect error: def (split_runs): the name of a variable or function
-
-# ---
-(import "default")
-(def @inline (prepass_steps) id)
-
-# expect error: def @inline (prepass_steps): prepass_steps is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
+# expect error: def (mba.lowbits): the name of a pass or form
 
 # ---
-(import "default")
-(def (prepass_steps n:num) id)
+(import "mba")
+(def (mba.split_runs) id)
+
+# expect error: def (mba.split_runs): the name of a variable or function
+
+# ---
+(import "mba")
+(def @inline (mba.prepass_steps) id)
+
+# expect error: def @inline (mba.prepass_steps): mba.prepass_steps is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
+
+# ---
+(import "mba")
+(def (mba.prepass_steps n:num) id)
 
 # expect error: prepass_steps is defined before as (prepass_steps g:group) group; a later definition replaces it only with the same signature, not (prepass_steps n:num g:group) group
 
 # ---
-(import "default")
-(def @inline (polish) id)
+(import "mba")
+(def @inline (mba.polish) id)
 
-# expect error: def @inline (polish): the name of a pass or form
+# expect error: def @inline (mba.polish): the name of a pass or form
 
 # ---
-(import "default")
+(import "mba")
 (def (f) (filter (same (main t))))
 
 # expect error: f reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
+(import "mba")
 (def (f) (t = id))
-(def (prepass_steps) f | (filter (same (main t))))
+(def (mba.prepass_steps) f | (filter (same (main t))))
 
 # expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
+(import "mba")
 (def (f) id)
-(def (prepass_steps) (f 1))
+(def (mba.prepass_steps) (f 1))
 
 # expect error: f takes 1 argument; | gives the last: (f g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (def (f) id)
-(def (prepass_steps) (if f id id))
+(def (mba.prepass_steps) (if f id id))
 
 # expect error: f gives a group, not a number: (f g:group) group; an expression reads variables and number functions
 
 # ---
-(import "default")
+(import "mba")
 (def (f) id)
-(def (prepass_steps) f = 1)
+(def (mba.prepass_steps) f = 1)
 
 # expect error: f is a function and cannot be assigned: (f g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (def (f) id)
 (def (f) rewrite)
-(def (prepass_steps) f)
+(def (mba.prepass_steps) f)
 
 # ---
-(import "default")
+(import "mba")
 (def (f) prepass_steps)
 (def (g) f)
-(def (prepass_steps) lowbits | g)
+(def (mba.prepass_steps) lowbits | g)
 
 # ---
-(import "default")
+(import "mba")
 (def (f) polish_steps)
 (def (g) (if (mixed main) f id))
-(def (polish_steps) g)
+(def (mba.polish_steps) g)
 
 # ---
-(import "default")
+(import "mba")
 (def (f) (egglog "round"))
-(def (pipeline) f | (polish polish_steps))
+(def (mba.pipeline) f | (polish polish_steps))
 
 # ---
-(import "default")
+(import "mba")
 (def (f) (egglog "round"))
 (def (g) f)
-(def (prepass_steps) g)
+(def (mba.prepass_steps) g)
 
 # ---
-(import "default")
+(import "mba")
 (def (f) rewrite | (relate rewrite))
-(def (simba_steps) (clustered f))
+(def (mba.simba_steps) (clustered f))
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (g) id)
 (def @inline (g) rewrite)
-(def (prepass_steps) g)
+(def (mba.prepass_steps) g)
 
 # ---
-(import "default")
+(import "mba")
 (def (f) (t = id) | t)
-(def (prepass_steps) (t = id) | f | t)
+(def (mba.prepass_steps) (t = id) | f | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
-(import "default")
+(import "mba")
 (def (f) rewrite)
 (def @inline (g) rewrite)
 (def (h) (relate rewrite))
-(def (prepass_steps) h)
+(def (mba.prepass_steps) h)
 
 # expect warning: (def (f) ...) is never used: it runs only where a later item calls it
 # expect warning: (def @inline (g) ...) is never used: it runs only where a later item calls it
 
 # ---
-(import "default")
+(import "mba")
 (def (f) (t = id) | rewrite)
-(def (prepass_steps) f)
+(def (mba.prepass_steps) f)
 
 # expect warning: f: group variable t is bound and never read

@@ -8,14 +8,14 @@
 # expect value: 3
 
 # ---
-(import "default")
+(import "mba")
 t = (parse "x + 0")
 (drop_identities t) | main | show
 
 # expect value: x
 
 # ---
-(import "default")
+(import "mba")
 t = (parse "x + 0")
 t | drop_identities | main | show
 
@@ -50,7 +50,7 @@ t | drop_identities | main | show
 
 # ---
 # 2.4 A pipeline may start from any value.
-(def (sum t:(num, num)) (index 0 t) + (index 1 t))
+(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
 (print ((1, 2) | sum))
 t = (parse "x")
 t | main | show
@@ -73,7 +73,7 @@ t | main | show
 
 # ---
 # 2.5 No warning after a print or an assignment that read the value.
-(import "default")
+(import "mba")
 (def (f) main | (print size) | (parse "y") | main)
 (parse "x") | f
 
@@ -82,58 +82,59 @@ t | main | show
 
 # ---
 # 2.6 The next step does not take the value: a type error.
+(import "mba")
 (parse "x") | 1 | lowbits
 
 # expect error: 1 gives num; lowbits takes t:term
 
 # ---
 # 3. A group to a function of one term: each element, in order, repeats dropped.
-(import "default")
+(import "mba")
 (parse "x + 0") | (union id (parse "x") (parse "y * 1")) | drop_identities
 
 # expect value: group [(Var "x"), (Var "y")]
 
 # ---
-(import "default")
+(import "mba")
 (parse "x * y") | (union id (parse "(x | y) - (x & y)")) | small_blocks
 
 # expect value: group [(Xor (Var "x") (Var "y"))]
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | (union id (parse "y")) | reprint
 
 # expect value: group [(Var "x"), (Var "y")]
 
 # ---
-(import "default")
+(import "mba")
 (parse "x + y") | size
 
-# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
 
 # ---
 # 3. One term to a group input: the group of it alone; none is the empty group.
-(import "default")
+(import "mba")
 (parse "x") | (union id (parse "y")) | main | (union id (parse "z"))
 
 # expect value: group [(Var "x"), (Var "z")]
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | empty | main | (print (any 1)) | (union id (parse "z"))
 
 # expect stderr: 0
 # expect value: group [(Var "z")]
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | empty | main | lowbits
 
 # expect value: group []
 
 # ---
 # 4. Rule 1: where a function type is wanted, the function value.
-(import "default")
+(import "mba")
 (def (small) size <= 1)
 (parse "x + y") | (union id (parse "x")) | (filter small)
 
@@ -141,7 +142,7 @@ t | main | show
 
 # ---
 # 4. Rule 2: applied to the step's input.
-(import "default")
+(import "mba")
 (def (h) size + 1)
 (parse "x + y") | main | (print size h (size + 1) rewrite)
 
@@ -150,7 +151,7 @@ t | main | show
 
 # ---
 # 4. Rule 3: a function value where one fits and it cannot be evaluated.
-(import "default")
+(import "mba")
 (def (under k) size <= k)
 (print size under)
 (parse "x") | main | (print under)
@@ -161,22 +162,22 @@ t | main | show
 
 # ---
 # 4. Rule 4: an error where only a result fits.
-(import "default")
+(import "mba")
 size + 1
 
 # expect error: size has no input here: the top level of the program starts with none; write its input, as in (size (main t)), or start from a value, as in t | main | size; (size t:term) num
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | (print size)
 
-# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
 
 # ---
 # 8. A call that leaves out more than its input gives the function value of the parameters
 # left (section 8).
-(import "default")
-(parse "x") | (fix 3)
+(import "mba")
+(parse "x") | (repeat 3)
 
 # expect value: function
 
@@ -187,7 +188,7 @@ size + 1
 # expect value: function
 
 # ---
-(import "default")
+(import "mba")
 (def (under k) size <= k)
 (parse "x") | (filter under)
 
@@ -195,7 +196,7 @@ size + 1
 
 # ---
 # 5. The implicit input of an expression: an element in filter, the group in if.
-(import "default")
+(import "mba")
 t = ((parse "x + y") | (union id (parse "x")))
 (print (t | (filter (size <= 1)) | main | size))
 (print (t | (if (any (size <= 1)) (filter (size > 1)) id) | main | size))
@@ -207,11 +208,11 @@ t | main | (if (size > 1) (print "one term after main") id)
 # expect value: group [(Add (Var "x") (Var "y"))]
 
 # ---
-(import "default")
+(import "mba")
 t = ((parse "x + y") | (union id (parse "x")))
 t | (if (size > 1) empty id)
 
-# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
 
 # ---
 # 6. The top level starts with no input.
@@ -221,20 +222,20 @@ t | (if (size > 1) empty id)
 
 # ---
 # A function alone with no input is its function value.
-(import "default")
+(import "mba")
 rewrite
 
 # expect value: function
 
 # ---
-(import "default")
-split_runs = (vars main) * 3
+(import "mba")
+mba.split_runs = (vars main) * 3
 
 # expect error: main has no input here: the top level of the program starts with none; write its input, as in (main t), or start from a value, as in t | main; (main g:group) term?
 
 # ---
 # 6. A statement goes on from the value the one before gave.
-(import "default")
+(import "mba")
 (parse "x + y") | main
 (print size)
 show
@@ -244,27 +245,27 @@ show
 
 # ---
 # 6. The value of the program.
-(import "default")
+(import "mba")
 (parse "x") | (print "a")
 
 # expect stderr: a
 # expect value: group [(Var "x")]
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | k = 5
 
 # ---
 # 7. Tuples.
-(import "default")
+(import "mba")
 (def (mk n) (n + 1, n))
-(def (swap t:(num, num)) ((index 1 t), (index 0 t)))
-(def (sum t:(num, num)) (index 0 t) + (index 1 t))
+(def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
+(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
 (def (pair n:num g:group) (g, n))
 (print (size, 1))
 (print ((parse "x + y") | main | (size, mul)))
 (print ((mk 2) | (print "a") | swap) ((3, 4) | sum))
-(parse "x + y") | (pair 4) | (index 0) | main | show
+(parse "x + y") | (pair 4) | (tuple.index 0) | main | show
 
 # expect stderr: (term->num, 1)
 # expect stderr: (3, 0)
@@ -313,7 +314,7 @@ x = (1 | (add 1))
 # expect value: (1, 2)
 
 # ---
-(def (sum t:(num, num)) (index 0 t) + (index 1 t))
+(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
 (parse "x") | ((1, 2) | (print "a")) | sum
 
 # expect stderr: a
@@ -321,7 +322,7 @@ x = (1 | (add 1))
 
 # ---
 # 4. An any argument in parentheses that gives a group is read as a step.
-(import "default")
+(import "mba")
 t = ((parse "x + 0") | (union id (parse "y")))
 (print (drop_identities t) (t | drop_identities) (t | main | size) ((parse "z") | (print "inner")))
 (print ("x + y" | parse) (t | (if ((size main) > 1) empty id)))
@@ -336,7 +337,7 @@ u | main | show
 # ---
 # 4. Rule 2 at the start of a pipeline in parentheses: a function that gives a number, on the
 # step's input, gives the value the next step takes.
-(import "default")
+(import "mba")
 (def (double n:num) n * 2)
 t = (parse "x + y")
 x = (t | main | (size | double))
@@ -348,14 +349,14 @@ t | main | (mul + 1 | double)
 
 # ---
 # 2.4 The first step of a body may give a number: a variable, a call, an expression.
-(import "default")
+(import "mba")
 (def (double n:num) n * 2)
 (def (g u:term) u | (size | double))
 (def (k) (size main) | double)
 (def (f) (lowbits | main | size) + 1)
 (def (m) keep | double)
 (def (q u:term) u | n = (size | double) | (print n) | n)
-keep = 5
+mba.keep = 5
 t = (parse "x + y")
 (print g k f m)
 (print (t | main | g) (t | k) (t | f) (t | m))

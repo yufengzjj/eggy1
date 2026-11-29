@@ -31,7 +31,7 @@
 
 # --passes items of each kind.
 --passes extra=0 -n u32 "(x ^ y) + 2*(x & y)"
---passes "keep = 2" -n u32 "(x ^ y) + 2*(x & y)"
+--passes "mba.keep = 2" -n u32 "(x ^ y) + 2*(x & y)"
 --passes off=relate -n u32 "(x ^ y) + 2*(x & y)"
 --passes off+=lowbits -n u32 "(x ^ y) + 2*(x & y)"
 --passes "off=relate off-=relate" -n u32 "(x ^ y) + 2*(x & y)"
@@ -104,10 +104,11 @@
 --passes "pipeline=(seq rewrite" x
 
 # Spaces around = make an item the source form, which gives no warning.
---passes "keep = 3 extra=1" -n u32 "x + 0"
+--passes "mba.keep = 3 extra=1" -n u32 "x + 0"
 
 # Running a program file.
 run tests/golden/fixtures/run.pipe
+run tests/golden/fixtures/modname.pipe
 run tests/golden/fixtures/no-such.pipe
 run -e "21 * 2"
 run -e "1 +"

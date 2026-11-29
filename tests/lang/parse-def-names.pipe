@@ -1,263 +1,263 @@
 # A let or def name may not be a variable, function or form; a def may take a name the Rust code runs.
-(import "default")
+(import "mba")
 (def @inline (g) lowbits | unshift)
 
 # expect warning: (def @inline (g) ...) is never used: it runs only where a later item calls it
 
 # ---
-(import "default")
+(import "mba")
 (def (g) lowbits | unshift)
 
 # expect warning: (def (g) ...) is never used: it runs only where a later item calls it
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (g) lowbits | unshift)
 
 # expect warning: (def @inline (g) ...) is never used: it runs only where a later item calls it
 
 # ---
-(import "default")
-(def @inline (split_runs) id)
+(import "mba")
+(def @inline (mba.split_runs) id)
 
-# expect error: def @inline (split_runs): the name of a variable or function
-
-# ---
-(import "default")
-(def @inline (split_runs) id)
-
-# expect error: def @inline (split_runs): the name of a variable or function
+# expect error: def @inline (mba.split_runs): the name of a variable or function
 
 # ---
-(import "default")
-(def @inline (relate_parts) id)
+(import "mba")
+(def @inline (mba.split_runs) id)
 
-# expect error: def @inline (relate_parts): the name of a variable or function
-
-# ---
-(import "default")
-(def @inline (relate_parts) id)
-
-# expect error: def @inline (relate_parts): the name of a variable or function
+# expect error: def @inline (mba.split_runs): the name of a variable or function
 
 # ---
-(import "default")
-(def @inline (time_limit) id)
+(import "mba")
+(def @inline (mba.relate_parts) id)
 
-# expect error: def @inline (time_limit): the name of a variable or function
-
-# ---
-(import "default")
-(def @inline (time_limit) id)
-
-# expect error: def @inline (time_limit): the name of a variable or function
+# expect error: def @inline (mba.relate_parts): the name of a variable or function
 
 # ---
-(import "default")
-(def @inline (mixed) id)
+(import "mba")
+(def @inline (mba.relate_parts) id)
 
-# expect error: def @inline (mixed): the name of a variable or function
-
-# ---
-(import "default")
-(def @inline (mixed) id)
-
-# expect error: def @inline (mixed): the name of a variable or function
+# expect error: def @inline (mba.relate_parts): the name of a variable or function
 
 # ---
-(import "default")
-(def @inline (mul) id)
+(import "mba")
+(def @inline (time.time_limit) id)
 
-# expect error: def @inline (mul): the name of a variable or function
-
-# ---
-(import "default")
-(def @inline (mul) id)
-
-# expect error: def @inline (mul): the name of a variable or function
+# expect error: def @inline (time.time_limit): the name of a variable or function
 
 # ---
-(import "default")
-(def @inline (size) id)
+(import "mba")
+(def @inline (time.time_limit) id)
 
-# expect error: def @inline (size): the name of a variable or function
-
-# ---
-(import "default")
-(def @inline (size) id)
-
-# expect error: def @inline (size): the name of a variable or function
+# expect error: def @inline (time.time_limit): the name of a variable or function
 
 # ---
-(import "default")
-(def @inline (same) id)
+(import "mba")
+(def @inline (mba.mixed) id)
 
-# expect error: def @inline (same): the name of a variable or function
-
-# ---
-(import "default")
-(def @inline (same) id)
-
-# expect error: def @inline (same): the name of a variable or function
+# expect error: def @inline (mba.mixed): the name of a variable or function
 
 # ---
-(import "default")
-(def @inline (empty) id)
+(import "mba")
+(def @inline (mba.mixed) id)
 
-# expect error: def @inline (empty): the name of a pass or form
-
-# ---
-(import "default")
-(def @inline (empty) id)
-
-# expect error: def @inline (empty): the name of a pass or form
+# expect error: def @inline (mba.mixed): the name of a variable or function
 
 # ---
-(import "default")
-(def @inline (prepass) id)
+(import "mba")
+(def @inline (term.mul) id)
 
-# expect error: def @inline (prepass): the name of a pass or form
-
-# ---
-(import "default")
-(def @inline (prepass) id)
-
-# expect error: def @inline (prepass): the name of a pass or form
+# expect error: def @inline (term.mul): the name of a variable or function
 
 # ---
-(import "default")
-(def @inline (polish) id)
+(import "mba")
+(def @inline (term.mul) id)
 
-# expect error: def @inline (polish): the name of a pass or form
-
-# ---
-(import "default")
-(def @inline (polish) id)
-
-# expect error: def @inline (polish): the name of a pass or form
+# expect error: def @inline (term.mul): the name of a variable or function
 
 # ---
-(import "default")
-(def @inline (relate) id)
+(import "mba")
+(def @inline (term.size) id)
 
-# expect error: def @inline (relate): the name of a pass or form
-
-# ---
-(import "default")
-(def @inline (relate) id)
-
-# expect error: def @inline (relate): the name of a pass or form
+# expect error: def @inline (term.size): the name of a variable or function
 
 # ---
-(import "default")
-(def @inline (retry) id)
+(import "mba")
+(def @inline (term.size) id)
 
-# expect error: def @inline (retry): the name of a pass or form
-
-# ---
-(import "default")
-(def @inline (retry) id)
-
-# expect error: def @inline (retry): the name of a pass or form
+# expect error: def @inline (term.size): the name of a variable or function
 
 # ---
-(import "default")
+(import "mba")
+(def @inline (term.same) id)
+
+# expect error: def @inline (term.same): the name of a variable or function
+
+# ---
+(import "mba")
+(def @inline (term.same) id)
+
+# expect error: def @inline (term.same): the name of a variable or function
+
+# ---
+(import "mba")
+(def @inline (group.empty) id)
+
+# expect error: def @inline (group.empty): the name of a pass or form
+
+# ---
+(import "mba")
+(def @inline (group.empty) id)
+
+# expect error: def @inline (group.empty): the name of a pass or form
+
+# ---
+(import "mba")
+(def @inline (mba.prepass) id)
+
+# expect error: def @inline (mba.prepass): the name of a pass or form
+
+# ---
+(import "mba")
+(def @inline (mba.prepass) id)
+
+# expect error: def @inline (mba.prepass): the name of a pass or form
+
+# ---
+(import "mba")
+(def @inline (mba.polish) id)
+
+# expect error: def @inline (mba.polish): the name of a pass or form
+
+# ---
+(import "mba")
+(def @inline (mba.polish) id)
+
+# expect error: def @inline (mba.polish): the name of a pass or form
+
+# ---
+(import "mba")
+(def @inline (mba.relate) id)
+
+# expect error: def @inline (mba.relate): the name of a pass or form
+
+# ---
+(import "mba")
+(def @inline (mba.relate) id)
+
+# expect error: def @inline (mba.relate): the name of a pass or form
+
+# ---
+(import "mba")
+(def @inline (mba.retry) id)
+
+# expect error: def @inline (mba.retry): the name of a pass or form
+
+# ---
+(import "mba")
+(def @inline (mba.retry) id)
+
+# expect error: def @inline (mba.retry): the name of a pass or form
+
+# ---
+(import "mba")
 (def @inline (def) id)
 
 # expect error: def @inline (def): the name of a pass or form
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (def) id)
 
 # expect error: def @inline (def): the name of a pass or form
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (extern) id)
 
 # expect error: def @inline (extern): the name of a pass or form
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (extern) id)
 
 # expect error: def @inline (extern): the name of a pass or form
 
 # ---
-(import "default")
-(def (split_runs) id)
+(import "mba")
+(def (mba.split_runs) id)
 
-# expect error: def (split_runs): the name of a variable or function
-
-# ---
-(import "default")
-(def (mixed) id)
-
-# expect error: def (mixed): the name of a variable or function
+# expect error: def (mba.split_runs): the name of a variable or function
 
 # ---
-(import "default")
-(def (size) id)
+(import "mba")
+(def (mba.mixed) id)
 
-# expect error: def (size): the name of a variable or function
-
-# ---
-(import "default")
-(def (empty) id)
-
-# expect error: def (empty): the name of a pass or form
+# expect error: def (mba.mixed): the name of a variable or function
 
 # ---
-(import "default")
-(def (lowbits) id)
+(import "mba")
+(def (term.size) id)
 
-# expect error: def (lowbits): the name of a pass or form
-
-# ---
-(import "default")
-(def (retry) id)
-
-# expect error: def (retry): the name of a pass or form
+# expect error: def (term.size): the name of a variable or function
 
 # ---
-(import "default")
+(import "mba")
+(def (group.empty) id)
+
+# expect error: def (group.empty): the name of a pass or form
+
+# ---
+(import "mba")
+(def (mba.lowbits) id)
+
+# expect error: def (mba.lowbits): the name of a pass or form
+
+# ---
+(import "mba")
+(def (mba.retry) id)
+
+# expect error: def (mba.retry): the name of a pass or form
+
+# ---
+(import "mba")
 (def (def) id)
 
 # expect error: def (def): the name of a pass or form
 
 # ---
-(import "default")
-(def (simba) id)
+(import "mba")
+(def (mba.simba) id)
 
-# expect error: def (simba): the name of a pass or form
-
-# ---
-(import "default")
-(def (memo) id)
-
-# expect error: def (memo): the name of a pass or form
+# expect error: def (mba.simba): the name of a pass or form
 
 # ---
-(import "default")
-(def (id) id)
+(import "mba")
+(def (mba.memo) id)
 
-# expect error: def (id): the name of a pass or form
-
-# ---
-(import "default")
-(def (pipeline) id)
+# expect error: def (mba.memo): the name of a pass or form
 
 # ---
-(import "default")
-(def (rewrite) id)
+(import "mba")
+(def (pipe.id) id)
+
+# expect error: def (pipe.id): the name of a pass or form
 
 # ---
-(import "default")
-(def (prepass_steps) id)
+(import "mba")
+(def (mba.pipeline) id)
 
 # ---
-(import "default")
+(import "mba")
+(def (mba.rewrite) id)
+
+# ---
+(import "mba")
+(def (mba.prepass_steps) id)
+
+# ---
+(import "mba")
 (def (sub_cluster) id)
 
 # expect warning: (def (sub_cluster) ...) is never used: it runs only where a later item calls it

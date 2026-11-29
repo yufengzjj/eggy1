@@ -1,0 +1,24 @@
+# The module pipe: the language's combinators of pipelines (docs/lang-lib/builtins.md).
+# Every program opens it.
+
+# The group unchanged.
+(extern (id g:group) group)
+
+# Every pipeline on the same input, their groups joined in order, repeats dropped.
+(extern (union p:group->group... g:group) group)
+
+# The first result that is not empty and differs from the input, else the input.
+(extern @timed (first p:group->group... g:group) group)
+
+# a where c holds for the input, else b.
+(extern @timed (if c:group->num a:group->group b:group->group g:group) group)
+
+# p repeated while it changes the first element, at most n times; rest after the n-th when
+# that one still changed it.
+(def (repeat_then n:num p:group->group rest:group->group)
+  (if (n > 0)
+    (old = id | p | (if ((any 1) && (same (main old) main)) id (if (n > 1) (repeat_then (n - 1) p rest) rest)))
+    rest))
+
+# p repeated while it changes the first element, at most n times.
+(def (repeat n:num p:group->group) (repeat_then n p id))

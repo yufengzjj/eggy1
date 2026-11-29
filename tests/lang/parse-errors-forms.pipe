@@ -1,65 +1,65 @@
 # Malformed forms and conditions are errors.
-(import "default")
+(import "mba")
 (parse "x") | main | nope
 
 # expect error: unknown pass nope
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if minimal a | b)
 
 # expect error: unknown pass a
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (union rewrite | unshift)
 
 # expect value: group [(Var "x")]
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (relate)
 
 # expect value: function
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | relate
 
 # expect value: function
 
 # ---
-(import "default")
-(parse "x") | main | (fix many id)
+(import "mba")
+(parse "x") | main | (repeat many id)
 
 # expect error: unknown name many in an expression; did you mean any?
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (if nope id id)
 
 # expect error: unknown name nope in an expression
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | seq
 
 # expect error: unknown pass seq
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (retry minimal id)
 
 # expect value: function
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | rewrite)
 
 # expect error: unexpected ) after the pipeline
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | seq(rewrite,polish)
 
 # expect error: unknown pass seq

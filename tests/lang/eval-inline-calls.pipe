@@ -1,5 +1,5 @@
 # An @inline call is written, printed and checked as written, whatever runs it.
-(import "default")
+(import "mba")
 (def @inline (two r:group p:group->group) p | (union id r))
 (def (k) (r = id) | (two r rewrite) | split_runs = ((two r rewrite) | (filter !(same (main r))) | main | size))
 (parse "x + 0") | k
@@ -10,7 +10,7 @@
 # ---
 # The group argument is the group the variable holds at the call, also where an argument
 # binds the variable again before the body reads it.
-(import "default")
+(import "mba")
 (def @inline (two r:group p:group->group) p | (union id r))
 (parse "x + 0") | r = id | rewrite | (two r (r = empty | id)) | (print r)
 
@@ -19,7 +19,7 @@
 
 # ---
 # A number argument is its value at the call, also where the body assigns its variable.
-(import "default")
+(import "mba")
 (def @inline (lim n:num p:group->group) split_runs = 3 | (print n split_runs) | p)
 (def @inline (show_n n:num p:group->group) (print n) | p)
 (parse "x") | (lim split_runs id) | (show_n split_runs id) | (show_n 7 id)
@@ -32,7 +32,7 @@
 # ---
 # A function that gives a number of one term, written alone after a step that gives one, is
 # applied to it, as a built-in is; in a condition it is applied to each element.
-(import "default")
+(import "mba")
 (def (h t:term) (size t) + 1)
 (def (named t:term) (show t))
 (parse "x + 0") | (union id rewrite) | (filter (h < 3)) | (print (h main)) | main | (print h named) | h
@@ -42,16 +42,16 @@
 # expect value: 2
 
 # ---
-(import "default")
+(import "mba")
 (def (h t:term) (size t) + 1)
 (parse "x + 0") | (union id rewrite) | h
 
-# expect error: h takes t:term and gives num; its input here is a group: write the element, as in (h main) or (h (index i r))
+# expect error: h takes t:term and gives num; its input here is a group: write the element, as in (h main) or (h (group.index i r))
 
 # ---
 # A call with its other arguments written and its last parameter, a term, left out is applied
 # to the step's element by the same rule, in a condition to each element.
-(import "default")
+(import "mba")
 (def (h k t:term) (size t) + k)
 (parse "x + 0") | (union id rewrite) | (filter ((h 2) < 4)) | (print (h 2 main)) | main | (print (h 1) h) | (h 3)
 
@@ -60,14 +60,14 @@
 # expect value: 4
 
 # ---
-(import "default")
+(import "mba")
 (def (h k t:term) (size t) + k)
 (parse "x + 0") | (union id rewrite) | (h 2)
 
-# expect error: h takes t:term and gives num; its input here is a group: write the element, as in (h main) or (h (index i r))
+# expect error: h takes t:term and gives num; its input here is a group: write the element, as in (h main) or (h (group.index i r))
 
 # ---
-(import "default")
+(import "mba")
 (def (h k t:term) (size t) + k)
 (h 2)
 
@@ -75,7 +75,7 @@
 
 # ---
 # A term parameter is a term in the body: it goes where a term is taken.
-(import "default")
+(import "mba")
 (def (sz t:term) (size t))
 (def (first_of t:term) (same t (main (parse "x"))))
 (parse "x") | (print (sz main) (first_of main))
@@ -84,7 +84,7 @@
 # expect value: group [(Var "x")]
 
 # ---
-(import "default")
+(import "mba")
 (def (sz t:term) (size (main t)))
 (parse "x") | (sz main)
 

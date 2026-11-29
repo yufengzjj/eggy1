@@ -1119,7 +1119,7 @@ mod tests {
     use crate::builtin_passes::past_deadline;
     use crate::lang::builtins::PRINTED;
 
-    /// `s` parsed with the names `default.pipe` defines, as a pipeline on one term.
+    /// `s` parsed with the names `mba.pipe` defines, as a pipeline on one term.
     fn parse_default(s: &str) -> Pipe {
         crate::lang::elab::parse_on(s, &crate::passes::DEFAULT.1, &mut Vec::new(), crate::lang::flow::Flow::One).unwrap()
     }
@@ -1168,7 +1168,7 @@ mod tests {
             step("use_tfunc = 0");
             assert!(is_off("tfunc"), "an assignment alone binds in the enclosing scope");
             assert_eq!(step("(filter !use_tfunc)").len(), 1, "the steps after it read it");
-            assert!(crate::lang::run::within(&passes, || !is_off("relate") && !is_off("tfunc")), "a program started here defines them as default.pipe does");
+            assert!(crate::lang::run::within(&passes, || !is_off("relate") && !is_off("tfunc")), "a program started here defines them as mba.pipe does");
             crate::rust_vars::with_off(&["relate"], || {
                 assert!(is_off("relate"));
                 step("use_relate = 1");
@@ -1218,7 +1218,7 @@ mod tests {
         let counts = |cli: &crate::Cli| crate::lang::run::within(&crate::cli::parse(cli, None).unwrap().0, || (get(RESTARTS), get(crate::rust_vars::ITER_LIMIT), get(extra)));
         assert_eq!(counts(&cli), (4, 7, 2));
         cli.passes = "extra=9 restarts=3".into();
-        assert_eq!(counts(&cli), (3, 7, 9), "--passes items replace the definitions of -m and default.pipe");
+        assert_eq!(counts(&cli), (3, 7, 9), "--passes items replace the definitions of -m and mba.pipe");
         cli.passes = String::new();
         assert_eq!(counts(&cli), (4, 7, 2), "nothing leaks between programs");
     }
@@ -1251,8 +1251,8 @@ mod tests {
             step("time_limit = 0 | rewrite | rewrite");
             assert_eq!(skips(), 2, "each step skipped past the limit counts");
         });
-        assert_eq!(crate::lang::run("(import \"default\")\n(parse \"x\") | (time_limit = 0 | rewrite)", &[]).unwrap().skipped, 1, "a program gives the steps it skipped");
-        assert_eq!(crate::lang::run("(import \"default\")\n(parse \"x\") | rewrite", &[]).unwrap().skipped, 0, "and starts with none");
+        assert_eq!(crate::lang::run("(import \"mba\")\n(parse \"x\") | (time_limit = 0 | rewrite)", &[]).unwrap().skipped, 1, "a program gives the steps it skipped");
+        assert_eq!(crate::lang::run("(import \"mba\")\n(parse \"x\") | rewrite", &[]).unwrap().skipped, 0, "and starts with none");
     }
 
     const SUB: &str = "(Sub (Or (Var \"x\") (Var \"y\")) (And (Var \"x\") (Var \"y\")))";
@@ -1272,8 +1272,8 @@ mod tests {
 
     #[test]
     fn locals_and_function_values_read_back() {
-        let p = Passes::parse("prepass=main | n = (size * 2) | f:term->num = (size <= n) | (fix n (filter f))").unwrap();
-        assert_eq!(p.prepass().to_string(), "main | n = size * 2 | f:term->num = size <= n | (fix n (filter f))");
+        let p = Passes::parse("prepass=main | n = (size * 2) | f:term->num = (size <= n) | (repeat n (filter f))").unwrap();
+        assert_eq!(p.prepass().to_string(), "main | n = size * 2 | f:term->num = size <= n | (repeat n (filter f))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let spec = "(def (pick pred) (t = id) | (if ((pred t) > 5) rewrite id)) (def (under k) (size <= k)) (def (each f:term->term g:group) g | f) (def (keep_if pred g:group) g | (filter pred)) prepass=main | f:term->num = (size <= 5) | g:term->term = (rewrite_top rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (size main))";
         let p = Passes::parse(spec).unwrap();

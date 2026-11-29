@@ -1,26 +1,26 @@
 # Written parameter types, function types and group parameters, printed as the signature.
-(import "default")
+(import "mba")
 (def (f p:group->group) p | lowbits)
 (print f)
 
 # expect stderr: (f p:group->group g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (def (f p:group -> group) (best 1 p))
 (print f)
 
 # expect stderr: (f p:group->group g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (def (f r:group) u = r | (u | id))
 (print f)
 
 # expect stderr: (f r:group g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (def (f a:group p:group->group) p | (a | id))
 (print f)
 
@@ -28,14 +28,14 @@
 # expect warning: f: a | id does not use its input; the value of the step before is dropped
 
 # ---
-(import "default")
+(import "mba")
 (def (f k:num) (if ((size main) <= k) lowbits id))
 (print f)
 
 # expect stderr: (f k:num g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (def (f k:num) (if (size <= k) lowbits id))
 
-# expect error: f: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: f: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))

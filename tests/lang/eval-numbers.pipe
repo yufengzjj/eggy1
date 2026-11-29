@@ -1,6 +1,6 @@
 # Number functions of a term are errors on no elements; conditions are numbers, inf is +infinity in arithmetic.
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 e = ((parse "x") | empty)
 (print "a variable is read without elements too:" split_runs)
 (print "any and all on no elements:" (any 1 e) (all 1 e))
@@ -13,35 +13,35 @@ sub | main | (print "a term:" size (mixed main) !(tiny main))
 # expect value: group [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---
-(import "default")
+(import "mba")
 e = ((parse "x") | empty)
 e | (print (size main))
 
 # expect error: size takes a term; its input is an empty group
 
 # ---
-(import "default")
+(import "mba")
 e = ((parse "x") | empty)
 (parse "x") | main | (print (same (main e) main) (size (main e)))
 
 # expect error: size takes a term; its input is an empty group
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | main | (print (size (main u)))
 
 # expect error: the program reads group variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 x = (parse "x - y")
 m = (parse "x * (x * y)")
 m | main | (print (mul + 0) ((mul >= 1) + (vars == 2) * 4))
 x | main | (print !3 !!3 (2 && 5) (0 || 7) (vars * (mixed || 1)))
 m | main | (if mul empty id) | r = id | (print "a number holds where it is not 0:" r)
 x | main | (if mul empty id) | r = id | (print "(if mul empty):" r)
-x | main | (fix (mul < 1) rewrite) | (filter (size == 5)) | r = id | (print "a comparison counts as 1:" r)
+x | main | (repeat (mul < 1) rewrite) | (filter (size == 5)) | r = id | (print "a comparison counts as 1:" r)
 
 # expect stderr: 2 5
 # expect stderr: 0 1 1 1 2
@@ -51,7 +51,7 @@ x | main | (fix (mul < 1) rewrite) | (filter (size == 5)) | r = id | (print "a c
 # expect value: group []
 
 # ---
-(import "default")
+(import "mba")
 (print (inf + 1) (1 + inf) (inf * 0) (inf - 1) (0 - inf) (inf - inf) (3 - 5) (7 / 2) (5 / 0) (5 / inf) (inf / 2))
 (print (18446744073709551614 + 1) (4294967296 * 4294967296) (inf > 18446744073709551614) (inf == inf) (!inf))
 (print (inf != split_runs) (rewrites + 0) (rewrites == inf))

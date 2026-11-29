@@ -1,6 +1,6 @@
 # The run settings are variables: their defaults, keep read as at least 1, a number variable holds where it is not 0.
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 d = (parse "x - y")
 (print "a run without -m leaves restarts inf:" keep extra restarts)
 (d | keep = 0 | extra = keep + 3 | ok = empty | (if (extra == 3 && keep == 1) (ok = id) id) | ok)

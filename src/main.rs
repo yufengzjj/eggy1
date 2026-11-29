@@ -21,16 +21,7 @@ fn main() {
         }
     }
     if cli.show_builtins {
-        print!("{}", cli::listing());
-        let (default, spec) = passes.defs.split_at(passes.default_defs);
-        for (from, defs) in [("src/default.pipe", default), ("--passes", spec)] {
-            if !defs.is_empty() {
-                println!("\n# --- defined by def in {from}");
-                for d in defs {
-                    println!("{}", lang::defs::sig_of(d));
-                }
-            }
-        }
+        print!("{}", cli::listing(&passes));
         return;
     }
     if cli.show_passes {

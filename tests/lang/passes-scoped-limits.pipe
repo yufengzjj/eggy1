@@ -1,6 +1,6 @@
 # Limits assigned inside a scope end with their sequence, and memos and caches keep scopes apart.
-(import "default")
-num_type = u8
+(import "mba")
+mba.num_type = u8
 t = (parse "((x * (x * x)) + x) & 1")
 r1 = (t | (scope lowbits))
 (print "x*x*x + x is even:" r1)
@@ -17,8 +17,8 @@ r4 = (t | (scope ((lowbits_max_try = 1 | lowbits) | lowbits)))
 # expect stderr: 0
 
 # ---
-(import "default")
-num_type = u8
+(import "mba")
+mba.num_type = u8
 t = (parse "(x + y) * (x + y) - (x * x + 2 * (x * y))")
 r1 = (t | (scope (best 1 id (poly_mba rewrite simba_steps))))
 (print r1)
@@ -35,8 +35,8 @@ r4 = (t | (scope ((poly_max_monos = 0 | (best 1 id (poly_mba rewrite simba_steps
 # expect stderr: the memo keeps the scopes apart: (y * y)
 
 # ---
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 t = (parse "(s - (z & (y | s))) + z + (u ^ x ^ z)")
 (print "before:" (size (main t)))
 r1 = (t | (scope (polish_join_linear rewrite)))
@@ -55,7 +55,7 @@ r4 = (t | (scope ((join_linear_max_groups = 0 | (polish_join_linear rewrite)) | 
 # expect stderr: the memo keeps the scopes apart: 12
 
 # ---
-(import "default")
+(import "mba")
 t = (parse "x & -(x & -(x & y))")
 r1 = (t | (scope tfunc))
 (print r1)
@@ -72,7 +72,7 @@ r4 = (t | (scope ((tfunc_max_size = 2 | tfunc) | tfunc)))
 # expect stderr: the tables keep the values apart: (x & y)
 
 # ---
-(import "default")
+(import "mba")
 t = (parse "-2*((((h ^ g) & a) | f) - (((h ^ g) & a) & f)) - 2*(((g + j) - (g & j)) + ((a | h) - (a & h)) - ((g | j) | (a ^ h))) + 2*(((b | h) - (b & h)) + ((g + d) - (g | d)) - ((b ^ h) | (g & d))) + 3*(~f & ~b) + c + i")
 (print "input:" (size (main t)))
 r1 = (t | (scope (best 1 id wide_blocks)))
@@ -92,10 +92,10 @@ r4 = (t | (scope ((wide_blocks_max_block = 2 | (best 1 id wide_blocks)) | (best 
 # expect stderr: the cache keeps the scopes apart: 1
 
 # ---
-(import "default")
+(import "mba")
 pick = 0
-(def (rewrite) (memo "rewrite" (if pick (again rewrite (best 1 (regions rewrite (best 1 (simba simba_steps) small_blocks wide_blocks)) (poly_mba rewrite simba_steps))) id)))
-(def (prepass_steps) (scope (pick = 0 | rewrite | pick = 1 | rewrite)))
+(def (mba.rewrite) (memo "rewrite" (if pick (again rewrite (best 1 (regions rewrite (best 1 (simba simba_steps) small_blocks wide_blocks)) (poly_mba rewrite simba_steps))) id)))
+(def (mba.prepass_steps) (scope (pick = 0 | rewrite | pick = 1 | rewrite)))
 (parse "(x & y) + (x | y)") | prepass_steps | main | show
 
 # expect value: (x + y)

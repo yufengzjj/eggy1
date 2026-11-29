@@ -1,5 +1,5 @@
 # One item per line: a line that starts with | continues the item before it.
-(import "default")
+(import "mba")
 (parse "x + 0")
   | main
   | show
@@ -13,7 +13,7 @@
 
 # ---
 # show is a term -> text function: its text goes to the next step, a text parameter or print.
-(import "default")
+(import "mba")
 (def (shown g:group) g | main | show | parse)
 (def (said t:text) (print t))
 (parse "x + 0") | shown | main | (said (show main)) | (print (show main))
@@ -23,22 +23,22 @@
 # expect value: group [(Add (Var "x") (Num 0))]
 
 # ---
-(import "default")
+(import "mba")
 (parse "x") | empty | main | show
 
 # expect error: show takes a term; its input is an empty group
 
 # ---
 # A call with all its arguments and only its input left gives a function value where there is no input.
-(import "default")
+(import "mba")
 (def (h n g:group) g | (filter (size < n)))
-(print (fix 2 rewrite) (h 4))
+(print (repeat 2 rewrite) (h 4))
 
 # expect stderr: group->group group->group
 
 # ---
 # A later top-level definition replaces the earlier one in its place: every reader sees it.
-(import "default")
+(import "mba")
 n = 2
 (print n)
 n = 3
@@ -46,7 +46,7 @@ n = 3
 # expect stderr: 3
 
 # ---
-(import "default")
+(import "mba")
 r = (parse "x")
 r = 5
 
@@ -54,14 +54,14 @@ r = 5
 
 # ---
 # time_limit holds a deadline in the ms of clock.
-time_limit = clock + 60000
+time.time_limit = clock + 60000
 (print (time_limit > clock) ((time_limit - clock) <= 60000))
 
 # expect stderr: 1 1
 
 # ---
 # An @inline call takes its group arguments by value, also passed on to another one.
-(import "default")
+(import "mba")
 (def @inline (inner r:group) r | main)
 (def @inline (outer s:group) (inner s))
 (parse "x + 0") | q = id | empty | (outer q) | show

@@ -3,12 +3,12 @@ t = (1, 2 + 3)
 (print t)
 u = ((parse "x + y"), (t, "text"), 7)
 (print u)
-(print (index 0 u) (index 1 (index 1 u)) (index 2 u))
-(print ((index 1 t) * 2))
+(print (tuple.index 0 u) (tuple.index 1 (tuple.index 1 u)) (tuple.index 2 u))
+(print ((tuple.index 1 t) * 2))
 g = ((parse "x") | (union id (parse "y")))
 n = 1
-(print (size (index n g)) (size (index 0 g)))
-(index 1 u)
+(print (size (group.index n g)) (size (group.index 0 g)))
+(tuple.index 1 u)
 
 # expect stderr: (1, 5)
 # expect stderr: ((x + y), ((1, 5), text), 7)
@@ -20,17 +20,17 @@ n = 1
 # ---
 # A position past the end is an error when the program is read.
 t = (1, 2)
-(print (index 2 t))
+(print (tuple.index 2 t))
 
-# expect error: (index 2 t) is out of range: (num, num) has positions 0 to 1
+# expect error: (tuple.index 2 t) is out of range: (num, num) has positions 0 to 1
 
 # ---
 # The position of a tuple is a number written out.
 t = (1, 2)
 n = 0
-(print (index n t))
+(print (tuple.index n t))
 
-# expect error: (index n t): a position of a tuple is a number written out, as in (index 0 t), since each position has its own type (t is (num, num))
+# expect error: (tuple.index n t): a position of a tuple is a number written out, as in (tuple.index 0 t), since each position has its own type (t is (num, num))
 
 # ---
 # Destructuring binds each name by the type of its position.
@@ -77,8 +77,8 @@ g = (parse "x")
 # ---
 # Functions that take and give tuples, their parameter types inferred.
 (def (mk n) (n + 1, n))
-(def (swap t:(num, num)) ((index 1 t), (index 0 t)))
-(def (sum t:(num, num)) (index 0 t) + (index 1 t))
+(def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
+(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
 (def (swap2 u) (swap u))
 (def (twice_sum u) (sum u) * 2)
 (print mk swap swap2)
@@ -93,14 +93,14 @@ s = (swap (5, 6))
 # expect value: 11
 
 # ---
-# A tuple goes from a step to the next one that takes it: (index i), or a function whose
+# A tuple goes from a step to the next one that takes it: (tuple.index i), or a function whose
 # last parameter takes that tuple.
 (def (pair n:num g:group) (g, n))
-(def (snd t:(group, num)) (index 1 t))
+(def (snd t:(group, num)) (tuple.index 1 t))
 (print pair)
 p = (parse "x + y")
 (print (p | (pair 3) | snd))
-p | (pair 4) | (index 0) | main | show
+p | (pair 4) | (tuple.index 0) | main | show
 
 # expect stderr: (pair n:num g:group) (group, num)
 # expect stderr: 3
@@ -122,7 +122,7 @@ fs = (f, 1)
 # ---
 # A tuple fits only a step that takes a tuple of its type.
 (def (pair n:num g:group) (g, n))
-(def (fst t:(num, num)) (index 0 t))
+(def (fst t:(num, num)) (tuple.index 0 t))
 (parse "x") | (pair 3) | fst
 
 # expect error: fst takes t:(num, num): (fst t:(num, num)) num; (pair 3) gives (group, num)
@@ -136,9 +136,9 @@ fs = (f, 1)
 # ---
 (def (pair n:num g:group) (g, n))
 n = 1
-(parse "x") | (pair 3) | (index n)
+(parse "x") | (pair 3) | (tuple.index n)
 
-# expect error: (pair 3) | (index n): a position of a tuple is a number written out, as in (index 0), since each position has its own type ((pair 3) is (group, num))
+# expect error: (pair 3) | (tuple.index n): a position of a tuple is a number written out, as in (tuple.index 0), since each position has its own type ((pair 3) is (group, num))
 
 # ---
 (1, 2) | (print "a tuple goes to a step that takes it")
@@ -163,7 +163,7 @@ n = 1
 # ---
 # A parameter written alone in a position gets its type from its other uses, also later ones.
 (def (twin n) (n, n + 1))
-(def (swap t:(num, num)) ((index 1 t), (index 0 t)))
+(def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
 (def (sw2 u) (u, (swap u)))
 (def (wrap r) (r, (size (main r))))
 (def (lit u) (swap (u, 3)))
@@ -182,15 +182,15 @@ n = 1
 # expect error: def (wrap u): cannot infer the type of u in wrap: write u:TYPE
 
 # ---
-(def (wrap u) (index 0 (u, 1)))
+(def (wrap u) (tuple.index 0 (u, 1)))
 
 # expect error: def (wrap u): cannot infer the type of u in wrap: write u:TYPE
 
 # ---
 # A step with no value passes a tuple on to the next step.
 (def (mk n) (n + 1, n))
-(def (swap t:(num, num)) ((index 1 t), (index 0 t)))
-(def (sum t:(num, num)) (index 0 t) + (index 1 t))
+(def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
+(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
 (def (f a) (mk a) | (print "made" a) | k = a * 2 | (assert (k > 0) "positive") | swap)
 (print f)
 (print (f 3))
@@ -206,13 +206,13 @@ n = 1
 # ---
 # The steps between run after the tuple, in the scope of the sequence they are written in.
 (def (mk n) (n + 1, n))
-(def (swap t:(num, num)) ((index 1 t), (index 0 t)))
+(def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
 keep = 2
 t = ((mk 1) | keep = 7 | (print "inside" keep) | swap)
 (print t keep)
 (c, d) = ((1, 2) | (print "unpack"))
-(print c d (index 1 ((mk 8) | (print "index"))))
-(mk 3) | keep = 5 | (index 0)
+(print c d (tuple.index 1 ((mk 8) | (print "index"))))
+(mk 3) | keep = 5 | (tuple.index 0)
 keep
 
 # expect stderr: inside 7
@@ -244,8 +244,8 @@ keep
 # ---
 # A @timed function that gives the tuple its last parameter takes; past the time limit a call
 # gives that tuple.
-time_limit = inf
-(def @timed (bump t:(num, num)) ((index 0 t) + 1, (index 1 t)))
+time.time_limit = inf
+(def @timed (bump t:(num, num)) ((tuple.index 0 t) + 1, (tuple.index 1 t)))
 (print bump)
 (print (bump (1, 2)) ((5, 6) | bump | bump))
 (print ((3, 4) | time_limit = 0 | bump))

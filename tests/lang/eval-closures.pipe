@@ -1,6 +1,6 @@
 # Pipeline arguments are closures: they read and write the caller's group variables, run where they are called.
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
 (def (f1 p) (t = id) | p | (union id t))
 (def (c1) main | t = id | rewrite | (f1 t))

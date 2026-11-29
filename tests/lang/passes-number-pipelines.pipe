@@ -1,110 +1,110 @@
 # Pipelines that end in a number: where they are read and where they are errors.
-(import "default")
-(def (prepass_steps) (fix (rewrite | main | size) id))
+(import "mba")
+(def (mba.prepass_steps) (repeat (rewrite | main | size) id))
 
 # ---
-(import "default")
-(def (prepass_steps) main | (if ((rewrite | main | size) < size) id id))
+(import "mba")
+(def (mba.prepass_steps) main | (if ((rewrite | main | size) < size) id id))
 
 # ---
-(import "default")
-(def (prepass_steps) (if (any (rewrite | main | size) < 3) id id))
+(import "mba")
+(def (mba.prepass_steps) (if (any (rewrite | main | size) < 3) id id))
 
 # ---
-(import "default")
-(def (prepass_steps) (if ((size (main (rewrite))) < (mixed (main (lowbits | unshift)))) id id))
+(import "mba")
+(def (mba.prepass_steps) (if ((size (main (rewrite))) < (mixed (main (lowbits | unshift)))) id id))
 
 # ---
-(import "default")
-(def (polish_steps) keep = ((prepass prepass_steps) | main | size) | id)
+(import "mba")
+(def (mba.polish_steps) keep = ((prepass prepass_steps) | main | size) | id)
 
 # ---
-(import "default")
-(def (prepass_steps) (fix 3 (rewrite | size)))
+(import "mba")
+(def (mba.prepass_steps) (repeat 3 (rewrite | size)))
 
-# expect error: prepass_steps: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: mba.prepass_steps: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
 
 # ---
-(import "default")
-(def (prepass_steps) rewrite | size | rewrite)
+(import "mba")
+(def (mba.prepass_steps) rewrite | size | rewrite)
 
 # expect error: size gives num; rewrite takes g:group
 
 # ---
-(import "default")
-(def (prepass_steps) (if ((rewrite | id) < 3) id id))
+(import "mba")
+(def (mba.prepass_steps) (if ((rewrite | id) < 3) id id))
 
 # expect error: (rewrite | id) gives a group, not a number: end it with a step that gives a number, as in (a | size)
 
 # ---
-(import "default")
+(import "mba")
 (def (f g:group) (size (main g)) > (rewrite | size))
 
-# expect error: f: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: f: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (group.index i r))
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (f) rewrite | size)
 
 # expect error: def @inline (f): a function that gives a number is a run of its own, so it cannot be @inline
 
 # ---
-(import "default")
-(def (prepass_steps) t = (rewrite | size) | t = id)
+(import "mba")
+(def (mba.prepass_steps) t = (rewrite | size) | t = id)
 
 # expect error: t is a number variable, so it cannot be bound to a group: id gives a group
 
 # ---
-(import "default")
-(def (prepass_steps) (t = id) | t = 1 | t)
+(import "mba")
+(def (mba.prepass_steps) (t = id) | t = 1 | t)
 
 # expect error: t is a group variable, so it cannot hold a number: 1 gives a number
 
 # ---
-(import "default")
-(def (prepass_steps) keep = (lowbits | unshift))
+(import "mba")
+(def (mba.prepass_steps) keep = (lowbits | unshift))
 
 # expect error: keep is a variable that holds a number, so it cannot be bound to a group: (lowbits | unshift) gives a group
 
 # ---
-(import "default")
+(import "mba")
 (def (f p:group->group g:group) g | p)
-(def (prepass_steps) (f id rewrite))
+(def (mba.prepass_steps) (f id rewrite))
 
 # expect error: f takes 2 arguments; | gives the last: (f p:group->group g:group) group
 
 # ---
-(import "default")
-(def (prepass_steps) (lowbits x))
+(import "mba")
+(def (mba.prepass_steps) (lowbits x))
 
 # expect error: lowbits takes 1 argument; | gives the last: (lowbits t:term) term
 
 # ---
-(import "default")
-(def (prepass_steps) (t = id) | rewrite | t)
+(import "mba")
+(def (mba.prepass_steps) (t = id) | rewrite | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
-(import "default")
-(def (prepass_steps) (t = id) | rewrite | t)
+(import "mba")
+(def (mba.prepass_steps) (t = id) | rewrite | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (k g:group) g | rewrite)
-(def (prepass_steps) rewrite | k)
+(def (mba.prepass_steps) rewrite | k)
 
 # ---
-(import "default")
+(import "mba")
 (def (f r) t = r | t)
-(def (h r) (fix 2 r))
-(def (prepass_steps) (f rewrite) | (h id))
+(def (h r) (repeat 2 r))
+(def (mba.prepass_steps) (f rewrite) | (h id))
 
 # ---
-(import "default")
+(import "mba")
 (def (h r) r)
-(def (prepass_steps) (h id))
+(def (mba.prepass_steps) (h id))
 
 # expect error: def (h r): cannot infer the type of r in h: write r:TYPE

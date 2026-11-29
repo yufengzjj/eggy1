@@ -3,271 +3,265 @@ eggy1 --show-builtins
 ==== exit
 0
 ==== stdout
-# The built-in functions (src/builtins.pipe), by how they are called.
+# The built-in functions by module, in each by how they are called, written with their full names.
 
-# --- on the whole group (group -> group)
-# Every pipeline on the same input, their groups joined in order, repeats dropped.
-(extern (union p:group->group... g:group) group)
-# Every pipeline on the same input, then the k smallest of their elements, at least 1.
-(extern @timed (best k:num p:group->group... g:group) group)
-# The first result that is not empty and differs from the input, else the input.
-(extern @timed (first p:group->group... g:group) group)
-# a where c holds for the input, else b.
-(extern @timed (if c:group->num a:group->group b:group->group g:group) group)
-# a, and where c holds for its result, b on the same input, taken when no larger.
-(extern @timed (retry c:group->num a:group->group b:group->group g:group) group)
-# p on one shared context of memos; a scope.
-(extern @timed (scope p:group->group g:group) group)
-# Each element that is a linear region rebuilt by p with its atom leaves rebuilt by sub, else its operands rebuilt by sub.
-(extern @timed (regions sub:group->group p:group->group g:group) group)
-# p, then sub on its first element where it changed an arithmetic leaf of a bitwise operation, kept when smaller.
-(extern @timed (again sub:group->group p:group->group g:group) group)
-# p timed as n/run; a changed first element is counted in n/won and n/won/ORIGIN, the nodes it saved in n/gain, and gets origin n.
-(extern @timed (tag n:text p:group->group g:group) group)
-# p with origin n on every element, timed as pre/n/made (a pre-pass term, cand).
-(extern @timed (origin n:text p:group->group g:group) group)
-# The elements c holds for, each taken alone.
-(extern (filter c:term->num g:group) group)
-# Counts the elements for stats against the first element of the group variable r.
-(extern (label r:group g:group) group)
-# The group unchanged.
-(extern (id g:group) group)
-# One egglog round on all elements unioned: its extraction, timed as egglog/label.
-(extern @timed (egglog label:text g:group) group)
-# The first element proved minimal, else the input.
-(extern @timed (take_minimal g:group) group)
-# The end of a simplification: counts final/ORIGIN of the first element, the gains of the forms in it, and time/cut.
-(extern (settle g:group) group)
-# The empty group once the rewrites budget is used up, else the input.
-(extern (within g:group) group)
-# The end of the pre-pass from the input t0: counts the elements kept and gives them origins pre/NAME.
-(extern (pre_done t0:group g:group) group)
+# --- module group (the language, which every program opens)
+# on the whole group (group -> group): The elements c holds for, each taken alone.
+(extern (group.filter c:term->num g:group) group)
+# numbers of the whole group (group -> num): 1 when c holds for some element alone.
+(extern (group.any c:term->num g:group) num)
+# numbers of the whole group (group -> num): 1 when the group is not empty and c holds for each element alone.
+(extern (group.all c:term->num g:group) num)
+# one element of the group, or none (group -> term?): The element at position i, from 0; none past the last or for i inf.
+(extern (group.index i:num g:group) term?)
+# values: no parameters and no input: The empty group, a value.
+(extern (group.empty) group)
+# defined by def:
+(group.main g:group) term?
 
-# --- on each element (term -> term)
-# The polish p on the term, as a run of its own, kept when smaller.
-(extern @timed (polish p:group->group t:term) term)
-# Known-bits reasoning: bitwise operations on known bits as additions, low bits cut.
-(extern @timed (lowbits t:term) term)
-# Shifts written as masks, so regions become semi-linear.
-(extern @timed (unshift t:term) term)
-# The whole term replaced by a smaller T-function form.
-(extern @timed (tfunc_whole t:term) term)
-# p on the term, memoized in the scope by the term, p and the variables read, each result computed taking one from the rewrites budget; counted as n.
-(extern @timed (memo n:text p:group->group t:term) term)
-# p, counted as rewrite_top.
-(extern @timed (rewrite_top p:group->group t:term) term)
-# Each region of the term rebuilt in clusters of the leaves its terms use, each cluster by sub.
-(extern @timed (cluster_regions sub:group->group t:term) term)
-# cluster_regions, counted apart.
-(extern @timed (cluster_top sub:group->group t:term) term)
-# Arithmetic leaves of bitwise operations replaced by placeholders and related to the region, rebuilt by sub.
-(extern @timed (relate sub:group->group t:term) term)
-# Subterms replaced by smaller T-function forms.
-(extern @timed (tfunc t:term) term)
-# Operands of bitwise operations written alike, so regions share more leaves.
-(extern @timed (unify_operands t:term) term)
-# Sums of two products joined back into one product, proved and rebuilt by sub.
-(extern @timed (recombine sub:group->group t:term) term)
-# Constants of product factors cut below the other factor's trailing zeros, the cut factors rebuilt by sub.
-(extern @timed (cut_products sub:group->group t:term) term)
-# 2^k*(a ^ K) + c written as (2^k*a) ^ (2^k*K + c).
-(extern @timed (shifted_xor t:term) term)
-# The lowbits steps for rebuilt terms only, such as cut multipliers.
-(extern @timed (simplify_rebuilt t:term) term)
-# The end of a pre-pass rebuild: recombine and cut_products with sub, shifted_xor, then lowbits.
-(extern @timed (finish sub:group->group t:term) term)
-# Operands 2^k*a + c of bitwise operations split into high and low parts, rebuilt by sub.
-(extern @timed (halve sub:group->group t:term) term)
-# Bitwise operations with constants abstracted to variables, rebuilt by sub and put back.
-(extern @timed (over_const_bitwise sub:group->group t:term) term)
-# Shared bitwise subterms abstracted to variables, rebuilt by sub and put back.
-(extern @timed (over_shared_bitwise sub:group->group t:term) term)
-# Products abstracted to variables, rebuilt by sub and put back.
-(extern @timed (over_products sub:group->group t:term) term)
-# Rebuilds by sub by cases on one bit of a variable, undoing selections.
-(extern @timed (split_bits sub:group->group t:term) term)
-# Additions of 0 and multiplications by 1 dropped.
-(extern @timed (drop_identities t:term) term)
-# One rebuild without relate: lowbits, unshift, sub, cluster_regions with sub, tfunc.
-(extern @timed (rebuild sub:group->group t:term) term)
-# Complements pushed inward.
-(extern @timed (polish_push_not t:term) term)
-# Pairs of leaves rebuilt together with the constants by sub.
-(extern @timed (polish_join_constants sub:group->group t:term) term)
-# Leaves moved between linear groups, rebuilt by sub.
-(extern @timed (polish_join_linear sub:group->group t:term) term)
-# over_const_bitwise as a polish pass.
-(extern @timed (polish_over_const_bitwise sub:group->group t:term) term)
-# over_shared_bitwise as a polish pass.
-(extern @timed (polish_over_shared_bitwise sub:group->group t:term) term)
-# over_products as a polish pass.
-(extern @timed (polish_over_products sub:group->group t:term) term)
-# recombine, skipped where a product selects by one bit.
-(extern @timed (polish_recombine sub:group->group t:term) term)
-# Rebuilds by sub by cases on variable shift amounts, also proving the cases equal.
-(extern @timed (polish_shift_cases sub:group->group t:term) term)
-# Bitwise parts written as g(A) op h(B).
-(extern @timed (polish_decompose t:term) term)
-# Terms of one coefficient summed under it.
-(extern @timed (polish_factor t:term) term)
+# --- module pipe (the language, which every program opens)
+# on the whole group (group -> group): The group unchanged.
+(extern (pipe.id g:group) group)
+# on the whole group (group -> group): Every pipeline on the same input, their groups joined in order, repeats dropped.
+(extern (pipe.union p:group->group... g:group) group)
+# on the whole group (group -> group): The first result that is not empty and differs from the input, else the input.
+(extern @timed (pipe.first p:group->group... g:group) group)
+# on the whole group (group -> group): a where c holds for the input, else b.
+(extern @timed (pipe.if c:group->num a:group->group b:group->group g:group) group)
+# defined by def:
+(pipe.repeat_then n:num p:group->group rest:group->group g:group) group
+(pipe.repeat n:num p:group->group g:group) group
 
-# --- alternatives, on each element, none when no form is found (term -> term?)
-# p on a linear region.
-(extern @timed (simba p:group->group t:term) term?)
-# One bitwise term per block of at most 3 leaves of the conjunction basis.
-(extern @timed (small_blocks t:term) term?)
-# Block rebuild of a wide region.
-(extern @timed (wide_blocks t:term) term?)
-# Polynomial MBA: expanded over leaves rebuilt by sub, reduced and factored, its linear cofactors rebuilt by sub_region.
-(extern @timed (poly_mba sub:group->group sub_region:group->group t:term) term?)
-# The leaves the values do not depend on set to 0, then rebuilt by sub.
-(extern @timed (drop_unused sub:group->group t:term) term?)
-# Terms grouped by the leaves they use, each group rebuilt by sub.
-(extern @timed (clustered sub:group->group t:term) term?)
-# One term peeled off and the rest rebuilt by sub_region.
-(extern @timed (peel sub_region:group->group t:term) term?)
-# peel on the clustered form.
-(extern @timed (peel_clustered sub_region:group->group t:term) term?)
-# Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub.
-(extern @timed (semi_linear sub:group->group t:term) term?)
-# Rebuild from the region's values on {0,1}^n.
-(extern @timed (rebuild_values t:term) term?)
-# A common multiple c*(v_1 + ... + v_k) of close coefficients pulled out.
-(extern @timed (common_multiple t:term) term?)
-# Small multiples of zero relations between leaves added, then rebuilt.
-(extern @timed (related_leaves t:term) term?)
-# The whole region as one bitwise term.
-(extern @timed (one_wide_term t:term) term?)
+# --- module tuple (the language, which every program opens)
+# a form: the position i of the tuple t, a number written out, whose type is that of the position
+(tuple.index i t)
 
-# --- on each element, the result groups joined (term -> group)
-# The pre-pass p of the term, as a run of its own: the main rebuild, then those to union with it, by their sources.
-(extern @timed (prepass p:group->group t:term) group)
-# The term printed as infix and read back.
-(extern @timed (reprint t:term) group)
+# --- module num (the language, which every program opens)
+# operators, written between their operands (! before its one): a plus b.
+(extern (num.+ a:num b:num) num)
+# operators, written between their operands (! before its one): a minus b, at least 0.
+(extern (num.- a:num b:num) num)
+# operators, written between their operands (! before its one): a times b.
+(extern (num.* a:num b:num) num)
+# operators, written between their operands (! before its one): a divided by b, rounded down.
+(extern (num./ a:num b:num) num)
+# operators, written between their operands (! before its one): 1 when a is less than b.
+(extern (num.< a:num b:num) num)
+# operators, written between their operands (! before its one): 1 when a is at most b.
+(extern (num.<= a:num b:num) num)
+# operators, written between their operands (! before its one): 1 when a is greater than b.
+(extern (num.> a:num b:num) num)
+# operators, written between their operands (! before its one): 1 when a is at least b.
+(extern (num.>= a:num b:num) num)
+# operators, written between their operands (! before its one): 1 when a equals b.
+(extern (num.== a:num b:num) num)
+# operators, written between their operands (! before its one): 1 when a differs from b.
+(extern (num.!= a:num b:num) num)
+# operators, written between their operands (! before its one): 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
+(extern (num.&& a:num b:group->num...) num)
+# operators, written between their operands (! before its one): 1 when a or some b is not 0; each b is evaluated only while all before are 0.
+(extern (num.|| a:num b:group->num...) num)
+# operators, written between their operands (! before its one): 1 when a is 0.
+(extern (num.! a:num) num)
 
-# --- numbers of one term (term -> num)
-# The node count; (size (main r)) of the first element of the group variable r.
-(extern (size t:term) num)
-# The number of variables.
-(extern (vars t:term) num)
-# The depth of the tree.
-(extern (depth t:term) num)
-# The number of products.
-(extern (mul t:term) num)
-# The number of bitwise operations with a constant operand.
-(extern (bitconst t:term) num)
-# The number of arithmetic operations under a bitwise one.
-(extern (arith_in_bit t:term) num)
-# The number of shifts.
-(extern (shift t:term) num)
-# The number of divisions.
-(extern (div t:term) num)
-# 1 when the term is r, as in (same (main r) main); 0 when r is none.
-(extern (same r:term? t:term) num)
-# A shift, division or mulhi, and a rebuild by the pre-pass p larger than tiny_size.
-(extern (opaque p:group->group t:term) num)
-# Arithmetic or a constant directly under a bitwise operation.
-(extern (mixed t:term) num)
-# The pre-pass p changes it.
-(extern (rebuilds p:group->group t:term) num)
-# At most tiny_size nodes.
-(extern (tiny t:term) num)
-# At most split_size nodes.
-(extern (fits_split t:term) num)
-# The whole term has a smaller T-function form.
-(extern (replaceable t:term) num)
-# It is a linear region without leaves.
-(extern (no_leaves t:term) num)
-# It is a linear region of more than max_leaves leaves.
-(extern (wide t:term) num)
-# It has a bitwise operation with a constant operand.
-(extern (const_bitwise t:term) num)
+# --- module io (the language, which every program opens)
+# no result: run for what they do, the input passing on: The values x written to stderr, separated by spaces.
+(extern (io.print x:any...))
+# no result: run for what they do, the input passing on: Nothing when c is not 0; else the run ends with the error msg.
+(extern (io.assert c:num msg:text))
 
-# --- numbers of the whole group (group -> num)
-# 1 when c holds for some element alone.
-(extern (any c:term->num g:group) num)
-# 1 when the group is not empty and c holds for each element alone.
-(extern (all c:term->num g:group) num)
-# Some element is proved minimal (with prove_minimal on).
-(extern (minimal g:group) num)
+# --- module time (the language, which every program opens)
+# values: no parameters and no input: The time in ms since the process started, which time_limit is compared with.
+(extern (time.clock) num)
 
-# --- one element of the group, or none (group -> term?)
-# The element at position i, from 0; none past the last or for i inf.
-(extern (index i:num g:group) term?)
+# --- module term (the host's element type, which every program opens)
+# numbers of one term (term -> num): The node count; (size (main r)) of the first element of the group variable r.
+(extern (term.size t:term) num)
+# numbers of one term (term -> num): The number of variables.
+(extern (term.vars t:term) num)
+# numbers of one term (term -> num): The depth of the tree.
+(extern (term.depth t:term) num)
+# numbers of one term (term -> num): The number of products.
+(extern (term.mul t:term) num)
+# numbers of one term (term -> num): The number of bitwise operations with a constant operand.
+(extern (term.bitconst t:term) num)
+# numbers of one term (term -> num): The number of arithmetic operations under a bitwise one.
+(extern (term.arith_in_bit t:term) num)
+# numbers of one term (term -> num): The number of shifts.
+(extern (term.shift t:term) num)
+# numbers of one term (term -> num): The number of divisions.
+(extern (term.div t:term) num)
+# numbers of one term (term -> num): 1 when the term is r, as in (same (main r) main); 0 when r is none.
+(extern (term.same r:term? t:term) num)
+# a group read from a text (text -> group): The expression s, infix or an egglog term, read in the type num_type: a group of one term.
+(extern (term.parse s:text) group)
+# texts of one term (term -> text): The term as infix, its constants written as the type num_type prints them.
+(extern (term.show t:term) text)
 
-# --- a group read from a text (text -> group)
-# The expression s, infix or an egglog term, read in the type num_type: a group of one term.
-(extern (parse s:text) group)
-
-# --- texts of one term (term -> text)
-# The term as infix, its constants written as the type num_type prints them.
-(extern (show t:term) text)
-
-# --- tuples (group -> (A, B, ...))
-# The group p gives, and which passes gave a form a choice among forms kept while p ran: 1 for clustered, 2 for wide_blocks, added.
-(extern (used p:group->group g:group) (group, num))
-
-# --- operators, written between their operands (! before its one)
-# a plus b.
-(extern (+ a:num b:num) num)
-# a minus b, at least 0.
-(extern (- a:num b:num) num)
-# a times b.
-(extern (* a:num b:num) num)
-# a divided by b, rounded down.
-(extern (/ a:num b:num) num)
-# 1 when a is less than b.
-(extern (< a:num b:num) num)
-# 1 when a is at most b.
-(extern (<= a:num b:num) num)
-# 1 when a is greater than b.
-(extern (> a:num b:num) num)
-# 1 when a is at least b.
-(extern (>= a:num b:num) num)
-# 1 when a equals b.
-(extern (== a:num b:num) num)
-# 1 when a differs from b.
-(extern (!= a:num b:num) num)
-# 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
-(extern (&& a:num b:group->num...) num)
-# 1 when a or some b is not 0; each b is evaluated only while all before are 0.
-(extern (|| a:num b:group->num...) num)
-# 1 when a is 0.
-(extern (! a:num) num)
-
-# --- no result: run for what they do, the input passing on
-# Nothing when c is not 0; else the run ends with the error msg.
-(extern (assert c:num msg:text))
-# The values x written to stderr, separated by spaces.
-(extern (print x:any...))
-
-# --- values: no parameters and no input
-# The empty group, a value.
-(extern (empty) group)
-# The time in ms since the process started, which time_limit is compared with.
-(extern (clock) num)
-
-# --- defined by def in src/default.pipe
-(fix_then n:num p:group->group rest:group->group g:group) group
-(wins n:num p:group->group g:group) group
-(prepass_steps g:group) group
-(polish_steps g:group) group
-(rewrite g:group) group
-(simba_steps g:group) group
-(cofactor_steps g:group) group
-(check_limits g:group) group
-(fix n:num p:group->group g:group) group
-(smaller n:text p:group->group g:group) group
-(clustered_bit u:num) num
-(wide_bit u:num) num
-(cand enabled:num n:text p:group->group g:group) group
-(later seen:group->group g:group) group
-(first_round seen:group->group g:group) group
-(smallest_first low:group g:group) group
-(pipeline g:group) group
-(simplify g:group) group
-(rebuild_main g:group) group
-(rebuild_plain g:group) group
-(gates g:group) group
-(region_steps wide_term:group->group g:group) group
+# --- module mba (the library of the simplification, which (import "mba") reads)
+# on the whole group (group -> group): Every pipeline on the same input, then the k smallest of their elements, at least 1.
+(extern @timed (mba.best k:num p:group->group... g:group) group)
+# on the whole group (group -> group): a, and where c holds for its result, b on the same input, taken when no larger.
+(extern @timed (mba.retry c:group->num a:group->group b:group->group g:group) group)
+# on the whole group (group -> group): p on one shared context of memos; a scope.
+(extern @timed (mba.scope p:group->group g:group) group)
+# on the whole group (group -> group): Each element that is a linear region rebuilt by p with its atom leaves rebuilt by sub, else its operands rebuilt by sub.
+(extern @timed (mba.regions sub:group->group p:group->group g:group) group)
+# on the whole group (group -> group): p, then sub on its first element where it changed an arithmetic leaf of a bitwise operation, kept when smaller.
+(extern @timed (mba.again sub:group->group p:group->group g:group) group)
+# on the whole group (group -> group): p timed as n/run; a changed first element is counted in n/won and n/won/ORIGIN, the nodes it saved in n/gain, and gets origin n.
+(extern @timed (mba.tag n:text p:group->group g:group) group)
+# on the whole group (group -> group): p with origin n on every element, timed as pre/n/made (a pre-pass term, cand).
+(extern @timed (mba.origin n:text p:group->group g:group) group)
+# on the whole group (group -> group): Counts the elements for stats against the first element of the group variable r.
+(extern (mba.label r:group g:group) group)
+# on the whole group (group -> group): One egglog round on all elements unioned: its extraction, timed as egglog/label.
+(extern @timed (mba.egglog label:text g:group) group)
+# on the whole group (group -> group): The first element proved minimal, else the input.
+(extern @timed (mba.take_minimal g:group) group)
+# on the whole group (group -> group): The end of a simplification: counts final/ORIGIN of the first element, the gains of the forms in it, and time/cut.
+(extern (mba.settle g:group) group)
+# on the whole group (group -> group): The empty group once the rewrites budget is used up, else the input.
+(extern (mba.within g:group) group)
+# on the whole group (group -> group): The end of the pre-pass from the input t0: counts the elements kept and gives them origins pre/NAME.
+(extern (mba.pre_done t0:group g:group) group)
+# on each element (term -> term): The polish p on the term, as a run of its own, kept when smaller.
+(extern @timed (mba.polish p:group->group t:term) term)
+# on each element (term -> term): Known-bits reasoning: bitwise operations on known bits as additions, low bits cut.
+(extern @timed (mba.lowbits t:term) term)
+# on each element (term -> term): Shifts written as masks, so regions become semi-linear.
+(extern @timed (mba.unshift t:term) term)
+# on each element (term -> term): The whole term replaced by a smaller T-function form.
+(extern @timed (mba.tfunc_whole t:term) term)
+# on each element (term -> term): p on the term, memoized in the scope by the term, p and the variables read, each result computed taking one from the rewrites budget; counted as n.
+(extern @timed (mba.memo n:text p:group->group t:term) term)
+# on each element (term -> term): p, counted as rewrite_top.
+(extern @timed (mba.rewrite_top p:group->group t:term) term)
+# on each element (term -> term): Each region of the term rebuilt in clusters of the leaves its terms use, each cluster by sub.
+(extern @timed (mba.cluster_regions sub:group->group t:term) term)
+# on each element (term -> term): cluster_regions, counted apart.
+(extern @timed (mba.cluster_top sub:group->group t:term) term)
+# on each element (term -> term): Arithmetic leaves of bitwise operations replaced by placeholders and related to the region, rebuilt by sub.
+(extern @timed (mba.relate sub:group->group t:term) term)
+# on each element (term -> term): Subterms replaced by smaller T-function forms.
+(extern @timed (mba.tfunc t:term) term)
+# on each element (term -> term): Operands of bitwise operations written alike, so regions share more leaves.
+(extern @timed (mba.unify_operands t:term) term)
+# on each element (term -> term): Sums of two products joined back into one product, proved and rebuilt by sub.
+(extern @timed (mba.recombine sub:group->group t:term) term)
+# on each element (term -> term): Constants of product factors cut below the other factor's trailing zeros, the cut factors rebuilt by sub.
+(extern @timed (mba.cut_products sub:group->group t:term) term)
+# on each element (term -> term): 2^k*(a ^ K) + c written as (2^k*a) ^ (2^k*K + c).
+(extern @timed (mba.shifted_xor t:term) term)
+# on each element (term -> term): The lowbits steps for rebuilt terms only, such as cut multipliers.
+(extern @timed (mba.simplify_rebuilt t:term) term)
+# on each element (term -> term): The end of a pre-pass rebuild: recombine and cut_products with sub, shifted_xor, then lowbits.
+(extern @timed (mba.finish sub:group->group t:term) term)
+# on each element (term -> term): Operands 2^k*a + c of bitwise operations split into high and low parts, rebuilt by sub.
+(extern @timed (mba.halve sub:group->group t:term) term)
+# on each element (term -> term): Bitwise operations with constants abstracted to variables, rebuilt by sub and put back.
+(extern @timed (mba.over_const_bitwise sub:group->group t:term) term)
+# on each element (term -> term): Shared bitwise subterms abstracted to variables, rebuilt by sub and put back.
+(extern @timed (mba.over_shared_bitwise sub:group->group t:term) term)
+# on each element (term -> term): Products abstracted to variables, rebuilt by sub and put back.
+(extern @timed (mba.over_products sub:group->group t:term) term)
+# on each element (term -> term): Rebuilds by sub by cases on one bit of a variable, undoing selections.
+(extern @timed (mba.split_bits sub:group->group t:term) term)
+# on each element (term -> term): Additions of 0 and multiplications by 1 dropped.
+(extern @timed (mba.drop_identities t:term) term)
+# on each element (term -> term): One rebuild without relate: lowbits, unshift, sub, cluster_regions with sub, tfunc.
+(extern @timed (mba.rebuild sub:group->group t:term) term)
+# on each element (term -> term): Complements pushed inward.
+(extern @timed (mba.polish_push_not t:term) term)
+# on each element (term -> term): Pairs of leaves rebuilt together with the constants by sub.
+(extern @timed (mba.polish_join_constants sub:group->group t:term) term)
+# on each element (term -> term): Leaves moved between linear groups, rebuilt by sub.
+(extern @timed (mba.polish_join_linear sub:group->group t:term) term)
+# on each element (term -> term): over_const_bitwise as a polish pass.
+(extern @timed (mba.polish_over_const_bitwise sub:group->group t:term) term)
+# on each element (term -> term): over_shared_bitwise as a polish pass.
+(extern @timed (mba.polish_over_shared_bitwise sub:group->group t:term) term)
+# on each element (term -> term): over_products as a polish pass.
+(extern @timed (mba.polish_over_products sub:group->group t:term) term)
+# on each element (term -> term): recombine, skipped where a product selects by one bit.
+(extern @timed (mba.polish_recombine sub:group->group t:term) term)
+# on each element (term -> term): Rebuilds by sub by cases on variable shift amounts, also proving the cases equal.
+(extern @timed (mba.polish_shift_cases sub:group->group t:term) term)
+# on each element (term -> term): Bitwise parts written as g(A) op h(B).
+(extern @timed (mba.polish_decompose t:term) term)
+# on each element (term -> term): Terms of one coefficient summed under it.
+(extern @timed (mba.polish_factor t:term) term)
+# alternatives, on each element, none when no form is found (term -> term?): p on a linear region.
+(extern @timed (mba.simba p:group->group t:term) term?)
+# alternatives, on each element, none when no form is found (term -> term?): One bitwise term per block of at most 3 leaves of the conjunction basis.
+(extern @timed (mba.small_blocks t:term) term?)
+# alternatives, on each element, none when no form is found (term -> term?): Block rebuild of a wide region.
+(extern @timed (mba.wide_blocks t:term) term?)
+# alternatives, on each element, none when no form is found (term -> term?): Polynomial MBA: expanded over leaves rebuilt by sub, reduced and factored, its linear cofactors rebuilt by sub_region.
+(extern @timed (mba.poly_mba sub:group->group sub_region:group->group t:term) term?)
+# alternatives, on each element, none when no form is found (term -> term?): The leaves the values do not depend on set to 0, then rebuilt by sub.
+(extern @timed (mba.drop_unused sub:group->group t:term) term?)
+# alternatives, on each element, none when no form is found (term -> term?): Terms grouped by the leaves they use, each group rebuilt by sub.
+(extern @timed (mba.clustered sub:group->group t:term) term?)
+# alternatives, on each element, none when no form is found (term -> term?): One term peeled off and the rest rebuilt by sub_region.
+(extern @timed (mba.peel sub_region:group->group t:term) term?)
+# alternatives, on each element, none when no form is found (term -> term?): peel on the clustered form.
+(extern @timed (mba.peel_clustered sub_region:group->group t:term) term?)
+# alternatives, on each element, none when no form is found (term -> term?): Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub.
+(extern @timed (mba.semi_linear sub:group->group t:term) term?)
+# alternatives, on each element, none when no form is found (term -> term?): Rebuild from the region's values on {0,1}^n.
+(extern @timed (mba.rebuild_values t:term) term?)
+# alternatives, on each element, none when no form is found (term -> term?): A common multiple c*(v_1 + ... + v_k) of close coefficients pulled out.
+(extern @timed (mba.common_multiple t:term) term?)
+# alternatives, on each element, none when no form is found (term -> term?): Small multiples of zero relations between leaves added, then rebuilt.
+(extern @timed (mba.related_leaves t:term) term?)
+# alternatives, on each element, none when no form is found (term -> term?): The whole region as one bitwise term.
+(extern @timed (mba.one_wide_term t:term) term?)
+# on each element, the result groups joined (term -> group): The pre-pass p of the term, as a run of its own: the main rebuild, then those to union with it, by their sources.
+(extern @timed (mba.prepass p:group->group t:term) group)
+# on each element, the result groups joined (term -> group): The term printed as infix and read back.
+(extern @timed (mba.reprint t:term) group)
+# numbers of one term (term -> num): A shift, division or mulhi, and a rebuild by the pre-pass p larger than tiny_size.
+(extern (mba.opaque p:group->group t:term) num)
+# numbers of one term (term -> num): Arithmetic or a constant directly under a bitwise operation.
+(extern (mba.mixed t:term) num)
+# numbers of one term (term -> num): The pre-pass p changes it.
+(extern (mba.rebuilds p:group->group t:term) num)
+# numbers of one term (term -> num): At most tiny_size nodes.
+(extern (mba.tiny t:term) num)
+# numbers of one term (term -> num): At most split_size nodes.
+(extern (mba.fits_split t:term) num)
+# numbers of one term (term -> num): The whole term has a smaller T-function form.
+(extern (mba.replaceable t:term) num)
+# numbers of one term (term -> num): It is a linear region without leaves.
+(extern (mba.no_leaves t:term) num)
+# numbers of one term (term -> num): It is a linear region of more than max_leaves leaves.
+(extern (mba.wide t:term) num)
+# numbers of one term (term -> num): It has a bitwise operation with a constant operand.
+(extern (mba.const_bitwise t:term) num)
+# numbers of the whole group (group -> num): Some element is proved minimal (with prove_minimal on).
+(extern (mba.minimal g:group) num)
+# tuples (group -> (A, B, ...)): The group p gives, and which passes gave a form a choice among forms kept while p ran: 1 for clustered, 2 for wide_blocks, added.
+(extern (mba.used p:group->group g:group) (group, num))
+# defined by def:
+(mba.repeat_smaller n:num p:group->group g:group) group
+(mba.prepass_steps g:group) group
+(mba.polish_steps g:group) group
+(mba.rewrite g:group) group
+(mba.simba_steps g:group) group
+(mba.cofactor_steps g:group) group
+(mba.check_limits g:group) group
+(mba.smaller n:text p:group->group g:group) group
+(mba.clustered_bit u:num) num
+(mba.wide_bit u:num) num
+(mba.cand enabled:num n:text p:group->group g:group) group
+(mba.later seen:group->group g:group) group
+(mba.first_round seen:group->group g:group) group
+(mba.smallest_first low:group g:group) group
+(mba.pipeline g:group) group
+(mba.simplify g:group) group
+(mba.rebuild_main g:group) group
+(mba.rebuild_plain g:group) group
+(mba.gates g:group) group
+(mba.region_steps wide_term:group->group g:group) group
 ==== stderr

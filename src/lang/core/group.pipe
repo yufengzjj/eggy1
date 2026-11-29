@@ -1,0 +1,20 @@
+# The module group: the language's functions of groups, ordered sets of terms
+# (docs/lang-lib/builtins.md). Every program opens it.
+
+# The elements c holds for, each taken alone.
+(extern (filter c:term->num g:group) group)
+
+# 1 when c holds for some element alone.
+(extern (any c:term->num g:group) num)
+
+# 1 when the group is not empty and c holds for each element alone.
+(extern (all c:term->num g:group) num)
+
+# The empty group, a value.
+(extern (empty) group)
+
+# The element at position i, from 0; none past the last or for i inf.
+(extern (index i:num g:group) term?)
+
+# The first element of the group g; none for an empty group.
+(def @inline (main g) (group.index 0 g))

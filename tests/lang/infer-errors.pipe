@@ -1,59 +1,59 @@
 # A parameter type that no use fixes, or that two uses disagree on, is an error.
-(import "default")
+(import "mba")
 (def @inline (f t:term p:group->group) t | p)
 
 # expect warning: (def @inline (f t p) ...) is never used: it runs only where a later item calls it
 
 # ---
-(import "default")
+(import "mba")
 (def (k g) g)
 
 # expect error: def (k g): cannot infer the type of g in k: write g:TYPE
 
 # ---
-(import "default")
+(import "mba")
 (def (f p g) g | p | rewrite)
 
 # expect error: def (f p g): cannot infer the type of p in f: write p:TYPE
 
 # ---
-(import "default")
+(import "mba")
 (def (f p q) p | q)
 
 # expect error: def (f p q): cannot infer the type of p in f: write p:TYPE
 
 # ---
-(import "default")
+(import "mba")
 (def (f n p) rewrites = n | p)
 
 # expect error: def (f n p): cannot infer the type of p in f: write p:TYPE
 
 # ---
-(import "default")
+(import "mba")
 (def (f g) g | (best 1 g))
 
 # expect error: def (f g): parameter g is used as a group or a term and as a step g
 
 # ---
-(import "default")
+(import "mba")
 (def (f p) (best 1 p) | (filter p))
 
 # expect error: def (f p): parameter p is used as term->num and as group->group
 
 # ---
-(import "default")
+(import "mba")
 (def (f p) id | p | (filter (same (main p))))
 
 # expect error: def (f p): parameter p is used as a group or a term and as a step p
 
 # ---
-(import "default")
+(import "mba")
 (def (f r) r | (tag r id))
 
 # expect error: def (f r): tag takes g:group; its input here is a text: (tag n:text p:group->group g:group) group
 
 # ---
-(import "default")
+(import "mba")
 (def (f p q) q | (best 1 p) | p | lowbits | (filter p))
 
 # expect error: def (f p q): parameter p is used as term->num and as group->group

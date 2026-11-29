@@ -1,6 +1,6 @@
-# The smallest element seen, kept in a group variable after each step (as default.pipe's pipeline does), and smallest_first.
-(import "default")
-num_type = u32
+# The smallest element seen, kept in a group variable after each step (as mba.pipe's pipeline does), and smallest_first.
+(import "mba")
+mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
 xor = (parse "x ^ y")
 (def (seen_low) s = id | low = empty | rewrite | low = (newest = id | low | (best 1 id newest)) | s | (smallest_first low))

@@ -15,8 +15,12 @@ impl Passes {
 
     /// `warnings` with what each function's body uses (`uses`).
     pub(crate) fn warnings_of(&self, all: &[(String, super::check::Uses)]) -> Vec<String> {
+        parsing(&mut self.globals.clone(), || self.warnings_here(all))
+    }
+
+    fn warnings_here(&self, all: &[(String, super::check::Uses)]) -> Vec<String> {
         let mut out = Vec::new();
-        let globals = parsing(&mut self.globals.clone(), var_names);
+        let globals = var_names();
         for (name, uses) in all {
             let mut unread: Vec<&String> = uses.bound.iter().filter(|r| !uses.reads.contains(r) && !r.contains('#')).collect();
             unread.dedup();
@@ -27,7 +31,7 @@ impl Passes {
             out.extend(uses.idle_assign.iter().map(|t| format!("{name}: {t} ends its sequence and changes nothing")));
             out.extend(uses.reassigned.iter().map(|v| format!("{name}: {v} is assigned again before anything reads it")));
             out.extend(uses.dropping.iter().map(|v| format!("{name}: {v} does not use its input; the value of the step before is dropped")));
-            let params = self.defs.iter().find(|d| d.name == *name).map_or_else(Vec::new, |d| d.bound());
+            let params = self.defs.iter().find(|d| d.is(name)).map_or_else(Vec::new, |d| d.bound());
             let mut locals: Vec<&String> = uses.bound.iter().filter(|r| !params.contains(r)).collect();
             locals.sort();
             locals.dedup();
@@ -37,22 +41,23 @@ impl Passes {
                 }
             }
         }
-        let known = |n: &str| globals.iter().copied().filter(|g| *g != n && !self.unread_globals().contains(g)).collect::<Vec<_>>();
-        out.extend(self.unread_globals().into_iter().map(|n| unknown(format!("{n} is defined and never read"), n, known(n))));
+        let unread = self.unread_globals();
+        let known = |n: &str| globals.iter().copied().filter(|g| *g != n && !unread.iter().any(|u| u == g)).collect::<Vec<_>>();
+        out.extend(unread.iter().map(|n| unknown(format!("{n} is defined and never read"), n, known(n))));
         out
     }
 
-    /// The variables the program defines past `default` that neither the Rust code nor any
-    /// pipeline or top-level step reads.
-    pub(crate) fn unread_globals(&self) -> Vec<&'static str> {
-        let defined: Vec<usize> = self.globals[self.default_globals..].iter().copied().filter(|i| *i >= RUST_VARS).collect();
+    /// The variables the program defines past `mba` that neither the Rust code nor any
+    /// pipeline or top-level step reads, as the program writes them.
+    pub(crate) fn unread_globals(&self) -> Vec<String> {
+        let defined: Vec<usize> = self.globals.vars[self.default_globals..].iter().copied().filter(|i| *i >= RUST_VARS).collect();
         if defined.is_empty() {
             return Vec::new();
         }
         let mut text: Vec<String> = self.program.iter().map(|t| if let Pipe::Bind(Slot::Global(_), v) = &t.pipe { show(v) } else { show(&t.pipe) }).collect();
         text.extend(self.defs.iter().map(|d| show_def(d)));
-        let words: std::collections::HashSet<&str> = text.iter().flat_map(|t| t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))).collect();
-        defined.into_iter().map(|i| var(i).name).filter(|n| !words.contains(n)).collect()
+        let words: std::collections::HashSet<&str> = text.iter().flat_map(|t| t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))).collect();
+        defined.into_iter().map(|i| var(i).shown()).filter(|n| !words.contains(n.as_str())).collect()
     }
 }
 
@@ -61,9 +66,13 @@ fn near(r: &str, g: &str) -> bool {
     typo_distance(r, g).is_some()
 }
 
-/// The error `said` about the unknown name `n`, with `; did you mean X?` for the nearest of
-/// `known` it may be a typo of.
+/// The error `said` about the unknown name `n`, with the module that has it where the program
+/// does not open it (`names::Space::hint`), else `; did you mean X?` for the nearest of `known`
+/// it may be a typo of.
 pub fn unknown<'k>(said: String, n: &str, known: impl IntoIterator<Item = &'k str>) -> String {
+    if let Some(h) = super::names::with(|s| s.hint(n)) {
+        return format!("{said}; {h}");
+    }
     let best = known.into_iter().filter_map(|g| typo_distance(n, g).map(|d| (d, g))).min_by_key(|(d, _)| *d);
     match best {
         Some((_, g)) => format!("{said}; did you mean {g}?"),

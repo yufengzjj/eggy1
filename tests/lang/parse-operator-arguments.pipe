@@ -1,19 +1,19 @@
 # An argument is one item, an operator expression too: (filter size < 5) is (filter (size < 5)).
-(import "default")
-num_type = u32
-restarts = 1
+(import "mba")
+mba.num_type = u32
+mba.restarts = 1
 sub = (parse "(x | y) - (x & y)")
 (def (c1) main | (union id rewrite) | (filter size < 5))
 sub | c1 | r = id | (print "(filter size < 5):" r)
 (def (c2) main | (union id rewrite) | (filter size > 5 && size < 7 || size == 3))
 sub | c2 | r = id | (print "the whole expression:" r)
-(def (c3) main | (fix 2 + 1 rewrite))
-sub | c3 | r = id | (print "(fix 2 + 1 rewrite):" r)
-(def (c4) main | (fix 1 - 1 rewrite))
-sub | c4 | r = id | (print "(fix 1 - 1 rewrite):" r)
+(def (c3) main | (repeat 2 + 1 rewrite))
+sub | c3 | r = id | (print "(repeat 2 + 1 rewrite):" r)
+(def (c4) main | (repeat 1 - 1 rewrite))
+sub | c4 | r = id | (print "(repeat 1 - 1 rewrite):" r)
 (def (again_rw) rewrite)
-(def (c5) main | (fix restarts - 1 again_rw))
-sub | c5 | r = id | (print "(fix restarts - 1 again_rw):" r)
+(def (c5) main | (repeat restarts - 1 again_rw))
+sub | c5 | r = id | (print "(repeat restarts - 1 again_rw):" r)
 (def (f n p) (if (n == 3) p id))
 (def (c6) main | (f size / 2 rewrite))
 sub | c6 | r = id | (print "(f size / 2 rewrite):" r)
@@ -23,9 +23,9 @@ sub | c7 | r = id | (print "(f size / 3 rewrite):" r)
 
 # expect stderr: (filter size < 5): (x ^ y)
 # expect stderr: the whole expression: (x ^ y)
-# expect stderr: (fix 2 + 1 rewrite): (x ^ y)
-# expect stderr: (fix 1 - 1 rewrite): ((x | y) - (x & y))
-# expect stderr: (fix restarts - 1 again_rw): ((x | y) - (x & y))
+# expect stderr: (repeat 2 + 1 rewrite): (x ^ y)
+# expect stderr: (repeat 1 - 1 rewrite): ((x | y) - (x & y))
+# expect stderr: (repeat restarts - 1 again_rw): ((x | y) - (x & y))
 # expect stderr: (f size / 2 rewrite): (x ^ y)
 # expect stderr: (f size / 3 rewrite): ((x | y) - (x & y))
 # expect stderr: (f n:num p:group->group g:group) group
@@ -33,10 +33,10 @@ sub | c7 | r = id | (print "(f size / 3 rewrite):" r)
 
 # ---
 # Printed back with the expression arguments in parentheses.
-(import "default")
-(def (k) main | split_runs = ((filter size > 0 && !mixed) | (fix restarts - 1 rewrite) | main | size))
-restarts = 2
+(import "mba")
+(def (k) main | split_runs = ((filter size > 0 && !mixed) | (repeat restarts - 1 rewrite) | main | size))
+mba.restarts = 2
 (parse "x") | k
 
-# expect warning: k: split_runs = ((filter (size > 0 && !mixed)) | (fix (restarts - 1) rewrite) | main | size) ends its sequence and changes nothing
+# expect warning: k: split_runs = ((filter (size > 0 && !mixed)) | (repeat (restarts - 1) rewrite) | main | size) ends its sequence and changes nothing
 # expect value: group [(Var "x")]

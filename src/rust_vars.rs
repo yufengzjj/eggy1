@@ -10,7 +10,7 @@ macro_rules! inner {
         /// input, one of several alternatives gives no form; a built-in of the name or a step
         /// inside one. `stats` and `--passes off=` name them so.
         pub const INNER: [&str; [$($name),*].len()] = [$($name),*];
-        /// The switch of each `INNER` pass, `use_NAME`, which `default.pipe` defines.
+        /// The switch of each `INNER` pass, `use_NAME`, which `mba.pipe` defines.
         pub const INNER_VARS: [&str; INNER.len()] = [$(concat!("use_", $name)),*];
     };
 }
@@ -60,7 +60,7 @@ pub const FLAGS: [&str; 3] = ["rerun_input", "prove_minimal", "relate_parts"];
 
 macro_rules! limits {
     ($($(#[doc = $doc:literal])* $id:ident $name:literal;)*) => {
-        /// Numeric limits and constants of the passes, defined in `default.pipe`.
+        /// Numeric limits and constants of the passes, defined in `mba.pipe`.
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub enum Limit {
             $($(#[doc = $doc])* $id,)*
@@ -381,6 +381,12 @@ pub(crate) const fn rust_var(i: usize) -> (&'static str, VarKind) {
     }
 }
 
+/// The module of the variable at position `i` below `RUST_VARS`: `time` for the deadline, which
+/// the language defines, `mba` for the others.
+pub(crate) const fn rust_module(i: usize) -> &'static str {
+    if i == DEADLINE { "time" } else { "mba" }
+}
+
 /// The name of the numeric type `num_type` holds on this thread.
 pub fn num_type() -> &'static str {
     NUM_TYPES.get(get(NUM_TYPE) as usize).copied().unwrap_or(NUM_TYPES[0])
@@ -402,7 +408,7 @@ pub fn limit_u32(l: Limit) -> u32 {
     read(LIMIT0 + l as usize).min(u32::MAX as u64) as u32
 }
 
-/// `f` after the program `(import "default")`, for code called outside any pipeline: there
+/// `f` after the program `(import "mba")`, for code called outside any pipeline: there
 /// every variable is `inf`.
 #[cfg(test)]
 pub(crate) fn in_default_run<R>(f: impl FnOnce() -> R) -> R {

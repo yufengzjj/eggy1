@@ -2,7 +2,7 @@
 //! dynamically scoped by shallow binding, the budgets and the deadline, and the reads the memos
 //! record.
 
-use super::host::{DEFAULT, LIMIT0, RUST_VARS, SETTING0, is_unread, rust_var};
+use super::host::{DEFAULT, LIMIT0, RUST_VARS, SETTING0, is_unread, rust_module, rust_var};
 
 /// How the Rust code uses a variable, which decides how a binding combines with the outer
 /// ones.
@@ -34,7 +34,20 @@ pub enum VarKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Var {
     pub name: &'static str,
+    pub module: &'static str,
     pub kind: VarKind,
+}
+
+impl Var {
+    /// `MODULE.NAME`.
+    pub fn full(&self) -> String {
+        super::names::full(self.module, self.name)
+    }
+
+    /// The name as the parse under way writes it (`names::shown`).
+    pub fn shown(&self) -> String {
+        super::names::shown(self.module, self.name)
+    }
 }
 
 /// The read bit that stands for all the `LIMITS` (`limits_key`).
@@ -79,11 +92,11 @@ pub fn kind(i: usize) -> VarKind {
     if i < RUST_VARS { rust_var(i).1 } else { VarKind::Global }
 }
 
-/// The names of the variables past `RUST_VARS`, in the order the source files first defined
-/// them in this process; each keeps its position.
-static GLOBALS: std::sync::RwLock<Vec<&'static str>> = std::sync::RwLock::new(Vec::new());
+/// The modules and names of the variables past `RUST_VARS`, in the order the source files
+/// first defined them in this process; each keeps its position.
+static GLOBALS: std::sync::RwLock<Vec<(&'static str, &'static str)>> = std::sync::RwLock::new(Vec::new());
 
-/// The position in `GLOBALS` of each name, written with it.
+/// The position in `GLOBALS` of each full name.
 static GLOBAL_INDEX: std::sync::LazyLock<std::sync::RwLock<super::host::FastMap<&'static str, usize>>> = std::sync::LazyLock::new(Default::default);
 
 /// The number of variables with a position so far.
@@ -93,82 +106,104 @@ fn count() -> usize {
 
 /// The variable at position `i`.
 pub fn var(i: usize) -> Var {
-    let name = if i < RUST_VARS { rust_var(i).0 } else { GLOBALS.read().unwrap()[i - RUST_VARS] };
-    Var { name, kind: kind(i) }
+    let (module, name) = if i < RUST_VARS { (rust_module(i), rust_var(i).0) } else { GLOBALS.read().unwrap()[i - RUST_VARS] };
+    Var { name, module, kind: kind(i) }
+}
+
+/// What a parse defines that its later items and the runs of its program read: the variables
+/// the source files define, by position, and the modules (`names::Space`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Parsed {
+    pub vars: Vec<usize>,
+    pub space: super::names::Space,
 }
 
 thread_local! {
-    /// The variables past `RUST_VARS` that the source files of the parse under way on this
-    /// thread define (`Passes::globals`), while one is.
-    pub(crate) static PARSED: std::cell::RefCell<Option<Vec<usize>>> = const { std::cell::RefCell::new(None) };
+    /// What the parse under way on this thread defines (`Passes::globals`), while one is.
+    pub(crate) static PARSED: std::cell::RefCell<Option<Parsed>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The position of the variable `name` that `default.pipe` or the source files of the parse
-/// under way define.
-pub fn var_index(name: &str) -> Option<usize> {
-    let i = match RUST_INDEX.get(name) {
-        Some(i) => *i,
-        None => {
-            defaults_read();
-            global_position(name)?
-        }
-    };
+/// The position of the variable the name `w` stands for (`names::resolve`) where the source
+/// files of the parse under way, else `mba.pipe`, define it.
+pub fn var_index(w: &str) -> Option<usize> {
     defaults_read();
-    match PARSED.with(|p| p.borrow().as_ref().map(|g| g.contains(&i))) {
-        Some(found) => found.then_some(i),
-        None => DEFAULT.0.globals.contains(&i).then_some(i),
+    let i = position(&super::names::resolve(w)?)?;
+    is_defined(i).then_some(i)
+}
+
+/// Whether the parse under way, else `mba.pipe`, defines the variable at `i`.
+pub(crate) fn is_defined(i: usize) -> bool {
+    match PARSED.with(|p| p.borrow().as_ref().map(|g| g.vars.contains(&i))) {
+        Some(found) => found,
+        None => DEFAULT.0.globals.vars.contains(&i),
     }
 }
 
-/// The position of the variable `name` the Rust code reads, defined or not.
-pub(crate) fn rust_index(name: &str) -> Option<usize> {
-    RUST_INDEX.get(name).copied()
+/// The position of the variable of the full name `f`, defined or not.
+pub(crate) fn position(f: &str) -> Option<usize> {
+    RUST_INDEX.get(f).copied().or_else(|| global_position(f))
 }
 
-/// The positions of the variables the Rust code reads, by name.
-static RUST_INDEX: std::sync::LazyLock<super::host::FastMap<&'static str, usize>> = std::sync::LazyLock::new(|| (0..RUST_VARS).rev().map(|i| (rust_var(i).0, i)).collect());
-
-/// The position of the variable past `RUST_VARS` named `name`, whichever source file defined it.
-fn global_position(name: &str) -> Option<usize> {
-    Some(*GLOBAL_INDEX.read().unwrap().get(name)? + RUST_VARS)
+/// The position of the variable of the full name `f` the Rust code reads, defined or not.
+pub(crate) fn rust_index(f: &str) -> Option<usize> {
+    RUST_INDEX.get(f).copied()
 }
 
-/// Whether the parse under way has defined the variable `name`.
-pub(crate) fn parsed_defines(name: &str) -> bool {
-    let Some(i) = RUST_INDEX.get(name).copied().or_else(|| global_position(name)) else { return false };
-    PARSED.with(|p| p.borrow().as_ref().is_some_and(|g| g.contains(&i)))
+/// The positions of the variables the Rust code reads, by full name.
+static RUST_INDEX: std::sync::LazyLock<super::host::FastMap<String, usize>> = std::sync::LazyLock::new(|| (0..RUST_VARS).rev().map(|i| (var(i).full(), i)).collect());
+
+/// The position of the variable past `RUST_VARS` of the full name `f`, whichever source file
+/// defined it.
+fn global_position(f: &str) -> Option<usize> {
+    Some(*GLOBAL_INDEX.read().unwrap().get(f)? + RUST_VARS)
 }
 
-/// `f` with the variables `globals` defined for `var_index`, as a parse that defines them sees
-/// them; `f` may add more.
-pub(crate) fn parsing<R>(globals: &mut Vec<usize>, f: impl FnOnce() -> R) -> R {
+/// Whether the parse under way has defined the variable of the full name `f`.
+pub(crate) fn parsed_defines(f: &str) -> bool {
+    let Some(i) = position(f) else { return false };
+    PARSED.with(|p| p.borrow().as_ref().is_some_and(|g| g.vars.contains(&i)))
+}
+
+/// `f` with what `globals` holds defined, as a parse that defines it sees it; `f` may add more.
+pub(crate) fn parsing<R>(globals: &mut Parsed, f: impl FnOnce() -> R) -> R {
+    super::names::forget_all();
     let outer = PARSED.with(|p| p.replace(Some(std::mem::take(globals))));
     let r = f();
+    super::names::forget_all();
     *globals = PARSED.with(|p| p.replace(outer)).unwrap_or_default();
     r
 }
 
-/// The position of a variable past `RUST_VARS` named `name`, given one when it has none, and
-/// recorded as defined by the parse under way.
-pub(crate) fn global_slot(name: &str) -> usize {
+/// Records the variable at `i` as defined by the parse under way, in its module.
+pub(crate) fn define(i: usize) {
+    let v = var(i);
+    super::names::parsed_mut(|p| {
+        p.vars.push(i);
+        p.space.define(v.module, v.name);
+    });
+}
+
+/// The position of a variable past `RUST_VARS` of the full name `f`, given one when it has
+/// none, and recorded as defined by the parse under way.
+pub(crate) fn global_slot(f: &str) -> usize {
     let i = {
         let mut g = GLOBALS.write().unwrap();
         let mut index = GLOBAL_INDEX.write().unwrap();
-        match index.get(name) {
+        match index.get(f) {
             Some(i) => RUST_VARS + i,
             None => {
-                let n = intern(name);
-                index.insert(n, g.len());
-                g.push(n);
+                let full = intern(f);
+                index.insert(full, g.len());
+                g.push(super::names::split(full));
                 RUST_VARS + g.len() - 1
             }
         }
     };
-    PARSED.with(|p| p.borrow_mut().get_or_insert_with(Vec::new).push(i));
+    define(i);
     i
 }
 
-/// Outside a parse, the variables `default.pipe` defines read first, as `var_index` finds them.
+/// Outside a parse, the variables `mba.pipe` defines read first, as `var_index` finds them.
 fn defaults_read() {
     if PARSED.with(|p| p.borrow().is_none()) {
         std::sync::LazyLock::force(&DEFAULT);
@@ -181,11 +216,11 @@ pub fn var_names() -> Vec<&'static str> {
     let globals = GLOBALS.read().unwrap();
     let mut defined = vec![false; RUST_VARS + globals.len()];
     let mut mark = |g: &[usize]| g.iter().for_each(|i| defined[*i] = true);
-    PARSED.with(|p| match p.borrow().as_deref() {
-        Some(g) => mark(g),
-        None => mark(&DEFAULT.0.globals),
+    PARSED.with(|p| match p.borrow().as_ref() {
+        Some(g) => mark(&g.vars),
+        None => mark(&DEFAULT.0.globals.vars),
     });
-    let name = |i: usize| if i < RUST_VARS { rust_var(i).0 } else { globals[i - RUST_VARS] };
+    let name = |i: usize| if i < RUST_VARS { rust_var(i).0 } else { globals[i - RUST_VARS].1 };
     (0..defined.len()).filter(|i| defined[*i]).map(name).collect()
 }
 

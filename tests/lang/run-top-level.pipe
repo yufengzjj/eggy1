@@ -27,37 +27,39 @@ x_global * 2
 # ---
 keep = 3
 
+# expect warning: keep is defined and never read
+
 # ---
-(import "default")
+(import "mba")
 f:term->num = size
 f
 
 # expect value: function
 
 # ---
-(import "default")
+(import "mba")
 (parse "x + 0xff") | main | show
 
 # expect value: (x + 0xff)
 
 # ---
-(import "default")
-num_type = i8
+(import "mba")
+mba.num_type = i8
 (parse "x + 0xff") | main | show
 
 # expect value: (x - 1)
 
 # ---
-(import "default")
-num_type = u8
+(import "mba")
+mba.num_type = u8
 t = (parse "(Add (Var \"x\") (Num -1))")
 (show (main t))
 
 # expect value: (x + 0xff)
 
 # ---
-(import "default")
-num_type = u32
+(import "mba")
+mba.num_type = u32
 (parse "(x & y) + (x | y)")
 simplify
 main

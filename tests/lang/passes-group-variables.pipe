@@ -1,122 +1,122 @@
 # Reads of group variables bound before them, and warnings about group variables.
-(import "default")
-(def (prepass_steps) (filter (same (main x))))
+(import "mba")
+(def (mba.prepass_steps) (filter (same (main x))))
 
 # expect error: prepass_steps reads group variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (prepass_steps) (t = id) | (filter (same (main u))))
+(import "mba")
+(def (mba.prepass_steps) (t = id) | (filter (same (main u))))
 
 # expect error: prepass_steps reads group variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (prepass_steps) (filter (same (main t))) | t = id)
+(import "mba")
+(def (mba.prepass_steps) (filter (same (main t))) | t = id)
 
 # expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (polish_steps) (filter (size < (size (main t)))))
+(import "mba")
+(def (mba.polish_steps) (filter (size < (size (main t)))))
 
 # expect error: polish_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (rewrite) (if (same (main t) main) id id))
+(import "mba")
+(def (mba.rewrite) (if (same (main t) main) id id))
 
 # expect error: rewrite reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (prepass_steps) (if (mixed main) (t = id) id) | (label u))
+(import "mba")
+(def (mba.prepass_steps) (if (mixed main) (t = id) id) | (label u))
 
 # expect error: prepass_steps reads group variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (pipeline) (retry ((size main) < (size (main t))) id (t = id)))
+(import "mba")
+(def (mba.pipeline) (retry ((size main) < (size (main t))) id (t = id)))
 
 # expect error: pipeline reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (prepass_steps) t = (filter (same (main t))))
+(import "mba")
+(def (mba.prepass_steps) t = (filter (same (main t))))
 
 # expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (prepass_steps) t = u | t)
+(import "mba")
+(def (mba.prepass_steps) t = u | t)
 
 # expect error: prepass_steps reads group variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (prepass_steps) (filter (same (main t))) | t = id)
+(import "mba")
+(def (mba.prepass_steps) (filter (same (main t))) | t = id)
 
 # expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (prepass_steps) t = (u = id) | u | (filter (same (main v))))
+(import "mba")
+(def (mba.prepass_steps) t = (u = id) | u | (filter (same (main v))))
 
 # expect error: prepass_steps reads group variable v where it may be unbound: bind it (v = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
+(import "mba")
 (def (f) t = id)
-(def (prepass_steps) f | (filter (same (main t))))
+(def (mba.prepass_steps) f | (filter (same (main t))))
 
 # expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (prepass_steps) (if (mixed main) (t = id) id) | t)
+(import "mba")
+(def (mba.prepass_steps) (if (mixed main) (t = id) id) | t)
 
 # expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (prepass_steps) (fix 3 ((union (filter (same (main t))) id) | t = id)))
+(import "mba")
+(def (mba.prepass_steps) (repeat 3 ((union (filter (same (main t))) id) | t = id)))
 
 # expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (pipeline) (retry ((size main) < (size (main t))) (t = id) t))
+(import "mba")
+(def (mba.pipeline) (retry ((size main) < (size (main t))) (t = id) t))
 
 # expect error: pipeline reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (prepass_steps) (best (size (main t)) (t = id) id))
+(import "mba")
+(def (mba.prepass_steps) (best (size (main t)) (t = id) id))
 
 # expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (prepass_steps) t = rewrite | t)
+(import "mba")
+(def (mba.prepass_steps) t = rewrite | t)
 
 # ---
-(import "default")
-(def (prepass_steps) t = (u = id) | u | t)
+(import "mba")
+(def (mba.prepass_steps) t = (u = id) | u | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
-(import "default")
+(import "mba")
 (def (f p:group->group) p | empty)
-(def (prepass_steps) (f t = rewrite) | t)
+(def (mba.prepass_steps) (f t = rewrite) | t)
 
 # expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
+(import "mba")
 (def @inline (foo) rewrite)
 (def @inline (bar) lowbits)
-(def (prepass_steps) bar | t = id | q = id | t | (use_relate = 0 | x = id | id) | (rewrite | use_relate = 0))
+(def (mba.prepass_steps) bar | t = id | q = id | t | (use_relate = 0 | x = id | id) | (rewrite | use_relate = 0))
 
 # expect warning: (def @inline (foo) ...) is never used: it runs only where a later item calls it
 # expect warning: prepass_steps: group variable q is bound and never read
@@ -124,54 +124,54 @@
 # expect warning: prepass_steps: use_relate = 0 ends its sequence and changes nothing
 
 # ---
-(import "default")
-(def (prepass_steps) (t = id) | rewrite | t = id | t)
+(import "mba")
+(def (mba.prepass_steps) (t = id) | rewrite | t = id | t)
 
 # expect warning: prepass_steps: group variable t is bound again before its value is read
 
 # ---
-(import "default")
-(def (prepass_steps) t = (use_relate = 0) | t)
+(import "mba")
+(def (mba.prepass_steps) t = (use_relate = 0) | t)
 
 # expect warning: prepass_steps: use_relate = 0 ends its sequence and changes nothing
 
 # ---
-(import "default")
-(def (prepass_steps) t = id | t = rewrite | t | u = rewrite | id)
+(import "mba")
+(def (mba.prepass_steps) t = id | t = rewrite | t | u = rewrite | id)
 
 # expect warning: prepass_steps: group variable u is bound and never read
 # expect warning: prepass_steps: group variable t is bound again before its value is read
 
 # ---
-(import "default")
-(def (prepass_steps) (t = id) | (if (mixed main) (t = id) id) | t)
+(import "mba")
+(def (mba.prepass_steps) (t = id) | (if (mixed main) (t = id) id) | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
-(import "default")
-(def (prepass_steps) (t = id) | (cand pre_unified "unified" (t = id)) | t)
+(import "mba")
+(def (mba.prepass_steps) (t = id) | (cand pre_unified "unified" (t = id)) | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
-(import "default")
-(def (prepass_steps) (fix 3 ((t = id) | rewrite)) | t)
+(import "mba")
+(def (mba.prepass_steps) (repeat 3 ((t = id) | rewrite)) | t)
 
 # expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
-(import "default")
-(def (prepass_steps) (t = id) | (filter (size < (size (main t)))) | t = id | t)
+(import "mba")
+(def (mba.prepass_steps) (t = id) | (filter (size < (size (main t)))) | t = id | t)
 
 # ---
-(import "default")
-(def (prepass_steps) (t = id) | (first rewrite (t = id)) | t)
+(import "mba")
+(def (mba.prepass_steps) (t = id) | (first rewrite (t = id)) | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
-(import "default")
-(def (prepass_steps) (if (mixed main) (t = id) (t = id)) | t)
+(import "mba")
+(def (mba.prepass_steps) (if (mixed main) (t = id) (t = id)) | t)
 
 # expect error: prepass_steps reads group variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call

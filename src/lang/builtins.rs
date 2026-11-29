@@ -1,5 +1,6 @@
-//! The built-in functions of the pipeline language: their signatures, declared in
-//! `src/builtins.pipe` (`docs/lang-lib/builtins.md`), which elaboration reads calls by and the
+//! The built-in functions of the pipeline language: their signatures, declared by the
+//! `extern` items of the sources the language and the host register, each in the module of its
+//! source (`docs/lang-lib/builtins.md`), which elaboration reads calls by and the
 //! checks read the attributes of; the dispatch table `BUILTINS`, which pairs each with its
 //! implementation; and the implementations that do not depend on the simplification: the
 //! combinators, the operators, `print` and `assert`.
@@ -11,40 +12,54 @@ use super::types::{Kind, Param, Rep, Sig, Ty};
 use super::vars::INF;
 use std::sync::LazyLock;
 
-/// The declarations of `text` in order: `(extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE)
-/// RESULT)`, each after a comment line that describes it.
-pub fn parse(text: &str) -> Result<Vec<Sig>, String> {
+/// The declarations of the module `module` in its source `text`, in order: the items
+/// `(extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE) RESULT)`, each after a comment line
+/// that describes it; the other items are read with the module's definitions.
+pub fn parse(text: &str, module: &str) -> Result<Vec<Sig>, String> {
     let mut out: Vec<Sig> = Vec::new();
-    let mut doc: Option<String> = None;
+    let mut doc: Option<&str> = None;
     let mut decl = String::new();
     let mut decl_doc = None;
+    let (mut open, mut depth, mut is_extern) = (None, 0, false);
     for (n, line) in text.lines().enumerate() {
         let at = |e: String| format!("line {}: {e}", n + 1);
-        let code = line.split('#').next().unwrap_or("").trim();
-        if !decl.is_empty() {
-            decl += " ";
-            decl += code;
+        let code = super::lexer::code_part(line).trim();
+        if open.is_some() {
+            if is_extern {
+                decl += " ";
+                decl += code;
+            }
         } else if code.is_empty() {
-            doc = line.trim().strip_prefix('#').map(|c| c.trim().to_string());
+            doc = line.trim().strip_prefix('#').map(str::trim);
             continue;
         } else {
-            decl = code.to_string();
+            open = Some(n);
+            is_extern = code.starts_with("(extern");
             decl_doc = doc.take();
+            if is_extern {
+                decl = code.to_string();
+            }
         }
-        let depth = decl.chars().fold(0i32, |d, c| d + i32::from(c == '(') - i32::from(c == ')'));
+        depth += super::lexer::depth_of(code);
         if depth > 0 {
+            continue;
+        }
+        (open, depth) = (None, 0);
+        if !is_extern {
             continue;
         }
         let text = std::mem::take(&mut decl);
         let mut sig = one(&text).map_err(at)?;
-        sig.doc = decl_doc.take().filter(|d| !d.is_empty()).ok_or_else(|| at(format!("{} has no description: write one comment line right before it", sig.name)))?;
+        sig.module = module.to_string();
+        sig.doc = decl_doc.take().filter(|d| !d.is_empty()).map(str::to_string).ok_or_else(|| at(format!("{} has no description: write one comment line right before it", sig.name)))?;
         if out.iter().any(|s| s.name == sig.name) {
             return Err(at(format!("{} is declared twice", sig.name)));
         }
         out.push(sig);
     }
-    if !decl.is_empty() {
-        return Err(format!("unclosed declaration: {decl}"));
+    if let Some(start) = open {
+        let decl: Vec<&str> = text.lines().skip(start).map(|l| super::lexer::code_part(l).trim()).collect();
+        return Err(format!("unclosed declaration: {}", decl.join(" ")));
     }
     Ok(out)
 }
@@ -143,13 +158,13 @@ fn one(text: &str) -> Result<Sig, String> {
         if params.iter().any(|p| matches!(p.ty, Ty::Term | Ty::MaybeTerm | Ty::Group)) {
             return Err(format!("{name}: a function without a result has no input"));
         }
-        return Ok(Sig { name, params, input: None, result: Ty::Nothing, timed, doc: String::new() });
+        return Ok(Sig { name, params, input: None, result: Ty::Nothing, timed, doc: String::new(), module: String::new() });
     };
     if OPERATORS.contains(&name.as_str()) {
         return operator(name, params, result, timed);
     }
     if params.is_empty() && matches!(result, Ty::Group | Ty::Num) {
-        return Ok(Sig { name, params, input: None, result, timed, doc: String::new() });
+        return Ok(Sig { name, params, input: None, result, timed, doc: String::new(), module: String::new() });
     }
     let input = params.pop().ok_or_else(|| format!("{name}: the last parameter is the input, term or group"))?;
     if input.rep != Rep::One || !matches!(input.ty, Ty::Term | Ty::Group) && !(input.ty == Ty::MaybeTerm && matches!(result, Ty::Num | Ty::Text)) && !(input.ty == Ty::Text && result == Ty::Group) {
@@ -171,7 +186,7 @@ fn one(text: &str) -> Result<Sig, String> {
             _ => {}
         }
     }
-    Ok(Sig { name, params, input: Some(input), result, timed, doc: String::new() })
+    Ok(Sig { name, params, input: Some(input), result, timed, doc: String::new(), module: String::new() })
 }
 
 /// The operators of the language, as the reader reads them.
@@ -187,7 +202,7 @@ fn operator(name: String, params: Vec<Param>, result: Ty, attrs: bool) -> Result
     if attrs || result != Ty::Num || params.is_empty() || !params.iter().enumerate().all(operand) {
         return Err(format!("{name}: an operator takes numbers to num, without attributes; only its last operand may be group->num..."));
     }
-    Ok(Sig { name, params, input: None, result, timed: false, doc: String::new() })
+    Ok(Sig { name, params, input: None, result, timed: false, doc: String::new(), module: String::new() })
 }
 
 pub(crate) fn param(p: &str) -> Result<Param, String> {
@@ -200,23 +215,46 @@ pub(crate) fn param(p: &str) -> Result<Param, String> {
     Ok(Param { name: name.to_string(), ty, rep })
 }
 
+/// Every declaration, in the order of the sources, and the position of each by its full name,
+/// and by its name where no other module declares it.
 static TABLE: LazyLock<(Vec<Sig>, super::host::FastMap<String, usize>)> = LazyLock::new(|| {
-    let sigs = parse(include_str!("../builtins.pipe")).unwrap_or_else(|e| panic!("src/builtins.pipe: {e}"));
-    let index = sigs.iter().enumerate().map(|(i, s)| (s.name.clone(), i)).collect();
+    let mut sigs = Vec::new();
+    for (module, text) in super::source::CORE_SOURCES.iter().chain(super::host::SOURCES.iter()) {
+        sigs.extend(parse(text, module).unwrap_or_else(|e| panic!("the source of {module}: {e}")));
+    }
+    let mut index: super::host::FastMap<String, usize> = sigs.iter().enumerate().map(|(i, s): (usize, &Sig)| (s.full(), i)).collect();
+    let mut count: super::host::FastMap<&str, usize> = Default::default();
+    sigs.iter().for_each(|s| *count.entry(s.name.as_str()).or_default() += 1);
+    for (i, s) in sigs.iter().enumerate() {
+        if count[s.name.as_str()] == 1 {
+            index.insert(s.name.clone(), i);
+        }
+    }
     (sigs, index)
 });
 
-/// Every built-in function, in the order of `src/builtins.pipe`.
+/// The modules that declare a built-in function `n`, operators aside.
+pub fn modules_of(n: &str) -> &'static [&'static str] {
+    static MODULES: LazyLock<super::host::FastMap<&'static str, Vec<&'static str>>> = LazyLock::new(|| {
+        let mut m: super::host::FastMap<&'static str, Vec<&'static str>> = Default::default();
+        all().iter().filter(|s| !s.is_op()).for_each(|s| m.entry(s.name.as_str()).or_default().push(s.module.as_str()));
+        m
+    });
+    MODULES.get(n).map_or(&[], Vec::as_slice)
+}
+
+/// Every built-in function, in the order of the sources.
 pub fn all() -> &'static [Sig] {
     &TABLE.0
 }
 
-/// The built-in function `name`.
+/// The built-in function of the full name `name`, or of the name where only one module
+/// declares it.
 pub fn get(name: &str) -> Option<&'static Sig> {
     TABLE.1.get(name).map(|i| &TABLE.0[*i])
 }
 
-/// The position of the built-in function `name` in `all`.
+/// The position of the built-in function `name` (`get`) in `all`.
 pub fn index(name: &str) -> Option<usize> {
     TABLE.1.get(name).copied()
 }
@@ -252,7 +290,8 @@ pub(crate) fn sample(s: &Sig) -> String {
             _ => "x",
         })
         .collect();
-    if args.is_empty() { s.name.clone() } else { format!("({} {})", s.name, args.join(" ")) }
+    let name = super::names::shown(&s.module, &s.name);
+    if args.is_empty() { name } else { format!("({name} {})", args.join(" ")) }
 }
 
 /// How a built-in function runs: the conversion `apply` or `Env::value` makes of the input
@@ -304,9 +343,10 @@ pub enum Operator {
     Or,
 }
 
-/// A built-in function: its declaration in `src/builtins.pipe` and how it runs.
+/// A built-in function: its declaration and how it runs.
 pub struct Builtin {
     pub name: &'static str,
+    pub module: &'static str,
     pub sig: &'static Sig,
     pub(crate) imp: Impl,
     /// `sig.timed`, read for every step run.
@@ -317,6 +357,11 @@ pub struct Builtin {
 }
 
 impl Builtin {
+    /// The name as the parse under way writes it (`names::shown`).
+    pub fn shown(&self) -> String {
+        super::names::shown(self.module, self.name)
+    }
+
     /// The position of the input written in the arguments `args` of a function that gives a
     /// number; `None` where it takes the input of the step.
     pub fn input_at(&self, args: &[Pipe]) -> Option<usize> {
@@ -336,59 +381,60 @@ impl std::fmt::Debug for Builtin {
     }
 }
 
-/// Every built-in function, in the order of `src/builtins.pipe`, with its implementation.
+/// Every built-in function, in the order of the sources, with its implementation.
 pub static BUILTINS: std::sync::LazyLock<Vec<Builtin>> = std::sync::LazyLock::new(|| {
-    let imp = |sig: &Sig| implementation(&sig.name).unwrap_or(Impl::Missing);
-    super::builtins::all().iter().map(|sig| Builtin { name: sig.name.as_str(), sig, imp: imp(sig), timed: sig.timed, input_at: ((sig.is_number() || sig.is_text()) && !sig.is_op()).then_some(sig.params.len()) }).collect()
+    let imp = |sig: &Sig| implementation(sig).unwrap_or(Impl::Missing);
+    super::builtins::all().iter().map(|sig| Builtin { name: sig.name.as_str(), module: sig.module.as_str(), sig, imp: imp(sig), timed: sig.timed, input_at: ((sig.is_number() || sig.is_text()) && !sig.is_op()).then_some(sig.params.len()) }).collect()
 });
 
-/// The built-in function `name`.
+/// The built-in function `name` (`get`).
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
     super::builtins::index(name).map(|i| &BUILTINS[i])
 }
 
-/// The Rust code of the built-in function `name`: `IMPLS`, or what the simplification
-/// implements (`builtin_passes::implementation`).
-fn implementation(name: &str) -> Option<Impl> {
-    if let Some((_, imp)) = IMPLS.iter().find(|(n, _)| *n == name) {
+/// The Rust code of the built-in function `sig`: `IMPLS` by its full name, or what the host
+/// implements (`builtin_passes::implementation`) by its name.
+fn implementation(sig: &Sig) -> Option<Impl> {
+    let full = sig.full();
+    if let Some((_, imp)) = IMPLS.iter().find(|(n, _)| *n == full) {
         return Some(*imp);
     }
-    host::implementation(name)
+    host::implementation(&sig.name)
 }
 
-/// The built-in functions the language implements, by name.
-const IMPLS: &[(&str, Impl)] = &[
-    ("union", Impl::Group(union)),
-    ("best", Impl::Group(best)),
-    ("first", Impl::Group(first)),
-    ("if", Impl::Group(|a, set, env| go(if env.holds(&a[0], &set) { &a[1] } else { &a[2] }, set, env))),
-    ("retry", Impl::Group(retry)),
-    ("filter", Impl::Group(|a, set, env| Ok(set.into_iter().filter(|x| env.holds(&a[0], std::slice::from_ref(x))).collect()))),
-    ("id", Impl::Group(|_, set, _| Ok(set))),
-    ("empty", Impl::Group(|_, _, _| Ok(Vec::new()))),
-    ("clock", Impl::Num(|_, _, _| super::vars::epoch_ns() / 1_000_000)),
-    ("assert", Impl::Group(assert)),
-    ("print", Impl::Group(print)),
-    ("same", Impl::Num(|a, set, env| set.first().zip(env.group_of(&a[0], set).first()).is_some_and(|(m, c)| c.same(m)) as u64)),
-    ("any", Impl::Num(|a, set, env| set.iter().any(|x| env.holds(&a[0], std::slice::from_ref(x))) as u64)),
-    ("all", Impl::Num(|a, set, env| (!set.is_empty() && set.iter().all(|x| env.holds(&a[0], std::slice::from_ref(x)))) as u64)),
-    ("index", Impl::Group(|a, set, env| {
+/// The built-in functions the language implements, by full name.
+pub(crate) const IMPLS: &[(&str, Impl)] = &[
+    ("pipe.union", Impl::Group(union)),
+    ("pipe.first", Impl::Group(first)),
+    ("pipe.if", Impl::Group(|a, set, env| go(if env.holds(&a[0], &set) { &a[1] } else { &a[2] }, set, env))),
+    ("pipe.id", Impl::Group(|_, set, _| Ok(set))),
+    ("mba.best", Impl::Group(best)),
+    ("mba.retry", Impl::Group(retry)),
+    ("term.same", Impl::Num(|a, set, env| set.first().zip(env.group_of(&a[0], set).first()).is_some_and(|(m, c)| c.same(m)) as u64)),
+    ("group.filter", Impl::Group(|a, set, env| Ok(set.into_iter().filter(|x| env.holds(&a[0], std::slice::from_ref(x))).collect()))),
+    ("group.empty", Impl::Group(|_, _, _| Ok(Vec::new()))),
+    ("group.any", Impl::Num(|a, set, env| set.iter().any(|x| env.holds(&a[0], std::slice::from_ref(x))) as u64)),
+    ("group.all", Impl::Num(|a, set, env| (!set.is_empty() && set.iter().all(|x| env.holds(&a[0], std::slice::from_ref(x)))) as u64)),
+    ("group.index", Impl::Group(|a, set, env| {
         let i = env.value(&a[0], &set);
         Ok(usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| set.into_iter().nth(i)).into_iter().collect())
     })),
-    ("+", Impl::Operator(Operator::Arith('+'))),
-    ("-", Impl::Operator(Operator::Arith('-'))),
-    ("*", Impl::Operator(Operator::Arith('*'))),
-    ("/", Impl::Operator(Operator::Arith('/'))),
-    ("<", Impl::Operator(Operator::Cmp(Cmp::Lt))),
-    ("<=", Impl::Operator(Operator::Cmp(Cmp::Le))),
-    (">", Impl::Operator(Operator::Cmp(Cmp::Gt))),
-    (">=", Impl::Operator(Operator::Cmp(Cmp::Ge))),
-    ("==", Impl::Operator(Operator::Cmp(Cmp::Eq))),
-    ("!=", Impl::Operator(Operator::Cmp(Cmp::Ne))),
-    ("&&", Impl::Operator(Operator::And)),
-    ("||", Impl::Operator(Operator::Or)),
-    ("!", Impl::Operator(Operator::Not)),
+    ("time.clock", Impl::Num(|_, _, _| super::vars::epoch_ns() / 1_000_000)),
+    ("io.assert", Impl::Group(assert)),
+    ("io.print", Impl::Group(print)),
+    ("num.+", Impl::Operator(Operator::Arith('+'))),
+    ("num.-", Impl::Operator(Operator::Arith('-'))),
+    ("num.*", Impl::Operator(Operator::Arith('*'))),
+    ("num./", Impl::Operator(Operator::Arith('/'))),
+    ("num.<", Impl::Operator(Operator::Cmp(Cmp::Lt))),
+    ("num.<=", Impl::Operator(Operator::Cmp(Cmp::Le))),
+    ("num.>", Impl::Operator(Operator::Cmp(Cmp::Gt))),
+    ("num.>=", Impl::Operator(Operator::Cmp(Cmp::Ge))),
+    ("num.==", Impl::Operator(Operator::Cmp(Cmp::Eq))),
+    ("num.!=", Impl::Operator(Operator::Cmp(Cmp::Ne))),
+    ("num.&&", Impl::Operator(Operator::And)),
+    ("num.||", Impl::Operator(Operator::Or)),
+    ("num.!", Impl::Operator(Operator::Not)),
 ];
 
 /// The name argument `p`.
@@ -591,10 +637,10 @@ mod tests {
         assert!(get("egglog").unwrap().required());
         assert!(all().iter().all(|s| !s.doc.is_empty()));
         let ok = "# The input.\n(extern (x g:group) group)\n\n# Two lines\n# The second describes it.\n(extern @timed (y n:text\n  t:term) term?)";
-        let sigs = parse(ok).unwrap();
+        let sigs = parse(ok, "").unwrap();
         assert_eq!(sigs[1].doc, "The second describes it.");
         assert_eq!(sigs[1].decl(), "(extern @timed (y n:text t:term) term?)");
-        let tuples = parse("# A tuple.\n(extern (z lims:(num, (num, group->group)) g:group) (group, num))").unwrap();
+        let tuples = parse("# A tuple.\n(extern (z lims:(num, (num, group->group)) g:group) (group, num))", "").unwrap();
         assert_eq!(tuples[0].decl(), "(extern (z lims:(num, (num, group->group)) g:group) (group, num))");
         assert_eq!(tuples[0].kind(), Kind::Tuple);
         for (bad, msg) in [
@@ -610,7 +656,6 @@ mod tests {
             ("# a\n(extern @uncounted (x g:group) group)", "unknown attribute @uncounted"),
             ("# a\n(extern @switch (x g:group) group)", "unknown attribute @switch"),
             ("# a\n(extern (x g:group) group", "unclosed"),
-            ("# a\n(def (x g:group) group)", "expected (extern"),
             ("# a
 (extern @timed (+ a:num b:num) num)", "an operator takes"),
             ("# a\n(extern @pipe (x g:group) group)", "unknown attribute"),
@@ -620,7 +665,7 @@ mod tests {
             ("# a
 (extern (+ a:group->num... b:num) num)", "an operator takes"),
         ] {
-            let e = parse(bad).unwrap_err();
+            let e = parse(bad, "").unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");
         }
     }
@@ -636,9 +681,9 @@ mod tests {
         }
         assert_eq!(ty("best"), Ty::Num);
         assert_eq!(get("filter").unwrap().arity(), "2 arguments; | gives the last");
-        let sigs = parse("# a\n(extern (x c:term->num p:group->group... g:group) group)").unwrap();
+        let sigs = parse("# a\n(extern (x c:term->num p:group->group... g:group) group)", "").unwrap();
         assert_eq!(sigs[0].to_string(), "(x c:term->num p:group->group... g:group) group");
-        assert_eq!(parse("# a\n(extern (x f:term->term g:group) group)").unwrap()[0].to_string(), "(x f:term->term g:group) group");
+        assert_eq!(parse("# a\n(extern (x f:term->term g:group) group)", "").unwrap()[0].to_string(), "(x f:term->term g:group) group");
         assert!(Ty::parse("term->term").unwrap().fits(&Ty::pipe()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("group->num").unwrap()) && !Ty::pipe().fits(&Ty::parse("term->term").unwrap()));
         for (bad, msg) in [
             ("# a\n(extern (x p:any->term g:group) group)", "a function takes numbers, terms, groups"),
@@ -646,7 +691,7 @@ mod tests {
             ("# a\n(extern (x p:group->group? g:group) group)", "unknown type group->group?"),
             ("# a\n(extern (x g:group) term->num)", "a function gives num"),
         ] {
-            let e = parse(bad).unwrap_err();
+            let e = parse(bad, "").unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");
         }
     }
@@ -684,7 +729,7 @@ mod tests {
         let polish = linear_mba::POLISH.iter().map(|(n, _)| format!("polish_{n}"));
         let mut rust: Vec<String> = IMPLS.iter().chain(crate::builtin_passes::IMPLS).map(|(n, _)| n.to_string()).chain(term).chain(polish).collect();
         for n in &rust {
-            assert!(builtin(n).is_some(), "{n} has no extern in src/builtins.pipe");
+            assert!(builtin(n).is_some(), "{n} has no extern in a registered source");
         }
         rust.sort();
         rust.dedup();
@@ -697,7 +742,7 @@ mod tests {
         for s in crate::lang::builtins::all().iter().filter(|s| !s.is_number() && !s.is_text()) {
             let call = crate::lang::builtins::sample(s);
             let p = match s.result.positions() {
-                Some(_) => match crate::lang::elab::parse(&format!("{call} | (index 0)")).unwrap() {
+                Some(_) => match crate::lang::elab::parse(&format!("{call} | (tuple.index 0)")).unwrap() {
                     Pipe::Seq(ps) => ps[0].clone(),
                     p => panic!("{p:?}"),
                 },
