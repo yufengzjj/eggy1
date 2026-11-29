@@ -7,7 +7,7 @@ use crate::cand::{self, Cand, intern};
 use crate::eval::{Op, Term, parse, show, size};
 use crate::lang::ast::{Fun, Holds, Pipe, Slot};
 use crate::lang::builtins::{BUILTINS, Builtin, Impl, name};
-use crate::lang::eval::{Env, Lex, Steps, Value, dedup, fail, failed, go, kept, past, reads, scoped};
+use crate::lang::eval::{Env, Lex, Steps, Value, fail, failed, go, past, reads, scoped};
 use crate::lang::types::{Sig, Ty};
 use crate::lang::value::Obj;
 use crate::linear_mba::{Ctx, GIVEN, TermPass};
@@ -68,7 +68,7 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("egglog", Impl::group(egglog)),
         ("take_minimal", Impl::group(take_minimal)),
         ("polish", Impl::group(polish)),
-        ("reprint", Impl::join(|_, m, _| reprint(cand::of(m)))),
+        ("reprint", Impl::join(|_, m, _| reprint(m))),
         ("settle", Impl::group(settle)),
         ("parse", Impl::value(|a, i, env| parse_text(&env.text_of(&a[0], i.slice())?).map(Value::Group))),
         ("show", Impl::value(|_, i, _| Ok(Value::Text(i.slice()[0].show())))),
@@ -346,7 +346,7 @@ fn best(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     if stats::on() {
         count_won(&out, &set, env);
     }
-    let mut out = dedup(out);
+    let mut out = cand::distinct(out);
     out.sort_by_cached_key(|c| cand::of(c).size());
     out.truncate(env.times(k, &set).max(1));
     Ok(out)
@@ -603,7 +603,7 @@ fn polish(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     if set.is_empty() {
         return Ok(set);
     }
-    Ok(kept(set.iter().map(|c| polish_one(args, c, env).unwrap_or_else(|| c.clone())).collect(), &set))
+    Ok(cand::kept(set.iter().map(|c| polish_one(args, c, env).unwrap_or_else(|| c.clone())).collect(), &set))
 }
 
 /// The polish `args[0]` on `c` alone, as a run of its own (its group variables),
@@ -689,7 +689,7 @@ fn pre_done(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
 
 fn prepass(args: &[Pipe], main: &Obj, env: &Env) -> Steps {
     let (alt, other) = prepass_of(env, &args[0], cand::of(main).term());
-    Ok(std::iter::once(alt).chain(other).map(|e| Cand::new(&e, intern(&pre(&e)))).collect())
+    Ok(cand::kept(std::iter::once(alt).chain(other).map(|e| Cand::new(&e, intern(&pre(&e)))).collect(), std::slice::from_ref(main)))
 }
 
 fn take_minimal(_: &[Pipe], set: Vec<Obj>, _: &Env) -> Steps {
@@ -703,12 +703,13 @@ fn take_minimal(_: &[Pipe], set: Vec<Obj>, _: &Env) -> Steps {
         }
         None => set.clone(),
     };
-    Ok(kept(out, &set))
+    Ok(cand::kept(out, &set))
 }
 
-fn reprint(main: &Cand) -> Steps {
+fn reprint(m: &Obj) -> Steps {
+    let main = cand::of(m);
     let out = crate::egglog_to_infix(main.term(), &|n| crate::norm_const(n, num_type()));
-    Ok(vec![Cand::new(&crate::infix_to_egglog(&out, true), main.origin)])
+    Ok(cand::kept(vec![Cand::new(&crate::infix_to_egglog(&out, true), main.origin)], std::slice::from_ref(m)))
 }
 
 fn settle(_: &[Pipe], set: Vec<Obj>, _: &Env) -> Steps {
@@ -742,7 +743,12 @@ fn egglog(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     if past_deadline(LAST_ROUND.with(|r| r.get()), env) {
         return Ok(set);
     }
-    let roots: Vec<&str> = set.iter().map(|c| cand::of(c).term()).collect();
+    let mut roots: Vec<&str> = Vec::with_capacity(set.len());
+    for t in set.iter().map(|c| cand::of(c).term()) {
+        if !roots.contains(&t) {
+            roots.push(t);
+        }
+    }
     let clock = std::time::Instant::now();
     let e = crate::egglog_round(&crate::egg_program(num_type()), &roots)?;
     LAST_ROUND.with(|r| r.set(clock.elapsed().as_secs_f64()));
@@ -754,7 +760,7 @@ fn egglog(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
         Some(src) => format!("pre/{src}"),
         None => name,
     };
-    Ok(kept(vec![Cand::new(&e, intern(&origin))], &set))
+    Ok(cand::kept(vec![Cand::new(&e, intern(&origin))], &set))
 }
 
 /// The pass over one term `f` on the element `c`: an alternative's form (`alt`, its `used`

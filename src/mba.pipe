@@ -263,10 +263,10 @@ minimal_max_size_8bit = 5
 # into bitwise operations; `seen` after each pre-pass and extraction.
 (def @inline (first_round seen:group->group)
   (if (opaque prepass_steps main)
-    ((union id (main | (prepass prepass_steps) | seen)) | (if minimal take_minimal (egglog "first")) | seen)
+    ((union id (main | (prepass prepass_steps) | seen)) | distinct | (if minimal take_minimal (egglog "first")) | seen)
     (retry (rerun_input && (mixed main) && !minimal)
       (main | (prepass prepass_steps) | seen | (if minimal take_minimal (egglog "first")) | seen)
-      ((union id (main | (prepass prepass_steps) | seen)) | (egglog "rerun_input") | seen))))
+      ((union id (main | (prepass prepass_steps) | seen)) | distinct | (egglog "rerun_input") | seen))))
 
 # The group with the term of `low` put first where it is strictly smaller than the first.
 (def (smallest_first low:group g:group) g | (union (low | (filter ((any 1 g) && size < (size (main g))))) id))
@@ -354,7 +354,7 @@ minimal_max_size_8bit = 5
             (cand pre_split_bits "split_bits" (if (fits_split main) ((split_bits (rebuild rewrite)) | (filter !(same (main r)))) empty))
             (cand pre_halve_first "halve_first" ((halve rewrite) | (filter !(same (main r))) | rebuild_plain))
             (cand pre_over_products "over_products" ((over_products (rebuild rewrite)) | (filter !(same (main r))))))
-        | (finish rewrite) | f = id
+        | distinct | (finish rewrite) | f = id
         # A form from abstracted subterms only a little smaller than the first rebuild, or
         # larger, made the rules finish worse at least as often as better (Ensia, LLVM Pluto).
         | a = (r
@@ -369,7 +369,7 @@ minimal_max_size_8bit = 5
                 (semi_leaves = 2
                  | (if (tiny main) empty (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain))))
             | (finish rewrite))
-        | (union id a h)))
+        | (union id a h) | distinct))
     | b | (label b)
     # A region rebuilt in clusters is smaller there but can leave the rules a worse start
     # than rebuilding it whole. A budget of inf less the calls made is no longer inf, so
@@ -391,9 +391,9 @@ minimal_max_size_8bit = 5
         (u | (filter (size < (size (main m)))))
         m
         (u | (filter (size > (size (main m)) && size < (size (main t0))))))
-    | (pre_done t0)
+    | distinct | (pre_done t0)
     # The input's form where the pre-pass gives it back.
-    | (if (same (main t0) main) (union (t0 | main) id) id))))
+    | (if (same (main t0) main) ((union (t0 | main) id) | distinct) id))))
 
 # The final polish (`polish`), on one term: the polish passes in turn, each kept when
 # smaller, repeated while a round makes it smaller, at most `polish_wins` rounds; on one run whose `rewrite` calls are

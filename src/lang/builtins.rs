@@ -438,6 +438,7 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("pipe.id", Impl::group(|_, set, _| Ok(set))),
         ("group.filter", Impl::group(|a, set, env| Ok(set.into_iter().filter(|x| env.holds(&a[0], std::slice::from_ref(x))).collect()))),
         ("group.empty", Impl::group(|_, _, _| Ok(Vec::new()))),
+        ("group.distinct", Impl::group(|_, set, _| Ok(dedup(set)))),
         ("group.any", Impl::num(|a, set, env| set.iter().any(|x| env.holds(&a[0], std::slice::from_ref(x))) as u64)),
         ("group.all", Impl::num(|a, set, env| (!set.is_empty() && set.iter().all(|x| env.holds(&a[0], std::slice::from_ref(x)))) as u64)),
         ("group.index", Impl::group(|a, set, env| {

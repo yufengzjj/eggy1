@@ -8,6 +8,8 @@ eggy1 --show-builtins
 # --- module group (the language, which every program opens)
 # on the whole group (group -> group): The elements c holds for, each taken alone.
 (extern (group.filter c:term->num g:group) group)
+# on the whole group (group -> group): The list without repeats, the first of each kept.
+(extern (group.distinct g:group) group)
 # numbers of the whole group (group -> num): 1 when c holds for some element alone.
 (extern (group.any c:term->num g:group) num)
 # numbers of the whole group (group -> num): 1 when the group is not empty and c holds for each element alone.

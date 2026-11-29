@@ -106,3 +106,20 @@ pub(crate) fn intern(s: &str) -> &'static str {
     names.insert(n);
     n
 }
+
+/// `out` without repeats, the first of each kept.
+pub(crate) fn distinct(out: Vec<Obj>) -> Vec<Obj> {
+    let mut r: Vec<Obj> = Vec::with_capacity(out.len());
+    for c in out {
+        if !r.iter().any(|o| o.same(&c)) {
+            r.push(c);
+        }
+    }
+    r
+}
+
+/// `out` without repeats, an element equal to one of `set` given as that one, so it keeps
+/// that one's origin.
+pub(crate) fn kept(out: Vec<Obj>, set: &[Obj]) -> Vec<Obj> {
+    distinct(out).into_iter().map(|c| set.iter().find(|s| s.same(&c)).cloned().unwrap_or(c)).collect()
+}

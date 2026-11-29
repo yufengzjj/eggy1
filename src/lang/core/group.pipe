@@ -18,3 +18,6 @@
 
 # The first element of the group g; none for an empty group.
 (def @inline (main g) (group.index 0 g))
+
+# The list without repeats, the first of each kept.
+(extern (distinct g:group) group)

@@ -85,6 +85,7 @@ prepass=(scope
               ((halve rewrite) | (filter !(same (main r))) | rebuild_plain))
             (cand pre_over_products "over_products"
               ((over_products (rebuild rewrite)) | (filter !(same (main r))))))
+        | distinct
         | (finish rewrite)
         | f = id
         | a = (r
@@ -106,7 +107,8 @@ prepass=(scope
                     empty
                     (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain))))
             | (finish rewrite))
-        | (union id a h)))
+        | (union id a h)
+        | distinct))
   | b
   | (label b)
   | (cand pre_unclustered "unclustered"
@@ -134,8 +136,9 @@ prepass=(scope
       (u | (filter (size < (size (main m)))))
       m
       (u | (filter (size > (size (main m)) && size < (size (main t0))))))
+  | distinct
   | (pre_done t0)
-  | (if (same (main t0) main) (union (main t0) id) id)))
+  | (if (same (main t0) main) ((union (main t0) id) | distinct) id)))
 polish=(scope
   (rewrites = polish_rewrites
   | (repeat_smaller polish_wins
