@@ -947,7 +947,7 @@ fn run_default(ty: &str, code: &str) -> Vec<String> {
     match eggy1::lang::run(&format!("(import \"mba\")
 mba.num_type = {ty}
 {code}"), &[]) {
-        Ok(eggy1::lang::Outcome { value: Some(eggy1::lang::Value::Group(g)), .. }) => g.iter().map(|c| c.term().to_string()).collect(),
+        Ok(eggy1::lang::Outcome { value: Some(eggy1::lang::Value::Group(g)), .. }) => g.iter().map(|c| eggy1::cand::of(c).term().to_string()).collect(),
         Ok(_) => panic!("{code} gives no candidates"),
         Err(e) => panic!("{code}: {e}"),
     }

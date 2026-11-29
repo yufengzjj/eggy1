@@ -15,7 +15,7 @@ use super::types::{Kind, Param, Ty};
 /// input: one term where the input is a term, else a group.
 pub(crate) fn body_of(params: &[Param], input: Option<&str>, implicit: Option<&Ty>, value: Option<&Pipe>, steps: &Pipe) -> Result<Option<Flow>, String> {
     let cx = &mut Infer::of_params(params, input, implicit);
-    let input = if implicit == Some(&Ty::Term) { Flow::One } else { Flow::Group };
+    let input = if implicit == Some(&Ty::TERM) { Flow::One } else { Flow::Group };
     match value {
         Some(v) => expr(cx, v, input).map(|_| None),
         None => step(cx, steps, input).map(Some),
@@ -43,7 +43,7 @@ pub(crate) enum Flow {
 
 /// The error for the function `n` with signature `s`, called where the step has no input.
 pub(crate) fn no_input(n: &str, s: &super::types::Sig) -> String {
-    let element = s.input.as_ref().is_some_and(|i| i.ty != Ty::Group) && (s.is_number() || s.is_text());
+    let element = s.input.as_ref().is_some_and(|i| i.ty != Ty::GROUP) && (s.is_number() || s.is_text());
     let (call, from) = match element {
         false => (format!("({n} t)"), format!("t | {n}")),
         true => (format!("({n} (main t))"), format!("t | main | {n}")),
@@ -69,7 +69,7 @@ fn needs(input: Flow, f: &Fun) -> Result<(), String> {
     };
     match &s.input {
         _ if given.is_empty() => Err(no_input(&n, &s)),
-        Some(i) if matches!(i.ty, Ty::Group | Ty::Term | Ty::MaybeTerm) => Err(format!("{n} takes {i}; its input here is {given}: {s}")),
+        Some(i) if matches!(i.ty, Ty::Group(_) | Ty::Term(_) | Ty::MaybeTerm(_)) => Err(format!("{n} takes {i}; its input here is {given}: {s}")),
         _ => Ok(()),
     }
 }
@@ -87,12 +87,12 @@ fn takes(b: &Builtin) -> Option<&Ty> {
 
 /// The input type of a call of the `def` `d`.
 fn def_takes(d: &Def) -> &'static Ty {
-    if d.implicit == Some(Ty::Term) { &Ty::Term } else { &Ty::Group }
+    if d.implicit == Some(Ty::TERM) { &Ty::TERM } else { &Ty::GROUP }
 }
 
 /// Whether the call of `c` with `args` lacks only its last parameter, the term its input gives.
 fn lacks_term(c: &super::defs::Call, args: &[Pipe]) -> bool {
-    !c.def.step && c.def.value.is_some() && args.len() + 1 == c.def.params.len() && c.def.params.last().is_some_and(|p| p.ty == Ty::Term)
+    !c.def.step && c.def.value.is_some() && args.len() + 1 == c.def.params.len() && c.def.params.last().is_some_and(|p| p.ty == Ty::TERM)
 }
 
 /// What the step `p` gives on `input`, or the error of a function given a group where it takes
@@ -160,7 +160,7 @@ pub(crate) fn step(cx: &mut Infer, p: &Pipe, input: Flow) -> Result<Flow, String
         Pipe::Index(t, _) => {
             step(cx, t, input)?;
             match value_ty(p) {
-                Some(Ty::Group) => Flow::Group,
+                Some(Ty::Group(_)) => Flow::Group,
                 Some(Ty::Num) => Flow::Num,
                 Some(Ty::Text) => Flow::Text,
                 Some(Ty::Tuple(_)) => Flow::Tuple,
@@ -194,7 +194,7 @@ pub(crate) fn step(cx: &mut Infer, p: &Pipe, input: Flow) -> Result<Flow, String
         Pipe::Var(_) => Flow::Unknown,
         Pipe::Bind(Slot::Local(_, Holds::Group), q) => {
             let gives = step(cx, q, input)?;
-            cx.result(gives, &Ty::Group)?;
+            cx.result(gives, &Ty::GROUP)?;
             input
         }
         Pipe::Bind(Slot::Local(_, Holds::Fn(_)), _) => input,
@@ -226,8 +226,8 @@ pub(crate) fn mismatch(given: &str, takes: &str) -> String {
 /// What a step that gives a value of type `t` gives.
 pub(crate) fn flow_of(t: &Ty) -> Flow {
     match t {
-        Ty::Group => Flow::Group,
-        Ty::Term | Ty::MaybeTerm => Flow::One,
+        Ty::Group(_) => Flow::Group,
+        Ty::Term(_) | Ty::MaybeTerm(_) => Flow::One,
         Ty::Num => Flow::Num,
         Ty::Text => Flow::Text,
         Ty::Tuple(_) => Flow::Tuple,
@@ -240,7 +240,7 @@ pub(crate) fn flow_of(t: &Ty) -> Flow {
 fn apply(cx: &mut Infer, a: &Apply, input: Flow) -> Result<(), String> {
     let own = match (a.takes_input, a.holes.last()) {
         (true, Some(last)) => match &last.ty {
-            t @ (Ty::Group | Ty::Term | Ty::MaybeTerm) => {
+            t @ (Ty::Group(_) | Ty::Term(_) | Ty::MaybeTerm(_)) => {
                 if input == Flow::None {
                     return Err(format!("{} has no input here: the top level of the program starts with none", a.name()));
                 }
@@ -269,7 +269,7 @@ fn apply(cx: &mut Infer, a: &Apply, input: Flow) -> Result<(), String> {
             for (q, t) in args {
                 match t {
                     Ty::Num | Ty::Text => expr(cx, q, input)?,
-                    Ty::Group | Ty::Term => {
+                    Ty::Group(_) | Ty::Term(_) => {
                         step(cx, q, input)?;
                     }
                     t => arg(cx, t, q, input, &|| format!("{} takes {t}", a.name()))?,
@@ -301,7 +301,7 @@ pub(crate) fn is_group_step(p: &Pipe) -> bool {
         Pipe::App(Fun::Builtin(b), _) => !b.sig.is_number() && !b.sig.is_text(),
         Pipe::App(Fun::Def(c), _) => c.def.value.is_none(),
         Pipe::Seq(ps) => ps.last().is_some_and(|q| !is_expr(q)),
-        Pipe::Apply(a) => matches!(a.gives(), Ty::Group | Ty::Term | Ty::MaybeTerm),
+        Pipe::Apply(a) => matches!(a.gives(), Ty::Group(_) | Ty::Term(_) | Ty::MaybeTerm(_)),
         _ => false,
     }
 }
@@ -338,7 +338,7 @@ pub(crate) fn expr(cx: &mut Infer, e: &Pipe, input: Flow) -> Result<(), String> 
                 }
                 None => own,
             };
-            if own == Flow::Group && takes(b).is_some_and(|t| matches!(t, Ty::Term | Ty::MaybeTerm)) {
+            if own == Flow::Group && takes(b).is_some_and(|t| matches!(t, Ty::Term(_) | Ty::MaybeTerm(_))) {
                 cx.fail(element(b, args))?;
             }
             builtin_args(cx, b, args, own)
@@ -364,8 +364,8 @@ pub(crate) fn expr(cx: &mut Infer, e: &Pipe, input: Flow) -> Result<(), String> 
             if c.def.step || c.def.implicit.is_some() || lacks {
                 needs(own, f)?;
             }
-            let own = cx.joint(own, if lacks { &Ty::Term } else { def_takes(&c.def) })?;
-            if own == Flow::Group && c.def.implicit == Some(Ty::Term) {
+            let own = cx.joint(own, if lacks { &Ty::TERM } else { def_takes(&c.def) })?;
+            if own == Flow::Group && c.def.implicit == Some(Ty::TERM) {
                 cx.fail(format!("{} takes one term and its input here is a group: write the element, as in ({} ... main)", c.def.name, c.def.name))?;
             }
             if own == Flow::Group && lacks {
@@ -375,7 +375,7 @@ pub(crate) fn expr(cx: &mut Infer, e: &Pipe, input: Flow) -> Result<(), String> 
             def_args(cx, c, args, input)
         }
         Pipe::Var(Slot::Local(n, Holds::Fn(t))) if input == Flow::None => Err(format!("{n} has no input here: the top level of the program starts with none; it holds {t}")),
-        Pipe::Var(Slot::Local(n, Holds::Fn(Ty::Fn(a, _)))) if input == Flow::Group && **a == Ty::Term => cx.fail(format!("{n} takes one term and its input here is a group: write the element, as in ({n} main)")),
+        Pipe::Var(Slot::Local(n, Holds::Fn(Ty::Fn(a, _)))) if input == Flow::Group && **a == Ty::TERM => cx.fail(format!("{n} takes one term and its input here is a group: write the element, as in ({n} main)")),
         Pipe::Index(t, _) => step(cx, t, input).map(|_| ()),
         Pipe::Tuple(ps) => positions(cx, ps, input),
         Pipe::Apply(a) => apply(cx, a, input),
@@ -389,9 +389,9 @@ fn positions(cx: &mut Infer, ps: &[(Pipe, Ty)], input: Flow) -> Result<(), Strin
     for (q, t) in ps {
         match t {
             Ty::Num | Ty::Text => expr(cx, q, input)?,
-            Ty::Group => {
+            Ty::Group(_) => {
                 let gives = step(cx, q, input)?;
-                cx.result(gives, &Ty::Group)?;
+                cx.result(gives, &Ty::GROUP)?;
             }
             Ty::Tuple(_) => {
                 step(cx, q, input)?;
@@ -434,7 +434,7 @@ fn def_args(cx: &mut Infer, c: &super::defs::Call, args: &[Pipe], input: Flow) -
     for (a, p) in args.iter().zip(&c.def.params) {
         match &p.ty {
             Ty::Num => expr(cx, a, input)?,
-            Ty::Term => {
+            Ty::Term(_) => {
                 if step(cx, a, input)? == Flow::Group {
                     cx.fail(format!("{} takes {}:term; its argument here gives a group: write the element, as in (main r)", c.def.name, p.name))?;
                 }
@@ -449,7 +449,7 @@ fn def_args(cx: &mut Infer, c: &super::defs::Call, args: &[Pipe], input: Flow) -
 /// whose input is `input`: a function of a group is given that input, one of one term a term,
 /// and what a function giving terms or groups gives goes where its result is.
 fn arg(cx: &mut Infer, t: &Ty, a: &Pipe, input: Flow, owner: &dyn Fn() -> String) -> Result<(), String> {
-    let given = |i: &Ty| if *i == Ty::Group && input == Flow::One { Flow::One } else { from(i) };
+    let given = |i: &Ty| if *i == Ty::GROUP && input == Flow::One { Flow::One } else { from(i) };
     if let Pipe::Var(Slot::Param(i, _)) = a
         && (t.is_step() || matches!(t, Ty::Fn(..)) && !t.reads_input())
     {
@@ -474,5 +474,5 @@ fn arg(cx: &mut Infer, t: &Ty, a: &Pipe, input: Flow, owner: &dyn Fn() -> String
 }
 
 fn from(t: &Ty) -> Flow {
-    if *t == Ty::Group { Flow::Group } else { Flow::One }
+    if *t == Ty::GROUP { Flow::Group } else { Flow::One }
 }

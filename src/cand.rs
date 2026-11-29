@@ -1,34 +1,63 @@
-//! The candidate terms the pipelines run on.
+//! The terms the pipelines run on, the element type of the language's groups.
 
 use crate::eval::{Term, parse, show, size};
+use crate::lang::value::{Foreign, Obj};
 use std::cell::OnceCell;
 use std::rc::Rc;
 
-/// A candidate term and the pass it came from, for `stats` (`final/ORIGIN`). The egglog
-/// text, the tree and the size are each made once, when first needed: large inputs spend
-/// more time printing and parsing than in the passes.
+/// A term and the pass it came from, for `stats` (`final/ORIGIN`). The egglog text, the tree
+/// and the size are each made once, when first needed: large inputs spend more time printing
+/// and parsing than in the passes. The forms are shared by the copies that only change the
+/// origin.
 #[derive(Clone, Debug)]
 pub struct Cand {
-    pub(crate) forms: Rc<Forms>,
-    pub origin: String,
+    forms: Rc<Forms>,
+    pub origin: &'static str,
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Forms {
+struct Forms {
     text: OnceCell<String>,
     tree: OnceCell<Term>,
     size: OnceCell<usize>,
 }
 
+impl Foreign for Cand {
+    fn same(&self, o: &Cand) -> bool {
+        if Rc::ptr_eq(&self.forms, &o.forms) {
+            return true;
+        }
+        if let (Some(a), Some(b)) = (self.forms.text.get(), o.forms.text.get())
+            && a == b
+        {
+            return true;
+        }
+        self.size() == o.size() && self.tree() == o.tree()
+    }
+
+    /// In infix, its constants as `show` prints them for the type `num_type`.
+    fn show(&self) -> String {
+        crate::egglog_to_infix(self.term(), &|n| crate::norm_const(n, crate::rust_vars::num_type()))
+    }
+}
+
 impl Cand {
-    pub fn new(text: &str, origin: &str) -> Cand {
-        Cand { forms: Rc::new(Forms { text: OnceCell::from(text.to_string()), ..Default::default() }), origin: origin.to_string() }
+    pub fn new(text: &str, origin: &'static str) -> Obj {
+        Obj::new(Cand { forms: Rc::new(Forms { text: OnceCell::from(text.to_string()), ..Default::default() }), origin })
+    }
+
+    pub(crate) fn named(tree: Term, origin: &'static str) -> Obj {
+        Obj::new(Cand { forms: Rc::new(Forms { tree: OnceCell::from(tree), ..Default::default() }), origin })
     }
 
     /// `tree` made from `from` by a pass.
-    pub(crate) fn of(tree: Term, from: &Cand) -> Cand {
-        let forms = Rc::new(Forms { tree: OnceCell::from(tree), ..Default::default() });
-        Cand { forms, origin: from.origin.clone() }
+    pub(crate) fn of(tree: Term, from: &Obj) -> Obj {
+        Cand::named(tree, of(from).origin)
+    }
+
+    /// The same term with the origin `origin`.
+    pub(crate) fn with_origin(&self, origin: &'static str) -> Obj {
+        Obj::new(Cand { forms: self.forms.clone(), origin })
     }
 
     /// The egglog text.
@@ -44,22 +73,36 @@ impl Cand {
         *self.forms.size.get_or_init(|| size(self.tree()))
     }
 
-    pub(crate) fn into_tree(self) -> Term {
+    fn into_tree(self) -> Term {
         match Rc::try_unwrap(self.forms) {
             Ok(f) => f.tree.into_inner().unwrap_or_else(|| parse(f.text.get().unwrap())),
             Err(f) => f.tree.get_or_init(|| parse(f.text.get().unwrap())).clone(),
         }
     }
+}
 
-    pub(crate) fn same(&self, o: &Cand) -> bool {
-        if Rc::ptr_eq(&self.forms, &o.forms) {
-            return true;
-        }
-        if let (Some(a), Some(b)) = (self.forms.text.get(), o.forms.text.get())
-            && a == b
-        {
-            return true;
-        }
-        self.size() == o.size() && self.tree() == o.tree()
+/// The term an element of a group is.
+#[inline]
+pub fn of(o: &Obj) -> &Cand {
+    o.get::<Cand>().expect("a group holds terms")
+}
+
+/// The tree of the element `o`, taken without a copy where nothing else holds it.
+pub(crate) fn into_tree(o: Obj) -> Term {
+    let c = of(&o).clone();
+    drop(o);
+    c.into_tree()
+}
+
+/// `s` for as long as the process runs: origins are pass names and the texts of `tag` and
+/// `origin`, few of them.
+pub(crate) fn intern(s: &str) -> &'static str {
+    static NAMES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<&'static str>>> = std::sync::LazyLock::new(Default::default);
+    let mut names = NAMES.lock().unwrap();
+    if let Some(n) = names.get(s) {
+        return n;
     }
+    let n: &'static str = Box::leak(s.to_string().into_boxed_str());
+    names.insert(n);
+    n
 }

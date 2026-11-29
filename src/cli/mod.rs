@@ -174,8 +174,9 @@ fn shown(v: &crate::lang::Value, ty: &str) -> String {
         Value::Num(u64::MAX) => "inf".into(),
         Value::Num(n) => n.to_string(),
         Value::Text(t) => t.clone(),
-        Value::Group(g) => g.iter().map(|c| crate::egglog_to_infix(c.term(), &|n| crate::norm_const(n, ty))).collect::<Vec<_>>().join("\n"),
+        Value::Group(g) => g.iter().map(|c| crate::egglog_to_infix(crate::cand::of(c).term(), &|n| crate::norm_const(n, ty))).collect::<Vec<_>>().join("\n"),
         Value::Fn(_) => "function".into(),
+        Value::Foreign(o) => o.show(),
         Value::Tuple(vs) => format!("({})", vs.iter().map(|v| shown(v, ty)).collect::<Vec<_>>().join(", ")),
     }
 }

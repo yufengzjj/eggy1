@@ -390,7 +390,7 @@ impl Uses {
         for (i, a) in args.iter().enumerate() {
             match (b.sig.param(i), a) {
                 (p, _) if p.ty.is_step() => self.repeated(a),
-                (p, Pipe::Name(r)) if p.ty == super::types::Ty::Group => self.read(r),
+                (p, Pipe::Name(r)) if p.ty == super::types::Ty::GROUP => self.read(r),
                 _ => {}
             }
         }
@@ -401,8 +401,8 @@ impl Uses {
         for (a, p) in args.iter().zip(&c.def.params) {
             match (&p.ty, a) {
                 (t, e) if t.is_expr() => self.arg(|u| u.expr(e)),
-                (Ty::Group, Pipe::Var(Slot::Local(r, _))) => self.read(r),
-                (Ty::Group, _) => {}
+                (Ty::Group(_), Pipe::Var(Slot::Local(r, _))) => self.read(r),
+                (Ty::Group(_), _) => {}
                 (_, p) => self.repeated(p),
             }
         }

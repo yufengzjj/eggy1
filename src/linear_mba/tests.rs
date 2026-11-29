@@ -493,7 +493,7 @@ fn bool_expr_matches_table() {
 fn prepass_u8(egg: &str) -> String {
     let code = format!("(import \"mba\")\nmba.num_type = u8\n(parse {}) | (prepass prepass_steps)", crate::lang::lexer::quoted(egg));
     match crate::lang::run::value(&code) {
-        Ok(Some(crate::lang::Value::Group(g))) => g[0].term().to_string(),
+        Ok(Some(crate::lang::Value::Group(g))) => crate::cand::of(&g[0]).term().to_string(),
         r => panic!("{code}: {}", r.err().unwrap_or_default()),
     }
 }

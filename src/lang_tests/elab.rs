@@ -273,7 +273,7 @@ fn operators_are_applications_of_builtins() {
     assert_eq!(gt.sig.kind(), Kind::Op);
     assert_eq!(ands[0], op(">", vec![op("+", vec![Pipe::app("size", vec![]), Pipe::Num(1)]), Pipe::Num(2)]));
     assert_eq!(show(&p), "(filter (size + 1 > 2 && !mixed || vars == 3))", "printed infix as written");
-    assert!(crate::lang::builtins::get("&&").unwrap().params[1].ty == Ty::Fn(Box::new(Ty::Group), Box::new(Ty::Num)), "&& and || declare their later operands as functions of the input");
+    assert!(crate::lang::builtins::get("&&").unwrap().params[1].ty == Ty::Fn(Box::new(Ty::GROUP), Box::new(Ty::Num)), "&& and || declare their later operands as functions of the input");
     assert!(parse("(+ 1 2)").is_err() && resolve("+").is_none(), "an operator is written infix only");
 }
 

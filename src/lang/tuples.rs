@@ -195,11 +195,11 @@ impl<'a> Elab<'a> {
                 None if self.input || s.input.is_none() => match s.result {
                     Ty::Num => (self.expr(x)?, Ty::Num),
                     Ty::Text => (self.text_value(x)?, Ty::Text),
-                    _ => (self.stage(x)?, Ty::Group),
+                    _ => (self.stage(x)?, Ty::GROUP),
                 },
                 w => {
                     let ty = w.cloned().unwrap_or_else(|| {
-                        let input = if s.input.as_ref().is_some_and(|i| i.ty == Ty::Group) { Ty::Group } else { Ty::Term };
+                        let input = if s.input.as_ref().is_some_and(|i| i.ty == Ty::GROUP) { Ty::GROUP } else { Ty::TERM };
                         Ty::Fn(Box::new(input), Box::new(s.result.clone()))
                     });
                     let outer = std::mem::replace(&mut self.input, true);
@@ -223,12 +223,12 @@ impl<'a> Elab<'a> {
                 (Pipe::Var(Slot::Param(i, n.to_string())), self.params[i].ty.clone().unwrap())
             }
             Node::Name(n) if alone && self.group_value(n) => {
-                self.use_param(n, Ty::Group)?;
-                (group(n.to_string()), Ty::Group)
+                self.use_param(n, Ty::GROUP)?;
+                (group(n.to_string()), Ty::GROUP)
             }
             Node::Name(n) if alone && self.param(n).is_none() && self.unknown(n) && self.local_kind(n).is_none() => {
                 self.group_name(n)?;
-                (group(n.to_string()), Ty::Group)
+                (group(n.to_string()), Ty::GROUP)
             }
             Node::Name(n) if alone && self.param(n).is_some_and(|i| self.params[i].ty.is_none()) => {
                 self.count_param(n);
@@ -242,7 +242,7 @@ impl<'a> Elab<'a> {
                     let t = value_ty(&p).unwrap();
                     (p, t)
                 }
-                Rhs::Group(p) => (p, Ty::Group),
+                Rhs::Group(p) => (p, Ty::GROUP),
             },
         };
         if pl.stages.len() > 1 {
@@ -308,7 +308,7 @@ impl<'a> Elab<'a> {
             let (holds, kind) = match t {
                 Ty::Num => (Holds::Num, "number"),
                 Ty::Text => (Holds::Text, "text"),
-                Ty::Group => (Holds::Group, "group"),
+                Ty::Group(_) => (Holds::Group, "group"),
                 Ty::Tuple(_) => (Holds::Tuple(Box::new(t.clone())), "tuple"),
                 t if t.is_function() => (Holds::Fn(t.clone()), "function"),
                 t => return Err(format!("{n} would hold position {i} of {}, which is {t}: a variable holds a number, a text, a group, a function or a tuple", shown())),
@@ -418,7 +418,7 @@ impl<'a> Elab<'a> {
         let gives = match (&d.gives, &d.value) {
             (Some(t), _) => t.clone(),
             (None, Some(_)) => Ty::Num,
-            (None, None) => Ty::Group,
+            (None, None) => Ty::GROUP,
         };
         Ok((self.call_of(&n, args, None)?, gives))
     }
@@ -439,7 +439,7 @@ impl<'a> Elab<'a> {
         match p {
             Pipe::Tuple(ps) => ps.iter().any(|(q, t)| match t {
                 Ty::Num => self.input_ty(q).is_some(),
-                Ty::Group => !starts_with_value(q),
+                Ty::Group(_) => !starts_with_value(q),
                 Ty::Text => matches!(q, Pipe::App(_, a) if a.is_empty()),
                 Ty::Tuple(_) => self.tuple_reads(q),
                 _ => matches!(q, Pipe::Index(..)) && self.tuple_reads(q),
@@ -465,11 +465,11 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse], bound: &mut Vec<
                     (Ty::Any, Pipe::Var(Slot::Param(i, n))) => {
                         let ty = params[*i].ty.clone().unwrap_or(Ty::Any);
                         let read = match &ty {
-                            Ty::Group | Ty::Term => group(n.clone()),
+                            Ty::Group(_) | Ty::Term(_) => group(n.clone()),
                             t @ Ty::Tuple(_) => Pipe::Var(Slot::Local(n.clone(), Holds::Tuple(Box::new(t.clone())))),
                             _ => q.clone(),
                         };
-                        let ty = if ty == Ty::Term { Ty::Group } else { ty };
+                        let ty = if ty == Ty::TERM { Ty::GROUP } else { ty };
                         (read, ty)
                     }
                     (t, q) => {

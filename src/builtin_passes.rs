@@ -3,78 +3,116 @@
 //! and the combinators that count stats or need a `linear_mba::Ctx`.
 
 use crate::{linear_mba, minimal, stats};
-use crate::cand::Cand;
+use crate::cand::{self, Cand, intern};
 use crate::eval::{Op, Term, parse, show, size};
 use crate::lang::ast::{Fun, Holds, Pipe, Slot};
-use crate::lang::builtins::{Builtin, Impl, name};
+use crate::lang::builtins::{BUILTINS, Builtin, Impl, name};
 use crate::lang::eval::{Env, Lex, Steps, Value, dedup, fail, failed, go, kept, past, reads, scoped};
-use crate::lang::types::Ty;
-use crate::linear_mba::{Ctx, GIVEN};
+use crate::lang::types::{Sig, Ty};
+use crate::lang::value::Obj;
+use crate::linear_mba::{Ctx, GIVEN, TermPass};
 use crate::lang::Compiled;
 use crate::rust_vars::{Limit, limit, num_type};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
-/// The Rust code of the built-in function `name` that the simplification implements: `IMPLS`,
-/// the passes over one term, or the polish passes (`polish_NAME`).
-pub(crate) fn implementation(name: &str) -> Option<Impl> {
-    if let Some((_, imp)) = IMPLS.iter().find(|(n, _)| *n == name) {
-        return Some(*imp);
+/// The Rust code of the built-in function `sig` that the simplification implements: `OWN`,
+/// the passes over one term, or the polish passes (`polish_NAME`), each by its name.
+pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
+    let name = sig.name.as_str();
+    if let Some((_, imp)) = OWN.iter().find(|(n, _)| *n == name) {
+        return Some(imp.clone());
     }
     if let Some((_, f)) = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == name) {
-        return Some(match linear_mba::ALTERNATIVES.iter().find(|(a, _)| *a == name) {
-            Some((_, bit)) => Impl::Alt(*f, *bit),
-            None => Impl::Each(*f),
-        });
+        let alt = linear_mba::ALTERNATIVES.iter().find(|(a, _)| *a == name).map(|(_, bit)| *bit);
+        return Some(pass(sig, *f, alt));
     }
     let (_, f) = linear_mba::POLISH.iter().find(|(n, _)| name.strip_prefix("polish_") == Some(n))?;
-    Some(Impl::Polish(*f))
+    let f = *f;
+    Some(Impl::each(move |args, c, env| {
+        let fns = Fns::of(sig, args, env);
+        Ok(with_ctx(env, |w| term_pass(&fns.name, |t, w| Some(f(t, w, &fns)), None, c, w)))
+    }))
+}
+
+/// The pass over one term `f`, an alternative setting the `used` bit `alt` where it is one.
+fn pass(sig: &'static Sig, f: TermPass, alt: Option<u8>) -> Impl {
+    Impl::each(move |args, c, env| {
+        let fns = Fns::of(sig, args, env);
+        Ok(with_ctx(env, |w| term_pass(&fns.name, |t, w| f(t, w, &fns), alt, c, w)))
+    })
+}
+
+/// A function of one term that gives a number.
+fn term_num(f: impl Fn(&Cand, &Env) -> u64 + Send + Sync + 'static) -> Impl {
+    Impl::value(move |_, i, env| Ok(Value::Num(f(cand::of(&i.slice()[0]), env))))
 }
 
 /// The built-in functions the simplification implements other than the passes over one term,
 /// by name.
-pub(crate) const IMPLS: &[(&str, Impl)] = &[
-    ("scope", Impl::Group(scope)),
-    ("best", Impl::Group(best)),
-    ("retry", Impl::Group(retry)),
-    ("same", Impl::Num(|a, set, env| set.first().zip(env.group_of(&a[0], set).first()).is_some_and(|(m, c)| c.same(m)) as u64)),
-    ("used", Impl::Tuple(used)),
-    ("regions", Impl::Group(regions)),
-    ("again", Impl::Group(again)),
-    ("tag", Impl::Group(tag)),
-    ("origin", Impl::Group(origin)),
-    ("label", Impl::Group(label)),
-    ("prepass", Impl::Join(prepass)),
-    ("egglog", Impl::Group(egglog)),
-    ("take_minimal", Impl::Group(take_minimal)),
-    ("polish", Impl::EachCand(polish_one)),
-    ("reprint", Impl::Join(|_, m, env| reprint(m, env))),
-    ("settle", Impl::Group(settle)),
-    ("parse", Impl::FromText(parse_text)),
-    ("show", Impl::TermText(|c, _| crate::egglog_to_infix(c.term(), &|n| crate::norm_const(n, num_type())))),
-    ("within", Impl::Group(|_, set, _| Ok(if crate::lang::vars::get(crate::rust_vars::REWRITES) > 0 { set } else { Vec::new() }))),
-    ("pre_done", Impl::Group(pre_done)),
-    ("size", Impl::TermNum(|m, _| m.size() as u64)),
-    ("vars", Impl::TermNum(|m, _| stats::shape(m.tree()).vars as u64)),
-    ("depth", Impl::TermNum(|m, _| stats::shape(m.tree()).depth as u64)),
-    ("mul", Impl::TermNum(|m, _| stats::shape(m.tree()).mul as u64)),
-    ("bitconst", Impl::TermNum(|m, _| stats::shape(m.tree()).bitconst as u64)),
-    ("arith_in_bit", Impl::TermNum(|m, _| stats::shape(m.tree()).arith_in_bit as u64)),
-    ("shift", Impl::TermNum(|m, _| stats::shape(m.tree()).shift as u64)),
-    ("div", Impl::TermNum(|m, _| stats::shape(m.tree()).div as u64)),
-    ("opaque", Impl::Num(|a, set, env| set.first().is_some_and(|m| opaque(m.tree()) && size_of(&env.prepass_of(&a[0], m.term()).0) > limit(Limit::TinySize)) as u64)),
-    ("minimal", Impl::GroupNum(|set, env| proved_minimal(set, env).is_some() as u64)),
-    ("mixed", Impl::TermNum(|m, _| crate::mixed(m.tree()) as u64)),
-    ("rebuilds", Impl::Num(|a, set, env| set.first().is_some_and(|m| env.prepass_of(&a[0], m.term()).0 != m.term()) as u64)),
-    ("tiny", Impl::TermNum(|m, _| (m.size() <= limit(Limit::TinySize)) as u64)),
-    ("fits_split", Impl::TermNum(|m, _| (m.size() <= limit(Limit::SplitSize)) as u64)),
-    ("replaceable", Impl::TermNum(|m, env| env.ctx(|c| crate::tfunc::replacement(m.tree(), c).is_some()) as u64)),
-    ("no_leaves", Impl::TermNum(|m, env| env.ctx(|w| linear_mba::leaf_count(m.tree(), w) == 0) as u64)),
-    ("wide", Impl::TermNum(|m, env| env.ctx(|w| linear_mba::leaf_count(m.tree(), w) > limit(Limit::MaxLeaves)) as u64)),
-    ("const_bitwise", Impl::TermNum(|m, env| env.ctx(|w| linear_mba::const_bitwise(m.tree(), w)) as u64)),
-];
+pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
+    vec![
+        ("scope", Impl::group(scope)),
+        ("best", Impl::group(best)),
+        ("retry", Impl::group(retry)),
+        ("same", Impl::num(|a, set, env| set.first().zip(env.group_of(&a[0], set).first()).is_some_and(|(m, c)| c.same(m)) as u64)),
+        ("used", Impl::value(|a, i, env| used(a, i.vec(), env))),
+        ("regions", Impl::group(regions)),
+        ("again", Impl::group(again)),
+        ("tag", Impl::group(tag)),
+        ("origin", Impl::group(origin)),
+        ("label", Impl::group(label)),
+        ("prepass", Impl::join(prepass)),
+        ("egglog", Impl::group(egglog)),
+        ("take_minimal", Impl::group(take_minimal)),
+        ("polish", Impl::group(polish)),
+        ("reprint", Impl::join(|_, m, _| reprint(cand::of(m)))),
+        ("settle", Impl::group(settle)),
+        ("parse", Impl::value(|a, i, env| parse_text(&env.text_of(&a[0], i.slice())?).map(Value::Group))),
+        ("show", Impl::value(|_, i, _| Ok(Value::Text(i.slice()[0].show())))),
+        ("within", Impl::group(|_, set, _| Ok(if crate::lang::vars::get(crate::rust_vars::REWRITES) > 0 { set } else { Vec::new() }))),
+        ("pre_done", Impl::group(pre_done)),
+        ("size", term_num(|m, _| m.size() as u64)),
+        ("vars", term_num(|m, _| stats::shape(m.tree()).vars as u64)),
+        ("depth", term_num(|m, _| stats::shape(m.tree()).depth as u64)),
+        ("mul", term_num(|m, _| stats::shape(m.tree()).mul as u64)),
+        ("bitconst", term_num(|m, _| stats::shape(m.tree()).bitconst as u64)),
+        ("arith_in_bit", term_num(|m, _| stats::shape(m.tree()).arith_in_bit as u64)),
+        ("shift", term_num(|m, _| stats::shape(m.tree()).shift as u64)),
+        ("div", term_num(|m, _| stats::shape(m.tree()).div as u64)),
+        ("opaque", Impl::num(|a, set, env| set.first().map(cand::of).is_some_and(|m| opaque(m.tree()) && size_of(&prepass_of(env, &a[0], m.term()).0) > limit(Limit::TinySize)) as u64)),
+        ("minimal", Impl::num(|_, set, _| proved_minimal(set).is_some() as u64)),
+        ("mixed", term_num(|m, _| crate::mixed(m.tree()) as u64)),
+        ("rebuilds", Impl::num(|a, set, env| set.first().map(cand::of).is_some_and(|m| prepass_of(env, &a[0], m.term()).0 != m.term()) as u64)),
+        ("tiny", term_num(|m, _| (m.size() <= limit(Limit::TinySize)) as u64)),
+        ("fits_split", term_num(|m, _| (m.size() <= limit(Limit::SplitSize)) as u64)),
+        ("replaceable", term_num(|m, env| with_ctx(env, |c| crate::tfunc::replacement(m.tree(), c).is_some()) as u64)),
+        ("no_leaves", term_num(|m, env| with_ctx(env, |w| linear_mba::leaf_count(m.tree(), w) == 0) as u64)),
+        ("wide", term_num(|m, env| with_ctx(env, |w| linear_mba::leaf_count(m.tree(), w) > limit(Limit::MaxLeaves)) as u64)),
+        ("const_bitwise", term_num(|m, env| with_ctx(env, |w| linear_mba::const_bitwise(m.tree(), w)) as u64)),
+    ]
+});
+
+/// How `Sub` runs a built-in function at once, by `Builtin::id`: the passes over one term that
+/// are no alternatives, and the polish passes.
+#[derive(Clone, Copy)]
+enum Fast {
+    Each(TermPass),
+    Polish(fn(&Term, &Ctx, &Fns<'_>) -> Term),
+}
+
+static FAST: LazyLock<Vec<Option<Fast>>> = LazyLock::new(|| {
+    let fast = |b: &Builtin| {
+        let pass = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == b.name).filter(|_| !linear_mba::ALTERNATIVES.iter().any(|(a, _)| *a == b.name));
+        match pass {
+            Some((_, f)) => Some(Fast::Each(*f)),
+            None => linear_mba::POLISH.iter().find(|(n, _)| b.name.strip_prefix("polish_") == Some(n)).map(|(_, f)| Fast::Polish(*f)),
+        }
+    };
+    BUILTINS.iter().map(fast).collect()
+});
 
 /// The input features of `stats::shape` that conditions compare (`mul >= 4`).
 pub const FEATURES: [&str; 8] = ["size", "vars", "depth", "mul", "bitconst", "arith_in_bit", "shift", "div"];
@@ -96,29 +134,17 @@ pub(crate) fn text_arg<'p>(a: &'p Pipe, lex: Option<&Rc<Lex>>) -> Cow<'p, str> {
     }
 }
 
-impl<'a> Env<'a> {
-    /// A pre-pass run at width `w`, `signed` as in `linear_mba::Ctx`.
-    pub fn prepass(p: &'a Compiled, w: u32, signed: Option<bool>, trace: bool) -> Env<'a> {
-        Env::with(p, w, signed, trace)
-    }
+/// The pre-pass `p`, written in the run `env`, on the egglog term `s`.
+fn prepass_of(env: &Env, p: &Pipe, s: &str) -> (String, Vec<String>) {
+    let f = Sub::new(p, Some(&env.lex.borrow()), env.passes);
+    prepass_run(&f, s, env.w, env.signed, env.trace)
+}
 
-    /// The pre-pass `p`, written in this run, on the egglog term `s`.
-    fn prepass_of(&self, p: &Pipe, s: &str) -> (String, Vec<String>) {
-        let f = Sub::new(p, Some(&self.lex.borrow()), self.passes);
-        prepass_run(&f, s, self.w, self.signed, self.trace)
-    }
-
-    /// `f` on the run of the innermost `scope`, or on a fresh one.
-    pub(crate) fn ctx<R>(&self, f: impl FnOnce(&Ctx) -> R) -> R {
-        match self.ctxs.borrow().last() {
-            Some(c) => f(c),
-            None => f(&Ctx::typed(self.w, self.signed)),
-        }
-    }
-
-    /// `c` in infix, its constants as `show` prints them for the type `num_type`.
-    pub(crate) fn infix(&self, c: &Cand) -> String {
-        crate::egglog_to_infix(c.term(), &|n| crate::norm_const(n, num_type()))
+/// `f` on the context of the run's innermost `scope`, or on a fresh one.
+pub(crate) fn with_ctx<R>(env: &Env, f: impl FnOnce(&Ctx) -> R) -> R {
+    match env.state::<Ctx>() {
+        Some(c) => f(&c),
+        None => f(&Ctx::typed(env.w, env.signed)),
     }
 }
 
@@ -135,16 +161,16 @@ pub(crate) fn opaque(t: &Term) -> bool {
     }
 }
 
-/// The first candidate of `set` proved minimal. Without a shift, division or mulhi in the
-/// candidates, only smaller terms without them need ruling out: no rule makes one.
-pub(crate) fn proved_minimal<'s>(set: &'s [Cand], _: &Env) -> Option<&'s Cand> {
+/// The first element of `set` proved minimal. Without a shift, division or mulhi in the
+/// elements, only smaller terms without them need ruling out: no rule makes one.
+pub(crate) fn proved_minimal(set: &[Obj]) -> Option<&Obj> {
     if crate::lang::vars::get(crate::rust_vars::PROVE_MINIMAL) == 0 {
         return None;
     }
-    let t_only = !set.iter().any(|c| opaque(c.tree()));
+    let t_only = !set.iter().any(|c| opaque(cand::of(c).tree()));
     let ty = crate::eval::NumType::from_name(num_type());
     set.iter().find(|c| {
-        let t = c.tree();
+        let t = cand::of(c).tree();
         minimal::is_tidy(t) && (ty.is_some_and(|ty| minimal::is_minimal(t, ty)) || t_only && minimal::is_t_minimal(t))
     })
 }
@@ -173,28 +199,27 @@ pub(crate) fn past_deadline(secs: f64, env: &Env) -> bool {
 /// results computed in the run's scope are not memoized (`Ctx::mark_cut`).
 pub(crate) fn skipped(env: &Env) {
     stats::add("time_limit/skipped", 0.0);
-    env.ctx(|c| c.mark_cut());
+    with_ctx(env, |c| c.mark_cut());
 }
 
-pub(crate) fn scope(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
-    env.ctxs.borrow_mut().push(Ctx::typed(env.w, env.signed));
-    let out = scoped(|| go(&args[0], set, env));
-    let inner = env.ctxs.borrow_mut().pop().map_or(0, |c| c.swap_used(0));
-    put_used(env, take_used(env) | inner);
+fn scope(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
+    let ctx = Rc::new(Ctx::typed(env.w, env.signed));
+    let out = env.with_state(ctx.clone(), || scoped(|| go(&args[0], set, env)));
+    put_used(env, take_used(env) | ctx.swap_used(0));
     out
 }
 
 /// The `used` bits of the run's innermost scope set since the last call, which clears them.
 fn take_used(env: &Env) -> u8 {
-    env.ctx(|c| c.swap_used(0))
+    with_ctx(env, |c| c.swap_used(0))
 }
 
 fn put_used(env: &Env, bits: u8) {
-    env.ctx(|c| c.swap_used(bits));
+    with_ctx(env, |c| c.swap_used(bits));
 }
 
 /// `(p's group, the bits of clustered (1) and wide_blocks (2) whose forms a pass kept while p ran)`.
-fn used(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Result<Value, crate::lang::Error> {
+fn used(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Result<Value, crate::lang::Error> {
     let outer = take_used(env);
     let out = go(&args[0], set, env);
     let bits = take_used(env);
@@ -202,48 +227,49 @@ fn used(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Result<Value, crate::lang::
     Ok(Value::Tuple(Rc::from([Value::Group(out?), Value::Num((bits & !GIVEN) as u64)])))
 }
 
-pub(crate) fn tag(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+fn tag(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     let [n, p] = args else { unreachable!() };
     let name = &env.text_of(n, &set)?;
     let clock = std::time::Instant::now();
     let before = set.first().cloned();
     let mut out = go(p, set, env)?;
     stats::add(&format!("{name}/run"), stats::since(clock));
-    if let Some(m) = out.first_mut().filter(|m| !before.as_ref().is_some_and(|b| b.same(m))) {
+    if let Some(o) = out.first_mut().filter(|m| !before.as_ref().is_some_and(|b| b.same(m))) {
+        let m = cand::of(o);
         stats::add(&format!("{name}/won"), 0.0);
         stats::add(&format!("{name}/won/{}", m.origin), 0.0);
-        if let Some(b) = before.filter(|b| m.size() < b.size()) {
+        if let Some(b) = before.as_ref().map(cand::of).filter(|b| m.size() < b.size()) {
             if env.trace {
                 eprintln!("{name}: {} -> {}", b.size(), m.size());
             }
             stats::produced(name, m.tree(), b.size() - m.size());
         }
-        m.origin = name.to_string();
+        *o = m.with_origin(intern(name));
     }
     Ok(out)
 }
 
-pub(crate) fn origin(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+fn origin(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     let [n, p] = args else { unreachable!() };
-    let name = &env.text_of(n, &set)?;
+    let name = intern(&env.text_of(n, &set)?);
     let clock = std::time::Instant::now();
     let out = go(p, set, env)?;
     stats::add(&format!("pre/{name}/made"), stats::since(clock));
-    Ok(out.into_iter().map(|c| Cand { origin: name.to_string(), ..c }).collect())
+    Ok(out.iter().map(|c| cand::of(c).with_origin(name)).collect())
 }
 
-pub(crate) fn regions(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+fn regions(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     let (sub, p) = (Sub::of(&args[0], env), &args[1]);
-    let w = env.ctx(|c| c.narrow(c.w));
+    let w = with_ctx(env, |c| c.narrow(c.w));
     let mut out = Vec::with_capacity(set.len());
     for c in set {
         let (mut err, mut won) = (None, None);
-        let r = linear_mba::on_region(c.tree(), &w, &sub, || {
+        let r = linear_mba::on_region(cand::of(&c).tree(), &w, &sub, || {
             DEFERRED.with(|d| d.borrow_mut().push((run_key(env), None)));
             let rebuilt = go(p, vec![c.clone()], env);
             won = DEFERRED.with(|d| d.borrow_mut().pop()).and_then(|(_, w)| w);
             match rebuilt {
-                Ok(o) => o.into_iter().next().map(|b| b.tree().clone()),
+                Ok(o) => o.into_iter().next().map(|b| cand::of(&b).tree().clone()),
                 Err(e) => {
                     err = Some(e);
                     None
@@ -254,19 +280,18 @@ pub(crate) fn regions(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
             return Err(e);
         }
         if let Some((name, sizes, input)) = won {
-            let sizes: Vec<(&str, usize)> = sizes.iter().map(|(n, s)| (n.as_str(), *s)).collect();
-            stats::won_among(&name, &sizes, input, &r);
+            stats::won_among(name, &sizes, input, &r);
         }
         out.push(Cand::of(r, &c));
     }
     Ok(out)
 }
 
-pub(crate) fn again(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+fn again(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     let sub = Sub::of(&args[0], env);
     let mut out = go(&args[1], set.clone(), env)?;
     if let (Some(m), Some(t)) = (out.first_mut(), set.first()) {
-        if let Some(r) = env.ctx(|w| linear_mba::again(t.tree(), m.tree(), w, &sub)) {
+        if let Some(r) = with_ctx(env, |w| linear_mba::again(cand::of(t).tree(), cand::of(m).tree(), w, &sub)) {
             *m = Cand::of(r, m);
         }
     }
@@ -274,21 +299,21 @@ pub(crate) fn again(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
 }
 
 /// A `won` to count: the winning pass, each pass's size, the input's size.
-type Won = (String, Vec<(String, usize)>, usize);
+type Won = (&'static str, Vec<(&'static str, usize)>, usize);
 
 /// Counts `won` for the alternative pass (`linear_mba::ALTERNATIVES`, the origin of its
-/// candidates) whose candidate `best` keeps; inside a `regions`, leaves it for that to count.
-fn count_won(out: &[Cand], set: &[Cand], env: &Env) {
+/// elements) whose element `best` keeps; inside a `regions`, leaves it for that to count.
+fn count_won(out: &[Obj], set: &[Obj], env: &Env) {
     let name = |c: &Cand| match linear_mba::ALTERNATIVES.iter().any(|(a, _)| *a == c.origin) {
-        true => c.origin.clone(),
-        false => String::new(),
+        true => c.origin,
+        false => "",
     };
-    let (Some(input), Some(kept)) = (set.first(), out.iter().min_by_key(|c| c.size())) else { return };
+    let (Some(input), Some(kept)) = (set.first().map(cand::of), out.iter().map(cand::of).min_by_key(|c| c.size())) else { return };
     let winner = name(kept);
     if winner.is_empty() {
         return;
     }
-    let sizes: Vec<(String, usize)> = out.iter().map(|c| (name(c), c.size())).collect();
+    let sizes: Vec<(&str, usize)> = out.iter().map(cand::of).map(|c| (name(c), c.size())).collect();
     let mut won = Some((winner, sizes, input.size()));
     DEFERRED.with(|d| {
         if let Some((k, w @ None)) = d.borrow_mut().last_mut()
@@ -298,8 +323,7 @@ fn count_won(out: &[Cand], set: &[Cand], env: &Env) {
         }
     });
     if let Some((winner, sizes, input)) = won {
-        let sizes: Vec<(&str, usize)> = sizes.iter().map(|(n, s)| (n.as_str(), *s)).collect();
-        stats::won_among(&winner, &sizes, input, kept.tree());
+        stats::won_among(winner, &sizes, input, kept.tree());
     }
 }
 
@@ -313,7 +337,7 @@ fn run_key(env: &Env) -> usize {
     env as *const Env as usize
 }
 
-fn best(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+fn best(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     let (k, ps) = args.split_first().unwrap();
     let mut out = Vec::new();
     for p in ps {
@@ -323,12 +347,12 @@ fn best(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
         count_won(&out, &set, env);
     }
     let mut out = dedup(out);
-    out.sort_by_cached_key(|c| c.size());
+    out.sort_by_cached_key(|c| cand::of(c).size());
     out.truncate(env.times(k, &set).max(1));
     Ok(out)
 }
 
-fn retry(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+fn retry(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     let [c, a, b] = args else { unreachable!() };
     let out = go(a, set.clone(), env)?;
     if !env.holds(c, &out) {
@@ -336,7 +360,7 @@ fn retry(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     }
     let again = go(b, set, env)?;
     let take = match (again.first(), out.first()) {
-        (Some(b), Some(a)) => b.size() <= a.size(),
+        (Some(b), Some(a)) => cand::of(b).size() <= cand::of(a).size(),
         (b, _) => b.is_some(),
     };
     Ok(if take { again } else { out })
@@ -439,15 +463,15 @@ impl<'a> Sub<'a> {
         Sub::new(arg, Some(&env.lex.borrow()), env.passes)
     }
 
-    /// The candidates it gives for `set` in the run `env`; it reads the variables of the run
-    /// it is written in.
-    pub(crate) fn run_in(&self, set: Vec<Cand>, env: &Env) -> Steps {
+    /// The group it gives for `set` in the run `env`; it reads the variables of the run it is
+    /// written in.
+    pub(crate) fn run_in(&self, set: Vec<Obj>, env: &Env) -> Steps {
         crate::lang::eval::deeper(|| self.name(), || self.run_body(set, env))
     }
 
-    fn run_body(&self, set: Vec<Cand>, env: &Env) -> Steps {
+    fn run_body(&self, set: Vec<Obj>, env: &Env) -> Steps {
         if let Body::Partial(c) = &self.body {
-            return env.run_closure(c, crate::lang::eval::In::Own(set), &crate::lang::types::Ty::Group).map(|v| match v {
+            return env.run_closure(c, crate::lang::eval::In::Own(set), &crate::lang::types::Ty::GROUP).map(|v| match v {
                 Value::Group(g) => g,
                 _ => Vec::new(),
             });
@@ -484,30 +508,28 @@ impl<'a> Sub<'a> {
 
     fn on_once(&self, t: &Term, w: &Ctx) -> Option<Term> {
         if let Pipe::App(Fun::Builtin(b), args) = self.body.pipe()
-            && matches!(b.imp, Impl::Each(_) | Impl::Polish(_))
+            && let Some(fast) = FAST[b.id]
         {
             if crate::rust_vars::is_off(b.name) {
                 return Some(t.clone());
             }
-            let run = |fns: &Fns| match b.imp {
-                Impl::Each(f) => f(t, w, fns).unwrap_or_else(|| t.clone()),
-                Impl::Polish(f) => f(t, w, fns),
-                _ => unreachable!(),
+            let run = |fns: &Fns| match fast {
+                Fast::Each(f) => f(t, w, fns).unwrap_or_else(|| t.clone()),
+                Fast::Polish(f) => f(t, w, fns),
             };
             let r = match &self.body {
                 &Body::Def(d) => match &*d.body {
-                    Pipe::App(Fun::Builtin(b), args) => run(self.fns.get_or_init(|| Box::new(Fns::new(b, args, None, self.passes)))),
+                    Pipe::App(Fun::Builtin(b), args) => run(self.fns.get_or_init(|| Box::new(Fns::new(b.sig, args, None, self.passes)))),
                     _ => unreachable!(),
                 },
-                Body::Term(..) | Body::Partial(_) => run(&Fns::new(b, args, self.lex.as_ref(), self.passes)),
+                Body::Term(..) | Body::Partial(_) => run(&Fns::new(b.sig, args, self.lex.as_ref(), self.passes)),
             };
             return Some(r);
         }
         let env = Env::with(self.passes, w.w, w.signed, false);
-        env.ctxs.borrow_mut().push(w.narrow(w.w));
-        let input = Cand::of(t.clone(), &Cand::new("", "input"));
-        let out = scoped(|| self.run_body(vec![input], &env));
-        Some(out.inspect_err(fail).ok()?.into_iter().next()?.into_tree())
+        let input = Cand::named(t.clone(), "input");
+        let out = env.with_state(Rc::new(w.narrow(w.w)), || scoped(|| self.run_body(vec![input], &env)));
+        Some(cand::into_tree(out.inspect_err(fail).ok()?.into_iter().next()?))
     }
 
     /// Its main result on `t`, or `t` when it gives none.
@@ -530,17 +552,17 @@ pub(crate) struct Fns<'a> {
 }
 
 impl<'a> Fns<'a> {
-    pub(crate) fn new(b: &Builtin, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Compiled) -> Fns<'a> {
-        let name = match (b.sig.params.first(), args.first()) {
+    pub(crate) fn new(sig: &'static Sig, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Compiled) -> Fns<'a> {
+        let name = match (sig.params.first(), args.first()) {
             (Some(p), Some(a)) if p.ty == Ty::Text => text_arg(a, lex),
-            _ => Cow::Borrowed(b.name),
+            _ => Cow::Borrowed(sig.name.as_str()),
         };
-        Fns::named(b, args, lex, passes, name)
+        Fns::named(sig, args, lex, passes, name)
     }
 
-    fn named(b: &Builtin, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Compiled, name: Cow<'a, str>) -> Fns<'a> {
+    fn named(sig: &Sig, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Compiled, name: Cow<'a, str>) -> Fns<'a> {
         let mut subs = [None, None];
-        let fns = args.iter().enumerate().filter(|(i, _)| b.sig.param(*i).ty.is_step());
+        let fns = args.iter().enumerate().filter(|(i, _)| sig.param(*i).ty.is_step());
         for (s, (_, a)) in subs.iter_mut().zip(fns) {
             *s = Some(Sub::new(a, lex, passes));
         }
@@ -548,16 +570,16 @@ impl<'a> Fns<'a> {
     }
 
     /// `new` for a call in the run `env`.
-    pub(crate) fn of(b: &Builtin, args: &'a [Pipe], env: &Env<'a>) -> Fns<'a> {
-        let name = match (b.sig.params.first(), args.first()) {
+    pub(crate) fn of(sig: &'static Sig, args: &'a [Pipe], env: &Env<'a>) -> Fns<'a> {
+        let name = match (sig.params.first(), args.first()) {
             (Some(p), Some(Pipe::Text(t))) if p.ty == Ty::Text => Cow::Borrowed(t.as_str()),
             (Some(p), Some(a)) if p.ty == Ty::Text => Cow::Owned(env.text_of(a, &[]).unwrap_or_else(|e| {
                 crate::lang::eval::fail(&e);
                 String::new()
             })),
-            _ => Cow::Borrowed(b.name),
+            _ => Cow::Borrowed(sig.name.as_str()),
         };
-        Fns::named(b, args, Some(&env.lex.borrow()), env.passes, name)
+        Fns::named(sig, args, Some(&env.lex.borrow()), env.passes, name)
     }
 
     /// The function argument `i`, counted among the function parameters.
@@ -575,13 +597,22 @@ pub(crate) fn with_fns<R>(names: &[&str], f: impl FnOnce(&[Sub]) -> R) -> R {
     f(&subs)
 }
 
+/// The polish `args[0]` on each element, an element given back as the one of `set` it
+/// equals (`kept`).
+fn polish(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
+    if set.is_empty() {
+        return Ok(set);
+    }
+    Ok(kept(set.iter().map(|c| polish_one(args, c, env).unwrap_or_else(|| c.clone())).collect(), &set))
+}
+
 /// The polish `args[0]` on `c` alone, as a run of its own (its group variables),
 /// when it makes it smaller.
-pub(crate) fn polish_one(args: &[Pipe], c: &Cand, env: &Env) -> Option<Cand> {
+fn polish_one(args: &[Pipe], c: &Obj, env: &Env) -> Option<Obj> {
     let f = Sub::of(&args[0], env);
     let run = Env::with(env.passes, env.w, env.signed, env.trace);
     let out = scoped(|| f.run_in(vec![c.clone()], &run));
-    out.inspect_err(fail).ok()?.into_iter().next().filter(|r| r.size() < c.size())
+    out.inspect_err(fail).ok()?.into_iter().next().filter(|r| cand::of(r).size() < cand::of(c).size())
 }
 
 /// The pre-pass `f` on the egglog term `egg` at width `w` (`signed` as in `Ctx`), as a run of
@@ -602,7 +633,7 @@ fn prepass_run(f: &Sub, egg: &str, w: u32, signed: Option<bool>, trace: bool) ->
     }
     let env = Env::with(f.passes, w, signed, trace);
     let out = scoped(|| f.run_in(vec![Cand::new(egg, "input")], &env)).and_then(|out| failed().map_or(Ok(out), Err));
-    let mut out = out.inspect_err(fail).unwrap_or_default().into_iter().map(|c| c.term().to_string());
+    let mut out = out.inspect_err(fail).unwrap_or_default().into_iter().map(|c| cand::of(&c).term().to_string());
     let r = (out.next().unwrap_or_else(|| egg.to_string()), out.collect());
     if failed().is_some() {
         return r;
@@ -617,54 +648,55 @@ fn pre(e: &str) -> String {
     format!("pre/{}", stats::source_of(e).unwrap_or_else(|| "unlabeled".into()))
 }
 
-pub(crate) fn label(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+fn label(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     if set.is_empty() {
         return Ok(set);
     }
     let first = env.reg_main(name(&args[0]));
-    for c in set.iter().filter(|_| stats::on()) {
-        if let Some(f) = first.as_ref().filter(|f| f.origin != c.origin) {
+    for c in set.iter().map(cand::of).filter(|_| stats::on()) {
+        if let Some(f) = first.as_ref().map(cand::of).filter(|f| f.origin != c.origin) {
             stats::add(&format!("pre/{}/differs", c.origin), 0.0);
             stats::add_n(&format!("pre/{}/gain", c.origin), f.size().saturating_sub(c.size()) as u64, 0.0);
         }
-        stats::label(&show(c.tree()), &c.origin);
+        stats::label(&show(c.tree()), c.origin);
     }
     if env.trace {
-        let all: Vec<String> = set.iter().map(|c| format!("{} {}", c.origin, c.size())).collect();
+        let all: Vec<String> = set.iter().map(cand::of).map(|c| format!("{} {}", c.origin, c.size())).collect();
         eprintln!("prepass: candidates: {}", all.join(", "));
     }
     Ok(set)
 }
 
-pub(crate) fn pre_done(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+fn pre_done(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     if set.is_empty() {
         return Ok(set);
     }
     if env.trace {
-        let kept: Vec<String> = set.iter().map(|c| format!("{} {}", c.origin, c.size())).collect();
-        let input = env.reg_main(name(&args[0])).map_or(0, |t| t.size());
+        let kept: Vec<String> = set.iter().map(cand::of).map(|c| format!("{} {}", c.origin, c.size())).collect();
+        let input = env.reg_main(name(&args[0])).map_or(0, |t| cand::of(&t).size());
         eprintln!("prepass: input {input} chosen {}", kept.join(", then "));
     }
     Ok(set
         .iter()
+        .map(cand::of)
         .enumerate()
         .map(|(i, c)| {
             stats::add(&format!("pre/{}/{}", c.origin, if i == 0 { "main" } else { "kept" }), 0.0);
-            Cand::new(&show(c.tree()), &format!("pre/{}", c.origin))
+            Cand::new(&show(c.tree()), intern(&format!("pre/{}", c.origin)))
         })
         .collect())
 }
 
-pub(crate) fn prepass(args: &[Pipe], main: &Cand, env: &Env) -> Steps {
-    let (alt, other) = env.prepass_of(&args[0], main.term());
-    Ok(std::iter::once(alt).chain(other).map(|e| Cand::new(&e, &pre(&e))).collect())
+fn prepass(args: &[Pipe], main: &Obj, env: &Env) -> Steps {
+    let (alt, other) = prepass_of(env, &args[0], cand::of(main).term());
+    Ok(std::iter::once(alt).chain(other).map(|e| Cand::new(&e, intern(&pre(&e)))).collect())
 }
 
-pub(crate) fn take_minimal(_: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+fn take_minimal(_: &[Pipe], set: Vec<Obj>, _: &Env) -> Steps {
     if set.is_empty() {
         return Ok(set);
     }
-    let out = match proved_minimal(&set, env) {
+    let out = match proved_minimal(&set) {
         Some(c) => {
             stats::add("round/minimal", 0.0);
             vec![c.clone()]
@@ -674,13 +706,13 @@ pub(crate) fn take_minimal(_: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     Ok(kept(out, &set))
 }
 
-pub(crate) fn reprint(main: &Cand, _: &Env) -> Steps {
+fn reprint(main: &Cand) -> Steps {
     let out = crate::egglog_to_infix(main.term(), &|n| crate::norm_const(n, num_type()));
-    Ok(vec![Cand::new(&crate::infix_to_egglog(&out, true), &main.origin)])
+    Ok(vec![Cand::new(&crate::infix_to_egglog(&out, true), main.origin)])
 }
 
-pub(crate) fn settle(_: &[Pipe], set: Vec<Cand>, _: &Env) -> Steps {
-    if let Some(r) = set.first() {
+fn settle(_: &[Pipe], set: Vec<Obj>, _: &Env) -> Steps {
+    if let Some(r) = set.first().map(cand::of) {
         stats::add(&format!("final/{}", r.origin), 0.0);
         stats::settle(r.tree());
     }
@@ -690,9 +722,9 @@ pub(crate) fn settle(_: &[Pipe], set: Vec<Cand>, _: &Env) -> Steps {
     Ok(set)
 }
 
-/// The candidate `s` stands for: an egglog term as written, or an infix expression read in
-/// egglog form.
-fn parse_text(s: &str, _: &Env) -> Steps {
+/// The term `s` stands for: an egglog term as written, or an infix expression read in egglog
+/// form.
+fn parse_text(s: &str) -> Steps {
     let s = s.trim();
     let egg = match crate::expr_convert::is_egglog(s) {
         true => crate::eval::check(s).map(|_| s.to_string()).map_err(|e| crate::lang::Error(format!("parse: {s:?}: {e}")))?,
@@ -701,8 +733,8 @@ fn parse_text(s: &str, _: &Env) -> Steps {
     Ok(vec![Cand::new(&egg, "input")])
 }
 
-pub(crate) fn egglog(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
-    let Some(main) = set.first() else { return Ok(set) };
+fn egglog(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
+    let Some(main) = set.first().map(cand::of) else { return Ok(set) };
     let name = match args.first() {
         Some(l) => format!("egglog/{}", env.text_of(l, &set)?),
         None => "egglog".to_string(),
@@ -710,7 +742,7 @@ pub(crate) fn egglog(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     if past_deadline(LAST_ROUND.with(|r| r.get()), env) {
         return Ok(set);
     }
-    let roots: Vec<&str> = set.iter().map(Cand::term).collect();
+    let roots: Vec<&str> = set.iter().map(|c| cand::of(c).term()).collect();
     let clock = std::time::Instant::now();
     let e = crate::egglog_round(&crate::egg_program(num_type()), &roots)?;
     LAST_ROUND.with(|r| r.set(clock.elapsed().as_secs_f64()));
@@ -720,31 +752,22 @@ pub(crate) fn egglog(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     }
     let origin = match stats::source_of(&e) {
         Some(src) => format!("pre/{src}"),
-        None => name.clone(),
+        None => name,
     };
-    Ok(kept(vec![Cand::new(&e, &origin)], &set))
+    Ok(kept(vec![Cand::new(&e, intern(&origin))], &set))
 }
 
-/// The pass over one term `f` on each candidate of `set`, which keeps its own origin.
-pub(crate) fn term_pass(name: &str, f: impl Fn(&Term, &Ctx) -> Option<Term>, alt: Option<u8>, set: &[Cand], env: &Env) -> Vec<Cand> {
-    env.ctx(|ctx| {
-        set.iter()
-            .filter_map(|c| {
-                let t = c.tree();
-                let r: Option<Term> = match alt {
-                    Some(_) => stats::try_pass(name, t, || f(t, ctx)),
-                    None => stats::pass(name, t, || f(t, ctx)),
-                };
-                match (r, alt) {
-                    (Some(r), Some(bit)) => {
-                        ctx.mark_used(bit);
-                        Some(Cand { origin: name.to_string(), ..Cand::of(r, c) })
-                    }
-                    (None, Some(_)) => None,
-                    (Some(r), None) if r != *t => Some(Cand::of(r, c)),
-                    _ => Some(c.clone()),
-                }
-            })
-            .collect()
-    })
+/// The pass over one term `f` on the element `c`: an alternative's form (`alt`, its `used`
+/// bit) with the pass's name as the origin, else a changed term with the origin of `c`;
+/// `None` for no form or no change.
+fn term_pass(name: &str, f: impl Fn(&Term, &Ctx) -> Option<Term>, alt: Option<u8>, c: &Obj, ctx: &Ctx) -> Option<Obj> {
+    let t = cand::of(c).tree();
+    match alt {
+        Some(bit) => {
+            let r = stats::try_pass(name, t, || f(t, ctx))?;
+            ctx.mark_used(bit);
+            Some(Cand::named(r, intern(name)))
+        }
+        None => stats::pass(name, t, || f(t, ctx)).filter(|r| r != t).map(|r| Cand::of(r, c)),
+    }
 }

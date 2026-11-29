@@ -93,13 +93,13 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     use crate::lang::types::{Kind, Rep};
     for b in BUILTINS.iter() {
         let kind = b.sig.kind();
-        let runs_as_declared = match b.imp {
+        let runs_as_declared = match &b.imp {
             Impl::Missing => false,
-            Impl::Group(_) => matches!(kind, Kind::Group | Kind::Pick | Kind::Effect | Kind::Value),
+            // polish gives an element equal to one of its input as that one (`kept`), which `Each` does not.
+            Impl::Group(_) => matches!(kind, Kind::Group | Kind::Pick | Kind::Effect | Kind::Value) || b.sig.full() == "mba.polish",
             Impl::Join(_) => kind == Kind::Join,
-            Impl::Each(_) | Impl::Polish(_) | Impl::EachCand(_) => kind == Kind::Each,
-            Impl::Alt(..) => kind == Kind::Alt,
-            Impl::Num(_) => b.sig.is_number() && !b.sig.is_op() && (!b.sig.params.is_empty() || kind == Kind::Value),
+            Impl::Each(_) => matches!(kind, Kind::Each | Kind::Alt) && b.drops == (kind == Kind::Alt),
+            Impl::Value(_) => !matches!(kind, Kind::Group | Kind::Each | Kind::Alt | Kind::Join | Kind::Op | Kind::Effect),
             Impl::Operator(o) => {
                 let reps: Vec<Rep> = b.sig.params.iter().map(|p| p.rep).collect();
                 let arity: &[Rep] = match o {
@@ -109,24 +109,19 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
                 };
                 kind == Kind::Op && reps == arity
             }
-            Impl::TermNum(_) => kind == Kind::TermNum && b.sig.params.is_empty(),
-            Impl::GroupNum(_) => kind == Kind::GroupNum && b.sig.params.is_empty(),
-            Impl::Tuple(_) => kind == Kind::Tuple,
-            Impl::FromText(_) => kind == Kind::FromText && b.sig.params.is_empty(),
-            Impl::TermText(_) => kind == Kind::TermText && b.sig.params.is_empty(),
         };
         assert!(runs_as_declared, "{}: no implementation for its calling kind", b.sig.decl());
     }
     let term = linear_mba::TERM_PASSES.iter().map(|(n, _)| n.to_string());
     let polish = linear_mba::POLISH.iter().map(|(n, _)| format!("polish_{n}"));
-    let mut rust: Vec<String> = IMPLS.iter().chain(crate::builtin_passes::IMPLS).map(|(n, _)| n.to_string()).chain(term).chain(polish).collect();
+    let mut rust: Vec<String> = OWN.iter().chain(crate::builtin_passes::OWN.iter()).map(|(n, _)| n.to_string()).chain(term).chain(polish).collect();
     for n in &rust {
         assert!(builtin(n).is_some(), "{n} has no extern in a registered source");
     }
     rust.sort();
     rust.dedup();
     assert_eq!(rust.len(), BUILTINS.len(), "an implementation is given twice");
-    assert!(linear_mba::ALTERNATIVES.iter().all(|(a, _)| matches!(builtin(a).map(|b| b.imp), Some(Impl::Alt(..)))));
+    assert!(linear_mba::ALTERNATIVES.iter().all(|(a, _)| builtin(a).is_some_and(|b| matches!(b.imp, Impl::Each(_)) && b.drops)));
 }
 
 #[test]

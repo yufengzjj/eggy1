@@ -410,7 +410,7 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
         Pipe::Var(Slot::Param(_, n)) => (n.clone(), 7),
         p @ Pipe::Seq(_) if let Some(s) = input_written(p) => (s, 7),
         Pipe::Seq(ps) => match &ps[..] {
-            [Pipe::Var(Slot::Local(r, Holds::Group)), f] if matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.input.as_ref().is_some_and(|i| i.ty == Ty::Group)) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) => {
+            [Pipe::Var(Slot::Local(r, Holds::Group)), f] if matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.input.as_ref().is_some_and(|i| i.ty == Ty::GROUP)) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) => {
                 let s = show_expr(f, 7);
                 let inner = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or(&s);
                 (format!("({inner} {r})"), 7)
@@ -503,7 +503,7 @@ fn show_fixed(a: &Pipe) -> String {
 /// The argument `a` of a call for the parameter `p`.
 fn show_call_arg(a: &Pipe, p: &Param) -> String {
     match (&p.ty, a) {
-        (_, Pipe::Name(n)) | (Ty::Group, Pipe::Var(Slot::Local(n, Holds::Group))) => n.clone(),
+        (_, Pipe::Name(n)) | (Ty::Group(_), Pipe::Var(Slot::Local(n, Holds::Group))) => n.clone(),
         (t, a) if t.is_step() => arg_stage(a),
         (_, a) => show_arg(a),
     }

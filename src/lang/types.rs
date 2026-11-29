@@ -3,14 +3,31 @@
 
 use std::fmt;
 
+/// The type of the elements of a group: a foreign type a library registers for them
+/// (`host::ELEMENTS`), written by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Elem(u8);
+
+impl Elem {
+    pub fn name(self) -> &'static str {
+        super::host::ELEMENTS[self.0 as usize]
+    }
+
+    fn named(w: &str) -> Option<Elem> {
+        super::host::ELEMENTS.iter().position(|n| *n == w).map(|i| Elem(i as u8))
+    }
+}
+
 /// A parameter or result type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Num,
-    Term,
-    /// `term?`: one candidate or none, only as a result.
-    MaybeTerm,
-    Group,
+    /// One element.
+    Term(Elem),
+    /// One element or none, only as a result.
+    MaybeTerm(Elem),
+    /// A group of elements of one type.
+    Group(Elem),
     /// A string literal `"..."`.
     Text,
     /// A value only formatted (`print`): a number, a text, a group, a tuple or a function.
@@ -28,14 +45,34 @@ pub enum Ty {
 }
 
 impl Ty {
-    const WORDS: [(&'static str, Ty); 6] = [("num", Ty::Num), ("term", Ty::Term), ("term?", Ty::MaybeTerm), ("group", Ty::Group), ("text", Ty::Text), ("any", Ty::Any)];
+    /// The types of the host's element type, which every element, group and signature has
+    /// while no second library registers one.
+    pub const TERM: Ty = Ty::Term(Elem(0));
+    pub const MAYBE_TERM: Ty = Ty::MaybeTerm(Elem(0));
+    pub const GROUP: Ty = Ty::Group(Elem(0));
+
+    const WORDS: [(&'static str, Ty); 3] = [("num", Ty::Num), ("text", Ty::Text), ("any", Ty::Any)];
+
+    /// The type a word names: one of `WORDS`, `group`, an element type, or one with `?` after it.
+    fn word(w: &str) -> Option<Ty> {
+        if let Some((_, t)) = Ty::WORDS.iter().find(|(n, _)| *n == w) {
+            return Some(t.clone());
+        }
+        if w == "group" {
+            return Some(Ty::GROUP);
+        }
+        match w.strip_suffix('?') {
+            Some(e) => Elem::named(e).map(Ty::MaybeTerm),
+            None => Elem::named(w).map(Ty::Term),
+        }
+    }
 
     pub fn pipe() -> Ty {
-        Ty::Fn(Box::new(Ty::Group), Box::new(Ty::Group))
+        Ty::Fn(Box::new(Ty::GROUP), Box::new(Ty::GROUP))
     }
 
     pub fn is_pipe(&self) -> bool {
-        matches!(self, Ty::Fn(a, b) if **a == Ty::Group && **b == Ty::Group)
+        matches!(self, Ty::Fn(a, b) if matches!((&**a, &**b), (Ty::Group(x), Ty::Group(y)) if x == y))
     }
 
     /// Whether an argument of this type is written as an expression: `num`, evaluated once at
@@ -43,7 +80,7 @@ impl Ty {
     pub fn is_expr(&self) -> bool {
         match self {
             Ty::Num => true,
-            Ty::Fn(a, b) => matches!(**a, Ty::Term | Ty::Group) && **b == Ty::Num,
+            Ty::Fn(a, b) => matches!(**a, Ty::Term(_) | Ty::Group(_)) && **b == Ty::Num,
             _ => false,
         }
     }
@@ -57,9 +94,9 @@ impl Ty {
     /// Whether this is a function value's type: its parameters numbers, terms, groups, texts,
     /// tuples or functions, its result a number, a term, term?, a group, a text or a tuple.
     pub fn is_function(&self) -> bool {
-        let value = |t: &Ty| matches!(t, Ty::Num | Ty::Term | Ty::Group | Ty::Text | Ty::Tuple(_)) || t.is_function();
+        let value = |t: &Ty| matches!(t, Ty::Num | Ty::Term(_) | Ty::Group(_) | Ty::Text | Ty::Tuple(_)) || t.is_function();
         match self {
-            Ty::Fn(a, b) => value(a) && (matches!(&**b, Ty::MaybeTerm) || value(b) || matches!(&**b, Ty::Returned(f) if f.is_function())),
+            Ty::Fn(a, b) => value(a) && (matches!(&**b, Ty::MaybeTerm(_)) || value(b) || matches!(&**b, Ty::Returned(f) if f.is_function())),
             _ => false,
         }
     }
@@ -67,7 +104,7 @@ impl Ty {
     /// Whether an argument of this function type is written as a step or an expression on the
     /// implicit input: one parameter, a term or a group, and a result that is no function.
     pub fn reads_input(&self) -> bool {
-        matches!(self, Ty::Fn(a, b) if matches!(**a, Ty::Term | Ty::Group) && !matches!(**b, Ty::Fn(..) | Ty::Returned(_)))
+        matches!(self, Ty::Fn(a, b) if matches!(**a, Ty::Term(_) | Ty::Group(_)) && !matches!(**b, Ty::Fn(..) | Ty::Returned(_)))
     }
 
     /// The parameter types of a function type, in order, and its result: `A->B->C` takes `A`
@@ -91,7 +128,7 @@ impl Ty {
             f @ Ty::Fn(..) if !params.is_empty() => Ty::Returned(Box::new(f)),
             r => r,
         };
-        params.iter().rev().fold(result, |r, p| Ty::Fn(Box::new(if *p == Ty::MaybeTerm { Ty::Term } else { p.clone() }), Box::new(r)))
+        params.iter().rev().fold(result, |r, p| Ty::Fn(Box::new(if let Ty::MaybeTerm(e) = p { Ty::Term(*e) } else { p.clone() }), Box::new(r)))
     }
 
     /// Whether a value of this type can be given where `want` is wanted, converted as a joint
@@ -103,12 +140,20 @@ impl Ty {
             return true;
         }
         match (self, want) {
-            (Ty::Fn(a, b), Ty::Fn(c, d)) => matches!(
+            (Ty::Fn(a, b), Ty::Fn(c, d)) if [a, b, c, d].iter().filter_map(|t| t.elem()).collect::<Vec<_>>().windows(2).all(|e| e[0] == e[1]) => matches!(
                 (&**a, &**b, &**c, &**d),
-                (Ty::Term, Ty::Term | Ty::MaybeTerm | Ty::Group, Ty::Group, Ty::Group) | (Ty::Group, Ty::Num, Ty::Term, Ty::Num) | (Ty::Term, Ty::Term, Ty::Term, Ty::MaybeTerm)
+                (Ty::Term(_), Ty::Term(_) | Ty::MaybeTerm(_) | Ty::Group(_), Ty::Group(_), Ty::Group(_)) | (Ty::Group(_), Ty::Num, Ty::Term(_), Ty::Num) | (Ty::Term(_), Ty::Term(_), Ty::Term(_), Ty::MaybeTerm(_))
             ),
             (Ty::Fn(_, b), Ty::Num) => **b == Ty::Num,
             _ => false,
+        }
+    }
+
+    /// The element type of an element, an element or none, or a group.
+    pub fn elem(&self) -> Option<Elem> {
+        match self {
+            Ty::Term(e) | Ty::MaybeTerm(e) | Ty::Group(e) => Some(*e),
+            _ => None,
         }
     }
 
@@ -131,14 +176,15 @@ impl Ty {
                 false => Err(format!("unknown type {s}")),
             };
         }
-        let unknown = |w: &str| format!("unknown type {w}; known: num term term? group text any, and A->B");
+        let elems: Vec<String> = super::host::ELEMENTS.iter().map(|e| format!("{e} {e}?")).collect();
+        let unknown = |w: &str| format!("unknown type {w}; known: num {} group text any, and A->B", elems.join(" "));
         let mut parts: Vec<&str> = s.split("->").collect();
-        let atom = |w: &str| Ty::WORDS.iter().find(|(n, _)| *n == w).map(|(_, t)| t.clone());
+        let atom = Ty::word;
         let mut ty = atom(parts.pop().unwrap()).ok_or_else(|| unknown(s))?;
         while let Some(w) = parts.pop() {
             let a = atom(w).ok_or_else(|| unknown(if w.is_empty() { s } else { w }))?;
-            if a == Ty::MaybeTerm {
-                return Err(format!("term? is only a result, in {s}"));
+            if let Ty::MaybeTerm(e) = a {
+                return Err(format!("{}? is only a result, in {s}", e.name()));
             }
             ty = Ty::Fn(Box::new(a), Box::new(ty));
         }
@@ -180,8 +226,8 @@ impl Ty {
             return Ok((first, closed));
         }
         *at += 2;
-        if first == Ty::MaybeTerm {
-            return Err(format!("term? is only a result, in {s}"));
+        if let Ty::MaybeTerm(e) = first {
+            return Err(format!("{}? is only a result, in {s}", e.name()));
         }
         let result = match Ty::parse_at(cs, at, s)? {
             (f, true) => Ty::Returned(Box::new(f)),
@@ -192,7 +238,7 @@ impl Ty {
 
     /// The tuple type of `ts`: positions hold numbers, groups, texts, functions or tuples.
     pub fn tuple(ts: Vec<Ty>) -> Result<Ty, String> {
-        if let Some(t) = ts.iter().find(|t| !(matches!(t, Ty::Num | Ty::Group | Ty::Text | Ty::Tuple(_)) || t.is_function())) {
+        if let Some(t) = ts.iter().find(|t| !(matches!(t, Ty::Num | Ty::Group(_) | Ty::Text | Ty::Tuple(_)) || t.is_function())) {
             return Err(format!("a tuple holds numbers, groups, texts, functions and tuples, not {t}"));
         }
         Ok(Ty::Tuple(ts.into()))
@@ -204,7 +250,7 @@ impl Ty {
             _ if self.is_expr() => "an expression",
             _ if self.is_pipe() => "a pipeline",
             Ty::Fn(..) => "a function",
-            Ty::Group => "a group variable",
+            Ty::Group(_) => "a group variable",
             Ty::Text => "a text",
             Ty::Any => "a value",
             Ty::Tuple(_) => "a tuple",
@@ -221,6 +267,9 @@ impl fmt::Display for Ty {
             Ty::Returned(r) => write!(f, "({r})"),
             Ty::Tuple(ts) => write!(f, "({})", ts.iter().map(Ty::to_string).collect::<Vec<_>>().join(", ")),
             Ty::Nothing => Ok(()),
+            Ty::Term(e) => f.write_str(e.name()),
+            Ty::Group(_) => f.write_str("group"),
+            Ty::MaybeTerm(e) => write!(f, "{}?", e.name()),
             t => write!(f, "{}", Ty::WORDS.iter().find(|(_, w)| w == t).unwrap().0),
         }
     }
@@ -299,17 +348,20 @@ impl Kind {
     ];
 
     pub(crate) fn of(input: &Ty, result: &Ty) -> Option<Kind> {
+        if input.elem().zip(result.elem()).is_some_and(|(a, b)| a != b) {
+            return None;
+        }
         Some(match (input, result) {
-            (Ty::Group, Ty::Group) => Kind::Group,
-            (Ty::Term, Ty::Term) => Kind::Each,
-            (Ty::Term, Ty::MaybeTerm) => Kind::Alt,
-            (Ty::Term, Ty::Group) => Kind::Join,
-            (Ty::Term | Ty::MaybeTerm, Ty::Num) => Kind::TermNum,
-            (Ty::Group, Ty::Num) => Kind::GroupNum,
-            (Ty::Group, Ty::MaybeTerm) => Kind::Pick,
-            (Ty::Text, Ty::Group) => Kind::FromText,
-            (Ty::Term | Ty::MaybeTerm, Ty::Text) => Kind::TermText,
-            (Ty::Term | Ty::Group, Ty::Tuple(_)) => Kind::Tuple,
+            (Ty::Group(_), Ty::Group(_)) => Kind::Group,
+            (Ty::Term(_), Ty::Term(_)) => Kind::Each,
+            (Ty::Term(_), Ty::MaybeTerm(_)) => Kind::Alt,
+            (Ty::Term(_), Ty::Group(_)) => Kind::Join,
+            (Ty::Term(_) | Ty::MaybeTerm(_), Ty::Num) => Kind::TermNum,
+            (Ty::Group(_), Ty::Num) => Kind::GroupNum,
+            (Ty::Group(_), Ty::MaybeTerm(_)) => Kind::Pick,
+            (Ty::Text, Ty::Group(_)) => Kind::FromText,
+            (Ty::Term(_) | Ty::MaybeTerm(_), Ty::Text) => Kind::TermText,
+            (Ty::Term(_) | Ty::Group(_), Ty::Tuple(_)) => Kind::Tuple,
             _ => return None,
         })
     }
@@ -392,7 +444,7 @@ impl Sig {
             false => format!("{least} arguments"),
         };
         match &self.input {
-            Some(i) if matches!(i.ty, Ty::Term | Ty::MaybeTerm | Ty::Group) => format!("{n}; | gives the last"),
+            Some(i) if matches!(i.ty, Ty::Term(_) | Ty::MaybeTerm(_) | Ty::Group(_)) => format!("{n}; | gives the last"),
             _ => n,
         }
     }
@@ -470,7 +522,7 @@ mod tests {
             assert_eq!(Ty::parse(shown).unwrap(), t, "{s}");
         }
         let curried = Ty::parse("term->group->num").unwrap();
-        assert_eq!(curried, Ty::Fn(Box::new(Ty::Term), Box::new(Ty::Fn(Box::new(Ty::Group), Box::new(Ty::Num)))));
+        assert_eq!(curried, Ty::Fn(Box::new(Ty::TERM), Box::new(Ty::Fn(Box::new(Ty::GROUP), Box::new(Ty::Num)))));
         assert_eq!(Ty::Fn(Box::new(Ty::parse("term->num").unwrap()), Box::new(Ty::Num)).to_string(), "(term->num)->num");
         let returned = Ty::parse("num->(num->num)").unwrap();
         assert_ne!(returned, Ty::parse("num->num->num").unwrap());

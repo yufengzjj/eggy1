@@ -6,12 +6,13 @@
 //! combinators, the operators, `print` and `assert`.
 
 use super::ast::{Fun, Holds, Pipe, Slot};
-use super::eval::{Env, Steps, Value, dedup, go};
+use super::eval::{Env, In, Steps, Value, dedup, go};
 use super::error::Error;
-use super::host::{self, Cand, Ctx, Fns, Term};
+use super::host;
 use super::types::{Kind, Param, Rep, Sig, Ty};
+use super::value::Obj;
 use super::vars::INF;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 /// The declarations of the module `module` in its source `text`, in order: the items
 /// `(extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE) RESULT)`, each after a comment line
@@ -156,7 +157,7 @@ fn one(text: &str) -> Result<Sig, String> {
         return Err(bad());
     }
     let Some(result) = result else {
-        if params.iter().any(|p| matches!(p.ty, Ty::Term | Ty::MaybeTerm | Ty::Group)) {
+        if params.iter().any(|p| matches!(p.ty, Ty::Term(_) | Ty::MaybeTerm(_) | Ty::Group(_))) {
             return Err(format!("{name}: a function without a result has no input"));
         }
         return Ok(Sig { name, params, input: None, result: Ty::Nothing, timed, doc: String::new(), module: String::new() });
@@ -164,14 +165,14 @@ fn one(text: &str) -> Result<Sig, String> {
     if OPERATORS.contains(&name.as_str()) {
         return operator(name, params, result, timed);
     }
-    if params.is_empty() && matches!(result, Ty::Group | Ty::Num) {
+    if params.is_empty() && matches!(result, Ty::Group(_) | Ty::Num) {
         return Ok(Sig { name, params, input: None, result, timed, doc: String::new(), module: String::new() });
     }
     let input = params.pop().ok_or_else(|| format!("{name}: the last parameter is the input, term or group"))?;
-    if input.rep != Rep::One || !matches!(input.ty, Ty::Term | Ty::Group) && !(input.ty == Ty::MaybeTerm && matches!(result, Ty::Num | Ty::Text)) && !(input.ty == Ty::Text && result == Ty::Group) {
+    if input.rep != Rep::One || !matches!(input.ty, Ty::Term(_) | Ty::Group(_)) && !(input.ty == Ty::MAYBE_TERM && matches!(result, Ty::Num | Ty::Text)) && !(input.ty == Ty::Text && result == Ty::GROUP) {
         return Err(format!("{name}: the input {input} must be term or group, term? for a function that gives a number or a text, or text for one that gives a group"));
     }
-    if !matches!(result, Ty::Num | Ty::Term | Ty::MaybeTerm | Ty::Group | Ty::Text | Ty::Tuple(_)) {
+    if !matches!(result, Ty::Num | Ty::Term(_) | Ty::MaybeTerm(_) | Ty::Group(_) | Ty::Text | Ty::Tuple(_)) {
         return Err(format!("{name}: a function gives num, term, term?, group, text or a tuple"));
     }
     if Kind::of(&input.ty, &result).is_none() {
@@ -179,8 +180,8 @@ fn one(text: &str) -> Result<Sig, String> {
     }
     for (i, p) in params.iter().enumerate() {
         match &p.ty {
-            Ty::MaybeTerm if result == Ty::Num => {}
-            Ty::Term | Ty::MaybeTerm => return Err(format!("{name}: {p}: only the input is a term, or a term? parameter of a function that gives a number")),
+            Ty::MaybeTerm(_) if result == Ty::Num => {}
+            Ty::Term(_) | Ty::MaybeTerm(_) => return Err(format!("{name}: {p}: only the input is a term, or a term? parameter of a function that gives a number")),
             t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes numbers, terms, groups, texts, tuples and functions, and gives one of those or term?")),
             Ty::Any if p.rep != Rep::Many || i + 1 != params.len() => return Err(format!("{name}: {p}: any is only for a last parameter any...")),
             t if p.rep == Rep::Many && !t.is_pipe() && *t != Ty::Any => return Err(format!("{name}: {p}: only group->group and any take ...")),
@@ -197,7 +198,7 @@ pub const OPERATORS: [&str; 13] = ["+", "-", "*", "/", "<", "<=", ">", ">=", "==
 /// last operand may be `group->num...`, a function of the operator's own input that it
 /// calls while the result is still open (`&&`, `||`).
 fn operator(name: String, params: Vec<Param>, result: Ty, attrs: bool) -> Result<Sig, String> {
-    let lazy = |p: &Param| p.rep == Rep::Many && p.ty == Ty::Fn(Box::new(Ty::Group), Box::new(Ty::Num));
+    let lazy = |p: &Param| p.rep == Rep::Many && p.ty == Ty::Fn(Box::new(Ty::GROUP), Box::new(Ty::Num));
     let n = params.len();
     let operand = |(i, p): (usize, &Param)| p.ty == Ty::Num && p.rep == Rep::One || i + 1 == n && lazy(p);
     if attrs || result != Ty::Num || params.is_empty() || !params.iter().enumerate().all(operand) {
@@ -287,7 +288,7 @@ pub(crate) fn sample(s: &Sig) -> String {
             t if t.is_pipe() => "id",
             Ty::Text => "\"m\"",
             Ty::Any => "1",
-            Ty::MaybeTerm => "(main x)",
+            Ty::MaybeTerm(_) => "(main x)",
             _ => "x",
         })
         .collect();
@@ -295,42 +296,52 @@ pub(crate) fn sample(s: &Sig) -> String {
     if args.is_empty() { name } else { format!("({name} {})", args.join(" ")) }
 }
 
-/// How a built-in function runs: the conversion `apply` or `Env::value` makes of the input
-/// for its calling kind, and the Rust code it calls.
-#[derive(Clone, Copy)]
+/// How a built-in function runs: the shape of its Rust code, which `apply` feeds as the
+/// function's calling kind says.
+#[derive(Clone)]
 pub(crate) enum Impl {
     /// Declared but not implemented, which parsing a call reports.
     Missing,
     /// `group -> group`, with the call's arguments.
-    Group(fn(&[Pipe], Vec<Cand>, &Env) -> Steps),
-    /// `term -> group`, with the call's arguments: on each element, the result groups joined; a
-    /// term given back keeps the origin it came with.
-    Join(fn(&[Pipe], &Cand, &Env) -> Steps),
-    /// `term -> term` over the tree, with the call's function arguments: on each candidate, an
-    /// unchanged result keeping it.
-    Each(fn(&Term, &Ctx, &Fns<'_>) -> Option<Term>),
-    /// `term -> term?`: on each candidate, no result dropping it; the `State::used` bit its
-    /// form sets (`linear_mba::ALTERNATIVES`).
-    Alt(fn(&Term, &Ctx, &Fns<'_>) -> Option<Term>, u8),
-    /// A polish pass (`term -> term`), as `Each`.
-    Polish(fn(&Term, &Ctx, &Fns<'_>) -> Term),
-    /// `term -> term` over candidates, with the call's arguments: on each, `None` keeping it; a
-    /// term given back keeps the origin it came with.
-    EachCand(fn(&[Pipe], &Cand, &Env) -> Option<Cand>),
-    /// A number function with arguments, on the list whole.
-    Num(fn(&[Pipe], &[Cand], &Env) -> u64),
-    /// `term -> num` without arguments: on the one term it is given, 0 for none.
-    TermNum(fn(&Cand, &Env) -> u64),
-    /// `group -> num` without arguments: on the list whole, 0 for no candidates.
-    GroupNum(fn(&[Cand], &Env) -> u64),
-    /// `text -> group`: the candidates read from the text.
-    FromText(fn(&str, &Env) -> Steps),
-    /// `term -> text`: on the one term it is given, the empty text for none.
-    TermText(fn(&Cand, &Env) -> String),
-    /// `group -> (A, B, ...)`, with the call's arguments.
-    Tuple(fn(&[Pipe], Vec<Cand>, &Env) -> Result<super::eval::Value, Error>),
+    Group(GroupFn),
+    /// `term -> term` and `term -> term?`: on each element, `None` keeping it (`Kind::Each`) or
+    /// dropping it (`Kind::Alt`).
+    Each(EachFn),
+    /// `term -> group`: on each element, the result groups joined; an element given back keeps
+    /// the object it came as.
+    Join(JoinFn),
+    /// A number, a text or a tuple, with the call's arguments, on the input given; a term
+    /// input must not be empty.
+    Value(ValueFn),
     /// An operator; its applications hold it (`Fun::Op`) and `Env::value` evaluates them inline.
     Operator(Operator),
+}
+
+pub(crate) type GroupFn = Arc<dyn Fn(&[Pipe], Vec<Obj>, &Env) -> Steps + Send + Sync>;
+pub(crate) type EachFn = Arc<dyn Fn(&[Pipe], &Obj, &Env) -> Result<Option<Obj>, Error> + Send + Sync>;
+pub(crate) type JoinFn = Arc<dyn Fn(&[Pipe], &Obj, &Env) -> Steps + Send + Sync>;
+pub(crate) type ValueFn = Arc<dyn Fn(&[Pipe], In<'_>, &Env) -> Result<Value, Error> + Send + Sync>;
+
+impl Impl {
+    pub(crate) fn group(f: impl Fn(&[Pipe], Vec<Obj>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+        Impl::Group(Arc::new(f))
+    }
+
+    pub(crate) fn each(f: impl Fn(&[Pipe], &Obj, &Env) -> Result<Option<Obj>, Error> + Send + Sync + 'static) -> Impl {
+        Impl::Each(Arc::new(f))
+    }
+
+    pub(crate) fn join(f: impl Fn(&[Pipe], &Obj, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+        Impl::Join(Arc::new(f))
+    }
+
+    pub(crate) fn value(f: impl Fn(&[Pipe], In<'_>, &Env) -> Result<Value, Error> + Send + Sync + 'static) -> Impl {
+        Impl::Value(Arc::new(f))
+    }
+
+    pub(crate) fn num(f: impl Fn(&[Pipe], &[Obj], &Env) -> u64 + Send + Sync + 'static) -> Impl {
+        Impl::value(move |a, i, env| Ok(Value::Num(f(a, i.slice(), env))))
+    }
 }
 
 /// The operators: `+ - * /` (`arith`), the comparisons, `!`, and `&&`, `||`, which
@@ -349,9 +360,13 @@ pub struct Builtin {
     pub name: &'static str,
     pub module: &'static str,
     pub sig: &'static Sig,
+    /// Its position in `BUILTINS`, for tables a library keeps beside it.
+    pub id: usize,
     pub(crate) imp: Impl,
     /// `sig.timed`, read for every step run.
     pub(crate) timed: bool,
+    /// Whether a `None` of `Impl::Each` drops the element (`Kind::Alt`).
+    pub(crate) drops: bool,
     /// For a function that gives a number (not an operator), its parameter count: an argument
     /// past them is the input written (`(minimal g)`, `(size (main r))`).
     input_at: Option<usize>,
@@ -383,57 +398,70 @@ impl std::fmt::Debug for Builtin {
 }
 
 /// Every built-in function, in the order of the sources, with its implementation.
-pub static BUILTINS: std::sync::LazyLock<Vec<Builtin>> = std::sync::LazyLock::new(|| {
-    let imp = |sig: &Sig| implementation(sig).unwrap_or(Impl::Missing);
-    super::builtins::all().iter().map(|sig| Builtin { name: sig.name.as_str(), module: sig.module.as_str(), sig, imp: imp(sig), timed: sig.timed, input_at: ((sig.is_number() || sig.is_text()) && !sig.is_op()).then_some(sig.params.len()) }).collect()
+pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
+    let imp = |sig: &'static Sig| implementation(sig).unwrap_or(Impl::Missing);
+    let builtin = |(id, sig): (usize, &'static Sig)| Builtin {
+        name: sig.name.as_str(),
+        module: sig.module.as_str(),
+        sig,
+        id,
+        imp: imp(sig),
+        timed: sig.timed,
+        drops: sig.input.is_some() && sig.kind() == Kind::Alt,
+        input_at: ((sig.is_number() || sig.is_text()) && !sig.is_op()).then_some(sig.params.len()),
+    };
+    all().iter().enumerate().map(builtin).collect()
 });
 
 /// The built-in function `name` (`get`).
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
-    super::builtins::index(name).map(|i| &BUILTINS[i])
+    index(name).map(|i| &BUILTINS[i])
 }
 
-/// The Rust code of the built-in function `sig`: `IMPLS` by its full name, or what the host
-/// implements (`builtin_passes::implementation`) by its name.
-fn implementation(sig: &Sig) -> Option<Impl> {
+/// The Rust code of the built-in function `sig`: the language's own by its full name, or what
+/// the host implements (`builtin_passes::implementation`) by its name.
+fn implementation(sig: &'static Sig) -> Option<Impl> {
     let full = sig.full();
-    if let Some((_, imp)) = IMPLS.iter().find(|(n, _)| *n == full) {
-        return Some(*imp);
+    match OWN.iter().find(|(n, _)| *n == full) {
+        Some((_, imp)) => Some(imp.clone()),
+        None => host::implementation(sig),
     }
-    host::implementation(&sig.name)
 }
 
 /// The built-in functions the language implements, by full name.
-pub(crate) const IMPLS: &[(&str, Impl)] = &[
-    ("pipe.union", Impl::Group(union)),
-    ("pipe.first", Impl::Group(first)),
-    ("pipe.if", Impl::Group(|a, set, env| go(if env.holds(&a[0], &set) { &a[1] } else { &a[2] }, set, env))),
-    ("pipe.id", Impl::Group(|_, set, _| Ok(set))),
-    ("group.filter", Impl::Group(|a, set, env| Ok(set.into_iter().filter(|x| env.holds(&a[0], std::slice::from_ref(x))).collect()))),
-    ("group.empty", Impl::Group(|_, _, _| Ok(Vec::new()))),
-    ("group.any", Impl::Num(|a, set, env| set.iter().any(|x| env.holds(&a[0], std::slice::from_ref(x))) as u64)),
-    ("group.all", Impl::Num(|a, set, env| (!set.is_empty() && set.iter().all(|x| env.holds(&a[0], std::slice::from_ref(x)))) as u64)),
-    ("group.index", Impl::Group(|a, set, env| {
-        let i = env.value(&a[0], &set);
-        Ok(usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| set.into_iter().nth(i)).into_iter().collect())
-    })),
-    ("time.clock", Impl::Num(|_, _, _| super::vars::epoch_ns() / 1_000_000)),
-    ("io.assert", Impl::Group(assert)),
-    ("io.print", Impl::Group(print)),
-    ("num.+", Impl::Operator(Operator::Arith('+'))),
-    ("num.-", Impl::Operator(Operator::Arith('-'))),
-    ("num.*", Impl::Operator(Operator::Arith('*'))),
-    ("num./", Impl::Operator(Operator::Arith('/'))),
-    ("num.<", Impl::Operator(Operator::Cmp(Cmp::Lt))),
-    ("num.<=", Impl::Operator(Operator::Cmp(Cmp::Le))),
-    ("num.>", Impl::Operator(Operator::Cmp(Cmp::Gt))),
-    ("num.>=", Impl::Operator(Operator::Cmp(Cmp::Ge))),
-    ("num.==", Impl::Operator(Operator::Cmp(Cmp::Eq))),
-    ("num.!=", Impl::Operator(Operator::Cmp(Cmp::Ne))),
-    ("num.&&", Impl::Operator(Operator::And)),
-    ("num.||", Impl::Operator(Operator::Or)),
-    ("num.!", Impl::Operator(Operator::Not)),
-];
+pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
+    let op = Impl::Operator;
+    vec![
+        ("pipe.union", Impl::group(union)),
+        ("pipe.first", Impl::group(first)),
+        ("pipe.if", Impl::group(|a, set, env| go(if env.holds(&a[0], &set) { &a[1] } else { &a[2] }, set, env))),
+        ("pipe.id", Impl::group(|_, set, _| Ok(set))),
+        ("group.filter", Impl::group(|a, set, env| Ok(set.into_iter().filter(|x| env.holds(&a[0], std::slice::from_ref(x))).collect()))),
+        ("group.empty", Impl::group(|_, _, _| Ok(Vec::new()))),
+        ("group.any", Impl::num(|a, set, env| set.iter().any(|x| env.holds(&a[0], std::slice::from_ref(x))) as u64)),
+        ("group.all", Impl::num(|a, set, env| (!set.is_empty() && set.iter().all(|x| env.holds(&a[0], std::slice::from_ref(x)))) as u64)),
+        ("group.index", Impl::group(|a, set, env| {
+            let i = env.value(&a[0], &set);
+            Ok(usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| set.into_iter().nth(i)).into_iter().collect())
+        })),
+        ("time.clock", Impl::num(|_, _, _| super::vars::epoch_ns() / 1_000_000)),
+        ("io.assert", Impl::group(assert)),
+        ("io.print", Impl::group(print)),
+        ("num.+", op(Operator::Arith('+'))),
+        ("num.-", op(Operator::Arith('-'))),
+        ("num.*", op(Operator::Arith('*'))),
+        ("num./", op(Operator::Arith('/'))),
+        ("num.<", op(Operator::Cmp(Cmp::Lt))),
+        ("num.<=", op(Operator::Cmp(Cmp::Le))),
+        ("num.>", op(Operator::Cmp(Cmp::Gt))),
+        ("num.>=", op(Operator::Cmp(Cmp::Ge))),
+        ("num.==", op(Operator::Cmp(Cmp::Eq))),
+        ("num.!=", op(Operator::Cmp(Cmp::Ne))),
+        ("num.&&", op(Operator::And)),
+        ("num.||", op(Operator::Or)),
+        ("num.!", op(Operator::Not)),
+    ]
+});
 
 /// The name argument `p`.
 pub(crate) fn name(p: &Pipe) -> &str {
@@ -497,7 +525,7 @@ impl Cmp {
     }
 }
 
-fn union(ps: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+fn union(ps: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     let mut out = Vec::new();
     for p in ps {
         out.extend(go(p, set.clone(), env)?);
@@ -505,7 +533,7 @@ fn union(ps: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     Ok(dedup(out))
 }
 
-pub(crate) fn first(ps: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+fn first(ps: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     for p in ps {
         let out = go(p, set.clone(), env)?;
         if !out.is_empty() && (out.len() != set.len() || out.iter().zip(&set).any(|(a, b)| !a.same(b))) {
@@ -515,17 +543,15 @@ pub(crate) fn first(ps: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     Ok(set)
 }
 
-pub(crate) fn assert(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+fn assert(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     if env.value(&args[0], &set) != 0 {
         return Ok(set);
     }
-    let msg = env.text_of(&args[1], &set)?;
-    env.ctx(|c| c.mark_cut());
-    Err(Error(msg))
+    Err(Error(env.text_of(&args[1], &set)?))
 }
 
-fn print(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
-    let infix = |g: &[Cand]| g.iter().map(|c| env.infix(c)).collect::<Vec<_>>().join(", ");
+fn print(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
+    let infix = |g: &[Obj]| g.iter().map(Obj::show).collect::<Vec<_>>().join(", ");
     let show = |a: &Pipe| -> Result<String, Error> {
         Ok(match a {
             Pipe::Text(t) => t.clone(),
@@ -539,7 +565,7 @@ fn print(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
             },
             Pipe::Var(Slot::Local(g, Holds::Group)) => infix(&env.reg(g)),
             a if let Some(t) = super::elab::gives_fn(a) => t.to_string(),
-            a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?, super::ast::value_ty(a).as_ref(), env),
+            a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?, super::ast::value_ty(a).as_ref()),
             s if super::flow::is_group_step(s) => infix(&super::eval::go(s, set.clone(), env)?),
             e => match env.value(e, &set) {
                 INF => "inf".into(),
@@ -556,18 +582,19 @@ fn print(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     Ok(set)
 }
 
-/// The value `v` of type `ty` as `print` writes it: a group's elements in infix, a function by
-/// its type, a tuple as `(a, b, ...)`.
-fn shown(v: &Value, ty: Option<&Ty>, env: &Env) -> String {
+/// The value `v` of type `ty` as `print` writes it: a group's elements and a foreign value as
+/// their type shows them, a function by its type, a tuple as `(a, b, ...)`.
+fn shown(v: &Value, ty: Option<&Ty>) -> String {
     match v {
         Value::Num(INF) => "inf".into(),
         Value::Num(n) => n.to_string(),
-        Value::Group(g) => g.iter().map(|c| env.infix(c)).collect::<Vec<_>>().join(", "),
+        Value::Group(g) => g.iter().map(Obj::show).collect::<Vec<_>>().join(", "),
+        Value::Foreign(o) => o.show(),
         Value::Text(t) => t.clone(),
         Value::Fn(_) => ty.map_or_else(|| "function".into(), Ty::to_string),
         Value::Tuple(vs) => {
             let ts = ty.and_then(Ty::positions);
-            format!("({})", vs.iter().enumerate().map(|(i, v)| shown(v, ts.and_then(|ts| ts.get(i)), env)).collect::<Vec<_>>().join(", "))
+            format!("({})", vs.iter().enumerate().map(|(i, v)| shown(v, ts.and_then(|ts| ts.get(i)))).collect::<Vec<_>>().join(", "))
         }
     }
 }

@@ -833,10 +833,10 @@ fn holds<V>(e: &Entry<V>, w: &Ctx) -> bool {
         && (e.absent.is_empty() || !w.in_clustering(&e.absent))
 }
 
-/// `f()`, memoized for `key` unless a budget or a cycle check cut it short.
+/// `f()`, memoized for `key` unless a budget or a cycle check cut it short or the run failed.
 fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(memo: &Memo<K, V>, key: K, w: &Ctx, f: impl FnOnce() -> V) -> V {
     let (v, used, mut read, mut d) = tracked(w, f);
-    if d.cut {
+    if d.cut || crate::lang::eval::failed().is_some() {
         return v;
     }
     // `clustered` and `wide_blocks` are alternatives: a result neither gave holds without them.

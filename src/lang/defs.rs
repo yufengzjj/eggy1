@@ -86,12 +86,12 @@ impl Def {
     /// Whether a call has its own copy of the body: an `inline` one with a group or term
     /// parameter or an input, which it binds under names of its own in the caller's run.
     pub fn has_names(&self) -> bool {
-        self.inline && (self.params.iter().any(|p| matches!(p.ty, Ty::Group | Ty::Term)) || self.input.is_some())
+        self.inline && (self.params.iter().any(|p| matches!(p.ty, Ty::Group(_) | Ty::Term(_))) || self.input.is_some())
     }
 
     /// The group variables bound when the body starts: the group parameters and the input.
     pub fn bound(&self) -> Vec<String> {
-        let groups = self.params.iter().filter(|p| matches!(p.ty, super::types::Ty::Group | super::types::Ty::Term | super::types::Ty::Tuple(_))).map(|p| p.name.clone());
+        let groups = self.params.iter().filter(|p| matches!(p.ty, super::types::Ty::Group(_) | super::types::Ty::Term(_) | super::types::Ty::Tuple(_))).map(|p| p.name.clone());
         groups.chain(self.input.clone()).collect()
     }
 }
@@ -178,7 +178,7 @@ impl Named {
     pub fn of(pipe: Pipe, run: bool, params: Vec<Param>, def: Arc<Def>, input: Option<String>) -> Named {
         let mut sig = sig_of(&def);
         if input.is_some() && pipe.picks() {
-            sig.result = Ty::MaybeTerm;
+            sig.result = Ty::MAYBE_TERM;
         }
         let mut reading = def_sig(&def.name, &params);
         reading.module = def.module.clone();
@@ -289,10 +289,10 @@ pub fn sig_of(d: &Def) -> Sig {
         sig.result = t.clone();
     }
     if d.picks {
-        sig.result = Ty::MaybeTerm;
+        sig.result = Ty::MAYBE_TERM;
     }
     if let Some(t) = &d.implicit {
-        let name = d.input.clone().unwrap_or_else(|| if *t == Ty::Term { "t".into() } else { "g".into() });
+        let name = d.input.clone().unwrap_or_else(|| if *t == Ty::TERM { "t".into() } else { "g".into() });
         sig.input = Some(Param { name, ty: t.clone(), rep: Rep::One });
     }
     sig
@@ -310,7 +310,7 @@ pub fn parse_definition(s: &str, defs: &Defs, used: &mut Vec<String>) -> Result<
 /// before its body: one that gives a group, as a step. `None` for an `@inline`
 /// one and one with a parameter without a type.
 pub(crate) fn declared(h: &Head, slot: usize) -> Option<Def> {
-    if h.kind != DefKind::Run || h.types.iter().any(|t| t.is_none() || *t == Some(Ty::Term)) {
+    if h.kind != DefKind::Run || h.types.iter().any(|t| t.is_none() || *t == Some(Ty::TERM)) {
         return None;
     }
     let params: Vec<Param> = h.params.iter().zip(&h.types).map(|(n, t)| Param { name: n.clone(), ty: t.clone().unwrap(), rep: Rep::One }).collect();
@@ -401,7 +401,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
             return Err(format!("{what}: a function that gives {} is a run of its own, so it cannot be @inline", if p.is_text(v) { "a text" } else { "a number" }));
         }
         let implicit = value.as_ref().and_then(|e| p.input_ty(e));
-        let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Term | Ty::Group)));
+        let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Term(_) | Ty::Group(_))));
         let (pipe, flat, tail, lead) = match (value.as_ref(), indexed) {
             (Some(_), _) => (Pipe::id(), false, None, None),
             (None, Some((e, t))) => (p.index_step(e, t)?, false, None, None),
@@ -431,7 +431,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
             (None, Some(w)) => (None, Some(w)),
             (None, None) => (Some(&pipe), None),
         };
-        super::infer::solve(&mut p.params, &what, &name, body.0, body.1, implicit == Some(Ty::Term), lead.as_deref())?;
+        super::infer::solve(&mut p.params, &what, &name, body.0, body.1, implicit == Some(Ty::TERM), lead.as_deref())?;
         Ok((pipe, flat, tail, lead, value, implicit))
     })();
     // A parameter written alone in a position of a tuple gives the tuple its type, which its
@@ -456,18 +456,18 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
         return Err(format!("{what}: a function that gives {gives} is a run of its own, so it cannot be @inline"));
     }
     let implicit = match &tuple {
-        Some(_) => p.tuple_reads(&pipe).then_some(Ty::Group),
+        Some(_) => p.tuple_reads(&pipe).then_some(Ty::GROUP),
         None => implicit,
     };
     let value_param = |q: &Pipe| matches!(q, Pipe::Var(Slot::Param(i, _)) if matches!(p.params[*i].ty, Some(Ty::Num | Ty::Text)));
     let starts = starts_with_value(&pipe) || value_param(&pipe) || matches!(&pipe, Pipe::Seq(ps) if ps.first().is_some_and(value_param));
     // The last parameter is the input where it is a group the body starts from or reads.
     let input = match p.params.last() {
-        Some(u) if (value.is_some() || tuple.is_some() || starts) && u.ty == Some(Ty::Group) || lead.is_some() => Some(u.name.clone()),
+        Some(u) if (value.is_some() || tuple.is_some() || starts) && u.ty == Some(Ty::GROUP) || lead.is_some() => Some(u.name.clone()),
         _ => None,
     };
     let implicit = match p.params.last().and_then(|u| u.ty.clone()) {
-        Some(Ty::Term) if lead.is_some() => Some(Ty::Term),
+        Some(Ty::Term(_)) if lead.is_some() => Some(Ty::TERM),
         _ => implicit.filter(|_| input.is_none()),
     };
     let step = input.is_some() || value.is_none() && tuple.is_none() && !starts || implicit.is_some();
@@ -526,8 +526,8 @@ pub fn def_sig(name: &str, params: &[Param]) -> Sig {
         name: name.into(),
         module: String::new(),
         params: params.to_vec(),
-        input: Some(Param { name: "g".into(), ty: Ty::Group, rep: Rep::One }),
-        result: Ty::Group,
+        input: Some(Param { name: "g".into(), ty: Ty::GROUP, rep: Rep::One }),
+        result: Ty::GROUP,
         timed: false,
         doc: String::new(),
     }
@@ -540,7 +540,7 @@ fn def_head(d: &Def) -> String {
         Ty::Num | Ty::Text => p.name.clone(),
         t => format!("{}:{t}", p.name),
     });
-    let input = d.input.as_ref().map(|g| format!("{g}:{}", d.implicit.clone().unwrap_or(Ty::Group)));
+    let input = d.input.as_ref().map(|g| format!("{g}:{}", d.implicit.clone().unwrap_or(Ty::GROUP)));
     let head = std::iter::once(super::names::shown_defined(&d.module, &d.name)).chain(params).chain(input).collect::<Vec<_>>().join(" ");
     let attrs = [(d.inline, "@inline "), (d.timed, "@timed ")];
     let attrs: String = attrs.iter().filter(|(on, _)| *on).map(|(_, a)| *a).collect();
@@ -601,11 +601,11 @@ pub(crate) fn instance(def: &Def, args: &[Pipe]) -> Result<Arc<Pipe>, String> {
         s.owned.push((g.clone(), n.clone()));
         binds.push(Pipe::Bind(Slot::Local(n, Holds::Group), Arc::new(Pipe::id())));
     }
-    for (p, a) in def.params.iter().zip(args).filter(|(p, _)| matches!(p.ty, Ty::Group | Ty::Term)) {
+    for (p, a) in def.params.iter().zip(args).filter(|(p, _)| matches!(p.ty, Ty::Group(_) | Ty::Term(_))) {
         let n = fresh(&p.name);
         s.owned.push((p.name.clone(), n.clone()));
         let value = match p.ty {
-            Ty::Term => Pipe::Seq(vec![a.clone(), Pipe::app("group.index", vec![Pipe::Num(0)])]),
+            Ty::Term(_) => Pipe::Seq(vec![a.clone(), Pipe::app("group.index", vec![Pipe::Num(0)])]),
             _ => a.clone(),
         };
         binds.push(Pipe::Bind(Slot::Local(n, Holds::Group), Arc::new(value)));
@@ -725,7 +725,7 @@ fn direct(def: &Def, args: &[Pipe]) -> Option<Arc<Pipe>> {
         match (&p.ty, a) {
             (Ty::Num, Pipe::Num(_)) | (Ty::Text, Pipe::Text(_)) => s.pipes[i] = Some(a),
             (Ty::Num, Pipe::Var(Slot::Global(j))) if !matches!(super::vars::kind(*j), super::vars::VarKind::Budget | super::vars::VarKind::Deadline) && !assigned(*j) => s.pipes[i] = Some(a),
-            (Ty::Group, Pipe::Var(Slot::Local(r, Holds::Group))) => {
+            (Ty::Group(_), Pipe::Var(Slot::Local(r, Holds::Group))) => {
                 if names(&def.body, r, *r != p.name) || args.iter().any(|q| names(q, r, false)) {
                     return None;
                 }

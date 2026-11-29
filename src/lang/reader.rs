@@ -324,7 +324,7 @@ impl<'t> Reader<'t> {
                         let t = self.type_text()?;
                         match Ty::parse(&t) {
                             Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes numbers, terms, groups, texts, tuples and functions, and gives one of those or term?")),
-                            Ok(ty) if !matches!(ty, Ty::MaybeTerm | Ty::Any) => Some(ty),
+                            Ok(ty) if !matches!(ty, Ty::MaybeTerm(_) | Ty::Any) => Some(ty),
                             Err(e) if t.contains('(') => return Err(format!("type {t} of parameter {n}: {e}")),
                             _ => return Err(format!("unknown type {t} of parameter {n}; known: num term group text, tuples (A, B) and A->B as in term->num")),
                         }

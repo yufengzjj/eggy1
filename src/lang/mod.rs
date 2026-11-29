@@ -21,6 +21,7 @@ pub mod source;
 pub(crate) mod syntax;
 pub(crate) mod tuples;
 pub mod types;
+pub mod value;
 pub mod vars;
 pub mod warn;
 

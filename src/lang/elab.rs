@@ -306,7 +306,7 @@ impl<'a> Elab<'a> {
     /// the text that names nothing else.
     pub(crate) fn group_value(&self, n: &str) -> bool {
         match self.param(n) {
-            Some(i) => matches!(self.params[i].ty, Some(Ty::Group | Ty::Term)),
+            Some(i) => matches!(self.params[i].ty, Some(Ty::Group(_) | Ty::Term(_))),
             None => self.groups.iter().any(|g| g == n) && !self.defs.contains_key(n) && !known_name(n) && resolve(n).is_none(),
         }
     }
@@ -339,7 +339,7 @@ impl<'a> Elab<'a> {
             }
             Node::Name(n) if self.input_name(n, loose) => {
                 c.k += 1;
-                self.use_param(n, Ty::Group)?;
+                self.use_param(n, Ty::GROUP)?;
                 Ok(Some(group(n.to_string())))
             }
             Node::Paren(_) | Node::Tuple(_) => {
@@ -433,13 +433,13 @@ impl<'a> Elab<'a> {
         }
         match p {
             Pipe::App(Fun::Builtin(b), _) => match &b.sig.input {
-                Some(i) if i.ty == Ty::MaybeTerm => Ty::Fn(Box::new(Ty::Term), Box::new(b.sig.result.clone())),
+                Some(i) if i.ty == Ty::MAYBE_TERM => Ty::Fn(Box::new(Ty::TERM), Box::new(b.sig.result.clone())),
                 Some(i) => Ty::Fn(Box::new(i.ty.clone()), Box::new(b.sig.result.clone())),
                 None => Ty::pipe(),
             },
             Pipe::Var(Slot::Param(i, _)) => self.params[*i].ty.clone().unwrap_or_else(Ty::pipe),
             Pipe::Var(Slot::Local(_, Holds::Fn(t))) => t.clone(),
-            Pipe::App(Fun::Def(c), _) if c.def.implicit == Some(Ty::Term) && c.def.value.is_none() => Ty::Fn(Box::new(Ty::Term), Box::new(Ty::Group)),
+            Pipe::App(Fun::Def(c), _) if c.def.implicit == Some(Ty::TERM) && c.def.value.is_none() => Ty::Fn(Box::new(Ty::TERM), Box::new(Ty::GROUP)),
             Pipe::Apply(a) => a.gives(),
             _ => Ty::pipe(),
         }
@@ -503,7 +503,7 @@ impl<'a> Elab<'a> {
         for p in &s.params {
             args.push(match (&p.ty, p.rep) {
                 (Ty::Any, _) | (_, Rep::Many) => return Ok(None),
-                (Ty::Group, _) if builtin => return Ok(None),
+                (Ty::Group(_), _) if builtin => return Ok(None),
                 _ => Arg::Hole,
             });
         }
@@ -531,7 +531,7 @@ impl<'a> Elab<'a> {
             while let Some(x) = c.next() {
                 args.push(self.untyped_arg(x)?);
             }
-            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes: Vec::new(), takes_input: false, result: Ty::Group })));
+            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes: Vec::new(), takes_input: false, result: Ty::GROUP })));
         };
         let (ps, r) = ty.params_of();
         let mut args = Vec::new();
@@ -545,7 +545,7 @@ impl<'a> Elab<'a> {
                     Some(x) => self.text_value(x)?,
                     None => unreachable!(),
                 },
-                Ty::Group | Ty::Term => match self.group_input(c)? {
+                Ty::Group(_) | Ty::Term(_) => match self.group_input(c)? {
                     Some(g) => g,
                     None => self.stage_next(c)?,
                 },
@@ -588,8 +588,8 @@ impl<'a> Elab<'a> {
                 (p, t)
             }
             Node::Name(n) if self.group_value(n) => {
-                self.use_param(n, Ty::Group)?;
-                (group(n.to_string()), Ty::Group)
+                self.use_param(n, Ty::GROUP)?;
+                (group(n.to_string()), Ty::GROUP)
             }
             _ if self.rhs_number(x, false) => (self.expr(x)?, Ty::Num),
             _ => {
@@ -607,19 +607,19 @@ impl<'a> Elab<'a> {
     /// one term, `group` where it reads more, `None` where it reads none.
     pub(crate) fn input_ty(&self, e: &Pipe) -> Option<Ty> {
         let join = |a: Option<Ty>, b: Option<Ty>| match (a, b) {
-            (Some(Ty::Group), _) | (_, Some(Ty::Group)) => Some(Ty::Group),
+            (Some(Ty::Group(_)), _) | (_, Some(Ty::Group(_))) => Some(Ty::GROUP),
             (a, b) => a.or(b),
         };
         let input = |t: &Ty| match t {
             Ty::Fn(a, _) => Some((**a).clone()),
             _ => None,
         };
-        let steps = |p: &Pipe| (!starts_with_value(p)).then_some(Ty::Group);
+        let steps = |p: &Pipe| (!starts_with_value(p)).then_some(Ty::GROUP);
         match e {
             Pipe::App(Fun::Builtin(b), args) => match b.input_at(args) {
                 Some(k) => steps(&args[k]),
                 None => {
-                    let own = b.sig.input.as_ref().map(|i| if i.ty == Ty::MaybeTerm { Ty::Term } else { i.ty.clone() });
+                    let own = b.sig.input.as_ref().map(|i| if i.ty == Ty::MAYBE_TERM { Ty::TERM } else { i.ty.clone() });
                     args.iter().fold(own, |acc, a| join(acc, self.input_ty(a)))
                 }
             },
@@ -628,7 +628,7 @@ impl<'a> Elab<'a> {
             Pipe::App(Fun::Def(c), args) => {
                 let own = match args.get(c.def.params.len()) {
                     Some(p) => steps(p),
-                    None if c.def.step => Some(c.def.implicit.clone().unwrap_or(Ty::Group)),
+                    None if c.def.step => Some(c.def.implicit.clone().unwrap_or(Ty::GROUP)),
                     None => None,
                 };
                 args.iter().zip(&c.def.params).filter(|(_, p)| p.ty == Ty::Num).fold(own, |acc, (a, _)| join(acc, self.input_ty(a)))
@@ -665,7 +665,7 @@ impl<'a> Elab<'a> {
     /// Whether the function `n` defined gives a number or a text and takes only its input, a
     /// term, which a call without it takes from the step's input as a built-in does.
     pub(crate) fn lacks_term(&self, n: &str) -> bool {
-        self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && !d.step && matches!(&d.params[..], [p] if p.ty == Ty::Term))
+        self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && !d.step && matches!(&d.params[..], [p] if p.ty == Ty::TERM))
     }
 
     /// The function `n` names written as a value, without arguments: a function variable, or a
@@ -772,7 +772,7 @@ impl<'a> Elab<'a> {
     /// `n` written where a group variable is: an error for a variable that holds a number.
     pub(crate) fn group_name(&mut self, n: &str) -> Result<(), String> {
         if self.param(n).is_some() {
-            return self.use_param(n, Ty::Group);
+            return self.use_param(n, Ty::GROUP);
         }
         if let Some(k) = self.other_kind(n, "group") {
             return Err(format!("{n} is a {k} variable, so it cannot name a group variable"));
@@ -792,7 +792,7 @@ impl<'a> Elab<'a> {
             .into_iter()
             .zip(&d.params)
             .map(|(a, p)| match a {
-                Arg::Name(s) if p.ty == Ty::Group => group(s),
+                Arg::Name(s) if p.ty == Ty::GROUP => group(s),
                 Arg::Name(s) => Pipe::Name(s),
                 Arg::Pipe(p) | Arg::Num(p) => p,
                 _ => unreachable!("a parameter of a def is a pipeline, an expression, a group or a name"),
@@ -941,7 +941,7 @@ impl<'a> Elab<'a> {
     /// a tuple or a function that gives candidates.
     pub(crate) fn index_step(&self, p: Pipe, t: Ty) -> Result<Pipe, String> {
         match t {
-            Ty::Group | Ty::Tuple(_) => Ok(p),
+            Ty::Group(_) | Ty::Tuple(_) => Ok(p),
             t if t.is_step() => Ok(p),
             t => Err(format!("{} gives {t}, not a group", show(&p))),
         }
@@ -1151,7 +1151,7 @@ impl<'a> Elab<'a> {
 
     fn name_step(&mut self, n: &str) -> Result<Pipe, String> {
         if self.group_value(n) {
-            self.use_param(n, Ty::Group)?;
+            self.use_param(n, Ty::GROUP)?;
             return Ok(group(n.into()));
         }
         if self.param(n).is_none()
@@ -1261,7 +1261,7 @@ impl<'a> Elab<'a> {
                 let Some(input) = self.group_input(&mut c)? else { return Err(format!("{n} takes a group value: ({n} g)")) };
                 Pipe::Seq(vec![input, self.fn_read(n.into())])
             }
-            _ if self.param(n).is_some_and(|i| self.params[i].ty != Some(Ty::Group)) && args_follow => {
+            _ if self.param(n).is_some_and(|i| self.params[i].ty != Some(Ty::GROUP)) && args_follow => {
                 let Some(input) = self.group_input(&mut c)? else { return Err(format!("parameter {n} takes a group value: ({n} g)")) };
                 self.step_param(n)?;
                 Pipe::Seq(vec![input, param_var(self.param(n).unwrap(), n.into())])
@@ -1684,7 +1684,7 @@ impl<'a> Elab<'a> {
     /// variable.
     fn group_var_alone(&self, n: &str) -> bool {
         match self.param(n) {
-            Some(i) => self.params[i].ty == Some(Ty::Group),
+            Some(i) => self.params[i].ty == Some(Ty::GROUP),
             None => !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["inf", "def", "extern"].contains(&n)),
         }
     }
@@ -1780,7 +1780,7 @@ impl<'a> Elab<'a> {
                 && p.rep == Rep::One
                 && match &p.ty {
                     Ty::Any => false,
-                    Ty::Group => groups,
+                    Ty::Group(_) => groups,
                     _ => true,
                 }
             {
@@ -1834,16 +1834,16 @@ impl<'a> Elab<'a> {
                 (t @ Ty::Tuple(_), _) => Arg::Num(self.tuple_arg(c, t, &whose)?),
                 (t, _) if t.is_expr() => Arg::Num(self.expr_next(c)?),
                 (t, _) if t.is_step() && matches!(c.peek().map(|x| &x.node), Some(Node::Num(_))) => return Err(arity()),
-                (Ty::Group, _) => {
+                (Ty::Group(_), _) => {
                     let n = self.name_item(c, &format!("a group variable after {f}"))?;
                     self.group_name(&n)?;
                     self.group_given(f, Some(p), &group(n.clone()))?;
                     Arg::Name(n)
                 }
-                (Ty::Term, _) => match c.peek() {
+                (Ty::Term(_), _) => match c.peek() {
                     Some(Syn { node: Node::Name(n), .. }) if self.param(n).is_some() && c.after().is_none_or(|a| matches!(self.toks.get(a.at), Some(Tok::Name(_) | Tok::Open | Tok::Num(_)))) => {
                         c.k += 1;
-                        self.use_param(n, Ty::Term)?;
+                        self.use_param(n, Ty::TERM)?;
                         Arg::Pipe(group(n.to_string()))
                     }
                     _ => Arg::Pipe(self.stage_next(c)?),
@@ -1909,7 +1909,7 @@ impl<'a> Elab<'a> {
             _ => return self.expr(x),
         };
         if self.group_value(n) {
-            self.use_param(n, Ty::Group)?;
+            self.use_param(n, Ty::GROUP)?;
             return Ok(group(n.into()));
         }
         if let Some(i) = self.param(n).filter(|i| self.params[*i].ty == Some(Ty::Text)) {
@@ -1955,7 +1955,7 @@ impl<'a> Elab<'a> {
                 }
                 t if t.is_expr() => Arg::Num(self.expr_next(c)?),
                 t if t.is_step() => Arg::Pipe(self.stage_next(c)?),
-                Ty::MaybeTerm => match self.group_input(c)? {
+                Ty::MaybeTerm(_) => match self.group_input(c)? {
                     Some(x) => {
                         self.input_fits(s, p, &x)?;
                         Arg::Pipe(x)
@@ -1975,14 +1975,14 @@ impl<'a> Elab<'a> {
             let input = s.input.as_ref().expect("a number function has an input");
             let named = match c.peek() {
                 // A name for a term is read as a group variable, for the type error.
-                Some(Syn { node: Node::Name(g), .. }) if input.ty != Ty::Group && c.before_close() && !self.group_value(g) && self.param(g).is_none() && !self.defs.get(*g).is_some_and(|d| d.input.is_some()) => {
+                Some(Syn { node: Node::Name(g), .. }) if input.ty != Ty::GROUP && c.before_close() && !self.group_value(g) && self.param(g).is_none() && !self.defs.get(*g).is_some_and(|d| d.input.is_some()) => {
                     c.k += 1;
                     self.group_name(g)?;
                     Some(group(g.to_string()))
                 }
                 _ => None,
             };
-            let loose = !s.params.is_empty() || input.ty != Ty::Group;
+            let loose = !s.params.is_empty() || input.ty != Ty::GROUP;
             if let Some(g) = named.map_or_else(|| self.group_input_of(c, loose), |g| Ok(Some(g)))? {
                 self.input_fits(s, input, &g)?;
                 let Pipe::App(fun, args) = e else { unreachable!("a number function is applied") };
@@ -2010,21 +2010,21 @@ impl<'a> Elab<'a> {
         };
         let term = self.term_param(x);
         match (&p.ty, x.picks() || term) {
-            (Ty::Term | Ty::MaybeTerm, false) => Err(format!("{} takes {p}; {shown} is a group — write (main {shown})", s.name)),
-            (Ty::Group, true) => Err(format!("{} takes {p}; {shown} is {}, not a group", s.name, if term { "a term" } else { "term?" })),
+            (Ty::Term(_) | Ty::MaybeTerm(_), false) => Err(format!("{} takes {p}; {shown} is a group — write (main {shown})", s.name)),
+            (Ty::Group(_), true) => Err(format!("{} takes {p}; {shown} is {}, not a group", s.name, if term { "a term" } else { "term?" })),
             _ => Ok(()),
         }
     }
 
     /// Whether `x` reads a term parameter, which is the term its argument gives.
     pub(crate) fn term_param(&self, x: &Pipe) -> bool {
-        matches!(x, Pipe::Var(Slot::Local(n, Holds::Group)) if self.param(n).is_some_and(|i| self.params[i].ty == Some(Ty::Term)))
+        matches!(x, Pipe::Var(Slot::Local(n, Holds::Group)) if self.param(n).is_some_and(|i| self.params[i].ty == Some(Ty::TERM)))
     }
 
     /// An error where `x`, written for the group parameter `p` of `f`, reads a term parameter.
     fn group_given(&self, f: &str, p: Option<&Param>, x: &Pipe) -> Result<(), String> {
         match (p, x) {
-            (Some(p), Pipe::Var(Slot::Local(n, _))) if p.ty == Ty::Group && self.term_param(x) => Err(format!("{f} takes {p}; {n} is a term, not a group")),
+            (Some(p), Pipe::Var(Slot::Local(n, _))) if p.ty == Ty::GROUP && self.term_param(x) => Err(format!("{f} takes {p}; {n} is a term, not a group")),
             _ => Ok(()),
         }
     }
@@ -2138,7 +2138,7 @@ impl<'a> Elab<'a> {
             {
                 let f = match self.param(k) {
                     Some(i) => {
-                        self.use_param(k, Ty::Fn(Box::new(Ty::Group), Box::new(Ty::Num)))?;
+                        self.use_param(k, Ty::Fn(Box::new(Ty::GROUP), Box::new(Ty::Num)))?;
                         param_var(i, k.into())
                     }
                     None => self.fn_read(k.into()),
@@ -2243,7 +2243,7 @@ impl<'a> Elab<'a> {
         let defs = self.defs;
         let d = &defs[n];
         let sig = self.sig_named(n);
-        let term_input = d.def.as_ref().is_some_and(|f| !f.step) && d.params.last().is_some_and(|p| p.ty == Ty::Term) && c.items.len() - c.k + 1 == d.params.len();
+        let term_input = d.def.as_ref().is_some_and(|f| !f.step) && d.params.last().is_some_and(|p| p.ty == Ty::TERM) && c.items.len() - c.k + 1 == d.params.len();
         let shorter;
         let reading = match term_input {
             true => {
