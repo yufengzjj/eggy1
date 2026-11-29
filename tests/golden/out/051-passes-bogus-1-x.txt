@@ -1,9 +1,9 @@
 ==== command
 eggy1 --passes bogus=1 x
 ==== exit
-2
+0
 ==== stdout
-==== stderr
-error: invalid value 'bogus=1' for '--passes <PASSES>': bogus=1: unknown variable bogus
 
-For more information, try '--help'.
+x
+==== stderr
+--passes: warning: bogus is defined and never read

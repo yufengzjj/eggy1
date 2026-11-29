@@ -1,9 +1,9 @@
 # The parameter types inferred from their uses, printed as the signature.
 (import "default")
-(def (f p:pipe g) g | p | rewrite)
+(def (f p:group->group g) g | p | rewrite)
 (print f)
 
-# expect stderr: (f p:pipe g:group) group
+# expect stderr: (f p:group->group g:group) group
 
 # ---
 (import "default")
@@ -37,10 +37,10 @@
 
 # ---
 (import "default")
-(def (f p:pipe) p | rewrite)
+(def (f p:group->group) p | rewrite)
 (print f)
 
-# expect stderr: (f p:pipe g:group) group
+# expect stderr: (f p:group->group g:group) group
 
 # ---
 (import "default")
@@ -54,35 +54,35 @@
 (def (f t:term p) t | p | (best 1 p))
 (print f)
 
-# expect stderr: (f t:term p:pipe) group
+# expect stderr: (f t:term p:group->group) group
 
 # ---
 (import "default")
 (def (f p g) g | lowbits | p | (best 1 p))
 (print f)
 
-# expect stderr: (f p:pipe g:term) group
+# expect stderr: (f p:group->group g:term) group
 
 # ---
 (import "default")
 (def (f p g) g | p | lowbits | (best 1 p))
 (print f)
 
-# expect stderr: (f p:pipe g:group) group
+# expect stderr: (f p:group->group g:group) group
 
 # ---
 (import "default")
 (def (twice p g) (p (p g)))
 (print twice)
 
-# expect stderr: (twice p:pipe g:group) group
+# expect stderr: (twice p:group->group g:group) group
 
 # ---
 (import "default")
-(def (f r) t = r | (seq t))
+(def (f r) t = r | t)
 (print f)
 
-# expect stderr: (f r:pipe g:group) group
+# expect stderr: (f r:group->group g:group) group
 
 # ---
 (import "default")

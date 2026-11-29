@@ -1,8 +1,8 @@
 # A parameter type that no use fixes, or that two uses disagree on, is an error.
 (import "default")
-(def @inline (f t:term p:pipe) t | p)
+(def @inline (f t:term p:group->group) t | p)
 
-# expect error: def @inline (f t p): a term parameter is for a def that runs, not @inline
+# expect warning: (def @inline (f t p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "default")
@@ -38,7 +38,7 @@
 (import "default")
 (def (f p) (best 1 p) | (filter p))
 
-# expect error: def (f p): parameter p is used as term->num and as pipe
+# expect error: def (f p): parameter p is used as term->num and as group->group
 
 # ---
 (import "default")
@@ -48,12 +48,12 @@
 
 # ---
 (import "default")
-(def (f r) (seq r) | (tag r id))
+(def (f r) r | (tag r id))
 
-# expect error: def (f r): parameter r is used as name and as a step
+# expect error: def (f r): tag takes g:group; its input here is a text: (tag n:text p:group->group g:group) group
 
 # ---
 (import "default")
 (def (f p q) q | (best 1 p) | p | lowbits | (filter p))
 
-# expect error: def (f p q): parameter p is used as term->num and as pipe
+# expect error: def (f p q): parameter p is used as term->num and as group->group

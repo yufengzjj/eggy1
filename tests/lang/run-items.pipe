@@ -1,0 +1,69 @@
+# One item per line: a line that starts with | continues the item before it.
+(import "default")
+(parse "x + 0")
+  | main
+  | show
+
+# expect value: (x + 0)
+
+# ---
+(print 1); (print 2)
+
+# expect error: unexpected character ';' in pipeline
+
+# ---
+# show is a term -> text function: its text goes to the next step, a text parameter or print.
+(import "default")
+(def (shown g:group) g | main | show | parse)
+(def (said t:text) (print t))
+(parse "x + 0") | shown | main | (said (show main)) | (print (show main))
+
+# expect stderr: (x + 0)
+# expect stderr: (x + 0)
+# expect value: group [(Add (Var "x") (Num 0))]
+
+# ---
+(import "default")
+(parse "x") | empty | main | show
+
+# expect error: show takes a term; its input is an empty group
+
+# ---
+# A call with all its arguments and only its input left gives a function value where there is no input.
+(import "default")
+(def (h n g:group) g | (filter (size < n)))
+(print (fix 2 rewrite) (h 4))
+
+# expect stderr: group->group group->group
+
+# ---
+# A later top-level definition replaces the earlier one in its place: every reader sees it.
+(import "default")
+n = 2
+(print n)
+n = 3
+
+# expect stderr: 3
+
+# ---
+(import "default")
+r = (parse "x")
+r = 5
+
+# expect error: r is a group variable, so it cannot hold a number: 5 gives a number
+
+# ---
+# time_limit holds a deadline in the ms of clock.
+time_limit = clock + 60000
+(print (time_limit > clock) ((time_limit - clock) <= 60000))
+
+# expect stderr: 1 1
+
+# ---
+# An @inline call takes its group arguments by value, also passed on to another one.
+(import "default")
+(def @inline (inner r:group) r | main)
+(def @inline (outer s:group) (inner s))
+(parse "x + 0") | (save q) | empty | (outer q) | show
+
+# expect value: (x + 0)

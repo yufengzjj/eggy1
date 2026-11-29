@@ -43,11 +43,12 @@
 
 # ---
 (import "default")
-(def (f s:name) (off s) | ((parse "a")))
-(def (g) (f relate))
-(def (f t:name) (on t) | ((parse "b")))
+(def (f s:text) (print s) | ((parse "a")))
+(def (g) (f "relate"))
+(def (f t:text) (print t) | ((parse "b")))
 (parse "x") | g | main | show
 
+# expect stderr: relate
 # expect value: b
 
 # ---
@@ -64,7 +65,7 @@
 
 # ---
 (import "default")
-(def (app p:pipe) p)
+(def (app p:group->group) p)
 (def (f) (app f))
 (parse "x") | f
 
@@ -72,7 +73,7 @@
 
 # ---
 (import "default")
-(def (f) (memo loop f))
+(def (f) (memo "loop" f))
 (parse "x + y") | f
 
 # expect error: recursion deeper than 2000 calls in f

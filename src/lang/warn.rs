@@ -14,10 +14,10 @@ impl Passes {
         let mut out = Vec::new();
         let globals = var_names();
         for (name, uses) in self.uses() {
-            let mut unread: Vec<&String> = uses.saved.iter().filter(|r| !uses.reads.contains(r)).collect();
+            let mut unread: Vec<&String> = uses.saved.iter().filter(|r| !uses.reads.contains(r) && !r.contains('#')).collect();
             unread.dedup();
             out.extend(unread.into_iter().map(|r| format!("{name}: {} {r} is bound and never read", uses.kind(r))));
-            let mut dead = uses.dead.clone();
+            let mut dead: Vec<String> = uses.dead.iter().filter(|r| !r.contains('#')).cloned().collect();
             dead.dedup();
             out.extend(dead.iter().map(|r| format!("{name}: {} {r} is bound again before its value is read", uses.kind(r))));
             out.extend(uses.idle_assign.iter().map(|t| format!("{name}: {t} ends its sequence and changes nothing")));
@@ -33,7 +33,8 @@ impl Passes {
                 }
             }
         }
-        out.extend(self.unread_globals().into_iter().map(|n| format!("{n} is defined and never read")));
+        let known = |n: &str| globals.iter().copied().filter(|g| *g != n && !self.unread_globals().contains(g)).collect::<Vec<_>>();
+        out.extend(self.unread_globals().into_iter().map(|n| unknown(format!("{n} is defined and never read"), n, known(n))));
         out
     }
 

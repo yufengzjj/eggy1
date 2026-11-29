@@ -2,7 +2,7 @@
 (import "default")
 (parse "x") | main | nope
 
-# expect error: unknown pass nope; did you mean note?
+# expect error: unknown pass nope
 
 # ---
 (import "default")
@@ -32,7 +32,7 @@
 (import "default")
 (parse "x") | main | (fix many id)
 
-# expect error: unknown name many in an expression; did you mean any?; fix takes 3 arguments; | gives the last: (fix n:num p:pipe g:group) group
+# expect error: unknown name many in an expression; did you mean any?
 
 # ---
 (import "default")
@@ -50,7 +50,7 @@
 (import "default")
 (parse "x") | main | seq
 
-# expect error: seq needs parentheses: (seq ...); (seq p:pipe... g:group) group
+# expect error: unknown pass seq
 
 # ---
 (import "default")
@@ -68,4 +68,4 @@
 (import "default")
 (parse "x") | main | seq(rewrite,polish)
 
-# expect error: unexpected character ',' in pipeline
+# expect error: unknown pass seq

@@ -20,29 +20,29 @@
 (import "default")
 (parse "x") | main | (fix n = 3 id)
 
-# expect error: an assignment is a step; compare with ==; fix takes 3 arguments; | gives the last: (fix n:num p:pipe g:group) group
+# expect error: an assignment is a step; compare with ==
 
 # ---
 (import "default")
 (parse "x") | main | size = 1
 
-# expect error: size is computed from the group and cannot be assigned: (size t:term?) num
+# expect error: size is computed from the group and cannot be assigned: (size t:term) num
 
 # ---
 (import "default")
 (parse "x") | main | mixed = 1
 
-# expect error: mixed is computed from the group and cannot be assigned: (mixed t:term?) num
+# expect error: mixed is computed from the group and cannot be assigned: (mixed t:term) num
 
 # ---
 (import "default")
 (parse "x") | main | minimal = 1
 
-# expect error: minimal is a condition and cannot be assigned; the setting is prove_minimal
+# expect error: minimal is computed from the group and cannot be assigned: (minimal g:group) num
 
 # ---
 (import "default")
-(parse "x") | main | relate = none
+(parse "x") | main | relate = inf
 
 # expect error: relate is a switch: assign it 0 (off) or 1 (on)
 
@@ -80,67 +80,67 @@
 (import "default")
 (parse "x") | main | (with rewrites=8 semi_leaves=2 rewrite)
 
-# expect error: (with KEY=VALUE ... p) is no longer read: write (KEY = VALUE | ... | p), as in (rewrites = 8 | semi_leaves = 2 | rewrite); with's bit_splits=N is bit_split_budget = N
+# expect error: unknown pass with
 
 # ---
 (import "default")
 (parse "x") | main | rewrite | (with bit_splits=2 rewrite)
 
-# expect error: (with KEY=VALUE ... p) is no longer read: write (KEY = VALUE | ... | p), as in (rewrites = 8 | semi_leaves = 2 | rewrite); with's bit_splits=N is bit_split_budget = N
+# expect error: unknown pass with
 
 # ---
 (import "default")
 (parse "x") | main | with
 
-# expect error: (with KEY=VALUE ... p) is no longer read: write (KEY = VALUE | ... | p), as in (rewrites = 8 | semi_leaves = 2 | rewrite); with's bit_splits=N is bit_split_budget = N
+# expect error: unknown pass with
 
 # ---
 (import "default")
 (parse "x") | main | (time-limit 500) | rewrite
 
-# expect error: (time-limit N) is no longer read: write time_limit = N, or time_limit = none for no limit
+# expect error: unknown pass time
 
 # ---
 (import "default")
 (parse "x") | main | rewrite | time-limit
 
-# expect error: (time-limit N) is no longer read: write time_limit = N, or time_limit = none for no limit
+# expect error: unknown pass time
 
 # ---
 (import "default")
 (parse "x") | main | (if true id)
 
-# expect error: true is no longer a condition: write 1, or (any 1) for true only on a group that is not empty
+# expect error: unknown name true in an expression
 
 # ---
 (import "default")
 (parse "x") | main | (filter (true && mixed))
 
-# expect error: true is no longer a condition: write 1, or (any 1) for true only on a group that is not empty
+# expect error: unknown name true in an expression
 
 # ---
 (import "default")
 (parse "x") | main | split_runs = size-mul-x
 
-# expect error: unknown name x in an expression (size-mul-x reads as size - mul - x: names use _, not -)
+# expect error: unknown name x in an expression
 
 # ---
 (import "default")
 (parse "x") | main | tfunc-whole
 
-# expect error: unexpected - after the pipeline (tfunc-whole reads as tfunc - whole: names use _, not -; write tfunc_whole)
+# expect error: unexpected - after the pipeline
 
 # ---
 (import "default")
 (parse "x") | main | split_runs = size-mul | tfunc-whole
 
-# expect error: unexpected - after the pipeline (tfunc-whole reads as tfunc - whole: names use _, not -; write tfunc_whole)
+# expect error: unexpected - after the pipeline
 
 # ---
 (import "default")
 (parse "x") | main | (if (prove-minimal) id)
 
-# expect error: unknown name prove in an expression (prove-minimal reads as prove - minimal: names use _, not -; write prove_minimal)
+# expect error: unknown name prove in an expression
 
 # ---
 (import "default")
@@ -182,7 +182,7 @@
 (import "default")
 (parse "x") | main | size = id
 
-# expect error: size is computed from the group and cannot be assigned: (size t:term?) num
+# expect error: size is computed from the group and cannot be assigned: (size t:term) num
 
 # ---
 (import "default")
@@ -192,7 +192,7 @@
 
 # ---
 (import "default")
-(let g lowbits)
+(def @inline (g) lowbits)
 (parse "x") | main | g = id
 
-# expect error: g is defined by let or def @inline and cannot be assigned
+# expect error: g is a function defined by def @inline and cannot be assigned

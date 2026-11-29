@@ -10,34 +10,34 @@
 (def (f) id)
 (def (f) size + 1)
 
-# expect error: size gives a number, not a group: (size t:term?) num; a step calls a function that gives a group
-
-# ---
-(import "default")
-(def (f) id)
-(let f id)
-
-# expect error: let f: f is already a function (def (f) ...), which only a def defines again
+# expect error: size gives a number, not a group: (size t:term) num; a step calls a function that gives a group
 
 # ---
 (import "default")
 (def (f) id)
 (def @inline (f) id)
 
-# expect error: def @inline (f): f is already a function (def (f) ...), which only a def defines again
+# expect error: def @inline (f): f is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
 
 # ---
 (import "default")
-(let f id)
+(def (f) id)
+(def @inline (f) id)
+
+# expect error: def @inline (f): f is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
+
+# ---
+(import "default")
+(def @inline (f) id)
 (def (f) id)
 
-# expect error: def (f): f is already defined by let or def @inline
+# expect error: def (f): f is already defined as a function @inline; a later definition replaces it only with the same attributes
 
 # ---
 (import "default")
 (def (gates) id)
 
-# expect error: def (gates): gates is already defined by let or def @inline
+# expect error: def (gates): gates is already defined as a function @inline; a later definition replaces it only with the same attributes
 
 # ---
 (import "default")
@@ -55,7 +55,7 @@
 (import "default")
 (def @inline (prepass_steps) id)
 
-# expect error: def @inline (prepass_steps): prepass_steps is already a function (def (prepass_steps) ...), which only a def defines again
+# expect error: def @inline (prepass_steps): prepass_steps is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
 
 # ---
 (import "default")
@@ -65,9 +65,9 @@
 
 # ---
 (import "default")
-(let polish id)
+(def @inline (polish) id)
 
-# expect error: let polish: the name of a pass, form or macro
+# expect error: def @inline (polish): the name of a pass, form or macro
 
 # ---
 (import "default")
@@ -145,10 +145,10 @@
 
 # ---
 (import "default")
-(def (f) (save t) | (seq t))
-(def (prepass_steps) (save t) | f | (seq t))
+(def (f) (save t) | t)
+(def (prepass_steps) (save t) | f | t)
 
-# expect warning: prepass_steps: (seq t) does not use its input; the value of the step before is dropped
+# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
@@ -158,7 +158,7 @@
 (def (prepass_steps) h)
 
 # expect warning: (def (f) ...) is never used: it runs only where a later item calls it
-# expect warning: (def @inline (g) ...) is never used: it is expanded only where a later item calls it
+# expect warning: (def @inline (g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "default")

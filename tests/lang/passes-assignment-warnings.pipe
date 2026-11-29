@@ -47,23 +47,23 @@
 
 # ---
 (import "default")
-(def (prepass_steps) (save rewrits) | rewrite | (seq rewrits))
+(def (prepass_steps) (save rewrits) | rewrite | rewrits)
 
-# expect warning: prepass_steps: (seq rewrits) does not use its input; the value of the step before is dropped
+# expect warning: prepass_steps: rewrits does not use its input; the value of the step before is dropped
 # expect warning: prepass_steps: group variable rewrits is a new local variable; did you mean rewrites?
 
 # ---
 (import "default")
-(def (prepass_steps) (save r) | (seq r))
+(def (prepass_steps) (save r) | r)
 
 # ---
 (import "default")
-(def (prepass_steps) (save tt) | (seq tt))
+(def (prepass_steps) (save tt) | tt)
 
 # ---
 (import "default")
-(def (prepass_steps) (save mux) | (seq mux))
+(def (prepass_steps) (save mux) | mux)
 
 # ---
 (import "default")
-(def (prepass_steps) (save before) | (seq before))
+(def (prepass_steps) (save before) | before)

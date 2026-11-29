@@ -48,7 +48,7 @@
 
 # ---
 (import "default")
-(def (prepass_steps) t = u | (seq t))
+(def (prepass_steps) t = u | t)
 
 # expect error: prepass_steps reads group variable u before it is bound (u = ... or (save u))
 
@@ -60,7 +60,7 @@
 
 # ---
 (import "default")
-(def (prepass_steps) t = (u = id) | (seq u) | (filter (same (main v))))
+(def (prepass_steps) t = (u = id) | u | (filter (same (main v))))
 
 # expect error: prepass_steps reads group variable v before it is bound (v = ... or (save v))
 
@@ -73,9 +73,9 @@
 
 # ---
 (import "default")
-(def (prepass_steps) (if (mixed main) (save t)) | (seq t))
+(def (prepass_steps) (if (mixed main) (save t)) | t)
 
-# expect warning: prepass_steps: (seq t) does not use its input; the value of the step before is dropped
+# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
@@ -83,7 +83,7 @@
 
 # ---
 (import "default")
-(def (pipeline) (retry ((size main) < (size (main t))) (save t) (seq t)))
+(def (pipeline) (retry ((size main) < (size (main t))) (save t) t))
 
 # ---
 (import "default")
@@ -91,81 +91,82 @@
 
 # ---
 (import "default")
-(def (prepass_steps) t = rewrite | (seq t))
+(def (prepass_steps) t = rewrite | t)
 
 # ---
 (import "default")
-(def (prepass_steps) t = (u = id) | (seq u) | (seq t))
+(def (prepass_steps) t = (u = id) | u | t)
 
-# expect warning: prepass_steps: (seq t) does not use its input; the value of the step before is dropped
-
-# ---
-(import "default")
-(def (f p:pipe) p | none)
-(def (prepass_steps) (f t = rewrite) | (seq t))
-
-# expect warning: prepass_steps: (seq t) does not use its input; the value of the step before is dropped
+# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
-(let foo rewrite)
-(let bar lowbits)
-(def (prepass_steps) bar | (save t) | (save q) | (seq t) | ((off relate) | (save x) | id) | (rewrite | (off relate)))
+(def (f p:group->group) p | empty)
+(def (prepass_steps) (f t = rewrite) | t)
 
-# expect warning: (let foo ...) is never used: a name is expanded only where a later item writes it
+# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
+# expect warning: f: empty does not use its input; the value of the step before is dropped
+
+# ---
+(import "default")
+(def @inline (foo) rewrite)
+(def @inline (bar) lowbits)
+(def (prepass_steps) bar | (save t) | (save q) | t | ((off relate) | (save x) | id) | (rewrite | (off relate)))
+
+# expect warning: (def @inline (foo) ...) is never used: it runs only where a later item calls it
 # expect warning: prepass_steps: group variable q is bound and never read
 # expect warning: prepass_steps: group variable x is bound and never read
 # expect warning: prepass_steps: (off relate) ends its sequence and changes nothing
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | rewrite | (save t) | (seq t))
+(def (prepass_steps) (save t) | rewrite | (save t) | t)
 
 # expect warning: prepass_steps: group variable t is bound again before its value is read
 
 # ---
 (import "default")
-(def (prepass_steps) t = (off relate) | (seq t))
+(def (prepass_steps) t = (off relate) | t)
 
 # expect warning: prepass_steps: (off relate) ends its sequence and changes nothing
 
 # ---
 (import "default")
-(def (prepass_steps) t = id | t = rewrite | (seq t) | u = rewrite | id)
+(def (prepass_steps) t = id | t = rewrite | t | u = rewrite | id)
 
 # expect warning: prepass_steps: group variable u is bound and never read
 # expect warning: prepass_steps: group variable t is bound again before its value is read
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | (if (mixed main) (save t)) | (seq t))
+(def (prepass_steps) (save t) | (if (mixed main) (save t)) | t)
 
-# expect warning: prepass_steps: (seq t) does not use its input; the value of the step before is dropped
-
-# ---
-(import "default")
-(def (prepass_steps) (save t) | (cand pre_unified unified (save t)) | (seq t))
-
-# expect warning: prepass_steps: (seq t) does not use its input; the value of the step before is dropped
+# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
-(def (prepass_steps) (fix 3 (save t) | rewrite) | (seq t))
+(def (prepass_steps) (save t) | (cand pre_unified "unified" (save t)) | t)
 
-# expect warning: prepass_steps: (seq t) does not use its input; the value of the step before is dropped
-
-# ---
-(import "default")
-(def (prepass_steps) (save t) | (filter (size < (size (main t)))) | (save t) | (seq t))
+# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | (first rewrite (save t)) | (seq t))
+(def (prepass_steps) (fix 3 (save t) | rewrite) | t)
 
-# expect warning: prepass_steps: (seq t) does not use its input; the value of the step before is dropped
+# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
-(def (prepass_steps) (if (mixed main) (save t) (save t)) | (seq t))
+(def (prepass_steps) (save t) | (filter (size < (size (main t)))) | (save t) | t)
 
-# expect warning: prepass_steps: (seq t) does not use its input; the value of the step before is dropped
+# ---
+(import "default")
+(def (prepass_steps) (save t) | (first rewrite (save t)) | t)
+
+# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
+
+# ---
+(import "default")
+(def (prepass_steps) (if (mixed main) (save t) (save t)) | t)
+
+# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped

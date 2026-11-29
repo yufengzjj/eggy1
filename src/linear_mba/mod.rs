@@ -559,7 +559,7 @@ pub(crate) fn memo(t: &T, w: &Ctx, f: &Fns) -> T {
     if !matches!(t, T::Op(..)) {
         return t.clone();
     }
-    let (name, p) = (f.name, f.sub(0));
+    let (name, p) = (&*f.name, f.sub(0));
     let run = || stats::try_pass(name, t, || p.term(t, w));
     let Some(id) = p.id else {
         return if w.take_budget(crate::rust_vars::REWRITES) { run() } else { t.clone() };

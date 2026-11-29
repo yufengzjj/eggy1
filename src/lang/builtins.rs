@@ -8,7 +8,7 @@ use super::ast::{Fun, Holds, Pipe, Slot};
 use super::eval::{Env, Steps, Value, dedup, go};
 use super::host::{self, Cand, Ctx, Error, Fns, Term, count_won, stats};
 use super::types::{Kind, Param, Rep, Sig, Ty};
-use super::vars::NONE;
+use super::vars::INF;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -108,17 +108,13 @@ fn one(text: &str) -> Result<Sig, String> {
         return Err(bad());
     }
     let mut rest = rest.iter().copied().peekable();
-    let (mut timed, mut uncounted, mut switch) = (false, false, false);
+    let (mut timed, mut switch) = (false, false);
     while let Some(a) = rest.next_if(|t| t.starts_with('@')) {
         match a {
             "@timed" => timed = true,
-            "@uncounted" => uncounted = true,
             "@switch" => switch = true,
-            _ => return Err(format!("unknown attribute {a}; known: @timed @uncounted @switch")),
+            _ => return Err(format!("unknown attribute {a}; known: @timed @switch")),
         }
-    }
-    if uncounted && !timed {
-        return Err("@uncounted says how a skip past the time limit counts, so it needs @timed".into());
     }
     if rest.next() != Some("(") {
         return Err(bad());
@@ -149,10 +145,13 @@ fn one(text: &str) -> Result<Sig, String> {
         if switch || params.iter().any(|p| matches!(p.ty, Ty::Term | Ty::MaybeTerm | Ty::Group)) {
             return Err(format!("{name}: a function without a result has no input and no @switch"));
         }
-        return Ok(Sig { name, params, input: None, result: Ty::Nothing, timed, uncounted, switch, doc: String::new() });
+        return Ok(Sig { name, params, input: None, result: Ty::Nothing, timed, switch, doc: String::new() });
     };
     if OPERATORS.contains(&name.as_str()) {
-        return operator(name, params, result, timed || uncounted || switch);
+        return operator(name, params, result, timed || switch);
+    }
+    if params.is_empty() && matches!(result, Ty::Group | Ty::Num) {
+        return Ok(Sig { name, params, input: None, result, timed, switch, doc: String::new() });
     }
     let input = params.pop().ok_or_else(|| format!("{name}: the last parameter is the input, term or group"))?;
     if input.rep != Rep::One || !matches!(input.ty, Ty::Term | Ty::Group) && !(input.ty == Ty::MaybeTerm && matches!(result, Ty::Num | Ty::Text)) && !(input.ty == Ty::Text && result == Ty::Group) {
@@ -170,14 +169,14 @@ fn one(text: &str) -> Result<Sig, String> {
             Ty::Term | Ty::MaybeTerm => return Err(format!("{name}: {p}: only the input is a term, or a term? parameter of a function that gives a number")),
             t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes numbers, terms, groups, texts, tuples and functions, and gives one of those or term?")),
             Ty::Any if p.rep != Rep::Many || i + 1 != params.len() => return Err(format!("{name}: {p}: any is only for a last parameter any...")),
-            t if p.rep == Rep::Many && !t.is_pipe() && *t != Ty::Any || p.rep == Rep::Opt && (t.is_expr() || *t == Ty::Text) => return Err(format!("{name}: {p}: only pipe and any take ..., only pipe, group and name take ?")),
+            t if p.rep == Rep::Many && !t.is_pipe() && *t != Ty::Any || p.rep == Rep::Opt && t.is_expr() => return Err(format!("{name}: {p}: only group->group and any take ..., only group->group, group and text take ?")),
             _ => {}
         }
     }
     if switch && !matches!(input.ty, Ty::Term) {
         return Err(format!("{name}: @switch is for a pass over one term"));
     }
-    Ok(Sig { name, params, input: Some(input), result, timed, uncounted, switch, doc: String::new() })
+    Ok(Sig { name, params, input: Some(input), result, timed, switch, doc: String::new() })
 }
 
 /// The operators of the language, as the reader reads them.
@@ -193,7 +192,7 @@ fn operator(name: String, params: Vec<Param>, result: Ty, attrs: bool) -> Result
     if attrs || result != Ty::Num || params.is_empty() || !params.iter().enumerate().all(operand) {
         return Err(format!("{name}: an operator takes numbers to num, without attributes; only its last operand may be group->num..."));
     }
-    Ok(Sig { name, params, input: None, result, timed: false, uncounted: false, switch: false, doc: String::new() })
+    Ok(Sig { name, params, input: None, result, timed: false, switch: false, doc: String::new() })
 }
 
 pub(crate) fn param(p: &str) -> Result<Param, String> {
@@ -229,7 +228,7 @@ pub fn index(name: &str) -> Option<usize> {
 }
 
 /// The names that expand when parsed instead of naming functions or variables.
-pub const MACROS: [&str; 3] = ["let", "on", "off"];
+pub const MACROS: [&str; 2] = ["on", "off"];
 
 /// The names of the functions a step can call, and of `on` and `off`, for error messages.
 pub fn step_names() -> impl Iterator<Item = &'static str> {
@@ -270,8 +269,6 @@ pub(crate) fn sample(s: &Sig) -> String {
 /// for its calling kind, and the Rust code it calls.
 #[derive(Clone, Copy)]
 pub(crate) enum Impl {
-    /// Parsed into a form of the tree: `seq` is a sequence, `smallest` a macro.
-    Form,
     /// Declared but not implemented, which parsing a call reports.
     Missing,
     /// `group -> group`, with the call's arguments.
@@ -322,9 +319,8 @@ pub struct Builtin {
     pub name: &'static str,
     pub sig: &'static Sig,
     pub(crate) imp: Impl,
-    /// `sig.timed` and `sig.uncounted`, read for every step run.
+    /// `sig.timed`, read for every step run.
     pub(crate) timed: bool,
-    pub(crate) uncounted: bool,
     /// For a function that gives a number (not an operator), its parameter count: an argument
     /// past them is the input written (`(minimal g)`, `(size (main r))`).
     input_at: Option<usize>,
@@ -353,7 +349,7 @@ impl std::fmt::Debug for Builtin {
 /// Every built-in function, in the order of `src/builtins.pipe`, with its implementation.
 pub static BUILTINS: std::sync::LazyLock<Vec<Builtin>> = std::sync::LazyLock::new(|| {
     let imp = |sig: &Sig| implementation(&sig.name).unwrap_or(Impl::Missing);
-    super::builtins::all().iter().map(|sig| Builtin { name: sig.name.as_str(), sig, imp: imp(sig), timed: sig.timed, uncounted: sig.uncounted, input_at: (sig.is_number() && !sig.is_op()).then_some(sig.params.len()) }).collect()
+    super::builtins::all().iter().map(|sig| Builtin { name: sig.name.as_str(), sig, imp: imp(sig), timed: sig.timed, input_at: ((sig.is_number() || sig.is_text()) && !sig.is_op()).then_some(sig.params.len()) }).collect()
 });
 
 /// The built-in function `name`.
@@ -372,8 +368,6 @@ fn implementation(name: &str) -> Option<Impl> {
 
 /// The built-in functions the language implements, by name.
 const IMPLS: &[(&str, Impl)] = &[
-    ("seq", Impl::Form),
-    ("smallest", Impl::Form),
     ("union", Impl::Group(union)),
     ("best", Impl::Group(best)),
     ("first", Impl::Group(first)),
@@ -381,11 +375,9 @@ const IMPLS: &[(&str, Impl)] = &[
     ("retry", Impl::Group(retry)),
     ("filter", Impl::Group(|a, set, env| Ok(set.into_iter().filter(|x| env.holds(&a[0], std::slice::from_ref(x))).collect()))),
     ("save", Impl::Group(save)),
-    ("clear", Impl::Group(clear)),
-    ("note", Impl::Group(note)),
-    ("take_min", Impl::Group(take_min)),
     ("id", Impl::Group(|_, set, _| Ok(set))),
-    ("none", Impl::Group(|_, _, _| Ok(Vec::new()))),
+    ("empty", Impl::Group(|_, _, _| Ok(Vec::new()))),
+    ("clock", Impl::Num(|_, _, _| super::vars::epoch_ns() / 1_000_000)),
     ("assert", Impl::Group(assert)),
     ("print", Impl::Group(print)),
     ("same", Impl::Num(|a, set, env| set.first().zip(env.group_of(&a[0], set).first()).is_some_and(|(m, c)| c.same(m)) as u64)),
@@ -393,7 +385,7 @@ const IMPLS: &[(&str, Impl)] = &[
     ("all", Impl::Num(|a, set, env| (!set.is_empty() && set.iter().all(|x| env.holds(&a[0], std::slice::from_ref(x)))) as u64)),
     ("index", Impl::Group(|a, set, env| {
         let i = env.value(&a[0], &set);
-        Ok(usize::try_from(i).ok().filter(|_| i != NONE).and_then(|i| set.into_iter().nth(i)).into_iter().collect())
+        Ok(usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| set.into_iter().nth(i)).into_iter().collect())
     })),
     ("+", Impl::Operator(Operator::Arith('+'))),
     ("-", Impl::Operator(Operator::Arith('-'))),
@@ -420,24 +412,24 @@ pub(crate) fn name(p: &Pipe) -> &str {
 
 /// The step a built-in function `name` called without arguments is.
 pub fn resolve(name: &str) -> Option<Pipe> {
-    let b = builtin(name).filter(|b| !matches!(b.imp, Impl::Form | Impl::Missing) && !b.sig.is_number() && !b.sig.required())?;
+    let b = builtin(name).filter(|b| !matches!(b.imp, Impl::Missing) && !b.sig.is_number() && !b.sig.required())?;
     Some(Pipe::App(Fun::Builtin(b), Vec::new().into()))
 }
 
-/// `a op b` for `+ - * /`, `none` as +∞: `+` and `*` give `none` on overflow or a `none`
-/// operand, `-` stops at 0 (`n - none` is 0), `/` gives `none` for a 0 divisor and 0 for a
-/// `none` one.
+/// `a op b` for `+ - * /`, `inf` as +∞: `+` and `*` give `inf` on overflow or an `inf`
+/// operand, `-` stops at 0 (`n - inf` is 0), `/` gives `inf` for a 0 divisor and 0 for an
+/// `inf` one.
 pub fn arith(op: char, a: u64, b: u64) -> u64 {
     match op {
-        '+' if a != NONE && b != NONE => a.checked_add(b).unwrap_or(NONE),
-        '*' if a != NONE && b != NONE => a.checked_mul(b).unwrap_or(NONE),
-        '+' | '*' => NONE,
-        '-' if b == NONE => 0,
-        '-' if a == NONE => NONE,
+        '+' if a != INF && b != INF => a.checked_add(b).unwrap_or(INF),
+        '*' if a != INF && b != INF => a.checked_mul(b).unwrap_or(INF),
+        '+' | '*' => INF,
+        '-' if b == INF => 0,
+        '-' if a == INF => INF,
         '-' => a.saturating_sub(b),
-        _ if b == 0 => NONE,
-        _ if b == NONE => 0,
-        _ if a == NONE => NONE,
+        _ if b == 0 => INF,
+        _ if b == INF => 0,
+        _ if a == INF => INF,
         _ => a / b,
     }
 }
@@ -523,9 +515,9 @@ pub(crate) fn assert(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     if env.value(&args[0], &set) != 0 {
         return Ok(set);
     }
-    let Pipe::Text(msg) = &args[1] else { unreachable!("assert takes a text") };
+    let msg = env.text_of(&args[1], &set)?;
     env.ctx(|c| c.mark_cut());
-    Err(Error::BackendError(msg.clone()))
+    Err(Error::BackendError(msg))
 }
 
 fn print(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
@@ -533,7 +525,8 @@ fn print(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     let show = |a: &Pipe| -> Result<String, super::host::Error> {
         Ok(match a {
             Pipe::Text(t) => t.clone(),
-            Pipe::Name(n) => n.clone(),
+            Pipe::Var(Slot::Param(i, _)) if env.lex.borrow().frame.as_ref().is_some_and(|f| matches!(f.values.get(*i), Some(Value::Text(_)))) => env.text_of(a, &set)?,
+            a if super::ast::gives_text(a) => env.text_of(a, &set)?,
             Pipe::Var(Slot::Local(n, Holds::Fn(t))) => format!("{n}:{t}"),
             Pipe::FnValue(f) => match &**f {
                 Pipe::App(Fun::Def(c), _) => super::defs::sig_of(&c.def).to_string(),
@@ -544,14 +537,14 @@ fn print(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
             a if let Some(t) = super::elab::gives_fn(a) => t.to_string(),
             a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?, super::ast::value_ty(a).as_ref(), env),
             s if super::flow::is_group_step(s) => infix(&super::eval::go(s, set.clone(), env)?),
-            Pipe::App(Fun::Builtin(b), _) if b.sig.is_text() => env.text_of(a, &set)?,
             e => match env.value(e, &set) {
-                NONE => "none".into(),
+                INF => "inf".into(),
                 v => v.to_string(),
             },
         })
     };
     let shown = args.iter().map(show).collect::<Result<Vec<_>, _>>()?;
+    super::eval::failed().map_or(Ok(()), Err)?;
     let line = shown.join(" ");
     #[cfg(test)]
     PRINTED.with(|p| p.borrow_mut().push(line.clone()));
@@ -563,7 +556,7 @@ fn print(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
 /// its type, a tuple as `(a, b, ...)`.
 fn shown(v: &Value, ty: Option<&Ty>, env: &Env) -> String {
     match v {
-        Value::Num(NONE) => "none".into(),
+        Value::Num(INF) => "inf".into(),
         Value::Num(n) => n.to_string(),
         Value::Group(g) => g.iter().map(|c| env.infix(c)).collect::<Vec<_>>().join(", "),
         Value::Text(t) => t.clone(),
@@ -586,39 +579,6 @@ fn save(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     Ok(set)
 }
 
-fn clear(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
-    env.lex.borrow().notes.borrow_mut().push((name(&args[0]).to_string(), None));
-    Ok(set)
-}
-
-fn note(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
-    let r = name(&args[0]);
-    let Some(min) = set.iter().reduce(|a, c| if c.size() < a.size() { c } else { a }) else { return Ok(set) };
-    {
-        let lex = env.lex.borrow();
-        let mut notes = lex.notes.borrow_mut();
-        if let Some((_, kept)) = notes.iter_mut().rev().find(|(n, _)| n == r)
-            && kept.as_ref().is_none_or(|k| min.size() < k.size())
-        {
-            *kept = Some(min.clone());
-        }
-    }
-    Ok(set)
-}
-
-fn take_min(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
-    let r = name(&args[0]);
-    let kept = {
-        let lex = env.lex.borrow();
-        let mut notes = lex.notes.borrow_mut();
-        notes.iter().rposition(|(n, _)| n == r).and_then(|i| notes.remove(i).1)
-    };
-    Ok(match kept {
-        Some(c) if set.first().is_some_and(|m| c.size() < m.size()) => dedup(std::iter::once(c).chain(set).collect()),
-        _ => set,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -628,14 +588,14 @@ mod tests {
     #[test]
     fn declarations() {
         let s = get("if").unwrap();
-        assert_eq!(s.to_string(), "(if c:group->num a:pipe b:pipe? g:group) group");
+        assert_eq!(s.to_string(), "(if c:group->num a:group->group b:group->group? g:group) group");
         assert_eq!(s.arity(), "3 or 4 arguments; | gives the last");
         assert_eq!(get("best").unwrap().arity(), "3 or more arguments; | gives the last");
         assert_eq!(get("retry").unwrap().arity(), "4 arguments; | gives the last");
         assert_eq!(get("id").unwrap().arity(), "1 argument; | gives the last");
         assert_eq!(get("print").unwrap().arity(), "1 or more arguments");
         assert_eq!(get("save").unwrap().decl(), "(extern (save r:group g:group) group)");
-        assert_eq!(get("relate").unwrap().decl(), "(extern @switch @timed (relate sub:pipe t:term) term)");
+        assert_eq!(get("relate").unwrap().decl(), "(extern @switch @timed (relate sub:group->group t:term) term)");
         assert!(get("simba").unwrap().switch && !get("finish").unwrap().switch);
         assert_eq!(get("print").unwrap().to_string(), "(print x:any...)");
         assert_eq!(get("assert").unwrap().kind(), Kind::Effect);
@@ -647,12 +607,12 @@ mod tests {
         assert_eq!(get("prepass").unwrap().kind(), Kind::Join);
         assert!(!get("egglog").unwrap().required());
         assert!(all().iter().all(|s| !s.doc.is_empty()));
-        let ok = "# The input.\n(extern (x g:group) group)\n\n# Two lines\n# The second describes it.\n(extern @timed (y n:name\n  t:term) term?)";
+        let ok = "# The input.\n(extern (x g:group) group)\n\n# Two lines\n# The second describes it.\n(extern @timed (y n:text\n  t:term) term?)";
         let sigs = parse(ok).unwrap();
         assert_eq!(sigs[1].doc, "The second describes it.");
-        assert_eq!(sigs[1].decl(), "(extern @timed (y n:name t:term) term?)");
-        let tuples = parse("# A tuple.\n(extern (z lims:(num, (num, pipe)) g:group) (group, num))").unwrap();
-        assert_eq!(tuples[0].decl(), "(extern (z lims:(num, (num, pipe)) g:group) (group, num))");
+        assert_eq!(sigs[1].decl(), "(extern @timed (y n:text t:term) term?)");
+        let tuples = parse("# A tuple.\n(extern (z lims:(num, (num, group->group)) g:group) (group, num))").unwrap();
+        assert_eq!(tuples[0].decl(), "(extern (z lims:(num, (num, group->group)) g:group) (group, num))");
         assert_eq!(tuples[0].kind(), Kind::Tuple);
         for (bad, msg) in [
             ("# a\n(extern (x g:group) (group, term))", "a tuple holds"),
@@ -661,10 +621,10 @@ mod tests {
             ("# a\n(extern (x g:group) term)", "no calling kind"),
             ("# a\n(extern (x n:num) num)", "must be term or group"),
             ("# a\n(extern (x t:term g:group) group)", "only the input"),
-            ("# a\n(extern (x n:num... g:group) group)", "only pipe and any take"),
+            ("# a\n(extern (x n:num... g:group) group)", "only group->group and any take"),
             ("# a\n(extern (x n:int g:group) group)", "unknown type int"),
             ("# a\n(extern @pure (x g:group) group)", "unknown attribute"),
-            ("# a\n(extern @uncounted (x g:group) group)", "@uncounted says how"),
+            ("# a\n(extern @uncounted (x g:group) group)", "unknown attribute @uncounted"),
             ("# a\n(extern @switch (x g:group) group)", "@switch is for a pass over one term"),
             ("# a\n(extern (x g:group) group", "unclosed"),
             ("# a\n(def (x g:group) group)", "expected (extern"),
@@ -694,12 +654,12 @@ mod tests {
         assert_eq!(ty("best"), Ty::Num);
         assert_eq!(get("filter").unwrap().arity(), "2 arguments; | gives the last");
         let sigs = parse("# a\n(extern (x c:term->num p:group->group... g:group) group)").unwrap();
-        assert_eq!(sigs[0].to_string(), "(x c:term->num p:pipe... g:group) group");
+        assert_eq!(sigs[0].to_string(), "(x c:term->num p:group->group... g:group) group");
         assert_eq!(parse("# a\n(extern (x f:term->term g:group) group)").unwrap()[0].to_string(), "(x f:term->term g:group) group");
         assert!(Ty::parse("term->term").unwrap().fits(&Ty::pipe()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("group->num").unwrap()) && !Ty::pipe().fits(&Ty::parse("term->term").unwrap()));
         for (bad, msg) in [
-            ("# a\n(extern (x p:name->term g:group) group)", "a function takes numbers, terms, groups"),
-            ("# a\n(extern (x c:term->num? g:group) group)", "only pipe and any take"),
+            ("# a\n(extern (x p:any->term g:group) group)", "a function takes numbers, terms, groups"),
+            ("# a\n(extern (x c:term->num? g:group) group)", "only group->group and any take"),
             ("# a\n(extern (x g:group) term->num)", "a function gives num"),
         ] {
             let e = parse(bad).unwrap_err();
@@ -713,13 +673,12 @@ mod tests {
         for b in BUILTINS.iter() {
             let kind = b.sig.kind();
             let runs_as_declared = match b.imp {
-                Impl::Form => ["seq", "smallest"].contains(&b.name),
                 Impl::Missing => false,
-                Impl::Group(_) => kind == Kind::Group || kind == Kind::Pick || kind == Kind::Effect,
+                Impl::Group(_) => matches!(kind, Kind::Group | Kind::Pick | Kind::Effect | Kind::Value),
                 Impl::Join(_) => kind == Kind::Join,
                 Impl::Each(_) | Impl::Polish(_) | Impl::EachCand(_) => kind == Kind::Each,
                 Impl::Alt(..) => kind == Kind::Alt,
-                Impl::Num(_) => b.sig.is_number() && !b.sig.is_op() && !b.sig.params.is_empty(),
+                Impl::Num(_) => b.sig.is_number() && !b.sig.is_op() && (!b.sig.params.is_empty() || kind == Kind::Value),
                 Impl::Operator(o) => {
                     let reps: Vec<Rep> = b.sig.params.iter().map(|p| p.rep).collect();
                     let arity: &[Rep] = match o {

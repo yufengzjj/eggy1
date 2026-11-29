@@ -3,14 +3,14 @@
 (def (f p:group->group) p | lowbits)
 (print f)
 
-# expect stderr: (f p:pipe g:group) group
+# expect stderr: (f p:group->group g:group) group
 
 # ---
 (import "default")
 (def (f p:group -> group) (best 1 p))
 (print f)
 
-# expect stderr: (f p:pipe g:group) group
+# expect stderr: (f p:group->group g:group) group
 
 # ---
 (import "default")
@@ -21,10 +21,10 @@
 
 # ---
 (import "default")
-(def (f a:group p:pipe) p | (a | id))
+(def (f a:group p:group->group) p | (a | id))
 (print f)
 
-# expect stderr: (f a:group p:pipe g:group) group
+# expect stderr: (f a:group p:group->group g:group) group
 # expect warning: f: a | id does not use its input; the value of the step before is dropped
 
 # ---
@@ -38,4 +38,4 @@
 (import "default")
 (def (f k:num) (if (size <= k) lowbits))
 
-# expect error: f: size takes t:term? and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: f: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))

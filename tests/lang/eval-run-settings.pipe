@@ -2,29 +2,29 @@
 (import "default")
 num_type = u32
 d = (parse "x - y")
-(print "a run without -m leaves restarts none:" keep extra restarts)
-(d | keep = 0 | extra = keep + 3 | (if (extra == 3 && keep == 1) (save ok)) | (seq ok))
+(print "a run without -m leaves restarts inf:" keep extra restarts)
+(d | keep = 0 | extra = keep + 3 | (if (extra == 3 && keep == 1) (save ok)) | ok)
 (print "assignments end with their sequence:" extra)
-r = (d | keep = 0 | (best keep id (union id rewrite)))
-(print "keep reads as at least 1:" r)
+r1 = (d | keep = 0 | (best keep id (union id rewrite)))
+(print "keep reads as at least 1:" r1)
 d | extra = 0
 (print extra)
-r = (d | (if extra none))
-(print "a number variable holds where it is not 0:" r)
-r = (d | (if !extra none))
-(print "(if !extra none):" r)
+r2 = (d | (if extra empty))
+(print "a number variable holds where it is not 0:" r2)
+r3 = (d | (if !extra empty))
+(print "(if !extra empty):" r3)
 d | rerun_input = 0
-r = (d | (if rerun_input none))
-(print "(if rerun_input none):" r)
-r = (d | (if (time_limit && prove_minimal) none))
-(print "none holds:" r)
+r4 = (d | (if rerun_input empty))
+(print "(if rerun_input empty):" r4)
+r5 = (d | (if (time_limit && prove_minimal) empty))
+(print "inf holds:" r5)
 
-# expect stderr: a run without -m leaves restarts none: 2 2 none
+# expect stderr: a run without -m leaves restarts inf: 2 2 inf
 # expect stderr: assignments end with their sequence: 2
 # expect stderr: keep reads as at least 1: (x - y)
 # expect stderr: 0
 # expect stderr: a number variable holds where it is not 0: (x - y)
-# expect stderr: (if !extra none): 
-# expect stderr: (if rerun_input none): (x - y)
-# expect stderr: none holds: 
+# expect stderr: (if !extra empty): 
+# expect stderr: (if rerun_input empty): (x - y)
+# expect stderr: inf holds: 
 # expect value: group [(Sub (Var "x") (Var "y"))]

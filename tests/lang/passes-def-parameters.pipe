@@ -1,19 +1,19 @@
 # Parameters of definitions: their uses, arguments at calls, errors and warnings.
 (import "default")
-(def (f a:pipe b:pipe) (seq a) | (seq b))
+(def (f a:group->group b:group->group) a | b)
 (def (prepass_steps) (save t) | (f t t))
 
 # ---
 (import "default")
-(def (f p:pipe) (save t) | p | (seq t))
-(def (prepass_steps) (save t) | (f ((seq t) | rewrite)))
+(def (f p:group->group) (save t) | p | t)
+(def (prepass_steps) (save t) | (f (t | rewrite)))
 
-# expect warning: f: (seq t) does not use its input; the value of the step before is dropped
+# expect warning: f: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
 (def (f r) (tag r id) | (origin r id) | (smaller r id) | (egglog r))
-(def (pipeline) (f x))
+(def (pipeline) (f "x"))
 
 # ---
 (import "default")
@@ -28,9 +28,9 @@
 
 # ---
 (import "default")
-(def (f n) (fix n id) | (seq n))
+(def (f n) (fix n id) | n)
 
-# expect error: parameter n is used as an expression and as a pipeline
+# expect warning: (def (f n) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "default")
@@ -50,25 +50,25 @@
 (def (f n p) (fix n p))
 (def (prepass_steps) (f id id))
 
-# expect error: id gives a group, not a number: (id g:group) group; an expression reads variables and number functions; f takes 3 arguments; | gives the last: (f n:num p:pipe g:group) group
+# expect error: id gives a group, not a number: (id g:group) group; an expression reads variables and number functions
 
 # ---
 (import "default")
 (def (f n p) (fix n p))
 (def (prepass_steps) (f 3 4))
 
-# expect error: f takes 3 arguments; | gives the last: (f n:num p:pipe g:group) group
+# expect error: f takes 3 arguments; | gives the last: (f n:num p:group->group g:group) group
 
 # ---
 (import "default")
 (def (f n p) (fix n p))
 (def (prepass_steps) (f 3))
 
-# expect error: f got 2 of its 3 arguments, so it gives pipe->group, not a group
+# expect error: f got 2 of its 3 arguments, so it gives (group->group)->group, not a group
 
 # ---
 (import "default")
-(def (f r:group n) (seq r) | (fix n id))
+(def (f r:group n) r | (fix n id))
 (def (prepass_steps) (f 3 3))
 
 # expect error: expected a group variable after f, found 3
@@ -78,14 +78,14 @@
 (def (f n) (fix n id))
 (def (prepass_steps) (f relate = 1))
 
-# expect error: an assignment is a step; compare with ==; f takes 2 arguments; | gives the last: (f n:num g:group) group
+# expect error: an assignment is a step; compare with ==
 
 # ---
 (import "default")
 (def (f n) (fix n id))
-(def (prepass_steps) (f (seq t)))
+(def (prepass_steps) (f t))
 
-# expect error: seq gives a group, not a number: (seq p:pipe... g:group) group; an expression reads variables and number functions; f takes 2 arguments; | gives the last: (f n:num g:group) group
+# expect error: unknown name t in an expression
 
 # ---
 (import "default")
@@ -103,7 +103,7 @@
 
 # ---
 (import "default")
-(def (k r:group) (seq r))
+(def (k r:group) r)
 (def @inline (i n) (k t) | (fix n id))
 (def (prepass_steps) (i 1))
 
@@ -117,9 +117,9 @@
 
 # ---
 (import "default")
-(def (f r) (seq r) | (tag r id))
+(def (f r) r | (tag r id))
 
-# expect error: def (f r): parameter r is used as name and as a step
+# expect error: def (f r): tag takes g:group; its input here is a text: (tag n:text p:group->group g:group) group
 
 # ---
 (import "default")
@@ -165,9 +165,9 @@
 
 # ---
 (import "default")
-(def (prepass_steps p:pipe) p)
+(def (prepass_steps p:group->group) p)
 
-# expect error: prepass_steps is defined before as (prepass_steps g:group) group; a later definition replaces it only with the same signature, not (prepass_steps p:pipe g:group) group
+# expect error: prepass_steps is defined before as (prepass_steps g:group) group; a later definition replaces it only with the same signature, not (prepass_steps p:group->group g:group) group
 
 # ---
 (import "default")
@@ -177,70 +177,63 @@
 
 # ---
 (import "default")
-(def (f p:pipe) p)
+(def (f p:group->group) p)
 (def (prepass_steps) f)
 
-# expect error: f got 1 of its 2 arguments, so it gives pipe->group, not a group
+# expect error: f got 1 of its 2 arguments, so it gives (group->group)->group, not a group
 
 # ---
 (import "default")
-(def (f p:pipe) p)
+(def (f p:group->group) p)
 (def (prepass_steps) (f))
 
-# expect error: f got 1 of its 2 arguments, so it gives pipe->group, not a group
+# expect error: f got 1 of its 2 arguments, so it gives (group->group)->group, not a group
 
 # ---
 (import "default")
-(def (f p:pipe) p)
+(def (f p:group->group) p)
 (def (prepass_steps) (f id id))
 
-# expect error: f takes 2 arguments; | gives the last: (f p:pipe g:group) group
+# expect error: f takes 2 arguments; | gives the last: (f p:group->group g:group) group
 
 # ---
 (import "default")
-(def (f r:group p:pipe) (seq r) | p)
+(def (f r:group p:group->group) r | p)
 (def (prepass_steps) (f (id) id))
 
 # expect error: expected a group variable after f, found (
 
 # ---
 (import "default")
-(def (f r:group p:pipe) (seq r) | p)
+(def (f r:group p:group->group) r | p)
 (def (prepass_steps) (f t))
 
-# expect error: def (prepass_steps): f takes p:pipe; its input here is a group
+# expect error: def (prepass_steps): f takes p:group->group; its input here is a group
 
 # ---
 (import "default")
-(def (f n p:pipe) (off n) | p)
-(def (prepass_steps) (f nope id))
-
-# expect error: unknown off name nope (the argument for n)
-
-# ---
-(import "default")
-(def (f p:pipe) p)
+(def (f p:group->group) p)
 (def (prepass_steps) (if f id))
 
-# expect error: f gives a group, not a number: (f p:pipe g:group) group; an expression reads variables and number functions
+# expect error: f gives a group, not a number: (f p:group->group g:group) group; an expression reads variables and number functions
 
 # ---
 (import "default")
-(def (f p:pipe) p)
+(def (f p:group->group) p)
 (def (prepass_steps) f = 1)
 
-# expect error: f is a function and cannot be assigned: (f p:pipe g:group) group
+# expect error: f is a function and cannot be assigned: (f p:group->group g:group) group
 
 # ---
 (import "default")
-(def (f r:group) (seq r))
+(def (f r:group) r)
 (def (prepass_steps) (f t))
 
 # expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
 
 # ---
 (import "default")
-(def (f a:group b:group) (seq a) | (seq b))
+(def (f a:group b:group) a | b)
 (def (prepass_steps) (save t) | (f t u))
 
 # expect error: prepass_steps reads group variable u before it is bound (u = ... or (save u))
@@ -259,26 +252,26 @@
 
 # ---
 (import "default")
-(def (f p:pipe) id | p)
+(def (f p:group->group) id | p)
 (def (prepass_steps) (f (filter (same (main t)))))
 
 # expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
 
 # ---
 (import "default")
-(def (f p:pipe) (save t) | p)
+(def (f p:group->group) (save t) | p)
 (def (prepass_steps) (f id))
 
 # expect warning: f: group variable t is bound and never read
 
 # ---
 (import "default")
-(def (f p:pipe) p)
-(def @inline (g p:pipe) p)
+(def (f p:group->group) p)
+(def @inline (g p:group->group) p)
 (def (prepass_steps) id)
 
 # expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
-# expect warning: (def @inline (g p) ...) is never used: it is expanded only where a later item calls it
+# expect warning: (def @inline (g p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "default")

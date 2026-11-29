@@ -1,8 +1,8 @@
 # A let or def name may not be a variable, function or form; a def may take a name the Rust code runs.
 (import "default")
-(let g lowbits | unshift)
+(def @inline (g) lowbits | unshift)
 
-# expect warning: (let g ...) is never used: a name is expanded only where a later item writes it
+# expect warning: (def @inline (g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "default")
@@ -14,13 +14,7 @@
 (import "default")
 (def @inline (g) lowbits | unshift)
 
-# expect warning: (def @inline (g) ...) is never used: it is expanded only where a later item calls it
-
-# ---
-(import "default")
-(let split_runs id)
-
-# expect error: let split_runs: the name of a variable or function
+# expect warning: (def @inline (g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "default")
@@ -30,9 +24,9 @@
 
 # ---
 (import "default")
-(let relate_parts id)
+(def @inline (split_runs) id)
 
-# expect error: let relate_parts: the name of a variable or function
+# expect error: def @inline (split_runs): the name of a variable or function
 
 # ---
 (import "default")
@@ -42,9 +36,9 @@
 
 # ---
 (import "default")
-(let time_limit id)
+(def @inline (relate_parts) id)
 
-# expect error: let time_limit: the name of a variable or function
+# expect error: def @inline (relate_parts): the name of a variable or function
 
 # ---
 (import "default")
@@ -54,9 +48,9 @@
 
 # ---
 (import "default")
-(let mixed id)
+(def @inline (time_limit) id)
 
-# expect error: let mixed: the name of a variable or function
+# expect error: def @inline (time_limit): the name of a variable or function
 
 # ---
 (import "default")
@@ -66,9 +60,9 @@
 
 # ---
 (import "default")
-(let mul id)
+(def @inline (mixed) id)
 
-# expect error: let mul: the name of a variable or function
+# expect error: def @inline (mixed): the name of a variable or function
 
 # ---
 (import "default")
@@ -78,9 +72,9 @@
 
 # ---
 (import "default")
-(let size id)
+(def @inline (mul) id)
 
-# expect error: let size: the name of a variable or function
+# expect error: def @inline (mul): the name of a variable or function
 
 # ---
 (import "default")
@@ -90,9 +84,9 @@
 
 # ---
 (import "default")
-(let same id)
+(def @inline (size) id)
 
-# expect error: let same: the name of a variable or function
+# expect error: def @inline (size): the name of a variable or function
 
 # ---
 (import "default")
@@ -102,21 +96,21 @@
 
 # ---
 (import "default")
-(let none id)
+(def @inline (same) id)
 
-# expect error: let none: the name of a pass, form or macro
-
-# ---
-(import "default")
-(def @inline (none) id)
-
-# expect error: def @inline (none): the name of a pass, form or macro
+# expect error: def @inline (same): the name of a variable or function
 
 # ---
 (import "default")
-(let prepass id)
+(def @inline (empty) id)
 
-# expect error: let prepass: the name of a pass, form or macro
+# expect error: def @inline (empty): the name of a pass, form or macro
+
+# ---
+(import "default")
+(def @inline (empty) id)
+
+# expect error: def @inline (empty): the name of a pass, form or macro
 
 # ---
 (import "default")
@@ -126,9 +120,9 @@
 
 # ---
 (import "default")
-(let polish id)
+(def @inline (prepass) id)
 
-# expect error: let polish: the name of a pass, form or macro
+# expect error: def @inline (prepass): the name of a pass, form or macro
 
 # ---
 (import "default")
@@ -138,9 +132,9 @@
 
 # ---
 (import "default")
-(let relate id)
+(def @inline (polish) id)
 
-# expect error: let relate: the name of a pass, form or macro
+# expect error: def @inline (polish): the name of a pass, form or macro
 
 # ---
 (import "default")
@@ -150,9 +144,9 @@
 
 # ---
 (import "default")
-(let retry id)
+(def @inline (relate) id)
 
-# expect error: let retry: the name of a pass, form or macro
+# expect error: def @inline (relate): the name of a pass, form or macro
 
 # ---
 (import "default")
@@ -162,9 +156,9 @@
 
 # ---
 (import "default")
-(let on id)
+(def @inline (retry) id)
 
-# expect error: let on: the name of a pass, form or macro
+# expect error: def @inline (retry): the name of a pass, form or macro
 
 # ---
 (import "default")
@@ -174,9 +168,9 @@
 
 # ---
 (import "default")
-(let def id)
+(def @inline (on) id)
 
-# expect error: let def: the name of a pass, form or macro
+# expect error: def @inline (on): the name of a pass, form or macro
 
 # ---
 (import "default")
@@ -186,9 +180,15 @@
 
 # ---
 (import "default")
-(let extern id)
+(def @inline (def) id)
 
-# expect error: let extern: the name of a pass, form or macro
+# expect error: def @inline (def): the name of a pass, form or macro
+
+# ---
+(import "default")
+(def @inline (extern) id)
+
+# expect error: def @inline (extern): the name of a pass, form or macro
 
 # ---
 (import "default")
@@ -216,9 +216,9 @@
 
 # ---
 (import "default")
-(def (none) id)
+(def (empty) id)
 
-# expect error: def (none): the name of a pass, form or macro
+# expect error: def (empty): the name of a pass, form or macro
 
 # ---
 (import "default")

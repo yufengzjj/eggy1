@@ -26,8 +26,26 @@ impl Passes {
         Ok(())
     }
 
-    /// The top-level steps of the program: a group variable read before a step binds it.
+    /// The top-level steps of the program: a group variable read before a step binds it, and a
+    /// variable read by a step that runs before the variable's definition, or by that definition.
     fn check_top(&self) -> Result<(), String> {
+        let run: Vec<&super::run::Top> = self.program.iter().filter(|t| t.run).collect();
+        let defined_at = |i: usize| run.iter().position(|t| matches!(t.pipe, Pipe::Bind(Slot::Global(j), _) if t.defines && j == i));
+        for (k, t) in run.iter().enumerate() {
+            let (mut read, mut bound, mut seen) = (Vec::new(), Vec::new(), Vec::new());
+            match &t.pipe {
+                Pipe::Bind(Slot::Global(_), e) if t.defines => globals_read(e, &self.defs, &mut read, &mut bound, &mut seen),
+                p => globals_read(p, &self.defs, &mut read, &mut bound, &mut seen),
+            }
+            let early = read.into_iter().filter(|i| !bound.contains(i)).find(|i| defined_at(*i).is_some_and(|j| j >= k));
+            if let Some(i) = early {
+                let n = var(i).name;
+                return Err(match defined_at(i) == Some(k) {
+                    true => format!("{} reads {n}, the name it defines", show(&t.pipe)),
+                    false => format!("{} reads {n} before it is defined", show(&t.pipe)),
+                });
+            }
+        }
         let mut uses = Uses::default();
         for t in &self.program {
             match t.gives {
@@ -106,6 +124,47 @@ fn instances(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], out: &mut Vec<
     }
 }
 
+/// The global variables `p` reads into `read` and binds into `bound`, also in the bodies of the
+/// functions it calls (`seen`, by name, each once).
+fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Vec<String>) {
+    let all = |ps: &[Pipe], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Vec<String>| ps.iter().for_each(|q| globals_read(q, defs, read, bound, seen));
+    match p {
+        Pipe::Var(Slot::Global(i)) => read.push(*i),
+        Pipe::Bind(x, q) => {
+            globals_read(q, defs, read, bound, seen);
+            if let Slot::Global(i) = x {
+                bound.push(*i);
+            }
+        }
+        Pipe::App(f, ps) => {
+            all(ps, read, bound, seen);
+            if let Fun::Def(c) = f
+                && !seen.contains(&c.def.name)
+            {
+                seen.push(c.def.name.clone());
+                let d = c.latest_def(defs);
+                let body = if std::sync::Arc::ptr_eq(d, &c.def) { c.body.clone() } else { d.body.clone() };
+                globals_read(&body, defs, read, bound, seen);
+                if let Some(v) = &d.value {
+                    globals_read(v, defs, read, bound, seen);
+                }
+            }
+        }
+        Pipe::Seq(ps) => all(ps, read, bound, seen),
+        Pipe::Expanded(m) => all(&m.steps, read, bound, seen),
+        Pipe::Index(q, _) | Pipe::Unpack(_, q) | Pipe::FnValue(q) => globals_read(q, defs, read, bound, seen),
+        Pipe::Tuple(ps) => ps.iter().for_each(|(q, _)| globals_read(q, defs, read, bound, seen)),
+        Pipe::Apply(a) => match &a.head {
+            super::ast::Head::Call { call, .. } => globals_read(call, defs, read, bound, seen),
+            super::ast::Head::Value(f, args) => {
+                globals_read(f, defs, read, bound, seen);
+                args.iter().for_each(|(q, _)| globals_read(q, defs, read, bound, seen));
+            }
+        },
+        Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) => {}
+    }
+}
+
 /// Whether `p` only binds globals: an assignment, `(on NAME)` or `(off NAME)`.
 fn binds(p: &Pipe) -> bool {
     match p {
@@ -144,6 +203,7 @@ pub(crate) struct Uses {
 
 const GROUP: &str = "group variable";
 const NUMBER: &str = "number variable";
+const TEXT: &str = "text variable";
 const FUNCTION: &str = "function variable";
 const TUPLE: &str = "tuple variable";
 
@@ -165,9 +225,9 @@ impl Uses {
                 if t.is_step() { self.walk(p) } else { self.expr(p) }
                 self.bound_as(r, FUNCTION);
             }
-            Pipe::Bind(Slot::Local(r, Holds::Num), e) => {
+            Pipe::Bind(Slot::Local(r, h @ (Holds::Num | Holds::Text)), e) => {
                 self.expr(e);
-                self.bound_as(r, NUMBER);
+                self.bound_as(r, if *h == Holds::Num { NUMBER } else { TEXT });
             }
             Pipe::Bind(Slot::Local(r, Holds::Tuple(_)), e) => {
                 self.walk(e);
@@ -183,6 +243,7 @@ impl Uses {
                     match x {
                         Slot::Local(r, Holds::Group) => self.bound(r),
                         Slot::Local(r, Holds::Num) => self.bound_as(r, NUMBER),
+                        Slot::Local(r, Holds::Text) => self.bound_as(r, TEXT),
                         Slot::Local(r, Holds::Fn(_)) => self.bound_as(r, FUNCTION),
                         Slot::Local(r, Holds::Tuple(_)) => self.bound_as(r, TUPLE),
                         x => unreachable!("{x:?} is not a local variable"),
@@ -191,7 +252,6 @@ impl Uses {
             }
             Pipe::Seq(ps) => self.seq(ps),
             Pipe::Expanded(m) if m.switch_names().is_some() => {}
-            Pipe::Expanded(m) if m.is_call() => m.steps.iter().for_each(|q| self.walk(q)),
             Pipe::Expanded(m) => m.args.iter().for_each(|a| self.walk(a)),
             // An `@inline` body is checked as written out where it is called.
             Pipe::App(Fun::Def(c), args) if c.def.inline => {
@@ -340,7 +400,7 @@ impl Uses {
             match (&p.ty, a) {
                 (t, e) if t.is_expr() => self.expr(e),
                 (Ty::Group, Pipe::Var(Slot::Local(r, _))) => self.read(r),
-                (Ty::Name | Ty::Group, _) => {}
+                (Ty::Group, _) => {}
                 (_, p) => self.repeated(p),
             }
         }
@@ -439,10 +499,10 @@ impl Uses {
             }
             Pipe::Var(Slot::Local(r, Holds::Fn(_))) => self.read_as(r, FUNCTION),
             Pipe::Var(Slot::Local(r, Holds::Num)) => self.read_as(r, NUMBER),
+            Pipe::Var(Slot::Local(r, Holds::Text)) => self.read_as(r, TEXT),
             Pipe::Var(Slot::Local(r, Holds::Tuple(_))) if r != super::ast::INPUT => self.read_as(r, TUPLE),
             Pipe::Tuple(ps) => self.positions(ps),
             Pipe::Index(t, _) => self.walk(t),
-            Pipe::Expanded(m) if m.is_call() => m.steps.iter().for_each(|q| self.walk(q)),
             _ => {}
         }
     }
@@ -507,11 +567,10 @@ fn uses_input(p: &Pipe) -> bool {
         Pipe::Bind(_, e) => uses_input(e),
         Pipe::Expanded(m) if m.switch_names().is_some() => false,
         Pipe::App(Fun::Builtin(b), args) if b.sig.kind() == super::types::Kind::Effect => args.iter().any(uses_input),
-        Pipe::Expanded(m) if m.is_call() => m.steps.first().is_some_and(uses_input),
         Pipe::App(Fun::Op(..), args) => args.iter().any(uses_input),
         Pipe::App(Fun::Builtin(b), args) => match b.input_at(args) {
             Some(k) => uses_input(&args[k]),
-            None => b.sig.input.is_some() && b.sig.kind() != super::types::Kind::FromText,
+            None => b.sig.input.is_some() && (b.sig.kind() != super::types::Kind::FromText || args.is_empty()),
         },
         Pipe::App(Fun::Def(c), args) => match args.get(c.def.params.len()) {
             Some(q) => uses_input(q),

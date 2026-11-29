@@ -1,10 +1,7 @@
 //! The tokens of the pipeline language and the helpers that read source text by them: string
 //! literals, comments and parentheses.
 
-use super::builtins::get;
-use super::elab::known_name;
-use super::types::Ty;
-use super::vars::NONE;
+use super::vars::INF;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Tok {
@@ -35,32 +32,10 @@ pub(crate) fn name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// The error for `w`, a word `a/b` written without spaces, when it is an old name with `/`:
-/// a one-name function or macro written `save/t`, or a name known with `_` (`polish/factor`).
-pub fn slash_name(w: &str) -> Option<String> {
-    let (h, r) = w.split_once('/')?;
-    let one_name = |h: &str| get(h).is_some_and(|s| matches!(s.params.as_slice(), [p] if matches!(p.ty, Ty::Group | Ty::Name)));
-    if !r.is_empty() && !r.contains('/') && (one_name(h) || h == "on" || h == "off") {
-        return Some(format!("write {w} as ({h} {r})"));
-    }
-    let joined = w.replace('/', "_");
-    let known = known_name(&joined);
-    known.then(|| format!("names cannot contain '/': write {joined}"))
-}
-
-/// Whether `lex` may read `s` by the names known when it runs: where a name is followed by
-/// `/` and a name (`slash_name`).
-pub(crate) fn may_join_names(s: &str) -> bool {
-    s.as_bytes().windows(3).any(|w| name_char(w[0] as char) && w[1] == b'/' && name_start(w[2] as char))
-}
-
 pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
     let cs: Vec<char> = s.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
-    // For each `(` open, whether a name is written right before it, as in `f(a, b)`, which
-    // separates no tuple's positions.
-    let mut call = Vec::new();
     while i < cs.len() {
         let c = cs[i];
         let next = cs.get(i + 1).copied();
@@ -80,15 +55,8 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 let (text, len) = string_at(&cs[i..])?;
                 (Tok::Str(text), len)
             }
-            '(' => {
-                call.push(i > 0 && name_char(cs[i - 1]));
-                (Tok::Open, 1)
-            }
-            ')' => {
-                call.pop();
-                (Tok::Close, 1)
-            }
-            ',' if call.last() == Some(&true) => return Err("unexpected character ',' in pipeline".into()),
+            '(' => (Tok::Open, 1),
+            ')' => (Tok::Close, 1),
             '|' if two('|') => (Tok::Or, 2),
             '|' => (Tok::Bar, 1),
             '&' if two('&') => (Tok::And, 2),
@@ -108,18 +76,11 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
             c if c.is_ascii_digit() => {
                 let n: String = cs[i..].iter().take_while(|c| c.is_ascii_digit()).collect();
                 let len = n.len();
-                let v = n.parse().ok().filter(|v| *v != NONE).ok_or_else(|| format!("number too large: {n}"))?;
+                let v = n.parse().ok().filter(|v| *v != INF).ok_or_else(|| format!("number too large: {n}"))?;
                 (Tok::Num(v), len)
             }
             c if name_start(c) => {
                 let len = cs[i..].iter().take_while(|c| name_char(**c)).count();
-                let mut end = i + len;
-                while cs.get(end) == Some(&'/') && cs.get(end + 1).is_some_and(|c| name_start(*c)) {
-                    end += 1 + cs[end + 1..].iter().take_while(|c| name_char(**c)).count();
-                }
-                if let Some(e) = (end > i + len).then(|| slash_name(&cs[i..end].iter().collect::<String>())).flatten() {
-                    return Err(e);
-                }
                 (Tok::Name(cs[i..i + len].iter().collect()), len)
             }
             _ if s.contains("(extern") => return Err(NO_EXTERN.into()),
@@ -215,11 +176,4 @@ pub(crate) fn show_tok(t: Option<&Tok>) -> String {
             Tok::Comma => ",".into(),
         },
     }
-}
-
-/// Whether `s` looks like the old `seq(a,b)` syntax, for an error message: a name directly
-/// followed by `(`.
-pub fn is_old_syntax(s: &str) -> bool {
-    let cs: Vec<char> = s.chars().collect();
-    cs.windows(2).any(|w| name_char(w[0]) && w[1] == '(')
 }

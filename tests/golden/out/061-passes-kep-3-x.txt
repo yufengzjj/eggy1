@@ -1,9 +1,9 @@
 ==== command
 eggy1 --passes kep=3 x
 ==== exit
-2
+0
 ==== stdout
-==== stderr
-error: invalid value 'kep=3' for '--passes <PASSES>': kep=3: unknown variable kep; did you mean keep?
 
-For more information, try '--help'.
+x
+==== stderr
+--passes: warning: kep is defined and never read; did you mean keep?

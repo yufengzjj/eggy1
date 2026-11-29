@@ -109,7 +109,7 @@ t | main | show
 (import "default")
 (parse "x + y") | size
 
-# expect error: size takes t:term? and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
 
 # ---
 # 3. One term to a group input: the group of it alone; none is the empty group.
@@ -120,14 +120,14 @@ t | main | show
 
 # ---
 (import "default")
-(parse "x") | none | main | (print size) | (union id (parse "z"))
+(parse "x") | empty | main | (print (any 1)) | (union id (parse "z"))
 
 # expect stderr: 0
 # expect value: group [(Var "z")]
 
 # ---
 (import "default")
-(parse "x") | none | main | lowbits
+(parse "x") | empty | main | lowbits
 
 # expect value: group []
 
@@ -155,7 +155,7 @@ t | main | show
 (print size under)
 (parse "x") | main | (print under)
 
-# expect stderr: (size t:term?) num (under k:num t:term) num
+# expect stderr: (size t:term) num (under k:num t:term) num
 # expect stderr: (under k:num t:term) num
 # expect value: group [(Var "x")]
 
@@ -164,13 +164,13 @@ t | main | show
 (import "default")
 size + 1
 
-# expect error: size has no input here: the top level of the program starts with none; write its input, as in (size (main t)), or start from a value, as in t | main | size; (size t:term?) num
+# expect error: size has no input here: the top level of the program starts with none; write its input, as in (size (main t)), or start from a value, as in t | main | size; (size t:term) num
 
 # ---
 (import "default")
 (parse "x") | (print size)
 
-# expect error: size takes t:term? and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
 
 # ---
 # 8. A call that leaves out more than its input gives the function value of the parameters
@@ -209,9 +209,9 @@ t | main | (if (size > 1) (print "one term after main"))
 # ---
 (import "default")
 t = ((parse "x + y") | (union id (parse "x")))
-t | (if (size > 1) none)
+t | (if (size > 1) empty)
 
-# expect error: size takes t:term? and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
 
 # ---
 # 6. The top level starts with no input.
@@ -230,7 +230,7 @@ rewrite
 (import "default")
 split_runs = (vars main) * 3
 
-# expect error: main has no input here: the top level of the program starts with none; write its input, as in (main t), or start from a value, as in t | main
+# expect error: main has no input here: the top level of the program starts with none; write its input, as in (main t), or start from a value, as in t | main; (main g:group) term?
 
 # ---
 # 6. A statement goes on from the value the one before gave.
@@ -324,7 +324,7 @@ x = (1 | (add 1))
 (import "default")
 t = ((parse "x + 0") | (union id (parse "y")))
 (print (drop_identities t) (t | drop_identities) (t | main | size) ((parse "z") | (print "inner")))
-(print ("x + y" | parse) (t | (if ((size main) > 1) none)))
+(print ("x + y" | parse) (t | (if ((size main) > 1) empty)))
 u = ("y" | parse)
 u | main | show
 

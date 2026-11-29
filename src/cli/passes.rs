@@ -5,10 +5,9 @@
 use crate::lang::Program;
 use crate::lang::ast::{Pipe, Slot, pretty, show, show_assigned};
 use crate::lang::defs::{pretty_def, show_def, sig_of};
-use crate::lang::lexer::{code_part, is_old_syntax, quoted, slash_name};
-use crate::lang::elab::{parse, parse_assign};
+use crate::lang::lexer::{code_part, quoted};
 use crate::lang::source::{is_name, top_assignment};
-use crate::lang::vars::{var, var_index, var_names};
+use crate::lang::vars::{var, var_names};
 use crate::passes::{DEFAULT, Passes, RULESETS, STEPS, Step};
 use crate::rust_vars::INNER;
 use std::fmt;
@@ -20,7 +19,7 @@ pub const PIPELINES: [(&str, &str); 5] = [("pipeline", "pipeline"), ("prepass", 
 /// A change of the egglog schedule a `schedule` item makes.
 pub type ScheduleEdit = Box<dyn Fn(&mut Vec<(Step, &'static str)>)>;
 
-/// The items of `spec`: separated by `;`, or by white space before a `key=`, `NAME =`, `(let`
+/// The items of `spec`: separated by `;`, or by white space before a `key=`, `NAME =`
 /// or `(def` outside parentheses that does not follow a `|` (so `prepass=a | split_runs=4 | b`
 /// is one item); `#` starts a comment to the end of the line.
 fn items(spec: &str) -> Vec<String> {
@@ -50,7 +49,7 @@ fn items(spec: &str) -> Vec<String> {
     for (k, (chunk, ends)) in chunks.into_iter().enumerate() {
         if !chunk.is_empty() {
             let key: String = chunk.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '/').collect();
-            let def = ["(let", "(def", "(extern"].iter().any(|s| chunk.starts_with(s));
+            let def = ["(def", "(extern"].iter().any(|s| chunk.starts_with(s));
             let starts = def || spaced[k] || !key.is_empty() && ["=", "+=", "-="].iter().any(|op| chunk[key.len()..].starts_with(op));
             let bar = chunk.ends_with('|');
             match items.last_mut() {
@@ -76,15 +75,9 @@ fn items(spec: &str) -> Vec<String> {
 pub fn translate(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
     let mut out = String::new();
     let mut edits: Vec<ScheduleEdit> = Vec::new();
-    // Variables an earlier item may define, which `NAME=VALUE` cannot check before the program is read.
-    let mut defining = false;
     let mut line = |s: &str| {
         out.push_str(s);
         out.push('\n');
-    };
-    let read = |val: &str| match is_old_syntax(val) {
-        true => parse(val).map(|_| ()).map_err(|e| format!("{e} (the old seq(a,b) syntax is no longer read: write a | b, (best 1 a b), (if c a))")),
-        false => Ok(()),
     };
     for item in items(spec) {
         let item = item.as_str();
@@ -93,38 +86,26 @@ pub fn translate(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
             continue;
         }
         if top_assignment(item).is_some_and(|(n, _)| item[n.len()..].starts_with(char::is_whitespace)) {
-            defining = true;
             line(&item.replace(['\n', '\r'], " "));
             continue;
         }
         if let Some(path) = item.strip_prefix("file=") {
-            defining = true;
             line(&format!("(import {})", quoted(path)));
             continue;
-        }
-        if let Some(e) = item.split(['=', '+']).next().and_then(slash_name) {
-            return Err(format!("{item}: {e}"));
         }
         if let Some(val) = item.strip_prefix("polish=") {
             let names: Vec<&str> = val.split(',').filter(|s| !s.is_empty()).collect();
             let all_polish = names.iter().all(|n| crate::linear_mba::POLISH.iter().any(|(m, _)| m == n));
             match all_polish {
                 true => line(&format!("(def (polish_steps) {})", polish(&names))),
-                false => {
-                    read(val)?;
-                    line(&format!("(def (polish_steps) {val})"));
-                }
+                false => line(&format!("(def (polish_steps) {val})")),
             }
             continue;
         }
         if let Some((name, val)) = item.split_once('=') {
             if let Some((_, def)) = PIPELINES.iter().find(|(n, _)| *n == name) {
-                read(val)?;
                 line(&format!("(def ({def}) {val})"));
                 continue;
-            }
-            if name.starts_with("sub_") {
-                return Err(format!("{name}=P is no longer read: a pass takes the function it runs on parts of its term as an argument, as in (relate rewrite)"));
             }
         }
         let (key, op, val) = ["+=", "-=", "="]
@@ -132,7 +113,7 @@ pub fn translate(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
             .find_map(|op| item.split_once(op).map(|(k, v)| (k, *op, v)))
             .ok_or_else(|| format!("expected key=value: {item}"))?;
         let names = |known: &[&'static str]| -> Result<Vec<&'static str>, String> {
-            let unknown = |n: &str| slash_name(n).unwrap_or_else(|| crate::lang::warn::unknown(format!("unknown {key} name {n}"), n, known.iter().copied()));
+            let unknown = |n: &str| crate::lang::warn::unknown(format!("unknown {key} name {n}"), n, known.iter().copied());
             val.split(',').filter(|s| !s.is_empty()).map(|n| known.iter().find(|k| **k == n).copied().ok_or_else(|| unknown(n))).collect()
         };
         // `pre=a,b` sets the switches `pre_a`, `pre_b` to 1 and the other `pre_*` to 0.
@@ -180,10 +161,12 @@ pub fn translate(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
         if op != "=" {
             return Err(format!("{key} is not a list: {item}"));
         }
-        if !defining || var_index(key).is_some() {
-            parse_assign(key, val).map_err(|e| format!("{item}: {e}"))?;
+        let val = val.replace(['\n', '\r'], " ");
+        // `time_limit` holds a deadline; the item gives the milliseconds from when it runs.
+        match key {
+            "time_limit" => line(&format!("time_limit = clock + ({val})")),
+            _ => line(&format!("{key} = {val}")),
         }
-        line(&format!("{key} = {}", val.replace(['\n', '\r'], " ")));
     }
     Ok((out, edits))
 }
@@ -220,16 +203,25 @@ pub fn polish(names: &[&str]) -> String {
         };
         let run = format!("{call} | drop_identities");
         let run = if *n == "join_linear" { format!("(semi_leaves = 2 | {run})") } else { run };
-        format!("(smaller polish_{n} {run})")
+        format!("(smaller \"polish_{n}\" {run})")
     };
     let steps: Vec<String> = names.iter().map(step).collect();
-    let steps = if steps.len() == 1 { format!("(seq {})", steps[0]) } else { steps.join("\n  | ") };
+    let steps = steps.join("
+  | ");
     format!("(scope rewrites = polish_rewrites\n  | (wins polish_wins\n  {steps}))")
 }
 
 /// The spec `Passes::parse` reads back to these passes: the top-level steps from `shown_from`
 /// on as `--passes` items, the functions defined past `default`, the pipelines; `{:#}` puts
 /// each pipeline on its own lines.
+/// `ms` where `val` is `clock + ms`, as `time_limit=MS` writes it.
+fn from_clock(val: &Pipe) -> Option<&Pipe> {
+    match val {
+        Pipe::App(crate::lang::ast::Fun::Op(crate::lang::builtins::Operator::Arith('+'), _), args) if matches!(&args[..], [Pipe::App(crate::lang::ast::Fun::Builtin(b), a), _] if b.name == "clock" && a.is_empty()) => Some(&args[1]),
+        _ => None,
+    }
+}
+
 impl fmt::Display for Passes {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let steps: Vec<String> = self.schedule.iter().map(|(s, rs)| format!("{}:{rs}", STEPS.iter().find(|(k, _)| k == s).unwrap().1)).collect();
@@ -255,6 +247,7 @@ impl fmt::Display for Passes {
                 (_, Some((false, ns))) => write!(f, " off+={}", names(&ns))?,
                 (_, Some((true, ns))) => write!(f, " off-={}", names(&ns))?,
                 (Pipe::Bind(Slot::Global(_), _), _) if self.defines.contains(&(self.shown_from + i)) => write!(f, " {}", show(spec[i]))?,
+                (Pipe::Bind(Slot::Global(v), val), _) if *v == crate::rust_vars::DEADLINE && let Some(ms) = from_clock(val) => write!(f, " time_limit={}", show_assigned(ms))?,
                 (Pipe::Bind(Slot::Global(v), val), _) => write!(f, " {}={}", var(*v).name, show_assigned(val))?,
                 (p, _) => write!(f, " {}", show(p))?,
             }

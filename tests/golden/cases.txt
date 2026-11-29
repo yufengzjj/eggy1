@@ -39,7 +39,7 @@
 --passes pre-=halve_input -n u32 "(x ^ y) + 2*(x & y)"
 --passes pre+=split_bits -n u32 "(x ^ y) + 2*(x & y)"
 --passes polish=push_not,factor -n u32 "(x ^ y) + 2*(x & y)"
---passes "pipeline=prepass | (egglog first)" -n u32 "(x ^ y) + 2*(x & y)"
+--passes "pipeline=prepass | (egglog \"first\")" -n u32 "(x ^ y) + 2*(x & y)"
 --passes "prepass=lowbits | rewrite" -n u32 "(x ^ y) + 2*(x & y)"
 --passes "rewrite=(best 1 simba small_blocks)" -n u32 "(x ^ y) + 2*(x & y)"
 --passes "simba=(best 1 clustered semi_linear)" -n u32 "(x ^ y) + 2*(x & y)"
@@ -57,7 +57,7 @@
 
 # Warnings.
 --passes "(def (unused) id)" -n u32 "x + 0"
---passes "(let l id)" -n u32 "x + 0"
+--passes "(def @inline (l) id)" -n u32 "x + 0"
 --passes "prepass=lowbits | keep = 2" -n u32 "x + 0"
 --passes "prepass=keeq = 3 | lowbits" -n u32 "x + 0"
 
@@ -76,7 +76,7 @@
 
 # Spec items that are errors.
 --passes minimal=0 x
---passes relate=none x
+--passes relate=inf x
 --passes nope=1 x
 --passes kep=3 x
 --passes "split_runs=4 | rewrite" x
@@ -100,7 +100,7 @@
 --passes file=no/such/file.pipe x
 --passes time-limit=500 x
 --passes "prepass=seq(lowbits,rewrite)" x
---passes "(let x id) extra" x
+--passes "(def @inline (x) id) extra" x
 --passes "pipeline=(seq rewrite" x
 
 # Spaces around = make an item the source form, which gives no warning.
@@ -116,4 +116,4 @@ run
 [status]
 --passes time_limit=0 -n u32 "(x ^ y) + 2*(x & y)"
 --passes time_limit=60000 -n u32 "(x ^ y) + 2*(x & y)"
---passes time_limit=none -n u32 "(x ^ y) + 2*(x & y)"
+--passes time_limit=inf -n u32 "(x ^ y) + 2*(x & y)"

@@ -7,7 +7,7 @@
 (print size under big f h)
 (parse "(x | y) - (x & y)") | main | (print size f h under big (f) (h) (under 9) (big 3))
 
-# expect stderr: (size t:term?) num (under k:num t:term) num (big k:num g:group) num (f g:group) num (h t:term) num
+# expect stderr: (size t:term) num (under k:num t:term) num (big k:num g:group) num (f g:group) num (h t:term) num
 # expect stderr: 7 3 8 (under k:num t:term) num (big k:num g:group) num 3 8 1 1
 # expect value: group [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
@@ -56,7 +56,7 @@ s:term->num = small
 (import "default")
 size + 1
 
-# expect error: size has no input here: the top level of the program starts with none; write its input, as in (size (main t)), or start from a value, as in t | main | size; (size t:term?) num
+# expect error: size has no input here: the top level of the program starts with none; write its input, as in (size (main t)), or start from a value, as in t | main | size; (size t:term) num
 
 # ---
 (import "default")
@@ -71,7 +71,7 @@ h * 2
 (def (h) size + 1)
 u = (parse "x") | (print size h)
 
-# expect stderr: (size t:term?) num (h t:term) num
+# expect stderr: (size t:term) num (h t:term) num
 
 # ---
 (import "default")
@@ -84,4 +84,4 @@ u = (parse "x") | (print size h)
 (import "default")
 (print (size + 1))
 
-# expect error: size has no input here: the top level of the program starts with none; write its input, as in (size (main t)), or start from a value, as in t | main | size; (size t:term?) num
+# expect error: size has no input here: the top level of the program starts with none; write its input, as in (size (main t)), or start from a value, as in t | main | size; (size t:term) num

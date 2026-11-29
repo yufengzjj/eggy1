@@ -49,7 +49,7 @@ fn run_child(path: &Path, section: usize) {
 /// A value as the expectations write it.
 fn shown(v: &Value) -> String {
     match v {
-        Value::Num(u64::MAX) => "none".into(),
+        Value::Num(u64::MAX) => "inf".into(),
         Value::Num(n) => n.to_string(),
         Value::Text(t) => t.clone(),
         Value::Group(g) => format!("group [{}]", g.iter().map(|c| c.term()).collect::<Vec<_>>().join(", ")),

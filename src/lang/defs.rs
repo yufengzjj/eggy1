@@ -1,13 +1,12 @@
-//! Definitions: `(let NAME p)` and `(def ...)`, the functions they define, the types of their
+//! Definitions: `(def ...)`, the functions they define, the types of their
 //! parameters inferred from the body, and their calls with the arguments put in place.
 
-use super::ast::{Expanded, Fun, Holds, Pipe, Slot, WIDTH, piped, pretty_at, show, show_expr, starts_with_value, value_ty};
+use super::ast::{Fun, Holds, Pipe, Slot, WIDTH, piped, pretty_at, show, show_expr, starts_with_value, value_ty};
 use super::builtins::{MACROS, get, resolve};
-use super::elab::{Elab, Items, Stages, group, hyphen_hint, number_seq, seq_of};
-use super::host::{self, INNER};
+use super::elab::{Elab, Items, Stages, group, number_seq, seq_of};
+
 use super::infer::ParamUse;
 use super::lexer::{Tok, lex};
-use super::macros::smallest;
 use super::syntax::{DefItem, Head, Node};
 use super::tuples::fill;
 use super::types::{Param, Rep, Sig, Ty};
@@ -18,14 +17,13 @@ use std::sync::Arc;
 #[derive(Debug, PartialEq)]
 pub struct Def {
     pub name: String,
-    /// The parameters, their types inferred from the body: `pipe`, `num`, `group` or `name`.
+    /// The parameters, their types inferred from the body or written.
     pub params: Vec<super::types::Param>,
-    /// The body, name parameters written as their names.
+    /// The body.
     pub body: std::sync::Arc<Pipe>,
-    /// `(def @inline ...)` with a numeric parameter: a call has its own arguments but no run
-    /// of its own (other `@inline` functions are expanded where they are called).
+    /// `(def @inline ...)`: a call runs in the caller's run, its steps in the caller's
+    /// sequence.
     pub inline: bool,
-    /// The body of an `inline` one is written `a | b`, which joins the caller's sequence.
     pub flat: bool,
     /// The last parameter when it is the group the body starts from (`(def (f p g) g | ...)`),
     /// bound to the step's group; `None` where the body runs on the input as it is (the input
@@ -34,9 +32,11 @@ pub struct Def {
     /// A call takes the step's input: the body does not start with a value, or starts from
     /// `input`, or is an expression that reads the input.
     pub step: bool,
-    /// The body when it gives a number: a call gives a number (`body` is then a `filter` of
-    /// it, for the checks).
+    /// The body when it gives a number or a text: a call gives that value (`body` is then a
+    /// `filter` of it, for the checks).
     pub value: Option<Pipe>,
+    /// What `value` gives: `num` or `text`.
+    pub value_ty: Ty,
     /// `value` runs steps (`lowbits | size`), so a call is a run of its own.
     pub steps: bool,
     /// The input `value` reads where it is not written, so that a call takes it implicitly
@@ -48,6 +48,8 @@ pub struct Def {
     pub gives: Option<super::types::Ty>,
     /// `@timed`: a call past the time limit is skipped and gives its input.
     pub timed: bool,
+    /// The body gives one term or none (`main`), as `index` does.
+    pub picks: bool,
     /// The position in `Passes::defs`, which a later definition of the name takes over; a call
     /// of one that is not `inline` runs the definition there when it runs.
     pub slot: Option<usize>,
@@ -64,10 +66,10 @@ impl Def {
         self.params.is_empty() && self.input.is_none() && self.value.is_none() && self.gives.is_none()
     }
 
-    /// Whether a parameter is a name, which a call puts in place in its own copy of the body;
-    /// a group parameter too in an `inline` one, which shares the caller's group variables.
+    /// Whether a call has its own copy of the body: an `inline` one with a group or term
+    /// parameter or an input, which it binds under names of its own in the caller's run.
     pub fn has_names(&self) -> bool {
-        self.params.iter().any(|p| p.ty == super::types::Ty::Name || p.ty == super::types::Ty::Group && self.inline) || self.inline && self.input.is_some()
+        self.inline && (self.params.iter().any(|p| matches!(p.ty, Ty::Group | Ty::Term)) || self.input.is_some())
     }
 
     /// The group variables bound when the body starts: the group parameters and the input.
@@ -85,6 +87,10 @@ impl Def {
 pub struct Call {
     pub def: std::sync::Arc<Def>,
     pub body: std::sync::Arc<Pipe>,
+    /// For an `@inline` call whose run is the same with its arguments put in place of its
+    /// parameters (`direct`): that body, which runs in the caller's run without a frame. The
+    /// checks, warnings and printing read `body` and the arguments as written.
+    pub direct: Option<std::sync::Arc<Pipe>>,
 }
 
 /// The body is made from the function and the arguments (an `@inline` one with an input
@@ -106,8 +112,12 @@ impl Call {
         if Arc::ptr_eq(d, &self.def) {
             return self.clone();
         }
-        let body = instance(d, args, &|_| false).unwrap_or_else(|e| unreachable!("a definition with the same signature takes the same names: {e}"));
-        Arc::new(Call { def: d.clone(), body })
+        Arc::new(Call::new(d, args).unwrap_or_else(|e| unreachable!("a definition with the same signature takes the same names: {e}")))
+    }
+
+    /// The call of `def` with `args`.
+    pub fn new(def: &Arc<Def>, args: &[Pipe]) -> Result<Call, String> {
+        Ok(Call { def: def.clone(), body: instance(def, args)?, direct: direct(def, args) })
     }
 
     /// The definition the call runs: the one at its place in `defs`.
@@ -120,17 +130,15 @@ impl Call {
 
     /// The call of `def` without arguments.
     pub fn bare(def: &std::sync::Arc<Def>) -> Pipe {
-        Pipe::App(Fun::Def(std::sync::Arc::new(Call { def: def.clone(), body: def.body.clone() })), Vec::new().into())
+        Pipe::App(Fun::Def(std::sync::Arc::new(Call { def: def.clone(), body: def.body.clone(), direct: direct(def, &[]) })), Vec::new().into())
     }
 }
 
-/// What a name `(let NAME p)` or `(def ...)` defined stands for.
+/// What a name `(def ...)` defined stands for.
 #[derive(Clone)]
 pub struct Named {
-    /// The pipeline expanded where it is used: `p`, or the call of a `def`.
+    /// The call of the function without arguments.
     pub pipe: Pipe,
-    /// Written as a sequence without parentheses, which joins the sequence it is used in
-    /// (`(let g a | b)`; `(let g (a | b))` stays one nested stage).
     pub flat: bool,
     /// Defined by `(def (NAME ...) p)`: a function called as a run of its own.
     pub run: bool,
@@ -143,15 +151,13 @@ pub struct Named {
     pub input: Option<String>,
 }
 
-/// The names `let` and `def` defined.
+/// The names `def` defined.
 pub type Defs = std::collections::HashMap<String, Named>;
 
 /// How a definition item defines its name.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DefKind {
-    /// `(let NAME p)`, the same as `Inline`.
-    Let,
-    /// `(def @inline (NAME) p)`: expanded where it is used.
+    /// `(def @inline (NAME) p)`: a call runs in the caller's run.
     Inline,
     /// `(def (NAME) p)`: a call is a run of its own.
     Run,
@@ -168,8 +174,10 @@ pub struct Definition {
     pub input: Option<String>,
     /// A call takes the step's input.
     pub step: bool,
-    /// The body when it gives a number.
+    /// The body when it gives a number or a text.
     pub value: Option<Pipe>,
+    /// What `value` gives.
+    pub value_ty: Ty,
     /// The input a body that gives a number reads where it is not written (`size <= k`), so
     /// that the function takes it implicitly.
     pub implicit: Option<Ty>,
@@ -177,39 +185,31 @@ pub struct Definition {
     pub gives: Option<Ty>,
     /// `@timed`.
     pub timed: bool,
+    /// The body gives one term or none.
+    pub picks: bool,
     /// Warnings of reading it.
     pub notes: Vec<String>,
 }
 
-/// `n` as a name that lives as long as the program.
-pub(crate) fn intern(n: &str) -> &'static str {
-    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-    let mut names = NAMES.lock().unwrap();
-    match names.iter().find(|m| **m == n) {
-        Some(m) => m,
-        None => {
-            let m: &'static str = Box::leak(n.to_string().into_boxed_str());
-            names.push(m);
-            m
-        }
-    }
-}
-
 /// The signature of the function `d` defined: its parameters and its input (`g` where the
-/// input is implicit), its result `num` when the body is an expression.
+/// input is implicit, none for a value the body gives without one), its result the type of the
+/// value the body gives.
 pub fn sig_of(d: &Def) -> Sig {
     let mut sig = def_sig(&d.name, &d.params);
     if let Some(g) = &d.input {
         sig.input.as_mut().unwrap().name = g.clone();
-    } else if !d.step && !d.params.is_empty() {
+    } else if !d.step && (!d.params.is_empty() || d.value.is_some()) {
         sig.input = sig.params.pop();
     }
     sig.timed = d.timed;
     if d.value.is_some() {
-        sig.result = Ty::Num;
+        sig.result = d.value_ty.clone();
     }
     if let Some(t) = &d.gives {
         sig.result = t.clone();
+    }
+    if d.picks {
+        sig.result = Ty::MaybeTerm;
     }
     if let Some(t) = &d.implicit {
         let name = d.input.clone().unwrap_or_else(|| if *t == Ty::Term { "t".into() } else { "g".into() });
@@ -218,8 +218,8 @@ pub fn sig_of(d: &Def) -> Sig {
     sig
 }
 
-/// Parses a definition item: `(let NAME p)`, `(def @inline (NAME) p)`, which `NAME` then
-/// stands for where it is used, or `(def (NAME) p)`, a function called as a run of its own;
+/// Parses a definition item: `(def @inline (NAME) p)`, a function whose call runs in the
+/// caller's run, or `(def (NAME) p)`, a function called as a run of its own;
 /// the names of `defs` it uses are added to `used`. A `def` may define a function `defs` has
 /// again; the caller checks the signatures agree.
 pub fn parse_definition(s: &str, defs: &Defs, used: &mut Vec<String>) -> Result<Definition, String> {
@@ -227,14 +227,14 @@ pub fn parse_definition(s: &str, defs: &Defs, used: &mut Vec<String>) -> Result<
 }
 
 /// The function a `(def ...)` item declares by its head alone, at `slot`, for the calls read
-/// before its body: one that gives candidates, as a step. `None` for a `let`, an `@inline`
+/// before its body: one that gives a group, as a step. `None` for an `@inline`
 /// one and one with a parameter without a type.
 pub(crate) fn declared(h: &Head, slot: usize) -> Option<Def> {
     if h.kind != DefKind::Run || h.types.iter().any(|t| t.is_none() || *t == Some(Ty::Term)) {
         return None;
     }
     let params: Vec<Param> = h.params.iter().zip(&h.types).map(|(n, t)| Param { name: n.clone(), ty: t.clone().unwrap(), rep: Rep::One }).collect();
-    Some(Def { name: h.name.clone(), params, body: Arc::new(Pipe::id()), inline: false, flat: false, input: None, step: true, steps: false, value: None, implicit: None, gives: None, timed: h.timed, slot: Some(slot) })
+    Some(Def { name: h.name.clone(), params, body: Arc::new(Pipe::id()), inline: false, flat: false, input: None, step: true, steps: false, value: None, value_ty: Ty::Num, implicit: None, gives: None, timed: h.timed, picks: false, slot: Some(slot) })
 }
 
 /// The definition item `s`, lexed as `toks` or here when `None`; the names of `defs` it uses
@@ -253,7 +253,7 @@ pub(crate) fn definition(s: &str, toks: Option<&[Tok]>, defs: &Defs, used: &mut 
         let item = super::reader::definition(toks, s)?;
         elaborate(&item, toks, defs, used)
     };
-    go().map_err(|e| hyphen_hint(e, s))
+    go()
 }
 
 impl<'a> Elab<'a> {
@@ -267,10 +267,9 @@ impl<'a> Elab<'a> {
 
 fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) -> Result<Definition, String> {
     let Head { kind, name, params, types, timed } = &item.head;
-    let (mut kind, name, timed) = (*kind, name.clone(), *timed);
+    let (kind, name, timed) = (*kind, name.clone(), *timed);
     let head: String = std::iter::once(name.as_str()).chain(params.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
     let what = match kind {
-        DefKind::Let => format!("let {name}"),
         DefKind::Inline => format!("def @inline ({head})"),
         DefKind::Run => format!("def ({head})"),
     };
@@ -278,17 +277,16 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
     if function.is_some_and(|s| !s.is_number()) || resolve(&name).is_some() || MACROS.contains(&name.as_str()) || name == "extern" || name == "def" {
         return Err(format!("{what}: the name of a pass, form or macro"));
     }
-    if var_index(&name).is_some() || function.is_some() || name == "none" {
+    if var_index(&name).is_some() || function.is_some() || name == "inf" {
         return Err(format!("{what}: the name of a variable or function"));
     }
     match defs.get(&name) {
-        Some(d) if d.run && kind != DefKind::Run => return Err(format!("{what}: {name} is already a function (def ({name}) ...), which only a def defines again")),
-        Some(d) if !d.run && kind == DefKind::Run => return Err(format!("{what}: {name} is already defined by let or def @inline")),
+        Some(d) if d.run != (kind == DefKind::Run) => return Err(format!("{what}: {name} is already defined as a function {}; a later definition replaces it only with the same attributes", if d.run { "that runs on its own" } else { "@inline" })),
         _ => {}
     }
     for (i, n) in params.iter().enumerate() {
         let taken = var_index(n).is_some() || get(n).is_some() || MACROS.contains(&n.as_str()) || resolve(n).is_some() || defs.contains_key(n);
-        if taken || ["none", "def", "let", "extern"].contains(&n.as_str()) {
+        if taken || ["inf", "def", "extern"].contains(&n.as_str()) {
             return Err(format!("{what}: parameter {n} is the name of a variable, function or definition"));
         }
         if *n == name || params[..i].contains(n) {
@@ -308,13 +306,14 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
             false => None,
         };
         let (value, indexed) = match indexed {
-            Some((e, Ty::Num)) if kind != DefKind::Let && !candidates => (Some(e), None),
+            Some((e, Ty::Num)) if !candidates => (Some(e), None),
             Some(i) => (None, Some(i)),
-            None if kind != DefKind::Let && !candidates && single && p.value_body(x) => (Some(p.expr(x)?), None),
+            None if !candidates && single && p.text_item(x) => (Some(p.text_value(x)?), None),
+            None if !candidates && single && p.value_body(x) => (Some(p.expr(x)?), None),
             None => (None, None),
         };
-        if value.is_some() {
-            kind = DefKind::Run;
+        if let Some(v) = value.as_ref().filter(|_| kind == DefKind::Inline) {
+            return Err(format!("{what}: a function that gives {} is a run of its own, so it cannot be @inline", if p.is_text(v) { "a text" } else { "a number" }));
         }
         let implicit = value.as_ref().and_then(|e| p.input_ty(e));
         let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Term | Ty::Group)));
@@ -369,13 +368,14 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
     let tuple = value_ty(&pipe).filter(|t| t.positions().is_some()).or_else(|| super::elab::gives_fn(&pipe)).filter(|_| value.is_none() && tail.is_none());
     if let Some(t) = tuple.as_ref().filter(|_| kind != DefKind::Run) {
         let gives = if t.positions().is_some() { "a tuple" } else { "a function value" };
-        return Err(format!("{what}: a function that gives {gives} is a run of its own, so it cannot be @inline or a let"));
+        return Err(format!("{what}: a function that gives {gives} is a run of its own, so it cannot be @inline"));
     }
     let implicit = match &tuple {
         Some(_) => p.tuple_reads(&pipe).then_some(Ty::Group),
         None => implicit,
     };
-    let starts = starts_with_value(&pipe);
+    let value_param = |q: &Pipe| matches!(q, Pipe::Var(Slot::Param(i, _)) if matches!(p.params[*i].ty, Some(Ty::Num | Ty::Text)));
+    let starts = starts_with_value(&pipe) || value_param(&pipe) || matches!(&pipe, Pipe::Seq(ps) if ps.first().is_some_and(value_param));
     // The last parameter is the input where it is a group the body starts from or reads.
     let input = match p.params.last() {
         Some(u) if (value.is_some() || tuple.is_some() || starts) && u.ty == Some(Ty::Group) || lead.is_some() => Some(u.name.clone()),
@@ -388,10 +388,11 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
     let step = input.is_some() || value.is_none() && tuple.is_none() && !starts || implicit.is_some();
     if let Some(e) = tail {
         if kind != DefKind::Run {
-            return Err(format!("{what}: a function that gives a number is a run of its own, so it cannot be @inline or a let"));
+            return Err(format!("{what}: a function that gives {} is a run of its own, so it cannot be @inline", if p.is_text(&e) { "a text" } else { "a number" }));
         }
         value = Some(number_seq(std::mem::replace(&mut pipe, Pipe::id()), e));
     }
+    let vty = if value.as_ref().is_some_and(|e| p.is_text(e)) { Ty::Text } else { Ty::Num };
     // A call skipped past the time limit gives what it takes: its group input, or the tuple
     // its last parameter takes.
     let takes_tuple = tuple.as_ref().is_some_and(|t| t.positions().is_some()) && p.params.last().and_then(|u| u.ty.as_ref()) == tuple.as_ref();
@@ -402,18 +403,14 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>) 
     if input.is_some() {
         params.pop();
     }
-    if kind == DefKind::Inline && params.iter().any(|u| u.ty == Some(Ty::Term)) {
-        return Err(format!("{what}: a term parameter is for a def that runs, not @inline"));
-    }
     if kind == DefKind::Inline && params.iter().any(|u| u.ty.as_ref().is_some_and(|t| t.positions().is_some())) {
         return Err(format!("{what}: a tuple parameter is for a def that runs, not @inline"));
     }
     let params: Vec<Param> = params.into_iter().map(|u| Param { name: u.name, ty: u.ty.expect("solve gives every parameter its type"), rep: Rep::One }).collect();
-    if kind == DefKind::Run {
-        super::flow::body_of(&params, input.as_deref(), implicit.as_ref(), value.as_ref(), &pipe).map_err(|e| format!("{name}: {e}"))?;
-    }
+    let gives = super::flow::body_of(&params, input.as_deref(), implicit.as_ref(), value.as_ref(), &pipe).map_err(|e| format!("{name}: {e}"))?;
+    let picks = kind == DefKind::Inline && value.is_none() && tuple.is_none() && gives == Some(super::flow::Flow::One);
     used.extend(p.used);
-    Ok(Definition { name, kind, params, pipe, flat, input, step, value, implicit, gives: tuple, timed, notes: Vec::new() })
+    Ok(Definition { name, kind, params, pipe, flat, input, step, value, value_ty: vty, implicit, gives: tuple, timed, picks, notes: Vec::new() })
 }
 
 /// An error for a tuple type with a position that holds no value a tuple holds.
@@ -429,9 +426,9 @@ fn check_tuple(t: &Ty) -> Result<(), String> {
 
 impl<'a> Elab<'a> {
     /// Whether the body of a definition that is the one item `x` is an expression: it gives
-    /// a number where it is a step, or is `none`.
+    /// a number where it is a step, or is `inf`.
     fn value_body(&self, x: &super::syntax::Syn) -> bool {
-        x.name() == Some("none") || self.number_item(x)
+        x.name() == Some("inf") || self.number_item(x)
     }
 }
 
@@ -444,7 +441,6 @@ pub fn def_sig(name: &str, params: &[Param]) -> Sig {
         input: Some(Param { name: "g".into(), ty: Ty::Group, rep: Rep::One }),
         result: Ty::Group,
         timed: false,
-        uncounted: false,
         switch: false,
         doc: String::new(),
     }
@@ -454,7 +450,7 @@ fn def_head(d: &Def) -> String {
     // Numbers and names are known from where they are written; the other types are printed so
     // that the text reads back as the same function.
     let params = d.params.iter().map(|p| match &p.ty {
-        Ty::Num | Ty::Name => p.name.clone(),
+        Ty::Num | Ty::Text => p.name.clone(),
         t => format!("{}:{t}", p.name),
     });
     let input = d.input.as_ref().map(|g| format!("{g}:{}", d.implicit.clone().unwrap_or(Ty::Group)));
@@ -494,87 +490,53 @@ fn def_body(d: &Def, s: String) -> String {
 /// checks of group variables and assignments see it.
 pub fn expand(c: &Call, args: &[Pipe]) -> Pipe {
     let pipes = args.iter().zip(&c.def.params).map(|(a, p)| p.ty.is_step().then_some(a)).collect();
-    let s = Subst { names: Vec::new(), owned: Vec::new(), pipes, open: &|_| false };
+    let s = Subst { owned: Vec::new(), pipes };
     s.pipe(&c.body).expect("no name to put in place")
 }
 
-/// The body of a call of `def` with `args`: its name arguments in place (`open` as in
-/// `Subst`).
-pub(crate) fn instance(def: &Def, args: &[Pipe], open: &dyn Fn(&str) -> bool) -> Result<Arc<Pipe>, String> {
+/// The body of a call of `def` with `args`: for an `@inline` one with group or term
+/// parameters or an input, its own copy that binds them first.
+pub(crate) fn instance(def: &Def, args: &[Pipe]) -> Result<Arc<Pipe>, String> {
     if !def.has_names() {
         return Ok(def.body.clone());
     }
-    let mut s = Subst::new(&def.params, args, false, def.inline, open);
-    let input = match (&def.input, def.inline) {
-        (Some(g), true) => {
-            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-            let fresh = format!("{g}#{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-            s.owned.push((g.clone(), fresh.clone()));
-            Some(fresh)
-        }
-        _ => None,
-    };
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let fresh = |g: &str| format!("{g}#{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let mut s = Subst { owned: Vec::new(), pipes: vec![None; def.params.len()] };
+    // An `@inline` call shares the caller's group variables, so its input and group arguments
+    // are copied under names of its own there.
+    let mut binds = Vec::new();
+    if let Some(g) = &def.input {
+        let n = fresh(g);
+        s.owned.push((g.clone(), n.clone()));
+        binds.push(Pipe::app("save", vec![Pipe::Name(n)]));
+    }
+    for (p, a) in def.params.iter().zip(args).filter(|(p, _)| matches!(p.ty, Ty::Group | Ty::Term)) {
+        let n = fresh(&p.name);
+        s.owned.push((p.name.clone(), n.clone()));
+        let value = match p.ty {
+            Ty::Term => Pipe::Seq(vec![a.clone(), Pipe::app("index", vec![Pipe::Num(0)])]),
+            _ => a.clone(),
+        };
+        binds.push(Pipe::Bind(Slot::Local(n, Holds::Group), Arc::new(value)));
+    }
     let body = s.pipe(&def.body)?;
-    Ok(Arc::new(match input {
-        // The input of an `@inline` call is bound under a name of its own in the caller's group
-        // variables.
-        Some(g) => {
-            let save = Pipe::app("save", vec![Pipe::Name(g)]);
-            match body {
-                Pipe::Seq(ps) if def.flat => Pipe::Seq(std::iter::once(save).chain(ps).collect()),
-                b => Pipe::Seq(vec![save, b]),
-            }
-        }
-        None => body,
+    Ok(Arc::new(match body {
+        Pipe::Seq(ps) => Pipe::Seq(binds.into_iter().chain(ps).collect()),
+        b => Pipe::Seq(binds.into_iter().chain([b]).collect()),
     }))
 }
 
-/// The arguments of a call put in place of the parameters in a body.
+/// What a copy of a body puts in place: group variables renamed, and by parameter position
+/// the pipeline arguments (`expand`).
 pub(crate) struct Subst<'s> {
-    /// Each name parameter and its argument.
-    names: Vec<(&'s str, &'s str)>,
-    /// More of them, made for the call.
     owned: Vec<(String, String)>,
-    /// By parameter position, the pipeline arguments put in place (`@inline`).
     pipes: Vec<Option<&'s Pipe>>,
-    /// Whether a name is a parameter of a function still being read: a switch name only when
-    /// that function is called.
-    open: &'s dyn Fn(&str) -> bool,
 }
 
 impl<'s> Subst<'s> {
-    /// `groups`: the group arguments are put in place by name too, in a body that shares the
-    /// caller's group variables.
-    pub(crate) fn new(params: &'s [Param], args: &'s [Pipe], pipes: bool, groups: bool, open: &'s dyn Fn(&str) -> bool) -> Subst<'s> {
-        let mut s = Subst { names: Vec::new(), owned: Vec::new(), pipes: Vec::new(), open };
-        for (p, a) in params.iter().zip(args) {
-            match (&p.ty, a) {
-                (Ty::Name, Pipe::Name(n)) => s.names.push((&p.name, n)),
-                (Ty::Group, Pipe::Var(Slot::Local(n, Holds::Group))) if groups => s.names.push((&p.name, n)),
-                (t, q) if t.is_step() => {
-                    s.pipes.push(pipes.then_some(q));
-                    continue;
-                }
-                _ => {}
-            }
-            s.pipes.push(None);
-        }
-        s
-    }
-
     fn name(&self, n: &str) -> String {
-        match self.owned.iter().find(|(p, _)| p == n) {
-            Some((_, a)) => a.clone(),
-            None => self.names.iter().find(|(p, _)| *p == n).map_or(n, |(_, a)| a).to_string(),
-        }
-    }
-
-    fn switch<'n>(&'n self, n: &'n str, f: &str) -> Result<&'n str, String> {
-        match self.names.iter().find(|(p, _)| *p == n) {
-            None => Ok(n),
-            Some((_, a)) if (self.open)(a) => Ok(a),
-            Some((_, a)) => host::switch(a).ok_or_else(|| super::warn::unknown(format!("unknown {f} name {a} (the argument for {n})"), a, INNER.iter().chain(&host::FLAGS).copied())),
-        }
+        self.owned.iter().find(|(p, _)| p == n).map_or(n, |(_, a)| a).to_string()
     }
 
     pub(crate) fn pipe(&self, p: &Pipe) -> Result<Pipe, String> {
@@ -587,11 +549,7 @@ impl<'s> Subst<'s> {
             Pipe::App(Fun::Def(c), args) if args.len() < c.def.params.len() => p.clone(),
             Pipe::App(Fun::Def(c), args) => self.call(c, args)?,
             Pipe::Seq(ps) => Pipe::Seq(all(ps)?),
-            Pipe::Expanded(m) => match m.switch_names() {
-                Some((on, ns)) => Expanded::switches(on, &ns.into_iter().map(|n| self.switch(n, m.head)).collect::<Result<Vec<_>, _>>()?),
-                None if m.is_call() => Pipe::Expanded(Box::new(Expanded { args: all(&m.args)?, steps: all(&m.steps)?, ..(**m).clone() })),
-                None => smallest(self.pipe(&m.args[0])?),
-            },
+            Pipe::Expanded(_) => p.clone(),
             Pipe::Tuple(ps) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into()),
             Pipe::Index(q, i) => Pipe::Index(Arc::new(self.pipe(q)?), *i),
             Pipe::Unpack(slots, q) => {
@@ -611,10 +569,98 @@ impl<'s> Subst<'s> {
 
     fn call(&self, c: &Call, given: &[Pipe]) -> Result<Pipe, String> {
         let args = given.iter().map(|a| self.pipe(a)).collect::<Result<Vec<_>, String>>()?;
-        let renamed = c.def.inline && c.def.input.is_some() || args.iter().zip(given).any(|(a, b)| matches!((a, b), (Pipe::Name(x), Pipe::Name(y)) if x != y));
-        let body = if renamed { instance(&c.def, &args, self.open)? } else { c.body.clone() };
-        Ok(Pipe::App(Fun::Def(Arc::new(Call { def: c.def.clone(), body })), args.into()))
+        let changed = args.iter().zip(given).any(|(a, b)| a != b);
+        let body = if c.def.has_names() || changed { instance(&c.def, &args)? } else { c.body.clone() };
+        let direct = if changed { direct(&c.def, &args) } else { c.direct.clone() };
+        Ok(Pipe::App(Fun::Def(Arc::new(Call { def: c.def.clone(), body, direct })), args.into()))
     }
+}
+
+/// The body of the `@inline` call of `def` with `args` with each argument in place of its
+/// parameter, where running it in the caller's run is the same as the call: numbers and texts
+/// written as literals, variables that only assignments change and none in the body or an
+/// argument does, group variables that neither the body nor an argument binds or names,
+/// pipelines that are not function values or arguments given to one, and the input only where
+/// the body starts from it and reads it nowhere else. `None` otherwise.
+fn direct(def: &Def, args: &[Pipe]) -> Option<Arc<Pipe>> {
+    if !def.inline || args.len() != def.params.len() {
+        return None;
+    }
+    let assigned = |i: usize| std::iter::once(&*def.body).chain(args).any(|q| any(q, true, &mut |b| matches!(b, Pipe::Bind(Slot::Global(j), _) if *j == i)));
+    let mut s = Subst { owned: Vec::new(), pipes: vec![None; args.len()] };
+    for (i, (p, a)) in def.params.iter().zip(args).enumerate() {
+        match (&p.ty, a) {
+            (Ty::Num, Pipe::Num(_)) | (Ty::Text, Pipe::Text(_)) => s.pipes[i] = Some(a),
+            (Ty::Num, Pipe::Var(Slot::Global(j))) if !matches!(super::vars::kind(*j), super::vars::VarKind::Budget | super::vars::VarKind::Deadline) && !assigned(*j) => s.pipes[i] = Some(a),
+            (Ty::Group, Pipe::Var(Slot::Local(r, Holds::Group))) => {
+                if names(&def.body, r, *r != p.name) || args.iter().any(|q| names(q, r, false)) {
+                    return None;
+                }
+                s.owned.push((p.name.clone(), r.clone()));
+            }
+            (t, a) if (t.is_step() || matches!(t, Ty::Fn(..))) && !matches!(a, Pipe::Apply(_) | Pipe::FnValue(_)) && !any(a, true, &mut |q| matches!(q, Pipe::Var(Slot::Given(_)))) => s.pipes[i] = Some(a),
+            _ => return None,
+        }
+    }
+    if any(&def.body, false, &mut |q| matches!(q, Pipe::Var(Slot::Param(i, _)) if s.pipes[*i].is_none())) {
+        return None;
+    }
+    let body = match &def.input {
+        None => (*def.body).clone(),
+        Some(g) => {
+            let Pipe::Seq(ps) = &*def.body else { return None };
+            let rest = match ps.split_first() {
+                Some((Pipe::Var(Slot::Local(n, Holds::Group)), rest)) if n == g && !rest.iter().any(|q| names(q, g, true)) => rest,
+                _ => return None,
+            };
+            match rest {
+                [q] if !matches!(q, Pipe::Seq(_)) => q.clone(),
+                rest => Pipe::Seq(rest.to_vec()),
+            }
+        }
+    };
+    s.pipe(&body).ok().map(Arc::new)
+}
+
+/// Whether `p` names the local variable `n`: reads it (`reads`), or else only binds it.
+fn names(p: &Pipe, n: &str, reads: bool) -> bool {
+    let named = |m: &String| m == n;
+    any(p, true, &mut |q| match q {
+        Pipe::Bind(Slot::Local(m, _), _) | Pipe::Name(m) => named(m),
+        Pipe::Unpack(slots, _) => slots.iter().any(|x| matches!(x, Slot::Local(m, _) if named(m))),
+        Pipe::Var(Slot::Local(m, _)) => reads && named(m),
+        _ => false,
+    })
+}
+
+/// Whether `f` holds for `p` or a term inside it; with `bodies` also inside the bodies of the
+/// `@inline` calls, which run in the same run.
+fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> bool {
+    if f(p) {
+        return true;
+    }
+    match p {
+        Pipe::App(fun, args) => {
+            any_of(args.iter(), bodies, f)
+                || match fun {
+                    Fun::Def(c) if bodies && c.def.inline => any(&c.body, bodies, f),
+                    _ => false,
+                }
+        }
+        Pipe::Seq(ps) => any_of(ps.iter(), bodies, f),
+        Pipe::Expanded(m) => any_of(m.args.iter().chain(&m.steps), bodies, f),
+        Pipe::Tuple(ps) => any_of(ps.iter().map(|(q, _)| q), bodies, f),
+        Pipe::Bind(_, q) | Pipe::Index(q, _) | Pipe::Unpack(_, q) | Pipe::FnValue(q) => any(q, bodies, f),
+        Pipe::Apply(a) => match &a.head {
+            super::ast::Head::Call { call, .. } => any(call, bodies, f),
+            super::ast::Head::Value(h, args) => any_of(std::iter::once(h).chain(args.iter().map(|(q, _)| q)), bodies, f),
+        },
+        Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) => false,
+    }
+}
+
+fn any_of<'p>(mut ps: impl Iterator<Item = &'p Pipe>, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> bool {
+    ps.any(|q| any(q, bodies, f))
 }
 
 /// Whether the expression `e` runs steps: a pipeline other than a group value inside it.
@@ -634,12 +680,11 @@ pub fn has_steps(e: &Pipe) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lang::elab::parse_with;
     use crate::passes::Passes;
 
     #[test]
     fn a_def_call_is_an_application() {
-        let p = Passes::parse("(def (f n:num) n + 1) (def (g p:pipe) p | rewrite) prepass=(if (f 2) (g tfunc))").unwrap();
+        let p = Passes::parse("(def (f n:num) n + 1) (def (g p:group->group) p | rewrite) prepass=(if (f 2) (g tfunc))").unwrap();
         let Pipe::App(Fun::Builtin(b), args) = &p.prepass() else { panic!("{:?}", p.prepass()) };
         assert_eq!(b.name, "if");
         let Some((f, [two])) = args[0].call() else { panic!("{:?}", args[0]) };
@@ -650,28 +695,22 @@ mod tests {
     }
 
     #[test]
-    fn a_definition_read_alone_checks_what_its_steps_take() {
-        let e = parse_definition("(def (f k:num) (if (size <= k) lowbits))", &Defs::new(), &mut Vec::new()).err().unwrap();
-        assert!(e.starts_with("f: size takes t:term? and gives num; its input here is a group"), "{e}");
+    fn inline_calls_run_in_place_where_that_is_the_same() {
+        let p = Passes::parse("(def @inline (k n p:group->group) (if (n > 1) p)) (def @inline (two r:group p:group->group) p | (union id r)) prepass=(save r) | (filter (size < (size (main r)))) | (k 2 rewrite) | (k rewrites rewrite) | (two r rewrite) | (two r (save r)) | main").unwrap();
+        let mut shown = Vec::new();
+        any(&p.prepass(), false, &mut |q| {
+            if let Some((c, _)) = q.call().filter(|(c, _)| c.def.inline) {
+                shown.push(format!("{}: {}", c.def.name, c.direct.as_deref().map_or("-".into(), show)));
+            }
+            false
+        });
+        assert_eq!(shown, ["main: (index 0)", "k: (if (2 > 1) rewrite)", "k: -", "two: rewrite | (union id r)", "two: -", "main: (index 0)"]);
+        assert_eq!(show(&p.prepass()), "(save r) | (filter (size < (size (main r)))) | (k 2 rewrite) | (k rewrites rewrite) | (two r rewrite) | (two r (save r)) | main", "printed as written");
     }
 
     #[test]
-    fn let_is_def_inline() {
-        let mut defs = Defs::new();
-        for item in ["(let a unshift | tfunc)", "(let b (unshift | tfunc))"] {
-            let d = parse_definition(item, &defs, &mut Vec::new()).unwrap();
-            defs.insert(d.name, Named { pipe: d.pipe, flat: d.flat, run: false, params: d.params, def: None, input: None });
-        }
-        let mut inline = Defs::new();
-        for item in ["(def @inline (a) unshift | tfunc)", "(def @inline (b) (unshift | tfunc))"] {
-            let d = parse_definition(item, &inline, &mut Vec::new()).unwrap();
-            assert_eq!(d.kind, DefKind::Inline);
-            inline.insert(d.name, Named { pipe: d.pipe, flat: d.flat, run: false, params: d.params, def: None, input: None });
-        }
-        for p in ["lowbits | a | b | shifted_xor", "(best 1 a b)"] {
-            let read = |defs: &Defs| parse_with(p, defs, &mut Vec::new()).unwrap();
-            assert_eq!(read(&defs), read(&inline), "{p}");
-        }
-        assert_eq!(show(&parse_with("lowbits | a | b", &inline, &mut Vec::new()).unwrap()), "lowbits | unshift | tfunc | (unshift | tfunc)");
+    fn a_definition_read_alone_checks_what_its_steps_take() {
+        let e = parse_definition("(def (f k:num) (if (size <= k) lowbits))", &Defs::new(), &mut Vec::new()).err().unwrap();
+        assert!(e.starts_with("f: size takes t:term and gives num; its input here is a group"), "{e}");
     }
 }

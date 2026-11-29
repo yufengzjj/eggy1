@@ -1,9 +1,9 @@
-# Top-level assignments run in order, after default.pipe's; one that reads the input needs a statement that gave one.
+# Top-level definitions run in order, after default.pipe's; one that reads the input needs a statement that gave one.
 (import "default")
 (print "default.pipe comes first:" keep)
 extra = 5
-extra = extra + 1
-(print "a later item reads an earlier:" extra)
+more = extra + 1
+(print "a later item reads an earlier:" more)
 (parse "x - y") | split_runs = (vars main) * 3
 (print "evaluated on the group a statement gives:" split_runs)
 

@@ -34,7 +34,8 @@ fn main() {
         return;
     }
     if cli.show_passes {
-        println!("# The program: {}\n{passes:#}", cli::one_line(&format!("{text}{}", cli::statement("EXPR"))));
+        print!("# The program:\n{}", cli::comment_lines(&format!("{text}{}", cli::statement("EXPR"))));
+        println!("{passes:#}");
         return;
     }
     if cli.expr.is_empty() {

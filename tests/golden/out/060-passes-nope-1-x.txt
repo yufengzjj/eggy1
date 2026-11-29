@@ -1,9 +1,9 @@
 ==== command
 eggy1 --passes nope=1 x
 ==== exit
-2
+0
 ==== stdout
-==== stderr
-error: invalid value 'nope=1' for '--passes <PASSES>': nope=1: unknown variable nope
 
-For more information, try '--help'.
+x
+==== stderr
+--passes: warning: nope is defined and never read

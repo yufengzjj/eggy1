@@ -2,19 +2,19 @@
 (import "default")
 (parse "x") | main | (filter (size vars))
 
-# expect error: size takes t:term?; vars is a group — write (main vars)
+# expect error: size takes t:term; vars is a group — write (main vars)
 
 # ---
 (import "default")
 (parse "x") | main | (if egglog id)
 
-# expect error: egglog gives a group, not a number: (egglog label:name? g:group) group; an expression reads variables and number functions
+# expect error: egglog gives a group, not a number: (egglog label:text? g:group) group; an expression reads variables and number functions
 
 # ---
 (import "default")
 (parse "x") | main | (if (best 1 id) id)
 
-# expect error: best gives a group, not a number: (best k:num p:pipe... g:group) group; an expression reads variables and number functions
+# expect error: best gives a group, not a number: (best k:num p:group->group... g:group) group; an expression reads variables and number functions
 
 # ---
 (import "default")
@@ -26,7 +26,7 @@
 (import "default")
 (parse "x") | main | (if mixed id id id)
 
-# expect error: if takes 3 or 4 arguments; | gives the last: (if c:group->num a:pipe b:pipe? g:group) group
+# expect error: if takes 3 or 4 arguments; | gives the last: (if c:group->num a:group->group b:group->group? g:group) group
 
 # ---
 (import "default")
@@ -50,13 +50,13 @@
 (import "default")
 (parse "x") | main | (seq)
 
-# expect error: seq takes 2 or more arguments; | gives the last: (seq p:pipe... g:group) group
+# expect error: unknown pass seq
 
 # ---
 (import "default")
 (parse "x") | main | (best 1)
 
-# expect error: best takes 3 or more arguments; | gives the last: (best k:num p:pipe... g:group) group
+# expect error: best takes 3 or more arguments; | gives the last: (best k:num p:group->group... g:group) group
 
 # ---
 (import "default")
@@ -74,7 +74,7 @@
 (import "default")
 (parse "x") | main | (tag)
 
-# expect error: tag takes 3 arguments; | gives the last: (tag n:name p:pipe g:group) group
+# expect value: function
 
 # ---
 (import "default")
@@ -134,13 +134,13 @@
 (import "default")
 (parse "x") | main | (if (size t) id)
 
-# expect error: size takes t:term?; t is a group — write (main t)
+# expect error: size takes t:term; t is a group — write (main t)
 
 # ---
 (import "default")
 (parse "x") | main | (if (size (rewrite)) id)
 
-# expect error: size takes t:term?; (rewrite) is a group — write (main (rewrite))
+# expect error: size takes t:term; (rewrite) is a group — write (main (rewrite))
 
 # ---
 (import "default")
@@ -158,43 +158,43 @@
 (import "default")
 (parse "x") | main | egglog/x
 
-# expect error: write egglog/x as (egglog x)
+# expect error: unexpected / after the pipeline
 
 # ---
 (import "default")
 (parse "x") | main | label/b
 
-# expect error: write label/b as (label b)
+# expect error: label needs parentheses: (label ...); (label r:group g:group) group
 
 # ---
 (import "default")
 (parse "x") | main | off/relate | rewrite
 
-# expect error: write off/relate as (off relate)
+# expect error: off needs parentheses: (off ...)
 
 # ---
 (import "default")
 (parse "x") | main | polish/factor
 
-# expect error: names cannot contain '/': write polish_factor
+# expect error: unexpected / after the pipeline
 
 # ---
 (import "default")
 (parse "x") | main | (smaller polish/factor polish_factor)
 
-# expect error: names cannot contain '/': write polish_factor
+# expect error: smaller takes n:text: (smaller n:text p:group->group g:group) group; found polish
 
 # ---
 (import "default")
 (parse "x") | main | semi/bit_split = 0 | rewrite
 
-# expect error: names cannot contain '/': write semi_bit_split
+# expect error: an assignment is a step; compare with ==
 
 # ---
 (import "default")
 (parse "x") | main | (if poly/masked id)
 
-# expect error: names cannot contain '/': write poly_masked
+# expect error: expected a pass or (, found /
 
 # ---
 (import "default")
@@ -230,7 +230,7 @@
 (import "default")
 (parse "x") | main | nope
 
-# expect error: unknown pass nope; did you mean note?
+# expect error: unknown pass nope
 
 # ---
 (import "default")

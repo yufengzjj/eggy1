@@ -6,7 +6,7 @@ use super::eval::{Env, Lex, StepKind, Value, clear_failed, failed, go, scoped, s
 use super::host::{self, NUM_TYPE, Passes, TRACE};
 use super::elab::parse_assign;
 use super::source::Program;
-use super::vars::{NONE, get, parsing};
+use super::vars::{INF, get, parsing};
 
 /// What a top-level step gives: nothing (an assignment), the candidates the next step takes,
 /// or a value that leaves them as they are.
@@ -25,6 +25,11 @@ pub enum Gives {
 pub struct Top {
     pub pipe: Pipe,
     pub gives: Gives,
+    /// A whole top-level item `NAME = VALUE`, which a later one of the name replaces.
+    pub defines: bool,
+    /// False for a definition that replaced an earlier one: it runs in that one's place and
+    /// stays here only as written.
+    pub run: bool,
 }
 
 impl Top {
@@ -34,8 +39,7 @@ impl Top {
         let gives = match &pipe {
             Pipe::Bind(..) | Pipe::Unpack(..) => Gives::Nothing,
             Pipe::Expanded(m) if m.switch_names().is_some() => Gives::Nothing,
-            Pipe::Text(_) => Gives::Text,
-            Pipe::App(super::ast::Fun::Builtin(b), _) if b.sig.is_text() => Gives::Text,
+            p if super::ast::gives_text(p) => Gives::Text,
             p if super::ast::gives_tuple(p) => Gives::Tuple,
             p @ Pipe::Index(..) => match super::ast::value_ty(p) {
                 Some(super::types::Ty::Num) => Gives::Num,
@@ -45,7 +49,17 @@ impl Top {
             p if step_kind(p) == StepKind::Value => Gives::Num,
             _ => Gives::Group,
         };
-        Top { pipe, gives }
+        Top { pipe, gives, defines: false, run: true }
+    }
+
+    /// The name a whole top-level item `NAME = VALUE` defines, and what it holds.
+    pub(crate) fn defined(&self) -> Option<(&str, String)> {
+        match &self.pipe {
+            _ if !self.defines => None,
+            Pipe::Bind(Slot::Global(i), _) => Some((super::vars::var(*i).name, "a number".into())),
+            Pipe::Bind(Slot::Local(n, h), _) => Some((n, h.what())),
+            _ => None,
+        }
     }
 }
 
@@ -66,7 +80,7 @@ pub struct Ran {
 }
 
 /// Reads, checks and runs the program `source`; `globals` are `NAME = VALUE` assignments
-/// made before its first step, so a program that defines them as `none` keeps them.
+/// made before its first step.
 pub fn run(source: &str, globals: &[(&str, &str)]) -> Result<Outcome, String> {
     let mut prog = Program::new();
     prog.read(source)?;
@@ -96,7 +110,7 @@ pub fn execute_then<R>(p: &Passes, globals: &[(&str, &str)], f: impl FnOnce() ->
         let (mut env, mut at) = (top_env(p, &lex), settings());
         // The value the last step gave or passed on: none until a step gives one.
         let (mut last, mut value) = (Gives::Nothing, None);
-        for t in &p.program {
+        for t in p.program.iter().filter(|t| t.run) {
             if settings() != at {
                 env = top_env(p, &lex);
                 at = settings();
@@ -150,7 +164,7 @@ fn settings() -> (u64, u64) {
 fn top_env<'a>(p: &'a Passes, lex: &std::rc::Rc<Lex>) -> Env<'a> {
     let ty = host::num_type();
     let signed = host::NumType::from_name(ty).map(|t| t.signed);
-    let trace = !matches!(get(TRACE), 0 | NONE);
+    let trace = !matches!(get(TRACE), 0 | INF);
     let env = Env::with(p, host::width_of(ty), signed, trace);
     env.lex.replace(lex.clone());
     env
@@ -169,7 +183,7 @@ mod tests {
     #[test]
     fn caller_globals_come_first() {
         let r = execute_then(&passes("(import \"default\")\ntrace = 0\nnum_type = u16"), &[("num_type", "u8"), ("restarts", "5")], || (host::num_type(), get(crate::rust_vars::RESTARTS))).unwrap().1;
-        assert_eq!(r, ("u16", 5), "the caller's globals come first, a definition as none keeps them");
+        assert_eq!(r, ("u16", INF), "the caller's globals come first; the program's definitions replace them");
     }
 
     #[test]

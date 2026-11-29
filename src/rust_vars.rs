@@ -326,7 +326,7 @@ pub const SETTINGS: [&str; 4] = ["rewrites", "semi_leaves", "relate_leaves", "bi
 /// Settings of a run the Rust code reads: `keep` (pre-pass rebuilds unioned into a round,
 /// read as at least 1), `match_limit` and `ban_length` (the back-off scheduler of the next
 /// egglog round), `restarts` (`-m`), `iter_limit` (`-i`, schedule repetitions of an egglog
-/// round), `num_type` (the numeric type, a position in `NUM_TYPES`; `none` is `i64`) and
+/// round), `num_type` (the numeric type, a position in `NUM_TYPES`; `inf` is `i64`) and
 /// `trace` (`--trace`: candidates and round sizes to stderr).
 pub const RUN: [&str; 7] = ["keep", "match_limit", "ban_length", "restarts", "iter_limit", "num_type", "trace"];
 
@@ -385,7 +385,7 @@ pub fn num_type() -> &'static str {
     NUM_TYPES.get(get(NUM_TYPE) as usize).copied().unwrap_or(NUM_TYPES[0])
 }
 
-/// The value of `l` on this thread; `none` is `usize::MAX`.
+/// The value of `l` on this thread; `inf` is `usize::MAX`.
 pub fn limit(l: Limit) -> usize {
     read(LIMIT0 + l as usize) as usize
 }
@@ -396,13 +396,13 @@ pub fn limit_unread(l: Limit) -> usize {
     get(LIMIT0 + l as usize) as usize
 }
 
-/// `limit` as a `u32`, `none` and values past it `u32::MAX`.
+/// `limit` as a `u32`, `inf` and values past it `u32::MAX`.
 pub fn limit_u32(l: Limit) -> u32 {
     read(LIMIT0 + l as usize).min(u32::MAX as u64) as u32
 }
 
 /// `f` after the program `(import "default")`, for code called outside any pipeline: there
-/// every variable is `none`.
+/// every variable is `inf`.
 #[cfg(test)]
 pub(crate) fn in_default_run<R>(f: impl FnOnce() -> R) -> R {
     crate::lang::run::within(&crate::passes::Passes::default(), f)

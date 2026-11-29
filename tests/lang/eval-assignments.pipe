@@ -11,9 +11,9 @@ v = (parse "x")
 v | main | (if 1 (off relate))
 (print "a branch that is no sequence does not:" (relate + 0))
 
-# expect stderr: a group ends its off: none
-# expect stderr: a sequence ends its off: none
-# expect stderr: scope ends its off: none
+# expect stderr: a group ends its off: inf
+# expect stderr: a sequence ends its off: inf
+# expect stderr: scope ends its off: inf
 # expect stderr: a branch that is no sequence does not: 0
 # expect value: group [(Var "x")]
 
@@ -51,16 +51,16 @@ d | main | cut = 2
 d | main | rewrites = 5
 d | main | rewrites = 9
 (print rewrites)
-d | main | rewrites = none
+d | main | rewrites = inf
 (print rewrites)
-d | main | (origin x (bit_split_budget = bit_split_budget + 1))
+d | main | (origin "x" (bit_split_budget = bit_split_budget + 1))
 (print "a pipeline argument is a scope:" bit_split_budget)
 
 # expect stderr: the right side is evaluated on the group: 6
 # expect stderr: a group ends its assignment: 6
-# expect stderr: a sequence ends its assignments: none 0
+# expect stderr: a sequence ends its assignments: inf 0
 # expect stderr: a switch is on for any value but 0: 0 1
 # expect stderr: 9
-# expect stderr: none
-# expect stderr: a pipeline argument is a scope: none
+# expect stderr: inf
+# expect stderr: a pipeline argument is a scope: inf
 # expect value: group [(Sub (Var "x") (Var "y"))]

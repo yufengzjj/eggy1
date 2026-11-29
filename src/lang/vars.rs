@@ -8,9 +8,9 @@ use super::host::{DEFAULT, LIMIT0, RUST_VARS, SETTING0, is_unread, rust_var};
 /// ones.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VarKind {
-    /// An `INNER` pass: 0 off, any other value (also `none`) on.
+    /// An `INNER` pass: 0 off, any other value (also `inf`) on.
     Pass,
-    /// A `FLAGS` switch: 0 off, any other value (also `none`) on.
+    /// A `FLAGS` switch: 0 off, any other value (also `inf`) on.
     Flag,
     /// An entry of `LIMITS`.
     Limit,
@@ -71,8 +71,8 @@ impl ReadSet {
     }
 }
 
-/// `none`, no limit: the value of every variable until it is assigned.
-pub const NONE: u64 = u64::MAX;
+/// `inf`, no limit: the value of every variable until it is assigned.
+pub const INF: u64 = u64::MAX;
 
 /// The kind of the variable at position `i`.
 pub fn kind(i: usize) -> VarKind {
@@ -100,18 +100,27 @@ thread_local! {
     pub(crate) static PARSED: std::cell::RefCell<Option<Vec<usize>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The position of the variable `name`: one the Rust code reads, or one that `default.pipe` or
-/// the source files of the parse under way define.
+/// The position of the variable `name` that `default.pipe` or the source files of the parse
+/// under way define, or a switch `builtins.pipe` declares.
 pub fn var_index(name: &str) -> Option<usize> {
-    if let Some(i) = RUST_INDEX.get(name) {
-        return Some(*i);
-    }
+    let i = match RUST_INDEX.get(name) {
+        Some(i) if super::host::is_extern_switch(name) => return Some(*i),
+        Some(i) => *i,
+        None => {
+            defaults_read();
+            global_position(name)?
+        }
+    };
     defaults_read();
-    let i = global_position(name)?;
     match PARSED.with(|p| p.borrow().as_ref().map(|g| g.contains(&i))) {
         Some(found) => found.then_some(i),
         None => DEFAULT.0.globals.contains(&i).then_some(i),
     }
+}
+
+/// The position of the variable `name` the Rust code reads, defined or not.
+pub(crate) fn rust_index(name: &str) -> Option<usize> {
+    RUST_INDEX.get(name).copied()
 }
 
 /// The positions of the variables the Rust code reads, by name.
@@ -175,8 +184,8 @@ pub fn is_switch(i: usize) -> bool {
 thread_local! {
     /// The current value of each variable. Shallow binding: `bind` keeps the outer value in
     /// the innermost scope of `FRAMES`, which puts it back when it ends.
-    static VARS: [std::cell::Cell<u64>; RUST_VARS] = const { [const { std::cell::Cell::new(NONE) }; RUST_VARS] };
-    /// The values of the variables past `RUST_VARS`, by position less `RUST_VARS`; `none`
+    static VARS: [std::cell::Cell<u64>; RUST_VARS] = const { [const { std::cell::Cell::new(INF) }; RUST_VARS] };
+    /// The values of the variables past `RUST_VARS`, by position less `RUST_VARS`; `inf`
     /// past the end.
     static GLOBAL_VALS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
     /// A hash of `GLOBAL_VALS`, made when first needed after a `set` of one of them.
@@ -192,7 +201,7 @@ thread_local! {
 
 /// The value of variable `i`, not recorded as read.
 pub fn get(i: usize) -> u64 {
-    if i < RUST_VARS { VARS.with(|v| v[i].get()) } else { GLOBAL_VALS.with(|g| g.borrow().get(i - RUST_VARS).copied().unwrap_or(NONE)) }
+    if i < RUST_VARS { VARS.with(|v| v[i].get()) } else { GLOBAL_VALS.with(|g| g.borrow().get(i - RUST_VARS).copied().unwrap_or(INF)) }
 }
 
 /// The value of variable `i`, recorded as read for the memos (`swap_read`).
@@ -220,7 +229,7 @@ pub fn set(i: usize, v: u64) {
             let mut g = g.borrow_mut();
             let k = i - RUST_VARS;
             if k >= g.len() {
-                g.resize(k + 1, NONE);
+                g.resize(k + 1, INF);
             }
             g[k] = v;
         });
@@ -323,7 +332,7 @@ fn globals_hash() -> u64 {
         }
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        GLOBAL_VALS.with(|g| g.borrow().iter().enumerate().filter(|(_, v)| **v != NONE).for_each(|e| e.hash(&mut h)));
+        GLOBAL_VALS.with(|g| g.borrow().iter().enumerate().filter(|(_, v)| **v != INF).for_each(|e| e.hash(&mut h)));
         let v = h.finish();
         c.set(Some(v));
         v
@@ -343,7 +352,7 @@ pub fn limits_key() -> u64 {
     LIMITS_HASH.with(|c| c.get())
 }
 
-/// Nanoseconds since the first call in the process, the unit of `DEADLINE`.
+/// Nanoseconds since the first call in the process; `DEADLINE` holds a time in ms of it.
 pub fn epoch_ns() -> u64 {
     static EPOCH: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
     EPOCH.elapsed().as_nanos() as u64

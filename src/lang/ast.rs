@@ -5,20 +5,20 @@ use super::builtins::Operator;
 use super::defs::Call;
 use super::lexer::quoted;
 use super::types::{Param, Rep, Ty};
-use super::vars::{NONE, var};
+use super::vars::{INF, var};
 use std::fmt;
 
 /// A term of the pipeline language (`crate::lang`): a step, which maps a list of
 /// equivalent candidate terms (the first is the main one) to another, so any step can follow
 /// any other (`lowbits | rewrite | (fix 3 egglog)`), or an expression, evaluated on the
-/// candidates to a number or `NONE` (true when not 0). Every function, built-in (the
+/// candidates to a number or `INF` (true when not 0). Every function, built-in (the
 /// operators too) or defined, is applied by an `App`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pipe {
-    /// A number; `NONE` is `none`.
+    /// A number; `INF` is `inf`.
     Num(u64),
-    /// A name argument: a stats or origin name, an egglog label, a note register, or the group
-    /// variable a built-in binds or reads (`(save t)`, `(label t)`).
+    /// The group variable a built-in binds or reads (`(save t)`, `(label t)`), or a switch name
+    /// of `on`/`off`.
     Name(String),
     /// A string literal (`text`), its escapes read.
     Text(String),
@@ -35,15 +35,14 @@ pub enum Pipe {
     /// give, those as a scope that ends before it.
     Seq(Vec<Pipe>),
     /// `NAME = VALUE`, the input passing on unchanged. A global binds in the enclosing scope
-    /// to the number the right side gives (a switch is on for any value but 0, `time_limit`
-    /// takes milliseconds from now), a local number variable likewise in the run's table, a
+    /// to the number the right side gives (a switch is on for any value but 0), a local number variable likewise in the run's table, a
     /// group variable to the candidates the right side gives as a scope of its own, a
     /// function variable to the right side as a closure over the values of the variables it
     /// reads (`crate::lang::eval::Closure`).
     Bind(Slot, std::sync::Arc<Pipe>),
     /// A macro call as written and what it expands to, which is what runs.
     Expanded(Box<Expanded>),
-    /// A function, built-in, `def` or `let`, written alone in an `any` argument (`print`) where
+    /// A function, built-in or `def`, written alone in an `any` argument (`print`) where
     /// it is not applied: it lacks other arguments, or the step has no input.
     FnValue(std::sync::Arc<Pipe>),
     /// A tuple `(a, b, ...)`: each position and its type, evaluated on the input.
@@ -145,9 +144,23 @@ pub enum Slot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Holds {
     Num,
+    Text,
     Group,
     Fn(super::types::Ty),
     Tuple(Box<super::types::Ty>),
+}
+
+impl Holds {
+    /// The value it holds, for messages.
+    pub fn what(&self) -> String {
+        match self {
+            Holds::Num => "a number".into(),
+            Holds::Text => "a text".into(),
+            Holds::Group => "a group".into(),
+            Holds::Fn(t) => format!("a function {t}"),
+            Holds::Tuple(t) => format!("a tuple {t}"),
+        }
+    }
 }
 
 /// The function an `App` applies: a built-in, an operator (a built-in too, its `Impl` held
@@ -171,32 +184,19 @@ impl Fun {
     }
 }
 
-/// A macro call (`(smallest p)`, `(off NAME ...)`, `(on NAME ...)`, a call of an `@inline`
-/// function put in place such as `(main r)`) as written, `head` and
-/// `args`, which `--show-passes`, errors, checks and warnings read, and its expansion, which
-/// runs.
+/// A macro call (`(off NAME ...)`, `(on NAME ...)`) as written, `head` and `args`, which
+/// `--show-passes`, errors, checks and warnings read, and its expansion, which runs in the
+/// enclosing sequence.
 #[derive(Clone, Debug)]
 pub struct Expanded {
     pub head: &'static str,
     pub args: Vec<Pipe>,
     pub steps: Vec<Pipe>,
-    /// The steps are a scope; otherwise they run in the enclosing one, as the call would.
-    pub scoped: bool,
-    /// The macro's declaration is `@timed`: past the time limit the call is skipped whole.
-    pub timed: bool,
 }
 
 impl PartialEq for Expanded {
     fn eq(&self, o: &Expanded) -> bool {
         self.head == o.head && self.args == o.args
-    }
-}
-
-impl Expanded {
-    /// Whether it is the call of an `@inline` function put in place, not a macro of the
-    /// language.
-    pub fn is_call(&self) -> bool {
-        !matches!(self.head, "smallest" | "on" | "off")
     }
 }
 
@@ -239,7 +239,7 @@ impl Pipe {
         match self {
             Pipe::App(Fun::Builtin(b), _) => b.sig.kind() == super::types::Kind::Pick,
             Pipe::Seq(ps) => ps.last().is_some_and(Pipe::picks),
-            Pipe::Expanded(m) if m.is_call() => m.steps.last().is_some_and(Pipe::picks),
+            Pipe::App(Fun::Def(c), _) => c.def.picks,
             _ => false,
         }
     }
@@ -327,15 +327,14 @@ pub(crate) fn op_of(p: &Pipe) -> Option<(Operator, &[Pipe])> {
     }
 }
 
-/// Whether `p` gives its group whatever its input: it starts with a group value.
+/// Whether `p` gives what it gives whatever its input: it starts with a value.
 pub fn starts_with_value(p: &Pipe) -> bool {
     match p {
-        Pipe::Var(Slot::Local(_, Holds::Group | Holds::Tuple(_))) => true,
+        Pipe::Var(Slot::Local(_, Holds::Group | Holds::Tuple(_) | Holds::Num | Holds::Text)) | Pipe::Text(_) | Pipe::Num(_) => true,
         Pipe::Index(t, _) => starts_with_value(t) && !value_ty(p).is_some_and(|t| t.is_function()),
         Pipe::Seq(ps) => ps.first().is_some_and(starts_with_value),
-        Pipe::Expanded(m) if m.is_call() => m.steps.first().is_some_and(starts_with_value),
         Pipe::App(Fun::Def(c), _) => !c.def.step,
-        Pipe::App(Fun::Builtin(b), _) => b.sig.kind() == super::types::Kind::FromText,
+        Pipe::App(Fun::Builtin(b), _) => matches!(b.sig.kind(), super::types::Kind::FromText | super::types::Kind::Value),
         Pipe::Apply(a) => !a.takes_input,
         _ => false,
     }
@@ -381,6 +380,21 @@ pub(crate) fn passes_on(p: &Pipe) -> bool {
     }
 }
 
+/// Whether `p` gives a text: a string literal, a text variable, a call of a function that gives
+/// one, or steps that end in one. A parameter's type is known only in its function's body.
+pub fn gives_text(p: &Pipe) -> bool {
+    match p {
+        Pipe::Text(_) | Pipe::Var(Slot::Local(_, Holds::Text)) => true,
+        Pipe::Var(Slot::Local(_, Holds::Fn(t))) => t.params_of().1 == &Ty::Text,
+        Pipe::App(Fun::Builtin(b), _) => b.sig.is_text(),
+        Pipe::App(Fun::Def(c), _) => c.def.value.is_some() && c.def.value_ty == Ty::Text,
+        Pipe::Seq(ps) => ps.iter().rev().find(|q| !passes_on(q)).is_some_and(gives_text),
+        Pipe::Index(..) => value_ty(p) == Some(Ty::Text),
+        Pipe::Apply(a) => a.gives() == Ty::Text,
+        _ => false,
+    }
+}
+
 /// Whether `p` gives a tuple.
 pub fn gives_tuple(p: &Pipe) -> bool {
     value_ty(p).is_some_and(|t| t.positions().is_some())
@@ -395,7 +409,7 @@ pub fn show_assigned(e: &Pipe) -> String {
 /// 4, `+ -` 5, `* /` 6, the rest 7.
 pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
     let (s, prec) = match e {
-        Pipe::Num(NONE) => ("none".into(), 7),
+        Pipe::Num(INF) => ("inf".into(), 7),
         Pipe::Num(n) => (n.to_string(), 7),
         _ if op_of(e).is_some() => {
             let (o, args) = op_of(e).unwrap();
@@ -416,6 +430,7 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
         Pipe::App(Fun::Builtin(b), args) => (form(b.name, &args.iter().map(|a| if let Pipe::Name(n) = a { n.clone() } else { show_expr(a, 1) }).collect::<Vec<_>>()), 7),
         Pipe::Var(Slot::Global(i)) => (var(*i).name.to_string(), 7),
         Pipe::Var(Slot::Param(_, n)) => (n.clone(), 7),
+        p @ Pipe::Seq(_) if let Some(s) = input_written(p) => (s, 7),
         Pipe::Seq(ps) => match &ps[..] {
             [Pipe::Var(Slot::Local(r, Holds::Group)), f] if matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.input.as_ref().is_some_and(|i| i.ty == Ty::Group)) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) => {
                 let s = show_expr(f, 7);
@@ -463,7 +478,24 @@ pub fn show_stage(p: &Pipe) -> String {
     stage(p)
 }
 
+/// A call of an `@inline` function with its input written, `(main r)`, as written.
+fn input_written(p: &Pipe) -> Option<String> {
+    let Pipe::Seq(ps) = p else { return None };
+    let [Pipe::Var(Slot::Local(g, Holds::Group)), call @ Pipe::App(Fun::Def(c), _)] = &ps[..] else { return None };
+    if !(c.def.inline && c.def.input.is_some()) {
+        return None;
+    }
+    let f = show(call);
+    Some(match f.strip_suffix(')') {
+        Some(head) if f.starts_with('(') => format!("{head} {g})"),
+        _ => format!("({f} {g})"),
+    })
+}
+
 pub(crate) fn stage(p: &Pipe) -> String {
+    if let Some(s) = input_written(p) {
+        return s;
+    }
     match p {
         Pipe::Seq(ps) if ps.len() > 1 => format!("({})", show(p)),
         _ => show(p),
@@ -533,10 +565,11 @@ pub fn show(p: &Pipe) -> String {
                 .collect();
             if shown.is_empty() { b.name.to_string() } else { form(b.name, &shown) }
         }
+        p if let Some(s) = input_written(p) => s,
         Pipe::Seq(ps) if ps.len() > 1 => stages(ps).join(" | "),
-        Pipe::Seq(ps) => form("seq", &stages(ps)),
+        Pipe::Seq(ps) => format!("({})", stages(ps).join(" | ")),
         Pipe::Expanded(m) if m.args.is_empty() => m.head.to_string(),
-        Pipe::Expanded(m) => form(m.head, &m.args.iter().map(|a| if m.is_call() { stage(a) } else { show(a) }).collect::<Vec<_>>()),
+        Pipe::Expanded(m) => form(m.head, &m.args.iter().map(show).collect::<Vec<_>>()),
         Pipe::FnValue(q) => show(q),
         Pipe::Apply(a) => match &a.head {
             Head::Call { written, .. } => show(written),
@@ -558,7 +591,7 @@ pub fn show(p: &Pipe) -> String {
         Pipe::Var(Slot::Param(_, n) | Slot::Local(n, _)) | Pipe::Name(n) => n.clone(),
         Pipe::Var(Slot::Given(k)) => format!("#{k}"),
         Pipe::Text(t) => quoted(t),
-        Pipe::Bind(Slot::Local(n, Holds::Num), e) => format!("{n} = {}", show_assigned(e)),
+        Pipe::Bind(Slot::Local(n, Holds::Num | Holds::Text), e) => format!("{n} = {}", show_assigned(e)),
         Pipe::Bind(Slot::Local(n, Holds::Group), q) => format!("{n} = {}", bound(q, show(q))),
         Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) if t.is_step() => format!("{n}:{t} = {}", stage(q)),
         Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) => format!("{n}:{t} = {}", show_assigned(q)),
@@ -640,8 +673,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
             let lines: Vec<String> = ps.iter().enumerate().map(|(i, q)| pretty_stage(q, if i == 0 { indent } else { indent + 2 })).collect();
             lines.join(&format!("\n{}| ", " ".repeat(indent)))
         }
-        Pipe::Seq(ps) => nested("seq", vec![], many(ps)),
-        Pipe::Expanded(m) if m.switch_names().is_none() && !m.is_call() => nested(m.head, vec![], m.args.iter().map(|a| (a, false)).collect()),
+        Pipe::Seq(ps) => format!("({})", pretty_at(&ps[0], indent + 1)),
         Pipe::App(Fun::Builtin(b), args) if b.sig.params.iter().any(|q| q.ty.is_step()) => {
             let all = app_args(b, args);
             let fixed = all.iter().filter(|(_, at)| at.is_none()).map(|(a, _)| show_fixed(a)).collect();
@@ -650,7 +682,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
         }
         Pipe::App(Fun::Def(c), args) if !args.is_empty() && args.len() <= c.def.params.len() => {
             let params = &c.def.params;
-            let names = params.iter().take_while(|p| matches!(p.ty, Ty::Name | Ty::Num)).count();
+            let names = params.iter().take_while(|p| matches!(p.ty, Ty::Text | Ty::Num)).count();
             let last = read_to_close(params);
             let pipes: Vec<(&Pipe, bool)> = args.iter().zip(params).enumerate().skip(names).filter(|(_, (_, p))| p.ty.is_step()).map(|(i, (q, _))| (q, Some(i) != last)).collect();
             if names + pipes.len() < args.len() {
@@ -665,10 +697,6 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
         }
         _ => one,
     }
-}
-
-fn many(ps: &[Pipe]) -> Vec<(&Pipe, bool)> {
-    ps.iter().map(|q| (q, true)).collect()
 }
 
 /// A stage of a sequence: a nested sequence in parentheses.

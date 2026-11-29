@@ -4,6 +4,6 @@ eggy1 --passes "rewrite=(best 1 simba small_blocks)" -n u32 "(x ^ y) + 2*(x & y)
 2
 ==== stdout
 ==== stderr
-error: invalid value 'rewrite=(best 1 simba small_blocks)' for '--passes <PASSES>': def (rewrite): simba got 1 of its 2 arguments, so it gives pipe->term?; best takes p:pipe...
+error: invalid value 'rewrite=(best 1 simba small_blocks)' for '--passes <PASSES>': def (rewrite): simba got 1 of its 2 arguments, so it gives (group->group)->term?; best takes p:group->group...
 
 For more information, try '--help'.

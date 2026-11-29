@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-/// A parameter or result type; `pipe` is `group->group`.
+/// A parameter or result type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Num,
@@ -11,10 +11,9 @@ pub enum Ty {
     /// `term?`: one candidate or none, only as a result.
     MaybeTerm,
     Group,
-    Name,
     /// A string literal `"..."`.
     Text,
-    /// A value only formatted (`print`): a number, a text, a name, candidates or a function.
+    /// A value only formatted (`print`): a number, a text, a group, a tuple or a function.
     Any,
     /// `A->B`; `A->B->C` takes `A` and `B` and gives `C`.
     Fn(Box<Ty>, Box<Ty>),
@@ -29,7 +28,7 @@ pub enum Ty {
 }
 
 impl Ty {
-    const WORDS: [(&'static str, Ty); 7] = [("num", Ty::Num), ("term", Ty::Term), ("term?", Ty::MaybeTerm), ("group", Ty::Group), ("name", Ty::Name), ("text", Ty::Text), ("any", Ty::Any)];
+    const WORDS: [(&'static str, Ty); 6] = [("num", Ty::Num), ("term", Ty::Term), ("term?", Ty::MaybeTerm), ("group", Ty::Group), ("text", Ty::Text), ("any", Ty::Any)];
 
     pub fn pipe() -> Ty {
         Ty::Fn(Box::new(Ty::Group), Box::new(Ty::Group))
@@ -50,9 +49,9 @@ impl Ty {
     }
 
     /// Whether an argument of this type is written as a step: a function that gives
-    /// candidates (`pipe`, `term->term`, `term->group`, ...).
+    /// candidates (`pipe`, `term->term`, `term->group`, ...), not a number or a text.
     pub fn is_step(&self) -> bool {
-        matches!(self, Ty::Fn(_, b) if **b != Ty::Num)
+        matches!(self, Ty::Fn(_, b) if !matches!(**b, Ty::Num | Ty::Text))
     }
 
     /// Whether this is a function value's type: its parameters numbers, terms, groups, texts,
@@ -132,9 +131,9 @@ impl Ty {
                 false => Err(format!("unknown type {s}")),
             };
         }
-        let unknown = |w: &str| format!("unknown type {w}; known: num term term? group name text any pipe, and A->B");
+        let unknown = |w: &str| format!("unknown type {w}; known: num term term? group text any, and A->B");
         let mut parts: Vec<&str> = s.split("->").collect();
-        let atom = |w: &str| if w == "pipe" { Some(Ty::pipe()) } else { Ty::WORDS.iter().find(|(n, _)| *n == w).map(|(_, t)| t.clone()) };
+        let atom = |w: &str| Ty::WORDS.iter().find(|(n, _)| *n == w).map(|(_, t)| t.clone());
         let mut ty = atom(parts.pop().unwrap()).ok_or_else(|| unknown(s))?;
         while let Some(w) = parts.pop() {
             let a = atom(w).ok_or_else(|| unknown(if w.is_empty() { s } else { w }))?;
@@ -206,7 +205,6 @@ impl Ty {
             _ if self.is_pipe() => "a pipeline",
             Ty::Fn(..) => "a function",
             Ty::Group => "a group variable",
-            Ty::Name => "a name",
             Ty::Text => "a text",
             Ty::Any => "a value",
             Ty::Tuple(_) => "a tuple",
@@ -218,8 +216,7 @@ impl Ty {
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            _ if self.is_pipe() => write!(f, "pipe"),
-            Ty::Fn(a, b) if matches!(**a, Ty::Fn(..)) && !a.is_pipe() => write!(f, "({a})->{b}"),
+            Ty::Fn(a, b) if matches!(**a, Ty::Fn(..)) => write!(f, "({a})->{b}"),
             Ty::Fn(a, b) => write!(f, "{a}->{b}"),
             Ty::Returned(r) => write!(f, "({r})"),
             Ty::Tuple(ts) => write!(f, "({})", ts.iter().map(Ty::to_string).collect::<Vec<_>>().join(", ")),
@@ -282,10 +279,12 @@ pub enum Kind {
     Op,
     /// No input and no result (`print`, `assert`): run for what it does, the input passing on.
     Effect,
+    /// No parameters and no input (`empty`, `clock`): a value.
+    Value,
 }
 
 impl Kind {
-    pub const ALL: [(Kind, &'static str); 12] = [
+    pub const ALL: [(Kind, &'static str); 13] = [
         (Kind::Group, "on the whole group (group -> group)"),
         (Kind::Each, "on each element (term -> term)"),
         (Kind::Alt, "alternatives, on each element, none when no form is found (term -> term?)"),
@@ -298,6 +297,7 @@ impl Kind {
         (Kind::Tuple, "tuples (group -> (A, B, ...))"),
         (Kind::Op, "operators, written between their operands (! before its one)"),
         (Kind::Effect, "no result: run for what they do, the input passing on"),
+        (Kind::Value, "values: no parameters and no input"),
     ];
 
     pub(crate) fn of(input: &Ty, result: &Ty) -> Option<Kind> {
@@ -330,8 +330,6 @@ pub struct Sig {
     pub result: Ty,
     /// `@timed`: a call past the time limit is skipped, giving its input.
     pub timed: bool,
-    /// `@uncounted` (with `@timed`): its skip makes no cut and no `time_limit/skipped`.
-    pub uncounted: bool,
     /// `@switch`: a pass with a switch of its name (`rust_vars::INNER`), on until turned off.
     pub switch: bool,
     /// The comment line before the declaration.
@@ -350,13 +348,14 @@ impl Sig {
         match &self.input {
             Some(i) => Kind::of(&i.ty, &self.result).unwrap(),
             None if self.result == Ty::Nothing => Kind::Effect,
+            None if self.params.is_empty() => Kind::Value,
             None => Kind::Op,
         }
     }
 
     /// Whether it is an operator, written infix (`a + b`) or prefix (`!a`), not by name.
     pub fn is_op(&self) -> bool {
-        self.input.is_none() && self.result != Ty::Nothing
+        self.input.is_none() && self.result != Ty::Nothing && !self.params.is_empty()
     }
 
     /// Whether it gives no value, so a step of it passes its input on.
@@ -412,9 +411,6 @@ impl Sig {
         if self.timed {
             attrs += "@timed ";
         }
-        if self.uncounted {
-            attrs += "@uncounted ";
-        }
         format!("(extern {attrs}{self})")
     }
 }
@@ -442,18 +438,17 @@ mod tests {
         for (s, shown) in [
             ("num", "num"),
             ("term?", "term?"),
-            ("pipe", "pipe"),
-            ("group->group", "pipe"),
+            ("group->group", "group->group"),
             ("term->num", "term->num"),
             ("term->group->num", "term->group->num"),
-            ("pipe->num", "pipe->num"),
+            ("(group->group)->num", "(group->group)->num"),
             ("term->term?", "term->term?"),
-            ("group->group->group", "group->pipe"),
+            ("group->group->group", "group->group->group"),
             ("(num,group)", "(num, group)"),
             ("(num, (group, text), term->num)", "(num, (group, text), term->num)"),
             ("(term->num)->num", "(term->num)->num"),
-            ("num->(pipe->group)", "num->(pipe->group)"),
-            ("group->(group->group)", "group->(pipe)"),
+            ("num->((group->group)->group)", "num->((group->group)->group)"),
+            ("group->(group->group)", "group->(group->group)"),
             ("num->(num->num)->num", "num->(num->num)->num"),
         ] {
             let t = Ty::parse(s).unwrap();
@@ -467,7 +462,7 @@ mod tests {
         assert_ne!(returned, Ty::parse("num->num->num").unwrap());
         assert_eq!(returned.params_of(), (vec![&Ty::Num], &Ty::parse("num->num").unwrap()));
         assert_eq!(Ty::function(&[Ty::Num], Ty::parse("num->num").unwrap()), returned);
-        assert!(Ty::parse("pipe").unwrap().is_pipe() && Ty::parse("term->num").unwrap().is_expr() && !Ty::parse("term->term").unwrap().is_expr());
+        assert!(Ty::parse("group->group").unwrap().is_pipe() && Ty::parse("pipe").is_err() && Ty::parse("term->num").unwrap().is_expr() && !Ty::parse("term->term").unwrap().is_expr());
         for (bad, msg) in [("int", "unknown type int"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("term?->num", "term? is only a result"), ("(num, term)", "a tuple holds"), ("(num, group", "unknown type (num, group"), ("(num, int)", "unknown type int")] {
             let e = Ty::parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");

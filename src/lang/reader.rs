@@ -288,13 +288,12 @@ impl<'t> Reader<'t> {
     }
 
     fn head(&mut self, s: &str) -> Result<Head, String> {
-        self.expect(Tok::Open, "(let or (def")?;
-        let head = self.name("let or def")?;
+        self.expect(Tok::Open, "(def")?;
+        let head = self.name("def")?;
         let mut params: Vec<String> = Vec::new();
         let mut types: Vec<Option<Ty>> = Vec::new();
         let mut timed = false;
         let (kind, name) = match head.as_str() {
-            "let" => (DefKind::Let, self.name("a name after let")?),
             "def" => {
                 let mut kind = DefKind::Run;
                 while self.peek() == Some(&Tok::At) {
@@ -314,9 +313,9 @@ impl<'t> Reader<'t> {
                         let t = self.type_text()?;
                         match Ty::parse(&t) {
                             Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes numbers, terms, groups, texts, tuples and functions, and gives one of those or term?")),
-                            Ok(ty) if !matches!(ty, Ty::MaybeTerm | Ty::Text | Ty::Any) => Some(ty),
+                            Ok(ty) if !matches!(ty, Ty::MaybeTerm | Ty::Any) => Some(ty),
                             Err(e) if t.contains('(') => return Err(format!("type {t} of parameter {n}: {e}")),
-                            _ => return Err(format!("unknown type {t} of parameter {n}; known: pipe group term num name, and A->B as in term->num")),
+                            _ => return Err(format!("unknown type {t} of parameter {n}; known: num term group text, tuples (A, B) and A->B as in term->num")),
                         }
                     } else {
                         None
@@ -327,7 +326,7 @@ impl<'t> Reader<'t> {
                 self.at += 1;
                 (kind, name)
             }
-            _ => return Err(format!("expected (let NAME pipeline) or (def (NAME) pipeline): {s}")),
+            _ => return Err(format!("expected (def (NAME ...) body): {s}")),
         };
         Ok(Head { kind, name, params, types, timed })
     }

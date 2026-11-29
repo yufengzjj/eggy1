@@ -214,8 +214,7 @@ impl<'a> Elab<'a> {
                     (f?, ty)
                 }
             },
-            Node::Str(t) => (Pipe::Text(t.to_string()), Ty::Text),
-            _ if self.text_fn(x) => (self.text_value(x)?, Ty::Text),
+            _ if self.text_item(x) => (self.text_value(x)?, Ty::Text),
             _ if let Some((p, t)) = self.tuple_index(x)? => (p, t),
             _ if self.tuple_term_known(x) => self.tuple_term_for(x, want.filter(|w| w.positions().is_some()))?,
             Node::Name(n) if alone && self.param(n).is_none() && self.fn_var(n).is_some() => {
@@ -244,7 +243,7 @@ impl<'a> Elab<'a> {
             }
             _ if self.rhs_number(x, true) => (self.expr(x)?, Ty::Num),
             _ => match self.rhs_step(x)? {
-                Rhs::Num(e) => (e, Ty::Num),
+                Rhs::Value(e) => (e, Ty::Num),
                 Rhs::Group(p) if gives_tuple(&p) => {
                     let t = value_ty(&p).unwrap();
                     (p, t)
@@ -313,10 +312,11 @@ impl<'a> Elab<'a> {
         for (i, (n, t)) in names.iter().zip(&ts).enumerate() {
             let (holds, kind) = match t {
                 Ty::Num => (Holds::Num, "number"),
+                Ty::Text => (Holds::Text, "text"),
                 Ty::Group => (Holds::Group, "group"),
                 Ty::Tuple(_) => (Holds::Tuple(Box::new(t.clone())), "tuple"),
                 t if t.is_function() => (Holds::Fn(t.clone()), "function"),
-                t => return Err(format!("{n} would hold position {i} of {shown}, which is {t}: a variable holds a number, a group, a function or a tuple")),
+                t => return Err(format!("{n} would hold position {i} of {shown}, which is {t}: a variable holds a number, a text, a group, a function or a tuple")),
             };
             if let Some(k) = self.local_kind(n).filter(|k| *k != kind) {
                 return Err(format!("{n} is a {k} variable, so it cannot hold position {i} of {shown}, which is {t}"));
@@ -327,6 +327,7 @@ impl<'a> Elab<'a> {
             self.local_name(n)?;
             match &holds {
                 Holds::Num if !self.locals.iter().any(|l| l == n) => self.locals.push(n.to_string()),
+                Holds::Text if !self.texts.iter().any(|l| l == n) => self.texts.push(n.to_string()),
                 Holds::Group if !self.groups.iter().any(|g| g == n) => self.groups.push(n.to_string()),
                 Holds::Fn(t) => self.fns.push((n.to_string(), t.clone())),
                 Holds::Tuple(t) => self.tuples.push((n.to_string(), (**t).clone())),
@@ -403,7 +404,7 @@ impl<'a> Elab<'a> {
                 self.open_args = Some(true);
                 let a = match rest.params.is_empty() {
                     true => Vec::new(),
-                    false => self.inside(|e| e.args(&rest, true, &mut c))?,
+                    false => self.inside(|e| e.args(&rest, &mut c))?,
                 };
                 self.open_args = None;
                 self.close(&c)?;

@@ -50,7 +50,7 @@
 (import "default")
 (def (f c:term->num) (best 1 c))
 
-# expect error: parameter c:term->num is used where pipe is wanted
+# expect error: parameter c:term->num is used where group->group is wanted
 
 # ---
 (import "default")
@@ -68,7 +68,7 @@
 (import "default")
 (def (f x:int->num) x)
 
-# expect error: unknown type int->num of parameter x; known: pipe group term num name, and A->B as in term->num
+# expect error: unknown type int->num of parameter x; known: num term group text, tuples (A, B) and A->B as in term->num
 
 # ---
 (import "default")

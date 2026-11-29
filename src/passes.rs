@@ -182,7 +182,7 @@ mod tests {
     use crate::cli::passes::polish;
     use crate::lang::ast::{Expanded, show};
     use crate::lang::elab::parse;
-    use crate::lang::vars::{NONE, ReadSet, VarKind, epoch_ns, in_scope, kind, swap_read, var_index, var_names};
+    use crate::lang::vars::{INF, ReadSet, VarKind, epoch_ns, in_scope, kind, swap_read, var_index, var_names};
     use crate::rust_vars::{DEADLINE, Limit, RESTARTS, RUST_VARS, is_off, limit, turn_off, turn_on, with_off};
 
     fn x() -> crate::cand::Cand {
@@ -208,7 +208,7 @@ mod tests {
             in_scope(|| {
                 turn_on("relate");
                 let env = crate::lang::eval::Env::prepass(&p, 64, None, false);
-                let r = crate::lang::eval::run(&parse("(if relate id none)").unwrap(), vec![x()], &env).unwrap();
+                let r = crate::lang::eval::run(&parse("(if relate id empty)").unwrap(), vec![x()], &env).unwrap();
                 assert_eq!(r.len(), 1, "a run inside the program keeps the bindings of its caller");
                 turn_off("tfunc");
             });
@@ -219,14 +219,15 @@ mod tests {
 
     #[test]
     fn top_level_assignments() {
-        let p = Passes::parse("extra=5 split_runs=(extra + 1)*3 extra=extra+1 off=relate,tfunc off+=simba off-=tfunc").unwrap();
+        let p = Passes::parse("extra=5 split_runs=(extra + 1)*3 extra=6 off=relate,tfunc off+=simba off-=tfunc").unwrap();
         crate::lang::run::within(&p, || {
             assert!(is_off("relate") && is_off("simba") && !is_off("tfunc"));
             assert!(!is_off("semi_peel_shapes"), "off= turns every other pass on");
         });
-        assert!(!is_off("relate") && get(var_index("extra").unwrap()) == NONE, "nothing leaks out of a run");
+        assert!(!is_off("relate") && get(var_index("extra").unwrap()) == INF, "nothing leaks out of a run");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        assert!(p.to_string().contains(" extra=5 split_runs=(extra + 1) * 3 extra=extra + 1 off=relate,tfunc off+=simba off-=tfunc "), "{p}");
+        assert!(Passes::parse("extra=extra+1").unwrap_err().contains("extra = extra + 1 reads extra, the name it defines"));
+        assert!(p.to_string().contains(" extra=5 split_runs=(extra + 1) * 3 extra=6 off=relate,tfunc off+=simba off-=tfunc "), "{p}");
         let p = Passes::parse("off-=semi_peel_shapes keep=0 prove_minimal=0 restarts=7 match_limit=9").unwrap();
         assert!(crate::lang::run::within(&p, || !is_off("semi_peel_shapes")));
         assert_eq!([after_entry(&p, "keep"), after_entry(&p, "prove_minimal"), after_entry(&p, "restarts")], [0, 0, 7]);
@@ -234,12 +235,17 @@ mod tests {
         let p = Passes::parse("off=").unwrap();
         assert_eq!(p.program[p.shown_from..].iter().map(|t| t.pipe.clone()).collect::<Vec<_>>(), [Expanded::switches(true, &INNER)]);
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        let cli = crate::Cli { max_restarts: 5, iter_limit: 3, passes: "iter_limit=iter_limit*2".into(), ..Default::default() };
+        let cli = crate::Cli { max_restarts: 5, iter_limit: 3, passes: "iter_limit=6".into(), ..Default::default() };
         let (passes, _, text) = crate::cli::parse(&cli, None).unwrap();
         let (m, i) = crate::lang::run::within(&passes, || (get(RESTARTS), get(ITER_LIMIT)));
-        assert_eq!((m, i), (5, 6), "-m and -i come before the --passes items");
-        let shown = crate::cli::one_line(&text);
-        assert_eq!(shown, "(import \"default\"); num_type = i64; restarts = 5; iter_limit = 3; iter_limit = iter_limit*2", "{shown}");
+        assert_eq!((m, i), (5, 6), "a --passes item replaces the definition -i writes");
+        let shown = crate::cli::comment_lines(&text);
+        assert_eq!(shown, "# (import \"default\")
+# num_type = i64
+# restarts = 5
+# iter_limit = 3
+# iter_limit = 6
+", "{shown}");
         assert_eq!(Passes::parse(&passes.to_string()).unwrap().to_string(), passes.to_string());
     }
 
@@ -247,12 +253,12 @@ mod tests {
     fn default_pipe_assigns_every_variable() {
         let p = Passes::default();
         let all = || (0..RUST_VARS).chain(p.globals.iter().copied().filter(|i| *i >= RUST_VARS));
-        let unset: Vec<&str> = crate::lang::run::within(&p, || all().filter(|&i| var(i).kind != VarKind::Pass && get(i) == NONE).map(|i| var(i).name).collect());
-        assert_eq!(unset, ["rewrites", "bit_split_budget", "restarts", "iter_limit", "num_type", "trace", "time_limit"]);
+        let unset: Vec<&str> = crate::lang::run::within(&p, || all().filter(|&i| var(i).kind != VarKind::Pass && get(i) == INF).map(|i| var(i).name).collect());
+        assert_eq!(unset, ["rewrites", "bit_split_budget", "restarts", "iter_limit", "time_limit"]);
         let (cli, _, _) = crate::cli::parse(&crate::Cli::default(), None).unwrap();
-        let unset: Vec<&str> = crate::lang::run::within(&cli, || all().filter(|&i| get(i) == NONE && var(i).kind != VarKind::Pass).map(|i| var(i).name).collect());
-        assert_eq!(unset, ["rewrites", "bit_split_budget", "trace", "time_limit"], "-n, -m and -i set num_type, restarts and iter_limit");
-        assert_eq!(get(var_index("max_leaves").unwrap()), NONE, "outside a run every variable is none");
+        let unset: Vec<&str> = crate::lang::run::within(&cli, || all().filter(|&i| get(i) == INF && var(i).kind != VarKind::Pass).map(|i| var(i).name).collect());
+        assert_eq!(unset, ["rewrites", "bit_split_budget", "time_limit"], "-m and -i set restarts and iter_limit");
+        assert_eq!(get(var_index("max_leaves").unwrap()), INF, "outside a run every variable is inf");
     }
 
     #[test]
@@ -316,7 +322,7 @@ mod tests {
             let msg = format!("{name} is at most {cap}");
             assert!(include_str!("default.pipe").contains(&format!("(assert ({name} <= {cap}) \"{msg}\")")), "{name}");
             assert_eq!(prepass(&format!("{name}={cap}")), None, "{name}");
-            for bad in [(cap + 1).to_string(), "none".into()] {
+            for bad in [(cap + 1).to_string(), "inf".into()] {
                 assert_eq!(prepass(&format!("{name}={bad}")).as_deref(), Some(msg.as_str()), "{name}={bad}");
             }
         }
@@ -351,12 +357,12 @@ mod tests {
     #[test]
     fn time_limit_zero_is_a_deadline() {
         let at = |spec: &str| crate::lang::run::within(&Passes::parse(spec).unwrap(), || (get(DEADLINE), epoch_ns()));
-        assert_eq!(at("time_limit=none").0, NONE);
+        assert_eq!(at("time_limit=inf").0, INF);
         let (deadline, now) = at("time_limit=0");
-        assert!(deadline <= now, "0 is a deadline now");
+        assert!(deadline * 1_000_000 <= now, "0 is a deadline now");
         let (deadline, now) = at("time_limit=2000");
-        assert!(deadline > now + 1_000_000_000 && deadline <= now + 2_000_000_000);
-        assert_eq!(at("time_limit=1000 time_limit=none").0, NONE, "a later item wins");
+        assert!(deadline * 1_000_000 > now + 1_000_000_000 && deadline * 1_000_000 <= now + 2_000_000_000, "a deadline in ms of clock");
+        assert_eq!(at("time_limit=1000 time_limit=inf").0, INF, "a later item wins");
     }
 
     #[test]
@@ -372,8 +378,8 @@ mod tests {
         assert!(p.to_string().contains(" pre_unified=1 pre_no_wide=1 pre_split_bits=0"), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(parse_default(&Passes::default().polish().to_string()), Passes::default().polish());
-        let p = Passes::parse("rewrite=(memo rewrite (regions rewrite (best 1 (simba simba_steps) (poly_mba rewrite simba_steps))))").unwrap();
-        assert_eq!(p.rewrite().to_string(), "(memo rewrite (regions rewrite (best 1 (simba simba_steps) (poly_mba rewrite simba_steps))))");
+        let p = Passes::parse("rewrite=(memo \"rewrite\" (regions rewrite (best 1 (simba simba_steps) (poly_mba rewrite simba_steps))))").unwrap();
+        assert_eq!(p.rewrite().to_string(), "(memo \"rewrite\" (regions rewrite (best 1 (simba simba_steps) (poly_mba rewrite simba_steps))))");
         assert_eq!(parse_default(&Passes::default().simba().to_string()), Passes::default().simba());
         let p = Passes::parse("(def (by_parts) rewrite | tfunc) simba=(best 1 (clustered by_parts) (semi_linear rewrite))").unwrap();
         assert!(p.to_string().contains(" simba=(best 1 (clustered by_parts) (semi_linear rewrite))"), "{p}");
@@ -397,7 +403,7 @@ mod tests {
         let p = Passes::parse("split_runs=4 poly_builds=64").unwrap();
         assert!(p.to_string().contains(" split_runs=4 poly_builds=64 "));
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        assert_eq!(limit(Limit::SplitRuns), usize::MAX, "outside a run every variable is none");
+        assert_eq!(limit(Limit::SplitRuns), usize::MAX, "outside a run every variable is inf");
         let got = crate::lang::run::within(&p, || (limit(Limit::SplitRuns), limit(Limit::PolyBuilds), limit(Limit::SplitDepth)));
         assert_eq!(got, (4, 64, 2));
         assert_eq!(limit(Limit::SplitRuns), usize::MAX);
@@ -405,8 +411,8 @@ mod tests {
         assert_eq!(p.pipeline().to_string(), "lowbits | (best 2 rewrite ((off relate tfunc) | (rebuild rewrite))) | (fix 3 egglog) | polish_factor");
         assert_eq!((after_entry(&p, "keep"), after_entry(&p, "extra")), (1, 0));
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        let p = Passes::parse("pipeline=(smallest (fix restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog later))) | (if !(mixed main) (tag t (polish polish_steps)) id))").unwrap();
-        assert_eq!(p.pipeline().to_string(), "(smallest (fix restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog later))) | (if !(mixed main) (tag t (polish polish_steps))))");
+        let p = Passes::parse("pipeline=(fix restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog \"later\"))) | (if !(mixed main) (tag \"t\" (polish polish_steps)) id)").unwrap();
+        assert_eq!(p.pipeline().to_string(), "(fix restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog \"later\"))) | (if !(mixed main) (tag \"t\" (polish polish_steps)))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(parse_default(&Passes::default().pipeline().to_string()), Passes::default().pipeline());
         assert_eq!(Passes::parse(&format!("prepass={}", Passes::default().prepass())).unwrap().prepass(), Passes::default().prepass());
@@ -415,22 +421,22 @@ mod tests {
         assert_eq!(Passes::parse(&format!("{d:#}")).unwrap(), d);
         let p = Passes::parse("extra=0 prepass=lowbits | (if (mixed main) rewrite) # a comment\n| (polish polish_steps) keep=3;pipeline=(fix 2 (prepass prepass_steps) | egglog)").unwrap();
         assert_eq!((after_entry(&p, "extra"), after_entry(&p, "keep")), (0, 3));
-        assert_eq!(p.prepass(), parse_default("(seq lowbits (if (mixed main) rewrite id) (polish polish_steps))"));
-        assert_eq!(p.pipeline(), parse_default("(fix 2 (seq (prepass prepass_steps) egglog))"));
+        assert_eq!(p.prepass(), parse_default("lowbits | (if (mixed main) rewrite id) | (polish polish_steps)"));
+        assert_eq!(p.pipeline(), parse_default("(fix 2 ((prepass prepass_steps) | egglog))"));
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
-        let p = Passes::parse("prepass=(scope (save t) | (rewrites = unified_rewrites | semi_leaves = 2 | rewrite) | (filter (size < (size (main t)) || size <= (size (main t)) * 3 / 4 && !tiny)) | (cand pre_halve_input halve_input (seq t)))").unwrap();
-        assert_eq!(p.prepass().to_string(), "(scope (save t) | (rewrites = unified_rewrites | semi_leaves = 2 | rewrite) | (filter (size < (size (main t)) || size <= (size (main t)) * 3 / 4 && !tiny)) | (cand pre_halve_input halve_input (seq t)))");
+        let p = Passes::parse("prepass=(scope (save t) | (rewrites = unified_rewrites | semi_leaves = 2 | rewrite) | (filter (size < (size (main t)) || size <= (size (main t)) * 3 / 4 && !tiny)) | (cand pre_halve_input \"halve_input\" t))").unwrap();
+        assert_eq!(p.prepass().to_string(), "(scope (save t) | (rewrites = unified_rewrites | semi_leaves = 2 | rewrite) | (filter (size < (size (main t)) || size <= (size (main t)) * 3 / 4 && !tiny)) | (cand pre_halve_input \"halve_input\" t))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(Passes::default().check(), Ok(()));
         assert_eq!(Passes::default().polish(), parse_default(&polish(&crate::linear_mba::POLISH.map(|(n, _)| n))));
-        let p = Passes::parse("(let twice (fix 2 rewrite)) prepass=twice | (best 1 twice (simba simba_steps)) pipeline=(fix 1 first_round) | (polish polish_steps)").unwrap();
-        assert_eq!(p.prepass(), parse_default("(fix 2 rewrite) | (best 1 (fix 2 rewrite) (simba simba_steps))"));
+        let p = Passes::parse("(def @inline (twice) (fix 2 rewrite)) prepass=twice | (best 1 twice (simba simba_steps)) pipeline=(fix 1 (first_round id)) | (polish polish_steps)").unwrap();
+        assert_eq!(p.prepass().to_string(), "twice | (best 1 twice (simba simba_steps))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let dir = std::env::temp_dir().join(format!("eggy1-passes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.pipe");
         std::fs::write(&f, "# a file
-(let r2 rewrite | rewrite)
+(def @inline (r2) rewrite | rewrite)
 extra = 1
 times = extra + 1 # a new variable
 (def (prepass_steps)
@@ -439,10 +445,9 @@ times = extra + 1 # a new variable
         let (p, notes) = Passes::parse_noting(&format!("file={} keep=3", f.display())).unwrap();
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!((after_entry(&p, "extra"), after_entry(&p, "keep"), after_entry(&p, "times")), (1, 3, 2));
-        assert_eq!(show(&p.prepass()), "lowbits | rewrite | rewrite | (fix times rewrite)");
+        assert_eq!(show(&p.prepass()), "lowbits | r2 | (fix times rewrite)");
         assert!(p.to_string().contains(" extra=1 times = extra + 1 keep=3 "), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        assert!(Passes::parse("times=1").is_err(), "a variable of one parse is unknown in another");
         let bad = [
             ("off=relate\n", "off names a function or a definition"),
             ("lowbits | rewrite\n", "lowbits got 0 of its 1 argument, so it gives term->term; rewrite takes g:group"),
@@ -457,20 +462,19 @@ times = extra + 1 # a new variable
         }
         std::fs::write(&f, "unused_one = 3\nkep = 1\n").unwrap();
         let (_, notes) = Passes::parse_noting(&format!("file={}", f.display())).unwrap();
-        assert_eq!(notes, ["unused_one is defined and never read", "kep is defined and never read"]);
+        assert_eq!(notes, ["unused_one is defined and never read", "kep is defined and never read; did you mean keep?"]);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(Passes::default().warnings(), Vec::<String>::new());
         let mut prog = crate::lang::Program::new();
         prog.read(include_str!("default.pipe")).unwrap();
         let unused: Vec<String> = prog.finish().unwrap().1.into_iter().filter(|w| w.contains("never used")).collect();
         assert_eq!(unused, ["(def (simplify) ...) is never used: it runs only where a later item calls it"], "default.pipe uses its definitions but the one a program calls");
-        let p = Passes::parse("prepass=rewrite | time_limit = 500 | (relate rewrite) | time_limit = (size main)-1 * 2 | tfunc | time_limit = none | lowbits").unwrap();
-        assert_eq!(p.prepass().to_string(), "rewrite | time_limit = 500 | (relate rewrite) | time_limit = (size main) - 1 * 2 | tfunc | time_limit = none | lowbits");
+        let p = Passes::parse("prepass=rewrite | time_limit = 500 | (relate rewrite) | time_limit = (size main)-1 * 2 | tfunc | time_limit = inf | lowbits").unwrap();
+        assert_eq!(p.prepass().to_string(), "rewrite | time_limit = 500 | (relate rewrite) | time_limit = (size main) - 1 * 2 | tfunc | time_limit = inf | lowbits");
         assert_eq!(p, Passes::parse(&p.prepass().to_string().replace("rewrite |", "prepass=rewrite |")).unwrap());
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        let flat = Passes::parse("(let g (relate rewrite) | tfunc) (let h ((relate rewrite) | tfunc)) prepass=lowbits | g | (finish rewrite) rewrite=lowbits | h | (finish rewrite)").unwrap();
-        assert_eq!(flat.prepass().to_string(), "lowbits | (relate rewrite) | tfunc | (finish rewrite)");
-        assert_eq!(flat.rewrite().to_string(), "lowbits | ((relate rewrite) | tfunc) | (finish rewrite)");
+        let flat = Passes::parse("(def @inline (g) (relate rewrite) | tfunc) (def @inline (h) ((relate rewrite) | tfunc)) prepass=lowbits | g | (finish rewrite) rewrite=lowbits | h | (finish rewrite)").unwrap();
+        assert_eq!((flat.prepass().to_string(), flat.rewrite().to_string()), ("lowbits | g | (finish rewrite)".into(), "lowbits | h | (finish rewrite)".into()), "@inline calls as written");
         let p = Passes::parse("prepass=(off relate tfunc) | (on relate cut) | rewrite time_limit=500").unwrap();
         assert_eq!(p.prepass().to_string(), "(off relate tfunc) | (on relate cut) | rewrite");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
@@ -517,12 +521,12 @@ times = extra + 1 # a new variable
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert!(format!("{p:#}").contains("\n# (twice g:group) group\n(def (twice) rewrite | rewrite)\n"));
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
-        assert_eq!(Passes::parse("(def @inline (g) (relate rewrite) | tfunc) prepass=lowbits | g").unwrap(), Passes::parse("(let g (relate rewrite) | tfunc) prepass=lowbits | g").unwrap());
+        assert_eq!(Passes::parse("(def @inline (g) (relate rewrite) | tfunc) prepass=lowbits | g").unwrap(), Passes::parse("(def @inline (g) (relate rewrite) | tfunc) prepass=lowbits | g").unwrap());
     }
 
     #[test]
     fn explicit_parameters() {
-        let spec = "(def (f p:pipe g:group) g | p) (def (twice p g) (p (p g))) (def (big k g:group) (size (main g)) > k) prepass=(f rewrite) | (save t) | u = (twice (relate rewrite) t) | (if (big 3) (seq u))";
+        let spec = "(def (f p:group->group g:group) g | p) (def (twice p g) (p (p g))) (def (big k g:group) (size (main g)) > k) prepass=(f rewrite) | (save t) | u = (twice (relate rewrite) t) | (if (big 3) u)";
         let p = Passes::parse(spec).unwrap();
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
@@ -531,10 +535,10 @@ times = extra + 1 # a new variable
 
     #[test]
     fn pipelines_that_give_a_number() {
-        let spec = "(def (f) rewrite | main | size) (def (h g:group) g | lowbits | main | size > 3) (def @inline (k p:pipe g:group) g | p | (union id g)) prepass=split_runs = (rewrite | main | size) | (if ((t = rewrite | main | size) < f) (k (t | rewrite))) | (filter (h (lowbits | unshift)))";
+        let spec = "(def (f) rewrite | main | size) (def (h g:group) g | lowbits | main | size > 3) (def @inline (k p:group->group g:group) g | p | (union id g)) prepass=split_runs = (rewrite | main | size) | (if ((t = rewrite | main | size) < f) (k (t | rewrite))) | (filter (h (lowbits | unshift)))";
         let p = Passes::parse(spec).unwrap();
         let s = p.to_string();
-        for part in ["(def (f) rewrite | main | size)", "(def (h g:group) g | lowbits | main | size > 3)", "(def @inline (k p:pipe g:group) g | p | (union id g))", "split_runs = (rewrite | main | size)", "(if ((t = rewrite | main | size) < f) (k t | rewrite))", "(filter (h (lowbits | unshift)))"] {
+        for part in ["(def (f) rewrite | main | size)", "(def (h g:group) g | lowbits | main | size > 3)", "(def @inline (k p:group->group g:group) g | p | (union id g))", "split_runs = (rewrite | main | size)", "(if ((t = rewrite | main | size) < f) (k t | rewrite))", "(filter (h (lowbits | unshift)))"] {
             assert!(s.contains(part), "{part}: {s}");
         }
         assert_eq!(Passes::parse(&s).unwrap(), p);
@@ -543,37 +547,26 @@ times = extra + 1 # a new variable
 
     #[test]
     fn def_parameters() {
-        let spec = "(def (try_without name p) (best 1 p ((off name) | p))) (def (hold r:group p:pipe) p | (union id (seq r))) prepass=(try_without relate rewrite) | (save t) | (hold t (lowbits | rewrite))";
+        let spec = "(def (try_without p) (best 1 p ((off relate) | p))) (def (hold r:group p:group->group) p | (union id r)) prepass=(try_without rewrite) | (save t) | (hold t (lowbits | rewrite))";
         let p = Passes::parse(spec).unwrap();
-        assert_eq!(p.prepass().to_string(), "(try_without relate rewrite) | (save t) | (hold t lowbits | rewrite)");
-        let Pipe::Seq(steps) = &p.prepass() else { panic!() };
-        let Some((c, _)) = steps[0].call() else { panic!() };
-        assert_eq!(c.body.to_string(), "(best 1 p ((off relate) | p))", "a call has its name arguments in place");
+        assert_eq!(p.prepass().to_string(), "(try_without rewrite) | (save t) | (hold t lowbits | rewrite)");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert!(format!("{p:#}").contains("
-# (hold r:group p:pipe g:group) group
-(def (hold r:group p:pipe) p | (union id (seq r)))
+# (hold r:group p:group->group g:group) group
+(def (hold r:group p:group->group) p | (union id r))
 "), "{p:#}");
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
-        let inline = Passes::parse("(def @inline (g r:group p:pipe) p | (seq r)) prepass=(save t) | (g t rewrite) | (save u) | (g u (if ((size main) > 1) id))").unwrap();
-        assert_eq!(inline.prepass().to_string(), "(save t) | rewrite | (seq t) | (save u) | (if ((size main) > 1) id) | (seq u)", "an @inline body flat in the sequence");
-        let nested = Passes::parse("(def (g n q:pipe) (off n) | q) (def (h m p) (g m (p | (save x))) | (seq x)) prepass=(h tfunc rewrite)").unwrap();
-        let pre = nested.prepass();
-        let Some((h, _)) = pre.call() else { panic!() };
-        let Pipe::Seq(body) = &*h.body else { panic!() };
-        let Some((g, _)) = body[0].call() else { panic!() };
-        assert_eq!(g.body.to_string(), "(off tfunc) | q", "a name argument passed on is put in place in the inner call too");
+        let inline = Passes::parse("(def @inline (g r:group p:group->group) p | r) prepass=(save t) | (g t rewrite) | (save u) | (g u (if ((size main) > 1) id))").unwrap();
+        assert_eq!(inline.prepass().to_string(), "(save t) | (g t rewrite) | (save u) | (g u (if ((size main) > 1) id))", "an @inline call as written");
     }
 
     #[test]
     fn numeric_parameters() {
-        let spec = "(def (with_budget n p:pipe) rewrites = n | p) (def (if_small k p) (if ((size main) <= k) p)) (def (g q:pipe) q | rewrite)             (def (f n) (if_small (n * 2) (g ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))             (def @inline (lim n p:pipe) split_runs = n | p) (def @inline (lim2 n p:pipe) (split_runs = n | p))             prepass=(f 3) | (lim none id) | (lim2 ((size main) - 1) (with_budget 8 rewrite))";
+        let spec = "(def (with_budget n p:group->group) rewrites = n | p) (def (if_small k p) (if ((size main) <= k) p)) (def (g q:group->group) q | rewrite)             (def (f n) (if_small (n * 2) (g ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))             (def @inline (lim n p:group->group) split_runs = n | p) (def @inline (lim2 n p:group->group) (split_runs = n | p))             prepass=(f 3) | (lim inf id) | (lim2 ((size main) - 1) (with_budget 8 rewrite))";
         let p = Passes::parse(spec).unwrap();
-        assert_eq!(p.prepass().to_string(), "(f 3) | (lim none id) | (lim2 ((size main) - 1) (with_budget 8 rewrite))");
-        assert!(p.to_string().contains(" (def @inline (lim n p:pipe) split_runs = n | p) (def @inline (lim2 n p:pipe) (split_runs = n | p)) "), "{p}");
+        assert_eq!(p.prepass().to_string(), "(f 3) | (lim inf id) | (lim2 ((size main) - 1) (with_budget 8 rewrite))");
+        assert!(p.to_string().contains(" (def @inline (lim n p:group->group) split_runs = n | p) (def @inline (lim2 n p:group->group) split_runs = n | p) "), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap_or_else(|e| panic!("{e}: {p}")), p);
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
-        let plain = Passes::parse("(def @inline (g p:pipe) p | (relate rewrite)) prepass=(g rewrite)").unwrap();
-        assert!(plain.defs.len() == plain.default_defs, "an @inline function without a numeric parameter is expanded");
     }
 }

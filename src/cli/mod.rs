@@ -62,17 +62,18 @@ pub fn parse(cli: &Cli, statement: Option<&str>) -> Result<(Passes, Vec<String>,
 }
 
 /// The program text `text` on one line, its items separated by `; `.
-pub fn one_line(text: &str) -> String {
+pub fn comment_lines(text: &str) -> String {
     let mut items: Vec<String> = Vec::new();
     let mut depth = 0;
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+    for line in text.lines().map(|l| crate::lang::lexer::code_part(l).trim()).filter(|l| !l.is_empty()) {
         match items.last_mut() {
-            Some(last) if depth > 0 || last.ends_with('|') => *last = format!("{last} {line}"),
+            Some(last) if depth > 0 || last.ends_with('|') || line.starts_with('|') => *last = format!("{last} {line}"),
             _ => items.push(line.to_string()),
         }
         depth += crate::lang::lexer::depth_of(line);
     }
-    items.join("; ")
+    items.iter().map(|i| format!("# {i}
+")).collect()
 }
 
 /// `eggy1 run FILE`, `eggy1 run -e SOURCE` or `eggy1 run -` (the program from stdin): runs
@@ -141,7 +142,7 @@ pub fn run(args: &[String]) -> i32 {
 fn shown(v: &crate::lang::Value, ty: &str) -> String {
     use crate::lang::Value;
     match v {
-        Value::Num(u64::MAX) => "none".into(),
+        Value::Num(u64::MAX) => "inf".into(),
         Value::Num(n) => n.to_string(),
         Value::Text(t) => t.clone(),
         Value::Group(g) => g.iter().map(|c| crate::egglog_to_infix(c.term(), &|n| crate::norm_const(n, ty))).collect::<Vec<_>>().join("\n"),

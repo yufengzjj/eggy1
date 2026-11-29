@@ -150,10 +150,7 @@ impl Infer {
             It::Var(_) => "?".into(),
             It::Ty(t) => t.to_string(),
             It::Fn(a, b) if matches!(self.resolve(&a), It::Fn(..)) => format!("({})->{}", self.show(&a), self.show(&b)),
-            It::Fn(a, b) => match (self.resolve(&a), self.resolve(&b)) {
-                (It::Ty(Ty::Group), It::Ty(Ty::Group)) => "pipe".into(),
-                _ => format!("{}->{}", self.show(&a), self.show(&b)),
-            },
+            It::Fn(a, b) => format!("{}->{}", self.show(&a), self.show(&b)),
             It::Returned(f) => format!("({})", self.show(&f)),
             It::Tuple(ts) => format!("({})", ts.iter().map(|t| self.show(t)).collect::<Vec<_>>().join(", ")),
         }
@@ -262,6 +259,8 @@ impl Infer {
                 (a, b)
             }
             It::Fn(a, b) => (*a, *b),
+            It::Ty(Ty::Num) => return Ok(Flow::Num),
+            It::Ty(Ty::Text) => return Ok(Flow::Text),
             It::Ty(_) | It::Tuple(_) | It::Returned(_) => return Err(format!("parameter {n} is used as {} and as a step", self.show(&t))),
         };
         self.link(Infer::it_of(input), &a)?;

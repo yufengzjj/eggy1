@@ -40,13 +40,13 @@
 (import "default")
 (def (f g:group) (size (main g)) > (rewrite | size))
 
-# expect error: f: size takes t:term? and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: f: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
 
 # ---
 (import "default")
 (def @inline (f) rewrite | size)
 
-# expect error: def @inline (f): a function that gives a number is a run of its own, so it cannot be @inline or a let
+# expect error: def @inline (f): a function that gives a number is a run of its own, so it cannot be @inline
 
 # ---
 (import "default")
@@ -56,7 +56,7 @@
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | t = 1 | (seq t))
+(def (prepass_steps) (save t) | t = 1 | t)
 
 # expect error: t is a group variable, so it cannot hold a number: 1 gives a number
 
@@ -68,10 +68,10 @@
 
 # ---
 (import "default")
-(def (f p:pipe g:group) g | p)
+(def (f p:group->group g:group) g | p)
 (def (prepass_steps) (f id rewrite))
 
-# expect error: f takes 2 arguments; | gives the last: (f p:pipe g:group) group
+# expect error: f takes 2 arguments; | gives the last: (f p:group->group g:group) group
 
 # ---
 (import "default")
@@ -87,9 +87,9 @@
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | rewrite | (seq t))
+(def (prepass_steps) (save t) | rewrite | t)
 
-# expect warning: prepass_steps: (seq t) does not use its input; the value of the step before is dropped
+# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
@@ -98,7 +98,7 @@
 
 # ---
 (import "default")
-(def (f r) t = r | (seq t))
+(def (f r) t = r | t)
 (def (h r) (fix 2 r))
 (def (prepass_steps) (f rewrite) | (h id))
 

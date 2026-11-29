@@ -66,7 +66,7 @@ pub(crate) struct Head {
     pub(crate) timed: bool,
 }
 
-/// A definition item `(let NAME p)` or `(def ... (NAME ...) body)`.
+/// A definition item `(def ... (NAME ...) body)`.
 #[derive(Clone, Debug)]
 pub(crate) struct DefItem<'t> {
     pub(crate) head: Head,

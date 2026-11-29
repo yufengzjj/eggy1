@@ -1,20 +1,36 @@
-# Number functions give 0 on no elements, conditions are numbers, none is +infinity in arithmetic.
+# Number functions of a term are errors on no elements; conditions are numbers, inf is +infinity in arithmetic.
 (import "default")
 num_type = u32
-empty = ((parse "x") | none)
-empty | (print "on no elements:" (size main) (mul main) (vars main) (mixed main) (tiny main) (size (main empty)) (same (main empty) main) (any 1) (all 1))
-empty | (print "!tiny:" !(tiny main))
-empty | (print "a comparison compares the zeros:" ((size main) < (size (main empty)) + 1) ((size main) > (size (main empty))))
+e = ((parse "x") | empty)
 (print "a variable is read without elements too:" split_runs)
+(print "any and all on no elements:" (any 1 e) (all 1 e))
 sub = (parse "(x | y) - (x & y)")
-sub | main | (print "an empty group variable:" (size (main empty)) size)
+sub | main | (print "a term:" size (mixed main) !(tiny main))
 
-# expect stderr: on no elements: 0 0 0 0 0 0 0 0 0
-# expect stderr: !tiny: 1
-# expect stderr: a comparison compares the zeros: 1 0
 # expect stderr: a variable is read without elements too: 16
-# expect stderr: an empty group variable: 0 7
+# expect stderr: any and all on no elements: 0 0
+# expect stderr: a term: 7 0 1
 # expect value: group [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
+
+# ---
+(import "default")
+e = ((parse "x") | empty)
+e | (print (size main))
+
+# expect error: size takes a term; its input is an empty group
+
+# ---
+(import "default")
+e = ((parse "x") | empty)
+(parse "x") | main | (print (same (main e) main) (size (main e)))
+
+# expect error: size takes a term; its input is an empty group
+
+# ---
+(import "default")
+(parse "x") | main | (print (size (main u)))
+
+# expect error: the program reads group variable u before it is bound
 
 # ---
 (import "default")
@@ -23,23 +39,23 @@ x = (parse "x - y")
 m = (parse "x * (x * y)")
 m | main | (print (mul + 0) ((mul >= 1) + (vars == 2) * 4))
 x | main | (print !3 !!3 (2 && 5) (0 || 7) (vars * (mixed || 1)))
-m | main | (if mul none) | (save r) | (print "a number holds where it is not 0:" r)
-x | main | (if mul none) | (save r) | (print "(if mul none):" r)
+m | main | (if mul empty) | (save r) | (print "a number holds where it is not 0:" r)
+x | main | (if mul empty) | (save r) | (print "(if mul empty):" r)
 x | main | (fix (mul < 1) rewrite) | (filter (size == 5)) | (save r) | (print "a comparison counts as 1:" r)
 
 # expect stderr: 2 5
 # expect stderr: 0 1 1 1 2
 # expect stderr: a number holds where it is not 0: 
-# expect stderr: (if mul none): (x - y)
+# expect stderr: (if mul empty): (x - y)
 # expect stderr: a comparison counts as 1: 
 # expect value: group []
 
 # ---
 (import "default")
-(print (none + 1) (1 + none) (none * 0) (none - 1) (0 - none) (none - none) (3 - 5) (7 / 2) (5 / 0) (5 / none) (none / 2))
-(print (18446744073709551614 + 1) (4294967296 * 4294967296) (none > 18446744073709551614) (none == none) (!none))
-(print (none != split_runs) (rewrites + 0) (rewrites == none))
+(print (inf + 1) (1 + inf) (inf * 0) (inf - 1) (0 - inf) (inf - inf) (3 - 5) (7 / 2) (5 / 0) (5 / inf) (inf / 2))
+(print (18446744073709551614 + 1) (4294967296 * 4294967296) (inf > 18446744073709551614) (inf == inf) (!inf))
+(print (inf != split_runs) (rewrites + 0) (rewrites == inf))
 
-# expect stderr: none none none none 0 0 0 3 none 0 none
-# expect stderr: none none 1 1 0
-# expect stderr: 1 none 1
+# expect stderr: inf inf inf inf 0 0 0 3 inf 0 inf
+# expect stderr: inf inf 1 1 0
+# expect stderr: 1 inf 1

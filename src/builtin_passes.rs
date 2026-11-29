@@ -12,6 +12,7 @@ use crate::lang::types::Ty;
 use crate::linear_mba::{Ctx, GIVEN};
 use crate::passes::Passes;
 use crate::rust_vars::{Limit, limit, num_type};
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -75,11 +76,20 @@ pub(crate) const IMPLS: &[(&str, Impl)] = &[
 /// The input features of `stats::shape` that conditions compare (`mul >= 4`).
 pub const FEATURES: [&str; 8] = ["size", "vars", "depth", "mul", "bitconst", "arith_in_bit", "shift", "div"];
 
-/// The name a step is counted as: `egglog/LABEL` for `(egglog LABEL)`, else its function's.
-pub fn step_name(f: &str, args: &[Pipe]) -> String {
-    match args {
-        [Pipe::Name(l)] if f == "egglog" => format!("egglog/{l}"),
-        _ => f.to_string(),
+/// The text argument `a` of a call written in the run `lex`: a string literal, a text
+/// parameter's or text variable's value.
+pub(crate) fn text_arg<'p>(a: &'p Pipe, lex: Option<&Rc<Lex>>) -> Cow<'p, str> {
+    match a {
+        Pipe::Text(t) => Cow::Borrowed(t),
+        Pipe::Var(Slot::Param(i, _)) => match lex.and_then(|l| l.frame.as_ref()).map(|f| &f.values[*i]) {
+            Some(Value::Text(t)) => Cow::Owned(t.clone()),
+            _ => unreachable!("a text parameter outside the body of its function"),
+        },
+        Pipe::Var(Slot::Local(n, _)) => match lex.and_then(|l| l.regs.borrow().get(n).cloned()) {
+            Some(Value::Text(t)) => Cow::Owned(t),
+            _ => Cow::Borrowed(""),
+        },
+        a => unreachable!("{a:?} is a text only a run gives"),
     }
 }
 
@@ -145,7 +155,7 @@ thread_local! {
 
 /// Starts a program on this thread: no limit, no cut, no egglog round timed yet.
 pub fn start() {
-    crate::lang::vars::set(crate::rust_vars::DEADLINE, crate::lang::vars::NONE);
+    crate::lang::vars::set(crate::rust_vars::DEADLINE, crate::lang::vars::INF);
     CUT.with(|c| c.set(false));
     LAST_ROUND.with(|r| r.set(0.0));
 }
@@ -202,7 +212,7 @@ fn used(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Result<Value, crate::Error>
 
 pub(crate) fn tag(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     let [n, p] = args else { unreachable!() };
-    let name = name(n);
+    let name = &env.text_of(n, &set)?;
     let clock = std::time::Instant::now();
     let before = set.first().cloned();
     let mut out = go(p, set, env)?;
@@ -223,7 +233,7 @@ pub(crate) fn tag(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
 
 pub(crate) fn origin(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     let [n, p] = args else { unreachable!() };
-    let name = name(n);
+    let name = &env.text_of(n, &set)?;
     let clock = std::time::Instant::now();
     let out = go(p, set, env)?;
     stats::add(&format!("pre/{name}/made"), stats::since(clock));
@@ -298,7 +308,7 @@ pub(crate) fn count_won(out: &[Cand], set: &[Cand], env: &Env) {
 }
 
 /// A function of the language that a pass runs on parts of its term: the argument of a
-/// parameter such as `sub` in `(relate sub:pipe t:term) term`, resolved where the pass is
+/// parameter such as `sub` in `(relate sub:group->group t:term) term`, resolved where the pass is
 /// called.
 pub(crate) struct Sub<'a> {
     /// Tells functions apart in memo keys: the definition run, or the term written; `None` for
@@ -402,7 +412,7 @@ impl<'a> Sub<'a> {
 
     fn run_body(&self, set: Vec<Cand>, env: &Env) -> Steps {
         if let Body::Partial(c) = &self.body {
-            return env.run_closure(c, crate::lang::eval::In::Own(set), false).map(|v| match v {
+            return env.run_closure(c, crate::lang::eval::In::Own(set), &crate::lang::types::Ty::Group).map(|v| match v {
                 Value::Group(g) => g,
                 _ => Vec::new(),
             });
@@ -479,7 +489,7 @@ impl<'a> Sub<'a> {
 /// The function arguments of a call of a pass over one term, and the name it is counted as:
 /// its name argument where its first parameter is a name (`memo`), else its own.
 pub(crate) struct Fns<'a> {
-    pub(crate) name: &'a str,
+    pub(crate) name: Cow<'a, str>,
     /// In order; no pass takes more than two (`poly_mba`).
     subs: [Option<Sub<'a>>; 2],
 }
@@ -487,9 +497,13 @@ pub(crate) struct Fns<'a> {
 impl<'a> Fns<'a> {
     pub(crate) fn new(b: &Builtin, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Passes) -> Fns<'a> {
         let name = match (b.sig.params.first(), args.first()) {
-            (Some(p), Some(a)) if p.ty == Ty::Name => crate::lang::builtins::name(a),
-            _ => b.name,
+            (Some(p), Some(a)) if p.ty == Ty::Text => text_arg(a, lex),
+            _ => Cow::Borrowed(b.name),
         };
+        Fns::named(b, args, lex, passes, name)
+    }
+
+    fn named(b: &Builtin, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Passes, name: Cow<'a, str>) -> Fns<'a> {
         let mut subs = [None, None];
         let fns = args.iter().enumerate().filter(|(i, _)| b.sig.param(*i).ty.is_step());
         for (s, (_, a)) in subs.iter_mut().zip(fns) {
@@ -500,7 +514,15 @@ impl<'a> Fns<'a> {
 
     /// `new` for a call in the run `env`.
     pub(crate) fn of(b: &Builtin, args: &'a [Pipe], env: &Env<'a>) -> Fns<'a> {
-        Fns::new(b, args, Some(&env.lex.borrow()), env.passes)
+        let name = match (b.sig.params.first(), args.first()) {
+            (Some(p), Some(Pipe::Text(t))) if p.ty == Ty::Text => Cow::Borrowed(t.as_str()),
+            (Some(p), Some(a)) if p.ty == Ty::Text => Cow::Owned(env.text_of(a, &[]).unwrap_or_else(|e| {
+                crate::lang::eval::fail(&e);
+                String::new()
+            })),
+            _ => Cow::Borrowed(b.name),
+        };
+        Fns::named(b, args, Some(&env.lex.borrow()), env.passes, name)
     }
 
     /// The function argument `i`, counted among the function parameters.
@@ -519,7 +541,7 @@ pub(crate) fn with_fns<R>(names: &[&str], f: impl FnOnce(&[Sub]) -> R) -> R {
     f(&subs)
 }
 
-/// The polish `args[0]` on `c` alone, as a run of its own (its group variables, `smallest`),
+/// The polish `args[0]` on `c` alone, as a run of its own (its group variables),
 /// when it makes it smaller.
 pub(crate) fn polish_one(args: &[Pipe], c: &Cand, env: &Env) -> Option<Cand> {
     let f = Sub::of(&args[0], env);
@@ -647,7 +669,10 @@ fn parse_text(s: &str, _: &Env) -> Steps {
 
 pub(crate) fn egglog(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     let Some(main) = set.first() else { return Ok(set) };
-    let name = step_name("egglog", args);
+    let name = match args.first() {
+        Some(l) => format!("egglog/{}", env.text_of(l, &set)?),
+        None => "egglog".to_string(),
+    };
     if past_deadline(LAST_ROUND.with(|r| r.get()), env) {
         return Ok(set);
     }

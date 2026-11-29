@@ -31,7 +31,7 @@ show
 (import "default")
 (parse "x") | show
 
-# expect error: show takes t:term? and gives text; its input here is a group: write the element, as in (show main) or (show (index i r))
+# expect error: show takes t:term and gives text; its input here is a group: write the element, as in (show main) or (show (index i r))
 
 # ---
 (size (main t))
@@ -53,4 +53,4 @@ num_type = u7
 (import "default")
 (parse "x") | (fix 2 show)
 
-# expect error: show gives a text, not a group: (show t:term?) text; a text ends a top-level statement, as in (parse "x + y") | show, or is the input of parse
+# expect error: show gives a text, not a group: (show t:term) text

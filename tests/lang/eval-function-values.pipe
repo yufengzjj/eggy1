@@ -30,8 +30,8 @@ sub | c9 | (save r) | (print "(f8 9):" r)
 sub | c10 | (save r) | (print "a built-in without its input is a function value:" r)
 (def (c11) main | f:term->term = (rewrite_top rewrite) | f)
 sub | c11 | (save r) | (print "and can be stored:" r)
-(def (with_budget n p:pipe) rewrites = n | p)
-(def (app p:pipe g:group) g | p)
+(def (with_budget n p:group->group) rewrites = n | p)
+(def (app p:group->group g:group) g | p)
 (def (c12) main | (app (with_budget 0 rewrite)) | (app (with_budget 8 rewrite)))
 sub | c12 | (save r) | (print "a def without its last argument:" r)
 (def (big k g:group) (size (main g)) > k)
@@ -69,14 +69,14 @@ sub | c16 | (save r) | (print "(pick (vars main)):" r)
 (def (when c:group->num p) (if (c > 5) p))
 (def (prepass_steps) (when size rewrite))
 
-# expect error: prepass_steps: size takes t:term? and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+# expect error: prepass_steps: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
 
 # ---
 (import "default")
 (def (each f:term->term g:group) g | f)
 (def (prepass_steps) main | (each (best 1 rewrite)))
 
-# expect error: each takes f:term->term: (each f:term->term g:group) group; (best 1 rewrite) is pipe
+# expect error: each takes f:term->term: (each f:term->term g:group) group; (best 1 rewrite) is group->group
 
 # ---
 (import "default")
@@ -101,7 +101,7 @@ sub | c16 | (save r) | (print "(pick (vars main)):" r)
 (import "default")
 (def (prepass_steps) main | f:term->term = (best 1 rewrite))
 
-# expect error: f holds term->term; (best 1 rewrite) is pipe
+# expect error: f holds term->term; (best 1 rewrite) is group->group
 
 # ---
 (import "default")
@@ -143,4 +143,4 @@ sub | c16 | (save r) | (print "(pick (vars main)):" r)
 (import "default")
 (def (f p) (filter p) | (best 1 p))
 
-# expect error: parameter p is used as term->num and as pipe
+# expect error: parameter p is used as term->num and as group->group

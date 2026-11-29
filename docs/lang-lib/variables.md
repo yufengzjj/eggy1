@@ -4,13 +4,13 @@
 
 ## 1. 开关
 
-每个内部 pass 是一个开关变量，值为 0 时它被关掉：在一串步骤里返回输入，作为 alternative 时不给出形式。不赋值就是开着的（`none` 算开）。pass 的开关由 `src/builtins.pipe` 里 `extern` 的属性 `@switch` 定义（同名的开关）；`poly_masked`、`semi_*` 不是函数，是 `poly_mba`、`semi_linear` 里的步骤，它们的开关和其他全局变量一样在 `default.pipe` 里定义（`semi_bit_split = 1`），Rust 的变量表把它们标成开关，启动时检查都定义了。Rust 代码按开关名记统计（`pass/semi_shapes`）。全部开关：
+每个内部 pass 是一个开关变量，值为 0 时它被关掉：在一串步骤里返回输入，作为 alternative 时不给出形式。不赋值就是开着的（没赋值时是 `inf`，算开）。pass 的开关由 `src/builtins.pipe` 里 `extern` 的属性 `@switch` 定义（同名的开关）；`poly_masked`、`semi_*` 不是函数，是 `poly_mba`、`semi_linear` 里的步骤，它们的开关和其他全局变量一样在 `default.pipe` 里定义（`semi_bit_split = 1`），Rust 的变量表把它们标成开关，启动时检查都定义了。Rust 代码按开关名记统计（`pass/semi_shapes`）。全部开关：
 
 `lowbits unshift tfunc_whole relate tfunc unify_operands recombine cut_products shifted_xor simplify_rebuilt cluster_regions simba small_blocks wide_blocks poly_mba poly_masked rebuild_values common_multiple related_leaves one_wide_term semi_linear drop_unused clustered peel peel_clustered semi_grouped semi_peel_grouped semi_shapes semi_pairs semi_peel_shapes semi_split semi_scaled semi_bit_split semi_short_consts`
 
 `default.pipe` 关掉的是 `semi_peel_shapes`（定义成 `semi_peel_shapes = 0`），其余步骤的开关定义成 1。
 
-**预处理各种重建的开关**：`pre_unified pre_no_wide pre_split_bits pre_halve_first pre_over_products pre_over_const_bitwise pre_over_shared_bitwise pre_halve_input pre_unclustered`，在 `default.pipe` 里定义成 1，只有默认 `prepass` 读：`(cand pre_unified unified p)` 在 `pre_unified` 为 0 时不造这种重建（《[化简库的内置函数](builtins.md)》 第 3 节）。`--passes` 的 `pre=`、`pre+=`、`pre-=` 是对它们赋值的简写（《[命令行和 --passes](../cli.md)》 第 2 节）。`first`、`no_wide_abstracted` 两种没有开关（写成 `(cand 1 ...)`）。
+**预处理各种重建的开关**：`pre_unified pre_no_wide pre_split_bits pre_halve_first pre_over_products pre_over_const_bitwise pre_over_shared_bitwise pre_halve_input pre_unclustered`，在 `default.pipe` 里定义成 1，只有默认 `prepass` 读：`(cand pre_unified "unified" p)` 在 `pre_unified` 为 0 时不造这种重建（《[化简库的内置函数](builtins.md)》 第 3 节）。`--passes` 的 `pre=`、`pre+=`、`pre-=` 是对它们赋值的简写（《[命令行和 --passes](../cli.md)》 第 2 节）。`first`、`no_wide_abstracted` 两种没有开关（写成 `(cand 1 ...)`）。
 
 其他开关：
 
@@ -25,23 +25,23 @@
 
 | 名字 | 默认 | 含义 |
 |---|---|---|
-| `restarts` | 来自 `-m` | 总轮数；默认 `pipeline` 写 `(fix_then (restarts - 1) later ...)`，因为第一轮单独写出。程序没给时它和 `iter_limit` 是 `none` |
+| `restarts` | 来自 `-m` | 总轮数；默认 `pipeline` 写 `(fix_then (restarts - 1) later ...)`，因为第一轮单独写出。程序没给时它和 `iter_limit` 是 `inf` |
 | `iter_limit` | 来自 `-i` | 每轮 egglog 重复调度几次 |
-| `keep` | 2 | 预处理保留几个重建；读出时至少是 1（`keep = 0` 读作 1） |
+| `keep` | 2 | 预处理保留几个重建（`(best keep id)`；`best` 至少保留一个，所以 `keep = 0` 也留一个） |
 | `extra` | 2 | 预处理还在改变结果时，额外跑几轮 |
 | `printed` | 2 | 从打印结果再跑几轮（0 不跑）；默认 `pipeline` 写 `(fix (printed - 1) later)` |
 | `match_limit` | 64 | back-off 调度：一条规则每次运行最多匹配几次，超过就被禁用；下一轮 egglog 起生效 |
 | `ban_length` | 3 | back-off 调度：被禁用的规则先停几次运行；下一轮 egglog 起生效 |
-| `num_type` | 来自 `-n`（`none` 读作 `i64`） | 数值类型，值是类型名（《[管线语言](../lang/README.md)》 第 1.1 节） |
-| `trace` | 来自 `--trace`（`none` 是关） | 把预处理的各个重建和每轮的大小写到 stderr |
+| `num_type` | 来自 `-n`（`default.pipe` 定义成 `i64`） | 数值类型，值是类型名（《[管线语言](../lang/README.md)》 第 1.2 节） |
+| `trace` | 来自 `--trace`（`default.pipe` 定义成 0，关） | 把预处理的各个重建和每轮的大小写到 stderr |
 
 ## 3. 预算与时限
 
 | 名字 | 默认 | 含义 |
 |---|---|---|
-| `rewrites` | `none` | 剩下的未缓存 `rewrite` 调用次数，用完后 `rewrite` 原样返回（《[变量与作用域](../lang/variables.md)》 第 1 节） |
-| `bit_split_budget` | `none` | 剩下的 `bit_split` 拆分对数；每个 `cand` 设成 `cand_bit_splits`（默认管线读的限值，Rust 不读） |
-| `time_limit` | `none` | 截止时刻，赋值时从此刻起计毫秒（《[变量与作用域](../lang/variables.md)》 第 3 节）。bench 用 `-t` 乘以它的 `--time-limit` 比例（默认 0.8）设置，比例为 0 时传 `none`；写在 `--passes` 里的在它之后，所以优先。`time_limit = 0` 是 0 毫秒，立即到期 |
+| `rewrites` | `inf` | 剩下的未缓存 `rewrite` 调用次数，用完后 `rewrite` 原样返回（《[变量与作用域](../lang/variables.md)》 第 1 节） |
+| `bit_split_budget` | `inf` | 剩下的 `bit_split` 拆分对数；每个 `cand` 设成 `cand_bit_splits`（默认管线读的限值，Rust 不读） |
+| `time_limit` | `inf` | 截止时刻，`clock` 的毫秒（《[变量与作用域](../lang/variables.md)》 第 3 节）：`time_limit = clock + 2000`。`--passes time_limit=MS` 写成 `time_limit = clock + (MS)`。bench 用 `-t` 乘以它的 `--time-limit` 比例（默认 0.8）作 `time_limit=MS` 传给子进程，比例为 0 时传 `inf`；写在 `--passes` 里的在它之后，所以优先。`time_limit = 0` 是已经过去的截止时刻 |
 
 ## 4. 限值
 

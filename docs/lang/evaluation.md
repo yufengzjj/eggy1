@@ -24,7 +24,7 @@ t = (parse "x + 0")
 写出的参数加上输入填不满参数时，这一步的值是剩下参数的函数值（部分应用，第 8 节）：
 
 ```
-(parse "x") | (fix 3)     # 函数值 pipe->group：3 填 n，输入填 g，剩下 p
+(parse "x") | (fix 3)     # 函数值 (group->group)->group：3 填 n，输入填 g，剩下 p
 ```
 
 ```
@@ -130,26 +130,30 @@ t = (parse "x + 0")
 ```
 
 ```
-(parse "x + y") | size     # size takes t:term? and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
+(parse "x + y") | size     # size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
 ```
 
 没有隐式的"取第一个元素"：要第一个元素写 `main`（或 `(index i r)`），之后这一步给出一个项。
 
-反过来，一个项送进输入是 `group` 的函数时，是只含它的组；`term?` 的 none 是空组。`term?` 也可以给要 `term` 的地方：none 时不调用，数值函数得 0。
+反过来，一个项送进输入是 `group` 的函数时，是只含它的组；`term?` 的 none 是空组。`term?` 也可以给要 `term` 的地方，解析时不报错：none 时单项 pass 不调用（结果是空组）；数值函数和文本函数（`size`、`mixed`、`show`……）报运行时错误 `size takes a term; its input is an empty group`。要处理空组的地方显式写，如 `(if (any 1) ...)`、`((any 1) && (size main) < k)`。
 
 ```
 (parse "x") | (union id (parse "y")) | main | (union id (parse "z"))   # [x, z]
 ```
 
 ```
-(parse "x") | none | main | (print size) | (union id (parse "z"))      # 写 0，给出 [z]
+(parse "x") | empty | main | (print (any 1)) | (union id (parse "z"))  # 写 0，给出 [z]
 ```
 
-这条规则在解析时检查（`src/lang/flow.rs`），运行时没有额外的开销。
+```
+(parse "x") | empty | main | lowbits                                  # []
+```
+
+组和元素怎样相接在解析时检查（`src/lang/flow.rs`），运行时没有额外的开销；none 交给数值函数和文本函数的错误在运行时报。
 
 ## 4. 单独写的函数
 
-不带括号、不带参数写出的函数名（内置函数、`def`、`let` 一样），按它所在的位置解读，解析时就定：
+不带括号、不带参数写出的函数名（内置函数和 `def` 一样），按它所在的位置解读，解析时就定：
 
 1. 位置要函数类型时，是函数值：`(filter small)`、`f:term->num = size`、元组传给 `fs:(term->num, num)` 的参数，在程序顶层也是。
 2. 位置能接它的结果、这一步有输入、它又只差输入（没有别的要写的参数）时，用在这一步的输入上，求值。
@@ -167,8 +171,13 @@ t = (parse "x + 0")
 ```
 
 ```
+(def (sz t:term) (size t))                    # (sz t:term) num：只差输入 t
+(parse "x + y") | (filter (sz < 5)) | main | sz    # 规则 2：条件里用在每个元素上，最后一步给出 3
+```
+
+```
 (def (under k) size <= k)
-(print size under)                     # 规则 3，没有输入：写 (size t:term?) num (under k:num t:term) num
+(print size under)                     # 规则 3，没有输入：写 (size t:term) num (under k:num t:term) num
 (parse "x") | main | (print under)     # 规则 3，under 还少 k：写 (under k:num t:term) num
 ```
 
@@ -176,9 +185,9 @@ t = (parse "x + 0")
 size + 1      # 规则 4：size has no input here: the top level of the program starts with none; ...
 ```
 
-求值时照常按第 3 节相接：`(parse "x") | (print size)` 里 `size` 拿到一个组，报 `size takes t:term? and gives num; its input here is a group ...`。
+求值时照常按第 3 节相接：`(parse "x") | (print size)` 里 `size` 拿到一个组，报 `size takes t:term and gives num; its input here is a group ...`。
 
-步骤位置上单独写的函数没法求值时（顶层开头没有输入，或者它还少别的参数）是它的函数值（第 8 节）：顶层开头单独写 `rewrite`、`show`、`size` 是函数值，`(parse "x") | main | fix` 是 `num->pipe->group`。函数值不能存进没写类型的变量：`t = rewrite` 在顶层开头报 `rewrite gives pipe, a function value: a variable holds one where its type is written, as in t:pipe = ...`。表达式的位置（数、`term->num`、`group->num` 的参数）仍按规则 4：`(filter under)` 报 `under needs parentheses: (under ...); (under k:num t:term) num`。
+步骤位置上单独写的函数没法求值时（顶层开头没有输入，或者它还少别的参数）是它的函数值（第 8 节）：顶层开头单独写 `rewrite`、`show`、`size` 是函数值，`(parse "x") | main | fix` 是 `num->(group->group)->group`。参数都写了、只差输入的调用也一样：顶层开头的 `(rewrite_top rewrite)` 是 `term->term` 的函数值，`(print (fix 2 rewrite) (h 4))`（`(def (h n g:group) ...)`）写 `group->group group->group`。函数值不能存进没写类型的变量：`t = rewrite` 在顶层开头报 `rewrite gives group->group, a function value: a variable holds one where its type is written, as in t:group->group = ...`。表达式的位置（数、`term->num`、`group->num` 的参数）仍按规则 4：`(filter under)` 报 `under needs parentheses: (under ...); (under k:num t:term) num`。
 
 **`any` 位置**（`print` 的 `x:any...`）接所有的值（数、文本、组、元组）和函数值。单独写的函数由规则 2、3 定：有输入时求值，写出结果；求不了值时写它的签名。括号里的写法按它给出的东西读：给出组的调用（也包括写了输入的调用）、括号里的管线给出组，表达式给出数。函数变量写它的名字和类型（`f:term->num`）。
 
@@ -207,7 +216,7 @@ t | main | (if (size > 1) (print "one term after main"))               # 写 one
 
 ```
 t = ((parse "x + y") | (union id (parse "x")))
-t | (if (size > 1) none)     # size takes t:term? and gives num; its input here is a group ...
+t | (if (size > 1) empty)    # size takes t:term and gives num; its input here is a group ...
 ```
 
 函数体是读隐式输入的表达式的 `def`（`(def (under k) size <= k)`），像内置的数值函数那样取输入，见《[函数定义](functions.md)》 第 8 节。
@@ -216,14 +225,14 @@ t | (if (size > 1) none)     # size takes t:term? and gives num; its input here 
 
 程序的顶层语句连成**一条序列**，依次是它的步骤。
 
-- **开头没有输入**（不是空组）。在还没有值的时候写一个读输入的步骤或调用，检查时报 `... has no input here: the top level of the program starts with none; ...`：
+- **开头没有输入**（不是空组）。在还没有值的时候，要数或项的地方写了读输入的函数（`(print (size main))`、`(minimal)`、`(h)`），检查时报 `... has no input here: the top level of the program starts with none; ...`；写在步骤位置、只差输入的调用是函数值（第 4 节）：
 
   ```
   (print "hello")                  # 写 hello，程序没有值
   ```
 
   ```
-  (rewrite_top rewrite)            # rewrite_top has no input here: ...
+  (rewrite_top rewrite)            # 参数都写了、只差输入：term->term 的函数值，是程序的值
   ```
 
   单独写的函数名和函数变量在这里是函数值（第 8 节）：`rewrite` 单独一条语句时是程序的值；`size | double` 报 `size got 0 of its 1 argument, so it gives term->num; double takes n:num`。
@@ -278,52 +287,52 @@ t | (if (size > 1) none)     # size takes t:term? and gives num; its input here 
 
 **规则**：每一步都求值。写出的参数从左往右填参数，这一步的输入填最后一个参数；填不满时，这一步的值是剩下的参数组成的**函数值**，剩下的参数保持原来的顺序。这个值照常往下传，只有下一步接不上时才报错。
 
-- `(def (f1 x:num p:pipe g:group) g | p | (print x))`：`a | (f1 3)` 里 3 填 `x`，`a` 填 `g`，给出 `pipe->group`；`a | f1` 给出 `num->pipe->group`；顶层开头没有输入时 `(f1 3)` 给出 `pipe->group->group`（写作 `pipe->pipe`：两个参数 `pipe` 和 `group`，给出 `group`）。
-- 内置函数一样：`(parse "x") | (fix 2)` 是 `pipe->group`；`(if mixed)` 少了 `a`，可选的 `b` 不写就是不写，给出 `pipe->group`。
-- 名字参数（`(tag NAME p)` 的 `NAME`）、内置函数按名字读的组参数（`(save r)` 的 `r`）、`TYPE...` 的参数在解析时就要写出，不能留给函数值；少写它们仍按个数报错。表达式的位置（数值函数的参数、条件）也照旧，不做部分应用。
-- 管线可以以函数值结束（顶层语句、括号里的管线、`def` 的函数体），程序的值也可以是函数值；函数值只能存进写了类型的局部变量（`k:pipe->group = ((parse "x") | (fix 2))`）。
+- `(def (f1 x:num p:group->group g:group) g | p | (print x))`：`a | (f1 3)` 里 3 填 `x`，`a` 填 `g`，给出 `(group->group)->group`；`a | f1` 给出 `num->(group->group)->group`；顶层开头没有输入时 `(f1 3)` 给出 `(group->group)->group->group`（两个参数 `group->group` 和 `group`，给出 `group`）。
+- 内置函数一样：`(parse "x") | (fix 2)` 是 `(group->group)->group`；`(if mixed)` 少了 `a`，可选的 `b` 不写就是不写，给出 `(group->group)->group`。
+- 内置函数按名字读的组参数（`(save r)` 的 `r`）、`TYPE...` 的参数在解析时就要写出，不能留给函数值；少写它们仍按个数报错。表达式的位置（数值函数的参数、条件）不做部分应用。
+- 管线可以以函数值结束（顶层语句、括号里的管线、`def` 的函数体），程序的值也可以是函数值；函数值只能存进写了类型的局部变量（`k:(group->group)->group = ((parse "x") | (fix 2))`）。
 
-**函数类型**有任意个参数，每个参数可以是数、项、组、文本、元组或函数，结果可以是这些或 `term?`：`num->pipe->group`、`text->group`、`(num, num)->num`、`(text->group)->group`。参数的个数是类型的一部分：`A->B->C` 取 `A` 和 `B` 两个参数，给出 `C`；结果是函数时写在括号里，`A->(B->C)` 只取 `A`，给出 `B->C` 的函数值。两者是不同的类型，不能互相给。
+**函数类型**有任意个参数，每个参数可以是数、项、组、文本、元组或函数，结果可以是这些或 `term?`：`num->(group->group)->group`、`text->group`、`(num, num)->num`、`(text->group)->group`。参数的个数是类型的一部分：`A->B->C` 取 `A` 和 `B` 两个参数，给出 `C`；结果是函数时写在括号里，`A->(B->C)` 只取 `A`，给出 `B->C` 的函数值。两者是不同的类型，不能互相给。
 
-**给出函数值的 `def`**：函数体给出函数值时，这个值就是函数的结果，签名的结果写成那个函数类型。`(def (f1 x:num p:pipe g:group) g | p | (print x))` 之后：
+**给出函数值的 `def`**：函数体给出函数值时，这个值就是函数的结果，签名的结果写成那个函数类型。`(def (f1 x:num p:group->group g:group) g | p | (print x))` 之后：
 
-- `(def (h x) (f1 x))` 的签名是 `(h x:num g:group) pipe->group`，类型是 `num->group->(pipe->group)`；`a | (h 5)` 给出 `pipe->group`。
-- `(def (h2 g:group) g | (f1 3))` 的类型是 `group->(pipe->group)`；`a | h2` 填 `h2` 自己的最后一个参数 `g`，给出 `pipe->group`；`a | h` 填 `h` 的 `g`，给出 `num->(pipe->group)`。
-- 得到的函数值照同样的规则再用：`(def (use3 f:num->(pipe->group)) (f 9) | use)` 里 `(f 9)` 填满 `f` 的参数，给出 `pipe->group`，交给 `use`。
-- 这样的 `def` 是自己的一次运行，不能是 `@inline` 或 `let`（`a function that gives a function value is a run of its own ...`），也不能带 `@timed`。
-- 写类型时照样加括号：`k:num->group->(pipe->group) = h`、`(def (use6 f:group->(pipe->group) g:group) ...)`；签名、`print` 和报错里写出的类型也带着括号，读回来是同一个类型。
+- `(def (h x) (f1 x))` 的签名是 `(h x:num g:group) (group->group)->group`，类型是 `num->group->((group->group)->group)`；`a | (h 5)` 给出 `(group->group)->group`。
+- `(def (h2 g:group) g | (f1 3))` 的类型是 `group->((group->group)->group)`；`a | h2` 填 `h2` 自己的最后一个参数 `g`，给出 `(group->group)->group`；`a | h` 填 `h` 的 `g`，给出 `num->((group->group)->group)`。
+- 得到的函数值照同样的规则再用：`(def (use3 f:num->((group->group)->group)) (f 9) | use)` 里 `(f 9)` 填满 `f` 的参数，给出 `(group->group)->group`，交给 `use`。
+- 这样的 `def` 是自己的一次运行，不能是 `@inline`（`a function that gives a function value is a run of its own, so it cannot be @inline`），也不能带 `@timed`。
+- 写类型时照样加括号：`k:num->group->((group->group)->group) = h`、`(def (use6 f:group->((group->group)->group) g:group) ...)`；签名、`print` 和报错里写出的类型也带着括号，读回来是同一个类型。
 
 **怎样用函数值**，规则和调用函数一样：
 
-- 下一步的输入接它：`(parse "x + 0") | (f1 3) | f2`，`f2` 的最后一个参数是 `h:pipe->group`。
-- 带参数调用存函数值的参数或变量：`(h drop_identities)`；参数从左填，少写时这一步的输入填最后一个，还剩的就是新的函数值：`k:pipe->group->group = (h 2)` 给 `h:num->pipe->group->group` 填了 `num`，`(parse "x + 0") | (k drop_identities)` 再填 `pipe`，输入填最后的 `group`，这才调用 `f1`。
-- 传给函数类型的参数：`(call2 f1)`、`(call2 (f1))`，`call2` 取 `h:num->pipe->group->group`。这种参数位置（参数不止一个，参数不是项和组，或者结果是函数）没有隐含的输入，写的就是那个函数值；只取一个项或组、结果不是函数的函数类型（`pipe`、`term->num`）照第 5 节读成对输入的函数。
+- 下一步的输入接它：`(parse "x + 0") | (f1 3) | f2`，`f2` 的最后一个参数是 `h:(group->group)->group`。
+- 带参数调用存函数值的参数或变量：`(h drop_identities)`；参数从左填，少写时这一步的输入填最后一个，还剩的就是新的函数值：`k:(group->group)->group->group = (h 2)` 给 `h:num->(group->group)->group->group` 填了 `num`，`(parse "x + 0") | (k drop_identities)` 再填 `group->group`，输入填最后的 `group`，这才调用 `f1`。
+- 传给函数类型的参数：`(call2 f1)`、`(call2 (f1))`，`call2` 取 `h:num->(group->group)->group->group`。这种参数位置（参数不止一个，参数不是项和组，或者结果是函数）没有隐含的输入，写的就是那个函数值；只取一个项或组、结果不是函数的函数类型（`group->group`、`term->num`）照第 5 节读成对输入的函数。
 - 单独写在步骤位置时，输入填最后一个参数：`x | h`。
 
 **接不上时**报错写明那次调用给了几个参数：
 
 ```
-(def (f1 x:num p:pipe g:group) g | p | (print x))
+(def (f1 x:num p:group->group g:group) g | p | (print x))
 (def (f2 g:group) g)
-(parse "x") | (f1 3) | f2     # f1 got 2 of its 3 arguments, so it gives pipe->group; f2 takes g:group
+(parse "x") | (f1 3) | f2     # f1 got 2 of its 3 arguments, so it gives (group->group)->group; f2 takes g:group
 ```
 
 `def` 给出的函数值接不上时，报的类型带着括号；参数个数不同的函数类型也接不上：
 
 ```
 (def (h x) (f1 x))
-(parse "x") | h | f2          # h got 1 of its 2 arguments, so it gives num->(pipe->group); f2 takes g:group
-(parse "x") | (h 1) | f2      # (h 1) gives pipe->group; f2 takes g:group
-w:num->group->pipe->group = h # w holds num->group->pipe->group; h is num->group->(pipe->group)
+(parse "x") | h | f2          # h got 1 of its 2 arguments, so it gives num->((group->group)->group); f2 takes g:group
+(parse "x") | (h 1) | f2      # (h 1) gives (group->group)->group; f2 takes g:group
+w:num->group->(group->group)->group = h   # w holds num->group->(group->group)->group; h is num->group->((group->group)->group)
 ```
 
 ```
-(parse "x") | (best 1 fix)    # fix got 1 of its 3 arguments, so it gives num->pipe->group; best takes p:pipe...
+(parse "x") | (best 1 fix)    # fix got 1 of its 3 arguments, so it gives num->(group->group)->group; best takes p:group->group...
 ```
 
 输入填的是最后一个参数，类型不对也报错：`parse | (mix 1 (2, 3))`（`mix` 的最后一个参数是元组）报 `parse got 0 of its 1 argument, so it gives text->group; mix takes t:(num, num)`。
 
-**推断**：没写类型的参数带着参数调用时（`(def (k h) (h 3 drop_identities))`），写出的参数就是它的全部参数，类型按写法定（数、文本、元组、组变量，步骤是 `pipe`），结果由这一步所在的位置定，所以 `h` 是 `num->pipe->group`；传给函数类型的参数时取那个参数的类型（`(def (k2 h) (call3 h))`，结果是函数的类型也一样：`(def (k6 f g:group) g | (use6 f))` 的 `f` 是 `group->(pipe->group)`）。
+**推断**：没写类型的参数带着参数调用时（`(def (k h) (h 3 drop_identities))`），写出的参数就是它的全部参数，类型按写法定（数、文本、元组、组变量，步骤是 `group->group`），结果由这一步所在的位置定，所以 `h` 是 `num->(group->group)->group`；传给函数类型的参数时取那个参数的类型（`(def (k2 h) (call3 h))`，结果是函数的类型也一样：`(def (k6 f g:group) g | (use6 f))` 的 `f` 是 `group->((group->group)->group)`）。
 
 **运行时**：函数值是"一次调用加上已经填了的参数"（`eval::Closure`，填了的参数在它的 `Lex::given` 里）。参数都填上时，调用读 `Slot::Given(k)` 取第 `k` 个参数，直接传值，不经过任何变量。一个元组或函数值作为下一步调用的最后一个参数时也这样直接传。
 
