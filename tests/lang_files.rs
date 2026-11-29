@@ -52,9 +52,10 @@ fn shown(v: &Value) -> String {
         Value::Num(u64::MAX) => "inf".into(),
         Value::Num(n) => n.to_string(),
         Value::Text(t) => t.clone(),
-        Value::List(g) => format!("[{}]", g.iter().map(|c| eggy1::cand::of(c).term()).collect::<Vec<_>>().join(", ")),
+        Value::List(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
         Value::Fn(_) => "function".into(),
-        Value::Foreign(o) => o.show(),
+        Value::Foreign(_) => eggy1::cand::of(v).term().to_string(),
+        Value::None => "none".into(),
         Value::Tuple(vs) => format!("({})", vs.iter().map(shown).collect::<Vec<_>>().join(", ")),
     }
 }

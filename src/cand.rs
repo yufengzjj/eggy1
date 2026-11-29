@@ -1,6 +1,7 @@
 //! The terms the pipelines run on, the element type of the language's lists.
 
 use crate::eval::{Term, parse, show, size};
+use crate::lang::Value;
 use crate::lang::value::{Foreign, Obj};
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -42,22 +43,22 @@ impl Foreign for Cand {
 }
 
 impl Cand {
-    pub fn new(text: &str, origin: &'static str) -> Obj {
-        Obj::new(Cand { forms: Rc::new(Forms { text: OnceCell::from(text.to_string()), ..Default::default() }), origin })
+    pub fn new(text: &str, origin: &'static str) -> Value {
+        element(Cand { forms: Rc::new(Forms { text: OnceCell::from(text.to_string()), ..Default::default() }), origin })
     }
 
-    pub(crate) fn named(tree: Term, origin: &'static str) -> Obj {
-        Obj::new(Cand { forms: Rc::new(Forms { tree: OnceCell::from(tree), ..Default::default() }), origin })
+    pub(crate) fn named(tree: Term, origin: &'static str) -> Value {
+        element(Cand { forms: Rc::new(Forms { tree: OnceCell::from(tree), ..Default::default() }), origin })
     }
 
     /// `tree` made from `from` by a pass.
-    pub(crate) fn of(tree: Term, from: &Obj) -> Obj {
+    pub(crate) fn of(tree: Term, from: &Value) -> Value {
         Cand::named(tree, of(from).origin)
     }
 
     /// The same term with the origin `origin`.
-    pub(crate) fn with_origin(&self, origin: &'static str) -> Obj {
-        Obj::new(Cand { forms: self.forms.clone(), origin })
+    pub(crate) fn with_origin(&self, origin: &'static str) -> Value {
+        element(Cand { forms: self.forms.clone(), origin })
     }
 
     /// The egglog text.
@@ -81,16 +82,24 @@ impl Cand {
     }
 }
 
-/// The term an element of a list is.
-#[inline]
-pub fn of(o: &Obj) -> &Cand {
-    o.get::<Cand>().expect("a list holds terms")
+fn element(c: Cand) -> Value {
+    Value::Foreign(Obj::new(c))
 }
 
-/// The tree of the element `o`, taken without a copy where nothing else holds it.
-pub(crate) fn into_tree(o: Obj) -> Term {
-    let c = of(&o).clone();
-    drop(o);
+/// The term an element is.
+#[inline]
+pub fn of(v: &Value) -> &Cand {
+    match v {
+        Value::Foreign(o) => o.get::<Cand>(),
+        _ => None,
+    }
+    .expect("a list holds terms")
+}
+
+/// The tree of the element `v`, taken without a copy where nothing else holds it.
+pub(crate) fn into_tree(v: Value) -> Term {
+    let c = of(&v).clone();
+    drop(v);
     c.into_tree()
 }
 
@@ -108,8 +117,8 @@ pub(crate) fn intern(s: &str) -> &'static str {
 }
 
 /// `out` without repeats, the first of each kept.
-pub(crate) fn distinct(out: Vec<Obj>) -> Vec<Obj> {
-    let mut r: Vec<Obj> = Vec::with_capacity(out.len());
+pub(crate) fn distinct(out: Vec<Value>) -> Vec<Value> {
+    let mut r: Vec<Value> = Vec::with_capacity(out.len());
     for c in out {
         if !r.iter().any(|o| o.same(&c)) {
             r.push(c);
@@ -120,6 +129,6 @@ pub(crate) fn distinct(out: Vec<Obj>) -> Vec<Obj> {
 
 /// `out` without repeats, an element equal to one of `set` given as that one, so it keeps
 /// that one's origin.
-pub(crate) fn kept(out: Vec<Obj>, set: &[Obj]) -> Vec<Obj> {
+pub(crate) fn kept(out: Vec<Value>, set: &[Value]) -> Vec<Value> {
     distinct(out).into_iter().map(|c| set.iter().find(|s| s.same(&c)).cloned().unwrap_or(c)).collect()
 }

@@ -69,7 +69,7 @@ t | main | show
 (parse "x") | f
 
 # expect warning: f: (parse "y") does not use its input; the value of the step before is dropped
-# expect value: [(Var "y")]
+# expect value: (Var "y")
 
 # ---
 # 2.5 No warning after a print or an assignment that read the value.
@@ -78,7 +78,7 @@ t | main | show
 (parse "x") | f
 
 # expect stderr: 1
-# expect value: [(Var "y")]
+# expect value: (Var "y")
 
 # ---
 # 2.6 The next step does not take the value: a type error.
@@ -130,7 +130,7 @@ t | main | show
 (import "mba")
 (parse "x") | empty | main | lowbits
 
-# expect value: []
+# expect value: none
 
 # ---
 # 4. Rule 1: where a function type is wanted, the function value.
@@ -147,7 +147,7 @@ t | main | show
 (parse "x + y") | main | (print size h (size + 1) rewrite)
 
 # expect stderr: 3 4 4 [(x + y)]
-# expect value: [(Add (Var "x") (Var "y"))]
+# expect value: (Add (Var "x") (Var "y"))
 
 # ---
 # 4. Rule 3: a function value where one fits and it cannot be evaluated.
@@ -158,7 +158,7 @@ t | main | show
 
 # expect stderr: (size t:term) num (under k:num t:term) num
 # expect stderr: (under k:num t:term) num
-# expect value: [(Var "x")]
+# expect value: (Var "x")
 
 # ---
 # 4. Rule 4: an error where only a result fits.

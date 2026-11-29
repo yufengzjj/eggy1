@@ -10,7 +10,7 @@ sub | main | (print "a term:" size (mixed main) !(tiny main))
 # expect stderr: a variable is read without elements too: 16
 # expect stderr: any and all on no elements: 0 0
 # expect stderr: a term: 7 0 1
-# expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
+# expect value: (Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))
 
 # ---
 (import "mba")

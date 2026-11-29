@@ -115,8 +115,8 @@ impl Compiled {
 
 /// `p.prepass()` on `input` at width `w` (`signed` as in `linear_mba::Ctx`), after the program `p`.
 #[cfg(test)]
-pub(crate) fn prepass_of(p: &Compiled, input: crate::lang::value::Obj, w: u32, signed: Option<bool>) -> Result<Vec<crate::lang::value::Obj>, crate::lang::Error> {
-    crate::lang::run::within(p, || crate::lang::eval::run(&p.prepass(), vec![input.clone()], &crate::lang::eval::Env::with(p, w, signed, false)))
+pub(crate) fn prepass_of(p: &Compiled, input: crate::lang::Value, w: u32, signed: Option<bool>) -> Result<Vec<crate::lang::Value>, crate::lang::Error> {
+    crate::lang::run::within(p, || crate::lang::eval::run(&p.prepass(), crate::lang::Value::List(vec![input.clone()]), &crate::lang::eval::Env::with(p, w, signed, false)).map(crate::lang::Value::into_elems))
 }
 
 #[cfg(test)]
@@ -132,7 +132,7 @@ mod tests {
     use crate::lang::vars::{INF, ReadSet, VarKind, bind, epoch_ns, in_scope, kind, swap_read, var_index, var_names};
     use crate::rust_vars::{DEADLINE, INNER, INNER_VARS, Limit, RESTARTS, RUST_VARS, inner_index, is_off, limit, with_off};
 
-    fn x() -> crate::lang::value::Obj {
+    fn x() -> crate::lang::Value {
         crate::cand::Cand::new("(Sub (Var \"x\") (Var \"y\"))", "input")
     }
 
@@ -161,7 +161,7 @@ mod tests {
             in_scope(|| {
                 bind(inner_index("relate"), 1);
                 let env = crate::lang::eval::Env::with(&p, 64, None, false);
-                let r = crate::lang::eval::run(&parse("(if use_relate id empty)").unwrap(), vec![x()], &env).unwrap();
+                let r = crate::lang::eval::run(&parse("(if use_relate id empty)").unwrap(), crate::lang::Value::List(vec![x()]), &env).unwrap().into_elems();
                 assert_eq!(r.len(), 1, "a run inside the program keeps the bindings of its caller");
                 bind(inner_index("tfunc"), 0);
             });
@@ -240,7 +240,7 @@ mod tests {
             swap_read(ReadSet::EMPTY);
             let e = Pipe::global(var_index("memo_contexts").unwrap());
             let env = crate::lang::eval::Env::with(&p, 64, None, false);
-            crate::lang::eval::run(&Pipe::app("filter", vec![e]), vec![x()], &env).unwrap();
+            crate::lang::eval::run(&Pipe::app("filter", vec![e]), crate::lang::Value::List(vec![x()]), &env).unwrap();
             swap_read(ReadSet::EMPTY)
         });
         assert!(!r.ones().any(|i| i == var_index("memo_contexts").unwrap()), "a pipeline reading an UNREAD limit does not record it");
@@ -306,7 +306,7 @@ mod tests {
         let plain = Passes::default();
         crate::lang::run::within(&plain, || {
             assert_eq!(limit(Limit::LowbitsMaxTry), 256);
-            crate::lang::eval::run(&parse("lowbits_max_try = 1 | id").unwrap(), vec![t()], &crate::lang::eval::Env::with(&plain, 8, None, false)).unwrap();
+            crate::lang::eval::run(&parse("lowbits_max_try = 1 | id").unwrap(), crate::lang::Value::List(vec![t()]), &crate::lang::eval::Env::with(&plain, 8, None, false)).unwrap();
             assert_eq!(limit(Limit::LowbitsMaxTry), 256, "a run ends the bindings made in it");
         });
     }

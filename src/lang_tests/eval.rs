@@ -1,11 +1,15 @@
 use crate::lang::eval::*;
 use crate::cand::{self, Cand};
-use crate::lang::value::Obj;
 use crate::lang::ast::{Fun, Holds, Pipe, Slot};
 use crate::lang::vars::INF;
 use crate::passes::Passes;
 use crate::builtin_passes::past_deadline;
 use crate::lang::builtins::PRINTED;
+
+/// `p` on the list `set`.
+fn run_on(p: &Pipe, set: Vec<Value>, env: &Env) -> Result<Vec<Value>, crate::lang::Error> {
+    apply_arg(p, Value::List(set), env).map(Value::into_elems)
+}
 
 /// `s` parsed with the names `mba.pipe` defines, as a pipeline on one term.
 fn parse_default(s: &str) -> Pipe {
@@ -32,18 +36,18 @@ fn time_limit_ends_with_its_sequence() {
     let at = crate::lang::vars::var_index("time_limit").unwrap();
     let limit = |ms: Option<u64>| Pipe::assign(at, Pipe::Num(ms.unwrap_or(INF)));
     crate::rust_vars::in_default_run(|| {
-        go(&limit(Some(0)), vec![], &env).unwrap();
+        run_on(&limit(Some(0)), vec![], &env).unwrap();
         assert!(past_deadline(0.0, &env), "a deadline at 0 ms of clock is past");
         scoped(|| {
-            go(&limit(None), vec![], &env).unwrap();
+            run_on(&limit(None), vec![], &env).unwrap();
             assert!(past_deadline(0.0, &env), "a clear inside keeps the outer limit");
-            go(&limit(Some(100_000)), vec![], &env).unwrap();
+            run_on(&limit(Some(100_000)), vec![], &env).unwrap();
             assert!(past_deadline(0.0, &env), "an inner limit is never later than the outer one");
         });
         assert!(past_deadline(0.0, &env));
-        go(&limit(None), vec![], &env).unwrap();
+        run_on(&limit(None), vec![], &env).unwrap();
         assert!(!past_deadline(0.0, &env));
-        go(&limit(Some(0)), vec![], &env).unwrap();
+        run_on(&limit(Some(0)), vec![], &env).unwrap();
     });
     assert!(!past_deadline(0.0, &env), "a limit ends with its sequence");
 }
@@ -53,7 +57,7 @@ fn switches_reach_the_runs_started_inside() {
     crate::passes::mba_names();
     let passes = Passes::default();
     let env = Env::with(&passes, 32, None, false);
-    let step = |p: &str| go(&parse_default(p), vec![Cand::new("(Var \"x\")", "input")], &env).unwrap();
+    let step = |p: &str| run_on(&parse_default(p), vec![Cand::new("(Var \"x\")", "input")], &env).unwrap();
     use crate::rust_vars::is_off;
     crate::rust_vars::in_default_run(|| {
         step("use_tfunc = 0");
@@ -78,7 +82,7 @@ fn cand_is_defined_in_the_language() {
         let p = Passes::parse(&format!("prepass=main | {spec}")).unwrap();
         let env = Env::with(&p, 32, None, false);
         PRINTED.with(|l| l.borrow_mut().clear());
-        let out = crate::lang::run::within(&p, || go(&p.prepass(), vec![Cand::new(x, "input")], &env).unwrap());
+        let out = crate::lang::run::within(&p, || run_on(&p.prepass(), vec![Cand::new(x, "input")], &env).unwrap());
         (out.iter().map(|c| cand::of(c).origin.to_string()).collect::<Vec<_>>(), PRINTED.with(|l| l.take()))
     };
     assert_eq!(run("(cand pre_unified \"unified\" ((print bit_split_budget) | rewrite))"), (vec!["unified".to_string()], vec!["8".to_string()]), "origin n, bit_split_budget = cand_bit_splits inside");
@@ -103,7 +107,7 @@ fn run_settings_come_from_the_command_line() {
     let env = Env::with(&passes, 32, None, false);
     let extra = var_index("extra").unwrap();
     crate::lang::run::within(&passes, || {
-        go(&parse_default("extra = 0"), vec![Cand::new(x, "input")], &env).unwrap();
+        run_on(&parse_default("extra = 0"), vec![Cand::new(x, "input")], &env).unwrap();
         assert_eq!(get(extra), 0);
     });
     assert_eq!(get(extra), INF, "the bindings of the program end with it");
@@ -127,7 +131,7 @@ fn restarts_less_one_counts_the_later_rounds() {
     let count = &args[0];
     let rounds = |m: usize| {
         let cli = crate::Cli { max_restarts: m, ..Default::default() };
-        crate::lang::run::within(&crate::cli::parse(&cli, None).unwrap().0, || env.times(&count, &[input()]))
+        crate::lang::run::within(&crate::cli::parse(&cli, None).unwrap().0, || env.times(&count, &Value::List(vec![input()])))
     };
     for m in [0, 1, 2, 5] {
         assert_eq!(rounds(m), m.max(1) - 1, "-m {m}: the later rounds, as when restarts read as -m less 1");
@@ -139,7 +143,7 @@ fn steps_past_the_limit_are_counted() {
     crate::passes::mba_names();
     let passes = Passes::default();
     let env = Env::with(&passes, 32, None, false);
-    let step = |p: &str| go(&parse_default(p), vec![Cand::new("(Var \"x\")", "input")], &env).unwrap();
+    let step = |p: &str| run_on(&parse_default(p), vec![Cand::new("(Var \"x\")", "input")], &env).unwrap();
     crate::rust_vars::in_default_run(|| {
         step("rewrite | (time_limit = 0 | id)");
         assert_eq!(skips(), 0, "an untimed step past the limit runs");
@@ -153,10 +157,10 @@ fn steps_past_the_limit_are_counted() {
 const SUB: &str = "(Sub (Or (Var \"x\") (Var \"y\")) (And (Var \"x\") (Var \"y\")))";
 
 /// The elements `prepass` gives for `SUB` where `spec` defines it.
-fn prepass_of(spec: &str) -> Vec<Obj> {
+fn prepass_of(spec: &str) -> Vec<Value> {
     let passes = Passes::parse(spec).unwrap_or_else(|e| panic!("{spec}: {e}"));
     let env = Env::with(&passes, 32, None, false);
-    crate::rust_vars::in_default_run(|| go(&passes.prepass(), vec![Cand::new(SUB, "input")], &env).unwrap())
+    crate::rust_vars::in_default_run(|| run_on(&passes.prepass(), vec![Cand::new(SUB, "input")], &env).unwrap())
 }
 
 #[test]
@@ -183,7 +187,7 @@ fn none_as_a_count_is_no_limit() {
     let passes = Passes::default();
     let env = Env::with(&passes, 32, None, false);
     let Pipe::App(_, args) = crate::lang::elab::parse("(filter inf)").unwrap() else { unreachable!() };
-    crate::rust_vars::in_default_run(|| assert_eq!(env.times(&args[0], &[]), usize::MAX));
+    crate::rust_vars::in_default_run(|| assert_eq!(env.times(&args[0], &Value::List(Vec::new())), usize::MAX));
 }
 
 #[test]
@@ -192,8 +196,8 @@ fn time_limit_skips_only_timed_calls() {
     let passes = Passes::default();
     let x = "(Sub (Or (Var \"x\") (Var \"y\")) (And (Var \"x\") (Var \"y\")))";
     let env = Env::with(&passes, 32, None, false);
-    let step = |p: &str, set: Vec<Obj>| -> Vec<String> {
-        go(&parse_default(p), set, &env).unwrap().iter().map(|c| cand::of(c).term().to_string()).collect()
+    let step = |p: &str, set: Vec<Value>| -> Vec<String> {
+        run_on(&parse_default(p), set, &env).unwrap().iter().map(|c| cand::of(c).term().to_string()).collect()
     };
     let input = || vec![Cand::new(x, "input")];
     crate::rust_vars::in_default_run(|| {

@@ -9,7 +9,7 @@
 
 # expect stderr: (size t:term) num (under k:num t:term) num (big k:num g:[term]) num (f g:[term]) num (h t:term) num
 # expect stderr: 7 3 8 (under k:num t:term) num (big k:num g:[term]) num 3 8 1 1
-# expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
+# expect value: (Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))
 
 # ---
 # After a statement that gives a value, the next one has an input.
@@ -19,7 +19,7 @@
 (print size h)
 
 # expect stderr: 3 4
-# expect value: [(Add (Var "x") (Var "y"))]
+# expect value: (Add (Var "x") (Var "y"))
 
 # ---
 # In a def body the step has an input.
@@ -29,7 +29,7 @@
 (parse "x + y") | p
 
 # expect stderr: 3 4
-# expect value: [(Add (Var "x") (Var "y"))]
+# expect value: (Add (Var "x") (Var "y"))
 
 # ---
 # Where a function type is wanted, a function value: at the top level too.

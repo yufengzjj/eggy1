@@ -22,7 +22,7 @@ t | main | size | double
 (parse "x") | f
 
 # expect warning: f: (parse "y") does not use its input; the value of the step before is dropped
-# expect value: [(Var "y")]
+# expect value: (Var "y")
 
 # ---
 (import "mba")
@@ -30,7 +30,7 @@ t = (parse "x + y")
 t | main | show | parse | main | (print size)
 
 # expect stderr: 3
-# expect value: [(Add (Var "x") (Var "y"))]
+# expect value: (Add (Var "x") (Var "y"))
 
 # ---
 (import "mba")

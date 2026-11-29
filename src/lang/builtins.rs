@@ -6,11 +6,10 @@
 //! combinators, the operators, `print` and `assert`.
 
 use super::ast::{Fun, Holds, Pipe, Slot};
-use super::eval::{Env, In, Steps, Value, distinct, go};
+use super::eval::{Env, In, Steps, Value, apply_arg, distinct};
 use super::error::Error;
 use super::host;
 use super::types::{Kind, Param, Rep, Sig, Ty};
-use super::value::Obj;
 use super::vars::INF;
 use std::sync::{Arc, LazyLock};
 
@@ -302,10 +301,10 @@ pub(crate) fn sample(s: &Sig) -> String {
 pub(crate) enum Impl {
     /// Declared but not implemented, which parsing a call reports.
     Missing,
-    /// `[term] -> [term]`, with the call's arguments.
+    /// `[term] -> [term]`, with the call's arguments: the input as a list, the result made one.
     List(ListFn),
-    /// `term -> term` and `term -> term?`: on each element, `None` keeping it (`Kind::Each`) or
-    /// dropping it (`Kind::Alt`).
+    /// `term -> term` and `term -> term?`: on an element, or on each element of a list, `None`
+    /// keeping it (`Kind::Each`) or dropping it (`Kind::Alt`).
     Each(EachFn),
     /// `term -> [term]`: on each element, the result lists joined.
     Join(JoinFn),
@@ -316,21 +315,21 @@ pub(crate) enum Impl {
     Operator(Operator),
 }
 
-pub(crate) type ListFn = Arc<dyn Fn(&[Pipe], Vec<Obj>, &Env) -> Steps + Send + Sync>;
-pub(crate) type EachFn = Arc<dyn Fn(&[Pipe], &Obj, &Env) -> Result<Option<Obj>, Error> + Send + Sync>;
-pub(crate) type JoinFn = Arc<dyn Fn(&[Pipe], &Obj, &Env) -> Steps + Send + Sync>;
+pub(crate) type ListFn = Arc<dyn Fn(&[Pipe], Value, &Env) -> Steps + Send + Sync>;
+pub(crate) type EachFn = Arc<dyn Fn(&[Pipe], &Value, &Env) -> Result<Option<Value>, Error> + Send + Sync>;
+pub(crate) type JoinFn = Arc<dyn Fn(&[Pipe], &Value, &Env) -> Result<Vec<Value>, Error> + Send + Sync>;
 pub(crate) type ValueFn = Arc<dyn Fn(&[Pipe], In<'_>, &Env) -> Result<Value, Error> + Send + Sync>;
 
 impl Impl {
-    pub(crate) fn list(f: impl Fn(&[Pipe], Vec<Obj>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+    pub(crate) fn list(f: impl Fn(&[Pipe], Value, &Env) -> Steps + Send + Sync + 'static) -> Impl {
         Impl::List(Arc::new(f))
     }
 
-    pub(crate) fn each(f: impl Fn(&[Pipe], &Obj, &Env) -> Result<Option<Obj>, Error> + Send + Sync + 'static) -> Impl {
+    pub(crate) fn each(f: impl Fn(&[Pipe], &Value, &Env) -> Result<Option<Value>, Error> + Send + Sync + 'static) -> Impl {
         Impl::Each(Arc::new(f))
     }
 
-    pub(crate) fn join(f: impl Fn(&[Pipe], &Obj, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+    pub(crate) fn join(f: impl Fn(&[Pipe], &Value, &Env) -> Result<Vec<Value>, Error> + Send + Sync + 'static) -> Impl {
         Impl::Join(Arc::new(f))
     }
 
@@ -338,8 +337,8 @@ impl Impl {
         Impl::Value(Arc::new(f))
     }
 
-    pub(crate) fn num(f: impl Fn(&[Pipe], &[Obj], &Env) -> u64 + Send + Sync + 'static) -> Impl {
-        Impl::value(move |a, i, env| Ok(Value::Num(f(a, i.slice(), env))))
+    pub(crate) fn num(f: impl Fn(&[Pipe], &Value, &Env) -> u64 + Send + Sync + 'static) -> Impl {
+        Impl::value(move |a, i, env| Ok(Value::Num(f(a, i.get(), env))))
     }
 }
 
@@ -433,16 +432,16 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
     vec![
         ("pipe.union", Impl::list(union)),
         ("pipe.first", Impl::list(first)),
-        ("pipe.if", Impl::list(|a, set, env| go(if env.holds(&a[0], &set) { &a[1] } else { &a[2] }, set, env))),
+        ("pipe.if", Impl::list(|a, set, env| apply_arg(if env.holds(&a[0], &set) { &a[1] } else { &a[2] }, set, env))),
         ("pipe.id", Impl::list(|_, set, _| Ok(set))),
-        ("list.filter", Impl::list(|a, set, env| Ok(set.into_iter().filter(|x| env.holds(&a[0], std::slice::from_ref(x))).collect()))),
-        ("list.empty", Impl::list(|_, _, _| Ok(Vec::new()))),
-        ("list.distinct", Impl::list(|_, set, _| Ok(distinct(set)))),
-        ("list.any", Impl::num(|a, set, env| set.iter().any(|x| env.holds(&a[0], std::slice::from_ref(x))) as u64)),
-        ("list.all", Impl::num(|a, set, env| (!set.is_empty() && set.iter().all(|x| env.holds(&a[0], std::slice::from_ref(x)))) as u64)),
-        ("list.index", Impl::list(|a, set, env| {
-            let i = env.value(&a[0], &set);
-            Ok(usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| set.into_iter().nth(i)).into_iter().collect())
+        ("list.filter", Impl::list(|a, set, env| Ok(Value::List(set.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
+        ("list.empty", Impl::list(|_, _, _| Ok(Value::List(Vec::new())))),
+        ("list.distinct", Impl::list(|_, set, _| Ok(Value::List(distinct(set.into_elems()))))),
+        ("list.any", Impl::num(|a, set, env| set.elems().iter().any(|x| env.holds(&a[0], x)) as u64)),
+        ("list.all", Impl::num(|a, set, env| (!set.elems().is_empty() && set.elems().iter().all(|x| env.holds(&a[0], x))) as u64)),
+        ("list.index", Impl::value(|a, set, env| {
+            let i = env.value(&a[0], set.get());
+            Ok(usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| set.get().elems().get(i).cloned()).unwrap_or(Value::None))
         })),
         ("time.clock", Impl::num(|_, _, _| super::vars::epoch_ns() / 1_000_000)),
         ("io.assert", Impl::list(assert)),
@@ -525,33 +524,33 @@ impl Cmp {
     }
 }
 
-fn union(ps: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
+fn union(ps: &[Pipe], set: Value, env: &Env) -> Steps {
     let mut out = Vec::new();
     for p in ps {
-        out.extend(go(p, set.clone(), env)?);
+        out.extend(apply_arg(p, set.clone(), env)?.into_elems());
     }
-    Ok(out)
+    Ok(Value::List(out))
 }
 
-fn first(ps: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
+fn first(ps: &[Pipe], set: Value, env: &Env) -> Steps {
     for p in ps {
-        let out = go(p, set.clone(), env)?;
-        if !out.is_empty() && (out.len() != set.len() || out.iter().zip(&set).any(|(a, b)| !a.same(b))) {
+        let out = apply_arg(p, set.clone(), env)?;
+        let (o, s) = (out.elems(), set.elems());
+        if !o.is_empty() && (o.len() != s.len() || o.iter().zip(s).any(|(a, b)| !a.same(b))) {
             return Ok(out);
         }
     }
     Ok(set)
 }
 
-fn assert(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
+fn assert(args: &[Pipe], set: Value, env: &Env) -> Steps {
     if env.value(&args[0], &set) != 0 {
         return Ok(set);
     }
     Err(Error(env.text_of(&args[1], &set)?))
 }
 
-fn print(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
-    let infix = |g: &[Obj]| format!("[{}]", g.iter().map(Obj::show).collect::<Vec<_>>().join(", "));
+fn print(args: &[Pipe], set: Value, env: &Env) -> Steps {
     let show = |a: &Pipe| -> Result<String, Error> {
         Ok(match a {
             Pipe::Text(t) => t.clone(),
@@ -563,11 +562,10 @@ fn print(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
                 Pipe::App(Fun::Builtin(b), _) => b.sig.to_string(),
                 f => unreachable!("a function value is a def or a built-in: {f:?}"),
             },
-            Pipe::Var(Slot::Local(g, Holds::List)) => infix(&env.reg(g)),
+            Pipe::Var(Slot::Local(g, Holds::List)) => shown(&env.reg(g), None),
             a if let Some(t) = super::elab::gives_fn(a) => t.to_string(),
             a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?, super::ast::value_ty(a).as_ref()),
-            s if s.picks() => super::eval::go(s, set.clone(), env)?.iter().map(Obj::show).collect(),
-            s if super::flow::is_list_step(s) => infix(&super::eval::go(s, set.clone(), env)?),
+            s if s.picks() || super::flow::is_list_step(s) => shown(&apply_arg(s, set.clone(), env)?, None),
             e => match env.value(e, &set) {
                 INF => "inf".into(),
                 v => v.to_string(),
@@ -583,14 +581,15 @@ fn print(args: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     Ok(set)
 }
 
-/// The value `v` of type `ty` as `print` writes it: a list as `[a, b, ...]`, its elements and a
-/// foreign value as their type shows them, a function by its type, a tuple as `(a, b, ...)`.
+/// The value `v` of type `ty` as `print` writes it: a list as `[a, b, ...]`, an element as its
+/// type shows it, none as `none`, a function by its type, a tuple as `(a, b, ...)`.
 fn shown(v: &Value, ty: Option<&Ty>) -> String {
     match v {
         Value::Num(INF) => "inf".into(),
         Value::Num(n) => n.to_string(),
-        Value::List(g) => format!("[{}]", g.iter().map(Obj::show).collect::<Vec<_>>().join(", ")),
+        Value::List(g) => format!("[{}]", g.iter().map(|x| shown(x, None)).collect::<Vec<_>>().join(", ")),
         Value::Foreign(o) => o.show(),
+        Value::None => "none".into(),
         Value::Text(t) => t.clone(),
         Value::Fn(_) => ty.map_or_else(|| "function".into(), Ty::to_string),
         Value::Tuple(vs) => {

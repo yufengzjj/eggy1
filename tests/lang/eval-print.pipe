@@ -4,7 +4,7 @@ x3 = (parse "x + 253")
 r = (x3 | main | (assert (size == 3) "three"))
 (print r)
 
-# expect stderr: [(x + 0xfd)]
+# expect stderr: (x + 0xfd)
 
 # ---
 (import "mba")
@@ -15,7 +15,7 @@ r = (x3 | main | t = id | (print "size" size inf max_leaves (size * 2) t rewrite
 
 # expect stderr: size 3 inf 6 6 [(x + 0xfd)] [(x + 0xfd)]
 # expect stderr: [(x + 0xfd)]
-# expect stderr: print passes the list on: [(x + 0xfd)]
+# expect stderr: print passes the list on: (x + 0xfd)
 
 # ---
 (import "mba")
@@ -24,7 +24,7 @@ x3 = (parse "x + 253")
 x3 | main | t = id | (print t)
 
 # expect stderr: [(x - 3)]
-# expect value: [(Add (Var "x") (Num 253))]
+# expect value: (Add (Var "x") (Num 253))
 
 # ---
 (import "mba")
@@ -51,7 +51,7 @@ x3 = (parse "x + 253")
 x3 | main | (print repeat l k rewrite)
 
 # expect stderr: (repeat n:num p:[term]->[term] g:[term]) [term] [(x + 0xfd)] (k p:[term]->[term] g:[term]) [term] [(x + 0xfd)]
-# expect value: [(Add (Var "x") (Num 253))]
+# expect value: (Add (Var "x") (Num 253))
 
 # ---
 (import "mba")
@@ -59,7 +59,7 @@ x3 = (parse "x + 253")
 x3 | main | t = id | (print t) | (assert (size (main t)) "m")
 
 # expect stderr: [(x + 0xfd)]
-# expect value: [(Add (Var "x") (Num 253))]
+# expect value: (Add (Var "x") (Num 253))
 
 # ---
 # At the top-level start, before any value, a function written alone is a function value.

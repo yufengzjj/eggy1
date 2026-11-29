@@ -2,7 +2,7 @@
 //! its top-level steps run once, in order, as one sequence that starts with no input.
 
 use super::ast::{Holds, Pipe, Slot};
-use super::eval::{Env, Lex, StepKind, Value, clear_failed, failed, go, scoped, step_kind, step_on};
+use super::eval::{Env, Lex, StepKind, Value, apply_arg, clear_failed, failed, scoped, step, step_kind};
 use super::host::{self, NUM_TYPE, TRACE};
 use super::program::Compiled;
 use super::elab::parse_assign;
@@ -114,10 +114,10 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
     clear_failed();
     scoped(|| {
         let lex = Lex::new(None);
-        let mut set = Vec::new();
+        let mut set = Value::List(Vec::new());
         for (name, val) in globals {
-            let step = parse_assign(name, val)?;
-            set = go(&step, set, &top_env(p, &lex)).map_err(|e| e.to_string())?;
+            let assign = parse_assign(name, val)?;
+            set = apply_arg(&assign, set, &top_env(p, &lex)).map_err(|e| e.to_string())?;
         }
         let (mut env, mut at) = (top_env(p, &lex), settings());
         // The value the last step gave or passed on: none until a step gives one.
@@ -134,7 +134,7 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
                 }
                 _ => {
                     let had = value.is_some();
-                    let v = step_on(&t.pipe, value.take().unwrap_or(Value::List(Vec::new())), &env).map_err(|e| e.to_string())?;
+                    let v = step(&t.pipe, value.take().unwrap_or(Value::List(Vec::new())), &env).map_err(|e| e.to_string())?;
                     value = (had || step_kind(&t.pipe) != StepKind::Nothing).then_some(v);
                 }
             }
