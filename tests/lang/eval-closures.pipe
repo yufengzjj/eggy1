@@ -31,7 +31,7 @@ sub | c9 | r = id | (print "a def's assignment ends with its run:" r)
 # expect stderr: and writes the caller's: [(x ^ y)]
 # expect stderr: a parameter in an argument is the enclosing call's argument: [(x ^ y), ((x | y) - (x & y))]
 # expect stderr: a list parameter is the caller's list, by value: [(x ^ y)]
-# expect stderr: main | tfunc: [(x ^ y)]
+# expect stderr: main | tfunc: (x ^ y)
 # expect stderr: an @inline function shares the caller's list variables: [(x ^ y)]
 # expect stderr: and its sequence: [((x | y) - (x & y))]
 # expect stderr: a def's assignment ends with its run: []

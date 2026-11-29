@@ -92,13 +92,13 @@
 (import "mba")
 (def @inline (term.same) id)
 
-# expect error: def @inline (term.same): the name of a variable or function
+# expect error: def @inline (term.same): term has no same: a program defines new names only in its own module
 
 # ---
 (import "mba")
 (def @inline (term.same) id)
 
-# expect error: def @inline (term.same): the name of a variable or function
+# expect error: def @inline (term.same): term has no same: a program defines new names only in its own module
 
 # ---
 (import "mba")

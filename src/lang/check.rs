@@ -62,20 +62,17 @@ impl Compiled {
     /// What each step gives against what the next takes (`flow`) in the top-level steps; each
     /// function's body is checked where it is defined.
     fn check_flow(&self) -> Result<(), String> {
-        use super::flow::{Flow, expr, step};
+        use super::types::Ty;
         let cx = &mut super::infer::Infer::none();
-        let mut f = Flow::None;
-        for t in &self.program {
-            match t.gives {
-                Gives::Num | Gives::Text => {
-                    expr(cx, &t.pipe, f)?;
-                    f = if t.gives == Gives::Num { Flow::Num } else { Flow::Text };
-                }
+        let mut t = Ty::Nothing;
+        for top in &self.program {
+            match top.gives {
                 Gives::Fn => {}
-                _ => f = step(cx, &t.pipe, f)?,
+                _ => t = super::flow::step(cx, &top.pipe, &t)?,
             }
         }
-        Ok(())
+        cx.finish()?;
+        cx.check_eq()
     }
 
     /// Each function's body by name, with what it uses.
@@ -254,7 +251,13 @@ impl Uses {
             Pipe::Seq(ps) => self.seq(ps),
             // An `@inline` body is checked as written out where it is called.
             Pipe::App(Fun::Def(c), args) if c.def.inline => {
-                args.iter().zip(&c.def.params).for_each(|(a, p)| if p.ty.is_expr() { self.arg(|u| u.expr(a)) });
+                for (a, p) in args.iter().zip(&c.def.params) {
+                    match (a, &p.ty) {
+                        (a, t) if t.is_expr() => self.arg(|u| u.expr(a)),
+                        (Pipe::Var(Slot::Local(r, Holds::List)), t) if t.is_list() => self.read(r),
+                        _ => {}
+                    }
+                }
                 match c.def.timed {
                     true => self.arg(|u| u.walk(&expand(c, args))),
                     false => self.walk(&expand(c, args)),
@@ -266,6 +269,10 @@ impl Uses {
                 self.call_args(c, args);
             }
             Pipe::Var(Slot::Param(..)) => {}
+            Pipe::Apply(a) => match &a.head {
+                super::ast::Head::Value(f, args) if args.is_empty() => self.walk(f),
+                _ => self.expr(p),
+            },
             e => self.expr(e),
         }
     }
@@ -282,6 +289,7 @@ impl Uses {
 
     /// The steps `ps` of a sequence.
     fn seq(&mut self, ps: &[Pipe]) {
+        let written = ps;
         let flat: Vec<Pipe>;
         let ps = match ps.iter().any(|p| p.call().is_some_and(|(c, _)| c.def.inline && !c.def.timed)) {
             true => {
@@ -320,6 +328,14 @@ impl Uses {
             }
         }
         ps.iter().for_each(|p| self.walk(p));
+        // The list arguments of the `@inline` calls written out are read there.
+        for (c, args) in written.iter().filter_map(|p| p.call()).filter(|(c, _)| c.def.inline) {
+            for (a, p) in args.iter().zip(&c.def.params) {
+                if let (Pipe::Var(Slot::Local(r, Holds::List)), true) = (a, p.ty.is_list()) {
+                    self.seen(r);
+                }
+            }
+        }
         if let Some(a) = ps.last().filter(|p| binds(p)) {
             self.idle_assign.push(show(a));
         }
@@ -390,7 +406,7 @@ impl Uses {
         for (i, a) in args.iter().enumerate() {
             match (b.sig.param(i), a) {
                 (p, _) if p.ty.is_step() => self.repeated(a),
-                (p, Pipe::Name(r)) if p.ty == super::types::Ty::LIST => self.read(r),
+                (p, Pipe::Name(r)) if p.ty.is_list() => self.read(r),
                 _ => {}
             }
         }
@@ -567,11 +583,11 @@ fn uses_input(p: &Pipe) -> bool {
         }
         Pipe::Bind(Slot::Local(_, Holds::Fn(_)), _) => false,
         Pipe::Bind(_, e) => uses_input(e),
-        Pipe::App(Fun::Builtin(b), args) if b.sig.kind() == super::types::Kind::Effect => args.iter().any(uses_input),
+        Pipe::App(Fun::Builtin(b), args) if b.sig.gives_nothing() => args.iter().any(uses_input),
         Pipe::App(Fun::Op(..), args) => args.iter().any(uses_input),
         Pipe::App(Fun::Builtin(b), args) => match b.input_at(args) {
             Some(k) => uses_input(&args[k]),
-            None => b.sig.input.is_some() && (b.sig.kind() != super::types::Kind::FromText || args.is_empty()),
+            None => b.sig.input.is_some() && (!b.sig.from_text() || args.is_empty()),
         },
         Pipe::App(Fun::Def(c), args) => match args.get(c.def.params.len()) {
             Some(q) => uses_input(q),

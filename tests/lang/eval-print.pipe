@@ -13,8 +13,8 @@ x3 = (parse "x + 253")
 r = (x3 | main | t = id | (print "size" size inf max_leaves (size * 2) t rewrite) | (print t))
 (print "print passes the list on:" r)
 
-# expect stderr: size 3 inf 6 6 [(x + 0xfd)] [(x + 0xfd)]
-# expect stderr: [(x + 0xfd)]
+# expect stderr: size 3 inf 6 6 (x + 0xfd) [(x + 0xfd)]
+# expect stderr: (x + 0xfd)
 # expect stderr: print passes the list on: (x + 0xfd)
 
 # ---
@@ -23,7 +23,7 @@ mba.num_type = i8
 x3 = (parse "x + 253")
 x3 | main | t = id | (print t)
 
-# expect stderr: [(x - 3)]
+# expect stderr: (x - 3)
 # expect value: (Add (Var "x") (Num 253))
 
 # ---
@@ -50,7 +50,7 @@ x3 | main | f:term->num = size | (print f g) | g
 x3 = (parse "x + 253")
 x3 | main | (print repeat l k rewrite)
 
-# expect stderr: (repeat n:num p:[term]->[term] g:[term]) [term] [(x + 0xfd)] (k p:[term]->[term] g:[term]) [term] [(x + 0xfd)]
+# expect stderr: (repeat n:num p:[a]->[a] g:[a]) [a] [(x + 0xfd)] (k p:[term]->[term] g:[term]) [term] [(x + 0xfd)]
 # expect value: (Add (Var "x") (Num 253))
 
 # ---
@@ -58,7 +58,7 @@ x3 | main | (print repeat l k rewrite)
 x3 = (parse "x + 253")
 x3 | main | t = id | (print t) | (assert (size (main t)) "m")
 
-# expect stderr: [(x + 0xfd)]
+# expect stderr: (x + 0xfd)
 # expect value: (Add (Var "x") (Num 253))
 
 # ---
@@ -69,11 +69,11 @@ x3 | main | t = id | (print t) | (assert (size (main t)) "m")
 (def @inline (k p:[term]->[term]) p | rewrite)
 (print repeat l k rewrite g)
 
-# expect stderr: (repeat n:num p:[term]->[term] g:[term]) [term] (l g:[term]) [term] (k p:[term]->[term] g:[term]) [term] (rewrite g:[term]) [term] (g g:[term]) [term]
+# expect stderr: (repeat n:num p:[a]->[a] g:[a]) [a] (l g:[term]) [term] (k p:[term]->[term] g:[term]) [term] (rewrite g:[term]) [term] (g g:[a]) [a]
 
 # ---
 # A list is written in brackets, an element alone without.
 (parse "x + y") | t = (union id id) | (print t (main t) main (list.index 1 t) empty)
 
 # expect stderr: [(x + y), (x + y)] (x + y) (x + y) (x + y) []
-# expect value: [(Add (Var "x") (Var "y"))]
+# expect value: (Add (Var "x") (Var "y"))

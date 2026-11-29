@@ -15,7 +15,7 @@ use crate::passes::Passes;
 /// `s` parsed with the names `mba.pipe` defines (`rewrite`, `prepass_steps`, ...), as a
 /// pipeline on one term, where a function of a term reads it.
 fn parse(s: &str) -> Result<Pipe, String> {
-    parse_on(s, &crate::passes::DEFAULT.1, &mut Vec::new(), crate::lang::flow::Flow::One)
+    parse_on(s, &crate::passes::DEFAULT.1, &mut Vec::new(), crate::lang::types::Ty::term())
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn forms_and_conditions() {
         "(if (inf > (size main)) id id)",
         "(repeat (time_limit / 2 - ((mul main) < 1)) id)",
         "main | (if mixed id id)",
-        "main | (repeat size id)",
+        "main | (if size id id)",
     ] {
         let p = parse(ok).unwrap();
         assert_eq!(parse(&show(&p)).unwrap(), p, "{ok}: {}", show(&p));
@@ -273,7 +273,7 @@ fn operators_are_applications_of_builtins() {
     assert_eq!(gt.sig.kind(), Kind::Op);
     assert_eq!(ands[0], op(">", vec![op("+", vec![Pipe::app("size", vec![]), Pipe::Num(1)]), Pipe::Num(2)]));
     assert_eq!(show(&p), "(filter (size + 1 > 2 && !mixed || vars == 3))", "printed infix as written");
-    assert!(crate::lang::builtins::get("&&").unwrap().params[1].ty == Ty::Fn(Box::new(Ty::LIST), Box::new(Ty::Num)), "&& and || declare their later operands as functions of the input");
+    assert!(crate::lang::builtins::get("&&").unwrap().params[1].ty == Ty::func(Ty::Var(0), Ty::Num), "&& and || declare their later operands as functions of the input");
     assert!(parse("(+ 1 2)").is_err() && resolve("+").is_none(), "an operator is written infix only");
 }
 

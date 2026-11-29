@@ -1,0 +1,104 @@
+# A list holds values of any one type: a function of an element on a list gives the list of
+# its results, numbers, texts or tuples alike.
+(import "mba")
+two = ((parse "x + y") | (union id (parse "x")))
+(print (two | size) (two | show) (two | main | show))
+two | size
+
+# expect stderr: [3, 1] [(x + y), x] (x + y)
+# expect value: [3, 1]
+
+# ---
+# A def whose input is a number runs on each number of a list.
+(import "mba")
+(def (double n:num) n * 2)
+((parse "x + y") | (union id (parse "x"))) | size | double
+
+# expect value: [6, 2]
+
+# ---
+# A def that gives a tuple runs on each element: a list of tuples.
+(import "mba")
+(def (pair t:term) ((size t), t))
+(parse "x") | (union id (parse "y") id) | pair
+
+# expect value: [(1, (Var "x")), (1, (Var "y")), (1, (Var "x"))]
+
+# ---
+# distinct keeps the first of equal values of any type that compares.
+(import "mba")
+(print ((parse "x + y") | (union id (parse "x") id) | size | distinct))
+(print ((parse "x") | (union id id (parse "y")) | show | distinct))
+(def (pair t:term) ((size t), t))
+(parse "x") | (union id (parse "y") id) | pair | distinct
+
+# expect stderr: [3, 1]
+# expect stderr: [x, y]
+# expect value: [(1, (Var "x")), (1, (Var "y"))]
+
+# ---
+# A list of values that hold functions does not compare: distinct and first need values that do.
+(import "mba")
+(def (pk g:term->num t:term) (1, g))
+(parse "x") | (union id id) | (pk size) | distinct
+
+# expect error: distinct compares elements, and [(num, term->num)] holds functions, which are not compared
+
+# ---
+(import "mba")
+(def (pk g:term->num t:term) (1, g))
+(parse "x") | (union id id) | (pk size) | (first id)
+
+# expect error: first compares elements, and [(num, term->num)] holds functions, which are not compared
+
+# ---
+# An element where a list is taken is the list of it alone; none is the empty list.
+(import "mba")
+(print ((parse "x") | (union id lowbits)) ((parse "x") | (best 1 id)))
+(parse "x") | empty | main | (union id lowbits)
+
+# expect stderr: [x, x] [x]
+# expect value: []
+
+# ---
+# id gives what it is given: an element stays one.
+(import "mba")
+(parse "x") | (union id id) | main | id
+
+# expect value: (Var "x")
+
+# ---
+# An element or none (a?): a function of the element runs on it, none stays none.
+(import "mba")
+(print ((parse "x") | empty | main | lowbits))
+(parse "x") | main | lowbits
+
+# expect stderr: none
+# expect value: (Var "x")
+
+# ---
+# The type variables of a signature take the types of each call: filter of numbers.
+(import "mba")
+3 | (filter (size < 2))
+
+# expect error: size takes t:term; its input here is a number: (size t:term) num
+
+# ---
+(import "mba")
+((parse "x + y") | (union id (parse "x"))) | size | (filter (size < 2))
+
+# expect error: size takes t:term; its input here is a number: (size t:term) num
+
+# ---
+# A number list is filtered by a condition that reads no element.
+(import "mba")
+((parse "x + y") | (union id (parse "x"))) | size | (filter 1) | (any 1)
+
+# expect value: 1
+
+# ---
+# The signatures of the core functions, their type variables named in order.
+(import "mba")
+(print filter list.index distinct id union first if same main repeat_then)
+
+# expect stderr: (filter c:a->num l:[a]) [a] (list.index i:num l:[a]) a? (distinct l:[a]) [a] (id x:a) a (union p:[a]->[b]... l:[a]) [b] (first p:[a]->[a]... l:[a]) [a] (if c:a->num p:a->b q:a->b x:a) b (same r:a? x:a) num (main l:[a]) a? (repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a]

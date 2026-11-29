@@ -111,7 +111,7 @@ k:([term]->[term])->[term]->[term] = (h 2)
 (import "mba")
 (parse "x") | (best 1 repeat)
 
-# expect error: repeat got 1 of its 3 arguments, so it gives num->([term]->[term])->[term]; best takes p:[term]->[term]...
+# expect error: repeat got 1 of its 3 arguments, so it gives num->([a]->[a])->[a]; best takes p:[term]->[term]...
 
 # ---
 # The input fills the last parameter, which must take it.
@@ -119,7 +119,7 @@ k:([term]->[term])->[term]->[term] = (h 2)
 (def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 0 t)))
 parse | (mix 1 (2, 3))
 
-# expect error: parse got 0 of its 1 argument, so it gives text->[term]; mix takes t:(num, num)
+# expect error: parse got 0 of its 1 argument, so it gives text->term; mix takes t:(num, num)
 
 # ---
 # A def whose body gives a function value gives it: h takes x and its input and gives
@@ -228,7 +228,7 @@ w:num->[term]->([term]->[term])->[term] = h
 (import "mba")
 x = ((parse "x") | (repeat 2))
 
-# expect error: ((parse "x") | (repeat 2)) gives ([term]->[term])->[term], a function value: a variable holds one where its type is written, as in x:([term]->[term])->[term] = ...
+# expect error: ((parse "x") | (repeat 2)) gives ([a]->[a])->[a], a function value: a variable holds one where its type is written, as in x:([a]->[a])->[a] = ...
 
 # ---
 # Inference: a parameter called with arguments takes them in order, its result from where

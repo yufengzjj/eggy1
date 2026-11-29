@@ -17,7 +17,7 @@
 (def (f r:[term]) u = r | (u | id))
 (print f)
 
-# expect stderr: (f r:[term] g:[term]) [term]
+# expect stderr: (f r:[term] g:[a]) [term]
 
 # ---
 (import "mba")
@@ -38,7 +38,7 @@
 (import "mba")
 (def (f k:num) (if (size <= k) lowbits id))
 
-# expect error: f: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: def (f k): size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 # A list type is written [term]; group is no type.
@@ -49,7 +49,7 @@
 # ---
 (def (f g:[num]) g)
 
-# expect error: unknown type [num] of parameter g; known: num term [term] text, tuples (A, B) and A->B as in term->num
+# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
 
 # ---
 (def (f g:[term) g)

@@ -2,9 +2,9 @@
 //! and the calling kinds `Kind`.
 
 use std::fmt;
+use std::sync::Arc;
 
-/// The type of the elements of a list: a foreign type a library registers for them
-/// (`host::ELEMENTS`), written by its name.
+/// A foreign type a library registers for its values (`host::ELEMENTS`), written by its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Elem(u8);
 
@@ -22,90 +22,122 @@ impl Elem {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Num,
-    /// One element.
-    Term(Elem),
-    /// One element or none, only as a result.
-    MaybeTerm(Elem),
-    /// A list of elements of one type, `[E]`.
-    List(Elem),
     /// A string literal `"..."`.
     Text,
-    /// A value only formatted (`print`): a number, a text, a list, a tuple or a function.
+    /// A value only formatted (`print`): any value.
     Any,
+    /// A value of a type a library registers (`term`).
+    Foreign(Elem),
+    /// `[X]`: a list of values of one type.
+    List(Arc<Ty>),
+    /// `X?`: a value of `X` or none; never itself `Y?`.
+    Opt(Arc<Ty>),
+    /// A type variable: in a declaration, the letters by first appearance (`a` is 0); while a
+    /// pipeline is checked, a variable of the inference (`infer::Infer`).
+    Var(u32),
     /// `A->B`; `A->B->C` takes `A` and `B` and gives `C`.
-    Fn(Box<Ty>, Box<Ty>),
+    Fn(Arc<Ty>, Arc<Ty>),
     /// The result of a function type that is itself a function, `B->C` in `A->(B->C)`: the
     /// function takes `A` alone and gives that function value. Only as the result of `Fn`.
-    Returned(Box<Ty>),
+    Returned(Arc<Ty>),
     /// `(A, B, ...)`: a tuple of two or more values, each position of its own type.
-    Tuple(Box<[Ty]>),
+    Tuple(Arc<[Ty]>),
     /// The result of a function declared without one (`print`, `assert`): a step that gives it
     /// passes its input on.
     Nothing,
 }
 
 impl Ty {
-    /// The types of the host's element type, which every element, list and signature has
-    /// while no second library registers one.
-    pub const TERM: Ty = Ty::Term(Elem(0));
-    pub const MAYBE_TERM: Ty = Ty::MaybeTerm(Elem(0));
-    pub const LIST: Ty = Ty::List(Elem(0));
-
     const WORDS: [(&'static str, Ty); 3] = [("num", Ty::Num), ("text", Ty::Text), ("any", Ty::Any)];
 
-    /// The type a word names: one of `WORDS`, an element type, one with `?` after it, or
-    /// `[E]` of an element type `E`.
-    fn word(w: &str) -> Option<Ty> {
-        if let Some((_, t)) = Ty::WORDS.iter().find(|(n, _)| *n == w) {
-            return Some(t.clone());
-        }
-        if let Some(e) = w.strip_prefix('[').and_then(|w| w.strip_suffix(']')) {
-            return Elem::named(e).map(Ty::List);
-        }
-        match w.strip_suffix('?') {
-            Some(e) => Elem::named(e).map(Ty::MaybeTerm),
-            None => Elem::named(w).map(Ty::Term),
+    /// The host's element type, `term`.
+    pub fn term() -> Ty {
+        Ty::Foreign(Elem(0))
+    }
+
+    pub fn list(t: Ty) -> Ty {
+        Ty::List(Arc::new(t))
+    }
+
+    /// `t?`; `t` itself where it is one already.
+    pub fn opt(t: Ty) -> Ty {
+        match t {
+            t @ Ty::Opt(_) => t,
+            t => Ty::Opt(Arc::new(t)),
         }
     }
 
+    pub fn func(a: Ty, b: Ty) -> Ty {
+        Ty::Fn(Arc::new(a), Arc::new(b))
+    }
+
+    /// `[term]->[term]`.
     pub fn pipe() -> Ty {
-        Ty::Fn(Box::new(Ty::LIST), Box::new(Ty::LIST))
+        Ty::func(Ty::list(Ty::term()), Ty::list(Ty::term()))
     }
 
+    pub fn is_list(&self) -> bool {
+        matches!(self, Ty::List(_))
+    }
+
+    pub fn is_opt(&self) -> bool {
+        matches!(self, Ty::Opt(_))
+    }
+
+    /// Whether it is a value one element stands for: a foreign value, `X?`, or a variable.
+    pub fn is_element(&self) -> bool {
+        matches!(self, Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_))
+    }
+
+    /// The type of the elements of a list type.
+    pub fn elem(&self) -> Option<&Ty> {
+        match self {
+            Ty::List(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// `[A]->[B]`: a function of a list that gives a list.
     pub fn is_pipe(&self) -> bool {
-        matches!(self, Ty::Fn(a, b) if matches!((&**a, &**b), (Ty::List(x), Ty::List(y)) if x == y))
+        matches!(self, Ty::Fn(a, b) if a.is_list() && b.is_list())
     }
 
     /// Whether an argument of this type is written as an expression: `num`, evaluated once at
-    /// the call, or `term->num` and `[term]->num`, evaluated on the input they are given.
+    /// the call, or a function of the input that gives a number (`a->num`, `[term]->num`).
     pub fn is_expr(&self) -> bool {
         match self {
             Ty::Num => true,
-            Ty::Fn(a, b) => matches!(**a, Ty::Term(_) | Ty::List(_)) && **b == Ty::Num,
+            Ty::Fn(a, b) => a.is_value() && **b == Ty::Num,
             _ => false,
         }
     }
 
-    /// Whether an argument of this type is written as a step: a function that gives
-    /// elements (`[term]->[term]`, `term->term`, `term->[term]`, ...), not a number or a text.
+    /// Whether an argument of this type is written as a step: a function that gives no number
+    /// and no text.
     pub fn is_step(&self) -> bool {
         matches!(self, Ty::Fn(_, b) if !matches!(**b, Ty::Num | Ty::Text))
     }
 
-    /// Whether this is a function value's type: its parameters numbers, terms, lists, texts,
-    /// tuples or functions, its result a number, a term, term?, a list, a text or a tuple.
+    /// Whether a value of this type is one a step gives or takes: no function, `any` or
+    /// nothing.
+    pub(crate) fn is_value(&self) -> bool {
+        matches!(self, Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_))
+    }
+
+    /// Whether this is a function value's type: its parameters and its result values, the
+    /// result maybe a function value itself.
     pub fn is_function(&self) -> bool {
-        let value = |t: &Ty| matches!(t, Ty::Num | Ty::Term(_) | Ty::List(_) | Ty::Text | Ty::Tuple(_)) || t.is_function();
+        let value = |t: &Ty| !matches!(t, Ty::Any | Ty::Nothing | Ty::Returned(_));
         match self {
-            Ty::Fn(a, b) => value(a) && (matches!(&**b, Ty::MaybeTerm(_)) || value(b) || matches!(&**b, Ty::Returned(f) if f.is_function())),
+            Ty::Fn(a, b) => value(a) && (value(b) || matches!(&**b, Ty::Returned(f) if f.is_function())),
             _ => false,
         }
     }
 
     /// Whether an argument of this function type is written as a step or an expression on the
-    /// implicit input: one parameter, a term or a list, and a result that is no function.
+    /// implicit input: one parameter, of a type a step gives, and a result that is no function.
     pub fn reads_input(&self) -> bool {
-        matches!(self, Ty::Fn(a, b) if matches!(**a, Ty::Term(_) | Ty::List(_)) && !matches!(**b, Ty::Fn(..) | Ty::Returned(_)))
+        matches!(self, Ty::Fn(a, b) if a.is_value() && !matches!(**b, Ty::Fn(..) | Ty::Returned(_)))
     }
 
     /// The parameter types of a function type, in order, and its result: `A->B->C` takes `A`
@@ -126,36 +158,16 @@ impl Ty {
     /// without parameters.
     pub fn function(params: &[Ty], result: Ty) -> Ty {
         let result = match result {
-            f @ Ty::Fn(..) if !params.is_empty() => Ty::Returned(Box::new(f)),
+            f @ Ty::Fn(..) if !params.is_empty() => Ty::Returned(Arc::new(f)),
             r => r,
         };
-        params.iter().rev().fold(result, |r, p| Ty::Fn(Box::new(if let Ty::MaybeTerm(e) = p { Ty::Term(*e) } else { p.clone() }), Box::new(r)))
+        params.iter().rev().fold(result, |r, p| Ty::func(p.clone(), r))
     }
 
-    /// Whether a value of this type can be given where `want` is wanted, converted as a joint
-    /// converts: a function over terms giving elements runs on each element of a list, a
-    /// `[term]->num` one on the one element it is given, and a function giving a number, where
-    /// a number is wanted, on the input of the step.
+    /// Whether a value of this type can be given where `want` is wanted, converted as a junction
+    /// converts (`flow::fits`).
     pub fn fits(&self, want: &Ty) -> bool {
-        if self == want {
-            return true;
-        }
-        match (self, want) {
-            (Ty::Fn(a, b), Ty::Fn(c, d)) if [a, b, c, d].iter().filter_map(|t| t.elem()).collect::<Vec<_>>().windows(2).all(|e| e[0] == e[1]) => matches!(
-                (&**a, &**b, &**c, &**d),
-                (Ty::Term(_), Ty::Term(_) | Ty::MaybeTerm(_) | Ty::List(_), Ty::List(_), Ty::List(_)) | (Ty::List(_), Ty::Num, Ty::Term(_), Ty::Num) | (Ty::Term(_), Ty::Term(_), Ty::Term(_), Ty::MaybeTerm(_))
-            ),
-            (Ty::Fn(_, b), Ty::Num) => **b == Ty::Num,
-            _ => false,
-        }
-    }
-
-    /// The element type of an element, an element or none, or a list.
-    pub fn elem(&self) -> Option<Elem> {
-        match self {
-            Ty::Term(e) | Ty::MaybeTerm(e) | Ty::List(e) => Some(*e),
-            _ => None,
-        }
+        self == want || super::flow::fits(self, want)
     }
 
     /// The types of the positions of a tuple type.
@@ -166,81 +178,66 @@ impl Ty {
         }
     }
 
-    /// Reads `num`, `pipe`, `term->num`, `term->[term]->num`, `num->(num->num)`, `(num, [term])`, ...
+    /// Whether it holds a type variable.
+    pub fn has_vars(&self) -> bool {
+        match self {
+            Ty::Var(_) => true,
+            Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => t.has_vars(),
+            Ty::Fn(a, b) => a.has_vars() || b.has_vars(),
+            Ty::Tuple(ts) => ts.iter().any(Ty::has_vars),
+            _ => false,
+        }
+    }
+
+    /// The largest variable it holds, plus 1; 0 without any.
+    pub fn var_count(&self) -> u32 {
+        match self {
+            Ty::Var(k) => k.saturating_add(1),
+            Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => t.var_count(),
+            Ty::Fn(a, b) => a.var_count().max(b.var_count()),
+            Ty::Tuple(ts) => ts.iter().map(Ty::var_count).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    /// `f` on each variable, bottom up.
+    pub fn map_vars(&self, f: &mut dyn FnMut(u32) -> Ty) -> Ty {
+        if !self.has_vars() {
+            return self.clone();
+        }
+        match self {
+            Ty::Var(k) => f(*k),
+            Ty::List(t) => Ty::list(t.map_vars(f)),
+            Ty::Opt(t) => Ty::opt(t.map_vars(f)),
+            Ty::Returned(t) => Ty::Returned(Arc::new(t.map_vars(f))),
+            Ty::Fn(a, b) => Ty::func(a.map_vars(f), b.map_vars(f)),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.map_vars(f)).collect()),
+            t => t.clone(),
+        }
+    }
+
+    /// Reads `num`, `[term]->[term]`, `term->[term]->num`, `num->(num->num)`, `(num, [term])`,
+    /// `term?`: a type a program writes, without type variables.
     pub fn parse(s: &str) -> Result<Ty, String> {
-        if s.contains('(') {
-            let cs: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).collect();
-            let mut at = 0;
-            let (ty, _) = Ty::parse_at(&cs, &mut at, s)?;
-            return match at == cs.len() {
-                true => Ok(ty),
-                false => Err(format!("unknown type {s}")),
-            };
-        }
-        let elems: Vec<String> = super::host::ELEMENTS.iter().map(|e| format!("{e} {e}? [{e}]")).collect();
-        let unknown = |w: &str| format!("unknown type {w}; known: num {} text any, and A->B", elems.join(" "));
-        let mut parts: Vec<&str> = s.split("->").collect();
-        let atom = Ty::word;
-        let mut ty = atom(parts.pop().unwrap()).ok_or_else(|| unknown(s))?;
-        while let Some(w) = parts.pop() {
-            let a = atom(w).ok_or_else(|| unknown(if w.is_empty() { s } else { w }))?;
-            if let Ty::MaybeTerm(e) = a {
-                return Err(format!("{}? is only a result, in {s}", e.name()));
-            }
-            ty = Ty::Fn(Box::new(a), Box::new(ty));
-        }
-        Ok(ty)
+        Ty::parse_in(s, None)
     }
 
-    /// The type at `at` of `cs` (`s` without spaces): `A`, `A->B`, `(A)` or `(A, B, ...)`, and
-    /// whether it is a function in parentheses, which as a result is a function given whole.
-    fn parse_at(cs: &[char], at: &mut usize, s: &str) -> Result<(Ty, bool), String> {
-        let mut closed = false;
-        let first = match cs.get(*at) {
-            Some('(') => {
-                *at += 1;
-                let mut ts = vec![Ty::parse_at(cs, at, s)?.0];
-                while cs.get(*at) == Some(&',') {
-                    *at += 1;
-                    ts.push(Ty::parse_at(cs, at, s)?.0);
-                }
-                if cs.get(*at) != Some(&')') {
-                    return Err(format!("unknown type {s}"));
-                }
-                *at += 1;
-                match ts.len() {
-                    1 => {
-                        let t = ts.pop().unwrap();
-                        closed = matches!(t, Ty::Fn(..));
-                        t
-                    }
-                    _ => Ty::tuple(ts)?,
-                }
-            }
-            _ => {
-                let w: String = cs[*at..].iter().take_while(|c| c.is_ascii_alphanumeric() || matches!(**c, '_' | '?' | '[' | ']')).collect();
-                *at += w.len();
-                Ty::parse(&w)?
-            }
-        };
-        if cs.get(*at..*at + 2) != Some(&['-', '>']) {
-            return Ok((first, closed));
+    /// `parse`, where `vars` is given the letters of the type variables of the declaration
+    /// read, which a type may hold.
+    pub(crate) fn parse_in(s: &str, vars: Option<&mut Vec<char>>) -> Result<Ty, String> {
+        let cs: Vec<u8> = s.bytes().filter(|c| !c.is_ascii_whitespace()).collect();
+        let mut r = TypeReader { cs: &cs, at: 0, s, vars };
+        let (ty, _) = r.ty()?;
+        match r.at == cs.len() {
+            true => Ok(ty),
+            false => Err(r.unknown(s)),
         }
-        *at += 2;
-        if let Ty::MaybeTerm(e) = first {
-            return Err(format!("{}? is only a result, in {s}", e.name()));
-        }
-        let result = match Ty::parse_at(cs, at, s)? {
-            (f, true) => Ty::Returned(Box::new(f)),
-            (r, false) => r,
-        };
-        Ok((Ty::Fn(Box::new(first), Box::new(result)), false))
     }
 
-    /// The tuple type of `ts`: positions hold numbers, lists, texts, functions or tuples.
+    /// The tuple type of `ts`.
     pub fn tuple(ts: Vec<Ty>) -> Result<Ty, String> {
-        if let Some(t) = ts.iter().find(|t| !(matches!(t, Ty::Num | Ty::List(_) | Ty::Text | Ty::Tuple(_)) || t.is_function())) {
-            return Err(format!("a tuple holds numbers, lists, texts, functions and tuples, not {t}"));
+        if let Some(t) = ts.iter().find(|t| matches!(t, Ty::Nothing | Ty::Returned(_))) {
+            return Err(format!("a tuple holds values, not {t}"));
         }
         Ok(Ty::Tuple(ts.into()))
     }
@@ -258,21 +255,159 @@ impl Ty {
             _ => "an element",
         }
     }
+
+    /// The type written with its variables named by `names`, which gives each new one the
+    /// next letter.
+    pub(crate) fn shown(&self, names: &mut Vec<u32>) -> String {
+        let name = |k: u32, names: &mut Vec<u32>| {
+            let i = names.iter().position(|n| *n == k).unwrap_or_else(|| {
+                names.push(k);
+                names.len() - 1
+            });
+            letter(i)
+        };
+        match self {
+            Ty::Fn(a, b) if matches!(**a, Ty::Fn(..)) => {
+                let a = a.shown(names);
+                format!("({a})->{}", b.shown(names))
+            }
+            Ty::Fn(a, b) => {
+                let a = a.shown(names);
+                format!("{a}->{}", b.shown(names))
+            }
+            Ty::Returned(r) => format!("({})", r.shown(names)),
+            Ty::Tuple(ts) => format!("({})", ts.iter().map(|t| t.shown(names)).collect::<Vec<_>>().join(", ")),
+            Ty::Nothing => String::new(),
+            Ty::Foreign(e) => e.name().to_string(),
+            Ty::List(e) => format!("[{}]", e.shown(names)),
+            Ty::Opt(e) if matches!(**e, Ty::Fn(..)) => format!("({})?", e.shown(names)),
+            Ty::Opt(e) => format!("{}?", e.shown(names)),
+            Ty::Var(k) => name(*k, names),
+            t => Ty::WORDS.iter().find(|(_, w)| w == t).unwrap().0.to_string(),
+        }
+    }
+}
+
+/// The letter of the `i`-th type variable of a signature: `a`, `b`, ...
+fn letter(i: usize) -> String {
+    match u8::try_from(i).ok().filter(|i| *i < 26) {
+        Some(i) => char::from(b'a' + i).to_string(),
+        None => format!("t{i}"),
+    }
+}
+
+/// The reader of a type written: names, `[X]`, `X?`, `(A)`, `(A, B, ...)` and `A->B`.
+struct TypeReader<'s, 'v> {
+    cs: &'s [u8],
+    at: usize,
+    s: &'s str,
+    vars: Option<&'v mut Vec<char>>,
+}
+
+impl TypeReader<'_, '_> {
+    fn unknown(&self, w: &str) -> String {
+        let elems = super::host::ELEMENTS.join(" ");
+        format!("unknown type {w}; known: num text any {elems}, [X], X? and A->B")
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.cs.get(self.at).map(|c| *c as char)
+    }
+
+    /// `A` or `A->B`, and whether it is a function in parentheses, which as a result is a
+    /// function given whole.
+    fn ty(&mut self) -> Result<(Ty, bool), String> {
+        let (first, closed) = self.postfix()?;
+        if self.cs.get(self.at..self.at + 2) != Some(b"->") {
+            return Ok((first, closed));
+        }
+        self.at += 2;
+        let result = match self.ty()? {
+            (f, true) => Ty::Returned(Arc::new(f)),
+            (r, false) => r,
+        };
+        Ok((Ty::func(first, result), false))
+    }
+
+    /// An atom and the `?` after it.
+    fn postfix(&mut self) -> Result<(Ty, bool), String> {
+        let (mut t, mut closed) = self.atom()?;
+        while self.peek() == Some('?') {
+            self.at += 1;
+            if matches!(t, Ty::Opt(_)) {
+                return Err(format!("{t}? is written {t}, in {}", self.s));
+            }
+            t = Ty::opt(t);
+            closed = false;
+        }
+        Ok((t, closed))
+    }
+
+    fn atom(&mut self) -> Result<(Ty, bool), String> {
+        match self.peek() {
+            Some('(') => {
+                self.at += 1;
+                let mut ts = vec![self.ty()?.0];
+                while self.peek() == Some(',') {
+                    self.at += 1;
+                    ts.push(self.ty()?.0);
+                }
+                if self.peek() != Some(')') {
+                    return Err(self.unknown(self.s));
+                }
+                self.at += 1;
+                match ts.len() {
+                    1 => {
+                        let t = ts.pop().unwrap();
+                        let closed = matches!(t, Ty::Fn(..));
+                        Ok((t, closed))
+                    }
+                    _ => Ok((Ty::tuple(ts)?, false)),
+                }
+            }
+            Some('[') => {
+                self.at += 1;
+                let (e, _) = self.ty()?;
+                if self.peek() != Some(']') {
+                    return Err(self.unknown(self.s));
+                }
+                self.at += 1;
+                Ok((Ty::list(e), false))
+            }
+            _ => {
+                let cs = self.cs;
+                let n = cs[self.at..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+                let w = std::str::from_utf8(&cs[self.at..self.at + n]).unwrap_or_default();
+                self.at += n;
+                Ok((self.word(w)?, false))
+            }
+        }
+    }
+
+    fn word(&mut self, w: &str) -> Result<Ty, String> {
+        if let Some((_, t)) = Ty::WORDS.iter().find(|(n, _)| *n == w) {
+            return Ok(t.clone());
+        }
+        if let Some(e) = Elem::named(w) {
+            return Ok(Ty::Foreign(e));
+        }
+        let mut cs = w.chars();
+        if let (Some(c), None, Some(vars)) = (cs.next(), cs.next(), self.vars.as_mut())
+            && c.is_ascii_lowercase()
+        {
+            let i = vars.iter().position(|v| *v == c).unwrap_or_else(|| {
+                vars.push(c);
+                vars.len() - 1
+            });
+            return Ok(Ty::Var(i as u32));
+        }
+        Err(self.unknown(if w.is_empty() { self.s } else { w }))
+    }
 }
 
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Ty::Fn(a, b) if matches!(**a, Ty::Fn(..)) => write!(f, "({a})->{b}"),
-            Ty::Fn(a, b) => write!(f, "{a}->{b}"),
-            Ty::Returned(r) => write!(f, "({r})"),
-            Ty::Tuple(ts) => write!(f, "({})", ts.iter().map(Ty::to_string).collect::<Vec<_>>().join(", ")),
-            Ty::Nothing => Ok(()),
-            Ty::Term(e) => f.write_str(e.name()),
-            Ty::List(e) => write!(f, "[{}]", e.name()),
-            Ty::MaybeTerm(e) => write!(f, "{}?", e.name()),
-            t => write!(f, "{}", Ty::WORDS.iter().find(|(_, w)| w == t).unwrap().0),
-        }
+        f.write_str(&self.shown(&mut Vec::new()))
     }
 }
 
@@ -290,38 +425,44 @@ pub struct Param {
     pub rep: Rep,
 }
 
-impl fmt::Display for Param {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+impl Param {
+    fn shown(&self, names: &mut Vec<u32>) -> String {
         let suffix = match self.rep {
             Rep::One => "",
             Rep::Many => "...",
         };
-        write!(f, "{}:{}{suffix}", self.name, self.ty)
+        format!("{}:{}{suffix}", self.name, self.ty.shown(names))
+    }
+}
+
+impl fmt::Display for Param {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.shown(&mut Vec::new()))
     }
 }
 
 /// How a function is called, from its input and result types (`docs/lang/pipeline.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// `[term] -> [term]`: on the whole list.
+    /// `[a] -> [b]`: on the whole list.
     List,
-    /// `term -> term`: on each element, an unchanged result keeping it.
+    /// `a -> b`: on an element.
     Each,
-    /// `term -> term?`: on each element, no result dropping it.
+    /// `a -> b?`: on an element, none when no form is found.
     Alt,
-    /// `term -> [term]`: on each element, the results joined.
+    /// `a -> [b]`: on an element, a list.
     Join,
-    /// `term -> num`: on one element, 0 for none.
+    /// `a -> num`: on one element.
     TermNum,
-    /// `[term] -> num`: on the whole list, 0 without elements.
+    /// `[a] -> num`: on the whole list.
     ListNum,
-    /// `[term] -> term?`: on the whole list, the element picked or none replacing it.
+    /// `[a] -> a?`: on the whole list, the element picked or none.
     Pick,
-    /// `text -> [term]`: the elements read from a text.
+    /// `text -> a`: a value read from a text.
     FromText,
-    /// `term -> text`: a text of one element.
+    /// `a -> text`: a text of one element.
     TermText,
-    /// `[term] -> (A, B, ...)` or `term -> (A, B, ...)`: a tuple.
+    /// `[a] -> (A, B, ...)` or `a -> (A, B, ...)`: a tuple.
     Tuple,
     /// An operator: no input, every operand written.
     Op,
@@ -333,36 +474,34 @@ pub enum Kind {
 
 impl Kind {
     pub const ALL: [(Kind, &'static str); 13] = [
-        (Kind::List, "on the whole list ([term] -> [term])"),
-        (Kind::Each, "on each element (term -> term)"),
-        (Kind::Alt, "alternatives, on each element, none when no form is found (term -> term?)"),
-        (Kind::Join, "on each element, the result lists joined (term -> [term])"),
-        (Kind::TermNum, "numbers of one element (term -> num)"),
-        (Kind::ListNum, "numbers of the whole list ([term] -> num)"),
-        (Kind::Pick, "one element of the list, or none ([term] -> term?)"),
-        (Kind::FromText, "a list read from a text (text -> [term])"),
-        (Kind::TermText, "texts of one element (term -> text)"),
-        (Kind::Tuple, "tuples ([term] -> (A, B, ...))"),
+        (Kind::List, "on the whole list ([a] -> [b])"),
+        (Kind::Each, "on an element (a -> b)"),
+        (Kind::Alt, "alternatives, on an element, none when no form is found (a -> b?)"),
+        (Kind::Join, "on an element, a list (a -> [b])"),
+        (Kind::TermNum, "numbers of one element (a -> num)"),
+        (Kind::ListNum, "numbers of the whole list ([a] -> num)"),
+        (Kind::Pick, "one element of the list, or none ([a] -> a?)"),
+        (Kind::FromText, "a value read from a text (text -> a)"),
+        (Kind::TermText, "texts of one element (a -> text)"),
+        (Kind::Tuple, "tuples ([a] -> (A, B, ...))"),
         (Kind::Op, "operators, written between their operands (! before its one)"),
         (Kind::Effect, "no result: run for what they do, the input passing on"),
         (Kind::Value, "values: no parameters and no input"),
     ];
 
     pub(crate) fn of(input: &Ty, result: &Ty) -> Option<Kind> {
-        if input.elem().zip(result.elem()).is_some_and(|(a, b)| a != b) {
-            return None;
-        }
+        let one = |t: &Ty| matches!(t, Ty::Foreign(_) | Ty::Var(_));
         Some(match (input, result) {
             (Ty::List(_), Ty::List(_)) => Kind::List,
-            (Ty::Term(_), Ty::Term(_)) => Kind::Each,
-            (Ty::Term(_), Ty::MaybeTerm(_)) => Kind::Alt,
-            (Ty::Term(_), Ty::List(_)) => Kind::Join,
-            (Ty::Term(_) | Ty::MaybeTerm(_), Ty::Num) => Kind::TermNum,
+            (Ty::Text, r) if one(r) || r.is_list() => Kind::FromText,
+            (i, r) if one(i) && one(r) => Kind::Each,
+            (i, Ty::Opt(_)) if one(i) => Kind::Alt,
+            (i, Ty::List(_)) if one(i) => Kind::Join,
+            (i, Ty::Num) if one(i) || i.is_opt() => Kind::TermNum,
             (Ty::List(_), Ty::Num) => Kind::ListNum,
-            (Ty::List(_), Ty::MaybeTerm(_)) => Kind::Pick,
-            (Ty::Text, Ty::List(_)) => Kind::FromText,
-            (Ty::Term(_) | Ty::MaybeTerm(_), Ty::Text) => Kind::TermText,
-            (Ty::Term(_) | Ty::List(_), Ty::Tuple(_)) => Kind::Tuple,
+            (Ty::List(_), Ty::Opt(_)) => Kind::Pick,
+            (i, Ty::Text) if one(i) || i.is_opt() => Kind::TermText,
+            (i, Ty::Tuple(_)) if one(i) || i.is_list() => Kind::Tuple,
             _ => return None,
         })
     }
@@ -379,10 +518,12 @@ pub struct Sig {
     /// The last parameter, which a call may leave out to take the step's input; `None` for an
     /// operator and a function without a result.
     pub input: Option<Param>,
-    /// `Ty::Nothing` for a function declared without a result.
+    /// `Ty::Nothing` for a function declared without one.
     pub result: Ty,
     /// `@timed`: a call past the time limit is skipped, giving its input.
     pub timed: bool,
+    /// `@eq`: each type variable stands for a type whose values compare (no function values).
+    pub eq: bool,
     /// The comment line before the declaration.
     pub doc: String,
 }
@@ -395,9 +536,14 @@ impl Sig {
         self.params.iter().map(shape).eq(o.params.iter().map(shape)) && self.input.as_ref().map(shape) == o.input.as_ref().map(shape) && self.result == o.result
     }
 
+    /// How many type variables it holds.
+    pub fn vars(&self) -> u32 {
+        self.params.iter().chain(&self.input).map(|p| p.ty.var_count()).chain([self.result.var_count()]).max().unwrap_or(0)
+    }
+
     pub fn kind(&self) -> Kind {
         match &self.input {
-            Some(i) => Kind::of(&i.ty, &self.result).unwrap(),
+            Some(i) => Kind::of(&i.ty, &self.result).unwrap_or(Kind::Each),
             None if self.result == Ty::Nothing => Kind::Effect,
             None if self.params.is_empty() => Kind::Value,
             None => Kind::Op,
@@ -424,6 +570,11 @@ impl Sig {
         self.result == Ty::Text
     }
 
+    /// Whether its input is a text (`parse`): a call with the text written is a value.
+    pub fn from_text(&self) -> bool {
+        self.input.as_ref().is_some_and(|i| i.ty == Ty::Text)
+    }
+
     /// The parameter an argument at position `i` of a call is for: the last one for the
     /// arguments of a `TYPE...` parameter.
     pub fn param(&self, i: usize) -> &Param {
@@ -445,7 +596,7 @@ impl Sig {
             false => format!("{least} arguments"),
         };
         match &self.input {
-            Some(i) if matches!(i.ty, Ty::Term(_) | Ty::MaybeTerm(_) | Ty::List(_)) => format!("{n}; | gives the last"),
+            Some(i) if i.ty.is_value() => format!("{n}; | gives the last"),
             _ => n,
         }
     }
@@ -471,19 +622,22 @@ impl Sig {
     }
 
     fn decl_as(&self, name: &str) -> String {
-        let attrs = if self.timed { "@timed " } else { "" };
+        let attrs = [(self.eq, "@eq "), (self.timed, "@timed ")];
+        let attrs: String = attrs.iter().filter(|(on, _)| *on).map(|(_, a)| *a).collect();
         format!("(extern {attrs}{})", self.written(name))
     }
 
-    /// `(NAME PARAM:TYPE ... INPUT:TYPE) RESULT` with the name `name`.
+    /// `(NAME PARAM:TYPE ... INPUT:TYPE) RESULT` with the name `name`, the type variables
+    /// named by first appearance.
     fn written(&self, name: &str) -> String {
+        let names = &mut Vec::new();
         let mut s = format!("({name}");
         for p in self.params.iter().chain(&self.input) {
-            s += &format!(" {p}");
+            s += &format!(" {}", p.shown(names));
         }
         match self.result {
             Ty::Nothing => s + ")",
-            ref r => format!("{s}) {r}"),
+            ref r => format!("{s}) {}", r.shown(names)),
         }
     }
 }
@@ -517,22 +671,31 @@ mod tests {
             ("num->(([term]->[term])->[term])", "num->(([term]->[term])->[term])"),
             ("[term]->([term]->[term])", "[term]->([term]->[term])"),
             ("num->(num->num)->num", "num->(num->num)->num"),
+            ("[[term]]", "[[term]]"),
+            ("[num]", "[num]"),
+            ("[(num, text)]", "[(num, text)]"),
+            ("(num, term)", "(num, term)"),
+            ("term?->num", "term?->num"),
+            ("[term?]", "[term?]"),
+            ("(term->num)?", "(term->num)?"),
         ] {
             let t = Ty::parse(s).unwrap();
             assert_eq!(t.to_string(), shown, "{s}");
             assert_eq!(Ty::parse(shown).unwrap(), t, "{s}");
         }
         let curried = Ty::parse("term->[term]->num").unwrap();
-        assert_eq!(curried, Ty::Fn(Box::new(Ty::TERM), Box::new(Ty::Fn(Box::new(Ty::LIST), Box::new(Ty::Num)))));
-        assert_eq!(Ty::Fn(Box::new(Ty::parse("term->num").unwrap()), Box::new(Ty::Num)).to_string(), "(term->num)->num");
+        assert_eq!(curried, Ty::func(Ty::term(), Ty::func(Ty::list(Ty::term()), Ty::Num)));
         let returned = Ty::parse("num->(num->num)").unwrap();
         assert_ne!(returned, Ty::parse("num->num->num").unwrap());
         assert_eq!(returned.params_of(), (vec![&Ty::Num], &Ty::parse("num->num").unwrap()));
         assert_eq!(Ty::function(&[Ty::Num], Ty::parse("num->num").unwrap()), returned);
         assert!(Ty::parse("[term]->[term]").unwrap().is_pipe() && Ty::parse("pipe").is_err() && Ty::parse("term->num").unwrap().is_expr() && !Ty::parse("term->term").unwrap().is_expr());
-        for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("[num]", "unknown type [num]"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("term?->num", "term? is only a result"), ("(num, term)", "a tuple holds"), ("(num, [term]", "unknown type (num, [term]"), ("(num, int)", "unknown type int")] {
+        for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num text any term, [X], X? and A->B"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("term??", "term?? is written term?"), ("(num, [term]", "unknown type (num, [term]"), ("(num, int)", "unknown type int")] {
             let e = Ty::parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");
         }
+        let mut vars = Vec::new();
+        let t = Ty::parse_in("(b->num)->[a]->[b]", Some(&mut vars)).unwrap();
+        assert_eq!((t.to_string(), vars), ("(a->num)->[b]->[a]".to_string(), vec!['b', 'a']));
     }
 }

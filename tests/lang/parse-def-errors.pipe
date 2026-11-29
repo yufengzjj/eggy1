@@ -26,13 +26,13 @@
 (import "mba")
 (def (f c:term->num->num) c)
 
-# expect error: def (f c): c takes num; its input here is a list
+# expect error: def (f c): c takes num; its input here is [num]
 
 # ---
 (import "mba")
 (def (f c:num->term) c)
 
-# expect error: def (f c): c takes num; its input here is a list
+# expect error: def (f c): c takes num; its input here is [num]
 
 # ---
 (import "mba")
@@ -50,13 +50,13 @@
 (import "mba")
 (def (f c:term->num) (best 1 c))
 
-# expect error: parameter c:term->num is used where [term]->[term] is wanted
+# expect error: def (f c): best takes p:[term]->[term]...; c gives [num]
 
 # ---
 (import "mba")
 (def (f c:term->term) (filter c))
 
-# expect error: parameter c:term->term is used where term->num is wanted
+# expect error: parameter c:term->term is used where a->num is wanted
 
 # ---
 (import "mba")

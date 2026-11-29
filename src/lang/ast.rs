@@ -27,7 +27,7 @@ pub enum Pipe {
     /// that gives a number, the input written follows the arguments
     /// (`(minimal g)`, `(size (main g))`; `builtins::Builtin::input_at`). Written without the
     /// arguments it is a function value (`print`).
-    App(Fun, std::sync::Arc<[Pipe]>),
+    App(Fun, Args),
     /// Each in turn on the elements of the one before (`a | b`), as a scope. Where the last
     /// gives a number (`(lowbits | size)`), so does the sequence: the last on what the others
     /// give, those as a scope that ends before it.
@@ -68,6 +68,8 @@ pub struct Apply {
     pub takes_input: bool,
     /// What the function gives once every parameter is filled.
     pub result: Ty,
+    /// How the step's input is fed to it.
+    pub feed: Cell,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,6 +120,160 @@ impl Apply {
     }
 }
 
+/// How a value given to a function is fed to its input, as the check decides it from the
+/// types (`docs/list-design.md` 2.4); also how a pipeline argument's result is made the list
+/// its parameter takes (`Whole`, `Single`, `SingleOpt`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feed {
+    /// As it is.
+    Whole,
+    /// Each element of a list, the results a list.
+    Map,
+    /// Each element of a list, the results that are not none a list.
+    MapSome,
+    /// Each element of a list, the result lists joined.
+    Concat,
+    /// The value of an `X?` when there is one; none stays none.
+    Opt,
+    /// The value of an `X?` when there is one, giving a list; none is the empty list.
+    OptList,
+    /// The list of the value alone.
+    Single,
+    /// The list of the value of an `X?` alone; none is the empty list.
+    SingleOpt,
+}
+
+impl Feed {
+    const ALL: [Feed; 8] = [Feed::Whole, Feed::Map, Feed::MapSome, Feed::Concat, Feed::Opt, Feed::OptList, Feed::Single, Feed::SingleOpt];
+
+    fn of(bits: u64) -> Feed {
+        Feed::ALL[(bits & 7) as usize]
+    }
+}
+
+/// Where the check writes how a node is fed (`Feed`) and how the results of its arguments are
+/// made lists: shared by the copies of the node, which the copies of inline bodies hold.
+#[derive(Clone, Copy)]
+pub struct Cell(&'static std::sync::atomic::AtomicU64);
+
+/// The arguments whose result conversion a cell holds; past them a result is taken as it is.
+const WRAPPED: usize = 20;
+
+impl Cell {
+    pub fn new() -> Cell {
+        const CHUNK: usize = 1024;
+        thread_local! {
+            static FREE: std::cell::Cell<&'static [std::sync::atomic::AtomicU64]> = const { std::cell::Cell::new(&[]) };
+        }
+        FREE.with(|f| {
+            let mut free = f.get();
+            if free.is_empty() {
+                free = Box::leak((0..CHUNK).map(|_| std::sync::atomic::AtomicU64::new(0)).collect::<Box<[_]>>());
+            }
+            let (c, rest) = free.split_first().unwrap();
+            f.set(rest);
+            Cell(c)
+        })
+    }
+
+    #[inline]
+    pub fn feed(self) -> Feed {
+        Feed::of(self.0.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub fn set_feed(self, f: Feed) {
+        let v = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        self.0.store(v & !7 | f as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How the result of argument `i` is made the list its parameter takes.
+    #[inline]
+    pub fn wrap(self, i: usize) -> Feed {
+        match i < WRAPPED {
+            true => Feed::of(self.0.load(std::sync::atomic::Ordering::Relaxed) >> (3 + 3 * i)),
+            false => Feed::Whole,
+        }
+    }
+
+    pub fn set_wrap(self, i: usize, f: Feed) {
+        if i < WRAPPED {
+            let v = self.0.load(std::sync::atomic::Ordering::Relaxed);
+            self.0.store(v & !(7 << (3 + 3 * i)) | (f as u64) << (3 + 3 * i), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+impl Default for Cell {
+    fn default() -> Cell {
+        Cell::new()
+    }
+}
+
+impl PartialEq for Cell {
+    fn eq(&self, _: &Cell) -> bool {
+        true
+    }
+}
+
+impl fmt::Debug for Cell {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{:?}", self.feed())
+    }
+}
+
+/// The arguments of an application, and the cell of how it is fed.
+#[derive(Clone)]
+pub struct Args {
+    list: std::sync::Arc<[Pipe]>,
+    pub cell: Cell,
+}
+
+impl Args {
+    /// `list` with the cell `cell`, as a copy of an application keeps it.
+    pub fn with_cell(list: Vec<Pipe>, cell: Cell) -> Args {
+        Args { list: list.into(), cell }
+    }
+}
+
+impl std::ops::Deref for Args {
+    type Target = [Pipe];
+
+    #[inline]
+    fn deref(&self) -> &[Pipe] {
+        &self.list
+    }
+}
+
+impl From<Vec<Pipe>> for Args {
+    fn from(v: Vec<Pipe>) -> Args {
+        Args { list: v.into(), cell: Cell::new() }
+    }
+}
+
+impl From<&[Pipe]> for Args {
+    fn from(v: &[Pipe]) -> Args {
+        Args { list: v.into(), cell: Cell::new() }
+    }
+}
+
+impl FromIterator<Pipe> for Args {
+    fn from_iter<I: IntoIterator<Item = Pipe>>(it: I) -> Args {
+        it.into_iter().collect::<Vec<_>>().into()
+    }
+}
+
+impl PartialEq for Args {
+    fn eq(&self, o: &Args) -> bool {
+        self.list == o.list
+    }
+}
+
+impl fmt::Debug for Args {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        self.list.fmt(f)
+    }
+}
+
 /// A variable or parameter, resolved when parsed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slot {
@@ -129,8 +285,8 @@ pub enum Slot {
     Local(String, Holds),
     /// A parameter of the function whose body this is, by its position, and its name: a
     /// pipeline argument runs where the call is written, a numeric one gives the value it had
-    /// at the call.
-    Param(usize, String),
+    /// at the call. The cell holds how a step of it is fed its input.
+    Param(usize, String, Cell),
     /// The argument a function value was given for its parameter `k` (`Apply::holes`), in the
     /// run of the call it completes.
     Given(usize),
@@ -141,6 +297,7 @@ pub enum Slot {
 pub enum Holds {
     Num,
     Text,
+    /// A value a step gives: a list, an element or none, of the type its binding gives.
     List,
     Fn(super::types::Ty),
     Tuple(Box<super::types::Ty>),
@@ -190,6 +347,14 @@ impl Pipe {
         }
     }
 
+    /// The same node with a cell of its own, for a use of it that the check feeds apart.
+    pub fn with_fresh_cell(&self) -> Pipe {
+        match self {
+            Pipe::App(f, args) => Pipe::App(f.clone(), Args::from(&args[..])),
+            p => p.clone(),
+        }
+    }
+
     /// The step `id`.
     pub fn id() -> Pipe {
         Pipe::app("id", Vec::new())
@@ -217,7 +382,7 @@ impl Pipe {
     /// one element of a list.
     pub fn picks(&self) -> bool {
         match self {
-            Pipe::App(Fun::Builtin(b), _) => b.sig.kind() == super::types::Kind::Pick,
+            Pipe::App(Fun::Builtin(b), _) => b.sig.input.as_ref().is_some_and(|i| i.ty.is_list()) && b.sig.result.is_opt(),
             Pipe::Seq(ps) => ps.last().is_some_and(Pipe::picks),
             Pipe::App(Fun::Def(c), _) => c.def.picks,
             _ => false,
@@ -313,7 +478,7 @@ pub fn starts_with_value(p: &Pipe) -> bool {
         Pipe::Index(t, _) => starts_with_value(t) && !value_ty(p).is_some_and(|t| t.is_function()),
         Pipe::Seq(ps) => ps.first().is_some_and(starts_with_value),
         Pipe::App(Fun::Def(c), _) => !c.def.step,
-        Pipe::App(Fun::Builtin(b), _) => matches!(b.sig.kind(), super::types::Kind::FromText | super::types::Kind::Value),
+        Pipe::App(Fun::Builtin(b), _) => b.sig.from_text() || b.sig.input.is_none() && b.sig.params.is_empty() && !b.sig.gives_nothing(),
         Pipe::Apply(a) => !a.takes_input,
         _ => false,
     }
@@ -353,7 +518,7 @@ pub(crate) fn is_input(p: &Pipe) -> bool {
 pub(crate) fn passes_on(p: &Pipe) -> bool {
     match p {
         Pipe::Bind(..) | Pipe::Unpack(..) => true,
-        Pipe::App(Fun::Builtin(b), _) => b.sig.kind() == super::types::Kind::Effect,
+        Pipe::App(Fun::Builtin(b), _) => b.sig.gives_nothing(),
         _ => false,
     }
 }
@@ -407,10 +572,10 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
         Pipe::App(Fun::Builtin(b), args) if args.is_empty() => (b.shown(), 7),
         Pipe::App(Fun::Builtin(b), args) => (form(&b.shown(), &args.iter().map(|a| if let Pipe::Name(n) = a { n.clone() } else { show_expr(a, 1) }).collect::<Vec<_>>()), 7),
         Pipe::Var(Slot::Global(i)) => (var(*i).shown(), 7),
-        Pipe::Var(Slot::Param(_, n)) => (n.clone(), 7),
+        Pipe::Var(Slot::Param(_, n, _)) => (n.clone(), 7),
         p @ Pipe::Seq(_) if let Some(s) = input_written(p) => (s, 7),
         Pipe::Seq(ps) => match &ps[..] {
-            [Pipe::Var(Slot::Local(r, Holds::List)), f] if matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.input.as_ref().is_some_and(|i| i.ty == Ty::LIST)) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) => {
+            [Pipe::Var(Slot::Local(r, Holds::List)), f] if matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.input.as_ref().is_some_and(|i| i.ty.is_list())) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) => {
                 let s = show_expr(f, 7);
                 let inner = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or(&s);
                 (format!("({inner} {r})"), 7)
@@ -524,6 +689,7 @@ pub fn show(p: &Pipe) -> String {
         Pipe::FnValue(q) => show(q),
         Pipe::Apply(a) => match &a.head {
             Head::Call { written, .. } => show(written),
+            Head::Value(h, args) if args.is_empty() => show(h),
             Head::Value(h, args) => form(&show(h), &args.iter().map(|(q, t)| show_value_arg(q, t)).collect::<Vec<_>>()),
         },
         Pipe::Tuple(ps) => format!("({})", ps.iter().map(|(q, t)| if t.is_expr() { show_expr(q, 1) } else { stage(q) }).collect::<Vec<_>>().join(", ")),
@@ -538,7 +704,7 @@ pub fn show(p: &Pipe) -> String {
             let all: Vec<String> = args.iter().zip(&c.def.params).map(|(a, p)| show_call_arg(a, p)).chain(args.get(c.def.params.len()).map(stage)).collect();
             if all.is_empty() { c.def.shown() } else { form(&c.def.shown(), &all) }
         }
-        Pipe::Var(Slot::Param(_, n) | Slot::Local(n, _)) | Pipe::Name(n) => n.clone(),
+        Pipe::Var(Slot::Param(_, n, _) | Slot::Local(n, _)) | Pipe::Name(n) => n.clone(),
         Pipe::Var(Slot::Given(k)) => format!("#{k}"),
         Pipe::Text(t) => quoted(t),
         Pipe::Bind(Slot::Local(n, Holds::Num | Holds::Text), e) => format!("{n} = {}", show_assigned(e)),

@@ -489,8 +489,8 @@ minimal_max_size_8bit = 5
 # The first element proved minimal, else the input.
 (extern @timed (take_minimal g:[term]) [term])
 
-# The polish p on the term, as a run of its own, kept when smaller.
-(extern @timed (polish p:[term]->[term] t:term) term)
+# The polish p on each element, as a run of its own, each kept when smaller.
+(extern @timed (polish p:[term]->[term] g:[term]) [term])
 
 # The term printed as infix and read back.
 (extern @timed (reprint t:term) [term])

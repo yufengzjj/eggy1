@@ -2,13 +2,13 @@
 (import "mba")
 (parse "x") | (if ((lowbits | size) > 3) id id)
 
-# expect error: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect value: (Var "x")
 
 # ---
 (import "mba")
 (parse "x") | (if (opaque id) id id)
 
-# expect error: opaque takes t:term and gives num; its input here is a list: write the element, as in (opaque id main) or (opaque id (list.index i r))
+# expect value: (Var "x")
 
 # ---
 (import "mba")
@@ -20,19 +20,19 @@
 (import "mba")
 (parse "x") | g = id | (if (g | mixed) id id)
 
-# expect error: mixed takes t:term and gives num; its input here is a list: write the element, as in (mixed main) or (mixed (list.index i r))
+# expect value: (Var "x")
 
 # ---
 (import "mba")
 (parse "x") | (if mixed id id)
 
-# expect error: mixed takes t:term and gives num; its input here is a list: write the element, as in (mixed main) or (mixed (list.index i r))
+# expect value: (Var "x")
 
 # ---
 (import "mba")
 (parse "x") | (repeat size id)
 
-# expect error: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect value: [(Var "x")]
 
 # ---
 (import "mba")
@@ -44,4 +44,4 @@
 (import "mba")
 (parse "x") | (if (size + 1) id id)
 
-# expect error: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect value: (Var "x")

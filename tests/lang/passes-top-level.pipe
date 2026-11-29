@@ -10,7 +10,7 @@ more = extra + 1
 # expect stderr: mba.pipe comes first: 2
 # expect stderr: a later item reads an earlier: 6
 # expect stderr: evaluated on the list a statement gives: 6
-# expect value: [(Sub (Var "x") (Var "y"))]
+# expect value: (Sub (Var "x") (Var "y"))
 
 # ---
 (import "mba")

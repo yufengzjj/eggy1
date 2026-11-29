@@ -28,7 +28,7 @@ sub | c7 | r = id | (print "(f size / 3 rewrite):" r)
 # expect stderr: (repeat restarts - 1 again_rw): [((x | y) - (x & y))]
 # expect stderr: (f size / 2 rewrite): [(x ^ y)]
 # expect stderr: (f size / 3 rewrite): [((x | y) - (x & y))]
-# expect stderr: (f n:num p:[term]->[term] g:[term]) [term]
+# expect stderr: (f n:num p:[a]->[a] g:[a]) [a]
 # expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---

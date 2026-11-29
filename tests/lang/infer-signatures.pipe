@@ -10,14 +10,14 @@
 (def (f g) g | lowbits)
 (print f)
 
-# expect stderr: (f g:term) [term]
+# expect stderr: (f g:term) term
 
 # ---
 (import "mba")
 (def (f g) g | x = 3 | (print "a") | lowbits)
 (print f)
 
-# expect stderr: (f g:term) [term]
+# expect stderr: (f g:term) term
 # expect warning: f: number variable x is bound and never read
 
 # ---
@@ -25,7 +25,7 @@
 (def (f g) g | x = (size main) | lowbits)
 (print f)
 
-# expect stderr: (f g:[term]) [term]
+# expect stderr: (f g:term) term
 # expect warning: f: number variable x is bound and never read
 
 # ---
@@ -47,49 +47,49 @@
 (def (k g:term) g)
 (print k)
 
-# expect stderr: (k g:term) [term]
+# expect stderr: (k g:term) term
 
 # ---
 (import "mba")
 (def (f t:term p) t | p | (best 1 p))
 (print f)
 
-# expect stderr: (f t:term p:[term]->[term]) [term]
+# expect stderr: (f t:term p:term->[term]) [term]
 
 # ---
 (import "mba")
 (def (f p g) g | lowbits | p | (best 1 p))
 (print f)
 
-# expect stderr: (f p:[term]->[term] g:term) [term]
+# expect stderr: (f p:term->[term] g:term) [term]
 
 # ---
 (import "mba")
 (def (f p g) g | p | lowbits | (best 1 p))
 (print f)
 
-# expect stderr: (f p:[term]->[term] g:[term]) [term]
+# expect stderr: (f p:[term]->term g:[term]) [term]
 
 # ---
 (import "mba")
 (def (twice p g) (p (p g)))
 (print twice)
 
-# expect stderr: (twice p:[term]->[term] g:[term]) [term]
+# expect stderr: (twice p:[a]->[a] g:[a]) [a]
 
 # ---
 (import "mba")
 (def (f r) t = r | t)
 (print f)
 
-# expect stderr: (f r:[term]->[term] g:[term]) [term]
+# expect stderr: (f r:[a]->[b] g:[a]) [b]
 
 # ---
 (import "mba")
 (def (f p g) g | x = (p | size) | lowbits)
 (print f)
 
-# expect stderr: (f p:term->term g:term) [term]
+# expect stderr: (f p:term->term g:term) term
 # expect warning: f: number variable x is bound and never read
 
 # ---

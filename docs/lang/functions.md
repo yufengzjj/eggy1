@@ -42,7 +42,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 
 - **类型推断**：没写类型的参数只有一个类型，只从函数体推出（不看调用处，没有默认类型）。函数体里所有用法一起解：
   - 作为参数传给另一个函数时，就是那个参数的类型（`(best 1 p)` 的 `p` 是 `[term]->[term]`，`(filter c)` 的 `c` 是 `term->num`，`(tag n p)` 的 `n` 是 `text`）；这种位置先定。
-  - 写在步骤位置时是一个函数：它的输入是前一步给出的值的类型，它的结果是下一步要的输入类型；给列表变量赋值（`t = p`）要列表。两边的类型都还不知道时，它们相同，等别处定下。
+  - 写在步骤位置时是一个函数：它的输入是前一步给出的值的类型，它的结果是下一步要的输入类型；两边的类型都还不知道时，它们相同，等别处定下；到函数体的末尾还没定下时，赋给列表变量（`t = p`）的是列表。
   - 输入参数的类型是接收它的那一步要的输入类型（第 1 节）。
   - 这样推不出来时报 `cannot infer the type of p in f: write p:TYPE`：函数体的结尾不要求任何类型，所以 `(def (f n p) rewrites = n | p)`、`(def (f p q) p | q)`、`(def (k g) g)` 都要写类型（`p:[term]->[term]`、`g:[term]`）。`(def (f p g) g | lowbits | p | (best 1 p))` 推得出：`best` 定下 `p:[term]->[term]`，`lowbits` 给出的项可以交给它，`g` 是项。
   - 用法互相矛盾时报错，写出两种用法：`parameter p is used as term->num and as [term]->[term]`、`parameter p is used as a list or an element and as a step`、`parameter p is used as a pipeline and as an expression`；写了注解的 `parameter c:term->term is used where term->num is wanted`。函数体里没用到也报错（`parameter q is never used in the body`，写了注解的没用到不报）。

@@ -45,7 +45,7 @@
 (import "mba")
 (def (big k g:[term]) size > k)
 
-# expect error: big: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: def (big k g): size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")

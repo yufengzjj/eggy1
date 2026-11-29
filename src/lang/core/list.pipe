@@ -1,23 +1,23 @@
-# The module list: the language's functions of lists, ordered sequences of elements
+# The module list: the language's functions of lists, ordered sequences of values of one type
 # (docs/lang-lib/builtins.md). Every program opens it.
 
 # The elements c holds for, each taken alone.
-(extern (filter c:term->num g:[term]) [term])
+(extern (filter c:a->num l:[a]) [a])
 
 # 1 when c holds for some element alone.
-(extern (any c:term->num g:[term]) num)
+(extern (any c:a->num l:[a]) num)
 
 # 1 when the list is not empty and c holds for each element alone.
-(extern (all c:term->num g:[term]) num)
+(extern (all c:a->num l:[a]) num)
 
 # The empty list, a value.
-(extern (empty) [term])
+(extern (empty) [a])
 
 # The element at position i, from 0; none past the last or for i inf.
-(extern (index i:num g:[term]) term?)
+(extern (index i:num l:[a]) a?)
 
-# The first element of the list g; none for an empty list.
-(def @inline (main g) (list.index 0 g))
+# The first element of the list l; none for an empty list.
+(def @inline (main l) (list.index 0 l))
 
 # The list without repeats, the first of each kept.
-(extern (distinct g:[term]) [term])
+(extern @eq (distinct l:[a]) [a])

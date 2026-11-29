@@ -17,10 +17,9 @@ fn caller_globals_come_first() {
 }
 
 #[test]
-fn a_call_before_its_definition_needs_its_arguments() {
+fn a_call_before_its_definition_reads_its_arguments_as_written() {
     crate::passes::mba_names();
-    let e = value("(def (f n) (repeat n (f n)))").err().unwrap();
-    assert!(e.contains("f is called before its definition"), "{e}");
+    assert!(value("(def (f n) (repeat n (f n)))").is_ok());
 }
 
 #[test]

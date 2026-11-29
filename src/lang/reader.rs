@@ -40,6 +40,20 @@ pub(crate) fn definition<'t>(toks: &'t [Tok], s: &str) -> Result<DefItem<'t>, St
     Ok(DefItem { head, body })
 }
 
+/// An `extern` declaration as written: its attributes, its name, each parameter's name, type
+/// and whether it is written one or more times (`...`), and its result.
+pub(crate) struct Extern {
+    pub(crate) attrs: Vec<String>,
+    pub(crate) name: String,
+    pub(crate) params: Vec<(String, String, bool)>,
+    pub(crate) result: Option<String>,
+}
+
+/// The `extern` declaration `toks` hold.
+pub(crate) fn extern_item(toks: &[Tok]) -> Result<Extern, String> {
+    Reader { toks, at: 0 }.extern_item()
+}
+
 /// The head of the definition item `item` lexed as `toks`, when it is one.
 pub(crate) fn head_of(toks: &[Tok], item: &str) -> Option<Head> {
     Reader { toks, at: 0 }.head(item).ok()
@@ -274,7 +288,8 @@ impl<'t> Reader<'t> {
         Ok(Syn { node, at, end: self.at })
     }
 
-    /// A type written after `:`: a name, a list type `[E]`, a tuple type `(A, B, ...)`, or `A->B`.
+    /// A type written after `:`: a name, a list type `[X]`, a tuple type `(A, B, ...)`, `X?`,
+    /// or `A->B`.
     fn type_text(&mut self) -> Result<String, String> {
         let mut t = self.type_atom("a type after :")?;
         while self.peek() == Some(&Tok::Arrow) {
@@ -285,23 +300,71 @@ impl<'t> Reader<'t> {
     }
 
     fn type_atom(&mut self, what: &str) -> Result<String, String> {
-        if self.peek() == Some(&Tok::OpenList) {
+        let mut t = match self.peek() {
+            Some(Tok::OpenList) => {
+                self.at += 1;
+                let e = self.type_text()?;
+                self.expect(Tok::CloseList, "] after a list type")?;
+                format!("[{e}]")
+            }
+            Some(Tok::Open) => {
+                self.at += 1;
+                let mut ts = vec![self.type_text()?];
+                while self.peek() == Some(&Tok::Comma) {
+                    self.at += 1;
+                    ts.push(self.type_text()?);
+                }
+                self.expect(Tok::Close, ") after a tuple type")?;
+                format!("({})", ts.join(", "))
+            }
+            _ => self.name(what)?,
+        };
+        while self.peek() == Some(&Tok::Question) {
             self.at += 1;
-            let e = self.name("an element type after [")?;
-            self.expect(Tok::CloseList, "] after a list type")?;
-            return Ok(format!("[{e}]"));
+            t.push('?');
+        }
+        Ok(t)
+    }
+
+    /// `( extern @ATTR ... ( NAME PARAM:TYPE[...] ... ) [RESULT] )`, the name an operator's
+    /// symbol where it is one.
+    fn extern_item(&mut self) -> Result<Extern, String> {
+        let bad = |r: &Self| format!("expected (extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE) RESULT), found {}", r.found());
+        if self.next() != Some(Tok::Open) || !matches!(self.next(), Some(Tok::Name(n)) if n == "extern") {
+            self.at = self.at.saturating_sub(1);
+            return Err(bad(self));
+        }
+        let mut attrs = Vec::new();
+        while self.peek() == Some(&Tok::At) {
+            self.at += 1;
+            attrs.push(self.name("an attribute after @")?);
         }
         if self.peek() != Some(&Tok::Open) {
-            return self.name(what);
+            return Err(bad(self));
         }
         self.at += 1;
-        let mut ts = vec![self.type_text()?];
-        while self.peek() == Some(&Tok::Comma) {
-            self.at += 1;
-            ts.push(self.type_text()?);
+        let name = match self.next() {
+            Some(Tok::Name(n)) => n,
+            Some(t @ (Tok::Arith(_) | Tok::Cmp(_) | Tok::And | Tok::Or | Tok::Not)) => show_tok(Some(&t)),
+            t => return Err(format!("expected a name after (extern (, found {}", show_tok(t.as_ref()))),
+        };
+        let mut params = Vec::new();
+        while self.peek() != Some(&Tok::Close) {
+            let n = self.name(&format!("a parameter NAME:TYPE or ) in ({name} ...)"))?;
+            self.expect(Tok::Colon, &format!(": after {n}"))?;
+            let t = self.type_text()?;
+            let many = self.peek() == Some(&Tok::Ellipsis);
+            self.at += usize::from(many);
+            params.push((n, t, many));
         }
-        self.expect(Tok::Close, ") after a tuple type")?;
-        Ok(format!("({})", ts.join(", ")))
+        self.at += 1;
+        let result = match self.peek() {
+            Some(Tok::Close) => None,
+            _ => Some(self.type_text()?),
+        };
+        self.expect(Tok::Close, &format!(") after the declaration of {name}"))?;
+        self.end()?;
+        Ok(Extern { attrs, name, params, result })
     }
 
     fn head(&mut self, s: &str) -> Result<Head, String> {
@@ -330,7 +393,7 @@ impl<'t> Reader<'t> {
                         let t = self.type_text()?;
                         match Ty::parse(&t) {
                             Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes numbers, terms, lists, texts, tuples and functions, and gives one of those or term?")),
-                            Ok(ty) if !matches!(ty, Ty::MaybeTerm(_) | Ty::Any) => Some(ty),
+                            Ok(ty) if !matches!(ty, Ty::Opt(_) | Ty::Any) => Some(ty),
                             Err(e) if t.contains('(') => return Err(format!("type {t} of parameter {n}: {e}")),
                             _ => return Err(format!("unknown type {t} of parameter {n}; known: num term [term] text, tuples (A, B) and A->B as in term->num")),
                         }
@@ -429,7 +492,7 @@ mod tests {
     fn slot(s: &Slot) -> String {
         match s {
             Slot::Global(i) => var(*i).full(),
-            Slot::Local(n, _) | Slot::Param(_, n) => n.clone(),
+            Slot::Local(n, _) | Slot::Param(_, n, _) => n.clone(),
             Slot::Given(k) => format!("#{k}"),
         }
     }

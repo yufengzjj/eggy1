@@ -11,8 +11,8 @@ n = 1
 (tuple.index 1 u)
 
 # expect stderr: (1, 5)
-# expect stderr: ([(x + y)], ((1, 5), text), 7)
-# expect stderr: [(x + y)] text 7
+# expect stderr: ((x + y), ((1, 5), text), 7)
+# expect stderr: (x + y) text 7
 # expect stderr: 10
 # expect stderr: 1 1
 # expect value: ((1, 5), text)
@@ -44,7 +44,7 @@ f:term->num = size
 (e, w) = d
 e + w + c
 
-# expect stderr: [(x + y)] 3 4 9
+# expect stderr: (x + y) 3 4 9
 # expect stderr: 3
 # expect value: 6
 
@@ -131,7 +131,7 @@ fs = (f, 1)
 (def (pair n:num g:[term]) (g, n))
 (parse "x") | (pair 3) | main
 
-# expect error: (pair 3) gives ([term], num); main takes g:[term]
+# expect error: (pair 3) gives ([term], num); main takes l:[a]
 
 # ---
 (def (pair n:num g:[term]) (g, n))
@@ -239,7 +239,7 @@ keep
 (def (pair n:num g:[term]) (g, n))
 (parse "x") | (pair 3) | (print "x") | main
 
-# expect error: (pair 3) gives ([term], num); main takes g:[term]
+# expect error: (pair 3) gives ([term], num); main takes l:[a]
 
 # ---
 # A @timed function that gives the tuple its last parameter takes; past the time limit a call
@@ -277,7 +277,7 @@ t | main | (size, (depth, show))
 
 # expect stderr: (term->num, 1)
 # expect stderr: (3, 0)
-# expect stderr: (4, 0, [(x + y)], a)
+# expect stderr: (4, 0, (x + y), a)
 # expect value: (3, (1, (x + y)))
 
 # ---

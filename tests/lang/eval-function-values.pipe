@@ -56,7 +56,7 @@ sub | c16 | r = id | (print "(pick (vars main)):" r)
 # expect stderr: a closure reads the frame of the def it is written in: [(x ^ y)]
 # expect stderr: (f8 9): [((x | y) - (x & y)), (x ^ y)]
 # expect stderr: a built-in without its input is a function value: [(x ^ y)]
-# expect stderr: and can be stored: [(x ^ y)]
+# expect stderr: and can be stored: (x ^ y)
 # expect stderr: a def without its last argument: [(x ^ y)]
 # expect stderr: [term]->num where term->num is wanted: on each element alone: [((x | y) - (x & y))]
 # expect stderr: (when (size main) rewrite): [(x ^ y)]
@@ -69,7 +69,7 @@ sub | c16 | r = id | (print "(pick (vars main)):" r)
 (def (when c:[term]->num p) (if (c > 5) p id))
 (def (mba.prepass_steps) (when size rewrite))
 
-# expect error: mba.prepass_steps: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: def (mba.prepass_steps): size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")
@@ -143,4 +143,4 @@ sub | c16 | r = id | (print "(pick (vars main)):" r)
 (import "mba")
 (def (f p) (filter p) | (best 1 p))
 
-# expect error: parameter p is used as term->num and as [term]->[term]
+# expect error: def (f p): best takes p:[term]->[term]...; p gives [num]

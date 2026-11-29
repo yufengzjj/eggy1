@@ -1,49 +1,62 @@
-//! What each step of a pipeline gives, a list, one term, a number or a text, checked against
-//! what the next takes: a list given to a function whose input is a term runs it on each
-//! element only when it gives terms or lists; one that gives a number or a text needs the
-//! element written (`(size main)`). The same walk infers the types of a function's parameters
-//! (`infer`), where a value whose type is not known yet takes the type of the input it goes to.
+//! The check of a pipeline by types: what each step gives, of which type, and how each value
+//! is fed to the function it goes to (`infer::Infer::junction`), written into the node's cell
+//! for the run (`ast::Feed`). The same walk infers the types of a function's parameters: a
+//! junction whose rule depends on a type not known yet waits until a later use fixes it.
 
-use super::ast::{Apply, Fun, Head, Holds, Pipe, Slot, show_expr, value_ty};
+use super::ast::{Apply, Args, Cell, Feed, Fun, Head, Holds, Pipe, Slot, show_expr, value_ty};
 use super::builtins::Builtin;
-use super::defs::Def;
-use super::infer::Infer;
-use super::types::{Kind, Param, Ty};
+use super::defs::Call;
+use super::infer::{ALL, At, Fault, Infer, Inst, Own, Rule, only};
+use super::types::{Rep, Sig, Ty};
 
-/// Checks the body of a function with parameters `params`, the input parameter `input`, the
-/// implicit input `implicit`, and the expression `value` or else the steps `steps`, on its
-/// input: one term where the input is a term, else a list.
-pub(crate) fn body_of(params: &[Param], input: Option<&str>, implicit: Option<&Ty>, value: Option<&Pipe>, steps: &Pipe) -> Result<Option<Flow>, String> {
-    let cx = &mut Infer::of_params(params, input, implicit);
-    let input = if implicit == Some(&Ty::TERM) { Flow::One } else { Flow::List };
-    match value {
-        Some(v) => expr(cx, v, input).map(|_| None),
-        None => step(cx, steps, input).map(Some),
+/// The feeds of a call written as an expression: no map, which would give a list.
+const NO_MAP: u8 = only(&[Feed::Whole, Feed::Opt, Feed::OptList, Feed::Single, Feed::SingleOpt]);
+
+/// The function a call calls, for the messages of its junctions.
+#[derive(Clone, Copy)]
+enum Callee<'a> {
+    Builtin(&'static Builtin),
+    Def(&'a Call),
+}
+
+impl<'a> Callee<'a> {
+    fn name(self) -> &'a str {
+        match self {
+            Callee::Builtin(b) => b.name,
+            Callee::Def(c) => &c.def.name,
+        }
+    }
+
+    /// The parameter an argument at position `i` is for, as its signature writes it.
+    fn param(self, cx: &Infer, i: usize) -> String {
+        match self {
+            Callee::Builtin(b) => b.sig.param(i).to_string(),
+            Callee::Def(c) => def_sig(cx, c).0.param(i).to_string(),
+        }
     }
 }
 
-/// What a step gives.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Flow {
-    List,
-    /// A term or none (`main`, `(index i r)`).
-    One,
-    Num,
-    Text,
-    Tuple,
-    /// Not known where it is read (a parameter's argument, a function variable).
-    Unknown,
-    /// No input: the top level of a program before a step gives a value.
-    None,
-    /// A function value.
-    Fn,
-    /// A list or a term, the type variable `k` while a function's parameters are inferred.
-    Var(usize),
+/// The parameter an argument goes to, for messages: `f takes p:TYPE`.
+#[derive(Clone, Copy)]
+enum Owner<'a> {
+    Param(Callee<'a>, usize),
+    Input(&'a Call),
+    Apply(&'a Apply, &'a Ty),
+}
+
+impl Owner<'_> {
+    fn show(self, cx: &Infer) -> String {
+        match self {
+            Owner::Param(c, i) => format!("{} takes {}", c.name(), c.param(cx, i)),
+            Owner::Input(c) => format!("{} takes {}", c.def.name, def_sig(cx, c).0.input.as_ref().unwrap()),
+            Owner::Apply(a, t) => format!("{} takes {t}", a.name()),
+        }
+    }
 }
 
 /// The error for the function `n` with signature `s`, called where the step has no input.
-pub(crate) fn no_input(n: &str, s: &super::types::Sig) -> String {
-    let element = s.input.as_ref().is_some_and(|i| i.ty != Ty::LIST) && (s.is_number() || s.is_text());
+pub(crate) fn no_input(n: &str, s: &Sig) -> String {
+    let element = s.input.as_ref().is_some_and(|i| !i.ty.is_list()) && (s.is_number() || s.is_text());
     let (call, from) = match element {
         false => (format!("({n} t)"), format!("t | {n}")),
         true => (format!("({n} (main t))"), format!("t | main | {n}")),
@@ -51,170 +64,18 @@ pub(crate) fn no_input(n: &str, s: &super::types::Sig) -> String {
     format!("{n} has no input here: the top level of the program starts with none; write its input, as in {call}, or start from a value, as in {from}; {s}")
 }
 
-/// The error for a call of `f` on `input` where it has none (`no_input`), or where it is a
-/// number or a text and `f` takes elements.
-fn needs(input: Flow, f: &Fun) -> Result<(), String> {
-    let given = match input {
-        Flow::None => "",
-        Flow::Num => "a number",
-        Flow::Text => "a text",
-        Flow::Tuple => "a tuple",
-        Flow::Fn => "a function",
-        _ => return Ok(()),
-    };
-    let (n, s) = match f {
-        Fun::Builtin(b) => (b.name.to_string(), b.sig.clone()),
-        Fun::Def(c) => (c.def.name.clone(), super::defs::sig_of(&c.def)),
-        Fun::Op(..) => return Ok(()),
-    };
-    match &s.input {
-        _ if given.is_empty() => Err(no_input(&n, &s)),
-        Some(i) if matches!(i.ty, Ty::List(_) | Ty::Term(_) | Ty::MaybeTerm(_)) => Err(format!("{n} takes {i}; its input here is {given}: {s}")),
-        _ => Ok(()),
+/// A value of type `t`, for messages: `a number`, `a list`, ...
+fn what(cx: &Infer, t: &Ty) -> String {
+    match cx.resolve(t) {
+        Ty::Num => "a number".into(),
+        Ty::Text => "a text".into(),
+        Ty::Tuple(_) => "a tuple".into(),
+        Ty::Fn(..) => "a function".into(),
+        Ty::Nothing => "none".into(),
+        Ty::List(e) if matches!(cx.resolve(&e), Ty::Foreign(_) | Ty::Var(_)) => "a list".into(),
+        Ty::Foreign(_) => "an element".into(),
+        t => cx.zonk(&t).to_string(),
     }
-}
-
-/// Whether the call of `c` with `args` lacks only its last parameter, a tuple, which the step
-/// before gives.
-fn takes_tuple(c: &super::defs::Call, args: &[Pipe]) -> bool {
-    args.len() + 1 == c.def.params.len() && c.def.params.last().is_some_and(|p| p.ty.positions().is_some())
-}
-
-/// The input type of `b`, `None` for a function without one.
-fn takes(b: &Builtin) -> Option<&Ty> {
-    b.sig.input.as_ref().map(|i| &i.ty)
-}
-
-/// The input type of a call of the `def` `d`.
-fn def_takes(d: &Def) -> &'static Ty {
-    if d.implicit == Some(Ty::TERM) { &Ty::TERM } else { &Ty::LIST }
-}
-
-/// Whether the call of `c` with `args` lacks only its last parameter, the term its input gives.
-fn lacks_term(c: &super::defs::Call, args: &[Pipe]) -> bool {
-    !c.def.step && c.def.value.is_some() && args.len() + 1 == c.def.params.len() && c.def.params.last().is_some_and(|p| p.ty == Ty::TERM)
-}
-
-/// What the step `p` gives on `input`, or the error of a function given a list where it takes
-/// one term.
-pub(crate) fn step(cx: &mut Infer, p: &Pipe, input: Flow) -> Result<Flow, String> {
-    Ok(match p {
-        Pipe::Seq(ps) => {
-            let mut f = input;
-            for (i, q) in ps.iter().enumerate() {
-                f = match i + 1 == ps.len() && is_expr(q) {
-                    true => {
-                        expr(cx, q, f)?;
-                        if super::ast::gives_text(q) { Flow::Text } else { Flow::Num }
-                    }
-                    false => step(cx, q, f)?,
-                };
-            }
-            f
-        }
-        Pipe::App(Fun::Builtin(b), _) if b.sig.is_number() || b.sig.is_text() => {
-            expr(cx, p, input)?;
-            if b.sig.is_text() { Flow::Text } else { Flow::Num }
-        }
-        Pipe::App(f @ Fun::Builtin(b), args) => {
-            let input = match takes(b) {
-                Some(t) if b.sig.kind() == Kind::FromText => cx.joint(Flow::Text, t)?,
-                Some(t) => {
-                    needs(input, f)?;
-                    cx.joint(input, t)?
-                }
-                None => input,
-            };
-            builtin_args(cx, b, args, input)?;
-            match b.sig.kind() {
-                Kind::Each | Kind::Alt if input == Flow::One => Flow::One,
-                Kind::Pick => Flow::One,
-                Kind::Tuple => Flow::Tuple,
-                Kind::Effect => input,
-                // These give their input, or part of it.
-                Kind::List if matches!(b.name, "label" | "id" | "filter" | "within" | "settle" | "pre_done") => input,
-                _ => Flow::List,
-            }
-        }
-        Pipe::App(Fun::Def(c), _) if c.def.value.is_some() => {
-            expr(cx, p, input)?;
-            flow_of(&c.def.value_ty)
-        }
-        Pipe::App(f @ Fun::Def(c), args) if c.def.gives.is_some() => {
-            let input = match takes_tuple(c, args) {
-                true => input,
-                false => {
-                    if c.def.step {
-                        needs(input, f)?;
-                    }
-                    cx.joint(input, &def_takes(&c.def))?
-                }
-            };
-            def_args(cx, c, args, input)?;
-            flow_of(c.def.gives.as_ref().unwrap())
-        }
-        Pipe::Tuple(ps) => {
-            positions(cx, ps, input)?;
-            Flow::Tuple
-        }
-        Pipe::Index(t, _) => {
-            step(cx, t, input)?;
-            match value_ty(p) {
-                Some(Ty::List(_)) => Flow::List,
-                Some(Ty::Num) => Flow::Num,
-                Some(Ty::Text) => Flow::Text,
-                Some(Ty::Tuple(_)) => Flow::Tuple,
-                _ => Flow::Unknown,
-            }
-        }
-        Pipe::Unpack(_, e) | Pipe::Bind(Slot::Local(_, Holds::Tuple(_)), e) => {
-            step(cx, e, input)?;
-            input
-        }
-        Pipe::Var(Slot::Local(_, Holds::Tuple(_))) => Flow::Tuple,
-        Pipe::App(f @ Fun::Def(c), args) => {
-            let input = match takes_tuple(c, args) {
-                true => input,
-                false => {
-                    if c.def.step {
-                        needs(input, f)?;
-                    }
-                    cx.joint(input, &def_takes(&c.def))?
-                }
-            };
-            def_args(cx, c, args, input)?;
-            if c.def.picks { Flow::One } else { Flow::List }
-        }
-        Pipe::App(Fun::Op(..), _) => {
-            expr(cx, p, input)?;
-            Flow::Num
-        }
-        Pipe::Var(Slot::Local(n, Holds::List)) => cx.value(n)?.unwrap_or(Flow::List),
-        Pipe::Var(Slot::Param(i, _)) => cx.param_step(*i, input, p)?,
-        Pipe::Var(_) => Flow::Unknown,
-        Pipe::Bind(Slot::Local(_, Holds::List), q) => {
-            let gives = step(cx, q, input)?;
-            cx.result(gives, &Ty::LIST)?;
-            input
-        }
-        Pipe::Bind(Slot::Local(_, Holds::Fn(_)), _) => input,
-        Pipe::Bind(_, e) => {
-            expr(cx, e, input)?;
-            input
-        }
-        Pipe::Apply(a) => {
-            apply(cx, a, input)?;
-            flow_of(&a.gives())
-        }
-        Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::FnValue(_) => input,
-    })
-}
-
-/// Whether a step whose input is `input` takes a value of type `given` the step before gives
-/// as that input: one of the same type, or a function that converts to the function type it
-/// takes; a function value is never applied to go where a number is.
-pub(crate) fn takes_given(given: &Ty, input: &Ty) -> bool {
-    given == input || matches!((given, input), (Ty::Fn(..), Ty::Fn(..))) && given.fits(input)
 }
 
 /// The error where the step after one that gives `given` (`f gives num`, `f got 1 of its 2
@@ -223,85 +84,49 @@ pub(crate) fn mismatch(given: &str, takes: &str) -> String {
     format!("{given}; {takes}")
 }
 
-/// What a step that gives a value of type `t` gives.
-pub(crate) fn flow_of(t: &Ty) -> Flow {
-    match t {
-        Ty::List(_) => Flow::List,
-        Ty::Term(_) | Ty::MaybeTerm(_) => Flow::One,
-        Ty::Num => Flow::Num,
-        Ty::Text => Flow::Text,
-        Ty::Tuple(_) => Flow::Tuple,
-        _ => Flow::Fn,
+/// `t` with fresh variables of `cx` for its type variables.
+fn fresh_vars(cx: &mut Infer, t: &Ty) -> Ty {
+    match t.has_vars() {
+        true => seed(cx, t),
+        false => t.clone(),
     }
 }
 
-/// Checks the application `a` on `input`: its arguments, and the input where it fills the
-/// last parameter left.
-fn apply(cx: &mut Infer, a: &Apply, input: Flow) -> Result<(), String> {
-    let own = match (a.takes_input, a.holes.last()) {
-        (true, Some(last)) => match &last.ty {
-            t @ (Ty::List(_) | Ty::Term(_) | Ty::MaybeTerm(_)) => {
-                if input == Flow::None {
-                    return Err(format!("{} has no input here: the top level of the program starts with none", a.name()));
-                }
-                cx.joint(input, t)?
-            }
-            t => {
-                if input != flow_of(t) && input != Flow::Unknown && !matches!(input, Flow::Var(_)) {
-                    let last = if last.name.is_empty() { last.ty.to_string() } else { last.to_string() };
-                    return Err(format!("{} takes {last}; its input here is {}", a.name(), what(input)));
-                }
-                input
-            }
-        },
-        _ => input,
-    };
-    match &a.head {
-        Head::Call { call: Pipe::App(Fun::Builtin(b), args), .. } => builtin_args(cx, b, args, if a.takes_input { own } else { Flow::List }),
-        Head::Call { call: Pipe::App(Fun::Def(c), args), .. } => def_args(cx, c, args, own),
-        Head::Call { .. } => Ok(()),
-        Head::Value(f, args) => {
-            if let Pipe::Var(Slot::Param(i, _)) = f {
-                let types: Vec<Ty> = args.iter().map(|(_, t)| t.clone()).collect();
-                let gives = cx.param_call(*i, &types)?;
-                cx.result(gives, &a.result)?;
-            }
-            for (q, t) in args {
-                match t {
-                    Ty::Num | Ty::Text => expr(cx, q, input)?,
-                    Ty::List(_) | Ty::Term(_) => {
-                        step(cx, q, input)?;
-                    }
-                    t => arg(cx, t, q, input, &|| format!("{} takes {t}", a.name()))?,
-                }
-            }
-            Ok(())
-        }
+/// Whether a step whose input is `input` takes a value of type `given` the step before gives
+/// as that input: one of the same type, or a function that converts to the function type it
+/// takes; a function value is never applied to go where a number is.
+pub(crate) fn takes_given(given: &Ty, input: &Ty) -> bool {
+    let mut cx = Infer::none();
+    let input = fresh_vars(&mut cx, input);
+    let given = &fresh_vars(&mut cx, given);
+    match (given, &input) {
+        (Ty::Fn(..), Ty::Fn(..)) => cx.fn_fits(given, &input),
+        (Ty::Fn(..), _) | (_, Ty::Fn(..)) => false,
+        (g, i) => cx.feeds(g, i),
     }
 }
 
-/// A flow for messages: `a number`, `a list`, ...
-fn what(f: Flow) -> &'static str {
-    match f {
-        Flow::List | Flow::Var(_) => "a list",
-        Flow::One => "an element",
-        Flow::Num => "a number",
-        Flow::Text => "a text",
-        Flow::Tuple => "a tuple",
-        Flow::Fn => "a function",
-        Flow::Unknown => "a value",
-        Flow::None => "none",
+/// Whether a value of type `have` goes where `want` is taken, the type variables of either
+/// taken as unknown types: a function as a junction converts it.
+pub(crate) fn fits(have: &Ty, want: &Ty) -> bool {
+    let mut cx = Infer::none();
+    let have = fresh_vars(&mut cx, have);
+    let want = fresh_vars(&mut cx, want);
+    match (&have, &want) {
+        (Ty::Fn(..), Ty::Fn(..)) => cx.fn_fits(&have, &want),
+        (Ty::Fn(_, r), Ty::Num) => **r == Ty::Num,
+        _ => cx.fits(&have, &want),
     }
 }
 
-/// Whether `p`, an argument of `print`, is a step that gives a list or a term: a function
-/// written alone and applied.
+/// Whether `p` gives a value a step gives as its last item: a function written alone and
+/// applied (`print`'s arguments).
 pub(crate) fn is_list_step(p: &Pipe) -> bool {
     match p {
         Pipe::App(Fun::Builtin(b), _) => !b.sig.is_number() && !b.sig.is_text(),
         Pipe::App(Fun::Def(c), _) => c.def.value.is_none(),
         Pipe::Seq(ps) => ps.last().is_some_and(|q| !is_expr(q)),
-        Pipe::Apply(a) => matches!(a.gives(), Ty::List(_) | Ty::Term(_) | Ty::MaybeTerm(_)),
+        Pipe::Apply(a) => !matches!(a.gives(), Ty::Num | Ty::Text | Ty::Fn(..)),
         _ => false,
     }
 }
@@ -322,89 +147,223 @@ pub(crate) fn is_expr(p: &Pipe) -> bool {
     }
 }
 
-/// Checks the expression `e` evaluated on `input`.
-pub(crate) fn expr(cx: &mut Infer, e: &Pipe, input: Flow) -> Result<(), String> {
-    match e {
-        Pipe::App(f @ Fun::Builtin(b), args) => {
-            let at = b.input_at(args).or((b.sig.is_text() && !args.is_empty()).then_some(0));
-            let (own, args) = match at {
-                Some(k) => (step(cx, &args[k], input)?, &args[..k]),
-                None => (input, &args[..]),
-            };
-            let own = match takes(b) {
-                Some(t) => {
-                    needs(own, f)?;
-                    cx.joint(own, t)?
-                }
-                None => own,
-            };
-            if own == Flow::List && takes(b).is_some_and(|t| matches!(t, Ty::Term(_) | Ty::MaybeTerm(_))) {
-                cx.fail(element(b, args))?;
-            }
-            builtin_args(cx, b, args, own)
-        }
-        Pipe::App(Fun::Op(..), args) => args.iter().try_for_each(|a| expr(cx, a, input)),
+/// The signature of a call of the `def` `c`; for a call of the function whose body is
+/// checked, with the types it has there, and true.
+fn def_sig<'c>(cx: &Infer, c: &'c Call) -> (std::borrow::Cow<'c, Sig>, bool) {
+    let s = super::defs::sig_ref(&c.def);
+    let Some(own) = cx.own.as_ref().filter(|o| c.def.is(&o.full)) else { return (std::borrow::Cow::Borrowed(s), false) };
+    let mut s = s.clone();
+    let k = s.params.len();
+    let (params, input) = match own.params.len() {
+        n if n == k => (&own.params[..], own.input.clone()),
+        n if n == k + 1 && s.input.is_some() => (&own.params[..k], own.params[k].clone()),
+        _ => return (std::borrow::Cow::Owned(s), false),
+    };
+    for (p, t) in s.params.iter_mut().zip(params) {
+        p.ty = t.clone();
+    }
+    if let Some(i) = s.input.as_mut() {
+        i.ty = input;
+    }
+    s.result = own.result.clone();
+    (std::borrow::Cow::Owned(s), true)
+}
+
+/// What the step `p` gives on a value of type `input` (`Ty::Nothing` where the step has no
+/// input: the top level of a program before a step gives a value).
+pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty, String> {
+    match p {
         Pipe::Seq(ps) => {
-            let (last, steps) = ps.split_last().expect("a sequence that gives a number has a last step");
-            let mut f = input;
-            for q in steps {
-                f = step(cx, q, f)?;
+            let mut t = input.clone();
+            for q in ps {
+                t = step(cx, q, &t)?;
             }
-            expr(cx, last, f)
+            Ok(t)
         }
-        Pipe::App(f @ Fun::Def(c), args) => {
-            let own = match args.get(c.def.params.len()) {
-                Some(q) => step(cx, q, input)?,
-                None => input,
-            };
-            if takes_tuple(c, args) {
-                return def_args(cx, c, args, input);
-            }
-            let lacks = lacks_term(c, args);
-            if c.def.step || c.def.implicit.is_some() || lacks {
-                needs(own, f)?;
-            }
-            let own = cx.joint(own, if lacks { &Ty::TERM } else { def_takes(&c.def) })?;
-            if own == Flow::List && c.def.implicit == Some(Ty::TERM) {
-                cx.fail(format!("{} takes one element and its input here is a list: write the element, as in ({} ... main)", c.def.name, c.def.name))?;
-            }
-            if own == Flow::List && lacks {
-                let s = super::defs::sig_of(&c.def);
-                cx.fail(format!("{} takes {} and gives {}; its input here is a list: write the element, as in ({} main) or ({} (list.index i r))", c.def.name, s.input.as_ref().unwrap(), s.result, c.def.name, c.def.name))?;
-            }
-            def_args(cx, c, args, input)
+        Pipe::App(Fun::Builtin(b), args) => builtin_call(cx, b, args, input, false),
+        Pipe::App(Fun::Op(..), _) => {
+            expr(cx, p, input)?;
+            Ok(Ty::Num)
         }
-        Pipe::Var(Slot::Local(n, Holds::Fn(t))) if input == Flow::None => Err(format!("{n} has no input here: the top level of the program starts with none; it holds {t}")),
-        Pipe::Var(Slot::Local(n, Holds::Fn(Ty::Fn(a, _)))) if input == Flow::List && **a == Ty::TERM => cx.fail(format!("{n} takes one element and its input here is a list: write the element, as in ({n} main)")),
-        Pipe::Index(t, _) => step(cx, t, input).map(|_| ()),
-        Pipe::Tuple(ps) => positions(cx, ps, input),
+        Pipe::App(Fun::Def(c), args) => def_call(cx, c, args, input, false),
+        Pipe::Tuple(ps) => {
+            positions(cx, ps, input)?;
+            Ok(value_ty(p).unwrap_or(Ty::Nothing))
+        }
+        Pipe::Index(t, _) => {
+            step(cx, t, input)?;
+            let ty = value_ty(p).unwrap_or(Ty::Any);
+            match &ty {
+                Ty::Fn(a, r) if ty.reads_input() && !matches!(cx.resolve(input), Ty::Nothing) => cx.junction(Rule::Input, input, a, r, At::Nowhere, only(&[Feed::Whole]), None, move |cx, _, g, a| Some(format!("{} takes {a}; its input here is {}", super::ast::show(p), what(cx, g)))),
+                _ => Ok(ty),
+            }
+        }
+        Pipe::Unpack(_, e) | Pipe::Bind(Slot::Local(_, Holds::Tuple(_)), e) => {
+            step(cx, e, input)?;
+            Ok(input.clone())
+        }
+        Pipe::Var(Slot::Local(_, Holds::Tuple(t))) => Ok((**t).clone()),
+        Pipe::Var(Slot::Local(n, Holds::List)) => match param_value(cx, n)? {
+            Some(t) => Ok(t),
+            None => Ok(cx.local(n).unwrap_or_else(|| {
+                let t = cx.fresh();
+                cx.holds_list(&t);
+                t
+            })),
+        },
+        Pipe::Var(Slot::Param(i, _, cell)) => param_step(cx, *i, input, *cell, p),
+        Pipe::Var(Slot::Local(n, Holds::Fn(t))) => {
+            if matches!(cx.resolve(input), Ty::Nothing) {
+                return Err(format!("{n} has no input here: the top level of the program starts with none; it holds {t}"));
+            }
+            match t {
+                Ty::Fn(a, r) if t.reads_input() => cx.junction(Rule::Input, input, a, r, At::Nowhere, only(&[Feed::Whole, Feed::Opt]), None, move |cx, _, g, a| Some(format!("{n} takes {a}; its input here is {}", what(cx, g)))),
+                t => Ok(t.clone()),
+            }
+        }
+        Pipe::Var(Slot::Local(_, Holds::Num) | Slot::Global(_)) => Ok(Ty::Num),
+        Pipe::Var(Slot::Local(_, Holds::Text)) => Ok(Ty::Text),
+        Pipe::Var(Slot::Given(_)) => Ok(cx.fresh()),
+        Pipe::Bind(Slot::Local(n, Holds::List), q) => {
+            let t = step(cx, q, input)?;
+            cx.holds_list(&t);
+            cx.bind_local(n, t);
+            Ok(input.clone())
+        }
+        Pipe::Bind(Slot::Local(_, Holds::Fn(t)), q) if t.reads_input() => {
+            let Ty::Fn(a, r) = t else { unreachable!("a function type") };
+            match t.is_step() {
+                true => {
+                    let gives = step(cx, q, a)?;
+                    cx.junction(Rule::Arg, &gives, r, r, At::Nowhere, ALL, None, move |cx, _, g, _| Some(format!("{} gives {}; it is bound to {t}", super::ast::stage(q), cx.zonk(g))))?;
+                }
+                false => {
+                    expr(cx, q, a)?;
+                }
+            }
+            Ok(input.clone())
+        }
+        Pipe::Bind(Slot::Local(_, Holds::Fn(_)), _) => Ok(input.clone()),
+        Pipe::Bind(_, e) => {
+            let t = expr(cx, e, input)?;
+            need(cx, Rule::Value, &t, e)?;
+            Ok(input.clone())
+        }
         Pipe::Apply(a) => apply(cx, a, input),
-        _ => Ok(()),
-    }
-}
-
-/// Checks the positions of a tuple evaluated on `input`: expressions, and steps whose lists
-/// the positions hold.
-fn positions(cx: &mut Infer, ps: &[(Pipe, Ty)], input: Flow) -> Result<(), String> {
-    for (q, t) in ps {
-        match t {
-            Ty::Num | Ty::Text => expr(cx, q, input)?,
-            Ty::List(_) => {
-                let gives = step(cx, q, input)?;
-                cx.result(gives, &Ty::LIST)?;
-            }
-            Ty::Tuple(_) => {
-                step(cx, q, input)?;
-            }
-            _ => {}
+        Pipe::Num(_) => Ok(Ty::Num),
+        Pipe::Text(_) => Ok(Ty::Text),
+        Pipe::Name(_) => Ok(input.clone()),
+        Pipe::FnValue(f) => {
+            let t = match &**f {
+                Pipe::App(Fun::Builtin(b), _) => fn_type(b.sig),
+                Pipe::App(Fun::Def(c), _) => fn_type(&super::defs::sig_of(&c.def)),
+                _ => return Ok(cx.fresh()),
+            };
+            Ok(fresh_vars(cx, &t))
         }
     }
-    Ok(())
 }
 
-/// The error for `b` with `args` given a list where it takes one term.
-fn element(b: &Builtin, args: &[Pipe]) -> String {
-    let call = show_expr(&Pipe::App(Fun::Builtin(super::builtins::builtin(b.name).unwrap()), args.into()), 7);
+/// The type of the function value of `s`: its parameters, its input last, to its result.
+fn fn_type(s: &Sig) -> Ty {
+    let ps: Vec<Ty> = s.params.iter().chain(&s.input).map(|p| p.ty.clone()).collect();
+    Ty::function(&ps, s.result.clone())
+}
+
+/// The junction of the expression `e`, which gives `t`, where a number (`Rule::Number`) or a
+/// number or a text (`Rule::Value`) is read.
+fn need<'a>(cx: &mut Infer<'a>, rule: Rule, t: &Ty, e: &'a Pipe) -> Result<(), String> {
+    cx.junction(rule, t, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, _, g, _| Some(format!("{} gives {}, not a number", show_expr(e, 1), cx.zonk(g)))).map(|_| ())
+}
+
+/// The type of the parameter `n` where a name reads it as a value; an error where it holds a
+/// function.
+fn param_value(cx: &mut Infer, n: &str) -> Result<Option<Ty>, String> {
+    let Some(i) = cx.names.iter().position(|m| m == n) else { return Ok(None) };
+    match cx.resolve(&cx.params[i].clone()) {
+        t @ (Ty::Fn(..) | Ty::Returned(_)) => Err(format!("parameter {n} is used as {} and as a list or an element", cx.zonk(&t))),
+        t => {
+            if !cx.values.contains(&i) {
+                cx.values.push(i);
+            }
+            Ok(Some(t))
+        }
+    }
+}
+
+/// The parameter `i` written as a step on `input`: a function of that input, fed as the junction
+/// feeds it (`cell`).
+fn param_step(cx: &mut Infer, i: usize, input: &Ty, cell: Cell, at: &Pipe) -> Result<Ty, String> {
+    let n = &cx.names[i];
+    if cx.values.contains(&i) {
+        return Err(format!("parameter {n} is used as a list or an element and as a step {}", super::ast::show_stage(at)));
+    }
+    let t = cx.params[i].clone();
+    let (a, r) = match cx.resolve(&t) {
+        Ty::Var(_) => {
+            let (a, r) = (cx.fresh(), cx.fresh());
+            cx.unify(&t, &Ty::func(a.clone(), r.clone()));
+            (a, r)
+        }
+        Ty::Fn(a, r) => ((*a).clone(), (*r).clone()),
+        Ty::Num => return Ok(Ty::Num),
+        Ty::Text => return Ok(Ty::Text),
+        t => return Err(format!("parameter {n} is used as {} and as a step", cx.zonk(&t))),
+    };
+    if matches!(cx.resolve(input), Ty::Nothing) {
+        return Ok(r);
+    }
+    cx.junction(Rule::Input, input, &a, &r, At::Feed(cell), ALL, None, move |cx, _, g, _| Some(format!("parameter {} is used as {} and as a step on {}", cx.names[i], cx.zonk(&cx.params[i]), what(cx, g))))
+}
+
+/// The input of the call of `b` written in its arguments, by position: after the parameters
+/// of a function that gives a number or a text, or the text of `parse`.
+pub(crate) fn written_input(b: &Builtin, args: &[Pipe]) -> Option<usize> {
+    b.input_at(args).or_else(|| (b.sig.from_text() && args.len() > b.sig.params.len()).then_some(b.sig.params.len()))
+}
+
+/// What a call of the built-in `b` with `args` gives on `input`; `value` where it is an
+/// expression, which gives a number or a text.
+fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, input: &Ty, value: bool) -> Result<Ty, String> {
+    let written = written_input(b, args);
+    let given = match written {
+        Some(k) => step(cx, &args[k], input)?,
+        None => input.clone(),
+    };
+    let own = &args[..written.unwrap_or(args.len())];
+    let inst = cx.instance(b.sig);
+    let result = inst.result().into_owned();
+    let Some(want) = inst.input().map(|t| t.into_owned()) else {
+        call_args(cx, &inst, Callee::Builtin(b), own, input, args.cell, b.sig.gives_nothing())?;
+        return Ok(if b.sig.gives_nothing() { input.clone() } else { result });
+    };
+    if matches!(cx.resolve(&given), Ty::Nothing) {
+        return Err(no_input(b.name, b.sig));
+    }
+    let reads = (!own.is_empty()).then(|| cx.fresh());
+    let gives = cx.junction(Rule::Input, &given, &want, &result, At::Feed(args.cell), if value { NO_MAP } else { ALL }, reads.as_ref(), move |cx, f, g, _| {
+        Some(match f {
+            Fault::Feed(_) => element(b, own),
+            Fault::NoRule => takes_error(cx, &b.shown(), b.sig, g),
+        })
+    })?;
+    cx.needs_eq(&inst, b.name, &given);
+    if let Some(reads) = &reads {
+        call_args(cx, &inst, Callee::Builtin(b), own, reads, args.cell, false)?;
+    }
+    Ok(gives)
+}
+
+/// The error where the function `n` (signature `s`) is given a value of type `given` it does
+/// not take.
+fn takes_error(cx: &Infer, n: &str, s: &Sig, given: &Ty) -> String {
+    let i = s.input.as_ref().map_or_else(String::new, |i| i.to_string());
+    format!("{n} takes {i}; its input here is {}: {s}", what(cx, given))
+}
+
+/// The error for `b` with `args` given a list where it takes one element.
+fn element(b: &'static Builtin, args: &[Pipe]) -> String {
+    let call = show_expr(&Pipe::App(Fun::Builtin(b), args.into()), 7);
     let with = |x: &str| match call.strip_suffix(')') {
         Some(c) => format!("{c} {x})"),
         None => format!("({call} {x})"),
@@ -413,66 +372,411 @@ fn element(b: &Builtin, args: &[Pipe]) -> String {
     format!("{} takes {input} and gives {}; its input here is a list: write the element, as in {} or {}", b.name, b.sig.result, with("main"), with("(list.index i r)"))
 }
 
-/// Checks the arguments of a call of the built-in `b` whose input is `input`.
-fn builtin_args(cx: &mut Infer, b: &Builtin, args: &[Pipe], input: Flow) -> Result<(), String> {
+/// Checks the arguments `args` of a call of `inst` (of `callee`) on the value `input` the
+/// function takes; `cell` records how each argument's result is made the value its parameter
+/// takes, unless `effect`, where the arguments are read on the step's input.
+fn call_args<'a>(cx: &mut Infer<'a>, inst: &Inst, callee: Callee<'a>, args: &'a [Pipe], input: &Ty, cell: Cell, effect: bool) -> Result<(), String> {
+    let sig = inst.sig;
     for (i, a) in args.iter().enumerate() {
-        let Some(p) = b.sig.params.get(i).or_else(|| b.sig.params.last().filter(|p| p.rep == super::types::Rep::Many)) else { continue };
-        match &p.ty {
+        let Some(p) = sig.params.get(i).or_else(|| sig.params.last().filter(|p| p.rep == Rep::Many)) else { continue };
+        // A function parameter is read by its declared shape, which its variables bound so
+        // far do not change.
+        let t = match p.ty {
+            Ty::Fn(..) => inst.ty(&p.ty).into_owned(),
+            _ => cx.zonk(&inst.ty(&p.ty)),
+        };
+        let at = if effect { At::Nowhere } else { At::Wrap(cell, i) };
+        match &t {
             Ty::Any if matches!(a, Pipe::Var(Slot::Local(..)) | Pipe::Name(_) | Pipe::Text(_)) || a.is_function_value() => {}
-            Ty::Any if is_list_step(a) => {
+            Ty::Any => {
                 step(cx, a, input)?;
             }
-            Ty::Any | Ty::Num => expr(cx, a, input)?,
-            t => arg(cx, t, a, input, &|| format!("{} takes {p}", b.name))?,
+            Ty::Num => {
+                let g = expr(cx, a, input)?;
+                need(cx, Rule::Number, &g, a)?;
+            }
+            Ty::Text => {
+                expr(cx, a, input)?;
+            }
+            Ty::Fn(w, v) if t.reads_input() && !matches!(**v, Ty::Num | Ty::Text) => {
+                let whose = move |cx: &Infer| format!("{} takes {}", callee.name(), callee.param(cx, i));
+                if !matches!(**v, Ty::Fn(..)) && super::elab::gives_fn(a).is_some() {
+                    return Err(mismatch(&super::elab::says_fn(a), &whose(cx)));
+                }
+                let gives = step(cx, a, w)?;
+                if matches!(cx.resolve(&gives), Ty::Fn(..)) && super::elab::gives_fn(a).is_some() {
+                    return Err(mismatch(&super::elab::says_fn(a), &whose(cx)));
+                }
+                cx.junction(Rule::Arg, &gives, v, v, at, ALL, None, move |cx, _, g, _| Some(format!("{}; {} gives {}", whose(cx), super::ast::stage(a), cx.zonk(g))))?;
+            }
+            t => arg(cx, t, a, input, Owner::Param(callee, i), at)?,
         }
     }
     Ok(())
 }
 
-/// Checks the arguments of a call of the `def` `c`.
-fn def_args(cx: &mut Infer, c: &super::defs::Call, args: &[Pipe], input: Flow) -> Result<(), String> {
-    for (a, p) in args.iter().zip(&c.def.params) {
-        match &p.ty {
-            Ty::Num => expr(cx, a, input)?,
-            Ty::Term(_) => {
-                if step(cx, a, input)? == Flow::List {
-                    cx.fail(format!("{} takes {}:term; its argument here gives a list: write the element, as in (main r)", c.def.name, p.name))?;
+/// What a call of the `def` `c` with `args` gives on `input`; `value` where it is an
+/// expression.
+fn def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, input: &Ty, value: bool) -> Result<Ty, String> {
+    let d = &c.def;
+    let (sig, own) = def_sig(cx, c);
+    let inst = if own { Inst::plain(&sig) } else { cx.instance(&sig) };
+    let n = sig.params.len();
+    let lacks_last = !d.step && args.len() == n && d.params.len() == n + 1;
+    let result = inst.result().into_owned();
+    let written = &args[..n.min(args.len())];
+    // A function written as the last argument, the input, is an argument, not a step.
+    if let (Some(q), Some(i)) = (args.get(n).filter(|_| !d.step), inst.input().filter(|i| matches!(**i, Ty::Fn(..))))
+        && args.len() == n + 1
+    {
+        let i = i.into_owned();
+        call_args(cx, &inst, Callee::Def(c), written, input, args.cell, false)?;
+        arg(cx, &i, q, input, Owner::Input(c), At::Wrap(args.cell, n))?;
+        return Ok(result);
+    }
+    if !(d.step || lacks_last || args.len() > n) || inst.input().is_none() {
+        call_args(cx, &inst, Callee::Def(c), written, input, args.cell, false)?;
+        return Ok(result);
+    }
+    let given = match args.get(n) {
+        Some(q) => step(cx, q, input)?,
+        None => input.clone(),
+    };
+    let want = inst.input().unwrap().into_owned();
+    if matches!(cx.resolve(&given), Ty::Nothing) {
+        return Err(no_input(&d.name, &sig));
+    }
+    let reads = (!written.is_empty()).then(|| cx.fresh());
+    let gives = cx.junction(Rule::Input, &given, &want, &result, At::Feed(args.cell), if value { NO_MAP } else { ALL }, reads.as_ref(), move |cx, f, g, _| {
+        let d = &c.def;
+        let sig = def_sig(cx, c).0;
+        Some(match (f, d.implicit.is_some()) {
+            (Fault::Feed(_), true) => format!("{} takes one element and its input here is a list: write the element, as in ({} ... main)", d.name, d.name),
+            (Fault::Feed(_), false) => format!("{} takes {} and gives {}; its input here is a list: write the element, as in ({} main) or ({} (list.index i r))", d.name, sig.input.as_ref().unwrap(), sig.result, d.name, d.name),
+            (Fault::NoRule, _) => takes_error(cx, &d.shown(), &sig, g),
+        })
+    })?;
+    cx.needs_eq(&inst, &d.name, &given);
+    if let Some(reads) = &reads {
+        call_args(cx, &inst, Callee::Def(c), written, reads, args.cell, false)?;
+    }
+    Ok(gives)
+}
+
+/// Checks the application `a` on `input`: its arguments, and the input where it fills the
+/// last parameter left; what it gives.
+fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty) -> Result<Ty, String> {
+    let gives = a.gives();
+    if a.takes_input
+        && let Some(last) = a.holes.last()
+    {
+        if matches!(cx.resolve(input), Ty::Nothing) {
+            return Err(format!("{} has no input here: the top level of the program starts with none", a.name()));
+        }
+        let want = fresh_vars(cx, &last.ty);
+        let result = fresh_vars(cx, &gives);
+        let whole = matches!(a.head, Head::Value(..)) && !gives_whole_fn(a);
+        let t = cx.junction(Rule::Input, input, &want, &result, At::Feed(a.feed), if whole { only(&[Feed::Whole]) } else { ALL }, None, move |cx, _, g, _| {
+            let shown = if last.name.is_empty() { last.ty.to_string() } else { last.to_string() };
+            Some(format!("{} takes {shown}; its input here is {}", a.name(), what(cx, g)))
+        })?;
+        head(cx, a, &want)?;
+        return Ok(t);
+    }
+    let want = a.holes.last().map_or_else(|| Ty::list(Ty::term()), |l| fresh_vars(cx, &l.ty));
+    head(cx, a, &want)?;
+    Ok(fresh_vars(cx, &gives))
+}
+
+/// Whether the function value `a` applies takes the step's input as a step does: its type
+/// reads its input.
+fn gives_whole_fn(a: &Apply) -> bool {
+    a.holes.last().is_some_and(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_)))
+}
+
+/// Checks the head of the application `a`, whose call takes `input`.
+fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty) -> Result<(), String> {
+    match &a.head {
+        Head::Call { call: Pipe::App(Fun::Builtin(b), args), .. } => {
+            let inst = cx.instance(b.sig);
+            let want = inst.input().map_or_else(|| input.clone(), |t| t.into_owned());
+            cx.fits(input, &want);
+            let n = b.sig.params.len().min(args.len());
+            call_args(cx, &inst, Callee::Builtin(b), &args[..n], &want, args.cell, false)
+        }
+        Head::Call { call: Pipe::App(Fun::Def(c), args), .. } => {
+            let (sig, own) = def_sig(cx, c);
+            let inst = if own { Inst::plain(&sig) } else { cx.instance(&sig) };
+            let want = inst.input().map_or_else(|| input.clone(), |t| t.into_owned());
+            let n = sig.params.len().min(args.len());
+            call_args(cx, &inst, Callee::Def(c), &args[..n], &want, args.cell, false)
+        }
+        Head::Call { .. } => Ok(()),
+        Head::Value(f, args) => {
+            if let Pipe::Var(Slot::Param(i, ..)) = f {
+                let i = *i;
+                let r = cx.fresh();
+                let f = args.iter().rev().fold(r.clone(), |r, (_, t)| Ty::func(t.clone(), r));
+                let t = cx.params[i].clone();
+                if !cx.unify(&t, &f) {
+                    return Err(format!("parameter {} is used as {} and as {}", cx.names[i], cx.zonk(&t), cx.zonk(&f)));
+                }
+                if a.holes.is_empty() {
+                    let res = fresh_vars(cx, &a.result);
+                    cx.unify(&r, &res);
                 }
             }
-            t => arg(cx, t, a, input, &|| format!("{} takes {p}", c.def.name))?,
+            for (q, t) in args {
+                match t {
+                    Ty::Num | Ty::Text => {
+                        expr(cx, q, input)?;
+                    }
+                    Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) => {
+                        step(cx, q, input)?;
+                    }
+                    t => arg(cx, t, q, input, Owner::Apply(a, t), At::Nowhere)?,
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Checks the expression `e` evaluated on `input`; its type.
+pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty, String> {
+    match e {
+        Pipe::App(Fun::Builtin(b), args) => builtin_call(cx, b, args, input, true),
+        Pipe::App(Fun::Op(..), args) => {
+            for a in args.iter() {
+                let t = expr(cx, a, input)?;
+                need(cx, Rule::Number, &t, a)?;
+            }
+            Ok(Ty::Num)
+        }
+        Pipe::Seq(ps) => {
+            let (last, steps) = ps.split_last().expect("a sequence that gives a number has a last step");
+            let mut t = input.clone();
+            for q in steps {
+                t = step(cx, q, &t)?;
+            }
+            expr(cx, last, &t)
+        }
+        Pipe::App(Fun::Def(c), args) => def_call(cx, c, args, input, true),
+        Pipe::Var(Slot::Local(n, Holds::Fn(t))) => {
+            if matches!(cx.resolve(input), Ty::Nothing) {
+                return Err(format!("{n} has no input here: the top level of the program starts with none; it holds {t}"));
+            }
+            match t {
+                Ty::Fn(a, r) if t.reads_input() => cx.junction(Rule::Input, input, a, r, At::Nowhere, only(&[Feed::Whole, Feed::Opt]), None, move |cx, f, g, a| {
+                    Some(match f {
+                        Fault::Feed(_) if cx.resolve(g).is_list() => format!("{n} takes one element and its input here is a list: write the element, as in ({n} main)"),
+                        _ => format!("{n} takes {a}; its input here is {}", what(cx, g)),
+                    })
+                }),
+                t => Ok(t.params_of().1.clone()),
+            }
+        }
+        Pipe::Var(Slot::Param(i, ..)) => {
+            let t = cx.params[*i].clone();
+            match cx.resolve(&t) {
+                Ty::Var(_) => {
+                    cx.unify(&t, &Ty::Num);
+                    Ok(Ty::Num)
+                }
+                Ty::Fn(a, r) if !matches!(cx.resolve(input), Ty::Nothing) => {
+                    let i = *i;
+                    cx.junction(Rule::Input, input, &a, &r, At::Nowhere, only(&[Feed::Whole, Feed::Opt]), None, move |cx, _, g, _| Some(format!("parameter {} is used as {} and as a function of {}", cx.names[i], cx.zonk(&cx.params[i]), what(cx, g))))
+                }
+                Ty::Fn(_, r) => Ok((*r).clone()),
+                t => Ok(t),
+            }
+        }
+        Pipe::Index(t, _) => {
+            step(cx, t, input)?;
+            Ok(value_ty(e).map(|t| t.params_of().1.clone()).unwrap_or(Ty::Num))
+        }
+        Pipe::Tuple(ps) => {
+            positions(cx, ps, input)?;
+            Ok(value_ty(e).unwrap_or(Ty::Nothing))
+        }
+        Pipe::Apply(a) => apply(cx, a, input),
+        Pipe::Text(_) | Pipe::Var(Slot::Local(_, Holds::Text)) => Ok(Ty::Text),
+        _ => Ok(Ty::Num),
+    }
+}
+
+/// Checks the positions of a tuple evaluated on `input`: expressions, and steps whose values
+/// the positions hold.
+fn positions<'a>(cx: &mut Infer<'a>, ps: &'a [(Pipe, Ty)], input: &Ty) -> Result<(), String> {
+    for (q, t) in ps {
+        match t {
+            Ty::Num | Ty::Text => {
+                expr(cx, q, input)?;
+            }
+            Ty::List(_) | Ty::Tuple(_) => {
+                step(cx, q, input)?;
+            }
+            _ => {}
         }
     }
     Ok(())
 }
 
-/// Checks an argument for a parameter of type `t`, a function or a list or a name, in a call
-/// whose input is `input`: a function of a list is given that input, one of one term a term,
-/// and what a function giving terms or lists gives goes where its result is.
-fn arg(cx: &mut Infer, t: &Ty, a: &Pipe, input: Flow, owner: &dyn Fn() -> String) -> Result<(), String> {
-    let given = |i: &Ty| if *i == Ty::LIST && input == Flow::One { Flow::One } else { from(i) };
-    if let Pipe::Var(Slot::Param(i, _)) = a
-        && (t.is_step() || matches!(t, Ty::Fn(..)) && !t.reads_input())
-    {
-        cx.param_arg(*i, t)?;
-    }
-    match t {
-        Ty::Fn(..) if !t.reads_input() => match a {
-            Pipe::Var(_) => Ok(()),
-            a => step(cx, a, Flow::Unknown).map(|_| ()),
-        },
-        Ty::Fn(i, r) if matches!(**r, Ty::Num | Ty::Text) => expr(cx, a, given(i)),
-        Ty::Fn(i, r) => {
-            let gives = step(cx, a, given(i))?;
-            if gives == Flow::Fn && super::elab::gives_fn(a).is_some() {
-                return Err(mismatch(&super::elab::says_fn(a), &owner()));
-            }
-            cx.result(gives, r)
+/// Checks an argument for a parameter of type `t` (a function, a list, an element or a
+/// tuple) of a call whose function takes `input`: a function of the input is given that
+/// input, and what it gives goes where its result is. How its result is made the value its
+/// parameter takes is written at `at`.
+fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>, at: At) -> Result<(), String> {
+    let gives = match t {
+        Ty::Fn(w, v) if t.reads_input() && matches!(**v, Ty::Num) => {
+            let g = expr(cx, a, w)?;
+            cx.junction(Rule::Number, &g, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, _, g, _| Some(format!("{}; {} gives {}, not a number", owner.show(cx), show_expr(a, 1), cx.zonk(g))))?;
+            return Ok(());
         }
-        Ty::Tuple(_) => step(cx, a, input).map(|_| ()),
-        _ => Ok(()),
-    }
+        Ty::Fn(w, v) if t.reads_input() && matches!(**v, Ty::Text) => {
+            expr(cx, a, w)?;
+            return Ok(());
+        }
+        Ty::Fn(w, v) if t.reads_input() => {
+            let gives = step(cx, a, w)?;
+            if matches!(cx.resolve(&gives), Ty::Fn(..)) && super::elab::gives_fn(a).is_some() {
+                return Err(mismatch(&super::elab::says_fn(a), &owner.show(cx)));
+            }
+            cx.junction(Rule::Arg, &gives, v, v, at, ALL, None, move |cx, _, g, _| Some(format!("{}; {} gives {}", owner.show(cx), super::ast::stage(a), cx.zonk(g))))?;
+            return Ok(());
+        }
+        Ty::Fn(..) => {
+            if let Pipe::Var(Slot::Param(i, ..)) = a {
+                let have = cx.params[*i].clone();
+                if !cx.fn_fits(&have, t) {
+                    return Err(format!("parameter {} is used as {} and as {t}", cx.names[*i], cx.zonk(&have)));
+                }
+            }
+            return Ok(());
+        }
+        Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_) => match a {
+            Pipe::Name(n) => cx.local(n).unwrap_or_else(|| cx.fresh()),
+            a => step(cx, a, input)?,
+        },
+        Ty::Tuple(_) => {
+            step(cx, a, input)?;
+            return Ok(());
+        }
+        _ => return Ok(()),
+    };
+    cx.junction(Rule::Arg, &gives, t, t, at, ALL, None, move |cx, _, g, _| {
+        Some(match a {
+            Pipe::Var(Slot::Param(i, ..)) => format!("{}; parameter {} is {}", owner.show(cx), cx.names[*i], cx.zonk(g)),
+            a => format!("{}; {} gives {}", owner.show(cx), super::ast::stage(a), cx.zonk(g)),
+        })
+    })?;
+    Ok(())
 }
 
-fn from(t: &Ty) -> Flow {
-    if *t == Ty::LIST { Flow::List } else { Flow::One }
+/// The types of a function's parameters (those of `params` that are not its input), its input
+/// and its result by the check of its body, and whether it needs values that compare.
+pub(crate) struct DefTypes {
+    pub(crate) params: Vec<Ty>,
+    pub(crate) input: Ty,
+    pub(crate) result: Ty,
+    pub(crate) eq: bool,
+    pub(crate) out: Feed,
+}
+
+/// What a function's body says of its types (`DefTypes`). `names` and `params` are its
+/// parameters, their types written or given by their uses (`None` for one to infer), `listed`
+/// those read as list variables, which hold lists where nothing else fixes them; `lead`
+/// the one that is its input; `input`, the input's type where it is known (an expression's
+/// implicit input, the earlier definition's), else a list of what the body takes; `result`,
+/// the earlier definition's result, which the body must give. `values` are the parameters read
+/// as values. `body` is checked on the input, or the expression `value` instead. Errors name
+/// the definition `what`; one for a type the body does not fix names that parameter.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_def(what: &str, name: &str, full: &str, names: &[String], params: &[Option<Ty>], listed: &[usize], lead: Option<usize>, input: Option<&Ty>, result: Option<&Ty>, body: &Pipe, value: Option<&Pipe>, values: &[usize]) -> Result<DefTypes, String> {
+    let cx = &mut Infer::none();
+    cx.reserve(64);
+    let ps: Vec<Ty> = params.iter().map(|t| match t {
+        Some(t) => seed(cx, t),
+        None => cx.fresh(),
+    }).collect();
+    for &i in listed {
+        cx.holds_list(&ps[i]);
+    }
+    let input = match (lead, input) {
+        (Some(i), _) => ps[i].clone(),
+        (None, Some(t)) => seed(cx, t),
+        (None, None) => Ty::list(cx.fresh()),
+    };
+    let result_ty = match result {
+        Some(t) => seed(cx, t),
+        None => cx.fresh(),
+    };
+    cx.params = ps.clone();
+    cx.names = names;
+    cx.values = values.to_vec();
+    let others: Vec<Ty> = ps.iter().enumerate().filter(|(i, _)| Some(*i) != lead).map(|(_, t)| t.clone()).collect();
+    cx.own = Some(Own { full: full.to_string(), params: others.clone(), input: input.clone(), result: result_ty.clone() });
+    let gives = match value {
+        Some(e) => expr(cx, e, &input),
+        None => step(cx, body, &input),
+    }
+    .and_then(|t| cx.finish().map(|_| t))
+    .map_err(|e| format!("{what}: {e}"))?;
+    // A result only a call of itself gives is what it takes.
+    if result.is_none() && matches!((cx.resolve(&gives), cx.resolve(&result_ty)), (Ty::Var(a), Ty::Var(b)) if a == b) {
+        cx.unify(&gives, &input);
+    }
+    // An expression's none is an error where the number is read, so it gives the number.
+    let gives = match (value, cx.resolve(&gives)) {
+        (Some(_), Ty::Opt(n)) if matches!(cx.resolve(&n), Ty::Num | Ty::Text) => (*n).clone(),
+        _ => gives,
+    };
+    let result_ty = match result {
+        None if matches!(cx.resolve(&result_ty), Ty::Var(_)) && matches!(cx.resolve(&gives), Ty::Opt(_) | Ty::Any) => gives.clone(),
+        _ => result_ty,
+    };
+    cx.junction(Rule::Arg, &gives, &result_ty, &result_ty, At::Out, ALL, None, |cx, _, g, r| Some(format!("the body gives {}, where its definition before gives {}", cx.zonk(g), cx.zonk(r))))
+        .and_then(|_| cx.finish())
+        .and_then(|_| cx.check_eq())
+        .map_err(|e| format!("{what}: {e}"))?;
+    let out = cx.out;
+    let mut all = others;
+    let n = all.len();
+    all.push(input);
+    all.push(result_ty);
+    let (mut ts, eq) = cx.generalize(&all).map_err(|i| {
+        let pick = |k: usize| names.iter().enumerate().filter(|(j, _)| Some(*j) != lead).nth(k).map(|(_, n)| n.clone());
+        let p = match i {
+            i if i < n => pick(i).unwrap(),
+            _ => lead.map_or_else(|| "the input".to_string(), |l| names[l].clone()),
+        };
+        format!("{what}: cannot infer the type of {p} in {name}: write {p}:TYPE")
+    })?;
+    let result = ts.pop().unwrap();
+    let input = ts.pop().unwrap();
+    Ok(DefTypes { params: ts, input, result, eq, out })
+}
+
+/// The type `t` a definition is read with, its type variables (from a signature, or an
+/// element type elaboration left open) fresh variables of `cx`.
+fn seed(cx: &mut Infer, t: &Ty) -> Ty {
+    let mut fresh: Vec<(u32, Ty)> = Vec::new();
+    t.map_vars(&mut |k| match fresh.iter().find(|(j, _)| *j == k) {
+        Some((_, v)) => v.clone(),
+        None => {
+            let v = cx.fresh();
+            fresh.push((k, v.clone()));
+            v
+        }
+    })
+}
+
+/// `p` checked as a pipeline on `input` alone; what it gives.
+#[cfg(test)]
+pub(crate) fn check_on(p: &Pipe, input: &Ty) -> Result<Ty, String> {
+    let cx = &mut Infer::none();
+    let t = step(cx, p, input)?;
+    cx.finish()?;
+    cx.check_eq()?;
+    Ok(cx.zonk(&t))
 }

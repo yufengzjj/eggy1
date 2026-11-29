@@ -38,7 +38,7 @@
 (import "mba")
 (def (f p) (best 1 p) | (filter p))
 
-# expect error: def (f p): parameter p is used as term->num and as [term]->[term]
+# expect error: def (f p): best takes p:[term]->[term]...; p gives num
 
 # ---
 (import "mba")
@@ -56,4 +56,4 @@
 (import "mba")
 (def (f p q) q | (best 1 p) | p | lowbits | (filter p))
 
-# expect error: def (f p q): parameter p is used as term->num and as [term]->[term]
+# expect error: def (f p q): best takes p:[term]->[term]...; p gives num

@@ -22,7 +22,7 @@
 (import "mba")
 (def (mba.prepass_steps) (repeat 3 (rewrite | size)))
 
-# expect error: mba.prepass_steps: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: def (mba.prepass_steps): repeat takes p:[a]->[a]; (rewrite | size) gives [num]
 
 # ---
 (import "mba")
@@ -40,7 +40,7 @@
 (import "mba")
 (def (f g:[term]) (size (main g)) > (rewrite | size))
 
-# expect error: f: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: def (f g): size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")

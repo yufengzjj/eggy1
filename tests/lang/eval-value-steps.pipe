@@ -40,7 +40,7 @@ t | main | show | parse | main | (print size)
 
 # expect stderr: inside a def:
 # expect stderr: 12
-# expect value: [(Add (Var "x") (Var "y"))]
+# expect value: (Add (Var "x") (Var "y"))
 
 # ---
 (import "mba")
@@ -57,7 +57,7 @@ x
 t = (parse "x + y")
 t | size | double
 
-# expect error: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect value: 6
 
 # ---
 (import "mba")
@@ -99,4 +99,4 @@ f | double
 (import "mba")
 (print (size main))
 
-# expect error: main has no input here: the top level of the program starts with none; write its input, as in (main t), or start from a value, as in t | main; (main g:[term]) term?
+# expect error: main has no input here: the top level of the program starts with none; write its input, as in (main t), or start from a value, as in t | main; (main l:[a]) a?

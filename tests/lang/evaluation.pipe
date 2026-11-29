@@ -110,7 +110,7 @@ t | main | show
 (import "mba")
 (parse "x + y") | size
 
-# expect error: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect value: 3
 
 # ---
 # 3. One term to a list input: the list of it alone; none is the empty list.
@@ -171,7 +171,8 @@ size + 1
 (import "mba")
 (parse "x") | (print size)
 
-# expect error: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect stderr: 1
+# expect value: (Var "x")
 
 # ---
 # 8. A call that leaves out more than its input gives the function value of the parameters
@@ -205,7 +206,7 @@ t | main | (if (size > 1) (print "one term after main") id)
 # expect stderr: 1
 # expect stderr: 3
 # expect stderr: one term after main
-# expect value: [(Add (Var "x") (Var "y"))]
+# expect value: (Add (Var "x") (Var "y"))
 
 # ---
 (import "mba")
@@ -231,7 +232,7 @@ rewrite
 (import "mba")
 mba.split_runs = (vars main) * 3
 
-# expect error: main has no input here: the top level of the program starts with none; write its input, as in (main t), or start from a value, as in t | main; (main g:[term]) term?
+# expect error: main has no input here: the top level of the program starts with none; write its input, as in (main t), or start from a value, as in t | main; (main l:[a]) a?
 
 # ---
 # 6. A statement goes on from the value the one before gave.
@@ -249,7 +250,7 @@ show
 (parse "x") | (print "a")
 
 # expect stderr: a
-# expect value: [(Var "x")]
+# expect value: (Var "x")
 
 # ---
 (import "mba")
@@ -277,7 +278,7 @@ show
 (def (pair n:num g:[term]) (g, n))
 (parse "x") | (pair 3) | main
 
-# expect error: (pair 3) gives ([term], num); main takes g:[term]
+# expect error: (pair 3) gives ([term], num); main takes l:[a]
 
 # ---
 # 2.3 A pipeline in parentheses starts with any value, a number or a text too.
@@ -330,8 +331,8 @@ u = ("y" | parse)
 u | main | show
 
 # expect stderr: inner
-# expect stderr: [x, y] [x, y] 3 [z]
-# expect stderr: [(x + y)] []
+# expect stderr: [x, y] [x, y] 3 z
+# expect stderr: (x + y) []
 # expect value: y
 
 # ---
@@ -362,7 +363,7 @@ t = (parse "x + y")
 (print (t | main | g) (t | k) (t | f) (t | m))
 t | main | q
 
-# expect stderr: (g u:term) num (k g:[term]) num (f g:[term]) num (m g:[term]) num
+# expect stderr: (g u:term) num (k g:[term]) num (f g:[term]) num (m g:[a]) num
 # expect stderr: 6 6 4 10
 # expect stderr: 6
 # expect value: 6

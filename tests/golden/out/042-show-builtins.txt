@@ -6,33 +6,35 @@ eggy1 --show-builtins
 # The built-in functions by module, in each by how they are called, written with their full names.
 
 # --- module list (the language, which every program opens)
-# on the whole list ([term] -> [term]): The elements c holds for, each taken alone.
-(extern (list.filter c:term->num g:[term]) [term])
-# on the whole list ([term] -> [term]): The list without repeats, the first of each kept.
-(extern (list.distinct g:[term]) [term])
-# numbers of the whole list ([term] -> num): 1 when c holds for some element alone.
-(extern (list.any c:term->num g:[term]) num)
-# numbers of the whole list ([term] -> num): 1 when the list is not empty and c holds for each element alone.
-(extern (list.all c:term->num g:[term]) num)
-# one element of the list, or none ([term] -> term?): The element at position i, from 0; none past the last or for i inf.
-(extern (list.index i:num g:[term]) term?)
+# on the whole list ([a] -> [b]): The elements c holds for, each taken alone.
+(extern (list.filter c:a->num l:[a]) [a])
+# on the whole list ([a] -> [b]): The list without repeats, the first of each kept.
+(extern @eq (list.distinct l:[a]) [a])
+# numbers of the whole list ([a] -> num): 1 when c holds for some element alone.
+(extern (list.any c:a->num l:[a]) num)
+# numbers of the whole list ([a] -> num): 1 when the list is not empty and c holds for each element alone.
+(extern (list.all c:a->num l:[a]) num)
+# one element of the list, or none ([a] -> a?): The element at position i, from 0; none past the last or for i inf.
+(extern (list.index i:num l:[a]) a?)
 # values: no parameters and no input: The empty list, a value.
-(extern (list.empty) [term])
+(extern (list.empty) [a])
 # defined by def:
-(list.main g:[term]) term?
+(list.main l:[a]) a?
 
 # --- module pipe (the language, which every program opens)
-# on the whole list ([term] -> [term]): The list unchanged.
-(extern (pipe.id g:[term]) [term])
-# on the whole list ([term] -> [term]): Every pipeline on the same input, their lists joined in order.
-(extern (pipe.union p:[term]->[term]... g:[term]) [term])
-# on the whole list ([term] -> [term]): The first result that is not empty and differs from the input, else the input.
-(extern @timed (pipe.first p:[term]->[term]... g:[term]) [term])
-# on the whole list ([term] -> [term]): a where c holds for the input, else b.
-(extern @timed (pipe.if c:[term]->num a:[term]->[term] b:[term]->[term] g:[term]) [term])
+# on the whole list ([a] -> [b]): Every pipeline on the same input, their lists joined in order.
+(extern (pipe.union p:[a]->[b]... l:[a]) [b])
+# on the whole list ([a] -> [b]): The first result that is not empty and differs from the input, else the input.
+(extern @eq @timed (pipe.first p:[a]->[a]... l:[a]) [a])
+# on an element (a -> b): The value unchanged.
+(extern (pipe.id x:a) a)
+# on an element (a -> b): p where c holds for the input, else q.
+(extern @timed (pipe.if c:a->num p:a->b q:a->b x:a) b)
+# numbers of one element (a -> num): 1 when the value is r, as in (same (main r) main); 0 when r is none.
+(extern @eq (pipe.same r:a? x:a) num)
 # defined by def:
-(pipe.repeat_then n:num p:[term]->[term] rest:[term]->[term] g:[term]) [term]
-(pipe.repeat n:num p:[term]->[term] g:[term]) [term]
+(pipe.repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a]
+(pipe.repeat n:num p:[a]->[a] g:[a]) [a]
 
 # --- module tuple (the language, which every program opens)
 # a form: the position i of the tuple t, a number written out, whose type is that of the position
@@ -60,9 +62,9 @@ eggy1 --show-builtins
 # operators, written between their operands (! before its one): 1 when a differs from b.
 (extern (num.!= a:num b:num) num)
 # operators, written between their operands (! before its one): 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
-(extern (num.&& a:num b:[term]->num...) num)
+(extern (num.&& a:num b:a->num...) num)
 # operators, written between their operands (! before its one): 1 when a or some b is not 0; each b is evaluated only while all before are 0.
-(extern (num.|| a:num b:[term]->num...) num)
+(extern (num.|| a:num b:a->num...) num)
 # operators, written between their operands (! before its one): 1 when a is 0.
 (extern (num.! a:num) num)
 
@@ -77,173 +79,171 @@ eggy1 --show-builtins
 (extern (time.clock) num)
 
 # --- module term (the host's element type, which every program opens)
-# numbers of one element (term -> num): The node count; (size (main r)) of the first element of the list variable r.
+# numbers of one element (a -> num): The node count; (size (main r)) of the first element of the list variable r.
 (extern (term.size t:term) num)
-# numbers of one element (term -> num): The number of variables.
+# numbers of one element (a -> num): The number of variables.
 (extern (term.vars t:term) num)
-# numbers of one element (term -> num): The depth of the tree.
+# numbers of one element (a -> num): The depth of the tree.
 (extern (term.depth t:term) num)
-# numbers of one element (term -> num): The number of products.
+# numbers of one element (a -> num): The number of products.
 (extern (term.mul t:term) num)
-# numbers of one element (term -> num): The number of bitwise operations with a constant operand.
+# numbers of one element (a -> num): The number of bitwise operations with a constant operand.
 (extern (term.bitconst t:term) num)
-# numbers of one element (term -> num): The number of arithmetic operations under a bitwise one.
+# numbers of one element (a -> num): The number of arithmetic operations under a bitwise one.
 (extern (term.arith_in_bit t:term) num)
-# numbers of one element (term -> num): The number of shifts.
+# numbers of one element (a -> num): The number of shifts.
 (extern (term.shift t:term) num)
-# numbers of one element (term -> num): The number of divisions.
+# numbers of one element (a -> num): The number of divisions.
 (extern (term.div t:term) num)
-# numbers of one element (term -> num): 1 when the term is r, as in (same (main r) main); 0 when r is none.
-(extern (term.same r:term? t:term) num)
-# a list read from a text (text -> [term]): The expression s, infix or an egglog term, read in the type num_type: a list of one term.
-(extern (term.parse s:text) [term])
-# texts of one element (term -> text): The term as infix, its constants written as the type num_type prints them.
+# a value read from a text (text -> a): The expression s, infix or an egglog term, read in the type num_type.
+(extern (term.parse s:text) term)
+# texts of one element (a -> text): The term as infix, its constants written as the type num_type prints them.
 (extern (term.show t:term) text)
 
 # --- module mba (the library of the simplification, which (import "mba") reads)
-# on the whole list ([term] -> [term]): Every pipeline on the same input, then the k smallest of their elements, at least 1.
+# on the whole list ([a] -> [b]): Every pipeline on the same input, then the k smallest of their elements, at least 1.
 (extern @timed (mba.best k:num p:[term]->[term]... g:[term]) [term])
-# on the whole list ([term] -> [term]): a, and where c holds for its result, b on the same input, taken when no larger.
+# on the whole list ([a] -> [b]): a, and where c holds for its result, b on the same input, taken when no larger.
 (extern @timed (mba.retry c:[term]->num a:[term]->[term] b:[term]->[term] g:[term]) [term])
-# on the whole list ([term] -> [term]): p on one shared context of memos; a scope.
+# on the whole list ([a] -> [b]): p on one shared context of memos; a scope.
 (extern @timed (mba.scope p:[term]->[term] g:[term]) [term])
-# on the whole list ([term] -> [term]): Each element that is a linear region rebuilt by p with its atom leaves rebuilt by sub, else its operands rebuilt by sub.
+# on the whole list ([a] -> [b]): Each element that is a linear region rebuilt by p with its atom leaves rebuilt by sub, else its operands rebuilt by sub.
 (extern @timed (mba.regions sub:[term]->[term] p:[term]->[term] g:[term]) [term])
-# on the whole list ([term] -> [term]): p, then sub on its first element where it changed an arithmetic leaf of a bitwise operation, kept when smaller.
+# on the whole list ([a] -> [b]): p, then sub on its first element where it changed an arithmetic leaf of a bitwise operation, kept when smaller.
 (extern @timed (mba.again sub:[term]->[term] p:[term]->[term] g:[term]) [term])
-# on the whole list ([term] -> [term]): p timed as n/run; a changed first element is counted in n/won and n/won/ORIGIN, the nodes it saved in n/gain, and gets origin n.
+# on the whole list ([a] -> [b]): p timed as n/run; a changed first element is counted in n/won and n/won/ORIGIN, the nodes it saved in n/gain, and gets origin n.
 (extern @timed (mba.tag n:text p:[term]->[term] g:[term]) [term])
-# on the whole list ([term] -> [term]): p with origin n on every element, timed as pre/n/made (a pre-pass term, cand).
+# on the whole list ([a] -> [b]): p with origin n on every element, timed as pre/n/made (a pre-pass term, cand).
 (extern @timed (mba.origin n:text p:[term]->[term] g:[term]) [term])
-# on the whole list ([term] -> [term]): Counts the elements for stats against the first element of the list variable r.
+# on the whole list ([a] -> [b]): Counts the elements for stats against the first element of the list variable r.
 (extern (mba.label r:[term] g:[term]) [term])
-# on the whole list ([term] -> [term]): One egglog round on all elements unioned: its extraction, timed as egglog/label.
+# on the whole list ([a] -> [b]): One egglog round on all elements unioned: its extraction, timed as egglog/label.
 (extern @timed (mba.egglog label:text g:[term]) [term])
-# on the whole list ([term] -> [term]): The first element proved minimal, else the input.
+# on the whole list ([a] -> [b]): The first element proved minimal, else the input.
 (extern @timed (mba.take_minimal g:[term]) [term])
-# on the whole list ([term] -> [term]): The end of a simplification: counts final/ORIGIN of the first element, the gains of the forms in it, and time/cut.
+# on the whole list ([a] -> [b]): The polish p on each element, as a run of its own, each kept when smaller.
+(extern @timed (mba.polish p:[term]->[term] g:[term]) [term])
+# on the whole list ([a] -> [b]): The end of a simplification: counts final/ORIGIN of the first element, the gains of the forms in it, and time/cut.
 (extern (mba.settle g:[term]) [term])
-# on the whole list ([term] -> [term]): The empty list once the rewrites budget is used up, else the input.
+# on the whole list ([a] -> [b]): The empty list once the rewrites budget is used up, else the input.
 (extern (mba.within g:[term]) [term])
-# on the whole list ([term] -> [term]): The end of the pre-pass from the input t0: counts the elements kept and gives them origins pre/NAME.
+# on the whole list ([a] -> [b]): The end of the pre-pass from the input t0: counts the elements kept and gives them origins pre/NAME.
 (extern (mba.pre_done t0:[term] g:[term]) [term])
-# on each element (term -> term): The polish p on the term, as a run of its own, kept when smaller.
-(extern @timed (mba.polish p:[term]->[term] t:term) term)
-# on each element (term -> term): Known-bits reasoning: bitwise operations on known bits as additions, low bits cut.
+# on an element (a -> b): Known-bits reasoning: bitwise operations on known bits as additions, low bits cut.
 (extern @timed (mba.lowbits t:term) term)
-# on each element (term -> term): Shifts written as masks, so regions become semi-linear.
+# on an element (a -> b): Shifts written as masks, so regions become semi-linear.
 (extern @timed (mba.unshift t:term) term)
-# on each element (term -> term): The whole term replaced by a smaller T-function form.
+# on an element (a -> b): The whole term replaced by a smaller T-function form.
 (extern @timed (mba.tfunc_whole t:term) term)
-# on each element (term -> term): p on the term, memoized in the scope by the term, p and the variables read, each result computed taking one from the rewrites budget; counted as n.
+# on an element (a -> b): p on the term, memoized in the scope by the term, p and the variables read, each result computed taking one from the rewrites budget; counted as n.
 (extern @timed (mba.memo n:text p:[term]->[term] t:term) term)
-# on each element (term -> term): p, counted as rewrite_top.
+# on an element (a -> b): p, counted as rewrite_top.
 (extern @timed (mba.rewrite_top p:[term]->[term] t:term) term)
-# on each element (term -> term): Each region of the term rebuilt in clusters of the leaves its terms use, each cluster by sub.
+# on an element (a -> b): Each region of the term rebuilt in clusters of the leaves its terms use, each cluster by sub.
 (extern @timed (mba.cluster_regions sub:[term]->[term] t:term) term)
-# on each element (term -> term): cluster_regions, counted apart.
+# on an element (a -> b): cluster_regions, counted apart.
 (extern @timed (mba.cluster_top sub:[term]->[term] t:term) term)
-# on each element (term -> term): Arithmetic leaves of bitwise operations replaced by placeholders and related to the region, rebuilt by sub.
+# on an element (a -> b): Arithmetic leaves of bitwise operations replaced by placeholders and related to the region, rebuilt by sub.
 (extern @timed (mba.relate sub:[term]->[term] t:term) term)
-# on each element (term -> term): Subterms replaced by smaller T-function forms.
+# on an element (a -> b): Subterms replaced by smaller T-function forms.
 (extern @timed (mba.tfunc t:term) term)
-# on each element (term -> term): Operands of bitwise operations written alike, so regions share more leaves.
+# on an element (a -> b): Operands of bitwise operations written alike, so regions share more leaves.
 (extern @timed (mba.unify_operands t:term) term)
-# on each element (term -> term): Sums of two products joined back into one product, proved and rebuilt by sub.
+# on an element (a -> b): Sums of two products joined back into one product, proved and rebuilt by sub.
 (extern @timed (mba.recombine sub:[term]->[term] t:term) term)
-# on each element (term -> term): Constants of product factors cut below the other factor's trailing zeros, the cut factors rebuilt by sub.
+# on an element (a -> b): Constants of product factors cut below the other factor's trailing zeros, the cut factors rebuilt by sub.
 (extern @timed (mba.cut_products sub:[term]->[term] t:term) term)
-# on each element (term -> term): 2^k*(a ^ K) + c written as (2^k*a) ^ (2^k*K + c).
+# on an element (a -> b): 2^k*(a ^ K) + c written as (2^k*a) ^ (2^k*K + c).
 (extern @timed (mba.shifted_xor t:term) term)
-# on each element (term -> term): The lowbits steps for rebuilt terms only, such as cut multipliers.
+# on an element (a -> b): The lowbits steps for rebuilt terms only, such as cut multipliers.
 (extern @timed (mba.simplify_rebuilt t:term) term)
-# on each element (term -> term): The end of a pre-pass rebuild: recombine and cut_products with sub, shifted_xor, then lowbits.
+# on an element (a -> b): The end of a pre-pass rebuild: recombine and cut_products with sub, shifted_xor, then lowbits.
 (extern @timed (mba.finish sub:[term]->[term] t:term) term)
-# on each element (term -> term): Operands 2^k*a + c of bitwise operations split into high and low parts, rebuilt by sub.
+# on an element (a -> b): Operands 2^k*a + c of bitwise operations split into high and low parts, rebuilt by sub.
 (extern @timed (mba.halve sub:[term]->[term] t:term) term)
-# on each element (term -> term): Bitwise operations with constants abstracted to variables, rebuilt by sub and put back.
+# on an element (a -> b): Bitwise operations with constants abstracted to variables, rebuilt by sub and put back.
 (extern @timed (mba.over_const_bitwise sub:[term]->[term] t:term) term)
-# on each element (term -> term): Shared bitwise subterms abstracted to variables, rebuilt by sub and put back.
+# on an element (a -> b): Shared bitwise subterms abstracted to variables, rebuilt by sub and put back.
 (extern @timed (mba.over_shared_bitwise sub:[term]->[term] t:term) term)
-# on each element (term -> term): Products abstracted to variables, rebuilt by sub and put back.
+# on an element (a -> b): Products abstracted to variables, rebuilt by sub and put back.
 (extern @timed (mba.over_products sub:[term]->[term] t:term) term)
-# on each element (term -> term): Rebuilds by sub by cases on one bit of a variable, undoing selections.
+# on an element (a -> b): Rebuilds by sub by cases on one bit of a variable, undoing selections.
 (extern @timed (mba.split_bits sub:[term]->[term] t:term) term)
-# on each element (term -> term): Additions of 0 and multiplications by 1 dropped.
+# on an element (a -> b): Additions of 0 and multiplications by 1 dropped.
 (extern @timed (mba.drop_identities t:term) term)
-# on each element (term -> term): One rebuild without relate: lowbits, unshift, sub, cluster_regions with sub, tfunc.
+# on an element (a -> b): One rebuild without relate: lowbits, unshift, sub, cluster_regions with sub, tfunc.
 (extern @timed (mba.rebuild sub:[term]->[term] t:term) term)
-# on each element (term -> term): Complements pushed inward.
+# on an element (a -> b): Complements pushed inward.
 (extern @timed (mba.polish_push_not t:term) term)
-# on each element (term -> term): Pairs of leaves rebuilt together with the constants by sub.
+# on an element (a -> b): Pairs of leaves rebuilt together with the constants by sub.
 (extern @timed (mba.polish_join_constants sub:[term]->[term] t:term) term)
-# on each element (term -> term): Leaves moved between linear groups, rebuilt by sub.
+# on an element (a -> b): Leaves moved between linear groups, rebuilt by sub.
 (extern @timed (mba.polish_join_linear sub:[term]->[term] t:term) term)
-# on each element (term -> term): over_const_bitwise as a polish pass.
+# on an element (a -> b): over_const_bitwise as a polish pass.
 (extern @timed (mba.polish_over_const_bitwise sub:[term]->[term] t:term) term)
-# on each element (term -> term): over_shared_bitwise as a polish pass.
+# on an element (a -> b): over_shared_bitwise as a polish pass.
 (extern @timed (mba.polish_over_shared_bitwise sub:[term]->[term] t:term) term)
-# on each element (term -> term): over_products as a polish pass.
+# on an element (a -> b): over_products as a polish pass.
 (extern @timed (mba.polish_over_products sub:[term]->[term] t:term) term)
-# on each element (term -> term): recombine, skipped where a product selects by one bit.
+# on an element (a -> b): recombine, skipped where a product selects by one bit.
 (extern @timed (mba.polish_recombine sub:[term]->[term] t:term) term)
-# on each element (term -> term): Rebuilds by sub by cases on variable shift amounts, also proving the cases equal.
+# on an element (a -> b): Rebuilds by sub by cases on variable shift amounts, also proving the cases equal.
 (extern @timed (mba.polish_shift_cases sub:[term]->[term] t:term) term)
-# on each element (term -> term): Bitwise parts written as g(A) op h(B).
+# on an element (a -> b): Bitwise parts written as g(A) op h(B).
 (extern @timed (mba.polish_decompose t:term) term)
-# on each element (term -> term): Terms of one coefficient summed under it.
+# on an element (a -> b): Terms of one coefficient summed under it.
 (extern @timed (mba.polish_factor t:term) term)
-# alternatives, on each element, none when no form is found (term -> term?): p on a linear region.
+# alternatives, on an element, none when no form is found (a -> b?): p on a linear region.
 (extern @timed (mba.simba p:[term]->[term] t:term) term?)
-# alternatives, on each element, none when no form is found (term -> term?): One bitwise term per block of at most 3 leaves of the conjunction basis.
+# alternatives, on an element, none when no form is found (a -> b?): One bitwise term per block of at most 3 leaves of the conjunction basis.
 (extern @timed (mba.small_blocks t:term) term?)
-# alternatives, on each element, none when no form is found (term -> term?): Block rebuild of a wide region.
+# alternatives, on an element, none when no form is found (a -> b?): Block rebuild of a wide region.
 (extern @timed (mba.wide_blocks t:term) term?)
-# alternatives, on each element, none when no form is found (term -> term?): Polynomial MBA: expanded over leaves rebuilt by sub, reduced and factored, its linear cofactors rebuilt by sub_region.
+# alternatives, on an element, none when no form is found (a -> b?): Polynomial MBA: expanded over leaves rebuilt by sub, reduced and factored, its linear cofactors rebuilt by sub_region.
 (extern @timed (mba.poly_mba sub:[term]->[term] sub_region:[term]->[term] t:term) term?)
-# alternatives, on each element, none when no form is found (term -> term?): The leaves the values do not depend on set to 0, then rebuilt by sub.
+# alternatives, on an element, none when no form is found (a -> b?): The leaves the values do not depend on set to 0, then rebuilt by sub.
 (extern @timed (mba.drop_unused sub:[term]->[term] t:term) term?)
-# alternatives, on each element, none when no form is found (term -> term?): Terms grouped by the leaves they use, each group rebuilt by sub.
+# alternatives, on an element, none when no form is found (a -> b?): Terms grouped by the leaves they use, each group rebuilt by sub.
 (extern @timed (mba.clustered sub:[term]->[term] t:term) term?)
-# alternatives, on each element, none when no form is found (term -> term?): One term peeled off and the rest rebuilt by sub_region.
+# alternatives, on an element, none when no form is found (a -> b?): One term peeled off and the rest rebuilt by sub_region.
 (extern @timed (mba.peel sub_region:[term]->[term] t:term) term?)
-# alternatives, on each element, none when no form is found (term -> term?): peel on the clustered form.
+# alternatives, on an element, none when no form is found (a -> b?): peel on the clustered form.
 (extern @timed (mba.peel_clustered sub_region:[term]->[term] t:term) term?)
-# alternatives, on each element, none when no form is found (term -> term?): Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub.
+# alternatives, on an element, none when no form is found (a -> b?): Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub.
 (extern @timed (mba.semi_linear sub:[term]->[term] t:term) term?)
-# alternatives, on each element, none when no form is found (term -> term?): Rebuild from the region's values on {0,1}^n.
+# alternatives, on an element, none when no form is found (a -> b?): Rebuild from the region's values on {0,1}^n.
 (extern @timed (mba.rebuild_values t:term) term?)
-# alternatives, on each element, none when no form is found (term -> term?): A common multiple c*(v_1 + ... + v_k) of close coefficients pulled out.
+# alternatives, on an element, none when no form is found (a -> b?): A common multiple c*(v_1 + ... + v_k) of close coefficients pulled out.
 (extern @timed (mba.common_multiple t:term) term?)
-# alternatives, on each element, none when no form is found (term -> term?): Small multiples of zero relations between leaves added, then rebuilt.
+# alternatives, on an element, none when no form is found (a -> b?): Small multiples of zero relations between leaves added, then rebuilt.
 (extern @timed (mba.related_leaves t:term) term?)
-# alternatives, on each element, none when no form is found (term -> term?): The whole region as one bitwise term.
+# alternatives, on an element, none when no form is found (a -> b?): The whole region as one bitwise term.
 (extern @timed (mba.one_wide_term t:term) term?)
-# on each element, the result lists joined (term -> [term]): The pre-pass p of the term, as a run of its own: the main rebuild, then those to union with it, by their sources.
+# on an element, a list (a -> [b]): The pre-pass p of the term, as a run of its own: the main rebuild, then those to union with it, by their sources.
 (extern @timed (mba.prepass p:[term]->[term] t:term) [term])
-# on each element, the result lists joined (term -> [term]): The term printed as infix and read back.
+# on an element, a list (a -> [b]): The term printed as infix and read back.
 (extern @timed (mba.reprint t:term) [term])
-# numbers of one element (term -> num): A shift, division or mulhi, and a rebuild by the pre-pass p larger than tiny_size.
+# numbers of one element (a -> num): A shift, division or mulhi, and a rebuild by the pre-pass p larger than tiny_size.
 (extern (mba.opaque p:[term]->[term] t:term) num)
-# numbers of one element (term -> num): Arithmetic or a constant directly under a bitwise operation.
+# numbers of one element (a -> num): Arithmetic or a constant directly under a bitwise operation.
 (extern (mba.mixed t:term) num)
-# numbers of one element (term -> num): The pre-pass p changes it.
+# numbers of one element (a -> num): The pre-pass p changes it.
 (extern (mba.rebuilds p:[term]->[term] t:term) num)
-# numbers of one element (term -> num): At most tiny_size nodes.
+# numbers of one element (a -> num): At most tiny_size nodes.
 (extern (mba.tiny t:term) num)
-# numbers of one element (term -> num): At most split_size nodes.
+# numbers of one element (a -> num): At most split_size nodes.
 (extern (mba.fits_split t:term) num)
-# numbers of one element (term -> num): The whole term has a smaller T-function form.
+# numbers of one element (a -> num): The whole term has a smaller T-function form.
 (extern (mba.replaceable t:term) num)
-# numbers of one element (term -> num): It is a linear region without leaves.
+# numbers of one element (a -> num): It is a linear region without leaves.
 (extern (mba.no_leaves t:term) num)
-# numbers of one element (term -> num): It is a linear region of more than max_leaves leaves.
+# numbers of one element (a -> num): It is a linear region of more than max_leaves leaves.
 (extern (mba.wide t:term) num)
-# numbers of one element (term -> num): It has a bitwise operation with a constant operand.
+# numbers of one element (a -> num): It has a bitwise operation with a constant operand.
 (extern (mba.const_bitwise t:term) num)
-# numbers of the whole list ([term] -> num): Some element is proved minimal (with prove_minimal on).
+# numbers of the whole list ([a] -> num): Some element is proved minimal (with prove_minimal on).
 (extern (mba.minimal g:[term]) num)
-# tuples ([term] -> (A, B, ...)): The list p gives, and which passes gave a form a choice among forms kept while p ran: 1 for clustered, 2 for wide_blocks, added.
+# tuples ([a] -> (A, B, ...)): The list p gives, and which passes gave a form a choice among forms kept while p ran: 1 for clustered, 2 for wide_blocks, added.
 (extern (mba.used p:[term]->[term] g:[term]) ([term], num))
 # defined by def:
 (mba.repeat_smaller n:num p:[term]->[term] g:[term]) [term]
@@ -252,7 +252,7 @@ eggy1 --show-builtins
 (mba.rewrite g:[term]) [term]
 (mba.simba_steps g:[term]) [term]
 (mba.cofactor_steps g:[term]) [term]
-(mba.check_limits g:[term]) [term]
+(mba.check_limits g:[a]) [a]
 (mba.smaller n:text p:[term]->[term] g:[term]) [term]
 (mba.clustered_bit u:num) num
 (mba.wide_bit u:num) num

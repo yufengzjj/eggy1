@@ -25,11 +25,8 @@
 # The number of divisions.
 (extern (div t:term) num)
 
-# 1 when the term is r, as in (same (main r) main); 0 when r is none.
-(extern (same r:term? t:term) num)
-
-# The expression s, infix or an egglog term, read in the type num_type: a list of one term.
-(extern (parse s:text) [term])
+# The expression s, infix or an egglog term, read in the type num_type.
+(extern (parse s:text) term)
 
 # The term as infix, its constants written as the type num_type prints them.
 (extern (show t:term) text)

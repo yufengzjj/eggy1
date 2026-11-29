@@ -50,21 +50,21 @@
 (def (f n p) (repeat n p))
 (def (mba.prepass_steps) (f id id))
 
-# expect error: id gives a list, not a number: (id g:[term]) [term]; an expression reads variables and number functions
+# expect error: id gives a list, not a number: (id x:a) a; an expression reads variables and number functions
 
 # ---
 (import "mba")
 (def (f n p) (repeat n p))
 (def (mba.prepass_steps) (f 3 4))
 
-# expect error: f takes 3 arguments; | gives the last: (f n:num p:[term]->[term] g:[term]) [term]
+# expect error: f takes 3 arguments; | gives the last: (f n:num p:[a]->[a] g:[a]) [a]
 
 # ---
 (import "mba")
 (def (f n p) (repeat n p))
 (def (mba.prepass_steps) (f 3))
 
-# expect error: f got 2 of its 3 arguments, so it gives ([term]->[term])->[term], not a list
+# expect error: f got 2 of its 3 arguments, so it gives ([a]->[a])->[a], not a list
 
 # ---
 (import "mba")
@@ -161,7 +161,7 @@
 (import "mba")
 (def (f f) id)
 
-# expect error: def (f f): parameter f is written twice; f is called before its definition, where a call reads it by its head: a function that gives a list, its parameters of the types written
+# expect error: def (f f): parameter f is the name of a variable, function or definition; f is called before its definition, where a call reads it by its head: a function that gives a list, its parameters of the types written
 
 # ---
 (import "mba")

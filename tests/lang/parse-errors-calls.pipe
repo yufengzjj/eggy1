@@ -2,7 +2,7 @@
 (import "mba")
 (parse "x") | main | (filter (size vars))
 
-# expect error: size takes t:term; vars is a list — write (main vars)
+# expect error: size takes 1 argument; | gives the last: (size t:term) num
 
 # ---
 (import "mba")
@@ -26,13 +26,13 @@
 (import "mba")
 (parse "x") | main | (if mixed id id id)
 
-# expect error: if takes 4 arguments; | gives the last: (if c:[term]->num a:[term]->[term] b:[term]->[term] g:[term]) [term]
+# expect error: if takes 4 arguments; | gives the last: (if c:a->num p:a->b q:a->b x:a) b
 
 # ---
 (import "mba")
 (parse "x") | main | (retry mixed id)
 
-# expect value: function
+# expect error: mixed takes t:term and gives num; its input here is a list: write the element, as in (mixed main) or (mixed (list.index i r))
 
 # ---
 (import "mba")
@@ -86,7 +86,7 @@
 (import "mba")
 (parse "x") | main | (id 1)
 
-# expect error: id takes 1 argument; | gives the last: (id g:[term]) [term]
+# expect error: id takes 1 argument; | gives the last: (id x:a) a
 
 # ---
 (import "mba")
@@ -116,37 +116,37 @@
 (import "mba")
 (parse "x") | main | (if any id id)
 
-# expect error: any needs parentheses: (any ...); (any c:term->num g:[term]) num
+# expect error: any needs parentheses: (any ...); (any c:a->num l:[a]) num
 
 # ---
 (import "mba")
 (parse "x") | main | (if (same) id id)
 
-# expect error: same takes 2 arguments; | gives the last: (same r:term? t:term) num
+# expect error: same takes 2 arguments; | gives the last: (same r:a? x:a) num
 
 # ---
 (import "mba")
 (parse "x") | main | (if (same t 1) id id)
 
-# expect error: same takes r:term?; t is a list — write (main t)
+# expect error: same takes 2 arguments; | gives the last: (same r:a? x:a) num
 
 # ---
 (import "mba")
 (parse "x") | main | (if (size t) id id)
 
-# expect error: size takes t:term; t is a list — write (main t)
+# expect error: the program reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
 (parse "x") | main | (if (size (rewrite)) id id)
 
-# expect error: size takes t:term; (rewrite) is a list — write (main (rewrite))
+# expect error: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")
 (parse "x") | main | (if (minimal (main t)) id id)
 
-# expect error: minimal takes g:[term]; (main t) is term?, not a list
+# expect error: the program reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -212,7 +212,7 @@
 (import "mba")
 (parse "x") | main | same = 1
 
-# expect error: same is computed from the list and cannot be assigned: (same r:term? t:term) num
+# expect error: same is computed from the list and cannot be assigned: (same r:a? x:a) num
 
 # ---
 (import "mba")

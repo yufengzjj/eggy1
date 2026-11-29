@@ -40,7 +40,7 @@ sub | c11 | r = id | (print "a function giving a number, its input the step's:" 
 sub | c12 | r = id | (print "(if (big 9) rewrite):" r)
 (def (c13) main | rewrite | t = id | empty | (if (big 2 t) t id))
 sub | c13 | r = id | (print "its input written:" r)
-(def (c14) main | (filter (big 9)))
+(def (c14 g:[term]) g | (filter (big 9)))
 sub | c14 | r = id | (print "(filter (big 9)):" r)
 (def (m15 g:[term]) (mixed (main g)) || (size (main g)) > 100)
 (def (c15) main | (if (m15) rewrite id))

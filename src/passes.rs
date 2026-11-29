@@ -138,7 +138,7 @@ mod tests {
 
     /// `s` parsed with the names `mba.pipe` defines, as a pipeline on one term.
     fn parse_default(s: &str) -> Pipe {
-        crate::lang::elab::parse_on(s, &DEFAULT.1, &mut Vec::new(), crate::lang::flow::Flow::One).unwrap()
+        crate::lang::elab::parse_on(s, &DEFAULT.1, &mut Vec::new(), crate::lang::types::Ty::list(crate::lang::types::Ty::term())).unwrap()
     }
 
     /// The switches `off=` sets: those of `off` to 0, the others to 1.
@@ -499,7 +499,7 @@ times = extra + 1 # a new variable
     #[test]
     fn explicit_parameters() {
         crate::passes::mba_names();
-        let spec = "(def (f p:[term]->[term] g:[term]) g | p) (def (twice p g) (p (p g))) (def (big k g:[term]) (size (main g)) > k) prepass=(f rewrite) | t = id | u = (twice (relate rewrite) t) | (if (big 3) u id)";
+        let spec = "(def (f p:[term]->[term] g:[term]) g | p) (def (twice p g:[term]) (p (p g))) (def (big k g:[term]) (size (main g)) > k) prepass=(f rewrite) | t = id | u = (twice (relate rewrite) t) | (if (big 3) u id)";
         let p = Passes::parse(spec).unwrap();
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);

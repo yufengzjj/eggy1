@@ -15,7 +15,7 @@ v | main | (if 1 use_relate = 0 id)
 # expect stderr: a sequence ends its assignment: 1
 # expect stderr: scope ends its assignment: 1
 # expect stderr: a branch that is no sequence does not: 0
-# expect value: [(Var "x")]
+# expect value: (Var "x")
 
 # ---
 (import "mba")
@@ -28,7 +28,7 @@ v | use_relate = 1
 
 # expect stderr: a switch is a variable: 0 0
 # expect stderr: the later assignment counts: 1 0
-# expect value: [(Var "x")]
+# expect value: (Var "x")
 
 # ---
 (import "mba")

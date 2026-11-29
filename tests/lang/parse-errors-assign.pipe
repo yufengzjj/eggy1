@@ -56,7 +56,7 @@
 (import "mba")
 (parse "x") | main | (if same id id)
 
-# expect error: same needs parentheses: (same ...); (same r:term? t:term) num
+# expect error: same needs parentheses: (same ...); (same r:a? x:a) num
 
 # ---
 (import "mba")

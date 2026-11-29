@@ -35,10 +35,10 @@
 (extern (!= a:num b:num) num)
 
 # 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
-(extern (&& a:num b:[term]->num...) num)
+(extern (&& a:num b:a->num...) num)
 
 # 1 when a or some b is not 0; each b is evaluated only while all before are 0.
-(extern (|| a:num b:[term]->num...) num)
+(extern (|| a:num b:a->num...) num)
 
 # 1 when a is 0.
 (extern (! a:num) num)

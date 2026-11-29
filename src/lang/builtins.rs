@@ -5,11 +5,11 @@
 //! implementation; and the implementations that do not depend on the simplification: the
 //! combinators, the operators, `print` and `assert`.
 
-use super::ast::{Fun, Holds, Pipe, Slot};
-use super::eval::{Env, In, Steps, Value, apply_arg, distinct};
+use super::ast::{Args, Fun, Holds, Pipe, Slot};
+use super::eval::{Env, In, Steps, Value, distinct, run_arg, step};
 use super::error::Error;
 use super::host;
-use super::types::{Kind, Param, Rep, Sig, Ty};
+use super::types::{Param, Rep, Sig, Ty};
 use super::vars::INF;
 use std::sync::{Arc, LazyLock};
 
@@ -65,155 +65,80 @@ pub fn parse(text: &str, module: &str) -> Result<Vec<Sig>, String> {
     Ok(out)
 }
 
-/// `text` with each tuple type `(A, B)` written `{A,B}`, one word for the split into tokens.
-fn tuple_words(text: &str) -> String {
-    let cs: Vec<char> = text.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < cs.len() {
-        let close = (cs[i] == '(')
-            .then(|| {
-                let mut depth = 0;
-                (i..cs.len()).find(|&j| {
-                    depth += i32::from(cs[j] == '(') - i32::from(cs[j] == ')');
-                    depth == 0
-                })
-            })
-            .flatten();
-        let top_comma = |j: usize| {
-            let mut depth = 0;
-            cs[i..j].iter().any(|c| {
-                depth += i32::from(*c == '(') - i32::from(*c == ')');
-                depth == 1 && *c == ','
-            })
-        };
-        match close {
-            Some(j) if top_comma(j) => {
-                out.extend(cs[i..=j].iter().filter(|c| !c.is_whitespace()).map(|c| match c {
-                    '(' => '{',
-                    ')' => '}',
-                    c => *c,
-                }));
-                i = j + 1;
-            }
-            _ => {
-                out.push(cs[i]);
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
-/// A type word of `tuple_words` read back.
-fn unword(w: &str) -> String {
-    w.replace('{', "(").replace('}', ")")
-}
-
+/// The declaration `text`, read by the language's lexer and reader, its types with the type
+/// variables of the declaration (`a`, `b`, ...).
 fn one(text: &str) -> Result<Sig, String> {
-    let words = tuple_words(text);
-    let text = words.as_str();
-    let toks: Vec<&str> = text.split_inclusive(['(', ')']).flat_map(|s| {
-        let (word, paren) = s.split_at(s.len() - usize::from(s.ends_with(['(', ')'])));
-        word.split_whitespace().chain((!paren.is_empty()).then_some(paren))
-    }).collect();
-    let bad = || format!("expected (extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE) RESULT): {text}");
-    let [open, kw, rest @ ..] = toks.as_slice() else { return Err(bad()) };
-    if (*open, *kw) != ("(", "extern") {
-        return Err(bad());
-    }
-    let mut rest = rest.iter().copied().peekable();
-    let mut timed = false;
-    while let Some(a) = rest.next_if(|t| t.starts_with('@')) {
-        match a {
-            "@timed" => timed = true,
-            _ => return Err(format!("unknown attribute {a}; known: @timed")),
+    let toks = super::lexer::lex(text)?;
+    let e = super::reader::extern_item(&toks)?;
+    let name = e.name;
+    let (mut timed, mut eq) = (false, false);
+    for a in &e.attrs {
+        match a.as_str() {
+            "timed" => timed = true,
+            "eq" => eq = true,
+            _ => return Err(format!("unknown attribute @{a}; known: @eq @timed")),
         }
     }
-    if rest.next() != Some("(") {
-        return Err(bad());
-    }
-    let name = rest.next().filter(|n| *n != ")").ok_or_else(bad)?.to_string();
+    let mut vars = Vec::new();
     let mut params = Vec::new();
-    loop {
-        match rest.next() {
-            Some(")") => break,
-            Some(p) => params.push(param(&unword(p)).map_err(|e| format!("{name}: {e}"))?),
-            None => return Err(bad()),
-        }
+    for (n, t, many) in &e.params {
+        let ty = Ty::parse_in(t, Some(&mut vars)).map_err(|e| format!("{name}: {e}, in {n}:{t}"))?;
+        params.push(Param { name: n.clone(), ty, rep: if *many { Rep::Many } else { Rep::One } });
     }
-    let result = match rest.next().ok_or_else(|| format!("{name}: expected a result type"))? {
-        ")" => None,
-        r => {
-            let r = Ty::parse(&unword(r)).map_err(|e| format!("{name}: {e}"))?;
-            if rest.next() != Some(")") {
-                return Err(bad());
-            }
-            Some(r)
-        }
+    let result = match &e.result {
+        Some(r) => Some(Ty::parse_in(r, Some(&mut vars)).map_err(|e| format!("{name}: {e}"))?),
+        None => None,
     };
-    if rest.next().is_some() {
-        return Err(bad());
+    if eq && vars.is_empty() {
+        return Err(format!("{name}: @eq is for a declaration with type variables"));
     }
+    let sig = |params, input, result| Sig { name: name.clone(), params, input, result, timed, eq, doc: String::new(), module: String::new() };
     let Some(result) = result else {
-        if params.iter().any(|p| matches!(p.ty, Ty::Term(_) | Ty::MaybeTerm(_) | Ty::List(_))) {
+        if params.iter().any(|p| !matches!(p.ty, Ty::Num | Ty::Text | Ty::Any)) {
             return Err(format!("{name}: a function without a result has no input"));
         }
-        return Ok(Sig { name, params, input: None, result: Ty::Nothing, timed, doc: String::new(), module: String::new() });
+        return Ok(sig(params, None, Ty::Nothing));
     };
     if OPERATORS.contains(&name.as_str()) {
-        return operator(name, params, result, timed);
+        return operator(sig(params, None, result), timed || eq);
     }
-    if params.is_empty() && matches!(result, Ty::List(_) | Ty::Num) {
-        return Ok(Sig { name, params, input: None, result, timed, doc: String::new(), module: String::new() });
+    if params.is_empty() {
+        return Ok(sig(params, None, result));
     }
-    let input = params.pop().ok_or_else(|| format!("{name}: the last parameter is the input, term or [term]"))?;
-    if input.rep != Rep::One || !matches!(input.ty, Ty::Term(_) | Ty::List(_)) && !(input.ty == Ty::MAYBE_TERM && matches!(result, Ty::Num | Ty::Text)) && !(input.ty == Ty::Text && result == Ty::LIST) {
-        return Err(format!("{name}: the input {input} must be term or [term], term? for a function that gives a number or a text, or text for one that gives a list"));
+    let input = params.pop().unwrap();
+    if input.rep != Rep::One || matches!(input.ty, Ty::Fn(..) | Ty::Any) {
+        return Err(format!("{name}: the input {input} is a value, written once"));
     }
-    if !matches!(result, Ty::Num | Ty::Term(_) | Ty::MaybeTerm(_) | Ty::List(_) | Ty::Text | Ty::Tuple(_)) {
-        return Err(format!("{name}: a function gives num, term, term?, [term], text or a tuple"));
-    }
-    if Kind::of(&input.ty, &result).is_none() {
-        return Err(format!("{name}: no calling kind takes {} to {}", input.ty, result));
+    if matches!(result, Ty::Any | Ty::Returned(_)) {
+        return Err(format!("{name}: a function gives a value"));
     }
     for (i, p) in params.iter().enumerate() {
         match &p.ty {
-            Ty::MaybeTerm(_) if result == Ty::Num => {}
-            Ty::Term(_) | Ty::MaybeTerm(_) => return Err(format!("{name}: {p}: only the input is a term, or a term? parameter of a function that gives a number")),
-            t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes numbers, terms, lists, texts, tuples and functions, and gives one of those or term?")),
+            Ty::Opt(_) if result == Ty::Num => {}
+            Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_) => return Err(format!("{name}: {p}: only the input is an element, or an X? parameter of a function that gives a number")),
+            t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes values and gives one")),
             Ty::Any if p.rep != Rep::Many || i + 1 != params.len() => return Err(format!("{name}: {p}: any is only for a last parameter any...")),
-            t if p.rep == Rep::Many && !t.is_pipe() && *t != Ty::Any => return Err(format!("{name}: {p}: only [term]->[term] and any take ...")),
+            t if p.rep == Rep::Many && !t.is_step() && *t != Ty::Any => return Err(format!("{name}: {p}: only functions that give lists and any take ...")),
             _ => {}
         }
     }
-    Ok(Sig { name, params, input: Some(input), result, timed, doc: String::new(), module: String::new() })
+    Ok(sig(params, Some(input), result))
 }
 
 /// The operators of the language, as the reader reads them.
 pub const OPERATORS: [&str; 13] = ["+", "-", "*", "/", "<", "<=", ">", ">=", "==", "!=", "&&", "||", "!"];
 
 /// The declaration of an operator: numbers to a number, no input and no attribute; only the
-/// last operand may be `[term]->num...`, a function of the operator's own input that it
-/// calls while the result is still open (`&&`, `||`).
-fn operator(name: String, params: Vec<Param>, result: Ty, attrs: bool) -> Result<Sig, String> {
-    let lazy = |p: &Param| p.rep == Rep::Many && p.ty == Ty::Fn(Box::new(Ty::LIST), Box::new(Ty::Num));
-    let n = params.len();
+/// last operand may be `[a]->num...`, a function of the operator's own input that it calls
+/// while the result is still open (`&&`, `||`).
+fn operator(sig: Sig, attrs: bool) -> Result<Sig, String> {
+    let n = sig.params.len();
+    let lazy = |p: &Param| p.rep == Rep::Many && p.ty.is_expr() && p.ty != Ty::Num;
     let operand = |(i, p): (usize, &Param)| p.ty == Ty::Num && p.rep == Rep::One || i + 1 == n && lazy(p);
-    if attrs || result != Ty::Num || params.is_empty() || !params.iter().enumerate().all(operand) {
-        return Err(format!("{name}: an operator takes numbers to num, without attributes; only its last operand may be [term]->num..."));
+    if attrs || sig.result != Ty::Num || n == 0 || !sig.params.iter().enumerate().all(operand) {
+        return Err(format!("{}: an operator takes numbers to num, without attributes; only its last operand may be a function of the input that gives num...", sig.name));
     }
-    Ok(Sig { name, params, input: None, result, timed: false, doc: String::new(), module: String::new() })
-}
-
-pub(crate) fn param(p: &str) -> Result<Param, String> {
-    let (name, ty) = p.split_once(':').ok_or_else(|| format!("expected NAME:TYPE, found {p}"))?;
-    let (ty, rep) = match ty.strip_suffix("...") {
-        Some(t) => (t, Rep::Many),
-        None => (ty, Rep::One),
-    };
-    let ty = Ty::parse(ty).map_err(|e| format!("{e}, in {p}"))?;
-    Ok(Param { name: name.to_string(), ty, rep })
+    Ok(sig)
 }
 
 /// Every declaration, in the order of the sources, and the position of each by its full name,
@@ -275,7 +200,7 @@ pub fn number_names() -> impl Iterator<Item = &'static str> {
 pub(crate) fn sample(s: &Sig) -> String {
     match s.name.as_str() {
         "!" => return "!1".into(),
-        _ if s.kind() == Kind::FromText => return format!("({} \"x\")", s.name),
+        _ if s.from_text() => return format!("({} \"x\")", s.name),
         op if s.is_op() => return format!("(1 {op} 1)"),
         _ => {}
     }
@@ -284,10 +209,10 @@ pub(crate) fn sample(s: &Sig) -> String {
         .iter()
         .map(|p| match &p.ty {
             t if t.is_expr() => "1",
-            t if t.is_pipe() => "id",
+            t if t.is_step() => "id",
             Ty::Text => "\"m\"",
             Ty::Any => "1",
-            Ty::MaybeTerm(_) => "(main x)",
+            Ty::Opt(_) => "(main x)",
             _ => "x",
         })
         .collect();
@@ -315,29 +240,29 @@ pub(crate) enum Impl {
     Operator(Operator),
 }
 
-pub(crate) type ListFn = Arc<dyn Fn(&[Pipe], Value, &Env) -> Steps + Send + Sync>;
-pub(crate) type EachFn = Arc<dyn Fn(&[Pipe], &Value, &Env) -> Result<Option<Value>, Error> + Send + Sync>;
-pub(crate) type JoinFn = Arc<dyn Fn(&[Pipe], &Value, &Env) -> Result<Vec<Value>, Error> + Send + Sync>;
-pub(crate) type ValueFn = Arc<dyn Fn(&[Pipe], In<'_>, &Env) -> Result<Value, Error> + Send + Sync>;
+pub(crate) type ListFn = Arc<dyn Fn(&Args, Value, &Env) -> Steps + Send + Sync>;
+pub(crate) type EachFn = Arc<dyn Fn(&Args, &Value, &Env) -> Result<Option<Value>, Error> + Send + Sync>;
+pub(crate) type JoinFn = Arc<dyn Fn(&Args, &Value, &Env) -> Result<Vec<Value>, Error> + Send + Sync>;
+pub(crate) type ValueFn = Arc<dyn Fn(&Args, In<'_>, &Env) -> Result<Value, Error> + Send + Sync>;
 
 impl Impl {
-    pub(crate) fn list(f: impl Fn(&[Pipe], Value, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+    pub(crate) fn list(f: impl Fn(&Args, Value, &Env) -> Steps + Send + Sync + 'static) -> Impl {
         Impl::List(Arc::new(f))
     }
 
-    pub(crate) fn each(f: impl Fn(&[Pipe], &Value, &Env) -> Result<Option<Value>, Error> + Send + Sync + 'static) -> Impl {
+    pub(crate) fn each(f: impl Fn(&Args, &Value, &Env) -> Result<Option<Value>, Error> + Send + Sync + 'static) -> Impl {
         Impl::Each(Arc::new(f))
     }
 
-    pub(crate) fn join(f: impl Fn(&[Pipe], &Value, &Env) -> Result<Vec<Value>, Error> + Send + Sync + 'static) -> Impl {
+    pub(crate) fn join(f: impl Fn(&Args, &Value, &Env) -> Result<Vec<Value>, Error> + Send + Sync + 'static) -> Impl {
         Impl::Join(Arc::new(f))
     }
 
-    pub(crate) fn value(f: impl Fn(&[Pipe], In<'_>, &Env) -> Result<Value, Error> + Send + Sync + 'static) -> Impl {
+    pub(crate) fn value(f: impl Fn(&Args, In<'_>, &Env) -> Result<Value, Error> + Send + Sync + 'static) -> Impl {
         Impl::Value(Arc::new(f))
     }
 
-    pub(crate) fn num(f: impl Fn(&[Pipe], &Value, &Env) -> u64 + Send + Sync + 'static) -> Impl {
+    pub(crate) fn num(f: impl Fn(&Args, &Value, &Env) -> u64 + Send + Sync + 'static) -> Impl {
         Impl::value(move |a, i, env| Ok(Value::Num(f(a, i.get(), env))))
     }
 }
@@ -405,7 +330,7 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
         id,
         imp: imp(sig),
         timed: sig.timed,
-        drops: sig.input.is_some() && sig.kind() == Kind::Alt,
+        drops: sig.input.is_some() && sig.result.is_opt(),
         input_at: ((sig.is_number() || sig.is_text()) && !sig.is_op()).then_some(sig.params.len()),
     };
     all().iter().enumerate().map(builtin).collect()
@@ -432,16 +357,23 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
     vec![
         ("pipe.union", Impl::list(union)),
         ("pipe.first", Impl::list(first)),
-        ("pipe.if", Impl::list(|a, set, env| apply_arg(if env.holds(&a[0], &set) { &a[1] } else { &a[2] }, set, env))),
-        ("pipe.id", Impl::list(|_, set, _| Ok(set))),
-        ("list.filter", Impl::list(|a, set, env| Ok(Value::List(set.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
+        ("pipe.if", Impl::list(|a, x, env| {
+            let i = if env.holds(&a[0], &x) { 1 } else { 2 };
+            run_arg(a, i, x, env)
+        })),
+        ("pipe.id", Impl::list(|_, x, _| Ok(x))),
+        ("pipe.same", Impl::num(|a, x, env| {
+            let r = env.list_of(&a[0], x);
+            (!matches!(r, Value::None) && r.same(x)) as u64
+        })),
+        ("list.filter", Impl::list(|a, l, env| Ok(Value::List(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
         ("list.empty", Impl::list(|_, _, _| Ok(Value::List(Vec::new())))),
-        ("list.distinct", Impl::list(|_, set, _| Ok(Value::List(distinct(set.into_elems()))))),
-        ("list.any", Impl::num(|a, set, env| set.elems().iter().any(|x| env.holds(&a[0], x)) as u64)),
-        ("list.all", Impl::num(|a, set, env| (!set.elems().is_empty() && set.elems().iter().all(|x| env.holds(&a[0], x))) as u64)),
-        ("list.index", Impl::value(|a, set, env| {
-            let i = env.value(&a[0], set.get());
-            Ok(usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| set.get().elems().get(i).cloned()).unwrap_or(Value::None))
+        ("list.distinct", Impl::list(|_, l, _| Ok(Value::List(distinct(l.into_elems()))))),
+        ("list.any", Impl::num(|a, l, env| l.elems().iter().any(|x| env.holds(&a[0], x)) as u64)),
+        ("list.all", Impl::num(|a, l, env| (!l.elems().is_empty() && l.elems().iter().all(|x| env.holds(&a[0], x))) as u64)),
+        ("list.index", Impl::value(|a, l, env| {
+            let i = env.value(&a[0], l.get());
+            Ok(usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get().elems().get(i).cloned()).unwrap_or(Value::None))
         })),
         ("time.clock", Impl::num(|_, _, _| super::vars::epoch_ns() / 1_000_000)),
         ("io.assert", Impl::list(assert)),
@@ -524,17 +456,20 @@ impl Cmp {
     }
 }
 
-fn union(ps: &[Pipe], set: Value, env: &Env) -> Steps {
+fn union(ps: &Args, set: Value, env: &Env) -> Steps {
     let mut out = Vec::new();
-    for p in ps {
-        out.extend(apply_arg(p, set.clone(), env)?.into_elems());
+    for i in 0..ps.len() {
+        match run_arg(ps, i, set.clone(), env)? {
+            Value::List(l) => out.extend(l),
+            v => unreachable!("a pipeline of union gives a list, not {}", shown(&v, None)),
+        }
     }
     Ok(Value::List(out))
 }
 
-fn first(ps: &[Pipe], set: Value, env: &Env) -> Steps {
-    for p in ps {
-        let out = apply_arg(p, set.clone(), env)?;
+fn first(ps: &Args, set: Value, env: &Env) -> Steps {
+    for i in 0..ps.len() {
+        let out = run_arg(ps, i, set.clone(), env)?;
         let (o, s) = (out.elems(), set.elems());
         if !o.is_empty() && (o.len() != s.len() || o.iter().zip(s).any(|(a, b)| !a.same(b))) {
             return Ok(out);
@@ -543,19 +478,18 @@ fn first(ps: &[Pipe], set: Value, env: &Env) -> Steps {
     Ok(set)
 }
 
-fn assert(args: &[Pipe], set: Value, env: &Env) -> Steps {
+fn assert(args: &Args, set: Value, env: &Env) -> Steps {
     if env.value(&args[0], &set) != 0 {
         return Ok(set);
     }
     Err(Error(env.text_of(&args[1], &set)?))
 }
 
-fn print(args: &[Pipe], set: Value, env: &Env) -> Steps {
+fn print(args: &Args, set: Value, env: &Env) -> Steps {
     let show = |a: &Pipe| -> Result<String, Error> {
         Ok(match a {
             Pipe::Text(t) => t.clone(),
-            Pipe::Var(Slot::Param(i, _)) if env.lex.borrow().frame.as_ref().is_some_and(|f| matches!(f.values.get(*i), Some(Value::Text(_)))) => env.text_of(a, &set)?,
-            a if super::ast::gives_text(a) => env.text_of(a, &set)?,
+            Pipe::Var(Slot::Param(i, _, _)) if env.lex.borrow().frame.as_ref().is_some_and(|f| matches!(f.values.get(*i), Some(Value::Text(_)))) => env.text_of(a, &set)?,
             Pipe::Var(Slot::Local(n, Holds::Fn(t))) => format!("{n}:{t}"),
             Pipe::FnValue(f) => match &**f {
                 Pipe::App(Fun::Def(c), _) => super::defs::sig_of(&c.def).to_string(),
@@ -565,10 +499,9 @@ fn print(args: &[Pipe], set: Value, env: &Env) -> Steps {
             Pipe::Var(Slot::Local(g, Holds::List)) => shown(&env.reg(g), None),
             a if let Some(t) = super::elab::gives_fn(a) => t.to_string(),
             a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?, super::ast::value_ty(a).as_ref()),
-            s if s.picks() || super::flow::is_list_step(s) => shown(&apply_arg(s, set.clone(), env)?, None),
-            e => match env.value(e, &set) {
-                INF => "inf".into(),
-                v => v.to_string(),
+            s => match step(s, set.clone(), env)? {
+                Value::None if super::flow::is_expr(s) => return Err(super::eval::none(s)),
+                v => shown(&v, None),
             },
         })
     };

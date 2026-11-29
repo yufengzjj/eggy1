@@ -5,9 +5,9 @@
 use crate::{linear_mba, minimal, stats};
 use crate::cand::{self, Cand, intern};
 use crate::eval::{Op, Term, parse, show, size};
-use crate::lang::ast::{Fun, Holds, Pipe, Slot};
+use crate::lang::ast::{Args, Fun, Holds, Pipe, Slot};
 use crate::lang::builtins::{BUILTINS, Builtin, Impl, name};
-use crate::lang::eval::{Env, In, Lex, Steps, Value, apply_arg, fail, failed, past, reads, scoped};
+use crate::lang::eval::{Env, In, Lex, Steps, Value, apply_arg, fail, failed, past, reads, run_arg, scoped};
 use crate::lang::types::{Sig, Ty};
 use crate::lang::value::Foreign;
 use crate::linear_mba::{Ctx, GIVEN, TermPass};
@@ -57,7 +57,6 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("scope", Impl::list(scope)),
         ("best", Impl::list(best)),
         ("retry", Impl::list(retry)),
-        ("same", Impl::num(|a, set, env| set.elems().first().zip(env.list_of(&a[0], set).elems().first()).is_some_and(|(m, c)| c.same(m)) as u64)),
         ("used", Impl::value(|a, i, env| used(a, i.value(), env))),
         ("regions", Impl::list(regions)),
         ("again", Impl::list(again)),
@@ -70,7 +69,13 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("polish", Impl::list(polish)),
         ("reprint", Impl::join(|_, m, _| reprint(m))),
         ("settle", Impl::list(settle)),
-        ("parse", Impl::value(|a, i, env| parse_text(&env.text_of(&a[0], i.get())?))),
+        ("parse", Impl::value(|a, i, env| match a.first() {
+            Some(t) => parse_text(&env.text_of(t, i.get())?),
+            None => match i.get() {
+                Value::Text(t) => parse_text(t),
+                _ => unreachable!("parse takes a text"),
+            },
+        })),
         ("show", Impl::value(|_, i, _| Ok(Value::Text(cand::of(&i.get().elems()[0]).show())))),
         ("within", Impl::list(|_, set, _| Ok(if crate::lang::vars::get(crate::rust_vars::REWRITES) > 0 { set } else { Value::List(Vec::new()) }))),
         ("pre_done", Impl::list(pre_done)),
@@ -122,7 +127,7 @@ pub const FEATURES: [&str; 8] = ["size", "vars", "depth", "mul", "bitconst", "ar
 pub(crate) fn text_arg<'p>(a: &'p Pipe, lex: Option<&Rc<Lex>>) -> Cow<'p, str> {
     match a {
         Pipe::Text(t) => Cow::Borrowed(t),
-        Pipe::Var(Slot::Param(i, _)) => match lex.and_then(|l| l.frame.as_ref()).map(|f| &f.values[*i]) {
+        Pipe::Var(Slot::Param(i, _, _)) => match lex.and_then(|l| l.frame.as_ref()).map(|f| &f.values[*i]) {
             Some(Value::Text(t)) => Cow::Owned(t.clone()),
             _ => unreachable!("a text parameter outside the body of its function"),
         },
@@ -202,9 +207,9 @@ pub(crate) fn skipped(env: &Env) {
     with_ctx(env, |c| c.mark_cut());
 }
 
-fn scope(args: &[Pipe], set: Value, env: &Env) -> Steps {
+fn scope(args: &Args, set: Value, env: &Env) -> Steps {
     let ctx = Rc::new(Ctx::typed(env.w, env.signed));
-    let out = env.with_state(ctx.clone(), || scoped(|| apply_arg(&args[0], set, env)));
+    let out = env.with_state(ctx.clone(), || scoped(|| run_arg(args, 0, set, env)));
     put_used(env, take_used(env) | ctx.swap_used(0));
     out
 }
@@ -219,20 +224,19 @@ fn put_used(env: &Env, bits: u8) {
 }
 
 /// `(p's list, the bits of clustered (1) and wide_blocks (2) whose forms a pass kept while p ran)`.
-fn used(args: &[Pipe], set: Value, env: &Env) -> Result<Value, crate::lang::Error> {
+fn used(args: &Args, set: Value, env: &Env) -> Result<Value, crate::lang::Error> {
     let outer = take_used(env);
-    let out = apply_arg(&args[0], set.into_list(), env);
+    let out = run_arg(args, 0, set, env);
     let bits = take_used(env);
     put_used(env, outer | bits);
     Ok(Value::Tuple(Rc::from([out?.into_list(), Value::Num((bits & !GIVEN) as u64)])))
 }
 
-fn tag(args: &[Pipe], set: Value, env: &Env) -> Steps {
-    let [n, p] = args else { unreachable!() };
-    let name = &env.text_of(n, &set)?;
+fn tag(args: &Args, set: Value, env: &Env) -> Steps {
+    let name = &env.text_of(&args[0], &set)?;
     let clock = std::time::Instant::now();
     let before = set.elems().first().cloned();
-    let mut out = apply_arg(p, set, env)?.into_elems();
+    let mut out = run_arg(args, 1, set, env)?.into_elems();
     stats::add(&format!("{name}/run"), stats::since(clock));
     if let Some(o) = out.first_mut().filter(|m| !before.as_ref().is_some_and(|b| b.same(m))) {
         let m = cand::of(o);
@@ -249,16 +253,15 @@ fn tag(args: &[Pipe], set: Value, env: &Env) -> Steps {
     Ok(Value::List(out))
 }
 
-fn origin(args: &[Pipe], set: Value, env: &Env) -> Steps {
-    let [n, p] = args else { unreachable!() };
-    let name = intern(&env.text_of(n, &set)?);
+fn origin(args: &Args, set: Value, env: &Env) -> Steps {
+    let name = intern(&env.text_of(&args[0], &set)?);
     let clock = std::time::Instant::now();
-    let out = apply_arg(p, set, env)?;
+    let out = run_arg(args, 1, set, env)?;
     stats::add(&format!("pre/{name}/made"), stats::since(clock));
     Ok(Value::List(out.elems().iter().map(|c| cand::of(c).with_origin(name)).collect()))
 }
 
-fn regions(args: &[Pipe], set: Value, env: &Env) -> Steps {
+fn regions(args: &Args, set: Value, env: &Env) -> Steps {
     let (sub, p) = (Sub::of(&args[0], env), &args[1]);
     let w = with_ctx(env, |c| c.narrow(c.w));
     let set = set.into_elems();
@@ -288,9 +291,9 @@ fn regions(args: &[Pipe], set: Value, env: &Env) -> Steps {
     Ok(Value::List(out))
 }
 
-fn again(args: &[Pipe], set: Value, env: &Env) -> Steps {
+fn again(args: &Args, set: Value, env: &Env) -> Steps {
     let sub = Sub::of(&args[0], env);
-    let mut out = apply_arg(&args[1], set.clone(), env)?.into_elems();
+    let mut out = run_arg(args, 1, set.clone(), env)?.into_elems();
     if let (Some(m), Some(t)) = (out.first_mut(), set.elems().first()) {
         if let Some(r) = with_ctx(env, |w| linear_mba::again(cand::of(t).tree(), cand::of(m).tree(), w, &sub)) {
             *m = Cand::of(r, m);
@@ -338,11 +341,12 @@ fn run_key(env: &Env) -> usize {
     env as *const Env as usize
 }
 
-fn best(args: &[Pipe], set: Value, env: &Env) -> Steps {
-    let (k, ps) = args.split_first().unwrap();
+fn best(args: &Args, set: Value, env: &Env) -> Steps {
+    let k = &args[0];
     let mut out = Vec::new();
-    for p in ps {
-        out.extend(apply_arg(p, set.clone(), env)?.into_elems());
+    for i in 1..args.len() {
+        let r = run_arg(args, i, set.clone(), env)?;
+        out.extend(r.into_elems());
     }
     if stats::on() {
         count_won(&out, set.elems(), env);
@@ -353,13 +357,12 @@ fn best(args: &[Pipe], set: Value, env: &Env) -> Steps {
     Ok(Value::List(out))
 }
 
-fn retry(args: &[Pipe], set: Value, env: &Env) -> Steps {
-    let [c, a, b] = args else { unreachable!() };
-    let out = apply_arg(a, set.clone(), env)?.into_list();
-    if !env.holds(c, &out) {
+fn retry(args: &Args, set: Value, env: &Env) -> Steps {
+    let out = run_arg(args, 1, set.clone(), env)?;
+    if !env.holds(&args[0], &out) {
         return Ok(out);
     }
-    let again = apply_arg(b, set, env)?.into_list();
+    let again = run_arg(args, 2, set, env)?;
     let take = match (again.elems().first(), out.elems().first()) {
         (Some(b), Some(a)) => cand::of(b).size() <= cand::of(a).size(),
         (b, _) => b.is_some(),
@@ -413,7 +416,7 @@ impl<'a> Sub<'a> {
         let (mut at, mut p, mut lex) = (arg as *const Pipe as u64, arg.clone(), lex.cloned());
         loop {
             (at, p, lex) = match &p {
-                Pipe::Var(Slot::Param(i, _)) => {
+                Pipe::Var(Slot::Param(i, _, _)) => {
                     let f = lex.as_ref().and_then(|l| l.frame.clone()).expect("a parameter outside the body of its function");
                     (&f.args[*i] as *const Pipe as u64, f.args[*i].clone(), Some(f.caller.clone()))
                 }
@@ -472,7 +475,7 @@ impl<'a> Sub<'a> {
 
     fn run_body(&self, set: Value, env: &Env) -> Steps {
         if let Body::Partial(c) = &self.body {
-            return env.run_closure(c, In::Own(set), &crate::lang::types::Ty::LIST);
+            return env.run_closure(c, In::Own(set), &Ty::Any);
         }
         match &self.lex {
             None => apply_arg(self.body.pipe(), set, env),
@@ -597,7 +600,7 @@ pub(crate) fn with_fns<R>(names: &[&str], f: impl FnOnce(&[Sub]) -> R) -> R {
 
 /// The polish `args[0]` on each element, an element given back as the one of `set` it
 /// equals (`kept`).
-fn polish(args: &[Pipe], set: Value, env: &Env) -> Steps {
+fn polish(args: &Args, set: Value, env: &Env) -> Steps {
     let set = set.elems();
     if set.is_empty() {
         return Ok(Value::List(Vec::new()));
@@ -607,7 +610,7 @@ fn polish(args: &[Pipe], set: Value, env: &Env) -> Steps {
 
 /// The polish `args[0]` on `c` alone, as a run of its own (its list variables),
 /// when it makes it smaller.
-fn polish_one(args: &[Pipe], c: &Value, env: &Env) -> Option<Value> {
+fn polish_one(args: &Args, c: &Value, env: &Env) -> Option<Value> {
     let f = Sub::of(&args[0], env);
     let run = Env::with(env.passes, env.w, env.signed, env.trace);
     let out = scoped(|| f.run_in(Value::List(vec![c.clone()]), &run));
@@ -647,7 +650,7 @@ fn pre(e: &str) -> String {
     format!("pre/{}", stats::source_of(e).unwrap_or_else(|| "unlabeled".into()))
 }
 
-fn label(args: &[Pipe], set: Value, env: &Env) -> Steps {
+fn label(args: &Args, set: Value, env: &Env) -> Steps {
     if set.elems().is_empty() {
         return Ok(set);
     }
@@ -666,7 +669,7 @@ fn label(args: &[Pipe], set: Value, env: &Env) -> Steps {
     Ok(set)
 }
 
-fn pre_done(args: &[Pipe], set: Value, env: &Env) -> Steps {
+fn pre_done(args: &Args, set: Value, env: &Env) -> Steps {
     let set = set.elems();
     if set.is_empty() {
         return Ok(Value::List(Vec::new()));
@@ -688,12 +691,12 @@ fn pre_done(args: &[Pipe], set: Value, env: &Env) -> Steps {
     ))
 }
 
-fn prepass(args: &[Pipe], main: &Value, env: &Env) -> Result<Vec<Value>, crate::lang::Error> {
+fn prepass(args: &Args, main: &Value, env: &Env) -> Result<Vec<Value>, crate::lang::Error> {
     let (alt, other) = prepass_of(env, &args[0], cand::of(main).term());
     Ok(cand::kept(std::iter::once(alt).chain(other).map(|e| Cand::new(&e, intern(&pre(&e)))).collect(), std::slice::from_ref(main)))
 }
 
-fn take_minimal(_: &[Pipe], set: Value, _: &Env) -> Steps {
+fn take_minimal(_: &Args, set: Value, _: &Env) -> Steps {
     let set = set.elems();
     if set.is_empty() {
         return Ok(Value::List(Vec::new()));
@@ -714,7 +717,7 @@ fn reprint(m: &Value) -> Result<Vec<Value>, crate::lang::Error> {
     Ok(cand::kept(vec![Cand::new(&crate::infix_to_egglog(&out, true), main.origin)], std::slice::from_ref(m)))
 }
 
-fn settle(_: &[Pipe], set: Value, _: &Env) -> Steps {
+fn settle(_: &Args, set: Value, _: &Env) -> Steps {
     if let Some(r) = set.elems().first().map(cand::of) {
         stats::add(&format!("final/{}", r.origin), 0.0);
         stats::settle(r.tree());
@@ -733,10 +736,10 @@ fn parse_text(s: &str) -> Steps {
         true => crate::eval::check(s).map(|_| s.to_string()).map_err(|e| crate::lang::Error(format!("parse: {s:?}: {e}")))?,
         false => crate::expr_convert::parse_infix(s).map_err(|e| crate::lang::Error(format!("parse: {s:?}: {e}")))?,
     };
-    Ok(Value::List(vec![Cand::new(&egg, "input")]))
+    Ok(Cand::new(&egg, "input"))
 }
 
-fn egglog(args: &[Pipe], set: Value, env: &Env) -> Steps {
+fn egglog(args: &Args, set: Value, env: &Env) -> Steps {
     let Some(main) = set.elems().first().map(cand::of) else { return Ok(set) };
     let name = match args.first() {
         Some(l) => format!("egglog/{}", env.text_of(l, &set)?),

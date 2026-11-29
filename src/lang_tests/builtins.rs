@@ -8,7 +8,10 @@ use crate::lang::eval::timed;
 fn declarations() {
     crate::passes::mba_names();
     let s = get("if").unwrap();
-    assert_eq!(s.to_string(), "(if c:[term]->num a:[term]->[term] b:[term]->[term] g:[term]) [term]");
+    assert_eq!(s.to_string(), "(if c:a->num p:a->b q:a->b x:a) b");
+    assert_eq!(get("same").unwrap().decl(), "(extern @eq (same r:a? x:a) num)");
+    assert_eq!(get("first").unwrap().decl(), "(extern @eq @timed (first p:[a]->[a]... l:[a]) [a])");
+    assert_eq!(get("union").unwrap().decl(), "(extern (union p:[a]->[b]... l:[a]) [b])");
     assert_eq!(s.arity(), "4 arguments; | gives the last");
     assert_eq!(get("best").unwrap().arity(), "3 or more arguments; | gives the last");
     assert_eq!(get("retry").unwrap().arity(), "4 arguments; | gives the last");
@@ -19,7 +22,7 @@ fn declarations() {
     assert_eq!(get("print").unwrap().to_string(), "(print x:any...)");
     assert_eq!(get("assert").unwrap().kind(), Kind::Effect);
     assert!(get("load").is_none() && get("main").is_none());
-    assert_eq!(get("&&").unwrap().decl(), "(extern (&& a:num b:[term]->num...) num)");
+    assert_eq!(get("&&").unwrap().decl(), "(extern (&& a:num b:a->num...) num)");
     assert_eq!(get("!").unwrap().kind(), Kind::Op);
     assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.name.as_str()).collect::<Vec<_>>(), OPERATORS);
     assert_eq!(get("simba").unwrap().kind(), Kind::Alt);
@@ -34,15 +37,15 @@ fn declarations() {
     assert_eq!(tuples[0].decl(), "(extern (z lims:(num, (num, [term]->[term])) g:[term]) ([term], num))");
     assert_eq!(tuples[0].kind(), Kind::Tuple);
     for (bad, msg) in [
-        ("# a\n(extern (x g:[term]) ([term], term))", "a tuple holds"),
         ("(extern (x g:[term]) [term])", "no description"),
         ("# a\n(extern (x g:[term]) [term])\n# b\n(extern (x g:[term]) [term])", "declared twice"),
-        ("# a\n(extern (x g:[term]) term)", "no calling kind"),
-        ("# a\n(extern (x n:num) num)", "must be term or [term]"),
+        ("# a\n(extern (x p:[term]->[term]) [term])", "the input p:[term]->[term] is a value"),
         ("# a\n(extern (x t:term g:[term]) [term])", "only the input"),
-        ("# a\n(extern (x n:num... g:[term]) [term])", "only [term]->[term] and any take"),
+        ("# a\n(extern (x n:num... g:[term]) [term])", "only functions that give lists and any take"),
+        ("# a\n(extern @eq (x g:[term]) [term])", "@eq is for a declaration with type variables"),
+        ("# a\n(extern (x g:[a]) a??)", "a?? is written a?"),
         ("# a\n(extern (x n:int g:[term]) [term])", "unknown type int"),
-        ("# a\n(extern @pure (x g:[term]) [term])", "unknown attribute"),
+        ("# a\n(extern @pure (x g:[term]) [term])", "unknown attribute @pure; known: @eq @timed"),
         ("# a\n(extern @uncounted (x g:[term]) [term])", "unknown attribute @uncounted"),
         ("# a\n(extern @switch (x g:[term]) [term])", "unknown attribute @switch"),
         ("# a\n(extern (x g:[term]) [term]", "unclosed"),
@@ -64,12 +67,10 @@ fn declarations() {
 fn condition_signatures() {
     crate::passes::mba_names();
     let ty = |f: &str| get(f).unwrap().params[0].ty.clone();
-    for f in ["filter", "any", "all"] {
-        assert_eq!(ty(f), Ty::parse("term->num").unwrap(), "{f}");
+    for f in ["filter", "any", "all", "if"] {
+        assert_eq!(ty(f), Ty::func(Ty::Var(0), Ty::Num), "{f}");
     }
-    for f in ["if", "retry"] {
-        assert_eq!(ty(f), Ty::parse("[term]->num").unwrap(), "{f}");
-    }
+    assert_eq!(ty("retry"), Ty::parse("[term]->num").unwrap());
     assert_eq!(ty("best"), Ty::Num);
     assert_eq!(get("filter").unwrap().arity(), "2 arguments; | gives the last");
     let sigs = parse("# a\n(extern (x c:term->num p:[term]->[term]... g:[term]) [term])", "").unwrap();
@@ -77,10 +78,9 @@ fn condition_signatures() {
     assert_eq!(parse("# a\n(extern (x f:term->term g:[term]) [term])", "").unwrap()[0].to_string(), "(x f:term->term g:[term]) [term]");
     assert!(Ty::parse("term->term").unwrap().fits(&Ty::pipe()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("[term]->num").unwrap()) && !Ty::pipe().fits(&Ty::parse("term->term").unwrap()));
     for (bad, msg) in [
-        ("# a\n(extern (x p:any->term g:[term]) [term])", "a function takes numbers, terms, lists"),
-        ("# a\n(extern (x c:term->num... g:[term]) [term])", "only [term]->[term] and any take ..."),
-        ("# a\n(extern (x p:[term]->[term]? g:[term]) [term])", "unknown type [term]->[term]?"),
-        ("# a\n(extern (x g:[term]) term->num)", "a function gives num"),
+        ("# a\n(extern (x p:any->term g:[term]) [term])", "a function takes values and gives one"),
+        ("# a\n(extern (x c:term->num... g:[term]) [term])", "only functions that give lists and any take ..."),
+        ("# a\n(extern (x g:[term]) any)", "a function gives a value"),
     ] {
         let e = parse(bad, "").unwrap_err();
         assert!(e.contains(msg), "{bad}: {e}");
@@ -95,11 +95,10 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
         let kind = b.sig.kind();
         let runs_as_declared = match &b.imp {
             Impl::Missing => false,
-            // polish gives an element equal to one of its input as that one (`kept`), which `Each` does not.
-            Impl::List(_) => matches!(kind, Kind::List | Kind::Pick | Kind::Effect | Kind::Value) || b.sig.full() == "mba.polish",
-            Impl::Join(_) => kind == Kind::Join,
-            Impl::Each(_) => matches!(kind, Kind::Each | Kind::Alt) && b.drops == (kind == Kind::Alt),
-            Impl::Value(_) => !matches!(kind, Kind::List | Kind::Each | Kind::Alt | Kind::Join | Kind::Op | Kind::Effect),
+            Impl::List(_) => true,
+            Impl::Join(_) => b.sig.result.is_list(),
+            Impl::Each(_) => b.drops == b.sig.result.is_opt(),
+            Impl::Value(_) => !matches!(kind, Kind::Op | Kind::Effect),
             Impl::Operator(o) => {
                 let reps: Vec<Rep> = b.sig.params.iter().map(|p| p.rep).collect();
                 let arity: &[Rep] = match o {

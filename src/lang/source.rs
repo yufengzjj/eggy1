@@ -100,6 +100,14 @@ impl Program {
     }
 }
 
+/// The head of the definition item `item`, lexed as `toks` or here.
+fn lex_head(item: &str, toks: Option<&[Tok]>) -> Option<Head> {
+    match toks {
+        Some(t) => head_of(t, item),
+        None => head_of(&super::lexer::lex(item).ok()?, item),
+    }
+}
+
 impl Compiled {
     /// A form of a program: `(def ...)`.
     pub(crate) fn form(&mut self, item: &str, toks: Option<&[Tok]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
@@ -109,7 +117,9 @@ impl Compiled {
         if !item.starts_with("(def") {
             return Err(format!("expected (def ...) or NAME = VALUE: {item}"));
         }
-        let d = super::defs::definition(item, toks, defs, &mut lets.used)?;
+        let declared = lex_head(item, toks).and_then(|h| super::names::defined(&h.name).ok()).is_some_and(|f| lets.ahead.declared.contains(&f));
+        let redefines = !declared;
+        let d = super::defs::definition(item, toks, defs, &mut lets.used, redefines)?;
         lets.notes.extend(d.notes.iter().cloned());
         let head = std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).collect::<Vec<_>>().join(" ");
         let inline = d.kind == DefKind::Inline;
@@ -119,11 +129,13 @@ impl Compiled {
         let (pipe, def) = {
             let body = std::sync::Arc::new(d.value.clone().map_or(d.pipe, |v| Pipe::app("filter", vec![v])));
             let slot = earlier.as_ref().and_then(|e| e.slot);
-            let def = std::sync::Arc::new(Def { name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body, inline, flat: inline, input: d.input.clone(), step: d.step, steps: d.value.as_ref().is_some_and(has_steps), value: d.value.clone(), value_ty: d.value_ty.clone(), implicit: d.implicit.clone(), gives: d.gives.clone(), timed: d.timed, picks: d.picks, slot: Some(slot.unwrap_or(self.defs.len())) });
+            let def = std::sync::Arc::new(Def { name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body, inline, flat: inline, input: d.input.clone(), step: d.step, steps: d.value.as_ref().is_some_and(has_steps), value: d.value.clone(), value_ty: d.value_ty.clone(), implicit: d.implicit.clone(), gives: d.gives.clone(), timed: d.timed, picks: d.picks, in_ty: d.in_ty.clone(), result: d.result.clone(), eq: d.eq, out: d.out, sig: Default::default(), slot: Some(slot.unwrap_or(self.defs.len())) });
             if let Some(e) = &earlier {
                 let (was, now) = (sig_of(e), sig_of(&def));
                 if !was.same_shape(&now) {
                     match ahead && !lets.ahead.second {
+                        // A call in its own body takes the types the body has there.
+                        true if lets.ahead.own_only.contains(&name) => {}
                         true => lets.ahead.retry = true,
                         false if ahead => return Err(format!("{} is called before its definition as {was}, but defined as {now}", d.name)),
                         false => return Err(format!("{} is defined before as {was}; a later definition replaces it only with the same signature, not {now}", d.name)),
@@ -148,7 +160,7 @@ impl Compiled {
     /// The `def` items of `items` that an earlier item or their own body calls, with names
     /// nothing else defines, each with the item before which it is declared. The items it
     /// lexes are kept in `lexed`.
-    fn called_ahead(items: &[(usize, String)], lexed: &mut [Option<Lexed>], defs: &Defs) -> Vec<(usize, Head)> {
+    fn called_ahead(items: &[(usize, String)], lexed: &mut [Option<Lexed>], defs: &Defs) -> (Vec<(usize, Head)>, Vec<String>) {
         // Only a `(def ...)` item has a head.
         let mut heads: Vec<Option<Head>> = (0..items.len()).map(|k| if items[k].1.starts_with("(def") { head_of(tokens(items, lexed, k), &items[k].1) } else { None }).collect();
         // A name token is a word of the item's text, which rules out most items unlexed: for
@@ -182,7 +194,7 @@ impl Compiled {
                 }
             }
         }
-        let mut out = Vec::new();
+        let (mut out, mut own_only) = (Vec::new(), Vec::new());
         for k in 0..heads.len() {
             let Some(n) = heads[k].as_ref().filter(|h| h.kind == DefKind::Run).map(|h| h.name.clone()) else { continue };
             let Ok(f) = super::names::defined(&n) else { continue };
@@ -194,13 +206,16 @@ impl Compiled {
             let found = &words[names.binary_search(&n).expect("the name of a def")];
             let own = found.iter().any(|&(j, count)| j == k && count > 1) && uses(k) > 1;
             let Some(first) = found.iter().map(|&(j, _)| j).take_while(|j| *j < k).find(|j| uses(*j) > 0).or(own.then_some(k)) else { continue };
+            if first == k {
+                own_only.push(f.clone());
+            }
             // After the imports before that item, which must not see it.
             let at = items[..first].iter().rposition(|(_, s)| s.starts_with("(import")).map_or(0, |i| i + 1);
             let mut h = heads[k].take().unwrap();
             h.name = f;
             out.push((at, h));
         }
-        out
+        (out, own_only)
     }
 
     /// Makes the functions `ahead` callable before their definitions: each has its place in
@@ -213,7 +228,7 @@ impl Compiled {
             }
             let slot = self.defs.len();
             let def = match found.iter().find(|d| d.is(&h.name)) {
-                Some(d) => Def { name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body: std::sync::Arc::new(Pipe::id()), inline: false, flat: false, input: d.input.clone(), step: d.step, steps: d.steps, value: d.value.clone(), value_ty: d.value_ty.clone(), implicit: d.implicit.clone(), gives: d.gives.clone(), timed: d.timed, picks: d.picks, slot: Some(slot) },
+                Some(d) => Def { name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body: std::sync::Arc::new(Pipe::id()), inline: false, flat: false, input: d.input.clone(), step: d.step, steps: d.steps, value: d.value.clone(), value_ty: d.value_ty.clone(), implicit: d.implicit.clone(), gives: d.gives.clone(), timed: d.timed, picks: d.picks, in_ty: d.in_ty.clone(), result: d.result.clone(), eq: d.eq, out: d.out, sig: Default::default(), slot: Some(slot) },
                 None => match declared(h, slot) {
                     Some(d) => d,
                     None => continue,
@@ -231,13 +246,14 @@ impl Compiled {
     pub(crate) fn apply_source(&mut self, text: &str, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
         let items = items_of(text)?;
         let mut lexed = vec![None; items.len()];
-        let ahead = Compiled::called_ahead(&items, &mut lexed, defs);
+        let (ahead, own_only) = Compiled::called_ahead(&items, &mut lexed, defs);
         if ahead.is_empty() {
             return self.items(&items, &lexed, &[], &[], defs, lets, lines, false);
         }
         // Read twice when a call before a definition took another signature than the
         // definition gives, the second time with the signatures the first found.
         let outer = std::mem::take(&mut lets.ahead);
+        lets.ahead.own_only = own_only;
         let saved = (self.clone(), defs.clone(), lets.clone(), PARSED.with(|g| g.borrow().clone()));
         let first = self.items(&items, &lexed, &ahead, &[], defs, lets, lines, true);
         let r = if first.is_ok() && !lets.ahead.retry {
@@ -616,6 +632,8 @@ pub(crate) struct Ahead {
     pub(crate) retry: bool,
     /// The second reading, with the signatures of the first.
     pub(crate) second: bool,
+    /// Those that only their own body calls before their definitions.
+    pub(crate) own_only: Vec<String>,
 }
 
 /// A source being imported.

@@ -26,7 +26,7 @@ fn inline_calls_run_in_place_where_that_is_the_same() {
         }
         false
     });
-    assert_eq!(shown, ["main: (list.index 0)", "k: (if (2 > 1) rewrite id)", "k: -", "two: rewrite | (union id r)", "two: -", "main: (list.index 0)"]);
+    assert_eq!(shown, ["main: (list.index 0)", "k: (if (2 > 1) rewrite id)", "k: -", "two: -", "two: -", "main: (list.index 0)"]);
     assert_eq!(show(&p.prepass()), "r = id | (filter (size < (size (main r)))) | (k 2 rewrite) | (k rewrites rewrite) | (two r rewrite) | (two r (r = id)) | main", "printed as written");
 }
 
@@ -34,5 +34,5 @@ fn inline_calls_run_in_place_where_that_is_the_same() {
 fn a_definition_read_alone_checks_what_its_steps_take() {
     crate::passes::mba_names();
     let e = parse_definition("(def (f k:num) (if (size <= k) lowbits id))", &Defs::default(), &mut Vec::new()).err().unwrap();
-    assert!(e.starts_with("f: size takes t:term and gives num; its input here is a list"), "{e}");
+    assert!(e.starts_with("def (f k): size takes t:term and gives num; its input here is a list"), "{e}");
 }

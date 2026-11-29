@@ -1,24 +1,27 @@
 # The module pipe: the language's combinators of pipelines (docs/lang-lib/builtins.md).
 # Every program opens it.
 
-# The list unchanged.
-(extern (id g:[term]) [term])
+# The value unchanged.
+(extern (id x:a) a)
 
 # Every pipeline on the same input, their lists joined in order.
-(extern (union p:[term]->[term]... g:[term]) [term])
+(extern (union p:[a]->[b]... l:[a]) [b])
 
 # The first result that is not empty and differs from the input, else the input.
-(extern @timed (first p:[term]->[term]... g:[term]) [term])
+(extern @eq @timed (first p:[a]->[a]... l:[a]) [a])
 
-# a where c holds for the input, else b.
-(extern @timed (if c:[term]->num a:[term]->[term] b:[term]->[term] g:[term]) [term])
+# p where c holds for the input, else q.
+(extern @timed (if c:a->num p:a->b q:a->b x:a) b)
+
+# 1 when the value is r, as in (same (main r) main); 0 when r is none.
+(extern @eq (same r:a? x:a) num)
 
 # p repeated while it changes the first element, at most n times; rest after the n-th when
 # that one still changed it.
-(def (repeat_then n:num p:[term]->[term] rest:[term]->[term])
+(def (repeat_then n:num p rest)
   (if (n > 0)
     (old = id | p | (if ((any 1) && (same (main old) main)) id (if (n > 1) (repeat_then (n - 1) p rest) rest)))
     rest))
 
 # p repeated while it changes the first element, at most n times.
-(def (repeat n:num p:[term]->[term]) (repeat_then n p id))
+(def (repeat n:num p) (repeat_then n p id))

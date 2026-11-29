@@ -33,7 +33,7 @@ show
 (import "mba")
 (parse "x") | show
 
-# expect error: show takes t:term and gives text; its input here is a list: write the element, as in (show main) or (show (list.index i r))
+# expect value: x
 
 # ---
 (size (main t))

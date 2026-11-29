@@ -17,14 +17,14 @@ sub | main | (print "a term:" size (mixed main) !(tiny main))
 e = ((parse "x") | empty)
 e | (print (size main))
 
-# expect error: size takes an element; its input is an empty list
+# expect error: (size main) is none: its input is an empty list
 
 # ---
 (import "mba")
 e = ((parse "x") | empty)
 (parse "x") | main | (print (same (main e) main) (size (main e)))
 
-# expect error: size takes an element; its input is an empty list
+# expect error: (size (main e)) is none: its input is an empty list
 
 # ---
 (import "mba")

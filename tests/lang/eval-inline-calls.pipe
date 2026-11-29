@@ -46,7 +46,7 @@
 (def (h t:term) (size t) + 1)
 (parse "x + 0") | (union id rewrite) | h
 
-# expect error: h takes t:term and gives num; its input here is a list: write the element, as in (h main) or (h (list.index i r))
+# expect value: [4, 2]
 
 # ---
 # A call with its other arguments written and its last parameter, a term, left out is applied
@@ -64,7 +64,7 @@
 (def (h k t:term) (size t) + k)
 (parse "x + 0") | (union id rewrite) | (h 2)
 
-# expect error: h takes t:term and gives num; its input here is a list: write the element, as in (h main) or (h (list.index i r))
+# expect value: [5, 3]
 
 # ---
 (import "mba")
@@ -81,11 +81,11 @@
 (parse "x") | (print (sz main) (first_of main))
 
 # expect stderr: 1 1
-# expect value: [(Var "x")]
+# expect value: (Var "x")
 
 # ---
 (import "mba")
 (def (sz t:term) (size (main t)))
 (parse "x") | (sz main)
 
-# expect error: main takes g:[term]; t is an element, not a list
+# expect value: 1

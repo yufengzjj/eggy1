@@ -14,10 +14,10 @@
 (import "mba")
 (parse "x") | t = id | (print (size (list.index 1 t)))
 
-# expect error: size takes an element; its input is an empty list
+# expect error: (size (list.index 1 t)) is none: its input is an empty list
 
 # ---
 (import "mba")
 (parse "x") | t = id | (print (size (list.index inf t)))
 
-# expect error: size takes an element; its input is an empty list
+# expect error: (size (list.index inf t)) is none: its input is an empty list

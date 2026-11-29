@@ -45,14 +45,14 @@ sub | c17 | r = id | (print "use_tfunc = 0 | tfunc:" r)
 (def (c18) main | t = (split_runs = 3 | id) | (if (split_runs == 3) empty id))
 sub | c18 | r = id | (print "t = (split_runs = 3 | id):" r)
 
-# expect stderr: t = (lowbits | unshift): [((x | y) - (x & y))]
-# expect stderr: the input passes on: [((x | y) - (x & y))]
+# expect stderr: t = (lowbits | unshift): ((x | y) - (x & y))
+# expect stderr: the input passes on: ((x | y) - (x & y))
 # expect stderr: t = rewrite | t: [(x ^ y)]
 # expect stderr: t = rewrite | (filter ...): [((x | y) - (x & y))]
 # expect stderr: (save t) is t = id: [(x ^ y)]
 # expect stderr: (save t) is t = id: [(x ^ y)]
 # expect stderr: t = (union t id): [(x ^ y), ((x | y) - (x & y))]
-# expect stderr: a def binds its own list variables: [((x | y) - (x & y))]
+# expect stderr: a def binds its own list variables: ((x | y) - (x & y))
 # expect stderr: t = f8: [(x ^ y)]
 # expect stderr: an argument binds the caller's: [(x ^ y)]
 # expect stderr: a list parameter as a value: [(x ^ y)]
@@ -60,8 +60,8 @@ sub | c18 | r = id | (print "t = (split_runs = 3 | id):" r)
 # expect stderr: past the limit the right side's steps are skipped: [((x | y) - (x & y))]
 # expect stderr: a list variable on the right side: [(x ^ y)]
 # expect stderr: (f15 t): [(x ^ y)]
-# expect stderr: the right side is a scope: [(x ^ y)]
-# expect stderr: use_tfunc = 0 | tfunc: [((x | y) - (x & y))]
+# expect stderr: the right side is a scope: (x ^ y)
+# expect stderr: use_tfunc = 0 | tfunc: ((x | y) - (x & y))
 # expect stderr: t = (split_runs = 3 | id): [((x | y) - (x & y))]
 # expect warning: c1: t does not use its input; the value of the step before is dropped
 # expect warning: c2: list variable t is bound and never read

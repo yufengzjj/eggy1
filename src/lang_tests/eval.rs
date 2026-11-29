@@ -13,7 +13,7 @@ fn run_on(p: &Pipe, set: Vec<Value>, env: &Env) -> Result<Vec<Value>, crate::lan
 
 /// `s` parsed with the names `mba.pipe` defines, as a pipeline on one term.
 fn parse_default(s: &str) -> Pipe {
-    crate::lang::elab::parse_on(s, &crate::passes::DEFAULT.1, &mut Vec::new(), crate::lang::flow::Flow::One).unwrap()
+    crate::lang::elab::parse_on(s, &crate::passes::DEFAULT.1, &mut Vec::new(), crate::lang::types::Ty::list(crate::lang::types::Ty::term())).unwrap()
 }
 
 #[test]

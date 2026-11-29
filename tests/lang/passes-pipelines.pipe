@@ -226,7 +226,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline) (if mixed id id id))
 
-# expect error: if takes 4 arguments; | gives the last: (if c:[term]->num a:[term]->[term] b:[term]->[term] g:[term]) [term]
+# expect error: if takes 4 arguments; | gives the last: (if c:a->num p:a->b q:a->b x:a) b
 
 # ---
 (import "mba")

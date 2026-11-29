@@ -132,7 +132,7 @@ impl<'a> Elab<'a> {
             }
             Node::Name(n) if self.tuple_term_name(n) => {
                 self.used.push(n.to_string());
-                let p = self.defs[*n].pipe.clone();
+                let p = self.defs[*n].pipe.with_fresh_cell();
                 let ty = value_ty(&p).expect("a call of a function that gives a tuple");
                 Ok((p, ty))
             }
@@ -195,12 +195,12 @@ impl<'a> Elab<'a> {
                 None if self.input || s.input.is_none() => match s.result {
                     Ty::Num => (self.expr(x)?, Ty::Num),
                     Ty::Text => (self.text_value(x)?, Ty::Text),
-                    _ => (self.stage(x)?, Ty::LIST),
+                    _ => (self.stage(x)?, Ty::list(Ty::term())),
                 },
                 w => {
                     let ty = w.cloned().unwrap_or_else(|| {
-                        let input = if s.input.as_ref().is_some_and(|i| i.ty == Ty::LIST) { Ty::LIST } else { Ty::TERM };
-                        Ty::Fn(Box::new(input), Box::new(s.result.clone()))
+                        let input = s.input.as_ref().map_or_else(|| Ty::list(Ty::term()), |i| i.ty.clone());
+                        Ty::func(input, s.result.clone())
                     });
                     let outer = std::mem::replace(&mut self.input, true);
                     let f = self.fn_rhs("a position", &ty, x);
@@ -220,20 +220,20 @@ impl<'a> Elab<'a> {
             Node::Name(n) if alone && self.param(n).is_some_and(|i| self.params[i].ty.as_ref().is_some_and(Ty::is_function)) => {
                 let i = self.param(n).unwrap();
                 self.count_param(n);
-                (Pipe::Var(Slot::Param(i, n.to_string())), self.params[i].ty.clone().unwrap())
+                (Pipe::Var(Slot::Param(i, n.to_string(), Default::default())), self.params[i].ty.clone().unwrap())
             }
             Node::Name(n) if alone && self.list_value(n) => {
-                self.use_param(n, Ty::LIST)?;
-                (list(n.to_string()), Ty::LIST)
+                self.use_param(n, super::elab::some_list())?;
+                (list(n.to_string()), Ty::list(Ty::term()))
             }
             Node::Name(n) if alone && self.param(n).is_none() && self.unknown(n) && self.local_kind(n).is_none() => {
                 self.list_name(n)?;
-                (list(n.to_string()), Ty::LIST)
+                (list(n.to_string()), Ty::list(Ty::term()))
             }
             Node::Name(n) if alone && self.param(n).is_some_and(|i| self.params[i].ty.is_none()) => {
                 self.count_param(n);
                 self.holes.push(n.to_string());
-                (Pipe::Var(Slot::Param(self.param(n).unwrap(), n.to_string())), Ty::Any)
+                (Pipe::Var(Slot::Param(self.param(n).unwrap(), n.to_string(), Default::default())), Ty::Any)
             }
             _ if self.rhs_number(x, true) => (self.expr(x)?, Ty::Num),
             _ => match self.rhs_step(x)? {
@@ -242,7 +242,7 @@ impl<'a> Elab<'a> {
                     let t = value_ty(&p).unwrap();
                     (p, t)
                 }
-                Rhs::List(p) => (p, Ty::LIST),
+                Rhs::List(p) => (p, Ty::list(Ty::term())),
             },
         };
         if pl.stages.len() > 1 {
@@ -418,7 +418,7 @@ impl<'a> Elab<'a> {
         let gives = match (&d.gives, &d.value) {
             (Some(t), _) => t.clone(),
             (None, Some(_)) => Ty::Num,
-            (None, None) => Ty::LIST,
+            (None, None) => d.result.clone(),
         };
         Ok((self.call_of(&n, args, None)?, gives))
     }
@@ -427,7 +427,7 @@ impl<'a> Elab<'a> {
     /// written alone in its positions (`any` in `have`) take the types there.
     fn fill_holes(&mut self, e: &Pipe, have: &Ty, want: &Ty) -> bool {
         match (have, want, e) {
-            (Ty::Any, w, Pipe::Var(Slot::Param(_, n))) => self.use_param(n, w.clone()).is_ok(),
+            (Ty::Any, w, Pipe::Var(Slot::Param(_, n, _))) => self.use_param(n, w.clone()).is_ok(),
             (Ty::Tuple(hs), Ty::Tuple(ws), Pipe::Tuple(ps)) if hs.len() == ws.len() => ps.iter().zip(ws.iter()).all(|((q, h), w)| self.fill_holes(q, h, w)),
             _ => have == want,
         }
@@ -462,14 +462,14 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse], bound: &mut Vec<
         Pipe::Tuple(ps) => Pipe::Tuple(
             ps.iter()
                 .map(|(q, t)| match (t, q) {
-                    (Ty::Any, Pipe::Var(Slot::Param(i, n))) => {
+                    (Ty::Any, Pipe::Var(Slot::Param(i, n, _))) => {
                         let ty = params[*i].ty.clone().unwrap_or(Ty::Any);
                         let read = match &ty {
-                            Ty::List(_) | Ty::Term(_) => list(n.clone()),
+                            Ty::List(_) | Ty::Foreign(_) => list(n.clone()),
                             t @ Ty::Tuple(_) => Pipe::Var(Slot::Local(n.clone(), Holds::Tuple(Box::new(t.clone())))),
                             _ => q.clone(),
                         };
-                        let ty = if ty == Ty::TERM { Ty::LIST } else { ty };
+                        let ty = if matches!(ty, Ty::Foreign(_)) { Ty::list(ty) } else { ty };
                         (read, ty)
                     }
                     (t, q) => {
@@ -484,7 +484,7 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse], bound: &mut Vec<
                 .collect(),
         ),
         Pipe::Seq(ps) => Pipe::Seq(all(ps, bound)),
-        Pipe::App(f, args) => Pipe::App(f.clone(), all(args, bound).into()),
+        Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args, bound), args.cell)),
         Pipe::Bind(Slot::Local(n, Holds::Tuple(t)), q) => {
             let q = fill(q, params, bound);
             let t = value_ty(&q).unwrap_or_else(|| (**t).clone());

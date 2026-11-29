@@ -7,7 +7,7 @@ use super::vars::INF;
 pub(crate) enum Tok {
     Open,
     Close,
-    /// `[` and `]`, only in a list type `[E]`.
+    /// `[` and `]`, only in a list type `[X]`.
     OpenList,
     CloseList,
     Bar,
@@ -25,6 +25,10 @@ pub(crate) enum Tok {
     Colon,
     Arrow,
     Comma,
+    /// `?` after a type, `X?`.
+    Question,
+    /// `...` after the type of a parameter written one or more times.
+    Ellipsis,
 }
 
 pub(crate) fn name_start(c: char) -> bool {
@@ -36,60 +40,66 @@ pub(crate) fn name_char(c: char) -> bool {
 }
 
 pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
-    let cs: Vec<char> = s.chars().collect();
+    let cs = s.as_bytes();
     let mut out = Vec::with_capacity(cs.len() / 4 + 4);
     let mut i = 0;
     while i < cs.len() {
         let c = cs[i];
         let next = cs.get(i + 1).copied();
-        let two = |a: char| next == Some(a);
+        let two = |a: u8| next == Some(a);
         let (tok, len) = match c {
-            '#' => {
-                while i < cs.len() && cs[i] != '\n' {
+            b'#' => {
+                while i < cs.len() && cs[i] != b'\n' {
                     i += 1;
                 }
                 continue;
             }
-            c if c.is_whitespace() => {
+            c if c.is_ascii_whitespace() => {
                 i += 1;
                 continue;
             }
-            '"' => {
-                let (text, len) = string_at(&cs[i..])?;
+            c if c >= 0x80 && s[i..].chars().next().is_some_and(char::is_whitespace) => {
+                i += s[i..].chars().next().unwrap().len_utf8();
+                continue;
+            }
+            b'"' => {
+                let (text, len) = string_at(&s[i..])?;
                 (Tok::Str(text), len)
             }
-            '(' => (Tok::Open, 1),
-            ')' => (Tok::Close, 1),
-            '[' => (Tok::OpenList, 1),
-            ']' => (Tok::CloseList, 1),
-            '|' if two('|') => (Tok::Or, 2),
-            '|' => (Tok::Bar, 1),
-            '&' if two('&') => (Tok::And, 2),
-            '!' if two('=') => (Tok::Cmp("!="), 2),
-            '!' => (Tok::Not, 1),
-            '<' if two('=') => (Tok::Cmp("<="), 2),
-            '<' => (Tok::Cmp("<"), 1),
-            '>' if two('=') => (Tok::Cmp(">="), 2),
-            '>' => (Tok::Cmp(">"), 1),
-            '=' if two('=') => (Tok::Cmp("=="), 2),
-            '=' => (Tok::Assign, 1),
-            '@' => (Tok::At, 1),
-            ':' => (Tok::Colon, 1),
-            ',' => (Tok::Comma, 1),
-            '-' if two('>') => (Tok::Arrow, 2),
-            '+' | '-' | '*' | '/' => (Tok::Arith(c), 1),
+            b'(' => (Tok::Open, 1),
+            b')' => (Tok::Close, 1),
+            b'[' => (Tok::OpenList, 1),
+            b']' => (Tok::CloseList, 1),
+            b'|' if two(b'|') => (Tok::Or, 2),
+            b'|' => (Tok::Bar, 1),
+            b'&' if two(b'&') => (Tok::And, 2),
+            b'!' if two(b'=') => (Tok::Cmp("!="), 2),
+            b'!' => (Tok::Not, 1),
+            b'<' if two(b'=') => (Tok::Cmp("<="), 2),
+            b'<' => (Tok::Cmp("<"), 1),
+            b'>' if two(b'=') => (Tok::Cmp(">="), 2),
+            b'>' => (Tok::Cmp(">"), 1),
+            b'=' if two(b'=') => (Tok::Cmp("=="), 2),
+            b'=' => (Tok::Assign, 1),
+            b'@' => (Tok::At, 1),
+            b':' => (Tok::Colon, 1),
+            b',' => (Tok::Comma, 1),
+            b'?' => (Tok::Question, 1),
+            b'.' if two(b'.') && cs.get(i + 2) == Some(&b'.') => (Tok::Ellipsis, 3),
+            b'-' if two(b'>') => (Tok::Arrow, 2),
+            b'+' | b'-' | b'*' | b'/' => (Tok::Arith(c as char), 1),
             c if c.is_ascii_digit() => {
-                let n: String = cs[i..].iter().take_while(|c| c.is_ascii_digit()).collect();
-                let len = n.len();
+                let len = cs[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+                let n = &s[i..i + len];
                 let v = n.parse().ok().filter(|v| *v != INF).ok_or_else(|| format!("number too large: {n}"))?;
                 (Tok::Num(v), len)
             }
-            c if name_start(c) => {
-                let len = name_len(&cs[i..])?;
-                (Tok::Name(cs[i..i + len].iter().collect()), len)
+            c if name_start(c as char) => {
+                let len = name_len(&s[i..])?;
+                (Tok::Name(s[i..i + len].to_string()), len)
             }
             _ if s.contains("(extern") => return Err(NO_EXTERN.into()),
-            _ => return Err(format!("unexpected character {c:?} in pipeline")),
+            _ => return Err(format!("unexpected character {:?} in pipeline", s[i..].chars().next().unwrap())),
         };
         out.push(tok);
         i += len;
@@ -97,45 +107,39 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
     Ok(out)
 }
 
-/// The length of the name at the start of `cs`: a part, or `MODULE.NAME`, two parts joined by
+/// The length of the name at the start of `s`: a part, or `MODULE.NAME`, two parts joined by
 /// a `.`.
-fn name_len(cs: &[char]) -> Result<usize, String> {
-    let part = |at: usize| cs[at..].iter().take_while(|c| name_char(**c)).count();
+fn name_len(s: &str) -> Result<usize, String> {
+    let cs = s.as_bytes();
+    let part = |at: usize| cs[at..].iter().take_while(|c| name_char(**c as char)).count();
     let first = part(0);
-    if cs.get(first) != Some(&'.') || !cs.get(first + 1).is_some_and(|c| name_char(*c)) {
+    if cs.get(first) != Some(&b'.') || !cs.get(first + 1).is_some_and(|c| name_char(*c as char)) {
         return Ok(first);
     }
     let len = first + 1 + part(first + 1);
-    let written = || cs[..len].iter().collect::<String>();
-    if !name_start(cs[first + 1]) {
-        return Err(format!("a name part starts with a letter or _: {}", written()));
+    if !name_start(cs[first + 1] as char) {
+        return Err(format!("a name part starts with a letter or _: {}", &s[..len]));
     }
-    if cs.get(len) == Some(&'.') && cs.get(len + 1).is_some_and(|c| name_char(*c)) {
+    if cs.get(len) == Some(&b'.') && cs.get(len + 1).is_some_and(|c| name_char(*c as char)) {
         return Err("a name has one '.' at most: MODULE.NAME".into());
     }
     Ok(len)
 }
 
-/// The string literal at the start of `cs`, a `"`, and the characters it takes: `\"` and
-/// `\\` are the only escapes, and it ends on its line.
-fn string_at(cs: &[char]) -> Result<(String, usize), String> {
+/// The string literal at the start of `s`, a `"`, and the bytes it takes: `\"` and `\\` are
+/// the only escapes, and it ends on its line.
+fn string_at(s: &str) -> Result<(String, usize), String> {
     let mut text = String::new();
-    let mut k = 1;
+    let mut cs = s.char_indices().skip(1);
     loop {
-        match cs.get(k) {
-            None | Some('\n') => return Err(format!("unclosed string: {}", cs[..k].iter().collect::<String>())),
-            Some('"') => return Ok((text, k + 1)),
-            Some('\\') => match cs.get(k + 1) {
-                Some(c @ ('"' | '\\')) => {
-                    text.push(*c);
-                    k += 2;
-                }
-                c => return Err(format!("unknown escape \\{} in a string: only \\\" and \\\\ are read", c.map_or(String::new(), |c| c.to_string()))),
+        match cs.next() {
+            None | Some((_, '\n')) => return Err(format!("unclosed string: {}", s.lines().next().unwrap_or(s))),
+            Some((k, '"')) => return Ok((text, k + 1)),
+            Some((_, '\\')) => match cs.next() {
+                Some((_, c @ ('"' | '\\'))) => text.push(c),
+                c => return Err(format!("unknown escape \\{} in a string: only \\\" and \\\\ are read", c.map_or(String::new(), |(_, c)| c.to_string()))),
             },
-            Some(c) => {
-                text.push(*c);
-                k += 1;
-            }
+            Some((_, c)) => text.push(c),
         }
     }
 }
@@ -200,6 +204,8 @@ pub(crate) fn show_tok(t: Option<&Tok>) -> String {
             Tok::Colon => ":".into(),
             Tok::Arrow => "->".into(),
             Tok::Comma => ",".into(),
+            Tok::Question => "?".into(),
+            Tok::Ellipsis => "...".into(),
         },
     }
 }
