@@ -64,12 +64,13 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | 函数 | 含义 | 空组、顺序 |
 |---|---|---|
 | `a \| b` | 依次执行，前一步的值交给后一步（《[求值](../lang/evaluation.md)》 第 2 节）；是作用域。`... \| t` 从组变量 `t` 的组开始，丢掉前一步的值 | — |
-| `(union a b ...)` | 每个都在同一组输入上运行，输出按分支顺序连起来，去重时留先出现的 | 某支给出空组时只是不贡献 |
+| `(union a b ...)` | 每个都在同一组输入上运行，输出按分支顺序连起来，不去重 | 某支给出空组时只是不贡献 |
 | `(best K a b ...)` | 同 `union`，再按大小排序（同样大小时保持原来的先后），保留最小的 `K` 个，至少 1 个。保留的第一个元素来自某个 alternative 时，记它一次 `won` | — |
 | `(first a b ...)` | 依次运行，返回第一个非空、且与输入不同的结果；都没有就返回输入。"不同"只比较项 | — |
 | `(if C a b)` | 对输入求 `C`，真时运行 `a`，否则运行 `b`（什么都不做就写 `id`） | — |
 | `(retry C a b)` | 运行 `a`；`C` 对 `a` 的结果成立时，在原输入上运行 `b`，`b` 的第一个元素不比 `a` 的大时取 `b` | `b` 给出空组时取 `a`；`a` 给出空组、`b` 不空时取 `b` |
 | `(filter C)` | 对每个元素单独求 `C`，只保留成立的 | — |
+| `distinct` | 去掉重复的元素，每个留第一次出现的（相同的标准见《[组、元素和管线](../lang/pipeline.md)》 第 1.1 节）。语言的其他函数都不去重；`mba.pipe` 在预处理和各轮里元素可能重复、又会逐个计数或交给 `egglog` 的地方写 `distinct`，`egglog` 自己也按文本去掉重复的根 | — |
 | `(tag "NAME" p)` | 运行 `p`，记时间 `NAME/run`；第一个元素变了时记 `NAME/won` 和 `NAME/won/来源`，变小时把少掉的节点数记进 `NAME/gain`（`--trace` 时打印 `NAME: 原大小 -> 新大小`），来源改为 `NAME`；名字是文本参数 | — |
 | `(origin "NAME" p)` | 运行 `p`，结果的来源都改为 `NAME`，记时间 `pre/NAME/made` | — |
 | `(scope p)` | `p` 里对同一个项的各 pass 共用一个运行上下文（缓存）；是作用域。里面记下的 `used` 位也算在外面的 `scope` 上 | — |
@@ -122,7 +123,7 @@ low = (newest = id | low | (best 1 id newest))
 (def (smallest_first low:group g:group) g | (union (low | (filter ((any 1 g) && size < (size (main g))))) id))
 ```
 
-在 `low` 的项比结果的第一个元素严格更小时把它放到最前面（去重），否则原样返回。`best` 带 `@timed`、`union`、`filter` 和 `smallest_first` 不带，所以过了截止时刻 `low` 不再更新，`smallest_first` 照常把截止前记下的项放到前面。
+在 `low` 的项比结果的第一个元素严格更小时把它放到最前面，否则原样返回。`best` 带 `@timed`、`union`、`filter` 和 `smallest_first` 不带，所以过了截止时刻 `low` 不再更新，`smallest_first` 照常把截止前记下的项放到前面。
 
 ## 4. 组函数（pass）
 

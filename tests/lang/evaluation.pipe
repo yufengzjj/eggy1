@@ -92,7 +92,7 @@ t | main | show
 (import "mba")
 (parse "x + 0") | (union id (parse "x") (parse "y * 1")) | drop_identities
 
-# expect value: group [(Var "x"), (Var "y")]
+# expect value: group [(Var "x"), (Var "x"), (Var "y")]
 
 # ---
 (import "mba")

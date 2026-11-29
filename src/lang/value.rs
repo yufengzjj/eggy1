@@ -5,7 +5,7 @@ use std::any::Any;
 use std::rc::Rc;
 
 /// A library's Rust type as a value of the language: `same` tells equal elements apart in
-/// groups (`dedup`, `first`, `kept`), `show` writes one for `print`.
+/// groups (`distinct`, `first`), `show` writes one for `print`.
 pub trait Foreign: Any {
     fn same(&self, o: &Self) -> bool;
     fn show(&self) -> String;

@@ -4,7 +4,7 @@
 # The group unchanged.
 (extern (id g:group) group)
 
-# Every pipeline on the same input, their groups joined in order, repeats dropped.
+# Every pipeline on the same input, their groups joined in order.
 (extern (union p:group->group... g:group) group)
 
 # The first result that is not empty and differs from the input, else the input.

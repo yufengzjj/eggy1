@@ -24,7 +24,7 @@ eggy1 --show-builtins
 # --- module pipe (the language, which every program opens)
 # on the whole group (group -> group): The group unchanged.
 (extern (pipe.id g:group) group)
-# on the whole group (group -> group): Every pipeline on the same input, their groups joined in order, repeats dropped.
+# on the whole group (group -> group): Every pipeline on the same input, their groups joined in order.
 (extern (pipe.union p:group->group... g:group) group)
 # on the whole group (group -> group): The first result that is not empty and differs from the input, else the input.
 (extern @timed (pipe.first p:group->group... g:group) group)

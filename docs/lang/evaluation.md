@@ -108,17 +108,18 @@ t = (parse "x + 0")
 
 ## 3. 组和元素之间
 
-一个组送进输入是 `term` 的函数时，对组里每个元素各调用一次，结果按原来的顺序收集（第一个元素的结果在前），去掉重复的。按函数的返回：
+一个组送进输入是 `term` 的函数时，对组里每个元素各调用一次，结果按原来的顺序收集（第一个元素的结果在前），不去重（要去重写 `distinct`）。按函数的返回：
 
 | 返回 | 结果 |
 |---|---|
 | `term` | 收集成组；结果不变时保留原元素 |
 | `term?` | 给出 none 的元素不收 |
-| `group` | 各个结果组按顺序接起来，去掉重复的 |
+| `group` | 各个结果组按顺序接起来 |
 | 数、文本 | 报错，要写明对哪个元素 |
 
 ```
-(parse "x + 0") | (union id (parse "x") (parse "y * 1")) | drop_identities   # [x, y]
+(parse "x + 0") | (union id (parse "x") (parse "y * 1")) | drop_identities              # [x, x, y]
+(parse "x + 0") | (union id (parse "x") (parse "y * 1")) | drop_identities | distinct   # [x, y]
 ```
 
 ```

@@ -6,7 +6,7 @@
 //! combinators, the operators, `print` and `assert`.
 
 use super::ast::{Fun, Holds, Pipe, Slot};
-use super::eval::{Env, In, Steps, Value, dedup, go};
+use super::eval::{Env, In, Steps, Value, distinct, go};
 use super::error::Error;
 use super::host;
 use super::types::{Kind, Param, Rep, Sig, Ty};
@@ -307,8 +307,7 @@ pub(crate) enum Impl {
     /// `term -> term` and `term -> term?`: on each element, `None` keeping it (`Kind::Each`) or
     /// dropping it (`Kind::Alt`).
     Each(EachFn),
-    /// `term -> group`: on each element, the result groups joined; an element given back keeps
-    /// the object it came as.
+    /// `term -> group`: on each element, the result groups joined.
     Join(JoinFn),
     /// A number, a text or a tuple, with the call's arguments, on the input given; a term
     /// input must not be empty.
@@ -438,7 +437,7 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("pipe.id", Impl::group(|_, set, _| Ok(set))),
         ("group.filter", Impl::group(|a, set, env| Ok(set.into_iter().filter(|x| env.holds(&a[0], std::slice::from_ref(x))).collect()))),
         ("group.empty", Impl::group(|_, _, _| Ok(Vec::new()))),
-        ("group.distinct", Impl::group(|_, set, _| Ok(dedup(set)))),
+        ("group.distinct", Impl::group(|_, set, _| Ok(distinct(set)))),
         ("group.any", Impl::num(|a, set, env| set.iter().any(|x| env.holds(&a[0], std::slice::from_ref(x))) as u64)),
         ("group.all", Impl::num(|a, set, env| (!set.is_empty() && set.iter().all(|x| env.holds(&a[0], std::slice::from_ref(x)))) as u64)),
         ("group.index", Impl::group(|a, set, env| {
@@ -531,7 +530,7 @@ fn union(ps: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {
     for p in ps {
         out.extend(go(p, set.clone(), env)?);
     }
-    Ok(dedup(out))
+    Ok(out)
 }
 
 fn first(ps: &[Pipe], set: Vec<Obj>, env: &Env) -> Steps {

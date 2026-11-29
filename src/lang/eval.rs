@@ -624,7 +624,8 @@ fn is_first(p: &Pipe) -> bool {
     }
 }
 
-pub(crate) fn dedup(set: Vec<Obj>) -> Vec<Obj> {
+/// `set` without repeats, the first of each kept (`group.distinct`).
+pub(crate) fn distinct(set: Vec<Obj>) -> Vec<Obj> {
     let mut out: Vec<Obj> = Vec::with_capacity(set.len());
     for c in set {
         if !out.iter().any(|o| o.same(&c)) {
@@ -877,9 +878,9 @@ pub(crate) fn go(p: &Pipe, set: Vec<Obj>, env: &Env) -> Steps {
         Pipe::App(Fun::Def(c), _) if c.def.implicit == Some(Ty::TERM) && c.def.value.is_none() && set.len() > 1 => {
             let mut out = Vec::new();
             for t in &set {
-                out.extend(kept(go(p, vec![t.clone()], env)?, std::slice::from_ref(t)));
+                out.extend(go(p, vec![t.clone()], env)?);
             }
-            Ok(dedup(out))
+            Ok(out)
         }
         Pipe::App(Fun::Def(c), _) if let Some(body) = &c.direct => match &**body {
             Pipe::Seq(ps) => ps.iter().try_fold(set, |s, p| go(p, s, env)),
@@ -1042,32 +1043,21 @@ fn apply(b: &Builtin, args: &[Pipe], input: In, env: &Env) -> Result<Value, Erro
                     None => {}
                 }
             }
-            Ok(Value::Group(dedup(out)))
+            Ok(Value::Group(out))
         }
         Impl::Join(f) => Ok(Value::Group(match input.slice() {
-            [one] => kept(f(args, one, env)?, std::slice::from_ref(one)),
+            [one] => f(args, one, env)?,
             set => {
                 let mut out = Vec::new();
                 for c in set {
-                    out.extend(kept(f(args, c, env)?, std::slice::from_ref(c)));
+                    out.extend(f(args, c, env)?);
                 }
-                dedup(out)
+                out
             }
         })),
         Impl::Operator(_) => unreachable!("{} is evaluated by Env::value", b.name),
         Impl::Missing => unreachable!("{} is not implemented", b.name),
     }
-}
-
-/// `out` without repeats, an element equal to one of `set` given as that one.
-pub(crate) fn kept(out: Vec<Obj>, set: &[Obj]) -> Vec<Obj> {
-    dedup(out)
-        .into_iter()
-        .map(|c| match set.iter().find(|s| s.same(&c)) {
-            Some(s) => s.clone(),
-            None => c,
-        })
-        .collect()
 }
 
 /// The values of the number and text arguments of `c` on the caller's candidates `set`, by
