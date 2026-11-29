@@ -7,12 +7,14 @@ pub mod builtins;
 pub mod check;
 pub mod defs;
 pub(crate) mod elab;
+pub mod error;
 pub mod eval;
 pub(crate) mod flow;
 pub(crate) mod host;
 pub(crate) mod infer;
 pub mod lexer;
 pub mod names;
+pub mod program;
 pub(crate) mod reader;
 pub mod run;
 pub mod source;
@@ -22,7 +24,9 @@ pub mod types;
 pub mod vars;
 pub mod warn;
 
+pub use error::Error;
 pub use eval::Value;
 pub use run::{Outcome, Ran, execute, run};
+pub use program::{Compiled, Import};
 pub use source::Program;
 

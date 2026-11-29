@@ -1,0 +1,47 @@
+//! A program read and checked (`source::Program::finish`): its top-level steps, the functions
+//! it defines, the variables its sources define and the imports of its own text.
+
+use super::defs::Def;
+use super::run::Top;
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Compiled {
+    /// The top-level steps of the program, in order, imports in place: the first `defaults`
+    /// from the library it starts with; the host's `--passes` form writes those from
+    /// `shown_from` on.
+    pub program: Vec<Top>,
+    pub defaults: usize,
+    pub shown_from: usize,
+    /// The functions `(def ...)` defines, in order (`Def::slot`); a later definition of a
+    /// function without parameters takes the place of the earlier one. The first
+    /// `default_defs` come from the library it starts with.
+    pub defs: Vec<std::sync::Arc<Def>>,
+    pub default_defs: usize,
+    /// The variables the source files define (`NAME = VALUE` items), in order; the first
+    /// `default_globals` in the library it starts with.
+    pub globals: super::vars::Parsed,
+    pub default_globals: usize,
+    /// The positions in `program` of the items past the library that define a variable.
+    pub defines: Vec<usize>,
+    /// The imports of the program's own text, in order.
+    pub imports: Vec<Import>,
+}
+
+/// An import of the program's own text: the path as written, `@qualified`, the positions in
+/// `program` of the steps its items gave, and the functions it added to `defs` from
+/// `defs_from` on, as it left them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Import {
+    pub path: String,
+    pub qualified: bool,
+    pub steps: std::ops::Range<usize>,
+    pub defs_from: usize,
+    pub defs: Vec<std::sync::Arc<Def>>,
+}
+
+impl Compiled {
+    /// The body of the function of the full name `name`.
+    pub fn body(&self, name: &str) -> Option<&super::ast::Pipe> {
+        self.defs.iter().find(|d| d.is(name)).map(|d| &*d.body)
+    }
+}

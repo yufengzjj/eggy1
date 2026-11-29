@@ -1,9 +1,10 @@
-//! Running a program: its source text read into `Passes` (`source::Program`), checked, and
+//! Running a program: its source text read into `Compiled` (`source::Program`), checked, and
 //! its top-level steps run once, in order, as one sequence that starts with no input.
 
 use super::ast::{Holds, Pipe, Slot};
 use super::eval::{Env, Lex, StepKind, Value, clear_failed, failed, go, scoped, step_kind, step_on};
-use super::host::{self, NUM_TYPE, Passes, TRACE};
+use super::host::{self, NUM_TYPE, TRACE};
+use super::program::Compiled;
 use super::elab::parse_assign;
 use super::source::Program;
 use super::vars::{INF, get, parsing};
@@ -96,21 +97,20 @@ pub fn run(source: &str, globals: &[(&str, &str)]) -> Result<Outcome, String> {
 }
 
 /// Runs the program `p` read before (`run`).
-pub fn execute(p: &Passes, globals: &[(&str, &str)]) -> Result<Ran, String> {
+pub fn execute(p: &Compiled, globals: &[(&str, &str)]) -> Result<Ran, String> {
     execute_then(p, globals, || ()).map(|(v, ())| v)
 }
 
 /// `execute`, then `f` in the program's outermost scope, where its global variables still
 /// have the values it gave them.
-pub fn execute_then<R>(p: &Passes, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
+pub fn execute_then<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
     parsing(&mut p.globals.clone(), || run_program(p, globals, f))
 }
 
 /// `execute_then` with the names of `p` the ones the parse under way defines, as the program
 /// writes them.
-fn run_program<R>(p: &Passes, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
+fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
     host::start();
-    host::set_current(p);
     clear_failed();
     scoped(|| {
         let lex = Lex::new(None);
@@ -150,14 +150,8 @@ fn run_program<R>(p: &Passes, globals: &[(&str, &str)], f: impl FnOnce() -> R) -
 
 /// `f` after the program `p`, in its outermost scope (`execute_then`).
 #[cfg(test)]
-pub(crate) fn within<R>(p: &Passes, f: impl FnOnce() -> R) -> R {
+pub(crate) fn within<R>(p: &Compiled, f: impl FnOnce() -> R) -> R {
     execute_then(p, &[], f).unwrap_or_else(|e| panic!("{e}")).1
-}
-
-/// `p.prepass()` on `input` at width `w` (`signed` as in `linear_mba::Ctx`), after the program `p`.
-#[cfg(test)]
-pub(crate) fn prepass_of(p: &Passes, input: host::Cand, w: u32, signed: Option<bool>) -> Result<Vec<host::Cand>, host::Error> {
-    within(p, || super::eval::run(&p.prepass(), vec![input.clone()], &Env::with(p, w, signed, false)))
 }
 
 /// The value the program `source` gives.
@@ -173,53 +167,11 @@ fn settings() -> (u64, u64) {
 
 /// The run of the top-level steps: the numeric type and `trace` as the variables have them,
 /// the program's group variables.
-fn top_env<'a>(p: &'a Passes, lex: &std::rc::Rc<Lex>) -> Env<'a> {
+fn top_env<'a>(p: &'a Compiled, lex: &std::rc::Rc<Lex>) -> Env<'a> {
     let ty = host::num_type();
     let signed = host::NumType::from_name(ty).map(|t| t.signed);
     let trace = !matches!(get(TRACE), 0 | INF);
     let env = Env::with(p, host::width_of(ty), signed, trace);
     env.lex.replace(lex.clone());
     env
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn passes(source: &str) -> Passes {
-        let mut p = Program::new();
-        p.read(source).unwrap();
-        p.finish().unwrap().0
-    }
-
-    #[test]
-    fn caller_globals_come_first() {
-        let r = execute_then(&passes("(import \"mba\")\nmba.trace = 0\nmba.num_type = u16"), &[("num_type", "u8"), ("restarts", "5")], || (host::num_type(), get(crate::rust_vars::RESTARTS))).unwrap().1;
-        assert_eq!(r, ("u16", INF), "the caller's globals come first; the program's definitions replace them");
-    }
-
-    #[test]
-    fn a_call_before_its_definition_needs_its_arguments() {
-        let e = value("(def (f n) (repeat n (f n)))").err().unwrap();
-        assert!(e.contains("f is called before its definition"), "{e}");
-    }
-
-    #[test]
-    fn imports() {
-        let dir = std::env::temp_dir().join(format!("eggy1-imports-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        std::fs::write(dir.join("a.pipe"), "(import \"sub/b.pipe\")\nimported_a = imported_b + 1\n").unwrap();
-        std::fs::write(dir.join("sub/b.pipe"), "imported_b = 1\n").unwrap();
-        std::fs::write(dir.join("sub/c.pipe"), "(import \"d.pipe\")\n").unwrap();
-        std::fs::write(dir.join("sub/d.pipe"), "(import \"c.pipe\")\n").unwrap();
-        let a = dir.join("a.pipe").display().to_string().replace('\\', "/");
-        let p = passes(&format!("(import \"{a}\")\n(import \"{a}\")"));
-        assert_eq!(p.program.len(), 3, "the prelude's time_limit, then a file imported once per program, its imports relative to it");
-        let c = dir.join("sub/c.pipe").display().to_string().replace('\\', "/");
-        let e = value(&format!("(import \"{c}\")")).err().unwrap();
-        assert!(e.contains("import cycle: ") && e.contains("c.pipe -> ") && e.contains("d.pipe -> "), "{e}");
-        std::fs::remove_dir_all(&dir).unwrap();
-        let twice = passes("(import \"mba\")\n(import \"mba\")");
-        assert_eq!(twice, host::DEFAULT.0, "the default library is read once");
-    }
 }

@@ -5,7 +5,8 @@ use super::ast::{Holds, Pipe, Slot};
 use super::defs::{Call, Def, DefKind, Defs, Named, declared, has_steps, sig_of};
 use super::reader::head_of;
 use super::syntax::Head;
-use super::host::{self, Passes};
+use super::host;
+use super::program::Compiled;
 use super::lexer::{NO_EXTERN, Tok, code_part, depth_of, lex};
 use super::elab::{TopNames, can_be_local, free_name, parse_assign_on, parse_statement};
 use super::run::{Gives, Top};
@@ -24,7 +25,7 @@ pub(crate) const CORE_SOURCES: [(&str, &str); 5] = [
 /// A program being read: the passes and steps its items define, the names `def`
 /// define, and what the parse keeps between items.
 pub struct Program {
-    pub passes: Passes,
+    pub passes: Compiled,
     defs: Defs,
     state: Lets,
 }
@@ -65,7 +66,7 @@ impl Program {
         self.parsing(|p, defs, state| p.import(name, false, defs, state))
     }
 
-    fn parsing(&mut self, f: impl FnOnce(&mut Passes, &mut Defs, &mut Lets) -> Result<(), String>) -> Result<(), String> {
+    fn parsing(&mut self, f: impl FnOnce(&mut Compiled, &mut Defs, &mut Lets) -> Result<(), String>) -> Result<(), String> {
         let Program { passes, defs, state } = self;
         let mut globals = std::mem::take(&mut passes.globals);
         let r = parsing(&mut globals, || f(passes, defs, state));
@@ -78,10 +79,10 @@ impl Program {
         &self.defs
     }
 
-    /// The program checked (`Passes::check`), and warnings about parts of it that do
+    /// The program checked (`Compiled::check`), and warnings about parts of it that do
     /// nothing: a `def` defined after the program's libraries and never used, and
-    /// what `Passes::warnings` finds.
-    pub fn finish(self) -> Result<(Passes, Vec<String>), String> {
+    /// what `Compiled::warnings` finds.
+    pub fn finish(self) -> Result<(Compiled, Vec<String>), String> {
         let Program { passes, state: lets, .. } = self;
         let uses = parsing(&mut passes.globals.clone(), || passes.uses());
         parsing(&mut passes.globals.clone(), || passes.check_uses(&uses))?;
@@ -99,7 +100,7 @@ impl Program {
     }
 }
 
-impl Passes {
+impl Compiled {
     /// A form of a program: `(def ...)`.
     pub(crate) fn form(&mut self, item: &str, toks: Option<&[Tok]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
         if item.starts_with("(extern") {
@@ -230,7 +231,7 @@ impl Passes {
     pub(crate) fn apply_source(&mut self, text: &str, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
         let items = items_of(text)?;
         let mut lexed = vec![None; items.len()];
-        let ahead = Passes::called_ahead(&items, &mut lexed, defs);
+        let ahead = Compiled::called_ahead(&items, &mut lexed, defs);
         if ahead.is_empty() {
             return self.items(&items, &lexed, &[], &[], defs, lets, lines, false);
         }
@@ -376,10 +377,10 @@ impl Passes {
             opens
         };
         let own_text = lets.importing.is_empty();
-        let record = |p: &mut Passes, steps: usize, defs_from: usize| {
+        let record = |p: &mut Compiled, steps: usize, defs_from: usize| {
             if own_text {
                 let defs = p.defs[defs_from..].to_vec();
-                p.imports.push(host::Import { path: path.to_string(), qualified, steps: steps..p.program.len(), defs_from, defs });
+                p.imports.push(super::program::Import { path: path.to_string(), qualified, steps: steps..p.program.len(), defs_from, defs });
             }
         };
         if lets.imported.contains(&key) {
@@ -480,15 +481,15 @@ impl Passes {
     }
 }
 
-/// What each library a program started with gave (`Passes::import`): the file and its
+/// What each library a program started with gave (`Compiled::import`): the file and its
 /// text, the passes, names, imports, names used, top-level locals and globals.
-type Library = ((String, String, String, bool), Passes, Defs, Vec<String>, Vec<String>, TopNames, Parsed);
+type Library = ((String, String, String, bool), Compiled, Defs, Vec<String>, Vec<String>, TopNames, Parsed);
 static LIBRARIES: std::sync::Mutex<Vec<Library>> = std::sync::Mutex::new(Vec::new());
 
 /// What the prelude (the language's modules `src/lang/core/` and the host's `term`) defines, which every program starts with: its
 /// variables, and the names of its functions.
-static PRELUDE: std::sync::LazyLock<(Passes, Defs)> = std::sync::LazyLock::new(|| {
-    let (mut passes, mut defs, mut lets) = (Passes::base(), Defs::default(), Lets::default());
+static PRELUDE: std::sync::LazyLock<(Compiled, Defs)> = std::sync::LazyLock::new(|| {
+    let (mut passes, mut defs, mut lets) = (Compiled::default(), Defs::default(), Lets::default());
     let mut globals = Parsed::default();
     globals.space.opened = CORE.iter().map(|m| m.to_string()).collect();
     globals.space.loaded = CORE.iter().map(|m| (m.to_string(), m.to_string(), m.to_string())).collect();
@@ -502,7 +503,7 @@ static PRELUDE: std::sync::LazyLock<(Passes, Defs)> = std::sync::LazyLock::new(|
         }
     });
     globals.space.own = String::new();
-    let mut p = Passes::base();
+    let mut p = Compiled::default();
     (p.defaults, p.shown_from) = (passes.program.len(), passes.program.len());
     (p.default_globals, p.default_defs) = (globals.vars.len(), passes.defs.len());
     (p.program, p.globals, p.defs) = (passes.program, globals, passes.defs);
@@ -562,6 +563,11 @@ pub fn prelude() -> Defs {
     PRELUDE.1.clone()
 }
 
+/// The variables and modules the prelude defines, which a lookup outside a parse sees.
+pub(crate) fn prelude_names() -> &'static Parsed {
+    &PRELUDE.0.globals
+}
+
 /// `NAME = VALUE` split into its name and value.
 pub(crate) fn top_assignment(item: &str) -> Option<(&str, &str)> {
     let (name, val) = item.split_once('=')?;
@@ -599,7 +605,7 @@ pub(crate) struct Lets {
     pub(crate) ahead: Ahead,
 }
 
-/// The functions a source text calls before their definitions (`Passes::declare`).
+/// The functions a source text calls before their definitions (`Compiled::declare`).
 #[derive(Clone, Default)]
 pub(crate) struct Ahead {
     /// Those whose definitions are still to come.

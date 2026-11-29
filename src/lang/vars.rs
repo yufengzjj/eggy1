@@ -2,7 +2,8 @@
 //! dynamically scoped by shallow binding, the budgets and the deadline, and the reads the memos
 //! record.
 
-use super::host::{DEFAULT, LIMIT0, RUST_VARS, SETTING0, is_unread, rust_module, rust_var};
+use super::host::{LIMIT0, RUST_VARS, SETTING0, is_unread, rust_module, rust_var};
+use super::source::prelude_names;
 
 /// How the Rust code uses a variable, which decides how a binding combines with the outer
 /// ones.
@@ -119,23 +120,23 @@ pub struct Parsed {
 }
 
 thread_local! {
-    /// What the parse under way on this thread defines (`Passes::globals`), while one is.
+    /// What the parse under way on this thread defines (`Compiled::globals`), while one is.
     pub(crate) static PARSED: std::cell::RefCell<Option<Parsed>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The position of the variable the name `w` stands for (`names::resolve`) where the source
-/// files of the parse under way, else `mba.pipe`, define it.
+/// files of the parse under way, else the prelude, define it.
 pub fn var_index(w: &str) -> Option<usize> {
     defaults_read();
     let i = position(&super::names::resolve(w)?)?;
     is_defined(i).then_some(i)
 }
 
-/// Whether the parse under way, else `mba.pipe`, defines the variable at `i`.
+/// Whether the parse under way, else the prelude, defines the variable at `i`.
 pub(crate) fn is_defined(i: usize) -> bool {
     match PARSED.with(|p| p.borrow().as_ref().map(|g| g.vars.contains(&i))) {
         Some(found) => found,
-        None => DEFAULT.0.globals.vars.contains(&i),
+        None => prelude_names().vars.contains(&i),
     }
 }
 
@@ -203,10 +204,10 @@ pub(crate) fn global_slot(f: &str) -> usize {
     i
 }
 
-/// Outside a parse, the variables `mba.pipe` defines read first, as `var_index` finds them.
+/// Outside a parse, the variables the prelude defines read first, as `var_index` finds them.
 fn defaults_read() {
     if PARSED.with(|p| p.borrow().is_none()) {
-        std::sync::LazyLock::force(&DEFAULT);
+        prelude_names();
     }
 }
 
@@ -218,7 +219,7 @@ pub fn var_names() -> Vec<&'static str> {
     let mut mark = |g: &[usize]| g.iter().for_each(|i| defined[*i] = true);
     PARSED.with(|p| match p.borrow().as_ref() {
         Some(g) => mark(&g.vars),
-        None => mark(&DEFAULT.0.globals.vars),
+        None => mark(&prelude_names().vars),
     });
     let name = |i: usize| if i < RUST_VARS { rust_var(i).0 } else { globals[i - RUST_VARS].1 };
     (0..defined.len()).filter(|i| defined[*i]).map(name).collect()

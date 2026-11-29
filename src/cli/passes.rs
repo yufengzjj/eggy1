@@ -8,7 +8,8 @@ use crate::lang::defs::{pretty_def, show_def, sig_of};
 use crate::lang::lexer::{code_part, quoted};
 use crate::lang::source::{is_name, top_assignment};
 use crate::lang::vars::{var, var_names};
-use crate::passes::{DEFAULT, Passes, RULESETS, STEPS, Step};
+use crate::passes::{DEFAULT, Passes};
+use crate::schedule::{RULESETS, STEPS, Step};
 use crate::rust_vars::INNER;
 use std::fmt;
 
@@ -86,8 +87,13 @@ fn items(spec: &str) -> Vec<String> {
 /// names separated by `,`, also as `key+=names` and `key-=names` (`pre` the switches `pre_NAME`
 /// by `NAME`, `schedule` the steps `run:`, `once:` or `sat:` and a ruleset); any other key is a
 /// variable that exists, assigned. Definitions and `NAME = VALUE` with spaces around `=` are
-/// items of the source as they are.
+/// items of the source as they are. Names are read as a program after `(import "mba")` sees
+/// them.
 pub fn translate(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
+    crate::passes::with_mba(|| translate_items(spec))
+}
+
+fn translate_items(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
     let mut out = String::new();
     let mut edits: Vec<ScheduleEdit> = Vec::new();
     let mut line = |s: &str| {
@@ -203,8 +209,10 @@ impl Passes {
         let mut prog = Program::new();
         prog.read("(import \"mba\")")?;
         prog.read(&source)?;
-        schedule.into_iter().for_each(|edit| edit(&mut prog.passes.schedule));
-        prog.finish()
+        let (compiled, warnings) = prog.finish()?;
+        let mut p = Passes::new(compiled);
+        schedule.into_iter().for_each(|edit| edit(&mut p.schedule));
+        Ok((p, warnings))
     }
 }
 
@@ -241,7 +249,7 @@ fn from_clock(val: &Pipe) -> Option<&Pipe> {
 
 /// `m` as a `--passes` item: `file=PATH`, or the form `(import ...)` where the path does not
 /// fit an item or the import is `@qualified`.
-fn write_import(f: &mut fmt::Formatter, m: &crate::passes::Import) -> fmt::Result {
+fn write_import(f: &mut fmt::Formatter, m: &crate::lang::Import) -> fmt::Result {
     let plain = !m.qualified && !m.path.is_empty() && !m.path.contains(|c: char| c.is_whitespace() || ";#\"()".contains(c));
     match plain {
         true => write!(f, " file={}", m.path),

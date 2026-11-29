@@ -408,6 +408,7 @@ fn b_size(b: &B) -> usize {
 
 #[test]
 fn bool_expr_cache_keeps_decompose_values_apart() {
+    crate::passes::mba_names();
     // `((w ^ x) | (x & y)) & ~(y ^ z)` over variables 0..4, which `decompose` splits.
     let tt = (0..16usize).filter(|&p| ((p ^ p >> 1) | (p >> 1 & p >> 2)) & !(p >> 2 ^ p >> 3) & 1 == 1).fold(0u64, |t, p| t | 1 << p);
     let cost = |spec: &str| {
@@ -437,6 +438,7 @@ fn shapes_grow_past_a_smaller_max() {
 
 #[test]
 fn shape_candidates_follow_shapes_max_size() {
+    crate::passes::mba_names();
     // `(x ^ 0x5a) | (y & 0x33)` over 8 bits, a bitwise expression with constants of size 7.
     let (x, y) = (T::Var("x".into()), T::Var("y".into()));
     let t = T::Op(Op::Or, vec![T::Op(Op::Xor, vec![x.clone(), T::Num(0x5a)]), T::Op(Op::And, vec![y.clone(), T::Num(0x33)])]);

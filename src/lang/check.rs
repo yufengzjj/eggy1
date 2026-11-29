@@ -1,13 +1,13 @@
-//! The checks of the pipelines a run may use (`Passes::check`): group variables read before
+//! The checks of the pipelines a run may use (`Compiled::check`): group variables read before
 //! they are bound; and what a pipeline uses, which the warnings read too.
 
 use super::ast::{Fun, Holds, Pipe, Slot, show};
 use super::defs::{Call, expand};
-use super::host::Passes;
+use super::program::Compiled;
 use super::run::Gives;
 use super::vars::var;
 
-impl Passes {
+impl Compiled {
     /// Rejects pipelines that cannot run: a read of a local variable that is not bound on every
     /// way there.
     pub(crate) fn check(&self) -> Result<(), String> {
@@ -173,7 +173,7 @@ fn binds(p: &Pipe) -> bool {
     matches!(p, Pipe::Bind(Slot::Global(_), _))
 }
 
-/// What a pipeline uses, for `Passes::check` and `Passes::warnings`.
+/// What a pipeline uses, for `Compiled::check` and `Compiled::warnings`.
 #[derive(Default)]
 pub(crate) struct Uses {
     /// The local variables bound by now on every way here: by a step before in the sequence

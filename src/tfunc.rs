@@ -573,6 +573,7 @@ mod tests {
 
     #[test]
     fn table_follows_its_variables() {
+        crate::passes::mba_names();
         let t = crate::eval::parse(&crate::expr_convert::infix_to_egglog("x & -(x & -(x & y))", true));
         let best = |spec: &str| {
             let p = crate::passes::Passes::parse(spec).unwrap();

@@ -7,10 +7,10 @@ use crate::cand::Cand;
 use crate::eval::{Op, Term, parse, show, size};
 use crate::lang::ast::{Fun, Holds, Pipe, Slot};
 use crate::lang::builtins::{Builtin, Impl, name};
-use crate::lang::eval::{Env, Lex, Steps, Value, fail, failed, go, kept, past, reads, scoped};
+use crate::lang::eval::{Env, Lex, Steps, Value, dedup, fail, failed, go, kept, past, reads, scoped};
 use crate::lang::types::Ty;
 use crate::linear_mba::{Ctx, GIVEN};
-use crate::passes::Passes;
+use crate::lang::Compiled;
 use crate::rust_vars::{Limit, limit, num_type};
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -37,6 +37,9 @@ pub(crate) fn implementation(name: &str) -> Option<Impl> {
 /// by name.
 pub(crate) const IMPLS: &[(&str, Impl)] = &[
     ("scope", Impl::Group(scope)),
+    ("best", Impl::Group(best)),
+    ("retry", Impl::Group(retry)),
+    ("same", Impl::Num(|a, set, env| set.first().zip(env.group_of(&a[0], set).first()).is_some_and(|(m, c)| c.same(m)) as u64)),
     ("used", Impl::Tuple(used)),
     ("regions", Impl::Group(regions)),
     ("again", Impl::Group(again)),
@@ -95,7 +98,7 @@ pub(crate) fn text_arg<'p>(a: &'p Pipe, lex: Option<&Rc<Lex>>) -> Cow<'p, str> {
 
 impl<'a> Env<'a> {
     /// A pre-pass run at width `w`, `signed` as in `linear_mba::Ctx`.
-    pub fn prepass(p: &'a Passes, w: u32, signed: Option<bool>, trace: bool) -> Env<'a> {
+    pub fn prepass(p: &'a Compiled, w: u32, signed: Option<bool>, trace: bool) -> Env<'a> {
         Env::with(p, w, signed, trace)
     }
 
@@ -191,7 +194,7 @@ fn put_used(env: &Env, bits: u8) {
 }
 
 /// `(p's group, the bits of clustered (1) and wide_blocks (2) whose forms a pass kept while p ran)`.
-fn used(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Result<Value, crate::Error> {
+fn used(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Result<Value, crate::lang::Error> {
     let outer = take_used(env);
     let out = go(&args[0], set, env);
     let bits = take_used(env);
@@ -236,9 +239,9 @@ pub(crate) fn regions(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
     for c in set {
         let (mut err, mut won) = (None, None);
         let r = linear_mba::on_region(c.tree(), &w, &sub, || {
-            let before = env.deferred.replace(Some(None));
+            DEFERRED.with(|d| d.borrow_mut().push((run_key(env), None)));
             let rebuilt = go(p, vec![c.clone()], env);
-            won = env.deferred.replace(before).flatten();
+            won = DEFERRED.with(|d| d.borrow_mut().pop()).and_then(|(_, w)| w);
             match rebuilt {
                 Ok(o) => o.into_iter().next().map(|b| b.tree().clone()),
                 Err(e) => {
@@ -271,11 +274,11 @@ pub(crate) fn again(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
 }
 
 /// A `won` to count: the winning pass, each pass's size, the input's size.
-pub(crate) type Won = (String, Vec<(String, usize)>, usize);
+type Won = (String, Vec<(String, usize)>, usize);
 
 /// Counts `won` for the alternative pass (`linear_mba::ALTERNATIVES`, the origin of its
 /// candidates) whose candidate `best` keeps; inside a `regions`, leaves it for that to count.
-pub(crate) fn count_won(out: &[Cand], set: &[Cand], env: &Env) {
+fn count_won(out: &[Cand], set: &[Cand], env: &Env) {
     let name = |c: &Cand| match linear_mba::ALTERNATIVES.iter().any(|(a, _)| *a == c.origin) {
         true => c.origin.clone(),
         false => String::new(),
@@ -286,14 +289,57 @@ pub(crate) fn count_won(out: &[Cand], set: &[Cand], env: &Env) {
         return;
     }
     let sizes: Vec<(String, usize)> = out.iter().map(|c| (name(c), c.size())).collect();
-    let mut slot = env.deferred.borrow_mut();
-    match slot.as_mut() {
-        Some(s @ None) => *s = Some((winner, sizes, input.size())),
-        _ => {
-            let sizes: Vec<(&str, usize)> = sizes.iter().map(|(n, s)| (n.as_str(), *s)).collect();
-            stats::won_among(&winner, &sizes, input.size(), kept.tree());
+    let mut won = Some((winner, sizes, input.size()));
+    DEFERRED.with(|d| {
+        if let Some((k, w @ None)) = d.borrow_mut().last_mut()
+            && *k == run_key(env)
+        {
+            *w = won.take();
         }
+    });
+    if let Some((winner, sizes, input)) = won {
+        let sizes: Vec<(&str, usize)> = sizes.iter().map(|(n, s)| (n.as_str(), *s)).collect();
+        stats::won_among(&winner, &sizes, input, kept.tree());
     }
+}
+
+thread_local! {
+    /// The `won` each `regions` under way leaves for itself, by the address of its run: a
+    /// `best` of that run, not of a run it starts, leaves its count there.
+    static DEFERRED: std::cell::RefCell<Vec<(usize, Option<Won>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn run_key(env: &Env) -> usize {
+    env as *const Env as usize
+}
+
+fn best(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+    let (k, ps) = args.split_first().unwrap();
+    let mut out = Vec::new();
+    for p in ps {
+        out.extend(go(p, set.clone(), env)?);
+    }
+    if stats::on() {
+        count_won(&out, &set, env);
+    }
+    let mut out = dedup(out);
+    out.sort_by_cached_key(|c| c.size());
+    out.truncate(env.times(k, &set).max(1));
+    Ok(out)
+}
+
+fn retry(args: &[Pipe], set: Vec<Cand>, env: &Env) -> Steps {
+    let [c, a, b] = args else { unreachable!() };
+    let out = go(a, set.clone(), env)?;
+    if !env.holds(c, &out) {
+        return Ok(out);
+    }
+    let again = go(b, set, env)?;
+    let take = match (again.first(), out.first()) {
+        (Some(b), Some(a)) => b.size() <= a.size(),
+        (b, _) => b.is_some(),
+    };
+    Ok(if take { again } else { out })
 }
 
 /// A function of the language that a pass runs on parts of its term: the argument of a
@@ -303,7 +349,7 @@ pub(crate) struct Sub<'a> {
     /// Tells functions apart in memo keys: the definition run, or the term written; `None` for
     /// one that reads variables of the run it is written in, whose results are not memoized.
     pub(crate) id: Option<u64>,
-    passes: &'a Passes,
+    passes: &'a Compiled,
     body: Body<'a>,
     /// The run it is written in; `None` for the body of a function without parameters, which
     /// is a run of its own.
@@ -338,7 +384,7 @@ impl<'a> Sub<'a> {
     /// The function `arg` written in the run `lex`: a parameter's argument or a function
     /// variable's closure, as written where they come from, and a function without
     /// parameters by the definition a call runs.
-    pub(crate) fn new(arg: &Pipe, lex: Option<&Rc<Lex>>, passes: &'a Passes) -> Sub<'a> {
+    pub(crate) fn new(arg: &Pipe, lex: Option<&Rc<Lex>>, passes: &'a Compiled) -> Sub<'a> {
         let (mut at, mut p, mut lex) = (arg as *const Pipe as u64, arg.clone(), lex.cloned());
         loop {
             (at, p, lex) = match &p {
@@ -484,7 +530,7 @@ pub(crate) struct Fns<'a> {
 }
 
 impl<'a> Fns<'a> {
-    pub(crate) fn new(b: &Builtin, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Passes) -> Fns<'a> {
+    pub(crate) fn new(b: &Builtin, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Compiled) -> Fns<'a> {
         let name = match (b.sig.params.first(), args.first()) {
             (Some(p), Some(a)) if p.ty == Ty::Text => text_arg(a, lex),
             _ => Cow::Borrowed(b.name),
@@ -492,7 +538,7 @@ impl<'a> Fns<'a> {
         Fns::named(b, args, lex, passes, name)
     }
 
-    fn named(b: &Builtin, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Passes, name: Cow<'a, str>) -> Fns<'a> {
+    fn named(b: &Builtin, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Compiled, name: Cow<'a, str>) -> Fns<'a> {
         let mut subs = [None, None];
         let fns = args.iter().enumerate().filter(|(i, _)| b.sig.param(*i).ty.is_step());
         for (s, (_, a)) in subs.iter_mut().zip(fns) {
@@ -520,13 +566,12 @@ impl<'a> Fns<'a> {
     }
 }
 
-/// `f` given the functions `mba.pipe` defines by `names`, as a pass is given them, in the
-/// run under way.
+/// `f` given the functions `mba.pipe` defines by `names`, as a pass is given them.
 #[cfg(test)]
 pub(crate) fn with_fns<R>(names: &[&str], f: impl FnOnce(&[Sub]) -> R) -> R {
-    let passes = crate::passes::current();
+    let passes = &crate::passes::DEFAULT.0.compiled;
     let calls: Vec<Pipe> = names.iter().map(|n| crate::lang::defs::Call::bare(passes.defs.iter().find(|d| d.full() == format!("mba.{n}")).unwrap())).collect();
-    let subs: Vec<Sub> = calls.iter().map(|c| Sub::new(c, None, &passes)).collect();
+    let subs: Vec<Sub> = calls.iter().map(|c| Sub::new(c, None, passes)).collect();
     f(&subs)
 }
 
@@ -545,13 +590,13 @@ pub(crate) fn polish_one(args: &[Pipe], c: &Cand, env: &Env) -> Option<Cand> {
 /// this thread, since a round asks the conditions and the step for the same one.
 fn prepass_run(f: &Sub, egg: &str, w: u32, signed: Option<bool>, trace: bool) -> (String, Vec<String>) {
     type Result = (String, Vec<String>);
-    type Last = Option<(String, u32, Option<bool>, bool, Passes, u64, Vec<u64>, Result)>;
+    type Last = Option<(String, u32, Option<bool>, bool, Compiled, u64, Vec<u64>, Result)>;
     thread_local! {
         static LAST: std::cell::RefCell<Last> = const { std::cell::RefCell::new(None) };
     }
     // A variable bound where it is called (an assignment) changes the result as the program does.
     let vars = crate::lang::vars::key();
-    let hit = |(e, bits, s, t, q, id, v, _): &&(String, u32, Option<bool>, bool, Passes, u64, Vec<u64>, Result)| e == egg && *bits == w && *s == signed && *t == trace && f.id == Some(*id) && q == f.passes && *v == vars;
+    let hit = |(e, bits, s, t, q, id, v, _): &&(String, u32, Option<bool>, bool, Compiled, u64, Vec<u64>, Result)| e == egg && *bits == w && *s == signed && *t == trace && f.id == Some(*id) && q == f.passes && *v == vars;
     if let Some(r) = LAST.with(|c| c.borrow().as_ref().filter(hit).map(|l| l.7.clone())) {
         return r;
     }
@@ -650,8 +695,8 @@ pub(crate) fn settle(_: &[Pipe], set: Vec<Cand>, _: &Env) -> Steps {
 fn parse_text(s: &str, _: &Env) -> Steps {
     let s = s.trim();
     let egg = match crate::expr_convert::is_egglog(s) {
-        true => crate::eval::check(s).map(|_| s.to_string()).map_err(|e| crate::Error::BackendError(format!("parse: {s:?}: {e}")))?,
-        false => crate::expr_convert::parse_infix(s).map_err(|e| crate::Error::BackendError(format!("parse: {s:?}: {e}")))?,
+        true => crate::eval::check(s).map(|_| s.to_string()).map_err(|e| crate::lang::Error(format!("parse: {s:?}: {e}")))?,
+        false => crate::expr_convert::parse_infix(s).map_err(|e| crate::lang::Error(format!("parse: {s:?}: {e}")))?,
     };
     Ok(vec![Cand::new(&egg, "input")])
 }

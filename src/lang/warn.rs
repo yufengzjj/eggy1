@@ -2,10 +2,11 @@
 
 use super::ast::{Pipe, Slot, show};
 use super::defs::show_def;
-use super::host::{Passes, RUST_VARS};
+use super::host::RUST_VARS;
+use super::program::Compiled;
 use super::vars::{parsing, var, var_names};
 
-impl Passes {
+impl Compiled {
     /// Parts of the pipelines that do nothing: a group variable never read in its pipeline or
     /// bound again before any read on every path, an assignment that ends its sequence, and
     /// one assigned again in its sequence before any read of it or any other step.

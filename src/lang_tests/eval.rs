@@ -1,0 +1,208 @@
+use crate::lang::eval::*;
+use crate::cand::Cand;
+use crate::lang::ast::{Fun, Holds, Pipe, Slot};
+use crate::lang::vars::INF;
+use crate::passes::Passes;
+use crate::builtin_passes::past_deadline;
+use crate::lang::builtins::PRINTED;
+
+/// `s` parsed with the names `mba.pipe` defines, as a pipeline on one term.
+fn parse_default(s: &str) -> Pipe {
+    crate::lang::elab::parse_on(s, &crate::passes::DEFAULT.1, &mut Vec::new(), crate::lang::flow::Flow::One).unwrap()
+}
+
+#[test]
+fn print_and_assert_read_back() {
+    crate::passes::mba_names();
+    let p = Passes::parse("prepass=main | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")").unwrap();
+    assert_eq!(crate::lang::ast::show(&p.prepass()), "main | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")");
+    assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "strings are written back as read");
+    let p = Passes::parse("prepass=main | f:term->num = size | (print f rewrite)").unwrap();
+    let Pipe::Seq(steps) = &p.prepass() else { panic!() };
+    let Pipe::App(_, args) = &steps[2] else { panic!() };
+    assert!(matches!(&args[0], Pipe::Var(Slot::Local(n, Holds::Fn(_))) if n == "f") && matches!(&args[1], Pipe::App(Fun::Def(c), a) if c.def.name == "rewrite" && a.is_empty()));
+}
+
+#[test]
+fn time_limit_ends_with_its_sequence() {
+    crate::passes::mba_names();
+    let passes = Passes::default();
+    let env = Env::prepass(&passes, 32, None, false);
+    let at = crate::lang::vars::var_index("time_limit").unwrap();
+    let limit = |ms: Option<u64>| Pipe::assign(at, Pipe::Num(ms.unwrap_or(INF)));
+    crate::rust_vars::in_default_run(|| {
+        go(&limit(Some(0)), vec![], &env).unwrap();
+        assert!(past_deadline(0.0, &env), "a deadline at 0 ms of clock is past");
+        scoped(|| {
+            go(&limit(None), vec![], &env).unwrap();
+            assert!(past_deadline(0.0, &env), "a clear inside keeps the outer limit");
+            go(&limit(Some(100_000)), vec![], &env).unwrap();
+            assert!(past_deadline(0.0, &env), "an inner limit is never later than the outer one");
+        });
+        assert!(past_deadline(0.0, &env));
+        go(&limit(None), vec![], &env).unwrap();
+        assert!(!past_deadline(0.0, &env));
+        go(&limit(Some(0)), vec![], &env).unwrap();
+    });
+    assert!(!past_deadline(0.0, &env), "a limit ends with its sequence");
+}
+
+#[test]
+fn switches_reach_the_runs_started_inside() {
+    crate::passes::mba_names();
+    let passes = Passes::default();
+    let env = Env::prepass(&passes, 32, None, false);
+    let step = |p: &str| go(&parse_default(p), vec![Cand::new("(Var \"x\")", "input")], &env).unwrap();
+    use crate::rust_vars::is_off;
+    crate::rust_vars::in_default_run(|| {
+        step("use_tfunc = 0");
+        assert!(is_off("tfunc"), "an assignment alone binds in the enclosing scope");
+        assert_eq!(step("(filter !use_tfunc)").len(), 1, "the steps after it read it");
+        assert!(crate::lang::run::within(&passes, || !is_off("relate") && !is_off("tfunc")), "a program started here defines them as mba.pipe does");
+        crate::rust_vars::with_off(&["relate"], || {
+            assert!(is_off("relate"));
+            step("use_relate = 1");
+            assert!(!is_off("relate"));
+        });
+        assert!(!is_off("relate"));
+    });
+    assert!(!is_off("tfunc"));
+}
+
+#[test]
+fn cand_is_defined_in_the_language() {
+    crate::passes::mba_names();
+    let x = "(Sub (Var \"x\") (Var \"y\"))";
+    let run = |spec: &str| {
+        let p = Passes::parse(&format!("prepass=main | {spec}")).unwrap();
+        let env = Env::prepass(&p, 32, None, false);
+        PRINTED.with(|l| l.borrow_mut().clear());
+        let out = crate::lang::run::within(&p, || go(&p.prepass(), vec![Cand::new(x, "input")], &env).unwrap());
+        (out.iter().map(|c| c.origin.clone()).collect::<Vec<_>>(), PRINTED.with(|l| l.take()))
+    };
+    assert_eq!(run("(cand pre_unified \"unified\" ((print bit_split_budget) | rewrite))"), (vec!["unified".to_string()], vec!["8".to_string()]), "origin n, bit_split_budget = cand_bit_splits inside");
+    assert_eq!(run("(cand pre_unified \"unified\" (print bit_split_budget)) | (print bit_split_budget)"), (vec!["unified".to_string()], vec!["8".to_string(), "inf".to_string()]), "the budget ends with cand");
+    assert_eq!(run("pre_unified = 0 | (cand pre_unified \"unified\" (print 1))"), (vec![], vec![]), "a switch at 0 gives none and runs nothing");
+    assert_eq!(run("(cand 1 \"first\" id) | (origin \"second\" id)"), (vec!["second".to_string()], vec![]));
+    for off in ["1", "0"] {
+        assert_eq!(run(&format!("pre_unified = {off} | time_limit = 0 | (cand pre_unified \"unified\" empty)")).0, ["input"], "skipped past the time limit, as a step");
+    }
+    let p = Passes::parse("pre=no_wide").unwrap();
+    let on = |n: &str| crate::lang::run::within(&p, || crate::lang::vars::get(crate::lang::vars::var_index(n).unwrap()));
+    assert_eq!((on("pre_unified"), on("pre_no_wide"), on("pre_halve_input")), (0, 1, 0), "pre= is an assignment to the pre_ switches");
+}
+
+#[test]
+fn run_settings_come_from_the_command_line() {
+    crate::passes::mba_names();
+    use crate::lang::vars::{INF, get, var_index};
+    use crate::rust_vars::RESTARTS;
+    let passes = Passes::default();
+    let x = "(Sub (Var \"x\") (Var \"y\"))";
+    let env = Env::prepass(&passes, 32, None, false);
+    let extra = var_index("extra").unwrap();
+    crate::lang::run::within(&passes, || {
+        go(&parse_default("extra = 0"), vec![Cand::new(x, "input")], &env).unwrap();
+        assert_eq!(get(extra), 0);
+    });
+    assert_eq!(get(extra), INF, "the bindings of the program end with it");
+    let mut cli = crate::Cli { max_restarts: 4, iter_limit: 7, ..Default::default() };
+    let counts = |cli: &crate::Cli| crate::lang::run::within(&crate::cli::parse(cli, None).unwrap().0, || (get(RESTARTS), get(crate::rust_vars::ITER_LIMIT), get(extra)));
+    assert_eq!(counts(&cli), (4, 7, 2));
+    cli.passes = "extra=9 restarts=3".into();
+    assert_eq!(counts(&cli), (3, 7, 9), "--passes items replace the definitions of -m and mba.pipe");
+    cli.passes = String::new();
+    assert_eq!(counts(&cli), (4, 7, 2), "nothing leaks between programs");
+}
+
+#[test]
+fn restarts_less_one_counts_the_later_rounds() {
+    crate::passes::mba_names();
+    let passes = Passes::default();
+    let x = "(Var \"x\")";
+    let env = Env::prepass(&passes, 32, None, false);
+    let input = || Cand::new(x, "input");
+    let Pipe::App(_, args) = crate::lang::elab::parse("(best (restarts - 1) id)").unwrap() else { unreachable!() };
+    let count = &args[0];
+    let rounds = |m: usize| {
+        let cli = crate::Cli { max_restarts: m, ..Default::default() };
+        crate::lang::run::within(&crate::cli::parse(&cli, None).unwrap().0, || env.times(&count, &[input()]))
+    };
+    for m in [0, 1, 2, 5] {
+        assert_eq!(rounds(m), m.max(1) - 1, "-m {m}: the later rounds, as when restarts read as -m less 1");
+    }
+}
+
+#[test]
+fn steps_past_the_limit_are_counted() {
+    crate::passes::mba_names();
+    let passes = Passes::default();
+    let env = Env::prepass(&passes, 32, None, false);
+    let step = |p: &str| go(&parse_default(p), vec![Cand::new("(Var \"x\")", "input")], &env).unwrap();
+    crate::rust_vars::in_default_run(|| {
+        step("rewrite | (time_limit = 0 | id)");
+        assert_eq!(skips(), 0, "an untimed step past the limit runs");
+        step("time_limit = 0 | rewrite | rewrite");
+        assert_eq!(skips(), 2, "each step skipped past the limit counts");
+    });
+    assert_eq!(crate::lang::run("(import \"mba\")\n(parse \"x\") | (time_limit = 0 | rewrite)", &[]).unwrap().skipped, 1, "a program gives the steps it skipped");
+    assert_eq!(crate::lang::run("(import \"mba\")\n(parse \"x\") | rewrite", &[]).unwrap().skipped, 0, "and starts with none");
+}
+
+const SUB: &str = "(Sub (Or (Var \"x\") (Var \"y\")) (And (Var \"x\") (Var \"y\")))";
+
+/// The elements `prepass` gives for `SUB` where `spec` defines it.
+fn prepass_of(spec: &str) -> Vec<Cand> {
+    let passes = Passes::parse(spec).unwrap_or_else(|e| panic!("{spec}: {e}"));
+    let env = Env::prepass(&passes, 32, None, false);
+    crate::rust_vars::in_default_run(|| go(&passes.prepass(), vec![Cand::new(SUB, "input")], &env).unwrap())
+}
+
+#[test]
+fn a_name_parameter_names_the_origin() {
+    crate::passes::mba_names();
+    let out = prepass_of("(def (named n p) (tag n p)) prepass=main | (named \"mine\" rewrite)");
+    assert_eq!(out[0].origin, "mine", "a name parameter as a stats name");
+}
+
+#[test]
+fn locals_and_function_values_read_back() {
+    crate::passes::mba_names();
+    let p = Passes::parse("prepass=main | n = (size * 2) | f:term->num = (size <= n) | (repeat n (filter f))").unwrap();
+    assert_eq!(p.prepass().to_string(), "main | n = size * 2 | f:term->num = size <= n | (repeat n (filter f))");
+    assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
+    let spec = "(def (pick pred) (t = id) | (if ((pred t) > 5) rewrite id)) (def (under k) (size <= k)) (def (each f:term->term g:group) g | f) (def (keep_if pred g:group) g | (filter pred)) prepass=main | f:term->num = (size <= 5) | g:term->term = (rewrite_top rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (size main))";
+    let p = Passes::parse(spec).unwrap();
+    assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "{p}");
+}
+
+#[test]
+fn none_as_a_count_is_no_limit() {
+    crate::passes::mba_names();
+    let passes = Passes::default();
+    let env = Env::prepass(&passes, 32, None, false);
+    let Pipe::App(_, args) = crate::lang::elab::parse("(filter inf)").unwrap() else { unreachable!() };
+    crate::rust_vars::in_default_run(|| assert_eq!(env.times(&args[0], &[]), usize::MAX));
+}
+
+#[test]
+fn time_limit_skips_only_timed_calls() {
+    crate::passes::mba_names();
+    let passes = Passes::default();
+    let x = "(Sub (Or (Var \"x\") (Var \"y\")) (And (Var \"x\") (Var \"y\")))";
+    let env = Env::prepass(&passes, 32, None, false);
+    let step = |p: &str, set: Vec<Cand>| -> Vec<String> {
+        go(&parse_default(p), set, &env).unwrap().iter().map(|c| c.term().to_string()).collect()
+    };
+    let input = || vec![Cand::new(x, "input")];
+    crate::rust_vars::in_default_run(|| {
+        assert_eq!(step("rewrite", input()), ["(Xor (Var \"x\") (Var \"y\"))"]);
+        step("(t = id)", input());
+        step("time_limit = 0", input());
+        assert_eq!(step("rewrite", input()), [x], "work past the limit is skipped");
+        assert_eq!(step("(t = id) | empty | t | (filter 1)", input()), [x], "untimed functions still run");
+        assert_eq!(step("time_limit = inf | rewrite", input()), [x], "a clear restores the limit outside its sequence");
+        step("time_limit = inf", input());
+        assert_eq!(step("rewrite", input()), ["(Xor (Var \"x\") (Var \"y\"))"], "a clear lets the rest run");
+    });
+}

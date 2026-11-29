@@ -52,7 +52,7 @@ pub struct Def {
     pub timed: bool,
     /// The body gives one term or none (`main`), as `index` does.
     pub picks: bool,
-    /// The position in `Passes::defs`, which a later definition of the name takes over; a call
+    /// The position in `Compiled::defs`, which a later definition of the name takes over; a call
     /// of one that is not `inline` runs the definition there when it runs.
     pub slot: Option<usize>,
 }
@@ -768,7 +768,7 @@ fn names(p: &Pipe, n: &str, reads: bool) -> bool {
 
 /// Whether `f` holds for `p` or a term inside it; with `bodies` also inside the bodies of the
 /// `@inline` calls, which run in the same run.
-fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> bool {
+pub(crate) fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> bool {
     if f(p) {
         return true;
     }
@@ -806,43 +806,5 @@ pub fn has_steps(e: &Pipe) -> bool {
             _ => !group(a),
         }),
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::passes::Passes;
-
-    #[test]
-    fn a_def_call_is_an_application() {
-        let p = Passes::parse("(def (f n:num) n + 1) (def (g p:group->group) p | rewrite) prepass=(if (f 2) (g tfunc) id)").unwrap();
-        let Pipe::App(Fun::Builtin(b), args) = &p.prepass() else { panic!("{:?}", p.prepass()) };
-        assert_eq!(b.name, "if");
-        let Some((f, [two])) = args[0].call() else { panic!("{:?}", args[0]) };
-        assert_eq!((f.def.name.as_str(), two), ("f", &Pipe::Num(2)));
-        let Some((g, [tfunc])) = args[1].call() else { panic!("{:?}", args[1]) };
-        assert_eq!((g.def.name.as_str(), show(tfunc).as_str()), ("g", "tfunc"));
-        assert_eq!(show(&p.prepass()), "(if (f 2) (g tfunc) id)");
-    }
-
-    #[test]
-    fn inline_calls_run_in_place_where_that_is_the_same() {
-        let p = Passes::parse("(def @inline (k n p:group->group) (if (n > 1) p id)) (def @inline (two r:group p:group->group) p | (union id r)) prepass=(r = id) | (filter (size < (size (main r)))) | (k 2 rewrite) | (k rewrites rewrite) | (two r rewrite) | (two r (r = id)) | main").unwrap();
-        let mut shown = Vec::new();
-        any(&p.prepass(), false, &mut |q| {
-            if let Some((c, _)) = q.call().filter(|(c, _)| c.def.inline) {
-                shown.push(format!("{}: {}", c.def.name, c.direct.as_deref().map_or("-".into(), show)));
-            }
-            false
-        });
-        assert_eq!(shown, ["main: (group.index 0)", "k: (if (2 > 1) rewrite id)", "k: -", "two: rewrite | (union id r)", "two: -", "main: (group.index 0)"]);
-        assert_eq!(show(&p.prepass()), "r = id | (filter (size < (size (main r)))) | (k 2 rewrite) | (k rewrites rewrite) | (two r rewrite) | (two r (r = id)) | main", "printed as written");
-    }
-
-    #[test]
-    fn a_definition_read_alone_checks_what_its_steps_take() {
-        let e = parse_definition("(def (f k:num) (if (size <= k) lowbits id))", &Defs::default(), &mut Vec::new()).err().unwrap();
-        assert!(e.starts_with("f: size takes t:term and gives num; its input here is a group"), "{e}");
     }
 }

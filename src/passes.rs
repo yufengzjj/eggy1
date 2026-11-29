@@ -1,65 +1,32 @@
-//! The program a simplification runs: the egglog schedule of a round, the top-level steps and
-//! the functions of `mba.pipe` and the source after it. `Passes::default()` is the library
-//! `mba.pipe`; `--passes` changes it with a spec such as `pre-=halve_input
-//! polish=push_not,factor extra=0`.
+//! The program a simplification runs: a program read (`lang::Compiled`) and the egglog
+//! schedule of its rounds. `Passes::default()` is the library `mba.pipe`; `--passes` changes
+//! it with a spec such as `pre-=halve_input polish=push_not,factor extra=0`.
 
-use crate::lang::ast::Pipe;
-use crate::lang::defs::{Def, Defs};
-use crate::lang::run::Top;
+use crate::lang::defs::Defs;
 use crate::lang::source::Program;
-use crate::lang::vars::{get, var};
-use crate::rust_vars::{BAN_LENGTH, ITER_LIMIT, MATCH_LIMIT, RUST_VARS};
-
-/// The rulesets of `make_egg`.
-pub const RULESETS: [&str; 6] = ["default-ruleset", "canonicalization", "constant-folding", "analysis", "identity-zero-element", "simplify"];
-
-/// How one step of a round's egglog schedule runs its ruleset.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Step {
-    /// Once, with the back-off scheduler (`run:` in a spec).
-    Run,
-    /// Once, matching everything (`once:`).
-    Once,
-    /// Until nothing changes (`sat:`).
-    Saturate,
-}
-
-pub(crate) const STEPS: [(Step, &str); 3] = [(Step::Run, "run"), (Step::Once, "once"), (Step::Saturate, "sat")];
+use crate::lang::vars::var;
+use crate::lang::{Compiled, Ran};
+use crate::rust_vars::RUST_VARS;
+use crate::schedule::Schedule;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Passes {
     /// The steps each of a round's `iter_limit` repetitions runs, in order.
-    pub schedule: Vec<(Step, &'static str)>,
-    /// The top-level steps of the program, in order, imports in place: the first `defaults`
-    /// from the import of `mba`; `Display` writes those from `shown_from` on.
-    pub program: Vec<Top>,
-    pub defaults: usize,
-    pub shown_from: usize,
-    /// The functions `(def ...)` defines, in order (`Def::slot`); a later definition of a
-    /// function without parameters takes the place of the earlier one. The first
-    /// `default_defs` come from `mba.pipe`.
-    pub defs: Vec<std::sync::Arc<Def>>,
-    pub default_defs: usize,
-    /// The variables the source files define (`NAME = VALUE` items), in order; the first
-    /// `default_globals` in `mba.pipe`.
-    pub globals: crate::lang::vars::Parsed,
-    pub default_globals: usize,
-    /// The positions in `program` of the items past `mba` that define a variable.
-    pub defines: Vec<usize>,
-    /// The imports of the program's own text, in order.
-    pub imports: Vec<Import>,
+    pub schedule: Schedule,
+    pub compiled: Compiled,
 }
 
-/// An import of the program's own text: the path as written, `@qualified`, the positions in
-/// `program` of the steps its items gave, and the functions it added to `defs` from
-/// `defs_from` on, as it left them.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Import {
-    pub path: String,
-    pub qualified: bool,
-    pub steps: std::ops::Range<usize>,
-    pub defs_from: usize,
-    pub defs: Vec<std::sync::Arc<Def>>,
+impl std::ops::Deref for Passes {
+    type Target = Compiled;
+    fn deref(&self) -> &Compiled {
+        &self.compiled
+    }
+}
+
+impl std::ops::DerefMut for Passes {
+    fn deref_mut(&mut self) -> &mut Compiled {
+        &mut self.compiled
+    }
 }
 
 /// The program `(import "mba")`: the default passes, and the names `mba.pipe`
@@ -69,13 +36,29 @@ pub(crate) static DEFAULT: std::sync::LazyLock<(Passes, Defs)> = std::sync::Lazy
     let mut prog = Program::new();
     prog.read_registered("mba").unwrap_or_else(|e| panic!("src/{e}"));
     let defs = prog.defs().clone();
-    let p = prog.passes;
+    let p = Passes::new(prog.passes);
     p.check().unwrap_or_else(|e| panic!("src/mba.pipe: {e}"));
     if let Some(e) = p.undefined().first() {
         panic!("{e}");
     }
     (p, defs)
 });
+
+/// `f` with the names a program sees after `(import "mba")`.
+pub fn with_mba<R>(f: impl FnOnce() -> R) -> R {
+    crate::lang::vars::parsing(&mut DEFAULT.0.globals.clone(), f)
+}
+
+/// Makes the names a program sees after `(import "mba")` those a lookup outside a parse sees
+/// on this thread, for the rest of a test.
+#[cfg(test)]
+pub(crate) fn mba_names() {
+    let names = DEFAULT.0.globals.clone();
+    crate::lang::names::forget_all();
+    crate::lang::vars::PARSED.with(|p| {
+        p.borrow_mut().get_or_insert(names);
+    });
+}
 
 impl Default for Passes {
     fn default() -> Passes {
@@ -84,109 +67,65 @@ impl Default for Passes {
 }
 
 impl Passes {
-    /// The passes of a program with no items.
-    pub(crate) fn base() -> Passes {
-        use Step::*;
-        Passes {
-            schedule: vec![
-                (Run, "default-ruleset"),
-                (Run, "canonicalization"),
-                (Saturate, "constant-folding"),
-                (Saturate, "analysis"),
-                (Saturate, "identity-zero-element"),
-                (Run, "simplify"),
-            ],
-            program: Vec::new(),
-            defaults: 0,
-            shown_from: 0,
-            defs: Vec::new(),
-            default_defs: 0,
-            globals: Default::default(),
-            default_globals: 0,
-            defines: Vec::new(),
-            imports: Vec::new(),
-        }
+    /// The program `c` with the default schedule.
+    pub fn new(compiled: Compiled) -> Passes {
+        Passes { schedule: crate::schedule::DEFAULT.to_vec(), compiled }
     }
 
-    /// The `run-schedule` command of an egglog round: `iter_limit` repetitions, the back-off
-    /// scheduler with `match_limit` and `ban_length`.
+    /// Runs the program, its egglog rounds with its schedule (`lang::execute`).
+    pub fn execute(&self, globals: &[(&str, &str)]) -> Result<Ran, String> {
+        crate::schedule::with(&self.schedule, || crate::lang::execute(&self.compiled, globals))
+    }
+
+    /// The `run-schedule` command of an egglog round (`schedule::command`).
     pub fn egglog_schedule(&self) -> String {
-        let iter = get(ITER_LIMIT);
-        let steps: String = self
-            .schedule
-            .iter()
-            .map(|(step, rs)| match step {
-                Step::Run => format!("\n            (run-with babibo {rs})"),
-                Step::Once => format!("\n            (run {rs})"),
-                Step::Saturate => format!("\n            (saturate (run {rs}))"),
-            })
-            .collect();
-        format!(
-            "(run-schedule\n    (let-scheduler babibo (back-off :match-limit {} :ban-length {}))\n    (repeat {iter}\n        (seq{steps}\n        )\n    )\n)",
-            get(MATCH_LIMIT),
-            get(BAN_LENGTH)
-        )
+        crate::schedule::command(&self.schedule)
     }
 
     /// The variables the Rust code reads that the source files do not define, as errors.
     fn undefined(&self) -> Vec<String> {
         (0..RUST_VARS).filter(|i| !self.globals.vars.contains(i)).map(|i| format!("src/mba.pipe: {} is read by the Rust code and not defined", var(i).full())).collect()
     }
-
-    /// The body of the function of the full name `name`.
-    pub fn body(&self, name: &str) -> Option<&Pipe> {
-        self.defs.iter().find(|d| d.is(name)).map(|d| &*d.body)
-    }
 }
 
 /// The bodies of the functions `mba.pipe` defines without parameters, by the names of their
 /// `--passes` items (`cli::passes::PIPELINES`).
 #[cfg(test)]
-impl Passes {
-    fn named(&self, item: &str) -> &Pipe {
+impl Compiled {
+    fn named(&self, item: &str) -> &crate::lang::ast::Pipe {
         let (_, def) = crate::cli::passes::PIPELINES.iter().find(|(n, _)| *n == item).unwrap();
         self.body(def).unwrap_or_else(|| panic!("no {def}"))
     }
-    pub(crate) fn pipeline(&self) -> Pipe {
+    pub(crate) fn pipeline(&self) -> crate::lang::ast::Pipe {
         self.named("pipeline").clone()
     }
-    pub(crate) fn prepass(&self) -> Pipe {
+    pub(crate) fn prepass(&self) -> crate::lang::ast::Pipe {
         self.named("prepass").clone()
     }
-    pub(crate) fn polish(&self) -> Pipe {
+    pub(crate) fn polish(&self) -> crate::lang::ast::Pipe {
         self.named("polish").clone()
     }
-    pub(crate) fn rewrite(&self) -> Pipe {
+    pub(crate) fn rewrite(&self) -> crate::lang::ast::Pipe {
         self.named("rewrite").clone()
     }
-    pub(crate) fn simba(&self) -> Pipe {
+    pub(crate) fn simba(&self) -> crate::lang::ast::Pipe {
         self.named("simba").clone()
     }
 }
 
-thread_local! {
-    /// The passes of the run on this thread (`set_current`), the default ones until set.
-    static CURRENT: std::cell::RefCell<Option<std::rc::Rc<Passes>>> = const { std::cell::RefCell::new(None) };
-}
-
-/// The passes `set_current` last set on this thread.
-pub fn current() -> std::rc::Rc<Passes> {
-    CURRENT.with(|c| c.borrow_mut().get_or_insert_with(|| std::rc::Rc::new(Passes::default())).clone())
-}
-
-/// Makes `p` the passes of the runs on this thread that follow (`current`).
-pub fn set_current(p: &Passes) {
-    CURRENT.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.as_deref() != Some(p) {
-            *c = Some(std::rc::Rc::new(p.clone()));
-        }
-    });
+/// `p.prepass()` on `input` at width `w` (`signed` as in `linear_mba::Ctx`), after the program `p`.
+#[cfg(test)]
+pub(crate) fn prepass_of(p: &Compiled, input: crate::cand::Cand, w: u32, signed: Option<bool>) -> Result<Vec<crate::cand::Cand>, crate::lang::Error> {
+    crate::lang::run::within(p, || crate::lang::eval::run(&p.prepass(), vec![input.clone()], &crate::lang::eval::Env::with(p, w, signed, false)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::ast::Pipe;
+    use crate::lang::vars::get;
+    use crate::schedule::Step;
+    use crate::rust_vars::ITER_LIMIT;
     use crate::cli::passes::polish;
     use crate::lang::ast::show;
     use crate::lang::elab::parse;
@@ -215,6 +154,7 @@ mod tests {
 
     #[test]
     fn off_ends_with_its_scope() {
+        crate::passes::mba_names();
         let p = Passes::parse("off+=relate").unwrap();
         crate::lang::run::within(&p, || {
             assert!(is_off("relate") && is_off("semi_peel_shapes"), "the program runs first");
@@ -232,6 +172,7 @@ mod tests {
 
     #[test]
     fn top_level_assignments() {
+        crate::passes::mba_names();
         let p = Passes::parse("extra=5 split_runs=(extra + 1)*3 extra=6 off=relate,tfunc off+=simba off-=tfunc").unwrap();
         crate::lang::run::within(&p, || {
             assert!(is_off("relate") && is_off("simba") && !is_off("tfunc"));
@@ -265,6 +206,7 @@ mod tests {
 
     #[test]
     fn default_pipe_assigns_every_variable() {
+        crate::passes::mba_names();
         let p = Passes::default();
         let all = || (0..RUST_VARS).chain(p.globals.vars.iter().copied().filter(|i| *i >= RUST_VARS));
         let unset: Vec<&str> = crate::lang::run::within(&p, || all().filter(|&i| var(i).kind != VarKind::Pass && get(i) == INF).map(|i| var(i).name).collect());
@@ -277,6 +219,7 @@ mod tests {
 
     #[test]
     fn source_defines_every_variable_rust_reads() {
+        crate::passes::mba_names();
         let p = Passes::default();
         assert_eq!(p.undefined(), Vec::<String>::new(), "every name the Rust code reads is defined");
         let defined: Vec<&str> = p.globals.vars.iter().map(|i| var(*i).name).collect();
@@ -305,6 +248,7 @@ mod tests {
 
     #[test]
     fn caps_reject_larger_values() {
+        crate::passes::mba_names();
         assert_eq!(after_entry(&Passes::parse("max_leaves=5 max_wide_leaves=64").unwrap(), "max_leaves"), 5);
         let caps = [
             ("block_max_block", 5),
@@ -341,6 +285,7 @@ mod tests {
 
     #[test]
     fn any_number_of_globals() {
+        crate::passes::mba_names();
         let dir = std::env::temp_dir().join(format!("eggy1-globals-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("many.pipe");
@@ -350,12 +295,13 @@ mod tests {
         let p = Passes::parse(&format!("file={}", f.display())).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!([after_entry(&p, "many_g0"), after_entry(&p, "many_g150"), after_entry(&p, "many_g299")], [0, 150, 299]);
-        let r = crate::lang::run::prepass_of(&p, x(), 64, None).unwrap();
+        let r = prepass_of(&p, x(), 64, None).unwrap();
         assert_eq!(r[0].term().to_string(), x().term().to_string());
     }
 
     #[test]
     fn a_run_ends_the_bindings_made_in_it() {
+        crate::passes::mba_names();
         let t = || crate::cand::Cand::new("(Var \"x\")", "input");
         let plain = Passes::default();
         crate::lang::run::within(&plain, || {
@@ -367,6 +313,7 @@ mod tests {
 
     #[test]
     fn time_limit_zero_is_a_deadline() {
+        crate::passes::mba_names();
         let at = |spec: &str| crate::lang::run::within(&Passes::parse(spec).unwrap(), || (get(DEADLINE), epoch_ns()));
         assert_eq!(at("time_limit=inf").0, INF);
         let (deadline, now) = at("time_limit=0");
@@ -378,6 +325,7 @@ mod tests {
 
     #[test]
     fn spec_round_trip() {
+        crate::passes::mba_names();
         assert_eq!(Passes::parse("").unwrap(), Passes::default());
         let p = Passes::parse("pre-=halve_input,unified;polish=factor,push_not,factor extra=0 keep=3 prove_minimal=0").unwrap();
         assert!(after_entry(&p, "pre_unified") == 0 && after_entry(&p, "pre_halve_input") == 0 && after_entry(&p, "pre_no_wide") == 1);
@@ -508,6 +456,7 @@ times = extra + 1 # a new variable
 
     #[test]
     fn assignment_items_and_warnings() {
+        crate::passes::mba_names();
         let p = Passes::parse("prepass=lowbits | split_runs=4 | rewrite").unwrap();
         assert_eq!(p.prepass().to_string(), "lowbits | split_runs = 4 | rewrite");
         assert_eq!(p.program, Passes::default().program, "an assignment after | stays in the pipeline");
@@ -528,6 +477,7 @@ times = extra + 1 # a new variable
 
     #[test]
     fn def_items() {
+        crate::passes::mba_names();
         let d = Passes::default();
         for (name, def) in crate::cli::passes::PIPELINES {
             let short = Passes::parse(&format!("{name}=lowbits | tfunc")).unwrap();
@@ -548,6 +498,7 @@ times = extra + 1 # a new variable
 
     #[test]
     fn explicit_parameters() {
+        crate::passes::mba_names();
         let spec = "(def (f p:group->group g:group) g | p) (def (twice p g) (p (p g))) (def (big k g:group) (size (main g)) > k) prepass=(f rewrite) | t = id | u = (twice (relate rewrite) t) | (if (big 3) u id)";
         let p = Passes::parse(spec).unwrap();
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
@@ -557,6 +508,7 @@ times = extra + 1 # a new variable
 
     #[test]
     fn pipelines_that_give_a_number() {
+        crate::passes::mba_names();
         let spec = "(def (f) rewrite | main | size) (def (h g:group) g | lowbits | main | size > 3) (def @inline (k p:group->group g:group) g | p | (union id g)) prepass=split_runs = (rewrite | main | size) | n = (t = rewrite | main | size) | (if (n < f) (k (t | rewrite)) id) | (filter (h (lowbits | unshift)))";
         let p = Passes::parse(spec).unwrap();
         let s = p.to_string();
@@ -569,6 +521,7 @@ times = extra + 1 # a new variable
 
     #[test]
     fn def_parameters() {
+        crate::passes::mba_names();
         let spec = "(def (try_without p) (best 1 p (use_relate = 0 | p))) (def (hold r:group p:group->group) p | (union id r)) prepass=(try_without rewrite) | t = id | (hold t (lowbits | rewrite))";
         let p = Passes::parse(spec).unwrap();
         assert_eq!(p.prepass().to_string(), "(try_without rewrite) | t = id | (hold t (lowbits | rewrite))");
@@ -584,6 +537,7 @@ times = extra + 1 # a new variable
 
     #[test]
     fn numeric_parameters() {
+        crate::passes::mba_names();
         let spec = "(def (with_budget n p:group->group) rewrites = n | p) (def (if_small k p) (if ((size main) <= k) p id)) (def (g q:group->group) q | rewrite)             (def (f n) (if_small (n * 2) (g ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))             (def @inline (lim n p:group->group) split_runs = n | p) (def @inline (lim2 n p:group->group) (split_runs = n | p))             prepass=(f 3) | (lim inf id) | (lim2 ((size main) - 1) (with_budget 8 rewrite))";
         let p = Passes::parse(spec).unwrap();
         assert_eq!(p.prepass().to_string(), "(f 3) | (lim inf id) | (lim2 ((size main) - 1) (with_budget 8 rewrite))");

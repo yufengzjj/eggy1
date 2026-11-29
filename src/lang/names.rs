@@ -170,15 +170,15 @@ pub fn split(f: &str) -> (&str, &str) {
     f.split_once('.').unwrap_or(("", f))
 }
 
-/// `f` on the modules of the parse under way on this thread, else of the program
-/// `(import "mba")` the host reads first.
+/// `f` on the modules of the parse under way on this thread, else of the
+/// prelude.
 pub fn with<R>(f: impl FnOnce(&Space) -> R) -> R {
     if PARSED.with(|p| p.borrow().is_none()) {
-        std::sync::LazyLock::force(&super::host::DEFAULT);
+        super::source::prelude_names();
     }
     PARSED.with(|p| match p.borrow().as_ref() {
         Some(p) => f(&p.space),
-        None => f(&super::host::DEFAULT.0.globals.space),
+        None => f(&super::source::prelude_names().space),
     })
 }
 

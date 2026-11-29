@@ -8,12 +8,15 @@ pub mod known_bits;
 pub mod lang;
 pub mod linear_mba;
 pub mod passes;
+pub mod schedule;
 pub mod rust_vars;
 pub mod stats;
 mod poly_mba;
 mod lowbits;
 mod minimal;
 mod tfunc;
+#[cfg(test)]
+mod lang_tests;
 
 pub use crate::known_bits::{kz_add, kz_low, kz_mul, kz_shl, kz_shr};
 use crate::expr_convert::{egglog_to_infix, infix_to_egglog};
@@ -959,7 +962,7 @@ pub(crate) fn egglog_round(egg: &str, roots: &[&str]) -> Result<String, Error> {
     thread_local! {
         static RUNS: std::cell::RefCell<Vec<(String, String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
     }
-    let schedule = passes::current().egglog_schedule();
+    let schedule = schedule::current_command();
     let key = format!("{schedule}\n{lets}\n{s}\n{union}");
     let hit = |(e, k, _): &&(String, String, String)| e == egg && *k == key;
     if let Some(r) = RUNS.with(|c| c.borrow().iter().find(hit).map(|(_, _, r)| r.clone())) {
@@ -1024,7 +1027,7 @@ pub fn simplify(expr: &str, cli: &Cli) -> Result<String, String> {
 /// (`--passes time_limit=MS`).
 pub fn simplify_cut(expr: &str, cli: &Cli) -> Result<(String, bool), String> {
     let (passes, _, _) = cli::parse(cli, Some(&cli::statement(expr)))?;
-    match lang::execute(&passes, &[])? {
+    match passes.execute(&[])? {
         lang::Ran { value: Some(lang::Value::Text(t)), skipped } => Ok((t, skipped > 0)),
         _ => Err("the program gave no text".into()),
     }
@@ -1111,5 +1114,11 @@ impl Default for Cli {
             stats: false,
             expr: String::new(),
         }
+    }
+}
+
+impl From<Error> for lang::Error {
+    fn from(e: Error) -> lang::Error {
+        lang::Error(e.to_string())
     }
 }

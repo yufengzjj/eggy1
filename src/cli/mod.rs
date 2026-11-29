@@ -74,11 +74,12 @@ pub fn parse(cli: &Cli, statement: Option<&str>) -> Result<(Passes, Vec<String>,
     prog.read(&preamble)?;
     prog.passes.shown_from = prog.passes.program.len();
     prog.read(&spec)?;
-    schedule.into_iter().for_each(|edit| edit(&mut prog.passes.schedule));
     if let Some(s) = statement {
         prog.read(s)?;
     }
-    let (passes, warnings) = prog.finish()?;
+    let (compiled, warnings) = prog.finish()?;
+    let mut passes = Passes::new(compiled);
+    schedule.into_iter().for_each(|edit| edit(&mut passes.schedule));
     Ok((passes, warnings, [preamble, spec, statement.unwrap_or("").to_string()].concat()))
 }
 
