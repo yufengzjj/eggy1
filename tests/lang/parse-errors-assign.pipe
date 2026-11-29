@@ -1,6 +1,6 @@
 # Wrong assignments and old forms are errors that name the form to write.
 (import "default")
-(parse "x") | main | (if (size = 3) id)
+(parse "x") | main | (if (size = 3) id id)
 
 # expect error: an assignment is a step; compare with ==
 
@@ -12,7 +12,7 @@
 
 # ---
 (import "default")
-(parse "x") | main | (if size = 3 id)
+(parse "x") | main | (if size = 3 id id)
 
 # expect error: an assignment is a step; compare with ==
 
@@ -54,13 +54,13 @@
 
 # ---
 (import "default")
-(parse "x") | main | (if nope id)
+(parse "x") | main | (if nope id id)
 
 # expect error: unknown name nope in an expression
 
 # ---
 (import "default")
-(parse "x") | main | (if same id)
+(parse "x") | main | (if same id id)
 
 # expect error: same needs parentheses: (same ...); (same r:term? t:term) num
 
@@ -108,7 +108,7 @@
 
 # ---
 (import "default")
-(parse "x") | main | (if true id)
+(parse "x") | main | (if true id id)
 
 # expect error: unknown name true in an expression
 
@@ -138,7 +138,7 @@
 
 # ---
 (import "default")
-(parse "x") | main | (if (prove-minimal) id)
+(parse "x") | main | (if (prove-minimal) id id)
 
 # expect error: unknown name prove in an expression
 
@@ -162,13 +162,13 @@
 
 # ---
 (import "default")
-(parse "x") | main | (save keep)
+(parse "x") | main | keep = id
 
-# expect error: keep is a variable that holds a number, so it cannot name a group variable
+# expect error: keep is a variable that holds a number, so it cannot be bound to a group: id gives a group
 
 # ---
 (import "default")
-(parse "x") | main | (if (same (main relate)) id)
+(parse "x") | main | (if (same (main relate)) id id)
 
 # expect error: relate is a variable that holds a number, so it cannot name a group variable
 

@@ -29,13 +29,13 @@
 
 # ---
 (import "default")
-(def (f k:num) (if ((size main) <= k) lowbits))
+(def (f k:num) (if ((size main) <= k) lowbits id))
 (print f)
 
 # expect stderr: (f k:num g:group) group
 
 # ---
 (import "default")
-(def (f k:num) (if (size <= k) lowbits))
+(def (f k:num) (if (size <= k) lowbits id))
 
 # expect error: f: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))

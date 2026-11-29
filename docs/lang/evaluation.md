@@ -96,7 +96,7 @@ t = (parse "x + 0")
   (parse "x") | f      # 警告 f: (parse "y") does not use its input; ...，给出 y
   ```
 
-  管线开头、`(save R)` 之后（它存下了这个值）、读了这个值的赋值或 `print` 之后（`main | (print size) | (parse "y")`）不警告；程序顶层的语句不做警告检查。
+  管线开头、读了这个值的赋值（`R = id`）或 `print` 之后（`main | (print size) | (parse "y")`）不警告；程序顶层的语句不做警告检查。
 
 - **接不上时报类型错误**，写出两边。下一步要的输入类型和这个值的类型对不上：
 
@@ -200,7 +200,7 @@ t = ((parse "x + 0") | (union id (parse "y")))
 
 ## 5. 表达式里的隐式输入
 
-表达式在执行到它的那一刻、对这一步的输入求值。表达式里少写了输入的函数取这一步的输入：`(if ((size main) <= 3) p)` 里的 `main` 是这一步输入的第一个元素。数值参数（`best` 的个数，`def` 的数值参数，如 `fix`、`wins` 的次数）在调用处、对调用时的输入求一次值。
+表达式在执行到它的那一刻、对这一步的输入求值。表达式里少写了输入的函数取这一步的输入：`(if ((size main) <= 3) p id)` 里的 `main` 是这一步输入的第一个元素。数值参数（`best` 的个数，`def` 的数值参数，如 `fix`、`wins` 的次数）在调用处、对调用时的输入求一次值。
 
 写在函数类型参数里的表达式，是以隐式输入为参数的函数，输入由接它的函数给：
 
@@ -210,13 +210,13 @@ t = ((parse "x + 0") | (union id (parse "y")))
 ```
 t = ((parse "x + y") | (union id (parse "x")))
 (print (t | (filter (size <= 1)) | main | size))                      # 1
-(print (t | (if (any (size <= 1)) (filter (size > 1))) | main | size))  # 3
-t | main | (if (size > 1) (print "one term after main"))               # 写 one term after main
+(print (t | (if (any (size <= 1)) (filter (size > 1)) id) | main | size))  # 3
+t | main | (if (size > 1) (print "one term after main") id)               # 写 one term after main
 ```
 
 ```
 t = ((parse "x + y") | (union id (parse "x")))
-t | (if (size > 1) empty)    # size takes t:term and gives num; its input here is a group ...
+t | (if (size > 1) empty id)    # size takes t:term and gives num; its input here is a group ...
 ```
 
 函数体是读隐式输入的表达式的 `def`（`(def (under k) size <= k)`），像内置的数值函数那样取输入，见《[函数定义](functions.md)》 第 8 节。
@@ -288,8 +288,8 @@ t | (if (size > 1) empty)    # size takes t:term and gives num; its input here i
 **规则**：每一步都求值。写出的参数从左往右填参数，这一步的输入填最后一个参数；填不满时，这一步的值是剩下的参数组成的**函数值**，剩下的参数保持原来的顺序。这个值照常往下传，只有下一步接不上时才报错。
 
 - `(def (f1 x:num p:group->group g:group) g | p | (print x))`：`a | (f1 3)` 里 3 填 `x`，`a` 填 `g`，给出 `(group->group)->group`；`a | f1` 给出 `num->(group->group)->group`；顶层开头没有输入时 `(f1 3)` 给出 `(group->group)->group->group`（两个参数 `group->group` 和 `group`，给出 `group`）。
-- 内置函数一样：`(parse "x") | (fix 2)` 是 `(group->group)->group`；`(if mixed)` 少了 `a`，可选的 `b` 不写就是不写，给出 `(group->group)->group`。
-- 内置函数按名字读的组参数（`(save r)` 的 `r`）、`TYPE...` 的参数在解析时就要写出，不能留给函数值；少写它们仍按个数报错。表达式的位置（数值函数的参数、条件）不做部分应用。
+- 内置函数一样：`(parse "x") | (fix 2)` 是 `(group->group)->group`；`(if mixed)` 少了 `a` 和 `b`，给出 `(group->group)->(group->group)->group`。
+- 内置函数按名字读的组参数（`(label r)` 的 `r`）、`TYPE...` 的参数在解析时就要写出，不能留给函数值；少写它们仍按个数报错。表达式的位置（数值函数的参数、条件）不做部分应用。
 - 管线可以以函数值结束（顶层语句、括号里的管线、`def` 的函数体），程序的值也可以是函数值；函数值只能存进写了类型的局部变量（`k:(group->group)->group = ((parse "x") | (fix 2))`）。
 
 **函数类型**有任意个参数，每个参数可以是数、项、组、文本、元组或函数，结果可以是这些或 `term?`：`num->(group->group)->group`、`text->group`、`(num, num)->num`、`(text->group)->group`。参数的个数是类型的一部分：`A->B->C` 取 `A` 和 `B` 两个参数，给出 `C`；结果是函数时写在括号里，`A->(B->C)` 只取 `A`，给出 `B->C` 的函数值。两者是不同的类型，不能互相给。

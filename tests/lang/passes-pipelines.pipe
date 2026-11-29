@@ -20,7 +20,7 @@
 
 # ---
 (import "default")
-(def (pipeline) (fix restarts (prepass prepass_steps) | egglog | (polish polish_steps)))
+(def (pipeline) (fix restarts ((prepass prepass_steps) | (egglog "round") | (polish polish_steps))))
 
 # ---
 (import "default")
@@ -32,7 +32,7 @@
 
 # ---
 (import "default")
-(def (polish_steps) (if (mixed main) reprint))
+(def (polish_steps) (if (mixed main) reprint id))
 
 # ---
 (import "default")
@@ -63,7 +63,7 @@ keep = 1
 
 # ---
 (import "default")
-(def (prepass_steps) (if (nope >= 1) id))
+(def (prepass_steps) (if (nope >= 1) id id))
 
 # expect error: unknown name nope in an expression
 
@@ -75,7 +75,7 @@ keep = 1
 
 # ---
 (import "default")
-(def (prepass_steps) (if (mul >= x) id))
+(def (prepass_steps) (if (mul >= x) id id))
 
 # expect error: unknown name x in an expression
 
@@ -99,9 +99,9 @@ keep = 1
 
 # ---
 (import "default")
-(def (prepass_steps) (save))
+(def (prepass_steps) (label))
 
-# expect error: save takes 2 arguments; | gives the last: (save r:group g:group) group
+# expect error: label takes 2 arguments; | gives the last: (label r:group g:group) group
 
 # ---
 (import "default")
@@ -148,7 +148,7 @@ keep = 1
 
 # ---
 (import "default")
-(def (prepass_steps) main | (if (size-x > 1) id))
+(def (prepass_steps) main | (if (size-x > 1) id id))
 
 # expect error: unknown name x in an expression
 
@@ -166,7 +166,7 @@ keep = 1
 
 # ---
 (import "default")
-(def (pipeline) (if true id))
+(def (pipeline) (if true id id))
 
 # expect error: unknown name true in an expression
 
@@ -178,7 +178,7 @@ keep = 1
 
 # ---
 (import "default")
-(def (prepass_steps) rewrite | (if (mixed main) time_limit = 100) | (relate rewrite))
+(def (prepass_steps) rewrite | (if (mixed main) time_limit = 100 id) | (relate rewrite))
 
 # ---
 (import "default")
@@ -206,9 +206,9 @@ keep = 1
 
 # ---
 (import "default")
-(def (prepass_steps) save/t)
+(def (prepass_steps) label/t)
 
-# expect error: save needs parentheses: (save ...); (save r:group g:group) group
+# expect error: label needs parentheses: (label ...); (label r:group g:group) group
 
 # ---
 (import "default")
@@ -242,7 +242,7 @@ keep = 1
 
 # ---
 (import "default")
-(def (pipeline) (if nope id))
+(def (pipeline) (if nope id id))
 
 # expect error: unknown name nope in an expression
 
@@ -250,7 +250,7 @@ keep = 1
 (import "default")
 (def (pipeline) (if mixed id id id))
 
-# expect error: if takes 3 or 4 arguments; | gives the last: (if c:group->num a:group->group b:group->group? g:group) group
+# expect error: if takes 4 arguments; | gives the last: (if c:group->num a:group->group b:group->group g:group) group
 
 # ---
 (import "default")

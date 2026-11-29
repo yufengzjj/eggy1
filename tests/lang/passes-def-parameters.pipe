@@ -1,12 +1,12 @@
 # Parameters of definitions: their uses, arguments at calls, errors and warnings.
 (import "default")
 (def (f a:group->group b:group->group) a | b)
-(def (prepass_steps) (save t) | (f t t))
+(def (prepass_steps) (t = id) | (f t t))
 
 # ---
 (import "default")
-(def (f p:group->group) (save t) | p | t)
-(def (prepass_steps) (save t) | (f (t | rewrite)))
+(def (f p:group->group) (t = id) | p | t)
+(def (prepass_steps) (t = id) | (f (t | rewrite)))
 
 # expect warning: f: t does not use its input; the value of the step before is dropped
 
@@ -17,8 +17,8 @@
 
 # ---
 (import "default")
-(def (f r) (if ((size (main r)) > 1 && (same (main r) main)) id) | (label r))
-(def (prepass_steps) (save t) | (f t))
+(def (f r) (if ((size (main r)) > 1 && (same (main r) main)) id id) | (label r))
+(def (prepass_steps) (t = id) | (f t))
 
 # ---
 (import "default")
@@ -40,7 +40,7 @@
 
 # ---
 (import "default")
-(def (g) (if (size <= n) id))
+(def (g) (if (size <= n) id id))
 (def (f n) (fix n g))
 
 # expect error: unknown name n in an expression
@@ -92,14 +92,14 @@
 (def (f n) (fix n id))
 (def (prepass_steps) (f ((size (main t)) + 1)))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
+# expect error: prepass_steps reads group variable t before it is bound (t = ...)
 
 # ---
 (import "default")
 (def @inline (f n) (filter (same (main t))) | (fix n id))
 (def (prepass_steps) (f 1))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
+# expect error: prepass_steps reads group variable t before it is bound (t = ...)
 
 # ---
 (import "default")
@@ -107,7 +107,7 @@
 (def @inline (i n) (k t) | (fix n id))
 (def (prepass_steps) (i 1))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
+# expect error: prepass_steps reads group variable t before it is bound (t = ...)
 
 # ---
 (import "default")
@@ -213,7 +213,7 @@
 # ---
 (import "default")
 (def (f p:group->group) p)
-(def (prepass_steps) (if f id))
+(def (prepass_steps) (if f id id))
 
 # expect error: f gives a group, not a number: (f p:group->group g:group) group; an expression reads variables and number functions
 
@@ -229,18 +229,18 @@
 (def (f r:group) r)
 (def (prepass_steps) (f t))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
+# expect error: prepass_steps reads group variable t before it is bound (t = ...)
 
 # ---
 (import "default")
 (def (f a:group b:group) a | b)
-(def (prepass_steps) (save t) | (f t u))
+(def (prepass_steps) (t = id) | (f t u))
 
-# expect error: prepass_steps reads group variable u before it is bound (u = ... or (save u))
+# expect error: prepass_steps reads group variable u before it is bound (u = ...)
 
 # ---
 (import "default")
-(def (f a) (save a))
+(def (f a) (a = id))
 
 # expect error: parameter a cannot be assigned
 
@@ -255,11 +255,11 @@
 (def (f p:group->group) id | p)
 (def (prepass_steps) (f (filter (same (main t)))))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
+# expect error: prepass_steps reads group variable t before it is bound (t = ...)
 
 # ---
 (import "default")
-(def (f p:group->group) (save t) | p)
+(def (f p:group->group) (t = id) | p)
 (def (prepass_steps) (f id))
 
 # expect warning: f: group variable t is bound and never read
@@ -282,7 +282,7 @@
 
 # ---
 (import "default")
-(def @inline (f n) (save s) | (fix n id))
+(def @inline (f n) (s = id) | (fix n id))
 (def (prepass_steps) (f 2) | rewrite)
 
 # expect warning: prepass_steps: group variable s is bound and never read

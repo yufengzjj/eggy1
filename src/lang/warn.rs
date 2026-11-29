@@ -6,8 +6,8 @@ use super::host::{Passes, RUST_VARS};
 use super::vars::{parsing, var, var_names};
 
 impl Passes {
-    /// Parts of the pipelines that do nothing: a `(save R)` never read in its pipeline or
-    /// saved over before any read on every path, an assignment (also `(on NAME)`, `(off
+    /// Parts of the pipelines that do nothing: a group variable never read in its pipeline or
+    /// bound again before any read on every path, an assignment (also `(on NAME)`, `(off
     /// NAME)`) that ends its sequence, and one assigned again in its sequence before any
     /// read of it or any other step.
     pub fn warnings(&self) -> Vec<String> {

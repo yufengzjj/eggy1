@@ -2,92 +2,92 @@
 (import "default")
 (def (prepass_steps) (filter (same (main x))))
 
-# expect error: prepass_steps reads group variable x before it is bound (x = ... or (save x))
+# expect error: prepass_steps reads group variable x before it is bound (x = ...)
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | (filter (same (main u))))
+(def (prepass_steps) (t = id) | (filter (same (main u))))
 
-# expect error: prepass_steps reads group variable u before it is bound (u = ... or (save u))
-
-# ---
-(import "default")
-(def (prepass_steps) (filter (same (main t))) | (save t))
-
-# expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
-
-# ---
-(import "default")
-(def (polish_steps) (filter (size < (size (main t)))))
-
-# expect error: polish_steps reads group variable t before it is bound (t = ... or (save t))
-
-# ---
-(import "default")
-(def (rewrite) (if (same (main t) main) id))
-
-# expect error: rewrite reads group variable t before it is bound (t = ... or (save t))
-
-# ---
-(import "default")
-(def (prepass_steps) (if (mixed main) (save t)) | (label u))
-
-# expect error: prepass_steps reads group variable u before it is bound (u = ... or (save u))
-
-# ---
-(import "default")
-(def (pipeline) (retry ((size main) < (size (main t))) id (save t)))
-
-# expect error: pipeline reads group variable t before it is bound (t = ... or (save t))
-
-# ---
-(import "default")
-(def (prepass_steps) t = (filter (same (main t))))
-
-# expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
-
-# ---
-(import "default")
-(def (prepass_steps) t = u | t)
-
-# expect error: prepass_steps reads group variable u before it is bound (u = ... or (save u))
+# expect error: prepass_steps reads group variable u before it is bound (u = ...)
 
 # ---
 (import "default")
 (def (prepass_steps) (filter (same (main t))) | t = id)
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
+# expect error: prepass_steps reads group variable t before it is bound (t = ...)
+
+# ---
+(import "default")
+(def (polish_steps) (filter (size < (size (main t)))))
+
+# expect error: polish_steps reads group variable t before it is bound (t = ...)
+
+# ---
+(import "default")
+(def (rewrite) (if (same (main t) main) id id))
+
+# expect error: rewrite reads group variable t before it is bound (t = ...)
+
+# ---
+(import "default")
+(def (prepass_steps) (if (mixed main) (t = id) id) | (label u))
+
+# expect error: prepass_steps reads group variable u before it is bound (u = ...)
+
+# ---
+(import "default")
+(def (pipeline) (retry ((size main) < (size (main t))) id (t = id)))
+
+# expect error: pipeline reads group variable t before it is bound (t = ...)
+
+# ---
+(import "default")
+(def (prepass_steps) t = (filter (same (main t))))
+
+# expect error: prepass_steps reads group variable t before it is bound (t = ...)
+
+# ---
+(import "default")
+(def (prepass_steps) t = u | t)
+
+# expect error: prepass_steps reads group variable u before it is bound (u = ...)
+
+# ---
+(import "default")
+(def (prepass_steps) (filter (same (main t))) | t = id)
+
+# expect error: prepass_steps reads group variable t before it is bound (t = ...)
 
 # ---
 (import "default")
 (def (prepass_steps) t = (u = id) | u | (filter (same (main v))))
 
-# expect error: prepass_steps reads group variable v before it is bound (v = ... or (save v))
+# expect error: prepass_steps reads group variable v before it is bound (v = ...)
 
 # ---
 (import "default")
 (def (f) t = id)
 (def (prepass_steps) f | (filter (same (main t))))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
+# expect error: prepass_steps reads group variable t before it is bound (t = ...)
 
 # ---
 (import "default")
-(def (prepass_steps) (if (mixed main) (save t)) | t)
+(def (prepass_steps) (if (mixed main) (t = id) id) | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
-(def (prepass_steps) (fix 3 (union (filter (same (main t))) id) | (save t)))
+(def (prepass_steps) (fix 3 ((union (filter (same (main t))) id) | t = id)))
 
 # ---
 (import "default")
-(def (pipeline) (retry ((size main) < (size (main t))) (save t) t))
+(def (pipeline) (retry ((size main) < (size (main t))) (t = id) t))
 
 # ---
 (import "default")
-(def (prepass_steps) (best (size (main t)) (save t) id))
+(def (prepass_steps) (best (size (main t)) (t = id) id))
 
 # ---
 (import "default")
@@ -111,7 +111,7 @@
 (import "default")
 (def @inline (foo) rewrite)
 (def @inline (bar) lowbits)
-(def (prepass_steps) bar | (save t) | (save q) | t | ((off relate) | (save x) | id) | (rewrite | (off relate)))
+(def (prepass_steps) bar | t = id | q = id | t | ((off relate) | x = id | id) | (rewrite | (off relate)))
 
 # expect warning: (def @inline (foo) ...) is never used: it runs only where a later item calls it
 # expect warning: prepass_steps: group variable q is bound and never read
@@ -120,7 +120,7 @@
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | rewrite | (save t) | t)
+(def (prepass_steps) (t = id) | rewrite | t = id | t)
 
 # expect warning: prepass_steps: group variable t is bound again before its value is read
 
@@ -139,34 +139,34 @@
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | (if (mixed main) (save t)) | t)
+(def (prepass_steps) (t = id) | (if (mixed main) (t = id) id) | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | (cand pre_unified "unified" (save t)) | t)
+(def (prepass_steps) (t = id) | (cand pre_unified "unified" (t = id)) | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
-(def (prepass_steps) (fix 3 (save t) | rewrite) | t)
+(def (prepass_steps) (fix 3 ((t = id) | rewrite)) | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | (filter (size < (size (main t)))) | (save t) | t)
+(def (prepass_steps) (t = id) | (filter (size < (size (main t)))) | t = id | t)
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | (first rewrite (save t)) | t)
+(def (prepass_steps) (t = id) | (first rewrite (t = id)) | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
-(def (prepass_steps) (if (mixed main) (save t) (save t)) | t)
+(def (prepass_steps) (if (mixed main) (t = id) (t = id)) | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped

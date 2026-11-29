@@ -49,6 +49,17 @@ fn starts_item(t: Option<&Tok>) -> bool {
     matches!(t, Some(Tok::Num(_) | Tok::Str(_) | Tok::Name(_) | Tok::Not | Tok::Open))
 }
 
+/// The pipeline `p` in parentheses opened at token `at`: items side by side before its first
+/// `|` are a call of their own, `(f x | g)` is `((f x) | g)`.
+fn call_first(mut p: Pipeline<'_>, at: usize) -> Pipeline<'_> {
+    if p.stages.len() > 1 && p.stages[0].items.len() > 1 {
+        let s = p.stages[0].clone();
+        let end = s.end;
+        p.stages[0] = Stage { items: vec![Syn { node: Node::Paren(Pipeline { stages: vec![s] }), at, end }], end };
+    }
+    p
+}
+
 fn arith(c: char) -> &'static str {
     match c {
         '+' => "+",
@@ -256,7 +267,7 @@ impl<'t> Reader<'t> {
                 }
                 Node::Tuple(ps)
             }
-            Some(Tok::Close) => Node::Paren(first),
+            Some(Tok::Close) => Node::Paren(call_first(first, at)),
             t => return Err(format!("expected ), found {}", show_tok(t))),
         };
         self.at += 1;
@@ -329,5 +340,177 @@ impl<'t> Reader<'t> {
             _ => return Err(format!("expected (def (NAME ...) body): {s}")),
         };
         Ok(Head { kind, name, params, types, timed })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::ast::{Fun, Head as Applied, Pipe, Slot, is_input};
+    use crate::lang::lexer::lex;
+    use crate::lang::source::{Program, items_of, top_assignment};
+    use crate::lang::vars::var;
+
+    /// How a program divides into steps, calls and arguments, without what the items are.
+    #[derive(Debug, PartialEq)]
+    enum Shape {
+        /// A name; `N`, `S` and `E` for a number, a text and an expression.
+        Leaf(String),
+        /// Items side by side in parentheses: the function and its arguments.
+        Call(Vec<Shape>),
+        Steps(Vec<Shape>),
+        Tuple(Vec<Shape>),
+        Assign(String, Box<Shape>),
+    }
+
+    fn leaf(s: &str) -> Shape {
+        Shape::Leaf(s.into())
+    }
+
+    fn call(mut xs: Vec<Shape>) -> Shape {
+        if xs.len() == 1 { xs.pop().unwrap() } else { Shape::Call(xs) }
+    }
+
+    /// The steps `ss` of a pipeline: a call or a name after a step other than an assignment
+    /// takes that step as its last argument, since `g | (f x)` is the call `(f x g)`.
+    fn steps(ss: impl IntoIterator<Item = Shape>) -> Shape {
+        let mut out: Vec<Shape> = Vec::new();
+        for s in ss {
+            let given = out.last().is_some_and(|l| !matches!(l, Shape::Assign(..)));
+            match s {
+                Shape::Call(mut xs) if given => {
+                    xs.push(out.pop().unwrap());
+                    out.push(Shape::Call(xs));
+                }
+                Shape::Leaf(n) if given && !matches!(n.as_str(), "N" | "S" | "E") => {
+                    let input = out.pop().unwrap();
+                    out.push(Shape::Call(vec![Shape::Leaf(n), input]));
+                }
+                s => out.push(s),
+            }
+        }
+        if out.len() == 1 { out.pop().unwrap() } else { Shape::Steps(out) }
+    }
+
+    fn written(p: &Pipeline) -> Shape {
+        steps(p.stages.iter().map(|s| call(s.items.iter().map(item).collect())))
+    }
+
+    fn item(x: &Syn) -> Shape {
+        match &x.node {
+            Node::Num(_) => leaf("N"),
+            Node::Name("inf" | "none") => leaf("N"),
+            Node::Str(_) => leaf("S"),
+            Node::Name(n) => leaf(n),
+            Node::Not(_) | Node::Op(..) | Node::And(_) | Node::Or(_) => leaf("E"),
+            Node::Paren(p) => written(p),
+            Node::Tuple(ps) => Shape::Tuple(ps.iter().map(written).collect()),
+            Node::Assign(lhs, rhs) => {
+                let n = match lhs {
+                    Lhs::Name(n) | Lhs::Typed(n, _) => n.to_string(),
+                    Lhs::Names(ns) => ns.join(","),
+                };
+                Shape::Assign(n, Box::new(item(rhs)))
+            }
+        }
+    }
+
+    fn slot(s: &Slot) -> String {
+        match s {
+            Slot::Global(i) => var(*i).name.to_string(),
+            Slot::Local(n, _) | Slot::Param(_, n) => n.clone(),
+            Slot::Given(k) => format!("#{k}"),
+        }
+    }
+
+    /// The division the elaborated `p` holds: what a call, a sequence or a binding is applied
+    /// to, as written.
+    fn built(p: &Pipe) -> Shape {
+        let applied = |f: &str, args: &[Pipe]| call(std::iter::once(leaf(f)).chain(args.iter().map(built)).collect());
+        match p {
+            Pipe::Num(_) => leaf("N"),
+            Pipe::Text(_) => leaf("S"),
+            Pipe::Name(n) => leaf(n),
+            Pipe::Var(s) => leaf(&slot(s)),
+            Pipe::App(Fun::Op(..), _) => leaf("E"),
+            Pipe::App(Fun::Builtin(b), args) => applied(b.name, args),
+            Pipe::App(Fun::Def(c), args) => applied(&c.def.name, args),
+            Pipe::Seq(ps) => steps(ps.iter().map(built)),
+            Pipe::Bind(s, rhs) => Shape::Assign(slot(s), Box::new(built(rhs))),
+            Pipe::Expanded(m) => applied(m.head, &m.args),
+            Pipe::FnValue(q) => built(q),
+            Pipe::Tuple(ps) => Shape::Tuple(ps.iter().map(|(q, _)| built(q)).collect()),
+            Pipe::Index(q, _) if is_input(q) => call(vec![leaf("index"), leaf("N")]),
+            Pipe::Index(q, _) => call(vec![leaf("index"), leaf("N"), built(q)]),
+            Pipe::Unpack(ss, q) => Shape::Assign(ss.iter().map(slot).collect::<Vec<_>>().join(","), Box::new(built(q))),
+            Pipe::Apply(a) => match &a.head {
+                Applied::Call { written, .. } => built(written),
+                Applied::Value(f, args) => call(std::iter::once(built(f)).chain(args.iter().map(|(q, _)| built(q))).collect()),
+            },
+        }
+    }
+
+    /// Where `text` reads, the division of its definitions' bodies and of its top-level
+    /// statements as the reader gives it, against the one the elaborated program holds;
+    /// whether it reads.
+    fn compare(what: &str, text: &str) -> bool {
+        let mut prog = Program::new();
+        if prog.read(text).is_err() {
+            return false;
+        }
+        let mut last = std::collections::BTreeMap::new();
+        let mut tops = Vec::new();
+        for (_, it) in items_of(text).unwrap() {
+            let toks = lex(&it).unwrap();
+            if it.starts_with("(def") {
+                let d = definition(&toks, &it).unwrap();
+                last.insert(d.head.name.clone(), written(&d.body));
+            } else if !it.starts_with("(import") {
+                let p = statement(&toks).unwrap();
+                // A whole item `NAME = VALUE` defines `NAME`, and a later one replaces it in place.
+                if top_assignment(&it).is_none() || p.stages.len() > 1 {
+                    tops.extend(p.stages.iter().map(|s| call(s.items.iter().map(item).collect())));
+                }
+            }
+        }
+        for (name, want) in &last {
+            let named = &prog.defs()[name];
+            let got = match &named.def {
+                Some(d) => built(d.value.as_ref().unwrap_or(&d.body)),
+                None => built(&named.pipe),
+            };
+            assert_eq!(&got, want, "{what}: def {name}");
+        }
+        let program = &prog.passes.program[prog.passes.defaults..];
+        let got = steps(program.iter().filter(|t| !t.defines).map(|t| built(&t.pipe)));
+        assert_eq!(got, steps(tops), "{what}: the top-level statements");
+        true
+    }
+
+    #[test]
+    fn elaboration_keeps_the_division_the_reader_gives() {
+        assert!(compare("src/default.pipe", include_str!("../default.pipe")));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lang");
+        let mut read = 0;
+        for f in std::fs::read_dir(dir).unwrap() {
+            let path = f.unwrap().path();
+            if path.extension().is_none_or(|e| e != "pipe") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut part = String::new();
+            let mut n = 1;
+            for line in text.lines().chain(["# ---"]) {
+                if line.trim_end() == "# ---" {
+                    read += usize::from(compare(&format!("{} [{n}]", path.display()), &part));
+                    part.clear();
+                    n += 1;
+                } else {
+                    part.push_str(line);
+                    part.push('\n');
+                }
+            }
+        }
+        assert!(read > 300, "{read} programs read");
     }
 }

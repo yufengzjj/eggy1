@@ -1,7 +1,7 @@
 # An @inline call is written, printed and checked as written, whatever runs it.
 (import "default")
 (def @inline (two r:group p:group->group) p | (union id r))
-(def (k) (save r) | (two r rewrite) | split_runs = ((two r rewrite) | (filter !(same (main r))) | main | size))
+(def (k) (r = id) | (two r rewrite) | split_runs = ((two r rewrite) | (filter !(same (main r))) | main | size))
 (parse "x + 0") | k
 
 # expect warning: k: split_runs = ((two r rewrite) | (filter !(same (main r))) | main | size) ends its sequence and changes nothing
@@ -12,7 +12,7 @@
 # binds the variable again before the body reads it.
 (import "default")
 (def @inline (two r:group p:group->group) p | (union id r))
-(parse "x + 0") | (save r) | rewrite | (two r (r = empty | id)) | (print r)
+(parse "x + 0") | r = id | rewrite | (two r (r = empty | id)) | (print r)
 
 # expect stderr: 
 # expect value: group [(Var "x"), (Add (Var "x") (Num 0))]

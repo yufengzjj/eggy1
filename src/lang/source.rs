@@ -198,42 +198,10 @@ impl Passes {
         }
     }
 
-    /// The items of a program's text applied in turn: forms `(def ...)` and `(import "PATH")`,
-    /// `NAME = VALUE` items (`assign_top`) and statements, each ending at the end of a line
-    /// outside parentheses that does not end in `|` and is not followed by a line that starts
-    /// with `|`; `#` starts a comment to the end of the line. `lines` puts the line number
+    /// The items of a program's text (`items_of`) applied in turn. `lines` puts the line number
     /// before an error.
     pub(crate) fn apply_source(&mut self, text: &str, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
-        let (mut form, mut depth, mut start) = (String::new(), 0i32, 0);
-        let mut items: Vec<(usize, String)> = Vec::new();
-        let all: Vec<&str> = text.lines().collect();
-        // The code of the next line with any, which continues an item when it starts with `|`.
-        let next_code = |n: usize| all[n + 1..].iter().map(|l| code_part(l).trim()).find(|c| !c.is_empty());
-        for (n, line) in all.iter().enumerate() {
-            let code = code_part(line).trim_end();
-            if depth == 0 && code.trim().is_empty() && form.is_empty() {
-                continue;
-            }
-            if depth == 0 && form.is_empty() {
-                start = n + 1;
-            }
-            depth += depth_of(code);
-            if form.is_empty() {
-                form.push_str(code.trim());
-            } else {
-                form.push('\n');
-                form.push_str(code);
-            }
-            if depth > 0 || form.ends_with('|') || next_code(n).is_some_and(|c| c.starts_with('|')) {
-                continue;
-            }
-            items.push((start, std::mem::take(&mut form)));
-            depth = 0;
-        }
-        if !form.is_empty() {
-            lex(&form)?;
-            return Err(format!("line {start}: unclosed form: {form}"));
-        }
+        let items = items_of(text)?;
         let mut lexed = vec![None; items.len()];
         let ahead = Passes::called_ahead(&items, &mut lexed, defs);
         if ahead.is_empty() {
@@ -455,6 +423,44 @@ static PRELUDE: std::sync::LazyLock<Defs> = std::sync::LazyLock::new(|| {
     assert!(passes.defs.iter().all(|d| d.inline) && passes.program.is_empty(), "the prelude only defines @inline functions");
     defs
 });
+
+/// The items of a program's text and the lines they start at: forms `(def ...)` and
+/// `(import "PATH")`, `NAME = VALUE` items and statements, each ending at the end of a line
+/// outside parentheses that does not end in `|` and is not followed by a line that starts with
+/// `|`; `#` starts a comment to the end of the line.
+pub(crate) fn items_of(text: &str) -> Result<Vec<(usize, String)>, String> {
+    let (mut form, mut depth, mut start) = (String::new(), 0i32, 0);
+    let mut items: Vec<(usize, String)> = Vec::new();
+    let all: Vec<&str> = text.lines().collect();
+    // The code of the next line with any, which continues an item when it starts with `|`.
+    let next_code = |n: usize| all[n + 1..].iter().map(|l| code_part(l).trim()).find(|c| !c.is_empty());
+    for (n, line) in all.iter().enumerate() {
+        let code = code_part(line).trim_end();
+        if depth == 0 && code.trim().is_empty() && form.is_empty() {
+            continue;
+        }
+        if depth == 0 && form.is_empty() {
+            start = n + 1;
+        }
+        depth += depth_of(code);
+        if form.is_empty() {
+            form.push_str(code.trim());
+        } else {
+            form.push('\n');
+            form.push_str(code);
+        }
+        if depth > 0 || form.ends_with('|') || next_code(n).is_some_and(|c| c.starts_with('|')) {
+            continue;
+        }
+        items.push((start, std::mem::take(&mut form)));
+        depth = 0;
+    }
+    if !form.is_empty() {
+        lex(&form)?;
+        return Err(format!("line {start}: unclosed form: {form}"));
+    }
+    Ok(items)
+}
 
 /// The names the prelude defines.
 pub fn prelude() -> Defs {

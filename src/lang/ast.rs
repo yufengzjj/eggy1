@@ -4,7 +4,7 @@
 use super::builtins::Operator;
 use super::defs::Call;
 use super::lexer::quoted;
-use super::types::{Param, Rep, Ty};
+use super::types::{Param, Ty};
 use super::vars::{INF, var};
 use std::fmt;
 
@@ -17,16 +17,15 @@ use std::fmt;
 pub enum Pipe {
     /// A number; `INF` is `inf`.
     Num(u64),
-    /// The group variable a built-in binds or reads (`(save t)`, `(label t)`), or a switch name
+    /// The group variable a built-in binds or reads (`(label t)`), or a switch name
     /// of `on`/`off`.
     Name(String),
     /// A string literal (`text`), its escapes read.
     Text(String),
     /// A read of a variable or parameter.
     Var(Slot),
-    /// A function applied to its arguments in the order of its parameters. For a built-in,
-    /// an optional one not written is left out, except the second branch of `if`, which is
-    /// `id`; for a function that gives a number, the input written follows the arguments
+    /// A function applied to its arguments in the order of its parameters; for a function
+    /// that gives a number, the input written follows the arguments
     /// (`(minimal g)`, `(size (main g))`; `builtins::Builtin::input_at`). Written without the
     /// arguments it is a function value (`print`).
     App(Fun, std::sync::Arc<[Pipe]>),
@@ -502,34 +501,16 @@ pub(crate) fn stage(p: &Pipe) -> String {
     }
 }
 
+/// A pipeline argument of a call: a stage, an assignment in parentheses.
+fn arg_stage(p: &Pipe) -> String {
+    match p {
+        Pipe::Bind(..) => format!("({})", show(p)),
+        _ => stage(p),
+    }
+}
+
 pub(crate) fn form(head: &str, args: &[String]) -> String {
     format!("({head} {})", args.join(" "))
-}
-
-/// The arguments of a step `b` applied to `args` as written: each pipeline (`true`) or other
-/// argument (`false`) and, for a pipeline, whether it is written as a stage (one of several
-/// pipelines) rather than read up to `)`; an `id` for an optional pipeline left out.
-fn app_args<'p>(b: &super::builtins::Builtin, args: &'p [Pipe]) -> Vec<(&'p Pipe, Option<bool>)> {
-    let pipes = b.sig.params.iter().filter(|p| p.ty.is_step()).count();
-    let last = b.sig.params.len().saturating_sub(1);
-    args.iter()
-        .enumerate()
-        .filter_map(|(i, a)| {
-            let p = b.sig.param(i);
-            match () {
-                _ if !p.ty.is_step() => Some((a, None)),
-                _ if p.rep == Rep::Opt && a.is_id() => None,
-                _ => Some((a, Some(!(pipes == 1 && i == last && p.rep == Rep::One)))),
-            }
-        })
-        .collect()
-}
-
-/// The position of the parameter of `params` that a call reads up to `)`, as a built-in's: the
-/// last one when it is the only pipeline parameter.
-fn read_to_close(params: &[Param]) -> Option<usize> {
-    let last = params.len().checked_sub(1)?;
-    (params.iter().filter(|p| p.ty.is_step()).count() == 1 && params[last].ty.is_step() && params[last].rep == Rep::One).then_some(last)
 }
 
 /// An argument of a step that is not a pipeline.
@@ -544,7 +525,7 @@ fn show_fixed(a: &Pipe) -> String {
 fn show_call_arg(a: &Pipe, p: &Param) -> String {
     match (&p.ty, a) {
         (_, Pipe::Name(n)) | (Ty::Group, Pipe::Var(Slot::Local(n, Holds::Group))) => n.clone(),
-        (t, a) if t.is_step() => stage(a),
+        (t, a) if t.is_step() => arg_stage(a),
         (_, a) => show_arg(a),
     }
 }
@@ -555,14 +536,7 @@ pub fn show(p: &Pipe) -> String {
     match p {
         Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(b.name, &args.iter().map(|a| if let Pipe::Text(t) = a { quoted(t) } else { show_expr(a, 7) }).collect::<Vec<_>>()),
         Pipe::App(Fun::Builtin(b), args) if !b.sig.is_number() => {
-            let shown: Vec<String> = app_args(b, args)
-                .into_iter()
-                .map(|(a, at)| match at {
-                    None => show_fixed(a),
-                    Some(true) => stage(a),
-                    Some(false) => show(a),
-                })
-                .collect();
+            let shown: Vec<String> = args.iter().enumerate().map(|(i, a)| if b.sig.param(i).ty.is_step() { arg_stage(a) } else { show_fixed(a) }).collect();
             if shown.is_empty() { b.name.to_string() } else { form(b.name, &shown) }
         }
         p if let Some(s) = input_written(p) => s,
@@ -584,8 +558,7 @@ pub fn show(p: &Pipe) -> String {
         }
         Pipe::Bind(Slot::Local(n, Holds::Tuple(_)), q) => format!("{n} = {}", show_tuple_input(q)),
         Pipe::App(Fun::Def(c), args) => {
-            let last = read_to_close(&c.def.params);
-            let all: Vec<String> = args.iter().zip(&c.def.params).enumerate().map(|(i, (a, p))| if Some(i) == last { show(a) } else { show_call_arg(a, p) }).chain(args.get(c.def.params.len()).map(stage)).collect();
+            let all: Vec<String> = args.iter().zip(&c.def.params).map(|(a, p)| show_call_arg(a, p)).chain(args.get(c.def.params.len()).map(stage)).collect();
             if all.is_empty() { c.def.name.clone() } else { form(&c.def.name, &all) }
         }
         Pipe::Var(Slot::Param(_, n) | Slot::Local(n, _)) | Pipe::Name(n) => n.clone(),
@@ -656,15 +629,14 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
         return one;
     }
     let pad = " ".repeat(indent + 2);
-    let nested = |head: &str, fixed: Vec<String>, ps: Vec<(&Pipe, bool)>| {
+    let nested = |head: &str, fixed: Vec<String>, ps: Vec<&Pipe>| {
         let mut s = format!("({head}");
         for f in fixed {
             s += &format!(" {f}");
         }
-        for (q, as_stage) in ps {
-            let body = pretty_at(q, indent + 2);
-            let body = if as_stage && matches!(q, Pipe::Seq(ps) if ps.len() > 1) { format!("({body})") } else { body };
-            s += &format!("\n{pad}{body}");
+        for q in ps {
+            let body = pretty_stage(q, indent + 2);
+            s += &format!("\n{pad}{}", if matches!(q, Pipe::Bind(..)) { format!("({body})") } else { body });
         }
         s + ")"
     };
@@ -675,16 +647,15 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
         }
         Pipe::Seq(ps) => format!("({})", pretty_at(&ps[0], indent + 1)),
         Pipe::App(Fun::Builtin(b), args) if b.sig.params.iter().any(|q| q.ty.is_step()) => {
-            let all = app_args(b, args);
-            let fixed = all.iter().filter(|(_, at)| at.is_none()).map(|(a, _)| show_fixed(a)).collect();
-            let ps = all.iter().filter_map(|(a, at)| at.map(|s| (*a, s))).collect();
+            let step = |i: usize| b.sig.param(i).ty.is_step();
+            let fixed = args.iter().enumerate().filter(|(i, _)| !step(*i)).map(|(_, a)| show_fixed(a)).collect();
+            let ps = args.iter().enumerate().filter(|(i, _)| step(*i)).map(|(_, a)| a).collect();
             nested(b.name, fixed, ps)
         }
         Pipe::App(Fun::Def(c), args) if !args.is_empty() && args.len() <= c.def.params.len() => {
             let params = &c.def.params;
             let names = params.iter().take_while(|p| matches!(p.ty, Ty::Text | Ty::Num)).count();
-            let last = read_to_close(params);
-            let pipes: Vec<(&Pipe, bool)> = args.iter().zip(params).enumerate().skip(names).filter(|(_, (_, p))| p.ty.is_step()).map(|(i, (q, _))| (q, Some(i) != last)).collect();
+            let pipes: Vec<&Pipe> = args.iter().zip(params).skip(names).filter(|(_, p)| p.ty.is_step()).map(|(q, _)| q).collect();
             if names + pipes.len() < args.len() {
                 return one;
             }

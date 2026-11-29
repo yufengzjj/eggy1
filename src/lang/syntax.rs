@@ -97,21 +97,20 @@ impl<'t> Syn<'t> {
         }
     }
 
-    /// The first stage of the pipeline inside parentheses, and the stages after it.
-    pub(crate) fn head_stage(&self) -> Option<(&Stage<'t>, &[Stage<'t>])> {
-        self.paren().map(|p| (&p.stages[0], &p.stages[1..]))
+    /// The one stage of the pipeline inside parentheses that hold no `|`: a call, or one item.
+    pub(crate) fn head_stage(&self) -> Option<&Stage<'t>> {
+        self.paren().filter(|p| p.stages.len() == 1).map(|p| &p.stages[0])
     }
 
-    /// The name the parentheses start with, `(NAME ...)`.
+    /// The name the parentheses start with, `(NAME ...)`, where they hold no `|`.
     pub(crate) fn head_name(&self) -> Option<&'t str> {
-        self.head_stage().and_then(|(s, _)| s.items[0].name())
+        self.head_stage().and_then(|s| s.items[0].name())
     }
 
-    /// The node itself where it is no parentheses; inside parentheses that hold one item, that
-    /// item.
+    /// Inside parentheses that hold one item, that item.
     pub(crate) fn single(&self) -> Option<&Syn<'t>> {
         match self.head_stage() {
-            Some((s, [])) if s.items.len() == 1 => Some(&s.items[0]),
+            Some(s) if s.items.len() == 1 => Some(&s.items[0]),
             _ => None,
         }
     }

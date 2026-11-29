@@ -6,7 +6,7 @@
 
 - 这条规则说的是《[化简库的变量](../lang-lib/variables.md)》的变量（**全局变量**，定义在源文件里，见《[命令行和 --passes](../cli.md)》 第 3 节；Rust 的 pass 也读它们）。给别的名字赋值是**局部变量**（第 5 节）：数、组、函数值都可以存，按词法查找，每次运行一套，不参与这种查找。
 - 顶层的 `NAME = VALUE` 是变量的**定义**：程序最外层的作用域里的绑定，同一个名字再定义时替换前一个（《[管线语言](README.md)》 第 1.1 节），程序结束时撤销。
-- **作用域**有三种：序列（`a | b | ...`，包括分组 `( ... )`）、`scope`、每条管线的一次运行。其他形式（`if`、`retry`、`union`、`best`……）不是作用域：`(if C x = 1)` 的绑定落在 `if` 所在的序列里，`(if C (x = 1 | p))` 的绑定只在那条分组序列里。`@inline` 函数的函数体接在调用处的序列里，不是作用域（《[函数定义](functions.md)》 第 4 节）。
+- **作用域**有三种：序列（`a | b | ...`，包括分组 `( ... )`）、`scope`、每条管线的一次运行。其他形式（`if`、`retry`、`union`、`best`……）不是作用域：`(if C (x = 1) id)` 的绑定落在 `if` 所在的序列里，`(if C (x = 1 | p) id)` 的绑定只在那条分组序列里。`@inline` 函数的函数体接在调用处的序列里，不是作用域（《[函数定义](functions.md)》 第 4 节）。
 - "往上"沿调用链走（动态作用域）：`semi_leaves = 2 | polish` 里，`polish` 读到 2，除非它自己在内层再赋值。
 - 赋值是没有值的步骤，原样传下收到的值（《[求值](evaluation.md)》 第 2 节），所以可以写在序列的任何位置。
 - 赋值右边在执行到这一步时求值，读的是当时的输入。
@@ -27,7 +27,7 @@
 ## 3. 时限
 
 - `time_limit` 存截止时刻，单位是内置函数 `(clock)` 的毫秒（进程开始以来的毫秒数）：`time_limit = clock + 2000` 是从此刻起 2000 ms，`time_limit = 0` 是已经过去的截止时刻，`time_limit = inf` 是不限。读它得到截止时刻本身，剩下的毫秒数写 `time_limit - clock`。作用域里的绑定不晚于外层的（第 1 节）。
-- 过了截止时刻，调用带 `@timed` 的函数时跳过这次调用，原样返回输入（取元组的函数返回它取的元组，《[元组](tuples.md)》 第 4 节），所以任何时候停下来结果都正确；不带 `@timed` 的函数照常执行。只看这个属性，内置函数（`extern`）和 `def`（`@inline` 的也一样）都是：`(def @timed (f g:group) ...)` 整个跳过，不带它的 `def` 运行函数体，函数体的各步按各自的属性跳过。带 `@timed` 的是计算组的内置函数：单项 pass、alternative、polish pass、`prepass`、`polish`、`egglog`、`take_minimal`、`reprint`，以及高阶函数 `best`、`first`、`if`、`retry`、`scope`、`regions`、`again`、`tag`、`origin`；`default.pipe` 里是 `cand`。不带的有序列、`union`、`used`、`save`、`label`、`filter`、`id`、`empty`、`within`、`pre_done`、`assert`、`print`、`parse`、`show`、`settle`、`index`（和序言的 `main`）、数值函数和运算符；`default.pipe` 的 `pipeline`、`simplify`、`smallest_first` 也不带（它们的各步各自跳过），所以 `time_limit = 0` 之后 `simplify` 照常给出输入并记下截断，`smallest_first` 照常把记下的最小的项放到前面。赋值和 `on`、`off` 不是函数调用，照常执行。所以组变量照常可用，时限所在的作用域结束后，外面的步骤接着运行。跳过算作截断（开关 `cut` 开着时），并计入 `time_limit/skipped`。
+- 过了截止时刻，调用带 `@timed` 的函数时跳过这次调用，原样返回输入（取元组的函数返回它取的元组，《[元组](tuples.md)》 第 4 节），所以任何时候停下来结果都正确；不带 `@timed` 的函数照常执行。只看这个属性，内置函数（`extern`）和 `def`（`@inline` 的也一样）都是：`(def @timed (f g:group) ...)` 整个跳过，不带它的 `def` 运行函数体，函数体的各步按各自的属性跳过。带 `@timed` 的是计算组的内置函数：单项 pass、alternative、polish pass、`prepass`、`polish`、`egglog`、`take_minimal`、`reprint`，以及高阶函数 `best`、`first`、`if`、`retry`、`scope`、`regions`、`again`、`tag`、`origin`；`default.pipe` 里是 `cand`。不带的有序列、`union`、`used`、`label`、`filter`、`id`、`empty`、`within`、`pre_done`、`assert`、`print`、`parse`、`show`、`settle`、`index`（和序言的 `main`）、数值函数和运算符；`default.pipe` 的 `pipeline`、`simplify`、`smallest_first` 也不带（它们的各步各自跳过），所以 `time_limit = 0` 之后 `simplify` 照常给出输入并记下截断，`smallest_first` 照常把记下的最小的项放到前面。赋值和 `on`、`off` 不是函数调用，照常执行。所以组变量照常可用，时限所在的作用域结束后，外面的步骤接着运行。跳过算作截断（开关 `cut` 开着时），并计入 `time_limit/skipped`。
 - 时限只在步骤之间检查，打断不了正在运行的单个步骤（一轮 egglog、一次大的 `poly_mba` 展开）。一轮 egglog 开始前，按上一轮用的时间估计：估计会超过截止时刻就跳过。
 - 开关 `cut` 开着时，因时限跳过的步骤会把整次运行记为截断：`eggy1` 打印提示，bench 把没解出的用例记作 `cut`。默认 `pipeline` 开头写 `cut = 1`。不想算的地方写 `cut = 0`。
 - 截断时得到的结果不进缓存。
@@ -36,7 +36,7 @@
 a | time_limit = clock + 1000 | b | time_limit = inf | c     # 只限 b
 a | (time_limit = clock + 1000 | b) | c                     # 同上
 a | time_limit = clock + 1000 | b | c                       # b、c 共用 1000 ms
-a | (if ((size main) > 100) time_limit = clock + 200) | b | c   # 输入大时 b、c 共用 200 ms
+a | (if ((size main) > 100) (time_limit = clock + 200) id) | b | c   # 输入大时 b、c 共用 200 ms
 ```
 
 ## 4. 宏：`on`、`off`
@@ -51,17 +51,17 @@ a | (if ((size main) > 100) time_limit = clock + 200) | b | c   # 输入大时 b
 
 给一个不是全局变量（《[化简库的变量](../lang-lib/variables.md)》）的名字赋值，就在本次运行里新建一个**局部变量**；存什么由右边定（第 6 节）：一个数（**数变量**，`n = ((size main) * 2)`，之后 `(fix n p)`、`(if (n > 3) ...)` 读它）、一个组（**组变量**，下面）、一个文本（**文本变量**，`s = "x + 1"`、`s = (main | show)`，之后写在要文本的地方：`(parse s)`、`s | parse`、`(tag s p)`、`print`）、一个函数值（**函数变量**，要写类型，`f:term->num = size`，《[函数定义](functions.md)》 第 8 节）、一个元组（《[元组](tuples.md)》 第 3 节）。局部变量都按词法查找，规则同下面的组变量；一个名字只存一种（`n is a number variable, so it cannot be bound to a group`、`f is a function variable, so it cannot hold a number`、`s is a text variable, so it cannot be bound to a group`）；不能和全局变量、函数、宏、`def` 名或参数同名，所以遮不住全局变量。数变量和文本变量的右边在执行到这一步时、对当时的输入求一次值（`main | n = size | rewrite | (if (n > (size main)) ...)` 比的是 `rewrite` 前后的大小）。
 
-**组变量**存一个组。`R = p` 在当前输入上运行步骤 `p`，把它给出的组绑定到 `R`，输入原样传下去（同其他赋值）；`R = U`（`U` 是组变量）把 `U` 的组绑定到 `R`；`R = empty` 绑定空组；`(save R)` 是 `R = id` 的简写；单独写 `R` 是它的值（管线从它开始，`... | R` 丢掉前一步的值、给出 `R` 的组，《[求值](evaluation.md)》 第 2 节），`(main R)`、`(index I R)` 取它的一个元素（`(size (main R))`、`(same (main R) main)`），`(label R)` 读它的第一个元素。
+**组变量**存一个组。`R = p` 在当前输入上运行步骤 `p`，把它给出的组绑定到 `R`，输入原样传下去（同其他赋值）；`R = U`（`U` 是组变量）把 `U` 的组绑定到 `R`；`R = empty` 绑定空组；`R = id` 绑定当前输入；单独写 `R` 是它的值（管线从它开始，`... | R` 丢掉前一步的值、给出 `R` 的组，《[求值](evaluation.md)》 第 2 节），`(main R)`、`(index I R)` 取它的一个元素（`(size (main R))`、`(same (main R) main)`），`(label R)` 读它的第一个元素。
 
 ```
 t = (lowbits | unshift) | rewrite | (filter (size < (size (main t))))   # rewrite 的结果比 t 小才留下
-(save t) | rewrite | t = (union t id)                            # t 是 rewrite 前后的元素
-(save t) | u = t | (u | rewrite)                                 # u 和 t 是同一组
+(t = id) | rewrite | t = (union t id)                            # t 是 rewrite 前后的元素
+(t = id) | u = t | (u | rewrite)                                 # u 和 t 是同一组
 ```
 
 - `p` 的步骤是本次运行的步骤：读写本次运行的组变量，过了截止时刻 `p` 的计算步骤照常跳过（绑定本身是赋值，照常执行，所以 `R` 得到当时的输入）。`p` 总是一个作用域，只是一步时也是：`t = (off relate)` 的 `off` 到 `p` 结束为止，不影响后面的步骤（所以这样写什么也不做，给警告）。
 - 组变量**按词法**查找：每次运行（`pipeline`、`prepass`、`polish`、`def` 的调用……）有自己的一套，不受序列、`scope` 的作用域限制；被调用的 `def` 看不到调用处的组变量，管线参数读写写下它的那次运行的，`@inline` 调用共用调用处的（《[函数定义](functions.md)》 第 3、4 节；`@inline` 函数体里绑定的组变量，调用之后的文字也能读）。存数的变量沿调用链动态查找（第 1 节），组变量不参与这种查找。
-- 同一个名字不能既是存数的变量又是组变量（`(save keep)`、`keep = rewrite` 报错）；写成 `R = p` 时，`R` 也不能是函数、`def` 名或参数（`rewrite = id` 报错）。
+- 同一个名字不能既是存数的变量又是组变量（`keep = id`、`keep = rewrite` 报错）；写成 `R = p` 时，`R` 也不能是函数、`def` 名或参数（`rewrite = id` 报错）。
 - 读一个没绑定的组变量得空组（`(main R)` 得 none，`(same (main R) main)` 得 0，`(size (main R))` 报错，《[表达式](expressions.md)》 第 3 节）；静态检查要求读之前有可能先执行的绑定（《[检查与警告](errors.md)》）。
 
 ## 6. 赋值的右边

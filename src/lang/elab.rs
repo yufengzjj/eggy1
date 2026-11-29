@@ -25,7 +25,6 @@ pub(crate) enum Arg {
     Name(String),
     Pipe(Pipe),
     Pipes(Vec<Pipe>),
-    Absent,
     /// A parameter not written, which the function value of the call takes.
     Hole,
 }
@@ -68,20 +67,18 @@ impl<'s> Stages<'s> {
     }
 }
 
-/// The arguments of a call being read: the items after its name, and the stages after them in
-/// the same parentheses, which only the last pipeline parameter reads.
+/// The arguments of a call being read: the items after its name.
 pub(crate) struct Items<'s> {
     items: &'s [Syn<'s>],
     k: usize,
     end: usize,
-    rest: &'s [Stage<'s>],
 }
 
 impl<'s> Items<'s> {
     /// The arguments of the call `x`, `(NAME ...)`.
     pub(crate) fn of(x: &'s Syn<'s>) -> Items<'s> {
-        let (s, rest) = x.head_stage().expect("a call in parentheses");
-        Items { items: &s.items, k: 1, end: s.end, rest }
+        let s = x.head_stage().expect("a call in parentheses");
+        Items { items: &s.items, k: 1, end: s.end }
     }
 
     pub(crate) fn peek(&self) -> Option<&'s Syn<'s>> {
@@ -99,11 +96,7 @@ impl<'s> Items<'s> {
     }
 
     pub(crate) fn at_close(&self) -> bool {
-        self.k >= self.items.len() && self.rest.is_empty()
-    }
-
-    pub(crate) fn at_bar(&self) -> bool {
-        self.k >= self.items.len() && !self.rest.is_empty()
+        self.k >= self.items.len()
     }
 
     /// The token the next item starts at, or that ends the items.
@@ -111,14 +104,9 @@ impl<'s> Items<'s> {
         self.peek().map_or(self.end, |x| x.at)
     }
 
-    /// Whether the next item is the last one before a `|`.
-    pub(crate) fn before_bar(&self) -> bool {
-        self.k + 1 == self.items.len() && !self.rest.is_empty()
-    }
-
     /// Whether the next item is the last one before the `)`.
     pub(crate) fn before_close(&self) -> bool {
-        self.k + 1 == self.items.len() && self.rest.is_empty()
+        self.k + 1 == self.items.len()
     }
 }
 
@@ -132,8 +120,7 @@ pub(crate) fn construct(f: &str, args: Vec<Arg>) -> Option<Pipe> {
             Arg::Num(e) | Arg::Pipe(e) => out.push(e),
             Arg::Name(n) => out.push(Pipe::Name(n)),
             Arg::Pipes(ps) => out.extend(ps),
-            Arg::Absent if f == "if" => out.push(Pipe::id()),
-            Arg::Absent | Arg::Hole => {}
+            Arg::Hole => {}
         }
     }
     Some(match f {
@@ -165,7 +152,7 @@ fn name_expr(n: &str) -> Result<Pipe, String> {
         if s.required() {
             return Err(format!("{n} needs parentheses: ({n} ...); {s}"));
         }
-        return construct(n, vec![Arg::Absent; s.params.len()]).ok_or_else(|| unimplemented(s));
+        return construct(n, Vec::new()).ok_or_else(|| unimplemented(s));
     }
     if let Some(i) = var_index(n) {
         Ok(Pipe::global(i))
@@ -312,7 +299,6 @@ impl<'a> Elab<'a> {
     pub(crate) fn close(&self, c: &Items) -> Result<(), String> {
         match c.peek() {
             Some(x) => Err(format!("expected ), found {}", self.tok(x.at))),
-            None if !c.rest.is_empty() => Err(format!("expected ), found {}", self.tok(c.end))),
             None => Ok(()),
         }
     }
@@ -500,7 +486,7 @@ impl<'a> Elab<'a> {
                     Arg::Num(e) | Arg::Pipe(e) => vec![e],
                     Arg::Name(n) => vec![Pipe::Name(n)],
                     Arg::Pipes(ps) => ps,
-                    Arg::Absent | Arg::Hole => vec![],
+                    Arg::Hole => vec![],
                 }).collect();
                 (construct(f, full).ok_or_else(|| unimplemented(s))?, Pipe::App(Fun::Builtin(b), shown.into()))
             }
@@ -525,7 +511,6 @@ impl<'a> Elab<'a> {
         let mut args = Vec::new();
         for p in &s.params {
             args.push(match (&p.ty, p.rep) {
-                (_, Rep::Opt) => Arg::Absent,
                 (Ty::Any, _) | (_, Rep::Many) => return Ok(None),
                 (Ty::Group, _) if builtin => return Ok(None),
                 _ => Arg::Hole,
@@ -1081,7 +1066,7 @@ impl<'a> Elab<'a> {
                 self.input = outer;
                 return p?.ok_or_else(|| format!("{n} takes {}: {s}", s.arity()));
             }
-            _ => vec![Arg::Absent; s.params.len()],
+            _ => Vec::new(),
         };
         if args.iter().any(|a| matches!(a, Arg::Hole)) {
             let builtin = super::builtins::builtin(n).is_some();
@@ -1126,11 +1111,6 @@ impl<'a> Elab<'a> {
         fn walk(p: &Pipe, bodies: &mut Vec<(Arc<Pipe>, Vec<String>)>, add: &mut dyn FnMut(&str)) {
             match p {
                 Pipe::Bind(Slot::Local(n, Holds::Group), _) => add(n),
-                Pipe::App(Fun::Builtin(b), a) if b.name == "save" => {
-                    if let Some(Pipe::Name(n)) = a.first() {
-                        add(n);
-                    }
-                }
                 Pipe::App(Fun::Def(c), _) if c.def.inline => {
                     let i = match bodies.iter().position(|(b, _)| Arc::ptr_eq(b, &c.body)) {
                         Some(i) => i,
@@ -1255,7 +1235,7 @@ impl<'a> Elab<'a> {
 
     /// A step in parentheses: a call, or a pipeline.
     fn paren_step(&mut self, x: &Syn) -> Result<Pipe, String> {
-        let (st, _) = x.head_stage().expect("no tuple");
+        let Some(st) = x.head_stage() else { return self.paren_pipe(x.paren().expect("no tuple")) };
         let head = &st.items[0];
         let args_follow = st.items.get(1).is_some_and(|a| !matches!(a.node, Node::Str(_)));
         let any_args = st.items.len() > 1;
@@ -1294,9 +1274,8 @@ impl<'a> Elab<'a> {
             }
             _ if n == "import" => return Err(NO_IMPORT.into()),
             _ => match get(n) {
-                Some(s) if s.is_number() && x.paren().is_some_and(|p| p.stages.len() == 1) => return Err(not_a_step(s)),
-                Some(s) if s.is_text() && x.paren().is_some_and(|p| p.stages.len() == 1) => return Err(text_step(s)),
-                Some(s) if s.is_number() || s.is_text() => return self.paren_pipe(x.paren().unwrap()),
+                Some(s) if s.is_number() => return Err(not_a_step(s)),
+                Some(s) if s.is_text() => return Err(text_step(s)),
                 Some(s) if s.kind() == Kind::FromText => {
                     let t = match c.next() {
                         Some(t) => self.text_value(t)?,
@@ -1581,7 +1560,7 @@ impl<'a> Elab<'a> {
     /// Whether the parentheses `x` are a call: their first item names a function, and
     /// arguments follow it or it takes some.
     fn is_call(&self, x: &Syn) -> bool {
-        let Some((st, _)) = x.head_stage() else { return false };
+        let Some(st) = x.head_stage() else { return false };
         let Some(n) = st.items[0].name() else { return false };
         let named = self.param(n).is_some() || self.fn_var(n).is_some() || get(n).is_some_and(|s| !s.is_op()) || self.defs.contains_key(n);
         named && (st.items.len() > 1 || get(n).is_some_and(|s| !s.params.is_empty()) || self.defs.get(n).is_some_and(|d| !d.params.is_empty()))
@@ -1779,25 +1758,6 @@ impl<'a> Elab<'a> {
         })
     }
 
-    fn no_bar(&self, form: &str, c: &Items) -> Result<(), String> {
-        match c.at_bar() {
-            true => Err(format!("group a pipeline argument of {form} in parentheses: ({form} ... (a | b))")),
-            false => Ok(()),
-        }
-    }
-
-    /// The last pipeline parameter of a call, read to `)`: the next item, and the stages after
-    /// it where it ends its stage.
-    fn whole(&mut self, c: &mut Items) -> Result<Pipe, String> {
-        let Some(x) = c.peek() else { return Err(format!("expected a pass or (, found {}", self.tok(c.end))) };
-        let mut ss = Stages { first: std::slice::from_ref(x), rest: &[] };
-        if c.k + 1 == c.items.len() {
-            ss.rest = std::mem::take(&mut c.rest);
-        }
-        c.k += 1;
-        self.pipe(ss)
-    }
-
     /// The arguments of a call of the group function `s` after its name, as its parameters
     /// read them.
     fn call(&mut self, s: &'static Sig, c: &mut Items) -> Result<Pipe, String> {
@@ -1821,8 +1781,7 @@ impl<'a> Elab<'a> {
     }
 
     /// The arguments of a call of `s` after its name: an expression argument (a number, a
-    /// name, `!` and an argument, or one in parentheses), a name, one step per pipeline, or the
-    /// whole pipeline up to `)` when one pipeline is the last and only one (`(fix 3 a | b)`).
+    /// name, `!` and an argument, or one in parentheses), a name, or one item per pipeline.
     pub(crate) fn args(&mut self, s: &Sig, c: &mut Items) -> Result<Vec<Arg>, String> {
         let outer = self.input;
         let r = self.args_on(s, outer, c);
@@ -1834,7 +1793,6 @@ impl<'a> Elab<'a> {
         let holes = self.open_args.take();
         let f = s.name.as_str();
         let arity = || format!("{f} takes {}: {s}", s.arity());
-        let pipes = s.params.iter().filter(|p| p.ty.is_step()).count();
         let mut args = Vec::new();
         for (i, p) in s.params.iter().enumerate() {
             let whole_value = matches!(p.ty, Ty::Fn(..)) && !p.ty.reads_input();
@@ -1851,18 +1809,14 @@ impl<'a> Elab<'a> {
                 args.push(Arg::Hole);
                 continue;
             }
-            let whole = pipes == 1 && i + 1 == s.params.len() && p.rep == Rep::One;
-            let named = c.peek().is_some_and(|x| matches!(self.toks.get(x.at), Some(Tok::Name(_))));
-            let alone = !c.before_bar();
             let whose = || format!("{f} takes {p}: {s}");
-            if matches!(p.ty, Ty::Fn(..)) && !p.ty.is_pipe() && p.rep == Rep::One && alone
+            if matches!(p.ty, Ty::Fn(..)) && !p.ty.is_pipe() && p.rep == Rep::One
                 && let Some(q) = self.function_name(c, &p.ty, &whose)?
             {
                 args.push(if p.ty.is_step() { Arg::Pipe(q) } else { Arg::Num(q) });
                 continue;
             }
             if whole_value && !c.at_close() {
-                self.no_bar(f, c)?;
                 let q = self.stage_next(c)?;
                 let have = self.stage_ty(&q);
                 if !have.fits(&p.ty) {
@@ -1872,12 +1826,7 @@ impl<'a> Elab<'a> {
                 continue;
             }
             if p.ty.is_step() && !p.ty.is_pipe() && !c.at_close() {
-                let q = if whole {
-                    self.whole(c)?
-                } else {
-                    self.no_bar(f, c)?;
-                    self.stage_next(c)?
-                };
+                let q = self.stage_next(c)?;
                 let have = self.stage_ty(&q);
                 if !have.fits(&p.ty) {
                     return Err(format!("{}; {} is {have}", whose(), stage(&q)));
@@ -1886,7 +1835,6 @@ impl<'a> Elab<'a> {
                 continue;
             }
             args.push(match (&p.ty, p.rep) {
-                (Ty::Text, Rep::Opt) if !c.peek().is_some_and(|x| self.text_next(x)) => Arg::Absent,
                 (Ty::Text, _) => match c.peek() {
                     Some(x) if self.text_next(x) => {
                         c.k += 1;
@@ -1904,8 +1852,6 @@ impl<'a> Elab<'a> {
                     }
                     Arg::Pipes(xs)
                 }
-                (_, Rep::Opt) if c.at_close() => Arg::Absent,
-                (Ty::Group, Rep::Opt) if !named => Arg::Absent,
                 (_, Rep::One) if c.at_close() => return Err(arity()),
                 (t @ Ty::Tuple(_), _) => Arg::Num(self.tuple_arg(c, t, &whose)?),
                 (t, _) if t.is_expr() => {
@@ -1923,31 +1869,21 @@ impl<'a> Elab<'a> {
                 (t, _) if t.is_step() && matches!(c.peek().map(|x| &x.node), Some(Node::Num(_))) => return Err(arity()),
                 (Ty::Group, _) => {
                     let n = self.name_item(c, &format!("a group variable after {f}"))?;
-                    if f == "save" {
-                        if self.param(&n).is_some() {
-                            return Err(format!("parameter {n} cannot be assigned"));
-                        }
-                        self.groups.push(n.clone());
-                    }
                     self.group_name(&n)?;
                     self.group_given(f, Some(p), &group(n.clone()))?;
                     Arg::Name(n)
                 }
                 (Ty::Term, _) => match c.peek() {
-                    Some(Syn { node: Node::Name(n), .. }) if self.param(n).is_some() && !c.before_bar() && c.after().is_none_or(|a| matches!(self.toks.get(a.at), Some(Tok::Name(_) | Tok::Open | Tok::Num(_)))) => {
+                    Some(Syn { node: Node::Name(n), .. }) if self.param(n).is_some() && c.after().is_none_or(|a| matches!(self.toks.get(a.at), Some(Tok::Name(_) | Tok::Open | Tok::Num(_)))) => {
                         c.k += 1;
                         self.use_param(n, Ty::Term)?;
                         Arg::Pipe(group(n.to_string()))
                     }
-                    _ => {
-                        self.no_bar(f, c)?;
-                        Arg::Pipe(self.stage_next(c)?)
-                    }
+                    _ => Arg::Pipe(self.stage_next(c)?),
                 },
                 (t, Rep::Many) if t.is_step() => {
                     let mut out = Vec::new();
                     while !c.at_close() {
-                        self.no_bar(f, c)?;
                         out.push(self.stage_next(c)?);
                     }
                     if out.is_empty() {
@@ -1955,11 +1891,7 @@ impl<'a> Elab<'a> {
                     }
                     Arg::Pipes(out)
                 }
-                (t, _) if t.is_step() && whole => Arg::Pipe(self.whole(c)?),
-                (t, _) if t.is_step() => {
-                    self.no_bar(f, c)?;
-                    Arg::Pipe(self.stage_next(c)?)
-                }
+                (t, _) if t.is_step() => Arg::Pipe(self.stage_next(c)?),
                 (t, _) if t.params_of().1 == &Ty::Text => match c.next() {
                     Some(x) => Arg::Num(self.text_value(x)?),
                     None => return Err(arity()),
@@ -1968,9 +1900,6 @@ impl<'a> Elab<'a> {
             });
         }
         if !c.at_close() && !(s.input.is_some() && self.input_next(c, !s.params.is_empty())) {
-            if pipes > 0 {
-                self.no_bar(f, c)?;
-            }
             return Err(arity());
         }
         Ok(args)
@@ -2067,7 +1996,6 @@ impl<'a> Elab<'a> {
         for p in &s.params {
             self.input = input || matches!(p.ty, Ty::Fn(..));
             args.push(match &p.ty {
-                _ if c.at_close() && p.rep == Rep::Opt => Arg::Absent,
                 _ if c.at_close() => return Err(format!("{f} takes {}: {s}", s.arity())),
                 t if matches!(t, Ty::Fn(..)) && c.before_close() && c.peek().and_then(Syn::name).is_some_and(|n| self.param(n).is_some() || self.fn_var(n).is_some()) => {
                     let whose = || format!("{f} takes {p}: {s}");
@@ -2077,10 +2005,7 @@ impl<'a> Elab<'a> {
                     }
                 }
                 t if t.is_expr() => Arg::Num(self.expr_next(c)?),
-                t if t.is_step() => {
-                    self.no_bar(f, c)?;
-                    Arg::Pipe(self.stage_next(c)?)
-                }
+                t if t.is_step() => Arg::Pipe(self.stage_next(c)?),
                 Ty::MaybeTerm => match self.group_input(c)? {
                     Some(x) => {
                         self.input_fits(s, p, &x)?;
@@ -2088,7 +2013,6 @@ impl<'a> Elab<'a> {
                     }
                     None => return Err(format!("{f} takes {p}, as in (main r): {s}")),
                 },
-                _ if p.rep == Rep::Opt && c.peek().and_then(Syn::name).is_none() => Arg::Absent,
                 _ => {
                     let n = self.name_item(c, "a group variable")?;
                     self.group_name(&n)?;
@@ -2245,11 +2169,11 @@ impl<'a> Elab<'a> {
     /// function, a pipeline that ends in a number, or an expression.
     fn paren_atom(&mut self, x: &Syn) -> Result<Pipe, String> {
         let pl = x.paren().expect("no tuple");
-        let (st, rest) = (&pl.stages[0], &pl.stages[1..]);
+        let Some(st) = x.head_stage() else { return self.number_pipe(pl) };
         let head = &st.items[0];
         if let Some(k) = head.name() {
             let whole_value = |t: &Ty| matches!(t, Ty::Fn(..)) && !t.reads_input();
-            if st.items.len() > 1 && rest.is_empty() {
+            if st.items.len() > 1 {
                 let f = match self.param(k) {
                     Some(i) => self.params[i].ty.clone().filter(whole_value).map(|t| (param_var(i, k.into()), t)),
                     None => self.fn_var(k).filter(whole_value).map(|t| (self.fn_read(k.into()), t)),
@@ -2267,7 +2191,6 @@ impl<'a> Elab<'a> {
             // `(pred t)`: a function value applied to a group.
             if (self.param(k).is_some_and(|i| self.params[i].ty.is_none()) || self.number_fn_name(k))
                 && st.items.len() == 2
-                && rest.is_empty()
                 && match &st.items[1].node {
                     Node::Name(g) => self.input_name(g, false),
                     Node::Paren(_) | Node::Tuple(_) => true,
@@ -2297,15 +2220,12 @@ impl<'a> Elab<'a> {
                 self.close(&c)?;
                 return Ok(e);
             }
-            if st.items.len() > 1 && rest.is_empty() && self.is_call(x) && !self.number_step_name(k) {
+            if st.items.len() > 1 && self.is_call(x) && !self.number_step_name(k) {
                 return Err(match self.defs.get(k) {
                     Some(_) if self.param(k).is_none() => format!("{k} gives a group, not a number: {}; an expression reads variables and number functions", self.sig_named(k)),
                     _ => self.name_atom(k).err().unwrap_or_else(|| format!("expected ), found {}", self.tok(st.items[1].at))),
                 });
             }
-        }
-        if !rest.is_empty() {
-            return self.number_pipe(pl);
         }
         let e = self.expr(head)?;
         if let Some(y) = st.items.get(1) {
@@ -2497,7 +2417,7 @@ fn bare(n: &str) -> Result<Pipe, String> {
             _ if s.is_text() => Err(text_step(s)),
             _ if s.kind() == Kind::FromText => Err(format!("{n} takes a text: ({n} \"x + y\"); {s}")),
             _ if s.required() => Err(format!("{n} needs parentheses: ({n} ...); {s}")),
-            _ => construct(n, vec![Arg::Absent; s.params.len()]).ok_or_else(|| unimplemented(s)),
+            _ => construct(n, Vec::new()).ok_or_else(|| unimplemented(s)),
         };
     }
     Err(match n {
@@ -2629,19 +2549,19 @@ mod tests {
 
     #[test]
     fn number_pipelines_and_explicit_inputs() {
-        let cond = |s: &str| match parse(&format!("(if {s} id)")).unwrap() {
+        let cond = |s: &str| match parse(&format!("(if {s} id id)")).unwrap() {
             Pipe::App(_, args) => args[0].clone(),
             p => panic!("{p:?}"),
         };
         let main = parse("main").unwrap();
         let lowbits_size = Pipe::Seq(vec![Pipe::app("lowbits", vec![]), main.clone(), Pipe::app("size", vec![])]);
         assert_eq!(cond("((lowbits | main | size) > 3)"), op(">", vec![lowbits_size.clone(), Pipe::Num(3)]), "a pipeline that ends in a number is a sequence");
-        let Pipe::Seq(main_g) = parse("(save g) | (main g)").unwrap() else { panic!() };
+        let Pipe::Seq(main_g) = parse("g = id | (main g)").unwrap() else { panic!() };
         let main_g = &main_g[1];
-        assert_eq!(parse("(save g) | (if (mixed (main g)) id)").unwrap(), Pipe::Seq(vec![Pipe::app("save", vec![Pipe::Name("g".into())]), Pipe::app("if", vec![Pipe::app("mixed", vec![main_g.clone()]), Pipe::id(), Pipe::id()])]), "the input written follows the arguments");
+        assert_eq!(parse("g = id | (if (mixed (main g)) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Group), Arc::new(Pipe::id())), Pipe::app("if", vec![Pipe::app("mixed", vec![main_g.clone()]), Pipe::id(), Pipe::id()])]), "the input written follows the arguments");
         assert_eq!(cond("(minimal (lowbits))"), Pipe::app("minimal", vec![Pipe::app("lowbits", vec![])]));
         assert_eq!(cond("(size main)"), Pipe::app("size", vec![main]), "main alone where a term is wanted is main of the input");
-        for s in ["(if ((lowbits | main | size) > 3) id)", "(save g) | (if (mixed (main g)) id)", "(save g) | (if (((main g) | mixed) + (minimal g) + (size (index 1 g))) id)", "(if (rewrite | minimal) id)", "(save g) | (if (same (main g) main) id)", "(if (size main) id)", "main | (prepass id)"] {
+        for s in ["(if ((lowbits | main | size) > 3) id id)", "g = id | (if (mixed (main g)) id id)", "g = id | (if (((main g) | mixed) + (minimal g) + (size (index 1 g))) id id)", "(if (rewrite | minimal) id id)", "g = id | (if (same (main g) main) id id)", "(if (size main) id id)", "main | (prepass id)"] {
             assert_eq!(show(&parse(s).unwrap()), s, "{s}");
         }
     }
@@ -2650,11 +2570,11 @@ mod tests {
     fn forms_and_conditions() {
         let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
         same("lowbits | rewrite | tfunc", "(lowbits | rewrite | tfunc)");
-        same("(if (mixed main) rewrite)", "(if (mixed main) rewrite id)");
-        same("(if (!minimal || (tiny main)) (rewrite | tfunc))", "(if (!minimal || ((tiny main))) (rewrite | tfunc) id)");
+        same("(if (mixed main) rewrite id)", "(if (mixed main) rewrite id)");
+        same("(if (!minimal || (tiny main)) (rewrite | tfunc) id)", "(if (!minimal || ((tiny main))) (rewrite | tfunc) id)");
         same("(filter (mul >= 4 && vars < 3))", "(filter ((mul >= 4) && (vars < 3)))");
         assert_eq!(parse("(off lowbits relate)").unwrap(), Expanded::switches(false, &["lowbits", "relate"]));
-        same("(fix restarts (prepass prepass_steps) | egglog)", "(fix restarts ((prepass prepass_steps) | egglog))");
+        same("(fix restarts (prepass prepass_steps) | (egglog \"round\"))", "((fix restarts (prepass prepass_steps)) | (egglog \"round\"))");
         same("# comment
 (best 2 rewrite (scope unshift)) # more", "(best 2 rewrite (scope unshift))");
         let p = parse("(filter (size > (size (main f)) * 3/4 || (same (main r))))").unwrap();
@@ -2669,28 +2589,28 @@ mod tests {
         let three_quarters = op("/", vec![op("*", vec![Pipe::app("size", vec![main("f")]), Pipe::Num(3)]), Pipe::Num(4)]);
         assert_eq!(cs[0], op(">", vec![Pipe::app("size", vec![]), three_quarters]));
         for ok in [
-            "(if !(minimal && (tiny main)) id)",
+            "(if !(minimal && (tiny main)) id id)",
             "(filter (any (mul >= 2)))",
             "(filter (all !tiny && size * 2 + 1 <= (size (main t)) - vars))",
             "(fix (restarts - 1) (prepass prepass_steps))",
             "(best (keep + 1) id)",
-            "(if ((size main) < split_size) id)",
+            "(if ((size main) < split_size) id id)",
             "(wins (2 * 4) id)",
             "(filter !(same (main r)))",
-            "(if (mul main) id)",
+            "(if (mul main) id id)",
             "(filter (mul + tiny))",
             "(fix (mixed main) id)",
-            "(if (((mul main) >= 4) + 1) id)",
+            "(if (((mul main) >= 4) + 1) id id)",
             "(best ((size main) > 3) id)",
-            "(if (inf > (size main)) id)",
+            "(if (inf > (size main)) id id)",
             "(fix (time_limit / 2 - ((mul main) < 1)) id)",
-            "main | (if mixed id)",
+            "main | (if mixed id id)",
             "main | (fix size id)",
         ] {
             let p = parse(ok).unwrap();
             assert_eq!(parse(&show(&p)).unwrap(), p, "{ok}: {}", show(&p));
         }
-        assert_eq!(show(&parse("(if !((mul main) < 1 || (tiny main)) id)").unwrap()), "(if !((mul main) < 1 || (tiny main)) id)");
+        assert_eq!(show(&parse("(if !((mul main) < 1 || (tiny main)) id id)").unwrap()), "(if !((mul main) < 1 || (tiny main)) id id)");
         assert_eq!(show(&parse("(fix (2 * (keep + 1)) id)").unwrap()), "(fix (2 * (keep + 1)) id)");
     }
 
@@ -2699,9 +2619,9 @@ mod tests {
         let p = parse("main | split_runs = size-mul").unwrap();
         let Pipe::Seq(steps) = &p else { panic!() };
         assert_eq!(steps[1], Pipe::assign(var_index("split_runs").unwrap(), op("-", vec![Pipe::app("size", vec![]), Pipe::app("mul", vec![])])));
-        assert_eq!(parse("main | (if (restarts-1 > size-mul) id)").unwrap(), parse("main | (if (restarts - 1 > size - mul) id)").unwrap());
+        assert_eq!(parse("main | (if (restarts-1 > size-mul) id id)").unwrap(), parse("main | (if (restarts - 1 > size - mul) id id)").unwrap());
         assert_eq!(parse("(if 1 empty id)").unwrap(), Pipe::app("if", vec![Pipe::Num(1), resolve("empty").unwrap(), Pipe::id()]));
-        for ok in ["(if 1 empty rewrite)", "(filter !0)", "(if (any 1) empty)", "(if (1 && (mixed main)) id)"] {
+        for ok in ["(if 1 empty rewrite)", "(filter !0)", "(if (any 1) empty id)", "(if (1 && (mixed main)) id id)"] {
             let p = parse(ok).unwrap();
             assert_eq!(parse(&show(&p)).unwrap(), p, "{ok}: {}", show(&p));
         }
@@ -2724,7 +2644,7 @@ mod tests {
         assert_eq!(parse("cut = 1").unwrap(), assign("cut", Pipe::Num(1)));
         assert_eq!(parse("split_runs = inf + 1").unwrap(), assign("split_runs", op("+", vec![Pipe::Num(INF), Pipe::Num(1)])));
         assert_eq!(parse("split_runs = mixed").unwrap(), assign("split_runs", Pipe::app("mixed", vec![])));
-        same("(if mixed split_runs = 3)", "(if mixed (split_runs = 3))");
+        same("(if mixed split_runs = 3 id)", "(if mixed (split_runs = 3) id)");
         same("(union split_runs = 3 rewrite)", "(union (split_runs = 3) rewrite)");
         same("semi_leaves = split_runs - 1 | rewrite", "semi_leaves = (split_runs - 1) | rewrite");
         for ok in [
@@ -2735,7 +2655,7 @@ mod tests {
             "(best 1 (bit_split_budget = cand_bit_splits | rewrite) (time_limit = time_limit / 2 | rewrite))",
             "semi_shapes = 0 | rewrite",
             "keep = 1 | restarts = restarts - 1 | iter_limit = 3 | match_limit = 8 | prove_minimal = 0 | rewrite",
-            "(if (rerun_input && printed && !relate) id)",
+            "(if (rerun_input && printed && !relate) id id)",
             "split_runs = relate + cut | rewrite",
         ] {
             let p = parse(ok).unwrap();
@@ -2777,21 +2697,22 @@ mod tests {
     fn calls_follow_signatures() {
         let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
         let id = Pipe::id;
-        same("(egglog)", "egglog");
         assert_eq!(parse("(egglog \"later\")").unwrap(), Pipe::app("egglog", vec![Pipe::Text("later".into())]));
-        same("(fix 3 lowbits | rewrite)", "(fix 3 (lowbits | rewrite))");
-        same("(tag \"t\" lowbits | rewrite)", "(tag \"t\" (lowbits | rewrite))");
-        same("(if (size) id)", "(if size id)");
+        same("(fix 3 lowbits | rewrite)", "(fix 3 lowbits) | rewrite");
+        same("(tag \"t\" lowbits | rewrite)", "(tag \"t\" lowbits) | rewrite");
+        same("(union lowbits | rewrite)", "(union lowbits) | rewrite");
+        same("(if (size) id id)", "(if size id id)");
         same("(relate = 0 | rewrite)", "relate = 0 | rewrite");
         same("(rewrite | unshift)", "rewrite | unshift");
-        assert_eq!(parse("(if (size + 1) id)").unwrap(), Pipe::app("if", vec![op("+", vec![Pipe::app("size", vec![]), Pipe::Num(1)]), id(), id()]));
+        assert_eq!(parse("(if (size + 1) id id)").unwrap(), Pipe::app("if", vec![op("+", vec![Pipe::app("size", vec![]), Pipe::Num(1)]), id(), id()]));
         same("(filter (any mul > 1 && tiny))", "(filter (any (mul > 1 && tiny)))");
-        assert_eq!(parse("(if lowbits id)").unwrap(), Pipe::app("if", vec![Pipe::global(var_index("lowbits").unwrap()), id(), id()]), "a switch in an expression");
+        assert_eq!(parse("(if lowbits id id)").unwrap(), Pipe::app("if", vec![Pipe::global(var_index("lowbits").unwrap()), id(), id()]), "a switch in an expression");
         for (bad, msg) in [
             ("mixed", "mixed gives a number, not a group: (mixed t:term) num"),
             ("(any 1)", "any gives a number"),
             ("(size (main t))", "size gives a number"),
             ("split_runs", "split_runs is a variable, not a step"),
+            ("(save t)", "unknown pass save"),
         ] {
             let e = parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");
@@ -2802,7 +2723,7 @@ mod tests {
     fn a_slash_between_names_divides() {
         let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
         same("split_runs = split_runs/2 | rewrite", "split_runs = split_runs / 2 | rewrite");
-        same("(if (size/2 > vars/3) id)", "(if (size / 2 > vars / 3) id)");
+        same("(if (size/2 > vars/3) id id)", "(if (size / 2 > vars / 3) id id)");
         assert!(lex("semi_shapes").unwrap() == [Tok::Name("semi_shapes".into())] && lex("a/b").unwrap().len() == 3, "names have no /");
     }
 
@@ -2812,13 +2733,13 @@ mod tests {
         assert_eq!(parse("t = (lowbits | unshift)").unwrap(), bind("t", "lowbits | unshift"));
         assert_eq!(parse("t = rewrite | unshift").unwrap(), Pipe::Seq(vec![bind("t", "rewrite"), parse("unshift").unwrap()]));
         assert_eq!(parse("t = u | rewrite").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("t".into(), Holds::Group), Arc::new(group("u".into()))), parse("rewrite").unwrap()]), "t = u binds u's group");
-        assert_eq!(show(&parse("(save u) | t = (u | unshift)").unwrap()), "(save u) | t = (u | unshift)");
+        assert_eq!(show(&parse("(u = id) | t = (u | unshift)").unwrap()), "u = id | t = (u | unshift)");
         assert_eq!(parse("t = unshift").unwrap(), bind("t", "unshift"), "unshift after a group variable is the pass");
         assert_eq!(parse("t = (relate = 0 | rewrite)").unwrap(), bind("t", "relate = 0 | rewrite"));
         assert_eq!(parse("t = (best 1 id rewrite)").unwrap(), bind("t", "(best 1 id rewrite)"));
         assert!(matches!(parse("keep = keep + 1").unwrap(), Pipe::Bind(Slot::Global(_), _)), "a variable that holds a number takes an expression");
         assert!(matches!(parse("relate = (size > 3)").unwrap(), Pipe::Bind(Slot::Global(_), _)));
-        for s in ["t = (lowbits | unshift) | (t | rewrite)", "t = rewrite | unshift", "(if mixed t = rewrite) | u = (v = t) | (filter (same (main u)))", "t = u | rewrite"] {
+        for s in ["t = (lowbits | unshift) | (t | rewrite)", "t = rewrite | unshift", "(if mixed (t = rewrite) id) | u = (v = t) | (filter (same (main u)))", "t = u | rewrite"] {
             assert_eq!(show(&parse(s).unwrap()), s, "{s}");
             assert_eq!(parse(&show(&parse(s).unwrap())).unwrap(), parse(s).unwrap(), "{s}");
         }

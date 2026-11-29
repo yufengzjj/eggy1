@@ -14,7 +14,7 @@
 (import "default")
 (parse "x") | main | (union rewrite | unshift)
 
-# expect error: group a pipeline argument of union in parentheses: (union ... (a | b))
+# expect value: group [(Var "x")]
 
 # ---
 (import "default")
@@ -36,7 +36,7 @@
 
 # ---
 (import "default")
-(parse "x") | main | (if nope id)
+(parse "x") | main | (if nope id id)
 
 # expect error: unknown name nope in an expression
 

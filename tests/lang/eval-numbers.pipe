@@ -39,9 +39,9 @@ x = (parse "x - y")
 m = (parse "x * (x * y)")
 m | main | (print (mul + 0) ((mul >= 1) + (vars == 2) * 4))
 x | main | (print !3 !!3 (2 && 5) (0 || 7) (vars * (mixed || 1)))
-m | main | (if mul empty) | (save r) | (print "a number holds where it is not 0:" r)
-x | main | (if mul empty) | (save r) | (print "(if mul empty):" r)
-x | main | (fix (mul < 1) rewrite) | (filter (size == 5)) | (save r) | (print "a comparison counts as 1:" r)
+m | main | (if mul empty id) | r = id | (print "a number holds where it is not 0:" r)
+x | main | (if mul empty id) | r = id | (print "(if mul empty):" r)
+x | main | (fix (mul < 1) rewrite) | (filter (size == 5)) | r = id | (print "a comparison counts as 1:" r)
 
 # expect stderr: 2 5
 # expect stderr: 0 1 1 1 2

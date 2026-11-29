@@ -64,6 +64,6 @@ time_limit = clock + 60000
 (import "default")
 (def @inline (inner r:group) r | main)
 (def @inline (outer s:group) (inner s))
-(parse "x + 0") | (save q) | empty | (outer q) | show
+(parse "x + 0") | q = id | empty | (outer q) | show
 
 # expect value: (x + 0)

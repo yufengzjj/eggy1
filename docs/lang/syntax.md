@@ -61,8 +61,8 @@ body    := program | numpipe | expr
 - 带参数的函数里，表达式参数（`if`、`retry`、`filter` 的条件，`fix`、`wins`、`best` 的次数，`def` 的数值参数）是一个 `earg`：数、名字、`!` 加一个参数，或括号里的表达式。所以写 `(if ((mul main) < 1) ...)`、`(fix (restarts - 1) ...)`、`(f ((size main) / 2))`，不写 `(if (mul main) < 1 ...)`。
 - 序列的每一步可以是任何 `step`：函数调用、赋值、宏、分组都能接在一起。
 - 表达式只有一种：条件和数是同一种东西（《[表达式](expressions.md)》）。
-- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）或宏名时是调用，否则是分组。表达式里只有可选参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal t)` 是调用（后面是一个组变量、名字或 `(` 时）。内置函数名、宏名、`extern` 和 `def` 是保留字，不能用作 `def` 名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节；只有可选参数的，如 `egglog`，也可以不带参数）；多写了参数时按个数报，最后一个参数（输入）可以由 `|` 给出：`(lowbits x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`、`N or N+1 arguments`；输入不是项或组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
-- 作为参数的管线如果含 `|`，要加括号：`(best 1 (a | b) c)`。只有一个管线参数、且它是最后一个参数的函数（`fix`、`wins`、`tag`、`scope`……）例外：这个参数读到 `)` 为止，`(fix 3 a | b)` 就是 `(fix 3 (a | b))`。
+- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）或宏名时是调用，否则是分组。表达式里只有输入参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal t)` 是调用（后面是一个组变量、名字或 `(` 时）。内置函数名、宏名、`extern` 和 `def` 是保留字，不能用作 `def` 名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数（输入）可以由 `|` 给出：`(lowbits x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；输入不是项或组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
+- 调用、参数和步骤怎么分只看字面，不看签名：`|` 总是分开它所在的括号里的步骤，括号里 `|` 前面并排写的几项是一个调用，所以 `(fix 3 a | b)` 是 `(fix 3 a) | b`。作为参数的管线如果含 `|`，要加括号：`(best 1 (a | b) c)`、`(fix 3 (a | b))`。参数个数就是写了几个，没有可以省略的参数（`(if c a)` 少了 `b`，是函数值）。
 
 ### 3.1 名字
 
@@ -71,7 +71,7 @@ body    := program | numpipe | expr
 - **变量**有绑定，能赋值：存数的变量按作用域查找（《[变量与作用域](variables.md)》 第 1 节），组变量按词法查找（《[变量与作用域](variables.md)》 第 5 节）。
 - **函数**没有绑定，最后一个参数是输入，按返回的东西分：
   - **数值函数**返回一个数：`mixed`、`size`、`(size (main R))`、`(any C)`（《[表达式](expressions.md)》 第 3 节）。
-  - **组函数**返回一个组：不带参数的 `lowbits`、`rewrite`、`egglog`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4 节，习惯上叫 pass）；带参数的 `(save R)`、`(egglog LABEL)`，以及参数里有管线的**高阶函数** `(best K a b)`、`(fix N p)`、`(if C a b)`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）；不要输入的 `empty`。
+  - **组函数**返回一个组：不带参数的 `lowbits`、`rewrite`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4 节，习惯上叫 pass）；带参数的 `(egglog LABEL)`，以及参数里有管线的**高阶函数** `(best K a b)`、`(fix N p)`、`(if C a b)`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）；不要输入的 `empty`。
   - **文本函数**返回一段文本：`show`。
   - **没有返回值的函数**：`print`、`assert`，作一步时原样传下收到的值（《[求值](evaluation.md)》 第 2 节）。
   - 内置函数分哪一类、怎么调用、带什么参数，都由 `src/builtins.pipe` 里的签名决定（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；`def` 定义的函数的签名由函数体推出（《[函数定义](functions.md)》）。

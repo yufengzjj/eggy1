@@ -21,7 +21,7 @@ impl Passes {
         for (name, uses) in all {
             if let Some(r) = &uses.unsaved {
                 let how = match uses.kind(r) {
-                    GROUP => format!("{r} = ... or (save {r})"),
+                    GROUP => format!("{r} = ..."),
                     FUNCTION => format!("{r}:TYPE = ..."),
                     _ => format!("{r} = ..."),
                 };
@@ -179,7 +179,7 @@ fn binds(p: &Pipe) -> bool {
 /// What a pipeline uses, for `Passes::check` and `Passes::warnings`.
 #[derive(Default)]
 pub(crate) struct Uses {
-    /// The group variables a `(save R)` or `R = p` may have bound by now, in run order; each
+    /// The group variables a `R = p` may have bound by now, in run order; each
     /// pipeline has its own.
     pub(crate) saved: Vec<String>,
     /// The first group variable read where nothing can have bound it before.
@@ -306,11 +306,10 @@ impl Uses {
             }
         }
         // A value is dropped where a step that does not use its input follows a step that
-        // gives one and nothing read it since; `(save R)` keeps the value it is given.
+        // gives one and nothing read it since.
         let mut unread = false;
         for p in ps {
             match super::eval::step_kind(p) {
-                _ if matches!(p, Pipe::App(Fun::Builtin(b), _) if b.name == "save") => unread = false,
                 super::eval::StepKind::Nothing => unread &= !uses_input(p),
                 _ => {
                     if unread && !uses_input(p) {
@@ -330,13 +329,8 @@ impl Uses {
     }
 
     fn app(&mut self, b: &super::builtins::Builtin, args: &[Pipe]) {
-        let name = |i: usize| match &args[i] {
-            Pipe::Name(n) => n.as_str(),
-            a => unreachable!("{a:?} is not a name"),
-        };
         match b.name {
             "show" | "parse" => args.iter().for_each(|a| self.walk(a)),
-            "save" => self.bound(name(0)),
             "union" => args.iter().for_each(|p| self.walk(p)),
             "first" => {
                 self.walk(&args[0]);
@@ -418,7 +412,7 @@ impl Uses {
         }
     }
 
-    /// `p` run more than once: a read can see a save of an earlier run.
+    /// `p` run more than once: a read can see a binding of an earlier run.
     fn repeated(&mut self, p: &Pipe) {
         // One walk adds the names `p` binds twice, as the two walks of a full `repeated` do;
         // full walks here would walk nested arguments 2^depth times.
@@ -434,8 +428,8 @@ impl Uses {
         self.maybe(p);
     }
 
-    /// `p` run or not. A save in `p` does not make an earlier one dead (`(save t) | (if c
-    /// (save t))` keeps a default), and only what is pending either way stays pending.
+    /// `p` run or not. A binding in `p` does not make an earlier one dead (`t = id | (if c
+    /// (t = id) id)` keeps a default), and only what is pending either way stays pending.
     fn maybe(&mut self, p: &Pipe) {
         let (before, n) = (std::mem::take(&mut self.pending), self.reads.len());
         self.walk(p);

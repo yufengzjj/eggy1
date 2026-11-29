@@ -226,12 +226,11 @@ impl fmt::Display for Ty {
     }
 }
 
-/// How often a parameter is written: once, one or more times (`TYPE...`), or maybe (`TYPE?`).
+/// How often a parameter is written: once, or one or more times (`TYPE...`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rep {
     One,
     Many,
-    Opt,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -246,7 +245,6 @@ impl fmt::Display for Param {
         let suffix = match self.rep {
             Rep::One => "",
             Rep::Many => "...",
-            Rep::Opt => "?",
         };
         write!(f, "{}:{}{suffix}", self.name, self.ty)
     }
@@ -381,20 +379,17 @@ impl Sig {
 
     /// Whether a call must write an argument.
     pub fn required(&self) -> bool {
-        self.params.iter().any(|p| p.rep != Rep::Opt)
+        !self.params.is_empty()
     }
 
     /// How many arguments a call takes, the input among them: `3 arguments; | gives the last`.
     pub fn arity(&self) -> String {
         let input = usize::from(self.input.is_some());
-        let least = self.params.iter().filter(|p| p.rep != Rep::Opt).count() + input;
-        let opt = self.params.iter().filter(|p| p.rep == Rep::Opt).count();
-        let n = match (self.params.iter().any(|p| p.rep == Rep::Many), opt) {
-            (true, _) => format!("{least} or more arguments"),
-            (false, 0) if least == 1 => "1 argument".into(),
-            (false, 0) => format!("{least} arguments"),
-            (false, 1) => format!("{least} or {} arguments", least + 1),
-            (false, k) => format!("{least} to {} arguments", least + k),
+        let least = self.params.len() + input;
+        let n = match self.params.iter().any(|p| p.rep == Rep::Many) {
+            true => format!("{least} or more arguments"),
+            false if least == 1 => "1 argument".into(),
+            false => format!("{least} arguments"),
         };
         match &self.input {
             Some(i) if matches!(i.ty, Ty::Term | Ty::MaybeTerm | Ty::Group) => format!("{n}; | gives the last"),

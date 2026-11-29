@@ -3,12 +3,12 @@
 (import "default")
 num_type = u32
 x = (parse "(a ^ b) + 2*(a & b) + (c ^ d) + 2*(c & d) + (e | f) - (e & f) + g")
-x | (scope (g, n) = (used (best 1 (clustered rewrite) id)) | (print "kept:" g n (clustered_bit n) (wide_bit n)))
-x | (scope (g, n) = (used wide_blocks) | (print "an alternative alone:" g n (clustered_bit n) (wide_bit n)))
-x | (scope (g, n) = (used (best 1 (clustered rewrite) wide_blocks)) | (print "the smaller of two:" n))
-x | (scope (g, n) = (used (union ((clustered rewrite) | empty) id)) | (print "a branch that gives nothing:" n))
-x | (scope (g, n) = (used (first empty (clustered rewrite))) | (print "the branch first takes:" n))
-x | (scope (g, n) = (used rewrite) | (print "rewrite keeps a clustered form:" n))
+x | (scope ((g, n) = (used (best 1 (clustered rewrite) id)) | (print "kept:" g n (clustered_bit n) (wide_bit n))))
+x | (scope ((g, n) = (used wide_blocks) | (print "an alternative alone:" g n (clustered_bit n) (wide_bit n))))
+x | (scope ((g, n) = (used (best 1 (clustered rewrite) wide_blocks)) | (print "the smaller of two:" n)))
+x | (scope ((g, n) = (used (union ((clustered rewrite) | empty) id)) | (print "a branch that gives nothing:" n)))
+x | (scope ((g, n) = (used (first empty (clustered rewrite))) | (print "the branch first takes:" n)))
+x | (scope ((g, n) = (used rewrite) | (print "rewrite keeps a clustered form:" n)))
 
 # expect stderr: kept: (((((g + a) + b) + c) + d) + (e ^ f)) 1 1 0
 # expect stderr: an alternative alone: ((((((e ^ f) + a) + b) + c) + d) + g) 2 0 1

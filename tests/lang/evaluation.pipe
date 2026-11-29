@@ -198,8 +198,8 @@ size + 1
 (import "default")
 t = ((parse "x + y") | (union id (parse "x")))
 (print (t | (filter (size <= 1)) | main | size))
-(print (t | (if (any (size <= 1)) (filter (size > 1))) | main | size))
-t | main | (if (size > 1) (print "one term after main"))
+(print (t | (if (any (size <= 1)) (filter (size > 1)) id) | main | size))
+t | main | (if (size > 1) (print "one term after main") id)
 
 # expect stderr: 1
 # expect stderr: 3
@@ -209,7 +209,7 @@ t | main | (if (size > 1) (print "one term after main"))
 # ---
 (import "default")
 t = ((parse "x + y") | (union id (parse "x")))
-t | (if (size > 1) empty)
+t | (if (size > 1) empty id)
 
 # expect error: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
 
@@ -324,7 +324,7 @@ x = (1 | (add 1))
 (import "default")
 t = ((parse "x + 0") | (union id (parse "y")))
 (print (drop_identities t) (t | drop_identities) (t | main | size) ((parse "z") | (print "inner")))
-(print ("x + y" | parse) (t | (if ((size main) > 1) empty)))
+(print ("x + y" | parse) (t | (if ((size main) > 1) empty id)))
 u = ("y" | parse)
 u | main | show
 

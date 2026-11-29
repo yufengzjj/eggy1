@@ -132,7 +132,7 @@ pub(crate) fn step(cx: &mut Infer, p: &Pipe, input: Flow) -> Result<Flow, String
                 Kind::Tuple => Flow::Tuple,
                 Kind::Effect => input,
                 // These give their input, or part of it.
-                Kind::Group if matches!(b.name, "save" | "label" | "id" | "filter" | "within" | "settle" | "pre_done") => input,
+                Kind::Group if matches!(b.name, "label" | "id" | "filter" | "within" | "settle" | "pre_done") => input,
                 _ => Flow::Group,
             }
         }

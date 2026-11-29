@@ -53,8 +53,8 @@ impl<'a> Elab<'a> {
 
     /// The tuple of `(index i t)` where `x` is written so.
     fn index_form<'s>(&self, x: &'s Syn<'s>) -> Option<&'s Syn<'s>> {
-        let (st, rest) = x.head_stage()?;
-        (st.items[0].name() == Some("index") && self.param("index").is_none() && rest.is_empty() && st.items.len() >= 3).then(|| &st.items[2])
+        let st = x.head_stage()?;
+        (st.items[0].name() == Some("index") && self.param("index").is_none() && st.items.len() >= 3).then(|| &st.items[2])
     }
 
     /// `(index i t)` where `x` is written so and `t` gives a tuple: its position `i` and the
@@ -74,7 +74,7 @@ impl<'a> Elab<'a> {
         }
         let mut c = Items::of(x);
         let i = self.earg_of(&mut c)?;
-        let (st, _) = x.head_stage().unwrap();
+        let st = x.head_stage().unwrap();
         if let Some(y) = st.items.get(3) {
             return Err(format!("expected ), found {}", self.tok(y.at)));
         }
@@ -85,7 +85,7 @@ impl<'a> Elab<'a> {
     /// `(index i t)` of a tuple `t`, `t` elaborated when given, and the type of its position
     /// `i`.
     fn index_tuple(&mut self, x: &Syn, given: Option<(Pipe, Ty)>) -> Result<(Pipe, Ty), String> {
-        let (st, _) = x.head_stage().unwrap();
+        let st = x.head_stage().unwrap();
         let tx = &st.items[2];
         let i = match &st.items[1].node {
             Node::Num(i) => *i,
@@ -375,7 +375,7 @@ impl<'a> Elab<'a> {
     /// call of a function whose last parameter takes that tuple; and the type it gives.
     pub(crate) fn tuple_taker(&mut self, origin: &Pipe, ty: &Ty, x: &Syn) -> Result<(Pipe, Ty), String> {
         let shown = stage(origin);
-        if let Some((st, [])) = x.head_stage()
+        if let Some(st) = x.head_stage()
             && st.items[0].name() == Some("index")
             && self.param("index").is_none()
             && st.items.len() == 2
@@ -519,7 +519,7 @@ mod tests {
 
     #[test]
     fn tuples_print_back_as_written() {
-        let spec = "(def (mk n) (n + 1, (lowbits | unshift), n)) (def (swap t:(num, num)) ((index 1 t), (index 0 t))) (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (index 1)))) prepass=f";
+        let spec = "(def (mk n) (n + 1, (lowbits | unshift), n)) (def (swap t:(num, num)) ((index 1 t), (index 0 t))) (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (index 1)) id)) prepass=f";
         let p = Passes::parse(spec).unwrap();
         let shown: Vec<String> = p.defs[p.defs.len() - 3..].iter().map(|d| format!("{} {}", sig_of(d), show_def(d))).collect();
         assert_eq!(
@@ -527,7 +527,7 @@ mod tests {
             [
                 "(mk n:num g:group) (num, group, num) (def (mk n) (n + 1, (lowbits | unshift), n))",
                 "(swap t:(num, num)) (num, num) (def (swap t:(num, num)) ((index 1 t), (index 0 t)))",
-                "(f g:group) group (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (index 1))))",
+                "(f g:group) group (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (index 1)) id))",
             ]
         );
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "tuples are written back as read");

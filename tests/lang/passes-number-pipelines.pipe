@@ -4,15 +4,15 @@
 
 # ---
 (import "default")
-(def (prepass_steps) main | (if ((rewrite | main | size) < size) id))
+(def (prepass_steps) main | (if ((rewrite | main | size) < size) id id))
 
 # ---
 (import "default")
-(def (prepass_steps) (if (any (rewrite | main | size) < 3) id))
+(def (prepass_steps) (if (any (rewrite | main | size) < 3) id id))
 
 # ---
 (import "default")
-(def (prepass_steps) (if ((size (main (rewrite))) < (mixed (main (lowbits | unshift)))) id))
+(def (prepass_steps) (if ((size (main (rewrite))) < (mixed (main (lowbits | unshift)))) id id))
 
 # ---
 (import "default")
@@ -20,9 +20,9 @@
 
 # ---
 (import "default")
-(def (prepass_steps) (fix 3 rewrite | size))
+(def (prepass_steps) (fix 3 (rewrite | size)))
 
-# expect error: rewrite | size gives a number, not a group: a pipeline that ends in a number goes where a number does, as in x = (a | size)
+# expect error: prepass_steps: size takes t:term and gives num; its input here is a group: write the element, as in (size main) or (size (index i r))
 
 # ---
 (import "default")
@@ -32,7 +32,7 @@
 
 # ---
 (import "default")
-(def (prepass_steps) (if ((rewrite | id) < 3) id))
+(def (prepass_steps) (if ((rewrite | id) < 3) id id))
 
 # expect error: (rewrite | id) gives a group, not a number: end it with a step that gives a number, as in (a | size)
 
@@ -50,13 +50,13 @@
 
 # ---
 (import "default")
-(def (prepass_steps) t = (rewrite | size) | (save t))
+(def (prepass_steps) t = (rewrite | size) | t = id)
 
-# expect error: t is a number variable, so it cannot name a group variable
+# expect error: t is a number variable, so it cannot be bound to a group: id gives a group
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | t = 1 | t)
+(def (prepass_steps) (t = id) | t = 1 | t)
 
 # expect error: t is a group variable, so it cannot hold a number: 1 gives a number
 
@@ -81,13 +81,13 @@
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | rewrite | t)
+(def (prepass_steps) (t = id) | rewrite | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
 # ---
 (import "default")
-(def (prepass_steps) (save t) | rewrite | t)
+(def (prepass_steps) (t = id) | rewrite | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 

@@ -12,7 +12,7 @@
 # function). As a parameter, num and text are evaluated once at the call; term->num and
 # group->num are written as an expression, evaluated on each element or on the group the
 # function gives it; group is a group variable, written as its name.
-# `TYPE...` is one or more, `TYPE?` may be left out. The last parameter is the input, which
+# `TYPE...` is one or more. The last parameter is the input, which
 # a call may leave out to take the step's (`a | (f x)` is `(f x a)`). A group given to a
 # function whose input is a term runs it on each element in order, repeats dropped:
 #   group -> group  on the whole group
@@ -47,8 +47,8 @@
 (extern @timed (best k:num p:group->group... g:group) group)
 # The first result that is not empty and differs from the input, else the input.
 (extern @timed (first p:group->group... g:group) group)
-# a where c holds for the input, else b (id when left out).
-(extern @timed (if c:group->num a:group->group b:group->group? g:group) group)
+# a where c holds for the input, else b.
+(extern @timed (if c:group->num a:group->group b:group->group g:group) group)
 # a, and where c holds for its result, b on the same input, taken when no larger.
 (extern @timed (retry c:group->num a:group->group b:group->group g:group) group)
 # p on one shared context of memos; a scope.
@@ -65,8 +65,6 @@
 (extern @timed (origin n:text p:group->group g:group) group)
 # The elements c holds for, each taken alone.
 (extern (filter c:term->num g:group) group)
-# Binds the group variable r to the group (r = id).
-(extern (save r:group g:group) group)
 # Counts the elements for stats against the first element of the group variable r.
 (extern (label r:group g:group) group)
 # Nothing when c is not 0; else the run ends with the error msg.
@@ -83,7 +81,7 @@
 # The pre-pass p of the term, as a run of its own: the main rebuild, then those to union with it, by their sources.
 (extern @timed (prepass p:group->group t:term) group)
 # One egglog round on all elements unioned: its extraction, timed as egglog/label.
-(extern @timed (egglog label:text? g:group) group)
+(extern @timed (egglog label:text g:group) group)
 # The first element proved minimal, else the input.
 (extern @timed (take_minimal g:group) group)
 # The polish p on the term, as a run of its own, kept when smaller.

@@ -8,7 +8,7 @@ v = (parse "x")
 (print "a sequence ends its off:" (relate + 0))
 (v | main | (scope (off relate)))
 (print "scope ends its off:" (relate + 0))
-v | main | (if 1 (off relate))
+v | main | (if 1 (off relate) id)
 (print "a branch that is no sequence does not:" (relate + 0))
 
 # expect stderr: a group ends its off: inf

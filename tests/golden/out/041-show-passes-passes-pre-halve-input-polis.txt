@@ -9,19 +9,21 @@ eggy1 --show-passes --passes "pre-=halve_input polish=push_not,factor extra=0"
 # restarts = 2
 # iter_limit = 10
 # pre_halve_input = 0
-# (def (polish_steps) (scope rewrites = polish_rewrites | (wins polish_wins (smaller "polish_push_not" polish_push_not | drop_identities) | (smaller "polish_factor" polish_factor | drop_identities))))
+# (def (polish_steps) (scope (rewrites = polish_rewrites | (wins polish_wins ((smaller "polish_push_not" (polish_push_not | drop_identities)) | (smaller "polish_factor" (polish_factor | drop_identities)))))))
 # extra = 0
 # (parse "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify pre_halve_input=0 extra=0
-pipeline=(save input)
+pipeline=input = id
 | cut = 1
 | low = empty
 | (fix_then 1
-    (first_round low = (newest = id | low | (best 1 id newest)))
+    (first_round (low = (newest = id | low | (best 1 id newest))))
     (fix_then (restarts - 1)
-      (later low = (newest = id | low | (best 1 id newest)))
+      (later (low = (newest = id | low | (best 1 id newest))))
       (fix extra
-        (if (rebuilds prepass_steps main) (later low = (newest = id | low | (best 1 id newest)))))))
+        (if (rebuilds prepass_steps main)
+          (later (low = (newest = id | low | (best 1 id newest))))
+          id))))
 | low = (newest = id | low | (best 1 id newest))
 | (polish polish_steps)
 | low = (newest = id | low | (best 1 id newest))
@@ -34,78 +36,76 @@ pipeline=(save input)
         | reprint
         | low = empty
         | (fix_then 1
-            (first_round low = (newest = id | low | (best 1 id newest)))
-            (fix (printed - 1) (later low = (newest = id | low | (best 1 id newest)))))
+            (first_round (low = (newest = id | low | (best 1 id newest))))
+            (fix (printed - 1) (later (low = (newest = id | low | (best 1 id newest))))))
         | low = (newest = id | low | (best 1 id newest))
         | (polish polish_steps)
         | low = (newest = id | low | (best 1 id newest))
-        | (smallest_first low)))))
+        | (smallest_first low))))
+    id)
 prepass=(scope
-  (save t0)
+  (t0 = id
   | gates
   | lowbits
   | unshift
-  | (save t)
+  | t = id
   | before = rewrites
   | (r, used_r) = (used
         (best 1
           ((cand 1 "first" rebuild_main) | after = rewrites)
           (cand pre_unified "unified"
-            t
+            (t
             | unify_operands
             | (filter !(same (main t)))
             | (rewrites = unified_rewrites
               | (first
                   tfunc_whole
-                  (rewrite | within | (cluster_regions rewrite) | (relate rewrite) | within | tfunc))))))
+                  (rewrite | within | (cluster_regions rewrite) | (relate rewrite) | within | tfunc)))))))
   | (b, used_b) = (used
-        r
+        (r
         | (union
             id
             (cand pre_no_wide "no_wide"
               (if (wide_bit used_r)
-                (t
-                | ((off wide_blocks) | rebuild_main)
-                | (save n)
-                | (filter (size < (size (main r)))))
+                (t | ((off wide_blocks) | rebuild_main) | n = id | (filter (size < (size (main r)))))
                 empty))
             (cand 1 "no_wide_abstracted"
-              n
+              (n
               | ((off wide_blocks)
                 | (union
                     (over_const_bitwise (rebuild rewrite))
                     (over_shared_bitwise (rebuild rewrite))))
-              | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4)))
+              | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4))))
             (cand pre_split_bits "split_bits"
               (if (fits_split main)
                 ((split_bits (rebuild rewrite)) | (filter !(same (main r))))
                 empty))
             (cand pre_halve_first "halve_first"
-              (halve rewrite) | (filter !(same (main r))) | rebuild_plain)
+              ((halve rewrite) | (filter !(same (main r))) | rebuild_plain))
             (cand pre_over_products "over_products"
-              (over_products (rebuild rewrite)) | (filter !(same (main r)))))
+              ((over_products (rebuild rewrite)) | (filter !(same (main r))))))
         | (finish rewrite)
-        | (save f)
+        | f = id
         | a = (r
             | (union
                 (cand pre_over_const_bitwise "over_const_bitwise"
-                  (over_const_bitwise (rebuild rewrite))
+                  ((over_const_bitwise (rebuild rewrite))
                   | (filter !(same (main r)))
                   | (finish rewrite)
-                  | (filter (size <= (size (main f)) * 3 / 4)))
+                  | (filter (size <= (size (main f)) * 3 / 4))))
                 (cand pre_over_shared_bitwise "over_shared_bitwise"
-                  (over_shared_bitwise (rebuild rewrite))
+                  ((over_shared_bitwise (rebuild rewrite))
                   | (filter !(same (main r)))
                   | (finish rewrite)
-                  | (filter (size <= (size (main f)) * 3 / 4)))))
+                  | (filter (size <= (size (main f)) * 3 / 4))))))
         | h = (r
             | (cand pre_halve_input "halve_input"
-                semi_leaves = 2
+                (semi_leaves = 2
                 | (if (tiny main)
                     empty
-                    (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain)))
+                    (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain))))
             | (finish rewrite))
-        | (union id a h))
+        | (union id a h)))
   | b
   | (label b)
   | (cand pre_unclustered "unclustered"
@@ -126,20 +126,20 @@ prepass=(scope
             empty))
         empty))
   | (label b)
-  | (save u)
+  | u = id
   | (b | (best keep id))
-  | (save m)
+  | m = id
   | (union
       (u | (filter (size < (size (main m)))))
       m
       (u | (filter (size > (size (main m)) && size < (size (main t0))))))
   | (pre_done t0)
-  | (if (same (main t0) main) (union (main t0) id)))
+  | (if (same (main t0) main) (union (main t0) id) id)))
 polish=(scope
-  rewrites = polish_rewrites
+  (rewrites = polish_rewrites
   | (wins polish_wins
-      (smaller "polish_push_not" polish_push_not | drop_identities)
-      | (smaller "polish_factor" polish_factor | drop_identities)))
+      ((smaller "polish_push_not" (polish_push_not | drop_identities))
+      | (smaller "polish_factor" (polish_factor | drop_identities))))))
 rewrite=(memo "rewrite"
   (again
     rewrite

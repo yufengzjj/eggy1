@@ -73,14 +73,14 @@
 (import "default")
 (def (f) (filter (same (main t))))
 
-# expect error: f reads group variable t before it is bound (t = ... or (save t))
+# expect error: f reads group variable t before it is bound (t = ...)
 
 # ---
 (import "default")
-(def (f) (save t))
+(def (f) (t = id))
 (def (prepass_steps) f | (filter (same (main t))))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
+# expect error: prepass_steps reads group variable t before it is bound (t = ...)
 
 # ---
 (import "default")
@@ -92,7 +92,7 @@
 # ---
 (import "default")
 (def (f) id)
-(def (prepass_steps) (if f id))
+(def (prepass_steps) (if f id id))
 
 # expect error: f gives a group, not a number: (f g:group) group; an expression reads variables and number functions
 
@@ -118,17 +118,17 @@
 # ---
 (import "default")
 (def (f) polish_steps)
-(def (g) (if (mixed main) f))
+(def (g) (if (mixed main) f id))
 (def (polish_steps) g)
 
 # ---
 (import "default")
-(def (f) egglog)
+(def (f) (egglog "round"))
 (def (pipeline) f | (polish polish_steps))
 
 # ---
 (import "default")
-(def (f) egglog)
+(def (f) (egglog "round"))
 (def (g) f)
 (def (prepass_steps) g)
 
@@ -145,8 +145,8 @@
 
 # ---
 (import "default")
-(def (f) (save t) | t)
-(def (prepass_steps) (save t) | f | t)
+(def (f) (t = id) | t)
+(def (prepass_steps) (t = id) | f | t)
 
 # expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
 
@@ -162,7 +162,7 @@
 
 # ---
 (import "default")
-(def (f) (save t) | rewrite)
+(def (f) (t = id) | rewrite)
 (def (prepass_steps) f)
 
 # expect warning: f: group variable t is bound and never read

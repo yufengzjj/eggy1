@@ -2,15 +2,15 @@
 (import "default")
 v = (parse "x")
 (print "0 && b && c:")
-(v | main | (if (0 && ((print "b") | size) && ((print "c") | size)) id))
+(v | main | (if (0 && ((print "b") | size) && ((print "c") | size)) id id))
 (print "1 && b && c:")
-(v | main | (if (1 && ((print "b") | size) && ((print "c") | size)) id))
+(v | main | (if (1 && ((print "b") | size) && ((print "c") | size)) id id))
 (print "1 || b || c:")
-(v | main | (if (1 || ((print "b") | size) || ((print "c") | size)) id))
+(v | main | (if (1 || ((print "b") | size) || ((print "c") | size)) id id))
 (print "0 || b || c, size is 1, so c is not needed:")
-(v | main | (if (0 || ((print "b") | size) || ((print "c") | size)) id))
+(v | main | (if (0 || ((print "b") | size) || ((print "c") | size)) id id))
 (print "b + c > 0:")
-(v | main | (if (((print "b") | size) + ((print "c") | size) > 0) id))
+(v | main | (if (((print "b") | size) + ((print "c") | size) > 0) id id))
 
 # expect stderr: 0 && b && c:
 # expect stderr: 1 && b && c:

@@ -2,7 +2,7 @@
 (import "default")
 (def (try_without p) (best 1 p ((off relate) | p)))
 (def (hold r:group p:group->group) p | (union id r))
-(def (prepass_steps) (try_without rewrite) | (save t) | (hold t (lowbits | rewrite)))
+(def (prepass_steps) (try_without rewrite) | t = id | (hold t (lowbits | rewrite)))
 (print try_without hold)
 
 # expect stderr: (try_without p:group->group g:group) group (hold r:group p:group->group g:group) group
@@ -10,7 +10,7 @@
 # ---
 (import "default")
 (def (with_budget n p:group->group) rewrites = n | p)
-(def (if_small k p) (if ((size main) <= k) p))
+(def (if_small k p) (if ((size main) <= k) p id))
 (def (g q:group->group) q | rewrite)
 (def (f n) (if_small (n * 2) (g ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))
 (def @inline (lim n p:group->group) split_runs = n | p)

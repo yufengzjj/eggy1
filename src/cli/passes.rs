@@ -202,13 +202,13 @@ pub fn polish(names: &[&str]) -> String {
             _ => format!("polish_{n}"),
         };
         let run = format!("{call} | drop_identities");
-        let run = if *n == "join_linear" { format!("(semi_leaves = 2 | {run})") } else { run };
+        let run = if *n == "join_linear" { format!("(semi_leaves = 2 | {run})") } else { format!("({run})") };
         format!("(smaller \"polish_{n}\" {run})")
     };
     let steps: Vec<String> = names.iter().map(step).collect();
     let steps = steps.join("
   | ");
-    format!("(scope rewrites = polish_rewrites\n  | (wins polish_wins\n  {steps}))")
+    format!("(scope (rewrites = polish_rewrites\n  | (wins polish_wins\n  ({steps}))))")
 }
 
 /// The spec `Passes::parse` reads back to these passes: the top-level steps from `shown_from`

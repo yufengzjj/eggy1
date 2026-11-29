@@ -6,13 +6,13 @@
 
 # ---
 (import "default")
-(parse "x") | main | (if egglog id)
+(parse "x") | main | (if (egglog "round") id id)
 
-# expect error: egglog gives a group, not a number: (egglog label:text? g:group) group; an expression reads variables and number functions
+# expect error: egglog gives a group, not a number: (egglog label:text g:group) group; an expression reads variables and number functions
 
 # ---
 (import "default")
-(parse "x") | main | (if (best 1 id) id)
+(parse "x") | main | (if (best 1 id) id id)
 
 # expect error: best gives a group, not a number: (best k:num p:group->group... g:group) group; an expression reads variables and number functions
 
@@ -26,7 +26,7 @@
 (import "default")
 (parse "x") | main | (if mixed id id id)
 
-# expect error: if takes 3 or 4 arguments; | gives the last: (if c:group->num a:group->group b:group->group? g:group) group
+# expect error: if takes 4 arguments; | gives the last: (if c:group->num a:group->group b:group->group g:group) group
 
 # ---
 (import "default")
@@ -60,15 +60,15 @@
 
 # ---
 (import "default")
-(parse "x") | main | (save t 1)
+(parse "x") | main | (label t 1)
 
-# expect error: save takes 2 arguments; | gives the last: (save r:group g:group) group
+# expect error: label takes 2 arguments; | gives the last: (label r:group g:group) group
 
 # ---
 (import "default")
-(parse "x") | main | (save)
+(parse "x") | main | (label)
 
-# expect error: save takes 2 arguments; | gives the last: (save r:group g:group) group
+# expect error: label takes 2 arguments; | gives the last: (label r:group g:group) group
 
 # ---
 (import "default")
@@ -114,37 +114,37 @@
 
 # ---
 (import "default")
-(parse "x") | main | (if any id)
+(parse "x") | main | (if any id id)
 
 # expect error: any needs parentheses: (any ...); (any c:term->num g:group) num
 
 # ---
 (import "default")
-(parse "x") | main | (if (same) id)
+(parse "x") | main | (if (same) id id)
 
 # expect error: same takes 2 arguments; | gives the last: (same r:term? t:term) num
 
 # ---
 (import "default")
-(parse "x") | main | (if (same t 1) id)
+(parse "x") | main | (if (same t 1) id id)
 
 # expect error: same takes r:term?; t is a group — write (main t)
 
 # ---
 (import "default")
-(parse "x") | main | (if (size t) id)
+(parse "x") | main | (if (size t) id id)
 
 # expect error: size takes t:term; t is a group — write (main t)
 
 # ---
 (import "default")
-(parse "x") | main | (if (size (rewrite)) id)
+(parse "x") | main | (if (size (rewrite)) id id)
 
 # expect error: size takes t:term; (rewrite) is a group — write (main (rewrite))
 
 # ---
 (import "default")
-(parse "x") | main | (if (minimal (main t)) id)
+(parse "x") | main | (if (minimal (main t)) id id)
 
 # expect error: minimal takes g:group; (main t) is term?, not a group
 
@@ -192,7 +192,7 @@
 
 # ---
 (import "default")
-(parse "x") | main | (if poly/masked id)
+(parse "x") | main | (if poly/masked id id)
 
 # expect error: expected a pass or (, found /
 
@@ -234,6 +234,6 @@
 
 # ---
 (import "default")
-(parse "x") | main | (if nope id)
+(parse "x") | main | (if nope id id)
 
 # expect error: unknown name nope in an expression

@@ -95,7 +95,7 @@ impl In<'_> {
 /// What a function value or pipeline argument takes along from the run where it is written
 /// (a closure): the run's variables and the arguments of the call that run is.
 pub(crate) struct Lex {
-    /// The group variables (`(save R)`, `R = p`) and function variables (`f = size`); shared
+    /// The group variables (`R = p`) and function variables (`f = size`); shared
     /// with the caller in the call of an `@inline` function, as `notes` is.
     pub(crate) regs: Rc<RefCell<HashMap<String, Value>>>,
     pub(crate) frame: Option<Frame>,
@@ -1170,7 +1170,7 @@ mod tests {
             let out = crate::lang::run::within(&p, || go(&p.prepass(), vec![Cand::new(x, "input")], &env).unwrap());
             (out.iter().map(|c| c.origin.clone()).collect::<Vec<_>>(), PRINTED.with(|l| l.take()))
         };
-        assert_eq!(run("(cand pre_unified \"unified\" (print bit_split_budget) | rewrite)"), (vec!["unified".to_string()], vec!["8".to_string()]), "origin n, bit_split_budget = cand_bit_splits inside");
+        assert_eq!(run("(cand pre_unified \"unified\" ((print bit_split_budget) | rewrite))"), (vec!["unified".to_string()], vec!["8".to_string()]), "origin n, bit_split_budget = cand_bit_splits inside");
         assert_eq!(run("(cand pre_unified \"unified\" (print bit_split_budget)) | (print bit_split_budget)"), (vec!["unified".to_string()], vec!["8".to_string(), "inf".to_string()]), "the budget ends with cand");
         assert_eq!(run("pre_unified = 0 | (cand pre_unified \"unified\" (print 1))"), (vec![], vec![]), "a switch at 0 gives none and runs nothing");
         assert_eq!(run("(cand 1 \"first\" id) | (origin \"second\" id)"), (vec!["second".to_string()], vec![]));
@@ -1267,7 +1267,7 @@ mod tests {
         let p = Passes::parse("prepass=main | n = (size * 2) | f:term->num = (size <= n) | (fix n (filter f))").unwrap();
         assert_eq!(p.prepass().to_string(), "main | n = size * 2 | f:term->num = size <= n | (fix n (filter f))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        let spec = "(def (pick pred) (save t) | (if ((pred t) > 5) rewrite)) (def (under k) (size <= k)) (def (each f:term->term g:group) g | f) (def (keep_if pred g:group) g | (filter pred)) prepass=main | f:term->num = (size <= 5) | g:term->term = (rewrite_top rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (size main))";
+        let spec = "(def (pick pred) (t = id) | (if ((pred t) > 5) rewrite id)) (def (under k) (size <= k)) (def (each f:term->term g:group) g | f) (def (keep_if pred g:group) g | (filter pred)) prepass=main | f:term->num = (size <= 5) | g:term->term = (rewrite_top rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (size main))";
         let p = Passes::parse(spec).unwrap();
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "{p}");
     }
@@ -1291,11 +1291,11 @@ mod tests {
         let input = || vec![Cand::new(x, "input")];
         crate::rust_vars::in_default_run(|| {
             assert_eq!(step("rewrite", input()), ["(Xor (Var \"x\") (Var \"y\"))"]);
-            step("(save t)", input());
+            step("(t = id)", input());
             step("time_limit = 1", input());
             std::thread::sleep(std::time::Duration::from_millis(5));
             assert_eq!(step("rewrite", input()), [x], "work past the limit is skipped");
-            assert_eq!(step("(save t) | empty | t | (filter 1)", input()), [x], "untimed functions still run");
+            assert_eq!(step("(t = id) | empty | t | (filter 1)", input()), [x], "untimed functions still run");
             assert_eq!(step("time_limit = inf | rewrite", input()), [x], "a clear restores the limit outside its sequence");
             step("time_limit = inf", input());
             assert_eq!(step("rewrite", input()), ["(Xor (Var \"x\") (Var \"y\"))"], "a clear lets the rest run");

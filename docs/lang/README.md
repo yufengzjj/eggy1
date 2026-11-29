@@ -30,7 +30,7 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 
 **执行函数**（Rust，`lang::run`）：`run(source, globals)` 解析、检查、执行，返回结果和警告（`Outcome { value, warnings }`），错误是一段文字（解析和检查的错误、运行时的错误都是）。`globals` 是在程序之前执行的 `NAME = VALUE`；程序（包括它导入的 `default.pipe`）里同名的定义照第 1.1 节替换它们。`Program` 可以分几次读入文本（`read`），`finish` 检查并给出警告，`execute` 执行读好的程序。
 
-**`default.pipe` 是库**：只有定义（全局变量和它们的默认值、`def`），没有要执行的语句。它定义的 `(def (simplify g:group) g | check_limits | pipeline | (if !(any 1) g) | settle)` 是一次化简：先 `check_limits`，再 `pipeline`，`pipeline` 给出空组时用输入，最后 `settle` 记下统计。
+**`default.pipe` 是库**：只有定义（全局变量和它们的默认值、`def`），没有要执行的语句。它定义的 `(def (simplify g:group) g | check_limits | pipeline | (if !(any 1) g id) | settle)` 是一次化简：先 `check_limits`，再 `pipeline`，`pipeline` 给出空组时用输入，最后 `settle` 记下统计。
 
 **序言**：每个程序先读入语言自带的 `src/lang/prelude.pipe`（`Program::new`，`source::prelude()`），它只定义 `(def @inline (main g) (index 0 g))`（《[表达式](expressions.md)》 第 3 节）。
 

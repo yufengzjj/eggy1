@@ -10,7 +10,7 @@ r = (x3 | main | (assert (size == 3) "three"))
 (import "default")
 num_type = u8
 x3 = (parse "x + 253")
-r = (x3 | main | (save t) | (print "size" size inf max_leaves (size * 2) t rewrite) | (print t))
+r = (x3 | main | t = id | (print "size" size inf max_leaves (size * 2) t rewrite) | (print t))
 (print "print passes the group on:" r)
 
 # expect stderr: size 3 inf 6 6 (x + 0xfd) (x + 0xfd)
@@ -21,7 +21,7 @@ r = (x3 | main | (save t) | (print "size" size inf max_leaves (size * 2) t rewri
 (import "default")
 num_type = i8
 x3 = (parse "x + 253")
-x3 | main | (save t) | (print t)
+x3 | main | t = id | (print t)
 
 # expect stderr: (x - 3)
 # expect value: group [(Add (Var "x") (Num 253))]
@@ -29,7 +29,7 @@ x3 | main | (save t) | (print t)
 # ---
 (import "default")
 two = (parse "(x & y) + (x | y)")
-two | main | (union id rewrite) | (save u) | (print u)
+two | main | (union id rewrite) | u = id | (print u)
 
 # expect stderr: ((x & y) + (x | y)), (x + y)
 # expect value: group [(Add (And (Var "x") (Var "y")) (Or (Var "x") (Var "y"))), (Add (Var "x") (Var "y"))]
@@ -56,7 +56,7 @@ x3 | main | (print fix l k rewrite)
 # ---
 (import "default")
 x3 = (parse "x + 253")
-x3 | main | (save t) | (print t) | (assert (size (main t)) "m")
+x3 | main | t = id | (print t) | (assert (size (main t)) "m")
 
 # expect stderr: (x + 0xfd)
 # expect value: group [(Add (Var "x") (Num 253))]

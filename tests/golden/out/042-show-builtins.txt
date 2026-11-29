@@ -12,8 +12,8 @@ eggy1 --show-builtins
 (extern @timed (best k:num p:group->group... g:group) group)
 # The first result that is not empty and differs from the input, else the input.
 (extern @timed (first p:group->group... g:group) group)
-# a where c holds for the input, else b (id when left out).
-(extern @timed (if c:group->num a:group->group b:group->group? g:group) group)
+# a where c holds for the input, else b.
+(extern @timed (if c:group->num a:group->group b:group->group g:group) group)
 # a, and where c holds for its result, b on the same input, taken when no larger.
 (extern @timed (retry c:group->num a:group->group b:group->group g:group) group)
 # p on one shared context of memos; a scope.
@@ -28,14 +28,12 @@ eggy1 --show-builtins
 (extern @timed (origin n:text p:group->group g:group) group)
 # The elements c holds for, each taken alone.
 (extern (filter c:term->num g:group) group)
-# Binds the group variable r to the group (r = id).
-(extern (save r:group g:group) group)
 # Counts the elements for stats against the first element of the group variable r.
 (extern (label r:group g:group) group)
 # The group unchanged.
 (extern (id g:group) group)
 # One egglog round on all elements unioned: its extraction, timed as egglog/label.
-(extern @timed (egglog label:text? g:group) group)
+(extern @timed (egglog label:text g:group) group)
 # The first element proved minimal, else the input.
 (extern @timed (take_minimal g:group) group)
 # The end of a simplification: counts final/ORIGIN of the first element, the gains of the forms in it, and time/cut.

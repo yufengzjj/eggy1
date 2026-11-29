@@ -1,7 +1,7 @@
 # Calls with explicit inputs and functions that give numbers: errors where kinds do not fit.
 (import "default")
 (def (k r:group n:num p:group->group x:text) r | (fix n p) | (tag x id))
-(def (prepass_steps) (save t) | (k t 2 id "x"))
+(def (prepass_steps) (t = id) | (k t 2 id "x"))
 
 # ---
 (import "default")
@@ -37,9 +37,9 @@
 # ---
 (import "default")
 (def (big k g:group) (size (main g)) > k)
-(def (prepass_steps) t = (big 3 (lowbits | unshift)) | (save t))
+(def (prepass_steps) t = (big 3 (lowbits | unshift)) | t = id)
 
-# expect error: t is a number variable, so it cannot name a group variable
+# expect error: t is a number variable, so it cannot be bound to a group: id gives a group
 
 # ---
 (import "default")
@@ -76,7 +76,7 @@
 (def (twice p g) (p (p g)))
 (def (prepass_steps) id | (twice rewrite t))
 
-# expect error: prepass_steps reads group variable t before it is bound (t = ... or (save t))
+# expect error: prepass_steps reads group variable t before it is bound (t = ...)
 
 # ---
 (import "default")
@@ -84,14 +84,14 @@
 (def (h a:group) (f id a))
 (def (prepass_steps) (h u))
 
-# expect error: prepass_steps reads group variable u before it is bound (u = ... or (save u))
+# expect error: prepass_steps reads group variable u before it is bound (u = ...)
 
 # ---
 (import "default")
 (def (f p:group->group g:group) g | p)
 (def (prepass_steps) (f id u))
 
-# expect error: prepass_steps reads group variable u before it is bound (u = ... or (save u))
+# expect error: prepass_steps reads group variable u before it is bound (u = ...)
 
 # ---
 (import "default")
@@ -103,9 +103,9 @@
 # ---
 (import "default")
 (def (big k g:group) (size (main g)) > k)
-(def (prepass_steps) t = (big 3) | (save t))
+(def (prepass_steps) t = (big 3) | t = id)
 
-# expect error: t is a number variable, so it cannot name a group variable
+# expect error: t is a number variable, so it cannot be bound to a group: id gives a group
 
 # ---
 (import "default")

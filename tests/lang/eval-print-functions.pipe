@@ -38,7 +38,7 @@
 f:term->num = size
 s:term->num = small
 (print f s)
-(parse "(x | y) - (x & y)") | main | (union id rewrite) | (filter small) | (save a) | (filter size) | (save b) | (print a b)
+(parse "(x | y) - (x & y)") | main | (union id rewrite) | (filter small) | a = id | (filter size) | b = id | (print a b)
 
 # expect stderr: f:term->num s:term->num
 # expect stderr: (x ^ y) (x ^ y)
@@ -47,7 +47,7 @@ s:term->num = small
 # ---
 (import "default")
 (def (under k) (size <= k))
-(parse "x") | main | (if under id)
+(parse "x") | main | (if under id id)
 
 # expect error: under needs parentheses: (under ...); (under k:num t:term) num
 
