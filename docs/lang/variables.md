@@ -18,7 +18,7 @@
 
 ## 2. 值
 
-- 全局变量的值是非负整数，或 `inf`。变量要先定义才能读：读一个还没有定义的名字（也包括 Rust 代码读的变量，`mba.pipe` 定义它们）是未知的名字（`unknown name keep in an expression`），在管线里给它赋值是 `unknown variable keep`。没有不定义就能读的变量：pass 的开关也是 `mba.pipe` 定义的普通变量（第 4 节），`time_limit` 由语言的序言 `src/lang/prelude.pipe` 定义，每个程序都有。
+- 全局变量的值是非负整数，或 `inf`。变量要先定义才能读：读一个还没有定义的名字（也包括 Rust 代码读的变量，`mba.pipe` 定义它们）是未知的名字（`unknown name keep in an expression`），在管线里给它赋值是 `unknown variable keep`。没有不定义就能读的变量：pass 的开关也是 `mba.pipe` 定义的普通变量（第 4 节），`time_limit` 由语言的模块 `time`（`src/lang/core/time.pipe`）定义，每个程序都有。
 - `inf` 是一个数，比所有整数都大（+∞），算术照《[表达式](expressions.md)》 第 1 节。上限类变量（`split_runs`、预算、`time_limit`……）是 `inf` 就是不限。
 - 布尔值就是数：开关写 1（开）或 0（关），非 0 都算开，比如 `use_relate = 0`、`prove_minimal = 1`。`inf` 不是 0，所以作开关时算开。
 - 有上限的变量（`max_leaves` 最多 6）的上限不在 Rust 里，而是 `mba.pipe` 的检查 `(def @inline (check_limits) ...)`：一串 `(assert (NAME <= CAP) "NAME is at most CAP")`。`simplify` 开始时执行它一次（`simplify` 读到的是读它时的定义，之后重新定义 `check_limits` 不影响 `simplify`）。赋值本身不检查；程序给的值超过上限（`inf` 也算超过）时 `simplify` 停下，返回这个错误（`max_leaves is at most 6`），所以 `--passes max_leaves=7` 在化简开始时报。管线里的赋值（`(max_leaves = 7 | rewrite)`）不检查，超限的值交给 Rust，后果自负；需要时在赋值后面自己写 `check_limits` 或 `assert`。不经 `simplify` 直接调用 pass 的程序（`(parse s) | prepass`）也不检查。
@@ -75,7 +75,7 @@ ns = (t | size) | (print ns) | ns | (list.index 0)               # ns 是 [num]
 
 赋值右边只读一次。读法由左边定，变量存什么由右边的类型定：
 
-- **左边是全局变量**（《[化简库的变量](../lang-lib/variables.md)》）：右边是一个表达式，给出数（包括括号里以数结束的管线 `(rewrite | main | size)`、`((lowbits | main | size) + 1)`）。表达式读到 `|`、`)` 或项尾为止：`split_runs = (vars main) * 2 | (split_bits (rebuild rewrite))`。给出别的类型时报错，写出两边：`keep = (lowbits | unshift)` 报 `keep is a variable that holds a number, so it cannot be bound to a list: (lowbits | unshift) gives a list`，`keep = ns` 报 `ns holds [num], not a number`。
+- **左边是全局变量**（《[化简库的变量](../lang-lib/variables.md)》）：右边是一个表达式，给出数（包括括号里以数结束的管线 `(rewrite | main | size)`、`((lowbits | main | size) + 1)`）。表达式读到 `|`、`)` 或项尾为止：`split_runs = (vars main) * 2 | (split_bits (rebuild rewrite))`。给出别的类型时报错，写出两边：`keep = rewrite` 报 `keep is a variable that holds a number, so it cannot be bound to a list: rewrite gives a list`，`keep = ns` 报 `ns holds [num], not a number`。
 - **左边是局部变量**：右边是**一个步骤**，同写在 `... |` 后面的一步，读到 `|` 或 `)` 为止：`t = rewrite | relate` 是 `(t = rewrite) | relate`；含 `|` 的管线要加括号，`t = (lowbits | unshift)`、`ns = (t | size)`。表达式、文本、元组、单独一个名字都是这样的一步：`n = (size main)`、`n = size + 1`、`s = (main | show)`、`t = u`（把 `u` 的值绑定到 `t`）、`x = main`。变量的类型就是这一步在当时的输入上给出的值的类型（单独写的函数在列表上照《[求值](evaluation.md)》 第 3 节的接点规则逐个取：`ns = size` 在列表上是 `[num]`）。右边单独一个不是变量、函数或定义的名字是局部变量（读写检查判断它绑定过没有）。
 - 右边开头的名字两种都说得通时由左边定：没注解的参数 `r` 在 `keep = r` 里是数值参数，在 `t = r` 里是这一步的函数（《[函数定义](functions.md)》 第 2 节）。
 - **顶层的 `NAME = VALUE`** 同一条规则：右边的类型是数（`num`，或 `num?`，取不到时运行时报错）时定义一个全局变量（第 1 节；`def` 里也读得到，管线里可以给它赋值），别的类型时是程序顶层的值变量（只有后面的顶层语句读得到）。同一个名字再定义时类型要相同（`s = 3: s holds text, so it cannot be bound to num: 3 gives num`）。

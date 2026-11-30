@@ -7,7 +7,7 @@
 - **数**是十进制非负整数，最大 18446744073709551614（2^64 - 2；再大报 `number too large`）。
 - **字符串**写在双引号里：`"max_leaves is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值（类型 `text`），写在要文本的地方：参数（`assert` 的消息、`print` 的值、`(tag "rerun_printed" p)` 这样的统计名）、`parse` 的输入，或单独一条顶层语句（它的值是这段文本）。
 - 内置的数值只有 `inf`（+∞，《[表达式](expressions.md)》 第 1 节）；空列表是内置函数 `empty` 给出的值（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4.1 节）。
-- 其他记号：`( ) [ ] | = || && ! + - * / < <= > >= == != @ : ,`。`=` 是定义和赋值，`==` 是比较；`@` 写 `def` 的属性，`:` 写参数的类型（《[函数定义](functions.md)》 第 1、2 节），`[` `]` 只写在列表类型 `[term]` 里，`,` 隔开元组的位置（《[元组](tuples.md)》）。别的字符（如 `;`）报 `unexpected character ';' in pipeline`。
+- 其他记号：`( ) [ ] ? | = || && ! + - * / < <= > >= == != @ : ,`。`=` 是定义和赋值，`==` 是比较；`@` 写 `def` 和 `extern` 的属性，`:` 写参数的类型（《[函数定义](functions.md)》 第 1、2 节），`[` `]` 和 `?` 只写在类型里（列表 `[X]`、`X?`；没有列表的字面量，空列表是 `empty`），`,` 隔开元组的位置（《[元组](tuples.md)》）。别的字符（如 `;`）报 `unexpected character ';' in pipeline`。
 
 ## 2. 一行一项
 
@@ -32,7 +32,7 @@ item    := def | NAME '=' VALUE | '(' 'import' '@qualified'? STRING ')' | statem
 statement := program | numpipe | expr | STRING
 program := step ('|' step)*                # 一条序列
 numpipe := step ('|' step)* '|' expr       # 最后一步给出一个数（《[表达式](expressions.md)》 第 3 节）
-step    := NAME                            # 不带参数的函数（包括 def 定义的），或列表值（《[函数定义](functions.md)》 第 3 节）
+step    := NAME                            # 不带参数的函数（包括 def 定义的），或变量、参数的值（《[函数定义](functions.md)》 第 3 节）
          | expr                            # 用到输入的给出数，接下一步时按它的输入类型（《[求值](evaluation.md)》 第 2 节）
          | STRING                          # 一段文本
          | NAME '=' expr                   # 给全局变量赋值（《[变量与作用域](variables.md)》 第 6 节）：右边是数
@@ -40,7 +40,7 @@ step    := NAME                            # 不带参数的函数（包括 def 
          | NAME ':' TYPE '=' (expr | step) # 绑定函数变量（《[函数定义](functions.md)》 第 8 节）
          | '(' FUNC arg* input? ')'        # 函数调用（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节、《[函数定义](functions.md)》 第 3 节）
          | '(' program ')'                 # 分组：一条嵌套的序列
-input   := GROUP | '(' program ')'         # 显式写出的输入（《[函数定义](functions.md)》 第 3 节）
+input   := NAME | '(' program ')'          # 显式写出的输入（《[函数定义](functions.md)》 第 3 节）
 expr    := expr '||' expr | expr '&&' expr | '!' expr
          | sum CMP sum | sum
 sum     := sum ('+' | '-') sum | sum ('*' | '/') sum | atom
@@ -52,9 +52,12 @@ atom    := NUM | 'inf'
 CMP     := '<' | '<=' | '>' | '>=' | '==' | '!='
 def     := '(' 'def' ATTR* '(' NAME param* ')' body ')'     # 定义函数（《[函数定义](functions.md)》），是 --passes 的一项
 ATTR    := '@inline' | '@timed'
-param   := NAME | NAME ':' TYPE            # TYPE 是 num、term、[term]、text、元组 (A, B)，或函数类型 A->B、(A->B)->C（《[函数定义](functions.md)》 第 8 节）
+param   := NAME | NAME ':' TYPE            # TYPE 见下面的类型（《[函数定义](functions.md)》 第 8 节）
 body    := program | numpipe | expr
+TYPE    := 'num' | 'text' | FOREIGN | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
 ```
+
+- 类型：`FOREIGN` 是库登记的外部类型（`term`）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）和 `any`、`@eq` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里不写类型变量，多态的签名由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解里整个类型不能是 `X?`（`x:term?` 报 `unknown type`），函数类型的结果可以（`f:term->term?`）。
 
 - 优先级从松到紧，只看字面：
   1. `|`：分开它所在括号里的步骤；
@@ -64,8 +67,8 @@ body    := program | numpipe | expr
   所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`，`(filter size > 2)` 是 `(filter (size > 2))`，`(repeat restarts - 1 later)` 是 `(repeat (restarts - 1) later)`。`=` 的右边是一项：`rewrites = n | p` 是 `(rewrites = n) | p`。和 Haskell 不同：Haskell 里函数应用比运算符紧（`any mul > 1` 是 `(any mul) > 1`）。
 - 序列的每一步可以是任何 `step`：函数调用、赋值、分组都能接在一起。
 - 表达式只有一种：条件和数是同一种东西（《[表达式](expressions.md)》）。
-- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）时是调用，否则是分组。表达式里只有输入参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal t)` 是调用（后面是一个列表变量、名字或 `(` 时）。内置函数名、`extern` 和 `def` 是保留字，不能用作 `def` 名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数（输入）可以由 `|` 给出：`(lowbits x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；输入不是项或列表时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
-- 调用、参数和步骤怎么分只看字面，不看签名：`|` 总是分开它所在的括号里的步骤，括号里 `|` 前面并排写的几项是一个调用，所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`。作为参数的管线如果含 `|`，要加括号：`(best 1 (a | b) c)`、`(repeat 3 (a | b))`。参数个数就是写了几个，没有可以省略的参数（`(if c a)` 少了 `b`，是函数值）。
+- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）时是调用，否则是分组。表达式里只有输入参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal t)` 是调用（后面是一个名字或 `(` 时）。内置函数名、`extern` 和 `def` 是保留字，不能用作 `def` 名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数（输入）可以由 `|` 给出：`(lowbits x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；输入是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
+- 调用、参数和步骤怎么分只看字面，不看签名：`|` 总是分开它所在的括号里的步骤，括号里 `|` 前面并排写的几项是一个调用，所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`。作为参数的管线如果含 `|`，要加括号：`(best 1 (a | b) c)`、`(repeat 3 (a | b))`。参数个数就是写了几个，没有可以省略的参数（`(if c p)` 少了 `q`，是函数值）。
 
 ### 3.1 名字
 
@@ -73,17 +76,15 @@ body    := program | numpipe | expr
 
 - **变量**有绑定，能赋值：全局变量按作用域查找（《[变量与作用域](variables.md)》 第 1 节），局部变量按词法查找（《[变量与作用域](variables.md)》 第 5 节）。
 - **函数**没有绑定，最后一个参数是输入，按返回的东西分：
-  - **数值函数**返回一个数：`mixed`、`size`、`(size (main R))`、`(any C)`（《[表达式](expressions.md)》 第 3 节）。
-  - **列表函数**返回一个列表：不带参数的 `lowbits`、`rewrite`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4 节，习惯上叫 pass）；带参数的 `(egglog LABEL)`，以及参数里有管线的**高阶函数** `(best K a b)`、`(repeat N p)`、`(if C a b)`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）；不要输入的 `empty`。
-  - **文本函数**返回一段文本：`show`。
+  - 函数给出它的签名写的结果类型的值：数（**数值函数**，`mixed`、`size`、`(any C)`，《[表达式](expressions.md)》 第 3 节）、列表（`rewrite`、`(egglog LABEL)`、参数里有管线的**高阶函数** `(best K a b)`、`(repeat N p)`，不要输入的 `empty`）、一个元素（`lowbits`、`main`）、文本（`show`）、元组（`used`）。化简库的这些函数习惯上叫 pass（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4 节）。
   - **没有返回值的函数**：`print`、`assert`，作一步时原样传下收到的值（《[求值](evaluation.md)》 第 2 节）。
-  - 内置函数分哪一类、怎么调用、带什么参数，都由它的 `extern` 声明（在各模块登记的源里，第 3.2 节）里的签名决定（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；`def` 定义的函数的签名由函数体推出（《[函数定义](functions.md)》）。
+  - 内置函数带什么参数、给出什么、一个值怎样交给它，都由它的 `extern` 声明（在各模块登记的源里，第 3.2 节）里的签名和接点的规则（《[求值](evaluation.md)》 第 3 节）决定（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；`def` 定义的函数的签名由函数体推出（《[函数定义](functions.md)》）。
 
 名字按位置解释，放错位置是类型错误，解析时报出：
 
 | 位置 | 要的是 |
 |---|---|
-| 步骤 | 任何函数（包括 `def` 定义的）、列表值，或表达式（《[求值](evaluation.md)》 第 2 节） |
+| 步骤 | 任何函数（包括 `def` 定义的）、变量和参数的值，或表达式（《[求值](evaluation.md)》 第 2 节） |
 | `=` 左边 | 变量（全局变量，或局部变量） |
 | 表达式里 | 全局变量、值变量（类型要是数）、数值函数（包括返回数的 `def`）、数值参数、函数变量和函数参数（用在输入上） |
 
@@ -97,19 +98,19 @@ body    := program | numpipe | expr
 
 | 模块 | 成员 | 由谁登记 |
 |---|---|---|
-| `list` | `filter`、`any`、`all`、`index`、`empty`，`def` `main` | 语言（`src/lang/core/list.pipe`） |
-| `pipe` | `id`、`union`、`first`、`if`，`def` `repeat`、`repeat_then` | 语言（`src/lang/core/pipe.pipe`） |
+| `list` | `filter`、`any`、`all`、`empty`、`index`、`distinct`，`def` `main` | 语言（`src/lang/core/list.pipe`） |
+| `pipe` | `id`、`union`、`first`、`if`、`same`，`def` `repeat_then`、`repeat` | 语言（`src/lang/core/pipe.pipe`） |
 | `tuple` | 形式 `index`（《[元组](tuples.md)》 第 2 节） | 语言 |
 | `num` | 运算符 `+ - * / < <= > >= == != && \|\| !`（只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`src/lang/core/num.pipe`） |
 | `io` | `print`、`assert` | 语言（`src/lang/core/io.pipe`） |
 | `time` | `clock`，变量 `time_limit` | 语言（`src/lang/core/time.pipe`） |
-| `term` | `size`、`vars`、`depth`、`mul`、`bitconst`、`arith_in_bit`、`shift`、`div`、`same`、`parse`、`show` | 宿主（`src/term.pipe`，项这种元素的函数） |
+| `term` | `size`、`vars`、`depth`、`mul`、`bitconst`、`arith_in_bit`、`shift`、`div`、`parse`、`show` | 宿主（`src/term.pipe`，外部类型 `term` 的函数） |
 | `mba` | 化简库的全部内置函数、`def` 和变量 | 宿主（`src/mba.pipe`，`(import "mba")` 读入） |
 
 - **一个源就是一个模块**：`import` 的文件的模块名是文件名去掉 `.pipe`（`(import "lib/foo.pipe")` 是模块 `foo`），必须是一个名字（`my-lib.pipe` 报 `the module name of "my-lib.pipe" is my-lib, not a name: rename the file`）；登记的源的模块名是登记名（`"mba"`）。两个不同的文件给出同一个模块名时报 `module foo is read from a/foo.pipe and from b/foo.pipe`。文件里不写模块声明。
 - **调用方给的程序**也是一个模块：`eggy1 run FILE` 读的文件是文件名去掉 `.pipe` 的模块（`eggy1 run prog.pipe` 是 `prog`，不是名字时同样报错）；别的程序（`eggy1 run -e`、`eggy1 run -`、命令行写出的程序、`lang::run` 给的文本）是模块 `program`。
 - **打开**：每个程序打开 `list`、`pipe`、`tuple`、`num`、`io`、`time` 和宿主的 `term`。`(import "X")` 读入并打开 `X`，`(import @qualified "X")` 只读入不打开。打开只对写 `import` 的那个源有效：导入的文件打开的模块，导入它的程序看不到（要用就自己导入，同一个文件只读一次）。
-- **不带模块的名字**在本模块和打开的模块里找（本模块不优先）：只有一个模块有它就是它；有几个就报错，要写全名：`index is ambiguous: list.index and tuple.index are both visible; write one of them`。所以 `index` 总要写成 `list.index` 或 `tuple.index`。冲突在用到时才报，打开两个有同名成员的模块没有错。参数、局部变量、列表变量这些局部名字不能和看得见的全局名字同名，所以也不会和它们冲突；局部名字不能带 `.`（`a local name has no '.': a.b`）。
+- **不带模块的名字**在本模块和打开的模块里找（本模块不优先）：只有一个模块有它就是它；有几个就报错，要写全名：`index is ambiguous: list.index and tuple.index are both visible; write one of them`。所以 `index` 总要写成 `list.index` 或 `tuple.index`。冲突在用到时才报，打开两个有同名成员的模块没有错。参数、局部变量这些局部名字不能和看得见的全局名字同名，所以也不会和它们冲突；局部名字不能带 `.`（`a local name has no '.': a.b`）。
 - **全名** `M.n` 只在 `M` 里找，`M` 要已读入，不用打开：`no module lst; did you mean list?`、`list has no indx; did you mean list.index?`。
 - 没找到的名字的报错指出它在哪：`lowbits is mba.lowbits, which this program does not import: (import "mba")`；`@qualified` 导入的模块里有的：`drop_identities is not opened: write mba.drop_identities`。
 - **定义**：不带模块的 `(def (n) ...)`、`n = VALUE` 总是定义**本模块**的 `n`，即使打开的模块里也有 `n`（那样两个都在，之后不带模块写 `n` 有歧义）。本模块已有 `n` 时是重新定义它（《[函数定义](functions.md)》 第 6 节、《[管线语言](README.md)》 第 1.1 节）。要重新定义别的模块的名字，写全名：`(def (mba.rewrite) P)`、`mba.max_leaves = 5`，规则相同（签名或值的种类不变，原位替换，晚绑定：那个模块里的调用也取新的定义）。别的模块里没有的名字不能这样新建：`list has no foo: a program defines new names only in its own module`。内置函数和形式不能重新定义（`the name of a pass or form`）。
