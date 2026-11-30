@@ -132,23 +132,22 @@ impl Def {
         self.params.is_empty() && self.value.is_none() && self.gives().is_none() && (self.input.is_none() || !Arc::ptr_eq(&self.pipeline, &self.body))
     }
 
-    /// Whether a call has its own copy of the body: an `inline` one with a list or term
-    /// parameter or an input, which it binds under names of its own in the caller's run.
+    /// Whether a call has its own copy of the body: an `inline` one with a value parameter
+    /// or an input, which it binds under names of its own in the caller's run.
     pub fn has_names(&self) -> bool {
-        self.inline && (self.params.iter().any(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(_))) || self.input.is_some())
+        self.inline && (self.params.iter().any(|p| !matches!(p.ty, Ty::Fn(..))) || self.input.is_some())
     }
 
-    /// The list variables bound when the body starts: the list parameters and the input.
+    /// The variables bound when the body starts: the value parameters and the input.
     pub fn bound(&self) -> Vec<String> {
-        let lists = self.params.iter().filter(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_) | Ty::Tuple(_))).map(|p| p.name.clone());
-        lists.chain(self.input.clone()).collect()
+        let values = self.params.iter().filter(|p| !matches!(p.ty, Ty::Fn(..))).map(|p| p.name.clone());
+        values.chain(self.input.clone()).collect()
     }
 }
 
 /// The `Def` an `App` calls, and its body with the name arguments in place of the name
-/// parameters. The `App`'s arguments are one per parameter, as its type reads it: a name as
-/// `Pipe::Name`, a list variable of the caller (passed by value) as its read, a pipeline,
-/// or an expression evaluated once at the call on the caller's list.
+/// parameters. The `App`'s arguments are one per parameter: a value evaluated once at the call
+/// on the previous step's output, or a function.
 #[derive(Debug)]
 pub struct Call {
     pub def: std::sync::Arc<Def>,
@@ -476,9 +475,6 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
             None if !gives_list && single && p.value_body(x) => (Some(p.expr(x)?), None),
             None => (None, None),
         };
-        if let Some(v) = value.as_ref().filter(|_| kind == DefKind::Inline) {
-            return Err(format!("{what}: a function that gives {} is a run of its own, so it cannot be @inline", if p.is_text(v) { "a text" } else { "a number" }));
-        }
         let implicit = value.as_ref().and_then(|e| p.input_ty(e));
         let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Foreign(_) | Ty::Opt(_) | Ty::List(_))));
         let (pipe, flat, tail, lead) = match (value.as_ref(), indexed) {
@@ -515,8 +511,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
         Some(_) => p.tuple_reads(&pipe).then_some(Ty::Var(0)),
         None => implicit,
     };
-    let value_param = |q: &Pipe| matches!(q, Pipe::Var(Slot::Param(i, _, _)) if matches!(p.params[*i].ty, Some(Ty::Num | Ty::Text)));
-    let starts = starts_with_value(&pipe) || value_param(&pipe) || matches!(&pipe, Pipe::Seq(ps) if ps.first().is_some_and(value_param));
+    let starts = starts_with_value(&pipe);
     // The last parameter is the input where it is a list the body starts from or reads.
     let input = match p.params.last() {
         Some(u) if (value.is_some() || tuple.is_some() || starts) && u.ty.as_ref().is_some_and(Ty::is_list) || lead.is_some() => Some(u.name.clone()),
@@ -528,9 +523,6 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
     };
     let step = input.is_some() || value.is_none() && tuple.is_none() && !starts || implicit.is_some();
     if let Some(e) = tail {
-        if kind != DefKind::Run {
-            return Err(format!("{what}: a function that gives {} is a run of its own, so it cannot be @inline", if p.is_text(&e) { "a text" } else { "a number" }));
-        }
         value = Some(number_seq(std::mem::replace(&mut pipe, Pipe::id()), e));
     }
     if let Some(u) = p.params.iter().find(|u| u.ty.is_none() && u.uses == 0) {
@@ -563,10 +555,6 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
         value = Some(std::mem::replace(&mut pipe, Pipe::id()));
     }
     let tuple = Some(types.result.clone()).filter(|t| t.positions().is_some() || matches!(t, Ty::Fn(..))).filter(|_| value.is_none());
-    if let Some(t) = tuple.as_ref().filter(|_| kind != DefKind::Run) {
-        let gives = if t.positions().is_some() { "a tuple" } else { "a function value" };
-        return Err(format!("{what}: a function that gives {gives} is a run of its own, so it cannot be @inline"));
-    }
     // A call skipped past the time limit gives what it takes: its list input, or the tuple
     // its last parameter takes.
     let takes_tuple = tuple.as_ref().is_some_and(|t| t.positions().is_some()) && p.params.last().and_then(|u| u.ty.as_ref()) == tuple.as_ref();
@@ -576,9 +564,6 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
     let mut params = std::mem::take(&mut p.params);
     if input.is_some() {
         params.pop();
-    }
-    if kind == DefKind::Inline && params.iter().any(|u| u.ty.as_ref().is_some_and(|t| t.positions().is_some())) {
-        return Err(format!("{what}: a tuple parameter is for a def that runs, not @inline"));
     }
     let params: Vec<Param> = params.into_iter().map(|u| Param { name: u.name, ty: u.ty.expect("the check gives every parameter its type"), rep: Rep::One }).collect();
     let in_ty = if step || !params.is_empty() || value.is_some() || before.as_ref().is_some_and(|d| d.step()) { types.input } else { Ty::Nothing };
@@ -636,10 +621,8 @@ pub fn def_sig(name: &str, params: &[Param]) -> Sig {
 }
 
 fn def_head(d: &Def) -> String {
-    // Numbers and names are known from where they are written; the other types are printed so
-    // that the text reads back as the same function.
+    // A type with variables is not written (a program writes none); the body gives it again.
     let params = d.params.iter().map(|p| match &p.ty {
-        Ty::Num | Ty::Text => p.name.clone(),
         t if t.has_vars() => p.name.clone(),
         t => format!("{}:{t}", p.name),
     });
@@ -683,40 +666,34 @@ fn def_body(d: &Def, s: String) -> String {
 /// checks of list variables and assignments see it.
 pub fn expand<'c>(c: &'c Call, args: &[Pipe]) -> std::borrow::Cow<'c, Pipe> {
     let pipes = args.iter().zip(&c.def.params).map(|(a, p)| p.ty.is_step().then_some(a)).collect();
-    let s = Subst { owned: Vec::new(), pipes, runs: false };
+    let s = Subst { owned: Vec::new(), pipes, values: Vec::new(), runs: false };
     match s.changed(&c.body).expect("no name to put in place") {
         Some(p) => std::borrow::Cow::Owned(p),
         None => std::borrow::Cow::Borrowed(&c.body),
     }
 }
 
-/// The body of a call of `def` with `args`: for an `@inline` one with list or term
-/// parameters or an input, its own copy that binds them first.
+/// The body of a call of `def` with `args`: for an `@inline` one with value parameters or an
+/// input, its own copy that binds them first.
 pub(crate) fn instance(def: &Def, args: &[Pipe]) -> Result<Arc<Pipe>, String> {
     if !def.has_names() {
         return Ok(def.body.clone());
     }
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let fresh = |g: &str| format!("{g}#{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    let mut s = Subst { owned: Vec::new(), pipes: vec![None; def.params.len()], runs: true };
-    // An `@inline` call shares the caller's list variables, so its input and list arguments
-    // are copied under names of its own there.
+    let mut s = Subst { owned: Vec::new(), pipes: vec![None; def.params.len()], values: Vec::new(), runs: true };
+    // An `@inline` call shares the caller's variables, so its input and value arguments are
+    // bound under names of its own there.
     let mut binds = Vec::new();
     if let Some(g) = &def.input {
         let n = fresh(g);
         s.owned.push((g.clone(), n.clone()));
         binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(Pipe::id())));
     }
-    for (i, (p, a)) in def.params.iter().zip(args).enumerate().filter(|(_, (p, _))| matches!(p.ty, Ty::List(_) | Ty::Foreign(_))) {
+    for (i, p) in def.params.iter().enumerate().take(args.len()).filter(|(_, p)| !matches!(p.ty, Ty::Fn(..))) {
         let n = fresh(&p.name);
         s.owned.push((p.name.clone(), n.clone()));
-        // A list parameter reads its argument through the call, which makes an element the
-        // list of it.
-        let value = match p.ty {
-            Ty::Foreign(_) => Pipe::Seq(vec![a.clone(), Pipe::app("list.index", vec![Pipe::Num(0)])]),
-            _ => Pipe::Var(Slot::Param(i, p.name.clone(), Default::default())),
-        };
-        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(value)));
+        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(Pipe::Var(Slot::Param(i, p.name.clone(), Default::default())))));
     }
     let body = s.pipe(&def.body)?;
     Ok(Arc::new(match body {
@@ -732,12 +709,17 @@ pub(crate) fn instance(def: &Def, args: &[Pipe]) -> Result<Arc<Pipe>, String> {
 pub(crate) struct Subst<'s> {
     owned: Vec<(String, String)>,
     pipes: Vec<Option<&'s Pipe>>,
+    values: Vec<(String, &'s Pipe)>,
     runs: bool,
 }
 
 impl<'s> Subst<'s> {
     fn renamed(&self, n: &str) -> Option<&String> {
         self.owned.iter().find(|(p, _)| p == n).map(|(_, a)| a)
+    }
+
+    fn value(&self, n: &str) -> Option<&'s Pipe> {
+        self.values.iter().find(|(p, _)| p == n).map(|(_, a)| *a)
     }
 
     fn name(&self, n: &str) -> String {
@@ -748,7 +730,8 @@ impl<'s> Subst<'s> {
     fn touches(&self, p: &Pipe) -> bool {
         let one = |q: &Pipe| self.touches(q);
         match p {
-            Pipe::Name(n) | Pipe::Var(Slot::Local(n, Holds::Value)) => self.renamed(n).is_some(),
+            Pipe::Name(n) => self.renamed(n).is_some(),
+            Pipe::Var(Slot::Local(n, Holds::Value)) => self.renamed(n).is_some() || self.value(n).is_some(),
             Pipe::Var(Slot::Param(i, _, _)) => self.pipes.get(*i).copied().flatten().is_some(),
             Pipe::App(Fun::Def(c), args) if args.len() < c.def.params.len() => false,
             Pipe::App(_, ps) => ps.iter().any(one),
@@ -781,7 +764,10 @@ impl<'s> Subst<'s> {
         let all = |ps: &[Pipe]| ps.iter().map(|q| self.pipe(q)).collect::<Result<Vec<_>, String>>();
         Ok(match p {
             Pipe::Name(n) => Pipe::Name(self.name(n)),
-            Pipe::Var(Slot::Local(n, Holds::Value)) => list(self.name(n)),
+            Pipe::Var(Slot::Local(n, Holds::Value)) => match self.value(n) {
+                Some(a) => a.clone(),
+                None => list(self.name(n)),
+            },
             Pipe::Var(Slot::Param(i, _, _)) => self.pipes.get(*i).copied().flatten().map_or_else(|| p.clone(), Pipe::clone),
             Pipe::App(f @ (Fun::Builtin(_) | Fun::Op(..)), args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, args.cell)),
             Pipe::App(Fun::Def(c), args) if args.len() < c.def.params.len() => p.clone(),
@@ -828,11 +814,11 @@ fn direct(def: &Def, args: &[Pipe]) -> Option<Arc<Pipe>> {
         return None;
     }
     let assigned = |i: usize| std::iter::once(&*def.body).chain(args).any(|q| any(q, true, &mut |b| matches!(b, Pipe::Bind(Slot::Global(j), _) if *j == i)));
-    let mut s = Subst { owned: Vec::new(), pipes: vec![None; args.len()], runs: true };
+    let mut s = Subst { owned: Vec::new(), pipes: vec![None; args.len()], values: Vec::new(), runs: true };
     for (i, (p, a)) in def.params.iter().zip(args).enumerate() {
         match (&p.ty, a) {
-            (Ty::Num, Pipe::Num(_)) | (Ty::Text, Pipe::Text(_)) => s.pipes[i] = Some(a),
-            (Ty::Num, Pipe::Var(Slot::Global(j))) if super::vars::kind(*j) != super::vars::VarKind::Deadline && !assigned(*j) => s.pipes[i] = Some(a),
+            (Ty::Num, Pipe::Num(_)) | (Ty::Text, Pipe::Text(_)) => s.values.push((p.name.clone(), a)),
+            (Ty::Num, Pipe::Var(Slot::Global(j))) if super::vars::kind(*j) != super::vars::VarKind::Deadline && !assigned(*j) => s.values.push((p.name.clone(), a)),
             (t, a) if (t.is_step() || matches!(t, Ty::Fn(..))) && !matches!(a, Pipe::Apply(_) | Pipe::FnValue(_)) && !any(a, true, &mut |q| matches!(q, Pipe::Var(Slot::Given(_)))) => s.pipes[i] = Some(a),
             _ => return None,
         }

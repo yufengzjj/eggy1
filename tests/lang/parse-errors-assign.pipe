@@ -201,8 +201,6 @@
 # ---
 f:num->num = (1 + 1)
 
-# expect error: f holds num->num; 1 + 1 gives a number, not a function value
-
 # ---
 (def (sq n:num) n * n)
 f:num->num = sq

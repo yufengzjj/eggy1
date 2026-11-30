@@ -225,7 +225,7 @@ w:num->[term]->([term]->[term])->[term] = h
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def @inline (h x) (f1 x))
 
-# expect error: def @inline (h x): a function that gives a function value is a run of its own, so it cannot be @inline
+# expect warning: (def @inline (h x) ...) is never used: it runs only where a later item calls it
 
 # ---
 # A local variable holds a function value only with its type written.

@@ -16,13 +16,13 @@ x3 | main | time_limit = 0 | (assert 0 "past the limit too")
 (import "mba")
 (parse "x") | main | (assert 1)
 
-# expect error: assert takes msg:text: (assert c:num msg:text); found )
+# expect error: assert takes 2 arguments: (assert c:num msg:text)
 
 # ---
 (import "mba")
 (parse "x") | main | (assert 1 x)
 
-# expect error: assert takes msg:text: (assert c:num msg:text); found x
+# expect error: the program reads variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")

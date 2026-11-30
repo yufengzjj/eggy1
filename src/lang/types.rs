@@ -106,7 +106,7 @@ impl Ty {
     pub fn is_expr(&self) -> bool {
         match self {
             Ty::Num => true,
-            Ty::Fn(a, b) => a.is_value() && **b == Ty::Num,
+            Ty::Fn(a, b) => a.is_argument() && **b == Ty::Num,
             _ => false,
         }
     }
@@ -136,7 +136,20 @@ impl Ty {
     /// Whether an argument of this function type is written as a step or an expression on the
     /// implicit input: one parameter, of a type a step gives, and a result that is no function.
     pub fn reads_input(&self) -> bool {
+        matches!(self, Ty::Fn(a, b) if a.is_argument() && !matches!(**b, Ty::Fn(..) | Ty::Returned(_)))
+    }
+
+    /// Whether a function of this type is called on a list or an element written as one
+    /// item (`(p g)`), as a step is: one parameter of such a type, and a result that is no
+    /// function.
+    pub(crate) fn on_step_value(&self) -> bool {
         matches!(self, Ty::Fn(a, b) if a.is_value() && !matches!(**b, Ty::Fn(..) | Ty::Returned(_)))
+    }
+
+    /// Whether a value of this type is one an argument of a value parameter gives: no
+    /// function, `any` or nothing.
+    pub(crate) fn is_argument(&self) -> bool {
+        !matches!(self, Ty::Fn(..) | Ty::Any | Ty::Nothing | Ty::Returned(_))
     }
 
     /// The parameter types of a function type, in order, and its result: `A->B->C` takes `A`
@@ -239,20 +252,6 @@ impl Ty {
             return Err(format!("a tuple holds values, not {t}"));
         }
         Ok(Ty::Tuple(ts.into()))
-    }
-
-    /// What an argument of this type is, for messages.
-    pub(crate) fn what(&self) -> &'static str {
-        match self {
-            _ if self.is_expr() => "an expression",
-            _ if self.is_pipe() => "a pipeline",
-            Ty::Fn(..) => "a function",
-            Ty::List(_) => "a list variable",
-            Ty::Text => "a text",
-            Ty::Any => "a value",
-            Ty::Tuple(_) => "a tuple",
-            _ => "an element",
-        }
     }
 
     /// The type written with its variables named by `names`, which gives each new one the

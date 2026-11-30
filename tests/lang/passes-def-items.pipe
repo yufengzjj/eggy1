@@ -87,7 +87,7 @@
 (def (f) id)
 (def (mba.prepass_steps) (f 1))
 
-# expect error: f takes 1 argument; | gives the last: (f g:a) a
+# expect error: def (mba.prepass_steps): the body gives num, where its definition before gives [term]
 
 # ---
 (import "mba")

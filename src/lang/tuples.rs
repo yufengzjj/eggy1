@@ -112,7 +112,7 @@ impl<'a> Elab<'a> {
 
     /// `tuple_term` where a tuple of type `want` is taken, which a tuple written out reads its
     /// positions by.
-    fn tuple_term_for(&mut self, x: &Syn, want: Option<&Ty>) -> Result<(Pipe, Ty), String> {
+    pub(crate) fn tuple_term_for(&mut self, x: &Syn, want: Option<&Ty>) -> Result<(Pipe, Ty), String> {
         let not_tuple = |e: &Self| format!("expected a tuple, as in (1, t), a variable that holds one or a call of a function that gives one; found {}", e.tok(x.at));
         match &x.node {
             Node::Name(n) if let Some(ty) = self.tuple_var(n) => {
@@ -278,31 +278,6 @@ impl<'a> Elab<'a> {
         Ok(Pipe::Unpack(slots.into(), Arc::new(e)))
     }
 
-    /// The argument for the parameter of type `want` (a tuple) of a call; `whose` names it.
-    pub(crate) fn tuple_arg(&mut self, c: &mut Items, want: &Ty, whose: &dyn Fn() -> String) -> Result<Pipe, String> {
-        let Some(x) = c.peek() else { return Err(format!("{}; found {}", whose(), self.tok(c.tok()))) };
-        if let Node::Name(n) = &x.node
-            && self.param(n).is_some_and(|i| self.params[i].ty.is_none())
-        {
-            c.next();
-            self.use_param(n, want.clone())?;
-            return Ok(name_read(n.to_string()));
-        }
-        match &x.node {
-            _ if self.tuple_term_known(x) => {
-                c.next();
-                let (e, ty) = self.tuple_term_for(x, Some(want))?;
-                self.fill_holes(&e, &ty, want);
-                Ok(e)
-            }
-            Node::Name(_) | Node::Paren(_) => {
-                c.next();
-                self.tuple_subject(x)
-            }
-            _ => Err(format!("{}; found {}", whose(), self.tok(x.at))),
-        }
-    }
-
     /// Whether the step `x` after `|` takes the tuple the step before gives: `(index i)`, or a
     /// function defined whose last parameter takes a tuple.
     pub(crate) fn tuple_taking(&self, x: &Syn) -> bool {
@@ -380,7 +355,7 @@ impl<'a> Elab<'a> {
 
     /// Gives the parameters written alone in positions of the tuple `e` of type `have` (`any`
     /// in `have`) the types `want` has there.
-    fn fill_holes(&mut self, e: &Pipe, have: &Ty, want: &Ty) {
+    pub(crate) fn fill_holes(&mut self, e: &Pipe, have: &Ty, want: &Ty) {
         match (have, want, e) {
             (Ty::Any, w, Pipe::Var(Slot::Param(_, n, _))) => {
                 let _ = self.use_param(n, w.clone());
@@ -420,7 +395,8 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
             ps.iter()
                 .map(|(q, t)| match (t, q) {
                     (Ty::Any, Pipe::Var(Slot::Param(i, n, _))) => match params[*i].ty.clone().unwrap_or(Ty::Any) {
-                        t @ (Ty::Num | Ty::Text | Ty::Fn(..)) => (q.clone(), t),
+                        t @ Ty::Fn(..) => (q.clone(), t),
+                        t @ (Ty::Num | Ty::Text) => (name_read(n.clone()), t),
                         t @ Ty::Tuple(_) => (name_read(n.clone()), t),
                         _ => (name_read(n.clone()), Ty::list(Ty::term())),
                     },

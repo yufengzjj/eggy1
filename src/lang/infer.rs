@@ -19,10 +19,10 @@ pub(crate) struct ParamUse {
 }
 
 impl ParamUse {
-    /// The type the check of the body starts from: the one written, or one a use as a number,
-    /// a text or a function fixes; a value's comes from the junctions of its uses.
+    /// The type the check of the body starts from: the one written, or the function type a use
+    /// as a function fixes; a value's comes from the check of its uses.
     pub(crate) fn seed(&self) -> Option<Ty> {
-        self.ty.clone().filter(|t| self.annotated || !t.is_value())
+        self.ty.clone().filter(|t| self.annotated || matches!(t, Ty::Fn(..)))
     }
 }
 
@@ -41,8 +41,7 @@ impl<'a> Elab<'a> {
             Some(t) if *t == ty || matches!(t, Ty::Opt(e) if **e == ty) || matches!(t, Ty::Fn(..)) && t.fits(&ty) => Ok(()),
             Some(t) if t.is_value() && ty.is_value() => Ok(()),
             Some(t) if p.annotated && matches!(t, Ty::Fn(..)) && !t.is_pipe() => Err(format!("parameter {n}:{t} is used where {ty} is wanted")),
-            Some(t) if t.what() == ty.what() || matches!(t, Ty::Fn(..)) && !t.is_pipe() => Err(format!("parameter {n} is used as {t} and as {ty}")),
-            Some(t) => Err(format!("parameter {n} is used as {} and as {}", t.what(), ty.what())),
+            Some(t) => Err(format!("parameter {n} is used as {t} and as {ty}")),
             None => {
                 p.ty = Some(ty);
                 Ok(())
@@ -326,7 +325,7 @@ impl<'a> Infer<'a> {
     }
 
     /// Marks the variables left in `t` as ones whose values compare.
-    fn mark_eq(&mut self, t: &Ty) {
+    pub(crate) fn mark_eq(&mut self, t: &Ty) {
         match self.resolve(t) {
             Ty::Var(j) if !self.eq[j as usize] => {
                 self.eq[j as usize] = true;

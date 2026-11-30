@@ -158,7 +158,7 @@ n = 1
 # A function that gives a tuple is a run of its own.
 (def @inline (pair n:num) (n, n))
 
-# expect error: def @inline (pair n): a function that gives a tuple is a run of its own, so it cannot be @inline
+# expect warning: (def @inline (pair n) ...) is never used: it runs only where a later item calls it
 
 # ---
 # A parameter written alone in a position gets its type from its other uses, also later ones.

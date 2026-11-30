@@ -72,7 +72,7 @@ fn what(cx: &Infer, t: &Ty) -> String {
         Ty::Fn(..) => "a function".into(),
         Ty::Nothing => "none".into(),
         Ty::List(e) if matches!(cx.resolve(&e), Ty::Foreign(_) | Ty::Var(_)) => "a list".into(),
-        Ty::Foreign(_) => "an element".into(),
+        Ty::Foreign(e) => format!("a {}", e.name()),
         t => cx.zonk(&t).to_string(),
     }
 }
@@ -324,7 +324,7 @@ fn need<'a>(cx: &mut Infer<'a>, t: &Ty, e: &'a Pipe) -> Result<(), String> {
 fn param_value(cx: &mut Infer, n: &str) -> Result<Option<Ty>, String> {
     let Some(i) = cx.names.iter().position(|m| m == n) else { return Ok(None) };
     match cx.resolve(&cx.params[i].clone()) {
-        t @ (Ty::Fn(..) | Ty::Returned(_)) => Err(format!("parameter {n} is used as {} and as a list or an element", cx.zonk(&t))),
+        t @ (Ty::Fn(..) | Ty::Returned(_)) => Err(format!("parameter {n} is used as {} and as a value", cx.zonk(&t))),
         t => {
             if !cx.values.contains(&i) {
                 cx.values.push(i);
@@ -339,7 +339,7 @@ fn param_value(cx: &mut Infer, n: &str) -> Result<Option<Ty>, String> {
 fn param_step(cx: &mut Infer, i: usize, input: &Ty, cell: Cell, at: &Pipe) -> Result<Ty, String> {
     let n = &cx.names[i];
     if cx.values.contains(&i) {
-        return Err(format!("parameter {n} is used as a list or an element and as a step {}", super::ast::show_stage(at)));
+        return Err(format!("parameter {n} is used as a value and as a function, the step {}", super::ast::show_stage(at)));
     }
     let t = cx.params[i].clone();
     let (a, r) = match param_fn(cx, &t) {
@@ -630,6 +630,18 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>) -
 pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty, String> {
     match e {
         Pipe::App(Fun::Builtin(b), args) => builtin_call(cx, b, args, input, true),
+        Pipe::App(Fun::Op(super::builtins::Operator::Cmp(super::builtins::Cmp::Eq | super::builtins::Cmp::Ne), _), args) => {
+            let (a, b) = (expr(cx, &args[0], input)?, expr(cx, &args[1], input)?);
+            if !cx.unify(&Ty::opt(a.clone()), &Ty::opt(b.clone())) {
+                return Err(format!("{} compares {} and {}", show_expr(e, 1), cx.zonk(&a), cx.zonk(&b)));
+            }
+            if cx.zonk(&a).has_fn() {
+                return Err(format!("{} compares {}, which holds a function", show_expr(e, 1), cx.zonk(&a)));
+            }
+            cx.mark_eq(&a);
+            cx.mark_eq(&b);
+            Ok(Ty::Num)
+        }
         Pipe::App(Fun::Op(..), args) => {
             for a in args.iter() {
                 let t = expr(cx, a, input)?;
@@ -682,7 +694,10 @@ pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty
         Pipe::Tuple(ps) => positions(cx, ps, input),
         Pipe::Apply(a) => apply(cx, a, input),
         Pipe::Text(_) => Ok(Ty::Text),
-        Pipe::Var(Slot::Local(n, Holds::Value)) => Ok(cx.local(n).unwrap_or_else(|| cx.fresh())),
+        Pipe::Var(Slot::Local(n, Holds::Value)) => match param_value(cx, n)? {
+            Some(t) => Ok(t),
+            None => Ok(cx.local(n).unwrap_or_else(|| cx.fresh())),
+        },
         Pipe::Var(Slot::Given(_)) => Ok(cx.fresh()),
         Pipe::Var(Slot::Global(i)) => Ok(global_type(cx, *i)),
         _ => Ok(Ty::Num),

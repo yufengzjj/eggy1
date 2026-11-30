@@ -114,8 +114,6 @@ fn one(text: &str) -> Result<Sig, String> {
     }
     for (i, p) in params.iter().enumerate() {
         match &p.ty {
-            Ty::Opt(_) if result == Ty::Num => {}
-            Ty::Opt(_) | Ty::Var(_) => return Err(format!("{name}: {p}: only the last parameter is X? or of a type variable, besides an X? parameter of a function that gives a number")),
             t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes values and gives one")),
             Ty::Any if p.rep != Rep::Many || i + 1 != params.len() => return Err(format!("{name}: {p}: any is only for a last parameter any...")),
             t if p.rep == Rep::Many && !t.is_step() && *t != Ty::Any => return Err(format!("{name}: {p}: only functions that give lists and any take ...")),
@@ -130,11 +128,16 @@ pub const OPERATORS: [&str; 13] = ["+", "-", "*", "/", "<", "<=", ">", ">=", "==
 
 /// The declaration of an operator: numbers to a number, no input and no attribute; only the
 /// last operand may be `[a]->num...`, a function of the operator's own input that it calls
-/// while the result is still open (`&&`, `||`).
+/// while the result is still open (`&&`, `||`); `==` and `!=` take two values of one type
+/// (`@eq`).
 fn operator(sig: Sig, attrs: bool) -> Result<Sig, String> {
     let n = sig.params.len();
     let lazy = |p: &Param| p.rep == Rep::Many && p.ty.is_expr() && p.ty != Ty::Num;
     let operand = |(i, p): (usize, &Param)| p.ty == Ty::Num && p.rep == Rep::One || i + 1 == n && lazy(p);
+    let equality = ["==", "!="].contains(&sig.name.as_str()) && sig.eq && !sig.timed && sig.params.iter().all(|p| p.ty == Ty::Var(0) && p.rep == Rep::One);
+    if equality && sig.result == Ty::Num && n == 2 {
+        return Ok(sig);
+    }
     if attrs || sig.result != Ty::Num || n == 0 || !sig.params.iter().enumerate().all(operand) {
         return Err(format!("{}: an operator takes numbers to num, without attributes; only its last operand may be a function that gives num...", sig.name));
     }
@@ -276,6 +279,15 @@ pub struct Builtin {
     /// not `parse`), that number: an argument past them is the last parameter written
     /// (`(size (main r))`, `(list.index i r)`).
     last_at: Option<usize>,
+    /// Whether the call evaluates its value arguments (other than the last) before running it:
+    /// it has some and no function parameter, whose argument a copy of the arguments would move
+    /// (memo keys hold the addresses of function arguments); one with function parameters reads
+    /// them first itself.
+    pub(crate) values: bool,
+    /// Whether it has value parameters other than its last; where it also has function ones,
+    /// the call evaluates them only where the value its last parameter takes was made the
+    /// list of the step's value, which they read.
+    pub(crate) reads: bool,
 }
 
 impl Builtin {
@@ -314,6 +326,8 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
         imp: imp(sig),
         timed: sig.timed,
         last_at: (sig.last.is_some() && !sig.is_op() && !sig.from_text() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
+        values: sig.params.iter().any(|p| !matches!(p.ty, Ty::Fn(..) | Ty::Any)) && !sig.params.iter().any(|p| matches!(p.ty, Ty::Fn(..))),
+        reads: sig.params.iter().any(|p| !matches!(p.ty, Ty::Fn(..) | Ty::Any)),
     };
     all().iter().enumerate().map(builtin).collect()
 });
@@ -375,14 +389,6 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("num.!", op(Operator::Not)),
     ]
 });
-
-/// The name argument `p`.
-pub(crate) fn name(p: &Pipe) -> &str {
-    match p {
-        Pipe::Name(n) => n,
-        p => unreachable!("{p:?} is not a name"),
-    }
-}
 
 /// The step a built-in function `name` called without arguments is.
 pub fn resolve(name: &str) -> Option<Pipe> {
@@ -471,7 +477,6 @@ fn print(args: &Args, set: Value, env: &Env) -> Steps {
     let show = |a: &Pipe| -> Result<String, Error> {
         Ok(match a {
             Pipe::Text(t) => t.clone(),
-            Pipe::Var(Slot::Param(i, _, _)) if env.lex.borrow().frame.as_ref().is_some_and(|f| matches!(f.values.get(*i), Some(Value::Text(_)))) => env.text_of(a, &set)?,
             Pipe::Var(Slot::Local(n, Holds::Fn(t))) => format!("{n}:{t}"),
             Pipe::FnValue(f) => match &**f {
                 Pipe::App(Fun::Def(c), _) => super::defs::sig_of(&c.def).to_string(),

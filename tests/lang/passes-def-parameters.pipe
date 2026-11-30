@@ -24,7 +24,7 @@
 (import "mba")
 (def (f n) (repeat n n))
 
-# expect error: parameter n is used as an expression and as a pipeline
+# expect error: parameter n is used as num and as [term]->[term]
 
 # ---
 (import "mba")
@@ -50,7 +50,7 @@
 (def (f n p) (repeat n p))
 (def (mba.prepass_steps) (f id id))
 
-# expect error: id gives a list, not a number: (id x:a) a; an expression reads variables and number functions
+# expect error: def (mba.prepass_steps): id gives [term], not a number
 
 # ---
 (import "mba")
@@ -71,7 +71,7 @@
 (def (f r:[term] n) r | (repeat n id))
 (def (mba.prepass_steps) (f 3 3))
 
-# expect error: expected a list variable after f, found 3
+# expect error: def (mba.prepass_steps): f takes r:[term]; 3 gives num
 
 # ---
 (import "mba")
@@ -85,7 +85,7 @@
 (def (f n) (repeat n id))
 (def (mba.prepass_steps) (f t))
 
-# expect error: unknown name t in an expression
+# expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -113,13 +113,13 @@
 (import "mba")
 (def (f p) id | p | (filter (same (main p))))
 
-# expect error: def (f p): parameter p is used as a list or an element and as a step p
+# expect error: def (f p): parameter p is used as a value and as a function, the step p
 
 # ---
 (import "mba")
 (def (f r) r | (tag r id))
 
-# expect error: def (f r): tag takes g:[term]; here it gets a text: (tag n:text p:[term]->[term] g:[term]) [term]
+# expect error: def (f r): parameter r goes where tag takes g:[term] and where tag takes n:text; the types written do not tell which it is: write r:TYPE
 
 # ---
 (import "mba")
@@ -194,14 +194,10 @@
 (def (f p:[term]->[term]) p)
 (def (mba.prepass_steps) (f id id))
 
-# expect error: f takes 2 arguments; | gives the last: (f p:[term]->[term] g:[term]) [term]
-
 # ---
 (import "mba")
 (def (f r:[term] p:[term]->[term]) r | p)
 (def (mba.prepass_steps) (f (id) id))
-
-# expect error: expected a list variable after f, found (
 
 # ---
 (import "mba")

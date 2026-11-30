@@ -1,0 +1,110 @@
+# A value parameter of any type takes any argument that gives its type, evaluated once at the call.
+(def (hold r:[term] g:[term]) g | (union id r))
+(parse "x") | (union id) | (hold ((parse "y") | (union id))) | (print "a list written as a step:" id)
+(parse "x") | (union id) | (hold empty) | (print "a constant:" id)
+(def (tg s:text n:num) n)
+s = (1, "q")
+(print "a text from a position:" (tg (tuple.index 1 s) 3) (tg (show (parse "x")) 4))
+(def (pair2 x g) (x, g))
+(parse "a") | (pair2 "s") | (print "a text where a type variable is:" id)
+
+# expect stderr: a list written as a step: [x, y]
+# expect stderr: a constant: [x]
+# expect stderr: a text from a position: 3 4
+# expect stderr: a text where a type variable is: (s, a)
+# expect value: (s, (Var "a"))
+
+# ---
+# A label reads its list as any value.
+(import "mba")
+r = ((parse "x") | (union id))
+(parse "y") | (union id) | (label (r | id))
+
+# expect value: [(Var "y")]
+
+# ---
+# A function parameter of one parameter of any type reads the value it is given.
+(def (ap f:num->num) (f 3))
+(def (add k n:num) n + k)
+(print (ap (add 1)) (ap 4))
+(def (at f:num->text) (f 3))
+(print (at "x"))
+(def (two f:term->(num, num) t:term) (f t))
+(def (sizes f:term->[num] t:term) (f t))
+(parse "x + 0") | (print (two (size, size)) (sizes (size | (union id))))
+
+# expect stderr: 4 4
+# expect stderr: x
+# expect stderr: (3, 3) [3]
+# expect value: (Add (Var "x") (Num 0))
+
+# ---
+# A function parameter called in an expression takes the argument written.
+(def (ap f:term->num t:term) (f t) + 0)
+(def (ap2 f t:term) (f t) > 1)
+(print ap2)
+(parse "x + 0") | (ap (size + 1))
+
+# expect stderr: (ap2 f:term->num t:term) num
+# expect value: 4
+
+# ---
+# A parameter without a type is a value where it is used as one; the check gives its type.
+(def (f n) n + 1)
+(def (g s) (parse s))
+(print f g (f 2))
+
+# expect stderr: (f n:num) num (g s:text) term 3
+
+# ---
+# @inline functions take parameters of any type, and give any value.
+(def @inline (f t:term? g:[term]) g | (print (size t)))
+(def @inline (h t:(num, num) g:[term]) g | (print (tuple.index 0 t)))
+(def @inline (sq n:num) n * n)
+(def @inline (sz t:term) (size t) + 1)
+(def @inline (mk n) (n + 1, n))
+(parse "a + b") | (union id) | (f main) | (h (1, 2))
+(print (sq 3) (mk 2) ((mk 2) | (tuple.index 0)))
+(parse "a + b") | (print (sz main)) | main | sz
+
+# expect stderr: 3
+# expect stderr: 1
+# expect stderr: 9 (3, 2) 3
+# expect stderr: 4
+# expect warning: (parse "a + b") does not read the previous step's output, which is dropped
+# expect value: 4
+
+# ---
+# == and != compare values of any one type that holds no function.
+x = (parse "a")
+(print (x == x) (x != (parse "b")) ((size x) == 1) ("a" == "a") ((1, x) == (1, x)))
+(def (same2 a b) a == b)
+(print same2)
+
+# expect stderr: 1 1 1 1 1
+# expect stderr: (same2 a:a b:a) num
+
+# ---
+# == and != on X? compare as options: none equals none and no value.
+(def (is2 k:num?) k == 2)
+(parse "x") | (filter 0) | t = main | n = (size main) | u = ((parse "x") | main) | m = (size u)
+(print "term?:" (t == t) (t == u) (u == u) (t != u) (t != t) (u != (parse "x")))
+(print "num?:" (n == n) (n == m) (m == m) (n != m) (m != 1) (n != 2))
+(print "parameter:" (is2 n) (is2 2))
+
+# expect stderr: term?: 1 0 1 1 0 0
+# expect stderr: num?: 1 0 1 1 0 1
+# expect stderr: parameter: 0 1
+# expect value: []
+
+# ---
+# Other operators on none stay an error.
+(parse "x") | (filter 0) | n = (size main) | (n < 1)
+
+# expect error: n is none: it was bound to the element of an empty list
+
+# ---
+x = (parse "a")
+(print (x == 3))
+
+# expect error: x == 3 compares term and num

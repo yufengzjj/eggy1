@@ -93,4 +93,4 @@ f:term->text = show
 (import "mba")
 (def @inline (i) "a")
 
-# expect error: def @inline (i): a function that gives a text is a run of its own, so it cannot be @inline
+# expect warning: (def @inline (i) ...) is never used: it runs only where a later item calls it

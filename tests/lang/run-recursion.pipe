@@ -54,8 +54,6 @@
 # ---
 (def (f) (f 1))
 
-# expect error: f takes 1 argument; | gives the last: (f g:[term]) [term]; f is called before its definition, where a call reads it by its head: a function that gives a list, its parameters of the types written
-
 # ---
 (import "mba")
 (def (f) f)

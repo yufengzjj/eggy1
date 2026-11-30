@@ -57,7 +57,7 @@
 (import "mba")
 (def @inline (f g:[term]) g | size)
 
-# expect error: def @inline (f g): a function that gives a number is a run of its own, so it cannot be @inline
+# expect error: def @inline (f g): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")
@@ -69,7 +69,7 @@
 (import "mba")
 (def (f p:[term]->[term]) (repeat p id))
 
-# expect error: parameter p is used as a pipeline and as an expression
+# expect error: def (f p): p gives [term], not a number
 
 # ---
 (import "mba")
@@ -98,7 +98,7 @@
 (def (f p:[term]->[term] g:[term]) g | p)
 (def (mba.prepass_steps) (f id 1))
 
-# expect error: f takes 2 arguments; | gives the last: (f p:[term]->[term] g:[term]) [term]
+# expect error: def (mba.prepass_steps): f takes g:[term]; here it gets a number: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")

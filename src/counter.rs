@@ -50,6 +50,8 @@ impl Counter {
 }
 
 impl Foreign for Counter {
+    const NAME: &'static str = "counter";
+
     fn same(&self, o: &Counter) -> bool {
         Rc::ptr_eq(&self.0, &o.0)
     }

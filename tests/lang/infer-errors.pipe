@@ -37,7 +37,7 @@
 (import "mba")
 (def (f g) g | (best 1 g))
 
-# expect error: def (f g): parameter g is used as a list or an element and as a step g
+# expect error: def (f g): parameter g is used as a value and as a function, the step g
 
 # ---
 (import "mba")
@@ -49,13 +49,13 @@
 (import "mba")
 (def (f p) id | p | (filter (same (main p))))
 
-# expect error: def (f p): parameter p is used as a list or an element and as a step p
+# expect error: def (f p): parameter p is used as a value and as a function, the step p
 
 # ---
 (import "mba")
 (def (f r) r | (tag r id))
 
-# expect error: def (f r): tag takes g:[term]; here it gets a text: (tag n:text p:[term]->[term] g:[term]) [term]
+# expect error: def (f r): parameter r goes where tag takes g:[term] and where tag takes n:text; the types written do not tell which it is: write r:TYPE
 
 # ---
 (import "mba")

@@ -32,7 +32,7 @@
 (import "mba")
 (parse "x") | main | (repeat many id)
 
-# expect error: unknown name many in an expression; did you mean any?
+# expect error: the program reads variable many where it may be unbound: bind it (many = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")

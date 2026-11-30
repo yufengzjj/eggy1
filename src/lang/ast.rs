@@ -323,9 +323,10 @@ pub enum Slot {
     /// A local variable of the run, looked up in the text. A value variable read gives its
     /// value whatever the input; a function variable is applied to the input.
     Local(String, Holds),
-    /// A parameter of the function whose body this is, by its position, and its name: a
-    /// pipeline argument runs where the call is written, a numeric one gives the value it had
-    /// at the call. The cell holds how a step of it is fed its input.
+    /// A function parameter of the function whose body this is, by its position, and its name:
+    /// the argument runs where the call is written (a value parameter is read as a local
+    /// variable; this reads its argument only where an `@inline` call binds it). The cell holds
+    /// how a step of it is fed its input.
     Param(usize, String, Cell),
     /// The argument a function value was given for its parameter `k` (`Apply::holes`), in the
     /// run of the call it completes.
@@ -504,6 +505,11 @@ pub(crate) fn op_of(p: &Pipe) -> Option<(Operator, &[Pipe])> {
         Pipe::App(Fun::Op(o, _), args) => Some((*o, args)),
         _ => None,
     }
+}
+
+/// The local variable `n` as written: the copy of an `@inline` call's own (`g#3`) is `g`.
+fn written(n: &str) -> &str {
+    n.split('#').next().unwrap_or(n)
 }
 
 /// The name of the value variable, or of the global variable that holds no number, `p` reads.
@@ -758,10 +764,10 @@ pub fn show(p: &Pipe) -> String {
             let all: Vec<String> = args.iter().zip(&c.def.params).map(|(a, p)| show_call_arg(a, p)).chain(args.get(c.def.params.len()).map(stage)).collect();
             if all.is_empty() { c.def.shown() } else { form(&c.def.shown(), &all) }
         }
-        Pipe::Var(Slot::Param(_, n, _) | Slot::Local(n, _)) | Pipe::Name(n) => n.clone(),
+        Pipe::Var(Slot::Param(_, n, _) | Slot::Local(n, _)) | Pipe::Name(n) => written(n).into(),
         Pipe::Var(Slot::Given(k)) => format!("#{k}"),
         Pipe::Text(t) => quoted(t),
-        Pipe::Bind(Slot::Local(n, Holds::Value), q) => format!("{n} = {}", bound(q, show(q))),
+        Pipe::Bind(Slot::Local(n, Holds::Value), q) => format!("{} = {}", written(n), bound(q, show(q))),
         Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) if t.is_step() => format!("{n}:{t} = {}", stage(q)),
         Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) => format!("{n}:{t} = {}", show_assigned(q)),
         Pipe::Bind(Slot::Global(i), v) => format!("{} = {}", var(*i).shown(), show_assigned(v)),
@@ -857,7 +863,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
             }
             nested(&c.def.shown(), args[..names].iter().zip(params).map(|(a, p)| show_call_arg(a, p)).collect(), pipes)
         }
-        Pipe::Bind(Slot::Local(n, Holds::Value), q) => format!("{n} = {}", bound(q, pretty_at(q, indent + 2))),
+        Pipe::Bind(Slot::Local(n, Holds::Value), q) => format!("{} = {}", written(n), bound(q, pretty_at(q, indent + 2))),
         Pipe::Unpack(slots, q) if matches!(&**q, Pipe::App(..)) => {
             let names: Vec<&str> = slots.iter().map(|x| if let Slot::Local(n, _) = x { n.as_str() } else { unreachable!("a tuple binds local variables") }).collect();
             format!("({}) = {}", names.join(", "), pretty_at(q, indent + 2))

@@ -24,6 +24,8 @@ struct Forms {
 }
 
 impl Foreign for Cand {
+    const NAME: &'static str = "term";
+
     fn same(&self, o: &Cand) -> bool {
         if Rc::ptr_eq(&self.forms, &o.forms) {
             return true;

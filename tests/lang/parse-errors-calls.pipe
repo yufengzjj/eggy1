@@ -2,7 +2,7 @@
 (import "mba")
 (parse "x") | main | (filter (size vars))
 
-# expect error: size takes 1 argument; | gives the last: (size t:term) num
+# expect error: size takes t:term; here it gets a number: (size t:term) num
 
 # ---
 (import "mba")
@@ -26,7 +26,7 @@
 (import "mba")
 (parse "x") | main | (if mixed id id id)
 
-# expect error: if takes 4 arguments; | gives the last: (if c:a->num p:a->b q:a->b x:a) b
+# expect value: (Var "x")
 
 # ---
 (import "mba")
@@ -62,7 +62,7 @@
 (import "mba")
 (parse "x") | main | (label t 1)
 
-# expect error: label takes 2 arguments; | gives the last: (label r:[term] g:[term]) [term]
+# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -86,7 +86,8 @@
 (import "mba")
 (parse "x") | main | (id 1)
 
-# expect error: id takes 1 argument; | gives the last: (id x:a) a
+# expect warning: 1 | id does not read the previous step's output, which is dropped
+# expect value: 1
 
 # ---
 (import "mba")
@@ -128,7 +129,7 @@
 (import "mba")
 (parse "x") | main | (if (same t 1) id id)
 
-# expect error: same takes 2 arguments; | gives the last: (same r:a? x:a) num
+# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -170,7 +171,7 @@
 (import "mba")
 (parse "x") | main | (smaller polish/factor polish_factor)
 
-# expect error: smaller takes n:text: (smaller n:text p:[term]->[term] g:[term]) [term]; found polish
+# expect error: polish gives a list, not a number: (polish p:[term]->[term] g:[term]) [term]; an expression reads variables and number functions
 
 # ---
 (import "mba")

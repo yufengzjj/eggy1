@@ -46,7 +46,7 @@
 (import "mba")
 (def @inline (f) rewrite | size)
 
-# expect error: def @inline (f): a function that gives a number is a run of its own, so it cannot be @inline
+# expect error: def @inline (f): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")
@@ -70,8 +70,6 @@
 (import "mba")
 (def (f p:[term]->[term] g:[term]) g | p)
 (def (mba.prepass_steps) (f id rewrite))
-
-# expect error: f takes 2 arguments; | gives the last: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
@@ -106,5 +104,3 @@
 (import "mba")
 (def (h r) r)
 (def (mba.prepass_steps) (h id))
-
-# expect error: h takes 1 argument; | gives the last: (h r:a) a

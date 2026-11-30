@@ -514,7 +514,7 @@ times = extra + 1 # a new variable
         let p = Passes::parse(spec).unwrap();
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
-        assert!(p.to_string().contains("(def (big k g:[term]) (size (main g)) > k)"), "{p}");
+        assert!(p.to_string().contains("(def (big k:num g:[term]) (size (main g)) > k)"), "{p}");
     }
 
     #[test]
@@ -552,7 +552,7 @@ times = extra + 1 # a new variable
         let spec = "(def (with_budget n p:[term]->[term]) rewrites = (counter n rewrites) | p) (def (if_small k p) (if ((size main) <= k) p id)) (def (g q:[term]->[term]) q | rewrite)             (def (f n) (if_small (n * 2) (g ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))             (def @inline (lim n p:[term]->[term]) split_runs = n | p) (def @inline (lim2 n p:[term]->[term]) (split_runs = n | p))             prepass=(f 3) | (lim inf id) | (lim2 ((size main) - 1) (with_budget 8 rewrite))";
         let p = Passes::parse(spec).unwrap();
         assert_eq!(p.prepass().to_string(), "(f 3) | (lim inf id) | (lim2 ((size main) - 1) (with_budget 8 rewrite))");
-        assert!(p.to_string().contains(" (def @inline (lim n p:[term]->[term]) split_runs = n | p) (def @inline (lim2 n p:[term]->[term]) split_runs = n | p) "), "{p}");
+        assert!(p.to_string().contains(" (def @inline (lim n:num p:[term]->[term]) split_runs = n | p) (def @inline (lim2 n:num p:[term]->[term]) split_runs = n | p) "), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap_or_else(|e| panic!("{e}: {p}")), p);
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
     }

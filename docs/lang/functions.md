@@ -16,43 +16,60 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 - `BODY` 是三种之一，它的类型就是函数的返回类型（第 5 节）：
   - 管线：返回它最后一步给出的类型（列表、一个元素、`X?`……；`(def (k3 g) g | lowbits)` 是 `(k3 g:term) term`，`main` 是 `a?`，第 4 节）。
   - 以数或文本结束的管线（`lowbits | size`、`g | lowbits | size > 3`、`main | show`，《[表达式](expressions.md)》 第 3 节）：返回数或文本。
-  - 表达式（以数、`!`、存数的变量、数值函数、返回数的函数或数值参数开头）：返回数；一个文本（字符串、文本变量或参数、`(show (main t))`、返回文本的函数）：返回文本。返回数或文本的函数一样：是自己的一次运行（不能 `@inline`、`@timed`），调用给出一个值，写在要这种值的地方（`(def (q) "x + 1")` 之后 `(parse q)`、`q | parse`、`(tag q p)`），函数体里没有没写最后一个参数的调用时，函数没有最后一个参数（`(q) text`）。开头是一个值、里面没有这种调用的管线也一样：`(def (fv) (parse "x"))` 是 `(fv) term`。
+  - 表达式（以数、`!`、存数的变量、数值函数、返回数的函数或参数开头：`(def (f n) n + 1)` 是 `(f n:num) num`）：返回数；一个文本（字符串、文本变量或参数、`(show (main t))`、返回文本的函数）：返回文本。返回数或文本的函数一样：不带 `@inline` 时是自己的一次运行（不能 `@timed`），调用给出一个值，写在要这种值的地方（`(def (q) "x + 1")` 之后 `(parse q)`、`q | parse`、`(tag q p)`），函数体里没有没写最后一个参数的调用时，函数没有最后一个参数（`(q) text`）。开头是一个值、里面没有这种调用的管线也一样：`(def (fv) (parse "x"))` 是 `(fv) term`。
 - **最后一个参数**（少写时由上一步的输出填入，《[求值](evaluation.md)》 第 1 节）：
   - **简写**：函数体是不以值开头的管线时，最后一个参数可以不写：`(def (NAME P ...) BODY)` 就是 `(def (NAME P ... g) g | BODY)`，`g` 的类型由函数体推出。`mba.pipe` 里的定义、`prepass=P` 这样的项都是这种。
   - 最后一个参数单独写在函数体开头（没写类型，或写了类型）时，函数体从它开始：调用少写它时绑定上一步的输出（`(f x)` 在 `a | (f x)` 里即 `(f x a)`），写全时就是写出的值。没写类型时，它的类型由接收它的那一步按接点的规则（《[求值](evaluation.md)》 第 3 节）推出：`(def (f p:[term]->[term] g) g | p | rewrite)` 是 `(f p:[term]->[term] g:[term]) [term]`，`(def (h g) g | size)` 是 `(h g:term) num`；接收它的函数的最后一个参数是类型变量时，它也是类型变量：`(def (kk g) g)` 是 `(kk g:a) a`。只把收到的值往下传的步骤（赋值、`print`、`assert`）不算接收它，看再下一步。最后一个参数是 `term` 的函数拿到一个列表时，照接点的规则对每个元素运行。
   - 最后一个参数由用法推出（`(main g)`、`(list.index 0 g)`、`(p g)`）、函数体是读它的表达式时，也是这样。`(def (twice p g) (p (p g)))` 是 `(twice p:a->a g:a) a`。
-  - 函数体以值开头（值也包括数、文本、数值参数和文本参数：`(def (p s:text) s | parse)`）、最后一个参数不是列表时，最后一个参数照常由调用填入：`(def (double n:num) n * 2)` 写全是 `(double 3)`，写在 `|` 后面时取前一步给出的数（`main | size | double`，《[求值](evaluation.md)》 第 1、2 节）。
+  - 函数体以值开头（值也包括数、文本和值参数：`(def (p s:text) s | parse)`）、最后一个参数不是列表时，最后一个参数照常由调用填入：`(def (double n:num) n * 2)` 写全是 `(double 3)`，写在 `|` 后面时取前一步给出的数（`main | size | double`，《[求值](evaluation.md)》 第 1、2 节）。
   - 函数体是有没写最后一个参数的调用的表达式时，函数像内置的数值函数那样多一个最后一个参数，由那些调用读：`(def (under k) size <= k)` 是 `(under k:num t:term) num`（第 8 节）。
 - 函数体里的名字在读到定义时解析。`@inline` 函数只能用在定义之后，用的是那时的定义（重新定义 `gates` 这样的 `@inline` 函数，不会改变已经读好的 `prepass_steps`）。不带 `@inline` 的 `def` 在定义之前也能调用，调用在运行时取这个名字最后的定义（第 6 节）：`mba.pipe` 里 `rewrite` 和 `simba_steps` 互相调用。
-- `--show-passes` 和 `Display` 把 `def` 写在各条管线之前，每个前一行注释是它的签名（`# (twice p:a->a g:a) a`），照写下的样子打印：参数的类型里没有类型变量、又不是数和文本时带类型（`p:[term]->[term]`、`r:[term]`、`t:term`），有类型变量的不写（程序里写不出类型变量，读回来再推一遍得同一个签名），所以读回来不变；`@inline` 函数也一样，`(def @inline (lim n p:[term]->[term]) split_runs = n | p)`。`--show-builtins` 在每个模块一节的最后列出 `def` 的签名，`--passes` 定义的在最后一节。`def` 调用里唯一的、也是最后一个的管线参数照内置函数的写法打印，不加括号（它读到 `)` 为止）。
+- `--show-passes` 和 `Display` 把 `def` 写在各条管线之前，每个前一行注释是它的签名（`# (twice p:a->a g:a) a`），照写下的样子打印：参数的类型里没有类型变量时带类型（`n:num`、`s:text`、`p:[term]->[term]`、`r:[term]`、`t:term`），有类型变量的不写（程序里写不出类型变量，读回来再推一遍得同一个签名），所以读回来不变；`@inline` 函数也一样，`(def @inline (lim n:num p:[term]->[term]) split_runs = n | p)`。`--show-builtins` 在每个模块一节的最后列出 `def` 的签名，`--passes` 定义的在最后一节。`def` 调用里唯一的、也是最后一个的函数参数照内置函数的写法打印，不加括号（它读到 `)` 为止）。
 
 ## 2. 参数
 
-参数按类型分这几种，和内置函数的参数一样：
+参数按类型分两种，内置函数和 `def` 一样：
 
-| 种类 | 类型 | 推出它的用法 | 调用时 |
+| 种类 | 类型 | 实参 | 调用时 |
 |---|---|---|---|
-| 管线参数 | 函数类型，结果不是数和文本（`[term]->[term]`、`a->b`） | 写在步骤位置；当函数值调用（`(p g)`、`g \| p`）；传给管线参数 | 不求值，原样传进去，是闭包（《[求值](evaluation.md)》 第 0 节，第 3 节），函数体里每用一次就运行一次 |
-| 数值参数 | `num` | 写在表达式里（赋值右边、`(repeat N p)`、`(best K ...)`……） | 在调用处求一次值（同赋值右边） |
-| 文本参数 | `text` | 写在要文本的位置（`(tag n p)`、`(origin n p)`、`(smaller n p)`、`(egglog n)`、`(memo n p)`）；写注解 `n:text` | 在调用处求一次值：字符串字面量、文本参数，或 `(show ...)` 这样给出文本的调用 |
-| 函数参数 | 给出数的函数类型（`term->num`、`a->num`、`[term]->num`），以及参数不止一个、或结果是函数的函数类型 | 单独一个名字写在函数类型的参数位置（`(filter pred)`、`(if c p id)`）；被调用（表达式里的 `(pred t)`、`t \| pred`）；写注解 | 不求值，是闭包，每次被调用时才求值（《[求值](evaluation.md)》 第 0 节，第 8 节） |
-| 值参数 | 列表、外部类型（`term`）、类型变量 | 写在要这种值的位置（`(label R)`、`(main R)`、`(size t)`）；作函数值的最后一个参数（`(p r)` 的 `r`）；写注解 `r:[term]`、`t:term` | 不是最后一个参数时调用处写一个名字（变量或参数），按值传；最后一个参数少写时由上一步的输出填入 |
-| 元组参数 | `(num, [term])`…… | 传给要元组的参数（《[元组](tuples.md)》）；写注解 | 在调用处求一次值；不能用在 `@inline` 函数里 |
+| **值参数** | 不是函数类型的任何类型：`num`、`text`、外部类型（`term`、`counter`）、列表 `[X]`、`X?`、元组、类型变量 | 任何给出这个类型的值的写法（2.1） | 在调用处求一次值，按值传 |
+| **函数参数** | 函数类型 `A->B`、`A->B->C`…… | 函数值，或写在那里的一步（2.2） | 不求值；是闭包，每次被调用时才运行（第 3 节） |
 
-- **类型推断**：没写类型的参数和结果的类型只从函数体推出（不看调用处，没有默认类型）。函数体里所有用法一起解：
-  - 作为参数传给另一个函数时，就是那个参数的类型（`(best 1 p)` 的 `p` 是 `[term]->[term]`，`(filter c)` 的 `c` 是 `a->num`，`(tag n p)` 的 `n` 是 `text`）。
+种类只由类型定：一个参数是不是函数类型。值参数之间没有区别：数、文本、列表、外部值、元组的写法、求值的时刻、在函数体里的读法、能不能写在 `@inline` 函数里，都一样；函数参数之间也没有区别，不按结果是不是数或文本分。
+
+**2.1 值参数**
+
+- **写法**：实参是一项，读法同赋值的右边（《[变量与作用域](variables.md)》 第 6 节）：数、字符串、`inf`、名字（变量、值参数、全局变量、没有参数的函数如 `empty`）、元组 `(a, b)`、`(tuple.index i t)`、括号里的调用、管线或表达式；运算符表达式是一项（`(f size / 2)` 即 `(f (size / 2))`）。单独写的函数名照《[求值](evaluation.md)》 第 4 节：只差最后一个参数时由上一步的输出填入、求值（`(hold rewrite)` 的 `r` 是上一步的输出经过 `rewrite` 的结果）。不是变量、函数或定义的名字读成局部变量，由读写检查判断。赋值不是一个值（`(repeat n = 3 id)` 报 `an assignment is a step; compare with ==`）。
+- **求值**：在调用处、函数体运行之前求一次，按写出的顺序从左到右；里面没写最后一个参数的调用由这一步的上一步的输出填入（《[求值](evaluation.md)》 第 1 节）。调用照接点的规则 map 时，每个元素是一次调用，参数各求一次，读的是那个元素。实参是一个作用域，同赋值的右边：里面的赋值不漏出来。
+- **接点**：实参的值照接点的规则交给参数（原样；作成只含它的列表；《[求值](evaluation.md)》 第 3 节）；不是最后一个的参数不 map，给列表要元素的地方报错。类型接不上时报错写出两边：`f takes r:[term]; 3 gives num`。
+- **函数体里**：值参数是一个只读的值，读法同值变量（《[变量与作用域](variables.md)》 第 5 节）：`(size (main r))`、`(size t)`、`n + 1`、单独写 `r` 给出它的值；交给函数时照接点的规则。被调用的函数看不到它，它不能被赋值，不进缓存键（缓存键是 `memo_key` 的那几个全局变量，《[化简库的内置函数](../lang-lib/builtins.md)》 第 4.5 节）。赋给有上限的变量时不检查（《[变量与作用域](variables.md)》 第 2 节）；要检查就在赋值后写 `check_limits`（`(def (f n) max_leaves = n | check_limits | rewrite)` 调用成 `(f 8)` 时这次运行报 `max_leaves is at most 6`）。文本不能拼成变量名：`(cand pre_unified "unified" p)` 把开关和来源名分开传。
+- 函数体里后面的步骤改了什么，值参数也不变：`(def (f n p) rewrite | (filter ((size (main p)) == n)))` 调用成 `(f (size main) t)` 时 `n` 是调用时上一步输出的大小。
+
+**2.2 函数参数**
+
+- **写法**：实参是一项：
+  - 单独的函数名（内置函数、`def`）、函数变量、函数参数：那个函数值；
+  - 少写了参数的调用：剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；
+  - 别的写法（调用、括号里的管线、表达式、元组、常量）：类型只有一个参数 `A->R`（`R` 不是函数）时是一个函数值，里面没写最后一个参数的调用读这个函数被给的 `A` 的值，不管 `A` 是什么类型（`(filter (size <= 20))`、`(ap (add 1))`；`(ap 4)` 是常量函数）；类型有几个参数时，这一步要给出这个类型的函数值。
+- **调用**：`(f x)`、`x | f`，写在表达式里、步骤里都一样；写出的参数照接点的规则交给 `f` 的参数类型（`(def (ap f:term->num t:term) (f t) + 0)`）。
+- 是闭包：见第 3 节。
+
+一个位置是值还是函数，由被调函数在那里的参数类型定，解析时已知（内置函数按声明，`def` 按签名或先调用后定义时的头）。
+
+**2.3 没写类型的参数**
+
+- **种类由用法定**：写在步骤位置读上一步的输出（`g | p`）、带参数调用（`(p x)`）、交给别的函数的函数参数时是函数参数；别的用法（表达式里、交给值参数、单独作一个值、作元组的位置）是值参数。两种用法都有时报错：`parameter p is used as a value and as a function, the step p`。
+- **类型由检查定**，只从函数体推出（不看调用处，没有默认类型）。函数体里所有用法一起解：
+  - 值参数同值变量，类型由接点定：交给 `+` 是 `num`（`(def (f n) n + 1)` 是 `(f n:num) num`），交给 `parse` 是 `text`，交给 `size` 是 `term`。
+  - 作为参数传给另一个函数的函数参数时，就是那个参数的类型（`(best 1 p)` 的 `p` 是 `[term]->[term]`，`(filter c)` 的 `c` 是 `a->num`）。
   - 写在步骤位置时是一个函数：它的最后一个参数是前一步给出的值的类型，它的结果是下一步要的类型。
   - 最后一个参数的类型是接收它的那一步按接点的规则要的类型（第 1 节）。
-  - **推广**：函数体查完后还没定下的类型成为签名的类型变量，按出现的先后写成 `a b c ...`，函数是多态的，每个调用处各自实例化：`(def (f3 p r) p | r)` 是 `(f3 p:a->b r:b->c g:a) c`，`(def (kk g) g)` 是 `(kk g:a) a`，`(def (f2 n p) split_runs = n | p)` 是 `(f2 n:num p:a->b g:a) b`。用到要元素相等的函数（`same`、`distinct`、`first`，声明带 `@eq`）时，推出的变量也要相等，签名里不写出。函数体里调用自己用推广前的类型。程序里不写类型变量（注解里写 `a` 报 `unknown type`）。
-  - 用法互相矛盾时报错，写出两种用法：`parameter p is used as a pipeline and as an expression`、`parameter p is used as a list or an element and as a step`；写了注解的 `parameter c:term->term is used where a->num is wanted`；一个值交给两个要不同类型的接点：`parameter g goes where lowbits takes t:term and where main takes l:[a]; the types written do not tell which it is: write g:TYPE`。函数体里没用到也报错（`parameter q is never used in the body`，写了注解的没用到不报）。
+  - **推广**：函数体查完后还没定下的类型成为签名的类型变量，按出现的先后写成 `a b c ...`，函数是多态的，每个调用处各自实例化：`(def (f3 p r) p | r)` 是 `(f3 p:a->b r:b->c g:a) c`，`(def (kk g) g)` 是 `(kk g:a) a`，`(def (f2 n p) split_runs = n | p)` 是 `(f2 n:num p:a->b g:a) b`。用到要元素相等的函数（`same`、`distinct`、`first`、`==`，声明带 `@eq`）时，推出的变量也要相等，签名里不写出。函数体里调用自己用推广前的类型。程序里不写类型变量（注解里写 `a` 报 `unknown type`）。
+  - 用法互相矛盾时报错，写出两边的类型：`parameter n is used as num and as [term]->[term]`；写了注解的 `parameter c:term->term is used where a->num is wanted`；一个值交给两个要不同类型的接点：`parameter g goes where lowbits takes t:term and where main takes l:[a]; the types written do not tell which it is: write g:TYPE`。函数体里没用到也报错（`parameter q is never used in the body`，写了注解的没用到不报）。
   - 推断按接点的规则只看外层（《[求值](evaluation.md)》 第 3 节），参数类型是类型变量的地方值原样给它，所以 `(def (f p g) g | lowbits | p | (best 1 p))` 报错：`p` 原样收 `lowbits` 给出的 `term`，`best` 又要它收列表（`lowbits gives term here, where [term] is taken`）；写 `p:[term]->[term]` 或在中间写 `(union id)`。
-- 可以写类型：`p:[term]->[term]`、`r:[term]`、`ns:[num]`、`t:term`、`n:num`、`s:text`、`x:term?`、`k:num?`，以及别的函数类型（`pred:term->num`、`c:[term]->num`、`f:term->term?`、结果是函数的 `f:num->(([term]->[term])->[term])`，第 8 节）；类型的写法见《[词法和语法](syntax.md)》 第 3 节。写了的类型就是它的类型，用法照样要和它接得上。
+- 可以写类型：`p:[term]->[term]`、`r:[term]`、`ns:[num]`、`t:term`、`n:num`、`s:text`、`x:term?`、`k:num?`、`u:(num, term)`，以及别的函数类型（`pred:term->num`、`c:[term]->num`、`f:term->term?`、`f:num->num`、结果是函数的 `f:num->(([term]->[term])->[term])`，第 8 节）；类型的写法见《[词法和语法](syntax.md)》 第 3 节。写了的类型就是它的类型，用法照样要和它接得上。
 - 参数只在函数体里看得见（词法绑定），不参与全局变量的查找，不能赋值（`a = id`、`n = 3` 都报 `parameter a cannot be assigned`）；不能和变量、函数、`def` 名、`inf`、`def`、`extern` 或函数自己同名，也不能重复。
-- 读参数的规则和内置函数一样（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）：数值参数是一项，运算符表达式也是一项（`(f size / 2)` 是 `(f (size / 2))`，《[词法和语法](syntax.md)》 第 3 节），管线参数各是一项（含 `|` 的写在括号里），不是最后一个的值参数是一个名字。多写了参数、种类不对时按个数报错附上签名：`f takes 3 arguments; | gives the last: (f r:[term] p:[term]->[term] g:[term]) [term]`；参数本身出错时只报那个参数的错误（`(f id id)` 的 `n` 处写了管线：`id gives a list, not a number: ...`），内置函数和 `def` 的调用一样。少写了参数的调用、单独写出的有参数的函数是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；没有参数的写了参数报 `f takes 1 argument; | gives the last: (f g:[term]) [term]`。
-
-**数值参数和文本参数**是值，不是变量：函数体里读到的是调用时算出的值，函数体里后面的步骤改了值也不变（`(def (f n p) rewrite | (filter ((size (main p)) == n)))` 调用成 `(f (size main) t)` 时 `n` 是调用时上一步输出的大小）；被调用的函数看不到它（写了就是未知的名字）；不进缓存键（缓存键是 `memo_key` 的那几个全局变量，《[化简库的内置函数](../lang-lib/builtins.md)》 第 4.5 节）。赋给有上限的变量时不检查（《[变量与作用域](variables.md)》 第 2 节）；要检查就在赋值后写 `check_limits`（`(def (f n) max_leaves = n | check_limits | rewrite)` 调用成 `(f 8)` 时这次运行报 `max_leaves is at most 6`）。文本不能拼成变量名：`(cand pre_unified "unified" p)` 把开关和来源名分开传（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
-
-**值参数**在函数体里是一个只读的值，读法同值变量（《[变量与作用域](variables.md)》 第 5 节）：`(size (main r))`、`(size t)`、单独写 `r` 给出它的值；交给函数时照接点的规则（一个 `term` 交给 `main` 作成只含它的列表）。调用时把调用处那个变量的值交给函数，所以读写检查在调用处做：`(def (f r:[term]) r)` 调用成 `(f t)` 而 `t` 不一定绑定过时报 `reads variable t where it may be unbound: ...`。`@inline` 函数也按值传：调用时把值复制到调用处变量表里它自己的名字下（第 4 节）。
+- 参数个数的检查和内置函数一样：多写了参数时按个数报错附上签名：`f takes 3 arguments; | gives the last: (f r:[term] p:[term]->[term] g:[term]) [term]`；参数本身出错时只报那个参数的错误（`(f id id)` 的 `n:num` 处：`id gives [term], not a number`），内置函数和 `def` 的调用一样。少写了参数的调用、单独写出的有参数的函数是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；没有参数的写了参数报 `f takes 1 argument; | gives the last: (f g:[term]) [term]`。
 
 ## 3. 值、调用和闭包
 
@@ -60,23 +77,23 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 
 - **变量和参数的值**：值变量（在文字里前面已经绑定过，`t = ...`）、值参数、函数的最后一个参数，单独写成一个名字时是一个值，给出它存的值，不读上一步的输出；`empty` 是空列表。名字不满足这些条件时读成 pass 名（所以写错的名字报 `unknown pass`）。
 - **以值开头的管线** `g | a | b` 是这个值依次经过各步的结果，即 `(b (a g))`；不以值开头的管线 `a | b` 是一个函数值。值怎样在步骤之间传见《[求值](evaluation.md)》 第 2 节。
-- **函数值**：管线参数是函数值（如 `[term]->[term]`）；`(p g)` 或 `g | p` 调用它，`(p (p g))` 调用两次。
+- **函数值**：函数参数是函数值（如 `[term]->[term]`）；`(p g)` 或 `g | p` 调用它，`(p (p g))` 调用两次。
 
 **调用**：
 
-- 少写最后一个参数和写全的调用见《[求值](evaluation.md)》 第 1 节。写出的最后一个参数可以是变量名、参数，或括号里的一步（`(f x (lowbits | unshift))`：以值开头时是那个值经过各步，否则是上一步的输出经过各步；`x` 读的仍是上一步的输出，所以和 `lowbits | unshift | (f x)` 只在 `x` 不读它时相同）：`a | (twice rewrite t) | lowbits`、`u = (twice rewrite t)`。
-- 内置函数也可以写出最后一个参数：`(lowbits t)`、`(minimal t)`、`(mixed (main t))`（照接点的规则，一个列表交给 `mixed` 是 map，要第一个元素写 `main`）；只在写满了参数、后面又是一个值时才这样读（`(if c a u)` 的 `u` 是参数 `b`）。单独的 `main` 写在要元素的地方是上一步输出的第一个元素：`(size main)`、`(prepass p main)`。
+- 少写最后一个参数和写全的调用见《[求值](evaluation.md)》 第 1 节。写出的最后一个参数和别的值参数一样是一项（2.1：变量名、参数、常量、数、字符串、元组，或括号里的一步，`(f x (lowbits | unshift))`：以值开头时是那个值经过各步，否则是上一步的输出经过各步；`x` 读的仍是上一步的输出，所以和 `lowbits | unshift | (f x)` 只在 `x` 不读它时相同）：`a | (twice rewrite t) | lowbits`、`u = (twice rewrite t)`。
+- 内置函数也可以写出最后一个参数，任何类型都一样：`(lowbits t)`、`(minimal t)`、`(mixed (main t))`（照接点的规则，一个列表交给 `mixed` 是 map，要第一个元素写 `main`）、`(new_counter inf)`、`(id 1)`；只在写满了参数、后面又是一项时才这样读（`(if c a u)` 的 `u` 是参数 `b`）。单独的 `main` 写在要元素的地方是上一步输出的第一个元素：`(size main)`、`(prepass p main)`。
 - 写了参数的函数后面跟一个不是变量、函数或定义的名字时，也读成局部变量（在外层绑定的、或写错的），由读写检查判断（`(f x u)` 前面没有绑定 `u` 时报 `reads variable u where it may be unbound: ...`，不报参数个数）；没有参数的函数后面跟这样的名字仍按个数报错（`(lowbits x)`）。
 - 一步的参数里少写了最后一个参数的调用由上一步的输出填入（《[求值](evaluation.md)》 第 1、5 节）；函数体是有这种调用的表达式时（`(def (under k) size <= k)`），见第 8 节。
 
-**管线参数是闭包**：传进去的管线带着它写下时所在的运行，即调用处的局部变量和参数。它在被调用的函数里每用一次就运行一次，但：
+**函数参数是闭包**：传进去的函数带着它写下时所在的运行，即调用处的局部变量和参数。它在被调用的函数里每用一次就运行一次，但：
 
 - 读写的是调用处的局部变量（条件里的 `input` 是调用处的那个变量）；
-- 里面的参数（管线参数和数值参数）指写下它的那个函数的参数，参数再往下传时层层回到写下它的地方：`(def (f n) (g (if ((size main) <= n) x id)))` 里的条件在 `g` 里面运行，读的仍是 `f` 的 `n`。
+- 里面的参数指写下它的那个函数的参数，参数再往下传时层层回到写下它的地方：`(def (f n) (g (if ((size main) <= n) x id)))` 里的条件在 `g` 里面运行，读的仍是 `f` 的 `n`。
 
-没有名字的运行状态只有 `scope` 的缓存，它跟着管线参数实际运行的位置走，和内置的 `best` 拿到管线参数时一样。全局变量沿调用链动态查找（《[变量与作用域](variables.md)》 第 1 节），读的是它运行时的绑定。
+没有名字的运行状态只有 `scope` 的缓存，它跟着函数参数实际运行的位置走，和内置的 `best` 拿到函数参数时一样。全局变量沿调用链动态查找（《[变量与作用域](variables.md)》 第 1 节），读的是它运行时的绑定。
 
-局部变量的读写检查对管线参数在调用处做：它可能在调用里的任何时候运行，也可能运行多次或不运行（同 `repeat` 的 `p`）。`mba.pipe` 的 `pipeline` 就这样把更新变量 `low` 的一步 `low = (newest = id | low | (best 1 id newest))` 作为参数 `seen` 传给 `first_round`、`later`，它们每做完一次预处理、一次提取就运行它（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
+局部变量的读写检查对函数参数在调用处做：它可能在调用里的任何时候运行，也可能运行多次或不运行（同 `repeat` 的 `p`）。`mba.pipe` 的 `pipeline` 就这样把更新变量 `low` 的一步 `low = (newest = id | low | (best 1 id newest))` 作为参数 `seen` 传给 `first_round`、`later`，它们每做完一次预处理、一次提取就运行它（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
 
 ## 4. 运行与 `@inline`
 
@@ -89,10 +106,10 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 **`@inline` 函数**不开新的运行，函数体在调用处的运行里执行，共享调用处的作用域和局部变量：
 
 - 函数体的各步接在调用处的序列里（调用写成 `NAME` 或 `(NAME ARG ...)` 都是；函数体写成 `a | b` 还是 `(a | b)` 都一样），里面的赋值作用到那条序列的末尾，里面绑定的局部变量调用之后也能读。
-- 参数照第 2 节传：数值参数和文本参数在调用时求一次值，放进这次调用自己的帧里；管线参数和函数参数是闭包；值参数和最后一个参数按值传，调用时复制到调用处变量表里它们各自的名字下（`g#N`，用户写不出），函数体里的 `g` 读它，所以嵌套的调用互不覆盖。
+- 参数照第 2 节传：值参数（也包括最后一个参数）在调用时求一次值，按值传，放在调用处变量表里这次调用自己的名字下（`g#N`，用户写不出），函数体里的 `g` 读它，所以嵌套的调用互不覆盖；函数参数是闭包。任何类型的参数都可以。
 - 局部变量和赋值的检查、警告按写出的样子在调用处做。
 - 函数体给出一个元素时（如 `list` 里的 `(def @inline (main l) (list.index 0 l))`），函数返回那个类型：签名是 `(main l:[a]) a?`；`(main r)` 是 `r` 的第一个元素，单独写在要元素的地方是上一步输出的第一个元素，照写下的样子打印（`(main r)`、`main`）。
-- 给出数、元组或函数值的函数是自己的一次运行，不能带 `@inline`（`a function that gives a number is a run of its own, so it cannot be @inline`，给出元组、函数值的同样报）。
+- 给出数、文本、元组或函数值的函数也可以带 `@inline`：函数体在调用处的运行里求值，给出那个值（`(def @inline (sq n:num) n * n)`、`(def @inline (mk n) (n + 1, n))`）。
 
 要让赋值影响后面的步骤、共用局部变量，用 `@inline`；要隔离，用不带属性的 `def`。
 
@@ -102,7 +119,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 
 - 返回数和文本以外的值的函数写在步骤位置；没有参数时写名字，有参数时写 `(NAME ARG ...)`。
 - 返回数的函数只能写在要数的地方：`(if (big 3) p id)`、`(filter (big 3))`、`keep = (big 3)`、表达式里；也可以作管线的最后一步（《[求值](evaluation.md)》 第 2 节）。最后一个参数没写时由上一步的输出填入，写了时是那个值：`(big 3 t)`、`(big 3 (lowbits | unshift))`。没有参数的返回数的函数写在括号里时，`(f)`、`(f t)`、`(f (a | b))` 是调用，`(f < 3)` 是表达式。
-- 返回数的函数（函数体是表达式或以数结束的管线）的调用也是一次运行，不能带 `@inline`：`(def @inline (f) lowbits | main | size)` 报错。
+- 返回数的函数（函数体是表达式或以数结束的管线）的调用也是一次运行，带 `@inline` 时在调用处的运行里求值。
 - 函数体里的数值函数在 none 上给出 none，要数的地方遇到它在运行时报错（《[求值](evaluation.md)》 第 3 节），所以返回数的函数要处理空列表时自己写，如 `(def (small k) (any 1) && (size main) < k)`。
 - 相邻步骤的类型按《[求值](evaluation.md)》 第 2、3 节相接。
 
@@ -115,13 +132,13 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 
 ## 7. 错误和警告
 
-解析时报错（《[检查与警告](errors.md)》有全部的检查）：参数名冲突、重复、用法矛盾、没用到、被赋值；未知的类型、属性；一个值交给两个要不同类型的接点（`parameter g goes where ... write g:TYPE`）；带 `@timed` 的函数给出的不是它取的（返回数，或返回的元组不是最后一个参数的类型，《[元组](tuples.md)》 第 4 节）；给出数、元组或函数值的函数带 `@inline`；`@inline` 函数有元组参数；调用处参数的个数和种类不对（按个数报，附上签名）；返回数的函数写在步骤位置（`f gives a number, not a list`）、返回列表的函数写在表达式里（`f gives a list, not a number`）或 `=` 左边（`f is a function and cannot be assigned`）；要数的地方给了列表（《[求值](evaluation.md)》 第 3 节）；重新定义 `def` 时签名或属性不同；读没绑定的局部变量（每个 `def` 的函数体单独检查，参数算已绑定）。
+解析时报错（《[检查与警告](errors.md)》有全部的检查）：参数名冲突、重复、用法矛盾、没用到、被赋值；未知的类型、属性；一个值交给两个要不同类型的接点（`parameter g goes where ... write g:TYPE`）；带 `@timed` 的函数给出的不是它取的（返回数，或返回的元组不是最后一个参数的类型，《[元组](tuples.md)》 第 4 节）；调用处参数的个数不对（按个数报，附上签名）；返回数的函数写在步骤位置（`f gives a number, not a list`）、返回列表的函数写在表达式里（`f gives a list, not a number`）或 `=` 左边（`f is a function and cannot be assigned`）；要数的地方给了列表（《[求值](evaluation.md)》 第 3 节）；重新定义 `def` 时签名或属性不同；读没绑定的局部变量（每个 `def` 的函数体单独检查，参数算已绑定）。
 
 只给警告：定义了却没用到的函数（`(def (f p n) ...) is never used: it runs only where a later item calls it`）；丢掉前一步的值的、不读上一步输出的一步（《[求值](evaluation.md)》 第 2 节）；以及《[检查与警告](errors.md)》对每条管线做的那些检查，对每个 `def` 的函数体也单独做。
 
 ## 8. 函数类型和函数值
 
-函数值的类型是 `A->B`：参数可以有多个，`A->B->C` 取 `A` 和 `B`，给出 `C`；参数和结果可以是任何类型，结果是函数时写在括号里：`A->(B->C)` 只取 `A`，给出 `B->C` 的函数值，和 `A->B->C` 是不同的类型。参数本身是函数类型时也写在括号里：`([term]->[term])->[term]` 取一个管线。只有一个参数、它是列表、外部类型、`X?` 或类型变量、结果不是函数的函数类型（`term->num`、`[term]->[term]`、`a->b`）的参数照下面读：写在那里的一步是函数值，没写最后一个参数的调用读的是那个函数被给的值；别的（`num->num`、`num->([term]->[term])->[term]`、`text->term`、`[term]->(([term]->[term])->[term])`）写的就是函数值本身，它从部分应用或给出函数值的 `def` 来（《[求值](evaluation.md)》 第 8 节）。
+函数值的类型是 `A->B`：参数可以有多个，`A->B->C` 取 `A` 和 `B`，给出 `C`；参数和结果可以是任何类型，结果是函数时写在括号里：`A->(B->C)` 只取 `A`，给出 `B->C` 的函数值，和 `A->B->C` 是不同的类型。参数本身是函数类型时也写在括号里：`([term]->[term])->[term]` 取一个管线。只有一个参数、结果不是函数的函数类型（`term->num`、`[term]->[term]`、`a->b`、`num->num`、`text->term`、`(num, num)->num`）的参数照第 2.2 节读：写在那里的一步是函数值，没写最后一个参数的调用读的是那个函数被给的值，不管参数是什么类型；别的（`num->([term]->[term])->[term]`、`[term]->(([term]->[term])->[term])`）写的就是函数值本身，它从部分应用或给出函数值的 `def` 来（《[求值](evaluation.md)》 第 8 节）。
 
 **函数值从哪里来**：
 
@@ -133,7 +150,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 - **给出函数值的 `def`**：函数体给出函数值（`(def (h x) (f1 x))`）时，这个函数值就是结果，签名是 `(h x:num g:[term]) ([term]->[term])->[term]`，`h` 的类型是 `num->[term]->(([term]->[term])->[term])`（《[求值](evaluation.md)》 第 8 节）。
 - **函数体有没写最后一个参数的调用的 `def`**：函数体是表达式而有这样的调用时（`(def (under k) size <= k)`），签名是 `(under k:num t:term) num`：多出的最后一个参数的类型由那些调用推出（`size` 读一个 `term`，`(any 1)`、`main` 读列表：`(def (small k) (any 1) && (size main) < k)` 是 `(small k:num g:[term]) num`）。写在要数的地方时由上一步的输出填入（一个元素，`main | (if (under 9) p id)`），得一个数；写在函数类型的位置时是 `term->num` 的函数值（`(filter (under 20))`、`(keep_if (under 20))`）。函数体没有这样的调用（`(def (f) keep + 1)`、`(def (big k g:[term]) (size (main g)) > k)`，后者的最后一个参数是 `g`）时返回数。
 
-**调用**：`(pred t)` 或 `t | pred`（表达式里写在括号里，`((pred t) > 5)`、`(t | pred)`），和 `(p g)` 一样；单独写在要数的地方时由上一步的输出（或函数类型位置上那个函数被给的值）填入（`(filter (f < 5))`）。没写注解的参数被这样调用时推成 `[term]->num`。参数不止一个的函数值照调用函数的规则调用：`(h 3 drop_identities)` 从左填参数，少写时上一步的输出填最后一个，还剩参数时给出新的函数值；没写注解的参数带着参数调用时，写出的就是它的全部参数（`(def (k h) (h 3 drop_identities))` 的 `h` 是 `num->([term]->[term])->[term]`）。函数变量的值是闭包：绑定时抓下它读到的局部变量当时的值和调用的参数，在哪里用都一样，之后再给那些变量赋值也不影响它；`(def (f n) small:term->num = (size <= n) | (keep_if small))` 里的 `small` 在 `keep_if` 里面求值时读的仍是 `f` 的 `n`。所以函数变量的值里不能给它绑定所在的运行的局部变量赋值（`c = empty | g:[term]->[term] = (c = (union c id) | id)` 报 `... binds g to a function value that assigns c, a variable of the run where g is bound: ...`，赋值只会落在副本上），要更新调用处的变量就把管线作为参数传（第 3 节）；只在函数值里面绑定的局部变量照常。函数参数传进去的是参数和写下它的运行（第 3 节）。`scope` 的缓存这种没有名字的状态，按它实际运行的位置算（第 3 节）。
+**调用**：`(pred t)` 或 `t | pred`（表达式里写在括号里，`((pred t) > 5)`、`(t | pred)`），和 `(p g)` 一样，写出的参数照接点的规则交给 `pred` 的参数（`(def (ap f:term->num t:term) (f t) + 0)`）；单独写在要数的地方时由上一步的输出（或函数类型位置上那个函数被给的值）填入（`(filter (f < 5))`）。没写注解的参数被这样调用时，参数类型由检查定（`(def (ap f t:term) (f t) > 1)` 是 `(ap f:term->num t:term) num`）。参数不止一个的函数值照调用函数的规则调用：`(h 3 drop_identities)` 从左填参数，少写时上一步的输出填最后一个，还剩参数时给出新的函数值；没写注解的参数带着参数调用时，写出的就是它的全部参数（`(def (k h) (h 3 drop_identities))` 的 `h` 是 `num->([term]->[term])->[term]`）。函数变量的值是闭包：绑定时抓下它读到的局部变量当时的值和调用的参数，在哪里用都一样，之后再给那些变量赋值也不影响它；`(def (f n) small:term->num = (size <= n) | (keep_if small))` 里的 `small` 在 `keep_if` 里面求值时读的仍是 `f` 的 `n`。所以函数变量的值里不能给它绑定所在的运行的局部变量赋值（`c = empty | g:[term]->[term] = (c = (union c id) | id)` 报 `... binds g to a function value that assigns c, a variable of the run where g is bound: ...`，赋值只会落在副本上），要更新调用处的变量就把管线作为函数参数传（第 3 节）；只在函数值里面绑定的局部变量照常。函数参数传进去的是参数和写下它的运行（第 3 节）。`scope` 的缓存这种没有名字的状态，按它实际运行的位置算（第 3 节）。
 
 **函数类型之间的转换**由值的接点规则（《[求值](evaluation.md)》 第 3 节）推出：给的 `P->R` 能当要的 `W->V` 用，当且仅当 `W` 的值照接点的规则交给 `P->R` 得到的类型能给 `V`（照参数的接点：同一类型，作成只含它的列表；`S?` 只给 `S?` 或列表，不给 `S`，所以 `term->term?` 的 `small_blocks` 不能当 `term->term` 用）。所以 `term->term`、`term->term?`、`term->[term]` 能当 `[term]->[term]` 用（map，去掉 none，接起来：`(best 1 lowbits small_blocks reprint)`），`[term]->num` 能当 `term->num` 用（作成只含它的列表：`(filter (big 2))`，`big` 的最后一个参数是 `g:[term]`）。要数的位置给 `a->num` 的函数时由上一步的输出填入（第 5 节）。
 

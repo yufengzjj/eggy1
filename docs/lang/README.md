@@ -67,5 +67,5 @@ n = 3
 ### 1.2 解析和打印
 
 - `(parse s)`：`s` 是文本（字符串字面量，或 `show` 给出的文本：`(parse (show main))`、`main | show | parse`），一个中缀表达式（命令行读的写法）或一个 egglog 项（`(Add (Var "x") (Num 1))`），按 `num_type` 读成一个 `term`，来源 `input`；要列表的地方照接点的规则作成只含它的列表（《[求值](evaluation.md)》 第 3 节）。最后一个参数写出了，所以不读上一步的输出（写在 `|` 后面时前一步的值被丢掉，《[求值](evaluation.md)》 第 2 节）；不带 `@timed`，过了截止时刻照样读入。
-- `(show t)`：一个项的中缀（`term -> text`），常数照 `num_type` 的打印方式（和 eggy1 的输出一样）。照接点的规则，在列表上给出每个元素的文本（`[text]`），在 `term?` 上给出 `text?`（none 时是 none）；要第一个元素的文本写 `main | show` 或 `(show (main t))`（《[求值](evaluation.md)》 第 3 节）。它给出的文本和别的值一样往下传：交给下一步（`main | show | parse`）、要文本的参数（`(tag (show main) p)`、`print`、`def` 的文本参数），或作程序的值，也可以存在局部变量里（《[变量与作用域](variables.md)》 第 5 节）。
+- `(show t)`：一个项的中缀（`term -> text`），常数照 `num_type` 的打印方式（和 eggy1 的输出一样）。照接点的规则，在列表上给出每个元素的文本（`[text]`），在 `term?` 上给出 `text?`（none 时是 none）；要第一个元素的文本写 `main | show` 或 `(show (main t))`（《[求值](evaluation.md)》 第 3 节）。它给出的文本和别的值一样往下传：交给下一步（`main | show | parse`）、要文本的参数（`(tag (show main) p)`、`print`、`def` 的值参数），或作程序的值，也可以存在局部变量里（《[变量与作用域](variables.md)》 第 5 节）。
 - **`num_type`** 是模块 `mba` 的全局变量，值是类型名 `i64 u64 i32 u32 i16 u16 i8 u8` 之一（顶层写 `mba.num_type = u32`，右边只收类型名），`mba.pipe` 定义成 `i64`。`parse`、`show`、`print`、`egglog`、`reprint`、最小性证明和各 pass 都按它（顶层每一步按当时的值定位宽）；egglog 程序按类型在第一次用到时生成。

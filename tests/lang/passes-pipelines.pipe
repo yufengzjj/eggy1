@@ -101,8 +101,6 @@ mba.keep = 1
 (import "mba")
 (def (mba.prepass_steps) (scope id id))
 
-# expect error: scope takes 2 arguments; | gives the last: (scope p:[term]->[term] g:[term]) [term]
-
 # ---
 (import "mba")
 (def @inline (mba.rewrite) id)
@@ -196,7 +194,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline) (best x rewrite))
 
-# expect error: unknown name x in an expression
+# expect error: pipeline reads variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -214,7 +212,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline) (repeat many id))
 
-# expect error: unknown name many in an expression; did you mean any?
+# expect error: pipeline reads variable many where it may be unbound: bind it (many = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -226,7 +224,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline) (if mixed id id id))
 
-# expect error: if takes 4 arguments; | gives the last: (if c:a->num p:a->b q:a->b x:a) b
+# expect error: def (mba.pipeline): mixed takes t:term and gives num; here it gets a list: write the element, as in (mixed main) or (mixed (list.index i r))
 
 # ---
 (import "mba")

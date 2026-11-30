@@ -28,11 +28,11 @@
 # 1 when a is at least b.
 (extern (>= a:num b:num) num)
 
-# 1 when a equals b.
-(extern (== a:num b:num) num)
+# 1 when a equals b, values of any one type that holds no function.
+(extern @eq (== a:a b:a) num)
 
 # 1 when a differs from b.
-(extern (!= a:num b:num) num)
+(extern @eq (!= a:a b:a) num)
 
 # 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
 (extern (&& a:num b:a->num...) num)

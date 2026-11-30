@@ -39,7 +39,6 @@ fn declarations() {
         ("(extern (x g:[term]) [term])", "no description"),
         ("# a\n(extern (x g:[term]) [term])\n# b\n(extern (x g:[term]) [term])", "declared twice"),
         ("# a\n(extern (x p:[term]->[term]) [term])", "the last parameter p:[term]->[term] is a value"),
-        ("# a\n(extern (x t:term? g:[term]) [term])", "only the last parameter"),
         ("# a\n(extern (x n:num... g:[term]) [term])", "only functions that give lists and any take"),
         ("# a\n(extern @eq (x g:[term]) [term])", "@eq is for a declaration with type variables"),
         ("# a\n(extern (x g:[a]) a??)", "a?? is written a?"),

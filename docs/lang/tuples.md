@@ -27,8 +27,8 @@
 
 ## 4. 函数和管线
 
-- 参数可以是元组：写类型 `t:(num, num)`，或由用法推出（把它传给要元组的参数时，类型就是那个参数的类型，`(def (swap2 u) (swap u))` 推出 `u:(num, num)`）。推断照常（《[函数定义](functions.md)》 第 2 节），元组类型按位置合一，没定下的位置是类型变量。`@inline` 函数不能有元组参数。
-- 函数体是元组（或以元组结束）时，函数返回元组：`(def (mk n) (n + 1, n))` 的签名是 `(mk n:num) (num, num)`。返回元组的函数是一次运行，不能带 `@inline`。函数体的位置有没写最后一个参数的调用时，函数照常多一个最后一个参数：`(def (pair n:num g:[term]) (g, n))` 是 `(pair n:num g:[term]) ([term], num)`（不写 `n:num` 时 `n` 是类型变量），`p | (pair 3)` 即 `(pair 3 p)`。
+- 参数可以是元组：写类型 `t:(num, num)`，或由用法推出（把它传给要元组的参数时，类型就是那个参数的类型，`(def (swap2 u) (swap u))` 推出 `u:(num, num)`）。推断照常（《[函数定义](functions.md)》 第 2 节），元组类型按位置合一，没定下的位置是类型变量。元组参数和别的值参数一样（《[函数定义](functions.md)》 第 2.1 节），`@inline` 函数也可以有。
+- 函数体是元组（或以元组结束）时，函数返回元组：`(def (mk n) (n + 1, n))` 的签名是 `(mk n:num) (num, num)`。返回元组的函数不带 `@inline` 时是一次运行，带 `@inline` 时在调用处的运行里给出元组。函数体的位置有没写最后一个参数的调用时，函数照常多一个最后一个参数：`(def (pair n:num g:[term]) (g, n))` 是 `(pair n:num g:[term]) ([term], num)`（不写 `n:num` 时 `n` 是类型变量），`p | (pair 3)` 即 `(pair 3 p)`。
 - **在步骤之间传递**：元组怎样在步骤之间传、接它的步骤是哪些，见《[求值](evaluation.md)》 第 2、7 节；接它的调用把它直接作为最后一个参数（同函数值，《[求值](evaluation.md)》 第 8 节），少写了别的参数时给出函数值（`(1, 2) | (mix 5)`）：`p | (pair 3) | (tuple.index 0)`、`(mk 2) | swap | sum`，`(def (f a) (mk a) | (print a) | swap)`。原样传下元组的步骤（`print`、`assert`、赋值）的参数和右边里没写最后一个参数的调用拿到这个元组，照常报类型错误（`size takes t:term; here it gets ([term], num): (size t:term) num`）。
 - 管线以给出元组的一步结束（或之后只有原样传下它的步骤）时，整条管线给出这个元组（顶层语句、函数体、`t = (... | (mk 3))`）；要列表的地方照接点的规则作成只含它的列表（《[求值](evaluation.md)》 第 3 节）。括号不特殊：括号里给出元组的管线也是元组，写在哪里都一样：`(tuple.index 1 ((mk 8) | (print "x")))`、`t = ((mk 1) | keep = 7)`、`((1, 2) | (print "a"))`。
 - 打印照写下的样子：`(mk a) | (print a) | (tuple.index 1)`。

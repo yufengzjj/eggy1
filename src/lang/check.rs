@@ -270,10 +270,10 @@ impl Uses {
             // An `@inline` body is checked as written out where it is called.
             Pipe::App(Fun::Def(c), args) if c.def.inline => {
                 for (a, p) in args.iter().zip(&c.def.params) {
-                    match (a, &p.ty) {
-                        (a, t) if t.is_expr() => self.arg(|u| u.expr(a)),
-                        (Pipe::Var(Slot::Local(r, Holds::Value)), t) if t.is_list() => self.read(r),
-                        _ => {}
+                    match &p.ty {
+                        super::types::Ty::Fn(..) if p.ty.is_expr() => self.arg(|u| u.expr(a)),
+                        super::types::Ty::Fn(..) => {}
+                        _ => self.arg(|u| u.walk(a)),
                     }
                 }
                 match c.def.timed() {
@@ -334,7 +334,7 @@ impl Uses {
         // The list arguments of the `@inline` calls written out are read there.
         for (c, args) in written.iter().filter_map(|p| p.call()).filter(|(c, _)| c.def.inline) {
             for (a, p) in args.iter().zip(&c.def.params) {
-                if let (Pipe::Var(Slot::Local(r, Holds::Value)), true) = (a, p.ty.is_list()) {
+                if let (Pipe::Var(Slot::Local(r, Holds::Value)), false) = (a, matches!(p.ty, super::types::Ty::Fn(..))) {
                     self.seen(r);
                 }
             }
@@ -386,7 +386,7 @@ impl Uses {
                 self.arg(|u| u.expr(&args[0]));
                 self.maybe(&args[2]);
             }
-            "filter" | "assert" => self.arg(|u| u.expr(&args[0])),
+            "filter" => self.arg(|u| u.expr(&args[0])),
             "print" => args.iter().for_each(|a| match a {
                 Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
                 Pipe::Name(_) | Pipe::Text(_) => {}
@@ -411,9 +411,9 @@ impl Uses {
     /// The function arguments of a call of `b`, which may run any number of times.
     fn functions(&mut self, b: &super::builtins::Builtin, args: &[Pipe]) {
         for (i, a) in args.iter().enumerate() {
-            match (b.sig.param(i), a) {
-                (Some(p), _) if p.ty.is_step() => self.repeated(a),
-                (Some(p), Pipe::Name(r)) if p.ty.is_list() => self.read(r),
+            match b.sig.param(i) {
+                Some(p) if p.ty.is_step() => self.repeated(a),
+                Some(p) if !matches!(p.ty, super::types::Ty::Fn(..)) => self.arg(|u| u.walk(a)),
                 _ => {}
             }
         }
@@ -422,11 +422,10 @@ impl Uses {
     fn call_args(&mut self, c: &Call, args: &[Pipe]) {
         use super::types::Ty;
         for (a, p) in args.iter().zip(&c.def.params) {
-            match (&p.ty, a) {
-                (t, e) if t.is_expr() => self.arg(|u| u.expr(e)),
-                (Ty::List(_), Pipe::Var(Slot::Local(r, _))) => self.read(r),
-                (Ty::List(_), _) => {}
-                (_, p) => self.repeated(p),
+            match &p.ty {
+                Ty::Fn(..) if p.ty.is_expr() => self.arg(|u| u.expr(a)),
+                Ty::Fn(..) => self.repeated(a),
+                _ => self.arg(|u| u.walk(a)),
             }
         }
     }
@@ -547,11 +546,8 @@ fn dropped(p: &Pipe, unread: &mut bool, dropping: &mut Vec<String>) {
     match super::eval::step_kind(p) {
         super::eval::StepKind::Nothing => *unread = *unread && !uses_input(p),
         _ => {
-            if *unread && !uses_input(p) {
-                let s = show(p);
-                if !s.contains('#') {
-                    dropping.push(s);
-                }
+            if *unread && !uses_input(p) && !super::defs::any(p, false, &mut |q| matches!(q, Pipe::Var(Slot::Local(n, _)) if n.contains('#'))) {
+                dropping.push(show(p));
             }
             *unread = true;
         }

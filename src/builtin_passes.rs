@@ -7,7 +7,7 @@ use crate::{linear_mba, minimal, stats};
 use crate::cand::{self, Cand, intern};
 use crate::eval::{Op, Term, parse, show, size};
 use crate::lang::ast::{Args, Feed, Fun, Holds, Pipe, Slot};
-use crate::lang::builtins::{BUILTINS, Builtin, Impl, name};
+use crate::lang::builtins::{BUILTINS, Builtin, Impl};
 use crate::lang::eval::{Env, In, Lex, Steps, Value, apply_arg, fail, failed, fed, past, reads, run_arg, scoped};
 use crate::lang::types::{Sig, Ty};
 use crate::lang::value::Foreign;
@@ -138,10 +138,6 @@ pub const FEATURES: [&str; 8] = ["size", "vars", "depth", "mul", "bitconst", "ar
 pub(crate) fn text_arg<'p>(a: &'p Pipe, lex: Option<&Rc<Lex>>) -> Cow<'p, str> {
     match a {
         Pipe::Text(t) => Cow::Borrowed(t),
-        Pipe::Var(Slot::Param(i, _, _)) => match lex.and_then(|l| l.frame.as_ref()).map(|f| &f.values[*i]) {
-            Some(Value::Text(t)) => Cow::Owned(t.clone()),
-            _ => unreachable!("a text parameter outside the body of its function"),
-        },
         Pipe::Var(Slot::Local(n, _)) => match lex.and_then(|l| l.regs.borrow().get(n).cloned()) {
             Some(Value::Text(t)) => Cow::Owned(t),
             _ => Cow::Borrowed(""),
@@ -342,7 +338,7 @@ fn run_key(env: &Env) -> usize {
 }
 
 fn best(args: &Args, set: Value, env: &Env) -> Steps {
-    let k = &args[0];
+    let k = env.times(&args[0], &set);
     let mut out = Vec::new();
     for i in 1..args.len() {
         let r = run_arg(args, i, set.clone(), env)?;
@@ -353,7 +349,7 @@ fn best(args: &Args, set: Value, env: &Env) -> Steps {
     }
     let mut out = cand::distinct(out);
     out.sort_by_cached_key(|c| cand::of(c).size());
-    out.truncate(env.times(k, &set).max(1));
+    out.truncate(k.max(1));
     Ok(Value::List(out))
 }
 
@@ -562,6 +558,8 @@ enum NumArg<'a> {
     /// A global variable or a tuple of them, written so or as the body of a function without
     /// parameters.
     Vars(&'a Pipe),
+    /// The value the call evaluated it to.
+    Fixed(Value),
     /// Any other argument, evaluated in the run it is written in; whether it is a tuple.
     Other(&'a Pipe, Option<Rc<Lex>>, &'a Compiled, bool),
 }
@@ -574,6 +572,8 @@ impl<'a> NumArg<'a> {
         };
         let global = |q: &Pipe| matches!(q, Pipe::Var(Slot::Global(_)));
         match body {
+            Pipe::Num(n) => NumArg::Fixed(Value::Num(*n)),
+            Pipe::Var(Slot::Given(k)) if let Some(v) = lex.and_then(|l| l.given.get(*k).cloned().flatten()) => NumArg::Fixed(v),
             Pipe::Tuple(ps) if ps.iter().all(|(q, _)| global(q)) => NumArg::Vars(body),
             q if global(q) => NumArg::Vars(body),
             _ => NumArg::Other(a, lex.cloned(), passes, tuple),
@@ -585,6 +585,7 @@ impl<'a> NumArg<'a> {
         match self {
             NumArg::Vars(Pipe::Var(Slot::Global(i))) => crate::lang::vars::value(*i),
             NumArg::Vars(_) => unreachable!("a counter is no tuple"),
+            NumArg::Fixed(v) => v.clone(),
             NumArg::Other(a, lex, passes, _) => {
                 let env = Env::with(passes, w.w, w.signed, false);
                 if let Some(l) = lex {
@@ -604,6 +605,12 @@ impl<'a> NumArg<'a> {
         match self {
             NumArg::Vars(Pipe::Tuple(ps)) => std::array::from_fn(|i| ps.get(i).map_or(0, |(q, _)| global(q))),
             NumArg::Vars(q) => std::array::from_fn(|i| if i == 0 { global(q) } else { 0 }),
+            NumArg::Fixed(Value::Tuple(vs)) => std::array::from_fn(|i| match vs.get(i) {
+                Some(Value::Num(n)) => *n,
+                _ => 0,
+            }),
+            NumArg::Fixed(Value::Num(n)) => std::array::from_fn(|i| if i == 0 { *n } else { 0 }),
+            NumArg::Fixed(_) => [0; N],
             NumArg::Other(a, lex, passes, tuple) => {
                 let env = Env::with(passes, w.w, w.signed, false);
                 if let Some(l) = lex {
@@ -729,7 +736,7 @@ fn label(args: &Args, set: Value, env: &Env) -> Steps {
     if set.elems().is_empty() {
         return Ok(set);
     }
-    let first = env.reg_main(name(&args[0]));
+    let first = env.list_of(&args[0], &set).elems().first().cloned();
     for c in set.elems().iter().map(cand::of).filter(|_| stats::on()) {
         if let Some(f) = first.as_ref().map(cand::of).filter(|f| f.origin != c.origin) {
             stats::add(&format!("pre/{}/differs", c.origin), 0.0);
@@ -745,13 +752,14 @@ fn label(args: &Args, set: Value, env: &Env) -> Steps {
 }
 
 fn pre_done(args: &Args, set: Value, env: &Env) -> Steps {
+    let t0 = env.trace.then(|| env.list_of(&args[0], &set));
     let set = set.elems();
     if set.is_empty() {
         return Ok(Value::List(Vec::new()));
     }
     if env.trace {
         let kept: Vec<String> = set.iter().map(cand::of).map(|c| format!("{} {}", c.origin, c.size())).collect();
-        let input = env.reg_main(name(&args[0])).map_or(0, |t| cand::of(&t).size());
+        let input = t0.as_ref().and_then(|t| t.elems().first()).map_or(0, |t| cand::of(t).size());
         eprintln!("prepass: input {input} chosen {}", kept.join(", then "));
     }
     Ok(Value::List(

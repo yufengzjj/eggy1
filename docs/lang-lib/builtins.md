@@ -23,7 +23,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 ```
 
 - 类型（写法见《[词法和语法](../lang/syntax.md)》 第 3 节）：`num`、`text`（统计名、来源名、标签都是文本，`(tag "rerun_printed" p)`）、外部类型 `term` 和 `counter`（预算，第 4.1 节）、列表 `[X]`、`X?`（`X` 或 none：`list.index`、`main` 的结果，`same` 的 `r`）、元组 `(A, B, ...)`、函数类型 `A->B`，`any`（只用来格式化的值，见 `print`；只能是最后一个参数 `x:any...`）。核心的声明用**类型变量**（一个小写字母，每个声明各自的一套）写多态的签名：`(extern (filter c:a->num l:[a]) [a])`、`(extern (union p:[a]->[b]... l:[a]) [b])`；每个调用处给它们新的推断变量，按参数定下。库的声明都是单态的。`TYPE...` 是一个或多个；没有可以省略的参数。
-- 作参数时，`num` 是调用时求一次值的表达式（`best` 的个数），`text` 也在调用时求一次值；给出数的函数类型（`filter`、`any`、`all`、`if` 的 `c:a->num`，`retry` 的 `c:[term]->num`）也写成表达式，它是一个函数值，里面没写最后一个参数的调用读这个函数被给的值（《[求值](../lang/evaluation.md)》 第 0、5 节），所以写法和 `num` 参数一样；别的只取一个值、结果不是函数的函数类型（`p:[term]->[term]`、`p:a->b`）是管线，原样传进去，在函数里运行。不是最后一个的列表参数（`(label r:[term] g:[term]) [term]`）在调用处写一个名字，外部类型的参数（`memo` 的 `c:counter`）是一步，通常是一个变量（`rewrites`）；不是最后一个的参数不能是 `X?` 或类型变量（给出数的函数的 `X?` 参数除外，`same` 的 `r`）。
+- 作参数时只分两种（《[函数定义](../lang/functions.md)》 第 2 节）：**值参数**（不是函数类型的任何类型：`num`、`text`、`term`、`counter`、列表、`X?`、元组、类型变量）在调用时、函数运行之前求一次值（`best` 的个数、`tag` 的名字、`label` 的列表、`memo` 的计数器），实参是任何给出这个类型的值的一项；**函数参数**（`p:[term]->[term]`、`c:a->num`、`sub:[term]->[term]`）不求值，原样传进去，在函数里运行：只有一个参数、结果不是函数的函数类型，写在那里的一步是函数值，里面没写最后一个参数的调用读这个函数被给的值（《[求值](../lang/evaluation.md)》 第 0、5 节），所以给出数的（`filter`、`any`、`all`、`if` 的 `c:a->num`，`retry` 的 `c:[term]->num`）写法和表达式一样。任何位置的参数都可以是任何类型（`same` 的 `r:a?` 不是最后一个）。只有值参数没有函数参数的内置函数（`label`、`pre_done`、`counter`、`egglog`、`assert`……），值参数由语言先求好再交给实现；也有函数参数的（`memo`、`relate`、`tag`、`best`……），实现在调用开始时自己读它的值参数（`builtin_passes::Fns`），因为复制参数会改变函数参数的地址，缓存的键用到它们。
 - 调用少写最后一个参数时由上一步的输出填入；也可以写出（《[函数定义](../lang/functions.md)》 第 3 节）。一个值怎样交给它（原样、对每个元素、作成只含它的列表、有值才调用）由声明的最后一个参数的类型按接点的规则定（《[求值](../lang/evaluation.md)》 第 3 节），所以实现只看到它声明的类型的值：`(extern @timed (lowbits t:term) term)` 在列表上是对每个元素调用，`(extern @timed (small_blocks t:term) term?)` 去掉 none，`(extern @timed (prepass p:[term]->[term] t:term) [term])` 的结果接起来。返回类型写在最后；不写返回类型的声明（`(extern (print x:any...))`、`(extern (assert c:num msg:text))`）没有最后一个参数可填，也没有返回值，作一步时原样传下收到的值。没有参数的声明（`(extern (empty) [a])`、`(extern (clock) num)`）是一个值。
 - 声明前紧挨着的一行注释是它的说明。
 - 属性：`@timed`：过了截止时刻调用被跳过、给出最后一个参数的值（《[变量与作用域](../lang/variables.md)》 第 3 节），不带它的函数照常执行；最后一个参数的值要不经 map 就能转成结果（`a->a`、`a->a?`、`a->[a]`、`[a]->[a]`）。`@eq`：声明的类型变量都要有相等（《[列表、元素和管线](../lang/pipeline.md)》 第 1.1 节）；`distinct`、`first`、`same` 带它，接到含函数类型的类型时检查报错。单项 pass 和 alternative 的开关是 `mba.pipe` 定义的变量 `use_NAME`（《[化简库的变量](variables.md)》 第 1 节），不是声明的属性：管线用 `if` 测它（`(if use_relate (relate memo_key rewrite) id)`），开关管的是内置函数里面的步骤时作参数传给那个函数（`(semi_linear semi_switches bit_split_budget rewrite)`）。
@@ -31,9 +31,9 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 - `extern` 只能写在语言和宿主登记的源里，写在 `--passes`、导入的文件或管线里报错。赋值不是函数，没有声明。
 - 实现按全名对上声明（语言自己的在 `lang::builtins::OWN`：`list.index`、`pipe.if`……；别的经 `host::implementation` 由化简库的 `builtin_passes::implementation` 按名字给出）；元组的 `tuple.index` 不是内置函数，是语言的形式（《[元组](../lang/tuples.md)》 第 2 节）。
 
-解析照签名读参数：`num` 和给出数的函数类型的参数是一项，运算符表达式也是一项（`(filter size > 2)` 是 `(filter (size > 2))`），不是最后一个的值参数是一个名字，`text` 参数是字符串字面量、文本参数或给出文本的调用（`(show main)`），管线参数 `p:A->B...` 是一个或多个步骤，其他管线参数各是一项（含 `|` 的管线写在括号里，《[词法和语法](../lang/syntax.md)》 第 3 节）。位置、参数个数和种类的检查都照签名做（《[检查与警告](../lang/errors.md)》），报错时附上签名。
+解析照签名读参数：值参数是一项，读法同赋值的右边（数、字符串、名字、元组、括号里的调用或管线；运算符表达式也是一项，`(filter size > 2)` 是 `(filter (size > 2))`），函数参数 `p:A->B...` 是一个或多个步骤，其他函数参数各是一项（含 `|` 的管线写在括号里，《[词法和语法](../lang/syntax.md)》 第 3 节）。位置、参数个数和类型的检查都照签名做（《[检查与警告](../lang/errors.md)》），报错时附上签名。
 
-解析后，每个内置函数的调用（包括 `best`、`if` 这些带管线参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时照检查时定下的接点的做法（`ast::Feed`）把值交给它的最后一个参数，再经 Rust 里的一张分派表（`lang::builtins::BUILTINS`，每个声明一项）调用它的实现。实现只有一种形状 `Impl::Native`：拿到调用的参数和声明的最后一个参数的类型的一个值（没有最后一个参数时是 none），给出声明的结果类型的值；运算符是 `Impl::Operator`，由求值直接算（不经函数指针，没有分配）。测试检查每个声明都有实现，每个实现都有声明。
+解析后，每个内置函数的调用（包括 `best`、`if` 这些带函数参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时照检查时定下的接点的做法（`ast::Feed`）把值交给它的最后一个参数，再经 Rust 里的一张分派表（`lang::builtins::BUILTINS`，每个声明一项）调用它的实现。实现只有一种形状 `Impl::Native`：拿到调用的参数和声明的最后一个参数的类型的一个值（没有最后一个参数时是 none），给出声明的结果类型的值；运算符是 `Impl::Operator`，由求值直接算（不经函数指针，没有分配）。测试检查每个声明都有实现，每个实现都有声明。
 
 解析结果（`lang::ast::Pipe`）只有这几种节点：应用（内置函数或 `def`；写出的最后一个参数跟在别的参数后面，`(size (main r))`；不带参数写在 `print` 里、又求不了值时是函数值）、字面量（数、名字、字符串）、变量的读（全局变量按下标，局部变量按名字并记下它是值变量还是函数变量，参数按位置）、管线字面量（序列；最后一步返回数时整个序列返回数，`(lowbits | size)`：前面的步骤作为一个作用域在当前运行里跑完，再在它们的结果上求最后一步）、一种绑定 `x = e`（全局变量和局部的值变量、函数变量都是它；值变量的类型由检查定，《[变量与作用域](../lang/variables.md)》 第 5、6 节）和单独写成值的函数（`Pipe::FnValue`，《[函数定义](../lang/functions.md)》 第 8 节）。
 
@@ -52,7 +52,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | `(retry C a b)` | 运行 `a`；`C` 对 `a` 的结果成立时，在收到的值上运行 `b`，`b` 的第一个元素不比 `a` 的大时取 `b` | `b` 给出空列表时取 `a`；`a` 给出空列表、`b` 不空时取 `b` |
 | `(filter C)` | 对每个元素单独求 `C`，只保留成立的 | — |
 | `distinct` | 去掉重复的元素，每个留第一次出现的（相等的标准见《[列表、元素和管线](../lang/pipeline.md)》 第 1.1 节）。语言的其他函数都不去重；`mba.pipe` 在哪里写它见第 3.1 节 | — |
-| `(tag "NAME" p)` | 运行 `p`，记时间 `NAME/run`；第一个元素变了时记 `NAME/won` 和 `NAME/won/来源`，变小时把少掉的节点数记进 `NAME/gain`（`--trace` 时打印 `NAME: 原大小 -> 新大小`），来源改为 `NAME`；名字是文本参数 | — |
+| `(tag "NAME" p)` | 运行 `p`，记时间 `NAME/run`；第一个元素变了时记 `NAME/won` 和 `NAME/won/来源`，变小时把少掉的节点数记进 `NAME/gain`（`--trace` 时打印 `NAME: 原大小 -> 新大小`），来源改为 `NAME`；名字是值参数 | — |
 | `(origin "NAME" p)` | 运行 `p`，结果的来源都改为 `NAME`，记时间 `pre/NAME/made` | — |
 | `(scope p)` | `p` 里对同一个项的各 pass 共用一个运行上下文（缓存）；是作用域。里面记下的 `used` 位也算在外面的 `scope` 上 | — |
 | `(used p)` | 给出元组 `(p 给出的列表, 位)`：`p` 运行期间哪些 pass 给出了形式，`clustered` 是 1，`wide_blocks` 是 2，相加。位记在最里层 `scope` 的运行上下文上（不在 `scope` 里时是 0）：alternative `clustered`、`wide_blocks` 给出形式时、`cluster_regions` 采用分组重建时记下（`memo` 命中时照记，所以和缓存状态无关）；`p` 里没被选中的分支记的也算。`mba.pipe` 里 `(def (clustered_bit u:num) ...)`、`(def (wide_bit u:num) ...)` 用算术取出各位 | 空列表照常 |
@@ -71,7 +71,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 (def @inline @timed (cand enabled:num n p) (if enabled (origin n (bit_split_budget = (counter cand_bit_splits bit_split_budget) | p)) empty))
 ```
 
-`(cand pre_unified "unified" p)` 是预处理的一种重建：开关 `pre_unified` 为 0 时给出空列表，否则在最多 `cand_bit_splits` 对的 `bit_split_budget` 下运行 `p`（括号里的序列是作用域，这个计数器到此为止），来源都改为 `unified`，记 `pre/unified/made`。开关作为数值参数显式写出，因为语言里不能由文本 `n` 拼出变量名 `pre_n`；没有开关的写 `(cand 1 "first" p)`。
+`(cand pre_unified "unified" p)` 是预处理的一种重建：开关 `pre_unified` 为 0 时给出空列表，否则在最多 `cand_bit_splits` 对的 `bit_split_budget` 下运行 `p`（括号里的序列是作用域，这个计数器到此为止），来源都改为 `unified`，记 `pre/unified/made`。开关作为值参数显式写出，因为语言里不能由文本 `n` 拼出变量名 `pre_n`；没有开关的写 `(cand 1 "first" p)`。
 
 **循环**也不是内置函数，是递归的 `def`（没有循环的语法）：`repeat`、`repeat_then` 在语言的模块 `pipe` 里（`src/lang/core/pipe.pipe`，只用 `if`、`same`、`main`，每个程序都能用；签名由函数体推出，对元素类型多态：`(repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a]`），按大小比较的 `smaller`、`repeat_smaller` 在 `mba` 里。`repeat` 的意思同 Stratego、Ltac 的 `repeat`：重复到第一个元素不再变化，`(repeat 0 p)` 和 `(repeat n id)` 都是 `id`。
 

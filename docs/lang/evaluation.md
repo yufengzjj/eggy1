@@ -28,7 +28,7 @@ t = (parse "x + 0")
 (drop_identities t) | show    # x，同 t | drop_identities | show
 ```
 
-写出的最后一个参数可以是一个变量、参数或括号里的一步（《[函数定义](functions.md)》 第 3 节）；最后一个参数是数时也可以是一个表达式（`(new_counter inf)`、`(double 3)`）。一步里不管有几个调用、嵌在哪一层，凡是没写最后一个参数的，都由上一步的输出填入；写出的最后一个参数从不是别的参数读的值。所以 `a | (f (size main) g)` 里 `f` 的最后一个参数是 `g`，不由 `a` 填；`main` 的没写，由 `a` 填，`(size main)` 读的是 `a`。`(f x g)` 和 `g | (f x)` 可以不同：后者里 `x` 读 `g`。对所有类型、内置函数和 `def` 都一样：
+写出的最后一个参数和别的值参数一样是一项，任何给出它的类型的写法都可以（《[函数定义](functions.md)》 第 2.1 节）：一个变量、参数、数、字符串、元组、表达式或括号里的一步（`(new_counter inf)`、`(double 3)`、`(id 1)`）。一步里不管有几个调用、嵌在哪一层，凡是没写最后一个参数的，都由上一步的输出填入；写出的最后一个参数从不是别的参数读的值。所以 `a | (f (size main) g)` 里 `f` 的最后一个参数是 `g`，不由 `a` 填；`main` 的没写，由 `a` 填，`(size main)` 读的是 `a`。`(f x g)` 和 `g | (f x)` 可以不同：后者里 `x` 读 `g`。对所有类型、内置函数和 `def` 都一样：
 
 ```
 r = ((parse "x") | (union id (parse "y + z") (parse "u")))
@@ -130,7 +130,7 @@ r = ((parse "x") | (union id (parse "y + z") (parse "u")))
 5. `G` 是 `E?`：none 时不调用。`P` 是列表时：`E` 是列表就用那个列表，`E` 是其它就作成只含它的列表，none 得 `[]`。`P` 是其它时有就调用：`R` 是列表时 none 得 `[]`，否则得 `R?`（none 得 none）。
 6. `G` 不是 `X?`、`P` 是 `X?`：按 `P` 是 `X` 定。
 
-`G` 的外层还不知道时（一个还没定下的参数、变量的类型），等后面的用法定下它；函数体或顶层查完还在等的接点，把所等的类型当成函数在那里要的类型，再按上面定。两个接点把同一个类型当成不同的类型是错误：`parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE`。每个接点的做法在运行前定下，和写的先后无关，运行时不按值查类型；none 交给要数的地方（运算符、`num` 参数、条件）的错误在运行时报：`(size main) is none: it was given the element of an empty list`。
+`G` 的外层还不知道时（一个还没定下的参数、变量的类型），等后面的用法定下它；函数体或顶层查完还在等的接点，把所等的类型当成函数在那里要的类型，再按上面定。两个接点把同一个类型当成不同的类型是错误：`parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE`。每个接点的做法在运行前定下，和写的先后无关，运行时不按值查类型；none 交给要数的地方（`==`、`!=` 以外的运算符、`num` 参数、条件）的错误在运行时报：`(size main) is none: it was given the element of an empty list`。
 
 ```
 (parse "x + 0") | (union id (parse "x") (parse "y * 1")) | drop_identities              # [x, x, y]
@@ -217,7 +217,7 @@ t = ((parse "x + 0") | (union id (parse "y")))
 
 ## 5. 表达式读什么
 
-表达式在执行到它的那一刻求值，里面没写最后一个参数的调用由上一步的输出填入。数值参数（`best` 的个数，`def` 的数值参数，如 `repeat`、`repeat_smaller` 的次数）在调用处求一次值：`(repeat (size main) p)` 里的 `main` 是上一步输出的第一个元素。
+表达式在执行到它的那一刻求值，里面没写最后一个参数的调用由上一步的输出填入。值参数（`best` 的个数，`repeat`、`repeat_smaller` 的次数，任何类型的值参数）在调用处求一次值（《[函数定义](functions.md)》 第 2.1 节）：`(repeat (size main) p)` 里的 `main` 是上一步输出的第一个元素。
 
 写在函数类型参数里的表达式是一个函数值（第 0 节），里面没写最后一个参数的调用读的是接它的函数给它的值：
 
@@ -307,7 +307,7 @@ t | (if (size > 1) empty id)    # size takes t:term and gives num; here it gets 
 
 - `(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))`：`a | (f1 3)` 里 3 填 `x`，`a` 填 `g`，给出 `([term]->[term])->[term]`；`a | f1` 给出 `num->([term]->[term])->[term]`；顶层开头没有上一步的输出时 `(f1 3)` 给出 `([term]->[term])->[term]->[term]`（两个参数 `[term]->[term]` 和 `[term]`，给出 `[term]`）。
 - 内置函数一样：`(parse "x") | (repeat 2)` 剩下 `p`；`(if mixed)` 少了 `p`、`q` 和最后一个参数 `x`，给出这三个参数的函数值。
-- 内置函数按名字读的列表参数（`(label r)` 的 `r`）、`TYPE...` 的参数在解析时就要写出，不能留给函数值；少写它们仍按个数报错。表达式的位置（数值函数的参数、条件）不做部分应用。
+- `TYPE...` 的参数在解析时就要写出，不能留给函数值；少写它们仍按个数报错。表达式的位置（数值函数的参数、条件）不做部分应用。
 - 管线可以以函数值结束（顶层语句、括号里的管线、`def` 的函数体），程序的值也可以是函数值；函数值只能存进写了类型的局部变量（`k:([term]->[term])->[term] = ((parse "x") | (repeat 2))`）。
 
 **函数类型**有任意个参数，参数和结果可以是任何类型：`num->([term]->[term])->[term]`、`text->term`、`(num, num)->num`、`term->term?`、`(text->[term])->[term]`。参数的个数是类型的一部分：`A->B->C` 取 `A` 和 `B` 两个参数，给出 `C`；结果是函数时写在括号里，`A->(B->C)` 只取 `A`，给出 `B->C` 的函数值。两者是不同的类型，不能互相给。
@@ -317,14 +317,14 @@ t | (if (size > 1) empty id)    # size takes t:term and gives num; here it gets 
 - `(def (h x) (f1 x))` 的签名是 `(h x:num g:[term]) ([term]->[term])->[term]`，类型是 `num->[term]->(([term]->[term])->[term])`；`a | (h 5)` 给出 `([term]->[term])->[term]`。
 - `(def (h2 g:[term]) g | (f1 3))` 的类型是 `[term]->(([term]->[term])->[term])`；`a | h2` 填 `h2` 自己的最后一个参数 `g`，给出 `([term]->[term])->[term]`；`a | h` 填 `h` 的 `g`，给出 `num->(([term]->[term])->[term])`。
 - 得到的函数值照同样的规则再用：`(def (use3 f:num->(([term]->[term])->[term])) (f 9) | use)` 里 `(f 9)` 填满 `f` 的参数，给出 `([term]->[term])->[term]`，交给 `use`。
-- 这样的 `def` 是自己的一次运行，不能是 `@inline`（`a function that gives a function value is a run of its own, so it cannot be @inline`），也不能带 `@timed`。
+- 这样的 `def` 不能带 `@timed`；带 `@inline` 时在调用处的运行里给出那个函数值。
 - 写类型时照样加括号：`k:num->[term]->(([term]->[term])->[term]) = h`、`(def (use6 f:[term]->(([term]->[term])->[term]) g:[term]) ...)`；签名、`print` 和报错里写出的类型也带着括号，读回来是同一个类型。
 
 **怎样用函数值**，规则和调用函数一样：
 
 - 下一步由它填最后一个参数：`(parse "x + 0") | (f1 3) | f2`，`f2` 的最后一个参数是 `h:([term]->[term])->[term]`。
 - 带参数调用存函数值的参数或变量：`(h drop_identities)`；参数从左填，少写时上一步的输出填最后一个，还剩的就是新的函数值：`k:([term]->[term])->[term]->[term] = (h 2)` 给 `h:num->([term]->[term])->[term]->[term]` 填了 `num`，`(parse "x + 0") | (k drop_identities)` 再填 `[term]->[term]`，上一步的输出填最后的 `[term]`，这才调用 `f1`。
-- 传给函数类型的参数：`(call2 f1)`、`(call2 (f1))`，`call2` 取 `h:num->([term]->[term])->[term]->[term]`。这种参数位置（参数不止一个，参数是数、文本或元组，或者结果是函数）写的就是那个函数值；只取一个列表、元素、`X?` 或类型变量、结果不是函数的函数类型（`[term]->[term]`、`term->num`、`a->b`）照第 5 节读：写在那里的一步是函数值，没写最后一个参数的调用读的是那个函数被给的值。
+- 传给函数类型的参数：`(call2 f1)`、`(call2 (f1))`，`call2` 取 `h:num->([term]->[term])->[term]->[term]`。这种参数位置（参数不止一个，或者结果是函数）写的就是那个函数值；只有一个参数、结果不是函数的函数类型（`[term]->[term]`、`term->num`、`a->b`、`num->num`），不管参数是什么类型，照第 5 节读：写在那里的一步是函数值，没写最后一个参数的调用读的是那个函数被给的值。
 - 单独写在步骤位置时，上一步的输出填最后一个参数：`x | h`。
 
 **接不上时**报错写明那次调用给了几个参数：

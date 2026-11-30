@@ -7,6 +7,8 @@ use std::rc::Rc;
 /// A library's Rust type as a value of the language: `same` tells equal elements apart in
 /// lists (`distinct`, `first`), `show` writes one for `print`.
 pub trait Foreign: Any {
+    /// The name the library registers the type by (`term`).
+    const NAME: &'static str;
     fn same(&self, o: &Self) -> bool;
     fn show(&self) -> String;
 }
@@ -16,6 +18,7 @@ trait Object: Any {
     fn as_any(&self) -> &dyn Any;
     fn same_as(&self, o: &dyn Object) -> bool;
     fn show(&self) -> String;
+    fn type_name(&self) -> &'static str;
 }
 
 impl<T: Foreign> Object for T {
@@ -30,6 +33,10 @@ impl<T: Foreign> Object for T {
 
     fn show(&self) -> String {
         Foreign::show(self)
+    }
+
+    fn type_name(&self) -> &'static str {
+        T::NAME
     }
 }
 
@@ -56,5 +63,10 @@ impl Obj {
 
     pub fn show(&self) -> String {
         self.0.show()
+    }
+
+    /// The name of its type.
+    pub fn type_name(&self) -> &'static str {
+        self.0.type_name()
     }
 }
