@@ -2,7 +2,7 @@
 
 ## 1. 交给 pass 的函数
 
-Rust 代码不按名字调用语言里的管线：一个内置函数要运行的管线是它的**函数参数**（类型 `[term]->[term]`），调用处写出传哪个，例如 `(relate memo_key rewrite)`、`(prepass prepass_steps)`、`(simba simba_steps)`。参数名以 `sub` 开头的（`sub`、`sub_region`）是 pass 用来重建它收到的项的**部分**（子项，或由子项重建出的形式）的函数；其余（`p`）作用在它收到的整个值上。`mba.pipe` 定义了这几个不带参数的函数，`--passes` 的 `NAME=P` 项是重新定义它们的简写（《[命令行和 --passes](../cli.md)》）：
+Rust 代码不按名字调用语言里的管线：一个内置函数要运行的管线是它的**函数参数**（类型 `[term]->[term]`），调用处写出传哪个，例如 `(relate relate_lims memo_key rewrite)`、`(prepass prepass_steps)`、`(simba simba_steps)`。参数名以 `sub` 开头的（`sub`、`sub_region`）是 pass 用来重建它收到的项的**部分**（子项，或由子项重建出的形式）的函数；其余（`p`）作用在它收到的整个值上。`mba.pipe` 定义了这几个不带参数的函数，`--passes` 的 `NAME=P` 项是重新定义它们的简写（《[命令行和 --passes](../cli.md)》）：
 
 | 函数 | 简写 | 谁用 | 说明 |
 |---|---|---|---|
@@ -22,20 +22,20 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 (extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE) [RESULT])
 ```
 
-- 类型（写法见《[词法和语法](../lang/syntax.md)》 第 3 节）：`num`、`text`（统计名、来源名、标签都是文本，`(tag "rerun_printed" p)`）、外部类型 `term` 和 `counter`（预算，第 4.1 节）、列表 `[X]`、`X?`（`X` 或 none：`list.index`、`main` 的结果，`same` 的 `r`）、元组 `(A, B, ...)`、函数类型 `A->B`，`any`（只用来格式化的值，见 `print`；只能是最后一个参数 `x:any...`）。核心的声明用**类型变量**（一个小写字母，每个声明各自的一套）写多态的签名：`(extern (filter c:a->num l:[a]) [a])`、`(extern (union p:[a]->[b]... l:[a]) [b])`；每个调用处给它们新的推断变量，按参数定下。库的声明都是单态的。`TYPE...` 是一个或多个；没有可以省略的参数。
-- 作参数时只分两种（《[函数定义](../lang/functions.md)》 第 2 节）：**值参数**（不是函数类型的任何类型：`num`、`text`、`term`、`counter`、列表、`X?`、元组、类型变量）在调用时、函数运行之前求一次值（`best` 的个数、`tag` 的名字、`label` 的列表、`memo` 的计数器），实参是任何给出这个类型的值的一项；**函数参数**（`p:[term]->[term]`、`c:a->num`、`sub:[term]->[term]`）不求值，原样传进去，在函数里运行：只有一个参数、结果不是函数的函数类型，写在那里的一步是函数值，里面没写最后一个参数的调用读这个函数被给的值（《[求值](../lang/evaluation.md)》 第 0、5 节），所以给出数的（`filter`、`any`、`all`、`if` 的 `c:a->num`，`retry` 的 `c:[term]->num`）写法和表达式一样。任何位置的参数都可以是任何类型（`same` 的 `r:a?` 不是最后一个）。只有值参数没有函数参数的内置函数（`label`、`pre_done`、`counter`、`egglog`、`assert`……），值参数由语言先求好再交给实现；也有函数参数的（`memo`、`relate`、`tag`、`best`……），实现在调用开始时自己读它的值参数（`builtin_passes::Fns`），因为复制参数会改变函数参数的地址，缓存的键用到它们。
-- 调用少写最后一个参数时由上一步的输出填入；也可以写出（《[函数定义](../lang/functions.md)》 第 3 节）。一个值怎样交给它（原样、对每个元素、作成只含它的列表、有值才调用）由声明的最后一个参数的类型按接点的规则定（《[求值](../lang/evaluation.md)》 第 3 节），所以实现只看到它声明的类型的值：`(extern @timed (lowbits t:term) term)` 在列表上是对每个元素调用，`(extern @timed (small_blocks t:term) term?)` 去掉 none，`(extern @timed (prepass p:[term]->[term] t:term) [term])` 的结果接起来。返回类型写在最后；不写返回类型的声明（`(extern (print x:any...))`、`(extern (assert c:num msg:text))`）没有最后一个参数可填，也没有返回值，作一步时原样传下收到的值。没有参数的声明（`(extern (empty) [a])`、`(extern (clock) num)`）是一个值。
+- 类型（写法见《[词法和语法](../lang/syntax.md)》 第 3 节）：`num`、`text`（统计名、来源名、标签都是文本，`(tag "rerun_printed" p)`）、外部类型 `term`、`counter`（预算，第 4.1 节）和存各族 pass 的限值的 `NAME_lims`（第 4.7 节）、列表 `[X]`、`X?`（`X` 或 none：`list.index`、`main` 的结果，`same` 的 `r`）、元组 `(A, B, ...)`、函数类型 `A->B`，`any`（只用来格式化的值，见 `print`；只能是最后一个参数 `x:any...`）。核心的声明用**类型变量**（一个小写字母，每个声明各自的一套）写多态的签名：`(extern (filter c:a->num l:[a]) [a])`、`(extern (union p:[a]->[b]... l:[a]) [b])`；每个调用处给它们新的推断变量，按参数定下。库的声明都是单态的。最后一个参数是 `TYPE...` 时，一个实参都没写算作最后一个参数没写，由上一步的输出填入一个值（《[求值](../lang/evaluation.md)》 第 8 节）；别的 `TYPE...` 可以一个实参都不写，得到自然的空的情形（`(union)`、`(best K)`、`(first)` 没有分支，给出空列表；`(&& a)` 是 `a`）；没有别的可以省略的参数。
+- 作参数时只分两种（《[函数定义](../lang/functions.md)》 第 2 节）：**值参数**（不是函数类型的任何类型：`num`、`text`、`term`、`counter`、`NAME_lims`、列表、`X?`、元组、类型变量）在调用时、函数运行之前求一次值（`best` 的个数、`tag` 的名字、`label` 的列表、`memo` 的计数器），实参是任何给出这个类型的值的一项；**函数参数**（`p:[term]->[term]`、`c:a->num`、`sub:[term]->[term]`）不求值，原样传进去，在函数里运行：只有一个参数、结果不是函数的函数类型，写在那里的一步是函数值，里面没写最后一个参数的调用读这个函数被给的值（《[求值](../lang/evaluation.md)》 第 0、5 节），所以给出数的（`filter`、`any`、`all`、`if` 的 `c:a->num`，`retry` 的 `c:[term]->num`）写法和表达式一样。任何位置的参数都可以是任何类型（`same` 的 `r:a?` 不是最后一个）。只有值参数没有函数参数的内置函数（`label`、`pre_done`、`counter`、`egglog`、`assert`……），值参数由语言先求好再交给实现，写的是全局变量的留给实现读（它不运行管线，读到的值相同）；也有函数参数的（`memo`、`relate`、`tag`、`best`……），实现在调用开始时自己读它的值参数（`builtin_passes::Fns`），因为复制参数会改变函数参数的地址，缓存的键用到它们；单项 pass（`lowbits`、`small_blocks`……）和 `wide` 也这样读（实现是 `Impl::Reads`），限值的值由 Rust 直接读变量做出，不经求值器。
+- 调用少写最后一个参数时由上一步的输出填入；也可以写出（《[函数定义](../lang/functions.md)》 第 3 节）。一个值怎样交给它（原样、对每个元素、作成只含它的列表、有值才调用）由声明的最后一个参数的类型按接点的规则定（《[求值](../lang/evaluation.md)》 第 3 节），所以实现只看到它声明的类型的值：`(extern @timed (lowbits lim:lowbits_lims t:term) term)` 在列表上是对每个元素调用，`(extern @timed (small_blocks lim:block_lims t:term) term?)` 去掉 none，`(extern @timed (prepass p:[term]->[term] t:term) [term])` 的结果接起来。返回类型写在最后；不写返回类型的声明（`(extern (print x:any...))`、`(extern (assert c:num msg:text))`）没有返回值（同没有函数体的 `def`，《[函数定义](../lang/functions.md)》 第 1 节：头后面什么也没有，`extern` 在那里写结果类型，`def` 写函数体），作一步时原样传下收到的值；它们的最后一个参数同别的函数，没写时由上一步的输出填入（`1 | print` 写 `1`；`1 | assert` 把 `1` 填进 `msg:text`，检查报类型错误）。没有参数的声明（`(extern (empty) [a])`、`(extern (clock) num)`）是一个值。
 - 声明前紧挨着的一行注释是它的说明。
-- 属性：`@timed`：过了截止时刻调用被跳过、给出最后一个参数的值（《[变量与作用域](../lang/variables.md)》 第 3 节），不带它的函数照常执行；最后一个参数的值要不经 map 就能转成结果（`a->a`、`a->a?`、`a->[a]`、`[a]->[a]`）。`@eq`：声明的类型变量都要有相等（《[列表、元素和管线](../lang/pipeline.md)》 第 1.1 节）；`distinct`、`first`、`same` 带它，接到含函数类型的类型时检查报错。单项 pass 和 alternative 的开关是 `mba.pipe` 定义的变量 `use_NAME`（《[化简库的变量](variables.md)》 第 1 节），不是声明的属性：管线用 `if` 测它（`(if use_relate (relate memo_key rewrite) id)`），开关管的是内置函数里面的步骤时作参数传给那个函数（`(semi_linear semi_switches bit_split_budget rewrite)`）。
+- 属性：`@timed`：过了截止时刻调用被跳过、给出最后一个参数的值（《[变量与作用域](../lang/variables.md)》 第 3 节），不带它的函数照常执行；最后一个参数的值要不经 map 就能转成结果（`a->a`、`a->a?`、`a->[a]`、`[a]->[a]`）。`@eq`：声明的类型变量都要有相等（《[列表、元素和管线](../lang/pipeline.md)》 第 1.1 节）；`distinct`、`first`、`same` 带它，接到含函数类型的类型时检查报错。单项 pass 和 alternative 的开关是 `mba.pipe` 定义的变量 `use_NAME`（《[化简库的变量](variables.md)》 第 1 节），不是声明的属性：管线用 `if` 测它（`(if use_relate (relate relate_lims memo_key rewrite) id)`），开关管的是内置函数里面的步骤时作参数传给那个函数（`(semi_linear semi_lims semi_switches bit_split_budget rewrite)`）。
 - **运算符**：《[表达式](../lang/expressions.md)》 第 2 节的 `+ - * / < <= > >= == != && || !` 也是内置函数，名字是这些符号的声明就是运算符：`(extern (+ a:num b:num) num)`、`(extern (! a:num) num)`。运算符没有由上一步的输出填入的参数，参数全部写出，不带属性，只在表达式里照《[表达式](../lang/expressions.md)》 第 2 节写成中缀（`!` 写在前面），不能按名字调用（`(+ 1 2)` 报错）。`&&`、`||` 声明成 `(extern (&& a:num b:a->num...) num)`：第一个操作数是数，后面的是函数值（读运算符所在的这一步的值），由运算符决定调不调用——从左到右求值，结果一旦确定（`&&` 遇到 0、`||` 遇到非 0）就不再求后面的（短路）；其余运算符每个操作数都求值。
 - `extern` 只能写在语言和宿主登记的源里，写在 `--passes`、导入的文件或管线里报错。赋值不是函数，没有声明。
 - 实现按全名对上声明（语言自己的在 `lang::builtins::OWN`：`list.index`、`pipe.if`……；别的经 `host::implementation` 由化简库的 `builtin_passes::implementation` 按名字给出）；元组的 `tuple.index` 不是内置函数，是语言的形式（《[元组](../lang/tuples.md)》 第 2 节）。
 
-解析照签名读参数：值参数是一项，读法同赋值的右边（数、字符串、名字、元组、括号里的调用或管线；运算符表达式也是一项，`(filter size > 2)` 是 `(filter (size > 2))`），函数参数 `p:A->B...` 是一个或多个步骤，其他函数参数各是一项（含 `|` 的管线写在括号里，《[词法和语法](../lang/syntax.md)》 第 3 节）。位置、参数个数和类型的检查都照签名做（《[检查与警告](../lang/errors.md)》），报错时附上签名。
+解析照签名读参数：值参数是一项，读法同赋值的右边（数、字符串、名字、元组、括号里的调用或管线；运算符表达式也是一项，`(filter size > 2)` 是 `(filter (size > 2))`），函数参数 `p:A->B...` 是零个或多个步骤，其他函数参数各是一项（含 `|` 的管线写在括号里，《[词法和语法](../lang/syntax.md)》 第 3 节）。位置、参数个数和类型的检查都照签名做（《[检查与警告](../lang/errors.md)》），报错时附上签名。
 
 解析后，每个内置函数的调用（包括 `best`、`if` 这些带函数参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时照检查时定下的接点的做法（`ast::Feed`）把值交给它的最后一个参数，再经 Rust 里的一张分派表（`lang::builtins::BUILTINS`，每个声明一项）调用它的实现。实现只有一种形状 `Impl::Native`：拿到调用的参数和声明的最后一个参数的类型的一个值（没有最后一个参数时是 none），给出声明的结果类型的值；运算符是 `Impl::Operator`，由求值直接算（不经函数指针，没有分配）。测试检查每个声明都有实现，每个实现都有声明。
 
-解析结果（`lang::ast::Pipe`）只有这几种节点：应用（内置函数或 `def`；写出的最后一个参数跟在别的参数后面，`(size (main r))`；不带参数写在 `print` 里、又求不了值时是函数值）、字面量（数、名字、字符串）、变量的读（全局变量按下标，局部变量按名字并记下它是值变量还是函数变量，参数按位置）、管线字面量（序列；最后一步返回数时整个序列返回数，`(lowbits | size)`：前面的步骤作为一个作用域在当前运行里跑完，再在它们的结果上求最后一步）、一种绑定 `x = e`（全局变量和局部的值变量、函数变量都是它；值变量的类型由检查定，《[变量与作用域](../lang/variables.md)》 第 5、6 节）和单独写成值的函数（`Pipe::FnValue`，《[函数定义](../lang/functions.md)》 第 8 节）。
+解析结果（`lang::ast::Pipe`）只有这几种节点：应用（内置函数或 `def`；写出的最后一个参数跟在别的参数后面，`(size (main r))`；参数填不满时是函数值）、字面量（数、名字、字符串）、变量的读（全局变量按下标，局部变量按名字并记下它是值变量还是函数变量，参数按位置）、管线字面量（序列；最后一步返回数时整个序列返回数，`((lowbits lowbits_lims) | size)`：前面的步骤作为一个作用域在当前运行里跑完，再在它们的结果上求最后一步）、一种绑定 `x = e`（全局变量和局部的值变量、函数变量都是它；值变量的类型由检查定，《[变量与作用域](../lang/variables.md)》 第 5、6 节）和单独写成值的函数（`Pipe::FnValue`，《[函数定义](../lang/functions.md)》 第 8 节）。
 
 ## 3. 带参数的列表函数
 
@@ -44,10 +44,11 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | 函数 | 含义 | 空列表、顺序 |
 |---|---|---|
 | `a \| b` | 依次执行，前一步的值交给后一步（《[求值](../lang/evaluation.md)》 第 2 节）；是作用域。`... \| t` 从变量 `t` 的值开始，丢掉前一步的值 | — |
-| `(union a b ...)` | 每个都在收到的同一个值上运行，输出按分支顺序接起来，不去重（`(union p:[a]->[b]... l:[a]) [b]`） | 某支给出空列表时只是不贡献 |
-| `(best K a b ...)` | 同 `union`，再按大小排序（同样大小时保持原来的先后），保留最小的 `K` 个，至少 1 个。保留的第一个元素来自某个 alternative 时，记它一次 `won` | — |
-| `(first a b ...)` | 依次运行，返回第一个非空、且与收到的值不同的结果；都没有就返回收到的值。"不同"按元素的相等（`@eq`） | — |
+| `(union a b ...)` | 每个都在收到的同一个值上运行，输出按分支顺序接起来，不去重（`(union p:[a]->[b]... l:[a]) [b]`） | 某支给出空列表时只是不贡献；一支都不写的 `(union)` 给出空列表 |
+| `(best K a b ...)` | 同 `union`，再按大小排序（同样大小时保持原来的先后），保留最小的 `K` 个，至少 1 个。保留的第一个元素来自某个 alternative 时，记它一次 `won` | 一支都不写的 `(best K)` 给出空列表 |
+| `(first a b ...)` | 依次运行，返回第一个非空、且与收到的值不同的结果；都没有就返回收到的值。"不同"按元素的相等（`@eq`） | 一支都不写的 `(first)` 给出空列表 |
 | `(same r)` | 数值函数 `(same r:a? x:a) num`：`x` 和 `r` 相等时为 1，`r` 为 none 时为 0（《[表达式](../lang/expressions.md)》 第 3 节） | — |
+| `(else D X)` | 模块 `pipe` 的 `(else d:a x:a?) a`：`X` 有值时给出它，none 时给出 `D`（`D` 是值参数，每次调用都求值）；`X?` 用在要 `X` 的地方时这样给出 `X`（《[求值](../lang/evaluation.md)》 第 3 节规则 5） | — |
 | `(if C a b)` | 对 `x` 求 `C`，真时运行 `a`，否则运行 `b`（什么都不做就写 `id`）；`(if c:a->num p:a->b q:a->b x:a) b`，两个分支给同一个类型 | — |
 | `(retry C a b)` | 运行 `a`；`C` 对 `a` 的结果成立时，在收到的值上运行 `b`，`b` 的第一个元素不比 `a` 的大时取 `b` | `b` 给出空列表时取 `a`；`a` 给出空列表、`b` 不空时取 `b` |
 | `(filter C)` | 对每个元素单独求 `C`，只保留成立的 | — |
@@ -60,7 +61,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | `(again sub p)` | 运行 `p`；第一个元素在"位运算的算术叶子"处有变化时，对它再做一次 `sub`，变小才保留 | — |
 | `(label R)` | 只做统计：每个元素记 `stats::label`，与变量 `R`（`[term]`）的第一个元素来源不同时记 `pre/来源/differs`、`pre/来源/gain`；`--trace` 时打印它们 | — |
 | `(assert C "MSG")` | 没有返回值（`(assert c:num msg:text)`）：求一次 `C`，不是 0 时收到的值原样传下；是 0 时这次运行以错误 `MSG` 结束（运行时错误，和其他错误一样返回，不 panic）。不带 `@timed`，过了截止时刻照样检查 | — |
-| `(print X ...)` | 没有返回值（`(print x:any...)`）：把各个值用空格隔开、换行结尾写到 stderr，收到的值原样传下。每个值：表达式照 `num` 参数求值，写成数（`inf` 写 `inf`）；文本（字符串、`(show main)`）原样；变量和步骤（`(drop_identities t)`、括号里的管线）按它的值写（《[列表、元素和管线](../lang/pipeline.md)》 第 1.1 节）：列表写成 `[a, b, ...]`，`term` 是中缀（常数照最后输出的写法，按这次运行的数值类型），一个元素只写那个元素，none 写 `none`；单独写的函数名照《[求值](../lang/evaluation.md)》 第 4 节的规则：只少最后一个参数、又有上一步的输出时求值，写出结果（`(print rewrite)`；在列表上 `(print size)` 照接点的规则 map，写 `[3, 1]`）；否则（程序顶层开头没有上一步的输出、还少别的参数）是函数值，写它的签名（`(lowbits t:term) term`、`(size t:term) num`，内置函数和 `def` 一样；函数变量写 `f:term->num`）；别的名字照表达式读，不是变量、函数的名字是未知的名字（`unknown name zzz in an expression`）。不带 `@timed`，过了截止时刻照样打印 | — |
+| `(print X ...)` | 没有返回值（`(print x:any...)`）：把各个值用空格隔开、换行结尾写到 stderr，收到的值原样传下。每个值：表达式照 `num` 参数求值，写成数（`inf` 写 `inf`）；文本（字符串、`(show main)`）原样；变量和步骤（`(drop_identities t)`、括号里的管线）按它的值写（《[列表、元素和管线](../lang/pipeline.md)》 第 1.1 节）：列表写成 `[a, b, ...]`，`term` 是中缀（常数照最后输出的写法，按这次运行的数值类型），一个元素只写那个元素，none 写 `none`；单独写的函数名照《[求值](../lang/evaluation.md)》 第 4 节的规则：只少最后一个参数、又有上一步的输出时求值，写出结果（`(print rewrite)`；在列表上 `(print size)` 照接点的规则 map，写 `[3, 1]`）；否则（程序顶层开头没有上一步的输出、还少别的参数）是函数值，写它的签名（`(lowbits lowbits_lims t:term) term`、`(size t:term) num`，内置函数和 `def` 一样；函数变量写 `f:term->num`）；别的名字照表达式读，不是变量、函数的名字是未知的名字（`unknown name zzz in an expression`）。不带 `@timed`，过了截止时刻照样打印 | — |
 | `(egglog "LABEL")` | 一轮 egglog：列表里所有元素并入一个 e-graph，饱和，提取出一个项。统计计在 `egglog/LABEL` 下 | — |
 
 `tag`、`label`、`origin` 记的统计和改的来源都不影响结果（来源只用于统计和 `--trace`，第 3.1 节）。统计键里的名字就是语言里的名字（`polish_factor/run`、`final/polish_factor`、`pass/semi_shapes`），只有复合的键用 `/` 分隔各部分（`pre/NAME/made`、`NAME/won/ORIGIN`）。
@@ -81,8 +82,8 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
     (old = id | p | (if ((any 1) && (same (main old) main)) id (if (n > 1) (repeat_then (n - 1) p rest) rest)))
     rest))
 (def (repeat n:num p) (repeat_then n p id))
-(def (smaller n:text p:[term]->[term]) (tag n (old = id | p | (if ((any 1) && (size main) < (size (main old))) id old))))
-(def (repeat_smaller n:num p:[term]->[term]) (if (n > 0) (old = id | p | (if ((any 1) && (size main) < (size (main old))) (repeat_smaller (n - 1) p) id)) id))
+(def (smaller n:text p:[term]->[term]) (tag n (old = id | p | (if ((else inf (size main)) < (else inf (size (main old)))) id old))))
+(def (repeat_smaller n:num p:[term]->[term]) (if (n > 0) (old = id | p | (if ((else inf (size main)) < (else inf (size (main old)))) (repeat_smaller (n - 1) p) id)) id))
 ```
 
 - `(repeat_then N p rest)` 重复 `p` 至多 `N` 次，第一个元素不再变化时停；第 `N` 次还在变时接着运行 `rest`（`N` 为 0 时直接运行 `rest`）。"不再变化"用 `same` 比较（结果为空时不算不变）。默认 `pipeline` 用它把各轮接起来：`(repeat_then 1 (first_round ...) (repeat_then (restarts - 1) (later ...) (repeat extra ...)))`，后面的轮只在前面的轮次数用完、结果还在变时运行。
@@ -101,7 +102,7 @@ low = (newest = id | low | (best 1 id newest))
 把这一步的列表和 `low` 合起来取最小的一个（同样大小时 `low` 里的在前，所以留下的是最先见到的那个），收到的值原样传下。这一步作为参数 `seen` 传给 `@inline` 函数 `(first_round seen)`、`(later seen)`（它们在各自的预处理和提取后面写 `| seen`），它在调用处的运行里读写 `low`。最后
 
 ```
-(def (smallest_first low:[term] g:[term]) g | (union (low | (filter ((any 1 g) && size < (size (main g))))) id))
+(def (smallest_first low:[term] g:[term]) g | (union (low | (filter (size < (else 0 (size (main g)))))) id))
 ```
 
 在 `low` 的项比结果的第一个元素严格更小时把它放到最前面，否则原样返回。`best` 带 `@timed`、`union`、`filter` 和 `smallest_first` 不带，所以过了截止时刻 `low` 不再更新，`smallest_first` 照常把截止前记下的项放到前面。
@@ -126,7 +127,7 @@ low = (newest = id | low | (best 1 id newest))
 | `empty` | 空列表：一个值，没有参数（写在 `\|` 后面时丢掉前一步的值） |
 | `(prepass p)` | 对一个项运行预处理 `p`（一次单独的运行），给出它的结果：第一个是主重建，其后是要一起并入 e-graph 的，来源是 `pre/来源`。不缓存：`mba.pipe` 的 `pipeline` 把最近一次的结果和它的项存在局部变量里，同一个项再问时直接用 |
 | `(polish p)` | `(polish p:[term]->[term] g:[term]) [term]`：对每个元素单独运行 `p`（每次是一次单独的运行），结果的第一个元素变小时替换 |
-| `take_minimal` | 第一个被证明最小的元素（`minimal`）；没有就原样返回 |
+| `(take_minimal lim)` | 第一个被证明最小的元素（`minimal`，证明的限值是 `minimal_lims`）；没有就原样返回 |
 | `reprint` | 每个元素打印成中缀再读回 |
 | `(new_counter n)` | 有 `n` 次的计数器（`counter`，预算）；`inf` 不限 |
 | `(counter n from)` | 最多有 `from` 剩下的次数、至多 `n` 次的计数器；从它用掉一次时 `from` 也少一次 |
@@ -135,28 +136,28 @@ low = (newest = id | low | (best 1 id newest))
 
 ### 4.2 单项
 
-声明成 `term -> term`：对一个项运行；在列表上照接点的规则对每个元素各一次。结果不变时给回原来的元素。
+声明成 `term -> term`：对一个项运行；在列表上照接点的规则对每个元素各一次。结果不变时给回原来的元素。下面和第 4.3、4.4 节的 `lim` 是这个 pass 所属的一族的限值（第 4.7 节），`mba.pipe` 传同名的不带参数的函数（`(lowbits lowbits_lims)`），它在调用时用变量的当前值做出这个值。
 
 | pass | 含义 |
 |---|---|
-| `lowbits` | 已知位推理：只碰已知位的位运算改成加法、低位截断、按求值确定的低位 |
+| `(lowbits lim)` | 已知位推理（`lowbits_lims`）：只碰已知位的位运算改成加法、低位截断、按求值确定的低位 |
 | `unshift` | 把 `c·(a >> s)` 等写成掩码形式，使区域成为半线性的 |
-| `tfunc_whole` | 整个项换成更小的 T-函数形式（≤ `tfunc_max_vars` 个变量）；不适用时没有结果 |
-| `tfunc` | 对子项做同样的替换 |
-| `(memo n k c p)` | 在 `p` 上运行这个项，结果按项和 `p`（哪个定义或哪处写的函数，第 1 节）缓存在 `scope` 里，每算一个新结果从计数器 `c` 用掉一次，`c` 用完时原样返回；统计计在 `pass/n` 下，`n` 是文本（`rewrite` 的函数体是 `(memo "rewrite" memo_key rewrites ...)`）。`k` 是缓存键（第 4.5 节）；计数器不在键里 |
+| `(tfunc_whole lim)` | 整个项换成更小的 T-函数形式（`tfunc_lims`）（≤ `tfunc_max_vars` 个变量）；不适用时没有结果 |
+| `(tfunc lim)` | 对子项做同样的替换 |
+| `(memo n k c lim p)` | 在 `p` 上运行这个项，结果按项和 `p`（哪个定义或哪处写的函数，第 1 节）缓存在 `scope` 里，每个项至多 `lim`（`region_lims`）的 `memo_contexts` 个结果，每算一个新结果从计数器 `c` 用掉一次，`c` 用完时原样返回；统计计在 `pass/n` 下，`n` 是文本（`rewrite` 的函数体是 `(memo "rewrite" memo_key rewrites region_lims ...)`）。`k` 是缓存键（第 4.5 节）；计数器不在键里 |
 | `(rewrite_top p)` | 运行 `p`，统计计在 `rewrite_top` 下 |
-| `(cluster_regions c sub)`、`(cluster_top c sub)` | 对结果的每个区域做 `clustered` 式的分组重建，`c` 是 `clustered` 的开关（为 0 时不分组，`mba.pipe` 传 `use_clustered`）；`cluster_top` 只是统计名不同 |
-| `(relate k sub)` | 把位运算的算术叶子换成占位变量，加上它们之间的零关系再用 `sub` 重建（相等的证明也用 `sub`：差重建成 0）；结果按项、`sub` 和缓存键 `k` 缓存（第 4.5 节）。叶子多于 `k` 的 `relate_leaves` 的区域只按部分处理，`k` 的 `relate_parts` 为 0 时不处理 |
-| `unify_operands` | 统一位运算操作数的写法，让更多叶子能共享 |
+| `(cluster_regions lim c sub)`、`(cluster_top lim c sub)` | 对结果的每个区域做 `clustered` 式的分组重建，`c` 是 `clustered` 的开关（为 0 时不分组，`mba.pipe` 传 `use_clustered`）；`cluster_top` 只是统计名不同 |
+| `(relate lim k sub)` | 把位运算的算术叶子换成占位变量，加上它们之间的零关系再用 `sub` 重建（相等的证明也用 `sub`：差重建成 0）；结果按项、`sub` 和缓存键 `k` 缓存（第 4.5 节）。叶子多于 `k` 的 `relate_leaves` 的区域只按部分处理，`k` 的 `relate_parts` 为 0 时不处理 |
+| `(unify_operands lim)` | 统一位运算操作数的写法（`relate_lims`），让更多叶子能共享 |
 | `(recombine sub)` | 把 `c·P1·Q1 + c·P2·Q2` 合回一个乘积（还原 `a·b` 的拆分），证明和因子的重建用 `sub` |
-| `(cut_products sub)` | 按另一个因子的尾零截断乘积因子里的常数，截断后的因子用 `sub` 重建比较 |
+| `(cut_products lim sub)` | 按另一个因子的尾零截断乘积因子里的常数，截断后的因子用 `sub` 重建比较 |
 | `shifted_xor` | `2^k·(a ^ K) + c` 写成 `(2^k·a) ^ (2^k·K + c)` |
-| `simplify_rebuilt` | 只用于重建结果的 `lowbits` 部分（截断乘数等） |
-| `selects` | 数值函数：项里有按一位选择的乘积（一个因子是 0 或 `2^k`）时为 1 |
+| `(simplify_rebuilt lim)` | 只用于重建结果的 `lowbits` 部分（截断乘数等，`lowbits_lims`） |
+| `(selects lim)` | 数值函数：项里有按一位选择的乘积（一个因子是 0 或 `2^k`，按 `lowbits_lims` 的已知位）时为 1 |
 | `(halve sub)` | `2^k·a + c` 形式的操作数拆半：`2^k·(a op b) + (c op d)`，操作数用 `sub` 重建 |
 | `(over_const_bitwise sub)`、`(over_shared_bitwise sub)` | 把与常数的位运算、或共享的位运算子项抽象成变量，用 `sub` 重建，再代回 |
-| `(over_products sub)` | 把乘积抽象成变量，用 `sub` 重建，再代回 |
-| `(split_bits sub)` | 按单个变量位分情况用 `sub` 重建，还原 Hikari/OLLVM 式的选择 |
+| `(over_products lim sub)` | 把乘积抽象成变量，用 `sub` 重建，再代回 |
+| `(split_bits lim sub)` | 按单个变量位分情况用 `sub` 重建，还原 Hikari/OLLVM 式的选择 |
 | `drop_identities` | 去掉加 0、乘 1 |
 
 ### 4.3 Alternative
@@ -166,21 +167,21 @@ low = (newest = id | low | (best 1 id newest))
 | pass | 含义 |
 |---|---|
 | `(simba p)` | 在线性区域上运行 `p`（默认 `simba_steps`） |
-| `small_blocks` | 按合取基里的块（≤ 3 个叶子）逐块重建 |
-| `(wide_blocks on)` | 宽区域的分块重建，开关 `on` 为 0 时不给出形式（`mba.pipe` 传 `use_wide_blocks`，它在缓存键里）；给出形式时记 `used` 的位 2 |
-| `(poly_mba k masked sub sub_region)` | 多项式 MBA 的展开（叶子和带常数位运算的因子用 `sub` 重建）、约化和因式分解，线性余因子用 `sub_region` 重建（按项、`sub_region` 和缓存键 `k` 缓存，第 4.5 节；默认传 `cofactor_steps`，即不带 `one_wide_term` 的 `simba_steps`）；`masked` 不为 0 时也试按掩码展开（`mba.pipe` 传 `use_poly_masked`） |
-| `(drop_unused sub)` | 把值不依赖的叶子置 0 后用 `sub` 重建 |
-| `(clustered on sub)` | 按用到的叶子把项分组，各组用 `sub` 分别重建，开关 `on` 为 0 时不给出形式（`mba.pipe` 传 `use_clustered`，它在缓存键里）；给出形式时记 `used` 的位 1 |
-| `(peel sub_region)`、`(peel_clustered sub_region)` | 剥掉一个项，其余部分用 `sub_region` 重建 |
-| `(semi_linear on c sub)` | 带常数掩码区域的逐位重建，`bit_split` 的两边用 `sub` 重建，每对从计数器 `c` 用掉一次（`mba.pipe` 传 `bit_split_budget`）；元组 `on` 是 9 种来源（`semi_grouped` …… `semi_short_consts`）的开关，`mba.pipe` 传 `semi_switches` |
-| `rebuild_values` | 按区域在 {0,1}^n 上的取值重建 |
-| `common_multiple` | 提出系数相近的公倍数 `c·(v_1 + ... + v_k)` |
-| `related_leaves` | 加上叶子间零关系的小倍数后重建 |
-| `one_wide_term` | 整个区域写成一个位运算项 |
+| `(small_blocks lim)` | 按合取基里的块（≤ `block_max_block` 个叶子）逐块重建（`block_lims`） |
+| `(wide_blocks lim on)` | 宽区域的分块重建，开关 `on` 为 0 时不给出形式（`mba.pipe` 传 `use_wide_blocks`，它在缓存键里）；给出形式时记 `used` 的位 2 |
+| `(poly_mba lim k masked sub sub_region)` | 多项式 MBA 的展开（叶子和带常数位运算的因子用 `sub` 重建）、约化和因式分解，线性余因子用 `sub_region` 重建（按项、`sub_region` 和缓存键 `k` 缓存，第 4.5 节；默认传 `cofactor_steps`，即不带 `one_wide_term` 的 `simba_steps`）；`masked` 不为 0 时也试按掩码展开（`mba.pipe` 传 `use_poly_masked`） |
+| `(drop_unused lim sub)` | 把值不依赖的叶子置 0 后用 `sub` 重建 |
+| `(clustered lim on sub)` | 按用到的叶子把项分组，各组用 `sub` 分别重建，开关 `on` 为 0 时不给出形式（`mba.pipe` 传 `use_clustered`，它在缓存键里）；给出形式时记 `used` 的位 1 |
+| `(peel lim sub_region)`、`(peel_clustered lim sub_region)` | 剥掉一个项，其余部分用 `sub_region` 重建 |
+| `(semi_linear lim on c sub)` | 带常数掩码区域的逐位重建，`bit_split` 的两边用 `sub` 重建，每对从计数器 `c` 用掉一次（`mba.pipe` 传 `bit_split_budget`）；元组 `on` 是 9 种来源（`semi_grouped` …… `semi_short_consts`）的开关，`mba.pipe` 传 `semi_switches` |
+| `(rebuild_values lim)` | 按区域在 {0,1}^n 上的取值重建（`linear_lims`，下同） |
+| `(common_multiple lim)` | 提出系数相近的公倍数 `c·(v_1 + ... + v_k)` |
+| `(related_leaves lim)` | 加上叶子间零关系的小倍数后重建 |
+| `(one_wide_term lim)` | 整个区域写成一个位运算项 |
 
 ### 4.4 Polish
 
-写作 `polish_NAME`，单项函数，用在 `polish_steps` 函数里：`push_not`、`join_constants`、`join_linear`、`over_const_bitwise`、`over_shared_bitwise`、`over_products`、`recombine`、`shift_cases`、`decompose`、`factor`。`join_constants`、`join_linear`、`recombine` 带 `sub`（默认 `rewrite`），`over_*`、`shift_cases` 带 `sub`（默认 `(rebuild rewrite)`，`shift_cases` 也用它证明各情况相等）。`--passes` 的 `polish=a,b,...` 是这些名字的简写（《[命令行和 --passes](../cli.md)》）。
+写作 `polish_NAME`，单项函数，用在 `polish_steps` 函数里：`push_not`、`join_constants`、`join_linear`、`over_const_bitwise`、`over_shared_bitwise`、`over_products`、`recombine`、`shift_cases`、`decompose`、`factor`。`join_constants`、`join_linear`、`recombine` 带 `sub`（默认 `rewrite`），`over_*`、`shift_cases` 带 `sub`（默认 `(rebuild rewrite)`，`shift_cases` 也用它证明各情况相等）。`join_constants`、`join_linear`、`shift_cases` 带 `polish_lims`，`over_products`、`recombine` 带 `lowbits_lims`，`decompose` 带 `dec_lims`，都写在 `sub` 前面：`(polish_join_linear polish_lims rewrite)`。`--passes` 的 `polish=a,b,...` 是这些名字的简写（《[命令行和 --passes](../cli.md)》）。
 
 ### 4.5 缓存键
 
@@ -192,20 +193,45 @@ low = (newest = id | low | (best 1 id newest))
 
 ```
 (def (rebuild sub:[term]->[term] t:term)
-  t | lowbits | unshift
-  | (first tfunc_whole (sub | (if use_cluster_regions (cluster_top use_clustered sub) id) | tfunc)))
+  t | (lowbits lowbits_lims) | unshift
+  | (first (tfunc_whole tfunc_lims) (sub | (if use_cluster_regions (cluster_top wide_lims use_clustered sub) id) | (tfunc tfunc_lims))))
 
 (def (finish sub:[term]->[term] t:term)
   t
-  | (if (use_recombine && !selects) (recombine sub) id)
-  | (if use_cut_products (cut_products sub) id)
+  | (if (use_recombine && !(selects lowbits_lims)) (recombine sub) id)
+  | (if use_cut_products (cut_products lowbits_lims sub) id)
   | (if use_shifted_xor shifted_xor id)
-  | (if use_simplify_rebuilt (old = id | simplify_rebuilt | (if (size < (size old)) id old)) id))
+  | (if use_simplify_rebuilt (old = id | (simplify_rebuilt lowbits_lims) | (if (size < (size old)) id old)) id))
 ```
 
 - `(rebuild sub)`：不带 `relate` 的一次重建，`over_*`、`split_bits`、`shift_cases` 用它重建抽象后的项。里面只有聚类查开关（`use_cluster_regions`）；`lowbits`、`unshift`、`tfunc_whole`、`tfunc` 不查，`gates` 关掉 `lowbits` 时这里照样做。
 - `(finish sub)`：预处理的重建结果的收尾，这几步更早做会拆散重建要关联的子项。有按一位选择的乘积时不做 `recombine`，留给下一轮的 `split_bits`（Hikari）；`simplify_rebuilt` 只在变小时采用。
 - 统计：每一步照常计在自己的 `pass/NAME` 下（`rebuild` 的聚类计在 `pass/cluster_top`），没有 `pass/rebuild`、`pass/finish`。
+
+### 4.7 限值的外部类型
+
+pass 的限值（《[化简库的变量](variables.md)》 第 4 节）是普通的全局变量，按读它们的 pass 分成几族；每族的值是化简库的一种外部类型 `NAME_lims`，存这几个数，pass 收它作值参数（写在最前面）。一族的 pass 在 Rust 里还调用另一族的 pass 时，它的值里含那一族的值（`tfunc_lims` 含 `proof_lims`）。
+
+| 类型 | 字段（`mba` 的变量） | 用它的 |
+|---|---|---|
+| `proof_lims` | `tfunc_max_carries tfunc_max_states tfunc_max_factor` | T-函数证明，在 `tfunc_lims`、`lowbits_lims` 里 |
+| `tfunc_lims` | `tfunc_max_vars tfunc_max_size tfunc_points tfunc_max_try`，`proof_lims` | `tfunc`、`tfunc_whole`、`replaceable` |
+| `lowbits_lims` | 13 个 `lowbits_*`，`proof_lims` | `lowbits`、`simplify_rebuilt`、`cut_products`、`over_products`、`polish_over_products`、`polish_recombine`、`selects` |
+| `split_lims` | `splits split_depth split_runs split_max_unknown_bits`，`lowbits_lims` | `split_bits` |
+| `dec_lims` | 5 个 `decompose_*` | `polish_decompose`，在 `linear_lims`、`block_lims` 里 |
+| `region_lims` | `max_leaves max_wide_leaves used_leaves_budget memo_contexts` | `drop_unused`、`memo`、`wide`，在别的大多数里 |
+| `linear_lims` | `common_multiple_min common_multiple_tries overlap_max_values overlap_max_choices overlap_max_terms related_rebuilds related_leaves_max_arith`，`region_lims`、`dec_lims` | `rebuild_values`、`common_multiple`、`related_leaves`、`one_wide_term`，在 `semi_lims` 里 |
+| `semi_lims` | `bit_splits semi_split_max_combos semi_half_flips semi_max_merges semi_max_code_groups shapes_max_size`、5 个 `pairs_*`，`linear_lims` | `semi_linear` |
+| `block_lims` | 5 个 `block_*`、9 个 `wide_blocks_*`，`region_lims`、`dec_lims` | `small_blocks`、`wide_blocks` |
+| `wide_lims` | `cluster_depth peel_min_size peel_spread_points`，`region_lims` | `clustered`、`cluster_regions`、`cluster_top`、`peel`、`peel_clustered` |
+| `poly_lims` | 18 个 `poly_*`，`region_lims` | `poly_mba`，在 `relate_lims` 里 |
+| `relate_lims` | `related relate_max_written_out relate_max_free_product relate_max_parts relate_wide_max_percent unify_operands_max_leaves`，`region_lims`、`poly_lims` | `relate`、`unify_operands` |
+| `polish_lims` | 2 个 `join_constants_*`、4 个 `join_linear_*`、3 个 `shift_cases_*`，`region_lims` | `polish_join_constants`、`polish_join_linear`、`polish_shift_cases` |
+| `minimal_lims` | 6 个 `minimal_*` | `minimal`、`take_minimal` |
+
+- 每种有一个构造函数 `(new_NAME_lims ...)`，按表里的顺序收字段：数（`inf` 照数读）和所含的值（`(new_tfunc_lims 3 7 24 256 proof_lims)`），声明在 `mba.pipe` 末尾，参数名就是变量名。
+- `mba.pipe` 为每种定义一个同名、不带参数的 `@inline` 函数，用变量调用构造函数（`(def @inline (tfunc_lims) (new_tfunc_lims tfunc_max_vars ... proof_lims))`），默认管线在 pass 的调用里写它（`(tfunc tfunc_lims)`）。所以 pass 看到调用时变量的值：程序里的定义（`mba.max_leaves = 5`、`--passes max_leaves=5`）和管线里的赋值（`(tfunc_max_size = 2 | (tfunc tfunc_lims))`）同别的全局变量一样生效。`check_limits` 查变量。
+- 值的相等（`same`）和缓存的键都用它的键：构造时算一次的、全部字段（含所含的值）的哈希。跨调用的缓存按它们读的值的键分开：`rebuild_table` 的结果按 `linear_lims`，`semi_linear` 的分组和成对的式子按 `semi_lims`，`lowbits` 的子项的值按 `lowbits_lims`，`wide_blocks` 的线程级缓存按 `block_lims`。`print` 写出各字段：`tfunc_lims(3, 7, 24, 256, proof_lims(64, 512, 255))`。
 
 ## 5. 重建子项的函数
 
@@ -215,13 +241,13 @@ pass 重建子项（或由子项得到的形式）时运行它的 `sub` 参数�
 |---|---|
 | `clustered`、`cluster_regions` 的每一列表；`relate`；`semi_linear` 里 `bit_split` 的两边；`halve` 的操作数；`drop_unused`；`recombine`、`cut_products`（`finish` 里的）；`poly_mba` 的叶子；`regions`、`again`；`polish_join_constants`、`polish_join_linear`、`polish_recombine` | `over_products`、`split_bits`、`over_const_bitwise`、`over_shared_bitwise`（预处理和 polish 的）、`polish_shift_cases` |
 
-换掉某处的函数就在那个调用里写别的：`(def (by_parts) rewrite | tfunc) simba=... (clustered by_parts) ...`。
+换掉某处的函数就在那个调用里写别的：`(def (by_parts) rewrite | (tfunc tfunc_lims)) simba=... (clustered wide_lims by_parts) ...`。
 
 ## 6. 例子
 
 ```
 # 只在没有乘积时关掉 poly_mba（按项的形状选 pass）
-use_poly_mba = use_poly_mba && (mul main) > 0
+use_poly_mba = use_poly_mba && (else 0 (mul main)) > 0
 
 # 从同一个起点做两种重建，取小的
 t = id | (best 1 rewrite (t | use_clustered = 0 | rewrite))
@@ -233,13 +259,13 @@ t = id | (union id (cand pre_halve_input "halve_input" (t | (halve rewrite) | (f
 b = id | (if (mixed main) (rewrite | b = id) id) | (b | id)
 
 # 变量存另一条管线的结果，收到的值原样传下去
-t = (lowbits | unshift) | rewrite | (filter (size < (size (main t))))
+t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (else inf (size (main t)))))
 
 # 给一段步骤限时，到期后跳过它们，接着运行后面的
-lowbits | time_limit = clock + 500 | (relate memo_key rewrite) | tfunc | time_limit = inf | (finish rewrite)
+(lowbits lowbits_lims) | time_limit = clock + 500 | (relate relate_lims memo_key rewrite) | (tfunc tfunc_lims) | time_limit = inf | (finish rewrite)
 
 # 只在这一段里改限值，值按上一步的输出算
-(split_runs = (vars main) * 2 | (split_bits (rebuild rewrite))) | rewrite
+(split_lims = (new_split_lims splits split_depth ((else 0 (vars main)) * 2) split_max_unknown_bits lowbits_lims) | (split_bits split_lims (rebuild rewrite))) | rewrite
 
 # 局部改写：每步只在变小时采用，一轮变小了就再来一轮，至多 8 轮
 (scope (rewrites = polish_rewrites

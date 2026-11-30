@@ -13,7 +13,7 @@
   - 单独一个值变量或值参数是它的值（还不是任何名字的名字读作局部变量）；
   - 表达式是数；
   - 没写类型的参数单独写在一个位置上时，位置的类型就是参数的类型，由参数的用法推出（《[函数定义](functions.md)》）：`(def (twin n) (n, n + 1))` 的 `n` 是 `num`，`(def (sw2 u) (u, (swap u)))` 的 `u` 是 `swap` 要的 `(num, num)`，`(swap (u, 3))` 让 `u` 取 `swap` 的参数在那个位置上的类型。别处都推不出时是类型变量（`(def (wrap u) (u, 1))` 是 `(wrap u:a) (a, num)`，《[函数定义](functions.md)》 第 2 节）。
-  - 别的是一步，从上一步的输出开始运行，给出它的值：`((lowbits | unshift), 3)`。含 `|` 的管线要加括号，`(a | b, 1)` 报错。
+  - 别的是一步，从上一步的输出开始运行，给出它的值：`(((lowbits lowbits_lims) | unshift), 3)`。含 `|` 的管线要加括号，`(a | b, 1)` 报错。
 - 类型写成 `(num, [term])`，凡是能写类型的地方都能写：参数 `lims:(num, num, num)`、`u:(num, term)`、函数类型里、`extern` 的参数和结果 `(extern (used p:[term]->[term] g:[term]) ([term], num))`。位置可以是任何类型。
 
 ## 2. 读取：`tuple.index`
