@@ -40,7 +40,7 @@ a | (if ((size main) > 100) (time_limit = clock + 200) id) | b | c   # 上一步
 
 ## 4. 开关
 
-开关是普通的全局变量，和别的变量一样定义、赋值、读：pass `NAME` 的开关是 `mba.pipe` 定义的 `use_NAME = 1`（《[化简库的变量](../lang-lib/variables.md)》 第 2 节），和函数名分开，一个名字不会既是函数又是变量。关掉一个 pass 就是给它的开关赋 0，绑定照第 1 节到所在作用域结束：
+开关是普通的全局变量，和别的变量一样定义、赋值、读：pass `NAME` 的开关是 `mba.pipe` 定义的 `use_NAME = 1`（《[化简库的变量](../lang-lib/variables.md)》 第 1 节），和函数名分开，一个名字不会既是函数又是变量。读它们的是库的管线：`(if use_relate (relate memo_key rewrite) id)`，或者作参数传给内置函数，`(wide_blocks use_wide_blocks)`。关掉一个 pass 就是给它的开关赋 0，绑定照第 1 节到所在作用域结束：
 
 ```
 (use_wide_blocks = 0 | rebuild_main)                       # 只在这条分组序列里关掉 wide_blocks

@@ -31,7 +31,7 @@
 | 名字 | 为 1 时 |
 |---|---|
 | `opaque` | 有移位、除法或 `mulhi` |
-| `minimal` | 列表里某个元素被证明最小：没有更小的项与它相等（`prove_minimal` 开着时才证明） |
+| `minimal` | 列表里某个元素被证明最小：没有更小的项与它相等（默认管线只在 `prove_minimal` 开着时问它） |
 | `mixed` | 位运算下直接有算术或常数 |
 | `tiny` | 至多 `tiny_size` 个节点 |
 | `fits_split` | 至多 `split_size` 个节点 |

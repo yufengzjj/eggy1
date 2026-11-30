@@ -333,10 +333,10 @@ fn memoized_rewrites_do_not_depend_on_earlier_settings() {
                 let shared = Ctx::new(w);
                 let narrow = crate::lang::vars::in_scope(|| {
                     crate::lang::vars::bind(crate::rust_vars::SEMI_LEAVES, 2);
-                    crate::lang::vars::bind(crate::rust_vars::RELATE_LEAVES, 2);
+                    crate::lang::vars::bind(crate::lang::vars::position("mba.relate_leaves").unwrap(), 2);
                     (rw.term(&t, &shared), relate(&t, &shared, rw, &current_key()))
                 });
-                crate::rust_vars::with_off(&["clustered", "wide_blocks"], || (rw.term(&t, &shared), relate(&t, &shared, rw, &current_key())));
+                crate::rust_vars::with_vars(&[("use_clustered", 0), ("use_wide_blocks", 0)], || (rw.term(&t, &shared), relate(&t, &shared, rw, &current_key())));
                 crate::lang::vars::in_scope(|| {
                     crate::lang::vars::bind(crate::rust_vars::REWRITES, 2);
                     rw.term(&t, &shared)

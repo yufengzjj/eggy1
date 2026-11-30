@@ -84,14 +84,6 @@ impl Ctx {
         look(Part::SemiLeaves);
         crate::lang::vars::get(crate::rust_vars::SEMI_LEAVES) as usize
     }
-    pub(super) fn relate_leaves(&self) -> usize {
-        look(Part::RelateLeaves);
-        crate::lang::vars::get(crate::rust_vars::RELATE_LEAVES) as usize
-    }
-    pub(super) fn relate_parts(&self) -> bool {
-        look(Part::RelateParts);
-        crate::rust_vars::is_on("relate_parts")
-    }
     pub(super) fn peel_depth(&self) -> usize {
         self.read(|d| d.peel = true);
         self.st.peel_depth.load(Relaxed)
@@ -191,11 +183,30 @@ pub(crate) fn look(p: Part) {
     LOOKED.with(|l| l.set(l.get() | 1 << p as u8));
 }
 
+/// The value `v` of the control value at `p` of the memo key, which the running computation
+/// reads.
+pub(crate) fn looked(p: Part, v: u64) -> u64 {
+    look(p);
+    v
+}
+
+/// The switch `v` of the alternative with the `used` bit `bit`, `clustered` or `wide_blocks`,
+/// whose part of the memo key the running computation reads.
+pub(crate) fn switch(bit: u8, v: u64) -> u64 {
+    looked(if bit == CLUSTERED { Part::Clustered } else { Part::WideBlocks }, v)
+}
+
+/// Records the parts of both switches, `clustered` and `wide_blocks`, as read: either pass
+/// running counts as reading both (docs/control-values-design.md 3.3, item 3).
+pub(super) fn look_both() {
+    look(Part::Clustered);
+    look(Part::WideBlocks);
+}
+
 /// The memo key `mba.memo_key` gives on this thread, for tests that call the passes directly.
 #[cfg(test)]
 pub(crate) fn current_key() -> Key {
-    use crate::rust_vars::{FLAG0, RELATE_LEAVES, SEMI_LEAVES, inner_index};
-    [SEMI_LEAVES, inner_index("clustered"), inner_index("wide_blocks"), RELATE_LEAVES, FLAG0 + 2].map(crate::lang::vars::get)
+    ["semi_leaves", "use_clustered", "use_wide_blocks", "relate_leaves", "relate_parts"].map(crate::rust_vars::mba_var)
 }
 
 /// A memoized result, valid where the key has the values `key` at the parts in `looked` and
@@ -760,12 +771,12 @@ fn region_terms(t: &T, w: &Ctx) -> (Vec<(u64, T)>, u64) {
     (terms, konst)
 }
 
-/// `t` with `clustered` applied to each linear region of more than `max_leaves` leaves,
-/// innermost first, its groups rebuilt by `sub`.
-fn cluster_regions(t: &T, w: &Ctx, in_lin: bool, sub: &Sub) -> T {
+/// `t` with `clustered` (its switch `on`) applied to each linear region of more than
+/// `max_leaves` leaves, innermost first, its groups rebuilt by `sub`.
+fn cluster_regions(t: &T, w: &Ctx, in_lin: bool, sub: &Sub, on: u64) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let lin = kind(t, w) == Kind::Lin;
-    let node = T::Op(*op, a.iter().map(|x| cluster_regions(x, w, lin, sub)).collect());
+    let node = T::Op(*op, a.iter().map(|x| cluster_regions(x, w, lin, sub, on)).collect());
     if !lin || in_lin {
         return node;
     }
@@ -774,7 +785,7 @@ fn cluster_regions(t: &T, w: &Ctx, in_lin: bool, sub: &Sub) -> T {
     if lv.len() <= max_leaves() {
         return node;
     }
-    match stats::pass("cluster_regions", &node, || clustered(&node, w, sub)) {
+    match stats::pass("cluster_regions", &node, || clustered(&node, w, sub, on)) {
         Some(c) => {
             w.mark_used(CLUSTERED);
             c
@@ -820,13 +831,6 @@ fn isolated<R>(w: &Ctx, f: impl FnOnce() -> R) -> (R, Deps) {
     LOOKED.with(|l| l.set(looked));
     *st.deps.lock().unwrap() = deps;
     (r, d)
-}
-
-/// The bits of `State::used` whose pass is now off.
-pub(super) fn used_off() -> u8 {
-    const C: usize = crate::rust_vars::inner_index("clustered");
-    const W: usize = crate::rust_vars::inner_index("wide_blocks");
-    (crate::rust_vars::is_off_at(C) as u8 * CLUSTERED) | (crate::rust_vars::is_off_at(W) as u8 * WIDE)
 }
 
 /// With `EGGY_CHECK_MEMO` set, each memo hit outside another check is computed again and
@@ -930,10 +934,13 @@ fn substitute_atoms(t: &T, w: &Ctx, sub: &Sub) -> T {
 }
 
 /// The rebuild `simplify_linear` applies to its input, without `relate`, its regions
-/// rebuilt by `sub`.
-pub(crate) fn rebuild_once(t: &T, w: &Ctx, sub: &Sub) -> T {
+/// rebuilt by `sub`, then `cluster_regions` where `regions` is not 0 (`clustered` its switch).
+pub(crate) fn rebuild_once(t: &T, w: &Ctx, sub: &Sub, regions: u64, clustered: u64) -> T {
     let t = unshift(&crate::lowbits::simplify(t, w), w);
-    crate::tfunc::replacement(&t, w).unwrap_or_else(|| crate::tfunc::simplify(&cluster_regions(&sub.term(&t, w), w, false, sub), w))
+    crate::tfunc::replacement(&t, w).unwrap_or_else(|| {
+        let r = sub.term(&t, w);
+        crate::tfunc::simplify(&if regions != 0 { cluster_regions(&r, w, false, sub, clustered) } else { r }, w)
+    })
 }
 
 /// The passes over one term that `crate::lang::eval` runs by name, given the function
@@ -947,8 +954,8 @@ pub(crate) const TERM_PASSES: &[(&str, TermPass)] = &[
     ("tfunc_whole", |t, w, _| crate::tfunc::replacement(t, w)),
     ("memo", |t, w, f| Some(memo(t, w, f))),
     ("rewrite_top", |t, w, f| Some(f.sub(0).term(t, w))),
-    ("cluster_regions", |t, w, f| Some(cluster_regions(t, w, false, f.sub(0)))),
-    ("cluster_top", |t, w, f| Some(cluster_regions(t, w, false, f.sub(0)))),
+    ("cluster_regions", |t, w, f| Some(cluster_regions(t, w, false, f.sub(0), f.num(0, w)))),
+    ("cluster_top", |t, w, f| Some(cluster_regions(t, w, false, f.sub(0), f.num(0, w)))),
     ("relate", |t, w, f| Some(relate(t, w, f.sub(0), &f.key(w)))),
     ("tfunc", |t, w, _| Some(crate::tfunc::simplify(t, w))),
     ("unify_operands", |t, w, _| Some(unify_operands(t, w))),
@@ -956,23 +963,23 @@ pub(crate) const TERM_PASSES: &[(&str, TermPass)] = &[
     ("cut_products", |t, w, f| Some(crate::lowbits::cut_products(t, w, f.sub(0)))),
     ("shifted_xor", |t, w, _| Some(crate::lowbits::shifted_xor(t, w))),
     ("simplify_rebuilt", |t, w, _| Some(crate::lowbits::simplify_rebuilt(t, w))),
-    ("finish", |t, w, f| Some(finish(t, w, f.sub(0)))),
+    ("finish", |t, w, f| Some(finish(t, w, f.sub(0), f.nums(0, w)))),
     ("halve", |t, w, f| Some(halve(t, w, f.sub(0)))),
     ("over_const_bitwise", |t, w, f| Some(over_const_bitwise(t, w, f.sub(0)))),
     ("over_shared_bitwise", |t, w, f| Some(over_shared_bitwise(t, w, f.sub(0)))),
     ("over_products", |t, w, f| Some(crate::lowbits::over_products(t, w, |x| f.sub(0).term(x, w)))),
     ("split_bits", |t, w, f| Some(split_in(t, w, &|x| f.sub(0).term(x, w)))),
     ("drop_identities", |t, w, _| Some(drop_identities(t, w))),
-    ("rebuild", |t, w, f| Some(rebuild_once(t, w, f.sub(0)))),
+    ("rebuild", |t, w, f| Some(rebuild_once(t, w, f.sub(0), f.num(0, w), f.num(1, w)))),
     ("simba", |t, w, f| f.sub(0).alt(t, w)),
     ("small_blocks", |t, w, _| small_blocks(t, w)),
     ("wide_blocks", |t, w, _| wide_blocks(t, w)),
-    ("poly_mba", |t, w, f| crate::poly_mba::simplify_poly(t, w, f.sub(0), f.sub(1), &f.key(w))),
+    ("poly_mba", |t, w, f| crate::poly_mba::simplify_poly(t, w, f.sub(0), f.sub(1), &f.key(w), f.num(1, w) != 0)),
     ("drop_unused", |t, w, f| drop_unused_pass(t, w, f.sub(0))),
-    ("clustered", |t, w, f| clustered(t, w, f.sub(0))),
+    ("clustered", |t, w, f| clustered(t, w, f.sub(0), f.num(0, w))),
     ("peel", |t, w, f| peel(t, w, f.sub(0))),
     ("peel_clustered", |t, w, f| peel(t, w, f.sub(0))),
-    ("semi_linear", |t, w, f| semi_linear_pass(t, w, f.sub(0))),
+    ("semi_linear", |t, w, f| semi_linear_pass(t, w, f.sub(0), &f.nums(0, w))),
     ("rebuild_values", |t, w, _| rebuild_values_pass(t, w)),
     ("common_multiple", |t, w, _| common_multiple_pass(t, w)),
     ("related_leaves", |t, w, _| related_leaves_pass(t, w)),
@@ -1009,12 +1016,16 @@ pub(crate) fn const_bitwise(t: &T, w: &Ctx) -> bool {
 
 /// Rewrites of a rebuilt candidate that would break subterms the rebuild relates if done
 /// earlier: recombined products, product factors with constants cut below trailing zeros
-/// (both rebuilt by `sub`), and `shifted_xor`.
-fn finish(t: &T, w: &Ctx, sub: &Sub) -> T {
+/// (both rebuilt by `sub`), `shifted_xor` and `simplify_rebuilt`, each where its switch in `on`
+/// (in the order of `mba.finish_switches`) is not 0.
+fn finish(t: &T, w: &Ctx, sub: &Sub, on: [u64; 4]) -> T {
     // Products selected by a bit are left whole for `split_bits` in the next round (Hikari).
-    let t = if selectors(t, w).is_empty() { stats::pass("recombine", t, || recombine_regions(t, w, false, sub)) } else { t.clone() };
-    let t = stats::pass("cut_products", &t, || crate::lowbits::cut_products(&t, w, sub));
-    let t = stats::pass("shifted_xor", &t, || crate::lowbits::shifted_xor(&t, w));
+    let t = if on[0] != 0 && selectors(t, w).is_empty() { stats::pass("recombine", t, || recombine_regions(t, w, false, sub)) } else { t.clone() };
+    let t = if on[1] != 0 { stats::pass("cut_products", &t, || crate::lowbits::cut_products(&t, w, sub)) } else { t };
+    let t = if on[2] != 0 { stats::pass("shifted_xor", &t, || crate::lowbits::shifted_xor(&t, w)) } else { t };
+    if on[3] == 0 {
+        return t;
+    }
     // Rebuilds can leave bits known by evaluation only (`-(A & B) & 1` with `A & B` even).
     let low = stats::pass("simplify_rebuilt", &t, || crate::lowbits::simplify_rebuilt(&t, w));
     if size(&low) < size(&t) { low } else { t }

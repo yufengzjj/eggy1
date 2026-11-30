@@ -39,12 +39,17 @@ pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
 }
 
 /// The pass over one term `f`, an alternative setting the `used` bit `alt` where it is one: an
-/// alternative gives none without a form, any other pass its input unchanged.
+/// alternative gives none without a form, any other pass its input unchanged. An alternative
+/// with a `used` bit takes its switch first (`linear_mba::switch`) and gives none where it is 0.
 fn pass(sig: &'static Sig, f: TermPass, alt: Option<u8>) -> Impl {
     Impl::native(move |args, c, env| {
         let fns = Fns::of(sig, args, env);
         let c = c.get();
-        Ok(with_ctx(env, |w| term_pass(&fns.name, |t, w| f(t, w, &fns), alt, c, w)).unwrap_or_else(|| if alt.is_some() { Value::None } else { c.clone() }))
+        let out = with_ctx(env, |w| match alt {
+            Some(bit) if bit != 0 && linear_mba::switch(bit, fns.num(0, w)) == 0 => None,
+            _ => term_pass(&fns.name, |t, w| f(t, w, &fns), alt, c, w),
+        });
+        Ok(out.unwrap_or_else(|| if alt.is_some() { Value::None } else { c.clone() }))
     })
 }
 
@@ -165,9 +170,6 @@ pub(crate) fn opaque(t: &Term) -> bool {
 /// The first element of `set` proved minimal. Without a shift, division or mulhi in the
 /// elements, only smaller terms without them need ruling out: no rule makes one.
 pub(crate) fn proved_minimal(set: &[Value]) -> Option<&Value> {
-    if crate::lang::vars::get(crate::rust_vars::PROVE_MINIMAL) == 0 {
-        return None;
-    }
     let t_only = !set.iter().any(|c| opaque(cand::of(c).tree()));
     let ty = crate::eval::NumType::from_name(num_type());
     set.iter().find(|c| {
@@ -508,9 +510,6 @@ impl<'a> Sub<'a> {
         if let Pipe::App(Fun::Builtin(b), args) = self.body.pipe()
             && let Some(fast) = FAST[b.id]
         {
-            if crate::rust_vars::is_off(b.name) {
-                return Some(t.clone());
-            }
             let run = |fns: &Fns| match fast {
                 Fast::Each(f) => f(t, w, fns).unwrap_or_else(|| t.clone()),
                 Fast::Polish(f) => f(t, w, fns),
@@ -541,53 +540,61 @@ impl<'a> Sub<'a> {
     }
 }
 
-/// The function arguments of a call of a pass over one term, its memo key argument, and the
-/// name it is counted as: its name argument where its first parameter is a name (`memo`), else
-/// its own.
+/// The function arguments of a call of a pass over one term, its number and tuple arguments
+/// (switches, the memo key), and the name it is counted as: its name argument where its first
+/// parameter is a name (`memo`), else its own.
 pub(crate) struct Fns<'a> {
     pub(crate) name: Cow<'a, str>,
     /// In order; no pass takes more than two (`poly_mba`).
     subs: [Option<Sub<'a>>; 2],
-    key: Option<KeyArg<'a>>,
+    /// In order; no pass takes more than two (`poly_mba`, `rebuild`).
+    nums: [Option<NumArg<'a>>; 2],
 }
 
-/// How a pass reads its memo key argument (`mba.memo_key`) at each use.
-enum KeyArg<'a> {
-    /// A tuple of global variables, written so or as the body of a function without parameters.
-    Vars([usize; 5]),
-    /// Any other argument, evaluated in the run it is written in.
-    Other(&'a Pipe, Option<Rc<Lex>>, &'a Compiled),
+/// How a pass reads a number or tuple argument at each use: a `Sub` that runs a pass at once
+/// has no run to evaluate it in, and the variables it reads change between uses.
+enum NumArg<'a> {
+    /// A global variable or a tuple of them, written so or as the body of a function without
+    /// parameters.
+    Vars(&'a Pipe),
+    /// Any other argument, evaluated in the run it is written in; whether it is a tuple.
+    Other(&'a Pipe, Option<Rc<Lex>>, &'a Compiled, bool),
 }
 
-impl<'a> KeyArg<'a> {
-    fn new(a: &'a Pipe, lex: Option<&Rc<Lex>>, passes: &'a Compiled) -> KeyArg<'a> {
+impl<'a> NumArg<'a> {
+    fn new(a: &'a Pipe, tuple: bool, lex: Option<&Rc<Lex>>, passes: &'a Compiled) -> NumArg<'a> {
         let body = match a {
             Pipe::App(Fun::Def(c), args) if args.is_empty() && c.def.late() && c.def.params.is_empty() => &*c.latest_def(&passes.defs).pipeline,
             a => a,
         };
-        let vars = match body {
-            Pipe::Tuple(ps) => ps.iter().map(|(q, _)| if let Pipe::Var(Slot::Global(i)) = q { Some(*i) } else { None }).collect::<Option<Vec<usize>>>(),
-            _ => None,
-        };
-        match vars.and_then(|v| <[usize; 5]>::try_from(v).ok()) {
-            Some(v) => KeyArg::Vars(v),
-            None => KeyArg::Other(a, lex.cloned(), passes),
+        let global = |q: &Pipe| matches!(q, Pipe::Var(Slot::Global(_)));
+        match body {
+            Pipe::Tuple(ps) if ps.iter().all(|(q, _)| global(q)) => NumArg::Vars(body),
+            q if global(q) => NumArg::Vars(body),
+            _ => NumArg::Other(a, lex.cloned(), passes, tuple),
         }
     }
 
-    fn value(&self, w: &Ctx) -> Key {
+    /// Its numbers now, 0 past the end.
+    fn values<const N: usize>(&self, w: &Ctx) -> [u64; N] {
+        let global = |q: &Pipe| match q {
+            Pipe::Var(Slot::Global(i)) => crate::lang::vars::get(*i),
+            _ => 0,
+        };
         match self {
-            KeyArg::Vars(vs) => vs.map(crate::lang::vars::get),
-            KeyArg::Other(a, lex, passes) => {
+            NumArg::Vars(Pipe::Tuple(ps)) => std::array::from_fn(|i| ps.get(i).map_or(0, |(q, _)| global(q))),
+            NumArg::Vars(q) => std::array::from_fn(|i| if i == 0 { global(q) } else { 0 }),
+            NumArg::Other(a, lex, passes, tuple) => {
                 let env = Env::with(passes, w.w, w.signed, false);
                 if let Some(l) = lex {
                     env.lex.replace(l.clone());
                 }
-                let vs = env.tuple(a, &Value::List(Vec::new())).inspect_err(fail).unwrap_or_default();
-                std::array::from_fn(|i| match vs.get(i) {
-                    Some(Value::Num(n)) => *n,
-                    _ => 0,
-                })
+                let none = Value::List(Vec::new());
+                let vs: Vec<u64> = match tuple {
+                    true => env.tuple(a, &none).inspect_err(fail).unwrap_or_default().iter().map(|v| if let Value::Num(n) = v { *n } else { 0 }).collect(),
+                    false => vec![env.value(a, &none)],
+                };
+                std::array::from_fn(|i| vs.get(i).copied().unwrap_or(0))
             }
         }
     }
@@ -608,8 +615,12 @@ impl<'a> Fns<'a> {
         for (s, (_, a)) in subs.iter_mut().zip(fns) {
             *s = Some(Sub::new(a, lex, passes));
         }
-        let key = args.iter().enumerate().find(|(i, _)| sig.param(*i).is_some_and(|p| matches!(p.ty, Ty::Tuple(_))));
-        Fns { name, subs, key: key.map(|(_, a)| KeyArg::new(a, lex, passes)) }
+        let mut nums = [None, None];
+        let ns = args.iter().enumerate().filter_map(|(i, a)| sig.param(i).filter(|p| matches!(p.ty, Ty::Num | Ty::Tuple(_))).map(|p| (a, matches!(p.ty, Ty::Tuple(_)))));
+        for (s, (a, tuple)) in nums.iter_mut().zip(ns) {
+            *s = Some(NumArg::new(a, tuple, lex, passes));
+        }
+        Fns { name, subs, nums }
     }
 
     /// `new` for a call in the run `env`.
@@ -630,9 +641,19 @@ impl<'a> Fns<'a> {
         self.subs[i].as_ref().expect("a function argument")
     }
 
-    /// The value of the memo key argument now.
+    /// The number and tuple argument `i`, counted among those parameters, now.
+    pub(crate) fn nums<const N: usize>(&self, i: usize, w: &Ctx) -> [u64; N] {
+        self.nums[i].as_ref().expect("a number or tuple argument").values(w)
+    }
+
+    /// `nums` of a number.
+    pub(crate) fn num(&self, i: usize, w: &Ctx) -> u64 {
+        self.nums::<1>(i, w)[0]
+    }
+
+    /// The memo key, the first tuple argument (`mba.memo_key`), now.
     pub(crate) fn key(&self, w: &Ctx) -> Key {
-        self.key.as_ref().expect("a memo key argument").value(w)
+        self.nums(0, w)
     }
 }
 

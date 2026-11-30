@@ -145,11 +145,11 @@ eggy1 --show-builtins
 (extern @timed (mba.memo n:text k:(num, num, num, num, num) p:[term]->[term] t:term) term)
 # p, counted as rewrite_top.
 (extern @timed (mba.rewrite_top p:[term]->[term] t:term) term)
-# Each region of the term rebuilt in clusters of the leaves its terms use, each cluster by sub.
-(extern @timed (mba.cluster_regions sub:[term]->[term] t:term) term)
+# Each region of the term rebuilt in clusters of the leaves its terms use (clustered, where its switch c is not 0), each cluster by sub.
+(extern @timed (mba.cluster_regions c:num sub:[term]->[term] t:term) term)
 # cluster_regions, counted apart.
-(extern @timed (mba.cluster_top sub:[term]->[term] t:term) term)
-# Arithmetic leaves of bitwise operations replaced by placeholders and related to the region, rebuilt by sub.
+(extern @timed (mba.cluster_top c:num sub:[term]->[term] t:term) term)
+# Arithmetic leaves of bitwise operations replaced by placeholders and related to the region, rebuilt by sub; regions wider than relate_leaves of k only in parts, where relate_parts of k is not 0.
 (extern @timed (mba.relate k:(num, num, num, num, num) sub:[term]->[term] t:term) term)
 # Subterms replaced by smaller T-function forms.
 (extern @timed (mba.tfunc t:term) term)
@@ -163,8 +163,8 @@ eggy1 --show-builtins
 (extern @timed (mba.shifted_xor t:term) term)
 # The lowbits steps for rebuilt terms only, such as cut multipliers.
 (extern @timed (mba.simplify_rebuilt t:term) term)
-# The end of a pre-pass rebuild: recombine and cut_products with sub, shifted_xor, then lowbits.
-(extern @timed (mba.finish sub:[term]->[term] t:term) term)
+# The end of a pre-pass rebuild: recombine and cut_products with sub, shifted_xor, then simplify_rebuilt, each where its switch in on is not 0.
+(extern @timed (mba.finish on:(num, num, num, num) sub:[term]->[term] t:term) term)
 # Operands 2^k*a + c of bitwise operations split into high and low parts, rebuilt by sub.
 (extern @timed (mba.halve sub:[term]->[term] t:term) term)
 # Bitwise operations with constants abstracted to variables, rebuilt by sub and put back.
@@ -177,26 +177,26 @@ eggy1 --show-builtins
 (extern @timed (mba.split_bits sub:[term]->[term] t:term) term)
 # Additions of 0 and multiplications by 1 dropped.
 (extern @timed (mba.drop_identities t:term) term)
-# One rebuild without relate: lowbits, unshift, sub, cluster_regions with sub, tfunc.
-(extern @timed (mba.rebuild sub:[term]->[term] t:term) term)
+# One rebuild without relate: lowbits, unshift, sub, cluster_regions with its switch r and the switch c of clustered, tfunc.
+(extern @timed (mba.rebuild r:num c:num sub:[term]->[term] t:term) term)
 # p on a linear region.
 (extern @timed (mba.simba p:[term]->[term] t:term) term?)
 # One bitwise term per block of at most 3 leaves of the conjunction basis.
 (extern @timed (mba.small_blocks t:term) term?)
-# Block rebuild of a wide region.
-(extern @timed (mba.wide_blocks t:term) term?)
-# Polynomial MBA: expanded over leaves rebuilt by sub, reduced and factored, its linear cofactors rebuilt by sub_region.
-(extern @timed (mba.poly_mba k:(num, num, num, num, num) sub:[term]->[term] sub_region:[term]->[term] t:term) term?)
+# Block rebuild of a wide region, where its switch on is not 0.
+(extern @timed (mba.wide_blocks on:num t:term) term?)
+# Polynomial MBA: expanded over leaves rebuilt by sub, reduced and factored, its linear cofactors rebuilt by sub_region; the masked expansion where its switch masked is not 0.
+(extern @timed (mba.poly_mba k:(num, num, num, num, num) masked:num sub:[term]->[term] sub_region:[term]->[term] t:term) term?)
 # The leaves the values do not depend on set to 0, then rebuilt by sub.
 (extern @timed (mba.drop_unused sub:[term]->[term] t:term) term?)
-# Terms grouped by the leaves they use, each group rebuilt by sub.
-(extern @timed (mba.clustered sub:[term]->[term] t:term) term?)
+# Terms grouped by the leaves they use, each group rebuilt by sub, where its switch on is not 0.
+(extern @timed (mba.clustered on:num sub:[term]->[term] t:term) term?)
 # One term peeled off and the rest rebuilt by sub_region.
 (extern @timed (mba.peel sub_region:[term]->[term] t:term) term?)
 # peel on the clustered form.
 (extern @timed (mba.peel_clustered sub_region:[term]->[term] t:term) term?)
-# Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub.
-(extern @timed (mba.semi_linear sub:[term]->[term] t:term) term?)
+# Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub; each source of forms where its switch in on is not 0.
+(extern @timed (mba.semi_linear on:(num, num, num, num, num, num, num, num, num) sub:[term]->[term] t:term) term?)
 # Rebuild from the region's values on {0,1}^n.
 (extern @timed (mba.rebuild_values t:term) term?)
 # A common multiple c*(v_1 + ... + v_k) of close coefficients pulled out.
@@ -227,7 +227,7 @@ eggy1 --show-builtins
 (extern @timed (mba.polish_factor t:term) term)
 # A shift, division or mulhi.
 (extern (mba.opaque t:term) num)
-# Some element is proved minimal (with prove_minimal on).
+# Some element is proved minimal.
 (extern (mba.minimal g:[term]) num)
 # Arithmetic or a constant directly under a bitwise operation.
 (extern (mba.mixed t:term) num)
@@ -262,6 +262,8 @@ eggy1 --show-builtins
 (mba.pipeline g:[term]) [term]
 (mba.simplify g:[term]) [term]
 (mba.memo_key) (num, num, num, num, num)
+(mba.semi_switches) (num, num, num, num, num, num, num, num, num)
+(mba.finish_switches) (num, num, num, num)
 (mba.rebuild_main g:[term]) [term]
 (mba.rebuild_plain g:[term]) [term]
 (mba.gates g:[term]) [term]

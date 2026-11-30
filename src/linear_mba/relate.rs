@@ -117,15 +117,20 @@ fn relate_uncached(t: &T, w: &Ctx, sub: &Sub, k: &Key) -> T {
     leaves(t, w, &mut lv);
     let inner: Vec<T> = lv.iter().map(|l| relate(l, w, sub, k)).collect();
     let t = crate::lowbits::replace(t, &lv, &inner);
-    relate_region(&t, w, sub).filter(|r| size(r) < size(&t)).unwrap_or(t)
+    relate_region(&t, w, sub, k).filter(|r| size(r) < size(&t)).unwrap_or(t)
 }
 
-pub(super) fn relate_region(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
+/// The most leaves of a region `relate` tries whole, from the memo key `k`.
+fn relate_leaves(k: &Key) -> usize {
+    looked(Part::RelateLeaves, k[Part::RelateLeaves as usize]) as usize
+}
+
+fn relate_region(t: &T, w: &Ctx, sub: &Sub, k: &Key) -> Option<T> {
     let mut lv = Vec::new();
     leaves(t, w, &mut lv);
-    if lv.len() > w.relate_leaves() {
-        let parts = w.relate_parts();
-        return relate_abstracted(t, w, sub).or_else(|| if parts { relate_parts(t, &lv, w, sub) } else { None });
+    if lv.len() > relate_leaves(k) {
+        let parts = looked(Part::RelateParts, k[Part::RelateParts as usize]) != 0;
+        return relate_abstracted(t, w, sub, k).or_else(|| if parts { relate_parts(t, &lv, w, sub, k) } else { None });
     }
     relate_complemented(t, &lv, w, sub)
 }
@@ -165,7 +170,7 @@ fn bit_operands(t: &T, w: &Ctx, out: &mut Vec<T>) {
 /// `L` of a bitwise operation, the terms whose leaves are all among the leaves of the terms
 /// that contain `L` and the leaves of the arithmetic leaves there (`L` included) as linear
 /// MBAs. Each part rewritten smaller replaces its terms in the region.
-fn relate_parts(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
+fn relate_parts(t: &T, lv: &[T], w: &Ctx, sub: &Sub, k: &Key) -> Option<T> {
     let (mut terms, mut konst) = region_terms(t, w);
     let leaves_of = |x: &T| {
         let mut l = Vec::new();
@@ -199,7 +204,7 @@ fn relate_parts(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
         // holds for any value they take.
         let (mut from, mut to) = (Vec::new(), Vec::new());
         let mut plv = leaves_of(&sum);
-        let abstracted = if plv.len() > w.relate_leaves() {
+        let abstracted = if plv.len() > relate_leaves(k) {
             beside(&sum, l, w, false, &mut from);
             to = (0..from.len()).map(|k| T::Var(format!("\u{4}{k}"))).collect();
             let a = crate::lowbits::replace(&sum, &from, &to);
@@ -210,7 +215,7 @@ fn relate_parts(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
         } else {
             sum.clone()
         };
-        if plv.len() > w.relate_leaves() {
+        if plv.len() > relate_leaves(k) {
             continue;
         }
         let Some(r) = relate_complemented(&abstracted, &plv, w, sub).map(|r| crate::lowbits::replace(&r, &to, &from)).filter(|r| size(r) < size(&sum)) else { continue };
@@ -255,7 +260,7 @@ fn beside(t: &T, l: &T, w: &Ctx, in_bitwise: bool, out: &mut Vec<T>) {
 /// `relate_region` on the region `t` with its bitwise subterms over leaves used nowhere else
 /// in it replaced by placeholders, as `p ^ q` in `(p ^ q) + ... - b - (~(e + b) & y) - e`,
 /// when that leaves few enough leaves.
-fn relate_abstracted(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
+fn relate_abstracted(t: &T, w: &Ctx, sub: &Sub, k: &Key) -> Option<T> {
     fn private(t: &T, root: &T, w: &Ctx, in_bitwise: bool, from: &mut Vec<T>) {
         let T::Op(op, a) = t else { return };
         let k = kind(t, w);
@@ -282,7 +287,7 @@ fn relate_abstracted(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
     let s = crate::lowbits::replace(t, &from, &to);
     let mut lv = Vec::new();
     leaves(&s, w, &mut lv);
-    if lv.len() > w.relate_leaves() {
+    if lv.len() > relate_leaves(k) {
         return None;
     }
     Some(crate::lowbits::replace(&relate_complemented(&s, &lv, w, sub)?, &to, &from))

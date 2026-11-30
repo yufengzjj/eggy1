@@ -8,13 +8,9 @@ use super::source::prelude_names;
 /// ones.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VarKind {
-    /// An `INNER` pass: 0 off, any other value (also `inf`) on.
-    Pass,
-    /// A `FLAGS` switch: 0 off, any other value (also `inf`) on.
-    Flag,
     /// An entry of `LIMITS`.
     Limit,
-    /// `semi_leaves`, `relate_leaves` and the `RUN` settings.
+    /// `semi_leaves` and the `RUN` settings.
     Setting,
     /// `rewrites`, `bit_split_budget`: a binding is at most what the outer one has left, and
     /// what is used inside is used up outside too.
@@ -26,9 +22,9 @@ pub enum VarKind {
     Global,
 }
 
-/// A variable of the runs on this thread: one the Rust code reads (an `INNER` pass, a `FLAGS`
-/// switch, a `LIMITS` entry, a `SETTINGS` entry, a `RUN` setting or the deadline, at a fixed
-/// position below `RUST_VARS`), or one only the pipelines read.
+/// A variable of the runs on this thread: one the Rust code reads (a `LIMITS` entry, a
+/// `SETTINGS` entry, a `RUN` setting or the deadline, at a fixed position below `RUST_VARS`),
+/// or one only the pipelines read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Var {
     pub name: &'static str,

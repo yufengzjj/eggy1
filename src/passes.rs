@@ -130,7 +130,7 @@ mod tests {
     use crate::lang::ast::show;
     use crate::lang::elab::parse;
     use crate::lang::vars::{INF, VarKind, bind, epoch_ns, in_scope, kind, var_index, var_names};
-    use crate::rust_vars::{DEADLINE, INNER, INNER_VARS, Limit, RESTARTS, RUST_VARS, inner_index, is_off, limit, with_off};
+    use crate::rust_vars::{DEADLINE, Limit, RESTARTS, RUST_VARS, limit, mba_var, with_vars};
 
     fn x() -> crate::lang::Value {
         crate::cand::Cand::new("(Sub (Var \"x\") (Var \"y\"))", "input")
@@ -143,7 +143,17 @@ mod tests {
 
     /// The switches `off=` sets: those of `off` to 0, the others to 1.
     fn switches_off(off: &[&str]) -> Vec<Pipe> {
-        INNER.iter().enumerate().map(|(i, n)| Pipe::assign(i, Pipe::Num(u64::from(!off.contains(n))))).collect()
+        with_mba(crate::cli::passes::switches).into_iter().map(|(i, n)| Pipe::assign(i, Pipe::Num(u64::from(!off.contains(&n))))).collect()
+    }
+
+    /// Whether the pass `name` is off on this thread: its switch `mba.use_NAME` is 0.
+    fn is_off(name: &str) -> bool {
+        mba_var(&format!("use_{name}")) == 0
+    }
+
+    /// The position of the switch `mba.use_NAME`.
+    fn switch(name: &str) -> usize {
+        crate::lang::vars::position(&format!("mba.use_{name}")).unwrap()
     }
 
     /// The value of variable `name` after the program `p`.
@@ -159,11 +169,11 @@ mod tests {
         crate::lang::run::within(&p, || {
             assert!(is_off("relate") && is_off("semi_peel_shapes"), "the program runs first");
             in_scope(|| {
-                bind(inner_index("relate"), 1);
+                bind(switch("relate"), 1);
                 let env = crate::lang::eval::Env::with(&p, 64, None, false);
                 let r = crate::lang::eval::run(&parse("(if use_relate id empty)").unwrap(), crate::lang::Value::List(vec![x()]), &env).unwrap().into_elems();
                 assert_eq!(r.len(), 1, "a run inside the program keeps the bindings of its caller");
-                bind(inner_index("tfunc"), 0);
+                bind(switch("tfunc"), 0);
             });
             assert!(!is_off("tfunc") && is_off("relate"), "a pass turned off in a scope is on again after it");
         });
@@ -209,10 +219,10 @@ mod tests {
         crate::passes::mba_names();
         let p = Passes::default();
         let all = || (0..RUST_VARS).chain(p.globals.vars.iter().copied().filter(|i| *i >= RUST_VARS));
-        let unset: Vec<&str> = crate::lang::run::within(&p, || all().filter(|&i| var(i).kind != VarKind::Pass && get(i) == INF).map(|i| var(i).name).collect());
+        let unset: Vec<&str> = crate::lang::run::within(&p, || all().filter(|&i| get(i) == INF).map(|i| var(i).name).collect());
         assert_eq!(unset, ["rewrites", "bit_split_budget", "restarts", "iter_limit", "time_limit"]);
         let (cli, _, _) = crate::cli::parse(&crate::Cli::default(), None).unwrap();
-        let unset: Vec<&str> = crate::lang::run::within(&cli, || all().filter(|&i| get(i) == INF && var(i).kind != VarKind::Pass).map(|i| var(i).name).collect());
+        let unset: Vec<&str> = crate::lang::run::within(&cli, || all().filter(|&i| get(i) == INF).map(|i| var(i).name).collect());
         assert_eq!(unset, ["rewrites", "bit_split_budget", "time_limit"], "-m and -i set restarts and iter_limit");
         assert_eq!(get(var_index("max_leaves").unwrap()), INF, "outside a run every variable is inf");
     }
@@ -224,15 +234,19 @@ mod tests {
         assert_eq!(p.undefined(), Vec::<String>::new(), "every name the Rust code reads is defined");
         let defined: Vec<&str> = p.globals.vars.iter().map(|i| var(*i).name).collect();
         assert!((0..RUST_VARS).all(|i| defined.contains(&var(i).name)));
-        assert!(INNER_VARS.iter().enumerate().all(|(i, n)| var(i).name == *n && *n == format!("use_{}", INNER[i])), "the switch of a pass is use_NAME");
         let only_pipelines: Vec<&str> = p.globals.vars.iter().filter(|i| **i >= RUST_VARS).map(|i| var(*i).name).collect();
         let pre = ["pre_unified", "pre_no_wide", "pre_split_bits", "pre_halve_first", "pre_over_products", "pre_over_const_bitwise", "pre_over_shared_bitwise", "pre_halve_input", "pre_unclustered"];
-        assert_eq!(only_pipelines, [&["extra", "printed"][..], &pre, &["unclustered_relate_leaves", "unclustered_rewrites", "unclustered_after", "unified_rewrites", "cand_bit_splits", "polish_rewrites", "polish_wins"]].concat());
+        let switches: Vec<&str> = with_mba(crate::cli::passes::switches).into_iter().map(|(_, n)| n).collect();
+        assert_eq!(switches.len(), 34);
+        let uses: Vec<String> = switches.iter().map(|n| format!("use_{n}")).collect();
+        let uses: Vec<&str> = uses.iter().map(String::as_str).collect();
+        let tail = ["unclustered_relate_leaves", "unclustered_rewrites", "unclustered_after", "unified_rewrites", "cand_bit_splits", "polish_rewrites", "polish_wins", "relate_leaves"];
+        assert_eq!(only_pipelines, [&["extra", "printed", "rerun_input", "prove_minimal", "relate_parts"][..], &uses, &pre, &tail].concat());
         let mut all = p.clone();
         all.default_globals = 0;
         assert_eq!(all.unread_globals(), Vec::<&str>::new(), "a pipeline reads each variable the Rust code does not");
         assert_eq!(Passes::parse_noting("").unwrap().1, Vec::<String>::new(), "mba.pipe gives no warnings");
-        let kinds = [("use_relate", VarKind::Pass), ("use_semi_shapes", VarKind::Pass), ("rerun_input", VarKind::Flag), ("max_leaves", VarKind::Limit), ("memo_contexts", VarKind::Limit), ("wide_blocks_cache_size", VarKind::Limit), ("semi_leaves", VarKind::Setting), ("keep", VarKind::Setting), ("rewrites", VarKind::Budget), ("bit_split_budget", VarKind::Budget), ("time_limit", VarKind::Deadline), ("extra", VarKind::Global)];
+        let kinds = [("use_relate", VarKind::Global), ("rerun_input", VarKind::Global), ("relate_leaves", VarKind::Global), ("max_leaves", VarKind::Limit), ("memo_contexts", VarKind::Limit), ("wide_blocks_cache_size", VarKind::Limit), ("semi_leaves", VarKind::Setting), ("keep", VarKind::Setting), ("rewrites", VarKind::Budget), ("bit_split_budget", VarKind::Budget), ("time_limit", VarKind::Deadline), ("extra", VarKind::Global)];
         for (n, k) in kinds {
             assert_eq!(kind(var_index(n).unwrap()), k, "{n}");
         }
@@ -329,11 +343,11 @@ mod tests {
         assert!(p.to_string().contains(" pre_unified=1 pre_no_wide=1 pre_split_bits=0"), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(parse_default(&Passes::default().polish().to_string()), Passes::default().polish());
-        let p = Passes::parse("rewrite=(memo \"rewrite\" memo_key (regions rewrite (best 1 (simba simba_steps) (poly_mba memo_key rewrite simba_steps))))").unwrap();
-        assert_eq!(p.rewrite().to_string(), "(memo \"rewrite\" memo_key (regions rewrite (best 1 (simba simba_steps) (poly_mba memo_key rewrite simba_steps))))");
+        let p = Passes::parse("rewrite=(memo \"rewrite\" memo_key (regions rewrite (best 1 (simba simba_steps) (poly_mba memo_key use_poly_masked rewrite simba_steps))))").unwrap();
+        assert_eq!(p.rewrite().to_string(), "(memo \"rewrite\" memo_key (regions rewrite (best 1 (simba simba_steps) (poly_mba memo_key use_poly_masked rewrite simba_steps))))");
         assert_eq!(parse_default(&Passes::default().simba().to_string()), Passes::default().simba());
-        let p = Passes::parse("(def (by_parts) rewrite | tfunc) simba=(best 1 (clustered by_parts) (semi_linear rewrite))").unwrap();
-        assert!(p.to_string().contains(" simba=(best 1 (clustered by_parts) (semi_linear rewrite))"), "{p}");
+        let p = Passes::parse("(def (by_parts) rewrite | tfunc) simba=(best 1 (clustered use_clustered by_parts) (semi_linear semi_switches rewrite))").unwrap();
+        assert!(p.to_string().contains(" simba=(best 1 (clustered use_clustered by_parts) (semi_linear semi_switches rewrite))"), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let p = Passes::parse("(def (twice p g) g | p | p) (def (thrice p) (twice p) | p) prepass=(thrice rewrite)").unwrap();
         assert!(p.to_string().contains(" (def (twice p g) g | p | p) (def (thrice p) (twice p) | p) "), "a parameter whose type has a type variable is written without it: {p}");
@@ -346,7 +360,7 @@ mod tests {
         assert!(crate::lang::run::within(&p, || is_off("relate") && !is_off("simba")));
         assert!(!is_off("relate"));
         in_scope(|| {
-            bind(inner_index("poly_mba"), 0);
+            bind(switch("poly_mba"), 0);
             assert!(is_off("poly_mba") && !is_off("lowbits"));
         });
         assert!(!is_off("poly_mba"));
@@ -363,8 +377,8 @@ mod tests {
         let got = crate::lang::run::within(&p, || (limit(Limit::SplitRuns), limit(Limit::PolyBuilds), limit(Limit::SplitDepth)));
         assert_eq!(got, (4, 64, 2));
         assert_eq!(limit(Limit::SplitRuns), usize::MAX);
-        let p = Passes::parse("keep=1 pipeline=lowbits | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild rewrite))) | (repeat 3 (egglog \"round\")) | polish_factor extra=0").unwrap();
-        assert_eq!(p.pipeline().to_string(), "lowbits | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild rewrite))) | (repeat 3 (egglog \"round\")) | polish_factor");
+        let p = Passes::parse("keep=1 pipeline=lowbits | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild use_cluster_regions use_clustered rewrite))) | (repeat 3 (egglog \"round\")) | polish_factor extra=0").unwrap();
+        assert_eq!(p.pipeline().to_string(), "lowbits | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild use_cluster_regions use_clustered rewrite))) | (repeat 3 (egglog \"round\")) | polish_factor");
         assert_eq!((after_entry(&p, "keep"), after_entry(&p, "extra")), (1, 0));
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let p = Passes::parse("pipeline=(repeat restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog \"later\"))) | (if !(mixed main) (tag \"t\" (polish polish_steps)) id)").unwrap();
@@ -439,12 +453,12 @@ times = extra + 1 # a new variable
         assert_eq!(p.prepass().to_string(), "rewrite | time_limit = 500 | (relate memo_key rewrite) | time_limit = (size main) - 1 * 2 | tfunc | time_limit = inf | lowbits");
         assert_eq!(p, Passes::parse(&p.prepass().to_string().replace("rewrite |", "prepass=rewrite |")).unwrap());
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        let flat = Passes::parse("(def @inline (g) (relate memo_key rewrite) | tfunc) (def @inline (h) ((relate memo_key rewrite) | tfunc)) prepass=lowbits | g | (finish rewrite) rewrite=lowbits | h | (finish rewrite)").unwrap();
-        assert_eq!((flat.prepass().to_string(), flat.rewrite().to_string()), ("lowbits | g | (finish rewrite)".into(), "lowbits | h | (finish rewrite)".into()), "@inline calls as written");
+        let flat = Passes::parse("(def @inline (g) (relate memo_key rewrite) | tfunc) (def @inline (h) ((relate memo_key rewrite) | tfunc)) prepass=lowbits | g | (finish finish_switches rewrite) rewrite=lowbits | h | (finish finish_switches rewrite)").unwrap();
+        assert_eq!((flat.prepass().to_string(), flat.rewrite().to_string()), ("lowbits | g | (finish finish_switches rewrite)".into(), "lowbits | h | (finish finish_switches rewrite)".into()), "@inline calls as written");
         let p = Passes::parse("prepass=use_relate = 0 | use_tfunc = 0 | rewrite time_limit=500").unwrap();
         assert_eq!(p.prepass().to_string(), "use_relate = 0 | use_tfunc = 0 | rewrite");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        with_off(&["relate"], || {
+        with_vars(&[("use_relate", 0)], || {
             assert!(is_off("relate") && crate::lang::run::within(&Passes::default(), || !is_off("relate")), "a program defines the switches anew");
         });
         assert!(!is_off("relate"));

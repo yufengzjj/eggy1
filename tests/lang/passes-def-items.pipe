@@ -137,7 +137,7 @@
 # ---
 (import "mba")
 (def (f) rewrite | (relate memo_key rewrite))
-(def (mba.simba_steps) (clustered f))
+(def (mba.simba_steps) (clustered use_clustered f))
 
 # ---
 (import "mba")

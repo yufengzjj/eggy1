@@ -58,13 +58,13 @@ fn switches_reach_the_runs_started_inside() {
     let passes = Passes::default();
     let env = Env::with(&passes, 32, None, false);
     let step = |p: &str| run_on(&parse_default(p), vec![Cand::new("(Var \"x\")", "input")], &env).unwrap();
-    use crate::rust_vars::is_off;
+    let is_off = |name: &str| crate::rust_vars::mba_var(&format!("use_{name}")) == 0;
     crate::rust_vars::in_default_run(|| {
         step("use_tfunc = 0");
         assert!(is_off("tfunc"), "an assignment alone binds in the enclosing scope");
         assert_eq!(step("(filter !use_tfunc)").len(), 1, "the steps after it read it");
         assert!(crate::lang::run::within(&passes, || !is_off("relate") && !is_off("tfunc")), "a program started here defines them as mba.pipe does");
-        crate::rust_vars::with_off(&["relate"], || {
+        crate::rust_vars::with_vars(&[("use_relate", 0)], || {
             assert!(is_off("relate"));
             step("use_relate = 1");
             assert!(!is_off("relate"));

@@ -21,7 +21,7 @@
 | `NAME=VALUE` | 程序的一项定义 `M.NAME = VALUE`，`M` 是 `mba` 或语言里有这个变量的那个模块（`max_leaves=7` 是 `mba.max_leaves = 7`；`NAME` 也可以写全名，`mba.max_leaves=7`；都没有时是程序自己的变量 `NAME = VALUE`，名字是函数时报错）：在原来定义的位置替换它（《[管线语言](lang/README.md)》 第 1.1 节），所以 `mba.pipe` 里读它的定义（`semi_leaves = max_leaves`）读到这个值。值同管线里的写法，可以是表达式，在那个位置求值，所以不能读它自己定义的名字或在那个位置之后才定义的名字（`iter_limit=iter_limit*2` 报 `iter_limit = iter_limit * 2 reads iter_limit, the name it defines`）。写错名字是一个新的变量，警告 `kep is defined and never read; did you mean keep?`。项里的空格只在后一段不像新的一项（不以 `KEY=` 开头）时才接在这一项里：`keep=keep + 1` 是一项（`Display` 就这样写），`keep=keep +1` 也是；要稳妥就不写空格 |
 | `time_limit=MS` | 写成 `time.time_limit = clock + (MS)`：从这一项执行时起 `MS` 毫秒（《[变量与作用域](lang/variables.md)》 第 3 节）；`time_limit=inf` 是 `clock + (inf)`，即不限。`--show-passes` 写回成 `time_limit=MS` |
 | `NAME = VALUE` | `=` 两边有空格：源文件的写法（第 3 节），原样成为程序的一项：不带模块时定义程序（模块 `program`）自己的变量，替换 `mba` 的变量要写 `mba.NAME = VALUE`。`--show-passes` 用它写出 `file=PATH` 定义的变量（用全名，`a.times = ...`） |
-| `off=a,b`、`off+=a`、`off-=a` | 对 pass 开关 `use_NAME`（《[化简库的变量](lang-lib/variables.md)》 第 1 节）的赋值，名字写 pass 名：`off+=a` 是 `mba.use_a = 0`，`off-=a` 是 `mba.use_a = 1`，`off=a,b` 按内部 pass 的顺序给每个开关赋值，`use_a`、`use_b` 是 0，其余是 1。`--show-passes` 把这样一串赋值写回成 `off=`、`off+=`、`off-=` |
+| `off=a,b`、`off+=a`、`off-=a` | 对 pass 开关 `use_NAME`（《[化简库的变量](lang-lib/variables.md)》 第 1 节）的赋值，名字写 pass 名：`off+=a` 是 `mba.use_a = 0`，`off-=a` 是 `mba.use_a = 1`，`off=a,b` 按 `mba.pipe` 定义的顺序给模块 `mba` 里每个名字以 `use_` 开头的变量赋值，`use_a`、`use_b` 是 0，其余是 1。`--show-passes` 把这样一串赋值写回成 `off=`、`off+=`、`off-=` |
 | `pipeline=P`、`prepass=P`、`polish=P`、`rewrite=P`、`simba=P` | 重新定义 `mba.pipe` 的这个函数：`(def (mba.pipeline) P)`、`(def (mba.prepass_steps) P)`、`(def (mba.polish_steps) P)`、`(def (mba.rewrite) P)`、`(def (mba.simba_steps) P)` 的简写（《[化简库的内置函数](lang-lib/builtins.md)》 第 1 节）；`rewrite=P` 不带缓存，要缓存写 `rewrite=(memo "rewrite" memo_key P)` |
 | `polish=a,b,...` | 全是 polish pass 名时：依次尝试这些 `polish_NAME`，变小才保留，有一个变小就重来，至多保留 `polish_wins` 次（`repeat_smaller`） |
 | `(def [@inline] [@timed] (NAME PARAM ...) P)` | 定义函数（《[函数定义](lang/functions.md)》）：不带模块的 `NAME` 是程序自己的函数，`(def (mba.NAME) P)` 重新定义 `mba` 的。`mba.pipe` 定义的函数（`first_round`、`later`、`gates`、`rebuild_main`……）也能用 |
@@ -48,7 +48,7 @@ use_relate = 1
 max_leaves = 6
 semi_leaves = max_leaves
 rewrites = inf
-(def @inline (later seen:[term]->[term]) main | (prepass prepass_steps) | seen | (if minimal take_minimal (egglog "later")) | seen)
+(def @inline (later seen:[term]->[term]) main | (prepass prepass_steps) | seen | (if (prove_minimal && minimal) take_minimal (egglog "later")) | seen)
 (def (pipeline)
   input = id
   | ...)
@@ -63,7 +63,7 @@ rewrites = inf
 | `file=PATH` | `(import "PATH")` |
 | `pipeline=P`、`prepass=P`…… | `(def (mba.pipeline) P)`、`(def (mba.prepass_steps) P)` 等（《[化简库的内置函数](lang-lib/builtins.md)》 第 1 节） |
 | `polish=a,b` | `(def (mba.polish_steps) ...)`，函数体同 `mba.pipe` 的写法 |
-| `off=a,b` | 按内部 pass 的顺序给每个 `use_NAME` 定义：`mba.use_a = 0`、`mba.use_b = 0`，其余 `= 1` |
+| `off=a,b` | 按定义的顺序给每个 `use_NAME` 定义：`mba.use_a = 0`、`mba.use_b = 0`，其余 `= 1` |
 | `off+=a`、`off-=a` | `mba.use_a = 0`、`mba.use_a = 1` |
 | `pre=a,b` | 按定义的顺序给每个 `pre_NAME` 定义：`mba.pre_a = 1`、`mba.pre_b = 1`，其余 `= 0` |
 | `pre+=a`、`pre-=a` | `mba.pre_a = 1`、`mba.pre_a = 0` |

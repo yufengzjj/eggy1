@@ -22,8 +22,8 @@ pipeline=pre_of = empty
 prepass=(scope
   (t0 = id
   | gates
-  | lowbits
-  | unshift
+  | (if use_lowbits lowbits id)
+  | (if use_unshift unshift id)
   | t = id
   | before = rewrites
   | after = before
@@ -32,17 +32,17 @@ prepass=(scope
           ((cand 1 "first" rebuild_main) | after = rewrites)
           (cand pre_unified "unified"
             (t
-            | unify_operands
+            | (if use_unify_operands unify_operands id)
             | (filter !(same (main t)))
             | (rewrites = unified_rewrites
               | (first
-                  tfunc_whole
+                  (if use_tfunc_whole tfunc_whole id)
                   (rewrite
                   | within
-                  | (cluster_regions rewrite)
-                  | (relate memo_key rewrite)
+                  | (if use_cluster_regions (cluster_regions use_clustered rewrite) id)
+                  | (if use_relate (relate memo_key rewrite) id)
                   | within
-                  | tfunc)))))))
+                  | (if use_tfunc tfunc id))))))))
   | n = empty
   | (b, used_b) = (used
         (r
@@ -59,31 +59,33 @@ prepass=(scope
               (n
               | (use_wide_blocks = 0
                 | (union
-                    (over_const_bitwise (rebuild rewrite))
-                    (over_shared_bitwise (rebuild rewrite))))
+                    (over_const_bitwise (rebuild use_cluster_regions use_clustered rewrite))
+                    (over_shared_bitwise (rebuild use_cluster_regions use_clustered rewrite))))
               | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4))))
             (cand pre_split_bits "split_bits"
               (if (fits_split main)
-                ((split_bits (rebuild rewrite)) | (filter !(same (main r))))
+                ((split_bits (rebuild use_cluster_regions use_clustered rewrite))
+                | (filter !(same (main r))))
                 empty))
             (cand pre_halve_first "halve_first"
               ((halve rewrite) | (filter !(same (main r))) | rebuild_plain))
             (cand pre_over_products "over_products"
-              ((over_products (rebuild rewrite)) | (filter !(same (main r))))))
+              ((over_products (rebuild use_cluster_regions use_clustered rewrite))
+              | (filter !(same (main r))))))
         | distinct
-        | (finish rewrite)
+        | (finish finish_switches rewrite)
         | f = id
         | a = (r
             | (union
                 (cand pre_over_const_bitwise "over_const_bitwise"
-                  ((over_const_bitwise (rebuild rewrite))
+                  ((over_const_bitwise (rebuild use_cluster_regions use_clustered rewrite))
                   | (filter !(same (main r)))
-                  | (finish rewrite)
+                  | (finish finish_switches rewrite)
                   | (filter (size <= (size (main f)) * 3 / 4))))
                 (cand pre_over_shared_bitwise "over_shared_bitwise"
-                  ((over_shared_bitwise (rebuild rewrite))
+                  ((over_shared_bitwise (rebuild use_cluster_regions use_clustered rewrite))
                   | (filter !(same (main r)))
-                  | (finish rewrite)
+                  | (finish finish_switches rewrite)
                   | (filter (size <= (size (main f)) * 3 / 4))))))
         | h = (r
             | (cand pre_halve_input "halve_input"
@@ -91,7 +93,7 @@ prepass=(scope
                 | (if (tiny main)
                     empty
                     (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain))))
-            | (finish rewrite))
+            | (finish finish_switches rewrite))
         | (union id a h)
         | distinct))
   | b
@@ -106,10 +108,10 @@ prepass=(scope
             | use_clustered = 0
             | rewrite
             | within
-            | (relate memo_key rewrite)
+            | (if use_relate (relate memo_key rewrite) id)
             | within
-            | tfunc
-            | (finish rewrite)
+            | (if use_tfunc tfunc id)
+            | (finish finish_switches rewrite)
             | drop_identities)
             empty))
         empty))
@@ -133,7 +135,12 @@ rewrite=(memo "rewrite" memo_key
   (again
     rewrite
     (best 1
-      (regions rewrite (best 1 (simba simba_steps) small_blocks wide_blocks))
-      (poly_mba memo_key rewrite cofactor_steps))))
-simba=(region_steps one_wide_term)
+      (regions
+        rewrite
+        (best 1
+          (if use_simba (simba simba_steps) empty)
+          (if use_small_blocks small_blocks empty)
+          (wide_blocks use_wide_blocks)))
+      (if use_poly_mba (poly_mba memo_key use_poly_masked rewrite cofactor_steps) empty))))
+simba=(region_steps (if use_one_wide_term one_wide_term empty))
 ==== stderr

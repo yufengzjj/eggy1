@@ -11,8 +11,9 @@ use super::*;
 /// Also tries `t - a·v`, added back as a term, for the leaf `v` and small `a`
 /// that leave no more groups and the smallest table values: in
 /// `((x ^ K) | C) + x` the bits of the bitwise term have tables 0, ±1, but the
-/// `+ x` makes them 0, 1, 2.
-pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
+/// `+ x` makes them 0, 1, 2. Each source of forms runs where its switch in `on` (in the order
+/// of `mba.semi_switches`) is not 0.
+pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub, on: &[u64; 9]) -> Option<T> {
     if lv.len() > w.semi_leaves() {
         return None;
     }
@@ -42,8 +43,9 @@ pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
     // and the memoized searches repeat across regions with other leaves.
     let lv: &[T] = &real.iter().enumerate().map(|(i, l)| T::Op(Op::Slot(i as u32, size(l) as u32), Vec::new())).collect::<Vec<_>>();
     use crate::stats::optional;
+    let on: [bool; 9] = on.map(|v| v != 0);
     let mut cands = Vec::new();
-    optional("semi_grouped", || semi_linear_candidates(&groups, lv, e0, w, &mut cands));
+    optional(on[0], "semi_grouped", || semi_linear_candidates(&groups, lv, e0, w, &mut cands));
     let mut from = vec![(cands.len(), "semi_grouped")];
     let mut peels = Vec::new();
     let mut best: Option<((u64, u64), usize)> = None;
@@ -63,7 +65,7 @@ pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
     if let Some((_, k)) = best {
         let (i, a, e0, gs) = &peels[k];
         let mut sub = Vec::new();
-        optional("semi_peel_grouped", || semi_linear_candidates(gs, lv, *e0, w, &mut sub));
+        optional(on[1], "semi_peel_grouped", || semi_linear_candidates(gs, lv, *e0, w, &mut sub));
         cands.extend(sub.into_iter().map(|c| add(c, *i, *a)));
     }
     from.push((cands.len(), "semi_peel_grouped"));
@@ -75,29 +77,29 @@ pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
         limit
     };
     let limit = smallest(&cands);
-    optional("semi_shapes", || shape_candidates(&groups, lv, e0, w, limit, &mut cands));
+    optional(on[2], "semi_shapes", || shape_candidates(&groups, lv, e0, w, limit, &mut cands));
     from.push((cands.len(), "semi_shapes"));
     let limit = smallest(&cands);
-    optional("semi_pairs", || pair_candidates(&groups, lv, e0, w, limit, &mut cands));
+    optional(on[3], "semi_pairs", || pair_candidates(&groups, lv, e0, w, limit, &mut cands));
     from.push((cands.len(), "semi_pairs"));
     for (i, a, e0, gs) in &peels {
         let limit = smallest(&cands);
         let extra = size(&add(T::Num(1), *i, *a)) - 1;
         if limit > extra {
             let mut sub = Vec::new();
-            optional("semi_peel_shapes", || shape_candidates(gs, lv, *e0, w, limit - extra, &mut sub));
+            optional(on[4], "semi_peel_shapes", || shape_candidates(gs, lv, *e0, w, limit - extra, &mut sub));
             cands.extend(sub.into_iter().map(|c| add(c, *i, *a)));
         }
     }
     from.push((cands.len(), "semi_peel_shapes"));
     let limit = smallest(&cands);
-    cands.extend(optional("semi_split", || semi_split(&groups, lv, e0, w, limit)));
+    cands.extend(optional(on[5], "semi_split", || semi_split(&groups, lv, e0, w, limit)));
     from.push((cands.len(), "semi_split"));
     let limit = smallest(&cands);
-    cands.extend(optional("semi_scaled", || scaled(&groups, lv, e0, w, limit)));
+    cands.extend(optional(on[6], "semi_scaled", || scaled(&groups, lv, e0, w, limit)));
     from.push((cands.len(), "semi_scaled"));
     let limit = smallest(&cands);
-    cands.extend(optional("semi_bit_split", || bit_split(&groups, lv, arith, e0, w, limit, sub)));
+    cands.extend(optional(on[7], "semi_bit_split", || bit_split(&groups, lv, arith, e0, w, limit, sub)));
     from.push((cands.len(), "semi_bit_split"));
     // Masks that differ only in bits that cannot matter tie on size; keep the short one.
     let i = (0..cands.len()).min_by_key(|&i| (size(&cands[i]), const_bits(&cands[i])))?;
@@ -107,7 +109,8 @@ pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
         (source(i), next)
     });
     let best = cands.swap_remove(i);
-    let r = fill_slots(&crate::stats::pass("semi_short_consts", &best, || short_consts(best.clone(), lv, w)), &real);
+    let best = if on[8] { crate::stats::pass("semi_short_consts", &best, || short_consts(best.clone(), lv, w)) } else { best };
+    let r = fill_slots(&best, &real);
     if let Some((name, next)) = won {
         crate::stats::won(name, next, &r);
     }

@@ -10,7 +10,6 @@ use crate::lang::source::{is_name, top_assignment};
 use crate::lang::vars::{var, var_names};
 use crate::passes::{DEFAULT, Passes};
 use crate::schedule::{RULESETS, STEPS, Step};
-use crate::rust_vars::INNER;
 use std::fmt;
 
 /// The items `NAME=P` that define a function of `mba.pipe` without parameters again, `(def
@@ -30,6 +29,15 @@ fn variable(key: &str) -> Result<String, String> {
         None if found.is_empty() => Ok(key.to_string()),
         None => Err(format!("{key} names a function or a definition, not a variable")),
     }
+}
+
+/// The switches `mba.use_NAME` of the passes, by position and `NAME`, in the order `mba.pipe`
+/// defines them.
+pub(crate) fn switches() -> Vec<(usize, &'static str)> {
+    let mut out: Vec<(usize, &str)> = var_names().into_iter().filter_map(|n| Some((crate::lang::vars::position(&format!("mba.{n}"))?, n.strip_prefix("use_")?))).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// A change of the egglog schedule a `schedule` item makes.
@@ -152,9 +160,10 @@ fn translate_items(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
         }
         // `off=a,b` sets the switches `use_a`, `use_b` to 0 and the other `use_*` to 1.
         if key == "off" {
-            let ns = names(&INNER)?;
+            let all: Vec<&'static str> = switches().into_iter().map(|(_, n)| n).collect();
+            let ns = names(&all)?;
             let set: Vec<(&str, bool)> = match op {
-                "=" => INNER.iter().map(|n| (*n, !ns.contains(n))).collect(),
+                "=" => all.iter().map(|n| (*n, !ns.contains(n))).collect(),
                 _ => ns.iter().map(|n| (*n, op == "-=")).collect(),
             };
             for (n, on) in set {
@@ -223,7 +232,7 @@ pub fn polish(names: &[&str]) -> String {
     let step = |n: &&str| {
         let call = match *n {
             "join_constants" | "join_linear" | "recombine" => format!("(polish_{n} rewrite)"),
-            "over_const_bitwise" | "over_shared_bitwise" | "over_products" | "shift_cases" => format!("(polish_{n} (rebuild rewrite))"),
+            "over_const_bitwise" | "over_shared_bitwise" | "over_products" | "shift_cases" => format!("(polish_{n} (rebuild use_cluster_regions use_clustered rewrite))"),
             _ => format!("polish_{n}"),
         };
         let run = format!("{call} | drop_identities");
@@ -269,6 +278,7 @@ impl Passes {
         write!(f, "schedule={}", steps.join(","))?;
         let spec: Vec<&Pipe> = self.program[self.shown_from..].iter().map(|t| &t.pipe).collect();
         let mut imports = self.imports.iter().filter(|m| m.steps.start >= self.shown_from).peekable();
+        let sw = switches();
         let mut i = 0;
         while i < spec.len() {
             if let Some(m) = imports.next_if(|m| m.steps.start <= self.shown_from + i) {
@@ -279,22 +289,22 @@ impl Passes {
             // The switches `off=`, `off+=` and `off-=` set: every `use_*` in order, or a run of
             // them set to 0 or to 1.
             let switch = |k: usize| match spec.get(k) {
-                Some(Pipe::Bind(Slot::Global(v), val)) if *v < INNER.len() && !self.defines.contains(&(self.shown_from + k)) => match **val {
-                    Pipe::Num(on @ (0 | 1)) => Some((*v, on == 1)),
+                Some(Pipe::Bind(Slot::Global(v), val)) if !self.defines.contains(&(self.shown_from + k)) => match (sw.iter().position(|(p, _)| p == v), &**val) {
+                    (Some(j), Pipe::Num(on @ (0 | 1))) => Some((j, *on == 1)),
                     _ => None,
                 },
                 _ => None,
             };
-            if (0..INNER.len()).all(|j| switch(i + j).is_some_and(|(v, _)| v == j)) {
-                let off: Vec<&str> = (0..INNER.len()).filter(|j| switch(i + j).is_some_and(|(_, on)| !on)).map(|j| INNER[j]).collect();
+            if !sw.is_empty() && (0..sw.len()).all(|j| switch(i + j).is_some_and(|(v, _)| v == j)) {
+                let off: Vec<&str> = (0..sw.len()).filter(|j| switch(i + j).is_some_and(|(_, on)| !on)).map(|j| sw[j].1).collect();
                 write!(f, " off={}", off.join(","))?;
-                i += INNER.len();
+                i += sw.len();
                 continue;
             }
             if let Some((_, on)) = switch(i) {
                 let mut ns = Vec::new();
                 while let Some((v, _)) = switch(i).filter(|(_, o)| *o == on) {
-                    ns.push(INNER[v]);
+                    ns.push(sw[v].1);
                     i += 1;
                 }
                 write!(f, " off{}={}", if on { "-" } else { "+" }, ns.join(","))?;

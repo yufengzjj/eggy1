@@ -7,7 +7,7 @@
 # (`mba.max_leaves = 5`). A `def` without parameters can be called before its definition in
 # this file, and a later item of a program may define it again (`(def (mba.prepass_steps) P)`,
 # `--passes prepass=P`), which every call then runs. How the Rust code uses a variable it reads
-# (a switch, a budget, a cache size) is in its list of them (`rust_vars`).
+# (a limit, a budget, a cache size) is in its list of them (`rust_vars`).
 
 # Settings of the simplification.
 keep = 2
@@ -21,7 +21,9 @@ relate_parts = 1
 
 # The switches `use_NAME` of the passes over one term and of steps inside them (the sources of
 # `semi_linear`'s forms, `poly_mba`'s masked expansion), which `--passes off=NAME` sets to 0:
-# a pass turned off gives its input in a chain and no form among alternatives.
+# a pass turned off gives its input in a chain and no form among alternatives. The pipelines
+# below test them, `(if use_NAME NAME id)` and `(if use_NAME NAME empty)`, or give them to the
+# built-ins that run the steps they switch.
 use_lowbits = 1
 use_unshift = 1
 use_tfunc_whole = 1
@@ -255,7 +257,7 @@ minimal_max_size_8bit = 5
 
 # A later round: the pre-pass rebuilds (`rebuilt`), then their extraction, or the one proved
 # minimal; `seen` after each.
-(def (later rebuilt:[term]->[term] seen:[term]->[term]) rebuilt | seen | (if minimal take_minimal (egglog "later")) | seen)
+(def (later rebuilt:[term]->[term] seen:[term]->[term]) rebuilt | seen | (if (prove_minimal && minimal) take_minimal (egglog "later")) | seen)
 
 # The first round. Saturating a large input is most of the run time and rarely beats its
 # rebuild, so the input joins only inputs with shifts, division or mulhi whose rebuild
@@ -264,9 +266,9 @@ minimal_max_size_8bit = 5
 (def (first_round rebuilt:[term]->[term] seen:[term]->[term])
   r = rebuilt
   | (if ((opaque main) && (size (main r)) > tiny_size)
-      ((union id (r | seen)) | distinct | (if minimal take_minimal (egglog "first")) | seen)
-      (retry (rerun_input && (mixed main) && !minimal)
-        (r | seen | (if minimal take_minimal (egglog "first")) | seen)
+      ((union id (r | seen)) | distinct | (if (prove_minimal && minimal) take_minimal (egglog "first")) | seen)
+      (retry (rerun_input && (mixed main) && !(prove_minimal && minimal))
+        (r | seen | (if (prove_minimal && minimal) take_minimal (egglog "first")) | seen)
         ((union id (r | seen)) | distinct | (egglog "rerun_input") | seen))))
 
 # The list with the term of `low` put first where it is strictly smaller than the first.
@@ -309,15 +311,27 @@ minimal_max_size_8bit = 5
 (def (simplify g:[term]) g | check_limits | pipeline | (if !(any 1) g id) | settle)
 
 # The variables the passes inside `rewrite` and `relate` read that a pipeline changes within a
-# scope: a memoized result is reused where those it read have the same values. The Rust code
-# reads them by position.
+# scope: a memoized result is reused where those it read have the same values. The passes know
+# them by their position here.
 (def (memo_key) (semi_leaves, use_clustered, use_wide_blocks, relate_leaves, relate_parts))
+
+# The switches of the sources of `semi_linear`'s forms and of the steps of `finish`, in the
+# order the Rust code reads them.
+(def (semi_switches) (use_semi_grouped, use_semi_peel_grouped, use_semi_shapes, use_semi_pairs, use_semi_peel_shapes, use_semi_split, use_semi_scaled, use_semi_bit_split, use_semi_short_consts))
+(def (finish_switches) (use_recombine, use_cut_products, use_shifted_xor, use_simplify_rebuilt))
 
 # A rebuild of a term: the whole term replaced by a T-function lookup, or its
 # regions rewritten, clustered, related and its subterms replaced (`~(y - 1)` replaced
 # before the rebuild would become `-y`, a leaf the rebuild no longer relates to `y - 1`).
-(def @inline (rebuild_main) (first tfunc_whole ((rewrite_top rewrite) | (cluster_top rewrite) | (relate memo_key rewrite) | tfunc)))
-(def @inline (rebuild_plain) (first tfunc_whole ((rewrite_top rewrite) | (cluster_top rewrite) | tfunc)))
+(def @inline (rebuild_main)
+  (first (if use_tfunc_whole tfunc_whole id)
+    ((rewrite_top rewrite)
+     | (if use_cluster_regions (cluster_top use_clustered rewrite) id)
+     | (if use_relate (relate memo_key rewrite) id)
+     | (if use_tfunc tfunc id))))
+(def @inline (rebuild_plain)
+  (first (if use_tfunc_whole tfunc_whole id)
+    ((rewrite_top rewrite) | (if use_cluster_regions (cluster_top use_clustered rewrite) id) | (if use_tfunc tfunc id))))
 
 # The passes the pre-pass turns off for inputs where paired `off=` runs without them lost
 # nothing: `poly_mba` without products of non-constant factors, `lowbits` without those,
@@ -337,7 +351,7 @@ minimal_max_size_8bit = 5
 # `used_r` and `used_b` the passes that gave kept forms for `r` and for the rest of `b`.
 (def (prepass_steps)
   (scope
-    (t0 = id | gates | lowbits | unshift | t = id
+    (t0 = id | gates | (if use_lowbits lowbits id) | (if use_unshift unshift id) | t = id
     | before = rewrites
     | after = before
     # Unified operands let the regions around them share leaves, but the rebuild of the
@@ -346,9 +360,13 @@ minimal_max_size_8bit = 5
         (best 1
           ((cand 1 "first" rebuild_main) | after = rewrites)
           (cand pre_unified "unified"
-            (t | unify_operands | (filter !(same (main t)))
+            (t | (if use_unify_operands unify_operands id) | (filter !(same (main t)))
             | (rewrites = unified_rewrites
-               | (first tfunc_whole (rewrite | within | (cluster_regions rewrite) | (relate memo_key rewrite) | within | tfunc)))))))
+               | (first (if use_tfunc_whole tfunc_whole id)
+                   (rewrite | within
+                    | (if use_cluster_regions (cluster_regions use_clustered rewrite) id)
+                    | (if use_relate (relate memo_key rewrite) id)
+                    | within | (if use_tfunc tfunc id))))))))
     | n = empty
     | (b, used_b) = (used
         (r
@@ -362,26 +380,26 @@ minimal_max_size_8bit = 5
                 empty))
             (cand 1 "no_wide_abstracted"
               (n
-              | (use_wide_blocks = 0 | (union (over_const_bitwise (rebuild rewrite)) (over_shared_bitwise (rebuild rewrite))))
+              | (use_wide_blocks = 0 | (union (over_const_bitwise (rebuild use_cluster_regions use_clustered rewrite)) (over_shared_bitwise (rebuild use_cluster_regions use_clustered rewrite))))
               | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4))))
-            (cand pre_split_bits "split_bits" (if (fits_split main) ((split_bits (rebuild rewrite)) | (filter !(same (main r)))) empty))
+            (cand pre_split_bits "split_bits" (if (fits_split main) ((split_bits (rebuild use_cluster_regions use_clustered rewrite)) | (filter !(same (main r)))) empty))
             (cand pre_halve_first "halve_first" ((halve rewrite) | (filter !(same (main r))) | rebuild_plain))
-            (cand pre_over_products "over_products" ((over_products (rebuild rewrite)) | (filter !(same (main r))))))
-        | distinct | (finish rewrite) | f = id
+            (cand pre_over_products "over_products" ((over_products (rebuild use_cluster_regions use_clustered rewrite)) | (filter !(same (main r))))))
+        | distinct | (finish finish_switches rewrite) | f = id
         # A form from abstracted subterms only a little smaller than the first rebuild, or
         # larger, made the rules finish worse at least as often as better (Ensia, LLVM Pluto).
         | a = (r
             | (union
                 (cand pre_over_const_bitwise "over_const_bitwise"
-                  ((over_const_bitwise (rebuild rewrite)) | (filter !(same (main r))) | (finish rewrite) | (filter (size <= (size (main f)) * 3 / 4))))
+                  ((over_const_bitwise (rebuild use_cluster_regions use_clustered rewrite)) | (filter !(same (main r))) | (finish finish_switches rewrite) | (filter (size <= (size (main f)) * 3 / 4))))
                 (cand pre_over_shared_bitwise "over_shared_bitwise"
-                  ((over_shared_bitwise (rebuild rewrite)) | (filter !(same (main r))) | (finish rewrite) | (filter (size <= (size (main f)) * 3 / 4))))))
+                  ((over_shared_bitwise (rebuild use_cluster_regions use_clustered rewrite)) | (filter !(same (main r))) | (finish finish_switches rewrite) | (filter (size <= (size (main f)) * 3 / 4))))))
         # Halving the whole input can give semi-linear regions that are slow to search.
         | h = (r
             | (cand pre_halve_input "halve_input"
                 (semi_leaves = 2
                  | (if (tiny main) empty (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain))))
-            | (finish rewrite))
+            | (finish finish_switches rewrite))
         | (union id a h) | distinct))
     | b | (label b)
     # A region rebuilt in clusters is smaller there but can leave the rules a worse start
@@ -395,7 +413,8 @@ minimal_max_size_8bit = 5
                 | relate_parts = 0
                 | rewrites = unclustered_rewrites
                 | use_clustered = 0
-                | rewrite | within | (relate memo_key rewrite) | within | tfunc | (finish rewrite) | drop_identities)
+                | rewrite | within | (if use_relate (relate memo_key rewrite) id) | within | (if use_tfunc tfunc id)
+                | (finish finish_switches rewrite) | drop_identities)
                empty))
           empty))
     # An equal-size one can take the extraction from the first rebuild with nothing gained.
@@ -420,11 +439,11 @@ minimal_max_size_8bit = 5
         ((smaller "polish_push_not" (polish_push_not | drop_identities))
         | (smaller "polish_join_constants" ((polish_join_constants rewrite) | drop_identities))
         | (smaller "polish_join_linear" (semi_leaves = 2 | (polish_join_linear rewrite) | drop_identities))
-        | (smaller "polish_over_const_bitwise" ((polish_over_const_bitwise (rebuild rewrite)) | drop_identities))
-        | (smaller "polish_over_shared_bitwise" ((polish_over_shared_bitwise (rebuild rewrite)) | drop_identities))
-        | (smaller "polish_over_products" ((polish_over_products (rebuild rewrite)) | drop_identities))
+        | (smaller "polish_over_const_bitwise" ((polish_over_const_bitwise (rebuild use_cluster_regions use_clustered rewrite)) | drop_identities))
+        | (smaller "polish_over_shared_bitwise" ((polish_over_shared_bitwise (rebuild use_cluster_regions use_clustered rewrite)) | drop_identities))
+        | (smaller "polish_over_products" ((polish_over_products (rebuild use_cluster_regions use_clustered rewrite)) | drop_identities))
         | (smaller "polish_recombine" ((polish_recombine rewrite) | drop_identities))
-        | (smaller "polish_shift_cases" ((polish_shift_cases (rebuild rewrite)) | drop_identities))
+        | (smaller "polish_shift_cases" ((polish_shift_cases (rebuild use_cluster_regions use_clustered rewrite)) | drop_identities))
         | (smaller "polish_decompose" (polish_decompose | drop_identities))
         | (smaller "polish_factor" (polish_factor | drop_identities)))))))
 
@@ -432,7 +451,14 @@ minimal_max_size_8bit = 5
 # region rebuilt by the smallest of `simba`, `small_blocks` and `wide_blocks`, or else its
 # operands rewritten; `poly_mba` taken instead when strictly smaller, its linear cofactors
 # rebuilt by `cofactor_steps`.
-(def (rewrite g:[term]) g | (memo "rewrite" memo_key (again rewrite (best 1 (regions rewrite (best 1 (simba simba_steps) small_blocks wide_blocks)) (poly_mba memo_key rewrite cofactor_steps)))))
+(def (rewrite g:[term])
+  g
+  | (memo "rewrite" memo_key
+      (again rewrite
+        (best 1
+          (regions rewrite
+            (best 1 (if use_simba (simba simba_steps) empty) (if use_small_blocks small_blocks empty) (wide_blocks use_wide_blocks)))
+          (if use_poly_mba (poly_mba memo_key use_poly_masked rewrite cofactor_steps) empty)))))
 
 
 # The methods of `simba` on a linear region, `wide_term` beside the rebuilds from its values.
@@ -445,21 +471,27 @@ minimal_max_size_8bit = 5
   g | (if (no_leaves main) empty
     (if (wide main)
       (in = id
-       | d = (drop_unused rewrite)
-       | c = (clustered rewrite)
+       | d = (if use_drop_unused (drop_unused rewrite) empty)
+       | c = (clustered use_clustered rewrite)
        | (best 1 d c
            (d
             | (if (any 1) empty
-                (in | (first (peel simba_steps) (c | (peel_clustered simba_steps))) | (filter !(same (main in))))))))
+                (in
+                 | (first (if use_peel (peel simba_steps) empty) (c | (if use_peel_clustered (peel_clustered simba_steps) empty)))
+                 | (filter !(same (main in))))))))
       (in = id
        | (if (const_bitwise main)
-           (best 1 (semi_linear rewrite))
-           (best 1 rebuild_values common_multiple related_leaves wide_term))
+           (best 1 (if use_semi_linear (semi_linear semi_switches rewrite) empty))
+           (best 1
+             (if use_rebuild_values rebuild_values empty)
+             (if use_common_multiple common_multiple empty)
+             (if use_related_leaves related_leaves empty)
+             wide_term))
        | (filter (size < (size (main in))))))))
 
 # The rebuild of one linear region, the `simba` pass, with `one_wide_term` among the
 # rebuilds from its values.
-(def (simba_steps g:[term]) g | (region_steps one_wide_term))
+(def (simba_steps g:[term]) g | (region_steps (if use_one_wide_term one_wide_term empty)))
 
 # The rebuild of a linear cofactor of `poly_mba`: `simba_steps` without `one_wide_term`,
 # which costs more there than it gains.
@@ -533,13 +565,13 @@ minimal_max_size_8bit = 5
 # p, counted as rewrite_top.
 (extern @timed (rewrite_top p:[term]->[term] t:term) term)
 
-# Each region of the term rebuilt in clusters of the leaves its terms use, each cluster by sub.
-(extern @timed (cluster_regions sub:[term]->[term] t:term) term)
+# Each region of the term rebuilt in clusters of the leaves its terms use (clustered, where its switch c is not 0), each cluster by sub.
+(extern @timed (cluster_regions c:num sub:[term]->[term] t:term) term)
 
 # cluster_regions, counted apart.
-(extern @timed (cluster_top sub:[term]->[term] t:term) term)
+(extern @timed (cluster_top c:num sub:[term]->[term] t:term) term)
 
-# Arithmetic leaves of bitwise operations replaced by placeholders and related to the region, rebuilt by sub.
+# Arithmetic leaves of bitwise operations replaced by placeholders and related to the region, rebuilt by sub; regions wider than relate_leaves of k only in parts, where relate_parts of k is not 0.
 (extern @timed (relate k:(num, num, num, num, num) sub:[term]->[term] t:term) term)
 
 # Subterms replaced by smaller T-function forms.
@@ -560,8 +592,8 @@ minimal_max_size_8bit = 5
 # The lowbits steps for rebuilt terms only, such as cut multipliers.
 (extern @timed (simplify_rebuilt t:term) term)
 
-# The end of a pre-pass rebuild: recombine and cut_products with sub, shifted_xor, then lowbits.
-(extern @timed (finish sub:[term]->[term] t:term) term)
+# The end of a pre-pass rebuild: recombine and cut_products with sub, shifted_xor, then simplify_rebuilt, each where its switch in on is not 0.
+(extern @timed (finish on:(num, num, num, num) sub:[term]->[term] t:term) term)
 
 # Operands 2^k*a + c of bitwise operations split into high and low parts, rebuilt by sub.
 (extern @timed (halve sub:[term]->[term] t:term) term)
@@ -581,8 +613,8 @@ minimal_max_size_8bit = 5
 # Additions of 0 and multiplications by 1 dropped.
 (extern @timed (drop_identities t:term) term)
 
-# One rebuild without relate: lowbits, unshift, sub, cluster_regions with sub, tfunc.
-(extern @timed (rebuild sub:[term]->[term] t:term) term)
+# One rebuild without relate: lowbits, unshift, sub, cluster_regions with its switch r and the switch c of clustered, tfunc.
+(extern @timed (rebuild r:num c:num sub:[term]->[term] t:term) term)
 
 # p on a linear region.
 (extern @timed (simba p:[term]->[term] t:term) term?)
@@ -590,17 +622,17 @@ minimal_max_size_8bit = 5
 # One bitwise term per block of at most 3 leaves of the conjunction basis.
 (extern @timed (small_blocks t:term) term?)
 
-# Block rebuild of a wide region.
-(extern @timed (wide_blocks t:term) term?)
+# Block rebuild of a wide region, where its switch on is not 0.
+(extern @timed (wide_blocks on:num t:term) term?)
 
-# Polynomial MBA: expanded over leaves rebuilt by sub, reduced and factored, its linear cofactors rebuilt by sub_region.
-(extern @timed (poly_mba k:(num, num, num, num, num) sub:[term]->[term] sub_region:[term]->[term] t:term) term?)
+# Polynomial MBA: expanded over leaves rebuilt by sub, reduced and factored, its linear cofactors rebuilt by sub_region; the masked expansion where its switch masked is not 0.
+(extern @timed (poly_mba k:(num, num, num, num, num) masked:num sub:[term]->[term] sub_region:[term]->[term] t:term) term?)
 
 # The leaves the values do not depend on set to 0, then rebuilt by sub.
 (extern @timed (drop_unused sub:[term]->[term] t:term) term?)
 
-# Terms grouped by the leaves they use, each group rebuilt by sub.
-(extern @timed (clustered sub:[term]->[term] t:term) term?)
+# Terms grouped by the leaves they use, each group rebuilt by sub, where its switch on is not 0.
+(extern @timed (clustered on:num sub:[term]->[term] t:term) term?)
 
 # One term peeled off and the rest rebuilt by sub_region.
 (extern @timed (peel sub_region:[term]->[term] t:term) term?)
@@ -608,8 +640,8 @@ minimal_max_size_8bit = 5
 # peel on the clustered form.
 (extern @timed (peel_clustered sub_region:[term]->[term] t:term) term?)
 
-# Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub.
-(extern @timed (semi_linear sub:[term]->[term] t:term) term?)
+# Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub; each source of forms where its switch in on is not 0.
+(extern @timed (semi_linear on:(num, num, num, num, num, num, num, num, num) sub:[term]->[term] t:term) term?)
 
 # Rebuild from the region's values on {0,1}^n.
 (extern @timed (rebuild_values t:term) term?)
@@ -656,7 +688,7 @@ minimal_max_size_8bit = 5
 # A shift, division or mulhi.
 (extern (opaque t:term) num)
 
-# Some element is proved minimal (with prove_minimal on).
+# Some element is proved minimal.
 (extern (minimal g:[term]) num)
 
 # Arithmetic or a constant directly under a bitwise operation.

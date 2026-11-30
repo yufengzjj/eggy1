@@ -406,7 +406,8 @@ struct BlockTerm {
 /// overlap (`-2·(((h ^ g) & a) ^ f) - 2·((g | j) & (a ^ h))`) split their shared part as
 /// the smallest terms need. Memoized per thread, across runs: later rounds see the same regions.
 pub(super) fn wide_blocks(t: &T, w: &Ctx) -> Option<T> {
-    if used_off() & WIDE != 0 || has_const_bitwise(t, w) {
+    look_both();
+    if has_const_bitwise(t, w) {
         return None;
     }
     let mut lv = Vec::new();
@@ -860,13 +861,15 @@ fn fill_placeholders(t: &T, ph: &[T], lv: &[T]) -> T {
 /// leaves they use, a group whose leaves are a subset of another's joining the smallest
 /// such, and each group of at most `max_leaves` leaves rebuilt by `sub` on its own, which is
 /// exact since the parts add up to the region. Splits such as `7·(a & 0xffff) +
-/// 7·(a & -0x10000)` and constants spread over the region then come together.
-pub(super) fn clustered(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
-    // Rewriting a group can reach regions whose groups lead back to new forms of the
-    // enclosing ones.
-    if used_off() & CLUSTERED != 0 {
+/// 7·(a & -0x10000)` and constants spread over the region then come together. None where
+/// its switch `on` is 0.
+pub(super) fn clustered(t: &T, w: &Ctx, sub: &Sub, on: u64) -> Option<T> {
+    look_both();
+    if on == 0 {
         return None;
     }
+    // Rewriting a group can reach regions whose groups lead back to new forms of the
+    // enclosing ones.
     let h = term_hash(t);
     let (depth, max) = (w.st.clustering.lock().unwrap().len(), limit(Limit::ClusterDepth));
     let deep = depth >= max;

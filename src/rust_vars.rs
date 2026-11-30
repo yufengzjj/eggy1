@@ -1,62 +1,8 @@
 //! The variables the Rust code of the passes reads, at fixed positions below `RUST_VARS`:
-//! the pass switches `INNER`, the `FLAGS`, the numeric `LIMITS`, the `SETTINGS`, the `RUN`
-//! settings and the deadline; and the accessors the passes read them by.
+//! the numeric `LIMITS`, the `SETTINGS`, the `RUN` settings and the deadline; and the
+//! accessors the passes read them by.
 
 use crate::lang::vars::{VarKind, get};
-
-macro_rules! inner {
-    ($($name:literal)*) => {
-        /// Passes inside a rebuild that a switch turns off: one in a chain then returns its
-        /// input, one of several alternatives gives no form; a built-in of the name or a step
-        /// inside one. `stats` and `--passes off=` name them so.
-        pub const INNER: [&str; [$($name),*].len()] = [$($name),*];
-        /// The switch of each `INNER` pass, `use_NAME`, which `mba.pipe` defines.
-        pub const INNER_VARS: [&str; INNER.len()] = [$(concat!("use_", $name)),*];
-    };
-}
-
-inner! {
-    "lowbits"
-    "unshift"
-    "tfunc_whole"
-    "relate"
-    "tfunc"
-    "unify_operands"
-    "recombine"
-    "cut_products"
-    "shifted_xor"
-    "simplify_rebuilt"
-    "cluster_regions"
-    "simba"
-    "small_blocks"
-    "wide_blocks"
-    "poly_mba"
-    "poly_masked"
-    "rebuild_values"
-    "common_multiple"
-    "related_leaves"
-    "one_wide_term"
-    "semi_linear"
-    "drop_unused"
-    "clustered"
-    "peel"
-    "peel_clustered"
-    "semi_grouped"
-    "semi_peel_grouped"
-    "semi_shapes"
-    "semi_pairs"
-    "semi_peel_shapes"
-    "semi_split"
-    "semi_scaled"
-    "semi_bit_split"
-    "semi_short_consts"
-}
-
-/// Switches besides the `INNER` passes: `rerun_input` (rerun the first round with the input
-/// when its result still mixes arithmetic into bitwise operations), `prove_minimal` (take a
-/// rebuild proved minimal as the extraction without saturating), `relate_parts` (`relate` on
-/// parts of a region wider than `relate_leaves`).
-pub const FLAGS: [&str; 3] = ["rerun_input", "prove_minimal", "relate_parts"];
 
 macro_rules! limits {
     ($($(#[doc = $doc:literal])* $id:ident $name:literal;)*) => {
@@ -317,9 +263,8 @@ limits! {
 }
 
 /// Variables besides the limits: `rewrites` (uncached `rewrite` calls left), `semi_leaves`
-/// (most leaves of a semi-linear region rebuilt), `relate_leaves` (most leaves of a region
-/// `relate` tries), `bit_split_budget` (`bit_split` pairs left).
-pub const SETTINGS: [&str; 4] = ["rewrites", "semi_leaves", "relate_leaves", "bit_split_budget"];
+/// (most leaves of a semi-linear region rebuilt), `bit_split_budget` (`bit_split` pairs left).
+pub const SETTINGS: [&str; 3] = ["rewrites", "semi_leaves", "bit_split_budget"];
 
 /// Settings of a run the Rust code reads: `keep` (pre-pass rebuilds unioned into a round,
 /// read as at least 1), `match_limit` and `ban_length` (the back-off scheduler of the next
@@ -331,16 +276,12 @@ pub const RUN: [&str; 7] = ["keep", "match_limit", "ban_length", "restarts", "it
 /// The numeric types, the values of `num_type` by position.
 pub const NUM_TYPES: [&str; 8] = ["i64", "u64", "i32", "u32", "i16", "u16", "i8", "u8"];
 
-pub(crate) const FLAG0: usize = INNER.len();
-pub(crate) const LIMIT0: usize = FLAG0 + FLAGS.len();
+pub(crate) const LIMIT0: usize = 0;
 pub(crate) const SETTING0: usize = LIMIT0 + LIMITS.len();
 pub const REWRITES: usize = SETTING0;
 pub const SEMI_LEAVES: usize = SETTING0 + 1;
-pub const RELATE_LEAVES: usize = SETTING0 + 2;
-pub const BIT_SPLIT_BUDGET: usize = SETTING0 + 3;
+pub const BIT_SPLIT_BUDGET: usize = SETTING0 + 2;
 const RUN0: usize = SETTING0 + SETTINGS.len();
-pub const RERUN_INPUT: usize = FLAG0;
-pub const PROVE_MINIMAL: usize = FLAG0 + 1;
 pub const KEEP: usize = RUN0;
 pub const MATCH_LIMIT: usize = RUN0 + 1;
 pub const BAN_LENGTH: usize = RUN0 + 2;
@@ -355,10 +296,8 @@ pub const RUST_VARS: usize = DEADLINE + 1;
 /// The name and kind of the variable at position `i` below `RUST_VARS`.
 pub(crate) const fn rust_var(i: usize) -> (&'static str, VarKind) {
     match i {
-        _ if i < FLAG0 => (INNER_VARS[i], VarKind::Pass),
-        _ if i < LIMIT0 => (FLAGS[i - FLAG0], VarKind::Flag),
         _ if i < SETTING0 => (LIMITS[i - LIMIT0], VarKind::Limit),
-        _ if i == SEMI_LEAVES || i == RELATE_LEAVES => (SETTINGS[i - SETTING0], VarKind::Setting),
+        _ if i == SEMI_LEAVES => (SETTINGS[i - SETTING0], VarKind::Setting),
         _ if i < RUN0 => (SETTINGS[i - SETTING0], VarKind::Budget),
         _ if i < DEADLINE => (RUN[i - RUN0], VarKind::Setting),
         _ => ("time_limit", VarKind::Deadline),
@@ -393,58 +332,19 @@ pub(crate) fn in_default_run<R>(f: impl FnOnce() -> R) -> R {
     crate::lang::run::within(&crate::passes::Passes::default(), f)
 }
 
-/// `f` with the `INNER` passes `names` turned off, as `(use_NAME = 0 | ... | f)` would run it.
+/// The value of the variable `mba.NAME` on this thread, for tests that read one the Rust code
+/// does not.
 #[cfg(test)]
-pub(crate) fn with_off<R>(names: &[&str], f: impl FnOnce() -> R) -> R {
+pub(crate) fn mba_var(name: &str) -> u64 {
+    crate::lang::vars::position(&format!("mba.{name}")).map_or(crate::lang::vars::INF, get)
+}
+
+/// `f` with the variables `mba.NAME` bound to the values given, as `(NAME = V | ... | f)` would
+/// run it.
+#[cfg(test)]
+pub(crate) fn with_vars<R>(vars: &[(&str, u64)], f: impl FnOnce() -> R) -> R {
     crate::lang::vars::in_scope(|| {
-        names.iter().for_each(|n| crate::lang::vars::bind(inner_index(n), 0));
+        vars.iter().for_each(|(n, v)| crate::lang::vars::bind(crate::lang::vars::position(&format!("mba.{n}")).expect("a variable of mba"), *v));
         f()
     })
-}
-
-/// Whether the `FLAGS` switch `name` is on on this thread.
-pub fn is_on(name: &str) -> bool {
-    FLAGS.iter().position(|k| *k == name).is_some_and(|i| get(FLAG0 + i) != 0)
-}
-
-/// Whether the pass `name` is turned off on this thread.
-pub fn is_off(name: &str) -> bool {
-    INNER.iter().position(|k| *k == name).is_some_and(is_off_at)
-}
-
-const fn same_name(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut j = 0;
-    while j < a.len() && a[j] == b[j] {
-        j += 1;
-    }
-    j == a.len()
-}
-
-/// The position of `name` in `INNER`, for `is_off_at`.
-pub const fn inner_index(name: &str) -> usize {
-    let mut i = 0;
-    while i < INNER.len() {
-        if same_name(name, INNER[i]) {
-            return i;
-        }
-        i += 1;
-    }
-    panic!("not an INNER pass")
-}
-
-/// `is_off` of the `INNER` pass at position `i`; a read of a switch in the memo key is looked
-/// at (`linear_mba::look`).
-pub fn is_off_at(i: usize) -> bool {
-    const C: usize = inner_index("clustered");
-    const W: usize = inner_index("wide_blocks");
-    match i {
-        C => crate::linear_mba::look(crate::linear_mba::Part::Clustered),
-        W => crate::linear_mba::look(crate::linear_mba::Part::WideBlocks),
-        _ => {}
-    }
-    get(i) == 0
 }

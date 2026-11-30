@@ -63,25 +63,17 @@ pub fn since(start: Instant) -> f64 {
 /// A pass result whose size can be compared with the pass's input.
 pub trait Out {
     fn term(&self) -> Option<&Term>;
-    /// The result of the pass turned off: its input, or no form.
-    fn skipped(input: &Term) -> Self;
 }
 
 impl Out for Term {
     fn term(&self) -> Option<&Term> {
         Some(self)
     }
-    fn skipped(input: &Term) -> Term {
-        input.clone()
-    }
 }
 
 impl Out for Option<Term> {
     fn term(&self) -> Option<&Term> {
         self.as_ref()
-    }
-    fn skipped(_: &Term) -> Option<Term> {
-        None
     }
 }
 
@@ -107,20 +99,17 @@ pub fn time<R>(name: &str, f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// `time`, or the default result when the pass is turned off (`rust_vars::is_off`).
-pub fn optional<R: Default>(name: &str, f: impl FnOnce() -> R) -> R {
-    if crate::rust_vars::is_off(name) {
+/// `time` where `on`, else the default result.
+pub fn optional<R: Default>(on: bool, name: &str, f: impl FnOnce() -> R) -> R {
+    if !on {
         return R::default();
     }
     time(name, f)
 }
 
-/// `time` for a pass in a chain, which returns its input when turned off: also counts
-/// `pass/NAME/smaller` and adds the nodes it saved to `pass/NAME/gain`.
+/// `time` for a pass in a chain: also counts `pass/NAME/smaller` and adds the nodes it saved
+/// to `pass/NAME/gain`.
 pub fn pass<R: Out>(name: &str, input: &Term, f: impl FnOnce() -> R) -> R {
-    if crate::rust_vars::is_off(name) {
-        return R::skipped(input);
-    }
     if !on() {
         return f();
     }
@@ -132,12 +121,9 @@ pub fn pass<R: Out>(name: &str, input: &Term, f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// `time` for one of several alternatives, which gives no form when turned off: also
-/// counts `pass/NAME/smaller`; its gain is counted by `won` if it is kept.
+/// `time` for one of several alternatives: also counts `pass/NAME/smaller`; its gain is
+/// counted by `won` if it is kept.
 pub fn try_pass<R: Out>(name: &str, input: &Term, f: impl FnOnce() -> R) -> R {
-    if crate::rust_vars::is_off(name) {
-        return R::skipped(input);
-    }
     if !on() {
         return f();
     }

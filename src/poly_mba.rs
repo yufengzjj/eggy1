@@ -819,8 +819,8 @@ pub(crate) fn monomials(t: &T, w: &Ctx, sub: &Sub) -> Option<usize> {
 /// Rebuilt form of the polynomial region rooted at `t`, if it has a product of
 /// non-constant terms or is a linear region with more than `max_leaves` leaves,
 /// and the rebuilt form is smaller; the leaves rebuilt by `sub`, the linear cofactors by
-/// `region`.
-pub(crate) fn simplify_poly(t: &T, w: &Ctx, sub: &Sub, region: &Sub, k: &Key) -> Option<T> {
+/// `region`; the masked expansion only where `masked`.
+pub(crate) fn simplify_poly(t: &T, w: &Ctx, sub: &Sub, region: &Sub, k: &Key, masked: bool) -> Option<T> {
     // A bitwise root would be its own leaf, and `leaf` rewrites leaves.
     let wide = kind(t, w) == Kind::Lin && {
         let mut lv = Vec::new();
@@ -855,7 +855,7 @@ pub(crate) fn simplify_poly(t: &T, w: &Ctx, sub: &Sub, region: &Sub, k: &Key) ->
     } else {
         r
     };
-    let r = match stats::try_pass("poly_masked", t, || masked_poly(t, p.len().min(q.len()), w, sub, region, k)) {
+    let r = match masked.then(|| stats::try_pass("poly_masked", t, || masked_poly(t, p.len().min(q.len()), w, sub, region, k))).flatten() {
         Some(m) if size(&m) < size(&r) => {
             stats::won_among("poly_masked", &[("poly_masked", size(&m)), ("poly_build", size(&r))], size(t), &m);
             m
