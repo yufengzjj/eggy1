@@ -1,6 +1,6 @@
 use crate::lang::builtins::*;
 use crate::lang::ast::Pipe;
-use crate::lang::types::{Kind, Ty};
+use crate::lang::types::Ty;
 use crate::linear_mba;
 use crate::lang::eval::timed;
 
@@ -20,13 +20,13 @@ fn declarations() {
     assert_eq!(get("label").unwrap().decl(), "(extern (label r:[term] g:[term]) [term])");
     assert_eq!(get("relate").unwrap().decl(), "(extern @timed (relate sub:[term]->[term] t:term) term)");
     assert_eq!(get("print").unwrap().to_string(), "(print x:any...)");
-    assert_eq!(get("assert").unwrap().kind(), Kind::Effect);
+    assert!(get("assert").unwrap().gives_nothing());
     assert!(get("load").is_none() && get("main").is_none());
     assert_eq!(get("&&").unwrap().decl(), "(extern (&& a:num b:a->num...) num)");
-    assert_eq!(get("!").unwrap().kind(), Kind::Op);
+    assert!(get("!").unwrap().is_op());
     assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.name.as_str()).collect::<Vec<_>>(), OPERATORS);
-    assert_eq!(get("simba").unwrap().kind(), Kind::Alt);
-    assert_eq!(get("prepass").unwrap().kind(), Kind::Join);
+    assert_eq!(get("simba").unwrap().to_string(), "(simba p:[term]->[term] t:term) term?");
+    assert_eq!(get("prepass").unwrap().to_string(), "(prepass p:[term]->[term] t:term) [term]");
     assert!(get("egglog").unwrap().required());
     assert!(all().iter().all(|s| !s.doc.is_empty()));
     let ok = "# The input.\n(extern (x g:[term]) [term])\n\n# Two lines\n# The second describes it.\n(extern @timed (y n:text\n  t:term) term?)";
@@ -35,7 +35,6 @@ fn declarations() {
     assert_eq!(sigs[1].decl(), "(extern @timed (y n:text t:term) term?)");
     let tuples = parse("# A tuple.\n(extern (z lims:(num, (num, [term]->[term])) g:[term]) ([term], num))", "").unwrap();
     assert_eq!(tuples[0].decl(), "(extern (z lims:(num, (num, [term]->[term])) g:[term]) ([term], num))");
-    assert_eq!(tuples[0].kind(), Kind::Tuple);
     for (bad, msg) in [
         ("(extern (x g:[term]) [term])", "no description"),
         ("# a\n(extern (x g:[term]) [term])\n# b\n(extern (x g:[term]) [term])", "declared twice"),
@@ -90,15 +89,11 @@ fn condition_signatures() {
 #[test]
 fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     crate::passes::mba_names();
-    use crate::lang::types::{Kind, Rep};
+    use crate::lang::types::Rep;
     for b in BUILTINS.iter() {
-        let kind = b.sig.kind();
         let runs_as_declared = match &b.imp {
             Impl::Missing => false,
-            Impl::List(_) => true,
-            Impl::Join(_) => b.sig.result.is_list(),
-            Impl::Each(_) => b.drops == b.sig.result.is_opt(),
-            Impl::Value(_) => !matches!(kind, Kind::Op | Kind::Effect),
+            Impl::Native(_) => !b.sig.is_op(),
             Impl::Operator(o) => {
                 let reps: Vec<Rep> = b.sig.params.iter().map(|p| p.rep).collect();
                 let arity: &[Rep] = match o {
@@ -106,10 +101,10 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
                     Operator::Arith(_) | Operator::Cmp(_) => &[Rep::One, Rep::One],
                     Operator::And | Operator::Or => &[Rep::One, Rep::Many],
                 };
-                kind == Kind::Op && reps == arity
+                b.sig.is_op() && reps == arity
             }
         };
-        assert!(runs_as_declared, "{}: no implementation for its calling kind", b.sig.decl());
+        assert!(runs_as_declared, "{}: no implementation that fits its declaration", b.sig.decl());
     }
     let term = linear_mba::TERM_PASSES.iter().map(|(n, _)| n.to_string());
     let polish = linear_mba::POLISH.iter().map(|(n, _)| format!("polish_{n}"));
@@ -120,7 +115,12 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     rust.sort();
     rust.dedup();
     assert_eq!(rust.len(), BUILTINS.len(), "an implementation is given twice");
-    assert!(linear_mba::ALTERNATIVES.iter().all(|(a, _)| builtin(a).is_some_and(|b| matches!(b.imp, Impl::Each(_)) && b.drops)));
+    let alternative = |n: &str| linear_mba::ALTERNATIVES.iter().any(|(a, _)| *a == n);
+    for (n, _) in linear_mba::TERM_PASSES {
+        let s = &builtin(n).unwrap().sig;
+        assert!(s.input.as_ref().is_some_and(|i| i.ty == Ty::parse("term").unwrap()), "{}: a pass over one term takes a term", s.decl());
+        assert_eq!(s.result, Ty::parse(if alternative(n) { "term?" } else { "term" }).unwrap(), "{}: an alternative gives term?, any other pass term", s.decl());
+    }
 }
 
 #[test]

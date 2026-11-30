@@ -1,5 +1,4 @@
-//! The types of the pipeline language and the signatures of functions: `Ty`, `Param`, `Sig`
-//! and the calling kinds `Kind`.
+//! The types of the pipeline language and the signatures of functions: `Ty`, `Param`, `Sig`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -441,72 +440,6 @@ impl fmt::Display for Param {
     }
 }
 
-/// How a function is called, from its input and result types (`docs/lang/pipeline.md`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    /// `[a] -> [b]`: on the whole list.
-    List,
-    /// `a -> b`: on an element.
-    Each,
-    /// `a -> b?`: on an element, none when no form is found.
-    Alt,
-    /// `a -> [b]`: on an element, a list.
-    Join,
-    /// `a -> num`: on one element.
-    TermNum,
-    /// `[a] -> num`: on the whole list.
-    ListNum,
-    /// `[a] -> a?`: on the whole list, the element picked or none.
-    Pick,
-    /// `text -> a`: a value read from a text.
-    FromText,
-    /// `a -> text`: a text of one element.
-    TermText,
-    /// `[a] -> (A, B, ...)` or `a -> (A, B, ...)`: a tuple.
-    Tuple,
-    /// An operator: no input, every operand written.
-    Op,
-    /// No input and no result (`print`, `assert`): run for what it does, the input passing on.
-    Effect,
-    /// No parameters and no input (`empty`, `clock`): a value.
-    Value,
-}
-
-impl Kind {
-    pub const ALL: [(Kind, &'static str); 13] = [
-        (Kind::List, "on the whole list ([a] -> [b])"),
-        (Kind::Each, "on an element (a -> b)"),
-        (Kind::Alt, "alternatives, on an element, none when no form is found (a -> b?)"),
-        (Kind::Join, "on an element, a list (a -> [b])"),
-        (Kind::TermNum, "numbers of one element (a -> num)"),
-        (Kind::ListNum, "numbers of the whole list ([a] -> num)"),
-        (Kind::Pick, "one element of the list, or none ([a] -> a?)"),
-        (Kind::FromText, "a value read from a text (text -> a)"),
-        (Kind::TermText, "texts of one element (a -> text)"),
-        (Kind::Tuple, "tuples ([a] -> (A, B, ...))"),
-        (Kind::Op, "operators, written between their operands (! before its one)"),
-        (Kind::Effect, "no result: run for what they do, the input passing on"),
-        (Kind::Value, "values: no parameters and no input"),
-    ];
-
-    pub(crate) fn of(input: &Ty, result: &Ty) -> Option<Kind> {
-        let one = |t: &Ty| matches!(t, Ty::Foreign(_) | Ty::Var(_));
-        Some(match (input, result) {
-            (Ty::List(_), Ty::List(_)) => Kind::List,
-            (Ty::Text, r) if one(r) || r.is_list() => Kind::FromText,
-            (i, r) if one(i) && one(r) => Kind::Each,
-            (i, Ty::Opt(_)) if one(i) => Kind::Alt,
-            (i, Ty::List(_)) if one(i) => Kind::Join,
-            (i, Ty::Num) if one(i) || i.is_opt() => Kind::TermNum,
-            (Ty::List(_), Ty::Num) => Kind::ListNum,
-            (Ty::List(_), Ty::Opt(_)) => Kind::Pick,
-            (i, Ty::Text) if one(i) || i.is_opt() => Kind::TermText,
-            (i, Ty::Tuple(_)) if one(i) || i.is_list() => Kind::Tuple,
-            _ => return None,
-        })
-    }
-}
-
 /// The signature of a built-in function.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sig {
@@ -539,15 +472,6 @@ impl Sig {
     /// How many type variables it holds.
     pub fn vars(&self) -> u32 {
         self.params.iter().chain(&self.input).map(|p| p.ty.var_count()).chain([self.result.var_count()]).max().unwrap_or(0)
-    }
-
-    pub fn kind(&self) -> Kind {
-        match &self.input {
-            Some(i) => Kind::of(&i.ty, &self.result).unwrap_or(Kind::Each),
-            None if self.result == Ty::Nothing => Kind::Effect,
-            None if self.params.is_empty() => Kind::Value,
-            None => Kind::Op,
-        }
     }
 
     /// Whether it is an operator, written infix (`a + b`) or prefix (`!a`), not by name.

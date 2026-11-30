@@ -26,77 +26,80 @@ pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
         return Some(imp.clone());
     }
     if let Some((_, f)) = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == name) {
-        let alt = linear_mba::ALTERNATIVES.iter().find(|(a, _)| *a == name).map(|(_, bit)| *bit);
+        let alt = sig.result.is_opt().then(|| linear_mba::ALTERNATIVES.iter().find(|(a, _)| *a == name).map_or(0, |(_, bit)| *bit));
         return Some(pass(sig, *f, alt));
     }
     let (_, f) = linear_mba::POLISH.iter().find(|(n, _)| name.strip_prefix("polish_") == Some(n))?;
     let f = *f;
-    Some(Impl::each(move |args, c, env| {
+    Some(Impl::native(move |args, c, env| {
         let fns = Fns::of(sig, args, env);
-        Ok(with_ctx(env, |w| term_pass(&fns.name, |t, w| Some(f(t, w, &fns)), None, c, w)))
+        let c = c.get();
+        Ok(with_ctx(env, |w| term_pass(&fns.name, |t, w| Some(f(t, w, &fns)), None, c, w)).unwrap_or_else(|| c.clone()))
     }))
 }
 
-/// The pass over one term `f`, an alternative setting the `used` bit `alt` where it is one.
+/// The pass over one term `f`, an alternative setting the `used` bit `alt` where it is one: an
+/// alternative gives none without a form, any other pass its input unchanged.
 fn pass(sig: &'static Sig, f: TermPass, alt: Option<u8>) -> Impl {
-    Impl::each(move |args, c, env| {
+    Impl::native(move |args, c, env| {
         let fns = Fns::of(sig, args, env);
-        Ok(with_ctx(env, |w| term_pass(&fns.name, |t, w| f(t, w, &fns), alt, c, w)))
+        let c = c.get();
+        Ok(with_ctx(env, |w| term_pass(&fns.name, |t, w| f(t, w, &fns), alt, c, w)).unwrap_or_else(|| if alt.is_some() { Value::None } else { c.clone() }))
     })
 }
 
 /// A function of one term that gives a number.
-fn term_num(f: impl Fn(&Cand, &Env) -> u64 + Send + Sync + 'static) -> Impl {
-    Impl::value(move |_, i, env| Ok(Value::Num(f(cand::of(&i.get().elems()[0]), env))))
+fn term_num(f: impl Fn(&Args, &Cand, &Env) -> u64 + Send + Sync + 'static) -> Impl {
+    Impl::num(move |a, t, env| f(a, cand::of(t), env))
 }
 
 /// The built-in functions the simplification implements other than the passes over one term,
 /// by name.
 pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
     vec![
-        ("scope", Impl::list(scope)),
-        ("best", Impl::list(best)),
-        ("retry", Impl::list(retry)),
-        ("used", Impl::value(|a, i, env| used(a, i.value(), env))),
-        ("regions", Impl::list(regions)),
-        ("again", Impl::list(again)),
-        ("tag", Impl::list(tag)),
-        ("origin", Impl::list(origin)),
-        ("label", Impl::list(label)),
-        ("prepass", Impl::join(prepass)),
-        ("egglog", Impl::list(egglog)),
-        ("take_minimal", Impl::list(take_minimal)),
-        ("polish", Impl::list(polish)),
-        ("reprint", Impl::join(|_, m, _| reprint(m))),
-        ("settle", Impl::list(settle)),
-        ("parse", Impl::value(|a, i, env| match a.first() {
+        ("scope", Impl::owned(scope)),
+        ("best", Impl::owned(best)),
+        ("retry", Impl::owned(retry)),
+        ("used", Impl::owned(used)),
+        ("regions", Impl::owned(regions)),
+        ("again", Impl::owned(again)),
+        ("tag", Impl::owned(tag)),
+        ("origin", Impl::owned(origin)),
+        ("label", Impl::owned(label)),
+        ("prepass", Impl::native(|a, t, env| prepass(a, t.get(), env))),
+        ("egglog", Impl::owned(egglog)),
+        ("take_minimal", Impl::owned(take_minimal)),
+        ("polish", Impl::owned(polish)),
+        ("reprint", Impl::native(|_, t, _| reprint(t.get()))),
+        ("settle", Impl::owned(settle)),
+        ("parse", Impl::native(|a, i, env| match a.first() {
             Some(t) => parse_text(&env.text_of(t, i.get())?),
             None => match i.get() {
                 Value::Text(t) => parse_text(t),
                 _ => unreachable!("parse takes a text"),
             },
         })),
-        ("show", Impl::value(|_, i, _| Ok(Value::Text(cand::of(&i.get().elems()[0]).show())))),
-        ("within", Impl::list(|_, set, _| Ok(if crate::lang::vars::get(crate::rust_vars::REWRITES) > 0 { set } else { Value::List(Vec::new()) }))),
-        ("pre_done", Impl::list(pre_done)),
-        ("size", term_num(|m, _| m.size() as u64)),
-        ("vars", term_num(|m, _| stats::shape(m.tree()).vars as u64)),
-        ("depth", term_num(|m, _| stats::shape(m.tree()).depth as u64)),
-        ("mul", term_num(|m, _| stats::shape(m.tree()).mul as u64)),
-        ("bitconst", term_num(|m, _| stats::shape(m.tree()).bitconst as u64)),
-        ("arith_in_bit", term_num(|m, _| stats::shape(m.tree()).arith_in_bit as u64)),
-        ("shift", term_num(|m, _| stats::shape(m.tree()).shift as u64)),
-        ("div", term_num(|m, _| stats::shape(m.tree()).div as u64)),
-        ("opaque", Impl::num(|a, set, env| set.elems().first().map(cand::of).is_some_and(|m| opaque(m.tree()) && size_of(&prepass_of(env, &a[0], m.term()).0) > limit(Limit::TinySize)) as u64)),
+        ("show", Impl::native(|_, t, _| Ok(Value::Text(cand::of(t.get()).show())))),
+        ("within", Impl::owned(|_, set, _| Ok(if crate::lang::vars::get(crate::rust_vars::REWRITES) > 0 { set } else { Value::List(Vec::new()) }))),
+        ("pre_done", Impl::owned(pre_done)),
+        ("size", term_num(|_, m, _| m.size() as u64)),
+        ("vars", term_num(|_, m, _| stats::shape(m.tree()).vars as u64)),
+        ("depth", term_num(|_, m, _| stats::shape(m.tree()).depth as u64)),
+        ("mul", term_num(|_, m, _| stats::shape(m.tree()).mul as u64)),
+        ("bitconst", term_num(|_, m, _| stats::shape(m.tree()).bitconst as u64)),
+        ("arith_in_bit", term_num(|_, m, _| stats::shape(m.tree()).arith_in_bit as u64)),
+        ("shift", term_num(|_, m, _| stats::shape(m.tree()).shift as u64)),
+        ("div", term_num(|_, m, _| stats::shape(m.tree()).div as u64)),
+        ("opaque", term_num(|a, m, env| (opaque(m.tree()) && size_of(&prepass_of(env, &a[0], m.term()).0) > limit(Limit::TinySize)) as u64)),
         ("minimal", Impl::num(|_, set, _| proved_minimal(set.elems()).is_some() as u64)),
-        ("mixed", term_num(|m, _| crate::mixed(m.tree()) as u64)),
-        ("rebuilds", Impl::num(|a, set, env| set.elems().first().map(cand::of).is_some_and(|m| prepass_of(env, &a[0], m.term()).0 != m.term()) as u64)),
-        ("tiny", term_num(|m, _| (m.size() <= limit(Limit::TinySize)) as u64)),
-        ("fits_split", term_num(|m, _| (m.size() <= limit(Limit::SplitSize)) as u64)),
-        ("replaceable", term_num(|m, env| with_ctx(env, |c| crate::tfunc::replacement(m.tree(), c).is_some()) as u64)),
-        ("no_leaves", term_num(|m, env| with_ctx(env, |w| linear_mba::leaf_count(m.tree(), w) == 0) as u64)),
-        ("wide", term_num(|m, env| with_ctx(env, |w| linear_mba::leaf_count(m.tree(), w) > limit(Limit::MaxLeaves)) as u64)),
-        ("const_bitwise", term_num(|m, env| with_ctx(env, |w| linear_mba::const_bitwise(m.tree(), w)) as u64)),
+        ("mixed", term_num(|_, m, _| crate::mixed(m.tree()) as u64)),
+        ("rebuilds", term_num(|a, m, env| (prepass_of(env, &a[0], m.term()).0 != m.term()) as u64)),
+        ("tiny", term_num(|_, m, _| (m.size() <= limit(Limit::TinySize)) as u64)),
+        ("fits_split", term_num(|_, m, _| (m.size() <= limit(Limit::SplitSize)) as u64)),
+        ("replaceable", term_num(|_, m, env| with_ctx(env, |c| crate::tfunc::replacement(m.tree(), c).is_some()) as u64)),
+        ("no_leaves", term_num(|_, m, env| with_ctx(env, |w| linear_mba::leaf_count(m.tree(), w) == 0) as u64)),
+        ("wide", term_num(|_, m, env| with_ctx(env, |w| linear_mba::leaf_count(m.tree(), w) > limit(Limit::MaxLeaves)) as u64)),
+        ("const_bitwise", term_num(|_, m, env| with_ctx(env, |w| linear_mba::const_bitwise(m.tree(), w)) as u64)),
     ]
 });
 
@@ -110,7 +113,7 @@ enum Fast {
 
 static FAST: LazyLock<Vec<Option<Fast>>> = LazyLock::new(|| {
     let fast = |b: &Builtin| {
-        let pass = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == b.name).filter(|_| !linear_mba::ALTERNATIVES.iter().any(|(a, _)| *a == b.name));
+        let pass = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == b.name).filter(|_| !b.sig.result.is_opt());
         match pass {
             Some((_, f)) => Some(Fast::Each(*f)),
             None => linear_mba::POLISH.iter().find(|(n, _)| b.name.strip_prefix("polish_") == Some(n)).map(|(_, f)| Fast::Polish(*f)),
@@ -691,9 +694,9 @@ fn pre_done(args: &Args, set: Value, env: &Env) -> Steps {
     ))
 }
 
-fn prepass(args: &Args, main: &Value, env: &Env) -> Result<Vec<Value>, crate::lang::Error> {
+fn prepass(args: &Args, main: &Value, env: &Env) -> Steps {
     let (alt, other) = prepass_of(env, &args[0], cand::of(main).term());
-    Ok(cand::kept(std::iter::once(alt).chain(other).map(|e| Cand::new(&e, intern(&pre(&e)))).collect(), std::slice::from_ref(main)))
+    Ok(Value::List(cand::kept(std::iter::once(alt).chain(other).map(|e| Cand::new(&e, intern(&pre(&e)))).collect(), std::slice::from_ref(main))))
 }
 
 fn take_minimal(_: &Args, set: Value, _: &Env) -> Steps {
@@ -711,10 +714,10 @@ fn take_minimal(_: &Args, set: Value, _: &Env) -> Steps {
     Ok(Value::List(cand::kept(out, set)))
 }
 
-fn reprint(m: &Value) -> Result<Vec<Value>, crate::lang::Error> {
+fn reprint(m: &Value) -> Steps {
     let main = cand::of(m);
     let out = crate::egglog_to_infix(main.term(), &|n| crate::norm_const(n, num_type()));
-    Ok(cand::kept(vec![Cand::new(&crate::infix_to_egglog(&out, true), main.origin)], std::slice::from_ref(m)))
+    Ok(Value::List(cand::kept(vec![Cand::new(&crate::infix_to_egglog(&out, true), main.origin)], std::slice::from_ref(m))))
 }
 
 fn settle(_: &Args, set: Value, _: &Env) -> Steps {

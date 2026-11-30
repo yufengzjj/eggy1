@@ -7,15 +7,14 @@ use crate::Cli;
 use crate::lang::Program;
 use crate::lang::builtins::all;
 use crate::lang::lexer::quoted;
-use crate::lang::types::Kind;
 use crate::passes::Passes;
 
 pub mod passes;
 
-/// Every declaration with its description by module, in each by calling kind, and the forms
-/// (`--show-builtins`); the functions `passes` defines follow, by module.
+/// Every declaration with its description by module, in each in the order of its source, and
+/// the forms (`--show-builtins`); the functions `passes` defines follow, by module.
 pub fn listing(passes: &Passes) -> String {
-    let mut out = String::from("# The built-in functions by module, in each by how they are called, written with their full names.\n");
+    let mut out = String::from("# The built-in functions by module, in each in the order of its source, written with their full names.\n");
     for m in crate::lang::names::CORE.iter().chain(["mba"].iter()) {
         let by = match *m {
             "term" => " (the host's element type, which every program opens)",
@@ -23,10 +22,8 @@ pub fn listing(passes: &Passes) -> String {
             _ => " (the language, which every program opens)",
         };
         out += &format!("\n# --- module {m}{by}\n");
-        for (kind, title) in Kind::ALL {
-            for s in all().iter().filter(|s| s.module == *m && s.kind() == kind) {
-                out += &format!("# {}: {}\n{}\n", title, s.doc, s.decl_full());
-            }
+        for s in all().iter().filter(|s| s.module == *m) {
+            out += &format!("# {}\n{}\n", s.doc, s.decl_full());
         }
         if crate::lang::names::FORMS.contains(&(*m, "index")) {
             out += "# a form: the position i of the tuple t, a number written out, whose type is that of the position\n(tuple.index i t)\n";

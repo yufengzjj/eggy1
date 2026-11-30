@@ -3,7 +3,7 @@ use crate::lang::ast::{Fun, Holds, Pipe, Slot, show};
 use crate::lang::builtins::resolve;
 use crate::lang::defs::{Defs, def_sig};
 use crate::lang::lexer::Tok;
-use crate::lang::types::{Kind, Ty};
+use crate::lang::types::Ty;
 use crate::lang::vars::{INF, var_index};
 use std::sync::Arc;
 use crate::lang::ast::{op_of, pretty};
@@ -270,7 +270,7 @@ fn operators_are_applications_of_builtins() {
     assert!(matches!(op_of(&ands[1]), Some((Operator::Not, [_]))));
     let Pipe::App(Fun::Op(_, gt), _) = &ands[0] else { panic!("{p:?}") };
     assert_eq!(gt.sig.to_string(), "(> a:num b:num) num");
-    assert_eq!(gt.sig.kind(), Kind::Op);
+    assert!(gt.sig.is_op());
     assert_eq!(ands[0], op(">", vec![op("+", vec![Pipe::app("size", vec![]), Pipe::Num(1)]), Pipe::Num(2)]));
     assert_eq!(show(&p), "(filter (size + 1 > 2 && !mixed || vars == 3))", "printed infix as written");
     assert!(crate::lang::builtins::get("&&").unwrap().params[1].ty == Ty::func(Ty::Var(0), Ty::Num), "&& and || declare their later operands as functions of the input");

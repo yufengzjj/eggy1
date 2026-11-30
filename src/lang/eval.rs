@@ -1183,17 +1183,7 @@ fn call_made_list(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Valu
 #[inline]
 fn call_on(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error> {
     match &b.imp {
-        Impl::List(f) => f(args, input.value(), env),
-        Impl::Value(f) => f(args, input, env),
-        Impl::Each(f) => {
-            let c = input.get();
-            Ok(match f(args, c, env)? {
-                Some(r) => r,
-                None if b.drops => Value::None,
-                None => c.clone(),
-            })
-        }
-        Impl::Join(f) => Ok(Value::List(f(args, input.get(), env)?)),
+        Impl::Native(f) => f(args, input, env),
         Impl::Operator(_) => unreachable!("{} is evaluated by Env::value", b.name),
         Impl::Missing => unreachable!("{} is not implemented", b.name),
     }

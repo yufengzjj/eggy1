@@ -220,50 +220,34 @@ pub(crate) fn sample(s: &Sig) -> String {
     if args.is_empty() { name } else { format!("({name} {})", args.join(" ")) }
 }
 
-/// How a built-in function runs: the shape of its Rust code, which `apply` feeds as the
-/// function's calling kind says.
+/// How a built-in function runs.
 #[derive(Clone)]
 pub(crate) enum Impl {
     /// Declared but not implemented, which parsing a call reports.
     Missing,
-    /// `[term] -> [term]`, with the call's arguments: the input as a list, the result made one.
-    List(ListFn),
-    /// `term -> term` and `term -> term?`: on an element, or on each element of a list, `None`
-    /// keeping it (`Kind::Each`) or dropping it (`Kind::Alt`).
-    Each(EachFn),
-    /// `term -> [term]`: on each element, the result lists joined.
-    Join(JoinFn),
-    /// A number, a text or a tuple, with the call's arguments, on the input given; a term
-    /// input must not be empty.
-    Value(ValueFn),
+    /// The Rust code, given the call's arguments and the value of the declared input type
+    /// (`Value::None` without an input), giving a value of the declared result type; `apply`
+    /// feeds it as the check decided (`ast::Feed`), on each element of a list among others.
+    Native(NativeFn),
     /// An operator; its applications hold it (`Fun::Op`) and `Env::value` evaluates them inline.
     Operator(Operator),
 }
 
-pub(crate) type ListFn = Arc<dyn Fn(&Args, Value, &Env) -> Steps + Send + Sync>;
-pub(crate) type EachFn = Arc<dyn Fn(&Args, &Value, &Env) -> Result<Option<Value>, Error> + Send + Sync>;
-pub(crate) type JoinFn = Arc<dyn Fn(&Args, &Value, &Env) -> Result<Vec<Value>, Error> + Send + Sync>;
-pub(crate) type ValueFn = Arc<dyn Fn(&Args, In<'_>, &Env) -> Result<Value, Error> + Send + Sync>;
+pub(crate) type NativeFn = Arc<dyn Fn(&Args, In<'_>, &Env) -> Steps + Send + Sync>;
 
 impl Impl {
-    pub(crate) fn list(f: impl Fn(&Args, Value, &Env) -> Steps + Send + Sync + 'static) -> Impl {
-        Impl::List(Arc::new(f))
+    pub(crate) fn native(f: impl Fn(&Args, In<'_>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+        Impl::Native(Arc::new(f))
     }
 
-    pub(crate) fn each(f: impl Fn(&Args, &Value, &Env) -> Result<Option<Value>, Error> + Send + Sync + 'static) -> Impl {
-        Impl::Each(Arc::new(f))
+    /// `native` for code that takes its input owned.
+    pub(crate) fn owned(f: impl Fn(&Args, Value, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+        Impl::native(move |a, i, env| f(a, i.value(), env))
     }
 
-    pub(crate) fn join(f: impl Fn(&Args, &Value, &Env) -> Result<Vec<Value>, Error> + Send + Sync + 'static) -> Impl {
-        Impl::Join(Arc::new(f))
-    }
-
-    pub(crate) fn value(f: impl Fn(&Args, In<'_>, &Env) -> Result<Value, Error> + Send + Sync + 'static) -> Impl {
-        Impl::Value(Arc::new(f))
-    }
-
+    /// `native` for code that gives a number.
     pub(crate) fn num(f: impl Fn(&Args, &Value, &Env) -> u64 + Send + Sync + 'static) -> Impl {
-        Impl::value(move |a, i, env| Ok(Value::Num(f(a, i.get(), env))))
+        Impl::native(move |a, i, env| Ok(Value::Num(f(a, i.get(), env))))
     }
 }
 
@@ -288,8 +272,6 @@ pub struct Builtin {
     pub(crate) imp: Impl,
     /// `sig.timed`, read for every step run.
     pub(crate) timed: bool,
-    /// Whether a `None` of `Impl::Each` drops the element (`Kind::Alt`).
-    pub(crate) drops: bool,
     /// For a function that gives a number (not an operator), its parameter count: an argument
     /// past them is the input written (`(minimal g)`, `(size (main r))`).
     input_at: Option<usize>,
@@ -330,7 +312,6 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
         id,
         imp: imp(sig),
         timed: sig.timed,
-        drops: sig.input.is_some() && sig.result.is_opt(),
         input_at: ((sig.is_number() || sig.is_text()) && !sig.is_op()).then_some(sig.params.len()),
     };
     all().iter().enumerate().map(builtin).collect()
@@ -355,29 +336,29 @@ fn implementation(sig: &'static Sig) -> Option<Impl> {
 pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
     let op = Impl::Operator;
     vec![
-        ("pipe.union", Impl::list(union)),
-        ("pipe.first", Impl::list(first)),
-        ("pipe.if", Impl::list(|a, x, env| {
+        ("pipe.union", Impl::owned(union)),
+        ("pipe.first", Impl::owned(first)),
+        ("pipe.if", Impl::owned(|a, x, env| {
             let i = if env.holds(&a[0], &x) { 1 } else { 2 };
             run_arg(a, i, x, env)
         })),
-        ("pipe.id", Impl::list(|_, x, _| Ok(x))),
+        ("pipe.id", Impl::owned(|_, x, _| Ok(x))),
         ("pipe.same", Impl::num(|a, x, env| {
             let r = env.list_of(&a[0], x);
             (!matches!(r, Value::None) && r.same(x)) as u64
         })),
-        ("list.filter", Impl::list(|a, l, env| Ok(Value::List(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
-        ("list.empty", Impl::list(|_, _, _| Ok(Value::List(Vec::new())))),
-        ("list.distinct", Impl::list(|_, l, _| Ok(Value::List(distinct(l.into_elems()))))),
+        ("list.filter", Impl::owned(|a, l, env| Ok(Value::List(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
+        ("list.empty", Impl::owned(|_, _, _| Ok(Value::List(Vec::new())))),
+        ("list.distinct", Impl::owned(|_, l, _| Ok(Value::List(distinct(l.into_elems()))))),
         ("list.any", Impl::num(|a, l, env| l.elems().iter().any(|x| env.holds(&a[0], x)) as u64)),
         ("list.all", Impl::num(|a, l, env| (!l.elems().is_empty() && l.elems().iter().all(|x| env.holds(&a[0], x))) as u64)),
-        ("list.index", Impl::value(|a, l, env| {
+        ("list.index", Impl::native(|a, l, env| {
             let i = env.value(&a[0], l.get());
             Ok(usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get().elems().get(i).cloned()).unwrap_or(Value::None))
         })),
         ("time.clock", Impl::num(|_, _, _| super::vars::epoch_ns() / 1_000_000)),
-        ("io.assert", Impl::list(assert)),
-        ("io.print", Impl::list(print)),
+        ("io.assert", Impl::owned(assert)),
+        ("io.print", Impl::owned(print)),
         ("num.+", op(Operator::Arith('+'))),
         ("num.-", op(Operator::Arith('-'))),
         ("num.*", op(Operator::Arith('*'))),
