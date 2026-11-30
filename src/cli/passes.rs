@@ -242,7 +242,7 @@ pub fn polish(names: &[&str]) -> String {
     let steps: Vec<String> = names.iter().map(step).collect();
     let steps = steps.join("
   | ");
-    format!("(scope (rewrites = polish_rewrites\n  | (repeat_smaller polish_wins\n  ({steps}))))")
+    format!("(scope (rewrites = (counter polish_rewrites rewrites)\n  | (repeat_smaller polish_wins\n  ({steps}))))")
 }
 
 /// The spec `Passes::parse` reads back to these passes: the top-level steps from `shown_from`

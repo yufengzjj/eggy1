@@ -22,7 +22,7 @@
 
 ## 3. 数值函数
 
-数值函数每次调用时现算，什么都不存。数值函数交给它的值照接点的规则（《[求值](evaluation.md)》 第 3 节）：最后一个参数是 `term` 的数值函数在列表上 map，得 `[num]`（`(parse "x") | (union id (parse "x + y")) | size` 是 `[1, 3]`），所以在要数的地方（条件、运算、`num` 参数、全局变量的右边）给它列表是错误，要写出元素：`(size main)`、`(size (list.index i r))`。在 `term?` 上它给出 `num?`：none 时（列表为空、`index` 超出）不调用，得 none，**要数的地方遇到 none 在运行时报错**：`(size main) is none: it was given the element of an empty list`。最后一个参数是列表的数值函数（`any`、`all`、`minimal`）在空列表上照常求值，得 0。要处理空列表的地方显式写：`((any 1) && (size main) < (size (main old)))`（`&&` 在 `(any 1)` 为 0 时不再求后面的）、`(if (any 1) ...)`。程序顶层开头没有上一步的输出，不是空列表（《[求值](evaluation.md)》 第 6 节）；要在空列表上求值就从 `empty` 开始：`e = ((parse "x") | empty)` 之后 `(print (any 1 e))` 写 0。
+数值函数每次调用时现算，什么都不存。数值函数交给它的值照接点的规则（《[求值](evaluation.md)》 第 3 节）：最后一个参数是 `term` 的数值函数在列表上 map，得 `[num]`（`(parse "x") | (union id (parse "x + y")) | size` 是 `[1, 3]`），所以在要数的地方（条件、运算、`num` 参数、全局变量的右边）给它列表是错误，要写出元素：`(size main)`、`(size (list.index i r))`。在 `term?` 上它给出 `num?`：none 时（列表为空、`index` 超出）不调用，得 none，**要数的地方遇到 none 在运行时报错**：`(size main) is none: it was given the element of an empty list`。最后一个参数是列表的数值函数（`any`、`all`、`minimal`）在空列表上照常求值，得 0。要处理空列表的地方显式写：`((any 1) && (size main) < (size (main old)))`（`&&` 在 `(any 1)` 为 0 时不再求后面的）、`(if (any 1) ...)`。程序顶层开头没有上一步的输出，不是空列表（《[求值](evaluation.md)》 第 6 节）；要在空列表上求值就从空列表开始：`e = ((parse "x") | (filter 0))` 之后 `(print (any 1 e))` 写 0（全局变量的类型要由定义定下，`empty` 给出的 `[a]` 定不下）。
 
 **形状**（模块 `term` 的函数，一个项的数）：`size`（节点数）、`vars`、`depth`、`mul`（乘积数）、`bitconst`（与常数的位运算数）、`arith_in_bit`（位运算下的算术数）、`shift`、`div`。
 

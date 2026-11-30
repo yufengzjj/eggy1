@@ -1,0 +1,45 @@
+# A global variable holds a value of any type, the type of its definition; a function reads the binding of its caller.
+(import "mba")
+t = ((parse "x + 0") | (union id))
+(def (first_of) t | main)
+(print "a list:" t (first_of))
+s = "y"
+(print "a text:" s (s | parse))
+(parse "x") | (union id (parse "y")) | t = id | (print "bound in the sequence:" (first_of))
+(print "after it:" t)
+
+# expect stderr: a list: [(x + 0)] (x + 0)
+# expect stderr: a text: y y
+# expect stderr: bound in the sequence: x
+# expect stderr: after it: [x, y]
+# expect value: [(Var "x"), (Var "y")]
+
+# ---
+# A binding gives the type of the definition.
+t = (parse "x")
+(parse "y") | main | t = id
+
+# expect error: t holds term, so it cannot be bound to term?: id gives term?
+
+# ---
+# A later definition replaces the earlier in place, with the same type.
+t = (parse "x")
+t = 3
+
+# expect error: t = 3: t holds term, so it cannot be bound to num: 3 gives num
+
+# ---
+# The definition decides the type.
+e = ((parse "x") | empty)
+
+# expect error: e = ((parse "x") | empty): ((parse "x") | empty) gives [a]: a variable holds a value of one type, which its definition decides
+
+# ---
+# A counter has at most what the counter it is made from has left.
+(import "mba")
+c = (new_counter 5)
+(print (left c) (left (counter 3 c)) (left (counter 9 c)) (counter inf c))
+(print (left rewrites) (left bit_split_budget))
+
+# expect stderr: 5 3 5 counter(5)
+# expect stderr: inf inf

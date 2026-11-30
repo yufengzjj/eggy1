@@ -1,14 +1,15 @@
 //! Reading programs: the caller's source text and the files it imports, their top-level items
 //! `(def ...)`, `(import "PATH")`, `NAME = VALUE` and statements, in order.
 
-use super::ast::{Holds, Pipe, Slot};
+use super::ast::{Pipe, Slot};
 use super::defs::{Call, Def, DefKind, Defs, Named, declared, sig_of};
 use super::reader::head_of;
 use super::syntax::Head;
 use super::host;
 use super::program::Compiled;
 use super::lexer::{NO_EXTERN, Tok, code_part, depth_of, lex};
-use super::elab::{TopNames, can_be_local, free_name, parse_assign_on, parse_statement};
+use super::elab::{TopNames, free_name, parse_assign_on, parse_statement};
+use super::types::Ty;
 use super::run::{Gives, Top};
 use super::names::{CORE, PROGRAM, full, split};
 use super::vars::{PARSED, Parsed, define, global_slot, is_defined, parsed_defines, parsing, position, rust_index};
@@ -311,40 +312,27 @@ impl Compiled {
         let f = super::names::defined(name).map_err(|e| format!("{item}: {e}"))?;
         // A name another module seen here has is defined anew in this one, not assigned there.
         let elsewhere = name.contains('.') || super::names::with(|s| s.sees(name));
-        if parsed_defines(&f) || rust_index(&f).is_some() || elsewhere {
-            return self.assign_top(&f, val, default, &lets.top, defs).map_err(|e| format!("{item}: {e}"));
+        if !(parsed_defines(&f) || rust_index(&f).is_some() || elsewhere) {
+            let lexed;
+            let toks = match toks {
+                Some(t) => t,
+                None => {
+                    lexed = lex(item)?;
+                    &lexed
+                }
+            };
+            // `NAME = A | B` with a new name is a statement that binds a local variable.
+            if super::reader::statement(toks).is_ok_and(|p| p.stages.len() > 1) {
+                return self.statement(item, Some(toks), defs, lets);
+            }
         }
-        let mut top = lets.top.clone();
+        if lets.top.has_value(name) && !name.contains('.') {
+            return Err(format!("{item}: {name} is a local variable of the statements before; NAME = VALUE defines a global variable"));
+        }
         let mut used = Vec::new();
-        let redefines = lets.top.has_value(name);
-        match parse_statement(item, toks, defs, &mut top, &mut used) {
-            // A later definition of the name replaces the earlier in place, so the check of the
-            // whole program does not see the two.
-            Ok(_) if redefines && top.error.is_some() => Err(format!("{item}: {}", top.error.unwrap())),
-            Ok(mut tops) if !matches!(tops.as_slice(), [Top { pipe: Pipe::Bind(Slot::Local(n, Holds::Value), _), .. }] if top.holds_number(n)) => {
-                lets.top = top;
-                lets.used.extend(used);
-                match tops.as_mut_slice() {
-                    [t @ Top { pipe: Pipe::Bind(..), .. }] => {
-                        t.defines = true;
-                        self.place(tops.pop().unwrap())
-                    }
-                    _ => {
-                        self.program.extend(tops);
-                        Ok(())
-                    }
-                }
-            }
-            // `NAME = VALUE` is a statement where `NAME` can be a local variable: its error is
-            // that reading's.
-            Err(e) if can_be_local(name, defs) => Err(e),
-            r => {
-                if r.is_ok() {
-                    lets.used.extend(used);
-                }
-                self.assign_top(&f, val, default, &lets.top, defs).map_err(|e| format!("{item}: {e}"))
-            }
-        }
+        let r = self.assign_top(&f, val, default, &lets.top, defs, &mut used).map_err(|e| format!("{item}: {e}"));
+        lets.used.extend(used);
+        r
     }
 
     /// A statement: its steps join the program's.
@@ -475,7 +463,7 @@ impl Compiled {
     /// `name = val` as a top-level item, `name` a full name: the definition of the variable
     /// `name`, in place of an earlier one (`place`). `top`: the local variables the statements
     /// before bound, and whether one gave a value.
-    pub(crate) fn assign_top(&mut self, name: &str, val: &str, default: bool, top: &TopNames, defs: &Defs) -> Result<(), String> {
+    pub(crate) fn assign_top(&mut self, name: &str, val: &str, default: bool, top: &TopNames, defs: &Defs, used: &mut Vec<String>) -> Result<(), String> {
         let new = match rust_index(name) {
             _ if parsed_defines(name) => false,
             Some(i) => {
@@ -497,7 +485,18 @@ impl Compiled {
         if new && !default {
             self.defines.push(self.program.len());
         }
-        let pipe = parse_assign_on(name, val, defs, top)?;
+        let pipe = parse_assign_on(name, val, defs, top, used)?;
+        let Pipe::Bind(Slot::Global(i), e) = &pipe else { unreachable!("a definition of a global variable") };
+        if let Some(t) = super::flow::defined_type(&top.types, top.input.as_ref().unwrap_or(&Ty::Nothing), &pipe)? {
+            let t = match t {
+                Ty::Opt(n) if *n == Ty::Num => Ty::Num,
+                t => t,
+            };
+            if t.has_vars() || !t.is_value() && !matches!(t, Ty::Num | Ty::Text | Ty::Tuple(_)) {
+                return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));
+            }
+            super::vars::set_type(*i, t);
+        }
         self.place(Top { pipe, gives: Gives::Nothing, defines: true, run: true })
     }
 }

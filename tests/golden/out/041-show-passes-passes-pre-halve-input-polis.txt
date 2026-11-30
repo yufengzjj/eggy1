@@ -9,7 +9,7 @@ eggy1 --show-passes --passes "pre-=halve_input polish=push_not,factor extra=0"
 # mba.restarts = 2
 # mba.iter_limit = 10
 # mba.pre_halve_input = 0
-# (def (mba.polish_steps) (scope (rewrites = polish_rewrites | (repeat_smaller polish_wins ((smaller "polish_push_not" (polish_push_not | drop_identities)) | (smaller "polish_factor" (polish_factor | drop_identities)))))))
+# (def (mba.polish_steps) (scope (rewrites = (counter polish_rewrites rewrites) | (repeat_smaller polish_wins ((smaller "polish_push_not" (polish_push_not | drop_identities)) | (smaller "polish_factor" (polish_factor | drop_identities)))))))
 # mba.extra = 0
 # (parse "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify pre_halve_input=0 extra=0
@@ -25,16 +25,16 @@ prepass=(scope
   | (if use_lowbits lowbits id)
   | (if use_unshift unshift id)
   | t = id
-  | before = rewrites
+  | before = (left rewrites)
   | after = before
   | (r, used_r) = (used
         (best 1
-          ((cand 1 "first" rebuild_main) | after = rewrites)
+          ((cand 1 "first" rebuild_main) | after = (left rewrites))
           (cand pre_unified "unified"
             (t
             | (if use_unify_operands unify_operands id)
             | (filter !(same (main t)))
-            | (rewrites = unified_rewrites
+            | (rewrites = (counter unified_rewrites rewrites)
               | (first
                   (if use_tfunc_whole tfunc_whole id)
                   (rewrite
@@ -104,7 +104,7 @@ prepass=(scope
         | (if !(replaceable main)
             (relate_leaves = unclustered_relate_leaves
             | relate_parts = 0
-            | rewrites = unclustered_rewrites
+            | rewrites = (counter unclustered_rewrites rewrites)
             | use_clustered = 0
             | rewrite
             | within
@@ -127,11 +127,11 @@ prepass=(scope
   | (pre_done t0)
   | (if (same (main t0) main) ((union (main t0) id) | distinct) id)))
 polish=(scope
-  (rewrites = polish_rewrites
+  (rewrites = (counter polish_rewrites rewrites)
   | (repeat_smaller polish_wins
       ((smaller "polish_push_not" (polish_push_not | drop_identities))
       | (smaller "polish_factor" (polish_factor | drop_identities))))))
-rewrite=(memo "rewrite" memo_key
+rewrite=(memo "rewrite" memo_key rewrites
   (again
     rewrite
     (best 1

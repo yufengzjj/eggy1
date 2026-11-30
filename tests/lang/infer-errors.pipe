@@ -28,7 +28,7 @@
 
 # ---
 (import "mba")
-(def (f n p) rewrites = n | p)
+(def (f n p) rewrites = (counter n rewrites) | p)
 (print f)
 
 # expect stderr: (f n:num p:a->b g:a) b

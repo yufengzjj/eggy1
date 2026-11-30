@@ -38,7 +38,7 @@
 `src/mba.pipe` 和 `import` 读的文件都是源文件，由《[管线语言](lang/README.md)》 第 1 节的顶层项组成，一行一项（《[词法和语法](lang/syntax.md)》 第 2 节；一个文件是一个模块，名字是文件名去掉 `.pipe`，《[词法和语法](lang/syntax.md)》 第 3.2 节）；`mba.pipe` 只写定义：
 
 - 括号形式 `(def ...)`（`extern` 只在语言和宿主登记的源里），可以跨行；
-- 定义行 `NAME = VALUE`，到行尾为止。它**定义** `NAME`：之后它就是《[变量与作用域](lang/variables.md)》 第 1 节的全局变量，值是这一步的结果。是程序顶层的一步，在导入的位置按出现的顺序执行；后面（程序里、命令行写的）同名的定义在它的位置替换它（《[管线语言](lang/README.md)》 第 1.1 节）。`mba.pipe` 里定义成 `inf` 的（`rewrites = inf`、`restarts = inf`……）和序言里的 `time_limit = inf` 也是这样的定义。
+- 定义行 `NAME = VALUE`，到行尾为止。它**定义** `NAME`：之后它就是《[变量与作用域](lang/variables.md)》 第 1 节的全局变量，值是这一步的结果。是程序顶层的一步，在导入的位置按出现的顺序执行；后面（程序里、命令行写的）同名的定义在它的位置替换它（《[管线语言](lang/README.md)》 第 1.1 节）。`mba.pipe` 里的定义（`restarts = inf`、`rewrites = (new_counter inf)`……）和序言里的 `time_limit = inf` 也是这样的定义。
 - 语句（《[管线语言](lang/README.md)》 第 1 节），`mba.pipe` 里没有。
 - `#` 到行尾是注释。
 
@@ -47,7 +47,7 @@ keep = 2
 use_relate = 1
 max_leaves = 6
 semi_leaves = max_leaves
-rewrites = inf
+rewrites = (new_counter inf)
 (def @inline (later seen:[term]->[term]) main | (prepass prepass_steps) | seen | (if (prove_minimal && minimal) take_minimal (egglog "later")) | seen)
 (def (pipeline)
   input = id

@@ -9,7 +9,7 @@
 
 # ---
 (import "mba")
-(def (with_budget n p:[term]->[term]) rewrites = n | p)
+(def (with_budget n p:[term]->[term]) rewrites = (counter n rewrites) | p)
 (def (if_small k p) (if ((size main) <= k) p id))
 (def (g q:[term]->[term]) q | rewrite)
 (def (f n) (if_small (n * 2) (g ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))

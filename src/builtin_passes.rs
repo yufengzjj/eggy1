@@ -2,6 +2,7 @@
 //! the passes over one term, the pre-pass, egglog rounds, polish, the conditions on terms,
 //! and the combinators that count stats or need a `linear_mba::Ctx`.
 
+use crate::counter::{self, Counter};
 use crate::{linear_mba, minimal, stats};
 use crate::cand::{self, Cand, intern};
 use crate::eval::{Op, Term, parse, show, size};
@@ -85,7 +86,9 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
             },
         })),
         ("show", Impl::native(|_, t, _| Ok(Value::Text(cand::of(t.get()).show())))),
-        ("within", Impl::owned(|_, set, _| Ok(if crate::lang::vars::get(crate::rust_vars::REWRITES) > 0 { set } else { Value::List(Vec::new()) }))),
+        ("new_counter", Impl::native(|_, n, _| Ok(counter::value(Counter::new(match n.get() { Value::Num(n) => *n, _ => unreachable!("new_counter takes a number") }))))),
+        ("counter", Impl::native(|a, from, env| Ok(counter::value(Counter::within(env.value(&a[0], from.get()), counter::of(from.get())))))),
+        ("left", Impl::num(|_, c, _| counter::of(c).left())),
         ("pre_done", Impl::owned(pre_done)),
         ("size", term_num(|_, m, _| m.size() as u64)),
         ("vars", term_num(|_, m, _| stats::shape(m.tree()).vars as u64)),
@@ -541,18 +544,19 @@ impl<'a> Sub<'a> {
 }
 
 /// The function arguments of a call of a pass over one term, its number and tuple arguments
-/// (switches, the memo key), and the name it is counted as: its name argument where its first
-/// parameter is a name (`memo`), else its own.
+/// (switches, the memo key), its counter (a budget), and the name it is counted as: its name
+/// argument where its first parameter is a name (`memo`), else its own.
 pub(crate) struct Fns<'a> {
     pub(crate) name: Cow<'a, str>,
     /// In order; no pass takes more than two (`poly_mba`).
     subs: [Option<Sub<'a>>; 2],
     /// In order; no pass takes more than two (`poly_mba`, `rebuild`).
     nums: [Option<NumArg<'a>>; 2],
+    counter: Option<NumArg<'a>>,
 }
 
-/// How a pass reads a number or tuple argument at each use: a `Sub` that runs a pass at once
-/// has no run to evaluate it in, and the variables it reads change between uses.
+/// How a pass reads a number, tuple or counter argument at each use: a `Sub` that runs a pass
+/// at once has no run to evaluate it in, and the variables it reads change between uses.
 enum NumArg<'a> {
     /// A global variable or a tuple of them, written so or as the body of a function without
     /// parameters.
@@ -572,6 +576,21 @@ impl<'a> NumArg<'a> {
             Pipe::Tuple(ps) if ps.iter().all(|(q, _)| global(q)) => NumArg::Vars(body),
             q if global(q) => NumArg::Vars(body),
             _ => NumArg::Other(a, lex.cloned(), passes, tuple),
+        }
+    }
+
+    /// Its value now, a counter.
+    fn value(&self, w: &Ctx) -> Value {
+        match self {
+            NumArg::Vars(Pipe::Var(Slot::Global(i))) => crate::lang::vars::value(*i),
+            NumArg::Vars(_) => unreachable!("a counter is no tuple"),
+            NumArg::Other(a, lex, passes, _) => {
+                let env = Env::with(passes, w.w, w.signed, false);
+                if let Some(l) = lex {
+                    env.lex.replace(l.clone());
+                }
+                apply_arg(a, Value::List(Vec::new()), &env).inspect_err(fail).unwrap_or_else(|_| counter::value(Counter::new(0)))
+            }
         }
     }
 
@@ -620,7 +639,8 @@ impl<'a> Fns<'a> {
         for (s, (a, tuple)) in nums.iter_mut().zip(ns) {
             *s = Some(NumArg::new(a, tuple, lex, passes));
         }
-        Fns { name, subs, nums }
+        let counter = args.iter().enumerate().find(|(i, _)| sig.param(*i).is_some_and(|p| matches!(p.ty, Ty::Foreign(e) if e.name() == "counter"))).map(|(_, a)| NumArg::new(a, false, lex, passes));
+        Fns { name, subs, nums, counter }
     }
 
     /// `new` for a call in the run `env`.
@@ -654,6 +674,11 @@ impl<'a> Fns<'a> {
     /// The memo key, the first tuple argument (`mba.memo_key`), now.
     pub(crate) fn key(&self, w: &Ctx) -> Key {
         self.nums(0, w)
+    }
+
+    /// The counter argument now.
+    pub(crate) fn counter(&self, w: &Ctx) -> Value {
+        self.counter.as_ref().expect("a counter argument").value(w)
     }
 }
 

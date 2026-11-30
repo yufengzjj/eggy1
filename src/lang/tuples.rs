@@ -4,7 +4,7 @@
 
 use super::ast::{Fun, Holds, Pipe, Slot, input_of, show_expr, show_tuple_input, stage, starts_with_value, value_ty};
 use super::defs::def_sig;
-use super::elab::{Elab, Items, Rhs, list};
+use super::elab::{Elab, Items, Rhs, name_read};
 use super::syntax::{Node, Pipeline, Syn};
 use super::types::Ty;
 use super::vars::var_index;
@@ -96,9 +96,9 @@ impl<'a> Elab<'a> {
                     Some(t) => self.use_param(n, t)?,
                     None => self.count_param(n),
                 }
-                Ok(list(n.to_string()))
+                Ok(name_read(n.to_string()))
             }
-            Node::Name(n) if self.value_var(n) => Ok(list(n.to_string())),
+            Node::Name(n) if self.value_var(n) => Ok(name_read(n.to_string())),
             Node::Tuple(_) => Ok(self.tuple_literal(x, None)?.0),
             Node::Paren(_) if self.index_form(x) => Ok(self.tuple_index(x)?.expect("an index form")),
             _ => self.stage(x),
@@ -117,7 +117,7 @@ impl<'a> Elab<'a> {
         match &x.node {
             Node::Name(n) if let Some(ty) = self.tuple_var(n) => {
                 self.use_param(n, ty.clone())?;
-                Ok((list(n.to_string()), ty))
+                Ok((name_read(n.to_string()), ty))
             }
             Node::Name(n) if self.tuple_term_name(n) => {
                 self.used.push(n.to_string());
@@ -207,11 +207,11 @@ impl<'a> Elab<'a> {
             }
             Node::Name(n) if alone && self.list_value(n) => {
                 self.use_param(n, super::elab::some_list())?;
-                (list(n.to_string()), Ty::list(Ty::term()))
+                (name_read(n.to_string()), Ty::list(Ty::term()))
             }
             Node::Name(n) if alone && self.param(n).is_none() && self.unknown(n) && self.local_kind(n).is_none() => {
                 self.list_name(n)?;
-                (list(n.to_string()), Ty::list(Ty::term()))
+                (name_read(n.to_string()), Ty::list(Ty::term()))
             }
             Node::Name(n) if alone && self.param(n).is_some_and(|i| self.params[i].ty.is_none()) => {
                 self.count_param(n);
@@ -286,7 +286,7 @@ impl<'a> Elab<'a> {
         {
             c.next();
             self.use_param(n, want.clone())?;
-            return Ok(list(n.to_string()));
+            return Ok(name_read(n.to_string()));
         }
         match &x.node {
             _ if self.tuple_term_known(x) => {
@@ -421,8 +421,8 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
                 .map(|(q, t)| match (t, q) {
                     (Ty::Any, Pipe::Var(Slot::Param(i, n, _))) => match params[*i].ty.clone().unwrap_or(Ty::Any) {
                         t @ (Ty::Num | Ty::Text | Ty::Fn(..)) => (q.clone(), t),
-                        t @ Ty::Tuple(_) => (list(n.clone()), t),
-                        _ => (list(n.clone()), Ty::list(Ty::term())),
+                        t @ Ty::Tuple(_) => (name_read(n.clone()), t),
+                        _ => (name_read(n.clone()), Ty::list(Ty::term())),
                     },
                     (t, q) => (fill(q, params), t.clone()),
                 })

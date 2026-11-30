@@ -39,7 +39,7 @@ fn declarations() {
         ("(extern (x g:[term]) [term])", "no description"),
         ("# a\n(extern (x g:[term]) [term])\n# b\n(extern (x g:[term]) [term])", "declared twice"),
         ("# a\n(extern (x p:[term]->[term]) [term])", "the last parameter p:[term]->[term] is a value"),
-        ("# a\n(extern (x t:term g:[term]) [term])", "only the last parameter"),
+        ("# a\n(extern (x t:term? g:[term]) [term])", "only the last parameter"),
         ("# a\n(extern (x n:num... g:[term]) [term])", "only functions that give lists and any take"),
         ("# a\n(extern @eq (x g:[term]) [term])", "@eq is for a declaration with type variables"),
         ("# a\n(extern (x g:[a]) a??)", "a?? is written a?"),
@@ -123,10 +123,16 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     }
 }
 
+/// Whether a call of `s` without its last parameter written takes the terms these tests give it.
+pub(super) fn takes_terms(s: &crate::lang::types::Sig) -> bool {
+    let term = |t: &Ty| !matches!(t, Ty::Foreign(_)) || *t == Ty::term();
+    s.params.iter().all(|p| term(&p.ty)) && s.last.as_ref().is_none_or(|l| l.ty != Ty::Num && term(&l.ty))
+}
+
 #[test]
 fn timed_matches_the_attribute() {
     crate::passes::mba_names();
-    for s in crate::lang::builtins::all().iter().filter(|s| !s.is_number() && !s.is_text()) {
+    for s in crate::lang::builtins::all().iter().filter(|s| !s.is_number() && !s.is_text() && takes_terms(s)) {
         let call = crate::lang::builtins::sample(s);
         let p = match s.result.positions() {
             Some(_) => match crate::lang::elab::parse(&format!("{call} | (tuple.index 0)")).unwrap() {

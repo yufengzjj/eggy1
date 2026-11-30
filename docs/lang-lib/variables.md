@@ -1,6 +1,6 @@
 # 化简库的变量
 
-全局变量都在 `src/mba.pipe` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[词法和语法](../lang/syntax.md)》 第 3.2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码按位置读其中的限值、预算、几个设置和时限，它读哪些名字、怎样用列在 Rust 的一张表里（`rust_vars::LIMITS`、`SETTINGS`、`RUN`、`time_limit`），启动时按全名对上：表里的名字都要在 `mba` 里有定义（`time_limit` 是语言的模块 `time` 的 `time.time_limit`），否则启动就报错。开关（第 1 节）不在表里：管线用 `if` 测它们，或者作参数传给内置函数。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读。上限（`max_leaves` 最多 6 等）由 `mba.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
+全局变量都在 `src/mba.pipe` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[词法和语法](../lang/syntax.md)》 第 3.2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码按位置读其中的限值、几个设置和时限，它读哪些名字、怎样用列在 Rust 的一张表里（`rust_vars::LIMITS`、`SETTINGS`、`RUN`、`time_limit`），启动时按全名对上：表里的名字都要在 `mba` 里有定义（`time_limit` 是语言的模块 `time` 的 `time.time_limit`），否则启动就报错。开关（第 1 节）不在表里：管线用 `if` 测它们，或者作参数传给内置函数。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
 
 ## 1. 开关
 
@@ -42,10 +42,12 @@ Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` �
 
 ## 3. 预算与时限
 
+预算是化简库的外部类型 `counter` 的值（计数器）：`(new_counter n)` 做一个有 `n` 次的计数器（`inf` 不限，但用掉一次就少一次），`(counter n from)` 做一个最多有 `from` 剩下的次数的计数器，从它用掉的也从 `from` 扣，`(left c)` 是 `c` 剩下的次数（《[化简库的内置函数](builtins.md)》 第 4.1 节）。给预算变量绑定一个由外层的值做出的计数器，就把作用域里的次数限在外层剩下的之内，用掉的外层也少了：`(rewrites = (counter unified_rewrites rewrites) | ...)`。用它的内置函数把它当参数收：`(memo "rewrite" memo_key rewrites ...)`、`(semi_linear semi_switches bit_split_budget rewrite)`。
+
 | 名字 | 默认 | 含义 |
 |---|---|---|
-| `rewrites` | `inf` | 剩下的未缓存 `rewrite` 调用次数，用完后 `rewrite` 原样返回（《[变量与作用域](../lang/variables.md)》 第 1 节） |
-| `bit_split_budget` | `inf` | 剩下的 `bit_split` 拆分对数；每个 `cand` 设成 `cand_bit_splits`（默认管线读的限值，Rust 不读） |
+| `rewrites` | `(new_counter inf)` | 剩下的未缓存 `rewrite` 调用次数，`memo` 每算一个新结果用掉一次，用完后原样返回；`within` 在它用完时给出空列表 |
+| `bit_split_budget` | `(new_counter inf)` | 剩下的 `bit_split` 拆分对数，`semi_linear` 用；每个 `cand` 绑定成 `(counter cand_bit_splits bit_split_budget)`（`cand_bit_splits` 是默认管线读的限值，Rust 不读） |
 | `time_limit` | `inf`（语言的模块 `time` 定义，`src/lang/core/time.pipe`；全名 `time.time_limit`） | 截止时刻，`clock` 的毫秒（《[变量与作用域](../lang/variables.md)》 第 3 节）：`time_limit = clock + 2000`。`--passes time_limit=MS` 写成 `time_limit = clock + (MS)`。bench 用 `-t` 乘以它的 `--time-limit` 比例（默认 0.8）作 `time_limit=MS` 传给子进程，比例为 0 时传 `inf`；写在 `--passes` 里的在它之后，所以优先。`time_limit = 0` 是已经过去的截止时刻 |
 
 ## 4. 限值
@@ -56,7 +58,7 @@ Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` �
 | `relate_leaves` | `max_wide_leaves` | `relate` 只处理叶子不多于此的区域；`relate` 从缓存键 `memo_key` 读它 |
 | `unclustered_relate_leaves` | 10 | 不带 `clustered` 的重建里，`relate` 只处理这么多叶子以内的区域 |
 | `unclustered_rewrites` | 256 | 不带 `clustered` 的重建最多调用 `rewrite` 的次数，超过就放弃 |
-| `unclustered_after` | 1024 | 第一个重建未缓存的 `rewrite` 调用（重建前后 `rewrites` 之差）不超过此值时，才尝试不带 `clustered` 的重建 |
+| `unclustered_after` | 1024 | 第一个重建未缓存的 `rewrite` 调用（重建前后 `(left rewrites)` 之差）不超过此值时，才尝试不带 `clustered` 的重建 |
 | `unified_rewrites` | 128 | 统一操作数后重建的最多 `rewrite` 次数 |
 | `related_rebuilds` | 8 | `related_leaves` 最多重建几种组合 |
 | `related` | 4 | `relate` 每个区域最多试几个算术叶子 |
@@ -171,7 +173,7 @@ Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` �
 | `minimal_max_size_4bit` | 7 | 只含 `+ - * & \| ^ ~ neg` 的最小性证明：在 4 位里证明的项最大多大 |
 | `minimal_max_size_8bit` | 5 | 只含 `+ - * & \| ^ ~ neg` 的最小性证明：在 8 位里证明的项最大多大 |
 
-`lowbits_budget`、`lowbits_wide_budget`、`lowbits_refine_budget` 是普通变量（每次 `lowbits` 调用从它们开始计数），不是《[变量与作用域](../lang/variables.md)》 第 1 节的预算。`poly_mba` 的变量在每次展开开始时读一次；`poly_factor_tries` 只用于整个多项式那一层，下层总是只试一个公因子。
+`lowbits_budget`、`lowbits_wide_budget`、`lowbits_refine_budget` 是普通的限值（每次 `lowbits` 调用从它们开始计数），不是第 3 节的计数器。`poly_mba` 的变量在每次展开开始时读一次；`poly_factor_tries` 只用于整个多项式那一层，下层总是只试一个公因子。
 `decompose_max_vars`、`decompose_min_free_size`、`decompose_max_free_classes`、`decompose_fill_max_vars`、`decompose_xor_max_shared` 决定最短位运算式的搜索；线程级的真值表缓存按这五个值分开存，所以不同作用域里的不同值各建一份表。`memo_contexts` 只决定缓存留多少结果，不改变结果。
 `wide_blocks_cache_size` 和 `memo_contexts` 一样只决定缓存留多少；`wide_blocks` 的缓存键里有全部限值的哈希。带自由常数的位运算式按大小逐层建表，进程内共用；表里的式子与 `shapes_max_size` 无关，只是最大那一层的式子不当操作数，不存它们的真值表列表，所以值小时少建几层，值大时补上那一层的列表再接着建。
 `tfunc` 的查找表进程内共用，按位宽、变量数和 `tfunc_max_vars`、`tfunc_max_size`、`tfunc_points` 分开建，所以不同作用域里的不同值各建一份，正常运行只建默认那一份；没用到的求值点上变量都是 0，值和第 0 个点相同，不改变查表的结果。`tfunc_max_carries`、`tfunc_max_states`、`tfunc_max_factor` 也决定 `lowbits` 在上下文里的证明，每次 `lowbits` 调用读一次。

@@ -139,7 +139,7 @@ pub(crate) fn is_expr(p: &Pipe) -> bool {
         Pipe::App(Fun::Def(c), _) => c.def.value.is_some(),
         Pipe::Seq(ps) => ps.last().is_some_and(is_expr),
         Pipe::Index(..) => matches!(value_ty(p), Some(Ty::Num | Ty::Text)),
-        Pipe::Var(Slot::Global(_)) => true,
+        Pipe::Var(Slot::Global(i)) => super::vars::holds_number(*i),
         Pipe::Var(Slot::Local(_, Holds::Fn(t))) => matches!(t, Ty::Fn(_, b) if matches!(**b, Ty::Num | Ty::Text)),
         Pipe::Apply(a) => matches!(a.gives(), Ty::Num | Ty::Text),
         p => super::ast::gives_text(p),
@@ -221,7 +221,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
                 t => Ok(t.clone()),
             }
         }
-        Pipe::Var(Slot::Global(_)) => Ok(Ty::Num),
+        Pipe::Var(Slot::Global(i)) => Ok(global_type(cx, *i)),
         Pipe::Var(Slot::Given(_)) => Ok(cx.fresh()),
         Pipe::Bind(Slot::Local(n, Holds::Value), q) => {
             let t = step(cx, q, input)?;
@@ -256,12 +256,21 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
             Ok(input.clone())
         }
         Pipe::Bind(Slot::Global(i), e) => {
-            let t = expr(cx, e, input)?;
             let i = *i;
-            cx.junction(Rule::Number, &t, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, _, g, _| {
-                let g = cx.zonk(g);
-                Some(format!("{} is a variable that holds a number, so it cannot be bound to {g}: {} gives {g}", super::vars::var(i).shown(), show_expr(e, 1)))
-            })?;
+            match super::vars::type_of(i) {
+                Some(Ty::Num) => {
+                    let t = expr(cx, e, input)?;
+                    cx.junction(Rule::Number, &t, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, _, g, _| {
+                        let g = cx.zonk(g);
+                        Some(format!("{} holds num, so it cannot be bound to {g}: {} gives {g}", super::vars::var(i).shown(), show_expr(e, 1)))
+                    })?;
+                }
+                Some(had) => {
+                    let t = step(cx, e, input)?;
+                    cx.rebind(&super::vars::var(i).shown(), &had, &t, &|| super::ast::stage(e))?;
+                }
+                None => cx.defined = Some(step(cx, e, input)?),
+            }
             Ok(input.clone())
         }
         Pipe::Bind(..) => unreachable!("a parameter is not assigned"),
@@ -303,6 +312,7 @@ fn need<'a>(cx: &mut Infer<'a>, t: &Ty, e: &'a Pipe) -> Result<(), String> {
     cx.junction(Rule::Number, t, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, _, g, _| {
         Some(match e {
             Pipe::Var(Slot::Local(n, _)) => format!("{n} holds {}, not a number", cx.zonk(g)),
+            Pipe::Var(Slot::Global(i)) => format!("{} holds {}, not a number", super::vars::var(*i).shown(), cx.zonk(g)),
             e => format!("{} gives {}, not a number", show_expr(e, 1), cx.zonk(g)),
         })
     })
@@ -674,8 +684,15 @@ pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty
         Pipe::Text(_) => Ok(Ty::Text),
         Pipe::Var(Slot::Local(n, Holds::Value)) => Ok(cx.local(n).unwrap_or_else(|| cx.fresh())),
         Pipe::Var(Slot::Given(_)) => Ok(cx.fresh()),
+        Pipe::Var(Slot::Global(i)) => Ok(global_type(cx, *i)),
         _ => Ok(Ty::Num),
     }
+}
+
+/// The type of the global variable at `i`, which its definition gives; one to be found while
+/// that definition is checked.
+fn global_type(cx: &mut Infer, i: usize) -> Ty {
+    super::vars::type_of(i).unwrap_or_else(|| cx.fresh())
 }
 
 /// Checks the positions of a tuple evaluated on `input`: expressions, function values, and
@@ -853,31 +870,43 @@ fn seed(cx: &mut Infer, t: &Ty) -> Ty {
 }
 
 /// The types of the top-level local variables `locals` and of the value `input` the steps
-/// before give, after the top-level steps `tops`, and the error the check finds; after it the
-/// value is of any type.
-pub(crate) fn top_types(locals: &mut Vec<(String, Ty)>, input: &mut Ty, tops: &[super::run::Top]) -> Option<String> {
+/// before give, after the top-level steps `tops`; after an error the check finds the value is
+/// of any type.
+pub(crate) fn top_types(locals: &mut Vec<(String, Ty)>, input: &mut Ty, tops: &[super::run::Top]) {
     let cx = &mut Infer::none();
     for (n, t) in locals.iter() {
         let t = fresh_vars(cx, t);
         cx.bind_local(n, t);
     }
     let mut t = fresh_vars(cx, input);
-    let mut error = None;
+    let mut ok = true;
     for top in tops.iter().filter(|top| top.gives != super::run::Gives::Fn) {
         match step(cx, &top.pipe, &t) {
             Ok(g) => t = g,
-            Err(e) => {
-                error = Some(e);
+            Err(_) => {
+                ok = false;
                 break;
             }
         }
     }
-    if error.is_none() {
-        error = cx.finish().err();
-    }
+    ok = ok && cx.finish().is_ok();
     *locals = cx.locals.iter().map(|(n, t)| (n.clone(), cx.zonk(t))).collect();
-    *input = if error.is_none() { cx.zonk(&t) } else { Ty::Any };
-    error
+    *input = if ok { cx.zonk(&t) } else { Ty::Any };
+}
+
+/// The type the top-level definition `p` of a global variable gives it where none is recorded
+/// yet, `p` checked as `top_types` checks a statement; else `p` checked against the type
+/// recorded, and `None`.
+pub(crate) fn defined_type(locals: &[(String, Ty)], input: &Ty, p: &Pipe) -> Result<Option<Ty>, String> {
+    let cx = &mut Infer::none();
+    for (n, t) in locals.iter() {
+        let t = fresh_vars(cx, t);
+        cx.bind_local(n, t);
+    }
+    let t = fresh_vars(cx, input);
+    step(cx, p, &t)?;
+    cx.finish()?;
+    Ok(cx.defined.take().map(|g| cx.zonk(&g)))
 }
 
 /// `p` checked as a pipeline on `input` alone; what it gives.

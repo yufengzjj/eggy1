@@ -43,11 +43,11 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
   - 作为参数传给另一个函数时，就是那个参数的类型（`(best 1 p)` 的 `p` 是 `[term]->[term]`，`(filter c)` 的 `c` 是 `a->num`，`(tag n p)` 的 `n` 是 `text`）。
   - 写在步骤位置时是一个函数：它的最后一个参数是前一步给出的值的类型，它的结果是下一步要的类型。
   - 最后一个参数的类型是接收它的那一步按接点的规则要的类型（第 1 节）。
-  - **推广**：函数体查完后还没定下的类型成为签名的类型变量，按出现的先后写成 `a b c ...`，函数是多态的，每个调用处各自实例化：`(def (f3 p r) p | r)` 是 `(f3 p:a->b r:b->c g:a) c`，`(def (kk g) g)` 是 `(kk g:a) a`，`(def (f2 n p) rewrites = n | p)` 是 `(f2 n:num p:a->b g:a) b`。用到要元素相等的函数（`same`、`distinct`、`first`，声明带 `@eq`）时，推出的变量也要相等，签名里不写出。函数体里调用自己用推广前的类型。程序里不写类型变量（注解里写 `a` 报 `unknown type`）。
+  - **推广**：函数体查完后还没定下的类型成为签名的类型变量，按出现的先后写成 `a b c ...`，函数是多态的，每个调用处各自实例化：`(def (f3 p r) p | r)` 是 `(f3 p:a->b r:b->c g:a) c`，`(def (kk g) g)` 是 `(kk g:a) a`，`(def (f2 n p) split_runs = n | p)` 是 `(f2 n:num p:a->b g:a) b`。用到要元素相等的函数（`same`、`distinct`、`first`，声明带 `@eq`）时，推出的变量也要相等，签名里不写出。函数体里调用自己用推广前的类型。程序里不写类型变量（注解里写 `a` 报 `unknown type`）。
   - 用法互相矛盾时报错，写出两种用法：`parameter p is used as a pipeline and as an expression`、`parameter p is used as a list or an element and as a step`；写了注解的 `parameter c:term->term is used where a->num is wanted`；一个值交给两个要不同类型的接点：`parameter g goes where lowbits takes t:term and where main takes l:[a]; the types written do not tell which it is: write g:TYPE`。函数体里没用到也报错（`parameter q is never used in the body`，写了注解的没用到不报）。
   - 推断按接点的规则只看外层（《[求值](evaluation.md)》 第 3 节），参数类型是类型变量的地方值原样给它，所以 `(def (f p g) g | lowbits | p | (best 1 p))` 报错：`p` 原样收 `lowbits` 给出的 `term`，`best` 又要它收列表（`lowbits gives term here, where [term] is taken`）；写 `p:[term]->[term]` 或在中间写 `(union id)`。
 - 可以写类型：`p:[term]->[term]`、`r:[term]`、`ns:[num]`、`t:term`、`n:num`、`s:text`、`x:term?`、`k:num?`，以及别的函数类型（`pred:term->num`、`c:[term]->num`、`f:term->term?`、结果是函数的 `f:num->(([term]->[term])->[term])`，第 8 节）；类型的写法见《[词法和语法](syntax.md)》 第 3 节。写了的类型就是它的类型，用法照样要和它接得上。
-- 参数只在函数体里看得见（词法绑定），不参与存数变量的查找，不能赋值（`a = id`、`n = 3` 都报 `parameter a cannot be assigned`）；不能和变量、函数、`def` 名、`inf`、`def`、`extern` 或函数自己同名，也不能重复。
+- 参数只在函数体里看得见（词法绑定），不参与全局变量的查找，不能赋值（`a = id`、`n = 3` 都报 `parameter a cannot be assigned`）；不能和变量、函数、`def` 名、`inf`、`def`、`extern` 或函数自己同名，也不能重复。
 - 读参数的规则和内置函数一样（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）：数值参数是一项，运算符表达式也是一项（`(f size / 2)` 是 `(f (size / 2))`，《[词法和语法](syntax.md)》 第 3 节），管线参数各是一项（含 `|` 的写在括号里），不是最后一个的值参数是一个名字。多写了参数、种类不对时按个数报错附上签名：`f takes 3 arguments; | gives the last: (f r:[term] p:[term]->[term] g:[term]) [term]`；参数本身出错时只报那个参数的错误（`(f id id)` 的 `n` 处写了管线：`id gives a list, not a number: ...`），内置函数和 `def` 的调用一样。少写了参数的调用、单独写出的有参数的函数是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；没有参数的写了参数报 `f takes 1 argument; | gives the last: (f g:[term]) [term]`。
 
 **数值参数和文本参数**是值，不是变量：函数体里读到的是调用时算出的值，函数体里后面的步骤改了值也不变（`(def (f n p) rewrite | (filter ((size (main p)) == n)))` 调用成 `(f (size main) t)` 时 `n` 是调用时上一步输出的大小）；被调用的函数看不到它（写了就是未知的名字）；不进缓存键（缓存键是 `memo_key` 的那几个全局变量，《[化简库的内置函数](../lang-lib/builtins.md)》 第 4.5 节）。赋给有上限的变量时不检查（《[变量与作用域](variables.md)》 第 2 节）；要检查就在赋值后写 `check_limits`（`(def (f n) max_leaves = n | check_limits | rewrite)` 调用成 `(f 8)` 时这次运行报 `max_leaves is at most 6`）。文本不能拼成变量名：`(cand pre_unified "unified" p)` 把开关和来源名分开传（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
@@ -74,7 +74,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 - 读写的是调用处的局部变量（条件里的 `input` 是调用处的那个变量）；
 - 里面的参数（管线参数和数值参数）指写下它的那个函数的参数，参数再往下传时层层回到写下它的地方：`(def (f n) (g (if ((size main) <= n) x id)))` 里的条件在 `g` 里面运行，读的仍是 `f` 的 `n`。
 
-没有名字的运行状态只有 `scope` 的缓存，它跟着管线参数实际运行的位置走，和内置的 `best` 拿到管线参数时一样。存数的变量沿调用链动态查找（《[变量与作用域](variables.md)》 第 1 节），读的是它运行时的绑定。
+没有名字的运行状态只有 `scope` 的缓存，它跟着管线参数实际运行的位置走，和内置的 `best` 拿到管线参数时一样。全局变量沿调用链动态查找（《[变量与作用域](variables.md)》 第 1 节），读的是它运行时的绑定。
 
 局部变量的读写检查对管线参数在调用处做：它可能在调用里的任何时候运行，也可能运行多次或不运行（同 `repeat` 的 `p`）。`mba.pipe` 的 `pipeline` 就这样把更新变量 `low` 的一步 `low = (newest = id | low | (best 1 id newest))` 作为参数 `seen` 传给 `first_round`、`later`，它们每做完一次预处理、一次提取就运行它（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
 
@@ -158,7 +158,7 @@ prepass=(each (rewrite_top rewrite)) | f:term->num = (size <= 20) | (filter f) |
 (def (pick pred) (t = id) | (if ((pred t) > 5) rewrite id))   # pred 推成 [term]->num
 prepass=(pick (size main))                                # 对 t 求值：t 的第一个元素的大小
 
-(def (with_budget n p:[term]->[term]) rewrites = n | p)
+(def (with_budget n p:[term]->[term]) rewrites = (counter n rewrites) | p)
 (def (app p:[term]->[term] g:[term]) g | p)
 prepass=(app (with_budget 8 rewrite))                     # def 少写最后一个参数
 
@@ -185,7 +185,7 @@ prepass=(t = id) | (hold t (lowbits | rewrite))
 (def (f p:[term]->[term]) (t = id) | p | t)
 prepass=(t = id) | (f (t | rewrite))         # 参数里的 t 读调用处的 t，f 最后的 t 读 f 自己的 t（警告：f 的 t 丢掉 p 给出的值）
 
-(def (with_budget n p:[term]->[term]) rewrites = n | p)
+(def (with_budget n p:[term]->[term]) rewrites = (counter n rewrites) | p)
 (def (if_small k p) (if ((size main) <= k) p id))
 (def (f n) (if_small (n * 2) (rewrite | (filter (size <= n)))))
 prepass=(f ((size main) / 2)) | (with_budget 8 (relate memo_key rewrite))   # n 是调用时上一步输出大小的一半；filter 在 if_small 里运行，读 f 的 n

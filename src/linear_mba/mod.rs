@@ -99,10 +99,9 @@ impl Ctx {
     fn clustering_depth(&self) -> i64 {
         self.st.clustering.lock().unwrap().len() as i64
     }
-    /// Takes one from the budget variable `i` (`crate::lang::vars::take`), or records a cut when
-    /// it is used up.
-    fn take_budget(&self, i: usize) -> bool {
-        let ok = crate::lang::vars::take(i);
+    /// Takes one from the budget `c`, or records a cut when it is used up.
+    fn take_budget(&self, c: &crate::counter::Counter) -> bool {
+        let ok = c.take();
         if !ok {
             self.read(|d| d.cut = true);
         }
@@ -598,22 +597,24 @@ fn has_const_bitwise(t: &T, w: &Ctx) -> bool {
 
 /// `t` rebuilt by the function `p` (`f.sub(0)`), memoized in the run by `t`, `p` and the parts
 /// of the memo key it read; counted as the pass `f.name`, each result computed taking one from
-/// the `rewrites` budget (`memo` in a call `(memo "rewrite" memo_key p)`).
+/// the counter argument (`memo` in a call `(memo "rewrite" memo_key rewrites p)`).
 pub(crate) fn memo(t: &T, w: &Ctx, f: &Fns) -> T {
     if !matches!(t, T::Op(..)) {
         return t.clone();
     }
     let (name, p) = (&*f.name, f.sub(0));
     let run = || stats::try_pass(name, t, || p.term(t, w));
+    let budget = f.counter(w);
+    let budget = crate::counter::of(&budget);
     let Some(id) = p.id else {
-        return if w.take_budget(crate::rust_vars::REWRITES) { run() } else { t.clone() };
+        return if w.take_budget(budget) { run() } else { t.clone() };
     };
     let k = f.key(w);
     let key = (w.w, id, t.clone());
     if let Some(r) = memo_get(&w.st.rewritten, &key, &k, w, name, run) {
         return r;
     }
-    if !w.take_budget(crate::rust_vars::REWRITES) {
+    if !w.take_budget(budget) {
         return t.clone();
     }
     memo_compute(&w.st.rewritten, key, &k, w, run)
@@ -821,12 +822,10 @@ fn tracked<R>(w: &Ctx, f: impl FnOnce() -> R) -> (R, u8, u8, Deps) {
 /// `f()` with nothing it changes in the run state kept: budgets, `used`, the parts looked at.
 fn isolated<R>(w: &Ctx, f: impl FnOnce() -> R) -> (R, Deps) {
     let st = &w.st;
-    let budgets = [crate::rust_vars::REWRITES, crate::rust_vars::BIT_SPLIT_BUDGET].map(|i| (i, crate::lang::vars::get(i)));
     let used = st.used.load(Relaxed);
     let looked = LOOKED.with(|l| l.get());
     let deps = st.deps.lock().unwrap().clone();
-    let (r, _, _, d) = tracked(w, f);
-    budgets.iter().for_each(|&(i, v)| crate::lang::vars::set(i, v));
+    let (r, _, _, d) = crate::counter::undone(|| tracked(w, f));
     st.used.store(used, Relaxed);
     LOOKED.with(|l| l.set(looked));
     *st.deps.lock().unwrap() = deps;
@@ -979,7 +978,7 @@ pub(crate) const TERM_PASSES: &[(&str, TermPass)] = &[
     ("clustered", |t, w, f| clustered(t, w, f.sub(0), f.num(0, w))),
     ("peel", |t, w, f| peel(t, w, f.sub(0))),
     ("peel_clustered", |t, w, f| peel(t, w, f.sub(0))),
-    ("semi_linear", |t, w, f| semi_linear_pass(t, w, f.sub(0), &f.nums(0, w))),
+    ("semi_linear", |t, w, f| semi_linear_pass(t, w, f.sub(0), &f.nums(0, w), crate::counter::of(&f.counter(w)))),
     ("rebuild_values", |t, w, _| rebuild_values_pass(t, w)),
     ("common_multiple", |t, w, _| common_multiple_pass(t, w)),
     ("related_leaves", |t, w, _| related_leaves_pass(t, w)),

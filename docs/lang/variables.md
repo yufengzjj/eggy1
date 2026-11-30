@@ -4,29 +4,26 @@
 
 > `NAME = VALUE` 在**当前作用域**里绑定变量 `NAME`；同一作用域里再赋值，就是覆盖这个绑定。读 `NAME` 时先在当前作用域找，没有就沿**调用链**往上找，直到程序的顶层。作用域结束时，它的绑定随之消失。
 
-- 这条规则说的是《[化简库的变量](../lang-lib/variables.md)》的变量（**全局变量**，定义在源文件里，见《[命令行和 --passes](../cli.md)》 第 3 节；Rust 的 pass 也读它们）。给别的名字赋值是**局部变量**（第 5 节）：任何类型的值和函数值都可以存，按词法查找，每次运行一套，不参与这种查找。
+- 这条规则说的是**全局变量**：源文件顶层的 `NAME = VALUE` 定义的变量（第 6 节，《[命令行和 --passes](../cli.md)》 第 3 节），如《[化简库的变量](../lang-lib/variables.md)》；Rust 的 pass 也读其中一些。全局变量存任何类型的值（函数值除外），类型是定义它的右边的类型。给别的名字赋值是**局部变量**（第 5 节）：任何类型的值和函数值都可以存，按词法查找，每次运行一套，不参与这种查找。
 - 顶层的 `NAME = VALUE` 是变量的**定义**：程序最外层的作用域里的绑定，同一个名字再定义时替换前一个（《[管线语言](README.md)》 第 1.1 节），程序结束时撤销。
 - **作用域**有三种：序列（`a | b | ...`，包括分组 `( ... )`）、`scope`、每条管线的一次运行。其他形式（`if`、`retry`、`union`、`best`……）不是作用域：`(if C (split_runs = 1) id)` 的绑定落在 `if` 所在的序列里，`(if C (split_runs = 1 | p) id)` 的绑定只在那条分组序列里。`@inline` 函数的函数体接在调用处的序列里，不是作用域（《[函数定义](functions.md)》 第 4 节）。
 - "往上"沿调用链走（动态作用域）：`semi_leaves = 2 | polish` 里，`polish` 读到 2，除非它自己在内层再赋值。
 - 赋值是没有值的步骤，原样传下收到的值（《[求值](evaluation.md)》 第 2 节），所以可以写在序列的任何位置。
 - 赋值右边在执行到这一步时求值，里面没写最后一个参数的调用由当时上一步的输出填入。
 
-普通变量是**最内层的绑定起作用**。预算和时限是**链上所有绑定都起作用**：
-
-- **预算**（`rewrites`、`bit_split_budget`）：每用掉一次，链上每一层的绑定都减 1，任何一层到 0 就停。所以退出时外层已经减去了里面用掉的次数，里面赋得再大也超不过外层剩下的。
-- **时限**（`time_limit`）：存的是截止时刻（第 3 节）。链上最早的截止时刻起作用，所以里层的绑定不会晚于外层。
+变量是**最内层的绑定起作用**，只有时限是**链上所有绑定都起作用**：`time_limit` 存的是截止时刻（第 3 节），链上最早的截止时刻起作用，所以里层的绑定不会晚于外层。化简库的预算不是这样的变量，而是它的外部类型 `counter` 的值：里层绑定一个由外层的值做出的计数器（`rewrites = (counter 8 rewrites)`），用掉的也从外层扣（《[化简库的变量](../lang-lib/variables.md)》 第 3 节）。
 
 ## 2. 值
 
-- 全局变量的值是非负整数，或 `inf`。变量要先定义才能读：读一个还没有定义的名字（也包括 Rust 代码读的变量，`mba.pipe` 定义它们）是未知的名字（`unknown name keep in an expression`），在管线里给它赋值是 `unknown variable keep`。没有不定义就能读的变量：pass 的开关也是 `mba.pipe` 定义的普通变量（第 4 节），`time_limit` 由语言的模块 `time`（`src/lang/core/time.pipe`）定义，每个程序都有。
-- `inf` 是一个数，比所有整数都大（+∞），算术照《[表达式](expressions.md)》 第 1 节。上限类变量（`split_runs`、预算、`time_limit`……）是 `inf` 就是不限。
+- 全局变量的值是定义它的右边那一类型的值：数（非负整数，或 `inf`）、文本、列表、元素、元组、库的外部类型（`counter`）。变量要先定义才能读：读一个还没有定义的名字（也包括 Rust 代码读的变量，`mba.pipe` 定义它们）是未知的名字（`unknown name keep in an expression`），在管线里给它赋值是 `unknown variable keep`。没有不定义就能读的变量：pass 的开关也是 `mba.pipe` 定义的普通变量（第 4 节），`time_limit` 由语言的模块 `time`（`src/lang/core/time.pipe`）定义，每个程序都有。
+- `inf` 是一个数，比所有整数都大（+∞），算术照《[表达式](expressions.md)》 第 1 节。上限类变量（`split_runs`、`time_limit`……）是 `inf` 就是不限。
 - 布尔值就是数：开关写 1（开）或 0（关），非 0 都算开，比如 `use_relate = 0`、`prove_minimal = 1`。`inf` 不是 0，所以作开关时算开。
 - 有上限的变量（`max_leaves` 最多 6）的上限不在 Rust 里，而是 `mba.pipe` 的检查 `(def @inline (check_limits) ...)`：一串 `(assert (NAME <= CAP) "NAME is at most CAP")`。`simplify` 开始时执行它一次（`simplify` 读到的是读它时的定义，之后重新定义 `check_limits` 不影响 `simplify`）。赋值本身不检查；程序给的值超过上限（`inf` 也算超过）时 `simplify` 停下，返回这个错误（`max_leaves is at most 6`），所以 `--passes max_leaves=7` 在化简开始时报。管线里的赋值（`(max_leaves = 7 | rewrite)`）不检查，超限的值交给 Rust，后果自负；需要时在赋值后面自己写 `check_limits` 或 `assert`。不经 `simplify` 直接调用 pass 的程序（`(parse s) | prepass`）也不检查。
 
 ## 3. 时限
 
 - `time_limit`（模块 `time` 的变量，`src/lang/core/time.pipe` 定义为 `inf`）存截止时刻，单位是内置函数 `(clock)` 的毫秒（进程开始以来的毫秒数）：`time_limit = clock + 2000` 是从此刻起 2000 ms，`time_limit = 0` 是已经过去的截止时刻，`time_limit = inf` 是不限。读它得到截止时刻本身，剩下的毫秒数写 `time_limit - clock`。作用域里的绑定不晚于外层的（第 1 节）。
-- 过了截止时刻，调用带 `@timed` 的函数时跳过这次调用，原样返回最后一个参数的值（取元组的函数返回它取的元组，《[元组](tuples.md)》 第 4 节），所以任何时候停下来结果都正确；不带 `@timed` 的函数照常执行。只看这个属性，内置函数（`extern`）和 `def`（`@inline` 的也一样）都是：`(def @timed (f g:[term]) ...)` 整个跳过，不带它的 `def` 运行函数体，函数体的各步按各自的属性跳过。带 `@timed` 的是计算列表的内置函数：单项 pass、alternative、polish pass、`prepass`、`polish`、`egglog`、`take_minimal`、`reprint`，以及高阶函数 `best`、`first`、`if`、`retry`、`scope`、`regions`、`again`、`tag`、`origin`；`mba.pipe` 里是 `cand`。不带的有序列、`union`、`used`、`label`、`filter`、`id`、`empty`、`within`、`pre_done`、`assert`、`print`、`parse`、`show`、`settle`、`index`（和序言的 `main`）、数值函数和运算符；`mba.pipe` 的 `pipeline`、`simplify`、`smallest_first` 也不带（它们的各步各自跳过），所以 `time_limit = 0` 之后 `simplify` 照常给出 `g` 并记下截断，`smallest_first` 照常把记下的最小的项放到前面。赋值不是函数调用，照常执行。所以局部变量照常可用，时限所在的作用域结束后，外面的步骤接着运行。每次跳过都计数，并计入 `time_limit/skipped`。
+- 过了截止时刻，调用带 `@timed` 的函数时跳过这次调用，原样返回最后一个参数的值（取元组的函数返回它取的元组，《[元组](tuples.md)》 第 4 节），所以任何时候停下来结果都正确；不带 `@timed` 的函数照常执行。只看这个属性，内置函数（`extern`）和 `def`（`@inline` 的也一样）都是：`(def @timed (f g:[term]) ...)` 整个跳过，不带它的 `def` 运行函数体，函数体的各步按各自的属性跳过。带 `@timed` 的是计算列表的内置函数：单项 pass、alternative、polish pass、`prepass`、`polish`、`egglog`、`take_minimal`、`reprint`，以及高阶函数 `best`、`first`、`if`、`retry`、`scope`、`regions`、`again`、`tag`、`origin`；`mba.pipe` 里是 `cand`。不带的有序列、`union`、`used`、`label`、`filter`、`id`、`empty`、`pre_done`、`assert`、`print`、`parse`、`show`、`settle`、`index`（和序言的 `main`）、数值函数和运算符；`mba.pipe` 的 `pipeline`、`simplify`、`smallest_first`、`within` 也不带（它们的各步各自跳过），所以 `time_limit = 0` 之后 `simplify` 照常给出 `g` 并记下截断，`smallest_first` 照常把记下的最小的项放到前面。赋值不是函数调用，照常执行。所以局部变量照常可用，时限所在的作用域结束后，外面的步骤接着运行。每次跳过都计数，并计入 `time_limit/skipped`。
 - 时限只在步骤之间检查，打断不了正在运行的单个步骤（一轮 egglog、一次大的 `poly_mba` 展开）。一轮 egglog 开始前，按上一轮用的时间估计：估计会超过截止时刻就跳过。
 - 一次运行里因时限跳过了几步是运行的结果（`lang::run`、`lang::execute` 返回的 `skipped`），不是语言里能读的值；算不算截断由调用方定：`eggy1` 有跳过时打印提示，bench 把有跳过、没解出的用例记作 `cut`。
 - 截断时得到的结果不进缓存。
@@ -74,8 +71,9 @@ ns = (t | size) | (print ns) | ns | (list.index 0)               # ns 是 [num]
 
 赋值右边只读一次。读法由左边定，变量存什么由右边的类型定：
 
-- **左边是全局变量**（《[化简库的变量](../lang-lib/variables.md)》）：右边是一个表达式，给出数（包括括号里以数结束的管线 `(rewrite | main | size)`、`((lowbits | main | size) + 1)`）。表达式读到 `|`、`)` 或项尾为止：`split_runs = (vars main) * 2 | (split_bits (rebuild rewrite))`。给出别的类型时报错，写出两边：`keep = rewrite` 报 `keep is a variable that holds a number, so it cannot be bound to [term]: rewrite gives [term]`，`keep = ns` 报 `ns holds [num], not a number`。
+- **左边是存数的全局变量**（《[化简库的变量](../lang-lib/variables.md)》）：右边是一个表达式，给出数（包括括号里以数结束的管线 `(rewrite | main | size)`、`((lowbits | main | size) + 1)`）。表达式读到 `|`、`)` 或项尾为止：`split_runs = (vars main) * 2 | (split_bits (rebuild rewrite))`。给出别的类型时报错，写出两边：`keep = rewrite` 报 `keep holds num, so it cannot be bound to [term]: rewrite gives [term]`，`keep = ns` 报 `ns holds [num], not a number`。
+- **左边是存别的类型的全局变量**：右边是一步，同局部变量，给出的值要是定义的类型：`rewrites = (counter 8 rewrites)`；`rewrites = 8` 报 `rewrites holds counter, so it cannot be bound to num: 8 gives num`。
 - **左边是局部变量**：右边是**一个步骤**，同写在 `... |` 后面的一步，读到 `|` 或 `)` 为止：`t = rewrite | relate` 是 `(t = rewrite) | relate`；含 `|` 的管线要加括号，`t = (lowbits | unshift)`、`ns = (t | size)`。表达式、文本、元组、单独一个名字都是这样的一步：`n = (size main)`、`n = size + 1`、`s = (main | show)`、`t = u`（把 `u` 的值绑定到 `t`）、`x = main`。变量的类型就是这一步给出的值的类型（单独写的函数在列表上照《[求值](evaluation.md)》 第 3 节的接点规则逐个取：`ns = size` 在列表上是 `[num]`）。右边单独一个不是变量、函数或定义的名字是局部变量（读写检查判断它绑定过没有）。
 - 右边开头的名字两种都说得通时由左边定：没注解的参数 `r` 在 `keep = r` 里是数值参数，在 `t = r` 里是这一步的函数（《[函数定义](functions.md)》 第 2 节）。
-- **顶层的 `NAME = VALUE`** 同一条规则：右边的类型是数（`num`，或 `num?`，取不到时运行时报错）时定义一个全局变量（第 1 节；`def` 里也读得到，管线里可以给它赋值），别的类型时是程序顶层的值变量（只有后面的顶层语句读得到）。同一个名字再定义时类型要相同（`s = 3: s holds text, so it cannot be bound to num: 3 gives num`）。
+- **顶层的 `NAME = VALUE`** 定义一个全局变量（第 1 节；`def` 里也读得到，管线里可以给它赋值），类型是检查给右边的类型：`n = 3` 是 `num`（右边是 `num?` 时也是 `num`，取不到时运行时报错），`t = ((parse "x") | (union id))` 是 `[term]`，`s = "y"` 是 `text`，`rewrites = (new_counter inf)` 是 `counter`。右边当一步读，读法同局部变量。类型要由定义定下：`e = ((parse "x") | empty)` 给出 `[a]`，报 `... gives [a]: a variable holds a value of one type, which its definition decides`（写 `((parse "x") | (filter 0))`）；右边是函数值时报错，要存函数值就写类型（`f:term->num = size`，这是顶层的函数变量）。同一个名字再定义时类型要相同（`t = 3: t holds term, so it cannot be bound to num: 3 gives num`）。名字还没有定义时，`NAME = A | B` 是一条语句（`(NAME = A) | B`，`NAME` 是顶层的局部变量），已有定义时报 `unexpected | after the pipeline`。
 - 右边像表达式却读不下去时报右边的错（`t = u + 1`，`u` 不是任何名字：`unknown name u in an expression`）。管线里全局变量写错了名字（`kep = 3`）会成为一个新的局部变量，由警告提示（`variable kep is bound and never read`、`variable kep is a new local variable; did you mean keep?`）；顶层写错的是一个新定义的变量（`kep is defined and never read; did you mean keep?`）。

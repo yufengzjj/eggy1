@@ -85,8 +85,8 @@ fn cand_is_defined_in_the_language() {
         let out = crate::lang::run::within(&p, || run_on(&p.prepass(), vec![Cand::new(x, "input")], &env).unwrap());
         (out.iter().map(|c| cand::of(c).origin.to_string()).collect::<Vec<_>>(), PRINTED.with(|l| l.take()))
     };
-    assert_eq!(run("(cand pre_unified \"unified\" ((print bit_split_budget) | rewrite))"), (vec!["unified".to_string()], vec!["8".to_string()]), "origin n, bit_split_budget = cand_bit_splits inside");
-    assert_eq!(run("(cand pre_unified \"unified\" (print bit_split_budget)) | (print bit_split_budget)"), (vec!["unified".to_string()], vec!["8".to_string(), "inf".to_string()]), "the budget ends with cand");
+    assert_eq!(run("(cand pre_unified \"unified\" ((print (left bit_split_budget)) | rewrite))"), (vec!["unified".to_string()], vec!["8".to_string()]), "origin n, a bit_split_budget of cand_bit_splits inside");
+    assert_eq!(run("(cand pre_unified \"unified\" (print bit_split_budget)) | (print bit_split_budget)"), (vec!["unified".to_string()], vec!["counter(8)".to_string(), "counter(inf)".to_string()]), "the budget ends with cand");
     assert_eq!(run("pre_unified = 0 | (cand pre_unified \"unified\" (print 1))"), (vec![], vec![]), "a switch at 0 gives none and runs nothing");
     assert_eq!(run("(cand 1 \"first\" id) | (origin \"second\" id)"), (vec!["second".to_string()], vec![]));
     for off in ["1", "0"] {

@@ -2,7 +2,7 @@
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
-(def (with_budget n p:[term]->[term]) rewrites = n | p)
+(def (with_budget n p:[term]->[term]) rewrites = (counter n rewrites) | p)
 (def (c1) main | (with_budget 0 rewrite))
 sub | c1 | r = id | (print "the argument limits the rewrites:" r)
 (def (c2) main | (with_budget 8 rewrite))

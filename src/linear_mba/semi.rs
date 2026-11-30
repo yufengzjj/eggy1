@@ -12,8 +12,8 @@ use super::*;
 /// that leave no more groups and the smallest table values: in
 /// `((x ^ K) | C) + x` the bits of the bitwise term have tables 0, ±1, but the
 /// `+ x` makes them 0, 1, 2. Each source of forms runs where its switch in `on` (in the order
-/// of `mba.semi_switches`) is not 0.
-pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub, on: &[u64; 9]) -> Option<T> {
+/// of `mba.semi_switches`) is not 0; each split `bit_split` rebuilds takes one from `budget`.
+pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub, on: &[u64; 9], budget: &crate::counter::Counter) -> Option<T> {
     if lv.len() > w.semi_leaves() {
         return None;
     }
@@ -99,7 +99,7 @@ pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub, on: &[u64; 9]) ->
     cands.extend(optional(on[6], "semi_scaled", || scaled(&groups, lv, e0, w, limit)));
     from.push((cands.len(), "semi_scaled"));
     let limit = smallest(&cands);
-    cands.extend(optional(on[7], "semi_bit_split", || bit_split(&groups, lv, arith, e0, w, limit, sub)));
+    cands.extend(optional(on[7], "semi_bit_split", || bit_split(&groups, lv, arith, e0, w, limit, sub, budget)));
     from.push((cands.len(), "semi_bit_split"));
     // Masks that differ only in bits that cannot matter tie on size; keep the short one.
     let i = (0..cands.len()).min_by_key(|&i| (size(&cands[i]), const_bits(&cands[i])))?;
@@ -132,13 +132,14 @@ fn fill_slots(t: &T, lv: &[&T]) -> T {
 /// by their Boolean function `f`; `P` and `Q` take its projections onto `A` and `B`
 /// (`f(x & !onlyB)` and the rest for `^`), and bits with a constant `f` try each
 /// pair of constants that gives it.
-fn bit_split(groups: &[(Vec<u64>, u64)], lv: &[T], arith: bool, e0: u64, w: &Ctx, mut limit: usize, sub: &Sub) -> Vec<T> {
+#[allow(clippy::too_many_arguments)]
+fn bit_split(groups: &[(Vec<u64>, u64)], lv: &[T], arith: bool, e0: u64, w: &Ctx, mut limit: usize, sub: &Sub, budget: &crate::counter::Counter) -> Vec<T> {
     let n = lv.len();
     // Arithmetic leaves are left to `relate`, which needs the rebuilt region's shape.
     if !(4..=6).contains(&n) || arith {
         return Vec::new();
     }
-    if crate::lang::vars::get(crate::rust_vars::BIT_SPLIT_BUDGET) == 0 {
+    if budget.left() == 0 {
         w.read(|d| d.cut = true);
         return Vec::new();
     }
@@ -319,7 +320,7 @@ fn bit_split(groups: &[(Vec<u64>, u64)], lv: &[T], arith: bool, e0: u64, w: &Ctx
     // splits are ruled out by size before they are rebuilt.
     for &(low, op, a, b, ..) in found.iter().take(crate::rust_vars::limit(Limit::BitSplits)) {
         for (ps, qs) in (0..5).filter_map(|v| pick(op, a, b, v)) {
-            if low as usize + 1 >= limit || !w.take_budget(crate::rust_vars::BIT_SPLIT_BUDGET) {
+            if low as usize + 1 >= limit || !w.take_budget(budget) {
                 return out;
             }
             let t = T::Op(op, vec![sub.term(&side(&ps, a), w), sub.term(&side(&qs, b), w)]);

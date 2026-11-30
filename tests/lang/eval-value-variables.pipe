@@ -50,7 +50,7 @@ ns = (t | size)
 (print ns)
 n = (ns + 1)
 
-# expect error: ns holds [num], not a number
+# expect error: n = (ns + 1): ns holds [num], not a number
 
 # ---
 # A top-level item whose value is a number defines a global variable, which a def reads.

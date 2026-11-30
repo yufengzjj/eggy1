@@ -251,11 +251,13 @@ pub(crate) struct Infer<'a> {
     rebinds: Vec<(String, Ty, Ty, String)>,
     /// The uses of a value as a tuple whose type is not known yet.
     tuples: Vec<TupleUse<'a>>,
+    /// What the definition of a global variable without a type gives (`flow::defined_type`).
+    pub(crate) defined: Option<Ty>,
 }
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: &[], values: Vec::new(), locals: Vec::new(), own: None, out: Feed::Whole, eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new() }
+        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: &[], values: Vec::new(), locals: Vec::new(), own: None, out: Feed::Whole, eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.

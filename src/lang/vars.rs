@@ -1,8 +1,10 @@
-//! The global variables of the runs on a thread: their positions and kinds, their values,
-//! dynamically scoped by shallow binding, the budgets and the deadline.
+//! The global variables of the runs on a thread: their positions, kinds and types, their
+//! values, dynamically scoped by shallow binding, and the deadline.
 
+use super::eval::Value;
 use super::host::{LIMIT0, RUST_VARS, SETTING0, rust_module, rust_var};
 use super::source::prelude_names;
+use super::types::Ty;
 
 /// How the Rust code uses a variable, which decides how a binding combines with the outer
 /// ones.
@@ -12,9 +14,6 @@ pub enum VarKind {
     Limit,
     /// `semi_leaves` and the `RUN` settings.
     Setting,
-    /// `rewrites`, `bit_split_budget`: a binding is at most what the outer one has left, and
-    /// what is used inside is used up outside too.
-    Budget,
     /// `time_limit`, a deadline in ns of `epoch_ns`: a binding is never later than the outer
     /// one.
     Deadline,
@@ -66,10 +65,13 @@ pub fn var(i: usize) -> Var {
 }
 
 /// What a parse defines that its later items and the runs of its program read: the variables
-/// the source files define, by position, and the modules (`names::Space`).
+/// the source files define, by position, the types of those past `RUST_VARS` (by position less
+/// `RUST_VARS`; `None` until the check of a definition gives one), and the modules
+/// (`names::Space`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Parsed {
     pub vars: Vec<usize>,
+    pub types: Vec<Option<Ty>>,
     pub space: super::names::Space,
 }
 
@@ -92,6 +94,35 @@ pub(crate) fn is_defined(i: usize) -> bool {
         Some(found) => found,
         None => prelude_names().vars.contains(&i),
     }
+}
+
+/// The type of the variable at `i` where the parse under way, else the prelude, gives it one:
+/// `num` for those the Rust code reads.
+pub(crate) fn type_of(i: usize) -> Option<Ty> {
+    if i < RUST_VARS {
+        return Some(Ty::Num);
+    }
+    let k = i - RUST_VARS;
+    match PARSED.with(|p| p.borrow().as_ref().map(|g| g.types.get(k).cloned().flatten())) {
+        Some(t) => t,
+        None => prelude_names().types.get(k).cloned().flatten(),
+    }
+}
+
+/// Whether the variable at `i` holds a number: its type is `num`, or not known yet.
+pub(crate) fn holds_number(i: usize) -> bool {
+    type_of(i).is_none_or(|t| t == Ty::Num)
+}
+
+/// Records `t` as the type of the variable at `i`, past `RUST_VARS`, in the parse under way.
+pub(crate) fn set_type(i: usize, t: Ty) {
+    super::names::parsed_mut(|p| {
+        let k = i - RUST_VARS;
+        if p.types.len() <= k {
+            p.types.resize(k + 1, None);
+        }
+        p.types[k] = Some(t);
+    });
 }
 
 /// The position of the variable of the full name `f`, defined or not.
@@ -185,32 +216,52 @@ thread_local! {
     static VARS: [std::cell::Cell<u64>; RUST_VARS] = const { [const { std::cell::Cell::new(INF) }; RUST_VARS] };
     /// The values of the variables past `RUST_VARS`, by position less `RUST_VARS`; `inf`
     /// past the end.
-    static GLOBAL_VALS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+    static GLOBAL_VALS: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) };
     /// A hash of the values of the `LIMITS`, kept up to date by `set`.
     static LIMITS_HASH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    /// The scopes under way, innermost last: each variable bound there, its value outside and
-    /// the value bound.
-    static FRAMES: std::cell::RefCell<Vec<Vec<(usize, u64, u64)>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The scopes under way, innermost last: each variable bound there and its value outside.
+    static FRAMES: std::cell::RefCell<Vec<Vec<(usize, Value)>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The value of variable `i`, which holds a number; `inf` where it holds none.
+pub fn get(i: usize) -> u64 {
+    if i < RUST_VARS {
+        return VARS.with(|v| v[i].get());
+    }
+    GLOBAL_VALS.with(|g| match g.borrow().get(i - RUST_VARS) {
+        Some(Value::Num(n)) => *n,
+        Some(_) => unreachable!("a global variable read as a number holds another value"),
+        None => INF,
+    })
 }
 
 /// The value of variable `i`.
-pub fn get(i: usize) -> u64 {
-    if i < RUST_VARS { VARS.with(|v| v[i].get()) } else { GLOBAL_VALS.with(|g| g.borrow().get(i - RUST_VARS).copied().unwrap_or(INF)) }
+pub fn value(i: usize) -> Value {
+    if i < RUST_VARS {
+        return Value::Num(VARS.with(|v| v[i].get()));
+    }
+    GLOBAL_VALS.with(|g| g.borrow().get(i - RUST_VARS).cloned().unwrap_or(Value::Num(INF)))
 }
 
 /// Sets variable `i` outside any binding: a scope that binds it later restores this value.
 pub fn set(i: usize, v: u64) {
+    set_value(i, Value::Num(v));
+}
+
+/// `set` for a value of any type; those the Rust code reads hold numbers.
+pub fn set_value(i: usize, v: Value) {
     if i >= RUST_VARS {
         GLOBAL_VALS.with(|g| {
             let mut g = g.borrow_mut();
             let k = i - RUST_VARS;
             if k >= g.len() {
-                g.resize(k + 1, INF);
+                g.resize(k + 1, Value::Num(INF));
             }
             g[k] = v;
         });
         return;
     }
+    let Value::Num(v) = v else { unreachable!("{} holds a number", var(i).full()) };
     VARS.with(|a| {
         a[i].set(v);
         if (LIMIT0..SETTING0).contains(&i) {
@@ -222,56 +273,35 @@ pub fn set(i: usize, v: u64) {
     });
 }
 
-/// Binds variable `i` to `v` in the innermost scope (`in_scope`) until it ends; a budget is
-/// at most what the outer binding has left, a deadline no later than the outer one.
-pub fn bind(i: usize, v: u64) {
-    let cur = get(i);
-    let kind = kind(i);
+/// Binds variable `i` to `v` in the innermost scope (`in_scope`) until it ends; a deadline no
+/// later than the outer one.
+pub fn bind(i: usize, v: Value) {
     let new = FRAMES.with(|f| {
         let mut f = f.borrow_mut();
         let Some(frame) = f.last_mut() else { return v };
-        let slot = frame.iter().position(|e| e.0 == i);
-        let outer = match slot {
-            Some(s) if kind == VarKind::Budget => {
-                let e = &mut frame[s];
-                e.1 = e.1.saturating_sub(e.2.saturating_sub(cur));
-                e.1
+        let outer = match frame.iter().position(|e| e.0 == i) {
+            Some(s) => frame[s].1.clone(),
+            None => {
+                let cur = value(i);
+                frame.push((i, cur.clone()));
+                cur
             }
-            Some(s) => frame[s].1,
-            None => cur,
         };
-        let new = match kind {
-            VarKind::Budget | VarKind::Deadline => v.min(outer),
-            _ => v,
-        };
-        match slot {
-            Some(s) => frame[s].2 = new,
-            None => frame.push((i, cur, new)),
+        match (kind(i), v, outer) {
+            (VarKind::Deadline, Value::Num(v), Value::Num(outer)) => Value::Num(v.min(outer)),
+            (_, v, _) => v,
         }
-        new
     });
-    set(i, new);
+    set_value(i, new);
 }
 
-/// Takes one from the budget `i`; false when it is used up.
-pub fn take(i: usize) -> bool {
-    let left = get(i);
-    set(i, left.saturating_sub(1));
-    left > 0
-}
-
-/// `f` as a scope: the variables bound inside it are back after, a budget less what was
-/// used inside.
+/// `f` as a scope: the variables bound inside it are back after.
 pub fn in_scope<R>(f: impl FnOnce() -> R) -> R {
     FRAMES.with(|fr| fr.borrow_mut().push(Vec::new()));
     let r = f();
     let frame = FRAMES.with(|fr| fr.borrow_mut().pop()).unwrap_or_default();
-    for (i, old, bound) in frame {
-        let back = match kind(i) {
-            VarKind::Budget => old.saturating_sub(bound.saturating_sub(get(i))),
-            _ => old,
-        };
-        set(i, back);
+    for (i, old) in frame {
+        set_value(i, old);
     }
     r
 }

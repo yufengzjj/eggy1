@@ -1060,10 +1060,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
         },
         Pipe::Var(Slot::Local(_, Holds::Fn(_))) => env.tuple_value(p, &v),
         Pipe::Var(Slot::Local(r, Holds::Value)) => Ok(env.reg(r)),
-        Pipe::Var(Slot::Global(_)) => {
-            let n = env.value(p, &v);
-            failed().map_or(Ok(Value::Num(n)), Err)
-        }
+        Pipe::Var(Slot::Global(i)) => Ok(super::vars::value(*i)),
         Pipe::Var(Slot::Given(k)) => match env.given(*k) {
             Value::Fn(c) => env.run_closure(&c, In::Own(v), &Ty::Any),
             x => Ok(x),
@@ -1087,8 +1084,11 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             match x {
                 Slot::Global(i) => {
                     let val = match &**e {
-                        Pipe::Name(t) => host::NUM_TYPES.iter().position(|n| n == t).map_or(INF, |k| k as u64),
-                        e => env.value(e, &v),
+                        Pipe::Name(t) => Value::Num(host::NUM_TYPES.iter().position(|n| n == t).map_or(INF, |k| k as u64)),
+                        Pipe::Var(Slot::Global(j)) => super::vars::value(*j),
+                        e if super::ast::gives_text(e) => Value::Text(env.text_of(e, &v)?),
+                        e if super::flow::is_expr(e) => Value::Num(env.value(e, &v)),
+                        e => scoped(|| step(e, v.clone(), env))?,
                     };
                     super::vars::bind(*i, val)
                 }
@@ -1326,16 +1326,18 @@ fn bind_args(c: &super::defs::Call, args: &Args, lex: &Lex, set: &Value, caller:
     let mut regs = lex.regs.borrow_mut();
     regs.extend(tuples);
     for (i, (p, a)) in c.def.params.iter().zip(args.iter()).enumerate() {
-        if let (Ty::List(_), Pipe::Var(Slot::Local(r, _))) = (&p.ty, a) {
-            let g = match caller.regs.borrow().get(r) {
-                Some(v) => wrapped(args.cell.wrap(i), v.clone()),
+        let g = match (&p.ty, a) {
+            (Ty::List(_), Pipe::Var(Slot::Local(r, _))) => match caller.regs.borrow().get(r) {
+                Some(v) => v.clone(),
                 _ => {
                     fail(&unbound(r));
                     Value::List(Vec::new())
                 }
-            };
-            regs.insert(p.name.clone(), g);
-        }
+            },
+            (Ty::List(_), Pipe::Var(Slot::Global(j))) => super::vars::value(*j),
+            _ => continue,
+        };
+        regs.insert(p.name.clone(), wrapped(args.cell.wrap(i), g));
     }
     regs.extend(terms);
     if let Some(g) = &c.def.input {

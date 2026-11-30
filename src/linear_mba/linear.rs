@@ -62,8 +62,8 @@ fn region_values(t: &T, w: &Ctx) -> (std::rc::Rc<Vec<T>>, std::rc::Rc<Vec<u64>>)
 pub(super) fn drop_unused_pass(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
     drop_unused(t, &region_leaves(t, w), w, sub)
 }
-pub(super) fn semi_linear_pass(t: &T, w: &Ctx, sub: &Sub, on: &[u64; 9]) -> Option<T> {
-    semi_linear(t, &region_leaves(t, w), w, sub, on)
+pub(super) fn semi_linear_pass(t: &T, w: &Ctx, sub: &Sub, on: &[u64; 9], budget: &crate::counter::Counter) -> Option<T> {
+    semi_linear(t, &region_leaves(t, w), w, sub, on, budget)
 }
 pub(super) fn rebuild_values_pass(t: &T, w: &Ctx) -> Option<T> {
     let (lv, vals) = region_values(t, w);

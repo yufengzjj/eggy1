@@ -73,7 +73,7 @@
 
 # ---
 (import "mba")
-(def (f) (memo "loop" memo_key f))
+(def (f) (memo "loop" memo_key rewrites f))
 (parse "x + y") | f
 
 # expect error: recursion deeper than 2000 calls in f

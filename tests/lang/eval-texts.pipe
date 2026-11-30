@@ -34,7 +34,7 @@ s = 3
 (import "mba")
 mba.keep = "a"
 
-# expect error: mba.keep = "a": mba.keep is a variable that holds a number, so it cannot hold a text: "a" gives a text
+# expect error: mba.keep = "a": keep holds num, so it cannot be bound to text: "a" gives text
 
 # ---
 # A text parameter is parse's last parameter, as an argument or as the value of the step before.

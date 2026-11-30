@@ -1,7 +1,7 @@
 # Number functions of a term are errors on no elements; conditions are numbers, inf is +infinity in arithmetic.
 (import "mba")
 mba.num_type = u32
-e = ((parse "x") | empty)
+e = ((parse "x") | (filter 0))
 (print "a variable is read without elements too:" split_runs)
 (print "any and all on no elements:" (any 1 e) (all 1 e))
 sub = (parse "(x | y) - (x & y)")
@@ -10,19 +10,18 @@ sub | main | (print "a term:" size (mixed main) !(tiny main))
 # expect stderr: a variable is read without elements too: 16
 # expect stderr: any and all on no elements: 0 0
 # expect stderr: a term: 7 0 1
-# expect warning: empty does not read the previous step's output, which is dropped
 # expect value: (Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))
 
 # ---
 (import "mba")
-e = ((parse "x") | empty)
+e = ((parse "x") | (filter 0))
 e | (print (size main))
 
 # expect error: (size main) is none: it was given the element of an empty list
 
 # ---
 (import "mba")
-e = ((parse "x") | empty)
+e = ((parse "x") | (filter 0))
 (parse "x") | main | (print (same (main e) main) (size (main e)))
 
 # expect error: (size (main e)) is none: it was given the element of an empty list
@@ -55,7 +54,7 @@ x | main | (repeat (mul < 1) rewrite) | (filter (size == 5)) | r = id | (print "
 (import "mba")
 (print (inf + 1) (1 + inf) (inf * 0) (inf - 1) (0 - inf) (inf - inf) (3 - 5) (7 / 2) (5 / 0) (5 / inf) (inf / 2))
 (print (18446744073709551614 + 1) (4294967296 * 4294967296) (inf > 18446744073709551614) (inf == inf) (!inf))
-(print (inf != split_runs) (rewrites + 0) (rewrites == inf))
+(print (inf != split_runs) ((left rewrites) + 0) ((left rewrites) == inf))
 
 # expect stderr: inf inf inf inf 0 0 0 3 inf 0 inf
 # expect stderr: inf inf 1 1 0

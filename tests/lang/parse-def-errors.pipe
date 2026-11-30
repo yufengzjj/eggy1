@@ -69,7 +69,7 @@
 (import "mba")
 (def (f x:int->num) x)
 
-# expect error: unknown type int->num of parameter x; known: num text term, [X], X?, (A, B) and A->B
+# expect error: unknown type int->num of parameter x; known: num text term counter, [X], X?, (A, B) and A->B
 
 # ---
 (import "mba")

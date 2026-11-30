@@ -115,7 +115,7 @@ fn one(text: &str) -> Result<Sig, String> {
     for (i, p) in params.iter().enumerate() {
         match &p.ty {
             Ty::Opt(_) if result == Ty::Num => {}
-            Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_) => return Err(format!("{name}: {p}: only the last parameter is an element, or an X? parameter of a function that gives a number")),
+            Ty::Opt(_) | Ty::Var(_) => return Err(format!("{name}: {p}: only the last parameter is X? or of a type variable, besides an X? parameter of a function that gives a number")),
             t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes values and gives one")),
             Ty::Any if p.rep != Rep::Many || i + 1 != params.len() => return Err(format!("{name}: {p}: any is only for a last parameter any...")),
             t if p.rep == Rep::Many && !t.is_step() && *t != Ty::Any => return Err(format!("{name}: {p}: only functions that give lists and any take ...")),

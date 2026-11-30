@@ -125,7 +125,7 @@ fn assignments() {
     let p = parse("split_runs = vars * 2 + 1 | (split_bits rewrite)").unwrap();
     let rhs = op("+", vec![op("*", vec![Pipe::app("vars", vec![]), Pipe::Num(2)]), Pipe::Num(1)]);
     assert_eq!(p, Pipe::Seq(vec![assign("split_runs", rhs), parse("(split_bits rewrite)").unwrap()]));
-    assert_eq!(parse("rewrites = inf").unwrap(), assign("rewrites", Pipe::Num(INF)));
+    assert_eq!(parse("rewrites = inf").unwrap_err(), "rewrites holds counter, so it cannot be bound to num: inf gives num");
     assert_eq!(parse("use_relate = 0").unwrap(), assign("use_relate", Pipe::Num(0)));
     assert_eq!(parse("use_relate = inf").unwrap(), assign("use_relate", Pipe::Num(INF)));
     assert_eq!(parse("split_runs = inf + 1").unwrap(), assign("split_runs", op("+", vec![Pipe::Num(INF), Pipe::Num(1)])));
@@ -136,9 +136,9 @@ fn assignments() {
     for ok in [
         "split_runs = 4 | rewrite",
         "split_runs = vars * 2 | (split_bits rewrite)",
-        "rewrites = inf | use_relate = 0 | relate_parts = 1 | time_limit = (size (main t)) * 10 | rewrite",
+        "rewrites = (counter 8 rewrites) | use_relate = 0 | relate_parts = 1 | time_limit = (size (main t)) * 10 | rewrite",
         "(if mixed semi_leaves = 2 (time_limit = inf | lowbits))",
-        "(best 1 (bit_split_budget = cand_bit_splits | rewrite) (time_limit = time_limit / 2 | rewrite))",
+        "(best 1 (bit_split_budget = (counter cand_bit_splits bit_split_budget) | rewrite) (time_limit = time_limit / 2 | rewrite))",
         "semi_shapes = 0 | rewrite",
         "keep = 1 | restarts = restarts - 1 | iter_limit = 3 | match_limit = 8 | prove_minimal = 0 | rewrite",
         "(if (rerun_input && printed && !use_relate) id id)",
@@ -154,7 +154,7 @@ fn assignments() {
 #[test]
 fn every_builtin_parses_to_its_application() {
     crate::passes::mba_names();
-    for s in all().iter().filter(|s| !s.is_text()) {
+    for s in all().iter().filter(|s| !s.is_text() && super::builtins::takes_terms(s)) {
         let call = sample(s);
         let p = match s.is_number() {
             true => {

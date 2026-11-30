@@ -22,16 +22,16 @@ prepass=(scope
   | (if use_lowbits lowbits id)
   | (if use_unshift unshift id)
   | t = id
-  | before = rewrites
+  | before = (left rewrites)
   | after = before
   | (r, used_r) = (used
         (best 1
-          ((cand 1 "first" rebuild_main) | after = rewrites)
+          ((cand 1 "first" rebuild_main) | after = (left rewrites))
           (cand pre_unified "unified"
             (t
             | (if use_unify_operands unify_operands id)
             | (filter !(same (main t)))
-            | (rewrites = unified_rewrites
+            | (rewrites = (counter unified_rewrites rewrites)
               | (first
                   (if use_tfunc_whole tfunc_whole id)
                   (rewrite
@@ -101,7 +101,7 @@ prepass=(scope
         | (if !(replaceable main)
             (relate_leaves = unclustered_relate_leaves
             | relate_parts = 0
-            | rewrites = unclustered_rewrites
+            | rewrites = (counter unclustered_rewrites rewrites)
             | use_clustered = 0
             | rewrite
             | within
@@ -124,7 +124,7 @@ prepass=(scope
   | (pre_done t0)
   | (if (same (main t0) main) ((union (main t0) id) | distinct) id)))
 polish=(scope
-  (rewrites = polish_rewrites
+  (rewrites = (counter polish_rewrites rewrites)
   | (repeat_smaller polish_wins
       ((smaller "polish_push_not" (polish_push_not | drop_identities))
       | (smaller "polish_join_constants" ((polish_join_constants rewrite) | drop_identities))
@@ -144,7 +144,7 @@ polish=(scope
           ((polish_shift_cases (rebuild use_cluster_regions use_clustered rewrite)) | drop_identities))
       | (smaller "polish_decompose" (polish_decompose | drop_identities))
       | (smaller "polish_factor" (polish_factor | drop_identities))))))
-rewrite=(memo "rewrite" memo_key
+rewrite=(memo "rewrite" memo_key rewrites
   (again
     rewrite
     (best 1

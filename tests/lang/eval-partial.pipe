@@ -232,7 +232,7 @@ w:num->[term]->([term]->[term])->[term] = h
 (import "mba")
 x = ((parse "x") | (repeat 2))
 
-# expect error: ((parse "x") | (repeat 2)) gives ([a]->[a])->[a], a function value: a variable holds one where its type is written, as in x:([a]->[a])->[a] = ...
+# expect error: x = ((parse "x") | (repeat 2)): ((parse "x") | (repeat 2)) gives ([a]->[a])->[a], a function value: a variable holds one where its type is written, as in x:([a]->[a])->[a] = ...
 
 # ---
 # Inference: a parameter called with arguments takes them in order, its result from where

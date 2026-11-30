@@ -59,7 +59,7 @@ e + w + c
 g = (parse "x")
 (n, g) = (1, 2)
 
-# expect error: g holds term, so it cannot be bound to num: position 1 of (1, 2) gives num
+# expect error: g is a global variable; (n, g) = ... binds local variables
 
 # ---
 # A position that holds a text binds a text variable.

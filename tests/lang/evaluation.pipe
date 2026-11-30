@@ -245,7 +245,7 @@ rewrite
 (import "mba")
 mba.split_runs = (vars main) * 3
 
-# expect error: main has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (main t), or start from a value, as in t | main; (main l:[a]) a?
+# expect error: mba.split_runs = (vars main) * 3: main has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (main t), or start from a value, as in t | main; (main l:[a]) a?
 
 # ---
 # 6. A statement goes on from the value the one before gave.

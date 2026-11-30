@@ -262,9 +262,8 @@ limits! {
     MinimalMaxSize8bit "minimal_max_size_8bit";
 }
 
-/// Variables besides the limits: `rewrites` (uncached `rewrite` calls left), `semi_leaves`
-/// (most leaves of a semi-linear region rebuilt), `bit_split_budget` (`bit_split` pairs left).
-pub const SETTINGS: [&str; 3] = ["rewrites", "semi_leaves", "bit_split_budget"];
+/// Variables besides the limits: `semi_leaves` (most leaves of a semi-linear region rebuilt).
+pub const SETTINGS: [&str; 1] = ["semi_leaves"];
 
 /// Settings of a run the Rust code reads: `keep` (pre-pass rebuilds unioned into a round,
 /// read as at least 1), `match_limit` and `ban_length` (the back-off scheduler of the next
@@ -278,9 +277,7 @@ pub const NUM_TYPES: [&str; 8] = ["i64", "u64", "i32", "u32", "i16", "u16", "i8"
 
 pub(crate) const LIMIT0: usize = 0;
 pub(crate) const SETTING0: usize = LIMIT0 + LIMITS.len();
-pub const REWRITES: usize = SETTING0;
-pub const SEMI_LEAVES: usize = SETTING0 + 1;
-pub const BIT_SPLIT_BUDGET: usize = SETTING0 + 2;
+pub const SEMI_LEAVES: usize = SETTING0;
 const RUN0: usize = SETTING0 + SETTINGS.len();
 pub const KEEP: usize = RUN0;
 pub const MATCH_LIMIT: usize = RUN0 + 1;
@@ -297,8 +294,7 @@ pub const RUST_VARS: usize = DEADLINE + 1;
 pub(crate) const fn rust_var(i: usize) -> (&'static str, VarKind) {
     match i {
         _ if i < SETTING0 => (LIMITS[i - LIMIT0], VarKind::Limit),
-        _ if i == SEMI_LEAVES => (SETTINGS[i - SETTING0], VarKind::Setting),
-        _ if i < RUN0 => (SETTINGS[i - SETTING0], VarKind::Budget),
+        _ if i < RUN0 => (SETTINGS[i - SETTING0], VarKind::Setting),
         _ if i < DEADLINE => (RUN[i - RUN0], VarKind::Setting),
         _ => ("time_limit", VarKind::Deadline),
     }
@@ -344,7 +340,7 @@ pub(crate) fn mba_var(name: &str) -> u64 {
 #[cfg(test)]
 pub(crate) fn with_vars<R>(vars: &[(&str, u64)], f: impl FnOnce() -> R) -> R {
     crate::lang::vars::in_scope(|| {
-        vars.iter().for_each(|(n, v)| crate::lang::vars::bind(crate::lang::vars::position(&format!("mba.{n}")).expect("a variable of mba"), *v));
+        vars.iter().for_each(|(n, v)| crate::lang::vars::bind(crate::lang::vars::position(&format!("mba.{n}")).expect("a variable of mba"), crate::lang::eval::Value::Num(*v)));
         f()
     })
 }

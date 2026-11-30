@@ -63,7 +63,7 @@
 (import "mba")
 (def (f x:bogus) id)
 
-# expect error: unknown type bogus of parameter x; known: num text term, [X], X?, (A, B) and A->B
+# expect error: unknown type bogus of parameter x; known: num text term counter, [X], X?, (A, B) and A->B
 
 # ---
 (import "mba")

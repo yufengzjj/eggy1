@@ -131,8 +131,12 @@ eggy1 --show-builtins
 (extern @timed (mba.reprint t:term) [term])
 # The end of a simplification: counts final/ORIGIN of the first element, the gains of the forms in it, and time/cut.
 (extern (mba.settle g:[term]) [term])
-# The empty list once the rewrites budget is used up, else the input.
-(extern (mba.within g:[term]) [term])
+# A counter of n, a budget: what the passes given it may take.
+(extern (mba.new_counter n:num) counter)
+# A counter of at most what from has left; one taken from it is also taken from from.
+(extern (mba.counter n:num from:counter) counter)
+# What the counter c has left.
+(extern (mba.left c:counter) num)
 # The end of the pre-pass from the input t0: counts the elements kept and gives them origins pre/NAME.
 (extern (mba.pre_done t0:[term] g:[term]) [term])
 # Known-bits reasoning: bitwise operations on known bits as additions, low bits cut.
@@ -141,8 +145,8 @@ eggy1 --show-builtins
 (extern @timed (mba.unshift t:term) term)
 # The whole term replaced by a smaller T-function form.
 (extern @timed (mba.tfunc_whole t:term) term)
-# p on the term, memoized in the scope by the term, p and the parts of the key k read, each result computed taking one from the rewrites budget; counted as n.
-(extern @timed (mba.memo n:text k:(num, num, num, num, num) p:[term]->[term] t:term) term)
+# p on the term, memoized in the scope by the term, p and the parts of the key k read, each result computed taking one from the counter c; counted as n.
+(extern @timed (mba.memo n:text k:(num, num, num, num, num) c:counter p:[term]->[term] t:term) term)
 # p, counted as rewrite_top.
 (extern @timed (mba.rewrite_top p:[term]->[term] t:term) term)
 # Each region of the term rebuilt in clusters of the leaves its terms use (clustered, where its switch c is not 0), each cluster by sub.
@@ -195,8 +199,8 @@ eggy1 --show-builtins
 (extern @timed (mba.peel sub_region:[term]->[term] t:term) term?)
 # peel on the clustered form.
 (extern @timed (mba.peel_clustered sub_region:[term]->[term] t:term) term?)
-# Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub; each source of forms where its switch in on is not 0.
-(extern @timed (mba.semi_linear on:(num, num, num, num, num, num, num, num, num) sub:[term]->[term] t:term) term?)
+# Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub, each pair taking one from the counter c; each source of forms where its switch in on is not 0.
+(extern @timed (mba.semi_linear on:(num, num, num, num, num, num, num, num, num) c:counter sub:[term]->[term] t:term) term?)
 # Rebuild from the region's values on {0,1}^n.
 (extern @timed (mba.rebuild_values t:term) term?)
 # A common multiple c*(v_1 + ... + v_k) of close coefficients pulled out.
@@ -255,6 +259,7 @@ eggy1 --show-builtins
 (mba.clustered_bit u:num) num
 (mba.wide_bit u:num) num
 (mba.cand enabled:num n:text p:[term]->[term] g:[term]) [term]
+(mba.within g:[term]) [term]
 (mba.later rebuilt:[term]->[term] seen:[term]->[term] g:[term]) [term]
 (mba.first_round rebuilt:[term]->[term] seen:[term]->[term] g:[term]) [term]
 (mba.smallest_first low:[term] g:[term]) [term]

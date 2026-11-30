@@ -832,7 +832,7 @@ fn direct(def: &Def, args: &[Pipe]) -> Option<Arc<Pipe>> {
     for (i, (p, a)) in def.params.iter().zip(args).enumerate() {
         match (&p.ty, a) {
             (Ty::Num, Pipe::Num(_)) | (Ty::Text, Pipe::Text(_)) => s.pipes[i] = Some(a),
-            (Ty::Num, Pipe::Var(Slot::Global(j))) if !matches!(super::vars::kind(*j), super::vars::VarKind::Budget | super::vars::VarKind::Deadline) && !assigned(*j) => s.pipes[i] = Some(a),
+            (Ty::Num, Pipe::Var(Slot::Global(j))) if super::vars::kind(*j) != super::vars::VarKind::Deadline && !assigned(*j) => s.pipes[i] = Some(a),
             (t, a) if (t.is_step() || matches!(t, Ty::Fn(..))) && !matches!(a, Pipe::Apply(_) | Pipe::FnValue(_)) && !any(a, true, &mut |q| matches!(q, Pipe::Var(Slot::Given(_)))) => s.pipes[i] = Some(a),
             _ => return None,
         }

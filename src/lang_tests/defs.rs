@@ -18,7 +18,7 @@ fn a_def_call_is_an_application() {
 #[test]
 fn inline_calls_run_in_place_where_that_is_the_same() {
     crate::passes::mba_names();
-    let p = Passes::parse("(def @inline (k n p:[term]->[term]) (if (n > 1) p id)) (def @inline (two r:[term] p:[term]->[term]) p | (union id r)) prepass=(r = id) | (filter (size < (size (main r)))) | (k 2 rewrite) | (k rewrites rewrite) | (two r rewrite) | (two r (r = id)) | main").unwrap();
+    let p = Passes::parse("(def @inline (k n p:[term]->[term]) (if (n > 1) p id)) (def @inline (two r:[term] p:[term]->[term]) p | (union id r)) prepass=(r = id) | (filter (size < (size (main r)))) | (k 2 rewrite) | (k time_limit rewrite) | (two r rewrite) | (two r (r = id)) | main").unwrap();
     let mut shown = Vec::new();
     any(&p.prepass(), false, &mut |q| {
         if let Some((c, _)) = q.call().filter(|(c, _)| c.def.inline) {
@@ -27,7 +27,7 @@ fn inline_calls_run_in_place_where_that_is_the_same() {
         false
     });
     assert_eq!(shown, ["main: (list.index 0)", "k: (if (2 > 1) rewrite id)", "k: -", "two: -", "two: -", "main: (list.index 0)"]);
-    assert_eq!(show(&p.prepass()), "r = id | (filter (size < (size (main r)))) | (k 2 rewrite) | (k rewrites rewrite) | (two r rewrite) | (two r (r = id)) | main", "printed as written");
+    assert_eq!(show(&p.prepass()), "r = id | (filter (size < (size (main r)))) | (k 2 rewrite) | (k time_limit rewrite) | (two r rewrite) | (two r (r = id)) | main", "printed as written");
 }
 
 #[test]

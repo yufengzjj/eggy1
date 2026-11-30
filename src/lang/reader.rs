@@ -529,8 +529,17 @@ mod tests {
         }
     }
 
-    /// The full name a name written stands for in the parse under way; a local name as it is.
+    thread_local! {
+        /// The parameters of the definition whose body is read.
+        static PARAMS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The full name a name written stands for in the parse under way; a local name or a
+    /// parameter as it is.
     fn full_name(n: &str) -> String {
+        if PARAMS.with(|p| p.borrow().iter().any(|q| q == n)) {
+            return n.to_string();
+        }
         crate::lang::names::with(|s| s.resolve(n)).ok().flatten().unwrap_or_else(|| n.to_string())
     }
 
@@ -598,7 +607,9 @@ mod tests {
             let toks = lex(&it).unwrap();
             if it.starts_with("(def") {
                 let d = definition(&toks, &it).unwrap();
+                PARAMS.with(|p| *p.borrow_mut() = d.head.params.clone());
                 last.insert(crate::lang::names::defined(&d.head.name).unwrap(), written(&d.body));
+                PARAMS.with(|p| p.borrow_mut().clear());
             } else if !it.starts_with("(import") {
                 let p = statement(&toks).unwrap();
                 // A whole item `NAME = VALUE` defines `NAME`, and a later one replaces it in place.

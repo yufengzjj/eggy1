@@ -456,6 +456,7 @@ impl Pipe {
             }
             Pipe::Seq(ps) => ps.iter().for_each(f),
             Pipe::Bind(Slot::Local(_, Holds::Value), p) => f(p),
+            Pipe::Bind(Slot::Global(i), p) if !super::vars::holds_number(*i) => f(p),
             Pipe::Bind(Slot::Local(_, Holds::Fn(t)), p) if t.is_step() => f(p),
             Pipe::Bind(_, e) => e.each_in_expr(f),
             Pipe::Tuple(ps) => {
@@ -505,10 +506,20 @@ pub(crate) fn op_of(p: &Pipe) -> Option<(Operator, &[Pipe])> {
     }
 }
 
+/// The name of the value variable, or of the global variable that holds no number, `p` reads.
+pub(crate) fn value_name(p: &Pipe) -> Option<String> {
+    match p {
+        Pipe::Var(Slot::Local(n, Holds::Value)) => Some(n.clone()),
+        Pipe::Var(Slot::Global(i)) if !super::vars::holds_number(*i) => Some(var(*i).shown()),
+        _ => None,
+    }
+}
+
 /// Whether `p` gives what it gives whatever its input: it starts with a value.
 pub fn starts_with_value(p: &Pipe) -> bool {
     match p {
-        Pipe::Var(Slot::Local(_, Holds::Value)) | Pipe::Text(_) | Pipe::Num(_) => true,
+        p if value_name(p).is_some() => true,
+        Pipe::Text(_) | Pipe::Num(_) => true,
         Pipe::Index(t, _) => starts_with_value(t),
         Pipe::Seq(ps) => ps.first().is_some_and(starts_with_value),
         Pipe::App(Fun::Def(c), _) => !c.def.step(),
@@ -601,14 +612,16 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
                 }
             }
         }
-        Pipe::App(Fun::Builtin(b), args) if piped(e).is_some() && b.last_at(args).is_some_and(|k| !matches!(args[k], Pipe::Var(Slot::Local(_, Holds::Value)))) => (format!("({})", piped(e).unwrap()), 7),
+        Pipe::App(Fun::Builtin(b), args) if piped(e).is_some() && b.last_at(args).is_some_and(|k| value_name(&args[k]).is_none()) => (format!("({})", piped(e).unwrap()), 7),
         Pipe::App(Fun::Builtin(b), args) if args.is_empty() => (b.shown(), 7),
         Pipe::App(Fun::Builtin(b), args) => (form(&b.shown(), &args.iter().map(|a| if let Pipe::Name(n) = a { n.clone() } else { show_expr(a, 1) }).collect::<Vec<_>>()), 7),
         Pipe::Var(Slot::Global(i)) => (var(*i).shown(), 7),
         Pipe::Var(Slot::Param(_, n, _)) => (n.clone(), 7),
         p @ Pipe::Seq(_) if let Some(s) = input_written(p) => (s, 7),
         Pipe::Seq(ps) => match &ps[..] {
-            [Pipe::Var(Slot::Local(r, Holds::Value)), f] if matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.last.as_ref().is_some_and(|i| i.ty.is_list())) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) => {
+            [g, f] if let Some(r) = value_name(g)
+                && (matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.last.as_ref().is_some_and(|i| i.ty.is_list() || i.ty.is_element())) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_))))) =>
+            {
                 let s = show_expr(f, 7);
                 let inner = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or(&s);
                 (format!("({inner} {r})"), 7)
@@ -657,7 +670,8 @@ pub fn show_stage(p: &Pipe) -> String {
 /// A call of an `@inline` function with its input written, `(main r)`, as written.
 fn input_written(p: &Pipe) -> Option<String> {
     let Pipe::Seq(ps) = p else { return None };
-    let [Pipe::Var(Slot::Local(g, Holds::Value)), call @ Pipe::App(Fun::Def(c), _)] = &ps[..] else { return None };
+    let [g, call @ Pipe::App(Fun::Def(c), _)] = &ps[..] else { return None };
+    let g = value_name(g)?;
     if !(c.def.inline && c.def.input.is_some()) {
         return None;
     }
@@ -701,7 +715,8 @@ fn show_fixed(a: &Pipe) -> String {
 /// The argument `a` of a call for the parameter `p`.
 fn show_call_arg(a: &Pipe, p: &Param) -> String {
     match (&p.ty, a) {
-        (_, Pipe::Name(n)) | (Ty::List(_), Pipe::Var(Slot::Local(n, Holds::Value))) => n.clone(),
+        (_, Pipe::Name(n)) => n.clone(),
+        (Ty::List(_), a) if let Some(n) = value_name(a) => n,
         (t, a) if t.is_step() => arg_stage(a),
         (_, a) => show_arg(a),
     }
@@ -768,8 +783,8 @@ fn show_value_arg(q: &Pipe, t: &Ty) -> String {
 /// (`(f x g)`), else as a stage.
 fn show_input(q: &Pipe) -> String {
     match q {
-        Pipe::Seq(ps) if matches!(&ps[..], [Pipe::Var(Slot::Local(_, Holds::Value)), Pipe::App(..)]) => {
-            let (Pipe::Var(Slot::Local(g, _)), call) = (&ps[0], show(&ps[1])) else { unreachable!() };
+        Pipe::Seq(ps) if matches!(&ps[..], [g, Pipe::App(..)] if value_name(g).is_some()) => {
+            let (Some(g), call) = (value_name(&ps[0]), show(&ps[1])) else { unreachable!() };
             match call.strip_suffix(')') {
                 Some(c) if call.starts_with('(') => format!("{c} {g})"),
                 _ => format!("({call} {g})"),
@@ -782,7 +797,7 @@ fn show_input(q: &Pipe) -> String {
 /// `q` written where a tuple is taken: as `show_input`, a sequence in parentheses.
 pub(crate) fn show_tuple_input(q: &Pipe) -> String {
     match q {
-        Pipe::Seq(ps) if ps.len() == 2 && matches!(ps[0], Pipe::Var(Slot::Local(_, Holds::Value))) => show_input(q),
+        Pipe::Seq(ps) if ps.len() == 2 && value_name(&ps[0]).is_some() => show_input(q),
         q => stage(q),
     }
 }

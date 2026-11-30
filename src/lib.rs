@@ -1,6 +1,7 @@
 pub mod builtin_passes;
 pub mod cand;
 pub mod cli;
+pub mod counter;
 pub mod dag;
 pub mod eval;
 pub mod expr_convert;

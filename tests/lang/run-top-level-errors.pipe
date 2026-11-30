@@ -22,7 +22,7 @@ simplify
 (import "mba")
 t = (lowbits | unshift)
 
-# expect error: lowbits got 0 of its 1 argument, so it gives term->term; unshift takes t:term
+# expect error: t = (lowbits | unshift): lowbits got 0 of its 1 argument, so it gives term->term; unshift takes t:term
 
 # ---
 show
