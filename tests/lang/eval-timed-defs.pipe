@@ -21,13 +21,13 @@ v = (parse "x")
 
 # ---
 (import "mba")
-(def @timed (n) size + 1)
+(def @timed (n t) (size t) + 1)
 
-# expect error: def (n): @timed is for a function that gives what it takes, which a call past the time limit gives instead: a list, or the tuple its last parameter takes
+# expect error: def (n t): @timed is for a function that gives what it takes, which a call past the time limit gives instead: a list, or the tuple its last parameter takes
 
 # ---
 (import "mba")
-(def @timed (mba.prepass_steps) id | (print "a function of mba.pipe defined again may be @timed"))
+(def @timed (mba.prepass_steps g) g | id | (print "a function of mba.pipe defined again may be @timed"))
 v = (parse "x")
 (v | prepass_steps)
 (v | time_limit = 0 | prepass_steps)

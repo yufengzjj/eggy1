@@ -1,91 +1,94 @@
 # Recursion and late binding: calls before the definition, the last definition runs.
 (import "mba")
-(def (even n:num) (if (n > 0) (odd (n - 1)) ((parse "e") | (union id))))
-(def (odd n:num) (if (n > 0) (even (n - 1)) ((parse "o") | (union id))))
+(def (even n:num g) g | (if (n > 0) (odd (n - 1)) ((parse "e") | (union id))))
+(def (odd n:num g) g | (if (n > 0) (even (n - 1)) ((parse "o") | (union id))))
 (parse "x") | (even 3) | main | show
 
 # expect value: o
 
 # ---
 (import "mba")
-(def (even n:num) (if (n > 0) (odd (n - 1)) ((parse "e") | (union id))))
-(def (odd n:num) (if (n > 0) (even (n - 1)) ((parse "o") | (union id))))
+(def (even n:num g) g | (if (n > 0) (odd (n - 1)) ((parse "e") | (union id))))
+(def (odd n:num g) g | (if (n > 0) (even (n - 1)) ((parse "o") | (union id))))
 (parse "x") | (even 400) | main | show
 
 # expect value: e
 
 # ---
 (import "mba")
-(def (g) (h 1) | (filter (big 0)))
-(def (h n) (repeat n id))
-(def (big k) size > k)
+(def (g g2) g2 | (h 1) | (filter (big 0)))
+(def (h n g2) g2 | (repeat n id))
+(def (big k t) t | size > k)
 (parse "x + y") | g | main | show
 
 # expect value: (x + y)
 
 # ---
 (import "mba")
-(def (f n:num) (repeat n (parse "a")))
-(def (g) (f 1))
-(def (f k:num) (repeat k (parse "b")))
+(def (f n:num g2) g2 | (repeat n (parse "a")))
+(def (g g2) g2 | (f 1))
+(def (f k:num g2) g2 | (repeat k (parse "b")))
 (parse "x") | g | main | show
 
 # expect value: b
 
 # ---
 (import "mba")
-(def (f) (repeat 1 (parse "a")))
-(def (g) f)
+(def (f g2) g2 | (repeat 1 (parse "a")))
+(def (g g2) g2 | f)
 (parse "x") | g | main | show
-(def (f) (repeat 1 (parse "b")))
+(def (f g2) g2 | (repeat 1 (parse "b")))
 
 # expect value: b
 
 # ---
 (import "mba")
-(def (f s:text) (print s) | ((parse "a")))
-(def (g) (f "relate"))
-(def (f t:text) (print t) | ((parse "b")))
+(def (f s:text t) t | (print s) | ((parse "a")))
+(def (g t) t | (f "relate"))
+(def (f t:text t2) t2 | (print t) | ((parse "b")))
 (parse "x") | g | main | show
 
 # expect stderr: relate
+# expect warning: f: (parse "b") does not read the previous step's output, which is dropped
 # expect value: b
 
 # ---
 (def (f) (f 1))
 
+# expect error: expected ), found 1; f is called before its definition, where a call reads it by its head: a function that gives a list, its parameters of the types written
+
 # ---
 (import "mba")
-(def (f) f)
+(def (f t) t | f)
 (parse "x") | f
 
 # expect error: recursion deeper than 2000 calls in f
 
 # ---
 (import "mba")
-(def (app p:[term]->[term]) p)
-(def (f) (app f))
+(def (app p:[term]->[term] g) g | p)
+(def (f g) g | (app f))
 (parse "x") | f
 
 # expect error: recursion deeper than 2000 calls in f
 
 # ---
 (import "mba")
-(def (f) (memo "loop" memo_key rewrites region_lims f))
+(def (f g) g | (memo "loop" memo_key rewrites region_lims f))
 (parse "x + y") | f
 
 # expect error: recursion deeper than 2000 calls in f
 
 # ---
 (import "mba")
-(def (f) (regions f f))
+(def (f g) g | (regions f f))
 (parse "x + y") | f
 
 # expect error: recursion deeper than 2000 calls in f
 
 # ---
 (import "mba")
-(def (f n:num) (f (n + 1)) | id)
+(def (f n:num t) t | (f (n + 1)) | id)
 (parse "x") | (f 0)
 
 # expect error: recursion deeper than 2000 calls in f

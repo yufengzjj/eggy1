@@ -6,7 +6,7 @@
 
 # ---
 (import "mba")
-(def (g) (lowbits lowbits_lims) | unshift)
+(def (g t) t | (lowbits lowbits_lims) | unshift)
 
 # expect warning: (def (g) ...) is never used: it runs only where a later item calls it
 
@@ -186,15 +186,15 @@
 
 # ---
 (import "mba")
-(def (mba.split_runs) id)
+(def (mba.split_runs g) g | id)
 
-# expect error: def (mba.split_runs): the name of a variable or function
+# expect error: def (mba.split_runs g): the name of a variable or function
 
 # ---
 (import "mba")
-(def (mba.mixed) id)
+(def (mba.mixed g) g | id)
 
-# expect error: def (mba.mixed): the name of a variable or function
+# expect error: def (mba.mixed g): the name of a variable or function
 
 # ---
 (import "mba")
@@ -210,15 +210,15 @@
 
 # ---
 (import "mba")
-(def (mba.lowbits) id)
+(def (mba.lowbits g) g | id)
 
-# expect error: def (mba.lowbits): the name of a pass or form
+# expect error: def (mba.lowbits g): the name of a pass or form
 
 # ---
 (import "mba")
-(def (mba.retry) id)
+(def (mba.retry g) g | id)
 
-# expect error: def (mba.retry): the name of a pass or form
+# expect error: def (mba.retry g): the name of a pass or form
 
 # ---
 (import "mba")
@@ -228,15 +228,15 @@
 
 # ---
 (import "mba")
-(def (mba.simba) id)
+(def (mba.simba g) g | id)
 
-# expect error: def (mba.simba): the name of a pass or form
+# expect error: def (mba.simba g): the name of a pass or form
 
 # ---
 (import "mba")
-(def (mba.memo) id)
+(def (mba.memo g) g | id)
 
-# expect error: def (mba.memo): the name of a pass or form
+# expect error: def (mba.memo g): the name of a pass or form
 
 # ---
 (import "mba")
@@ -246,18 +246,18 @@
 
 # ---
 (import "mba")
-(def (mba.pipeline) id)
+(def (mba.pipeline g) g | id)
 
 # ---
 (import "mba")
-(def (mba.rewrite) id)
+(def (mba.rewrite g) g | id)
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) id)
+(def (mba.prepass_steps g) g | id)
 
 # ---
 (import "mba")
-(def (sub_cluster) id)
+(def (sub_cluster t) t | id)
 
 # expect warning: (def (sub_cluster) ...) is never used: it runs only where a later item calls it

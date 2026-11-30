@@ -9,7 +9,7 @@ eggy1 --show-passes --passes "pre-=halve_input polish=push_not,factor extra=0"
 # mba.restarts = 2
 # mba.iter_limit = 10
 # mba.pre_halve_input = 0
-# (def (mba.polish_steps) (scope (rewrites = (counter polish_rewrites rewrites) | (repeat_smaller polish_wins ((smaller "polish_push_not" (polish_push_not | drop_identities)) | (smaller "polish_factor" (polish_factor | drop_identities)))))))
+# (def (mba.polish_steps g) g | (scope (rewrites = (counter polish_rewrites rewrites) | (repeat_smaller polish_wins ((smaller "polish_push_not" (polish_push_not | drop_identities)) | (smaller "polish_factor" (polish_factor | drop_identities)))))))
 # mba.extra = 0
 # (parse "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify pre_halve_input=0 extra=0

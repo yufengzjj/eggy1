@@ -244,6 +244,9 @@ pub(crate) struct Elab<'a> {
     pub(crate) input: bool,
     /// Reading the top level of a statement, outside parentheses.
     pub(crate) top: bool,
+    /// Reading the body of a function that runs on its own, which starts with no previous
+    /// step's output.
+    pub(crate) body: bool,
     /// The arguments of the call read next may leave parameters to the function value it
     /// gives (`Arg::Hole`); `Some(true)` also list parameters, which a `def` takes by value.
     pub(crate) open_args: Option<bool>,
@@ -274,7 +277,7 @@ impl TopNames {
 
 impl<'a> Elab<'a> {
     pub(crate) fn new(toks: &'a [Tok], defs: &'a Defs) -> Elab<'a> {
-        Elab { toks, defs, used: Vec::new(), params: Vec::new(), values: Vec::new(), fns: Vec::new(), holes: Vec::new(), text_tail: false, input: true, top: false, open_args: None, bodies: Vec::new() }
+        Elab { toks, defs, used: Vec::new(), params: Vec::new(), values: Vec::new(), fns: Vec::new(), holes: Vec::new(), text_tail: false, input: true, top: false, body: false, open_args: None, bodies: Vec::new() }
     }
 
     pub(crate) fn tok(&self, i: usize) -> String {
@@ -633,7 +636,10 @@ impl<'a> Elab<'a> {
             }
             _ if self.rhs_number(x, false) => (self.expr(x)?, Ty::Num),
             _ => {
-                let q = self.stage(x)?;
+                let outer = std::mem::replace(&mut self.input, true);
+                let q = self.stage(x);
+                self.input = outer;
+                let q = q?;
                 let t = match self.stage_ty(&q) {
                     t if t.fits(&Ty::pipe()) => Ty::pipe(),
                     t => t,
@@ -1032,7 +1038,7 @@ impl<'a> Elab<'a> {
         if gives_fn(&e).is_some() {
             let takes = self.takes(&ss.at(*i + 1)[0]);
             return Err(match &e {
-                Pipe::Apply(a) if a.unfilled() => format!("{}, where {takes} (the program starts with no previous output)", says_fn(&e)),
+                Pipe::Apply(a) if a.unfilled() => format!("{}, where {takes} {}", says_fn(&e), super::flow::no_output_note(self.body)),
                 e => super::flow::mismatch(&says_fn(e), &takes),
             });
         }
@@ -1912,13 +1918,6 @@ impl<'a> Elab<'a> {
                 args.push(if p.ty.is_step() { Arg::Pipe(q) } else { Arg::Num(q) });
                 continue;
             }
-            if matches!(p.ty, Ty::Fn(..))
-                && p.ty.is_expr()
-                && let Some(n) = c.peek().and_then(Syn::name)
-                && let Some(have) = self.lacking_fn(n).filter(|have| !have.fits(&p.ty))
-            {
-                return Err(format!("{}; {n} is {have}", whose()));
-            }
             if whole_value && !c.at_close() {
                 let q = self.stage_next(c)?;
                 let have = self.stage_ty(&q);
@@ -2135,19 +2134,6 @@ impl<'a> Elab<'a> {
             return Err(format!("{n} holds {t}, not a number: read a position with (tuple.index i {n})"));
         }
         name_expr(n)
-    }
-
-    /// The type of the function value of `n` written alone where a function is taken, for a
-    /// function `n` names that lacks parameters before its last.
-    fn lacking_fn(&self, n: &str) -> Option<Ty> {
-        if self.param(n).is_some() || self.fn_var(n).is_some() || self.value_var(n) {
-            return None;
-        }
-        let s = match get(n) {
-            Some(s) => s,
-            None => self.defs.get(n).map(|d| &d.sig)?,
-        };
-        (s.required() && s.last.is_some()).then(|| super::flow::fn_type(s))
     }
 
     /// The function value the function `n` that gives a number is where it is written alone and

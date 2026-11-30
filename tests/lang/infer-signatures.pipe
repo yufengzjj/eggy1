@@ -37,7 +37,7 @@
 
 # ---
 (import "mba")
-(def (f p:[term]->[term]) p | rewrite)
+(def (f p:[term]->[term] g) g | p | rewrite)
 (print f)
 
 # expect stderr: (f p:[term]->[term] g:[term]) [term]
@@ -82,10 +82,10 @@
 
 # ---
 (import "mba")
-(def (f r) t = r | t)
+(def (f r t2) t2 | t = r | t)
 (print f)
 
-# expect stderr: (f r:a->b g:a) b
+# expect stderr: (f r:a->b t2:a) b
 
 # ---
 (import "mba")

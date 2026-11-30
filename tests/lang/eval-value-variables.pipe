@@ -1,7 +1,7 @@
 # A variable holds the value its right side gives, of the type the check gives it: a pipeline
 # that maps size over a list makes a [num] variable, read as a value and as a step.
 (import "mba")
-(def (f) t = (union id (parse "x")) | ns = (t | size) | (print ns) | ns | (list.index 1))
+(def (f g) g | t = (union id (parse "x")) | ns = (t | size) | (print ns) | ns | (list.index 1))
 (parse "x + y") | f
 
 # expect stderr: [3, 1]
@@ -10,7 +10,7 @@
 # ---
 # An element, a text and a tuple are values a variable holds alike.
 (import "mba")
-(def (f) x = main | s = (x | show) | p = ((else 0 (size x)), s) | (print (size x) s p) | (parse s))
+(def (f g) g | x = main | s = (x | show) | p = ((else 0 (size x)), s) | (print (size x) s p) | (parse s))
 (parse "x + y") | (union id (parse "x")) | f
 
 # expect stderr: 3 (x + y) (3, (x + y))
@@ -19,7 +19,7 @@
 # ---
 # A number variable reads in an expression and as a step alike.
 (import "mba")
-(def (f) n = (else 0 (size main)) | (print (n + 1)) | n)
+(def (f g) g | n = (else 0 (size main)) | (print (n + 1)) | n)
 (parse "x + y") | f
 
 # expect stderr: 4
@@ -69,7 +69,7 @@ n = (t | main | size | (else 0))
 # A step that does not read the previous step's output gives its own value, whatever the value before is.
 (import "mba")
 (def (add k n:num) n + k)
-(def (g) main | 1 | 2)
+(def (g g2) g2 | main | 1 | 2)
 (print (1 | 2) (1 | (1 + 1)) ("a" | (parse "x")) ((1, 2) | 3) (1 | (add 1)) ((parse "x") | g))
 1 | 2
 

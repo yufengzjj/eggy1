@@ -36,7 +36,7 @@ two | main | (union id rewrite) | u = id | (print u)
 
 # ---
 (import "mba")
-(def (g) id)
+(def (g t) t | id)
 x3 = (parse "x + 253")
 x3 | main | f:term->num = size | (print f g) | g
 
@@ -64,12 +64,12 @@ x3 | main | t = id | (print t) | (assert (else 0 (size (main t))) "m")
 # ---
 # At the top-level start, before any value, a function written alone is a function value.
 (import "mba")
-(def (g) id)
+(def (g t) t | id)
 (def @inline (l) rewrite | (lowbits lowbits_lims))
 (def @inline (k p:[term]->[term]) p | rewrite)
 (print repeat l k rewrite g)
 
-# expect stderr: (repeat n:num p:[a]->[a] g:[a]) [a] (l g:[term]) [term] (k p:[term]->[term] g:[term]) [term] (rewrite g:[term]) [term] (g g:a) a
+# expect stderr: (repeat n:num p:[a]->[a] g:[a]) [a] (l g:[term]) [term] (k p:[term]->[term] g:[term]) [term] (rewrite g:[term]) [term] (g t:a) a
 
 # ---
 # A list is written in brackets, an element alone without.

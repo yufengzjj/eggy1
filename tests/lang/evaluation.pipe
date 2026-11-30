@@ -76,7 +76,7 @@ t | main | show
 
 # ---
 # 2.5 A dropped value that nothing read: a warning.
-(def (f) main | (parse "y") | main)
+(def (f g) g | main | (parse "y") | main)
 (parse "x") | f
 
 # expect warning: f: (parse "y") does not read the previous step's output, which is dropped
@@ -85,7 +85,7 @@ t | main | show
 # ---
 # 2.5 No warning after a print or an assignment that read the value.
 (import "mba")
-(def (f) main | (print size) | (parse "y") | main)
+(def (f g) g | main | (print size) | (parse "y") | main)
 (parse "x") | f
 
 # expect stderr: 1
@@ -148,7 +148,7 @@ t | main | show
 # ---
 # 4. Rule 1: where a function type is wanted, the function value.
 (import "mba")
-(def (small) size <= 1)
+(def (small t) t | size <= 1)
 (parse "x + y") | (union id (parse "x")) | (filter small)
 
 # expect value: [(Var "x")]
@@ -156,7 +156,7 @@ t | main | show
 # ---
 # 4. Rule 2: applied to the previous step's output.
 (import "mba")
-(def (h) size + 1)
+(def (h t) t | size + 1)
 (parse "x + y") | (print size h (size + 1) rewrite)
 
 # expect stderr: 3 4 4 [(x + y)]
@@ -165,7 +165,7 @@ t | main | show
 # ---
 # 4. Rule 3: a function value where one fits and it cannot be evaluated.
 (import "mba")
-(def (under k) size <= k)
+(def (under k t) t | size <= k)
 (print size under)
 (parse "x") | main | (print under)
 
@@ -203,10 +203,10 @@ size + 1
 
 # ---
 (import "mba")
-(def (under k) size <= k)
+(def (under k t) t | size <= k)
 (parse "x") | (filter under)
 
-# expect error: filter takes c:a->num: (filter c:a->num l:[a]) [a]; under is num->term->num
+# expect error: under got 1 of its 2 arguments, so it gives num->num; filter takes c:a->num
 
 # ---
 # 5. What an expression reads: an element in filter, the list in if.
@@ -371,8 +371,8 @@ t | (mul + 1 | double)
 (import "mba")
 (def (double n:num) n * 2)
 (def (g u:term) u | (size | double))
-(def (k) (size main) | double)
-(def (f) (else 0 ((lowbits lowbits_lims) | main | size)) + 1)
+(def (k g2) g2 | (size main) | double)
+(def (f g2) g2 | (else 0 ((lowbits lowbits_lims) | main | size)) + 1)
 (def (m) keep | double)
 (def (q u:term) u | n = (size | double) | (print n) | n)
 mba.keep = 5
@@ -381,7 +381,7 @@ t = (parse "x + y")
 (print (t | main | g) (t | k) (t | f) (t | m))
 t | main | q
 
-# expect stderr: (g u:term) num (k g:[term]) num? (f g:[term]) num 10
+# expect stderr: (g u:term) num (k g2:[term]) num? (f g2:term) num 10
 # expect stderr: 6 6 4 10
 # expect stderr: 6
 # expect value: 6
@@ -439,7 +439,7 @@ size | double
 # ---
 # Calls written in parentheses without their last parameter at the start: function values.
 (import "mba")
-(def (h) size + 1)
+(def (h t) t | size + 1)
 (print (minimal minimal_lims) (h) (rewrite_top rewrite))
 
 # expect stderr: [term]->num term->num term->term

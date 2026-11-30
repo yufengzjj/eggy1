@@ -11,7 +11,7 @@
 # A definition of a name of another module, written in full, takes its place: every call runs
 # the latest, also those in that module (late binding).
 (import "imports/modf.pipe")
-(def (modf.g) (print "the program's g") | id)
+(def (modf.g g2) g2 | (print "the program's g") | id)
 (parse "y") | modf.f | main | show
 
 # expect stderr: the program's g
@@ -54,7 +54,7 @@ modf.count = 5
 
 # ---
 # The program's own module is program; a program defines its names there.
-(def (h) (print "h") | id)
+(def (h t) t | (print "h") | id)
 (parse "x") | program.h | main | show
 
 # expect stderr: h

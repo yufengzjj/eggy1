@@ -1,72 +1,72 @@
 # Warnings about assignments in pipelines and new local variables named near a global.
 (import "mba")
-(def (mba.prepass_steps) rewrite | split_runs = 4)
+(def (mba.prepass_steps g) g | rewrite | split_runs = 4)
 
 # expect warning: prepass_steps: variable split_runs is bound and never read
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) id | use_relate = 0)
+(def (mba.prepass_steps g) g | id | use_relate = 0)
 
 # expect warning: prepass_steps: variable use_relate is bound and never read
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) split_runs = 4 | split_runs = 8 | rewrite)
+(def (mba.prepass_steps g) g | split_runs = 4 | split_runs = 8 | rewrite)
 
 # expect warning: prepass_steps: split_runs is assigned again before anything reads it
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) use_relate = 0 | use_relate = 1 | rewrite)
+(def (mba.prepass_steps g) g | use_relate = 0 | use_relate = 1 | rewrite)
 
 # expect warning: prepass_steps: use_relate is assigned again before anything reads it
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) split_runs = 4 | rewrite | split_runs = 8 | rewrite)
+(def (mba.prepass_steps g) g | split_runs = 4 | rewrite | split_runs = 8 | rewrite)
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) split_runs = 4 | split_runs = split_runs * 2 | rewrite)
+(def (mba.prepass_steps g) g | split_runs = 4 | split_runs = split_runs * 2 | rewrite)
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) split_runs = 4 | (split_runs = 8 | rewrite) | rewrite)
+(def (mba.prepass_steps g) g | split_runs = 4 | (split_runs = 8 | rewrite) | rewrite)
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) use_relate = 0 | rewrite)
+(def (mba.prepass_steps g) g | use_relate = 0 | rewrite)
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) kep = 3 | rewrite)
+(def (mba.prepass_steps g) g | kep = 3 | rewrite)
 
 # expect warning: prepass_steps: variable kep is bound and never read
 # expect warning: prepass_steps: variable kep is a new local variable; did you mean keep?
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (rewrits = id) | rewrite | rewrits)
+(def (mba.prepass_steps g) g | (rewrits = id) | rewrite | rewrits)
 
 # expect warning: prepass_steps: rewrits does not read the previous step's output, which is dropped
 # expect warning: prepass_steps: variable rewrits is a new local variable; did you mean rewrites?
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (r = id) | r)
+(def (mba.prepass_steps g) g | (r = id) | r)
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (tt = id) | tt)
+(def (mba.prepass_steps g) g | (tt = id) | tt)
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (mux = id) | mux)
+(def (mba.prepass_steps g) g | (mux = id) | mux)
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (before = id) | before)
+(def (mba.prepass_steps g) g | (before = id) | before)
 
 # ---
 # An unused parameter is a warning, annotated or not, also without a body.
@@ -81,7 +81,7 @@
 # ---
 # An assignment that ends its sequence binds a variable nothing reads.
 (import "mba")
-(def (mba.prepass_steps) rewrite | t = id)
+(def (mba.prepass_steps g) g | rewrite | t = id)
 (parse "x") | (union id) | prepass_steps
 
 # expect warning: prepass_steps: variable t is bound and never read

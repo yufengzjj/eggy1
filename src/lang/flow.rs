@@ -57,7 +57,15 @@ impl Owner<'_> {
 /// The error where `g`, the function value of a call with no previous step's output to fill
 /// it, goes where `wanted` (`size takes t:term`, `+ needs a num`).
 fn no_output(cx: &Infer, g: &Ty, wanted: &str) -> String {
-    format!("{} gives {} here, where {wanted} (the program starts with no previous output)", cx.unfilled_name(g).unwrap_or_default(), cx.zonk(g))
+    format!("{} gives {} here, where {wanted} {}", cx.unfilled_name(g).unwrap_or_default(), cx.zonk(g), no_output_note(cx.own.is_some()))
+}
+
+/// Why a step has no previous output: it starts a function's body (`body`) or the program.
+pub(crate) fn no_output_note(body: bool) -> &'static str {
+    match body {
+        true => "(the body starts with no previous output)",
+        false => "(the program starts with no previous output)",
+    }
 }
 
 /// A value of type `t`, for messages: `a number`, `a list`, ...
@@ -339,6 +347,7 @@ fn need<'a>(cx: &mut Infer<'a>, t: &Ty, e: &'a Pipe, wanted: String) -> Result<(
         Some(match e {
             e if f == Fault::Opt => opt_needed(cx, &show_expr(e, 1), g),
             _ if f == Fault::NoInput => no_output(cx, g, &wanted),
+            Pipe::Apply(a) if a.unfilled() => format!("{} gives {} here, where {wanted} {}", a.name(), cx.zonk(g), no_output_note(cx.own.is_some())),
             Pipe::Apply(_) if matches!(cx.resolve(g), Ty::Fn(..)) => mismatch(&super::elab::says_fn(e), &wanted),
             Pipe::Var(Slot::Local(n, _)) => format!("{n} holds {}, not a number", cx.zonk(g)),
             Pipe::Var(Slot::Global(i)) => format!("{} holds {}, not a number", super::vars::var(*i).shown(), cx.zonk(g)),
@@ -810,6 +819,7 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
             let g = expr(cx, a, w)?;
             cx.junction(Rule::Number, &g, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, f, g, _| Some(match f {
                 Fault::Opt => opt_needed(cx, &show_expr(a, 1), g),
+                _ if matches!(a, Pipe::Apply(_)) && matches!(cx.zonk(g).inner(), Ty::Fn(..)) =>mismatch(&super::elab::says_fn(a), &owner.show(cx)),
                 _ => format!("{}; {} gives {}, not a number", owner.show(cx), show_expr(a, 1), cx.zonk(g)),
             }))?;
             return Ok(());

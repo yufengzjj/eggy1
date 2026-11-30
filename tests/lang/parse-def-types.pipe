@@ -1,13 +1,13 @@
 # Written parameter types, function types and list parameters, printed as the signature.
 (import "mba")
-(def (f p:[term]->[term]) p | (lowbits lowbits_lims))
+(def (f p:[term]->[term] g) g | p | (lowbits lowbits_lims))
 (print f)
 
 # expect stderr: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
-(def (f p:[term] -> [term]) (best 1 p))
+(def (f p:[term] -> [term] g) g | (best 1 p))
 (print f)
 
 # expect stderr: (f p:[term]->[term] g:[term]) [term]
@@ -17,11 +17,11 @@
 (def (f r:[term]) u = r | (u | id))
 (print f)
 
-# expect stderr: (f r:[term] g:a) [term]
+# expect stderr: (f r:[term]) [term]
 
 # ---
 (import "mba")
-(def (f a:[term] p:[term]->[term]) p | (a | id))
+(def (f a:[term] p:[term]->[term] g) g | p | (a | id))
 (print f)
 
 # expect stderr: (f a:[term] p:[term]->[term] g:[term]) [term]
@@ -29,17 +29,17 @@
 
 # ---
 (import "mba")
-(def (f k:num) (if ((else 0 (size main)) <= k) (lowbits lowbits_lims) id))
+(def (f k:num t) t | (if ((else 0 (size main)) <= k) (lowbits lowbits_lims) id))
 (print f)
 
-# expect stderr: (f k:num g:term) term
+# expect stderr: (f k:num t:term) term
 
 # ---
 (import "mba")
-(def (f k:num) (if (size <= k) (lowbits lowbits_lims) id))
+(def (f k:num t) t | (if (size <= k) (lowbits lowbits_lims) id))
 (print f)
 
-# expect stderr: (f k:num g:term) term
+# expect stderr: (f k:num t:term) term
 
 # ---
 # A list type is written [term]; group is no type.

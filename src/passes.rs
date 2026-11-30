@@ -298,7 +298,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("many.pipe");
         let mut text: String = (0..300).map(|i| format!("many_g{i} = {i}\n")).collect();
-        text.push_str("(import \"mba\")\n(def (mba.prepass_steps) (repeat (many_g299 - many_g298) rewrite) | (if many_g150 (lowbits lowbits_lims) id))\n");
+        text.push_str("(import \"mba\")\n(def (mba.prepass_steps g) g | (repeat (many_g299 - many_g298) rewrite) | (if many_g150 (lowbits lowbits_lims) id))\n");
         std::fs::write(&f, text).unwrap();
         let p = Passes::parse(&format!("file={}", f.display())).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
@@ -348,11 +348,11 @@ mod tests {
         let p = Passes::parse("rewrite=(memo \"rewrite\" memo_key rewrites region_lims (regions rewrite (best 1 (simba simba_steps) (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps))))").unwrap();
         assert_eq!(p.rewrite().to_string(), "(memo \"rewrite\" memo_key rewrites region_lims (regions rewrite (best 1 (simba simba_steps) (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps))))");
         assert_eq!(parse_default(&Passes::default().simba().to_string()), Passes::default().simba());
-        let p = Passes::parse("(def (by_parts) rewrite | (tfunc tfunc_lims)) simba=(best 1 (clustered wide_lims use_clustered by_parts) (semi_linear semi_lims semi_switches bit_split_budget rewrite))").unwrap();
+        let p = Passes::parse("(def (by_parts g) g | rewrite | (tfunc tfunc_lims)) simba=(best 1 (clustered wide_lims use_clustered by_parts) (semi_linear semi_lims semi_switches bit_split_budget rewrite))").unwrap();
         assert!(p.to_string().contains(" simba=(best 1 (clustered wide_lims use_clustered by_parts) (semi_linear semi_lims semi_switches bit_split_budget rewrite))"), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        let p = Passes::parse("(def (twice p g) g | p | p) (def (thrice p) (twice p) | p) prepass=(thrice rewrite)").unwrap();
-        assert!(p.to_string().contains(" (def (twice p g) g | p | p) (def (thrice p) (twice p) | p) "), "a parameter whose type has a type variable is written without it: {p}");
+        let p = Passes::parse("(def (twice p g) g | p | p) (def (thrice p g) g | (twice p) | p) prepass=(thrice rewrite)").unwrap();
+        assert!(p.to_string().contains(" (def (twice p g) g | p | p) (def (thrice p g) g | (twice p) | p) "), "a parameter whose type has a type variable is written without it: {p}");
         assert!(format!("{p:#}").contains("\n# (twice p:a->a g:a) a\n(def (twice p g) g | p | p)\n# (thrice p:a->a g:a) a\n"), "{p:#}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let p = Passes::parse("off=semi_bit_split,relate").unwrap();
@@ -410,11 +410,11 @@ mod tests {
         std::fs::write(&f, "# a file
 (import \"mba\")
 (def @inline (r2) rewrite | rewrite)
-(def (r3) r2 | rewrite)
+(def (r3 g) g | r2 | rewrite)
 mba.extra = 1
 times = extra + 1 # a new variable
-(def (mba.prepass_steps)
-  (lowbits lowbits_lims) | r2 | r3 | (repeat times rewrite))
+(def (mba.prepass_steps g)
+  g | (lowbits lowbits_lims) | r2 | r3 | (repeat times rewrite))
 ").unwrap();
         let (p, notes) = Passes::parse_noting(&format!("file={} keep=3", f.display())).unwrap();
         assert!(notes.is_empty(), "{notes:?}");
@@ -423,7 +423,7 @@ times = extra + 1 # a new variable
         assert!(p.to_string().contains(&format!(" file={} keep=3 ", f.display())), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
-        let p = Passes::parse("mba.extra = 5 (def (mba.rewrite) (lowbits lowbits_lims)) newvar = 3 (def (r4) (repeat newvar rewrite)) prepass=r4").unwrap();
+        let p = Passes::parse("mba.extra = 5 (def (mba.rewrite g) g | (lowbits lowbits_lims)) newvar = 3 (def (r4 g) g | (repeat newvar rewrite)) prepass=r4").unwrap();
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "{p}");
         let spec = format!("extra=2 (import @qualified {}) rewrite=(best 1 a.r3 rewrite) (import {})", crate::lang::lexer::quoted(&f.display().to_string()), crate::lang::lexer::quoted(&f.display().to_string()));
         let p = Passes::parse(&spec).unwrap();
@@ -432,7 +432,7 @@ times = extra + 1 # a new variable
         let bad = [
             ("(import \"mba\")\noff=relate\n", "a variable holds one where its type is written"),
             ("(import \"mba\")\nlowbits | rewrite\n", "lowbits gives lowbits_lims->term->term here, where rewrite takes g:[term] (the program starts with no previous output)"),
-            ("mba.prepass_steps = lowbits\n", "a source file defines it as (def (prepass_steps) ...)"),
+            ("mba.prepass_steps = lowbits\n", "a source file defines it as (def (prepass_steps ...) ...)"),
             ("(def (mba.prepass_steps)\n  lowbits\n", "unclosed form"),
             ("(extern (x g:[term]) [term])\n", "only read from the sources the language and the host register"),
         ];
@@ -493,17 +493,20 @@ times = extra + 1 # a new variable
         let d = Passes::default();
         for (name, def) in crate::cli::passes::PIPELINES {
             let short = Passes::parse(&format!("{name}=(lowbits lowbits_lims) | (tfunc tfunc_lims)")).unwrap();
-            assert_eq!(Passes::parse(&format!("(def ({def}) (lowbits lowbits_lims) | (tfunc tfunc_lims))")).unwrap(), short, "{name}");
+            assert_eq!(Passes::parse(&format!("(def ({def} g) g | (lowbits lowbits_lims) | (tfunc tfunc_lims))")).unwrap(), short, "{name}");
+            assert_eq!(crate::cli::passes::translate(&format!("{name}=rewrite")).unwrap().0, format!("(def ({def} g) g | rewrite)\n"), "{name}");
             assert_ne!(short, d);
         }
+        let (source, _) = crate::cli::passes::translate("(def (g h) h | rewrite) prepass=g | (repeat 2 g)").unwrap();
+        assert!(source.ends_with("(def (mba.prepass_steps g1) g1 | g | (repeat 2 g))\n"), "the input is named apart from the names the program writes: {source}");
         assert_eq!(Passes::parse("polish=factor,push_not").unwrap().polish(), parse_default(&polish(&["factor", "push_not"])));
-        let p = Passes::parse("(def (twice) rewrite | rewrite) (def (more) twice | (relate relate_lims memo_key rewrite)) prepass=(lowbits lowbits_lims) | more | twice").unwrap();
+        let p = Passes::parse("(def (twice g) g | rewrite | rewrite) (def (more g) g | twice | (relate relate_lims memo_key rewrite)) prepass=(lowbits lowbits_lims) | more | twice").unwrap();
         assert_eq!(p.defs.len(), p.default_defs + 2);
         assert_eq!(p.prepass().to_string(), "(lowbits lowbits_lims) | more | twice");
-        assert_eq!(p.defs[p.default_defs + 1].body.to_string(), "twice | (relate relate_lims memo_key rewrite)");
-        assert!(p.to_string().contains(" (def (twice) rewrite | rewrite) (def (more) twice | (relate relate_lims memo_key rewrite)) pipeline="), "{p}");
+        assert_eq!(p.defs[p.default_defs + 1].body.to_string(), "g | twice | (relate relate_lims memo_key rewrite)");
+        assert!(p.to_string().contains(" (def (twice g:[term]) g | rewrite | rewrite) (def (more g:[term]) g | twice | (relate relate_lims memo_key rewrite)) pipeline="), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        assert!(format!("{p:#}").contains("\n# (twice g:[term]) [term]\n(def (twice) rewrite | rewrite)\n"));
+        assert!(format!("{p:#}").contains("\n# (twice g:[term]) [term]\n(def (twice g:[term]) g | rewrite | rewrite)\n"));
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
         assert_eq!(Passes::parse("(def @inline (g) (relate relate_lims memo_key rewrite) | (tfunc tfunc_lims)) prepass=(lowbits lowbits_lims) | g").unwrap(), Passes::parse("(def @inline (g) (relate relate_lims memo_key rewrite) | (tfunc tfunc_lims)) prepass=(lowbits lowbits_lims) | g").unwrap());
     }
@@ -521,10 +524,10 @@ times = extra + 1 # a new variable
     #[test]
     fn pipelines_that_give_a_number() {
         crate::passes::mba_names();
-        let spec = "(def (f) rewrite | main | size | (else 0)) (def (h g:[term]) g | (lowbits lowbits_lims) | main | size | (else 0) > 3) (def @inline (k p:[term]->[term] g:[term]) g | p | (union id g)) prepass=split_runs = (rewrite | main | size | (else 0)) | n = (t = rewrite | main | size | (else 0)) | (if (n < f) (k (t | rewrite)) id) | (filter (h ((lowbits lowbits_lims) | unshift)))";
+        let spec = "(def (f g) g | rewrite | main | size | (else 0)) (def (h g:[term]) g | (lowbits lowbits_lims) | main | size | (else 0) > 3) (def @inline (k p:[term]->[term] g:[term]) g | p | (union id g)) prepass=split_runs = (rewrite | main | size | (else 0)) | n = (t = rewrite | main | size | (else 0)) | (if (n < f) (k (t | rewrite)) id) | (filter (h ((lowbits lowbits_lims) | unshift)))";
         let p = Passes::parse(spec).unwrap();
         let s = p.to_string();
-        for part in ["(def (f) rewrite | main | size | (else 0))", "(def (h g:[term]) g | (lowbits lowbits_lims) | main | size | (else 0) > 3)", "(def @inline (k p:[term]->[term] g:[term]) g | p | (union id g))", "split_runs = (rewrite | main | size | (else 0))", "n = (t = rewrite | main | size | (else 0)) | (if (n < f) (k (t | rewrite)) id)", "(filter (h ((lowbits lowbits_lims) | unshift)))"] {
+        for part in ["(def (f g:[term]) g | rewrite | main | size | (else 0))", "(def (h g:[term]) g | (lowbits lowbits_lims) | main | size | (else 0) > 3)", "(def @inline (k p:[term]->[term] g:[term]) g | p | (union id g))", "split_runs = (rewrite | main | size | (else 0))", "n = (t = rewrite | main | size | (else 0)) | (if (n < f) (k (t | rewrite)) id)", "(filter (h ((lowbits lowbits_lims) | unshift)))"] {
             assert!(s.contains(part), "{part}: {s}");
         }
         assert_eq!(Passes::parse(&s).unwrap(), p);
@@ -534,13 +537,13 @@ times = extra + 1 # a new variable
     #[test]
     fn def_parameters() {
         crate::passes::mba_names();
-        let spec = "(def (try_without p) (best 1 p (use_relate = 0 | p))) (def (hold r:[term] p:[term]->[term]) p | (union id r)) prepass=(try_without rewrite) | t = id | (hold t ((lowbits lowbits_lims) | rewrite))";
+        let spec = "(def (try_without p g) g | (best 1 p (use_relate = 0 | p))) (def (hold r:[term] p:[term]->[term] g) g | p | (union id r)) prepass=(try_without rewrite) | t = id | (hold t ((lowbits lowbits_lims) | rewrite))";
         let p = Passes::parse(spec).unwrap();
         assert_eq!(p.prepass().to_string(), "(try_without rewrite) | t = id | (hold t ((lowbits lowbits_lims) | rewrite))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert!(format!("{p:#}").contains("
 # (hold r:[term] p:[term]->[term] g:[term]) [term]
-(def (hold r:[term] p:[term]->[term]) p | (union id r))
+(def (hold r:[term] p:[term]->[term] g:[term]) g | p | (union id r))
 "), "{p:#}");
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
         let inline = Passes::parse("(def @inline (g r:[term] p:[term]->[term]) p | r) prepass=(t = id) | (g t rewrite) | u = id | (g u (if ((else 0 (size main)) > 1) id id))").unwrap();
@@ -550,7 +553,7 @@ times = extra + 1 # a new variable
     #[test]
     fn numeric_parameters() {
         crate::passes::mba_names();
-        let spec = "(def (with_budget n p:[term]->[term]) rewrites = (counter n rewrites) | p) (def (if_small k p) (if ((else 0 (size main)) <= k) p id)) (def (g q:[term]->[term]) q | rewrite)             (def (f n) (if_small (n * 2) (g ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))             (def @inline (lim n p:[term]->[term]) split_runs = n | p) (def @inline (lim2 n p:[term]->[term]) (split_runs = n | p))             prepass=(f 3) | (lim inf id) | (lim2 ((else 0 (size main)) - 1) (with_budget 8 rewrite))";
+        let spec = "(def (with_budget n p:[term]->[term] x) x | rewrites = (counter n rewrites) | p) (def (if_small k p x) x | (if ((else 0 (size main)) <= k) p id)) (def (gq q:[term]->[term] x) x | q | rewrite)             (def (f n x) x | (if_small (n * 2) (gq ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))             (def @inline (lim n p:[term]->[term]) split_runs = n | p) (def @inline (lim2 n p:[term]->[term]) (split_runs = n | p))             prepass=(f 3) | (lim inf id) | (lim2 ((else 0 (size main)) - 1) (with_budget 8 rewrite))";
         let p = Passes::parse(spec).unwrap();
         assert_eq!(p.prepass().to_string(), "(f 3) | (lim inf id) | (lim2 ((else 0 (size main)) - 1) (with_budget 8 rewrite))");
         assert!(p.to_string().contains(" (def @inline (lim n:num p:[term]->[term]) split_runs = n | p) (def @inline (lim2 n:num p:[term]->[term]) split_runs = n | p) "), "{p}");

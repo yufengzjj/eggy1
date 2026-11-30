@@ -1,27 +1,27 @@
 # Definitions that replace, clash with or are checked against earlier names, and their warnings.
 (import "mba")
-(def (f) id)
-(def (f n:num) (repeat n id))
+(def (f g) g | id)
+(def (f n:num g) g | (repeat n id))
 
 # expect error: f is defined before as (f g:a) a; a later definition replaces it only with the same signature, not (f n:num g:[a]) [a]
 
 # ---
 (import "mba")
-(def (f) id)
-(def (f) size + 1)
+(def (f t) t | id)
+(def (f t) t | size + 1)
 
-# expect error: size gives a number, not a list: (size t:term) num; a step calls a function that gives a list
+# expect error: t | size + 1 gives a number, not a list: a pipeline that ends in a number goes where a number does, as in x = (a | size)
 
 # ---
 (import "mba")
-(def (f) id)
+(def (f t) t | id)
 (def @inline (f) id)
 
 # expect error: def @inline (f): f is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
 
 # ---
 (import "mba")
-(def (f) id)
+(def (f t) t | id)
 (def @inline (f) id)
 
 # expect error: def @inline (f): f is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
@@ -35,21 +35,21 @@
 
 # ---
 (import "mba")
-(def (mba.gates) id)
+(def (mba.gates g) g | id)
 
-# expect error: def (mba.gates): mba.gates is already defined as a function @inline; a later definition replaces it only with the same attributes
-
-# ---
-(import "mba")
-(def (mba.lowbits) id)
-
-# expect error: def (mba.lowbits): the name of a pass or form
+# expect error: def (mba.gates g): mba.gates is already defined as a function @inline; a later definition replaces it only with the same attributes
 
 # ---
 (import "mba")
-(def (mba.split_runs) id)
+(def (mba.lowbits g) g | id)
 
-# expect error: def (mba.split_runs): the name of a variable or function
+# expect error: def (mba.lowbits g): the name of a pass or form
+
+# ---
+(import "mba")
+(def (mba.split_runs g) g | id)
+
+# expect error: def (mba.split_runs g): the name of a variable or function
 
 # ---
 (import "mba")
@@ -59,7 +59,7 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps n:num) id)
+(def (mba.prepass_steps n:num g) g | id)
 
 # expect error: prepass_steps is defined before as (prepass_steps g:[term]) [term]; a later definition replaces it only with the same signature, not (prepass_steps n:num g:[term]) [term]
 
@@ -71,100 +71,100 @@
 
 # ---
 (import "mba")
-(def (f) (filter (same (main t))))
+(def (f g) g | (filter (same (main t))))
 
 # expect error: f reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (f) (t = id))
-(def (mba.prepass_steps) f | (filter (same (main t))))
+(def (f t2) t2 | (t = id))
+(def (mba.prepass_steps g) g | f | (filter (same (main t))))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (f) id)
-(def (mba.prepass_steps) (f 1))
+(def (f t) t | id)
+(def (mba.prepass_steps g) g | (f 1))
 
-# expect error: def (mba.prepass_steps): the body gives num, where its definition before gives [term]
-
-# ---
-(import "mba")
-(def (f) id)
-(def (mba.prepass_steps) (if f id id))
-
-# expect error: f gives a list, not a number: (f g:a) a; an expression reads variables and number functions
+# expect error: def (mba.prepass_steps g): the body gives num, where its definition before gives [term]
 
 # ---
 (import "mba")
-(def (f) id)
-(def (mba.prepass_steps) f = 1)
+(def (f t) t | id)
+(def (mba.prepass_steps g) g | (if f id id))
+
+# expect error: f gives a list, not a number: (f t:a) a; an expression reads variables and number functions
+
+# ---
+(import "mba")
+(def (f t) t | id)
+(def (mba.prepass_steps g) g | f = 1)
 
 # expect error: f is a function and cannot be assigned: (f g:[term]) [term]
 
 # ---
 (import "mba")
-(def (f) id)
-(def (f) rewrite)
-(def (mba.prepass_steps) f)
+(def (f g) g | id)
+(def (f g) g | rewrite)
+(def (mba.prepass_steps g) g | f)
 
 # expect error: f is defined before as (f g:a) a; a later definition replaces it only with the same signature, not (f g:[term]) [term]
 
 # ---
 (import "mba")
-(def (f) prepass_steps)
-(def (g) f)
-(def (mba.prepass_steps) (lowbits lowbits_lims) | g)
+(def (f g2) g2 | prepass_steps)
+(def (g g2) g2 | f)
+(def (mba.prepass_steps g2) g2 | (lowbits lowbits_lims) | g)
 
 # ---
 (import "mba")
-(def (f) polish_steps)
-(def (g) (if (else 0 (mixed main)) f id))
-(def (mba.polish_steps) g)
+(def (f g2) g2 | polish_steps)
+(def (g g2) g2 | (if (else 0 (mixed main)) f id))
+(def (mba.polish_steps g2) g2 | g)
 
 # ---
 (import "mba")
-(def (f) (egglog "round"))
-(def (mba.pipeline) f | (polish polish_steps))
+(def (f g) g | (egglog "round"))
+(def (mba.pipeline g) g | f | (polish polish_steps))
 
 # ---
 (import "mba")
-(def (f) (egglog "round"))
-(def (g) f)
-(def (mba.prepass_steps) g)
+(def (f g2) g2 | (egglog "round"))
+(def (g g2) g2 | f)
+(def (mba.prepass_steps g2) g2 | g)
 
 # ---
 (import "mba")
-(def (f) rewrite | (relate relate_lims memo_key rewrite))
-(def (mba.simba_steps) (clustered wide_lims use_clustered f))
+(def (f g) g | rewrite | (relate relate_lims memo_key rewrite))
+(def (mba.simba_steps g) g | (clustered wide_lims use_clustered f))
 
 # ---
 (import "mba")
 (def @inline (g) id)
 (def @inline (g) rewrite)
-(def (mba.prepass_steps) g)
+(def (mba.prepass_steps g2) g2 | g)
 
 # ---
 (import "mba")
-(def (f) (t = id) | t)
-(def (mba.prepass_steps) (t = id) | f | t)
+(def (f t2) t2 | (t = id) | t)
+(def (mba.prepass_steps g) g | (t = id) | f | t)
 
 # expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
-(def (f) rewrite)
+(def (f g2) g2 | rewrite)
 (def @inline (g) rewrite)
-(def (h) (relate relate_lims memo_key rewrite))
-(def (mba.prepass_steps) h)
+(def (h t) t | (relate relate_lims memo_key rewrite))
+(def (mba.prepass_steps g2) g2 | h)
 
 # expect warning: (def (f) ...) is never used: it runs only where a later item calls it
 # expect warning: (def @inline (g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
-(def (f) (t = id) | rewrite)
-(def (mba.prepass_steps) f)
+(def (f g) g | (t = id) | rewrite)
+(def (mba.prepass_steps g) g | f)
 
 # expect warning: f: variable t is bound and never read

@@ -1,44 +1,44 @@
 # Pipelines that end in a number: where they are read and where they are errors.
 (import "mba")
-(def (mba.prepass_steps) (repeat (else 0 (rewrite | main | size)) id))
+(def (mba.prepass_steps g) g | (repeat (else 0 (rewrite | main | size)) id))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) main | (if ((else 0 (rewrite | main | size)) < (else 0 size)) id id))
+(def (mba.prepass_steps g) g | main | (if ((else 0 (rewrite | main | size)) < (else 0 size)) id id))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (if (any (else 0 (rewrite | main | size)) < 3) id id))
+(def (mba.prepass_steps g) g | (if (any (else 0 (rewrite | main | size)) < 3) id id))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (if ((else 0 (size (main (rewrite)))) < (else 0 (mixed (main ((lowbits lowbits_lims) | unshift))))) id id))
+(def (mba.prepass_steps g) g | (if ((else 0 (size (main (rewrite)))) < (else 0 (mixed (main ((lowbits lowbits_lims) | unshift))))) id id))
 
 # ---
 (import "mba")
-(def (mba.polish_steps) keep = ((prepass prepass_steps) | main | size | (else 0)) | id)
+(def (mba.polish_steps g) g | keep = ((prepass prepass_steps) | main | size | (else 0)) | id)
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (repeat 3 (rewrite | size)))
+(def (mba.prepass_steps g) g | (repeat 3 (rewrite | size)))
 
-# expect error: def (mba.prepass_steps): repeat takes p:[a]->[a]; (rewrite | size) gives [num]
-
-# ---
-(import "mba")
-(def (mba.prepass_steps) rewrite | size | rewrite)
-
-# expect error: def (mba.prepass_steps): rewrite takes g:[term]; here it gets [num]: (rewrite g:[term]) [term]
+# expect error: def (mba.prepass_steps g): repeat takes p:[a]->[a]; (rewrite | size) gives [num]
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (if ((rewrite | id) < 3) id id))
+(def (mba.prepass_steps g) g | rewrite | size | rewrite)
+
+# expect error: def (mba.prepass_steps g): rewrite takes g:[term]; here it gets [num]: (rewrite g:[term]) [term]
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | (if ((rewrite | id) < 3) id id))
 
 # expect error: (rewrite | id) gives a list, not a number: end it with a step that gives a number, as in (a | size)
 
 # ---
 (import "mba")
-(def (f g:[term]) (else 0 (size (main g))) > (rewrite | size))
+(def (f g:[term]) (else 0 (size (main g))) > (g | rewrite | size))
 
 # expect error: def (f g): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
 
@@ -50,57 +50,57 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) id | t = (rewrite | size) | t = id)
+(def (mba.prepass_steps g) g | id | t = (rewrite | size) | t = id)
 
-# expect error: def (mba.prepass_steps): t holds [num], so it cannot be bound to [term]: id gives [term]
-
-# ---
-(import "mba")
-(def (mba.prepass_steps) (t = id) | t = 1 | t)
-
-# expect error: def (mba.prepass_steps): t holds [term], so it cannot be bound to num: 1 gives num
+# expect error: def (mba.prepass_steps g): t holds [num], so it cannot be bound to [term]: id gives [term]
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) id | keep = ((lowbits lowbits_lims) | unshift))
+(def (mba.prepass_steps g) g | (t = id) | t = 1 | t)
+
+# expect error: def (mba.prepass_steps g): t holds [term], so it cannot be bound to num: 1 gives num
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | id | keep = ((lowbits lowbits_lims) | unshift))
 
 # expect error: keep holds num, so it cannot be bound to term: ((lowbits lowbits_lims) | unshift) gives term
 
 # ---
 (import "mba")
 (def (f p:[term]->[term] g:[term]) g | p)
-(def (mba.prepass_steps) (f id rewrite))
+(def (mba.prepass_steps g) g | (f id rewrite))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (unshift x))
+(def (mba.prepass_steps g) g | (unshift x))
 
 # expect error: unshift takes 1 argument; | gives the last: (unshift t:term) term
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (t = id) | rewrite | t)
+(def (mba.prepass_steps g) g | (t = id) | rewrite | t)
 
 # expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (t = id) | rewrite | t)
+(def (mba.prepass_steps g) g | (t = id) | rewrite | t)
 
 # expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
 (def @inline (k g:[term]) g | rewrite)
-(def (mba.prepass_steps) rewrite | k)
+(def (mba.prepass_steps g) g | rewrite | k)
 
 # ---
 (import "mba")
-(def (f r) t = r | t)
-(def (h r) (repeat 2 r))
-(def (mba.prepass_steps) (f rewrite) | (h id))
+(def (f r t2) t2 | t = r | t)
+(def (h r g) g | (repeat 2 r))
+(def (mba.prepass_steps g) g | (f rewrite) | (h id))
 
 # ---
 (import "mba")
 (def (h r) r)
-(def (mba.prepass_steps) (h id))
+(def (mba.prepass_steps g) g | (h id))

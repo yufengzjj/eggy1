@@ -1,46 +1,46 @@
 # Pipelines of the --passes functions that read, and ones that give errors or warnings.
 (import "mba")
-(def (mba.prepass_steps) (repeat (restarts - 1) rewrite))
+(def (mba.prepass_steps g) g | (repeat (restarts - 1) rewrite))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (lowbits lowbits_lims) | prepass_steps)
+(def (mba.prepass_steps g) g | (lowbits lowbits_lims) | prepass_steps)
 
 # ---
 (import "mba")
-(def (mba.polish_steps) (polish polish_steps))
+(def (mba.polish_steps g) g | (polish polish_steps))
 
 # ---
 (import "mba")
-(def (mba.rewrite) (again rewrite rewrite))
+(def (mba.rewrite g) g | (again rewrite rewrite))
 
 # ---
 (import "mba")
-(def (mba.simba_steps) (simba simba_steps))
+(def (mba.simba_steps g) g | (simba simba_steps))
 
 # ---
 (import "mba")
-(def (mba.pipeline) (repeat restarts ((prepass prepass_steps) | (egglog "round") | (polish polish_steps))))
+(def (mba.pipeline g) g | (repeat restarts ((prepass prepass_steps) | (egglog "round") | (polish polish_steps))))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (egglog "x"))
+(def (mba.prepass_steps g) g | (egglog "x"))
 
 # ---
 (import "mba")
-(def (mba.simba_steps) reprint)
+(def (mba.simba_steps g) g | reprint)
 
 # ---
 (import "mba")
-(def (mba.polish_steps) (if (else 0 (mixed main)) reprint id))
+(def (mba.polish_steps g) g | (if (else 0 (mixed main)) reprint id))
 
 # ---
 (import "mba")
-(def (mba.rewrite) (memo "rewrite" memo_key rewrites region_lims (regions rewrite (relate relate_lims memo_key rewrite))))
+(def (mba.rewrite g) g | (memo "rewrite" memo_key rewrites region_lims (regions rewrite (relate relate_lims memo_key rewrite))))
 
 # ---
 (import "mba")
-(def (mba.simba_steps) (peel wide_lims simba_steps))
+(def (mba.simba_steps g) g | (peel wide_lims simba_steps))
 
 # ---
 (import "mba")
@@ -57,49 +57,49 @@ mba.keep = 1
 
 # ---
 (import "mba")
-(def (mba.pipeline) extern)
+(def (mba.pipeline g) g | extern)
 
 # expect error: extern declarations are only read from the sources the language and the host register
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (if (nope >= 1) id id))
+(def (mba.prepass_steps g) g | (if (nope >= 1) id id))
 
 # expect error: unknown name nope in an expression
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (if (mul >= x) id id))
+(def (mba.prepass_steps g) g | (if (mul >= x) id id))
 
 # expect error: unknown name x in an expression
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (filter lt))
+(def (mba.prepass_steps g) g | (filter lt))
 
 # expect error: unknown name lt in an expression
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (filter (size <=)))
+(def (mba.prepass_steps g) g | (filter (size <=)))
 
 # expect error: expected an expression, found )
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (rewrites = x | id))
+(def (mba.prepass_steps g) g | (rewrites = x | id))
 
 # expect error: prepass_steps reads variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (label))
+(def (mba.prepass_steps g) g | (label))
 
 # expect error: label takes 2 arguments; | gives the last: (label r:[term] g:[term]) [term]
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (scope id id))
+(def (mba.prepass_steps g) g | (scope id id))
 
 # ---
 (import "mba")
@@ -116,37 +116,37 @@ mba.keep = 1
 
 # ---
 (import "mba")
-(def (mba.pipeline) undefined_name)
+(def (mba.pipeline g) g | undefined_name)
 
 # expect error: unknown pass undefined_name
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (time-limit 500) | rewrite)
+(def (mba.prepass_steps g) g | (time-limit 500) | rewrite)
 
 # expect error: unknown pass time
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) time-limit)
+(def (mba.prepass_steps g) g | time-limit)
 
 # expect error: unknown pass time
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (time-limit))
+(def (mba.prepass_steps g) g | (time-limit))
 
 # expect error: unknown name time in an expression
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) main | (if (size-x > 1) id id))
+(def (mba.prepass_steps g) g | main | (if (size-x > 1) id id))
 
 # expect error: unknown name x in an expression
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (with rewrites=8 rewrite))
+(def (mba.prepass_steps g) g | (with rewrites=8 rewrite))
 
 # expect error: unknown pass with
 
@@ -158,76 +158,76 @@ mba.keep = 1
 
 # ---
 (import "mba")
-(def (mba.pipeline) (if true id id))
+(def (mba.pipeline g) g | (if true id id))
 
 # expect error: unknown name true in an expression
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) rewrite | time_limit = 100)
+(def (mba.prepass_steps g) g | rewrite | time_limit = 100)
 
 # expect warning: prepass_steps: variable time_limit is bound and never read
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) rewrite | (if (else 0 (mixed main)) time_limit = 100 id) | (relate relate_lims memo_key rewrite))
+(def (mba.prepass_steps g) g | rewrite | (if (else 0 (mixed main)) time_limit = 100 id) | (relate relate_lims memo_key rewrite))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) rewrite | (scope (rewrites = (counter 8 rewrites) | use_relate = 0)) | use_lowbits = 0 | (lowbits lowbits_lims))
+(def (mba.prepass_steps g) g | rewrite | (scope (rewrites = (counter 8 rewrites) | use_relate = 0)) | use_lowbits = 0 | (lowbits lowbits_lims))
 
 # expect warning: prepass_steps: variable use_relate is bound and never read
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) label/t)
+(def (mba.prepass_steps g) g | label/t)
 
 # expect error: expected ), found /
 
 # ---
 (import "mba")
-(def (mba.pipeline) nope)
+(def (mba.pipeline g) g | nope)
 
 # expect error: unknown pass nope
 
 # ---
 (import "mba")
-(def (mba.pipeline) (best x rewrite))
+(def (mba.pipeline g) g | (best x rewrite))
 
 # expect error: pipeline reads variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.pipeline) (repeat 2 a b))
+(def (mba.pipeline g) g | (repeat 2 a b))
 
 # expect error: unknown pass a
 
 # ---
 (import "mba")
-(def (mba.pipeline) (loop rewrite))
+(def (mba.pipeline g) g | (loop rewrite))
 
 # expect error: unknown pass loop
 
 # ---
 (import "mba")
-(def (mba.pipeline) (repeat many id))
+(def (mba.pipeline g) g | (repeat many id))
 
 # expect error: pipeline reads variable many where it may be unbound: bind it (many = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.pipeline) (if nope id id))
+(def (mba.pipeline g) g | (if nope id id))
 
 # expect error: unknown name nope in an expression
 
 # ---
 (import "mba")
-(def (mba.pipeline) (if mixed id id id))
+(def (mba.pipeline g) g | (if mixed id id id))
 
-# expect error: def (mba.pipeline): mixed takes t:term and gives num; here it gets a list: write the element, as in (mixed main) or (mixed (list.index i r))
+# expect error: def (mba.pipeline g): mixed takes t:term and gives num; here it gets a list: write the element, as in (mixed main) or (mixed (list.index i r))
 
 # ---
 (import "mba")
-(def (mba.pipeline) (retry mixed id))
+(def (mba.pipeline g) g | (retry mixed id))
 
-# expect error: retry got 3 of its 4 arguments, so it gives ([term]->[term])->[term], not a list
+# expect error: def (mba.pipeline g): mixed takes t:term and gives num; here it gets a list: write the element, as in (mixed main) or (mixed (list.index i r))

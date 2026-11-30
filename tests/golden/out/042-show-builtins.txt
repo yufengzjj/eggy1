@@ -298,7 +298,7 @@ eggy1 --show-builtins
 (mba.smaller n:text p:[term]->[term] g:[term]) [term]
 (mba.clustered_bit u:num) num
 (mba.wide_bit u:num) num
-(mba.cand enabled:num n:text p:[term]->[term] g:[term]) [term]
+(mba.cand enabled:num n:text p:[term]->[term]) [term]
 (mba.within g:[term]) [term]
 (mba.later rebuilt:[term]->[term] seen:[term]->[term] g:[term]) [term]
 (mba.first_round rebuilt:[term]->[term] seen:[term]->[term] g:[term]) [term]
@@ -308,8 +308,8 @@ eggy1 --show-builtins
 (mba.simplify g:[term]) [term]
 (mba.memo_key) (num, num, num, num, num)
 (mba.semi_switches) (num, num, num, num, num, num, num, num, num)
-(mba.rebuild_main g:[term]) [term]
-(mba.rebuild_plain g:[term]) [term]
+(mba.rebuild_main) [term]
+(mba.rebuild_plain) [term]
 (mba.rebuild sub:[term]->[term] t:term) [term]
 (mba.finish sub:[term]->[term] t:term) term
 (mba.gates g:[term]) [term]

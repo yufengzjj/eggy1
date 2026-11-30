@@ -337,6 +337,16 @@ pub fn sig_of(d: &Def) -> Sig {
     d.sig.clone()
 }
 
+/// The signature of `d` as its head writes it: an `@inline` function whose body reads the
+/// caller's previous output where it is put in place shows no parameter for it.
+pub fn written_sig(d: &Def) -> Sig {
+    let mut s = d.sig.clone();
+    if d.inline && d.step() && d.input.is_none() {
+        s.last = None;
+    }
+    s
+}
+
 /// `sig_of` without a copy.
 pub fn sig_ref(d: &Def) -> &Sig {
     &d.sig
@@ -349,6 +359,14 @@ fn make_sig(d: &Definition) -> Sig {
         sig.last = sig.params.pop();
         sig.result = Ty::Nothing;
         sig.timed = d.timed;
+        return sig;
+    }
+    // A function that runs on its own takes only the parameters its head writes.
+    if d.kind == DefKind::Run && !d.step {
+        sig.last = sig.params.pop();
+        sig.timed = d.timed;
+        sig.eq = d.eq;
+        sig.result = d.result.clone();
         return sig;
     }
     let from_param = d.input.is_none() && !d.step && (!d.params.is_empty() || d.value.is_some());
@@ -382,8 +400,8 @@ pub fn parse_definition(s: &str, defs: &Defs, used: &mut Vec<String>) -> Result<
 }
 
 /// The function a `(def ...)` item declares by its head alone, at `slot`, for the calls read
-/// before its body: one that gives a list, as a step. `None` for an `@inline`
-/// one and one with a parameter without a type.
+/// before its body: one that gives a list, its last parameter a list it takes as a step where
+/// that is a list or has no type written. `None` for an `@inline` one.
 pub(crate) fn declared(h: &Head, slot: usize) -> Option<Def> {
     if h.kind != DefKind::Run {
         return None;
@@ -395,10 +413,9 @@ pub(crate) fn declared(h: &Head, slot: usize) -> Option<Def> {
     };
     let mut params: Vec<Param> = h.params.iter().zip(&h.types).map(|(n, t)| Param { name: n.clone(), ty: t.clone().unwrap_or_else(&mut unknown), rep: Rep::One }).collect();
     let (module, name) = super::names::split(&h.name);
-    let list = Ty::list(Ty::term());
-    let input = params.pop_if(|p| p.ty.is_list());
-    let in_ty = input.as_ref().map_or_else(|| list.clone(), |p| p.ty.clone());
-    let d = Definition { name: name.to_string(), module: module.to_string(), kind: DefKind::Run, params, pipe: Pipe::id(), flat: false, input: input.map(|p| p.name), step: true, value: None, implicit: None, gives: None, timed: h.timed, in_ty, result: list, eq: false, out: super::ast::Feed::Whole, notes: Vec::new() };
+    let input = params.pop_if(|p| p.ty.is_list() || matches!(p.ty, Ty::Var(_)));
+    let in_ty = input.as_ref().map_or(Ty::Nothing, |p| if p.ty.is_list() { p.ty.clone() } else { Ty::list(Ty::term()) });
+    let d = Definition { name: name.to_string(), module: module.to_string(), kind: DefKind::Run, params, pipe: Pipe::id(), flat: false, step: input.is_some(), input: input.map(|p| p.name), value: None, implicit: None, gives: None, timed: h.timed, in_ty, result: Ty::list(Ty::term()), eq: false, out: super::ast::Feed::Whole, notes: Vec::new() };
     Some(Def::of(&d, Arc::new(Pipe::id()), Some(slot)))
 }
 
@@ -476,7 +493,11 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
         }
         None => true,
     };
-    p.input = !silent;
+    // The body of a function that runs on its own starts with no previous step's output; an
+    // `@inline` one runs in the caller's sequence on its output.
+    let inline = kind == DefKind::Inline;
+    p.input = !silent && inline;
+    p.body = !inline;
     let read = (|| -> Result<_, String> {
         let Some(body) = &item.body else { return Ok((Pipe::Seq(Vec::new()), false, None, None, None, None)) };
         let ss = Stages::of(body);
@@ -492,7 +513,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
             None if !gives_list && single && p.value_body(x) => (Some(p.expr(x)?), None),
             None => (None, None),
         };
-        let implicit = value.as_ref().and_then(|e| p.input_ty(e));
+        let implicit = value.as_ref().filter(|_| inline).and_then(|e| p.input_ty(e));
         let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Foreign(_) | Ty::Opt(_) | Ty::List(_))));
         let (pipe, flat, tail, lead) = match (value.as_ref(), indexed) {
             (Some(_), _) => (Pipe::id(), false, None, None),
@@ -525,7 +546,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
     let tuple = value_ty(&pipe).filter(|t| t.positions().is_some()).or_else(|| super::elab::gives_fn(&pipe)).filter(|_| value.is_none() && tail.is_none());
     // The input a tuple's positions read is of the type the check gives it.
     let implicit = match &tuple {
-        Some(_) => p.tuple_reads(&pipe).then_some(Ty::Var(0)),
+        Some(_) => (inline && p.tuple_reads(&pipe)).then_some(Ty::Var(0)),
         None => implicit,
     };
     let starts = starts_with_value(&pipe);
@@ -538,7 +559,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
         Some(t @ (Ty::Foreign(_) | Ty::Opt(_))) if lead.is_some() => Some(t),
         _ => implicit.filter(|_| input.is_none()),
     };
-    let step = !silent && (input.is_some() || value.is_none() && tuple.is_none() && !starts || implicit.is_some());
+    let step = !silent && (input.is_some() || inline && (value.is_none() && tuple.is_none() && !starts || implicit.is_some()));
     if let Some(e) = tail {
         value = Some(number_seq(std::mem::replace(&mut pipe, Pipe::id()), e));
     }
@@ -549,11 +570,17 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
     }
     let notes: Vec<String> = p.params.iter().enumerate().filter(|(i, u)| !read_params.contains(i) && !read_names.contains(&u.name) && lead.as_ref() != Some(&u.name)).map(|(_, u)| format!("{what}: parameter {} is never used in the body", u.name)).collect();
     let names: Vec<String> = p.params.iter().map(|u| u.name.clone()).collect();
-    let seeds: Vec<Option<Ty>> = p.params.iter().map(ParamUse::seed).collect();
+    let mut seeds: Vec<Option<Ty>> = p.params.iter().map(ParamUse::seed).collect();
     let values: Vec<usize> = p.params.iter().enumerate().filter(|(_, u)| Some(&u.name) == lead.as_ref() || u.ty.as_ref().is_some_and(|t| t.is_list() || matches!(t, Ty::Foreign(_) | Ty::Opt(_)))).map(|(i, _)| i).collect();
     let lead_at = input.as_ref().map(|_| names.len() - 1);
     let before = defs.get_full(&full).filter(|_| redefines).and_then(|d| d.def.clone());
-    let in_seed = match silent {
+    // A definition again takes its input as the earlier one does.
+    if let (Some(i), Some(t)) = (lead_at, before.as_ref().map(|d| d.in_ty()).filter(|t| **t != Ty::Nothing))
+        && seeds[i].is_none()
+    {
+        seeds[i] = Some(t.clone());
+    }
+    let in_seed = match silent || !inline && !step {
         true => Some(Ty::Nothing),
         false => before.as_ref().map(|d| d.in_ty().clone()).filter(|t| *t != Ty::Nothing).or(implicit.clone()),
     };

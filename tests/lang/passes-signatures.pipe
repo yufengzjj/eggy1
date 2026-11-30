@@ -1,24 +1,24 @@
 # Signatures inferred for definitions with list, pipeline and numeric parameters, printed as function values.
 (import "mba")
-(def (try_without p) (best 1 p (use_relate = 0 | p)))
-(def (hold r:[term] p:[term]->[term]) p | (union id r))
-(def (mba.prepass_steps) (try_without rewrite) | t = id | (hold t ((lowbits lowbits_lims) | rewrite)))
+(def (try_without p g) g | (best 1 p (use_relate = 0 | p)))
+(def (hold r:[term] p:[term]->[term] g) g | p | (union id r))
+(def (mba.prepass_steps g) g | (try_without rewrite) | t = id | (hold t ((lowbits lowbits_lims) | rewrite)))
 (print try_without hold)
 
 # expect stderr: (try_without p:[term]->[term] g:[term]) [term] (hold r:[term] p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
-(def (with_budget n p:[term]->[term]) rewrites = (counter n rewrites) | p)
-(def (if_small k p) (if ((else 0 (size main)) <= k) p id))
-(def (g q:[term]->[term]) q | rewrite)
-(def (f n) (if_small (n * 2) (g ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))
+(def (with_budget n p:[term]->[term] g2) g2 | rewrites = (counter n rewrites) | p)
+(def (if_small k p g2) g2 | (if ((else 0 (size main)) <= k) p id))
+(def (g q:[term]->[term] g2) g2 | q | rewrite)
+(def (f n g2) g2 | (if_small (n * 2) (g ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))
 (def @inline (lim n p:[term]->[term]) split_runs = n | p)
 (def @inline (lim2 n p:[term]->[term]) (split_runs = n | p))
-(def (mba.prepass_steps) (f 3) | (lim inf id) | (lim2 ((else 0 (size main)) - 1) (with_budget 8 rewrite)))
+(def (mba.prepass_steps g2) g2 | (f 3) | (lim inf id) | (lim2 ((else 0 (size main)) - 1) (with_budget 8 rewrite)))
 (print with_budget f lim)
 
-# expect stderr: (with_budget n:num p:[term]->[term] g:[term]) [term] (f n:num g:[term]) [term] (lim n:num p:[term]->[term] g:[term]) [term]
+# expect stderr: (with_budget n:num p:[term]->[term] g2:[term]) [term] (f n:num g2:[term]) [term] (lim n:num p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
@@ -31,7 +31,7 @@
 
 # ---
 (import "mba")
-(def (f) rewrite | main | size)
+(def (f g) g | rewrite | main | size)
 (def (h g:[term]) g | (lowbits lowbits_lims) | main | size | (else 0) > 3)
 (def @inline (k p:[term]->[term] g:[term]) g | p | (union id g))
 (print f h k)

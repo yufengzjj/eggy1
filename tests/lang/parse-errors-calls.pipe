@@ -118,7 +118,7 @@
 (import "mba")
 (parse "x") | main | (if any id id)
 
-# expect error: if takes c:a->num: (if c:a->num p:a->b q:a->b x:a) b; any is (a->num)->[a]->num
+# expect error: any got 1 of its 2 arguments, so it gives (a->num)->num; if takes c:a->num
 
 # ---
 (import "mba")

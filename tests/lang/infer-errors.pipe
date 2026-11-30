@@ -21,17 +21,17 @@
 
 # ---
 (import "mba")
-(def (f p q) p | q)
+(def (f p q t) t | p | q)
 (print f)
 
-# expect stderr: (f p:a->b q:b->c g:a) c
+# expect stderr: (f p:a->b q:b->c t:a) c
 
 # ---
 (import "mba")
-(def (f n p) rewrites = (counter n rewrites) | p)
+(def (f n p t) t | rewrites = (counter n rewrites) | p)
 (print f)
 
-# expect stderr: (f n:num p:a->b g:a) b
+# expect stderr: (f n:num p:a->b t:a) b
 
 # ---
 (import "mba")
@@ -41,15 +41,15 @@
 
 # ---
 (import "mba")
-(def (f p) (best 1 p) | (filter p))
+(def (f p g) g | (best 1 p) | (filter p))
 
-# expect error: def (f p): best takes p:[term]->[term]...; p gives num
+# expect error: def (f p g): best takes p:[term]->[term]...; p gives num
 
 # ---
 (import "mba")
-(def (f p) id | p | (filter (same (main p))))
+(def (f p g) g | id | p | (filter (same (main p))))
 
-# expect error: def (f p): parameter p is used as a value and as a function, the step p
+# expect error: def (f p g): parameter p is used as a value and as a function, the step p
 
 # ---
 (import "mba")

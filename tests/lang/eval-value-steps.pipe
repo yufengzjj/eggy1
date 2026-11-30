@@ -19,7 +19,7 @@ t | main | size | double
 # ---
 # A step that does not read the previous step's output gives its own value: the value before is dropped.
 (import "mba")
-(def (f) main | (union id rewrite) | (parse "y") | main)
+(def (f g) g | main | (union id rewrite) | (parse "y") | main)
 (parse "x") | f
 
 # expect warning: f: (parse "y") does not read the previous step's output, which is dropped
@@ -36,7 +36,7 @@ t | main | show | parse | main | (print size)
 # ---
 (import "mba")
 (def (double n:num) n * 2)
-(def (f) main | size | double | (print "inside a def:") | double)
+(def (f g) g | main | size | double | (print "inside a def:") | double)
 (parse "x + y") | (print (f))
 
 # expect stderr: inside a def:
@@ -91,7 +91,7 @@ f | double
 
 # ---
 (import "mba")
-(def (h) size + 1)
+(def (h t) t | size + 1)
 (print (h))
 
 # expect stderr: term->num

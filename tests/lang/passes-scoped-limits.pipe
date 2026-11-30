@@ -108,7 +108,7 @@ r3 = (t | ((max_leaves = 3 | id) | (filter (else 0 (wide region_lims main)))))
 # ---
 # A memoized rewrite is reused only where the parts of the memo key it read are the same.
 (import "mba")
-(def (mba.prepass_steps) (scope (semi_leaves = 0 | a = rewrite | semi_leaves = 6 | b = rewrite | (print a b) | b)))
+(def (mba.prepass_steps g) g | (scope (semi_leaves = 0 | a = rewrite | semi_leaves = 6 | b = rewrite | (print a b) | b)))
 (parse "(x & 0xf0) + (x & 0xf)") | prepass_steps | main | show
 
 # expect stderr: [((x & 0xf0) + (x & 0xf))] [(x & 0xff)]

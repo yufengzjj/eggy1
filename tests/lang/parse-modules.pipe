@@ -72,7 +72,7 @@ t | mba.rewrite | pipe.id | list.main | term.show
 # A def without a module defines a name of the program's own module, which may share it with
 # another module; written alone it is then ambiguous.
 (import "mba")
-(def (rewrite) (lowbits lowbits_lims))
+(def (rewrite t) t | (lowbits lowbits_lims))
 (parse "x") | rewrite
 
 # expect error: rewrite is ambiguous: program.rewrite and mba.rewrite are both visible; write one of them
@@ -80,7 +80,7 @@ t | mba.rewrite | pipe.id | list.main | term.show
 # ---
 # Written in full, each is the one named.
 (import "mba")
-(def (rewrite) (print "mine") | id)
+(def (rewrite t) t | (print "mine") | id)
 (parse "x") | program.rewrite | mba.rewrite | main | show
 
 # expect stderr: mine

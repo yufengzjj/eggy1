@@ -1,9 +1,9 @@
 # Malformed definitions and parameter types are errors.
 (import "mba")
-(def (f x) id)
+(def (f x t) t | id)
 
 # expect warning: (def (f x) ...) is never used: it runs only where a later item calls it
-# expect warning: def (f x): parameter x is never used in the body
+# expect warning: def (f x t): parameter x is never used in the body
 
 # ---
 (import "mba")
@@ -25,16 +25,16 @@
 
 # ---
 (import "mba")
-(def (f c:term->num->num) c)
+(def (f c:term->num->num t) t | c)
 
 # expect warning: (def (f c) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
-(def (f c:num->term) c)
+(def (f c:num->term t) t | c)
 (print f)
 
-# expect stderr: (f c:num->term g:num) term
+# expect stderr: (f c:num->term t:num) term
 
 # ---
 (import "mba")
@@ -80,6 +80,6 @@
 
 # ---
 (import "mba")
-(def (f n) (repeat n id) | n = id)
+(def (f n g) g | (repeat n id) | n = id)
 
 # expect error: parameter n cannot be assigned

@@ -473,7 +473,7 @@ impl Compiled {
             None => {
                 let short = split(name).1;
                 if defs.get_full(name).is_some_and(|d| d.run && d.params.is_empty()) {
-                    return Err(format!("{short} is a function: a source file defines it as (def ({short}) ...)"));
+                    return Err(format!("{short} is a function: a source file defines it as (def ({short} ...) ...)"));
                 }
                 if ["inf", "def", "extern"].contains(&short) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
                     return Err(format!("{short} names a function or a definition, not a variable"));

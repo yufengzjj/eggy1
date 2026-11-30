@@ -4,7 +4,7 @@
 
 use crate::lang::Program;
 use crate::lang::ast::{Pipe, Slot, pretty, show, show_assigned};
-use crate::lang::defs::{pretty_def, show_def, sig_of};
+use crate::lang::defs::{pretty_def, show_def, written_sig};
 use crate::lang::lexer::{code_part, quoted};
 use crate::lang::source::{is_name, top_assignment};
 use crate::lang::vars::{var, var_names};
@@ -90,7 +90,7 @@ fn items(spec: &str) -> Vec<String> {
 }
 
 /// The program source the items of `spec` stand for, one item a line or form, and the changes
-/// its `schedule` items make. The names of `PIPELINES` take a pipeline, `(def (DEF) P)`, and
+/// its `schedule` items make. The names of `PIPELINES` take a pipeline, `(def (DEF g) g | P)`, and
 /// `polish` also a list of polish pass names (`polish`); `file=PATH` is `(import "PATH")`; `off`, `pre` and `schedule` take lists of
 /// names separated by `,`, also as `key+=names` and `key-=names` (`pre` the switches `pre_NAME`
 /// by `NAME`, `schedule` the steps `run:`, `once:` or `sat:` and a ruleset); any other key is a
@@ -108,16 +108,20 @@ fn translate_items(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
         out.push_str(s);
         out.push('\n');
     };
+    let mut named: Vec<String> = Vec::new();
     for item in items(spec) {
         let item = item.as_str();
         if item.starts_with('(') {
+            named.extend(defined_name(item));
             line(item);
             continue;
         }
-        if top_assignment(item).is_some_and(|(n, _)| item[n.len()..].starts_with(char::is_whitespace)) {
+        if let Some((n, _)) = top_assignment(item).filter(|(n, _)| item[n.len()..].starts_with(char::is_whitespace)) {
+            named.push(n.to_string());
             line(&item.replace(['\n', '\r'], " "));
             continue;
         }
+        let g = input_name(&named, item);
         if let Some(path) = item.strip_prefix("file=") {
             line(&format!("(import {})", quoted(path)));
             continue;
@@ -126,14 +130,14 @@ fn translate_items(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
             let names: Vec<&str> = val.split(',').filter(|s| !s.is_empty()).collect();
             let all_polish = names.iter().all(|n| crate::linear_mba::POLISH.iter().any(|(m, _)| m == n));
             match all_polish {
-                true => line(&format!("(def (mba.polish_steps) {})", polish(&names))),
-                false => line(&format!("(def (mba.polish_steps) {val})")),
+                true => line(&format!("(def (mba.polish_steps {g}) {g} | {})", polish(&names))),
+                false => line(&format!("(def (mba.polish_steps {g}) {g} | {val})")),
             }
             continue;
         }
         if let Some((name, val)) = item.split_once('=') {
             if let Some((_, def)) = PIPELINES.iter().find(|(n, _)| *n == name) {
-                line(&format!("(def ({def}) {val})"));
+                line(&format!("(def ({def} {g}) {g} | {val})"));
                 continue;
             }
         }
@@ -223,6 +227,20 @@ impl Passes {
         schedule.into_iter().for_each(|edit| edit(&mut p.schedule));
         Ok((p, warnings))
     }
+}
+
+/// The name a definition item `item` defines: `NAME` of `(def [@ATTR ...] (NAME ...) ...)`.
+fn defined_name(item: &str) -> Option<String> {
+    let rest = item.strip_prefix("(def")?.trim_start();
+    let rest = rest.split('(').nth(1)?;
+    rest.split(|c: char| c.is_whitespace() || c == ')').next().map(str::to_string)
+}
+
+/// The parameter a pipeline item's definition takes its input as: `g`, or `g1`, `g2`, ...
+/// where an earlier item or a module seen defines that name, or the item writes it.
+fn input_name(named: &[String], item: &str) -> String {
+    let written: Vec<&str> = item.split(|c: char| !(c.is_alphanumeric() || c == '_')).collect();
+    (0..).map(|i| if i == 0 { "g".to_string() } else { format!("g{i}") }).find(|n| !named.contains(n) && !written.contains(&n.as_str()) && crate::lang::names::with(|s| s.candidates(n)).is_empty()).unwrap()
 }
 
 /// The polish `polish=a,b,...` writes: the polish passes `names` in turn, each kept when
@@ -334,7 +352,7 @@ impl Passes {
                 continue;
             }
             if f.alternate() {
-                write!(f, "\n# {}\n{}", sig_of(d), pretty_def(d))?;
+                write!(f, "\n# {}\n{}", written_sig(d), pretty_def(d))?;
             } else {
                 write!(f, " {}", show_def(d))?;
             }

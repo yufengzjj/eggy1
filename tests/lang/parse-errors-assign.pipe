@@ -56,7 +56,7 @@
 (import "mba")
 (parse "x") | main | (if same id id)
 
-# expect error: if takes c:a->num: (if c:a->num p:a->b q:a->b x:a) b; same is a?->a->num
+# expect error: same got 1 of its 2 arguments, so it gives a?->num; if takes c:a->num
 
 # ---
 (import "mba")

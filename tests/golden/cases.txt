@@ -45,7 +45,7 @@
 --passes "simba=(best 1 clustered semi_linear)" -n u32 "(x ^ y) + 2*(x & y)"
 --passes file=tests/golden/fixtures/settings.pipe -n u32 "(x ^ y) + 2*(x & y)"
 --passes "file=tests/golden/fixtures/settings.pipe prepass=lean_prepass" -n u32 "(x ^ y) + 2*(x & y)"
---passes "(def (mypre) (lowbits lowbits_lims) | rewrite) prepass=mypre" -n u32 "(x ^ y) + 2*(x & y)"
+--passes "(def (mypre g) g | (lowbits lowbits_lims) | rewrite) prepass=mypre" -n u32 "(x ^ y) + 2*(x & y)"
 
 # Reports.
 --stats -n u8 "(a + b) * 0"
@@ -56,7 +56,7 @@
 --show-builtins
 
 # Warnings.
---passes "(def (unused) id)" -n u32 "x + 0"
+--passes "(def (unused g) g | id)" -n u32 "x + 0"
 --passes "(def @inline (l) id)" -n u32 "x + 0"
 --passes "prepass=(lowbits lowbits_lims) | keep = 2" -n u32 "x + 0"
 --passes "prepass=keeq = 3 | (lowbits lowbits_lims)" -n u32 "x + 0"

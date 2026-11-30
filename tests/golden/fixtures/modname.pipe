@@ -1,3 +1,3 @@
 # A program file is the module its file name names.
-(def (f) (print "f runs") | id)
+(def (f g) g | (print "f runs") | id)
 (parse "x") | modname.f | main | show

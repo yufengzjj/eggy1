@@ -1,7 +1,7 @@
 # polish and a def are runs of their own: own list variables and assignments; @inline shares the caller's.
 (import "mba")
 mba.num_type = u32
-(def (mba.polish_steps) rewrite | p = id | empty)
+(def (mba.polish_steps g) g | rewrite | p = id | empty)
 sub = (parse "(x | y) - (x & y)")
 sub | main | p = id | (polish polish_steps) | p | r1 = id | (print "polish has its own list variables:" r1)
 
@@ -13,9 +13,9 @@ sub | main | p = id | (polish polish_steps) | p | r1 = id | (print "polish has i
 # ---
 (import "mba")
 mba.num_type = u32
-(def (f) rewrite | p = id | split_runs = 3 | (if (split_runs == 3) p empty))
-(def (h) rewrite | empty)
-(def (k) (if (split_runs == 5) id empty))
+(def (f g2) g2 | rewrite | p = id | split_runs = 3 | (if (split_runs == 3) p empty))
+(def (h g2) g2 | rewrite | empty)
+(def (k g2) g2 | (if (split_runs == 5) id empty))
 (def @inline (g) rewrite | p = id | split_runs = 3)
 (def @inline (h2) rewrite | empty)
 sub = (parse "(x | y) - (x & y)")

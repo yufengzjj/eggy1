@@ -127,7 +127,7 @@ parse | (mix 1 (2, 3))
 # ([term]->[term])->[term], which the next step takes.
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
-(def (h x) (f1 x))
+(def (h x g) g | (f1 x))
 (def (mk) (parse "x + 0") | (f1 3))
 (def (use f:([term]->[term])->[term]) (f drop_identities))
 (print h mk ((parse "x") | (h 4)))
@@ -146,7 +146,7 @@ mk | use | main | show
 # applied by use3 to 9, and h2 alone after | gives ([term]->[term])->[term].
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
-(def (h x) (f1 x))
+(def (h x g) g | (f1 x))
 (def (h2 g:[term]) g | (f1 3))
 (def (use f:([term]->[term])->[term]) (f drop_identities))
 (def (use3 f:num->(([term]->[term])->[term])) (f 9) | use)
@@ -165,7 +165,7 @@ mk | use | main | show
 # one inferred from where it is passed.
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
-(def (h x) (f1 x))
+(def (h x g) g | (f1 x))
 (def (h2 g:[term]) g | (f1 3))
 (def (use f:([term]->[term])->[term]) (f drop_identities))
 (def (use6 f:[term]->(([term]->[term])->[term]) g:[term]) g | (f g) | use)
@@ -186,7 +186,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 # one: the error names the type with its parentheses.
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
-(def (h x) (f1 x))
+(def (h x g) g | (f1 x))
 (def (f2 g:[term]) g)
 (parse "x") | h | f2
 
@@ -195,7 +195,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 # ---
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
-(def (h x) (f1 x))
+(def (h x g) g | (f1 x))
 (def (f2 g:[term]) g)
 (parse "x") | (h 1) | f2
 
@@ -205,7 +205,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 # A function of three parameters is not one of two that gives a function.
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
-(def (h x) (f1 x))
+(def (h x g) g | (f1 x))
 (def (use4 f:num->[term]->([term]->[term])->[term] g:[term]) g | (f 1 g drop_identities))
 (parse "x") | (use4 h)
 
@@ -214,7 +214,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 # ---
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
-(def (h x) (f1 x))
+(def (h x g) g | (f1 x))
 w:num->[term]->([term]->[term])->[term] = h
 
 # expect error: w holds num->[term]->([term]->[term])->[term]; h is num->[term]->(([term]->[term])->[term])

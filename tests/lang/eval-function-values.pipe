@@ -3,46 +3,46 @@
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
 (def (keep_if pred g:[term]) g | (filter pred))
-(def (under k) (size <= k))
+(def (under k t) t | (size <= k))
 (def (each f:term->term g:[term]) g | f)
-(def (pick pred) (t = id) | (if ((pred t) > 5) rewrite id))
+(def (pick pred g) g | (t = id) | (if ((pred t) > 5) rewrite id))
 (print pick under each keep_if)
-(def (c1) main | (union id rewrite) | (keep_if (size <= 5)))
+(def (c1 g) g | main | (union id rewrite) | (keep_if (size <= 5)))
 sub | c1 | r1 = id | (print "the condition is a function applied to each element:" r1)
-(def (c2) main | small:term->num = (size <= 5) | (union id rewrite) | (filter small))
+(def (c2 g) g | main | small:term->num = (size <= 5) | (union id rewrite) | (filter small))
 sub | c2 | r2 = id | (print "a stored function value:" r2)
-(def (c3) main | f:term->num = size | (union id rewrite) | (filter (f < 5)))
+(def (c3 g) g | main | f:term->num = size | (union id rewrite) | (filter (f < 5)))
 sub | c3 | r3 = id | (print "a stored function applied to the input of the step:" r3)
-(def (c4) main | t = id | f:term->num = size | (union id rewrite) | (filter ((else 0 (f (main t))) < 5)))
+(def (c4 g) g | main | t = id | f:term->num = size | (union id rewrite) | (filter ((else 0 (f (main t))) < 5)))
 sub | c4 | r4 = id | (print "or to an element of a list:" r4)
-(def (c5) main | (union id rewrite) | (filter (under 5)))
+(def (c5 g) g | main | (union id rewrite) | (filter (under 5)))
 sub | c5 | r5 = id | (print "a def that returns a function:" r5)
-(def (c6) main | (union id rewrite) | (keep_if (under 5)))
+(def (c6 g) g | main | (union id rewrite) | (keep_if (under 5)))
 sub | c6 | r6 = id | (print "(keep_if (under 5)):" r6)
-(def (c7) main | (if (else 0 (under 5)) rewrite (union id)))
+(def (c7 g) g | main | (if (else 0 (under 5)) rewrite (union id)))
 sub | c7 | r7 = id | (print "the same def called in an expression gives a number:" r7)
-(def (f8 n) small:term->num = (size <= n) | (union id rewrite) | (keep_if small))
-(def (c8) main | (f8 5))
+(def (f8 n g) g | small:term->num = (size <= n) | (union id rewrite) | (keep_if small))
+(def (c8 g) g | main | (f8 5))
 sub | c8 | r8 = id | (print "a closure reads the frame of the def it is written in:" r8)
-(def (c9) main | (f8 9))
+(def (c9 g) g | main | (f8 9))
 sub | c9 | r9 = id | (print "(f8 9):" r9)
-(def (c10) main | (each (rewrite_top rewrite)))
+(def (c10 g) g | main | (each (rewrite_top rewrite)))
 sub | c10 | r10 = id | (print "a built-in without its input is a function value:" r10)
-(def (c11) main | f:term->term = (rewrite_top rewrite) | f)
+(def (c11 g) g | main | f:term->term = (rewrite_top rewrite) | f)
 sub | c11 | r11 = id | (print "and can be stored:" r11)
-(def (with_budget n p:[term]->[term]) rewrites = (counter n rewrites) | p)
+(def (with_budget n p:[term]->[term] g) g | rewrites = (counter n rewrites) | p)
 (def (app p:[term]->[term] g:[term]) g | p)
-(def (c12) main | (app (with_budget 0 rewrite)) | (app (with_budget 8 rewrite)))
+(def (c12 g) g | main | (app (with_budget 0 rewrite)) | (app (with_budget 8 rewrite)))
 sub | c12 | r12 = id | (print "a def without its last argument:" r12)
 (def (big k g:[term]) (else 0 (size (main g))) > k)
-(def (c13) main | (union id rewrite) | (keep_if (big 5)))
+(def (c13 g) g | main | (union id rewrite) | (keep_if (big 5)))
 sub | c13 | r13 = id | (print "[term]->num where term->num is wanted: on each element alone:" r13)
-(def (when c:[term]->num p) (if (c > 5) p id))
-(def (c14) main | (when (else 0 (size main)) rewrite))
+(def (when c:[term]->num p g) g | (if (c > 5) p id))
+(def (c14 g) g | main | (when (else 0 (size main)) rewrite))
 sub | c14 | r14 = id | (print "(when (else 0 (size main)) rewrite):" r14)
-(def (c15) main | (pick (else 0 (size main))))
+(def (c15 g) g | main | (pick (else 0 (size main))))
 sub | c15 | r15 = id | (print "a parameter called on a list is a function:" r15)
-(def (c16) main | (pick (else 0 (vars main))))
+(def (c16 g) g | main | (pick (else 0 (vars main))))
 sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 
 # expect stderr: (pick pred:[term]->num g:[term]) [term] (under k:num t:term) num (each f:term->term g:[term]) [term] (keep_if pred:term->num g:[term]) [term]
@@ -66,84 +66,84 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 
 # ---
 (import "mba")
-(def (when c:[term]->num p) (if (c > 5) p id))
-(def (mba.prepass_steps) (when size rewrite))
+(def (when c:[term]->num p g) g | (if (c > 5) p id))
+(def (mba.prepass_steps g) g | (when size rewrite))
 
-# expect error: def (mba.prepass_steps): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: def (mba.prepass_steps g): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")
 (def (each f:term->term g:[term]) g | f)
-(def (mba.prepass_steps) main | (each (best 1 rewrite)))
+(def (mba.prepass_steps g) g | main | (each (best 1 rewrite)))
 
 # expect error: each takes f:term->term: (each f:term->term g:[term]) [term]; (best 1 rewrite) is [term]->[term]
 
 # ---
 (import "mba")
 (def (keep_if pred g:[term]) g | (filter pred))
-(def (mba.prepass_steps) main | f:term->term = (rewrite_top rewrite) | (keep_if f))
+(def (mba.prepass_steps g) g | main | f:term->term = (rewrite_top rewrite) | (keep_if f))
 
 # expect error: keep_if takes pred:term->num: (keep_if pred:term->num g:[term]) [term]; f is term->term
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) main | f:term->num = size | (union id rewrite) | f)
+(def (mba.prepass_steps g) g | main | f:term->num = size | (union id rewrite) | f)
 
-# expect error: main | f:term->num = size | (union id rewrite) | f gives a number, not a list: a pipeline that ends in a number goes where a number does, as in x = (a | size)
+# expect error: g | main | f:term->num = size | (union id rewrite) | f gives a number, not a list: a pipeline that ends in a number goes where a number does, as in x = (a | size)
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) main | f:term->num = size | (best 1 f))
+(def (mba.prepass_steps g) g | main | f:term->num = size | (best 1 f))
 
 # expect error: f gives a number, not a list: it holds term->num; a step calls a function that gives a list
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) main | f:term->term = (best 1 rewrite))
+(def (mba.prepass_steps g) g | main | f:term->term = (best 1 rewrite))
 
 # expect error: f holds term->term; (best 1 rewrite) is [term]->[term]
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) main | f:term->num = size | f = id)
+(def (mba.prepass_steps g) g | main | f:term->num = size | f = id)
 
 # expect error: f is a function variable, so it cannot hold the value id gives
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) main | f = size | f = id)
+(def (mba.prepass_steps g) g | main | f = size | f = id)
 
-# expect error: def (mba.prepass_steps): f holds num?, so it cannot be bound to term?: id gives term?
+# expect error: def (mba.prepass_steps g): f holds num?, so it cannot be bound to term?: id gives term?
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) main | f:term->num = size | f = 3)
+(def (mba.prepass_steps g) g | main | f:term->num = size | f = 3)
 
 # expect error: f is a function variable, so it cannot hold the value 3 gives
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) main | f = id | f:term->num = size)
+(def (mba.prepass_steps g) g | main | f = id | f:term->num = size)
 
 # expect error: f is a value variable, so it cannot hold a function value
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) main | keep:term->num = size)
+(def (mba.prepass_steps g) g | main | keep:term->num = size)
 
 # expect error: keep cannot be assigned
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) main | f = id | f = size)
+(def (mba.prepass_steps g) g | main | f = id | f = size)
 
-# expect error: def (mba.prepass_steps): f holds term?, so it cannot be bound to num?: size gives num?
+# expect error: def (mba.prepass_steps g): f holds term?, so it cannot be bound to num?: size gives num?
 
 # ---
 (import "mba")
-(def (f p) (filter p) | (best 1 p))
+(def (f p g) g | (filter p) | (best 1 p))
 
-# expect error: def (f p): best takes p:[term]->[term]...; p gives num
+# expect error: def (f p g): best takes p:[term]->[term]...; p gives num
 
 # ---
 # A function variable bound to a pipeline that ends in a function value: its steps are fed
@@ -166,9 +166,9 @@ k:([term]->[term])->[term] = ((parse "x + 0") | (union id) | (repeat 2))
 
 # ---
 # A function variable passed as a function argument is applied where the parameter is used.
-(def (ap f:[term]->[term]) f | f)
+(def (ap f:[term]->[term] g) g | f | f)
 (def @inline (ap_inline f:[term]->[term]) f | f)
-(def (ap_on f:[term]->[term]) (ap f))
+(def (ap_on f:[term]->[term] g) g | (ap f))
 (parse "x") | g:[term]->[term] = distinct | (ap g) | s = show | (print "distinct:" s)
 (parse "x") | g2:[term]->[term] = (union id id) | (ap g2) | s2 = show | (print "union:" s2)
 (parse "x") | g3:[term]->[term] = (if 1 id id) | (ap_inline g3) | s3 = show | (print "inline:" s3)
@@ -182,7 +182,7 @@ k:([term]->[term])->[term] = ((parse "x + 0") | (union id) | (repeat 2))
 # ---
 # A function variable holds a copy of the variables it reads: assigning a variable of the run
 # it is bound in is an error.
-(def (t3) c = empty | g:[term]->[term] = (c = (union c id) | id) | g | g | c)
+(def (t3 g2) g2 | c = empty | g:[term]->[term] = (c = (union c id) | id) | g | g | c)
 (parse "x") | (t3) | show
 
 # expect error: t3 binds g to a function value that assigns c, a variable of the run where g is bound: g holds a copy of the variables it reads, so the assignment would not reach c; pass the pipeline as an argument instead
@@ -194,22 +194,22 @@ k:([term]->[term])->[term] = ((parse "x + 0") | (union id) | (repeat 2))
 
 # ---
 # A function variable bound inside another's value: the variable of the outer run.
-(def (t4) c = empty | g:[term]->[term] = (h:[term]->[term] = (c = (union c id) | id) | h) | g | c)
+(def (t4 g2) g2 | c = empty | g:[term]->[term] = (h:[term]->[term] = (c = (union c id) | id) | h) | g | c)
 (parse "x") | (t4) | show
 
 # expect error: t4 binds h to a function value that assigns c, a variable of the run where h is bound: h holds a copy of the variables it reads, so the assignment would not reach c; pass the pipeline as an argument instead
 
 # ---
 # And the variable of the run of the outer function value.
-(def (t5) g:[term]->[term] = (c = empty | h:[term]->[term] = (c = (union c id) | id) | h | c) | g)
+(def (t5 g2) g2 | g:[term]->[term] = (c = empty | h:[term]->[term] = (c = (union c id) | id) | h | c) | g)
 (parse "x") | (t5) | show
 
 # expect error: t5 binds h to a function value that assigns c, a variable of the run where h is bound: h holds a copy of the variables it reads, so the assignment would not reach c; pass the pipeline as an argument instead
 
 # ---
 # Variables bound only inside a function value, also of the same name in two of them, are its own.
-(def (t6) g:[term]->[term] = (t = id | (union t id)) | h:[term]->[term] = (t = id | t) | g | h)
-(def (t7) c = empty | g:[term]->[term] = (c2 = (union c id) | c2) | g | g)
+(def (t6 g2) g2 | g:[term]->[term] = (t = id | (union t id)) | h:[term]->[term] = (t = id | t) | g | h)
+(def (t7 g2) g2 | c = empty | g:[term]->[term] = (c2 = (union c id) | c2) | g | g)
 (parse "x") | (t6) | s6 = show | (print "t6:" s6)
 (parse "x") | (t7) | show
 

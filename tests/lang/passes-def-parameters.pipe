@@ -1,24 +1,24 @@
 # Parameters of definitions: their uses, arguments at calls, errors and warnings.
 (import "mba")
-(def (f a:[term]->[term] b:[term]->[term]) a | b)
-(def (mba.prepass_steps) (t = id) | (f t t))
+(def (f a:[term]->[term] b:[term]->[term] g) g | a | b)
+(def (mba.prepass_steps g) g | (t = id) | (f t t))
 
 # ---
 (import "mba")
-(def (f p:[term]->[term]) (t = id) | p | t)
-(def (mba.prepass_steps) (t = id) | (f (t | rewrite)))
+(def (f p:[term]->[term] g) g | (t = id) | p | t)
+(def (mba.prepass_steps g) g | (t = id) | (f (t | rewrite)))
 
 # expect warning: f: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
-(def (f r) (tag r id) | (origin r id) | (smaller r id) | (egglog r))
-(def (mba.pipeline) (f "x"))
+(def (f r g) g | (tag r id) | (origin r id) | (smaller r id) | (egglog r))
+(def (mba.pipeline g) g | (f "x"))
 
 # ---
 (import "mba")
-(def (f r) (if ((else 0 (size (main r))) > 1 && (same (main r) main)) id id) | (label r))
-(def (mba.prepass_steps) (t = id) | (f t))
+(def (f r g) g | (if ((else 0 (size (main r))) > 1 && (same (main r) main)) id id) | (label r))
+(def (mba.prepass_steps g) g | (t = id) | (f t))
 
 # ---
 (import "mba")
@@ -28,13 +28,13 @@
 
 # ---
 (import "mba")
-(def (f n) (repeat n id) | n)
+(def (f n g) g | (repeat n id) | n)
 
 # expect warning: (def (f n) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
-(def (f n) (repeat n id) | n = 1)
+(def (f n g) g | (repeat n id) | n = 1)
 
 # expect error: parameter n cannot be assigned
 
@@ -47,57 +47,57 @@
 
 # ---
 (import "mba")
-(def (f n p) (repeat n p))
-(def (mba.prepass_steps) (f id id))
+(def (f n p g) g | (repeat n p))
+(def (mba.prepass_steps g) g | (f id id))
 
-# expect error: def (mba.prepass_steps): id gives [term], not a number
+# expect error: def (mba.prepass_steps g): id gives [term], not a number
 
 # ---
 (import "mba")
-(def (f n p) (repeat n p))
-(def (mba.prepass_steps) (f 3 4))
+(def (f n p g) g | (repeat n p))
+(def (mba.prepass_steps g) g | (f 3 4))
 
 # expect error: f takes 3 arguments; | gives the last: (f n:num p:[a]->[a] g:[a]) [a]
 
 # ---
 (import "mba")
-(def (f n p) (repeat n p))
-(def (mba.prepass_steps) (f 3))
+(def (f n p g) g | (repeat n p))
+(def (mba.prepass_steps g) g | (f 3))
 
-# expect error: f got 2 of its 3 arguments, so it gives ([a]->[a])->[a], not a list
+# expect error: def (mba.prepass_steps g): the body gives ([term]->[term])->[term], where its definition before gives [term]
 
 # ---
 (import "mba")
 (def (f r:[term] n) r | (repeat n id))
-(def (mba.prepass_steps) (f 3 3))
+(def (mba.prepass_steps g) g | (f 3 3))
 
-# expect error: def (mba.prepass_steps): f takes r:[term]; 3 gives num
+# expect error: def (mba.prepass_steps g): f takes r:[term]; 3 gives num
 
 # ---
 (import "mba")
-(def (f n) (repeat n id))
-(def (mba.prepass_steps) (f use_relate = 1))
+(def (f n g) g | (repeat n id))
+(def (mba.prepass_steps g) g | (f use_relate = 1))
 
 # expect error: an assignment is a step; compare with ==
 
 # ---
 (import "mba")
-(def (f n) (repeat n id))
-(def (mba.prepass_steps) (f t))
+(def (f n g) g | (repeat n id))
+(def (mba.prepass_steps g) g | (f t))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (f n) (repeat n id))
-(def (mba.prepass_steps) (f ((else 0 (size (main t))) + 1)))
+(def (f n g) g | (repeat n id))
+(def (mba.prepass_steps g) g | (f ((else 0 (size (main t))) + 1)))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
 (def @inline (f n) (filter (same (main t))) | (repeat n id))
-(def (mba.prepass_steps) (f 1))
+(def (mba.prepass_steps g) g | (f 1))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
@@ -105,15 +105,15 @@
 (import "mba")
 (def (k r:[term]) r)
 (def @inline (i n) (k t) | (repeat n id))
-(def (mba.prepass_steps) (i 1))
+(def (mba.prepass_steps g) g | (i 1))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (f p) id | p | (filter (same (main p))))
+(def (f p g) g | id | p | (filter (same (main p))))
 
-# expect error: def (f p): parameter p is used as a value and as a function, the step p
+# expect error: def (f p g): parameter p is used as a value and as a function, the step p
 
 # ---
 (import "mba")
@@ -123,10 +123,10 @@
 
 # ---
 (import "mba")
-(def (f p q) p)
+(def (f p q t) t | p)
 
 # expect warning: (def (f p q) ...) is never used: it runs only where a later item calls it
-# expect warning: def (f p q): parameter q is never used in the body
+# expect warning: def (f p q t): parameter q is never used in the body
 
 # ---
 (import "mba")
@@ -166,7 +166,7 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps p:[term]->[term]) p)
+(def (mba.prepass_steps p:[term]->[term] g) g | p)
 
 # expect error: prepass_steps is defined before as (prepass_steps g:[term]) [term]; a later definition replaces it only with the same signature, not (prepass_steps p:[term]->[term] g:[term]) [term]
 
@@ -178,60 +178,62 @@
 
 # ---
 (import "mba")
-(def (f p:[term]->[term]) p)
-(def (mba.prepass_steps) f)
+(def (f p:[term]->[term] g) g | p)
+(def (mba.prepass_steps g) g | f)
 
-# expect error: f got 1 of its 2 arguments, so it gives ([term]->[term])->[term], not a list
-
-# ---
-(import "mba")
-(def (f p:[term]->[term]) p)
-(def (mba.prepass_steps) (f))
-
-# expect error: f got 1 of its 2 arguments, so it gives ([term]->[term])->[term], not a list
+# expect error: def (mba.prepass_steps g): the body gives ([term]->[term])->[term], where its definition before gives [term]
 
 # ---
 (import "mba")
-(def (f p:[term]->[term]) p)
-(def (mba.prepass_steps) (f id id))
+(def (f p:[term]->[term] g) g | p)
+(def (mba.prepass_steps g) g | (f))
+
+# expect error: def (mba.prepass_steps g): the body gives ([term]->[term])->[term], where its definition before gives [term]
 
 # ---
 (import "mba")
-(def (f r:[term] p:[term]->[term]) r | p)
-(def (mba.prepass_steps) (f (id) id))
+(def (f p:[term]->[term] g) g | p)
+(def (mba.prepass_steps g) g | (f id id))
 
 # ---
 (import "mba")
 (def (f r:[term] p:[term]->[term]) r | p)
-(def (mba.prepass_steps) (f t))
+(def (mba.prepass_steps g) g | (f (id) id))
 
-# expect error: def (mba.prepass_steps): f takes p:[term]->[term]; here it gets a list: (f r:[term] p:[term]->[term]) [term]
-
-# ---
-(import "mba")
-(def (f p:[term]->[term]) p)
-(def (mba.prepass_steps) (if f id id))
-
-# expect error: if takes c:a->num: (if c:a->num p:a->b q:a->b x:a) b; f is ([term]->[term])->[term]->[term]
+# expect warning: prepass_steps: (f id id) does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
-(def (f p:[term]->[term]) p)
-(def (mba.prepass_steps) f = 1)
+(def (f r:[term] p:[term]->[term]) r | p)
+(def (mba.prepass_steps g) g | (f t))
+
+# expect error: def (mba.prepass_steps g): f takes p:[term]->[term]; here it gets a list: (f r:[term] p:[term]->[term]) [term]
+
+# ---
+(import "mba")
+(def (f p:[term]->[term] g) g | p)
+(def (mba.prepass_steps g) g | (if f id id))
+
+# expect error: f gives a list, not a number: (f p:[term]->[term] g:[term]) [term]; an expression reads variables and number functions
+
+# ---
+(import "mba")
+(def (f p:[term]->[term] g) g | p)
+(def (mba.prepass_steps g) g | f = 1)
 
 # expect error: f is a function and cannot be assigned: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
 (def (f r:[term]) r)
-(def (mba.prepass_steps) (f t))
+(def (mba.prepass_steps g) g | (f t))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
 (def (f a:[term] b:[term]) a | b)
-(def (mba.prepass_steps) (t = id) | (f t u))
+(def (mba.prepass_steps g) g | (t = id) | (f t u))
 
 # expect error: prepass_steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
@@ -249,44 +251,44 @@
 
 # ---
 (import "mba")
-(def (f p:[term]->[term]) id | p)
-(def (mba.prepass_steps) (f (filter (same (main t)))))
+(def (f p:[term]->[term] g) g | id | p)
+(def (mba.prepass_steps g) g | (f (filter (same (main t)))))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (f p:[term]->[term]) (t = id) | p)
-(def (mba.prepass_steps) (f id))
+(def (f p:[term]->[term] g) g | (t = id) | p)
+(def (mba.prepass_steps g) g | (f id))
 
 # expect warning: f: variable t is bound and never read
 
 # ---
 (import "mba")
-(def (f p:[term]->[term]) p)
+(def (f p:[term]->[term] g2) g2 | p)
 (def @inline (g p:[term]->[term]) p)
-(def (mba.prepass_steps) id)
+(def (mba.prepass_steps g2) g2 | id)
 
 # expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
 # expect warning: (def @inline (g p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
-(def (f p n) (repeat n p))
-(def (mba.prepass_steps) id)
+(def (f p n g) g | (repeat n p))
+(def (mba.prepass_steps g) g | id)
 
 # expect warning: (def (f p n) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def @inline (f n) (s = id) | (repeat n id))
-(def (mba.prepass_steps) (f 2) | rewrite)
+(def (mba.prepass_steps g) g | (f 2) | rewrite)
 
 # expect warning: prepass_steps: variable s is bound and never read
 
 # ---
 (import "mba")
 (def @inline (f n) split_runs = n)
-(def (mba.prepass_steps) rewrite | (f 2))
+(def (mba.prepass_steps g) g | rewrite | (f 2))
 
 # expect warning: prepass_steps: variable split_runs is bound and never read

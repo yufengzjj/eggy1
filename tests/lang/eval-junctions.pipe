@@ -114,7 +114,7 @@ ll | (union id id) | (filter (all 1)) | distinct
 # A list whose element type nothing else fixes takes the list a later step takes as it is.
 (import "mba")
 (def (big k g:[term]) (else 0 (size (main g))) > k)
-(def (c14) main | (filter (big 9)))
+(def (c14 g) g | main | (filter (big 9)))
 (print c14)
 
 # expect stderr: (c14 g:[[term]]) [[term]]

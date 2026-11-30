@@ -166,7 +166,7 @@ fn prepass_of(spec: &str) -> Vec<Value> {
 #[test]
 fn a_name_parameter_names_the_origin() {
     crate::passes::mba_names();
-    let out = prepass_of("(def (named n p) (tag n p)) prepass=main | (named \"mine\" rewrite)");
+    let out = prepass_of("(def (named n p g) g | (tag n p)) prepass=main | (named \"mine\" rewrite)");
     assert_eq!(cand::of(&out[0]).origin, "mine", "a name parameter as a stats name");
 }
 
@@ -176,7 +176,7 @@ fn locals_and_function_values_read_back() {
     let p = Passes::parse("prepass=main | n = ((else 0 size) * 2) | f:term->num = (size <= n) | (repeat n (filter f))").unwrap();
     assert_eq!(p.prepass().to_string(), "main | n = (else 0 size) * 2 | f:term->num = size <= n | (repeat n (filter f))");
     assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-    let spec = "(def (pick pred) (t = id) | (if ((pred t) > 5) rewrite id)) (def (under k) (size <= k)) (def (each f:term->term g:[term]) g | f) (def (keep_if pred g:[term]) g | (filter pred)) prepass=main | f:term->num = (size <= 5) | g:term->term = (rewrite_top rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (else 0 (size main)))";
+    let spec = "(def (pick pred t) t | (if ((pred t) > 5) rewrite id)) (def (under k t) (size t) <= k) (def (each f:term->term g:[term]) g | f) (def (keep_if pred g:[term]) g | (filter pred)) prepass=main | f:term->num = (size <= 5) | g:term->term = (rewrite_top rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (else 0 (size main)))";
     let p = Passes::parse(spec).unwrap();
     assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "{p}");
 }

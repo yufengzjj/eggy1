@@ -19,7 +19,7 @@ fn caller_globals_come_first() {
 #[test]
 fn a_call_before_its_definition_reads_its_arguments_as_written() {
     crate::passes::mba_names();
-    assert!(value("(def (f n) (repeat n (f n)))").is_ok());
+    assert!(value("(def (f n g) g | (repeat n (f n)))").is_ok());
 }
 
 #[test]

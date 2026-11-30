@@ -4,6 +4,6 @@ eggy1 --passes "simba=(best 1 clustered semi_linear)" -n u32 "(x ^ y) + 2*(x & y
 2
 ==== stdout
 ==== stderr
-error: invalid value 'simba=(best 1 clustered semi_linear)' for '--passes <PASSES>': def (mba.simba_steps): clustered got 1 of its 4 arguments, so it gives wide_lims->num->([term]->[term])->term?; best takes p:[term]->[term]...
+error: invalid value 'simba=(best 1 clustered semi_linear)' for '--passes <PASSES>': def (mba.simba_steps g): clustered got 1 of its 4 arguments, so it gives wide_lims->num->([term]->[term])->term?; best takes p:[term]->[term]...
 
 For more information, try '--help'.

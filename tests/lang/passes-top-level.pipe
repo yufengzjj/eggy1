@@ -14,7 +14,7 @@ more = extra + 1
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (max_leaves = 7 | id))
+(def (mba.prepass_steps g) g | (max_leaves = 7 | id))
 (parse "x - y") | prepass_steps | main | show
 
 # expect value: (x - y)

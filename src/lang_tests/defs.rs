@@ -5,7 +5,7 @@ use crate::passes::Passes;
 #[test]
 fn a_def_call_is_an_application() {
     crate::passes::mba_names();
-    let p = Passes::parse("(def (f n:num) n + 1) (def (g p:[term]->[term]) p | rewrite) prepass=(if (f 2) (g (tfunc tfunc_lims)) id)").unwrap();
+    let p = Passes::parse("(def (f n:num) n + 1) (def (g p:[term]->[term] x) x | p | rewrite) prepass=(if (f 2) (g (tfunc tfunc_lims)) id)").unwrap();
     let Pipe::App(Fun::Builtin(b), args) = &p.prepass() else { panic!("{:?}", p.prepass()) };
     assert_eq!(b.name, "if");
     let Some((f, [two])) = args[0].call() else { panic!("{:?}", args[0]) };
@@ -33,6 +33,6 @@ fn inline_calls_run_in_place_where_that_is_the_same() {
 #[test]
 fn a_definition_read_alone_takes_the_input_its_steps_take() {
     crate::passes::mba_names();
-    let d = parse_definition("(def (f k:num) (if (size <= k) (lowbits lowbits_lims) id))", &Defs::default(), &mut Vec::new()).unwrap();
-    assert_eq!(d.in_ty, crate::lang::types::Ty::term(), "the condition reads an element, which the last parameter is");
+    let d = parse_definition("(def (f k:num t) t | (if (size <= k) (lowbits lowbits_lims) id))", &Defs::default(), &mut Vec::new()).unwrap();
+    assert_eq!(d.in_ty, crate::lang::types::Ty::term(), "the condition reads an element, which the input is");
 }

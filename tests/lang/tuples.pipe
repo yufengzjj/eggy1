@@ -108,7 +108,7 @@ p | (pair 4) | (tuple.index 0) | main | show
 
 # ---
 # A position may hold a function value; a tuple parameter may hold one too.
-(def (score fs:(term->num, num)) (h:term->num, k) = fs | (filter (h <= k)))
+(def (score fs:(term->num, num) g) g | (h:term->num, k) = fs | (filter (h <= k)))
 f:term->num = size
 fs = (f, 1)
 (print fs)
@@ -148,7 +148,7 @@ n = 1
 
 # ---
 # After a step, a tuple that reads nothing of the previous step is a value of its own: the value before is dropped.
-(def (f) id | (1, 2))
+(def (f t) t | id | (1, 2))
 (parse "x") | f
 
 # expect warning: f: (1, 2) does not read the previous step's output, which is dropped
@@ -186,7 +186,7 @@ n = 1
 (def (wrap u) (tuple.index 0 (u, 1)))
 (print wrap)
 
-# expect stderr: (wrap u:a g:b) a
+# expect stderr: (wrap u:a) a
 
 # ---
 # A step with no value passes a tuple on to the next step.
@@ -286,14 +286,14 @@ t | (size, (depth, show))
 
 # ---
 # Where a function type is taken, a function written alone is the function value.
-(def (score fs:(term->num, num)) (h:term->num, k) = fs | (filter (h <= k)))
+(def (score fs:(term->num, num) g) g | (h:term->num, k) = fs | (filter (h <= k)))
 (parse "x + y") | (union id (parse "x")) | (score (size, 1))
 
 # expect value: [(Var "x")]
 
 # ---
 # A tuple step reads the previous step's output when a position does.
-(def (f) main | ((else 0 size), 1))
+(def (f g) g | main | ((else 0 size), 1))
 (print f)
 (parse "x") | main | f
 
@@ -334,7 +334,7 @@ s | (tuple.index 1)
 # ---
 # The value a tuple's positions read is of the type the check gives it.
 (import "mba")
-(def (fs) (size, 1))
+(def (fs t) t | (size, 1))
 (print fs)
 (parse "x + y") | fs
 

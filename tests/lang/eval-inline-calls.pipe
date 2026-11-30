@@ -1,7 +1,7 @@
 # An @inline call is written, printed and checked as written, whatever runs it.
 (import "mba")
 (def @inline (two r:[term] p:[term]->[term]) p | (union id r))
-(def (k) (r = id) | (two r rewrite) | split_runs = ((two r rewrite) | (filter !(same (main r))) | main | size | (else 0)))
+(def (k g) g | (r = id) | (two r rewrite) | split_runs = ((two r rewrite) | (filter !(same (main r))) | main | size | (else 0)))
 (parse "x + 0") | k
 
 # expect warning: k: variable split_runs is bound and never read
