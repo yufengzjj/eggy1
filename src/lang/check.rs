@@ -16,6 +16,12 @@ impl Compiled {
 
     /// `check` with what each function's body uses (`uses`).
     pub(crate) fn check_uses(&self, all: &[(String, Uses)]) -> Result<(), String> {
+        for (name, uses) in all {
+            if let Some((f, r)) = uses.lost_assignment() {
+                let who = if name.is_empty() { "the program" } else { name };
+                return Err(format!("{who} binds {f} to a function value that assigns {r}, a variable of the run where {f} is bound: {f} holds a copy of the variables it reads, so the assignment would not reach {r}; pass the pipeline as an argument instead"));
+            }
+        }
         self.check_top(&all[0].1)?;
         self.check_flow()?;
         for (name, uses) in &all[1..] {
@@ -217,6 +223,9 @@ pub(crate) struct Uses {
     pub(crate) dropping: Vec<String>,
     /// The local variables bound or read as function values; the others are value variables.
     pub(crate) kinds: Vec<(String, &'static str)>,
+    /// Each function variable bound to a closure, with the positions in `bound` of the bindings
+    /// in its body; inner ones first.
+    pub(crate) closures: Vec<(String, std::ops::Range<usize>)>,
 }
 
 const VALUE: &str = "variable";
@@ -237,7 +246,11 @@ impl Uses {
             Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
             Pipe::Var(Slot::Local(r, Holds::Fn(_))) => self.read_as(r, FUNCTION),
             Pipe::Bind(Slot::Local(r, Holds::Fn(t)), p) => {
+                let start = self.bound.len();
                 if t.is_step() { self.walk(p) } else { self.expr(p) }
+                if t.reads_input() && !matches!(**p, Pipe::Index(..)) {
+                    self.closures.push((r.clone(), start..self.bound.len()));
+                }
                 self.bound_as(r, FUNCTION);
             }
             Pipe::Bind(_, v) => self.expr(v),
@@ -463,6 +476,17 @@ impl Uses {
     fn read_as(&mut self, r: &str, kind: &'static str) {
         self.kinds.push((r.to_string(), kind));
         self.read(r);
+    }
+
+    /// A function variable whose closure assigns a variable that the run it is bound in binds
+    /// too, and that variable: the closure holds a copy, so the assignment is lost.
+    fn lost_assignment(&self) -> Option<(&str, &str)> {
+        let innermost = |i: usize| self.closures.iter().find(|(_, c)| c.contains(&i)).map(|(_, c)| c);
+        self.closures.iter().find_map(|(f, inside)| {
+            let encloses = |c: Option<&std::ops::Range<usize>>| c.is_none_or(|c| c.start <= inside.start && inside.end <= c.end && c != inside);
+            let outside = |r: &String| (0..self.bound.len()).any(|i| !inside.contains(&i) && self.bound[i] == *r && encloses(innermost(i)));
+            self.bound[inside.clone()].iter().find(|r| outside(r)).map(|r| (f.as_str(), r.as_str()))
+        })
     }
 
     /// What `r` is, for messages: a value variable unless bound or read as another kind.

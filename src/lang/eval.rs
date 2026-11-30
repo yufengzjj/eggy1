@@ -360,13 +360,7 @@ impl<'a> Env<'a> {
             let f = lex.frame.as_ref().expect("a parameter outside the body of its function");
             (f.args.clone(), f.caller.clone())
         };
-        let out = match &call[i] {
-            Pipe::Apply(a) => {
-                let c = partial_closure(a, &caller);
-                self.run_closure(&c, input, want)?
-            }
-            a => self.apply_in(a, caller, input, want)?,
-        };
+        let out = self.apply_in(&call[i], caller, input, want)?;
         Ok(wrapped(call.cell.wrap(i), out))
     }
 
