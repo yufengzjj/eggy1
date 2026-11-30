@@ -116,7 +116,7 @@ impl Compiled {
             uses.reads.extend(bound);
             uses.walk(p);
             if binds(p) {
-                uses.idle_assign.push(show(p));
+                uses.idle_assign.push(bound_name(p));
             }
             uses
         };
@@ -197,6 +197,14 @@ fn binds(p: &Pipe) -> bool {
     matches!(p, Pipe::Bind(Slot::Global(_), _))
 }
 
+/// The global variable the assignment `p` binds, as the program writes it.
+fn bound_name(p: &Pipe) -> String {
+    match p {
+        Pipe::Bind(Slot::Global(i), _) => super::vars::var(*i).shown(),
+        p => show(p),
+    }
+}
+
 /// What a pipeline uses, for `Compiled::check` and `Compiled::warnings`.
 #[derive(Default)]
 pub(crate) struct Uses {
@@ -209,7 +217,7 @@ pub(crate) struct Uses {
     pub(crate) unsaved: Option<String>,
     /// Every local variable read.
     pub(crate) reads: Vec<String>,
-    /// The assignments that end their sequence, so change nothing.
+    /// The global variables assigned as the last step of their sequence, a binding nothing reads.
     pub(crate) idle_assign: Vec<String>,
     /// The variables assigned twice in a sequence with no read or other step between.
     pub(crate) reassigned: Vec<String>,
@@ -240,7 +248,7 @@ impl Uses {
                 self.walk(p);
                 self.bound(r);
                 if binds(p) {
-                    self.idle_assign.push(show(p));
+                    self.idle_assign.push(bound_name(p));
                 }
             }
             Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
@@ -340,7 +348,7 @@ impl Uses {
             }
         }
         if let Some(a) = ps.last().filter(|p| binds(p)) {
-            self.idle_assign.push(show(a));
+            self.idle_assign.push(bound_name(a));
         }
     }
 
@@ -360,8 +368,10 @@ impl Uses {
         match b.name {
             "show" | "parse" | "union" => args.iter().for_each(|a| self.arg(|u| u.walk(a))),
             "first" => {
-                self.arg(|u| u.walk(&args[0]));
-                args[1..].iter().for_each(|p| self.maybe(p));
+                if let Some((a, rest)) = args.split_first() {
+                    self.arg(|u| u.walk(a));
+                    rest.iter().for_each(|p| self.maybe(p));
+                }
             }
             "best" => {
                 args[1..].iter().for_each(|p| self.arg(|u| u.walk(p)));
@@ -518,7 +528,16 @@ impl Uses {
                     }
                 }
             }
-            Pipe::App(Fun::Op(..), args) => args.iter().for_each(|a| self.arg(|u| u.expr(a))),
+            // Every operand runs, in order, but those after the first of `&&` and `||`.
+            Pipe::App(Fun::Op(o, _), args) => match o {
+                super::builtins::Operator::And | super::builtins::Operator::Or => {
+                    if let Some((a, rest)) = args.split_first() {
+                        self.expr(a);
+                        rest.iter().for_each(|a| self.arg(|u| u.expr(a)));
+                    }
+                }
+                _ => args.iter().for_each(|a| self.expr(a)),
+            },
             Pipe::Seq(ps) => {
                 let Some((e, steps)) = ps.split_last() else { return };
                 match steps {

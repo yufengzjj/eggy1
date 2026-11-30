@@ -65,7 +65,7 @@ t | size | double
 (def (double n:num) n * 2)
 size | double
 
-# expect error: size got 0 of its 1 argument, so it gives term->num; double takes n:num
+# expect error: size gives term->num here, where double takes n:num (the program starts with no previous output)
 
 # ---
 # A function variable alone at the start of the top level is its function value too.
@@ -74,7 +74,7 @@ size | double
 f:term->num = size
 f | double
 
-# expect error: f got 0 of its 1 argument, so it gives term->num; double takes n:num
+# expect error: f gives term->num here, where double takes n:num (the program starts with no previous output)
 
 # ---
 (import "mba")
@@ -87,17 +87,17 @@ f | double
 (import "mba")
 (print (minimal minimal_lims))
 
-# expect error: minimal has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (minimal t), or start from a value, as in t | minimal; (minimal lim:minimal_lims g:[term]) num
+# expect stderr: [term]->num
 
 # ---
 (import "mba")
 (def (h) size + 1)
 (print (h))
 
-# expect error: h has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (h (main t)), or start from a value, as in t | main | h; (h t:term) num
+# expect stderr: term->num
 
 # ---
 (import "mba")
 (print (size main))
 
-# expect error: main has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (main t), or start from a value, as in t | main; (main l:[a]) a?
+# expect error: main gives [a]->a? here, where size takes t:term (the program starts with no previous output)

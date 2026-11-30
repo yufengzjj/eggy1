@@ -103,7 +103,7 @@ impl Closure {
     /// Its type where the term it runs tells it: a function written alone or applied to some
     /// of its arguments.
     pub fn ty(&self) -> Option<Ty> {
-        match &*self.body {
+        let t = match &*self.body {
             Pipe::Apply(a) => Some(a.shown_ty()),
             Pipe::Var(Slot::Local(_, Holds::Fn(t))) => Some(t.clone()),
             Pipe::FnValue(f) => match &**f {
@@ -112,7 +112,8 @@ impl Closure {
                 _ => None,
             },
             _ => None,
-        }
+        };
+        t.filter(Ty::is_function)
     }
 }
 
@@ -561,14 +562,16 @@ impl<'a> Env<'a> {
             },
             Pipe::Seq(ps) => {
                 let (e, steps) = ps.split_last().expect("a sequence that gives a number has a last step");
-                let v = match steps {
-                    [Pipe::Var(Slot::Local(r, Holds::Value))] => self.reg(r),
-                    steps => scoped(|| run_seq(steps, set.clone(), self)).unwrap_or_else(|e| {
-                        fail(&e);
-                        Value::List(Vec::new())
+                match steps {
+                    [Pipe::Var(Slot::Local(r, Holds::Value))] => self.value(e, &self.reg(r)),
+                    steps => scoped(|| match run_seq(steps, set.clone(), self) {
+                        Ok(v) => self.value(e, &v),
+                        Err(err) => {
+                            fail(&err);
+                            0
+                        }
                     }),
-                };
-                self.value(e, &v)
+                }
             }
             e => match self.value_of(e, set) {
                 Ok(v) => self.num(v, e),
@@ -705,7 +708,8 @@ impl<'a> Env<'a> {
             return deeper(|| c.def.name.clone(), || {
                 Ok(match c.def.result() {
                     Ty::Text => Value::Text(self.in_call(c, args, &x, |run| run.text_of(body, &x))?),
-                    _ => Value::Num(self.in_call(c, args, &x, |run| run.value(body, &x))),
+                    Ty::Num => Value::Num(self.in_call(c, args, &x, |run| run.value(body, &x))),
+                    _ => self.in_call(c, args, &x, |run| run.value_of(body, &x))?,
                 })
             });
         }
@@ -771,6 +775,7 @@ impl<'a> Env<'a> {
             Ok(match c.def.result() {
                 Ty::Num if c.def.value.is_some() => Value::Num(self.value(e, &x)),
                 Ty::Text if c.def.value.is_some() => Value::Text(self.text_of(e, &x)?),
+                Ty::Opt(_) if c.def.value.is_some() => self.value_of(e, &x)?,
                 _ => self.tuple_value(e, &x)?,
             })
         };
@@ -905,12 +910,9 @@ impl<'a> Env<'a> {
     }
 }
 
-/// The error where the expression `e` gives none: its input is none.
+/// The error where the expression `e` gives none where a value is needed, which the check rules out.
 pub(crate) fn none(e: &Pipe) -> Error {
-    match e {
-        Pipe::Var(Slot::Local(n, _)) => Error(format!("{n} is none: it was bound to the element of an empty list")),
-        e => Error(format!("{} is none: it was given the element of an empty list", super::ast::show_expr(e, 7))),
-    }
+    Error(format!("internal error: {} gives none where a value is needed, which the check should have reported", super::ast::show_expr(e, 7)))
 }
 
 /// Whether `p` is `(index 0)` on the previous step's output, or an `@inline` call that runs it (`main`),
@@ -1051,6 +1053,7 @@ pub(crate) fn step_kind(p: &Pipe) -> StepKind {
     match p {
         Pipe::Bind(..) | Pipe::Unpack(..) => StepKind::Nothing,
         Pipe::App(Fun::Builtin(b), _) if b.sig.gives_nothing() => StepKind::Nothing,
+        Pipe::App(Fun::Def(c), _) if c.def.sig.gives_nothing() => StepKind::Nothing,
         Pipe::Var(Slot::Param(..)) => StepKind::Param,
         Pipe::Apply(a) => match a.gives() {
             Ty::Num | Ty::Text | Ty::Fn(..) | Ty::Tuple(_) => StepKind::Value,
@@ -1085,6 +1088,18 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
     }
     match p {
         Pipe::App(Fun::Builtin(b), args) => builtin_step(b, args, v, env),
+        Pipe::App(Fun::Def(c), args) if c.def.sig.gives_nothing() => {
+            if c.def.late().then(|| c.latest_def(&env.passes.defs)).unwrap_or(&c.def).timed() && past(0.0) {
+                skip(env);
+                return Ok(v);
+            }
+            let kept = v.clone();
+            match written_at(&c.def, args) {
+                Some(k) => env.def_written(c, args, k, &v)?,
+                None => env.def_whole(c, args, v)?,
+            };
+            Ok(kept)
+        }
         Pipe::App(Fun::Def(c), args) => {
             if let Some(k) = written_at(&c.def, args) {
                 return env.def_written(c, args, k, &v);

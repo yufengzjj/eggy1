@@ -25,7 +25,7 @@ t | drop_identities | main | show
 # 1. Every call in the step whose last parameter is not written takes the previous step's
 # output; a written last parameter is not what the other arguments read.
 r = ((parse "x") | (union id (parse "y + z") (parse "u")))
-(parse "a + b") | (print (list.index ((size main) - 2) r) (r | (list.index ((size main) - 2))))
+(parse "a + b") | (print (list.index ((else 0 (size main)) - 2) r) (r | (list.index ((else 0 (size main)) - 2))))
 
 # expect stderr: (y + z) x
 # expect value: (Add (Var "a") (Var "b"))
@@ -157,7 +157,7 @@ t | main | show
 # 4. Rule 2: applied to the previous step's output.
 (import "mba")
 (def (h) size + 1)
-(parse "x + y") | main | (print size h (size + 1) rewrite)
+(parse "x + y") | (print size h (size + 1) rewrite)
 
 # expect stderr: 3 4 4 [(x + y)]
 # expect value: (Add (Var "x") (Var "y"))
@@ -178,7 +178,7 @@ t | main | show
 (import "mba")
 size + 1
 
-# expect error: size has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (size (main t)), or start from a value, as in t | main | size; (size t:term) num
+# expect error: size gives term->num here, where + needs a num (the program starts with no previous output)
 
 # ---
 (import "mba")
@@ -206,7 +206,7 @@ size + 1
 (def (under k) size <= k)
 (parse "x") | (filter under)
 
-# expect error: under needs parentheses: (under ...); (under k:num t:term) num
+# expect error: filter takes c:a->num: (filter c:a->num l:[a]) [a]; under is num->term->num
 
 # ---
 # 5. What an expression reads: an element in filter, the list in if.
@@ -214,7 +214,7 @@ size + 1
 t = ((parse "x + y") | (union id (parse "x")))
 (print (t | (filter (size <= 1)) | main | size))
 (print (t | (if (any (size <= 1)) (filter (size > 1)) id) | main | size))
-t | main | (if (size > 1) (print "one term after main") id)
+t | main | (if ((else 0 size) > 1) (print "one term after main") id)
 
 # expect stderr: 1
 # expect stderr: 3
@@ -245,7 +245,7 @@ rewrite
 (import "mba")
 mba.split_runs = (vars main) * 3
 
-# expect error: mba.split_runs = (vars main) * 3: main has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (main t), or start from a value, as in t | main; (main l:[a]) a?
+# expect error: mba.split_runs = (vars main) * 3: main gives [a]->a? here, where vars takes t:term (the program starts with no previous output)
 
 # ---
 # 6. A statement goes on from the value the one before gave.
@@ -269,6 +269,8 @@ show
 (import "mba")
 (parse "x") | k = 5
 
+# expect value: (Var "x")
+
 # ---
 # 7. Tuples.
 (import "mba")
@@ -277,7 +279,7 @@ show
 (def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
 (def (pair n:num g:[term]) (g, n))
 (print (size, 1))
-(print ((parse "x + y") | main | (size, mul)))
+(print ((parse "x + y") | (size, mul)))
 (print ((mk 2) | (print "a") | swap) ((3, 4) | sum))
 (parse "x + y") | (pair 4) | (tuple.index 0) | main | show
 
@@ -342,7 +344,7 @@ x = (1 | (add 1))
 (import "mba")
 t = ((parse "x + 0") | (union id (parse "y")))
 (print (drop_identities t) (t | drop_identities) (t | main | size) ((parse "z") | (print "inner")))
-(print ("x + y" | parse) (t | (if ((size main) > 1) empty id)))
+(print ("x + y" | parse) (t | (if ((else 0 (size main)) > 1) empty id)))
 u = ("y" | parse)
 u | main | show
 
@@ -357,9 +359,9 @@ u | main | show
 (import "mba")
 (def (double n:num) n * 2)
 t = (parse "x + y")
-x = (t | main | (size | double))
-(print x (t | main | (size | double)) ((t | main | vars) | double))
-t | main | (mul + 1 | double)
+x = (t | (size | double))
+(print x (t | (size | double)) ((t | vars) | double))
+t | (mul + 1 | double)
 
 # expect stderr: 6 6 4
 # expect value: 2
@@ -370,7 +372,7 @@ t | main | (mul + 1 | double)
 (def (double n:num) n * 2)
 (def (g u:term) u | (size | double))
 (def (k) (size main) | double)
-(def (f) ((lowbits lowbits_lims) | main | size) + 1)
+(def (f) (else 0 ((lowbits lowbits_lims) | main | size)) + 1)
 (def (m) keep | double)
 (def (q u:term) u | n = (size | double) | (print n) | n)
 mba.keep = 5
@@ -379,7 +381,78 @@ t = (parse "x + y")
 (print (t | main | g) (t | k) (t | f) (t | m))
 t | main | q
 
-# expect stderr: (g u:term) num (k g:[term]) num (f g:[term]) num (m g:a) num
+# expect stderr: (g u:term) num (k g:[term]) num? (f g:[term]) num 10
 # expect stderr: 6 6 4 10
 # expect stderr: 6
 # expect value: 6
+
+# ---
+# 4. A function written alone follows the filling rule: print and assert too.
+1 | print | (print) | (print "a" id) | (print (1 + id))
+(parse "x") | (union) | (first) | (print)
+
+# expect stderr: 1
+# expect stderr: 1
+# expect stderr: a 1
+# expect stderr: 2
+# expect stderr: []
+# expect value: []
+
+# ---
+# A program that is print alone gives its function value.
+print
+
+# expect value: function
+
+# ---
+(print print)
+
+# expect stderr: (print x:any...)
+
+# ---
+# The previous step's output fills the last parameter of assert, msg:text.
+1 | assert
+
+# expect error: assert takes msg:text; here it gets a number: (assert c:num msg:text)
+
+# ---
+# A function without a result where a value is taken.
+1 | (id print)
+
+# expect error: print gives no value, where id takes x:a
+
+# ---
+# A function value where a number is needed, the start of a program having no previous output.
+(def (double n:num) n * 2)
+(import "mba")
+size | double
+
+# expect error: size gives term->num here, where double takes n:num (the program starts with no previous output)
+
+# ---
+(def (add k n:num) n + k)
+(def (two k:num) k * 2)
+1 | (two add)
+
+# expect error: add got 1 of its 2 arguments, so it gives num->num; two takes k:num
+
+# ---
+# Calls written in parentheses without their last parameter at the start: function values.
+(import "mba")
+(def (h) size + 1)
+(print (minimal minimal_lims) (h) (rewrite_top rewrite))
+
+# expect stderr: [term]->num term->num term->term
+
+# ---
+# best with no alternative gives the empty list.
+(import "mba")
+(parse "x") | (best 1)
+
+# expect value: []
+
+# ---
+# The function value of a function without a result goes only to an any position.
+(id print)
+
+# expect error: print is a function value only an any position takes, where id takes x:a

@@ -11,7 +11,7 @@ t | parse | main | show
 
 # ---
 (import "mba")
-(parse "x + 0") | (s = (main | show) | (print s) | (tag s id)) | main | show
+(parse "x + 0") | (s = (main | show | (else "")) | (print s) | (tag s id)) | main | show
 
 # expect stderr: (x + 0)
 # expect value: (x + 0)
@@ -70,7 +70,7 @@ q | parse | (shown main) | parse | (assert 1 q) | (tag q id) | main | show
 # ---
 # A def that gives a text from its last parameter, and texts in tuples.
 (import "mba")
-(def (shown g) g | main | show)
+(def (shown g) g | main | show | (else ""))
 (def (both s:text) (s, (parse s)))
 (a, b) = (both "y")
 (print a b)

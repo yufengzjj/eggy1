@@ -32,6 +32,8 @@ eggy1 --show-builtins
 (extern @timed (pipe.if c:a->num p:a->b q:a->b x:a) b)
 # 1 when the value is r, as in (same (main r) main); 0 when r is none.
 (extern @eq (pipe.same r:a? x:a) num)
+# x where it has a value, else d, as in (else 0 (size main)).
+(extern (pipe.else d:a x:a?) a)
 # defined by def:
 (pipe.repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a]
 (pipe.repeat n:num p:[a]->[a] g:[a]) [a]
@@ -276,21 +278,21 @@ eggy1 --show-builtins
 (mba.rewrite g:[term]) [term]
 (mba.simba_steps g:[term]) [term]
 (mba.cofactor_steps g:[term]) [term]
-(mba.check_limits g:a) a
-(mba.proof_lims g:a) proof_lims
-(mba.tfunc_lims g:a) tfunc_lims
-(mba.lowbits_lims g:a) lowbits_lims
-(mba.split_lims g:a) split_lims
-(mba.dec_lims g:a) dec_lims
-(mba.region_lims g:a) region_lims
-(mba.linear_lims g:a) linear_lims
-(mba.semi_lims g:a) semi_lims
-(mba.block_lims g:a) block_lims
-(mba.wide_lims g:a) wide_lims
-(mba.poly_lims g:a) poly_lims
-(mba.relate_lims g:a) relate_lims
-(mba.polish_lims g:a) polish_lims
-(mba.minimal_lims g:a) minimal_lims
+(mba.check_limits)
+(mba.proof_lims) proof_lims
+(mba.tfunc_lims) tfunc_lims
+(mba.lowbits_lims) lowbits_lims
+(mba.split_lims) split_lims
+(mba.dec_lims) dec_lims
+(mba.region_lims) region_lims
+(mba.linear_lims) linear_lims
+(mba.semi_lims) semi_lims
+(mba.block_lims) block_lims
+(mba.wide_lims) wide_lims
+(mba.poly_lims) poly_lims
+(mba.relate_lims) relate_lims
+(mba.polish_lims) polish_lims
+(mba.minimal_lims) minimal_lims
 (mba.tiny t:term) num
 (mba.fits_split t:term) num
 (mba.smaller n:text p:[term]->[term] g:[term]) [term]

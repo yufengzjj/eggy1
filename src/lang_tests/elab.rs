@@ -37,14 +37,14 @@ fn number_pipelines_and_explicit_inputs() {
         p => panic!("{p:?}"),
     };
     let main = parse("main").unwrap();
-    let unshift_size = Pipe::Seq(vec![Pipe::app("unshift", vec![]), main.clone(), Pipe::app("size", vec![])]);
-    assert_eq!(cond("((unshift | main | size) > 3)"), op(">", vec![unshift_size.clone(), Pipe::Num(3)]), "a pipeline that ends in a number is a sequence");
+    let unshift_size = Pipe::Seq(vec![Pipe::app("unshift", vec![]), main.clone(), Pipe::app("size", vec![]), Pipe::app("else", vec![Pipe::Num(0)])]);
+    assert_eq!(cond("((unshift | main | size | (else 0)) > 3)"), op(">", vec![unshift_size.clone(), Pipe::Num(3)]), "a pipeline that ends in a number is a sequence");
     let Pipe::Seq(main_g) = parse("g = id | (main g)").unwrap() else { panic!() };
     let main_g = &main_g[1];
-    assert_eq!(parse("g = id | (if (mixed (main g)) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Value), Arc::new(Pipe::id())), Pipe::app("if", vec![Pipe::app("mixed", vec![main_g.clone()]), Pipe::id(), Pipe::id()])]), "the written last parameter follows the other arguments");
+    assert_eq!(parse("g = id | (if (else 0 (mixed (main g))) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Value), Arc::new(Pipe::id())), Pipe::app("if", vec![Pipe::app("else", vec![Pipe::Num(0), Pipe::app("mixed", vec![main_g.clone()])]), Pipe::id(), Pipe::id()])]), "the written last parameter follows the other arguments");
     assert_eq!(cond("(mixed (unshift))"), Pipe::app("mixed", vec![Pipe::app("unshift", vec![])]));
-    assert_eq!(cond("(size main)"), Pipe::app("size", vec![main]), "main alone where a term is wanted is main of the previous step's output");
-    for s in ["(if (((lowbits lowbits_lims) | main | size) > 3) id id)", "g = id | (if (mixed (main g)) id id)", "g = id | (if (((main g) | mixed) + (minimal minimal_lims g) + (size (list.index 1 g))) id id)", "(if (rewrite | (minimal minimal_lims)) id id)", "g = id | (if (same (main g) main) id id)", "(if (size main) id id)", "main | (prepass id)"] {
+    assert_eq!(cond("(else 0 (size main))"), Pipe::app("else", vec![Pipe::Num(0), Pipe::app("size", vec![main])]), "main alone where a term is wanted is main of the previous step's output");
+    for s in ["(if (((lowbits lowbits_lims) | main | size | (else 0)) > 3) id id)", "g = id | (if (else 0 (mixed (main g))) id id)", "g = id | (if ((else 0 ((main g) | mixed)) + (minimal minimal_lims g) + (else 0 (size (list.index 1 g)))) id id)", "(if (rewrite | (minimal minimal_lims)) id id)", "g = id | (if (same (main g) main) id id)", "(if (else 0 (size main)) id id)", "main | (prepass id)"] {
         assert_eq!(show(&parse(s).unwrap()), s, "{s}");
     }
 }
@@ -54,59 +54,60 @@ fn forms_and_conditions() {
     crate::passes::mba_names();
     let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
     same("(lowbits lowbits_lims) | rewrite | (tfunc tfunc_lims)", "((lowbits lowbits_lims) | rewrite | (tfunc tfunc_lims))");
-    same("(if (mixed main) rewrite (union id))", "(if (mixed main) rewrite (union id))");
-    same("(if (!(minimal minimal_lims) || (tiny main)) (rewrite | (tfunc tfunc_lims)) (union id))", "(if (!(minimal minimal_lims) || ((tiny main))) (rewrite | (tfunc tfunc_lims)) (union id))");
+    same("(if (else 0 (mixed main)) rewrite (union id))", "(if (else 0 (mixed main)) rewrite (union id))");
+    same("(if (!(minimal minimal_lims) || (else 0 (tiny main))) (rewrite | (tfunc tfunc_lims)) (union id))", "(if (!(minimal minimal_lims) || ((else 0 (tiny main)))) (rewrite | (tfunc tfunc_lims)) (union id))");
     same("(filter (mul >= 4 && vars < 3))", "(filter ((mul >= 4) && (vars < 3)))");
     same("use_lowbits = 0 | use_relate = 0", "(use_lowbits = 0) | (use_relate = 0)");
     same("(repeat restarts (prepass prepass_steps) | (egglog \"round\"))", "((repeat restarts (prepass prepass_steps)) | (egglog \"round\"))");
     same("# comment
 (best 2 rewrite (scope unshift)) # more", "(best 2 rewrite (scope unshift))");
-    let p = parse("(filter (size > (size (main f)) * 3/4 || (same (main r))))").unwrap();
+    let p = parse("(filter (size > (else 0 (size (main f))) * 3/4 || (same (main r))))").unwrap();
     let Pipe::App(_, f) = &p else { panic!("{p:?}") };
     let Some((Operator::Or, cs)) = op_of(&f[0]) else { panic!("{p:?}") };
     let main = |r: &str| {
-        let Pipe::App(_, a) = parse(&format!("(filter (size (main {r})))")).unwrap() else { panic!() };
-        let Pipe::App(_, m) = &a[0] else { panic!() };
+        let Pipe::App(_, a) = parse(&format!("(filter (else 0 (size (main {r}))))")).unwrap() else { panic!() };
+        let Pipe::App(_, e) = &a[0] else { panic!() };
+        let Pipe::App(_, m) = &e[1] else { panic!() };
         m[0].clone()
     };
     assert_eq!(cs[1], Pipe::app("same", vec![main("r")]));
-    let three_quarters = op("/", vec![op("*", vec![Pipe::app("size", vec![main("f")]), Pipe::Num(3)]), Pipe::Num(4)]);
+    let three_quarters = op("/", vec![op("*", vec![Pipe::app("else", vec![Pipe::Num(0), Pipe::app("size", vec![main("f")])]), Pipe::Num(3)]), Pipe::Num(4)]);
     assert_eq!(cs[0], op(">", vec![Pipe::app("size", vec![]), three_quarters]));
     for ok in [
-        "(if !((minimal minimal_lims) && (tiny main)) id id)",
+        "(if !((minimal minimal_lims) && (else 0 (tiny main))) id id)",
         "(filter (any (mul >= 2)))",
-        "(filter (all !tiny && size * 2 + 1 <= (size (main t)) - vars))",
+        "(filter (all !tiny && size * 2 + 1 <= (else 0 (size (main t))) - vars))",
         "(repeat (restarts - 1) (prepass prepass_steps))",
         "(best (keep + 1) id)",
-        "(if ((size main) < split_size) id id)",
+        "(if ((else inf (size main)) < split_size) id id)",
         "(repeat_smaller (2 * 4) id)",
         "(filter !(same (main r)))",
-        "(if (mul main) id id)",
+        "(if (else 0 (mul main)) id id)",
         "(filter (mul + tiny))",
-        "(repeat (mixed main) id)",
-        "(if (((mul main) >= 4) + 1) id id)",
-        "(best ((size main) > 3) id)",
-        "(if (inf > (size main)) id id)",
-        "(repeat (time_limit / 2 - ((mul main) < 1)) id)",
-        "main | (if mixed id id)",
-        "main | (if size id id)",
+        "(repeat (else 0 (mixed main)) id)",
+        "(if (((else 0 (mul main)) >= 4) + 1) id id)",
+        "(best ((else 0 (size main)) > 3) id)",
+        "(if (inf > (else 0 (size main))) id id)",
+        "(repeat (time_limit / 2 - ((else 0 (mul main)) < 1)) id)",
+        "main | (if (else 0 mixed) id id)",
+        "main | (if (else 0 size) id id)",
     ] {
         let p = parse(ok).unwrap();
         assert_eq!(parse(&show(&p)).unwrap(), p, "{ok}: {}", show(&p));
     }
-    assert_eq!(show(&parse("(if !((mul main) < 1 || (tiny main)) id id)").unwrap()), "(if !((mul main) < 1 || (tiny main)) id id)");
+    assert_eq!(show(&parse("(if !((else 0 (mul main)) < 1 || (else 0 (tiny main))) id id)").unwrap()), "(if !((else 0 (mul main)) < 1 || (else 0 (tiny main))) id id)");
     assert_eq!(show(&parse("(repeat (2 * (keep + 1)) id)").unwrap()), "(repeat (2 * (keep + 1)) id)");
 }
 
 #[test]
 fn numbers_and_hyphens() {
     crate::passes::mba_names();
-    let p = parse("main | split_runs = size-mul").unwrap();
+    let p = parse("id | split_runs = size-mul").unwrap();
     let Pipe::Seq(steps) = &p else { panic!() };
     assert_eq!(steps[1], Pipe::assign(var_index("split_runs").unwrap(), op("-", vec![Pipe::app("size", vec![]), Pipe::app("mul", vec![])])));
-    assert_eq!(parse("main | (if (restarts-1 > size-mul) id id)").unwrap(), parse("main | (if (restarts - 1 > size - mul) id id)").unwrap());
+    assert_eq!(parse("id | (if (restarts-1 > size-mul) id id)").unwrap(), parse("id | (if (restarts - 1 > size - mul) id id)").unwrap());
     assert_eq!(parse("(if 1 empty distinct)").unwrap(), Pipe::app("if", vec![Pipe::Num(1), resolve("empty").unwrap(), resolve("distinct").unwrap()]));
-    for ok in ["(if 1 empty rewrite)", "(filter !0)", "(if (any 1) empty rewrite)", "(if (1 && (mixed main)) id id)"] {
+    for ok in ["(if 1 empty rewrite)", "(filter !0)", "(if (any 1) empty rewrite)", "(if (1 && (else 0 (mixed main))) id id)"] {
         let p = parse(ok).unwrap();
         assert_eq!(parse(&show(&p)).unwrap(), p, "{ok}: {}", show(&p));
     }
@@ -136,7 +137,7 @@ fn assignments() {
     for ok in [
         "split_runs = 4 | rewrite",
         "split_runs = vars * 2 | (split_bits split_lims rewrite)",
-        "rewrites = (counter 8 rewrites) | use_relate = 0 | relate_parts = 1 | time_limit = (size (main t)) * 10 | rewrite",
+        "rewrites = (counter 8 rewrites) | use_relate = 0 | relate_parts = 1 | time_limit = (else 0 (size (main t))) * 10 | rewrite",
         "(if mixed semi_leaves = 2 (time_limit = inf | (lowbits lowbits_lims)))",
         "(best 1 (bit_split_budget = (counter cand_bit_splits bit_split_budget) | rewrite) (time_limit = time_limit / 2 | rewrite))",
         "semi_shapes = 0 | rewrite",

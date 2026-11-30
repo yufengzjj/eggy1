@@ -2,13 +2,13 @@
 (import "mba")
 (def (mba.prepass_steps) rewrite | split_runs = 4)
 
-# expect warning: prepass_steps: split_runs = 4 ends its sequence and changes nothing
+# expect warning: prepass_steps: variable split_runs is bound and never read
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) use_relate = 0)
+(def (mba.prepass_steps) id | use_relate = 0)
 
-# expect warning: prepass_steps: use_relate = 0 ends its sequence and changes nothing
+# expect warning: prepass_steps: variable use_relate is bound and never read
 
 # ---
 (import "mba")
@@ -67,3 +67,22 @@
 # ---
 (import "mba")
 (def (mba.prepass_steps) (before = id) | before)
+
+# ---
+# An unused parameter is a warning, annotated or not, also without a body.
+(def (f p q:num) p + 1)
+(def (g x:term))
+1 | (f 2) | (g (parse "x"))
+
+# expect warning: def (f p q): parameter q is never used in the body
+# expect warning: def (g x): parameter x is never used in the body
+# expect value: 3
+
+# ---
+# An assignment that ends its sequence binds a variable nothing reads.
+(import "mba")
+(def (mba.prepass_steps) rewrite | t = id)
+(parse "x") | (union id) | prepass_steps
+
+# expect warning: prepass_steps: variable t is bound and never read
+# expect value: [(Var "x")]

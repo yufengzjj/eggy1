@@ -111,11 +111,14 @@ pub(crate) enum At {
     Nowhere,
 }
 
-/// Why a junction is an error: no row of its rule holds, or the one that holds gives a feed
-/// its place does not take.
+/// Why a junction is an error: no row of its rule holds, the value is an `X?` where its place
+/// takes no `X?` and is no junction, or the row that holds gives a feed its place does not take.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fault {
     NoRule,
+    Opt,
+    /// The value is the function value of a call with no previous step's output to fill it.
+    NoInput,
     Feed(Feed),
 }
 
@@ -252,11 +255,14 @@ pub(crate) struct Infer<'a> {
     tuples: Vec<TupleUse<'a>>,
     /// What the definition of a global variable without a type gives (`flow::defined_type`).
     pub(crate) defined: Option<Ty>,
+    /// The variables that stand for the function values of calls the previous step's output
+    /// would fill where there is none (the start of a program), and the functions' names.
+    unfilled: Vec<(u32, String)>,
 }
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: &[], values: Vec::new(), locals: Vec::new(), own: None, out: Feed::Whole, eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None }
+        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: &[], values: Vec::new(), locals: Vec::new(), own: None, out: Feed::Whole, eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new() }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -431,11 +437,6 @@ impl<'a> Infer<'a> {
                 return match &gt {
                     Ty::Var(_) => Outcome::Wait,
                     Ty::Num | Ty::Any => Outcome::Fed(Feed::Whole, gt),
-                    Ty::Opt(n) => match self.inside(n) {
-                        Ty::Num => Outcome::Fed(Feed::Whole, gt),
-                        Ty::Var(_) => Outcome::Wait,
-                        _ => Outcome::Fail,
-                    },
                     _ => Outcome::Fail,
                 };
             }
@@ -453,6 +454,7 @@ impl<'a> Infer<'a> {
         let input = rule == Rule::Last;
         match (&gt, p) {
             (Ty::Var(_), _) => Outcome::Wait,
+            (Ty::Opt(_), Ty::Opt(_)) => self.whole(g, p, r),
             (Ty::Opt(e), Ty::List(pe)) => {
                 let e = self.inside(e).clone();
                 match &e {
@@ -461,13 +463,10 @@ impl<'a> Infer<'a> {
                     _ => self.with(Feed::SingleOpt, &e, pe, r.clone()),
                 }
             }
-            (Ty::Opt(_), Ty::Opt(_)) => self.whole(g, p, r),
+            (Ty::Opt(_), _) if !input => Outcome::Fail,
             (Ty::Opt(e), _) => {
                 let e = self.inside(e).clone();
-                match input {
-                    true => self.with(if matches!(r, Ty::List(_)) { Feed::OptList } else { Feed::Opt }, &e, p, Self::some(r)),
-                    false => self.with(Feed::Whole, &e, p, r.clone()),
-                }
+                self.with(if matches!(r, Ty::List(_)) { Feed::OptList } else { Feed::Opt }, &e, p, Self::some(r))
             }
             (_, Ty::Opt(x)) if matches!(**x, Ty::Var(_)) => self.whole(g, p, r),
             (Ty::List(ge), _) if !matches!(p, Ty::List(_)) && !matches!(p, Ty::Opt(x) if matches!(**x, Ty::List(_))) => {
@@ -593,7 +592,10 @@ impl<'a> Infer<'a> {
                 self.waiting.push(Junction { rule, g: g.clone(), p: p.clone(), r: r.clone(), gives: gives.clone(), at, allow, reads: reads.cloned(), on, why: Box::new(why) });
                 Ok(gives)
             }
-            Outcome::Fail => match why(self, Fault::NoRule, g, p) {
+            Outcome::Fail => match {
+                let f = self.fault(rule, g, p);
+                why(self, f, g, p)
+            } {
                 Some(e) => Err(e),
                 None => Ok(r.clone()),
             },
@@ -601,6 +603,41 @@ impl<'a> Infer<'a> {
                 self.fed(f, at, allow, g, p, reads, &why)?;
                 Ok(t)
             }
+        }
+    }
+
+    /// A variable of the function value `t` of the call of `name` there is no previous step's
+    /// output to fill.
+    pub(crate) fn unfilled(&mut self, name: &str, t: &Ty) -> Ty {
+        let v = self.fresh();
+        self.unify(&v, t);
+        if let Ty::Var(k) = v {
+            self.unfilled.push((k, name.to_string()));
+        }
+        v
+    }
+
+    /// The name of the function whose call with nothing to fill it `g` stands for.
+    pub(crate) fn unfilled_name(&self, g: &Ty) -> Option<&str> {
+        let Ty::Var(k) = g else { return None };
+        self.unfilled.iter().find(|(j, _)| j == k).map(|(_, n)| n.as_str())
+    }
+
+    /// Why a junction of `g` to `p` by `rule` holds no row: `g` is an `X?` off a junction where
+    /// its `X` fits, or else none.
+    fn fault(&mut self, rule: Rule, g: &Ty, p: &Ty) -> Fault {
+        if self.unfilled_name(g).is_some() {
+            return Fault::NoInput;
+        }
+        let want = if rule == Rule::Number { Ty::Num } else { p.clone() };
+        match (rule, self.resolve(g)) {
+            (Rule::Number | Rule::Arg, Ty::Opt(x)) => {
+                let at = self.snapshot();
+                let fits = self.unify(&x, &want);
+                self.rollback(at);
+                if fits { Fault::Opt } else { Fault::NoRule }
+            }
+            _ => Fault::NoRule,
         }
     }
 
@@ -634,7 +671,10 @@ impl<'a> Infer<'a> {
         };
         let t = match t {
             Outcome::Wait => return Ok(false),
-            Outcome::Fail => match (j.why)(self, Fault::NoRule, &j.g, &j.p) {
+            Outcome::Fail => match {
+                let f = self.fault(j.rule, &j.g, &j.p);
+                (j.why)(self, f, &j.g, &j.p)
+            } {
                 Some(e) => return Err(e),
                 None => return Ok(true),
             },

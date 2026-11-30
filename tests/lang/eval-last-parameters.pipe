@@ -6,9 +6,9 @@ r = ((parse "x") | (union id (parse "y + z") (parse "u")))
 (def (pick n:num g:[term]) g | (list.index n))
 (def (plus n:num m:num) n + (m * 10))
 (def (sizes t:term u:term) (size t) + (size u))
-(parse "a + b") | (print (list.index ((size main) - 2) r) (pick ((size main) - 2) r) (r | (pick ((size main) - 2))))
-(parse "a + b") | (print (plus (size main) (depth main)) (plus 1 (size main)) (sizes main (list.index 1 r)))
-(parse "a + b") | (print (sizes main r) (r | (sizes main)))
+(parse "a + b") | (print (list.index ((else 0 (size main)) - 2) r) (pick ((else 0 (size main)) - 2) r) (r | (pick ((else 0 (size main)) - 2))))
+(parse "a + b") | (print (plus (else 0 (size main)) (depth main)) (plus 1 (size main)) (sizes (else (parse "0") main) (list.index 1 r)))
+(parse "a + b") | (print (sizes (else (parse "0") main) r) (r | (sizes (else (parse "0") main))))
 
 # expect stderr: (y + z) (y + z) x
 # expect stderr: 13 31 6
@@ -19,12 +19,12 @@ r = ((parse "x") | (union id (parse "y + z") (parse "u")))
 # The same inside def bodies, of a def run on its own and of an @inline one.
 (import "mba")
 r = ((parse "x") | (union id (parse "y + z") (parse "u")))
-(def (below t:term g:[term]) g | (filter ((size main) < (size t))))
-(def @inline (below_inline t:term g:[term]) g | (filter ((size main) < (size t))))
-(def (at_size g:[term]) (parse "a + b") | (list.index ((size main) - 2) g))
+(def (below t:term g:[term]) g | (filter ((else 0 (size main)) < (size t))))
+(def @inline (below_inline t:term g:[term]) g | (filter ((else 0 (size main)) < (size t))))
+(def (at_size g:[term]) (parse "a + b") | (list.index ((else 0 (size main)) - 2) g))
 (def @inline (pick_inline n:num g:[term]) g | (list.index n))
-(def (at_size_inline g:[term]) (parse "a + b") | (pick_inline ((size main) - 2) g))
-(parse "a + b") | (print (below main r) (below_inline main r) (at_size r) (at_size_inline r))
+(def (at_size_inline g:[term]) (parse "a + b") | (pick_inline ((else 0 (size main)) - 2) g))
+(parse "a + b") | (print (below (else (parse "0") main) r) (below_inline (else (parse "0") main) r) (at_size r) (at_size_inline r))
 
 # expect stderr: [x, u] [x, u] (y + z) (y + z)
 # expect value: (Add (Var "a") (Var "b"))
@@ -34,7 +34,7 @@ r = ((parse "x") | (union id (parse "y + z") (parse "u")))
 # function, which reads what the function is given: each element.
 (import "mba")
 r = ((parse "x") | (union id (parse "y + z") (parse "u")))
-(parse "a + b") | (print (filter ((size main) > 1) r) (list.all ((size main) > 1) r))
+(parse "a + b") | (print (filter ((else 0 (size main)) > 1) r) (list.all ((else 0 (size main)) > 1) r))
 
 # expect stderr: [(y + z)] 0
 # expect value: (Add (Var "a") (Var "b"))

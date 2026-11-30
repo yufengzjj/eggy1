@@ -1,13 +1,13 @@
 # A function written alone: where it lacks only its last parameter and the step has one, applied to it; where it cannot be evaluated, a function value (print writes its signature).
 (import "mba")
 (def (under k) (size <= k))
-(def (big k g:[term]) (size (main g)) > k)
+(def (big k g:[term]) (else 0 (size (main g))) > k)
 (def (f) rewrite | main | size)
 (def (h) size + 1)
 (print size under big f h)
 (parse "(x | y) - (x & y)") | main | (print size f h under big (f) (h) (under 9) (big 3))
 
-# expect stderr: (size t:term) num (under k:num t:term) num (big k:num g:[term]) num (f g:[term]) num (h t:term) num
+# expect stderr: (size t:term) num (under k:num t:term) num (big k:num g:[term]) num (f g:[term]) num? (h t:term) num
 # expect stderr: 7 3 8 (under k:num t:term) num (big k:num g:[term]) num 3 8 1 1
 # expect value: (Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))
 
@@ -49,21 +49,21 @@ s:term->num = small
 (def (under k) (size <= k))
 (parse "x") | main | (if under id id)
 
-# expect error: under needs parentheses: (under ...); (under k:num t:term) num
+# expect error: if takes c:a->num: (if c:a->num p:a->b q:a->b x:a) b; under is num->term->num
 
 # ---
 # Where only a number fits and there is no previous step's output: an error.
 (import "mba")
 size + 1
 
-# expect error: size has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (size (main t)), or start from a value, as in t | main | size; (size t:term) num
+# expect error: size gives term->num here, where + needs a num (the program starts with no previous output)
 
 # ---
 (import "mba")
 (def (h) size + 1)
 h * 2
 
-# expect error: h has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (h (main t)), or start from a value, as in t | main | h; (h t:term) num
+# expect error: h gives term->num here, where * needs a num (the program starts with no previous output)
 
 # ---
 # A binding passes the value it gets on: the steps after it have none either.
@@ -78,13 +78,13 @@ u = (parse "x") | (print size h)
 (def (h) size + 1)
 (print "a") | (print (h + 1))
 
-# expect error: h has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (h (main t)), or start from a value, as in t | main | h; (h t:term) num
+# expect error: h gives term->num here, where + needs a num (the program starts with no previous output)
 
 # ---
 (import "mba")
 (print (size + 1))
 
-# expect error: size has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (size (main t)), or start from a value, as in t | main | size; (size t:term) num
+# expect error: size gives term->num here, where + needs a num (the program starts with no previous output)
 
 # ---
 # A function partly applied prints the types the check gives it.

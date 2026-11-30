@@ -50,7 +50,7 @@ prepass=(scope
                 (t
                 | (use_wide_blocks = 0 | rebuild_main)
                 | n = id
-                | (filter (size < (size (main r)))))
+                | (filter (size < (else 0 (size (main r))))))
                 empty))
             (cand 1 "no_wide_abstracted"
               (n
@@ -58,9 +58,9 @@ prepass=(scope
                 | (union
                     (over_const_bitwise (rebuild rewrite))
                     (over_shared_bitwise (rebuild rewrite))))
-              | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4))))
+              | (filter (size < (else 0 (size (main r))) && size <= (else 0 (size (main n))) * 3 / 4))))
             (cand pre_split_bits "split_bits"
-              (if (fits_split main)
+              (if (else 0 (fits_split main))
                 ((split_bits split_lims (rebuild rewrite)) | (filter !(same (main r))))
                 empty))
             (cand pre_halve_first "halve_first"
@@ -76,16 +76,16 @@ prepass=(scope
                   ((over_const_bitwise (rebuild rewrite))
                   | (filter !(same (main r)))
                   | (finish rewrite)
-                  | (filter (size <= (size (main f)) * 3 / 4))))
+                  | (filter (size <= (else 0 (size (main f))) * 3 / 4))))
                 (cand pre_over_shared_bitwise "over_shared_bitwise"
                   ((over_shared_bitwise (rebuild rewrite))
                   | (filter !(same (main r)))
                   | (finish rewrite)
-                  | (filter (size <= (size (main f)) * 3 / 4))))))
+                  | (filter (size <= (else 0 (size (main f))) * 3 / 4))))))
         | h = (r
             | (cand pre_halve_input "halve_input"
                 (semi_leaves = 2
-                | (if (tiny main)
+                | (if (else 1 (tiny main))
                     empty
                     (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain))))
             | (finish rewrite))
@@ -96,7 +96,7 @@ prepass=(scope
   | (cand pre_unclustered "unclustered"
       (if (((clustered_bit used_r) || (clustered_bit used_b)) && after + unclustered_after >= before)
         (t
-        | (if !(replaceable tfunc_lims main)
+        | (if !(else 0 (replaceable tfunc_lims main))
             (relate_leaves = unclustered_relate_leaves
             | relate_parts = 0
             | rewrites = (counter unclustered_rewrites rewrites)
@@ -115,9 +115,9 @@ prepass=(scope
   | (b | (best keep id))
   | m = id
   | (union
-      (u | (filter (size < (size (main m)))))
+      (u | (filter (size < (else 0 (size (main m))))))
       m
-      (u | (filter (size > (size (main m)) && size < (size (main t0))))))
+      (u | (filter (size > (else inf (size (main m))) && size < (else 0 (size (main t0)))))))
   | distinct
   | (pre_done t0)
   | (if (same (main t0) main) ((union (main t0) id) | distinct) id)))

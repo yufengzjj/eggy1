@@ -38,7 +38,7 @@ v | use_relate = 1
 (import "mba")
 mba.num_type = u32
 d = (parse "x - y")
-d | main | split_runs = vars * 3
+d | main | split_runs = (else 0 vars) * 3
 (print "the right side is evaluated on the list:" split_runs)
 d | main | (split_runs = 1 | id)
 (print "a list ends its assignment:" split_runs)

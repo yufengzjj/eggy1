@@ -2,7 +2,8 @@
 (import "mba")
 (def (f x) id)
 
-# expect error: def (f x): parameter x is never used in the body
+# expect warning: (def (f x) ...) is never used: it runs only where a later item calls it
+# expect warning: def (f x): parameter x is never used in the body
 
 # ---
 (import "mba")

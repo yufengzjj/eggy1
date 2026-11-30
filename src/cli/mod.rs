@@ -173,7 +173,10 @@ fn shown(v: &crate::lang::Value, ty: &str) -> String {
         Value::Text(t) => t.clone(),
         Value::List(g) => format!("[{}]", g.iter().map(|c| shown(c, ty)).collect::<Vec<_>>().join(", ")),
         Value::Fn(c) => c.ty().map_or_else(|| "function".into(), |t| t.to_string()),
-        Value::Foreign(_) => crate::egglog_to_infix(crate::cand::of(v).term(), &|n| crate::norm_const(n, ty)),
+        Value::Foreign(o) => match o.get::<crate::cand::Cand>() {
+            Some(c) => crate::egglog_to_infix(c.term(), &|n| crate::norm_const(n, ty)),
+            None => o.show(),
+        },
         Value::None => "none".into(),
         Value::Tuple(vs) => format!("({})", vs.iter().map(|v| shown(v, ty)).collect::<Vec<_>>().join(", ")),
     }

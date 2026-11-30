@@ -10,7 +10,7 @@ r = (x3 | main | (assert (size == 3) "three"))
 (import "mba")
 mba.num_type = u8
 x3 = (parse "x + 253")
-r = (x3 | main | t = id | (print "size" size inf max_leaves (size * 2) t rewrite) | (print t))
+r = (x3 | main | t = id | (print "size" size inf max_leaves ((else 0 size) * 2) t rewrite) | (print t))
 (print "print passes the list on:" r)
 
 # expect stderr: size 3 inf 6 6 (x + 0xfd) [(x + 0xfd)]
@@ -56,7 +56,7 @@ x3 | main | (print repeat l k rewrite)
 # ---
 (import "mba")
 x3 = (parse "x + 253")
-x3 | main | t = id | (print t) | (assert (size (main t)) "m")
+x3 | main | t = id | (print t) | (assert (else 0 (size (main t))) "m")
 
 # expect stderr: (x + 0xfd)
 # expect value: (Add (Var "x") (Num 253))

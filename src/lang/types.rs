@@ -117,6 +117,14 @@ impl Ty {
         matches!(self, Ty::Fn(_, b) if !matches!(**b, Ty::Num | Ty::Text))
     }
 
+    /// The type of the value of an `X?`, `X`; else the type itself.
+    pub fn inner(&self) -> &Ty {
+        match self {
+            Ty::Opt(x) => x,
+            t => t,
+        }
+    }
+
     /// Whether a value of this type is one a step gives or takes: no function, `any` or
     /// nothing.
     pub(crate) fn is_value(&self) -> bool {
@@ -454,7 +462,8 @@ pub struct Sig {
     /// The parameters before the last one.
     pub params: Vec<Param>,
     /// The last parameter, which the previous step's output fills where a call leaves it out;
-    /// `None` for an operator and a function without a result.
+    /// `None` for an operator and a built-in without a result, whose last parameter is the
+    /// last of `params` (a `def` without a result has it here).
     pub last: Option<Param>,
     /// `Ty::Nothing` for a function declared without one.
     pub result: Ty,
@@ -492,6 +501,12 @@ impl Sig {
     /// Whether it gives a number, so belongs in expressions, not steps.
     pub fn is_number(&self) -> bool {
         self.result == Ty::Num
+    }
+
+    /// Whether it gives a value of a type variable, which the check gives at each call: it
+    /// may stand where a number is read (`else`, `id`).
+    pub fn gives_var(&self) -> bool {
+        matches!(self.result, Ty::Var(_))
     }
 
     /// Whether it gives a text, so ends a top-level statement or is the input of `parse`.

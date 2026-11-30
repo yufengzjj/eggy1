@@ -345,6 +345,12 @@ pub fn sig_ref(d: &Def) -> &Sig {
 fn make_sig(d: &Definition) -> Sig {
     let mut sig = def_sig(&d.name, &d.params);
     sig.module = d.module.clone();
+    if d.result == Ty::Nothing {
+        sig.last = sig.params.pop();
+        sig.result = Ty::Nothing;
+        sig.timed = d.timed;
+        return sig;
+    }
     let from_param = d.input.is_none() && !d.step && (!d.params.is_empty() || d.value.is_some());
     if let Some(g) = &d.input {
         sig.last.as_mut().unwrap().name = g.clone();
@@ -460,11 +466,22 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
     let mut p = Elab::new(toks, defs);
     p.params = params.iter().zip(types).map(|(name, ty)| ParamUse { name: name.clone(), annotated: ty.is_some(), ty: ty.clone(), uses: 0 }).collect();
     // A definition of a function that gives a list again reads a pipeline of them.
-    let gives_list = redefines && defs.get_full(&full).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_none());
-    let ss = Stages::of(&item.body);
-    let x = &ss.at(0)[0];
-    let single = ss.len() == 1 && ss.at(0).len() == 1;
+    let gives_list = redefines && defs.get_full(&full).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_none() && !d.sig.gives_nothing());
+    // A body whose steps give no value, or none, makes a function without a result, which
+    // takes no previous step's output.
+    let silent = match &item.body {
+        Some(b) => {
+            let ss = Stages::of(b);
+            (0..ss.len()).all(|i| p.no_value(&ss.at(i)[0]))
+        }
+        None => true,
+    };
+    p.input = !silent;
     let read = (|| -> Result<_, String> {
+        let Some(body) = &item.body else { return Ok((Pipe::Seq(Vec::new()), false, None, None, None, None)) };
+        let ss = Stages::of(body);
+        let x = &ss.at(0)[0];
+        let single = ss.len() == 1 && ss.at(0).len() == 1;
         let indexed = match single {
             true => p.tuple_index(x)?,
             false => None,
@@ -521,20 +538,30 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
         Some(t @ (Ty::Foreign(_) | Ty::Opt(_))) if lead.is_some() => Some(t),
         _ => implicit.filter(|_| input.is_none()),
     };
-    let step = input.is_some() || value.is_none() && tuple.is_none() && !starts || implicit.is_some();
+    let step = !silent && (input.is_some() || value.is_none() && tuple.is_none() && !starts || implicit.is_some());
     if let Some(e) = tail {
         value = Some(number_seq(std::mem::replace(&mut pipe, Pipe::id()), e));
     }
-    if let Some(u) = p.params.iter().find(|u| u.ty.is_none() && u.uses == 0) {
-        return Err(format!("{what}: parameter {} is never used in the body", u.name));
+    let (mut read_names, mut read_params) = (Vec::new(), Vec::new());
+    super::eval::reads(&pipe, &mut read_names, &mut read_params);
+    if let Some(e) = &value {
+        super::eval::reads(e, &mut read_names, &mut read_params);
     }
+    let notes: Vec<String> = p.params.iter().enumerate().filter(|(i, u)| !read_params.contains(i) && !read_names.contains(&u.name) && lead.as_ref() != Some(&u.name)).map(|(_, u)| format!("{what}: parameter {} is never used in the body", u.name)).collect();
     let names: Vec<String> = p.params.iter().map(|u| u.name.clone()).collect();
     let seeds: Vec<Option<Ty>> = p.params.iter().map(ParamUse::seed).collect();
     let values: Vec<usize> = p.params.iter().enumerate().filter(|(_, u)| Some(&u.name) == lead.as_ref() || u.ty.as_ref().is_some_and(|t| t.is_list() || matches!(t, Ty::Foreign(_) | Ty::Opt(_)))).map(|(i, _)| i).collect();
     let lead_at = input.as_ref().map(|_| names.len() - 1);
     let before = defs.get_full(&full).filter(|_| redefines).and_then(|d| d.def.clone());
-    let in_seed = before.as_ref().map(|d| d.in_ty().clone()).filter(|t| *t != Ty::Nothing).or(implicit.clone());
-    let types = super::flow::check_def(&what, &full, &names, &seeds, lead_at, in_seed.as_ref(), before.as_ref().map(|d| d.result()), &pipe, value.as_ref(), &values)?;
+    let in_seed = match silent {
+        true => Some(Ty::Nothing),
+        false => before.as_ref().map(|d| d.in_ty().clone()).filter(|t| *t != Ty::Nothing).or(implicit.clone()),
+    };
+    let result = match silent {
+        true => Some(&Ty::Nothing),
+        false => before.as_ref().map(|d| d.result()),
+    };
+    let types = super::flow::check_def(&what, &full, &names, &seeds, lead_at, in_seed.as_ref(), result, &pipe, value.as_ref(), &values)?;
     let mut others = types.params.into_iter();
     for (i, u) in p.params.iter_mut().enumerate() {
         u.ty = Some(match Some(i) == lead_at {
@@ -583,7 +610,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
         }
         _ => (input, pipe),
     };
-    Ok(Definition { name, module, kind, params, pipe, flat, input, step, value, implicit, gives: tuple, timed, in_ty, result, eq: types.eq, out: types.out, notes: Vec::new() })
+    Ok(Definition { name, module, kind, params, pipe, flat, input, step, value, implicit, gives: tuple, timed, in_ty, result, eq: types.eq, out: types.out, notes })
 }
 
 /// An error for a tuple type with a position that holds no value a tuple holds.
@@ -638,7 +665,10 @@ fn def_head(d: &Def) -> String {
 
 /// `(def (NAME PARAM ...) body)` on one line.
 pub fn show_def(d: &Def) -> String {
-    format!("(def {} {})", def_head(d), def_body(d, show(&d.body)))
+    match &*d.body {
+        Pipe::Seq(ps) if ps.is_empty() => format!("(def {})", def_head(d)),
+        body => format!("(def {} {})", def_head(d), def_body(d, show(body))),
+    }
 }
 
 /// `show_def` over several lines when it is wider than `WIDTH`.

@@ -10,12 +10,12 @@
 # ---
 (import "mba")
 (def (with_budget n p:[term]->[term]) rewrites = (counter n rewrites) | p)
-(def (if_small k p) (if ((size main) <= k) p id))
+(def (if_small k p) (if ((else 0 (size main)) <= k) p id))
 (def (g q:[term]->[term]) q | rewrite)
 (def (f n) (if_small (n * 2) (g ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))
 (def @inline (lim n p:[term]->[term]) split_runs = n | p)
 (def @inline (lim2 n p:[term]->[term]) (split_runs = n | p))
-(def (mba.prepass_steps) (f 3) | (lim inf id) | (lim2 ((size main) - 1) (with_budget 8 rewrite)))
+(def (mba.prepass_steps) (f 3) | (lim inf id) | (lim2 ((else 0 (size main)) - 1) (with_budget 8 rewrite)))
 (print with_budget f lim)
 
 # expect stderr: (with_budget n:num p:[term]->[term] g:[term]) [term] (f n:num g:[term]) [term] (lim n:num p:[term]->[term] g:[term]) [term]
@@ -24,7 +24,7 @@
 (import "mba")
 (def (f p:[term]->[term] g:[term]) g | p)
 (def (twice p g) (p (p g)))
-(def (big k g:[term]) (size (main g)) > k)
+(def (big k g:[term]) (else 0 (size (main g))) > k)
 (print f twice big)
 
 # expect stderr: (f p:[term]->[term] g:[term]) [term] (twice p:a->a g:a) a (big k:num g:[term]) num
@@ -32,8 +32,8 @@
 # ---
 (import "mba")
 (def (f) rewrite | main | size)
-(def (h g:[term]) g | (lowbits lowbits_lims) | main | size > 3)
+(def (h g:[term]) g | (lowbits lowbits_lims) | main | size | (else 0) > 3)
 (def @inline (k p:[term]->[term] g:[term]) g | p | (union id g))
 (print f h k)
 
-# expect stderr: (f g:[term]) num (h g:[term]) num (k p:[term]->[term] g:[term]) [term]
+# expect stderr: (f g:[term]) num? (h g:[term]) num (k p:[term]->[term] g:[term]) [term]

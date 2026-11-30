@@ -121,7 +121,7 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
         }
         let (mut env, mut at) = (top_env(p, &lex), settings());
         // The value the last step gave or passed on: none until a step gives one.
-        let (mut last, mut value) = (Gives::Nothing, None);
+        let mut value = None;
         for t in p.program.iter().filter(|t| t.run) {
             if settings() != at {
                 env = top_env(p, &lex);
@@ -141,9 +141,7 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
             if let Some(e) = failed() {
                 return Err(e.to_string());
             }
-            last = t.gives;
         }
-        let value = if last == Gives::Nothing { None } else { value };
         Ok((Ran { value, skipped: super::eval::skips() }, f()))
     })
 }

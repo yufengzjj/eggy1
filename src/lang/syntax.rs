@@ -70,7 +70,8 @@ pub(crate) struct Head {
 #[derive(Clone, Debug)]
 pub(crate) struct DefItem<'t> {
     pub(crate) head: Head,
-    pub(crate) body: Pipeline<'t>,
+    /// `None` for `(def (NAME PARAMS))`, a function without a result.
+    pub(crate) body: Option<Pipeline<'t>>,
 }
 
 impl<'t> Syn<'t> {

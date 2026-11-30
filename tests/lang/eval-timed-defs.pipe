@@ -27,7 +27,7 @@ v = (parse "x")
 
 # ---
 (import "mba")
-(def @timed (mba.prepass_steps) (print "a function of mba.pipe defined again may be @timed"))
+(def @timed (mba.prepass_steps) id | (print "a function of mba.pipe defined again may be @timed"))
 v = (parse "x")
 (v | prepass_steps)
 (v | time_limit = 0 | prepass_steps)

@@ -30,15 +30,16 @@ pub enum Pipe {
     App(Fun, Args),
     /// Each in turn on the elements of the one before (`a | b`), as a scope. Where the last
     /// gives a number (`(lowbits | size)`), so does the sequence: the last on what the others
-    /// give, those as a scope that ends before it.
+    /// give.
     Seq(Vec<Pipe>),
     /// `NAME = VALUE`, the input passing on unchanged. A global binds in the enclosing scope
     /// to the number the right side gives, a value variable to the value the right side gives
     /// as a scope of its own, in the run's table, a function variable to the right side as a closure over the values of the variables it
     /// reads (`crate::lang::eval::Closure`).
     Bind(Slot, std::sync::Arc<Pipe>),
-    /// A function, built-in or `def`, written alone in an `any` argument (`print`) where
-    /// it is not applied: it lacks other arguments, or the step has no input.
+    /// A function, built-in or `def`, written alone where it is not applied: in an `any`
+    /// argument (`print`) where it lacks other arguments or the step has no input, or a
+    /// function without a result with no input.
     FnValue(std::sync::Arc<Pipe>),
     /// A tuple `(a, b, ...)`: each position and its type, evaluated on the input.
     Tuple(std::sync::Arc<[(Pipe, Ty)]>),
@@ -88,6 +89,16 @@ impl Apply {
     pub fn gives(&self) -> Ty {
         let left = self.holes.len() - usize::from(self.takes_input);
         Ty::function(&self.holes[..left].iter().map(|p| p.ty.clone()).collect::<Vec<_>>(), self.result.clone())
+    }
+
+    /// Whether it is a call with no argument written and no previous step's output to fill its
+    /// last parameter: the start of a program.
+    pub fn unfilled(&self) -> bool {
+        !self.takes_input
+            && match &self.head {
+                Head::Call { arity, .. } => *arity == self.holes.len(),
+                Head::Value(_, args) => args.is_empty(),
+            }
     }
 
     /// What it gives by the check, else as declared.
@@ -508,7 +519,7 @@ pub(crate) fn op_of(p: &Pipe) -> Option<(Operator, &[Pipe])> {
 }
 
 /// The local variable `n` as written: the copy of an `@inline` call's own (`g#3`) is `g`.
-fn written(n: &str) -> &str {
+pub(crate) fn written(n: &str) -> &str {
     n.split('#').next().unwrap_or(n)
 }
 
@@ -525,7 +536,7 @@ pub(crate) fn value_name(p: &Pipe) -> Option<String> {
 pub fn starts_with_value(p: &Pipe) -> bool {
     match p {
         p if value_name(p).is_some() => true,
-        Pipe::Text(_) | Pipe::Num(_) => true,
+        Pipe::Text(_) | Pipe::Num(_) | Pipe::Var(Slot::Global(_)) => true,
         Pipe::Index(t, _) => starts_with_value(t),
         Pipe::Seq(ps) => ps.first().is_some_and(starts_with_value),
         Pipe::App(Fun::Def(c), _) => !c.def.step(),
@@ -564,12 +575,24 @@ pub(crate) fn is_input(p: &Pipe) -> bool {
 }
 
 /// Whether the step `p` gives no value of its own, passing on the one it is given: an
-/// assignment, `print` or `assert`.
+/// assignment, or a call of a function without a result (`print`, `assert`, such a `def`).
 pub(crate) fn passes_on(p: &Pipe) -> bool {
     match p {
         Pipe::Bind(..) | Pipe::Unpack(..) => true,
         Pipe::App(Fun::Builtin(b), _) => b.sig.gives_nothing(),
+        Pipe::App(Fun::Def(c), _) => c.def.sig.gives_nothing(),
         _ => false,
+    }
+}
+
+/// The function without a result the step `p` calls where `p` gives no value of its own (a
+/// call of it, or steps that are all such), for errors; `None` where it gives one.
+pub(crate) fn no_value_of(p: &Pipe) -> Option<String> {
+    match p {
+        Pipe::App(Fun::Builtin(b), _) if b.sig.gives_nothing() => Some(b.shown()),
+        Pipe::App(Fun::Def(c), _) if c.def.sig.gives_nothing() => Some(c.def.shown()),
+        Pipe::Seq(ps) if !ps.is_empty() && ps.iter().all(passes_on) => ps.iter().rev().find_map(no_value_of),
+        _ => None,
     }
 }
 
@@ -580,7 +603,7 @@ pub fn gives_text(p: &Pipe) -> bool {
         Pipe::Text(_) => true,
         Pipe::Var(Slot::Local(_, Holds::Fn(t))) => t.params_of().1 == &Ty::Text,
         Pipe::App(Fun::Builtin(b), _) => b.sig.is_text(),
-        Pipe::App(Fun::Def(c), _) => c.def.value.is_some() && *c.def.result() == Ty::Text,
+        Pipe::App(Fun::Def(c), _) => c.def.value.is_some() && *c.def.result().inner() == Ty::Text,
         Pipe::Seq(ps) => ps.iter().rev().find(|q| !passes_on(q)).is_some_and(gives_text),
         Pipe::Index(..) => value_ty(p) == Some(Ty::Text),
         Pipe::Apply(a) => a.gives() == Ty::Text,
@@ -652,7 +675,7 @@ pub(crate) fn piped(e: &Pipe) -> Option<String> {
             };
             Some(format!("{steps} | {}", show_expr(last, 1)))
         }
-        Pipe::App(f @ Fun::Builtin(b), args) => {
+        Pipe::App(f @ Fun::Builtin(b), args) if b.sig.is_number() => {
             let k = b.last_at(args).filter(|k| !args[*k].picks() && !super::check::reads_beside(&args[..*k], &b.sig.params))?;
             Some(format!("{} | {}", show(&args[k]), show_expr(&Pipe::App(f.clone(), args[..k].into()), 1)))
         }

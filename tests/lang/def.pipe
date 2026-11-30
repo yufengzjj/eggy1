@@ -3,7 +3,38 @@
 mba.num_type = u8
 (def (under k:num) size <= k)
 t = (parse "x + 0")
-(assert (under 5 (main t)) "x + 0 has at most 5 nodes")
+(assert (else 0 (under 5 (main t))) "x + 0 has at most 5 nodes")
 t | simplify | (show main)
 
 # expect value: x
+
+# ---
+# A def whose body gives no value is a function without a result, also one without a body; a call passes on what it is given.
+(def (say x:num) (print "v" x))
+(def (check n:num) (assert (n > 0) "n is 0"))
+(def (nothing x))
+(def (f g) g | id | (print "a"))
+(print say check nothing f)
+1 | say | (say) | (say 7) | (check 2) | check | nothing | (nothing 5) | f
+
+# expect stderr: (say x:num) (check n:num) (nothing x:a) (f g:a) a
+# expect stderr: v 1
+# expect stderr: v 1
+# expect stderr: v 7
+# expect stderr: a
+# expect warning: def (nothing x): parameter x is never used in the body
+# expect value: 1
+
+# ---
+# A function without a result where a value is taken.
+(def (say x:num) (print "v" x))
+1 | (id (say 2))
+
+# expect error: say gives no value, where id takes x:a
+
+# ---
+# Without a previous step's output a function without a result is a function value.
+(def (say x:num) (print "v" x))
+say
+
+# expect value: function

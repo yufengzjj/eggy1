@@ -8,7 +8,7 @@ sub | c1 | r1 = id | (print "t = (lowbits | unshift):" r1)
 sub | c2 | r2 = id | (print "the input passes on:" r2)
 (def (c3) main | t = rewrite | t)
 sub | c3 | r3 = id | (print "t = rewrite | t:" r3)
-(def (c4) main | t = rewrite | (filter (size > (size (main t)) && !(same (main t)))))
+(def (c4) main | t = rewrite | (filter (size > (else 0 (size (main t))) && !(same (main t)))))
 sub | c4 | r4 = id | (print "t = rewrite | (filter ...):" r4)
 (def (c5a) main | rewrite | t = id | empty | t)
 (def (c5b) main | rewrite | t = id | empty | t)
@@ -28,7 +28,7 @@ sub | c9 | r10 = id | (print "an argument binds the caller's:" r10)
 (def (f10 r:[term] p:[term]->[term]) u = (r | p) | u)
 (def (c10) main | t = id | (f10 t rewrite))
 sub | c10 | r11 = id | (print "a list parameter as a value:" r11)
-(def @inline (g11 p) u = p)
+(def @inline (g11 p) id | u = p)
 (def (c11) main | (g11 rewrite) | u)
 sub | c11 | r12 = id | (print "an @inline function binds the caller's:" r12)
 (def (c13) main | time_limit = 0 | t = rewrite | t)
@@ -73,6 +73,6 @@ sub | c18 | r18 = id | (print "t = (split_runs = 3 | id):" r18)
 # expect warning: c9: t does not read the previous step's output, which is dropped
 # expect warning: c14: u does not read the previous step's output, which is dropped
 # expect warning: c16: variable t is bound and never read
-# expect warning: c16: use_tfunc = 0 ends its sequence and changes nothing
+# expect warning: c16: variable use_tfunc is bound and never read
 # expect warning: c18: variable t is bound and never read
 # expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]

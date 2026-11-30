@@ -120,7 +120,7 @@
 # ---
 (import "mba")
 (def (f) polish_steps)
-(def (g) (if (mixed main) f id))
+(def (g) (if (else 0 (mixed main)) f id))
 (def (mba.polish_steps) g)
 
 # ---

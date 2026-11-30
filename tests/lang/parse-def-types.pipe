@@ -29,7 +29,7 @@
 
 # ---
 (import "mba")
-(def (f k:num) (if ((size main) <= k) (lowbits lowbits_lims) id))
+(def (f k:num) (if ((else 0 (size main)) <= k) (lowbits lowbits_lims) id))
 (print f)
 
 # expect stderr: (f k:num g:term) term
@@ -60,8 +60,8 @@
 # ---
 # A parameter may be written X?.
 (import "mba")
-(def (f x:term?) x | (if (size > 1) id id))
-(def (f2 x:num?) x + 1)
+(def (f x:term?) x | (if ((else 0 size) > 1) id id))
+(def (f2 x:num?) (else 0 x) + 1)
 (def (f3 n:num x:term?) (same x (parse "y")) + n)
 (print f f2 f3)
 (print (f2 3) ((parse "y") | main | (f3 1)) ((parse "y + z") | main | f))

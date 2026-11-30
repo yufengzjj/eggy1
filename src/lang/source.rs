@@ -488,10 +488,6 @@ impl Compiled {
         let pipe = parse_assign_on(name, val, defs, top, used)?;
         let Pipe::Bind(Slot::Global(i), e) = &pipe else { unreachable!("a definition of a global variable") };
         if let Some(t) = super::flow::defined_type(&top.types, top.input.as_ref().unwrap_or(&Ty::Nothing), &pipe)? {
-            let t = match t {
-                Ty::Opt(n) if *n == Ty::Num => Ty::Num,
-                t => t,
-            };
             if t.has_vars() || !t.is_value() && !matches!(t, Ty::Num | Ty::Text | Ty::Tuple(_)) {
                 return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));
             }

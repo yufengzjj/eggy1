@@ -120,7 +120,7 @@ k:([term]->[term])->[term]->[term] = (h 2)
 (def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 0 t)))
 parse | (mix 1 (2, 3))
 
-# expect error: parse got 0 of its 1 argument, so it gives text->term; mix takes t:(num, num)
+# expect error: parse gives text->term here, where mix takes t:(num, num) (the program starts with no previous output)
 
 # ---
 # A def whose body gives a function value gives it: h takes x and its last parameter and gives

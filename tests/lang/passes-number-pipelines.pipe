@@ -1,22 +1,22 @@
 # Pipelines that end in a number: where they are read and where they are errors.
 (import "mba")
-(def (mba.prepass_steps) (repeat (rewrite | main | size) id))
+(def (mba.prepass_steps) (repeat (else 0 (rewrite | main | size)) id))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) main | (if ((rewrite | main | size) < size) id id))
+(def (mba.prepass_steps) main | (if ((else 0 (rewrite | main | size)) < (else 0 size)) id id))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (if (any (rewrite | main | size) < 3) id id))
+(def (mba.prepass_steps) (if (any (else 0 (rewrite | main | size)) < 3) id id))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (if ((size (main (rewrite))) < (mixed (main ((lowbits lowbits_lims) | unshift)))) id id))
+(def (mba.prepass_steps) (if ((else 0 (size (main (rewrite)))) < (else 0 (mixed (main ((lowbits lowbits_lims) | unshift))))) id id))
 
 # ---
 (import "mba")
-(def (mba.polish_steps) keep = ((prepass prepass_steps) | main | size) | id)
+(def (mba.polish_steps) keep = ((prepass prepass_steps) | main | size | (else 0)) | id)
 
 # ---
 (import "mba")
@@ -38,7 +38,7 @@
 
 # ---
 (import "mba")
-(def (f g:[term]) (size (main g)) > (rewrite | size))
+(def (f g:[term]) (else 0 (size (main g))) > (rewrite | size))
 
 # expect error: def (f g): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
 
@@ -50,7 +50,7 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) t = (rewrite | size) | t = id)
+(def (mba.prepass_steps) id | t = (rewrite | size) | t = id)
 
 # expect error: def (mba.prepass_steps): t holds [num], so it cannot be bound to [term]: id gives [term]
 
@@ -62,7 +62,7 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) keep = ((lowbits lowbits_lims) | unshift))
+(def (mba.prepass_steps) id | keep = ((lowbits lowbits_lims) | unshift))
 
 # expect error: keep holds num, so it cannot be bound to term: ((lowbits lowbits_lims) | unshift) gives term
 

@@ -12,6 +12,7 @@ s = (1, "q")
 # expect stderr: a constant: [x]
 # expect stderr: a text from a position: 3 4
 # expect stderr: a text where a type variable is: (s, a)
+# expect warning: def (tg s n): parameter s is never used in the body
 # expect value: (s, (Var "a"))
 
 # ---
@@ -98,13 +99,21 @@ x = (parse "a")
 # expect value: []
 
 # ---
-# Other operators on none stay an error.
+# Other operators on an X? are a check error.
 (parse "x") | (filter 0) | n = (size main) | (n < 1)
 
-# expect error: n is none: it was bound to the element of an empty list
+# expect error: n gives num?, where a num is needed: write (else D n)
 
 # ---
 x = (parse "a")
 (print (x == 3))
 
 # expect error: x == 3 compares term and num
+
+# ---
+# An X? given to a parameter other than the last is a check error; given to the last, the call is made where it has a value.
+(import "mba")
+(def (g2 t:term n:num) (size t) + n)
+(parse "x + 0") | (print (g2 main 1))
+
+# expect error: main gives term?, where a term is needed: write (else D main)

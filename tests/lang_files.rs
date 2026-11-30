@@ -54,7 +54,7 @@ fn shown(v: &Value) -> String {
         Value::Text(t) => t.clone(),
         Value::List(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
         Value::Fn(c) => c.ty().map_or_else(|| "function".into(), |t| t.to_string()),
-        Value::Foreign(_) => eggy1::cand::of(v).term().to_string(),
+        Value::Foreign(o) => o.get::<eggy1::cand::Cand>().map_or_else(|| o.show(), |c| c.term().to_string()),
         Value::None => "none".into(),
         Value::Tuple(vs) => format!("({})", vs.iter().map(shown).collect::<Vec<_>>().join(", ")),
     }

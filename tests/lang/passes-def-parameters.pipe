@@ -17,7 +17,7 @@
 
 # ---
 (import "mba")
-(def (f r) (if ((size (main r)) > 1 && (same (main r) main)) id id) | (label r))
+(def (f r) (if ((else 0 (size (main r))) > 1 && (same (main r) main)) id id) | (label r))
 (def (mba.prepass_steps) (t = id) | (f t))
 
 # ---
@@ -90,7 +90,7 @@
 # ---
 (import "mba")
 (def (f n) (repeat n id))
-(def (mba.prepass_steps) (f ((size (main t)) + 1)))
+(def (mba.prepass_steps) (f ((else 0 (size (main t))) + 1)))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
@@ -125,7 +125,8 @@
 (import "mba")
 (def (f p q) p)
 
-# expect error: def (f p q): parameter q is never used in the body
+# expect warning: (def (f p q) ...) is never used: it runs only where a later item calls it
+# expect warning: def (f p q): parameter q is never used in the body
 
 # ---
 (import "mba")
@@ -204,14 +205,14 @@
 (def (f r:[term] p:[term]->[term]) r | p)
 (def (mba.prepass_steps) (f t))
 
-# expect error: def (mba.prepass_steps): f takes p:[term]->[term]; here it gets a list
+# expect error: def (mba.prepass_steps): f takes p:[term]->[term]; here it gets a list: (f r:[term] p:[term]->[term]) [term]
 
 # ---
 (import "mba")
 (def (f p:[term]->[term]) p)
 (def (mba.prepass_steps) (if f id id))
 
-# expect error: f gives a list, not a number: (f p:[term]->[term] g:[term]) [term]; an expression reads variables and number functions
+# expect error: if takes c:a->num: (if c:a->num p:a->b q:a->b x:a) b; f is ([term]->[term])->[term]->[term]
 
 # ---
 (import "mba")
@@ -288,4 +289,4 @@
 (def @inline (f n) split_runs = n)
 (def (mba.prepass_steps) rewrite | (f 2))
 
-# expect warning: prepass_steps: split_runs = n ends its sequence and changes nothing
+# expect warning: prepass_steps: variable split_runs is bound and never read

@@ -2,34 +2,34 @@
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
-(def (c1) main | (if ((rewrite | main | size) < size) rewrite (union id)))
+(def (c1) main | (if ((rewrite | main | size | (else 0)) < (else 0 size)) rewrite (union id)))
 sub | c1 | r = id | (print "steps on the input, then a number:" r)
-(def (c2) main | (if ((rewrite | main | size) > size) rewrite (union id)))
-sub | c2 | r = id | (print "(rewrite | main | size) > size:" r)
-(def (c3) main | split_runs = (rewrite | main | size) | (if (split_runs < size) rewrite (union id)))
+(def (c2) main | (if ((rewrite | main | size | (else 0)) > (else 0 size)) rewrite (union id)))
+sub | c2 | r = id | (print "(rewrite | main | size | (else 0)) > size:" r)
+(def (c3) main | split_runs = (rewrite | main | size | (else 0)) | (if (split_runs < (else 0 size)) rewrite (union id)))
 sub | c3 | r = id | (print "an assignment's right side:" r)
-(def (c4) main | k = (t = rewrite | size) | (if (k > 0) t (union id)))
+(def (c4) main | k = (t = rewrite | size | (else 0)) | (if (k > 0) t (union id)))
 sub | c4 | r = id | (print "its steps bind the caller's list variables:" r)
-(def (c5) main | rewrite | t = id | empty | (if (((main t) | size) > 0) t id))
+(def (c5) main | rewrite | t = id | empty | (if (((main t) | size | (else 0)) > 0) t id))
 sub | c5 | r = id | (print "starting with a value:" r)
-(def (c6 g:[term]) g | main | (filter ((rewrite | main | size) < size)))
+(def (c6 g:[term]) g | main | (filter ((rewrite | main | size | (else 0)) < (else 0 size))))
 sub | c6 | r = id | (print "on each element alone:" r)
-(def (c7) main | (repeat ((rewrite | main | size) - 2) id))
+(def (c7) main | (repeat ((rewrite | main | size | (else 0)) - 2) id))
 sub | c7 | r = id | (print "a count:" r)
-(def (f8) rewrite | main | size)
-(def (c8) main | (if (f8 < size) rewrite (union id)))
+(def (f8) rewrite | main | size | (else 0))
+(def (c8) main | (if (f8 < (else 0 size)) rewrite (union id)))
 sub | c8 | r = id | (print "a function that gives a number from steps:" r)
-(def (f9 g:[term]) g | rewrite | main | size)
-(def (c9) main | (if (f9 < size) rewrite (union id)))
+(def (f9 g:[term]) g | rewrite | main | size | (else 0))
+(def (c9) main | (if (f9 < (else 0 size)) rewrite (union id)))
 sub | c9 | r = id | (print "with its input written as a parameter:" r)
 (def (f10) (t = id) | (any 1))
 (def (c10) main | rewrite | t = id | empty | (if (f10 == 0) t id))
 sub | c10 | r = id | (print "a run of its own: its own list variables:" r)
-(def (c13) main | time_limit = 0 | split_runs = (rewrite | main | size) | time_limit = inf | (if (split_runs == size) rewrite (union id)))
+(def (c13) main | time_limit = 0 | split_runs = (rewrite | main | size | (else 0)) | time_limit = inf | (if (split_runs == (else 0 size)) rewrite (union id)))
 sub | c13 | r = id | (print "past the limit its steps are skipped:" r)
 
 # expect stderr: steps on the input, then a number: [(x ^ y)]
-# expect stderr: (rewrite | main | size) > size: [((x | y) - (x & y))]
+# expect stderr: (rewrite | main | size | (else 0)) > size: [((x | y) - (x & y))]
 # expect stderr: an assignment's right side: [(x ^ y)]
 # expect stderr: its steps bind the caller's list variables: [(x ^ y)]
 # expect stderr: starting with a value: [(x ^ y)]
@@ -42,3 +42,17 @@ sub | c13 | r = id | (print "past the limit its steps are skipped:" r)
 # expect warning: f10: variable t is bound and never read
 # expect warning: c13: time_limit is assigned again before anything reads it
 # expect value: [(Xor (Var "x") (Var "y"))]
+
+# ---
+# A pipeline that ends in a number is an ordinary sequence: an assignment before its last step is in effect there, in print's arguments as in a variable's right side; a global binding ends with the pipeline, a local one stays in the run.
+(import "mba")
+t = (parse "(a ^ b) + 2*(a & b) + (c & d) + (c | e)")
+(print "B" (t | (max_leaves = 3 | (wide region_lims main))))
+n = (t | (max_leaves = 3 | (wide region_lims main)))
+(print "B" n (t | (wide region_lims main)))
+t | k = ((u = (union id) | main | size | (else 0)) > 0) | (print k u max_leaves)
+
+# expect stderr: B 1
+# expect stderr: B 1 0
+# expect stderr: 1 [((((a ^ b) + (2 * (a & b))) + (c & d)) + (c | e))] 6
+# expect value: (Add (Add (Add (Xor (Var "a") (Var "b")) (Mul (Num 2) (And (Var "a") (Var "b")))) (And (Var "c") (Var "d"))) (Or (Var "c") (Var "e")))

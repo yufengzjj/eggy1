@@ -165,7 +165,7 @@ n = 1
 (def (twin n) (n, n + 1))
 (def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
 (def (sw2 u) (u, (swap u)))
-(def (wrap r) (r, (size (main r))))
+(def (wrap r) (r, (else 0 (size (main r)))))
 (def (lit u) (swap (u, 3)))
 (print twin sw2 lit)
 (print (twin 4) (sw2 (1, 2)) (lit 7))
@@ -275,9 +275,9 @@ time.time_limit = inf
 # same value; at the top level before any value it is the function value.
 (print (size, 1))
 t = (parse "x + y")
-(print (t | main | (size, mul)))
-(print (t | ((size main) + 1, (mul main), id, "a")))
-t | main | (size, (depth, show))
+(print (t | (size, mul)))
+(print (t | ((else 0 (size main)) + 1, (else 0 (mul main)), id, "a")))
+t | (size, (depth, show))
 
 # expect stderr: (term->num, 1)
 # expect stderr: (3, 0)
@@ -293,7 +293,7 @@ t | main | (size, (depth, show))
 
 # ---
 # A tuple step reads the previous step's output when a position does.
-(def (f) main | (size, 1))
+(def (f) main | ((else 0 size), 1))
 (print f)
 (parse "x") | main | f
 

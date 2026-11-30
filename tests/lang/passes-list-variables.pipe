@@ -18,7 +18,7 @@
 
 # ---
 (import "mba")
-(def (mba.polish_steps) (filter (size < (size (main t)))))
+(def (mba.polish_steps) (filter (size < (else 0 (size (main t))))))
 
 # expect error: polish_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
@@ -30,19 +30,19 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (if (mixed main) (t = id) id) | (label u))
+(def (mba.prepass_steps) (if (else 0 (mixed main)) (t = id) id) | (label u))
 
 # expect error: prepass_steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.pipeline) (retry ((size main) < (size (main t))) id (t = id)))
+(def (mba.pipeline) (retry ((else 0 (size main)) < (else 0 (size (main t)))) id (t = id)))
 
 # expect error: pipeline reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) t = (filter (same (main t))))
+(def (mba.prepass_steps) id | t = (filter (same (main t))))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
@@ -66,14 +66,14 @@
 
 # ---
 (import "mba")
-(def (f) t = id)
+(def (f) id | t = id)
 (def (mba.prepass_steps) f | (filter (same (main t))))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (if (mixed main) (t = id) id) | t)
+(def (mba.prepass_steps) (if (else 0 (mixed main)) (t = id) id) | t)
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
@@ -85,13 +85,13 @@
 
 # ---
 (import "mba")
-(def (mba.pipeline) (retry ((size main) < (size (main t))) (t = id) t))
+(def (mba.pipeline) (retry ((else 0 (size main)) < (else 0 (size (main t)))) (t = id) t))
 
 # expect error: pipeline reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (best (size (main t)) (t = id) id))
+(def (mba.prepass_steps) (best (else 0 (size (main t))) (t = id) id))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
@@ -121,7 +121,7 @@
 # expect warning: (def @inline (foo) ...) is never used: it runs only where a later item calls it
 # expect warning: prepass_steps: variable q is bound and never read
 # expect warning: prepass_steps: variable x is bound and never read
-# expect warning: prepass_steps: use_relate = 0 ends its sequence and changes nothing
+# expect warning: prepass_steps: variable use_relate is bound and never read
 
 # ---
 (import "mba")
@@ -133,7 +133,7 @@
 (import "mba")
 (def (mba.prepass_steps) t = (use_relate = 0) | t)
 
-# expect warning: prepass_steps: use_relate = 0 ends its sequence and changes nothing
+# expect warning: prepass_steps: variable use_relate is bound and never read
 
 # ---
 (import "mba")
@@ -144,7 +144,7 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (t = id) | (if (mixed main) (t = id) id) | t)
+(def (mba.prepass_steps) (t = id) | (if (else 0 (mixed main)) (t = id) id) | t)
 
 # expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
@@ -162,7 +162,7 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (t = id) | (filter (size < (size (main t)))) | t = id | t)
+(def (mba.prepass_steps) (t = id) | (filter (size < (else 0 (size (main t))))) | t = id | t)
 
 # ---
 (import "mba")
@@ -172,6 +172,6 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (if (mixed main) (t = id) (t = id)) | t)
+(def (mba.prepass_steps) (if (else 0 (mixed main)) (t = id) (t = id)) | t)
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call

@@ -72,7 +72,7 @@
 --passes polish/factor x
 --passes "pipeline=seq(a,b)" x
 --passes "prepass=rewrite |" x
---passes "prepass=(max_leaves = (vars main) * 4 | check_limits | rewrite)" "x - y"
+--passes "prepass=(max_leaves = (else 0 (vars main)) * 4 | check_limits | rewrite)" "x - y"
 
 # Spec items that are errors.
 --passes minimal=0 x

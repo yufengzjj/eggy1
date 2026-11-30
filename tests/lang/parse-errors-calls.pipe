@@ -18,13 +18,13 @@
 
 # ---
 (import "mba")
-(parse "x") | main | (if mixed)
+(parse "x") | main | (if (else 0 mixed))
 
 # expect value: (term?->a)->(term?->a)->a
 
 # ---
 (import "mba")
-(parse "x") | main | (if mixed id id id)
+(parse "x") | main | (if (else 0 mixed) id id id)
 
 # expect value: (Var "x")
 
@@ -56,7 +56,7 @@
 (import "mba")
 (parse "x") | main | (best 1)
 
-# expect error: best takes 3 or more arguments; | gives the last: (best k:num p:[term]->[term]... g:[term]) [term]
+# expect value: []
 
 # ---
 (import "mba")
@@ -93,7 +93,8 @@
 (import "mba")
 (parse "x") | main | (print)
 
-# expect error: print takes 1 or more arguments: (print x:any...)
+# expect stderr: x
+# expect value: (Var "x")
 
 # ---
 (import "mba")
@@ -117,7 +118,7 @@
 (import "mba")
 (parse "x") | main | (if any id id)
 
-# expect error: any needs parentheses: (any ...); (any c:a->num l:[a]) num
+# expect error: if takes c:a->num: (if c:a->num p:a->b q:a->b x:a) b; any is (a->num)->[a]->num
 
 # ---
 (import "mba")
@@ -159,7 +160,7 @@
 (import "mba")
 (parse "x") | main | label/b
 
-# expect error: label needs parentheses: (label ...); (label r:[term] g:[term]) [term]
+# expect error: unexpected / after the pipeline
 
 # ---
 (import "mba")

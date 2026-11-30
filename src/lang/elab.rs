@@ -160,10 +160,7 @@ fn unimplemented(s: &Sig) -> String {
 
 /// The expression a name stands for: a variable, a function of the elements or `inf`.
 fn name_expr(n: &str) -> Result<Pipe, String> {
-    if let Some(s) = get(n).filter(|s| s.is_number()) {
-        if s.required() {
-            return Err(format!("{n} needs parentheses: ({n} ...); {s}"));
-        }
+    if let Some(s) = get(n).filter(|s| s.is_number() || s.gives_var() && s.last.is_some()) {
         return construct(n, Vec::new()).ok_or_else(|| unimplemented(s));
     }
     if let Some(i) = var_index(n) {
@@ -434,12 +431,12 @@ impl<'a> Elab<'a> {
 
     /// Whether `n` is a function defined whose body is an expression.
     fn number_def(&self, n: &str) -> bool {
-        self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && *d.result() == Ty::Num)
+        self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && *d.result().inner() == Ty::Num)
     }
 
     /// Whether `n` is a function defined whose body gives a text.
     fn text_def(&self, n: &str) -> bool {
-        self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && *d.result() == Ty::Text)
+        self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && *d.result().inner() == Ty::Text)
     }
 
     /// The function the next item, a name alone, stands for where a function of type `want` is wanted:
@@ -551,13 +548,12 @@ impl<'a> Elab<'a> {
 
     /// The function `f` (signature `s`) written alone with every parameter left: its function
     /// value, the previous step's output filling the last where the step has one; `None` where a
-    /// parameter cannot be left (a name, or `[term]` read as one, more than one argument).
+    /// parameter cannot be left (`any`, or one written any number of times).
     fn bare_partial(&mut self, f: &str, s: &Sig, builtin: bool) -> Result<Option<Pipe>, String> {
         let mut args = Vec::new();
         for p in &s.params {
             args.push(match (&p.ty, p.rep) {
                 (Ty::Any, _) | (_, Rep::Many) => return Ok(None),
-                (Ty::List(_), _) if builtin => return Ok(None),
                 _ => Arg::Hole,
             });
         }
@@ -661,6 +657,7 @@ impl<'a> Elab<'a> {
         let steps = |p: &Pipe| (!starts_with_value(p)).then(some_list);
         match e {
             Pipe::App(Fun::Builtin(b), args) => match b.last_at(args) {
+                Some(k) if super::flow::is_expr(&args[k]) => self.input_ty(&args[k]),
                 Some(k) => steps(&args[k]),
                 None => {
                     let own = b.sig.last.as_ref().map(|i| match &i.ty {
@@ -973,7 +970,14 @@ impl<'a> Elab<'a> {
     /// takes the value the step before gives, as steps (`i` the last of them); the number or
     /// text that ends the pipeline, or `None` where the last step gives a list (a `|` may
     /// follow it) or a tuple. A `|` before a function that takes another type is an error.
-    fn then_applied(&mut self, mut e: Pipe, ss: Stages, i: &mut usize) -> Result<(Vec<Pipe>, Option<Pipe>), String> {
+    fn then_applied(&mut self, e: Pipe, ss: Stages, i: &mut usize) -> Result<(Vec<Pipe>, Option<Pipe>), String> {
+        let outer = std::mem::replace(&mut self.input, true);
+        let r = self.then_applied_on(e, ss, i);
+        self.input = outer;
+        r
+    }
+
+    fn then_applied_on(&mut self, mut e: Pipe, ss: Stages, i: &mut usize) -> Result<(Vec<Pipe>, Option<Pipe>), String> {
         let (mut steps, mut after) = (Vec::new(), Vec::new());
         let mut ty = gives_fn(&e).or_else(|| value_ty(&e)).unwrap_or_else(|| if self.is_text(&e) { Ty::Text } else { Ty::Num });
         while let Some(n) = ss.get(*i + 1) {
@@ -995,7 +999,7 @@ impl<'a> Elab<'a> {
                 self.one_item(n)?;
                 steps.push(std::mem::replace(&mut e, f));
                 steps.append(&mut after);
-                let gives = gives_fn(&e).unwrap_or_else(|| s.result.clone());
+                let gives = gives_fn(&e).unwrap_or_else(|| given_result(s, &ty));
                 if !matches!(gives, Ty::Num | Ty::Text | Ty::Tuple(_) | Ty::Fn(..)) {
                     steps.push(e);
                     return Ok((steps, None));
@@ -1026,7 +1030,11 @@ impl<'a> Elab<'a> {
             });
         }
         if gives_fn(&e).is_some() {
-            return Err(super::flow::mismatch(&says_fn(&e), &self.takes(&ss.at(*i + 1)[0])));
+            let takes = self.takes(&ss.at(*i + 1)[0]);
+            return Err(match &e {
+                Pipe::Apply(a) if a.unfilled() => format!("{}, where {takes} (the program starts with no previous output)", says_fn(&e)),
+                e => super::flow::mismatch(&says_fn(e), &takes),
+            });
         }
         // The next step takes the value as any step takes its input, or gives its own.
         steps.push(e);
@@ -1034,11 +1042,15 @@ impl<'a> Elab<'a> {
         Ok((steps, None))
     }
 
-    /// Whether the step `x` gives no value: an assignment, or a call of `print` or `assert`.
-    fn no_value(&self, x: &Syn) -> bool {
+    /// Whether the step `x` gives no value: an assignment, or a call of a function without a
+    /// result (`print`, `assert`, a `def` whose body gives none).
+    pub(crate) fn no_value(&self, x: &Syn) -> bool {
+        let silent = |n: &str| self.param(n).is_none() && !self.value_var(n) && self.fn_var(n).is_none() && get(n).or_else(|| self.defs.get(n).map(|d| &d.sig)).is_some_and(|s| s.gives_nothing());
         match &x.node {
             Node::Assign(Lhs::Name(n) | Lhs::Typed(n, _), _) => self.param(n).is_none(),
-            Node::Paren(_) => x.head_name().is_some_and(|n| get(n).is_some_and(|s| s.gives_nothing())),
+            Node::Assign(Lhs::Names(_), _) => true,
+            Node::Name(n) => silent(n),
+            Node::Paren(_) => x.head_name().is_some_and(silent),
             _ => false,
         }
     }
@@ -1179,6 +1191,10 @@ impl<'a> Elab<'a> {
             let p = self.call_of(n, Vec::new(), None)?;
             return Ok(self.lone(p, &self.sig_named(n)));
         }
+        if let Some(d) = self.defs.get(n).filter(|d| d.sig.gives_nothing()) {
+            let s = d.sig.clone();
+            return self.no_result(n, &s, Vec::new());
+        }
         if let Some(d) = self.defs.get(n) {
             if !d.params.is_empty() {
                 let s = self.sig_named(n);
@@ -1208,6 +1224,9 @@ impl<'a> Elab<'a> {
             let (call, written) = (Pipe::App(Fun::Builtin(b), vec![Pipe::Var(Slot::Given(0))].into()), Pipe::App(Fun::Builtin(b), Vec::new().into()));
             return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written, arity: 1, on_set: false }, holes: vec![s.last.clone().unwrap()], takes_input: false, result: s.result.clone(), feed: Default::default(), checked: Default::default() })));
         }
+        if let Some(s) = get(n).filter(|s| s.gives_nothing()) {
+            return self.no_result(n, s, Vec::new());
+        }
         if let Some(s) = get(n).filter(|s| !s.is_number() && !s.is_text() && !s.from_text()) {
             if s.required()
                 && let Some(p) = self.bare_partial(n, s, true)?
@@ -1220,6 +1239,42 @@ impl<'a> Elab<'a> {
             }
         }
         bare(n)
+    }
+
+    /// A call of the built-in `n` (signature `s`) without a result with the arguments `args`
+    /// written: the previous step's output fills its last parameter where it is not written (a
+    /// `TYPE...` one where none is written); without a previous step's output, or where it
+    /// still lacks others, its function value.
+    fn no_result(&mut self, n: &str, s: &Sig, args: Vec<Pipe>) -> Result<Pipe, String> {
+        let builtin = super::names::builtin(n);
+        let call = |e: &mut Self, args: Vec<Pipe>| match builtin {
+            Some(b) => Ok(Pipe::App(Fun::Builtin(b), args.into())),
+            None => {
+                e.used.push(n.to_string());
+                e.call_of(n, args.into_iter().map(Arg::Pipe).collect(), None)
+            }
+        };
+        // A def's signature has its last parameter apart; a built-in's has it among the others.
+        let all: Vec<Param> = s.params.iter().chain(&s.last).cloned().collect();
+        let many = all.last().is_some_and(|p| p.rep == Rep::Many);
+        let left = all.len().saturating_sub(args.len());
+        if many && !args.is_empty() || left == 0 {
+            return call(self, args);
+        }
+        if !self.input && args.is_empty() {
+            let f = call(self, Vec::new())?;
+            return Ok(Pipe::FnValue(Arc::new(f)));
+        }
+        if left == 1 && self.input {
+            return call(self, args);
+        }
+        let mut view = s.clone();
+        view.params = all;
+        view.last = view.params.pop();
+        let written = args.len();
+        let args = args.into_iter().map(Arg::Pipe).chain((written..view.params.len()).map(|_| Arg::Hole)).collect();
+        let f = if builtin.is_some() { s.full() } else { n.to_string() };
+        self.partial(&f, &view, args, builtin.is_some())
     }
 
     /// The step `p`, a function `s` that takes only its input: where the step has none, its
@@ -1286,6 +1341,7 @@ impl<'a> Elab<'a> {
                 Some(s) if !s.params.is_empty() => self.call(s, &mut c)?,
                 Some(s) if args_follow => {
                     let Some(input) = self.last_arg(s.last.as_ref().map(|l| &l.ty), &mut c, false)? else { return Err(format!("{n} takes {}: {s}", s.arity())) };
+                    written_value(&input, n, s)?;
                     explicit(input, construct(n, Vec::new()).ok_or_else(|| unimplemented(s))?)
                 }
                 _ => return self.paren_pipe(x.paren().unwrap()),
@@ -1419,7 +1475,7 @@ impl<'a> Elab<'a> {
         if let Node::Name(n) = &x.node
             && ss.at(0).len() == 1
             && !self.input
-            && let Some(s) = self.bare_fn(n).filter(|s| matches!(s.result, Ty::Num | Ty::Text) && s.last.is_some())
+            && let Some(s) = self.bare_fn(n).filter(|s| matches!(s.result.inner(), Ty::Num | Ty::Text) && s.last.is_some())
         {
             let f = match get(n) {
                 Some(_) => Pipe::App(Fun::Builtin(super::names::builtin(n).unwrap()), Vec::new().into()),
@@ -1774,6 +1830,20 @@ impl<'a> Elab<'a> {
     /// The arguments of a call of the list function `s` after its name, as its parameters
     /// read them.
     fn call(&mut self, s: &'static Sig, c: &mut Items) -> Result<Pipe, String> {
+        if s.gives_nothing() {
+            let mut view = s.clone();
+            let written = c.items.len() - c.k;
+            if written < view.params.len() && view.params.iter().all(|p| p.rep == Rep::One) {
+                view.params.truncate(written);
+            }
+            let args = self.args(&view, c)?;
+            let args = args.into_iter().flat_map(|a| match a {
+                Arg::Num(e) | Arg::Pipe(e) => vec![e],
+                Arg::Pipes(ps) => ps,
+                Arg::Hole => vec![],
+            }).collect();
+            return self.no_result(&s.full(), s, args);
+        }
         self.open_args = (s.last.is_some() && !s.gives_nothing()).then_some(false);
         let args = self.args(s, c)?;
         if args.iter().any(|a| matches!(a, Arg::Hole)) {
@@ -1785,7 +1855,10 @@ impl<'a> Elab<'a> {
         }
         let p = construct(&s.full(), args).ok_or_else(|| unimplemented(s))?;
         Ok(match input {
-            Some(i) => written_last(i, p),
+            Some(i) => {
+                written_value(&i, &s.name, s)?;
+                written_last(i, p)
+            }
             None => p,
         })
     }
@@ -1839,6 +1912,13 @@ impl<'a> Elab<'a> {
                 args.push(if p.ty.is_step() { Arg::Pipe(q) } else { Arg::Num(q) });
                 continue;
             }
+            if matches!(p.ty, Ty::Fn(..))
+                && p.ty.is_expr()
+                && let Some(n) = c.peek().and_then(Syn::name)
+                && let Some(have) = self.lacking_fn(n).filter(|have| !have.fits(&p.ty))
+            {
+                return Err(format!("{}; {n} is {have}", whose()));
+            }
             if whole_value && !c.at_close() {
                 let q = self.stage_next(c)?;
                 let have = self.stage_ty(&q);
@@ -1862,9 +1942,6 @@ impl<'a> Elab<'a> {
                     while !c.at_close() {
                         xs.push(self.any_arg(c)?);
                     }
-                    if xs.is_empty() {
-                        return Err(arity());
-                    }
                     Arg::Pipes(xs)
                 }
                 (_, Rep::One) if c.at_close() => return Err(arity()),
@@ -1875,9 +1952,6 @@ impl<'a> Elab<'a> {
                     let mut out = Vec::new();
                     while !c.at_close() {
                         out.push(self.stage_next(c)?);
-                    }
-                    if out.is_empty() {
-                        return Err(arity());
                     }
                     Arg::Pipes(out)
                 }
@@ -1933,7 +2007,7 @@ impl<'a> Elab<'a> {
                 if s.result == Ty::Text {
                     return Ok(Pipe::App(Fun::Builtin(super::names::builtin(n).expect("a function that gives a text is built in")), Vec::new().into()));
                 }
-                return if s.result == Ty::Num { self.expr(x) } else { self.stage(x) };
+                return if *s.result.inner() == Ty::Num { self.expr(x) } else { self.stage(x) };
             }
             if let Some(f) = self.function_value(n) {
                 return Ok(f);
@@ -1971,6 +2045,9 @@ impl<'a> Elab<'a> {
             });
         }
         self.input = input;
+        if c.at_close() && !input && s.last.is_some() {
+            return self.partial(&s.full(), s, args, true);
+        }
         let e = construct(f, args).ok_or_else(|| unimplemented(s))?;
         if !c.at_close() {
             let input = s.last.as_ref().expect("a number function has an input");
@@ -2043,18 +2120,13 @@ impl<'a> Elab<'a> {
                 _ => Ok(Pipe::Var(Slot::Local(n.into(), Holds::Fn(t)))),
             };
         }
-        if !self.input
-            && let Some(s) = self.bare_fn(n).filter(|s| s.result == Ty::Num && s.last.is_some())
-        {
-            return Err(super::flow::no_input(n, &s));
+        if let Some(p) = self.number_value(n)? {
+            return Ok(p);
         }
         if self.number_def(n) && (self.defs[n].params.is_empty() || self.lacks_last(n)) {
             self.used.push(n.into());
             let def = self.defs[n].def.clone().unwrap();
             return Ok(Call::bare(&def));
-        }
-        if self.number_def(n) {
-            return Err(format!("{n} needs parentheses: ({n} ...); {}", self.sig_named(n)));
         }
         if self.defs.get(n).is_some_and(|d| d.run) {
             return Err(format!("{n} gives a list, not a number: {}; an expression reads variables and number functions", self.sig_named(n)));
@@ -2063,6 +2135,45 @@ impl<'a> Elab<'a> {
             return Err(format!("{n} holds {t}, not a number: read a position with (tuple.index i {n})"));
         }
         name_expr(n)
+    }
+
+    /// The type of the function value of `n` written alone where a function is taken, for a
+    /// function `n` names that lacks parameters before its last.
+    fn lacking_fn(&self, n: &str) -> Option<Ty> {
+        if self.param(n).is_some() || self.fn_var(n).is_some() || self.value_var(n) {
+            return None;
+        }
+        let s = match get(n) {
+            Some(s) => s,
+            None => self.defs.get(n).map(|d| &d.sig)?,
+        };
+        (s.required() && s.last.is_some()).then(|| super::flow::fn_type(s))
+    }
+
+    /// The function value the function `n` that gives a number is where it is written alone and
+    /// cannot be applied: it lacks other parameters, or the step has no previous step's output,
+    /// whose last parameter the previous step's output fills where there is one; `None` where
+    /// it is applied, or `n` names no such function.
+    fn number_value(&mut self, n: &str) -> Result<Option<Pipe>, String> {
+        let (s, builtin) = match get(n) {
+            Some(s) if (s.is_number() || s.gives_var()) && s.last.is_some() => (s, true),
+            Some(_) => return Ok(None),
+            None if self.number_def(n) => (self.sig_named(n), false),
+            None => return Ok(None),
+        };
+        let lacks = match builtin {
+            true => s.required(),
+            false => !(self.defs[n].params.is_empty() || self.lacks_last(n)),
+        };
+        if self.input && !lacks || s.last.is_none() {
+            return Ok(None);
+        }
+        let full = match builtin {
+            true => s.full(),
+            false => n.to_string(),
+        };
+        let args = s.params.iter().map(|_| Arg::Hole).collect();
+        self.partial(&full, s, args, builtin).map(Some)
     }
 
     /// Parentheses in an expression: a function value applied to a list, a call of a number
@@ -2114,7 +2225,7 @@ impl<'a> Elab<'a> {
                 let input = self.value_item(&st.items[1], &a)?;
                 return Ok(number_seq(input, f));
             }
-            if let Some(s) = get(k).filter(|s| s.is_number() && (st.items.len() > 1 || !s.params.is_empty())) {
+            if let Some(s) = get(k).filter(|s| (s.is_number() || s.gives_var() && s.last.is_some()) && (st.items.len() > 1 || !s.params.is_empty())) {
                 let mut c = Items::of(x);
                 let e = self.number_call(s, &mut c)?;
                 self.close(&c)?;
@@ -2160,6 +2271,17 @@ impl<'a> Elab<'a> {
         let defs = self.defs;
         let d = &defs[n];
         let sig = self.sig_named(n);
+        if sig.gives_nothing() {
+            let all: Vec<Param> = sig.params.iter().chain(&sig.last).cloned().collect();
+            let mut view = def_sig(n, &all[..(c.items.len() - c.k).min(all.len())]);
+            view.last = None;
+            let args = self.args(&view, c)?.into_iter().flat_map(|a| match a {
+                Arg::Num(e) | Arg::Pipe(e) => vec![e],
+                Arg::Pipes(ps) => ps,
+                Arg::Hole => vec![],
+            }).collect();
+            return self.no_result(n, sig, args);
+        }
         // `(main NAME)` reads NAME as a list variable, also one nothing binds, for the checks to
         // report.
         if let (Some(_), true, Some(Syn { node: Node::Name(g), .. })) = (&d.input, d.params.is_empty(), c.peek())
@@ -2197,7 +2319,10 @@ impl<'a> Elab<'a> {
         let step = d.def.as_ref().is_none_or(|d| d.step());
         match input {
             _ if d.def.as_ref().is_some_and(|d| d.value.is_some()) => Err(format!("{n} gives a number, not a list: {sig}; a step calls a function that gives a list")),
-            Some(i) if step => Ok(written_last(i, call)),
+            Some(i) if step => {
+                written_value(&i, n, sig)?;
+                Ok(written_last(i, call))
+            }
             Some(_) => Err(format!("{n} takes {}: {sig}", sig.arity())),
             None => Ok(call),
         }
@@ -2225,9 +2350,25 @@ impl<'a> Elab<'a> {
             true => self.last_arg(sig.last.as_ref().map(|l| &l.ty), c, !d.params.is_empty())?,
             false => None,
         };
+        if !self.input && sig.last.is_some() && if step { input.is_none() } else { last_left } {
+            return self.partial(n, sig, args, false);
+        }
         self.used.push(n.to_string());
         let Pipe::App(f, args) = self.call_of(n, args, None)? else { unreachable!("a function whose body is an expression is a def") };
         Ok(Pipe::App(f, args.iter().cloned().chain(input).collect()))
+    }
+}
+
+/// What a call of `s` gives on a value of type `ty` fed to its last parameter: its result, or
+/// for a result of the type variable that parameter is or holds the value's type.
+fn given_result(s: &Sig, ty: &Ty) -> Ty {
+    let last = s.last.as_ref().map(|i| match &i.ty {
+        Ty::Opt(x) => (**x).clone(),
+        t => t.clone(),
+    });
+    match (&s.result, last) {
+        (Ty::Var(k), Some(Ty::Var(j))) if *k == j => ty.clone(),
+        (r, _) => r.clone(),
     }
 }
 
@@ -2269,6 +2410,7 @@ pub(crate) fn shown_fn(p: &Pipe) -> Option<Ty> {
 pub(crate) fn says_fn(p: &Pipe) -> String {
     match p {
         Pipe::Seq(ps) => ps.iter().rev().find(|q| !super::ast::passes_on(q)).map_or_else(String::new, says_fn),
+        Pipe::Apply(a) if a.unfilled() => format!("{} gives {} here", a.name(), a.gives()),
         Pipe::Apply(a) if a.holes.len() > usize::from(a.takes_input) => format!("{} {}, so it gives {}", a.name(), a.got(), a.gives()),
         p => format!("{} gives {}", stage(p), gives_fn(p).map_or_else(String::new, |t| t.to_string())),
     }
@@ -2340,6 +2482,20 @@ pub(crate) fn written_last(input: Pipe, p: Pipe) -> Pipe {
         return explicit(input, p);
     }
     Pipe::App(f.clone(), args.iter().cloned().chain([input]).collect::<Vec<_>>().into())
+}
+
+/// An error where `p`, written as the last parameter of `f` (signature `s`), gives no value.
+fn written_value(p: &Pipe, f: &str, s: &Sig) -> Result<(), String> {
+    let takes = || s.last.as_ref().map_or_else(String::new, |i| i.to_string());
+    if let Pipe::FnValue(g) = p
+        && let Some(n) = super::ast::no_value_of(g)
+    {
+        return Err(format!("{n} is a function value only an any position takes, where {f} takes {}", takes()));
+    }
+    match super::ast::no_value_of(p) {
+        Some(g) => Err(format!("{g} gives no value, where {f} takes {}", takes())),
+        None => Ok(()),
+    }
 }
 
 /// The error for a function that gives a text written as a step.

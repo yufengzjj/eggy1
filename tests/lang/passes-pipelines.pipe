@@ -32,7 +32,7 @@
 
 # ---
 (import "mba")
-(def (mba.polish_steps) (if (mixed main) reprint id))
+(def (mba.polish_steps) (if (else 0 (mixed main)) reprint id))
 
 # ---
 (import "mba")
@@ -166,23 +166,23 @@ mba.keep = 1
 (import "mba")
 (def (mba.prepass_steps) rewrite | time_limit = 100)
 
-# expect warning: prepass_steps: time_limit = 100 ends its sequence and changes nothing
+# expect warning: prepass_steps: variable time_limit is bound and never read
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) rewrite | (if (mixed main) time_limit = 100 id) | (relate relate_lims memo_key rewrite))
+(def (mba.prepass_steps) rewrite | (if (else 0 (mixed main)) time_limit = 100 id) | (relate relate_lims memo_key rewrite))
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) rewrite | (scope (rewrites = (counter 8 rewrites) | use_relate = 0)) | use_lowbits = 0 | (lowbits lowbits_lims))
 
-# expect warning: prepass_steps: use_relate = 0 ends its sequence and changes nothing
+# expect warning: prepass_steps: variable use_relate is bound and never read
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) label/t)
 
-# expect error: label needs parentheses: (label ...); (label r:[term] g:[term]) [term]
+# expect error: expected ), found /
 
 # ---
 (import "mba")

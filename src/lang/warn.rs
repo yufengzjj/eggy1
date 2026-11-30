@@ -8,7 +8,8 @@ use super::vars::{parsing, var, var_names};
 
 impl Compiled {
     /// Parts of the pipelines that do nothing: a list variable never read in its pipeline or
-    /// bound again before any read on every path, an assignment that ends its sequence, and
+    /// bound again before any read on every path, a global variable assigned at the end of its
+    /// sequence, and
     /// one assigned again in its sequence before any read of it or any other step.
     pub fn warnings(&self) -> Vec<String> {
         self.warnings_of(&self.uses())
@@ -30,7 +31,7 @@ impl Compiled {
             let mut dead: Vec<String> = uses.dead.iter().filter(|r| !r.contains('#')).cloned().collect();
             dead.dedup();
             out.extend(dead.iter().map(|r| format!("{name}: {} {r} is bound again before its value is read", uses.kind(r))));
-            out.extend(uses.idle_assign.iter().map(|t| format!("{name}: {t} ends its sequence and changes nothing")));
+            out.extend(uses.idle_assign.iter().map(|t| format!("{name}: {} {t} is bound and never read", uses.kind(t))));
             out.extend(uses.reassigned.iter().map(|v| format!("{name}: {v} is assigned again before anything reads it")));
             out.extend(uses.dropping.iter().map(|v| format!("{name}: {v} does not read the previous step's output, which is dropped")));
             let params = self.defs.iter().find(|d| d.is(name)).map_or_else(Vec::new, |d| d.bound());

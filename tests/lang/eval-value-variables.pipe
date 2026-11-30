@@ -10,7 +10,7 @@
 # ---
 # An element, a text and a tuple are values a variable holds alike.
 (import "mba")
-(def (f) x = main | s = (x | show) | p = ((size x), s) | (print (size x) s p) | (parse s))
+(def (f) x = main | s = (x | show) | p = ((else 0 (size x)), s) | (print (size x) s p) | (parse s))
 (parse "x + y") | (union id (parse "x")) | f
 
 # expect stderr: 3 (x + y) (3, (x + y))
@@ -19,7 +19,7 @@
 # ---
 # A number variable reads in an expression and as a step alike.
 (import "mba")
-(def (f) n = (size main) | (print (n + 1)) | n)
+(def (f) n = (else 0 (size main)) | (print (n + 1)) | n)
 (parse "x + y") | f
 
 # expect stderr: 4
@@ -56,7 +56,7 @@ n = (ns + 1)
 # A top-level item whose value is a number defines a global variable, which a def reads.
 (import "mba")
 t = ((parse "x + y") | (union id (parse "x")))
-n = (t | main | size)
+n = (t | main | size | (else 0))
 (def (f) (n + 1))
 (print f)
 (parse "x") | f

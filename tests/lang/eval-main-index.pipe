@@ -15,10 +15,12 @@
 (import "mba")
 (parse "x") | t = id | (print (size (list.index 1 t)))
 
-# expect error: (size (list.index 1 t)) is none: it was given the element of an empty list
+# expect stderr: none
+# expect value: (Var "x")
 
 # ---
 (import "mba")
 (parse "x") | t = id | (print (size (list.index inf t)))
 
-# expect error: (size (list.index inf t)) is none: it was given the element of an empty list
+# expect stderr: none
+# expect value: (Var "x")

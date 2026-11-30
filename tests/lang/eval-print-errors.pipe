@@ -1,7 +1,7 @@
 # A failing assert ends the run with its message, also past the time limit; malformed print and assert calls.
 (import "mba")
 x3 = (parse "x + 253")
-x3 | main | (assert (size > 3) "not \"big\" \\ (#)") | rewrite
+x3 | main | (assert ((else 0 size) > 3) "not \"big\" \\ (#)") | rewrite
 
 # expect error: not "big" \ (#)
 
@@ -16,7 +16,7 @@ x3 | main | time_limit = 0 | (assert 0 "past the limit too")
 (import "mba")
 (parse "x") | main | (assert 1)
 
-# expect error: assert takes 2 arguments: (assert c:num msg:text)
+# expect error: assert takes msg:text; here it gets term?: (assert c:num msg:text)
 
 # ---
 (import "mba")
@@ -28,7 +28,8 @@ x3 | main | time_limit = 0 | (assert 0 "past the limit too")
 (import "mba")
 (parse "x") | main | (print)
 
-# expect error: print takes 1 or more arguments: (print x:any...)
+# expect stderr: x
+# expect value: (Var "x")
 
 # ---
 (import "mba")

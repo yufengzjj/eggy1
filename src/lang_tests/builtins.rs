@@ -50,7 +50,7 @@ fn declarations() {
         ("# a
 (extern @timed (+ a:num b:num) num)", "an operator takes"),
         ("# a\n(extern @pipe (x g:[term]) [term])", "unknown attribute"),
-        ("# a\n(extern (x g:[term]))", "a function without a result has no last parameter for the previous step's output"),
+        ("# a\n(extern (x g:[term]))", "a function without a result takes numbers, texts and any"),
         ("# a
 (extern (+ a:num g:[term]) num)", "an operator takes"),
         ("# a

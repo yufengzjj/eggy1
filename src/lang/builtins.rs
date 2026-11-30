@@ -95,7 +95,7 @@ fn one(text: &str) -> Result<Sig, String> {
     let sig = |params, input, result| Sig { name: name.clone(), params, last: input, result, timed, eq, doc: String::new(), module: String::new() };
     let Some(result) = result else {
         if params.iter().any(|p| !matches!(p.ty, Ty::Num | Ty::Text | Ty::Any)) {
-            return Err(format!("{name}: a function without a result has no last parameter for the previous step's output"));
+            return Err(format!("{name}: a function without a result takes numbers, texts and any"));
         }
         return Ok(sig(params, None, Ty::Nothing));
     };
@@ -382,6 +382,10 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
             let r = env.list_of(&a[0], x);
             (!matches!(r, Value::None) && r.same(x)) as u64
         })),
+        ("pipe.else", Impl::owned(|a, x, env| match x {
+            Value::None => Ok(env.list_of(&a[0], &Value::None)),
+            x => Ok(x),
+        })),
         ("list.filter", Impl::owned(|a, l, env| Ok(Value::List(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
         ("list.empty", Impl::owned(|_, _, _| Ok(Value::List(Vec::new())))),
         ("list.distinct", Impl::owned(|_, l, _| Ok(Value::List(distinct(l.into_elems()))))),
@@ -476,6 +480,9 @@ fn union(ps: &Args, set: Value, env: &Env) -> Steps {
 }
 
 fn first(ps: &Args, set: Value, env: &Env) -> Steps {
+    if ps.is_empty() {
+        return Ok(Value::List(Vec::new()));
+    }
     for i in 0..ps.len() {
         let out = run_arg(ps, i, set.clone(), env)?;
         let (o, s) = (out.elems(), set.elems());
@@ -490,7 +497,13 @@ fn assert(args: &Args, set: Value, env: &Env) -> Steps {
     if env.value(&args[0], &set) != 0 {
         return Ok(set);
     }
-    Err(Error(env.text_of(&args[1], &set)?))
+    Err(Error(match args.get(1) {
+        Some(m) => env.text_of(m, &set)?,
+        None => match &set {
+            Value::Text(t) => t.clone(),
+            v => shown(v, None),
+        },
+    }))
 }
 
 fn print(args: &Args, set: Value, env: &Env) -> Steps {
@@ -506,13 +519,13 @@ fn print(args: &Args, set: Value, env: &Env) -> Steps {
             Pipe::Var(Slot::Local(g, Holds::Value)) => shown(&env.reg(g), None),
             a if let Some(t) = super::elab::shown_fn(a) => t.to_string(),
             a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?, super::ast::value_ty(a).as_ref()),
-            s => match step(s, set.clone(), env)? {
-                Value::None if super::flow::is_expr(s) => return Err(super::eval::none(s)),
-                v => shown(&v, None),
-            },
+            s => shown(&step(s, set.clone(), env)?, None),
         })
     };
-    let shown = args.iter().map(show).collect::<Result<Vec<_>, _>>()?;
+    let shown = match args.is_empty() {
+        true => vec![shown(&set, None)],
+        false => args.iter().map(show).collect::<Result<Vec<_>, _>>()?,
+    };
     super::eval::failed().map_or(Ok(()), Err)?;
     let line = shown.join(" ");
     #[cfg(test)]

@@ -34,7 +34,10 @@ pub(crate) fn value(toks: &[Tok]) -> Result<Syn<'_>, String> {
 pub(crate) fn definition<'t>(toks: &'t [Tok], s: &str) -> Result<DefItem<'t>, String> {
     let mut r = Reader { toks, at: 0 };
     let head = r.head(s)?;
-    let body = r.pipeline()?;
+    let body = match r.toks.get(r.at) {
+        Some(Tok::Close) => None,
+        _ => Some(r.pipeline()?),
+    };
     r.expect(Tok::Close, ")")?;
     r.end()?;
     Ok(DefItem { head, body })
@@ -608,7 +611,8 @@ mod tests {
             if it.starts_with("(def") {
                 let d = definition(&toks, &it).unwrap();
                 PARAMS.with(|p| *p.borrow_mut() = d.head.params.clone());
-                last.insert(crate::lang::names::defined(&d.head.name).unwrap(), written(&d.body));
+                let body = d.body.as_ref().map_or_else(|| steps(std::iter::empty()), written);
+                last.insert(crate::lang::names::defined(&d.head.name).unwrap(), body);
                 PARAMS.with(|p| p.borrow_mut().clear());
             } else if !it.starts_with("(import") {
                 let p = statement(&toks).unwrap();

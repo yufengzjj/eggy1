@@ -267,10 +267,10 @@ minimal_max_size_8bit = 5
 
 # p, timed as n/run, taken only when it makes the first element smaller, then with origin n
 # and counted in n/won and n/gain.
-(def (smaller n:text p:[term]->[term]) (tag n (old = id | p | (if ((any 1) && (size main) < (size (main old))) id old))))
+(def (smaller n:text p:[term]->[term]) (tag n (old = id | p | (if ((else inf (size main)) < (else inf (size (main old)))) id old))))
 
 # p repeated while it makes the first element smaller, at most n times.
-(def (repeat_smaller n:num p:[term]->[term]) (if (n > 0) (old = id | p | (if ((any 1) && (size main) < (size (main old))) (repeat_smaller (n - 1) p) id)) id))
+(def (repeat_smaller n:num p:[term]->[term]) (if (n > 0) (old = id | p | (if ((else inf (size main)) < (else inf (size (main old)))) (repeat_smaller (n - 1) p) id)) id))
 
 # The bits of the number `used` gives: `clustered`, `wide_blocks`.
 (def (clustered_bit u:num) u - u / 2 * 2)
@@ -295,14 +295,14 @@ minimal_max_size_8bit = 5
 # constants into bitwise operations; `seen` after each pre-pass and extraction.
 (def (first_round rebuilt:[term]->[term] seen:[term]->[term])
   r = rebuilt
-  | (if ((opaque main) && (size (main r)) > tiny_size)
+  | (if ((else 0 (opaque main)) && (else 0 (size (main r))) > tiny_size)
       ((union id (r | seen)) | distinct | (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "first")) | seen)
-      (retry (rerun_input && (mixed main) && !(prove_minimal && (minimal minimal_lims)))
+      (retry (rerun_input && (else 0 (mixed main)) && !(prove_minimal && (minimal minimal_lims)))
         (r | seen | (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "first")) | seen)
         ((union id (r | seen)) | distinct | (egglog "rerun_input") | seen))))
 
 # The list with the term of `low` put first where it is strictly smaller than the first.
-(def (smallest_first low:[term] g:[term]) g | (union (low | (filter ((any 1 g) && size < (size (main g))))) id))
+(def (smallest_first low:[term] g:[term]) g | (union (low | (filter (size < (else 0 (size (main g)))))) id))
 
 # The rounds of `pipeline`: the restart rounds while the extraction changes, extra ones
 # while the pre-pass (`rebuilt`) still rebuilds it, polish, all keeping the smallest form seen
@@ -384,10 +384,11 @@ minimal_max_size_8bit = 5
 # nothing: `poly_mba` without products of non-constant factors, `lowbits` without those,
 # shifts and bitwise operations with a constant operand, and `small_blocks` with more than
 # 3 products and no shift.
-(def @inline (gates)
-  use_poly_mba = use_poly_mba && (mul main) > 0
-  | use_lowbits = use_lowbits && ((mul main) > 0 || (shift main) > 0 || (bitconst main) > 0)
-  | use_small_blocks = use_small_blocks && !((mul main) >= 4 && (shift main) < 1))
+(def @inline (gates g:[term])
+  g
+  | use_poly_mba = use_poly_mba && (else 0 (mul (main g))) > 0
+  | use_lowbits = use_lowbits && ((else 0 (mul (main g))) > 0 || (else 0 (shift (main g))) > 0 || (else 0 (bitconst (main g))) > 0)
+  | use_small_blocks = use_small_blocks && !((else 0 (mul (main g))) >= 4 && (else 0 (shift (main g))) < 1))
 
 # The pre-pass (`prepass`), on one run (`scope`). List variables: `t0` the input, `t` with
 # low bits and shifts rewritten, `r` the first rebuild, `n` the rebuild without `wide_blocks`
@@ -423,13 +424,13 @@ minimal_max_size_8bit = 5
             # beside the first rebuild made the rules finish worse as often as better.
             (cand pre_no_wide "no_wide"
               (if (wide_bit used_r)
-                (t | (use_wide_blocks = 0 | rebuild_main) | n = id | (filter (size < (size (main r)))))
+                (t | (use_wide_blocks = 0 | rebuild_main) | n = id | (filter (size < (else 0 (size (main r))))))
                 empty))
             (cand 1 "no_wide_abstracted"
               (n
               | (use_wide_blocks = 0 | (union (over_const_bitwise (rebuild rewrite)) (over_shared_bitwise (rebuild rewrite))))
-              | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4))))
-            (cand pre_split_bits "split_bits" (if (fits_split main) ((split_bits split_lims (rebuild rewrite)) | (filter !(same (main r)))) empty))
+              | (filter (size < (else 0 (size (main r))) && size <= (else 0 (size (main n))) * 3 / 4))))
+            (cand pre_split_bits "split_bits" (if (else 0 (fits_split main)) ((split_bits split_lims (rebuild rewrite)) | (filter !(same (main r)))) empty))
             (cand pre_halve_first "halve_first" ((halve rewrite) | (filter !(same (main r))) | rebuild_plain))
             (cand pre_over_products "over_products" ((over_products lowbits_lims (rebuild rewrite)) | (filter !(same (main r))))))
         | distinct | (finish rewrite) | f = id
@@ -438,14 +439,14 @@ minimal_max_size_8bit = 5
         | a = (r
             | (union
                 (cand pre_over_const_bitwise "over_const_bitwise"
-                  ((over_const_bitwise (rebuild rewrite)) | (filter !(same (main r))) | (finish rewrite) | (filter (size <= (size (main f)) * 3 / 4))))
+                  ((over_const_bitwise (rebuild rewrite)) | (filter !(same (main r))) | (finish rewrite) | (filter (size <= (else 0 (size (main f))) * 3 / 4))))
                 (cand pre_over_shared_bitwise "over_shared_bitwise"
-                  ((over_shared_bitwise (rebuild rewrite)) | (filter !(same (main r))) | (finish rewrite) | (filter (size <= (size (main f)) * 3 / 4))))))
+                  ((over_shared_bitwise (rebuild rewrite)) | (filter !(same (main r))) | (finish rewrite) | (filter (size <= (else 0 (size (main f))) * 3 / 4))))))
         # Halving the whole input can give semi-linear regions that are slow to search.
         | h = (r
             | (cand pre_halve_input "halve_input"
                 (semi_leaves = 2
-                 | (if (tiny main) empty (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain))))
+                 | (if (else 1 (tiny main)) empty (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain))))
             | (finish rewrite))
         | (union id a h) | distinct))
     | b | (label b)
@@ -455,7 +456,7 @@ minimal_max_size_8bit = 5
     | (cand pre_unclustered "unclustered"
         (if (((clustered_bit used_r) || (clustered_bit used_b)) && after + unclustered_after >= before)
           (t
-           | (if !(replaceable tfunc_lims main)
+           | (if !(else 0 (replaceable tfunc_lims main))
                (relate_leaves = unclustered_relate_leaves
                 | relate_parts = 0
                 | rewrites = (counter unclustered_rewrites rewrites)
@@ -467,9 +468,9 @@ minimal_max_size_8bit = 5
     # An equal-size one can take the extraction from the first rebuild with nothing gained.
     | (label b) | u = id | (b | (best keep id)) | m = id
     | (union
-        (u | (filter (size < (size (main m)))))
+        (u | (filter (size < (else 0 (size (main m))))))
         m
-        (u | (filter (size > (size (main m)) && size < (size (main t0))))))
+        (u | (filter (size > (else inf (size (main m))) && size < (else 0 (size (main t0)))))))
     | distinct | (pre_done t0)
     # The input's form where the pre-pass gives it back.
     | (if (same (main t0) main) ((union (t0 | main) id) | distinct) id))))
@@ -515,8 +516,8 @@ minimal_max_size_8bit = 5
 # Otherwise the semi-linear rebuild, or the smallest rebuild from its values, kept when
 # smaller than the region.
 (def @inline (region_steps wide_term:[term]->[term] g:[term])
-  g | (if (no_leaves main) empty
-    (if (wide region_lims main)
+  g | (if (else 1 (no_leaves main)) empty
+    (if (else 0 (wide region_lims main))
       (in = id
        | d = (if use_drop_unused (drop_unused region_lims rewrite) empty)
        | c = (clustered wide_lims use_clustered rewrite)
@@ -527,14 +528,14 @@ minimal_max_size_8bit = 5
                  | (first (if use_peel (peel wide_lims simba_steps) empty) (c | (if use_peel_clustered (peel_clustered wide_lims simba_steps) empty)))
                  | (filter !(same (main in))))))))
       (in = id
-       | (if (const_bitwise main)
+       | (if (else 0 (const_bitwise main))
            (best 1 (if use_semi_linear (semi_linear semi_lims semi_switches bit_split_budget rewrite) empty))
            (best 1
              (if use_rebuild_values (rebuild_values linear_lims) empty)
              (if use_common_multiple (common_multiple linear_lims) empty)
              (if use_related_leaves (related_leaves linear_lims) empty)
              wide_term))
-       | (filter (size < (size (main in))))))))
+       | (filter (size < (else 0 (size (main in)))))))))
 
 # The rebuild of one linear region, the `simba` pass, with `one_wide_term` among the
 # rebuilds from its values.
