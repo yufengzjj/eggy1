@@ -59,33 +59,31 @@ prepass=(scope
               (n
               | (use_wide_blocks = 0
                 | (union
-                    (over_const_bitwise (rebuild use_cluster_regions use_clustered rewrite))
-                    (over_shared_bitwise (rebuild use_cluster_regions use_clustered rewrite))))
+                    (over_const_bitwise (rebuild rewrite))
+                    (over_shared_bitwise (rebuild rewrite))))
               | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4))))
             (cand pre_split_bits "split_bits"
               (if (fits_split main)
-                ((split_bits (rebuild use_cluster_regions use_clustered rewrite))
-                | (filter !(same (main r))))
+                ((split_bits (rebuild rewrite)) | (filter !(same (main r))))
                 empty))
             (cand pre_halve_first "halve_first"
               ((halve rewrite) | (filter !(same (main r))) | rebuild_plain))
             (cand pre_over_products "over_products"
-              ((over_products (rebuild use_cluster_regions use_clustered rewrite))
-              | (filter !(same (main r))))))
+              ((over_products (rebuild rewrite)) | (filter !(same (main r))))))
         | distinct
-        | (finish finish_switches rewrite)
+        | (finish rewrite)
         | f = id
         | a = (r
             | (union
                 (cand pre_over_const_bitwise "over_const_bitwise"
-                  ((over_const_bitwise (rebuild use_cluster_regions use_clustered rewrite))
+                  ((over_const_bitwise (rebuild rewrite))
                   | (filter !(same (main r)))
-                  | (finish finish_switches rewrite)
+                  | (finish rewrite)
                   | (filter (size <= (size (main f)) * 3 / 4))))
                 (cand pre_over_shared_bitwise "over_shared_bitwise"
-                  ((over_shared_bitwise (rebuild use_cluster_regions use_clustered rewrite))
+                  ((over_shared_bitwise (rebuild rewrite))
                   | (filter !(same (main r)))
-                  | (finish finish_switches rewrite)
+                  | (finish rewrite)
                   | (filter (size <= (size (main f)) * 3 / 4))))))
         | h = (r
             | (cand pre_halve_input "halve_input"
@@ -93,7 +91,7 @@ prepass=(scope
                 | (if (tiny main)
                     empty
                     (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain))))
-            | (finish finish_switches rewrite))
+            | (finish rewrite))
         | (union id a h)
         | distinct))
   | b
@@ -111,7 +109,7 @@ prepass=(scope
             | (if use_relate (relate memo_key rewrite) id)
             | within
             | (if use_tfunc tfunc id)
-            | (finish finish_switches rewrite)
+            | (finish rewrite)
             | drop_identities)
             empty))
         empty))

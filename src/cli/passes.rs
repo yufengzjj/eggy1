@@ -232,7 +232,7 @@ pub fn polish(names: &[&str]) -> String {
     let step = |n: &&str| {
         let call = match *n {
             "join_constants" | "join_linear" | "recombine" => format!("(polish_{n} rewrite)"),
-            "over_const_bitwise" | "over_shared_bitwise" | "over_products" | "shift_cases" => format!("(polish_{n} (rebuild use_cluster_regions use_clustered rewrite))"),
+            "over_const_bitwise" | "over_shared_bitwise" | "over_products" | "shift_cases" => format!("(polish_{n} (rebuild rewrite))"),
             _ => format!("polish_{n}"),
         };
         let run = format!("{call} | drop_identities");

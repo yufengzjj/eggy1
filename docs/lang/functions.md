@@ -174,7 +174,7 @@ prepass=(small_only 20)                                   # small 在 keep_if �
 ```
 (def (twice) rewrite | rewrite)
 (def @inline (lb) lowbits | (relate memo_key rewrite))
-prepass=lb | twice | (finish finish_switches rewrite)   # 即 lowbits | (relate memo_key rewrite) | twice | (finish finish_switches rewrite)
+prepass=lb | twice | (finish rewrite)   # 即 lowbits | (relate memo_key rewrite) | twice | (finish rewrite)
 
 (def (try_without p) (best 1 p (use_relate = 0 | p)))
 prepass=(try_without rewrite)                # 即 (best 1 rewrite (use_relate = 0 | rewrite))，在 try_without 的运行里

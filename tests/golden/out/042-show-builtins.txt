@@ -167,8 +167,6 @@ eggy1 --show-builtins
 (extern @timed (mba.shifted_xor t:term) term)
 # The lowbits steps for rebuilt terms only, such as cut multipliers.
 (extern @timed (mba.simplify_rebuilt t:term) term)
-# The end of a pre-pass rebuild: recombine and cut_products with sub, shifted_xor, then simplify_rebuilt, each where its switch in on is not 0.
-(extern @timed (mba.finish on:(num, num, num, num) sub:[term]->[term] t:term) term)
 # Operands 2^k*a + c of bitwise operations split into high and low parts, rebuilt by sub.
 (extern @timed (mba.halve sub:[term]->[term] t:term) term)
 # Bitwise operations with constants abstracted to variables, rebuilt by sub and put back.
@@ -181,8 +179,6 @@ eggy1 --show-builtins
 (extern @timed (mba.split_bits sub:[term]->[term] t:term) term)
 # Additions of 0 and multiplications by 1 dropped.
 (extern @timed (mba.drop_identities t:term) term)
-# One rebuild without relate: lowbits, unshift, sub, cluster_regions with its switch r and the switch c of clustered, tfunc.
-(extern @timed (mba.rebuild r:num c:num sub:[term]->[term] t:term) term)
 # p on a linear region.
 (extern @timed (mba.simba p:[term]->[term] t:term) term?)
 # One bitwise term per block of at most 3 leaves of the conjunction basis.
@@ -239,6 +235,8 @@ eggy1 --show-builtins
 (extern (mba.tiny t:term) num)
 # At most split_size nodes.
 (extern (mba.fits_split t:term) num)
+# A product selected by one bit: a factor that is 0 or 2^k.
+(extern (mba.selects t:term) num)
 # The whole term has a smaller T-function form.
 (extern (mba.replaceable t:term) num)
 # It is a linear region without leaves.
@@ -268,9 +266,10 @@ eggy1 --show-builtins
 (mba.simplify g:[term]) [term]
 (mba.memo_key) (num, num, num, num, num)
 (mba.semi_switches) (num, num, num, num, num, num, num, num, num)
-(mba.finish_switches) (num, num, num, num)
 (mba.rebuild_main g:[term]) [term]
 (mba.rebuild_plain g:[term]) [term]
+(mba.rebuild sub:[term]->[term] t:term) [term]
+(mba.finish sub:[term]->[term] t:term) term
 (mba.gates g:[term]) [term]
 (mba.region_steps wide_term:[term]->[term] g:[term]) [term]
 ==== stderr

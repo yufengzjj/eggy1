@@ -15,11 +15,6 @@ pass:
   pass/cut_products/self                                  2     <t>s
   pass/drop_identities                                   20     <t>s
   pass/drop_identities/self                              20     <t>s
-  pass/finish                                             2     <t>s
-  pass/finish/gain                                        1     <t>s
-  pass/finish/self                                        2     <t>s
-  pass/finish/smaller                                     1     <t>s
-  pass/finish/survived                                    1     <t>s
   pass/halve                                              2     <t>s
   pass/halve/self                                         2     <t>s
   pass/over_const_bitwise                                 2     <t>s

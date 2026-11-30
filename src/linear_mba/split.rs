@@ -285,7 +285,7 @@ pub(super) fn split_bits(t: T, depth: usize, budget: &std::cell::Cell<usize>, w:
     t
 }
 
-/// `sub` (`rebuild_once`) with each bitwise operation of a term and a constant (`y ^
+/// `sub` (`mba.rebuild`) with each bitwise operation of a term and a constant (`y ^
 /// 0xdeadbeef`) first replaced by a fresh variable: a region whose constants all sit in such
 /// subterms becomes linear, `(z & (u ^ ((K & p) ^ ~w))) + 2·(z & p & ~(u ^ w) & K)` is
 /// `(z & ~(u ^ w)) + (z & p & K)`.
@@ -296,7 +296,7 @@ pub(super) fn over_const_bitwise(t: &T, w: &Ctx, sub: &Sub) -> T {
     })
 }
 
-/// `sub` (`rebuild_once`) with each bitwise subterm of at least 3 nodes that occurs more
+/// `sub` (`mba.rebuild`) with each bitwise subterm of at least 3 nodes that occurs more
 /// than once first replaced by a fresh variable: the region then has fewer leaves, and a
 /// table over few leaves rebuilds exactly, `6·(t & u & A & B) - 3·(A ^ (t & ~(B & u)))` is
 /// `3·((t & u & B) - (t ^ A))` with `A = y ^ (u + w)`, `B = y ^ w`.

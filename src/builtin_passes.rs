@@ -103,6 +103,7 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("mixed", term_num(|_, m, _| crate::mixed(m.tree()) as u64)),
         ("tiny", term_num(|_, m, _| (m.size() <= limit(Limit::TinySize)) as u64)),
         ("fits_split", term_num(|_, m, _| (m.size() <= limit(Limit::SplitSize)) as u64)),
+        ("selects", term_num(|_, m, env| with_ctx(env, |w| linear_mba::selects(m.tree(), w)) as u64)),
         ("replaceable", term_num(|_, m, env| with_ctx(env, |c| crate::tfunc::replacement(m.tree(), c).is_some()) as u64)),
         ("no_leaves", term_num(|_, m, env| with_ctx(env, |w| linear_mba::leaf_count(m.tree(), w) == 0) as u64)),
         ("wide", term_num(|_, m, env| with_ctx(env, |w| linear_mba::leaf_count(m.tree(), w) > limit(Limit::MaxLeaves)) as u64)),
@@ -550,7 +551,7 @@ pub(crate) struct Fns<'a> {
     pub(crate) name: Cow<'a, str>,
     /// In order; no pass takes more than two (`poly_mba`).
     subs: [Option<Sub<'a>>; 2],
-    /// In order; no pass takes more than two (`poly_mba`, `rebuild`).
+    /// In order; no pass takes more than two (`poly_mba`).
     nums: [Option<NumArg<'a>>; 2],
     counter: Option<NumArg<'a>>,
 }

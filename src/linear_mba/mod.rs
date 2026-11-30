@@ -932,16 +932,6 @@ fn substitute_atoms(t: &T, w: &Ctx, sub: &Sub) -> T {
     }
 }
 
-/// The rebuild `simplify_linear` applies to its input, without `relate`, its regions
-/// rebuilt by `sub`, then `cluster_regions` where `regions` is not 0 (`clustered` its switch).
-pub(crate) fn rebuild_once(t: &T, w: &Ctx, sub: &Sub, regions: u64, clustered: u64) -> T {
-    let t = unshift(&crate::lowbits::simplify(t, w), w);
-    crate::tfunc::replacement(&t, w).unwrap_or_else(|| {
-        let r = sub.term(&t, w);
-        crate::tfunc::simplify(&if regions != 0 { cluster_regions(&r, w, false, sub, clustered) } else { r }, w)
-    })
-}
-
 /// The passes over one term that `crate::lang::eval` runs by name, given the function
 /// arguments of the call: each gives an equivalent term, or `None` when it does not apply
 /// (see `ALTERNATIVES`).
@@ -962,14 +952,12 @@ pub(crate) const TERM_PASSES: &[(&str, TermPass)] = &[
     ("cut_products", |t, w, f| Some(crate::lowbits::cut_products(t, w, f.sub(0)))),
     ("shifted_xor", |t, w, _| Some(crate::lowbits::shifted_xor(t, w))),
     ("simplify_rebuilt", |t, w, _| Some(crate::lowbits::simplify_rebuilt(t, w))),
-    ("finish", |t, w, f| Some(finish(t, w, f.sub(0), f.nums(0, w)))),
     ("halve", |t, w, f| Some(halve(t, w, f.sub(0)))),
     ("over_const_bitwise", |t, w, f| Some(over_const_bitwise(t, w, f.sub(0)))),
     ("over_shared_bitwise", |t, w, f| Some(over_shared_bitwise(t, w, f.sub(0)))),
     ("over_products", |t, w, f| Some(crate::lowbits::over_products(t, w, |x| f.sub(0).term(x, w)))),
     ("split_bits", |t, w, f| Some(split_in(t, w, &|x| f.sub(0).term(x, w)))),
     ("drop_identities", |t, w, _| Some(drop_identities(t, w))),
-    ("rebuild", |t, w, f| Some(rebuild_once(t, w, f.sub(0), f.num(0, w), f.num(1, w)))),
     ("simba", |t, w, f| f.sub(0).alt(t, w)),
     ("small_blocks", |t, w, _| small_blocks(t, w)),
     ("wide_blocks", |t, w, _| wide_blocks(t, w)),
@@ -1008,26 +996,14 @@ pub(crate) fn leaf_count(t: &T, w: &Ctx) -> usize {
     region_leaves(t, w).len()
 }
 
+/// Whether `t` has a product selected by one bit, a factor that is 0 or `2^k`.
+pub(crate) fn selects(t: &T, w: &Ctx) -> bool {
+    !selectors(t, w).is_empty()
+}
+
 /// Whether the linear region `t` has a bitwise operation with a constant operand.
 pub(crate) fn const_bitwise(t: &T, w: &Ctx) -> bool {
     has_const_bitwise(t, w)
-}
-
-/// Rewrites of a rebuilt candidate that would break subterms the rebuild relates if done
-/// earlier: recombined products, product factors with constants cut below trailing zeros
-/// (both rebuilt by `sub`), `shifted_xor` and `simplify_rebuilt`, each where its switch in `on`
-/// (in the order of `mba.finish_switches`) is not 0.
-fn finish(t: &T, w: &Ctx, sub: &Sub, on: [u64; 4]) -> T {
-    // Products selected by a bit are left whole for `split_bits` in the next round (Hikari).
-    let t = if on[0] != 0 && selectors(t, w).is_empty() { stats::pass("recombine", t, || recombine_regions(t, w, false, sub)) } else { t.clone() };
-    let t = if on[1] != 0 { stats::pass("cut_products", &t, || crate::lowbits::cut_products(&t, w, sub)) } else { t };
-    let t = if on[2] != 0 { stats::pass("shifted_xor", &t, || crate::lowbits::shifted_xor(&t, w)) } else { t };
-    if on[3] == 0 {
-        return t;
-    }
-    // Rebuilds can leave bits known by evaluation only (`-(A & B) & 1` with `A & B` even).
-    let low = stats::pass("simplify_rebuilt", &t, || crate::lowbits::simplify_rebuilt(&t, w));
-    if size(&low) < size(&t) { low } else { t }
 }
 
 /// `t` without additions of 0, multiplications by 1 and bitwise operations with their

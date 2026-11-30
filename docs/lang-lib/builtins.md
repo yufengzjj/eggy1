@@ -12,7 +12,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | `rewrite` | `rewrite=P` | 预处理的步骤，和几乎每个 pass 的 `sub` 参数 | 一个项的重建：`(memo "rewrite" memo_key ...)`，带缓存（第 4.2 节） |
 | `simba_steps` | `simba=P` | `(simba simba_steps)`、`poly_mba` 的线性余因子、`peel` 剩下的部分 | 线性区域的各种重建方法（第 4.3 节） |
 
-调用它们和调用别的 `def` 一样是一次**运行**（《[函数定义](../lang/functions.md)》 第 4 节）；`prepass` 对一个项是一次单独的运行（带 `trace`），`polish` 对每个元素也是。pass 在 Rust 里调用一个函数参数时，它也是一次单独的运行；参数是单项内置函数的调用时（`(rebuild use_cluster_regions use_clustered rewrite)`、函数体只是 `(memo ...)` 的 `rewrite`），直接运行它，不像一个步骤那样计入统计。
+调用它们和调用别的 `def` 一样是一次**运行**（《[函数定义](../lang/functions.md)》 第 4 节）；`prepass` 对一个项是一次单独的运行（带 `trace`），`polish` 对每个元素也是。pass 在 Rust 里调用一个函数参数时，它也是一次单独的运行，里面的步骤照常计入统计（`(rebuild rewrite)` 的 `lowbits`、`unshift`……）；参数是单项内置函数的调用时（函数体只是 `(memo ...)` 的 `rewrite`），直接运行它，不像一个步骤那样计入统计。
 
 ## 2. 内置函数的签名
 
@@ -110,11 +110,11 @@ low = (newest = id | low | (best 1 id newest))
 
 - 化简库的外部类型 `term` 是一个项及其附带的信息。**大小**是项的树节点数：每个变量、常数、运算各算 1，共享的子项按出现次数重复计算。两个项**相等**指结构完全相同：不按交换律、结合律归一，常数按值比较，不看附带信息（`Cand::same`）；`distinct`、`first`、`same` 和 `best` 的去重都用它。
 - **来源**（origin）是附带的信息：产生它的 pass、`cand` 名等；`--stats` 和 `--trace` 按它计数。改它的是 alternative、`origin`（`cand`）、`tag`（`smaller`）、`pre_done`、`prepass`、`egglog`。单项 pass 的结果继承收到的项的来源，结果没变时给回收到的对象。`prepass`、`reprint`、`egglog`、`polish`、`take_minimal` 给出的项和收到的某个元素相等时，用那个元素（连同它的信息，`cand::kept`）；这是化简库的规则，语言对结果不做这种替换。来源不影响结果：没有条件和函数读它，比较元素也不看它。
-- **去重**：语言不隐式去重，`mba.pipe` 在列表可能有相等的元素、接着又会逐个计数或把每个元素交给 `egglog` 的地方写 `| distinct`：第一轮和带原来的项重跑的那一轮里 `egglog` 之前的 `(union id (main | (prepass prepass_steps) | seen))`、预处理里 `(finish finish_switches rewrite)` 之前的那个 `union`、`(label b)` 之前的 `(union id a h)`、`pre_done` 之前的 `union`，以及预处理给回原来的项时的 `(union (t0 | main) id)`。`egglog` 自己也按文本去掉重复的根，`best` 排序前去重。
+- **去重**：语言不隐式去重，`mba.pipe` 在列表可能有相等的元素、接着又会逐个计数或把每个元素交给 `egglog` 的地方写 `| distinct`：第一轮和带原来的项重跑的那一轮里 `egglog` 之前的 `(union id (main | (prepass prepass_steps) | seen))`、预处理里 `(finish rewrite)` 之前的那个 `union`、`(label b)` 之前的 `(union id a h)`、`pre_done` 之前的 `union`，以及预处理给回原来的项时的 `(union (t0 | main) id)`。`egglog` 自己也按文本去掉重复的根，`best` 排序前去重。
 
 ## 4. 列表函数（pass）
 
-这些函数习惯上叫 pass。按声明的类型分四种：整个列表（最后一个参数是 `[term]`）、单项（`term -> term`）、alternative（`term -> term?`）、polish（`polish_NAME`，`term -> term`）；一个值怎样交给它们由接点的规则定（第 2 节）。参数是它要运行的函数（第 1 节）：`sub` 用来重建收到的项的部分，默认传 `rewrite`（`over_*`、`split_bits`、`shift_cases` 传 `(rebuild use_cluster_regions use_clustered rewrite)`）；不带参数的写成名字。
+这些函数习惯上叫 pass。按声明的类型分四种：整个列表（最后一个参数是 `[term]`）、单项（`term -> term`）、alternative（`term -> term?`）、polish（`polish_NAME`，`term -> term`）；一个值怎样交给它们由接点的规则定（第 2 节）。参数是它要运行的函数（第 1 节）：`sub` 用来重建收到的项的部分，默认传 `rewrite`（`over_*`、`split_bits`、`shift_cases` 传 `(rebuild rewrite)`，第 4.6 节）；不带参数的写成名字。
 
 ### 4.1 整个列表
 
@@ -152,13 +152,12 @@ low = (newest = id | low | (best 1 id newest))
 | `(cut_products sub)` | 按另一个因子的尾零截断乘积因子里的常数，截断后的因子用 `sub` 重建比较 |
 | `shifted_xor` | `2^k·(a ^ K) + c` 写成 `(2^k·a) ^ (2^k·K + c)` |
 | `simplify_rebuilt` | 只用于重建结果的 `lowbits` 部分（截断乘数等） |
-| `(finish on sub)` | 重建结果的收尾：`recombine`、`cut_products`（都用 `sub`）、`shifted_xor`、`simplify_rebuilt`，各自在元组 `on` 里它的开关不为 0 时做（`mba.pipe` 传 `finish_switches`：`(use_recombine, use_cut_products, use_shifted_xor, use_simplify_rebuilt)`） |
+| `selects` | 数值函数：项里有按一位选择的乘积（一个因子是 0 或 `2^k`）时为 1 |
 | `(halve sub)` | `2^k·a + c` 形式的操作数拆半：`2^k·(a op b) + (c op d)`，操作数用 `sub` 重建 |
 | `(over_const_bitwise sub)`、`(over_shared_bitwise sub)` | 把与常数的位运算、或共享的位运算子项抽象成变量，用 `sub` 重建，再代回 |
 | `(over_products sub)` | 把乘积抽象成变量，用 `sub` 重建，再代回 |
 | `(split_bits sub)` | 按单个变量位分情况用 `sub` 重建，还原 Hikari/OLLVM 式的选择 |
 | `drop_identities` | 去掉加 0、乘 1 |
-| `(rebuild r c sub)` | 不带 `relate` 的一次重建：`lowbits`、`unshift`、`sub`、用 `sub` 的 `cluster_regions`（`r` 是它的开关，`c` 是 `clustered` 的，`mba.pipe` 传 `use_cluster_regions use_clustered`）、`tfunc` |
 
 ### 4.3 Alternative
 
@@ -181,19 +180,40 @@ low = (newest = id | low | (best 1 id newest))
 
 ### 4.4 Polish
 
-写作 `polish_NAME`，单项函数，用在 `polish_steps` 函数里：`push_not`、`join_constants`、`join_linear`、`over_const_bitwise`、`over_shared_bitwise`、`over_products`、`recombine`、`shift_cases`、`decompose`、`factor`。`join_constants`、`join_linear`、`recombine` 带 `sub`（默认 `rewrite`），`over_*`、`shift_cases` 带 `sub`（默认 `(rebuild use_cluster_regions use_clustered rewrite)`，`shift_cases` 也用它证明各情况相等）。`--passes` 的 `polish=a,b,...` 是这些名字的简写（《[命令行和 --passes](../cli.md)》）。
+写作 `polish_NAME`，单项函数，用在 `polish_steps` 函数里：`push_not`、`join_constants`、`join_linear`、`over_const_bitwise`、`over_shared_bitwise`、`over_products`、`recombine`、`shift_cases`、`decompose`、`factor`。`join_constants`、`join_linear`、`recombine` 带 `sub`（默认 `rewrite`），`over_*`、`shift_cases` 带 `sub`（默认 `(rebuild rewrite)`，`shift_cases` 也用它证明各情况相等）。`--passes` 的 `polish=a,b,...` 是这些名字的简写（《[命令行和 --passes](../cli.md)》）。
 
 ### 4.5 缓存键
 
 `memo`、`relate`、`poly_mba` 的第一个元组参数 `k:(num, num, num, num, num)` 是缓存键，`mba.pipe` 传 `memo_key`：`(def (memo_key) (semi_leaves, use_clustered, use_wide_blocks, relate_leaves, relate_parts))`，即管线在一个 `scope` 里会改、而 pass 又读的几个变量，位置固定（Rust 按位置认它们；`relate` 的 `relate_leaves`、`relate_parts` 就从这里读，`clustered`、`wide_blocks` 的开关另作参数传，读的时候也算读了键的那个位置）。缓存的每个结果记下计算时读过键的哪几个位置，在这些位置上和调用时的键相同才拿来用，所以没读到 `use_clustered` 的结果在 `use_clustered = 0` 里照样命中。规则：pass 读的、又不在键里的全局变量在一个 `scope` 里不能改（`mba.pipe` 只在顶层或 `scope` 开头改它们）；违反时结果仍然正确，只是可能用上按别的值算的结果（`EGGY_CHECK_MEMO=1` 每次命中都重算一遍比较，查得出来）。过了时限跳过了步骤的计算不进缓存。
 
+### 4.6 `rebuild` 和 `finish`
+
+这两个是 `mba.pipe` 用上面的单项 pass 写成的 `def`，最后一个参数是 `t:term`（在列表上对每个元素运行）；`rebuild` 给出 `[term]`（`first` 的结果），`finish` 给出 `term`：
+
+```
+(def (rebuild sub:[term]->[term] t:term)
+  t | lowbits | unshift
+  | (first tfunc_whole (sub | (if use_cluster_regions (cluster_top use_clustered sub) id) | tfunc)))
+
+(def (finish sub:[term]->[term] t:term)
+  t
+  | (if (use_recombine && !selects) (recombine sub) id)
+  | (if use_cut_products (cut_products sub) id)
+  | (if use_shifted_xor shifted_xor id)
+  | (if use_simplify_rebuilt (old = id | simplify_rebuilt | (if (size < (size old)) id old)) id))
+```
+
+- `(rebuild sub)`：不带 `relate` 的一次重建，`over_*`、`split_bits`、`shift_cases` 用它重建抽象后的项。里面只有聚类查开关（`use_cluster_regions`）；`lowbits`、`unshift`、`tfunc_whole`、`tfunc` 不查，`gates` 关掉 `lowbits` 时这里照样做。
+- `(finish sub)`：预处理的重建结果的收尾，这几步更早做会拆散重建要关联的子项。有按一位选择的乘积时不做 `recombine`，留给下一轮的 `split_bits`（Hikari）；`simplify_rebuilt` 只在变小时采用。
+- 统计：每一步照常计在自己的 `pass/NAME` 下（`rebuild` 的聚类计在 `pass/cluster_top`），没有 `pass/rebuild`、`pass/finish`。
+
 ## 5. 重建子项的函数
 
 pass 重建子项（或由子项得到的形式）时运行它的 `sub` 参数（第 1 节），`mba.pipe` 里写出传哪个：
 
-| 传 `rewrite` | 传 `(rebuild use_cluster_regions use_clustered rewrite)` |
+| 传 `rewrite` | 传 `(rebuild rewrite)` |
 |---|---|
-| `clustered`、`cluster_regions` 的每一列表；`relate`；`semi_linear` 里 `bit_split` 的两边；`halve` 的操作数；`drop_unused`；`recombine`、`finish`、`cut_products`；`poly_mba` 的叶子；`regions`、`again`；`polish_join_constants`、`polish_join_linear`、`polish_recombine` | `over_products`、`split_bits`、`over_const_bitwise`、`over_shared_bitwise`（预处理和 polish 的）、`polish_shift_cases` |
+| `clustered`、`cluster_regions` 的每一列表；`relate`；`semi_linear` 里 `bit_split` 的两边；`halve` 的操作数；`drop_unused`；`recombine`、`cut_products`（`finish` 里的）；`poly_mba` 的叶子；`regions`、`again`；`polish_join_constants`、`polish_join_linear`、`polish_recombine` | `over_products`、`split_bits`、`over_const_bitwise`、`over_shared_bitwise`（预处理和 polish 的）、`polish_shift_cases` |
 
 换掉某处的函数就在那个调用里写别的：`(def (by_parts) rewrite | tfunc) simba=... (clustered by_parts) ...`。
 
@@ -207,7 +227,7 @@ use_poly_mba = use_poly_mba && (mul main) > 0
 t = id | (best 1 rewrite (t | use_clustered = 0 | rewrite))
 
 # 另一种重建，只在它确实不同且更小时加进列表里
-t = id | (union id (cand pre_halve_input "halve_input" (t | (halve rewrite) | (filter (!(same (main t)) && size < (size (main t)))) | (rebuild use_cluster_regions use_clustered rewrite))))
+t = id | (union id (cand pre_halve_input "halve_input" (t | (halve rewrite) | (filter (!(same (main t)) && size < (size (main t)))) | (rebuild rewrite))))
 
 # 先存默认值，条件满足时覆盖
 b = id | (if (mixed main) (rewrite | b = id) id) | (b | id)
@@ -216,10 +236,10 @@ b = id | (if (mixed main) (rewrite | b = id) id) | (b | id)
 t = (lowbits | unshift) | rewrite | (filter (size < (size (main t))))
 
 # 给一段步骤限时，到期后跳过它们，接着运行后面的
-lowbits | time_limit = clock + 500 | (relate memo_key rewrite) | tfunc | time_limit = inf | (finish finish_switches rewrite)
+lowbits | time_limit = clock + 500 | (relate memo_key rewrite) | tfunc | time_limit = inf | (finish rewrite)
 
 # 只在这一段里改限值，值按上一步的输出算
-(split_runs = (vars main) * 2 | (split_bits (rebuild use_cluster_regions use_clustered rewrite))) | rewrite
+(split_runs = (vars main) * 2 | (split_bits (rebuild rewrite))) | rewrite
 
 # 局部改写：每步只在变小时采用，一轮变小了就再来一轮，至多 8 轮
 (scope (rewrites = polish_rewrites

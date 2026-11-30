@@ -378,8 +378,8 @@ mod tests {
         let got = crate::lang::run::within(&p, || (limit(Limit::SplitRuns), limit(Limit::PolyBuilds), limit(Limit::SplitDepth)));
         assert_eq!(got, (4, 64, 2));
         assert_eq!(limit(Limit::SplitRuns), usize::MAX);
-        let p = Passes::parse("keep=1 pipeline=lowbits | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild use_cluster_regions use_clustered rewrite))) | (repeat 3 (egglog \"round\")) | polish_factor extra=0").unwrap();
-        assert_eq!(p.pipeline().to_string(), "lowbits | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild use_cluster_regions use_clustered rewrite))) | (repeat 3 (egglog \"round\")) | polish_factor");
+        let p = Passes::parse("keep=1 pipeline=lowbits | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild rewrite))) | (repeat 3 (egglog \"round\")) | polish_factor extra=0").unwrap();
+        assert_eq!(p.pipeline().to_string(), "lowbits | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild rewrite))) | (repeat 3 (egglog \"round\")) | polish_factor");
         assert_eq!((after_entry(&p, "keep"), after_entry(&p, "extra")), (1, 0));
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let p = Passes::parse("pipeline=(repeat restarts (retry ((mixed main) && !minimal) (prepass prepass_steps) (egglog \"later\"))) | (if !(mixed main) (tag \"t\" (polish polish_steps)) id)").unwrap();
@@ -454,8 +454,8 @@ times = extra + 1 # a new variable
         assert_eq!(p.prepass().to_string(), "rewrite | time_limit = 500 | (relate memo_key rewrite) | time_limit = (size main) - 1 * 2 | tfunc | time_limit = inf | lowbits");
         assert_eq!(p, Passes::parse(&p.prepass().to_string().replace("rewrite |", "prepass=rewrite |")).unwrap());
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        let flat = Passes::parse("(def @inline (g) (relate memo_key rewrite) | tfunc) (def @inline (h) ((relate memo_key rewrite) | tfunc)) prepass=lowbits | g | (finish finish_switches rewrite) rewrite=lowbits | h | (finish finish_switches rewrite)").unwrap();
-        assert_eq!((flat.prepass().to_string(), flat.rewrite().to_string()), ("lowbits | g | (finish finish_switches rewrite)".into(), "lowbits | h | (finish finish_switches rewrite)".into()), "@inline calls as written");
+        let flat = Passes::parse("(def @inline (g) (relate memo_key rewrite) | tfunc) (def @inline (h) ((relate memo_key rewrite) | tfunc)) prepass=lowbits | g | (finish rewrite) rewrite=lowbits | h | (finish rewrite)").unwrap();
+        assert_eq!((flat.prepass().to_string(), flat.rewrite().to_string()), ("lowbits | g | (finish rewrite)".into(), "lowbits | h | (finish rewrite)".into()), "@inline calls as written");
         let p = Passes::parse("prepass=use_relate = 0 | use_tfunc = 0 | rewrite time_limit=500").unwrap();
         assert_eq!(p.prepass().to_string(), "use_relate = 0 | use_tfunc = 0 | rewrite");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
