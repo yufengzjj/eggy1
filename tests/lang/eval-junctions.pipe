@@ -21,7 +21,7 @@ sub = (parse "(x | y) - (x & y)")
 l = (sub | (union id rewrite))
 (def (h t:term) t | (if (size > 3) rewrite (union id)))
 (def (k g:[term]) g | (filter (size < 9)))
-(def (low t:term) t | lowbits)
+(def (low t:term) t | (lowbits lowbits_lims))
 (print (l | low) (l | h) (sub | k) (l | main | k) (l | main | low) (l | empty | main | low))
 
 # expect stderr: [((x | y) - (x & y)), (x ^ y)] [(x ^ y), (x ^ y)] [((x | y) - (x & y))] [((x | y) - (x & y))] ((x | y) - (x & y)) none

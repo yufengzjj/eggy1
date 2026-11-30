@@ -78,16 +78,16 @@ f | double
 
 # ---
 (import "mba")
-(parse "x") | 1 | lowbits
+(parse "x") | 1 | (lowbits lowbits_lims)
 
-# expect error: lowbits takes t:term; here it gets a number: (lowbits t:term) term
+# expect error: lowbits takes t:term; here it gets a number: (lowbits lim:lowbits_lims t:term) term
 
 # ---
 # The top level starts with no previous step's output: a call that reads it is an error there.
 (import "mba")
-(print (minimal))
+(print (minimal minimal_lims))
 
-# expect error: minimal has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (minimal t), or start from a value, as in t | minimal; (minimal g:[term]) num
+# expect error: minimal has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (minimal t), or start from a value, as in t | minimal; (minimal lim:minimal_lims g:[term]) num
 
 # ---
 (import "mba")

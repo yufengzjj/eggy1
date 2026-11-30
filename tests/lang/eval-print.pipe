@@ -45,7 +45,7 @@ x3 | main | f:term->num = size | (print f g) | g
 
 # ---
 (import "mba")
-(def @inline (l) rewrite | lowbits)
+(def @inline (l) rewrite | (lowbits lowbits_lims))
 (def @inline (k p:[term]->[term]) p | rewrite)
 x3 = (parse "x + 253")
 x3 | main | (print repeat l k rewrite)
@@ -65,7 +65,7 @@ x3 | main | t = id | (print t) | (assert (size (main t)) "m")
 # At the top-level start, before any value, a function written alone is a function value.
 (import "mba")
 (def (g) id)
-(def @inline (l) rewrite | lowbits)
+(def @inline (l) rewrite | (lowbits lowbits_lims))
 (def @inline (k p:[term]->[term]) p | rewrite)
 (print repeat l k rewrite g)
 

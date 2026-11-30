@@ -19,7 +19,7 @@ pipeline=pre_of = empty
 prepass=(scope
   (t0 = id
   | gates
-  | (if use_lowbits lowbits id)
+  | (if use_lowbits (lowbits lowbits_lims) id)
   | (if use_unshift unshift id)
   | t = id
   | before = (left rewrites)
@@ -29,17 +29,17 @@ prepass=(scope
           ((cand 1 "first" rebuild_main) | after = (left rewrites))
           (cand pre_unified "unified"
             (t
-            | (if use_unify_operands unify_operands id)
+            | (if use_unify_operands (unify_operands relate_lims) id)
             | (filter !(same (main t)))
             | (rewrites = (counter unified_rewrites rewrites)
               | (first
-                  (if use_tfunc_whole tfunc_whole id)
+                  (if use_tfunc_whole (tfunc_whole tfunc_lims) id)
                   (rewrite
                   | within
-                  | (if use_cluster_regions (cluster_regions use_clustered rewrite) id)
-                  | (if use_relate (relate memo_key rewrite) id)
+                  | (if use_cluster_regions (cluster_regions wide_lims use_clustered rewrite) id)
+                  | (if use_relate (relate relate_lims memo_key rewrite) id)
                   | within
-                  | (if use_tfunc tfunc id))))))))
+                  | (if use_tfunc (tfunc tfunc_lims) id))))))))
   | n = empty
   | (b, used_b) = (used
         (r
@@ -61,12 +61,12 @@ prepass=(scope
               | (filter (size < (size (main r)) && size <= (size (main n)) * 3 / 4))))
             (cand pre_split_bits "split_bits"
               (if (fits_split main)
-                ((split_bits (rebuild rewrite)) | (filter !(same (main r))))
+                ((split_bits split_lims (rebuild rewrite)) | (filter !(same (main r))))
                 empty))
             (cand pre_halve_first "halve_first"
               ((halve rewrite) | (filter !(same (main r))) | rebuild_plain))
             (cand pre_over_products "over_products"
-              ((over_products (rebuild rewrite)) | (filter !(same (main r))))))
+              ((over_products lowbits_lims (rebuild rewrite)) | (filter !(same (main r))))))
         | distinct
         | (finish rewrite)
         | f = id
@@ -96,16 +96,16 @@ prepass=(scope
   | (cand pre_unclustered "unclustered"
       (if (((clustered_bit used_r) || (clustered_bit used_b)) && after + unclustered_after >= before)
         (t
-        | (if !(replaceable main)
+        | (if !(replaceable tfunc_lims main)
             (relate_leaves = unclustered_relate_leaves
             | relate_parts = 0
             | rewrites = (counter unclustered_rewrites rewrites)
             | use_clustered = 0
             | rewrite
             | within
-            | (if use_relate (relate memo_key rewrite) id)
+            | (if use_relate (relate relate_lims memo_key rewrite) id)
             | within
-            | (if use_tfunc tfunc id)
+            | (if use_tfunc (tfunc tfunc_lims) id)
             | (finish rewrite)
             | drop_identities)
             empty))
@@ -125,20 +125,22 @@ polish=(scope
   (rewrites = (counter polish_rewrites rewrites)
   | (repeat_smaller polish_wins
       ((smaller "polish_push_not" (polish_push_not | drop_identities))
-      | (smaller "polish_join_constants" ((polish_join_constants rewrite) | drop_identities))
+      | (smaller "polish_join_constants"
+          ((polish_join_constants polish_lims rewrite) | drop_identities))
       | (smaller "polish_join_linear"
-          (semi_leaves = 2 | (polish_join_linear rewrite) | drop_identities))
+          (semi_leaves = 2 | (polish_join_linear polish_lims rewrite) | drop_identities))
       | (smaller "polish_over_const_bitwise"
           ((polish_over_const_bitwise (rebuild rewrite)) | drop_identities))
       | (smaller "polish_over_shared_bitwise"
           ((polish_over_shared_bitwise (rebuild rewrite)) | drop_identities))
       | (smaller "polish_over_products"
-          ((polish_over_products (rebuild rewrite)) | drop_identities))
-      | (smaller "polish_recombine" ((polish_recombine rewrite) | drop_identities))
-      | (smaller "polish_shift_cases" ((polish_shift_cases (rebuild rewrite)) | drop_identities))
-      | (smaller "polish_decompose" (polish_decompose | drop_identities))
+          ((polish_over_products lowbits_lims (rebuild rewrite)) | drop_identities))
+      | (smaller "polish_recombine" ((polish_recombine lowbits_lims rewrite) | drop_identities))
+      | (smaller "polish_shift_cases"
+          ((polish_shift_cases polish_lims (rebuild rewrite)) | drop_identities))
+      | (smaller "polish_decompose" ((polish_decompose dec_lims) | drop_identities))
       | (smaller "polish_factor" (polish_factor | drop_identities))))))
-rewrite=(memo "rewrite" memo_key rewrites
+rewrite=(memo "rewrite" memo_key rewrites region_lims
   (again
     rewrite
     (best 1
@@ -146,8 +148,8 @@ rewrite=(memo "rewrite" memo_key rewrites
         rewrite
         (best 1
           (if use_simba (simba simba_steps) empty)
-          (if use_small_blocks small_blocks empty)
-          (wide_blocks use_wide_blocks)))
-      (if use_poly_mba (poly_mba memo_key use_poly_masked rewrite cofactor_steps) empty))))
-simba=(region_steps (if use_one_wide_term one_wide_term empty))
+          (if use_small_blocks (small_blocks block_lims) empty)
+          (wide_blocks block_lims use_wide_blocks)))
+      (if use_poly_mba (poly_mba poly_lims memo_key use_poly_masked rewrite cofactor_steps) empty))))
+simba=(region_steps (if use_one_wide_term (one_wide_term linear_lims) empty))
 ==== stderr

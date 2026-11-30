@@ -4,7 +4,7 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) lowbits | prepass_steps)
+(def (mba.prepass_steps) (lowbits lowbits_lims) | prepass_steps)
 
 # ---
 (import "mba")
@@ -36,11 +36,11 @@
 
 # ---
 (import "mba")
-(def (mba.rewrite) (memo "rewrite" memo_key rewrites (regions rewrite (relate memo_key rewrite))))
+(def (mba.rewrite) (memo "rewrite" memo_key rewrites region_lims (regions rewrite (relate relate_lims memo_key rewrite))))
 
 # ---
 (import "mba")
-(def (mba.simba_steps) (peel simba_steps))
+(def (mba.simba_steps) (peel wide_lims simba_steps))
 
 # ---
 (import "mba")
@@ -170,11 +170,11 @@ mba.keep = 1
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) rewrite | (if (mixed main) time_limit = 100 id) | (relate memo_key rewrite))
+(def (mba.prepass_steps) rewrite | (if (mixed main) time_limit = 100 id) | (relate relate_lims memo_key rewrite))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) rewrite | (scope (rewrites = (counter 8 rewrites) | use_relate = 0)) | use_lowbits = 0 | lowbits)
+(def (mba.prepass_steps) rewrite | (scope (rewrites = (counter 8 rewrites) | use_relate = 0)) | use_lowbits = 0 | (lowbits lowbits_lims))
 
 # expect warning: prepass_steps: use_relate = 0 ends its sequence and changes nothing
 

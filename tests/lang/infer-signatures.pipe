@@ -7,14 +7,14 @@
 
 # ---
 (import "mba")
-(def (f g) g | lowbits)
+(def (f g) g | (lowbits lowbits_lims))
 (print f)
 
 # expect stderr: (f g:term) term
 
 # ---
 (import "mba")
-(def (f g) g | x = 3 | (print "a") | lowbits)
+(def (f g) g | x = 3 | (print "a") | (lowbits lowbits_lims))
 (print f)
 
 # expect stderr: (f g:term) term
@@ -23,14 +23,14 @@
 # ---
 # g fits both as an element (lowbits) and as a list (main): its type is left open.
 (import "mba")
-(def (f g) g | x = (size main) | lowbits)
+(def (f g) g | x = (size main) | (lowbits lowbits_lims))
 (print f)
 
 # expect error: def (f g): parameter g goes where lowbits takes t:term and where main takes l:[a]; the types written do not tell which it is: write g:TYPE
 
 # ---
 (import "mba")
-(def (f g:[term]) g | lowbits)
+(def (f g:[term]) g | (lowbits lowbits_lims))
 (print f)
 
 # expect stderr: (f g:[term]) [term]
@@ -60,7 +60,7 @@
 # ---
 # p takes the term lowbits gives, then the list best gives it.
 (import "mba")
-(def (f p g) g | lowbits | p | (best 1 p))
+(def (f p g) g | (lowbits lowbits_lims) | p | (best 1 p))
 (print f)
 
 # expect error: def (f p g): lowbits gives term here, where [term] is taken
@@ -68,7 +68,7 @@
 # ---
 # p's result fits both as a list (best) and as an element (lowbits): its type is left open.
 (import "mba")
-(def (f p g) g | p | lowbits | (best 1 p))
+(def (f p g) g | p | (lowbits lowbits_lims) | (best 1 p))
 (print f)
 
 # expect error: def (f p g): a value goes where best takes p:[term]->[term]... and where lowbits takes t:term; the types written do not tell which it is: write the type
@@ -89,7 +89,7 @@
 
 # ---
 (import "mba")
-(def (f p g) g | x = (p | size) | lowbits)
+(def (f p g) g | x = (p | size) | (lowbits lowbits_lims))
 (print f)
 
 # expect stderr: (f p:term->term g:term) term

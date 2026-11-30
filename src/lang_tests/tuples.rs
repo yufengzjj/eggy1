@@ -4,13 +4,13 @@ use crate::passes::Passes;
 #[test]
 fn tuples_print_back_as_written() {
     crate::passes::mba_names();
-    let spec = "(def (mk n) (n + 1, (lowbits | unshift), n)) (def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t))) (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (tuple.index 1)) id)) prepass=f";
+    let spec = "(def (mk n) (n + 1, ((lowbits lowbits_lims) | unshift), n)) (def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t))) (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (tuple.index 1)) id)) prepass=f";
     let p = Passes::parse(spec).unwrap();
     let shown: Vec<String> = p.defs[p.defs.len() - 3..].iter().map(|d| format!("{} {}", sig_of(d), show_def(d))).collect();
     assert_eq!(
         shown,
         [
-            "(mk n:num t:term) (num, term, num) (def (mk n:num) (n + 1, (lowbits | unshift), n))",
+            "(mk n:num t:term) (num, term, num) (def (mk n:num) (n + 1, ((lowbits lowbits_lims) | unshift), n))",
             "(swap t:(num, num)) (num, num) (def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))",
             "(f g:term) term (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (tuple.index 1)) id))",
         ]

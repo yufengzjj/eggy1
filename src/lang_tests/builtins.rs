@@ -18,7 +18,7 @@ fn declarations() {
     assert_eq!(get("id").unwrap().arity(), "1 argument; | gives the last");
     assert_eq!(get("print").unwrap().arity(), "1 or more arguments");
     assert_eq!(get("label").unwrap().decl(), "(extern (label r:[term] g:[term]) [term])");
-    assert_eq!(get("relate").unwrap().decl(), "(extern @timed (relate k:(num, num, num, num, num) sub:[term]->[term] t:term) term)");
+    assert_eq!(get("relate").unwrap().decl(), "(extern @timed (relate lim:relate_lims k:(num, num, num, num, num) sub:[term]->[term] t:term) term)");
     assert_eq!(get("print").unwrap().to_string(), "(print x:any...)");
     assert!(get("assert").unwrap().gives_nothing());
     assert!(get("load").is_none() && get("main").is_none());
@@ -92,7 +92,7 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     for b in BUILTINS.iter() {
         let runs_as_declared = match &b.imp {
             Impl::Missing => false,
-            Impl::Native(_) => !b.sig.is_op(),
+            Impl::Native(_) | Impl::Reads(_) => !b.sig.is_op(),
             Impl::Operator(o) => {
                 let reps: Vec<Rep> = b.sig.params.iter().map(|p| p.rep).collect();
                 let arity: &[Rep] = match o {
@@ -107,7 +107,8 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     }
     let term = linear_mba::TERM_PASSES.iter().map(|(n, _)| n.to_string());
     let polish = linear_mba::POLISH.iter().map(|(n, _)| format!("polish_{n}"));
-    let mut rust: Vec<String> = OWN.iter().chain(crate::builtin_passes::OWN.iter()).map(|(n, _)| n.to_string()).chain(term).chain(polish).collect();
+    let lims = crate::lims::NAMES.iter().map(|n| format!("new_{n}"));
+    let mut rust: Vec<String> = OWN.iter().chain(crate::builtin_passes::OWN.iter()).map(|(n, _)| n.to_string()).chain(term).chain(polish).chain(lims).collect();
     for n in &rust {
         assert!(builtin(n).is_some(), "{n} has no extern in a registered source");
     }

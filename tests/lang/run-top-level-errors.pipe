@@ -3,7 +3,7 @@
 (import "mba")
 lowbits
 
-# expect value: term->term
+# expect value: lowbits_lims->term->term
 
 # ---
 (import "mba")
@@ -20,9 +20,9 @@ simplify
 
 # ---
 (import "mba")
-t = (lowbits | unshift)
+t = ((lowbits lowbits_lims) | unshift)
 
-# expect error: t = (lowbits | unshift): lowbits got 0 of its 1 argument, so it gives term->term; unshift takes t:term
+# expect error: t = ((lowbits lowbits_lims) | unshift): lowbits got 1 of its 2 arguments, so it gives term->term; unshift takes t:term
 
 # ---
 show

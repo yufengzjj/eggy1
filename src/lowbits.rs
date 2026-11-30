@@ -8,37 +8,7 @@
 use crate::eval::{Op, Term as T, size};
 use crate::known_bits::{self as kb, lowmask};
 use crate::linear_mba::Ctx;
-use crate::rust_vars::{Limit, limit, limit_u32};
-
-/// The limits a `Pass` reads (`crate::rust_vars::Limit`), read once when it starts.
-#[derive(Clone, Copy)]
-struct Lims {
-    max_bits: u32,
-    max_context_bits: u32,
-    narrow_context_bits: u32,
-    max_try: usize,
-    max_values: usize,
-    max_product_bits: u32,
-    refine_bits: u32,
-    max_refine_bits: u32,
-    proof: crate::tfunc::Proof,
-}
-
-impl Lims {
-    fn read() -> Lims {
-        Lims {
-            max_bits: limit_u32(Limit::LowbitsMaxBits),
-            max_context_bits: limit_u32(Limit::LowbitsMaxContextBits),
-            narrow_context_bits: limit_u32(Limit::LowbitsNarrowContextBits),
-            max_try: limit(Limit::LowbitsMaxTry),
-            max_values: limit(Limit::LowbitsMaxValues),
-            max_product_bits: limit_u32(Limit::LowbitsMaxProductBits),
-            refine_bits: limit_u32(Limit::LowbitsRefineBits),
-            max_refine_bits: limit_u32(Limit::LowbitsMaxRefineBits),
-            proof: crate::tfunc::Proof::read(),
-        }
-    }
-}
+use crate::lims::{Field, LowbitsLims as Lims};
 
 #[derive(Clone, Copy)]
 struct Info {
@@ -77,8 +47,9 @@ fn high(i: &Info, w: &Ctx) -> u32 {
     64 - (!(i.k0 | i.k1) & w.mask).leading_zeros()
 }
 
-/// `square`: the operands of a product are the same term.
-fn combine(op: Op, args: &[Info], square: bool, w: &Ctx) -> Info {
+/// `square`: the operands of a product are the same term; a variable shift amount of more
+/// than `mb` leaf bits (`lowbits_max_bits`) makes the shift not `det`.
+fn combine(op: Op, args: &[Info], square: bool, w: &Ctx, mb: u32) -> Info {
     // Leaf placeholders (`Op::Leaf`, `Op::Slot`) of the semi-linear search.
     if args.is_empty() {
         return leaf_info(0, 0, w);
@@ -111,7 +82,7 @@ fn combine(op: Op, args: &[Info], square: bool, w: &Ctx) -> Info {
             kb::shl(bx, s, w.w)
         }
         Op::Shl => {
-            let mut i = Info { k0: kb::shl_any(bx, w.w).k0, k1: 0, need: need.max(y.full), full, det: y.full <= limit_u32(Limit::LowbitsMaxBits), shift: true };
+            let mut i = Info { k0: kb::shl_any(bx, w.w).k0, k1: 0, need: need.max(y.full), full, det: y.full <= mb, shift: true };
             i.full = i.full.min(i.need.max(high(&i, w)));
             return i;
         }
@@ -127,11 +98,11 @@ fn combine(op: Op, args: &[Info], square: bool, w: &Ctx) -> Info {
     i
 }
 
-fn info(t: &T, w: &Ctx) -> Info {
+fn info(t: &T, w: &Ctx, mb: u32) -> Info {
     match t {
         T::Var(_) => leaf_info(0, 0, w),
         T::Num(c) => leaf_info(!(*c as u64) & w.mask, *c as u64 & w.mask, w),
-        T::Op(op, a) => combine(*op, &a.iter().map(|x| info(x, w)).collect::<Vec<_>>(), is_square(t), w),
+        T::Op(op, a) => combine(*op, &a.iter().map(|x| info(x, w, mb)).collect::<Vec<_>>(), is_square(t), w, mb),
     }
 }
 
@@ -153,9 +124,9 @@ struct Prog {
 }
 
 impl Prog {
-    fn new(t: &T, w: &Ctx) -> Prog {
+    fn new(t: &T, w: &Ctx, mb: u32) -> Prog {
         let mut p = Prog { ops: Vec::new(), leaves: Vec::new(), mask: w.mask, w: w.w };
-        p.compile(t, w);
+        p.compile(t, w, mb);
         p
     }
 
@@ -167,18 +138,18 @@ impl Prog {
         self.ops.push(Ins::Leaf(i));
     }
 
-    fn compile(&mut self, t: &T, w: &Ctx) -> Info {
+    fn compile(&mut self, t: &T, w: &Ctx, mb: u32) -> Info {
         let T::Op(op, a) = t else {
             if let T::Num(c) = t {
                 self.ops.push(Ins::Const(*c as u64 & w.mask));
             } else {
                 self.leaf(t);
             }
-            return info(t, w);
+            return info(t, w, mb);
         };
         let start = self.ops.len();
-        let infos: Vec<Info> = a.iter().map(|x| self.compile(x, w)).collect();
-        let i = combine(*op, &infos, is_square(t), w);
+        let infos: Vec<Info> = a.iter().map(|x| self.compile(x, w, mb)).collect();
+        let i = combine(*op, &infos, is_square(t), w, mb);
         if !i.det {
             self.ops.truncate(start);
             self.leaf(t);
@@ -259,20 +230,19 @@ struct Pass<'a> {
 }
 
 impl<'a> Pass<'a> {
-    fn new(w: &'a Ctx, cut: bool) -> Pass<'a> {
-        let budget = |l| limit(l) as u64;
-        Pass { w, lim: Lims::read(), cands: Default::default(), budget: budget(Limit::LowbitsBudget), wide: budget(Limit::LowbitsWideBudget), refine: budget(Limit::LowbitsRefineBudget), cut }
+    fn new(w: &'a Ctx, lim: &Lims, cut: bool) -> Pass<'a> {
+        Pass { w, lim: *lim, cands: Default::default(), budget: lim.budget, wide: lim.wide_budget, refine: lim.refine_budget, cut }
     }
 
     /// Distinct values of a `det` subterm whose bits from `m` up are known, if at most `max_values`.
     fn values(&mut self, t: &T, m: u32) -> Option<(Vec<u64>, Prog)> {
-        let key = (self.w.w, t.clone(), m, crate::lang::vars::limits_key());
+        let key = (self.w.w, t.clone(), m, self.lim.key());
         // A hit draws the same budget as computing it again, so later calls see the same budget.
         if let Some((cost, vals, prog)) = self.w.low_values().0.lock().unwrap().get(&key) {
             self.budget = self.budget.checked_sub(*cost)?;
             return vals.clone().map(|v| (v, prog.clone()));
         }
-        let prog = Prog::new(t, self.w);
+        let prog = Prog::new(t, self.w, self.lim.max_bits);
         let n = prog.leaves.len();
         let (cost, vals) = if n as u32 * m > self.lim.max_bits {
             (0, None)
@@ -286,26 +256,26 @@ impl<'a> Pass<'a> {
     }
 
     fn fold(&mut self, t: &T) -> (T, Info) {
-        let w = self.w;
-        let T::Op(op, a) = t else { return (t.clone(), info(t, w)) };
+        let (w, mb) = (self.w, self.lim.max_bits);
+        let T::Op(op, a) = t else { return (t.clone(), info(t, w, mb)) };
         let (args, infos): (Vec<T>, Vec<Info>) = a.iter().map(|x| self.fold(x)).unzip();
         let node = T::Op(*op, args);
         let mut infos = infos;
-        let konst = |v: u64| (T::Num(w.signed(v)), info(&T::Num(w.signed(v)), w));
+        let konst = |v: u64| (T::Num(w.signed(v)), info(&T::Num(w.signed(v)), w, mb));
         if let Some(j) = const_operand(*op, &node) {
             infos[j] = self.refine_low(&a_of(&node)[j], infos[j]);
         }
         if self.cut && let Some(r) = self.cut_multiplier(*op, &node, &mut infos) {
-            let i = info(&r, w);
+            let i = info(&r, w, mb);
             return (r, i);
         }
-        let i = combine(*op, &infos, is_square(&node), w);
+        let i = combine(*op, &infos, is_square(&node), w, mb);
         let node = if *op == Op::Mul { low_factor(node, &infos, w) } else { node };
         if (i.k0 | i.k1) & w.mask == w.mask {
             return konst(i.k1);
         }
         if let Some(r) = neg_xor(&node, &infos, w) {
-            let i = info(&r, w);
+            let i = info(&r, w, mb);
             return (r, i);
         }
         if let Some(r) = known_bitwise(*op, &node, &infos, w) {
@@ -341,7 +311,7 @@ impl<'a> Pass<'a> {
         if !i.det || b >= w.w || !small(t, self.lim.max_try) || !has_product(t) {
             return i;
         }
-        let prog = Prog::new(t, w);
+        let prog = Prog::new(t, w, self.lim.max_bits);
         let n = prog.leaves.len() as u32;
         let m = b.saturating_add(self.lim.refine_bits).min(w.w).min(self.lim.max_refine_bits / n.max(1));
         if m <= b || m < i.need {
@@ -378,7 +348,7 @@ impl<'a> Pass<'a> {
                 infos[1 - j] = self.refine_low(&a[1 - j], infos[1 - j]);
                 infos[1 - j]
             }
-            None => self.refine_low(&rest, info(&rest, w)),
+            None => self.refine_low(&rest, info(&rest, w, self.lim.max_bits)),
         };
         let k = ri.k0.trailing_ones().min(w.w);
         if k == 0 {
@@ -582,16 +552,16 @@ fn low_factor(node: T, infos: &[Info], w: &Ctx) -> T {
 /// `t` with the factor of each product beside a factor with `k` known trailing zeros
 /// shortened by `shorter_low` (rebuilt by `sub`). Run on rebuilt terms: on the input, the
 /// cut factor no longer shares its constants with equal subterms elsewhere.
-pub(crate) fn cut_products(t: &T, w: &Ctx, sub: &crate::builtin_passes::Sub) -> T {
-    fn go(t: &T, w: &Ctx, sub: &crate::builtin_passes::Sub) -> (T, Info) {
-        let T::Op(op, a) = t else { return (t.clone(), info(t, w)) };
-        let (mut args, infos): (Vec<T>, Vec<Info>) = a.iter().map(|x| go(x, w, sub)).unzip();
-        let i = combine(*op, &infos, is_square(&T::Op(*op, args.clone())), w);
+pub(crate) fn cut_products(t: &T, w: &Ctx, lim: &Lims, sub: &crate::builtin_passes::Sub) -> T {
+    fn go(t: &T, w: &Ctx, lim: &Lims, sub: &crate::builtin_passes::Sub) -> (T, Info) {
+        let T::Op(op, a) = t else { return (t.clone(), info(t, w, lim.max_bits)) };
+        let (mut args, infos): (Vec<T>, Vec<Info>) = a.iter().map(|x| go(x, w, lim, sub)).unzip();
+        let i = combine(*op, &infos, is_square(&T::Op(*op, args.clone())), w, lim.max_bits);
         if *op == Op::Mul && !args.iter().any(|x| matches!(x, T::Num(_))) {
             for j in 0..2 {
                 let k = infos[j].k0.trailing_ones().min(w.w);
                 if k > 0 && k < w.w {
-                    if let Some(q) = shorter_low(&args[1 - j], w.w - k, w, sub) {
+                    if let Some(q) = shorter_low(&args[1 - j], w.w - k, w, lim, sub) {
                         args[1 - j] = q;
                         break;
                     }
@@ -611,13 +581,13 @@ pub(crate) fn cut_products(t: &T, w: &Ctx, sub: &crate::builtin_passes::Sub) -> 
         }
         (T::Op(*op, args), i)
     }
-    go(t, w, sub).0
+    go(t, w, lim, sub).0
 }
 
 /// `q` with every constant cut to its low `r` bits, when that drops an operand
 /// (`(x + z)*0x10000001` with `r = 24` is `x + z`) or a small `q` then rebuilds smaller by
 /// `sub` than `q` does.
-fn shorter_low(q: &T, r: u32, w: &Ctx, sub: &crate::builtin_passes::Sub) -> Option<T> {
+fn shorter_low(q: &T, r: u32, w: &Ctx, lim: &Lims, sub: &crate::builtin_passes::Sub) -> Option<T> {
     let cut = crate::linear_mba::low_consts(q, r);
     if cut == *q {
         return None;
@@ -626,7 +596,7 @@ fn shorter_low(q: &T, r: u32, w: &Ctx, sub: &crate::builtin_passes::Sub) -> Opti
     if size(&folded) < size(q) {
         return Some(folded);
     }
-    if size(q) > limit(Limit::LowbitsMaxLowRebuild) {
+    if size(q) > lim.max_low_rebuild {
         return None;
     }
     let rebuilt = sub.term(&folded, w);
@@ -763,13 +733,13 @@ pub(crate) fn shifted_xor(t: &T, w: &Ctx) -> T {
 }
 
 /// Bits of `t` not known to be 0.
-pub(crate) fn possible_bits(t: &T, w: &Ctx) -> u64 {
-    !info(t, w).k0 & w.mask
+pub(crate) fn possible_bits(t: &T, w: &Ctx, lim: &Lims) -> u64 {
+    !info(t, w, lim.max_bits).k0 & w.mask
 }
 
 /// Bits of `t` known neither 0 nor 1.
-pub(crate) fn unknown_bits(t: &T, w: &Ctx) -> u64 {
-    let i = info(t, w);
+pub(crate) fn unknown_bits(t: &T, w: &Ctx, lim: &Lims) -> u64 {
+    let i = info(t, w, lim.max_bits);
     !(i.k0 | i.k1) & w.mask
 }
 
@@ -785,17 +755,17 @@ pub(crate) fn replace(t: &T, from: &[T], to: &[T]) -> T {
 
 /// `t` with subterms determined by the low bits of their leaves folded, where that
 /// needs a variable left shift or a product (or is a constant by known bits).
-pub(crate) fn simplify(t: &T, w: &Ctx) -> T {
-    simplify_with(t, w, false)
+pub(crate) fn simplify(t: &T, w: &Ctx, lim: &Lims) -> T {
+    simplify_with(t, w, lim, false)
 }
 
 /// `simplify` for a rebuilt term, also cutting constant multipliers.
-pub(crate) fn simplify_rebuilt(t: &T, w: &Ctx) -> T {
-    simplify_with(t, w, true)
+pub(crate) fn simplify_rebuilt(t: &T, w: &Ctx, lim: &Lims) -> T {
+    simplify_with(t, w, lim, true)
 }
 
-fn simplify_with(t: &T, w: &Ctx, cut: bool) -> T {
-    let mut p = Pass::new(w, cut);
+fn simplify_with(t: &T, w: &Ctx, lim: &Lims, cut: bool) -> T {
+    let mut p = Pass::new(w, lim, cut);
     let (r, _) = p.fold(t);
     if p.cands.is_empty() { r } else { p.context(&r) }
 }
@@ -805,9 +775,9 @@ fn simplify_with(t: &T, w: &Ctx, cut: bool) -> T {
 /// product, and `simplify` only follows a few low bits through products. Factors that
 /// are sums are multiplied out first, so `y*(x - 1)` and `x*y` share the variable of
 /// `x*y`. The result is kept when smaller.
-pub(crate) fn over_products(t: &T, w: &Ctx, rebuild: impl Fn(&T) -> T) -> T {
+pub(crate) fn over_products(t: &T, w: &Ctx, lim: &Lims, rebuild: impl Fn(&T) -> T) -> T {
     let mut monos = Vec::new();
-    let a = abstract_products(t, w, limit(Limit::LowbitsMaxFactorTerms), &mut monos);
+    let a = abstract_products(t, w, lim.max_factor_terms, &mut monos);
     if monos.is_empty() {
         return t.clone();
     }
@@ -926,20 +896,19 @@ mod tests {
 
     #[test]
     fn known_bits_match_evaluation() {
-        crate::rust_vars::in_default_run(|| {
-            let mut h = 0x2545_f491_4f6c_dd1du64;
-            for k in 0..600 {
-                let ty = NumType { bits: 8, signed: k % 2 == 1 };
-                let t = random_term(&mut h, 4);
-                for w in [Ctx::new(8), Ctx::typed(8, Some(ty.signed))] {
-                    let i = info(&t, &w);
-                    for p in 0u64..1 << 16 {
-                        let v = eval(&t, ty, &|n: &str| if n == "x" { p & 0xff } else { p >> 8 }).unwrap() & 0xff;
-                        assert!(v & i.k0 == 0 && !v & i.k1 & 0xff == 0, "{t:?} at {p:#x}: {v:#x}");
-                    }
+        let lim = crate::lims::default::<Lims>();
+        let mut h = 0x2545_f491_4f6c_dd1du64;
+        for k in 0..600 {
+            let ty = NumType { bits: 8, signed: k % 2 == 1 };
+            let t = random_term(&mut h, 4);
+            for w in [Ctx::new(8), Ctx::typed(8, Some(ty.signed))] {
+                let i = info(&t, &w, lim.max_bits);
+                for p in 0u64..1 << 16 {
+                    let v = eval(&t, ty, &|n: &str| if n == "x" { p & 0xff } else { p >> 8 }).unwrap() & 0xff;
+                    assert!(v & i.k0 == 0 && !v & i.k1 & 0xff == 0, "{t:?} at {p:#x}: {v:#x}");
                 }
             }
-        })
+        }
     }
 
     /// Known zeros as the egglog `kz` rules derive them: every rule that matches, joined by `|`.
@@ -969,52 +938,50 @@ mod tests {
     /// The `kz` rules and `info` agree with evaluation, and `info` knows every zero `kz` knows.
     #[test]
     fn known_bits_refine_egglog_kz() {
-        crate::rust_vars::in_default_run(|| {
-            let mut h = 0x6a09_e667_f3bc_c908u64;
-            let mut finer = 0;
-            for k in 0..600 {
-                let signed = k % 2 == 1;
-                let ty = NumType { bits: 8, signed };
-                let t = random_term(&mut h, 4);
-                let z = kz(&t, 8, signed) as u64 & 0xff;
-                for p in 0u64..1 << 16 {
-                    let v = eval(&t, ty, &|n: &str| if n == "x" { p & 0xff } else { p >> 8 }).unwrap() & 0xff;
-                    assert!(v & z == 0, "{t:?} at {p:#x}: {v:#x}, kz {z:#x}");
-                }
-                let i = info(&t, &Ctx::typed(8, Some(signed)));
-                assert!(z & !i.k0 == 0, "{t:?}: kz {z:#x}, k0 {:#x}", i.k0);
-                finer += (i.k0 != z) as u32;
+        let lim = crate::lims::default::<Lims>();
+        let mut h = 0x6a09_e667_f3bc_c908u64;
+        let mut finer = 0;
+        for k in 0..600 {
+            let signed = k % 2 == 1;
+            let ty = NumType { bits: 8, signed };
+            let t = random_term(&mut h, 4);
+            let z = kz(&t, 8, signed) as u64 & 0xff;
+            for p in 0u64..1 << 16 {
+                let v = eval(&t, ty, &|n: &str| if n == "x" { p & 0xff } else { p >> 8 }).unwrap() & 0xff;
+                assert!(v & z == 0, "{t:?} at {p:#x}: {v:#x}, kz {z:#x}");
             }
-            assert!(finer > 15, "finer {finer}");
-        })
+            let i = info(&t, &Ctx::typed(8, Some(signed)), lim.max_bits);
+            assert!(z & !i.k0 == 0, "{t:?}: kz {z:#x}, k0 {:#x}", i.k0);
+            finer += (i.k0 != z) as u32;
+        }
+        assert!(finer > 15, "finer {finer}");
     }
 
     #[test]
     fn matches_exhaustive_check_at_8_bits() {
-        crate::rust_vars::in_default_run(|| {
-            let w = Ctx::new(8);
-            let mut h = 0x9e37_79b9_7f4a_7c15u64;
-            let (mut changed, mut in_context) = (0, 0);
-            for k in 0..500 {
-                let ty = NumType { bits: 8, signed: k % 2 == 1 };
-                let t = if k < 200 { random_term(&mut h, 4) } else { context_term(&mut h) };
-                let mut p = Pass::new(&w, true);
-                let folded = p.fold(&t).0;
-                let r = p.context(&folded);
-                if r == t {
-                    continue;
-                }
-                changed += 1;
-                in_context += (r != folded) as u32;
-                for x in 0..256u64 {
-                    for y in 0..256u64 {
-                        let env = |v: &str| if v == "x" { x } else { y };
-                        assert_eq!(eval(&t, ty, &env), eval(&r, ty, &env), "{t:?}\n{r:?}");
-                    }
+        let lim = crate::lims::default::<Lims>();
+        let w = Ctx::new(8);
+        let mut h = 0x9e37_79b9_7f4a_7c15u64;
+        let (mut changed, mut in_context) = (0, 0);
+        for k in 0..500 {
+            let ty = NumType { bits: 8, signed: k % 2 == 1 };
+            let t = if k < 200 { random_term(&mut h, 4) } else { context_term(&mut h) };
+            let mut p = Pass::new(&w, &lim, true);
+            let folded = p.fold(&t).0;
+            let r = p.context(&folded);
+            if r == t {
+                continue;
+            }
+            changed += 1;
+            in_context += (r != folded) as u32;
+            for x in 0..256u64 {
+                for y in 0..256u64 {
+                    let env = |v: &str| if v == "x" { x } else { y };
+                    assert_eq!(eval(&t, ty, &env), eval(&r, ty, &env), "{t:?}\n{r:?}");
                 }
             }
-            assert!(changed > 100 && in_context > 5, "changed {changed}, in context {in_context}");
-        })
+        }
+        assert!(changed > 100 && in_context > 5, "changed {changed}, in context {in_context}");
     }
 
     /// Polynomials of `x` and `y` under a small mask or a multiplier with trailing zeros.
@@ -1041,33 +1008,32 @@ mod tests {
 
     #[test]
     fn product_noise_matches_evaluation() {
-        crate::rust_vars::in_default_run(|| {
-            let mut h = 0x3c6e_f372_fe94_f82bu64;
-            let mut changed = 0;
-            for k in 0..400 {
-                let t = noise_term(&mut h);
-                for (bits, signed) in [(8, k % 2 == 1), (64, k % 2 == 1)] {
-                    let (w, ty) = (Ctx::new(bits), NumType { bits, signed });
-                    let r = simplify(&t, &w);
-                    changed += (r != t) as u32;
-                    let check = |x: u64, y: u64| {
-                        let env = |v: &str| if v == "x" { x } else { y };
-                        assert_eq!(eval(&t, ty, &env), eval(&r, ty, &env), "{t:?}\n{r:?}");
-                    };
-                    if bits == 8 {
-                        (0..1u64 << 16).for_each(|p| check(p & 0xff, p >> 8));
-                    } else {
-                        for _ in 0..256 {
-                            h ^= h << 13;
-                            h ^= h >> 7;
-                            h ^= h << 17;
-                            check(h, h.rotate_left(29));
-                        }
+        let lim = crate::lims::default::<Lims>();
+        let mut h = 0x3c6e_f372_fe94_f82bu64;
+        let mut changed = 0;
+        for k in 0..400 {
+            let t = noise_term(&mut h);
+            for (bits, signed) in [(8, k % 2 == 1), (64, k % 2 == 1)] {
+                let (w, ty) = (Ctx::new(bits), NumType { bits, signed });
+                let r = simplify(&t, &w, &lim);
+                changed += (r != t) as u32;
+                let check = |x: u64, y: u64| {
+                    let env = |v: &str| if v == "x" { x } else { y };
+                    assert_eq!(eval(&t, ty, &env), eval(&r, ty, &env), "{t:?}\n{r:?}");
+                };
+                if bits == 8 {
+                    (0..1u64 << 16).for_each(|p| check(p & 0xff, p >> 8));
+                } else {
+                    for _ in 0..256 {
+                        h ^= h << 13;
+                        h ^= h >> 7;
+                        h ^= h << 17;
+                        check(h, h.rotate_left(29));
                     }
                 }
             }
-            assert!(changed > 200, "changed {changed}");
-        })
+        }
+        assert!(changed > 200, "changed {changed}");
     }
 
     /// A sum of a small product term `p`, used both alone and inside a larger candidate.
@@ -1095,70 +1061,68 @@ mod tests {
 
     #[test]
     fn nested_candidates_match_exhaustive_check_at_8_bits() {
-        crate::rust_vars::in_default_run(|| {
-            let w = Ctx::new(8);
-            let mut h = 0x6a09_e667_f3bc_c908u64;
-            let mut changed = 0;
-            for k in 0..3000 {
-                let ty = NumType { bits: 8, signed: k % 2 == 1 };
-                let t = nested_term(&mut h);
-                let r = simplify(&t, &w);
-                if r == t {
-                    continue;
-                }
-                changed += 1;
-                for p in 0..1u64 << 16 {
-                    let env = |v: &str| if v == "x" { p & 0xff } else { p >> 8 };
-                    assert_eq!(eval(&t, ty, &env), eval(&r, ty, &env), "{t:?}\n{r:?}");
-                }
+        let lim = crate::lims::default::<Lims>();
+        let w = Ctx::new(8);
+        let mut h = 0x6a09_e667_f3bc_c908u64;
+        let mut changed = 0;
+        for k in 0..3000 {
+            let ty = NumType { bits: 8, signed: k % 2 == 1 };
+            let t = nested_term(&mut h);
+            let r = simplify(&t, &w, &lim);
+            if r == t {
+                continue;
             }
-            assert!(changed > 300, "changed {changed}");
-        })
+            changed += 1;
+            for p in 0..1u64 << 16 {
+                let env = |v: &str| if v == "x" { p & 0xff } else { p >> 8 };
+                assert_eq!(eval(&t, ty, &env), eval(&r, ty, &env), "{t:?}\n{r:?}");
+            }
+        }
+        assert!(changed > 300, "changed {changed}");
     }
 
     /// Products whose low bits are fixed only by evaluation, under constant masks,
     /// constant multipliers and negated xors, at 8 bits on every input.
     #[test]
     fn evaluated_low_bits_match_exhaustive_check() {
-        crate::rust_vars::in_default_run(|| {
-            let w = Ctx::new(8);
-            let op = |o: Op, a: T, b: T| T::Op(o, vec![a, b]);
-            let mut h = 0x5851_f42d_4c95_7f2du64;
-            let mut changed = 0;
-            for k in 0..600 {
-                let mut next = || {
-                    h ^= h << 13;
-                    h ^= h >> 7;
-                    h ^= h << 17;
-                    h
-                };
-                let r = next();
-                let var = |r: u64| T::Var(if r & 1 == 0 { "x" } else { "y" }.into());
-                let lin = |r: u64| op([Op::Add, Op::Sub, Op::Xor, Op::And][(r >> 3) as usize % 4], var(r), op(Op::Mul, T::Num((r >> 8) as i64 % 5 - 2), var(r >> 1)));
-                let p = op(Op::Mul, lin(next()), lin(next()));
-                let p = if r >> 4 & 1 == 0 { p } else { op(Op::And, p, lin(next())) };
-                let c = T::Num((next() >> 20) as i64 % 256 - 128);
-                let t = match r >> 6 & 7 {
-                    0 => op(Op::And, T::Op(Op::Neg, vec![p]), T::Num(-2)),
-                    1 => op(Op::Xor, op(Op::Add, p, T::Num(1)), T::Num(1)),
-                    2 => op(Op::Mul, c, p),
-                    3 => op(Op::Mul, op(Op::Mul, c, lin(next())), p),
-                    4 => T::Op(Op::Neg, vec![op(Op::Xor, op(Op::Mul, T::Num(1 << (r >> 9) % 4), p), c)]),
-                    5 => op(Op::Or, p, T::Num(1)),
-                    _ => op(Op::Add, var(r >> 12), op(Op::Mul, c, op(Op::And, p, T::Num(-2)))),
-                };
-                let ty = NumType { bits: 8, signed: k % 2 == 1 };
-                let s = simplify_rebuilt(&t, &w);
-                if s == t {
-                    continue;
-                }
-                changed += 1;
-                for q in 0..1u64 << 16 {
-                    let env = |v: &str| if v == "x" { q & 0xff } else { q >> 8 };
-                    assert_eq!(eval(&t, ty, &env), eval(&s, ty, &env), "{t:?}\n{s:?}");
-                }
+        let lim = crate::lims::default::<Lims>();
+        let w = Ctx::new(8);
+        let op = |o: Op, a: T, b: T| T::Op(o, vec![a, b]);
+        let mut h = 0x5851_f42d_4c95_7f2du64;
+        let mut changed = 0;
+        for k in 0..600 {
+            let mut next = || {
+                h ^= h << 13;
+                h ^= h >> 7;
+                h ^= h << 17;
+                h
+            };
+            let r = next();
+            let var = |r: u64| T::Var(if r & 1 == 0 { "x" } else { "y" }.into());
+            let lin = |r: u64| op([Op::Add, Op::Sub, Op::Xor, Op::And][(r >> 3) as usize % 4], var(r), op(Op::Mul, T::Num((r >> 8) as i64 % 5 - 2), var(r >> 1)));
+            let p = op(Op::Mul, lin(next()), lin(next()));
+            let p = if r >> 4 & 1 == 0 { p } else { op(Op::And, p, lin(next())) };
+            let c = T::Num((next() >> 20) as i64 % 256 - 128);
+            let t = match r >> 6 & 7 {
+                0 => op(Op::And, T::Op(Op::Neg, vec![p]), T::Num(-2)),
+                1 => op(Op::Xor, op(Op::Add, p, T::Num(1)), T::Num(1)),
+                2 => op(Op::Mul, c, p),
+                3 => op(Op::Mul, op(Op::Mul, c, lin(next())), p),
+                4 => T::Op(Op::Neg, vec![op(Op::Xor, op(Op::Mul, T::Num(1 << (r >> 9) % 4), p), c)]),
+                5 => op(Op::Or, p, T::Num(1)),
+                _ => op(Op::Add, var(r >> 12), op(Op::Mul, c, op(Op::And, p, T::Num(-2)))),
+            };
+            let ty = NumType { bits: 8, signed: k % 2 == 1 };
+            let s = simplify_rebuilt(&t, &w, &lim);
+            if s == t {
+                continue;
             }
-            assert!(changed > 100, "changed {changed}");
-        })
+            changed += 1;
+            for q in 0..1u64 << 16 {
+                let env = |v: &str| if v == "x" { q & 0xff } else { q >> 8 };
+                assert_eq!(eval(&t, ty, &env), eval(&s, ty, &env), "{t:?}\n{s:?}");
+            }
+        }
+        assert!(changed > 100, "changed {changed}");
     }
 }

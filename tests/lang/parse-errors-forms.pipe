@@ -6,7 +6,7 @@
 
 # ---
 (import "mba")
-(parse "x") | main | (if minimal a | b)
+(parse "x") | main | (if (minimal minimal_lims) a | b)
 
 # expect error: unknown pass a
 
@@ -18,13 +18,13 @@
 
 # ---
 (import "mba")
-(parse "x") | main | (relate)
+(parse "x") | main | (relate relate_lims)
 
 # expect value: (num, num, num, num, num)->([term]->[term])->term
 
 # ---
 (import "mba")
-(parse "x") | main | relate
+(parse "x") | main | (relate relate_lims)
 
 # expect value: (num, num, num, num, num)->([term]->[term])->term
 
@@ -48,7 +48,7 @@
 
 # ---
 (import "mba")
-(parse "x") | main | (retry minimal id)
+(parse "x") | main | (retry (minimal minimal_lims) id)
 
 # expect value: ([term]->[term])->[term]
 

@@ -7,7 +7,7 @@ use super::*;
 /// add `μ·(L - ℓ)` for any `μ`: in `(P & ~b) - (Q & (b | P)) + (b ^ d)` with
 /// `Q = (b ^ d) - b`, `μ = 1` removes `d` and leaves `b | P | Q`. Tries up to two
 /// such leaves with small `μ`.
-pub(super) fn related_leaves(t: &T, lv: &[T], w: &Ctx) -> Option<T> {
+pub(super) fn related_leaves(t: &T, lv: &[T], w: &Ctx, lim: &LinearLims) -> Option<T> {
     let own = |l: &T| {
         let mut sub = Vec::new();
         leaves(l, w, &mut sub);
@@ -16,7 +16,7 @@ pub(super) fn related_leaves(t: &T, lv: &[T], w: &Ctx) -> Option<T> {
     let arith: Vec<&T> = lv
         .iter()
         .filter(|l| kind(l, w) == Kind::Lin && !has_const_bitwise(l, w) && own(l).iter().any(|s| lv.contains(s)))
-        .take(limit(Limit::RelatedLeavesMaxArith))
+        .take(lim.related_leaves_max_arith)
         .collect();
     if arith.is_empty() {
         return None;
@@ -29,7 +29,7 @@ pub(super) fn related_leaves(t: &T, lv: &[T], w: &Ctx) -> Option<T> {
             }
         }
     }
-    if ext.len() > max_leaves() {
+    if ext.len() > lim.region.max_leaves {
         return None;
     }
     let pts = 1usize << ext.len();
@@ -71,7 +71,7 @@ pub(super) fn related_leaves(t: &T, lv: &[T], w: &Ctx) -> Option<T> {
         })
         .collect();
     cands.sort_by_key(|c| c.0);
-    cands.into_iter().take(limit(Limit::RelatedRebuilds)).map(|(_, vals)| rebuild_values(&vals, &ext, w)).min_by_key(size)
+    cands.into_iter().take(lim.related_rebuilds).map(|(_, vals)| rebuild_values(&vals, &ext, w, lim)).min_by_key(size)
 }
 
 
@@ -95,29 +95,29 @@ fn conj_measure(vals: &[u64], n: usize, w: &Ctx) -> (u32, usize) {
 /// `related_leaves`: with `L = y*z - (z ^ y)`, `(z ^ y) - B + 2*(L | B) - y*z` is
 /// `L ^ B`. Other leaves equal to `L` or `~L` (`sub` gives 0 for the difference) become `v`
 /// or `~v`.
-pub(super) fn relate(t: &T, w: &Ctx, sub: &Sub, k: &Key) -> T {
+pub(super) fn relate(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub, k: &Key) -> T {
     if !matches!(t, T::Op(..)) {
         return t.clone();
     }
-    let f = || relate_uncached(t, w, sub, k);
+    let f = || relate_uncached(t, w, lim, sub, k);
     let Some(id) = sub.id else { return f() };
     let key = (w.w, id, t.clone());
     if let Some(r) = memo_get(&w.st.related, &key, k, w, "relate", f) {
         return r;
     }
-    memo_compute(&w.st.related, key, k, w, f)
+    memo_compute(&w.st.related, key, k, w, lim.region.memo_contexts, f)
 }
 
-fn relate_uncached(t: &T, w: &Ctx, sub: &Sub, k: &Key) -> T {
+fn relate_uncached(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub, k: &Key) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     if kind(t, w) == Kind::Atom {
-        return T::Op(*op, a.iter().map(|x| relate(x, w, sub, k)).collect());
+        return T::Op(*op, a.iter().map(|x| relate(x, w, lim, sub, k)).collect());
     }
     let mut lv = Vec::new();
     leaves(t, w, &mut lv);
-    let inner: Vec<T> = lv.iter().map(|l| relate(l, w, sub, k)).collect();
+    let inner: Vec<T> = lv.iter().map(|l| relate(l, w, lim, sub, k)).collect();
     let t = crate::lowbits::replace(t, &lv, &inner);
-    relate_region(&t, w, sub, k).filter(|r| size(r) < size(&t)).unwrap_or(t)
+    relate_region(&t, w, lim, sub, k).filter(|r| size(r) < size(&t)).unwrap_or(t)
 }
 
 /// The most leaves of a region `relate` tries whole, from the memo key `k`.
@@ -125,21 +125,21 @@ fn relate_leaves(k: &Key) -> usize {
     looked(Part::RelateLeaves, k[Part::RelateLeaves as usize]) as usize
 }
 
-fn relate_region(t: &T, w: &Ctx, sub: &Sub, k: &Key) -> Option<T> {
+fn relate_region(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub, k: &Key) -> Option<T> {
     let mut lv = Vec::new();
     leaves(t, w, &mut lv);
     if lv.len() > relate_leaves(k) {
         let parts = looked(Part::RelateParts, k[Part::RelateParts as usize]) != 0;
-        return relate_abstracted(t, w, sub, k).or_else(|| if parts { relate_parts(t, &lv, w, sub, k) } else { None });
+        return relate_abstracted(t, w, lim, sub, k).or_else(|| if parts { relate_parts(t, &lv, w, lim, sub, k) } else { None });
     }
-    relate_complemented(t, &lv, w, sub)
+    relate_complemented(t, &lv, w, lim, sub)
 }
 
 /// `relate_in` on the region `t` (`lv` its leaves), and with its leaves `complemented` when
 /// that gives a smaller result.
-fn relate_complemented(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
-    let plain = relate_in(t, w, sub);
-    match complemented(t, lv, w, sub).and_then(|c| relate_in(&c, w, sub)) {
+fn relate_complemented(t: &T, lv: &[T], w: &Ctx, lim: &RelateLims, sub: &Sub) -> Option<T> {
+    let plain = relate_in(t, w, lim, sub);
+    match complemented(t, lv, w, sub).and_then(|c| relate_in(&c, w, lim, sub)) {
         Some(r) if plain.as_ref().is_none_or(|p| size(&r) < size(p)) => Some(r),
         _ => plain,
     }
@@ -170,7 +170,7 @@ fn bit_operands(t: &T, w: &Ctx, out: &mut Vec<T>) {
 /// `L` of a bitwise operation, the terms whose leaves are all among the leaves of the terms
 /// that contain `L` and the leaves of the arithmetic leaves there (`L` included) as linear
 /// MBAs. Each part rewritten smaller replaces its terms in the region.
-fn relate_parts(t: &T, lv: &[T], w: &Ctx, sub: &Sub, k: &Key) -> Option<T> {
+fn relate_parts(t: &T, lv: &[T], w: &Ctx, lim: &RelateLims, sub: &Sub, k: &Key) -> Option<T> {
     let (mut terms, mut konst) = region_terms(t, w);
     let leaves_of = |x: &T| {
         let mut l = Vec::new();
@@ -180,7 +180,7 @@ fn relate_parts(t: &T, lv: &[T], w: &Ctx, sub: &Sub, k: &Key) -> Option<T> {
     let mut operands = Vec::new();
     bit_operands(t, w, &mut operands);
     let (mut changed, mut tried) = (false, Vec::new());
-    for l in lv.iter().filter(|l| matches!(l, T::Op(..)) && kind(l, w) != Kind::Bit && operands.contains(l)).take(limit(Limit::RelateMaxParts)) {
+    for l in lv.iter().filter(|l| matches!(l, T::Op(..)) && kind(l, w) != Kind::Bit && operands.contains(l)).take(lim.max_parts) {
         let term_leaves: Vec<Vec<T>> = terms.iter().map(|(_, x)| leaves_of(x)).collect();
         let mut near = leaves_of(l);
         for x in term_leaves.iter().filter(|tl| tl.contains(l)).flatten() {
@@ -218,7 +218,7 @@ fn relate_parts(t: &T, lv: &[T], w: &Ctx, sub: &Sub, k: &Key) -> Option<T> {
         if plv.len() > relate_leaves(k) {
             continue;
         }
-        let Some(r) = relate_complemented(&abstracted, &plv, w, sub).map(|r| crate::lowbits::replace(&r, &to, &from)).filter(|r| size(r) < size(&sum)) else { continue };
+        let Some(r) = relate_complemented(&abstracted, &plv, w, lim, sub).map(|r| crate::lowbits::replace(&r, &to, &from)).filter(|r| size(r) < size(&sum)) else { continue };
         let (rt, rk) = region_terms(&r, w);
         terms = terms.into_iter().enumerate().filter(|(i, _)| !part.contains(i)).map(|(_, x)| x).collect();
         for (c, x) in rt {
@@ -260,7 +260,7 @@ fn beside(t: &T, l: &T, w: &Ctx, in_bitwise: bool, out: &mut Vec<T>) {
 /// `relate_region` on the region `t` with its bitwise subterms over leaves used nowhere else
 /// in it replaced by placeholders, as `p ^ q` in `(p ^ q) + ... - b - (~(e + b) & y) - e`,
 /// when that leaves few enough leaves.
-fn relate_abstracted(t: &T, w: &Ctx, sub: &Sub, k: &Key) -> Option<T> {
+fn relate_abstracted(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub, k: &Key) -> Option<T> {
     fn private(t: &T, root: &T, w: &Ctx, in_bitwise: bool, from: &mut Vec<T>) {
         let T::Op(op, a) = t else { return };
         let k = kind(t, w);
@@ -290,7 +290,7 @@ fn relate_abstracted(t: &T, w: &Ctx, sub: &Sub, k: &Key) -> Option<T> {
     if lv.len() > relate_leaves(k) {
         return None;
     }
-    Some(crate::lowbits::replace(&relate_complemented(&s, &lv, w, sub)?, &to, &from))
+    Some(crate::lowbits::replace(&relate_complemented(&s, &lv, w, lim, sub)?, &to, &from))
 }
 
 /// The region `t` with each arithmetic leaf `L'` of two or more leaves that is `-1` at 0
@@ -313,13 +313,13 @@ fn complemented(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
     (!from.is_empty()).then(|| crate::lowbits::replace(t, &from, &to))
 }
 
-fn relate_in(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
+fn relate_in(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub) -> Option<T> {
     let mut lv = Vec::new();
     leaves(t, w, &mut lv);
     let mut operands = Vec::new();
     bit_operands(t, w, &mut operands);
     let vars: Vec<Vec<String>> = lv.iter().map(crate::eval::vars).collect();
-    let (related, free_product) = (limit(Limit::Related), limit(Limit::RelateMaxFreeProduct));
+    let (related, free_product, max_leaves) = (lim.related, lim.max_free_product, lim.region.max_leaves);
     let candidates: Vec<usize> = (0..lv.len())
         .filter(|&i| matches!(&lv[i], T::Op(..)) && kind(&lv[i], w) != Kind::Bit && (operands.contains(&lv[i]) || size(&lv[i]) <= free_product) && (0..lv.len()).any(|j| j != i && vars[j].iter().any(|v| vars[i].contains(v))))
         .collect();
@@ -331,7 +331,7 @@ fn relate_in(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
             let (lt, _) = region_terms(l, w);
             lt.len() > 1 && lt.iter().all(|(_, x)| own.iter().any(|(_, y)| x == y))
         };
-        arith.extend(candidates[related..].iter().copied().filter(|&i| kind(&lv[i], w) == Kind::Lin && written_out(&lv[i])).take(limit(Limit::RelateMaxWrittenOut)));
+        arith.extend(candidates[related..].iter().copied().filter(|&i| kind(&lv[i], w) == Kind::Lin && written_out(&lv[i])).take(lim.max_written_out));
     }
     if arith.is_empty() {
         return None;
@@ -367,7 +367,7 @@ fn relate_in(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
     let derive_all = |reg: &T, l: &T| -> Vec<(i64, usize)> {
         let mut rl = Vec::new();
         leaves(reg, w, &mut rl);
-        if rl.len() > max_wide_leaves() {
+        if rl.len() > lim.region.max_wide_leaves {
             return Vec::new();
         }
         let region = Prog::new(reg, &rl, w);
@@ -408,7 +408,7 @@ fn relate_in(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
     for k in 0..arith.len() {
         // Also when `L` is written out as a term of a wide region, where `Prog` takes it for the
         // leaf too (in smaller ones the rebuild finds that).
-        if !same[k].is_empty() || (lv.len() > max_leaves() && in_sum(t, &lv[arith[k]])) {
+        if !same[k].is_empty() || (lv.len() > max_leaves && in_sum(t, &lv[arith[k]])) {
             combos.push(vec![(k, 0)]);
         }
         for mu in [1, -1, 2, -2].into_iter().chain(derived[k]).chain(cancel[k]) {
@@ -441,19 +441,19 @@ fn relate_in(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
         let t = &signed_products(t);
         let mut lv = Vec::new();
         leaves(t, w, &mut lv);
-        let used = used_leaves(t, &lv, w)?.1;
+        let used = used_leaves(t, &lv, w, &lim.region)?.1;
         Some(lv.into_iter().zip(used).filter(|p| p.1).map(|p| p.0).collect())
     };
-    let (semi, wide) = (has_const_bitwise(t, w), lv.len() > max_leaves());
-    let wide_percent = limit(Limit::RelateWideMaxPercent);
+    let (semi, wide) = (has_const_bitwise(t, w), lv.len() > max_leaves);
+    let wide_percent = lim.wide_max_percent;
     let base_used = semi_used(t);
     let base_count = base_used.as_ref().map_or(lv.len(), |u| u.len());
-    let base_monos = if semi { None } else { crate::poly_mba::monomials(t, w, sub) };
+    let base_monos = if semi { None } else { crate::poly_mba::monomials(t, w, &lim.poly, sub) };
     // Terms count where `μ·L` cancels terms of a wide region, as in `L + (~L & B)` with `L`
     // written out there (no leaf goes, but the rebuild is smaller), and in any region where
     // the leaf terms left join bitwise terms.
     let base_terms = wide.then(|| region_terms(t, w).0.len());
-    let base_merged = merged_terms(t, w);
+    let base_merged = merged_terms(t, w, max_leaves);
     let mut tried: Vec<(Option<usize>, Option<usize>, Option<usize>, Vec<(usize, i64)>, T)> = Vec::new();
     for combo in combos {
         let (mut from, mut to) = (Vec::new(), Vec::new());
@@ -478,10 +478,10 @@ fn relate_in(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
         let by_used = semi_used(&s).filter(|u| u.len() < base_count || (u.len() == base_count && swapped(u))).map(|u| u.len());
         let by_monos = match base_monos {
             _ if semi => None,
-            Some(b) => crate::poly_mba::monomials(&s, w, sub).filter(|&u| u <= b),
+            Some(b) => crate::poly_mba::monomials(&s, w, &lim.poly, sub).filter(|&u| u <= b),
             None => (!wide).then_some(0),
         };
-        let by_terms = base_terms.map(|_| region_terms(&s, w).0.len()).filter(|&n| base_terms.is_some_and(|b| n < b)).or_else(|| Some(merged_terms(&s, w)).filter(|&n| n < base_merged));
+        let by_terms = base_terms.map(|_| region_terms(&s, w).0.len()).filter(|&n| base_terms.is_some_and(|b| n < b)).or_else(|| Some(merged_terms(&s, w, max_leaves)).filter(|&n| n < base_merged));
         if by_used.is_some() || by_monos.is_some() || by_terms.is_some() {
             tried.push((by_used, by_monos, by_terms, combo, s));
         }
@@ -497,7 +497,7 @@ fn relate_in(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
     for (_, _, by_terms, combo, s) in tried.into_iter().filter(lowest) {
         let mut slv = Vec::new();
         leaves(&s, w, &mut slv);
-        let dropped = if wide && slv.len() > max_leaves() { drop_leaves(&s, &slv, w, sub) } else { None };
+        let dropped = if wide && slv.len() > max_leaves { drop_leaves(&s, &slv, w, &lim.region, sub) } else { None };
         let r = dropped.unwrap_or_else(|| sub.term(&s, w));
         let back: Vec<T> = combo.iter().map(|&(k, _)| lv[arith[k]].clone()).collect();
         let used: Vec<T> = combo.iter().map(|&(k, _)| ph[k].clone()).collect();
@@ -535,8 +535,9 @@ fn in_sum(t: &T, l: &T) -> bool {
 }
 
 /// Terms of the region `t`, not counting a leaf term `c·x` that joins a bitwise term
-/// `c·B` with `B = 0` where `x = 1` (`x + (y & ~x) = x | y`), or `-c·B` with `B = 1` there.
-fn merged_terms(t: &T, w: &Ctx) -> usize {
+/// `c·B` of at most `max_leaves` leaves with `B = 0` where `x = 1` (`x + (y & ~x) = x | y`),
+/// or `-c·B` with `B = 1` there.
+fn merged_terms(t: &T, w: &Ctx, max_leaves: usize) -> usize {
     let (terms, _) = region_terms(t, w);
     let joins = |c: u64, x: &T| {
         terms.iter().any(|(d, b)| {
@@ -547,7 +548,7 @@ fn merged_terms(t: &T, w: &Ctx) -> usize {
             let mut bl = Vec::new();
             leaves(b, w, &mut bl);
             let Some(i) = bl.iter().position(|l| l == x) else { return false };
-            if bl.len() > max_leaves() {
+            if bl.len() > max_leaves {
                 return false;
             }
             let prog = Prog::new(b, &bl, w);
@@ -707,8 +708,8 @@ impl Unifier<'_> {
 /// of each other as linear MBAs (equal values on {0,1}^n over the same leaves, which
 /// proves it) written as the smallest of them or its `~`, so that the regions around
 /// them share the leaf: `(a & (~x - z)) + ((~y - w) & (x + z))` with `a = y + w`.
-pub(super) fn unify_operands(t: &T, w: &Ctx) -> T {
-    let mut u = Unifier { w, max_leaves: limit(Limit::UnifyOperandsMaxLeaves), classes: Default::default(), best: Vec::new(), of: Default::default(), built: Vec::new(), first: Default::default(), regions: 0, shared: false };
+pub(super) fn unify_operands(t: &T, w: &Ctx, lim: &RelateLims) -> T {
+    let mut u = Unifier { w, max_leaves: lim.unify_operands_max_leaves, classes: Default::default(), best: Vec::new(), of: Default::default(), built: Vec::new(), first: Default::default(), regions: 0, shared: false };
     u.classify(t, false, 0);
     if !u.shared {
         return t.clone();

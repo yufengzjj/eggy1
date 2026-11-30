@@ -54,8 +54,8 @@ two | size
 # ---
 # An element where a list is taken is the list of it alone; none is the empty list.
 (import "mba")
-(print ((parse "x") | (union id lowbits)) ((parse "x") | (best 1 id)))
-(parse "x") | empty | main | (union id lowbits)
+(print ((parse "x") | (union id (lowbits lowbits_lims))) ((parse "x") | (best 1 id)))
+(parse "x") | empty | main | (union id (lowbits lowbits_lims))
 
 # expect stderr: [x, x] [x]
 # expect warning: empty does not read the previous step's output, which is dropped
@@ -71,8 +71,8 @@ two | size
 # ---
 # An element or none (a?): a function of the element runs on it, none stays none.
 (import "mba")
-(print ((parse "x") | empty | main | lowbits))
-(parse "x") | main | lowbits
+(print ((parse "x") | empty | main | (lowbits lowbits_lims)))
+(parse "x") | main | (lowbits lowbits_lims)
 
 # expect stderr: none
 # expect warning: empty does not read the previous step's output, which is dropped

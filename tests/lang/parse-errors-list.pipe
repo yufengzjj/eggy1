@@ -1,14 +1,14 @@
 # Number functions on a list: the errors name the element to write.
 (import "mba")
-(parse "x") | (if ((lowbits | size) > 3) id id)
+(parse "x") | (if (((lowbits lowbits_lims) | size) > 3) id id)
 
 # expect value: (Var "x")
 
 # ---
 (import "mba")
-(parse "x") | rewrite | size | lowbits
+(parse "x") | rewrite | size | (lowbits lowbits_lims)
 
-# expect error: lowbits takes t:term; here it gets [num]: (lowbits t:term) term
+# expect error: lowbits takes t:term; here it gets [num]: (lowbits lim:lowbits_lims t:term) term
 
 # ---
 (import "mba")

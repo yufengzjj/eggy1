@@ -12,7 +12,7 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (if ((size (main (rewrite))) < (mixed (main (lowbits | unshift)))) id id))
+(def (mba.prepass_steps) (if ((size (main (rewrite))) < (mixed (main ((lowbits lowbits_lims) | unshift)))) id id))
 
 # ---
 (import "mba")
@@ -62,9 +62,9 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) keep = (lowbits | unshift))
+(def (mba.prepass_steps) keep = ((lowbits lowbits_lims) | unshift))
 
-# expect error: keep holds num, so it cannot be bound to term: (lowbits | unshift) gives term
+# expect error: keep holds num, so it cannot be bound to term: ((lowbits lowbits_lims) | unshift) gives term
 
 # ---
 (import "mba")
@@ -73,9 +73,9 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) (lowbits x))
+(def (mba.prepass_steps) (unshift x))
 
-# expect error: lowbits takes 1 argument; | gives the last: (lowbits t:term) term
+# expect error: unshift takes 1 argument; | gives the last: (unshift t:term) term
 
 # ---
 (import "mba")

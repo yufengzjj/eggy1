@@ -619,7 +619,7 @@ impl<'a> Env<'a> {
                     if k == 0 {
                         return apply(b, args, In::Own(input), self);
                     }
-                    let (own, lex) = read_here(self, &b.sig.params, &args[..k], args, set)?;
+                    let (own, lex) = builtin_args(self, b, k, args, set)?;
                     self.within_given(lex, || apply(b, &own, In::Own(input), self))
                 }
             },
@@ -650,7 +650,7 @@ impl<'a> Env<'a> {
             skip(self);
             return Ok(skipped(feed, input, false));
         }
-        let (own, lex) = read_here(self, &d.sig.params, &args[..k], args, v)?;
+        let (own, lex) = read_here(self, &d.sig.params, &args[..k], args, v, false)?;
         // An `@inline` body has its arguments in place, so it is made again with those read here.
         let remade = (d.inline && lex.is_some()).then(|| super::defs::Call::new(d, &own).map(std::sync::Arc::new)).transpose().map_err(Error)?;
         let c = remade.as_ref().unwrap_or(c);
@@ -1189,7 +1189,7 @@ fn builtin_step(b: &Builtin, args: &Args, v: Value, env: &Env) -> Steps {
     }
     let out = match at {
         Some((k, v)) if k > 0 => {
-            let (own, lex) = read_here(env, &b.sig.params, &args[..k], args, &v)?;
+            let (own, lex) = builtin_args(env, b, k, args, &v)?;
             env.within_given(lex, || fed(feed, In::Own(input), |x| call(b, &own, x, env)))?
         }
         _ => fed(feed, In::Own(input), |x| call(b, args, x, env))?,
@@ -1215,11 +1215,16 @@ fn written_at(d: &super::defs::Def, args: &Args) -> Option<usize> {
 /// The arguments `args` (for `params`) of a call (`all`, whose cell they keep) with each value
 /// argument evaluated on `v`, the value the arguments read: a number or text written in its
 /// place, another value given (`Slot::Given`) by the run's variables returned; `None` where
-/// every one is a value already.
-fn evaluated(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Args, v: &Value) -> Result<Option<(Args, Option<Rc<Lex>>)>, Error> {
+/// every one is a value already. Where the function runs no pipeline (`globals_kept`), nothing
+/// assigns a global variable before it reads one, so those are left for it to read.
+fn evaluated(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Args, v: &Value, globals_kept: bool) -> Result<Option<(Args, Option<Rc<Lex>>)>, Error> {
     let ty = |i: usize| params.get(i).or_else(|| params.last().filter(|p| p.rep == super::types::Rep::Many)).map(|p| &p.ty).filter(|t| !matches!(t, Ty::Fn(..) | Ty::Any));
-    let done = |a: &Pipe| matches!(a, Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(Slot::Given(_)));
-    if args.iter().enumerate().all(|(i, a)| done(a) || ty(i).is_none()) {
+    let done = |i: usize, a: &Pipe| match a {
+        Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(Slot::Given(_)) => true,
+        Pipe::Var(Slot::Global(_)) => globals_kept && all.cell.wrap(i) == Feed::Whole,
+        _ => false,
+    };
+    if args.iter().enumerate().all(|(i, a)| done(i, a) || ty(i).is_none()) {
         return Ok(None);
     }
     let base = env.lex.borrow().given.len();
@@ -1227,7 +1232,7 @@ fn evaluated(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Arg
     let mut out = Vec::with_capacity(args.len());
     for (i, a) in args.iter().enumerate() {
         out.push(match ty(i) {
-            Some(t) if !done(a) => match wrapped(all.cell.wrap(i), env.arg_value(a, t, v)?) {
+            Some(t) if !done(i, a) => match wrapped(all.cell.wrap(i), env.arg_value(a, t, v)?) {
                 Value::Num(n) => Pipe::Num(n),
                 Value::Text(t) => Pipe::Text(t),
                 v => {
@@ -1248,9 +1253,18 @@ fn evaluated(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Arg
     Ok(Some((Args::with_cell(out, all.cell), lex)))
 }
 
+/// The arguments before the last one written (at `k`) of a call of the built-in `b`, read here
+/// unless its implementation reads them itself.
+fn builtin_args(env: &Env, b: &Builtin, k: usize, args: &Args, v: &Value) -> Result<(Args, Option<Rc<Lex>>), Error> {
+    match b.imp {
+        Impl::Reads(_) => Ok((Args::with_cell(args[..k].to_vec(), args.cell), None)),
+        _ => read_here(env, &b.sig.params, &args[..k], args, v, b.runs_nothing()),
+    }
+}
+
 /// `evaluated`, the arguments as they are where none needs it.
-fn read_here(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Args, v: &Value) -> Result<(Args, Option<Rc<Lex>>), Error> {
-    Ok(evaluated(env, params, args, all, v)?.unwrap_or_else(|| (Args::with_cell(args.to_vec(), all.cell), None)))
+fn read_here(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Args, v: &Value, globals_kept: bool) -> Result<(Args, Option<Rc<Lex>>), Error> {
+    Ok(evaluated(env, params, args, all, v, globals_kept)?.unwrap_or_else(|| (Args::with_cell(args.to_vec(), all.cell), None)))
 }
 
 /// The closure of `body` written in the run `lex`: the values of the local variables it reads
@@ -1318,7 +1332,7 @@ fn call(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error> 
         return call_on(b, args, input, env);
     }
     let x = args_input(args, input.get());
-    match evaluated(env, &b.sig.params, args, args, &x)? {
+    match evaluated(env, &b.sig.params, args, args, &x, b.runs_nothing())? {
         Some((own, lex)) => env.within_given(lex, || call_on(b, &own, input, env)),
         None => call_on(b, args, input, env),
     }
@@ -1327,7 +1341,7 @@ fn call(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error> 
 #[inline]
 fn call_on(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error> {
     match &b.imp {
-        Impl::Native(f) => f(args, input, env),
+        Impl::Native(f) | Impl::Reads(f) => f(args, input, env),
         Impl::Operator(_) => unreachable!("{} is evaluated by Env::value", b.name),
         Impl::Missing => unreachable!("{} is not implemented", b.name),
     }
@@ -1335,10 +1349,10 @@ fn call_on(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Erro
 
 /// The value the arguments of a call read: the value the step gave, where the call is made
 /// the list of it (`Feed::Single`), else the one the call takes.
-fn args_input(args: &Args, x: &Value) -> Value {
+fn args_input<'v>(args: &Args, x: &'v Value) -> std::borrow::Cow<'v, Value> {
     match args.cell.feed() {
-        Feed::Single | Feed::SingleOpt => x.elems().first().cloned().unwrap_or(Value::None),
-        _ => x.clone(),
+        Feed::Single | Feed::SingleOpt => std::borrow::Cow::Owned(x.elems().first().cloned().unwrap_or(Value::None)),
+        _ => std::borrow::Cow::Borrowed(x),
     }
 }
 

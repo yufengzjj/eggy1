@@ -30,14 +30,14 @@
 # ---
 (import "mba")
 (def (big k g:[term]) (size (main g)) > k)
-(def (mba.prepass_steps) (big 3 (lowbits | unshift)))
+(def (mba.prepass_steps) (big 3 ((lowbits lowbits_lims) | unshift)))
 
 # expect error: big gives a number, not a list: (big k:num g:[term]) num; a step calls a function that gives a list
 
 # ---
 (import "mba")
 (def (big k g:[term]) (size (main g)) > k)
-(def (mba.prepass_steps) t = (big 3 (lowbits | unshift)) | t = id)
+(def (mba.prepass_steps) t = (big 3 ((lowbits lowbits_lims) | unshift)) | t = id)
 
 # expect error: def (mba.prepass_steps): t holds num, so it cannot be bound to [term]: id gives [term]
 
@@ -63,7 +63,7 @@
 (import "mba")
 (def (f x:bogus) id)
 
-# expect error: unknown type bogus of parameter x; known: num text term counter, [X], X?, (A, B) and A->B
+# expect error: unknown type bogus of parameter x; known: num text term counter proof_lims tfunc_lims lowbits_lims split_lims dec_lims region_lims linear_lims semi_lims block_lims wide_lims poly_lims relate_lims polish_lims minimal_lims, [X], X?, (A, B) and A->B
 
 # ---
 (import "mba")

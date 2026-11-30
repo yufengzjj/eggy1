@@ -40,12 +40,12 @@
 --passes pre+=split_bits -n u32 "(x ^ y) + 2*(x & y)"
 --passes polish=push_not,factor -n u32 "(x ^ y) + 2*(x & y)"
 --passes "pipeline=prepass | (egglog \"first\")" -n u32 "(x ^ y) + 2*(x & y)"
---passes "prepass=lowbits | rewrite" -n u32 "(x ^ y) + 2*(x & y)"
+--passes "prepass=(lowbits lowbits_lims) | rewrite" -n u32 "(x ^ y) + 2*(x & y)"
 --passes "rewrite=(best 1 simba small_blocks)" -n u32 "(x ^ y) + 2*(x & y)"
 --passes "simba=(best 1 clustered semi_linear)" -n u32 "(x ^ y) + 2*(x & y)"
 --passes file=tests/golden/fixtures/settings.pipe -n u32 "(x ^ y) + 2*(x & y)"
 --passes "file=tests/golden/fixtures/settings.pipe prepass=lean_prepass" -n u32 "(x ^ y) + 2*(x & y)"
---passes "(def (mypre) lowbits | rewrite) prepass=mypre" -n u32 "(x ^ y) + 2*(x & y)"
+--passes "(def (mypre) (lowbits lowbits_lims) | rewrite) prepass=mypre" -n u32 "(x ^ y) + 2*(x & y)"
 
 # Reports.
 --stats -n u8 "(a + b) * 0"
@@ -58,8 +58,8 @@
 # Warnings.
 --passes "(def (unused) id)" -n u32 "x + 0"
 --passes "(def @inline (l) id)" -n u32 "x + 0"
---passes "prepass=lowbits | keep = 2" -n u32 "x + 0"
---passes "prepass=keeq = 3 | lowbits" -n u32 "x + 0"
+--passes "prepass=(lowbits lowbits_lims) | keep = 2" -n u32 "x + 0"
+--passes "prepass=keeq = 3 | (lowbits lowbits_lims)" -n u32 "x + 0"
 
 # Errors.
 "(a + "

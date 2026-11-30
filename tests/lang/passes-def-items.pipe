@@ -115,7 +115,7 @@
 (import "mba")
 (def (f) prepass_steps)
 (def (g) f)
-(def (mba.prepass_steps) lowbits | g)
+(def (mba.prepass_steps) (lowbits lowbits_lims) | g)
 
 # ---
 (import "mba")
@@ -136,8 +136,8 @@
 
 # ---
 (import "mba")
-(def (f) rewrite | (relate memo_key rewrite))
-(def (mba.simba_steps) (clustered use_clustered f))
+(def (f) rewrite | (relate relate_lims memo_key rewrite))
+(def (mba.simba_steps) (clustered wide_lims use_clustered f))
 
 # ---
 (import "mba")
@@ -156,7 +156,7 @@
 (import "mba")
 (def (f) rewrite)
 (def @inline (g) rewrite)
-(def (h) (relate memo_key rewrite))
+(def (h) (relate relate_lims memo_key rewrite))
 (def (mba.prepass_steps) h)
 
 # expect warning: (def (f) ...) is never used: it runs only where a later item calls it

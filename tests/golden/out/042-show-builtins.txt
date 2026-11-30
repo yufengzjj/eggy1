@@ -123,8 +123,8 @@ eggy1 --show-builtins
 (extern @timed (mba.prepass p:[term]->[term] t:term) [term])
 # One egglog round on all elements unioned: its extraction, timed as egglog/label.
 (extern @timed (mba.egglog label:text g:[term]) [term])
-# The first element proved minimal, else the input.
-(extern @timed (mba.take_minimal g:[term]) [term])
+# The first element proved minimal (the proofs limited by lim), else the input.
+(extern @timed (mba.take_minimal lim:minimal_lims g:[term]) [term])
 # The polish p on each element, as a run of its own, each kept when smaller.
 (extern @timed (mba.polish p:[term]->[term] g:[term]) [term])
 # The term printed as infix and read back.
@@ -140,33 +140,33 @@ eggy1 --show-builtins
 # The end of the pre-pass from the input t0: counts the elements kept and gives them origins pre/NAME.
 (extern (mba.pre_done t0:[term] g:[term]) [term])
 # Known-bits reasoning: bitwise operations on known bits as additions, low bits cut.
-(extern @timed (mba.lowbits t:term) term)
+(extern @timed (mba.lowbits lim:lowbits_lims t:term) term)
 # Shifts written as masks, so regions become semi-linear.
 (extern @timed (mba.unshift t:term) term)
 # The whole term replaced by a smaller T-function form.
-(extern @timed (mba.tfunc_whole t:term) term)
-# p on the term, memoized in the scope by the term, p and the parts of the key k read, each result computed taking one from the counter c; counted as n.
-(extern @timed (mba.memo n:text k:(num, num, num, num, num) c:counter p:[term]->[term] t:term) term)
+(extern @timed (mba.tfunc_whole lim:tfunc_lims t:term) term)
+# p on the term, memoized in the scope by the term, p and the parts of the key k read, at most memo_contexts of lim results a term, each result computed taking one from the counter c; counted as n.
+(extern @timed (mba.memo n:text k:(num, num, num, num, num) c:counter lim:region_lims p:[term]->[term] t:term) term)
 # p, counted as rewrite_top.
 (extern @timed (mba.rewrite_top p:[term]->[term] t:term) term)
 # Each region of the term rebuilt in clusters of the leaves its terms use (clustered, where its switch c is not 0), each cluster by sub.
-(extern @timed (mba.cluster_regions c:num sub:[term]->[term] t:term) term)
+(extern @timed (mba.cluster_regions lim:wide_lims c:num sub:[term]->[term] t:term) term)
 # cluster_regions, counted apart.
-(extern @timed (mba.cluster_top c:num sub:[term]->[term] t:term) term)
+(extern @timed (mba.cluster_top lim:wide_lims c:num sub:[term]->[term] t:term) term)
 # Arithmetic leaves of bitwise operations replaced by placeholders and related to the region, rebuilt by sub; regions wider than relate_leaves of k only in parts, where relate_parts of k is not 0.
-(extern @timed (mba.relate k:(num, num, num, num, num) sub:[term]->[term] t:term) term)
+(extern @timed (mba.relate lim:relate_lims k:(num, num, num, num, num) sub:[term]->[term] t:term) term)
 # Subterms replaced by smaller T-function forms.
-(extern @timed (mba.tfunc t:term) term)
+(extern @timed (mba.tfunc lim:tfunc_lims t:term) term)
 # Operands of bitwise operations written alike, so regions share more leaves.
-(extern @timed (mba.unify_operands t:term) term)
+(extern @timed (mba.unify_operands lim:relate_lims t:term) term)
 # Sums of two products joined back into one product, proved and rebuilt by sub.
 (extern @timed (mba.recombine sub:[term]->[term] t:term) term)
 # Constants of product factors cut below the other factor's trailing zeros, the cut factors rebuilt by sub.
-(extern @timed (mba.cut_products sub:[term]->[term] t:term) term)
+(extern @timed (mba.cut_products lim:lowbits_lims sub:[term]->[term] t:term) term)
 # 2^k*(a ^ K) + c written as (2^k*a) ^ (2^k*K + c).
 (extern @timed (mba.shifted_xor t:term) term)
 # The lowbits steps for rebuilt terms only, such as cut multipliers.
-(extern @timed (mba.simplify_rebuilt t:term) term)
+(extern @timed (mba.simplify_rebuilt lim:lowbits_lims t:term) term)
 # Operands 2^k*a + c of bitwise operations split into high and low parts, rebuilt by sub.
 (extern @timed (mba.halve sub:[term]->[term] t:term) term)
 # Bitwise operations with constants abstracted to variables, rebuilt by sub and put back.
@@ -174,77 +174,101 @@ eggy1 --show-builtins
 # Shared bitwise subterms abstracted to variables, rebuilt by sub and put back.
 (extern @timed (mba.over_shared_bitwise sub:[term]->[term] t:term) term)
 # Products abstracted to variables, rebuilt by sub and put back.
-(extern @timed (mba.over_products sub:[term]->[term] t:term) term)
+(extern @timed (mba.over_products lim:lowbits_lims sub:[term]->[term] t:term) term)
 # Rebuilds by sub by cases on one bit of a variable, undoing selections.
-(extern @timed (mba.split_bits sub:[term]->[term] t:term) term)
+(extern @timed (mba.split_bits lim:split_lims sub:[term]->[term] t:term) term)
 # Additions of 0 and multiplications by 1 dropped.
 (extern @timed (mba.drop_identities t:term) term)
 # p on a linear region.
 (extern @timed (mba.simba p:[term]->[term] t:term) term?)
 # One bitwise term per block of at most 3 leaves of the conjunction basis.
-(extern @timed (mba.small_blocks t:term) term?)
+(extern @timed (mba.small_blocks lim:block_lims t:term) term?)
 # Block rebuild of a wide region, where its switch on is not 0.
-(extern @timed (mba.wide_blocks on:num t:term) term?)
+(extern @timed (mba.wide_blocks lim:block_lims on:num t:term) term?)
 # Polynomial MBA: expanded over leaves rebuilt by sub, reduced and factored, its linear cofactors rebuilt by sub_region; the masked expansion where its switch masked is not 0.
-(extern @timed (mba.poly_mba k:(num, num, num, num, num) masked:num sub:[term]->[term] sub_region:[term]->[term] t:term) term?)
+(extern @timed (mba.poly_mba lim:poly_lims k:(num, num, num, num, num) masked:num sub:[term]->[term] sub_region:[term]->[term] t:term) term?)
 # The leaves the values do not depend on set to 0, then rebuilt by sub.
-(extern @timed (mba.drop_unused sub:[term]->[term] t:term) term?)
+(extern @timed (mba.drop_unused lim:region_lims sub:[term]->[term] t:term) term?)
 # Terms grouped by the leaves they use, each group rebuilt by sub, where its switch on is not 0.
-(extern @timed (mba.clustered on:num sub:[term]->[term] t:term) term?)
+(extern @timed (mba.clustered lim:wide_lims on:num sub:[term]->[term] t:term) term?)
 # One term peeled off and the rest rebuilt by sub_region.
-(extern @timed (mba.peel sub_region:[term]->[term] t:term) term?)
+(extern @timed (mba.peel lim:wide_lims sub_region:[term]->[term] t:term) term?)
 # peel on the clustered form.
-(extern @timed (mba.peel_clustered sub_region:[term]->[term] t:term) term?)
+(extern @timed (mba.peel_clustered lim:wide_lims sub_region:[term]->[term] t:term) term?)
 # Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub, each pair taking one from the counter c; each source of forms where its switch in on is not 0.
-(extern @timed (mba.semi_linear on:(num, num, num, num, num, num, num, num, num) c:counter sub:[term]->[term] t:term) term?)
+(extern @timed (mba.semi_linear lim:semi_lims on:(num, num, num, num, num, num, num, num, num) c:counter sub:[term]->[term] t:term) term?)
 # Rebuild from the region's values on {0,1}^n.
-(extern @timed (mba.rebuild_values t:term) term?)
+(extern @timed (mba.rebuild_values lim:linear_lims t:term) term?)
 # A common multiple c*(v_1 + ... + v_k) of close coefficients pulled out.
-(extern @timed (mba.common_multiple t:term) term?)
+(extern @timed (mba.common_multiple lim:linear_lims t:term) term?)
 # Small multiples of zero relations between leaves added, then rebuilt.
-(extern @timed (mba.related_leaves t:term) term?)
+(extern @timed (mba.related_leaves lim:linear_lims t:term) term?)
 # The whole region as one bitwise term.
-(extern @timed (mba.one_wide_term t:term) term?)
+(extern @timed (mba.one_wide_term lim:linear_lims t:term) term?)
 # Complements pushed inward.
 (extern @timed (mba.polish_push_not t:term) term)
 # Pairs of leaves rebuilt together with the constants by sub.
-(extern @timed (mba.polish_join_constants sub:[term]->[term] t:term) term)
+(extern @timed (mba.polish_join_constants lim:polish_lims sub:[term]->[term] t:term) term)
 # Leaves moved between linear groups, rebuilt by sub.
-(extern @timed (mba.polish_join_linear sub:[term]->[term] t:term) term)
+(extern @timed (mba.polish_join_linear lim:polish_lims sub:[term]->[term] t:term) term)
 # over_const_bitwise as a polish pass.
 (extern @timed (mba.polish_over_const_bitwise sub:[term]->[term] t:term) term)
 # over_shared_bitwise as a polish pass.
 (extern @timed (mba.polish_over_shared_bitwise sub:[term]->[term] t:term) term)
 # over_products as a polish pass.
-(extern @timed (mba.polish_over_products sub:[term]->[term] t:term) term)
+(extern @timed (mba.polish_over_products lim:lowbits_lims sub:[term]->[term] t:term) term)
 # recombine, skipped where a product selects by one bit.
-(extern @timed (mba.polish_recombine sub:[term]->[term] t:term) term)
+(extern @timed (mba.polish_recombine lim:lowbits_lims sub:[term]->[term] t:term) term)
 # Rebuilds by sub by cases on variable shift amounts, also proving the cases equal.
-(extern @timed (mba.polish_shift_cases sub:[term]->[term] t:term) term)
+(extern @timed (mba.polish_shift_cases lim:polish_lims sub:[term]->[term] t:term) term)
 # Bitwise parts written as g(A) op h(B).
-(extern @timed (mba.polish_decompose t:term) term)
+(extern @timed (mba.polish_decompose lim:dec_lims t:term) term)
 # Terms of one coefficient summed under it.
 (extern @timed (mba.polish_factor t:term) term)
 # A shift, division or mulhi.
 (extern (mba.opaque t:term) num)
-# Some element is proved minimal.
-(extern (mba.minimal g:[term]) num)
+# Some element is proved minimal (the proofs limited by lim).
+(extern (mba.minimal lim:minimal_lims g:[term]) num)
 # Arithmetic or a constant directly under a bitwise operation.
 (extern (mba.mixed t:term) num)
-# At most tiny_size nodes.
-(extern (mba.tiny t:term) num)
-# At most split_size nodes.
-(extern (mba.fits_split t:term) num)
 # A product selected by one bit: a factor that is 0 or 2^k.
-(extern (mba.selects t:term) num)
+(extern (mba.selects lim:lowbits_lims t:term) num)
 # The whole term has a smaller T-function form.
-(extern (mba.replaceable t:term) num)
+(extern (mba.replaceable lim:tfunc_lims t:term) num)
 # It is a linear region without leaves.
 (extern (mba.no_leaves t:term) num)
-# It is a linear region of more than max_leaves leaves.
-(extern (mba.wide t:term) num)
+# It is a linear region of more than max_leaves of lim leaves.
+(extern (mba.wide lim:region_lims t:term) num)
 # It has a bitwise operation with a constant operand.
 (extern (mba.const_bitwise t:term) num)
+# The limits of the T-function proofs (`tfunc`, `lowbits`).
+(extern (mba.new_proof_lims tfunc_max_carries:num tfunc_max_states:num tfunc_max_factor:num) proof_lims)
+# The limits of `tfunc`, `tfunc_whole` and `replaceable`.
+(extern (mba.new_tfunc_lims tfunc_max_vars:num tfunc_max_size:num tfunc_points:num tfunc_max_try:num proof:proof_lims) tfunc_lims)
+# The limits of `lowbits` and the passes that follow known bits.
+(extern (mba.new_lowbits_lims lowbits_max_bits:num lowbits_max_context_bits:num lowbits_narrow_context_bits:num lowbits_max_try:num lowbits_max_values:num lowbits_max_product_bits:num lowbits_budget:num lowbits_wide_budget:num lowbits_max_low_rebuild:num lowbits_refine_bits:num lowbits_max_refine_bits:num lowbits_refine_budget:num lowbits_max_factor_terms:num proof:proof_lims) lowbits_lims)
+# The limits of `split_bits`.
+(extern (mba.new_split_lims splits:num split_depth:num split_runs:num split_max_unknown_bits:num lowbits:lowbits_lims) split_lims)
+# The limits of the search of the shortest bitwise expressions (`decompose`).
+(extern (mba.new_dec_lims decompose_max_vars:num decompose_min_free_size:num decompose_max_free_classes:num decompose_fill_max_vars:num decompose_xor_max_shared:num) dec_lims)
+# The sizes of the linear regions rebuilt and evaluated whole, and the results the memos of their rebuilds keep.
+(extern (mba.new_region_lims max_leaves:num max_wide_leaves:num used_leaves_budget:num memo_contexts:num) region_lims)
+# The limits of the rebuilds of a linear region from its values.
+(extern (mba.new_linear_lims common_multiple_min:num common_multiple_tries:num overlap_max_values:num overlap_max_choices:num overlap_max_terms:num related_rebuilds:num related_leaves_max_arith:num region:region_lims dec:dec_lims) linear_lims)
+# The limits of `semi_linear`.
+(extern (mba.new_semi_lims bit_splits:num semi_split_max_combos:num semi_half_flips:num semi_max_merges:num semi_max_code_groups:num shapes_max_size:num pairs_max_groups:num pairs_budget:num pairs_max_size:num pairs_max_scales:num pairs_max_carries:num linear:linear_lims) semi_lims)
+# The limits of the block rebuilds, `small_blocks` and `wide_blocks`.
+(extern (mba.new_block_lims block_leaves:num block_combos:num block_max_block:num block_descent_rounds:num block_spread_points:num wide_blocks_max_term_leaves:num wide_blocks_max_block:num wide_blocks_steps:num wide_blocks_max_tables:num wide_blocks_max_wide_tables:num wide_blocks_max_functions:num wide_blocks_cache_size:num wide_blocks_descent_rounds:num wide_blocks_min_ratio:num region:region_lims dec:dec_lims) block_lims)
+# The limits of `clustered`, `cluster_regions` and `peel`.
+(extern (mba.new_wide_lims cluster_depth:num peel_min_size:num peel_spread_points:num region:region_lims) wide_lims)
+# The limits of `poly_mba`.
+(extern (mba.new_poly_lims poly_max_monos:num poly_monos_per_node:num poly_factor_tries:num poly_max_factor_monos:num poly_max_factor_vars:num poly_max_pivots:num poly_max_roots:num poly_max_factor_steps:num poly_max_solutions:num poly_max_shifted:num poly_max_shifted_monos:num poly_shifted_rest_ratio:num poly_max_atoms:num poly_max_masked_monos:num poly_masked_monos_ratio:num poly_max_masked_size:num poly_builds:num poly_branch_monos:num region:region_lims) poly_lims)
+# The limits of `relate` and `unify_operands`.
+(extern (mba.new_relate_lims related:num relate_max_written_out:num relate_max_free_product:num relate_max_parts:num relate_wide_max_percent:num unify_operands_max_leaves:num region:region_lims poly:poly_lims) relate_lims)
+# The limits of the polish passes `join_constants`, `join_linear` and `shift_cases`.
+(extern (mba.new_polish_lims join_constants_max_leaves:num join_constants_max_sets:num join_linear_max_groups:num join_linear_near_slack:num join_linear_near_moves:num join_linear_max_near_groups:num shift_cases_depth:num shift_cases_max_size:num shift_cases_amounts:num region:region_lims) polish_lims)
+# The limits of the minimality proofs.
+(extern (mba.new_minimal_lims minimal_points:num minimal_lanes:num minimal_budget:num minimal_max_vars:num minimal_max_size_4bit:num minimal_max_size_8bit:num) minimal_lims)
 # defined by def:
 (mba.repeat_smaller n:num p:[term]->[term] g:[term]) [term]
 (mba.prepass_steps g:[term]) [term]
@@ -253,6 +277,22 @@ eggy1 --show-builtins
 (mba.simba_steps g:[term]) [term]
 (mba.cofactor_steps g:[term]) [term]
 (mba.check_limits g:a) a
+(mba.proof_lims g:a) proof_lims
+(mba.tfunc_lims g:a) tfunc_lims
+(mba.lowbits_lims g:a) lowbits_lims
+(mba.split_lims g:a) split_lims
+(mba.dec_lims g:a) dec_lims
+(mba.region_lims g:a) region_lims
+(mba.linear_lims g:a) linear_lims
+(mba.semi_lims g:a) semi_lims
+(mba.block_lims g:a) block_lims
+(mba.wide_lims g:a) wide_lims
+(mba.poly_lims g:a) poly_lims
+(mba.relate_lims g:a) relate_lims
+(mba.polish_lims g:a) polish_lims
+(mba.minimal_lims g:a) minimal_lims
+(mba.tiny t:term) num
+(mba.fits_split t:term) num
 (mba.smaller n:text p:[term]->[term] g:[term]) [term]
 (mba.clustered_bit u:num) num
 (mba.wide_bit u:num) num

@@ -8,6 +8,7 @@ pub mod expr_convert;
 pub mod known_bits;
 pub mod lang;
 pub mod linear_mba;
+mod lims;
 pub mod passes;
 pub mod schedule;
 pub mod rust_vars;

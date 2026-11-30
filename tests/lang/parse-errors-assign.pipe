@@ -38,7 +38,7 @@
 (import "mba")
 (parse "x") | main | minimal = 1
 
-# expect error: minimal is computed from the list and cannot be assigned: (minimal g:[term]) num
+# expect error: minimal is computed from the list and cannot be assigned: (minimal lim:minimal_lims g:[term]) num
 
 # ---
 (import "mba")
@@ -186,7 +186,7 @@
 
 # ---
 (import "mba")
-(def @inline (g) lowbits)
+(def @inline (g) (lowbits lowbits_lims))
 (parse "x") | main | g = id
 
 # expect error: g is a function defined by def and cannot be assigned
@@ -194,9 +194,9 @@
 # ---
 # A global variable holds a number: the step's type is written.
 (import "mba")
-(parse "x") | keep = lowbits
+(parse "x") | keep = (lowbits lowbits_lims)
 
-# expect error: keep holds num, so it cannot be bound to term: lowbits gives term
+# expect error: keep holds num, so it cannot be bound to term: (lowbits lowbits_lims) gives term
 
 # ---
 f:num->num = (1 + 1)

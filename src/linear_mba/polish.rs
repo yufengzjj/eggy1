@@ -8,17 +8,17 @@ use super::*;
 /// whole region (or of its groups, `clustered`) keeps the constant apart, but
 /// `3·((r | 0x7fffffff) ^ u)` is `-3·u + (r & 2^31) + 0x7ffffffd`, one term only when
 /// rebuilt with its constant (by `sub`).
-fn join_constants(t: &T, w: &Ctx, in_lin: bool, sub: &Sub) -> T {
+fn join_constants(t: &T, w: &Ctx, in_lin: bool, lim: &PolishLims, sub: &Sub) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let lin = kind(t, w) == Kind::Lin;
-    let node = T::Op(*op, a.iter().map(|x| join_constants(x, w, lin, sub)).collect());
+    let node = T::Op(*op, a.iter().map(|x| join_constants(x, w, lin, lim, sub)).collect());
     if !lin || in_lin {
         return node;
     }
-    join_constant(&node, w, sub).unwrap_or(node)
+    join_constant(&node, w, lim, sub).unwrap_or(node)
 }
 
-fn join_constant(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
+fn join_constant(t: &T, w: &Ctx, lim: &PolishLims, sub: &Sub) -> Option<T> {
     let (mut terms, mut konst) = region_terms(t, w);
     // Constants also hide in complemented terms: `c·~B` is `-c·B - c`.
     for (c, y) in terms.iter_mut() {
@@ -31,7 +31,7 @@ fn join_constant(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
     if konst == 0 || terms.len() < 2 {
         return None;
     }
-    let groups = leaf_groups(terms, w);
+    let groups = leaf_groups(terms, w, lim.region.max_leaves);
     let n = groups.len();
     let joined = |s: &[usize]| {
         let mut leaves: Vec<u64> = s.iter().flat_map(|&i| groups[i].0.clone()).collect();
@@ -40,11 +40,11 @@ fn join_constant(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
         leaves.len()
     };
     let mut sets: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).chain((0..n).flat_map(|i| (i + 1..n).map(move |j| vec![i, j]))).collect();
-    let (most, most_two) = (max_leaves(), limit(Limit::JoinConstantsMaxLeaves));
+    let (most, most_two) = (lim.region.max_leaves, lim.join_constants_max_leaves);
     sets.retain(|s| joined(s) <= if s.len() == 1 { most } else { most_two });
     // Each rebuild searches a semi-linear region with a constant, which is slow.
     sets.sort_by_key(|s| joined(s));
-    sets.truncate(limit(Limit::JoinConstantsMaxSets));
+    sets.truncate(lim.join_constants_max_sets);
     let mut best = t.clone();
     for set in sets {
         let g: Vec<(u64, T)> = set.iter().flat_map(|&i| groups[i].1.clone()).collect();
@@ -61,10 +61,10 @@ fn join_constant(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
 /// (`decompose`), where that is smaller; `bool_expr` only splits up to `decompose_max_vars`
 /// variables, since over 6 it takes milliseconds per table:
 /// `(((y·s) | (2·v)) ^ ((s ^ w) & (v + t))) | (u & w)`.
-pub(super) fn decompose_regions(t: &T, w: &Ctx, in_bit: bool) -> T {
+pub(super) fn decompose_regions(t: &T, w: &Ctx, in_bit: bool, dec: &Dec) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let bit = matches!(op, Op::And | Op::Or | Op::Xor | Op::Not) && kind(t, w) == Kind::Bit;
-    let node = T::Op(*op, a.iter().map(|x| decompose_regions(x, w, bit)).collect());
+    let node = T::Op(*op, a.iter().map(|x| decompose_regions(x, w, bit, dec)).collect());
     if !bit || in_bit {
         return node;
     }
@@ -80,7 +80,7 @@ pub(super) fn decompose_regions(t: &T, w: &Ctx, in_bit: bool) -> T {
         let env = |v: &str| if p >> v[2..].parse::<usize>().unwrap() & 1 == 1 { w.mask } else { 0 };
         acc | (crate::eval::eval(&x, ty, &env).unwrap_or(0) & 1) << p
     });
-    let Some((_, b)) = decompose(tt, 6, usize::MAX, true, Dec::read()) else { return node };
+    let Some((_, b)) = decompose(tt, 6, usize::MAX, true, *dec) else { return node };
     let r = b_to_t(&b, &lv);
     if size(&r) < size(&node) { r } else { node }
 }
@@ -109,36 +109,36 @@ const MOVED_MULTIPLES: [i64; 7] = [0, 1, -1, 2, -2, 3, -3];
 /// the groups are rebuilt apart, and which group takes a shared leaf's linear part is not
 /// known (each ordered pair of groups is rebuilt for every shared leaf and multiple);
 /// `(s - (z & (y | s))) + z + (u ^ x ^ z)` is `((z & ~y) | s) + (u ^ x ^ z)`.
-fn join_linear(t: &T, w: &Ctx, in_lin: bool, sub: &Sub) -> T {
+fn join_linear(t: &T, w: &Ctx, in_lin: bool, lim: &PolishLims, sub: &Sub) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let lin = kind(t, w) == Kind::Lin;
-    let node = T::Op(*op, a.iter().map(|x| join_linear(x, w, lin, sub)).collect());
+    let node = T::Op(*op, a.iter().map(|x| join_linear(x, w, lin, lim, sub)).collect());
     if !lin || in_lin {
         return node;
     }
-    move_linear(&node, w, sub).unwrap_or(node)
+    move_linear(&node, w, lim, sub).unwrap_or(node)
 }
 
-fn move_linear(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
+fn move_linear(t: &T, w: &Ctx, lim: &PolishLims, sub: &Sub) -> Option<T> {
     let (terms, konst) = region_terms(t, w);
     if terms.len() < 2 {
         return None;
     }
-    let groups: Vec<Vec<(u64, T)>> = leaf_groups(terms, w).into_iter().map(|(_, g)| g).collect();
-    let max_groups = limit(Limit::JoinLinearMaxGroups);
+    let groups: Vec<Vec<(u64, T)>> = leaf_groups(terms, w, lim.region.max_leaves).into_iter().map(|(_, g)| g).collect();
+    let max_groups = lim.join_linear_max_groups;
     if groups.len() > max_groups {
         return None;
     }
     let mut best = t.clone();
     let mut near = Vec::new();
-    move_groups(&groups, konst, size(t), w, sub, &mut best, Some(&mut near));
+    move_groups(&groups, konst, size(t), w, lim, sub, &mut best, Some(&mut near));
     near.sort_by_key(|(_, _, alt)| size(alt));
-    for (groups, konst, alt) in near.into_iter().take(limit(Limit::JoinLinearNearMoves)) {
-        move_groups(&groups, konst, size(t), w, sub, &mut best, None);
+    for (groups, konst, alt) in near.into_iter().take(lim.join_linear_near_moves) {
+        move_groups(&groups, konst, size(t), w, lim, sub, &mut best, None);
         let (terms, konst) = region_terms(&alt, w);
-        let regrouped: Vec<Vec<(u64, T)>> = leaf_groups(terms, w).into_iter().map(|(_, g)| g).collect();
+        let regrouped: Vec<Vec<(u64, T)>> = leaf_groups(terms, w, lim.region.max_leaves).into_iter().map(|(_, g)| g).collect();
         if regrouped.len() <= max_groups {
-            move_groups(&regrouped, konst, size(t), w, sub, &mut best, None);
+            move_groups(&regrouped, konst, size(t), w, lim, sub, &mut best, None);
         }
     }
     (best != *t).then_some(best)
@@ -151,9 +151,10 @@ type Moved = (Vec<Vec<(u64, T)>>, u64, T);
 /// plain rebuilds, `a = 0`) of at most `join_linear_near_slack` nodes more than `size0` are
 /// collected there with the moved groups kept apart: grouping their sum again by leaves
 /// can undo the move, or allow other moves.
-fn move_groups(groups: &[Vec<(u64, T)>], konst: u64, size0: usize, w: &Ctx, sub: &Sub, best: &mut T, mut near: Option<&mut Vec<Moved>>) {
+#[allow(clippy::too_many_arguments)]
+fn move_groups(groups: &[Vec<(u64, T)>], konst: u64, size0: usize, w: &Ctx, lim: &PolishLims, sub: &Sub, best: &mut T, mut near: Option<&mut Vec<Moved>>) {
     let n = groups.len();
-    let (slack, near_groups) = (limit(Limit::JoinLinearNearSlack), limit(Limit::JoinLinearMaxNearGroups));
+    let (slack, near_groups) = (lim.join_linear_near_slack, lim.join_linear_max_near_groups);
     let leaf_terms: Vec<Vec<T>> = groups
         .iter()
         .map(|g| {
@@ -209,14 +210,14 @@ fn move_groups(groups: &[Vec<(u64, T)>], konst: u64, size0: usize, w: &Ctx, sub:
 /// `s = (b & (w-1))` or `~b`, also the rebuild of case `s = k` with `b` put back, checked
 /// for every `k`. Case `k` sets the low bits of each `b` there, so other uses of `b` see
 /// them: `(A | (~c & ((A << (c & 63)) & 1))) + y` is `A + y`.
-fn shift_cases(t: &T, w: &Ctx, sub: &Sub) -> T {
-    if size(t) > limit(Limit::ShiftCasesMaxSize) {
+fn shift_cases(t: &T, w: &Ctx, lim: &PolishLims, sub: &Sub) -> T {
+    if size(t) > lim.shift_cases_max_size {
         return t.clone();
     }
-    shift_cases_in(t, w, limit(Limit::ShiftCasesDepth), sub)
+    shift_cases_in(t, w, lim.shift_cases_depth, lim.shift_cases_amounts, sub)
 }
 
-fn shift_cases_in(t: &T, w: &Ctx, depth: usize, sub: &Sub) -> T {
+fn shift_cases_in(t: &T, w: &Ctx, depth: usize, amounts_tried: usize, sub: &Sub) -> T {
     fn amounts(t: &T, out: &mut Vec<T>) {
         let T::Op(op, a) = t else { return };
         if *op == Op::Shl && !matches!(a[1], T::Num(_)) && !out.contains(&a[1]) {
@@ -236,13 +237,13 @@ fn shift_cases_in(t: &T, w: &Ctx, depth: usize, sub: &Sub) -> T {
         T::Op(*op, a.iter().map(|x| wide(x, s, k, tag, fresh)).collect())
     }
     let once = |x: &T| sub.term(x, w);
-    let rebuild = |x: &T| if depth > 1 { shift_cases_in(&once(x), w, depth - 1, sub) } else { once(x) };
+    let rebuild = |x: &T| if depth > 1 { shift_cases_in(&once(x), w, depth - 1, amounts_tried, sub) } else { once(x) };
     let m = (w.w - 1) as i64;
     let tag = format!("%s{depth}_");
     let mut found = Vec::new();
     amounts(t, &mut found);
     let mut best = t.clone();
-    for s in found.iter().take(limit(Limit::ShiftCasesAmounts)) {
+    for s in found.iter().take(amounts_tried) {
         let var = match s {
             T::Op(Op::And, a) if a.contains(&T::Num(m)) => match a.iter().find(|x| **x != T::Num(m)) {
                 Some(T::Op(Op::Not, b)) => Some((b[0].clone(), true)),
@@ -375,19 +376,19 @@ fn push_not(t: &T, w: &Ctx) -> T {
 }
 
 
-type Pass = (&'static str, fn(&T, &Ctx, &Fns<'_>) -> T);
+type Pass = (&'static str, fn(&T, &Ctx, &Fns<'_>) -> Option<T>);
 
 /// The polish passes by name, in their default order, given the function arguments of the
-/// call.
+/// call; `None` where a limits argument could not be evaluated.
 pub(crate) const POLISH: [Pass; 10] = [
-    ("push_not", |t, w, _| push_not(t, w)),
-    ("join_constants", |t, w, f| join_constants(t, w, false, f.sub(0))),
-    ("join_linear", |t, w, f| join_linear(t, w, false, f.sub(0))),
-    ("over_const_bitwise", |t, w, f| over_const_bitwise(t, w, f.sub(0))),
-    ("over_shared_bitwise", |t, w, f| over_shared_bitwise(t, w, f.sub(0))),
-    ("over_products", |t, w, f| crate::lowbits::over_products(t, w, |a| f.sub(0).term(a, w))),
-    ("recombine", |t, w, f| if selectors(t, w).is_empty() { recombine_regions(t, w, false, f.sub(0)) } else { t.clone() }),
-    ("shift_cases", |t, w, f| shift_cases(t, w, f.sub(0))),
-    ("decompose", |t, w, _| decompose_regions(t, w, false)),
-    ("factor", |t, w, _| factor_regions(t, w, false)),
+    ("push_not", |t, w, _| Some(push_not(t, w))),
+    ("join_constants", |t, w, f| Some(join_constants(t, w, false, &f.lims(w)?, f.sub(0)))),
+    ("join_linear", |t, w, f| Some(join_linear(t, w, false, &f.lims(w)?, f.sub(0)))),
+    ("over_const_bitwise", |t, w, f| Some(over_const_bitwise(t, w, f.sub(0)))),
+    ("over_shared_bitwise", |t, w, f| Some(over_shared_bitwise(t, w, f.sub(0)))),
+    ("over_products", |t, w, f| Some(crate::lowbits::over_products(t, w, &f.lims(w)?, |a| f.sub(0).term(a, w)))),
+    ("recombine", |t, w, f| Some(if selectors(t, w, &f.lims(w)?).is_empty() { recombine_regions(t, w, false, f.sub(0)) } else { t.clone() })),
+    ("shift_cases", |t, w, f| Some(shift_cases(t, w, &f.lims(w)?, f.sub(0)))),
+    ("decompose", |t, w, f| Some(decompose_regions(t, w, false, &f.lims(w)?))),
+    ("factor", |t, w, _| Some(factor_regions(t, w, false))),
 ];

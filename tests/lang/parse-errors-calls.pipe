@@ -78,9 +78,9 @@
 
 # ---
 (import "mba")
-(parse "x") | main | (lowbits x)
+(parse "x") | main | (unshift x)
 
-# expect error: lowbits takes 1 argument; | gives the last: (lowbits t:term) term
+# expect error: unshift takes 1 argument; | gives the last: (unshift t:term) term
 
 # ---
 (import "mba")
@@ -145,7 +145,7 @@
 
 # ---
 (import "mba")
-(parse "x") | main | (if (minimal (main t)) id id)
+(parse "x") | main | (if (minimal minimal_lims (main t)) id id)
 
 # expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
@@ -205,7 +205,7 @@
 
 # ---
 (import "mba")
-(parse "x") | main | relate
+(parse "x") | main | (relate relate_lims)
 
 # expect value: (num, num, num, num, num)->([term]->[term])->term
 

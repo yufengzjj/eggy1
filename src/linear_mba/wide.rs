@@ -5,18 +5,18 @@ use super::*;
 /// A region with more than `max_leaves` leaves, rewritten with the leaves its values on
 /// {0,1}^n do not depend on set to 0, as in opaque predicates over many variables, then
 /// rebuilt by `sub`.
-pub(super) fn drop_unused(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
+pub(super) fn drop_unused(t: &T, lv: &[T], w: &Ctx, lim: &RegionLims, sub: &Sub) -> Option<T> {
     if has_const_bitwise(t, w) {
         return None;
     }
-    drop_leaves(t, lv, w, sub)
+    drop_leaves(t, lv, w, lim, sub)
 }
 
 /// `drop_unused` for any region; with constant masks only where `relate` has cancelled leaves,
 /// since elsewhere the rebuilds of the operands do better.
-pub(super) fn drop_leaves(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
+pub(super) fn drop_leaves(t: &T, lv: &[T], w: &Ctx, lim: &RegionLims, sub: &Sub) -> Option<T> {
     let n = lv.len();
-    let (e0, used) = used_leaves(t, lv, w)?;
+    let (e0, used) = used_leaves(t, lv, w, lim)?;
     let unused: Vec<T> = (0..n).filter(|&i| !used[i]).map(|i| lv[i].clone()).collect();
     if unused.is_empty() {
         return None;
@@ -43,9 +43,9 @@ pub(super) fn drop_leaves(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
 /// `e(0)` and the leaves the region's value depends on, from its values on {0,1}^n,
 /// or per bit position for a semi-linear region (see `semi_linear`); `None` past
 /// `max_wide_leaves` leaves or `used_leaves_budget`.
-pub(super) fn used_leaves(t: &T, lv: &[T], w: &Ctx) -> Option<(u64, Vec<bool>)> {
+pub(super) fn used_leaves(t: &T, lv: &[T], w: &Ctx, lim: &RegionLims) -> Option<(u64, Vec<bool>)> {
     let n = lv.len();
-    let (e0, _, tables) = bit_tables(t, lv, w)?;
+    let (e0, _, tables) = bit_tables(t, lv, w, lim)?;
     let used = (0..n).map(|i| tables.iter().any(|g| (0..g.len()).any(|q| g[q] != g[q & !(1 << i)]))).collect();
     Some((e0, used))
 }
@@ -53,9 +53,9 @@ pub(super) fn used_leaves(t: &T, lv: &[T], w: &Ctx) -> Option<(u64, Vec<bool>)> 
 /// `e(0)`, the table index of each bit position, and the tables `g_j(q)` with
 /// `e(q·2^j) = e(0) + 2^j·g_j(q)`, taken modulo `2^(w-j)` for every bit `j` that shares
 /// table `g_b` with a lower `b`; `None` past `max_wide_leaves` leaves or `used_leaves_budget`.
-fn bit_tables(t: &T, lv: &[T], w: &Ctx) -> Option<(u64, Vec<usize>, Vec<Vec<u64>>)> {
+fn bit_tables(t: &T, lv: &[T], w: &Ctx, lim: &RegionLims) -> Option<(u64, Vec<usize>, Vec<Vec<u64>>)> {
     let n = lv.len();
-    if n > max_wide_leaves() {
+    if n > lim.max_wide_leaves {
         return None;
     }
     // Bit `j`'s table agrees modulo `2^(w-j)` with that of any lower bit with the same bits
@@ -83,7 +83,7 @@ fn bit_tables(t: &T, lv: &[T], w: &Ctx) -> Option<(u64, Vec<usize>, Vec<Vec<u64>
         }
     }
     let prog = Prog::new(t, lv, w);
-    if (prog.0.len() * bits.len()) << n > limit(Limit::UsedLeavesBudget) {
+    if (prog.0.len() * bits.len()) << n > lim.used_leaves_budget {
         return None;
     }
     let e0 = prog.at(0, w);
@@ -108,20 +108,20 @@ fn bit_tables(t: &T, lv: &[T], w: &Ctx) -> Option<(u64, Vec<usize>, Vec<Vec<u64>
 /// with `r` the region at `v = 0`, or `v & r`, `~v | r` with `r` at `v = -1`; `r` is
 /// rebuilt by `region` (the rebuild of `simba`), which peels again until few enough leaves
 /// are left.
-pub(super) fn peel(t: &T, w: &Ctx, region: &Sub) -> Option<T> {
+pub(super) fn peel(t: &T, w: &Ctx, lim: &WideLims, region: &Sub) -> Option<T> {
     let mut lv = Vec::new();
     leaves(t, w, &mut lv);
     let n = lv.len();
     // Small regions seldom rebuild smaller, but the rest costs a full semi-linear search.
-    let (narrow, wide) = (max_leaves(), max_wide_leaves());
-    if !(narrow + 1..=wide).contains(&n) || size(t) < limit(Limit::PeelMinSize).saturating_mul(n) || w.peel_depth() >= wide.saturating_sub(narrow) {
+    let (narrow, wide) = (lim.region.max_leaves, lim.region.max_wide_leaves);
+    if !(narrow + 1..=wide).contains(&n) || size(t) < lim.peel_min_size.saturating_mul(n) || w.peel_depth() >= wide.saturating_sub(narrow) {
         return None;
     }
     // Most regions fail; at points of 0s and 1s a bitwise value differs from e(0) in bit 0 only.
     let prog = Prog::new(t, &lv, w);
     let e0 = prog.at(0, w);
     let mut h = 0x9e37_79b9_7f4a_7c15u64;
-    let spread = (0..limit(Limit::PeelSpreadPoints)).map(|_| {
+    let spread = (0..lim.peel_spread_points).map(|_| {
         h ^= h << 13;
         h ^= h >> 7;
         h ^= h << 17;
@@ -130,7 +130,7 @@ pub(super) fn peel(t: &T, w: &Ctx, region: &Sub) -> Option<T> {
     if !(0..n).map(|i| 1 << i).chain(spread).all(|q| prog.at(q, w) ^ e0 <= 1) {
         return None;
     }
-    let (e0, col, tables) = bit_tables(t, &lv, w)?;
+    let (e0, col, tables) = bit_tables(t, &lv, w, &lim.region)?;
     // Bit j of the value is f_j(bits j of the leaves) when every f_j(q) is 0 or 1.
     let mut fs: Vec<Vec<bool>> = Vec::new();
     for j in 0..w.w {
@@ -212,17 +212,17 @@ fn bit_degree(t: &T, w: &Ctx) -> usize {
 /// over. The choice per block that gives the smallest sum wins, so `c·(x & y)` may
 /// come back as `x + y - (x | y)` or `-(x ^ y)` when the single terms absorb the rest.
 /// Not limited to `max_leaves`.
-pub(super) fn small_blocks(t: &T, w: &Ctx) -> Option<T> {
+pub(super) fn small_blocks(t: &T, w: &Ctx, lim: &BlockLims) -> Option<T> {
     let mut lv = Vec::new();
     leaves(t, w, &mut lv);
     let n = lv.len();
-    if !(2..=limit(Limit::BlockLeaves)).contains(&n) || has_const_bitwise(t, w) {
+    if !(2..=lim.leaves).contains(&n) || has_const_bitwise(t, w) {
         return None;
     }
     let m = w.mask;
     // Blocks of at most `d` leaves mean degree <= `d`, so the coefficients come from the
     // points with at most `d` ones; the other points must then match the interpolation.
-    let d = crate::rust_vars::limit_u32(Limit::BlockMaxBlock);
+    let d = lim.max_block;
     let pts: Vec<usize> = (0..1usize << n).filter(|p| p.count_ones() <= d).collect();
     let prog = Prog::new(t, &lv, w);
     let mut coef = vec![0u64; 1 << n];
@@ -241,7 +241,7 @@ pub(super) fn small_blocks(t: &T, w: &Ctx) -> Option<T> {
         let fits = |p: usize| prog.at(p, w) == low.iter().filter(|&&q| q & p == q).fold(0u64, |a, &q| a.wrapping_add(coef[q])) & m;
         // Most regions fail; a few spread-out points reject them before the full check.
         let mut h = 0x9e37_79b9_7f4a_7c15u64;
-        let spread = (0..limit(Limit::BlockSpreadPoints)).map(|_| {
+        let spread = (0..lim.spread_points).map(|_| {
             h ^= h << 13;
             h ^= h >> 7;
             h ^= h << 17;
@@ -277,7 +277,7 @@ pub(super) fn small_blocks(t: &T, w: &Ctx) -> Option<T> {
                 }
             }
             let Some(c) = solve_mul(a[full] & m, coef[s], w) else { continue };
-            let BE::E(_, b) = bool_expr_canon(tt, vars.len()) else { continue };
+            let BE::E(_, b) = bool_expr_with(tt, vars.len(), lim.dec) else { continue };
             let adds: Vec<(usize, u64)> = (1..full).map(|q| (global(q), c.wrapping_mul(a[q]) & m)).filter(|&(_, v)| v != 0).collect();
             out.push((c, b_to_t_at(&b, &vars, &ph), adds, c.wrapping_mul(a[0]) & m));
         }
@@ -347,7 +347,7 @@ pub(super) fn small_blocks(t: &T, w: &Ctx) -> Option<T> {
     // Blocks that share leaves can need to change together (`2*~(a|c) + 2*(e & (c|d))`),
     // so few enough combinations are all tried; otherwise coordinate descent.
     let combos = opts.iter().try_fold(1usize, |acc, o| acc.checked_mul(o.len())).unwrap_or(usize::MAX);
-    if combos <= limit(Limit::BlockCombos) {
+    if combos <= lim.combos {
         let mut c = vec![0usize; blocks.len()];
         'all: loop {
             let cs = score(&c);
@@ -364,7 +364,7 @@ pub(super) fn small_blocks(t: &T, w: &Ctx) -> Option<T> {
             break;
         }
     }
-    for _ in 0..if combos <= limit(Limit::BlockCombos) { 0 } else { limit(Limit::BlockDescentRounds) } {
+    for _ in 0..if combos <= lim.combos { 0 } else { lim.descent_rounds } {
         let mut improved = false;
         for e in 0..blocks.len() {
             for ci in 0..opts[e].len() {
@@ -405,14 +405,14 @@ struct BlockTerm {
 /// conjunctions. The choice per block that gives the smallest sum wins, so blocks that
 /// overlap (`-2·(((h ^ g) & a) ^ f) - 2·((g | j) & (a ^ h))`) split their shared part as
 /// the smallest terms need. Memoized per thread, across runs: later rounds see the same regions.
-pub(super) fn wide_blocks(t: &T, w: &Ctx) -> Option<T> {
+pub(super) fn wide_blocks(t: &T, w: &Ctx, lim: &BlockLims) -> Option<T> {
     look_both();
     if has_const_bitwise(t, w) {
         return None;
     }
     let mut lv = Vec::new();
     leaves(t, w, &mut lv);
-    if !(max_leaves() + 1..=64).contains(&lv.len()) {
+    if !(lim.region.max_leaves + 1..=64).contains(&lv.len()) {
         return None;
     }
     // Regions with products are left to `poly_mba`, which expands them across terms, and
@@ -423,14 +423,14 @@ pub(super) fn wide_blocks(t: &T, w: &Ctx) -> Option<T> {
     thread_local! {
         static CACHE: std::cell::RefCell<crate::eval::FastMap<(u32, u64, T), Option<T>>> = Default::default();
     }
-    let key = (w.w, crate::lang::vars::limits_key(), t.clone());
+    let key = (w.w, lim.key(), t.clone());
     if let Some(r) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
         return r;
     }
-    let r = wide_blocks_uncached(t, lv, w);
+    let r = wide_blocks_uncached(t, lv, w, lim);
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        if c.len() >= limit(Limit::WideBlocksCacheSize) {
+        if c.len() >= lim.wide_cache_size {
             c.clear();
         }
         c.insert(key, r.clone());
@@ -438,12 +438,12 @@ pub(super) fn wide_blocks(t: &T, w: &Ctx) -> Option<T> {
     r
 }
 
-fn wide_blocks_uncached(t: &T, lv: Vec<T>, w: &Ctx) -> Option<T> {
+fn wide_blocks_uncached(t: &T, lv: Vec<T>, w: &Ctx, lim: &BlockLims) -> Option<T> {
     let n = lv.len();
     let m = w.mask;
-    let (max_term_leaves, max_block) = (limit(Limit::WideBlocksMaxTermLeaves), limit(Limit::WideBlocksMaxBlock));
-    let (steps, max_tables, max_wide_tables) = (limit(Limit::WideBlocksSteps), limit(Limit::WideBlocksMaxTables), limit(Limit::WideBlocksMaxWideTables));
-    let (max_functions, dec) = (limit(Limit::WideBlocksMaxFunctions), Dec::read());
+    let (max_term_leaves, max_block) = (lim.wide_max_term_leaves, lim.wide_max_block);
+    let (steps, max_tables, max_wide_tables) = (lim.wide_steps, lim.wide_max_tables, lim.wide_max_wide_tables);
+    let (max_functions, dec) = (lim.wide_max_functions, lim.dec);
     let (terms, konst) = region_terms(t, w);
     let mut coef: crate::eval::FastMap<u64, u64> = Default::default();
     coef.insert(0, konst);
@@ -483,7 +483,7 @@ fn wide_blocks_uncached(t: &T, lv: Vec<T>, w: &Ctx) -> Option<T> {
     // A term over a block uses each of its leaves; a region not much larger than that
     // is mostly in block form already.
     let least: usize = blocks.iter().map(|&b| (0..n).filter(|i| b >> i & 1 == 1).map(|i| leaf_size[i] + 1).sum::<usize>()).sum();
-    if size(t) < limit(Limit::WideBlocksMinRatio).saturating_mul(least) {
+    if size(t) < lim.wide_min_ratio.saturating_mul(least) {
         return None;
     }
     let private = |g: u64| g.count_ones() >= 2 && blocks.iter().filter(|&&b| b & g == g).count() == 1;
@@ -572,7 +572,7 @@ fn wide_blocks_uncached(t: &T, lv: Vec<T>, w: &Ctx) -> Option<T> {
     let pick = |choice: &[usize]| -> Vec<&BlockTerm> { opts.iter().zip(choice).map(|(o, &ci)| &o[ci]).collect() };
     let mut best_choice = vec![0usize; nb];
     let mut best_size = score(&pick(&best_choice), &left(&pick(&best_choice)));
-    for _ in 0..limit(Limit::WideBlocksDescentRounds) {
+    for _ in 0..lim.wide_descent_rounds {
         let mut improved = false;
         for e in 0..nb {
             for ci in 0..opts[e].len() {
@@ -600,7 +600,7 @@ fn wide_blocks_uncached(t: &T, lv: Vec<T>, w: &Ctx) -> Option<T> {
         let last = (0..nb).rev().find(|&e| opts[e].iter().any(|o| o.adds.iter().any(|a| a.0 == q)));
         done[last.map_or(0, |e| e + 1)].push(q);
     }
-    let mut search = Search { opts: &opts, rest_min, done, conj_size: &conj_size, score: &score, mask: m, best: (pick(&best_choice), best_size.min(size(t))), steps: limit(Limit::BlockCombos) };
+    let mut search = Search { opts: &opts, rest_min, done, conj_size: &conj_size, score: &score, mask: m, best: (pick(&best_choice), best_size.min(size(t))), steps: lim.combos };
     search.run(0, 0, &mut Vec::new(), &mut base.clone());
     let (chosen, best_size) = search.best;
     if best_size >= size(t) {
@@ -863,7 +863,7 @@ fn fill_placeholders(t: &T, ph: &[T], lv: &[T]) -> T {
 /// exact since the parts add up to the region. Splits such as `7·(a & 0xffff) +
 /// 7·(a & -0x10000)` and constants spread over the region then come together. None where
 /// its switch `on` is 0.
-pub(super) fn clustered(t: &T, w: &Ctx, sub: &Sub, on: u64) -> Option<T> {
+pub(super) fn clustered(t: &T, w: &Ctx, lim: &WideLims, sub: &Sub, on: u64) -> Option<T> {
     look_both();
     if on == 0 {
         return None;
@@ -871,7 +871,7 @@ pub(super) fn clustered(t: &T, w: &Ctx, sub: &Sub, on: u64) -> Option<T> {
     // Rewriting a group can reach regions whose groups lead back to new forms of the
     // enclosing ones.
     let h = term_hash(t);
-    let (depth, max) = (w.st.clustering.lock().unwrap().len(), limit(Limit::ClusterDepth));
+    let (depth, max) = (w.st.clustering.lock().unwrap().len(), lim.cluster_depth);
     let deep = depth >= max;
     let cycle = !deep && w.st.clustering.lock().unwrap().iter().any(|(g, x)| *g == h && x == t);
     w.read(|d| d.nesting(depth as i64, max as i64, deep, cycle, h));
@@ -879,12 +879,12 @@ pub(super) fn clustered(t: &T, w: &Ctx, sub: &Sub, on: u64) -> Option<T> {
         return None;
     }
     w.st.clustering.lock().unwrap().push((h, t.clone()));
-    let r = clustered_in(t, w, sub);
+    let r = clustered_in(t, w, lim.region.max_leaves, sub);
     w.st.clustering.lock().unwrap().pop();
     r
 }
 
-fn clustered_in(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
+fn clustered_in(t: &T, w: &Ctx, most: usize, sub: &Sub) -> Option<T> {
     // Regions with product terms are left to `poly_mba`, which expands them across terms.
     let (terms, konst) = region_terms(t, w);
     if terms.iter().any(|(_, l)| matches!(l, T::Op(Op::Mul, a) if !matches!(a[0], T::Num(_)) && !matches!(a[1], T::Num(_)))) {
@@ -893,12 +893,11 @@ fn clustered_in(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
     if terms.len() < 2 {
         return None;
     }
-    let groups = leaf_groups(terms, w);
+    let groups = leaf_groups(terms, w, most);
     if groups.len() < 2 {
         return None;
     }
     let mut parts = Vec::new();
-    let most = max_leaves();
     for (key, g) in &groups {
         let sum = build_sum(g, 0, w);
         let r = if key.len() <= most && g.len() > 1 { sub.term(&sum, w) } else { sum.clone() };
@@ -938,9 +937,9 @@ fn clustered_in(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
 }
 
 /// The terms of a region grouped by the leaves they use, a group whose leaves are a subset
-/// of another's (of at most `max_leaves` leaves) joining the smallest such; each group with
-/// the hashes of its leaves, fewest leaves first.
-pub(super) fn leaf_groups(terms: Vec<(u64, T)>, w: &Ctx) -> Vec<(Vec<u64>, Vec<(u64, T)>)> {
+/// of another's (of at most `most` leaves, `max_leaves`) joining the smallest such; each
+/// group with the hashes of its leaves, fewest leaves first.
+pub(super) fn leaf_groups(terms: Vec<(u64, T)>, w: &Ctx, most: usize) -> Vec<(Vec<u64>, Vec<(u64, T)>)> {
     let mut groups: Vec<(Vec<u64>, Vec<(u64, T)>)> = Vec::new();
     for (c, x) in terms {
         let mut lv = Vec::new();
@@ -954,7 +953,6 @@ pub(super) fn leaf_groups(terms: Vec<(u64, T)>, w: &Ctx) -> Vec<(Vec<u64>, Vec<(
         }
     }
     groups.sort_by_key(|(k, _)| k.len());
-    let most = max_leaves();
     let mut i = 0;
     while i < groups.len() {
         let sup = (i + 1..groups.len())

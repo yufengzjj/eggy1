@@ -7,7 +7,7 @@
 
 use crate::eval::{Op, Term as T, size};
 use crate::linear_mba::Ctx;
-use crate::rust_vars::{limit, Limit};
+use crate::lims::{ProofLims as Proof, TfuncLims as Lims};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -18,46 +18,6 @@ pub(crate) const VARS_CAP: usize = 4;
 
 type Fp = [u64; POINTS_CAP];
 type Points = [[u64; VARS_CAP]; POINTS_CAP];
-
-/// The variables of the lookup, read once per call.
-struct Lims {
-    max_vars: usize,
-    max_size: usize,
-    points: usize,
-    max_try: usize,
-    proof: Proof,
-}
-
-impl Lims {
-    fn read() -> Lims {
-        Lims {
-            max_vars: limit(Limit::TfuncMaxVars),
-            max_size: limit(Limit::TfuncMaxSize),
-            points: limit(Limit::TfuncPoints),
-            max_try: limit(Limit::TfuncMaxTry),
-            proof: Proof::read(),
-        }
-    }
-}
-
-/// The limits of the equality proof: most carries, most reachable carry states per bit, and
-/// the largest constant multiplier (or its negation) expanded into adders.
-#[derive(Clone, Copy)]
-pub(crate) struct Proof {
-    max_carries: usize,
-    max_states: usize,
-    max_factor: u64,
-}
-
-impl Proof {
-    pub(crate) fn read() -> Proof {
-        Proof {
-            max_carries: limit(Limit::TfuncMaxCarries),
-            max_states: limit(Limit::TfuncMaxStates),
-            max_factor: limit(Limit::TfuncMaxFactor) as u64,
-        }
-    }
-}
 
 fn points(w: &Ctx, lim: &Lims) -> Points {
     let mut h = 0x2545_f491_4f6c_dd1du64;
@@ -409,11 +369,7 @@ fn rename(t: &T, vars: &[String]) -> T {
 }
 
 /// The smallest proven-equal expression for `t`, if smaller than `t`.
-pub(crate) fn replacement(t: &T, w: &Ctx) -> Option<T> {
-    replacement_with(t, w, &Lims::read())
-}
-
-fn replacement_with(t: &T, w: &Ctx, lim: &Lims) -> Option<T> {
+pub(crate) fn replacement(t: &T, w: &Ctx, lim: &Lims) -> Option<T> {
     if !(2..=lim.max_try).contains(&size(t)) {
         return None;
     }
@@ -508,20 +464,16 @@ fn over_atoms(t: &T, w: &Ctx, lim: &Lims) -> Option<T> {
 
 /// `t` with each outermost replaceable subterm replaced; a node whose operands
 /// changed is tried again, since nested identities only show from the inside out.
-pub(crate) fn simplify(t: &T, w: &Ctx) -> T {
-    simplify_with(t, w, &Lims::read())
-}
-
-fn simplify_with(t: &T, w: &Ctx, lim: &Lims) -> T {
+pub(crate) fn simplify(t: &T, w: &Ctx, lim: &Lims) -> T {
     let T::Op(op, a) = t else { return t.clone() };
-    if let Some(r) = replacement_with(t, w, lim) {
+    if let Some(r) = replacement(t, w, lim) {
         return r;
     }
-    let inner = T::Op(*op, a.iter().map(|x| simplify_with(x, w, lim)).collect());
+    let inner = T::Op(*op, a.iter().map(|x| simplify(x, w, lim)).collect());
     if inner == *t {
         return inner;
     }
-    replacement_with(&inner, w, lim).unwrap_or(inner)
+    replacement(&inner, w, lim).unwrap_or(inner)
 }
 
 #[cfg(test)]
@@ -554,7 +506,7 @@ mod tests {
         let vars = vec!["x".to_string(), "y".to_string()];
         let ty = crate::eval::NumType { bits: 8, signed: false };
         let mut h = 0x1234_5678_9abc_def1u64;
-        let proof = crate::rust_vars::in_default_run(Proof::read);
+        let proof = crate::lims::default::<Lims>().proof;
         let (mut proved, mut refuted) = (0, 0);
         for _ in 0..3000 {
             let (f, g) = (random_term(&mut h, 3), random_term(&mut h, 1));
@@ -576,8 +528,7 @@ mod tests {
         crate::passes::mba_names();
         let t = crate::eval::parse(&crate::expr_convert::infix_to_egglog("x & -(x & -(x & y))", true));
         let best = |spec: &str| {
-            let p = crate::passes::Passes::parse(spec).unwrap();
-            crate::lang::run::within(&p, || replacement(&t, &Ctx::new(8)).map(|r| crate::eval::show(&r)))
+            replacement(&t, &Ctx::new(8), &crate::lims::of_spec(spec)).map(|r| crate::eval::show(&r))
         };
         let plain = best("");
         assert_eq!(plain.as_deref(), Some("(And (Var \"x\") (Var \"y\"))"));

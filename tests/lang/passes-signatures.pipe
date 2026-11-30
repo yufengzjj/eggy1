@@ -2,7 +2,7 @@
 (import "mba")
 (def (try_without p) (best 1 p (use_relate = 0 | p)))
 (def (hold r:[term] p:[term]->[term]) p | (union id r))
-(def (mba.prepass_steps) (try_without rewrite) | t = id | (hold t (lowbits | rewrite)))
+(def (mba.prepass_steps) (try_without rewrite) | t = id | (hold t ((lowbits lowbits_lims) | rewrite)))
 (print try_without hold)
 
 # expect stderr: (try_without p:[term]->[term] g:[term]) [term] (hold r:[term] p:[term]->[term] g:[term]) [term]
@@ -32,7 +32,7 @@
 # ---
 (import "mba")
 (def (f) rewrite | main | size)
-(def (h g:[term]) g | lowbits | main | size > 3)
+(def (h g:[term]) g | (lowbits lowbits_lims) | main | size > 3)
 (def @inline (k p:[term]->[term] g:[term]) g | p | (union id g))
 (print f h k)
 

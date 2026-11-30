@@ -162,7 +162,7 @@ pub(super) fn halve(t: &T, w: &Ctx, sub: &Sub) -> T {
 /// lowest of them:
 /// first the subterm `s` it is built from with constants alone, as `z + x` in
 /// `3 & ((z + x) + 5)`, then each variable `s` of it.
-fn split_points(t: &T, w: &Ctx) -> Vec<(T, u32)> {
+fn split_points(t: &T, w: &Ctx, lim: &SplitLims) -> Vec<(T, u32)> {
     fn is_const(t: &T) -> bool {
         match t {
             T::Var(_) => false,
@@ -176,7 +176,7 @@ fn split_points(t: &T, w: &Ctx) -> Vec<(T, u32)> {
             _ => t,
         }
     }
-    fn go(t: &T, w: &Ctx, most: u32, out: &mut Vec<(T, u32)>) {
+    fn go(t: &T, w: &Ctx, lim: &SplitLims, out: &mut Vec<(T, u32)>) {
         let T::Op(op, a) = t else { return };
         if *op == Op::Mul && !a.iter().any(|x| matches!(x, T::Num(_))) {
             for f in a {
@@ -184,8 +184,8 @@ fn split_points(t: &T, w: &Ctx) -> Vec<(T, u32)> {
                     T::Op(Op::Neg, b) => &b[0],
                     _ => f,
                 };
-                let bits = crate::lowbits::unknown_bits(g, w);
-                if bits != 0 && bits.count_ones() <= most {
+                let bits = crate::lowbits::unknown_bits(g, w, &lim.lowbits);
+                if bits != 0 && bits.count_ones() <= lim.max_unknown_bits {
                     let k = bits.trailing_zeros();
                     let s = core(f);
                     let vars = crate::eval::vars(f).into_iter().map(T::Var);
@@ -197,20 +197,20 @@ fn split_points(t: &T, w: &Ctx) -> Vec<(T, u32)> {
                 }
             }
         }
-        a.iter().for_each(|x| go(x, w, most, out));
+        a.iter().for_each(|x| go(x, w, lim, out));
     }
     let mut out = Vec::new();
-    go(t, w, crate::rust_vars::limit_u32(Limit::SplitMaxUnknownBits), &mut out);
+    go(t, w, lim, &mut out);
     out
 }
 
 /// `(v, k)` for each variable `v` of a product factor that is 0 or `2^k` by known bits.
-pub(super) fn selectors(t: &T, w: &Ctx) -> Vec<(String, u32)> {
-    fn go(t: &T, w: &Ctx, out: &mut Vec<(String, u32)>) {
+pub(super) fn selectors(t: &T, w: &Ctx, lim: &LowbitsLims) -> Vec<(String, u32)> {
+    fn go(t: &T, w: &Ctx, lim: &LowbitsLims, out: &mut Vec<(String, u32)>) {
         let T::Op(op, a) = t else { return };
         if *op == Op::Mul && !a.iter().any(|x| matches!(x, T::Num(_))) {
             for f in a {
-                let bits = crate::lowbits::possible_bits(f, w);
+                let bits = crate::lowbits::possible_bits(f, w, lim);
                 if bits.is_power_of_two() {
                     for v in crate::eval::vars(f) {
                         if !out.contains(&(v.clone(), bits.trailing_zeros())) {
@@ -220,10 +220,10 @@ pub(super) fn selectors(t: &T, w: &Ctx) -> Vec<(String, u32)> {
                 }
             }
         }
-        a.iter().for_each(|x| go(x, w, out));
+        a.iter().for_each(|x| go(x, w, lim, out));
     }
     let mut out = Vec::new();
-    go(t, w, &mut out);
+    go(t, w, lim, &mut out);
     out
 }
 
@@ -234,7 +234,7 @@ pub(super) fn selectors(t: &T, w: &Ctx) -> Vec<(String, u32)> {
 /// and so for `v = s`. The halves are split again, up to `depth` times.
 /// Returns `t` when nothing smaller without selecting products is found or `budget`
 /// (rebuilds left) runs out.
-pub(super) fn split_bits(t: T, depth: usize, budget: &std::cell::Cell<usize>, w: &Ctx, run: &dyn Fn(&T) -> T) -> T {
+pub(super) fn split_bits(t: T, depth: usize, budget: &std::cell::Cell<usize>, w: &Ctx, lim: &SplitLims, run: &dyn Fn(&T) -> T) -> T {
     if depth == 0 {
         return t;
     }
@@ -243,7 +243,7 @@ pub(super) fn split_bits(t: T, depth: usize, budget: &std::cell::Cell<usize>, w:
         run(t)
     };
     let op = |o: Op, a: Vec<T>| T::Op(o, a);
-    for (s, k) in split_points(&t, w).into_iter().take(limit(Limit::Splits)) {
+    for (s, k) in split_points(&t, w, lim).into_iter().take(lim.splits) {
         if budget.get() < 3 {
             break;
         }
@@ -256,13 +256,13 @@ pub(super) fn split_bits(t: T, depth: usize, budget: &std::cell::Cell<usize>, w:
             }
         };
         let m = 1u64 << k;
-        let half = |b: T| split_bits(run(&crate::lowbits::replace(&ts, std::slice::from_ref(&var), &[b])), depth - 1, budget, w, &run);
+        let half = |b: T| split_bits(run(&crate::lowbits::replace(&ts, std::slice::from_ref(&var), &[b])), depth - 1, budget, w, lim, &run);
         let r0 = half(op(Op::And, vec![var.clone(), T::Num(w.signed(!m & w.mask))]));
-        if !selectors(&r0, w).is_empty() {
+        if !selectors(&r0, w, &lim.lowbits).is_empty() {
             continue;
         }
         let r1 = half(op(Op::Or, vec![var.clone(), T::Num(w.signed(m))]));
-        if !selectors(&r1, w).is_empty() {
+        if !selectors(&r1, w, &lim.lowbits).is_empty() {
             continue;
         }
         let d = run(&op(Op::Sub, vec![r1, r0.clone()]));
@@ -278,7 +278,7 @@ pub(super) fn split_bits(t: T, depth: usize, budget: &std::cell::Cell<usize>, w:
         if var != s {
             r = run(&crate::lowbits::replace(&r, std::slice::from_ref(&var), std::slice::from_ref(&s)));
         }
-        if size(&r) < size(&t) && selectors(&r, w).is_empty() {
+        if size(&r) < size(&t) && selectors(&r, w, &lim.lowbits).is_empty() {
             return r;
         }
     }
@@ -348,14 +348,14 @@ fn over_subterms(t: &T, w: &Ctx, sub: &Sub, pick: &dyn Fn(&T) -> bool) -> T {
 
 /// `split_bits` on `t`, then on the operands of `t` when it is a bitwise operation, since
 /// a case split rarely gives a constant difference through one; each with its own budget.
-pub(super) fn split_in(t: &T, w: &Ctx, run: &dyn Fn(&T) -> T) -> T {
-    let s = split_bits(t.clone(), limit(Limit::SplitDepth), &std::cell::Cell::new(limit(Limit::SplitRuns)), w, run);
+pub(super) fn split_in(t: &T, w: &Ctx, lim: &SplitLims, run: &dyn Fn(&T) -> T) -> T {
+    let s = split_bits(t.clone(), lim.depth, &std::cell::Cell::new(lim.runs), w, lim, run);
     if s != *t {
         return s;
     }
     match t {
         T::Op(op, a) if matches!(op, Op::And | Op::Or | Op::Xor | Op::Not) => {
-            let b: Vec<T> = a.iter().map(|x| if split_points(x, w).is_empty() { x.clone() } else { split_in(x, w, run) }).collect();
+            let b: Vec<T> = a.iter().map(|x| if split_points(x, w, lim).is_empty() { x.clone() } else { split_in(x, w, lim, run) }).collect();
             if b == *a {
                 return t.clone();
             }

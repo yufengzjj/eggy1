@@ -2,13 +2,13 @@
 (import "mba")
 mba.num_type = u8
 t = (parse "((x * (x * x)) + x) & 1")
-r1 = (t | (scope lowbits))
+r1 = (t | (scope (lowbits lowbits_lims)))
 (print "x*x*x + x is even:" r1)
-r2 = (t | (scope ((lowbits_max_try = 1 | id) | lowbits)))
+r2 = (t | (scope ((lowbits_max_try = 1 | id) | (lowbits lowbits_lims))))
 (print "the assignment ends with its sequence:" r2)
-r3 = (t | (scope (lowbits_max_try = 1 | lowbits)))
+r3 = (t | (scope (lowbits_max_try = 1 | (lowbits lowbits_lims))))
 (print "with nothing enumerated nothing folds:" r3)
-r4 = (t | (scope ((lowbits_max_try = 1 | lowbits) | lowbits)))
+r4 = (t | (scope ((lowbits_max_try = 1 | (lowbits lowbits_lims)) | (lowbits lowbits_lims))))
 (print r4)
 
 # expect stderr: x*x*x + x is even: [0]
@@ -20,13 +20,13 @@ r4 = (t | (scope ((lowbits_max_try = 1 | lowbits) | lowbits)))
 (import "mba")
 mba.num_type = u8
 t = (parse "(x + y) * (x + y) - (x * x + 2 * (x * y))")
-r1 = (t | (scope (best 1 id (poly_mba memo_key use_poly_masked rewrite simba_steps))))
+r1 = (t | (scope (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps))))
 (print r1)
-r2 = (t | (scope (poly_max_monos = 0 | (best 1 id (poly_mba memo_key use_poly_masked rewrite simba_steps)))))
+r2 = (t | (scope (poly_max_monos = 0 | (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps)))))
 (print "no product is multiplied out:" r2)
-r3 = (t | (scope ((poly_max_monos = 0 | id) | (best 1 id (poly_mba memo_key use_poly_masked rewrite simba_steps)))))
+r3 = (t | (scope ((poly_max_monos = 0 | id) | (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps)))))
 (print "the assignment ends with its sequence:" r3)
-r4 = (t | (scope ((poly_max_monos = 0 | (best 1 id (poly_mba memo_key use_poly_masked rewrite simba_steps))) | (best 1 id (poly_mba memo_key use_poly_masked rewrite simba_steps)))))
+r4 = (t | (scope ((poly_max_monos = 0 | (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps))) | (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps)))))
 (print "the memo keeps the scopes apart:" r4)
 
 # expect stderr: [(y * y)]
@@ -39,13 +39,13 @@ r4 = (t | (scope ((poly_max_monos = 0 | (best 1 id (poly_mba memo_key use_poly_m
 mba.num_type = u32
 t = (parse "(s - (z & (y | s))) + z + (u ^ x ^ z)")
 (print "before:" (size (main t)))
-r1 = (t | (scope (polish_join_linear rewrite)))
+r1 = (t | (scope (polish_join_linear polish_lims rewrite)))
 (print "a move makes it smaller:" (size (main r1)))
-r2 = (t | (scope (join_linear_max_groups = 0 | (polish_join_linear rewrite))))
+r2 = (t | (scope (join_linear_max_groups = 0 | (polish_join_linear polish_lims rewrite))))
 (print "no region is moved in:" (size (main r2)))
-r3 = (t | (scope ((join_linear_max_groups = 0 | id) | (polish_join_linear rewrite))))
+r3 = (t | (scope ((join_linear_max_groups = 0 | id) | (polish_join_linear polish_lims rewrite))))
 (print "the assignment ends with its sequence:" (size (main r3)))
-r4 = (t | (scope ((join_linear_max_groups = 0 | (polish_join_linear rewrite)) | (polish_join_linear rewrite))))
+r4 = (t | (scope ((join_linear_max_groups = 0 | (polish_join_linear polish_lims rewrite)) | (polish_join_linear polish_lims rewrite))))
 (print "the memo keeps the scopes apart:" (size (main r4)))
 
 # expect stderr: before: 15
@@ -57,13 +57,13 @@ r4 = (t | (scope ((join_linear_max_groups = 0 | (polish_join_linear rewrite)) | 
 # ---
 (import "mba")
 t = (parse "x & -(x & -(x & y))")
-r1 = (t | (scope tfunc))
+r1 = (t | (scope (tfunc tfunc_lims)))
 (print r1)
-r2 = (t | (scope (tfunc_max_size = 2 | tfunc)))
+r2 = (t | (scope (tfunc_max_size = 2 | (tfunc tfunc_lims))))
 (print "no table entry is small enough:" r2)
-r3 = (t | (scope ((tfunc_max_size = 2 | id) | tfunc)))
+r3 = (t | (scope ((tfunc_max_size = 2 | id) | (tfunc tfunc_lims))))
 (print "the assignment ends with its sequence:" r3)
-r4 = (t | (scope ((tfunc_max_size = 2 | tfunc) | tfunc)))
+r4 = (t | (scope ((tfunc_max_size = 2 | (tfunc tfunc_lims)) | (tfunc tfunc_lims))))
 (print "the tables keep the values apart:" r4)
 
 # expect stderr: [(x & y)]
@@ -75,14 +75,14 @@ r4 = (t | (scope ((tfunc_max_size = 2 | tfunc) | tfunc)))
 (import "mba")
 t = (parse "-2*((((h ^ g) & a) | f) - (((h ^ g) & a) & f)) - 2*(((g + j) - (g & j)) + ((a | h) - (a & h)) - ((g | j) | (a ^ h))) + 2*(((b | h) - (b & h)) + ((g + d) - (g | d)) - ((b ^ h) | (g & d))) + 3*(~f & ~b) + c + i")
 (print "input:" (size (main t)))
-r1 = (t | (scope (best 1 id (wide_blocks use_wide_blocks))))
+r1 = (t | (scope (best 1 id (wide_blocks block_lims use_wide_blocks))))
 (print "a block form is smaller:" (size (main r1)) (same (main t) (main r1)))
-r2 = (t | (scope (wide_blocks_max_block = 2 | (best 1 id (wide_blocks use_wide_blocks)))))
+r2 = (t | (scope (wide_blocks_max_block = 2 | (best 1 id (wide_blocks block_lims use_wide_blocks)))))
 (print "no block is small enough:" (same (main t) (main r2)))
-u = (t | (scope (best 1 id (wide_blocks use_wide_blocks))))
-r3 = (t | (scope ((wide_blocks_max_block = 2 | id) | (best 1 id (wide_blocks use_wide_blocks)))))
+u = (t | (scope (best 1 id (wide_blocks block_lims use_wide_blocks))))
+r3 = (t | (scope ((wide_blocks_max_block = 2 | id) | (best 1 id (wide_blocks block_lims use_wide_blocks)))))
 (print "the assignment ends with its sequence:" (same (main u) (main r3)))
-r4 = (t | (scope ((wide_blocks_max_block = 2 | (best 1 id (wide_blocks use_wide_blocks))) | (best 1 id (wide_blocks use_wide_blocks)))))
+r4 = (t | (scope ((wide_blocks_max_block = 2 | (best 1 id (wide_blocks block_lims use_wide_blocks))) | (best 1 id (wide_blocks block_lims use_wide_blocks)))))
 (print "the cache keeps the scopes apart:" (same (main u) (main r4)))
 
 # expect stderr: input: 81
@@ -90,6 +90,20 @@ r4 = (t | (scope ((wide_blocks_max_block = 2 | (best 1 id (wide_blocks use_wide_
 # expect stderr: no block is small enough: 1
 # expect stderr: the assignment ends with its sequence: 1
 # expect stderr: the cache keeps the scopes apart: 1
+
+# ---
+(import "mba")
+t = (parse "(a ^ b) + 2*(a & b) + (c & d)")
+r1 = (t | (filter (wide region_lims main)))
+(print "4 leaves are not wide:" r1)
+r2 = (t | (max_leaves = 3 | (filter (wide region_lims main))))
+(print "with max_leaves = 3 they are:" r2)
+r3 = (t | ((max_leaves = 3 | id) | (filter (wide region_lims main))))
+(print "the assignment ends with its sequence:" r3)
+
+# expect stderr: 4 leaves are not wide: []
+# expect stderr: with max_leaves = 3 they are: [(((a ^ b) + (2 * (a & b))) + (c & d))]
+# expect stderr: the assignment ends with its sequence: []
 
 # ---
 # A memoized rewrite is reused only where the parts of the memo key it read are the same.

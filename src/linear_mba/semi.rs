@@ -13,7 +13,7 @@ use super::*;
 /// `((x ^ K) | C) + x` the bits of the bitwise term have tables 0, ±1, but the
 /// `+ x` makes them 0, 1, 2. Each source of forms runs where its switch in `on` (in the order
 /// of `mba.semi_switches`) is not 0; each split `bit_split` rebuilds takes one from `budget`.
-pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub, on: &[u64; 9], budget: &crate::counter::Counter) -> Option<T> {
+pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, lim: &SemiLims, sub: &Sub, on: &[u64; 9], budget: &crate::counter::Counter) -> Option<T> {
     if lv.len() > w.semi_leaves() {
         return None;
     }
@@ -45,7 +45,7 @@ pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub, on: &[u64; 9], bu
     use crate::stats::optional;
     let on: [bool; 9] = on.map(|v| v != 0);
     let mut cands = Vec::new();
-    optional(on[0], "semi_grouped", || semi_linear_candidates(&groups, lv, e0, w, &mut cands));
+    optional(on[0], "semi_grouped", || semi_linear_candidates(&groups, lv, e0, w, lim, &mut cands));
     let mut from = vec![(cands.len(), "semi_grouped")];
     let mut peels = Vec::new();
     let mut best: Option<((u64, u64), usize)> = None;
@@ -65,7 +65,7 @@ pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub, on: &[u64; 9], bu
     if let Some((_, k)) = best {
         let (i, a, e0, gs) = &peels[k];
         let mut sub = Vec::new();
-        optional(on[1], "semi_peel_grouped", || semi_linear_candidates(gs, lv, *e0, w, &mut sub));
+        optional(on[1], "semi_peel_grouped", || semi_linear_candidates(gs, lv, *e0, w, lim, &mut sub));
         cands.extend(sub.into_iter().map(|c| add(c, *i, *a)));
     }
     from.push((cands.len(), "semi_peel_grouped"));
@@ -77,29 +77,29 @@ pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, sub: &Sub, on: &[u64; 9], bu
         limit
     };
     let limit = smallest(&cands);
-    optional(on[2], "semi_shapes", || shape_candidates(&groups, lv, e0, w, limit, &mut cands));
+    optional(on[2], "semi_shapes", || shape_candidates(&groups, lv, e0, w, lim, limit, &mut cands));
     from.push((cands.len(), "semi_shapes"));
     let limit = smallest(&cands);
-    optional(on[3], "semi_pairs", || pair_candidates(&groups, lv, e0, w, limit, &mut cands));
+    optional(on[3], "semi_pairs", || pair_candidates(&groups, lv, e0, w, lim, limit, &mut cands));
     from.push((cands.len(), "semi_pairs"));
     for (i, a, e0, gs) in &peels {
         let limit = smallest(&cands);
         let extra = size(&add(T::Num(1), *i, *a)) - 1;
         if limit > extra {
             let mut sub = Vec::new();
-            optional(on[4], "semi_peel_shapes", || shape_candidates(gs, lv, *e0, w, limit - extra, &mut sub));
+            optional(on[4], "semi_peel_shapes", || shape_candidates(gs, lv, *e0, w, lim, limit - extra, &mut sub));
             cands.extend(sub.into_iter().map(|c| add(c, *i, *a)));
         }
     }
     from.push((cands.len(), "semi_peel_shapes"));
     let limit = smallest(&cands);
-    cands.extend(optional(on[5], "semi_split", || semi_split(&groups, lv, e0, w, limit)));
+    cands.extend(optional(on[5], "semi_split", || semi_split(&groups, lv, e0, w, lim, limit)));
     from.push((cands.len(), "semi_split"));
     let limit = smallest(&cands);
-    cands.extend(optional(on[6], "semi_scaled", || scaled(&groups, lv, e0, w, limit)));
+    cands.extend(optional(on[6], "semi_scaled", || scaled(&groups, lv, e0, w, lim, limit)));
     from.push((cands.len(), "semi_scaled"));
     let limit = smallest(&cands);
-    cands.extend(optional(on[7], "semi_bit_split", || bit_split(&groups, lv, arith, e0, w, limit, sub, budget)));
+    cands.extend(optional(on[7], "semi_bit_split", || bit_split(&groups, lv, arith, e0, w, lim, limit, sub, budget)));
     from.push((cands.len(), "semi_bit_split"));
     // Masks that differ only in bits that cannot matter tie on size; keep the short one.
     let i = (0..cands.len()).min_by_key(|&i| (size(&cands[i]), const_bits(&cands[i])))?;
@@ -133,7 +133,7 @@ fn fill_slots(t: &T, lv: &[&T]) -> T {
 /// (`f(x & !onlyB)` and the rest for `^`), and bits with a constant `f` try each
 /// pair of constants that gives it.
 #[allow(clippy::too_many_arguments)]
-fn bit_split(groups: &[(Vec<u64>, u64)], lv: &[T], arith: bool, e0: u64, w: &Ctx, mut limit: usize, sub: &Sub, budget: &crate::counter::Counter) -> Vec<T> {
+fn bit_split(groups: &[(Vec<u64>, u64)], lv: &[T], arith: bool, e0: u64, w: &Ctx, lim: &SemiLims, mut limit: usize, sub: &Sub, budget: &crate::counter::Counter) -> Vec<T> {
     let n = lv.len();
     // Arithmetic leaves are left to `relate`, which needs the rebuilt region's shape.
     if !(4..=6).contains(&n) || arith {
@@ -318,7 +318,7 @@ fn bit_split(groups: &[(Vec<u64>, u64)], lv: &[T], arith: bool, e0: u64, w: &Ctx
     let mut out = Vec::new();
     // Each side has a leaf per leaf it depends on and a mask per table, so most
     // splits are ruled out by size before they are rebuilt.
-    for &(low, op, a, b, ..) in found.iter().take(crate::rust_vars::limit(Limit::BitSplits)) {
+    for &(low, op, a, b, ..) in found.iter().take(lim.bit_splits) {
         for (ps, qs) in (0..5).filter_map(|v| pick(op, a, b, v)) {
             if low as usize + 1 >= limit || !w.take_budget(budget) {
                 return out;
@@ -335,7 +335,7 @@ fn bit_split(groups: &[(Vec<u64>, u64)], lv: &[T], arith: bool, e0: u64, w: &Ctx
 /// `L` only matters modulo `2^(w-k)`, so it is rebuilt in that width, where bit
 /// `j` has the table `g_j / 2^k` and bits `j ≥ w-k` are free:
 /// `(-((z | y) | (x & 0xff00)) - z) << 5`.
-pub(super) fn scaled(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, limit: usize) -> Option<T> {
+pub(super) fn scaled(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, lim: &SemiLims, limit: usize) -> Option<T> {
     let low_bits = |r: u32| if r == 64 { u64::MAX } else { (1u64 << r) - 1 };
     let mut k = if e0 == 0 { w.w } else { e0.trailing_zeros() };
     for (g, mask) in groups {
@@ -356,12 +356,12 @@ pub(super) fn scaled(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, lim
     }
     let e0 = e0 >> k;
     let mut cands = Vec::new();
-    semi_linear_candidates(&gs, lv, e0, &nw, &mut cands);
+    semi_linear_candidates(&gs, lv, e0, &nw, lim, &mut cands);
     let inner = limit - 2;
     let limit = cands.iter().map(size).min().unwrap_or(inner).min(inner);
-    shape_candidates(&gs, lv, e0, &nw, limit, &mut cands);
+    shape_candidates(&gs, lv, e0, &nw, lim, limit, &mut cands);
     let limit = cands.iter().map(size).min().unwrap_or(limit);
-    cands.extend(semi_split(&gs, lv, e0, &nw, limit));
+    cands.extend(semi_split(&gs, lv, e0, &nw, lim, limit));
     let best = cands.into_iter().min_by_key(|c| (size(c), const_bits(c)))?;
     Some(T::Op(Op::Mul, vec![T::Num(w.signed(1 << k)), short_consts(best, lv, &nw)]))
 }
@@ -514,11 +514,11 @@ fn short_consts_over(t: T, lv: &[T], w: &Ctx) -> Option<T> {
 }
 
 /// Smallest of the grouped and shape candidates for a semi-linear table.
-fn semi_from_groups(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, limit: usize) -> Option<T> {
+fn semi_from_groups(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, lim: &SemiLims, limit: usize) -> Option<T> {
     let mut cands = Vec::new();
-    semi_linear_candidates(groups, lv, e0, w, &mut cands);
+    semi_linear_candidates(groups, lv, e0, w, lim, &mut cands);
     let limit = cands.iter().map(size).min().unwrap_or(limit).min(limit);
-    shape_candidates(groups, lv, e0, w, limit, &mut cands);
+    shape_candidates(groups, lv, e0, w, lim, limit, &mut cands);
     cands.into_iter().min_by_key(|c| (size(c), const_bits(c)))
 }
 
@@ -528,7 +528,7 @@ fn semi_from_groups(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, limi
 /// `e(0)` so its shape can absorb it; each is tried in that role. The others take
 /// either a constant their single term would have (`own_consts`) or the one their
 /// own rebuild leaves.
-pub(super) fn semi_split(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, limit: usize) -> Option<T> {
+pub(super) fn semi_split(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, lim: &SemiLims, limit: usize) -> Option<T> {
     let n = lv.len();
     let mut root: Vec<usize> = (0..n).collect();
     fn find(root: &mut [usize], i: usize) -> usize {
@@ -576,7 +576,7 @@ pub(super) fn semi_split(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx,
         out
     };
     let parts: Vec<(Vec<(Vec<u64>, u64)>, Vec<T>)> = sets.iter().map(|s| (restrict(s), s.iter().map(|&i| lv[i].clone()).collect())).collect();
-    let free: Vec<Option<T>> = parts.iter().map(|(gs, sl)| semi_from_groups(gs, sl, 0, w, limit)).collect();
+    let free: Vec<Option<T>> = parts.iter().map(|(gs, sl)| semi_from_groups(gs, sl, 0, w, lim, limit)).collect();
     let mut best: Option<T> = None;
     let mut keep = |cand: T| {
         if best.as_ref().is_none_or(|b| size(&cand) < size(b)) {
@@ -585,7 +585,7 @@ pub(super) fn semi_split(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx,
     };
     let own: Vec<Vec<u64>> = parts.iter().map(|(gs, _)| own_consts(gs, w)).collect();
     let mut memo: crate::eval::FastMap<(usize, u64), Option<T>> = Default::default();
-    let max_combos = crate::rust_vars::limit(Limit::SemiSplitMaxCombos);
+    let max_combos = lim.split_max_combos;
     for last in 0..parts.len() {
         let others: Vec<usize> = (0..parts.len()).filter(|&k| k != last).collect();
         if others.iter().any(|&k| own[k].is_empty()) || others.iter().map(|&k| own[k].len()).try_fold(1usize, |a, l| a.checked_mul(l)).is_none_or(|c| c > max_combos) {
@@ -599,14 +599,14 @@ pub(super) fn semi_split(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx,
                 let kc = own[k][choice[a]];
                 target = target.wrapping_sub(kc) & w.mask;
                 let (gs, sl) = &parts[k];
-                match memo.entry((k, kc)).or_insert_with(|| semi_from_groups(gs, sl, kc, w, limit)) {
+                match memo.entry((k, kc)).or_insert_with(|| semi_from_groups(gs, sl, kc, w, lim, limit)) {
                     Some(t) => terms.push((1, t.clone())),
                     None => terms.clear(),
                 }
             }
             let (gs, sl) = &parts[last];
             if terms.len() == others.len() {
-                if let Some(t) = memo.entry((last, target)).or_insert_with(|| semi_from_groups(gs, sl, target, w, limit)) {
+                if let Some(t) = memo.entry((last, target)).or_insert_with(|| semi_from_groups(gs, sl, target, w, lim, limit)) {
                     terms.push((1, t.clone()));
                     keep(build_sum(&terms, 0, w));
                 }
@@ -636,7 +636,7 @@ pub(super) fn semi_split(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx,
                 terms.push((1, body));
             }
             let (gs, sl) = &parts[last];
-            let Some(t) = semi_from_groups(gs, sl, target, w, limit) else { continue };
+            let Some(t) = semi_from_groups(gs, sl, target, w, lim, limit) else { continue };
             terms.push((1, t));
             keep(build_sum(&terms, 0, w));
         }
@@ -743,14 +743,14 @@ pub(super) fn groups_from(at: &dyn Fn(u32, usize) -> u64, n: usize, w: &Ctx) -> 
     Some((e0, groups))
 }
 
-fn semi_linear_candidates(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, cands: &mut Vec<T>) {
+fn semi_linear_candidates(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, lim: &SemiLims, cands: &mut Vec<T>) {
     let mut seen = crate::eval::FastSet::default();
-    for groups in half_flips(groups, w) {
-        for gs in high_merges(&groups, w) {
+    for groups in half_flips(groups, w, lim) {
+        for gs in high_merges(&groups, w, lim) {
             let mut key: Vec<(Vec<u64>, u64)> = gs.clone();
             key.sort_unstable();
             if seen.insert(key) {
-                grouped_candidates(&gs, lv, e0, w, cands);
+                grouped_candidates(&gs, lv, e0, w, lim, cands);
             }
         }
     }
@@ -767,14 +767,14 @@ fn const_bits(t: &T) -> u32 {
 /// The groups, plus variants with `-2^(r-1)` entries read as `+2^(r-1)`, for the
 /// first `semi_half_flips` groups that have such entries (`r = w - j` for the group's lowest bit
 /// `j`; both are the same value modulo `2^r`).
-fn half_flips(groups: &[(Vec<u64>, u64)], w: &Ctx) -> Vec<Vec<(Vec<u64>, u64)>> {
+fn half_flips(groups: &[(Vec<u64>, u64)], w: &Ctx, lim: &SemiLims) -> Vec<Vec<(Vec<u64>, u64)>> {
     let mut out = vec![groups.to_vec()];
     let flippable = groups.iter().enumerate().filter_map(|(i, (g, mask))| {
         let rest = w.w - mask.trailing_zeros();
         let half = (1u64 << (rest - 1)).wrapping_neg() & w.mask;
         (rest > 1 && rest < w.w && g.contains(&half)).then_some((i, half))
     });
-    for (i, half) in flippable.take(crate::rust_vars::limit(Limit::SemiHalfFlips)) {
+    for (i, half) in flippable.take(lim.half_flips) {
         for v in out.clone() {
             let mut v = v;
             for x in v[i].0.iter_mut().filter(|x| **x == half) {
@@ -788,24 +788,24 @@ fn half_flips(groups: &[(Vec<u64>, u64)], w: &Ctx) -> Vec<Vec<(Vec<u64>, u64)>> 
 
 /// The first smallest of `grouped_candidates_all`, memoized: callers only keep the first
 /// smallest candidate, and semi-linear searches repeat the same groups.
-fn grouped_candidates(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, cands: &mut Vec<T>) {
-    let key = (groups.to_vec(), lv.to_vec(), e0, w.w, crate::lang::vars::limits_key());
+fn grouped_candidates(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, lim: &SemiLims, cands: &mut Vec<T>) {
+    let key = (groups.to_vec(), lv.to_vec(), e0, w.w, lim.key());
     let known = w.st.grouped.lock().unwrap().get(&key).cloned();
     if let Some(t) = known {
         cands.push(t);
         return;
     }
     let mut all = Vec::new();
-    grouped_candidates_all(groups, lv, e0, w, &mut all);
+    grouped_candidates_all(groups, lv, e0, w, lim, &mut all);
     let Some(best) = all.into_iter().min_by_key(|c| (size(c), const_bits(c))) else { return };
     w.st.grouped.lock().unwrap().insert(key, best.clone());
     cands.push(best);
 }
 
-fn grouped_candidates_all(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, cands: &mut Vec<T>) {
+fn grouped_candidates_all(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, lim: &SemiLims, cands: &mut Vec<T>) {
     let m = w.mask;
     let r = groups.len();
-    cands.push(masked_groups(groups, lv, e0, w));
+    cands.push(masked_groups(groups, lv, e0, w, lim));
     single_leaf(groups, lv, e0, w, cands);
     let mut shifts = vec![vec![0; r]];
     for i in 0..r {
@@ -815,7 +815,7 @@ fn grouped_candidates_all(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx
             shifts.push(hs);
         }
     }
-    cands.extend(const_leaf_groups(groups, &shifts, lv, e0, w));
+    cands.extend(const_leaf_groups(groups, &shifts, lv, e0, w, lim));
     // Bits with the same table can still differ in their share of the constant,
     // as in `(y | 0x36) ^ 0x627c`. For `e0 = s·E`, split the groups by the bits
     // of `E` and give the groups inside `E` the shift `s`.
@@ -833,7 +833,7 @@ fn grouped_candidates_all(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx
             .filter(|(_, mask)| *mask != 0)
             .collect();
         let hs: Vec<u64> = refined.iter().map(|(_, mask)| if mask & e != 0 { s } else { 0 }).collect();
-        cands.extend(const_leaf_groups(&refined, &[hs], lv, e0, w));
+        cands.extend(const_leaf_groups(&refined, &[hs], lv, e0, w, lim));
     }
 }
 
@@ -882,7 +882,7 @@ fn single_leaf(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, cands: &m
 /// one of them. A group whose lowest bit is `j` only matters modulo `2^(w-j)`, so
 /// it can take the table of any such group; which one lets the constant fold in
 /// depends on the constant, as for bit 7 of `3*(y ^ 0x61)` in u8.
-fn high_merges(groups: &[(Vec<u64>, u64)], w: &Ctx) -> Vec<Vec<(Vec<u64>, u64)>> {
+fn high_merges(groups: &[(Vec<u64>, u64)], w: &Ctx, lim: &SemiLims) -> Vec<Vec<(Vec<u64>, u64)>> {
     let r = groups.len();
     let low = |i: usize| groups[i].1.trailing_zeros();
     let options: Vec<Vec<usize>> = (0..r)
@@ -899,7 +899,7 @@ fn high_merges(groups: &[(Vec<u64>, u64)], w: &Ctx) -> Vec<Vec<(Vec<u64>, u64)>>
     ambiguous.sort_by_key(|&i| low(i));
     // Enumerate at most `semi_max_merges` variants; the other groups join the group holding
     // the bit just below them.
-    let most = crate::rust_vars::limit(Limit::SemiMaxMerges);
+    let most = lim.max_merges;
     let mut count = 1usize;
     let take = ambiguous
         .iter()
@@ -952,13 +952,13 @@ fn high_merges(groups: &[(Vec<u64>, u64)], w: &Ctx) -> Vec<Vec<(Vec<u64>, u64)>>
 }
 
 /// `e0 + Σ_group L_group(x & M)`, with `L_group` the linear MBA of the group's table.
-fn masked_groups(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx) -> T {
+fn masked_groups(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx, lim: &SemiLims) -> T {
     let m = w.mask;
     let mut terms = Vec::new();
     let mut konst = e0;
     let zero_env: Vec<(T, u64)> = lv.iter().map(|l| (l.clone(), 0)).collect();
     for (g, mask) in groups.iter().filter(|(g, _)| g.iter().any(|&v| v != 0)) {
-        let (ts, k) = rebuild_gp(g, lv, 0, w);
+        let (ts, k) = rebuild_gp(g, lv, 0, w, &lim.linear);
         konst = konst.wrapping_add(k) & m;
         for (c, b) in ts {
             if *mask == m {
@@ -982,10 +982,10 @@ fn masked_groups(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx) -> T {
 /// `e0` can also move into the table: adding `shifts[i]` to group `i`'s table
 /// adds `shifts[i]·M_i` to the region, so `-2*(x & ~K) - 2*K` can come back as
 /// `-2*(x | K)`.
-fn const_leaf_groups(groups: &[(Vec<u64>, u64)], shifts: &[Vec<u64>], lv: &[T], e0: u64, w: &Ctx) -> Vec<T> {
+fn const_leaf_groups(groups: &[(Vec<u64>, u64)], shifts: &[Vec<u64>], lv: &[T], e0: u64, w: &Ctx, lim: &SemiLims) -> Vec<T> {
     let (n, r) = (lv.len(), groups.len());
     let p = (usize::BITS - (r - 1).leading_zeros()) as usize;
-    if r < 2 || r > crate::rust_vars::limit(Limit::SemiMaxCodeGroups) || n + p > max_leaves() {
+    if r < 2 || r > lim.max_code_groups || n + p > lim.linear.region.max_leaves {
         return Vec::new();
     }
     let m = w.mask;
@@ -1006,7 +1006,7 @@ fn const_leaf_groups(groups: &[(Vec<u64>, u64)], shifts: &[Vec<u64>], lv: &[T], 
                 }
                 k0 = k0.wrapping_sub(hs[i].wrapping_mul(*mask)) & m;
             }
-            let (terms, mut konst) = rebuild_gp(&table, &leaves, k0, w);
+            let (terms, mut konst) = rebuild_gp(&table, &leaves, k0, w, &lim.linear);
             let mut kept = Vec::new();
             for (c, t) in terms {
                 match fold_consts(&t, w) {

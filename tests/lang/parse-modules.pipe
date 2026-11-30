@@ -45,7 +45,7 @@ t | mba.rewrite | pipe.id | list.main | term.show
 
 # ---
 # A function of a module the program does not import.
-(parse "x") | lowbits
+(parse "x") | (lowbits lowbits_lims)
 
 # expect error: unknown pass lowbits; lowbits is mba.lowbits, which this program does not import: (import "mba")
 
@@ -72,7 +72,7 @@ t | mba.rewrite | pipe.id | list.main | term.show
 # A def without a module defines a name of the program's own module, which may share it with
 # another module; written alone it is then ambiguous.
 (import "mba")
-(def (rewrite) lowbits)
+(def (rewrite) (lowbits lowbits_lims))
 (parse "x") | rewrite
 
 # expect error: rewrite is ambiguous: program.rewrite and mba.rewrite are both visible; write one of them

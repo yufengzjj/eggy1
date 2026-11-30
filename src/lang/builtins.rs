@@ -232,6 +232,9 @@ pub(crate) enum Impl {
     /// (`Value::None` without an input), giving a value of the declared result type; `apply`
     /// feeds it as the check decided (`ast::Feed`), on each element of a list among others.
     Native(NativeFn),
+    /// `Native` for code that reads its value arguments itself when the call starts (as one
+    /// with function parameters does), so the call does not evaluate them first.
+    Reads(NativeFn),
     /// An operator; its applications hold it (`Fun::Op`) and `Env::value` evaluates them inline.
     Operator(Operator),
 }
@@ -241,6 +244,14 @@ pub(crate) type NativeFn = Arc<dyn Fn(&Args, In<'_>, &Env) -> Steps + Send + Syn
 impl Impl {
     pub(crate) fn native(f: impl Fn(&Args, In<'_>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
         Impl::Native(Arc::new(f))
+    }
+
+    /// This implementation, reading its value arguments itself (`Reads`).
+    pub(crate) fn reading(self) -> Impl {
+        match self {
+            Impl::Native(f) => Impl::Reads(f),
+            i => i,
+        }
     }
 
     /// `native` for code that takes its input owned.
@@ -301,6 +312,11 @@ impl Builtin {
     pub fn last_at(&self, args: &[Pipe]) -> Option<usize> {
         self.last_at.filter(|n| args.len() > *n)
     }
+
+    /// Whether it has no function parameters, so a call of it runs no pipeline.
+    pub(crate) fn runs_nothing(&self) -> bool {
+        !self.sig.params.iter().any(|p| matches!(p.ty, Ty::Fn(..)))
+    }
 }
 
 impl PartialEq for Builtin {
@@ -318,16 +334,20 @@ impl std::fmt::Debug for Builtin {
 /// Every built-in function, in the order of the sources, with its implementation.
 pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
     let imp = |sig: &'static Sig| implementation(sig).unwrap_or(Impl::Missing);
-    let builtin = |(id, sig): (usize, &'static Sig)| Builtin {
-        name: sig.name.as_str(),
-        module: sig.module.as_str(),
-        sig,
-        id,
-        imp: imp(sig),
-        timed: sig.timed,
-        last_at: (sig.last.is_some() && !sig.is_op() && !sig.from_text() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
-        values: sig.params.iter().any(|p| !matches!(p.ty, Ty::Fn(..) | Ty::Any)) && !sig.params.iter().any(|p| matches!(p.ty, Ty::Fn(..))),
-        reads: sig.params.iter().any(|p| !matches!(p.ty, Ty::Fn(..) | Ty::Any)),
+    let builtin = |(id, sig): (usize, &'static Sig)| {
+        let imp = imp(sig);
+        let own = matches!(imp, Impl::Reads(_));
+        Builtin {
+            name: sig.name.as_str(),
+            module: sig.module.as_str(),
+            sig,
+            id,
+            imp,
+            timed: sig.timed,
+            last_at: (sig.last.is_some() && !sig.is_op() && !sig.from_text() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
+            values: !own && sig.params.iter().any(|p| !matches!(p.ty, Ty::Fn(..) | Ty::Any)) && !sig.params.iter().any(|p| matches!(p.ty, Ty::Fn(..))),
+            reads: !own && sig.params.iter().any(|p| !matches!(p.ty, Ty::Fn(..) | Ty::Any)),
+        }
     };
     all().iter().enumerate().map(builtin).collect()
 });

@@ -1,18 +1,18 @@
 # A let or def name may not be a variable, function or form; a def may take a name the Rust code runs.
 (import "mba")
-(def @inline (g) lowbits | unshift)
+(def @inline (g) (lowbits lowbits_lims) | unshift)
 
 # expect warning: (def @inline (g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
-(def (g) lowbits | unshift)
+(def (g) (lowbits lowbits_lims) | unshift)
 
 # expect warning: (def (g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
-(def @inline (g) lowbits | unshift)
+(def @inline (g) (lowbits lowbits_lims) | unshift)
 
 # expect warning: (def @inline (g) ...) is never used: it runs only where a later item calls it
 

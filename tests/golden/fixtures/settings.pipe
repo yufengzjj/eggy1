@@ -2,4 +2,4 @@
 (import "mba")
 mba.extra = 0
 mba.keep = 2
-(def (lean_prepass) lowbits | rewrite)
+(def (lean_prepass) (lowbits lowbits_lims) | rewrite)

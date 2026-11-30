@@ -37,14 +37,14 @@ fn number_pipelines_and_explicit_inputs() {
         p => panic!("{p:?}"),
     };
     let main = parse("main").unwrap();
-    let lowbits_size = Pipe::Seq(vec![Pipe::app("lowbits", vec![]), main.clone(), Pipe::app("size", vec![])]);
-    assert_eq!(cond("((lowbits | main | size) > 3)"), op(">", vec![lowbits_size.clone(), Pipe::Num(3)]), "a pipeline that ends in a number is a sequence");
+    let unshift_size = Pipe::Seq(vec![Pipe::app("unshift", vec![]), main.clone(), Pipe::app("size", vec![])]);
+    assert_eq!(cond("((unshift | main | size) > 3)"), op(">", vec![unshift_size.clone(), Pipe::Num(3)]), "a pipeline that ends in a number is a sequence");
     let Pipe::Seq(main_g) = parse("g = id | (main g)").unwrap() else { panic!() };
     let main_g = &main_g[1];
     assert_eq!(parse("g = id | (if (mixed (main g)) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Value), Arc::new(Pipe::id())), Pipe::app("if", vec![Pipe::app("mixed", vec![main_g.clone()]), Pipe::id(), Pipe::id()])]), "the written last parameter follows the other arguments");
-    assert_eq!(cond("(minimal (lowbits))"), Pipe::app("minimal", vec![Pipe::app("lowbits", vec![])]));
+    assert_eq!(cond("(mixed (unshift))"), Pipe::app("mixed", vec![Pipe::app("unshift", vec![])]));
     assert_eq!(cond("(size main)"), Pipe::app("size", vec![main]), "main alone where a term is wanted is main of the previous step's output");
-    for s in ["(if ((lowbits | main | size) > 3) id id)", "g = id | (if (mixed (main g)) id id)", "g = id | (if (((main g) | mixed) + (minimal g) + (size (list.index 1 g))) id id)", "(if (rewrite | minimal) id id)", "g = id | (if (same (main g) main) id id)", "(if (size main) id id)", "main | (prepass id)"] {
+    for s in ["(if (((lowbits lowbits_lims) | main | size) > 3) id id)", "g = id | (if (mixed (main g)) id id)", "g = id | (if (((main g) | mixed) + (minimal minimal_lims g) + (size (list.index 1 g))) id id)", "(if (rewrite | (minimal minimal_lims)) id id)", "g = id | (if (same (main g) main) id id)", "(if (size main) id id)", "main | (prepass id)"] {
         assert_eq!(show(&parse(s).unwrap()), s, "{s}");
     }
 }
@@ -53,9 +53,9 @@ fn number_pipelines_and_explicit_inputs() {
 fn forms_and_conditions() {
     crate::passes::mba_names();
     let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
-    same("lowbits | rewrite | tfunc", "(lowbits | rewrite | tfunc)");
+    same("(lowbits lowbits_lims) | rewrite | (tfunc tfunc_lims)", "((lowbits lowbits_lims) | rewrite | (tfunc tfunc_lims))");
     same("(if (mixed main) rewrite (union id))", "(if (mixed main) rewrite (union id))");
-    same("(if (!minimal || (tiny main)) (rewrite | tfunc) (union id))", "(if (!minimal || ((tiny main))) (rewrite | tfunc) (union id))");
+    same("(if (!(minimal minimal_lims) || (tiny main)) (rewrite | (tfunc tfunc_lims)) (union id))", "(if (!(minimal minimal_lims) || ((tiny main))) (rewrite | (tfunc tfunc_lims)) (union id))");
     same("(filter (mul >= 4 && vars < 3))", "(filter ((mul >= 4) && (vars < 3)))");
     same("use_lowbits = 0 | use_relate = 0", "(use_lowbits = 0) | (use_relate = 0)");
     same("(repeat restarts (prepass prepass_steps) | (egglog \"round\"))", "((repeat restarts (prepass prepass_steps)) | (egglog \"round\"))");
@@ -73,7 +73,7 @@ fn forms_and_conditions() {
     let three_quarters = op("/", vec![op("*", vec![Pipe::app("size", vec![main("f")]), Pipe::Num(3)]), Pipe::Num(4)]);
     assert_eq!(cs[0], op(">", vec![Pipe::app("size", vec![]), three_quarters]));
     for ok in [
-        "(if !(minimal && (tiny main)) id id)",
+        "(if !((minimal minimal_lims) && (tiny main)) id id)",
         "(filter (any (mul >= 2)))",
         "(filter (all !tiny && size * 2 + 1 <= (size (main t)) - vars))",
         "(repeat (restarts - 1) (prepass prepass_steps))",
@@ -122,9 +122,9 @@ fn assignments() {
     assert_eq!(parse("split_runs = 4").unwrap(), assign("split_runs", Pipe::Num(4)));
     same("split_runs=4 | rewrite", "split_runs = 4 | rewrite");
     same("(split_runs=4)", "split_runs   =   4");
-    let p = parse("split_runs = vars * 2 + 1 | (split_bits rewrite)").unwrap();
+    let p = parse("split_runs = vars * 2 + 1 | (split_bits split_lims rewrite)").unwrap();
     let rhs = op("+", vec![op("*", vec![Pipe::app("vars", vec![]), Pipe::Num(2)]), Pipe::Num(1)]);
-    assert_eq!(p, Pipe::Seq(vec![assign("split_runs", rhs), parse("(split_bits rewrite)").unwrap()]));
+    assert_eq!(p, Pipe::Seq(vec![assign("split_runs", rhs), parse("(split_bits split_lims rewrite)").unwrap()]));
     assert_eq!(parse("rewrites = inf").unwrap_err(), "rewrites holds counter, so it cannot be bound to num: inf gives num");
     assert_eq!(parse("use_relate = 0").unwrap(), assign("use_relate", Pipe::Num(0)));
     assert_eq!(parse("use_relate = inf").unwrap(), assign("use_relate", Pipe::Num(INF)));
@@ -135,9 +135,9 @@ fn assignments() {
     same("semi_leaves = split_runs - 1 | rewrite", "semi_leaves = (split_runs - 1) | rewrite");
     for ok in [
         "split_runs = 4 | rewrite",
-        "split_runs = vars * 2 | (split_bits rewrite)",
+        "split_runs = vars * 2 | (split_bits split_lims rewrite)",
         "rewrites = (counter 8 rewrites) | use_relate = 0 | relate_parts = 1 | time_limit = (size (main t)) * 10 | rewrite",
-        "(if mixed semi_leaves = 2 (time_limit = inf | lowbits))",
+        "(if mixed semi_leaves = 2 (time_limit = inf | (lowbits lowbits_lims)))",
         "(best 1 (bit_split_budget = (counter cand_bit_splits bit_split_budget) | rewrite) (time_limit = time_limit / 2 | rewrite))",
         "semi_shapes = 0 | rewrite",
         "keep = 1 | restarts = restarts - 1 | iter_limit = 3 | match_limit = 8 | prove_minimal = 0 | rewrite",
@@ -185,9 +185,9 @@ fn calls_follow_signatures() {
     let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
     let id = Pipe::id;
     assert_eq!(parse("(egglog \"later\")").unwrap(), Pipe::app("egglog", vec![Pipe::Text("later".into())]));
-    same("(repeat 3 lowbits | rewrite)", "(repeat 3 lowbits) | rewrite");
-    same("(tag \"t\" lowbits | rewrite)", "(tag \"t\" lowbits) | rewrite");
-    same("(union lowbits | rewrite)", "(union lowbits) | rewrite");
+    same("(repeat 3 (lowbits lowbits_lims) | rewrite)", "(repeat 3 (lowbits lowbits_lims)) | rewrite");
+    same("(tag \"t\" (lowbits lowbits_lims) | rewrite)", "(tag \"t\" (lowbits lowbits_lims)) | rewrite");
+    same("(union (lowbits lowbits_lims) | rewrite)", "(union (lowbits lowbits_lims)) | rewrite");
     same("(if (size) id id)", "(if size id id)");
     same("(use_relate = 0 | rewrite)", "use_relate = 0 | rewrite");
     same("(rewrite | unshift)", "rewrite | unshift");
@@ -219,7 +219,7 @@ fn a_slash_between_names_divides() {
 fn list_assignments() {
     crate::passes::mba_names();
     let bind = |n: &str, p: &str| Pipe::Bind(Slot::Local(n.into(), Holds::Value), Arc::new(parse(p).unwrap()));
-    assert_eq!(parse("t = (lowbits | unshift)").unwrap(), bind("t", "lowbits | unshift"));
+    assert_eq!(parse("t = ((lowbits lowbits_lims) | unshift)").unwrap(), bind("t", "(lowbits lowbits_lims) | unshift"));
     assert_eq!(parse("t = rewrite | unshift").unwrap(), Pipe::Seq(vec![bind("t", "rewrite"), parse("unshift").unwrap()]));
     assert_eq!(parse("t = u | rewrite").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("t".into(), Holds::Value), Arc::new(list("u".into()))), parse("rewrite").unwrap()]), "t = u binds u's list");
     assert_eq!(show(&parse("(u = id) | t = (u | unshift)").unwrap()), "u = id | t = (u | unshift)");
@@ -228,7 +228,7 @@ fn list_assignments() {
     assert_eq!(parse("t = (best 1 id rewrite)").unwrap(), bind("t", "(best 1 id rewrite)"));
     assert!(matches!(parse("keep = keep + 1").unwrap(), Pipe::Bind(Slot::Global(_), _)), "a variable that holds a number takes an expression");
     assert!(matches!(parse("use_relate = (size > 3)").unwrap(), Pipe::Bind(Slot::Global(_), _)));
-    for s in ["t = (lowbits | unshift) | (t | rewrite)", "t = rewrite | unshift", "(if mixed (t = rewrite) id) | u = (v = t) | (filter (same (main u)))", "t = u | rewrite"] {
+    for s in ["t = ((lowbits lowbits_lims) | unshift) | (t | rewrite)", "t = rewrite | unshift", "(if mixed (t = rewrite) id) | u = (v = t) | (filter (same (main u)))", "t = u | rewrite"] {
         assert_eq!(show(&parse(s).unwrap()), s, "{s}");
         assert_eq!(parse(&show(&parse(s).unwrap())).unwrap(), parse(s).unwrap(), "{s}");
     }
@@ -252,7 +252,7 @@ fn nested_assignments_parse_once() {
     assert!(matches!(parse(&number).unwrap(), Pipe::Bind(Slot::Global(_), _)));
     assert!(matches!(parse(&list).unwrap(), Pipe::Bind(Slot::Local(_, Holds::Value), _)));
     assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
-    for (s, msg) in [("keep = ((lowbits | size) + 1)", ""), ("t = ((lowbits | unshift) | tfunc)", ""), ("t = ((lowbits | size) | tfunc)", "tfunc takes t:term; here it gets a number"), ("t = (u)", "unknown name u in an expression")] {
+    for (s, msg) in [("keep = (((lowbits lowbits_lims) | size) + 1)", ""), ("t = (((lowbits lowbits_lims) | unshift) | (tfunc tfunc_lims))", ""), ("t = (((lowbits lowbits_lims) | size) | (tfunc tfunc_lims))", "tfunc takes t:term; here it gets a number"), ("t = (u)", "unknown name u in an expression")] {
         match parse(s) {
             Ok(_) => assert!(msg.is_empty(), "{s}"),
             Err(e) => assert!(!msg.is_empty() && e.contains(msg), "{s}: {e}"),

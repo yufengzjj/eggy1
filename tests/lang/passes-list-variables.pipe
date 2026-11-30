@@ -115,7 +115,7 @@
 # ---
 (import "mba")
 (def @inline (foo) rewrite)
-(def @inline (bar) lowbits)
+(def @inline (bar) (lowbits lowbits_lims))
 (def (mba.prepass_steps) bar | t = id | q = id | t | (use_relate = 0 | x = id | id) | (rewrite | use_relate = 0))
 
 # expect warning: (def @inline (foo) ...) is never used: it runs only where a later item calls it

@@ -15,7 +15,7 @@ sub | c3 | r3 = id | (print "a parameter in an argument is the enclosing call's 
 (def (f4 r:[term] p:[term]->[term]) p | r)
 (def (c4) main | rewrite | t = id | (f4 t empty))
 sub | c4 | r4 = id | (print "a list parameter is the caller's list, by value:" r4)
-(def (c6) main | tfunc)
+(def (c6) main | (tfunc tfunc_lims))
 sub | c6 | r5 = id | (print "main | tfunc:" r5)
 (def @inline (g7 r:[term] p:[term]->[term]) p | r)
 (def (c7) main | rewrite | s = id | (g7 s empty))

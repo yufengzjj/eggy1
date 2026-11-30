@@ -94,9 +94,9 @@ t | main | show
 # ---
 # 2.6 The next step does not take the value: a type error.
 (import "mba")
-(parse "x") | 1 | lowbits
+(parse "x") | 1 | (lowbits lowbits_lims)
 
-# expect error: lowbits takes t:term; here it gets a number: (lowbits t:term) term
+# expect error: lowbits takes t:term; here it gets a number: (lowbits lim:lowbits_lims t:term) term
 
 # ---
 # 3. A list to a function of one element: each element, in order, repeats kept.
@@ -107,7 +107,7 @@ t | main | show
 
 # ---
 (import "mba")
-(parse "x * y") | (union id (parse "(x | y) - (x & y)")) | small_blocks
+(parse "x * y") | (union id (parse "(x | y) - (x & y)")) | (small_blocks block_lims)
 
 # expect value: [(Xor (Var "x") (Var "y"))]
 
@@ -140,7 +140,7 @@ t | main | show
 
 # ---
 (import "mba")
-(parse "x") | empty | main | lowbits
+(parse "x") | empty | main | (lowbits lowbits_lims)
 
 # expect warning: empty does not read the previous step's output, which is dropped
 # expect value: none
@@ -370,7 +370,7 @@ t | main | (mul + 1 | double)
 (def (double n:num) n * 2)
 (def (g u:term) u | (size | double))
 (def (k) (size main) | double)
-(def (f) (lowbits | main | size) + 1)
+(def (f) ((lowbits lowbits_lims) | main | size) + 1)
 (def (m) keep | double)
 (def (q u:term) u | n = (size | double) | (print n) | n)
 mba.keep = 5

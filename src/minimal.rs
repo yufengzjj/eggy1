@@ -1,7 +1,7 @@
 //! A test that no term with fewer nodes equals a given one, so saturating it cannot help.
 
 use crate::eval::{apply, size, vars, NumType, Op, Term};
-use crate::rust_vars::{limit, Limit};
+use crate::lims::MinimalLims;
 
 const BINARY: [Op; 11] = [Op::Add, Op::Sub, Op::Mul, Op::Div, Op::Mod, Op::And, Op::Or, Op::Xor, Op::Shl, Op::Shr, Op::Mulhi];
 
@@ -11,17 +11,17 @@ const BINARY: [Op; 11] = [Op::Add, Op::Sub, Op::Mul, Op::Div, Op::Mod, Op::And, 
 /// A term depending on `k` variables has at least `k` leaves, so at least `2k - 1` nodes;
 /// a smaller term than one of at most `2k + 1` nodes therefore has exactly the `k`
 /// variables as leaves and at most one unary operation, which leaves few to rule out.
-pub fn is_minimal(t: &Term, ty: NumType) -> bool {
+pub fn is_minimal(t: &Term, ty: NumType, lim: &MinimalLims) -> bool {
     let n = size(t);
     if n == 1 {
         return true;
     }
     let names = vars(t);
     let k = names.len();
-    if k == 0 || n > 2 * k + 1 || (n > 2 * k - 1 && k > limit(Limit::MinimalMaxVars)) {
+    if k == 0 || n > 2 * k + 1 || (n > 2 * k - 1 && k > lim.max_vars) {
         return false;
     }
-    let points = points(k, limit(Limit::MinimalPoints));
+    let points = points(k, lim.points);
     let at = |e: &Term, p: &[u64]| strict_eval(e, ty, &names, p);
     let values: Vec<Option<u64>> = points.iter().map(|p| at(t, p)).collect();
     // Each variable must change the value somewhere, or a term without it could be equal.
@@ -54,17 +54,17 @@ pub(crate) const LANES_CAP: usize = 16;
 /// and in 8 (up to `minimal_max_size_8bit`), all terms are built bottom up by size, each
 /// distinct vector of values at the points kept once, and none smaller than `t` may give
 /// `t`'s vector.
-pub fn is_t_minimal(t: &Term) -> bool {
+pub fn is_t_minimal(t: &Term, lim: &MinimalLims) -> bool {
     let n = size(t);
-    n == 1 || t_term(t) && (n <= limit(Limit::MinimalMaxSize4bit) && none_smaller_low(t, 4) || n <= limit(Limit::MinimalMaxSize8bit) && none_smaller_low(t, 8))
+    n == 1 || t_term(t) && (n <= lim.max_size_4bit && none_smaller_low(t, 4, lim) || n <= lim.max_size_8bit && none_smaller_low(t, 8, lim))
 }
 
-fn none_smaller_low(t: &Term, bits: u32) -> bool {
+fn none_smaller_low(t: &Term, bits: u32, lim: &MinimalLims) -> bool {
     let n = size(t);
     let names = vars(t);
     let ty = NumType { bits, signed: false };
     let m = ty.mask() as u8;
-    let (lanes, budget) = (limit(Limit::MinimalLanes), limit(Limit::MinimalBudget));
+    let (lanes, budget) = (lim.lanes, lim.budget);
     let mut s = 0x2545_f491_4f6c_dd1du64;
     let mut points: Vec<Vec<u64>> = (0..lanes)
         .map(|_| {
@@ -243,7 +243,7 @@ mod tests {
     use crate::expr_convert::infix_to_egglog;
 
     fn minimal(e: &str, ty: &str) -> bool {
-        crate::rust_vars::in_default_run(|| is_minimal(&crate::eval::parse(&infix_to_egglog(e, true)), NumType::from_name(ty).unwrap()))
+        is_minimal(&crate::eval::parse(&infix_to_egglog(e, true)), NumType::from_name(ty).unwrap(), &crate::lims::default())
     }
 
     /// `drive` relies on this to use `is_t_minimal`.
@@ -300,7 +300,8 @@ mod tests {
 
     #[test]
     fn t_terms() {
-        let t = |e: &str| crate::rust_vars::in_default_run(|| is_t_minimal(&crate::eval::parse(&infix_to_egglog(e, true))));
+        let lim = crate::lims::default();
+        let t = |e: &str| is_t_minimal(&crate::eval::parse(&infix_to_egglog(e, true)), &lim);
         for e in ["-2*(x|y) + 1", "(x & -4) ^ 0x1234567", "14 * ~(y|x)", "6 * ~x", "(x ^ y) * (x | 5)", "(x & 0x7f) * 3"] {
             assert!(t(e), "{e}");
         }

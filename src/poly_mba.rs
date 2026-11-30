@@ -7,8 +7,8 @@
 
 use crate::eval::{Op, Term as T, size};
 use crate::builtin_passes::Sub;
-use crate::linear_mba::{Kind, Key, max_leaves, Ctx, build_sum, Prog, const_shift, kind, leaves, simba_memo};
-use crate::rust_vars::{Limit, limit};
+use crate::linear_mba::{Kind, Key, Ctx, build_sum, Prog, const_shift, kind, leaves, simba_memo};
+use crate::lims::PolyLims as Lims;
 use std::collections::BTreeMap;
 
 /// Conjunction of leaves, as a set of leaf indices.
@@ -19,40 +19,6 @@ type Poly = BTreeMap<Mono, u64>;
 
 /// Constants `build` shifts the factors of a product by.
 const SHIFTS: [i64; 3] = [-1, 0, 1];
-
-struct Lims {
-    max_monos: usize,
-    factor_tries: usize,
-    max_factor_monos: usize,
-    max_factor_vars: usize,
-    max_pivots: usize,
-    max_roots: usize,
-    max_factor_steps: usize,
-    max_solutions: usize,
-    max_shifted: usize,
-    max_shifted_monos: usize,
-    shifted_rest_ratio: usize,
-    builds: usize,
-}
-
-impl Lims {
-    fn read() -> Lims {
-        Lims {
-            max_monos: limit(Limit::PolyMaxMonos),
-            factor_tries: limit(Limit::PolyFactorTries),
-            max_factor_monos: limit(Limit::PolyMaxFactorMonos),
-            max_factor_vars: limit(Limit::PolyMaxFactorVars),
-            max_pivots: limit(Limit::PolyMaxPivots),
-            max_roots: limit(Limit::PolyMaxRoots),
-            max_factor_steps: limit(Limit::PolyMaxFactorSteps),
-            max_solutions: limit(Limit::PolyMaxSolutions),
-            max_shifted: limit(Limit::PolyMaxShifted),
-            max_shifted_monos: limit(Limit::PolyMaxShiftedMonos),
-            shifted_rest_ratio: limit(Limit::PolyShiftedRestRatio),
-            builds: limit(Limit::PolyBuilds),
-        }
-    }
-}
 
 struct Expansion<'a, 's, 'r> {
     w: &'a Ctx,
@@ -74,8 +40,8 @@ struct Expansion<'a, 's, 'r> {
 }
 
 impl<'a, 's, 'r> Expansion<'a, 's, 'r> {
-    fn new(w: &'a Ctx, atoms: Vec<u64>, sub: &'a Sub<'s>, region: Option<(&'a Sub<'r>, Key)>) -> Self {
-        Expansion { w, sub, region, lim: Lims::read(), leaves: Vec::new(), built: Default::default(), builds: Default::default(), linear: Default::default(), atoms, base: Vec::new() }
+    fn new(w: &'a Ctx, lim: &Lims, atoms: Vec<u64>, sub: &'a Sub<'s>, region: Option<(&'a Sub<'r>, Key)>) -> Self {
+        Expansion { w, sub, region, lim: *lim, leaves: Vec::new(), built: Default::default(), builds: Default::default(), linear: Default::default(), atoms, base: Vec::new() }
     }
 
     fn leaf(&mut self, t: &T) -> Option<usize> {
@@ -106,7 +72,7 @@ impl<'a, 's, 'r> Expansion<'a, 's, 'r> {
         let mut lv = Vec::new();
         leaves(t, self.w, &mut lv);
         let n = lv.len();
-        if n > max_leaves() {
+        if n > self.lim.region.max_leaves {
             return self.leaf_poly(t);
         }
         let prog = Prog::new(t, &lv, self.w);
@@ -244,7 +210,7 @@ impl<'a, 's, 'r> Expansion<'a, 's, 'r> {
         let mut lv = Vec::new();
         leaves(t, self.w, &mut lv);
         let n = lv.len();
-        if n > max_leaves() {
+        if n > self.lim.region.max_leaves {
             return self.leaf_poly(t);
         }
         let prog = Prog::new(t, &lv, self.w);
@@ -348,7 +314,7 @@ impl<'a, 's, 'r> Expansion<'a, 's, 'r> {
             let t = build_sum(&terms, konst, self.w);
             konst = 0;
             let (region, k) = self.region.expect("an expansion that builds has a rebuild of cofactors");
-            built.push(simba_memo(&t, self.w, region, &k).unwrap_or(t));
+            built.push(simba_memo(&t, self.w, region, &k, self.lim.region.memo_contexts).unwrap_or(t));
         }
         built.into_iter().reduce(|a, b| T::Op(Op::Add, vec![a, b])).unwrap_or_else(|| build_sum(&[], konst, self.w))
     }
@@ -810,8 +776,8 @@ fn has_product(t: &T, w: &Ctx) -> bool {
 
 /// Number of monomials in the expansion of `t`, after the null polynomials are reduced
 /// if that leaves fewer.
-pub(crate) fn monomials(t: &T, w: &Ctx, sub: &Sub) -> Option<usize> {
-    let mut ctx = Expansion::new(w, Vec::new(), sub, None);
+pub(crate) fn monomials(t: &T, w: &Ctx, lim: &Lims, sub: &Sub) -> Option<usize> {
+    let mut ctx = Expansion::new(w, lim, Vec::new(), sub, None);
     let p = ctx.poly(t)?;
     Some(p.len().min(ctx.reduce_null(&p).len()))
 }
@@ -820,18 +786,18 @@ pub(crate) fn monomials(t: &T, w: &Ctx, sub: &Sub) -> Option<usize> {
 /// non-constant terms or is a linear region with more than `max_leaves` leaves,
 /// and the rebuilt form is smaller; the leaves rebuilt by `sub`, the linear cofactors by
 /// `region`; the masked expansion only where `masked`.
-pub(crate) fn simplify_poly(t: &T, w: &Ctx, sub: &Sub, region: &Sub, k: &Key, masked: bool) -> Option<T> {
+pub(crate) fn simplify_poly(t: &T, w: &Ctx, lim: &Lims, sub: &Sub, region: &Sub, k: &Key, masked: bool) -> Option<T> {
     // A bitwise root would be its own leaf, and `leaf` rewrites leaves.
     let wide = kind(t, w) == Kind::Lin && {
         let mut lv = Vec::new();
         leaves(t, w, &mut lv);
-        lv.len() > max_leaves()
+        lv.len() > lim.region.max_leaves
     };
     if !wide && !has_product(t, w) {
         return None;
     }
     use crate::stats;
-    let mut ctx = Expansion::new(w, Vec::new(), sub, Some((region, *k)));
+    let mut ctx = Expansion::new(w, lim, Vec::new(), sub, Some((region, *k)));
     let (p, q) = stats::time("poly_expand", || {
         let p = ctx.poly(t)?;
         let q = ctx.reduce_null(&p);
@@ -839,10 +805,10 @@ pub(crate) fn simplify_poly(t: &T, w: &Ctx, sub: &Sub, region: &Sub, k: &Key, ma
     })?;
     // Far more monomials than nodes (products of bitwise terms over many leaves)
     // rarely rebuild smaller, and building them is slow.
-    if p.len().min(q.len()) > limit(Limit::PolyMonosPerNode).saturating_mul(size(t)) {
+    if p.len().min(q.len()) > lim.monos_per_node.saturating_mul(size(t)) {
         return None;
     }
-    if p.len().min(q.len()) > limit(Limit::PolyBranchMonos) {
+    if p.len().min(q.len()) > lim.branch_monos {
         ctx.builds.set(ctx.lim.builds);
     }
     let r = stats::time("poly_build", || ctx.build(if q.len() < p.len() { &q } else { &p }, true));
@@ -855,7 +821,7 @@ pub(crate) fn simplify_poly(t: &T, w: &Ctx, sub: &Sub, region: &Sub, k: &Key, ma
     } else {
         r
     };
-    let r = match masked.then(|| stats::try_pass("poly_masked", t, || masked_poly(t, p.len().min(q.len()), w, sub, region, k))).flatten() {
+    let r = match masked.then(|| stats::try_pass("poly_masked", t, || masked_poly(t, p.len().min(q.len()), w, lim, sub, region, k))).flatten() {
         Some(m) if size(&m) < size(&r) => {
             stats::won_among("poly_masked", &[("poly_masked", size(&m)), ("poly_build", size(&r))], size(t), &m);
             m
@@ -867,16 +833,16 @@ pub(crate) fn simplify_poly(t: &T, w: &Ctx, sub: &Sub, region: &Sub, k: &Key, ma
 
 /// `t` rebuilt with its bitwise terms with constants expanded per atom, so that products
 /// selecting bits cancel (`(a | 2)·(a & 2) + (a & ~2)·(~a & 2)` is `2a`, `a = q | t`).
-fn masked_poly(t: &T, monos: usize, w: &Ctx, sub: &Sub, region: &Sub, k: &Key) -> Option<T> {
+fn masked_poly(t: &T, monos: usize, w: &Ctx, lim: &Lims, sub: &Sub, region: &Sub, k: &Key) -> Option<T> {
     // One product is enough in a small term; in large ones that is most regions of
     // semi-linear inputs, at several times the run time.
     let (any, both) = masked_products(t, w);
-    if any < 2 && (both == 0 || size(t) > limit(Limit::PolyMaxMaskedSize)) {
+    if any < 2 && (both == 0 || size(t) > lim.max_masked_size) {
         return None;
     }
     let mut consts = Vec::new();
     collect_masks(t, &mut consts);
-    let max_atoms = limit(Limit::PolyMaxAtoms);
+    let max_atoms = lim.max_atoms;
     let mut atoms: Vec<u64> = Vec::new();
     let mut sigs: Vec<Vec<bool>> = Vec::new();
     for j in 0..w.w {
@@ -895,9 +861,9 @@ fn masked_poly(t: &T, monos: usize, w: &Ctx, sub: &Sub, region: &Sub, k: &Key) -
     if atoms.len() < 2 {
         return None;
     }
-    let mut ctx = Expansion::new(w, atoms, sub, Some((region, *k)));
+    let mut ctx = Expansion::new(w, lim, atoms, sub, Some((region, *k)));
     let p = ctx.poly(t)?;
-    if p.len() > limit(Limit::PolyMaxMaskedMonos).max(limit(Limit::PolyMaskedMonosRatio).saturating_mul(monos)) {
+    if p.len() > lim.max_masked_monos.max(lim.masked_monos_ratio.saturating_mul(monos)) {
         return None;
     }
     let q = ctx.reduce_null(&p);
@@ -1012,6 +978,7 @@ mod tests {
 
     #[test]
     fn cubes_of_linear_mbas() {
+        let lim = crate::lims::default::<Lims>();
         with_defaults(|rw, region| {
             let mut r = Rng(0x2545_f491_4f6c_dd1d);
             let mut factored = 0;
@@ -1022,7 +989,7 @@ mod tests {
                     let (a, b) = (linear(&mut r), linear(&mut r));
                     let c = if k % 2 == 0 { a.clone() } else { linear(&mut r) };
                     let t = op(Op::Mul, vec![op(Op::Mul, vec![a.clone(), b]), c]);
-                    let mut ctx = Expansion::new(&w, Vec::new(), rw, Some((region, crate::linear_mba::current_key())));
+                    let mut ctx = Expansion::new(&w, &lim, Vec::new(), rw, Some((region, crate::linear_mba::current_key())));
                     let Some(p) = ctx.poly(&t) else { continue };
                     let built = ctx.build(&p, true);
                     factored += (size(&built) <= size(&t)) as u32;
@@ -1045,6 +1012,7 @@ mod tests {
     /// masked expansion, keep their value.
     #[test]
     fn masked_products_keep_value() {
+        let lim = crate::lims::default::<Lims>();
         with_defaults(|rw, region| {
             let mut r = Rng(0x94d0_49bb_1331_11eb);
             let mut built = 0;
@@ -1062,7 +1030,7 @@ mod tests {
                     let p1 = op(Op::Mul, vec![factor(&mut r), factor(&mut r)]);
                     let p2 = op(Op::Mul, vec![factor(&mut r), factor(&mut r)]);
                     let t = op(Op::Add, vec![p1, p2]);
-                    let Some(m) = masked_poly(&t, 0, &w, rw, region, &crate::linear_mba::current_key()) else { continue };
+                    let Some(m) = masked_poly(&t, 0, &w, &lim, rw, region, &crate::linear_mba::current_key()) else { continue };
                     built += 1;
                     for _ in 0..32 {
                         let (x, y, z) = (r.next(), r.next(), r.next());

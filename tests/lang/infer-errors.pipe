@@ -59,6 +59,6 @@
 
 # ---
 (import "mba")
-(def (f p q) q | (best 1 p) | p | lowbits | (filter p))
+(def (f p q) q | (best 1 p) | p | (lowbits lowbits_lims) | (filter p))
 
 # expect error: def (f p q): best takes p:[term]->[term]...; p gives num

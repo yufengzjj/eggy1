@@ -2,7 +2,7 @@
 //! values, dynamically scoped by shallow binding, and the deadline.
 
 use super::eval::Value;
-use super::host::{LIMIT0, RUST_VARS, SETTING0, rust_module, rust_var};
+use super::host::{RUST_VARS, rust_module, rust_var};
 use super::source::prelude_names;
 use super::types::Ty;
 
@@ -10,8 +10,6 @@ use super::types::Ty;
 /// ones.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VarKind {
-    /// An entry of `LIMITS`.
-    Limit,
     /// `semi_leaves` and the `RUN` settings.
     Setting,
     /// `time_limit`, a deadline in ns of `epoch_ns`: a binding is never later than the outer
@@ -21,9 +19,9 @@ pub enum VarKind {
     Global,
 }
 
-/// A variable of the runs on this thread: one the Rust code reads (a `LIMITS` entry, a
-/// `SETTINGS` entry, a `RUN` setting or the deadline, at a fixed position below `RUST_VARS`),
-/// or one only the pipelines read.
+/// A variable of the runs on this thread: one the Rust code reads (a `SETTINGS` entry, a `RUN`
+/// setting or the deadline, at a fixed position below `RUST_VARS`), or one only the pipelines
+/// read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Var {
     pub name: &'static str,
@@ -217,8 +215,6 @@ thread_local! {
     /// The values of the variables past `RUST_VARS`, by position less `RUST_VARS`; `inf`
     /// past the end.
     static GLOBAL_VALS: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// A hash of the values of the `LIMITS`, kept up to date by `set`.
-    static LIMITS_HASH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// The scopes under way, innermost last: each variable bound there and its value outside.
     static FRAMES: std::cell::RefCell<Vec<Vec<(usize, Value)>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -262,15 +258,7 @@ pub fn set_value(i: usize, v: Value) {
         return;
     }
     let Value::Num(v) = v else { unreachable!("{} holds a number", var(i).full()) };
-    VARS.with(|a| {
-        a[i].set(v);
-        if (LIMIT0..SETTING0).contains(&i) {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            a[LIMIT0..SETTING0].iter().for_each(|c| c.get().hash(&mut h));
-            LIMITS_HASH.with(|c| c.set(h.finish()));
-        }
-    });
+    VARS.with(|a| a[i].set(v));
 }
 
 /// Binds variable `i` to `v` in the innermost scope (`in_scope`) until it ends; a deadline no
@@ -304,12 +292,6 @@ pub fn in_scope<R>(f: impl FnOnce() -> R) -> R {
         set_value(i, old);
     }
     r
-}
-
-/// A hash of the `LIMITS` on this thread, for the key of a memo that may depend on any of
-/// them.
-pub fn limits_key() -> u64 {
-    LIMITS_HASH.with(|c| c.get())
 }
 
 /// Nanoseconds since the first call in the process; `DEADLINE` holds a time in ms of it.

@@ -131,6 +131,7 @@ fn mba_op(r: &mut Rng, a: &T, a_lin: &T, b: &T) -> T {
 
 #[test]
 fn relate_preserves_value() {
+    let lim = crate::lims::default::<RelateLims>();
     with_defaults(|rw, _| {
         let mut r = Rng(0x3c6ef372fe94f82b);
         let op = |o: Op, x: Vec<T>| T::Op(o, x);
@@ -152,7 +153,7 @@ fn relate_preserves_value() {
             for (bits, signed) in [(8, false), (64, true)] {
                 let (wd, ty) = (Ctx::new(bits), NumType { bits, signed });
                 let base = rw.term(&t, &wd);
-                let alt = relate(&base, &wd, rw, &current_key());
+                let alt = relate(&base, &wd, &lim, rw, &current_key());
                 changed += (alt != base) as u32;
                 fn check(t: &T, alt: &T, ty: NumType, env: &impl Fn(&str) -> u64) {
                     assert_eq!(eval(t, ty, env), eval(alt, ty, env), "{}\n{}", show(t), show(alt));
@@ -197,6 +198,7 @@ fn sum_size_matches_build_sum() {
 
 #[test]
 fn peel_preserves_value() {
+    let lim = crate::lims::default::<WideLims>();
     with_defaults(|_, region| {
         let op = |o: Op, a: Vec<T>| T::Op(o, a);
         let var = |s: &str| T::Var(s.into());
@@ -235,7 +237,7 @@ fn peel_preserves_value() {
                 f = op([Op::And, Op::Or, Op::Xor][(r.next() % 3) as usize], vec![l, f]);
             }
             let t = lin(&f);
-            let Some(p) = peel(&t, &w, region) else { continue };
+            let Some(p) = peel(&t, &w, &lim, region) else { continue };
             peeled += 1;
             for _ in 0..200 {
                 let env: HashMap<String, u64> = ["a", "b", "c", "x", "y", "z", "u", "v", "w"].iter().map(|s| (s.to_string(), r.next() & w.mask)).collect();
@@ -323,6 +325,7 @@ fn recombined_products_preserve_value() {
 
 #[test]
 fn memoized_rewrites_do_not_depend_on_earlier_settings() {
+    let lim = crate::lims::default::<RelateLims>();
     with_defaults(|rw, _| {
         let mut r = Rng(0x9e3779b97f4a7c15);
         let mut restricted_differs = 0;
@@ -334,16 +337,16 @@ fn memoized_rewrites_do_not_depend_on_earlier_settings() {
                 let narrow = crate::lang::vars::in_scope(|| {
                     crate::lang::vars::bind(crate::rust_vars::SEMI_LEAVES, crate::lang::Value::Num(2));
                     crate::lang::vars::bind(crate::lang::vars::position("mba.relate_leaves").unwrap(), crate::lang::Value::Num(2));
-                    (rw.term(&t, &shared), relate(&t, &shared, rw, &current_key()))
+                    (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key()))
                 });
-                crate::rust_vars::with_vars(&[("use_clustered", 0), ("use_wide_blocks", 0)], || (rw.term(&t, &shared), relate(&t, &shared, rw, &current_key())));
+                crate::rust_vars::with_vars(&[("use_clustered", 0), ("use_wide_blocks", 0)], || (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key())));
                 crate::lang::vars::in_scope(|| {
                     crate::lang::vars::bind(crate::lang::vars::position("mba.rewrites").unwrap(), crate::counter::value(crate::counter::Counter::new(2)));
                     rw.term(&t, &shared)
                 });
-                let again = (rw.term(&t, &shared), relate(&t, &shared, rw, &current_key()));
+                let again = (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key()));
                 let fresh = Ctx::new(w);
-                let alone = (rw.term(&t, &fresh), relate(&t, &fresh, rw, &current_key()));
+                let alone = (rw.term(&t, &fresh), relate(&t, &fresh, &lim, rw, &current_key()));
                 assert_eq!(again, alone, "w={w} {}", show(&t));
                 restricted_differs += (narrow != alone) as usize;
             }
@@ -412,11 +415,9 @@ fn bool_expr_cache_keeps_decompose_values_apart() {
     // `((w ^ x) | (x & y)) & ~(y ^ z)` over variables 0..4, which `decompose` splits.
     let tt = (0..16usize).filter(|&p| ((p ^ p >> 1) | (p >> 1 & p >> 2)) & !(p >> 2 ^ p >> 3) & 1 == 1).fold(0u64, |t, p| t | 1 << p);
     let cost = |spec: &str| {
-        let p = crate::passes::Passes::parse(spec).unwrap();
-        crate::lang::run::within(&p, || {
-            let BE::E(c, _) = bool_expr_canon(tt, 4) else { panic!("not constant") };
-            (c, bool_expr_cached_now(tt, 4))
-        })
+        let dec = crate::lims::of_spec::<Dec>(spec);
+        let BE::E(c, _) = bool_expr_with(tt, 4, dec) else { panic!("not constant") };
+        (c, bool_expr_cached_now(tt, 4, dec))
     };
     let (split, _) = cost("");
     assert_eq!(split, 12);
@@ -444,16 +445,14 @@ fn shape_candidates_follow_shapes_max_size() {
     let t = T::Op(Op::Or, vec![T::Op(Op::Xor, vec![x.clone(), T::Num(0x5a)]), T::Op(Op::And, vec![y.clone(), T::Num(0x33)])]);
     let lv = [x, y];
     let best = |spec: &str| {
-        let p = crate::passes::Passes::parse(spec).unwrap();
-        crate::lang::run::within(&p, || {
-            let w = Ctx::new(8);
-            let prog = Prog::new(&t, &lv, &w);
-            let base: Vec<u64> = (0..w.w).flat_map(|j| prog.run_many(4, |i, q| ((q >> i & 1) as u64) << j, &w)).collect();
-            let (e0, groups) = groups_from(&|j, q| base[j as usize * 4 + q], 2, &w).unwrap();
-            let mut cands = Vec::new();
-            shape_candidates(&groups, &lv, e0, &w, 100, &mut cands);
-            cands.iter().map(size).min()
-        })
+        let lim = crate::lims::of_spec::<SemiLims>(spec);
+        let w = Ctx::new(8);
+        let prog = Prog::new(&t, &lv, &w);
+        let base: Vec<u64> = (0..w.w).flat_map(|j| prog.run_many(4, |i, q| ((q >> i & 1) as u64) << j, &w)).collect();
+        let (e0, groups) = groups_from(&|j, q| base[j as usize * 4 + q], 2, &w).unwrap();
+        let mut cands = Vec::new();
+        shape_candidates(&groups, &lv, e0, &w, &lim, 100, &mut cands);
+        cands.iter().map(size).min()
     };
     assert_eq!(best(""), Some(7));
     assert_eq!(best("shapes_max_size=6"), None);
@@ -463,30 +462,29 @@ fn shape_candidates_follow_shapes_max_size() {
 
 #[test]
 fn bool_expr_matches_table() {
-    crate::rust_vars::in_default_run(|| {
-        let check = |n: usize, tt: u64| {
-            let vars: Vec<usize> = (0..n).collect();
-            let BE::E(cost, b) = bool_expr(tt, &vars) else { panic!("n={n} table {tt:#x} not found") };
-            assert_eq!(cost, b_size(&b), "n={n} table {tt:#x}: wrong cost");
-            for p in 0..1usize << n {
-                assert_eq!(b_eval(&b, p), tt >> p & 1 == 1, "n={n} table {tt:#x} point {p}");
-            }
-        };
-        for n in 1..=4usize {
-            for tt in 1..table_full(n) {
+    let dec = crate::lims::default::<Dec>();
+    let check = |n: usize, tt: u64| {
+        let vars: Vec<usize> = (0..n).collect();
+        let BE::E(cost, b) = bool_expr(tt, &vars, dec) else { panic!("n={n} table {tt:#x} not found") };
+        assert_eq!(cost, b_size(&b), "n={n} table {tt:#x}: wrong cost");
+        for p in 0..1usize << n {
+            assert_eq!(b_eval(&b, p), tt >> p & 1 == 1, "n={n} table {tt:#x} point {p}");
+        }
+    };
+    for n in 1..=4usize {
+        for tt in 1..table_full(n) {
+            check(n, tt);
+        }
+    }
+    let mut r = Rng(0x853c49e6748fea9b);
+    for n in 5..=TABLE_LEAVES {
+        for _ in 0..3000 {
+            let tt = r.next() & table_full(n);
+            if tt != 0 && tt != table_full(n) {
                 check(n, tt);
             }
         }
-        let mut r = Rng(0x853c49e6748fea9b);
-        for n in 5..=TABLE_LEAVES {
-            for _ in 0..3000 {
-                let tt = r.next() & table_full(n);
-                if tt != 0 && tt != table_full(n) {
-                    check(n, tt);
-                }
-            }
-        }
-    })
+    }
 }
 
 /// The main candidate of the pre-pass of the default passes on the egglog term `egg` in `u8`.

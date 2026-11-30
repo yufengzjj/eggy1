@@ -231,8 +231,12 @@ impl Passes {
 pub fn polish(names: &[&str]) -> String {
     let step = |n: &&str| {
         let call = match *n {
-            "join_constants" | "join_linear" | "recombine" => format!("(polish_{n} rewrite)"),
-            "over_const_bitwise" | "over_shared_bitwise" | "over_products" | "shift_cases" => format!("(polish_{n} (rebuild rewrite))"),
+            "join_constants" | "join_linear" => format!("(polish_{n} polish_lims rewrite)"),
+            "recombine" => format!("(polish_{n} lowbits_lims rewrite)"),
+            "over_const_bitwise" | "over_shared_bitwise" => format!("(polish_{n} (rebuild rewrite))"),
+            "over_products" => format!("(polish_{n} lowbits_lims (rebuild rewrite))"),
+            "shift_cases" => format!("(polish_{n} polish_lims (rebuild rewrite))"),
+            "decompose" => format!("(polish_{n} dec_lims)"),
             _ => format!("polish_{n}"),
         };
         let run = format!("{call} | drop_identities");

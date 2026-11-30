@@ -8,7 +8,7 @@
 
 use crate::builtin_passes::{Fns, Sub};
 use crate::eval::{Op, Term as T, show, size};
-use crate::rust_vars::{Limit, limit};
+use crate::lims::{Field, BlockLims, DecLims, LinearLims, LowbitsLims, PolishLims, RegionLims, RelateLims, SemiLims, SplitLims, WideLims};
 use crate::stats;
 use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::Relaxed};
@@ -47,7 +47,7 @@ pub(crate) enum Kind {
     Atom,
 }
 
-/// The width of the arithmetic, and the memos and limits shared by one pre-pass run.
+/// The width of the arithmetic, and the memos shared by one pre-pass run.
 pub(crate) struct Ctx {
     pub(crate) w: u32,
     pub(crate) mask: u64,
@@ -228,7 +228,7 @@ pub(crate) const CLUSTERED: u8 = 1;
 pub(crate) const WIDE: u8 = 2;
 /// The bits of `State::used` that record a form given, kept or not.
 pub(crate) const GIVEN: u8 = 0xf0;
-// The memos below take no memo key, so their keys hold `crate::lang::vars::limits_key`.
+// The memos below take no memo key, so their keys hold the key of the value of limits they read.
 type RebuiltKey = (Vec<u64>, Vec<(usize, bool)>, u64, u32, u64);
 type GroupedKey = (Vec<(Vec<u64>, u64)>, Vec<T>, u64, u32, u64);
 type PairKey = (u32, Vec<(Vec<u64>, u64)>, u64, Vec<T>, usize, u64);
@@ -501,16 +501,6 @@ impl Prog {
 /// Most leaves of a truth table in a `u64`: the cap of `max_leaves`.
 pub(crate) const TABLE_LEAVES: usize = 6;
 
-/// `max_leaves`: the largest region (in leaves) rebuilt from its values.
-pub(crate) fn max_leaves() -> usize {
-    limit(Limit::MaxLeaves)
-}
-
-/// `max_wide_leaves`: the most leaves of a wide region evaluated whole.
-pub(crate) fn max_wide_leaves() -> usize {
-    limit(Limit::MaxWideLeaves)
-}
-
 /// `Σ coef·term + konst`, using Sub/Neg for negative coefficients.
 pub(crate) fn build_sum(terms: &[(u64, T)], konst: u64, w: &Ctx) -> T {
     // c·t + c = -c·~t saves the constant term; for c = 1 only inside a longer sum,
@@ -596,8 +586,9 @@ fn has_const_bitwise(t: &T, w: &Ctx) -> bool {
 }
 
 /// `t` rebuilt by the function `p` (`f.sub(0)`), memoized in the run by `t`, `p` and the parts
-/// of the memo key it read; counted as the pass `f.name`, each result computed taking one from
-/// the counter argument (`memo` in a call `(memo "rewrite" memo_key rewrites p)`).
+/// of the memo key it read, at most `memo_contexts` results per term; counted as the pass
+/// `f.name`, each result computed taking one from the counter argument (`memo` in a call
+/// `(memo "rewrite" memo_key rewrites region_lims p)`).
 pub(crate) fn memo(t: &T, w: &Ctx, f: &Fns) -> T {
     if !matches!(t, T::Op(..)) {
         return t.clone();
@@ -617,7 +608,7 @@ pub(crate) fn memo(t: &T, w: &Ctx, f: &Fns) -> T {
     if !w.take_budget(budget) {
         return t.clone();
     }
-    memo_compute(&w.st.rewritten, key, &k, w, run)
+    memo_compute(&w.st.rewritten, key, &k, w, f.lims::<RegionLims>(w).map_or(0, |l| l.memo_contexts), run)
 }
 
 /// `t` with its linear region rebuilt by `rebuild` and the atom leaves of that form
@@ -774,19 +765,19 @@ fn region_terms(t: &T, w: &Ctx) -> (Vec<(u64, T)>, u64) {
 
 /// `t` with `clustered` (its switch `on`) applied to each linear region of more than
 /// `max_leaves` leaves, innermost first, its groups rebuilt by `sub`.
-fn cluster_regions(t: &T, w: &Ctx, in_lin: bool, sub: &Sub, on: u64) -> T {
+fn cluster_regions(t: &T, w: &Ctx, in_lin: bool, sub: &Sub, on: u64, lim: &WideLims) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let lin = kind(t, w) == Kind::Lin;
-    let node = T::Op(*op, a.iter().map(|x| cluster_regions(x, w, lin, sub, on)).collect());
+    let node = T::Op(*op, a.iter().map(|x| cluster_regions(x, w, lin, sub, on, lim)).collect());
     if !lin || in_lin {
         return node;
     }
     let mut lv = Vec::new();
     leaves(&node, w, &mut lv);
-    if lv.len() <= max_leaves() {
+    if lv.len() <= lim.region.max_leaves {
         return node;
     }
-    match stats::pass("cluster_regions", &node, || clustered(&node, w, sub, on)) {
+    match stats::pass("cluster_regions", &node, || clustered(&node, w, lim, sub, on)) {
         Some(c) => {
             w.mark_used(CLUSTERED);
             c
@@ -875,9 +866,9 @@ fn holds<V>(e: &Entry<V>, k: &Key, w: &Ctx) -> bool {
         && (e.absent.is_empty() || !w.in_clustering(&e.absent))
 }
 
-/// `f()`, memoized for `key` and the memo key `k` unless a budget, a cycle check or the time
-/// limit cut it short or the run failed.
-fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(memo: &Memo<K, V>, key: K, k: &Key, w: &Ctx, f: impl FnOnce() -> V) -> V {
+/// `f()`, memoized for `key` and the memo key `k`, at most `most` results per key, unless a
+/// budget, a cycle check or the time limit cut it short or the run failed.
+fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(memo: &Memo<K, V>, key: K, k: &Key, w: &Ctx, most: usize, f: impl FnOnce() -> V) -> V {
     let (v, used, mut looked, mut d) = tracked(w, f);
     if d.cut || crate::lang::eval::failed().is_some() {
         return v;
@@ -907,7 +898,6 @@ fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(memo: &Memo<K, V>, key: K, k:
     let mut m = memo.lock().unwrap();
     let list = m.entry(key).or_default();
     list.retain(|o| !holds(o, k, w));
-    let most = limit(Limit::MemoContexts);
     if most == 0 {
         return v;
     }
@@ -938,39 +928,39 @@ fn substitute_atoms(t: &T, w: &Ctx, sub: &Sub) -> T {
 pub(crate) type TermPass = fn(&T, &Ctx, &Fns<'_>) -> Option<T>;
 
 pub(crate) const TERM_PASSES: &[(&str, TermPass)] = &[
-    ("lowbits", |t, w, _| Some(crate::lowbits::simplify(t, w))),
+    ("lowbits", |t, w, f| Some(crate::lowbits::simplify(t, w, &f.lims(w)?))),
     ("unshift", |t, w, _| Some(unshift(t, w))),
-    ("tfunc_whole", |t, w, _| crate::tfunc::replacement(t, w)),
+    ("tfunc_whole", |t, w, f| crate::tfunc::replacement(t, w, &f.lims(w)?)),
     ("memo", |t, w, f| Some(memo(t, w, f))),
     ("rewrite_top", |t, w, f| Some(f.sub(0).term(t, w))),
-    ("cluster_regions", |t, w, f| Some(cluster_regions(t, w, false, f.sub(0), f.num(0, w)))),
-    ("cluster_top", |t, w, f| Some(cluster_regions(t, w, false, f.sub(0), f.num(0, w)))),
-    ("relate", |t, w, f| Some(relate(t, w, f.sub(0), &f.key(w)))),
-    ("tfunc", |t, w, _| Some(crate::tfunc::simplify(t, w))),
-    ("unify_operands", |t, w, _| Some(unify_operands(t, w))),
+    ("cluster_regions", |t, w, f| Some(cluster_regions(t, w, false, f.sub(0), f.num(0, w), &f.lims(w)?))),
+    ("cluster_top", |t, w, f| Some(cluster_regions(t, w, false, f.sub(0), f.num(0, w), &f.lims(w)?))),
+    ("relate", |t, w, f| Some(relate(t, w, &f.lims(w)?, f.sub(0), &f.key(w)))),
+    ("tfunc", |t, w, f| Some(crate::tfunc::simplify(t, w, &f.lims(w)?))),
+    ("unify_operands", |t, w, f| Some(unify_operands(t, w, &f.lims(w)?))),
     ("recombine", |t, w, f| Some(recombine_regions(t, w, false, f.sub(0)))),
-    ("cut_products", |t, w, f| Some(crate::lowbits::cut_products(t, w, f.sub(0)))),
+    ("cut_products", |t, w, f| Some(crate::lowbits::cut_products(t, w, &f.lims(w)?, f.sub(0)))),
     ("shifted_xor", |t, w, _| Some(crate::lowbits::shifted_xor(t, w))),
-    ("simplify_rebuilt", |t, w, _| Some(crate::lowbits::simplify_rebuilt(t, w))),
+    ("simplify_rebuilt", |t, w, f| Some(crate::lowbits::simplify_rebuilt(t, w, &f.lims(w)?))),
     ("halve", |t, w, f| Some(halve(t, w, f.sub(0)))),
     ("over_const_bitwise", |t, w, f| Some(over_const_bitwise(t, w, f.sub(0)))),
     ("over_shared_bitwise", |t, w, f| Some(over_shared_bitwise(t, w, f.sub(0)))),
-    ("over_products", |t, w, f| Some(crate::lowbits::over_products(t, w, |x| f.sub(0).term(x, w)))),
-    ("split_bits", |t, w, f| Some(split_in(t, w, &|x| f.sub(0).term(x, w)))),
+    ("over_products", |t, w, f| Some(crate::lowbits::over_products(t, w, &f.lims(w)?, |x| f.sub(0).term(x, w)))),
+    ("split_bits", |t, w, f| Some(split_in(t, w, &f.lims(w)?, &|x| f.sub(0).term(x, w)))),
     ("drop_identities", |t, w, _| Some(drop_identities(t, w))),
     ("simba", |t, w, f| f.sub(0).alt(t, w)),
-    ("small_blocks", |t, w, _| small_blocks(t, w)),
-    ("wide_blocks", |t, w, _| wide_blocks(t, w)),
-    ("poly_mba", |t, w, f| crate::poly_mba::simplify_poly(t, w, f.sub(0), f.sub(1), &f.key(w), f.num(1, w) != 0)),
-    ("drop_unused", |t, w, f| drop_unused_pass(t, w, f.sub(0))),
-    ("clustered", |t, w, f| clustered(t, w, f.sub(0), f.num(0, w))),
-    ("peel", |t, w, f| peel(t, w, f.sub(0))),
-    ("peel_clustered", |t, w, f| peel(t, w, f.sub(0))),
-    ("semi_linear", |t, w, f| semi_linear_pass(t, w, f.sub(0), &f.nums(0, w), crate::counter::of(&f.counter(w)))),
-    ("rebuild_values", |t, w, _| rebuild_values_pass(t, w)),
-    ("common_multiple", |t, w, _| common_multiple_pass(t, w)),
-    ("related_leaves", |t, w, _| related_leaves_pass(t, w)),
-    ("one_wide_term", |t, w, _| one_wide_term_pass(t, w)),
+    ("small_blocks", |t, w, f| small_blocks(t, w, &f.lims(w)?)),
+    ("wide_blocks", |t, w, f| wide_blocks(t, w, &f.lims(w)?)),
+    ("poly_mba", |t, w, f| crate::poly_mba::simplify_poly(t, w, &f.lims(w)?, f.sub(0), f.sub(1), &f.key(w), f.num(1, w) != 0)),
+    ("drop_unused", |t, w, f| drop_unused_pass(t, w, &f.lims(w)?, f.sub(0))),
+    ("clustered", |t, w, f| clustered(t, w, &f.lims(w)?, f.sub(0), f.num(0, w))),
+    ("peel", |t, w, f| peel(t, w, &f.lims(w)?, f.sub(0))),
+    ("peel_clustered", |t, w, f| peel(t, w, &f.lims(w)?, f.sub(0))),
+    ("semi_linear", |t, w, f| semi_linear_pass(t, w, &f.lims(w)?, f.sub(0), &f.nums(0, w), crate::counter::of(&f.counter(w)))),
+    ("rebuild_values", |t, w, f| rebuild_values_pass(t, w, &f.lims(w)?)),
+    ("common_multiple", |t, w, f| common_multiple_pass(t, w, &f.lims(w)?)),
+    ("related_leaves", |t, w, f| related_leaves_pass(t, w, &f.lims(w)?)),
+    ("one_wide_term", |t, w, f| one_wide_term_pass(t, w, &f.lims(w)?)),
 ];
 
 /// Passes of `TERM_PASSES` that are alternatives: each runs on the candidate whole and gives
@@ -997,8 +987,8 @@ pub(crate) fn leaf_count(t: &T, w: &Ctx) -> usize {
 }
 
 /// Whether `t` has a product selected by one bit, a factor that is 0 or `2^k`.
-pub(crate) fn selects(t: &T, w: &Ctx) -> bool {
-    !selectors(t, w).is_empty()
+pub(crate) fn selects(t: &T, w: &Ctx, lim: &LowbitsLims) -> bool {
+    !selectors(t, w, lim).is_empty()
 }
 
 /// Whether the linear region `t` has a bitwise operation with a constant operand.

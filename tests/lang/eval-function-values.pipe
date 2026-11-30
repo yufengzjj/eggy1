@@ -160,9 +160,9 @@ k:([term]->[term])->[term] = ((parse "x + 0") | (union id) | (repeat 2))
 # A function that may give none is no function of a type without none.
 (import "mba")
 (def (each f:term->term g:[term]) g | f)
-(parse "x * y") | (each small_blocks)
+(parse "x * y") | (each (small_blocks block_lims))
 
-# expect error: each takes f:term->term: (each f:term->term g:[term]) [term]; small_blocks is term->term?
+# expect error: each takes f:term->term: (each f:term->term g:[term]) [term]; (small_blocks block_lims) is term->term?
 
 # ---
 # A function variable passed as a function argument is applied where the parameter is used.

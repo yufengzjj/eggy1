@@ -48,7 +48,7 @@ use_relate = 1
 max_leaves = 6
 semi_leaves = max_leaves
 rewrites = (new_counter inf)
-(def @inline (later seen:[term]->[term]) main | (prepass prepass_steps) | seen | (if (prove_minimal && minimal) take_minimal (egglog "later")) | seen)
+(def @inline (later seen:[term]->[term]) main | (prepass prepass_steps) | seen | (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "later")) | seen)
 (def (pipeline)
   input = id
   | ...)

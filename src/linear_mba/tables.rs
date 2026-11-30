@@ -1,6 +1,7 @@
 //! Shortest bitwise expressions for truth tables, and `g(A) op h(B)` decompositions.
 
 use super::*;
+pub(super) use crate::lims::DecLims as Dec;
 
 #[derive(Clone)]
 pub(super) enum B {
@@ -73,8 +74,8 @@ pub(super) fn remap(b: &B, vars: &[usize]) -> B {
 /// is the value where bit `j` of `p` is `vars[j]`). Exact table lookup up to 3
 /// variables; above that, Shannon expansion on the best variable.
 #[cfg(test)]
-pub(super) fn bool_expr(tt: u64, vars: &[usize]) -> BE {
-    match bool_expr_canon(tt, vars.len()) {
+pub(super) fn bool_expr(tt: u64, vars: &[usize], dec: Dec) -> BE {
+    match bool_expr_with(tt, vars.len(), dec) {
         BE::E(c, b) => BE::E(c, remap(&b, vars)),
         other => other,
     }
@@ -84,37 +85,7 @@ pub(super) fn table_full(n: usize) -> u64 {
     if n >= 6 { u64::MAX } else { (1u64 << (1 << n)) - 1 }
 }
 
-/// The variables `decompose` and the search of `bool_expr` over it read.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(super) struct Dec {
-    pub(super) max_vars: usize,
-    min_free_size: usize,
-    max_free_classes: usize,
-    fill_max_vars: u32,
-    xor_max_shared: u32,
-}
-
-impl Dec {
-    pub(super) fn read() -> Dec {
-        Dec {
-            max_vars: limit(Limit::DecomposeMaxVars),
-            min_free_size: limit(Limit::DecomposeMinFreeSize),
-            max_free_classes: limit(Limit::DecomposeMaxFreeClasses),
-            fill_max_vars: crate::rust_vars::limit_u32(Limit::DecomposeFillMaxVars),
-            xor_max_shared: crate::rust_vars::limit_u32(Limit::DecomposeXorMaxShared),
-        }
-    }
-}
-
 /// `bool_expr` over variables `0..n`, cached.
-pub(super) fn bool_expr_canon(tt: u64, n: usize) -> BE {
-    if n <= 3 {
-        return bool_expr_uncached(tt, n, false, None);
-    }
-    bool_expr_cached(tt, n, true, Dec::read())
-}
-
-/// `bool_expr_canon` with the variables `dec` read before, for loops.
 pub(super) fn bool_expr_with(tt: u64, n: usize, dec: Dec) -> BE {
     if n <= 3 {
         return bool_expr_uncached(tt, n, false, None);
@@ -155,10 +126,9 @@ fn bool_expr_cached(tt: u64, n: usize, top: bool, dec: Dec) -> BE {
     r
 }
 
-/// Whether the table `tt` over `n > 3` variables is cached under the current `Dec`.
+/// Whether the table `tt` over `n > 3` variables is cached under `dec`.
 #[cfg(test)]
-pub(super) fn bool_expr_cached_now(tt: u64, n: usize) -> bool {
-    let dec = Dec::read();
+pub(super) fn bool_expr_cached_now(tt: u64, n: usize, dec: Dec) -> bool {
     bool_expr_cache(|c| c.iter().any(|(d, m)| *d == dec && m.contains_key(&(tt, n, true))))
 }
 

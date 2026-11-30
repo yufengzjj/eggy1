@@ -2,16 +2,17 @@
 
 use super::*;
 
-/// The linear cofactor `t` of `poly_mba` rebuilt by `region`, memoized in the run: the same
-/// ones come back across its factoring choices and across regions.
-pub(crate) fn simba_memo(t: &T, w: &Ctx, region: &Sub, k: &Key) -> Option<T> {
+/// The linear cofactor `t` of `poly_mba` rebuilt by `region`, memoized in the run, at most
+/// `most` results per term: the same ones come back across its factoring choices and across
+/// regions.
+pub(crate) fn simba_memo(t: &T, w: &Ctx, region: &Sub, k: &Key, most: usize) -> Option<T> {
     let f = || region.alt(t, w);
     let Some(id) = region.id else { return f() };
     let key = (w.w, id, t.clone());
     if let Some(r) = memo_get(&w.st.simba_memo, &key, k, w, "simba", f) {
         return r;
     }
-    memo_compute(&w.st.simba_memo, key, k, w, f)
+    memo_compute(&w.st.simba_memo, key, k, w, most, f)
 }
 
 /// The leaves of the linear region `t` and, when asked for, its values on {0,1}^n, kept
@@ -59,33 +60,32 @@ fn region_values(t: &T, w: &Ctx) -> (std::rc::Rc<Vec<T>>, std::rc::Rc<Vec<u64>>)
 }
 
 /// The methods of `simba` on the region `t`, as passes (`TERM_PASSES`).
-pub(super) fn drop_unused_pass(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
-    drop_unused(t, &region_leaves(t, w), w, sub)
+pub(super) fn drop_unused_pass(t: &T, w: &Ctx, lim: &RegionLims, sub: &Sub) -> Option<T> {
+    drop_unused(t, &region_leaves(t, w), w, lim, sub)
 }
-pub(super) fn semi_linear_pass(t: &T, w: &Ctx, sub: &Sub, on: &[u64; 9], budget: &crate::counter::Counter) -> Option<T> {
-    semi_linear(t, &region_leaves(t, w), w, sub, on, budget)
+pub(super) fn semi_linear_pass(t: &T, w: &Ctx, lim: &SemiLims, sub: &Sub, on: &[u64; 9], budget: &crate::counter::Counter) -> Option<T> {
+    semi_linear(t, &region_leaves(t, w), w, lim, sub, on, budget)
 }
-pub(super) fn rebuild_values_pass(t: &T, w: &Ctx) -> Option<T> {
+pub(super) fn rebuild_values_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
     let (lv, vals) = region_values(t, w);
-    Some(rebuild_values(&vals, &lv, w))
+    Some(rebuild_values(&vals, &lv, w, lim))
 }
-pub(super) fn common_multiple_pass(t: &T, w: &Ctx) -> Option<T> {
+pub(super) fn common_multiple_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
     let (lv, vals) = region_values(t, w);
-    common_multiple(&vals, &lv, w)
+    common_multiple(&vals, &lv, w, lim)
 }
-pub(super) fn related_leaves_pass(t: &T, w: &Ctx) -> Option<T> {
-    related_leaves(t, &region_leaves(t, w), w)
+pub(super) fn related_leaves_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
+    related_leaves(t, &region_leaves(t, w), w, lim)
 }
-pub(super) fn one_wide_term_pass(t: &T, w: &Ctx) -> Option<T> {
+pub(super) fn one_wide_term_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
     let (lv, vals) = region_values(t, w);
-    one_wide_term(&vals, &lv, w)
+    one_wide_term(&vals, &lv, w, &lim.dec)
 }
 
 /// `c·B + k` for values that take two values only, `B` split by `decompose` past the
 /// `decompose_max_vars` leaves where `bool_expr` stops: `(g | b | a) & (c ^ f ^ (a | e))`.
-fn one_wide_term(vals: &[u64], lv: &[T], w: &Ctx) -> Option<T> {
+fn one_wide_term(vals: &[u64], lv: &[T], w: &Ctx, dec: &DecLims) -> Option<T> {
     let n = lv.len();
-    let dec = Dec::read();
     if n <= dec.max_vars {
         return None;
     }
@@ -95,17 +95,17 @@ fn one_wide_term(vals: &[u64], lv: &[T], w: &Ctx) -> Option<T> {
         return None;
     }
     let tt = (0..vals.len()).filter(|&p| vals[p] != k).fold(0u64, |t, p| t | 1 << p);
-    let (_, b) = decompose(tt, n, usize::MAX, true, dec)?;
+    let (_, b) = decompose(tt, n, usize::MAX, true, *dec)?;
     Some(build_sum(&[(c, b_to_t(&b, lv))], k, w))
 }
 
 /// `c·(v_1 + ... + v_k) + L` for leaves whose own coefficients are within 1 of `c = ±2^k`
 /// (a shifted sum), `L` rebuilt from the rest (`8*(y + z) + ((z ^ x) - x)` for `8*y + 9*z - 2*(z & x)`).
-fn common_multiple(vals: &[u64], lv: &[T], w: &Ctx) -> Option<T> {
+fn common_multiple(vals: &[u64], lv: &[T], w: &Ctx, lim: &LinearLims) -> Option<T> {
     let n = lv.len();
     let a: Vec<u64> = (0..n).map(|i| vals[1 << i].wrapping_sub(vals[0]) & w.mask).collect();
     let near = |x: u64, c: u64| w.signed(x.wrapping_sub(c) & w.mask).unsigned_abs() <= 1;
-    let (min, tries) = (limit(Limit::CommonMultipleMin) as u64, limit(Limit::CommonMultipleTries));
+    let (min, tries) = (lim.common_multiple_min, lim.common_multiple_tries);
     let mut tried = Vec::new();
     let mut best: Option<T> = None;
     for c in a.iter().flat_map(|&x| [x, x.wrapping_add(1), x.wrapping_sub(1)].map(|c| c & w.mask)) {
@@ -121,7 +121,7 @@ fn common_multiple(vals: &[u64], lv: &[T], w: &Ctx) -> Option<T> {
         let rest: Vec<u64> = (0..vals.len()).map(|p| vals[p].wrapping_sub(c.wrapping_mul((p & smask).count_ones() as u64)) & w.mask).collect();
         let sum = s.iter().map(|&j| lv[j].clone()).reduce(|x, y| T::Op(Op::Add, vec![x, y])).unwrap();
         let prod = T::Op(Op::Mul, vec![T::Num(w.signed(c)), sum]);
-        let cand = match rebuild_values(&rest, lv, w) {
+        let cand = match rebuild_values(&rest, lv, w, lim) {
             T::Num(0) => prod,
             r => T::Op(Op::Add, vec![prod, r]),
         };
@@ -135,8 +135,8 @@ fn common_multiple(vals: &[u64], lv: &[T], w: &Ctx) -> Option<T> {
 /// The linear MBA over `lv` with values `vals` on {0,1}^n. When every value is a
 /// multiple of `2^k`, `±2^k·L` with `L` rebuilt from `±vals / 2^k` is also tried, as in
 /// `2*x - 4*(x & y) = 2*((x ^ y) - y)`; `L` only matters modulo `2^(w-k)`.
-pub(super) fn rebuild_values(vals: &[u64], lv: &[T], w: &Ctx) -> T {
-    let plain = rebuild_values_plain(vals, lv, w);
+pub(super) fn rebuild_values(vals: &[u64], lv: &[T], w: &Ctx, lim: &LinearLims) -> T {
+    let plain = rebuild_values_plain(vals, lv, w, lim);
     let k = vals.iter().map(|v| v.trailing_zeros()).min().unwrap_or(64);
     if k == 0 || k >= w.w {
         return plain;
@@ -145,30 +145,30 @@ pub(super) fn rebuild_values(vals: &[u64], lv: &[T], w: &Ctx) -> T {
     let neg: Vec<u64> = low.iter().map(|v| v.wrapping_neg() & w.mask).collect();
     [(1i64 << k, &low), (-1i64 << k, &neg)]
         .into_iter()
-        .map(|(c, l)| T::Op(Op::Mul, vec![T::Num(w.signed(c as u64 & w.mask)), rebuild_values_plain(l, lv, w)]))
+        .map(|(c, l)| T::Op(Op::Mul, vec![T::Num(w.signed(c as u64 & w.mask)), rebuild_values_plain(l, lv, w, lim)]))
         .fold(plain, |best, t| if size(&t) < size(&best) { t } else { best })
 }
 
-fn rebuild_values_plain(vals: &[u64], lv: &[T], w: &Ctx) -> T {
+fn rebuild_values_plain(vals: &[u64], lv: &[T], w: &Ctx, lim: &LinearLims) -> T {
     let m = w.mask;
     // e(x) = Σ_j 2^j g(bit j of x), with g(p) = e(p) - 2e(0); k = g(0).
     let g: Vec<u64> = vals.iter().map(|v| v.wrapping_sub(vals[0].wrapping_mul(2)) & m).collect();
     let k = g[0];
     let gp: Vec<u64> = g.iter().map(|v| v.wrapping_sub(k) & m).collect();
-    let (terms, konst) = rebuild_gp(&gp, lv, k.wrapping_neg() & m, w);
+    let (terms, konst) = rebuild_gp(&gp, lv, k.wrapping_neg() & m, w, lim);
     build_sum(&terms, konst, w)
 }
 
 /// Shortest `(terms, konst')` with `konst + Σ_j 2^j gp(bit j of x) = Σ terms + konst'`,
 /// where `gp(0) = 0` and table point `p` sets leaf `i` to bit `i` of `p`.
-pub(super) fn rebuild_gp(gp: &[u64], lv: &[T], mut konst: u64, w: &Ctx) -> (Vec<(u64, T)>, u64) {
+pub(super) fn rebuild_gp(gp: &[u64], lv: &[T], mut konst: u64, w: &Ctx, lim: &LinearLims) -> (Vec<(u64, T)>, u64) {
     let mut terms = Vec::new();
     for group in independent_groups(gp, lv.len(), w) {
         let sub: Vec<u64> = (0..1usize << group.len())
             .map(|q| gp[group.iter().enumerate().filter(|(j, _)| q >> j & 1 == 1).fold(0, |p, (_, &i)| p | 1 << i)])
             .collect();
         let sub_lv: Vec<T> = group.iter().map(|&i| lv[i].clone()).collect();
-        let (ts, k) = rebuild_table(&sub, &sub_lv, konst, w);
+        let (ts, k) = rebuild_table(&sub, &sub_lv, konst, w, lim);
         terms.extend(ts);
         konst = k;
     }
@@ -210,13 +210,13 @@ fn independent_groups(gp: &[u64], n: usize, w: &Ctx) -> Vec<Vec<usize>> {
 }
 
 /// Shortest `(terms, konst')` with `konst + Σ_j 2^j gp(bit j of x) = Σ terms + konst'`.
-fn rebuild_table(gp: &[u64], lv: &[T], konst: u64, w: &Ctx) -> (Vec<(u64, T)>, u64) {
+fn rebuild_table(gp: &[u64], lv: &[T], konst: u64, w: &Ctx, lim: &LinearLims) -> (Vec<(u64, T)>, u64) {
     // The result depends on a leaf only through its size and whether it is a `~`
     // (`build_sum` strips one), so the cache is keyed on those and the leaves become
     // one-node placeholders (`Op::LeafOperand` for the operand of a `~` leaf) whose sizes
     // `rebuild_table_uncached` takes from `shape`.
     let shape: Vec<(usize, bool)> = lv.iter().map(|l| (size(l), matches!(l, T::Op(op, _) if *op == Op::Not))).collect();
-    let key = (gp.to_vec(), shape, konst, w.w, crate::lang::vars::limits_key());
+    let key = (gp.to_vec(), shape, konst, w.w, lim.key());
     fn fill(t: &T, lv: &[T]) -> T {
         match t {
             T::Op(Op::Leaf(i), _) => lv[*i].clone(),
@@ -242,13 +242,13 @@ fn rebuild_table(gp: &[u64], lv: &[T], konst: u64, w: &Ctx) -> (Vec<(u64, T)>, u
             false => T::Op(Op::Leaf(i), Vec::new()),
         })
         .collect();
-    let r = rebuild_table_uncached(gp, &ph, &key.1, konst, w);
+    let r = rebuild_table_uncached(gp, &ph, &key.1, konst, w, lim);
     let out = filled(&r);
     w.st.rebuilt.lock().unwrap().insert(key, r);
     out
 }
 
-fn rebuild_table_uncached(gp: &[u64], lv: &[T], shape: &[(usize, bool)], konst: u64, w: &Ctx) -> (Vec<(u64, T)>, u64) {
+fn rebuild_table_uncached(gp: &[u64], lv: &[T], shape: &[(usize, bool)], konst: u64, w: &Ctx, lim: &LinearLims) -> (Vec<(u64, T)>, u64) {
     fn ph_size(t: &T, shape: &[(usize, bool)]) -> usize {
         match t {
             T::Op(Op::Leaf(i), _) => shape[*i].0,
@@ -264,7 +264,7 @@ fn rebuild_table_uncached(gp: &[u64], lv: &[T], shape: &[(usize, bool)], konst: 
     let n = lv.len();
     let pts = 1usize << n;
     let m = w.mask;
-    let dec = Dec::read();
+    let dec = lim.dec;
     let mut cands: Vec<(Vec<(u64, T)>, u64)> = Vec::new();
     // Leaves with their own coefficient, then one term per remaining value. A leaf
     // with coefficient 0 would repeat the subset without it.
@@ -292,7 +292,7 @@ fn rebuild_table_uncached(gp: &[u64], lv: &[T], shape: &[(usize, bool)], konst: 
         }
         cands.push((terms, konst));
     }
-    cands.extend(overlapping_terms(gp, lv, konst, w));
+    cands.extend(overlapping_terms(gp, lv, konst, w, lim));
     cands
         .into_iter()
         .min_by_key(|(ts, k)| sum_size(ts, *k, w))
@@ -304,7 +304,7 @@ fn rebuild_table_uncached(gp: &[u64], lv: &[T], shape: &[(usize, bool)], konst: 
 /// `h = gp + d = Σ c_j·b_j` per bit, and then `e = Σ c_j·b_j(x) + konst + d`,
 /// since a per-bit constant `d` is the word `-d`. `d` is tried as 0 or `-v`
 /// for a value `v` of `gp`, i.e. `h` is zero where `gp` is `v`.
-pub(super) fn overlapping_terms(gp: &[u64], lv: &[T], konst: u64, w: &Ctx) -> Vec<(Vec<(u64, T)>, u64)> {
+pub(super) fn overlapping_terms(gp: &[u64], lv: &[T], konst: u64, w: &Ctx, lim: &LinearLims) -> Vec<(Vec<(u64, T)>, u64)> {
     let m = w.mask;
     let distinct = |t: &[u64]| {
         let mut v: Vec<u64> = t.iter().copied().filter(|&u| u != 0).collect();
@@ -312,8 +312,8 @@ pub(super) fn overlapping_terms(gp: &[u64], lv: &[T], konst: u64, w: &Ctx) -> Ve
         v.dedup();
         v
     };
-    let (most, choices, dec) = (limit(Limit::OverlapMaxValues), limit(Limit::OverlapMaxChoices), Dec::read());
-    let max_terms = limit(Limit::OverlapMaxTerms);
+    let (most, choices, dec) = (lim.overlap_max_values, lim.overlap_max_choices, lim.dec);
+    let max_terms = lim.overlap_max_terms;
     let vals = distinct(gp);
     if vals.len() > most {
         return Vec::new();
@@ -365,7 +365,7 @@ pub(super) fn combinations(pool: &[u64], k: usize, repeat: bool, prefix: &mut Ve
 /// be ambiguous when `c1 + c2 = 0` (as in `(y ^ k) - k`); such points are
 /// resolved in up to `choices` ways and the shortest result wins.
 /// With three terms ambiguity is common and too costly to resolve, so it fails.
-fn split_by_sums(h: &[u64], h_vals: &[u64], coefs: &[u64], lv: &[T], konst: u64, (choices, dec): (usize, Dec), w: &Ctx) -> Option<(Vec<(u64, T)>, u64)> {
+fn split_by_sums(h: &[u64], h_vals: &[u64], coefs: &[u64], lv: &[T], konst: u64, (choices, dec): (usize, DecLims), w: &Ctx) -> Option<(Vec<(u64, T)>, u64)> {
     let m = w.mask;
     let k = coefs.len();
     let sums: Vec<u64> = (0..1usize << k)
