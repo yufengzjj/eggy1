@@ -1,4 +1,4 @@
-# Function values: conditions as functions, stored function values, defs that return functions, built-ins without their input.
+# Function values: conditions as functions, stored function values, defs that return functions, built-ins without their last parameter.
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
@@ -69,7 +69,7 @@ sub | c16 | r16 = id | (print "(pick (vars main)):" r16)
 (def (when c:[term]->num p) (if (c > 5) p id))
 (def (mba.prepass_steps) (when size rewrite))
 
-# expect error: def (mba.prepass_steps): size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: def (mba.prepass_steps): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")
@@ -144,3 +144,22 @@ sub | c16 | r16 = id | (print "(pick (vars main)):" r16)
 (def (f p) (filter p) | (best 1 p))
 
 # expect error: def (f p): best takes p:[term]->[term]...; p gives num
+
+# ---
+# A function variable bound to a pipeline that ends in a function value: its steps are fed
+# as the check decided.
+(import "mba")
+k:([term]->[term])->[term] = ((parse "x + 0") | (union id) | (repeat 2))
+(print k)
+(k rewrite)
+
+# expect stderr: k:([term]->[term])->[term]
+# expect value: [(Var "x")]
+
+# ---
+# A function that may give none is no function of a type without none.
+(import "mba")
+(def (each f:term->term g:[term]) g | f)
+(parse "x * y") | (each small_blocks)
+
+# expect error: each takes f:term->term: (each f:term->term g:[term]) [term]; small_blocks is term->term?

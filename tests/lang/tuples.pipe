@@ -30,13 +30,13 @@ t = (1, 2)
 n = 0
 (print (tuple.index n t))
 
-# expect error: (tuple.index n t): a position of a tuple is a number written out, as in (tuple.index 0 t), since each position has its own type (t is (num, num))
+# expect error: (tuple.index n t): a position of a tuple is a number written out, as in (tuple.index 0 t), since each position has its own type
 
 # ---
 # Destructuring binds each name by the type of its position.
 f:term->num = size
 (r, k) = ((parse "x + y"), 3)
-(h, ab) = (f, (k + 1, 9))
+(h:term->num, ab) = (f, (k + 1, 9))
 (a, b) = ab
 (print r k a b)
 (print (h (main r)))
@@ -72,7 +72,7 @@ g = (parse "x")
 # A tuple variable holds a tuple only.
 (def (f) t = (1, 2) | t = 3)
 
-# expect error: t is a tuple variable, so it cannot hold the value 3 gives
+# expect error: def (f): t holds (num, num), so it cannot be bound to num: 3 gives num
 
 # ---
 # Functions that take and give tuples, their parameter types inferred.
@@ -108,7 +108,7 @@ p | (pair 4) | (tuple.index 0) | main | show
 
 # ---
 # A position may hold a function value; a tuple parameter may hold one too.
-(def (score fs:(term->num, num)) (h, k) = fs | (filter (h <= k)))
+(def (score fs:(term->num, num)) (h:term->num, k) = fs | (filter (h <= k)))
 f:term->num = size
 fs = (f, 1)
 (print fs)
@@ -125,7 +125,7 @@ fs = (f, 1)
 (def (fst t:(num, num)) (tuple.index 0 t))
 (parse "x") | (pair 3) | fst
 
-# expect error: fst takes t:(num, num): (fst t:(num, num)) num; (pair 3) gives ([term], num)
+# expect error: fst takes t:(num, num); here it gets ([term], num): (fst t:(num, num)) num
 
 # ---
 (def (pair n:num g:[term]) (g, n))
@@ -147,11 +147,11 @@ n = 1
 # expect value: (1, 2)
 
 # ---
-# After a step, a tuple that reads no input is a value of its own: the value before is dropped.
+# After a step, a tuple that reads nothing of the previous step is a value of its own: the value before is dropped.
 (def (f) id | (1, 2))
 (parse "x") | f
 
-# expect warning: f: (1, 2) does not use its input; the value of the step before is dropped
+# expect warning: f: (1, 2) does not read the previous step's output, which is dropped
 # expect value: (1, 2)
 
 # ---
@@ -222,20 +222,21 @@ keep
 # expect stderr: unpack
 # expect stderr: index
 # expect stderr: 1 2 8
+# expect warning: keep does not read the previous step's output, which is dropped
 # expect value: 5
 
 # ---
-# A step that passes a tuple on gives it as the input of its arguments, which take a term or a list.
+# A step that passes a tuple on gives it to the calls in its arguments that leave out their last parameter, which take a term or a list.
 (def (pair n:num g:[term]) (g, n))
 (parse "x") | (pair 2) | (print size)
 
-# expect error: size takes t:term; its input here is a tuple: (size t:term) num
+# expect error: size takes t:term; here it gets ([term], num): (size t:term) num
 
 # ---
 (def (pair n:num g:[term]) (g, n))
 (parse "x") | (pair 2) | n = (size * 2)
 
-# expect error: size takes t:term; its input here is a tuple: (size t:term) num
+# expect error: size takes t:term; here it gets ([term], num): (size t:term) num
 
 # ---
 (def (pair n:num g:[term]) (g, n))
@@ -270,8 +271,8 @@ time.time_limit = inf
 # expect error: def (pair n g): @timed is for a function that gives what it takes, which a call past the time limit gives instead: a list, or the tuple its last parameter takes
 
 # ---
-# A function written alone in a position is applied to the step's input, each position to the
-# same input; at the top level before any value it is the function value.
+# A function written alone in a position is applied to the previous step's output, each position to the
+# same value; at the top level before any value it is the function value.
 (print (size, 1))
 t = (parse "x + y")
 (print (t | main | (size, mul)))
@@ -285,16 +286,85 @@ t | main | (size, (depth, show))
 
 # ---
 # Where a function type is taken, a function written alone is the function value.
-(def (score fs:(term->num, num)) (h, k) = fs | (filter (h <= k)))
+(def (score fs:(term->num, num)) (h:term->num, k) = fs | (filter (h <= k)))
 (parse "x + y") | (union id (parse "x")) | (score (size, 1))
 
 # expect value: [(Var "x")]
 
 # ---
-# A tuple step uses its input when a position does.
+# A tuple step reads the previous step's output when a position does.
 (def (f) main | (size, 1))
 (print f)
 (parse "x") | main | f
 
 # expect stderr: (f g:[term]) (num, num)
 # expect value: (1, 1)
+
+# ---
+# A variable holds the tuple a polymorphic function gives, of the type the check gives it:
+# (tuple.index i t) reads its positions, also through a step that passes it on.
+(def (wrap u) (u, 1))
+(def (sw t:(num, term)) (tuple.index 1 t))
+t = (wrap 3)
+v = ((wrap (parse "x")) | id)
+(print t (tuple.index 0 t) + 1 (tuple.index 0 v) (wrap 4) sw)
+(sw (1, (parse "y")))
+
+# expect stderr: (3, 1) 4 x (4, 1) (sw t:(num, term)) term
+# expect value: (Var "y")
+
+# ---
+# A parameter read with tuple.index takes its positions from its other uses, also later ones.
+(def (mk n) (n + 1, n))
+(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
+(def (first2 t) (tuple.index 0 t) + (sum t))
+s = ((mk 3) | id)
+(print first2 (first2 s) (s | sum))
+s | (tuple.index 1)
+
+# expect stderr: (first2 t:(num, num)) num 11 7
+# expect value: 3
+
+# ---
+# A tuple whose positions nothing tells cannot be read.
+(def (f t) (tuple.index 1 t))
+
+# expect error: def (f t): (tuple.index 1 t) reads a tuple whose positions nothing tells: write t:TYPE, as in t:(num, num)
+
+# ---
+# The value a tuple's positions read is of the type the check gives it.
+(import "mba")
+(def (fs) (size, 1))
+(print fs)
+(parse "x + y") | fs
+
+# expect stderr: (fs t:term) (num, num)
+# expect value: (3, 1)
+
+# ---
+# A name of (a, b) = t holds a function where its type is written; (tuple.index i t) gives a
+# function value to a function variable.
+(import "mba")
+f:term->num = size
+fs = (f, 2)
+(h:term->num, k) = fs
+g:term->num = (tuple.index 0 fs)
+(print fs (h (parse "x + y")) k (g (parse "x")))
+
+# expect stderr: (term->num, 2) 3 2 1
+
+# ---
+# A variable without a type written holds no function value.
+(import "mba")
+f:term->num = size
+(h, k) = (f, 2)
+
+# expect error: position 0 of (f, 2) gives term->num, a function value: a variable holds one where its type is written, as in (h:term->num, k) = (f, 2)
+
+# ---
+# A variable holds one type: a tuple variable cannot hold a term.
+t = (3, 4)
+(print (tuple.index 0 t))
+t = (parse "x")
+
+# expect error: t = (parse "x"): t holds (num, num), so it cannot be bound to term: (parse "x") gives term

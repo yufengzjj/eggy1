@@ -16,6 +16,7 @@ v = (parse "x")
 # expect stderr: 4
 # expect stderr: past the time limit:
 # expect stderr: 1
+# expect warning: v | main | time_limit = 0 | f | g | h | (k 4) does not read the previous step's output, which is dropped
 # expect value: (Var "x")
 
 # ---
@@ -32,4 +33,5 @@ v = (parse "x")
 (v | time_limit = 0 | prepass_steps)
 
 # expect stderr: a function of mba.pipe defined again may be @timed
+# expect warning: v | time_limit = 0 | prepass_steps does not read the previous step's output, which is dropped
 # expect value: [(Var "x")]

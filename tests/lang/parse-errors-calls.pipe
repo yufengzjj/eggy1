@@ -20,7 +20,7 @@
 (import "mba")
 (parse "x") | main | (if mixed)
 
-# expect value: function
+# expect value: (term?->a)->(term?->a)->a
 
 # ---
 (import "mba")
@@ -32,19 +32,19 @@
 (import "mba")
 (parse "x") | main | (retry mixed id)
 
-# expect error: mixed takes t:term and gives num; its input here is a list: write the element, as in (mixed main) or (mixed (list.index i r))
+# expect error: mixed takes t:term and gives num; here it gets a list: write the element, as in (mixed main) or (mixed (list.index i r))
 
 # ---
 (import "mba")
 (parse "x") | main | (repeat 3)
 
-# expect value: function
+# expect value: ([term]->[term])->[term]
 
 # ---
 (import "mba")
 (parse "x") | main | (repeat)
 
-# expect value: function
+# expect value: num->([term]->[term])->[term]
 
 # ---
 (import "mba")
@@ -74,7 +74,7 @@
 (import "mba")
 (parse "x") | main | (tag)
 
-# expect value: function
+# expect value: text->([term]->[term])->[term]
 
 # ---
 (import "mba")
@@ -98,7 +98,7 @@
 (import "mba")
 (parse "x") | main | rewrite | size | rewrite
 
-# expect error: rewrite takes g:[term]; its input here is [num]: (rewrite g:[term]) [term]
+# expect error: rewrite takes g:[term]; here it gets [num]: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
@@ -110,7 +110,7 @@
 (import "mba")
 (parse "x") | main | repeat
 
-# expect value: function
+# expect value: num->([term]->[term])->[term]
 
 # ---
 (import "mba")
@@ -140,7 +140,7 @@
 (import "mba")
 (parse "x") | main | (if (size (rewrite)) id id)
 
-# expect error: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")
@@ -206,7 +206,7 @@
 (import "mba")
 (parse "x") | main | relate
 
-# expect value: function
+# expect value: ([term]->[term])->term
 
 # ---
 (import "mba")

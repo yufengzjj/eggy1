@@ -92,10 +92,10 @@ fn one(text: &str) -> Result<Sig, String> {
     if eq && vars.is_empty() {
         return Err(format!("{name}: @eq is for a declaration with type variables"));
     }
-    let sig = |params, input, result| Sig { name: name.clone(), params, input, result, timed, eq, doc: String::new(), module: String::new() };
+    let sig = |params, input, result| Sig { name: name.clone(), params, last: input, result, timed, eq, doc: String::new(), module: String::new() };
     let Some(result) = result else {
         if params.iter().any(|p| !matches!(p.ty, Ty::Num | Ty::Text | Ty::Any)) {
-            return Err(format!("{name}: a function without a result has no input"));
+            return Err(format!("{name}: a function without a result has no last parameter for the previous step's output"));
         }
         return Ok(sig(params, None, Ty::Nothing));
     };
@@ -107,7 +107,7 @@ fn one(text: &str) -> Result<Sig, String> {
     }
     let input = params.pop().unwrap();
     if input.rep != Rep::One || matches!(input.ty, Ty::Fn(..) | Ty::Any) {
-        return Err(format!("{name}: the input {input} is a value, written once"));
+        return Err(format!("{name}: the last parameter {input} is a value, written once"));
     }
     if matches!(result, Ty::Any | Ty::Returned(_)) {
         return Err(format!("{name}: a function gives a value"));
@@ -115,7 +115,7 @@ fn one(text: &str) -> Result<Sig, String> {
     for (i, p) in params.iter().enumerate() {
         match &p.ty {
             Ty::Opt(_) if result == Ty::Num => {}
-            Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_) => return Err(format!("{name}: {p}: only the input is an element, or an X? parameter of a function that gives a number")),
+            Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_) => return Err(format!("{name}: {p}: only the last parameter is an element, or an X? parameter of a function that gives a number")),
             t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes values and gives one")),
             Ty::Any if p.rep != Rep::Many || i + 1 != params.len() => return Err(format!("{name}: {p}: any is only for a last parameter any...")),
             t if p.rep == Rep::Many && !t.is_step() && *t != Ty::Any => return Err(format!("{name}: {p}: only functions that give lists and any take ...")),
@@ -136,7 +136,7 @@ fn operator(sig: Sig, attrs: bool) -> Result<Sig, String> {
     let lazy = |p: &Param| p.rep == Rep::Many && p.ty.is_expr() && p.ty != Ty::Num;
     let operand = |(i, p): (usize, &Param)| p.ty == Ty::Num && p.rep == Rep::One || i + 1 == n && lazy(p);
     if attrs || sig.result != Ty::Num || n == 0 || !sig.params.iter().enumerate().all(operand) {
-        return Err(format!("{}: an operator takes numbers to num, without attributes; only its last operand may be a function of the input that gives num...", sig.name));
+        return Err(format!("{}: an operator takes numbers to num, without attributes; only its last operand may be a function that gives num...", sig.name));
     }
     Ok(sig)
 }
@@ -272,9 +272,10 @@ pub struct Builtin {
     pub(crate) imp: Impl,
     /// `sig.timed`, read for every step run.
     pub(crate) timed: bool,
-    /// For a function that gives a number (not an operator), its parameter count: an argument
-    /// past them is the input written (`(minimal g)`, `(size (main r))`).
-    input_at: Option<usize>,
+    /// For a function with a last parameter after a fixed number of others (not an operator,
+    /// not `parse`), that number: an argument past them is the last parameter written
+    /// (`(size (main r))`, `(list.index i r)`).
+    last_at: Option<usize>,
 }
 
 impl Builtin {
@@ -283,10 +284,10 @@ impl Builtin {
         super::names::shown(self.module, self.name)
     }
 
-    /// The position of the input written in the arguments `args` of a function that gives a
-    /// number; `None` where it takes the input of the step.
-    pub fn input_at(&self, args: &[Pipe]) -> Option<usize> {
-        self.input_at.filter(|n| args.len() > *n)
+    /// The position of the last parameter written in the arguments `args`; `None` where it is
+    /// left to the previous step's output.
+    pub fn last_at(&self, args: &[Pipe]) -> Option<usize> {
+        self.last_at.filter(|n| args.len() > *n)
     }
 }
 
@@ -312,7 +313,7 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
         id,
         imp: imp(sig),
         timed: sig.timed,
-        input_at: ((sig.is_number() || sig.is_text()) && !sig.is_op()).then_some(sig.params.len()),
+        last_at: (sig.last.is_some() && !sig.is_op() && !sig.from_text() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
     };
     all().iter().enumerate().map(builtin).collect()
 });
@@ -478,7 +479,7 @@ fn print(args: &Args, set: Value, env: &Env) -> Steps {
                 f => unreachable!("a function value is a def or a built-in: {f:?}"),
             },
             Pipe::Var(Slot::Local(g, Holds::Value)) => shown(&env.reg(g), None),
-            a if let Some(t) = super::elab::gives_fn(a) => t.to_string(),
+            a if let Some(t) = super::elab::shown_fn(a) => t.to_string(),
             a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?, super::ast::value_ty(a).as_ref()),
             s => match step(s, set.clone(), env)? {
                 Value::None if super::flow::is_expr(s) => return Err(super::eval::none(s)),
@@ -505,7 +506,7 @@ fn shown(v: &Value, ty: Option<&Ty>) -> String {
         Value::Foreign(o) => o.show(),
         Value::None => "none".into(),
         Value::Text(t) => t.clone(),
-        Value::Fn(_) => ty.map_or_else(|| "function".into(), Ty::to_string),
+        Value::Fn(c) => ty.cloned().or_else(|| c.ty()).map_or_else(|| "function".into(), |t| t.to_string()),
         Value::Tuple(vs) => {
             let ts = ty.and_then(Ty::positions);
             format!("({})", vs.iter().enumerate().map(|(i, v)| shown(v, ts.and_then(|ts| ts.get(i)))).collect::<Vec<_>>().join(", "))

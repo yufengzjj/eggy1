@@ -1,4 +1,4 @@
-# Pipelines that give a number: steps on the input then a number, binding the caller's list variables, noted by smallest, skipped past the limit.
+# Pipelines that give a number: steps on the previous step's output then a number, binding the caller's list variables, noted by smallest, skipped past the limit.
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")

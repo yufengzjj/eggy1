@@ -81,14 +81,14 @@ impl Def {
 
     /// Whether a call takes the step's value: its signature's input is no parameter written.
     pub fn step(&self) -> bool {
-        self.sig.input.is_some() && self.sig.params.len() == self.params.len()
+        self.sig.last.is_some() && self.sig.params.len() == self.params.len()
     }
 
     /// The type of the step's value the body of a function that gives a number, a text, a
     /// tuple or a function value reads where a call leaves it out (`(def (under k) size <= k)`).
     pub fn implicit(&self) -> Option<&Ty> {
         let reads = (self.value.is_some() || self.gives().is_some()) && self.step();
-        self.sig.input.as_ref().filter(|_| reads).map(|i| &i.ty)
+        self.sig.last.as_ref().filter(|_| reads).map(|i| &i.ty)
     }
 
     /// The type of the tuple or the function value the body gives; `None` for a function that
@@ -105,7 +105,7 @@ impl Def {
 
     /// The type of the step's value a call takes (`Ty::Nothing` for none).
     pub fn in_ty(&self) -> &Ty {
-        match &self.sig.input {
+        match &self.sig.last {
             Some(i) if self.step() => &i.ty,
             _ => &Ty::Nothing,
         }
@@ -140,7 +140,7 @@ impl Def {
 
     /// The list variables bound when the body starts: the list parameters and the input.
     pub fn bound(&self) -> Vec<String> {
-        let lists = self.params.iter().filter(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(_) | Ty::Tuple(_))).map(|p| p.name.clone());
+        let lists = self.params.iter().filter(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_) | Ty::Tuple(_))).map(|p| p.name.clone());
         lists.chain(self.input.clone()).collect()
     }
 }
@@ -213,7 +213,7 @@ pub struct Named {
     /// The function `(def (NAME ...) p)` defines.
     pub def: Option<Arc<Def>>,
     /// For an `@inline` function put in place whose body starts from its last parameter, a
-    /// list: that parameter, which a call gives or leaves to the step's input (`main`).
+    /// list: that parameter, which a call gives or leaves to the previous step's output (`main`).
     pub input: Option<String>,
     /// The signature of the function.
     pub sig: Sig,
@@ -297,7 +297,7 @@ pub struct Definition {
     pub flat: bool,
     /// The last parameter when it is the list input, not among `params`.
     pub input: Option<String>,
-    /// A call takes the step's input.
+    /// A call takes the previous step's output.
     pub step: bool,
     /// The body when it gives a number or a text.
     pub value: Option<Pipe>,
@@ -348,21 +348,21 @@ fn make_sig(d: &Definition) -> Sig {
     sig.module = d.module.clone();
     let from_param = d.input.is_none() && !d.step && (!d.params.is_empty() || d.value.is_some());
     if let Some(g) = &d.input {
-        sig.input.as_mut().unwrap().name = g.clone();
+        sig.last.as_mut().unwrap().name = g.clone();
     } else if from_param {
-        sig.input = sig.params.pop();
+        sig.last = sig.params.pop();
     }
     sig.timed = d.timed;
     sig.eq = d.eq;
     sig.result = d.result.clone();
     if let Some(t) = &d.implicit {
         let name = d.input.clone().unwrap_or_else(|| if t.is_list() { "g".into() } else { "t".into() });
-        sig.input = Some(Param { name, ty: t.clone(), rep: Rep::One });
+        sig.last = Some(Param { name, ty: t.clone(), rep: Rep::One });
     }
     if d.in_ty == Ty::Nothing {
-        sig.input = None;
+        sig.last = None;
     }
-    if let Some(i) = sig.input.as_mut().filter(|_| d.in_ty != Ty::Nothing && (!from_param || d.implicit.is_some())) {
+    if let Some(i) = sig.last.as_mut().filter(|_| d.in_ty != Ty::Nothing && (!from_param || d.implicit.is_some())) {
         i.ty = d.in_ty.clone();
     }
     sig
@@ -471,7 +471,6 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
             false => None,
         };
         let (value, indexed) = match indexed {
-            Some((e, Ty::Num)) if !gives_list => (Some(e), None),
             Some(i) => (None, Some(i)),
             None if !gives_list && single && p.text_item(x) => (Some(p.text_value(x)?), None),
             None if !gives_list && single && p.value_body(x) => (Some(p.expr(x)?), None),
@@ -481,10 +480,10 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
             return Err(format!("{what}: a function that gives {} is a run of its own, so it cannot be @inline", if p.is_text(v) { "a text" } else { "a number" }));
         }
         let implicit = value.as_ref().and_then(|e| p.input_ty(e));
-        let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Foreign(_) | Ty::List(_))));
+        let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Foreign(_) | Ty::Opt(_) | Ty::List(_))));
         let (pipe, flat, tail, lead) = match (value.as_ref(), indexed) {
             (Some(_), _) => (Pipe::id(), false, None, None),
-            (None, Some((e, t))) => (p.index_step(e, t)?, false, None, None),
+            (None, Some(e)) => (e, false, None, None),
             _ => match () {
             () if lead => {
                 let g = x.name().unwrap().to_string();
@@ -509,13 +508,11 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
     })();
     let (mut pipe, flat, tail, lead, mut value, implicit) = read?;
     let holes = std::mem::take(&mut p.holes);
+    let index_body = matches!(pipe, Pipe::Index(..));
     let tuple = value_ty(&pipe).filter(|t| t.positions().is_some()).or_else(|| super::elab::gives_fn(&pipe)).filter(|_| value.is_none() && tail.is_none());
-    if let Some(t) = tuple.as_ref().filter(|_| kind != DefKind::Run) {
-        let gives = if t.positions().is_some() { "a tuple" } else { "a function value" };
-        return Err(format!("{what}: a function that gives {gives} is a run of its own, so it cannot be @inline"));
-    }
+    // The input a tuple's positions read is of the type the check gives it.
     let implicit = match &tuple {
-        Some(_) => p.tuple_reads(&pipe).then(super::elab::some_list),
+        Some(_) => p.tuple_reads(&pipe).then_some(Ty::Var(0)),
         None => implicit,
     };
     let value_param = |q: &Pipe| matches!(q, Pipe::Var(Slot::Param(i, _, _)) if matches!(p.params[*i].ty, Some(Ty::Num | Ty::Text)));
@@ -526,7 +523,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
         _ => None,
     };
     let implicit = match p.params.last().and_then(|u| u.ty.clone()) {
-        Some(t @ Ty::Foreign(_)) if lead.is_some() => Some(t),
+        Some(t @ (Ty::Foreign(_) | Ty::Opt(_))) if lead.is_some() => Some(t),
         _ => implicit.filter(|_| input.is_none()),
     };
     let step = input.is_some() || value.is_none() && tuple.is_none() && !starts || implicit.is_some();
@@ -541,7 +538,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
     }
     let names: Vec<String> = p.params.iter().map(|u| u.name.clone()).collect();
     let seeds: Vec<Option<Ty>> = p.params.iter().map(ParamUse::seed).collect();
-    let values: Vec<usize> = p.params.iter().enumerate().filter(|(_, u)| Some(&u.name) == lead.as_ref() || u.ty.as_ref().is_some_and(|t| t.is_list() || matches!(t, Ty::Foreign(_)))).map(|(i, _)| i).collect();
+    let values: Vec<usize> = p.params.iter().enumerate().filter(|(_, u)| Some(&u.name) == lead.as_ref() || u.ty.as_ref().is_some_and(|t| t.is_list() || matches!(t, Ty::Foreign(_) | Ty::Opt(_)))).map(|(i, _)| i).collect();
     let lead_at = input.as_ref().map(|_| names.len() - 1);
     let before = defs.get_full(&full).filter(|_| redefines).and_then(|d| d.def.clone());
     let in_seed = before.as_ref().map(|d| d.in_ty().clone()).filter(|t| *t != Ty::Nothing).or(implicit.clone());
@@ -556,18 +553,20 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
     if let Some(n) = holes.iter().find(|n| p.param(n).is_none()) {
         return Err(format!("{what}: cannot infer the type of {n} in {name}: write {n}:TYPE"));
     }
-    let tuple = match holes.is_empty() {
-        true => tuple,
-        false => {
-            let mut bound = Vec::new();
-            pipe = fill(&pipe, &p.params, &mut bound);
-            value = value.map(|e| fill(&e, &p.params, &mut bound));
-            if let Some(ty) = value_ty(&pipe) {
-                check_tuple(&ty)?;
-            }
-            value_ty(&pipe).filter(|t| t.positions().is_some()).or_else(|| super::elab::gives_fn(&pipe)).filter(|_| value.is_none())
-        }
-    };
+    if !holes.is_empty() {
+        pipe = fill(&pipe, &p.params);
+        value = value.map(|e| fill(&e, &p.params));
+    }
+    check_tuple(&types.result)?;
+    // A position read alone gives a number or a text where the check says so.
+    if index_body && value.is_none() && matches!(types.result, Ty::Num | Ty::Text) {
+        value = Some(std::mem::replace(&mut pipe, Pipe::id()));
+    }
+    let tuple = Some(types.result.clone()).filter(|t| t.positions().is_some() || matches!(t, Ty::Fn(..))).filter(|_| value.is_none());
+    if let Some(t) = tuple.as_ref().filter(|_| kind != DefKind::Run) {
+        let gives = if t.positions().is_some() { "a tuple" } else { "a function value" };
+        return Err(format!("{what}: a function that gives {gives} is a run of its own, so it cannot be @inline"));
+    }
     // A call skipped past the time limit gives what it takes: its list input, or the tuple
     // its last parameter takes.
     let takes_tuple = tuple.as_ref().is_some_and(|t| t.positions().is_some()) && p.params.last().and_then(|u| u.ty.as_ref()) == tuple.as_ref();
@@ -587,12 +586,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
     used.extend(p.used);
     let (module, name) = super::names::split(&full);
     let (module, name) = (module.to_string(), name.to_string());
-    // A tuple's positions that held parameters have their types once the tuple is filled.
-    let result = match tuple.clone().filter(|t| t.positions().is_some() && !holes.is_empty()) {
-        Some(t) => t,
-        None if types.result == Ty::Any && !holes.is_empty() => value_ty(&pipe).unwrap_or(Ty::Any),
-        None => types.result,
-    };
+    let result = types.result;
     // A definition again of a function whose body starts from its input names that input too.
     let (input, pipe) = match before.as_ref().and_then(|d| d.input.clone()) {
         Some(g) if input.is_none() && step && value.is_none() && params.is_empty() => {
@@ -633,7 +627,7 @@ pub fn def_sig(name: &str, params: &[Param]) -> Sig {
         name: name.into(),
         module: String::new(),
         params: params.to_vec(),
-        input: Some(Param { name: "g".into(), ty: Ty::list(Ty::term()), rep: Rep::One }),
+        last: Some(Param { name: "g".into(), ty: Ty::list(Ty::term()), rep: Rep::One }),
         result: Ty::list(Ty::term()),
         timed: false,
         eq: false,

@@ -150,7 +150,7 @@
 (def (f) (t = id) | t)
 (def (mba.prepass_steps) (t = id) | f | t)
 
-# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
+# expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")

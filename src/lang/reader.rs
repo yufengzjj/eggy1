@@ -149,6 +149,11 @@ impl<'t> Reader<'t> {
             let rhs = self.rhs()?;
             return Ok(Syn { node: Node::Assign(Lhs::Typed(n, t), Box::new(rhs)), at, end: self.at });
         }
+        if let Some(names) = self.typed_names() {
+            self.at += 1;
+            let rhs = self.rhs()?;
+            return Ok(Syn { node: Node::Assign(Lhs::Names(names), Box::new(rhs)), at, end: self.at });
+        }
         let e = self.or()?;
         if self.peek() != Some(&Tok::Assign) {
             return Ok(e);
@@ -163,12 +168,51 @@ impl<'t> Reader<'t> {
         Ok(Syn { node: Node::Assign(lhs, Box::new(rhs)), at, end: self.at })
     }
 
+    /// `(a:TYPE, b, ...)` before `=`, a type written for some name, read up to the `=`;
+    /// `None`, nothing read, for anything else.
+    fn typed_names(&mut self) -> Option<Vec<(&'t str, Option<String>)>> {
+        let start = self.at;
+        let names = self.typed_names_at();
+        if names.is_none() {
+            self.at = start;
+        }
+        names
+    }
+
+    fn typed_names_at(&mut self) -> Option<Vec<(&'t str, Option<String>)>> {
+        if self.peek() != Some(&Tok::Open) {
+            return None;
+        }
+        self.at += 1;
+        let toks = self.toks;
+        let mut names = Vec::new();
+        loop {
+            let Some(Tok::Name(n)) = toks.get(self.at) else { return None };
+            self.at += 1;
+            let t = match self.peek() {
+                Some(Tok::Colon) => {
+                    self.at += 1;
+                    Some(self.type_text().ok()?)
+                }
+                _ => None,
+            };
+            names.push((n.as_str(), t));
+            match self.peek() {
+                Some(Tok::Comma) => self.at += 1,
+                Some(Tok::Close) => break,
+                _ => return None,
+            }
+        }
+        self.at += 1;
+        (names.len() >= 2 && names.iter().any(|(_, t)| t.is_some()) && self.peek() == Some(&Tok::Assign)).then_some(names)
+    }
+
     /// The names of `(a, b, ...) = ...`.
-    fn names(&self, ps: &[Pipeline<'t>]) -> Result<Vec<&'t str>, String> {
+    fn names(&self, ps: &[Pipeline<'t>]) -> Result<Vec<(&'t str, Option<String>)>, String> {
         let mut names = Vec::new();
         for p in ps {
             match p.single() {
-                Some(Syn { node: Node::Name(n), .. }) => names.push(*n),
+                Some(Syn { node: Node::Name(n), .. }) => names.push((*n, None)),
                 _ => {
                     let at = p.stages[0].items[0].at;
                     return Err(format!("expected a name in (a, b, ...) = ..., found {}", show_tok(self.toks.get(at))));
@@ -393,9 +437,10 @@ impl<'t> Reader<'t> {
                         let t = self.type_text()?;
                         match Ty::parse(&t) {
                             Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes numbers, terms, lists, texts, tuples and functions, and gives one of those or term?")),
-                            Ok(ty) if !matches!(ty, Ty::Opt(_) | Ty::Any) => Some(ty),
-                            Err(e) if t.contains('(') => return Err(format!("type {t} of parameter {n}: {e}")),
-                            _ => return Err(format!("unknown type {t} of parameter {n}; known: num term [term] text, tuples (A, B) and A->B as in term->num")),
+                            Ok(Ty::Any) => return Err(format!("type any of parameter {n}: any is the type of the values print writes; known: {}", super::types::known_types(false))),
+                            Ok(ty) => Some(ty),
+                            Err(e) if t.contains('(') || !e.starts_with("unknown type") => return Err(format!("type {t} of parameter {n}: {e}")),
+                            Err(_) => return Err(format!("unknown type {t} of parameter {n}; known: {}", super::types::known_types(false))),
                         }
                     } else {
                         None
@@ -477,7 +522,7 @@ mod tests {
             Node::Assign(lhs, rhs) => {
                 let n = match lhs {
                     Lhs::Name(n) | Lhs::Typed(n, _) => full_name(n),
-                    Lhs::Names(ns) => ns.join(","),
+                    Lhs::Names(ns) => ns.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(","),
                 };
                 Shape::Assign(n, Box::new(item(rhs)))
             }

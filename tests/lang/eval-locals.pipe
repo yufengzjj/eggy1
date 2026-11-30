@@ -41,7 +41,7 @@ sub | c7 | r = id | (print "a closure passed on reads the local of the def it is
 (import "mba")
 (def (mba.prepass_steps) main | use_relate = rewrite)
 
-# expect error: use_relate is a variable that holds a number, so it cannot be bound to a list: rewrite gives a list
+# expect error: use_relate is a variable that holds a number, so it cannot be bound to [term]: rewrite gives [term]
 
 # ---
 (import "mba")

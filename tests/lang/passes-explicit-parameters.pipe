@@ -1,4 +1,4 @@
-# Calls with explicit inputs and functions that give numbers: errors where kinds do not fit.
+# Calls with written last parameters and functions that give numbers: errors where kinds do not fit.
 (import "mba")
 (def (k r:[term] n:num p:[term]->[term] x:text) r | (repeat n p) | (tag x id))
 (def (mba.prepass_steps) (t = id) | (k t 2 id "x"))
@@ -12,13 +12,13 @@
 (import "mba")
 (def (mba.prepass_steps) size | rewrite)
 
-# expect error: def (mba.prepass_steps): rewrite takes g:[term]; its input here is [num]: (rewrite g:[term]) [term]
+# expect error: def (mba.prepass_steps): rewrite takes g:[term]; here it gets [num]: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) rewrite | size | rewrite)
 
-# expect error: def (mba.prepass_steps): rewrite takes g:[term]; its input here is [num]: (rewrite g:[term]) [term]
+# expect error: def (mba.prepass_steps): rewrite takes g:[term]; here it gets [num]: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
@@ -45,7 +45,7 @@
 (import "mba")
 (def (big k g:[term]) size > k)
 
-# expect error: def (big k g): size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: def (big k g): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")
@@ -63,7 +63,7 @@
 (import "mba")
 (def (f x:bogus) id)
 
-# expect error: unknown type bogus of parameter x; known: num term [term] text, tuples (A, B) and A->B as in term->num
+# expect error: unknown type bogus of parameter x; known: num text term, [X], X?, (A, B) and A->B
 
 # ---
 (import "mba")

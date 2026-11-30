@@ -26,7 +26,7 @@
 (import "mba")
 (def (f c:term->num->num) c)
 
-# expect error: def (f c): c takes num; its input here is [num]
+# expect warning: (def (f c) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -39,7 +39,7 @@
 (import "mba")
 (def (f c:term->num g) g | c | lowbits)
 
-# expect error: def (f c g): lowbits takes t:term; its input here is a number: (lowbits t:term) term
+# expect error: def (f c g): lowbits takes t:term; here it gets a number: (lowbits t:term) term
 
 # ---
 (import "mba")
@@ -69,7 +69,7 @@
 (import "mba")
 (def (f x:int->num) x)
 
-# expect error: unknown type int->num of parameter x; known: num term [term] text, tuples (A, B) and A->B as in term->num
+# expect error: unknown type int->num of parameter x; known: num text term, [X], X?, (A, B) and A->B
 
 # ---
 (import "mba")

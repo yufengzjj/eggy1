@@ -1,4 +1,4 @@
-# print writes numbers, inf, variables, list variables in infix, names and function signatures; assert passes its input on.
+# print writes numbers, inf, variables, list variables in infix, names and function signatures; assert passes the value it gets on.
 (import "mba")
 x3 = (parse "x + 253")
 r = (x3 | main | (assert (size == 3) "three"))
@@ -77,3 +77,10 @@ x3 | main | t = id | (print t) | (assert (size (main t)) "m")
 
 # expect stderr: [(x + y), (x + y)] (x + y) (x + y) (x + y) []
 # expect value: (Add (Var "x") (Var "y"))
+
+# ---
+# same with its other value written reads the previous step's output.
+(parse "x") | (print (same (parse "x")) (same (parse "y")))
+
+# expect stderr: 1 0
+# expect value: (Var "x")

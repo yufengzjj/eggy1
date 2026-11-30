@@ -234,8 +234,6 @@ pub(crate) struct Elab<'a> {
     pub(crate) values: Vec<String>,
     /// The function variables bound so far in the text (`f:term->num = size`) and their types.
     pub(crate) fns: Vec<(String, Ty)>,
-    /// The local variables that hold a tuple bound so far in the text, and their types.
-    pub(crate) tuples: Vec<(String, Ty)>,
     /// The parameters without a type written alone in a position of a tuple, whose type the
     /// tuple's takes once the parameter's other uses give it.
     pub(crate) holes: Vec<String>,
@@ -267,7 +265,6 @@ pub(crate) struct TopNames {
     fns: Vec<(String, Ty)>,
     /// A statement gave a value, which the later ones take as their input.
     pub(crate) value: bool,
-    tuples: Vec<(String, Ty)>,
 }
 
 impl TopNames {
@@ -284,7 +281,7 @@ impl TopNames {
 
 impl<'a> Elab<'a> {
     pub(crate) fn new(toks: &'a [Tok], defs: &'a Defs) -> Elab<'a> {
-        Elab { toks, defs, used: Vec::new(), params: Vec::new(), values: Vec::new(), fns: Vec::new(), tuples: Vec::new(), holes: Vec::new(), text_tail: false, input: true, top: false, open_args: None, bodies: Vec::new() }
+        Elab { toks, defs, used: Vec::new(), params: Vec::new(), values: Vec::new(), fns: Vec::new(), holes: Vec::new(), text_tail: false, input: true, top: false, open_args: None, bodies: Vec::new() }
     }
 
     pub(crate) fn tok(&self, i: usize) -> String {
@@ -327,7 +324,7 @@ impl<'a> Elab<'a> {
     /// the text that names nothing else.
     pub(crate) fn list_value(&self, n: &str) -> bool {
         match self.param(n) {
-            Some(i) => matches!(self.params[i].ty, Some(Ty::List(_) | Ty::Foreign(_))),
+            Some(i) => matches!(self.params[i].ty, Some(Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_))),
             None => self.value_var(n) && !self.defs.contains_key(n) && !known_name(n) && resolve(n).is_none(),
         }
     }
@@ -348,7 +345,7 @@ impl<'a> Elab<'a> {
     }
 
     /// An explicit input next in a call: a list value's name, a step in parentheses (run on
-    /// the step's input unless it starts with a value), or with `loose` a name that names
+    /// the previous step's output unless it starts with a value), or with `loose` a name that names
     /// nothing else, read as a list variable (the checks find it unbound); `None` (nothing
     /// read) otherwise.
     fn list_input(&mut self, c: &mut Items) -> Result<Option<Pipe>, String> {
@@ -458,7 +455,7 @@ impl<'a> Elab<'a> {
             return t;
         }
         match p {
-            Pipe::App(Fun::Builtin(b), _) => match &b.sig.input {
+            Pipe::App(Fun::Builtin(b), _) => match &b.sig.last {
                 Some(i) => Ty::func(i.ty.clone(), b.sig.result.clone()),
                 None => Ty::pipe(),
             },
@@ -471,7 +468,7 @@ impl<'a> Elab<'a> {
     }
 
     /// The function value of `call`, the function `f` (signature `s`) applied to `args` read
-    /// by its parameters, some left (`Arg::Hole`): the step's input fills the last where the
+    /// by its parameters, some left (`Arg::Hole`): the previous step's output fills the last where the
     /// step has one.
     pub(crate) fn partial(&mut self, f: &str, s: &Sig, args: Vec<Arg>, builtin: bool) -> Result<Pipe, String> {
         let mut holes: Vec<Param> = Vec::new();
@@ -488,7 +485,7 @@ impl<'a> Elab<'a> {
                 }
             }
         }
-        let input = s.input.clone().expect("a function with parameters left takes an input");
+        let input = s.last.clone().expect("a function with parameters left takes an input");
         let in_args = !builtin && self.defs[f].def.as_ref().is_some_and(|d| !d.step());
         let from_text = builtin && s.from_text();
         if in_args || from_text {
@@ -517,11 +514,11 @@ impl<'a> Elab<'a> {
         };
         let arity = s.params.len() + 1;
         let on_set = !in_args && !from_text;
-        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written: shown, arity, on_set }, holes, takes_input: self.input, result: s.result.clone(), feed: Default::default() })))
+        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written: shown, arity, on_set }, holes, takes_input: self.input, result: s.result.clone(), feed: Default::default(), checked: Default::default() })))
     }
 
     /// The function `f` (signature `s`) written alone with every parameter left: its function
-    /// value, the step's input filling the last where the step has one; `None` where a
+    /// value, the previous step's output filling the last where the step has one; `None` where a
     /// parameter cannot be left (a name, or `[term]` read as one, more than one argument).
     fn bare_partial(&mut self, f: &str, s: &Sig, builtin: bool) -> Result<Option<Pipe>, String> {
         let mut args = Vec::new();
@@ -532,7 +529,7 @@ impl<'a> Elab<'a> {
                 _ => Arg::Hole,
             });
         }
-        if s.input.is_none() || s.gives_nothing() {
+        if s.last.is_none() || s.gives_nothing() {
             return Ok(None);
         }
         self.partial(f, s, args, builtin).map(Some)
@@ -543,11 +540,11 @@ impl<'a> Elab<'a> {
     fn value_alone(&self, f: Pipe, ty: &Ty) -> Pipe {
         let (ps, r) = ty.params_of();
         let holes = ps.iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One }).collect();
-        Pipe::Apply(Arc::new(Apply { head: Head::Value(f, Vec::new()), holes, takes_input: self.input, result: r.clone(), feed: Default::default() }))
+        Pipe::Apply(Arc::new(Apply { head: Head::Value(f, Vec::new()), holes, takes_input: self.input, result: r.clone(), feed: Default::default(), checked: Default::default() }))
     }
 
     /// The function value `f` applied to the arguments in `c`, read by `ty`'s parameters, or
-    /// for a parameter without a type by how each is written; the step's input fills the
+    /// for a parameter without a type by how each is written; the previous step's output fills the
     /// last parameter left.
     fn value_call(&mut self, f: Pipe, ty: Option<Ty>, c: &mut Items) -> Result<Pipe, String> {
         let shown = super::ast::show(&f);
@@ -556,7 +553,7 @@ impl<'a> Elab<'a> {
             while let Some(x) = c.next() {
                 args.push(self.untyped_arg(x)?);
             }
-            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes: Vec::new(), takes_input: false, result: Ty::list(Ty::term()), feed: Default::default() })));
+            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes: Vec::new(), takes_input: false, result: Ty::list(Ty::term()), feed: Default::default(), checked: Default::default() })));
         };
         let (ps, r) = ty.params_of();
         let mut args = Vec::new();
@@ -599,7 +596,7 @@ impl<'a> Elab<'a> {
         }
         let holes: Vec<Param> = ps[i..].iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One }).collect();
         let takes_input = self.input && !holes.is_empty();
-        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes, takes_input, result: r.clone(), feed: Default::default() })))
+        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes, takes_input, result: r.clone(), feed: Default::default(), checked: Default::default() })))
     }
 
     /// An argument of a parameter without a type called as a function, by how it is written:
@@ -641,10 +638,10 @@ impl<'a> Elab<'a> {
         };
         let steps = |p: &Pipe| (!starts_with_value(p)).then(some_list);
         match e {
-            Pipe::App(Fun::Builtin(b), args) => match b.input_at(args) {
+            Pipe::App(Fun::Builtin(b), args) => match b.last_at(args) {
                 Some(k) => steps(&args[k]),
                 None => {
-                    let own = b.sig.input.as_ref().map(|i| match &i.ty {
+                    let own = b.sig.last.as_ref().map(|i| match &i.ty {
                         Ty::Opt(e) => (**e).clone(),
                         t => t.clone(),
                     });
@@ -656,7 +653,7 @@ impl<'a> Elab<'a> {
             Pipe::App(Fun::Def(c), args) => {
                 let own = match args.get(c.def.params.len()) {
                     Some(p) => steps(p),
-                    None if c.def.step() => Some(super::defs::sig_of(&c.def).input.map_or_else(some_list, |i| i.ty)),
+                    None if c.def.step() => Some(super::defs::sig_of(&c.def).last.map_or_else(some_list, |i| i.ty)),
                     None => None,
                 };
                 args.iter().zip(&c.def.params).filter(|(_, p)| p.ty == Ty::Num).fold(own, |acc, (a, _)| join(acc, self.input_ty(a)))
@@ -691,9 +688,9 @@ impl<'a> Elab<'a> {
     }
 
     /// Whether the function `n` defined gives a number or a text and takes only its input, a
-    /// term, which a call without it takes from the step's input as a built-in does.
+    /// term, which a call without it takes from the previous step's output as a built-in does.
     pub(crate) fn lacks_term(&self, n: &str) -> bool {
-        self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && !d.step() && matches!(&d.params[..], [p] if matches!(p.ty, Ty::Foreign(_))))
+        self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && !d.step() && matches!(&d.params[..], [p] if matches!(p.ty, Ty::Foreign(_) | Ty::Opt(_) | Ty::Tuple(_))))
     }
 
     /// The function `n` names written as a value, without arguments: a function variable, or a
@@ -721,7 +718,7 @@ impl<'a> Elab<'a> {
             return Err(format!("parameter {n} cannot be assigned"));
         }
         if self.defs.contains_key(n) {
-            return Err(format!("{n} is a function defined by def @inline and cannot be assigned"));
+            return Err(format!("{n} is a function defined by def and cannot be assigned"));
         }
         if known_name(n) || resolve(n).is_some() || ["inf", "def", "extern"].contains(&n) {
             return Err(assignable(n).err().unwrap_or_else(|| format!("{n} cannot be assigned")));
@@ -739,7 +736,6 @@ impl<'a> Elab<'a> {
         let kinds = [
             ("value", self.value_var(n)),
             ("function", self.fn_var(n).is_some()),
-            ("tuple", self.tuples.iter().any(|(t, _)| t == n)),
         ];
         kinds.into_iter().find(|(k, has)| *has && *k != kind).map(|(k, _)| k)
     }
@@ -800,7 +796,7 @@ impl<'a> Elab<'a> {
             Some(def) => {
                 let call = Pipe::App(Fun::Def(Arc::new(Call::new(def, &args)?)), args.into());
                 Ok(match input {
-                    Some(i) => explicit(i, call),
+                    Some(i) => written_last(i, call),
                     None => call,
                 })
             }
@@ -848,8 +844,8 @@ impl<'a> Elab<'a> {
         }
         let input = match &x.node {
             Node::Name(n) if self.param(n).is_none() => match get(n) {
-                Some(s) => s.input.as_ref().map(|i| i.to_string()),
-                None => self.defs.get(*n).map(|_| self.sig_named(n)).and_then(|s| s.input.as_ref().map(|i| i.to_string())),
+                Some(s) => s.last.as_ref().map(|i| i.to_string()),
+                None => self.defs.get(*n).map(|_| self.sig_named(n)).and_then(|s| s.last.as_ref().map(|i| i.to_string())),
             },
             _ => None,
         };
@@ -879,9 +875,8 @@ impl<'a> Elab<'a> {
                     return Err(self.leftover(at));
                 }
                 _ => match self.tuple_index(x)? {
-                    Some((p, Ty::Num | Ty::Text)) => Some(p),
-                    Some((p, t)) => {
-                        indexed = Some(self.index_step(p, t)?);
+                    Some(p) => {
+                        indexed = Some(p);
                         None
                     }
                     None if self.is_number_step(x) => Some(self.expr(x)?),
@@ -933,16 +928,6 @@ impl<'a> Elab<'a> {
         Ok((stages, None))
     }
 
-    /// `(index i t)` of a tuple elaborated, where a step is: an error unless it gives a list,
-    /// a tuple or a function that gives elements.
-    pub(crate) fn index_step(&self, p: Pipe, t: Ty) -> Result<Pipe, String> {
-        match t {
-            Ty::List(_) | Ty::Tuple(_) | Ty::Any => Ok(p),
-            t if t.is_step() => Ok(p),
-            t => Err(format!("{} gives {t}, not a list", show(&p))),
-        }
-    }
-
     /// The function after the `|` whose input takes a value of type `ty` (a number or a text):
     /// its name and signature.
     fn taker(&self, x: &Syn, ty: &Ty) -> Option<(String, &'a Sig)> {
@@ -962,7 +947,7 @@ impl<'a> Elab<'a> {
         if x.head_stage().is_some_and(|st| st.items.len() > s.params.len() + 1) {
             return None;
         }
-        super::flow::takes_given(ty, &s.input.as_ref()?.ty).then(|| (n.to_string(), s))
+        super::flow::takes_given(ty, &s.last.as_ref()?.ty).then(|| (n.to_string(), s))
     }
 
     /// The value `e` of the step at `i` of `ss` and the functions after each `|` whose input
@@ -1042,7 +1027,7 @@ impl<'a> Elab<'a> {
     /// The call of the function `n` (signature `s`) the step `x` is, `NAME` or `(NAME
     /// args...)`, without its input, which the value of the step before gives.
     fn taking(&mut self, x: &Syn, n: &str, s: &Sig) -> Result<Pipe, String> {
-        let reading = Sig { input: None, ..s.clone() };
+        let reading = Sig { last: None, ..s.clone() };
         let args = match &x.node {
             Node::Paren(_) => {
                 let mut c = Items::of(x);
@@ -1132,11 +1117,14 @@ impl<'a> Elab<'a> {
     }
 
     fn stage_of(&mut self, x: &Syn) -> Result<Pipe, String> {
-        if x.tuple().is_some() || x.name().is_some_and(|n| self.tuple_var(n).is_some()) {
-            return Ok(self.tuple_term(x)?.0);
+        if x.tuple().is_some() {
+            return Ok(self.tuple_literal(x, None)?.0);
         }
-        if let Some((p, t)) = self.tuple_index(x)? {
-            return self.index_step(p, t);
+        if x.name().is_some_and(|n| self.tuple_var(n).is_some()) {
+            return self.tuple_subject(x);
+        }
+        if let Some(p) = self.tuple_index(x)? {
+            return Ok(p);
         }
         match &x.node {
             Node::Name(n) => self.name_step(n),
@@ -1199,7 +1187,7 @@ impl<'a> Elab<'a> {
         if let Some(s) = get(n).filter(|s| s.from_text() && !self.input) {
             let b = super::names::builtin(n).unwrap();
             let (call, written) = (Pipe::App(Fun::Builtin(b), vec![Pipe::Var(Slot::Given(0))].into()), Pipe::App(Fun::Builtin(b), Vec::new().into()));
-            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written, arity: 1, on_set: false }, holes: vec![s.input.clone().unwrap()], takes_input: false, result: s.result.clone(), feed: Default::default() })));
+            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written, arity: 1, on_set: false }, holes: vec![s.last.clone().unwrap()], takes_input: false, result: s.result.clone(), feed: Default::default(), checked: Default::default() })));
         }
         if let Some(s) = get(n).filter(|s| !s.is_number() && !s.is_text() && !s.from_text()) {
             if s.required()
@@ -1218,10 +1206,10 @@ impl<'a> Elab<'a> {
     /// The step `p`, a function `s` that takes only its input: where the step has none, its
     /// function value.
     fn lone(&self, p: Pipe, s: &Sig) -> Pipe {
-        match (&s.input, self.input) {
+        match (&s.last, self.input) {
             (Some(i), false) if !s.gives_nothing() => {
                 let written = p.clone();
-                Pipe::Apply(Arc::new(Apply { head: Head::Call { call: p, written, arity: 1, on_set: true }, holes: vec![i.clone()], takes_input: false, result: s.result.clone(), feed: Default::default() }))
+                Pipe::Apply(Arc::new(Apply { head: Head::Call { call: p, written, arity: 1, on_set: true }, holes: vec![i.clone()], takes_input: false, result: s.result.clone(), feed: Default::default(), checked: Default::default() }))
             }
             _ => p,
         }
@@ -1310,7 +1298,7 @@ impl<'a> Elab<'a> {
         match &x.node {
             Node::Str(_) => true,
             Node::Name(n) => match self.param(n) {
-                Some(i) => self.params[i].ty == Some(Ty::Text) || self.text_fn_name(n),
+                Some(i) => matches!(&self.params[i].ty, Some(t) if *t == Ty::Text || matches!(t, Ty::Opt(e) if **e == Ty::Text)) || self.text_fn_name(n),
                 None => self.text_def(n) && (self.defs[*n].params.is_empty() || self.lacks_term(n)) || self.fn_var(n).is_some_and(|t| t.params_of().1 == &Ty::Text) || self.text_fn(x),
             },
             Node::Paren(pl) if pl.stages.len() == 1 => match x.single() {
@@ -1335,7 +1323,7 @@ impl<'a> Elab<'a> {
         self.param(n).is_none() && get(n).is_some_and(Sig::is_text)
     }
 
-    /// A text: a string literal, or a function that gives one, alone (on the step's input) or
+    /// A text: a string literal, or a function that gives one, alone (on the previous step's output) or
     /// with its input written (`(show (main t))`).
     pub(crate) fn text_value(&mut self, x: &Syn) -> Result<Pipe, String> {
         match &x.node {
@@ -1345,7 +1333,10 @@ impl<'a> Elab<'a> {
                     true => self.count_param(n),
                     false => self.use_param(n, Ty::Text)?,
                 }
-                return Ok(param_var(i, n.to_string()));
+                return Ok(match self.params[i].ty {
+                    Some(Ty::Opt(_)) => list(n.to_string()),
+                    _ => param_var(i, n.to_string()),
+                });
             }
             Node::Name(n) if self.value_var(n) => return Ok(list(n.to_string())),
             Node::Name(n) if self.fn_var(n).is_some() && self.text_item(x) => return Ok(self.fn_read(n.to_string())),
@@ -1416,7 +1407,7 @@ impl<'a> Elab<'a> {
         if let Node::Name(n) = &x.node
             && ss.at(0).len() == 1
             && !self.input
-            && let Some(s) = self.bare_fn(n).filter(|s| matches!(s.result, Ty::Num | Ty::Text) && s.input.is_some())
+            && let Some(s) = self.bare_fn(n).filter(|s| matches!(s.result, Ty::Num | Ty::Text) && s.last.is_some())
         {
             let f = match get(n) {
                 Some(_) => Pipe::App(Fun::Builtin(super::names::builtin(n).unwrap()), Vec::new().into()),
@@ -1452,9 +1443,7 @@ impl<'a> Elab<'a> {
             }
             _ if fn_alone => None,
             _ => match self.tuple_index(x)? {
-                Some((p, Ty::Num | Ty::Text)) => Some(p),
-                Some((p, t)) => {
-                    let p = self.index_step(p, t)?;
+                Some(p) => {
                     self.one_item(ss.at(0))?;
                     let (stages, tail) = self.stages(ss.from(1), vec![p])?;
                     return Ok(stages.into_iter().chain(tail).map(Top::step).collect());
@@ -1510,7 +1499,7 @@ impl<'a> Elab<'a> {
     }
 
     /// Whether the step `x` gives a number: a number, `!`, an operator, a variable that holds
-    /// a number, a function that gives one (applied to the step's input), or such a call or
+    /// a number, a function that gives one (applied to the previous step's output), or such a call or
     /// expression in parentheses.
     fn is_number_step(&self, x: &Syn) -> bool {
         match &x.node {
@@ -1528,7 +1517,7 @@ impl<'a> Elab<'a> {
     /// Whether the name `n` written as a step gives a number.
     fn number_step_name(&self, n: &str) -> bool {
         if let Some(i) = self.param(n) {
-            return self.number_fn_name(n) || self.params[i].ty == Some(Ty::Num);
+            return self.number_fn_name(n) || matches!(&self.params[i].ty, Some(t) if *t == Ty::Num || matches!(t, Ty::Opt(e) if **e == Ty::Num));
         }
         if self.fn_var(n).is_some() {
             return self.number_fn_name(n);
@@ -1625,10 +1614,8 @@ impl<'a> Elab<'a> {
             return Err(self.leftover(at));
         }
         let rhs = match self.tuple_index(rhs)? {
-            Some((p, Ty::Num)) => Rhs::Value(p),
-            Some((p, t @ Ty::Tuple(_))) => return self.bind_tuple(n, p, t),
-            Some((p, t)) => Rhs::List(self.index_step(p, t)?),
-            None if let Some((e, ty)) = self.tuple_rhs(rhs)? => return self.bind_tuple(n, e, ty),
+            Some(p) => Rhs::List(p),
+            None if self.tuple_term_known(rhs) => Rhs::List(self.tuple_term(rhs)?.0),
             None if self.text_item(rhs) => Rhs::Value(self.text_value(rhs)?),
             None if self.rhs_number(rhs, global) => Rhs::Value(self.expr(rhs)?),
             None => self.rhs_step(rhs)?,
@@ -1637,11 +1624,10 @@ impl<'a> Elab<'a> {
             Rhs::Value(e) if global && self.is_text(&e) => Err(format!("{n} is a variable that holds a number, so it cannot hold a text: {} gives a text", show_expr(&e, 1))),
             Rhs::Value(e) if global => self.assign_number(n, e),
             Rhs::List(ref p) if let Some(t) = gives_fn(p) => Err(format!("{} gives {t}, a function value: a variable holds one where its type is written, as in {n}:{t} = ...", stage(p))),
-            Rhs::List(p) if gives_tuple(&p) => {
-                let ty = value_ty(&p).unwrap();
-                self.bind_tuple(n, p, ty)
-            }
-            Rhs::List(p) if global => Err(format!("{n} is a variable that holds a number, so it cannot be bound to a list: {} gives a list", stage(&p))),
+            Rhs::List(p) if global => match declared_result(&p) {
+                Some(t) => Err(format!("{n} is a variable that holds a number, so it cannot be bound to {t}: {} gives {t}", stage(&p))),
+                None => self.assign_number(n, p),
+            },
             Rhs::Value(p) | Rhs::List(p) => self.bind(n, p),
         }
     }
@@ -1693,11 +1679,18 @@ impl<'a> Elab<'a> {
 
     /// The right side `x` of `n:t = ...`, a function of type `ty`.
     pub(crate) fn fn_rhs(&mut self, n: &str, ty: &Ty, x: &Syn) -> Result<Pipe, String> {
+        if let Some(p) = self.tuple_index(x)? {
+            return Ok(p);
+        }
         if !ty.reads_input() {
             let outer = std::mem::replace(&mut self.input, false);
             let q = self.stage(x);
             self.input = outer;
             let q = q?;
+            if super::flow::is_expr(&q) {
+                let what = if super::ast::gives_text(&q) { "a text" } else { "a number" };
+                return Err(format!("{n} holds {ty}; {} gives {what}, not a function value", stage(&q)));
+            }
             let have = self.stage_ty(&q);
             if !have.fits(ty) {
                 return Err(format!("{n} holds {ty}; {} is {have}", stage(&q)));
@@ -1726,18 +1719,18 @@ impl<'a> Elab<'a> {
     /// The arguments of a call of the list function `s` after its name, as its parameters
     /// read them.
     fn call(&mut self, s: &'static Sig, c: &mut Items) -> Result<Pipe, String> {
-        self.open_args = (s.input.is_some() && !s.gives_nothing()).then_some(false);
+        self.open_args = (s.last.is_some() && !s.gives_nothing()).then_some(false);
         let args = self.args(s, c)?;
         if args.iter().any(|a| matches!(a, Arg::Hole)) {
-            return self.partial(&s.name, s, args, true);
+            return self.partial(&s.full(), s, args, true);
         }
         let input = self.list_input(c)?;
-        if input.is_none() && !self.input && !s.gives_nothing() && s.input.is_some() {
-            return self.partial(&s.name, s, args, true);
+        if input.is_none() && !self.input && !s.gives_nothing() && s.last.is_some() {
+            return self.partial(&s.full(), s, args, true);
         }
         let p = construct(&s.full(), args).ok_or_else(|| unimplemented(s))?;
         Ok(match input {
-            Some(i) => explicit(i, p),
+            Some(i) => written_last(i, p),
             None => p,
         })
     }
@@ -1837,7 +1830,12 @@ impl<'a> Elab<'a> {
                     self.list_name(&n)?;
                     Arg::Name(n)
                 }
-                (t @ Ty::Foreign(_), _) => match c.peek() {
+                (Ty::Opt(e), _) if **e == Ty::Num => Arg::Num(self.expr_next(c)?),
+                (Ty::Opt(e), _) if **e == Ty::Text => match c.next() {
+                    Some(x) => Arg::Num(self.text_value(x)?),
+                    None => return Err(arity()),
+                },
+                (t @ (Ty::Foreign(_) | Ty::Opt(_)), _) => match c.peek() {
                     Some(Syn { node: Node::Name(n), .. }) if self.param(n).is_some() && c.after().is_none_or(|a| matches!(self.toks.get(a.at), Some(Tok::Name(_) | Tok::Open | Tok::Num(_)))) => {
                         c.k += 1;
                         self.use_param(n, t.clone())?;
@@ -1863,7 +1861,7 @@ impl<'a> Elab<'a> {
                 _ => unreachable!("{s}"),
             });
         }
-        if !c.at_close() && !(s.input.is_some() && self.input_next(c, !s.params.is_empty())) {
+        if !c.at_close() && !(s.last.is_some() && self.input_next(c, !s.params.is_empty())) {
             return Err(arity());
         }
         Ok(args)
@@ -1886,13 +1884,13 @@ impl<'a> Elab<'a> {
     /// a function value.
     fn any_arg(&mut self, c: &mut Items) -> Result<Pipe, String> {
         let Some(x) = c.next() else { return Err(format!("expected an expression, found {}", self.tok(c.end))) };
-        if let Some((p, _)) = self.tuple_index(x)? {
+        if let Some(p) = self.tuple_index(x)? {
             return Ok(p);
         }
         if self.tuple_term_known(x) {
             return Ok(self.tuple_term(x)?.0);
         }
-        let takes_input = |n: &str| get(n).is_some_and(|s| s.is_text() && s.input.is_some()) || self.text_def(n) && self.lacks_term(n);
+        let takes_input = |n: &str| get(n).is_some_and(|s| s.is_text() && s.last.is_some()) || self.text_def(n) && self.lacks_term(n);
         if self.text_item(x) && (self.input || !x.name().is_some_and(|n| self.param(n).is_none() && takes_input(n))) {
             return self.text_value(x);
         }
@@ -1914,7 +1912,7 @@ impl<'a> Elab<'a> {
             return Ok(param_var(i, n.into()));
         }
         if self.param(n).is_none() && !self.value_var(n) && n != "inf" {
-            if let Some(s) = self.bare_fn(n).filter(|s| self.input || s.input.is_none()) {
+            if let Some(s) = self.bare_fn(n).filter(|s| self.input || s.last.is_none()) {
                 if s.result == Ty::Text {
                     return Ok(Pipe::App(Fun::Builtin(super::names::builtin(n).expect("a function that gives a text is built in")), Vec::new().into()));
                 }
@@ -1968,7 +1966,7 @@ impl<'a> Elab<'a> {
         self.input = input;
         let e = construct(f, args).ok_or_else(|| unimplemented(s))?;
         if !c.at_close() {
-            let input = s.input.as_ref().expect("a number function has an input");
+            let input = s.last.as_ref().expect("a number function has an input");
             let loose = !s.params.is_empty() || !input.ty.is_list();
             if let Some(g) = self.list_input_of(c, loose)? {
                 let Pipe::App(fun, args) = e else { unreachable!("a number function is applied") };
@@ -2009,11 +2007,8 @@ impl<'a> Elab<'a> {
             let (p, t) = self.tuple_literal(x, None)?;
             return Err(format!("{} gives {t}, not a number: read a position with (tuple.index i ...)", show(&p)));
         }
-        if let Some((p, t)) = self.tuple_index(x)? {
-            return match t {
-                Ty::Num => Ok(p),
-                t => Err(format!("{} gives {t}, not a number", show(&p))),
-            };
+        if let Some(p) = self.tuple_index(x)? {
+            return Ok(p);
         }
         match &x.node {
             Node::Num(n) => Ok(Pipe::Num(*n)),
@@ -2026,7 +2021,10 @@ impl<'a> Elab<'a> {
     fn name_atom(&mut self, n: &str) -> Result<Pipe, String> {
         if let Some(i) = self.param(n) {
             self.use_param(n, Ty::Num)?;
-            return Ok(param_var(i, n.into()));
+            return Ok(match self.params[i].ty {
+                Some(Ty::Opt(_)) => list(n.into()),
+                _ => param_var(i, n.into()),
+            });
         }
         if self.value_var(n) {
             return Ok(list(n.into()));
@@ -2038,7 +2036,7 @@ impl<'a> Elab<'a> {
             };
         }
         if !self.input
-            && let Some(s) = self.bare_fn(n).filter(|s| s.result == Ty::Num && s.input.is_some())
+            && let Some(s) = self.bare_fn(n).filter(|s| s.result == Ty::Num && s.last.is_some())
         {
             return Err(super::flow::no_input(n, &s));
         }
@@ -2132,7 +2130,7 @@ impl<'a> Elab<'a> {
     /// size)`).
     fn number_pipe(&mut self, pl: &Pipeline) -> Result<Pipe, String> {
         let (stages, tail) = self.stages(Stages::of(pl), Vec::new())?;
-        let value = matches!(stages.last(), Some(Pipe::Var(Slot::Local(_, Holds::Value))));
+        let value = matches!(stages.last(), Some(Pipe::Var(Slot::Local(_, Holds::Value)) | Pipe::Index(..)));
         let p = seq_of(stages);
         match tail {
             Some(e) => Ok(number_seq(p, e)),
@@ -2185,7 +2183,7 @@ impl<'a> Elab<'a> {
         let step = d.def.as_ref().is_none_or(|d| d.step());
         match input {
             _ if d.def.as_ref().is_some_and(|d| d.value.is_some()) => Err(format!("{n} gives a number, not a list: {sig}; a step calls a function that gives a list")),
-            Some(i) if step => Ok(explicit(i, call)),
+            Some(i) if step => Ok(written_last(i, call)),
             Some(_) => Err(format!("{n} takes {}: {sig}", sig.arity())),
             None => Ok(call),
         }
@@ -2198,7 +2196,7 @@ impl<'a> Elab<'a> {
         let defs = self.defs;
         let d = &defs[n];
         let sig = self.sig_named(n);
-        let term_input = d.def.as_ref().is_some_and(|f| !f.step()) && d.params.last().is_some_and(|p| matches!(p.ty, Ty::Foreign(_))) && c.items.len() - c.k + 1 == d.params.len();
+        let term_input = d.def.as_ref().is_some_and(|f| !f.step()) && d.params.last().is_some_and(|p| matches!(p.ty, Ty::Foreign(_) | Ty::Opt(_))) && c.items.len() - c.k + 1 == d.params.len();
         let shorter;
         let reading = match term_input {
             true => {
@@ -2219,6 +2217,18 @@ impl<'a> Elab<'a> {
     }
 }
 
+/// What the step `p` gives by the declaration of the function it calls, where that has no
+/// type variables: a call, or steps that end in one.
+fn declared_result(p: &Pipe) -> Option<Ty> {
+    let t = match p {
+        Pipe::App(Fun::Builtin(b), _) => b.sig.result.clone(),
+        Pipe::App(Fun::Def(c), _) => c.def.result().clone(),
+        Pipe::Seq(ps) => return ps.iter().rev().find(|q| !super::ast::passes_on(q)).and_then(declared_result),
+        _ => return None,
+    };
+    (!t.has_vars()).then_some(t)
+}
+
 /// The type of the function value the step `p` gives: an application, a call of a `def` that
 /// gives one, or steps that end in one.
 pub(crate) fn gives_fn(p: &Pipe) -> Option<Ty> {
@@ -2231,6 +2241,15 @@ pub(crate) fn gives_fn(p: &Pipe) -> Option<Ty> {
     matches!(t, Ty::Fn(..)).then_some(t)
 }
 
+/// `gives_fn` with the types the check gave the function values partly applied.
+pub(crate) fn shown_fn(p: &Pipe) -> Option<Ty> {
+    match p {
+        Pipe::Apply(a) => Some(a.shown_ty()).filter(|t| matches!(t, Ty::Fn(..))),
+        Pipe::Seq(ps) => ps.iter().rev().find(|q| !super::ast::passes_on(q)).and_then(shown_fn),
+        p => gives_fn(p),
+    }
+}
+
 /// What the step `p`, which gives a function value, gives, for errors: `f1 got 2 of its 3
 /// arguments, so it gives pipe->[term]`, `(mk 3) gives num->num`.
 pub(crate) fn says_fn(p: &Pipe) -> String {
@@ -2241,7 +2260,7 @@ pub(crate) fn says_fn(p: &Pipe) -> String {
     }
 }
 
-/// Whether the number `e` is a function applied to the step's input: a built-in, a `def` or
+/// Whether the number `e` is a function applied to the previous step's output: a built-in, a `def` or
 /// a function variable, maybe the first operand of an operator.
 fn named_number(e: &Pipe) -> bool {
     match e {
@@ -2288,9 +2307,25 @@ pub(crate) fn known_name(n: &str) -> bool {
     var_index(n).is_some() || get(n).is_some() || super::names::defined(n).is_ok_and(|f| super::vars::rust_index(&f).is_some())
 }
 
-/// `p` on the list value `input` instead of the step's input (`(f x g)`, `g | (f x)`).
+/// `p` on the list value `input` instead of the previous step's output (`(f g)`, `g | f`).
 pub(crate) fn explicit(input: Pipe, p: Pipe) -> Pipe {
     Pipe::Seq(vec![input, p])
+}
+
+/// The call `p` with its last parameter written as `input`. The other arguments read the
+/// previous step's output, never `input`: where one of them reads it, `input` is kept as the
+/// last argument; else the call is `input | p`, which is the same.
+pub(crate) fn written_last(input: Pipe, p: Pipe) -> Pipe {
+    let Pipe::App(f, args) = &p else { return explicit(input, p) };
+    let params = match f {
+        Fun::Builtin(b) if b.last_at(args).is_none() && b.sig.last.is_some() && b.sig.params.iter().all(|q| q.rep == Rep::One) => &b.sig.params,
+        Fun::Def(c) if c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, Ty::Fn(..))) && args.len() == c.def.sig.params.len() => &c.def.sig.params,
+        _ => return explicit(input, p),
+    };
+    if !super::check::reads_beside(args, params) {
+        return explicit(input, p);
+    }
+    Pipe::App(f.clone(), args.iter().cloned().chain([input]).collect::<Vec<_>>().into())
 }
 
 /// The error for a function that gives a text written as a step.
@@ -2343,7 +2378,6 @@ pub(crate) fn parse_assign_on(name: &str, val: &str, defs: &Defs, top: &TopNames
         let mut p = Elab::new(&toks, defs);
         p.values = top.values.clone();
         p.fns = top.fns.clone();
-        p.tuples = top.tuples.clone();
         p.input = top.value;
         p.top = true;
         p.assign(name, &rhs)
@@ -2369,18 +2403,17 @@ pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok]>, defs: &Defs, top: &
         p.values = top.values.clone();
         p.fns = top.fns.clone();
         p.input = top.value;
-        p.tuples = top.tuples.clone();
         p.top = true;
         let tops = p.statement(&pl)?;
-        Ok::<_, String>((tops, p.used, p.values, p.fns, p.tuples))
+        Ok::<_, String>((tops, p.used, p.values, p.fns))
     };
-    let (tops, names, values, fns, tuples) = super::names::checked(go)?;
+    let (tops, names, values, fns) = super::names::checked(go)?;
     used.extend(names);
     let value = top.value || tops.iter().any(|t| matches!(t.gives, Gives::List) && starts_with_value(&t.pipe));
     let (mut types, mut input) = (std::mem::take(&mut top.types), top.input.take().unwrap_or(Ty::Nothing));
     let error = super::flow::top_types(&mut types, &mut input, &tops);
     let input = (input != Ty::Nothing).then_some(input);
-    *top = TopNames { values, types, input, error, fns, value, tuples };
+    *top = TopNames { values, types, input, error, fns, value };
     Ok(tops)
 }
 

@@ -1,4 +1,4 @@
-# List variables: R = p binds p's result and passes the input on, its right side a scope; defs bind their own, arguments and @inline the caller's.
+# List variables: R = p binds p's result and passes the value it gets on, its right side a scope; defs bind their own, arguments and @inline the caller's.
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
@@ -63,15 +63,15 @@ sub | c18 | r18 = id | (print "t = (split_runs = 3 | id):" r18)
 # expect stderr: the right side is a scope: (x ^ y)
 # expect stderr: use_tfunc = 0 | tfunc: ((x | y) - (x & y))
 # expect stderr: t = (split_runs = 3 | id): [((x | y) - (x & y))]
-# expect warning: c1: t does not use its input; the value of the step before is dropped
+# expect warning: c1: t does not read the previous step's output, which is dropped
 # expect warning: c2: variable t is bound and never read
-# expect warning: c5a: t does not use its input; the value of the step before is dropped
-# expect warning: c5b: t does not use its input; the value of the step before is dropped
-# expect warning: c7: empty does not use its input; the value of the step before is dropped
-# expect warning: c7: t does not use its input; the value of the step before is dropped
-# expect warning: f9: empty does not use its input; the value of the step before is dropped
-# expect warning: c9: t does not use its input; the value of the step before is dropped
-# expect warning: c14: u does not use its input; the value of the step before is dropped
+# expect warning: c5a: t does not read the previous step's output, which is dropped
+# expect warning: c5b: t does not read the previous step's output, which is dropped
+# expect warning: c7: empty does not read the previous step's output, which is dropped
+# expect warning: c7: t does not read the previous step's output, which is dropped
+# expect warning: f9: empty does not read the previous step's output, which is dropped
+# expect warning: c9: t does not read the previous step's output, which is dropped
+# expect warning: c14: u does not read the previous step's output, which is dropped
 # expect warning: c16: variable t is bound and never read
 # expect warning: c16: use_tfunc = 0 ends its sequence and changes nothing
 # expect warning: c18: variable t is bound and never read

@@ -14,7 +14,7 @@
 (import "mba")
 (parse "x") | rewrite | size | lowbits
 
-# expect error: lowbits takes t:term; its input here is [num]: (lowbits t:term) term
+# expect error: lowbits takes t:term; here it gets [num]: (lowbits t:term) term
 
 # ---
 (import "mba")

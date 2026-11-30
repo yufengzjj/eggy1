@@ -16,9 +16,9 @@ impl Compiled {
 
     /// `check` with what each function's body uses (`uses`).
     pub(crate) fn check_uses(&self, all: &[(String, Uses)]) -> Result<(), String> {
-        self.check_top()?;
+        self.check_top(&all[0].1)?;
         self.check_flow()?;
-        for (name, uses) in all {
+        for (name, uses) in &all[1..] {
             if let Some(r) = &uses.unsaved {
                 return Err(format!("{name} reads {} {r} where it may be unbound: {}", uses.kind(r), bind_before(uses, r)));
             }
@@ -26,9 +26,10 @@ impl Compiled {
         Ok(())
     }
 
-    /// The top-level steps of the program: a list variable read before a step binds it, and a
-    /// variable read by a step that runs before the variable's definition, or by that definition.
-    fn check_top(&self) -> Result<(), String> {
+    /// The top-level steps of the program, whose uses are `top`: a local variable read before
+    /// a step binds it, and a variable read by a step that runs before the variable's
+    /// definition, or by that definition.
+    fn check_top(&self, top: &Uses) -> Result<(), String> {
         let run: Vec<&super::run::Top> = self.program.iter().filter(|t| t.run).collect();
         let defined_at = |i: usize| run.iter().position(|t| matches!(t.pipe, Pipe::Bind(Slot::Global(j), _) if t.defines && j == i));
         for (k, t) in run.iter().enumerate() {
@@ -46,17 +47,34 @@ impl Compiled {
                 });
             }
         }
+        match &top.unsaved {
+            Some(r) => Err(format!("the program reads {} {r} where it may be unbound: {}", top.kind(r), bind_before(top, r))),
+            None => Ok(()),
+        }
+    }
+
+    /// What the top-level steps use, one sequence: the value of the steps before is dropped
+    /// where it is in any sequence.
+    fn top_uses(&self) -> Uses {
         let mut uses = Uses::default();
+        let mut unread = false;
         for t in &self.program {
+            if t.run {
+                match t.gives {
+                    Gives::Fn => unread = true,
+                    _ if t.pipe.call().is_some_and(|(c, _)| c.def.inline && !c.def.timed()) => flat_stages(&t.pipe).iter().for_each(|p| dropped(p, &mut unread, &mut uses.dropping)),
+                    _ => dropped(&t.pipe, &mut unread, &mut uses.dropping),
+                }
+            }
             match t.gives {
                 Gives::Num => uses.expr(&t.pipe),
                 _ => uses.walk(&t.pipe),
             }
-            if let Some(r) = &uses.unsaved {
-                return Err(format!("the program reads {} {r} where it may be unbound: {}", uses.kind(r), bind_before(&uses, r)));
+            if uses.unsaved.is_some() {
+                break;
             }
         }
-        Ok(())
+        uses
     }
 
     /// What each step gives against what the next takes (`flow`) in the top-level steps; each
@@ -72,10 +90,13 @@ impl Compiled {
             }
         }
         cx.finish()?;
-        cx.check_eq()
+        cx.check_eq()?;
+        cx.write_checked();
+        Ok(())
     }
 
-    /// Each function's body by name, with what it uses.
+    /// What the top-level steps use, named by the empty name, then each function's body by
+    /// name, with what it uses.
     pub(crate) fn uses(&self) -> Vec<(String, Uses)> {
         let roots: Vec<(String, &Pipe)> = self.defs.iter().filter(|d| !d.has_names() && !d.inline).map(|d| (d.name.clone(), &*d.body)).collect();
         let mut called = Vec::new();
@@ -93,7 +114,7 @@ impl Compiled {
             }
             uses
         };
-        let mut out: Vec<(String, Uses)> = roots.iter().map(|(name, p)| (name.clone(), of(p, name))).collect();
+        let mut out: Vec<(String, Uses)> = std::iter::once((String::new(), self.top_uses())).chain(roots.iter().map(|(name, p)| (name.clone(), of(p, name)))).collect();
         out.extend(called.iter().map(|(name, _, body)| (name.clone(), of(body, name))));
         out
     }
@@ -194,14 +215,12 @@ pub(crate) struct Uses {
     pub(crate) dead: Vec<String>,
     /// The steps that do not use their input after a step that gives a value, which is dropped.
     pub(crate) dropping: Vec<String>,
-    /// The local variables bound or read as function values or tuples; the others are value
-    /// variables.
+    /// The local variables bound or read as function values; the others are value variables.
     pub(crate) kinds: Vec<(String, &'static str)>,
 }
 
 const VALUE: &str = "variable";
 const FUNCTION: &str = "function variable";
-const TUPLE: &str = "tuple variable";
 
 impl Uses {
     fn walk(&mut self, p: &Pipe) {
@@ -221,12 +240,7 @@ impl Uses {
                 if t.is_step() { self.walk(p) } else { self.expr(p) }
                 self.bound_as(r, FUNCTION);
             }
-            Pipe::Bind(Slot::Local(r, Holds::Tuple(_)), e) => {
-                self.walk(e);
-                self.bound_as(r, TUPLE);
-            }
             Pipe::Bind(_, v) => self.expr(v),
-            Pipe::Var(Slot::Local(r, Holds::Tuple(_))) if r != super::ast::INPUT => self.read_as(r, TUPLE),
             Pipe::Tuple(ps) => self.positions(ps),
             Pipe::Index(t, _) => self.walk(t),
             Pipe::Unpack(slots, e) => {
@@ -235,7 +249,6 @@ impl Uses {
                     match x {
                         Slot::Local(r, Holds::Value) => self.bound(r),
                         Slot::Local(r, Holds::Fn(_)) => self.bound_as(r, FUNCTION),
-                        Slot::Local(r, Holds::Tuple(_)) => self.bound_as(r, TUPLE),
                         x => unreachable!("{x:?} is not a local variable"),
                     }
                 }
@@ -302,23 +315,8 @@ impl Uses {
                 _ => pending.clear(),
             }
         }
-        // A value is dropped where a step that does not use its input follows a step that
-        // gives one and nothing read it since.
         let mut unread = false;
-        for p in ps {
-            match super::eval::step_kind(p) {
-                super::eval::StepKind::Nothing => unread &= !uses_input(p),
-                _ => {
-                    if unread && !uses_input(p) {
-                        let s = show(p);
-                        if !s.contains('#') {
-                            self.dropping.push(s);
-                        }
-                    }
-                    unread = true;
-                }
-            }
-        }
+        ps.iter().for_each(|p| dropped(p, &mut unread, &mut self.dropping));
         ps.iter().for_each(|p| self.walk(p));
         // The list arguments of the `@inline` calls written out are read there.
         for (c, args) in written.iter().filter_map(|p| p.call()).filter(|(c, _)| c.def.inline) {
@@ -342,6 +340,10 @@ impl Uses {
     }
 
     fn app(&mut self, b: &super::builtins::Builtin, args: &[Pipe]) {
+        if let Some(k) = super::flow::written_last_at(b, args).filter(|_| !b.sig.from_text()) {
+            self.arg(|u| u.walk(&args[k]));
+            return self.app(b, &args[..k]);
+        }
         match b.name {
             "show" | "parse" | "union" => args.iter().for_each(|a| self.arg(|u| u.walk(a))),
             "first" => {
@@ -397,8 +399,8 @@ impl Uses {
     fn functions(&mut self, b: &super::builtins::Builtin, args: &[Pipe]) {
         for (i, a) in args.iter().enumerate() {
             match (b.sig.param(i), a) {
-                (p, _) if p.ty.is_step() => self.repeated(a),
-                (p, Pipe::Name(r)) if p.ty.is_list() => self.read(r),
+                (Some(p), _) if p.ty.is_step() => self.repeated(a),
+                (Some(p), Pipe::Name(r)) if p.ty.is_list() => self.read(r),
                 _ => {}
             }
         }
@@ -478,7 +480,7 @@ impl Uses {
     fn expr(&mut self, e: &Pipe) {
         match e {
             Pipe::App(Fun::Builtin(b), args) => {
-                let args = match b.input_at(args) {
+                let args = match super::flow::written_last_at(b, args) {
                     Some(k) => {
                         self.arg(|u| u.walk(&args[k]));
                         &args[..k]
@@ -487,7 +489,7 @@ impl Uses {
                 };
                 for (i, a) in args.iter().enumerate() {
                     match a {
-                        _ if b.sig.param(i).ty.is_step() => self.repeated(a),
+                        _ if b.sig.param(i).is_some_and(|p| p.ty.is_step()) => self.repeated(a),
                         Pipe::Name(r) => self.read(r),
                         a => self.arg(|u| u.expr(a)),
                     }
@@ -495,7 +497,7 @@ impl Uses {
             }
             Pipe::App(Fun::Op(..), args) => args.iter().for_each(|a| self.arg(|u| u.expr(a))),
             Pipe::Seq(ps) => {
-                let (e, steps) = ps.split_last().expect("a sequence that gives a number has a last step");
+                let Some((e, steps)) = ps.split_last() else { return };
                 match steps {
                     [p] => self.walk(p),
                     ps => self.seq(ps),
@@ -508,10 +510,26 @@ impl Uses {
             }
             Pipe::Var(Slot::Local(r, Holds::Fn(_))) => self.read_as(r, FUNCTION),
             Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
-            Pipe::Var(Slot::Local(r, Holds::Tuple(_))) if r != super::ast::INPUT => self.read_as(r, TUPLE),
             Pipe::Tuple(ps) => self.positions(ps),
             Pipe::Index(t, _) => self.walk(t),
             _ => {}
+        }
+    }
+}
+
+/// The step `p` of a sequence, after steps that leave a value no step read since where
+/// `unread`: a step that does not use its input drops that value, which `dropping` records.
+fn dropped(p: &Pipe, unread: &mut bool, dropping: &mut Vec<String>) {
+    match super::eval::step_kind(p) {
+        super::eval::StepKind::Nothing => *unread = *unread && !uses_input(p),
+        _ => {
+            if *unread && !uses_input(p) {
+                let s = show(p);
+                if !s.contains('#') {
+                    dropping.push(s);
+                }
+            }
+            *unread = true;
         }
     }
 }
@@ -539,7 +557,7 @@ fn reads_var(e: &Pipe, i: usize) -> bool {
     let list = |p: &Pipe| matches!(p, Pipe::Var(Slot::Local(_, Holds::Value)));
     match e {
         Pipe::Var(Slot::Global(j)) => *j == i,
-        Pipe::App(Fun::Builtin(b), cs) => match b.input_at(cs) {
+        Pipe::App(Fun::Builtin(b), cs) => match b.last_at(cs) {
             Some(k) => !list(&cs[k]) && (!cs[k].picks() || reads_var(&cs[k], i)) || cs[..k].iter().any(|c| reads_var(c, i)),
             None => cs.iter().any(|c| reads_var(c, i)),
         },
@@ -553,11 +571,17 @@ fn reads_var(e: &Pipe, i: usize) -> bool {
     }
 }
 
+/// Whether one of the arguments `args` beside a written last parameter, for `params`, reads the
+/// previous step's output where it is evaluated: a value, not a function the call applies.
+pub(crate) fn reads_beside(args: &[Pipe], params: &[super::types::Param]) -> bool {
+    args.iter().zip(params).any(|(a, p)| !matches!(p.ty, super::types::Ty::Fn(..)) && uses_input(a))
+}
+
 /// Whether the step `p` reads the value it is given.
 fn uses_input(p: &Pipe) -> bool {
     match p {
-        Pipe::Num(_) | Pipe::Text(_) | Pipe::Name(_) | Pipe::FnValue(_) => false,
-        Pipe::Var(Slot::Local(n, Holds::Tuple(_))) => n == super::ast::INPUT,
+        Pipe::Name(n) => n == super::ast::INPUT,
+        Pipe::Num(_) | Pipe::Text(_) | Pipe::FnValue(_) => false,
         Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Value)) => false,
         Pipe::Tuple(ps) => ps.iter().any(|(q, t)| !t.is_function() && uses_input(q)),
         Pipe::Index(t, _) | Pipe::Unpack(_, t) => uses_input(t),
@@ -576,10 +600,14 @@ fn uses_input(p: &Pipe) -> bool {
         Pipe::Bind(_, e) => uses_input(e),
         Pipe::App(Fun::Builtin(b), args) if b.sig.gives_nothing() => args.iter().any(uses_input),
         Pipe::App(Fun::Op(..), args) => args.iter().any(uses_input),
-        Pipe::App(Fun::Builtin(b), args) => match b.input_at(args) {
-            Some(k) => uses_input(&args[k]),
-            None => b.sig.input.is_some() && (!b.sig.from_text() || args.is_empty()),
+        Pipe::App(Fun::Builtin(b), args) => match b.last_at(args) {
+            Some(k) => uses_input(&args[k]) || reads_beside(&args[..k], &b.sig.params),
+            None => b.sig.last.is_some() && (!b.sig.from_text() || args.is_empty()),
         },
+        Pipe::App(Fun::Def(c), args) if c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, super::types::Ty::Fn(..))) && args.len() > c.def.sig.params.len() => {
+            let k = c.def.sig.params.len();
+            uses_input(&args[k]) || reads_beside(&args[..k], &c.def.sig.params)
+        }
         Pipe::App(Fun::Def(c), args) => match args.get(c.def.params.len()) {
             Some(q) => uses_input(q),
             None if args.len() < c.def.params.len() => true,

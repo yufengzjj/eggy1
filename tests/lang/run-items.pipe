@@ -26,15 +26,16 @@
 (import "mba")
 (parse "x") | empty | main | show
 
+# expect warning: empty does not read the previous step's output, which is dropped
 # expect value: none
 
 # ---
-# A call with all its arguments and only its input left gives a function value where there is no input.
+# A call with all its arguments and only its last parameter left gives a function value where there is no previous step's output.
 (import "mba")
 (def (h n g:[term]) g | (filter (size < n)))
 (print (repeat 2 rewrite) (h 4))
 
-# expect stderr: [a]->[a] [term]->[term]
+# expect stderr: [term]->[term] [term]->[term]
 
 # ---
 # A later top-level definition replaces the earlier one in its place: every reader sees it.
@@ -66,4 +67,5 @@ time.time_limit = clock + 60000
 (def @inline (outer s:[term]) (inner s))
 (parse "x + 0") | q = id | empty | (outer q) | show
 
+# expect warning: (outer q) does not read the previous step's output, which is dropped
 # expect value: (x + 0)

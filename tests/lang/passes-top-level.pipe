@@ -1,4 +1,4 @@
-# Top-level definitions run in order, after mba.pipe's; one that reads the input needs a statement that gave one.
+# Top-level definitions run in order, after mba.pipe's; one that reads the previous step's output needs a statement that gave one.
 (import "mba")
 (print "mba.pipe comes first:" keep)
 mba.extra = 5

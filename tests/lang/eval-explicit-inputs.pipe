@@ -1,4 +1,4 @@
-# Explicit inputs: | fills in the input, a value or pipeline written as the input, function values called as (p g), number functions on the step's input.
+# Written last parameters: | fills in the last parameter, a value or pipeline written as it, function values called as (p g), number functions on the previous step's output.
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
@@ -91,16 +91,30 @@ sub | c23 | r = id | (print "it shares the caller's list variables:" r)
 # expect stderr: each call binds its own: [(x ^ y), ((x | y) - (x & y)), ((x | y) - (x & y))]
 # expect stderr: an explicit input: [(x ^ y), (x ^ y)]
 # expect stderr: it shares the caller's list variables: [(x ^ y)]
-# expect warning: c2: (t | (f id)) | id does not use its input; the value of the step before is dropped
-# expect warning: c3: t | (f id) does not use its input; the value of the step before is dropped
-# expect warning: c6: (f6 (main t) id) | id does not use its input; the value of the step before is dropped
-# expect warning: c10: t | (twice rewrite) does not use its input; the value of the step before is dropped
-# expect warning: c18: u does not use its input; the value of the step before is dropped
-# expect warning: c22: (k20 id t) | id does not use its input; the value of the step before is dropped
-# expect warning: c23: u does not use its input; the value of the step before is dropped
+# expect warning: c2: (t | (f id)) | id does not read the previous step's output, which is dropped
+# expect warning: c3: t | (f id) does not read the previous step's output, which is dropped
+# expect warning: c6: (f6 (main t) id) | id does not read the previous step's output, which is dropped
+# expect warning: c10: t | (twice rewrite) does not read the previous step's output, which is dropped
+# expect warning: c18: u does not read the previous step's output, which is dropped
+# expect warning: c22: (k20 id t) | id does not read the previous step's output, which is dropped
+# expect warning: c23: u does not read the previous step's output, which is dropped
 # expect value: [(Xor (Var "x") (Var "y"))]
 
 # ---
 (import "mba")
 (def (twice p g) (p (p g)))
 (def (mba.prepass_steps) (t = id) | (twice rewrite t))
+
+# ---
+# The arguments written beside a written last parameter read the previous step's output;
+# the call is made on the written last parameter, mapped over a list as the check decided.
+(import "mba")
+(def (g2 t:term n:num) (size t) + n)
+(def (g3 n:num t:term) (size t) + n)
+r = ((parse "x") | (union id (parse "y + z")))
+(parse "x + 0") | (print (g2 main 1) (g2 (main | lowbits) 2))
+(print (g3 1 r) (r | (g3 1)) ((parse "a") | (g3 (size main) r)))
+
+# expect stderr: 4 5
+# expect stderr: [2, 4] [2, 4] [2, 4]
+# expect value: (Add (Var "x") (Num 0))

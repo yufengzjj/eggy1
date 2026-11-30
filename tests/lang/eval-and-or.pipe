@@ -22,4 +22,8 @@ v = (parse "x")
 # expect stderr: b + c > 0:
 # expect stderr: b
 # expect stderr: c
+# expect warning: v | main | (if (1 && ((print "b") | size) && ((print "c") | size)) id id) does not read the previous step's output, which is dropped
+# expect warning: v | main | (if (1 || ((print "b") | size) || ((print "c") | size)) id id) does not read the previous step's output, which is dropped
+# expect warning: v | main | (if (0 || ((print "b") | size) || ((print "c") | size)) id id) does not read the previous step's output, which is dropped
+# expect warning: v | main | (if (((print "b") | size) + ((print "c") | size) > 0) id id) does not read the previous step's output, which is dropped
 # expect value: (Var "x")

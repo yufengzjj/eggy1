@@ -1,5 +1,5 @@
 # The examples of docs/lang/evaluation.md, by section.
-# 1. The last parameter is the input: a call without it takes the step's input.
+# 1. The last parameter: a call without it takes the previous step's output.
 (def (add k n:num) n + k)
 (print (add 1 2))
 2 | (add 1)
@@ -22,10 +22,20 @@ t | drop_identities | main | show
 # expect value: x
 
 # ---
-# 2.1 A step that gives a value passes it on, whether or not it uses its input.
+# 1. Every call in the step whose last parameter is not written takes the previous step's
+# output; a written last parameter is not what the other arguments read.
+r = ((parse "x") | (union id (parse "y + z") (parse "u")))
+(parse "a + b") | (print (list.index ((size main) - 2) r) (r | (list.index ((size main) - 2))))
+
+# expect stderr: (y + z) x
+# expect value: (Add (Var "a") (Var "b"))
+
+# ---
+# 2.1 A step that gives a value passes it on, whether or not it reads the previous step's output.
 (def (add k n:num) n + k)
 (parse "x") | 1 | (add 1) | (add 1)
 
+# expect warning: 1 does not read the previous step's output, which is dropped
 # expect value: 3
 
 # ---
@@ -46,6 +56,7 @@ t | drop_identities | main | show
 (parse "x") | ((parse "y") | (print "a")) | main | show
 
 # expect stderr: a
+# expect warning: (parse "y") | (print "a") does not read the previous step's output, which is dropped
 # expect value: y
 
 # ---
@@ -68,7 +79,7 @@ t | main | show
 (def (f) main | (parse "y") | main)
 (parse "x") | f
 
-# expect warning: f: (parse "y") does not use its input; the value of the step before is dropped
+# expect warning: f: (parse "y") does not read the previous step's output, which is dropped
 # expect value: (Var "y")
 
 # ---
@@ -85,7 +96,7 @@ t | main | show
 (import "mba")
 (parse "x") | 1 | lowbits
 
-# expect error: lowbits takes t:term; its input here is a number: (lowbits t:term) term
+# expect error: lowbits takes t:term; here it gets a number: (lowbits t:term) term
 
 # ---
 # 3. A list to a function of one element: each element, in order, repeats kept.
@@ -113,7 +124,7 @@ t | main | show
 # expect value: 3
 
 # ---
-# 3. One term to a list input: the list of it alone; none is the empty list.
+# 3. One term to a list parameter: the list of it alone; none is the empty list.
 (import "mba")
 (parse "x") | (union id (parse "y")) | main | (union id (parse "z"))
 
@@ -124,12 +135,14 @@ t | main | show
 (parse "x") | empty | main | (print (any 1)) | (union id (parse "z"))
 
 # expect stderr: 0
+# expect warning: empty does not read the previous step's output, which is dropped
 # expect value: [(Var "z")]
 
 # ---
 (import "mba")
 (parse "x") | empty | main | lowbits
 
+# expect warning: empty does not read the previous step's output, which is dropped
 # expect value: none
 
 # ---
@@ -141,7 +154,7 @@ t | main | show
 # expect value: [(Var "x")]
 
 # ---
-# 4. Rule 2: applied to the step's input.
+# 4. Rule 2: applied to the previous step's output.
 (import "mba")
 (def (h) size + 1)
 (parse "x + y") | main | (print size h (size + 1) rewrite)
@@ -165,7 +178,7 @@ t | main | show
 (import "mba")
 size + 1
 
-# expect error: size has no input here: the top level of the program starts with none; write its input, as in (size (main t)), or start from a value, as in t | main | size; (size t:term) num
+# expect error: size has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (size (main t)), or start from a value, as in t | main | size; (size t:term) num
 
 # ---
 (import "mba")
@@ -175,18 +188,18 @@ size + 1
 # expect value: (Var "x")
 
 # ---
-# 8. A call that leaves out more than its input gives the function value of the parameters
+# 8. A call that leaves out more than its last parameter gives the function value of the parameters
 # left (section 8).
 (import "mba")
 (parse "x") | (repeat 3)
 
-# expect value: function
+# expect value: ([term]->[term])->[term]
 
 # ---
 (def (add k n:num) n + k)
 3 | add
 
-# expect value: function
+# expect value: num->num
 
 # ---
 (import "mba")
@@ -196,7 +209,7 @@ size + 1
 # expect error: under needs parentheses: (under ...); (under k:num t:term) num
 
 # ---
-# 5. The implicit input of an expression: an element in filter, the list in if.
+# 5. What an expression reads: an element in filter, the list in if.
 (import "mba")
 t = ((parse "x + y") | (union id (parse "x")))
 (print (t | (filter (size <= 1)) | main | size))
@@ -213,26 +226,26 @@ t | main | (if (size > 1) (print "one term after main") id)
 t = ((parse "x + y") | (union id (parse "x")))
 t | (if (size > 1) empty id)
 
-# expect error: size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
-# 6. The top level starts with no input.
+# 6. The top level starts with no previous step's output.
 (print "hello")
 
 # expect stderr: hello
 
 # ---
-# A function alone with no input is its function value.
+# A function alone with no previous step's output is its function value.
 (import "mba")
 rewrite
 
-# expect value: function
+# expect value: [term]->[term]
 
 # ---
 (import "mba")
 mba.split_runs = (vars main) * 3
 
-# expect error: main has no input here: the top level of the program starts with none; write its input, as in (main t), or start from a value, as in t | main; (main l:[a]) a?
+# expect error: main has nothing to fill its last parameter here: the top level of the program starts with none; write it, as in (main t), or start from a value, as in t | main; (main l:[a]) a?
 
 # ---
 # 6. A statement goes on from the value the one before gave.
@@ -299,6 +312,7 @@ x = (1 | (add 1))
 (def (add k n:num) n + k)
 (parse "x") | (1 | (add 1))
 
+# expect warning: 1 | (add 1) does not read the previous step's output, which is dropped
 # expect value: 2
 
 # ---
@@ -312,6 +326,7 @@ x = (1 | (add 1))
 (parse "x") | ((1, 2) | (print "a"))
 
 # expect stderr: a
+# expect warning: (1, 2) | (print "a") does not read the previous step's output, which is dropped
 # expect value: (1, 2)
 
 # ---
@@ -319,6 +334,7 @@ x = (1 | (add 1))
 (parse "x") | ((1, 2) | (print "a")) | sum
 
 # expect stderr: a
+# expect warning: (1, 2) | (print "a") does not read the previous step's output, which is dropped
 # expect value: 3
 
 # ---
@@ -337,7 +353,7 @@ u | main | show
 
 # ---
 # 4. Rule 2 at the start of a pipeline in parentheses: a function that gives a number, on the
-# step's input, gives the value the next step takes.
+# previous step's output, gives the value the next step takes.
 (import "mba")
 (def (double n:num) n * 2)
 t = (parse "x + y")

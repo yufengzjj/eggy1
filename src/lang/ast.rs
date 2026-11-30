@@ -25,7 +25,7 @@ pub enum Pipe {
     Var(Slot),
     /// A function applied to its arguments in the order of its parameters; for a function
     /// that gives a number, the input written follows the arguments
-    /// (`(minimal g)`, `(size (main g))`; `builtins::Builtin::input_at`). Written without the
+    /// (`(minimal g)`, `(size (main g))`; `builtins::Builtin::last_at`). Written without the
     /// arguments it is a function value (`print`).
     App(Fun, Args),
     /// Each in turn on the elements of the one before (`a | b`), as a scope. Where the last
@@ -52,7 +52,7 @@ pub enum Pipe {
     Apply(std::sync::Arc<Apply>),
 }
 
-/// A function applied to the arguments written and, where `takes_input`, the step's input:
+/// A function applied to the arguments written and, where `takes_input`, the previous step's output:
 /// the parameters left (`holes`) make the function value the step gives; a function value
 /// applied so that none are left gives its result.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,8 +67,10 @@ pub struct Apply {
     pub takes_input: bool,
     /// What the function gives once every parameter is filled.
     pub result: Ty,
-    /// How the step's input is fed to it.
+    /// How the previous step's output is fed to it.
     pub feed: Cell,
+    /// What it gives by the check, its type variables those the check left.
+    pub checked: TyCell,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +88,11 @@ impl Apply {
     pub fn gives(&self) -> Ty {
         let left = self.holes.len() - usize::from(self.takes_input);
         Ty::function(&self.holes[..left].iter().map(|p| p.ty.clone()).collect::<Vec<_>>(), self.result.clone())
+    }
+
+    /// What it gives by the check, else as declared.
+    pub fn shown_ty(&self) -> Ty {
+        self.checked.get().unwrap_or_else(|| self.gives())
     }
 
     /// The function's name, for errors.
@@ -220,6 +227,40 @@ impl fmt::Debug for Cell {
     }
 }
 
+/// Where the check writes the type of a node: shared by the copies of the node.
+#[derive(Clone, Copy)]
+pub struct TyCell(&'static std::sync::RwLock<Option<Ty>>);
+
+impl TyCell {
+    pub fn get(self) -> Option<Ty> {
+        self.0.read().ok().and_then(|t| t.clone())
+    }
+
+    pub fn set(self, t: Ty) {
+        if let Ok(mut s) = self.0.write() {
+            *s = Some(t);
+        }
+    }
+}
+
+impl Default for TyCell {
+    fn default() -> TyCell {
+        TyCell(Box::leak(Box::new(std::sync::RwLock::new(None))))
+    }
+}
+
+impl PartialEq for TyCell {
+    fn eq(&self, _: &TyCell) -> bool {
+        true
+    }
+}
+
+impl fmt::Debug for TyCell {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{:?}", self.get())
+    }
+}
+
 /// The arguments of an application, and the cell of how it is fed.
 #[derive(Clone)]
 pub struct Args {
@@ -297,7 +338,6 @@ pub enum Holds {
     /// The value its binding gives, of the type the check gives that binding.
     Value,
     Fn(super::types::Ty),
-    Tuple(Box<super::types::Ty>),
 }
 
 impl Holds {
@@ -306,7 +346,6 @@ impl Holds {
         match self {
             Holds::Value => "a value".into(),
             Holds::Fn(t) => format!("a function {t}"),
-            Holds::Tuple(t) => format!("a tuple {t}"),
         }
     }
 }
@@ -325,7 +364,7 @@ impl Fun {
     /// after the arguments of a function that gives a number, or as the only one (`parse`).
     pub fn param_ty(&self, args: &[Pipe], i: usize) -> Option<&super::types::Ty> {
         match self {
-            Fun::Builtin(b) if b.input_at(args) == Some(i) => None,
+            Fun::Builtin(b) if b.last_at(args) == Some(i) => None,
             Fun::Builtin(b) | Fun::Op(_, b) => b.sig.params.get(i).or(b.sig.params.last()).map(|p| &p.ty),
             Fun::Def(c) => c.def.params.get(i).map(|p| &p.ty),
         }
@@ -377,7 +416,7 @@ impl Pipe {
     /// one element of a list.
     pub fn picks(&self) -> bool {
         match self {
-            Pipe::App(Fun::Builtin(b), _) => b.sig.input.as_ref().is_some_and(|i| i.ty.is_list()) && b.sig.result.is_opt(),
+            Pipe::App(Fun::Builtin(b), _) => b.sig.last.as_ref().is_some_and(|i| i.ty.is_list()) && b.sig.result.is_opt(),
             Pipe::Seq(ps) => ps.last().is_some_and(Pipe::picks),
             Pipe::App(Fun::Def(c), _) => c.def.picks(),
             _ => false,
@@ -469,23 +508,22 @@ pub(crate) fn op_of(p: &Pipe) -> Option<(Operator, &[Pipe])> {
 /// Whether `p` gives what it gives whatever its input: it starts with a value.
 pub fn starts_with_value(p: &Pipe) -> bool {
     match p {
-        Pipe::Var(Slot::Local(_, Holds::Value | Holds::Tuple(_))) | Pipe::Text(_) | Pipe::Num(_) => true,
-        Pipe::Index(t, _) => starts_with_value(t) && !value_ty(p).is_some_and(|t| t.is_function()),
+        Pipe::Var(Slot::Local(_, Holds::Value)) | Pipe::Text(_) | Pipe::Num(_) => true,
+        Pipe::Index(t, _) => starts_with_value(t),
         Pipe::Seq(ps) => ps.first().is_some_and(starts_with_value),
         Pipe::App(Fun::Def(c), _) => !c.def.step(),
-        Pipe::App(Fun::Builtin(b), _) => b.sig.from_text() || b.sig.input.is_none() && b.sig.params.is_empty() && !b.sig.gives_nothing(),
+        Pipe::App(Fun::Builtin(b), _) => b.sig.from_text() || b.sig.last.is_none() && b.sig.params.is_empty() && !b.sig.gives_nothing(),
         Pipe::Apply(a) => !a.takes_input,
         _ => false,
     }
 }
 
-/// The type of the value `p` gives where it is a tuple or a position of one: a tuple, a tuple
-/// variable, a call of a function that gives a tuple, `(index i t)` of a tuple, or a sequence
-/// that ends in one; `None` for anything else.
+/// The type of the value `p` gives where it is a tuple or a position of one by how it is
+/// written: a tuple, a call of a function that gives a tuple, `(index i t)` of such a tuple,
+/// or a sequence that ends in one; `None` for anything else, whose type the check gives.
 pub fn value_ty(p: &Pipe) -> Option<Ty> {
     match p {
         Pipe::Tuple(ps) => Some(Ty::Tuple(ps.iter().map(|(_, t)| t.clone()).collect())),
-        Pipe::Var(Slot::Local(_, Holds::Tuple(t))) => Some((**t).clone()),
         Pipe::Index(t, i) => value_ty(t)?.positions()?.get(*i).cloned(),
         Pipe::App(Fun::Def(c), _) => c.def.gives().cloned(),
         Pipe::App(Fun::Builtin(b), _) => b.sig.result.positions().map(|_| b.sig.result.clone()),
@@ -498,14 +536,14 @@ pub fn value_ty(p: &Pipe) -> Option<Ty> {
 /// the language.
 pub(crate) const INPUT: &str = "#input";
 
-/// The tuple of type `ty` the step is given, read.
-pub(crate) fn input_of(ty: Ty) -> Pipe {
-    Pipe::Var(Slot::Local(INPUT.into(), Holds::Tuple(Box::new(ty))))
+/// The tuple the step is given, read: a name, which a step reads as its input.
+pub(crate) fn input_of() -> Pipe {
+    Pipe::Name(INPUT.into())
 }
 
 /// Whether `p` reads the tuple the step is given (`input_of`).
 pub(crate) fn is_input(p: &Pipe) -> bool {
-    matches!(p, Pipe::Var(Slot::Local(n, Holds::Tuple(_))) if n == INPUT)
+    matches!(p, Pipe::Name(n) if n == INPUT)
 }
 
 /// Whether the step `p` gives no value of its own, passing on the one it is given: an
@@ -563,14 +601,14 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
                 }
             }
         }
-        Pipe::App(Fun::Builtin(b), args) if b.input_at(args).is_some_and(|k| !matches!(args[k], Pipe::Var(Slot::Local(_, Holds::Value))) && !args[k].picks()) => (format!("({})", piped(e).unwrap()), 7),
+        Pipe::App(Fun::Builtin(b), args) if piped(e).is_some() && b.last_at(args).is_some_and(|k| !matches!(args[k], Pipe::Var(Slot::Local(_, Holds::Value)))) => (format!("({})", piped(e).unwrap()), 7),
         Pipe::App(Fun::Builtin(b), args) if args.is_empty() => (b.shown(), 7),
         Pipe::App(Fun::Builtin(b), args) => (form(&b.shown(), &args.iter().map(|a| if let Pipe::Name(n) = a { n.clone() } else { show_expr(a, 1) }).collect::<Vec<_>>()), 7),
         Pipe::Var(Slot::Global(i)) => (var(*i).shown(), 7),
         Pipe::Var(Slot::Param(_, n, _)) => (n.clone(), 7),
         p @ Pipe::Seq(_) if let Some(s) = input_written(p) => (s, 7),
         Pipe::Seq(ps) => match &ps[..] {
-            [Pipe::Var(Slot::Local(r, Holds::Value)), f] if matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.input.as_ref().is_some_and(|i| i.ty.is_list())) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) => {
+            [Pipe::Var(Slot::Local(r, Holds::Value)), f] if matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.last.as_ref().is_some_and(|i| i.ty.is_list())) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) => {
                 let s = show_expr(f, 7);
                 let inner = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or(&s);
                 (format!("({inner} {r})"), 7)
@@ -596,7 +634,7 @@ pub(crate) fn piped(e: &Pipe) -> Option<String> {
             Some(format!("{steps} | {}", show_expr(last, 1)))
         }
         Pipe::App(f @ Fun::Builtin(b), args) => {
-            let k = b.input_at(args).filter(|k| !args[*k].picks())?;
+            let k = b.last_at(args).filter(|k| !args[*k].picks() && !super::check::reads_beside(&args[..*k], &b.sig.params))?;
             Some(format!("{} | {}", show(&args[k]), show_expr(&Pipe::App(f.clone(), args[..k].into()), 1)))
         }
         _ => None,
@@ -675,7 +713,7 @@ pub fn show(p: &Pipe) -> String {
     match p {
         Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(&b.shown(), &args.iter().map(|a| if let Pipe::Text(t) = a { quoted(t) } else { show_expr(a, 7) }).collect::<Vec<_>>()),
         Pipe::App(Fun::Builtin(b), args) if !b.sig.is_number() => {
-            let shown: Vec<String> = args.iter().enumerate().map(|(i, a)| if b.sig.param(i).ty.is_step() { arg_stage(a) } else { show_fixed(a) }).collect();
+            let shown: Vec<String> = args.iter().enumerate().map(|(i, a)| if b.sig.param(i).is_some_and(|p| p.ty.is_step()) { arg_stage(a) } else { show_fixed(a) }).collect();
             if shown.is_empty() { b.shown() } else { form(&b.shown(), &shown) }
         }
         p if let Some(s) = input_written(p) => s,
@@ -691,10 +729,16 @@ pub fn show(p: &Pipe) -> String {
         Pipe::Index(q, i) if is_input(q) => format!("({} {i})", super::names::shown("tuple", "index")),
         Pipe::Index(q, i) => format!("({} {i} {})", super::names::shown("tuple", "index"), show_tuple_input(q)),
         Pipe::Unpack(slots, q) => {
-            let names: Vec<&str> = slots.iter().map(|x| if let Slot::Local(n, _) = x { n.as_str() } else { unreachable!("a tuple binds local variables") }).collect();
+            let names: Vec<String> = slots
+                .iter()
+                .map(|x| match x {
+                    Slot::Local(n, Holds::Fn(t)) => format!("{n}:{t}"),
+                    Slot::Local(n, _) => n.clone(),
+                    x => format!("{x:?}"),
+                })
+                .collect();
             format!("({}) = {}", names.join(", "), show_tuple_input(q))
         }
-        Pipe::Bind(Slot::Local(n, Holds::Tuple(_)), q) => format!("{n} = {}", show_tuple_input(q)),
         Pipe::App(Fun::Def(c), args) => {
             let all: Vec<String> = args.iter().zip(&c.def.params).map(|(a, p)| show_call_arg(a, p)).chain(args.get(c.def.params.len()).map(stage)).collect();
             if all.is_empty() { c.def.shown() } else { form(&c.def.shown(), &all) }
@@ -784,7 +828,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
         }
         Pipe::Seq(ps) => format!("({})", pretty_at(&ps[0], indent + 1)),
         Pipe::App(Fun::Builtin(b), args) if b.sig.params.iter().any(|q| q.ty.is_step()) => {
-            let step = |i: usize| b.sig.param(i).ty.is_step();
+            let step = |i: usize| b.sig.param(i).is_some_and(|p| p.ty.is_step());
             let fixed = args.iter().enumerate().filter(|(i, _)| !step(*i)).map(|(_, a)| show_fixed(a)).collect();
             let ps = args.iter().enumerate().filter(|(i, _)| step(*i)).map(|(_, a)| a).collect();
             nested(&b.shown(), fixed, ps)

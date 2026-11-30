@@ -37,7 +37,7 @@ mba.keep = "a"
 # expect error: mba.keep = "a": mba.keep is a variable that holds a number, so it cannot hold a text: "a" gives a text
 
 # ---
-# A text parameter is parse's input, as an argument or as the value of the step before.
+# A text parameter is parse's last parameter, as an argument or as the value of the step before.
 (import "mba")
 (def (p1 s:text) s | parse)
 (def (p2 s:text) (parse s))
@@ -68,7 +68,7 @@ q | parse | (shown main) | parse | (assert 1 q) | (tag q id) | main | show
 # expect error: message
 
 # ---
-# A def that gives a text from its input, and texts in tuples.
+# A def that gives a text from its last parameter, and texts in tuples.
 (import "mba")
 (def (shown g) g | main | show)
 (def (both s:text) (s, (parse s)))

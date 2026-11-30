@@ -55,7 +55,7 @@
 (import "mba")
 (def (f r) r | (tag r id))
 
-# expect error: def (f r): tag takes g:[term]; its input here is a text: (tag n:text p:[term]->[term] g:[term]) [term]
+# expect error: def (f r): tag takes g:[term]; here it gets a text: (tag n:text p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")

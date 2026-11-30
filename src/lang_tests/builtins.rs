@@ -38,8 +38,8 @@ fn declarations() {
     for (bad, msg) in [
         ("(extern (x g:[term]) [term])", "no description"),
         ("# a\n(extern (x g:[term]) [term])\n# b\n(extern (x g:[term]) [term])", "declared twice"),
-        ("# a\n(extern (x p:[term]->[term]) [term])", "the input p:[term]->[term] is a value"),
-        ("# a\n(extern (x t:term g:[term]) [term])", "only the input"),
+        ("# a\n(extern (x p:[term]->[term]) [term])", "the last parameter p:[term]->[term] is a value"),
+        ("# a\n(extern (x t:term g:[term]) [term])", "only the last parameter"),
         ("# a\n(extern (x n:num... g:[term]) [term])", "only functions that give lists and any take"),
         ("# a\n(extern @eq (x g:[term]) [term])", "@eq is for a declaration with type variables"),
         ("# a\n(extern (x g:[a]) a??)", "a?? is written a?"),
@@ -51,7 +51,7 @@ fn declarations() {
         ("# a
 (extern @timed (+ a:num b:num) num)", "an operator takes"),
         ("# a\n(extern @pipe (x g:[term]) [term])", "unknown attribute"),
-        ("# a\n(extern (x g:[term]))", "a function without a result has no input"),
+        ("# a\n(extern (x g:[term]))", "a function without a result has no last parameter for the previous step's output"),
         ("# a
 (extern (+ a:num g:[term]) num)", "an operator takes"),
         ("# a
@@ -118,7 +118,7 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     let alternative = |n: &str| linear_mba::ALTERNATIVES.iter().any(|(a, _)| *a == n);
     for (n, _) in linear_mba::TERM_PASSES {
         let s = &builtin(n).unwrap().sig;
-        assert!(s.input.as_ref().is_some_and(|i| i.ty == Ty::parse("term").unwrap()), "{}: a pass over one term takes a term", s.decl());
+        assert!(s.last.as_ref().is_some_and(|i| i.ty == Ty::parse("term").unwrap()), "{}: a pass over one term takes a term", s.decl());
         assert_eq!(s.result, Ty::parse(if alternative(n) { "term?" } else { "term" }).unwrap(), "{}: an alternative gives term?, any other pass term", s.decl());
     }
 }

@@ -27,4 +27,6 @@ r5 = (d | (if (time_limit && prove_minimal) empty (union id)))
 # expect stderr: (if !extra empty): []
 # expect stderr: (if rerun_input empty): [(x - y)]
 # expect stderr: inf holds: []
+# expect warning: ok does not read the previous step's output, which is dropped
+# expect warning: d does not read the previous step's output, which is dropped
 # expect value: (Sub (Var "x") (Var "y"))

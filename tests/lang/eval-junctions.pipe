@@ -25,6 +25,7 @@ l = (sub | (union id rewrite))
 (print (l | low) (l | h) (sub | k) (l | main | k) (l | main | low) (l | empty | main | low))
 
 # expect stderr: [((x | y) - (x & y)), (x ^ y)] [(x ^ y), (x ^ y)] [((x | y) - (x & y))] [((x | y) - (x & y))] ((x | y) - (x & y)) none
+# expect warning: empty does not read the previous step's output, which is dropped
 
 # ---
 # The type of a value fixed only by its uses does not depend on their order: g is a list in
@@ -80,7 +81,7 @@ sub = (parse "(x | y) - (x & y)")
 (import "mba")
 (parse "x") | empty | main | (if (size > 3) rewrite (union id))
 
-# expect error: size is none: its input is an empty list
+# expect error: size is none: it was given the element of an empty list
 
 # ---
 # The core's functions on a list of lists: their type variables take the list type. The list
@@ -107,7 +108,7 @@ ll | (union id id) | (filter (all 1)) | distinct
 (def (pairs l:[[term]]) l)
 (parse "x") | (union id) | pairs
 
-# expect error: pairs takes l:[[term]]; its input here is a list: (pairs l:[[term]]) [[term]]
+# expect error: pairs takes l:[[term]]; here it gets a list: (pairs l:[[term]]) [[term]]
 
 # ---
 # A list whose element type nothing else fixes takes the list a later step takes as it is.

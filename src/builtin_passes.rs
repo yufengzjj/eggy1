@@ -569,7 +569,7 @@ impl<'a> Fns<'a> {
 
     fn named(sig: &Sig, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Compiled, name: Cow<'a, str>) -> Fns<'a> {
         let mut subs = [None, None];
-        let fns = args.iter().enumerate().filter(|(i, _)| sig.param(*i).ty.is_step());
+        let fns = args.iter().enumerate().filter(|(i, _)| sig.param(*i).is_some_and(|p| p.ty.is_step()));
         for (s, (_, a)) in subs.iter_mut().zip(fns) {
             *s = Some(Sub::new(a, lex, passes));
         }

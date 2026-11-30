@@ -25,7 +25,7 @@
 (print f)
 
 # expect stderr: (f a:[term] p:[term]->[term] g:[term]) [term]
-# expect warning: f: a | id does not use its input; the value of the step before is dropped
+# expect warning: f: a | id does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
@@ -45,7 +45,7 @@
 # A list type is written [term]; group is no type.
 (def (f g:group) g)
 
-# expect error: unknown type group of parameter g; known: num term [term] text, tuples (A, B) and A->B as in term->num
+# expect error: unknown type group of parameter g; known: num text term, [X], X?, (A, B) and A->B
 
 # ---
 (def (f g:[num]) g)
@@ -56,3 +56,22 @@
 (def (f g:[term) g)
 
 # expect error: expected ] after a list type, found )
+
+# ---
+# A parameter may be written X?.
+(import "mba")
+(def (f x:term?) x | (if (size > 1) id id))
+(def (f2 x:num?) x + 1)
+(def (f3 n:num x:term?) (same x (parse "y")) + n)
+(print f f2 f3)
+(print (f2 3) ((parse "y") | main | (f3 1)) ((parse "y + z") | main | f))
+(parse "a + b") | main | lowbits | size | f2
+
+# expect stderr: (f x:term?) term? (f2 x:num?) num (f3 n:num x:term?) num
+# expect stderr: 4 2 (y + z)
+# expect value: 4
+
+# ---
+(def (f x:any) x)
+
+# expect error: type any of parameter x: any is the type of the values print writes; known: num text term, [X], X?, (A, B) and A->B

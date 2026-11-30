@@ -38,7 +38,7 @@ impl<'a> Elab<'a> {
         let p = &mut self.params[i];
         p.uses += 1;
         match &p.ty {
-            Some(t) if *t == ty || matches!(t, Ty::Fn(..)) && t.fits(&ty) => Ok(()),
+            Some(t) if *t == ty || matches!(t, Ty::Opt(e) if **e == ty) || matches!(t, Ty::Fn(..)) && t.fits(&ty) => Ok(()),
             Some(t) if t.is_value() && ty.is_value() => Ok(()),
             Some(t) if p.annotated && matches!(t, Ty::Fn(..)) && !t.is_pipe() => Err(format!("parameter {n}:{t} is used where {ty} is wanted")),
             Some(t) if t.what() == ty.what() || matches!(t, Ty::Fn(..)) && !t.is_pipe() => Err(format!("parameter {n} is used as {t} and as {ty}")),
@@ -92,12 +92,12 @@ pub(crate) struct Own {
     pub(crate) result: Ty,
 }
 
-/// What a junction is: a value fed to a function's input (`Input`: every row of the table), a
+/// What a junction is: a value fed to a function's last parameter (`Last`: every row of the table), a
 /// result or an argument made the value a parameter takes (`Arg`: as it is or the list of
 /// it), or a value read where a number is (`Number`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rule {
-    Input,
+    Last,
     Arg,
     Number,
 }
@@ -136,6 +136,66 @@ pub(crate) const fn only(fs: &[Feed]) -> u8 {
 /// The message of a junction that is an error, made where it is decided from the value and
 /// the parameter; `None` where its failure is no error.
 type Why<'a> = Box<dyn Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String> + 'a>;
+
+/// What a use of a tuple does with a position: takes its type (`(tuple.index i t)`, a new
+/// variable of `(a, b) = t`), binds a variable that holds a type already again to it, or binds
+/// a function variable of a type written to it.
+pub(crate) enum Take {
+    Same(Ty),
+    New(Ty),
+    Again(String, Ty),
+    Fn(String, Ty),
+}
+
+/// How a use of a tuple is written, for its errors.
+pub(crate) enum Form<'a> {
+    /// `(tuple.index i t)`.
+    Index(usize),
+    /// The variables `(a, b) = t` binds.
+    Unpack(&'a [super::ast::Slot]),
+}
+
+/// A use of the value `of`, of type `ty`, as a tuple of `arity` positions (any number for
+/// `None`), each of `takes` done once the type is known.
+pub(crate) struct TupleUse<'a> {
+    pub(crate) ty: Ty,
+    pub(crate) arity: Option<usize>,
+    pub(crate) takes: Vec<(usize, Take)>,
+    pub(crate) form: Form<'a>,
+    pub(crate) of: &'a super::ast::Pipe,
+}
+
+impl TupleUse<'_> {
+    /// The use as written: `(tuple.index i t)`, or `(a, b)`, the name at `typed` with the type
+    /// written.
+    fn shown(&self, typed: Option<(usize, &Ty)>) -> String {
+        match self.form {
+            Form::Index(i) if super::ast::is_input(self.of) => format!("({} {i})", super::names::shown("tuple", "index")),
+            Form::Index(i) => format!("({} {i} {})", super::names::shown("tuple", "index"), self.of_shown()),
+            Form::Unpack(slots) => {
+                let names: Vec<String> = slots
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| match (x, typed) {
+                        (super::ast::Slot::Local(n, _), Some((k, t))) if k == i => format!("{n}:{t}"),
+                        (super::ast::Slot::Local(n, super::ast::Holds::Fn(t)), _) => format!("{n}:{t}"),
+                        (super::ast::Slot::Local(n, _), _) => n.clone(),
+                        _ => String::new(),
+                    })
+                    .collect();
+                format!("({})", names.join(", "))
+            }
+        }
+    }
+
+    /// The value read as a tuple, as written.
+    fn of_shown(&self) -> String {
+        match super::ast::is_input(self.of) {
+            true => "the previous step's output".into(),
+            false => super::ast::show_tuple_input(self.of),
+        }
+    }
+}
 
 /// A junction waiting for a variable its rule depends on: the value `g` fed to `p`, the
 /// function giving `r`, and `gives`, the variable the step's type was given meanwhile.
@@ -183,11 +243,19 @@ pub(crate) struct Infer<'a> {
     /// The variables an `@eq` call needs values of that compare: the function and the type of
     /// its input, for the error.
     eq_calls: Vec<(u32, &'a str, Ty)>,
+    /// The nodes whose types the run reads, and their types.
+    pub(crate) checked: Vec<(super::ast::TyCell, Ty)>,
+    /// The local variables bound again while the type they hold is unknown: the name, the
+    /// type held, the new one and the step that gives it. The new type must be the one held
+    /// once that is known, by the binding before and the uses, as where it is known already.
+    rebinds: Vec<(String, Ty, Ty, String)>,
+    /// The uses of a value as a tuple whose type is not known yet.
+    tuples: Vec<TupleUse<'a>>,
 }
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: &[], values: Vec::new(), locals: Vec::new(), own: None, out: Feed::Whole, eq_calls: Vec::new() }
+        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: &[], values: Vec::new(), locals: Vec::new(), own: None, out: Feed::Whole, eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new() }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -381,7 +449,7 @@ impl<'a> Infer<'a> {
         if let Ty::Any = gt {
             return Outcome::Fed(Feed::Whole, r.clone());
         }
-        let input = rule == Rule::Input;
+        let input = rule == Rule::Last;
         match (&gt, p) {
             (Ty::Var(_), _) => Outcome::Wait,
             (Ty::Opt(e), Ty::List(pe)) => {
@@ -514,7 +582,7 @@ impl<'a> Infer<'a> {
     /// the value the call is made on, before row 4 or 5 makes it the list of it.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn junction(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty, at: At, allow: u8, reads: Option<&Ty>, why: impl Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String> + 'a) -> Result<Ty, String> {
-        if (!self.waiting.is_empty() || !self.same.is_empty()) && self.trail.len() != self.settled {
+        if (!self.waiting.is_empty() || !self.same.is_empty() || !self.rebinds.is_empty() || !self.tuples.is_empty()) && self.trail.len() != self.settled {
             self.settle()?;
         }
         match self.decide(rule, g, p, r) {
@@ -605,8 +673,145 @@ impl<'a> Infer<'a> {
         Ok(())
     }
 
+    /// Records that the local variable `n` of type `had` is bound again to a value of type
+    /// `t`, which `from` gives: an error where the two cannot be one type.
+    pub(crate) fn rebind(&mut self, n: &str, had: &Ty, t: &Ty, from: &dyn Fn() -> String) -> Result<(), String> {
+        match self.top(had) {
+            Ty::Var(_) => {
+                self.rebinds.push((n.to_string(), had.clone(), t.clone(), from()));
+                Ok(())
+            }
+            _ => self.rebound(n, had, t, from),
+        }
+    }
+
+    fn rebound(&mut self, n: &str, had: &Ty, t: &Ty, from: &dyn Fn() -> String) -> Result<(), String> {
+        match self.same_type(had, t) {
+            true => Ok(()),
+            false => {
+                let (had, t) = (self.zonk(had), self.zonk(t));
+                Err(format!("{n} holds {had}, so it cannot be bound to {t}: {} gives {t}", from()))
+            }
+        }
+    }
+
+    /// Makes the types of the variables bound again one where the type held is known, or,
+    /// with `all`, every one.
+    fn rebind_known(&mut self, all: bool) -> Result<(), String> {
+        let mut i = 0;
+        while i < self.rebinds.len() {
+            let (_, had, _, _) = &self.rebinds[i];
+            if !all && matches!(self.top(had), Ty::Var(_)) {
+                i += 1;
+                continue;
+            }
+            let (n, had, t, from) = self.rebinds.remove(i);
+            self.rebound(&n, &had, &t, &|| from.clone())?;
+            i = 0;
+        }
+        Ok(())
+    }
+
+    /// The use `u` of a value as a tuple: done now where its type is known, else once it is.
+    pub(crate) fn tuple_use(&mut self, u: TupleUse<'a>) -> Result<(), String> {
+        match self.top(&u.ty) {
+            Ty::Var(_) => {
+                self.tuples.push(u);
+                Ok(())
+            }
+            _ => self.use_tuple(u),
+        }
+    }
+
+    fn use_tuple(&mut self, u: TupleUse<'a>) -> Result<(), String> {
+        let t = self.resolve(&u.ty);
+        let Some(ts) = t.positions().map(<[Ty]>::to_vec) else {
+            let t = self.zonk(&t);
+            return Err(match &u.form {
+                Form::Index(_) => format!("tuple.index takes a tuple: (tuple.index i t); {} is {t}", u.of_shown()),
+                Form::Unpack(_) => {
+                    let lhs = u.shown(None);
+                    format!("{lhs} = ... takes a tuple, as in {lhs} = (1, t), a variable that holds one or a call of a function that gives one; {} is {t}", u.of_shown())
+                }
+            });
+        };
+        if let (Some(n), Form::Unpack(_)) = (u.arity, &u.form)
+            && n != ts.len()
+        {
+            let of = u.of_shown();
+            return Err(format!("{} = {of} binds {n} names, but {of} is {}, which has {} positions", u.shown(None), self.zonk(&t), ts.len()));
+        }
+        for (i, take) in &u.takes {
+            let Some(p) = ts.get(*i) else {
+                return Err(format!("{} is out of range: {} has positions 0 to {}", u.shown(None), self.zonk(&t), ts.len() - 1));
+            };
+            let from = || format!("position {i} of {}", u.of_shown());
+            match take {
+                Take::Same(v) => {
+                    if !self.unify(v, p) {
+                        return Err(format!("{} gives {}, which is not {}", from(), self.zonk(p), self.zonk(v)));
+                    }
+                }
+                Take::New(v) => {
+                    if let (Ty::Fn(..), Form::Unpack(_)) = (self.resolve(p), &u.form) {
+                        let t = self.zonk(p);
+                        return Err(format!("{} gives {t}, a function value: a variable holds one where its type is written, as in {} = {}", from(), u.shown(Some((*i, &t))), u.of_shown()));
+                    }
+                    self.unify(v, p);
+                }
+                Take::Again(n, had) => self.rebind(n, had, p, &from)?,
+                Take::Fn(n, f) => {
+                    if !self.fn_fits(p, f) {
+                        return Err(format!("{n} holds {f}; {} gives {}", from(), self.zonk(p)));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Does the uses of tuples whose types are now known, or, with `all`, reports the first
+    /// whose type stays unknown.
+    fn tuples_known(&mut self, all: bool) -> Result<(), String> {
+        let mut i = 0;
+        while i < self.tuples.len() {
+            if matches!(self.top(&self.tuples[i].ty), Ty::Var(_)) {
+                if all {
+                    let u = &self.tuples[i];
+                    let form = match &u.form {
+                        Form::Index(_) => u.shown(None),
+                        Form::Unpack(_) => format!("{} = {}", u.shown(None), u.of_shown()),
+                    };
+                    let at = self.resolve(&u.ty);
+                    let param = self.params.iter().position(|t| self.resolve(t) == at).map(|k| &self.names[k]);
+                    let write = param.map_or_else(|| "write the type of the value it reads".to_string(), |n| format!("write {n}:TYPE, as in {n}:(num, num)"));
+                    return Err(format!("{form} reads a tuple whose positions nothing tells: {write}"));
+                }
+                i += 1;
+                continue;
+            }
+            let u = self.tuples.remove(i);
+            self.use_tuple(u)?;
+            i = 0;
+        }
+        Ok(())
+    }
+
+    /// An error for a value variable that holds a function value, which only a variable with
+    /// its type written holds.
+    fn no_fn_values(&self) -> Result<(), String> {
+        for (n, t) in &self.locals {
+            if let t @ Ty::Fn(..) = self.zonk(t) {
+                return Err(format!("{n} holds {t}, a function value: a variable holds one where its type is written, as in {n}:{t} = ..."));
+            }
+        }
+        Ok(())
+    }
+
     /// Decides the waiting junctions whose variables are now bound, until none is.
     pub(crate) fn settle(&mut self) -> Result<(), String> {
+        self.tuples_known(false)?;
+        self.rebind_known(false)?;
         self.equate(false)?;
         let mut i = 0;
         while i < self.waiting.len() {
@@ -655,12 +860,27 @@ impl<'a> Infer<'a> {
         loop {
             self.settle()?;
             if self.waiting.is_empty() {
-                return self.equate(true);
+                if !self.tuples.is_empty() {
+                    return self.tuples_known(true);
+                }
+                if self.rebinds.is_empty() {
+                    self.equate(true)?;
+                    return self.no_fn_values();
+                }
+                self.rebind_known(true)?;
+                continue;
             }
             let mut given: Vec<(usize, u32)> = Vec::new();
             for (i, w) in self.waiting.iter().enumerate() {
                 for t in [Some(&w.gives), w.reads.as_ref(), Some(&w.p)].into_iter().flatten() {
                     self.each_var(t, &mut |k| given.push((i, k)));
+                }
+            }
+            for u in &self.tuples {
+                for (_, take) in &u.takes {
+                    if let Take::Same(v) | Take::New(v) = take {
+                        self.each_var(v, &mut |k| given.push((usize::MAX, k)));
+                    }
                 }
             }
             let needs: Vec<(Ty, Option<Ty>)> = self.waiting.iter().map(|j| self.assumed(j.rule, &j.g, &j.p)).collect();
@@ -728,10 +948,13 @@ impl<'a> Infer<'a> {
     }
 
     /// Whether a function value of type `have` goes where `want` is taken: the values `want`
-    /// takes fed to it as a junction feeds them give what `want` gives.
+    /// takes fed to it as a junction feeds them give what `want` gives, made the value it
+    /// takes as an argument is; a none is no value of a type without one, so `S?` goes where
+    /// `S?` or a list is taken, not `S`.
     pub(crate) fn fn_fits(&mut self, have: &Ty, want: &Ty) -> bool {
         self.attempt(|cx| match (cx.resolve(have), cx.resolve(want)) {
-            (Ty::Fn(p, r), Ty::Fn(w, v)) => match cx.decide_now(Rule::Input, &w, &p, &r) {
+            (Ty::Fn(p, r), Ty::Fn(w, v)) => match cx.decide_now(Rule::Last, &w, &p, &r) {
+                Outcome::Fed(_, t) if cx.resolve(&t).is_opt() && !matches!(cx.resolve(&v), Ty::Opt(_) | Ty::List(_) | Ty::Var(_)) => false,
                 Outcome::Fed(_, t) => matches!(cx.decide_now(Rule::Arg, &t, &v, &v), Outcome::Fed(..)),
                 _ => false,
             },
@@ -741,7 +964,7 @@ impl<'a> Infer<'a> {
 
     /// Whether a value of type `g` can be fed to an input of type `p`.
     pub(crate) fn feeds(&mut self, g: &Ty, p: &Ty) -> bool {
-        matches!(self.decide_now(Rule::Input, g, p, &Ty::Nothing), Outcome::Fed(..))
+        matches!(self.decide_now(Rule::Last, g, p, &Ty::Nothing), Outcome::Fed(..))
     }
 
     /// The signature `s` with fresh variables for its type variables; `s` itself without any.
@@ -780,6 +1003,13 @@ impl<'a> Infer<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Writes the types of the nodes the run reads (`checked`), as the check leaves them.
+    pub(crate) fn write_checked(&self) {
+        for (c, t) in &self.checked {
+            c.set(self.zonk(t));
+        }
     }
 
     /// Whether the variable `k` is one an `@eq` call needs values of that compare.
@@ -847,8 +1077,8 @@ impl<'s> Inst<'s> {
         self.ty(&self.sig.result)
     }
 
-    pub(crate) fn input(&self) -> Option<Cow<'_, Ty>> {
-        self.sig.input.as_ref().map(|i| self.ty(&i.ty))
+    pub(crate) fn last(&self) -> Option<Cow<'_, Ty>> {
+        self.sig.last.as_ref().map(|i| self.ty(&i.ty))
     }
 }
 

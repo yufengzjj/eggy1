@@ -9,7 +9,7 @@
 - **作用域**有三种：序列（`a | b | ...`，包括分组 `( ... )`）、`scope`、每条管线的一次运行。其他形式（`if`、`retry`、`union`、`best`……）不是作用域：`(if C (split_runs = 1) id)` 的绑定落在 `if` 所在的序列里，`(if C (split_runs = 1 | p) id)` 的绑定只在那条分组序列里。`@inline` 函数的函数体接在调用处的序列里，不是作用域（《[函数定义](functions.md)》 第 4 节）。
 - "往上"沿调用链走（动态作用域）：`semi_leaves = 2 | polish` 里，`polish` 读到 2，除非它自己在内层再赋值。
 - 赋值是没有值的步骤，原样传下收到的值（《[求值](evaluation.md)》 第 2 节），所以可以写在序列的任何位置。
-- 赋值右边在执行到这一步时求值，读的是当时的输入。
+- 赋值右边在执行到这一步时求值，里面没写最后一个参数的调用由当时上一步的输出填入。
 
 普通变量是**最内层的绑定起作用**。预算和时限是**链上所有绑定都起作用**：
 
@@ -26,7 +26,7 @@
 ## 3. 时限
 
 - `time_limit`（模块 `time` 的变量，`src/lang/core/time.pipe` 定义为 `inf`）存截止时刻，单位是内置函数 `(clock)` 的毫秒（进程开始以来的毫秒数）：`time_limit = clock + 2000` 是从此刻起 2000 ms，`time_limit = 0` 是已经过去的截止时刻，`time_limit = inf` 是不限。读它得到截止时刻本身，剩下的毫秒数写 `time_limit - clock`。作用域里的绑定不晚于外层的（第 1 节）。
-- 过了截止时刻，调用带 `@timed` 的函数时跳过这次调用，原样返回输入（取元组的函数返回它取的元组，《[元组](tuples.md)》 第 4 节），所以任何时候停下来结果都正确；不带 `@timed` 的函数照常执行。只看这个属性，内置函数（`extern`）和 `def`（`@inline` 的也一样）都是：`(def @timed (f g:[term]) ...)` 整个跳过，不带它的 `def` 运行函数体，函数体的各步按各自的属性跳过。带 `@timed` 的是计算列表的内置函数：单项 pass、alternative、polish pass、`prepass`、`polish`、`egglog`、`take_minimal`、`reprint`，以及高阶函数 `best`、`first`、`if`、`retry`、`scope`、`regions`、`again`、`tag`、`origin`；`mba.pipe` 里是 `cand`。不带的有序列、`union`、`used`、`label`、`filter`、`id`、`empty`、`within`、`pre_done`、`assert`、`print`、`parse`、`show`、`settle`、`index`（和序言的 `main`）、数值函数和运算符；`mba.pipe` 的 `pipeline`、`simplify`、`smallest_first` 也不带（它们的各步各自跳过），所以 `time_limit = 0` 之后 `simplify` 照常给出输入并记下截断，`smallest_first` 照常把记下的最小的项放到前面。赋值不是函数调用，照常执行。所以局部变量照常可用，时限所在的作用域结束后，外面的步骤接着运行。每次跳过都计数，并计入 `time_limit/skipped`。
+- 过了截止时刻，调用带 `@timed` 的函数时跳过这次调用，原样返回最后一个参数的值（取元组的函数返回它取的元组，《[元组](tuples.md)》 第 4 节），所以任何时候停下来结果都正确；不带 `@timed` 的函数照常执行。只看这个属性，内置函数（`extern`）和 `def`（`@inline` 的也一样）都是：`(def @timed (f g:[term]) ...)` 整个跳过，不带它的 `def` 运行函数体，函数体的各步按各自的属性跳过。带 `@timed` 的是计算列表的内置函数：单项 pass、alternative、polish pass、`prepass`、`polish`、`egglog`、`take_minimal`、`reprint`，以及高阶函数 `best`、`first`、`if`、`retry`、`scope`、`regions`、`again`、`tag`、`origin`；`mba.pipe` 里是 `cand`。不带的有序列、`union`、`used`、`label`、`filter`、`id`、`empty`、`within`、`pre_done`、`assert`、`print`、`parse`、`show`、`settle`、`index`（和序言的 `main`）、数值函数和运算符；`mba.pipe` 的 `pipeline`、`simplify`、`smallest_first` 也不带（它们的各步各自跳过），所以 `time_limit = 0` 之后 `simplify` 照常给出 `g` 并记下截断，`smallest_first` 照常把记下的最小的项放到前面。赋值不是函数调用，照常执行。所以局部变量照常可用，时限所在的作用域结束后，外面的步骤接着运行。每次跳过都计数，并计入 `time_limit/skipped`。
 - 时限只在步骤之间检查，打断不了正在运行的单个步骤（一轮 egglog、一次大的 `poly_mba` 展开）。一轮 egglog 开始前，按上一轮用的时间估计：估计会超过截止时刻就跳过。
 - 一次运行里因时限跳过了几步是运行的结果（`lang::run`、`lang::execute` 返回的 `skipped`），不是语言里能读的值；算不算截断由调用方定：`eggy1` 有跳过时打印提示，bench 把有跳过、没解出的用例记作 `cut`。
 - 截断时得到的结果不进缓存。
@@ -35,7 +35,7 @@
 a | time_limit = clock + 1000 | b | time_limit = inf | c     # 只限 b
 a | (time_limit = clock + 1000 | b) | c                     # 同上
 a | time_limit = clock + 1000 | b | c                       # b、c 共用 1000 ms
-a | (if ((size main) > 100) (time_limit = clock + 200) id) | b | c   # 输入大时 b、c 共用 200 ms
+a | (if ((size main) > 100) (time_limit = clock + 200) id) | b | c   # 上一步的输出大时 b、c 共用 200 ms
 ```
 
 ## 4. 开关
@@ -44,22 +44,21 @@ a | (if ((size main) > 100) (time_limit = clock + 200) id) | b | c   # 输入大
 
 ```
 (use_wide_blocks = 0 | rebuild_main)                       # 只在这条分组序列里关掉 wide_blocks
-use_poly_mba = use_poly_mba && (mul main) > 0                 # 按输入关掉，已经关掉的仍然关着
+use_poly_mba = use_poly_mba && (mul main) > 0                 # 按上一步输出的形状关掉，已经关掉的仍然关着
 ```
 
 命令行的 `off=a,b`、`off+=`、`off-=` 只是写出这些赋值的简写（《[命令行和 --passes](../cli.md)》 第 3 节）。
 
 ## 5. 局部变量
 
-给一个不是全局变量（《[化简库的变量](../lang-lib/variables.md)》）的名字赋值，就在本次运行里新建一个**局部变量**。局部变量有三种，由右边定（第 6 节），不由名字或右边的写法定：
+给一个不是全局变量（《[化简库的变量](../lang-lib/variables.md)》）的名字赋值，就在本次运行里新建一个**局部变量**。局部变量有两种，由左边写没写类型定（第 6 节），不由名字或右边的写法定：
 
 - **值变量**存右边给出的值，它的类型是检查时右边的类型，同一条规则对所有的类型：`n = ((size main) * 2)` 是 `num`，`ns = (t | size)`（`t` 是列表）是 `[num]`，`x = main` 是元素 `term?`，`s = (main | show)` 是 `text`，`u = (f 3)`（`f` 给出元组）是元组。
-- **函数变量**存函数值，要写类型：`f:term->num = size`（《[函数定义](functions.md)》 第 8 节）。右边是函数值而左边没写类型时报错（`... gives term->num, a function value: a variable holds one where its type is written`）。
-- **元组变量**：右边写出来就是元组（元组、给出元组的函数的调用、元组的位置）时，各位置的类型在读的时候就要用（位置是函数时按函数读，《[元组](tuples.md)》 第 3 节）；规则同值变量。
+- **函数变量**存函数值，要写类型：`f:term->num = size`、`(h:term->num, k) = fs`（《[函数定义](functions.md)》 第 8 节，《[元组](tuples.md)》 第 3 节）。右边是函数值而左边没写类型时报错（`... gives term->num, a function value: a variable holds one where its type is written`），检查给出的类型是函数时也一样。
 
-**一个变量只有一种类型**，运行前就定下：再绑定时右边要给出同一类型的值，否则报 `n holds num?, so it cannot be bound to [term]: rewrite gives [term]`（`t = empty | ... | t = id` 可以：`[a]` 和 `[term]` 是同一类型）；值变量、函数变量、元组变量之间也不能互换（`f is a function variable, so it cannot hold the value 3 gives`）。不能和全局变量、函数、`def` 名或参数同名，所以遮不住全局变量。
+**一个变量只有一种类型**，运行前就定下：再绑定时右边要给出同一类型的值，否则报 `n holds num?, so it cannot be bound to [term]: rewrite gives [term]`（`t = empty | ... | t = id` 可以：`[a]` 和 `[term]` 是同一类型）。前一个绑定的类型在再绑定处还不知道时，它由前一个绑定和别的用法定下（和先后无关），再绑定照样要给出这个类型，报的也是这条（`(def (f g) g | r = id | r = (size g) | r)` 报 `r holds term, so it cannot be bound to num: (size g) gives num`）；值变量和函数变量之间也不能互换（`f is a function variable, so it cannot hold the value 3 gives`）。不能和全局变量、函数、`def` 名或参数同名，所以遮不住全局变量。
 
-**读值变量**：单独写成一个名字时就是它的值，写在哪里都一样，不看这一步的输入：写在步骤位置时给出它的值（管线从它开始，`... | ns` 丢掉前一步的值，《[求值](evaluation.md)》 第 2 节），写在表达式里、要数或文本的参数里、列表参数的位置（`(main R)`、`(list.index I R)`、`(label R)`）也是这个值；它的类型对不上那个位置时报类型错误（`ns holds [num], not a number`、`main takes l:[a] ...`）。右边在执行到这一步时、对当时的输入求一次值（`main | n = size | rewrite | (if (n > (size main)) ...)` 比的是 `rewrite` 前后的大小）。
+**读值变量**：单独写成一个名字时就是它的值，写在哪里都一样，不读上一步的输出：写在步骤位置时给出它的值（管线从它开始，`... | ns` 丢掉前一步的值，《[求值](evaluation.md)》 第 2 节），写在表达式里、要数或文本的参数里、列表参数的位置（`(main R)`、`(list.index I R)`、`(label R)`）也是这个值；它的类型对不上那个位置时报类型错误（`ns holds [num], not a number`、`main takes l:[a] ...`）。右边在执行到这一步时求一次值（`main | n = size | rewrite | (if (n > (size main)) ...)` 比的是 `rewrite` 前后的大小）。
 
 ```
 t = (lowbits | unshift) | rewrite | (filter (size < (size (main t))))   # rewrite 的结果比 t 小才留下
@@ -67,7 +66,7 @@ t = (lowbits | unshift) | rewrite | (filter (size < (size (main t))))   # rewrit
 ns = (t | size) | (print ns) | ns | (list.index 0)               # ns 是 [num]
 ```
 
-- 右边的步骤是本次运行的步骤：读写本次运行的局部变量，过了截止时刻右边的计算步骤照常跳过（绑定本身是赋值，照常执行，所以 `R = rewrite` 得到当时的输入）。右边总是一个作用域，只是一步时也是：`t = (use_relate = 0)` 的赋值到右边结束为止，不影响后面的步骤（所以这样写什么也不做，给警告）。
+- 右边的步骤是本次运行的步骤：读写本次运行的局部变量，过了截止时刻右边的计算步骤照常跳过（绑定本身是赋值，照常执行，所以 `R = rewrite` 得到当时上一步的输出）。右边总是一个作用域，只是一步时也是：`t = (use_relate = 0)` 的赋值到右边结束为止，不影响后面的步骤（所以这样写什么也不做，给警告）。
 - 局部变量**按词法**查找：每次运行（`pipeline`、`prepass`、`polish`、`def` 的调用……）有自己的一套，不受序列、`scope` 的作用域限制；被调用的 `def` 看不到调用处的局部变量，管线参数读写写下它的那次运行的，`@inline` 调用共用调用处的（《[函数定义](functions.md)》 第 3、4 节；`@inline` 函数体里绑定的变量，调用之后的文字也能读）。全局变量沿调用链动态查找（第 1 节），局部变量不参与这种查找。
 - 局部变量读之前**一定**要绑定过，这在运行前按结构检查（同 Java 的明确赋值）：序列里一步的绑定在它之后的各步算数，包括这一步是一条分组序列、赋值的右边或 `@inline` 函数（不带 `@timed`）的函数体时；写在某个调用的参数里的绑定（管线参数、函数参数、`if` 的分支和条件、`best`、`union`、`first` 的各个参数、带 `@timed` 的调用）只在那个参数自己后面的各步里算数，因为调用者可能不运行它、运行几次或者过了时限跳过它。读的时候不是一定绑定过就报 `R where it may be unbound: bind it (R = ...) before the read, not in an argument of a call`（《[检查与警告](errors.md)》）。只在某个分支里才有的值要先给它一个值：`n = empty | ... (if c (... | n = id) ...) ... | n`（`n` 的类型是两次绑定共同的类型）。
 
@@ -75,8 +74,8 @@ ns = (t | size) | (print ns) | ns | (list.index 0)               # ns 是 [num]
 
 赋值右边只读一次。读法由左边定，变量存什么由右边的类型定：
 
-- **左边是全局变量**（《[化简库的变量](../lang-lib/variables.md)》）：右边是一个表达式，给出数（包括括号里以数结束的管线 `(rewrite | main | size)`、`((lowbits | main | size) + 1)`）。表达式读到 `|`、`)` 或项尾为止：`split_runs = (vars main) * 2 | (split_bits (rebuild rewrite))`。给出别的类型时报错，写出两边：`keep = rewrite` 报 `keep is a variable that holds a number, so it cannot be bound to a list: rewrite gives a list`，`keep = ns` 报 `ns holds [num], not a number`。
-- **左边是局部变量**：右边是**一个步骤**，同写在 `... |` 后面的一步，读到 `|` 或 `)` 为止：`t = rewrite | relate` 是 `(t = rewrite) | relate`；含 `|` 的管线要加括号，`t = (lowbits | unshift)`、`ns = (t | size)`。表达式、文本、元组、单独一个名字都是这样的一步：`n = (size main)`、`n = size + 1`、`s = (main | show)`、`t = u`（把 `u` 的值绑定到 `t`）、`x = main`。变量的类型就是这一步在当时的输入上给出的值的类型（单独写的函数在列表上照《[求值](evaluation.md)》 第 3 节的接点规则逐个取：`ns = size` 在列表上是 `[num]`）。右边单独一个不是变量、函数或定义的名字是局部变量（读写检查判断它绑定过没有）。
+- **左边是全局变量**（《[化简库的变量](../lang-lib/variables.md)》）：右边是一个表达式，给出数（包括括号里以数结束的管线 `(rewrite | main | size)`、`((lowbits | main | size) + 1)`）。表达式读到 `|`、`)` 或项尾为止：`split_runs = (vars main) * 2 | (split_bits (rebuild rewrite))`。给出别的类型时报错，写出两边：`keep = rewrite` 报 `keep is a variable that holds a number, so it cannot be bound to [term]: rewrite gives [term]`，`keep = ns` 报 `ns holds [num], not a number`。
+- **左边是局部变量**：右边是**一个步骤**，同写在 `... |` 后面的一步，读到 `|` 或 `)` 为止：`t = rewrite | relate` 是 `(t = rewrite) | relate`；含 `|` 的管线要加括号，`t = (lowbits | unshift)`、`ns = (t | size)`。表达式、文本、元组、单独一个名字都是这样的一步：`n = (size main)`、`n = size + 1`、`s = (main | show)`、`t = u`（把 `u` 的值绑定到 `t`）、`x = main`。变量的类型就是这一步给出的值的类型（单独写的函数在列表上照《[求值](evaluation.md)》 第 3 节的接点规则逐个取：`ns = size` 在列表上是 `[num]`）。右边单独一个不是变量、函数或定义的名字是局部变量（读写检查判断它绑定过没有）。
 - 右边开头的名字两种都说得通时由左边定：没注解的参数 `r` 在 `keep = r` 里是数值参数，在 `t = r` 里是这一步的函数（《[函数定义](functions.md)》 第 2 节）。
 - **顶层的 `NAME = VALUE`** 同一条规则：右边的类型是数（`num`，或 `num?`，取不到时运行时报错）时定义一个全局变量（第 1 节；`def` 里也读得到，管线里可以给它赋值），别的类型时是程序顶层的值变量（只有后面的顶层语句读得到）。同一个名字再定义时类型要相同（`s = 3: s holds text, so it cannot be bound to num: 3 gives num`）。
 - 右边像表达式却读不下去时报右边的错（`t = u + 1`，`u` 不是任何名字：`unknown name u in an expression`）。管线里全局变量写错了名字（`kep = 3`）会成为一个新的局部变量，由警告提示（`variable kep is bound and never read`、`variable kep is a new local variable; did you mean keep?`）；顶层写错的是一个新定义的变量（`kep is defined and never read; did you mean keep?`）。

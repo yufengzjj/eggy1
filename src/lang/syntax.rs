@@ -37,8 +37,8 @@ pub(crate) enum Lhs<'t> {
     Name(&'t str),
     /// `NAME:TYPE`, the type as written.
     Typed(&'t str, String),
-    /// `(a, b, ...)`.
-    Names(Vec<&'t str>),
+    /// `(a, b, ...)`, each name with the type written for it (`(h:term->num, k)`).
+    Names(Vec<(&'t str, Option<String>)>),
 }
 
 /// The items of a step written side by side (`fix 3 p` in `(repeat 3 p)`), and the token that

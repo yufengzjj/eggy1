@@ -5,5 +5,5 @@ mba.num_type = u32
 (parse "(x | y) - (x & y)") | c | r = id | (print r)
 
 # expect stderr: [(x ^ y)]
-# expect warning: c: u does not use its input; the value of the step before is dropped
+# expect warning: c: u does not read the previous step's output, which is dropped
 # expect value: [(Xor (Var "x") (Var "y"))]

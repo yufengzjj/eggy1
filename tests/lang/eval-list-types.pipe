@@ -9,7 +9,7 @@ two | size
 # expect value: [3, 1]
 
 # ---
-# A def whose input is a number runs on each number of a list.
+# A def whose last parameter is a number runs on each number of a list.
 (import "mba")
 (def (double n:num) n * 2)
 ((parse "x + y") | (union id (parse "x"))) | size | double
@@ -58,6 +58,7 @@ two | size
 (parse "x") | empty | main | (union id lowbits)
 
 # expect stderr: [x, x] [x]
+# expect warning: empty does not read the previous step's output, which is dropped
 # expect value: []
 
 # ---
@@ -74,6 +75,7 @@ two | size
 (parse "x") | main | lowbits
 
 # expect stderr: none
+# expect warning: empty does not read the previous step's output, which is dropped
 # expect value: (Var "x")
 
 # ---
@@ -81,13 +83,13 @@ two | size
 (import "mba")
 3 | (filter (size < 2))
 
-# expect error: size takes t:term; its input here is a number: (size t:term) num
+# expect error: size takes t:term; here it gets a number: (size t:term) num
 
 # ---
 (import "mba")
 ((parse "x + y") | (union id (parse "x"))) | size | (filter (size < 2))
 
-# expect error: size takes t:term; its input here is a number: (size t:term) num
+# expect error: size takes t:term; here it gets a number: (size t:term) num
 
 # ---
 # A number list is filtered by a condition that reads no element.

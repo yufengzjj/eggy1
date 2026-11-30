@@ -35,8 +35,8 @@ sub | c9 | r8 = id | (print "a def's assignment ends with its run:" r8)
 # expect stderr: an @inline function shares the caller's list variables: [(x ^ y)]
 # expect stderr: and its sequence: [((x | y) - (x & y))]
 # expect stderr: a def's assignment ends with its run: []
-# expect warning: f2: empty does not use its input; the value of the step before is dropped
-# expect warning: c2: s does not use its input; the value of the step before is dropped
+# expect warning: f2: empty does not read the previous step's output, which is dropped
+# expect warning: c2: s does not read the previous step's output, which is dropped
 # expect warning: g3: variable u is bound and never read
-# expect warning: f4: r does not use its input; the value of the step before is dropped
+# expect warning: f4: r does not read the previous step's output, which is dropped
 # expect value: []

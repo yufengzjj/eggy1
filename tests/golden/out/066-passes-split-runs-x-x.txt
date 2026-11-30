@@ -4,6 +4,6 @@ eggy1 --passes split_runs=x x
 2
 ==== stdout
 ==== stderr
-error: invalid value 'split_runs=x' for '--passes <PASSES>': mba.split_runs = x: mba.split_runs is a variable that holds a number, so it cannot be bound to a list: x gives a list
+error: invalid value 'split_runs=x' for '--passes <PASSES>': the program reads variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
 
 For more information, try '--help'.

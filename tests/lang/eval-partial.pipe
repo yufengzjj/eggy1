@@ -1,6 +1,6 @@
 # Partial application (docs/lang/evaluation.md section 8): a call whose written arguments
-# and input do not fill its parameters gives the function value of the ones left.
-# A built-in in a step: (repeat 2) on the input gives ([term]->[term])->[term], which use applies.
+# and the previous step's output do not fill its parameters gives the function value of the ones left.
+# A built-in in a step: (repeat 2) after a step gives ([term]->[term])->[term], which use applies.
 (import "mba")
 (def (use h:([term]->[term])->[term]) (h drop_identities))
 (parse "x + 0") | (repeat 2) | use | main | show
@@ -8,7 +8,7 @@
 # expect value: x
 
 # ---
-# A def in a step: the written argument fills x, the input g, p is left.
+# A def in a step: the written argument fills x, the previous step's output g, p is left.
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (f2 h:([term]->[term])->[term]) (h drop_identities))
@@ -18,7 +18,7 @@
 # expect value: x
 
 # ---
-# A function written alone after | takes the input as its last parameter.
+# A function written alone after | takes the previous step's output as its last parameter.
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (f3 h:num->([term]->[term])->[term]) (h 5 drop_identities))
@@ -35,18 +35,18 @@
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (parse "x") | (f1 3)
 
-# expect value: function
+# expect value: ([term]->[term])->[term]
 
 # ---
-# With no input at the top level, a function alone is its function value.
+# With no previous step's output at the top level, a function alone is its function value.
 (import "mba")
 rewrite
 
-# expect value: function
+# expect value: [term]->[term]
 
 # ---
 # A partial application passed to a function-typed parameter and called there, the call's
-# input filling the last parameter.
+# previous step's output filling the last parameter.
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (call2 h:num->([term]->[term])->[term]->[term] g:[term]) g | (h 7 drop_identities))
@@ -55,6 +55,7 @@ rewrite
 
 # expect stderr: 7
 # expect stderr: 7
+# expect warning: (parse "y * 1") does not read the previous step's output, which is dropped
 # expect value: y
 
 # ---
@@ -82,7 +83,7 @@ k:([term]->[term])->[term]->[term] = (h 2)
 # expect value: (x + 0)
 
 # ---
-# parse alone with no input is text->[term], given to mix as a written argument.
+# parse alone with no previous step's output is text->[term], given to mix as a written argument.
 (import "mba")
 (def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 1 t)))
 (3, 4) | (mix 1 parse) | main | show
@@ -114,7 +115,7 @@ k:([term]->[term])->[term]->[term] = (h 2)
 # expect error: repeat got 1 of its 3 arguments, so it gives num->([a]->[a])->[a]; best takes p:[term]->[term]...
 
 # ---
-# The input fills the last parameter, which must take it.
+# The previous step's output fills the last parameter, which must take it.
 (import "mba")
 (def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 0 t)))
 parse | (mix 1 (2, 3))
@@ -122,7 +123,7 @@ parse | (mix 1 (2, 3))
 # expect error: parse got 0 of its 1 argument, so it gives text->term; mix takes t:(num, num)
 
 # ---
-# A def whose body gives a function value gives it: h takes x and its input and gives
+# A def whose body gives a function value gives it: h takes x and its last parameter and gives
 # ([term]->[term])->[term], which the next step takes.
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
@@ -136,6 +137,7 @@ mk | use | main | show
 # expect stderr: (h x:num g:[term]) ([term]->[term])->[term] ([term]->[term])->[term] ([term]->[term])->[term]
 # expect stderr: 5
 # expect stderr: 3
+# expect warning: mk does not read the previous step's output, which is dropped
 # expect value: x
 
 # ---
@@ -155,6 +157,7 @@ mk | use | main | show
 # expect stderr: (h2 g:[term]) ([term]->[term])->[term] num->(([term]->[term])->[term]) ([term]->[term])->[term]
 # expect stderr: 9
 # expect stderr: 3
+# expect warning: (parse "y * 1") does not read the previous step's output, which is dropped
 # expect value: y
 
 # ---
@@ -175,6 +178,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 # expect stderr: k:num->[term]->(([term]->[term])->[term]) (k6 f:[term]->(([term]->[term])->[term]) g:[term]) [term]
 # expect stderr: 6
 # expect stderr: 3
+# expect warning: (parse "x + 0") does not read the previous step's output, which is dropped
 # expect value: x
 
 # ---
@@ -242,4 +246,5 @@ x = ((parse "x") | (repeat 2))
 (parse "y * 1") | repeat | k2 | main | show
 
 # expect stderr: (k h:num->([term]->[term])->[term]) [term] (k2 h:num->([term]->[term])->[term]) [term]
+# expect warning: (parse "y * 1") does not read the previous step's output, which is dropped
 # expect value: y

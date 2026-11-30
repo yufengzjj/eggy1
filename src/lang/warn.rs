@@ -22,7 +22,8 @@ impl Compiled {
     fn warnings_here(&self, all: &[(String, super::check::Uses)]) -> Vec<String> {
         let mut out = Vec::new();
         let globals = var_names();
-        for (name, uses) in all {
+        out.extend(all[0].1.dropping.iter().map(|v| format!("{v} does not read the previous step's output, which is dropped")));
+        for (name, uses) in &all[1..] {
             let mut unread: Vec<&String> = uses.bound.iter().filter(|r| !uses.reads.contains(r) && !r.contains('#')).collect();
             unread.dedup();
             out.extend(unread.into_iter().map(|r| format!("{name}: {} {r} is bound and never read", uses.kind(r))));
@@ -31,7 +32,7 @@ impl Compiled {
             out.extend(dead.iter().map(|r| format!("{name}: {} {r} is bound again before its value is read", uses.kind(r))));
             out.extend(uses.idle_assign.iter().map(|t| format!("{name}: {t} ends its sequence and changes nothing")));
             out.extend(uses.reassigned.iter().map(|v| format!("{name}: {v} is assigned again before anything reads it")));
-            out.extend(uses.dropping.iter().map(|v| format!("{name}: {v} does not use its input; the value of the step before is dropped")));
+            out.extend(uses.dropping.iter().map(|v| format!("{name}: {v} does not read the previous step's output, which is dropped")));
             let params = self.defs.iter().find(|d| d.is(name)).map_or_else(Vec::new, |d| d.bound());
             let mut locals: Vec<&String> = uses.bound.iter().filter(|r| !params.contains(r)).collect();
             locals.sort();

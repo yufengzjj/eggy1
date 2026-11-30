@@ -14,7 +14,7 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 - [化简库的变量](../lang-lib/variables.md)
 - [命令行和 --passes](../cli.md)
 
-语言里的名字只有两类：**变量**（《[变量与作用域](variables.md)》，《[化简库的变量](../lang-lib/variables.md)》）、**函数**（内置的见《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节，《[表达式](expressions.md)》 第 3 节，《[化简库的内置函数](../lang-lib/builtins.md)》 第 3、4 节，用户定义的见《[函数定义](functions.md)》）。值是数、文本、函数值、**列表**（`[X]`：一种类型的值的有序序列，不去重，第一个元素在前；空列表是值 `empty`）、**外部值**（库登记的类型的值，如化简库的 `term`）、`X?`（`X` 的一个值或 none），或**元组**（固定个数的值，各位置类型可以不同，《[元组](tuples.md)》）；见《[列表、元素和管线](pipeline.md)》 第 1 节。函数的最后一个参数是**输入**（《[求值](evaluation.md)》 第 1 节）；函数返回它的签名写的类型的一个值，也可以没有返回值（`print`、`assert`）。核心函数的签名带类型变量（`(list.filter c:a->num l:[a]) [a]`），`def` 的签名由函数体推出，可以是多态的（《[函数定义](functions.md)》 第 2 节）。eggy1 的化简流程由几个**定义的函数**（管线）描述。
+语言里的名字只有两类：**变量**（《[变量与作用域](variables.md)》，《[化简库的变量](../lang-lib/variables.md)》）、**函数**（内置的见《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节，《[表达式](expressions.md)》 第 3 节，《[化简库的内置函数](../lang-lib/builtins.md)》 第 3、4 节，用户定义的见《[函数定义](functions.md)》）。值是数、文本、函数值、**列表**（`[X]`：一种类型的值的有序序列，不去重，第一个元素在前；空列表是值 `empty`）、**外部值**（库登记的类型的值，如化简库的 `term`）、`X?`（`X` 的一个值或 none），或**元组**（固定个数的值，各位置类型可以不同，《[元组](tuples.md)》）；见《[列表、元素和管线](pipeline.md)》 第 1 节。函数只有参数；调用少写最后一个参数时由上一步的输出填入（《[求值](evaluation.md)》 第 0、1 节）；函数返回它的签名写的类型的一个值，也可以没有返回值（`print`、`assert`）。核心函数的签名带类型变量（`(list.filter c:a->num l:[a]) [a]`），`def` 的签名由函数体推出，可以是多态的（《[函数定义](functions.md)》 第 2 节）。eggy1 的化简流程由几个**定义的函数**（管线）描述。
 
 ## 1. 程序
 
@@ -24,13 +24,13 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 - `(import "PATH")`：只能写在顶层，解析时处理（不是运行时的函数）。先按导入它的文件所在的目录找（调用方给的文本按当前目录），再找宿主登记的源文件（化简部分把 `src/mba.pipe` 编进程序，登记为 `"mba"`），都没有时报错。被导入文件的各项在导入的位置展开：定义照常登记，顶层语句在那里执行。同一个程序里一个文件只导入一次（再写只是在这里也打开它），成环报错并列出环上的文件（`import cycle: a.pipe -> b.pipe -> a.pipe`）。一个文件是一个模块，`import` 读入并打开它，`(import @qualified "PATH")` 只读入（《[词法和语法](syntax.md)》 第 3.2 节）。语言的模块和宿主的 `term` 不经 `import`，每个程序都打开。
 - **语句**：任何步骤、管线或表达式（`(parse "x + y") | simplify | main | show`、`(print "hello world")`、`1 + 2`）。
 
-顶层的语句连成一条序列，开头没有输入；每条语句怎样接着前一条给出的值走、程序的**结果**是什么，见《[求值](evaluation.md)》 第 6 节。
+顶层的语句连成一条序列，开头没有上一步的输出；每条语句怎样接着前一条给出的值走、程序的**结果**是什么，见《[求值](evaluation.md)》 第 6 节。
 
 **程序的库**：程序开头的导入（在它之前什么也没读）是这个程序的库。读好的库按文件和文本缓存在进程里，之后的程序以同样的导入开头时从这份拷贝开始，不再读一遍；所有文件都一样，不只 `"mba"`。库里的定义不做"定义了却没用到"的警告，`--show-passes` 从库之后的项开始写出。
 
 **执行函数**（Rust，`lang::run`）：`run(source, globals)` 解析、检查、执行，返回结果和警告（`Outcome { value, warnings }`），错误是一段文字（解析和检查的错误、运行时的错误都是）。`globals` 是在程序之前执行的 `NAME = VALUE`（名字照程序读，`("num_type", "u8")` 是 `mba.num_type`）；程序（包括它导入的 `mba.pipe`）里这个变量的定义照第 1.1 节替换它们。程序在模块 `program` 里读；`Program::named(M)` 给它别的模块名，`Program::of_file(PATH)` 用文件名。`Program` 可以分几次读入文本（`read`），`finish` 检查并给出警告，`execute` 执行读好的程序。
 
-**`mba.pipe` 是库**（模块 `mba`）：只有定义（全局变量和它们的默认值、`def`、化简库内置函数的 `extern` 声明），没有要执行的语句。它定义的 `(def (simplify g:[term]) g | check_limits | pipeline | (if !(any 1) g id) | settle)` 是一次化简：先 `check_limits`，再 `pipeline`，`pipeline` 给出空列表时用输入，最后 `settle` 记下统计。
+**`mba.pipe` 是库**（模块 `mba`）：只有定义（全局变量和它们的默认值、`def`、化简库内置函数的 `extern` 声明），没有要执行的语句。它定义的 `(def (simplify g:[term]) g | check_limits | pipeline | (if !(any 1) g id) | settle)` 是一次化简：先 `check_limits`，再 `pipeline`，`pipeline` 给出空列表时用 `g`，最后 `settle` 记下统计。
 
 **序言**：每个程序先读入语言的模块 `src/lang/core/{list,pipe,num,io,time}.pipe` 和宿主的 `src/term.pipe`（`Program::new`，`source::prelude()`），各在自己的模块里，并打开它们和形式的模块 `tuple`（《[词法和语法](syntax.md)》 第 3.2 节）。它们声明内置函数，另外定义 `(def @inline (main l) (list.index 0 l))`（《[表达式](expressions.md)》 第 3 节）、`repeat`、`repeat_then`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）和变量 `time_limit = inf`。
 
@@ -66,6 +66,6 @@ n = 3
 
 ### 1.2 解析和打印
 
-- `(parse s)`：`s` 是文本（字符串字面量，或 `show` 给出的文本：`(parse (show main))`、`main | show | parse`），一个中缀表达式（命令行读的写法）或一个 egglog 项（`(Add (Var "x") (Num 1))`），按 `num_type` 读成一个 `term`，来源 `input`；要列表的地方照接点的规则作成只含它的列表（《[求值](evaluation.md)》 第 3 节）。不看输入，所以是一个值（写在 `|` 后面时前一步的值被丢掉，《[求值](evaluation.md)》 第 2 节）；不带 `@timed`，过了截止时刻照样读入。
+- `(parse s)`：`s` 是文本（字符串字面量，或 `show` 给出的文本：`(parse (show main))`、`main | show | parse`），一个中缀表达式（命令行读的写法）或一个 egglog 项（`(Add (Var "x") (Num 1))`），按 `num_type` 读成一个 `term`，来源 `input`；要列表的地方照接点的规则作成只含它的列表（《[求值](evaluation.md)》 第 3 节）。最后一个参数写出了，所以不读上一步的输出（写在 `|` 后面时前一步的值被丢掉，《[求值](evaluation.md)》 第 2 节）；不带 `@timed`，过了截止时刻照样读入。
 - `(show t)`：一个项的中缀（`term -> text`），常数照 `num_type` 的打印方式（和 eggy1 的输出一样）。照接点的规则，在列表上给出每个元素的文本（`[text]`），在 `term?` 上给出 `text?`（none 时是 none）；要第一个元素的文本写 `main | show` 或 `(show (main t))`（《[求值](evaluation.md)》 第 3 节）。它给出的文本和别的值一样往下传：交给下一步（`main | show | parse`）、要文本的参数（`(tag (show main) p)`、`print`、`def` 的文本参数），或作程序的值，也可以存在局部变量里（《[变量与作用域](variables.md)》 第 5 节）。
 - **`num_type`** 是模块 `mba` 的全局变量，值是类型名 `i64 u64 i32 u32 i16 u16 i8 u8` 之一（顶层写 `mba.num_type = u32`，右边只收类型名），`mba.pipe` 定义成 `i64`。`parse`、`show`、`print`、`egglog`、`reprint`、最小性证明和各 pass 都按它（顶层每一步按当时的值定位宽）；egglog 程序按类型在第一次用到时生成。

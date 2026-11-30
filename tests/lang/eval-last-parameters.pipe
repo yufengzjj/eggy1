@@ -1,0 +1,49 @@
+# A call whose last parameter is written does not take the previous step's output; every
+# call in the step whose last parameter is not written does, wherever it is written. The
+# written last parameter is never what the other arguments read.
+(import "mba")
+r = ((parse "x") | (union id (parse "y + z") (parse "u")))
+(def (pick n:num g:[term]) g | (list.index n))
+(def (plus n:num m:num) n + (m * 10))
+(def (sizes t:term u:term) (size t) + (size u))
+(parse "a + b") | (print (list.index ((size main) - 2) r) (pick ((size main) - 2) r) (r | (pick ((size main) - 2))))
+(parse "a + b") | (print (plus (size main) (depth main)) (plus 1 (size main)) (sizes main (list.index 1 r)))
+(parse "a + b") | (print (sizes main r) (r | (sizes main)))
+
+# expect stderr: (y + z) (y + z) x
+# expect stderr: 13 31 6
+# expect stderr: [4, 6, 4] [2, 6, 2]
+# expect value: (Add (Var "a") (Var "b"))
+
+# ---
+# The same inside def bodies, of a def run on its own and of an @inline one.
+(import "mba")
+r = ((parse "x") | (union id (parse "y + z") (parse "u")))
+(def (below t:term g:[term]) g | (filter ((size main) < (size t))))
+(def @inline (below_inline t:term g:[term]) g | (filter ((size main) < (size t))))
+(def (at_size g:[term]) (parse "a + b") | (list.index ((size main) - 2) g))
+(def @inline (pick_inline n:num g:[term]) g | (list.index n))
+(def (at_size_inline g:[term]) (parse "a + b") | (pick_inline ((size main) - 2) g))
+(parse "a + b") | (print (below main r) (below_inline main r) (at_size r) (at_size_inline r))
+
+# expect stderr: [x, u] [x, u] (y + z) (y + z)
+# expect value: (Add (Var "a") (Var "b"))
+
+# ---
+# A position of function type takes a call whose last parameter is not written as a
+# function, which reads what the function is given: each element.
+(import "mba")
+r = ((parse "x") | (union id (parse "y + z") (parse "u")))
+(parse "a + b") | (print (filter ((size main) > 1) r) (list.all ((size main) > 1) r))
+
+# expect stderr: [(y + z)] 0
+# expect value: (Add (Var "a") (Var "b"))
+
+# ---
+# A step with no call whose last parameter is not written gives its own value; the value
+# before is dropped.
+r = ((parse "x") | (union id (parse "y + z")))
+(parse "a + b") | (list.index 1 r)
+
+# expect warning: r | (list.index 1) does not read the previous step's output, which is dropped
+# expect value: (Add (Var "y") (Var "z"))

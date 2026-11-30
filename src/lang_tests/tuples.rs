@@ -10,9 +10,9 @@ fn tuples_print_back_as_written() {
     assert_eq!(
         shown,
         [
-            "(mk n:num g:[term]) (num, [term], num) (def (mk n) (n + 1, (lowbits | unshift), n))",
+            "(mk n:num t:term) (num, term, num) (def (mk n) (n + 1, (lowbits | unshift), n))",
             "(swap t:(num, num)) (num, num) (def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))",
-            "(f g:[term]) [term] (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (tuple.index 1)) id))",
+            "(f g:term) term (def (f) u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((mk a) | (tuple.index 1)) id))",
         ]
     );
     assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "tuples are written back as read");

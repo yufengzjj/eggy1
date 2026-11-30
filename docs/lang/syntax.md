@@ -5,7 +5,7 @@
 - 空白只用来分隔；`#` 到行尾是注释。换行分开顶层的项（第 2 节）。
 - **名字**以字母或 `_` 开头，只含字母、数字和 `_`：`polish_factor`、`semi_bit_split`、`split_runs`。`-`、`/` 这些有含义的符号都不在名字里，所以 `size-mul` 是 `size - mul`，`x/2` 是 `x / 2`。名字可以带上它的模块，写成**全名** `MODULE.NAME`（第 3.2 节）：两段都照上面的规则，中间一个 `.`，两边不能有空白。只有一层模块：`a.b.c` 报 `a name has one '.' at most: MODULE.NAME`，`x.2` 报 `a name part starts with a letter or _: x.2`，`list. index` 报 `unexpected character '.' in pipeline`（数只有整数，`.` 别处没有用处）。
 - **数**是十进制非负整数，最大 18446744073709551614（2^64 - 2；再大报 `number too large`）。
-- **字符串**写在双引号里：`"max_leaves is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值（类型 `text`），写在要文本的地方：参数（`assert` 的消息、`print` 的值、`(tag "rerun_printed" p)` 这样的统计名）、`parse` 的输入，或单独一条顶层语句（它的值是这段文本）。
+- **字符串**写在双引号里：`"max_leaves is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值（类型 `text`），写在要文本的地方：参数（`assert` 的消息、`print` 的值、`(tag "rerun_printed" p)` 这样的统计名）、`parse` 的参数，或单独一条顶层语句（它的值是这段文本）。
 - 内置的数值只有 `inf`（+∞，《[表达式](expressions.md)》 第 1 节）；空列表是内置函数 `empty` 给出的值（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4.1 节）。
 - 其他记号：`( ) [ ] ? | = || && ! + - * / < <= > >= == != @ : ,`。`=` 是定义和赋值，`==` 是比较；`@` 写 `def` 和 `extern` 的属性，`:` 写参数的类型（《[函数定义](functions.md)》 第 1、2 节），`[` `]` 和 `?` 只写在类型里（列表 `[X]`、`X?`；没有列表的字面量，空列表是 `empty`），`,` 隔开元组的位置（《[元组](tuples.md)》）。别的字符（如 `;`）报 `unexpected character ';' in pipeline`。
 
@@ -33,20 +33,20 @@ statement := program | numpipe | expr | STRING
 program := step ('|' step)*                # 一条序列
 numpipe := step ('|' step)* '|' expr       # 最后一步给出一个数（《[表达式](expressions.md)》 第 3 节）
 step    := NAME                            # 不带参数的函数（包括 def 定义的），或变量、参数的值（《[函数定义](functions.md)》 第 3 节）
-         | expr                            # 用到输入的给出数，接下一步时按它的输入类型（《[求值](evaluation.md)》 第 2 节）
+         | expr                            # 给出数，接下一步时按它最后一个参数的类型（《[求值](evaluation.md)》 第 2 节）
          | STRING                          # 一段文本
          | NAME '=' expr                   # 给全局变量赋值（《[变量与作用域](variables.md)》 第 6 节）：右边是数
          | NAME '=' step                   # 绑定局部变量（《[变量与作用域](variables.md)》 第 5 节）：存右边给出的值
          | NAME ':' TYPE '=' (expr | step) # 绑定函数变量（《[函数定义](functions.md)》 第 8 节）
-         | '(' FUNC arg* input? ')'        # 函数调用（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节、《[函数定义](functions.md)》 第 3 节）
+         | '(' FUNC arg* last? ')'         # 函数调用（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节、《[函数定义](functions.md)》 第 3 节）
          | '(' program ')'                 # 分组：一条嵌套的序列
-input   := NAME | '(' program ')'          # 显式写出的输入（《[函数定义](functions.md)》 第 3 节）
+last    := NAME | '(' program ')'          # 写出的最后一个参数（《[函数定义](functions.md)》 第 3 节）
 expr    := expr '||' expr | expr '&&' expr | '!' expr
          | sum CMP sum | sum
 sum     := sum ('+' | '-') sum | sum ('*' | '/') sum | atom
 atom    := NUM | 'inf'
          | NAME                            # 变量，或不带参数、返回数的函数
-         | '(' NUMFUNC arg* input? ')'     # 数值函数的调用：(size (main R))、(same (main R))、(any C)、(minimal g)、(big 3)（《[表达式](expressions.md)》 第 3 节）
+         | '(' NUMFUNC arg* last? ')'      # 数值函数的调用：(size (main R))、(same (main R))、(any C)、(minimal g)、(big 3)（《[表达式](expressions.md)》 第 3 节）
          | '(' expr ')'
          | '(' numpipe ')'                 # 括号里在最外层有 | 时
 CMP     := '<' | '<=' | '>' | '>=' | '==' | '!='
@@ -57,7 +57,7 @@ body    := program | numpipe | expr
 TYPE    := 'num' | 'text' | FOREIGN | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
 ```
 
-- 类型：`FOREIGN` 是库登记的外部类型（`term`）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）和 `any`、`@eq` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里不写类型变量，多态的签名由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解里整个类型不能是 `X?`（`x:term?` 报 `unknown type`），函数类型的结果可以（`f:term->term?`）。
+- 类型：`FOREIGN` 是库登记的外部类型（`term`）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）和 `any`、`@eq` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里不写类型变量，多态的签名由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`），`any` 除外（`any` 只是 `print` 写的值的类型）；写错的类型报 `unknown type bogus of parameter x; known: num text term, [X], X?, (A, B) and A->B`。
 
 - 优先级从松到紧，只看字面：
   1. `|`：分开它所在括号里的步骤；
@@ -67,7 +67,7 @@ TYPE    := 'num' | 'text' | FOREIGN | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TY
   所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`，`(filter size > 2)` 是 `(filter (size > 2))`，`(repeat restarts - 1 later)` 是 `(repeat (restarts - 1) later)`。`=` 的右边是一项：`rewrites = n | p` 是 `(rewrites = n) | p`。和 Haskell 不同：Haskell 里函数应用比运算符紧（`any mul > 1` 是 `(any mul) > 1`）。
 - 序列的每一步可以是任何 `step`：函数调用、赋值、分组都能接在一起。
 - 表达式只有一种：条件和数是同一种东西（《[表达式](expressions.md)》）。
-- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）时是调用，否则是分组。表达式里只有输入参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal t)` 是调用（后面是一个名字或 `(` 时）。内置函数名、`extern` 和 `def` 是保留字，不能用作 `def` 名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数（输入）可以由 `|` 给出：`(lowbits x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；输入是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
+- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）时是调用，否则是分组。表达式里只有最后一个参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal t)` 是调用（后面是一个名字或 `(` 时）。内置函数名、`extern` 和 `def` 是保留字，不能用作 `def` 名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数可以由 `|` 给出：`(lowbits x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；最后一个参数是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
 - 调用、参数和步骤怎么分只看字面，不看签名：`|` 总是分开它所在的括号里的步骤，括号里 `|` 前面并排写的几项是一个调用，所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`。作为参数的管线如果含 `|`，要加括号：`(best 1 (a | b) c)`、`(repeat 3 (a | b))`。参数个数就是写了几个，没有可以省略的参数（`(if c p)` 少了 `q`，是函数值）。
 
 ### 3.1 名字
@@ -75,8 +75,8 @@ TYPE    := 'num' | 'text' | FOREIGN | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TY
 语言里的名字只有三类：
 
 - **变量**有绑定，能赋值：全局变量按作用域查找（《[变量与作用域](variables.md)》 第 1 节），局部变量按词法查找（《[变量与作用域](variables.md)》 第 5 节）。
-- **函数**没有绑定，最后一个参数是输入，按返回的东西分：
-  - 函数给出它的签名写的结果类型的值：数（**数值函数**，`mixed`、`size`、`(any C)`，《[表达式](expressions.md)》 第 3 节）、列表（`rewrite`、`(egglog LABEL)`、参数里有管线的**高阶函数** `(best K a b)`、`(repeat N p)`，不要输入的 `empty`）、一个元素（`lowbits`、`main`）、文本（`show`）、元组（`used`）。化简库的这些函数习惯上叫 pass（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4 节）。
+- **函数**没有绑定，只有参数（少写的最后一个参数由上一步的输出填入），按返回的东西分：
+  - 函数给出它的签名写的结果类型的值：数（**数值函数**，`mixed`、`size`、`(any C)`，《[表达式](expressions.md)》 第 3 节）、列表（`rewrite`、`(egglog LABEL)`、参数里有管线的**高阶函数** `(best K a b)`、`(repeat N p)`，没有参数的 `empty`）、一个元素（`lowbits`、`main`）、文本（`show`）、元组（`used`）。化简库的这些函数习惯上叫 pass（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4 节）。
   - **没有返回值的函数**：`print`、`assert`，作一步时原样传下收到的值（《[求值](evaluation.md)》 第 2 节）。
   - 内置函数带什么参数、给出什么、一个值怎样交给它，都由它的 `extern` 声明（在各模块登记的源里，第 3.2 节）里的签名和接点的规则（《[求值](evaluation.md)》 第 3 节）决定（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；`def` 定义的函数的签名由函数体推出（《[函数定义](functions.md)》）。
 
@@ -86,7 +86,7 @@ TYPE    := 'num' | 'text' | FOREIGN | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TY
 |---|---|
 | 步骤 | 任何函数（包括 `def` 定义的）、变量和参数的值，或表达式（《[求值](evaluation.md)》 第 2 节） |
 | `=` 左边 | 变量（全局变量，或局部变量） |
-| 表达式里 | 全局变量、值变量（类型要是数）、数值函数（包括返回数的 `def`）、数值参数、函数变量和函数参数（用在输入上） |
+| 表达式里 | 全局变量、值变量（类型要是数）、数值函数（包括返回数的 `def`）、数值参数、函数变量和函数参数（由上一步的输出填入最后一个参数） |
 
 函数不建作用域，只有调用是一次运行的函数例外（不带 `@inline` 的 `def` 和《[化简库的内置函数](../lang-lib/builtins.md)》 第 1 节的那几个，《[函数定义](functions.md)》 第 4 节）。内置函数不绑定任何变量，所以这不影响什么。
 

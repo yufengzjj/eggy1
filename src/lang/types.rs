@@ -287,6 +287,13 @@ impl Ty {
     }
 }
 
+/// The types a program writes: the names, then how types are built of them; `any` among the
+/// names where a declaration may write it.
+pub(crate) fn known_types(any: bool) -> String {
+    let any = if any { " any" } else { "" };
+    format!("num text{any} {}, [X], X?, (A, B) and A->B", super::host::ELEMENTS.join(" "))
+}
+
 /// The letter of the `i`-th type variable of a signature: `a`, `b`, ...
 fn letter(i: usize) -> String {
     match u8::try_from(i).ok().filter(|i| *i < 26) {
@@ -305,8 +312,7 @@ struct TypeReader<'s, 'v> {
 
 impl TypeReader<'_, '_> {
     fn unknown(&self, w: &str) -> String {
-        let elems = super::host::ELEMENTS.join(" ");
-        format!("unknown type {w}; known: num text any {elems}, [X], X? and A->B")
+        format!("unknown type {w}; known: {}", known_types(true))
     }
 
     fn peek(&self) -> Option<char> {
@@ -446,14 +452,14 @@ pub struct Sig {
     pub name: String,
     /// The module that declares or defines it.
     pub module: String,
-    /// The parameters written in a call.
+    /// The parameters before the last one.
     pub params: Vec<Param>,
-    /// The last parameter, which a call may leave out to take the step's input; `None` for an
-    /// operator and a function without a result.
-    pub input: Option<Param>,
+    /// The last parameter, which the previous step's output fills where a call leaves it out;
+    /// `None` for an operator and a function without a result.
+    pub last: Option<Param>,
     /// `Ty::Nothing` for a function declared without one.
     pub result: Ty,
-    /// `@timed`: a call past the time limit is skipped, giving its input.
+    /// `@timed`: a call past the time limit is skipped, giving its last parameter's value.
     pub timed: bool,
     /// `@eq`: each type variable stands for a type whose values compare (no function values).
     pub eq: bool,
@@ -466,17 +472,17 @@ impl Sig {
     /// result, the names aside.
     pub fn same_shape(&self, o: &Sig) -> bool {
         let shape = |p: &Param| (p.ty.clone(), p.rep);
-        self.params.iter().map(shape).eq(o.params.iter().map(shape)) && self.input.as_ref().map(shape) == o.input.as_ref().map(shape) && self.result == o.result
+        self.params.iter().map(shape).eq(o.params.iter().map(shape)) && self.last.as_ref().map(shape) == o.last.as_ref().map(shape) && self.result == o.result
     }
 
     /// How many type variables it holds.
     pub fn vars(&self) -> u32 {
-        self.params.iter().chain(&self.input).map(|p| p.ty.var_count()).chain([self.result.var_count()]).max().unwrap_or(0)
+        self.params.iter().chain(&self.last).map(|p| p.ty.var_count()).chain([self.result.var_count()]).max().unwrap_or(0)
     }
 
     /// Whether it is an operator, written infix (`a + b`) or prefix (`!a`), not by name.
     pub fn is_op(&self) -> bool {
-        self.input.is_none() && self.result != Ty::Nothing && !self.params.is_empty()
+        self.last.is_none() && self.result != Ty::Nothing && !self.params.is_empty()
     }
 
     /// Whether it gives no value, so a step of it passes its input on.
@@ -496,13 +502,13 @@ impl Sig {
 
     /// Whether its input is a text (`parse`): a call with the text written is a value.
     pub fn from_text(&self) -> bool {
-        self.input.as_ref().is_some_and(|i| i.ty == Ty::Text)
+        self.last.as_ref().is_some_and(|i| i.ty == Ty::Text)
     }
 
     /// The parameter an argument at position `i` of a call is for: the last one for the
-    /// arguments of a `TYPE...` parameter.
-    pub fn param(&self, i: usize) -> &Param {
-        self.params.get(i).unwrap_or_else(|| self.params.last().unwrap())
+    /// arguments of a `TYPE...` parameter, the input for the one past the parameters.
+    pub fn param(&self, i: usize) -> Option<&Param> {
+        self.params.get(i).or_else(|| self.params.last().filter(|p| p.rep == Rep::Many)).or_else(|| self.last.as_ref().filter(|_| i == self.params.len()))
     }
 
     /// Whether a call must write an argument.
@@ -512,14 +518,14 @@ impl Sig {
 
     /// How many arguments a call takes, the input among them: `3 arguments; | gives the last`.
     pub fn arity(&self) -> String {
-        let input = usize::from(self.input.is_some());
+        let input = usize::from(self.last.is_some());
         let least = self.params.len() + input;
         let n = match self.params.iter().any(|p| p.rep == Rep::Many) {
             true => format!("{least} or more arguments"),
             false if least == 1 => "1 argument".into(),
             false => format!("{least} arguments"),
         };
-        match &self.input {
+        match &self.last {
             Some(i) if i.ty.is_value() => format!("{n}; | gives the last"),
             _ => n,
         }
@@ -556,7 +562,7 @@ impl Sig {
     fn written(&self, name: &str) -> String {
         let names = &mut Vec::new();
         let mut s = format!("({name}");
-        for p in self.params.iter().chain(&self.input) {
+        for p in self.params.iter().chain(&self.last) {
             s += &format!(" {}", p.shown(names));
         }
         match self.result {
@@ -614,7 +620,7 @@ mod tests {
         assert_eq!(returned.params_of(), (vec![&Ty::Num], &Ty::parse("num->num").unwrap()));
         assert_eq!(Ty::function(&[Ty::Num], Ty::parse("num->num").unwrap()), returned);
         assert!(Ty::parse("[term]->[term]").unwrap().is_pipe() && Ty::parse("pipe").is_err() && Ty::parse("term->num").unwrap().is_expr() && !Ty::parse("term->term").unwrap().is_expr());
-        for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num text any term, [X], X? and A->B"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("term??", "term?? is written term?"), ("(num, [term]", "unknown type (num, [term]"), ("(num, int)", "unknown type int")] {
+        for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num text any term, [X], X?, (A, B) and A->B"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("term??", "term?? is written term?"), ("(num, [term]", "unknown type (num, [term]"), ("(num, int)", "unknown type int")] {
             let e = Ty::parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");
         }

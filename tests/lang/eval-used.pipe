@@ -16,6 +16,9 @@ x | (scope ((g, n) = (used rewrite) | (print "rewrite keeps a clustered form:" n
 # expect stderr: a branch that gives nothing: 1
 # expect stderr: the branch first takes: 1
 # expect stderr: rewrite keeps a clustered form: 3
+# expect warning: x does not read the previous step's output, which is dropped
+# expect warning: empty does not read the previous step's output, which is dropped
+# expect warning: x does not read the previous step's output, which is dropped
 # expect value: [(Add (Sub (Add (Add (Add (Add (Xor (Var "a") (Var "b")) (Mul (Num 2) (And (Var "a") (Var "b")))) (Xor (Var "c") (Var "d"))) (Mul (Num 2) (And (Var "c") (Var "d")))) (Or (Var "e") (Var "f"))) (And (Var "e") (Var "f"))) (Var "g"))]
 
 # ---

@@ -103,7 +103,7 @@
 (import "mba")
 (def (mba.prepass_steps) t = (u = id) | u | t)
 
-# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
+# expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
@@ -146,13 +146,13 @@
 (import "mba")
 (def (mba.prepass_steps) (t = id) | (if (mixed main) (t = id) id) | t)
 
-# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
+# expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) (t = id) | (cand pre_unified "unified" (t = id)) | t)
 
-# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
+# expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
@@ -168,7 +168,7 @@
 (import "mba")
 (def (mba.prepass_steps) (t = id) | (first rewrite (t = id)) | t)
 
-# expect warning: prepass_steps: t does not use its input; the value of the step before is dropped
+# expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")

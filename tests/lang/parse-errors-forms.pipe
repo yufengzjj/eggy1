@@ -20,13 +20,13 @@
 (import "mba")
 (parse "x") | main | (relate)
 
-# expect value: function
+# expect value: ([term]->[term])->term
 
 # ---
 (import "mba")
 (parse "x") | main | relate
 
-# expect value: function
+# expect value: ([term]->[term])->term
 
 # ---
 (import "mba")
@@ -50,7 +50,7 @@
 (import "mba")
 (parse "x") | main | (retry minimal id)
 
-# expect value: function
+# expect value: ([term]->[term])->[term]
 
 # ---
 (import "mba")

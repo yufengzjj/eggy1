@@ -44,7 +44,7 @@
 (import "mba")
 (parse "x") | main | split_runs = on
 
-# expect error: split_runs is a variable that holds a number, so it cannot be bound to a list: on gives a list
+# expect error: the program reads variable on where it may be unbound: bind it (on = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -152,13 +152,13 @@
 (import "mba")
 (parse "x") | main | keep = rewrite
 
-# expect error: keep is a variable that holds a number, so it cannot be bound to a list: rewrite gives a list
+# expect error: keep is a variable that holds a number, so it cannot be bound to [term]: rewrite gives [term]
 
 # ---
 (import "mba")
 (parse "x") | main | keep = id
 
-# expect error: keep is a variable that holds a number, so it cannot be bound to a list: id gives a list
+# expect error: keep is a variable that holds a number, so it cannot be bound to term?: id gives term?
 
 # ---
 (import "mba")
@@ -189,4 +189,23 @@
 (def @inline (g) lowbits)
 (parse "x") | main | g = id
 
-# expect error: g is a function defined by def @inline and cannot be assigned
+# expect error: g is a function defined by def and cannot be assigned
+
+# ---
+# A global variable holds a number: the step's type is written.
+(import "mba")
+(parse "x") | keep = lowbits
+
+# expect error: keep is a variable that holds a number, so it cannot be bound to term: lowbits gives term
+
+# ---
+f:num->num = (1 + 1)
+
+# expect error: f holds num->num; 1 + 1 gives a number, not a function value
+
+# ---
+(def (sq n:num) n * n)
+f:num->num = sq
+(def (f) 3)
+
+# expect error: f is a function defined by def and cannot be assigned

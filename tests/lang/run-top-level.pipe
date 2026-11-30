@@ -66,3 +66,21 @@ main
 show
 
 # expect value: (x + y)
+
+# ---
+# The top-level statements are one sequence: one that does not read the previous step's output drops the value
+# of the statements before, as in any sequence.
+(parse "x")
+(parse "y") | (print "a")
+1
+(1, 2)
+(print "after print the value passes on")
+3
+
+# expect stderr: a
+# expect stderr: after print the value passes on
+# expect warning: (parse "y") does not read the previous step's output, which is dropped
+# expect warning: 1 does not read the previous step's output, which is dropped
+# expect warning: (1, 2) does not read the previous step's output, which is dropped
+# expect warning: 3 does not read the previous step's output, which is dropped
+# expect value: 3

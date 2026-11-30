@@ -68,7 +68,7 @@ sub | c16 | r = id | (print "an argument of an @inline call reads the frame it i
 # expect stderr: and its list variables: [(x ^ y), (x ^ y)]
 # expect stderr: (hold 4) | s: [((x | y) - (x & y))]
 # expect stderr: an argument of an @inline call reads the frame it is written in: [((x | y) - (x & y))]
-# expect warning: c15: s does not use its input; the value of the step before is dropped
+# expect warning: c15: s does not read the previous step's output, which is dropped
 # expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---

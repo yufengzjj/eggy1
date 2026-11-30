@@ -8,7 +8,7 @@
 (def (f p:[term]->[term]) (t = id) | p | t)
 (def (mba.prepass_steps) (t = id) | (f (t | rewrite)))
 
-# expect warning: f: t does not use its input; the value of the step before is dropped
+# expect warning: f: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
@@ -119,7 +119,7 @@
 (import "mba")
 (def (f r) r | (tag r id))
 
-# expect error: def (f r): tag takes g:[term]; its input here is a text: (tag n:text p:[term]->[term] g:[term]) [term]
+# expect error: def (f r): tag takes g:[term]; here it gets a text: (tag n:text p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
@@ -208,7 +208,7 @@
 (def (f r:[term] p:[term]->[term]) r | p)
 (def (mba.prepass_steps) (f t))
 
-# expect error: def (mba.prepass_steps): f takes p:[term]->[term]; its input here is a list
+# expect error: def (mba.prepass_steps): f takes p:[term]->[term]; here it gets a list
 
 # ---
 (import "mba")

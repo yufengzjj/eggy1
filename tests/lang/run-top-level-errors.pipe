@@ -1,22 +1,22 @@
 # Top-level programs: a function alone with no list to work on is its function value; the
-# others are errors (no input, unbound list variables, wrong kinds).
+# others are errors (no previous step's output, unbound list variables, wrong kinds).
 (import "mba")
 lowbits
 
-# expect value: function
+# expect value: term->term
 
 # ---
 (import "mba")
 simplify
 
-# expect value: function
+# expect value: [term]->[term]
 
 # ---
 (import "mba")
 t = (parse "x")
 simplify
 
-# expect value: function
+# expect value: [term]->[term]
 
 # ---
 (import "mba")
@@ -27,7 +27,7 @@ t = (lowbits | unshift)
 # ---
 show
 
-# expect value: function
+# expect value: term->text
 
 # ---
 (import "mba")
@@ -50,7 +50,7 @@ mba.num_type = u7
 (import "mba")
 (parse "x") | main | show | rewrite
 
-# expect error: rewrite takes g:[term]; its input here is text?: (rewrite g:[term]) [term]
+# expect error: rewrite takes g:[term]; here it gets text?: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
