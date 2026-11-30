@@ -79,7 +79,7 @@ f | double
 (import "mba")
 (parse "x") | 1 | lowbits
 
-# expect error: 1 gives num; lowbits takes t:term
+# expect error: lowbits takes t:term; its input here is a number: (lowbits t:term) term
 
 # ---
 # The top level starts with no input: a call that reads it is an error there.

@@ -322,7 +322,7 @@ pub struct Definition {
 fn on_input(g: Option<&str>, body: &Pipe) -> Option<Arc<Pipe>> {
     let (g, Pipe::Seq(ps)) = (g?, body) else { return None };
     let rest = match ps.split_first() {
-        Some((Pipe::Var(Slot::Local(n, Holds::List)), rest)) if n == g && !rest.iter().any(|q| names(q, g, true)) => rest,
+        Some((Pipe::Var(Slot::Local(n, Holds::Value)), rest)) if n == g && !rest.iter().any(|q| names(q, g, true)) => rest,
         _ => return None,
     };
     Some(Arc::new(match rest {
@@ -711,7 +711,7 @@ pub(crate) fn instance(def: &Def, args: &[Pipe]) -> Result<Arc<Pipe>, String> {
     if let Some(g) = &def.input {
         let n = fresh(g);
         s.owned.push((g.clone(), n.clone()));
-        binds.push(Pipe::Bind(Slot::Local(n, Holds::List), Arc::new(Pipe::id())));
+        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(Pipe::id())));
     }
     for (i, (p, a)) in def.params.iter().zip(args).enumerate().filter(|(_, (p, _))| matches!(p.ty, Ty::List(_) | Ty::Foreign(_))) {
         let n = fresh(&p.name);
@@ -722,7 +722,7 @@ pub(crate) fn instance(def: &Def, args: &[Pipe]) -> Result<Arc<Pipe>, String> {
             Ty::Foreign(_) => Pipe::Seq(vec![a.clone(), Pipe::app("list.index", vec![Pipe::Num(0)])]),
             _ => Pipe::Var(Slot::Param(i, p.name.clone(), Default::default())),
         };
-        binds.push(Pipe::Bind(Slot::Local(n, Holds::List), Arc::new(value)));
+        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(value)));
     }
     let body = s.pipe(&def.body)?;
     Ok(Arc::new(match body {
@@ -754,14 +754,14 @@ impl<'s> Subst<'s> {
     fn touches(&self, p: &Pipe) -> bool {
         let one = |q: &Pipe| self.touches(q);
         match p {
-            Pipe::Name(n) | Pipe::Var(Slot::Local(n, Holds::List)) => self.renamed(n).is_some(),
+            Pipe::Name(n) | Pipe::Var(Slot::Local(n, Holds::Value)) => self.renamed(n).is_some(),
             Pipe::Var(Slot::Param(i, _, _)) => self.pipes.get(*i).copied().flatten().is_some(),
             Pipe::App(Fun::Def(c), args) if args.len() < c.def.params.len() => false,
             Pipe::App(_, ps) => ps.iter().any(one),
             Pipe::Seq(ps) => ps.iter().any(one),
             Pipe::Tuple(ps) => ps.iter().any(|(q, _)| one(q)),
-            Pipe::Unpack(slots, q) => slots.iter().any(|x| matches!(x, Slot::Local(n, Holds::List) if self.renamed(n).is_some())) || one(q),
-            Pipe::Bind(Slot::Local(n, Holds::List), q) => self.renamed(n).is_some() || one(q),
+            Pipe::Unpack(slots, q) => slots.iter().any(|x| matches!(x, Slot::Local(n, Holds::Value) if self.renamed(n).is_some())) || one(q),
+            Pipe::Bind(Slot::Local(n, Holds::Value), q) => self.renamed(n).is_some() || one(q),
             Pipe::Index(q, _) | Pipe::Bind(_, q) | Pipe::FnValue(q) => one(q),
             Pipe::Apply(a) => match &a.head {
                 super::ast::Head::Call { call, written, .. } => one(call) || one(written),
@@ -787,7 +787,7 @@ impl<'s> Subst<'s> {
         let all = |ps: &[Pipe]| ps.iter().map(|q| self.pipe(q)).collect::<Result<Vec<_>, String>>();
         Ok(match p {
             Pipe::Name(n) => Pipe::Name(self.name(n)),
-            Pipe::Var(Slot::Local(n, Holds::List)) => list(self.name(n)),
+            Pipe::Var(Slot::Local(n, Holds::Value)) => list(self.name(n)),
             Pipe::Var(Slot::Param(i, _, _)) => self.pipes.get(*i).copied().flatten().map_or_else(|| p.clone(), Pipe::clone),
             Pipe::App(f @ (Fun::Builtin(_) | Fun::Op(..)), args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, args.cell)),
             Pipe::App(Fun::Def(c), args) if args.len() < c.def.params.len() => p.clone(),
@@ -797,12 +797,12 @@ impl<'s> Subst<'s> {
             Pipe::Index(q, i) => Pipe::Index(Arc::new(self.pipe(q)?), *i),
             Pipe::Unpack(slots, q) => {
                 let slots = slots.iter().map(|x| match x {
-                    Slot::Local(n, Holds::List) => Slot::Local(self.name(n), Holds::List),
+                    Slot::Local(n, Holds::Value) => Slot::Local(self.name(n), Holds::Value),
                     x => x.clone(),
                 });
                 Pipe::Unpack(slots.collect(), Arc::new(self.pipe(q)?))
             }
-            Pipe::Bind(Slot::Local(n, Holds::List), q) => Pipe::Bind(Slot::Local(self.name(n), Holds::List), Arc::new(self.pipe(q)?)),
+            Pipe::Bind(Slot::Local(n, Holds::Value), q) => Pipe::Bind(Slot::Local(self.name(n), Holds::Value), Arc::new(self.pipe(q)?)),
             Pipe::Bind(x, q) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?)),
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
             Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| self.pipe(q))?)),
@@ -852,7 +852,7 @@ fn direct(def: &Def, args: &[Pipe]) -> Option<Arc<Pipe>> {
         Some(g) => {
             let Pipe::Seq(ps) = &*def.body else { return None };
             let rest = match ps.split_first() {
-                Some((Pipe::Var(Slot::Local(n, Holds::List)), rest)) if n == g && !rest.iter().any(|q| names(q, g, true)) => rest,
+                Some((Pipe::Var(Slot::Local(n, Holds::Value)), rest)) if n == g && !rest.iter().any(|q| names(q, g, true)) => rest,
                 _ => return None,
             };
             match rest {
@@ -906,7 +906,7 @@ fn any_of<'p>(mut ps: impl Iterator<Item = &'p Pipe>, bodies: bool, f: &mut dyn 
 
 /// Whether the expression `e` runs steps: a pipeline other than a list value inside it.
 pub fn has_steps(e: &Pipe) -> bool {
-    let list = |p: &Pipe| matches!(p, Pipe::Var(Slot::Local(_, Holds::List)));
+    let list = |p: &Pipe| matches!(p, Pipe::Var(Slot::Local(_, Holds::Value)));
     match e {
         Pipe::Seq(ps) => !matches!(&ps[..ps.len() - 1], [g] if list(g)) || has_steps(&ps[ps.len() - 1]),
         Pipe::App(f, args) => args.iter().enumerate().any(|(i, a)| match f.param_ty(args, i) {

@@ -125,7 +125,7 @@ impl In<'_> {
 /// What a function value or pipeline argument takes along from the run where it is written
 /// (a closure): the run's variables and the arguments of the call that run is.
 pub(crate) struct Lex {
-    /// The list variables (`R = p`) and function variables (`f = size`); shared
+    /// The value variables (`R = p`) and function variables (`f:term->num = size`); shared
     /// with the caller in the call of an `@inline` function, as `notes` is.
     pub(crate) regs: Rc<RefCell<HashMap<String, Value>>>,
     pub(crate) frame: Option<Frame>,
@@ -272,13 +272,14 @@ impl<'a> Env<'a> {
         v.clone().downcast().ok()
     }
 
-    /// The text `p` gives on `set`: a string literal, a text variable or parameter, a function
+    /// The text `p` gives on `set`: a string literal, a variable or parameter that holds one, a function
     /// that gives a text on its input written or on `set`, or steps that end in one.
     pub(crate) fn text_of(&self, p: &Pipe, set: &Value) -> Result<String, Error> {
         match p {
             Pipe::Text(t) => Ok(t.clone()),
-            Pipe::Var(Slot::Local(n, Holds::Text)) => match self.lex.borrow().regs.borrow().get(n) {
+            Pipe::Var(Slot::Local(n, Holds::Value)) => match self.lex.borrow().regs.borrow().get(n) {
                 Some(Value::Text(t)) => Ok(t.clone()),
+                Some(Value::None) => Err(none(p)),
                 _ => Err(unbound(n)),
             },
             Pipe::Var(Slot::Param(i, _, _)) => match self.lex.borrow().frame.as_ref().map(|f| &f.values[*i]) {
@@ -296,7 +297,7 @@ impl<'a> Env<'a> {
         }
     }
 
-    /// The value of the list variable `r`.
+    /// The value of the value variable `r`.
     pub(crate) fn reg(&self, r: &str) -> Value {
         match self.lex.borrow().regs.borrow().get(r) {
             Some(v) => v.clone(),
@@ -307,7 +308,7 @@ impl<'a> Env<'a> {
         }
     }
 
-    /// The first element of the list variable `r`.
+    /// The first element of the list the value variable `r` holds.
     pub(crate) fn reg_main(&self, r: &str) -> Option<Value> {
         match self.lex.borrow().regs.borrow().get(r) {
             Some(v) => v.elems().first().cloned(),
@@ -533,6 +534,10 @@ impl<'a> Env<'a> {
             },
             Pipe::Var(Slot::Local(n, _)) => match self.lex.borrow().regs.borrow().get(n) {
                 Some(Value::Num(v)) => *v,
+                Some(Value::None) => {
+                    fail(&none(e));
+                    0
+                }
                 _ => {
                     fail(&unbound(n));
                     0
@@ -541,7 +546,7 @@ impl<'a> Env<'a> {
             Pipe::Seq(ps) => {
                 let (e, steps) = ps.split_last().expect("a sequence that gives a number has a last step");
                 let v = match steps {
-                    [Pipe::Var(Slot::Local(r, Holds::List))] => self.reg(r),
+                    [Pipe::Var(Slot::Local(r, Holds::Value))] => self.reg(r),
                     steps => scoped(|| run_seq(steps, set.clone(), self)).unwrap_or_else(|e| {
                         fail(&e);
                         Value::List(Vec::new())
@@ -682,8 +687,8 @@ impl<'a> Env<'a> {
     /// then gives.
     pub(crate) fn list_of(&self, p: &Pipe, set: &Value) -> Value {
         match p {
-            Pipe::Var(Slot::Local(r, Holds::List)) => self.reg(r),
-            Pipe::Seq(ps) if matches!(&ps[..], [Pipe::Var(Slot::Local(_, Holds::List)), first] if is_first(first)) => match &ps[0] {
+            Pipe::Var(Slot::Local(r, Holds::Value)) => self.reg(r),
+            Pipe::Seq(ps) if matches!(&ps[..], [Pipe::Var(Slot::Local(_, Holds::Value)), first] if is_first(first)) => match &ps[0] {
                 Pipe::Var(Slot::Local(r, _)) => self.reg_main(r).unwrap_or(Value::None),
                 _ => unreachable!(),
             },
@@ -800,7 +805,10 @@ impl<'a> Env<'a> {
 
 /// The error where the expression `e` gives none: its input is none.
 pub(crate) fn none(e: &Pipe) -> Error {
-    Error(format!("{} is none: its input is an empty list", super::ast::show_expr(e, 7)))
+    match e {
+        Pipe::Var(Slot::Local(n, _)) => Error(format!("{n} is none: it was bound to the element of an empty list")),
+        e => Error(format!("{} is none: its input is an empty list", super::ast::show_expr(e, 7))),
+    }
 }
 
 /// Whether `p` is `(index 0)` on the step's input, or an `@inline` call that runs it (`main`),
@@ -1010,12 +1018,11 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             _ => env.apply_var(n, In::Own(v), t.params_of().1),
         },
         Pipe::Var(Slot::Local(_, Holds::Fn(_) | Holds::Tuple(_))) => env.tuple_value(p, &v),
-        Pipe::Var(Slot::Local(r, Holds::List)) => Ok(env.reg(r)),
-        Pipe::Var(Slot::Local(_, Holds::Num) | Slot::Global(_)) => {
+        Pipe::Var(Slot::Local(r, Holds::Value)) => Ok(env.reg(r)),
+        Pipe::Var(Slot::Global(_)) => {
             let n = env.value(p, &v);
             failed().map_or(Ok(Value::Num(n)), Err)
         }
-        Pipe::Var(Slot::Local(_, Holds::Text)) => env.text_of(p, &v).map(Value::Text),
         Pipe::Var(Slot::Given(k)) => match env.given(*k) {
             Value::Fn(c) => env.run_closure(&c, In::Own(v), &Ty::Any),
             x => Ok(x),
@@ -1052,9 +1059,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
                 }
                 Slot::Local(r, held) => {
                     let val = match held {
-                        Holds::Num => Value::Num(env.value(e, &v)),
-                        Holds::Text => Value::Text(env.text_of(e, &v)?),
-                        Holds::List => scoped(|| step(e, v.clone(), env))?,
+                        Holds::Value => scoped(|| step(e, v.clone(), env))?,
                         Holds::Fn(t) if !t.reads_input() => scoped(|| step(e, v.clone(), env))?,
                         Holds::Fn(_) => Value::Fn(capture(e, &env.lex.borrow())),
                         Holds::Tuple(_) => env.tuple_value(e, &v)?,

@@ -35,8 +35,8 @@ numpipe := step ('|' step)* '|' expr       # 最后一步给出一个数（《[�
 step    := NAME                            # 不带参数的函数（包括 def 定义的），或列表值（《[函数定义](functions.md)》 第 3 节）
          | expr                            # 用到输入的给出数，接下一步时按它的输入类型（《[求值](evaluation.md)》 第 2 节）
          | STRING                          # 一段文本
-         | NAME '=' expr                   # 定义或赋值（《[变量与作用域](variables.md)》）：右边是数，NAME 是存数的变量
-         | NAME '=' step                   # 绑定列表变量（《[变量与作用域](variables.md)》 第 5 节）：右边给出列表
+         | NAME '=' expr                   # 给全局变量赋值（《[变量与作用域](variables.md)》 第 6 节）：右边是数
+         | NAME '=' step                   # 绑定局部变量（《[变量与作用域](variables.md)》 第 5 节）：存右边给出的值
          | NAME ':' TYPE '=' (expr | step) # 绑定函数变量（《[函数定义](functions.md)》 第 8 节）
          | '(' FUNC arg* input? ')'        # 函数调用（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节、《[函数定义](functions.md)》 第 3 节）
          | '(' program ')'                 # 分组：一条嵌套的序列
@@ -71,7 +71,7 @@ body    := program | numpipe | expr
 
 语言里的名字只有三类：
 
-- **变量**有绑定，能赋值：存数的变量按作用域查找（《[变量与作用域](variables.md)》 第 1 节），列表变量按词法查找（《[变量与作用域](variables.md)》 第 5 节）。
+- **变量**有绑定，能赋值：全局变量按作用域查找（《[变量与作用域](variables.md)》 第 1 节），局部变量按词法查找（《[变量与作用域](variables.md)》 第 5 节）。
 - **函数**没有绑定，最后一个参数是输入，按返回的东西分：
   - **数值函数**返回一个数：`mixed`、`size`、`(size (main R))`、`(any C)`（《[表达式](expressions.md)》 第 3 节）。
   - **列表函数**返回一个列表：不带参数的 `lowbits`、`rewrite`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4 节，习惯上叫 pass）；带参数的 `(egglog LABEL)`，以及参数里有管线的**高阶函数** `(best K a b)`、`(repeat N p)`、`(if C a b)`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）；不要输入的 `empty`。
@@ -84,8 +84,8 @@ body    := program | numpipe | expr
 | 位置 | 要的是 |
 |---|---|
 | 步骤 | 任何函数（包括 `def` 定义的）、列表值，或表达式（《[求值](evaluation.md)》 第 2 节） |
-| `=` 左边 | 变量（存数的，或列表变量） |
-| 表达式里 | 存数的变量（全局变量、局部数变量）、数值函数（包括返回数的 `def`）、数值参数、函数变量和函数参数（用在输入上） |
+| `=` 左边 | 变量（全局变量，或局部变量） |
+| 表达式里 | 全局变量、值变量（类型要是数）、数值函数（包括返回数的 `def`）、数值参数、函数变量和函数参数（用在输入上） |
 
 函数不建作用域，只有调用是一次运行的函数例外（不带 `@inline` 的 `def` 和《[化简库的内置函数](../lang-lib/builtins.md)》 第 1 节的那几个，《[函数定义](functions.md)》 第 4 节）。内置函数不绑定任何变量，所以这不影响什么。
 

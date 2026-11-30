@@ -22,13 +22,13 @@ t | parse | main | show
 s = "a"
 s = 3
 
-# expect error: s = 3: s is defined before as a text; a later definition replaces it only with the same kind of value, not a number
+# expect error: s = 3: s holds text, so it cannot be bound to num: 3 gives num
 
 # ---
 (import "mba")
 (parse "x") | (s = "a" | s = id)
 
-# expect error: s is a text variable, so it cannot be bound to a list
+# expect error: s holds text, so it cannot be bound to term: id gives term
 
 # ---
 (import "mba")

@@ -42,15 +42,15 @@
 (import "mba")
 (def (mba.prepass_steps) kep = 3 | rewrite)
 
-# expect warning: prepass_steps: number variable kep is bound and never read
-# expect warning: prepass_steps: number variable kep is a new local variable; did you mean keep?
+# expect warning: prepass_steps: variable kep is bound and never read
+# expect warning: prepass_steps: variable kep is a new local variable; did you mean keep?
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) (rewrits = id) | rewrite | rewrits)
 
 # expect warning: prepass_steps: rewrits does not use its input; the value of the step before is dropped
-# expect warning: prepass_steps: list variable rewrits is a new local variable; did you mean rewrites?
+# expect warning: prepass_steps: variable rewrits is a new local variable; did you mean rewrites?
 
 # ---
 (import "mba")

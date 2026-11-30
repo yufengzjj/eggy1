@@ -85,7 +85,7 @@ t | main | show
 (import "mba")
 (parse "x") | 1 | lowbits
 
-# expect error: 1 gives num; lowbits takes t:term
+# expect error: lowbits takes t:term; its input here is a number: (lowbits t:term) term
 
 # ---
 # 3. A list to a function of one element: each element, in order, repeats kept.
@@ -278,7 +278,7 @@ show
 (def (pair n:num g:[term]) (g, n))
 (parse "x") | (pair 3) | main
 
-# expect error: (pair 3) gives ([term], num); main takes l:[a]
+# expect value: ([(Var "x")], 3)
 
 # ---
 # 2.3 A pipeline in parentheses starts with any value, a number or a text too.

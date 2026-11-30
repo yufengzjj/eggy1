@@ -28,7 +28,7 @@
 (import "mba")
 (def (mba.prepass_steps) rewrite | size | rewrite)
 
-# expect error: size gives num; rewrite takes g:[term]
+# expect error: def (mba.prepass_steps): rewrite takes g:[term]; its input here is [num]: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
@@ -52,13 +52,13 @@
 (import "mba")
 (def (mba.prepass_steps) t = (rewrite | size) | t = id)
 
-# expect error: t is a number variable, so it cannot be bound to a list: id gives a list
+# expect error: def (mba.prepass_steps): t holds [num], so it cannot be bound to [term]: id gives [term]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) (t = id) | t = 1 | t)
 
-# expect error: t is a list variable, so it cannot hold a number: 1 gives a number
+# expect error: def (mba.prepass_steps): t holds [term], so it cannot be bound to num: 1 gives num
 
 # ---
 (import "mba")

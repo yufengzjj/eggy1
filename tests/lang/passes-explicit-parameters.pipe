@@ -12,13 +12,13 @@
 (import "mba")
 (def (mba.prepass_steps) size | rewrite)
 
-# expect error: size gives a number, not a list: (size t:term) num; a step calls a function that gives a list
+# expect error: def (mba.prepass_steps): rewrite takes g:[term]; its input here is [num]: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps) rewrite | size | rewrite)
 
-# expect error: size gives num; rewrite takes g:[term]
+# expect error: def (mba.prepass_steps): rewrite takes g:[term]; its input here is [num]: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
@@ -39,7 +39,7 @@
 (def (big k g:[term]) (size (main g)) > k)
 (def (mba.prepass_steps) t = (big 3 (lowbits | unshift)) | t = id)
 
-# expect error: t is a number variable, so it cannot be bound to a list: id gives a list
+# expect error: def (mba.prepass_steps): t holds num, so it cannot be bound to [term]: id gives [term]
 
 # ---
 (import "mba")
@@ -76,7 +76,7 @@
 (def (twice p g) (p (p g)))
 (def (mba.prepass_steps) id | (twice rewrite t))
 
-# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -84,14 +84,14 @@
 (def (h a:[term]) (f id a))
 (def (mba.prepass_steps) (h u))
 
-# expect error: prepass_steps reads list variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
 (def (f p:[term]->[term] g:[term]) g | p)
 (def (mba.prepass_steps) (f id u))
 
-# expect error: prepass_steps reads list variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -105,7 +105,7 @@
 (def (big k g:[term]) (size (main g)) > k)
 (def (mba.prepass_steps) t = (big 3) | t = id)
 
-# expect error: t is a number variable, so it cannot be bound to a list: id gives a list
+# expect error: def (mba.prepass_steps): t holds num, so it cannot be bound to [term]: id gives [term]
 
 # ---
 (import "mba")

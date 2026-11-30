@@ -18,7 +18,7 @@
 (print f)
 
 # expect stderr: (f g:term) term
-# expect warning: f: number variable x is bound and never read
+# expect warning: f: variable x is bound and never read
 
 # ---
 # g fits both as an element (lowbits) and as a list (main): its type is left open.
@@ -93,7 +93,7 @@
 (print f)
 
 # expect stderr: (f p:term->term g:term) term
-# expect warning: f: number variable x is bound and never read
+# expect warning: f: variable x is bound and never read
 
 # ---
 (import "mba")

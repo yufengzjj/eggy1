@@ -306,12 +306,9 @@ impl<'a> Elab<'a> {
         let mut slots = Vec::new();
         for (i, (n, t)) in names.iter().zip(&ts).enumerate() {
             let (holds, kind) = match t {
-                Ty::Num => (Holds::Num, "number"),
-                Ty::Text => (Holds::Text, "text"),
-                Ty::List(_) => (Holds::List, "list"),
                 Ty::Tuple(_) => (Holds::Tuple(Box::new(t.clone())), "tuple"),
                 t if t.is_function() => (Holds::Fn(t.clone()), "function"),
-                t => return Err(format!("{n} would hold position {i} of {}, which is {t}: a variable holds a number, a text, a list, a function or a tuple", shown())),
+                _ => (Holds::Value, "value"),
             };
             if let Some(k) = self.local_kind(n).filter(|k| *k != kind) {
                 return Err(format!("{n} is a {k} variable, so it cannot hold position {i} of {}, which is {t}", shown()));
@@ -321,9 +318,7 @@ impl<'a> Elab<'a> {
             }
             self.local_name(n)?;
             match &holds {
-                Holds::Num if !self.locals.iter().any(|l| l == n) => self.locals.push(n.to_string()),
-                Holds::Text if !self.texts.iter().any(|l| l == n) => self.texts.push(n.to_string()),
-                Holds::List if !self.lists.iter().any(|g| g == n) => self.lists.push(n.to_string()),
+                Holds::Value if !self.value_var(n) => self.values.push(n.to_string()),
                 Holds::Fn(t) => self.fns.push((n.to_string(), t.clone())),
                 Holds::Tuple(t) => self.tuples.push((n.to_string(), (**t).clone())),
                 _ => {}
@@ -362,6 +357,23 @@ impl<'a> Elab<'a> {
             return Err(format!("{}; {} is {ty}", whose(), show_tuple_input(&e)));
         }
         Ok(e)
+    }
+
+    /// Whether the step `x` after `|` takes the tuple the step before gives: `(index i)`, or a
+    /// function defined whose last parameter takes a tuple.
+    pub(crate) fn tuple_taking(&self, x: &Syn) -> bool {
+        if let Some(st) = x.head_stage()
+            && st.items.len() == 2
+            && st.items[0].name().is_some_and(|n| self.is_tuple_index(n))
+        {
+            return true;
+        }
+        let n = match &x.node {
+            Node::Name(n) => *n,
+            Node::Paren(_) => x.head_name().unwrap_or(""),
+            _ => return false,
+        };
+        self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.params.last().is_some_and(|p| p.ty.positions().is_some()))
     }
 
     /// The step `x` after `| ` that takes the tuple of type `ty` the step `origin` gives,

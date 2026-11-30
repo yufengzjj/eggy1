@@ -54,7 +54,7 @@ mba.trace = 1           # 只在 --trace 时
 
 ### 1.1 定义变量
 
-顶层的 `NAME = VALUE` 总是**定义** `NAME`：不带模块时是本模块的 `NAME`，即使打开的模块里有同名的变量；要替换别的模块的变量写全名（`mba.keep = 3`，《[词法和语法](syntax.md)》 第 3.2 节）。同一个名字在顶层再定义一次时，后面的定义**在前一个的位置**替换它（同后面的 `def` 替换前面的）：它在前一个定义所在的地方执行，所以读这个名字的地方，在前在后，读到的都是最后的定义。替换的定义要存同一种值（数、列表、同一类型的函数值、同一类型的元组），否则报 `NAME is defined before as A; a later definition replaces it only with the same kind of value, not B`。
+顶层的 `NAME = VALUE` 总是**定义** `NAME`：不带模块时是本模块的 `NAME`，即使打开的模块里有同名的变量；要替换别的模块的变量写全名（`mba.keep = 3`，《[词法和语法](syntax.md)》 第 3.2 节）。同一个名字在顶层再定义一次时，后面的定义**在前一个的位置**替换它（同后面的 `def` 替换前面的）：它在前一个定义所在的地方执行，所以读这个名字的地方，在前在后，读到的都是最后的定义。右边的类型定它定义的是什么（《[变量与作用域](variables.md)》 第 6 节）：数是全局变量，别的类型是顶层的值变量。替换的定义要存同一种值（数；同一类型的值；同一类型的函数值、元组），否则报 `NAME is defined before as A; a later definition replaces it only with the same kind of value, not B`，值变量换了类型时报 `NAME holds A, so it cannot be bound to B: ...`。
 
 ```
 n = 2

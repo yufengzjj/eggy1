@@ -52,7 +52,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 
 **数值参数和文本参数**是值，不是变量：函数体里读到的是调用时算出的值，函数体先改了输入也不变（`(def (f n p) p | (filter (n == 7)))` 调用成 `(f (size main) rewrite)` 时 `n` 是调用时输入的大小）；被调用的函数看不到它（写了就是未知的名字）；对缓存没有影响（缓存只记读过的全局变量；参数经过赋值影响 pass 时，记下的是被赋值的变量）。赋给有上限的变量时不检查（《[变量与作用域](variables.md)》 第 2 节）；要检查就在赋值后写 `check_limits`（`(def (f n) max_leaves = n | check_limits | rewrite)` 调用成 `(f 8)` 时这次运行报 `max_leaves is at most 6`）。文本不能拼成变量名：`(cand pre_unified "unified" p)` 把开关和来源名分开传（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
 
-**列表参数**在函数体里是一个只读的列表变量（`(size (main r))`、单独写 `r`）；**项参数**是一个项，和内置函数的项输入一样：写在要项的地方（`(size t)`），写在要列表的地方报错（`(main t)` 报 `main takes g:[term]; t is an element, not a list`），单独作一步时给出这个项（`t | rewrite`）。调用时把调用处那个列表（项参数是它的第一个元素）交给函数，所以读写检查在调用处做：`(def (f r:[term]) r)` 调用成 `(f t)` 而 `t` 不一定绑定过时报 `prepass_steps reads list variable t where it may be unbound: ...`。`@inline` 函数也按值传：调用时把列表复制到调用处列表变量表里它自己的名字下（第 4 节）。
+**列表参数**在函数体里是一个只读的列表变量（`(size (main r))`、单独写 `r`）；**项参数**是一个项，和内置函数的项输入一样：写在要项的地方（`(size t)`），写在要列表的地方报错（`(main t)` 报 `main takes g:[term]; t is an element, not a list`），单独作一步时给出这个项（`t | rewrite`）。调用时把调用处那个列表（项参数是它的第一个元素）交给函数，所以读写检查在调用处做：`(def (f r:[term]) r)` 调用成 `(f t)` 而 `t` 不一定绑定过时报 `prepass_steps reads variable t where it may be unbound: ...`。`@inline` 函数也按值传：调用时把列表复制到调用处列表变量表里它自己的名字下（第 4 节）。
 
 ## 3. 值、调用和闭包
 
@@ -66,7 +66,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 
 - 少写输入和写全的调用见《[求值](evaluation.md)》 第 1 节。显式写出的输入可以是列表变量名、列表参数，或括号里的一步（`(f x (lowbits | unshift))`：以值开头时是那个值经过各步，否则是这一步的输入经过各步，即 `lowbits | unshift | (f x)`）：`a | (twice rewrite t) | lowbits`、`u = (twice rewrite t)`。
 - 内置函数也可以显式给输入：`(lowbits t)`、`(minimal t)`、`(mixed (main t))`（输入是项时写项，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；只在写满了参数、后面又是一个值时才这样读（`(if c a u)` 的 `u` 是参数 `b`）。单独的 `main` 写在要项的地方是这一步输入的第一个元素：`(size main)`、`(prepass p main)`。
-- 写了参数的函数后面跟一个不是变量、函数或定义的名字时，也读成列表变量（在外层绑定的、或写错的），由读写检查判断（`(f x u)` 前面没有绑定 `u` 时报 `reads list variable u where it may be unbound: ...`，不报参数个数）；没有参数的函数后面跟这样的名字仍按个数报错（`(lowbits x)`）。
+- 写了参数的函数后面跟一个不是变量、函数或定义的名字时，也读成列表变量（在外层绑定的、或写错的），由读写检查判断（`(f x u)` 前面没有绑定 `u` 时报 `reads variable u where it may be unbound: ...`，不报参数个数）；没有参数的函数后面跟这样的名字仍按个数报错（`(lowbits x)`）。
 - **隐式输入**：一步的参数里少写了输入的函数取这一步的输入（《[求值](evaluation.md)》 第 5 节）；函数体是表达式而读了隐含的输入时（`(def (under k) size <= k)`），见第 8 节。
 
 **管线参数是闭包**：传进去的管线带着它写下时所在的运行，即调用处的输入、列表变量和参数。它在被调用的函数里每用一次就运行一次，但：
@@ -128,7 +128,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 - **少写了输入的调用**：写在函数类型的位置时是函数值，类型是"输入 -> 返回"：`size` 是 `term->num`，`(rewrite_top rewrite)` 是 `term->term`，`rewrite`、`(best 1 a b)` 是 `[term]->[term]`，`(big 20)` 是 `[term]->num`，`(with_budget 8 rewrite)` 是 `[term]->[term]`。顶层开头没有输入时，写在步骤位置、只差输入的调用也是这样的函数值（《[求值](evaluation.md)》 第 4 节）。
 - **部分应用**：写出的参数加上输入填不满参数的调用给出剩下参数的函数值：`(parse "x") | (repeat 2)` 是 `([term]->[term])->[term]`，`f1` 写在取 `num->([term]->[term])->[term]->[term]` 的参数位置时是它整个的函数值（《[求值](evaluation.md)》 第 8 节）。
 - **写在函数类型位置的表达式或管线**：以隐式输入为参数的函数（《[求值](evaluation.md)》 第 5 节）：`(keep_if (size <= 20))`。
-- **函数参数**（第 2 节）和**函数变量**：函数变量是存函数值的局部变量（《[变量与作用域](variables.md)》 第 5 节），要写类型：`f:term->num = size`、`small:term->num = (size <= 20)`、`f:term->num = (under 20)`、`g:term->term = (relate rewrite)`（右边是表达式或一步，类型要接得上）。不写类型时右边的意思只由右边定：`f = size` 是数变量，`t = rewrite` 是列表变量。同一个名字只能存一种（`f is a function variable, so it cannot name a list variable`、`t is a list variable, so it cannot hold a function value`）。
+- **函数参数**（第 2 节）和**函数变量**：函数变量是存函数值的局部变量（《[变量与作用域](variables.md)》 第 5 节），要写类型：`f:term->num = size`、`small:term->num = (size <= 20)`、`f:term->num = (under 20)`、`g:term->term = (relate rewrite)`（右边是表达式或一步，类型要接得上）。不写类型时是值变量，类型是右边给出的值的类型（`f = (size main)` 是 `num?`，`t = rewrite` 是 `[term]`；右边给出函数值时报错）。同一个名字只能存一种（`f is a function variable, so it cannot hold the value 3 gives`、`t is a value variable, so it cannot hold a function value`）。
 - **单独写的函数名**（内置函数和 `def` 一样）：什么时候是函数值、什么时候求值，见《[求值](evaluation.md)》 第 4 节。
 - **给出函数值的 `def`**：函数体给出函数值（`(def (h x) (f1 x))`）时，这个函数值就是结果，签名是 `(h x:num g:[term]) ([term]->[term])->[term]`，`h` 的类型是 `num->[term]->(([term]->[term])->[term])`（《[求值](evaluation.md)》 第 8 节）。
 - **读隐含输入的 `def`**：函数体是表达式而读了隐含的输入时（`(def (under k) size <= k)`），签名是 `(under k:num t:term) num`：输入只读一个项时是 `t:term`，读整个列表时是 `g:[term]`。写在要数的地方时取这一步的输入（一个项，`main | (if (under 9) p id)`），得一个数；写在函数类型的位置时是 `term->num` 的函数值（`(filter (under 20))`、`(keep_if (under 20))`）。函数体不读隐含输入（`(def (f) keep + 1)`、`(def (big k g:[term]) (size (main g)) > k)`，后者的输入是 `g`）时返回数。

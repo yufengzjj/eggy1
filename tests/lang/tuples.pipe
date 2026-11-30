@@ -59,7 +59,7 @@ e + w + c
 g = (parse "x")
 (n, g) = (1, 2)
 
-# expect error: g is a list variable, so it cannot hold position 1 of (1, 2), which is num
+# expect error: g holds term, so it cannot be bound to num: position 1 of (1, 2) gives num
 
 # ---
 # A position that holds a text binds a text variable.
@@ -72,7 +72,7 @@ g = (parse "x")
 # A tuple variable holds a tuple only.
 (def (f) t = (1, 2) | t = 3)
 
-# expect error: t is a tuple variable, so it cannot hold a number: 3 gives a number
+# expect error: t is a tuple variable, so it cannot hold the value 3 gives
 
 # ---
 # Functions that take and give tuples, their parameter types inferred.
@@ -131,7 +131,7 @@ fs = (f, 1)
 (def (pair n:num g:[term]) (g, n))
 (parse "x") | (pair 3) | main
 
-# expect error: (pair 3) gives ([term], num); main takes l:[a]
+# expect value: ([(Var "x")], 3)
 
 # ---
 (def (pair n:num g:[term]) (g, n))
@@ -241,7 +241,8 @@ keep
 (def (pair n:num g:[term]) (g, n))
 (parse "x") | (pair 3) | (print "x") | main
 
-# expect error: (pair 3) gives ([term], num); main takes l:[a]
+# expect stderr: x
+# expect value: ([(Var "x")], 3)
 
 # ---
 # A @timed function that gives the tuple its last parameter takes; past the time limit a call

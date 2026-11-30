@@ -140,7 +140,7 @@ pub(crate) fn is_expr(p: &Pipe) -> bool {
         Pipe::App(Fun::Def(c), _) => c.def.value.is_some(),
         Pipe::Seq(ps) => ps.last().is_some_and(is_expr),
         Pipe::Index(..) => matches!(value_ty(p), Some(Ty::Num | Ty::Text)),
-        Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Num)) => true,
+        Pipe::Var(Slot::Global(_)) => true,
         Pipe::Var(Slot::Local(_, Holds::Fn(t))) => matches!(t, Ty::Fn(_, b) if matches!(**b, Ty::Num | Ty::Text)),
         Pipe::Apply(a) => matches!(a.gives(), Ty::Num | Ty::Text),
         p => super::ast::gives_text(p),
@@ -198,12 +198,23 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
                 _ => Ok(ty),
             }
         }
-        Pipe::Unpack(_, e) | Pipe::Bind(Slot::Local(_, Holds::Tuple(_)), e) => {
+        Pipe::Unpack(slots, e) => {
+            let t = step(cx, e, input)?;
+            if let Some(ts) = cx.resolve(&t).positions() {
+                for (i, (x, t)) in slots.iter().zip(ts).enumerate() {
+                    if let Slot::Local(n, Holds::Value) = x {
+                        bind_local(cx, n, t, &|| format!("position {i} of {}", super::ast::show_tuple_input(e)))?;
+                    }
+                }
+            }
+            Ok(input.clone())
+        }
+        Pipe::Bind(Slot::Local(_, Holds::Tuple(_)), e) => {
             step(cx, e, input)?;
             Ok(input.clone())
         }
         Pipe::Var(Slot::Local(_, Holds::Tuple(t))) => Ok((**t).clone()),
-        Pipe::Var(Slot::Local(n, Holds::List)) => match param_value(cx, n)? {
+        Pipe::Var(Slot::Local(n, Holds::Value)) => match param_value(cx, n)? {
             Some(t) => Ok(t),
             None => Ok(cx.local(n).unwrap_or_else(|| cx.fresh())),
         },
@@ -217,12 +228,11 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
                 t => Ok(t.clone()),
             }
         }
-        Pipe::Var(Slot::Local(_, Holds::Num) | Slot::Global(_)) => Ok(Ty::Num),
-        Pipe::Var(Slot::Local(_, Holds::Text)) => Ok(Ty::Text),
+        Pipe::Var(Slot::Global(_)) => Ok(Ty::Num),
         Pipe::Var(Slot::Given(_)) => Ok(cx.fresh()),
-        Pipe::Bind(Slot::Local(n, Holds::List), q) => {
+        Pipe::Bind(Slot::Local(n, Holds::Value), q) => {
             let t = step(cx, q, input)?;
-            cx.bind_local(n, t);
+            bind_local(cx, n, &t, &|| super::ast::stage(q))?;
             Ok(input.clone())
         }
         Pipe::Bind(Slot::Local(_, Holds::Fn(t)), q) if t.reads_input() => {
@@ -239,11 +249,16 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
             Ok(input.clone())
         }
         Pipe::Bind(Slot::Local(_, Holds::Fn(_)), _) => Ok(input.clone()),
-        Pipe::Bind(_, e) => {
+        Pipe::Bind(Slot::Global(i), e) => {
             let t = expr(cx, e, input)?;
-            need(cx, Rule::Value, &t, e)?;
+            let i = *i;
+            cx.junction(Rule::Number, &t, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, _, g, _| {
+                let g = cx.zonk(g);
+                Some(format!("{} is a variable that holds a number, so it cannot be bound to {g}: {} gives {g}", super::vars::var(i).shown(), show_expr(e, 1)))
+            })?;
             Ok(input.clone())
         }
+        Pipe::Bind(..) => unreachable!("a parameter is not assigned"),
         Pipe::Apply(a) => apply(cx, a, input),
         Pipe::Num(_) => Ok(Ty::Num),
         Pipe::Text(_) => Ok(Ty::Text),
@@ -265,10 +280,31 @@ fn fn_type(s: &Sig) -> Ty {
     Ty::function(&ps, s.result.clone())
 }
 
-/// The junction of the expression `e`, which gives `t`, where a number (`Rule::Number`) or a
-/// number or a text (`Rule::Value`) is read.
-fn need<'a>(cx: &mut Infer<'a>, rule: Rule, t: &Ty, e: &'a Pipe) -> Result<(), String> {
-    cx.junction(rule, t, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, _, g, _| Some(format!("{} gives {}, not a number", show_expr(e, 1), cx.zonk(g)))).map(|_| ())
+/// Binds the local variable `n` to a value of type `t`, which `q` gives: a variable has one
+/// type, so a later binding gives that type too.
+fn bind_local(cx: &mut Infer, n: &str, t: &Ty, from: &dyn Fn() -> String) -> Result<(), String> {
+    match cx.local(n) {
+        None => {
+            cx.bind_local(n, t.clone());
+            Ok(())
+        }
+        Some(had) if cx.same_type(&had, t) => Ok(()),
+        Some(had) => {
+            let (had, t) = (cx.zonk(&had), cx.zonk(t));
+            Err(format!("{n} holds {had}, so it cannot be bound to {t}: {} gives {t}", from()))
+        }
+    }
+}
+
+/// The junction of the expression `e`, which gives `t`, where a number is read.
+fn need<'a>(cx: &mut Infer<'a>, t: &Ty, e: &'a Pipe) -> Result<(), String> {
+    cx.junction(Rule::Number, t, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, _, g, _| {
+        Some(match e {
+            Pipe::Var(Slot::Local(n, _)) => format!("{n} holds {}, not a number", cx.zonk(g)),
+            e => format!("{} gives {}, not a number", show_expr(e, 1), cx.zonk(g)),
+        })
+    })
+    .map(|_| ())
 }
 
 /// The type of the parameter `n` where a name reads it as a value; an error where it holds a
@@ -404,10 +440,11 @@ fn call_args<'a>(cx: &mut Infer<'a>, inst: &Inst, callee: Callee<'a>, args: &'a 
             }
             Ty::Num => {
                 let g = expr(cx, a, input)?;
-                need(cx, Rule::Number, &g, a)?;
+                need(cx, &g, a)?;
             }
             Ty::Text => {
-                expr(cx, a, input)?;
+                let g = expr(cx, a, input)?;
+                cx.junction(Rule::Arg, &g, &Ty::Text, &Ty::Text, At::Nowhere, ALL, None, move |cx, _, g, _| Some(format!("{} takes {}; {} gives {}, not a text", callee.name(), callee.param(cx, i), show_expr(a, 1), cx.zonk(g))))?;
             }
             Ty::Fn(w, v) if t.reads_input() && !matches!(**v, Ty::Num | Ty::Text) => {
                 let whose = move |cx: &Infer| format!("{} takes {}", callee.name(), callee.param(cx, i));
@@ -560,7 +597,7 @@ pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty
         Pipe::App(Fun::Op(..), args) => {
             for a in args.iter() {
                 let t = expr(cx, a, input)?;
-                need(cx, Rule::Number, &t, a)?;
+                need(cx, &t, a)?;
             }
             Ok(Ty::Num)
         }
@@ -614,7 +651,9 @@ pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty
             Ok(value_ty(e).unwrap_or(Ty::Nothing))
         }
         Pipe::Apply(a) => apply(cx, a, input),
-        Pipe::Text(_) | Pipe::Var(Slot::Local(_, Holds::Text)) => Ok(Ty::Text),
+        Pipe::Text(_) => Ok(Ty::Text),
+        Pipe::Var(Slot::Local(n, Holds::Value)) => Ok(cx.local(n).unwrap_or_else(|| cx.fresh())),
+        Pipe::Var(Slot::Given(_)) => Ok(cx.fresh()),
         _ => Ok(Ty::Num),
     }
 }
@@ -775,6 +814,34 @@ fn seed(cx: &mut Infer, t: &Ty) -> Ty {
             v
         }
     })
+}
+
+/// The types of the top-level local variables `locals` and of the value `input` the steps
+/// before give, after the top-level steps `tops`, and the error the check finds; after it the
+/// value is of any type.
+pub(crate) fn top_types(locals: &mut Vec<(String, Ty)>, input: &mut Ty, tops: &[super::run::Top]) -> Option<String> {
+    let cx = &mut Infer::none();
+    for (n, t) in locals.iter() {
+        let t = fresh_vars(cx, t);
+        cx.bind_local(n, t);
+    }
+    let mut t = fresh_vars(cx, input);
+    let mut error = None;
+    for top in tops.iter().filter(|top| top.gives != super::run::Gives::Fn) {
+        match step(cx, &top.pipe, &t) {
+            Ok(g) => t = g,
+            Err(e) => {
+                error = Some(e);
+                break;
+            }
+        }
+    }
+    if error.is_none() {
+        error = cx.finish().err();
+    }
+    *locals = cx.locals.iter().map(|(n, t)| (n.clone(), cx.zonk(t))).collect();
+    *input = if error.is_none() { cx.zonk(&t) } else { Ty::Any };
+    error
 }
 
 /// `p` checked as a pipeline on `input` alone; what it gives.

@@ -39,7 +39,7 @@
 (import "mba")
 (def (f c:term->num g) g | c | lowbits)
 
-# expect error: c gives num; lowbits takes t:term
+# expect error: def (f c g): lowbits takes t:term; its input here is a number: (lowbits t:term) term
 
 # ---
 (import "mba")

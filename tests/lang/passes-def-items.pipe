@@ -73,14 +73,14 @@
 (import "mba")
 (def (f) (filter (same (main t))))
 
-# expect error: f reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: f reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
 (def (f) (t = id))
 (def (mba.prepass_steps) f | (filter (same (main t))))
 
-# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -167,4 +167,4 @@
 (def (f) (t = id) | rewrite)
 (def (mba.prepass_steps) f)
 
-# expect warning: f: list variable t is bound and never read
+# expect warning: f: variable t is bound and never read

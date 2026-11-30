@@ -316,8 +316,12 @@ impl Compiled {
         }
         let mut top = lets.top.clone();
         let mut used = Vec::new();
+        let redefines = lets.top.has_value(name);
         match parse_statement(item, toks, defs, &mut top, &mut used) {
-            Ok(mut tops) if !matches!(tops.as_slice(), [Top { pipe: Pipe::Bind(Slot::Local(_, Holds::Num), _), .. }]) => {
+            // A later definition of the name replaces the earlier in place, so the check of the
+            // whole program does not see the two.
+            Ok(_) if redefines && top.error.is_some() => Err(format!("{item}: {}", top.error.unwrap())),
+            Ok(mut tops) if !matches!(tops.as_slice(), [Top { pipe: Pipe::Bind(Slot::Local(n, Holds::Value), _), .. }] if top.holds_number(n)) => {
                 lets.top = top;
                 lets.used.extend(used);
                 match tops.as_mut_slice() {

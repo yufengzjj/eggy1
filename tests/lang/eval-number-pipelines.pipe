@@ -39,6 +39,6 @@ sub | c13 | r = id | (print "past the limit its steps are skipped:" r)
 # expect stderr: with its input written as a parameter: [(x ^ y)]
 # expect stderr: a run of its own: its own list variables: [(x ^ y)]
 # expect stderr: past the limit its steps are skipped: [(x ^ y)]
-# expect warning: f10: list variable t is bound and never read
+# expect warning: f10: variable t is bound and never read
 # expect warning: c13: time_limit is assigned again before anything reads it
 # expect value: [(Xor (Var "x") (Var "y"))]

@@ -1,0 +1,77 @@
+# A variable holds the value its right side gives, of the type the check gives it: a pipeline
+# that maps size over a list makes a [num] variable, read as a value and as a step.
+(import "mba")
+(def (f) t = (union id (parse "x")) | ns = (t | size) | (print ns) | ns | (list.index 1))
+(parse "x + y") | f
+
+# expect stderr: [3, 1]
+# expect value: 1
+
+# ---
+# An element, a text and a tuple are values a variable holds alike.
+(import "mba")
+(def (f) x = main | s = (x | show) | p = ((size x), s) | (print (size x) s p) | (parse s))
+(parse "x + y") | (union id (parse "x")) | f
+
+# expect stderr: 3 (x + y) (3, (x + y))
+# expect value: (Add (Var "x") (Var "y"))
+
+# ---
+# A number variable reads in an expression and as a step alike.
+(import "mba")
+(def (f) n = (size main) | (print (n + 1)) | n)
+(parse "x + y") | f
+
+# expect stderr: 4
+# expect value: 3
+
+# ---
+# A variable has one type: a later binding of another type is an error.
+(import "mba")
+(def (f g:[term]) g | n = (size main) | n = rewrite)
+(parse "x + y") | f
+
+# expect error: def (f g): n holds num?, so it cannot be bound to [term]: rewrite gives [term]
+
+# ---
+# A [num] variable is no number.
+(import "mba")
+(def (f g:[term]) g | ns = ((union id id) | size) | (if (ns > 1) id rewrite))
+(parse "x + y") | f
+
+# expect error: def (f g): ns holds [num], not a number
+
+# ---
+# A top-level item whose value is a list defines a variable of the top level, not a number:
+# reading it where a number is wanted is an error.
+(import "mba")
+t = ((parse "x + y") | (union id (parse "x")))
+ns = (t | size)
+(print ns)
+n = (ns + 1)
+
+# expect error: ns holds [num], not a number
+
+# ---
+# A top-level item whose value is a number defines a global variable, which a def reads.
+(import "mba")
+t = ((parse "x + y") | (union id (parse "x")))
+n = (t | main | size)
+(def (f) (n + 1))
+(print f)
+(parse "x") | f
+
+# expect stderr: 4
+# expect value: 4
+
+# ---
+# A step that does not read its input gives its own value, whatever the value before is.
+(import "mba")
+(def (add k n:num) n + k)
+(def (g) main | 1 | 2)
+(print (1 | 2) (1 | (1 + 1)) ("a" | (parse "x")) ((1, 2) | 3) (1 | (add 1)) ((parse "x") | g))
+1 | 2
+
+# expect stderr: 2 2 x 3 2 2
+# expect warning: g: 1 does not use its input; the value of the step before is dropped
+# expect value: 2

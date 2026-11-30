@@ -98,7 +98,7 @@
 (import "mba")
 (parse "x") | main | rewrite | size | rewrite
 
-# expect error: size gives num; rewrite takes g:[term]
+# expect error: rewrite takes g:[term]; its input here is [num]: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
@@ -134,7 +134,7 @@
 (import "mba")
 (parse "x") | main | (if (size t) id id)
 
-# expect error: the program reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -146,7 +146,7 @@
 (import "mba")
 (parse "x") | main | (if (minimal (main t)) id id)
 
-# expect error: the program reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")

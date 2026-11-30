@@ -92,14 +92,14 @@
 (def (f n) (repeat n id))
 (def (mba.prepass_steps) (f ((size (main t)) + 1)))
 
-# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
 (def @inline (f n) (filter (same (main t))) | (repeat n id))
 (def (mba.prepass_steps) (f 1))
 
-# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -107,7 +107,7 @@
 (def @inline (i n) (k t) | (repeat n id))
 (def (mba.prepass_steps) (i 1))
 
-# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -229,14 +229,14 @@
 (def (f r:[term]) r)
 (def (mba.prepass_steps) (f t))
 
-# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
 (def (f a:[term] b:[term]) a | b)
 (def (mba.prepass_steps) (t = id) | (f t u))
 
-# expect error: prepass_steps reads list variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -255,14 +255,14 @@
 (def (f p:[term]->[term]) id | p)
 (def (mba.prepass_steps) (f (filter (same (main t)))))
 
-# expect error: prepass_steps reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
 (def (f p:[term]->[term]) (t = id) | p)
 (def (mba.prepass_steps) (f id))
 
-# expect warning: f: list variable t is bound and never read
+# expect warning: f: variable t is bound and never read
 
 # ---
 (import "mba")
@@ -285,7 +285,7 @@
 (def @inline (f n) (s = id) | (repeat n id))
 (def (mba.prepass_steps) (f 2) | rewrite)
 
-# expect warning: prepass_steps: list variable s is bound and never read
+# expect warning: prepass_steps: variable s is bound and never read
 
 # ---
 (import "mba")

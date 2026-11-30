@@ -94,13 +94,12 @@ pub(crate) struct Own {
 
 /// What a junction is: a value fed to a function's input (`Input`: every row of the table), a
 /// result or an argument made the value a parameter takes (`Arg`: as it is or the list of
-/// it), or a value read where a number (`Number`) or a number or a text (`Value`) is.
+/// it), or a value read where a number is (`Number`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rule {
     Input,
     Arg,
     Number,
-    Value,
 }
 
 /// Where the feed a junction is decided with is written.
@@ -336,6 +335,11 @@ impl<'a> Infer<'a> {
         ok
     }
 
+    /// Whether `a` and `b` are made one type; nothing bound where they are not.
+    pub(crate) fn same_type(&mut self, a: &Ty, b: &Ty) -> bool {
+        self.attempt(|cx| cx.unify(a, b))
+    }
+
     /// Whether a value of type `g` goes where `p` is taken as it is: the same type, or `S`
     /// where `S?` is taken.
     pub(crate) fn fits(&mut self, g: &Ty, p: &Ty) -> bool {
@@ -360,18 +364,6 @@ impl<'a> Infer<'a> {
                     Ty::Num | Ty::Any => Outcome::Fed(Feed::Whole, gt),
                     Ty::Opt(n) => match self.inside(n) {
                         Ty::Num => Outcome::Fed(Feed::Whole, gt),
-                        Ty::Var(_) => Outcome::Wait,
-                        _ => Outcome::Fail,
-                    },
-                    _ => Outcome::Fail,
-                };
-            }
-            Rule::Value => {
-                return match &gt {
-                    Ty::Var(_) => Outcome::Wait,
-                    Ty::Num | Ty::Text | Ty::Any => Outcome::Fed(Feed::Whole, gt),
-                    Ty::Opt(n) => match self.inside(n) {
-                        Ty::Num | Ty::Text => Outcome::Fed(Feed::Whole, gt),
                         Ty::Var(_) => Outcome::Wait,
                         _ => Outcome::Fail,
                     },
@@ -471,7 +463,7 @@ impl<'a> Infer<'a> {
     /// The unknown type a waiting junction of `g` fed to `p` by `rule` needs, and the one its
     /// function takes there, which it is made: the value the parameter, the value of an `X?`
     /// given to `[X]` that `X`, an element mapped to an `X?` that `X?`, a value read as a
-    /// number `num`; none for a value read as a number or a text.
+    /// number `num`.
     fn assumed(&self, rule: Rule, g: &Ty, p: &Ty) -> (Ty, Option<Ty>) {
         let inner = match self.top(g) {
             Ty::Opt(e) => Some(self.inside(e)),
@@ -480,7 +472,6 @@ impl<'a> Infer<'a> {
         };
         let a = inner.unwrap_or_else(|| self.top(g)).clone();
         let b = match (rule, self.top(g), p) {
-            (Rule::Value, ..) => None,
             (Rule::Number, ..) => Some(Ty::Num),
             (_, Ty::Opt(_), Ty::List(pe)) => Some((**pe).clone()),
             _ => Some(p.clone()),
@@ -492,7 +483,7 @@ impl<'a> Infer<'a> {
     /// value of an `X?`, or each element.
     fn default(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
         match (rule, self.resolve(g), p) {
-            (Rule::Number | Rule::Value, ..) => Outcome::Fed(Feed::Whole, g.clone()),
+            (Rule::Number, ..) => Outcome::Fed(Feed::Whole, g.clone()),
             (_, Ty::Opt(e), Ty::List(pe)) => self.with(Feed::SingleOpt, &e, pe, r.clone()),
             (_, Ty::List(e), _) => {
                 let (f, t) = Self::map(r);

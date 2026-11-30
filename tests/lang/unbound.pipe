@@ -2,4 +2,4 @@
 (print "not reached")
 (size (main nothing_here))
 
-# expect error: the program reads list variable nothing_here where it may be unbound: bind it (nothing_here = ...) before the read, not in an argument of a call
+# expect error: the program reads variable nothing_here where it may be unbound: bind it (nothing_here = ...) before the read, not in an argument of a call

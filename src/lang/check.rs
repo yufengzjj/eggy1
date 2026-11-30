@@ -1,4 +1,4 @@
-//! The checks of the pipelines a run may use (`Compiled::check`): list variables read before
+//! The checks of the pipelines a run may use (`Compiled::check`): local variables read before
 //! they are bound; and what a pipeline uses, which the warnings read too.
 
 use super::ast::{Fun, Holds, Pipe, Slot, show};
@@ -180,28 +180,26 @@ pub(crate) struct Uses {
     pub(crate) bound: Vec<String>,
     /// The first local variable read where it may be unbound.
     pub(crate) unsaved: Option<String>,
-    /// Every list variable read.
+    /// Every local variable read.
     pub(crate) reads: Vec<String>,
     /// The assignments that end their sequence, so change nothing.
     pub(crate) idle_assign: Vec<String>,
     /// The variables assigned twice in a sequence with no read or other step between.
     pub(crate) reassigned: Vec<String>,
-    /// The list variables bound and not read since on every path that reaches this point,
+    /// The local variables bound and not read since on every path that reaches this point,
     /// from bindings at the same level of `if`s and other parts that may not run.
     pub(crate) pending: Vec<String>,
-    /// The list variables bound again where they are `pending`: the earlier value is never
+    /// The local variables bound again where they are `pending`: the earlier value is never
     /// read.
     pub(crate) dead: Vec<String>,
     /// The steps that do not use their input after a step that gives a value, which is dropped.
     pub(crate) dropping: Vec<String>,
-    /// The local variables bound or read as numbers or function values; the others are
-    /// list variables.
+    /// The local variables bound or read as function values or tuples; the others are value
+    /// variables.
     pub(crate) kinds: Vec<(String, &'static str)>,
 }
 
-const LIST: &str = "list variable";
-const NUMBER: &str = "number variable";
-const TEXT: &str = "text variable";
+const VALUE: &str = "variable";
 const FUNCTION: &str = "function variable";
 const TUPLE: &str = "tuple variable";
 
@@ -210,22 +208,18 @@ impl Uses {
         match p {
             Pipe::App(Fun::Builtin(b), _) if b.sig.is_number() => self.expr(p),
             Pipe::App(Fun::Builtin(b), args) => self.app(b, args),
-            Pipe::Bind(Slot::Local(r, Holds::List), p) => {
+            Pipe::Bind(Slot::Local(r, Holds::Value), p) => {
                 self.walk(p);
                 self.bound(r);
                 if binds(p) {
                     self.idle_assign.push(show(p));
                 }
             }
-            Pipe::Var(Slot::Local(r, Holds::List)) => self.read(r),
+            Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
             Pipe::Var(Slot::Local(r, Holds::Fn(_))) => self.read_as(r, FUNCTION),
             Pipe::Bind(Slot::Local(r, Holds::Fn(t)), p) => {
                 if t.is_step() { self.walk(p) } else { self.expr(p) }
                 self.bound_as(r, FUNCTION);
-            }
-            Pipe::Bind(Slot::Local(r, h @ (Holds::Num | Holds::Text)), e) => {
-                self.expr(e);
-                self.bound_as(r, if *h == Holds::Num { NUMBER } else { TEXT });
             }
             Pipe::Bind(Slot::Local(r, Holds::Tuple(_)), e) => {
                 self.walk(e);
@@ -239,9 +233,7 @@ impl Uses {
                 self.walk(e);
                 for x in slots.iter() {
                     match x {
-                        Slot::Local(r, Holds::List) => self.bound(r),
-                        Slot::Local(r, Holds::Num) => self.bound_as(r, NUMBER),
-                        Slot::Local(r, Holds::Text) => self.bound_as(r, TEXT),
+                        Slot::Local(r, Holds::Value) => self.bound(r),
                         Slot::Local(r, Holds::Fn(_)) => self.bound_as(r, FUNCTION),
                         Slot::Local(r, Holds::Tuple(_)) => self.bound_as(r, TUPLE),
                         x => unreachable!("{x:?} is not a local variable"),
@@ -254,7 +246,7 @@ impl Uses {
                 for (a, p) in args.iter().zip(&c.def.params) {
                     match (a, &p.ty) {
                         (a, t) if t.is_expr() => self.arg(|u| u.expr(a)),
-                        (Pipe::Var(Slot::Local(r, Holds::List)), t) if t.is_list() => self.read(r),
+                        (Pipe::Var(Slot::Local(r, Holds::Value)), t) if t.is_list() => self.read(r),
                         _ => {}
                     }
                 }
@@ -263,7 +255,7 @@ impl Uses {
                     false => self.walk(&expand(c, args)),
                 }
             }
-            // A pipeline argument runs with the caller's list variables, at any point of the call
+            // A pipeline argument runs with the caller's local variables, at any point of the call
             // and any number of times.
             Pipe::App(Fun::Def(c), args) => {
                 self.call_args(c, args);
@@ -331,7 +323,7 @@ impl Uses {
         // The list arguments of the `@inline` calls written out are read there.
         for (c, args) in written.iter().filter_map(|p| p.call()).filter(|(c, _)| c.def.inline) {
             for (a, p) in args.iter().zip(&c.def.params) {
-                if let (Pipe::Var(Slot::Local(r, Holds::List)), true) = (a, p.ty.is_list()) {
+                if let (Pipe::Var(Slot::Local(r, Holds::Value)), true) = (a, p.ty.is_list()) {
                     self.seen(r);
                 }
             }
@@ -381,7 +373,7 @@ impl Uses {
             }
             "filter" | "assert" => self.arg(|u| u.expr(&args[0])),
             "print" => args.iter().for_each(|a| match a {
-                Pipe::Var(Slot::Local(r, Holds::List)) => self.read(r),
+                Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
                 Pipe::Name(_) | Pipe::Text(_) => {}
                 f if f.is_function_value() => {}
                 s if super::flow::is_list_step(s) => self.arg(|u| u.walk(s)),
@@ -471,9 +463,9 @@ impl Uses {
         self.read(r);
     }
 
-    /// What `r` is, for messages: a list variable unless bound or read as another kind.
+    /// What `r` is, for messages: a value variable unless bound or read as another kind.
     pub(crate) fn kind(&self, r: &str) -> &'static str {
-        self.kinds.iter().find(|(n, _)| n == r).map_or(LIST, |(_, k)| k)
+        self.kinds.iter().find(|(n, _)| n == r).map_or(VALUE, |(_, k)| k)
     }
 
     fn read(&mut self, r: &str) {
@@ -515,8 +507,7 @@ impl Uses {
                 self.call_args(c, args);
             }
             Pipe::Var(Slot::Local(r, Holds::Fn(_))) => self.read_as(r, FUNCTION),
-            Pipe::Var(Slot::Local(r, Holds::Num)) => self.read_as(r, NUMBER),
-            Pipe::Var(Slot::Local(r, Holds::Text)) => self.read_as(r, TEXT),
+            Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
             Pipe::Var(Slot::Local(r, Holds::Tuple(_))) if r != super::ast::INPUT => self.read_as(r, TUPLE),
             Pipe::Tuple(ps) => self.positions(ps),
             Pipe::Index(t, _) => self.walk(t),
@@ -545,7 +536,7 @@ fn flat_stages(p: &Pipe) -> Vec<Pipe> {
 
 /// Whether `e` reads the variable at `i`.
 fn reads_var(e: &Pipe, i: usize) -> bool {
-    let list = |p: &Pipe| matches!(p, Pipe::Var(Slot::Local(_, Holds::List)));
+    let list = |p: &Pipe| matches!(p, Pipe::Var(Slot::Local(_, Holds::Value)));
     match e {
         Pipe::Var(Slot::Global(j)) => *j == i,
         Pipe::App(Fun::Builtin(b), cs) => match b.input_at(cs) {
@@ -567,7 +558,7 @@ fn uses_input(p: &Pipe) -> bool {
     match p {
         Pipe::Num(_) | Pipe::Text(_) | Pipe::Name(_) | Pipe::FnValue(_) => false,
         Pipe::Var(Slot::Local(n, Holds::Tuple(_))) => n == super::ast::INPUT,
-        Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Num | Holds::List)) => false,
+        Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Value)) => false,
         Pipe::Tuple(ps) => ps.iter().any(|(q, t)| !t.is_function() && uses_input(q)),
         Pipe::Index(t, _) | Pipe::Unpack(_, t) => uses_input(t),
         Pipe::Seq(ps) => {

@@ -50,7 +50,7 @@ n = 3
 r = (parse "x")
 r = 5
 
-# expect error: r is a list variable, so it cannot hold a number: 5 gives a number
+# expect error: r = 5: r holds term, so it cannot be bound to num: 5 gives num
 
 # ---
 # time_limit holds a deadline in the ms of clock.

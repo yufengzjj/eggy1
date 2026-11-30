@@ -3,10 +3,10 @@
 mba.num_type = u32
 (def (mba.polish_steps) rewrite | p = id | empty)
 sub = (parse "(x | y) - (x & y)")
-sub | main | p = id | (polish polish_steps) | p | r = id | (print "polish has its own list variables:" r)
+sub | main | p = id | (polish polish_steps) | p | r1 = id | (print "polish has its own list variables:" r1)
 
 # expect stderr: polish has its own list variables: ((x | y) - (x & y))
-# expect warning: polish_steps: list variable p is bound and never read
+# expect warning: polish_steps: variable p is bound and never read
 # expect value: (Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))
 
 # ---
@@ -18,12 +18,12 @@ mba.num_type = u32
 (def @inline (g) rewrite | p = id | split_runs = 3)
 (def @inline (h2) rewrite | empty)
 sub = (parse "(x | y) - (x & y)")
-sub | f | r = id | (print "a def runs on the list, with its own assignments and list variables:" r)
-sub | p = id | f | p | r = id | (print "a def has its own list variables:" r)
-(sub | s1 = empty | f | (if (split_runs == 3) (s1 = id) id) | s1) | r = id | (print "an assignment in a def ends with its run:" r)
-(sub | split_runs = 5 | k) | r = id | (print "a def reads the caller's bindings:" r)
-sub | p = id | g | p | r = id | (print "an @inline def shares the caller's list variables:" r)
-(sub | s4 = empty | g | (if (split_runs == 3) (s4 = id) id) | s4) | r = id | (print "and its sequence: the assignment reaches the steps after it:" r)
+sub | f | r2 = id | (print "a def runs on the list, with its own assignments and list variables:" r2)
+sub | p = id | f | p | r3 = id | (print "a def has its own list variables:" r3)
+(sub | s1 = empty | f | (if (split_runs == 3) (s1 = id) id) | s1) | r4 = id | (print "an assignment in a def ends with its run:" r4)
+(sub | split_runs = 5 | k) | r5 = id | (print "a def reads the caller's bindings:" r5)
+sub | p = id | g | p | r6 = id | (print "an @inline def shares the caller's list variables:" r6)
+(sub | s4 = empty | g | (if (split_runs == 3) (s4 = id) id) | s4) | r7 = id | (print "and its sequence: the assignment reaches the steps after it:" r7)
 
 # expect stderr: a def runs on the list, with its own assignments and list variables: [(x ^ y)]
 # expect stderr: a def has its own list variables: ((x | y) - (x & y))

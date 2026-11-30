@@ -477,7 +477,7 @@ fn print(args: &Args, set: Value, env: &Env) -> Steps {
                 Pipe::App(Fun::Builtin(b), _) => b.sig.to_string(),
                 f => unreachable!("a function value is a def or a built-in: {f:?}"),
             },
-            Pipe::Var(Slot::Local(g, Holds::List)) => shown(&env.reg(g), None),
+            Pipe::Var(Slot::Local(g, Holds::Value)) => shown(&env.reg(g), None),
             a if let Some(t) = super::elab::gives_fn(a) => t.to_string(),
             a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?, super::ast::value_ty(a).as_ref()),
             s => match step(s, set.clone(), env)? {

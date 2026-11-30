@@ -38,7 +38,7 @@ show
 # ---
 (size (main t))
 
-# expect error: the program reads list variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
@@ -50,7 +50,7 @@ mba.num_type = u7
 (import "mba")
 (parse "x") | main | show | rewrite
 
-# expect error: show gives text; rewrite takes g:[term]
+# expect error: rewrite takes g:[term]; its input here is text?: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
