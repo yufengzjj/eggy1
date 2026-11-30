@@ -19,7 +19,7 @@ sub | c4 | r = id | (print "or to an element of a list:" r)
 sub | c5 | r = id | (print "a def that returns a function:" r)
 (def (c6) main | (union id rewrite) | (keep_if (under 5)))
 sub | c6 | r = id | (print "(keep_if (under 5)):" r)
-(def (c7) main | (if (under 5) rewrite id))
+(def (c7) main | (if (under 5) rewrite (union id)))
 sub | c7 | r = id | (print "the same def called in an expression gives a number:" r)
 (def (f8 n) small:term->num = (size <= n) | (union id rewrite) | (keep_if small))
 (def (c8) main | (f8 5))
@@ -143,4 +143,4 @@ sub | c16 | r = id | (print "(pick (vars main)):" r)
 (import "mba")
 (def (f p) (filter p) | (best 1 p))
 
-# expect error: def (f p): best takes p:[term]->[term]...; p gives [num]
+# expect error: def (f p): best takes p:[term]->[term]...; p gives num

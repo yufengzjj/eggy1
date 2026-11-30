@@ -40,8 +40,8 @@ two | main | (union id rewrite) | u = id | (print u)
 x3 = (parse "x + 253")
 x3 | main | f:term->num = size | (print f g) | g
 
-# expect stderr: f:term->num [(x + 0xfd)]
-# expect value: [(Add (Var "x") (Num 253))]
+# expect stderr: f:term->num (x + 0xfd)
+# expect value: (Add (Var "x") (Num 253))
 
 # ---
 (import "mba")
@@ -69,7 +69,7 @@ x3 | main | t = id | (print t) | (assert (size (main t)) "m")
 (def @inline (k p:[term]->[term]) p | rewrite)
 (print repeat l k rewrite g)
 
-# expect stderr: (repeat n:num p:[a]->[a] g:[a]) [a] (l g:[term]) [term] (k p:[term]->[term] g:[term]) [term] (rewrite g:[term]) [term] (g g:[a]) [a]
+# expect stderr: (repeat n:num p:[a]->[a] g:[a]) [a] (l g:[term]) [term] (k p:[term]->[term] g:[term]) [term] (rewrite g:[term]) [term] (g g:a) a
 
 # ---
 # A list is written in brackets, an element alone without.

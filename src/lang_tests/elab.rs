@@ -54,8 +54,8 @@ fn forms_and_conditions() {
     crate::passes::mba_names();
     let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
     same("lowbits | rewrite | tfunc", "(lowbits | rewrite | tfunc)");
-    same("(if (mixed main) rewrite id)", "(if (mixed main) rewrite id)");
-    same("(if (!minimal || (tiny main)) (rewrite | tfunc) id)", "(if (!minimal || ((tiny main))) (rewrite | tfunc) id)");
+    same("(if (mixed main) rewrite (union id))", "(if (mixed main) rewrite (union id))");
+    same("(if (!minimal || (tiny main)) (rewrite | tfunc) (union id))", "(if (!minimal || ((tiny main))) (rewrite | tfunc) (union id))");
     same("(filter (mul >= 4 && vars < 3))", "(filter ((mul >= 4) && (vars < 3)))");
     same("use_lowbits = 0 | use_relate = 0", "(use_lowbits = 0) | (use_relate = 0)");
     same("(repeat restarts (prepass prepass_steps) | (egglog \"round\"))", "((repeat restarts (prepass prepass_steps)) | (egglog \"round\"))");
@@ -105,8 +105,8 @@ fn numbers_and_hyphens() {
     let Pipe::Seq(steps) = &p else { panic!() };
     assert_eq!(steps[1], Pipe::assign(var_index("split_runs").unwrap(), op("-", vec![Pipe::app("size", vec![]), Pipe::app("mul", vec![])])));
     assert_eq!(parse("main | (if (restarts-1 > size-mul) id id)").unwrap(), parse("main | (if (restarts - 1 > size - mul) id id)").unwrap());
-    assert_eq!(parse("(if 1 empty id)").unwrap(), Pipe::app("if", vec![Pipe::Num(1), resolve("empty").unwrap(), Pipe::id()]));
-    for ok in ["(if 1 empty rewrite)", "(filter !0)", "(if (any 1) empty id)", "(if (1 && (mixed main)) id id)"] {
+    assert_eq!(parse("(if 1 empty distinct)").unwrap(), Pipe::app("if", vec![Pipe::Num(1), resolve("empty").unwrap(), resolve("distinct").unwrap()]));
+    for ok in ["(if 1 empty rewrite)", "(filter !0)", "(if (any 1) empty rewrite)", "(if (1 && (mixed main)) id id)"] {
         let p = parse(ok).unwrap();
         assert_eq!(parse(&show(&p)).unwrap(), p, "{ok}: {}", show(&p));
     }
@@ -137,7 +137,7 @@ fn assignments() {
         "split_runs = 4 | rewrite",
         "split_runs = vars * 2 | (split_bits rewrite)",
         "rewrites = inf | use_relate = 0 | relate_parts = 1 | time_limit = (size (main t)) * 10 | rewrite",
-        "(if mixed semi_leaves = 2 (time_limit = inf | rewrite))",
+        "(if mixed semi_leaves = 2 (time_limit = inf | lowbits))",
         "(best 1 (bit_split_budget = cand_bit_splits | rewrite) (time_limit = time_limit / 2 | rewrite))",
         "semi_shapes = 0 | rewrite",
         "keep = 1 | restarts = restarts - 1 | iter_limit = 3 | match_limit = 8 | prove_minimal = 0 | rewrite",

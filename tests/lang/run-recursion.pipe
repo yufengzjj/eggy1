@@ -1,15 +1,15 @@
 # Recursion and late binding: calls before the definition, the last definition runs.
 (import "mba")
-(def (even n:num) (if (n > 0) (odd (n - 1)) (parse "e")))
-(def (odd n:num) (if (n > 0) (even (n - 1)) (parse "o")))
+(def (even n:num) (if (n > 0) (odd (n - 1)) ((parse "e") | (union id))))
+(def (odd n:num) (if (n > 0) (even (n - 1)) ((parse "o") | (union id))))
 (parse "x") | (even 3) | main | show
 
 # expect value: o
 
 # ---
 (import "mba")
-(def (even n:num) (if (n > 0) (odd (n - 1)) (parse "e")))
-(def (odd n:num) (if (n > 0) (even (n - 1)) (parse "o")))
+(def (even n:num) (if (n > 0) (odd (n - 1)) ((parse "e") | (union id))))
+(def (odd n:num) (if (n > 0) (even (n - 1)) ((parse "o") | (union id))))
 (parse "x") | (even 400) | main | show
 
 # expect value: e

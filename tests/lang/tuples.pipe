@@ -176,15 +176,17 @@ n = 1
 # expect value: ([(Add (Var "x") (Var "y"))], 3)
 
 # ---
-# A parameter written alone in a position and nowhere else has no type to infer.
+# A parameter written alone in a position and nowhere else has a type variable for its type.
 (def (wrap u) (u, 1))
+(print wrap)
 
-# expect error: def (wrap u): cannot infer the type of u in wrap: write u:TYPE
+# expect stderr: (wrap u:a) (a, num)
 
 # ---
 (def (wrap u) (tuple.index 0 (u, 1)))
+(print wrap)
 
-# expect error: def (wrap u): cannot infer the type of u in wrap: write u:TYPE
+# expect stderr: (wrap u:a g:b) a
 
 # ---
 # A step with no value passes a tuple on to the next step.

@@ -1,0 +1,31 @@
+# A def's types the body does not fix are type variables of its signature: one def runs on
+# lists of numbers and on lists of terms.
+(import "mba")
+(def (pair g) g | (union id id))
+t = (parse "x + y")
+(print pair)
+(print (t | size | pair) (t | pair))
+
+# expect stderr: (pair g:[a]) [a]
+# expect stderr: [3, 3] [(x + y), (x + y)]
+
+# ---
+# The same def on an element and on a list.
+(import "mba")
+(def (twice p g) g | p | p)
+t = (parse "x + y")
+(print twice)
+(print (t | (twice id)) (t | (union id id) | (twice (union id id))))
+
+# expect stderr: (twice p:a->a g:a) a
+# expect stderr: (x + y) [(x + y), (x + y), (x + y), (x + y), (x + y), (x + y), (x + y), (x + y)]
+
+# ---
+# A def that compares its elements needs values that compare: no list of functions.
+(import "mba")
+(def (once g) g | distinct)
+(def (pk g:term->num t:term) (1, g))
+(print once)
+(parse "x") | (union id id) | (pk size) | once
+
+# expect error: once compares elements, and [(num, term->num)] holds functions, which are not compared

@@ -21,7 +21,7 @@ impl<'a> Elab<'a> {
 
     /// Whether `n` is a function defined that gives a tuple.
     pub(crate) fn tuple_def(&self, n: &str) -> bool {
-        self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.gives.as_ref().is_some_and(|t| t.positions().is_some()))
+        self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.gives().as_ref().is_some_and(|t| t.positions().is_some()))
     }
 
     /// Whether `n` is a built-in function that gives a tuple.
@@ -32,7 +32,7 @@ impl<'a> Elab<'a> {
     /// Whether the name `n` alone gives a tuple: a variable or parameter that holds one, or a
     /// function without parameters that gives one and is applied here.
     pub(crate) fn tuple_term_name(&self, n: &str) -> bool {
-        self.tuple_var(n).is_some() || self.tuple_def(n) && self.defs[n].params.is_empty() && (self.input || self.defs[n].def.as_ref().is_some_and(|d| !d.step))
+        self.tuple_var(n).is_some() || self.tuple_def(n) && self.defs[n].params.is_empty() && (self.input || self.defs[n].def.as_ref().is_some_and(|d| !d.step()))
     }
 
     /// Whether `x` gives a tuple by what it is written of: a tuple, a name that gives one, a
@@ -415,10 +415,10 @@ impl<'a> Elab<'a> {
             return Ok((p, gives));
         }
         self.used.push(n.clone());
-        let gives = match (&d.gives, &d.value) {
+        let gives = match (d.gives(), &d.value) {
             (Some(t), _) => t.clone(),
             (None, Some(_)) => Ty::Num,
-            (None, None) => d.result.clone(),
+            (None, None) => d.result().clone(),
         };
         Ok((self.call_of(&n, args, None)?, gives))
     }
@@ -445,7 +445,7 @@ impl<'a> Elab<'a> {
                 _ => matches!(q, Pipe::Index(..)) && self.tuple_reads(q),
             }),
             Pipe::Index(t, _) => self.tuple_reads(t),
-            Pipe::App(Fun::Def(c), args) => c.def.step && args.len() <= c.def.params.len(),
+            Pipe::App(Fun::Def(c), args) => c.def.step() && args.len() <= c.def.params.len(),
             Pipe::Apply(a) => a.takes_input,
             Pipe::Seq(ps) => !ps.first().is_some_and(starts_with_value),
             _ => false,

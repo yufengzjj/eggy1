@@ -384,7 +384,7 @@ impl Pipe {
         match self {
             Pipe::App(Fun::Builtin(b), _) => b.sig.input.as_ref().is_some_and(|i| i.ty.is_list()) && b.sig.result.is_opt(),
             Pipe::Seq(ps) => ps.last().is_some_and(Pipe::picks),
-            Pipe::App(Fun::Def(c), _) => c.def.picks,
+            Pipe::App(Fun::Def(c), _) => c.def.picks(),
             _ => false,
         }
     }
@@ -477,7 +477,7 @@ pub fn starts_with_value(p: &Pipe) -> bool {
         Pipe::Var(Slot::Local(_, Holds::List | Holds::Tuple(_) | Holds::Num | Holds::Text)) | Pipe::Text(_) | Pipe::Num(_) => true,
         Pipe::Index(t, _) => starts_with_value(t) && !value_ty(p).is_some_and(|t| t.is_function()),
         Pipe::Seq(ps) => ps.first().is_some_and(starts_with_value),
-        Pipe::App(Fun::Def(c), _) => !c.def.step,
+        Pipe::App(Fun::Def(c), _) => !c.def.step(),
         Pipe::App(Fun::Builtin(b), _) => b.sig.from_text() || b.sig.input.is_none() && b.sig.params.is_empty() && !b.sig.gives_nothing(),
         Pipe::Apply(a) => !a.takes_input,
         _ => false,
@@ -492,7 +492,7 @@ pub fn value_ty(p: &Pipe) -> Option<Ty> {
         Pipe::Tuple(ps) => Some(Ty::Tuple(ps.iter().map(|(_, t)| t.clone()).collect())),
         Pipe::Var(Slot::Local(_, Holds::Tuple(t))) => Some((**t).clone()),
         Pipe::Index(t, i) => value_ty(t)?.positions()?.get(*i).cloned(),
-        Pipe::App(Fun::Def(c), _) => c.def.gives.clone(),
+        Pipe::App(Fun::Def(c), _) => c.def.gives().cloned(),
         Pipe::App(Fun::Builtin(b), _) => b.sig.result.positions().map(|_| b.sig.result.clone()),
         Pipe::Seq(ps) => ps.iter().rev().find(|q| !passes_on(q)).and_then(value_ty),
         _ => None,
@@ -530,7 +530,7 @@ pub fn gives_text(p: &Pipe) -> bool {
         Pipe::Text(_) | Pipe::Var(Slot::Local(_, Holds::Text)) => true,
         Pipe::Var(Slot::Local(_, Holds::Fn(t))) => t.params_of().1 == &Ty::Text,
         Pipe::App(Fun::Builtin(b), _) => b.sig.is_text(),
-        Pipe::App(Fun::Def(c), _) => c.def.value.is_some() && c.def.value_ty == Ty::Text,
+        Pipe::App(Fun::Def(c), _) => c.def.value.is_some() && *c.def.result() == Ty::Text,
         Pipe::Seq(ps) => ps.iter().rev().find(|q| !passes_on(q)).is_some_and(gives_text),
         Pipe::Index(..) => value_ty(p) == Some(Ty::Text),
         Pipe::Apply(a) => a.gives() == Ty::Text,

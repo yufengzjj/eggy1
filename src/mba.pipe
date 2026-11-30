@@ -419,7 +419,7 @@ minimal_max_size_8bit = 5
 # region rebuilt by the smallest of `simba`, `small_blocks` and `wide_blocks`, or else its
 # operands rewritten; `poly_mba` taken instead when strictly smaller, its linear cofactors
 # rebuilt by `cofactor_steps`.
-(def (rewrite) (memo "rewrite" (again rewrite (best 1 (regions rewrite (best 1 (simba simba_steps) small_blocks wide_blocks)) (poly_mba rewrite cofactor_steps)))))
+(def (rewrite g:[term]) g | (memo "rewrite" (again rewrite (best 1 (regions rewrite (best 1 (simba simba_steps) small_blocks wide_blocks)) (poly_mba rewrite cofactor_steps)))))
 
 # The methods of `simba` on a linear region, `wide_term` beside the rebuilds from its values.
 # Past `max_leaves` leaves: the smallest of the region with unused leaves dropped, clustered,
@@ -427,8 +427,8 @@ minimal_max_size_8bit = 5
 # region itself or else its clustered form, which a region too large to evaluate needs.
 # Otherwise the semi-linear rebuild, or the smallest rebuild from its values, kept when
 # smaller than the region.
-(def @inline (region_steps wide_term:[term]->[term])
-  (if (no_leaves main) empty
+(def @inline (region_steps wide_term:[term]->[term] g:[term])
+  g | (if (no_leaves main) empty
     (if (wide main)
       (in = id
        | d = (drop_unused rewrite)
@@ -445,11 +445,11 @@ minimal_max_size_8bit = 5
 
 # The rebuild of one linear region, the `simba` pass, with `one_wide_term` among the
 # rebuilds from its values.
-(def (simba_steps) (region_steps one_wide_term))
+(def (simba_steps g:[term]) g | (region_steps one_wide_term))
 
 # The rebuild of a linear cofactor of `poly_mba`: `simba_steps` without `one_wide_term`,
 # which costs more there than it gains.
-(def (cofactor_steps) (region_steps empty))
+(def (cofactor_steps g:[term]) g | (region_steps empty))
 
 # The built-in functions of the library, implemented in Rust.
 

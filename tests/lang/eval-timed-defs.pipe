@@ -16,7 +16,7 @@ v = (parse "x")
 # expect stderr: 4
 # expect stderr: past the time limit:
 # expect stderr: 1
-# expect value: [(Var "x")]
+# expect value: (Var "x")
 
 # ---
 (import "mba")

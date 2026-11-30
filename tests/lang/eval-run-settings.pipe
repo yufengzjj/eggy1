@@ -9,14 +9,14 @@ r1 = (d | keep = 0 | (best keep id (union id rewrite)))
 (print "keep reads as at least 1:" r1)
 d | extra = 0
 (print extra)
-r2 = (d | (if extra empty id))
+r2 = (d | (if extra empty (union id)))
 (print "a number variable holds where it is not 0:" r2)
-r3 = (d | (if !extra empty id))
+r3 = (d | (if !extra empty (union id)))
 (print "(if !extra empty):" r3)
 d | rerun_input = 0
-r4 = (d | (if rerun_input empty id))
+r4 = (d | (if rerun_input empty (union id)))
 (print "(if rerun_input empty):" r4)
-r5 = (d | (if (time_limit && prove_minimal) empty id))
+r5 = (d | (if (time_limit && prove_minimal) empty (union id)))
 (print "inf holds:" r5)
 
 # expect stderr: a run without -m leaves restarts inf: 2 2 inf

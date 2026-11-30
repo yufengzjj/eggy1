@@ -150,7 +150,7 @@ struct Junction<'a> {
     allow: u8,
     reads: Option<Ty>,
     /// The variables it waits on (`Infer::unknowns`).
-    on: [u32; 4],
+    on: [u32; 2],
     why: Why<'a>,
 }
 
@@ -169,11 +169,9 @@ pub(crate) struct Infer<'a> {
     waiting: Vec<Junction<'a>>,
     /// The length of `trail` at the last `settle`: nothing new is bound while it is the same.
     settled: usize,
-    /// The values of two `X?` that are the same, both variables: `a? = b?` holds where `a` is
-    /// `b`, but also where one is the other's `X?`, which a later binding tells.
+    /// The values of two `X?` that are the same, one of them unknown: `a? = b?` holds where `a`
+    /// is `b`, but also where one is the other's `X?`, which a later binding tells.
     same: Vec<(Ty, Ty)>,
-    /// The types list variables hold, made lists at the end where still unknown.
-    lists: Vec<Ty>,
     pub(crate) params: Vec<Ty>,
     pub(crate) names: &'a [String],
     /// The parameters read as values (a list or an element), by position.
@@ -190,7 +188,7 @@ pub(crate) struct Infer<'a> {
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), lists: Vec::new(), params: Vec::new(), names: &[], values: Vec::new(), locals: Vec::new(), own: None, out: Feed::Whole, eq_calls: Vec::new() }
+        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: &[], values: Vec::new(), locals: Vec::new(), own: None, out: Feed::Whole, eq_calls: Vec::new() }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -295,7 +293,8 @@ impl<'a> Infer<'a> {
             (Ty::Opt(x), Ty::Opt(y)) => {
                 let (x, y) = (self.inside(&x).clone(), self.inside(&y).clone());
                 match (&x, &y) {
-                    (Ty::Var(a), Ty::Var(b)) if a != b => {
+                    (Ty::Var(a), Ty::Var(b)) if a == b => true,
+                    (Ty::Var(_), _) | (_, Ty::Var(_)) => {
                         self.same.push((x, y));
                         self.trail.push(Undo::Same);
                         true
@@ -347,138 +346,173 @@ impl<'a> Infer<'a> {
         }
     }
 
-    /// Whether `t` is, at the top, what a waiting junction decides: what it gives, the type
-    /// its call's arguments read, or the unknown parameter type a result goes to.
-    fn pending(&self, t: &Ty) -> bool {
-        let t = self.top(t);
-        matches!(t, Ty::Var(_)) && self.waiting.iter().any(|w| self.top(&w.gives) == t || w.reads.as_ref().is_some_and(|a| self.top(a) == t) || w.rule == Rule::Arg && self.top(&w.p) == t)
-    }
-
-    /// Whether `p` is, at the top, a variable another waiting junction feeds a value to: the
-    /// values that go to it are taken together (`finish`).
-    fn shared(&self, p: &Ty) -> bool {
-        let p = self.top(p);
-        matches!(p, Ty::Var(_)) && self.waiting.iter().any(|w| self.top(&w.p) == p)
-    }
-
     /// The row of `rule` a value of type `g` fed to `p`, a function giving `r`, is decided by,
-    /// and what the step then gives; `Wait` while that depends on a variable, unless `last`,
-    /// where the variable is taken as is (S5b).
-    fn decide(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty, last: bool) -> Outcome {
-        if matches!(rule, Rule::Input | Rule::Arg) && !matches!(self.top(g), Ty::Var(_)) && self.top(g) == self.top(p) {
-            return Outcome::Fed(Feed::Whole, r.clone());
-        }
+    /// and what the step then gives (`docs/list-design.md`, "接点的规则"): a type variable
+    /// `p` takes the value as it is; otherwise the outer constructors of the two decide, and
+    /// the junction waits while one it needs of the value is unknown. `p` and `r` are the
+    /// types the function is declared with, not resolved: a variable of them stays one.
+    fn decide(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
         let gt = self.resolve(g);
-        if let Ty::Var(_) = gt {
-            // An unknown value is taken as is where the parameter is no list and no `X?`; a
-            // list parameter also takes an element (row 4), an `X?` one the value alone.
-            let open = match rule {
-                Rule::Value => true,
-                Rule::Number => false,
-                _ => matches!(self.top(p), Ty::List(_) | Ty::Opt(_)),
-            };
-            if !last && (open || self.pending(g) || self.shared(p)) {
-                return Outcome::Wait;
-            }
-            return match rule {
-                Rule::Value => Outcome::Fed(Feed::Whole, g.clone()),
-                Rule::Number if self.unify(g, &Ty::Num) => Outcome::Fed(Feed::Whole, Ty::Num),
-                Rule::Number => Outcome::Fail,
-                _ if self.fits(g, p) => Outcome::Fed(Feed::Whole, r.clone()),
-                _ => Outcome::Fail,
-            };
-        }
         match rule {
             Rule::Number => {
                 return match &gt {
+                    Ty::Var(_) => Outcome::Wait,
                     Ty::Num | Ty::Any => Outcome::Fed(Feed::Whole, gt),
-                    Ty::Opt(n) if matches!(self.inside(n), Ty::Num) => Outcome::Fed(Feed::Whole, gt),
-                    Ty::Opt(n) if !last && self.pending(n) => Outcome::Wait,
-                    Ty::Opt(n) if self.unify(&n.clone(), &Ty::Num) => Outcome::Fed(Feed::Whole, gt),
+                    Ty::Opt(n) => match self.inside(n) {
+                        Ty::Num => Outcome::Fed(Feed::Whole, gt),
+                        Ty::Var(_) => Outcome::Wait,
+                        _ => Outcome::Fail,
+                    },
                     _ => Outcome::Fail,
                 };
             }
             Rule::Value => {
                 return match &gt {
+                    Ty::Var(_) => Outcome::Wait,
                     Ty::Num | Ty::Text | Ty::Any => Outcome::Fed(Feed::Whole, gt),
-                    Ty::Opt(n) if matches!(self.inside(n), Ty::Num | Ty::Text) => Outcome::Fed(Feed::Whole, gt),
-                    Ty::Opt(n) if matches!(self.inside(n), Ty::Var(_)) => match last {
-                        true => Outcome::Fed(Feed::Whole, gt),
-                        false => Outcome::Wait,
+                    Ty::Opt(n) => match self.inside(n) {
+                        Ty::Num | Ty::Text => Outcome::Fed(Feed::Whole, gt),
+                        Ty::Var(_) => Outcome::Wait,
+                        _ => Outcome::Fail,
                     },
                     _ => Outcome::Fail,
                 };
             }
             _ => {}
         }
-        let pt = self.resolve(p);
-        if let Ty::Var(_) = pt {
-            if !last && (rule == Rule::Arg || self.shared(&pt)) {
-                return Outcome::Wait;
-            }
-            return match self.unify(p, g) {
+        if let Ty::Var(_) = p {
+            return match self.attempt(|cx| cx.unify(g, p)) {
                 true => Outcome::Fed(Feed::Whole, r.clone()),
                 false => Outcome::Fail,
             };
         }
-        if self.fits(g, p) {
+        if let Ty::Any = gt {
             return Outcome::Fed(Feed::Whole, r.clone());
         }
-        let open_result = !last && matches!(self.top(r), Ty::Var(_));
-        match (rule, &gt) {
-            (Rule::Input, Ty::List(e)) => {
-                if open_result {
+        let input = rule == Rule::Input;
+        match (&gt, p) {
+            (Ty::Var(_), _) => Outcome::Wait,
+            (Ty::Opt(e), Ty::List(pe)) => {
+                let e = self.inside(e).clone();
+                match &e {
+                    Ty::Var(_) if input => Outcome::Wait,
+                    Ty::List(_) if input => self.with(if matches!(r, Ty::List(_)) { Feed::OptList } else { Feed::Opt }, &e, p, Self::some(r)),
+                    _ => self.with(Feed::SingleOpt, &e, pe, r.clone()),
+                }
+            }
+            (Ty::Opt(_), Ty::Opt(_)) => self.whole(g, p, r),
+            (Ty::Opt(e), _) => {
+                let e = self.inside(e).clone();
+                match input {
+                    true => self.with(if matches!(r, Ty::List(_)) { Feed::OptList } else { Feed::Opt }, &e, p, Self::some(r)),
+                    false => self.with(Feed::Whole, &e, p, r.clone()),
+                }
+            }
+            (_, Ty::Opt(x)) if matches!(**x, Ty::Var(_)) => self.whole(g, p, r),
+            (Ty::List(ge), _) if !matches!(p, Ty::List(_)) && !matches!(p, Ty::Opt(x) if matches!(**x, Ty::List(_))) => {
+                if !input {
+                    return Outcome::Fail;
+                }
+                if matches!(self.top(ge), Ty::Var(_)) && matches!(p, Ty::Opt(_)) {
                     return Outcome::Wait;
                 }
-                if self.fits(e, p) {
-                    return match self.resolve(r) {
-                        r @ Ty::List(_) => Outcome::Fed(Feed::Concat, r),
-                        Ty::Opt(s) => Outcome::Fed(Feed::MapSome, Ty::list(self.inside(&s).clone())),
-                        _ => Outcome::Fed(Feed::Map, Ty::list(r.clone())),
-                    };
-                }
+                let (f, t) = Self::map(r);
+                let ge = (**ge).clone();
+                self.with(f, &ge, p, t)
             }
-            (Rule::Input, Ty::Opt(e)) => {
-                let e = self.inside(e).clone();
-                match (&pt, &e) {
-                    (Ty::List(_), Ty::Var(_)) if !last => return Outcome::Wait,
-                    (Ty::List(pe), _) if !matches!(e, Ty::List(_)) => return self.single_opt(&e, pe, r),
-                    _ if open_result => return Outcome::Wait,
-                    _ => {}
-                }
-                if self.fits(&e, p) {
-                    return match self.resolve(r) {
-                        r @ Ty::List(_) => Outcome::Fed(Feed::OptList, r),
-                        r @ Ty::Opt(_) => Outcome::Fed(Feed::Opt, r),
-                        _ => Outcome::Fed(Feed::Opt, Ty::opt(r.clone())),
-                    };
-                }
-                return match &pt {
-                    Ty::List(pe) => self.single_opt(&e, pe, r),
-                    _ => Outcome::Fail,
-                };
-            }
-            (Rule::Arg, Ty::Opt(e)) => {
-                let e = self.inside(e).clone();
-                return match &pt {
-                    Ty::List(pe) => self.single_opt(&e, pe, r),
-                    _ if self.fits(&e, p) => Outcome::Fed(Feed::Whole, r.clone()),
-                    _ => Outcome::Fail,
-                };
-            }
-            _ => {}
-        }
-        match &pt {
-            Ty::List(pe) if self.fits(g, pe) => Outcome::Fed(Feed::Single, r.clone()),
-            _ => Outcome::Fail,
+            (_, Ty::List(pe)) if !gt.is_list() => self.with(Feed::Single, g, pe, r.clone()),
+            (_, Ty::Opt(x)) => match &**x {
+                Ty::List(pe) if !gt.is_list() => self.with(Feed::Single, g, pe, r.clone()),
+                _ => self.whole(g, p, r),
+            },
+            _ => self.whole(g, p, r),
         }
     }
 
-    /// Row 5: the value `e` of an `X?` made the list of it where `[pe]` is taken.
-    fn single_opt(&mut self, e: &Ty, pe: &Ty, r: &Ty) -> Outcome {
-        match self.fits(e, pe) {
-            true => Outcome::Fed(Feed::SingleOpt, r.clone()),
+    /// The value taken as it is.
+    fn whole(&mut self, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
+        self.with(Feed::Whole, g, p, r.clone())
+    }
+
+    /// The feed `f` giving `t`, where the value `g` it hands on fits `p`.
+    fn with(&mut self, f: Feed, g: &Ty, p: &Ty, t: Ty) -> Outcome {
+        match self.attempt(|cx| cx.fit(g, p)) {
+            true => Outcome::Fed(f, t),
             false => Outcome::Fail,
+        }
+    }
+
+    /// How each element is fed to a function giving `r`, and what that gives.
+    fn map(r: &Ty) -> (Feed, Ty) {
+        match r {
+            Ty::List(_) => (Feed::Concat, r.clone()),
+            Ty::Opt(s) => (Feed::MapSome, Ty::list((**s).clone())),
+            _ => (Feed::Map, Ty::list(r.clone())),
+        }
+    }
+
+    /// What a function giving `r` gives on an `X?`: none where `r` is no list.
+    fn some(r: &Ty) -> Ty {
+        match r {
+            Ty::List(_) => r.clone(),
+            r => Ty::opt(r.clone()),
+        }
+    }
+
+    /// Makes `g` the type `p` takes as it is: the same type, or `S` where `S?` is taken.
+    fn fit(&mut self, g: &Ty, p: &Ty) -> bool {
+        match (self.resolve(g), self.resolve(p)) {
+            (Ty::Var(_) | Ty::Opt(_), _) => self.unify(g, p),
+            (_, Ty::Opt(e)) => self.unify(g, &e),
+            _ => self.unify(g, p),
+        }
+    }
+
+    /// The unknown type a waiting junction of `g` fed to `p` by `rule` needs, and the one its
+    /// function takes there, which it is made: the value the parameter, the value of an `X?`
+    /// given to `[X]` that `X`, an element mapped to an `X?` that `X?`, a value read as a
+    /// number `num`; none for a value read as a number or a text.
+    fn assumed(&self, rule: Rule, g: &Ty, p: &Ty) -> (Ty, Option<Ty>) {
+        let inner = match self.top(g) {
+            Ty::Opt(e) => Some(self.inside(e)),
+            Ty::List(e) => Some(self.top(e)),
+            _ => None,
+        };
+        let a = inner.unwrap_or_else(|| self.top(g)).clone();
+        let b = match (rule, self.top(g), p) {
+            (Rule::Value, ..) => None,
+            (Rule::Number, ..) => Some(Ty::Num),
+            (_, Ty::Opt(_), Ty::List(pe)) => Some((**pe).clone()),
+            _ => Some(p.clone()),
+        };
+        (a, b)
+    }
+
+    /// The feed a junction still waiting after `assumed` takes: as it is, the list of the
+    /// value of an `X?`, or each element.
+    fn default(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
+        match (rule, self.resolve(g), p) {
+            (Rule::Number | Rule::Value, ..) => Outcome::Fed(Feed::Whole, g.clone()),
+            (_, Ty::Opt(e), Ty::List(pe)) => self.with(Feed::SingleOpt, &e, pe, r.clone()),
+            (_, Ty::List(e), _) => {
+                let (f, t) = Self::map(r);
+                self.with(f, &e, p, t)
+            }
+            _ => self.whole(g, p, r),
+        }
+    }
+
+    /// `decide`, an unknown type it needs made the one the function takes (`assumed`).
+    fn decide_now(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
+        match self.decide(rule, g, p, r) {
+            Outcome::Wait => match self.assumed(rule, g, p) {
+                (a, Some(b)) if !self.unify(&a, &b) => Outcome::Fail,
+                _ => match self.decide(rule, g, p, r) {
+                    Outcome::Wait => self.default(rule, g, p, r),
+                    o => o,
+                },
+            },
+            o => o,
         }
     }
 
@@ -492,10 +526,10 @@ impl<'a> Infer<'a> {
         if (!self.waiting.is_empty() || !self.same.is_empty()) && self.trail.len() != self.settled {
             self.settle()?;
         }
-        match self.decide(rule, g, p, r, false) {
+        match self.decide(rule, g, p, r) {
             Outcome::Wait => {
                 let gives = self.fresh();
-                let on = self.unknowns(g, p, r);
+                let on = self.unknowns(g);
                 self.waiting.push(Junction { rule, g: g.clone(), p: p.clone(), r: r.clone(), gives: gives.clone(), at, allow, reads: reads.cloned(), on, why: Box::new(why) });
                 Ok(gives)
             }
@@ -533,8 +567,12 @@ impl<'a> Infer<'a> {
     }
 
     /// Decides the waiting junction `j`: true where it was.
-    fn take(&mut self, j: &Junction<'a>, last: bool) -> Result<bool, String> {
-        let t = match self.decide(j.rule, &j.g, &j.p, &j.r, last) {
+    fn take(&mut self, j: &Junction<'a>, forced: bool) -> Result<bool, String> {
+        let t = match self.decide(j.rule, &j.g, &j.p, &j.r) {
+            Outcome::Wait if forced => self.default(j.rule, &j.g, &j.p, &j.r),
+            o => o,
+        };
+        let t = match t {
             Outcome::Wait => return Ok(false),
             Outcome::Fail => match (j.why)(self, Fault::NoRule, &j.g, &j.p) {
                 Some(e) => return Err(e),
@@ -548,19 +586,22 @@ impl<'a> Infer<'a> {
         if !self.unify(&j.gives, &t)
             && let Some(e) = (j.why)(self, Fault::NoRule, &j.g, &j.p)
         {
-            return Err(e);
+            return Err(match e.split_once(" takes ") {
+                Some((f, _)) if !f.contains(' ') => format!("{f} gives {} here, where {} is taken", self.zonk(&t), self.zonk(&j.gives)),
+                _ => e,
+            });
         }
         Ok(true)
     }
 
-    /// Makes the values of the `X?` equations the same where one of them is now known, or,
-    /// with `last`, all of them.
+    /// Makes the values of the `X?` equations the same where both are now known, or, with
+    /// `last`, all of them.
     fn equate(&mut self, last: bool) -> Result<(), String> {
         let mut i = 0;
         while i < self.same.len() {
             let (x, y) = self.same[i].clone();
             let (a, b) = (self.inside(&x).clone(), self.inside(&y).clone());
-            if !last && matches!((&a, &b), (Ty::Var(j), Ty::Var(k)) if j != k) {
+            if !last && (matches!(a, Ty::Var(_)) || matches!(b, Ty::Var(_))) {
                 i += 1;
                 continue;
             }
@@ -589,7 +630,7 @@ impl<'a> Infer<'a> {
                     i = 0;
                 }
                 false => {
-                    j.on = self.unknowns(&j.g, &j.p, &j.r);
+                    j.on = self.unknowns(&j.g);
                     self.waiting.insert(i, j);
                     i += 1;
                 }
@@ -599,70 +640,108 @@ impl<'a> Infer<'a> {
         Ok(())
     }
 
-    /// The unknown variables a junction of `g`, `p` and `r` can wait on: those at their tops
-    /// and the value of an `X?` `g`; it is tried again once one of them is bound.
-    fn unknowns(&self, g: &Ty, p: &Ty, r: &Ty) -> [u32; 4] {
+    /// The unknown variables a junction of the value `g` can wait on: its top and the top of
+    /// its value or element; it is tried again once one of them is bound.
+    fn unknowns(&self, g: &Ty) -> [u32; 2] {
         let var = |t: &Ty| match t {
             Ty::Var(k) => *k,
             _ => u32::MAX,
         };
         let inside = match self.top(g) {
             Ty::Opt(e) => var(self.inside(e)),
+            Ty::List(e) => var(self.top(e)),
             _ => u32::MAX,
         };
-        [var(self.top(g)), var(self.top(p)), var(self.top(r)), inside]
+        [var(self.top(g)), inside]
     }
 
-    /// Decides every junction left at the end of a check, the first made first, each variable
-    /// it still depends on taken as is (S5b): an unknown value as the parameter's type, the
-    /// unknown value of an `X?` fed to a list as its element (row 5). Of the values that go to
-    /// one unknown parameter type, the one the others are made into goes first: a list before
-    /// an `X?` before any other.
+    /// Decides every junction left at the end of a check, in rounds: the unknown types no
+    /// waiting step gives are made the ones their functions take there (`assumed`), all of a
+    /// round before any of its junctions is decided, then the junctions they decide, and the
+    /// rest are decided by the types that gives. So the order junctions were made in does not
+    /// count; a type that cannot be both is an error asking for it to be written.
     pub(crate) fn finish(&mut self) -> Result<(), String> {
-        self.drain()?;
-        for t in std::mem::take(&mut self.lists) {
-            if let Ty::Var(_) = self.top(&t) {
-                let l = Ty::list(self.fresh());
-                self.unify(&t, &l);
+        loop {
+            self.settle()?;
+            if self.waiting.is_empty() {
+                return self.equate(true);
+            }
+            let mut given: Vec<(usize, u32)> = Vec::new();
+            for (i, w) in self.waiting.iter().enumerate() {
+                for t in [Some(&w.gives), w.reads.as_ref(), Some(&w.p)].into_iter().flatten() {
+                    self.each_var(t, &mut |k| given.push((i, k)));
+                }
+            }
+            let needs: Vec<(Ty, Option<Ty>)> = self.waiting.iter().map(|j| self.assumed(j.rule, &j.g, &j.p)).collect();
+            let root = |i: usize, a: &Ty| !matches!(a, Ty::Var(k) if given.iter().any(|&(j, m)| j != i && m == *k));
+            let all = !needs.iter().enumerate().any(|(i, (a, _))| root(i, a));
+            let mut js = Vec::new();
+            let mut assumed = Vec::new();
+            for (i, (j, n)) in std::mem::take(&mut self.waiting).into_iter().zip(needs).enumerate() {
+                match all || root(i, &n.0) {
+                    true => {
+                        js.push(j);
+                        assumed.push(n);
+                    }
+                    false => self.waiting.push(j),
+                }
+            }
+            for (a, b) in &assumed {
+                if let Some(b) = b
+                    && !self.attempt(|cx| cx.unify(a, b))
+                {
+                    return Err(self.open_type(a, &js, &assumed));
+                }
+            }
+            for j in &js {
+                self.take(j, true)?;
             }
         }
-        self.drain()
     }
 
-    /// The type `t` a list variable holds, which is a list where nothing else fixes it.
-    pub(crate) fn holds_list(&mut self, t: &Ty) {
-        if let Ty::Var(_) = self.top(t) {
-            self.lists.push(t.clone());
+    /// The variables `t` holds, its bound variables written out.
+    fn each_var(&self, t: &Ty, f: &mut impl FnMut(u32)) {
+        match self.top(t) {
+            Ty::Var(k) => f(*k),
+            Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => self.each_var(t, f),
+            Ty::Fn(a, b) => {
+                self.each_var(a, f);
+                self.each_var(b, f);
+            }
+            Ty::Tuple(ts) => ts.iter().for_each(|t| self.each_var(t, f)),
+            _ => {}
         }
     }
 
-    fn drain(&mut self) -> Result<(), String> {
-        self.settle()?;
-        while !self.waiting.is_empty() {
-            let p = self.top(&self.waiting[0].p).clone();
-            let rank = |cx: &Infer, w: &Junction| match cx.top(&w.g) {
-                _ if *cx.top(&w.p) != p => 3,
-                Ty::List(_) => 0,
-                Ty::Opt(_) => 1,
-                _ => 2,
-            };
-            let i = match p {
-                Ty::Var(_) => (0..self.waiting.len()).min_by_key(|&i| rank(self, &self.waiting[i])).unwrap(),
-                _ => 0,
-            };
-            let j = self.waiting.remove(i);
-            self.take(&j, true)?;
-            self.settle()?;
-        }
-        self.equate(true)
+    /// The error where the unknown type `a` the junctions `js` wait on is taken (`assumed`) as
+    /// types that differ.
+    fn open_type(&self, a: &Ty, js: &[Junction<'a>], assumed: &[(Ty, Option<Ty>)]) -> String {
+        let takes: Vec<String> = js.iter().zip(assumed).filter(|(_, (b, _))| b == a).map(|(j, _)| (j.why)(self, Fault::NoRule, &j.g, &j.p).unwrap_or_default().split(';').next().unwrap_or_default().to_string()).collect();
+        let mut by: Vec<&str> = takes.iter().map(String::as_str).collect();
+        by.sort_unstable();
+        by.dedup();
+        let holds = |t: &Ty| {
+            let mut t = t;
+            loop {
+                match t {
+                    t if t == a => return true,
+                    Ty::Var(k) if let Some(u) = &self.vars[*k as usize] => t = u,
+                    _ => return false,
+                }
+            }
+        };
+        let param = self.params.iter().position(|t| holds(t)).map(|i| &self.names[i]);
+        let what = param.map_or_else(|| "a value".to_string(), |n| format!("parameter {n}"));
+        let write = param.map_or_else(|| "write the type".to_string(), |n| format!("write {n}:TYPE"));
+        format!("{what} goes where {}; the types written do not tell which it is: {write}", by.join(" and where "))
     }
 
     /// Whether a function value of type `have` goes where `want` is taken: the values `want`
     /// takes fed to it as a junction feeds them give what `want` gives.
     pub(crate) fn fn_fits(&mut self, have: &Ty, want: &Ty) -> bool {
         self.attempt(|cx| match (cx.resolve(have), cx.resolve(want)) {
-            (Ty::Fn(p, r), Ty::Fn(w, v)) => match cx.decide(Rule::Input, &w, &p, &r, true) {
-                Outcome::Fed(_, t) => matches!(cx.decide(Rule::Arg, &t, &v, &v, true), Outcome::Fed(..)),
+            (Ty::Fn(p, r), Ty::Fn(w, v)) => match cx.decide_now(Rule::Input, &w, &p, &r) {
+                Outcome::Fed(_, t) => matches!(cx.decide_now(Rule::Arg, &t, &v, &v), Outcome::Fed(..)),
                 _ => false,
             },
             (h, w) => cx.unify(&h, &w),
@@ -671,7 +750,7 @@ impl<'a> Infer<'a> {
 
     /// Whether a value of type `g` can be fed to an input of type `p`.
     pub(crate) fn feeds(&mut self, g: &Ty, p: &Ty) -> bool {
-        matches!(self.decide(Rule::Input, g, p, &Ty::Nothing, true), Outcome::Fed(..))
+        matches!(self.decide_now(Rule::Input, g, p, &Ty::Nothing), Outcome::Fed(..))
     }
 
     /// The signature `s` with fresh variables for its type variables; `s` itself without any.
@@ -719,14 +798,9 @@ impl<'a> Infer<'a> {
 
     /// The types `ts` of a function's signature with their variables left made the type
     /// variables of the signature, by first appearance, and whether it needs values that
-    /// compare; `None` where a variable stands for a whole value (a parameter, the input, a
-    /// function's input or result) rather than for the elements of a list or an `X?`: the
-    /// index in `ts` of the first type with one.
-    pub(crate) fn generalize(&self, ts: &[Ty]) -> Result<(Vec<Ty>, bool), usize> {
+    /// compare.
+    pub(crate) fn generalize(&self, ts: &[Ty]) -> (Vec<Ty>, bool) {
         let zonked: Vec<Ty> = ts.iter().map(|t| self.zonk(t)).collect();
-        if let Some(i) = zonked.iter().position(whole_var) {
-            return Err(i);
-        }
         let mut order: Vec<u32> = Vec::new();
         let mut eq = false;
         let out = zonked
@@ -742,7 +816,7 @@ impl<'a> Infer<'a> {
                 })
             })
             .collect();
-        Ok((out, eq))
+        (out, eq)
     }
 
     /// The type a local variable holds.
@@ -755,17 +829,6 @@ impl<'a> Infer<'a> {
             Some(slot) => slot.1 = t,
             None => self.locals.push((n.to_string(), t)),
         }
-    }
-}
-
-/// Whether `t` holds a variable outside a list and an `X?`.
-fn whole_var(t: &Ty) -> bool {
-    match t {
-        Ty::Var(_) => true,
-        Ty::Fn(a, b) => whole_var(a) || whole_var(b),
-        Ty::Returned(t) => whole_var(t),
-        Ty::Tuple(ts) => ts.iter().any(whole_var),
-        _ => false,
     }
 }
 

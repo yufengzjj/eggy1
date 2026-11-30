@@ -1,62 +1,113 @@
-# A value whose type is not known yet waits at its junction until a later use decides it: the
-# condition reads the element as a list (rewrite) before or after it reads it as an element
-# (size), and the element is a term either way.
+# A parameter whose type is a type variable takes the value as it is: id, if and a def with
+# such a parameter given a list hand on the list, not each element.
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
-(def (a1) main | (filter ((rewrite | main | size) < size)))
-(def (a2) main | (filter (size > (rewrite | main | size))))
-(print a1 a2)
-(print (sub | a1) (sub | a2))
-(def (a3 g) (size g) + (size (main (rewrite g))))
-(def (a4 g) (size (main (rewrite g))) + (size g))
-(print a3 a4)
-(print (sub | a3) (sub | a4))
+l = (sub | (union id rewrite))
+(def (pass p x) x | p)
+(print pass)
+(print (l | id) (l | (pass distinct)) (l | (if (any (size > 5)) (filter (size < 5)) id)))
 
-# expect stderr: (a1 g:[term]) [term] (a2 g:[term]) [term]
-# expect stderr: [((x | y) - (x & y))] [((x | y) - (x & y))]
-# expect stderr: (a3 g:term) num (a4 g:term) num
+# expect stderr: (pass p:a->b x:a) b
+# expect stderr: [((x | y) - (x & y)), (x ^ y)] [((x | y) - (x & y)), (x ^ y)] [(x ^ y)]
+
+# ---
+# Where both sides' outer types are known, a list given to an element is mapped (the results
+# joined where they are lists), an element given to a list is made the list of it, and an X?
+# is given its value when there is one.
+(import "mba")
+mba.num_type = u32
+sub = (parse "(x | y) - (x & y)")
+l = (sub | (union id rewrite))
+(def (h t:term) t | (if (size > 3) rewrite (union id)))
+(def (k g:[term]) g | (filter (size < 9)))
+(def (low t:term) t | lowbits)
+(print (l | low) (l | h) (sub | k) (l | main | k) (l | main | low) (l | empty | main | low))
+
+# expect stderr: [((x | y) - (x & y)), (x ^ y)] [(x ^ y), (x ^ y)] [((x | y) - (x & y))] [((x | y) - (x & y))] ((x | y) - (x & y)) none
+
+# ---
+# The type of a value fixed only by its uses does not depend on their order: g is a list in
+# both orders here.
+(import "mba")
+mba.num_type = u32
+sub = (parse "(x | y) - (x & y)")
+(def (o1 g) (size (main g)) + (size (main (rewrite g))))
+(def (o2 g) (size (main (rewrite g))) + (size (main g)))
+(print o1 o2)
+(print (sub | o1) (sub | o2))
+
+# expect stderr: (o1 g:[term]) num (o2 g:[term]) num
 # expect stderr: 10 10
 
 # ---
-# main | (if ...): if takes the element or none whole; the branches' results go to one type,
-# the list one branch gives, in either order.
+# Uses that fit g as an element and as a list leave its type open: an error, which writing the
+# type removes.
+(import "mba")
+(def (a3 g) (size g) + (size (main (rewrite g))))
+
+# expect error: def (a3 g): parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE
+
+# ---
+# The same uses in the other order: the same error.
+(import "mba")
+(def (a4 g) (size (main (rewrite g))) + (size g))
+
+# expect error: def (a4 g): parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE
+
+# ---
+# The type written decides: an element, which rewrite takes as the list of it.
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
-(def (b1) main | (if ((size (main (rewrite))) < size) rewrite id))
-(def (b2) main | (if (size <= (size (main (rewrite)))) id rewrite))
-(print b1 b2)
-(print (sub | b1) (sub | b2))
-(print (sub | main | (if (size > 3) rewrite id)) (sub | main | (if (size > 3) id rewrite)))
-sub | empty | main | (if 1 rewrite id)
+(def (a3 g:term) (size g) + (size (main (rewrite g))))
+(def (a1 g:[term]) g | main | (filter ((rewrite | main | size) < size)))
+(print a3 a1)
+(print (sub | a3) (sub | a1))
 
-# expect stderr: (b1 g:[term]) [term] (b2 g:[term]) [term]
-# expect stderr: [(x ^ y)] [(x ^ y)]
-# expect stderr: [(x ^ y)] [((x | y) - (x & y))]
-# expect value: []
+# expect stderr: (a3 g:term) num (a1 g:[term]) [term]
+# expect stderr: 10 [((x | y) - (x & y))]
+
+# ---
+# The branches of an if give one type b, taken as it is: a list and an element are an error.
+(import "mba")
+(parse "x") | main | (if (size > 3) rewrite id)
+
+# expect error: if takes q:a->b; id gives term?
 
 # ---
 # The condition of an if on none reads none.
 (import "mba")
-(parse "x") | empty | main | (if (size > 3) rewrite id)
+(parse "x") | empty | main | (if (size > 3) rewrite (union id))
 
 # expect error: size is none: its input is an empty list
 
 # ---
-# The core's functions on a list of lists: their type variables take the list type.
+# The core's functions on a list of lists: their type variables take the list type. The list
+# of lists comes from a map whose function gives a list as a type variable's value.
 (import "mba")
 mba.num_type = u32
 sub = (parse "(x | y) - (x & y)")
-(def (pairs l:[[term]]) l)
-ll = (sub | (union id rewrite) | pairs)
+(def (ap p t:term) t | p)
+ll = (sub | (union id) | (ap (union id rewrite)))
+(print ap)
 (print ll (ll | (union id id) | distinct) (ll | main | main) (ll | (filter (any (size > 4)))) (ll | (list.index 0) | (list.index 1)))
 (print (ll | (first id)) (ll | (filter (same (main ll)))) (ll | id | main | main | size))
 ll | (union id id) | (filter (all 1)) | distinct
 
+# expect stderr: (ap p:term->a t:term) a
 # expect stderr: [[((x | y) - (x & y)), (x ^ y)]] [[((x | y) - (x & y)), (x ^ y)]] ((x | y) - (x & y)) [[((x | y) - (x & y)), (x ^ y)]] (x ^ y)
 # expect stderr: [[((x | y) - (x & y)), (x ^ y)]] [[((x | y) - (x & y)), (x ^ y)]] 7
 # expect value: [[(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y"))), (Xor (Var "x") (Var "y"))]]
+
+# ---
+# A list given to a list is taken as it is: [term] where [[term]] is taken is an error, not
+# the list of it.
+(import "mba")
+(def (pairs l:[[term]]) l)
+(parse "x") | (union id) | pairs
+
+# expect error: pairs takes l:[[term]]; its input here is a list: (pairs l:[[term]]) [[term]]
 
 # ---
 # A list whose element type nothing else fixes takes the list a later step takes as it is.

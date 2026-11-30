@@ -31,8 +31,9 @@
 # ---
 (import "mba")
 (def (f c:num->term) c)
+(print f)
 
-# expect error: def (f c): c takes num; its input here is [num]
+# expect stderr: (f c:num->term g:num) term
 
 # ---
 (import "mba")

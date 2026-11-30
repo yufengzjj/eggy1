@@ -42,7 +42,7 @@ sub | c15 | r = id | (print "(f15 t):" r)
 sub | c16 | r = id | (print "the right side is a scope:" r)
 (def (c17) main | use_tfunc = 0 | tfunc)
 sub | c17 | r = id | (print "use_tfunc = 0 | tfunc:" r)
-(def (c18) main | t = (split_runs = 3 | id) | (if (split_runs == 3) empty id))
+(def (c18) main | t = (split_runs = 3 | id) | (if (split_runs == 3) empty (union id)))
 sub | c18 | r = id | (print "t = (split_runs = 3 | id):" r)
 
 # expect stderr: t = (lowbits | unshift): ((x | y) - (x & y))

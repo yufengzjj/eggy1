@@ -92,21 +92,21 @@ impl Passes {
 /// `--passes` items (`cli::passes::PIPELINES`).
 #[cfg(test)]
 impl Compiled {
-    fn named(&self, item: &str) -> &crate::lang::ast::Pipe {
+    fn named(&self, item: &str) -> crate::lang::ast::Pipe {
         let (_, def) = crate::cli::passes::PIPELINES.iter().find(|(n, _)| *n == item).unwrap();
-        self.body(def).unwrap_or_else(|| panic!("no {def}"))
+        self.body(def).unwrap_or_else(|| panic!("no {def}")).clone()
     }
     pub(crate) fn pipeline(&self) -> crate::lang::ast::Pipe {
-        self.named("pipeline").clone()
+        self.named("pipeline")
     }
     pub(crate) fn prepass(&self) -> crate::lang::ast::Pipe {
-        self.named("prepass").clone()
+        self.named("prepass")
     }
     pub(crate) fn polish(&self) -> crate::lang::ast::Pipe {
-        self.named("polish").clone()
+        self.named("polish")
     }
     pub(crate) fn rewrite(&self) -> crate::lang::ast::Pipe {
-        self.named("rewrite").clone()
+        self.named("rewrite")
     }
     pub(crate) fn simba(&self) -> crate::lang::ast::Pipe {
         self.named("simba").clone()
@@ -342,6 +342,10 @@ mod tests {
         assert_eq!(parse_default(&Passes::default().simba().to_string()), Passes::default().simba());
         let p = Passes::parse("(def (by_parts) rewrite | tfunc) simba=(best 1 (clustered by_parts) (semi_linear rewrite))").unwrap();
         assert!(p.to_string().contains(" simba=(best 1 (clustered by_parts) (semi_linear rewrite))"), "{p}");
+        assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
+        let p = Passes::parse("(def (twice p g) g | p | p) (def (thrice p) (twice p) | p) prepass=(thrice rewrite)").unwrap();
+        assert!(p.to_string().contains(" (def (twice p g) g | p | p) (def (thrice p) (twice p) | p) "), "a parameter whose type has a type variable is written without it: {p}");
+        assert!(format!("{p:#}").contains("\n# (twice p:a->a g:a) a\n(def (twice p g) g | p | p)\n# (thrice p:a->a g:a) a\n"), "{p:#}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let p = Passes::parse("off=semi_bit_split,relate").unwrap();
         assert_eq!(p.program[p.shown_from..].iter().map(|t| t.pipe.clone()).collect::<Vec<_>>(), switches_off(&["semi_bit_split", "relate"]));

@@ -1,4 +1,5 @@
-# A parameter type that no use fixes, or that two uses disagree on, is an error.
+# Two uses of a parameter that disagree on its type are an error; a type no use fixes is a
+# type variable of the signature.
 (import "mba")
 (def @inline (f t:term p:[term]->[term]) t | p)
 
@@ -7,26 +8,30 @@
 # ---
 (import "mba")
 (def (k g) g)
+(print k)
 
-# expect error: def (k g): cannot infer the type of g in k: write g:TYPE
+# expect stderr: (k g:a) a
 
 # ---
 (import "mba")
 (def (f p g) g | p | rewrite)
+(print f)
 
-# expect error: def (f p g): cannot infer the type of p in f: write p:TYPE
+# expect stderr: (f p:a->[term] g:a) [term]
 
 # ---
 (import "mba")
 (def (f p q) p | q)
+(print f)
 
-# expect error: def (f p q): cannot infer the type of p in f: write p:TYPE
+# expect stderr: (f p:a->b q:b->c g:a) c
 
 # ---
 (import "mba")
 (def (f n p) rewrites = n | p)
+(print f)
 
-# expect error: def (f n p): cannot infer the type of p in f: write p:TYPE
+# expect stderr: (f n:num p:a->b g:a) b
 
 # ---
 (import "mba")

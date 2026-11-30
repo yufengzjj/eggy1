@@ -31,8 +31,8 @@ fn inline_calls_run_in_place_where_that_is_the_same() {
 }
 
 #[test]
-fn a_definition_read_alone_checks_what_its_steps_take() {
+fn a_definition_read_alone_takes_the_input_its_steps_take() {
     crate::passes::mba_names();
-    let e = parse_definition("(def (f k:num) (if (size <= k) lowbits id))", &Defs::default(), &mut Vec::new()).err().unwrap();
-    assert!(e.starts_with("def (f k): size takes t:term and gives num; its input here is a list"), "{e}");
+    let d = parse_definition("(def (f k:num) (if (size <= k) lowbits id))", &Defs::default(), &mut Vec::new()).unwrap();
+    assert_eq!(d.in_ty, crate::lang::types::Ty::term(), "the condition reads an element, which the input is");
 }

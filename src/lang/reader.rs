@@ -565,6 +565,7 @@ mod tests {
         for (name, want) in &last {
             let named = prog.defs().get_full(name).unwrap();
             let got = match &named.def {
+                Some(d) if d.value.is_none() && built(&d.body) != *want => built(&d.pipeline),
                 Some(d) => built(d.value.as_ref().unwrap_or(&d.body)),
                 None => built(&named.pipe),
             };

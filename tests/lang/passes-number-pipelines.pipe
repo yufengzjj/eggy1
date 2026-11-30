@@ -107,4 +107,4 @@
 (def (h r) r)
 (def (mba.prepass_steps) (h id))
 
-# expect error: def (h r): cannot infer the type of r in h: write r:TYPE
+# expect error: h takes 1 argument; | gives the last: (h r:a) a

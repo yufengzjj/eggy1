@@ -20,7 +20,7 @@
 
 # expect stderr: (x + 0)
 # expect stderr: (x + 0)
-# expect value: [(Add (Var "x") (Num 0))]
+# expect value: (Add (Var "x") (Num 0))
 
 # ---
 (import "mba")

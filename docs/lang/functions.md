@@ -144,6 +144,8 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME) P)�
 | `term->term?` | `term->term` | 原样 |
 | `num` | `term->num`、`[term]->num` | 用在这一步的输入上（`term->num` 只在输入是一个项时） |
 
+转换只在要的类型外层已知时做；要的是类型变量时原样：`if` 的两个分支给同一个 `b`，`main | (if c rewrite id)` 报错（`rewrite` 给 `[term]`，`id` 给 `term?`），写 `(if c rewrite (union id))`。
+
 `term->num` 不能给要 `[term]->num` 的地方（`(when size rewrite)` 报 `size takes t:term and gives num; its input here is a list ...`；写 `(when (size main) rewrite)`）。参数本身不转换：列表不会隐式当作项，要项的参数写 `(main g)`、`(list.index i g)`、`main`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）。
 
 接不上时报错写出两边的类型：`each takes f:term->term: (each f:term->term g:[term]) [term]; (best 1 rewrite) is [term]->[term]`、`keep_if takes pred:term->num: ...; f is term->term`、`f holds term->term; (best 1 rewrite) is [term]->[term]`。给数的函数值写在步骤位置报 `f gives a number, not a list: it holds term->num`。

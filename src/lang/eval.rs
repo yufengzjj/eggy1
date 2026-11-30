@@ -610,7 +610,7 @@ impl<'a> Env<'a> {
     fn def_whole(&self, c: &std::sync::Arc<super::defs::Call>, args: &Args, x: Value) -> Steps {
         let late = c.def.late().then(|| c.latest_def(&self.passes.defs));
         let d = late.unwrap_or(&c.def);
-        if args.len() + 1 == d.params.len() && !d.step && !d.params.last().is_some_and(|p| p.ty.is_element() || p.ty.is_list()) {
+        if args.len() + 1 == d.params.len() && !d.step() && !d.params.last().is_some_and(|p| p.ty.is_element() || p.ty.is_list()) {
             let (input, given) = match x {
                 Value::Num(n) => (Pipe::Num(n), None),
                 Value::Text(t) => (Pipe::Text(t), None),
@@ -631,13 +631,13 @@ impl<'a> Env<'a> {
             let c = &c.latest(args, &self.passes.defs);
             let body = c.def.value.as_ref().expect("a function whose body gives a value");
             return deeper(|| c.def.name.clone(), || {
-                Ok(match c.def.value_ty {
+                Ok(match c.def.result() {
                     Ty::Text => Value::Text(self.in_call(c, args, &x, |run| run.text_of(body, &x))?),
                     _ => Value::Num(self.in_call(c, args, &x, |run| run.value(body, &x))),
                 })
             });
         }
-        if d.gives.is_some() {
+        if d.gives().is_some() {
             let c = c.latest(args, &self.passes.defs);
             return deeper(|| c.def.name.clone(), || {
                 let run = self.call_env(&c, args, &x);
@@ -711,7 +711,7 @@ impl<'a> Env<'a> {
             },
             Pipe::App(Fun::Def(c), args) => {
                 let c = c.latest(args, &self.passes.defs);
-                if c.def.timed && past(0.0) {
+                if c.def.timed() && past(0.0) {
                     skip(self);
                     return self.tuple_value(args.last().expect("a @timed function that gives a tuple takes one"), set);
                 }
@@ -919,7 +919,7 @@ pub(crate) fn deeper<R>(name: impl FnOnce() -> String, f: impl FnOnce() -> Resul
 pub(crate) fn timed(p: &Pipe) -> bool {
     match p {
         Pipe::App(Fun::Builtin(b), _) => b.timed,
-        Pipe::App(Fun::Def(c), _) => c.def.timed,
+        Pipe::App(Fun::Def(c), _) => c.def.timed(),
         _ => false,
     }
 }
@@ -983,7 +983,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
                 None => v,
             };
             let feed = args.cell.feed();
-            if d.timed && past(0.0) {
+            if d.timed() && past(0.0) {
                 skip(env);
                 return Ok(skipped(feed, input, false));
             }
@@ -1247,7 +1247,7 @@ fn bind_args(c: &super::defs::Call, args: &Args, lex: &Lex, set: &Value, caller:
     if let Some(g) = &c.def.input {
         regs.insert(g.clone(), set.clone());
     }
-    if let Some(p) = c.def.params.get(args.len()).filter(|p| args.len() + 1 == c.def.params.len() && !c.def.step && (p.ty.is_element() || p.ty.is_list())) {
+    if let Some(p) = c.def.params.get(args.len()).filter(|p| args.len() + 1 == c.def.params.len() && !c.def.step() && (p.ty.is_element() || p.ty.is_list())) {
         regs.insert(p.name.clone(), set.clone());
     }
 }

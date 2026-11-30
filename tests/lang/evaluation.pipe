@@ -363,7 +363,7 @@ t = (parse "x + y")
 (print (t | main | g) (t | k) (t | f) (t | m))
 t | main | q
 
-# expect stderr: (g u:term) num (k g:[term]) num (f g:[term]) num (m g:[a]) num
+# expect stderr: (g u:term) num (k g:[term]) num (f g:[term]) num (m g:a) num
 # expect stderr: 6 6 4 10
 # expect stderr: 6
 # expect value: 6

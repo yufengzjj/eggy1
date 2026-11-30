@@ -27,7 +27,7 @@
 (def (big k g:[term]) (size (main g)) > k)
 (print f twice big)
 
-# expect stderr: (f p:[term]->[term] g:[term]) [term] (twice p:[a]->[a] g:[a]) [a] (big k:num g:[term]) num
+# expect stderr: (f p:[term]->[term] g:[term]) [term] (twice p:a->a g:a) a (big k:num g:[term]) num
 
 # ---
 (import "mba")

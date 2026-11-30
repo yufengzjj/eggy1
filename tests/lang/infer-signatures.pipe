@@ -21,12 +21,12 @@
 # expect warning: f: number variable x is bound and never read
 
 # ---
+# g fits both as an element (lowbits) and as a list (main): its type is left open.
 (import "mba")
 (def (f g) g | x = (size main) | lowbits)
 (print f)
 
-# expect stderr: (f g:term) term
-# expect warning: f: number variable x is bound and never read
+# expect error: def (f g): parameter g goes where lowbits takes t:term and where main takes l:[a]; the types written do not tell which it is: write g:TYPE
 
 # ---
 (import "mba")
@@ -50,39 +50,42 @@
 # expect stderr: (k g:term) term
 
 # ---
+# A parameter takes what it is given as it is: p takes a term, then a list.
 (import "mba")
 (def (f t:term p) t | p | (best 1 p))
 (print f)
 
-# expect stderr: (f t:term p:term->[term]) [term]
+# expect error: def (f t p): parameter p is used as term->a and as a step on a list
 
 # ---
+# p takes the term lowbits gives, then the list best gives it.
 (import "mba")
 (def (f p g) g | lowbits | p | (best 1 p))
 (print f)
 
-# expect stderr: (f p:term->[term] g:term) [term]
+# expect error: def (f p g): lowbits gives term here, where [term] is taken
 
 # ---
+# p's result fits both as a list (best) and as an element (lowbits): its type is left open.
 (import "mba")
 (def (f p g) g | p | lowbits | (best 1 p))
 (print f)
 
-# expect stderr: (f p:[term]->term g:[term]) [term]
+# expect error: def (f p g): a value goes where best takes p:[term]->[term]... and where lowbits takes t:term; the types written do not tell which it is: write the type
 
 # ---
 (import "mba")
 (def (twice p g) (p (p g)))
 (print twice)
 
-# expect stderr: (twice p:[a]->[a] g:[a]) [a]
+# expect stderr: (twice p:a->a g:a) a
 
 # ---
 (import "mba")
 (def (f r) t = r | t)
 (print f)
 
-# expect stderr: (f r:[a]->[b] g:[a]) [b]
+# expect stderr: (f r:a->b g:a) b
 
 # ---
 (import "mba")

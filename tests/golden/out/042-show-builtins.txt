@@ -252,7 +252,7 @@ eggy1 --show-builtins
 (mba.rewrite g:[term]) [term]
 (mba.simba_steps g:[term]) [term]
 (mba.cofactor_steps g:[term]) [term]
-(mba.check_limits g:[a]) [a]
+(mba.check_limits g:a) a
 (mba.smaller n:text p:[term]->[term] g:[term]) [term]
 (mba.clustered_bit u:num) num
 (mba.wide_bit u:num) num

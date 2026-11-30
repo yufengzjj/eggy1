@@ -14,7 +14,7 @@ sub | c4 | r = id | (print "(repeat 1 - 1 rewrite):" r)
 (def (again_rw) rewrite)
 (def (c5) main | (repeat restarts - 1 again_rw))
 sub | c5 | r = id | (print "(repeat restarts - 1 again_rw):" r)
-(def (f n p) (if (n == 3) p id))
+(def (f n p:[term]->[term]) (if (n == 3) p id))
 (def (c6) main | (f size / 2 rewrite))
 sub | c6 | r = id | (print "(f size / 2 rewrite):" r)
 (def (c7) main | (f size / 3 rewrite))
@@ -28,7 +28,7 @@ sub | c7 | r = id | (print "(f size / 3 rewrite):" r)
 # expect stderr: (repeat restarts - 1 again_rw): [((x | y) - (x & y))]
 # expect stderr: (f size / 2 rewrite): [(x ^ y)]
 # expect stderr: (f size / 3 rewrite): [((x | y) - (x & y))]
-# expect stderr: (f n:num p:[a]->[a] g:[a]) [a]
+# expect stderr: (f n:num p:[term]->[term] g:[term]) [term]
 # expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---

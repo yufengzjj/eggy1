@@ -134,6 +134,8 @@ t = (parse "x + 0")
 (parse "x + y") | size     # size takes t:term and gives num; its input here is a list: write the element, as in (size main) or (size (list.index i r))
 ```
 
+这些转换只看两边的外层（列表、`X?`、其它），而且只在函数声明的输入类型的外层已知时做：声明的是类型变量（`id`、`if` 的 `x:a`，没写类型的参数）时值原样给它，一个列表就是整个列表；两边都是列表时也原样（`[term]` 给要 `[[term]]` 的地方是错误）。值的类型还不知道时等后面的用法定下它；函数体或顶层查完还不知道的，当成函数在那里要的类型，两处要的不同是错误（`parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE`）。这样类型和每个接点的做法在运行前定下，和写的先后无关。
+
 没有隐式的"取第一个元素"：要第一个元素写 `main`（或 `(list.index i r)`），之后这一步给出一个项。
 
 反过来，一个项送进输入是 `[term]` 的函数时，是只含它的列表；`term?` 的 none 是空列表。`term?` 也可以给要 `term` 的地方，解析时不报错：none 时单项 pass 不调用（结果是空列表）；数值函数和文本函数（`size`、`mixed`、`show`……）报运行时错误 `size takes an element; its input is an empty list`。要处理空列表的地方显式写，如 `(if (any 1) ...)`、`((any 1) && (size main) < k)`。

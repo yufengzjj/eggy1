@@ -5,9 +5,9 @@
 use crate::{linear_mba, minimal, stats};
 use crate::cand::{self, Cand, intern};
 use crate::eval::{Op, Term, parse, show, size};
-use crate::lang::ast::{Args, Fun, Holds, Pipe, Slot};
+use crate::lang::ast::{Args, Feed, Fun, Holds, Pipe, Slot};
 use crate::lang::builtins::{BUILTINS, Builtin, Impl, name};
-use crate::lang::eval::{Env, In, Lex, Steps, Value, apply_arg, fail, failed, past, reads, run_arg, scoped};
+use crate::lang::eval::{Env, In, Lex, Steps, Value, apply_arg, fail, failed, fed, past, reads, run_arg, scoped};
 use crate::lang::types::{Sig, Ty};
 use crate::lang::value::Foreign;
 use crate::linear_mba::{Ctx, GIVEN, TermPass};
@@ -388,12 +388,14 @@ pub(crate) struct Sub<'a> {
     /// The function arguments of a `Body::Def` that is one pass over one term, made on first
     /// use: they are the same at every call.
     fns: std::cell::OnceCell<Box<Fns<'a>>>,
+    /// How the call of a function without parameters is fed the list, which runs its body.
+    feed: Feed,
 }
 
 /// What a `Sub` runs.
 enum Body<'a> {
-    /// A function without parameters of `Sub::passes`.
-    Def(&'a crate::lang::defs::Def),
+    /// A function without parameters of `Sub::passes`, and its body as a pipeline on the input.
+    Def(&'a crate::lang::defs::Def, &'a Pipe),
     /// A term as written, and the function without parameters it is the body of, if any.
     Term(Pipe, Option<Arc<crate::lang::defs::Def>>),
     /// A call with parameters left, the input the last (`ast::Apply`), and the arguments it
@@ -404,7 +406,7 @@ enum Body<'a> {
 impl Body<'_> {
     fn pipe(&self) -> &Pipe {
         match self {
-            Body::Def(d) => &d.body,
+            Body::Def(_, p) => p,
             Body::Term(p, _) => p,
             Body::Partial(c) => &c.body,
         }
@@ -431,15 +433,15 @@ impl<'a> Sub<'a> {
                     };
                     let Some(Value::Fn(c)) = c else { unreachable!("{p:?} holds no function value") };
                     if matches!(*c.body, Pipe::Apply(_)) {
-                        return Sub { id: None, passes, body: Body::Partial(c), lex: None, fns: Default::default() };
+                        return Sub { id: None, passes, body: Body::Partial(c), lex: None, fns: Default::default(), feed: Feed::Whole };
                     }
                     (Arc::as_ptr(&c.body) as u64, (*c.body).clone(), Some(c.lex.clone()))
                 }
                 Pipe::Apply(a) => {
                     let c = crate::lang::eval::partial_closure(a, lex.as_ref().expect("a call written in a run"));
-                    return Sub { id: None, passes, body: Body::Partial(c), lex: None, fns: Default::default() };
+                    return Sub { id: None, passes, body: Body::Partial(c), lex: None, fns: Default::default(), feed: Feed::Whole };
                 }
-                Pipe::App(Fun::Def(c), _) if c.def.late() => {
+                Pipe::App(Fun::Def(c), args) if c.def.late() => {
                     let d = c.latest_def(&passes.defs);
                     if !d.bare() {
                         at ^= (Arc::as_ptr(d) as u64).rotate_left(32);
@@ -447,10 +449,10 @@ impl<'a> Sub<'a> {
                     }
                     let id = Some(Arc::as_ptr(d) as u64);
                     let body = match passes.defs.get(d.slot.unwrap_or(usize::MAX)).filter(|e| Arc::ptr_eq(e, d)) {
-                        Some(d) => Body::Def(d),
-                        None => Body::Term((*d.body).clone(), Some(d.clone())),
+                        Some(d) => Body::Def(d, &d.pipeline),
+                        None => Body::Term((*d.pipeline).clone(), Some(d.clone())),
                     };
-                    return Sub { id, passes, body, lex: None, fns: Default::default() };
+                    return Sub { id, passes, body, lex: None, fns: Default::default(), feed: args.cell.feed() };
                 }
                 _ => break,
             };
@@ -462,7 +464,7 @@ impl<'a> Sub<'a> {
             names.is_empty() && params.is_empty()
         };
         let id = (bare || closed()).then_some(at);
-        Sub { id, passes, body: Body::Term(p, None), lex, fns: Default::default() }
+        Sub { id, passes, body: Body::Term(p, None), lex, fns: Default::default(), feed: Feed::Whole }
     }
 
     /// `new` for an argument of a call in the run `env`.
@@ -481,6 +483,7 @@ impl<'a> Sub<'a> {
             return env.run_closure(c, In::Own(set), &Ty::Any);
         }
         match &self.lex {
+            None if self.feed != Feed::Whole => fed(self.feed, In::Own(set), |x| apply_arg(self.body.pipe(), x.value(), env)),
             None => apply_arg(self.body.pipe(), set, env),
             Some(l) => {
                 let outer = env.lex.replace(l.clone());
@@ -494,7 +497,7 @@ impl<'a> Sub<'a> {
     /// The function's name, or the term written, for errors.
     fn name(&self) -> String {
         match &self.body {
-            Body::Def(d) => d.name.clone(),
+            Body::Def(d, _) => d.name.clone(),
             Body::Term(_, Some(d)) => d.name.clone(),
             Body::Term(p, None) => crate::lang::ast::show(p),
             Body::Partial(c) => crate::lang::ast::show(&c.body),
@@ -522,7 +525,7 @@ impl<'a> Sub<'a> {
                 Fast::Polish(f) => f(t, w, fns),
             };
             let r = match &self.body {
-                &Body::Def(d) => match &*d.body {
+                &Body::Def(_, body) => match body {
                     Pipe::App(Fun::Builtin(b), args) => run(self.fns.get_or_init(|| Box::new(Fns::new(b.sig, args, None, self.passes)))),
                     _ => unreachable!(),
                 },

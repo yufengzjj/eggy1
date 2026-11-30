@@ -2,7 +2,7 @@
 //! `(def ...)`, `(import "PATH")`, `NAME = VALUE` and statements, in order.
 
 use super::ast::{Holds, Pipe, Slot};
-use super::defs::{Call, Def, DefKind, Defs, Named, declared, has_steps, sig_of};
+use super::defs::{Call, Def, DefKind, Defs, Named, declared, sig_of};
 use super::reader::head_of;
 use super::syntax::Head;
 use super::host;
@@ -119,7 +119,7 @@ impl Compiled {
         }
         let declared = lex_head(item, toks).and_then(|h| super::names::defined(&h.name).ok()).is_some_and(|f| lets.ahead.declared.contains(&f));
         let redefines = !declared;
-        let d = super::defs::definition(item, toks, defs, &mut lets.used, redefines)?;
+        let mut d = super::defs::definition(item, toks, defs, &mut lets.used, redefines)?;
         lets.notes.extend(d.notes.iter().cloned());
         let head = std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).collect::<Vec<_>>().join(" ");
         let inline = d.kind == DefKind::Inline;
@@ -127,9 +127,10 @@ impl Compiled {
         let earlier = defs.get_full(&name).filter(|n| n.run).and_then(|n| n.def.clone());
         let ahead = lets.ahead.declared.iter().position(|n| *n == name).map(|i| lets.ahead.declared.remove(i)).is_some();
         let (pipe, def) = {
-            let body = std::sync::Arc::new(d.value.clone().map_or(d.pipe, |v| Pipe::app("filter", vec![v])));
+            let pipe = std::mem::replace(&mut d.pipe, Pipe::id());
+            let body = std::sync::Arc::new(d.value.clone().map_or(pipe, |v| Pipe::app("filter", vec![v])));
             let slot = earlier.as_ref().and_then(|e| e.slot);
-            let def = std::sync::Arc::new(Def { name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body, inline, flat: inline, input: d.input.clone(), step: d.step, steps: d.value.as_ref().is_some_and(has_steps), value: d.value.clone(), value_ty: d.value_ty.clone(), implicit: d.implicit.clone(), gives: d.gives.clone(), timed: d.timed, picks: d.picks, in_ty: d.in_ty.clone(), result: d.result.clone(), eq: d.eq, out: d.out, sig: Default::default(), slot: Some(slot.unwrap_or(self.defs.len())) });
+            let def = std::sync::Arc::new(Def::of(&d, body, Some(slot.unwrap_or(self.defs.len()))));
             if let Some(e) = &earlier {
                 let (was, now) = (sig_of(e), sig_of(&def));
                 if !was.same_shape(&now) {
@@ -228,7 +229,7 @@ impl Compiled {
             }
             let slot = self.defs.len();
             let def = match found.iter().find(|d| d.is(&h.name)) {
-                Some(d) => Def { name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body: std::sync::Arc::new(Pipe::id()), inline: false, flat: false, input: d.input.clone(), step: d.step, steps: d.steps, value: d.value.clone(), value_ty: d.value_ty.clone(), implicit: d.implicit.clone(), gives: d.gives.clone(), timed: d.timed, picks: d.picks, in_ty: d.in_ty.clone(), result: d.result.clone(), eq: d.eq, out: d.out, sig: Default::default(), slot: Some(slot) },
+                Some(d) => d.declared_at(slot),
                 None => match declared(h, slot) {
                     Some(d) => d,
                     None => continue,

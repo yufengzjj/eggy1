@@ -258,7 +258,7 @@ impl Uses {
                         _ => {}
                     }
                 }
-                match c.def.timed {
+                match c.def.timed() {
                     true => self.arg(|u| u.walk(&expand(c, args))),
                     false => self.walk(&expand(c, args)),
                 }
@@ -291,7 +291,7 @@ impl Uses {
     fn seq(&mut self, ps: &[Pipe]) {
         let written = ps;
         let flat: Vec<Pipe>;
-        let ps = match ps.iter().any(|p| p.call().is_some_and(|(c, _)| c.def.inline && !c.def.timed)) {
+        let ps = match ps.iter().any(|p| p.call().is_some_and(|(c, _)| c.def.inline && !c.def.timed())) {
             true => {
                 flat = ps.iter().flat_map(flat_stages).collect();
                 &flat
@@ -529,7 +529,7 @@ impl Uses {
 /// out, after a `filter` of each numeric argument (read at the call, a step there).
 fn flat_stages(p: &Pipe) -> Vec<Pipe> {
     match p {
-        Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.timed => {
+        Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.timed() => {
             let num = args.iter().zip(&c.def.params).filter(|(_, p)| p.ty.is_expr());
             let filters = num.map(|(e, _)| Pipe::app("filter", vec![e.clone()]));
             let body = expand(c, args);
@@ -592,7 +592,7 @@ fn uses_input(p: &Pipe) -> bool {
         Pipe::App(Fun::Def(c), args) => match args.get(c.def.params.len()) {
             Some(q) => uses_input(q),
             None if args.len() < c.def.params.len() => true,
-            None => c.def.step || c.def.implicit.is_some() || args.iter().zip(&c.def.params).any(|(a, q)| q.ty == super::types::Ty::Num && uses_input(a)),
+            None => c.def.step() || c.def.implicit().is_some() || args.iter().zip(&c.def.params).any(|(a, q)| q.ty == super::types::Ty::Num && uses_input(a)),
         },
         _ => true,
     }

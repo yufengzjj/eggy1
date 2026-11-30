@@ -133,7 +133,7 @@ parse | (mix 1 (2, 3))
 (parse "y * 1") | (h 5) | use | main | show
 mk | use | main | show
 
-# expect stderr: (h x:num g:[term]) ([term]->[term])->[term] (mk g:[term]) ([term]->[term])->[term] ([term]->[term])->[term]
+# expect stderr: (h x:num g:[term]) ([term]->[term])->[term] ([term]->[term])->[term] ([term]->[term])->[term]
 # expect stderr: 5
 # expect stderr: 3
 # expect value: x

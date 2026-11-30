@@ -398,12 +398,12 @@ impl<'a> Elab<'a> {
 
     /// Whether `n` is a function defined whose body is an expression.
     fn number_def(&self, n: &str) -> bool {
-        self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && d.value_ty == Ty::Num)
+        self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && *d.result() == Ty::Num)
     }
 
     /// Whether `n` is a function defined whose body gives a text.
     fn text_def(&self, n: &str) -> bool {
-        self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && d.value_ty == Ty::Text)
+        self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && *d.result() == Ty::Text)
     }
 
     /// The function the next item, a name alone, stands for where a function of type `want` is wanted:
@@ -447,7 +447,7 @@ impl<'a> Elab<'a> {
             },
             Pipe::Var(Slot::Param(i, _, _)) => self.params[*i].ty.clone().unwrap_or_else(Ty::pipe),
             Pipe::Var(Slot::Local(_, Holds::Fn(t))) => t.clone(),
-            Pipe::App(Fun::Def(c), _) if c.def.step && c.def.value.is_none() && c.def.gives.is_none() => Ty::func(c.def.in_ty.clone(), c.def.result.clone()),
+            Pipe::App(Fun::Def(c), _) if c.def.step() && c.def.value.is_none() && c.def.gives().is_none() => Ty::func(c.def.in_ty().clone(), c.def.result().clone()),
             Pipe::Apply(a) => a.gives(),
             _ => Ty::pipe(),
         }
@@ -472,7 +472,7 @@ impl<'a> Elab<'a> {
             }
         }
         let input = s.input.clone().expect("a function with parameters left takes an input");
-        let in_args = !builtin && self.defs[f].def.as_ref().is_some_and(|d| !d.step);
+        let in_args = !builtin && self.defs[f].def.as_ref().is_some_and(|d| !d.step());
         let from_text = builtin && s.from_text();
         if in_args || from_text {
             full.push(Arg::Pipe(Pipe::Var(Slot::Given(holes.len()))));
@@ -639,7 +639,7 @@ impl<'a> Elab<'a> {
             Pipe::App(Fun::Def(c), args) => {
                 let own = match args.get(c.def.params.len()) {
                     Some(p) => steps(p),
-                    None if c.def.step => Some(super::defs::sig_of(&c.def).input.map_or_else(some_list, |i| i.ty)),
+                    None if c.def.step() => Some(super::defs::sig_of(&c.def).input.map_or_else(some_list, |i| i.ty)),
                     None => None,
                 };
                 args.iter().zip(&c.def.params).filter(|(_, p)| p.ty == Ty::Num).fold(own, |acc, (a, _)| join(acc, self.input_ty(a)))
@@ -676,7 +676,7 @@ impl<'a> Elab<'a> {
     /// Whether the function `n` defined gives a number or a text and takes only its input, a
     /// term, which a call without it takes from the step's input as a built-in does.
     pub(crate) fn lacks_term(&self, n: &str) -> bool {
-        self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && !d.step && matches!(&d.params[..], [p] if matches!(p.ty, Ty::Foreign(_))))
+        self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_some() && !d.step() && matches!(&d.params[..], [p] if matches!(p.ty, Ty::Foreign(_))))
     }
 
     /// The function `n` names written as a value, without arguments: a function variable, or a
@@ -1200,7 +1200,7 @@ impl<'a> Elab<'a> {
             if self.number_def(n) {
                 return Err(format!("{n} gives a number, not a list: {}; a step calls a function that gives a list", self.sig_named(n)));
             }
-            let step = d.def.as_ref().is_none_or(|d| d.step);
+            let step = d.def.as_ref().is_none_or(|d| d.step());
             let p = match d.def.as_ref().is_some_and(|d| d.inline && d.input.is_some()) {
                 true => self.call_of(n, Vec::new(), None)?,
                 false => d.pipe.with_fresh_cell(),
@@ -2194,7 +2194,7 @@ impl<'a> Elab<'a> {
             return self.partial(n, &sig, args, false);
         }
         let input = self.list_input_of(c, !d.params.is_empty() || takes_input)?;
-        if input.is_none() && !self.input && d.def.as_ref().is_some_and(|d| d.step && d.value.is_none() && d.gives.is_none()) && !args.is_empty() {
+        if input.is_none() && !self.input && d.def.as_ref().is_some_and(|d| d.step() && d.value.is_none() && d.gives().is_none()) && !args.is_empty() {
             return self.partial(n, &sig, args, false);
         }
         self.used.push(n.to_string());
@@ -2202,7 +2202,7 @@ impl<'a> Elab<'a> {
             return self.call_of(n, args, input);
         }
         let call = self.call_of(n, args, None)?;
-        let step = d.def.as_ref().is_none_or(|d| d.step);
+        let step = d.def.as_ref().is_none_or(|d| d.step());
         match input {
             _ if d.def.as_ref().is_some_and(|d| d.value.is_some()) => Err(format!("{n} gives a number, not a list: {sig}; a step calls a function that gives a list")),
             Some(i) if step => Ok(explicit(i, call)),
@@ -2218,7 +2218,7 @@ impl<'a> Elab<'a> {
         let defs = self.defs;
         let d = &defs[n];
         let sig = self.sig_named(n);
-        let term_input = d.def.as_ref().is_some_and(|f| !f.step) && d.params.last().is_some_and(|p| matches!(p.ty, Ty::Foreign(_))) && c.items.len() - c.k + 1 == d.params.len();
+        let term_input = d.def.as_ref().is_some_and(|f| !f.step()) && d.params.last().is_some_and(|p| matches!(p.ty, Ty::Foreign(_))) && c.items.len() - c.k + 1 == d.params.len();
         let shorter;
         let reading = match term_input {
             true => {
@@ -2228,7 +2228,7 @@ impl<'a> Elab<'a> {
             false => &d.reading,
         };
         let args = self.args(reading, c).map_err(|e| e.replace(&reading.to_string(), &sig.to_string()).replace(&format!("{n} takes {}", reading.arity()), &format!("{n} takes {}", sig.arity())))?;
-        let step = d.def.as_ref().is_none_or(|d| d.step);
+        let step = d.def.as_ref().is_none_or(|d| d.step());
         let input = match step {
             true => self.list_input_of(c, !d.params.is_empty())?,
             false => None,
@@ -2244,7 +2244,7 @@ impl<'a> Elab<'a> {
 pub(crate) fn gives_fn(p: &Pipe) -> Option<Ty> {
     let t = match p {
         Pipe::Apply(a) => a.gives(),
-        Pipe::App(Fun::Def(c), _) => c.def.gives.clone()?,
+        Pipe::App(Fun::Def(c), _) => c.def.gives().cloned()?,
         Pipe::Seq(ps) => return ps.iter().rev().find(|q| !super::ast::passes_on(q)).and_then(gives_fn),
         _ => return None,
     };
