@@ -18,7 +18,7 @@ fn declarations() {
     assert_eq!(get("id").unwrap().arity(), "1 argument; | gives the last");
     assert_eq!(get("print").unwrap().arity(), "1 or more arguments");
     assert_eq!(get("label").unwrap().decl(), "(extern (label r:[term] g:[term]) [term])");
-    assert_eq!(get("relate").unwrap().decl(), "(extern @timed (relate sub:[term]->[term] t:term) term)");
+    assert_eq!(get("relate").unwrap().decl(), "(extern @timed (relate k:(num, num, num, num, num) sub:[term]->[term] t:term) term)");
     assert_eq!(get("print").unwrap().to_string(), "(print x:any...)");
     assert!(get("assert").unwrap().gives_nothing());
     assert!(get("load").is_none() && get("main").is_none());

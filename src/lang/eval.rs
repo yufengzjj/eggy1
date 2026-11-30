@@ -522,7 +522,7 @@ impl<'a> Env<'a> {
                 (Operator::Or, xs) => xs.iter().any(|c| self.holds(c, set)) as u64,
                 _ => unreachable!("{o:?} applied to {} operands", args.len()),
             },
-            Pipe::Var(Slot::Global(i)) => super::vars::read_var(*i),
+            Pipe::Var(Slot::Global(i)) => super::vars::get(*i),
             Pipe::Var(Slot::Param(i, _, cell)) => {
                 let v = match self.lex.borrow().frame.as_ref().expect("a parameter outside the body of its function") {
                     f if f.call.def.params[*i].ty == Ty::Num => Some(f.values[*i].clone()),

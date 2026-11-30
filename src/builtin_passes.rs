@@ -10,7 +10,7 @@ use crate::lang::builtins::{BUILTINS, Builtin, Impl, name};
 use crate::lang::eval::{Env, In, Lex, Steps, Value, apply_arg, fail, failed, fed, past, reads, run_arg, scoped};
 use crate::lang::types::{Sig, Ty};
 use crate::lang::value::Foreign;
-use crate::linear_mba::{Ctx, GIVEN, TermPass};
+use crate::linear_mba::{Ctx, GIVEN, Key, TermPass};
 use crate::lang::Compiled;
 use crate::rust_vars::{Limit, limit, num_type};
 use std::borrow::Cow;
@@ -90,10 +90,9 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("arith_in_bit", term_num(|_, m, _| stats::shape(m.tree()).arith_in_bit as u64)),
         ("shift", term_num(|_, m, _| stats::shape(m.tree()).shift as u64)),
         ("div", term_num(|_, m, _| stats::shape(m.tree()).div as u64)),
-        ("opaque", term_num(|a, m, env| (opaque(m.tree()) && size_of(&prepass_of(env, &a[0], m.term()).0) > limit(Limit::TinySize)) as u64)),
+        ("opaque", term_num(|_, m, _| opaque(m.tree()) as u64)),
         ("minimal", Impl::num(|_, set, _| proved_minimal(set.elems()).is_some() as u64)),
         ("mixed", term_num(|_, m, _| crate::mixed(m.tree()) as u64)),
-        ("rebuilds", term_num(|a, m, env| (prepass_of(env, &a[0], m.term()).0 != m.term()) as u64)),
         ("tiny", term_num(|_, m, _| (m.size() <= limit(Limit::TinySize)) as u64)),
         ("fits_split", term_num(|_, m, _| (m.size() <= limit(Limit::SplitSize)) as u64)),
         ("replaceable", term_num(|_, m, env| with_ctx(env, |c| crate::tfunc::replacement(m.tree(), c).is_some()) as u64)),
@@ -140,12 +139,6 @@ pub(crate) fn text_arg<'p>(a: &'p Pipe, lex: Option<&Rc<Lex>>) -> Cow<'p, str> {
         },
         a => unreachable!("{a:?} is a text only a run gives"),
     }
-}
-
-/// The pre-pass `p`, written in the run `env`, on the egglog term `s`.
-fn prepass_of(env: &Env, p: &Pipe, s: &str) -> (String, Vec<String>) {
-    let f = Sub::new(p, Some(&env.lex.borrow()), env.passes);
-    prepass_run(&f, s, env.w, env.signed, env.trace)
 }
 
 /// `f` on the context of the run's innermost `scope`, or on a fresh one.
@@ -203,11 +196,9 @@ pub(crate) fn past_deadline(secs: f64, env: &Env) -> bool {
     }
 }
 
-/// What a step skipped past the time limit means here: a count in `time_limit/skipped`, and
-/// results computed in the run's scope are not memoized (`Ctx::mark_cut`).
-pub(crate) fn skipped(env: &Env) {
+/// What a step skipped past the time limit means here: a count in `time_limit/skipped`.
+pub(crate) fn skipped(_: &Env) {
     stats::add("time_limit/skipped", 0.0);
-    with_ctx(env, |c| c.mark_cut());
 }
 
 fn scope(args: &Args, set: Value, env: &Env) -> Steps {
@@ -550,12 +541,56 @@ impl<'a> Sub<'a> {
     }
 }
 
-/// The function arguments of a call of a pass over one term, and the name it is counted as:
-/// its name argument where its first parameter is a name (`memo`), else its own.
+/// The function arguments of a call of a pass over one term, its memo key argument, and the
+/// name it is counted as: its name argument where its first parameter is a name (`memo`), else
+/// its own.
 pub(crate) struct Fns<'a> {
     pub(crate) name: Cow<'a, str>,
     /// In order; no pass takes more than two (`poly_mba`).
     subs: [Option<Sub<'a>>; 2],
+    key: Option<KeyArg<'a>>,
+}
+
+/// How a pass reads its memo key argument (`mba.memo_key`) at each use.
+enum KeyArg<'a> {
+    /// A tuple of global variables, written so or as the body of a function without parameters.
+    Vars([usize; 5]),
+    /// Any other argument, evaluated in the run it is written in.
+    Other(&'a Pipe, Option<Rc<Lex>>, &'a Compiled),
+}
+
+impl<'a> KeyArg<'a> {
+    fn new(a: &'a Pipe, lex: Option<&Rc<Lex>>, passes: &'a Compiled) -> KeyArg<'a> {
+        let body = match a {
+            Pipe::App(Fun::Def(c), args) if args.is_empty() && c.def.late() && c.def.params.is_empty() => &*c.latest_def(&passes.defs).pipeline,
+            a => a,
+        };
+        let vars = match body {
+            Pipe::Tuple(ps) => ps.iter().map(|(q, _)| if let Pipe::Var(Slot::Global(i)) = q { Some(*i) } else { None }).collect::<Option<Vec<usize>>>(),
+            _ => None,
+        };
+        match vars.and_then(|v| <[usize; 5]>::try_from(v).ok()) {
+            Some(v) => KeyArg::Vars(v),
+            None => KeyArg::Other(a, lex.cloned(), passes),
+        }
+    }
+
+    fn value(&self, w: &Ctx) -> Key {
+        match self {
+            KeyArg::Vars(vs) => vs.map(crate::lang::vars::get),
+            KeyArg::Other(a, lex, passes) => {
+                let env = Env::with(passes, w.w, w.signed, false);
+                if let Some(l) = lex {
+                    env.lex.replace(l.clone());
+                }
+                let vs = env.tuple(a, &Value::List(Vec::new())).inspect_err(fail).unwrap_or_default();
+                std::array::from_fn(|i| match vs.get(i) {
+                    Some(Value::Num(n)) => *n,
+                    _ => 0,
+                })
+            }
+        }
+    }
 }
 
 impl<'a> Fns<'a> {
@@ -573,7 +608,8 @@ impl<'a> Fns<'a> {
         for (s, (_, a)) in subs.iter_mut().zip(fns) {
             *s = Some(Sub::new(a, lex, passes));
         }
-        Fns { name, subs }
+        let key = args.iter().enumerate().find(|(i, _)| sig.param(*i).is_some_and(|p| matches!(p.ty, Ty::Tuple(_))));
+        Fns { name, subs, key: key.map(|(_, a)| KeyArg::new(a, lex, passes)) }
     }
 
     /// `new` for a call in the run `env`.
@@ -592,6 +628,11 @@ impl<'a> Fns<'a> {
     /// The function argument `i`, counted among the function parameters.
     pub(crate) fn sub(&self, i: usize) -> &Sub<'a> {
         self.subs[i].as_ref().expect("a function argument")
+    }
+
+    /// The value of the memo key argument now.
+    pub(crate) fn key(&self, w: &Ctx) -> Key {
+        self.key.as_ref().expect("a memo key argument").value(w)
     }
 }
 
@@ -625,31 +666,12 @@ fn polish_one(args: &Args, c: &Value, env: &Env) -> Option<Value> {
 
 /// The pre-pass `f` on the egglog term `egg` at width `w` (`signed` as in `Ctx`), as a run of
 /// its own: its main rebuild and the others to union with it, the terms to stderr when
-/// `trace` is set; `egg` itself when it gives none. The result for the last input is kept on
-/// this thread, since a round asks the conditions and the step for the same one.
+/// `trace` is set; `egg` itself when it gives none.
 fn prepass_run(f: &Sub, egg: &str, w: u32, signed: Option<bool>, trace: bool) -> (String, Vec<String>) {
-    type Result = (String, Vec<String>);
-    type Last = Option<(String, u32, Option<bool>, bool, Compiled, u64, Vec<u64>, Result)>;
-    thread_local! {
-        static LAST: std::cell::RefCell<Last> = const { std::cell::RefCell::new(None) };
-    }
-    // A variable bound where it is called (an assignment) changes the result as the program does.
-    let vars = crate::lang::vars::key();
-    let hit = |(e, bits, s, t, q, id, v, _): &&(String, u32, Option<bool>, bool, Compiled, u64, Vec<u64>, Result)| e == egg && *bits == w && *s == signed && *t == trace && f.id == Some(*id) && q == f.passes && *v == vars;
-    if let Some(r) = LAST.with(|c| c.borrow().as_ref().filter(hit).map(|l| l.7.clone())) {
-        return r;
-    }
     let env = Env::with(f.passes, w, signed, trace);
     let out = scoped(|| f.run_in(Value::List(vec![Cand::new(egg, "input")]), &env)).and_then(|out| failed().map_or(Ok(out), Err));
     let mut out = out.inspect_err(fail).map(Value::into_elems).unwrap_or_default().into_iter().map(|c| cand::of(&c).term().to_string());
-    let r = (out.next().unwrap_or_else(|| egg.to_string()), out.collect());
-    if failed().is_some() {
-        return r;
-    }
-    if let Some(id) = f.id {
-        LAST.with(|c| *c.borrow_mut() = Some((egg.to_string(), w, signed, trace, f.passes.clone(), id, vars, r.clone())));
-    }
-    r
+    (out.next().unwrap_or_else(|| egg.to_string()), out.collect())
 }
 
 fn pre(e: &str) -> String {
@@ -698,7 +720,7 @@ fn pre_done(args: &Args, set: Value, env: &Env) -> Steps {
 }
 
 fn prepass(args: &Args, main: &Value, env: &Env) -> Steps {
-    let (alt, other) = prepass_of(env, &args[0], cand::of(main).term());
+    let (alt, other) = prepass_run(&Sub::of(&args[0], env), cand::of(main).term(), env.w, env.signed, env.trace);
     Ok(Value::List(cand::kept(std::iter::once(alt).chain(other).map(|e| Cand::new(&e, intern(&pre(&e)))).collect(), std::slice::from_ref(main))))
 }
 

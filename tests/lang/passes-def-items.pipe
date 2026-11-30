@@ -136,7 +136,7 @@
 
 # ---
 (import "mba")
-(def (f) rewrite | (relate rewrite))
+(def (f) rewrite | (relate memo_key rewrite))
 (def (mba.simba_steps) (clustered f))
 
 # ---
@@ -156,7 +156,7 @@
 (import "mba")
 (def (f) rewrite)
 (def @inline (g) rewrite)
-(def (h) (relate rewrite))
+(def (h) (relate memo_key rewrite))
 (def (mba.prepass_steps) h)
 
 # expect warning: (def (f) ...) is never used: it runs only where a later item calls it

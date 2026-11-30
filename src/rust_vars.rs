@@ -2,7 +2,7 @@
 //! the pass switches `INNER`, the `FLAGS`, the numeric `LIMITS`, the `SETTINGS`, the `RUN`
 //! settings and the deadline; and the accessors the passes read them by.
 
-use crate::lang::vars::{VarKind, get, read};
+use crate::lang::vars::{VarKind, get};
 
 macro_rules! inner {
     ($($name:literal)*) => {
@@ -316,10 +316,6 @@ limits! {
     MinimalMaxSize8bit "minimal_max_size_8bit";
 }
 
-/// The limits read only for the size of a cache, which changes no result: not recorded as
-/// read (`limit_unread`), also where a pipeline reads them.
-pub const UNREAD: [Limit; 2] = [Limit::MemoContexts, Limit::WideBlocksCacheSize];
-
 /// Variables besides the limits: `rewrites` (uncached `rewrite` calls left), `semi_leaves`
 /// (most leaves of a semi-linear region rebuilt), `relate_leaves` (most leaves of a region
 /// `relate` tries), `bit_split_budget` (`bit_split` pairs left).
@@ -356,23 +352,11 @@ pub const DEADLINE: usize = RUN0 + RUN.len();
 /// The variables the Rust code reads; those the source files define besides follow them.
 pub const RUST_VARS: usize = DEADLINE + 1;
 
-pub(crate) const fn is_unread(i: usize) -> bool {
-    let mut k = 0;
-    while k < UNREAD.len() {
-        if LIMIT0 + UNREAD[k] as usize == i {
-            return true;
-        }
-        k += 1;
-    }
-    false
-}
-
 /// The name and kind of the variable at position `i` below `RUST_VARS`.
 pub(crate) const fn rust_var(i: usize) -> (&'static str, VarKind) {
     match i {
         _ if i < FLAG0 => (INNER_VARS[i], VarKind::Pass),
         _ if i < LIMIT0 => (FLAGS[i - FLAG0], VarKind::Flag),
-        _ if i < SETTING0 && is_unread(i) => (LIMITS[i - LIMIT0], VarKind::Unread),
         _ if i < SETTING0 => (LIMITS[i - LIMIT0], VarKind::Limit),
         _ if i == SEMI_LEAVES || i == RELATE_LEAVES => (SETTINGS[i - SETTING0], VarKind::Setting),
         _ if i < RUN0 => (SETTINGS[i - SETTING0], VarKind::Budget),
@@ -394,18 +378,12 @@ pub fn num_type() -> &'static str {
 
 /// The value of `l` on this thread; `inf` is `usize::MAX`.
 pub fn limit(l: Limit) -> usize {
-    read(LIMIT0 + l as usize) as usize
-}
-
-/// `limit` not recorded as read, for a value that changes no result (an `UNREAD` entry).
-pub fn limit_unread(l: Limit) -> usize {
-    debug_assert!(is_unread(LIMIT0 + l as usize), "{} is not in UNREAD", LIMITS[l as usize]);
     get(LIMIT0 + l as usize) as usize
 }
 
 /// `limit` as a `u32`, `inf` and values past it `u32::MAX`.
 pub fn limit_u32(l: Limit) -> u32 {
-    read(LIMIT0 + l as usize).min(u32::MAX as u64) as u32
+    get(LIMIT0 + l as usize).min(u32::MAX as u64) as u32
 }
 
 /// `f` after the program `(import "mba")`, for code called outside any pipeline: there
@@ -426,7 +404,7 @@ pub(crate) fn with_off<R>(names: &[&str], f: impl FnOnce() -> R) -> R {
 
 /// Whether the `FLAGS` switch `name` is on on this thread.
 pub fn is_on(name: &str) -> bool {
-    FLAGS.iter().position(|k| *k == name).is_some_and(|i| read(FLAG0 + i) != 0)
+    FLAGS.iter().position(|k| *k == name).is_some_and(|i| get(FLAG0 + i) != 0)
 }
 
 /// Whether the pass `name` is turned off on this thread.
@@ -458,7 +436,15 @@ pub const fn inner_index(name: &str) -> usize {
     panic!("not an INNER pass")
 }
 
-/// `is_off` of the `INNER` pass at position `i`.
+/// `is_off` of the `INNER` pass at position `i`; a read of a switch in the memo key is looked
+/// at (`linear_mba::look`).
 pub fn is_off_at(i: usize) -> bool {
-    read(i) == 0
+    const C: usize = inner_index("clustered");
+    const W: usize = inner_index("wide_blocks");
+    match i {
+        C => crate::linear_mba::look(crate::linear_mba::Part::Clustered),
+        W => crate::linear_mba::look(crate::linear_mba::Part::WideBlocks),
+        _ => {}
+    }
+    get(i) == 0
 }

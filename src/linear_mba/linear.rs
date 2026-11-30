@@ -4,14 +4,14 @@ use super::*;
 
 /// The linear cofactor `t` of `poly_mba` rebuilt by `region`, memoized in the run: the same
 /// ones come back across its factoring choices and across regions.
-pub(crate) fn simba_memo(t: &T, w: &Ctx, region: &Sub) -> Option<T> {
+pub(crate) fn simba_memo(t: &T, w: &Ctx, region: &Sub, k: &Key) -> Option<T> {
     let f = || region.alt(t, w);
     let Some(id) = region.id else { return f() };
     let key = (w.w, id, t.clone());
-    if let Some(r) = memo_get(&w.st.simba_memo, &key, w, "simba", f) {
+    if let Some(r) = memo_get(&w.st.simba_memo, &key, k, w, "simba", f) {
         return r;
     }
-    memo_compute(&w.st.simba_memo, key, w, f)
+    memo_compute(&w.st.simba_memo, key, k, w, f)
 }
 
 /// The leaves of the linear region `t` and, when asked for, its values on {0,1}^n, kept

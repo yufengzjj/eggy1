@@ -30,8 +30,7 @@
 
 | 名字 | 为 1 时 |
 |---|---|
-| `(opaque p)` | 有移位、除法或 `mulhi`，且预处理 `p` 的重建大于 `tiny_size` 个节点（会运行 `(prepass p)`；列表上写 `(opaque p main)`） |
-| `(rebuilds p)` | 预处理 `p` 会改变它（会运行 `(prepass p)`；列表上写 `(rebuilds p main)`） |
+| `opaque` | 有移位、除法或 `mulhi` |
 | `minimal` | 列表里某个元素被证明最小：没有更小的项与它相等（`prove_minimal` 开着时才证明） |
 | `mixed` | 位运算下直接有算术或常数 |
 | `tiny` | 至多 `tiny_size` 个节点 |
@@ -41,7 +40,7 @@
 | `wide` | 是叶子多于 `max_leaves` 个的线性区域 |
 | `const_bitwise` | 有与常数的位运算 |
 
-性质之中，`opaque`、`rebuilds` 要跑一次预处理，比较贵；其余只看项本身或它的附带信息。
+性质只看项本身或它的附带信息。
 
 **带参数的函数**：
 - `main` 是模块 `list` 里的 `(def @inline (main l) (list.index 0 l))`，签名 `(main l:[a]) a?`：`(main R)` 是 `R` 的第一个元素，单独写在要元素的地方是上一步输出的第一个元素（`(size main)`），单独作一步时给出它（`a | main | prepass ...`）；`R` 为空时是 none。`(list.index I R)` 是第 `I` 个（从 0 起）元素；`I` 为 `inf` 或超出时是 none。

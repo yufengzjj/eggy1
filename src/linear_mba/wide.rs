@@ -429,7 +429,7 @@ pub(super) fn wide_blocks(t: &T, w: &Ctx) -> Option<T> {
     let r = wide_blocks_uncached(t, lv, w);
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        if c.len() >= crate::rust_vars::limit_unread(Limit::WideBlocksCacheSize) {
+        if c.len() >= limit(Limit::WideBlocksCacheSize) {
             c.clear();
         }
         c.insert(key, r.clone());

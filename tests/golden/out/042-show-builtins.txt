@@ -141,8 +141,8 @@ eggy1 --show-builtins
 (extern @timed (mba.unshift t:term) term)
 # The whole term replaced by a smaller T-function form.
 (extern @timed (mba.tfunc_whole t:term) term)
-# p on the term, memoized in the scope by the term, p and the variables read, each result computed taking one from the rewrites budget; counted as n.
-(extern @timed (mba.memo n:text p:[term]->[term] t:term) term)
+# p on the term, memoized in the scope by the term, p and the parts of the key k read, each result computed taking one from the rewrites budget; counted as n.
+(extern @timed (mba.memo n:text k:(num, num, num, num, num) p:[term]->[term] t:term) term)
 # p, counted as rewrite_top.
 (extern @timed (mba.rewrite_top p:[term]->[term] t:term) term)
 # Each region of the term rebuilt in clusters of the leaves its terms use, each cluster by sub.
@@ -150,7 +150,7 @@ eggy1 --show-builtins
 # cluster_regions, counted apart.
 (extern @timed (mba.cluster_top sub:[term]->[term] t:term) term)
 # Arithmetic leaves of bitwise operations replaced by placeholders and related to the region, rebuilt by sub.
-(extern @timed (mba.relate sub:[term]->[term] t:term) term)
+(extern @timed (mba.relate k:(num, num, num, num, num) sub:[term]->[term] t:term) term)
 # Subterms replaced by smaller T-function forms.
 (extern @timed (mba.tfunc t:term) term)
 # Operands of bitwise operations written alike, so regions share more leaves.
@@ -186,7 +186,7 @@ eggy1 --show-builtins
 # Block rebuild of a wide region.
 (extern @timed (mba.wide_blocks t:term) term?)
 # Polynomial MBA: expanded over leaves rebuilt by sub, reduced and factored, its linear cofactors rebuilt by sub_region.
-(extern @timed (mba.poly_mba sub:[term]->[term] sub_region:[term]->[term] t:term) term?)
+(extern @timed (mba.poly_mba k:(num, num, num, num, num) sub:[term]->[term] sub_region:[term]->[term] t:term) term?)
 # The leaves the values do not depend on set to 0, then rebuilt by sub.
 (extern @timed (mba.drop_unused sub:[term]->[term] t:term) term?)
 # Terms grouped by the leaves they use, each group rebuilt by sub.
@@ -225,14 +225,12 @@ eggy1 --show-builtins
 (extern @timed (mba.polish_decompose t:term) term)
 # Terms of one coefficient summed under it.
 (extern @timed (mba.polish_factor t:term) term)
-# A shift, division or mulhi, and a rebuild by the pre-pass p larger than tiny_size.
-(extern (mba.opaque p:[term]->[term] t:term) num)
+# A shift, division or mulhi.
+(extern (mba.opaque t:term) num)
 # Some element is proved minimal (with prove_minimal on).
 (extern (mba.minimal g:[term]) num)
 # Arithmetic or a constant directly under a bitwise operation.
 (extern (mba.mixed t:term) num)
-# The pre-pass p changes it.
-(extern (mba.rebuilds p:[term]->[term] t:term) num)
 # At most tiny_size nodes.
 (extern (mba.tiny t:term) num)
 # At most split_size nodes.
@@ -257,11 +255,13 @@ eggy1 --show-builtins
 (mba.clustered_bit u:num) num
 (mba.wide_bit u:num) num
 (mba.cand enabled:num n:text p:[term]->[term] g:[term]) [term]
-(mba.later seen:[term]->[term] g:[term]) [term]
-(mba.first_round seen:[term]->[term] g:[term]) [term]
+(mba.later rebuilt:[term]->[term] seen:[term]->[term] g:[term]) [term]
+(mba.first_round rebuilt:[term]->[term] seen:[term]->[term] g:[term]) [term]
 (mba.smallest_first low:[term] g:[term]) [term]
+(mba.rounds rebuilt:[term]->[term] g:[term]) [term]
 (mba.pipeline g:[term]) [term]
 (mba.simplify g:[term]) [term]
+(mba.memo_key) (num, num, num, num, num)
 (mba.rebuild_main g:[term]) [term]
 (mba.rebuild_plain g:[term]) [term]
 (mba.gates g:[term]) [term]

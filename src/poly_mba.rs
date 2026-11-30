@@ -7,7 +7,7 @@
 
 use crate::eval::{Op, Term as T, size};
 use crate::builtin_passes::Sub;
-use crate::linear_mba::{Kind, max_leaves, Ctx, build_sum, Prog, const_shift, kind, leaves, simba_memo};
+use crate::linear_mba::{Kind, Key, max_leaves, Ctx, build_sum, Prog, const_shift, kind, leaves, simba_memo};
 use crate::rust_vars::{Limit, limit};
 use std::collections::BTreeMap;
 
@@ -58,8 +58,9 @@ struct Expansion<'a, 's, 'r> {
     w: &'a Ctx,
     /// Rebuilds the leaves and the factors with a constant bitwise operation.
     sub: &'a Sub<'s>,
-    /// Rebuilds the linear cofactors; `None` where nothing is built.
-    region: Option<&'a Sub<'r>>,
+    /// Rebuilds the linear cofactors, memoized under the memo key; `None` where nothing is
+    /// built.
+    region: Option<(&'a Sub<'r>, Key)>,
     leaves: Vec<T>,
     lim: Lims,
     built: std::cell::RefCell<crate::eval::FastMap<(Poly, bool), T>>,
@@ -73,7 +74,7 @@ struct Expansion<'a, 's, 'r> {
 }
 
 impl<'a, 's, 'r> Expansion<'a, 's, 'r> {
-    fn new(w: &'a Ctx, atoms: Vec<u64>, sub: &'a Sub<'s>, region: Option<&'a Sub<'r>>) -> Self {
+    fn new(w: &'a Ctx, atoms: Vec<u64>, sub: &'a Sub<'s>, region: Option<(&'a Sub<'r>, Key)>) -> Self {
         Expansion { w, sub, region, lim: Lims::read(), leaves: Vec::new(), built: Default::default(), builds: Default::default(), linear: Default::default(), atoms, base: Vec::new() }
     }
 
@@ -346,7 +347,8 @@ impl<'a, 's, 'r> Expansion<'a, 's, 'r> {
             let terms: Vec<(u64, T)> = ms.iter().map(|&(c, m)| (c, self.conj_term(m))).collect();
             let t = build_sum(&terms, konst, self.w);
             konst = 0;
-            built.push(simba_memo(&t, self.w, self.region.expect("an expansion that builds has a rebuild of cofactors")).unwrap_or(t));
+            let (region, k) = self.region.expect("an expansion that builds has a rebuild of cofactors");
+            built.push(simba_memo(&t, self.w, region, &k).unwrap_or(t));
         }
         built.into_iter().reduce(|a, b| T::Op(Op::Add, vec![a, b])).unwrap_or_else(|| build_sum(&[], konst, self.w))
     }
@@ -818,7 +820,7 @@ pub(crate) fn monomials(t: &T, w: &Ctx, sub: &Sub) -> Option<usize> {
 /// non-constant terms or is a linear region with more than `max_leaves` leaves,
 /// and the rebuilt form is smaller; the leaves rebuilt by `sub`, the linear cofactors by
 /// `region`.
-pub(crate) fn simplify_poly(t: &T, w: &Ctx, sub: &Sub, region: &Sub) -> Option<T> {
+pub(crate) fn simplify_poly(t: &T, w: &Ctx, sub: &Sub, region: &Sub, k: &Key) -> Option<T> {
     // A bitwise root would be its own leaf, and `leaf` rewrites leaves.
     let wide = kind(t, w) == Kind::Lin && {
         let mut lv = Vec::new();
@@ -829,7 +831,7 @@ pub(crate) fn simplify_poly(t: &T, w: &Ctx, sub: &Sub, region: &Sub) -> Option<T
         return None;
     }
     use crate::stats;
-    let mut ctx = Expansion::new(w, Vec::new(), sub, Some(region));
+    let mut ctx = Expansion::new(w, Vec::new(), sub, Some((region, *k)));
     let (p, q) = stats::time("poly_expand", || {
         let p = ctx.poly(t)?;
         let q = ctx.reduce_null(&p);
@@ -853,7 +855,7 @@ pub(crate) fn simplify_poly(t: &T, w: &Ctx, sub: &Sub, region: &Sub) -> Option<T
     } else {
         r
     };
-    let r = match stats::try_pass("poly_masked", t, || masked_poly(t, p.len().min(q.len()), w, sub, region)) {
+    let r = match stats::try_pass("poly_masked", t, || masked_poly(t, p.len().min(q.len()), w, sub, region, k)) {
         Some(m) if size(&m) < size(&r) => {
             stats::won_among("poly_masked", &[("poly_masked", size(&m)), ("poly_build", size(&r))], size(t), &m);
             m
@@ -865,7 +867,7 @@ pub(crate) fn simplify_poly(t: &T, w: &Ctx, sub: &Sub, region: &Sub) -> Option<T
 
 /// `t` rebuilt with its bitwise terms with constants expanded per atom, so that products
 /// selecting bits cancel (`(a | 2)·(a & 2) + (a & ~2)·(~a & 2)` is `2a`, `a = q | t`).
-fn masked_poly(t: &T, monos: usize, w: &Ctx, sub: &Sub, region: &Sub) -> Option<T> {
+fn masked_poly(t: &T, monos: usize, w: &Ctx, sub: &Sub, region: &Sub, k: &Key) -> Option<T> {
     // One product is enough in a small term; in large ones that is most regions of
     // semi-linear inputs, at several times the run time.
     let (any, both) = masked_products(t, w);
@@ -893,7 +895,7 @@ fn masked_poly(t: &T, monos: usize, w: &Ctx, sub: &Sub, region: &Sub) -> Option<
     if atoms.len() < 2 {
         return None;
     }
-    let mut ctx = Expansion::new(w, atoms, sub, Some(region));
+    let mut ctx = Expansion::new(w, atoms, sub, Some((region, *k)));
     let p = ctx.poly(t)?;
     if p.len() > limit(Limit::PolyMaxMaskedMonos).max(limit(Limit::PolyMaskedMonosRatio).saturating_mul(monos)) {
         return None;
@@ -1020,7 +1022,7 @@ mod tests {
                     let (a, b) = (linear(&mut r), linear(&mut r));
                     let c = if k % 2 == 0 { a.clone() } else { linear(&mut r) };
                     let t = op(Op::Mul, vec![op(Op::Mul, vec![a.clone(), b]), c]);
-                    let mut ctx = Expansion::new(&w, Vec::new(), rw, Some(region));
+                    let mut ctx = Expansion::new(&w, Vec::new(), rw, Some((region, crate::linear_mba::current_key())));
                     let Some(p) = ctx.poly(&t) else { continue };
                     let built = ctx.build(&p, true);
                     factored += (size(&built) <= size(&t)) as u32;
@@ -1060,7 +1062,7 @@ mod tests {
                     let p1 = op(Op::Mul, vec![factor(&mut r), factor(&mut r)]);
                     let p2 = op(Op::Mul, vec![factor(&mut r), factor(&mut r)]);
                     let t = op(Op::Add, vec![p1, p2]);
-                    let Some(m) = masked_poly(&t, 0, &w, rw, region) else { continue };
+                    let Some(m) = masked_poly(&t, 0, &w, rw, region, &crate::linear_mba::current_key()) else { continue };
                     built += 1;
                     for _ in 0..32 {
                         let (x, y, z) = (r.next(), r.next(), r.next());

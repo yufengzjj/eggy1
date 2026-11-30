@@ -81,10 +81,16 @@ impl Ctx {
         &self.st.low_values
     }
     pub(super) fn semi_leaves(&self) -> usize {
-        crate::lang::vars::read(crate::rust_vars::SEMI_LEAVES) as usize
+        look(Part::SemiLeaves);
+        crate::lang::vars::get(crate::rust_vars::SEMI_LEAVES) as usize
     }
     pub(super) fn relate_leaves(&self) -> usize {
-        crate::lang::vars::read(crate::rust_vars::RELATE_LEAVES) as usize
+        look(Part::RelateLeaves);
+        crate::lang::vars::get(crate::rust_vars::RELATE_LEAVES) as usize
+    }
+    pub(super) fn relate_parts(&self) -> bool {
+        look(Part::RelateParts);
+        crate::rust_vars::is_on("relate_parts")
     }
     pub(super) fn peel_depth(&self) -> usize {
         self.read(|d| d.peel = true);
@@ -100,10 +106,6 @@ impl Ctx {
     }
     fn clustering_depth(&self) -> i64 {
         self.st.clustering.lock().unwrap().len() as i64
-    }
-    /// Records that the running computation was cut short, so it is not memoized.
-    pub(crate) fn mark_cut(&self) {
-        self.read(|d| d.cut = true);
     }
     /// Takes one from the budget variable `i` (`crate::lang::vars::take`), or records a cut when
     /// it is used up.
@@ -165,15 +167,46 @@ impl Deps {
     }
 }
 
-/// A memoized result, valid where the variables in `read` (`crate::lang::vars::var`) have the
-/// values `vals` and the run state it read has the values given.
+/// The positions of the memo key (`mba.memo_key`): the control values the passes read that a
+/// pipeline changes within one `scope`.
+#[derive(Clone, Copy)]
+pub(crate) enum Part {
+    SemiLeaves,
+    Clustered,
+    WideBlocks,
+    RelateLeaves,
+    RelateParts,
+}
+
+/// The values of a memo key, by `Part`.
+pub(crate) type Key = [u64; 5];
+
+thread_local! {
+    /// Bits of the `Part`s read since the last `tracked` started.
+    static LOOKED: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// Records that the running computation read the control value at `p` of the memo key.
+pub(crate) fn look(p: Part) {
+    LOOKED.with(|l| l.set(l.get() | 1 << p as u8));
+}
+
+/// The memo key `mba.memo_key` gives on this thread, for tests that call the passes directly.
+#[cfg(test)]
+pub(crate) fn current_key() -> Key {
+    use crate::rust_vars::{FLAG0, RELATE_LEAVES, SEMI_LEAVES, inner_index};
+    [SEMI_LEAVES, inner_index("clustered"), inner_index("wide_blocks"), RELATE_LEAVES, FLAG0 + 2].map(crate::lang::vars::get)
+}
+
+/// A memoized result, valid where the key has the values `key` at the parts in `looked` and
+/// the run state it read has the values given.
 #[derive(Clone)]
 struct Entry<V> {
     v: V,
     /// `State::used` of the computation.
     used: u8,
-    read: crate::lang::vars::ReadSet,
-    vals: Vec<u64>,
+    key: Key,
+    looked: u8,
     peel: Option<usize>,
     /// The `clustered` nesting depths it holds at, and `Deps::absent` sorted.
     depths: (i64, i64),
@@ -185,7 +218,7 @@ pub(crate) const CLUSTERED: u8 = 1;
 pub(crate) const WIDE: u8 = 2;
 /// The bits of `State::used` that record a form given, kept or not.
 pub(crate) const GIVEN: u8 = 0xf0;
-// The memos below record no reads, so their keys hold `crate::lang::vars::limits_key`.
+// The memos below take no memo key, so their keys hold `crate::lang::vars::limits_key`.
 type RebuiltKey = (Vec<u64>, Vec<(usize, bool)>, u64, u32, u64);
 type GroupedKey = (Vec<(Vec<u64>, u64)>, Vec<T>, u64, u32, u64);
 type PairKey = (u32, Vec<(Vec<u64>, u64)>, u64, Vec<T>, usize, u64);
@@ -552,9 +585,9 @@ fn has_const_bitwise(t: &T, w: &Ctx) -> bool {
     }
 }
 
-/// `t` rebuilt by the function `p` (`f.sub(0)`), memoized in the run by `t`, `p` and what it
-/// read; counted as the pass `f.name`, each result computed taking one from the `rewrites`
-/// budget (`memo` in a call `(memo rewrite p)`).
+/// `t` rebuilt by the function `p` (`f.sub(0)`), memoized in the run by `t`, `p` and the parts
+/// of the memo key it read; counted as the pass `f.name`, each result computed taking one from
+/// the `rewrites` budget (`memo` in a call `(memo "rewrite" memo_key p)`).
 pub(crate) fn memo(t: &T, w: &Ctx, f: &Fns) -> T {
     if !matches!(t, T::Op(..)) {
         return t.clone();
@@ -564,14 +597,15 @@ pub(crate) fn memo(t: &T, w: &Ctx, f: &Fns) -> T {
     let Some(id) = p.id else {
         return if w.take_budget(crate::rust_vars::REWRITES) { run() } else { t.clone() };
     };
+    let k = f.key(w);
     let key = (w.w, id, t.clone());
-    if let Some(r) = memo_get(&w.st.rewritten, &key, w, name, run) {
+    if let Some(r) = memo_get(&w.st.rewritten, &key, &k, w, name, run) {
         return r;
     }
     if !w.take_budget(crate::rust_vars::REWRITES) {
         return t.clone();
     }
-    memo_compute(&w.st.rewritten, key, w, run)
+    memo_compute(&w.st.rewritten, key, &k, w, run)
 }
 
 /// `t` with its linear region rebuilt by `rebuild` and the atom leaves of that form
@@ -749,37 +783,41 @@ fn cluster_regions(t: &T, w: &Ctx, in_lin: bool, sub: &Sub) -> T {
     }
 }
 
-/// `f()`, which of `clustered` and `wide_blocks` gave a kept form during it, the variables
-/// it read and what else it read; all of it also counts for the enclosing call.
-fn tracked<R>(w: &Ctx, f: impl FnOnce() -> R) -> (R, u8, crate::lang::vars::ReadSet, Deps) {
+/// `f()`, which of `clustered` and `wide_blocks` gave a kept form during it, the parts of the
+/// memo key it read and what else it read; all of it also counts for the enclosing call, and a
+/// step skipped past the time limit during it is a cut.
+fn tracked<R>(w: &Ctx, f: impl FnOnce() -> R) -> (R, u8, u8, Deps) {
     let used0 = w.st.used.swap(0, Relaxed);
-    let read0 = crate::lang::vars::swap_read(crate::lang::vars::ReadSet::EMPTY);
+    let looked0 = LOOKED.with(|l| l.replace(0));
     let deps0 = std::mem::take(&mut *w.st.deps.lock().unwrap());
+    let skips = crate::lang::eval::skips();
     let r = f();
+    if crate::lang::eval::skips() != skips {
+        w.read(|d| d.cut = true);
+    }
     let used = w.st.used.load(Relaxed);
     w.st.used.store(used0 | used, Relaxed);
-    let read = crate::lang::vars::swap_read(crate::lang::vars::ReadSet::EMPTY);
-    crate::lang::vars::swap_read(read0.union(read));
+    let looked = LOOKED.with(|l| l.replace(looked0 | l.get()));
     let deps = {
         let mut d = w.st.deps.lock().unwrap();
         let inner = std::mem::replace(&mut *d, deps0);
         d.add(&inner);
         inner
     };
-    (r, used, read, deps)
+    (r, used, looked, deps)
 }
 
-/// `f()` with nothing it changes in the run state kept: budgets, `used`, the tracked reads.
+/// `f()` with nothing it changes in the run state kept: budgets, `used`, the parts looked at.
 fn isolated<R>(w: &Ctx, f: impl FnOnce() -> R) -> (R, Deps) {
     let st = &w.st;
     let budgets = [crate::rust_vars::REWRITES, crate::rust_vars::BIT_SPLIT_BUDGET].map(|i| (i, crate::lang::vars::get(i)));
     let used = st.used.load(Relaxed);
-    let read = crate::lang::vars::swap_read(crate::lang::vars::ReadSet::EMPTY);
+    let looked = LOOKED.with(|l| l.get());
     let deps = st.deps.lock().unwrap().clone();
     let (r, _, _, d) = tracked(w, f);
     budgets.iter().for_each(|&(i, v)| crate::lang::vars::set(i, v));
     st.used.store(used, Relaxed);
-    crate::lang::vars::swap_read(read);
+    LOOKED.with(|l| l.set(looked));
     *st.deps.lock().unwrap() = deps;
     (r, d)
 }
@@ -802,15 +840,16 @@ thread_local! {
     static CHECKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The result memoized for `key` that holds in the current run state; what it read then
-/// counts for the running computation too. `f` computes it again for `check_memo`.
-fn memo_get<K: std::hash::Hash + Eq, V: Clone + PartialEq>(memo: &Memo<K, V>, key: &K, w: &Ctx, name: &str, f: impl FnOnce() -> V) -> Option<V> {
+/// The result memoized for `key` that holds for the memo key `k` in the current run state;
+/// what it read then counts for the running computation too. `f` computes it again for
+/// `check_memo`.
+fn memo_get<K: std::hash::Hash + Eq, V: Clone + PartialEq>(memo: &Memo<K, V>, key: &K, k: &Key, w: &Ctx, name: &str, f: impl FnOnce() -> V) -> Option<V> {
     let e = {
         let m = memo.lock().unwrap();
-        m.get(key)?.iter().find(|e| holds(e, w)).cloned()?
+        m.get(key)?.iter().find(|e| holds(e, k, w)).cloned()?
     };
     w.st.used.fetch_or(e.used, Relaxed);
-    crate::lang::vars::swap_read(crate::lang::vars::swap_read(crate::lang::vars::ReadSet::EMPTY).union(e.read));
+    LOOKED.with(|l| l.set(l.get() | e.looked));
     let at = w.clustering_depth();
     let shift = (e.depths.0 - at, e.depths.1 - at);
     w.read(|d| d.add(&Deps { peel: e.peel.is_some(), shift, absent: e.absent.clone(), cut: false }));
@@ -825,25 +864,25 @@ fn memo_get<K: std::hash::Hash + Eq, V: Clone + PartialEq>(memo: &Memo<K, V>, ke
     Some(e.v)
 }
 
-fn holds<V>(e: &Entry<V>, w: &Ctx) -> bool {
+fn holds<V>(e: &Entry<V>, k: &Key, w: &Ctx) -> bool {
     let st = &w.st;
-    crate::lang::vars::same_values(e.read, &e.vals)
+    (0..k.len()).all(|i| e.looked >> i & 1 == 0 || e.key[i] == k[i])
         && e.peel.is_none_or(|v| v == st.peel_depth.load(Relaxed))
         && (e.depths.0..=e.depths.1).contains(&w.clustering_depth())
         && (e.absent.is_empty() || !w.in_clustering(&e.absent))
 }
 
-/// `f()`, memoized for `key` unless a budget or a cycle check cut it short or the run failed.
-fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(memo: &Memo<K, V>, key: K, w: &Ctx, f: impl FnOnce() -> V) -> V {
-    let (v, used, mut read, mut d) = tracked(w, f);
+/// `f()`, memoized for `key` and the memo key `k` unless a budget, a cycle check or the time
+/// limit cut it short or the run failed.
+fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(memo: &Memo<K, V>, key: K, k: &Key, w: &Ctx, f: impl FnOnce() -> V) -> V {
+    let (v, used, mut looked, mut d) = tracked(w, f);
     if d.cut || crate::lang::eval::failed().is_some() {
         return v;
     }
     // `clustered` and `wide_blocks` are alternatives: a result neither gave holds without them.
-    for (bit, name) in [(CLUSTERED, "clustered"), (WIDE, "wide_blocks")] {
-        let i = crate::rust_vars::inner_index(name);
-        if used & bit << 4 == 0 && crate::lang::vars::get(i) != 0 {
-            read.remove(i);
+    for (bit, part) in [(CLUSTERED, Part::Clustered), (WIDE, Part::WideBlocks)] {
+        if used & bit << 4 == 0 && k[part as usize] != 0 {
+            looked &= !(1 << part as u8);
         }
     }
     let st = &w.st;
@@ -853,8 +892,8 @@ fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(memo: &Memo<K, V>, key: K, w:
     let e = Entry {
         v: v.clone(),
         used,
-        read,
-        vals: crate::lang::vars::values(read),
+        key: *k,
+        looked,
         peel: d.peel.then(|| st.peel_depth.load(Relaxed)),
         depths: {
             let at = w.clustering_depth();
@@ -864,8 +903,8 @@ fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(memo: &Memo<K, V>, key: K, w:
     };
     let mut m = memo.lock().unwrap();
     let list = m.entry(key).or_default();
-    list.retain(|o| !holds(o, w));
-    let most = crate::rust_vars::limit_unread(Limit::MemoContexts);
+    list.retain(|o| !holds(o, k, w));
+    let most = limit(Limit::MemoContexts);
     if most == 0 {
         return v;
     }
@@ -910,7 +949,7 @@ pub(crate) const TERM_PASSES: &[(&str, TermPass)] = &[
     ("rewrite_top", |t, w, f| Some(f.sub(0).term(t, w))),
     ("cluster_regions", |t, w, f| Some(cluster_regions(t, w, false, f.sub(0)))),
     ("cluster_top", |t, w, f| Some(cluster_regions(t, w, false, f.sub(0)))),
-    ("relate", |t, w, f| Some(relate(t, w, f.sub(0)))),
+    ("relate", |t, w, f| Some(relate(t, w, f.sub(0), &f.key(w)))),
     ("tfunc", |t, w, _| Some(crate::tfunc::simplify(t, w))),
     ("unify_operands", |t, w, _| Some(unify_operands(t, w))),
     ("recombine", |t, w, f| Some(recombine_regions(t, w, false, f.sub(0)))),
@@ -928,7 +967,7 @@ pub(crate) const TERM_PASSES: &[(&str, TermPass)] = &[
     ("simba", |t, w, f| f.sub(0).alt(t, w)),
     ("small_blocks", |t, w, _| small_blocks(t, w)),
     ("wide_blocks", |t, w, _| wide_blocks(t, w)),
-    ("poly_mba", |t, w, f| crate::poly_mba::simplify_poly(t, w, f.sub(0), f.sub(1))),
+    ("poly_mba", |t, w, f| crate::poly_mba::simplify_poly(t, w, f.sub(0), f.sub(1), &f.key(w))),
     ("drop_unused", |t, w, f| drop_unused_pass(t, w, f.sub(0))),
     ("clustered", |t, w, f| clustered(t, w, f.sub(0))),
     ("peel", |t, w, f| peel(t, w, f.sub(0))),

@@ -20,13 +20,13 @@ r4 = (t | (scope ((lowbits_max_try = 1 | lowbits) | lowbits)))
 (import "mba")
 mba.num_type = u8
 t = (parse "(x + y) * (x + y) - (x * x + 2 * (x * y))")
-r1 = (t | (scope (best 1 id (poly_mba rewrite simba_steps))))
+r1 = (t | (scope (best 1 id (poly_mba memo_key rewrite simba_steps))))
 (print r1)
-r2 = (t | (scope (poly_max_monos = 0 | (best 1 id (poly_mba rewrite simba_steps)))))
+r2 = (t | (scope (poly_max_monos = 0 | (best 1 id (poly_mba memo_key rewrite simba_steps)))))
 (print "no product is multiplied out:" r2)
-r3 = (t | (scope ((poly_max_monos = 0 | id) | (best 1 id (poly_mba rewrite simba_steps)))))
+r3 = (t | (scope ((poly_max_monos = 0 | id) | (best 1 id (poly_mba memo_key rewrite simba_steps)))))
 (print "the assignment ends with its sequence:" r3)
-r4 = (t | (scope ((poly_max_monos = 0 | (best 1 id (poly_mba rewrite simba_steps))) | (best 1 id (poly_mba rewrite simba_steps)))))
+r4 = (t | (scope ((poly_max_monos = 0 | (best 1 id (poly_mba memo_key rewrite simba_steps))) | (best 1 id (poly_mba memo_key rewrite simba_steps)))))
 (print "the memo keeps the scopes apart:" r4)
 
 # expect stderr: [(y * y)]
@@ -92,10 +92,10 @@ r4 = (t | (scope ((wide_blocks_max_block = 2 | (best 1 id wide_blocks)) | (best 
 # expect stderr: the cache keeps the scopes apart: 1
 
 # ---
+# A memoized rewrite is reused only where the parts of the memo key it read are the same.
 (import "mba")
-pick = 0
-(def (mba.rewrite) (memo "rewrite" (if pick (again rewrite (best 1 (regions rewrite (best 1 (simba simba_steps) small_blocks wide_blocks)) (poly_mba rewrite simba_steps))) id)))
-(def (mba.prepass_steps) (scope (pick = 0 | rewrite | pick = 1 | rewrite)))
-(parse "(x & y) + (x | y)") | prepass_steps | main | show
+(def (mba.prepass_steps) (scope (semi_leaves = 0 | a = rewrite | semi_leaves = 6 | b = rewrite | (print a b) | b)))
+(parse "(x & 0xf0) + (x & 0xf)") | prepass_steps | main | show
 
-# expect value: (x + y)
+# expect stderr: [((x & 0xf0) + (x & 0xf))] [(x & 0xff)]
+# expect value: (x & 0xff)

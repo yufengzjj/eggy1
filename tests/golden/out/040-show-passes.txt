@@ -10,35 +10,12 @@ eggy1 --show-passes
 # mba.iter_limit = 10
 # (parse "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify
-pipeline=input = id
-| low = empty
-| (repeat_then 1
-    (first_round (low = (newest = id | low | (best 1 id newest))))
-    (repeat_then (restarts - 1)
-      (later (low = (newest = id | low | (best 1 id newest))))
-      (repeat extra
-        (if (rebuilds prepass_steps main)
-          (later (low = (newest = id | low | (best 1 id newest))))
-          id))))
-| low = (newest = id | low | (best 1 id newest))
-| (polish polish_steps)
-| low = (newest = id | low | (best 1 id newest))
-| (smallest_first low)
-| (if (printed && (any 1) && !(same (main input) main))
-    (tag "rerun_printed"
-      (best 1
-        id
-        (main
-        | reprint
-        | low = empty
-        | (repeat_then 1
-            (first_round (low = (newest = id | low | (best 1 id newest))))
-            (repeat (printed - 1) (later (low = (newest = id | low | (best 1 id newest))))))
-        | low = (newest = id | low | (best 1 id newest))
-        | (polish polish_steps)
-        | low = (newest = id | low | (best 1 id newest))
-        | (smallest_first low))))
-    id)
+pipeline=pre_of = empty
+| pre = empty
+| (rounds
+    (if ((any 1) && (same (main pre_of) main))
+      pre
+      (pre_of = id | pre = (main | (prepass prepass_steps)) | pre)))
 prepass=(scope
   (t0 = id
   | gates
@@ -57,7 +34,12 @@ prepass=(scope
             | (rewrites = unified_rewrites
               | (first
                   tfunc_whole
-                  (rewrite | within | (cluster_regions rewrite) | (relate rewrite) | within | tfunc)))))))
+                  (rewrite
+                  | within
+                  | (cluster_regions rewrite)
+                  | (relate memo_key rewrite)
+                  | within
+                  | tfunc)))))))
   | n = empty
   | (b, used_b) = (used
         (r
@@ -121,7 +103,7 @@ prepass=(scope
             | use_clustered = 0
             | rewrite
             | within
-            | (relate rewrite)
+            | (relate memo_key rewrite)
             | within
             | tfunc
             | (finish rewrite)
@@ -156,11 +138,11 @@ polish=(scope
       | (smaller "polish_shift_cases" ((polish_shift_cases (rebuild rewrite)) | drop_identities))
       | (smaller "polish_decompose" (polish_decompose | drop_identities))
       | (smaller "polish_factor" (polish_factor | drop_identities))))))
-rewrite=(memo "rewrite"
+rewrite=(memo "rewrite" memo_key
   (again
     rewrite
     (best 1
       (regions rewrite (best 1 (simba simba_steps) small_blocks wide_blocks))
-      (poly_mba rewrite cofactor_steps))))
+      (poly_mba memo_key rewrite cofactor_steps))))
 simba=(region_steps one_wide_term)
 ==== stderr

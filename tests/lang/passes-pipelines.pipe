@@ -36,7 +36,7 @@
 
 # ---
 (import "mba")
-(def (mba.rewrite) (memo "rewrite" (regions rewrite (relate rewrite))))
+(def (mba.rewrite) (memo "rewrite" memo_key (regions rewrite (relate memo_key rewrite))))
 
 # ---
 (import "mba")
@@ -172,7 +172,7 @@ mba.keep = 1
 
 # ---
 (import "mba")
-(def (mba.prepass_steps) rewrite | (if (mixed main) time_limit = 100 id) | (relate rewrite))
+(def (mba.prepass_steps) rewrite | (if (mixed main) time_limit = 100 id) | (relate memo_key rewrite))
 
 # ---
 (import "mba")

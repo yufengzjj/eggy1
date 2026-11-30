@@ -22,7 +22,7 @@
 | `time_limit=MS` | 写成 `time.time_limit = clock + (MS)`：从这一项执行时起 `MS` 毫秒（《[变量与作用域](lang/variables.md)》 第 3 节）；`time_limit=inf` 是 `clock + (inf)`，即不限。`--show-passes` 写回成 `time_limit=MS` |
 | `NAME = VALUE` | `=` 两边有空格：源文件的写法（第 3 节），原样成为程序的一项：不带模块时定义程序（模块 `program`）自己的变量，替换 `mba` 的变量要写 `mba.NAME = VALUE`。`--show-passes` 用它写出 `file=PATH` 定义的变量（用全名，`a.times = ...`） |
 | `off=a,b`、`off+=a`、`off-=a` | 对 pass 开关 `use_NAME`（《[化简库的变量](lang-lib/variables.md)》 第 1 节）的赋值，名字写 pass 名：`off+=a` 是 `mba.use_a = 0`，`off-=a` 是 `mba.use_a = 1`，`off=a,b` 按内部 pass 的顺序给每个开关赋值，`use_a`、`use_b` 是 0，其余是 1。`--show-passes` 把这样一串赋值写回成 `off=`、`off+=`、`off-=` |
-| `pipeline=P`、`prepass=P`、`polish=P`、`rewrite=P`、`simba=P` | 重新定义 `mba.pipe` 的这个函数：`(def (mba.pipeline) P)`、`(def (mba.prepass_steps) P)`、`(def (mba.polish_steps) P)`、`(def (mba.rewrite) P)`、`(def (mba.simba_steps) P)` 的简写（《[化简库的内置函数](lang-lib/builtins.md)》 第 1 节）；`rewrite=P` 不带缓存，要缓存写 `rewrite=(memo "rewrite" P)` |
+| `pipeline=P`、`prepass=P`、`polish=P`、`rewrite=P`、`simba=P` | 重新定义 `mba.pipe` 的这个函数：`(def (mba.pipeline) P)`、`(def (mba.prepass_steps) P)`、`(def (mba.polish_steps) P)`、`(def (mba.rewrite) P)`、`(def (mba.simba_steps) P)` 的简写（《[化简库的内置函数](lang-lib/builtins.md)》 第 1 节）；`rewrite=P` 不带缓存，要缓存写 `rewrite=(memo "rewrite" memo_key P)` |
 | `polish=a,b,...` | 全是 polish pass 名时：依次尝试这些 `polish_NAME`，变小才保留，有一个变小就重来，至多保留 `polish_wins` 次（`repeat_smaller`） |
 | `(def [@inline] [@timed] (NAME PARAM ...) P)` | 定义函数（《[函数定义](lang/functions.md)》）：不带模块的 `NAME` 是程序自己的函数，`(def (mba.NAME) P)` 重新定义 `mba` 的。`mba.pipe` 定义的函数（`first_round`、`later`、`gates`、`rebuild_main`……）也能用 |
 | `file=PATH` | `(import "PATH")`（《[管线语言](lang/README.md)》 第 1 节） |

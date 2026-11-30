@@ -152,7 +152,7 @@ fn relate_preserves_value() {
             for (bits, signed) in [(8, false), (64, true)] {
                 let (wd, ty) = (Ctx::new(bits), NumType { bits, signed });
                 let base = rw.term(&t, &wd);
-                let alt = relate(&base, &wd, rw);
+                let alt = relate(&base, &wd, rw, &current_key());
                 changed += (alt != base) as u32;
                 fn check(t: &T, alt: &T, ty: NumType, env: &impl Fn(&str) -> u64) {
                     assert_eq!(eval(t, ty, env), eval(alt, ty, env), "{}\n{}", show(t), show(alt));
@@ -334,16 +334,16 @@ fn memoized_rewrites_do_not_depend_on_earlier_settings() {
                 let narrow = crate::lang::vars::in_scope(|| {
                     crate::lang::vars::bind(crate::rust_vars::SEMI_LEAVES, 2);
                     crate::lang::vars::bind(crate::rust_vars::RELATE_LEAVES, 2);
-                    (rw.term(&t, &shared), relate(&t, &shared, rw))
+                    (rw.term(&t, &shared), relate(&t, &shared, rw, &current_key()))
                 });
-                crate::rust_vars::with_off(&["semi_shapes", "rebuild_values", "common_multiple"], || (rw.term(&t, &shared), relate(&t, &shared, rw)));
+                crate::rust_vars::with_off(&["clustered", "wide_blocks"], || (rw.term(&t, &shared), relate(&t, &shared, rw, &current_key())));
                 crate::lang::vars::in_scope(|| {
                     crate::lang::vars::bind(crate::rust_vars::REWRITES, 2);
                     rw.term(&t, &shared)
                 });
-                let again = (rw.term(&t, &shared), relate(&t, &shared, rw));
+                let again = (rw.term(&t, &shared), relate(&t, &shared, rw, &current_key()));
                 let fresh = Ctx::new(w);
-                let alone = (rw.term(&t, &fresh), relate(&t, &fresh, rw));
+                let alone = (rw.term(&t, &fresh), relate(&t, &fresh, rw, &current_key()));
                 assert_eq!(again, alone, "w={w} {}", show(&t));
                 restricted_differs += (narrow != alone) as usize;
             }

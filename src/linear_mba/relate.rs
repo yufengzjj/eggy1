@@ -95,27 +95,27 @@ fn conj_measure(vals: &[u64], n: usize, w: &Ctx) -> (u32, usize) {
 /// `related_leaves`: with `L = y*z - (z ^ y)`, `(z ^ y) - B + 2*(L | B) - y*z` is
 /// `L ^ B`. Other leaves equal to `L` or `~L` (`sub` gives 0 for the difference) become `v`
 /// or `~v`.
-pub(super) fn relate(t: &T, w: &Ctx, sub: &Sub) -> T {
+pub(super) fn relate(t: &T, w: &Ctx, sub: &Sub, k: &Key) -> T {
     if !matches!(t, T::Op(..)) {
         return t.clone();
     }
-    let f = || relate_uncached(t, w, sub);
+    let f = || relate_uncached(t, w, sub, k);
     let Some(id) = sub.id else { return f() };
     let key = (w.w, id, t.clone());
-    if let Some(r) = memo_get(&w.st.related, &key, w, "relate", f) {
+    if let Some(r) = memo_get(&w.st.related, &key, k, w, "relate", f) {
         return r;
     }
-    memo_compute(&w.st.related, key, w, f)
+    memo_compute(&w.st.related, key, k, w, f)
 }
 
-fn relate_uncached(t: &T, w: &Ctx, sub: &Sub) -> T {
+fn relate_uncached(t: &T, w: &Ctx, sub: &Sub, k: &Key) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     if kind(t, w) == Kind::Atom {
-        return T::Op(*op, a.iter().map(|x| relate(x, w, sub)).collect());
+        return T::Op(*op, a.iter().map(|x| relate(x, w, sub, k)).collect());
     }
     let mut lv = Vec::new();
     leaves(t, w, &mut lv);
-    let inner: Vec<T> = lv.iter().map(|l| relate(l, w, sub)).collect();
+    let inner: Vec<T> = lv.iter().map(|l| relate(l, w, sub, k)).collect();
     let t = crate::lowbits::replace(t, &lv, &inner);
     relate_region(&t, w, sub).filter(|r| size(r) < size(&t)).unwrap_or(t)
 }
@@ -124,7 +124,7 @@ pub(super) fn relate_region(t: &T, w: &Ctx, sub: &Sub) -> Option<T> {
     let mut lv = Vec::new();
     leaves(t, w, &mut lv);
     if lv.len() > w.relate_leaves() {
-        let parts = crate::rust_vars::is_on("relate_parts");
+        let parts = w.relate_parts();
         return relate_abstracted(t, w, sub).or_else(|| if parts { relate_parts(t, &lv, w, sub) } else { None });
     }
     relate_complemented(t, &lv, w, sub)

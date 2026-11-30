@@ -204,18 +204,18 @@ pub(crate) fn sample(s: &Sig) -> String {
         op if s.is_op() => return format!("(1 {op} 1)"),
         _ => {}
     }
-    let args: Vec<&str> = s
-        .params
-        .iter()
-        .map(|p| match &p.ty {
-            t if t.is_expr() => "1",
-            t if t.is_step() => "id",
-            Ty::Text => "\"m\"",
-            Ty::Any => "1",
-            Ty::Opt(_) => "(main x)",
-            _ => "x",
-        })
-        .collect();
+    fn arg(t: &Ty) -> String {
+        match t {
+            t if t.is_expr() => "1".into(),
+            t if t.is_step() => "id".into(),
+            Ty::Text => "\"m\"".into(),
+            Ty::Any => "1".into(),
+            Ty::Opt(_) => "(main x)".into(),
+            Ty::Tuple(ts) => format!("({})", ts.iter().map(arg).collect::<Vec<_>>().join(", ")),
+            _ => "x".into(),
+        }
+    }
+    let args: Vec<String> = s.params.iter().map(|p| arg(&p.ty)).collect();
     let name = super::names::shown(&s.module, &s.name);
     if args.is_empty() { name } else { format!("({name} {})", args.join(" ")) }
 }

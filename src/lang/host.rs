@@ -5,7 +5,7 @@
 pub(crate) use crate::width_of;
 pub(crate) use crate::builtin_passes::{implementation, skipped, start};
 pub(crate) use crate::eval::{FastMap, NumType};
-pub(crate) use crate::rust_vars::{DEADLINE, LIMIT0, NUM_TYPE, NUM_TYPES, RUST_VARS, SETTING0, TRACE, is_unread, num_type, rust_module, rust_var};
+pub(crate) use crate::rust_vars::{DEADLINE, LIMIT0, NUM_TYPE, NUM_TYPES, RUST_VARS, SETTING0, TRACE, num_type, rust_module, rust_var};
 
 /// The element types the host registers, by name: its terms (`cand::Cand`).
 pub(crate) const ELEMENTS: [&str; 1] = ["term"];

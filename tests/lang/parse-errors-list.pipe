@@ -6,12 +6,6 @@
 
 # ---
 (import "mba")
-(parse "x") | (if (opaque id) id id)
-
-# expect value: (Var "x")
-
-# ---
-(import "mba")
 (parse "x") | rewrite | size | lowbits
 
 # expect error: lowbits takes t:term; here it gets [num]: (lowbits t:term) term

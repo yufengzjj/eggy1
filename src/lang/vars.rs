@@ -1,8 +1,7 @@
 //! The global variables of the runs on a thread: their positions and kinds, their values,
-//! dynamically scoped by shallow binding, the budgets and the deadline, and the reads the memos
-//! record.
+//! dynamically scoped by shallow binding, the budgets and the deadline.
 
-use super::host::{LIMIT0, RUST_VARS, SETTING0, is_unread, rust_module, rust_var};
+use super::host::{LIMIT0, RUST_VARS, SETTING0, rust_module, rust_var};
 use super::source::prelude_names;
 
 /// How the Rust code uses a variable, which decides how a binding combines with the outer
@@ -15,8 +14,6 @@ pub enum VarKind {
     Flag,
     /// An entry of `LIMITS`.
     Limit,
-    /// An entry of `UNREAD`.
-    Unread,
     /// `semi_leaves`, `relate_leaves` and the `RUN` settings.
     Setting,
     /// `rewrites`, `bit_split_budget`: a binding is at most what the outer one has left, and
@@ -51,40 +48,6 @@ impl Var {
     }
 }
 
-/// The read bit that stands for all the `LIMITS` (`limits_key`).
-const LIMITS_BIT: usize = RUST_VARS;
-/// The read bit that stands for all the variables past `RUST_VARS` (`globals_hash`).
-const GLOBALS_BIT: usize = RUST_VARS + 1;
-const READ_WORDS: usize = (RUST_VARS + 2).div_ceil(64);
-
-/// A set of variables below `RUST_VARS`, `LIMITS_BIT` and `GLOBALS_BIT`, as the memos record
-/// what a computation read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ReadSet([u64; READ_WORDS]);
-
-impl ReadSet {
-    pub const EMPTY: ReadSet = ReadSet([0; READ_WORDS]);
-
-    pub fn union(mut self, o: ReadSet) -> ReadSet {
-        self.0.iter_mut().zip(o.0).for_each(|(a, b)| *a |= b);
-        self
-    }
-
-    pub fn remove(&mut self, i: usize) {
-        self.0[i / 64] &= !(1 << (i % 64));
-    }
-
-    pub(crate) fn ones(self) -> impl Iterator<Item = usize> {
-        self.0.into_iter().enumerate().flat_map(|(k, mut bits)| {
-            std::iter::from_fn(move || {
-                let i = bits.trailing_zeros() as usize;
-                bits &= bits.wrapping_sub(1);
-                (i < 64).then_some(k * 64 + i)
-            })
-        })
-    }
-}
-
 /// `inf`, no limit: the value of every variable until it is assigned.
 pub const INF: u64 = u64::MAX;
 
@@ -99,11 +62,6 @@ static GLOBALS: std::sync::RwLock<Vec<(&'static str, &'static str)>> = std::sync
 
 /// The position in `GLOBALS` of each full name.
 static GLOBAL_INDEX: std::sync::LazyLock<std::sync::RwLock<super::host::FastMap<&'static str, usize>>> = std::sync::LazyLock::new(Default::default);
-
-/// The number of variables with a position so far.
-fn count() -> usize {
-    RUST_VARS + GLOBALS.read().unwrap().len()
-}
 
 /// The variable at position `i`.
 pub fn var(i: usize) -> Var {
@@ -232,38 +190,16 @@ thread_local! {
     /// The values of the variables past `RUST_VARS`, by position less `RUST_VARS`; `inf`
     /// past the end.
     static GLOBAL_VALS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// A hash of `GLOBAL_VALS`, made when first needed after a `set` of one of them.
-    static GLOBALS_HASH: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     /// A hash of the values of the `LIMITS`, kept up to date by `set`.
     static LIMITS_HASH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// The scopes under way, innermost last: each variable bound there, its value outside and
     /// the value bound.
     static FRAMES: std::cell::RefCell<Vec<Vec<(usize, u64, u64)>>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// Bits of the variables read since the last `swap_read`.
-    static READ: [std::cell::Cell<u64>; READ_WORDS] = const { [const { std::cell::Cell::new(0) }; READ_WORDS] };
 }
 
-/// The value of variable `i`, not recorded as read.
+/// The value of variable `i`.
 pub fn get(i: usize) -> u64 {
     if i < RUST_VARS { VARS.with(|v| v[i].get()) } else { GLOBAL_VALS.with(|g| g.borrow().get(i - RUST_VARS).copied().unwrap_or(INF)) }
-}
-
-/// The value of variable `i`, recorded as read for the memos (`swap_read`).
-pub fn read(i: usize) -> u64 {
-    mark_read(if i < RUST_VARS { i } else { GLOBALS_BIT });
-    get(i)
-}
-
-/// `read` for a pipeline: the `UNREAD` limits are not recorded.
-pub fn read_var(i: usize) -> u64 {
-    if is_unread(i) { get(i) } else { read(i) }
-}
-
-fn mark_read(i: usize) {
-    READ.with(|r| {
-        let c = &r[i / 64];
-        c.set(c.get() | 1 << (i % 64));
-    });
 }
 
 /// Sets variable `i` outside any binding: a scope that binds it later restores this value.
@@ -277,7 +213,6 @@ pub fn set(i: usize, v: u64) {
             }
             g[k] = v;
         });
-        GLOBALS_HASH.with(|c| c.set(None));
         return;
     }
     VARS.with(|a| {
@@ -345,54 +280,9 @@ pub fn in_scope<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// The variables read since the last call, which sets them to `v`.
-pub fn swap_read(v: ReadSet) -> ReadSet {
-    READ.with(|r| ReadSet(std::array::from_fn(|k| r[k].replace(v.0[k]))))
-}
-
-/// The values of the variables in `bits`, in order.
-pub fn values(bits: ReadSet) -> Vec<u64> {
-    VARS.with(|a| bits.ones().map(|i| value_at(a, i)).collect())
-}
-
-/// Whether the variables in `bits` have the values `vals` (`values`).
-pub fn same_values(bits: ReadSet, vals: &[u64]) -> bool {
-    VARS.with(|a| bits.ones().zip(vals).all(|(i, v)| value_at(a, i) == *v))
-}
-
-fn value_at(a: &[std::cell::Cell<u64>; RUST_VARS], i: usize) -> u64 {
-    match i {
-        LIMITS_BIT => LIMITS_HASH.with(|c| c.get()),
-        GLOBALS_BIT => globals_hash(),
-        _ => a[i].get(),
-    }
-}
-
-/// A hash of the values of the variables past `RUST_VARS` on this thread.
-fn globals_hash() -> u64 {
-    GLOBALS_HASH.with(|c| {
-        if let Some(v) = c.get() {
-            return v;
-        }
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        GLOBAL_VALS.with(|g| g.borrow().iter().enumerate().filter(|(_, v)| **v != INF).for_each(|e| e.hash(&mut h)));
-        let v = h.finish();
-        c.set(Some(v));
-        v
-    })
-}
-
-/// The values of all variables but the budgets and the deadline, which a result depends on
-/// only where they cut it short.
-pub fn key() -> Vec<u64> {
-    (0..count()).filter(|i| !matches!(kind(*i), VarKind::Budget | VarKind::Deadline)).map(get).collect()
-}
-
 /// A hash of the `LIMITS` on this thread, for the key of a memo that may depend on any of
-/// them; recorded as a read of all of them.
+/// them.
 pub fn limits_key() -> u64 {
-    mark_read(LIMITS_BIT);
     LIMITS_HASH.with(|c| c.get())
 }
 

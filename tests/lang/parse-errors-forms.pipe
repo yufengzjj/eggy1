@@ -20,13 +20,13 @@
 (import "mba")
 (parse "x") | main | (relate)
 
-# expect value: ([term]->[term])->term
+# expect value: (num, num, num, num, num)->([term]->[term])->term
 
 # ---
 (import "mba")
 (parse "x") | main | relate
 
-# expect value: ([term]->[term])->term
+# expect value: (num, num, num, num, num)->([term]->[term])->term
 
 # ---
 (import "mba")
