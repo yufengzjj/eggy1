@@ -58,7 +58,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 - 登记的源里方法也可以写成 `extern`（函数体在 Rust 里）：`(extern @pure (MNAME PARAM:TYPE ...) RESULT [where ...])`，类型里的字母是 `TYPE` 的字母，签名要是方法的签名代入 `TYPE` 之后的样子，参数名可以不同；`where` 写它要的这些字母的实现（第 3 节）。Rust 的实现按全名 `MODULE.(TRAIT TYPE).MNAME` 找（测试登记的 `table.(weighted (table k v)).weight`）。别处报 `extern declarations are only read from the sources the language and the host register`。
 - **实现的上下文**：实现可以要它的字母有别的 trait 的实现，如 `(impl (pretty (opt a)))` 的函数体调用 `(pretty v)`，`v` 的类型是 `a`，所以要 `a: pretty`。上下文由方法的函数体推出（`extern` 的方法由它的 `where` 给出），程序不写；用这个实现时，字母代入的类型也要有那些实现。
 - **一致性**：
-  - `impl` 只能写在 trait 所在的模块，或类型所在的模块（别名所在的模块、登记外部类型的源的模块）；`num`、`text`、`[X]`、`X?` 是语言的类型，它们的实现只能写在 trait 所在的模块。别处报 `(impl (sized text)) is written in module program; an impl is written in the module of sized (sized) or of text (the language)`。
+  - `impl` 只能写在 trait 所在的模块，或类型所在的模块（别名所在的模块、登记外部类型的源的模块）；`[X]`、`X?` 是语言的类型，它们的实现只能写在 trait 所在的模块；`num`、`text` 是外部类型，它们的模块是声明它们的 `num`、`io`。别处报 `(impl (sized text)) is written in module program; an impl is written in the module of sized (sized) or of text (io)`。
   - 一个 trait 对一个类型只有一个实现。和类型按结构比较，两个模块的结构相同的别名是同一个类型，所以这条对程序读入的**所有模块**的实现查：读入一个 `impl` 时，同一个 trait 已有的实现的类型和它的类型能是同一个类型就报 `pretty (opt a) is implemented in program and in opt2: one impl for a type`。
   - 实现在读入它的程序里处处起作用，不管它的模块打开没有：实现不是名字，找到的只有一个。
 - 同一个源里 `impl` 和 `def` 的先后不影响什么：约束在整个源读完后一起定下（第 4 节）。`impl` 要写在它的 trait 之后。
@@ -139,7 +139,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 
   | 类型 | `eq` | `show` | 写在 |
   |---|---|---|---|
-  | `num` | 同一个数 | 十进制，`inf` 写 `inf` | `core/num.pipe`、`core/io.pipe` |
+  | `num` | 同一个数 | 十进制，最大的数（`inf` 给出的）写 `inf` | `core/num.pipe`、`core/io.pipe` |
   | `text` | 同一段文本 | 原样 | 同上 |
   | `[a]` | 长度相同、逐个位置按 `a` 的相等，要 `a: eq` | `[x, y, ...]`，要 `a: show` | 同上 |
   | `a?` | 都是 none 为相等，一个是 none 不等，否则按 `a` 的，要 `a: eq` | 值照 `a` 的写，none 写 `none`，要 `a: show` | 同上 |

@@ -39,7 +39,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME g) g 
 
 **2.1 值参数**
 
-- **写法**：实参是一项，读法同赋值的右边（《[变量与作用域](variables.md)》 第 6 节）：数、字符串、`inf`、名字（变量、值参数、全局变量、没有参数的函数如 `empty`）、元组 `(a, b)`、`(tuple.index i t)`、括号里的调用、管线或表达式；运算符表达式是一项（`(f size / 2)` 即 `(f (size / 2))`）。单独写的函数名照《[求值](evaluation.md)》 第 4 节：只差最后一个参数时由上一步的输出填入、求值（`(hold rewrite)` 的 `r` 是上一步的输出经过 `rewrite` 的结果）。不是变量、函数或定义的名字读成局部变量，由读写检查判断。赋值不是一个值（`(repeat n = 3 id)` 报 `an assignment is a step; compare with ==`）。
+- **写法**：实参是一项，读法同赋值的右边（《[变量与作用域](variables.md)》 第 6 节）：数、字符串、名字（变量、值参数、全局变量、没有参数的函数如 `inf`、`empty`）、元组 `(a, b)`、`(tuple.index i t)`、括号里的调用、管线或表达式；运算符表达式是一项（`(f size / 2)` 即 `(f (size / 2))`）。单独写的函数名照《[求值](evaluation.md)》 第 4 节：只差最后一个参数时由上一步的输出填入、求值（`(hold rewrite)` 的 `r` 是上一步的输出经过 `rewrite` 的结果）。不是变量、函数或定义的名字读成局部变量，由读写检查判断。赋值不是一个值（`(repeat n = 3 id)` 报 `an assignment is a step; compare with ==`）。
 - **求值**：在调用处、函数体运行之前求一次，按写出的顺序从左到右；里面没写最后一个参数的调用由这一步的上一步的输出填入（《[求值](evaluation.md)》 第 1 节）。调用照接点的规则 map 时，每个元素是一次调用，参数各求一次，读的是那个元素。实参是一个作用域，同赋值的右边：全局变量在里面的绑定到实参结束为止（局部变量照常属于所在的运行，《[变量与作用域](variables.md)》 第 5 节）。
 - **接点**：实参的值照接点的规则交给参数（原样；作成只含它的列表；《[求值](evaluation.md)》 第 3 节）；不是最后一个的参数不 map，给列表要元素的地方报错。类型接不上时报错写出两边：`f takes r:[term]; 3 gives num`。
 - **函数体里**：值参数是一个只读的值，读法同值变量（《[变量与作用域](variables.md)》 第 5 节）：`(size (main r))`、`(size t)`、`n + 1`、单独写 `r` 给出它的值；交给函数时照接点的规则。被调用的函数看不到它，它不能被赋值，不进缓存键（缓存键是 `memo_key` 的那几个全局变量，《[化简库的内置函数](../lang-lib/builtins.md)》 第 4.5 节）。赋给有上限的变量时不检查（《[变量与作用域](variables.md)》 第 2 节）；要检查就在赋值后写 `check_limits`（`(def (f n g) g | max_leaves = n | check_limits | rewrite)` 调用成 `(f 8)` 时这次运行报 `max_leaves is at most 6`）。文本不能拼成变量名：`(cand pre_unified "unified" p)` 把开关和来源名分开传。
@@ -68,7 +68,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME g) g 
   - 用法互相矛盾时报错，写出两边的类型：`parameter n is used as num and as [term]->[term]`；写了注解的 `parameter c:term->term is used where a->num is wanted`；一个值交给两个要不同类型的接点：`parameter g goes where lowbits takes t:term and where main takes l:[a]; the types written do not tell which it is: write g:TYPE`。函数体里没用到时给警告（`parameter q is never used in the body`），每个函数都一样，没有函数体的也是。
   - 推断按接点的规则只看外层（《[求值](evaluation.md)》 第 3 节），参数类型是类型变量的地方值原样给它，所以 `(def (f p g) g | (lowbits lowbits_lims) | p | (best 1 p))` 报错：`p` 原样收 `lowbits` 给出的 `term`，`best` 又要它收列表（`lowbits gives term here, where [term] is taken`）；写 `p:[term]->[term]` 或在中间写 `(union id)`。
 - 可以写类型：`p:[term]->[term]`、`r:[term]`、`ns:[num]`、`t:term`、`n:num`、`s:text`、`x:term?`、`k:num?`、`u:(num, term)`、和类型 `x:(opt num)`、`r:<ok: num | err: text>`（《[和类型、case 和类型别名](sums.md)》），以及别的函数类型（`pred:term->num`、`c:[term]->num`、`f:term->term?`、`f:num->num`、结果是函数的 `f:num->(([term]->[term])->[term])`，第 8 节）；类型的写法见《[词法和语法](syntax.md)》 第 3 节。写了的类型就是它的类型，用法照样要和它接得上。
-- 参数只在函数体里看得见（词法绑定），不参与全局变量的查找，不能赋值（`a = id`、`n = 3` 都报 `parameter a cannot be assigned`）；不能和变量、函数、`def` 名、`inf`、`def`、`extern` 或函数自己同名，也不能重复。
+- 参数只在函数体里看得见（词法绑定），不参与全局变量的查找，不能赋值（`a = id`、`n = 3` 都报 `parameter a cannot be assigned`）；不能和变量、函数（包括 `inf`）、`def` 名、`def`、`extern` 或函数自己同名，也不能重复。
 - 参数个数的检查和内置函数一样：多写了参数时按个数报错附上签名：`f takes 3 arguments; | gives the last: (f r:[term] p:[term]->[term] g:[term]) [term]`；参数本身出错时只报那个参数的错误（`(f id id)` 的 `n:num` 处：`id gives [term], not a number`），内置函数和 `def` 的调用一样。少写了参数的调用、单独写出的有参数的函数是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；没有参数的写了参数报 `f takes 1 argument; | gives the last: (f g:[term]) [term]`。
 
 ## 3. 值、调用和闭包

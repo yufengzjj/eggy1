@@ -4,9 +4,9 @@
 
 - 空白只用来分隔；`#` 到行尾是注释。换行分开顶层的项（第 2 节）。
 - **名字**以字母或 `_` 开头，只含字母、数字和 `_`：`polish_factor`、`semi_bit_split`、`split_runs`。`-`、`/` 这些有含义的符号都不在名字里，所以 `size-mul` 是 `size - mul`，`x/2` 是 `x / 2`。名字可以带上它的模块，写成**全名** `MODULE.NAME`（第 3.2 节）：两段都照上面的规则，中间一个 `.`，两边不能有空白。只有一层模块：`a.b.c` 报 `a name has one '.' at most: MODULE.NAME`，`x.2` 报 `a name part starts with a letter or _: x.2`，`list. index` 报 `unexpected character '.' in pipeline`（数只有整数，`.` 别处没有用处）。
-- **数**是十进制非负整数，最大 18446744073709551614（2^64 - 2；再大报 `number too large`）。
-- **字符串**写在双引号里：`"max_leaves is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值（类型 `text`），和数一样是一项，凡是取一个值的地方都可以写，和参数的类型怎样写无关：要文本的参数（`assert` 的消息、`print` 的值、`(tag "rerun_printed" trace p)` 这样的统计名、`parse` 的参数）、类型是类型变量或没写类型的参数（`(id "x")`、`(same "a" "b")`、`(def (f s) s)` 之后的 `(f "y")`）、列表参数（照接点的规则作成只含它的列表：`(distinct "a")` 给出 `[a]`）、元组的位置、表达式的操作数，或一步、单独一条顶层语句（它的值是这段文本）。接不上所在的位置是检查时的类型错误：`(1 + "x")` 报 `"x" gives text, not a number`，函数类型的位置上 `(filter "x" l)` 报 `filter takes c:a->num; "x" gives text, not a number`。
-- 内置的数值只有 `inf`（+∞，《[表达式](expressions.md)》 第 1 节）；空列表是内置函数 `empty` 给出的值（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4.1 节）。
+- **数**（整数字面量）是十进制非负整数，最大 18446744073709551614（2^64 - 2；再大报 `number too large`）。它的类型是登记的源声明为 `@integers` 的外部类型，即模块 `num` 的 `num`（第 3.3 节）。
+- **字符串**写在双引号里：`"max_leaves is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值，类型是登记的源声明为 `@strings` 的外部类型，即模块 `io` 的 `text`（第 3.3 节）；它和数一样是一项，凡是取一个值的地方都可以写，和参数的类型怎样写无关：要文本的参数（`assert` 的消息、`print` 的值、`(tag "rerun_printed" trace p)` 这样的统计名、`parse` 的参数）、类型是类型变量或没写类型的参数（`(id "x")`、`(same "a" "b")`、`(def (f s) s)` 之后的 `(f "y")`）、列表参数（照接点的规则作成只含它的列表：`(distinct "a")` 给出 `[a]`）、元组的位置、表达式的操作数，或一步、单独一条顶层语句（它的值是这段文本）。接不上所在的位置是检查时的类型错误：`(1 + "x")` 报 `"x" gives text, not a number`，函数类型的位置上 `(filter "x" l)` 报 `filter takes c:a->num; "x" gives text, not a number`。
+- `inf` 不是字面量，是模块 `num` 的没有参数的函数 `(extern @pure (inf) num)`，给出比所有整数都大的数（+∞，《[表达式](expressions.md)》 第 1 节）；名字照一般的规则查找（第 3.2 节）：可以写全名 `num.inf`，参数不能叫 `inf`（看得见的全局名字），程序在自己的模块里定义 `inf` 之后，不带模块写 `inf` 有歧义（`inf is ambiguous: program.inf and num.inf are both visible; write one of them`）。空列表同样是内置函数 `empty` 给出的值（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4.1 节）。
 - 其他记号：`( ) [ ] ? | = || && ! + - * / < <= > >= == != @ : ,`。`=` 是定义和赋值，`==` 是比较；`@` 写 `def` 和 `extern` 的属性，`:` 写参数的类型（《[函数定义](functions.md)》 第 1、2 节），`[` `]` 和 `?` 只写在类型里（列表 `[X]`、`X?`；没有列表的字面量，空列表是 `empty`），`,` 隔开元组的位置（《[元组](tuples.md)》）。类型的位置上 `<` `>` 括起和类型，`|` 隔开它的选项，`:` 写选项带的值的类型（`<none | some: num>`，《[和类型、case 和类型别名](sums.md)》 第 1 节）；别处 `<`、`>` 是比较。别的字符（如 `;`）报 `unexpected character ';' in pipeline`。
 
 ## 2. 一行一项
@@ -33,7 +33,7 @@ alias   := '(' 'type' (NAME | '(' NAME LETTER+ ')') SUM ')'   # 类型别名（�
 trait   := '(' 'trait' '(' NAME LETTER ')' method+ ')'          # trait（《[trait 和实现](traits.md)》 第 1 节）
 method  := '@pure'? '(' NAME (NAME ':' TYPE)* ')' TYPE        # 方法的签名，类型里可以写 trait 的字母
 impl    := '(' 'impl' '(' NAME HEAD ')' def+ ')'               # 实现（《[trait 和实现](traits.md)》 第 2 节）；登记的源里也可以写 extern
-HEAD    := 'num' | 'text' | FOREIGN | ALIAS | '(' (FOREIGN | ALIAS) LETTER+ ')' | '[' LETTER ']' | LETTER '?'   # 字母各不相同
+HEAD    := FOREIGN | ALIAS | '(' (FOREIGN | ALIAS) LETTER+ ')' | '[' LETTER ']' | LETTER '?'   # 字母各不相同
 statement := program | numpipe | expr | STRING
 program := step ('|' step)*                # 一条序列
 numpipe := step ('|' step)* '|' expr       # 最后一步给出一个数（《[表达式](expressions.md)》 第 3 节）
@@ -50,8 +50,8 @@ last    := NAME | '(' program ')'          # 写出的最后一个参数（《[�
 expr    := expr '||' expr | expr '&&' expr | '!' expr
          | sum CMP sum | sum
 sum     := sum ('+' | '-') sum | sum ('*' | '/') sum | atom
-atom    := NUM | 'inf'
-         | NAME                            # 变量，或不带参数、返回数的函数
+atom    := NUM
+         | NAME                            # 变量，或不带参数、返回数的函数（inf）
          | '(' NUMFUNC arg* last? ')'      # 数值函数的调用：(size (main R))、(same (main R))、(any C)、(minimal g)、(big 3)（《[表达式](expressions.md)》 第 3 节）
          | '(' expr ')'
          | '(' numpipe ')'                 # 括号里在最外层有 | 时
@@ -60,12 +60,12 @@ def     := '(' 'def' ATTR* '(' NAME param* ')' body? ')'    # 定义函数（《
 ATTR    := '@inline' | '@timed'                # extern 的属性是 @pure、@timed（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md)》 第 8 节）
 param   := NAME | NAME ':' TYPE            # TYPE 见下面的类型（《[函数定义](functions.md)》 第 8 节）
 body    := program | numpipe | expr
-TYPE    := 'num' | 'text' | FOREIGN | '(' FOREIGN ATYPE+ ')' | ALIAS | '(' ALIAS ATYPE+ ')' | SUM | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
+TYPE    := FOREIGN | '(' FOREIGN ATYPE+ ')' | ALIAS | '(' ALIAS ATYPE+ ')' | SUM | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
 SUM     := '<' TAG (':' TYPE)? ('|' TAG (':' TYPE)?)* '>'   # 和类型（《[和类型、case 和类型别名](sums.md)》 第 1 节）
 ATYPE   := TYPE                            # 外部类型的类型参数（第 3.3 节）：不是 A->B 的类型，函数类型写在括号里
 ```
 
-- 类型：`ALIAS` 是类型别名（`(type (opt a) <none | some: a>)` 定义的 `opt`），带参数的同外部类型写成 `(opt num)`；`SUM` 是和类型。`FOREIGN` 是库登记的外部类型（`term`），带类型参数的写成 `(FOREIGN A ...)`（`(table term num)`，第 3.3 节）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）、`@pure` 和 `where` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里的字母只写在别名的头、trait 的头和方法的签名、`impl` 的头里，只在那一项里有意义（《[和类型、case 和类型别名](sums.md)》 第 2 节、《[trait 和实现](traits.md)》）；别处不写类型变量，多态的签名和它的约束由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter ..., [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，带参数的写成 `(table k v)`）。
+- 类型：`ALIAS` 是类型别名（`(type (opt a) <none | some: a>)` 定义的 `opt`），带参数的同外部类型写成 `(opt num)`；`SUM` 是和类型。`FOREIGN` 是登记的外部类型（语言的 `num`、`text`，宿主的 `term`），带类型参数的写成 `(FOREIGN A ...)`（`(table term num)`，第 3.3 节）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）、`@pure` 和 `where` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里的字母只写在别名的头、trait 的头和方法的签名、`impl` 的头里，只在那一项里有意义（《[和类型、case 和类型别名](sums.md)》 第 2 节、《[trait 和实现](traits.md)》）；别处不写类型变量，多态的签名和它的约束由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter ..., [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，带参数的写成 `(table k v)`）。
 
 - 优先级从松到紧，只看字面：
   1. `|`：分开它所在括号里的步骤；
@@ -127,7 +127,9 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 
 ### 3.3 外部类型
 
-**外部类型**是宿主登记的类型（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2.1 节）：化简库的 `term`、`counter` 和 14 个 `NAME_lims`。语言不知道它的值是什么，只存、传、放进列表，相等由宿主定（《[列表、元素和管线](pipeline.md)》 第 1.1 节）。
+**外部类型**是语言和宿主登记的源声明的类型（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2.1 节）：语言的 `num`（模块 `num`，载体 `word`）、`text`（模块 `io`，载体 `str`），化简库的 `term`、`counter` 和 14 个 `NAME_lims`（载体 `obj`）。语言按载体存、传、放进列表，不知道值的意思，相等和写法由声明它的源给的实现定（《[列表、元素和管线](pipeline.md)》 第 1.1 节）。`num`、`text` 的读法（表达式、文本，《[表达式](expressions.md)》）仍按这两个类型定。
+
+- **字面量的类型**由外部类型的声明标出：`@integers` 的类型是整数字面量的类型，`@strings` 的是字符串字面量的类型（语言的源写 `(foreign @integers num word)`、`(foreign @strings text str)`）。没有类型这样声明时写这种字面量是检查错误：`an integer literal has no type: no foreign type is declared @integers`（字符串同样）。
 
 - 外部类型可以带**类型参数**：登记成 `(foreign (table k v) obj)` 的 `table` 有两个参数，写类型时给出各个参数，写在括号里，参数之间用空白隔开：`(table term num)`、`[(table term num)]`、`(table term num)?`、`(table (table num text) [term])`。参数是任何类型，函数类型要加括号：`(table (term->num) num)`。不带参数的外部类型照旧写名字（`term`；`(term)` 是分组，同 `term`）。类型名不属于模块，哪个登记的源声明的，每个程序都看得见。
 - 参数的个数要和登记的一样，写错时报：`table has 2 type parameters, as in (table k v); found (table num)`；只写名字 `table` 也是这条（`found table`）；`term has no type parameters; found (term num)`。在参数的注解里报成 `type (table num) of parameter t: table has 2 type parameters, ...`。
