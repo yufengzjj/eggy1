@@ -8,19 +8,20 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 - [变量与作用域](variables.md)
 - [函数定义](functions.md)
 - [元组](tuples.md)
+- [和类型、case 和类型别名](sums.md)
 - [表达式](expressions.md)
 - [检查与警告](errors.md)
 - [化简库的内置函数](../lang-lib/builtins.md)
 - [化简库的变量](../lang-lib/variables.md)
 - [命令行和 --passes](../cli.md)
 
-语言里的名字只有两类：**变量**（《[变量与作用域](variables.md)》，《[化简库的变量](../lang-lib/variables.md)》）、**函数**（内置的见《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节，《[表达式](expressions.md)》 第 3 节，《[化简库的内置函数](../lang-lib/builtins.md)》 第 3、4 节，用户定义的见《[函数定义](functions.md)》）。值是数、文本、函数值、**列表**（`[X]`：一种类型的值的有序序列，不去重，第一个元素在前；空列表是值 `empty`）、**外部值**（库登记的类型的值，如化简库的 `term`）、`X?`（`X` 的一个值或 none），或**元组**（固定个数的值，各位置类型可以不同，《[元组](tuples.md)》）；见《[列表、元素和管线](pipeline.md)》 第 1 节。函数只有参数；调用少写最后一个参数时由上一步的输出填入（《[求值](evaluation.md)》 第 0、1 节）；函数返回它的签名写的类型的一个值，也可以没有返回值（`print`、`assert`）。核心函数的签名带类型变量（`(list.filter c:a->num l:[a]) [a]`），`def` 的签名由函数体推出，可以是多态的（《[函数定义](functions.md)》 第 2 节）。eggy1 的化简流程由几个**定义的函数**（管线）描述。
+语言里的名字只有两类：**变量**（《[变量与作用域](variables.md)》，《[化简库的变量](../lang-lib/variables.md)》）、**函数**（内置的见《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节，《[表达式](expressions.md)》 第 3 节，《[化简库的内置函数](../lang-lib/builtins.md)》 第 3、4 节，用户定义的见《[函数定义](functions.md)》）。值是数、文本、函数值、**列表**（`[X]`：一种类型的值的有序序列，不去重，第一个元素在前；空列表是值 `empty`）、**外部值**（库登记的类型的值，如化简库的 `term`）、`X?`（`X` 的一个值或 none），**元组**（固定个数的值，各位置类型可以不同，《[元组](tuples.md)》），或**和类型**的值（几个标签之一，可以带一个值，由类型别名的构造子造出、`case` 拆开，《[和类型、case 和类型别名](sums.md)》）；见《[列表、元素和管线](pipeline.md)》 第 1 节。函数只有参数；调用少写最后一个参数时由上一步的输出填入（《[求值](evaluation.md)》 第 0、1 节）；函数返回它的签名写的类型的一个值，也可以没有返回值（`print`、`assert`）。核心函数的签名带类型变量（`(list.filter c:a->num l:[a]) [a]`），`def` 的签名由函数体推出，可以是多态的（《[函数定义](functions.md)》 第 2 节）。eggy1 的化简流程由几个**定义的函数**（管线）描述。
 
 ## 1. 程序
 
 一个**程序**是一段源文本，由顶层项组成，一行一项（《[词法和语法](syntax.md)》 第 2 节），按顺序执行一次：
 
-- 定义：`(def ...)`（《[函数定义](functions.md)》）；`NAME = VALUE`：**定义**变量 `NAME`（《[化简库的变量](../lang-lib/variables.md)》，第 1.1 节）。
+- 定义：`(def ...)`（《[函数定义](functions.md)》）；`(type ...)`：类型别名和它的标签（《[和类型、case 和类型别名](sums.md)》 第 2 节），之后的项读在它后面；`NAME = VALUE`：**定义**变量 `NAME`（《[化简库的变量](../lang-lib/variables.md)》，第 1.1 节）。
 - `(import "PATH")`：只能写在顶层，解析时处理（不是运行时的函数）。先按导入它的文件所在的目录找（调用方给的文本按当前目录），再找宿主登记的源文件（化简部分把 `src/mba.pipe` 编进程序，登记为 `"mba"`），都没有时报错。被导入文件的各项在导入的位置展开：定义照常登记，顶层语句在那里执行。同一个程序里一个文件只导入一次（再写只是在这里也打开它），成环报错并列出环上的文件（`import cycle: a.pipe -> b.pipe -> a.pipe`）。一个文件是一个模块，`import` 读入并打开它，`(import @qualified "PATH")` 只读入（《[词法和语法](syntax.md)》 第 3.2 节）。语言的模块和宿主的 `term` 不经 `import`，每个程序都打开。
 - **语句**：任何步骤、管线或表达式（`(parse num_type "x + y") | simplify | main | show`、`(print "hello world")`、`1 + 2`）。
 

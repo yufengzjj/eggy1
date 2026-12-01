@@ -7,7 +7,7 @@
 - **数**是十进制非负整数，最大 18446744073709551614（2^64 - 2；再大报 `number too large`）。
 - **字符串**写在双引号里：`"max_leaves is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值（类型 `text`），写在要文本的地方：参数（`assert` 的消息、`print` 的值、`(tag "rerun_printed" trace p)` 这样的统计名）、`parse` 的参数，或单独一条顶层语句（它的值是这段文本）。
 - 内置的数值只有 `inf`（+∞，《[表达式](expressions.md)》 第 1 节）；空列表是内置函数 `empty` 给出的值（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4.1 节）。
-- 其他记号：`( ) [ ] ? | = || && ! + - * / < <= > >= == != @ : ,`。`=` 是定义和赋值，`==` 是比较；`@` 写 `def` 和 `extern` 的属性，`:` 写参数的类型（《[函数定义](functions.md)》 第 1、2 节），`[` `]` 和 `?` 只写在类型里（列表 `[X]`、`X?`；没有列表的字面量，空列表是 `empty`），`,` 隔开元组的位置（《[元组](tuples.md)》）。别的字符（如 `;`）报 `unexpected character ';' in pipeline`。
+- 其他记号：`( ) [ ] ? | = || && ! + - * / < <= > >= == != @ : ,`。`=` 是定义和赋值，`==` 是比较；`@` 写 `def` 和 `extern` 的属性，`:` 写参数的类型（《[函数定义](functions.md)》 第 1、2 节），`[` `]` 和 `?` 只写在类型里（列表 `[X]`、`X?`；没有列表的字面量，空列表是 `empty`），`,` 隔开元组的位置（《[元组](tuples.md)》）。类型的位置上 `<` `>` 括起和类型，`|` 隔开它的选项，`:` 写选项带的值的类型（`<none | some: num>`，《[和类型、case 和类型别名](sums.md)》 第 1 节）；别处 `<`、`>` 是比较。别的字符（如 `;`）报 `unexpected character ';' in pipeline`。
 
 ## 2. 一行一项
 
@@ -28,7 +28,8 @@
 
 ```
 source  := item*                           # 程序（《[管线语言](README.md)》 第 1 节），每项到行尾为止（第 2 节）
-item    := def | NAME '=' VALUE | '(' 'import' '@qualified'? STRING ')' | statement   # NAME 可以是全名 M.n（第 3.2 节）
+item    := def | NAME '=' VALUE | '(' 'import' '@qualified'? STRING ')' | alias | statement   # NAME 可以是全名 M.n（第 3.2 节）
+alias   := '(' 'type' (NAME | '(' NAME LETTER+ ')') SUM ')'   # 类型别名（《[和类型、case 和类型别名](sums.md)》 第 2 节）
 statement := program | numpipe | expr | STRING
 program := step ('|' step)*                # 一条序列
 numpipe := step ('|' step)* '|' expr       # 最后一步给出一个数（《[表达式](expressions.md)》 第 3 节）
@@ -40,6 +41,7 @@ step    := NAME                            # 不带参数的函数（包括 def 
          | NAME ':' TYPE '=' (expr | step) # 绑定函数变量（《[函数定义](functions.md)》 第 8 节）
          | '(' FUNC arg* last? ')'         # 函数调用（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节、《[函数定义](functions.md)》 第 3 节）
          | '(' program ')'                 # 分组：一条嵌套的序列
+         | '(' 'case' (PAT BODY)+ X? ')'   # 按标签拆一个和类型的值（《[和类型、case 和类型别名](sums.md)》 第 4 节）；PAT := TAG | '(' TAG NAME ')' | '(' TAG '(' NAME (',' NAME)+ ')' ')' | '_'，BODY 和 X 各是一项
 last    := NAME | '(' program ')'          # 写出的最后一个参数（《[函数定义](functions.md)》 第 3 节）
 expr    := expr '||' expr | expr '&&' expr | '!' expr
          | sum CMP sum | sum
@@ -54,11 +56,12 @@ def     := '(' 'def' ATTR* '(' NAME param* ')' body? ')'    # 定义函数（《
 ATTR    := '@inline' | '@timed'                # extern 的属性是 @eq、@pure、@timed（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）
 param   := NAME | NAME ':' TYPE            # TYPE 见下面的类型（《[函数定义](functions.md)》 第 8 节）
 body    := program | numpipe | expr
-TYPE    := 'num' | 'text' | FOREIGN | '(' FOREIGN ATYPE+ ')' | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
+TYPE    := 'num' | 'text' | FOREIGN | '(' FOREIGN ATYPE+ ')' | ALIAS | '(' ALIAS ATYPE+ ')' | SUM | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
+SUM     := '<' TAG (':' TYPE)? ('|' TAG (':' TYPE)?)* '>'   # 和类型（《[和类型、case 和类型别名](sums.md)》 第 1 节）
 ATYPE   := TYPE                            # 外部类型的类型参数（第 3.3 节）：不是 A->B 的类型，函数类型写在括号里
 ```
 
-- 类型：`FOREIGN` 是库登记的外部类型（`term`），带类型参数的写成 `(FOREIGN A ...)`（`(table term num)`，第 3.3 节）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）和 `any`、`@eq`、`@pure` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里不写类型变量，多态的签名由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`），`any` 除外（`any` 只是 `print` 写的值的类型）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter ..., [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，带参数的写成 `(table k v)`）。
+- 类型：`ALIAS` 是类型别名（`(type (opt a) <none | some: a>)` 定义的 `opt`），带参数的同外部类型写成 `(opt num)`；`SUM` 是和类型。`FOREIGN` 是库登记的外部类型（`term`），带类型参数的写成 `(FOREIGN A ...)`（`(table term num)`，第 3.3 节）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）和 `any`、`@eq`、`@pure` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里不写类型变量，多态的签名由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`），`any` 除外（`any` 只是 `print` 写的值的类型）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter ..., [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，带参数的写成 `(table k v)`）。
 
 - 优先级从松到紧，只看字面：
   1. `|`：分开它所在括号里的步骤；
@@ -68,7 +71,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
   所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`，`(filter size > 2)` 是 `(filter (size > 2))`，`(repeat restarts - 1 later)` 是 `(repeat (restarts - 1) later)`。`=` 的右边是一项：`split_runs = n | p` 是 `(split_runs = n) | p`。和 Haskell 不同：Haskell 里函数应用比运算符紧（`any mul > 1` 是 `(any mul) > 1`）。
 - 序列的每一步可以是任何 `step`：函数调用、赋值、分组都能接在一起。
 - 表达式只有一种：条件和数是同一种东西（《[表达式](expressions.md)》）。
-- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）时是调用，否则是分组。表达式里只有最后一个参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal minimal_lims t)` 是调用（后面是一个名字或 `(` 时）。内置函数名、`extern` 和 `def` 是保留字，不能用作 `def` 名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数可以由 `|` 给出：`(lowbits lowbits_lims x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；最后一个参数是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
+- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）时是调用，否则是分组。表达式里只有最后一个参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal minimal_lims t)` 是调用（后面是一个名字或 `(` 时）。内置函数名、`extern`、`def`、`case` 和 `type` 是保留字，不能用作 `def` 名、变量名和参数名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数可以由 `|` 给出：`(lowbits lowbits_lims x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；最后一个参数是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
 - 调用、参数和步骤怎么分只看字面，不看签名：`|` 总是分开它所在的括号里的步骤，括号里 `|` 前面并排写的几项是一个调用，所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`。作为参数的管线如果含 `|`，要加括号：`(best 1 (a | b) c)`、`(repeat 3 (a | b))`。参数个数就是写了几个，没有可以省略的参数（`(if c p)` 少了 `q`，是函数值）。
 
 ### 3.1 名字
@@ -91,11 +94,11 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 
 函数不建作用域，只有调用是一次运行的函数例外（不带 `@inline` 的 `def` 和《[化简库的内置函数](../lang-lib/builtins.md)》 第 1 节的那几个，《[函数定义](functions.md)》 第 4 节）。内置函数不绑定任何变量，所以这不影响什么。
 
-名字不能重复：一个模块里变量、函数、`def` 名互不同名（《[函数定义](functions.md)》 第 6 节），没有例外：pass `relate` 的开关是另一个名字的变量 `use_relate`（《[变量与作用域](variables.md)》 第 4 节）。不同的模块可以有同一个名字（第 3.2 节）。
+名字不能重复：一个模块里变量、函数、`def` 名和标签（和类型的构造子，《[和类型、case 和类型别名](sums.md)》 第 3 节）互不同名（《[函数定义](functions.md)》 第 6 节），没有例外：pass `relate` 的开关是另一个名字的变量 `use_relate`（《[变量与作用域](variables.md)》 第 4 节）。不同的模块可以有同一个名字（第 3.2 节）。
 
 ### 3.2 模块和全名
 
-每个函数、每个全局变量属于一个**模块**，全名是 `模块.名字`：`list.index`、`mba.rewrite`、`mba.max_leaves`、`time.time_limit`。只有一层，没有子模块。模块名和函数名、变量名、类型名分开：`term` 既是类型也是模块，`simplify` 是函数 `mba.simplify`。
+每个函数、每个全局变量属于一个**模块**，全名是 `模块.名字`：`list.index`、`mba.rewrite`、`mba.max_leaves`、`time.time_limit`。只有一层，没有子模块。模块名和函数名、变量名、类型名分开：`term` 既是类型也是模块，`simplify` 是函数 `mba.simplify`。类型别名的名字也属于定义它的模块，按同样的规则查找和打印，但和函数、变量的名字分开（《[和类型、case 和类型别名](sums.md)》 第 2 节）；别名的标签是模块的函数。
 
 | 模块 | 成员 | 由谁登记 |
 |---|---|---|

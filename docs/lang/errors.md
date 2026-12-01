@@ -10,6 +10,7 @@
 - 赋值（《[变量与作用域](variables.md)》 第 6 节）：给函数、参数赋值；全局变量的右边不是它的类型（`keep = rewrite` 报 `keep holds num, so it cannot be bound to [term]: rewrite gives [term]`，`rewrites = 8` 报 `rewrites holds counter, so it cannot be bound to num: 8 gives num`，`keep = ns` 报 `ns holds [num], not a number`）；局部变量再绑定时右边的类型和前面的不同（`n holds num?, so it cannot be bound to [term]: rewrite gives [term]`）（前一个绑定的类型在那里还不知道时也是这条，《[变量与作用域](variables.md)》 第 5 节），或者值变量和函数变量互换（`f is a function variable, so it cannot hold the value 3 gives`）；函数变量的值给它所在的运行的局部变量赋值（`g:[term]->[term] = (c = (union c id) | id)`，《[函数定义](functions.md)》 第 8 节）；值变量存的是函数值（`(h, k) = (f, 2)` 报 `position 0 of (f, 2) gives term->num, a function value: a variable holds one where its type is written, as in (h:term->num, k) = (f, 2)`）。条件里写了 `=`（`(if (size = 3) ...)`）报 `an assignment is a step; compare with ==`。
 - 定义（《[函数定义](functions.md)》）：`def` 名和变量、函数同名，重新定义 `def` 时签名不同，带不带 `@inline` 的定义互相替换（《[函数定义](functions.md)》 第 6 节）；未知的属性、类型；`def` 的参数和已有的名字同名或重复、用法矛盾（一个参数既作值又作函数、或作两种类型）。`@inline` 函数的定义只查名字和语法，它的类型在每个调用处按展开后的样子查，错误前面写出那个调用（`in @inline (inc "a"): ...`，《[函数定义](functions.md)》 第 4 节）。
 - `extern`、`foreign` 写在语言和宿主登记的源以外。
+- 和类型、类型别名和 `case`（《[和类型、case 和类型别名](sums.md)》）：和里没有标签、标签重复、`>=` 连写；别名不是和、参数不是不同的字母、右边有未知的类型或字母、参数个数不对、和外部类型或语言的类型同名、一个模块里定义两次、递归不在和里、递归的参数不是它自己的参数、递归类型没有有限的值、标签带函数；标签和本模块的函数、变量、`def` 或别的标签同名，重新定义标签；`case` 的分支写法不对、标签不是这个和的、同一个标签两个分支、没写全也没有 `_`、`_` 不在最后、只有 `_`、不带值的标签写了绑定、分支给出的类型不同、一部分分支不给出值、拆的值接不上。
 - 外部类型的类型参数个数和登记的不同（`table has 2 type parameters, as in (table k v); found (table num)`、`term has no type parameters; found (term num)`，《[词法和语法](syntax.md)》 第 3.3 节）。
 - 名字：有歧义（几个看得见的模块都有它）、全名的模块没读入或没有这个名字、给别的模块新建名字、局部名字带 `.`、文件名不能作模块名、两个文件给出同一个模块名（《[词法和语法](syntax.md)》 第 3.2 节）。
 - 递归不检查：运行时嵌套多于 2000 层调用时报 `recursion deeper than 2000 calls in f`（《[函数定义](functions.md)》 第 6 节）。
@@ -28,6 +29,7 @@
 - 函数体里没用到的参数（`parameter q is never used in the body`），每个函数都一样，没有函数体的 `def` 也是。
 - 绑定了却从不读的局部变量（`variable t is bound and never read`，也包括作所在序列最后一步的赋值）；同一层又绑定了一次、中间没读的死存储（写在 `if`（`cand`）、`first` 的后几支、`retry` 的 `b` 或循环体里的绑定不和外面的比较，所以 `t = id | (if c (t = id) id)` 这种先存默认值再覆盖的写法不算）。
 - 同一条序列里同一个变量连赋两次，中间只有赋值，也没有读它。
+- `case` 的 `_` 一个标签也不管（`the branch _ of case covers no tag: ...`，顶层的也报）。
 - 不读上一步输出的一步（`a | t`、`a | empty`、`a | (lowbits lowbits_lims t)`、`a | (size (main t))`、`a | (t | ...)`）丢掉了前一步给出、没人读过的值：`t does not read the previous step's output, which is dropped`（《[求值](evaluation.md)》 第 2 节，那里有不警告的情况）；`@inline` 调用生成的绑定（`g#N`）也不警告。
 
 默认管线没有警告，`mba.pipe` 的 `def` 除了给程序调用的 `simplify` 都用到了，`mba.pipe` 定义的变量除了给程序写进 `parse` 的 `num_type` 都有管线读，执行完 `mba.pipe` 后为数 `inf` 的变量正好是 `time_limit`，没有命令行时还有 `restarts`、`iter_limit`（都有测试检查）。程序顶层的项除了丢掉值的那条（顶层的语句连成一条序列，同别处的序列）不做这几条警告检查。
