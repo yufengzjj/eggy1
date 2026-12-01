@@ -25,14 +25,14 @@
 (def (big k g:[term]) (else 0 (size (main g))) > k)
 (def (mba.prepass_steps g) g | big | rewrite)
 
-# expect error: big got 1 of its 2 arguments, so it gives num->num; rewrite takes g:[term]
+# expect error: def (mba.prepass_steps g): big got 1 of its 2 arguments, so it gives num->num; rewrite takes g:[term]
 
 # ---
 (import "mba")
 (def (big k g:[term]) (else 0 (size (main g))) > k)
 (def (mba.prepass_steps g) g | (big 3 ((lowbits lowbits_lims) | unshift)))
 
-# expect error: g | (big 3 ((lowbits lowbits_lims) | unshift)) gives a number, not a list: a pipeline that ends in a number goes where a number does, as in x = (a | size)
+# expect error: def (mba.prepass_steps g): the body gives num, where its definition before gives [term]
 
 # ---
 (import "mba")
@@ -58,7 +58,7 @@
 (def @inline (f g:[term]) g | size)
 (print (f ((parse "x") | (union id))))
 
-# expect error: in @inline (f ((parse "x") | (union id))): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
+# expect stderr: [1]
 
 # ---
 (import "mba")

@@ -214,7 +214,7 @@
 (def (f p:[term]->[term] g) g | p)
 (def (mba.prepass_steps g) g | (if f id id))
 
-# expect error: f gives a list, not a number: (f p:[term]->[term] g:[term]) [term]; an expression reads variables and number functions
+# expect error: def (mba.prepass_steps g): f got 1 of its 2 arguments, so it gives ([term]->[term])->[term]; if takes c:a->num
 
 # ---
 (import "mba")

@@ -92,13 +92,13 @@
 (import "mba")
 (parse "x") | main | (time-limit 500) | rewrite
 
-# expect error: unknown pass time
+# expect error: unknown name time in an expression
 
 # ---
 (import "mba")
 (parse "x") | main | rewrite | time-limit
 
-# expect error: unknown pass time
+# expect error: unknown name time in an expression
 
 # ---
 (import "mba")
@@ -122,13 +122,13 @@
 (import "mba")
 (parse "x") | main | tfunc-whole
 
-# expect error: unexpected - after the pipeline
+# expect error: unknown name whole in an expression
 
 # ---
 (import "mba")
 (parse "x") | main | split_runs = size-mul | tfunc-whole
 
-# expect error: unexpected - after the pipeline
+# expect error: unknown name whole in an expression
 
 # ---
 (import "mba")

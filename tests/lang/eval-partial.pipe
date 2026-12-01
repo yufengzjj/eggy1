@@ -209,7 +209,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 (def (use4 f:num->[term]->([term]->[term])->[term] g:[term]) g | (f 1 g drop_identities))
 (parse "x") | (use4 h)
 
-# expect error: use4 takes f:num->[term]->([term]->[term])->[term]: (use4 f:num->[term]->([term]->[term])->[term] g:[term]) [term]; h is num->[term]->(([term]->[term])->[term])
+# expect error: use4 takes f:num->[term]->([term]->[term])->[term]; h is num->[term]->(([term]->[term])->[term])
 
 # ---
 (import "mba")

@@ -8,13 +8,13 @@
 (import "mba")
 (parse "x") | main | (if (egglog "round") id id)
 
-# expect error: egglog gives a list, not a number: (egglog label:text g:[term]) [term]; an expression reads variables and number functions
+# expect error: if takes c:a->num; (egglog "round") gives [term], not a number
 
 # ---
 (import "mba")
 (parse "x") | main | (if (best 1 id) id id)
 
-# expect error: best gives a list, not a number: (best k:num p:[term]->[term]... g:[term]) [term]; an expression reads variables and number functions
+# expect error: if takes c:a->num; (best 1 id) gives [term], not a number
 
 # ---
 (import "mba")
@@ -86,7 +86,7 @@
 (import "mba")
 (parse "x") | main | (id 1)
 
-# expect warning: 1 | id does not read the previous step's output, which is dropped
+# expect warning: (id 1) does not read the previous step's output, which is dropped
 # expect value: 1
 
 # ---
@@ -124,7 +124,7 @@
 (import "mba")
 (parse "x") | main | (if (same) id id)
 
-# expect error: same takes 2 arguments; | gives the last: (same r:a? x:a) num
+# expect error: same got 1 of its 2 arguments, so it gives a?->num; if takes c:a->num
 
 # ---
 (import "mba")
@@ -136,7 +136,7 @@
 (import "mba")
 (parse "x") | main | (if (size t) id id)
 
-# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: size takes 1 argument; | gives the last: (size t:term) num
 
 # ---
 (import "mba")
@@ -154,25 +154,25 @@
 (import "mba")
 (parse "x") | main | egglog/x
 
-# expect error: unexpected / after the pipeline
+# expect error: unknown name x in an expression
 
 # ---
 (import "mba")
 (parse "x") | main | label/b
 
-# expect error: unexpected / after the pipeline
+# expect error: unknown name b in an expression
 
 # ---
 (import "mba")
 (parse "x") | main | polish/factor
 
-# expect error: unexpected / after the pipeline
+# expect error: unknown name factor in an expression
 
 # ---
 (import "mba")
 (parse "x") | main | (smaller polish/factor polish_factor)
 
-# expect error: polish gives a list, not a number: (polish p:[term]->[term] g:[term]) [term]; an expression reads variables and number functions
+# expect error: unknown name factor in an expression
 
 # ---
 (import "mba")

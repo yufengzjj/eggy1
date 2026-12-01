@@ -89,10 +89,14 @@ impl Compiled {
         use super::types::Ty;
         let cx = &mut super::infer::Infer::none();
         let mut t = Ty::Nothing;
+        let mut before = None;
         for top in &self.program {
             match top.gives {
                 Gives::Fn => {}
-                _ => t = super::flow::step(cx, &top.pipe, &t)?,
+                _ => t = super::flow::step(cx, &top.pipe, &t).map_err(|e| super::flow::fn_given(cx, before, e))?,
+            }
+            if super::eval::step_kind(&top.pipe) != super::eval::StepKind::Nothing {
+                before = Some(&top.pipe);
             }
         }
         cx.finish()?;
@@ -291,6 +295,7 @@ impl Uses {
             // A pipeline argument runs with the caller's local variables, at any point of the call
             // and any number of times.
             Pipe::App(Fun::Def(c), args) => {
+                args.get(c.def.sig.params.len()).filter(|_| c.def.step()).iter().for_each(|p| self.arg(|u| u.walk(p)));
                 self.call_args(c, args);
             }
             Pipe::Var(Slot::Param(..)) => {}

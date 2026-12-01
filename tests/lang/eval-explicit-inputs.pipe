@@ -91,10 +91,10 @@ sub | c23 | r = id | (print "it shares the caller's list variables:" r)
 # expect stderr: each call binds its own: [(x ^ y), ((x | y) - (x & y)), ((x | y) - (x & y))]
 # expect stderr: an explicit input: [(x ^ y), (x ^ y)]
 # expect stderr: it shares the caller's list variables: [(x ^ y)]
-# expect warning: c2: (t | (f id)) | id does not read the previous step's output, which is dropped
+# expect warning: c2: (f id t) | id does not read the previous step's output, which is dropped
 # expect warning: c3: t | (f id) does not read the previous step's output, which is dropped
-# expect warning: c6: (f6 ((main t) | (else (parse "0"))) id) | id does not read the previous step's output, which is dropped
-# expect warning: c10: t | (twice rewrite) does not read the previous step's output, which is dropped
+# expect warning: c6: (f6 (else (parse "0") (main t)) id) | id does not read the previous step's output, which is dropped
+# expect warning: c10: (twice rewrite t) does not read the previous step's output, which is dropped
 # expect warning: c18: u does not read the previous step's output, which is dropped
 # expect warning: c22: (k20 id t) | id does not read the previous step's output, which is dropped
 # expect warning: c23: u does not read the previous step's output, which is dropped

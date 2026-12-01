@@ -34,7 +34,7 @@
 (import "mba")
 (def (mba.prepass_steps g) g | (if ((rewrite | id) < 3) id id))
 
-# expect error: (rewrite | id) gives a list, not a number: end it with a step that gives a number, as in (a | size)
+# expect error: def (mba.prepass_steps g): (rewrite | id) gives [term], not a number
 
 # ---
 (import "mba")
@@ -47,7 +47,7 @@
 (def @inline (f) rewrite | size)
 (print ((parse "x") | f))
 
-# expect error: in @inline f: size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
+# expect stderr: [1]
 
 # ---
 (import "mba")
@@ -65,7 +65,7 @@
 (import "mba")
 (def (mba.prepass_steps g) g | id | keep = ((lowbits lowbits_lims) | unshift))
 
-# expect error: keep holds num, so it cannot be bound to term: ((lowbits lowbits_lims) | unshift) gives term
+# expect error: def (mba.prepass_steps g): keep holds num, so it cannot be bound to [term]: ((lowbits lowbits_lims) | unshift) gives [term]
 
 # ---
 (import "mba")

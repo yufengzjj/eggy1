@@ -2,7 +2,7 @@
 //! parameters inferred from the body, and their calls with the arguments put in place.
 
 use super::ast::{Fun, Holds, Pipe, Slot, WIDTH, piped, pretty_at, show, show_expr, starts_with_value, value_ty};
-use super::elab::{Elab, Items, Stages, list, number_seq, seq_of};
+use super::elab::{Elab, Items, Stages, list, seq_of};
 use super::names::{get, step as resolve};
 
 use super::infer::ParamUse;
@@ -478,6 +478,24 @@ pub fn parse_definition(s: &str, defs: &Defs, used: &mut Vec<String>) -> Result<
     definition(s, None, defs, used, true)
 }
 
+/// Whether the last parameter of the function the `def` item `item` defines (not `@inline`)
+/// is the value its body starts from, which a call that leaves it out takes from the previous
+/// step's output: the body starts with it alone (written of no type, an element type or a
+/// list), or starts with a value or an expression and the parameter is written a list. It is
+/// read from how the head and the body are written, so every call is read alike.
+pub(crate) fn starts_from_last(item: &DefItem) -> bool {
+    let h = &item.head;
+    let Some(body) = &item.body else { return false };
+    let first = &body.stages[0].items[..];
+    let lead = matches!(first, [x] if matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(m), Some(g), Some(t)) if m == g && matches!(t, None | Some(Ty::Foreign(_) | Ty::Opt(_) | Ty::List(_)))));
+    let starts = matches!(first, [x, ..] if match &x.node {
+        Node::Num(_) | Node::Str(_) | Node::Tuple(_) | Node::Op(..) | Node::Not(_) | Node::And(_) | Node::Or(_) => true,
+        Node::Name(m) => h.params.iter().zip(&h.types).any(|(p, t)| p == m && t.as_ref().is_some_and(Ty::is_value)) || super::vars::var_index(m).is_some(),
+        _ => false,
+    });
+    lead || starts && h.types.last().is_some_and(|t| t.as_ref().is_some_and(Ty::is_list))
+}
+
 /// The function the `def` item `item` of a group of functions that call each other declares
 /// at `slot`, for the calls the group's bodies make before they are checked together (`open`):
 /// its parameters of the types written, each other one a type variable the check of the group
@@ -498,16 +516,8 @@ pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
         "" => super::names::own(),
         m => m.to_string(),
     };
-    let first = item.body.as_ref().map(|b| &b.stages[0].items[..]);
-    let lead = matches!(first, Some([x]) if matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(m), Some(g), Some(t)) if m == g && matches!(t, None | Some(Ty::Foreign(_) | Ty::Opt(_) | Ty::List(_)))));
-    let starts = matches!(first, Some([x, ..]) if match &x.node {
-        Node::Num(_) | Node::Str(_) | Node::Tuple(_) | Node::Op(..) | Node::Not(_) | Node::And(_) | Node::Or(_) => true,
-        Node::Name(m) => h.params.iter().zip(&h.types).any(|(p, t)| p == m && t.as_ref().is_some_and(Ty::is_value)) || super::vars::var_index(m).is_some(),
-        _ => false,
-    });
-    let list_last = !lead && starts && h.types.last().is_some_and(|t| t.as_ref().is_some_and(Ty::is_list));
     let silent = item.body.is_none();
-    let input = params.pop_if(|_| !silent && (lead || list_last));
+    let input = params.pop_if(|_| starts_from_last(item));
     let in_ty = input.as_ref().map_or_else(|| params.last().map_or(Ty::Nothing, |p| p.ty.clone()), |p| p.ty.clone());
     let result = if silent { Ty::Nothing } else { unknown() };
     let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: Pipe::id(), flat: false, step: input.is_some(), input: input.map(|p| p.name), value: None, implicit: None, gives: None, timed: h.timed, in_ty: if silent { Ty::Nothing } else { in_ty }, result, eq: false, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone() };
@@ -610,11 +620,8 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
             return Err(format!("{what}: parameter {n} is written twice"));
         }
     }
-    let open = defs.get_full(&full).and_then(|d| d.def.clone()).filter(|d| d.open);
     let mut p = Elab::new(toks, defs);
     p.params = params.iter().zip(types).map(|(name, ty)| ParamUse { name: name.clone(), annotated: ty.is_some(), ty: ty.clone(), uses: 0, function: false }).collect();
-    // A definition of a function that gives a list again reads a pipeline of them.
-    let gives_list = redefines && defs.get_full(&full).and_then(|d| d.def.as_ref()).is_some_and(|d| d.value.is_none() && !d.sig.gives_nothing());
     // A body whose steps give no value, or none, makes a function without a result, which
     // takes no previous step's output.
     let silent = match &item.body {
@@ -630,7 +637,7 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
     p.input = !silent && inline;
     p.body = !inline;
     let read = (|| -> Result<_, String> {
-        let Some(body) = &item.body else { return Ok((Pipe::Seq(Vec::new()), false, None, None, None, None)) };
+        let Some(body) = &item.body else { return Ok((Pipe::Seq(Vec::new()), false, None, None, None)) };
         let ss = Stages::of(body);
         let x = &ss.at(0)[0];
         let single = ss.len() == 1 && ss.at(0).len() == 1;
@@ -638,53 +645,47 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
             true => p.tuple_index(x)?,
             false => None,
         };
-        let (value, indexed) = match indexed {
-            Some(i) => (None, Some(i)),
-            None if !gives_list && single && p.text_item(x) => (Some(p.text_value(x)?), None),
-            None if !gives_list && single && p.value_body(x) => (Some(p.expr(x)?), None),
-            None => (None, None),
+        // An `@inline` body that is a number or a text written out gives one, which its
+        // calls are checked by; a body of a function that runs on its own gives what its
+        // check says.
+        let value = match indexed {
+            None if inline && single && p.value_step(x) => Some(p.value_of(x)?),
+            _ => None,
         };
         let implicit = value.as_ref().filter(|_| inline).and_then(|e| p.input_ty(e));
         let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Foreign(_) | Ty::Opt(_) | Ty::List(_))));
-        let (pipe, flat, tail, lead) = match (value.as_ref(), indexed) {
-            (Some(_), _) => (Pipe::id(), false, None, None),
-            (None, Some(e)) => (e, false, None, None),
-            _ => match () {
-            () if lead => {
+        let (pipe, flat, lead) = match (value.as_ref(), indexed) {
+            (Some(_), _) => (Pipe::id(), false, None),
+            (None, Some(e)) => (e, false, None),
+            _ if lead => {
                 let g = x.name().unwrap().to_string();
                 p.count_param(&g);
                 let first = vec![list(g.clone())];
-                let (stages, tail) = if ss.len() == 1 { (first, None) } else { p.stages(ss.from(1), first)? };
-                if let (true, Some(e)) = (gives_list, &tail) {
-                    return Err(format!("{} | {} gives a number, not a list: a pipeline that ends in a number goes where a number does, as in x = (a | size)", super::ast::show(&seq_of(stages)), super::ast::show_expr(e, 1)));
-                }
-                let flat = !gives_list && kind != DefKind::Run && stages.len() > 1;
-                (seq_of(stages), flat, tail, Some(g))
-            }
-            () if gives_list => (p.pipe(ss)?, false, None, None),
-            () => {
-                let (stages, tail) = p.stages(ss, Vec::new())?;
+                let stages = if ss.len() == 1 { first } else { p.stages(ss.from(1), first)? };
                 let flat = kind != DefKind::Run && stages.len() > 1;
-                (seq_of(stages), flat, tail, None)
+                (seq_of(stages), flat, Some(g))
             }
-            },
+            _ => {
+                let stages = p.stages(ss, Vec::new())?;
+                let flat = kind != DefKind::Run && stages.len() > 1;
+                (seq_of(stages), flat, None)
+            }
         };
-        Ok((pipe, flat, tail, lead, value, implicit))
+        Ok((pipe, flat, lead, value, implicit))
     })();
-    let (mut pipe, flat, tail, lead, mut value, implicit) = read?;
+    let (pipe, flat, lead, value, implicit) = read?;
     let holes = std::mem::take(&mut p.holes);
-    let tuple = value_ty(&pipe).filter(|t| t.positions().is_some()).or_else(|| super::elab::gives_fn(&pipe)).filter(|_| value.is_none() && tail.is_none());
+    let tuple = value_ty(&pipe).filter(|t| t.positions().is_some()).or_else(|| super::elab::gives_fn(&pipe)).filter(|_| value.is_none() && inline);
     // The input a tuple's positions read is of the type the check gives it.
     let implicit = match &tuple {
-        Some(_) => (inline && p.tuple_reads(&pipe)).then_some(Ty::Var(0)),
+        Some(_) => p.tuple_reads(&pipe).then_some(Ty::Var(0)),
         None => implicit,
     };
     let starts = starts_with_value(&pipe);
-    // The last parameter is the input where it is a list the body starts from or reads; for
-    // a function of a group read together, as its calls in the group read it.
-    let input = match (open.as_ref(), p.params.last()) {
-        (Some(d), _) => d.input.clone(),
-        (None, Some(u)) if (value.is_some() || tuple.is_some() || starts) && u.ty.as_ref().is_some_and(Ty::is_list) || lead.is_some() => Some(u.name.clone()),
+    // The last parameter is the input where it is a list the body starts from or reads.
+    let input = match (inline, p.params.last()) {
+        (false, Some(u)) if starts_from_last(item) => Some(u.name.clone()),
+        (true, Some(u)) if (value.is_some() || tuple.is_some() || starts) && u.ty.as_ref().is_some_and(Ty::is_list) || lead.is_some() => Some(u.name.clone()),
         _ => None,
     };
     let implicit = match p.params.last().and_then(|u| u.ty.clone()) {
@@ -692,9 +693,6 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
         _ => implicit.filter(|_| input.is_none()),
     };
     let step = !silent && (input.is_some() || inline && (value.is_none() && tuple.is_none() && !starts || implicit.is_some()));
-    if let Some(e) = tail {
-        value = Some(number_seq(std::mem::replace(&mut pipe, Pipe::id()), e));
-    }
     let (mut read_names, mut read_params) = (Vec::new(), Vec::new());
     super::eval::reads(&pipe, &mut read_names, &mut read_params);
     if let Some(e) = &value {
@@ -848,14 +846,6 @@ fn check_tuple(t: &Ty) -> Result<(), String> {
             Ty::tuple(ts.to_vec()).map(|_| ())
         }
         None => Ok(()),
-    }
-}
-
-impl<'a> Elab<'a> {
-    /// Whether the body of a definition that is the one item `x` is an expression: it gives
-    /// a number where it is a step, or is `inf`.
-    fn value_body(&self, x: &super::syntax::Syn) -> bool {
-        x.name() == Some("inf") || self.number_item(x)
     }
 }
 
@@ -1200,6 +1190,15 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
     let body = match &def.input {
         None => (**own).clone(),
         Some(g) => {
+            // A call with the input written last runs on the input as it is.
+            if let Pipe::App(f @ Fun::Builtin(b), xs) = &**own
+                && let Some(k) = b.last_at(xs)
+                && matches!(&xs[k], Pipe::Var(Slot::Local(n, Holds::Value)) if n == g)
+                && !xs[..k].iter().any(|q| names(q, g, true))
+                && !super::check::reads_beside(&xs[..k], &b.sig.params)
+            {
+                return s.pipe(&Pipe::App(f.clone(), super::ast::Args::with_cell(xs[..k].to_vec(), xs.cell))).ok().map(Arc::new);
+            }
             let Pipe::Seq(ps) = &**own else { return None };
             let rest = match ps.split_first() {
                 Some((Pipe::Var(Slot::Local(n, Holds::Value)), rest)) if n == g && !rest.iter().any(|q| names(q, g, true)) => rest,

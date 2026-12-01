@@ -6,12 +6,11 @@
 use super::defs::DefKind;
 use super::types::Ty;
 
-/// A node and the tokens `at..end` it is read from.
+/// A node and the token `at` it is read from.
 #[derive(Clone, Debug)]
 pub(crate) struct Syn<'t> {
     pub(crate) node: Node<'t>,
     pub(crate) at: usize,
-    pub(crate) end: usize,
 }
 
 #[derive(Clone, Debug)]

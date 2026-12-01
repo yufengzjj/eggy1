@@ -1130,11 +1130,6 @@ impl<'a> Infer<'a> {
         })
     }
 
-    /// Whether a value of type `g` can be fed to an input of type `p`.
-    pub(crate) fn feeds(&mut self, g: &Ty, p: &Ty) -> bool {
-        matches!(self.decide_now(Rule::Last, g, p, &Ty::Nothing), Outcome::Fed(..))
-    }
-
     /// The signature `s` with fresh variables for its type variables; `s` itself without any.
     pub(crate) fn instance<'s>(&mut self, s: &'s Sig) -> Inst<'s> {
         let n = s.vars();

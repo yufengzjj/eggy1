@@ -105,20 +105,6 @@ fn fresh_vars(cx: &mut Infer, t: &Ty) -> Ty {
     }
 }
 
-/// Whether a step whose input is `input` takes a value of type `given` the step before gives
-/// as that input: one of the same type, or a function that converts to the function type it
-/// takes; a function value is never applied to go where a number is.
-pub(crate) fn takes_given(given: &Ty, input: &Ty) -> bool {
-    let mut cx = Infer::none();
-    let input = fresh_vars(&mut cx, input);
-    let given = &fresh_vars(&mut cx, given);
-    match (given, &input) {
-        (Ty::Fn(..), Ty::Fn(..)) => cx.fn_fits(given, &input),
-        (Ty::Fn(..), _) | (_, Ty::Fn(..)) => false,
-        (g, i) => cx.feeds(g, i),
-    }
-}
-
 /// Whether a value of type `have` goes where `want` is taken, the type variables of either
 /// taken as unknown types: a function as a junction converts it.
 pub(crate) fn fits(have: &Ty, want: &Ty) -> bool {
@@ -188,8 +174,12 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
     match p {
         Pipe::Seq(ps) => {
             let mut t = input.clone();
+            let mut before = None;
             for q in ps {
-                t = step(cx, q, &t)?;
+                t = step(cx, q, &t).map_err(|e| fn_given(cx, before, e))?;
+                if super::eval::step_kind(q) != super::eval::StepKind::Nothing {
+                    before = Some(q);
+                }
             }
             Ok(t)
         }
@@ -277,7 +267,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
             let i = *i;
             match super::vars::type_of(i) {
                 Some(Ty::Num) => {
-                    let t = expr(cx, e, input)?;
+                    let t = if is_expr(e) || !matches!(**e, Pipe::Seq(_)) { expr(cx, e, input)? } else { step(cx, e, input)? };
                     cx.junction(Rule::Number, &t, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, f, g, _| {
                         let g = cx.zonk(g);
                         let e = show_expr(e, 1);
@@ -310,6 +300,20 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
             };
             Ok(fresh_vars(cx, &t))
         }
+    }
+}
+
+/// The error `e` of a step given a function value by the step `before`, as that step says
+/// what it gives: `f1 got 2 of its 3 arguments, so it gives ...; f2 takes g:[term]`.
+pub(crate) fn fn_given(cx: &Infer, before: Option<&Pipe>, e: String) -> String {
+    let Some((takes, _)) = e.split_once("; here it gets a function") else { return e };
+    if let Some(Pipe::Var(Slot::Local(n, Holds::Fn(t)))) = before {
+        return format!("{n} gives {t} here, where {takes} {}", no_output_note(!cx.own.is_empty()));
+    }
+    let Some(p) = before.filter(|p| super::elab::gives_fn(p).is_some()) else { return e };
+    match p {
+        Pipe::Apply(a) if a.unfilled() => format!("{}, where {takes} {}", super::elab::says_fn(p), no_output_note(!cx.own.is_empty())),
+        p => mismatch(&super::elab::says_fn(p), takes),
     }
 }
 
@@ -548,15 +552,7 @@ fn call_args<'a>(cx: &mut Infer<'a>, inst: &Inst, callee: Callee<'a>, args: &'a 
             Pipe::Choice(c) => {
                 let input = input.clone();
                 chosen(cx, c, decl, move |cx, k, t| {
-                    let a = c.reading(k)?;
-                    if k == Choice::WHOLE && !matches!(a, Pipe::Var(Slot::Param(..))) {
-                        let g = step(cx, a, &Ty::Nothing)?;
-                        if !cx.fn_fits(&g, &t) {
-                            return Err(format!("{} takes {}; {} is {}", callee.name(), callee.param(cx, i), super::ast::stage(a), cx.zonk(&g)));
-                        }
-                        return Ok(());
-                    }
-                    one_arg(cx, &t, a, &input, callee, i, at)
+                    one_arg(cx, &t, c.reading(k)?, &input, callee, i, at)
                 })?;
             }
             a => {
@@ -589,19 +585,13 @@ fn arg_reading(cx: &Infer, t: &Ty) -> Option<usize> {
     match cx.zonk(t) {
         Ty::Var(_) => None,
         Ty::Fn(a, r) if matches!(*a, Ty::Var(_)) || matches!(*r, Ty::Var(_)) => None,
-        f @ Ty::Fn(..) if f.reads_input() => Some(Choice::STEP),
-        Ty::Fn(..) => Some(Choice::WHOLE),
-        _ => Some(Choice::VALUE),
+        t => Some(super::elab::reading_of(&t)),
     }
 }
 
 /// `arg_reading` where nothing tells it: a type left a variable is no function.
 fn arg_reading_left(cx: &Infer, t: &Ty) -> usize {
-    match cx.zonk(t) {
-        Ty::Fn(a, r) if matches!(*a, Ty::Fn(..) | Ty::Returned(_)) || matches!(*r, Ty::Fn(..) | Ty::Returned(_)) => Choice::WHOLE,
-        Ty::Fn(..) => Choice::STEP,
-        _ => Choice::VALUE,
-    }
+    super::elab::reading_of(&cx.zonk(t))
 }
 
 /// Checks the reading of the argument `c` for a parameter declared `decl` that its type picks
@@ -626,6 +616,12 @@ fn chosen<'a>(cx: &mut Infer<'a>, c: &'a Choice, decl: Ty, run: impl FnOnce(&mut
 /// written at `at`.
 fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Callee<'a>, i: usize, at: At) -> Result<(), String> {
     match t {
+        Ty::Fn(..) if !t.reads_input() && !matches!(a, Pipe::Var(Slot::Param(..))) => {
+            let g = step(cx, a, &Ty::Nothing)?;
+            if !cx.fn_fits(&g, t) {
+                return Err(format!("{} takes {}; {} is {}", callee.name(), callee.param(cx, i), super::ast::stage(a), cx.zonk(&g)));
+            }
+        }
         Ty::Any if matches!(a, Pipe::Var(Slot::Local(..)) | Pipe::Name(_) | Pipe::Text(_)) || a.is_function_value() => {}
         Ty::Any => {
             value_step(cx, a, input, |cx| format!("{} takes {}", callee.name(), callee.param(cx, i)))?;

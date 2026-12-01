@@ -124,13 +124,13 @@ mba.keep = 1
 (import "mba")
 (def (mba.prepass_steps g) g | (time-limit 500) | rewrite)
 
-# expect error: unknown pass time
+# expect error: unknown name time in an expression
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | time-limit)
 
-# expect error: unknown pass time
+# expect error: unknown name time in an expression
 
 # ---
 (import "mba")
@@ -182,7 +182,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.prepass_steps g) g | label/t)
 
-# expect error: expected ), found /
+# expect error: unknown name t in an expression
 
 # ---
 (import "mba")

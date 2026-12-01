@@ -8,7 +8,7 @@
 (import "mba")
 (def (twice) rewrite | rewrite)
 
-# expect error: rewrite gives [term]->[term] here, where rewrite takes g:[term] (the body starts with no previous output)
+# expect error: def (twice): rewrite gives [term]->[term] here, where rewrite takes g:[term] (the body starts with no previous output)
 
 # ---
 # A body that starts from its last parameter takes the previous output there.

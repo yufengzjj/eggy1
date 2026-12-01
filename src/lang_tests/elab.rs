@@ -196,10 +196,6 @@ fn calls_follow_signatures() {
     same("(filter (any mul > 1 && tiny))", "(filter (any (mul > 1 && tiny)))");
     assert_eq!(parse("(if use_lowbits id id)").unwrap(), Pipe::app("if", vec![Pipe::global(var_index("use_lowbits").unwrap()), id(), id()]), "a switch in an expression");
     for (bad, msg) in [
-        ("mixed", "mixed gives a number, not a list: (mixed t:term) num"),
-        ("(any 1)", "any gives a number"),
-        ("(size (main t))", "size gives a number"),
-        ("split_runs", "split_runs is a variable, not a step"),
         ("(save t)", "unknown pass save"),
     ] {
         let e = parse(bad).unwrap_err();

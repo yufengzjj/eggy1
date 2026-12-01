@@ -22,7 +22,7 @@ simplify
 (import "mba")
 t = ((lowbits lowbits_lims) | unshift)
 
-# expect error: t = ((lowbits lowbits_lims) | unshift): lowbits got 1 of its 2 arguments, so it gives term->term; unshift takes t:term
+# expect error: t = ((lowbits lowbits_lims) | unshift): lowbits gives term->term here, where unshift takes t:term (the program starts with no previous output)
 
 # ---
 show
@@ -56,4 +56,4 @@ mba.num_type = u7
 (import "mba")
 (parse "x") | (repeat 2 show)
 
-# expect error: show gives a text, not a list: (show t:term) text
+# expect error: repeat takes p:[a]->[a]; show gives [text]

@@ -138,7 +138,7 @@ fs = (f, 1)
 n = 1
 (parse "x") | (pair 3) | (tuple.index n)
 
-# expect error: (pair 3) | (tuple.index n): a position of a tuple is a number written out, as in (tuple.index 0), since each position has its own type ((pair 3) is ([term], num))
+# expect error: (tuple.index n): a position of a tuple is a number written out, as in (tuple.index 0), since each position has its own type
 
 # ---
 (1, 2) | (print "a tuple goes to a step that takes it")

@@ -74,7 +74,7 @@ fn call_first(mut p: Pipeline<'_>, at: usize) -> Pipeline<'_> {
     if p.stages.len() > 1 && p.stages[0].items.len() > 1 {
         let s = p.stages[0].clone();
         let end = s.end;
-        p.stages[0] = Stage { items: vec![Syn { node: Node::Paren(Pipeline { stages: vec![s] }), at, end }], end };
+        p.stages[0] = Stage { items: vec![Syn { node: Node::Paren(Pipeline { stages: vec![s] }), at }], end };
     }
     p
 }
@@ -152,12 +152,12 @@ impl<'t> Reader<'t> {
             let t = self.type_text()?;
             self.expect(Tok::Assign, &format!("= after {n}:{t}"))?;
             let rhs = self.rhs()?;
-            return Ok(Syn { node: Node::Assign(Lhs::Typed(n, t), Box::new(rhs)), at, end: self.at });
+            return Ok(Syn { node: Node::Assign(Lhs::Typed(n, t), Box::new(rhs)), at });
         }
         if let Some(names) = self.typed_names() {
             self.at += 1;
             let rhs = self.rhs()?;
-            return Ok(Syn { node: Node::Assign(Lhs::Names(names), Box::new(rhs)), at, end: self.at });
+            return Ok(Syn { node: Node::Assign(Lhs::Names(names), Box::new(rhs)), at });
         }
         let e = self.or()?;
         if self.peek() != Some(&Tok::Assign) {
@@ -170,7 +170,7 @@ impl<'t> Reader<'t> {
         };
         self.at += 1;
         let rhs = self.rhs()?;
-        Ok(Syn { node: Node::Assign(lhs, Box::new(rhs)), at, end: self.at })
+        Ok(Syn { node: Node::Assign(lhs, Box::new(rhs)), at })
     }
 
     /// `(a:TYPE, b, ...)` before `=`, a type written for some name, read up to the `=`;
@@ -245,7 +245,7 @@ impl<'t> Reader<'t> {
             self.at += 1;
             es.push(self.and()?);
         }
-        Ok(Syn { node: Node::Or(es), at, end: self.at })
+        Ok(Syn { node: Node::Or(es), at })
     }
 
     fn and(&mut self) -> Result<Syn<'t>, String> {
@@ -259,7 +259,7 @@ impl<'t> Reader<'t> {
             self.at += 1;
             es.push(self.not()?);
         }
-        Ok(Syn { node: Node::And(es), at, end: self.at })
+        Ok(Syn { node: Node::And(es), at })
     }
 
     fn not(&mut self) -> Result<Syn<'t>, String> {
@@ -267,13 +267,13 @@ impl<'t> Reader<'t> {
         if self.peek() == Some(&Tok::Not) {
             self.at += 1;
             let e = self.not()?;
-            return Ok(Syn { node: Node::Not(Box::new(e)), at, end: self.at });
+            return Ok(Syn { node: Node::Not(Box::new(e)), at });
         }
         let a = self.sum()?;
         let Some(&Tok::Cmp(cmp)) = self.peek() else { return Ok(a) };
         self.at += 1;
         let b = self.sum()?;
-        Ok(Syn { node: Node::Op(cmp, Box::new(a), Box::new(b)), at, end: self.at })
+        Ok(Syn { node: Node::Op(cmp, Box::new(a), Box::new(b)), at })
     }
 
     fn sum(&mut self) -> Result<Syn<'t>, String> {
@@ -282,7 +282,7 @@ impl<'t> Reader<'t> {
         while let Some(&Tok::Arith(o @ ('+' | '-'))) = self.peek() {
             self.at += 1;
             let b = self.product()?;
-            a = Syn { node: Node::Op(arith(o), Box::new(a), Box::new(b)), at, end: self.at };
+            a = Syn { node: Node::Op(arith(o), Box::new(a), Box::new(b)), at };
         }
         Ok(a)
     }
@@ -293,7 +293,7 @@ impl<'t> Reader<'t> {
         while let Some(&Tok::Arith(o @ ('*' | '/'))) = self.peek() {
             self.at += 1;
             let b = self.atom()?;
-            a = Syn { node: Node::Op(arith(o), Box::new(a), Box::new(b)), at, end: self.at };
+            a = Syn { node: Node::Op(arith(o), Box::new(a), Box::new(b)), at };
         }
         Ok(a)
     }
@@ -308,7 +308,7 @@ impl<'t> Reader<'t> {
             _ => return Err(format!("expected an expression, found {}", self.found())),
         };
         self.at += 1;
-        Ok(Syn { node, at, end: self.at })
+        Ok(Syn { node, at })
     }
 
     fn paren(&mut self) -> Result<Syn<'t>, String> {
@@ -334,7 +334,7 @@ impl<'t> Reader<'t> {
             t => return Err(format!("expected ), found {}", show_tok(t))),
         };
         self.at += 1;
-        Ok(Syn { node, at, end: self.at })
+        Ok(Syn { node, at })
     }
 
     /// A type written after `:`: a name, a list type `[X]`, a tuple type `(A, B, ...)`, `X?`,

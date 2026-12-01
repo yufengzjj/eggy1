@@ -45,5 +45,5 @@ r = ((parse "x") | (union id (parse "y + z") (parse "u")))
 r = ((parse "x") | (union id (parse "y + z")))
 (parse "a + b") | (list.index 1 r)
 
-# expect warning: r | (list.index 1) does not read the previous step's output, which is dropped
+# expect warning: (list.index 1 r) does not read the previous step's output, which is dropped
 # expect value: (Add (Var "y") (Var "z"))

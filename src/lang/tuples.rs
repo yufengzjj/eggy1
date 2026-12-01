@@ -1,9 +1,8 @@
 //! Tuples in elaboration (`docs/lang/tuples.md`): `(a, b, ...)`; the form `(tuple.index i t)`,
 //! whose position `i` is a number written out, the type of the position the check's; `(a, b) =
-//! t`; and a step that gives a tuple followed by one that takes it.
+//! t`.
 
 use super::ast::{Fun, Holds, Pipe, Slot, input_of, show_expr, show_tuple_input, stage, starts_with_value, value_ty};
-use super::defs::def_sig;
 use super::elab::{Elab, Items, Rhs, name_read};
 use super::syntax::{Node, Pipeline, Syn};
 use super::types::Ty;
@@ -276,81 +275,6 @@ impl<'a> Elab<'a> {
             slots.push(Slot::Local(n.to_string(), holds));
         }
         Ok(Pipe::Unpack(slots.into(), Arc::new(e)))
-    }
-
-    /// Whether the step `x` after `|` takes the tuple the step before gives: `(index i)`, or a
-    /// function defined whose last parameter takes a tuple.
-    pub(crate) fn tuple_taking(&self, x: &Syn) -> bool {
-        if let Some(st) = x.head_stage()
-            && st.items.len() == 2
-            && st.items[0].name().is_some_and(|n| self.is_tuple_index(n))
-        {
-            return true;
-        }
-        let n = match &x.node {
-            Node::Name(n) => *n,
-            Node::Paren(_) => x.head_name().unwrap_or(""),
-            _ => return false,
-        };
-        self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.params.last().is_some_and(|p| p.ty.positions().is_some()))
-    }
-
-    /// The step `x` after `| ` that takes the tuple of type `ty` the step `origin` gives,
-    /// without the tuple, which the run puts in: `(index i)`, which takes its position `i`, or a
-    /// call of a function whose last parameter takes that tuple; and the type it gives, `any`
-    /// for a position, whose type the check gives.
-    pub(crate) fn tuple_taker(&mut self, origin: &Pipe, ty: &Ty, x: &Syn) -> Result<(Pipe, Ty), String> {
-        let shown = stage(origin);
-        if let Some(st) = x.head_stage()
-            && st.items.len() == 2
-            && st.items[0].name().is_some_and(|n| self.is_tuple_index(n))
-        {
-            let Node::Num(i) = st.items[1].node else {
-                let mut c = Items::of(x);
-                let e = self.expr_next(&mut c)?;
-                return Err(format!("{shown} | (tuple.index {}): a position of a tuple is a number written out, as in (tuple.index 0), since each position has its own type ({shown} is {ty})", show_expr(&e, 7)));
-            };
-            return Ok((Pipe::Index(Arc::new(input_of()), usize::try_from(i).unwrap_or(usize::MAX)), Ty::Any));
-        }
-        let (open, n) = match &x.node {
-            Node::Name(n) => (false, n.to_string()),
-            Node::Paren(_) => (true, x.head_name().unwrap_or("").to_string()),
-            _ => (false, String::new()),
-        };
-        let takes = self.param(&n).is_none().then(|| self.defs.get(&n)).flatten().and_then(|d| d.def.clone()).filter(|d| d.params.last().is_some_and(|p| p.ty.positions().is_some()));
-        let Some(d) = takes else { return Err(format!("{shown} gives {ty}; {}", self.takes(x))) };
-        let last = d.params.last().unwrap();
-        self.fill_holes(origin, ty, &last.ty);
-        let rest = def_sig(&n, &d.params[..d.params.len() - 1]);
-        let args = match open {
-            true => {
-                let mut c = Items::of(x);
-                self.open_args = Some(true);
-                let a = match rest.params.is_empty() {
-                    true => Vec::new(),
-                    false => self.inside(|e| e.args(&rest, &mut c))?,
-                };
-                self.open_args = None;
-                self.close(&c)?;
-                a
-            }
-            false => Vec::new(),
-        };
-        if args.iter().any(|a| matches!(a, super::elab::Arg::Hole)) {
-            let outer = std::mem::replace(&mut self.input, true);
-            let p = self.partial(&n, &super::defs::sig_of(&d), args, false);
-            self.input = outer;
-            let p = p?;
-            let gives = self.stage_ty(&p);
-            return Ok((p, gives));
-        }
-        self.used.push(n.clone());
-        let gives = match (d.gives(), &d.value) {
-            (Some(t), _) => t.clone(),
-            (None, Some(_)) => Ty::Num,
-            (None, None) => d.result().clone(),
-        };
-        Ok((self.call_of(&n, args, None)?, gives))
     }
 
     /// Gives the parameters written alone in positions of the tuple `e` of type `have` (`any`

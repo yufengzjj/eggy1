@@ -76,7 +76,7 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 (def (each f:term->term g:[term]) g | f)
 (def (mba.prepass_steps g) g | main | (each (best 1 rewrite)))
 
-# expect error: each takes f:term->term: (each f:term->term g:[term]) [term]; (best 1 rewrite) is [term]->[term]
+# expect error: def (mba.prepass_steps g): each takes f:term->term; (best 1 rewrite) gives [term]
 
 # ---
 (import "mba")
@@ -89,13 +89,13 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 (import "mba")
 (def (mba.prepass_steps g) g | main | f:term->num = size | (union id rewrite) | f)
 
-# expect error: g | main | f:term->num = size | (union id rewrite) | f gives a number, not a list: a pipeline that ends in a number goes where a number does, as in x = (a | size)
+# expect error: def (mba.prepass_steps g): f takes term; here it gets a list
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | main | f:term->num = size | (best 1 f))
 
-# expect error: f gives a number, not a list: it holds term->num; a step calls a function that gives a list
+# expect error: def (mba.prepass_steps g): f takes term; here it gets a list
 
 # ---
 (import "mba")
@@ -162,7 +162,7 @@ k:([term]->[term])->[term] = ((parse "x + 0") | (union id) | (repeat 2))
 (def (each f:term->term g:[term]) g | f)
 (parse "x * y") | (each (small_blocks block_lims))
 
-# expect error: each takes f:term->term: (each f:term->term g:[term]) [term]; (small_blocks block_lims) is term->term?
+# expect error: (small_blocks block_lims) gives term?, where a term is needed: write (else D (small_blocks block_lims))
 
 # ---
 # A function variable passed as a function argument is applied where the parameter is used.
