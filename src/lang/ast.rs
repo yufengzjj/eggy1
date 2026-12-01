@@ -723,6 +723,7 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
                 }
             }
         }
+        Pipe::App(Fun::Builtin(b), args) if let Some(c) = super::sums::cases(b) => (super::sums::shown(c, args, &stage), 7),
         Pipe::App(Fun::Builtin(b), args) if piped(e).is_some() && b.last_at(args).is_some_and(|k| value_name(&args[k]).is_none()) => (format!("({})", piped(e).unwrap()), 7),
         Pipe::App(Fun::Builtin(b), args) if args.is_empty() => (b.shown(), 7),
         Pipe::App(Fun::Builtin(b), args) => (form(&b.shown(), &args.iter().map(|a| if let Pipe::Name(n) = a { n.clone() } else { show_expr(a, 1) }).collect::<Vec<_>>()), 7),
@@ -837,6 +838,7 @@ fn show_call_arg(a: &Pipe, p: &Param) -> String {
 pub fn show(p: &Pipe) -> String {
     let stages = |ps: &[Pipe]| ps.iter().map(stage).collect::<Vec<_>>();
     match p {
+        Pipe::App(Fun::Builtin(b), args) if let Some(c) = super::sums::cases(b) => super::sums::shown(c, args, &stage),
         Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(&b.shown(), &args.iter().map(|a| if let Pipe::Text(t) = a { quoted(t) } else { show_expr(a, 7) }).collect::<Vec<_>>()),
         Pipe::App(Fun::Builtin(b), args) if !b.sig.is_number() => {
             let shown: Vec<String> = args.iter().enumerate().map(|(i, a)| if b.sig.param(i).is_some_and(|p| p.ty.is_step()) { arg_stage(a) } else { show_fixed(a) }).collect();
@@ -954,6 +956,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
             lines.join(&format!("\n{}| ", " ".repeat(indent)))
         }
         Pipe::Seq(ps) => format!("({})", pretty_at(&ps[0], indent + 1)),
+        Pipe::App(Fun::Builtin(b), _) if super::sums::cases(b).is_some() => one,
         Pipe::App(Fun::Builtin(b), args) if b.sig.params.iter().any(|q| q.ty.is_step()) => {
             let step = |i: usize| b.sig.param(i).is_some_and(|p| p.ty.is_step());
             let fixed = args.iter().enumerate().filter(|(i, _)| !step(*i)).map(|(_, a)| show_fixed(a)).collect();

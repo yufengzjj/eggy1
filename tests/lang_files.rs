@@ -57,6 +57,8 @@ fn shown(v: &Value) -> String {
         Value::Foreign(o) => o.get::<eggy1::cand::Cand>().map_or_else(|| o.show(), |c| c.term().to_string()),
         Value::None => "none".into(),
         Value::Tuple(vs) => format!("({})", vs.iter().map(shown).collect::<Vec<_>>().join(", ")),
+        Value::Sum(t, None) => eggy1::lang::sums::tag_name(*t).to_string(),
+        Value::Sum(t, Some(v)) => format!("({} {})", eggy1::lang::sums::tag_name(*t), shown(v)),
     }
 }
 

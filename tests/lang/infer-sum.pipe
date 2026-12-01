@@ -1,0 +1,120 @@
+# Constructors have the signatures their aliases give; printed by the alias.
+(type (opt a) <none | some: a>)
+(type (list a) <nil | cons: (a, (list a))>)
+(type result <ok: term | err: text>)
+(print some none cons nil ok err)
+
+# expect stderr: (some v:a) (opt a) none (cons v:(a, (list a))) (list a) nil (ok v:term) result (err v:text) result
+
+# ---
+# A def's signature is inferred from case and generalized.
+(type (opt a) <none | some: a>)
+(type (list a) <nil | cons: (a, (list a))>)
+(def (unwrap d x) x | (case (some v) v none d))
+(def (sum l) l | (case nil 0 (cons (h, t)) h + (sum t)))
+(def (len l) (case nil 0 (cons p) (len (tuple.index 1 p)) + 1 l))
+(def (head l) l | (case nil none (cons (h, t)) (some h)))
+(print unwrap sum len head)
+(print (unwrap 0 (some 2)) (len (cons ("a", nil))) (head (cons (5, nil))))
+
+# expect stderr: (unwrap d:a x:(opt a)) a (sum l:(list num)) num (len l:(list a)) num (head l:(list a)) (opt a)
+# expect stderr: 2 1 (some 5)
+# expect warning: head: variable t is bound and never read
+
+# ---
+# A parameter written with a sum's type, an alias or the sum itself, takes a value of an
+# alias of that structure.
+(type (opt a) <none | some: a>)
+(type result <ok: num | err: text>)
+(def (f r:<err: text | ok: num>) r | (case (ok n) n (err e) (e | (print "error") | 0)))
+(def (g x:(opt num)) x | (case (some v) v none 0))
+(print f g)
+(print (f (ok 3)) (f (err "e")) (g (some 4)))
+
+# expect stderr: (f r:<err: text | ok: num>) num (g x:(opt num)) num
+# expect stderr: error
+# expect stderr: 3 0 4
+# expect warning: f: 0 does not read the previous step's output, which is dropped
+
+# ---
+# Tag order does not matter: two aliases that list the same tags are one type.
+(import @qualified "imports/back.pipe")
+(type (opt a) <none | some: a>)
+(def (g x:(opt num)) x | (case (some v) v none 0))
+(print (g (back.some 4)) (g back.none))
+
+# expect stderr: 4 0
+
+# ---
+# Types of values print by the alias they were made by; a sum without one by its tags.
+(type (opt a) <none | some: a>)
+(def (wrap x:<none | some: num>) x)
+(print wrap)
+(print (some (some 1)))
+(some size)
+
+# expect stderr: (wrap x:<none | some: num>) <none | some: num>
+# expect stderr: (some (some 1))
+# expect value: (some term->num)
+
+# ---
+# A type variable never stands for a recursive type's inside: an alias of another structure
+# is another type.
+(type (list a) <nil | cons: (a, (list a))>)
+(type twice <stop | more: (twice, twice)>)
+(def (f x:(list twice)) x)
+(def (g x:(list num)) x)
+(print (f (cons (stop, nil))))
+(g (cons (stop, nil)))
+
+# expect error: g takes x:(list num); here it gets (list twice): (g x:(list num)) (list num)
+
+# ---
+# A constructor given the wrong type.
+(type result <ok: num | err: text>)
+(ok "x")
+
+# expect error: ok takes v:num; here it gets a text: (ok v:num) result
+
+# ---
+# case on a value of no sum, or of another sum.
+(type (opt a) <none | some: a>)
+3 | (case (some v) v none 0)
+
+# expect error: case takes x:(opt a); here it gets a number: (case some:a->b none:b x:(opt a)) b
+
+# ---
+# The branches give one type.
+(type (opt a) <none | some: a>)
+(some 3) | (case (some v) v none "a")
+
+# expect error: the branches of case give num and text
+
+# ---
+# Branches give values or none at all.
+(type (opt a) <none | some: a>)
+(some 3) | (case (some v) v none (print "none"))
+
+# expect error: the branch none of case gives no value, where the others give one
+
+# ---
+# Values of sums that carry functions are not compared.
+(type (opt a) <none | some: a>)
+(some size) == (some size)
+
+# expect error: (some size) == (some size) compares (opt (term->num)), which holds a function
+
+# ---
+# Two sums of different structures do not compare.
+(type (opt a) <none | some: a>)
+(some (some 1)) == (some 1)
+
+# expect error: (some (some 1)) == (some 1) compares (opt (opt num)) and (opt num)
+
+# ---
+# (opt num) is not num?.
+(type (opt a) <none | some: a>)
+(def (f x:num?) 1)
+(f (some 3))
+
+# expect error: f takes x:num?; here it gets (opt num): (f x:num?) num

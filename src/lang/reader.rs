@@ -33,7 +33,7 @@ pub(crate) fn value(toks: &[Tok]) -> Result<Syn<'_>, String> {
 /// The definition item `toks` hold, `s` its text.
 pub(crate) fn definition<'t>(toks: &'t [Tok], s: &str) -> Result<DefItem<'t>, String> {
     let mut r = Reader { toks, at: 0 };
-    let head = r.head(s)?;
+    let head = r.head(s, true)?;
     let body = match r.toks.get(r.at) {
         Some(Tok::Close) => None,
         _ => Some(r.pipeline()?),
@@ -91,8 +91,39 @@ pub(crate) fn foreign_item(toks: &[Tok]) -> Result<(String, Vec<String>, String)
 /// The head of the definition item `item` lexed as `toks`, and the position of the token after it.
 pub(crate) fn head_at(toks: &[Tok], item: &str) -> Option<(Head, usize)> {
     let mut r = Reader { toks, at: 0 };
-    let h = r.head(item).ok()?;
+    let h = r.head(item, false).ok()?;
     Some((h, r.at))
+}
+
+/// The `type` item `toks` hold, `(type NAME STRUCT)` or `(type (NAME PARAM ...) STRUCT)`: the
+/// alias's name, its parameters and the type it names, as written.
+pub(crate) fn type_item(toks: &[Tok]) -> Result<(String, Vec<String>, String), String> {
+    let mut r = Reader { toks, at: 0 };
+    let bad = |r: &Reader| format!("expected (type NAME <...>) or (type (NAME PARAM ...) <...>), found {}", r.found());
+    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "type") {
+        return Err(bad(&r));
+    }
+    let (name, params) = match r.peek() {
+        Some(Tok::Open) => {
+            r.at += 1;
+            let name = r.name("a type name after (type (")?;
+            let mut params = Vec::new();
+            while r.peek() != Some(&Tok::Close) {
+                params.push(r.name(&format!("a type parameter or ) in (type ({name} ...)"))?);
+            }
+            r.at += 1;
+            if params.is_empty() {
+                return Err(format!("(type ({name}) ...): a type without parameters is written (type {name} <...>)"));
+            }
+            (name, params)
+        }
+        Some(Tok::Name(_)) => (r.name("a type name")?, Vec::new()),
+        _ => return Err(bad(&r)),
+    };
+    let body = r.type_text()?;
+    r.expect(Tok::Close, &format!(") after the type {name} names"))?;
+    r.end()?;
+    Ok((name, params, body))
 }
 
 fn starts_item(t: Option<&Tok>) -> bool {
@@ -387,6 +418,28 @@ impl<'t> Reader<'t> {
                 self.expect(Tok::CloseList, "] after a list type")?;
                 format!("[{e}]")
             }
+            Some(Tok::Cmp("<")) => {
+                self.at += 1;
+                if self.peek() == Some(&Tok::Cmp(">")) {
+                    return Err("a sum has one or more tags: <>".into());
+                }
+                let mut tags = Vec::new();
+                loop {
+                    let mut tag = self.name("a tag in <...>")?;
+                    if self.peek() == Some(&Tok::Colon) {
+                        self.at += 1;
+                        tag = format!("{tag}: {}", self.type_text()?);
+                    }
+                    tags.push(tag);
+                    match self.next() {
+                        Some(Tok::Bar) => {}
+                        Some(Tok::Cmp(">")) => break,
+                        Some(Tok::Cmp(">=")) => return Err("write a space between > and =".into()),
+                        t => return Err(format!("expected | or > in <...>, found {}", show_tok(t.as_ref()))),
+                    }
+                }
+                format!("<{}>", tags.join(" | "))
+            }
             Some(Tok::Open) => {
                 self.at += 1;
                 let mut ts = vec![self.type_text()?];
@@ -451,7 +504,7 @@ impl<'t> Reader<'t> {
         Ok(Extern { attrs, name, params, result })
     }
 
-    fn head(&mut self, s: &str) -> Result<Head, String> {
+    fn head(&mut self, s: &str, typed: bool) -> Result<Head, String> {
         self.expect(Tok::Open, "(def")?;
         let head = self.name("def")?;
         let mut params: Vec<String> = Vec::new();
@@ -475,6 +528,11 @@ impl<'t> Reader<'t> {
                     let ty = if self.peek() == Some(&Tok::Colon) {
                         self.at += 1;
                         let t = self.type_text()?;
+                        if !typed {
+                            params.push(n);
+                            types.push(None);
+                            continue;
+                        }
                         match Ty::parse(&t) {
                             Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes numbers, terms, lists, texts, tuples and functions, and gives one of those or term?")),
                             Ok(Ty::Any) => return Err(format!("type any of parameter {n}: any is the type of the values print writes; known: {}", super::types::known_types(false))),
@@ -553,10 +611,11 @@ mod tests {
     fn item(x: &Syn) -> Shape {
         match &x.node {
             Node::Num(_) => leaf("N"),
-            Node::Name("inf" | "none") => leaf("N"),
+            Node::Name("inf") => leaf("N"),
             Node::Str(_) => leaf("S"),
             Node::Name(n) => leaf(&full_name(n)),
             Node::Not(_) | Node::Op(..) | Node::And(_) | Node::Or(_) => leaf("E"),
+            Node::Paren(_) if x.head_name() == Some("case") => leaf("case"),
             Node::Paren(p) => written(p),
             Node::Tuple(ps) => Shape::Tuple(ps.iter().map(written).collect()),
             Node::Assign(lhs, rhs) => {
@@ -601,6 +660,7 @@ mod tests {
             Pipe::Name(n) => leaf(n),
             Pipe::Var(s) => leaf(&slot(s)),
             Pipe::App(Fun::Op(..), _) => leaf("E"),
+            Pipe::App(Fun::Builtin(b), _) if crate::lang::sums::cases(b).is_some() => leaf("case"),
             Pipe::App(Fun::Builtin(b), args) => applied(&b.sig.full(), args),
             Pipe::App(Fun::Def(c), args) => applied(&c.def.full(), args),
             Pipe::Seq(ps) => steps(ps.iter().map(built)),
@@ -642,7 +702,7 @@ mod tests {
         let mut last = std::collections::BTreeMap::new();
         let mut tops = Vec::new();
         for (_, it) in items_of(text).unwrap() {
-            if it.starts_with("(extern") || it.starts_with("(foreign") {
+            if it.starts_with("(extern") || it.starts_with("(foreign") || it.starts_with("(type") {
                 continue;
             }
             let toks = lex(&it).unwrap();

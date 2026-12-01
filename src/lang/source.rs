@@ -254,6 +254,7 @@ impl Compiled {
             Some("extern" | "foreign") if lets.registered() => return Ok(()),
             Some("foreign") => return Err(NO_FOREIGN.into()),
             Some("def" | "extern") => return self.form(item, toks, defs, lets),
+            Some("type") => return super::sums::item(item, defs),
             _ => {}
         }
         let default = lets.in_library();
@@ -424,7 +425,7 @@ impl Compiled {
                 if defs.get_full(name).is_some_and(|d| d.run && d.params.is_empty()) {
                     return Err(format!("{short} is a function: a source file defines it as (def ({short} ...) ...)"));
                 }
-                if ["inf", "def", "extern"].contains(&short) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
+                if ["inf", "def", "extern", "case", "type"].contains(&short) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
                     return Err(format!("{short} names a function or a definition, not a variable"));
                 }
                 global_slot(name);
@@ -554,6 +555,8 @@ enum Defines {
     Global(String),
     /// `(import ...)`.
     Import,
+    /// `(type ...)`, which the items after it may use.
+    Type,
     /// A statement, or an item that does not read.
     Other,
 }
@@ -581,6 +584,8 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
         let mut own_params = Vec::new();
         let (kind, start) = if item.starts_with("(import") {
             (Defines::Import, 0)
+        } else if item.starts_with("(type") {
+            (Defines::Type, 0)
         } else if item.starts_with("(def") {
             match super::reader::head_at(toks, item).and_then(|(h, at)| super::names::defined(&h.name).ok().map(|f| (h.kind, h.params, f, at))) {
                 Some((kind, ps, f, at)) => {
@@ -630,8 +635,15 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
     let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut chain: Option<usize> = None;
     let mut import: Option<usize> = None;
+    let mut types: Vec<usize> = Vec::new();
     for k in 0..n {
         let body = matches!(kinds[k], Defines::Function(_) | Defines::Inline(_));
+        deps[k].extend(types.iter().copied());
+        if kinds[k] == Defines::Type {
+            deps[k].extend(import);
+            types.push(k);
+            continue;
+        }
         match body {
             true => deps[k].extend(import),
             false => {

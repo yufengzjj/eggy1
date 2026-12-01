@@ -40,6 +40,8 @@ pub enum Value {
     None,
     Fn(Closure),
     Tuple(Rc<[Value]>),
+    /// A value of a sum: its tag (`sums::tag_id`) and the value it carries.
+    Sum(u32, Option<Rc<Value>>),
 }
 
 impl Value {
@@ -80,6 +82,10 @@ impl Value {
             (Value::Foreign(a), Value::Foreign(b)) => a.same(b),
             (Value::List(a), Value::List(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same(y)),
             (Value::Tuple(a), Value::Tuple(b)) => a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.same(y)),
+            (Value::Sum(s, x), Value::Sum(t, y)) => s == t && match (x, y) {
+                (Some(x), Some(y)) => x.same(y),
+                (x, y) => x.is_none() && y.is_none(),
+            },
             _ => false,
         }
     }
@@ -256,6 +262,7 @@ fn kind_of(v: &Value) -> String {
         Value::None => "none".into(),
         Value::Fn(_) => "a function".into(),
         Value::Tuple(_) => "a tuple".into(),
+        Value::Sum(..) => "a value of a sum".into(),
     }
 }
 
@@ -527,7 +534,7 @@ impl<'a> Env<'a> {
         Ok(match t {
             Ty::Num => Value::Num(self.value(q, set)),
             Ty::Text => Value::Text(self.text_of(q, set)?),
-            Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) => self.list_of(q, set),
+            Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::Var(_) => self.list_of(q, set),
             Ty::Tuple(_) => self.tuple_value(q, set)?,
             _ => Value::Fn(self.closure_of(q)?),
         })
@@ -1362,6 +1369,7 @@ fn call(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error> 
 fn call_on(b: &Builtin, args: &Args, vals: &[Value], input: In, env: &Env) -> Result<Value, Error> {
     match &b.imp {
         Impl::Native(f) => f(args, vals, input, env),
+        Impl::Case(c) => c.run(args, input, env),
         Impl::Operator(_) => unreachable!("{} is evaluated by Env::value", b.name),
         Impl::Missing => unreachable!("{} is not implemented", b.name),
     }

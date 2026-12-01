@@ -487,6 +487,9 @@ pub(crate) fn written_last_at(b: &Builtin, args: &[Pipe]) -> Option<usize> {
 /// What a call of the built-in `b` with `args` gives on `input`; `value` where it is an
 /// expression, which gives a number or a text.
 fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, input: &Ty, value: bool) -> Result<Ty, String> {
+    if let Some(c) = super::sums::cases(b) {
+        return case_call(cx, b, c, args, input, value);
+    }
     let written = written_last_at(b, args);
     let given = match written {
         Some(k) => value_step(cx, &args[k], input, |_| format!("{} takes {}", b.shown(), b.sig.last.as_ref().map_or_else(String::new, |i| i.to_string())))?,
@@ -524,6 +527,49 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, inp
         Some(reads) => call_args(cx, &inst, Callee::Builtin(b), own, reads, args.cell, false)?,
         None if written.is_some() => call_args(cx, &inst, Callee::Builtin(b), own, input, args.cell, false)?,
         None => {}
+    }
+    Ok(gives)
+}
+
+/// What the `case` `b` (branches `c`) with `args` gives on `input`: the value it takes apart is
+/// fed to it as to a last parameter of the alias's type; each branch is checked on the value
+/// its tag carries, on no previous output for a tag that carries none, on the whole value for
+/// `_`; the branches give one type, or all no value.
+fn case_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, c: &'a super::sums::Cases, args: &'a Args, input: &Ty, value: bool) -> Result<Ty, String> {
+    let n = c.branches.len();
+    let x = b.sig.last.as_ref().unwrap_or_else(|| &b.sig.params[n]);
+    let inst = cx.instance(b.sig);
+    let sum = inst.ty(&x.ty).into_owned();
+    let written = if c.nothing { args.get(n) } else { written_last_at(b, args).map(|k| &args[k]) };
+    let given = match written {
+        Some(a) => value_step(cx, a, input, |_| format!("case takes {x}"))?,
+        None => input.clone(),
+    };
+    let result = inst.result().into_owned();
+    let why = move |cx: &Infer<'a>, f: Fault, g: &Ty, _: &Ty| {
+        Some(match f {
+            Fault::NoInput => no_output(cx, g, &format!("case takes {x}")),
+            _ => takes_error(cx, "case", b.sig, g),
+        })
+    };
+    let gives = match () {
+        _ if matches!(cx.resolve(&given), Ty::Nothing) => cx.unfilled("case", &Ty::function(std::slice::from_ref(&sum), result.clone())),
+        _ if c.nothing => {
+            cx.junction(Rule::Last, &given, &sum, &sum, At::Nowhere, only(&[Feed::Whole]), None, why)?;
+            input.clone()
+        }
+        _ => cx.junction(Rule::Last, &given, &sum, &result, At::Feed(args.cell), if value { NO_MAP } else { ALL }, None, why)?,
+    };
+    for (i, br) in c.branches.iter().enumerate() {
+        let on = match (br.form, inst.ty(&b.sig.params[i].ty).into_owned()) {
+            (super::sums::Form::Bare, _) => Ty::Nothing,
+            (_, Ty::Fn(a, _)) => (*a).clone(),
+            (_, t) => t,
+        };
+        let g = step(cx, &args[i], &on)?;
+        if !c.nothing && !cx.same_type(&g, &result) {
+            return Err(format!("the branches of case give {} and {}", cx.zonk(&result), cx.zonk(&g)));
+        }
     }
     Ok(gives)
 }
@@ -783,7 +829,7 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &Pipe, inst: &Inst, on: &T
         names.push(g.clone());
     }
     let base = cx.params.len();
-    let value = |t: &Ty| matches!(t, Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_));
+    let value = |t: &Ty| matches!(t, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_));
     cx.values.extend(d.params.iter().enumerate().filter(|(_, p)| value(&p.ty)).map(|(i, _)| base + i));
     if d.input.is_some() {
         cx.values.push(base + d.params.len());
@@ -950,7 +996,7 @@ fn inline_holes(cx: &mut Infer, a: &Apply, c: &Call, args: &[Pipe], inst: &Inst)
 /// Whether the function value `a` applies takes the previous step's output as a step does: its type
 /// reads its input.
 fn gives_whole_fn(a: &Apply) -> bool {
-    a.holes.last().is_some_and(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_)))
+    a.holes.last().is_some_and(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::Var(_)))
 }
 
 /// Checks the head of the application `a`, whose call takes `input`, by the instance `inst`
@@ -992,7 +1038,7 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>, r
                     Ty::Num | Ty::Text => {
                         expr(cx, q, input)?;
                     }
-                    Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) => {
+                    Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) => {
                         step(cx, q, input)?;
                     }
                     t => arg(cx, t, q, input, Owner::Apply(a, t), At::Nowhere)?,
@@ -1222,7 +1268,7 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
             }
             return Ok(());
         }
-        Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Tuple(_) => match a {
+        Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::Var(_) | Ty::Tuple(_) => match a {
             Pipe::Name(n) => cx.local(n).unwrap_or_else(|| cx.fresh()),
             // A parameter given on to one whose type the declaration leaves open is its value.
             Pipe::Var(Slot::Param(i, ..)) if matches!(t, Ty::Var(_)) => cx.params[cx.base + *i].clone(),

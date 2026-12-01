@@ -24,10 +24,12 @@ impl Compiled {
         let mut out = Vec::new();
         let globals = var_names();
         out.extend(all[0].1.dropping.iter().map(|v| format!("{v} does not read the previous step's output, which is dropped")));
+        out.extend(all[0].1.idle_cases.iter().map(|c| format!("the branch _ of case covers no tag: {c}")));
         for (name, uses) in &all[1..] {
-            let mut unread: Vec<&String> = uses.bound.iter().filter(|r| !uses.reads.contains(r) && !r.contains('#')).collect();
+            let mut unread: Vec<&String> = uses.bound.iter().filter(|r| !uses.reads.contains(r) && (!r.contains('#') || super::sums::branch_local(r))).collect();
             unread.dedup();
-            out.extend(unread.into_iter().map(|r| format!("{name}: {} {r} is bound and never read", uses.kind(r))));
+            out.extend(unread.into_iter().map(|r| format!("{name}: {} {} is bound and never read", uses.kind(r), super::ast::written(r))));
+            out.extend(uses.idle_cases.iter().map(|c| format!("{name}: the branch _ of case covers no tag: {c}")));
             let mut dead: Vec<String> = uses.dead.iter().filter(|r| !r.contains('#')).cloned().collect();
             dead.dedup();
             out.extend(dead.iter().map(|r| format!("{name}: {} {r} is bound again before its value is read", uses.kind(r))));

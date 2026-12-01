@@ -495,7 +495,7 @@ pub(crate) fn starts_from_last(item: &DefItem) -> bool {
     let h = &item.head;
     let Some(body) = &item.body else { return false };
     let first = &body.stages[0].items[..];
-    let lead = matches!(first, [x] if matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(m), Some(g), Some(t)) if m == g && matches!(t, None | Some(Ty::Foreign(..) | Ty::Opt(_) | Ty::List(_)))));
+    let lead = matches!(first, [x] if matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(m), Some(g), Some(t)) if m == g && matches!(t, None | Some(Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::List(_)))));
     let starts = matches!(first, [x, ..] if match &x.node {
         Node::Num(_) | Node::Str(_) | Node::Tuple(_) | Node::Op(..) | Node::Not(_) | Node::And(_) | Node::Or(_) => true,
         Node::Name(m) => h.params.iter().zip(&h.types).any(|(p, t)| p == m && t.as_ref().is_some_and(Ty::is_value)) || super::vars::var_index(m).is_some(),
@@ -597,7 +597,11 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
     };
     let full = super::names::defined(&name).map_err(|e| format!("{what}: {e}"))?;
     let function = super::builtins::get(&full);
-    if function.is_some_and(|s| !s.is_number()) || super::builtins::resolve(&full).is_some() || super::names::is_form(&full) || name == "extern" || name == "def" {
+    if let Some(b) = super::sums::ctor(&full) {
+        let alias = super::names::with(|s| s.tags.get(&full).map(|(a, _)| a.name.clone())).unwrap_or_default();
+        return Err(format!("{what}: {} is defined in module {} as a tag of {alias} and as a def", b.name, b.module));
+    }
+    if function.is_some_and(|s| !s.is_number()) || super::builtins::resolve(&full).is_some() || super::names::is_form(&full) || ["extern", "def", "case", "type"].contains(&name.as_str()) {
         return Err(format!("{what}: the name of a pass or form"));
     }
     if super::vars::position(&full).is_some_and(super::vars::is_defined) || function.is_some() || name == "inf" {
@@ -612,7 +616,7 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
             return Err(format!("{what}: a local name has no '.': {n}"));
         }
         let taken = var_index(n).is_some() || get(n).is_some() || resolve(n).is_some() || defs.contains_key(n) || *n == name;
-        if taken || ["inf", "def", "extern"].contains(&n.as_str()) {
+        if taken || ["inf", "def", "extern", "case", "type"].contains(&n.as_str()) {
             return Err(format!("{what}: parameter {n} is the name of a variable, function or definition"));
         }
         if *n == name || params[..i].contains(n) {
@@ -652,7 +656,7 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
             _ => None,
         };
         let implicit = value.as_ref().filter(|_| inline).and_then(|e| p.input_ty(e));
-        let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Foreign(..) | Ty::Opt(_) | Ty::List(_))));
+        let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::List(_))));
         let (pipe, flat, lead) = match (value.as_ref(), indexed) {
             (Some(_), _) => (Pipe::id(), false, None),
             (None, Some(e)) => (e, false, None),
@@ -688,7 +692,7 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
         _ => None,
     };
     let implicit = match p.params.last().and_then(|u| u.ty.clone()) {
-        Some(t @ (Ty::Foreign(..) | Ty::Opt(_))) if lead.is_some() => Some(t),
+        Some(t @ (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_))) if lead.is_some() => Some(t),
         _ => implicit.filter(|_| input.is_none()),
     };
     let step = !silent && (input.is_some() || inline && (value.is_none() && tuple.is_none() && !starts || implicit.is_some()));
@@ -700,7 +704,7 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
     let notes: Vec<String> = p.params.iter().enumerate().filter(|(i, u)| !read_params.contains(i) && !read_names.contains(&u.name) && lead.as_ref() != Some(&u.name)).map(|(_, u)| format!("{what}: parameter {} is never used in the body", u.name)).collect();
     let names: Vec<String> = p.params.iter().map(|u| u.name.clone()).collect();
     let mut seeds: Vec<Option<Ty>> = p.params.iter().map(ParamUse::seed).collect();
-    let values: Vec<usize> = p.params.iter().enumerate().filter(|(_, u)| Some(&u.name) == lead.as_ref() || u.ty.as_ref().is_some_and(|t| t.is_list() || matches!(t, Ty::Foreign(..) | Ty::Opt(_)))).map(|(i, _)| i).collect();
+    let values: Vec<usize> = p.params.iter().enumerate().filter(|(_, u)| Some(&u.name) == lead.as_ref() || u.ty.as_ref().is_some_and(|t| t.is_list() || matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_)))).map(|(i, _)| i).collect();
     let lead_at = input.as_ref().map(|_| names.len() - 1);
     let before = defs.get_full(&full).filter(|_| redefines).and_then(|d| d.def.clone());
     // A definition again takes its input as the earlier one does.
@@ -1079,6 +1083,14 @@ impl<'s> Subst<'s> {
         };
         Ok(Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, self.cell(given.cell))))
     }
+}
+
+/// `p` with the local variables of `names` renamed, each to the name beside it.
+pub(crate) fn renamed(p: &Pipe, names: Vec<(String, String)>) -> Result<Pipe, String> {
+    if names.is_empty() {
+        return Ok(p.clone());
+    }
+    Subst { owned: names, pipes: Vec::new(), values: Vec::new(), runs: false, fresh: false }.pipe(p)
 }
 
 /// What a body read in a group of functions that call each other runs once the group is

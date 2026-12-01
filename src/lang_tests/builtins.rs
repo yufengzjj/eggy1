@@ -95,7 +95,7 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     use crate::lang::types::Rep;
     for b in BUILTINS.iter() {
         let runs_as_declared = match &b.imp {
-            Impl::Missing => false,
+            Impl::Missing | Impl::Case(_) => false,
             Impl::Native(_) => !b.sig.is_op(),
             Impl::Operator(o) => {
                 let reps: Vec<Rep> = b.sig.params.iter().map(|p| p.rep).collect();

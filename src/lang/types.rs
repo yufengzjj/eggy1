@@ -111,6 +111,57 @@ pub enum Ty {
     /// The result of a function declared without one (`print`, `assert`): a step that gives it
     /// passes its input on.
     Nothing,
+    /// `<tag: T | tag2 | ...>`: one of its tags, each with the value it carries.
+    Sum(Arc<Sum>),
+    /// A recursive sum, which refers to itself by `RecVar(0)` (de Bruijn); only an alias makes one.
+    Rec(Arc<Sum>),
+    /// The recursive sum `k` `Rec`s out.
+    RecVar(u32),
+}
+
+/// The tags of a sum, sorted by name, each with the type of the value it carries; and the alias
+/// it is written by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sum {
+    pub tags: Arc<[(Arc<str>, Option<Ty>)]>,
+    pub hint: Hint,
+}
+
+/// The alias a type came from and its arguments, which it is printed by; types are equal
+/// whatever their hints.
+#[derive(Clone, Debug, Default)]
+pub struct Hint(pub Option<Arc<(String, Arc<[Ty]>)>>);
+
+impl PartialEq for Hint {
+    fn eq(&self, _: &Hint) -> bool {
+        true
+    }
+}
+
+impl Eq for Hint {}
+
+impl Sum {
+    /// The types it holds: those its tags carry, then its hint's arguments.
+    pub fn parts(&self) -> impl Iterator<Item = &Ty> {
+        self.tags.iter().filter_map(|(_, t)| t.as_ref()).chain(self.hint.0.iter().flat_map(|h| h.1.iter()))
+    }
+
+    /// The sum with `f` on the types its tags carry (`false`) and on its hint's arguments (`true`).
+    pub fn map(&self, f: &mut dyn FnMut(&Ty, bool) -> Ty) -> Sum {
+        let tags = self.tags.iter().map(|(n, t)| (n.clone(), t.as_ref().map(|t| f(t, false)))).collect();
+        let hint = Hint(self.hint.0.as_ref().map(|h| Arc::new((h.0.clone(), h.1.iter().map(|t| f(t, true)).collect()))));
+        Sum { tags, hint }
+    }
+
+    /// The type a tag carries: `None` for a tag it lacks, `Some(None)` for one without a value.
+    pub fn tag(&self, n: &str) -> Option<Option<&Ty>> {
+        self.tags.iter().find(|(t, _)| &**t == n).map(|(_, t)| t.as_ref())
+    }
+
+    /// Whether `o` has the same tags, each carrying a value or not alike.
+    pub fn same_tags(&self, o: &Sum) -> bool {
+        self.tags.len() == o.tags.len() && self.tags.iter().zip(o.tags.iter()).all(|(a, b)| a.0 == b.0 && a.1.is_some() == b.1.is_some())
+    }
 }
 
 impl Ty {
@@ -153,7 +204,7 @@ impl Ty {
 
     /// Whether it is a value one element stands for: a foreign value, `X?`, or a variable.
     pub fn is_element(&self) -> bool {
-        matches!(self, Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_))
+        matches!(self, Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
     }
 
     /// The type of the elements of a list type.
@@ -196,7 +247,7 @@ impl Ty {
     /// Whether a value of this type is one a step gives or takes: no function, `any` or
     /// nothing.
     pub(crate) fn is_value(&self) -> bool {
-        matches!(self, Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_))
+        matches!(self, Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
     }
 
     /// Whether this is a function value's type: its parameters and its result values, the
@@ -273,6 +324,7 @@ impl Ty {
             Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => t.has_vars(),
             Ty::Fn(a, b) => a.has_vars() || b.has_vars(),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(Ty::has_vars),
+            Ty::Sum(s) | Ty::Rec(s) => s.parts().any(Ty::has_vars),
             _ => false,
         }
     }
@@ -284,6 +336,7 @@ impl Ty {
             Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => t.var_count(),
             Ty::Fn(a, b) => a.var_count().max(b.var_count()),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().map(Ty::var_count).max().unwrap_or(0),
+            Ty::Sum(s) | Ty::Rec(s) => s.parts().map(Ty::var_count).max().unwrap_or(0),
             _ => 0,
         }
     }
@@ -301,7 +354,52 @@ impl Ty {
             Ty::Fn(a, b) => Ty::func(a.map_vars(f), b.map_vars(f)),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.map_vars(f)).collect()),
             Ty::Foreign(e, ts) => Ty::Foreign(*e, ts.iter().map(|t| t.map_vars(f)).collect()),
+            Ty::Sum(s) => Ty::Sum(Arc::new(s.map(&mut |t, _| t.map_vars(f)))),
+            Ty::Rec(s) => Ty::Rec(Arc::new(s.map(&mut |t, _| t.map_vars(f)))),
             t => t.clone(),
+        }
+    }
+
+    /// `t` with `f` on each part, `depth` the `Rec`s around it: where `f` gives a type, that
+    /// type, else the part made of its own parts so. A `Rec`'s hint is outside it.
+    pub fn walk(&self, depth: u32, f: &mut dyn FnMut(&Ty, u32) -> Option<Ty>) -> Ty {
+        if let Some(t) = f(self, depth) {
+            return t;
+        }
+        match self {
+            Ty::List(t) => Ty::List(Arc::new(t.walk(depth, f))),
+            Ty::Opt(t) => Ty::Opt(Arc::new(t.walk(depth, f))),
+            Ty::Returned(t) => Ty::Returned(Arc::new(t.walk(depth, f))),
+            Ty::Fn(a, b) => Ty::func(a.walk(depth, f), b.walk(depth, f)),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.walk(depth, f)).collect()),
+            Ty::Foreign(e, ts) => Ty::Foreign(*e, ts.iter().map(|t| t.walk(depth, f)).collect()),
+            Ty::Sum(s) => Ty::Sum(Arc::new(s.map(&mut |t, _| t.walk(depth, f)))),
+            Ty::Rec(s) => Ty::Rec(Arc::new(s.map(&mut |t, hint| t.walk(if hint { depth } else { depth + 1 }, f)))),
+            t => t.clone(),
+        }
+    }
+
+    /// Whether it refers to a recursive sum outside it.
+    pub fn has_free_rec(&self) -> bool {
+        fn free(t: &Ty, d: u32) -> bool {
+            match t {
+                Ty::RecVar(k) => *k >= d,
+                Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => free(t, d),
+                Ty::Fn(a, b) => free(a, d) || free(b, d),
+                Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(|t| free(t, d)),
+                Ty::Sum(s) => s.parts().any(|t| free(t, d)),
+                Ty::Rec(s) => s.tags.iter().filter_map(|(_, t)| t.as_ref()).any(|t| free(t, d + 1)) || s.hint.0.iter().flat_map(|h| h.1.iter()).any(|t| free(t, d)),
+                _ => false,
+            }
+        }
+        free(self, 0)
+    }
+
+    /// The sum of a `Sum` or `Rec`.
+    pub fn sum(&self) -> Option<&Sum> {
+        match self {
+            Ty::Sum(s) | Ty::Rec(s) => Some(s),
+            _ => None,
         }
     }
 
@@ -314,12 +412,28 @@ impl Ty {
     /// `parse`, where `vars` is given the letters of the type variables of the declaration
     /// read, which a type may hold.
     pub(crate) fn parse_in(s: &str, vars: Option<&mut Vec<char>>) -> Result<Ty, String> {
-        let mut r = TypeReader { at: 0, s, vars };
+        let mut r = TypeReader { at: 0, s, vars, this: None, recursive: false };
         let (ty, _) = r.ty()?;
         match r.peek() {
             None => Ok(ty),
             Some(_) => Err(r.unknown(s)),
         }
+    }
+
+    /// The body `s` of the alias `name` with the parameters `params` (as variables in order),
+    /// and whether it refers to itself (`RecVar(0)`).
+    pub(crate) fn parse_alias(s: &str, name: &str, params: &[char]) -> Result<(Ty, bool), String> {
+        let mut vars = params.to_vec();
+        let mut r = TypeReader { at: 0, s, vars: Some(&mut vars), this: Some((name, params.len())), recursive: false };
+        let (ty, _) = r.ty()?;
+        if r.peek().is_some() {
+            return Err(r.unknown(s));
+        }
+        let recursive = r.recursive;
+        if vars.len() > params.len() {
+            return Err(format!("unknown type {}", vars[params.len()]));
+        }
+        Ok((ty, recursive))
     }
 
     /// The tuple type of `ts`.
@@ -357,6 +471,18 @@ impl Ty {
                 let args: Vec<String> = ts.iter().map(|t| if matches!(t, Ty::Fn(..)) { format!("({})", t.shown(names)) } else { t.shown(names) }).collect();
                 format!("({} {})", e.name(), args.join(" "))
             }
+            Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {
+                Some(h) if h.1.is_empty() => super::sums::shown_alias(&h.0),
+                Some(h) => {
+                    let args: Vec<String> = h.1.iter().map(|t| if matches!(t, Ty::Fn(..)) { format!("({})", t.shown(names)) } else { t.shown(names) }).collect();
+                    format!("({} {})", super::sums::shown_alias(&h.0), args.join(" "))
+                }
+                None => {
+                    let tags: Vec<String> = s.tags.iter().map(|(n, t)| t.as_ref().map_or_else(|| n.to_string(), |t| format!("{n}: {}", t.shown(names)))).collect();
+                    format!("<{}>", tags.join(" | "))
+                }
+            },
+            Ty::RecVar(k) => format!("^{k}"),
             Ty::List(e) => format!("[{}]", e.shown(names)),
             Ty::Opt(e) if matches!(**e, Ty::Fn(..)) => format!("({})?", e.shown(names)),
             Ty::Opt(e) => format!("{}?", e.shown(names)),
@@ -370,7 +496,8 @@ impl Ty {
 /// names where a declaration may write it.
 pub(crate) fn known_types(any: bool) -> String {
     let any = if any { " any" } else { "" };
-    let foreign: Vec<String> = foreign_types().iter().map(ForeignType::written).collect();
+    let mut foreign: Vec<String> = foreign_types().iter().map(ForeignType::written).collect();
+    foreign.extend(super::names::with(|s| s.seen_aliases()));
     format!("num text{any} {}, [X], X?, (A, B) and A->B", foreign.join(" "))
 }
 
@@ -382,12 +509,23 @@ fn letter(i: usize) -> String {
     }
 }
 
+/// What a name in a type names besides a foreign type.
+enum Named {
+    /// The alias whose body is read, which has that many parameters.
+    This(usize),
+    Alias(Arc<super::sums::Alias>),
+}
+
 /// The reader of a type written: names, `[X]`, `X?`, `(A)`, `(A, B, ...)`, `(NAME A ...)` and
 /// `A->B`; whitespace separates the arguments of a foreign type.
 struct TypeReader<'s, 'v> {
     at: usize,
     s: &'s str,
     vars: Option<&'v mut Vec<char>>,
+    /// The alias whose body is read and how many parameters it has: its name is a reference to
+    /// itself.
+    this: Option<(&'s str, usize)>,
+    recursive: bool,
 }
 
 impl<'s> TypeReader<'s, '_> {
@@ -469,13 +607,107 @@ impl<'s> TypeReader<'s, '_> {
                 self.at += 1;
                 Ok((Ty::list(e), false))
             }
+            Some('<') => {
+                self.at += 1;
+                Ok((self.sum()?, false))
+            }
             _ => {
                 let w = self.name();
-                match Elem::named(w) {
-                    Some(e) => Ok((self.foreign(e, Vec::new(), start)?, false)),
+                if let Some(e) = Elem::named(w) {
+                    return Ok((self.foreign(e, Vec::new(), start)?, false));
+                }
+                match self.named(w)? {
+                    Some(n) => Ok((self.applied_alias(n, Vec::new(), start)?, false)),
                     None => Ok((self.word(w)?, false)),
                 }
             }
+        }
+    }
+
+    /// `<tag: T | tag2 | ...>` after its `<`.
+    fn sum(&mut self) -> Result<Ty, String> {
+        let start = self.at - 1;
+        let mut tags: Vec<(Arc<str>, Option<Ty>)> = Vec::new();
+        loop {
+            if tags.is_empty() && self.peek() == Some('>') {
+                return Err(format!("a sum has one or more tags: {}", &self.s[start..=self.at]));
+            }
+            let n = self.name();
+            if !super::names::is_part(n) {
+                return Err(self.unknown(self.s));
+            }
+            if n == "_" {
+                return Err(format!("_ is no tag, it is the branch of case for the tags not written: {}", self.s));
+            }
+            let t = match self.peek() {
+                Some(':') => {
+                    self.at += 1;
+                    Some(self.ty()?.0)
+                }
+                _ => None,
+            };
+            if tags.iter().any(|(m, _)| &**m == n) {
+                return Err(format!("tag {n} appears twice in {}", self.s));
+            }
+            tags.push((n.into(), t));
+            match self.peek() {
+                Some('|') => self.at += 1,
+                Some('>') => {
+                    self.at += 1;
+                    break;
+                }
+                _ => return Err(self.unknown(self.s)),
+            }
+        }
+        tags.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(Ty::Sum(Arc::new(Sum { tags: tags.into(), hint: Hint::default() })))
+    }
+
+    /// What the name `w` names besides a foreign type: the alias whose body is read, or an
+    /// alias seen here; `None` for a word or a type variable.
+    fn named(&self, w: &str) -> Result<Option<Named>, String> {
+        let mut cs = w.chars();
+        let letter = match (cs.next(), cs.next()) {
+            (Some(c), None) if c.is_ascii_lowercase() => Some(c),
+            _ => None,
+        };
+        let var = letter.is_some_and(|c| self.vars.as_ref().is_some_and(|v| v.contains(&c) || self.this.is_none()));
+        if w.is_empty() || var || Ty::WORDS.iter().any(|(n, _)| *n == w) {
+            return Ok(None);
+        }
+        if let Some((this, n)) = self.this
+            && (w == this || super::names::split(w).1 == this && super::names::split(w).0 == super::names::own())
+        {
+            return Ok(Some(Named::This(n)));
+        }
+        Ok(super::sums::lookup(w)?.map(Named::Alias))
+    }
+
+    /// The alias `n` given the arguments `args`, written from `start` on.
+    fn applied_alias(&mut self, n: Named, args: Vec<Ty>, start: usize) -> Result<Ty, String> {
+        let found = self.s[start..self.at].trim().to_string();
+        let (name, params) = match &n {
+            Named::This(k) => (self.this.unwrap().0.to_string(), self.vars.as_ref().map(|v| v.iter().take(*k).map(char::to_string).collect::<Vec<_>>()).unwrap_or_default()),
+            Named::Alias(a) => (super::sums::shown_alias(&a.full()), a.params.iter().map(char::to_string).collect()),
+        };
+        if args.len() != params.len() {
+            let written = if params.is_empty() { name.clone() } else { format!("({name} {})", params.join(" ")) };
+            return Err(match params.len() {
+                0 => format!("{name} has no type parameters; found {found}"),
+                1 => format!("{name} has 1 type parameter, as in {written}; found {found}"),
+                k => format!("{name} has {k} type parameters, as in {written}; found {found}"),
+            });
+        }
+        match n {
+            Named::This(_) => {
+                if args.iter().enumerate().any(|(i, t)| *t != Ty::Var(i as u32)) {
+                    let written = if params.is_empty() { name.clone() } else { format!("({name} {})", params.join(" ")) };
+                    return Err(format!("{name} refers to itself as {found}; a recursive type refers to itself with its parameters as written: {written}"));
+                }
+                self.recursive = true;
+                Ok(Ty::RecVar(0))
+            }
+            Named::Alias(a) => Ok(a.instance(&args)),
         }
     }
 
@@ -483,7 +715,7 @@ impl<'s> TypeReader<'s, '_> {
     fn name(&mut self) -> &'s str {
         self.peek();
         let s: &'s str = self.s;
-        let n = s.as_bytes()[self.at..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+        let n = s.as_bytes()[self.at..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_' || **c == b'.').count();
         self.at += n;
         &s[self.at - n..self.at]
     }
@@ -492,8 +724,14 @@ impl<'s> TypeReader<'s, '_> {
     /// its `)`; `None`, nothing read, where no foreign type's name follows.
     fn applied(&mut self, start: usize) -> Result<Option<Ty>, String> {
         let at = self.at;
-        let e = Elem::named(self.name()).filter(|_| matches!(self.peek(), Some(')' | '(' | '[') | Some('a'..='z' | 'A'..='Z' | '_')));
-        let Some(e) = e else {
+        let w = self.name();
+        let follows = matches!(self.peek(), Some(')' | '(' | '[' | '<') | Some('a'..='z' | 'A'..='Z' | '_'));
+        let head = match Elem::named(w) {
+            Some(e) => Some(Err(e)),
+            None if follows => self.named(w)?.map(Ok),
+            None => None,
+        };
+        let Some(head) = head.filter(|_| follows) else {
             self.at = at;
             return Ok(None);
         };
@@ -505,7 +743,10 @@ impl<'s> TypeReader<'s, '_> {
             return Err(self.unknown(self.s));
         }
         self.at += 1;
-        self.foreign(e, args, start).map(Some)
+        match head {
+            Err(e) => self.foreign(e, args, start).map(Some),
+            Ok(n) => self.applied_alias(n, args, start).map(Some),
+        }
     }
 
     /// The foreign type `e` given the arguments `args`, written from `start` on.
@@ -743,6 +984,11 @@ mod tests {
             ("term?->num", "term?->num"),
             ("[term?]", "[term?]"),
             ("(term->num)?", "(term->num)?"),
+            ("<b | a: num>", "<a: num | b>"),
+            ("<a | b>?", "<a | b>?"),
+            ("<f: term->num | g>", "<f: term->num | g>"),
+            ("[<x: <y | z: (num, text)>>]", "[<x: <y | z: (num, text)>>]"),
+            ("<a: num>->num", "<a: num>->num"),
         ] {
             let t = Ty::parse(s).unwrap();
             assert_eq!(t.to_string(), shown, "{s}");
@@ -759,6 +1005,24 @@ mod tests {
             let e = Ty::parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");
         }
+        assert_eq!(Ty::parse("<a | b: num>").unwrap(), Ty::parse("<b: num | a>").unwrap());
+        assert_ne!(Ty::parse("<a | b: num>").unwrap(), Ty::parse("<a | b: text>").unwrap());
+        for (bad, msg) in [("<>", "a sum has one or more tags: <>"), ("<a | a>", "tag a appears twice in <a | a>"), ("<a | b", "unknown type <a | b")] {
+            let e = Ty::parse(bad).unwrap_err();
+            assert!(e.contains(msg), "{bad}: {e}");
+        }
+        let (body, recursive) = Ty::parse_alias("<nil | cons: (a, (list a))>", "list", &['a']).unwrap();
+        assert!(recursive && body.has_free_rec());
+        let list = Ty::Rec(Arc::new(body.sum().unwrap().clone()));
+        assert!(!list.has_free_rec());
+        let rose_body = Ty::Sum(Arc::new(Sum { tags: vec![("node".into(), Some(Ty::Tuple(vec![Ty::Var(0), crate::lang::sums::subst(&list, &[Ty::RecVar(0)])].into())))].into(), hint: Hint::default() }));
+        let Ty::Sum(s) = &rose_body else { unreachable!() };
+        let Some(Ty::Tuple(ts)) = &s.tags[0].1 else { unreachable!() };
+        let Ty::Rec(inner) = &ts[1] else { unreachable!("the list inside") };
+        let Some(Ty::Tuple(cons)) = &inner.tags[0].1 else { unreachable!() };
+        assert_eq!(cons[0], Ty::RecVar(1), "the rose's reference moves past the list's Rec");
+        assert_eq!(cons[1], Ty::RecVar(0));
+        assert!(rose_body.has_free_rec() && !Ty::Rec(Arc::new(s.as_ref().clone())).has_free_rec());
         let mut vars = Vec::new();
         let t = Ty::parse_in("(b->num)->[a]->[b]", Some(&mut vars)).unwrap();
         assert_eq!((t.to_string(), vars), ("(a->num)->[b]->[a]".to_string(), vec!['b', 'a']));

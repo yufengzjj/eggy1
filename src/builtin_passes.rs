@@ -421,7 +421,7 @@ impl Body<'_> {
     /// How a `Sub` with this body runs at once (`Sub::fast`).
     fn fast(&self) -> Option<Fast> {
         match self.pipe() {
-            Pipe::App(Fun::Builtin(b), args) if written_last_at(b, args).is_none() && !reads_beside(args, &b.sig.params) => FAST[b.id],
+            Pipe::App(Fun::Builtin(b), args) if written_last_at(b, args).is_none() && !reads_beside(args, &b.sig.params) => FAST.get(b.id).copied().flatten(),
             _ => None,
         }
     }

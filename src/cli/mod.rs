@@ -180,5 +180,6 @@ fn shown(v: &crate::lang::Value) -> String {
         Value::Foreign(o) => o.show(),
         Value::None => "none".into(),
         Value::Tuple(vs) => format!("({})", vs.iter().map(shown).collect::<Vec<_>>().join(", ")),
+        Value::Sum(..) => crate::lang::builtins::shown(v, None),
     }
 }

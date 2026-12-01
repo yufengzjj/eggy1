@@ -193,7 +193,10 @@ pub fn all() -> &'static [Sig] {
 /// The built-in function of the full name `name`, or of the name where only one module
 /// declares it.
 pub fn get(name: &str) -> Option<&'static Sig> {
-    TABLE.1.get(name).map(|i| &TABLE.0[*i])
+    match TABLE.1.get(name) {
+        Some(i) => Some(&TABLE.0[*i]),
+        None => super::sums::ctor(name).map(|b| b.sig),
+    }
 }
 
 /// The position of the built-in function `name` (`get`) in `all`.
@@ -248,6 +251,8 @@ pub(crate) enum Impl {
     Native(NativeFn),
     /// An operator; its applications hold it (`Fun::Op`) and `Env::value` evaluates them inline.
     Operator(Operator),
+    /// A `case`: its arguments are its branches, then the value it takes apart where written.
+    Case(Arc<super::sums::Cases>),
 }
 
 pub(crate) type NativeFn = Arc<dyn Fn(&Args, &[Value], In<'_>, &Env) -> Steps + Send + Sync>;
@@ -355,7 +360,36 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
 
 /// The built-in function `name` (`get`).
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
-    index(name).map(|i| &BUILTINS[i])
+    match index(name) {
+        Some(i) => Some(&BUILTINS[i]),
+        None => super::sums::ctor(name),
+    }
+}
+
+/// The built-in function of the signature `sig` that `imp` runs, made while a program is read
+/// (a tag's constructor, a `case`); one made before for an equal signature and implementation
+/// `key` is given again.
+pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bool) -> &'static Builtin {
+    static MADE: std::sync::Mutex<Option<host::FastMap<String, &'static Builtin>>> = std::sync::Mutex::new(None);
+    let mut made = MADE.lock().unwrap();
+    let made = made.get_or_insert_with(Default::default);
+    if let Some(b) = made.get(&key) {
+        return b;
+    }
+    let sig: &'static Sig = Box::leak(Box::new(sig));
+    let value = |i: usize| values && sig.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..) | Ty::Any));
+    let b: &'static Builtin = Box::leak(Box::new(Builtin {
+        name: sig.name.as_str(),
+        module: sig.module.as_str(),
+        sig,
+        id: usize::MAX,
+        imp: imp(),
+        timed: false,
+        last_at: sig.last.as_ref().map(|_| sig.params.len()),
+        values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),
+    }));
+    made.insert(key, b);
+    b
 }
 
 /// The Rust code of the built-in function `sig`: the language's own by its full name, or what
@@ -552,6 +586,8 @@ pub(crate) fn shown(v: &Value, ty: Option<&Ty>) -> String {
             let ts = ty.and_then(Ty::positions);
             format!("({})", vs.iter().enumerate().map(|(i, v)| shown(v, ts.and_then(|ts| ts.get(i)))).collect::<Vec<_>>().join(", "))
         }
+        Value::Sum(t, None) => super::sums::tag_name(*t).to_string(),
+        Value::Sum(t, Some(v)) => format!("({} {})", super::sums::tag_name(*t), shown(v, None)),
     }
 }
 

@@ -35,6 +35,12 @@ pub struct Space {
     /// For each name a `def`, `let` or variable defines, the modules it is defined in; shared
     /// by the copies of a parse until one defines more.
     defined: std::sync::Arc<FastMap<String, Vec<String>>>,
+    /// For each alias name, the modules that define it.
+    types: std::sync::Arc<FastMap<String, Vec<String>>>,
+    /// The aliases by full name.
+    pub(crate) aliases: std::sync::Arc<FastMap<String, std::sync::Arc<super::sums::Alias>>>,
+    /// The tags by full name: the alias and the place of the tag in it.
+    pub(crate) tags: std::sync::Arc<FastMap<String, (std::sync::Arc<super::sums::Alias>, usize)>>,
 }
 
 impl Space {
@@ -59,6 +65,55 @@ impl Space {
         RESOLVED.with(|r| r.borrow_mut().forget(m, n));
         if !self.defined.get(n).is_some_and(|ms| ms.iter().any(|x| x == m)) {
             std::sync::Arc::make_mut(&mut self.defined).entry(n.to_string()).or_default().push(m.to_string());
+        }
+    }
+
+    /// Records the alias `a` and its tags, which the module `m` defines.
+    pub(crate) fn add_alias(&mut self, m: &str, a: std::sync::Arc<super::sums::Alias>) {
+        std::sync::Arc::make_mut(&mut self.types).entry(a.name.clone()).or_default().push(m.to_string());
+        for (i, t) in a.tags.iter().enumerate() {
+            self.define(m, &t.name);
+            std::sync::Arc::make_mut(&mut self.tags).insert(full(m, &t.name), (a.clone(), i));
+        }
+        std::sync::Arc::make_mut(&mut self.aliases).insert(a.full(), a);
+    }
+
+    /// The full name of the alias the written name `w` stands for, as `resolve` for functions.
+    pub fn resolve_type(&self, w: &str) -> Result<Option<String>, String> {
+        let having = |n: &str| self.types.get(n).map_or(&[][..], Vec::as_slice);
+        let Some((m, n)) = w.split_once('.') else {
+            let found: Vec<&str> = self.visible().filter(|m| having(w).iter().any(|x| x == m)).collect();
+            return match found[..] {
+                [] => Ok(None),
+                [m] => Ok(Some(full(m, w))),
+                _ => {
+                    let found: Vec<String> = found.iter().map(|m| full(m, w)).collect();
+                    let (last, rest) = found.split_last().unwrap();
+                    Err(format!("{w} is ambiguous: {} and {last} are both visible; write one of them", rest.join(", ")))
+                }
+            };
+        };
+        if !self.is_loaded(m) && m != self.own {
+            return Err(super::warn::unknown(format!("no module {m}"), m, self.modules()));
+        }
+        Ok(having(n).iter().any(|x| x == m).then(|| w.to_string()))
+    }
+
+    /// The aliases seen here as written with their parameters, `(opt a)`, in the order read.
+    pub fn seen_aliases(&self) -> Vec<String> {
+        let mut all: Vec<&std::sync::Arc<super::sums::Alias>> = self.aliases.values().filter(|a| self.visible().any(|v| v == a.module)).collect();
+        all.sort_by_key(|a| a.seq);
+        all.iter().map(|a| a.shown()).collect()
+    }
+
+    /// How the full name of the alias `f` is written here: short where its module is seen
+    /// here and no other module seen here has an alias of its name.
+    pub fn shown_type(&self, f: &str) -> String {
+        let (m, n) = split(f);
+        let having = self.types.get(n).map_or(&[][..], Vec::as_slice);
+        match !self.aliases.contains_key(f) || self.visible().any(|v| v == m) && self.visible().filter(|v| having.iter().any(|x| x == v)).all(|v| v == m) {
+            true => n.to_string(),
+            false => f.to_string(),
         }
     }
 

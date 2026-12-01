@@ -365,6 +365,8 @@ impl<'a> Infer<'a> {
             Ty::Fn(a, b) => Ty::func(self.zonk(a), self.zonk(b)),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.zonk(t)).collect()),
             Ty::Foreign(e, ts) => Ty::Foreign(*e, ts.iter().map(|t| self.zonk(t)).collect()),
+            Ty::Sum(s) => Ty::Sum(std::sync::Arc::new(s.map(&mut |t, _| self.zonk(t)))),
+            Ty::Rec(s) => Ty::Rec(std::sync::Arc::new(s.map(&mut |t, _| self.zonk(t)))),
             t => t.clone(),
         }
     }
@@ -375,6 +377,7 @@ impl<'a> Infer<'a> {
             Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => self.occurs(k, t),
             Ty::Fn(a, b) => self.occurs(k, a) || self.occurs(k, b),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(|t| self.occurs(k, t)),
+            Ty::Sum(s) | Ty::Rec(s) => s.parts().any(|t| self.occurs(k, t)),
             _ => false,
         }
     }
@@ -392,12 +395,13 @@ impl<'a> Infer<'a> {
                 self.mark_eq(&b);
             }
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().for_each(|t| self.mark_eq(t)),
+            Ty::Sum(s) | Ty::Rec(s) => s.parts().for_each(|t| self.mark_eq(t)),
             _ => {}
         }
     }
 
     fn bind(&mut self, k: u32, t: Ty) -> bool {
-        if matches!(t, Ty::Nothing | Ty::Any) || self.occurs(k, &t) {
+        if matches!(t, Ty::Nothing | Ty::Any) || self.occurs(k, &t) || t.has_free_rec() {
             return false;
         }
         if self.eq[k as usize] {
@@ -429,6 +433,10 @@ impl<'a> Infer<'a> {
             (Ty::Fn(a, b), Ty::Fn(c, d)) => self.unify(&a, &c) && self.unify(&b, &d),
             (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| self.unify(x, y)),
             (Ty::Foreign(e, xs), Ty::Foreign(f, ys)) => e == f && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| self.unify(x, y)),
+            (Ty::Sum(a), Ty::Sum(b)) | (Ty::Rec(a), Ty::Rec(b)) => a.same_tags(&b) && a.tags.iter().zip(b.tags.iter()).all(|(x, y)| match (&x.1, &y.1) {
+                (Some(x), Some(y)) => self.unify(x, y),
+                _ => true,
+            }),
             (Ty::Any, _) | (_, Ty::Any) => true,
             (x, y) => x == y,
         }
@@ -1090,6 +1098,7 @@ impl<'a> Infer<'a> {
                 self.each_var(b, f);
             }
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().for_each(|t| self.each_var(t, f)),
+            Ty::Sum(s) | Ty::Rec(s) => s.parts().for_each(|t| self.each_var(t, f)),
             _ => {}
         }
     }
@@ -1259,6 +1268,7 @@ impl Ty {
             Ty::Fn(..) => true,
             Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => t.has_fn(),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(Ty::has_fn),
+            Ty::Sum(s) | Ty::Rec(s) => s.tags.iter().filter_map(|(_, t)| t.as_ref()).any(Ty::has_fn),
             _ => false,
         }
     }

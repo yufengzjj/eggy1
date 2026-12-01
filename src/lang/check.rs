@@ -237,6 +237,8 @@ pub(crate) struct Uses {
     /// Each function variable bound to a closure, with the positions in `bound` of the bindings
     /// in its body; inner ones first.
     pub(crate) closures: Vec<(String, std::ops::Range<usize>)>,
+    /// The `case`s whose `_` takes no tag.
+    pub(crate) idle_cases: Vec<String>,
 }
 
 const VALUE: &str = "variable";
@@ -373,7 +375,19 @@ impl Uses {
         self.saved.truncate(n);
     }
 
-    fn app(&mut self, b: &super::builtins::Builtin, args: &[Pipe]) {
+    fn app(&mut self, b: &'static super::builtins::Builtin, args: &[Pipe]) {
+        if let Some(c) = super::sums::cases(b) {
+            if c.idle && args.len() >= c.branches.len() {
+                self.idle_cases.push(super::ast::show(&Pipe::App(Fun::Builtin(b), args.into())));
+            }
+            if let Some(x) = args.get(c.branches.len()) {
+                self.arg(|u| u.walk(x));
+            }
+            let (before, n) = (std::mem::take(&mut self.pending), self.reads.len());
+            args.iter().take(c.branches.len()).for_each(|a| self.arg(|u| u.walk(a)));
+            self.pending = before.into_iter().filter(|r| !self.reads[n..].contains(r)).collect();
+            return;
+        }
         if let Some(k) = super::flow::written_last_at(b, args) {
             self.arg(|u| u.walk(&args[k]));
             return self.app(b, &args[..k]);
@@ -525,6 +539,7 @@ impl Uses {
 
     fn expr(&mut self, e: &Pipe) {
         match e {
+            Pipe::App(Fun::Builtin(b), args) if super::sums::cases(b).is_some() => self.app(b, args),
             Pipe::App(Fun::Builtin(b), args) => {
                 let args = match super::flow::written_last_at(b, args) {
                     Some(k) => {

@@ -1,0 +1,181 @@
+# Constructors: written in full, filled by the previous step's output, alone, and as values.
+(type (opt a) <none | some: a>)
+(print (some 3) none)
+3 | some | (print id)
+4 | (some) | (print id)
+(print some none)
+(print (some (some "a")))
+(some 5)
+
+# expect stderr: (some 3) none
+# expect stderr: (some 3)
+# expect stderr: (some 4)
+# expect stderr: (some v:a) (opt a) none
+# expect stderr: (some (some a))
+# expect value: (some 5)
+
+# ---
+# A constructor is a function value where nothing fills its parameter; partial application
+# and function variables hold it.
+(type (opt a) <none | some: a>)
+(type pair <two: (num, num)>)
+f:num->(opt num) = some
+(print (3 | f))
+g:(num, num)->pair = two
+(print ((1, 2) | g))
+some
+
+# expect stderr: (some 3)
+# expect stderr: (two (1, 2))
+# expect value: a->(opt a)
+
+# ---
+# A constructor is a function at a junction: a type variable takes a list whole, a num
+# parameter is fed each element.
+(type (opt a) <none | some: a>)
+(type result <ok: num | err: text>)
+(print (1 | (union id 2 3) | some))
+(print (1 | (union id 2 3) | ok))
+(print (err "no"))
+
+# expect stderr: (some [1, 2, 3])
+# expect stderr: [(ok 1), (ok 2), (ok 3)]
+# expect stderr: (err no)
+
+# ---
+# case takes apart the previous step's output or the value written last.
+(type (opt a) <none | some: a>)
+(print ((some 3) | (case (some v) v + 1 none 0)))
+(print (case (some v) v + 1 none 0 (some 4)))
+(print (case (some v) v + 1 none 0 none))
+
+# expect stderr: 4
+# expect stderr: 5
+# expect stderr: 0
+
+# ---
+# A branch reads the value its tag carries; (TAG NAME) also binds it; a tag without a value
+# starts with no previous output.
+(type (opt a) <none | some: a>)
+(parse "i64" "x + y") | some | (case some size none 0)
+(print id)
+(print ((some 2) | (case (some v) (v | (print "carried")) none 0)))
+
+# expect stderr: 3
+# expect stderr: carried
+# expect stderr: 2
+# expect value: 3
+
+# ---
+# A tuple pattern binds each position.
+(type shape <circle: num | rect: (num, num) | dot>)
+(def (area s) s | (case (circle r) 3 * r * r (rect (w, h)) w * h dot 0))
+(print (area (rect (2, 5))) (area dot) (area (circle 2)))
+(print (rect (2, 5)))
+
+# expect stderr: 10 0 12
+# expect stderr: (rect (2, 5))
+
+# ---
+# _ takes the tags not written and reads the whole value.
+(type color <red | green | blue>)
+(def (warm c) c | (case red 1 _ 0))
+(def (name c) c | (case red "red" _ (case green "green" _ "blue")))
+(print (warm red) (warm blue) (name green) (name red))
+
+# expect stderr: 1 0 green red
+
+# ---
+# Only the branch taken runs.
+(type (opt a) <none | some: a>)
+(def (pick x) x | (case (some v) (v | (print "some")) none (0 | (print "none"))))
+(print (pick (some 1)) (pick none))
+
+# expect stderr: some
+# expect stderr: none
+# expect stderr: 1 0
+
+# ---
+# Branches that give no value: case passes on what it is given.
+(type (opt a) <none | some: a>)
+(some 3) | (case (some v) (print "got" v) none (print "nothing")) | (case (some v) v none 0)
+
+# expect stderr: got 3
+# expect value: 3
+
+# ---
+# A list of values is taken apart element by element, as a junction feeds a list.
+(type (opt a) <none | some: a>)
+(some 1) | (union id none (some 3)) | (case (some v) v none 0)
+
+# expect value: [1, 0, 3]
+
+# ---
+# case in an expression and in a function-typed position.
+(type (opt a) <none | some: a>)
+(print ((some 3) | (case (some v) v none 0) + 1))
+(some 1) | (union id none (some 7)) | (filter (case (some v) (v > 2) none 0))
+
+# expect stderr: 4
+# expect value: [(some 7)]
+
+# ---
+# Without a value to take apart and no previous output, case is a function value.
+(type (opt a) <none | some: a>)
+f:(opt num)->num = (case (some v) v none 7)
+(print (none | f) ((some 2) | f))
+(case (some v) v none 7)
+
+# expect stderr: 7 2
+# expect value: (opt num)->num
+
+# ---
+# Recursive types: a list, a fold over it, and functions that call each other.
+(type (list a) <nil | cons: (a, (list a))>)
+(def (sum l) l | (case nil 0 (cons (h, t)) h + (sum t)))
+(def (fold f:num->num->num z:num l) l | (case nil z (cons (h, t)) (f h (fold f z t))))
+(def (times a b) a * b)
+(def (even l) l | (case nil 1 (cons p) (odd (tuple.index 1 p))))
+(def (odd l) l | (case nil 0 (cons p) (even (tuple.index 1 p))))
+xs = (cons (1, (cons (2, (cons (3, nil))))))
+(print (sum xs) (fold times 1 xs) (even xs) (odd xs))
+xs
+
+# expect stderr: 6 6 0 1
+# expect value: (cons (1, (cons (2, (cons (3, nil))))))
+
+# ---
+# A tree, and a rose tree, whose children are a list of trees.
+(type (list a) <nil | cons: (a, (list a))>)
+(type (tree a) <leaf | node: ((tree a), a, (tree a))>)
+(type (rose a) <rose: (a, (list (rose a)))>)
+(def (height t) t | (case leaf 0 (node (l, v, r)) (deeper (height l) (height r)) + 1 + v - v))
+(def (deeper a b) a * (a > b) + b * (a <= b))
+(def (count r) r | (case (rose (v, kids)) 1 + (total kids) + v - v))
+(def (total l) l | (case nil 0 (cons (r, t)) (count r) + (total t)))
+(print (height (node ((node (leaf, 1, leaf)), 2, leaf))))
+(print (count (rose (1, (cons ((rose (2, nil)), (cons ((rose (3, nil)), nil))))))))
+
+# expect stderr: 2
+# expect stderr: 3
+
+# ---
+# Sums compare where what they carry compares: == and distinct.
+(type (opt a) <none | some: a>)
+(type result <ok: num | err: text>)
+(print (some 3) == (some 3) (some 3) == none (ok 1) != (err "x") (some (some 1)) == (some (some 2)))
+(some 1) | (union id (some 2) (some 1) none none) | distinct
+
+# expect stderr: 1 0 1 0
+# expect value: [(some 1), (some 2), none]
+
+# ---
+# Two modules' aliases of one structure are one type.
+(import @qualified "imports/opt2.pipe")
+(type (opt a) <none | some: a>)
+(def (get x:(opt num)) x | (case (some v) v none 0))
+(print (get (opt2.some 5)) (get (some 6)))
+(opt2.some 5) == (some 5)
+
+# expect stderr: 5 6
+# expect value: 1
