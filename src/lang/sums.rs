@@ -204,6 +204,7 @@ pub(crate) fn item(item: &str, defs: &Defs) -> Result<(), String> {
             let kind = match () {
                 _ if let Some((a, _)) = tag_of(&super::names::full(&own, t)) => format!("a tag of {}", a.name),
                 _ if defs.get_full(&super::names::full(&own, t)).is_some() => "a def".to_string(),
+                _ if let Some(b) = super::traits::method(&super::names::full(&own, t)) => format!("a method of {}", b.sig.wheres.first().map_or("", |(_, w)| w.name.as_str())),
                 _ if super::vars::position(&super::names::full(&own, t)).is_some() => "a variable".to_string(),
                 _ => "a function".to_string(),
             };
@@ -213,7 +214,7 @@ pub(crate) fn item(item: &str, defs: &Defs) -> Result<(), String> {
             true => c.walk(0, &mut |u, d| matches!(u, Ty::RecVar(k) if *k == d).then(|| ty.clone())),
             false => c.clone(),
         });
-        let sig = Sig { name: t.to_string(), module: own.clone(), params: Vec::new(), last: carries.clone().map(|ty| Param { name: "v".into(), ty, rep: Rep::One }), result: ty.clone(), timed: false, eq: false, pure: true, doc: format!("The tag {t} of {written}.") };
+        let sig = Sig { name: t.to_string(), module: own.clone(), params: Vec::new(), last: carries.clone().map(|ty| Param { name: "v".into(), ty, rep: Rep::One }), result: ty.clone(), timed: false, eq: false, pure: true, doc: format!("The tag {t} of {written}."), wheres: Vec::new() };
         let id = tag_id(t);
         let some = carries.is_some();
         let key = format!("tag {t} {sig:?}");
@@ -490,7 +491,7 @@ impl<'a> super::elab::Elab<'a> {
             }
             false => (Some(x), r),
         };
-        let sig = Sig { name: "case".into(), module: String::new(), params, last, result, timed: false, eq: false, pure: false, doc: String::new() };
+        let sig = Sig { name: "case".into(), module: String::new(), params, last, result, timed: false, eq: false, pure: true, doc: String::new(), wheres: Vec::new() };
         let key = format!("case {sig:?} {shape:?} {idle}");
         let branches = shape.into_iter().map(|(tag, form, pat, binds)| Branch { tag, form, pat, binds }).collect();
         let cases = Arc::new(Cases { branches, nothing, idle });

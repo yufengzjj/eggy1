@@ -18,3 +18,12 @@
 
 # The keys, in the order they were first put.
 (extern @pure (keys t:(table a b)) [a])
+
+# A weight of the values of a type, for the tests of traits.
+(trait (weighted a) @pure (weight x:a) num)
+
+# The weight of a number is itself.
+(impl (weighted num) (def (weight x) x))
+
+# The weight of a table is the sum of the weights of its keys.
+(impl (weighted (table k v)) (extern @pure (weight t:(table k v)) num where k: weighted))

@@ -840,6 +840,8 @@ pub struct Sig {
     pub pure: bool,
     /// The comment line before the declaration.
     pub doc: String,
+    /// The constraints on its type variables (`where a: pretty`).
+    pub wheres: super::traits::Wheres,
 }
 
 impl Sig {
@@ -941,11 +943,33 @@ impl Sig {
         for p in self.params.iter().chain(&self.last) {
             s += &format!(" {}", p.shown(names));
         }
-        match self.result {
+        let s = match self.result {
             Ty::Nothing => s + ")",
             ref r => format!("{s}) {}", r.shown(names)),
-        }
+        };
+        s + &where_text(&self.wheres, names)
     }
+}
+
+/// ` where a: s + t, b: u` for the constraints `ws`, the variables named by `names`; nothing
+/// without constraints.
+pub(crate) fn where_text(ws: &super::traits::Wheres, names: &mut Vec<u32>) -> String {
+    if ws.is_empty() {
+        return String::new();
+    }
+    let mut vars: Vec<u32> = ws.iter().map(|(k, _)| *k).collect();
+    vars.sort_by_key(|k| names.iter().position(|n| n == k).unwrap_or(usize::MAX));
+    vars.dedup();
+    let parts: Vec<String> = vars
+        .iter()
+        .map(|k| {
+            let v = Ty::Var(*k).shown(names);
+            let mut ts: Vec<String> = ws.iter().filter(|(j, _)| j == k).map(|(_, t)| t.shown()).collect();
+            ts.sort();
+            format!("{v}: {}", ts.join(" + "))
+        })
+        .collect();
+    format!(" where {}", parts.join(", "))
 }
 
 /// `(NAME PARAM:TYPE ... INPUT:TYPE) RESULT`, the name as the parse under way writes it.

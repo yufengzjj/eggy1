@@ -102,7 +102,8 @@ impl Compiled {
         cx.finish()?;
         cx.check_eq()?;
         cx.write_checked();
-        Ok(())
+        let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };
+        super::traits::solve(&[top], &[])
     }
 
     /// What the top-level steps use, named by the empty name, then each function's body by
@@ -693,18 +694,23 @@ fn uses_input(p: &Pipe) -> bool {
 /// operators, calls of `@pure` built-ins and of functions not `@timed` whose bodies are pure,
 /// all on pure arguments. A late-bound function is judged by its definition in `defs`.
 pub(crate) fn pure(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
-    pure_in(e, defs, &mut Vec::new())
+    pure_in(e, defs, &mut Vec::new(), false)
 }
 
-fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*const super::defs::Def>) -> bool {
-    let all = |ps: &[Pipe], seen: &mut Vec<_>| ps.iter().all(|q| pure_in(q, defs, seen));
+/// `pure` for the body of a function that runs on its own, whose local variables are its own.
+pub(crate) fn pure_body(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
+    pure_in(e, defs, &mut Vec::new(), true)
+}
+
+fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*const super::defs::Def>, run: bool) -> bool {
+    let all = |ps: &[Pipe], seen: &mut Vec<_>| ps.iter().all(|q| pure_in(q, defs, seen, run));
     match e {
         Pipe::Num(_) | Pipe::Text(_) | Pipe::Name(_) => true,
         Pipe::Var(Slot::Global(i)) => super::vars::kind(*i) != super::vars::VarKind::Deadline,
         Pipe::Var(Slot::Local(_, Holds::Value) | Slot::Param(..)) => true,
         Pipe::Var(_) => false,
-        Pipe::Tuple(ps) => ps.iter().all(|(q, _)| pure_in(q, defs, seen)),
-        Pipe::Index(q, _) | Pipe::FnValue(q) => pure_in(q, defs, seen),
+        Pipe::Tuple(ps) => ps.iter().all(|(q, _)| pure_in(q, defs, seen, run)),
+        Pipe::Index(q, _) | Pipe::FnValue(q) => pure_in(q, defs, seen, run),
         Pipe::Seq(ps) => all(ps, seen),
         Pipe::App(Fun::Op(..), args) => all(args, seen),
         Pipe::App(Fun::Builtin(b), args) => b.sig.pure && all(args, seen),
@@ -718,15 +724,16 @@ fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*
             }
             seen.push(std::sync::Arc::as_ptr(d));
             match d.inline {
-                true => pure_in(&c.own, defs, seen),
-                false => pure_in(d.value.as_ref().unwrap_or(&d.body), defs, seen),
+                true => pure_in(&c.own, defs, seen, run),
+                false => pure_in(d.value.as_ref().unwrap_or(&d.body), defs, seen, true),
             }
         }
         Pipe::Apply(a) => match &a.head {
-            super::ast::Head::Call { call, .. } => pure_in(call, defs, seen),
+            super::ast::Head::Call { call, .. } => pure_in(call, defs, seen, run),
             super::ast::Head::Value(..) => false,
         },
-        Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_some_and(|q| pure_in(q, defs, seen)),
+        Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_some_and(|q| pure_in(q, defs, seen, run)),
+        Pipe::Bind(Slot::Local(..), q) | Pipe::Unpack(_, q) if run => pure_in(q, defs, seen, run),
         Pipe::Bind(..) | Pipe::Unpack(..) => false,
     }
 }

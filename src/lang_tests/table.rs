@@ -59,6 +59,18 @@ pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
         "get" => Impl::of(get),
         "count" => Impl::of(count),
         "keys" => Impl::of(keys),
+        "(weighted (table k v)).weight" => Impl::native(|_, _, t, env| {
+            let key = env.where_dicts()[0].clone();
+            let t = t.get();
+            let Value::Foreign(o) = t else { unreachable!("a table") };
+            let mut sum = 0;
+            for (k, _) in o.get::<Table>().expect("a table").0.iter() {
+                if let Value::Num(n) = key.call(0, Vec::new(), k.clone(), env)? {
+                    sum += n;
+                }
+            }
+            Ok(Value::Num(sum))
+        }),
         _ => return None,
     })
 }
@@ -154,4 +166,13 @@ fn errors_of_types_with_parameters() {
     assert!(e.contains("(table a b)"), "{e}");
     let e = error("(foreign (pair a b) obj)");
     assert!(e.contains("foreign types are only declared by the sources the language and the host register"), "{e}");
+}
+
+#[test]
+fn impls_for_types_with_parameters() {
+    let sized = "(new_table) | (put 3 \"a\") | (put 4 \"b\") | weight";
+    assert_eq!(value(sized), Ok("7".into()));
+    assert_eq!(value("(def (twice t) (weight t) * 2)
+(new_table) | (put 5 1) | twice"), Ok("10".into()));
+    assert_eq!(error("(new_table) | (put \"a\" 1) | weight"), "weight: text has no weighted: write (impl (weighted text) ...)");
 }

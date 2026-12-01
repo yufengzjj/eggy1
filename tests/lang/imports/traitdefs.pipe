@@ -1,0 +1,13 @@
+# Functions with constraints, which programs import to see their signatures.
+(import "sized.pipe")
+(type (list a) <nil | cons: (a, (list a))>)
+(trait (pretty a) (pretty x:a) text)
+(impl (pretty (list a)) (def (pretty l) l | (case nil "." (cons (h, t)) (pretty h))))
+(def (both x y) ((pretty x), (size_of y), (size_of x)))
+(def (wrapped x) (pretty (cons (x, nil))))
+(def (even n x) (if (n == 0) (size_of x) (odd (n - 1) x) x))
+(def (odd n x) (even n x))
+(impl (sized (list a)) (def (size_of l) l | (case nil 0 (cons (h, t)) (sum_of h t))))
+(def (sum_of h t) (size_of h) + (size_of t))
+(def @inline (twice x) (size_of x) * 2)
+(def (plus_twice x) (twice x) + 1)

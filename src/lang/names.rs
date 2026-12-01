@@ -41,6 +41,12 @@ pub struct Space {
     pub(crate) aliases: std::sync::Arc<FastMap<String, std::sync::Arc<super::sums::Alias>>>,
     /// The tags by full name: the alias and the place of the tag in it.
     pub(crate) tags: std::sync::Arc<FastMap<String, (std::sync::Arc<super::sums::Alias>, usize)>>,
+    /// The traits by full name.
+    pub(crate) traits: std::sync::Arc<FastMap<String, std::sync::Arc<super::traits::Trait>>>,
+    /// The methods of the traits by full name.
+    pub(crate) methods: std::sync::Arc<FastMap<String, &'static super::builtins::Builtin>>,
+    /// The implementations of every module read, in the order read.
+    pub(crate) impls: std::sync::Arc<Vec<std::sync::Arc<super::traits::ImplDef>>>,
 }
 
 impl Space {
@@ -76,6 +82,31 @@ impl Space {
             std::sync::Arc::make_mut(&mut self.tags).insert(full(m, &t.name), (a.clone(), i));
         }
         std::sync::Arc::make_mut(&mut self.aliases).insert(a.full(), a);
+    }
+
+    /// Records the trait `t` and its methods, which the module `m` defines.
+    pub(crate) fn add_trait(&mut self, m: &str, t: std::sync::Arc<super::traits::Trait>) {
+        std::sync::Arc::make_mut(&mut self.types).entry(t.name.clone()).or_default().push(m.to_string());
+        for b in &t.methods {
+            self.define(m, b.name);
+            std::sync::Arc::make_mut(&mut self.methods).insert(full(m, b.name), b);
+        }
+        std::sync::Arc::make_mut(&mut self.traits).insert(t.full(), t);
+    }
+
+    /// Records the implementation `i`.
+    pub(crate) fn add_impl(&mut self, i: std::sync::Arc<super::traits::ImplDef>) {
+        std::sync::Arc::make_mut(&mut self.impls).push(i);
+    }
+
+    /// How the full name of the trait `f` is written here, as `shown_type`.
+    pub fn shown_trait(&self, f: &str) -> String {
+        let (m, n) = split(f);
+        let having = self.types.get(n).map_or(&[][..], Vec::as_slice);
+        match self.visible().any(|v| v == m) && self.visible().filter(|v| having.iter().any(|x| x == v)).all(|v| v == m) {
+            true => n.to_string(),
+            false => f.to_string(),
+        }
     }
 
     /// The full name of the alias the written name `w` stands for, as `resolve` for functions.

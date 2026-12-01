@@ -1,0 +1,114 @@
+# Methods called in every way a function is: written out, on the previous step's output, in an
+# expression, in a function-typed position, as a function variable.
+(trait (sized a) @pure (size_of x:a) num)
+(impl (sized num) (def (size_of x) x + 100))
+(impl (sized text) (def (size_of x) 2))
+(print (size_of 1) (3 | size_of) (("ab" | size_of) + 1))
+f:num->num = size_of
+(print (f 7))
+(def (keep l) l | (filter ((size_of id) > 102)))
+(print (keep (1 | (union id (5 | (union id))))))
+
+# expect stderr: 101 103 3
+# expect stderr: 107
+# expect stderr: [5]
+
+# ---
+# Implementations for sums by their aliases, for recursive sums, and a context from the
+# method's body.
+(type (opt a) <none | some: a>)
+(type (list a) <nil | cons: (a, (list a))>)
+(trait (pretty a) (pretty x:a) text)
+(impl (pretty num) (def (pretty x) "n"))
+(impl (pretty text) (def (pretty x) x))
+(impl (pretty (opt a)) (def (pretty x) x | (case (some v) (pretty v) none "none")))
+(impl (pretty (list a)) (def (pretty l) l | (case nil "." (cons (h, t)) (joined h t))))
+(def (joined h t) (pretty h) | (print "elem" id) | (pretty t))
+(print (pretty (some "s")) (pretty (cons ((some 1), (cons (none, nil))))))
+
+# expect stderr: elem n
+# expect stderr: elem none
+# expect stderr: s .
+
+# ---
+# A polymorphic def passes on the dictionary of its constraint, in recursion too.
+(trait (sized a) (size_of x:a) num)
+(impl (sized num) (def (size_of x) 1))
+(impl (sized text) (def (size_of x) 2))
+(def (times n x) (if (n == 0) (0) ((size_of x) + (times (n - 1) x)) n))
+(print (times 3 "a") (times 2 7))
+
+# expect stderr: 6 2
+
+# ---
+# A method with a function parameter, and more parameters than the type's.
+(trait (mapper a) (apply_to f:num->num k:num x:a) num)
+(impl (mapper num) (def (apply_to f k x) (f x) + k))
+(impl (mapper text) (def (apply_to f k x) (f k)))
+(print (apply_to (id * 2) 1 5) (apply_to (id + 3) 1 "x"))
+
+# expect stderr: 11 4
+
+# ---
+# Dictionaries go with closures, function variables and partial applications into other
+# functions.
+(trait (sized a) (size_of x:a) num)
+(impl (sized num) (def (size_of x) 1))
+(impl (sized text) (def (size_of x) 2))
+(def (both x y) (size_of x) + (size_of y))
+(def (applied g:num->num x) (g x))
+(def (fixed x) h:num->num = (both x) | (applied h 9))
+(print (applied (both "a") 9) (fixed 1) (fixed "b"))
+
+# expect stderr: 3 2 3
+
+# ---
+# An @inline def calling a method, at each call with its own type.
+(trait (sized a) (size_of x:a) num)
+(impl (sized num) (def (size_of x) 1))
+(impl (sized text) (def (size_of x) 2))
+(def @inline (twice x) (size_of x) * 2)
+(print (twice 3) (twice "a"))
+
+# expect stderr: 2 4
+
+# ---
+# Two modules: an implementation from an imported module is used though not opened.
+(import @qualified "imports/sized.pipe")
+(sized.size_of 5)
+
+# expect value: 50
+
+# ---
+# An impl in a module of neither the trait nor the type.
+(import "imports/sized.pipe")
+(impl (sized text) (def (size_of x) 3))
+
+# expect error: (impl (sized text)) is written in module program; an impl is written in the module of sized (sized) or of text (the language)
+
+# ---
+# One impl for a type among the modules read: two aliases of one structure are one type.
+(import "imports/sized.pipe")
+(import @qualified "imports/optsized.pipe")
+(type (opt a) <none | some: a>)
+(impl (sized (opt a)) (def (size_of x) 2))
+
+# expect error: sized (opt a) is implemented in optsized and in program: one impl for a type
+
+# ---
+# An impl from a module read: the alias of another module is the same type.
+(import "imports/sized.pipe")
+(import @qualified "imports/optsized.pipe")
+(type (maybe a) <none | some: a>)
+(def (m x:(maybe num)) (size_of x))
+(print (m (optsized.some 4)) (sized.doubled 3) (sized.doubled (optsized.some 1)))
+
+# expect stderr: 41 60 22
+
+# ---
+# Functions that call each other, and an impl whose method calls a def that uses the impl.
+(import "imports/traitdefs.pipe")
+(print (even 3 (cons (4, nil))) (sum_of 1 (cons (2, nil))))
+
+# expect stderr: 40 30
+# expect warning: pretty: variable t is bound and never read

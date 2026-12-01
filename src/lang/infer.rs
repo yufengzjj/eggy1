@@ -5,6 +5,7 @@
 //! uses of a parameter whose position fixes a type (`ParamUse`), which the check starts from.
 
 use super::ast::{Cell, Feed};
+
 use super::elab::Elab;
 use super::types::{Sig, Ty};
 use std::borrow::Cow;
@@ -90,6 +91,28 @@ enum Undo {
     Bound(u32),
     Eq(u32),
     Same,
+    Wanted,
+}
+
+/// What a call needs of the implementations: of a trait for one type, the constraints of a
+/// `def` for the types its variables stand for, or those of the function of the group checked
+/// at that place.
+#[derive(Clone)]
+pub(crate) enum Need {
+    Trait(std::sync::Arc<super::traits::Trait>),
+    Def(super::traits::WhereCell),
+    Own(usize),
+}
+
+/// A need of the call whose dictionaries `cell` holds, of the function `who`, in the body
+/// `body` of the group checked.
+#[derive(Clone)]
+pub(crate) struct Wanted {
+    pub(crate) need: Need,
+    pub(crate) args: Vec<Ty>,
+    pub(crate) cell: Cell,
+    pub(crate) who: String,
+    pub(crate) body: usize,
 }
 
 /// A function of the group whose bodies are checked together, which a call of it inside them
@@ -306,11 +329,13 @@ pub(crate) struct Infer<'a> {
     pending: Vec<Pending<'a>>,
     /// The body under check, by its place in the group.
     pub(crate) body: usize,
+    /// What the calls checked need of the implementations.
+    pub(crate) wanted: Vec<Wanted>,
 }
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0 }
+        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new() }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -453,6 +478,9 @@ impl<'a> Infer<'a> {
                 Undo::Eq(k) => self.eq[k as usize] = false,
                 Undo::Same => {
                     self.same.pop();
+                }
+                Undo::Wanted => {
+                    self.wanted.pop();
                 }
             }
         }
@@ -1164,6 +1192,51 @@ impl<'a> Infer<'a> {
         Inst { sig: s, base: Some(base) }
     }
 
+    /// Records what the call `cell` of `f`, of the signature `inst`, needs of the
+    /// implementations: those of its constraints.
+    pub(crate) fn wants(&mut self, inst: &Inst, cell: Cell, f: &str) {
+        for (k, t) in &inst.sig.wheres {
+            let ty = inst.ty(&Ty::Var(*k)).into_owned();
+            self.want(Need::Trait(t.clone()), vec![ty], cell, f);
+        }
+    }
+
+    /// Records the need `n` of the call `cell` of `f`.
+    pub(crate) fn want(&mut self, need: Need, args: Vec<Ty>, cell: Cell, f: &str) {
+        self.wanted.push(Wanted { need, args, cell, who: f.to_string(), body: self.body });
+        self.trail.push(Undo::Wanted);
+    }
+
+    /// Records that the call `cell` of the `def` `d`, of the signature `inst`, needs what its
+    /// constraints need.
+    pub(crate) fn wants_def(&mut self, inst: &Inst, d: &super::defs::Def, cell: Cell) {
+        let n = inst.sig.vars();
+        if n > 0 {
+            let args = (0..n).map(|k| inst.ty(&Ty::Var(k)).into_owned()).collect();
+            self.want(Need::Def(d.wheres.clone()), args, cell, &d.shown());
+        }
+    }
+
+    /// Records that the call `cell` of the function at `j` of the group checked needs what its
+    /// constraints need.
+    pub(crate) fn wants_own(&mut self, j: usize, cell: Cell, f: &str) {
+        self.want(Need::Own(j), Vec::new(), cell, f);
+    }
+
+    /// The needs of the calls checked, their types with every variable not of a signature: the
+    /// top level of a program.
+    pub(crate) fn top_needs(&self) -> Vec<super::traits::Ob> {
+        let free = |t: &Ty| self.zonk(t).map_vars(&mut |k| Ty::Var(super::traits::FREE + k));
+        self.wanted
+            .iter()
+            .filter_map(|w| match &w.need {
+                Need::Trait(t) => Some(super::traits::Ob { want: super::traits::Want::Trait(t.clone()), args: w.args.iter().map(free).collect(), cell: w.cell, who: w.who.clone() }),
+                Need::Def(c) => Some(super::traits::Ob { want: super::traits::Want::Def(c.clone()), args: w.args.iter().map(free).collect(), cell: w.cell, who: w.who.clone() }),
+                Need::Own(_) => None,
+            })
+            .collect()
+    }
+
     /// Records that the call of `f` on the input `input` needs the values of its variables
     /// `inst` made to compare.
     pub(crate) fn needs_eq(&mut self, inst: &Inst, f: &'a str, input: &Ty) {
@@ -1197,9 +1270,9 @@ impl<'a> Infer<'a> {
     }
 
     /// The types `ts` of a function's signature with their variables left made the type
-    /// variables of the signature, by first appearance, and whether it needs values that
-    /// compare.
-    pub(crate) fn generalize(&self, ts: &[Ty]) -> (Vec<Ty>, bool) {
+    /// variables of the signature, by first appearance, whether it needs values that compare,
+    /// and the variables made the signature's, in order.
+    pub(crate) fn generalize(&self, ts: &[Ty]) -> (Vec<Ty>, bool, Vec<u32>) {
         let zonked: Vec<Ty> = ts.iter().map(|t| self.zonk(t)).collect();
         let mut order: Vec<u32> = Vec::new();
         let mut eq = false;
@@ -1216,7 +1289,7 @@ impl<'a> Infer<'a> {
                 })
             })
             .collect();
-        (out, eq)
+        (out, eq, order)
     }
 
     /// The type a local variable holds.

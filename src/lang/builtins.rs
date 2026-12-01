@@ -105,7 +105,10 @@ fn one(text: &str) -> Result<Sig, String> {
     if eq && vars.is_empty() {
         return Err(format!("{name}: @eq is for a declaration with type variables"));
     }
-    let sig = |params, input, result| Sig { name: name.clone(), params, last: input, result, timed, eq, pure, doc: String::new(), module: String::new() };
+    if !e.wheres.is_empty() {
+        return Err(format!("{name}: where is written on the extern methods of an impl"));
+    }
+    let sig = |params, input, result| Sig { name: name.clone(), params, last: input, result, timed, eq, pure, doc: String::new(), module: String::new(), wheres: Vec::new() };
     let Some(result) = result else {
         if params.iter().any(|p| !matches!(p.ty, Ty::Num | Ty::Text | Ty::Any)) {
             return Err(format!("{name}: a function without a result takes numbers, texts and any"));
@@ -195,7 +198,7 @@ pub fn all() -> &'static [Sig] {
 pub fn get(name: &str) -> Option<&'static Sig> {
     match TABLE.1.get(name) {
         Some(i) => Some(&TABLE.0[*i]),
-        None => super::sums::ctor(name).map(|b| b.sig),
+        None => super::sums::ctor(name).or_else(|| super::traits::method(name)).map(|b| b.sig),
     }
 }
 
@@ -253,6 +256,9 @@ pub(crate) enum Impl {
     Operator(Operator),
     /// A `case`: its arguments are its branches, then the value it takes apart where written.
     Case(Arc<super::sums::Cases>),
+    /// The method at this place of its trait, run by the implementation the call's dictionary
+    /// holds.
+    Method(usize),
 }
 
 pub(crate) type NativeFn = Arc<dyn Fn(&Args, &[Value], In<'_>, &Env) -> Steps + Send + Sync>;
@@ -289,6 +295,8 @@ pub struct Builtin {
     pub(crate) imp: Impl,
     /// `sig.timed`, read for every step run.
     pub(crate) timed: bool,
+    /// Its signature has constraints, so a call passes dictionaries.
+    pub(crate) constrained: bool,
     /// For a function with a last parameter after a fixed number of others (not an operator,
     /// not `parse`), that number: an argument past them is the last parameter written
     /// (`(size (main r))`, `(list.index i r)`).
@@ -351,6 +359,7 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
             id,
             imp: imp(sig),
             timed: sig.timed,
+            constrained: !sig.wheres.is_empty(),
             last_at: (sig.last.is_some() && !sig.is_op() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
             values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),
         }
@@ -362,7 +371,7 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
     match index(name) {
         Some(i) => Some(&BUILTINS[i]),
-        None => super::sums::ctor(name),
+        None => super::sums::ctor(name).or_else(|| super::traits::method(name)),
     }
 }
 
@@ -385,6 +394,7 @@ pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bo
         id: usize::MAX,
         imp: imp(),
         timed: false,
+        constrained: !sig.wheres.is_empty(),
         last_at: sig.last.as_ref().map(|_| sig.params.len()),
         values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),
     }));

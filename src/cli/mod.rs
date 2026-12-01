@@ -32,7 +32,7 @@ pub fn listing(passes: &Passes) -> String {
         if crate::lang::names::FORMS.contains(&(*m, "index")) {
             out += "# a form: the position i of the tuple t, a number written out, whose type is that of the position\n(tuple.index i t)\n";
         }
-        let defs: Vec<_> = passes.defs.iter().filter(|d| d.module == *m).collect();
+        let defs: Vec<_> = passes.defs.iter().filter(|d| d.module == *m && !d.method).collect();
         if !defs.is_empty() {
             out += "# defined by def:\n";
             for d in defs {
@@ -40,7 +40,7 @@ pub fn listing(passes: &Passes) -> String {
             }
         }
     }
-    let rest: Vec<_> = passes.defs.iter().filter(|d| !crate::lang::names::CORE.contains(&d.module.as_str()) && d.module != "mba").collect();
+    let rest: Vec<_> = passes.defs.iter().filter(|d| !crate::lang::names::CORE.contains(&d.module.as_str()) && d.module != "mba" && !d.method).collect();
     if !rest.is_empty() {
         out += "\n# --- defined by def in the program\n";
         for d in rest {

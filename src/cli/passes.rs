@@ -346,12 +346,12 @@ impl Passes {
         imports.try_for_each(|m| write_import(f, m))?;
         let show = if f.alternate() { pretty } else { show };
         let sep = if f.alternate() { "\n" } else { " " };
-        for t in crate::lang::sums::items_of(&self.globals.space.own) {
+        for t in crate::lang::sums::items_of(&self.globals.space.own).into_iter().chain(crate::lang::traits::items_of(&self.globals.space.own)) {
             write!(f, "{sep}{t}")?;
         }
         let imported = |j: usize| self.imports.iter().any(|m| j >= m.defs_from && m.defs.get(j - m.defs_from) == Some(&self.defs[j]));
         for (j, d) in self.defs.iter().enumerate().skip(self.default_defs) {
-            if imported(j) {
+            if imported(j) || d.method {
                 continue;
             }
             if f.alternate() {

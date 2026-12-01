@@ -152,16 +152,18 @@ pub(crate) struct Lex {
     /// The arguments a function value was given, by the position of its parameter among those
     /// left (`Slot::Given`); `None` for one not given yet.
     pub(crate) given: Vec<Option<Value>>,
+    /// The dictionaries of the constraints of the function whose call this run is.
+    pub(crate) dicts: Option<std::sync::Arc<[super::traits::Dict]>>,
 }
 
 impl Lex {
     pub(crate) fn new(frame: Option<Frame>) -> Rc<Lex> {
-        Rc::new(Lex { regs: Default::default(), frame, given: Vec::new() })
+        Rc::new(Lex { regs: Default::default(), frame, given: Vec::new(), dicts: None })
     }
 
     /// This run with `given` as the arguments of the function value it calls.
     pub(crate) fn giving(&self, given: Vec<Option<Value>>) -> Rc<Lex> {
-        Rc::new(Lex { regs: self.regs.clone(), frame: self.frame.clone(), given })
+        Rc::new(Lex { regs: self.regs.clone(), frame: self.frame.clone(), given, dicts: self.dicts.clone() })
     }
 }
 
@@ -705,6 +707,9 @@ impl<'a> Env<'a> {
             };
             let all: Args = args.iter().cloned().chain([input]).collect();
             all.cell.set_feed(Feed::Whole);
+            if let Some(ds) = args.cell.dicts() {
+                all.cell.set_dicts(ds.clone());
+            }
             // An `@inline` body has its arguments in place, so it is made again with the last one.
             let remade = c.def.inline.then(|| c.with_args(&all).map(std::sync::Arc::new)).transpose().map_err(Error)?;
             let c = remade.as_ref().unwrap_or(c);
@@ -753,7 +758,7 @@ impl<'a> Env<'a> {
             return deeper(|| c.def.name.clone(), || {
                 let caller = self.lex.borrow().clone();
                 let frame = Frame { call: c.clone(), args: args.clone(), caller: caller.clone() };
-                let lex = Lex { regs: caller.regs.clone(), frame: Some(frame), given: caller.given.clone() };
+                let lex = Lex { regs: caller.regs.clone(), frame: Some(frame), given: caller.given.clone(), dicts: caller.dicts.clone() };
                 let outer = self.lex.replace(Rc::new(lex));
                 let out = match &*c.body {
                     Pipe::Seq(ps) => ps.iter().try_fold(x, |s, p| step(p, s, self)),
@@ -766,7 +771,7 @@ impl<'a> Env<'a> {
         let out = d.out;
         deeper(|| d.name.clone(), || {
             // Without arguments or input a call has no frame, and its body is the definition's.
-            if args.is_empty() && d.input.is_none() && d.params.is_empty() {
+            if args.is_empty() && d.input.is_none() && d.params.is_empty() && args.cell.dicts().is_none() {
                 let run = self.run_env();
                 return scoped(|| step(&d.body, x, &run)).map(|r| wrapped(out, r));
             }
@@ -806,7 +811,7 @@ impl<'a> Env<'a> {
             false => {
                 let caller = self.lex.borrow().clone();
                 let frame = Frame { call: c.clone(), args: args.clone(), caller: caller.clone() };
-                let lex = Lex { regs: caller.regs.clone(), frame: Some(frame), given: caller.given.clone() };
+                let lex = Lex { regs: caller.regs.clone(), frame: Some(frame), given: caller.given.clone(), dicts: caller.dicts.clone() };
                 let outer = self.lex.replace(Rc::new(lex));
                 let out = scoped(run);
                 self.lex.replace(outer);
@@ -904,12 +909,13 @@ impl<'a> Env<'a> {
     /// The list variables and frame of a call of `c` on `set`; `None` for one without
     /// arguments or input, whose body reads neither.
     fn call_lex(&self, c: &std::sync::Arc<super::defs::Call>, args: &Args, set: &Value) -> Option<Rc<Lex>> {
+        let dicts = self.call_dicts(args);
         if args.is_empty() && c.def.input.is_none() && c.def.params.is_empty() {
-            return None;
+            return dicts.map(|d| Rc::new(Lex { regs: Default::default(), frame: None, given: Vec::new(), dicts: Some(d) }));
         }
         let caller = self.lex.borrow().clone();
         let frame = Frame { call: c.clone(), args: args.clone(), caller: caller.clone() };
-        let lex = Lex::new(Some(frame));
+        let lex = Rc::new(Lex { regs: Default::default(), frame: Some(frame), given: Vec::new(), dicts });
         bind_args(c, args, &lex, set, self);
         Some(lex)
     }
@@ -926,6 +932,21 @@ impl<'a> Env<'a> {
             Some(lex) => self.within(lex, || f(self)),
             None => f(self),
         }
+    }
+
+    /// The dictionaries the call `args` passes, made in this run; none for a call of a function
+    /// without constraints.
+    #[inline]
+    pub(crate) fn call_dicts(&self, args: &Args) -> Option<std::sync::Arc<[super::traits::Dict]>> {
+        let srcs = args.cell.dicts()?;
+        let lex = self.lex.borrow();
+        Some(srcs.iter().map(|s| s.get(lex.dicts.as_deref())).collect())
+    }
+
+    /// `f` in a run of its own whose arguments given are `given` and whose dictionaries are
+    /// `dicts`: the call of a method's `def`.
+    pub(crate) fn in_method<R>(&self, given: Vec<Option<Value>>, dicts: std::sync::Arc<[super::traits::Dict]>, f: impl FnOnce() -> R) -> R {
+        self.within(Rc::new(Lex { regs: Default::default(), frame: None, given, dicts: Some(dicts) }), f)
     }
 
     /// The run of a call without arguments.
@@ -1311,7 +1332,7 @@ fn capture(body: &std::sync::Arc<Pipe>, lex: &Lex) -> Closure {
         Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) => vec![None; a.holes.len()],
         _ => lex.given.clone(),
     };
-    let lex = Lex { regs: Rc::new(RefCell::new(regs)), frame, given };
+    let lex = Lex { regs: Rc::new(RefCell::new(regs)), frame, given, dicts: lex.dicts.clone() };
     Closure { body: body.clone(), lex: Rc::new(lex) }
 }
 
@@ -1368,7 +1389,12 @@ fn call(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error> 
 #[inline]
 fn call_on(b: &Builtin, args: &Args, vals: &[Value], input: In, env: &Env) -> Result<Value, Error> {
     match &b.imp {
+        Impl::Native(f) if b.constrained => {
+            let ds = env.call_dicts(args).expect("the dictionaries of a call the check wrote");
+            env.with_state(Rc::new(super::traits::WhereDicts(ds)), || f(args, vals, input, env))
+        }
         Impl::Native(f) => f(args, vals, input, env),
+        Impl::Method(m) => env.call_dicts(args).expect("the dictionary of a method's call")[0].run(*m, args, vals, input, env),
         Impl::Case(c) => c.run(args, input, env),
         Impl::Operator(_) => unreachable!("{} is evaluated by Env::value", b.name),
         Impl::Missing => unreachable!("{} is not implemented", b.name),

@@ -21,6 +21,7 @@ pub mod run;
 pub mod source;
 pub mod sums;
 pub(crate) mod syntax;
+pub mod traits;
 pub(crate) mod tuples;
 pub mod types;
 pub mod value;

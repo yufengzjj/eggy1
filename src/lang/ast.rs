@@ -226,9 +226,15 @@ impl Feed {
 }
 
 /// Where the check writes how a node is fed (`Feed`) and how the results of its arguments are
-/// made lists: shared by the copies of the node, which the copies of inline bodies hold.
+/// made lists, and for a call of a function with constraints the dictionaries it passes:
+/// shared by the copies of the node, which the copies of inline bodies hold.
 #[derive(Clone, Copy)]
-pub struct Cell(&'static std::sync::atomic::AtomicU64);
+pub struct Cell(&'static CellData);
+
+pub struct CellData {
+    bits: std::sync::atomic::AtomicU64,
+    dicts: std::sync::atomic::AtomicPtr<std::sync::Arc<[super::traits::DictSrc]>>,
+}
 
 /// The arguments whose result conversion a cell holds; past them a result is taken as it is.
 const WRAPPED: usize = 20;
@@ -237,12 +243,12 @@ impl Cell {
     pub fn new() -> Cell {
         const CHUNK: usize = 1024;
         thread_local! {
-            static FREE: std::cell::Cell<&'static [std::sync::atomic::AtomicU64]> = const { std::cell::Cell::new(&[]) };
+            static FREE: std::cell::Cell<&'static [CellData]> = const { std::cell::Cell::new(&[]) };
         }
         FREE.with(|f| {
             let mut free = f.get();
             if free.is_empty() {
-                free = Box::leak((0..CHUNK).map(|_| std::sync::atomic::AtomicU64::new(0)).collect::<Box<[_]>>());
+                free = Box::leak((0..CHUNK).map(|_| CellData { bits: std::sync::atomic::AtomicU64::new(0), dicts: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) }).collect::<Box<[_]>>());
             }
             let (c, rest) = free.split_first().unwrap();
             f.set(rest);
@@ -252,37 +258,63 @@ impl Cell {
 
     #[inline]
     pub fn feed(self) -> Feed {
-        Feed::of(self.0.load(std::sync::atomic::Ordering::Relaxed))
+        Feed::of(self.0.bits.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     pub fn set_feed(self, f: Feed) {
-        let v = self.0.load(std::sync::atomic::Ordering::Relaxed);
-        self.0.store(v & !7 | f as u64, std::sync::atomic::Ordering::Relaxed);
+        let v = self.0.bits.load(std::sync::atomic::Ordering::Relaxed);
+        self.0.bits.store(v & !7 | f as u64, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The reading of a `Choice` the check picked; its cell holds no feed.
     pub fn pick(self) -> Option<usize> {
-        (self.0.load(std::sync::atomic::Ordering::Relaxed) as usize).checked_sub(1)
+        (self.0.bits.load(std::sync::atomic::Ordering::Relaxed) as usize).checked_sub(1)
     }
 
     pub fn set_pick(self, k: usize) {
-        self.0.store(k as u64 + 1, std::sync::atomic::Ordering::Relaxed);
+        self.0.bits.store(k as u64 + 1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// How the result of argument `i` is made the list its parameter takes.
     #[inline]
     pub fn wrap(self, i: usize) -> Feed {
         match i < WRAPPED {
-            true => Feed::of(self.0.load(std::sync::atomic::Ordering::Relaxed) >> (3 + 3 * i)),
+            true => Feed::of(self.0.bits.load(std::sync::atomic::Ordering::Relaxed) >> (3 + 3 * i)),
             false => Feed::Whole,
         }
     }
 
     pub fn set_wrap(self, i: usize, f: Feed) {
         if i < WRAPPED {
-            let v = self.0.load(std::sync::atomic::Ordering::Relaxed);
-            self.0.store(v & !(7 << (3 + 3 * i)) | (f as u64) << (3 + 3 * i), std::sync::atomic::Ordering::Relaxed);
+            let v = self.0.bits.load(std::sync::atomic::Ordering::Relaxed);
+            self.0.bits.store(v & !(7 << (3 + 3 * i)) | (f as u64) << (3 + 3 * i), std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// The dictionaries a call passes, one for each constraint of the function it calls.
+    #[inline]
+    pub fn dicts(self) -> Option<&'static std::sync::Arc<[super::traits::DictSrc]>> {
+        let p = self.0.dicts.load(std::sync::atomic::Ordering::Acquire);
+        // SAFETY: a non-null pointer is one `set_dicts` leaked, never freed.
+        unsafe { p.as_ref() }
+    }
+
+    /// Whether `o` is this cell.
+    pub fn same(self, o: Cell) -> bool {
+        std::ptr::eq(self.0, o.0)
+    }
+
+    /// Writes the dictionaries the check gives the call, once.
+    pub fn set_dicts(self, d: std::sync::Arc<[super::traits::DictSrc]>) {
+        if self.dicts().is_none() {
+            let p = Box::leak(Box::new(d));
+            let _ = self.0.dicts.compare_exchange(std::ptr::null_mut(), p, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire);
+        }
+    }
+
+    /// Whether the dictionaries a call passes come from those of the run it is in.
+    pub fn reads_dicts(self) -> bool {
+        self.dicts().is_some_and(|ds| ds.iter().any(super::traits::DictSrc::reads_run))
     }
 }
 

@@ -118,6 +118,9 @@ impl Compiled {
     /// a function of a group read together (`forms`).
     fn define(&mut self, mut d: Definition, declared: bool, defs: &mut Defs, lets: &mut Lets) -> Result<std::sync::Arc<Def>, String> {
         lets.notes.extend(d.notes.iter().cloned());
+        let obs = std::mem::take(&mut d.obs);
+        let before = d.before.take();
+        let owner = (!obs.is_empty() || before.is_some()).then(|| std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.input.as_deref()).collect::<Vec<_>>().join(" "));
         let head = std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).collect::<Vec<_>>().join(" ");
         let inline = d.kind == DefKind::Inline;
         let name = full(&d.module, &d.name);
@@ -126,6 +129,10 @@ impl Compiled {
         let body = std::sync::Arc::new(d.value.clone().map_or(pipe, |v| Pipe::app("filter", vec![v])));
         let slot = earlier.as_ref().and_then(|e| e.slot).or_else(|| lets.reserve(&name));
         let def = std::sync::Arc::new(Def::of(&d, body, Some(slot.unwrap_or(self.defs.len()))));
+        if let Some(head) = owner {
+            let before = before.map(|(w, s)| (w, s, def.sig.clone()));
+            lets.owners.push(super::traits::Owner { what: format!("def ({head})"), wheres: d.wheres.clone(), obs, before });
+        }
         if let Some(e) = earlier.as_ref().filter(|_| !declared) {
             let (was, now) = (sig_of(e), sig_of(&def));
             if !was.same_shape(&now) {
@@ -215,6 +222,14 @@ impl Compiled {
     /// The items of a program's text (`items_of`) applied in the order `order` gives: each
     /// after the items it uses. `lines` puts the line number before an error.
     pub(crate) fn apply_source(&mut self, text: &str, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
+        let outer = (std::mem::take(&mut lets.owners), std::mem::take(&mut lets.impls));
+        let r = self.apply_items(text, defs, lets, lines);
+        let (owners, impls) = (std::mem::replace(&mut lets.owners, outer.0), std::mem::replace(&mut lets.impls, outer.1));
+        r?;
+        super::names::checked(|| super::traits::solve(&owners, &impls))
+    }
+
+    fn apply_items(&mut self, text: &str, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
         let items = items_of(text)?;
         let lexed: Vec<Lexed> = items.iter().map(|(_, s)| lex(s)).collect();
         let at = |k: usize, e: String| if lines { format!("line {}: {e}", items[k].0) } else { e };
@@ -255,6 +270,8 @@ impl Compiled {
             Some("foreign") => return Err(NO_FOREIGN.into()),
             Some("def" | "extern") => return self.form(item, toks, defs, lets),
             Some("type") => return super::sums::item(item, defs),
+            Some("trait") => return super::traits::trait_item(item, defs),
+            Some("impl") => return self.impl_item(item, defs, lets),
             _ => {}
         }
         let default = lets.in_library();
@@ -283,6 +300,17 @@ impl Compiled {
         let r = self.assign_top(&f, val, default, &lets.top, defs, &mut used).map_err(|e| format!("{item}: {e}"));
         lets.used.extend(used);
         r
+    }
+
+    /// `(impl ...)`: the implementation, its methods' definitions held in the program.
+    fn impl_item(&mut self, item: &str, defs: &Defs, lets: &mut Lets) -> Result<(), String> {
+        let r = super::traits::impl_item(item, defs, self.defs.len(), lets.registered(), &mut lets.used)?;
+        for (d, o) in r.defs {
+            self.defs.push(d);
+            lets.owners.push(o);
+        }
+        lets.impls.push(r.imp);
+        Ok(())
     }
 
     /// A statement: its steps join the program's.
@@ -555,8 +583,10 @@ enum Defines {
     Global(String),
     /// `(import ...)`.
     Import,
-    /// `(type ...)`, which the items after it may use.
+    /// `(type ...)` or `(trait ...)`, which the items after it may use.
     Type,
+    /// `(impl ...)`, whose methods' bodies use functions as a `def`'s body does.
+    Impl,
     /// A statement, or an item that does not read.
     Other,
 }
@@ -584,8 +614,10 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
         let mut own_params = Vec::new();
         let (kind, start) = if item.starts_with("(import") {
             (Defines::Import, 0)
-        } else if item.starts_with("(type") {
+        } else if item.starts_with("(type") || item.starts_with("(trait") {
             (Defines::Type, 0)
+        } else if item.starts_with("(impl") {
+            (Defines::Impl, 0)
         } else if item.starts_with("(def") {
             match super::reader::head_at(toks, item).and_then(|(h, at)| super::names::defined(&h.name).ok().map(|f| (h.kind, h.params, f, at))) {
                 Some((kind, ps, f, at)) => {
@@ -637,7 +669,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
     let mut import: Option<usize> = None;
     let mut types: Vec<usize> = Vec::new();
     for k in 0..n {
-        let body = matches!(kinds[k], Defines::Function(_) | Defines::Inline(_));
+        let body = matches!(kinds[k], Defines::Function(_) | Defines::Inline(_) | Defines::Impl);
         deps[k].extend(types.iter().copied());
         if kinds[k] == Defines::Type {
             deps[k].extend(import);
@@ -798,6 +830,10 @@ pub(crate) struct Lets {
     pub(crate) imported: Vec<String>,
     /// The places in the program kept for the functions the source read defines, by full name.
     pub(crate) reserved: Vec<(String, usize)>,
+    /// The functions and implementations of the source read whose constraints it settles once
+    /// read (`traits::solve`).
+    pub(crate) owners: Vec<super::traits::Owner>,
+    pub(crate) impls: Vec<std::sync::Arc<super::traits::ImplDef>>,
 }
 
 /// A source being imported.

@@ -1807,6 +1807,10 @@ impl<'a> Elab<'a> {
         let defs = self.defs;
         let d = &defs[n];
         let sig = self.sig_named(n);
+        let shown = match d.def.as_ref().map(|f| f.wheres.get()).filter(|w| !w.is_empty()) {
+            Some(wheres) => std::borrow::Cow::Owned(Sig { wheres, ..sig.clone() }),
+            None => std::borrow::Cow::Borrowed(sig),
+        };
         if sig.gives_nothing() {
             let all: Vec<Param> = sig.params.iter().chain(&sig.last).cloned().collect();
             let mut view = def_sig(n, &all[..(c.items.len() - c.k).min(all.len())]);
@@ -1831,13 +1835,13 @@ impl<'a> Elab<'a> {
         }
         let takes_input = d.input.is_some() || d.def.as_ref().is_some_and(|d| d.input.is_some());
         if d.params.is_empty() && !self.last_next(c, takes_input) {
-            return Err(format!("{n} takes {}: {sig}", sig.arity()));
+            return Err(format!("{n} takes {}: {shown}", sig.arity()));
         }
         let reading = &d.reading;
         self.open_args = d.def.is_some().then_some(true);
         let args = match d.params.is_empty() && takes_input {
             true => Vec::new(),
-            false => self.args(reading, c).map_err(|e| e.replace(&reading.to_string(), &sig.to_string()).replace(&format!("{n} takes {}", reading.arity()), &format!("{n} takes {}", sig.arity())))?,
+            false => self.args(reading, c).map_err(|e| e.replace(&reading.to_string(), &shown.to_string()).replace(&format!("{n} takes {}", reading.arity()), &format!("{n} takes {}", sig.arity())))?,
         };
         self.open_args = None;
         let mut args = args;
@@ -1862,7 +1866,7 @@ impl<'a> Elab<'a> {
         let step = d.def.as_ref().is_none_or(|d| d.step());
         match input {
             Some(i) if step => Ok(written_last(i, call)),
-            Some(_) => Err(format!("{n} takes {}: {sig}", sig.arity())),
+            Some(_) => Err(format!("{n} takes {}: {shown}", sig.arity())),
             None => Ok(call),
         }
     }

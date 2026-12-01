@@ -50,6 +50,69 @@ pub(crate) struct Extern {
     pub(crate) name: String,
     pub(crate) params: Vec<(String, String, bool)>,
     pub(crate) result: Option<String>,
+    /// The constraints after `where`: each letter and the trait names it needs.
+    pub(crate) wheres: Vec<(String, Vec<String>)>,
+}
+
+/// A method of a `trait` item as written.
+pub(crate) struct MethodDecl {
+    pub(crate) attrs: Vec<String>,
+    pub(crate) name: String,
+    pub(crate) params: Vec<(String, String, bool)>,
+    pub(crate) result: Option<String>,
+}
+
+/// The `trait` item `toks` hold, `(trait (NAME a) METHOD ...)`: its name, its parameters as
+/// written and its methods.
+pub(crate) fn trait_item(toks: &[Tok]) -> Result<(String, Vec<String>, Vec<MethodDecl>), String> {
+    let mut r = Reader { toks, at: 0 };
+    let bad = |r: &Reader| format!("expected (trait (NAME a) (METHOD PARAM:TYPE ...) RESULT ...), found {}", r.found());
+    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "trait") || r.next() != Some(Tok::Open) {
+        return Err(bad(&r));
+    }
+    let name = r.name("a trait name after (trait (")?;
+    let mut params = Vec::new();
+    while r.peek() != Some(&Tok::Close) {
+        params.push(r.name(&format!("a letter or ) in (trait ({name} ...)"))?);
+    }
+    r.at += 1;
+    let mut methods = Vec::new();
+    while r.peek() != Some(&Tok::Close) {
+        let mut attrs = Vec::new();
+        while r.peek() == Some(&Tok::At) {
+            r.at += 1;
+            attrs.push(r.name("an attribute after @")?);
+        }
+        let (name, params) = r.signature("(trait")?;
+        let result = match r.peek() {
+            Some(Tok::Close | Tok::At) | None => None,
+            _ => Some(r.type_text()?),
+        };
+        methods.push(MethodDecl { attrs, name, params, result });
+    }
+    r.at += 1;
+    r.end()?;
+    if methods.is_empty() {
+        return Err(format!("trait {name} has no methods: write (trait ({name} a) (METHOD PARAM:TYPE ...) RESULT)"));
+    }
+    Ok((name, params, methods))
+}
+
+/// The head of the `impl` item `toks` hold, `(impl (TRAIT TYPE) ...)`: the trait's name and the
+/// type as written.
+pub(crate) fn impl_head(toks: &[Tok]) -> Result<(String, String), String> {
+    let mut r = Reader { toks, at: 0 };
+    let bad = |r: &Reader| format!("expected (impl (TRAIT TYPE) (def ...) ...), found {}", r.found());
+    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "impl") || r.next() != Some(Tok::Open) {
+        return Err(bad(&r));
+    }
+    let name = r.name("a trait name after (impl (")?;
+    let mut ty = r.type_atom("a type after the trait")?;
+    while !matches!(r.peek(), Some(Tok::Close) | None) {
+        ty = format!("{ty} {}", r.type_atom("a type")?);
+    }
+    r.expect(Tok::Close, ") after the type of the impl")?;
+    Ok((name, ty))
 }
 
 /// The `extern` declaration `toks` hold.
@@ -365,6 +428,7 @@ impl<'t> Reader<'t> {
         let node = match self.toks.get(self.at) {
             Some(Tok::Num(n)) => Node::Num(*n),
             Some(Tok::Str(s)) => Node::Str(s),
+            Some(Tok::Name(n)) if n == "where" => return Err("a program writes no constraints: the check gives them".into()),
             Some(Tok::Name(n)) => Node::Name(n),
             Some(Tok::Open) => return self.paren(),
             _ => return Err(format!("expected an expression, found {}", self.found())),
@@ -479,11 +543,42 @@ impl<'t> Reader<'t> {
         if self.peek() != Some(&Tok::Open) {
             return Err(bad(self));
         }
-        self.at += 1;
+        let (name, params) = self.signature("(extern")?;
+        let result = match self.peek() {
+            Some(Tok::Close) => None,
+            Some(Tok::Name(w)) if w == "where" => None,
+            _ => Some(self.type_text()?),
+        };
+        let mut wheres: Vec<(String, Vec<String>)> = Vec::new();
+        if matches!(self.peek(), Some(Tok::Name(w)) if w == "where") {
+            self.at += 1;
+            loop {
+                let v = self.name("a letter after where")?;
+                self.expect(Tok::Colon, &format!(": after {v}"))?;
+                let mut ts = vec![self.name(&format!("a trait after {v}:"))?];
+                while self.peek() == Some(&Tok::Arith('+')) {
+                    self.at += 1;
+                    ts.push(self.name("a trait after +")?);
+                }
+                wheres.push((v, ts));
+                if self.peek() != Some(&Tok::Comma) {
+                    break;
+                }
+                self.at += 1;
+            }
+        }
+        self.expect(Tok::Close, &format!(") after the declaration of {name}"))?;
+        self.end()?;
+        Ok(Extern { attrs, name, params, result, wheres })
+    }
+
+    /// `( NAME PARAM:TYPE[...] ... )`, the name an operator's symbol where it is one.
+    fn signature(&mut self, after: &str) -> Result<(String, Vec<(String, String, bool)>), String> {
+        self.expect(Tok::Open, &format!("( of a signature after {after}"))?;
         let name = match self.next() {
             Some(Tok::Name(n)) => n,
             Some(t @ (Tok::Arith(_) | Tok::Cmp(_) | Tok::And | Tok::Or | Tok::Not)) => show_tok(Some(&t)),
-            t => return Err(format!("expected a name after (extern (, found {}", show_tok(t.as_ref()))),
+            t => return Err(format!("expected a name after {after} (, found {}", show_tok(t.as_ref()))),
         };
         let mut params = Vec::new();
         while self.peek() != Some(&Tok::Close) {
@@ -495,13 +590,7 @@ impl<'t> Reader<'t> {
             params.push((n, t, many));
         }
         self.at += 1;
-        let result = match self.peek() {
-            Some(Tok::Close) => None,
-            _ => Some(self.type_text()?),
-        };
-        self.expect(Tok::Close, &format!(") after the declaration of {name}"))?;
-        self.end()?;
-        Ok(Extern { attrs, name, params, result })
+        Ok((name, params))
     }
 
     fn head(&mut self, s: &str, typed: bool) -> Result<Head, String> {
@@ -702,7 +791,7 @@ mod tests {
         let mut last = std::collections::BTreeMap::new();
         let mut tops = Vec::new();
         for (_, it) in items_of(text).unwrap() {
-            if it.starts_with("(extern") || it.starts_with("(foreign") || it.starts_with("(type") {
+            if it.starts_with("(extern") || it.starts_with("(foreign") || it.starts_with("(type") || it.starts_with("(trait") || it.starts_with("(impl") {
                 continue;
             }
             let toks = lex(&it).unwrap();

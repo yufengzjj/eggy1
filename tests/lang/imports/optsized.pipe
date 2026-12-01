@@ -1,0 +1,4 @@
+# An alias of the same structure as other modules' opt, and its size.
+(import "sized.pipe")
+(type (opt a) <none | some: a>)
+(impl (sized (opt a)) (def (size_of x) x | (case (some v) (size_of v) + 1 none 0)))
