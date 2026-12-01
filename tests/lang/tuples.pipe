@@ -332,6 +332,76 @@ s | (tuple.index 1)
 # expect error: def (f t): (tuple.index 1 t) reads a tuple whose positions nothing tells: write t:TYPE, as in t:(num, num)
 
 # ---
+# tuple.index reads the result of a function of its own group: the check of the whole group
+# tells the tuple's positions, whichever def is written first.
+(def (f2 n:num) (if (n > 0) (n, (g2 (n - 1))) (n, 0) n))
+(def (g2 n:num) (tuple.index 0 (f2 n)))
+(print f2 g2)
+(g2 1)
+
+# expect stderr: (f2 n:num) (num, num) (g2 n:num) num
+# expect value: 1
+
+# ---
+(def (g2 n:num) (tuple.index 0 (f2 n)))
+(def (f2 n:num) (if (n > 0) (n, (g2 (n - 1))) (n, 0) n))
+(print f2 g2)
+(g2 1)
+
+# expect stderr: (f2 n:num) (num, num) (g2 n:num) num
+# expect value: 1
+
+# ---
+# A tuple given on through two functions of the group is read by a third.
+(def (a1 n:num) (if (n > 0) (a2 (n - 1)) (n, (b1 n)) n))
+(def (a2 n:num) (a1 n))
+(def (b1 n:num) (if (n > 0) (tuple.index 0 (a2 (n - 1))) 7 n))
+(print a1 a2 b1)
+(b1 3) + (tuple.index 1 (a1 2))
+
+# expect stderr: (a1 n:num) (num, num) (a2 n:num) (num, num) (b1 n:num) num
+# expect value: 7
+
+# ---
+# A body starting with a call that lacks its last parameter gives a function value, which
+# tuple.index does not read.
+(def (f2 n:num) (if (n > 0) (n, (g2 (n - 1))) (n, 0)))
+(def (g2 n:num) (tuple.index 0 (f2 n)))
+(g2 1)
+
+# expect error: def (g2 n): tuple.index takes a tuple: (tuple.index i t); (f2 n) is a->(num, num)
+
+# ---
+# (a, b) = t makes t a tuple of as many positions as names; the types written and the uses tell
+# the positions, and those nothing tells are type variables.
+(import "mba")
+(def (f fs t) (h:term->num, k) = fs | (h t) + k)
+(def (g fs) (t, h:term->num) = fs | (h t))
+(def (sw fs) (a, b) = fs | (b, a))
+(print f g sw)
+(print (g ((parse "x"), size)) (sw (1, "a")))
+(f (size, 2) (parse "x + y"))
+
+# expect stderr: (f fs:(term->num, num) t:term) num (g fs:(term, term->num)) num (sw fs:(a, b)) (b, a)
+# expect stderr: 1 (a, 1)
+# expect value: 5
+
+# ---
+(def (f fs) (h:term->num, k) = fs | k)
+(print f)
+(f (size, 2))
+
+# expect stderr: (f fs:(term->num, a)) a
+# expect warning: f: function variable h is bound and never read
+# expect value: 2
+
+# ---
+# The positions (a, b) = t binds are all t has.
+(def (f fs) (a, b) = fs | (tuple.index 2 fs))
+
+# expect error: def (f fs): (tuple.index 2 fs) is out of range: (a, b) has positions 0 to 1
+
+# ---
 # The value a tuple's positions read is of the type the check gives it.
 (import "mba")
 (def (fs t) t | (size, 1))

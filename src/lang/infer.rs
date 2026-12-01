@@ -167,11 +167,10 @@ pub(crate) enum Form<'a> {
     Unpack(&'a [super::ast::Slot]),
 }
 
-/// A use of the value `of`, of type `ty`, as a tuple of `arity` positions (any number for
-/// `None`), each of `takes` done once the type is known.
+/// A use of the value `of`, of type `ty`, as a tuple, each of `takes` done once the type is
+/// known.
 pub(crate) struct TupleUse<'a> {
     pub(crate) ty: Ty,
-    pub(crate) arity: Option<usize>,
     pub(crate) takes: Vec<(usize, Take)>,
     pub(crate) form: Form<'a>,
     pub(crate) of: &'a super::ast::Pipe,
@@ -839,7 +838,12 @@ impl<'a> Infer<'a> {
     }
 
     /// The use `u` of a value as a tuple: done now where its type is known, else once it is.
+    /// Unpacking makes it a tuple of as many positions as names.
     pub(crate) fn tuple_use(&mut self, u: TupleUse<'a>) -> Result<(), String> {
+        if let (Ty::Var(_), Form::Unpack(slots)) = (self.top(&u.ty), &u.form) {
+            let ts = slots.iter().map(|_| self.fresh()).collect();
+            self.unify(&u.ty, &Ty::Tuple(ts));
+        }
         match self.top(&u.ty) {
             Ty::Var(_) => {
                 self.tuples.push(u);
@@ -861,11 +865,11 @@ impl<'a> Infer<'a> {
                 }
             });
         };
-        if let (Some(n), Form::Unpack(_)) = (u.arity, &u.form)
-            && n != ts.len()
+        if let Form::Unpack(slots) = &u.form
+            && slots.len() != ts.len()
         {
             let of = u.of_shown();
-            return Err(format!("{} = {of} binds {n} names, but {of} is {}, which has {} positions", u.shown(None), self.zonk(&t), ts.len()));
+            return Err(format!("{} = {of} binds {} names, but {of} is {}, which has {} positions", u.shown(None), slots.len(), self.zonk(&t), ts.len()));
         }
         for (i, take) in &u.takes {
             let Some(p) = ts.get(*i) else {
@@ -904,14 +908,10 @@ impl<'a> Infer<'a> {
             if matches!(self.top(&self.tuples[i].ty), Ty::Var(_)) {
                 if all {
                     let u = &self.tuples[i];
-                    let form = match &u.form {
-                        Form::Index(_) => u.shown(None),
-                        Form::Unpack(_) => format!("{} = {}", u.shown(None), u.of_shown()),
-                    };
                     let at = self.resolve(&u.ty);
                     let param = self.params.iter().position(|t| self.resolve(t) == at).map(|k| &self.names[k]);
                     let write = param.map_or_else(|| "write the type of the value it reads".to_string(), |n| format!("write {n}:TYPE, as in {n}:(num, num)"));
-                    return Err(format!("{form} reads a tuple whose positions nothing tells: {write}"));
+                    return Err(format!("{} reads a tuple whose positions nothing tells: {write}", u.shown(None)));
                 }
                 i += 1;
                 continue;
@@ -1017,15 +1017,20 @@ impl<'a> Infer<'a> {
     /// waiting step gives are made the ones their functions take there (`assumed`), all of a
     /// round before any of its junctions is decided, then the junctions they decide, and the
     /// rest are decided by the types that gives. So the order junctions were made in does not
-    /// count; a type that cannot be both is an error asking for it to be written.
+    /// count; a type that cannot be both is an error asking for it to be written. A use of a
+    /// tuple whose type nothing tells is an error.
     pub(crate) fn finish(&mut self) -> Result<(), String> {
+        self.decide_all()?;
+        self.tuples_known(true)
+    }
+
+    /// `finish`, the uses of tuples whose types are unknown left to wait: for the bodies of a
+    /// group, whose results are joined to their calls after.
+    pub(crate) fn decide_all(&mut self) -> Result<(), String> {
         self.choose().map_err(|(_, e)| e)?;
         loop {
             self.settle()?;
             if self.waiting.is_empty() {
-                if !self.tuples.is_empty() {
-                    return self.tuples_known(true);
-                }
                 if self.rebinds.is_empty() {
                     self.equate(true)?;
                     return self.no_fn_values();

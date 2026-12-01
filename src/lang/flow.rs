@@ -215,7 +215,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
                     _ => {}
                 }
             }
-            cx.tuple_use(TupleUse { ty: t, arity: Some(slots.len()), takes, form: Form::Unpack(slots), of: e })?;
+            cx.tuple_use(TupleUse { ty: t, takes, form: Form::Unpack(slots), of: e })?;
             Ok(input.clone())
         }
         Pipe::Var(Slot::Local(n, Holds::Value)) => match param_value(cx, n)? {
@@ -1174,7 +1174,7 @@ fn fn_position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty) -> Result<(), String
 fn index<'a>(cx: &mut Infer<'a>, t: &'a Pipe, i: usize, input: &Ty) -> Result<Ty, String> {
     let tt = step(cx, t, input)?;
     let out = cx.fresh();
-    cx.tuple_use(TupleUse { ty: tt, arity: None, takes: vec![(i, Take::Same(out.clone()))], form: Form::Index(i), of: t })?;
+    cx.tuple_use(TupleUse { ty: tt, takes: vec![(i, Take::Same(out.clone()))], form: Form::Index(i), of: t })?;
     Ok(out)
 }
 
@@ -1315,7 +1315,7 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
     }
     let what = |e: String| format!("{}: {e}", group.iter().map(|d| d.what).collect::<Vec<_>>().join(", "));
     cx.choose().map_err(|(k, e)| format!("{}: {e}", group[k].what))?;
-    cx.finish().map_err(what)?;
+    cx.decide_all().map_err(what)?;
     for (k, (d, (_, _, input, result))) in group.iter().zip(&mut parts).enumerate() {
         // A result only a call of itself gives is what it takes.
         if d.result.is_none() && matches!((cx.resolve(&gives[k]), cx.resolve(result)), (Ty::Var(a), Ty::Var(b)) if a == b) {
