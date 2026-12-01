@@ -2,7 +2,8 @@
 
 use crate::eval::{Term, parse, show, size};
 use crate::lang::Value;
-use crate::lang::value::{Foreign, Obj};
+use crate::lang::rep::{Rep, RepRef};
+use crate::lang::value::Foreign;
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -95,22 +96,22 @@ impl Foreign for Cand {
 
 impl Cand {
     pub fn new(text: &str, origin: &'static str, ty: TermType) -> Value {
-        element(Cand { forms: Rc::new(Forms { text: OnceCell::from(text.to_string()), ..Default::default() }), origin, ty })
+        Cand { forms: Rc::new(Forms { text: OnceCell::from(text.to_string()), ..Default::default() }), origin, ty }.into_value()
     }
 
     pub(crate) fn named(tree: Term, origin: &'static str, ty: TermType) -> Value {
-        element(Cand { forms: Rc::new(Forms { tree: OnceCell::from(tree), ..Default::default() }), origin, ty })
+        Cand { forms: Rc::new(Forms { tree: OnceCell::from(tree), ..Default::default() }), origin, ty }.into_value()
     }
 
     /// `tree` made from `from` by a pass.
     pub(crate) fn of(tree: Term, from: &Value) -> Value {
-        let from = of(from);
+        let from = Cand::from_ref(from);
         Cand::named(tree, from.origin, from.ty)
     }
 
     /// The same term with the origin `origin`.
     pub(crate) fn with_origin(&self, origin: &'static str) -> Value {
-        element(Cand { forms: self.forms.clone(), origin, ty: self.ty })
+        Cand { forms: self.forms.clone(), origin, ty: self.ty }.into_value()
     }
 
     /// The egglog text.
@@ -134,23 +135,9 @@ impl Cand {
     }
 }
 
-fn element(c: Cand) -> Value {
-    Value::Foreign(Obj::new(c))
-}
-
-/// The term an element is.
-#[inline]
-pub fn of(v: &Value) -> &Cand {
-    match v {
-        Value::Foreign(o) => o.get::<Cand>(),
-        _ => None,
-    }
-    .expect("a list holds terms")
-}
-
 /// The tree of the element `v`, taken without a copy where nothing else holds it.
 pub(crate) fn into_tree(v: Value) -> Term {
-    let c = of(&v).clone();
+    let c = Cand::from_ref(&v).clone();
     drop(v);
     c.into_tree()
 }

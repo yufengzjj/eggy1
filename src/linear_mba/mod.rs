@@ -599,7 +599,7 @@ pub(crate) fn memo(t: &T, w: &Ctx, f: &Fns) -> T {
     }
     let (name, p) = (f.name(), f.sub(0));
     let run = || stats::try_pass(name, t, || p.term(t, w));
-    let budget = crate::counter::of(f.counter());
+    let budget = f.counter();
     let Some(id) = p.id else {
         return if w.take_budget(budget) { run() } else { t.clone() };
     };
@@ -959,7 +959,7 @@ pub(crate) const TERM_PASSES: &[(&str, TermPass)] = &[
     ("clustered", |t, w, f| clustered(t, w, &f.lims(), f.sub(0), f.num(0))),
     ("peel", |t, w, f| peel(t, w, &f.lims(), f.sub(0))),
     ("peel_clustered", |t, w, f| peel(t, w, &f.lims(), f.sub(0))),
-    ("semi_linear", |t, w, f| semi_linear_pass(t, w, &f.lims(), f.sub(0), &f.nums(0), f.num(1), crate::counter::of(f.counter()))),
+    ("semi_linear", |t, w, f| semi_linear_pass(t, w, &f.lims(), f.sub(0), &f.nums(0), f.num(1), f.counter())),
     ("rebuild_values", |t, w, f| rebuild_values_pass(t, w, &f.lims())),
     ("common_multiple", |t, w, f| common_multiple_pass(t, w, &f.lims())),
     ("related_leaves", |t, w, f| related_leaves_pass(t, w, &f.lims())),

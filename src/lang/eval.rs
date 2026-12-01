@@ -527,7 +527,7 @@ impl<'a> Env<'a> {
         Ok(match t {
             Ty::Num => Value::Num(self.value(q, set)),
             Ty::Text => Value::Text(self.text_of(q, set)?),
-            Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_) => self.list_of(q, set),
+            Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) => self.list_of(q, set),
             Ty::Tuple(_) => self.tuple_value(q, set)?,
             _ => Value::Fn(self.closure_of(q)?),
         })

@@ -18,15 +18,31 @@ use std::sync::{Arc, LazyLock};
 /// that describes it; the other items are read with the module's definitions.
 pub fn parse(text: &str, module: &str) -> Result<Vec<Sig>, String> {
     let mut out: Vec<Sig> = Vec::new();
+    for (n, doc, decl) in declarations(text, "(extern")? {
+        let at = |e: String| format!("line {n}: {e}");
+        let mut sig = one(&decl).map_err(at)?;
+        sig.module = module.to_string();
+        sig.doc = doc.ok_or_else(|| at(format!("{} has no description: write one comment line right before it", sig.name)))?;
+        if out.iter().any(|s| s.name == sig.name) {
+            return Err(at(format!("{} is declared twice", sig.name)));
+        }
+        out.push(sig);
+    }
+    Ok(out)
+}
+
+/// The items of `text` that start with `head`, in order: the line each starts on, the comment
+/// line right before it, and its code on one line.
+pub(crate) fn declarations(text: &str, head: &str) -> Result<Vec<(usize, Option<String>, String)>, String> {
+    let mut out = Vec::new();
     let mut doc: Option<&str> = None;
     let mut decl = String::new();
     let mut decl_doc = None;
-    let (mut open, mut depth, mut is_extern) = (None, 0, false);
+    let (mut open, mut depth, mut wanted) = (None, 0, false);
     for (n, line) in text.lines().enumerate() {
-        let at = |e: String| format!("line {}: {e}", n + 1);
         let code = super::lexer::code_part(line).trim();
         if open.is_some() {
-            if is_extern {
+            if wanted {
                 decl += " ";
                 decl += code;
             }
@@ -35,9 +51,9 @@ pub fn parse(text: &str, module: &str) -> Result<Vec<Sig>, String> {
             continue;
         } else {
             open = Some(n);
-            is_extern = code.starts_with("(extern");
+            wanted = code.starts_with(head);
             decl_doc = doc.take();
-            if is_extern {
+            if wanted {
                 decl = code.to_string();
             }
         }
@@ -45,18 +61,11 @@ pub fn parse(text: &str, module: &str) -> Result<Vec<Sig>, String> {
         if depth > 0 {
             continue;
         }
-        (open, depth) = (None, 0);
-        if !is_extern {
-            continue;
+        let start = open.take().unwrap_or(n);
+        depth = 0;
+        if wanted {
+            out.push((start + 1, decl_doc.take().filter(|d| !d.is_empty()).map(str::to_string), std::mem::take(&mut decl)));
         }
-        let text = std::mem::take(&mut decl);
-        let mut sig = one(&text).map_err(at)?;
-        sig.module = module.to_string();
-        sig.doc = decl_doc.take().filter(|d| !d.is_empty()).map(str::to_string).ok_or_else(|| at(format!("{} has no description: write one comment line right before it", sig.name)))?;
-        if out.iter().any(|s| s.name == sig.name) {
-            return Err(at(format!("{} is declared twice", sig.name)));
-        }
-        out.push(sig);
     }
     if let Some(start) = open {
         let decl: Vec<&str> = text.lines().skip(start).map(|l| super::lexer::code_part(l).trim()).collect();
@@ -252,11 +261,6 @@ impl Impl {
     pub(crate) fn owned(f: impl Fn(&Args, &[Value], Value, &Env) -> Steps + Send + Sync + 'static) -> Impl {
         Impl::native(move |a, vs, i, env| f(a, vs, i.value(), env))
     }
-
-    /// `native` for code that gives a number.
-    pub(crate) fn num(f: impl Fn(&[Value], &Value, &Env) -> u64 + Send + Sync + 'static) -> Impl {
-        Impl::native(move |_, vs, i, env| Ok(Value::Num(f(vs, i.get(), env))))
-    }
 }
 
 /// The operators: `+ - * /` (`arith`), the comparisons, `!`, and `&&`, `||`, which
@@ -375,21 +379,18 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
             run_arg(a, i, x, env)
         })),
         ("pipe.id", Impl::owned(|_, _, x, _| Ok(x))),
-        ("pipe.same", Impl::num(|vs, x, _| (!matches!(vs[0], Value::None) && vs[0].same(x)) as u64)),
+        ("pipe.same", Impl::of(|r: Option<&Value>, x: &Value| r.is_some_and(|r| r.same(x)))),
         ("pipe.else", Impl::owned(|_, vs, x, _| match x {
             Value::None => Ok(vs[0].clone()),
             x => Ok(x),
         })),
         ("list.filter", Impl::owned(|a, _, l, env| Ok(Value::List(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
-        ("list.empty", Impl::owned(|_, _, _, _| Ok(Value::List(Vec::new())))),
+        ("list.empty", Impl::of(Vec::<Value>::new)),
         ("list.distinct", Impl::owned(|_, _, l, _| Ok(Value::List(distinct(l.into_elems()))))),
         ("list.any", Impl::native(|a, _, l, env| Ok(Value::Num(l.get().elems().iter().any(|x| env.holds(&a[0], x)) as u64)))),
         ("list.all", Impl::native(|a, _, l, env| Ok(Value::Num((!l.get().elems().is_empty() && l.get().elems().iter().all(|x| env.holds(&a[0], x))) as u64)))),
-        ("list.index", Impl::native(|_, vs, l, _| {
-            let i = num_of(&vs[0]);
-            Ok(usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get().elems().get(i).cloned()).unwrap_or(Value::None))
-        })),
-        ("time.clock", Impl::num(|_, _, _| super::vars::epoch_ns() / 1_000_000)),
+        ("list.index", Impl::of(|i: u64, l: &[Value]| usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get(i).cloned()))),
+        ("time.clock", Impl::of(|| super::vars::epoch_ns() / 1_000_000)),
         ("io.assert", Impl::owned(assert)),
         ("io.print", Impl::owned(print)),
         ("num.+", op(Operator::Arith('+'))),
@@ -538,7 +539,7 @@ pub(crate) fn num_of(v: &Value) -> u64 {
 
 /// The value `v` of type `ty` as `print` writes it: a list as `[a, b, ...]`, an element as its
 /// type shows it, none as `none`, a function by its type, a tuple as `(a, b, ...)`.
-fn shown(v: &Value, ty: Option<&Ty>) -> String {
+pub(crate) fn shown(v: &Value, ty: Option<&Ty>) -> String {
     match v {
         Value::Num(INF) => "inf".into(),
         Value::Num(n) => n.to_string(),

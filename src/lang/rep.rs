@@ -1,0 +1,364 @@
+//! How the core holds values and how Rust code reads and makes them: the carriers, `Rep` for
+//! the Rust types of a carrier, and the adapters that make a plain Rust function a built-in
+//! (`Impl::of`, `Impl::of_env`), reading each argument as the type of its parameter.
+
+use super::builtins::Impl;
+use super::error::Error;
+use super::eval::{Env, Value};
+use super::value::{Foreign, Obj};
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// How the core holds a value: a machine word (`Value::Num`), a text (`Value::Text`), a list of
+/// values (`Value::List`) or an opaque object of the host (`Value::Foreign`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carrier {
+    Word,
+    Str,
+    Seq,
+    Obj,
+}
+
+impl Carrier {
+    const NAMES: [(Carrier, &'static str, &'static str); 4] = [(Carrier::Word, "word", "num"), (Carrier::Str, "str", "text"), (Carrier::Seq, "seq", "[X]"), (Carrier::Obj, "obj", "")];
+
+    pub fn name(self) -> &'static str {
+        Carrier::NAMES.iter().find(|(c, ..)| *c == self).unwrap().1
+    }
+
+    /// The type of the core that it holds, empty for `Obj`.
+    pub fn core_type(self) -> &'static str {
+        Carrier::NAMES.iter().find(|(c, ..)| *c == self).unwrap().2
+    }
+
+    pub fn named(n: &str) -> Option<Carrier> {
+        Carrier::NAMES.iter().find(|(_, m, _)| *m == n).map(|(c, ..)| *c)
+    }
+}
+
+/// A Rust type whose values a carrier holds. `from_value` does not fail: the check gives every
+/// argument the type of its parameter.
+pub trait Rep: Sized {
+    const CARRIER: Carrier;
+    fn from_value(v: &Value) -> Self;
+    fn into_value(self) -> Value;
+}
+
+/// The number a value of type `num` holds.
+#[inline]
+fn word(v: &Value) -> u64 {
+    match v {
+        Value::Num(n) => *n,
+        _ => unreachable!("a number, which the check gives"),
+    }
+}
+
+impl Rep for u64 {
+    const CARRIER: Carrier = Carrier::Word;
+    #[inline]
+    fn from_value(v: &Value) -> u64 {
+        word(v)
+    }
+    #[inline]
+    fn into_value(self) -> Value {
+        Value::Num(self)
+    }
+}
+
+impl Rep for usize {
+    const CARRIER: Carrier = Carrier::Word;
+    #[inline]
+    fn from_value(v: &Value) -> usize {
+        usize::try_from(word(v)).unwrap_or(usize::MAX)
+    }
+    #[inline]
+    fn into_value(self) -> Value {
+        Value::Num(self as u64)
+    }
+}
+
+/// `inf` and numbers past `u32::MAX` are `u32::MAX`.
+impl Rep for u32 {
+    const CARRIER: Carrier = Carrier::Word;
+    #[inline]
+    fn from_value(v: &Value) -> u32 {
+        u32::try_from(word(v)).unwrap_or(u32::MAX)
+    }
+    #[inline]
+    fn into_value(self) -> Value {
+        Value::Num(self as u64)
+    }
+}
+
+/// A condition: 1 and 0.
+impl Rep for bool {
+    const CARRIER: Carrier = Carrier::Word;
+    #[inline]
+    fn from_value(v: &Value) -> bool {
+        word(v) != 0
+    }
+    #[inline]
+    fn into_value(self) -> Value {
+        Value::Num(self as u64)
+    }
+}
+
+impl Rep for Arc<str> {
+    const CARRIER: Carrier = Carrier::Str;
+    #[inline]
+    fn from_value(v: &Value) -> Arc<str> {
+        match v {
+            Value::Text(t) => t.clone(),
+            _ => unreachable!("a text, which the check gives"),
+        }
+    }
+    #[inline]
+    fn into_value(self) -> Value {
+        Value::Text(self)
+    }
+}
+
+impl Rep for String {
+    const CARRIER: Carrier = Carrier::Str;
+    fn from_value(v: &Value) -> String {
+        str::from_ref(v).to_string()
+    }
+    fn into_value(self) -> Value {
+        Value::Text(self.into())
+    }
+}
+
+impl<T: Rep> Rep for Vec<T> {
+    const CARRIER: Carrier = Carrier::Seq;
+    fn from_value(v: &Value) -> Vec<T> {
+        v.elems().iter().map(T::from_value).collect()
+    }
+    fn into_value(self) -> Value {
+        Value::List(self.into_iter().map(T::into_value).collect())
+    }
+}
+
+impl<T: Foreign + Clone> Rep for T {
+    const CARRIER: Carrier = Carrier::Obj;
+    #[inline]
+    fn from_value(v: &Value) -> T {
+        T::from_ref(v).clone()
+    }
+    #[inline]
+    fn into_value(self) -> Value {
+        Value::Foreign(Obj::new(self))
+    }
+}
+
+/// A type whose values a function reads in place: a foreign object, a text, the elements of a
+/// list, any value.
+pub trait RepRef {
+    fn from_ref(v: &Value) -> &Self;
+}
+
+impl<T: Foreign> RepRef for T {
+    #[inline]
+    fn from_ref(v: &Value) -> &T {
+        match v {
+            Value::Foreign(o) => o.get::<T>(),
+            _ => None,
+        }
+        .unwrap_or_else(|| unreachable!("a value of type {}, which the check gives", T::NAME))
+    }
+}
+
+impl RepRef for str {
+    #[inline]
+    fn from_ref(v: &Value) -> &str {
+        match v {
+            Value::Text(t) => t,
+            _ => unreachable!("a text, which the check gives"),
+        }
+    }
+}
+
+/// The elements of a list; a list's element given alone is a list of it.
+impl RepRef for [Value] {
+    #[inline]
+    fn from_ref(v: &Value) -> &[Value] {
+        v.elems()
+    }
+}
+
+impl RepRef for Value {
+    #[inline]
+    fn from_ref(v: &Value) -> &Value {
+        v
+    }
+}
+
+/// The type of a parameter of a built-in written as a Rust function: `Of<'a>` is what the
+/// function takes, read from a value that lives for `'a`.
+pub trait Arg {
+    type Of<'a>;
+    fn arg(v: &Value) -> Self::Of<'_>;
+}
+
+impl<T: RepRef + ?Sized + 'static> Arg for &T {
+    type Of<'a> = &'a T;
+    #[inline]
+    fn arg(v: &Value) -> &T {
+        T::from_ref(v)
+    }
+}
+
+macro_rules! owned_args {
+    ($($t:ty),*) => {
+        $(impl Arg for $t {
+            type Of<'a> = $t;
+            #[inline]
+            fn arg(v: &Value) -> $t {
+                <$t as Rep>::from_value(v)
+            }
+        })*
+    };
+}
+
+owned_args!(u64, usize, u32, bool, Arc<str>, String);
+
+impl<T: Rep> Arg for Vec<T> {
+    type Of<'a> = Vec<T>;
+    fn arg(v: &Value) -> Vec<T> {
+        Vec::from_value(v)
+    }
+}
+
+/// `X?`: none or a value.
+impl<A: Arg> Arg for Option<A> {
+    type Of<'a> = Option<A::Of<'a>>;
+    #[inline]
+    fn arg(v: &Value) -> Option<A::Of<'_>> {
+        match v {
+            Value::None => None,
+            v => Some(A::arg(v)),
+        }
+    }
+}
+
+impl<A: Arg, B: Arg> Arg for (A, B) {
+    type Of<'a> = (A::Of<'a>, B::Of<'a>);
+    fn arg(v: &Value) -> (A::Of<'_>, B::Of<'_>) {
+        match v {
+            Value::Tuple(vs) => (A::arg(&vs[0]), B::arg(&vs[1])),
+            _ => unreachable!("a tuple, which the check gives"),
+        }
+    }
+}
+
+/// The result of a built-in written as a Rust function.
+pub trait Ret {
+    fn ret(self) -> Result<Value, Error>;
+}
+
+impl<T: Rep> Ret for T {
+    #[inline]
+    fn ret(self) -> Result<Value, Error> {
+        Ok(self.into_value())
+    }
+}
+
+impl Ret for Value {
+    #[inline]
+    fn ret(self) -> Result<Value, Error> {
+        Ok(self)
+    }
+}
+
+impl Ret for Vec<Value> {
+    #[inline]
+    fn ret(self) -> Result<Value, Error> {
+        Ok(Value::List(self))
+    }
+}
+
+/// `X?`: none or a value.
+impl<T: Ret> Ret for Option<T> {
+    #[inline]
+    fn ret(self) -> Result<Value, Error> {
+        self.map_or(Ok(Value::None), T::ret)
+    }
+}
+
+impl<A: Ret, B: Ret> Ret for (A, B) {
+    fn ret(self) -> Result<Value, Error> {
+        Ok(Value::Tuple(Rc::from([self.0.ret()?, self.1.ret()?])))
+    }
+}
+
+impl<T: Ret> Ret for Result<T, Error> {
+    #[inline]
+    fn ret(self) -> Result<Value, Error> {
+        self?.ret()
+    }
+}
+
+/// A Rust function that is a built-in without function parameters: its parameters in order,
+/// the last the declared last parameter. `M` is its signature, which tells the impls apart.
+pub(crate) trait Native<M> {
+    fn native(self) -> Impl;
+}
+
+/// `Native` for a function that also reads the run it is called in, its first parameter.
+pub(crate) trait NativeEnv<M> {
+    fn native(self) -> Impl;
+}
+
+macro_rules! natives {
+    ($($a:ident)* ; $($last:ident)?) => {
+        impl<F, $($a: Arg + 'static,)* $($last: Arg + 'static,)? R: Ret + 'static> Native<fn($($a,)* $($last)?) -> R> for F
+        where
+            F: Fn($($a,)* $($last)?) -> R + for<'x> Fn($($a::Of<'x>,)* $($last::Of<'x>)?) -> R + Send + Sync + 'static,
+        {
+            #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
+            fn native(self) -> Impl {
+                Impl::native(move |_, vs, last, _| {
+                    let mut k = 0;
+                    $(let $a = $a::arg(&vs[k]);
+                    k += 1;)*
+                    self($($a,)* $($last::arg(last.get()))?).ret()
+                })
+            }
+        }
+
+        impl<F, $($a: Arg + 'static,)* $($last: Arg + 'static,)? R: Ret + 'static> NativeEnv<fn($($a,)* $($last)?) -> R> for F
+        where
+            F: for<'e, 'p> Fn(&'e Env<'p>, $($a,)* $($last)?) -> R + for<'x, 'e, 'p> Fn(&'e Env<'p>, $($a::Of<'x>,)* $($last::Of<'x>)?) -> R + Send + Sync + 'static,
+        {
+            #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
+            fn native(self) -> Impl {
+                Impl::native(move |_, vs, last, env| {
+                    let mut k = 0;
+                    $(let $a = $a::arg(&vs[k]);
+                    k += 1;)*
+                    self(env, $($a,)* $($last::arg(last.get()))?).ret()
+                })
+            }
+        }
+    };
+}
+
+natives!(;);
+natives!(; L);
+natives!(A; L);
+natives!(A B; L);
+natives!(A B C; L);
+natives!(A B C D; L);
+natives!(A B C D E; L);
+
+impl Impl {
+    /// The built-in the Rust function `f` is: each argument read as its parameter's type, the
+    /// last from the value the call is given, the result made a value.
+    pub(crate) fn of<M>(f: impl Native<M>) -> Impl {
+        f.native()
+    }
+
+    /// `of` for a function that also reads the run it is called in.
+    pub(crate) fn of_env<M>(f: impl NativeEnv<M>) -> Impl {
+        f.native()
+    }
+}

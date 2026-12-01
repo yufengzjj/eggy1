@@ -1,19 +1,85 @@
 //! The types of the pipeline language and the signatures of functions: `Ty`, `Param`, `Sig`.
 
+use super::rep::Carrier;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
-/// A foreign type a library registers for its values (`host::ELEMENTS`), written by its name.
+/// A foreign type a registered source declares by an item `(foreign NAME CARRIER)` or
+/// `(foreign (NAME PARAM ...) CARRIER)`.
+#[derive(Debug)]
+pub struct ForeignType {
+    pub name: String,
+    pub params: Vec<String>,
+    pub carrier: Carrier,
+    pub module: &'static str,
+    pub doc: String,
+}
+
+impl ForeignType {
+    /// The item that declares it.
+    pub fn decl(&self) -> String {
+        format!("(foreign {} {})", self.written(), self.carrier.name())
+    }
+
+    /// `NAME`, or `(NAME PARAM ...)`.
+    fn written(&self) -> String {
+        match self.params.is_empty() {
+            true => self.name.clone(),
+            false => format!("({} {})", self.name, self.params.join(" ")),
+        }
+    }
+}
+
+/// Every foreign type, in the order of the sources.
+pub fn foreign_types() -> &'static [ForeignType] {
+    static ALL: LazyLock<Vec<ForeignType>> = LazyLock::new(|| {
+        let mut out: Vec<ForeignType> = Vec::new();
+        for (module, text) in super::source::CORE_SOURCES.iter().chain(super::host::SOURCES.iter()) {
+            let items = super::builtins::declarations(text, "(foreign").unwrap_or_else(|e| panic!("the source of {module}: {e}"));
+            for (n, doc, item) in items {
+                let t = foreign_type(&item, module, doc, &out).unwrap_or_else(|e| panic!("the source of {module}: line {n}: {e}"));
+                out.push(t);
+            }
+        }
+        assert!(out.len() <= u8::MAX as usize, "at most 255 foreign types");
+        out
+    });
+    &ALL
+}
+
+fn foreign_type(item: &str, module: &'static str, doc: Option<String>, before: &[ForeignType]) -> Result<ForeignType, String> {
+    let (name, params, carrier) = super::reader::foreign_item(&super::lexer::lex(item)?)?;
+    let doc = doc.ok_or_else(|| format!("{name} has no description: write one comment line right before it"))?;
+    if Ty::WORDS.iter().any(|(w, _)| *w == name) || before.iter().any(|t| t.name == name) {
+        return Err(format!("type {name} is declared twice"));
+    }
+    if let Some(p) = params.iter().enumerate().find(|(i, p)| !(p.len() == 1 && p.as_bytes()[0].is_ascii_lowercase()) || params[..*i].contains(p)).map(|(_, p)| p) {
+        return Err(format!("{name}: the parameters of a type are distinct letters, as in (table k v), not {p}"));
+    }
+    let carrier = match Carrier::named(&carrier) {
+        Some(Carrier::Obj) => Carrier::Obj,
+        Some(c) => return Err(format!("{name}: a foreign type is carried as obj; {} carries the core's {}", c.name(), c.core_type())),
+        None => return Err(format!("{name}: unknown carrier {carrier}; carriers: word str seq obj")),
+    };
+    Ok(ForeignType { name, params, carrier, module, doc })
+}
+
+/// A foreign type, by its place in `foreign_types`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Elem(u8);
 
 impl Elem {
     pub fn name(self) -> &'static str {
-        super::host::ELEMENTS[self.0 as usize]
+        &self.ty().name
     }
 
-    fn named(w: &str) -> Option<Elem> {
-        super::host::ELEMENTS.iter().position(|n| *n == w).map(|i| Elem(i as u8))
+    /// Its declaration.
+    pub fn ty(self) -> &'static ForeignType {
+        &foreign_types()[self.0 as usize]
+    }
+
+    pub fn named(w: &str) -> Option<Elem> {
+        foreign_types().iter().position(|t| t.name == w).map(|i| Elem(i as u8))
     }
 }
 
@@ -25,8 +91,9 @@ pub enum Ty {
     Text,
     /// A value only formatted (`print`): any value.
     Any,
-    /// A value of a type a library registers (`term`).
-    Foreign(Elem),
+    /// A value of a type a library registers (`term`), with its type arguments
+    /// (`(table term num)`), as many as its parameters.
+    Foreign(Elem, Arc<[Ty]>),
     /// `[X]`: a list of values of one type.
     List(Arc<Ty>),
     /// `X?`: a value of `X` or none; never itself `Y?`.
@@ -51,7 +118,8 @@ impl Ty {
 
     /// The host's element type, `term`.
     pub fn term() -> Ty {
-        Ty::Foreign(Elem(0))
+        static TERM: LazyLock<Ty> = LazyLock::new(|| Ty::Foreign(Elem::named("term").expect("the host registers term"), Arc::new([])));
+        TERM.clone()
     }
 
     pub fn list(t: Ty) -> Ty {
@@ -85,7 +153,7 @@ impl Ty {
 
     /// Whether it is a value one element stands for: a foreign value, `X?`, or a variable.
     pub fn is_element(&self) -> bool {
-        matches!(self, Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_))
+        matches!(self, Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_))
     }
 
     /// The type of the elements of a list type.
@@ -128,7 +196,7 @@ impl Ty {
     /// Whether a value of this type is one a step gives or takes: no function, `any` or
     /// nothing.
     pub(crate) fn is_value(&self) -> bool {
-        matches!(self, Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_))
+        matches!(self, Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_))
     }
 
     /// Whether this is a function value's type: its parameters and its result values, the
@@ -204,7 +272,7 @@ impl Ty {
             Ty::Var(_) => true,
             Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => t.has_vars(),
             Ty::Fn(a, b) => a.has_vars() || b.has_vars(),
-            Ty::Tuple(ts) => ts.iter().any(Ty::has_vars),
+            Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(Ty::has_vars),
             _ => false,
         }
     }
@@ -215,7 +283,7 @@ impl Ty {
             Ty::Var(k) => k.saturating_add(1),
             Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => t.var_count(),
             Ty::Fn(a, b) => a.var_count().max(b.var_count()),
-            Ty::Tuple(ts) => ts.iter().map(Ty::var_count).max().unwrap_or(0),
+            Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().map(Ty::var_count).max().unwrap_or(0),
             _ => 0,
         }
     }
@@ -232,12 +300,13 @@ impl Ty {
             Ty::Returned(t) => Ty::Returned(Arc::new(t.map_vars(f))),
             Ty::Fn(a, b) => Ty::func(a.map_vars(f), b.map_vars(f)),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.map_vars(f)).collect()),
+            Ty::Foreign(e, ts) => Ty::Foreign(*e, ts.iter().map(|t| t.map_vars(f)).collect()),
             t => t.clone(),
         }
     }
 
     /// Reads `num`, `[term]->[term]`, `term->[term]->num`, `num->(num->num)`, `(num, [term])`,
-    /// `term?`: a type a program writes, without type variables.
+    /// `term?`, `(table term num)`: a type a program writes, without type variables.
     pub fn parse(s: &str) -> Result<Ty, String> {
         Ty::parse_in(s, None)
     }
@@ -245,12 +314,11 @@ impl Ty {
     /// `parse`, where `vars` is given the letters of the type variables of the declaration
     /// read, which a type may hold.
     pub(crate) fn parse_in(s: &str, vars: Option<&mut Vec<char>>) -> Result<Ty, String> {
-        let cs: Vec<u8> = s.bytes().filter(|c| !c.is_ascii_whitespace()).collect();
-        let mut r = TypeReader { cs: &cs, at: 0, s, vars };
+        let mut r = TypeReader { at: 0, s, vars };
         let (ty, _) = r.ty()?;
-        match r.at == cs.len() {
-            true => Ok(ty),
-            false => Err(r.unknown(s)),
+        match r.peek() {
+            None => Ok(ty),
+            Some(_) => Err(r.unknown(s)),
         }
     }
 
@@ -284,7 +352,11 @@ impl Ty {
             Ty::Returned(r) => format!("({})", r.shown(names)),
             Ty::Tuple(ts) => format!("({})", ts.iter().map(|t| t.shown(names)).collect::<Vec<_>>().join(", ")),
             Ty::Nothing => String::new(),
-            Ty::Foreign(e) => e.name().to_string(),
+            Ty::Foreign(e, ts) if ts.is_empty() => e.name().to_string(),
+            Ty::Foreign(e, ts) => {
+                let args: Vec<String> = ts.iter().map(|t| if matches!(t, Ty::Fn(..)) { format!("({})", t.shown(names)) } else { t.shown(names) }).collect();
+                format!("({} {})", e.name(), args.join(" "))
+            }
             Ty::List(e) => format!("[{}]", e.shown(names)),
             Ty::Opt(e) if matches!(**e, Ty::Fn(..)) => format!("({})?", e.shown(names)),
             Ty::Opt(e) => format!("{}?", e.shown(names)),
@@ -298,7 +370,8 @@ impl Ty {
 /// names where a declaration may write it.
 pub(crate) fn known_types(any: bool) -> String {
     let any = if any { " any" } else { "" };
-    format!("num text{any} {}, [X], X?, (A, B) and A->B", super::host::ELEMENTS.join(" "))
+    let foreign: Vec<String> = foreign_types().iter().map(ForeignType::written).collect();
+    format!("num text{any} {}, [X], X?, (A, B) and A->B", foreign.join(" "))
 }
 
 /// The letter of the `i`-th type variable of a signature: `a`, `b`, ...
@@ -309,28 +382,34 @@ fn letter(i: usize) -> String {
     }
 }
 
-/// The reader of a type written: names, `[X]`, `X?`, `(A)`, `(A, B, ...)` and `A->B`.
+/// The reader of a type written: names, `[X]`, `X?`, `(A)`, `(A, B, ...)`, `(NAME A ...)` and
+/// `A->B`; whitespace separates the arguments of a foreign type.
 struct TypeReader<'s, 'v> {
-    cs: &'s [u8],
     at: usize,
     s: &'s str,
     vars: Option<&'v mut Vec<char>>,
 }
 
-impl TypeReader<'_, '_> {
+impl<'s> TypeReader<'s, '_> {
     fn unknown(&self, w: &str) -> String {
         format!("unknown type {w}; known: {}", known_types(true))
     }
 
-    fn peek(&self) -> Option<char> {
-        self.cs.get(self.at).map(|c| *c as char)
+    /// The next character that is no whitespace, which it moves to.
+    fn peek(&mut self) -> Option<char> {
+        let cs = self.s.as_bytes();
+        while cs.get(self.at).is_some_and(u8::is_ascii_whitespace) {
+            self.at += 1;
+        }
+        cs.get(self.at).map(|c| *c as char)
     }
 
     /// `A` or `A->B`, and whether it is a function in parentheses, which as a result is a
     /// function given whole.
     fn ty(&mut self) -> Result<(Ty, bool), String> {
         let (first, closed) = self.postfix()?;
-        if self.cs.get(self.at..self.at + 2) != Some(b"->") {
+        self.peek();
+        if !self.s[self.at..].starts_with("->") {
             return Ok((first, closed));
         }
         self.at += 2;
@@ -356,9 +435,13 @@ impl TypeReader<'_, '_> {
     }
 
     fn atom(&mut self) -> Result<(Ty, bool), String> {
+        let start = self.at;
         match self.peek() {
             Some('(') => {
                 self.at += 1;
+                if let Some(t) = self.applied(start)? {
+                    return Ok((t, false));
+                }
                 let mut ts = vec![self.ty()?.0];
                 while self.peek() == Some(',') {
                     self.at += 1;
@@ -387,21 +470,61 @@ impl TypeReader<'_, '_> {
                 Ok((Ty::list(e), false))
             }
             _ => {
-                let cs = self.cs;
-                let n = cs[self.at..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
-                let w = std::str::from_utf8(&cs[self.at..self.at + n]).unwrap_or_default();
-                self.at += n;
-                Ok((self.word(w)?, false))
+                let w = self.name();
+                match Elem::named(w) {
+                    Some(e) => Ok((self.foreign(e, Vec::new(), start)?, false)),
+                    None => Ok((self.word(w)?, false)),
+                }
             }
         }
+    }
+
+    /// The name at the current position, which it moves past.
+    fn name(&mut self) -> &'s str {
+        self.peek();
+        let s: &'s str = self.s;
+        let n = s.as_bytes()[self.at..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+        self.at += n;
+        &s[self.at - n..self.at]
+    }
+
+    /// After a `(` at `start`: a foreign type written with its arguments, `(NAME A ...)`, up to
+    /// its `)`; `None`, nothing read, where no foreign type's name follows.
+    fn applied(&mut self, start: usize) -> Result<Option<Ty>, String> {
+        let at = self.at;
+        let e = Elem::named(self.name()).filter(|_| matches!(self.peek(), Some(')' | '(' | '[') | Some('a'..='z' | 'A'..='Z' | '_')));
+        let Some(e) = e else {
+            self.at = at;
+            return Ok(None);
+        };
+        let mut args = Vec::new();
+        while !matches!(self.peek(), Some(')') | None) {
+            args.push(self.postfix()?.0);
+        }
+        if self.peek() != Some(')') {
+            return Err(self.unknown(self.s));
+        }
+        self.at += 1;
+        self.foreign(e, args, start).map(Some)
+    }
+
+    /// The foreign type `e` given the arguments `args`, written from `start` on.
+    fn foreign(&self, e: Elem, args: Vec<Ty>, start: usize) -> Result<Ty, String> {
+        let t = e.ty();
+        if args.len() != t.params.len() {
+            let found = self.s[start..self.at].trim();
+            return Err(match t.params.len() {
+                0 => format!("{} has no type parameters; found {found}", t.name),
+                1 => format!("{} has 1 type parameter, as in {}; found {found}", t.name, t.written()),
+                n => format!("{} has {n} type parameters, as in {}; found {found}", t.name, t.written()),
+            });
+        }
+        Ok(Ty::Foreign(e, args.into()))
     }
 
     fn word(&mut self, w: &str) -> Result<Ty, String> {
         if let Some((_, t)) = Ty::WORDS.iter().find(|(n, _)| *n == w) {
             return Ok(t.clone());
-        }
-        if let Some(e) = Elem::named(w) {
-            return Ok(Ty::Foreign(e));
         }
         let mut cs = w.chars();
         if let (Some(c), None, Some(vars)) = (cs.next(), cs.next(), self.vars.as_mut())

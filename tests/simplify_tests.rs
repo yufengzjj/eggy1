@@ -1570,7 +1570,7 @@ fn extract_restart() {
 mba.iter_limit = 2
 (parse num_type {}) | (union id (prepass prepass_steps)) | (egglog \"round\" iter_limit match_limit ban_length trace)",eggy1::lang::lexer::quoted(&seed));
     let again = match eggy1::lang::run(&round, &[]).unwrap().value {
-        Some(eggy1::lang::Value::List(g)) => eggy1::cand::of(&g[0]).term().to_string(),
+        Some(eggy1::lang::Value::List(g)) => <eggy1::cand::Cand as eggy1::lang::rep::RepRef>::from_ref(&g[0]).term().to_string(),
         _ => panic!("{round} gives no candidates"),
     };
     assert_eq!(seed, again, "simplify result is not a fixpoint");

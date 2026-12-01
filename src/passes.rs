@@ -133,6 +133,7 @@ mod tests {
     use crate::lang::ast::Pipe;
     use crate::lang::vars::get;
     use crate::schedule::Step;
+    use crate::lang::rep::RepRef;
     use crate::cli::passes::polish;
     use crate::lang::ast::show;
     use crate::lang::elab::parse;
@@ -309,7 +310,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!([after_entry(&p, "many_g0"), after_entry(&p, "many_g150"), after_entry(&p, "many_g299")], [0, 150, 299]);
         let r = prepass_of(&p, x()).unwrap();
-        assert_eq!(crate::cand::of(&r[0]).term().to_string(), crate::cand::of(&x()).term().to_string());
+        assert_eq!(crate::cand::Cand::from_ref(&r[0]).term().to_string(), crate::cand::Cand::from_ref(&x()).term().to_string());
     }
 
     #[test]

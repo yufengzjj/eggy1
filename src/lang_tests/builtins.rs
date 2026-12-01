@@ -112,7 +112,8 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     let term = linear_mba::TERM_PASSES.iter().map(|(n, _)| n.to_string());
     let polish = linear_mba::POLISH.iter().map(|(n, _)| format!("polish_{n}"));
     let lims = crate::lims::NAMES.iter().map(|n| format!("new_{n}"));
-    let mut rust: Vec<String> = OWN.iter().chain(crate::builtin_passes::OWN.iter()).map(|(n, _)| n.to_string()).chain(term).chain(polish).chain(lims).collect();
+    let table = BUILTINS.iter().filter(|b| b.module == "table").map(|b| b.name.to_string());
+    let mut rust: Vec<String> = OWN.iter().chain(crate::builtin_passes::OWN.iter()).map(|(n, _)| n.to_string()).chain(term).chain(polish).chain(lims).chain(table).collect();
     for n in &rust {
         assert!(builtin(n).is_some(), "{n} has no extern in a registered source");
     }
@@ -129,14 +130,14 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
 
 /// Whether a call of `s` without its last parameter written takes the terms these tests give it.
 pub(super) fn takes_terms(s: &crate::lang::types::Sig) -> bool {
-    let term = |t: &Ty| !matches!(t, Ty::Foreign(_)) || *t == Ty::term();
+    let term = |t: &Ty| !matches!(t, Ty::Foreign(..)) || *t == Ty::term();
     s.params.iter().all(|p| term(&p.ty)) && s.last.as_ref().is_none_or(|l| !matches!(l.ty, Ty::Num | Ty::Text) && term(&l.ty))
 }
 
 #[test]
 fn timed_matches_the_attribute() {
     crate::passes::mba_names();
-    for s in crate::lang::builtins::all().iter().filter(|s| !s.is_number() && !s.is_text() && takes_terms(s)) {
+    for s in crate::lang::builtins::all().iter().filter(|s| !s.is_number() && !s.is_text() && takes_terms(s) && s.module != "table") {
         let call = crate::lang::builtins::sample(s);
         let p = match s.result.positions() {
             Some(_) => match crate::lang::elab::parse(&format!("{call} | (tuple.index 0)")).unwrap() {

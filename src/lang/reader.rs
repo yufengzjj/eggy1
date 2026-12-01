@@ -57,6 +57,37 @@ pub(crate) fn extern_item(toks: &[Tok]) -> Result<Extern, String> {
     Reader { toks, at: 0 }.extern_item()
 }
 
+/// The `foreign` item `toks` hold, `(foreign NAME CARRIER)` or
+/// `(foreign (NAME PARAM ...) CARRIER)`: the type's name, its parameters and its carrier.
+pub(crate) fn foreign_item(toks: &[Tok]) -> Result<(String, Vec<String>, String), String> {
+    let mut r = Reader { toks, at: 0 };
+    let bad = |r: &Reader| format!("expected (foreign NAME CARRIER) or (foreign (NAME PARAM ...) CARRIER), found {}", r.found());
+    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "foreign") {
+        return Err(bad(&r));
+    }
+    let (name, params) = match r.peek() {
+        Some(Tok::Open) => {
+            r.at += 1;
+            let name = r.name("a type name after (foreign (")?;
+            let mut params = Vec::new();
+            while r.peek() != Some(&Tok::Close) {
+                params.push(r.name(&format!("a type parameter or ) in (foreign ({name} ...)"))?);
+            }
+            r.at += 1;
+            if params.is_empty() {
+                return Err(format!("(foreign ({name}) ...): a type without parameters is written (foreign {name} CARRIER)"));
+            }
+            (name, params)
+        }
+        Some(Tok::Name(_)) => (r.name("a type name")?, Vec::new()),
+        _ => return Err(bad(&r)),
+    };
+    let carrier = r.name(&format!("a carrier after (foreign {name} ...)"))?;
+    r.expect(Tok::Close, &format!(") after the carrier of {name}"))?;
+    r.end()?;
+    Ok((name, params, carrier))
+}
+
 /// The head of the definition item `item` lexed as `toks`, and the position of the token after it.
 pub(crate) fn head_at(toks: &[Tok], item: &str) -> Option<(Head, usize)> {
     let mut r = Reader { toks, at: 0 };
@@ -359,6 +390,10 @@ impl<'t> Reader<'t> {
             Some(Tok::Open) => {
                 self.at += 1;
                 let mut ts = vec![self.type_text()?];
+                while !matches!(self.peek(), Some(Tok::Comma | Tok::Close) | None) {
+                    let a = self.type_atom("a type argument")?;
+                    *ts.last_mut().unwrap() += &format!(" {a}");
+                }
                 while self.peek() == Some(&Tok::Comma) {
                     self.at += 1;
                     ts.push(self.type_text()?);
@@ -607,7 +642,7 @@ mod tests {
         let mut last = std::collections::BTreeMap::new();
         let mut tops = Vec::new();
         for (_, it) in items_of(text).unwrap() {
-            if it.starts_with("(extern") {
+            if it.starts_with("(extern") || it.starts_with("(foreign") {
                 continue;
             }
             let toks = lex(&it).unwrap();

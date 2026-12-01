@@ -7,14 +7,14 @@
 use crate::lang::Value;
 use crate::lang::builtins::Impl;
 use crate::lang::types::Sig;
-use crate::lang::value::{Foreign, Obj};
+use crate::lang::rep::Rep;
+use crate::lang::value::Foreign;
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 
 /// A field of a limits type: a number (`inf` is the type's largest value) or a nested one,
 /// whose key is the hash of its fields, made once.
-pub(crate) trait Field: Copy {
-    fn read(v: &Value) -> Self;
+pub(crate) trait Field: Copy + Rep {
     fn key(&self) -> u64;
     fn same(&self, o: &Self) -> bool {
         self.key() == o.key()
@@ -22,21 +22,11 @@ pub(crate) trait Field: Copy {
     fn show(&self) -> String;
 }
 
-fn num(v: &Value) -> u64 {
-    match v {
-        Value::Num(n) => *n,
-        _ => unreachable!("a limit is a number"),
-    }
-}
-
 fn shown(n: u64, max: u64) -> String {
     if n == max { "inf".into() } else { n.to_string() }
 }
 
 impl Field for usize {
-    fn read(v: &Value) -> usize {
-        num(v) as usize
-    }
     fn key(&self) -> u64 {
         *self as u64
     }
@@ -46,9 +36,6 @@ impl Field for usize {
 }
 
 impl Field for u32 {
-    fn read(v: &Value) -> u32 {
-        num(v).min(u32::MAX as u64) as u32
-    }
     fn key(&self) -> u64 {
         *self as u64
     }
@@ -58,22 +45,11 @@ impl Field for u32 {
 }
 
 impl Field for u64 {
-    fn read(v: &Value) -> u64 {
-        num(v)
-    }
     fn key(&self) -> u64 {
         *self
     }
     fn show(&self) -> String {
         shown(*self, u64::MAX)
-    }
-}
-
-/// The value of the foreign type `T` that `v` holds.
-pub(crate) fn of<T: Foreign + Copy>(v: &Value) -> Option<T> {
-    match v {
-        Value::Foreign(o) => o.get::<T>().copied(),
-        _ => None,
     }
 }
 
@@ -98,9 +74,6 @@ macro_rules! lims {
             }
 
             impl Field for $ty {
-                fn read(v: &Value) -> $ty {
-                    of::<$ty>(v).expect(concat!("a value of type ", $name))
-                }
                 fn key(&self) -> u64 {
                     self.key
                 }
@@ -138,6 +111,7 @@ macro_rules! lims {
         )*
 
         /// The names of the limits types, in the order of their constructors.
+        #[cfg(test)]
         pub(crate) const NAMES: [&str; [$($name),*].len()] = [$($name),*];
 
         /// The constructor `new_NAME` as a function of its fields `vs`, in order. A call with
@@ -148,12 +122,12 @@ macro_rules! lims {
                     thread_local! {
                         static LAST: RefCell<Option<($ty, Value)>> = const { RefCell::new(None) };
                     }
-                    $(let $field = <$ft as Field>::read(vs.next().expect(stringify!($field)));)*
+                    $(let $field = <$ft as Rep>::from_value(vs.next().expect(stringify!($field)));)*
                     LAST.with_borrow_mut(|l| match l {
                         Some((o, v)) if true $(&& Field::same(&o.$field, &$field))* => v.clone(),
                         _ => {
                             let o = $ty::new($($field),*);
-                            let v = Value::Foreign(Obj::new(o));
+                            let v = o.into_value();
                             *l = Some((o, v.clone()));
                             v
                         }
@@ -310,7 +284,7 @@ lims! {
 pub(crate) fn of_spec<T: Foreign + Copy>(spec: &str) -> T {
     let (source, _) = crate::cli::passes::translate(spec).unwrap();
     let out = crate::lang::run(&format!("(import \"mba\")\n{source}0 | mba.{}", T::NAME), &[]).unwrap();
-    of::<T>(&out.value.unwrap()).unwrap()
+    T::from_value(&out.value.unwrap())
 }
 
 /// `of_spec` of the default program.

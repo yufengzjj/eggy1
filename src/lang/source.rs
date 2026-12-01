@@ -6,7 +6,7 @@ use super::ast::{Pipe, Slot};
 use super::defs::{Call, Def, DefKind, Definition, Defs, Named, sig_of};
 use super::host::{self, FastMap};
 use super::program::Compiled;
-use super::lexer::{NO_EXTERN, Tok, code_part, depth_of, lex};
+use super::lexer::{NO_EXTERN, NO_FOREIGN, Tok, code_part, depth_of, lex};
 use super::elab::{TopNames, parse_assign_on, parse_statement};
 use super::types::Ty;
 use super::run::{Gives, Top};
@@ -251,7 +251,8 @@ impl Compiled {
         let head = item.strip_prefix('(').map(|r| r.split(|c: char| c.is_whitespace() || c == '(' || c == ')').next().unwrap_or(""));
         match head {
             Some("import") => return self.import_item(item, defs, lets),
-            Some("extern") if lets.registered() => return Ok(()),
+            Some("extern" | "foreign") if lets.registered() => return Ok(()),
+            Some("foreign") => return Err(NO_FOREIGN.into()),
             Some("def" | "extern") => return self.form(item, toks, defs, lets),
             _ => {}
         }

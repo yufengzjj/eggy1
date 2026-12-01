@@ -82,8 +82,8 @@ fn what(cx: &Infer, t: &Ty) -> String {
         Ty::Text => "a text".into(),
         Ty::Fn(..) => "a function".into(),
         Ty::Nothing => "none".into(),
-        Ty::List(e) if matches!(cx.resolve(&e), Ty::Foreign(_) | Ty::Var(_)) => "a list".into(),
-        Ty::Foreign(e) => format!("a {}", e.name()),
+        Ty::List(e) if matches!(cx.resolve(&e), Ty::Foreign(..) | Ty::Var(_)) => "a list".into(),
+        Ty::Foreign(e, ts) if ts.is_empty() => format!("a {}", e.name()),
         t => cx.zonk(&t).to_string(),
     }
 }
@@ -783,7 +783,7 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &Pipe, inst: &Inst, on: &T
         names.push(g.clone());
     }
     let base = cx.params.len();
-    let value = |t: &Ty| matches!(t, Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_));
+    let value = |t: &Ty| matches!(t, Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_));
     cx.values.extend(d.params.iter().enumerate().filter(|(_, p)| value(&p.ty)).map(|(i, _)| base + i));
     if d.input.is_some() {
         cx.values.push(base + d.params.len());
@@ -950,7 +950,7 @@ fn inline_holes(cx: &mut Infer, a: &Apply, c: &Call, args: &[Pipe], inst: &Inst)
 /// Whether the function value `a` applies takes the previous step's output as a step does: its type
 /// reads its input.
 fn gives_whole_fn(a: &Apply) -> bool {
-    a.holes.last().is_some_and(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_)))
+    a.holes.last().is_some_and(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_)))
 }
 
 /// Checks the head of the application `a`, whose call takes `input`, by the instance `inst`
@@ -992,7 +992,7 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>, r
                     Ty::Num | Ty::Text => {
                         expr(cx, q, input)?;
                     }
-                    Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) => {
+                    Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) => {
                         step(cx, q, input)?;
                     }
                     t => arg(cx, t, q, input, Owner::Apply(a, t), At::Nowhere)?,
@@ -1222,7 +1222,7 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
             }
             return Ok(());
         }
-        Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_) | Ty::Tuple(_) => match a {
+        Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Tuple(_) => match a {
             Pipe::Name(n) => cx.local(n).unwrap_or_else(|| cx.fresh()),
             // A parameter given on to one whose type the declaration leaves open is its value.
             Pipe::Var(Slot::Param(i, ..)) if matches!(t, Ty::Var(_)) => cx.params[cx.base + *i].clone(),

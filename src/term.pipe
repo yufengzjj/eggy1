@@ -1,6 +1,9 @@
 # The module term: the functions of the host's element type, a term, which the host
 # registers and every program opens.
 
+# A term: an expression in the numeric type it is read in.
+(foreign term obj)
+
 # The node count; (size (main r)) of the first element of the list variable r.
 (extern @pure (size t:term) num)
 

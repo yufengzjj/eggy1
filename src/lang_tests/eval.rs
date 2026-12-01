@@ -1,5 +1,6 @@
 use crate::lang::eval::*;
 use crate::cand::{self, Cand};
+use crate::lang::rep::RepRef;
 use crate::lang::ast::{Fun, Holds, Pipe, Slot};
 use crate::lang::vars::INF;
 use crate::passes::Passes;
@@ -86,7 +87,7 @@ fn cand_is_defined_in_the_language() {
         let env = Env::new(&p);
         PRINTED.with(|l| l.borrow_mut().clear());
         let out = crate::lang::run::within(&p, || run_on(&p.prepass(), vec![Cand::new(x, "input", T32)], &env).unwrap());
-        (out.iter().map(|c| cand::of(c).origin.to_string()).collect::<Vec<_>>(), PRINTED.with(|l| l.take()))
+        (out.iter().map(|c| Cand::from_ref(c).origin.to_string()).collect::<Vec<_>>(), PRINTED.with(|l| l.take()))
     };
     assert_eq!(run("(cand pre_unified \"unified\" ((print (left bit_split_budget)) | rewrite))"), (vec!["unified".to_string()], vec!["8".to_string()]), "origin n, a bit_split_budget of cand_bit_splits inside");
     assert_eq!(run("(cand pre_unified \"unified\" (print bit_split_budget)) | (print bit_split_budget)"), (vec!["unified".to_string()], vec!["counter(8)".to_string(), "counter(inf)".to_string()]), "the budget ends with cand");
@@ -169,7 +170,7 @@ fn prepass_of(spec: &str) -> Vec<Value> {
 fn a_name_parameter_names_the_origin() {
     crate::passes::mba_names();
     let out = prepass_of("(def (named n p g) g | (tag n trace p)) prepass=main | (named \"mine\" rewrite)");
-    assert_eq!(cand::of(&out[0]).origin, "mine", "a name parameter as a stats name");
+    assert_eq!(Cand::from_ref(&out[0]).origin, "mine", "a name parameter as a stats name");
 }
 
 #[test]
@@ -190,7 +191,7 @@ fn time_limit_skips_only_timed_calls() {
     let x = "(Sub (Or (Var \"x\") (Var \"y\")) (And (Var \"x\") (Var \"y\")))";
     let env = Env::new(&passes);
     let step = |p: &str, set: Vec<Value>| -> Vec<String> {
-        run_on(&parse_default(p), set, &env).unwrap().iter().map(|c| cand::of(c).term().to_string()).collect()
+        run_on(&parse_default(p), set, &env).unwrap().iter().map(|c| Cand::from_ref(c).term().to_string()).collect()
     };
     let input = || vec![Cand::new(x, "input", T32)];
     crate::passes::in_default_run(|| {

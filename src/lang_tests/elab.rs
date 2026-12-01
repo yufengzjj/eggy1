@@ -155,7 +155,7 @@ fn assignments() {
 #[test]
 fn every_builtin_parses_to_its_application() {
     crate::passes::mba_names();
-    for s in all().iter().filter(|s| !s.is_text() && super::builtins::takes_terms(s)) {
+    for s in all().iter().filter(|s| !s.is_text() && super::builtins::takes_terms(s) && s.module != "table") {
         let call = sample(s);
         let p = match s.is_number() {
             true => {

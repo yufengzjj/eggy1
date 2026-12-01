@@ -16,6 +16,7 @@ pub mod lexer;
 pub mod names;
 pub mod program;
 pub(crate) mod reader;
+pub mod rep;
 pub mod run;
 pub mod source;
 pub(crate) mod syntax;

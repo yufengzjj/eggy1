@@ -2,8 +2,7 @@
 //! of the library, made by `new_counter` and `counter`, read by `left`, and taken from by the
 //! passes given one.
 
-use crate::lang::Value;
-use crate::lang::value::{Foreign, Obj};
+use crate::lang::value::Foreign;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -13,6 +12,8 @@ struct Node {
 }
 
 /// What is left of a budget; one taken from it is also taken from the counter it was made from.
+/// A copy is the same counter.
+#[derive(Clone)]
 pub struct Counter(Rc<Node>);
 
 impl Counter {
@@ -78,15 +79,3 @@ pub fn undone<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// The counter a value of type `counter` holds.
-pub fn of(v: &Value) -> &Counter {
-    match v {
-        Value::Foreign(o) => o.get::<Counter>().expect("a counter"),
-        _ => unreachable!("a value of type counter"),
-    }
-}
-
-/// `c` as a value of the language.
-pub fn value(c: Counter) -> Value {
-    Value::Foreign(Obj::new(c))
-}

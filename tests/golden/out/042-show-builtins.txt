@@ -3,7 +3,7 @@ eggy1 --show-builtins
 ==== exit
 0
 ==== stdout
-# The built-in functions by module, in each in the order of its source, written with their full names.
+# The foreign types and built-in functions by module, in each in the order of its source, the functions written with their full names.
 
 # --- module list (the language, which every program opens)
 # The elements c holds for, each taken alone.
@@ -81,6 +81,8 @@ eggy1 --show-builtins
 (extern (time.clock) num)
 
 # --- module term (the host's element type, which every program opens)
+# A term: an expression in the numeric type it is read in.
+(foreign term obj)
 # The node count; (size (main r)) of the first element of the list variable r.
 (extern @pure (term.size t:term) num)
 # The number of variables.
@@ -103,6 +105,36 @@ eggy1 --show-builtins
 (extern @pure (term.show t:term) text)
 
 # --- module mba (the library of the simplification, which (import "mba") reads)
+# A counter, a budget of the passes, which new_counter and counter make and the passes given one take from.
+(foreign counter obj)
+# The limits of the T-function proofs (`tfunc`, `lowbits`), which new_proof_lims makes.
+(foreign proof_lims obj)
+# The limits of `tfunc`, `tfunc_whole` and `replaceable`, which new_tfunc_lims makes.
+(foreign tfunc_lims obj)
+# The limits of `lowbits` and the passes that follow known bits, which new_lowbits_lims makes.
+(foreign lowbits_lims obj)
+# The limits of `split_bits`, which new_split_lims makes.
+(foreign split_lims obj)
+# The limits of the search of the shortest bitwise expressions (`decompose`), which new_dec_lims makes.
+(foreign dec_lims obj)
+# The sizes of the linear regions rebuilt and evaluated whole, and the results the memos of their rebuilds keep, which new_region_lims makes.
+(foreign region_lims obj)
+# The limits of the rebuilds of a linear region from its values, which new_linear_lims makes.
+(foreign linear_lims obj)
+# The limits of `semi_linear`, which new_semi_lims makes.
+(foreign semi_lims obj)
+# The limits of the block rebuilds, `small_blocks` and `wide_blocks`, which new_block_lims makes.
+(foreign block_lims obj)
+# The limits of `clustered`, `cluster_regions` and `peel`, which new_wide_lims makes.
+(foreign wide_lims obj)
+# The limits of `poly_mba`, which new_poly_lims makes.
+(foreign poly_lims obj)
+# The limits of `relate` and `unify_operands`, which new_relate_lims makes.
+(foreign relate_lims obj)
+# The limits of the polish passes `join_constants`, `join_linear` and `shift_cases`, which new_polish_lims makes.
+(foreign polish_lims obj)
+# The limits of the minimality proofs, which new_minimal_lims makes.
+(foreign minimal_lims obj)
 # Every pipeline on the same input, then the k smallest of their elements, at least 1.
 (extern @timed (mba.best k:num p:[term]->[term]... g:[term]) [term])
 # a, and where c holds for its result, b on the same input, taken when no larger.

@@ -1,6 +1,7 @@
 use super::*;
 use crate::eval::{NumType, eval, parse};
 use std::collections::HashMap;
+use crate::lang::rep::RepRef;
 
 /// `f` in a run of the default passes, given the functions `rewrite` and `simba_steps` of
 /// `mba.pipe` as a pass is given them.
@@ -341,7 +342,7 @@ fn memoized_rewrites_do_not_depend_on_earlier_settings() {
                 });
                 crate::passes::with_vars(&[("use_clustered", 0), ("use_wide_blocks", 0)], || (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key())));
                 crate::lang::vars::in_scope(|| {
-                    crate::lang::vars::bind(crate::lang::vars::position("mba.rewrites").unwrap(), crate::counter::value(crate::counter::Counter::new(2)));
+                    crate::lang::vars::bind(crate::lang::vars::position("mba.rewrites").unwrap(), crate::lang::rep::Rep::into_value(crate::counter::Counter::new(2)));
                     rw.term(&t, &shared)
                 });
                 let again = (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key()));
@@ -491,7 +492,7 @@ fn bool_expr_matches_table() {
 fn prepass_u8(egg: &str) -> String {
     let code = format!("(import \"mba\")\nmba.num_type = \"u8\"\n(parse num_type {}) | (prepass prepass_steps)", crate::lang::lexer::quoted(egg));
     match crate::lang::run::value(&code) {
-        Ok(Some(crate::lang::Value::List(g))) => crate::cand::of(&g[0]).term().to_string(),
+        Ok(Some(crate::lang::Value::List(g))) => crate::cand::Cand::from_ref(&g[0]).term().to_string(),
         r => panic!("{code}: {}", r.err().unwrap_or_default()),
     }
 }

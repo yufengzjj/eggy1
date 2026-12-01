@@ -1,0 +1,157 @@
+//! A foreign type with parameters, `(table k v)`, registered in the unit tests only, and the
+//! tests of such types: their reading, printing, inference and errors.
+
+use crate::lang::Value;
+use crate::lang::builtins::{Impl, shown};
+use crate::lang::run::run;
+use crate::lang::types::{Sig, Ty};
+use crate::lang::value::Foreign;
+use std::rc::Rc;
+
+pub(crate) const SOURCE: (&str, &str) = ("table", include_str!("table.pipe"));
+
+/// Entries in the order their keys were first put; its elements are values of the language.
+#[derive(Clone)]
+pub(crate) struct Table(Rc<Vec<(Value, Value)>>);
+
+impl Foreign for Table {
+    const NAME: &'static str = "table";
+
+    fn same(&self, o: &Table) -> bool {
+        self.0.len() == o.0.len() && self.0.iter().zip(o.0.iter()).all(|((k, v), (l, w))| k.same(l) && v.same(w))
+    }
+
+    fn show(&self) -> String {
+        let entries: Vec<String> = self.0.iter().map(|(k, v)| format!("{}: {}", shown(k, None), shown(v, None))).collect();
+        format!("table({})", entries.join(", "))
+    }
+}
+
+fn new_table() -> Table {
+    Table(Rc::new(Vec::new()))
+}
+
+fn put(k: &Value, v: &Value, t: &Table) -> Table {
+    let mut out = (*t.0).clone();
+    match out.iter_mut().find(|(l, _)| l.same(k)) {
+        Some((_, w)) => *w = v.clone(),
+        None => out.push((k.clone(), v.clone())),
+    }
+    Table(Rc::new(out))
+}
+
+fn get(k: &Value, t: &Table) -> Option<Value> {
+    t.0.iter().find(|(l, _)| l.same(k)).map(|(_, v)| v.clone())
+}
+
+fn count(t: &Table) -> usize {
+    t.0.len()
+}
+
+fn keys(t: &Table) -> Vec<Value> {
+    t.0.iter().map(|(k, _)| k.clone()).collect()
+}
+
+pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
+    Some(match sig.name.as_str() {
+        "new_table" => Impl::of(new_table),
+        "put" => Impl::of(put),
+        "get" => Impl::of(get),
+        "count" => Impl::of(count),
+        "keys" => Impl::of(keys),
+        _ => return None,
+    })
+}
+
+fn value(source: &str) -> Result<String, String> {
+    let v = run(&format!("(import \"table\")\n{source}"), &[])?.value;
+    Ok(v.map_or_else(|| "nothing".into(), |v| shown(&v, None)))
+}
+
+fn error(source: &str) -> String {
+    value(source).expect_err(source)
+}
+
+#[test]
+fn types_with_parameters_read_and_print() {
+    for (s, shown) in [
+        ("(table term num)", "(table term num)"),
+        ("( table  term   num )", "(table term num)"),
+        ("[(table term num)]", "[(table term num)]"),
+        ("(table term num)?", "(table term num)?"),
+        ("(table term num)->num", "(table term num)->num"),
+        ("(table (term->num) [num?])", "(table (term->num) [num?])"),
+        ("(table (table num text) (num, term))", "(table (table num text) (num, term))"),
+        ("((table term num), num)", "((table term num), num)"),
+        ("(term)", "term"),
+    ] {
+        let t = Ty::parse(s).unwrap_or_else(|e| panic!("{s}: {e}"));
+        assert_eq!(t.to_string(), shown, "{s}");
+        assert_eq!(Ty::parse(shown).unwrap(), t, "{s}");
+    }
+    assert_ne!(Ty::parse("(table term num)").unwrap(), Ty::parse("(table term text)").unwrap(), "arguments are part of the type");
+    let mut vars = Vec::new();
+    let t = Ty::parse_in("(table b a)->a", Some(&mut vars)).unwrap();
+    assert_eq!((t.to_string(), vars), ("(table a b)->b".to_string(), vec!['b', 'a']));
+    for (bad, msg) in [
+        ("table", "table has 2 type parameters, as in (table k v); found table"),
+        ("(table num)", "table has 2 type parameters, as in (table k v); found (table num)"),
+        ("(table num text term)", "table has 2 type parameters, as in (table k v); found (table num text term)"),
+        ("[table]", "found table"),
+        ("(term num)", "term has no type parameters; found (term num)"),
+        ("(table num bogus)", "unknown type bogus"),
+    ] {
+        let e = Ty::parse(bad).unwrap_err();
+        assert!(e.contains(msg), "{bad}: {e}");
+    }
+    assert!(crate::lang::types::known_types(false).contains(" (table k v),"), "{}", crate::lang::types::known_types(false));
+}
+
+#[test]
+fn declarations_with_parameters() {
+    let get = crate::lang::builtins::get("table.get").unwrap();
+    assert_eq!(get.decl(), "(extern @eq @pure (get k:a t:(table a b)) b?)");
+    let t = crate::lang::types::foreign_types().iter().find(|t| t.name == "table").unwrap();
+    assert_eq!((t.decl(), t.module), ("(foreign (table k v) obj)".to_string(), "table"));
+    assert_eq!(crate::lang::types::Elem::named("term").unwrap().ty().decl(), "(foreign term obj)");
+}
+
+#[test]
+fn values_of_types_with_parameters() {
+    assert_eq!(value("new_table | (put 1 \"x\") | (put 2 \"y\") | (put 1 \"z\")").unwrap(), "table(1: z, 2: y)");
+    assert_eq!(value("t = (new_table | (put 1 \"x\"))\nt | (get 1) | (else \"none\")").unwrap(), "x");
+    assert_eq!(value("t = (new_table | (put 1 \"x\"))\nt | (get 2) | (else \"none\")").unwrap(), "none");
+    assert_eq!(value("t = (new_table | (put \"a\" 3) | (put \"b\" 4))\nt | keys").unwrap(), "[a, b]");
+    assert_eq!(value("new_table | (put 1 2) | (put 3 4) | count").unwrap(), "2");
+    assert_eq!(value("x = (new_table | (put 1 2))\ny = (new_table | (put 1 2))\n(same x y)").unwrap(), "1", "== on a foreign type compares by its same");
+}
+
+#[test]
+fn inference_through_polymorphic_defs() {
+    let src = "(def (twice k v t) t | (put k v) | (put k v))\n(def (size_of t) (count t))\n";
+    assert_eq!(value(&format!("{src}new_table | (twice 1 \"x\") | size_of")).unwrap(), "1");
+    assert_eq!(value(&format!("{src}new_table | (twice \"k\" (1, 2)) | (get \"k\") | (else (0, 0))")).unwrap(), "(1, 2)");
+    let sigs = value(&format!("{src}(print twice size_of)\n0")).map(|_| crate::lang::builtins::PRINTED.with(|p| p.borrow().last().cloned().unwrap()));
+    assert_eq!(sigs.unwrap(), "(twice k:a v:b t:(table a b)) (table a b) (size_of t:(table a b)) num");
+    assert_eq!(value("(def (f t:(table num text)) (count t))\nnew_table | (put 1 \"x\") | f").unwrap(), "1");
+    let t = value("t = (new_table | (put 1 \"x\"))\n(print t)\n0").map(|_| crate::lang::builtins::PRINTED.with(|p| p.borrow().last().cloned().unwrap()));
+    assert_eq!(t.unwrap(), "table(1: x)");
+}
+
+#[test]
+fn errors_of_types_with_parameters() {
+    let e = error("(def (f t:(table num)) (count t))\n0");
+    assert!(e.contains("type (table num) of parameter t: table has 2 type parameters, as in (table k v); found (table num)"), "{e}");
+    let e = error("(def (f t:table) (count t))\n0");
+    assert!(e.contains("table has 2 type parameters, as in (table k v); found table"), "{e}");
+    let e = error("(def (f t:(term num)) t)\n0");
+    assert!(e.contains("term has no type parameters; found (term num)"), "{e}");
+    let e = error("(def (f t:(table num text)) (count t))\nnew_table | (put 1 2) | f");
+    assert!(e.contains("(table num num)") && e.contains("t:(table num text)"), "{e}");
+    let e = error("t = (new_table | (put 1 \"x\"))\nt | (put \"k\" \"y\")");
+    assert!(e.contains("\"k\" gives text, not a number"), "{e}");
+    let e = error("t = new_table\n0");
+    assert!(e.contains("(table a b)"), "{e}");
+    let e = error("(foreign (pair a b) obj)");
+    assert!(e.contains("foreign types are only declared by the sources the language and the host register"), "{e}");
+}

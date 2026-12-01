@@ -299,7 +299,7 @@ impl<'a> Elab<'a> {
     /// text that names nothing else, or a global variable that holds no number.
     pub(crate) fn list_value(&self, n: &str) -> bool {
         match self.param(n) {
-            Some(i) => matches!(self.params[i].ty, Some(Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_))),
+            Some(i) => matches!(self.params[i].ty, Some(Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_))),
             None => self.values.iter().any(|v| v == n) && !self.defs.contains_key(n) && !known_name(n) && resolve(n).is_none() || value_global(n).is_some(),
         }
     }
@@ -1545,7 +1545,7 @@ impl<'a> Elab<'a> {
         if k != Choice::VALUE
             && ty.is_pipe()
             && let Some(n) = x.name()
-            && let Some(i) = self.param(n).filter(|i| !matches!(self.params[*i].ty, Some(Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_))))
+            && let Some(i) = self.param(n).filter(|i| !matches!(self.params[*i].ty, Some(Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_))))
         {
             self.step_param(n)?;
             return Ok(param_var(i, n.into()));

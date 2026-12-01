@@ -182,6 +182,8 @@ pub fn depth_of(s: &str) -> i32 {
 
 pub(crate) const NO_EXTERN: &str = "extern declarations are only read from the sources the language and the host register";
 
+pub(crate) const NO_FOREIGN: &str = "foreign types are only declared by the sources the language and the host register";
+
 pub(crate) fn show_tok(t: Option<&Tok>) -> String {
     match t {
         None => "the end".into(),

@@ -1,0 +1,20 @@
+# The module table, which the unit tests register: a foreign type with parameters and its
+# functions.
+
+# A table from keys of type k to values of type v.
+(foreign (table k v) obj)
+
+# A table without entries.
+(extern @pure (new_table) (table a b))
+
+# The table t with the value v for the key k, in place of the one it had.
+(extern @eq @pure (put k:a v:b t:(table a b)) (table a b))
+
+# The value of the key k in t, none where it has none.
+(extern @eq @pure (get k:a t:(table a b)) b?)
+
+# The number of entries.
+(extern @pure (count t:(table a b)) num)
+
+# The keys, in the order they were first put.
+(extern @pure (keys t:(table a b)) [a])
