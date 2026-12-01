@@ -34,32 +34,29 @@ trait   := '(' 'trait' '(' NAME LETTER ')' method+ ')'          # trait（《[tr
 method  := '@pure'? '(' NAME (NAME ':' TYPE)* ')' TYPE        # 方法的签名，类型里可以写 trait 的字母
 impl    := '(' 'impl' '(' NAME HEAD ')' def+ ')'               # 实现（《[trait 和实现](traits.md)》 第 2 节）；登记的源里也可以写 extern
 HEAD    := FOREIGN | ALIAS | '(' (FOREIGN | ALIAS) LETTER+ ')' | '[' LETTER ']' | LETTER '?'   # 字母各不相同
-statement := program | numpipe | expr | STRING
-program := step ('|' step)*                # 一条序列
-numpipe := step ('|' step)* '|' expr       # 最后一步给出一个数（《[表达式](expressions.md)》 第 3 节）
+statement := program
+program := step ('|' step)*                # 一条序列，给出最后一步给出的值，不管是什么类型
 step    := NAME                            # 不带参数的函数（包括 def 定义的），或变量、参数的值（《[函数定义](functions.md)》 第 3 节）
-         | expr                            # 给出数，接下一步时按它最后一个参数的类型（《[求值](evaluation.md)》 第 2 节）
-         | STRING                          # 一段文本
-         | NAME '=' expr                   # 给存数的全局变量赋值（《[变量与作用域](variables.md)》 第 6 节）：右边是数
-         | NAME '=' step                   # 绑定局部变量（《[变量与作用域](variables.md)》 第 5 节）：存右边给出的值
-         | NAME ':' TYPE '=' (expr | step) # 绑定函数变量（《[函数定义](functions.md)》 第 8 节）
+         | expr                            # 写出的值：字面量或运算符表达式（《[表达式](expressions.md)》 第 1 节）
+         | NAME '=' item                   # 给全局变量赋值：右边是那个变量的类型的值参数的实参；绑定局部变量：右边是一步（《[变量与作用域](variables.md)》 第 6 节）
+         | NAME ':' TYPE '=' item          # 绑定函数变量（《[函数定义](functions.md)》 第 8 节）
          | '(' FUNC arg* last? ')'         # 函数调用（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节、《[函数定义](functions.md)》 第 3 节）
          | '(' program ')'                 # 分组：一条嵌套的序列
          | '(' 'case' (PAT BODY)+ X? ')'   # 按标签拆一个和类型的值（《[和类型、case 和类型别名](sums.md)》 第 4 节）；PAT := TAG | '(' TAG NAME ')' | '(' TAG '(' NAME (',' NAME)+ ')' ')' | '_'，BODY 和 X 各是一项
 last    := NAME | '(' program ')'          # 写出的最后一个参数（《[函数定义](functions.md)》 第 3 节）
-expr    := expr '||' expr | expr '&&' expr | '!' expr
+expr    := expr '||' expr | expr '&&' expr | '!' expr       # 运算符表达式：写成中缀的调用（《[表达式](expressions.md)》 第 1 节）
          | sum CMP sum | sum
 sum     := sum ('+' | '-') sum | sum ('*' | '/') sum | atom
-atom    := NUM
-         | NAME                            # 变量，或不带参数、返回数的函数（inf）
-         | '(' NUMFUNC arg* last? ')'      # 数值函数的调用：(size (main R))、(same (main R))、(any C)、(minimal g)、(big 3)（《[表达式](expressions.md)》 第 3 节）
-         | '(' expr ')'
-         | '(' numpipe ')'                 # 括号里在最外层有 | 时
+atom    := NUM | STRING                    # 字面量
+         | item                            # 操作数：值参数的实参，类型由检查给
+item    := NAME | NUM | STRING | TUPLE     # 一项：名字、字面量、元组（《[元组](tuples.md)》）
+         | '(' FUNC arg* last? ')'         # 调用
+         | '(' program ')'                 # 括号里的管线：一条序列，给出最后一步的值
 CMP     := '<' | '<=' | '>' | '>=' | '==' | '!='
 def     := '(' 'def' ATTR* '(' NAME param* ')' body? ')'    # 定义函数（《[函数定义](functions.md)》），是 --passes 的一项；没有 body 时没有结果
 ATTR    := '@inline' | '@timed'                # extern 的属性是 @pure、@timed（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md)》 第 8 节）
 param   := NAME | NAME ':' TYPE            # TYPE 见下面的类型（《[函数定义](functions.md)》 第 8 节）
-body    := program | numpipe | expr
+body    := program                         # 函数体只有一种，结果类型由检查给
 TYPE    := FOREIGN | '(' FOREIGN ATYPE+ ')' | ALIAS | '(' ALIAS ATYPE+ ')' | SUM | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
 SUM     := '<' TAG (':' TYPE)? ('|' TAG (':' TYPE)?)* '>'   # 和类型（《[和类型、case 和类型别名](sums.md)》 第 1 节）
 ATYPE   := TYPE                            # 外部类型的类型参数（第 3.3 节）：不是 A->B 的类型，函数类型写在括号里
@@ -74,8 +71,8 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
   
   所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`，`(filter size > 2)` 是 `(filter (size > 2))`，`(repeat restarts - 1 later)` 是 `(repeat (restarts - 1) later)`。`=` 的右边是一项：`split_runs = n | p` 是 `(split_runs = n) | p`。和 Haskell 不同：Haskell 里函数应用比运算符紧（`any mul > 1` 是 `(any mul) > 1`）。
 - 序列的每一步可以是任何 `step`：函数调用、赋值、分组都能接在一起。
-- 表达式只有一种：条件和数是同一种东西（《[表达式](expressions.md)》）。
-- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）时是调用，否则是分组。表达式里只有最后一个参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal minimal_lims t)` 是调用（后面是一个名字或 `(` 时）。内置函数名、`extern`、`def`、`case`、`type`、`trait`、`impl` 和 `where` 是保留字，不能用作 `def` 名、变量名和参数名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数可以由 `|` 给出：`(lowbits lowbits_lims x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；最后一个参数是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
+- 表达式只有一种：运算符表达式是写成中缀的调用，条件和数是同一种东西（《[表达式](expressions.md)》）。一项读成什么只看它要交给的位置的类型是不是函数类型（《[函数定义](functions.md)》 第 2 节），不看要不要数或文本。
+- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）时是调用，否则是分组。只有最后一个参数的函数没写参数时也是分组：`(size)`、`(size + 1)` 是括号里的管线，`(size (main r))`、`(minimal minimal_lims t)` 是调用（后面是一个名字或 `(` 时）。内置函数名、`extern`、`def`、`case`、`type`、`trait`、`impl` 和 `where` 是保留字，不能用作 `def` 名、变量名和参数名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数可以由 `|` 给出：`(lowbits lowbits_lims x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；最后一个参数是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
 - 调用、参数和步骤怎么分只看字面，不看签名：`|` 总是分开它所在的括号里的步骤，括号里 `|` 前面并排写的几项是一个调用，所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`。作为参数的管线如果含 `|`，要加括号：`(best 1 (a | b) c)`、`(repeat 3 (a | b))`。参数个数就是写了几个，没有可以省略的参数（`(if c p)` 少了 `q`，是函数值）。
 
 ### 3.1 名字
@@ -94,7 +91,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 |---|---|
 | 步骤 | 任何函数（包括 `def` 定义的）、变量和参数的值，或表达式（《[求值](evaluation.md)》 第 2 节） |
 | `=` 左边 | 变量（全局变量，或局部变量） |
-| 表达式里 | 全局变量、值变量和值参数（类型要是数；`==`、`!=` 两边可以是任何同一类型的值）、数值函数（包括返回数的 `def`）、函数变量和函数参数（由上一步的输出填入最后一个参数） |
+| 运算符的操作数 | 值参数的实参（《[函数定义](functions.md)》 第 2.1 节）：全局变量、值变量和值参数、调用（包括 `def` 的）、括号里的管线、字面量、函数变量和函数参数（由上一步的输出填入最后一个参数）；类型由检查照运算符的声明看（`+` 等要 `num`，`==`、`!=` 两边是同一类型的任何值） |
 
 函数不建作用域，只有调用是一次运行的函数例外（不带 `@inline` 的 `def` 和《[化简库的内置函数](../lang-lib/builtins.md)》 第 1 节的那几个，《[函数定义](functions.md)》 第 4 节）。内置函数不绑定任何变量，所以这不影响什么。
 

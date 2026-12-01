@@ -2,7 +2,8 @@
 
 ## 1. 求值
 
-- 表达式的结果是一个数（`inf` 是模块 `num` 的没有参数的函数，给出最大的数，算作 +∞），数值函数在 `X?` 上给出 `num?`（第 3 节）；里面没写最后一个参数的调用读什么（上一步的输出、每个元素、`retry` 里 `a` 的结果），见《[求值](evaluation.md)》 第 5 节。
+- **运算符表达式是写成中缀的调用**：`a OP b`（`!a`）是名字为 `OP` 的函数的调用，操作数是它的值参数（《[函数定义](functions.md)》 第 2.1 节），读法同别的值参数的实参，在调用处求一次值，类型由检查照运算符的声明给：`+ - * / < <= > >=` 和 `!`、`&&`、`||` 收 `num`，`==`、`!=` 两边是同一类型的任何值（第 2 节）。所以表达式里单独写的没写类型的参数是值参数，类型由检查给（`(def (f n) n + 1)` 是 `(f n:num) num`，`(def (g x y) x == y)` 是 `(g x:a y:a) num where a: eq`），读的时候不定类型。运算符表达式给出声明的结果，`num`（`inf` 是模块 `num` 的没有参数的函数，给出最大的数，算作 +∞）。操作数里没写最后一个参数的调用读什么（上一步的输出、每个元素、`retry` 里 `a` 的结果），见《[求值](evaluation.md)》 第 5 节。
+- 运算符表达式写在哪里都是一个值：一步（给出它的值）、值参数的实参、函数类型的位置（读那个函数被给的值的一步，《[求值](evaluation.md)》 第 5 节）、赋值的右边。读法只看位置的类型是不是函数类型，不看要的是不是数（《[函数定义](functions.md)》 第 2 节）。
 - 值参数（`repeat`、`repeat_smaller` 的次数、`best` 的个数）在调用时、函数运行之前求值（《[函数定义](functions.md)》 第 2.1 节）。
 - 作条件用时，非 0 为真（`inf` 为真）。
 - 作次数用时，`inf` 是不限。
@@ -19,11 +20,11 @@
 | `!a` | `a` 为 0 时得 1，否则得 0 |
 | `a && b`、`a \|\| b` | 得 1 或 0；从左到右，结果确定后不再求后面的操作数 |
 
-这些运算是《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节说的运算符，声明在模块 `num`（`--show-builtins` 的 `# --- module num` 一节）。运算符不对列表 map；`==`、`!=` 以外的只收数：给 `[num]` 报错并提示写出元素。
+这些运算是《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节说的运算符，声明在模块 `num`（`--show-builtins` 的 `# --- module num` 一节）。操作数是值参数，不 map；`==`、`!=` 以外的照声明只收 `num`：给 `[num]` 报错，操作数是 map 出列表的调用时提示写出元素（`size takes t:term and gives num; here it gets a list: write the element, ...`，《[求值](evaluation.md)》 第 3 节）。
 
 ## 3. 数值函数
 
-数值函数每次调用时现算，什么都不存。数值函数交给它的值照接点的规则（《[求值](evaluation.md)》 第 3 节）：最后一个参数是 `term` 的数值函数在列表上 map，得 `[num]`（`(parse num_type "x") | (union id (parse num_type "x + y")) | size` 是 `[1, 3]`），所以在要数的地方（条件、运算、`num` 参数、全局变量的右边）给它列表是错误，要写出元素：`(size main)`、`(size (list.index i r))`。在 `term?` 上它给出 `num?`：none 时（列表为空、`index` 超出）不调用，得 none。`num?` 给要数的地方（运算符的操作数、条件、`num` 参数、存数的全局变量）是检查错误（《[求值](evaluation.md)》 第 3 节规则 5），`==`、`!=` 除外，它们把 none 当可选值比；要数就用 `(else D X)` 写出 none 时用的数（见下）。最后一个参数是列表的数值函数（`any`、`all`、`minimal`）在空列表上照常求值，得 0。要处理空列表的地方显式写：`((else inf (size main)) < (else inf (size (main old))))`（列表为空时为假）、`(if (any 1) ...)`。程序顶层开头没有上一步的输出，不是空列表（《[求值](evaluation.md)》 第 6 节）；要在空列表上求值就从空列表开始：`e = ((parse num_type "x") | (filter 0))` 之后 `(print (any 1 e))` 写 0（全局变量的类型要由定义定下，`empty` 给出的 `[a]` 定不下）。
+数值函数每次调用时现算，什么都不存。数值函数交给它的值照接点的规则（《[求值](evaluation.md)》 第 3 节）：最后一个参数是 `term` 的数值函数在列表上 map，得 `[num]`（`(parse num_type "x") | (union id (parse num_type "x + y")) | size` 是 `[1, 3]`），所以在要 `num` 的地方（条件、运算符的操作数、`num` 参数、存 `num` 的全局变量的右边）给它列表是错误，要写出元素：`(size main)`、`(size (list.index i r))`。在 `term?` 上它给出 `num?`：none 时（列表为空、`index` 超出）不调用，得 none。`num?` 给要 `num` 的地方（运算符的操作数、条件、`num` 参数、存 `num` 的全局变量）是检查错误（《[求值](evaluation.md)》 第 3 节规则 5），`==`、`!=` 除外，它们把 none 当可选值比；要数就用 `(else D X)` 写出 none 时用的数（见下）。最后一个参数是列表的数值函数（`any`、`all`、`minimal`）在空列表上照常求值，得 0。要处理空列表的地方显式写：`((else inf (size main)) < (else inf (size (main old))))`（列表为空时为假）、`(if (any 1) ...)`。程序顶层开头没有上一步的输出，不是空列表（《[求值](evaluation.md)》 第 6 节）；要在空列表上求值就从空列表开始：`e = ((parse num_type "x") | (filter 0))` 之后 `(print (any 1 e))` 写 0（全局变量的类型要由定义定下，`empty` 给出的 `[a]` 定不下）。
 
 **形状**（模块 `term` 的函数，一个项的数）：`size`（节点数）、`vars`、`depth`、`mul`（乘积数）、`bitconst`（与常数的位运算数）、`arith_in_bit`（位运算下的算术数）、`shift`、`div`。
 
@@ -52,10 +53,10 @@
 
 默认管线在可能为空的地方都显式处理：`repeat_then` 比较 `((any 1) && (same (main old) main))`，`smaller`、`repeat_smaller` 比较 `((else inf (size main)) < (else inf (size (main old))))`，`pipeline` 写 `(printed && (any 1) && !(same (main input) main))`。
 
-变量（《[化简库的变量](../lang-lib/variables.md)》）在表达式里读当前绑定的值：`(if rerun_input ...)`、`(repeat (restarts - 1) later)`、`(filter (size <= split_size))`。
+变量（《[化简库的变量](../lang-lib/variables.md)》）作操作数时读当前绑定的值：`(if rerun_input ...)`、`(repeat (restarts - 1) later)`、`(filter (size <= split_size))`。
 
-**以数结束的管线**：管线的最后一步可以是给出数的步骤（数值函数、返回数的函数，可以带运算：`a | main | size | (else 0) > 3`），整条管线就给出那一步给出的值（《[求值](evaluation.md)》 第 2 节）：在一个元素上是数，在列表上照接点的规则是 `[num]`；写在要数的地方时由检查看它是不是数。在表达式里写在括号里，凡是要数的地方都能写：赋值右边 `x = (rewrite | main | size)`（`x` 是 `num?`）、表达式参数 `(repeat (rewrite | main | size | (else 0)) p)`、比较和运算的一边 `((rewrite | main | size | (else 0)) < (else 0 (size main)))`、`def` 的值参数、`filter`、`any`、`all` 的条件。括号里有一个不在更深括号里的 `|` 时就是这种管线。
+**括号里的管线**是普通的序列：给出最后一步给出的值，不管是什么类型（《[求值](evaluation.md)》 第 2 节）。最后一步可以给出数（数值函数、返回数的函数，可以带运算：`a | main | size | (else 0) > 3`），在一个元素上是数，在列表上照接点的规则是 `[num]`；也可以给出文本（`(t | main | show)`）、项（`((parse num_type "x") | main)`）或别的值。写在哪里由检查看它给出的类型接不接得上：赋值右边 `x = (rewrite | main | size)`（`x` 是 `num?`）、值参数 `(repeat (rewrite | main | size | (else 0)) p)`、运算符的操作数 `((rewrite | main | size | (else 0)) < (else 0 (size main)))`、`def` 的值参数、`filter`、`any`、`all` 的条件。括号里有一个不在更深括号里的 `|` 时就是这种管线。
 
 - 从上一步的输出开始运行（以值开头的 `(t | rewrite | main | size)` 从那个值开始），各步是所在运行的步骤：读写所在运行的局部变量和参数（`((t = rewrite | main | size | (else 0)) > 0)` 之后 `t` 可读），过了截止时刻各步照常跳过，最后的数在当时的值上算。它是一条普通的序列：前面各步的赋值对最后给出数的一步也起作用；全局变量在里面的绑定到整条管线结束为止，局部变量在里面的绑定留在所在的运行里（《[变量与作用域](variables.md)》 第 1、5 节），所以上面的 `t` 之后可读。所以 `t` 的线性区域有 5 个叶子、`max_leaves` 是默认的 6 时，`(print "B" (t | (max_leaves = 3 | (wide region_lims main))))` 和 `n = (t | (max_leaves = 3 | (wide region_lims main))) | (print "B" n)` 都写 `B 1`。
 - 在 `filter`、`any`、`all` 里对每个元素单独运行。
-- `--show-passes` 照写下的样子打印；`(minimal minimal_lims ((lowbits lowbits_lims) | unshift))` 这样给数值函数写出的最后一个参数（一条管线）打印成 `((lowbits lowbits_lims) | unshift | (minimal minimal_lims))`，意思相同。
+- `--show-passes` 照写下的样子打印：`(minimal minimal_lims ((lowbits lowbits_lims) | unshift))` 打印成这样，`((lowbits lowbits_lims) | unshift | (minimal minimal_lims))` 也照写下的样子；运算符表达式按节点的形状（是运算符的应用）照优先级写，不看类型。

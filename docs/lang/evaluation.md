@@ -1,6 +1,6 @@
 # 求值
 
-这里是管线语言怎样求值的唯一说明：求值的模型，最后一个参数怎样填，值怎样在步骤之间传，一个值怎样交给一个函数（接点的规则），单独写的函数名是什么，表达式读什么，顶层、元组和部分应用。别的文档讲各自的主题，用到这些规则时链到这里。
+这里是管线语言怎样求值的唯一说明：求值的模型，最后一个参数怎样填，值怎样在步骤之间传，一个值怎样交给一个函数（接点的规则），单独写的函数名是什么，运算符表达式读什么，顶层、元组和部分应用。别的文档讲各自的主题，用到这些规则时链到这里。
 
 下面的例子大多在 `tests/lang/evaluation.pipe` 里运行；用到化简库的函数和变量（`rewrite`、`lowbits`、`parse` 的参数 `num_type`……）的例子在那里以 `(import "mba")` 开头，这里略去。例子里的列表写成 `[x, y]`，元素写成中缀，同 `eggy1 run` 的打印。
 
@@ -156,7 +156,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 (parse num_type "x + y") | (union id (parse num_type "x")) | size         # [3, 1]
 ```
 
-要数的地方给一个列表是错误，并提示写出元素：`(parse num_type "x") | (union id (parse num_type "y")) | (if (size > 1) rewrite id)` 报 `size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))`。
+要 `num` 的地方（运算符的操作数、`num` 参数、`a->num` 的条件）给一个列表是错误（不在接点上，不 map）；那个列表是一个调用对每个元素运行给出的时，提示写出元素：`(parse num_type "x") | (union id (parse num_type "y")) | (if (size > 1) rewrite id)` 报 `size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))`。
 
 没有隐式的"取第一个元素"：要第一个元素写 `main`（或 `(list.index i r)`），它给出 `X?`。
 
@@ -251,11 +251,11 @@ t = ((parse num_type "x + 0") | (union id (parse num_type "y")))
 
 "有上一步的输出"是静态的，见第 6 节。函数类型的参数里总有（那个函数被给的值）；不带 `@inline` 的 `def` 的函数体开头没有，除非函数体从一个参数开始（`(def (f g) g | ...)`，《[函数定义](functions.md)》 第 1 节）；`@inline` 的 `def` 在写它的地方展开，函数体开头读调用处的上一步输出（《[函数定义](functions.md)》 第 4 节）。写了括号的 `(minimal minimal_lims)`、`(h)` 是调用，和单独写的一样由上一步的输出填入最后一个参数，没有时是函数值。
 
-## 5. 表达式读什么
+## 5. 运算符表达式读什么
 
-表达式在执行到它的那一刻求值，里面没写最后一个参数的调用由上一步的输出填入。值参数（`best` 的个数，`repeat`、`repeat_smaller` 的次数，任何类型的值参数）在调用处求一次值（《[函数定义](functions.md)》 第 2.1 节）：`(repeat (else 1 (size main)) p)` 里的 `main` 是上一步输出的第一个元素（`n:num` 要数，`num?` 的 `(size main)` 由 `else` 给出数，第 3 节规则 5）。
+运算符表达式是写成中缀的调用（《[表达式](expressions.md)》 第 1 节），和别的一步一样在执行到它的那一刻求值，操作数是值参数，里面没写最后一个参数的调用由上一步的输出填入。值参数（`best` 的个数，`repeat`、`repeat_smaller` 的次数，任何类型的值参数）在调用处求一次值（《[函数定义](functions.md)》 第 2.1 节）：`(repeat (else 1 (size main)) p)` 里的 `main` 是上一步输出的第一个元素（`n:num` 要数，`num?` 的 `(size main)` 由 `else` 给出数，第 3 节规则 5）。
 
-写在函数类型参数里的表达式是一个函数值（第 0 节），里面没写最后一个参数的调用读的是接它的函数给它的值：
+写在函数类型参数里的一步（运算符表达式、调用、括号里的管线）是一个函数值（第 0 节），不管它给出什么类型，里面没写最后一个参数的调用读的是接它的函数给它的值：
 
 - `filter`、`any`、`all` 的条件 `c:a->num`：给每个元素，各自求值。
 - `if` 的条件 `c:a->num`：给 `if` 的最后一个参数 `x` 的值，一个列表就是整个列表，在 `main |` 之后是一个元素；`retry` 的条件 `c:[term]->num` 给 `a` 的结果。
@@ -388,7 +388,7 @@ w:num->[term]->([term]->[term])->[term] = h   # w holds num->[term]->([term]->[t
 
 上一步的输出填的是最后一个参数，类型不对也报错：`(parse num_type) | (mix 1 (2, 3))`（`mix` 的最后一个参数是元组）报 `parse gives text->term here, where mix takes t:(num, num) (the program starts with no previous output)`。
 
-**推断**：没写类型的参数带着参数调用时（`(def (k h) (h 3 drop_identities))`），写出的参数就是它的全部参数，类型按写法定（数、文本、元组、变量，步骤是函数），结果由这一步所在的位置定，所以 `h` 是 `num->([term]->[term])->[term]`；传给函数类型的参数时取那个参数的类型（`(def (k2 h) (call3 h))`，结果是函数的类型也一样：`(def (k6 f g:[term]) g | (use6 f))` 的 `f` 是 `[term]->(([term]->[term])->[term])`）。
+**推断**：没写类型的参数带着参数调用时（`(def (k h) (h 3 drop_identities))`），写出的参数就是它的全部参数，类型按写法定（字面量是声明的字面量类型，运算符表达式是声明的结果类型，元组、变量，步骤是函数），结果由这一步所在的位置定，所以 `h` 是 `num->([term]->[term])->[term]`；传给函数类型的参数时取那个参数的类型（`(def (k2 h) (call3 h))`，结果是函数的类型也一样：`(def (k6 f g:[term]) g | (use6 f))` 的 `f` 是 `[term]->(([term]->[term])->[term])`）。
 
 **运行时**：函数值是"一次调用加上已经填了的参数"（`eval::Closure`，填了的参数在它的 `Lex::given` 里）。参数都填上时，调用读 `Slot::Given(k)` 取第 `k` 个参数，直接传值，不经过任何变量。一个元组或函数值作为下一步调用的最后一个参数时也这样直接传。
 
