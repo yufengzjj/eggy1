@@ -138,7 +138,7 @@ fs = (f, 1)
 n = 1
 (parse "x") | (pair 3) | (tuple.index n)
 
-# expect error: (tuple.index n): a position of a tuple is a number written out, as in (tuple.index 0), since each position has its own type
+# expect error: (pair 3) | (tuple.index n): a position of a tuple is a number written out, as in (tuple.index 0), since each position has its own type ((pair 3) is ([term], num))
 
 # ---
 (1, 2) | (print "a tuple goes to a step that takes it")
@@ -368,3 +368,54 @@ t = (3, 4)
 t = (parse "x")
 
 # expect error: t = (parse "x"): t holds (num, num), so it cannot be bound to term: (parse "x") gives term
+
+# ---
+# A function written alone in a position is read the same whatever it gives, whether its type
+# is known when it is read (size) or given by the check of the group it is in (k): the check
+# gives the position its type.
+(def (w t:term) (if 0 (tuple.index 0 (t | (k, 1))) id (size t)))
+(def (k t:term) (w t))
+(print w k)
+(parse "x + y") | (w, k)
+
+# expect stderr: (w t:term) num (k t:term) num
+# expect value: (3, 3)
+
+# ---
+# On a list, a function written alone in a position runs on each element, as a step does.
+(print ((parse "x + y") | (union id (parse "x")) | (size, show)))
+(parse "x + y") | main | (size, 1)
+
+# expect stderr: ([3, 1], [(x + y), x])
+# expect value: (3, 1)
+
+# ---
+# Where a position takes a function, the item there is read as an argument of that type is, for
+# a function defined before as for one of the group read together.
+(def (score fs:(term->num, num) g) g | (h:term->num, k) = fs | (filter (h <= k)))
+(parse "x + y") | (union id (parse "x")) | (score ((size * 2), 3))
+
+# expect value: [(Var "x")]
+
+# ---
+(def (score fs n g) g | (h:term->num, k) = fs | (filter (h <= k)) | (if (n > 0) (again (n - 1)) id))
+(def (again n g) g | (score (size, 2) n))
+(print score)
+(parse "x + y") | (union id (parse "x")) | (again 1)
+
+# expect stderr: (score fs:(term->num, num) n:num g:[term]) [term]
+# expect value: [(Var "x")]
+
+# ---
+(def (score fs n g) g | (h:term->num, k) = fs | (filter (h <= k)) | (if (n > 0) (again (n - 1)) id))
+(def (again n g) g | (score (show, 2) n))
+(parse "x") | (again 1)
+
+# expect error: def (again n g): a position of the tuple takes term->num; show gives text, not a number
+
+# ---
+# A tuple goes only to a parameter that takes a tuple of its type.
+(def (f t:(num, num) g:[term]) g)
+(parse "x") | (f ("a", 1))
+
+# expect error: f takes t:(num, num); ("a", 1) gives (text, num)

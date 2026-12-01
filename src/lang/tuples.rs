@@ -2,12 +2,22 @@
 //! whose position `i` is a number written out, the type of the position the check's; `(a, b) =
 //! t`.
 
-use super::ast::{Fun, Holds, Pipe, Slot, input_of, show_expr, show_tuple_input, stage, starts_with_value, value_ty};
-use super::elab::{Elab, Items, Rhs, name_read};
+use super::ast::{Choice, Fun, Holds, On, Pipe, Slot, input_of, show_expr, show_tuple_input, stage, starts_with_value, value_ty};
+use super::elab::{Elab, Items, Rhs, name_read, reading_of};
 use super::syntax::{Node, Pipeline, Syn};
 use super::types::Ty;
 use super::vars::var_index;
 use std::sync::Arc;
+
+/// What the positions of a tuple written out are read by: no type, the tuple type a
+/// parameter takes, or the type the check gives a parameter of the group read together, whose
+/// head leaves it open.
+#[derive(Clone, Copy)]
+pub(crate) enum Wanted<'t> {
+    Nothing,
+    Type(&'t Ty),
+    Open,
+}
 
 impl<'a> Elab<'a> {
     /// The tuple type written for the parameter `n`.
@@ -15,29 +25,12 @@ impl<'a> Elab<'a> {
         self.param(n).and_then(|i| self.params[i].ty.clone()).filter(|t| t.positions().is_some())
     }
 
-    /// Whether `n` is a function defined that gives a tuple.
-    pub(crate) fn tuple_def(&self, n: &str) -> bool {
-        self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.gives().as_ref().is_some_and(|t| t.positions().is_some()))
-    }
-
-    /// Whether `n` is a built-in function that gives a tuple.
-    fn tuple_builtin(&self, n: &str) -> bool {
-        self.param(n).is_none() && !self.defs.contains_key(n) && super::builtins::get(n).is_some_and(|s| s.result.positions().is_some())
-    }
-
-    /// Whether the name `n` alone gives a tuple by its written type: a parameter of a tuple
-    /// type, or a function without parameters that gives one and is applied here.
-    pub(crate) fn tuple_term_name(&self, n: &str) -> bool {
-        self.tuple_var(n).is_some() || self.tuple_def(n) && self.defs[n].params.is_empty() && (self.input || self.defs[n].def.as_ref().is_some_and(|d| !d.step()))
-    }
-
-    /// Whether `x` gives a tuple by what it is written of: a tuple, a name that gives one, or
-    /// a call of a function that gives one.
-    pub(crate) fn tuple_term_known(&self, x: &Syn) -> bool {
+    /// Whether `x` is a tuple by how it is written: a tuple written out, or a parameter of a
+    /// tuple type.
+    pub(crate) fn written_tuple(&self, x: &Syn) -> bool {
         match &x.node {
-            Node::Name(n) => self.tuple_term_name(n),
             Node::Tuple(_) => true,
-            Node::Paren(_) => x.head_name().is_some_and(|n| self.tuple_def(n) || self.tuple_builtin(n)),
+            Node::Name(n) => self.tuple_var(n).is_some(),
             _ => false,
         }
     }
@@ -56,6 +49,11 @@ impl<'a> Elab<'a> {
     /// tuple the step is given; `None` for anything else. Whether `t` gives a tuple, and of
     /// what type the position is, the check says.
     pub(crate) fn tuple_index(&mut self, x: &Syn) -> Result<Option<Pipe>, String> {
+        self.tuple_index_after(x, None)
+    }
+
+    /// `tuple_index` of the step `x` after the step `before`, which errors name.
+    pub(crate) fn tuple_index_after(&mut self, x: &Syn, before: Option<&Pipe>) -> Result<Option<Pipe>, String> {
         if !self.index_form(x) {
             return Ok(None);
         }
@@ -73,7 +71,11 @@ impl<'a> Elab<'a> {
                 let mut c = Items::of(x);
                 let e = self.expr_next(&mut c)?;
                 let t = shown(self)?;
-                return Err(format!("(tuple.index {}{t}): a position of a tuple is a number written out, as in (tuple.index 0{t}), since each position has its own type", show_expr(&e, 7)));
+                let (origin, ty) = match before.filter(|_| tx.is_none()) {
+                    Some(b) => (format!("{} | ", stage(b)), value_ty(b).map_or_else(String::new, |ty| format!(" ({} is {ty})", stage(b)))),
+                    None => (String::new(), String::new()),
+                };
+                return Err(format!("{origin}(tuple.index {}{t}): a position of a tuple is a number written out, as in (tuple.index 0{t}), since each position has its own type{ty}", show_expr(&e, 7)));
             }
         };
         if let Some(y) = st.items.get(3) {
@@ -98,61 +100,33 @@ impl<'a> Elab<'a> {
                 Ok(name_read(n.to_string()))
             }
             Node::Name(n) if self.value_var(n) => Ok(name_read(n.to_string())),
-            Node::Tuple(_) => Ok(self.tuple_literal(x, None)?.0),
+            Node::Tuple(_) => Ok(self.tuple_literal(x, Wanted::Nothing)?.0),
             Node::Paren(_) if self.index_form(x) => Ok(self.tuple_index(x)?.expect("an index form")),
             _ => self.stage(x),
         }
     }
 
-    /// A term that gives a tuple by what it is written of, and the tuple's type as written.
-    pub(crate) fn tuple_term(&mut self, x: &Syn) -> Result<(Pipe, Ty), String> {
-        self.tuple_term_for(x, None)
-    }
-
-    /// `tuple_term` where a tuple of type `want` is taken, which a tuple written out reads its
-    /// positions by.
-    pub(crate) fn tuple_term_for(&mut self, x: &Syn, want: Option<&Ty>) -> Result<(Pipe, Ty), String> {
-        let not_tuple = |e: &Self| format!("expected a tuple, as in (1, t), a variable that holds one or a call of a function that gives one; found {}", e.tok(x.at));
+    /// A tuple written out or a parameter of a tuple type (`written_tuple`), and its type as
+    /// written; `want` reads the positions of one written out.
+    pub(crate) fn tuple_term(&mut self, x: &Syn, want: Wanted) -> Result<(Pipe, Ty), String> {
         match &x.node {
             Node::Name(n) if let Some(ty) = self.tuple_var(n) => {
                 self.use_param(n, ty.clone())?;
                 Ok((name_read(n.to_string()), ty))
             }
-            Node::Name(n) if self.tuple_term_name(n) => {
-                self.used.push(n.to_string());
-                let p = self.defs[*n].pipe.with_fresh_cell();
-                let ty = value_ty(&p).unwrap_or(Ty::Any);
-                Ok((p, ty))
-            }
-            Node::Tuple(_) => self.tuple_literal(x, want),
-            Node::Paren(_) if x.head_name().is_some_and(|n| self.tuple_builtin(n)) => {
-                let p = self.stage(x)?;
-                let ty = value_ty(&p).unwrap_or(Ty::Any);
-                Ok((p, ty))
-            }
-            Node::Paren(_) if x.head_name().is_some_and(|n| self.tuple_def(n)) => {
-                let n = x.head_name().unwrap().to_string();
-                let mut c = Items::of(x);
-                let p = self.def_call_in(&n, &mut c)?;
-                let ty = value_ty(&p).unwrap_or(Ty::Any);
-                Ok((p, ty))
-            }
-            Node::Paren(_) => {
-                let p = self.stage(x)?;
-                let ty = value_ty(&p).unwrap_or(Ty::Any);
-                Ok((p, ty))
-            }
-            _ => Err(not_tuple(self)),
+            _ => self.tuple_literal(x, want),
         }
     }
 
-    /// `(a, b, ...)`: each position read as `position` reads it, where a tuple of type `want`
-    /// is taken by the type of that position.
-    pub(crate) fn tuple_literal(&mut self, x: &Syn, want: Option<&Ty>) -> Result<(Pipe, Ty), String> {
+    /// `(a, b, ...)`: each position read as `position` reads it, by what `want` says of it.
+    pub(crate) fn tuple_literal(&mut self, x: &Syn, want: Wanted) -> Result<(Pipe, Ty), String> {
         let positions = x.tuple().expect("a tuple");
         let mut ps = Vec::new();
         for pl in positions {
-            let at = want.and_then(Ty::positions).and_then(|ts| ts.get(ps.len()));
+            let at = match want {
+                Wanted::Type(t) => t.positions().and_then(|ts| ts.get(ps.len())).map_or(Wanted::Nothing, Wanted::Type),
+                w => w,
+            };
             ps.push(self.inside(|e| e.position(pl, at))?);
         }
         let ts: Vec<Ty> = ps.iter().map(|(_, t)| t.clone()).collect();
@@ -160,39 +134,23 @@ impl<'a> Elab<'a> {
         Ok((Pipe::Tuple(ps.into()), ty))
     }
 
-    /// A position of a tuple and how the run reads it, `want` where the tuple is taken by a
-    /// parameter of a tuple type: a text, a tuple, `(index i t)`, a function written alone, a
-    /// function variable or parameter, a value, an expression, or else one step (a pipeline in
-    /// parentheses), as the right side of an assignment reads it. A function written alone
-    /// that lacks at most its input is applied to the previous step's output where `want` is no function
-    /// type and the step has an input, else it is the function value. `any` marks a position
-    /// the check gives the type of.
-    fn position(&mut self, pl: &Pipeline, want: Option<&Ty>) -> Result<(Pipe, Ty), String> {
+    /// A position of a tuple, one item, and how the run reads it (`any` where the check gives
+    /// its type): a text, `(tuple.index i t)`, a tuple, a function variable or parameter alone
+    /// (its function value). Where `want` is a function type, any other item is read as an
+    /// argument of that type is (`elab::reading_of`); where it is the type the check gives a
+    /// parameter of the group read together, in each of those readings (`ast::Choice`), which
+    /// the check picks. Else it is a value, as the right side of an assignment reads it, a
+    /// function written alone too, whatever it gives.
+    fn position(&mut self, pl: &Pipeline, want: Wanted) -> Result<(Pipe, Ty), String> {
         let st = &pl.stages[0];
         let x = &st.items[0];
         let alone = st.items.len() == 1 && pl.stages.len() == 1;
         let out = match &x.node {
             Node::Assign(super::syntax::Lhs::Name(n), _) => return Err(format!("a position of a tuple is a value, not an assignment: {n} = ...")),
-            Node::Name(n) if alone && let Some(s) = self.bare_fn(n) => match want.filter(|w| w.is_function()) {
-                None if self.input || s.last.is_none() => match s.result {
-                    Ty::Num => (self.expr(x)?, Ty::Num),
-                    Ty::Text => (self.text_value(x)?, Ty::Text),
-                    _ => (self.stage(x)?, Ty::list(Ty::term())),
-                },
-                w => {
-                    let ty = w.cloned().unwrap_or_else(|| {
-                        let input = s.last.as_ref().map_or_else(|| Ty::list(Ty::term()), |i| i.ty.clone());
-                        Ty::func(input, s.result.clone())
-                    });
-                    let outer = std::mem::replace(&mut self.input, true);
-                    let f = self.fn_rhs("a position", &ty, x);
-                    self.input = outer;
-                    (f?, ty)
-                }
-            },
+            Node::Tuple(_) => self.tuple_literal(x, want)?,
             _ if self.text_item(x) => (self.text_value(x)?, Ty::Text),
             _ if let Some(p) = self.tuple_index(x)? => (p, Ty::Any),
-            _ if self.tuple_term_known(x) => self.tuple_term_for(x, want.filter(|w| w.positions().is_some()))?,
+            Node::Name(n) if alone && self.tuple_var(n).is_some() => self.tuple_term(x, want)?,
             Node::Name(n) if alone && self.param(n).is_none() && self.fn_var(n).is_some() => {
                 let f = self.fn_read(n.to_string());
                 let Pipe::Var(Slot::Local(_, Holds::Fn(t))) = &f else { unreachable!("a function variable read") };
@@ -204,6 +162,56 @@ impl<'a> Elab<'a> {
                 self.count_param(n);
                 (Pipe::Var(Slot::Param(i, n.to_string(), Default::default())), self.params[i].ty.clone().unwrap())
             }
+            _ if let Wanted::Type(w) = want
+                && w.is_function() =>
+            {
+                let outer = self.input;
+                let f = self.arg_read(x, outer, w, reading_of(w), &|| format!("a position of the tuple takes {w}"));
+                self.input = outer;
+                (f?, w.clone())
+            }
+            _ if matches!(want, Wanted::Open) && self.may_be_function(x) => {
+                let (input, mut value) = (self.input, Ty::Any);
+                let p = self.readings(On::Arg, 3, &mut |e: &mut Self, k| match k {
+                    Choice::VALUE => {
+                        let (p, t) = e.position_value(x, alone)?;
+                        value = t;
+                        Ok(p)
+                    }
+                    k => {
+                        e.input = k == Choice::STEP;
+                        let r = e.reading(x, &Ty::Var(0), k);
+                        e.input = input;
+                        r
+                    }
+                })?;
+                (p, value)
+            }
+            _ => self.position_value(x, alone)?,
+        };
+        if pl.stages.len() > 1 {
+            return Err(format!("a position of a tuple is one value or step: write a pipeline in parentheses, as in (({} | ...), 1)", stage(&out.0)));
+        }
+        if let Some(y) = st.items.get(1) {
+            return Err(format!("expected , or ) in a tuple, found {}", self.tok(y.at)));
+        }
+        Ok(out)
+    }
+
+    /// Whether the item `x` may be read as a function where a type says so: anything but a
+    /// text, a tuple, `(tuple.index i t)` and a name that names a parameter, a variable or
+    /// nothing.
+    fn may_be_function(&self, x: &Syn) -> bool {
+        match &x.node {
+            Node::Str(_) | Node::Tuple(_) => false,
+            Node::Name(n) => self.param(n).is_none() && self.fn_var(n).is_none() && !self.value_var(n) && var_index(n).is_none() && !self.unknown(n),
+            _ => !self.index_form(x),
+        }
+    }
+
+    /// The position `x` read as a value, `alone` where it is all the position holds.
+    fn position_value(&mut self, x: &Syn, alone: bool) -> Result<(Pipe, Ty), String> {
+        Ok(match &x.node {
             Node::Name(n) if alone && self.list_value(n) => {
                 self.use_param(n, super::elab::some_list())?;
                 (name_read(n.to_string()), Ty::list(Ty::term()))
@@ -220,19 +228,9 @@ impl<'a> Elab<'a> {
             _ if self.rhs_number(x, true) => (self.expr(x)?, Ty::Num),
             _ => match self.rhs_step(x)? {
                 Rhs::Value(e) => (e, Ty::Num),
-                Rhs::List(p) => match value_ty(&p).filter(|t| t.positions().is_some()) {
-                    Some(t) => (p, t),
-                    None => (p, Ty::list(Ty::term())),
-                },
+                Rhs::List(p) => (p, Ty::Any),
             },
-        };
-        if pl.stages.len() > 1 {
-            return Err(format!("a position of a tuple is one value or step: write a pipeline in parentheses, as in (({} | ...), 1)", stage(&out.0)));
-        }
-        if let Some(y) = st.items.get(1) {
-            return Err(format!("expected , or ) in a tuple, found {}", self.tok(y.at)));
-        }
-        Ok(out)
+        })
     }
 
     /// `(a, b, ...) = t`: each name bound to its position of the tuple `t`, a value variable,
@@ -298,7 +296,12 @@ impl<'a> Elab<'a> {
                 Ty::List(_) => !starts_with_value(q),
                 Ty::Text => matches!(q, Pipe::App(_, a) if a.is_empty()),
                 Ty::Tuple(_) => self.tuple_reads(q),
-                _ => matches!(q, Pipe::Index(..)) && self.tuple_reads(q),
+                Ty::Any => match q {
+                    Pipe::Index(..) => self.tuple_reads(q),
+                    Pipe::Var(Slot::Param(..)) => false,
+                    q => !starts_with_value(q),
+                },
+                _ => false,
             }),
             Pipe::Index(t, _) => self.tuple_reads(t),
             Pipe::Name(n) => n == super::ast::INPUT,

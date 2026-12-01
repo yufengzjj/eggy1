@@ -34,6 +34,13 @@ impl<'a> Callee<'a> {
             Callee::Def(c) => def_sig(cx, c).0.param(i).map(|p| p.to_string()).unwrap_or_default(),
         }
     }
+
+    fn sig(self, cx: &Infer) -> String {
+        match self {
+            Callee::Builtin(b) => b.sig.to_string(),
+            Callee::Def(c) => def_sig(cx, c).0.to_string(),
+        }
+    }
 }
 
 /// The parameter an argument goes to, for messages: `f takes p:TYPE`.
@@ -619,7 +626,7 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Call
         Ty::Fn(..) if !t.reads_input() && !matches!(a, Pipe::Var(Slot::Param(..))) => {
             let g = step(cx, a, &Ty::Nothing)?;
             if !cx.fn_fits(&g, t) {
-                return Err(format!("{} takes {}; {} is {}", callee.name(), callee.param(cx, i), super::ast::stage(a), cx.zonk(&g)));
+                return Err(format!("{} takes {}: {}; {} is {}", callee.name(), callee.param(cx, i), callee.sig(cx), super::ast::stage(a), cx.zonk(&g)));
             }
         }
         Ty::Any if matches!(a, Pipe::Var(Slot::Local(..)) | Pipe::Name(_) | Pipe::Text(_)) || a.is_function_value() => {}
@@ -1082,26 +1089,84 @@ fn global_type(cx: &mut Infer, i: usize) -> Ty {
 }
 
 /// Checks the positions of a tuple evaluated on `input`: expressions, function values, and
-/// steps whose values the positions hold; the tuple's type.
+/// steps whose values the positions hold; the tuple's type. A position read in each way its
+/// type may pick (`ast::Choice`) is checked in the reading the type the check gives it picks.
 fn positions<'a>(cx: &mut Infer<'a>, ps: &'a [(Pipe, Ty)], input: &Ty) -> Result<Ty, String> {
     let mut ts = Vec::with_capacity(ps.len());
     for (q, t) in ps {
-        ts.push(match (t, q) {
-            (Ty::Num, _) => {
-                let g = expr(cx, q, input)?;
-                need(cx, &g, q, "a tuple takes num".into())?;
-                Ty::Num
+        ts.push(match q {
+            Pipe::Choice(c) => {
+                let v = cx.fresh();
+                let (input, out) = (input.clone(), v.clone());
+                chosen(cx, c, v.clone(), move |cx, k, w| {
+                    let q = c.reading(k)?;
+                    if k != Choice::VALUE {
+                        return fn_position(cx, q, &w);
+                    }
+                    let g = position(cx, q, t, &input)?;
+                    match cx.unify(&out, &g) {
+                        true => Ok(()),
+                        false => Err(format!("{} gives {}, where {} is taken", super::ast::stage(q), cx.zonk(&g), cx.zonk(&out))),
+                    }
+                })?;
+                v
             }
-            (Ty::Text, _) => {
-                expr(cx, q, input)?;
-                Ty::Text
-            }
-            (Ty::Any, Pipe::Var(Slot::Param(i, ..))) => cx.params[cx.base + *i].clone(),
-            (t, _) if t.is_function() => t.clone(),
-            _ => step(cx, q, input)?,
+            q => position(cx, q, t, input)?,
         });
     }
     Ok(Ty::Tuple(ts.into()))
+}
+
+/// Checks the position `q` of a tuple read as `t` says, evaluated on `input`; its type.
+fn position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty, input: &Ty) -> Result<Ty, String> {
+    Ok(match (t, q) {
+        (Ty::Num, _) => {
+            let g = expr(cx, q, input)?;
+            need(cx, &g, q, "a tuple takes num".into())?;
+            Ty::Num
+        }
+        (Ty::Text, _) => {
+            expr(cx, q, input)?;
+            Ty::Text
+        }
+        (Ty::Any, Pipe::Var(Slot::Param(i, ..))) => cx.params[cx.base + *i].clone(),
+        (t, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) if t.is_function() => t.clone(),
+        (t, q) if t.is_function() => {
+            fn_position(cx, q, t)?;
+            t.clone()
+        }
+        _ => step(cx, q, input)?,
+    })
+}
+
+/// Checks the position `q` of a tuple that holds a function of type `t`: a step on the value
+/// it is given where `t` takes one value and gives no function, else a function value.
+fn fn_position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty) -> Result<(), String> {
+    let t = &cx.zonk(t);
+    let takes = format!("a position of the tuple takes {t}");
+    match t {
+        Ty::Fn(a, r) if t.reads_input() && matches!(**r, Ty::Num | Ty::Text) => {
+            let g = expr(cx, q, a)?;
+            let (rule, what) = if **r == Ty::Num { (Rule::Number, "a number") } else { (Rule::Arg, "a text") };
+            cx.junction(rule, &g, r, r, At::Nowhere, ALL, None, move |cx, f, g, _| Some(match f {
+                Fault::Opt => opt_needed(cx, &show_expr(q, 1), g),
+                _ => format!("{takes}; {} gives {}, not {what}", show_expr(q, 1), cx.zonk(g)),
+            }))?;
+            Ok(())
+        }
+        Ty::Fn(a, r) if t.reads_input() => {
+            let gives = step(cx, q, a)?;
+            cx.junction(Rule::Arg, &gives, r, r, At::Nowhere, ALL, None, move |cx, _, g, _| Some(format!("{takes}; {} gives {}", super::ast::stage(q), cx.zonk(g))))?;
+            Ok(())
+        }
+        _ => {
+            let g = step(cx, q, &Ty::Nothing)?;
+            match cx.fn_fits(&g, t) {
+                true => Ok(()),
+                false => Err(format!("{takes}; {} is {}", super::ast::stage(q), cx.zonk(&g))),
+            }
+        }
+    }
 }
 
 /// Checks `(tuple.index i t)` on `input` (`t` the previous step's output where it is `input_of`): the type
@@ -1157,16 +1222,12 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
             }
             return Ok(());
         }
-        Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_) => match a {
+        Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_) | Ty::Tuple(_) => match a {
             Pipe::Name(n) => cx.local(n).unwrap_or_else(|| cx.fresh()),
             // A parameter given on to one whose type the declaration leaves open is its value.
             Pipe::Var(Slot::Param(i, ..)) if matches!(t, Ty::Var(_)) => cx.params[cx.base + *i].clone(),
             a => value_step(cx, a, input, |cx| owner.show(cx))?,
         },
-        Ty::Tuple(_) => {
-            step(cx, a, input)?;
-            return Ok(());
-        }
         _ => return Ok(()),
     };
     let base = cx.base;

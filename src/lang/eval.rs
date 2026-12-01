@@ -871,8 +871,8 @@ impl<'a> Env<'a> {
             Ty::Num => Value::Num(self.value(q, set)),
             Ty::List(_) => self.list_of(q, set),
             Ty::Text => Value::Text(self.text_of(q, set)?),
-            _ if matches!(t, Ty::Tuple(_)) || matches!(q, Pipe::Index(..)) => self.tuple_value(q, set)?,
-            _ => Value::Fn(capture(&std::sync::Arc::new(q.clone()), &self.lex.borrow())),
+            Ty::Fn(..) => Value::Fn(capture(&std::sync::Arc::new(q.clone()), &self.lex.borrow())),
+            _ => self.tuple_value(q, set)?,
         })
     }
 

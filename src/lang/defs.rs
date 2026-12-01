@@ -2,7 +2,7 @@
 //! parameters inferred from the body, and their calls with the arguments put in place.
 
 use super::ast::{Fun, Holds, Pipe, Slot, WIDTH, piped, pretty_at, show, show_expr, starts_with_value, value_ty};
-use super::elab::{Elab, Items, Stages, list, seq_of};
+use super::elab::{Elab, Stages, list, seq_of};
 use super::names::{get, step as resolve};
 
 use super::infer::ParamUse;
@@ -542,15 +542,6 @@ pub(crate) fn definition(s: &str, toks: Option<&[Tok]>, defs: &Defs, used: &mut 
         elaborate(&item, toks, defs, used, redefines)
     };
     super::names::checked(go)
-}
-
-impl<'a> Elab<'a> {
-    /// A call of the `def` `n` in parentheses, its arguments in `c`, and nothing after them.
-    pub(crate) fn def_call_in(&mut self, n: &str, c: &mut Items) -> Result<Pipe, String> {
-        let p = self.inside(|e| e.def_call(n, c))?;
-        self.close(c)?;
-        Ok(p)
-    }
 }
 
 fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, redefines: bool) -> Result<Definition, String> {
@@ -1119,20 +1110,16 @@ impl Settled<'_> {
             }
             Pipe::App(Fun::Def(c), args) => {
                 let real = self.def(&c.def);
-                if let Some(d) = real.filter(|_| c.def.open) {
-                    for (a, t) in args.iter().zip(d.params.iter().map(|p| &p.ty).chain(d.sig.last.iter().map(|l| &l.ty))) {
-                        if let Pipe::Choice(k) = a
-                            && k.pick().is_none()
-                        {
-                            k.picked.set_pick(match t {
-                                f @ Ty::Fn(..) if f.reads_input() => super::ast::Choice::STEP,
-                                Ty::Fn(..) => super::ast::Choice::WHOLE,
-                                _ => super::ast::Choice::VALUE,
-                            });
-                        }
+                let args = match real.filter(|_| c.def.open) {
+                    Some(d) => {
+                        let types: Vec<&Ty> = d.params.iter().map(|p| &p.ty).chain(d.sig.last.iter().map(|l| &l.ty)).collect();
+                        args.iter().enumerate().map(|(i, a)| match types.get(i) {
+                            Some(t) => self.arg(a, t),
+                            None => self.pipe(a),
+                        }).collect::<Result<Vec<_>, String>>()?
                     }
-                }
-                let args = all(args)?;
+                    None => all(args)?,
+                };
                 let call = match real {
                     Some(d) if !d.inline => Call::new(d, &args)?,
                     d if c.def.inline => Call { def: d.unwrap_or(&c.def).clone(), own: Arc::new(self.pipe(&c.own)?), body: Arc::new(self.pipe(&c.body)?), types: c.types, direct: Default::default() },
@@ -1149,6 +1136,33 @@ impl Settled<'_> {
             Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| self.pipe(q))?)),
             Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) => p.clone(),
         })
+    }
+
+    /// The argument `a` of a call of a function of the group for its parameter of type `t`,
+    /// each reading (`ast::Choice`) the one the check picked, or else the one `t` picks; in a
+    /// tuple written out, each position's by the type of that position.
+    fn arg(&self, a: &Pipe, t: &Ty) -> Result<Pipe, String> {
+        let pick = |c: &super::ast::Choice, t: Option<&Ty>| c.pick().unwrap_or_else(|| t.map_or(c.default(), super::elab::reading_of));
+        let ps = match a {
+            Pipe::Choice(c) if c.on == super::ast::On::Arg => return self.arg(c.reading(pick(c, Some(t)))?, t),
+            Pipe::Tuple(ps) => ps,
+            a => return self.pipe(a),
+        };
+        let ts = t.positions();
+        let mut out = Vec::with_capacity(ps.len());
+        for (i, (q, held)) in ps.iter().enumerate() {
+            let w = ts.and_then(|ts| ts.get(i));
+            out.push(match (q, w) {
+                (Pipe::Choice(c), _) => match (pick(c, w), w) {
+                    (super::ast::Choice::VALUE, _) => (self.pipe(c.reading(super::ast::Choice::VALUE)?)?, held.clone()),
+                    (k, Some(w)) => (self.pipe(c.reading(k)?)?, w.clone()),
+                    (_, None) => return Err(format!("internal error: position {i} of {} is read as a function of no type", super::ast::show(a))),
+                },
+                (Pipe::Tuple(_), Some(w)) => (self.arg(q, w)?, held.clone()),
+                _ => (self.pipe(q)?, held.clone()),
+            });
+        }
+        Ok(Pipe::Tuple(out.into()))
     }
 }
 

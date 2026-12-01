@@ -544,7 +544,7 @@ fn shown(v: &Value, ty: Option<&Ty>) -> String {
         Value::Foreign(o) => o.show(),
         Value::None => "none".into(),
         Value::Text(t) => t.clone(),
-        Value::Fn(c) => ty.cloned().or_else(|| c.ty()).map_or_else(|| "function".into(), |t| t.to_string()),
+        Value::Fn(c) => ty.filter(|t| matches!(t, Ty::Fn(..))).cloned().or_else(|| c.ty()).map_or_else(|| "function".into(), |t| t.to_string()),
         Value::Tuple(vs) => {
             let ts = ty.and_then(Ty::positions);
             format!("({})", vs.iter().enumerate().map(|(i, v)| shown(v, ts.and_then(|ts| ts.get(i)))).collect::<Vec<_>>().join(", "))

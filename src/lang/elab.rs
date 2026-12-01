@@ -12,6 +12,7 @@ use super::lexer::{NO_EXTERN, Tok, lex, show_tok};
 use super::reader::NO_ASSIGN;
 use super::run::{Gives, Top};
 use super::syntax::{Lhs, Node, Pipeline, Stage, Syn};
+use super::tuples::Wanted;
 use super::types::{Param, Rep, Sig, Ty};
 use super::vars::{INF, var_index};
 use std::sync::Arc;
@@ -592,10 +593,7 @@ impl<'a> Elab<'a> {
         Ok(match &x.node {
             Node::Str(t) => (Pipe::Text(t.to_string()), Ty::Text),
             Node::Num(_) | Node::Not(_) | Node::Op(..) | Node::And(_) | Node::Or(_) => (self.expr(x)?, Ty::Num),
-            Node::Tuple(_) => {
-                let (p, t) = self.tuple_term(x)?;
-                (p, t)
-            }
+            Node::Tuple(_) => self.tuple_literal(x, Wanted::Nothing)?,
             Node::Name(n) if self.list_value(n) => {
                 self.use_param(n, some_list())?;
                 (name_read(n.to_string()), Ty::list(Ty::term()))
@@ -819,7 +817,7 @@ impl<'a> Elab<'a> {
                 Node::Paren(_) => x.head_name().is_some_and(|n| self.defs.get(n).is_some_and(|d| d.flat && !d.params.is_empty())),
                 _ => false,
             };
-            let p = match self.tuple_index(x)? {
+            let p = match self.tuple_index_after(x, stages.last())? {
                 Some(p) => p,
                 None if self.value_step(x) => self.value_of(x)?,
                 None => self.stage(x)?,
@@ -953,7 +951,7 @@ impl<'a> Elab<'a> {
 
     fn stage_of(&mut self, x: &Syn) -> Result<Pipe, String> {
         if x.tuple().is_some() {
-            return Ok(self.tuple_literal(x, None)?.0);
+            return Ok(self.tuple_literal(x, Wanted::Nothing)?.0);
         }
         if x.name().is_some_and(|n| self.tuple_var(n).is_some()) {
             return self.tuple_subject(x);
@@ -1261,7 +1259,7 @@ impl<'a> Elab<'a> {
         if self.number_fn_name(n) {
             return true;
         }
-        if self.fn_var(n).is_some() || self.tuple_term_name(n) || get(n).is_some() {
+        if self.fn_var(n).is_some() || get(n).is_some() {
             return false;
         }
         if self.defs.contains_key(n) || self.list_value(n) {
@@ -1310,7 +1308,7 @@ impl<'a> Elab<'a> {
     fn rhs(&mut self, x: &Syn, number: bool) -> Result<Rhs, String> {
         Ok(match self.tuple_index(x)? {
             Some(p) => Rhs::List(p),
-            None if self.tuple_term_known(x) => Rhs::List(self.tuple_term(x)?.0),
+            None if self.written_tuple(x) => Rhs::List(self.tuple_term(x, Wanted::Nothing)?.0),
             None if self.text_item(x) => Rhs::Value(self.text_value(x)?),
             None if self.rhs_number(x, number) => Rhs::Value(self.expr(x)?),
             None => self.rhs_step(x)?,
@@ -1334,8 +1332,8 @@ impl<'a> Elab<'a> {
             }
             return Ok(name_read(n.into()));
         }
-        if want.positions().is_some() && self.tuple_term_known(x) {
-            let (e, ty) = self.tuple_term_for(x, Some(want))?;
+        if want.positions().is_some() && self.written_tuple(x) {
+            let (e, ty) = self.tuple_term(x, Wanted::Type(want))?;
             self.fill_holes(&e, &ty, want);
             return Ok(e);
         }
@@ -1547,6 +1545,9 @@ impl<'a> Elab<'a> {
                     return Ok(e.fn_read(n.into()));
                 }
             }
+            if k == Choice::VALUE && x.tuple().is_some() {
+                return Ok(e.tuple_literal(x, Wanted::Open)?.0);
+            }
             e.reading(x, ty, k)
         })
     }
@@ -1555,7 +1556,7 @@ impl<'a> Elab<'a> {
     /// (`reading_of`), on the previous step's output where `input`; `whose` names the
     /// parameter. A parameter or function variable written alone where a function is taken is
     /// that function.
-    fn arg_read(&mut self, x: &Syn, input: bool, ty: &Ty, k: usize, whose: &dyn Fn() -> String) -> Result<Pipe, String> {
+    pub(crate) fn arg_read(&mut self, x: &Syn, input: bool, ty: &Ty, k: usize, whose: &dyn Fn() -> String) -> Result<Pipe, String> {
         self.input = match k {
             Choice::VALUE => input,
             Choice::STEP => true,
@@ -1580,7 +1581,7 @@ impl<'a> Elab<'a> {
 
     /// The item `x` read as `k` says: a value for a parameter of type `ty`, a step on the value
     /// a function is given, or a function value.
-    fn reading(&mut self, x: &Syn, ty: &Ty, k: usize) -> Result<Pipe, String> {
+    pub(crate) fn reading(&mut self, x: &Syn, ty: &Ty, k: usize) -> Result<Pipe, String> {
         match k {
             Choice::VALUE => self.value_item(x, ty),
             Choice::STEP if ty.is_expr() => self.expr(x),
@@ -1658,8 +1659,8 @@ impl<'a> Elab<'a> {
         if let Some(p) = self.tuple_index(x)? {
             return Ok(p);
         }
-        if self.tuple_term_known(x) {
-            return Ok(self.tuple_term(x)?.0);
+        if self.written_tuple(x) {
+            return Ok(self.tuple_term(x, Wanted::Nothing)?.0);
         }
         if self.text_item(x) {
             return self.text_value(x);
@@ -1718,7 +1719,7 @@ impl<'a> Elab<'a> {
     /// pipeline that ends in a number in parentheses.
     fn atom(&mut self, x: &Syn) -> Result<Pipe, String> {
         if x.tuple().is_some() {
-            let (p, t) = self.tuple_literal(x, None)?;
+            let (p, t) = self.tuple_literal(x, Wanted::Nothing)?;
             return Err(format!("{} gives {t}, not a number: read a position with (tuple.index i ...)", show(&p)));
         }
         if let Some(p) = self.tuple_index(x)? {
