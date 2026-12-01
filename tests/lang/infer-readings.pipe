@@ -19,27 +19,27 @@
 (import "mba")
 (def (n1 t:term) (size t))
 (def (l1 t:term) t | (union id))
-(print ((n1 (parse "x + y")) + 1))
-(print ((l1 (parse "x + y")) + 1))
+(print ((n1 (parse num_type "x + y")) + 1))
+(print ((l1 (parse num_type "x + y")) + 1))
 
-# expect error: (l1 (parse "x + y")) gives [term], not a number
+# expect error: (l1 (parse num_type "x + y")) gives [term], not a number
 
 # ---
 (import "mba")
 (def (n1 t:term) (size t) + (n2 0))
-(def (n2 k:num) (if (k > 0) (n1 (parse "x")) id 0))
+(def (n2 k:num) (if (k > 0) (n1 (parse num_type "x")) id 0))
 (def (l1 t:term) t | (union id) | (if 0 (l2 t) id))
 (def (l2 t:term) (l1 t))
-(print ((n1 (parse "x + y")) + 1))
-(print ((l1 (parse "x + y")) + 1))
+(print ((n1 (parse num_type "x + y")) + 1))
+(print ((l1 (parse num_type "x + y")) + 1))
 
-# expect error: (l1 (parse "x + y")) gives [term], not a number
+# expect error: (l1 (parse num_type "x + y")) gives [term], not a number
 
 # ---
 # A call that gives a text where a text is taken.
 (import "mba")
 (def (t1 n:num) (if (n > 0) id id "x + y"))
-(t1 1) | parse | size
+(t1 1) | (parse num_type) | size
 
 # expect value: 3
 
@@ -47,7 +47,7 @@
 (import "mba")
 (def (t1 n:num) (if (n > 0) (t2 n) id "x + y"))
 (def (t2 n:num) (t1 (n - 1)))
-(t1 1) | parse | size
+(t1 1) | (parse num_type) | size
 
 # expect value: 3
 
@@ -56,7 +56,7 @@
 # function runs on each element, in a function's body as at the top level.
 (import "mba")
 (def (sizes g:[term]) g | size)
-(parse "x + y") | (union id (parse "x")) | sizes
+(parse num_type "x + y") | (union id (parse num_type "x")) | sizes
 
 # expect value: [3, 1]
 
@@ -66,7 +66,7 @@
 # defined before as for one of the group.
 (import "mba")
 (def (ap p g) g | p)
-(parse "x + 0") | (ap drop_identities) | main | show
+(parse num_type "x + 0") | (ap drop_identities) | main | show
 
 # expect value: x
 
@@ -74,6 +74,6 @@
 (import "mba")
 (def (ap p n g) g | (if (n > 0) (ap2 p (n - 1)) p))
 (def (ap2 p n g) g | (ap p n))
-(parse "x + 0") | (ap drop_identities 1) | main | show
+(parse num_type "x + 0") | (ap drop_identities 1) | main | show
 
 # expect value: x

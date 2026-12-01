@@ -49,7 +49,7 @@ pub fn listing(passes: &Passes) -> String {
 /// The items the program starts with: the import of `mba`, then the numeric type, the
 /// rounds, the iteration limit and the trace of `cli`.
 pub fn preamble(cli: &Cli) -> String {
-    let mut out = format!("(import \"mba\")\nmba.num_type = {}\nmba.restarts = {}\nmba.iter_limit = {}\n", cli.num_type, cli.max_restarts, cli.iter_limit);
+    let mut out = format!("(import \"mba\")\nmba.num_type = {}\nmba.restarts = {}\nmba.iter_limit = {}\n", quoted(&cli.num_type), cli.max_restarts, cli.iter_limit);
     if cli.trace {
         out += "mba.trace = 1\n";
     }
@@ -59,7 +59,7 @@ pub fn preamble(cli: &Cli) -> String {
 /// The statement that simplifies `expr` (infix or an egglog term) and gives the infix of the
 /// result.
 pub fn statement(expr: &str) -> String {
-    format!("(parse {}) | simplify | main | show\n", quoted(&expr.replace(['\n', '\r'], " ")))
+    format!("(parse num_type {}) | simplify | main | show\n", quoted(&expr.replace(['\n', '\r'], " ")))
 }
 
 /// The program `cli` stands for, read and checked: `preamble`, the `--passes` items, then
@@ -150,9 +150,9 @@ pub fn run(args: &[String]) -> i32 {
     for w in warnings {
         eprintln!("warning: {w}");
     }
-    match crate::lang::run::execute_then(&passes, &[], crate::rust_vars::num_type) {
-        Ok((crate::lang::Ran { value: Some(v), .. }, ty)) => {
-            println!("{}", shown(&v, ty));
+    match crate::lang::run::execute(&passes, &[]) {
+        Ok(crate::lang::Ran { value: Some(v), .. }) => {
+            println!("{}", shown(&v));
             0
         }
         Ok(_) => 0,
@@ -163,21 +163,18 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-/// A program's value as `run` writes it: a list as `[a, b, ...]`, an element in infix in the
-/// program's `num_type`.
-fn shown(v: &crate::lang::Value, ty: &str) -> String {
+/// A program's value as `run` writes it: a list as `[a, b, ...]`, an element in infix in its
+/// type.
+fn shown(v: &crate::lang::Value) -> String {
     use crate::lang::Value;
     match v {
         Value::Num(u64::MAX) => "inf".into(),
         Value::Num(n) => n.to_string(),
         Value::Text(t) => t.to_string(),
-        Value::List(g) => format!("[{}]", g.iter().map(|c| shown(c, ty)).collect::<Vec<_>>().join(", ")),
+        Value::List(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
         Value::Fn(c) => c.ty().map_or_else(|| "function".into(), |t| t.to_string()),
-        Value::Foreign(o) => match o.get::<crate::cand::Cand>() {
-            Some(c) => crate::egglog_to_infix(c.term(), &|n| crate::norm_const(n, ty)),
-            None => o.show(),
-        },
+        Value::Foreign(o) => o.show(),
         Value::None => "none".into(),
-        Value::Tuple(vs) => format!("({})", vs.iter().map(|v| shown(v, ty)).collect::<Vec<_>>().join(", ")),
+        Value::Tuple(vs) => format!("({})", vs.iter().map(shown).collect::<Vec<_>>().join(", ")),
     }
 }

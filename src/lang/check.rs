@@ -374,7 +374,7 @@ impl Uses {
     }
 
     fn app(&mut self, b: &super::builtins::Builtin, args: &[Pipe]) {
-        if let Some(k) = super::flow::written_last_at(b, args).filter(|_| !b.sig.from_text()) {
+        if let Some(k) = super::flow::written_last_at(b, args) {
             self.arg(|u| u.walk(&args[k]));
             return self.app(b, &args[..k]);
         }
@@ -657,7 +657,7 @@ fn uses_input(p: &Pipe) -> bool {
         Pipe::App(Fun::Op(..), args) => args.iter().any(uses_input),
         Pipe::App(Fun::Builtin(b), args) => match b.last_at(args) {
             Some(k) => uses_input(&args[k]) || reads_beside(&args[..k], &b.sig.params),
-            None => b.sig.last.is_some() && (!b.sig.from_text() || args.is_empty()),
+            None => b.sig.last.is_some(),
         },
         Pipe::App(Fun::Def(c), args) if c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, super::types::Ty::Fn(..))) && args.len() > c.def.sig.params.len() => {
             let k = c.def.sig.params.len();

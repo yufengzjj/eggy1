@@ -4,7 +4,7 @@
 (def (f t) (h t))
 (def (h t) (size t) + 1)
 (print f h)
-(f (parse "x + y"))
+(f (parse num_type "x + y"))
 
 # expect stderr: (f t:term) num (h t:term) num
 # expect value: 4
@@ -14,7 +14,7 @@
 (def (h t) (size t) + 1)
 (def (f t) (h t))
 (print f h)
-(f (parse "x + y"))
+(f (parse num_type "x + y"))
 
 # expect stderr: (f t:term) num (h t:term) num
 # expect value: 4
@@ -23,7 +23,7 @@
 # A polymorphic function called before its definition is polymorphic at the call too.
 (def (a x) x | b)
 (def (b y) y)
-(print a b ((parse "x") | a | main | show) (3 | a))
+(print a b ((parse "i64" "x") | a | main | show) (3 | a))
 
 # expect stderr: (a x:a) a (b y:a) a x 3
 
@@ -34,7 +34,7 @@
 (def (even n:num g) g | (if (n > 0) (odd (n - 1)) (union id)))
 (def (odd n:num g) g | (if (n > 0) (even (n - 1)) (union id)))
 (print even odd)
-(parse "x") | (even 3) | main | show
+(parse num_type "x") | (even 3) | main | show
 
 # expect stderr: (even n:num g:[a]) [a] (odd n:num g:[a]) [a]
 # expect value: x
@@ -54,7 +54,7 @@
 (def @inline (h g:[term]) g | (if 0 r id))
 (def (s g:[term]) g | h)
 (print r s)
-(parse "x") | r | main | show
+(parse num_type "x") | r | main | show
 
 # expect stderr: (r g:[term]) [term] (s g:[term]) [term]
 # expect value: x
@@ -64,7 +64,7 @@
 (def (f t) t | (filter (size <= lim)))
 lim = 2
 (print f)
-(parse "x + y") | (union id (parse "x")) | f
+(parse "i64" "x + y") | (union id (parse "i64" "x")) | f
 
 # expect stderr: (f t:[term]) [term]
 # expect value: [(Var "x")]
@@ -87,7 +87,7 @@ x = (f 1)
 # A function that calls itself with a parameter it was given keeps the parameter's type open.
 (def (keep n:num x g) g | (if (n > 0) (keep (n - 1) x) id))
 (print keep)
-(parse "y") | (keep 3 "unused") | main | show
+(parse "i64" "y") | (keep 3 "unused") | main | show
 
 # expect stderr: (keep n:num x:a g:b) b
 # expect value: y
@@ -97,7 +97,7 @@ x = (f 1)
 (import "mba")
 (def (f g) g | (k 1))
 (def (k n:num g) g | (repeat n rewrite))
-(def (k s:text g) g | (tag s rewrite))
+(def (k s:text g) g | (tag s trace rewrite))
 
 # expect error: k is defined before as (k n:num g:[term]) [term]; a later definition replaces it only with the same signature, not (k s:text g:[term]) [term]
 
@@ -132,7 +132,7 @@ x = (f 1)
 (def (a n g) g | (if (n > 0) (b rewrite (n - 1)) id))
 (def (b p n g) g | p | (a n))
 (print a b)
-(parse "x + 0") | (a 2) | main | show
+(parse num_type "x + 0") | (a 2) | main | show
 
 # expect stderr: (a n:num g:[term]) [term] (b p:[term]->[term] n:num g:[term]) [term]
 # expect value: x
@@ -142,7 +142,7 @@ x = (f 1)
 (def (b p n g) g | p | (a n))
 (def (a n g) g | (if (n > 0) (b rewrite (n - 1)) id))
 (print a b)
-(parse "x + 0") | (a 2) | main | show
+(parse num_type "x + 0") | (a 2) | main | show
 
 # expect stderr: (a n:num g:[term]) [term] (b p:[term]->[term] n:num g:[term]) [term]
 # expect value: x
@@ -154,7 +154,7 @@ x = (f 1)
 (def (keep2 x n g) g | (if (n > 0) (keep3 x (n - 1)) id))
 (def (keep3 x n g) g | (keep2 x n))
 (print keep2 keep3)
-(parse "x + 0") | (keep2 rewrite 2) | main | show
+(parse num_type "x + 0") | (keep2 rewrite 2) | main | show
 
 # expect stderr: (keep2 x:a n:num g:b) b (keep3 x:a n:num g:b) b
 # expect value: (x + 0)
@@ -163,11 +163,11 @@ x = (f 1)
 # A function value of several parameters goes where the group's check says the parameter
 # takes one.
 (import "mba")
-(def (f2 x:num p:[term]->[term]) (parse "y + 0") | p | (print x))
+(def (f2 x:num p:[term]->[term]) (parse num_type "y + 0") | p | (print x))
 (def (call2 h n g) g | (if (n > 0) (use2 h (n - 1)) id))
 (def (use2 h n g) g | (h 3 drop_identities) | (call2 h n))
 (print call2 use2)
-(parse "x + 0") | (call2 f2 1) | main | show
+(parse num_type "x + 0") | (call2 f2 1) | main | show
 
 # expect stderr: (call2 h:num->([term]->[term])->[term] n:num g:[term]) [term] (use2 h:num->([term]->[term])->[term] n:num g:[term]) [term]
 # expect stderr: 3
@@ -179,8 +179,8 @@ x = (f 1)
 # reads as one.
 (import "mba")
 (def (f n:num) (g n) | show)
-(def (g n:num) (if (n > 0) (parse (f (n - 1))) id (parse "x + y")))
-(print f g (f 1) ((parse (f 1)) | size))
+(def (g n:num) (if (n > 0) (parse num_type (f (n - 1))) id (parse num_type "x + y")))
+(print f g (f 1) ((parse num_type (f 1)) | size))
 
 # expect stderr: (f n:num) text (g n:num) term (x + y) 3
 
@@ -218,7 +218,7 @@ x = (f 1)
 (def @inline (h p) p | (if 0 r id))
 (def (s g) g | (h rewrite))
 (print r s)
-(parse "x + 0") | r | main | show
+(parse num_type "x + 0") | r | main | show
 
 # expect stderr: (r g:[term]) [term] (s g:[term]) [term]
 # expect value: (x + 0)

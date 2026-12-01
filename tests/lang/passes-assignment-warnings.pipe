@@ -72,7 +72,7 @@
 # An unused parameter is a warning, annotated or not, also without a body.
 (def (f p q:num) p + 1)
 (def (g x:term))
-1 | (f 2) | (g (parse "x"))
+1 | (f 2) | (g (parse "i64" "x"))
 
 # expect warning: def (f p q): parameter q is never used in the body
 # expect warning: def (g x): parameter x is never used in the body
@@ -82,7 +82,7 @@
 # An assignment that ends its sequence binds a variable nothing reads.
 (import "mba")
 (def (mba.prepass_steps g) g | rewrite | t = id)
-(parse "x") | (union id) | prepass_steps
+(parse num_type "x") | (union id) | prepass_steps
 
 # expect warning: prepass_steps: variable t is bound and never read
 # expect value: [(Var "x")]

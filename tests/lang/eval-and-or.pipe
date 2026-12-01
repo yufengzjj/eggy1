@@ -1,6 +1,6 @@
 # && and || evaluate their later operands only while the result is open; other operators evaluate every operand.
 (import "mba")
-v = (parse "x")
+v = (parse num_type "x")
 (print "0 && b && c:")
 (v | (if (0 && ((print "b") | size) && ((print "c") | size)) id id))
 (print "1 && b && c:")

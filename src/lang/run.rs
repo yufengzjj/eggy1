@@ -3,11 +3,11 @@
 
 use super::ast::{Holds, Pipe, Slot};
 use super::eval::{Env, Lex, StepKind, Value, apply_arg, clear_failed, failed, scoped, step, step_kind};
-use super::host::{self, NUM_TYPE, TRACE};
+use super::host;
 use super::program::Compiled;
 use super::elab::parse_assign;
 use super::source::Program;
-use super::vars::{INF, get, parsing};
+use super::vars::parsing;
 
 /// What a top-level step gives: nothing (an assignment), the list the next step takes,
 /// or a value that leaves them as they are.
@@ -110,6 +110,7 @@ pub fn execute_then<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() 
 /// `execute_then` with the names of `p` the ones the parse under way defines, as the program
 /// writes them.
 fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
+    super::vars::set(super::vars::DEADLINE, super::vars::INF);
     host::start();
     clear_failed();
     super::eval::keeping(p, || scoped(|| {
@@ -119,14 +120,10 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
             let assign = parse_assign(name, val)?;
             set = apply_arg(&assign, set, &top_env(p, &lex)).map_err(|e| e.to_string())?;
         }
-        let (mut env, mut at) = (top_env(p, &lex), settings());
+        let env = top_env(p, &lex);
         // The value the last step gave or passed on: none until a step gives one.
         let mut value = None;
         for t in p.program.iter().filter(|t| t.run) {
-            if settings() != at {
-                env = top_env(p, &lex);
-                at = settings();
-            }
             match t.gives {
                 Gives::Fn => {
                     let Pipe::Var(Slot::Local(n, Holds::Fn(_))) = &t.pipe else { unreachable!("a function value is a function variable") };
@@ -158,18 +155,9 @@ pub(crate) fn value(source: &str) -> Result<Option<Value>, String> {
     run(source, &[]).map(|o| o.value)
 }
 
-/// The variables the run of a top-level step is made from.
-fn settings() -> (u64, u64) {
-    (get(NUM_TYPE), get(TRACE))
-}
-
-/// The run of the top-level steps: the numeric type and `trace` as the variables have them,
-/// the program's list variables.
+/// The run of the top-level steps, with the program's list variables.
 fn top_env<'a>(p: &'a Compiled, lex: &std::rc::Rc<Lex>) -> Env<'a> {
-    let ty = host::num_type();
-    let signed = host::NumType::from_name(ty).map(|t| t.signed);
-    let trace = !matches!(get(TRACE), 0 | INF);
-    let env = Env::with(p, host::width_of(ty), signed, trace);
+    let env = Env::new(p);
     env.lex.replace(lex.clone());
     env
 }

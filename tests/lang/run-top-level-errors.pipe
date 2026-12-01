@@ -13,7 +13,7 @@ simplify
 
 # ---
 (import "mba")
-t = (parse "x")
+t = (parse num_type "x")
 simplify
 
 # expect value: [term]->[term]
@@ -31,7 +31,7 @@ show
 
 # ---
 (import "mba")
-(parse "x") | show
+(parse num_type "x") | show
 
 # expect value: x
 
@@ -42,18 +42,19 @@ show
 
 # ---
 (import "mba")
-mba.num_type = u7
+mba.num_type = "u7"
+(parse num_type "x")
 
-# expect error: mba.num_type = u7: num_type takes a numeric type, not u7; known: i64 u64 i32 u32 i16 u16 i8 u8
+# expect error: parse: no numeric type u7; the types are i64 u64 i32 u32 i16 u16 i8 u8
 
 # ---
 (import "mba")
-(parse "x") | main | show | rewrite
+(parse num_type "x") | main | show | rewrite
 
 # expect error: rewrite takes g:[term]; here it gets text?: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
-(parse "x") | (repeat 2 show)
+(parse num_type "x") | (repeat 2 show)
 
 # expect error: repeat takes p:[a]->[a]; show gives [text]

@@ -11,7 +11,7 @@ use super::elab::{TopNames, parse_assign_on, parse_statement};
 use super::types::Ty;
 use super::run::{Gives, Top};
 use super::names::{CORE, PROGRAM, full, split};
-use super::vars::{PARSED, Parsed, define, global_slot, parsed_defines, parsing, rust_index};
+use super::vars::{PARSED, Parsed, define, global_slot, parsed_defines, parsing, fixed_position};
 
 /// The sources of the language's modules, which every program opens.
 pub(crate) const CORE_SOURCES: [(&str, &str); 5] = [
@@ -260,7 +260,7 @@ impl Compiled {
         let f = super::names::defined(name).map_err(|e| format!("{item}: {e}"))?;
         // A name another module seen here has is defined anew in this one, not assigned there.
         let elsewhere = name.contains('.') || super::names::with(|s| s.sees(name));
-        if !(parsed_defines(&f) || rust_index(&f).is_some() || elsewhere) {
+        if !(parsed_defines(&f) || fixed_position(&f).is_some() || elsewhere) {
             let lexed;
             let toks = match toks {
                 Some(t) => t,
@@ -412,7 +412,7 @@ impl Compiled {
     /// `name`, in place of an earlier one (`place`). `top`: the local variables the statements
     /// before bound, and whether one gave a value.
     pub(crate) fn assign_top(&mut self, name: &str, val: &str, default: bool, top: &TopNames, defs: &Defs, used: &mut Vec<String>) -> Result<(), String> {
-        let new = match rust_index(name) {
+        let new = match fixed_position(name) {
             _ if parsed_defines(name) => false,
             Some(i) => {
                 define(i);
@@ -589,7 +589,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
                 None => (Defines::Other, 0),
             }
         } else if let Some(f) = top_assignment(item).and_then(|(name, _)| super::names::defined(name).ok().map(|f| (name, f))).filter(|(name, f)| {
-            let known = assigned.contains(f) || parsed_defines(f) || rust_index(f).is_some() || name.contains('.') || super::names::with(|s| s.sees(name));
+            let known = assigned.contains(f) || parsed_defines(f) || fixed_position(f).is_some() || name.contains('.') || super::names::with(|s| s.sees(name));
             known || !super::reader::statement(toks).is_ok_and(|p| p.stages.len() > 1)
         }) {
             assigned.push(f.1.clone());

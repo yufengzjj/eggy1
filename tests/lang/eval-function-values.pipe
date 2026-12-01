@@ -1,7 +1,7 @@
 # Function values: conditions as functions, stored function values, defs that return functions, built-ins without their last parameter.
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
 (def (keep_if pred g:[term]) g | (filter pred))
 (def (under k t) t | (size <= k))
 (def (each f:term->term g:[term]) g | f)
@@ -149,7 +149,7 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 # A function variable bound to a pipeline that ends in a function value: its steps are fed
 # as the check decided.
 (import "mba")
-k:([term]->[term])->[term] = ((parse "x + 0") | (union id) | (repeat 2))
+k:([term]->[term])->[term] = ((parse num_type "x + 0") | (union id) | (repeat 2))
 (print k)
 (k rewrite)
 
@@ -160,7 +160,7 @@ k:([term]->[term])->[term] = ((parse "x + 0") | (union id) | (repeat 2))
 # A function that may give none is no function of a type without none.
 (import "mba")
 (def (each f:term->term g:[term]) g | f)
-(parse "x * y") | (each (small_blocks block_lims))
+(parse num_type "x * y") | (each (small_blocks block_lims))
 
 # expect error: (small_blocks block_lims) gives term?, where a term is needed: write (else D (small_blocks block_lims))
 
@@ -169,10 +169,10 @@ k:([term]->[term])->[term] = ((parse "x + 0") | (union id) | (repeat 2))
 (def (ap f:[term]->[term] g) g | f | f)
 (def @inline (ap_inline f:[term]->[term]) f | f)
 (def (ap_on f:[term]->[term] g) g | (ap f))
-(parse "x") | g:[term]->[term] = distinct | (ap g) | s = show | (print "distinct:" s)
-(parse "x") | g2:[term]->[term] = (union id id) | (ap g2) | s2 = show | (print "union:" s2)
-(parse "x") | g3:[term]->[term] = (if 1 id id) | (ap_inline g3) | s3 = show | (print "inline:" s3)
-(parse "x") | g4:[term]->[term] = (union id id) | (ap_on g4) | show
+(parse "i64" "x") | g:[term]->[term] = distinct | (ap g) | s = show | (print "distinct:" s)
+(parse "i64" "x") | g2:[term]->[term] = (union id id) | (ap g2) | s2 = show | (print "union:" s2)
+(parse "i64" "x") | g3:[term]->[term] = (if 1 id id) | (ap_inline g3) | s3 = show | (print "inline:" s3)
+(parse "i64" "x") | g4:[term]->[term] = (union id id) | (ap_on g4) | show
 
 # expect stderr: distinct: [x]
 # expect stderr: union: [x, x, x, x]
@@ -183,26 +183,26 @@ k:([term]->[term])->[term] = ((parse "x + 0") | (union id) | (repeat 2))
 # A function variable holds a copy of the variables it reads: assigning a variable of the run
 # it is bound in is an error.
 (def (t3 g2) g2 | c = empty | g:[term]->[term] = (c = (union c id) | id) | g | g | c)
-(parse "x") | (t3) | show
+(parse "i64" "x") | (t3) | show
 
 # expect error: t3 binds g to a function value that assigns c, a variable of the run where g is bound: g holds a copy of the variables it reads, so the assignment would not reach c; pass the pipeline as an argument instead
 
 # ---
-(parse "x") | c = empty | g:[term]->[term] = (c = (union c id) | id) | g | c
+(parse "i64" "x") | c = empty | g:[term]->[term] = (c = (union c id) | id) | g | c
 
 # expect error: the program binds g to a function value that assigns c, a variable of the run where g is bound: g holds a copy of the variables it reads, so the assignment would not reach c; pass the pipeline as an argument instead
 
 # ---
 # A function variable bound inside another's value: the variable of the outer run.
 (def (t4 g2) g2 | c = empty | g:[term]->[term] = (h:[term]->[term] = (c = (union c id) | id) | h) | g | c)
-(parse "x") | (t4) | show
+(parse "i64" "x") | (t4) | show
 
 # expect error: t4 binds h to a function value that assigns c, a variable of the run where h is bound: h holds a copy of the variables it reads, so the assignment would not reach c; pass the pipeline as an argument instead
 
 # ---
 # And the variable of the run of the outer function value.
 (def (t5 g2) g2 | g:[term]->[term] = (c = empty | h:[term]->[term] = (c = (union c id) | id) | h | c) | g)
-(parse "x") | (t5) | show
+(parse "i64" "x") | (t5) | show
 
 # expect error: t5 binds h to a function value that assigns c, a variable of the run where h is bound: h holds a copy of the variables it reads, so the assignment would not reach c; pass the pipeline as an argument instead
 
@@ -210,8 +210,8 @@ k:([term]->[term])->[term] = ((parse "x + 0") | (union id) | (repeat 2))
 # Variables bound only inside a function value, also of the same name in two of them, are its own.
 (def (t6 g2) g2 | g:[term]->[term] = (t = id | (union t id)) | h:[term]->[term] = (t = id | t) | g | h)
 (def (t7 g2) g2 | c = empty | g:[term]->[term] = (c2 = (union c id) | c2) | g | g)
-(parse "x") | (t6) | s6 = show | (print "t6:" s6)
-(parse "x") | (t7) | show
+(parse "i64" "x") | (t6) | s6 = show | (print "t6:" s6)
+(parse "i64" "x") | (t7) | show
 
 # expect stderr: t6: [x, x]
 # expect value: [x]

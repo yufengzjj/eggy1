@@ -12,7 +12,6 @@ use super::host;
 use super::program::Compiled;
 use super::types::Ty;
 use super::value::Obj;
-use super::vars::INF;
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -23,9 +22,6 @@ pub(crate) type Steps = Result<Value, Error>;
 /// What the passes of one run share.
 pub struct Env<'a> {
     pub(crate) passes: &'a Compiled,
-    pub(crate) w: u32,
-    pub(crate) signed: Option<bool>,
-    pub(crate) trace: bool,
     /// The run's list variables and arguments; those of the call where a pipeline argument
     /// is written while it runs.
     pub(crate) lex: RefCell<Rc<Lex>>,
@@ -274,9 +270,9 @@ impl Value {
 }
 
 impl<'a> Env<'a> {
-    pub(crate) fn with(passes: &'a Compiled, w: u32, signed: Option<bool>, trace: bool) -> Env<'a> {
+    pub(crate) fn new(passes: &'a Compiled) -> Env<'a> {
         let lex = RefCell::new(Lex::new(None));
-        Env { passes, w, signed, trace, lex, states: Default::default() }
+        Env { passes, lex, states: Default::default() }
     }
 
     /// `f` with `v` as the innermost state of its type, for this run and the runs it starts.
@@ -638,7 +634,7 @@ impl<'a> Env<'a> {
     /// check decided.
     fn value_of(&self, e: &Pipe, set: &Value) -> Steps {
         match e {
-            Pipe::App(Fun::Builtin(b), args) => match super::flow::written_last_at(b, args).filter(|_| !b.sig.from_text()) {
+            Pipe::App(Fun::Builtin(b), args) => match super::flow::written_last_at(b, args) {
                 None => apply(b, args, In::Ref(set), self),
                 Some(k) => {
                     let input = self.list_of(&args[k], set);
@@ -928,7 +924,7 @@ impl<'a> Env<'a> {
     /// The run of a call without arguments.
     fn run_env(&self) -> Env<'a> {
         let lex = RefCell::new(Lex::new(None));
-        Env { passes: self.passes, w: self.w, signed: self.signed, trace: self.trace, lex, states: self.states.clone() }
+        Env { passes: self.passes, lex, states: self.states.clone() }
     }
 
     /// Whether `e` is not 0 for the input `set`.
@@ -965,7 +961,7 @@ pub(crate) fn distinct(set: Vec<Value>) -> Vec<Value> {
 }
 
 pub(crate) fn past(secs: f64) -> bool {
-    let at = super::vars::get(host::DEADLINE);
+    let at = super::vars::get(super::vars::DEADLINE);
     at != super::vars::INF && super::vars::epoch_ns().saturating_add((secs * 1e9) as u64) >= at.saturating_mul(1_000_000)
 }
 
@@ -1190,10 +1186,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
         Pipe::Bind(x, e) => {
             match x {
                 Slot::Global(i) => {
-                    let val = match &**e {
-                        Pipe::Name(t) => Value::Num(host::NUM_TYPES.iter().position(|n| n == t).map_or(INF, |k| k as u64)),
-                        e => scoped(|| step(e, v.clone(), env))?,
-                    };
+                    let val = scoped(|| step(e, v.clone(), env))?;
                     super::vars::bind(*i, val)
                 }
                 Slot::Local(r, held) => {
@@ -1222,7 +1215,7 @@ fn builtin_step(b: &Builtin, args: &Args, v: Value, env: &Env) -> Steps {
         call(b, args, In::Ref(&v), env)?;
         return Ok(v);
     }
-    let written = super::flow::written_last_at(b, args).filter(|_| !b.sig.from_text());
+    let written = super::flow::written_last_at(b, args);
     let (input, at) = match written {
         Some(k) => (env.list_of(&args[k], &v), Some((k, v))),
         None => (v, None),

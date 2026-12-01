@@ -20,11 +20,11 @@
 
 # ---
 (import "mba")
-(def (mba.pipeline g) g | (repeat restarts ((prepass prepass_steps) | (egglog "round") | (polish polish_steps))))
+(def (mba.pipeline g) g | (repeat restarts ((prepass prepass_steps) | (egglog "round" iter_limit match_limit ban_length trace) | (polish polish_steps))))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (egglog "x"))
+(def (mba.prepass_steps g) g | (egglog "x" iter_limit match_limit ban_length trace))
 
 # ---
 (import "mba")
@@ -95,7 +95,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.prepass_steps g) g | (label))
 
-# expect error: label takes 2 arguments; | gives the last: (label r:[term] g:[term]) [term]
+# expect error: label takes 3 arguments; | gives the last: (label trace:num r:[term] g:[term]) [term]
 
 # ---
 (import "mba")

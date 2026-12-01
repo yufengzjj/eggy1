@@ -17,7 +17,7 @@ fn declarations() {
     assert_eq!(get("retry").unwrap().arity(), "4 arguments; | gives the last");
     assert_eq!(get("id").unwrap().arity(), "1 argument; | gives the last");
     assert_eq!(get("print").unwrap().arity(), "1 or more arguments");
-    assert_eq!(get("label").unwrap().decl(), "(extern (label r:[term] g:[term]) [term])");
+    assert_eq!(get("label").unwrap().decl(), "(extern (label trace:num r:[term] g:[term]) [term])");
     assert_eq!(get("relate").unwrap().decl(), "(extern @timed (relate lim:relate_lims k:(num, num, num, num, num) sub:[term]->[term] t:term) term)");
     assert_eq!(get("print").unwrap().to_string(), "(print x:any...)");
     assert!(get("assert").unwrap().gives_nothing());
@@ -130,7 +130,7 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
 /// Whether a call of `s` without its last parameter written takes the terms these tests give it.
 pub(super) fn takes_terms(s: &crate::lang::types::Sig) -> bool {
     let term = |t: &Ty| !matches!(t, Ty::Foreign(_)) || *t == Ty::term();
-    s.params.iter().all(|p| term(&p.ty)) && s.last.as_ref().is_none_or(|l| l.ty != Ty::Num && term(&l.ty))
+    s.params.iter().all(|p| term(&p.ty)) && s.last.as_ref().is_none_or(|l| !matches!(l.ty, Ty::Num | Ty::Text) && term(&l.ty))
 }
 
 #[test]

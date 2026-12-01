@@ -5,7 +5,7 @@
 (def (f g) g | rewrite | main | size)
 (def (h t) t | size + 1)
 (print size under big f h)
-(parse "(x | y) - (x & y)") | main | (print size f h under big (f) (h) (under 9) (big 3))
+(parse num_type "(x | y) - (x & y)") | main | (print size f h under big (f) (h) (under 9) (big 3))
 
 # expect stderr: (size t:term) num (under k:num t:term) num (big k:num g:[term]) num (f g:[term]) num? (h t:term) num
 # expect stderr: 7 3 8 (under k:num t:term) num (big k:num g:[term]) num 3 8 1 1
@@ -15,7 +15,7 @@
 # After a statement that gives a value, the next one has a previous step's output.
 (import "mba")
 (def (h t) t | size + 1)
-(parse "x + y") | main
+(parse num_type "x + y") | main
 (print size h)
 
 # expect stderr: 3 4
@@ -26,7 +26,7 @@
 (import "mba")
 (def (h t) t | size + 1)
 (def (p g) g | main | (print size h))
-(parse "x + y") | p
+(parse num_type "x + y") | p
 
 # expect stderr: 3 4
 # expect value: (Add (Var "x") (Var "y"))
@@ -38,7 +38,7 @@
 f:term->num = size
 s:term->num = small
 (print f s)
-(parse "(x | y) - (x & y)") | main | (union id rewrite) | (filter small) | a = id | (filter size) | b = id | (print a b)
+(parse num_type "(x | y) - (x & y)") | main | (union id rewrite) | (filter small) | a = id | (filter size) | b = id | (print a b)
 
 # expect stderr: f:term->num s:term->num
 # expect stderr: [(x ^ y)] [(x ^ y)]
@@ -47,7 +47,7 @@ s:term->num = small
 # ---
 (import "mba")
 (def (under k t) t | (size <= k))
-(parse "x") | main | (if under id id)
+(parse num_type "x") | main | (if under id id)
 
 # expect error: under got 1 of its 2 arguments, so it gives num->num; if takes c:a->num
 
@@ -69,7 +69,7 @@ h * 2
 # A binding passes the value it gets on: the steps after it have none either.
 (import "mba")
 (def (h t) t | size + 1)
-u = (parse "x") | (print size h)
+u = (parse num_type "x") | (print size h)
 
 # expect stderr: (size t:term) num (h t:term) num
 
@@ -90,8 +90,8 @@ u = (parse "x") | (print size h)
 # A function partly applied prints the types the check gives it.
 (import "mba")
 (def (h n g:[term]) g | (repeat n rewrite))
-(print (repeat 2 rewrite) (h 4) (if mixed) ((parse "x") | (repeat 2)))
-(parse "x") | (repeat 2)
+(print (repeat 2 rewrite) (h 4) (if mixed) ((parse num_type "x") | (repeat 2)))
+(parse num_type "x") | (repeat 2)
 
 # expect stderr: [term]->[term] [term]->[term] (term->a)->(term->a)->term->a ([term]->[term])->[term]
 # expect value: ([term]->[term])->[term]

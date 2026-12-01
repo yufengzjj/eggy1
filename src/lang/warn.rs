@@ -2,7 +2,7 @@
 
 use super::ast::{Pipe, Slot, show};
 use super::defs::show_def;
-use super::host::RUST_VARS;
+use super::vars::DEADLINE;
 use super::program::Compiled;
 use super::vars::{parsing, var, var_names};
 
@@ -50,10 +50,10 @@ impl Compiled {
         out
     }
 
-    /// The variables the program defines past `mba` that neither the Rust code nor any
-    /// pipeline or top-level step reads, as the program writes them.
+    /// The variables the program defines past `mba` that no pipeline or top-level step reads,
+    /// as the program writes them.
     pub(crate) fn unread_globals(&self) -> Vec<String> {
-        let defined: Vec<usize> = self.globals.vars[self.default_globals..].iter().copied().filter(|i| *i >= RUST_VARS).collect();
+        let defined: Vec<usize> = self.globals.vars[self.default_globals..].iter().copied().filter(|i| *i != DEADLINE).collect();
         if defined.is_empty() {
             return Vec::new();
         }

@@ -1,7 +1,7 @@
 # A list holds values of any one type: a function of an element on a list gives the list of
 # its results, numbers, texts or tuples alike.
 (import "mba")
-two = ((parse "x + y") | (union id (parse "x")))
+two = ((parse num_type "x + y") | (union id (parse num_type "x")))
 (print (two | size) (two | show) (two | main | show))
 two | size
 
@@ -12,7 +12,7 @@ two | size
 # A def whose last parameter is a number runs on each number of a list.
 (import "mba")
 (def (double n:num) n * 2)
-((parse "x + y") | (union id (parse "x"))) | size | double
+((parse num_type "x + y") | (union id (parse num_type "x"))) | size | double
 
 # expect value: [6, 2]
 
@@ -20,17 +20,17 @@ two | size
 # A def that gives a tuple runs on each element: a list of tuples.
 (import "mba")
 (def (pair t:term) ((size t), t))
-(parse "x") | (union id (parse "y") id) | pair
+(parse num_type "x") | (union id (parse num_type "y") id) | pair
 
 # expect value: [(1, (Var "x")), (1, (Var "y")), (1, (Var "x"))]
 
 # ---
 # distinct keeps the first of equal values of any type that compares.
 (import "mba")
-(print ((parse "x + y") | (union id (parse "x") id) | size | distinct))
-(print ((parse "x") | (union id id (parse "y")) | show | distinct))
+(print ((parse num_type "x + y") | (union id (parse num_type "x") id) | size | distinct))
+(print ((parse num_type "x") | (union id id (parse num_type "y")) | show | distinct))
 (def (pair t:term) ((size t), t))
-(parse "x") | (union id (parse "y") id) | pair | distinct
+(parse num_type "x") | (union id (parse num_type "y") id) | pair | distinct
 
 # expect stderr: [3, 1]
 # expect stderr: [x, y]
@@ -40,22 +40,22 @@ two | size
 # A list of values that hold functions does not compare: distinct and first need values that do.
 (import "mba")
 (def (pk g:term->num t:term) (1, g))
-(parse "x") | (union id id) | (pk size) | distinct
+(parse num_type "x") | (union id id) | (pk size) | distinct
 
 # expect error: distinct compares elements, and [(num, term->num)] holds functions, which are not compared
 
 # ---
 (import "mba")
 (def (pk g:term->num t:term) (1, g))
-(parse "x") | (union id id) | (pk size) | (first id)
+(parse num_type "x") | (union id id) | (pk size) | (first id)
 
 # expect error: first compares elements, and [(num, term->num)] holds functions, which are not compared
 
 # ---
 # An element where a list is taken is the list of it alone; none is the empty list.
 (import "mba")
-(print ((parse "x") | (union id (lowbits lowbits_lims))) ((parse "x") | (best 1 id)))
-(parse "x") | empty | main | (union id (lowbits lowbits_lims))
+(print ((parse num_type "x") | (union id (lowbits lowbits_lims))) ((parse num_type "x") | (best 1 id)))
+(parse num_type "x") | empty | main | (union id (lowbits lowbits_lims))
 
 # expect stderr: [x, x] [x]
 # expect warning: empty does not read the previous step's output, which is dropped
@@ -64,15 +64,15 @@ two | size
 # ---
 # id gives what it is given: an element stays one.
 (import "mba")
-(parse "x") | (union id id) | main | id
+(parse num_type "x") | (union id id) | main | id
 
 # expect value: (Var "x")
 
 # ---
 # An element or none (a?): a function of the element runs on it, none stays none.
 (import "mba")
-(print ((parse "x") | empty | main | (lowbits lowbits_lims)))
-(parse "x") | main | (lowbits lowbits_lims)
+(print ((parse num_type "x") | empty | main | (lowbits lowbits_lims)))
+(parse num_type "x") | main | (lowbits lowbits_lims)
 
 # expect stderr: none
 # expect warning: empty does not read the previous step's output, which is dropped
@@ -87,14 +87,14 @@ two | size
 
 # ---
 (import "mba")
-((parse "x + y") | (union id (parse "x"))) | size | (filter (size < 2))
+((parse num_type "x + y") | (union id (parse num_type "x"))) | size | (filter (size < 2))
 
 # expect error: size takes t:term; here it gets a number: (size t:term) num
 
 # ---
 # A number list is filtered by a condition that reads no element.
 (import "mba")
-((parse "x + y") | (union id (parse "x"))) | size | (filter 1) | (any 1)
+((parse num_type "x + y") | (union id (parse num_type "x"))) | size | (filter 1) | (any 1)
 
 # expect value: 1
 

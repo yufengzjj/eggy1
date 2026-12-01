@@ -2,7 +2,7 @@
 (import "mba")
 (def @inline (two r:[term] p:[term]->[term]) p | (union id r))
 (def (k g) g | (r = id) | (two r rewrite) | split_runs = ((two r rewrite) | (filter !(same (main r))) | main | size | (else 0)))
-(parse "x + 0") | k
+(parse num_type "x + 0") | k
 
 # expect warning: k: variable split_runs is bound and never read
 # expect value: [(Var "x"), (Add (Var "x") (Num 0))]
@@ -12,7 +12,7 @@
 # binds the variable again before the body reads it.
 (import "mba")
 (def @inline (two r:[term] p:[term]->[term]) p | (union id r))
-(parse "x + 0") | r = (union id) | rewrite | (two r (r = empty | id)) | (print r)
+(parse num_type "x + 0") | r = (union id) | rewrite | (two r (r = empty | id)) | (print r)
 
 # expect stderr: []
 # expect value: [(Var "x"), (Add (Var "x") (Num 0))]
@@ -22,7 +22,7 @@
 (import "mba")
 (def @inline (lim n:num p:[term]->[term]) split_runs = 3 | (print n split_runs) | p)
 (def @inline (show_n n:num p:[term]->[term]) (print n) | p)
-(parse "x") | (lim split_runs id) | (show_n split_runs id) | (show_n 7 id)
+(parse num_type "x") | (lim split_runs id) | (show_n split_runs id) | (show_n 7 id)
 
 # expect stderr: 16 3
 # expect stderr: 3
@@ -35,7 +35,7 @@
 (import "mba")
 (def (h t:term) (size t) + 1)
 (def (named t:term) (show t))
-(parse "x + 0") | (union id rewrite) | (filter (h < 3)) | (print (h main)) | main | (print h named) | h
+(parse num_type "x + 0") | (union id rewrite) | (filter (h < 3)) | (print (h main)) | main | (print h named) | h
 
 # expect stderr: 2
 # expect stderr: 2 x
@@ -44,7 +44,7 @@
 # ---
 (import "mba")
 (def (h t:term) (size t) + 1)
-(parse "x + 0") | (union id rewrite) | h
+(parse num_type "x + 0") | (union id rewrite) | h
 
 # expect value: [4, 2]
 
@@ -53,7 +53,7 @@
 # to the step's element by the same rule, in a condition to each element.
 (import "mba")
 (def (h k t:term) (size t) + k)
-(parse "x + 0") | (union id rewrite) | (filter ((h 2) < 4)) | (print (h 2 main)) | main | (print (h 1) h) | (h 3)
+(parse num_type "x + 0") | (union id rewrite) | (filter ((h 2) < 4)) | (print (h 2 main)) | main | (print (h 1) h) | (h 3)
 
 # expect stderr: 3
 # expect stderr: 2 (h k:num t:term) num
@@ -62,7 +62,7 @@
 # ---
 (import "mba")
 (def (h k t:term) (size t) + k)
-(parse "x + 0") | (union id rewrite) | (h 2)
+(parse num_type "x + 0") | (union id rewrite) | (h 2)
 
 # expect value: [5, 3]
 
@@ -77,8 +77,8 @@
 # A term parameter is a term in the body: it goes where a term is taken.
 (import "mba")
 (def (sz t:term) (size t))
-(def (first_of t:term) (same t (main (parse "x"))))
-(parse "x") | (print (sz main) (first_of main))
+(def (first_of t:term) (same t (main (parse num_type "x"))))
+(parse num_type "x") | (print (sz main) (first_of main))
 
 # expect stderr: 1 1
 # expect value: (Var "x")
@@ -86,6 +86,6 @@
 # ---
 (import "mba")
 (def (sz t:term) (size (main t)))
-(parse "x") | (sz main)
+(parse num_type "x") | (sz main)
 
 # expect value: 1

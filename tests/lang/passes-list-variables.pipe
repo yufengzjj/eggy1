@@ -30,7 +30,7 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (if (else 0 (mixed main)) (t = id) id) | (label u))
+(def (mba.prepass_steps g) g | (if (else 0 (mixed main)) (t = id) id) | (label trace u))
 
 # expect error: prepass_steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 

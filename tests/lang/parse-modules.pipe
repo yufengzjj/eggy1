@@ -1,6 +1,6 @@
 # Names of modules written in full, MODULE.NAME: functions, variables and forms.
 (import "mba")
-t = (parse "(x ^ y) + 2*(x & y)")
+t = (parse num_type "(x ^ y) + 2*(x & y)")
 (print (term.size (list.index 0 t)) mba.keep (tuple.index 1 (1, 2)))
 t | mba.rewrite | pipe.id | list.main | term.show
 
@@ -9,56 +9,56 @@ t | mba.rewrite | pipe.id | list.main | term.show
 
 # ---
 # A name has one '.' at most.
-(parse "x") | a.b.c
+(parse "i64" "x") | a.b.c
 
 # expect error: a name has one '.' at most: MODULE.NAME
 
 # ---
 # A part of a name starts with a letter or _.
-(parse "x") | x.2
+(parse "i64" "x") | x.2
 
 # expect error: a name part starts with a letter or _: x.2
 
 # ---
 # No white space around the '.'.
-(parse "x") | list. main
+(parse "i64" "x") | list. main
 
 # expect error: unexpected character '.' in pipeline
 
 # ---
 # index is a name of list and of tuple, both opened: written alone it is an error.
-(parse "x") | (index 0)
+(parse "i64" "x") | (index 0)
 
 # expect error: index is ambiguous: list.index and tuple.index are both visible; write one of them
 
 # ---
 # A module not read.
-(parse "x") | (lst.index 0)
+(parse "i64" "x") | (lst.index 0)
 
 # expect error: no module lst; did you mean list?
 
 # ---
 # A name the module does not have.
-(parse "x") | (list.indx 0)
+(parse "i64" "x") | (list.indx 0)
 
 # expect error: list has no indx; did you mean list.index?
 
 # ---
 # A function of a module the program does not import.
-(parse "x") | (lowbits lowbits_lims)
+(parse "i64" "x") | (lowbits lowbits_lims)
 
 # expect error: unknown pass lowbits; lowbits is mba.lowbits, which this program does not import: (import "mba")
 
 # ---
 # @qualified reads a module without opening it: its names are written in full.
 (import @qualified "mba")
-(parse "x + 0") | mba.drop_identities | main | show
+(parse "i64" "x + 0") | mba.drop_identities | main | show
 
 # expect value: x
 
 # ---
 (import @qualified "mba")
-(parse "x + 0") | drop_identities
+(parse "i64" "x + 0") | drop_identities
 
 # expect error: unknown pass drop_identities; drop_identities is not opened: write mba.drop_identities
 
@@ -73,7 +73,7 @@ t | mba.rewrite | pipe.id | list.main | term.show
 # another module; written alone it is then ambiguous.
 (import "mba")
 (def (rewrite t) t | (lowbits lowbits_lims))
-(parse "x") | rewrite
+(parse num_type "x") | rewrite
 
 # expect error: rewrite is ambiguous: program.rewrite and mba.rewrite are both visible; write one of them
 
@@ -81,7 +81,7 @@ t | mba.rewrite | pipe.id | list.main | term.show
 # Written in full, each is the one named.
 (import "mba")
 (def (rewrite t) t | (print "mine") | id)
-(parse "x") | program.rewrite | mba.rewrite | main | show
+(parse num_type "x") | program.rewrite | mba.rewrite | main | show
 
 # expect stderr: mine
 # expect value: x

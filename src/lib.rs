@@ -11,7 +11,6 @@ pub mod linear_mba;
 mod lims;
 pub mod passes;
 pub mod schedule;
-pub mod rust_vars;
 pub mod stats;
 mod poly_mba;
 mod lowbits;
@@ -951,8 +950,9 @@ fn rules_egraph(egg: &str) -> Result<EGraph, Error> {
     Ok(egraph)
 }
 
-/// The extraction of a saturation round on the e-graph with the terms `roots` unioned.
-pub(crate) fn egglog_round(egg: &str, roots: &[&str]) -> Result<String, Error> {
+/// The extraction of a saturation round on the e-graph with the terms `roots` unioned, run by
+/// the `run-schedule` command `schedule`.
+pub(crate) fn egglog_round(egg: &str, roots: &[&str], schedule: &str) -> Result<String, Error> {
     // Subterms repeat a lot in large inputs; egglog reads the text once per occurrence.
     let mut table = dag::NodeTable::new();
     let ids: Vec<dag::NodeId> = roots.iter().map(|r| table.intern(&eval::parse(r))).collect();
@@ -964,7 +964,6 @@ pub(crate) fn egglog_round(egg: &str, roots: &[&str]) -> Result<String, Error> {
     thread_local! {
         static RUNS: std::cell::RefCell<Vec<(String, String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
     }
-    let schedule = schedule::current_command();
     let key = format!("{schedule}\n{lets}\n{s}\n{union}");
     let hit = |(e, k, _): &&(String, String, String)| e == egg && *k == key;
     if let Some(r) = RUNS.with(|c| c.borrow().iter().find(hit).map(|(_, _, r)| r.clone())) {
@@ -1003,7 +1002,7 @@ pub(crate) fn egglog_round(egg: &str, roots: &[&str]) -> Result<String, Error> {
 }
 
 /// The egglog program of the numeric type `num_type`, made when first needed on this thread.
-pub(crate) fn egg_program(num_type: &str) -> std::rc::Rc<str> {
+pub(crate) fn egg_program(num_type: &'static str) -> std::rc::Rc<str> {
     thread_local! {
         static MADE: std::cell::RefCell<Vec<(&'static str, std::rc::Rc<str>)>> = const { std::cell::RefCell::new(Vec::new()) };
     }
@@ -1013,8 +1012,7 @@ pub(crate) fn egg_program(num_type: &str) -> std::rc::Rc<str> {
             return e.clone();
         }
         let e: std::rc::Rc<str> = make_egg(num_type).into();
-        let t = rust_vars::NUM_TYPES.iter().find(|t| **t == num_type).copied().unwrap_or("i64");
-        m.push((t, e.clone()));
+        m.push((num_type, e.clone()));
         e
     })
 }
@@ -1045,18 +1043,6 @@ pub(crate) fn mixed(t: &eval::Term) -> bool {
         eval::Term::Var(_) => true,
     };
     bit(op) && !a.iter().all(plain) || a.iter().any(mixed)
-}
-
-pub(crate) fn norm_const(n: i64, num_type: &str) -> i64 {
-    match num_type {
-        "i8" => (n as i8) as i64,
-        "u8" => (n as u8) as i64,
-        "i16" => (n as i16) as i64,
-        "u16" => (n as u16) as i64,
-        "i32" => (n as i32) as i64,
-        "u32" => (n as u32) as i64,
-        _ => n,
-    }
 }
 
 #[derive(Parser)]

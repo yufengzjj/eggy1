@@ -1,8 +1,8 @@
 # polish and a def are runs of their own: own list variables and assignments; @inline shares the caller's.
 (import "mba")
-mba.num_type = u32
+mba.num_type = "u32"
 (def (mba.polish_steps g) g | rewrite | p = id | empty)
-sub = (parse "(x | y) - (x & y)")
+sub = (parse num_type "(x | y) - (x & y)")
 sub | main | p = id | (polish polish_steps) | p | r1 = id | (print "polish has its own list variables:" r1)
 
 # expect stderr: polish has its own list variables: ((x | y) - (x & y))
@@ -12,13 +12,13 @@ sub | main | p = id | (polish polish_steps) | p | r1 = id | (print "polish has i
 
 # ---
 (import "mba")
-mba.num_type = u32
+mba.num_type = "u32"
 (def (f g2) g2 | rewrite | p = id | split_runs = 3 | (if (split_runs == 3) p empty))
 (def (h g2) g2 | rewrite | empty)
 (def (k g2) g2 | (if (split_runs == 5) id empty))
 (def @inline (g) rewrite | q = id | split_runs = 3)
 (def @inline (h2) rewrite | empty)
-sub = (parse "(x | y) - (x & y)")
+sub = (parse num_type "(x | y) - (x & y)")
 sub | f | r2 = id | (print "a def runs on the list, with its own assignments and list variables:" r2)
 sub | p = id | f | p | r3 = id | (print "a def has its own list variables:" r3)
 (sub | s1 = empty | f | (if (split_runs == 3) (s1 = id) id) | s1) | r4 = id | (print "an assignment in a def ends with its run:" r4)

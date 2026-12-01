@@ -823,7 +823,7 @@ pub(crate) fn simplify_poly(t: &T, w: &Ctx, lim: &Lims, sub: &Sub, region: &Sub,
     };
     let r = match masked.then(|| stats::try_pass("poly_masked", t, || masked_poly(t, p.len().min(q.len()), w, lim, sub, region, k))).flatten() {
         Some(m) if size(&m) < size(&r) => {
-            stats::won_among("poly_masked", &[("poly_masked", size(&m)), ("poly_build", size(&r))], size(t), &m);
+            stats::won_among("poly_masked", &[("poly_masked", size(&m)), ("poly_build", size(&r))], size(t), &m, w.mask);
             m
         }
         _ => r,
@@ -904,7 +904,7 @@ mod tests {
     use crate::eval::{NumType, eval};
 
     fn with_defaults<R>(f: impl FnOnce(&Sub, &Sub) -> R) -> R {
-        crate::rust_vars::in_default_run(|| crate::builtin_passes::with_fns(&["rewrite", "simba_steps"], |s| f(&s[0], &s[1])))
+        crate::passes::in_default_run(|| crate::builtin_passes::with_fns(&["rewrite", "simba_steps"], |s| f(&s[0], &s[1])))
     }
 
     struct Rng(u64);

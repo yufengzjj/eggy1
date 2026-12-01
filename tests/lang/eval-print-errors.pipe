@@ -1,45 +1,45 @@
 # A failing assert ends the run with its message, also past the time limit; malformed print and assert calls.
 (import "mba")
-x3 = (parse "x + 253")
+x3 = (parse num_type "x + 253")
 x3 | main | (assert ((else 0 size) > 3) "not \"big\" \\ (#)") | rewrite
 
 # expect error: not "big" \ (#)
 
 # ---
 (import "mba")
-x3 = (parse "x + 253")
+x3 = (parse num_type "x + 253")
 x3 | main | time_limit = 0 | (assert 0 "past the limit too")
 
 # expect error: past the limit too
 
 # ---
 (import "mba")
-(parse "x") | main | (assert 1)
+(parse num_type "x") | main | (assert 1)
 
 # expect error: assert takes msg:text; here it gets term?: (assert c:num msg:text)
 
 # ---
 (import "mba")
-(parse "x") | main | (assert 1 x)
+(parse num_type "x") | main | (assert 1 x)
 
 # expect error: the program reads variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(parse "x") | main | (print)
+(parse num_type "x") | main | (print)
 
 # expect stderr: x
 # expect value: (Var "x")
 
 # ---
 (import "mba")
-(parse "x") | main | (print "a)
+(parse num_type "x") | main | (print "a)
 
 # expect error: unclosed string: "a)
 
 # ---
 (import "mba")
-(parse "x") | main | (print "a\n")
+(parse num_type "x") | main | (print "a\n")
 
 # expect error: unknown escape \n in a string: only \" and \\ are read
 
@@ -51,6 +51,6 @@ x3 | main | time_limit = 0 | (assert 0 "past the limit too")
 
 # ---
 (import "mba")
-(parse "x") | (print "size" size keeep)
+(parse num_type "x") | (print "size" size keeep)
 
 # expect error: unknown name keeep in an expression; did you mean keep?

@@ -125,12 +125,12 @@
 
 # ---
 (import "mba")
-(def (f g) g | (egglog "round"))
+(def (f g) g | (egglog "round" iter_limit match_limit ban_length trace))
 (def (mba.pipeline g) g | f | (polish polish_steps))
 
 # ---
 (import "mba")
-(def (f g2) g2 | (egglog "round"))
+(def (f g2) g2 | (egglog "round" iter_limit match_limit ban_length trace))
 (def (g g2) g2 | f)
 (def (mba.prepass_steps g2) g2 | g)
 

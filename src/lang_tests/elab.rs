@@ -58,7 +58,7 @@ fn forms_and_conditions() {
     same("(if (!(minimal minimal_lims) || (else 0 (tiny main))) (rewrite | (tfunc tfunc_lims)) (union id))", "(if (!(minimal minimal_lims) || ((else 0 (tiny main)))) (rewrite | (tfunc tfunc_lims)) (union id))");
     same("(filter (mul >= 4 && vars < 3))", "(filter ((mul >= 4) && (vars < 3)))");
     same("use_lowbits = 0 | use_relate = 0", "(use_lowbits = 0) | (use_relate = 0)");
-    same("(repeat restarts (prepass prepass_steps) | (egglog \"round\"))", "((repeat restarts (prepass prepass_steps)) | (egglog \"round\"))");
+    same("(repeat restarts (prepass prepass_steps) | (egglog \"round\" iter_limit match_limit ban_length trace))", "((repeat restarts (prepass prepass_steps)) | (egglog \"round\" iter_limit match_limit ban_length trace))");
     same("# comment
 (best 2 rewrite (scope unshift)) # more", "(best 2 rewrite (scope unshift))");
     let p = parse("(filter (size > (else 0 (size (main f))) * 3/4 || (same (main r))))").unwrap();
@@ -175,7 +175,7 @@ fn every_builtin_parses_to_its_application() {
         }
     }
     for s in all().iter().filter(|s| s.is_text()) {
-        let tops = parse_statement(&format!("(parse \"x\") | {}", s.name), None, &Defs::default(), &mut TopNames::default(), &mut Vec::new()).unwrap();
+        let tops = parse_statement(&format!("(parse \"i64\" \"x\") | {}", s.name), None, &Defs::default(), &mut TopNames::default(), &mut Vec::new()).unwrap();
         assert!(matches!(&tops.last().unwrap().pipe, Pipe::App(Fun::Builtin(b), _) if b.name == s.name), "{}", s.decl());
     }
 }
@@ -185,9 +185,10 @@ fn calls_follow_signatures() {
     crate::passes::mba_names();
     let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
     let id = Pipe::id;
-    assert_eq!(parse("(egglog \"later\")").unwrap(), Pipe::app("egglog", vec![Pipe::Text("later".into())]));
+    let global = |n: &str| Pipe::global(var_index(n).unwrap());
+    assert_eq!(parse("(egglog \"later\" 1 match_limit ban_length 0)").unwrap(), Pipe::app("egglog", vec![Pipe::Text("later".into()), Pipe::Num(1), global("match_limit"), global("ban_length"), Pipe::Num(0)]));
     same("(repeat 3 (lowbits lowbits_lims) | rewrite)", "(repeat 3 (lowbits lowbits_lims)) | rewrite");
-    same("(tag \"t\" (lowbits lowbits_lims) | rewrite)", "(tag \"t\" (lowbits lowbits_lims)) | rewrite");
+    same("(tag \"t\" 0 (lowbits lowbits_lims) | rewrite)", "(tag \"t\" 0 (lowbits lowbits_lims)) | rewrite");
     same("(union (lowbits lowbits_lims) | rewrite)", "(union (lowbits lowbits_lims)) | rewrite");
     same("(if (size) id id)", "(if size id id)");
     same("(use_relate = 0 | rewrite)", "use_relate = 0 | rewrite");

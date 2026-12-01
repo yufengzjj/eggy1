@@ -1,15 +1,15 @@
 # The smallest element seen, kept in a list variable after each step (as mba.pipe's pipeline does), and smallest_first.
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
-xor = (parse "x ^ y")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
+xor = (parse num_type "x ^ y")
 (def (seen_low g) g | s = id | low = empty | rewrite | low = (newest = id | low | (best 1 id newest)) | s | (smallest_first low))
 sub | seen_low | r1 = id | (print "the smallest seen comes first:" r1)
-(def (equal_low t) t | low = ((parse "x ^ y") | (union id)) | (parse "y ^ x") | low = (newest = id | low | (best 1 id newest)) | (smallest_first low))
+(def (equal_low t) t | low = ((parse num_type "x ^ y") | (union id)) | (parse num_type "y ^ x") | low = (newest = id | low | (best 1 id newest)) | (smallest_first low))
 sub | equal_low | r2 = id | (print "a strictly smaller one is needed:" r2)
-(def (first_low g) g | s = id | low = empty | (union (parse "y ^ x") (parse "x ^ y") s) | low = (newest = id | low | (best 1 id newest)) | s | (smallest_first low))
+(def (first_low g) g | s = id | low = empty | (union (parse num_type "y ^ x") (parse num_type "x ^ y") s) | low = (newest = id | low | (best 1 id newest)) | s | (smallest_first low))
 sub | first_low | r3 = id | (print "the first smallest of a list is kept:" r3)
-(def (late_low g) g | s = id | low = empty | time_limit = 0 | (parse "x ^ y") | low = (newest = id | low | (best 1 id newest)) | s | (smallest_first low))
+(def (late_low g) g | s = id | low = empty | time_limit = 0 | (parse num_type "x ^ y") | low = (newest = id | low | (best 1 id newest)) | s | (smallest_first low))
 sub | late_low | r4 = id | (print "past the time limit nothing is kept:" r4)
 sub | (smallest_first xor) | r5 = id | (print "smallest_first:" r5)
 
@@ -18,5 +18,5 @@ sub | (smallest_first xor) | r5 = id | (print "smallest_first:" r5)
 # expect stderr: the first smallest of a list is kept: [(y ^ x), ((x | y) - (x & y))]
 # expect stderr: past the time limit nothing is kept: [((x | y) - (x & y))]
 # expect stderr: smallest_first: [(x ^ y), ((x | y) - (x & y))]
-# expect warning: equal_low: (parse "y ^ x") does not read the previous step's output, which is dropped
+# expect warning: equal_low: (parse num_type "y ^ x") does not read the previous step's output, which is dropped
 # expect value: [(Xor (Var "x") (Var "y")), (Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]

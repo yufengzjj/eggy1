@@ -1,8 +1,8 @@
 # A variable holds the value its right side gives, of the type the check gives it: a pipeline
 # that maps size over a list makes a [num] variable, read as a value and as a step.
 (import "mba")
-(def (f g) g | t = (union id (parse "x")) | ns = (t | size) | (print ns) | ns | (list.index 1))
-(parse "x + y") | f
+(def (f g) g | t = (union id (parse num_type "x")) | ns = (t | size) | (print ns) | ns | (list.index 1))
+(parse num_type "x + y") | f
 
 # expect stderr: [3, 1]
 # expect value: 1
@@ -10,8 +10,8 @@
 # ---
 # An element, a text and a tuple are values a variable holds alike.
 (import "mba")
-(def (f g) g | x = main | s = (x | show) | p = ((else 0 (size x)), s) | (print (size x) s p) | (parse s))
-(parse "x + y") | (union id (parse "x")) | f
+(def (f g) g | x = main | s = (x | show) | p = ((else 0 (size x)), s) | (print (size x) s p) | (parse num_type s))
+(parse num_type "x + y") | (union id (parse num_type "x")) | f
 
 # expect stderr: 3 (x + y) (3, (x + y))
 # expect value: (Add (Var "x") (Var "y"))
@@ -20,7 +20,7 @@
 # A number variable reads in an expression and as a step alike.
 (import "mba")
 (def (f g) g | n = (else 0 (size main)) | (print (n + 1)) | n)
-(parse "x + y") | f
+(parse num_type "x + y") | f
 
 # expect stderr: 4
 # expect value: 3
@@ -29,7 +29,7 @@
 # A variable has one type: a later binding of another type is an error.
 (import "mba")
 (def (f g:[term]) g | n = (size main) | n = rewrite)
-(parse "x + y") | f
+(parse num_type "x + y") | f
 
 # expect error: def (f g): n holds num?, so it cannot be bound to [term]: rewrite gives [term]
 
@@ -37,7 +37,7 @@
 # A [num] variable is no number.
 (import "mba")
 (def (f g:[term]) g | ns = ((union id id) | size) | (if (ns > 1) id rewrite))
-(parse "x + y") | f
+(parse num_type "x + y") | f
 
 # expect error: def (f g): ns holds [num], not a number
 
@@ -45,7 +45,7 @@
 # A top-level item whose value is a list defines a variable of the top level, not a number:
 # reading it where a number is wanted is an error.
 (import "mba")
-t = ((parse "x + y") | (union id (parse "x")))
+t = ((parse num_type "x + y") | (union id (parse num_type "x")))
 ns = (t | size)
 (print ns)
 n = (ns + 1)
@@ -55,11 +55,11 @@ n = (ns + 1)
 # ---
 # A top-level item whose value is a number defines a global variable, which a def reads.
 (import "mba")
-t = ((parse "x + y") | (union id (parse "x")))
+t = ((parse num_type "x + y") | (union id (parse num_type "x")))
 n = (t | main | size | (else 0))
 (def (f) (n + 1))
 (print f)
-(parse "x") | f
+(parse num_type "x") | f
 
 # expect stderr: 4
 # expect warning: f does not read the previous step's output, which is dropped
@@ -70,11 +70,11 @@ n = (t | main | size | (else 0))
 (import "mba")
 (def (add k n:num) n + k)
 (def (g g2) g2 | main | 1 | 2)
-(print (1 | 2) (1 | (1 + 1)) ("a" | (parse "x")) ((1, 2) | 3) (1 | (add 1)) ((parse "x") | g))
+(print (1 | 2) (1 | (1 + 1)) ("a" | (parse num_type "x")) ((1, 2) | 3) (1 | (add 1)) ((parse num_type "x") | g))
 1 | 2
 
 # expect stderr: 2 2 x 3 2 2
-# expect warning: (parse "x") does not read the previous step's output, which is dropped
+# expect warning: (parse num_type "x") does not read the previous step's output, which is dropped
 # expect warning: 2 does not read the previous step's output, which is dropped
 # expect warning: g: 1 does not read the previous step's output, which is dropped
 # expect value: 2

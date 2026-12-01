@@ -14,6 +14,52 @@ use std::rc::Rc;
 pub struct Cand {
     forms: Rc<Forms>,
     pub origin: &'static str,
+    pub ty: TermType,
+}
+
+/// The arithmetic a term is read in: its width in bits, and whether `>>`, `/`, `%` and mulhi
+/// are signed (`None` in a run narrowed to fewer bits, where a result holds for both).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TermType {
+    pub bits: u8,
+    pub signed: Option<bool>,
+}
+
+impl TermType {
+    /// The numeric types, as `parse` and `-n` name them.
+    pub const NAMES: [&'static str; 8] = ["i64", "u64", "i32", "u32", "i16", "u16", "i8", "u8"];
+
+    pub fn new(bits: u32, signed: Option<bool>) -> TermType {
+        TermType { bits: bits as u8, signed }
+    }
+
+    /// The type named `name` (`NAMES`).
+    pub fn named(name: &str) -> Option<TermType> {
+        crate::eval::NumType::from_name(name).map(|t| TermType::new(t.bits, Some(t.signed)))
+    }
+
+    /// Its name, where it is one of `NAMES`.
+    pub fn name(self) -> Option<&'static str> {
+        TermType::NAMES.into_iter().find(|n| TermType::named(n) == Some(self))
+    }
+
+    pub fn num_type(self) -> Option<crate::eval::NumType> {
+        self.signed.map(|signed| crate::eval::NumType { bits: self.bits as u32, signed })
+    }
+
+    pub fn mask(self) -> u64 {
+        if self.bits >= 64 { u64::MAX } else { (1u64 << self.bits) - 1 }
+    }
+
+    /// The constant `n` as the type prints it: its low bits, sign-extended where signed;
+    /// 64-bit constants as they are.
+    pub fn norm(self, n: i64) -> i64 {
+        match self.bits {
+            64.. => n,
+            b if self.signed == Some(true) => (n << (64 - b)) >> (64 - b),
+            _ => n & self.mask() as i64,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -27,6 +73,9 @@ impl Foreign for Cand {
     const NAME: &'static str = "term";
 
     fn same(&self, o: &Cand) -> bool {
+        if self.ty != o.ty {
+            return false;
+        }
         if Rc::ptr_eq(&self.forms, &o.forms) {
             return true;
         }
@@ -38,29 +87,30 @@ impl Foreign for Cand {
         self.size() == o.size() && self.tree() == o.tree()
     }
 
-    /// In infix, its constants as `show` prints them for the type `num_type`.
+    /// In infix, its constants as its type prints them.
     fn show(&self) -> String {
-        crate::egglog_to_infix(self.term(), &|n| crate::norm_const(n, crate::rust_vars::num_type()))
+        crate::egglog_to_infix(self.term(), &|n| self.ty.norm(n))
     }
 }
 
 impl Cand {
-    pub fn new(text: &str, origin: &'static str) -> Value {
-        element(Cand { forms: Rc::new(Forms { text: OnceCell::from(text.to_string()), ..Default::default() }), origin })
+    pub fn new(text: &str, origin: &'static str, ty: TermType) -> Value {
+        element(Cand { forms: Rc::new(Forms { text: OnceCell::from(text.to_string()), ..Default::default() }), origin, ty })
     }
 
-    pub(crate) fn named(tree: Term, origin: &'static str) -> Value {
-        element(Cand { forms: Rc::new(Forms { tree: OnceCell::from(tree), ..Default::default() }), origin })
+    pub(crate) fn named(tree: Term, origin: &'static str, ty: TermType) -> Value {
+        element(Cand { forms: Rc::new(Forms { tree: OnceCell::from(tree), ..Default::default() }), origin, ty })
     }
 
     /// `tree` made from `from` by a pass.
     pub(crate) fn of(tree: Term, from: &Value) -> Value {
-        Cand::named(tree, of(from).origin)
+        let from = of(from);
+        Cand::named(tree, from.origin, from.ty)
     }
 
     /// The same term with the origin `origin`.
     pub(crate) fn with_origin(&self, origin: &'static str) -> Value {
-        element(Cand { forms: self.forms.clone(), origin })
+        element(Cand { forms: self.forms.clone(), origin, ty: self.ty })
     }
 
     /// The egglog text.

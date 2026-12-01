@@ -1,6 +1,6 @@
 # print writes numbers, inf, variables, list variables in infix, names and function signatures; assert passes the value it gets on.
 (import "mba")
-x3 = (parse "x + 253")
+x3 = (parse num_type "x + 253")
 r = (x3 | main | (assert (size == 3) "three"))
 (print r)
 
@@ -8,8 +8,8 @@ r = (x3 | main | (assert (size == 3) "three"))
 
 # ---
 (import "mba")
-mba.num_type = u8
-x3 = (parse "x + 253")
+mba.num_type = "u8"
+x3 = (parse num_type "x + 253")
 r = (x3 | main | t = id | (print "size" size inf max_leaves ((else 0 size) * 2) t rewrite) | (print t))
 (print "print passes the list on:" r)
 
@@ -19,8 +19,8 @@ r = (x3 | main | t = id | (print "size" size inf max_leaves ((else 0 size) * 2) 
 
 # ---
 (import "mba")
-mba.num_type = i8
-x3 = (parse "x + 253")
+mba.num_type = "i8"
+x3 = (parse num_type "x + 253")
 x3 | main | t = id | (print t)
 
 # expect stderr: (x - 3)
@@ -28,7 +28,7 @@ x3 | main | t = id | (print t)
 
 # ---
 (import "mba")
-two = (parse "(x & y) + (x | y)")
+two = (parse num_type "(x & y) + (x | y)")
 two | main | (union id rewrite) | u = id | (print u)
 
 # expect stderr: [((x & y) + (x | y)), (x + y)]
@@ -37,7 +37,7 @@ two | main | (union id rewrite) | u = id | (print u)
 # ---
 (import "mba")
 (def (g t) t | id)
-x3 = (parse "x + 253")
+x3 = (parse num_type "x + 253")
 x3 | main | f:term->num = size | (print f g) | g
 
 # expect stderr: f:term->num (x + 0xfd)
@@ -46,7 +46,7 @@ x3 | main | f:term->num = size | (print f g) | g
 # ---
 (import "mba")
 (def @inline (l) rewrite | (lowbits lowbits_lims))
-x3 = (parse "x + 253")
+x3 = (parse num_type "x + 253")
 x3 | main | (print repeat l rewrite)
 
 # expect stderr: (repeat n:num p:[a]->[a] g:[a]) [a] [(x + 0xfd)] [(x + 0xfd)]
@@ -56,14 +56,14 @@ x3 | main | (print repeat l rewrite)
 # A macro that takes an argument is no function value, after a step too.
 (import "mba")
 (def @inline (k p:[term]->[term]) p | rewrite)
-x3 = (parse "x + 253")
+x3 = (parse num_type "x + 253")
 x3 | main | (print k)
 
 # expect error: k is @inline, a macro put in place where it is written, which is no function value: a value is printed; write the steps it stands for, or define k without @inline
 
 # ---
 (import "mba")
-x3 = (parse "x + 253")
+x3 = (parse num_type "x + 253")
 x3 | main | t = id | (print t) | (assert (else 0 (size (main t))) "m")
 
 # expect stderr: (x + 0xfd)
@@ -79,14 +79,14 @@ x3 | main | t = id | (print t) | (assert (else 0 (size (main t))) "m")
 
 # ---
 # A list is written in brackets, an element alone without.
-(parse "x + y") | t = (union id id) | (print t (main t) main (list.index 1 t) empty)
+(parse "i64" "x + y") | t = (union id id) | (print t (main t) main (list.index 1 t) empty)
 
 # expect stderr: [(x + y), (x + y)] (x + y) (x + y) (x + y) []
 # expect value: (Add (Var "x") (Var "y"))
 
 # ---
 # same with its other value written reads the previous step's output.
-(parse "x") | (print (same (parse "x")) (same (parse "y")))
+(parse "i64" "x") | (print (same (parse "i64" "x")) (same (parse "i64" "y")))
 
 # expect stderr: 1 0
 # expect value: (Var "x")

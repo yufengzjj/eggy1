@@ -64,6 +64,14 @@ impl Ctx {
     pub(crate) fn typed(w: u32, signed: Option<bool>) -> Ctx {
         Ctx { w, mask: if w == 64 { u64::MAX } else { (1u64 << w) - 1 }, signed, st: Default::default() }
     }
+    /// A fresh context for terms of the type `ty`.
+    pub(crate) fn of(ty: crate::cand::TermType) -> Ctx {
+        Ctx::typed(ty.bits as u32, ty.signed)
+    }
+    /// The type of the terms of this run.
+    pub(crate) fn ty(&self) -> crate::cand::TermType {
+        crate::cand::TermType::new(self.w, self.signed)
+    }
     /// The same run at width `w`, sharing its state; `>>` there has no signedness unless
     /// `w` is the width of this run.
     pub(crate) fn narrow(&self, w: u32) -> Ctx {
@@ -79,10 +87,6 @@ impl Ctx {
     }
     pub(crate) fn low_values(&self) -> &crate::lowbits::ValuesMemo {
         &self.st.low_values
-    }
-    pub(super) fn semi_leaves(&self) -> usize {
-        look(Part::SemiLeaves);
-        crate::lang::vars::get(crate::rust_vars::SEMI_LEAVES) as usize
     }
     pub(super) fn peel_depth(&self) -> usize {
         self.read(|d| d.peel = true);
@@ -205,7 +209,7 @@ pub(super) fn look_both() {
 /// The memo key `mba.memo_key` gives on this thread, for tests that call the passes directly.
 #[cfg(test)]
 pub(crate) fn current_key() -> Key {
-    ["semi_leaves", "use_clustered", "use_wide_blocks", "relate_leaves", "relate_parts"].map(crate::rust_vars::mba_var)
+    ["semi_leaves", "use_clustered", "use_wide_blocks", "relate_leaves", "relate_parts"].map(crate::passes::mba_var)
 }
 
 /// A memoized result, valid where the key has the values `key` at the parts in `looked` and
@@ -776,7 +780,7 @@ fn cluster_regions(t: &T, w: &Ctx, in_lin: bool, sub: &Sub, on: u64, lim: &WideL
     if lv.len() <= lim.region.max_leaves {
         return node;
     }
-    match stats::pass("cluster_regions", &node, || clustered(&node, w, lim, sub, on)) {
+    match stats::pass("cluster_regions", &node, w.mask, || clustered(&node, w, lim, sub, on)) {
         Some(c) => {
             w.mark_used(CLUSTERED);
             c
@@ -955,7 +959,7 @@ pub(crate) const TERM_PASSES: &[(&str, TermPass)] = &[
     ("clustered", |t, w, f| clustered(t, w, &f.lims(), f.sub(0), f.num(0))),
     ("peel", |t, w, f| peel(t, w, &f.lims(), f.sub(0))),
     ("peel_clustered", |t, w, f| peel(t, w, &f.lims(), f.sub(0))),
-    ("semi_linear", |t, w, f| semi_linear_pass(t, w, &f.lims(), f.sub(0), &f.nums(0), crate::counter::of(f.counter()))),
+    ("semi_linear", |t, w, f| semi_linear_pass(t, w, &f.lims(), f.sub(0), &f.nums(0), f.num(1), crate::counter::of(f.counter()))),
     ("rebuild_values", |t, w, f| rebuild_values_pass(t, w, &f.lims())),
     ("common_multiple", |t, w, f| common_multiple_pass(t, w, &f.lims())),
     ("related_leaves", |t, w, f| related_leaves_pass(t, w, &f.lims())),

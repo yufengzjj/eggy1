@@ -3,7 +3,7 @@
 # A built-in in a step: (repeat 2) after a step gives ([term]->[term])->[term], which use applies.
 (import "mba")
 (def (use h:([term]->[term])->[term]) (h drop_identities))
-(parse "x + 0") | (repeat 2) | use | main | show
+(parse num_type "x + 0") | (repeat 2) | use | main | show
 
 # expect value: x
 
@@ -12,7 +12,7 @@
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (f2 h:([term]->[term])->[term]) (h drop_identities))
-(parse "x + 0") | (f1 3) | f2 | main | show
+(parse num_type "x + 0") | (f1 3) | f2 | main | show
 
 # expect stderr: 3
 # expect value: x
@@ -22,8 +22,8 @@
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (f3 h:num->([term]->[term])->[term]) (h 5 drop_identities))
-(print ((parse "x") | f1) (f1 3) f1)
-(parse "x + 0") | f1 | f3 | main | show
+(print ((parse num_type "x") | f1) (f1 3) f1)
+(parse num_type "x + 0") | f1 | f3 | main | show
 
 # expect stderr: num->([term]->[term])->[term] ([term]->[term])->[term]->[term] (f1 x:num p:[term]->[term] g:[term]) [term]
 # expect stderr: 5
@@ -33,7 +33,7 @@
 # A pipeline may end with a function value; so may the program.
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
-(parse "x") | (f1 3)
+(parse num_type "x") | (f1 3)
 
 # expect value: ([term]->[term])->[term]
 
@@ -50,12 +50,12 @@ rewrite
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (call2 h:num->([term]->[term])->[term]->[term] g:[term]) g | (h 7 drop_identities))
-(parse "x + 0") | (call2 f1) | main | show
-(parse "y * 1") | (call2 (f1)) | main | show
+(parse num_type "x + 0") | (call2 f1) | main | show
+(parse num_type "y * 1") | (call2 (f1)) | main | show
 
 # expect stderr: 7
 # expect stderr: 7
-# expect warning: (parse "y * 1") does not read the previous step's output, which is dropped
+# expect warning: (parse num_type "y * 1") does not read the previous step's output, which is dropped
 # expect value: y
 
 # ---
@@ -64,7 +64,7 @@ rewrite
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 h:num->([term]->[term])->[term]->[term] = f1
 k:([term]->[term])->[term]->[term] = (h 2)
-(parse "x + 0") | (k drop_identities) | main | show
+(parse num_type "x + 0") | (k drop_identities) | main | show
 (print h k)
 
 # expect stderr: 2
@@ -76,17 +76,17 @@ k:([term]->[term])->[term]->[term] = (h 2)
 # fills the last.
 (import "mba")
 (def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 0 t)))
-(def (feed f:(text->[term])->[term]) (f parse))
+(def (feed f:(text->[term])->[term]) (f (parse num_type)))
 (1, 2) | (mix 5) | feed | main | show
 
 # expect stderr: 5 1
 # expect value: (x + 0)
 
 # ---
-# parse alone with no previous step's output is text->[term], given to mix as a written argument.
+# (parse num_type) with no previous step's output is text->[term], given to mix as a written argument.
 (import "mba")
 (def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 1 t)))
-(3, 4) | (mix 1 parse) | main | show
+(3, 4) | (mix 1 (parse num_type)) | main | show
 
 # expect stderr: 1 4
 # expect value: (x + 0)
@@ -104,13 +104,13 @@ k:([term]->[term])->[term]->[term] = (h 2)
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (f2 g:[term]) g)
-(parse "x") | (f1 3) | f2
+(parse num_type "x") | (f1 3) | f2
 
 # expect error: f1 got 2 of its 3 arguments, so it gives ([term]->[term])->[term]; f2 takes g:[term]
 
 # ---
 (import "mba")
-(parse "x") | (best 1 repeat)
+(parse num_type "x") | (best 1 repeat)
 
 # expect error: repeat got 1 of its 3 arguments, so it gives num->([a]->[a])->[a]; best takes p:[term]->[term]...
 
@@ -118,7 +118,7 @@ k:([term]->[term])->[term]->[term] = (h 2)
 # The previous step's output fills the last parameter, which must take it.
 (import "mba")
 (def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 0 t)))
-parse | (mix 1 (2, 3))
+(parse num_type) | (mix 1 (2, 3))
 
 # expect error: parse gives text->term here, where mix takes t:(num, num) (the program starts with no previous output)
 
@@ -128,10 +128,10 @@ parse | (mix 1 (2, 3))
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (h x g) g | (f1 x))
-(def (mk) (parse "x + 0") | (f1 3))
+(def (mk) (parse num_type "x + 0") | (f1 3))
 (def (use f:([term]->[term])->[term]) (f drop_identities))
-(print h mk ((parse "x") | (h 4)))
-(parse "y * 1") | (h 5) | use | main | show
+(print h mk ((parse num_type "x") | (h 4)))
+(parse num_type "y * 1") | (h 5) | use | main | show
 mk | use | main | show
 
 # expect stderr: (h x:num g:[term]) ([term]->[term])->[term] ([term]->[term])->[term] ([term]->[term])->[term]
@@ -150,14 +150,14 @@ mk | use | main | show
 (def (h2 g:[term]) g | (f1 3))
 (def (use f:([term]->[term])->[term]) (f drop_identities))
 (def (use3 f:num->(([term]->[term])->[term])) (f 9) | use)
-(print h2 ((parse "x") | h) ((parse "x") | h2))
-(parse "x + 0") | h | use3 | main | show
-(parse "y * 1") | h2 | use | main | show
+(print h2 ((parse num_type "x") | h) ((parse num_type "x") | h2))
+(parse num_type "x + 0") | h | use3 | main | show
+(parse num_type "y * 1") | h2 | use | main | show
 
 # expect stderr: (h2 g:[term]) ([term]->[term])->[term] num->(([term]->[term])->[term]) ([term]->[term])->[term]
 # expect stderr: 9
 # expect stderr: 3
-# expect warning: (parse "y * 1") does not read the previous step's output, which is dropped
+# expect warning: (parse num_type "y * 1") does not read the previous step's output, which is dropped
 # expect value: y
 
 # ---
@@ -172,13 +172,13 @@ mk | use | main | show
 (def (k6 f g:[term]) g | (use6 f))
 k:num->[term]->(([term]->[term])->[term]) = h
 (print k k6)
-(parse "x * 1") | (k 6) | use | main | show
-(parse "x + 0") | (k6 h2) | main | show
+(parse num_type "x * 1") | (k 6) | use | main | show
+(parse num_type "x + 0") | (k6 h2) | main | show
 
 # expect stderr: k:num->[term]->(([term]->[term])->[term]) (k6 f:[term]->(([term]->[term])->[term]) g:[term]) [term]
 # expect stderr: 6
 # expect stderr: 3
-# expect warning: (parse "x + 0") does not read the previous step's output, which is dropped
+# expect warning: (parse num_type "x + 0") does not read the previous step's output, which is dropped
 # expect value: x
 
 # ---
@@ -188,7 +188,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (h x g) g | (f1 x))
 (def (f2 g:[term]) g)
-(parse "x") | h | f2
+(parse num_type "x") | h | f2
 
 # expect error: h got 1 of its 2 arguments, so it gives num->(([term]->[term])->[term]); f2 takes g:[term]
 
@@ -197,7 +197,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (h x g) g | (f1 x))
 (def (f2 g:[term]) g)
-(parse "x") | (h 1) | f2
+(parse num_type "x") | (h 1) | f2
 
 # expect error: (h 1) gives ([term]->[term])->[term]; f2 takes g:[term]
 
@@ -207,7 +207,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (h x g) g | (f1 x))
 (def (use4 f:num->[term]->([term]->[term])->[term] g:[term]) g | (f 1 g drop_identities))
-(parse "x") | (use4 h)
+(parse num_type "x") | (use4 h)
 
 # expect error: use4 takes f:num->[term]->([term]->[term])->[term]: (use4 f:num->[term]->([term]->[term])->[term] g:[term]) [term]; h is num->[term]->(([term]->[term])->[term])
 
@@ -230,9 +230,9 @@ w:num->[term]->([term]->[term])->[term] = h
 # ---
 # A local variable holds a function value only with its type written.
 (import "mba")
-x = ((parse "x") | (repeat 2))
+x = ((parse num_type "x") | (repeat 2))
 
-# expect error: x = ((parse "x") | (repeat 2)): ((parse "x") | (repeat 2)) gives ([a]->[a])->[a], a function value: a variable holds one where its type is written, as in x:([a]->[a])->[a] = ...
+# expect error: x = ((parse num_type "x") | (repeat 2)): ((parse num_type "x") | (repeat 2)) gives ([a]->[a])->[a], a function value: a variable holds one where its type is written, as in x:([a]->[a])->[a] = ...
 
 # ---
 # Inference: a parameter called with arguments takes them in order, its result from where
@@ -242,9 +242,9 @@ x = ((parse "x") | (repeat 2))
 (def (k2 h) (call3 h))
 (def (call3 h:num->([term]->[term])->[term]) (h 4 drop_identities))
 (print k k2)
-(parse "x + 0") | repeat | k | main | show
-(parse "y * 1") | repeat | k2 | main | show
+(parse num_type "x + 0") | repeat | k | main | show
+(parse num_type "y * 1") | repeat | k2 | main | show
 
 # expect stderr: (k h:num->([term]->[term])->[term]) [term] (k2 h:num->([term]->[term])->[term]) [term]
-# expect warning: (parse "y * 1") does not read the previous step's output, which is dropped
+# expect warning: (parse num_type "y * 1") does not read the previous step's output, which is dropped
 # expect value: y

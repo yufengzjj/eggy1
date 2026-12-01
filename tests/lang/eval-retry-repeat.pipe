@@ -1,7 +1,7 @@
 # retry keeps a where b gives none and takes b no larger; repeat_smaller 0 runs nothing.
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
 r1 = (sub | (retry 1 rewrite empty))
 (print "(retry 1 rewrite empty):" r1)
 r2 = (sub | (retry 1 id rewrite))

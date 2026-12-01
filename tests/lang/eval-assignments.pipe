@@ -1,7 +1,7 @@
 # Assignments bind in their sequence: a list, scope or pipeline argument ends them, a branch that is no sequence does not.
 (import "mba")
-mba.num_type = u32
-v = (parse "x")
+mba.num_type = "u32"
+v = (parse num_type "x")
 (v | main | (use_relate = 0 | id))
 (print "a list ends its assignment:" use_relate)
 (v | main | (rewrites = (counter 8 rewrites) | use_relate = 0))
@@ -22,8 +22,8 @@ v | main | (if 1 use_relate = 0 id)
 
 # ---
 (import "mba")
-mba.num_type = u32
-v = (parse "x")
+mba.num_type = "u32"
+v = (parse num_type "x")
 v | use_relate = 0 | use_tfunc = 0
 (print "a switch is a variable:" use_relate use_tfunc)
 v | use_relate = 1
@@ -36,8 +36,8 @@ v | use_relate = 1
 
 # ---
 (import "mba")
-mba.num_type = u32
-d = (parse "x - y")
+mba.num_type = "u32"
+d = (parse num_type "x - y")
 d | main | split_runs = (else 0 vars) * 3
 (print "the right side is evaluated on the list:" split_runs)
 d | main | (split_runs = 1 | id)

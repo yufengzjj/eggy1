@@ -481,7 +481,7 @@ fn param_fn(cx: &mut Infer, t: &Ty) -> Result<(Ty, Ty), Ty> {
 /// The position of the last parameter of the call of `b` written in its arguments: after the
 /// other parameters, or the text of `parse`.
 pub(crate) fn written_last_at(b: &Builtin, args: &[Pipe]) -> Option<usize> {
-    b.last_at(args).or_else(|| (b.sig.from_text() && args.len() > b.sig.params.len()).then_some(b.sig.params.len()))
+    b.last_at(args)
 }
 
 /// What a call of the built-in `b` with `args` gives on `input`; `value` where it is an

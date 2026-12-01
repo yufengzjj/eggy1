@@ -1,65 +1,65 @@
 # Malformed forms and conditions are errors.
 (import "mba")
-(parse "x") | main | nope
+(parse num_type "x") | main | nope
 
 # expect error: unknown pass nope
 
 # ---
 (import "mba")
-(parse "x") | main | (if (minimal minimal_lims) a | b)
+(parse num_type "x") | main | (if (minimal minimal_lims) a | b)
 
 # expect error: unknown pass a
 
 # ---
 (import "mba")
-(parse "x") | main | (union rewrite | unshift)
+(parse num_type "x") | main | (union rewrite | unshift)
 
 # expect value: [(Var "x")]
 
 # ---
 (import "mba")
-(parse "x") | main | (relate relate_lims)
+(parse num_type "x") | main | (relate relate_lims)
 
 # expect value: (num, num, num, num, num)->([term]->[term])->term
 
 # ---
 (import "mba")
-(parse "x") | main | (relate relate_lims)
+(parse num_type "x") | main | (relate relate_lims)
 
 # expect value: (num, num, num, num, num)->([term]->[term])->term
 
 # ---
 (import "mba")
-(parse "x") | main | (repeat many id)
+(parse num_type "x") | main | (repeat many id)
 
 # expect error: the program reads variable many where it may be unbound: bind it (many = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(parse "x") | main | (if nope id id)
+(parse num_type "x") | main | (if nope id id)
 
 # expect error: unknown name nope in an expression
 
 # ---
 (import "mba")
-(parse "x") | main | seq
+(parse num_type "x") | main | seq
 
 # expect error: unknown pass seq
 
 # ---
 (import "mba")
-(parse "x") | main | (retry (minimal minimal_lims) id)
+(parse num_type "x") | main | (retry (minimal minimal_lims) id)
 
 # expect value: ([term]->[term])->[term]
 
 # ---
 (import "mba")
-(parse "x") | main | rewrite)
+(parse num_type "x") | main | rewrite)
 
 # expect error: unexpected ) after the pipeline
 
 # ---
 (import "mba")
-(parse "x") | main | seq(rewrite,polish)
+(parse num_type "x") | main | seq(rewrite,polish)
 
 # expect error: unknown pass seq

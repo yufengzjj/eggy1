@@ -5,12 +5,12 @@ eggy1 --show-passes --passes "(def @inline @timed (lim n p:[term]->[term]) split
 ==== stdout
 # The program:
 # (import "mba")
-# mba.num_type = i64
+# mba.num_type = "i64"
 # mba.restarts = 2
 # mba.iter_limit = 10
 # (def @inline @timed (lim n p:[term]->[term]) split_runs = n | p)
 # (def (mba.prepass_steps g) g | (lim 3 rewrite))
-# (parse "EXPR") | simplify | main | show
+# (parse num_type "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify
 # @inline @timed (lim n p:[term]->[term])
 (def @inline @timed (lim n p:[term]->[term]) split_runs = n | p)

@@ -45,7 +45,7 @@
 # ---
 (import "mba")
 (def @inline (f) rewrite | size)
-(print ((parse "x") | f))
+(print ((parse num_type "x") | f))
 
 # expect stderr: [1]
 

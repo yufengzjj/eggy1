@@ -1,6 +1,6 @@
 # A file is a module named by its file name; its imports open it.
 (import "imports/modf.pipe")
-(parse "y") | f | main | show
+(parse "i64" "y") | f | main | show
 (print modf.count count)
 
 # expect stderr: modf g
@@ -12,7 +12,7 @@
 # the latest, also those in that module (late binding).
 (import "imports/modf.pipe")
 (def (modf.g g2) g2 | (print "the program's g") | id)
-(parse "y") | modf.f | main | show
+(parse "i64" "y") | modf.f | main | show
 
 # expect stderr: the program's g
 # expect value: y
@@ -28,14 +28,14 @@ modf.count = 5
 # ---
 # Imported @qualified, a module's names are written in full; an unqualified one says so.
 (import @qualified "imports/modf.pipe")
-(parse "y") | modf.f | main | show
+(parse "i64" "y") | modf.f | main | show
 
 # expect stderr: modf g
 # expect value: y
 
 # ---
 (import @qualified "imports/modf.pipe")
-(parse "y") | f
+(parse "i64" "y") | f
 
 # expect error: unknown pass f; f is not opened: write modf.f
 
@@ -55,7 +55,7 @@ modf.count = 5
 # ---
 # The program's own module is program; a program defines its names there.
 (def (h t) t | (print "h") | id)
-(parse "x") | program.h | main | show
+(parse "i64" "x") | program.h | main | show
 
 # expect stderr: h
 # expect value: x

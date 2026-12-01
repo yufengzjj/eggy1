@@ -499,8 +499,7 @@ impl<'a> Elab<'a> {
         }
         let input = s.last.clone().expect("a function with parameters left takes an input");
         let in_args = !builtin && self.defs[f].def.as_ref().is_some_and(|d| !d.step());
-        let from_text = builtin && s.from_text();
-        if in_args || from_text {
+        if in_args {
             full.push(Arg::Pipe(Pipe::Var(Slot::Given(holes.len()))));
         }
         holes.push(input);
@@ -524,7 +523,7 @@ impl<'a> Elab<'a> {
             }
         };
         let arity = s.params.len() + 1;
-        let on_set = !in_args && !from_text;
+        let on_set = !in_args;
         Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written: shown, arity, on_set }, holes, takes_input: self.input, result: s.result.clone(), feed: Default::default(), checked: Default::default() })))
     }
 
@@ -1014,14 +1013,6 @@ impl<'a> Elab<'a> {
             self.used.push(n.into());
             return Ok(if step { self.lone(p, &self.sig_named(n)) } else { p });
         }
-        if get(n).is_some_and(|s| s.from_text()) && self.input {
-            return Ok(Pipe::App(Fun::Builtin(super::names::builtin(n).unwrap()), Vec::new().into()));
-        }
-        if let Some(s) = get(n).filter(|s| s.from_text() && !self.input) {
-            let b = super::names::builtin(n).unwrap();
-            let (call, written) = (Pipe::App(Fun::Builtin(b), vec![Pipe::Var(Slot::Given(0))].into()), Pipe::App(Fun::Builtin(b), Vec::new().into()));
-            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written, arity: 1, on_set: false }, holes: vec![s.last.clone().unwrap()], takes_input: false, result: s.result.clone(), feed: Default::default(), checked: Default::default() })));
-        }
         if let Some(s) = get(n).filter(|s| s.gives_nothing()) {
             return self.no_result(n, s, Vec::new());
         }
@@ -1128,13 +1119,6 @@ impl<'a> Elab<'a> {
             }
             _ if n == "import" => return Err(NO_IMPORT.into()),
             _ => match get(n) {
-                Some(s) if s.from_text() => {
-                    let t = match c.next() {
-                        Some(t) => self.text_value(t)?,
-                        None => return Err(format!("expected a text, as in \"x + y\" or (show (main t)), found {}", self.tok(c.end))),
-                    };
-                    Pipe::App(Fun::Builtin(super::names::builtin(n).unwrap()), vec![t].into())
-                }
                 Some(s) if !s.params.is_empty() || args_follow => self.call(s, &mut c)?,
                 _ => return self.paren_pipe(x.paren().unwrap()),
             },
@@ -1287,13 +1271,6 @@ impl<'a> Elab<'a> {
         }
         if self.param(n).is_some() {
             return Err(format!("parameter {n} cannot be assigned"));
-        }
-        if var_index(n) == Some(super::host::NUM_TYPE) {
-            let Some(t) = rhs.name() else { return Err(format!("expected a numeric type after num_type =, found {}", self.tok(rhs.at))) };
-            return match t {
-                t if super::host::NUM_TYPES.contains(&t) => Ok(Pipe::assign(super::host::NUM_TYPE, Pipe::Name(t.into()))),
-                t => Err(format!("num_type takes a numeric type, not {t}; known: {}", super::host::NUM_TYPES.join(" "))),
-            };
         }
         let global = var_index(n);
         let number = global.is_some_and(|i| super::vars::type_of(i) == Some(Ty::Num));
@@ -1942,7 +1919,7 @@ fn assignable(n: &str) -> Result<usize, String> {
 }
 
 pub(crate) fn known_name(n: &str) -> bool {
-    var_index(n).is_some() || get(n).is_some() || super::names::defined(n).is_ok_and(|f| super::vars::rust_index(&f).is_some())
+    var_index(n).is_some() || get(n).is_some() || super::names::defined(n).is_ok_and(|f| super::vars::fixed_position(&f).is_some())
 }
 
 /// `p` on the list value `input` instead of the previous step's output (`(f g)`, `g | f`).

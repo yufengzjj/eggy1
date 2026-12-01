@@ -1,7 +1,7 @@
 # Numeric parameters are evaluated once at the call, on the caller's list, in the frame the argument is written in.
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
 (def (with_budget n p:[term]->[term] g) g | rewrites = (counter n rewrites) | p)
 (def (c1 g) g | main | (with_budget 0 rewrite))
 sub | c1 | r = id | (print "the argument limits the rewrites:" r)
@@ -73,8 +73,8 @@ sub | c16 | r = id | (print "an argument of an @inline call reads the frame it i
 
 # ---
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
 (def (f n g) g | max_leaves = n | check_limits | rewrite)
 sub | main | (f 8)
 

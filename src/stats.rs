@@ -108,15 +108,15 @@ pub fn optional<R: Default>(on: bool, name: &str, f: impl FnOnce() -> R) -> R {
 }
 
 /// `time` for a pass in a chain: also counts `pass/NAME/smaller` and adds the nodes it saved
-/// to `pass/NAME/gain`.
-pub fn pass<R: Out>(name: &str, input: &Term, f: impl FnOnce() -> R) -> R {
+/// to `pass/NAME/gain`; `mask` the bits of the term's type.
+pub fn pass<R: Out>(name: &str, input: &Term, mask: u64, f: impl FnOnce() -> R) -> R {
     if !on() {
         return f();
     }
     let r = time(name, f);
     if let Some(out) = r.term().filter(|o| size(o) < size(input)) {
         add(&format!("pass/{name}/smaller"), 0.0);
-        produced(&format!("pass/{name}"), out, size(input) - size(out));
+        produced(&format!("pass/{name}"), out, size(input) - size(out), mask);
     }
     r
 }
@@ -136,29 +136,21 @@ pub fn try_pass<R: Out>(name: &str, input: &Term, f: impl FnOnce() -> R) -> R {
 
 /// Counts `pass/NAME/won`, its form `kept` kept among alternatives where the next best
 /// had size `next`.
-pub fn won(name: &str, next: usize, kept: &Term) {
+pub fn won(name: &str, next: usize, kept: &Term, mask: u64) {
     if on() {
         add(&format!("pass/{name}/won"), 0.0);
-        produced(&format!("pass/{name}"), kept, next.saturating_sub(size(kept)));
+        produced(&format!("pass/{name}"), kept, next.saturating_sub(size(kept)), mask);
     }
 }
 
 /// `won` for `name` among alternatives of the given sizes, when its form `kept` is smaller
 /// than the input of size `input`; the next best is the smallest other one or the input.
-pub fn won_among(name: &str, sizes: &[(&str, usize)], input: usize, kept: &Term) {
+pub fn won_among(name: &str, sizes: &[(&str, usize)], input: usize, kept: &Term, mask: u64) {
     if !on() || size(kept) >= input {
         return;
     }
     let next = sizes.iter().filter(|(n, _)| *n != name).map(|(_, s)| *s).fold(input, usize::min);
-    won(name, next, kept);
-}
-
-/// Bits of the numeric type `num_type`, for comparing constants in `settle`.
-fn type_mask() -> u64 {
-    match crate::width_of(crate::rust_vars::num_type()) {
-        w if w >= 64 => u64::MAX,
-        w => (1 << w) - 1,
-    }
+    won(name, next, kept, mask);
 }
 
 /// A hash equal for terms that differ only in the order and grouping of the operands of
@@ -191,18 +183,18 @@ fn term_hash(t: &Term, mask: u64) -> u64 {
 
 /// Adds `gain` to `KEY/gain` and remembers the form, so `settle` can add it to
 /// `KEY/survived` if the final result contains it.
-pub fn produced(key: &str, form: &Term, gain: usize) {
+pub fn produced(key: &str, form: &Term, gain: usize, mask: u64) {
     if !on() || gain == 0 {
         return;
     }
     add_n(&format!("{key}/gain"), gain as u64, 0.0);
-    PRODUCED.lock().unwrap().push((term_hash(form, type_mask()), key.to_string(), gain as u64));
+    PRODUCED.lock().unwrap().push((term_hash(form, mask), key.to_string(), gain as u64));
 }
 
 /// Adds the gain of each form `produced` remembered to `KEY/survived` when `result` has it
 /// as a subterm, and forgets them. Forms the rules rewrote count as lost, so this is a
 /// lower bound on what reached the result.
-pub fn settle(result: &Term) {
+pub fn settle(result: &Term, mask: u64) {
     if !on() {
         return;
     }
@@ -213,7 +205,7 @@ pub fn settle(result: &Term) {
         }
     }
     let mut seen = std::collections::HashSet::new();
-    walk(result, type_mask(), &mut seen);
+    walk(result, mask, &mut seen);
     let produced = std::mem::take(&mut *PRODUCED.lock().unwrap());
     for (h, key, gain) in produced {
         if seen.contains(&h) {

@@ -1,7 +1,7 @@
 # Pipeline arguments are closures: they read and write the caller's list variables, run where they are called.
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
 (def (f1 p g) g | (t = id) | p | (union id t))
 (def (c1 g) g | main | t = id | rewrite | (f1 t))
 sub | c1 | r1 = id | (print "the argument reads the caller's list variable, the body its own:" r1)

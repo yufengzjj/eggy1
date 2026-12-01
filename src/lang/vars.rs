@@ -2,26 +2,26 @@
 //! values, dynamically scoped by shallow binding, and the deadline.
 
 use super::eval::Value;
-use super::host::{RUST_VARS, rust_module, rust_var};
 use super::source::prelude_names;
 use super::types::Ty;
 
-/// How the Rust code uses a variable, which decides how a binding combines with the outer
-/// ones.
+/// Which variable it is, which decides how a binding combines with the outer ones.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VarKind {
-    /// `semi_leaves` and the `RUN` settings.
-    Setting,
-    /// `time_limit`, a deadline in ns of `epoch_ns`: a binding is never later than the outer
-    /// one.
+    /// `time.time_limit`, a deadline in ms of `epoch_ns`: a binding is never later than the
+    /// outer one.
     Deadline,
-    /// A variable a source file defines that the Rust code does not read.
+    /// Any other variable a source file defines.
     Global,
 }
 
-/// A variable of the runs on this thread: one the Rust code reads (a `SETTINGS` entry, a `RUN`
-/// setting or the deadline, at a fixed position below `RUST_VARS`), or one only the pipelines
-/// read.
+/// The position of `time.time_limit`, which `@timed` calls compare the clock with.
+pub const DEADLINE: usize = 0;
+
+/// The position of the first variable the source files define besides the deadline.
+const FIRST: usize = DEADLINE + 1;
+
+/// A variable of the runs on this thread: the deadline, or one the source files define.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Var {
     pub name: &'static str,
@@ -46,10 +46,10 @@ pub const INF: u64 = u64::MAX;
 
 /// The kind of the variable at position `i`.
 pub fn kind(i: usize) -> VarKind {
-    if i < RUST_VARS { rust_var(i).1 } else { VarKind::Global }
+    if i == DEADLINE { VarKind::Deadline } else { VarKind::Global }
 }
 
-/// The modules and names of the variables past `RUST_VARS`, in the order the source files
+/// The modules and names of the variables past the deadline, in the order the source files
 /// first defined them in this process; each keeps its position.
 static GLOBALS: std::sync::RwLock<Vec<(&'static str, &'static str)>> = std::sync::RwLock::new(Vec::new());
 
@@ -58,13 +58,13 @@ static GLOBAL_INDEX: std::sync::LazyLock<std::sync::RwLock<super::host::FastMap<
 
 /// The variable at position `i`.
 pub fn var(i: usize) -> Var {
-    let (module, name) = if i < RUST_VARS { (rust_module(i), rust_var(i).0) } else { GLOBALS.read().unwrap()[i - RUST_VARS] };
+    let (module, name) = if i == DEADLINE { ("time", "time_limit") } else { GLOBALS.read().unwrap()[i - FIRST] };
     Var { name, module, kind: kind(i) }
 }
 
 /// What a parse defines that its later items and the runs of its program read: the variables
-/// the source files define, by position, the types of those past `RUST_VARS` (by position less
-/// `RUST_VARS`; `None` until the check of a definition gives one), and the modules
+/// the source files define, by position, the types of those past the deadline (by position
+/// less `FIRST`; `None` until the check of a definition gives one), and the modules
 /// (`names::Space`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Parsed {
@@ -95,12 +95,12 @@ pub(crate) fn is_defined(i: usize) -> bool {
 }
 
 /// The type of the variable at `i` where the parse under way, else the prelude, gives it one:
-/// `num` for those the Rust code reads.
+/// `num` for the deadline.
 pub(crate) fn type_of(i: usize) -> Option<Ty> {
-    if i < RUST_VARS {
+    if i == DEADLINE {
         return Some(Ty::Num);
     }
-    let k = i - RUST_VARS;
+    let k = i - FIRST;
     match PARSED.with(|p| p.borrow().as_ref().map(|g| g.types.get(k).cloned().flatten())) {
         Some(t) => t,
         None => prelude_names().types.get(k).cloned().flatten(),
@@ -112,10 +112,10 @@ pub(crate) fn holds_number(i: usize) -> bool {
     type_of(i).is_none_or(|t| t == Ty::Num)
 }
 
-/// Records `t` as the type of the variable at `i`, past `RUST_VARS`, in the parse under way.
+/// Records `t` as the type of the variable at `i`, past the deadline, in the parse under way.
 pub(crate) fn set_type(i: usize, t: Ty) {
     super::names::parsed_mut(|p| {
-        let k = i - RUST_VARS;
+        let k = i - FIRST;
         if p.types.len() <= k {
             p.types.resize(k + 1, None);
         }
@@ -125,21 +125,18 @@ pub(crate) fn set_type(i: usize, t: Ty) {
 
 /// The position of the variable of the full name `f`, defined or not.
 pub(crate) fn position(f: &str) -> Option<usize> {
-    RUST_INDEX.get(f).copied().or_else(|| global_position(f))
+    fixed_position(f).or_else(|| global_position(f))
 }
 
-/// The position of the variable of the full name `f` the Rust code reads, defined or not.
-pub(crate) fn rust_index(f: &str) -> Option<usize> {
-    RUST_INDEX.get(f).copied()
+/// The position of the deadline where `f` is its full name.
+pub(crate) fn fixed_position(f: &str) -> Option<usize> {
+    (f == "time.time_limit").then_some(DEADLINE)
 }
 
-/// The positions of the variables the Rust code reads, by full name.
-static RUST_INDEX: std::sync::LazyLock<super::host::FastMap<String, usize>> = std::sync::LazyLock::new(|| (0..RUST_VARS).rev().map(|i| (var(i).full(), i)).collect());
-
-/// The position of the variable past `RUST_VARS` of the full name `f`, whichever source file
+/// The position of the variable past the deadline of the full name `f`, whichever source file
 /// defined it.
 fn global_position(f: &str) -> Option<usize> {
-    Some(*GLOBAL_INDEX.read().unwrap().get(f)? + RUST_VARS)
+    Some(*GLOBAL_INDEX.read().unwrap().get(f)? + FIRST)
 }
 
 /// Whether the parse under way has defined the variable of the full name `f`.
@@ -167,19 +164,19 @@ pub(crate) fn define(i: usize) {
     });
 }
 
-/// The position of a variable past `RUST_VARS` of the full name `f`, given one when it has
+/// The position of a variable past the deadline of the full name `f`, given one when it has
 /// none, and recorded as defined by the parse under way.
 pub(crate) fn global_slot(f: &str) -> usize {
     let i = {
         let mut g = GLOBALS.write().unwrap();
         let mut index = GLOBAL_INDEX.write().unwrap();
         match index.get(f) {
-            Some(i) => RUST_VARS + i,
+            Some(i) => FIRST + i,
             None => {
                 let full = intern(f);
                 index.insert(full, g.len());
                 g.push(super::names::split(full));
-                RUST_VARS + g.len() - 1
+                FIRST + g.len() - 1
             }
         }
     };
@@ -198,21 +195,21 @@ fn defaults_read() {
 pub fn var_names() -> Vec<&'static str> {
     defaults_read();
     let globals = GLOBALS.read().unwrap();
-    let mut defined = vec![false; RUST_VARS + globals.len()];
+    let mut defined = vec![false; FIRST + globals.len()];
     let mut mark = |g: &[usize]| g.iter().for_each(|i| defined[*i] = true);
     PARSED.with(|p| match p.borrow().as_ref() {
         Some(g) => mark(&g.vars),
         None => mark(&prelude_names().vars),
     });
-    let name = |i: usize| if i < RUST_VARS { rust_var(i).0 } else { globals[i - RUST_VARS].1 };
+    let name = |i: usize| if i == DEADLINE { "time_limit" } else { globals[i - FIRST].1 };
     (0..defined.len()).filter(|i| defined[*i]).map(name).collect()
 }
 
 thread_local! {
-    /// The current value of each variable. Shallow binding: `bind` keeps the outer value in
-    /// the innermost scope of `FRAMES`, which puts it back when it ends.
-    static VARS: [std::cell::Cell<u64>; RUST_VARS] = const { [const { std::cell::Cell::new(INF) }; RUST_VARS] };
-    /// The values of the variables past `RUST_VARS`, by position less `RUST_VARS`; `inf`
+    /// The current value of the deadline. Shallow binding, for it and the others: `bind` keeps
+    /// the outer value in the innermost scope of `FRAMES`, which puts it back when it ends.
+    static DEADLINE_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(INF) };
+    /// The current values of the variables past the deadline, by position less `FIRST`; `inf`
     /// past the end.
     static GLOBAL_VALS: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The scopes under way, innermost last: each variable bound there and its value outside.
@@ -230,10 +227,10 @@ pub(crate) fn version() -> u64 {
 
 /// The value of variable `i`, which holds a number; `inf` where it holds none.
 pub fn get(i: usize) -> u64 {
-    if i < RUST_VARS {
-        return VARS.with(|v| v[i].get());
+    if i == DEADLINE {
+        return DEADLINE_AT.with(|v| v.get());
     }
-    GLOBAL_VALS.with(|g| match g.borrow().get(i - RUST_VARS) {
+    GLOBAL_VALS.with(|g| match g.borrow().get(i - FIRST) {
         Some(Value::Num(n)) => *n,
         Some(_) => unreachable!("a global variable read as a number holds another value"),
         None => INF,
@@ -242,10 +239,10 @@ pub fn get(i: usize) -> u64 {
 
 /// The value of variable `i`.
 pub fn value(i: usize) -> Value {
-    if i < RUST_VARS {
-        return Value::Num(VARS.with(|v| v[i].get()));
+    if i == DEADLINE {
+        return Value::Num(DEADLINE_AT.with(|v| v.get()));
     }
-    GLOBAL_VALS.with(|g| g.borrow().get(i - RUST_VARS).cloned().unwrap_or(Value::Num(INF)))
+    GLOBAL_VALS.with(|g| g.borrow().get(i - FIRST).cloned().unwrap_or(Value::Num(INF)))
 }
 
 /// Sets variable `i` outside any binding: a scope that binds it later restores this value.
@@ -253,13 +250,13 @@ pub fn set(i: usize, v: u64) {
     set_value(i, Value::Num(v));
 }
 
-/// `set` for a value of any type; those the Rust code reads hold numbers.
+/// `set` for a value of any type; the deadline holds a number.
 pub fn set_value(i: usize, v: Value) {
     VERSION.with(|n| n.set(n.get() + 1));
-    if i >= RUST_VARS {
+    if i != DEADLINE {
         GLOBAL_VALS.with(|g| {
             let mut g = g.borrow_mut();
-            let k = i - RUST_VARS;
+            let k = i - FIRST;
             if k >= g.len() {
                 g.resize(k + 1, Value::Num(INF));
             }
@@ -268,7 +265,7 @@ pub fn set_value(i: usize, v: Value) {
         return;
     }
     let Value::Num(v) = v else { unreachable!("{} holds a number", var(i).full()) };
-    VARS.with(|a| a[i].set(v));
+    DEADLINE_AT.with(|a| a.set(v));
 }
 
 /// Binds variable `i` to `v` in the innermost scope (`in_scope`) until it ends; a deadline no

@@ -62,10 +62,10 @@
 (import "mba")
 (def (f x:term?) x | (if ((else 0 size) > 1) id id))
 (def (f2 x:num?) (else 0 x) + 1)
-(def (f3 n:num x:term?) (same x (parse "y")) + n)
+(def (f3 n:num x:term?) (same x (parse num_type "y")) + n)
 (print f f2 f3)
-(print (f2 3) ((parse "y") | main | (f3 1)) ((parse "y + z") | main | f))
-(parse "a + b") | main | (lowbits lowbits_lims) | size | f2
+(print (f2 3) ((parse num_type "y") | main | (f3 1)) ((parse num_type "y + z") | main | f))
+(parse num_type "a + b") | main | (lowbits lowbits_lims) | size | f2
 
 # expect stderr: (f x:term?) term? (f2 x:num?) num (f3 n:num x:term?) num
 # expect stderr: 4 2 (y + z)

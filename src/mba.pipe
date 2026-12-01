@@ -77,10 +77,11 @@ rewrites = (new_counter inf)
 bit_split_budget = (new_counter inf)
 
 # Variables a pipeline or the program sets: `restarts` and `iter_limit` (`-m`, `-i`), inf for
-# no limit; `num_type` and `trace` (`-n`, `--trace`).
+# no limit; `num_type`, the type `parse` reads a term in (`-n`), and `trace`, which the
+# built-ins that print sizes to stderr take (`--trace`).
 restarts = inf
 iter_limit = inf
-num_type = i64
+num_type = "i64"
 trace = 0
 
 # Limits of the passes.
@@ -267,7 +268,7 @@ minimal_max_size_8bit = 5
 
 # p, timed as n/run, taken only when it makes the first element smaller, then with origin n
 # and counted in n/won and n/gain.
-(def (smaller n:text p:[term]->[term] g) g | (tag n (old = id | p | (if ((else inf (size main)) < (else inf (size (main old)))) id old))))
+(def (smaller n:text p:[term]->[term] g) g | (tag n trace (old = id | p | (if ((else inf (size main)) < (else inf (size (main old)))) id old))))
 
 # p repeated while it makes the first element smaller, at most n times.
 (def (repeat_smaller n:num p:[term]->[term] g) g | (if (n > 0) (old = id | p | (if ((else inf (size main)) < (else inf (size (main old)))) (repeat_smaller (n - 1) p) id)) id))
@@ -287,7 +288,7 @@ minimal_max_size_8bit = 5
 
 # A later round: the pre-pass rebuilds (`rebuilt`), then their extraction, or the one proved
 # minimal; `seen` after each.
-(def (later rebuilt:[term]->[term] seen:[term]->[term] g) g | rebuilt | seen | (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "later")) | seen)
+(def (later rebuilt:[term]->[term] seen:[term]->[term] g) g | rebuilt | seen | (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "later" iter_limit match_limit ban_length trace)) | seen)
 
 # The first round. Saturating a large input is most of the run time and rarely beats its
 # rebuild, so the input joins only inputs with shifts, division or mulhi whose rebuild
@@ -296,10 +297,10 @@ minimal_max_size_8bit = 5
 (def (first_round rebuilt:[term]->[term] seen:[term]->[term] g)
   g | r = rebuilt
   | (if ((else 0 (opaque main)) && (else 0 (size (main r))) > tiny_size)
-      ((union id (r | seen)) | distinct | (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "first")) | seen)
+      ((union id (r | seen)) | distinct | (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "first" iter_limit match_limit ban_length trace)) | seen)
       (retry (rerun_input && (else 0 (mixed main)) && !(prove_minimal && (minimal minimal_lims)))
-        (r | seen | (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "first")) | seen)
-        ((union id (r | seen)) | distinct | (egglog "rerun_input") | seen))))
+        (r | seen | (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "first" iter_limit match_limit ban_length trace)) | seen)
+        ((union id (r | seen)) | distinct | (egglog "rerun_input" iter_limit match_limit ban_length trace) | seen))))
 
 # The list with the term of `low` put first where it is strictly smaller than the first.
 (def (smallest_first low:[term] g:[term]) g | (union (low | (filter (size < (else 0 (size (main g)))))) id))
@@ -317,7 +318,7 @@ minimal_max_size_8bit = 5
   | (polish polish_steps) | low = (newest = id | low | (best 1 id newest))
   | (smallest_first low)
   | (if (printed && (any 1) && !(same (main input) main))
-      (tag "rerun_printed"
+      (tag "rerun_printed" trace
         (best 1 id
           (main
            | reprint
@@ -449,7 +450,7 @@ minimal_max_size_8bit = 5
                  | (if (else 1 (tiny main)) empty (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain))))
             | (finish rewrite))
         | (union id a h) | distinct))
-    | b | (label b)
+    | b | (label trace b)
     # A region rebuilt in clusters is smaller there but can leave the rules a worse start
     # than rebuilding it whole. A budget of inf less the calls made is no longer inf, so
     # the count is compared as a sum.
@@ -466,12 +467,12 @@ minimal_max_size_8bit = 5
                empty))
           empty))
     # An equal-size one can take the extraction from the first rebuild with nothing gained.
-    | (label b) | u = id | (b | (best keep id)) | m = id
+    | (label trace b) | u = id | (b | (best keep id)) | m = id
     | (union
         (u | (filter (size < (else 0 (size (main m))))))
         m
         (u | (filter (size > (else inf (size (main m))) && size < (else 0 (size (main t0)))))))
-    | distinct | (pre_done t0)
+    | distinct | (pre_done trace t0)
     # The input's form where the pre-pass gives it back.
     | (if (same (main t0) main) ((union (t0 | main) id) | distinct) id))))
 
@@ -529,7 +530,7 @@ minimal_max_size_8bit = 5
                  | (filter !(same (main in))))))))
       (in = id
        | (if (else 0 (const_bitwise main))
-           (best 1 (if use_semi_linear (semi_linear semi_lims semi_switches bit_split_budget rewrite) empty))
+           (best 1 (if use_semi_linear (semi_linear semi_lims semi_switches semi_leaves bit_split_budget rewrite) empty))
            (best 1
              (if use_rebuild_values (rebuild_values linear_lims) empty)
              (if use_common_multiple (common_multiple linear_lims) empty)
@@ -565,20 +566,20 @@ minimal_max_size_8bit = 5
 # p, then sub on its first element where it changed an arithmetic leaf of a bitwise operation, kept when smaller.
 (extern @timed (again sub:[term]->[term] p:[term]->[term] g:[term]) [term])
 
-# p timed as n/run; a changed first element is counted in n/won and n/won/ORIGIN, the nodes it saved in n/gain, and gets origin n.
-(extern @timed (tag n:text p:[term]->[term] g:[term]) [term])
+# p timed as n/run; a changed first element is counted in n/won and n/won/ORIGIN, the nodes it saved in n/gain, and gets origin n; where trace is not 0, a smaller one's sizes go to stderr.
+(extern @timed (tag n:text trace:num p:[term]->[term] g:[term]) [term])
 
 # p with origin n on every element, timed as pre/n/made (a pre-pass term, cand).
 (extern @timed (origin n:text p:[term]->[term] g:[term]) [term])
 
-# Counts the elements for stats against the first element of the list variable r.
-(extern (label r:[term] g:[term]) [term])
+# Counts the elements for stats against the first element of the list variable r; where trace is not 0, writes their origins and sizes to stderr.
+(extern (label trace:num r:[term] g:[term]) [term])
 
 # The pre-pass p of the term, as a run of its own: the main rebuild, then those to union with it, by their sources.
 (extern @timed (prepass p:[term]->[term] t:term) [term])
 
-# One egglog round on all elements unioned: its extraction, timed as egglog/label.
-(extern @timed (egglog label:text g:[term]) [term])
+# One egglog round on all elements unioned, iter_limit repetitions of the schedule with the back-off scheduler's match_limit and ban_length: its extraction, timed as egglog/label; where trace is not 0, the sizes go to stderr.
+(extern @timed (egglog label:text iter_limit:num match_limit:num ban_length:num trace:num g:[term]) [term])
 
 # The first element proved minimal (the proofs limited by lim), else the input.
 (extern @timed (take_minimal lim:minimal_lims g:[term]) [term])
@@ -601,8 +602,8 @@ minimal_max_size_8bit = 5
 # What the counter c has left.
 (extern (left c:counter) num)
 
-# The end of the pre-pass from the input t0: counts the elements kept and gives them origins pre/NAME.
-(extern (pre_done t0:[term] g:[term]) [term])
+# The end of the pre-pass from the input t0: counts the elements kept and gives them origins pre/NAME; where trace is not 0, writes the sizes to stderr.
+(extern (pre_done trace:num t0:[term] g:[term]) [term])
 
 # Known-bits reasoning: bitwise operations on known bits as additions, low bits cut.
 (extern @timed (lowbits lim:lowbits_lims t:term) term)
@@ -688,8 +689,8 @@ minimal_max_size_8bit = 5
 # peel on the clustered form.
 (extern @timed (peel_clustered lim:wide_lims sub_region:[term]->[term] t:term) term?)
 
-# Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub, each pair taking one from the counter c; each source of forms where its switch in on is not 0.
-(extern @timed (semi_linear lim:semi_lims on:(num, num, num, num, num, num, num, num, num) c:counter sub:[term]->[term] t:term) term?)
+# Bit-by-bit rebuild of a region with constant masks of at most max_leaves leaves, the sides of a bit split rebuilt by sub, each pair taking one from the counter c; each source of forms where its switch in on is not 0.
+(extern @timed (semi_linear lim:semi_lims on:(num, num, num, num, num, num, num, num, num) max_leaves:num c:counter sub:[term]->[term] t:term) term?)
 
 # Rebuild from the region's values on {0,1}^n.
 (extern @timed (rebuild_values lim:linear_lims t:term) term?)

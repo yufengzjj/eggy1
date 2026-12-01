@@ -1,7 +1,7 @@
 # Pipelines that give a number: steps on the previous step's output then a number, binding the caller's list variables, noted by smallest, skipped past the limit.
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
 (def (c1 g) g | main | (if ((rewrite | main | size | (else 0)) < (else 0 size)) rewrite (union id)))
 sub | c1 | r = id | (print "steps on the input, then a number:" r)
 (def (c2 g) g | main | (if ((rewrite | main | size | (else 0)) > (else 0 size)) rewrite (union id)))
@@ -46,7 +46,7 @@ sub | c13 | r = id | (print "past the limit its steps are skipped:" r)
 # ---
 # A pipeline that ends in a number is an ordinary sequence: an assignment before its last step is in effect there, in print's arguments as in a variable's right side; a global binding ends with the pipeline, a local one stays in the run.
 (import "mba")
-t = (parse "(a ^ b) + 2*(a & b) + (c & d) + (c | e)")
+t = (parse num_type "(a ^ b) + 2*(a & b) + (c & d) + (c | e)")
 (print "B" (t | (max_leaves = 3 | (wide region_lims main))))
 n = (t | (max_leaves = 3 | (wide region_lims main)))
 (print "B" n (t | (wide region_lims main)))

@@ -517,11 +517,6 @@ impl Sig {
         self.result == Ty::Text
     }
 
-    /// Whether its input is a text (`parse`): a call with the text written is a value.
-    pub fn from_text(&self) -> bool {
-        self.last.as_ref().is_some_and(|i| i.ty == Ty::Text)
-    }
-
     /// The parameter an argument at position `i` of a call is for: the last one for the
     /// arguments of a `TYPE...` parameter, the input for the one past the parameters.
     pub fn param(&self, i: usize) -> Option<&Param> {

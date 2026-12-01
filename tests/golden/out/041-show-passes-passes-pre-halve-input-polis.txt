@@ -5,13 +5,13 @@ eggy1 --show-passes --passes "pre-=halve_input polish=push_not,factor extra=0"
 ==== stdout
 # The program:
 # (import "mba")
-# mba.num_type = i64
+# mba.num_type = "i64"
 # mba.restarts = 2
 # mba.iter_limit = 10
 # mba.pre_halve_input = 0
 # (def (mba.polish_steps g) g | (scope (rewrites = (counter polish_rewrites rewrites) | (repeat_smaller polish_wins ((smaller "polish_push_not" (polish_push_not | drop_identities)) | (smaller "polish_factor" (polish_factor | drop_identities)))))))
 # mba.extra = 0
-# (parse "EXPR") | simplify | main | show
+# (parse num_type "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify pre_halve_input=0 extra=0
 pipeline=pre_of = empty
 | pre = empty
@@ -95,7 +95,7 @@ prepass=(scope
         | (union id a h)
         | distinct))
   | b
-  | (label b)
+  | (label trace b)
   | (cand pre_unclustered "unclustered"
       (if (((clustered_bit used_r) || (clustered_bit used_b)) && after + unclustered_after >= before)
         (t
@@ -113,7 +113,7 @@ prepass=(scope
             | drop_identities)
             empty))
         empty))
-  | (label b)
+  | (label trace b)
   | u = id
   | (b | (best keep id))
   | m = id
@@ -122,7 +122,7 @@ prepass=(scope
       m
       (u | (filter (size > (else inf (size (main m))) && size < (else 0 (size (main t0)))))))
   | distinct
-  | (pre_done t0)
+  | (pre_done trace t0)
   | (if (same (main t0) main) ((union (main t0) id) | distinct) id)))
 polish=(scope
   (rewrites = (counter polish_rewrites rewrites)

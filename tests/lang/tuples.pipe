@@ -1,11 +1,11 @@
 # Tuples: construction, nested tuples, index on tuples and on lists, print.
 t = (1, 2 + 3)
 (print t)
-u = ((parse "x + y"), (t, "text"), 7)
+u = ((parse "i64" "x + y"), (t, "text"), 7)
 (print u)
 (print (tuple.index 0 u) (tuple.index 1 (tuple.index 1 u)) (tuple.index 2 u))
 (print ((tuple.index 1 t) * 2))
-g = ((parse "x") | (union id (parse "y")))
+g = ((parse "i64" "x") | (union id (parse "i64" "y")))
 n = 1
 (print (size (list.index n g)) (size (list.index 0 g)))
 (tuple.index 1 u)
@@ -35,7 +35,7 @@ n = 0
 # ---
 # Destructuring binds each name by the type of its position.
 f:term->num = size
-(r, k) = ((parse "x + y"), 3)
+(r, k) = ((parse "i64" "x + y"), 3)
 (h:term->num, ab) = (f, (k + 1, 9))
 (a, b) = ab
 (print r k a b)
@@ -56,7 +56,7 @@ e + w + c
 
 # ---
 # A name already bound as another kind of variable cannot take a position of another type.
-g = (parse "x")
+g = (parse "i64" "x")
 (n, g) = (1, 2)
 
 # expect error: g is a global variable; (n, g) = ... binds local variables
@@ -98,7 +98,7 @@ s = (swap (5, 6))
 (def (pair n:num g:[term]) (g, n))
 (def (snd t:([term], num)) (tuple.index 1 t))
 (print pair)
-p = (parse "x + y")
+p = (parse "i64" "x + y")
 (print (p | (pair 3) | snd))
 p | (pair 4) | (tuple.index 0) | main | show
 
@@ -113,7 +113,7 @@ f:term->num = size
 fs = (f, 1)
 (print fs)
 (print score)
-(parse "x + y") | (union id (parse "x")) | (score fs)
+(parse "i64" "x + y") | (union id (parse "i64" "x")) | (score fs)
 
 # expect stderr: (term->num, 1)
 # expect stderr: (score fs:(term->num, num) g:[term]) [term]
@@ -123,20 +123,20 @@ fs = (f, 1)
 # A tuple fits only a step that takes a tuple of its type.
 (def (pair n:num g:[term]) (g, n))
 (def (fst t:(num, num)) (tuple.index 0 t))
-(parse "x") | (pair 3) | fst
+(parse "i64" "x") | (pair 3) | fst
 
 # expect error: fst takes t:(num, num); here it gets ([term], num): (fst t:(num, num)) num
 
 # ---
 (def (pair n:num g:[term]) (g, n))
-(parse "x") | (pair 3) | main
+(parse "i64" "x") | (pair 3) | main
 
 # expect value: ([(Var "x")], 3)
 
 # ---
 (def (pair n:num g:[term]) (g, n))
 n = 1
-(parse "x") | (pair 3) | (tuple.index n)
+(parse "i64" "x") | (pair 3) | (tuple.index n)
 
 # expect error: (pair 3) | (tuple.index n): a position of a tuple is a number written out, as in (tuple.index 0), since each position has its own type ((pair 3) is ([term], num))
 
@@ -149,7 +149,7 @@ n = 1
 # ---
 # After a step, a tuple that reads nothing of the previous step is a value of its own: the value before is dropped.
 (def (f t) t | id | (1, 2))
-(parse "x") | f
+(parse "i64" "x") | f
 
 # expect warning: f: (1, 2) does not read the previous step's output, which is dropped
 # expect value: (1, 2)
@@ -169,7 +169,7 @@ n = 1
 (def (lit u) (swap (u, 3)))
 (print twin sw2 lit)
 (print (twin 4) (sw2 (1, 2)) (lit 7))
-(wrap (parse "x + y"))
+(wrap (parse "i64" "x + y"))
 
 # expect stderr: (twin n:num) (num, num) (sw2 u:(num, num)) ((num, num), (num, num)) (lit u:num) (num, num)
 # expect stderr: (4, 5) ((1, 2), (2, 1)) (3, 7)
@@ -228,19 +228,19 @@ keep
 # ---
 # A step that passes a tuple on gives it to the calls in its arguments that leave out their last parameter, which take a term or a list.
 (def (pair n:num g:[term]) (g, n))
-(parse "x") | (pair 2) | (print size)
+(parse "i64" "x") | (pair 2) | (print size)
 
 # expect error: size takes t:term; here it gets ([term], num): (size t:term) num
 
 # ---
 (def (pair n:num g:[term]) (g, n))
-(parse "x") | (pair 2) | n = (size * 2)
+(parse "i64" "x") | (pair 2) | n = (size * 2)
 
 # expect error: size takes t:term; here it gets ([term], num): (size t:term) num
 
 # ---
 (def (pair n:num g:[term]) (g, n))
-(parse "x") | (pair 3) | (print "x") | main
+(parse "i64" "x") | (pair 3) | (print "x") | main
 
 # expect stderr: x
 # expect value: ([(Var "x")], 3)
@@ -274,7 +274,7 @@ time.time_limit = inf
 # A function written alone in a position is applied to the previous step's output, each position to the
 # same value; at the top level before any value it is the function value.
 (print (size, 1))
-t = (parse "x + y")
+t = (parse "i64" "x + y")
 (print (t | (size, mul)))
 (print (t | ((else 0 (size main)) + 1, (else 0 (mul main)), id, "a")))
 t | (size, (depth, show))
@@ -287,7 +287,7 @@ t | (size, (depth, show))
 # ---
 # Where a function type is taken, a function written alone is the function value.
 (def (score fs:(term->num, num) g) g | (h:term->num, k) = fs | (filter (h <= k)))
-(parse "x + y") | (union id (parse "x")) | (score (size, 1))
+(parse "i64" "x + y") | (union id (parse "i64" "x")) | (score (size, 1))
 
 # expect value: [(Var "x")]
 
@@ -295,7 +295,7 @@ t | (size, (depth, show))
 # A tuple step reads the previous step's output when a position does.
 (def (f g) g | main | ((else 0 size), 1))
 (print f)
-(parse "x") | main | f
+(parse "i64" "x") | main | f
 
 # expect stderr: (f g:[term]) (num, num)
 # expect value: (1, 1)
@@ -306,9 +306,9 @@ t | (size, (depth, show))
 (def (wrap u) (u, 1))
 (def (sw t:(num, term)) (tuple.index 1 t))
 t = (wrap 3)
-v = ((wrap (parse "x")) | id)
+v = ((wrap (parse "i64" "x")) | id)
 (print t (tuple.index 0 t) + 1 (tuple.index 0 v) (wrap 4) sw)
-(sw (1, (parse "y")))
+(sw (1, (parse "i64" "y")))
 
 # expect stderr: (3, 1) 4 x (4, 1) (sw t:(num, term)) term
 # expect value: (Var "y")
@@ -379,8 +379,8 @@ s | (tuple.index 1)
 (def (g fs) (t, h:term->num) = fs | (h t))
 (def (sw fs) (a, b) = fs | (b, a))
 (print f g sw)
-(print (g ((parse "x"), size)) (sw (1, "a")))
-(f (size, 2) (parse "x + y"))
+(print (g ((parse num_type "x"), size)) (sw (1, "a")))
+(f (size, 2) (parse num_type "x + y"))
 
 # expect stderr: (f fs:(term->num, num) t:term) num (g fs:(term, term->num)) num (sw fs:(a, b)) (b, a)
 # expect stderr: 1 (a, 1)
@@ -406,7 +406,7 @@ s | (tuple.index 1)
 (import "mba")
 (def (fs t) t | (size, 1))
 (print fs)
-(parse "x + y") | fs
+(parse num_type "x + y") | fs
 
 # expect stderr: (fs t:term) (num, num)
 # expect value: (3, 1)
@@ -419,7 +419,7 @@ f:term->num = size
 fs = (f, 2)
 (h:term->num, k) = fs
 g:term->num = (tuple.index 0 fs)
-(print fs (h (parse "x + y")) k (g (parse "x")))
+(print fs (h (parse num_type "x + y")) k (g (parse num_type "x")))
 
 # expect stderr: (term->num, 2) 3 2 1
 
@@ -435,9 +435,9 @@ f:term->num = size
 # A variable holds one type: a tuple variable cannot hold a term.
 t = (3, 4)
 (print (tuple.index 0 t))
-t = (parse "x")
+t = (parse "i64" "x")
 
-# expect error: t = (parse "x"): t holds (num, num), so it cannot be bound to term: (parse "x") gives term
+# expect error: t = (parse "i64" "x"): t holds (num, num), so it cannot be bound to term: (parse "i64" "x") gives term
 
 # ---
 # A function written alone in a position is read the same whatever it gives, whether its type
@@ -446,15 +446,15 @@ t = (parse "x")
 (def (w t:term) (if 0 (tuple.index 0 (t | (k, 1))) id (size t)))
 (def (k t:term) (w t))
 (print w k)
-(parse "x + y") | (w, k)
+(parse "i64" "x + y") | (w, k)
 
 # expect stderr: (w t:term) num (k t:term) num
 # expect value: (3, 3)
 
 # ---
 # On a list, a function written alone in a position runs on each element, as a step does.
-(print ((parse "x + y") | (union id (parse "x")) | (size, show)))
-(parse "x + y") | main | (size, 1)
+(print ((parse "i64" "x + y") | (union id (parse "i64" "x")) | (size, show)))
+(parse "i64" "x + y") | main | (size, 1)
 
 # expect stderr: ([3, 1], [(x + y), x])
 # expect value: (3, 1)
@@ -463,7 +463,7 @@ t = (parse "x")
 # Where a position takes a function, the item there is read as an argument of that type is, for
 # a function defined before as for one of the group read together.
 (def (score fs:(term->num, num) g) g | (h:term->num, k) = fs | (filter (h <= k)))
-(parse "x + y") | (union id (parse "x")) | (score ((size * 2), 3))
+(parse "i64" "x + y") | (union id (parse "i64" "x")) | (score ((size * 2), 3))
 
 # expect value: [(Var "x")]
 
@@ -471,7 +471,7 @@ t = (parse "x")
 (def (score fs n g) g | (h:term->num, k) = fs | (filter (h <= k)) | (if (n > 0) (again (n - 1)) id))
 (def (again n g) g | (score (size, 2) n))
 (print score)
-(parse "x + y") | (union id (parse "x")) | (again 1)
+(parse "i64" "x + y") | (union id (parse "i64" "x")) | (again 1)
 
 # expect stderr: (score fs:(term->num, num) n:num g:[term]) [term]
 # expect value: [(Var "x")]
@@ -479,14 +479,14 @@ t = (parse "x")
 # ---
 (def (score fs n g) g | (h:term->num, k) = fs | (filter (h <= k)) | (if (n > 0) (again (n - 1)) id))
 (def (again n g) g | (score (show, 2) n))
-(parse "x") | (again 1)
+(parse "i64" "x") | (again 1)
 
 # expect error: def (again n g): a position of the tuple takes term->num; show gives text, not a number
 
 # ---
 # A tuple goes only to a parameter that takes a tuple of its type.
 (def (f t:(num, num) g:[term]) g)
-(parse "x") | (f ("a", 1))
+(parse "i64" "x") | (f ("a", 1))
 
 # expect error: f takes t:(num, num); ("a", 1) gives (text, num)
 

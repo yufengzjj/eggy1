@@ -1,7 +1,7 @@
 # A step passes its value on, a number or a text too, to a step whose last parameter takes it; a step with no value passes on the value it is given.
 (import "mba")
 (def (double n:num) n * 2)
-t = (parse "x + y")
+t = (parse num_type "x + y")
 t | main | size | double
 
 # expect value: 6
@@ -10,7 +10,7 @@ t | main | size | double
 (import "mba")
 (def (double n:num) n * 2)
 (def (add k n:num) n + k)
-(parse "x") | 1 | double | (print "no value of its own") | (add 1)
+(parse num_type "x") | 1 | double | (print "no value of its own") | (add 1)
 
 # expect stderr: no value of its own
 # expect warning: 1 does not read the previous step's output, which is dropped
@@ -19,16 +19,16 @@ t | main | size | double
 # ---
 # A step that does not read the previous step's output gives its own value: the value before is dropped.
 (import "mba")
-(def (f g) g | main | (union id rewrite) | (parse "y") | main)
-(parse "x") | f
+(def (f g) g | main | (union id rewrite) | (parse num_type "y") | main)
+(parse num_type "x") | f
 
-# expect warning: f: (parse "y") does not read the previous step's output, which is dropped
+# expect warning: f: (parse num_type "y") does not read the previous step's output, which is dropped
 # expect value: (Var "y")
 
 # ---
 (import "mba")
-t = (parse "x + y")
-t | main | show | parse | main | (print size)
+t = (parse num_type "x + y")
+t | main | show | (parse num_type) | main | (print size)
 
 # expect stderr: 3
 # expect value: (Add (Var "x") (Var "y"))
@@ -37,7 +37,7 @@ t | main | show | parse | main | (print size)
 (import "mba")
 (def (double n:num) n * 2)
 (def (f g) g | main | size | double | (print "inside a def:") | double)
-(parse "x + y") | (print (f))
+(parse num_type "x + y") | (print (f))
 
 # expect stderr: inside a def:
 # expect stderr: 12
@@ -46,7 +46,7 @@ t | main | show | parse | main | (print size)
 # ---
 (import "mba")
 (def (double n:num) n * 2)
-x = ((parse "x + y") | main | size | double)
+x = ((parse num_type "x + y") | main | size | double)
 x
 
 # expect value: 6
@@ -55,7 +55,7 @@ x
 # Only a type that does not fit is an error.
 (import "mba")
 (def (double n:num) n * 2)
-t = (parse "x + y")
+t = (parse num_type "x + y")
 t | size | double
 
 # expect value: 6
@@ -78,7 +78,7 @@ f | double
 
 # ---
 (import "mba")
-(parse "x") | 1 | (lowbits lowbits_lims)
+(parse num_type "x") | 1 | (lowbits lowbits_lims)
 
 # expect error: lowbits takes t:term; here it gets a number: (lowbits lim:lowbits_lims t:term) term
 

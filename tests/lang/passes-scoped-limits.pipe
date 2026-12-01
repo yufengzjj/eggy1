@@ -1,7 +1,7 @@
 # Limits assigned inside a scope end with their sequence, and memos and caches keep scopes apart.
 (import "mba")
-mba.num_type = u8
-t = (parse "((x * (x * x)) + x) & 1")
+mba.num_type = "u8"
+t = (parse num_type "((x * (x * x)) + x) & 1")
 r1 = (t | (scope (lowbits lowbits_lims)))
 (print "x*x*x + x is even:" r1)
 r2 = (t | (scope ((lowbits_max_try = 1 | id) | (lowbits lowbits_lims))))
@@ -18,8 +18,8 @@ r4 = (t | (scope ((lowbits_max_try = 1 | (lowbits lowbits_lims)) | (lowbits lowb
 
 # ---
 (import "mba")
-mba.num_type = u8
-t = (parse "(x + y) * (x + y) - (x * x + 2 * (x * y))")
+mba.num_type = "u8"
+t = (parse num_type "(x + y) * (x + y) - (x * x + 2 * (x * y))")
 r1 = (t | (scope (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps))))
 (print r1)
 r2 = (t | (scope (poly_max_monos = 0 | (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps)))))
@@ -36,8 +36,8 @@ r4 = (t | (scope ((poly_max_monos = 0 | (best 1 id (poly_mba poly_lims memo_key 
 
 # ---
 (import "mba")
-mba.num_type = u32
-t = (parse "(s - (z & (y | s))) + z + (u ^ x ^ z)")
+mba.num_type = "u32"
+t = (parse num_type "(s - (z & (y | s))) + z + (u ^ x ^ z)")
 (print "before:" (size (main t)))
 r1 = (t | (scope (polish_join_linear polish_lims rewrite)))
 (print "a move makes it smaller:" (size (main r1)))
@@ -56,7 +56,7 @@ r4 = (t | (scope ((join_linear_max_groups = 0 | (polish_join_linear polish_lims 
 
 # ---
 (import "mba")
-t = (parse "x & -(x & -(x & y))")
+t = (parse num_type "x & -(x & -(x & y))")
 r1 = (t | (scope (tfunc tfunc_lims)))
 (print r1)
 r2 = (t | (scope (tfunc_max_size = 2 | (tfunc tfunc_lims))))
@@ -73,7 +73,7 @@ r4 = (t | (scope ((tfunc_max_size = 2 | (tfunc tfunc_lims)) | (tfunc tfunc_lims)
 
 # ---
 (import "mba")
-t = (parse "-2*((((h ^ g) & a) | f) - (((h ^ g) & a) & f)) - 2*(((g + j) - (g & j)) + ((a | h) - (a & h)) - ((g | j) | (a ^ h))) + 2*(((b | h) - (b & h)) + ((g + d) - (g | d)) - ((b ^ h) | (g & d))) + 3*(~f & ~b) + c + i")
+t = (parse num_type "-2*((((h ^ g) & a) | f) - (((h ^ g) & a) & f)) - 2*(((g + j) - (g & j)) + ((a | h) - (a & h)) - ((g | j) | (a ^ h))) + 2*(((b | h) - (b & h)) + ((g + d) - (g | d)) - ((b ^ h) | (g & d))) + 3*(~f & ~b) + c + i")
 (print "input:" (size (main t)))
 r1 = (t | (scope (best 1 id (wide_blocks block_lims use_wide_blocks))))
 (print "a block form is smaller:" (size (main r1)) (same (main t) (main r1)))
@@ -93,7 +93,7 @@ r4 = (t | (scope ((wide_blocks_max_block = 2 | (best 1 id (wide_blocks block_lim
 
 # ---
 (import "mba")
-t = (parse "(a ^ b) + 2*(a & b) + (c & d)")
+t = (parse num_type "(a ^ b) + 2*(a & b) + (c & d)")
 r1 = (t | (filter (else 0 (wide region_lims main))))
 (print "4 leaves are not wide:" r1)
 r2 = (t | (max_leaves = 3 | (filter (else 0 (wide region_lims main)))))
@@ -109,7 +109,7 @@ r3 = (t | ((max_leaves = 3 | id) | (filter (else 0 (wide region_lims main)))))
 # A memoized rewrite is reused only where the parts of the memo key it read are the same.
 (import "mba")
 (def (mba.prepass_steps g) g | (scope (semi_leaves = 0 | a = rewrite | semi_leaves = 6 | b = rewrite | (print a b) | b)))
-(parse "(x & 0xf0) + (x & 0xf)") | prepass_steps | main | show
+(parse num_type "(x & 0xf0) + (x & 0xf)") | prepass_steps | main | show
 
 # expect stderr: [((x & 0xf0) + (x & 0xf))] [(x & 0xff)]
 # expect value: (x & 0xff)

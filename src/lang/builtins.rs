@@ -207,7 +207,6 @@ pub fn number_names() -> impl Iterator<Item = &'static str> {
 pub(crate) fn sample(s: &Sig) -> String {
     match s.name.as_str() {
         "!" => return "!1".into(),
-        _ if s.from_text() => return format!("({} \"x\")", s.name),
         op if s.is_op() => return format!("(1 {op} 1)"),
         _ => {}
     }
@@ -343,7 +342,7 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
             id,
             imp: imp(sig),
             timed: sig.timed,
-            last_at: (sig.last.is_some() && !sig.is_op() && !sig.from_text() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
+            last_at: (sig.last.is_some() && !sig.is_op() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
             values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),
         }
     };

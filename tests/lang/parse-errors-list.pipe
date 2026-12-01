@@ -1,41 +1,41 @@
 # Number functions on a list: the errors name the element to write.
 (import "mba")
-(parse "x") | (if (((lowbits lowbits_lims) | size) > 3) id id)
+(parse num_type "x") | (if (((lowbits lowbits_lims) | size) > 3) id id)
 
 # expect value: (Var "x")
 
 # ---
 (import "mba")
-(parse "x") | rewrite | size | (lowbits lowbits_lims)
+(parse num_type "x") | rewrite | size | (lowbits lowbits_lims)
 
 # expect error: lowbits takes t:term; here it gets [num]: (lowbits lim:lowbits_lims t:term) term
 
 # ---
 (import "mba")
-(parse "x") | g = id | (if (g | mixed) id id)
+(parse num_type "x") | g = id | (if (g | mixed) id id)
 
 # expect value: (Var "x")
 
 # ---
 (import "mba")
-(parse "x") | (if mixed id id)
+(parse num_type "x") | (if mixed id id)
 
 # expect value: (Var "x")
 
 # ---
 (import "mba")
-(parse "x") | (repeat size id)
+(parse num_type "x") | (repeat size id)
 
 # expect value: [(Var "x")]
 
 # ---
 (import "mba")
-(parse "x") | (filter (any size))
+(parse num_type "x") | (filter (any size))
 
 # expect value: [(Var "x")]
 
 # ---
 (import "mba")
-(parse "x") | (if (size + 1) id id)
+(parse num_type "x") | (if (size + 1) id id)
 
 # expect value: (Var "x")

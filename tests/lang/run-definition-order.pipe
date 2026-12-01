@@ -73,7 +73,7 @@ mba.keep = 3
 (import "mba")
 (def (twice g:[term]) g | keep = keep * 2 | (print keep))
 mba.keep = 3
-(parse "x") | twice | (print keep)
+(parse num_type "x") | twice | (print keep)
 
 # expect stderr: 6
 # expect stderr: 3
@@ -82,6 +82,6 @@ mba.keep = 3
 # ---
 # A new local variable cannot read itself.
 (import "mba")
-(parse "x") | (n = n + 1) | main | show
+(parse num_type "x") | (n = n + 1) | main | show
 
 # expect error: unknown name n in an expression

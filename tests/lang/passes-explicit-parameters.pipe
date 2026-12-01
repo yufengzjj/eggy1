@@ -1,6 +1,6 @@
 # Calls with written last parameters and functions that give numbers: errors where kinds do not fit.
 (import "mba")
-(def (k r:[term] n:num p:[term]->[term] x:text) r | (repeat n p) | (tag x id))
+(def (k r:[term] n:num p:[term]->[term] x:text) r | (repeat n p) | (tag x trace id))
 (def (mba.prepass_steps g) g | (t = id) | (k t 2 id "x"))
 
 # ---
@@ -56,7 +56,7 @@
 # ---
 (import "mba")
 (def @inline (f g:[term]) g | size)
-(print (f ((parse "x") | (union id))))
+(print (f ((parse num_type "x") | (union id))))
 
 # expect stderr: [1]
 

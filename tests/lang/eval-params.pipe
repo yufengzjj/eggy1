@@ -1,12 +1,12 @@
 # A value parameter of any type takes any argument that gives its type, evaluated once at the call.
 (def (hold r:[term] g:[term]) g | (union id r))
-(parse "x") | (union id) | (hold ((parse "y") | (union id))) | (print "a list written as a step:" id)
-(parse "x") | (union id) | (hold empty) | (print "a constant:" id)
+(parse "i64" "x") | (union id) | (hold ((parse "i64" "y") | (union id))) | (print "a list written as a step:" id)
+(parse "i64" "x") | (union id) | (hold empty) | (print "a constant:" id)
 (def (tg s:text n:num) n)
 s = (1, "q")
-(print "a text from a position:" (tg (tuple.index 1 s) 3) (tg (show (parse "x")) 4))
+(print "a text from a position:" (tg (tuple.index 1 s) 3) (tg (show (parse "i64" "x")) 4))
 (def (pair2 x g) (x, g))
-(parse "a") | (pair2 "s") | (print "a text where a type variable is:" id)
+(parse "i64" "a") | (pair2 "s") | (print "a text where a type variable is:" id)
 
 # expect stderr: a list written as a step: [x, y]
 # expect stderr: a constant: [x]
@@ -18,8 +18,8 @@ s = (1, "q")
 # ---
 # A label reads its list as any value.
 (import "mba")
-r = ((parse "x") | (union id))
-(parse "y") | (union id) | (label (r | id))
+r = ((parse num_type "x") | (union id))
+(parse num_type "y") | (union id) | (label trace (r | id))
 
 # expect value: [(Var "y")]
 
@@ -32,7 +32,7 @@ r = ((parse "x") | (union id))
 (print (at "x"))
 (def (two f:term->(num, num) t:term) (f t))
 (def (sizes f:term->[num] t:term) (f t))
-(parse "x + 0") | (print (two (size, size)) (sizes (size | (union id))))
+(parse "i64" "x + 0") | (print (two (size, size)) (sizes (size | (union id))))
 
 # expect stderr: 4 4
 # expect stderr: x
@@ -44,7 +44,7 @@ r = ((parse "x") | (union id))
 (def (ap f:term->num t:term) (f t) + 0)
 (def (ap2 f t:term) (f t) > 1)
 (print ap2)
-(parse "x + 0") | (ap (size + 1))
+(parse "i64" "x + 0") | (ap (size + 1))
 
 # expect stderr: (ap2 f:term->num t:term) num
 # expect value: 4
@@ -52,7 +52,7 @@ r = ((parse "x") | (union id))
 # ---
 # A parameter without a type is a value where it is used as one; the check gives its type.
 (def (f n) n + 1)
-(def (g s) (parse s))
+(def (g s) (parse "i64" s))
 (print f g (f 2))
 
 # expect stderr: (f n:num) num (g s:text) term 3
@@ -64,21 +64,21 @@ r = ((parse "x") | (union id))
 (def @inline (sq n:num) n * n)
 (def @inline (sz t:term) (size t) + 1)
 (def @inline (mk n) (n + 1, n))
-(parse "a + b") | (union id) | (f main) | (h (1, 2))
+(parse "i64" "a + b") | (union id) | (f main) | (h (1, 2))
 (print (sq 3) (mk 2) ((mk 2) | (tuple.index 0)))
-(parse "a + b") | (print (sz main)) | main | sz
+(parse "i64" "a + b") | (print (sz main)) | main | sz
 
 # expect stderr: 3
 # expect stderr: 1
 # expect stderr: 9 (3, 2) 3
 # expect stderr: 4
-# expect warning: (parse "a + b") does not read the previous step's output, which is dropped
+# expect warning: (parse "i64" "a + b") does not read the previous step's output, which is dropped
 # expect value: 4
 
 # ---
 # == and != compare values of any one type that holds no function.
-x = (parse "a")
-(print (x == x) (x != (parse "b")) ((size x) == 1) ("a" == "a") ((1, x) == (1, x)))
+x = (parse "i64" "a")
+(print (x == x) (x != (parse "i64" "b")) ((size x) == 1) ("a" == "a") ((1, x) == (1, x)))
 (def (same2 a b) a == b)
 (print same2)
 
@@ -88,8 +88,8 @@ x = (parse "a")
 # ---
 # == and != on X? compare as options: none equals none and no value.
 (def (is2 k:num?) k == 2)
-(parse "x") | (filter 0) | t = main | n = (size main) | u = ((parse "x") | main) | m = (size u)
-(print "term?:" (t == t) (t == u) (u == u) (t != u) (t != t) (u != (parse "x")))
+(parse "i64" "x") | (filter 0) | t = main | n = (size main) | u = ((parse "i64" "x") | main) | m = (size u)
+(print "term?:" (t == t) (t == u) (u == u) (t != u) (t != t) (u != (parse "i64" "x")))
 (print "num?:" (n == n) (n == m) (m == m) (n != m) (m != 1) (n != 2))
 (print "parameter:" (is2 n) (is2 2))
 
@@ -100,12 +100,12 @@ x = (parse "a")
 
 # ---
 # Other operators on an X? are a check error.
-(parse "x") | (filter 0) | n = (size main) | (n < 1)
+(parse "i64" "x") | (filter 0) | n = (size main) | (n < 1)
 
 # expect error: n gives num?, where a num is needed: write (else D n)
 
 # ---
-x = (parse "a")
+x = (parse "i64" "a")
 (print (x == 3))
 
 # expect error: x == 3 compares term and num
@@ -114,6 +114,6 @@ x = (parse "a")
 # An X? given to a parameter other than the last is a check error; given to the last, the call is made where it has a value.
 (import "mba")
 (def (g2 t:term n:num) (size t) + n)
-(parse "x + 0") | (print (g2 main 1))
+(parse num_type "x + 0") | (print (g2 main 1))
 
 # expect error: main gives term?, where a term is needed: write (else D main)

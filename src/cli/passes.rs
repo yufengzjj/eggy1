@@ -337,7 +337,7 @@ impl Passes {
                     let v = var(*v);
                     write!(f, " {} = {}", crate::lang::names::shown_defined(v.module, v.name), show_assigned(val))?
                 }
-                Pipe::Bind(Slot::Global(v), val) if *v == crate::rust_vars::DEADLINE && let Some(ms) = from_clock(val) => write!(f, " time_limit={}", show_assigned(ms))?,
+                Pipe::Bind(Slot::Global(v), val) if *v == crate::lang::vars::DEADLINE && let Some(ms) = from_clock(val) => write!(f, " time_limit={}", show_assigned(ms))?,
                 Pipe::Bind(Slot::Global(v), val) => write!(f, " {}={}", var(*v).shown(), show_assigned(val))?,
                 p => write!(f, " {}", show(p))?,
             }

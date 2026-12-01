@@ -5,10 +5,10 @@ eggy1 --show-passes
 ==== stdout
 # The program:
 # (import "mba")
-# mba.num_type = i64
+# mba.num_type = "i64"
 # mba.restarts = 2
 # mba.iter_limit = 10
-# (parse "EXPR") | simplify | main | show
+# (parse num_type "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify
 pipeline=pre_of = empty
 | pre = empty
@@ -92,7 +92,7 @@ prepass=(scope
         | (union id a h)
         | distinct))
   | b
-  | (label b)
+  | (label trace b)
   | (cand pre_unclustered "unclustered"
       (if (((clustered_bit used_r) || (clustered_bit used_b)) && after + unclustered_after >= before)
         (t
@@ -110,7 +110,7 @@ prepass=(scope
             | drop_identities)
             empty))
         empty))
-  | (label b)
+  | (label trace b)
   | u = id
   | (b | (best keep id))
   | m = id
@@ -119,7 +119,7 @@ prepass=(scope
       m
       (u | (filter (size > (else inf (size (main m))) && size < (else 0 (size (main t0)))))))
   | distinct
-  | (pre_done t0)
+  | (pre_done trace t0)
   | (if (same (main t0) main) ((union (main t0) id) | distinct) id)))
 polish=(scope
   (rewrites = (counter polish_rewrites rewrites)

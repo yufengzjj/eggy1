@@ -1,6 +1,6 @@
 # main and index pick an element of a list; a number function of none is an error, same gives 0 for none.
 (import "mba")
-(parse "(x ^ y) + 2*(x & y)") | t = id | (union id rewrite) | u = id | empty | e = id
+(parse num_type "(x ^ y) + 2*(x & y)") | t = id | (union id rewrite) | u = id | empty | e = id
 (print "the first:" (size (main t)) ((main t) | size) ((list.index 1 u) | size))
 (t | (print u (size (main t)) (size (list.index 0 u)) (size (list.index 1 u))))
 (t | main | (print (same (main t)) (same (main e)) (same (list.index 1 u)) (same (list.index 2 u)) (rewrite | main | (same (list.index 1 u)))))
@@ -13,14 +13,14 @@
 
 # ---
 (import "mba")
-(parse "x") | t = id | (print (size (list.index 1 t)))
+(parse num_type "x") | t = id | (print (size (list.index 1 t)))
 
 # expect stderr: none
 # expect value: (Var "x")
 
 # ---
 (import "mba")
-(parse "x") | t = id | (print (size (list.index inf t)))
+(parse num_type "x") | t = id | (print (size (list.index inf t)))
 
 # expect stderr: none
 # expect value: (Var "x")

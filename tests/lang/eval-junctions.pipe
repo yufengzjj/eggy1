@@ -1,8 +1,8 @@
 # A parameter whose type is a type variable takes the value as it is: id, if and a def with
 # such a parameter given a list hand on the list, not each element.
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
 l = (sub | (union id rewrite))
 (def (pass p x) x | p)
 (print pass)
@@ -16,8 +16,8 @@ l = (sub | (union id rewrite))
 # joined where they are lists), an element given to a list is made the list of it, and an X?
 # is given its value when there is one.
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
 l = (sub | (union id rewrite))
 (def (h t:term) t | (if (size > 3) rewrite (union id)))
 (def (k g:[term]) g | (filter (size < 9)))
@@ -31,8 +31,8 @@ l = (sub | (union id rewrite))
 # The type of a value fixed only by its uses does not depend on their order: g is a list in
 # both orders here.
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
 (def (o1 g) (else 0 (size (main g))) + (else 0 (size (main (rewrite g)))))
 (def (o2 g) (else 0 (size (main (rewrite g)))) + (else 0 (size (main g))))
 (print o1 o2)
@@ -59,8 +59,8 @@ sub = (parse "(x | y) - (x & y)")
 # ---
 # The type written decides: an element, which rewrite takes as the list of it.
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
 (def (a3 g:term) (size g) + (else 0 (size (main (rewrite g)))))
 (def (a1 g:[term]) g | main | (filter ((rewrite | main | size | (else 0)) < size)))
 (print a3 a1)
@@ -72,14 +72,14 @@ sub = (parse "(x | y) - (x & y)")
 # ---
 # The branches of an if give one type b, taken as it is: a list and an element are an error.
 (import "mba")
-(parse "x") | main | (if ((else 0 size) > 3) rewrite id)
+(parse num_type "x") | main | (if ((else 0 size) > 3) rewrite id)
 
 # expect error: if takes q:a->b; id gives term?
 
 # ---
 # The condition of an if on an element that may be none gives num?, which a condition does not take.
 (import "mba")
-(parse "x") | empty | main | (if (size > 3) rewrite (union id))
+(parse num_type "x") | empty | main | (if (size > 3) rewrite (union id))
 
 # expect error: size gives num?, where a num is needed: write (else D size)
 
@@ -87,8 +87,8 @@ sub = (parse "(x | y) - (x & y)")
 # The core's functions on a list of lists: their type variables take the list type. The list
 # of lists comes from a map whose function gives a list as a type variable's value.
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
 (def (ap p t:term) t | p)
 ll = (sub | (union id) | (ap (union id rewrite)))
 (print ap)
@@ -106,7 +106,7 @@ ll | (union id id) | (filter (all 1)) | distinct
 # the list of it.
 (import "mba")
 (def (pairs l:[[term]]) l)
-(parse "x") | (union id) | pairs
+(parse num_type "x") | (union id) | pairs
 
 # expect error: pairs takes l:[[term]]; here it gets a list: (pairs l:[[term]]) [[term]]
 
@@ -124,7 +124,7 @@ ll | (union id id) | (filter (all 1)) | distinct
 # a built-in as a def does.
 (import "mba")
 (def (f n:num g:[term]) g | (filter (n == 3)))
-t = (parse "x + y")
+t = (parse num_type "x + y")
 (print (t | (list.index (size - 3))) (t | (best (size - 2) id)) (t | (f size)))
 t | main | (best (else 1 size) id)
 

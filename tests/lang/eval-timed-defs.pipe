@@ -1,11 +1,11 @@
 # Only @timed definitions are skipped past the time limit.
 (import "mba")
-mba.num_type = u32
+mba.num_type = "u32"
 (def (f) (print 1))
 (def @timed (g) (print 2))
 (def @inline @timed (h) (print 3))
 (def @inline @timed (k n) (print n))
-v = (parse "x")
+v = (parse num_type "x")
 (v | main | f | g | h | (k 4))
 (print "past the time limit:")
 (v | main | time_limit = 0 | f | g | h | (k 4))
@@ -28,7 +28,7 @@ v = (parse "x")
 # ---
 (import "mba")
 (def @timed (mba.prepass_steps g) g | id | (print "a function of mba.pipe defined again may be @timed"))
-v = (parse "x")
+v = (parse num_type "x")
 (v | prepass_steps)
 (v | time_limit = 0 | prepass_steps)
 

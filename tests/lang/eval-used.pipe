@@ -1,8 +1,8 @@
 # used gives the list p gives and the passes that gave a form while p ran, in chosen
 # branches or not: 1 for clustered, 2 for wide_blocks, added.
 (import "mba")
-mba.num_type = u32
-x = (parse "(a ^ b) + 2*(a & b) + (c ^ d) + 2*(c & d) + (e | f) - (e & f) + g")
+mba.num_type = "u32"
+x = (parse num_type "(a ^ b) + 2*(a & b) + (c ^ d) + 2*(c & d) + (e | f) - (e & f) + g")
 x | (scope ((g, n) = (used (best 1 (clustered wide_lims use_clustered rewrite) id)) | (print "kept:" g n (clustered_bit n) (wide_bit n))))
 x | (scope ((g, n) = (used (wide_blocks block_lims use_wide_blocks)) | (print "an alternative alone:" g n (clustered_bit n) (wide_bit n))))
 x | (scope ((g, n) = (used (best 1 (clustered wide_lims use_clustered rewrite) (wide_blocks block_lims use_wide_blocks))) | (print "the smaller of two:" n)))

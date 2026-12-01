@@ -1,8 +1,8 @@
 # A function with a written parameter type, run on a parsed term.
 (import "mba")
-mba.num_type = u8
+mba.num_type = "u8"
 (def (under k:num t2) t2 | size <= k)
-t = (parse "x + 0")
+t = (parse num_type "x + 0")
 (assert (else 0 (under 5 (main t))) "x + 0 has at most 5 nodes")
 t | simplify | (show main)
 

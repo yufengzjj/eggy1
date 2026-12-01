@@ -12,12 +12,12 @@
 
 # ---
 (import "mba")
-(def (f r g) g | (tag r id) | (origin r id) | (smaller r id) | (egglog r))
+(def (f r g) g | (tag r trace id) | (origin r id) | (smaller r id) | (egglog r iter_limit match_limit ban_length trace))
 (def (mba.pipeline g) g | (f "x"))
 
 # ---
 (import "mba")
-(def (f r g) g | (if ((else 0 (size (main r))) > 1 && (same (main r) main)) id id) | (label r))
+(def (f r g) g | (if ((else 0 (size (main r))) > 1 && (same (main r) main)) id id) | (label trace r))
 (def (mba.prepass_steps g) g | (t = id) | (f t))
 
 # ---
@@ -117,7 +117,7 @@
 
 # ---
 (import "mba")
-(def (f r) r | (tag r id))
+(def (f r) r | (tag r trace id))
 
 # expect error: def (f r): parameter r goes where tag takes g:[term] and where tag takes n:text; the types written do not tell which it is: write r:TYPE
 

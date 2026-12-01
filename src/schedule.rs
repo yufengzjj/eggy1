@@ -1,8 +1,6 @@
 //! The egglog schedule each repetition of a round runs: the default one, a `--passes`
 //! `schedule` item's, and the one the rounds of the run under way use (`with`).
 
-use crate::lang::vars::get;
-use crate::rust_vars::{BAN_LENGTH, ITER_LIMIT, MATCH_LIMIT};
 use std::cell::RefCell;
 
 /// The rulesets of `make_egg`.
@@ -48,7 +46,7 @@ pub fn with<R>(s: &[(Step, &'static str)], f: impl FnOnce() -> R) -> R {
 
 /// The `run-schedule` command of an egglog round: `iter_limit` repetitions of the steps `s`,
 /// the back-off scheduler with `match_limit` and `ban_length`.
-pub fn command(s: &[(Step, &'static str)]) -> String {
+pub fn command(s: &[(Step, &'static str)], iter_limit: u64, match_limit: u64, ban_length: u64) -> String {
     let steps: String = s
         .iter()
         .map(|(step, rs)| match step {
@@ -57,18 +55,13 @@ pub fn command(s: &[(Step, &'static str)]) -> String {
             Step::Saturate => format!("\n            (saturate (run {rs}))"),
         })
         .collect();
-    format!(
-        "(run-schedule\n    (let-scheduler babibo (back-off :match-limit {} :ban-length {}))\n    (repeat {}\n        (seq{steps}\n        )\n    )\n)",
-        get(MATCH_LIMIT),
-        get(BAN_LENGTH),
-        get(ITER_LIMIT)
-    )
+    format!("(run-schedule\n    (let-scheduler babibo (back-off :match-limit {match_limit} :ban-length {ban_length}))\n    (repeat {iter_limit}\n        (seq{steps}\n        )\n    )\n)")
 }
 
 /// `command` of the schedule of the run under way (`with`), the default one outside any.
-pub fn current_command() -> String {
+pub fn current_command(iter_limit: u64, match_limit: u64, ban_length: u64) -> String {
     CURRENT.with(|c| match c.borrow().as_deref() {
-        Some(s) => command(s),
-        None => command(&DEFAULT),
+        Some(s) => command(s, iter_limit, match_limit, ban_length),
+        None => command(&DEFAULT, iter_limit, match_limit, ban_length),
     })
 }

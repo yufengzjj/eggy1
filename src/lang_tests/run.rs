@@ -12,8 +12,9 @@ fn passes(source: &str) -> Compiled {
 #[test]
 fn caller_globals_come_first() {
     crate::passes::mba_names();
-    let r = execute_then(&passes("(import \"mba\")\nmba.trace = 0\nmba.num_type = u16"), &[("num_type", "u8"), ("restarts", "5")], || (crate::rust_vars::num_type(), get(crate::rust_vars::RESTARTS))).unwrap().1;
-    assert_eq!(r, ("u16", INF), "the caller's globals come first; the program's definitions replace them");
+    let at = |n: &str| crate::lang::vars::position(&format!("mba.{n}")).unwrap();
+    let r = execute_then(&passes("(import \"mba\")\nmba.trace = 0\nmba.num_type = \"u16\""), &[("num_type", "\"u8\""), ("restarts", "5")], || (crate::lang::vars::value(at("num_type")), get(at("restarts")))).unwrap().1;
+    assert!(matches!(&r, (crate::lang::Value::Text(t), INF) if &**t == "u16"),"the caller's globals come first; the program's definitions replace them");
 }
 
 #[test]

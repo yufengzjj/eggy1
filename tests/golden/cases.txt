@@ -39,7 +39,7 @@
 --passes pre-=halve_input -n u32 "(x ^ y) + 2*(x & y)"
 --passes pre+=split_bits -n u32 "(x ^ y) + 2*(x & y)"
 --passes polish=push_not,factor -n u32 "(x ^ y) + 2*(x & y)"
---passes "pipeline=prepass | (egglog \"first\")" -n u32 "(x ^ y) + 2*(x & y)"
+--passes "pipeline=prepass | (egglog \"first\" iter_limit match_limit ban_length trace)" -n u32 "(x ^ y) + 2*(x & y)"
 --passes "prepass=(lowbits lowbits_lims) | rewrite" -n u32 "(x ^ y) + 2*(x & y)"
 --passes "rewrite=(best 1 simba small_blocks)" -n u32 "(x ^ y) + 2*(x & y)"
 --passes "simba=(best 1 clustered semi_linear)" -n u32 "(x ^ y) + 2*(x & y)"

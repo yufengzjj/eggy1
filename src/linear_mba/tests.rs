@@ -5,7 +5,7 @@ use std::collections::HashMap;
 /// `f` in a run of the default passes, given the functions `rewrite` and `simba_steps` of
 /// `mba.pipe` as a pass is given them.
 fn with_defaults<R>(f: impl FnOnce(&Sub, &Sub) -> R) -> R {
-    crate::rust_vars::in_default_run(|| crate::builtin_passes::with_fns(&["rewrite", "simba_steps"], |s| f(&s[0], &s[1])))
+    crate::passes::in_default_run(|| crate::builtin_passes::with_fns(&["rewrite", "simba_steps"], |s| f(&s[0], &s[1])))
 }
 
 fn full_eval(t: &T, w: &Ctx, env: &HashMap<String, u64>) -> u64 {
@@ -174,7 +174,7 @@ fn relate_preserves_value() {
 
 #[test]
 fn sum_size_matches_build_sum() {
-    crate::rust_vars::in_default_run(|| {
+    crate::passes::in_default_run(|| {
         let mut r = Rng(0x9e3779b97f4a7c15);
         for w in [8u32, 64] {
             let wd = Ctx::new(w);
@@ -335,11 +335,11 @@ fn memoized_rewrites_do_not_depend_on_earlier_settings() {
                 let t = random_term_in(&mut r, depth, &VARS[..4]);
                 let shared = Ctx::new(w);
                 let narrow = crate::lang::vars::in_scope(|| {
-                    crate::lang::vars::bind(crate::rust_vars::SEMI_LEAVES, crate::lang::Value::Num(2));
+                    crate::lang::vars::bind(crate::lang::vars::position("mba.semi_leaves").unwrap(), crate::lang::Value::Num(2));
                     crate::lang::vars::bind(crate::lang::vars::position("mba.relate_leaves").unwrap(), crate::lang::Value::Num(2));
                     (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key()))
                 });
-                crate::rust_vars::with_vars(&[("use_clustered", 0), ("use_wide_blocks", 0)], || (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key())));
+                crate::passes::with_vars(&[("use_clustered", 0), ("use_wide_blocks", 0)], || (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key())));
                 crate::lang::vars::in_scope(|| {
                     crate::lang::vars::bind(crate::lang::vars::position("mba.rewrites").unwrap(), crate::counter::value(crate::counter::Counter::new(2)));
                     rw.term(&t, &shared)
@@ -489,7 +489,7 @@ fn bool_expr_matches_table() {
 
 /// The main candidate of the pre-pass of the default passes on the egglog term `egg` in `u8`.
 fn prepass_u8(egg: &str) -> String {
-    let code = format!("(import \"mba\")\nmba.num_type = u8\n(parse {}) | (prepass prepass_steps)", crate::lang::lexer::quoted(egg));
+    let code = format!("(import \"mba\")\nmba.num_type = \"u8\"\n(parse num_type {}) | (prepass prepass_steps)", crate::lang::lexer::quoted(egg));
     match crate::lang::run::value(&code) {
         Ok(Some(crate::lang::Value::List(g))) => crate::cand::of(&g[0]).term().to_string(),
         r => panic!("{code}: {}", r.err().unwrap_or_default()),

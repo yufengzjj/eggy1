@@ -1,7 +1,7 @@
 # Written last parameters: | fills in the last parameter, a value or pipeline written as it, function values called as (p g), number functions on the previous step's output.
 (import "mba")
-mba.num_type = u32
-sub = (parse "(x | y) - (x & y)")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
 (def (f p:[term]->[term] g:[term]) g | p)
 (def (c1 g) g | main | (f rewrite))
 sub | c1 | r = id | (print "| fills in the input:" r)
@@ -20,7 +20,7 @@ sub | c4b | r = id | (print "main | rewrite:" r)
 sub | c5 | r = id | (print "a term input runs on each element:" r)
 sub | c5b | r = id | (print "(union id rewrite) | rewrite:" r)
 (def (f6 t:term p:term->term) t | p | (best 1 p))
-(def (c6 g) g | main | rewrite | t = id | empty | ((f6 (else (parse "0") (main t)) id) | id))
+(def (c6 g) g | main | rewrite | t = id | empty | ((f6 (else (parse num_type "0") (main t)) id) | id))
 sub | c6 | r = id | (print "a term argument:" r)
 (def (h7 g) g | size)
 (def (c7 g) g | main | x = (h7 main) | (if (x == (size main) && ((else 0 (h7 main)) < 100)) rewrite (union id)))
@@ -93,7 +93,7 @@ sub | c23 | r = id | (print "it shares the caller's list variables:" r)
 # expect stderr: it shares the caller's list variables: [(x ^ y)]
 # expect warning: c2: (f id t) | id does not read the previous step's output, which is dropped
 # expect warning: c3: t | (f id) does not read the previous step's output, which is dropped
-# expect warning: c6: (f6 (else (parse "0") (main t)) id) | id does not read the previous step's output, which is dropped
+# expect warning: c6: (f6 (else (parse num_type "0") (main t)) id) | id does not read the previous step's output, which is dropped
 # expect warning: c10: (twice rewrite t) does not read the previous step's output, which is dropped
 # expect warning: c18: u does not read the previous step's output, which is dropped
 # expect warning: c22: (k20 id t) | id does not read the previous step's output, which is dropped
@@ -111,9 +111,9 @@ sub | c23 | r = id | (print "it shares the caller's list variables:" r)
 (import "mba")
 (def (g2 t:term n:num) (size t) + n)
 (def (g3 n:num t:term) (size t) + n)
-r = ((parse "x") | (union id (parse "y + z")))
-(parse "x + 0") | (print (g2 (else (parse "0") main) 1) (g2 (main | (lowbits lowbits_lims) | (else (parse "0"))) 2))
-(print (g3 1 r) (r | (g3 1)) ((parse "a") | (g3 (else 0 (size main)) r)))
+r = ((parse num_type "x") | (union id (parse num_type "y + z")))
+(parse num_type "x + 0") | (print (g2 (else (parse num_type "0") main) 1) (g2 (main | (lowbits lowbits_lims) | (else (parse num_type "0"))) 2))
+(print (g3 1 r) (r | (g3 1)) ((parse num_type "a") | (g3 (else 0 (size main)) r)))
 
 # expect stderr: 4 5
 # expect stderr: [2, 4] [2, 4] [2, 4]

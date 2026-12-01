@@ -17,7 +17,7 @@
 (def (under2 k t) t | size <= k)
 (def (twice g) g | rewrite | rewrite)
 (print under under2 twice)
-(parse "x + y") | (union id (parse "x")) | (filter (under 1)) | (filter (under2 1)) | twice
+(parse num_type "x + y") | (union id (parse num_type "x")) | (filter (under 1)) | (filter (under2 1)) | twice
 
 # expect stderr: (under k:num t:term) num (under2 k:num t:term) num (twice g:[term]) [term]
 # expect value: [(Var "x")]
@@ -32,35 +32,35 @@
 # ---
 # A body that starts with a value reads no previous output: no parameter is added.
 (def (q) "x + 1")
-(def (fv) (parse "x"))
+(def (fv) (parse "i64" "x"))
 (print q fv)
-fv | (parse q) | (union id)
+fv | (parse "i64" q) | (union id)
 
 # expect stderr: x + 1 x
-# expect warning: (parse q) does not read the previous step's output, which is dropped
+# expect warning: (parse "i64" q) does not read the previous step's output, which is dropped
 # expect value: [(Add (Var "x") (Num 1))]
 
 # ---
 # A function-typed position fills the last parameter of a step written there with the value
 # it is given; the step is taken when what it then gives fits.
 (def (under k t) (size t) <= k)
-(parse "x + y") | (union id (parse "x")) | (filter under)
+(parse "i64" "x + y") | (union id (parse "i64" "x")) | (filter under)
 
 # expect error: under got 1 of its 2 arguments, so it gives num->num; filter takes c:a->num
 
 # ---
-(parse "x + y") | (union id (parse "x")) | (filter size)
+(parse "i64" "x + y") | (union id (parse "i64" "x")) | (filter size)
 
 # expect value: [(Add (Var "x") (Var "y")), (Var "x")]
 
 # ---
 (import "mba")
-(parse "x") | (best 1 repeat)
+(parse num_type "x") | (best 1 repeat)
 
 # expect error: repeat got 1 of its 3 arguments, so it gives num->([a]->[a])->[a]; best takes p:[term]->[term]...
 
 # ---
-(parse "x") | main | (if same id id)
+(parse "i64" "x") | main | (if same id id)
 
 # expect error: same got 1 of its 2 arguments, so it gives a?->num; if takes c:a->num
 
@@ -68,6 +68,6 @@ fv | (parse q) | (union id)
 # An @inline function is put in place: its body's first step reads the caller's previous output.
 (import "mba")
 (def @inline (lb) (lowbits lowbits_lims) | rewrite)
-(parse "x + 0") | lb | main | show
+(parse num_type "x + 0") | lb | main | show
 
 # expect value: x

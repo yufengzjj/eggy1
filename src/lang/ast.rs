@@ -622,7 +622,7 @@ pub fn starts_with_value(p: &Pipe) -> bool {
         Pipe::App(Fun::Def(c), args) if c.def.step() && args.len() > c.def.sig.params.len() => starts_with_value(&args[c.def.sig.params.len()]) && !super::check::reads_beside(&args[..c.def.sig.params.len()], &c.def.sig.params),
         Pipe::App(Fun::Def(c), _) => !c.def.step(),
         Pipe::App(Fun::Builtin(b), args) if let Some(k) = b.last_at(args) => starts_with_value(&args[k]) && !super::check::reads_beside(&args[..k], &b.sig.params),
-        Pipe::App(Fun::Builtin(b), _) => b.sig.from_text() || b.sig.last.is_none() && b.sig.params.is_empty() && !b.sig.gives_nothing(),
+        Pipe::App(Fun::Builtin(b), _) => b.sig.last.is_none() && b.sig.params.is_empty() && !b.sig.gives_nothing(),
         Pipe::Apply(a) => !a.takes_input,
         _ => false,
     }

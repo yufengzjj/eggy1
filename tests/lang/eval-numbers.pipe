@@ -1,10 +1,10 @@
 # Number functions of a term are errors on no elements; conditions are numbers, inf is +infinity in arithmetic.
 (import "mba")
-mba.num_type = u32
-e = ((parse "x") | (filter 0))
+mba.num_type = "u32"
+e = ((parse num_type "x") | (filter 0))
 (print "a variable is read without elements too:" split_runs)
 (print "any and all on no elements:" (any 1 e) (all 1 e))
-sub = (parse "(x | y) - (x & y)")
+sub = (parse num_type "(x | y) - (x & y)")
 sub | main | (print "a term:" size (mixed main) !(else 0 (tiny main)))
 
 # expect stderr: a variable is read without elements too: 16
@@ -14,7 +14,7 @@ sub | main | (print "a term:" size (mixed main) !(else 0 (tiny main)))
 
 # ---
 (import "mba")
-e = ((parse "x") | (filter 0))
+e = ((parse num_type "x") | (filter 0))
 e | (print (size main))
 
 # expect stderr: none
@@ -22,23 +22,23 @@ e | (print (size main))
 
 # ---
 (import "mba")
-e = ((parse "x") | (filter 0))
-(parse "x") | main | (print (same (main e) main) (size (main e)))
+e = ((parse num_type "x") | (filter 0))
+(parse num_type "x") | main | (print (same (main e) main) (size (main e)))
 
 # expect stderr: 0 none
 # expect value: (Var "x")
 
 # ---
 (import "mba")
-(parse "x") | main | (print (size (main u)))
+(parse num_type "x") | main | (print (size (main u)))
 
 # expect error: the program reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-mba.num_type = u32
-x = (parse "x - y")
-m = (parse "x * (x * y)")
+mba.num_type = "u32"
+x = (parse num_type "x - y")
+m = (parse num_type "x * (x * y)")
 m | (print (mul + 0) ((mul >= 1) + (vars == 2) * 4))
 x | (print !3 !!3 (2 && 5) (0 || 7) (vars * (mixed || 1)))
 m | (if mul empty (union id)) | r = id | (print "a number holds where it is not 0:" r)
@@ -65,8 +65,8 @@ x | (repeat (mul < 1) rewrite) | (filter (size == 5)) | r = id | (print "a compa
 # ---
 # else gives the value of an X?, or d where it is none; d is evaluated at every call.
 (import "mba")
-t = ((parse "x + y") | (union id (parse "x")))
-e = ((parse "x") | (filter 0))
+t = ((parse num_type "x + y") | (union id (parse num_type "x")))
+e = ((parse num_type "x") | (filter 0))
 (print (t | (else inf (size main))) (e | (else inf (size main))) (t | main | size | (else 0)) (e | main | size | (else 0)) (else 7 3))
 (print (t | ((else inf (size main)) < 4)) (e | ((else inf (size main)) < 4)))
 (print (e | (size main)) (e | main | show))
@@ -81,21 +81,21 @@ n = (e | (else (1 + 2) (size main)))
 # ---
 # An X? where an X is needed and no junction feeds it is a check error: an operand.
 (import "mba")
-(parse "x") | main | (print (size + 1))
+(parse num_type "x") | main | (print (size + 1))
 
 # expect error: size gives num?, where a num is needed: write (else D size)
 
 # ---
 # A condition.
 (import "mba")
-(parse "x") | (union id) | (if (size main) id id)
+(parse num_type "x") | (union id) | (if (size main) id id)
 
 # expect error: (size main) gives num?, where a num is needed: write (else D (size main))
 
 # ---
 # A number parameter that is not the last one.
 (import "mba")
-(parse "x") | (union id) | (repeat (size main) rewrite)
+(parse num_type "x") | (union id) | (repeat (size main) rewrite)
 
 # expect error: (size main) gives num?, where a num is needed: write (else D (size main))
 
@@ -103,14 +103,14 @@ n = (e | (else (1 + 2) (size main)))
 # A global variable that holds a number.
 (import "mba")
 mba.keep = 1
-(parse "x") | (union id) | keep = (size main)
+(parse num_type "x") | (union id) | keep = (size main)
 
 # expect error: keep holds num, so it cannot be bound to num?: (size main) gives num?; write (else D (size main))
 
 # ---
 # A global variable defined by an X? holds an X?.
 (import "mba")
-t = ((parse "x") | (union id))
+t = ((parse num_type "x") | (union id))
 n = (t | (size main))
 (print n (else 0 n))
 

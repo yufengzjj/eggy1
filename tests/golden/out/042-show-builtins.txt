@@ -97,9 +97,9 @@ eggy1 --show-builtins
 (extern @pure (term.shift t:term) num)
 # The number of divisions.
 (extern @pure (term.div t:term) num)
-# The expression s, infix or an egglog term, read in the type num_type.
-(extern @pure (term.parse s:text) term)
-# The term as infix, its constants written as the type num_type prints them.
+# The expression s, infix or an egglog term, read in the numeric type named ty: i64 u64 i32 u32 i16 u16 i8 u8.
+(extern @pure (term.parse ty:text s:text) term)
+# The term as infix, its constants written as its type prints them.
 (extern @pure (term.show t:term) text)
 
 # --- module mba (the library of the simplification, which (import "mba") reads)
@@ -115,16 +115,16 @@ eggy1 --show-builtins
 (extern @timed (mba.regions sub:[term]->[term] p:[term]->[term] g:[term]) [term])
 # p, then sub on its first element where it changed an arithmetic leaf of a bitwise operation, kept when smaller.
 (extern @timed (mba.again sub:[term]->[term] p:[term]->[term] g:[term]) [term])
-# p timed as n/run; a changed first element is counted in n/won and n/won/ORIGIN, the nodes it saved in n/gain, and gets origin n.
-(extern @timed (mba.tag n:text p:[term]->[term] g:[term]) [term])
+# p timed as n/run; a changed first element is counted in n/won and n/won/ORIGIN, the nodes it saved in n/gain, and gets origin n; where trace is not 0, a smaller one's sizes go to stderr.
+(extern @timed (mba.tag n:text trace:num p:[term]->[term] g:[term]) [term])
 # p with origin n on every element, timed as pre/n/made (a pre-pass term, cand).
 (extern @timed (mba.origin n:text p:[term]->[term] g:[term]) [term])
-# Counts the elements for stats against the first element of the list variable r.
-(extern (mba.label r:[term] g:[term]) [term])
+# Counts the elements for stats against the first element of the list variable r; where trace is not 0, writes their origins and sizes to stderr.
+(extern (mba.label trace:num r:[term] g:[term]) [term])
 # The pre-pass p of the term, as a run of its own: the main rebuild, then those to union with it, by their sources.
 (extern @timed (mba.prepass p:[term]->[term] t:term) [term])
-# One egglog round on all elements unioned: its extraction, timed as egglog/label.
-(extern @timed (mba.egglog label:text g:[term]) [term])
+# One egglog round on all elements unioned, iter_limit repetitions of the schedule with the back-off scheduler's match_limit and ban_length: its extraction, timed as egglog/label; where trace is not 0, the sizes go to stderr.
+(extern @timed (mba.egglog label:text iter_limit:num match_limit:num ban_length:num trace:num g:[term]) [term])
 # The first element proved minimal (the proofs limited by lim), else the input.
 (extern @timed (mba.take_minimal lim:minimal_lims g:[term]) [term])
 # The polish p on each element, as a run of its own, each kept when smaller.
@@ -139,8 +139,8 @@ eggy1 --show-builtins
 (extern (mba.counter n:num from:counter) counter)
 # What the counter c has left.
 (extern (mba.left c:counter) num)
-# The end of the pre-pass from the input t0: counts the elements kept and gives them origins pre/NAME.
-(extern (mba.pre_done t0:[term] g:[term]) [term])
+# The end of the pre-pass from the input t0: counts the elements kept and gives them origins pre/NAME; where trace is not 0, writes the sizes to stderr.
+(extern (mba.pre_done trace:num t0:[term] g:[term]) [term])
 # Known-bits reasoning: bitwise operations on known bits as additions, low bits cut.
 (extern @timed (mba.lowbits lim:lowbits_lims t:term) term)
 # Shifts written as masks, so regions become semi-linear.
@@ -197,8 +197,8 @@ eggy1 --show-builtins
 (extern @timed (mba.peel lim:wide_lims sub_region:[term]->[term] t:term) term?)
 # peel on the clustered form.
 (extern @timed (mba.peel_clustered lim:wide_lims sub_region:[term]->[term] t:term) term?)
-# Bit-by-bit rebuild of a region with constant masks, the sides of a bit split rebuilt by sub, each pair taking one from the counter c; each source of forms where its switch in on is not 0.
-(extern @timed (mba.semi_linear lim:semi_lims on:(num, num, num, num, num, num, num, num, num) c:counter sub:[term]->[term] t:term) term?)
+# Bit-by-bit rebuild of a region with constant masks of at most max_leaves leaves, the sides of a bit split rebuilt by sub, each pair taking one from the counter c; each source of forms where its switch in on is not 0.
+(extern @timed (mba.semi_linear lim:semi_lims on:(num, num, num, num, num, num, num, num, num) max_leaves:num c:counter sub:[term]->[term] t:term) term?)
 # Rebuild from the region's values on {0,1}^n.
 (extern @timed (mba.rebuild_values lim:linear_lims t:term) term?)
 # A common multiple c*(v_1 + ... + v_k) of close coefficients pulled out.

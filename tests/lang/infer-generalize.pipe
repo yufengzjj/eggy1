@@ -2,7 +2,7 @@
 # lists of numbers and on lists of terms.
 (import "mba")
 (def (pair g) g | (union id id))
-t = (parse "x + y")
+t = (parse num_type "x + y")
 (print pair)
 (print (t | size | pair) (t | pair))
 
@@ -13,7 +13,7 @@ t = (parse "x + y")
 # The same def on an element and on a list.
 (import "mba")
 (def (twice p g) g | p | p)
-t = (parse "x + y")
+t = (parse num_type "x + y")
 (print twice)
 (print (t | (twice id)) (t | (union id id) | (twice (union id id))))
 
@@ -26,6 +26,6 @@ t = (parse "x + y")
 (def (once g) g | distinct)
 (def (pk g:term->num t:term) (1, g))
 (print once)
-(parse "x") | (union id id) | (pk size) | once
+(parse num_type "x") | (union id id) | (pk size) | once
 
 # expect error: once compares elements, and [(num, term->num)] holds functions, which are not compared

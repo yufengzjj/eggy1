@@ -1,6 +1,6 @@
 # One item per line: a line that starts with | continues the item before it.
 (import "mba")
-(parse "x + 0")
+(parse num_type "x + 0")
   | main
   | show
 
@@ -14,9 +14,9 @@
 # ---
 # show is a term -> text function: its text goes to the next step, a text parameter or print.
 (import "mba")
-(def (shown g:[term]) g | main | show | parse)
+(def (shown g:[term]) g | main | show | (parse num_type))
 (def (said t:text) (print t))
-(parse "x + 0") | shown | main | (said (show main)) | (print (show main))
+(parse num_type "x + 0") | shown | main | (said (show main)) | (print (show main))
 
 # expect stderr: (x + 0)
 # expect stderr: (x + 0)
@@ -24,7 +24,7 @@
 
 # ---
 (import "mba")
-(parse "x") | empty | main | show
+(parse num_type "x") | empty | main | show
 
 # expect warning: empty does not read the previous step's output, which is dropped
 # expect value: none
@@ -48,7 +48,7 @@ n = 3
 
 # ---
 (import "mba")
-r = (parse "x")
+r = (parse num_type "x")
 r = 5
 
 # expect error: r = 5: r holds term, so it cannot be bound to num: 5 gives num
@@ -65,7 +65,7 @@ time.time_limit = clock + 60000
 (import "mba")
 (def @inline (inner r:[term]) r | main)
 (def @inline (outer s:[term]) (inner s))
-(parse "x + 0") | q = id | empty | (outer q) | show
+(parse num_type "x + 0") | q = id | empty | (outer q) | show
 
 # expect warning: (outer q) does not read the previous step's output, which is dropped
 # expect value: (x + 0)

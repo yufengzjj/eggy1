@@ -13,8 +13,9 @@ use super::*;
 /// `((x ^ K) | C) + x` the bits of the bitwise term have tables 0, ±1, but the
 /// `+ x` makes them 0, 1, 2. Each source of forms runs where its switch in `on` (in the order
 /// of `mba.semi_switches`) is not 0; each split `bit_split` rebuilds takes one from `budget`.
-pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, lim: &SemiLims, sub: &Sub, on: &[u64; 9], budget: &crate::counter::Counter) -> Option<T> {
-    if lv.len() > w.semi_leaves() {
+/// Regions of more than `max_leaves` leaves are left as they are.
+pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, lim: &SemiLims, sub: &Sub, on: &[u64; 9], max_leaves: u64, budget: &crate::counter::Counter) -> Option<T> {
+    if lv.len() as u64 > looked(Part::SemiLeaves, max_leaves) {
         return None;
     }
     let m = w.mask;
@@ -109,10 +110,10 @@ pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, lim: &SemiLims, sub: &Sub, o
         (source(i), next)
     });
     let best = cands.swap_remove(i);
-    let best = if on[8] { crate::stats::pass("semi_short_consts", &best, || short_consts(best.clone(), lv, w)) } else { best };
+    let best = if on[8] { crate::stats::pass("semi_short_consts", &best, w.mask, || short_consts(best.clone(), lv, w)) } else { best };
     let r = fill_slots(&best, &real);
     if let Some((name, next)) = won {
-        crate::stats::won(name, next, &r);
+        crate::stats::won(name, next, &r, w.mask);
     }
     Some(r)
 }
