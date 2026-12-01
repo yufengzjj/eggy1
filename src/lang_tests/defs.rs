@@ -1,5 +1,5 @@
 use crate::lang::defs::*;
-use crate::lang::ast::{Fun, Pipe, show};
+use crate::lang::ast::{Fun, Lit, Pipe, show};
 use crate::passes::Passes;
 
 #[test]
@@ -9,7 +9,7 @@ fn a_def_call_is_an_application() {
     let Pipe::App(Fun::Builtin(b), args) = &p.prepass() else { panic!("{:?}", p.prepass()) };
     assert_eq!(b.name, "if");
     let Some((f, [two])) = args[0].call() else { panic!("{:?}", args[0]) };
-    assert_eq!((f.def.name.as_str(), two), ("f", &Pipe::Num(2)));
+    assert_eq!((f.def.name.as_str(), two), ("f", &Pipe::Lit(Lit::Word(2))));
     let Some((g, [tfunc])) = args[1].call() else { panic!("{:?}", args[1]) };
     assert_eq!((g.def.name.as_str(), show(tfunc).as_str()), ("g", "(tfunc tfunc_lims)"));
     assert_eq!(show(&p.prepass()), "(if (f 2) (g (tfunc tfunc_lims)) id)");

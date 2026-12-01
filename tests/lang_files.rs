@@ -67,9 +67,9 @@ fn signature_names(block: &str) -> Vec<&str> {
 /// A value as the expectations write it.
 fn shown(v: &Value) -> String {
     match v {
-        Value::Num(u64::MAX) => "inf".into(),
-        Value::Num(n) => n.to_string(),
-        Value::Text(t) => t.to_string(),
+        Value::Word(u64::MAX) => "inf".into(),
+        Value::Word(n) => n.to_string(),
+        Value::Str(t) => t.to_string(),
         Value::List(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
         Value::Fn(_) => "function".into(),
         Value::Foreign(o) => o.get::<eggy1::cand::Cand>().map_or_else(|| o.show(), |c| c.term().to_string()),

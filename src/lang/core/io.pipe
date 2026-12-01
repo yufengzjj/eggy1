@@ -1,5 +1,8 @@
 # The module io: what a program writes and checks. Every program opens it.
 
+# Texts; the type of the string literals.
+(foreign @strings text str)
+
 # Values that print writes: show x is the text of x. A tuple has it where the type of each
 # position has it, written (a, b, ...).
 (trait (show a)

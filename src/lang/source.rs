@@ -460,7 +460,7 @@ impl Compiled {
                 if defs.get_full(name).is_some_and(|d| d.run && d.params.is_empty()) {
                     return Err(format!("{short} is a function: a source file defines it as (def ({short} ...) ...)"));
                 }
-                if ["inf", "def", "extern", "case", "type"].contains(&short) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
+                if ["def", "extern", "case", "type"].contains(&short) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
                     return Err(format!("{short} names a function or a definition, not a variable"));
                 }
                 global_slot(name);
@@ -473,7 +473,7 @@ impl Compiled {
         let pipe = parse_assign_on(name, val, defs, top, used)?;
         let Pipe::Bind(Slot::Global(i), e) = &pipe else { unreachable!("a definition of a global variable") };
         if let Some(t) = super::flow::defined_type(&top.types, top.input.as_ref().unwrap_or(&Ty::Nothing), &pipe)? {
-            if t.has_vars() || !t.is_value() && !matches!(t, Ty::Num | Ty::Text | Ty::Tuple(_)) {
+            if t.has_vars() || !t.is_value() && !t.is_num_or_text() && !matches!(t, Ty::Tuple(_)) {
                 return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));
             }
             super::vars::set_type(*i, t);

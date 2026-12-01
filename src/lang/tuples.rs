@@ -148,7 +148,7 @@ impl<'a> Elab<'a> {
         let out = match &x.node {
             Node::Assign(super::syntax::Lhs::Name(n), _) => return Err(format!("a position of a tuple is a value, not an assignment: {n} = ...")),
             Node::Tuple(_) => self.tuple_literal(x, want)?,
-            _ if self.text_item(x) => (self.text_value(x)?, Ty::Text),
+            _ if self.text_item(x) => (self.text_value(x)?, Ty::text()),
             _ if let Some(p) = self.tuple_index(x)? => (p, Ty::Any),
             Node::Name(n) if alone && self.tuple_var(n).is_some() => self.tuple_term(x, want)?,
             Node::Name(n) if alone && self.param(n).is_none() && self.fn_var(n).is_some() => {
@@ -226,9 +226,9 @@ impl<'a> Elab<'a> {
                 self.holes.push(n.to_string());
                 (Pipe::Var(Slot::Param(self.param(n).unwrap(), n.to_string(), Default::default())), Ty::Any)
             }
-            _ if self.rhs_number(x, true) => (self.expr(x)?, Ty::Num),
+            _ if self.rhs_number(x, true) => (self.expr(x)?, Ty::num()),
             _ => match self.rhs_step(x)? {
-                Rhs::Value(e) => (e, Ty::Num),
+                Rhs::Value(e) => (e, Ty::num()),
                 Rhs::List(p) => (p, Ty::Any),
             },
         })
@@ -293,9 +293,9 @@ impl<'a> Elab<'a> {
     pub(crate) fn tuple_reads(&self, p: &Pipe) -> bool {
         match p {
             Pipe::Tuple(ps) => ps.iter().any(|(q, t)| match t {
-                Ty::Num => self.input_ty(q).is_some(),
+                t if t.is_num() => self.input_ty(q).is_some(),
                 Ty::List(_) => !starts_with_value(q),
-                Ty::Text => matches!(q, Pipe::App(_, a) if a.is_empty()),
+                t if t.is_text() => matches!(q, Pipe::App(_, a) if a.is_empty()),
                 Ty::Tuple(_) => self.tuple_reads(q),
                 Ty::Any => match q {
                     Pipe::Index(..) => self.tuple_reads(q),
@@ -324,7 +324,7 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
                 .map(|(q, t)| match (t, q) {
                     (Ty::Any, Pipe::Var(Slot::Param(i, n, _))) => match params[*i].ty.clone().unwrap_or(Ty::Any) {
                         t @ Ty::Fn(..) => (q.clone(), t),
-                        t @ (Ty::Num | Ty::Text) => (name_read(n.clone()), t),
+                        t if t.is_num_or_text() => (name_read(n.clone()), t),
                         t @ Ty::Tuple(_) => (name_read(n.clone()), t),
                         _ => (name_read(n.clone()), Ty::list(Ty::term())),
                     },
@@ -340,7 +340,7 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
         Pipe::FnValue(q) => Pipe::FnValue(Arc::new(fill(q, params))),
         Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| Ok::<_, ()>(fill(q, params))).unwrap())),
         Pipe::Choice(c) => Pipe::Choice(Arc::new(super::ast::Choice { readings: c.readings.iter().map(|r| r.as_ref().map(|q| fill(q, params)).map_err(String::clone)).collect(), ..(**c).clone() })),
-        Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) => p.clone(),
+        Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => p.clone(),
     }
 }
 

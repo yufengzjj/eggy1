@@ -1,6 +1,7 @@
 //! Definitions: `(def ...)`, the functions they define, the types of their
 //! parameters inferred from the body, and their calls with the arguments put in place.
 
+use super::ast::Lit;
 use super::ast::{Fun, Holds, Pipe, Slot, WIDTH, piped, pretty_at, show, show_expr, starts_with_value, value_ty};
 use super::elab::{Elab, Stages, list, seq_of};
 use super::names::{get, step as resolve};
@@ -504,7 +505,7 @@ pub(crate) fn starts_from_last(item: &DefItem) -> bool {
     let h = &item.head;
     let Some(body) = &item.body else { return false };
     let first = &body.stages[0].items[..];
-    let lead = matches!(first, [x] if matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(m), Some(g), Some(t)) if m == g && matches!(t, None | Some(Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::List(_)))));
+    let lead = matches!(first, [x] if matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(m), Some(g), Some(t)) if m == g && t.as_ref().is_none_or(|t| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::List(_)) && !t.is_num_or_text())));
     let starts = matches!(first, [x, ..] if match &x.node {
         Node::Num(_) | Node::Str(_) | Node::Tuple(_) | Node::Op(..) | Node::Not(_) | Node::And(_) | Node::Or(_) => true,
         Node::Name(m) => h.params.iter().zip(&h.types).any(|(p, t)| p == m && t.as_ref().is_some_and(Ty::is_value)) || super::vars::var_index(m).is_some(),
@@ -706,7 +707,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
     if !method && (function.is_some_and(|s| !s.is_number()) || super::builtins::resolve(&full).is_some()) || super::names::is_form(&full) || ["extern", "def", "case", "type", "trait", "impl", "where"].contains(&name.as_str()) {
         return Err(format!("{what}: the name of a pass or form"));
     }
-    if super::vars::position(&full).is_some_and(super::vars::is_defined) || function.is_some() || name == "inf" {
+    if super::vars::position(&full).is_some_and(super::vars::is_defined) || function.is_some() {
         return Err(format!("{what}: the name of a variable or function"));
     }
     match defs.get_full(&full) {
@@ -718,7 +719,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
             return Err(format!("{what}: a local name has no '.': {n}"));
         }
         let taken = var_index(n).is_some() || get(n).is_some() || resolve(n).is_some() || defs.contains_key(n) || *n == name;
-        if taken || ["inf", "def", "extern", "case", "type", "trait", "impl", "where"].contains(&n.as_str()) {
+        if taken || ["def", "extern", "case", "type", "trait", "impl", "where"].contains(&n.as_str()) {
             return Err(format!("{what}: parameter {n} is the name of a variable, function or definition"));
         }
         if *n == name || params[..i].contains(n) {
@@ -758,7 +759,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
             _ => None,
         };
         let implicit = value.as_ref().filter(|_| inline).and_then(|e| p.input_ty(e));
-        let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && matches!(u.ty, None | Some(Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::List(_))));
+        let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && u.ty.as_ref().is_none_or(|t| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::List(_)) && !t.is_num_or_text()));
         let (pipe, flat, lead) = match (value.as_ref(), indexed) {
             (Some(_), _) => (Pipe::id(), false, None),
             (None, Some(e)) => (e, false, None),
@@ -794,7 +795,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         _ => None,
     };
     let implicit = match p.params.last().and_then(|u| u.ty.clone()) {
-        Some(t @ (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_))) if lead.is_some() => Some(t),
+        Some(t @ (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_))) if lead.is_some() && !t.is_num_or_text() => Some(t),
         _ => implicit.filter(|_| input.is_none()),
     };
     let step = !silent && (input.is_some() || inline && (value.is_none() && tuple.is_none() && !starts || implicit.is_some()));
@@ -806,7 +807,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
     let notes: Vec<String> = p.params.iter().enumerate().filter(|(i, u)| !read_params.contains(i) && !read_names.contains(&u.name) && lead.as_ref() != Some(&u.name)).map(|(_, u)| format!("{what}: parameter {} is never used in the body", u.name)).collect();
     let names: Vec<String> = p.params.iter().map(|u| u.name.clone()).collect();
     let mut seeds: Vec<Option<Ty>> = p.params.iter().map(ParamUse::seed).collect();
-    let values: Vec<usize> = p.params.iter().enumerate().filter(|(_, u)| Some(&u.name) == lead.as_ref() || u.ty.as_ref().is_some_and(|t| t.is_list() || matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_)))).map(|(i, _)| i).collect();
+    let values: Vec<usize> = p.params.iter().enumerate().filter(|(_, u)| Some(&u.name) == lead.as_ref() || u.ty.as_ref().is_some_and(|t| t.is_list() || matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_)) && !t.is_num_or_text())).map(|(i, _)| i).collect();
     let lead_at = input.as_ref().map(|_| names.len() - 1);
     let before = defs.get_full(&full).filter(|_| redefines).and_then(|d| d.def.clone());
     // A definition again takes its input as the earlier one does.
@@ -863,7 +864,7 @@ impl<'a> Read<'a> {
             }
         }
         let input = input.or_else(|| self.in_seed.as_ref().map(&mut own)).unwrap_or_else(|| own(&Ty::Var(0)));
-        let written = self.value.as_ref().map(|e| if self.p.is_text(e) { Ty::Text } else { Ty::Num });
+        let written = self.value.as_ref().map(|e| if self.p.is_text(e) { Ty::text() } else { Ty::num() });
         let tuple = || value_ty(&self.pipe).filter(|t| t.positions().is_some()).or_else(|| super::elab::gives_fn(&self.pipe));
         let result = match &self.result {
             Some(Ty::Nothing) => Ty::Nothing,
@@ -898,7 +899,7 @@ impl<'a> Read<'a> {
     }
     check_tuple(&types.result)?;
     // A body that gives a number or a text by the check is one a call evaluates for it.
-    if value.is_none() && matches!(types.result, Ty::Num | Ty::Text) {
+    if value.is_none() && types.result.is_num_or_text() {
         value = Some(std::mem::replace(&mut pipe, Pipe::id()));
     }
     let tuple = Some(types.result.clone()).filter(|t| t.positions().is_some() || matches!(t, Ty::Fn(..))).filter(|_| value.is_none());
@@ -1108,7 +1109,7 @@ impl<'s> Subst<'s> {
                 super::ast::Head::Value(h, args) => one(h) || args.iter().any(|(q, _)| one(q)),
             },
             Pipe::Choice(c) => c.readings.iter().flatten().any(one),
-            Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(_) => false,
+            Pipe::Lit(_) | Pipe::Var(_) => false,
         }
     }
 
@@ -1173,7 +1174,7 @@ impl<'s> Subst<'s> {
                 }
                 Pipe::Apply(Arc::new(b))
             }
-            Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(_) => p.clone(),
+            Pipe::Lit(_) | Pipe::Var(_) => p.clone(),
         })
     }
 
@@ -1258,7 +1259,7 @@ impl Settled<'_> {
             Pipe::Bind(x, q) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?)),
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
             Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| self.pipe(q))?)),
-            Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) => p.clone(),
+            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => p.clone(),
         })
     }
 
@@ -1315,8 +1316,9 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
     let mut s = Subst { owned: Vec::new(), pipes: vec![None; args.len()], values: Vec::new(), runs: true, fresh: false };
     for (i, (p, a)) in def.params.iter().zip(args).enumerate() {
         match (ty(i), a) {
-            (Ty::Num, Pipe::Num(_)) | (Ty::Text, Pipe::Text(_)) => s.values.push((p.name.clone(), a)),
-            (Ty::Num, Pipe::Var(Slot::Global(j))) if super::vars::kind(*j) != super::vars::VarKind::Deadline && !assigned(*j) => s.values.push((p.name.clone(), a)),
+            (t, Pipe::Lit(Lit::Word(_))) if t.is_num() => s.values.push((p.name.clone(), a)),
+            (t, Pipe::Lit(Lit::Str(_))) if t.is_text() => s.values.push((p.name.clone(), a)),
+            (t, Pipe::Var(Slot::Global(j))) if t.is_num() && super::vars::kind(*j) != super::vars::VarKind::Deadline && !assigned(*j) => s.values.push((p.name.clone(), a)),
             (t, a) if (t.is_step() || matches!(t, Ty::Fn(..))) && !matches!(a, Pipe::Apply(_) | Pipe::FnValue(_)) && !any(a, true, &mut |q| matches!(q, Pipe::Var(Slot::Given(_)))) => s.pipes[i] = Some(a),
             _ => return None,
         }
@@ -1384,7 +1386,7 @@ pub(crate) fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> b
             super::ast::Head::Value(h, args) => any_of(std::iter::once(h).chain(args.iter().map(|(q, _)| q)), bodies, f),
         },
         Pipe::Choice(c) => any_of(c.readings.iter().flatten(), bodies, f),
-        Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) => false,
+        Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => false,
     }
 }
 

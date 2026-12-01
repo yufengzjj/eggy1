@@ -1,0 +1,43 @@
+# inf is a function of the module num without parameters, written by its name or in full;
+# show writes its value inf, in a tuple too.
+(print inf num.inf (num.inf == inf) (inf, "a") (1 + inf) (inf - 1))
+
+# expect stderr: inf inf 1 (inf, a) inf inf
+
+# ---
+# It is the program's value, and a def that gives it gives num.
+(def (top) inf)
+(def (below n) n < inf)
+(print (below 3) (below inf))
+top
+
+# expect stderr: 1 0
+# expect signature top: (top) num
+# expect signature below: (below n:num) num
+# expect value: inf
+
+# ---
+# inf is a name like any other: a parameter cannot have it, as it names a visible function.
+(def (f inf) inf + 1)
+
+# expect error: def (f inf): parameter inf is the name of a variable, function or definition
+
+# ---
+# A program may define its own inf in its module; reading inf is then ambiguous.
+(def (inf) 5)
+(print inf)
+
+# expect error: inf is ambiguous: program.inf and num.inf are both visible; write one of them
+
+# ---
+# Written in full, the program's own inf is read.
+(def (inf) 5)
+(print program.inf num.inf)
+
+# expect stderr: 5 inf
+
+# ---
+# num.inf is a function, not a variable.
+num.inf = 3
+
+# expect error: num.inf = 3: inf names a function or a definition, not a variable

@@ -73,10 +73,10 @@ fn condition_signatures() {
     crate::passes::mba_names();
     let ty = |f: &str| get(f).unwrap().params[0].ty.clone();
     for f in ["filter", "any", "all", "if"] {
-        assert_eq!(ty(f), Ty::func(Ty::Var(0), Ty::Num), "{f}");
+        assert_eq!(ty(f), Ty::func(Ty::Var(0), Ty::num()), "{f}");
     }
     assert_eq!(ty("retry"), Ty::parse("[term]->num").unwrap());
-    assert_eq!(ty("best"), Ty::Num);
+    assert_eq!(ty("best"), Ty::num());
     assert_eq!(get("filter").unwrap().arity(), "2 arguments; | gives the last");
     let sigs = parse("# a\n(extern (x c:term->num p:[term]->[term]... g:[term]) [term])", "").unwrap();
     assert_eq!(sigs[0].to_string(), "(x c:term->num p:[term]->[term]... g:[term]) [term]");
@@ -136,8 +136,8 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
 
 /// Whether a call of `s` without its last parameter written takes the terms these tests give it.
 pub(super) fn takes_terms(s: &crate::lang::types::Sig) -> bool {
-    let term = |t: &Ty| !matches!(t, Ty::Foreign(..)) || *t == Ty::term();
-    s.params.iter().all(|p| term(&p.ty)) && s.last.as_ref().is_none_or(|l| !matches!(l.ty, Ty::Num | Ty::Text) && term(&l.ty))
+    let term = |t: &Ty| !matches!(t, Ty::Foreign(..)) || t.is_num_or_text() || *t == Ty::term();
+    s.params.iter().all(|p| term(&p.ty)) && s.last.as_ref().is_none_or(|l| !l.ty.is_num_or_text() && term(&l.ty))
 }
 
 #[test]
@@ -154,4 +154,35 @@ fn timed_matches_the_attribute() {
         };
         assert_eq!(timed(&p), s.timed, "{}", s.decl());
     }
+}
+
+#[test]
+fn foreign_declarations_and_literals() {
+    use crate::lang::types::{Literal, foreign_type, foreign_types};
+    let read = |item: &str, before: &[crate::lang::types::ForeignType]| foreign_type(item, "m", Some("d".into()), before);
+    assert_eq!(read("(foreign @integers int word)", &[]).unwrap().decl(), "(foreign @integers int word)");
+    assert_eq!(read("(foreign @strings name str)", &[]).unwrap().literal, Some(Literal::Strings));
+    assert_eq!(read("(foreign count word)", foreign_types()).unwrap().literal, None);
+    for (item, msg) in [
+        ("(foreign @integers int word)", "@integers is declared on num and on int: one type has it"),
+        ("(foreign @strings name str)", "@strings is declared on text and on name: one type has it"),
+    ] {
+        assert_eq!(read(item, foreign_types()).unwrap_err(), msg);
+    }
+    for (item, msg) in [
+        ("(foreign @integers int str)", "int: @integers needs the carrier word; found str"),
+        ("(foreign @strings name obj)", "name: @strings needs the carrier str; found obj"),
+        ("(foreign @integers @strings n word)", "n: a type is the type of one kind of literal; found @integers and @strings"),
+        ("(foreign @integers (w a) word)", "w: @integers is on a type without parameters"),
+        ("(foreign @floats f word)", "f: unknown attribute @floats; known: @integers @strings"),
+        ("(foreign (w a) seq)", "w: a foreign type is carried as word, str or obj; seq carries the lists of the core"),
+        ("(foreign w words)", "w: unknown carrier words; carriers: word str obj"),
+    ] {
+        assert_eq!(read(item, &[]).unwrap_err(), msg);
+    }
+    assert_eq!((Literal::Integers.ty(), Literal::Strings.ty()), (Some(Ty::num_ref()), Some(Ty::text_ref())));
+    assert_eq!(get("inf").unwrap().decl(), "(extern @pure (inf) num)");
+    assert_eq!(constant(builtin("num.inf").unwrap()), Some(crate::lang::ast::Lit::Word(u64::MAX)));
+    assert_eq!(constant(builtin("time.clock").unwrap()), None, "clock is not @pure");
+    assert_eq!(constant(builtin("list.empty").unwrap()), None, "[a] is no literal type");
 }

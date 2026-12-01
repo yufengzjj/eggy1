@@ -3,6 +3,7 @@
 //! is read by what it takes (`docs/lang/evaluation.md`): a number, a list, a tuple, a text or
 //! a function value.
 
+use super::ast::Lit;
 use super::ast::{Apply, Choice, Fun, Head, Holds, On, Pipe, Slot, show, stage, starts_with_value};
 use super::builtins::{number_names, step_names};
 use super::names::{get, step as resolve};
@@ -14,7 +15,7 @@ use super::run::{Gives, Top};
 use super::syntax::{Lhs, Node, Pipeline, Stage, Syn};
 use super::tuples::Wanted;
 use super::types::{Param, Rep, Sig, Ty};
-use super::vars::{INF, var_index};
+use super::vars::var_index;
 use std::sync::Arc;
 
 const NO_IMPORT: &str = "(import \"PATH\") is a top-level item of a program, not a step";
@@ -169,12 +170,10 @@ fn unimplemented(s: &Sig) -> String {
     format!("{s} is declared but nothing implements it")
 }
 
-/// The expression a name that names no function stands for: a variable or `inf`.
+/// The expression a name that names no function stands for: a variable.
 fn name_expr(n: &str) -> Result<Pipe, String> {
     if let Some(i) = var_index(n) {
         Ok(Pipe::global(i))
-    } else if n == "inf" {
-        Ok(Pipe::Num(INF))
     } else {
         let vars = super::vars::var_names();
         Err(super::warn::unknown(format!("unknown name {n} in an expression"), n, number_names().chain(vars)))
@@ -299,7 +298,7 @@ impl<'a> Elab<'a> {
     /// text that names nothing else, or a global variable that holds no number.
     pub(crate) fn list_value(&self, n: &str) -> bool {
         match self.param(n) {
-            Some(i) => matches!(self.params[i].ty, Some(Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_))),
+            Some(i) => self.params[i].ty.as_ref().is_some_and(|t| matches!(t, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_)) && !t.is_num_or_text()),
             None => self.values.iter().any(|v| v == n) && !self.defs.contains_key(n) && !known_name(n) && resolve(n).is_none() || value_global(n).is_some(),
         }
     }
@@ -384,14 +383,14 @@ impl<'a> Elab<'a> {
 
     /// Whether `n` names no variable, function, definition or word of the language.
     pub(crate) fn unknown(&self, n: &str) -> bool {
-        !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["inf", "def", "extern", "case", "type"].contains(&n))
+        !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type"].contains(&n))
     }
 
     /// Whether the value `e` gives is a text, not a number.
     pub(crate) fn is_text(&self, e: &Pipe) -> bool {
         match e {
             Pipe::Var(Slot::Param(_, n, _)) => self.text_fn_name(n),
-            Pipe::Var(Slot::Local(n, Holds::Value)) if let Some(i) = self.param(n) => matches!(&self.params[i].ty, Some(t) if *t == Ty::Text || matches!(t, Ty::Opt(e) if **e == Ty::Text)),
+            Pipe::Var(Slot::Local(n, Holds::Value)) if let Some(i) = self.param(n) => matches!(&self.params[i].ty, Some(t) if t.inner().is_text()),
             Pipe::Seq(ps) => ps.iter().rev().find(|q| !super::ast::passes_on(q)).is_some_and(|q| self.is_text(q)),
             e => super::ast::gives_text(e),
         }
@@ -404,7 +403,7 @@ impl<'a> Elab<'a> {
 
     /// Whether `n` is a parameter or function variable that holds a function giving a number.
     fn number_fn_name(&self, n: &str) -> bool {
-        let gives_number = |t: &Ty| matches!(t, Ty::Fn(_, b) if **b == Ty::Num);
+        let gives_number = |t: &Ty| matches!(t, Ty::Fn(_, b) if b.is_num());
         match self.param(n) {
             Some(i) => self.params[i].ty.as_ref().is_some_and(gives_number),
             None => self.fn_var(n).as_ref().is_some_and(gives_number),
@@ -590,14 +589,14 @@ impl<'a> Elab<'a> {
     /// a number, a text, a tuple, a list value, or a step.
     fn untyped_arg(&mut self, x: &Syn) -> Result<(Pipe, Ty), String> {
         Ok(match &x.node {
-            Node::Str(t) => (Pipe::Text((*t).into()), Ty::Text),
-            Node::Num(_) | Node::Not(_) | Node::Op(..) | Node::And(_) | Node::Or(_) => (self.expr(x)?, Ty::Num),
+            Node::Str(t) => (Pipe::Lit(Lit::Str((*t).into())), Ty::text()),
+            Node::Num(_) | Node::Not(_) | Node::Op(..) | Node::And(_) | Node::Or(_) => (self.expr(x)?, Ty::num()),
             Node::Tuple(_) => self.tuple_literal(x, Wanted::Nothing)?,
             Node::Name(n) if self.list_value(n) => {
                 self.use_param(n, some_list())?;
                 (name_read(n.to_string()), Ty::list(Ty::term()))
             }
-            _ if self.rhs_number(x, false) => (self.expr(x)?, Ty::Num),
+            _ if self.rhs_number(x, false) => (self.expr(x)?, Ty::num()),
             _ => {
                 let outer = std::mem::replace(&mut self.input, true);
                 let q = self.stage(x);
@@ -644,7 +643,7 @@ impl<'a> Elab<'a> {
                     None if c.def.step() => Some(super::defs::sig_of(&c.def).last.map_or_else(some_list, |i| i.ty)),
                     None => None,
                 };
-                args.iter().zip(&c.def.params).filter(|(_, p)| p.ty == Ty::Num).fold(own, |acc, (a, _)| join(acc, self.input_ty(a)))
+                args.iter().zip(&c.def.params).filter(|(_, p)| p.ty.is_num()).fold(own, |acc, (a, _)| join(acc, self.input_ty(a)))
             }
             Pipe::Var(Slot::Param(i, _, _)) => self.params.get(*i).and_then(|p| p.ty.as_ref()).and_then(input),
             Pipe::Var(Slot::Local(_, Holds::Fn(t))) => input(t),
@@ -708,7 +707,7 @@ impl<'a> Elab<'a> {
         if self.defs.contains_key(n) {
             return Err(format!("{n} is a function defined by def and cannot be assigned"));
         }
-        if known_name(n) || resolve(n).is_some() || ["inf", "def", "extern", "case", "type"].contains(&n) {
+        if known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type"].contains(&n) {
             return Err(assignable(n).err().unwrap_or_else(|| format!("{n} cannot be assigned")));
         }
         Ok(())
@@ -855,24 +854,24 @@ impl<'a> Elab<'a> {
     }
 
     /// Whether the name `n` is a variable or parameter that holds a number or a text, or a
-    /// function that gives one, or `inf`.
+    /// function that gives one, or a function folded to a literal (`names::constant`).
     fn value_name(&self, n: &str) -> bool {
         if let Some(i) = self.param(n) {
-            return self.number_fn_name(n) || self.text_fn_name(n) || matches!(&self.params[i].ty, Some(t) if matches!(t.inner(), Ty::Num | Ty::Text));
+            return self.number_fn_name(n) || self.text_fn_name(n) || matches!(&self.params[i].ty, Some(t) if t.inner().is_num_or_text());
         }
         if let Some(t) = self.fn_var(n) {
-            return matches!(t.params_of().1, Ty::Num | Ty::Text);
+            return t.params_of().1.is_num_or_text();
         }
         if self.value_var(n) {
             return false;
         }
-        n == "inf" || var_index(n).is_some() && get(n).is_none() && !self.defs.contains_key(n) && !self.list_value(n)
+        super::names::constant(n).is_some() || var_index(n).is_some() && get(n).is_none() && !self.defs.contains_key(n) && !self.list_value(n)
     }
 
     /// The value `x` written out (`value_step`).
     pub(crate) fn value_of(&mut self, x: &Syn) -> Result<Pipe, String> {
         match &x.node {
-            Node::Str(t) => Ok(Pipe::Text((*t).into())),
+            Node::Str(t) => Ok(Pipe::Lit(Lit::Str((*t).into()))),
             Node::Name(n) if self.text_name(n) => self.text_value(x),
             _ => self.expr(x),
         }
@@ -882,8 +881,8 @@ impl<'a> Elab<'a> {
     /// function that gives one.
     fn text_name(&self, n: &str) -> bool {
         match self.param(n) {
-            Some(i) => self.text_fn_name(n) || matches!(&self.params[i].ty, Some(t) if *t.inner() == Ty::Text),
-            None => self.fn_var(n).is_some_and(|t| t.params_of().1 == &Ty::Text),
+            Some(i) => self.text_fn_name(n) || matches!(&self.params[i].ty, Some(t) if t.inner().is_text()),
+            None => self.fn_var(n).is_some_and(|t| t.params_of().1.is_text()),
         }
     }
 
@@ -1134,7 +1133,7 @@ impl<'a> Elab<'a> {
             Some(i) => self.params[i].ty.clone(),
             None => self.fn_var(n),
         };
-        t.is_some_and(|t| matches!(t, Ty::Fn(..)) && t.params_of().1 == &Ty::Text)
+        t.is_some_and(|t| matches!(t, Ty::Fn(..)) && t.params_of().1.is_text())
     }
 
     /// Whether the item `x` is a text written out: a string literal, a parameter or function
@@ -1152,11 +1151,11 @@ impl<'a> Elab<'a> {
     /// call or pipeline, whose type the check gives.
     pub(crate) fn text_value(&mut self, x: &Syn) -> Result<Pipe, String> {
         match &x.node {
-            Node::Str(t) => return Ok(Pipe::Text((*t).into())),
+            Node::Str(t) => return Ok(Pipe::Lit(Lit::Str((*t).into()))),
             Node::Name(n) if let Some(i) = self.param(n) => {
                 match self.text_fn_name(n) {
                     true => self.count_param(n),
-                    false => self.use_param(n, Ty::Text)?,
+                    false => self.use_param(n, Ty::text())?,
                 }
                 return Ok(self.param_read(i, n));
             }
@@ -1246,6 +1245,9 @@ impl<'a> Elab<'a> {
         if self.number_fn_name(n) {
             return true;
         }
+        if self.fn_var(n).is_none() && super::names::constant(n).is_some() {
+            return true;
+        }
         if self.fn_var(n).is_some() || get(n).is_some() {
             return false;
         }
@@ -1253,7 +1255,7 @@ impl<'a> Elab<'a> {
             false
         } else if var_index(n).is_some() {
             resolve(n).is_none() || number_var
-        } else if ["inf", "def", "extern", "case", "type"].contains(&n) {
+        } else if ["def", "extern", "case", "type"].contains(&n) {
             true
         } else if !self.unknown(n) {
             false
@@ -1273,7 +1275,7 @@ impl<'a> Elab<'a> {
             return Err(format!("parameter {n} cannot be assigned"));
         }
         let global = var_index(n);
-        let number = global.is_some_and(|i| super::vars::type_of(i) == Some(Ty::Num));
+        let number = global.is_some_and(|i| super::vars::type_of(i).is_some_and(|t| t.is_num()));
         let shown = global.map_or_else(|| n.to_string(), |i| super::vars::var(i).shown());
         match self.rhs(rhs, number)? {
             Rhs::List(ref p) if let Some(t) = gives_fn(p).filter(|_| matches!(last_step(p), Pipe::Apply(_))) => Err(format!("{} gives {t}, a function value: a variable holds one where its type is written, as in {shown}:{t} = ...", stage(p))),
@@ -1317,7 +1319,7 @@ impl<'a> Elab<'a> {
             self.fill_holes(&e, &ty, want);
             return Ok(e);
         }
-        let number = matches!(want, Ty::Num) || matches!(want, Ty::Opt(e) if **e == Ty::Num);
+        let number = want.inner().is_num();
         Ok(match self.rhs(x, number)? {
             Rhs::Value(p) | Rhs::List(p) => p,
         })
@@ -1342,7 +1344,7 @@ impl<'a> Elab<'a> {
     fn list_var_alone(&self, n: &str) -> bool {
         match self.param(n) {
             Some(i) => self.params[i].ty.as_ref().is_some_and(Ty::is_list),
-            None => !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["inf", "def", "extern", "case", "type"].contains(&n)),
+            None => !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type"].contains(&n)),
         }
     }
 
@@ -1395,7 +1397,7 @@ impl<'a> Elab<'a> {
                 }
                 q
             }
-            false if ty.params_of().1 == &Ty::Text => self.text_value(x)?,
+            false if ty.params_of().1.is_text() => self.text_value(x)?,
             false => self.expr(x)?,
         })
     }
@@ -1545,7 +1547,7 @@ impl<'a> Elab<'a> {
         if k != Choice::VALUE
             && ty.is_pipe()
             && let Some(n) = x.name()
-            && let Some(i) = self.param(n).filter(|i| !matches!(self.params[*i].ty, Some(Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_))))
+            && let Some(i) = self.param(n).filter(|i| !self.params[*i].ty.as_ref().is_some_and(|t| matches!(t, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_)) && !t.is_num_or_text()))
         {
             self.step_param(n)?;
             return Ok(param_var(i, n.into()));
@@ -1565,7 +1567,7 @@ impl<'a> Elab<'a> {
         match k {
             Choice::VALUE => self.value_item(x, ty),
             Choice::STEP if ty.is_expr() => self.expr(x),
-            Choice::STEP if ty.params_of().1 == &Ty::Text => self.text_value(x),
+            Choice::STEP if ty.params_of().1.is_text() => self.text_value(x),
             Choice::STEP => self.inside(|e| e.item_steps(x)),
             _ => self.stage(x),
         }
@@ -1657,7 +1659,7 @@ impl<'a> Elab<'a> {
             self.use_param(n, some_list())?;
             return Ok(name_read(n.into()));
         }
-        if self.param(n).is_none() && !self.value_var(n) && n != "inf" {
+        if self.param(n).is_none() && !self.value_var(n) && super::names::constant(n).is_none() {
             if self.bare_fn(n).is_some_and(|s| self.input || s.last.is_none()) {
                 return self.name_step(n);
             }
@@ -1706,8 +1708,8 @@ impl<'a> Elab<'a> {
             return Ok(p);
         }
         match &x.node {
-            Node::Num(n) => Ok(Pipe::Num(*n)),
-            Node::Str(t) => Ok(Pipe::Text((*t).into())),
+            Node::Num(n) => Ok(Pipe::Lit(Lit::Word(*n))),
+            Node::Str(t) => Ok(Pipe::Lit(Lit::Str((*t).into()))),
             Node::Name(n) => self.name_atom(n),
             Node::Paren(_) => self.inside(|e| e.paren_atom(x)),
             _ => Err(format!("expected an expression, found {}", self.tok(x.at))),
@@ -1716,7 +1718,7 @@ impl<'a> Elab<'a> {
 
     fn name_atom(&mut self, n: &str) -> Result<Pipe, String> {
         if let Some(i) = self.param(n) {
-            self.use_param(n, Ty::Num)?;
+            self.use_param(n, Ty::num())?;
             return Ok(self.param_read(i, n));
         }
         if self.value_var(n) {
@@ -1724,6 +1726,9 @@ impl<'a> Elab<'a> {
         }
         if let Some(t) = self.fn_var(n) {
             return Ok(Pipe::Var(Slot::Local(n.into(), Holds::Fn(t))));
+        }
+        if let Some(l) = super::names::constant(n) {
+            return Ok(Pipe::Lit(l));
         }
         if self.defs.contains_key(n) || get(n).is_some_and(|s| !s.is_op()) {
             return self.name_step(n);
@@ -1754,7 +1759,7 @@ impl<'a> Elab<'a> {
                     self.use_param(k, t.clone())?;
                     let mut c = Items::of(x);
                     let e = self.value_call(f, Some(t), &mut c)?;
-                    if !matches!(&e, Pipe::Apply(a) if a.gives() == Ty::Num) {
+                    if !matches!(&e, Pipe::Apply(a) if a.gives().is_num()) {
                         return Err(format!("{} gives {}, not a number", show(&e), self.stage_ty(&e)));
                     }
                     return Ok(e);
@@ -1774,7 +1779,7 @@ impl<'a> Elab<'a> {
                         let a = match &self.params[i].ty {
                             Some(t) => t.params_of().0.first().map_or(Ty::Any, |a| (*a).clone()),
                             None => {
-                                self.use_param(k, Ty::func(Ty::Var(ELEM), Ty::Num))?;
+                                self.use_param(k, Ty::func(Ty::Var(ELEM), Ty::num()))?;
                                 Ty::Var(ELEM)
                             }
                         };

@@ -9,7 +9,7 @@ use super::value::{Foreign, Obj};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// How the core holds a value: a machine word (`Value::Num`), a text (`Value::Text`), a list of
+/// How the core holds a value: a machine word (`Value::Word`), a text (`Value::Str`), a list of
 /// values (`Value::List`) or an opaque object of the host (`Value::Foreign`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Carrier {
@@ -20,19 +20,14 @@ pub enum Carrier {
 }
 
 impl Carrier {
-    const NAMES: [(Carrier, &'static str, &'static str); 4] = [(Carrier::Word, "word", "num"), (Carrier::Str, "str", "text"), (Carrier::Seq, "seq", "[X]"), (Carrier::Obj, "obj", "")];
+    const NAMES: [(Carrier, &'static str); 4] = [(Carrier::Word, "word"), (Carrier::Str, "str"), (Carrier::Seq, "seq"), (Carrier::Obj, "obj")];
 
     pub fn name(self) -> &'static str {
-        Carrier::NAMES.iter().find(|(c, ..)| *c == self).unwrap().1
-    }
-
-    /// The type of the core that it holds, empty for `Obj`.
-    pub fn core_type(self) -> &'static str {
-        Carrier::NAMES.iter().find(|(c, ..)| *c == self).unwrap().2
+        Carrier::NAMES.iter().find(|(c, _)| *c == self).unwrap().1
     }
 
     pub fn named(n: &str) -> Option<Carrier> {
-        Carrier::NAMES.iter().find(|(_, m, _)| *m == n).map(|(c, ..)| *c)
+        Carrier::NAMES.iter().find(|(_, m)| *m == n).map(|(c, _)| *c)
     }
 }
 
@@ -44,12 +39,12 @@ pub trait Rep: Sized {
     fn into_value(self) -> Value;
 }
 
-/// The number a value of type `num` holds.
+/// The word a value carried as `word` holds.
 #[inline]
 fn word(v: &Value) -> u64 {
     match v {
-        Value::Num(n) => *n,
-        _ => unreachable!("a number, which the check gives"),
+        Value::Word(n) => *n,
+        _ => unreachable!("a word, which the check gives"),
     }
 }
 
@@ -61,7 +56,7 @@ impl Rep for u64 {
     }
     #[inline]
     fn into_value(self) -> Value {
-        Value::Num(self)
+        Value::Word(self)
     }
 }
 
@@ -73,7 +68,7 @@ impl Rep for usize {
     }
     #[inline]
     fn into_value(self) -> Value {
-        Value::Num(self as u64)
+        Value::Word(self as u64)
     }
 }
 
@@ -86,7 +81,7 @@ impl Rep for u32 {
     }
     #[inline]
     fn into_value(self) -> Value {
-        Value::Num(self as u64)
+        Value::Word(self as u64)
     }
 }
 
@@ -99,7 +94,7 @@ impl Rep for bool {
     }
     #[inline]
     fn into_value(self) -> Value {
-        Value::Num(self as u64)
+        Value::Word(self as u64)
     }
 }
 
@@ -108,13 +103,13 @@ impl Rep for Arc<str> {
     #[inline]
     fn from_value(v: &Value) -> Arc<str> {
         match v {
-            Value::Text(t) => t.clone(),
+            Value::Str(t) => t.clone(),
             _ => unreachable!("a text, which the check gives"),
         }
     }
     #[inline]
     fn into_value(self) -> Value {
-        Value::Text(self)
+        Value::Str(self)
     }
 }
 
@@ -124,7 +119,7 @@ impl Rep for String {
         str::from_ref(v).to_string()
     }
     fn into_value(self) -> Value {
-        Value::Text(self.into())
+        Value::Str(self.into())
     }
 }
 
@@ -171,7 +166,7 @@ impl RepRef for str {
     #[inline]
     fn from_ref(v: &Value) -> &str {
         match v {
-            Value::Text(t) => t,
+            Value::Str(t) => t,
             _ => unreachable!("a text, which the check gives"),
         }
     }

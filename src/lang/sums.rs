@@ -172,9 +172,6 @@ pub(crate) fn item(item: &str, defs: &Defs) -> Result<Vec<Arc<super::traits::Imp
     if super::types::Elem::named(&name).is_some() {
         return Err(format!("type {name} is a foreign type"));
     }
-    if ["num", "text"].contains(&name.as_str()) {
-        return Err(format!("type {name} is a type of the language"));
-    }
     if super::names::with(|s| s.aliases.contains_key(&super::names::full(&own, &name))) {
         return Err(format!("type {name} is defined twice in module {own}"));
     }

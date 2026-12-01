@@ -336,8 +336,8 @@ fn memoized_rewrites_do_not_depend_on_earlier_settings() {
                 let t = random_term_in(&mut r, depth, &VARS[..4]);
                 let shared = Ctx::new(w);
                 let narrow = crate::lang::vars::in_scope(|| {
-                    crate::lang::vars::bind(crate::lang::vars::position("mba.semi_leaves").unwrap(), crate::lang::Value::Num(2));
-                    crate::lang::vars::bind(crate::lang::vars::position("mba.relate_leaves").unwrap(), crate::lang::Value::Num(2));
+                    crate::lang::vars::bind(crate::lang::vars::position("mba.semi_leaves").unwrap(), crate::lang::Value::Word(2));
+                    crate::lang::vars::bind(crate::lang::vars::position("mba.relate_leaves").unwrap(), crate::lang::Value::Word(2));
                     (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key()))
                 });
                 crate::passes::with_vars(&[("use_clustered", 0), ("use_wide_blocks", 0)], || (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key())));

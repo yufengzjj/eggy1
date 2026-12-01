@@ -1,6 +1,7 @@
 //! The checks of the pipelines a run may use (`Compiled::check`): local variables read before
 //! they are bound; and what a pipeline uses, which the warnings read too.
 
+use super::ast::Lit;
 use super::ast::{Fun, Holds, Pipe, Slot, show};
 use super::defs::{Call, expand};
 use super::program::Compiled;
@@ -193,7 +194,7 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
             }
         },
         Pipe::Choice(c) => c.readings.iter().flatten().for_each(|q| globals_read(q, defs, read, bound, seen)),
-        Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) => {}
+        Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => {}
     }
 }
 
@@ -434,7 +435,7 @@ impl Uses {
             "filter" => self.arg(|u| u.expr(&args[0])),
             "print" => args.iter().for_each(|a| match a {
                 Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
-                Pipe::Name(_) | Pipe::Text(_) => {}
+                Pipe::Name(_) | Pipe::Lit(Lit::Str(_)) => {}
                 s if super::flow::is_list_step(s) => self.arg(|u| u.walk(s)),
                 e => self.arg(|u| u.expr(e)),
             }),
@@ -658,7 +659,7 @@ pub(crate) fn reads_beside(args: &[Pipe], params: &[super::types::Param]) -> boo
 fn uses_input(p: &Pipe) -> bool {
     match p {
         Pipe::Name(n) => n == super::ast::INPUT,
-        Pipe::Num(_) | Pipe::Text(_) | Pipe::FnValue(_) => false,
+        Pipe::Lit(_) | Pipe::FnValue(_) => false,
         Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Value)) => false,
         Pipe::Tuple(ps) => ps.iter().any(|(q, t)| !t.is_function() && uses_input(q)),
         Pipe::Index(t, _) | Pipe::Unpack(_, t) => uses_input(t),
@@ -688,7 +689,7 @@ fn uses_input(p: &Pipe) -> bool {
         Pipe::App(Fun::Def(c), args) => match args.get(c.def.params.len()) {
             Some(q) => uses_input(q),
             None if args.len() < c.def.params.len() => true,
-            None => c.def.step() || c.def.implicit().is_some() || args.iter().zip(c.params().iter()).any(|(a, q)| q.ty == super::types::Ty::Num && uses_input(a)),
+            None => c.def.step() || c.def.implicit().is_some() || args.iter().zip(c.params().iter()).any(|(a, q)| q.ty.is_num() && uses_input(a)),
         },
         _ => true,
     }
@@ -711,7 +712,7 @@ pub(crate) fn pure_body(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> 
 fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*const super::defs::Def>, run: bool) -> bool {
     let all = |ps: &[Pipe], seen: &mut Vec<_>| ps.iter().all(|q| pure_in(q, defs, seen, run));
     match e {
-        Pipe::Num(_) | Pipe::Text(_) | Pipe::Name(_) => true,
+        Pipe::Lit(_) | Pipe::Name(_) => true,
         Pipe::Var(Slot::Global(i)) => super::vars::kind(*i) != super::vars::VarKind::Deadline,
         Pipe::Var(Slot::Local(_, Holds::Value) | Slot::Param(..)) => true,
         Pipe::Var(_) => false,
@@ -756,7 +757,7 @@ pub(crate) fn reusable(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> b
 fn reads_run(e: &Pipe, params: bool) -> bool {
     let any = |ps: &[Pipe]| ps.iter().any(|q| reads_run(q, params));
     match e {
-        Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(Slot::Global(_)) => false,
+        Pipe::Lit(_) | Pipe::Var(Slot::Global(_)) => false,
         Pipe::Var(Slot::Param(..)) => !params,
         Pipe::Var(_) | Pipe::Name(_) => true,
         Pipe::Tuple(ps) => ps.iter().any(|(q, _)| reads_run(q, params)),

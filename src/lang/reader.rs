@@ -120,13 +120,19 @@ pub(crate) fn extern_item(toks: &[Tok]) -> Result<Extern, String> {
     Reader { toks, at: 0 }.extern_item()
 }
 
-/// The `foreign` item `toks` hold, `(foreign NAME CARRIER)` or
-/// `(foreign (NAME PARAM ...) CARRIER)`: the type's name, its parameters and its carrier.
-pub(crate) fn foreign_item(toks: &[Tok]) -> Result<(String, Vec<String>, String), String> {
+/// The `foreign` item `toks` hold, `(foreign [@ATTR ...] NAME CARRIER)` or
+/// `(foreign [@ATTR ...] (NAME PARAM ...) CARRIER)`: its attributes, the type's name, its
+/// parameters and its carrier.
+pub(crate) fn foreign_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<String>, String), String> {
     let mut r = Reader { toks, at: 0 };
-    let bad = |r: &Reader| format!("expected (foreign NAME CARRIER) or (foreign (NAME PARAM ...) CARRIER), found {}", r.found());
+    let bad = |r: &Reader| format!("expected (foreign [@ATTR ...] NAME CARRIER) or (foreign [@ATTR ...] (NAME PARAM ...) CARRIER), found {}", r.found());
     if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "foreign") {
         return Err(bad(&r));
+    }
+    let mut attrs = Vec::new();
+    while r.peek() == Some(&Tok::At) {
+        r.at += 1;
+        attrs.push(r.name("an attribute after @")?);
     }
     let (name, params) = match r.peek() {
         Some(Tok::Open) => {
@@ -148,7 +154,7 @@ pub(crate) fn foreign_item(toks: &[Tok]) -> Result<(String, Vec<String>, String)
     let carrier = r.name(&format!("a carrier after (foreign {name} ...)"))?;
     r.expect(Tok::Close, &format!(") after the carrier of {name}"))?;
     r.end()?;
-    Ok((name, params, carrier))
+    Ok((attrs, name, params, carrier))
 }
 
 /// The head of the definition item `item` lexed as `toks`, and the position of the token after it.
@@ -654,7 +660,7 @@ impl<'t> Reader<'t> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lang::ast::{Fun, Head as Applied, Pipe, Slot, is_input};
+    use crate::lang::ast::{Fun, Head as Applied, Lit, Pipe, Slot, is_input};
     use crate::lang::lexer::lex;
     use crate::lang::source::{Program, items_of, top_assignment};
     use crate::lang::vars::var;
@@ -707,7 +713,7 @@ mod tests {
     fn item(x: &Syn) -> Shape {
         match &x.node {
             Node::Num(_) => leaf("N"),
-            Node::Name("inf") => leaf("N"),
+            Node::Name(n) if crate::lang::names::constant(n).is_some() => leaf("N"),
             Node::Str(_) => leaf("S"),
             Node::Name(n) => leaf(&full_name(n)),
             Node::Not(_) | Node::Op(..) | Node::And(_) | Node::Or(_) => leaf("E"),
@@ -751,8 +757,8 @@ mod tests {
     fn built(p: &Pipe) -> Shape {
         let applied = |f: &str, args: &[Pipe]| call(std::iter::once(leaf(f)).chain(args.iter().map(built)).collect());
         match p {
-            Pipe::Num(_) => leaf("N"),
-            Pipe::Text(_) => leaf("S"),
+            Pipe::Lit(Lit::Word(_)) => leaf("N"),
+            Pipe::Lit(Lit::Str(_)) => leaf("S"),
             Pipe::Name(n) => leaf(n),
             Pipe::Var(s) => leaf(&slot(s)),
             Pipe::App(Fun::Op(..), _) => leaf("E"),

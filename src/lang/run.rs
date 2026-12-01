@@ -42,8 +42,8 @@ impl Top {
             p if super::ast::gives_text(p) => Gives::Text,
             p if super::ast::gives_tuple(p) => Gives::Tuple,
             p @ Pipe::Index(..) => match super::ast::value_ty(p) {
-                Some(super::types::Ty::Num) => Gives::Num,
-                Some(super::types::Ty::Text) => Gives::Text,
+                Some(t) if t.is_num() => Gives::Num,
+                Some(t) if t.is_text() => Gives::Text,
                 _ => Gives::List,
             },
             p if step_kind(p) == StepKind::Value => Gives::Num,

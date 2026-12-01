@@ -13,12 +13,59 @@ pub struct ForeignType {
     pub carrier: Carrier,
     pub module: &'static str,
     pub doc: String,
+    /// The literals it is the type of (`@integers`, `@strings`).
+    pub literal: Option<Literal>,
+}
+
+/// The literals a foreign type declares itself the type of: `@integers` (`3`, carried as
+/// `word`) or `@strings` (`"abc"`, carried as `str`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Literal {
+    Integers,
+    Strings,
+}
+
+impl Literal {
+    const ALL: [(Literal, &'static str, Carrier); 2] = [(Literal::Integers, "integers", Carrier::Word), (Literal::Strings, "strings", Carrier::Str)];
+
+    pub fn name(self) -> &'static str {
+        Literal::ALL.iter().find(|(l, ..)| *l == self).unwrap().1
+    }
+
+    /// The carrier its values have.
+    pub fn carrier(self) -> Carrier {
+        Literal::ALL.iter().find(|(l, ..)| *l == self).unwrap().2
+    }
+
+    fn named(n: &str) -> Option<Literal> {
+        Literal::ALL.iter().find(|(_, m, _)| *m == n).map(|(l, ..)| *l)
+    }
+
+    /// The literals whose values a carrier holds.
+    pub fn of(c: Carrier) -> Option<Literal> {
+        Literal::ALL.iter().find(|(.., k)| *k == c).map(|(l, ..)| *l)
+    }
+
+    /// The type of these literals, which a registered source declares.
+    pub fn ty(self) -> Option<&'static Ty> {
+        static TYS: LazyLock<Vec<(Literal, Ty)>> = LazyLock::new(|| {
+            (0..foreign_types().len()).filter_map(|i| foreign_types()[i].literal.map(|l| (l, Ty::Foreign(Elem(i as u8), no_args())))).collect()
+        });
+        TYS.iter().find(|(l, _)| *l == self).map(|(_, t)| t)
+    }
+}
+
+/// The arguments of a foreign type without parameters, one allocation shared by all.
+pub(crate) fn no_args() -> Arc<[Ty]> {
+    static NONE: LazyLock<Arc<[Ty]>> = LazyLock::new(|| Arc::new([]));
+    NONE.clone()
 }
 
 impl ForeignType {
     /// The item that declares it.
     pub fn decl(&self) -> String {
-        format!("(foreign {} {})", self.written(), self.carrier.name())
+        let attr = self.literal.map_or_else(String::new, |l| format!("@{} ", l.name()));
+        format!("(foreign {attr}{} {})", self.written(), self.carrier.name())
     }
 
     /// `NAME`, or `(NAME PARAM ...)`.
@@ -47,21 +94,40 @@ pub fn foreign_types() -> &'static [ForeignType] {
     &ALL
 }
 
-fn foreign_type(item: &str, module: &'static str, doc: Option<String>, before: &[ForeignType]) -> Result<ForeignType, String> {
-    let (name, params, carrier) = super::reader::foreign_item(&super::lexer::lex(item)?)?;
+/// The foreign type the item `item` of the source of `module` declares, after the types
+/// `before`.
+pub(crate) fn foreign_type(item: &str, module: &'static str, doc: Option<String>, before: &[ForeignType]) -> Result<ForeignType, String> {
+    let (attrs, name, params, carrier) = super::reader::foreign_item(&super::lexer::lex(item)?)?;
     let doc = doc.ok_or_else(|| format!("{name} has no description: write one comment line right before it"))?;
-    if Ty::WORDS.iter().any(|(w, _)| *w == name) || before.iter().any(|t| t.name == name) {
+    if before.iter().any(|t| t.name == name) {
         return Err(format!("type {name} is declared twice"));
     }
     if let Some(p) = params.iter().enumerate().find(|(i, p)| !(p.len() == 1 && p.as_bytes()[0].is_ascii_lowercase()) || params[..*i].contains(p)).map(|(_, p)| p) {
         return Err(format!("{name}: the parameters of a type are distinct letters, as in (table k v), not {p}"));
     }
     let carrier = match Carrier::named(&carrier) {
-        Some(Carrier::Obj) => Carrier::Obj,
-        Some(c) => return Err(format!("{name}: a foreign type is carried as obj; {} carries the core's {}", c.name(), c.core_type())),
-        None => return Err(format!("{name}: unknown carrier {carrier}; carriers: word str seq obj")),
+        Some(Carrier::Seq) => return Err(format!("{name}: a foreign type is carried as word, str or obj; seq carries the lists of the core")),
+        Some(c) => c,
+        None => return Err(format!("{name}: unknown carrier {carrier}; carriers: word str obj")),
     };
-    Ok(ForeignType { name, params, carrier, module, doc })
+    let mut literal = None;
+    for a in &attrs {
+        let Some(l) = Literal::named(a) else { return Err(format!("{name}: unknown attribute @{a}; known: @integers @strings")) };
+        if let Some(k) = literal {
+            return Err(format!("{name}: a type is the type of one kind of literal; found @{} and @{a}", Literal::name(k)));
+        }
+        if let Some(o) = before.iter().find(|t| t.literal == Some(l)) {
+            return Err(format!("@{a} is declared on {} and on {name}: one type has it", o.name));
+        }
+        if carrier != l.carrier() {
+            return Err(format!("{name}: @{a} needs the carrier {}; found {}", l.carrier().name(), carrier.name()));
+        }
+        if !params.is_empty() {
+            return Err(format!("{name}: @{a} is on a type without parameters"));
+        }
+        literal = Some(l);
+    }
+    Ok(ForeignType { name, params, carrier, module, doc, literal })
 }
 
 /// A foreign type, by its place in `foreign_types`.
@@ -86,9 +152,6 @@ impl Elem {
 /// A parameter or result type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
-    Num,
-    /// A string literal `"..."`.
-    Text,
     /// A value only formatted (`print`): any value.
     Any,
     /// A value of a type a library registers (`term`), with its type arguments
@@ -165,12 +228,45 @@ impl Sum {
 }
 
 impl Ty {
-    const WORDS: [(&'static str, Ty); 2] = [("num", Ty::Num), ("text", Ty::Text)];
-
     /// The host's element type, `term`.
     pub fn term() -> Ty {
-        static TERM: LazyLock<Ty> = LazyLock::new(|| Ty::Foreign(Elem::named("term").expect("the host registers term"), Arc::new([])));
+        static TERM: LazyLock<Ty> = LazyLock::new(|| Ty::Foreign(Elem::named("term").expect("the host registers term"), no_args()));
         TERM.clone()
+    }
+
+    /// std's `num`, which the reading and evaluation still single out (`is_num`).
+    pub fn num() -> Ty {
+        Ty::num_ref().clone()
+    }
+
+    pub fn num_ref() -> &'static Ty {
+        static NUM: LazyLock<Ty> = LazyLock::new(|| Ty::Foreign(Elem::named("num").expect("std declares num"), no_args()));
+        &NUM
+    }
+
+    /// std's `text` (`is_text`).
+    pub fn text() -> Ty {
+        Ty::text_ref().clone()
+    }
+
+    pub fn text_ref() -> &'static Ty {
+        static TEXT: LazyLock<Ty> = LazyLock::new(|| Ty::Foreign(Elem::named("text").expect("std declares text"), no_args()));
+        &TEXT
+    }
+
+    #[inline]
+    pub fn is_num(&self) -> bool {
+        matches!((self, Ty::num_ref()), (Ty::Foreign(e, _), Ty::Foreign(n, _)) if e == n)
+    }
+
+    #[inline]
+    pub fn is_text(&self) -> bool {
+        matches!((self, Ty::text_ref()), (Ty::Foreign(e, _), Ty::Foreign(n, _)) if e == n)
+    }
+
+    /// Whether it is std's `num` or `text`, which `is_element` and `is_value` leave out.
+    pub(crate) fn is_num_or_text(&self) -> bool {
+        self.is_num() || self.is_text()
     }
 
     pub fn list(t: Ty) -> Ty {
@@ -204,7 +300,7 @@ impl Ty {
 
     /// Whether it is a value one element stands for: a foreign value, `X?`, or a variable.
     pub fn is_element(&self) -> bool {
-        matches!(self, Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
+        matches!(self, Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_)) && !self.is_num_or_text()
     }
 
     /// The type of the elements of a list type.
@@ -224,16 +320,15 @@ impl Ty {
     /// the call, or a function of the input that gives a number (`a->num`, `[term]->num`).
     pub fn is_expr(&self) -> bool {
         match self {
-            Ty::Num => true,
-            Ty::Fn(a, b) => a.is_argument() && **b == Ty::Num,
-            _ => false,
+            Ty::Fn(a, b) => a.is_argument() && b.is_num(),
+            t => t.is_num(),
         }
     }
 
     /// Whether an argument of this type is written as a step: a function that gives no number
     /// and no text.
     pub fn is_step(&self) -> bool {
-        matches!(self, Ty::Fn(_, b) if !matches!(**b, Ty::Num | Ty::Text))
+        matches!(self, Ty::Fn(_, b) if !b.is_num_or_text())
     }
 
     /// The type of the value of an `X?`, `X`; else the type itself.
@@ -247,7 +342,7 @@ impl Ty {
     /// Whether a value of this type is one a step gives or takes: no function, `any` or
     /// nothing.
     pub(crate) fn is_value(&self) -> bool {
-        matches!(self, Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
+        matches!(self, Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_)) && !self.is_num_or_text()
     }
 
     /// Whether this is a function value's type: its parameters and its result values, the
@@ -384,6 +479,7 @@ impl Ty {
             Ty::Returned(t) => Ty::Returned(Arc::new(t.walk(depth, f))),
             Ty::Fn(a, b) => Ty::func(a.walk(depth, f), b.walk(depth, f)),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.walk(depth, f)).collect()),
+            Ty::Foreign(_, ts) if ts.is_empty() => self.clone(),
             Ty::Foreign(e, ts) => Ty::Foreign(*e, ts.iter().map(|t| t.walk(depth, f)).collect()),
             Ty::Sum(s) => Ty::Sum(Arc::new(s.map(&mut |t, _| t.walk(depth, f)))),
             Ty::Rec(s) => Ty::Rec(Arc::new(s.map(&mut |t, hint| t.walk(if hint { depth } else { depth + 1 }, f)))),
@@ -500,7 +596,6 @@ impl Ty {
             Ty::Opt(e) => format!("{}?", e.shown(names)),
             Ty::Var(k) => name(*k, names),
             Ty::Any => "any".into(),
-            t => Ty::WORDS.iter().find(|(_, w)| w == t).unwrap().0.to_string(),
         }
     }
 }
@@ -509,7 +604,7 @@ impl Ty {
 pub(crate) fn known_types() -> String {
     let mut foreign: Vec<String> = foreign_types().iter().map(ForeignType::written).collect();
     foreign.extend(super::names::with(|s| s.seen_aliases()));
-    format!("num text {}, [X], X?, (A, B) and A->B", foreign.join(" "))
+    format!("{}, [X], X?, (A, B) and A->B", foreign.join(" "))
 }
 
 /// The letter of the `i`-th type variable of a signature: `a`, `b`, ...
@@ -683,7 +778,7 @@ impl<'s> TypeReader<'s, '_> {
             _ => None,
         };
         let var = letter.is_some_and(|c| self.vars.as_ref().is_some_and(|v| v.contains(&c) || self.this.is_none()));
-        if w.is_empty() || var || Ty::WORDS.iter().any(|(n, _)| *n == w) {
+        if w.is_empty() || var {
             return Ok(None);
         }
         if let Some((this, n)) = self.this
@@ -771,13 +866,10 @@ impl<'s> TypeReader<'s, '_> {
                 n => format!("{} has {n} type parameters, as in {}; found {found}", t.name, t.written()),
             });
         }
-        Ok(Ty::Foreign(e, args.into()))
+        Ok(Ty::Foreign(e, if args.is_empty() { no_args() } else { args.into() }))
     }
 
     fn word(&mut self, w: &str) -> Result<Ty, String> {
-        if let Some((_, t)) = Ty::WORDS.iter().find(|(n, _)| *n == w) {
-            return Ok(t.clone());
-        }
         let mut cs = w.chars();
         if let (Some(c), None, Some(vars)) = (cs.next(), cs.next(), self.vars.as_mut())
             && c.is_ascii_lowercase()
@@ -887,7 +979,7 @@ impl Sig {
 
     /// Whether it gives a number, so belongs in expressions, not steps.
     pub fn is_number(&self) -> bool {
-        self.result == Ty::Num
+        self.result.is_num()
     }
 
     /// Whether it gives a value of a type variable, which the check gives at each call: it
@@ -898,7 +990,7 @@ impl Sig {
 
     /// Whether it gives a text, so ends a top-level statement or is the input of `parse`.
     pub fn is_text(&self) -> bool {
-        self.result == Ty::Text
+        self.result.is_text()
     }
 
     /// The parameter an argument at position `i` of a call is for: the last one for the
@@ -1037,11 +1129,11 @@ mod tests {
             assert_eq!(Ty::parse(shown).unwrap(), t, "{s}");
         }
         let curried = Ty::parse("term->[term]->num").unwrap();
-        assert_eq!(curried, Ty::func(Ty::term(), Ty::func(Ty::list(Ty::term()), Ty::Num)));
+        assert_eq!(curried, Ty::func(Ty::term(), Ty::func(Ty::list(Ty::term()), Ty::num())));
         let returned = Ty::parse("num->(num->num)").unwrap();
         assert_ne!(returned, Ty::parse("num->num->num").unwrap());
-        assert_eq!(returned.params_of(), (vec![&Ty::Num], &Ty::parse("num->num").unwrap()));
-        assert_eq!(Ty::function(&[Ty::Num], Ty::parse("num->num").unwrap()), returned);
+        assert_eq!(returned.params_of(), (vec![&Ty::num()], &Ty::parse("num->num").unwrap()));
+        assert_eq!(Ty::function(&[Ty::num()], Ty::parse("num->num").unwrap()), returned);
         assert!(Ty::parse("[term]->[term]").unwrap().is_pipe() && Ty::parse("pipe").is_err() && Ty::parse("term->num").unwrap().is_expr() && !Ty::parse("term->term").unwrap().is_expr());
         for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num text term counter proof_lims tfunc_lims "), ("any", "unknown type any"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("term??", "term?? is written term?"), ("(num, [term]", "unknown type (num, [term]"), ("(num, int)", "unknown type int")] {
             let e = Ty::parse(bad).unwrap_err();

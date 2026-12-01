@@ -3,9 +3,10 @@
 
 use super::builtins::Operator;
 use super::defs::Call;
+use super::eval::Value;
 use super::lexer::quoted;
 use super::types::{Param, Ty};
-use super::vars::{INF, var};
+use super::vars::var;
 use std::fmt;
 
 /// A term of the pipeline language (`crate::lang`): a step, which maps a list of
@@ -15,12 +16,12 @@ use std::fmt;
 /// operators too) or defined, is applied by an `App`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pipe {
-    /// A number; `INF` is `inf`.
-    Num(u64),
+    /// A literal of the type declared `@integers` or `@strings`, a string with its escapes
+    /// read; also the value of a call of a `@pure` function without parameters, computed before
+    /// the run (`builtins::constant`), and an argument evaluated in a run.
+    Lit(Lit),
     /// The list variable a built-in binds or reads (`(label t)`).
     Name(String),
-    /// A string literal (`text`), its escapes read.
-    Text(std::sync::Arc<str>),
     /// A read of a variable or parameter.
     Var(Slot),
     /// A function applied to its arguments in the order of its parameters; for a function
@@ -55,6 +56,31 @@ pub enum Pipe {
     /// argument of a function of the group read together, or the steps after a call of one
     /// (`Choice`). Only the check sees it: the reading it picks takes its place before the run.
     Choice(std::sync::Arc<Choice>),
+}
+
+/// A literal: an integer, carried as a word, or a string, carried as a text.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lit {
+    Word(u64),
+    Str(std::sync::Arc<str>),
+}
+
+impl Lit {
+    pub fn value(&self) -> Value {
+        match self {
+            Lit::Word(n) => Value::Word(*n),
+            Lit::Str(t) => Value::Str(t.clone()),
+        }
+    }
+
+    /// The literal that holds `v`, where its carrier is a word or a text; else `v`.
+    pub fn of(v: Value) -> Result<Lit, Value> {
+        match v {
+            Value::Word(n) => Ok(Lit::Word(n)),
+            Value::Str(t) => Ok(Lit::Str(t)),
+            v => Err(v),
+        }
+    }
 }
 
 /// The readings of one item, the check picking one by a type (`On`): each read as the item
@@ -598,7 +624,7 @@ impl Pipe {
                 Head::Value(h, args) => {
                     f(h);
                     for (q, t) in args {
-                        match t.is_expr() || matches!(t, Ty::Num) {
+                        match t.is_expr() {
                             true => q.each_in_expr(f),
                             false => f(q),
                         }
@@ -606,7 +632,7 @@ impl Pipe {
                 }
             },
             Pipe::Choice(c) => c.readings.iter().flatten().for_each(f),
-            Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) | Pipe::FnValue(_) => {}
+            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::FnValue(_) => {}
         }
     }
 
@@ -650,7 +676,7 @@ pub(crate) fn value_name(p: &Pipe) -> Option<String> {
 pub fn starts_with_value(p: &Pipe) -> bool {
     match p {
         p if value_name(p).is_some() => true,
-        Pipe::Text(_) | Pipe::Num(_) | Pipe::Var(Slot::Global(_)) => true,
+        Pipe::Lit(_) | Pipe::Var(Slot::Global(_)) => true,
         Pipe::Index(t, _) => starts_with_value(t),
         Pipe::Seq(ps) => ps.first().is_some_and(starts_with_value),
         Pipe::App(Fun::Def(c), args) if c.def.step() && args.len() > c.def.sig.params.len() => starts_with_value(&args[c.def.sig.params.len()]) && !super::check::reads_beside(&args[..c.def.sig.params.len()], &c.def.sig.params),
@@ -716,13 +742,13 @@ pub(crate) fn no_value_of(p: &Pipe) -> Option<String> {
 /// one, or steps that end in one. A parameter's type is known only in its function's body.
 pub fn gives_text(p: &Pipe) -> bool {
     match p {
-        Pipe::Text(_) => true,
-        Pipe::Var(Slot::Local(_, Holds::Fn(t))) => t.params_of().1 == &Ty::Text,
+        Pipe::Lit(Lit::Str(_)) => true,
+        Pipe::Var(Slot::Local(_, Holds::Fn(t))) => t.params_of().1.is_text(),
         Pipe::App(Fun::Builtin(b), _) => b.sig.is_text(),
-        Pipe::App(Fun::Def(c), _) => c.def.value.is_some() && *c.def.result().inner() == Ty::Text,
+        Pipe::App(Fun::Def(c), _) => c.def.value.is_some() && c.def.result().inner().is_text(),
         Pipe::Seq(ps) => ps.iter().rev().find(|q| !passes_on(q)).is_some_and(gives_text),
-        Pipe::Index(..) => value_ty(p) == Some(Ty::Text),
-        Pipe::Apply(a) => a.gives() == Ty::Text,
+        Pipe::Index(..) => value_ty(p).is_some_and(|t| t.is_text()),
+        Pipe::Apply(a) => a.gives().is_text(),
         _ => false,
     }
 }
@@ -741,8 +767,7 @@ pub fn show_assigned(e: &Pipe) -> String {
 /// 4, `+ -` 5, `* /` 6, the rest 7.
 pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
     let (s, prec) = match e {
-        Pipe::Num(INF) => ("inf".into(), 7),
-        Pipe::Num(n) => (n.to_string(), 7),
+        Pipe::Lit(l @ Lit::Word(_)) => (super::builtins::literal_text(l), 7),
         _ if op_of(e).is_some() => {
             let (o, args) = op_of(e).unwrap();
             let all = |need: u8, sep: &str| args.iter().map(|c| show_expr(c, need)).collect::<Vec<_>>().join(sep);
@@ -873,7 +898,7 @@ pub fn show(p: &Pipe) -> String {
     let stages = |ps: &[Pipe]| ps.iter().map(stage).collect::<Vec<_>>();
     match p {
         Pipe::App(Fun::Builtin(b), args) if let Some(c) = super::sums::cases(b) => super::sums::shown(c, args, &stage),
-        Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(&b.shown(), &args.iter().map(|a| if let Pipe::Text(t) = a { quoted(t) } else { show_expr(a, 7) }).collect::<Vec<_>>()),
+        Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(&b.shown(), &args.iter().map(|a| if let Pipe::Lit(Lit::Str(t)) = a { quoted(t) } else { show_expr(a, 7) }).collect::<Vec<_>>()),
         Pipe::App(Fun::Builtin(b), args) if !b.sig.is_number() => {
             let shown: Vec<String> = args.iter().enumerate().map(|(i, a)| if b.sig.param(i).is_some_and(|p| p.ty.is_step()) { arg_stage(a) } else { show_fixed(a) }).collect();
             if shown.is_empty() { b.shown() } else { form(&b.shown(), &shown) }
@@ -908,7 +933,7 @@ pub fn show(p: &Pipe) -> String {
         }
         Pipe::Var(Slot::Param(_, n, _) | Slot::Local(n, _)) | Pipe::Name(n) => written(n).into(),
         Pipe::Var(Slot::Given(k)) => format!("#{k}"),
-        Pipe::Text(t) => quoted(t),
+        Pipe::Lit(Lit::Str(t)) => quoted(t),
         Pipe::Bind(Slot::Local(n, Holds::Value), q) => format!("{} = {}", written(n), bound(q, show(q))),
         Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) if t.is_step() => format!("{n}:{t} = {}", stage(q)),
         Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) => format!("{n}:{t} = {}", show_assigned(q)),
@@ -921,7 +946,7 @@ pub fn show(p: &Pipe) -> String {
 /// The argument `q` of type `t` of a function value.
 fn show_value_arg(q: &Pipe, t: &Ty) -> String {
     match (t, q) {
-        (Ty::Num | Ty::Text, q) => show_arg(q),
+        (t, q) if t.is_num_or_text() => show_arg(q),
         (_, Pipe::Var(Slot::Local(n, _))) => n.clone(),
         (_, q) => stage(q),
     }
@@ -999,7 +1024,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
         }
         Pipe::App(Fun::Def(c), args) if !args.is_empty() && args.len() <= c.def.params.len() => {
             let params = &*c.params();
-            let names = params.iter().take_while(|p| matches!(p.ty, Ty::Text | Ty::Num)).count();
+            let names = params.iter().take_while(|p| p.ty.is_num_or_text()).count();
             let pipes: Vec<&Pipe> = args.iter().zip(params).skip(names).filter(|(_, p)| p.ty.is_step()).map(|(q, _)| q).collect();
             if names + pipes.len() < args.len() {
                 return one;

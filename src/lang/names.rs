@@ -400,6 +400,11 @@ pub fn get(w: &str) -> Option<&'static super::types::Sig> {
     super::builtins::get(&resolve(w)?)
 }
 
+/// The literal a call of the built-in function `w` names is folded to (`builtins::constant`).
+pub fn constant(w: &str) -> Option<super::ast::Lit> {
+    super::builtins::constant(super::builtins::builtin(&resolve(w)?)?)
+}
+
 /// The step a built-in function `w` names called without arguments is.
 pub fn step(w: &str) -> Option<super::ast::Pipe> {
     super::builtins::resolve(&resolve(w)?)

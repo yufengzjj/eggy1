@@ -48,7 +48,7 @@ fn main() {
         eprint!("{}", eggy1::stats::report(&eggy1::stats::take()));
     }
     match result {
-        Ok(lang::Ran { value: Some(lang::Value::Text(v)), .. }) => println!("\n{v}"),
+        Ok(lang::Ran { value: Some(lang::Value::Str(v)), .. }) => println!("\n{v}"),
         Ok(_) => {
             eprintln!("error: the program gave no text");
             std::process::exit(1)

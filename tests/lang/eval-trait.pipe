@@ -84,7 +84,7 @@ f:num->num = size_of
 (import "imports/sized.pipe")
 (impl (sized text) (def (size_of x) 3))
 
-# expect error: (impl (sized text)) is written in module program; an impl is written in the module of sized (sized) or of text (the language)
+# expect error: (impl (sized text)) is written in module program; an impl is written in the module of sized (sized) or of text (io)
 
 # ---
 # One impl for a type among the modules read: two aliases of one structure are one type.

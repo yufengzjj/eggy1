@@ -32,7 +32,7 @@ pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
         return Some(imp.clone());
     }
     if name.starts_with("(show ") && name.ends_with(").show") {
-        return Some(Impl::native(|_, _, x, _| Ok(Value::Text(crate::lang::builtins::shown(x.get()).into()))));
+        return Some(Impl::native(|_, _, x, _| Ok(Value::Str(crate::lang::builtins::shown(x.get()).into()))));
     }
     if let Some((_, f)) = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == name) {
         let alt = sig.result.is_opt().then(|| linear_mba::ALTERNATIVES.iter().find(|(a, _)| *a == name).map_or(0, |(_, bit)| *bit));
@@ -84,7 +84,7 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("reprint", Impl::of(reprint)),
         ("settle", Impl::owned(settle)),
         ("parse", Impl::of(parse_text)),
-        ("(eq term).==", Impl::native(|_, vs, y, _| Ok(Value::Num(vs[0].same(y.get()) as u64)))),
+        ("(eq term).==", Impl::native(|_, vs, y, _| Ok(Value::Word(vs[0].same(y.get()) as u64)))),
         ("new_counter", Impl::of(Counter::new)),
         ("counter", Impl::of(Counter::within)),
         ("left", Impl::of(Counter::left)),
@@ -611,18 +611,18 @@ impl<'a> Subs<'a> {
             *s = Some(Sub::new(a, lex, passes));
         }
         let mut nums = [usize::MAX; 2];
-        for (s, i) in nums.iter_mut().zip(sig.params.iter().enumerate().filter(|(_, p)| matches!(p.ty, Ty::Num | Ty::Tuple(_))).map(|(i, _)| i)) {
+        for (s, i) in nums.iter_mut().zip(sig.params.iter().enumerate().filter(|(_, p)| p.ty.is_num() || matches!(p.ty, Ty::Tuple(_))).map(|(i, _)| i)) {
             *s = i;
         }
         let mut foreign = [("", usize::MAX); 2];
         let fs = sig.params.iter().enumerate().filter_map(|(i, p)| match &p.ty {
-            Ty::Foreign(e, _) => Some((e.name(), i)),
+            Ty::Foreign(e, _) if !p.ty.is_num_or_text() => Some((e.name(), i)),
             _ => None,
         });
         for (s, f) in foreign.iter_mut().zip(fs) {
             *s = f;
         }
-        let named = sig.params.first().is_some_and(|p| p.ty == Ty::Text);
+        let named = sig.params.first().is_some_and(|p| p.ty.is_text());
         Subs { name: sig.name.as_str(), named, subs, nums, foreign }
     }
 

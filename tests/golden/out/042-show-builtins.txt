@@ -43,6 +43,10 @@ eggy1 --show-builtins
 (tuple.index i t)
 
 # --- module num (the language, which every program opens)
+# Non-negative integers and inf, greater than all of them; the type of integer literals.
+(foreign @integers num word)
+# The number greater than every other, which arithmetic takes as +infinity.
+(extern @pure (num.inf) num)
 # a plus b.
 (extern (num.+ a:num b:num) num)
 # a minus b, at least 0.
@@ -73,6 +77,8 @@ eggy1 --show-builtins
 # a rule: a tuple has eq where the type of each position has it, compared position by position
 
 # --- module io (the language, which every program opens)
+# Texts; the type of the string literals.
+(foreign @strings text str)
 # The values x written to stderr, each by its show, separated by spaces.
 (extern (io.print x:a...) where a: show)
 # Nothing when c is not 0; else the run ends with the error msg.

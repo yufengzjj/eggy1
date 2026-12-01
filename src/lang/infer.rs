@@ -384,6 +384,7 @@ impl<'a> Infer<'a> {
             Ty::Returned(t) => Ty::Returned(std::sync::Arc::new(self.zonk(t))),
             Ty::Fn(a, b) => Ty::func(self.zonk(a), self.zonk(b)),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.zonk(t)).collect()),
+            Ty::Foreign(_, ts) if ts.is_empty() => t.clone(),
             Ty::Foreign(e, ts) => Ty::Foreign(*e, ts.iter().map(|t| self.zonk(t)).collect()),
             Ty::Sum(s) => Ty::Sum(std::sync::Arc::new(s.map(&mut |t, _| self.zonk(t)))),
             Ty::Rec(s) => Ty::Rec(std::sync::Arc::new(s.map(&mut |t, _| self.zonk(t)))),
@@ -495,7 +496,7 @@ impl<'a> Infer<'a> {
             Rule::Number => {
                 return match &gt {
                     Ty::Var(_) => Outcome::Wait,
-                    Ty::Num | Ty::Any => Outcome::Fed(Feed::Whole, gt),
+                    t if t.is_num() || *t == Ty::Any => Outcome::Fed(Feed::Whole, gt),
                     _ => Outcome::Fail,
                 };
             }
@@ -599,7 +600,7 @@ impl<'a> Infer<'a> {
         };
         let a = inner.unwrap_or_else(|| self.top(g)).clone();
         let b = match (rule, self.top(g), p) {
-            (Rule::Number, ..) => Some(Ty::Num),
+            (Rule::Number, ..) => Some(Ty::num()),
             (_, Ty::Opt(_), Ty::List(pe)) => Some((**pe).clone()),
             _ => Some(p.clone()),
         };
@@ -688,7 +689,7 @@ impl<'a> Infer<'a> {
         if self.unfilled_name(g).is_some() {
             return Fault::NoInput;
         }
-        let want = if rule == Rule::Number { Ty::Num } else { p.clone() };
+        let want = if rule == Rule::Number { Ty::num() } else { p.clone() };
         match (rule, self.resolve(g)) {
             (Rule::Number | Rule::Arg, Ty::Opt(x)) => {
                 let at = self.snapshot();

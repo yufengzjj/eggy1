@@ -1,7 +1,7 @@
 use crate::lang::eval::*;
 use crate::cand::{self, Cand};
 use crate::lang::rep::RepRef;
-use crate::lang::ast::{Fun, Holds, Pipe, Slot};
+use crate::lang::ast::{Fun, Holds, Lit, Pipe, Slot};
 use crate::lang::vars::INF;
 use crate::passes::Passes;
 use crate::builtin_passes::past_deadline;
@@ -38,7 +38,7 @@ fn time_limit_ends_with_its_sequence() {
     let passes = Passes::default();
     let env = Env::new(&passes);
     let at = crate::lang::vars::var_index("time_limit").unwrap();
-    let limit = |ms: Option<u64>| Pipe::assign(at, Pipe::Num(ms.unwrap_or(INF)));
+    let limit = |ms: Option<u64>| Pipe::assign(at, Pipe::Lit(Lit::Word(ms.unwrap_or(INF))));
     crate::passes::in_default_run(|| {
         run_on(&limit(Some(0)), vec![], &env).unwrap();
         assert!(past_deadline(0.0, &env), "a deadline at 0 ms of clock is past");

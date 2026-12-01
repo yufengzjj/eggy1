@@ -91,7 +91,7 @@ pub(crate) fn mba_var(name: &str) -> u64 {
 #[cfg(test)]
 pub(crate) fn with_vars<R>(vars: &[(&str, u64)], f: impl FnOnce() -> R) -> R {
     crate::lang::vars::in_scope(|| {
-        vars.iter().for_each(|(n, v)| crate::lang::vars::bind(crate::lang::vars::position(&format!("mba.{n}")).expect("a variable of mba"), crate::lang::eval::Value::Num(*v)));
+        vars.iter().for_each(|(n, v)| crate::lang::vars::bind(crate::lang::vars::position(&format!("mba.{n}")).expect("a variable of mba"), crate::lang::eval::Value::Word(*v)));
         f()
     })
 }
@@ -130,7 +130,7 @@ pub(crate) fn prepass_of(p: &Compiled, input: crate::lang::Value) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lang::ast::Pipe;
+    use crate::lang::ast::{Lit, Pipe};
     use crate::lang::vars::get;
     use crate::schedule::Step;
     use crate::lang::rep::RepRef;
@@ -152,7 +152,7 @@ mod tests {
 
     /// The switches `off=` sets: those of `off` to 0, the others to 1.
     fn switches_off(off: &[&str]) -> Vec<Pipe> {
-        with_mba(crate::cli::passes::switches).into_iter().map(|(i, n)| Pipe::assign(i, Pipe::Num(u64::from(!off.contains(&n))))).collect()
+        with_mba(crate::cli::passes::switches).into_iter().map(|(i, n)| Pipe::assign(i, Pipe::Lit(Lit::Word(u64::from(!off.contains(&n)))))).collect()
     }
 
     /// Whether the pass `name` is off on this thread: its switch `mba.use_NAME` is 0.
@@ -178,11 +178,11 @@ mod tests {
         crate::lang::run::within(&p, || {
             assert!(is_off("relate") && is_off("semi_peel_shapes"), "the program runs first");
             in_scope(|| {
-                bind(switch("relate"), crate::lang::Value::Num(1));
+                bind(switch("relate"), crate::lang::Value::Word(1));
                 let env = crate::lang::eval::Env::new(&p);
                 let r = crate::lang::eval::run(&parse("(if use_relate id empty)").unwrap(), crate::lang::Value::List(vec![x()]), &env).unwrap().into_elems();
                 assert_eq!(r.len(), 1, "a run inside the program keeps the bindings of its caller");
-                bind(switch("tfunc"), crate::lang::Value::Num(0));
+                bind(switch("tfunc"), crate::lang::Value::Word(0));
             });
             assert!(!is_off("tfunc") && is_off("relate"), "a pass turned off in a scope is on again after it");
         });
@@ -228,7 +228,7 @@ mod tests {
         crate::passes::mba_names();
         let p = Passes::default();
         let all = || p.globals.vars.iter().copied();
-        let inf = |i: usize| matches!(crate::lang::vars::value(i), crate::lang::Value::Num(INF));
+        let inf = |i: usize| matches!(crate::lang::vars::value(i), crate::lang::Value::Word(INF));
         let unset: Vec<&str> = crate::lang::run::within(&p, || all().filter(|&i| inf(i)).map(|i| var(i).name).collect());
         assert_eq!(unset, ["time_limit", "restarts", "iter_limit"]);
         let (cli, _, _) = crate::cli::parse(&crate::Cli::default(), None).unwrap();
@@ -368,7 +368,7 @@ mod tests {
         assert!(crate::lang::run::within(&p, || is_off("relate") && !is_off("simba")));
         assert!(!is_off("relate"));
         in_scope(|| {
-            bind(switch("poly_mba"), crate::lang::Value::Num(0));
+            bind(switch("poly_mba"), crate::lang::Value::Word(0));
             assert!(is_off("poly_mba") && !is_off("lowbits"));
         });
         assert!(!is_off("poly_mba"));

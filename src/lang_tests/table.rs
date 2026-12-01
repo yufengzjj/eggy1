@@ -78,20 +78,20 @@ pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
         "(show (table k v)).show" => Impl::native(|_, _, t, env| {
             let ds = env.where_dicts();
             let entries = table(t.get()).0.iter().map(|(k, v)| Ok(format!("{}: {}", ds[0].show(env, k)?, ds[1].show(env, v)?))).collect::<Result<Vec<_>, Error>>()?;
-            Ok(Value::Text(format!("table({})", entries.join(", ")).into()))
+            Ok(Value::Str(format!("table({})", entries.join(", ")).into()))
         }),
         "(eq (table k v)).==" => Impl::native(|_, vs, y, env| {
             let ds = env.where_dicts();
             let (a, b) = (table(&vs[0]), table(y.get()));
             if a.0.len() != b.0.len() {
-                return Ok(Value::Num(0));
+                return Ok(Value::Word(0));
             }
             for ((k, v), (l, w)) in a.0.iter().zip(b.0.iter()) {
                 if !ds[0].eq(env, k, l)? || !ds[1].eq(env, v, w)? {
-                    return Ok(Value::Num(0));
+                    return Ok(Value::Word(0));
                 }
             }
-            Ok(Value::Num(1))
+            Ok(Value::Word(1))
         }),
         "count" => Impl::of(count),
         "keys" => Impl::of(keys),
@@ -101,11 +101,11 @@ pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
             let Value::Foreign(o) = t else { unreachable!("a table") };
             let mut sum = 0;
             for (k, _) in o.get::<Table>().expect("a table").0.iter() {
-                if let Value::Num(n) = key.call(0, Vec::new(), k.clone(), env)? {
+                if let Value::Word(n) = key.call(0, Vec::new(), k.clone(), env)? {
                     sum += n;
                 }
             }
-            Ok(Value::Num(sum))
+            Ok(Value::Word(sum))
         }),
         _ => return None,
     })

@@ -121,7 +121,7 @@ y:<a | b>= 3
 # ---
 (type num <z>)
 
-# expect error: type num is a type of the language
+# expect error: type num is a foreign type
 
 # ---
 # A tag is a name of its module: one module has it once.

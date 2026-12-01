@@ -3,11 +3,11 @@
 //! for the run (`ast::Feed`). The same walk infers the types of a function's parameters: a
 //! junction whose rule depends on a type not known yet waits until a later use fixes it.
 
-use super::ast::{Apply, Args, Cell, Choice, Feed, Fun, Head, Holds, On, Pipe, Slot, show_expr, value_ty};
+use super::ast::{Apply, Args, Cell, Choice, Feed, Fun, Head, Holds, Lit, On, Pipe, Slot, show_expr, value_ty};
 use super::builtins::Builtin;
 use super::defs::Call;
 use super::infer::{ALL, At, Fault, Form, Infer, Inst, Own, Rule, Take, TupleUse, only};
-use super::types::{Rep, Sig, Ty};
+use super::types::{Literal, Rep, Sig, Ty};
 
 /// The feeds of a call written as an expression: no map, which would give a list.
 const NO_MAP: u8 = only(&[Feed::Whole, Feed::Opt, Feed::OptList, Feed::Single, Feed::SingleOpt]);
@@ -78,11 +78,11 @@ pub(crate) fn no_output_note(body: bool) -> &'static str {
 /// A value of type `t`, for messages: `a number`, `a list`, ...
 fn what(cx: &Infer, t: &Ty) -> String {
     match cx.resolve(t) {
-        Ty::Num => "a number".into(),
-        Ty::Text => "a text".into(),
+        t if t.is_num() => "a number".into(),
+        t if t.is_text() => "a text".into(),
         Ty::Fn(..) => "a function".into(),
         Ty::Nothing => "none".into(),
-        Ty::List(e) if matches!(cx.resolve(&e), Ty::Foreign(..) | Ty::Var(_)) => "a list".into(),
+        Ty::List(e) if matches!(cx.resolve(&e), Ty::Foreign(..) | Ty::Var(_)) && !cx.resolve(&e).is_num_or_text() => "a list".into(),
         Ty::Foreign(e, ts) if ts.is_empty() => format!("a {}", e.name()),
         t => cx.zonk(&t).to_string(),
     }
@@ -128,7 +128,7 @@ pub(crate) fn fits(have: &Ty, want: &Ty) -> bool {
     let want = fresh_vars(&mut cx, want);
     match (&have, &want) {
         (Ty::Fn(..), Ty::Fn(..)) => cx.fn_fits(&have, &want),
-        (Ty::Fn(_, r), Ty::Num) => **r == Ty::Num,
+        (Ty::Fn(_, r), w) if w.is_num() => r.is_num(),
         _ => cx.fits(&have, &want),
     }
 }
@@ -140,7 +140,7 @@ pub(crate) fn is_list_step(p: &Pipe) -> bool {
         Pipe::App(Fun::Builtin(b), _) => !b.sig.is_number() && !b.sig.is_text(),
         Pipe::App(Fun::Def(c), _) => c.def.value.is_none(),
         Pipe::Seq(ps) => ps.last().is_some_and(|q| !is_expr(q)),
-        Pipe::Apply(a) => !matches!(a.gives(), Ty::Num | Ty::Text | Ty::Fn(..)),
+        Pipe::Apply(a) => !matches!(a.gives(), Ty::Fn(..)) && !a.gives().is_num_or_text(),
         _ => false,
     }
 }
@@ -150,13 +150,13 @@ pub(crate) fn is_list_step(p: &Pipe) -> bool {
 pub(crate) fn is_expr(p: &Pipe) -> bool {
     match p {
         Pipe::App(Fun::Builtin(b), _) => b.sig.is_number() || b.sig.is_text(),
-        Pipe::App(Fun::Op(..), _) | Pipe::Num(_) => true,
+        Pipe::App(Fun::Op(..), _) | Pipe::Lit(Lit::Word(_)) => true,
         Pipe::App(Fun::Def(c), _) => c.def.value.is_some(),
         Pipe::Seq(ps) => ps.last().is_some_and(is_expr),
-        Pipe::Index(..) => matches!(value_ty(p), Some(Ty::Num | Ty::Text)),
+        Pipe::Index(..) => value_ty(p).is_some_and(|t| t.is_num_or_text()),
         Pipe::Var(Slot::Global(i)) => super::vars::holds_number(*i),
-        Pipe::Var(Slot::Local(_, Holds::Fn(t))) => matches!(t, Ty::Fn(_, b) if matches!(**b, Ty::Num | Ty::Text)),
-        Pipe::Apply(a) => matches!(a.gives(), Ty::Num | Ty::Text),
+        Pipe::Var(Slot::Local(_, Holds::Fn(t))) => matches!(t, Ty::Fn(_, b) if b.is_num_or_text()),
+        Pipe::Apply(a) => a.gives().is_num_or_text(),
         p => super::ast::gives_text(p),
     }
 }
@@ -207,7 +207,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
         Pipe::App(Fun::Builtin(b), args) => builtin_call(cx, b, args, input, false),
         Pipe::App(Fun::Op(..), _) => {
             expr(cx, p, input)?;
-            Ok(Ty::Num)
+            Ok(Ty::num())
         }
         Pipe::App(Fun::Def(c), args) => def_call(cx, c, args, input, false, p),
         Pipe::Tuple(ps) => positions(cx, ps, input),
@@ -287,9 +287,9 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
         Pipe::Bind(Slot::Global(i), e) => {
             let i = *i;
             match super::vars::type_of(i) {
-                Some(Ty::Num) => {
+                Some(t) if t.is_num() => {
                     let t = if matches!(**e, Pipe::Seq(_)) { step(cx, e, input)? } else { expr(cx, e, input)? };
-                    cx.junction(Rule::Number, &t, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, f, g, _| {
+                    cx.junction(Rule::Number, &t, Ty::num_ref(), Ty::num_ref(), At::Nowhere, ALL, None, move |cx, f, g, _| {
                         let g = cx.zonk(g);
                         let e = show_expr(e, 1);
                         let write = if f == Fault::Opt { format!("; write (else D {e})") } else { String::new() };
@@ -307,8 +307,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
         Pipe::Bind(..) => unreachable!("a parameter is not assigned"),
         Pipe::Apply(a) => apply(cx, a, input),
         Pipe::Choice(c) => input_choice(cx, c, input),
-        Pipe::Num(_) => Ok(Ty::Num),
-        Pipe::Text(_) => Ok(Ty::Text),
+        Pipe::Lit(l) => literal(l),
         Pipe::Name(_) => Ok(input.clone()),
         Pipe::FnValue(f) => match &**f {
             Pipe::App(Fun::Builtin(b), args) => {
@@ -439,7 +438,7 @@ fn bind_local(cx: &mut Infer, n: &str, t: &Ty, from: &dyn Fn() -> String) -> Res
 /// The junction of the expression `e`, which gives `t`, where a number is read, the place
 /// `wanted` (`+ needs a num`, `f takes n:num`).
 fn need<'a>(cx: &mut Infer<'a>, t: &Ty, e: &'a Pipe, wanted: String) -> Result<(), String> {
-    cx.junction(Rule::Number, t, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, f, g, _| {
+    cx.junction(Rule::Number, t, Ty::num_ref(), Ty::num_ref(), At::Nowhere, ALL, None, move |cx, f, g, _| {
         Some(match e {
             e if f == Fault::Opt => opt_needed(cx, &show_expr(e, 1), g),
             _ if f == Fault::NoInput => no_output(cx, g, &wanted),
@@ -479,8 +478,7 @@ fn param_step(cx: &mut Infer, i: usize, input: &Ty, cell: Cell, at: &Pipe) -> Re
     let t = cx.params[i].clone();
     let (a, r) = match param_fn(cx, &t) {
         Ok(ar) => ar,
-        Err(Ty::Num) => return Ok(Ty::Num),
-        Err(Ty::Text) => return Ok(Ty::Text),
+        Err(t) if t.is_num_or_text() => return Ok(t),
         Err(t) => return Err(format!("parameter {n} is used as {} and as a step", cx.zonk(&t))),
     };
     if matches!(cx.resolve(input), Ty::Nothing) {
@@ -657,7 +655,7 @@ fn arg_ty(cx: &mut Infer, decl: &Ty) -> Ty {
             let (a, r) = param_fn(cx, decl).expect("a function type");
             Ty::func(a, r)
         }
-        (Ty::Var(_), t @ (Ty::Num | Ty::Text | Ty::Any)) => t,
+        (Ty::Var(_), t) if t.is_num_or_text() || t == Ty::Any => t,
         (Ty::Var(_), _) | (Ty::Fn(..), _) => decl.clone(),
         _ => cx.zonk(decl),
     }
@@ -711,7 +709,7 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Call
         }
         Ty::Any => {
             let g = match a {
-                Pipe::Text(_) => Ty::Text,
+                Pipe::Lit(l @ Lit::Str(_)) => literal(l)?,
                 Pipe::Name(_) => input.clone(),
                 a if a.is_function_value() => step(cx, a, &Ty::Nothing)?,
                 a => value_step(cx, a, input, |cx| format!("{} takes {}", callee.name(), callee.param(cx, i)))?,
@@ -720,18 +718,18 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Call
                 cx.wants_each(b.sig, &g, cell, &format!("{} writes {}", b.shown(), super::ast::stage(a)));
             }
         }
-        Ty::Num => {
+        t if t.is_num() => {
             let g = expr(cx, a, input)?;
             need(cx, &g, a, format!("{} takes {}", callee.name(), callee.param(cx, i)))?;
         }
-        Ty::Text => {
+        t if t.is_text() => {
             let g = expr(cx, a, input)?;
-            cx.junction(Rule::Arg, &g, &Ty::Text, &Ty::Text, At::Nowhere, ALL, None, move |cx, f, g, _| Some(match f {
+            cx.junction(Rule::Arg, &g, Ty::text_ref(), Ty::text_ref(), At::Nowhere, ALL, None, move |cx, f, g, _| Some(match f {
                 Fault::Opt => opt_needed(cx, &show_expr(a, 1), g),
                 _ => format!("{} takes {}; {} gives {}, not a text", callee.name(), callee.param(cx, i), show_expr(a, 1), cx.zonk(g)),
             }))?;
         }
-        Ty::Fn(w, v) if t.reads_input() && !matches!(**v, Ty::Num | Ty::Text) => {
+        Ty::Fn(w, v) if t.reads_input() && !v.is_num_or_text() => {
             let whose = move |cx: &Infer| format!("{} takes {}", callee.name(), callee.param(cx, i));
             if !matches!(**v, Ty::Fn(..)) && super::elab::gives_fn(a).is_some() {
                 return Err(mismatch(&super::elab::says_fn(a), &whose(cx)));
@@ -886,7 +884,7 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &Pipe, inst: &Inst, on: &T
         names.push(g.clone());
     }
     let base = cx.params.len();
-    let value = |t: &Ty| matches!(t, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_));
+    let value = |t: &Ty| matches!(t, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_)) && !t.is_num_or_text();
     cx.values.extend(d.params.iter().enumerate().filter(|(_, p)| value(&p.ty)).map(|(i, _)| base + i));
     if d.input.is_some() {
         cx.values.push(base + d.params.len());
@@ -1054,7 +1052,7 @@ fn inline_holes(cx: &mut Infer, a: &Apply, c: &Call, args: &[Pipe], inst: &Inst)
 /// Whether the function value `a` applies takes the previous step's output as a step does: its type
 /// reads its input.
 fn gives_whole_fn(a: &Apply) -> bool {
-    a.holes.last().is_some_and(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::Var(_)))
+    a.holes.last().is_some_and(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::Var(_)) && !p.ty.is_num_or_text())
 }
 
 /// Checks the head of the application `a`, whose call takes `input`, by the instance `inst`
@@ -1093,7 +1091,7 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>, r
             }
             for (q, t) in args {
                 match t {
-                    Ty::Num | Ty::Text => {
+                    t if t.is_num_or_text() => {
                         expr(cx, q, input)?;
                     }
                     Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) => {
@@ -1117,14 +1115,14 @@ pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty
                 return Err(format!("{} compares {} and {}", show_expr(e, 1), cx.zonk(&a), cx.zonk(&b)));
             }
             cx.want(super::infer::Need::Compare, vec![Ty::opt(a)], args.cell, &show_expr(e, 1));
-            Ok(Ty::Num)
+            Ok(Ty::num())
         }
         Pipe::App(Fun::Op(_, b), args) => {
             for a in args.iter() {
                 let t = expr(cx, a, input)?;
                 need(cx, &t, a, format!("{} needs a num", b.name))?;
             }
-            Ok(Ty::Num)
+            Ok(Ty::num())
         }
         Pipe::Seq(ps) => {
             let Some((last, steps)) = ps.split_last() else { return Ok(input.clone()) };
@@ -1154,8 +1152,8 @@ pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty
             let t = cx.params[i].clone();
             match cx.resolve(&t) {
                 Ty::Var(_) => {
-                    cx.unify(&t, &Ty::Num);
-                    Ok(Ty::Num)
+                    cx.unify(&t, Ty::num_ref());
+                    Ok(Ty::num())
                 }
                 Ty::Fn(..) => {
                     let (a, r) = param_fn(cx, &t).expect("a function type");
@@ -1171,15 +1169,25 @@ pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty
         Pipe::Tuple(ps) => positions(cx, ps, input),
         Pipe::Apply(a) => apply(cx, a, input),
         Pipe::Choice(c) => input_choice(cx, c, input),
-        Pipe::Text(_) => Ok(Ty::Text),
+        Pipe::Lit(l) => literal(l),
         Pipe::Var(Slot::Local(n, Holds::Value)) => match param_value(cx, n)? {
             Some(t) => Ok(t),
             None => Ok(cx.local(n).unwrap_or_else(|| cx.fresh())),
         },
         Pipe::Var(Slot::Given(_)) => Ok(cx.fresh()),
         Pipe::Var(Slot::Global(i)) => Ok(global_type(cx, *i)),
-        _ => Ok(Ty::Num),
+        _ => Ok(Ty::num()),
     }
+}
+
+/// The type of the literal `v`: the type declared `@integers` for an integer, `@strings` for a
+/// string.
+fn literal(l: &Lit) -> Result<Ty, String> {
+    let (l, what) = match l {
+        Lit::Word(_) => (Literal::Integers, "an integer"),
+        Lit::Str(_) => (Literal::Strings, "a string"),
+    };
+    l.ty().cloned().ok_or_else(|| format!("{what} literal has no type: no foreign type is declared @{}", l.name()))
 }
 
 /// The type of the global variable at `i`, which its definition gives; one to be found while
@@ -1220,14 +1228,14 @@ fn positions<'a>(cx: &mut Infer<'a>, ps: &'a [(Pipe, Ty)], input: &Ty) -> Result
 /// Checks the position `q` of a tuple read as `t` says, evaluated on `input`; its type.
 fn position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty, input: &Ty) -> Result<Ty, String> {
     Ok(match (t, q) {
-        (Ty::Num, _) => {
+        (t, _) if t.is_num() => {
             let g = expr(cx, q, input)?;
             need(cx, &g, q, "a tuple takes num".into())?;
-            Ty::Num
+            t.clone()
         }
-        (Ty::Text, _) => {
+        (t, _) if t.is_text() => {
             expr(cx, q, input)?;
-            Ty::Text
+            t.clone()
         }
         (Ty::Any, Pipe::Var(Slot::Param(i, ..))) => cx.params[cx.base + *i].clone(),
         (t, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) if t.is_function() => t.clone(),
@@ -1245,9 +1253,9 @@ fn fn_position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty) -> Result<(), String
     let t = &cx.zonk(t);
     let takes = format!("a position of the tuple takes {t}");
     match t {
-        Ty::Fn(a, r) if t.reads_input() && matches!(**r, Ty::Num | Ty::Text) => {
+        Ty::Fn(a, r) if t.reads_input() && r.is_num_or_text() => {
             let g = expr(cx, q, a)?;
-            let (rule, what) = if **r == Ty::Num { (Rule::Number, "a number") } else { (Rule::Arg, "a text") };
+            let (rule, what) = if r.is_num() { (Rule::Number, "a number") } else { (Rule::Arg, "a text") };
             cx.junction(rule, &g, r, r, At::Nowhere, ALL, None, move |cx, f, g, _| Some(match f {
                 Fault::Opt => opt_needed(cx, &show_expr(q, 1), g),
                 _ => format!("{takes}; {} gives {}, not {what}", show_expr(q, 1), cx.zonk(g)),
@@ -1284,16 +1292,16 @@ fn index<'a>(cx: &mut Infer<'a>, t: &'a Pipe, i: usize, input: &Ty) -> Result<Ty
 /// parameter takes is written at `at`.
 fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>, at: At) -> Result<(), String> {
     let gives = match t {
-        Ty::Fn(w, v) if t.reads_input() && matches!(**v, Ty::Num) => {
+        Ty::Fn(w, v) if t.reads_input() && v.is_num() => {
             let g = expr(cx, a, w)?;
-            cx.junction(Rule::Number, &g, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, f, g, _| Some(match f {
+            cx.junction(Rule::Number, &g, Ty::num_ref(), Ty::num_ref(), At::Nowhere, ALL, None, move |cx, f, g, _| Some(match f {
                 Fault::Opt => opt_needed(cx, &show_expr(a, 1), g),
                 _ if matches!(a, Pipe::Apply(_)) && matches!(cx.zonk(g).inner(), Ty::Fn(..)) =>mismatch(&super::elab::says_fn(a), &owner.show(cx)),
                 _ => format!("{}; {} gives {}, not a number", owner.show(cx), show_expr(a, 1), cx.zonk(g)),
             }))?;
             return Ok(());
         }
-        Ty::Fn(w, v) if t.reads_input() && matches!(**v, Ty::Text) => {
+        Ty::Fn(w, v) if t.reads_input() && v.is_text() => {
             expr(cx, a, w)?;
             return Ok(());
         }
@@ -1322,7 +1330,7 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
             }
             return Ok(());
         }
-        Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::Var(_) | Ty::Tuple(_) => match a {
+        Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::Var(_) | Ty::Tuple(_) if !t.is_num_or_text() => match a {
             Pipe::Name(n) => cx.local(n).unwrap_or_else(|| cx.fresh()),
             // A parameter given on to one whose type the declaration leaves open is its value.
             Pipe::Var(Slot::Param(i, ..)) if matches!(t, Ty::Var(_)) => cx.params[cx.base + *i].clone(),

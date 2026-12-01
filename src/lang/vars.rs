@@ -98,7 +98,7 @@ pub(crate) fn is_defined(i: usize) -> bool {
 /// `num` for the deadline.
 pub(crate) fn type_of(i: usize) -> Option<Ty> {
     if i == DEADLINE {
-        return Some(Ty::Num);
+        return Some(Ty::num());
     }
     let k = i - FIRST;
     match PARSED.with(|p| p.borrow().as_ref().map(|g| g.types.get(k).cloned().flatten())) {
@@ -109,7 +109,7 @@ pub(crate) fn type_of(i: usize) -> Option<Ty> {
 
 /// Whether the variable at `i` holds a number: its type is `num`, or not known yet.
 pub(crate) fn holds_number(i: usize) -> bool {
-    type_of(i).is_none_or(|t| t == Ty::Num)
+    type_of(i).is_none_or(|t| t.is_num())
 }
 
 /// Records `t` as the type of the variable at `i`, past the deadline, in the parse under way.
@@ -231,7 +231,7 @@ pub fn get(i: usize) -> u64 {
         return DEADLINE_AT.with(|v| v.get());
     }
     GLOBAL_VALS.with(|g| match g.borrow().get(i - FIRST) {
-        Some(Value::Num(n)) => *n,
+        Some(Value::Word(n)) => *n,
         Some(_) => unreachable!("a global variable read as a number holds another value"),
         None => INF,
     })
@@ -240,14 +240,14 @@ pub fn get(i: usize) -> u64 {
 /// The value of variable `i`.
 pub fn value(i: usize) -> Value {
     if i == DEADLINE {
-        return Value::Num(DEADLINE_AT.with(|v| v.get()));
+        return Value::Word(DEADLINE_AT.with(|v| v.get()));
     }
-    GLOBAL_VALS.with(|g| g.borrow().get(i - FIRST).cloned().unwrap_or(Value::Num(INF)))
+    GLOBAL_VALS.with(|g| g.borrow().get(i - FIRST).cloned().unwrap_or(Value::Word(INF)))
 }
 
 /// Sets variable `i` outside any binding: a scope that binds it later restores this value.
 pub fn set(i: usize, v: u64) {
-    set_value(i, Value::Num(v));
+    set_value(i, Value::Word(v));
 }
 
 /// `set` for a value of any type; the deadline holds a number.
@@ -258,13 +258,13 @@ pub fn set_value(i: usize, v: Value) {
             let mut g = g.borrow_mut();
             let k = i - FIRST;
             if k >= g.len() {
-                g.resize(k + 1, Value::Num(INF));
+                g.resize(k + 1, Value::Word(INF));
             }
             g[k] = v;
         });
         return;
     }
-    let Value::Num(v) = v else { unreachable!("{} holds a number", var(i).full()) };
+    let Value::Word(v) = v else { unreachable!("{} holds a number", var(i).full()) };
     DEADLINE_AT.with(|a| a.set(v));
 }
 
@@ -283,7 +283,7 @@ pub fn bind(i: usize, v: Value) {
             }
         };
         match (kind(i), v, outer) {
-            (VarKind::Deadline, Value::Num(v), Value::Num(outer)) => Value::Num(v.min(outer)),
+            (VarKind::Deadline, Value::Word(v), Value::Word(outer)) => Value::Word(v.min(outer)),
             (_, v, _) => v,
         }
     });

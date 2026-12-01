@@ -157,7 +157,7 @@ impl ImplDef {
     /// `@derive` makes whose tags carry such types.
     pub fn structural(self: &Arc<ImplDef>) -> bool {
         *self.structural.get_or_init(|| match &self.methods[..] {
-            [Method::Extern { .. }, ..] => self.tr.core.is_some(),
+            [Method::Extern { sig, .. }, ..] => self.tr.core.is_some() && !super::builtins::UNSTRUCTURAL.contains(&sig.full().as_str()),
             [Method::Derived { recipes, .. }] => recipes.get().is_some_and(|rs| rs.iter().flatten().all(|r| r.structural_in(self))),
             _ => false,
         })
@@ -188,7 +188,7 @@ struct DictBody {
     structural: OnceLock<bool>,
 }
 
-static NO_ARGS: std::sync::LazyLock<Args> = std::sync::LazyLock::new(|| Vec::new().into());
+pub(crate) static NO_ARGS: std::sync::LazyLock<Args> = std::sync::LazyLock::new(|| Vec::new().into());
 
 impl Dict {
     fn of(tr: Arc<Trait>, imp: Option<Arc<ImplDef>>, subs: Arc<[Dict]>) -> Dict {
@@ -206,8 +206,8 @@ impl Dict {
     pub(crate) fn run(&self, m: usize, args: &Args, vals: &[Value], input: In, env: &Env) -> Steps {
         let Some(imp) = &self.0.imp else {
             return match self.0.tr.core {
-                Some(Core::Eq) => Ok(Value::Num(self.tuple_eq(env, &vals[0], input.get())? as u64)),
-                _ => Ok(Value::Text(self.tuple_show(env, input.get())?.into())),
+                Some(Core::Eq) => Ok(Value::Word(self.tuple_eq(env, &vals[0], input.get())? as u64)),
+                _ => Ok(Value::Str(self.tuple_show(env, input.get())?.into())),
             };
         };
         match &imp.methods[m] {
@@ -236,14 +236,14 @@ impl Dict {
                     recipes[k].as_ref().expect("a tag that carries a value").get(Some(&self.0.subs))
                 };
                 match self.0.tr.core {
-                    Some(Core::Eq) => Ok(Value::Num(match (&vals[0], input.get()) {
+                    Some(Core::Eq) => Ok(Value::Word(match (&vals[0], input.get()) {
                         (Value::Sum(s, x), Value::Sum(t, y)) if s == t => match (x, y) {
                             (Some(x), Some(y)) => carried(*s).eq(env, x, y)?,
                             _ => true,
                         },
                         _ => false,
                     } as u64)),
-                    _ => Ok(Value::Text(match input.get() {
+                    _ => Ok(Value::Str(match input.get() {
                         Value::Sum(t, None) => super::sums::tag_name(*t).to_string(),
                         Value::Sum(t, Some(v)) => format!("({} {})", super::sums::tag_name(*t), carried(*t).show(env, v)?),
                         v => unreachable!("a derived show of a sum, not {}", super::builtins::shown(v)),
@@ -294,7 +294,7 @@ impl Dict {
             return Ok(super::builtins::shown(x));
         }
         match self.run(0, &NO_ARGS, &[], In::Ref(x), env)? {
-            Value::Text(t) => Ok(t.to_string()),
+            Value::Str(t) => Ok(t.to_string()),
             v => unreachable!("show gives a text, not {}", super::builtins::shown(&v)),
         }
     }
@@ -670,7 +670,7 @@ fn letter_of(name: &str, params: &[String]) -> Result<char, String> {
         [p] if p.len() == 1 && p.as_bytes()[0].is_ascii_lowercase() => p.chars().next().unwrap(),
         _ => return Err(format!("{name}: the parameter of a trait is one letter, as in ({name} a); found ({name} {})", params.join(" "))),
     };
-    if super::types::Elem::named(name).is_some() || ["num", "text"].contains(&name) {
+    if super::types::Elem::named(name).is_some() {
         return Err(format!("trait {name} has the name of a type"));
     }
     Ok(letter)
@@ -849,7 +849,6 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
     let bad = || format!("the type of an impl is a type with distinct letters as its parameters, as in (opt a); found {head_text}");
     let distinct = |ts: &[Ty]| ts.len() == letters.len() && ts.iter().enumerate().all(|(i, t)| *t == Ty::Var(i as u32));
     let module = match &head {
-        Ty::Num | Ty::Text if letters.is_empty() => String::new(),
         Ty::List(e) | Ty::Opt(e) if **e == Ty::Var(0) && letters.len() == 1 => String::new(),
         Ty::Foreign(e, ts) if distinct(ts) => e.ty().module.to_string(),
         Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {

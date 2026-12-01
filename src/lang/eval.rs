@@ -5,7 +5,7 @@
 //! it is, on each element of a list, on the value of an `X?`, or as the list of it; a built-in
 //! function then runs through its entry of `builtins::BUILTINS`.
 
-use super::ast::{Apply, Args, Feed, Fun, Head, Holds, Pipe, Slot};
+use super::ast::{Apply, Args, Feed, Fun, Head, Holds, Lit, Pipe, Slot};
 use super::builtins::{Builtin, Cmp, Impl, Operator};
 use super::error::Error;
 use super::host;
@@ -29,12 +29,13 @@ pub struct Env<'a> {
     states: Rc<RefCell<Vec<(TypeId, Rc<dyn Any>)>>>,
 }
 
-/// What a term of the language gives: a number, a text, a list, an element (a foreign value),
-/// none (an element that is not there), a function value, or a tuple of those.
+/// What a term of the language gives: a value of a foreign type by its carrier (a machine
+/// word, a text, an object of the host), a list, none (an element that is not there), a
+/// function value, a tuple of those or a value of a sum.
 #[derive(Clone)]
 pub enum Value {
-    Num(u64),
-    Text(std::sync::Arc<str>),
+    Word(u64),
+    Str(std::sync::Arc<str>),
     List(Vec<Value>),
     Foreign(Obj),
     None,
@@ -76,8 +77,8 @@ impl Value {
     /// foreign values by `Obj::same`; function values are never equal.
     pub fn same(&self, o: &Value) -> bool {
         match (self, o) {
-            (Value::Num(a), Value::Num(b)) => a == b,
-            (Value::Text(a), Value::Text(b)) => a == b,
+            (Value::Word(a), Value::Word(b)) => a == b,
+            (Value::Str(a), Value::Str(b)) => a == b,
             (Value::None, Value::None) => true,
             (Value::Foreign(a), Value::Foreign(b)) => a.same(b),
             (Value::List(a), Value::List(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same(y)),
@@ -239,8 +240,8 @@ pub(crate) fn run_arg(args: &Args, i: usize, v: Value, env: &Env) -> Steps {
 
 fn kind_of(v: &Value) -> String {
     match v {
-        Value::Num(_) => "a number".into(),
-        Value::Text(_) => "a text".into(),
+        Value::Word(_) => "a number".into(),
+        Value::Str(_) => "a text".into(),
         Value::List(_) => "a list".into(),
         Value::Foreign(o) => format!("a {}", o.type_name()),
         Value::None => "none".into(),
@@ -291,18 +292,18 @@ impl<'a> Env<'a> {
     /// that gives a text on its input written or on `set`, or steps that end in one.
     pub(crate) fn text_of(&self, p: &Pipe, set: &Value) -> Result<std::sync::Arc<str>, Error> {
         match p {
-            Pipe::Text(t) => Ok(t.clone()),
+            Pipe::Lit(Lit::Str(t)) => Ok(t.clone()),
             Pipe::Var(Slot::Local(n, Holds::Value)) => match self.lex.borrow().regs.borrow().get(n) {
-                Some(Value::Text(t)) => Ok(t.clone()),
+                Some(Value::Str(t)) => Ok(t.clone()),
                 Some(Value::None) => Err(none(p)),
                 _ => Err(unbound(n)),
             },
-            Pipe::Var(Slot::Param(i, _, _)) => match self.apply_param(*i, In::Ref(set), &Ty::Text)? {
-                Value::Text(t) => Ok(t),
+            Pipe::Var(Slot::Param(i, _, _)) => match self.apply_param(*i, In::Ref(set), Ty::text_ref())? {
+                Value::Str(t) => Ok(t),
                 _ => Ok("".into()),
             },
             p => match self.value_of(p, set)? {
-                Value::Text(t) => Ok(t),
+                Value::Str(t) => Ok(t),
                 Value::None => Err(none(p)),
                 _ => Ok("".into()),
             },
@@ -338,8 +339,8 @@ impl<'a> Env<'a> {
         deeper(|| super::ast::show(f), || {
             let outer = self.lex.replace(lex);
             let out = match want {
-                Ty::Num => Ok(Value::Num(self.value(f, input.get()))),
-                Ty::Text => self.text_of(f, input.get()).map(Value::Text),
+                t if t.is_num() => Ok(Value::Word(self.value(f, input.get()))),
+                t if t.is_text() => self.text_of(f, input.get()).map(Value::Str),
                 _ => step(f, input.value(), self),
             };
             self.lex.replace(outer);
@@ -478,8 +479,8 @@ impl<'a> Env<'a> {
     /// What `p` gives on `set`, a value of type `ty`.
     fn result_of(&self, p: &Pipe, set: Value, ty: &Ty) -> Result<Value, Error> {
         let v = match ty {
-            Ty::Num => Value::Num(self.value(p, &set)),
-            Ty::Text => Value::Text(self.text_of(p, &set)?),
+            t if t.is_num() => Value::Word(self.value(p, &set)),
+            t if t.is_text() => Value::Str(self.text_of(p, &set)?),
             Ty::Tuple(_) | Ty::Fn(..) => self.tuple_value(p, &set)?,
             _ => step(p, set, self)?,
         };
@@ -516,8 +517,8 @@ impl<'a> Env<'a> {
     /// The argument `q` for a parameter of type `t`, on `set`.
     fn arg_value(&self, q: &Pipe, t: &Ty, set: &Value) -> Result<Value, Error> {
         Ok(match t {
-            Ty::Num => Value::Num(self.value(q, set)),
-            Ty::Text => Value::Text(self.text_of(q, set)?),
+            t if t.is_num() => Value::Word(self.value(q, set)),
+            t if t.is_text() => Value::Str(self.text_of(q, set)?),
             Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::Var(_) => self.list_of(q, set),
             Ty::Tuple(_) => self.tuple_value(q, set)?,
             _ => Value::Fn(self.closure_of(q)?),
@@ -527,11 +528,11 @@ impl<'a> Env<'a> {
     /// `e` for the input `set`: a number or `INF`.
     pub(crate) fn value(&self, e: &Pipe, set: &Value) -> u64 {
         match e {
-            Pipe::Num(n) => *n,
+            Pipe::Lit(Lit::Word(n)) => *n,
             Pipe::App(Fun::Op(o, _), args) => match (o, &args[..]) {
                 (Operator::Arith(op), [x, y]) => super::builtins::arith(*op, self.value(x, set), self.value(y, set)),
                 (Operator::Cmp(c @ (Cmp::Eq | Cmp::Ne)), [x, y]) => match (self.operand(x, set), self.operand(y, set)) {
-                    (Value::Num(a), Value::Num(b)) => c.holds(a, b) as u64,
+                    (Value::Word(a), Value::Word(b)) => c.holds(a, b) as u64,
                     (a, b) => ((*c == Cmp::Eq) == self.equal(args, &a, &b)) as u64,
                 },
                 (Operator::Cmp(op), [x, y]) => op.holds(self.value(x, set), self.value(y, set)) as u64,
@@ -546,22 +547,22 @@ impl<'a> Env<'a> {
                     fail(&none(e));
                     0
                 }
-                false => self.apply_param(*i, In::Ref(set), &Ty::Num).map_or(0, |v| self.num(v, e)),
+                false => self.apply_param(*i, In::Ref(set), Ty::num_ref()).map_or(0, |v| self.num(v, e)),
             },
             Pipe::Var(Slot::Local(n, Holds::Fn(t))) => match (set, t) {
                 (Value::None, Ty::Fn(a, _)) if !a.is_opt() => {
                     fail(&none(e));
                     0
                 }
-                _ => self.apply_var(n, In::Ref(set), &Ty::Num).map_or(0, |v| self.num(v, e)),
+                _ => self.apply_var(n, In::Ref(set), Ty::num_ref()).map_or(0, |v| self.num(v, e)),
             },
             Pipe::Var(Slot::Given(k)) => match self.given(*k) {
-                Value::Num(n) => n,
-                Value::Fn(c) => self.run_closure(&c, In::Ref(set), &Ty::Num).map_or(0, |v| self.num(v, e)),
+                Value::Word(n) => n,
+                Value::Fn(c) => self.run_closure(&c, In::Ref(set), Ty::num_ref()).map_or(0, |v| self.num(v, e)),
                 _ => 0,
             },
             Pipe::Var(Slot::Local(n, _)) => match self.lex.borrow().regs.borrow().get(n) {
-                Some(Value::Num(v)) => *v,
+                Some(Value::Word(v)) => *v,
                 Some(Value::None) => {
                     fail(&none(e));
                     0
@@ -597,11 +598,11 @@ impl<'a> Env<'a> {
     /// The value of the operand `e` of `==` or `!=` on `set`, none included.
     fn operand(&self, e: &Pipe, set: &Value) -> Value {
         match e {
-            Pipe::Num(n) => Value::Num(*n),
-            Pipe::App(Fun::Op(..), _) => Value::Num(self.value(e, set)),
+            Pipe::Lit(Lit::Word(n)) => Value::Word(*n),
+            Pipe::App(Fun::Op(..), _) => Value::Word(self.value(e, set)),
             e => self.value_of(e, set).unwrap_or_else(|err| {
                 fail(&err);
-                Value::Num(0)
+                Value::Word(0)
             }),
         }
     }
@@ -621,7 +622,7 @@ impl<'a> Env<'a> {
     /// The number `v` the expression `e` gave; none is an error.
     fn num(&self, v: Value, e: &Pipe) -> u64 {
         match v {
-            Value::Num(n) => n,
+            Value::Word(n) => n,
             Value::None => {
                 fail(&none(e));
                 0
@@ -652,9 +653,9 @@ impl<'a> Env<'a> {
             Pipe::Apply(a) => self.apply_step(a, set.clone()),
             Pipe::Index(..) => self.tuple_value(e, set),
             Pipe::Seq(ps) => scoped(|| run_seq(ps, set.clone(), self)),
-            Pipe::Var(Slot::Local(n, Holds::Fn(_))) => self.apply_var(n, In::Ref(set), &Ty::Text),
+            Pipe::Var(Slot::Local(n, Holds::Fn(_))) => self.apply_var(n, In::Ref(set), Ty::text_ref()),
             Pipe::Var(Slot::Given(k)) => match self.given(*k) {
-                Value::Fn(c) => self.run_closure(&c, In::Ref(set), &Ty::Text),
+                Value::Fn(c) => self.run_closure(&c, In::Ref(set), Ty::text_ref()),
                 v => Ok(v),
             },
             e => scoped(|| step(e, set.clone(), self)),
@@ -694,10 +695,9 @@ impl<'a> Env<'a> {
         let d = late.unwrap_or(&c.def);
         if args.len() + 1 == d.params.len() && !d.step() && (d.inline || !d.params.last().is_some_and(|p| p.ty.is_element() || p.ty.is_list())) {
             let base = self.lex.borrow().given.len();
-            let (input, given) = match x {
-                Value::Num(n) => (Pipe::Num(n), None),
-                Value::Text(t) => (Pipe::Text(t), None),
-                v => (Pipe::Var(Slot::Given(base)), Some(v)),
+            let (input, given) = match Lit::of(x) {
+                Ok(l) => (Pipe::Lit(l), None),
+                Err(v) => (Pipe::Var(Slot::Given(base)), Some(v)),
             };
             let all: Args = args.iter().cloned().chain([input]).collect();
             all.cell.set_feed(Feed::Whole);
@@ -729,8 +729,8 @@ impl<'a> Env<'a> {
             let body = c.def.value.as_ref().expect("a function whose body gives a value");
             return deeper(|| c.def.name.clone(), || {
                 Ok(match c.def.result() {
-                    Ty::Text => Value::Text(self.in_call(c, args, &x, |run| run.text_of(body, &x))?),
-                    Ty::Num => Value::Num(self.in_call(c, args, &x, |run| run.value(body, &x))),
+                    t if t.is_text() => Value::Str(self.in_call(c, args, &x, |run| run.text_of(body, &x))?),
+                    t if t.is_num() => Value::Word(self.in_call(c, args, &x, |run| run.value(body, &x))),
                     _ => self.in_call(c, args, &x, |run| run.value_of(body, &x))?,
                 })
             });
@@ -793,9 +793,9 @@ impl<'a> Env<'a> {
                 e => e,
             };
             let value = c.def.value.is_some();
-            match c.with_result(|t| (matches!(t, Ty::Num), matches!(t, Ty::Text), matches!(t, Ty::Opt(_)))) {
-                (true, _, _) if value => Ok(Value::Num(self.value(e, &x))),
-                (_, true, _) if value => Ok(Value::Text(self.text_of(e, &x)?)),
+            match c.with_result(|t| (t.is_num(), t.is_text(), matches!(t, Ty::Opt(_)))) {
+                (true, _, _) if value => Ok(Value::Word(self.value(e, &x))),
+                (_, true, _) if value => Ok(Value::Str(self.text_of(e, &x)?)),
                 (_, _, true) if value => self.value_of(e, &x),
                 _ => self.tuple_value(e, &x),
             }
@@ -883,9 +883,9 @@ impl<'a> Env<'a> {
     /// The position `q` of type `t` of a tuple, on `set`.
     fn position(&self, q: &Pipe, t: &Ty, set: &Value) -> Result<Value, Error> {
         Ok(match t {
-            Ty::Num => Value::Num(self.value(q, set)),
+            t if t.is_num() => Value::Word(self.value(q, set)),
             Ty::List(_) => self.list_of(q, set),
-            Ty::Text => Value::Text(self.text_of(q, set)?),
+            t if t.is_text() => Value::Str(self.text_of(q, set)?),
             Ty::Fn(..) => Value::Fn(capture(&std::sync::Arc::new(q.clone()), &self.lex.borrow())),
             _ => self.tuple_value(q, set)?,
         })
@@ -968,7 +968,7 @@ pub(crate) fn none(e: &Pipe) -> Error {
 fn is_first(p: &Pipe) -> bool {
     let whole = |a: &Args| matches!(a.cell.feed(), Feed::Whole | Feed::Single | Feed::SingleOpt);
     match p {
-        Pipe::App(Fun::Builtin(b), a) => b.name == "index" && matches!(&a[..], [Pipe::Num(0)]) && whole(a),
+        Pipe::App(Fun::Builtin(b), a) => b.name == "index" && matches!(&a[..], [Pipe::Lit(Lit::Word(0))]) && whole(a),
         Pipe::App(Fun::Def(c), a) => whole(a) && c.direct(a).is_some_and(|d| is_first(d)),
         _ => false,
     }
@@ -1104,7 +1104,7 @@ pub(crate) fn step_kind(p: &Pipe) -> StepKind {
         Pipe::App(Fun::Def(c), _) if c.def.sig.gives_nothing() => StepKind::Nothing,
         Pipe::Var(Slot::Param(..)) => StepKind::Param,
         Pipe::Apply(a) => match a.gives() {
-            Ty::Num | Ty::Text | Ty::Fn(..) | Ty::Tuple(_) => StepKind::Value,
+            t if t.is_num_or_text() || matches!(t, Ty::Fn(..) | Ty::Tuple(_)) => StepKind::Value,
             _ => StepKind::List,
         },
         Pipe::Seq(ps) => match ps.iter().rev().map(step_kind).find(|k| *k != StepKind::Nothing) {
@@ -1166,7 +1166,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
         }
         Pipe::App(Fun::Op(..), _) => {
             let n = env.value(p, &v);
-            failed().map_or(Ok(Value::Num(n)), Err)
+            failed().map_or(Ok(Value::Word(n)), Err)
         }
         Pipe::Seq(ps) => scoped(|| run_seq(ps, v, env)),
         Pipe::Var(Slot::Param(i, _, cell)) => {
@@ -1226,8 +1226,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             }
             failed().map_or(Ok(v), Err)
         }
-        Pipe::Num(n) => Ok(Value::Num(*n)),
-        Pipe::Text(t) => Ok(Value::Text(t.clone())),
+        Pipe::Lit(l) => Ok(l.value()),
         Pipe::Name(_) => Ok(v),
         Pipe::FnValue(_) => Ok(Value::Fn(env.closure_of(p)?)),
     }
@@ -1274,12 +1273,12 @@ fn written_at(d: &super::defs::Def, args: &Args) -> Option<usize> {
 }
 
 /// The arguments `args` (for `params`) of a call of a `def` (`all`, whose cell they keep) with
-/// each value argument evaluated on `v`, the value the arguments read: a number or text written
-/// in its place, another value given (`Slot::Given`) by the run's variables returned; `None`
+/// each value argument evaluated on `v`, the value the arguments read: a word or text written
+/// in its place (`Pipe::Lit`), another value given (`Slot::Given`) by the run's variables returned; `None`
 /// where every one is a value already.
 fn evaluated(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Args, v: &Value) -> Result<Option<(Args, Option<Rc<Lex>>)>, Error> {
     let ty = |i: usize| params.get(i).or_else(|| params.last().filter(|p| p.rep == super::types::Rep::Many)).map(|p| &p.ty).filter(|t| !matches!(t, Ty::Fn(..) | Ty::Any));
-    let done = |a: &Pipe| matches!(a, Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(Slot::Given(_)));
+    let done = |a: &Pipe| matches!(a, Pipe::Lit(_) | Pipe::Var(Slot::Given(_)));
     if args.iter().enumerate().all(|(i, a)| done(a) || ty(i).is_none()) {
         return Ok(None);
     }
@@ -1288,10 +1287,9 @@ fn evaluated(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Arg
     let mut out = Vec::with_capacity(args.len());
     for (i, a) in args.iter().enumerate() {
         out.push(match ty(i) {
-            Some(t) if !done(a) => match wrapped(all.cell.wrap(i), env.arg_value(a, t, v)?) {
-                Value::Num(n) => Pipe::Num(n),
-                Value::Text(t) => Pipe::Text(t),
-                v => {
+            Some(t) if !done(a) => match Lit::of(wrapped(all.cell.wrap(i), env.arg_value(a, t, v)?)) {
+                Ok(l) => Pipe::Lit(l),
+                Err(v) => {
                     given.push(Some(v));
                     Pipe::Var(Slot::Given(base + given.len() - 1))
                 }
@@ -1366,7 +1364,7 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
             }
         },
         Pipe::Choice(c) => c.readings.iter().flatten().for_each(|q| reads(q, names, params)),
-        Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(Slot::Global(_) | Slot::Given(_)) | Pipe::FnValue(_) => {}
+        Pipe::Lit(_) | Pipe::Var(Slot::Global(_) | Slot::Given(_)) | Pipe::FnValue(_) => {}
     }
 }
 
@@ -1547,7 +1545,7 @@ impl Kept {
     /// The values kept for the call `args` of `b` in the run of the program under way; none
     /// outside one, in a run it starts, or where every argument is quick to evaluate.
     fn of(env: &Env, b: &Builtin, args: &Args, m: usize) -> Option<Rc<Kept>> {
-        let quick = |a: &Pipe| matches!(a, Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(_));
+        let quick = |a: &Pipe| matches!(a, Pipe::Lit(_) | Pipe::Var(_));
         if args.iter().take(m).enumerate().all(|(i, a)| !b.is_value(i) || quick(a)) {
             return None;
         }

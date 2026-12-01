@@ -3,6 +3,7 @@
 //! `--passes` form of a program read back.
 
 use crate::lang::Program;
+use crate::lang::ast::Lit;
 use crate::lang::ast::{Pipe, Slot, pretty, show, show_assigned};
 use crate::lang::defs::{pretty_def, show_def, sig_comment};
 use crate::lang::lexer::{code_part, quoted};
@@ -312,7 +313,7 @@ impl Passes {
             // them set to 0 or to 1.
             let switch = |k: usize| match spec.get(k) {
                 Some(Pipe::Bind(Slot::Global(v), val)) if !self.defines.contains(&(self.shown_from + k)) => match (sw.iter().position(|(p, _)| p == v), &**val) {
-                    (Some(j), Pipe::Num(on @ (0 | 1))) => Some((j, *on == 1)),
+                    (Some(j), Pipe::Lit(Lit::Word(on @ (0 | 1)))) => Some((j, *on == 1)),
                     _ => None,
                 },
                 _ => None,

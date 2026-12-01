@@ -1,8 +1,14 @@
-# The module num: the operators, written infix as in a + b (! before its operand) and
+# The module num: the type num, inf and the operators, written infix as in a + b (! before its operand) and
 # evaluated on the input of the expression they are in, never by name. Arithmetic takes inf
 # as +infinity: + and * give inf on overflow or an inf operand, - stops at 0 (n - inf is 0),
 # / gives inf for a 0 divisor and 0 for an inf one. A comparison or !, &&, || gives 1 or 0.
 # Every program opens it.
+
+# Non-negative integers and inf, greater than all of them; the type of integer literals.
+(foreign @integers num word)
+
+# The number greater than every other, which arithmetic takes as +infinity.
+(extern @pure (inf) num)
 
 # a plus b.
 (extern (+ a:num b:num) num)
