@@ -57,7 +57,7 @@ atom    := NUM | 'inf'
          | '(' numpipe ')'                 # 括号里在最外层有 | 时
 CMP     := '<' | '<=' | '>' | '>=' | '==' | '!='
 def     := '(' 'def' ATTR* '(' NAME param* ')' body? ')'    # 定义函数（《[函数定义](functions.md)》），是 --passes 的一项；没有 body 时没有结果
-ATTR    := '@inline' | '@timed'                # extern 的属性是 @eq、@pure、@timed（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）
+ATTR    := '@inline' | '@timed'                # extern 的属性是 @pure、@timed（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md)》 第 8 节）
 param   := NAME | NAME ':' TYPE            # TYPE 见下面的类型（《[函数定义](functions.md)》 第 8 节）
 body    := program | numpipe | expr
 TYPE    := 'num' | 'text' | FOREIGN | '(' FOREIGN ATYPE+ ')' | ALIAS | '(' ALIAS ATYPE+ ')' | SUM | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
@@ -65,7 +65,7 @@ SUM     := '<' TAG (':' TYPE)? ('|' TAG (':' TYPE)?)* '>'   # 和类型（《[�
 ATYPE   := TYPE                            # 外部类型的类型参数（第 3.3 节）：不是 A->B 的类型，函数类型写在括号里
 ```
 
-- 类型：`ALIAS` 是类型别名（`(type (opt a) <none | some: a>)` 定义的 `opt`），带参数的同外部类型写成 `(opt num)`；`SUM` 是和类型。`FOREIGN` 是库登记的外部类型（`term`），带类型参数的写成 `(FOREIGN A ...)`（`(table term num)`，第 3.3 节）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）和 `any`、`@eq`、`@pure` 只写在登记的源的 `extern` 声明里（`where` 只在 `impl` 的 `extern` 方法上）（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里的字母只写在别名的头、trait 的头和方法的签名、`impl` 的头里，只在那一项里有意义（《[和类型、case 和类型别名](sums.md)》 第 2 节、《[trait 和实现](traits.md)》）；别处不写类型变量，多态的签名和它的约束由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`），`any` 除外（`any` 只是 `print` 写的值的类型）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter ..., [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，带参数的写成 `(table k v)`）。
+- 类型：`ALIAS` 是类型别名（`(type (opt a) <none | some: a>)` 定义的 `opt`），带参数的同外部类型写成 `(opt num)`；`SUM` 是和类型。`FOREIGN` 是库登记的外部类型（`term`），带类型参数的写成 `(FOREIGN A ...)`（`(table term num)`，第 3.3 节）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）、`@pure` 和 `where` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里的字母只写在别名的头、trait 的头和方法的签名、`impl` 的头里，只在那一项里有意义（《[和类型、case 和类型别名](sums.md)》 第 2 节、《[trait 和实现](traits.md)》）；别处不写类型变量，多态的签名和它的约束由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter ..., [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，带参数的写成 `(table k v)`）。
 
 - 优先级从松到紧，只看字面：
   1. `|`：分开它所在括号里的步骤；
@@ -109,10 +109,10 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 | `list` | `filter`、`any`、`all`、`empty`、`index`、`distinct`，`def` `main` | 语言（`src/lang/core/list.pipe`） |
 | `pipe` | `id`、`union`、`first`、`if`、`same`，`def` `repeat_then`、`repeat` | 语言（`src/lang/core/pipe.pipe`） |
 | `tuple` | 形式 `index`（《[元组](tuples.md)》 第 2 节） | 语言 |
-| `num` | 运算符 `+ - * / < <= > >= == != && \|\| !`（只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`src/lang/core/num.pipe`） |
-| `io` | `print`、`assert` | 语言（`src/lang/core/io.pipe`） |
+| `num` | 运算符 `+ - * / < <= > >= == != && \|\| !`（只写成中缀，不按名字写，`num.+` 读不出来；`==` 是 trait `eq` 的方法，`!=` 是它的否定），trait `eq` | 语言（`src/lang/core/num.pipe`） |
+| `io` | `print`、`assert`，trait `show` 和它的方法 `show` | 语言（`src/lang/core/io.pipe`） |
 | `time` | `clock`，变量 `time_limit` | 语言（`src/lang/core/time.pipe`） |
-| `term` | `size`、`vars`、`depth`、`mul`、`bitconst`、`arith_in_bit`、`shift`、`div`、`parse`、`show` | 宿主（`src/term.pipe`，外部类型 `term` 的函数） |
+| `term` | `size`、`vars`、`depth`、`mul`、`bitconst`、`arith_in_bit`、`shift`、`div`、`parse`，`term` 的 `eq`、`show` 的实现 | 宿主（`src/term.pipe`，外部类型 `term` 的函数） |
 | `mba` | 化简库的全部内置函数、`def` 和变量 | 宿主（`src/mba.pipe`，`(import "mba")` 读入） |
 
 - **一个源就是一个模块**：`import` 的文件的模块名是文件名去掉 `.pipe`（`(import "lib/foo.pipe")` 是模块 `foo`），必须是一个名字（`my-lib.pipe` 报 `the module name of "my-lib.pipe" is my-lib, not a name: rename the file`）；登记的源的模块名是登记名（`"mba"`）。两个不同的文件给出同一个模块名时报 `module foo is read from a/foo.pipe and from b/foo.pipe`。文件里不写模块声明。

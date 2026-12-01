@@ -30,9 +30,11 @@
 ```
 (type NAME STRUCT)                 # 不带参数
 (type (NAME a b ...) STRUCT)       # 带参数：不同的单个小写字母
+(type @derive eq @derive show (NAME a ...) STRUCT)   # 带生成的 eq、show 的实现
 ```
 
 - 写法照外部类型的 `(foreign (table k v) obj)`。`STRUCT` 是一个和类型（这一步里别名只给和起名字：`(type pair (num, num))` 报 `a type alias names a sum <...>; (num, num) is no sum`）。参数是这一项右边的类型变量，这是程序唯一能写类型变量的地方；右边其他的单个字母是未知的类型（`unknown type b in (type (t a) <x: b>)`）。
+- **`@derive`** 写在 `(type` 之后，给别名生成 `eq`、`show` 的实现（《[trait 和实现](traits.md)》 第 8 节）；不写的别名的值不能比较、不能写出。
 - **用别名**照外部类型的写法：带参数的写在括号里，`(opt num)`、`[(list term)]`、`(opt (num, text))`；不带参数的只写名字 `result`。参数个数不对报 `opt has 1 type parameter, as in (opt a); found (opt num text)`（只写 `opt` 时 `found opt`），`result has no type parameters; found (result num)`。
 - 别名是顶层的一项，任何源都可以写（也包括语言和宿主登记的源）。它属于所在的模块：名字是**类型名**，和函数、变量、模块名分开（`(type cons ...)` 和标签 `cons` 不冲突），查找同函数名：不带模块的 `opt` 在本模块和打开的模块里找，几个模块都有时报歧义，写 `m.opt`。别名不能和外部类型、`num`、`text`、`any` 同名（`type term is a foreign type`、`type num is a type of the language`），一个模块里不能定义两次（`type opt is defined twice in module program`），不能重新定义。
 - **用在后面**：一个别名的右边只能用它前面的项定义的别名（`(type t <x: u>)` 在 `(type u ...)` 之前报 `unknown type u in (type t <x: u>)`），所以别名之间不能互相递归。别的项（`def`、语句、变量的定义）用的别名和标签也要在它前面定义：`(type ...)` 之后的每一项都排在它后面读（《[管线语言](README.md)》 第 1 节）。
@@ -87,10 +89,10 @@
 - 构造子的签名带类型变量，每个调用照常实例化；`case` 的分支各自读那个标签带的值的类型；`def` 的签名照常推出、推广：`(def (head l) l | (case nil none (cons (h, t)) (some h)))` 是 `(head l:(list a)) (opt a)`。类型由别名带来，推断不需要开放的和。
 - 写了和类型（直接写出的或别名）的参数接受结构相同的类型的值：`(def (f r:<err: text | ok: num>) ...)` 可以给 `(ok 3)`。
 - 递归类型按结构比较：两个结构相同的递归别名是同一个类型；推断的变量从不代表递归类型的一部分，所以 `(list twice)` 不能给要 `(list num)` 的地方（报两边的类型）。
-- **相等**：和类型的值可以用 `==`、`!=`、`distinct`、`same`、`first` 比较，当且仅当各标签带的值都可以比较；带函数值的报 `(some size) == (some size) compares (opt (term->num)), which holds a function`。两边的类型不同时照常报 `compares (opt (opt num)) and (opt num)`。
+- **相等和写出**：别名照它的 `eq`、`show` 的实现比较和写出，通常由 `@derive` 生成（`(type @derive eq @derive show (opt a) <none | some: a>)`，《[trait 和实现](traits.md)》 第 8 节）：`==`、`!=`、`distinct`、`same`、`first` 要 `eq`，`print` 和程序的值要 `show`。没有实现的报 `(a 1) == (a 1): t has no eq: write (impl (eq t) ...)`；带的值没有实现时也没有（`(some size) == (some size)` 报 `term->num has no eq: function values have no impls`）。两边的类型不同时照常报 `compares (opt (opt num)) and (opt num)`。
 
 ## 6. 值
 
 - 和类型的值是一个标签和它带的值（`eval::Value::Sum`）。按标签名比较：结构相同的两个别名的值相同当且仅当标签相同、带的值相同。
-- 打印（`print`、程序的值）照构造的写法：`none`、`(some 3)`、`(cons (1, (cons (2, nil))))`、`(rect (2, 5))`；标签写名字，不写模块。
+- `@derive show` 生成的实现照构造的写法写：`none`、`(some 3)`、`(cons (1, (cons (2, nil))))`、`(rect (2, 5))`；标签写名字，不写模块。`@derive eq` 生成的实现在标签相同、带的值相等时为 1。
 - 这一步没有宿主函数取或给出和类型的值。

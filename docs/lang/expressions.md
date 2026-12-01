@@ -15,7 +15,7 @@
 | `a - b` | 饱和：小于 0 时得 0；`inf - n` 是 `inf`，`n - inf` 是 0（`inf - inf` 也是 0） |
 | `a / b` | 向下取整；`b` 为 0 时得 `inf`（`inf / 0` 也是）；`n / inf` 是 0（`inf / inf` 也是），`inf / n` 是 `inf` |
 | 比较 | 照常比较，`inf` 大于所有整数，`inf == inf` |
-| `a == b`、`a != b` | 两边是同一类型的值（数、文本、外部值、列表、元组、`X?`，不含函数），声明带 `@eq`（`(extern @eq (== a:a b:a) num)`）：数照常比，外部值照它的类型的相等，列表、元组逐个比；两边是 `X?` 时按可选值比：两边都是 none 为相等，none 和任何值不等（`!=` 相反），不报错；两边类型不同报错（`x == 3 compares term and num`） |
+| `a == b`、`a != b` | 两边是同一类型的值，照它的类型的 `eq` 的实现比较（`==` 是 trait `eq` 的方法，`a != b` 读作 `!(a == b)`，《[trait 和实现](traits.md)》 第 7 节）：数、文本照值，`term` 照结构，列表、元组逐个比，别名照 `@derive eq` 或写出的实现；一边是 `X?` 时两边按可选值比：都是 none 为相等，none 和任何值不等（`!=` 相反）；两边类型不同报错（`x == 3 compares term and num`），类型没有 `eq` 报错（`(a 1) == (a 1): t has no eq: ...`，函数值没有） |
 | `!a` | `a` 为 0 时得 1，否则得 0 |
 | `a && b`、`a \|\| b` | 得 1 或 0；从左到右，结果确定后不再求后面的操作数 |
 
@@ -47,7 +47,7 @@
 - `main` 是模块 `list` 里的 宏 `(def @inline (main l) (list.index 0 l))`，展开后给出 `a?`：`(main R)` 是 `R` 的第一个元素，单独写在要元素的地方是上一步输出的第一个元素（`(size main)`），单独作一步时给出它（`a | main | prepass ...`）；`R` 为空时是 none。`(list.index I R)` 是第 `I` 个（从 0 起）元素；`I` 为 `inf` 或超出时是 none。
 - `(size (main R))`：`R` 第一个元素的大小，类型 `num?`；`R` 为空时是 none。要数的地方写 `(else D (size (main R)))`。
 - `(else D X)`（模块 `pipe`，`(else d:a x:a?) a`）：`X` 有值时是它，none 时是 `D`。`D` 是值参数，同所有值参数在每次调用时求值（《[函数定义](functions.md)》 第 2.1 节）。`X` 是最后一个参数：`main | size | (else 0)` 同 `(else 0 (size main))`。
-- `(same r x)`（模块 `pipe`，`(same r:a? x:a) num`，带 `@eq`）：`x` 和 `r` 相等时为 1（《[列表、元素和管线](pipeline.md)》 第 1.1 节；`(same (main R) main)`，在 `filter` 里 `(same (main R))`）；`r` 为 none 时为 0。
+- `(same r x)`（模块 `pipe`，`(same r:a? x:a) num where a: eq`）：`x` 和 `r` 相等时为 1（《[列表、元素和管线](pipeline.md)》 第 1.1 节；`(same (main R) main)`，在 `filter` 里 `(same (main R))`）；`r` 为 none 时为 0。
 - `(any C)`：有一个元素单独满足 `C`；`(all C)`：列表不空，且每个元素都单独满足（`C` 是 `a->num`）；空列表上都得 0。`(any 1)` 就是"列表不空"。
 
 默认管线在可能为空的地方都显式处理：`repeat_then` 比较 `((any 1) && (same (main old) main))`，`smaller`、`repeat_smaller` 比较 `((else inf (size main)) < (else inf (size (main old))))`，`pipeline` 写 `(printed && (any 1) && !(same (main input) main))`。
