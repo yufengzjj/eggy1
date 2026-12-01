@@ -57,7 +57,7 @@ fn declarations() {
         ("# a
 (extern @timed (+ a:num b:num) num)", "an operator takes"),
         ("# a\n(extern @pipe (x g:[term]) [term])", "unknown attribute"),
-        ("# a\n(extern (x g:[term]))", "a function without a result takes numbers, texts and a last x:a..."),
+        ("# a\n(extern (x f:term->num))", "a function without a result takes values and a last x:a..."),
         ("# a
 (extern (+ a:num g:[term]) num)", "an operator takes"),
         ("# a
@@ -87,7 +87,7 @@ fn condition_signatures() {
         ("# a\n(extern (x g:[term]) any)", "unknown type any"),
         ("# a\n(extern @eq (x g:[a]) [a])", "unknown attribute @eq; known: @pure @timed"),
         ("# a\n(extern (x g:[a]) [a] where a: eqq)", "unknown trait eqq"),
-        ("# a\n(extern (x y:a... n:num))", "a function without a result takes numbers, texts and a last x:a... of a type of its own"),
+        ("# a\n(extern (x y:a... n:num))", "a function without a result takes values and a last x:a... of a type of its own"),
     ] {
         let e = parse(bad, "").unwrap_err();
         assert!(e.contains(msg), "{bad}: {e}");
@@ -143,7 +143,7 @@ pub(super) fn takes_terms(s: &crate::lang::types::Sig) -> bool {
 #[test]
 fn timed_matches_the_attribute() {
     crate::passes::mba_names();
-    for s in crate::lang::builtins::all().iter().filter(|s| !s.is_number() && !s.is_text() && takes_terms(s) && s.module != "table") {
+    for s in crate::lang::builtins::all().iter().filter(|s| !s.is_number() && !s.result.is_text() && takes_terms(s) && s.module != "table") {
         let call = crate::lang::builtins::sample(s);
         let p = match s.result.positions() {
             Some(_) => match crate::lang::elab::parse(&format!("{call} | (tuple.index 0)")).unwrap() {

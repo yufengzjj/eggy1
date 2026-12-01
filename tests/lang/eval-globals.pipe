@@ -19,7 +19,7 @@ s = "y"
 t = (parse "i64" "x")
 (parse "i64" "y") | main | t = id
 
-# expect error: t holds term, so it cannot be bound to term?: id gives term?
+# expect error: t holds term, so it cannot be bound to term?: id gives term?; write (else D id)
 
 # ---
 # A later definition replaces the earlier in place, with the same type.

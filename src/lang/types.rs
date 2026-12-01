@@ -234,7 +234,7 @@ impl Ty {
         TERM.clone()
     }
 
-    /// std's `num`, which the reading and evaluation still single out (`is_num`).
+    /// std's `num`.
     pub fn num() -> Ty {
         Ty::num_ref().clone()
     }
@@ -300,7 +300,7 @@ impl Ty {
 
     /// Whether it is a value one element stands for: a foreign value, `X?`, or a variable.
     pub fn is_element(&self) -> bool {
-        matches!(self, Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_)) && !self.is_num_or_text()
+        matches!(self, Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
     }
 
     /// The type of the elements of a list type.
@@ -316,19 +316,9 @@ impl Ty {
         matches!(self, Ty::Fn(a, b) if a.is_list() && b.is_list())
     }
 
-    /// Whether an argument of this type is written as an expression: `num`, evaluated once at
-    /// the call, or a function of the input that gives a number (`a->num`, `[term]->num`).
-    pub fn is_expr(&self) -> bool {
-        match self {
-            Ty::Fn(a, b) => a.is_argument() && b.is_num(),
-            t => t.is_num(),
-        }
-    }
-
-    /// Whether an argument of this type is written as a step: a function that gives no number
-    /// and no text.
+    /// Whether an argument of this type is a function, written as a step or a function value.
     pub fn is_step(&self) -> bool {
-        matches!(self, Ty::Fn(_, b) if !b.is_num_or_text())
+        matches!(self, Ty::Fn(..))
     }
 
     /// The type of the value of an `X?`, `X`; else the type itself.
@@ -342,7 +332,7 @@ impl Ty {
     /// Whether a value of this type is one a step gives or takes: no function, `any` or
     /// nothing.
     pub(crate) fn is_value(&self) -> bool {
-        matches!(self, Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_)) && !self.is_num_or_text()
+        matches!(self, Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
     }
 
     /// Whether this is a function value's type: its parameters and its result values, the
@@ -977,20 +967,9 @@ impl Sig {
         self.result == Ty::Nothing
     }
 
-    /// Whether it gives a number, so belongs in expressions, not steps.
+    /// Whether it gives a number, which messages that suggest names set apart.
     pub fn is_number(&self) -> bool {
         self.result.is_num()
-    }
-
-    /// Whether it gives a value of a type variable, which the check gives at each call: it
-    /// may stand where a number is read (`else`, `id`).
-    pub fn gives_var(&self) -> bool {
-        matches!(self.result, Ty::Var(_))
-    }
-
-    /// Whether it gives a text, so ends a top-level statement or is the input of `parse`.
-    pub fn is_text(&self) -> bool {
-        self.result.is_text()
     }
 
     /// The parameter an argument at position `i` of a call is for: the last one for the
@@ -1134,7 +1113,7 @@ mod tests {
         assert_ne!(returned, Ty::parse("num->num->num").unwrap());
         assert_eq!(returned.params_of(), (vec![&Ty::num()], &Ty::parse("num->num").unwrap()));
         assert_eq!(Ty::function(&[Ty::num()], Ty::parse("num->num").unwrap()), returned);
-        assert!(Ty::parse("[term]->[term]").unwrap().is_pipe() && Ty::parse("pipe").is_err() && Ty::parse("term->num").unwrap().is_expr() && !Ty::parse("term->term").unwrap().is_expr());
+        assert!(Ty::parse("[term]->[term]").unwrap().is_pipe() && Ty::parse("pipe").is_err() );
         for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num text term counter proof_lims tfunc_lims "), ("any", "unknown type any"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("term??", "term?? is written term?"), ("(num, [term]", "unknown type (num, [term]"), ("(num, int)", "unknown type int")] {
             let e = Ty::parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");

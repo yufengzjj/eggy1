@@ -134,7 +134,7 @@ fn restarts_less_one_counts_the_later_rounds() {
     let count = &args[0];
     let rounds = |m: usize| {
         let cli = crate::Cli { max_restarts: m, ..Default::default() };
-        crate::lang::run::within(&crate::cli::parse(&cli, None).unwrap().0, || env.value(count, &Value::List(vec![input()])))
+        crate::lang::run::within(&crate::cli::parse(&cli, None).unwrap().0, || env.word(count, &Value::List(vec![input()])).unwrap())
     };
     for m in [0, 1, 2, 5] {
         assert_eq!(rounds(m), (m.max(1) - 1) as u64, "-m {m}: the later rounds, as when restarts read as -m less 1");

@@ -91,13 +91,13 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 (import "mba")
 (def (mba.prepass_steps g) g | main | f:term->num = size | (union id rewrite) | f)
 
-# expect error: def (mba.prepass_steps g): f takes term; here it gets a list
+# expect error: def (mba.prepass_steps g): the body gives [num], where its definition before gives [term]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | main | f:term->num = size | (best 1 f))
 
-# expect error: def (mba.prepass_steps g): f takes term; here it gets a list
+# expect error: def (mba.prepass_steps g): best takes p:[term]->[term]...; f gives [num]
 
 # ---
 (import "mba")

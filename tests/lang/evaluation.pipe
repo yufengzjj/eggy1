@@ -387,6 +387,7 @@ t | main | q
 # expect signature k: (k g2:[term]) num?
 # expect signature f: (f g2:term) num
 # expect signature m: (m) num
+# expect warning: m does not read the previous step's output, which is dropped
 # expect value: 6
 
 # ---

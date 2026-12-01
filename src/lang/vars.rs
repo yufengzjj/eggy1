@@ -107,11 +107,6 @@ pub(crate) fn type_of(i: usize) -> Option<Ty> {
     }
 }
 
-/// Whether the variable at `i` holds a number: its type is `num`, or not known yet.
-pub(crate) fn holds_number(i: usize) -> bool {
-    type_of(i).is_none_or(|t| t.is_num())
-}
-
 /// Records `t` as the type of the variable at `i`, past the deadline, in the parse under way.
 pub(crate) fn set_type(i: usize, t: Ty) {
     super::names::parsed_mut(|p| {

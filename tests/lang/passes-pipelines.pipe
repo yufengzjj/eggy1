@@ -77,7 +77,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.prepass_steps g) g | (filter lt))
 
-# expect error: unknown name lt in an expression
+# expect error: unknown pass lt
 
 # ---
 (import "mba")
@@ -160,7 +160,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline g) g | (if true id id))
 
-# expect error: unknown name true in an expression
+# expect error: unknown pass true
 
 # ---
 (import "mba")
@@ -218,7 +218,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline g) g | (if nope id id))
 
-# expect error: unknown name nope in an expression
+# expect error: unknown pass nope
 
 # ---
 (import "mba")

@@ -16,7 +16,7 @@ schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analy
 (trait (eg a) (m x:a) num)
 (impl (eg num) (def (m x) x + 1))
 # (g x:a) num where a: eg
-(def (g x) x | m)
+(def (g x) (m x))
 pipeline=pre_of = empty
 | pre = empty
 | (rounds

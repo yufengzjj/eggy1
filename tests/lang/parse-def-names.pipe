@@ -56,37 +56,37 @@
 (import "mba")
 (def @inline (mba.mixed) id)
 
-# expect error: def @inline (mba.mixed): the name of a variable or function
+# expect error: def @inline (mba.mixed): the name of a pass or form
 
 # ---
 (import "mba")
 (def @inline (mba.mixed) id)
 
-# expect error: def @inline (mba.mixed): the name of a variable or function
+# expect error: def @inline (mba.mixed): the name of a pass or form
 
 # ---
 (import "mba")
 (def @inline (term.mul) id)
 
-# expect error: def @inline (term.mul): the name of a variable or function
+# expect error: def @inline (term.mul): the name of a pass or form
 
 # ---
 (import "mba")
 (def @inline (term.mul) id)
 
-# expect error: def @inline (term.mul): the name of a variable or function
+# expect error: def @inline (term.mul): the name of a pass or form
 
 # ---
 (import "mba")
 (def @inline (term.size) id)
 
-# expect error: def @inline (term.size): the name of a variable or function
+# expect error: def @inline (term.size): the name of a pass or form
 
 # ---
 (import "mba")
 (def @inline (term.size) id)
 
-# expect error: def @inline (term.size): the name of a variable or function
+# expect error: def @inline (term.size): the name of a pass or form
 
 # ---
 (import "mba")
@@ -194,13 +194,13 @@
 (import "mba")
 (def (mba.mixed g) g | id)
 
-# expect error: def (mba.mixed g): the name of a variable or function
+# expect error: def (mba.mixed g): the name of a pass or form
 
 # ---
 (import "mba")
 (def (term.size) id)
 
-# expect error: def (term.size): the name of a variable or function
+# expect error: def (term.size): the name of a pass or form
 
 # ---
 (import "mba")

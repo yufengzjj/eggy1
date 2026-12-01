@@ -913,13 +913,10 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
             continue;
         }
         let (d, vars) = super::defs::method_definition(&sub, defs, &sig, &shown, used)?;
-        let body = match &d.value {
-            Some(v) => Pipe::app("filter", vec![v.clone()]),
-            None => d.pipe.clone(),
-        };
+        let body = d.pipe.clone();
         let what = format!("def ({}) in {shown}", std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.input.as_deref()).collect::<Vec<_>>().join(" "));
         let def = Arc::new(super::defs::Def { method: true, ..super::defs::Def::of(&d, Arc::new(body), Some(slot + out.len())) });
-        if sig.pure && !super::check::pure_body(def.value.as_ref().unwrap_or(&def.body), &[]) {
+        if sig.pure && !super::check::pure_body(&def.body, &[]) {
             return Err(format!("{shown}: {} is @pure in {}, and its body is not pure", b.name, tr.shown()));
         }
         let args: Vec<Pipe> = (0..sig.params.len()).map(|i| Pipe::Var(super::ast::Slot::Given(i))).collect();

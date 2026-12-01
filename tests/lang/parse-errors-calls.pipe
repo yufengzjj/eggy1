@@ -232,4 +232,4 @@
 (import "mba")
 (parse num_type "x") | main | (if nope id id)
 
-# expect error: unknown name nope in an expression
+# expect error: unknown pass nope

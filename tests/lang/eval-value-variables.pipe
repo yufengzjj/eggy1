@@ -74,9 +74,13 @@ n = (t | main | size | (else 0))
 1 | 2
 
 # expect stderr: 2 2 x 3 2 2
+# expect warning: 2 does not read the previous step's output, which is dropped
+# expect warning: 1 + 1 does not read the previous step's output, which is dropped
 # expect warning: (parse num_type "x") does not read the previous step's output, which is dropped
+# expect warning: 3 does not read the previous step's output, which is dropped
 # expect warning: 2 does not read the previous step's output, which is dropped
 # expect warning: g: 1 does not read the previous step's output, which is dropped
+# expect warning: g: 2 does not read the previous step's output, which is dropped
 # expect value: 2
 
 # ---

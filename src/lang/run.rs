@@ -9,16 +9,13 @@ use super::elab::parse_assign;
 use super::source::Program;
 use super::vars::parsing;
 
-/// What a top-level step gives: nothing (an assignment), the list the next step takes,
-/// or a value that leaves them as they are.
+/// What a top-level step gives: nothing (an assignment), a value the next step takes, or the
+/// function value a function variable holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Gives {
     Nothing,
-    List,
-    Num,
-    Text,
+    Value,
     Fn,
-    Tuple,
 }
 
 /// A step of a program's top level.
@@ -34,20 +31,11 @@ pub struct Top {
 }
 
 impl Top {
-    /// A step of a pipeline: an assignment gives nothing, an expression a number or
-    /// a text, any other step a list.
+    /// A step of a pipeline: an assignment gives nothing, any other step a value.
     pub(crate) fn step(pipe: Pipe) -> Top {
         let gives = match &pipe {
             Pipe::Bind(..) | Pipe::Unpack(..) => Gives::Nothing,
-            p if super::ast::gives_text(p) => Gives::Text,
-            p if super::ast::gives_tuple(p) => Gives::Tuple,
-            p @ Pipe::Index(..) => match super::ast::value_ty(p) {
-                Some(t) if t.is_num() => Gives::Num,
-                Some(t) if t.is_text() => Gives::Text,
-                _ => Gives::List,
-            },
-            p if step_kind(p) == StepKind::Value => Gives::Num,
-            _ => Gives::List,
+            _ => Gives::Value,
         };
         Top { pipe, gives, defines: false, run: true }
     }

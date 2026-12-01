@@ -194,16 +194,18 @@ x = (f 1)
 (def (f n:num) (g n) | size)
 (def (g n:num) h:term->num = (f n) | (print "g" ((parse num_type "x") | (filter h))))
 
-# expect signature f: (f n:num) term->num
-# expect signature g: (g n:num)
+# expect signature f: (none)
+# expect signature g: (none)
+# expect error: def (f n): the body gives term->num, where its calls in the functions it calls each other with take num
 
 # ---
 (import "mba")
 (def (g n:num) h:term->num = (f n) | (print "g" ((parse num_type "x") | (filter h))))
 (def (f n:num) (g n) | size)
 
-# expect signature f: (f n:num) term->num
-# expect signature g: (g n:num)
+# expect signature f: (none)
+# expect signature g: (none)
+# expect error: def (f n): the body gives term->num, where its calls in the functions it calls each other with take num
 
 # ---
 # A call of a function of the group that gives no value, where a value is taken.

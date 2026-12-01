@@ -1,0 +1,46 @@
+# An operand of an operator is a value argument: a parameter without a type written there is a
+# value parameter, whose type the check gives from the operator's declaration or its other uses.
+(def (inc n) n + 1)
+(def (both x y z) x == y && y == z)
+(def (is_a s) s == "a")
+(print (inc 2) (both 1 1 1) (both "a" "a" "b") (is_a "a"))
+
+# expect stderr: 3 1 0 1
+# expect signature inc: (inc n:num) num
+# expect signature both: (both x:a y:a z:a) num where a: eq
+# expect signature is_a: (is_a s:text) num
+
+# ---
+# The right side of an assignment to a global variable is a value argument of the variable's
+# type, whatever that type is: a parameter written alone there is its value.
+(import "mba")
+t = (parse num_type "x")
+(def (put u) t = u | (print "t is" t))
+(put (parse num_type "y + 0"))
+(print "t is back" t)
+
+# expect stderr: t is (y + 0)
+# expect stderr: t is back x
+# expect signature put: (put u:term)
+
+# ---
+# A body is a pipeline whatever its last step gives: a text, a term, a number.
+(import "mba")
+(def (describe n:num) (n + 1) | show)
+(def (first_of g) g | main | (else (parse num_type "0")))
+(def (count g) g | (filter 1) | (any 1))
+(print (describe 3) ((parse num_type "x") | first_of) ((parse num_type "x") | count))
+
+# expect stderr: 4 x 1
+# expect signature describe: (describe n:num) text
+# expect signature first_of: (first_of g:[term]) term
+# expect signature count: (count g:[a]) num
+
+# ---
+# A pipeline in parentheses that ends in a value is a sequence, whatever the value is.
+(import "mba")
+s = ((parse num_type "x + 0") | main | show)
+u = ((parse num_type "y") | main)
+(print s u (2 | show))
+
+# expect stderr: (x + 0) y 2

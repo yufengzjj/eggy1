@@ -50,7 +50,7 @@
 (import "mba")
 (parse num_type "x") | main | (if nope id id)
 
-# expect error: unknown name nope in an expression
+# expect error: unknown pass nope
 
 # ---
 (import "mba")
@@ -104,7 +104,7 @@
 (import "mba")
 (parse num_type "x") | main | (if true id id)
 
-# expect error: unknown name true in an expression
+# expect error: unknown pass true
 
 # ---
 (import "mba")
@@ -146,7 +146,7 @@
 (import "mba")
 (parse num_type "x") | main | t = (u)
 
-# expect error: unknown name u in an expression
+# expect error: unknown pass u
 
 # ---
 (import "mba")
@@ -164,7 +164,7 @@
 (import "mba")
 (parse num_type "x") | main | (if (same (main use_relate)) id id)
 
-# expect error: use_relate holds num, so it cannot name a list
+# expect error: same takes r:a?; (main use_relate) gives num?
 
 # ---
 (import "mba")

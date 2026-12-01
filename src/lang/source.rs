@@ -129,7 +129,7 @@ impl Compiled {
         let name = full(&d.module, &d.name);
         let earlier = defs.get_full(&name).filter(|n| n.run).and_then(|n| n.def.clone());
         let pipe = std::mem::replace(&mut d.pipe, Pipe::id());
-        let body = std::sync::Arc::new(d.value.clone().map_or(pipe, |v| Pipe::app("filter", vec![v])));
+        let body = std::sync::Arc::new(pipe);
         let slot = earlier.as_ref().and_then(|e| e.slot).or_else(|| lets.reserve(&name));
         let def = std::sync::Arc::new(Def::of(&d, body, Some(slot.unwrap_or(self.defs.len()))));
         if let Some(head) = owner {
@@ -473,7 +473,7 @@ impl Compiled {
         let pipe = parse_assign_on(name, val, defs, top, used)?;
         let Pipe::Bind(Slot::Global(i), e) = &pipe else { unreachable!("a definition of a global variable") };
         if let Some(t) = super::flow::defined_type(&top.types, top.input.as_ref().unwrap_or(&Ty::Nothing), &pipe)? {
-            if t.has_vars() || !t.is_value() && !t.is_num_or_text() && !matches!(t, Ty::Tuple(_)) {
+            if t.has_vars() || !t.is_value() && !matches!(t, Ty::Tuple(_)) {
                 return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));
             }
             super::vars::set_type(*i, t);

@@ -24,13 +24,14 @@
 (import "mba")
 (def (f n) (repeat n n))
 
-# expect error: parameter n is used as num and as [term]->[term]
+# expect error: def (f n): parameter n goes where repeat takes n:num and where repeat takes p:[a]->[a]; the types written do not tell which it is: write n:TYPE
 
 # ---
 (import "mba")
 (def (f n g) g | (repeat n id) | n)
 
 # expect warning: (def (f n) ...) is never used: it runs only where a later item calls it
+# expect warning: f: n does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
@@ -199,8 +200,6 @@
 (import "mba")
 (def (f r:[term] p:[term]->[term]) r | p)
 (def (mba.prepass_steps g) g | (f (id) id))
-
-# expect warning: prepass_steps: (f id id) does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")

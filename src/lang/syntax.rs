@@ -106,14 +106,6 @@ impl<'t> Syn<'t> {
     pub(crate) fn head_name(&self) -> Option<&'t str> {
         self.head_stage().and_then(|s| s.items[0].name())
     }
-
-    /// Inside parentheses that hold one item, that item.
-    pub(crate) fn single(&self) -> Option<&Syn<'t>> {
-        match self.head_stage() {
-            Some(s) if s.items.len() == 1 => Some(&s.items[0]),
-            _ => None,
-        }
-    }
 }
 
 impl<'t> Pipeline<'t> {

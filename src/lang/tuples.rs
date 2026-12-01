@@ -3,7 +3,7 @@
 //! t`.
 
 use super::ast::{Choice, Fun, Holds, On, Pipe, Slot, input_of, show_expr, show_tuple_input, stage, starts_with_value, value_ty};
-use super::elab::{Elab, Items, Rhs, name_read, reading_of};
+use super::elab::{Elab, Items, name_read, reading_of};
 use super::syntax::{Node, Pipeline, Syn};
 use super::types::Ty;
 use super::vars::var_index;
@@ -148,7 +148,6 @@ impl<'a> Elab<'a> {
         let out = match &x.node {
             Node::Assign(super::syntax::Lhs::Name(n), _) => return Err(format!("a position of a tuple is a value, not an assignment: {n} = ...")),
             Node::Tuple(_) => self.tuple_literal(x, want)?,
-            _ if self.text_item(x) => (self.text_value(x)?, Ty::text()),
             _ if let Some(p) = self.tuple_index(x)? => (p, Ty::Any),
             Node::Name(n) if alone && self.tuple_var(n).is_some() => self.tuple_term(x, want)?,
             Node::Name(n) if alone && self.param(n).is_none() && self.fn_var(n).is_some() => {
@@ -214,8 +213,9 @@ impl<'a> Elab<'a> {
     fn position_value(&mut self, x: &Syn, alone: bool) -> Result<(Pipe, Ty), String> {
         Ok(match &x.node {
             Node::Name(n) if alone && self.list_value(n) => {
+                let t = self.param(n).and_then(|i| self.params[i].ty.clone()).unwrap_or_else(|| Ty::list(Ty::term()));
                 self.use_param(n, super::elab::some_list())?;
-                (name_read(n.to_string()), Ty::list(Ty::term()))
+                (name_read(n.to_string()), t)
             }
             Node::Name(n) if alone && self.param(n).is_none() && self.unknown(n) && self.local_kind(n).is_none() => {
                 self.list_name(n)?;
@@ -226,11 +226,8 @@ impl<'a> Elab<'a> {
                 self.holes.push(n.to_string());
                 (Pipe::Var(Slot::Param(self.param(n).unwrap(), n.to_string(), Default::default())), Ty::Any)
             }
-            _ if self.rhs_number(x, true) => (self.expr(x)?, Ty::num()),
-            _ => match self.rhs_step(x)? {
-                Rhs::Value(e) => (e, Ty::num()),
-                Rhs::List(p) => (p, Ty::Any),
-            },
+            _ if self.value_step(x) => (self.expr(x)?, Ty::Any),
+            _ => (self.rhs_step(x)?, Ty::Any),
         })
     }
 
@@ -293,13 +290,12 @@ impl<'a> Elab<'a> {
     pub(crate) fn tuple_reads(&self, p: &Pipe) -> bool {
         match p {
             Pipe::Tuple(ps) => ps.iter().any(|(q, t)| match t {
-                t if t.is_num() => self.input_ty(q).is_some(),
                 Ty::List(_) => !starts_with_value(q),
-                t if t.is_text() => matches!(q, Pipe::App(_, a) if a.is_empty()),
                 Ty::Tuple(_) => self.tuple_reads(q),
                 Ty::Any => match q {
-                    Pipe::Index(..) => self.tuple_reads(q),
+                    Pipe::Index(..) | Pipe::Tuple(_) => self.tuple_reads(q),
                     Pipe::Var(Slot::Param(..)) => false,
+                    Pipe::App(Fun::Op(..), _) | Pipe::Lit(_) => self.input_ty(q).is_some(),
                     q => !starts_with_value(q),
                 },
                 _ => false,
@@ -324,9 +320,7 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
                 .map(|(q, t)| match (t, q) {
                     (Ty::Any, Pipe::Var(Slot::Param(i, n, _))) => match params[*i].ty.clone().unwrap_or(Ty::Any) {
                         t @ Ty::Fn(..) => (q.clone(), t),
-                        t if t.is_num_or_text() => (name_read(n.clone()), t),
-                        t @ Ty::Tuple(_) => (name_read(n.clone()), t),
-                        _ => (name_read(n.clone()), Ty::list(Ty::term())),
+                        t => (name_read(n.clone()), t),
                     },
                     (t, q) => (fill(q, params), t.clone()),
                 })

@@ -127,12 +127,11 @@ pub(crate) struct Own {
 
 /// What a junction is: a value fed to a function's last parameter (`Last`: every row of the table), a
 /// result or an argument made the value a parameter takes (`Arg`: as it is or the list of
-/// it), or a value read where a number is (`Number`).
+/// it).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rule {
     Last,
     Arg,
-    Number,
 }
 
 /// Where the feed a junction is decided with is written.
@@ -492,16 +491,6 @@ impl<'a> Infer<'a> {
     /// types the function is declared with, not resolved: a variable of them stays one.
     fn decide(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
         let gt = self.resolve(g);
-        match rule {
-            Rule::Number => {
-                return match &gt {
-                    Ty::Var(_) => Outcome::Wait,
-                    t if t.is_num() || *t == Ty::Any => Outcome::Fed(Feed::Whole, gt),
-                    _ => Outcome::Fail,
-                };
-            }
-            _ => {}
-        }
         if let Ty::Var(_) = p {
             return match self.attempt(|cx| cx.unify(g, p)) {
                 true => Outcome::Fed(Feed::Whole, r.clone()),
@@ -600,7 +589,6 @@ impl<'a> Infer<'a> {
         };
         let a = inner.unwrap_or_else(|| self.top(g)).clone();
         let b = match (rule, self.top(g), p) {
-            (Rule::Number, ..) => Some(Ty::num()),
             (_, Ty::Opt(_), Ty::List(pe)) => Some((**pe).clone()),
             _ => Some(p.clone()),
         };
@@ -611,7 +599,6 @@ impl<'a> Infer<'a> {
     /// value of an `X?`, or each element.
     fn default(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
         match (rule, self.resolve(g), p) {
-            (Rule::Number, ..) => Outcome::Fed(Feed::Whole, g.clone()),
             (_, Ty::Opt(e), Ty::List(pe)) => self.with(Feed::SingleOpt, &e, pe, r.clone()),
             (_, Ty::List(e), _) => {
                 let (f, t) = Self::map(r);
@@ -689,9 +676,9 @@ impl<'a> Infer<'a> {
         if self.unfilled_name(g).is_some() {
             return Fault::NoInput;
         }
-        let want = if rule == Rule::Number { Ty::num() } else { p.clone() };
+        let want = p.clone();
         match (rule, self.resolve(g)) {
-            (Rule::Number | Rule::Arg, Ty::Opt(x)) => {
+            (Rule::Arg, Ty::Opt(x)) => {
                 let at = self.snapshot();
                 let fits = self.unify(&x, &want);
                 self.rollback(at);

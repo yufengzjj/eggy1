@@ -73,10 +73,7 @@ impl Compiled {
                     _ => dropped(&t.pipe, &mut unread, &mut uses.dropping),
                 }
             }
-            match t.gives {
-                Gives::Num => uses.expr(&t.pipe),
-                _ => uses.walk(&t.pipe),
-            }
+            uses.walk(&t.pipe);
             if uses.unsaved.is_some() {
                 break;
             }
@@ -178,9 +175,6 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
                 let d = c.latest_def(defs);
                 let body = if std::sync::Arc::ptr_eq(d, &c.def) { c.body.clone() } else { d.body.clone() };
                 globals_read(&body, defs, read, bound, seen);
-                if let Some(v) = &d.value {
-                    globals_read(v, defs, read, bound, seen);
-                }
             }
         }
         Pipe::Seq(ps) => all(ps, read, bound, seen),
@@ -256,7 +250,6 @@ const FUNCTION: &str = "function variable";
 impl Uses {
     fn walk(&mut self, p: &Pipe) {
         match p {
-            Pipe::App(Fun::Builtin(b), _) if b.sig.is_number() => self.expr(p),
             Pipe::App(Fun::Builtin(b), args) => self.app(b, args),
             Pipe::Bind(Slot::Local(r, Holds::Value), p) => {
                 self.walk(p);
@@ -269,7 +262,7 @@ impl Uses {
             Pipe::Var(Slot::Local(r, Holds::Fn(_))) => self.read_as(r, FUNCTION),
             Pipe::Bind(Slot::Local(r, Holds::Fn(t)), p) => {
                 let start = self.bound.len();
-                if t.is_step() { self.walk(p) } else { self.expr(p) }
+                self.walk(p);
                 if t.reads_input() && !matches!(**p, Pipe::Index(..)) {
                     self.closures.push((r.clone(), start..self.bound.len()));
                 }
@@ -293,7 +286,6 @@ impl Uses {
             Pipe::App(Fun::Def(c), args) if c.def.inline => {
                 for (a, p) in args.iter().zip(c.params().iter()) {
                     match &p.ty {
-                        super::types::Ty::Fn(..) if p.ty.is_expr() => self.arg(|u| u.expr(a)),
                         super::types::Ty::Fn(..) => {}
                         _ => self.arg(|u| u.walk(a)),
                     }
@@ -322,18 +314,15 @@ impl Uses {
             super::ast::Head::Call { call, .. } => self.arg(|u| u.walk(call)),
             super::ast::Head::Value(f, args) => {
                 self.walk(f);
-                args.iter().for_each(|(q, t)| self.arg(|u| if t.is_expr() { u.expr(q) } else { u.walk(q) }));
+                args.iter().for_each(|(q, _)| self.arg(|u| u.walk(q)));
             }
         }
     }
 
     /// The positions of a tuple: expressions, and the others as steps.
     fn positions(&mut self, ps: &[(Pipe, super::types::Ty)]) {
-        for (q, t) in ps {
-            match t.is_expr() {
-                true => self.expr(q),
-                false => self.walk(q),
-            }
+        for (q, _) in ps {
+            self.walk(q);
         }
     }
 
@@ -436,8 +425,7 @@ impl Uses {
             "print" => args.iter().for_each(|a| match a {
                 Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
                 Pipe::Name(_) | Pipe::Lit(Lit::Str(_)) => {}
-                s if super::flow::is_list_step(s) => self.arg(|u| u.walk(s)),
-                e => self.arg(|u| u.expr(e)),
+                e => self.arg(|u| u.walk(e)),
             }),
             "scope" => self.arg(|u| u.walk(&args[0])),
             "tag" | "origin" => self.arg(|u| u.walk(&args[1])),
@@ -468,7 +456,6 @@ impl Uses {
         use super::types::Ty;
         for (a, p) in args.iter().zip(c.params().iter()) {
             match &p.ty {
-                Ty::Fn(..) if p.ty.is_expr() => self.arg(|u| u.expr(a)),
                 Ty::Fn(..) => self.repeated(a),
                 _ => self.arg(|u| u.walk(a)),
             }
@@ -616,7 +603,7 @@ fn flat_stages(p: &Pipe) -> Vec<Pipe> {
     match p {
         Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.timed() => {
             let params = c.params();
-            let num = args.iter().zip(params.iter()).filter(|(_, p)| p.ty.is_expr());
+            let num = args.iter().zip(params.iter()).filter(|(_, p)| !matches!(p.ty, super::types::Ty::Fn(..)));
             let filters = num.map(|(e, _)| Pipe::app("filter", vec![e.clone()]));
             let body = expand(c, args);
             let body = match &*body {
@@ -642,8 +629,8 @@ fn reads_var(e: &Pipe, i: usize) -> bool {
         Pipe::Seq(ps) => !matches!(&ps[..ps.len() - 1], [p] if list(p)) || reads_var(&ps[ps.len() - 1], i),
         Pipe::App(Fun::Def(c), args) => {
             let params = c.params();
-            let num = args.iter().zip(params.iter()).filter(|(_, p)| p.ty.is_expr());
-            c.def.steps || args.get(c.def.params.len()).is_some_and(|p| !list(p)) || num.into_iter().any(|(e, _)| reads_var(e, i))
+            let num = args.iter().zip(params.iter()).filter(|(_, p)| !matches!(p.ty, super::types::Ty::Fn(..)));
+            c.def.expr && super::defs::has_steps(&c.def.body) || args.get(c.def.params.len()).is_some_and(|p| !list(p)) || num.into_iter().any(|(e, _)| reads_var(e, i))
         }
         _ => false,
     }
@@ -689,7 +676,7 @@ fn uses_input(p: &Pipe) -> bool {
         Pipe::App(Fun::Def(c), args) => match args.get(c.def.params.len()) {
             Some(q) => uses_input(q),
             None if args.len() < c.def.params.len() => true,
-            None => c.def.step() || c.def.implicit().is_some() || args.iter().zip(c.params().iter()).any(|(a, q)| q.ty.is_num() && uses_input(a)),
+            None => c.def.step() || c.def.implicit().is_some() || args.iter().zip(c.params().iter()).any(|(a, q)| !matches!(q.ty, super::types::Ty::Fn(..)) && uses_input(a)),
         },
         _ => true,
     }
@@ -732,7 +719,7 @@ fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*
             seen.push(std::sync::Arc::as_ptr(d));
             match d.inline {
                 true => pure_in(&c.own, defs, seen, run),
-                false => pure_in(d.value.as_ref().unwrap_or(&d.body), defs, seen, true),
+                false => pure_in(&d.body, defs, seen, true),
             }
         }
         Pipe::Apply(a) => match &a.head {

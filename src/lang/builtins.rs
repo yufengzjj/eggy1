@@ -115,8 +115,8 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
     let Some(result) = result else {
         let s = sig(params, None, Ty::Nothing);
         let each = s.each().map(|_| s.params.len() - 1);
-        if s.params.iter().enumerate().any(|(i, p)| !p.ty.is_num_or_text() && Some(i) != each) {
-            return Err(format!("{name}: a function without a result takes numbers, texts and a last x:a... of a type of its own"));
+        if s.params.iter().enumerate().any(|(i, p)| (!p.ty.is_argument() || p.rep == Rep::Many) && Some(i) != each) {
+            return Err(format!("{name}: a function without a result takes values and a last x:a... of a type of its own"));
         }
         return Ok(s);
     };
@@ -136,7 +136,7 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
     for p in &params {
         match &p.ty {
             t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes values and gives one")),
-            t if p.rep == Rep::Many && !t.is_step() => return Err(format!("{name}: {p}: only functions that give lists take ..., and a last parameter x:a... of a function without a result")),
+            t if p.rep == Rep::Many && !matches!(t, Ty::Fn(_, r) if !matches!(**r, Ty::Foreign(..))) => return Err(format!("{name}: {p}: only functions that give lists take ..., and a last parameter x:a... of a function without a result")),
             _ => {}
         }
     }
@@ -152,7 +152,7 @@ pub const OPERATORS: [&str; 13] = ["+", "-", "*", "/", "<", "<=", ">", ">=", "==
 /// is read as its negation.
 fn operator(sig: Sig, attrs: bool) -> Result<Sig, String> {
     let n = sig.params.len();
-    let lazy = |p: &Param| p.rep == Rep::Many && p.ty.is_expr() && !p.ty.is_num();
+    let lazy = |p: &Param| p.rep == Rep::Many && matches!(&p.ty, Ty::Fn(a, b) if a.is_argument() && b.is_num());
     let operand = |(i, p): (usize, &Param)| p.ty.is_num() && p.rep == Rep::One || i + 1 == n && lazy(p);
     if ["==", "!="].contains(&sig.name.as_str()) {
         return Err(format!("{}: == is the method of the trait eq, and != is read as its negation", sig.name));
@@ -227,7 +227,7 @@ pub(crate) fn sample(s: &Sig) -> String {
     }
     fn arg(t: &Ty) -> String {
         match t {
-            t if t.is_expr() => "1".into(),
+            t if t.is_num() || matches!(t, Ty::Fn(_, b) if b.is_num()) => "1".into(),
             t if t.is_step() => "id".into(),
             t if t.is_text() => "\"m\"".into(),
             Ty::Opt(_) => "(main x)".into(),
@@ -252,7 +252,8 @@ pub(crate) enum Impl {
     /// the declared result type; `apply` feeds it as the check decided (`ast::Feed`), on each
     /// element of a list among others.
     Native(NativeFn),
-    /// An operator; its applications hold it (`Fun::Op`) and `Env::value` evaluates them inline.
+    /// An operator; its applications hold it (`Fun::Op`) and `Env::operate` evaluates them in
+    /// place on words.
     Operator(Operator),
     /// A `case`: its arguments are its branches, then the value it takes apart where written.
     Case(Arc<super::sums::Cases>),
@@ -570,7 +571,7 @@ pub(crate) fn literal_text(l: &Lit) -> String {
 
 /// The step a built-in function `name` called without arguments is.
 pub fn resolve(name: &str) -> Option<Pipe> {
-    let b = builtin(name).filter(|b| !matches!(b.imp, Impl::Missing) && !b.sig.is_number() && !b.sig.required())?;
+    let b = builtin(name).filter(|b| !matches!(b.imp, Impl::Missing) && !b.sig.required())?;
     Some(Pipe::App(Fun::Builtin(b), Vec::new().into()))
 }
 

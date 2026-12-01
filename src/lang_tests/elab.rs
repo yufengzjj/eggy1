@@ -155,7 +155,7 @@ fn assignments() {
 #[test]
 fn every_builtin_parses_to_its_application() {
     crate::passes::mba_names();
-    for s in all().iter().filter(|s| !s.is_text() && super::builtins::takes_terms(s) && s.module != "table") {
+    for s in all().iter().filter(|s| !s.result.is_text() && super::builtins::takes_terms(s) && s.module != "table") {
         let call = sample(s);
         let p = match s.is_number() {
             true => {
@@ -175,7 +175,7 @@ fn every_builtin_parses_to_its_application() {
             p => panic!("{}: {p:?}", s.decl()),
         }
     }
-    for s in all().iter().filter(|s| s.is_text()) {
+    for s in all().iter().filter(|s| s.result.is_text()) {
         let tops = parse_statement(&format!("(parse \"i64\" \"x\") | {}", s.name), None, &Defs::default(), &mut TopNames::default(), &mut Vec::new()).unwrap();
         assert!(matches!(&tops.last().unwrap().pipe, Pipe::App(Fun::Builtin(b), _) if b.name == s.name), "{}", s.decl());
     }
@@ -251,7 +251,7 @@ fn nested_assignments_parse_once() {
     assert!(matches!(parse(&number).unwrap(), Pipe::Bind(Slot::Global(_), _)));
     assert!(matches!(parse(&list).unwrap(), Pipe::Bind(Slot::Local(_, Holds::Value), _)));
     assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
-    for (s, msg) in [("keep = (((lowbits lowbits_lims) | size) + 1)", ""), ("t = (((lowbits lowbits_lims) | unshift) | (tfunc tfunc_lims))", ""), ("t = (((lowbits lowbits_lims) | size) | (tfunc tfunc_lims))", "tfunc takes t:term; here it gets a number"), ("t = (u)", "unknown name u in an expression")] {
+    for (s, msg) in [("keep = (((lowbits lowbits_lims) | size) + 1)", ""), ("t = (((lowbits lowbits_lims) | unshift) | (tfunc tfunc_lims))", ""), ("t = (((lowbits lowbits_lims) | size) | (tfunc tfunc_lims))", "tfunc takes t:term; here it gets a number"), ("t = (u)", "unknown pass u")] {
         match parse(s) {
             Ok(_) => assert!(msg.is_empty(), "{s}"),
             Err(e) => assert!(!msg.is_empty() && e.contains(msg), "{s}: {e}"),
