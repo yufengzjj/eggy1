@@ -28,8 +28,12 @@
 
 ```
 source  := item*                           # 程序（《[管线语言](README.md)》 第 1 节），每项到行尾为止（第 2 节）
-item    := def | NAME '=' VALUE | '(' 'import' '@qualified'? STRING ')' | alias | statement   # NAME 可以是全名 M.n（第 3.2 节）
+item    := def | NAME '=' VALUE | '(' 'import' '@qualified'? STRING ')' | alias | trait | impl | statement   # NAME 可以是全名 M.n（第 3.2 节）
 alias   := '(' 'type' (NAME | '(' NAME LETTER+ ')') SUM ')'   # 类型别名（《[和类型、case 和类型别名](sums.md)》 第 2 节）
+trait   := '(' 'trait' '(' NAME LETTER ')' method+ ')'          # trait（《[trait 和实现](traits.md)》 第 1 节）
+method  := '@pure'? '(' NAME (NAME ':' TYPE)* ')' TYPE        # 方法的签名，类型里可以写 trait 的字母
+impl    := '(' 'impl' '(' NAME HEAD ')' def+ ')'               # 实现（《[trait 和实现](traits.md)》 第 2 节）；登记的源里也可以写 extern
+HEAD    := 'num' | 'text' | FOREIGN | ALIAS | '(' (FOREIGN | ALIAS) LETTER+ ')' | '[' LETTER ']' | LETTER '?'   # 字母各不相同
 statement := program | numpipe | expr | STRING
 program := step ('|' step)*                # 一条序列
 numpipe := step ('|' step)* '|' expr       # 最后一步给出一个数（《[表达式](expressions.md)》 第 3 节）
@@ -61,7 +65,7 @@ SUM     := '<' TAG (':' TYPE)? ('|' TAG (':' TYPE)?)* '>'   # 和类型（《[�
 ATYPE   := TYPE                            # 外部类型的类型参数（第 3.3 节）：不是 A->B 的类型，函数类型写在括号里
 ```
 
-- 类型：`ALIAS` 是类型别名（`(type (opt a) <none | some: a>)` 定义的 `opt`），带参数的同外部类型写成 `(opt num)`；`SUM` 是和类型。`FOREIGN` 是库登记的外部类型（`term`），带类型参数的写成 `(FOREIGN A ...)`（`(table term num)`，第 3.3 节）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）和 `any`、`@eq`、`@pure` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里不写类型变量，多态的签名由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`），`any` 除外（`any` 只是 `print` 写的值的类型）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter ..., [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，带参数的写成 `(table k v)`）。
+- 类型：`ALIAS` 是类型别名（`(type (opt a) <none | some: a>)` 定义的 `opt`），带参数的同外部类型写成 `(opt num)`；`SUM` 是和类型。`FOREIGN` 是库登记的外部类型（`term`），带类型参数的写成 `(FOREIGN A ...)`（`(table term num)`，第 3.3 节）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）和 `any`、`@eq`、`@pure` 只写在登记的源的 `extern` 声明里（`where` 只在 `impl` 的 `extern` 方法上）（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里的字母只写在别名的头、trait 的头和方法的签名、`impl` 的头里，只在那一项里有意义（《[和类型、case 和类型别名](sums.md)》 第 2 节、《[trait 和实现](traits.md)》）；别处不写类型变量，多态的签名和它的约束由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`），`any` 除外（`any` 只是 `print` 写的值的类型）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter ..., [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，带参数的写成 `(table k v)`）。
 
 - 优先级从松到紧，只看字面：
   1. `|`：分开它所在括号里的步骤；
@@ -71,7 +75,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
   所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`，`(filter size > 2)` 是 `(filter (size > 2))`，`(repeat restarts - 1 later)` 是 `(repeat (restarts - 1) later)`。`=` 的右边是一项：`split_runs = n | p` 是 `(split_runs = n) | p`。和 Haskell 不同：Haskell 里函数应用比运算符紧（`any mul > 1` 是 `(any mul) > 1`）。
 - 序列的每一步可以是任何 `step`：函数调用、赋值、分组都能接在一起。
 - 表达式只有一种：条件和数是同一种东西（《[表达式](expressions.md)》）。
-- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）时是调用，否则是分组。表达式里只有最后一个参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal minimal_lims t)` 是调用（后面是一个名字或 `(` 时）。内置函数名、`extern`、`def`、`case` 和 `type` 是保留字，不能用作 `def` 名、变量名和参数名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数可以由 `|` 给出：`(lowbits lowbits_lims x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；最后一个参数是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
+- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）时是调用，否则是分组。表达式里只有最后一个参数的数值函数没写参数时也是分组：`(size)`、`(size + 1)` 是表达式，`(size (main r))`、`(minimal minimal_lims t)` 是调用（后面是一个名字或 `(` 时）。内置函数名、`extern`、`def`、`case`、`type`、`trait`、`impl` 和 `where` 是保留字，不能用作 `def` 名、变量名和参数名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数可以由 `|` 给出：`(lowbits lowbits_lims x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；最后一个参数是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
 - 调用、参数和步骤怎么分只看字面，不看签名：`|` 总是分开它所在的括号里的步骤，括号里 `|` 前面并排写的几项是一个调用，所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`。作为参数的管线如果含 `|`，要加括号：`(best 1 (a | b) c)`、`(repeat 3 (a | b))`。参数个数就是写了几个，没有可以省略的参数（`(if c p)` 少了 `q`，是函数值）。
 
 ### 3.1 名字

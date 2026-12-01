@@ -19,8 +19,10 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 内置函数的签名用 `extern` 声明在它所属模块登记的源里（《[词法和语法](../lang/syntax.md)》 第 3.2 节）：语言的 `src/lang/core/{list,pipe,num,io,time}.pipe`，宿主的 `src/term.pipe`（外部类型 `term` 的函数）和 `src/mba.pipe`（化简库）；进程启动时全部读入，模块 `mba` 的函数要在程序 `(import "mba")` 后才看得见。函数体在 Rust 里实现；《[表达式](../lang/expressions.md)》 第 3 节，第 3、4 节的表是它们的说明，完整的签名以这些源为准（`--show-builtins` 按模块列出，写全名）：
 
 ```
-(extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE) [RESULT])
+(extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE) [RESULT] [where a: TRAIT + ..., b: TRAIT])   # where：只在 impl 的 extern 方法上
 ```
+
+`where` 只写在 `impl` 的 `extern` 方法上（《[trait 和实现](../lang/traits.md)》 第 2、3 节），写那个类型的字母要的 trait 的实现：Rust 的实现用 `Env::where_dicts` 读这些实现的字典（按变量，一个变量的几个 trait 按名字），经 `Dict::call` 调用它们的方法。别的 `extern` 写 `where` 报 `NAME: where is written on the extern methods of an impl`。
 
 - 类型（写法见《[词法和语法](../lang/syntax.md)》 第 3 节）：`num`、`text`（统计名、来源名、标签都是文本，`(tag "rerun_printed" trace p)`）、外部类型 `term`、`counter`（预算，第 4.1 节）和存各族 pass 的限值的 `NAME_lims`（第 4.7 节）（外部类型由登记的源声明，第 2.1 节；带类型参数的写成 `(table a b)`）、列表 `[X]`、`X?`（`X` 或 none：`list.index`、`main` 的结果，`same` 的 `r`）、元组 `(A, B, ...)`、函数类型 `A->B`，`any`（只用来格式化的值，见 `print`；只能是最后一个参数 `x:any...`）。核心的声明用**类型变量**（一个小写字母，每个声明各自的一套）写多态的签名：`(extern (filter c:a->num l:[a]) [a])`、`(extern (union p:[a]->[b]... l:[a]) [b])`；每个调用处给它们新的推断变量，按参数定下。库的声明都是单态的。最后一个参数是 `TYPE...` 时，一个实参都没写算作最后一个参数没写，由上一步的输出填入一个值（《[求值](../lang/evaluation.md)》 第 8 节）；别的 `TYPE...` 可以一个实参都不写，得到自然的空的情形（`(union)`、`(best K)`、`(first)` 没有分支，给出空列表）；没有别的可以省略的参数。
 - 作参数时只分两种（《[函数定义](../lang/functions.md)》 第 2 节）：**值参数**（不是函数类型的任何类型：`num`、`text`、`term`、`counter`、`NAME_lims`、列表、`X?`、元组、类型变量）在调用时、函数运行之前求一次值（`best` 的个数、`tag` 的名字、`label` 的列表、`memo` 的计数器），实参是任何给出这个类型的值的一项；**函数参数**（`p:[term]->[term]`、`c:a->num`、`sub:[term]->[term]`）不求值，原样传进去，在函数里运行：只有一个参数、结果不是函数的函数类型，写在那里的一步是函数值，里面没写最后一个参数的调用读这个函数被给的值（《[求值](../lang/evaluation.md)》 第 0、5 节），所以给出数的（`filter`、`any`、`all`、`if` 的 `c:a->num`，`retry` 的 `c:[term]->num`）写法和表达式一样。任何位置的参数都可以是任何类型（`same` 的 `r:a?` 不是最后一个）。每个内置函数都一样（有没有函数参数，`label`、`counter`、`egglog`、`memo`、`relate`、`best`、单项 pass）：值参数由语言在调用时、实现运行之前按写出的顺序求好，实参是全局变量时直接读它的值；实现拿到的是这些值（按参数的位置）和函数参数的实参（闭包：写下的样子和所在的运行，`memo` 的缓存键用到它的地址），不看值参数写成什么样。`print` 的 `x:any...` 不求值：它按写法格式化（函数值写签名）。
