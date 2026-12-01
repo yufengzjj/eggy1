@@ -4,9 +4,10 @@
 
 use super::ast::{Args, Cell, Pipe};
 use super::builtins::{Builtin, Impl};
+use super::error::Error;
 use super::eval::{Env, In, Steps, Value};
 use super::types::{Param, Rep, Sig, Ty};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 /// A trait: its methods, each a function of its module whose signature has the constraint
 /// `a: NAME` on its variable 0, the trait's parameter.
@@ -17,6 +18,17 @@ pub struct Trait {
     pub methods: Vec<&'static Builtin>,
     pub item: String,
     pub seq: u64,
+    /// For the language's `eq` and `show`: which one.
+    pub core: Option<Core>,
+}
+
+/// The traits of the language: `num.eq`, whose method is `==`, and `io.show`, by which `print`
+/// writes values. Tuples have them by a rule of the language, and `@derive` makes them for an
+/// alias.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Core {
+    Eq,
+    Show,
 }
 
 impl Trait {
@@ -94,6 +106,9 @@ pub struct ImplDef {
     pub seq: u64,
     /// The constraints on the letters the methods need, settled with the source it is in.
     context: WhereCell,
+    /// Made by `@derive` on the alias of its type.
+    pub derived: bool,
+    structural: OnceLock<bool>,
 }
 
 /// How a method of an implementation runs.
@@ -104,6 +119,10 @@ pub(crate) enum Method {
     Def { def: Arc<super::defs::Def>, vars: Vec<u32>, call: Pipe, functions: Vec<bool> },
     /// An `extern`: its declaration, its constraints on the letters.
     Extern { sig: &'static Sig, imp: Impl },
+    /// The method of `eq` or `show` that `@derive` makes, by each tag and the type it carries:
+    /// it runs the implementation for that type, which `recipes` gives by the tag's place once
+    /// the source is settled.
+    Derived { tags: Vec<(u32, Option<Ty>)>, recipes: OnceLock<Vec<Option<DictSrc>>> },
 }
 
 impl ImplDef {
@@ -118,15 +137,30 @@ impl ImplDef {
     }
 
     /// The context the methods need now, as far as their constraints are settled.
-    fn needs(&self) -> Wheres {
+    fn needs(&self) -> Result<Wheres, String> {
         let mut out = Vec::new();
         for m in &self.methods {
             match m {
                 Method::Def { def, vars, .. } => out.extend(def.wheres.get().into_iter().map(|(k, t)| (vars[k as usize], t))),
                 Method::Extern { sig, .. } => out.extend(sig.wheres.iter().cloned()),
+                Method::Derived { tags, .. } => {
+                    let who = format!("cannot derive {} for {}", self.tr.shown(), pattern(&self.head));
+                    tags.iter().filter_map(|(_, c)| c.as_ref()).try_for_each(|c| need(&self.tr, c, &mut out, &who))?;
+                }
             }
         }
-        sorted(out)
+        Ok(sorted(out))
+    }
+
+    /// Whether its method does what `Value::same` or `builtins::shown` does where the
+    /// implementations for its letters do: an `extern` of the language's `eq` or `show`, or one
+    /// `@derive` makes whose tags carry such types.
+    pub fn structural(self: &Arc<ImplDef>) -> bool {
+        *self.structural.get_or_init(|| match &self.methods[..] {
+            [Method::Extern { .. }, ..] => self.tr.core.is_some(),
+            [Method::Derived { recipes, .. }] => recipes.get().is_some_and(|rs| rs.iter().flatten().all(|r| r.structural_in(self))),
+            _ => false,
+        })
     }
 }
 
@@ -138,48 +172,131 @@ impl std::fmt::Debug for ImplDef {
 
 impl PartialEq for ImplDef {
     fn eq(&self, o: &ImplDef) -> bool {
-        self.seq == o.seq
+        self.tr == o.tr && self.module == o.module && self.item == o.item
     }
 }
 
-/// The implementation a run passes for a constraint, with the dictionaries of its context.
+/// The implementation a run passes for a constraint, with the dictionaries of its context; for
+/// a tuple, the language's rule with those of its positions.
 #[derive(Clone)]
-pub struct Dict(Arc<(Arc<ImplDef>, Arc<[Dict]>)>);
+pub struct Dict(Arc<DictBody>);
+
+struct DictBody {
+    tr: Arc<Trait>,
+    imp: Option<Arc<ImplDef>>,
+    subs: Arc<[Dict]>,
+    structural: OnceLock<bool>,
+}
+
+static NO_ARGS: std::sync::LazyLock<Args> = std::sync::LazyLock::new(|| Vec::new().into());
 
 impl Dict {
-    pub fn implementation(&self) -> &ImplDef {
-        &self.0.0
+    fn of(tr: Arc<Trait>, imp: Option<Arc<ImplDef>>, subs: Arc<[Dict]>) -> Dict {
+        Dict(Arc::new(DictBody { tr, imp, subs, structural: OnceLock::new() }))
+    }
+
+    /// Whether `Value::same` compares as its `==` does, or `builtins::shown` writes as its `show`
+    /// does.
+    pub fn structural(&self) -> bool {
+        *self.0.structural.get_or_init(|| self.0.imp.as_ref().is_none_or(ImplDef::structural) && self.0.subs.iter().all(Dict::structural))
     }
 
     /// The method `m` of its trait on the values `vals` (`Value::None` for function arguments,
     /// which `args` holds) and `input`, in the run of `env`.
     pub(crate) fn run(&self, m: usize, args: &Args, vals: &[Value], input: In, env: &Env) -> Steps {
-        match &self.0.0.methods[m] {
+        let Some(imp) = &self.0.imp else {
+            return match self.0.tr.core {
+                Some(Core::Eq) => Ok(Value::Num(self.tuple_eq(env, &vals[0], input.get())? as u64)),
+                _ => Ok(Value::Text(self.tuple_show(env, input.get())?.into())),
+            };
+        };
+        match &imp.methods[m] {
             Method::Def { call, functions, .. } => {
                 let mut given = Vec::with_capacity(functions.len());
                 for (i, f) in functions.iter().enumerate() {
                     given.push(Some(match f {
                         true => Value::Fn(env.closure_of(&args[i])?),
-                        false => vals.get(i).cloned().unwrap_or(Value::None),
+                        false => vals.get(i).cloned().unwrap_or_else(|| input.get().clone()),
                     }));
                 }
-                env.in_method(given, self.0.1.clone(), || super::eval::step(call, input.value(), env))
+                env.in_method(given, self.0.subs.clone(), || super::eval::step(call, input.value(), env))
             }
-            Method::Extern { sig, imp } => {
-                let ctx = self.0.0.context();
-                let mine: Arc<[Dict]> = sig.wheres.iter().map(|w| self.0.1[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
-                match imp {
+            Method::Extern { sig, imp: run } => {
+                let ctx = imp.context();
+                let mine: Arc<[Dict]> = sig.wheres.iter().map(|w| self.0.subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
+                match run {
                     Impl::Native(f) => env.with_state(std::rc::Rc::new(WhereDicts(mine)), || f(args, vals, input, env)),
                     _ => unreachable!("an extern method is native"),
+                }
+            }
+            Method::Derived { tags, recipes } => {
+                let recipes = recipes.get().expect("the recipes of a settled source");
+                let carried = |t: u32| {
+                    let k = tags.iter().position(|(id, _)| *id == t).expect("a tag of the sum");
+                    recipes[k].as_ref().expect("a tag that carries a value").get(Some(&self.0.subs))
+                };
+                match self.0.tr.core {
+                    Some(Core::Eq) => Ok(Value::Num(match (&vals[0], input.get()) {
+                        (Value::Sum(s, x), Value::Sum(t, y)) if s == t => match (x, y) {
+                            (Some(x), Some(y)) => carried(*s).eq(env, x, y)?,
+                            _ => true,
+                        },
+                        _ => false,
+                    } as u64)),
+                    _ => Ok(Value::Text(match input.get() {
+                        Value::Sum(t, None) => super::sums::tag_name(*t).to_string(),
+                        Value::Sum(t, Some(v)) => format!("({} {})", super::sums::tag_name(*t), carried(*t).show(env, v)?),
+                        v => unreachable!("a derived show of a sum, not {}", super::builtins::shown(v)),
+                    }
+                    .into())),
                 }
             }
         }
     }
 
+    fn tuple_eq(&self, env: &Env, x: &Value, y: &Value) -> Result<bool, Error> {
+        match (x, y) {
+            (Value::Tuple(a), Value::Tuple(b)) => {
+                for ((d, a), b) in self.0.subs.iter().zip(a.iter()).zip(b.iter()) {
+                    if !d.eq(env, a, b)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn tuple_show(&self, env: &Env, x: &Value) -> Result<String, Error> {
+        match x {
+            Value::Tuple(vs) => Ok(format!("({})", self.0.subs.iter().zip(vs.iter()).map(|(d, v)| d.show(env, v)).collect::<Result<Vec<_>, _>>()?.join(", "))),
+            v => unreachable!("a tuple, not {}", super::builtins::shown(v)),
+        }
+    }
+
     /// The method `m` of its trait on the values `vals` and `input`, called from Rust.
     pub fn call(&self, m: usize, vals: Vec<Value>, input: Value, env: &Env) -> Steps {
-        static NONE: std::sync::LazyLock<Args> = std::sync::LazyLock::new(|| Vec::new().into());
-        self.run(m, &NONE, &vals, In::Own(input), env)
+        self.run(m, &NO_ARGS, &vals, In::Own(input), env)
+    }
+
+    /// `x == y` by this dictionary of `eq`.
+    pub fn eq(&self, env: &Env, x: &Value, y: &Value) -> Result<bool, Error> {
+        if self.structural() {
+            return Ok(x.same(y));
+        }
+        Ok(super::builtins::num_of(&self.run(0, &NO_ARGS, std::slice::from_ref(x), In::Ref(y), env)?) != 0)
+    }
+
+    /// `x` as this dictionary of `show` writes it.
+    pub fn show(&self, env: &Env, x: &Value) -> Result<String, Error> {
+        if self.structural() {
+            return Ok(super::builtins::shown(x));
+        }
+        match self.run(0, &NO_ARGS, &[], In::Ref(x), env)? {
+            Value::Text(t) => Ok(t.to_string()),
+            v => unreachable!("show gives a text, not {}", super::builtins::shown(&v)),
+        }
     }
 }
 
@@ -195,11 +312,12 @@ impl Env<'_> {
 }
 
 /// How a call gets the dictionary of one constraint: made before the run, the run's own at a
-/// position, or an implementation of dictionaries got so.
+/// position, or an implementation of the trait (none for a tuple, by the language's rule) with
+/// dictionaries got so.
 pub enum DictSrc {
     Built(Dict),
     Slot(u32),
-    Impl(Arc<ImplDef>, Box<[DictSrc]>),
+    Impl(Arc<Trait>, Option<Arc<ImplDef>>, Box<[DictSrc]>),
 }
 
 impl DictSrc {
@@ -208,7 +326,7 @@ impl DictSrc {
         match self {
             DictSrc::Built(d) => d.clone(),
             DictSrc::Slot(i) => run.expect("the dictionaries of the run")[*i as usize].clone(),
-            DictSrc::Impl(i, subs) => Dict(Arc::new((i.clone(), subs.iter().map(|s| s.get(run)).collect()))),
+            DictSrc::Impl(t, i, subs) => Dict::of(t.clone(), i.clone(), subs.iter().map(|s| s.get(run)).collect()),
         }
     }
 
@@ -217,7 +335,19 @@ impl DictSrc {
         match self {
             DictSrc::Built(_) => false,
             DictSrc::Slot(_) => true,
-            DictSrc::Impl(_, subs) => subs.iter().any(DictSrc::reads_run),
+            DictSrc::Impl(_, _, subs) => subs.iter().any(DictSrc::reads_run),
+        }
+    }
+
+    /// Whether the dictionary it gives in the derived implementation `me` is structural where
+    /// those of `me`'s letters are, `me` itself taken as structural.
+    fn structural_in(&self, me: &Arc<ImplDef>) -> bool {
+        let mine = |i: &Option<Arc<ImplDef>>| i.as_ref().is_some_and(|i| Arc::ptr_eq(i, me));
+        match self {
+            DictSrc::Slot(_) => true,
+            DictSrc::Built(d) if mine(&d.0.imp) => d.0.subs.iter().all(Dict::structural),
+            DictSrc::Built(d) => d.structural(),
+            DictSrc::Impl(_, i, subs) => (mine(i) || i.as_ref().is_none_or(ImplDef::structural)) && subs.iter().all(|s| s.structural_in(me)),
         }
     }
 }
@@ -230,6 +360,9 @@ pub(crate) const FREE: u32 = 1 << 24;
 #[derive(Clone)]
 pub(crate) enum Want {
     Trait(Arc<Trait>),
+    /// `eq` for a comparison `==`, whose cell holds no dictionary where it is structural: the
+    /// run compares by `Value::same` then.
+    Compare,
     Def(WhereCell),
 }
 
@@ -260,7 +393,7 @@ pub(crate) fn solve(owners: &[Owner], impls: &[Arc<ImplDef>]) -> Result<(), Stri
     loop {
         let mut changed = false;
         for i in impls {
-            let w = i.needs();
+            let w = i.needs()?;
             if w != i.context() {
                 i.context.set(w);
                 changed = true;
@@ -293,12 +426,20 @@ pub(crate) fn solve(owners: &[Owner], impls: &[Arc<ImplDef>]) -> Result<(), Stri
     }
     for i in impls {
         for m in &i.methods {
-            if let Method::Def { def, vars, call: Pipe::App(_, args), .. } = m {
-                let ctx = i.context();
-                let srcs: Arc<[DictSrc]> = def.wheres.get().iter().map(|(k, t)| DictSrc::Slot(ctx.iter().position(|(j, s)| *j == vars[*k as usize] && s == t).expect("a constraint of the context") as u32)).collect();
-                if !srcs.is_empty() {
-                    args.cell.set_dicts(srcs);
+            match m {
+                Method::Def { def, vars, call: Pipe::App(_, args), .. } => {
+                    let ctx = i.context();
+                    let srcs: Arc<[DictSrc]> = def.wheres.get().iter().map(|(k, t)| DictSrc::Slot(ctx.iter().position(|(j, s)| *j == vars[*k as usize] && s == t).expect("a constraint of the context") as u32)).collect();
+                    if !srcs.is_empty() {
+                        args.cell.set_dicts(srcs);
+                    }
                 }
+                Method::Derived { tags, recipes } => {
+                    let who = format!("cannot derive {} for {}", i.tr.shown(), pattern(&i.head));
+                    let made = tags.iter().map(|(_, c)| c.as_ref().map(|c| src(&i.tr, c, &i.context(), &who)).transpose()).collect::<Result<Vec<_>, _>>()?;
+                    let _ = recipes.set(made);
+                }
+                _ => {}
             }
         }
     }
@@ -321,6 +462,10 @@ fn write(obs: &[Ob], wheres: &Wheres) -> Result<(), String> {
     for ob in obs {
         let srcs = match &ob.want {
             Want::Trait(t) => vec![src(t, &ob.args[0], wheres, &ob.who)?],
+            Want::Compare => match src(&core(Core::Eq), &ob.args[0], wheres, &ob.who)? {
+                DictSrc::Built(d) if d.structural() => Vec::new(),
+                s => vec![s],
+            },
             Want::Def(w) => w.get().iter().map(|(k, t)| src(t, &ob.args[*k as usize], wheres, &ob.who)).collect::<Result<_, _>>()?,
         };
         if srcs.is_empty() {
@@ -342,11 +487,18 @@ fn src(t: &Arc<Trait>, ty: &Ty, wheres: &Wheres, who: &str) -> Result<DictSrc, S
     if let Ty::Var(k) = ty {
         return wheres.iter().position(|(j, s)| j == k && s == t).map(|i| DictSrc::Slot(i as u32)).ok_or_else(|| ambiguous(t, who));
     }
-    let (imp, args) = find_for(t, ty, who)?;
-    let subs = imp.context().iter().map(|(j, s)| src(s, &args[*j as usize], wheres, who)).collect::<Result<Vec<_>, _>>()?;
-    Ok(match subs.iter().any(DictSrc::reads_run) {
-        true => DictSrc::Impl(imp, subs.into()),
-        false => DictSrc::Built(DictSrc::Impl(imp, subs.into()).get(None)),
+    let (imp, subs) = match ty {
+        Ty::Tuple(ts) if t.core.is_some() => (None, ts.iter().map(|u| src(t, u, wheres, who)).collect::<Result<Vec<_>, _>>()?),
+        _ => {
+            let (imp, args) = find_for(t, ty, who)?;
+            let subs = imp.context().iter().map(|(j, s)| src(s, &args[*j as usize], wheres, who)).collect::<Result<Vec<_>, _>>()?;
+            (Some(imp), subs)
+        }
+    };
+    let made = DictSrc::Impl(t.clone(), imp, subs.into());
+    Ok(match made.reads_run() {
+        true => made,
+        false => DictSrc::Built(made.get(None)),
     })
 }
 
@@ -354,6 +506,7 @@ fn src(t: &Arc<Trait>, ty: &Ty, wheres: &Wheres, who: &str) -> Result<DictSrc, S
 fn needs(ob: &Ob, set: &mut Wheres) -> Result<(), String> {
     match &ob.want {
         Want::Trait(t) => need(t, &ob.args[0], set, &ob.who),
+        Want::Compare => need(&core(Core::Eq), &ob.args[0], set, &ob.who),
         Want::Def(w) => w.get().iter().try_for_each(|(k, t)| need(t, &ob.args[*k as usize], set, &ob.who)),
     }
 }
@@ -366,8 +519,11 @@ fn need(t: &Arc<Trait>, ty: &Ty, set: &mut Wheres, who: &str) -> Result<(), Stri
         set.push((*k, t.clone()));
         return Ok(());
     }
+    if let (Ty::Tuple(ts), Some(_)) = (ty, t.core) {
+        return ts.iter().try_for_each(|u| need(t, u, set, who));
+    }
     let (imp, args) = find_for(t, ty, who)?;
-    imp.needs().iter().try_for_each(|(j, s)| need(s, &args[*j as usize], set, who))
+    imp.context().iter().try_for_each(|(j, s)| need(s, &args[*j as usize], set, who))
 }
 
 fn ambiguous(t: &Trait, who: &str) -> String {
@@ -382,6 +538,7 @@ fn find_for(t: &Arc<Trait>, ty: &Ty, who: &str) -> Result<(Arc<ImplDef>, Vec<Ty>
     }
     let (tn, shown) = (t.shown(), ty.to_string());
     Err(match ty {
+        Ty::Fn(_, r) if **r == Ty::Nothing => format!("{who}: a function without a result has no {tn}: function values have no impls"),
         Ty::Fn(..) => format!("{who}: {shown} has no {tn}: function values have no impls"),
         Ty::Tuple(_) => format!("{who}: {shown} has no {tn}: a tuple has no impls"),
         Ty::Sum(s) | Ty::Rec(s) if s.hint.0.is_none() => format!("{who}: {shown} has no {tn}: write (impl ({tn} ALIAS) ...) for an alias of it"),
@@ -451,11 +608,12 @@ pub fn lookup(w: &str) -> Result<Option<Arc<Trait>>, String> {
     super::names::with(|s| s.resolve_type(w).map(|f| f.and_then(|f| s.traits.get(&f).cloned())))
 }
 
-/// The items of the traits and implementations the module `m` defines, in the order read.
+/// The items of the traits and implementations the module `m` defines, in the order read; the
+/// implementations `@derive` makes are written by the alias.
 pub fn items_of(m: &str) -> Vec<String> {
     let mut all: Vec<(u64, String)> = super::names::with(|s| {
         let traits = s.traits.values().filter(|t| t.module == m).map(|t| (t.seq, t.item.clone()));
-        traits.chain(s.impls.iter().filter(|i| i.module == m).map(|i| (i.seq, i.item.clone()))).collect()
+        traits.chain(s.impls.iter().filter(|i| i.module == m && !i.derived).map(|i| (i.seq, i.item.clone()))).collect()
     });
     all.sort();
     all.into_iter().map(|(_, i)| i).collect()
@@ -467,21 +625,16 @@ fn next_seq() -> u64 {
 }
 
 /// Reads the item `(trait ...)` of the module of the parse under way: the trait, its methods as
-/// functions of the module.
-pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs) -> Result<(), String> {
+/// functions of the module; in a source the language or the host registers (`registered`), the
+/// trait made before its declarations were read (`registered_trait`).
+pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs, registered: bool) -> Result<(), String> {
     let toks = super::lexer::lex(item)?;
     let (name, params, methods) = super::reader::trait_item(&toks)?;
     let own = super::names::own();
     if !super::names::is_part(&name) {
         return Err(format!("a trait is defined in its own module: write (trait ({} a) ...)", super::names::split(&name).1));
     }
-    let letter = match &params[..] {
-        [p] if p.len() == 1 && p.as_bytes()[0].is_ascii_lowercase() => p.chars().next().unwrap(),
-        _ => return Err(format!("{name}: the parameter of a trait is one letter, as in ({name} a); found ({name} {})", params.join(" "))),
-    };
-    if super::types::Elem::named(&name).is_some() || ["num", "text", "any"].contains(&name.as_str()) {
-        return Err(format!("trait {name} has the name of a type"));
-    }
+    let letter = letter_of(&name, &params)?;
     let full = super::names::full(&own, &name);
     if super::names::with(|s| s.aliases.contains_key(&full)) {
         return Err(format!("{name} is defined in module {own} as a type and as a trait"));
@@ -489,8 +642,44 @@ pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs) -> Result<(), Str
     if super::names::with(|s| s.traits.contains_key(&full)) {
         return Err(format!("trait {name} is defined twice in module {own}"));
     }
-    let seq = next_seq();
-    let light = Arc::new(Trait { name: name.clone(), module: own.clone(), letter, methods: Vec::new(), item: item.trim().to_string(), seq });
+    let sigs = method_sigs(&name, &own, letter, &methods, item, registered)?;
+    for m in &methods {
+        let taken = super::names::with(|s| s.has(&own, &m.name)) || super::vars::position(&super::names::full(&own, &m.name)).is_some();
+        if taken {
+            let kind = match () {
+                _ if super::sums::ctor(&super::names::full(&own, &m.name)).is_some() => "a tag".to_string(),
+                _ if defs.get_full(&super::names::full(&own, &m.name)).is_some() => "a def".to_string(),
+                _ if let Some(b) = method(&super::names::full(&own, &m.name)) => format!("a method of {}", b.sig.wheres.first().map_or("", |(_, t)| t.name.as_str())),
+                _ if super::vars::position(&super::names::full(&own, &m.name)).is_some() => "a variable".to_string(),
+                _ => "a function".to_string(),
+            };
+            return Err(format!("{} is defined in module {own} as a method of {name} and as {kind}", m.name));
+        }
+    }
+    let tr = match registered.then(|| registered_trait(&full)).flatten() {
+        Some(t) => t,
+        None => made(name, own.clone(), letter, sigs, item, None),
+    };
+    super::names::parsed_mut(|p| p.space.add_trait(&own, tr));
+    Ok(())
+}
+
+/// The letter of the trait `name` whose head writes the parameters `params`.
+fn letter_of(name: &str, params: &[String]) -> Result<char, String> {
+    let letter = match params {
+        [p] if p.len() == 1 && p.as_bytes()[0].is_ascii_lowercase() => p.chars().next().unwrap(),
+        _ => return Err(format!("{name}: the parameter of a trait is one letter, as in ({name} a); found ({name} {})", params.join(" "))),
+    };
+    if super::types::Elem::named(name).is_some() || ["num", "text"].contains(&name) {
+        return Err(format!("trait {name} has the name of a type"));
+    }
+    Ok(letter)
+}
+
+/// The signatures of the methods `methods` of the trait `name` of the module `module`, whose
+/// item is `item`; an operator's symbol names a method only in a registered source, where the
+/// method is the operator (`num.==`).
+fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader::MethodDecl], item: &str, registered: bool) -> Result<Vec<Sig>, String> {
     let mut built = Vec::new();
     for (i, m) in methods.iter().enumerate() {
         if methods[..i].iter().any(|n| n.name == m.name) {
@@ -498,6 +687,10 @@ pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs) -> Result<(), Str
         }
         if let Some(a) = m.attrs.iter().find(|a| *a != "pure") {
             return Err(format!("a method is @pure or has no attribute; found @{a}"));
+        }
+        let op = super::builtins::OPERATORS.contains(&m.name.as_str());
+        if op && !registered {
+            return Err(format!("{} is an operator of the language; a trait of a program names its methods", m.name));
         }
         let mut vars = vec![letter];
         let mut params = Vec::new();
@@ -515,32 +708,73 @@ pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs) -> Result<(), Str
         if let Some(c) = vars.get(1) {
             return Err(format!("unknown type {c} in {item}"));
         }
-        let taken = super::names::with(|s| s.has(&own, &m.name)) || super::vars::position(&super::names::full(&own, &m.name)).is_some();
-        if taken {
-            let kind = match () {
-                _ if super::sums::ctor(&super::names::full(&own, &m.name)).is_some() => "a tag".to_string(),
-                _ if defs.get_full(&super::names::full(&own, &m.name)).is_some() => "a def".to_string(),
-                _ if let Some(b) = method(&super::names::full(&own, &m.name)) => format!("a method of {}", b.sig.wheres.first().map_or("", |(_, t)| t.name.as_str())),
-                _ if super::vars::position(&super::names::full(&own, &m.name)).is_some() => "a variable".to_string(),
-                _ => "a function".to_string(),
-            };
-            return Err(format!("{} is defined in module {own} as a method of {name} and as {kind}", m.name));
-        }
-        let last = params.pop();
-        built.push((m.name.clone(), Sig { name: m.name.clone(), module: own.clone(), params, last, result, timed: false, eq: false, pure: m.attrs.iter().any(|a| a == "pure"), doc: format!("A method of {name}."), wheres: Vec::new() }));
+        let last = if op { None } else { params.pop() };
+        built.push(Sig { name: m.name.clone(), module: module.to_string(), params, last, result, timed: false, pure: m.attrs.iter().any(|a| a == "pure"), doc: format!("A method of {name}."), wheres: Vec::new() });
     }
-    let methods: Vec<&'static Builtin> = built
+    Ok(built)
+}
+
+/// The trait `name` of the module `module` with the methods `sigs`; `core` for the language's.
+fn made(name: String, module: String, letter: char, sigs: Vec<Sig>, item: &str, core: Option<Core>) -> Arc<Trait> {
+    let seq = next_seq();
+    let light = Arc::new(Trait { name: name.clone(), module: module.clone(), letter, methods: Vec::new(), item: item.trim().to_string(), seq, core });
+    let methods: Vec<&'static Builtin> = sigs
         .into_iter()
         .enumerate()
-        .map(|(k, (_, mut sig))| {
+        .map(|(k, mut sig)| {
             sig.wheres = vec![(0, light.clone())];
             let key = format!("method {} {seq} {k}", sig.name);
-            super::builtins::made(key, sig, || Impl::Method(k), true)
+            let imp = match super::builtins::operator_of(&sig.name) {
+                Some(o) => Impl::Operator(o),
+                None => Impl::Method(k),
+            };
+            super::builtins::made(key, sig, || imp, true)
         })
         .collect();
-    let tr = Arc::new(Trait { methods, name, module: own.clone(), letter, item: item.trim().to_string(), seq });
-    super::names::parsed_mut(|p| p.space.add_trait(&own, tr));
-    Ok(())
+    Arc::new(Trait { methods, name, module, letter, item: item.trim().to_string(), seq, core })
+}
+
+/// The traits the sources the language and the host register declare, made once, before their
+/// `extern` declarations are read, which name them in `where`.
+static REGISTERED: std::sync::LazyLock<Vec<Arc<Trait>>> = std::sync::LazyLock::new(|| {
+    let mut out = Vec::new();
+    for (module, text) in super::source::CORE_SOURCES.iter().chain(super::host::SOURCES.iter()) {
+        let items = super::builtins::declarations(text, "(trait").unwrap_or_else(|e| panic!("the source of {module}: {e}"));
+        for (n, _, item) in items {
+            let read = || -> Result<Arc<Trait>, String> {
+                let (name, params, methods) = super::reader::trait_item(&super::lexer::lex(&item)?)?;
+                let letter = letter_of(&name, &params)?;
+                let sigs = method_sigs(&name, module, letter, &methods, &item, true)?;
+                let core = match (*module, name.as_str()) {
+                    ("num", "eq") => Some(Core::Eq),
+                    ("io", "show") => Some(Core::Show),
+                    _ => None,
+                };
+                Ok(made(name, module.to_string(), letter, sigs, &item.split_whitespace().collect::<Vec<_>>().join(" "), core))
+            };
+            out.push(read().unwrap_or_else(|e| panic!("the source of {module}, line {n}: {e}")));
+        }
+    }
+    out
+});
+
+/// The trait of full name `full` a registered source declares.
+fn registered_trait(full: &str) -> Option<Arc<Trait>> {
+    REGISTERED.iter().find(|t| t.full() == full).cloned()
+}
+
+/// The trait a `where` of a declaration of the registered source of module `module` names
+/// `w`: by its full name, or by its name in that module or a module every program opens.
+pub(crate) fn registered_named(w: &str, module: &str) -> Option<Arc<Trait>> {
+    match w.contains('.') {
+        true => registered_trait(w),
+        false => REGISTERED.iter().find(|t| t.name == w && (t.module == module || super::names::CORE.contains(&t.module.as_str()))).cloned(),
+    }
+}
+
+/// The language's trait `core`.
+pub(crate) fn core(c: Core) -> Arc<Trait> {
+    REGISTERED.iter().find(|t| t.core == Some(c)).cloned().expect("the language declares eq and show")
 }
 
 fn known_in(e: String, item: &str) -> String {
@@ -645,6 +879,7 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
                 }
                 match (stoks.get(i), stoks.get(i + 1)) {
                     (Some(super::lexer::Tok::Open), Some(super::lexer::Tok::Name(n))) => n.clone(),
+                    (Some(super::lexer::Tok::Open), Some(t @ super::lexer::Tok::Cmp(_))) => super::lexer::show_tok(Some(t)),
                     _ => return Err(found()),
                 }
             }
@@ -694,7 +929,7 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
         out.push((def.clone(), Owner { what, wheres: def.wheres.clone(), obs: d.obs, before: None }));
         methods.push(Method::Def { def, vars, call, functions });
     }
-    let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods, item: item.trim().to_string(), seq, context: WhereCell::default() });
+    let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods, item: item.trim().to_string(), seq, context: WhereCell::default(), derived: false, structural: OnceLock::new() });
     super::names::parsed_mut(|p| p.space.add_impl(imp.clone()));
     Ok(Read { imp, defs: out })
 }
@@ -712,7 +947,7 @@ fn extern_method(sub: &str, sig: &Sig, letters: &[char], tr: &Trait, head: &str)
         Some(r) => Ty::parse_in(r, Some(&mut vars))?,
         None => Ty::Nothing,
     };
-    let last = params.pop();
+    let last = if super::builtins::operator_of(&e.name).is_some() { None } else { params.pop() };
     let mut wheres = Vec::new();
     for (v, ts) in &e.wheres {
         let Some(k) = vars.iter().position(|c| v.len() == 1 && v.starts_with(*c)) else { return Err(format!("unknown type {v} in {sub}")) };
@@ -722,7 +957,7 @@ fn extern_method(sub: &str, sig: &Sig, letters: &[char], tr: &Trait, head: &str)
         }
     }
     let name = format!("({} {head}).{}", tr.name, e.name);
-    let got = Sig { name, module: super::names::own(), params, last, result, timed: false, eq: false, pure: e.attrs.iter().any(|a| a == "pure"), doc: String::new(), wheres: sorted(wheres) };
+    let got = Sig { name, module: super::names::own(), params, last, result, timed: false, pure: e.attrs.iter().any(|a| a == "pure"), doc: String::new(), wheres: sorted(wheres) };
     if !got.same_shape(sig) {
         return Err(format!("{sub}: the method {} of ({} {head}) is declared {sig}", e.name, tr.name));
     }
@@ -730,6 +965,43 @@ fn extern_method(sub: &str, sig: &Sig, letters: &[char], tr: &Trait, head: &str)
         return Err(format!("(impl ({} {head})): {} is @pure in {}, and its extern is not", tr.name, e.name, tr.name));
     }
     let sig: &'static Sig = Box::leak(Box::new(got));
-    let imp = super::host::implementation(sig).ok_or_else(|| format!("{}: no implementation", sig.full()))?;
+    let imp = super::builtins::implementation(sig).ok_or_else(|| format!("{}: no implementation", sig.full()))?;
     Ok(Method::Extern { sig, imp })
+}
+
+/// The implementation of the trait the alias item `alias` names `w` after `@derive`, for its
+/// type `head` (its letters `letters`) whose tags carry `tags` (the alias itself where it refers
+/// to itself): by the tag, then by the implementations for the types they carry. An alias of
+/// the same type with an implementation `@derive` made has that one; none is made again.
+pub(crate) fn derive(w: &str, alias: &str, head: &Ty, letters: &[char], tags: Vec<(u32, Option<Ty>)>) -> Result<Option<Arc<ImplDef>>, String> {
+    let tr = match lookup(w)? {
+        Some(t) => t,
+        None => {
+            let known: Vec<String> = super::names::with(|s| s.traits.values().map(|t| t.name.clone()).collect());
+            return Err(super::warn::unknown(format!("unknown trait {w}"), w, known.iter().map(String::as_str)));
+        }
+    };
+    if tr.core.is_none() {
+        return Err(format!("@derive takes eq or show; found {w}: write (impl ({w} {alias}) ...)"));
+    }
+    if let Some(o) = super::names::with(|s| s.impls.iter().find(|i| i.tr == tr && super::flow::unifiable(&i.head, head)).cloned()) {
+        return match o.derived {
+            true => Ok(None),
+            false => Err(format!("{} {} is implemented in {} and by @derive in {}: one impl for a type", tr.shown(), pattern(head), o.module, super::names::own())),
+        };
+    }
+    let imp = Arc::new(ImplDef {
+        tr: tr.clone(),
+        module: super::names::own(),
+        head: head.clone(),
+        letters: letters.to_vec(),
+        methods: vec![Method::Derived { tags, recipes: OnceLock::new() }],
+        item: format!("(impl ({} {alias}))", tr.shown()),
+        seq: next_seq(),
+        context: WhereCell::default(),
+        derived: true,
+        structural: OnceLock::new(),
+    });
+    super::names::parsed_mut(|p| p.space.add_impl(imp.clone()));
+    Ok(Some(imp))
 }

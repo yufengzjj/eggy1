@@ -40,4 +40,4 @@ t | simplify | (show main)
 (def (say x:num) (print "v" x))
 say
 
-# expect error: the program's value is written, and say is a function without a result
+# expect error: the program writes its value say: a function without a result has no show: function values have no impls

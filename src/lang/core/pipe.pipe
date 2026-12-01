@@ -8,13 +8,13 @@
 (extern @pure (union p:[a]->[b]... l:[a]) [b])
 
 # The first result that is not empty and differs from the input, else the input.
-(extern @eq @timed (first p:[a]->[a]... l:[a]) [a])
+(extern @timed (first p:[a]->[a]... l:[a]) [a] where a: eq)
 
 # p where c holds for the input, else q.
 (extern @timed (if c:a->num p:a->b q:a->b x:a) b)
 
 # 1 when the value is r, as in (same (main r) main); 0 when r is none.
-(extern @eq @pure (same r:a? x:a) num)
+(extern @pure (same r:a? x:a) num where a: eq)
 
 # x where it has a value, else d, as in (else 0 (size main)).
 (extern @pure (else d:a x:a?) a)

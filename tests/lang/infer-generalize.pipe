@@ -25,4 +25,4 @@ t = (parse num_type "x + y")
 (def (pk g:term->num t:term) (1, g))
 (parse num_type "x") | (union id id) | (pk size) | once
 
-# expect error: once compares elements, and [(num, term->num)] holds functions, which are not compared
+# expect error: once: term->num has no eq: function values have no impls

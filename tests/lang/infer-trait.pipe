@@ -120,7 +120,7 @@
 (trait (pretty a) (pretty x:a) text)
 pretty
 
-# expect error: the program's value is written, and pretty is a function a->text
+# expect error: pretty needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE
 
 # ---
 # The body of a method may not make the impl's letters a known type.

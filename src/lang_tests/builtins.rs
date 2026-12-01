@@ -9,8 +9,8 @@ fn declarations() {
     crate::passes::mba_names();
     let s = get("if").unwrap();
     assert_eq!(s.to_string(), "(if c:a->num p:a->b q:a->b x:a) b");
-    assert_eq!(get("same").unwrap().decl(), "(extern @eq @pure (same r:a? x:a) num)");
-    assert_eq!(get("first").unwrap().decl(), "(extern @eq @timed (first p:[a]->[a]... l:[a]) [a])");
+    assert_eq!(get("same").unwrap().decl(), "(extern @pure (same r:a? x:a) num where a: eq)");
+    assert_eq!(get("first").unwrap().decl(), "(extern @timed (first p:[a]->[a]... l:[a]) [a] where a: eq)");
     assert_eq!(get("union").unwrap().decl(), "(extern @pure (union p:[a]->[b]... l:[a]) [b])");
     assert_eq!(s.arity(), "4 arguments; | gives the last");
     assert_eq!(get("best").unwrap().arity(), "3 or more arguments; | gives the last");
@@ -19,12 +19,15 @@ fn declarations() {
     assert_eq!(get("print").unwrap().arity(), "1 or more arguments");
     assert_eq!(get("label").unwrap().decl(), "(extern (label trace:num r:[term] g:[term]) [term])");
     assert_eq!(get("relate").unwrap().decl(), "(extern @timed (relate lim:relate_lims k:(num, num, num, num, num) sub:[term]->[term] t:term) term)");
-    assert_eq!(get("print").unwrap().to_string(), "(print x:any...)");
+    assert_eq!(get("print").unwrap().to_string(), "(print x:a...) where a: show");
+    assert_eq!(get("print").unwrap().each(), Some(0));
+    assert_eq!(get("union").unwrap().each(), None);
     assert!(get("assert").unwrap().gives_nothing());
     assert!(get("load").is_none() && get("main").is_none());
     assert_eq!(get("&&").unwrap().decl(), "(extern (&& a:num b:a->num...) num)");
     assert!(get("!").unwrap().is_op());
-    assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.name.as_str()).collect::<Vec<_>>(), OPERATORS);
+    assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.name.as_str()).collect::<Vec<_>>(), OPERATORS.iter().filter(|o| !["==", "!="].contains(o)).copied().collect::<Vec<_>>());
+    assert_eq!(get("==").unwrap().to_string(), "(== x:a y:a) num where a: eq");
     assert_eq!(get("simba").unwrap().to_string(), "(simba p:[term]->[term] t:term) term?");
     assert_eq!(get("prepass").unwrap().to_string(), "(prepass p:[term]->[term] t:term) [term]");
     assert!(get("egglog").unwrap().required());
@@ -33,28 +36,28 @@ fn declarations() {
     let sigs = parse(ok, "").unwrap();
     assert_eq!(sigs[1].doc, "The second describes it.");
     assert_eq!(sigs[1].decl(), "(extern @timed (y n:text t:term) term?)");
-    let pure = parse("# Pure.\n(extern @pure @eq (z l:[a]) [a])", "").unwrap();
-    assert_eq!(pure[0].decl(), "(extern @eq @pure (z l:[a]) [a])");
+    let pure = parse("# Pure.\n(extern @pure (z l:[a]) [a] where a: eq)", "").unwrap();
+    assert_eq!(pure[0].decl(), "(extern @pure (z l:[a]) [a] where a: eq)");
     let tuples = parse("# A tuple.\n(extern (z lims:(num, (num, [term]->[term])) g:[term]) ([term], num))", "").unwrap();
     assert_eq!(tuples[0].decl(), "(extern (z lims:(num, (num, [term]->[term])) g:[term]) ([term], num))");
     for (bad, msg) in [
         ("(extern (x g:[term]) [term])", "no description"),
         ("# a\n(extern (x g:[term]) [term])\n# b\n(extern (x g:[term]) [term])", "declared twice"),
         ("# a\n(extern (x p:[term]->[term]) [term])", "the last parameter p:[term]->[term] is a value"),
-        ("# a\n(extern (x n:num... g:[term]) [term])", "only functions that give lists and any take"),
-        ("# a\n(extern @eq (x g:[term]) [term])", "@eq is for a declaration with type variables"),
+        ("# a\n(extern (x n:num... g:[term]) [term])", "only functions that give lists take"),
+        ("# a\n(extern (x g:[term]) [term] where a: eq)", "unknown type a in where"),
         ("# a\n(extern (x g:[a]) a??)", "a?? is written a?"),
         ("# a\n(extern (x n:int g:[term]) [term])", "unknown type int"),
         ("# a\n(extern @pure @timed (x g:[term]) [term])", "a @timed call depends on the clock, so it is not @pure"),
         ("# a\n(extern @pure (+ a:num b:num) num)", "an operator takes"),
-        ("# a\n(extern @kept (x g:[term]) [term])", "unknown attribute @kept; known: @eq @pure @timed"),
+        ("# a\n(extern @kept (x g:[term]) [term])", "unknown attribute @kept; known: @pure @timed"),
         ("# a\n(extern @uncounted (x g:[term]) [term])", "unknown attribute @uncounted"),
         ("# a\n(extern @switch (x g:[term]) [term])", "unknown attribute @switch"),
         ("# a\n(extern (x g:[term]) [term]", "unclosed"),
         ("# a
 (extern @timed (+ a:num b:num) num)", "an operator takes"),
         ("# a\n(extern @pipe (x g:[term]) [term])", "unknown attribute"),
-        ("# a\n(extern (x g:[term]))", "a function without a result takes numbers, texts and any"),
+        ("# a\n(extern (x g:[term]))", "a function without a result takes numbers, texts and a last x:a..."),
         ("# a
 (extern (+ a:num g:[term]) num)", "an operator takes"),
         ("# a
@@ -80,9 +83,11 @@ fn condition_signatures() {
     assert_eq!(parse("# a\n(extern (x f:term->term g:[term]) [term])", "").unwrap()[0].to_string(), "(x f:term->term g:[term]) [term]");
     assert!(Ty::parse("term->term").unwrap().fits(&Ty::pipe()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("[term]->num").unwrap()) && !Ty::pipe().fits(&Ty::parse("term->term").unwrap()));
     for (bad, msg) in [
-        ("# a\n(extern (x p:any->term g:[term]) [term])", "a function takes values and gives one"),
-        ("# a\n(extern (x c:term->num... g:[term]) [term])", "only functions that give lists and any take ..."),
-        ("# a\n(extern (x g:[term]) any)", "a function gives a value"),
+        ("# a\n(extern (x c:term->num... g:[term]) [term])", "only functions that give lists take ..."),
+        ("# a\n(extern (x g:[term]) any)", "unknown type any"),
+        ("# a\n(extern @eq (x g:[a]) [a])", "unknown attribute @eq; known: @pure @timed"),
+        ("# a\n(extern (x g:[a]) [a] where a: eqq)", "unknown trait eqq"),
+        ("# a\n(extern (x y:a... n:num))", "a function without a result takes numbers, texts and a last x:a... of a type of its own"),
     ] {
         let e = parse(bad, "").unwrap_err();
         assert!(e.contains(msg), "{bad}: {e}");
@@ -113,7 +118,8 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     let polish = linear_mba::POLISH.iter().map(|(n, _)| format!("polish_{n}"));
     let lims = crate::lims::NAMES.iter().map(|n| format!("new_{n}"));
     let table = BUILTINS.iter().filter(|b| b.module == "table").map(|b| b.name.to_string());
-    let mut rust: Vec<String> = OWN.iter().chain(crate::builtin_passes::OWN.iter()).map(|(n, _)| n.to_string()).chain(term).chain(polish).chain(lims).chain(table).collect();
+    let methods = |n: &&str| !n.contains('(');
+    let mut rust: Vec<String> = OWN.iter().chain(crate::builtin_passes::OWN.iter()).map(|(n, _)| *n).filter(methods).map(str::to_string).chain(term).chain(polish).chain(lims).chain(table).collect();
     for n in &rust {
         assert!(builtin(n).is_some(), "{n} has no extern in a registered source");
     }

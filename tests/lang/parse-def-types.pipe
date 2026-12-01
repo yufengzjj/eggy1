@@ -75,4 +75,4 @@
 # ---
 (def (f x:any) x)
 
-# expect error: type any of parameter x: any is the type of the values print writes; known: num text term counter proof_lims tfunc_lims lowbits_lims split_lims dec_lims region_lims linear_lims semi_lims block_lims wide_lims poly_lims relate_lims polish_lims minimal_lims, [X], X?, (A, B) and A->B
+# expect error: unknown type any of parameter x; known: num text term counter proof_lims tfunc_lims lowbits_lims split_lims dec_lims region_lims linear_lims semi_lims block_lims wide_lims poly_lims relate_lims polish_lims minimal_lims, [X], X?, (A, B) and A->B

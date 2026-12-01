@@ -17,7 +17,7 @@ eggy1 --show-builtins
 # The element at position i, from 0; none past the last or for i inf.
 (extern @pure (list.index i:num l:[a]) a?)
 # The list without repeats, the first of each kept.
-(extern @eq @pure (list.distinct l:[a]) [a])
+(extern @pure (list.distinct l:[a]) [a] where a: eq)
 # defined by def:
 @inline (list.main l)
 
@@ -27,16 +27,16 @@ eggy1 --show-builtins
 # Every pipeline on the same input, their lists joined in order.
 (extern @pure (pipe.union p:[a]->[b]... l:[a]) [b])
 # The first result that is not empty and differs from the input, else the input.
-(extern @eq @timed (pipe.first p:[a]->[a]... l:[a]) [a])
+(extern @timed (pipe.first p:[a]->[a]... l:[a]) [a] where a: eq)
 # p where c holds for the input, else q.
 (extern @timed (pipe.if c:a->num p:a->b q:a->b x:a) b)
 # 1 when the value is r, as in (same (main r) main); 0 when r is none.
-(extern @eq @pure (pipe.same r:a? x:a) num)
+(extern @pure (pipe.same r:a? x:a) num where a: eq)
 # x where it has a value, else d, as in (else 0 (size main)).
 (extern @pure (pipe.else d:a x:a?) a)
 # defined by def:
-(pipe.repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a]
-(pipe.repeat n:num p:[a]->[a] g:[a]) [a]
+(pipe.repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a] where a: eq
+(pipe.repeat n:num p:[a]->[a] g:[a]) [a] where a: eq
 
 # --- module tuple (the language, which every program opens)
 # a form: the position i of the tuple t, a number written out, whose type is that of the position
@@ -59,22 +59,30 @@ eggy1 --show-builtins
 (extern (num.> a:num b:num) num)
 # 1 when a is at least b.
 (extern (num.>= a:num b:num) num)
-# 1 when a equals b, values of any one type that holds no function.
-(extern @eq (num.== a:a b:a) num)
-# 1 when a differs from b.
-(extern @eq (num.!= a:a b:a) num)
 # 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
 (extern (num.&& a:num b:a->num...) num)
 # 1 when a or some b is not 0; each b is evaluated only while all before are 0.
 (extern (num.|| a:num b:a->num...) num)
 # 1 when a is 0.
 (extern (num.! a:num) num)
+(trait (eq a) @pure (== x:a y:a) num)
+(impl (eq num) (extern @pure (== x:num y:num) num))
+(impl (eq text) (extern @pure (== x:text y:text) num))
+(impl (eq [a]) (extern @pure (== x:[a] y:[a]) num where a: eq))
+(impl (eq a?) (extern @pure (== x:a? y:a?) num where a: eq))
+# a rule: a tuple has eq where the type of each position has it, compared position by position
 
 # --- module io (the language, which every program opens)
-# The values x written to stderr, separated by spaces.
-(extern (io.print x:any...))
+# The values x written to stderr, each by its show, separated by spaces.
+(extern (io.print x:a...) where a: show)
 # Nothing when c is not 0; else the run ends with the error msg.
 (extern (io.assert c:num msg:text))
+(trait (show a) @pure (show x:a) text)
+(impl (show num) (extern @pure (show x:num) text))
+(impl (show text) (extern @pure (show x:text) text))
+(impl (show [a]) (extern @pure (show x:[a]) text where a: show))
+(impl (show a?) (extern @pure (show x:a?) text where a: show))
+# a rule: a tuple has show where the type of each position has it, written (a, b, ...)
 
 # --- module time (the language, which every program opens)
 # The time in ms since the process started, which time_limit is compared with.
@@ -101,8 +109,8 @@ eggy1 --show-builtins
 (extern @pure (term.div t:term) num)
 # The expression s, infix or an egglog term, read in the numeric type named ty: i64 u64 i32 u32 i16 u16 i8 u8.
 (extern @pure (term.parse ty:text s:text) term)
-# The term as infix, its constants written as its type prints them.
-(extern @pure (term.show t:term) text)
+(impl (eq term) (extern @pure (== x:term y:term) num))
+(impl (show term) (extern @pure (show t:term) text))
 
 # --- module mba (the library of the simplification, which (import "mba") reads)
 # A counter, a budget of the passes, which new_counter and counter make and the passes given one take from.
@@ -303,6 +311,21 @@ eggy1 --show-builtins
 (extern @pure (mba.new_polish_lims join_constants_max_leaves:num join_constants_max_sets:num join_linear_max_groups:num join_linear_near_slack:num join_linear_near_moves:num join_linear_max_near_groups:num shift_cases_depth:num shift_cases_max_size:num shift_cases_amounts:num region:region_lims) polish_lims)
 # The limits of the minimality proofs.
 (extern @pure (mba.new_minimal_lims minimal_points:num minimal_lanes:num minimal_budget:num minimal_max_vars:num minimal_max_size_4bit:num minimal_max_size_8bit:num) minimal_lims)
+(impl (show counter) (extern @pure (show c:counter) text))
+(impl (show proof_lims) (extern @pure (show l:proof_lims) text))
+(impl (show tfunc_lims) (extern @pure (show l:tfunc_lims) text))
+(impl (show lowbits_lims) (extern @pure (show l:lowbits_lims) text))
+(impl (show split_lims) (extern @pure (show l:split_lims) text))
+(impl (show dec_lims) (extern @pure (show l:dec_lims) text))
+(impl (show region_lims) (extern @pure (show l:region_lims) text))
+(impl (show linear_lims) (extern @pure (show l:linear_lims) text))
+(impl (show semi_lims) (extern @pure (show l:semi_lims) text))
+(impl (show block_lims) (extern @pure (show l:block_lims) text))
+(impl (show wide_lims) (extern @pure (show l:wide_lims) text))
+(impl (show poly_lims) (extern @pure (show l:poly_lims) text))
+(impl (show relate_lims) (extern @pure (show l:relate_lims) text))
+(impl (show polish_lims) (extern @pure (show l:polish_lims) text))
+(impl (show minimal_lims) (extern @pure (show l:minimal_lims) text))
 # defined by def:
 @inline (mba.check_limits)
 @inline (mba.proof_lims)

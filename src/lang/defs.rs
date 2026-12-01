@@ -70,7 +70,7 @@ impl Def {
     /// is read.
     pub fn placeholder(name: &str, module: &str) -> Def {
         let body = Arc::new(Pipe::id());
-        let sig = Sig { name: name.into(), module: module.into(), params: Vec::new(), last: None, result: Ty::Nothing, timed: false, eq: false, pure: false, doc: String::new(), wheres: Vec::new() };
+        let sig = Sig { name: name.into(), module: module.into(), params: Vec::new(), last: None, result: Ty::Nothing, timed: false, pure: false, doc: String::new(), wheres: Vec::new() };
         Def { name: name.into(), module: module.into(), params: Vec::new(), body: body.clone(), pipeline: body, inline: false, flat: false, input: None, value: None, steps: false, out: super::ast::Feed::Whole, sig, slot: None, written: Vec::new(), open: false, wheres: Default::default(), method: false }
     }
 
@@ -380,10 +380,9 @@ pub struct Definition {
     pub gives: Option<Ty>,
     /// `@timed`.
     pub timed: bool,
-    /// The types of its input and result, and whether it needs values that compare.
+    /// The types of its input and result.
     pub in_ty: Ty,
     pub result: Ty,
-    pub eq: bool,
     /// How what the body gives is made the result an earlier definition gives.
     pub out: super::ast::Feed,
     /// Warnings of reading it.
@@ -464,7 +463,6 @@ fn make_sig(d: &Definition) -> Sig {
     if d.kind == DefKind::Run && !d.step {
         sig.last = sig.params.pop();
         sig.timed = d.timed;
-        sig.eq = d.eq;
         sig.result = d.result.clone();
         return sig;
     }
@@ -475,7 +473,6 @@ fn make_sig(d: &Definition) -> Sig {
         sig.last = sig.params.pop();
     }
     sig.timed = d.timed;
-    sig.eq = d.eq;
     sig.result = d.result.clone();
     if let Some(t) = &d.implicit {
         let name = d.input.clone().unwrap_or_else(|| if t.is_list() { "g".into() } else { "t".into() });
@@ -540,7 +537,7 @@ pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
     let input = params.pop_if(|_| starts_from_last(item));
     let in_ty = input.as_ref().map_or_else(|| params.last().map_or(Ty::Nothing, |p| p.ty.clone()), |p| p.ty.clone());
     let result = if silent { Ty::Nothing } else { unknown() };
-    let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: Pipe::id(), flat: false, step: input.is_some(), input: input.map(|p| p.name), value: None, implicit: None, gives: None, timed: h.timed, in_ty: if silent { Ty::Nothing } else { in_ty }, result, eq: false, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone(), wheres: Default::default(), obs: Vec::new(), before: None };
+    let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: Pipe::id(), flat: false, step: input.is_some(), input: input.map(|p| p.name), value: None, implicit: None, gives: None, timed: h.timed, in_ty: if silent { Ty::Nothing } else { in_ty }, result, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone(), wheres: Default::default(), obs: Vec::new(), before: None };
     Def { open: true, ..Def::of(&d, Arc::new(Pipe::id()), Some(slot)) }
 }
 
@@ -578,7 +575,10 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
 /// `sig` it stands for; the names of the functions it uses are added to `used`.
 pub(crate) fn method_definition(s: &str, defs: &Defs, sig: &Sig, inside: &str, used: &mut Vec<String>) -> Result<(Definition, Vec<u32>), String> {
     let go = || {
-        let toks = lex(s)?;
+        let mut toks = lex(s)?;
+        if let [Tok::Open, Tok::Name(_), Tok::Open, t @ Tok::Cmp(_), ..] = &mut toks[..] {
+            *t = Tok::Name(super::lexer::show_tok(Some(t)));
+        }
         let mut item = super::reader::definition(&toks, s)?;
         let h = &item.head;
         let head: String = std::iter::once(h.name.as_str()).chain(h.params.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
@@ -869,7 +869,7 @@ impl<'a> Read<'a> {
             Some(Ty::Nothing) => Ty::Nothing,
             _ => own(&written.or_else(tuple).unwrap_or(Ty::Var(0))),
         };
-        Ok(super::flow::DefTypes { params, input, result, eq: false, out: super::ast::Feed::Whole, obs: Vec::new() })
+        Ok(super::flow::DefTypes { params, input, result, out: super::ast::Feed::Whole, obs: Vec::new() })
     }
 
     /// What the check of the types takes.
@@ -931,7 +931,7 @@ impl<'a> Read<'a> {
         _ => (input, pipe),
     };
     let before = before.map(|d| (d.wheres.clone(), sig_of(&d)));
-    Ok(Definition { name, module, kind, params, pipe, flat, input, step, value, implicit, gives: tuple, timed, in_ty, result, eq: types.eq, out: types.out, notes, written, wheres, obs: types.obs, before })
+    Ok(Definition { name, module, kind, params, pipe, flat, input, step, value, implicit, gives: tuple, timed, in_ty, result, out: types.out, notes, written, wheres, obs: types.obs, before })
     }
 }
 
@@ -965,7 +965,6 @@ pub fn def_sig(name: &str, params: &[Param]) -> Sig {
         last: Some(Param { name: "g".into(), ty: Ty::list(Ty::term()), rep: Rep::One }),
         result: Ty::list(Ty::term()),
         timed: false,
-        eq: false,
         pure: false,
         doc: String::new(),
         wheres: Vec::new(),

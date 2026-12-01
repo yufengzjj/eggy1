@@ -31,5 +31,8 @@
 # The expression s, infix or an egglog term, read in the numeric type named ty: i64 u64 i32 u32 i16 u16 i8 u8.
 (extern @pure (parse ty:text s:text) term)
 
-# The term as infix, its constants written as its type prints them.
-(extern @pure (show t:term) text)
+# Terms are equal when they are the same expression in the same numeric type.
+(impl (eq term) (extern @pure (== x:term y:term) num))
+
+# A term as infix, its constants written as its type prints them.
+(impl (show term) (extern @pure (show t:term) text))

@@ -529,8 +529,8 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, inp
     let result = inst.result().into_owned();
     let Some(want) = inst.last().map(|t| t.into_owned()) else {
         call_args(cx, &inst, Callee::Builtin(b), own, input, args.cell, b.sig.gives_nothing())?;
-        if own.is_empty() && b.sig.params.last().is_some_and(|p| p.ty == Ty::Any) {
-            cx.writes(format!("{} writes values", b.shown()), "the previous step's output".into(), input);
+        if own.is_empty() && b.sig.each().is_some() {
+            cx.wants_each(b.sig, input, args.cell, &format!("{} writes the previous step's output", b.shown()));
         }
         if let Some(p) = b.sig.params.last().filter(|p| b.sig.gives_nothing() && p.rep == Rep::One && own.len() + 1 == b.sig.params.len()) {
             let want = inst.ty(&p.ty).into_owned();
@@ -554,7 +554,6 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, inp
             Fault::NoRule | Fault::Opt => takes_error(cx, &b.shown(), b.sig, g),
         })
     })?;
-    cx.needs_eq(&inst, b.name, &given);
     match &reads {
         Some(reads) => call_args(cx, &inst, Callee::Builtin(b), own, reads, args.cell, false)?,
         None if written.is_some() => call_args(cx, &inst, Callee::Builtin(b), own, input, args.cell, false)?,
@@ -629,20 +628,21 @@ fn element(b: &'static Builtin, args: &[Pipe]) -> String {
 /// takes, unless `effect`, where the arguments are read on the previous step's output.
 fn call_args<'a>(cx: &mut Infer<'a>, inst: &Inst, callee: Callee<'a>, args: &'a [Pipe], input: &Ty, cell: Cell, effect: bool) -> Result<(), String> {
     let sig = inst.sig;
+    let each = sig.each().map(|_| sig.params.len() - 1);
     for (i, a) in args.iter().enumerate() {
         let Some(p) = sig.params.get(i).or_else(|| sig.params.last().filter(|p| p.rep == Rep::Many)) else { continue };
-        let decl = inst.ty(&p.ty).into_owned();
+        let decl = if each.is_some_and(|e| i >= e) { Ty::Any } else { inst.ty(&p.ty).into_owned() };
         let at = if effect { At::Nowhere } else { At::Wrap(cell, i) };
         match a {
             Pipe::Choice(c) => {
                 let input = input.clone();
                 chosen(cx, c, decl, move |cx, k, t| {
-                    one_arg(cx, &t, c.reading(k)?, &input, callee, i, at)
+                    one_arg(cx, &t, c.reading(k)?, &input, callee, i, at, cell)
                 })?;
             }
             a => {
                 let t = arg_ty(cx, &decl);
-                one_arg(cx, &t, a, input, callee, i, at)?;
+                one_arg(cx, &t, a, input, callee, i, at, cell)?;
             }
         }
     }
@@ -698,8 +698,10 @@ fn chosen<'a>(cx: &mut Infer<'a>, c: &'a Choice, decl: Ty, run: impl FnOnce(&mut
 
 /// Checks the argument `a` of a call of `callee` for its parameter `i` of type `t`, on the
 /// value `input` the function takes; how its result is made the value its parameter takes is
-/// written at `at`.
-fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Callee<'a>, i: usize, at: At) -> Result<(), String> {
+/// written at `at`. `t` is `any` for the parameter whose arguments each have a type of their
+/// own (`Sig::each`), whose constraints the call `cell` passes a dictionary for, for each.
+#[allow(clippy::too_many_arguments)]
+fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Callee<'a>, i: usize, at: At, cell: Cell) -> Result<(), String> {
     match t {
         Ty::Fn(..) if !t.reads_input() && !matches!(a, Pipe::Var(Slot::Param(..))) => {
             let g = step(cx, a, &Ty::Nothing)?;
@@ -707,13 +709,16 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Call
                 return Err(format!("{} takes {}: {}; {} is {}", callee.name(), callee.param(cx, i), callee.sig(cx), super::ast::stage(a), cx.zonk(&g)));
             }
         }
-        Ty::Any if matches!(a, Pipe::Name(_) | Pipe::Text(_)) => {}
         Ty::Any => {
-            let g = match a.is_function_value() {
-                true => step(cx, a, &Ty::Nothing)?,
-                false => value_step(cx, a, input, |cx| format!("{} takes {}", callee.name(), callee.param(cx, i)))?,
+            let g = match a {
+                Pipe::Text(_) => Ty::Text,
+                Pipe::Name(_) => input.clone(),
+                a if a.is_function_value() => step(cx, a, &Ty::Nothing)?,
+                a => value_step(cx, a, input, |cx| format!("{} takes {}", callee.name(), callee.param(cx, i)))?,
             };
-            cx.writes(format!("{} writes values", callee.name()), super::ast::stage(a), &g);
+            if let Callee::Builtin(b) = callee {
+                cx.wants_each(b.sig, &g, cell, &format!("{} writes {}", b.shown(), super::ast::stage(a)));
+            }
         }
         Ty::Num => {
             let g = expr(cx, a, input)?;
@@ -961,7 +966,6 @@ fn def_call_on<'a>(cx: &mut Infer<'a>, c: &'a Call, inst: &Inst, result: &Ty, ar
             (Fault::NoRule | Fault::Opt, _) => takes_error(cx, &d.shown(), &sig, g),
         })
     })?;
-    cx.needs_eq(inst, &d.name, &given);
     match &reads {
         Some(reads) => call_args(cx, inst, Callee::Def(c), written, reads, args.cell, false)?,
         None if args.len() > n => call_args(cx, inst, Callee::Def(c), written, input, args.cell, false)?,
@@ -1112,11 +1116,7 @@ pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty
             if !cx.unify(&Ty::opt(a.clone()), &Ty::opt(b.clone())) {
                 return Err(format!("{} compares {} and {}", show_expr(e, 1), cx.zonk(&a), cx.zonk(&b)));
             }
-            if cx.zonk(&a).has_fn() {
-                return Err(format!("{} compares {}, which holds a function", show_expr(e, 1), cx.zonk(&a)));
-            }
-            cx.mark_eq(&a);
-            cx.mark_eq(&b);
+            cx.want(super::infer::Need::Compare, vec![Ty::opt(a)], args.cell, &show_expr(e, 1));
             Ok(Ty::Num)
         }
         Pipe::App(Fun::Op(_, b), args) => {
@@ -1342,12 +1342,11 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
 }
 
 /// The types of a function's parameters (those of `params` that are not its input), its input
-/// and its result by the check of its body, and whether it needs values that compare.
+/// and its result by the check of its body.
 pub(crate) struct DefTypes {
     pub(crate) params: Vec<Ty>,
     pub(crate) input: Ty,
     pub(crate) result: Ty,
-    pub(crate) eq: bool,
     pub(crate) out: Feed,
     /// What its calls need of the implementations, in the variables of its signature.
     pub(crate) obs: Vec<super::traits::Ob>,
@@ -1442,9 +1441,9 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
         })
             .map_err(|e| format!("{}: {e}", d.what))?;
     }
-    cx.finish().and_then(|_| cx.no_functions()).map_err(what)?;
+    cx.finish().map_err(what)?;
     cx.write_checked();
-    let general: Vec<(Vec<Ty>, bool, Vec<u32>)> = parts
+    let general: Vec<(Vec<Ty>, Vec<u32>)> = parts
         .into_iter()
         .map(|(_, others, input, result)| {
             let mut all = others;
@@ -1453,16 +1452,16 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
             cx.generalize(&all)
         })
         .collect();
-    let orders: Vec<&[u32]> = general.iter().map(|g| &g.2[..]).collect();
+    let orders: Vec<&[u32]> = general.iter().map(|g| &g.1[..]).collect();
     let obs: Vec<Vec<super::traits::Ob>> = (0..group.len()).map(|k| obligations(cx, k, &orders, group)).collect();
     Ok(general
         .into_iter()
         .zip(obs)
         .enumerate()
-        .map(|(k, ((mut ts, eq, _), obs))| {
+        .map(|(k, ((mut ts, _), obs))| {
             let result = ts.pop().unwrap();
             let input = ts.pop().unwrap();
-            DefTypes { params: ts, input, result, eq, out: cx.out[k], obs }
+            DefTypes { params: ts, input, result, out: cx.out[k], obs }
         })
         .collect())
 }
@@ -1479,6 +1478,7 @@ fn obligations(cx: &Infer, k: usize, orders: &[&[u32]], group: &[DefCheck]) -> V
         .filter_map(|w| {
             let (want, args) = match &w.need {
                 super::infer::Need::Trait(t) => (Want::Trait(t.clone()), w.args.iter().map(at).collect()),
+                super::infer::Need::Compare => (Want::Compare, w.args.iter().map(at).collect()),
                 super::infer::Need::Def(c) => (Want::Def(c.clone()), w.args.iter().map(at).collect()),
                 super::infer::Need::Own(j) if orders[*j].is_empty() => return None,
                 super::infer::Need::Own(j) => (Want::Def(group[*j].wheres.clone()), orders[*j].iter().map(|v| at(&Ty::Var(*v))).collect()),
@@ -1560,6 +1560,5 @@ pub(crate) fn check_on(p: &Pipe, input: &Ty) -> Result<Ty, String> {
     let cx = &mut Infer::none();
     let t = step(cx, p, input)?;
     cx.finish()?;
-    cx.no_functions()?;
     Ok(cx.zonk(&t))
 }

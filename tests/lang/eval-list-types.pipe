@@ -28,7 +28,8 @@ two | size
 # distinct keeps the first of equal values of any type that compares.
 (import "mba")
 (print ((parse num_type "x + y") | (union id (parse num_type "x") id) | size | distinct))
-(print ((parse num_type "x") | (union id id (parse num_type "y")) | show | distinct))
+(def (txt t:term) (show t))
+(print ((parse num_type "x") | (union id id (parse num_type "y")) | txt | distinct))
 (def (pair t:term) ((size t), t))
 (parse num_type "x") | (union id (parse num_type "y") id) | pair | distinct
 
@@ -42,14 +43,14 @@ two | size
 (def (pk g:term->num t:term) (1, g))
 (parse num_type "x") | (union id id) | (pk size) | distinct
 
-# expect error: distinct compares elements, and [(num, term->num)] holds functions, which are not compared
+# expect error: distinct: term->num has no eq: function values have no impls
 
 # ---
 (import "mba")
 (def (pk g:term->num t:term) (1, g))
 (parse num_type "x") | (union id id) | (pk size) | (first id)
 
-# expect error: first compares elements, and [(num, term->num)] holds functions, which are not compared
+# expect error: first: term->num has no eq: function values have no impls
 
 # ---
 # An element where a list is taken is the list of it alone; none is the empty list.
@@ -102,4 +103,4 @@ two | size
 # The signature of a core function, its type variables named in order.
 (import "mba")
 
-# expect signature repeat_then: (repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a]
+# expect signature repeat_then: (repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a] where a: eq

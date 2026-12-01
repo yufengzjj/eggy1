@@ -20,4 +20,4 @@
 (def @inline (main l) (list.index 0 l))
 
 # The list without repeats, the first of each kept.
-(extern @eq @pure (distinct l:[a]) [a])
+(extern @pure (distinct l:[a]) [a] where a: eq)

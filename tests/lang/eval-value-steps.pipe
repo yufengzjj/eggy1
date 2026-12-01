@@ -87,14 +87,14 @@ f | double
 (import "mba")
 (print (minimal minimal_lims))
 
-# expect error: print writes values, and (minimal minimal_lims) is a function [term]->num
+# expect error: print writes (minimal minimal_lims): [term]->num has no show: function values have no impls
 
 # ---
 (import "mba")
 (def (h t) t | size + 1)
 (print (h))
 
-# expect error: print writes values, and h is a function term->num
+# expect error: print writes h: term->num has no show: function values have no impls
 
 # ---
 (import "mba")

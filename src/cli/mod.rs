@@ -29,6 +29,14 @@ pub fn listing(passes: &Passes) -> String {
         for s in all().iter().filter(|s| s.module == *m) {
             out += &format!("# {}\n{}\n", s.doc, s.decl_full());
         }
+        for item in crate::lang::vars::parsing(&mut passes.globals.clone(), || crate::lang::traits::items_of(m)) {
+            out += &format!("{item}\n");
+        }
+        match *m {
+            "num" => out += "# a rule: a tuple has eq where the type of each position has it, compared position by position\n",
+            "io" => out += "# a rule: a tuple has show where the type of each position has it, written (a, b, ...)\n",
+            _ => {}
+        }
         if crate::lang::names::FORMS.contains(&(*m, "index")) {
             out += "# a form: the position i of the tuple t, a number written out, whose type is that of the position\n(tuple.index i t)\n";
         }
@@ -155,8 +163,8 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("warning: {w}");
     }
     match crate::lang::run::execute(&passes, &[]) {
-        Ok(crate::lang::Ran { value: Some(v), .. }) => {
-            println!("{}", crate::lang::builtins::shown(&v));
+        Ok(crate::lang::Ran { written: Some(v), .. }) => {
+            println!("{v}");
             0
         }
         Ok(_) => 0,

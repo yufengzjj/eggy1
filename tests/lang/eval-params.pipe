@@ -84,7 +84,7 @@ x = (parse "i64" "a")
 (def (same2 a b) a == b)
 
 # expect stderr: 1 1 1 1 1
-# expect signature same2: (same2 a:a b:a) num
+# expect signature same2: (same2 a:a b:a) num where a: eq
 # expect warning: (def (same2 a b) ...) is never used: it runs only where a later item calls it
 
 # ---

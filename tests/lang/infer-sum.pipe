@@ -1,18 +1,20 @@
 # Constructors have the signatures their aliases give, written by the alias.
-(type (opt a) <none | some: a>)
-(type (list a) <nil | cons: (a, (list a))>)
-(type result <ok: term | err: text>)
+(type @derive eq @derive show (opt a) <none | some: a>)
+(type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
+(type @derive eq @derive show result <ok: term | err: text>)
 f1:num->(opt num) = some
 f2:(num, (list num))->(list num) = cons
 f3:text->result = err
-(print (3 | f1) none ((1, nil) | f2) nil ((parse "i64" "x") | main | ok) ("e" | f3))
+(def (o x:(opt num)) x)
+(def (l x:(list num)) x)
+(print (3 | f1) (o none) ((1, nil) | f2) (l nil) ((parse "i64" "x") | main | ok) ("e" | f3))
 
 # expect stderr: (some 3) none (cons (1, nil)) nil (ok x) (err e)
 
 # ---
 # A def's signature is inferred from case and generalized.
-(type (opt a) <none | some: a>)
-(type (list a) <nil | cons: (a, (list a))>)
+(type @derive eq @derive show (opt a) <none | some: a>)
+(type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
 (def (unwrap d x) x | (case (some v) v none d))
 (def (sum l) l | (case nil 0 (cons (h, t)) h + (sum t)))
 (def (len l) (case nil 0 (cons p) (len (tuple.index 1 p)) + 1 l))
@@ -29,8 +31,8 @@ f3:text->result = err
 # ---
 # A parameter written with a sum's type, an alias or the sum itself, takes a value of an
 # alias of that structure.
-(type (opt a) <none | some: a>)
-(type result <ok: num | err: text>)
+(type @derive eq @derive show (opt a) <none | some: a>)
+(type @derive eq @derive show result <ok: num | err: text>)
 (def (f r:<err: text | ok: num>) r | (case (ok n) n (err e) (e | (print "error") | 0)))
 (def (g x:(opt num)) x | (case (some v) v none 0))
 (print (f (ok 3)) (f (err "e")) (g (some 4)))
@@ -44,7 +46,7 @@ f3:text->result = err
 # ---
 # Tag order does not matter: two aliases that list the same tags are one type.
 (import @qualified "imports/back.pipe")
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (def (g x:(opt num)) x | (case (some v) v none 0))
 (print (g (back.some 4)) (g back.none))
 
@@ -52,7 +54,7 @@ f3:text->result = err
 
 # ---
 # Types of values print by the alias they were made by; a sum without one by its tags.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (def (wrap x:<none | some: num>) x)
 (print (some (some 1)))
 (some (wrap none))
@@ -64,8 +66,8 @@ f3:text->result = err
 # ---
 # A type variable never stands for a recursive type's inside: an alias of another structure
 # is another type.
-(type (list a) <nil | cons: (a, (list a))>)
-(type twice <stop | more: (twice, twice)>)
+(type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
+(type @derive eq @derive show twice <stop | more: (twice, twice)>)
 (def (f x:(list twice)) x)
 (def (g x:(list num)) x)
 (print (f (cons (stop, nil))))
@@ -75,49 +77,49 @@ f3:text->result = err
 
 # ---
 # A constructor given the wrong type.
-(type result <ok: num | err: text>)
+(type @derive eq @derive show result <ok: num | err: text>)
 (ok "x")
 
 # expect error: ok takes v:num; here it gets a text: (ok v:num) result
 
 # ---
 # case on a value of no sum, or of another sum.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 3 | (case (some v) v none 0)
 
 # expect error: case takes x:(opt a); here it gets a number: (case some:a->b none:b x:(opt a)) b
 
 # ---
 # The branches give one type.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (some 3) | (case (some v) v none "a")
 
 # expect error: the branches of case give num and text
 
 # ---
 # Branches give values or none at all.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (some 3) | (case (some v) v none (print "none"))
 
 # expect error: the branch none of case gives no value, where the others give one
 
 # ---
 # Values of sums that carry functions are not compared.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (some size) == (some size)
 
-# expect error: (some size) == (some size) compares (opt (term->num)), which holds a function
+# expect error: (some size) == (some size): term->num has no eq: function values have no impls
 
 # ---
 # Two sums of different structures do not compare.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (some (some 1)) == (some 1)
 
 # expect error: (some (some 1)) == (some 1) compares (opt (opt num)) and (opt num)
 
 # ---
 # (opt num) is not num?.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (def (f x:num?) 1)
 (f (some 3))
 

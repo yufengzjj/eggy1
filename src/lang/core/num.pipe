@@ -28,12 +28,6 @@
 # 1 when a is at least b.
 (extern (>= a:num b:num) num)
 
-# 1 when a equals b, values of any one type that holds no function.
-(extern @eq (== a:a b:a) num)
-
-# 1 when a differs from b.
-(extern @eq (!= a:a b:a) num)
-
 # 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
 (extern (&& a:num b:a->num...) num)
 
@@ -42,3 +36,21 @@
 
 # 1 when a is 0.
 (extern (! a:num) num)
+
+# Values that compare: a == b is 1 when a equals b, a != b is !(a == b). A tuple has it where
+# the type of each position has it, compared position by position.
+(trait (eq a)
+  # 1 when x equals y.
+  @pure (== x:a y:a) num)
+
+# Numbers are equal when they are the same number.
+(impl (eq num) (extern @pure (== x:num y:num) num))
+
+# Texts are equal when they are the same text.
+(impl (eq text) (extern @pure (== x:text y:text) num))
+
+# Lists are equal when they have the same length and equal elements, position by position.
+(impl (eq [a]) (extern @pure (== x:[a] y:[a]) num where a: eq))
+
+# Two nones are equal, a none and a value are not, and two values are as a compares them.
+(impl (eq a?) (extern @pure (== x:a? y:a?) num where a: eq))

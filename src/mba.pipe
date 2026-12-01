@@ -596,6 +596,9 @@ minimal_max_size_8bit = 5
 # A counter, a budget of the passes, which new_counter and counter make and the passes given one take from.
 (foreign counter obj)
 
+# A budget as counter(N), N the count it has left.
+(impl (show counter) (extern @pure (show c:counter) text))
+
 # A counter of n, a budget: what the passes given it may take.
 (extern (new_counter n:num) counter)
 
@@ -764,11 +767,17 @@ minimal_max_size_8bit = 5
 # The limits of the T-function proofs (`tfunc`, `lowbits`), which new_proof_lims makes.
 (foreign proof_lims obj)
 
+# Written as proof_lims(...), its fields in order.
+(impl (show proof_lims) (extern @pure (show l:proof_lims) text))
+
 # The limits of the T-function proofs (`tfunc`, `lowbits`).
 (extern @pure (new_proof_lims tfunc_max_carries:num tfunc_max_states:num tfunc_max_factor:num) proof_lims)
 
 # The limits of `tfunc`, `tfunc_whole` and `replaceable`, which new_tfunc_lims makes.
 (foreign tfunc_lims obj)
+
+# Written as tfunc_lims(...), its fields in order.
+(impl (show tfunc_lims) (extern @pure (show l:tfunc_lims) text))
 
 # The limits of `tfunc`, `tfunc_whole` and `replaceable`.
 (extern @pure (new_tfunc_lims tfunc_max_vars:num tfunc_max_size:num tfunc_points:num tfunc_max_try:num proof:proof_lims) tfunc_lims)
@@ -776,11 +785,17 @@ minimal_max_size_8bit = 5
 # The limits of `lowbits` and the passes that follow known bits, which new_lowbits_lims makes.
 (foreign lowbits_lims obj)
 
+# Written as lowbits_lims(...), its fields in order.
+(impl (show lowbits_lims) (extern @pure (show l:lowbits_lims) text))
+
 # The limits of `lowbits` and the passes that follow known bits.
 (extern @pure (new_lowbits_lims lowbits_max_bits:num lowbits_max_context_bits:num lowbits_narrow_context_bits:num lowbits_max_try:num lowbits_max_values:num lowbits_max_product_bits:num lowbits_budget:num lowbits_wide_budget:num lowbits_max_low_rebuild:num lowbits_refine_bits:num lowbits_max_refine_bits:num lowbits_refine_budget:num lowbits_max_factor_terms:num proof:proof_lims) lowbits_lims)
 
 # The limits of `split_bits`, which new_split_lims makes.
 (foreign split_lims obj)
+
+# Written as split_lims(...), its fields in order.
+(impl (show split_lims) (extern @pure (show l:split_lims) text))
 
 # The limits of `split_bits`.
 (extern @pure (new_split_lims splits:num split_depth:num split_runs:num split_max_unknown_bits:num lowbits:lowbits_lims) split_lims)
@@ -788,11 +803,17 @@ minimal_max_size_8bit = 5
 # The limits of the search of the shortest bitwise expressions (`decompose`), which new_dec_lims makes.
 (foreign dec_lims obj)
 
+# Written as dec_lims(...), its fields in order.
+(impl (show dec_lims) (extern @pure (show l:dec_lims) text))
+
 # The limits of the search of the shortest bitwise expressions (`decompose`).
 (extern @pure (new_dec_lims decompose_max_vars:num decompose_min_free_size:num decompose_max_free_classes:num decompose_fill_max_vars:num decompose_xor_max_shared:num) dec_lims)
 
 # The sizes of the linear regions rebuilt and evaluated whole, and the results the memos of their rebuilds keep, which new_region_lims makes.
 (foreign region_lims obj)
+
+# Written as region_lims(...), its fields in order.
+(impl (show region_lims) (extern @pure (show l:region_lims) text))
 
 # The sizes of the linear regions rebuilt and evaluated whole, and the results the memos of their rebuilds keep.
 (extern @pure (new_region_lims max_leaves:num max_wide_leaves:num used_leaves_budget:num memo_contexts:num) region_lims)
@@ -800,11 +821,17 @@ minimal_max_size_8bit = 5
 # The limits of the rebuilds of a linear region from its values, which new_linear_lims makes.
 (foreign linear_lims obj)
 
+# Written as linear_lims(...), its fields in order.
+(impl (show linear_lims) (extern @pure (show l:linear_lims) text))
+
 # The limits of the rebuilds of a linear region from its values.
 (extern @pure (new_linear_lims common_multiple_min:num common_multiple_tries:num overlap_max_values:num overlap_max_choices:num overlap_max_terms:num related_rebuilds:num related_leaves_max_arith:num region:region_lims dec:dec_lims) linear_lims)
 
 # The limits of `semi_linear`, which new_semi_lims makes.
 (foreign semi_lims obj)
+
+# Written as semi_lims(...), its fields in order.
+(impl (show semi_lims) (extern @pure (show l:semi_lims) text))
 
 # The limits of `semi_linear`.
 (extern @pure (new_semi_lims bit_splits:num semi_split_max_combos:num semi_half_flips:num semi_max_merges:num semi_max_code_groups:num shapes_max_size:num pairs_max_groups:num pairs_budget:num pairs_max_size:num pairs_max_scales:num pairs_max_carries:num linear:linear_lims) semi_lims)
@@ -812,11 +839,17 @@ minimal_max_size_8bit = 5
 # The limits of the block rebuilds, `small_blocks` and `wide_blocks`, which new_block_lims makes.
 (foreign block_lims obj)
 
+# Written as block_lims(...), its fields in order.
+(impl (show block_lims) (extern @pure (show l:block_lims) text))
+
 # The limits of the block rebuilds, `small_blocks` and `wide_blocks`.
 (extern @pure (new_block_lims block_leaves:num block_combos:num block_max_block:num block_descent_rounds:num block_spread_points:num wide_blocks_max_term_leaves:num wide_blocks_max_block:num wide_blocks_steps:num wide_blocks_max_tables:num wide_blocks_max_wide_tables:num wide_blocks_max_functions:num wide_blocks_cache_size:num wide_blocks_descent_rounds:num wide_blocks_min_ratio:num region:region_lims dec:dec_lims) block_lims)
 
 # The limits of `clustered`, `cluster_regions` and `peel`, which new_wide_lims makes.
 (foreign wide_lims obj)
+
+# Written as wide_lims(...), its fields in order.
+(impl (show wide_lims) (extern @pure (show l:wide_lims) text))
 
 # The limits of `clustered`, `cluster_regions` and `peel`.
 (extern @pure (new_wide_lims cluster_depth:num peel_min_size:num peel_spread_points:num region:region_lims) wide_lims)
@@ -824,11 +857,17 @@ minimal_max_size_8bit = 5
 # The limits of `poly_mba`, which new_poly_lims makes.
 (foreign poly_lims obj)
 
+# Written as poly_lims(...), its fields in order.
+(impl (show poly_lims) (extern @pure (show l:poly_lims) text))
+
 # The limits of `poly_mba`.
 (extern @pure (new_poly_lims poly_max_monos:num poly_monos_per_node:num poly_factor_tries:num poly_max_factor_monos:num poly_max_factor_vars:num poly_max_pivots:num poly_max_roots:num poly_max_factor_steps:num poly_max_solutions:num poly_max_shifted:num poly_max_shifted_monos:num poly_shifted_rest_ratio:num poly_max_atoms:num poly_max_masked_monos:num poly_masked_monos_ratio:num poly_max_masked_size:num poly_builds:num poly_branch_monos:num region:region_lims) poly_lims)
 
 # The limits of `relate` and `unify_operands`, which new_relate_lims makes.
 (foreign relate_lims obj)
+
+# Written as relate_lims(...), its fields in order.
+(impl (show relate_lims) (extern @pure (show l:relate_lims) text))
 
 # The limits of `relate` and `unify_operands`.
 (extern @pure (new_relate_lims related:num relate_max_written_out:num relate_max_free_product:num relate_max_parts:num relate_wide_max_percent:num unify_operands_max_leaves:num region:region_lims poly:poly_lims) relate_lims)
@@ -836,11 +875,17 @@ minimal_max_size_8bit = 5
 # The limits of the polish passes `join_constants`, `join_linear` and `shift_cases`, which new_polish_lims makes.
 (foreign polish_lims obj)
 
+# Written as polish_lims(...), its fields in order.
+(impl (show polish_lims) (extern @pure (show l:polish_lims) text))
+
 # The limits of the polish passes `join_constants`, `join_linear` and `shift_cases`.
 (extern @pure (new_polish_lims join_constants_max_leaves:num join_constants_max_sets:num join_linear_max_groups:num join_linear_near_slack:num join_linear_near_moves:num join_linear_max_near_groups:num shift_cases_depth:num shift_cases_max_size:num shift_cases_amounts:num region:region_lims) polish_lims)
 
 # The limits of the minimality proofs, which new_minimal_lims makes.
 (foreign minimal_lims obj)
+
+# Written as minimal_lims(...), its fields in order.
+(impl (show minimal_lims) (extern @pure (show l:minimal_lims) text))
 
 # The limits of the minimality proofs.
 (extern @pure (new_minimal_lims minimal_points:num minimal_lanes:num minimal_budget:num minimal_max_vars:num minimal_max_size_4bit:num minimal_max_size_8bit:num) minimal_lims)

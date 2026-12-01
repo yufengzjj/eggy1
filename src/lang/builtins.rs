@@ -20,7 +20,7 @@ pub fn parse(text: &str, module: &str) -> Result<Vec<Sig>, String> {
     let mut out: Vec<Sig> = Vec::new();
     for (n, doc, decl) in declarations(text, "(extern")? {
         let at = |e: String| format!("line {n}: {e}");
-        let mut sig = one(&decl).map_err(at)?;
+        let mut sig = one(&decl, module).map_err(at)?;
         sig.module = module.to_string();
         sig.doc = doc.ok_or_else(|| at(format!("{} has no description: write one comment line right before it", sig.name)))?;
         if out.iter().any(|s| s.name == sig.name) {
@@ -74,19 +74,19 @@ pub(crate) fn declarations(text: &str, head: &str) -> Result<Vec<(usize, Option<
     Ok(out)
 }
 
-/// The declaration `text`, read by the language's lexer and reader, its types with the type
-/// variables of the declaration (`a`, `b`, ...).
-fn one(text: &str) -> Result<Sig, String> {
+/// The declaration `text` of the module `module`, read by the language's lexer and reader, its
+/// types with the type variables of the declaration (`a`, `b`, ...), its constraints naming the
+/// traits the registered sources declare.
+fn one(text: &str, module: &str) -> Result<Sig, String> {
     let toks = super::lexer::lex(text)?;
     let e = super::reader::extern_item(&toks)?;
     let name = e.name;
-    let (mut timed, mut eq, mut pure) = (false, false, false);
+    let (mut timed, mut pure) = (false, false);
     for a in &e.attrs {
         match a.as_str() {
             "timed" => timed = true,
-            "eq" => eq = true,
             "pure" => pure = true,
-            _ => return Err(format!("unknown attribute @{a}; known: @eq @pure @timed")),
+            _ => return Err(format!("unknown attribute @{a}; known: @pure @timed")),
         }
     }
     if pure && timed {
@@ -102,21 +102,26 @@ fn one(text: &str) -> Result<Sig, String> {
         Some(r) => Some(Ty::parse_in(r, Some(&mut vars)).map_err(|e| format!("{name}: {e}"))?),
         None => None,
     };
-    if eq && vars.is_empty() {
-        return Err(format!("{name}: @eq is for a declaration with type variables"));
-    }
-    if !e.wheres.is_empty() {
-        return Err(format!("{name}: where is written on the extern methods of an impl"));
-    }
-    let sig = |params, input, result| Sig { name: name.clone(), params, last: input, result, timed, eq, pure, doc: String::new(), module: String::new(), wheres: Vec::new() };
-    let Some(result) = result else {
-        if params.iter().any(|p| !matches!(p.ty, Ty::Num | Ty::Text | Ty::Any)) {
-            return Err(format!("{name}: a function without a result takes numbers, texts and any"));
+    let mut wheres = Vec::new();
+    for (v, ts) in &e.wheres {
+        let Some(k) = vars.iter().position(|c| v.len() == 1 && v.starts_with(*c)) else { return Err(format!("{name}: unknown type {v} in where")) };
+        for t in ts {
+            let t = super::traits::registered_named(t, module).ok_or_else(|| format!("{name}: unknown trait {t}"))?;
+            wheres.push((k as u32, t));
         }
-        return Ok(sig(params, None, Ty::Nothing));
+    }
+    let wheres = super::traits::sorted(wheres);
+    let sig = |params, input, result| Sig { name: name.clone(), params, last: input, result, timed, pure, doc: String::new(), module: String::new(), wheres: wheres.clone() };
+    let Some(result) = result else {
+        let s = sig(params, None, Ty::Nothing);
+        let each = s.each().map(|_| s.params.len() - 1);
+        if s.params.iter().enumerate().any(|(i, p)| !matches!(p.ty, Ty::Num | Ty::Text) && Some(i) != each) {
+            return Err(format!("{name}: a function without a result takes numbers, texts and a last x:a... of a type of its own"));
+        }
+        return Ok(s);
     };
     if OPERATORS.contains(&name.as_str()) {
-        return operator(sig(params, None, result), timed || eq || pure);
+        return operator(sig(params, None, result), timed || pure || !wheres.is_empty());
     }
     if params.is_empty() {
         return Ok(sig(params, None, result));
@@ -128,11 +133,10 @@ fn one(text: &str) -> Result<Sig, String> {
     if matches!(result, Ty::Any | Ty::Returned(_)) {
         return Err(format!("{name}: a function gives a value"));
     }
-    for (i, p) in params.iter().enumerate() {
+    for p in &params {
         match &p.ty {
             t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes values and gives one")),
-            Ty::Any if p.rep != Rep::Many || i + 1 != params.len() => return Err(format!("{name}: {p}: any is only for a last parameter any...")),
-            t if p.rep == Rep::Many && !t.is_step() && *t != Ty::Any => return Err(format!("{name}: {p}: only functions that give lists and any take ...")),
+            t if p.rep == Rep::Many && !t.is_step() => return Err(format!("{name}: {p}: only functions that give lists take ..., and a last parameter x:a... of a function without a result")),
             _ => {}
         }
     }
@@ -144,15 +148,14 @@ pub const OPERATORS: [&str; 13] = ["+", "-", "*", "/", "<", "<=", ">", ">=", "==
 
 /// The declaration of an operator: numbers to a number, no input and no attribute; only the
 /// last operand may be `[a]->num...`, a function of the operator's own input that it calls
-/// while the result is still open (`&&`, `||`); `==` and `!=` take two values of one type
-/// (`@eq`).
+/// while the result is still open (`&&`, `||`). `==` is the method of the trait `eq`, and `!=`
+/// is read as its negation.
 fn operator(sig: Sig, attrs: bool) -> Result<Sig, String> {
     let n = sig.params.len();
     let lazy = |p: &Param| p.rep == Rep::Many && p.ty.is_expr() && p.ty != Ty::Num;
     let operand = |(i, p): (usize, &Param)| p.ty == Ty::Num && p.rep == Rep::One || i + 1 == n && lazy(p);
-    let equality = ["==", "!="].contains(&sig.name.as_str()) && sig.eq && !sig.timed && sig.params.iter().all(|p| p.ty == Ty::Var(0) && p.rep == Rep::One);
-    if equality && sig.result == Ty::Num && n == 2 {
-        return Ok(sig);
+    if ["==", "!="].contains(&sig.name.as_str()) {
+        return Err(format!("{}: == is the method of the trait eq, and != is read as its negation", sig.name));
     }
     if attrs || sig.result != Ty::Num || n == 0 || !sig.params.iter().enumerate().all(operand) {
         return Err(format!("{}: an operator takes numbers to num, without attributes; only its last operand may be a function that gives num...", sig.name));
@@ -194,12 +197,9 @@ pub fn all() -> &'static [Sig] {
 }
 
 /// The built-in function of the full name `name`, or of the name where only one module
-/// declares it.
+/// declares it; for `==` and `!=`, the method of `eq`.
 pub fn get(name: &str) -> Option<&'static Sig> {
-    match TABLE.1.get(name) {
-        Some(i) => Some(&TABLE.0[*i]),
-        None => super::sums::ctor(name).or_else(|| super::traits::method(name)).map(|b| b.sig),
-    }
+    builtin(name).map(|b| b.sig)
 }
 
 /// The position of the built-in function `name` (`get`) in `all`.
@@ -230,13 +230,13 @@ pub(crate) fn sample(s: &Sig) -> String {
             t if t.is_expr() => "1".into(),
             t if t.is_step() => "id".into(),
             Ty::Text => "\"m\"".into(),
-            Ty::Any => "1".into(),
             Ty::Opt(_) => "(main x)".into(),
             Ty::Tuple(ts) => format!("({})", ts.iter().map(arg).collect::<Vec<_>>().join(", ")),
             _ => "x".into(),
         }
     }
-    let args: Vec<String> = s.params.iter().map(|p| arg(&p.ty)).collect();
+    let each = s.each().map(|_| s.params.len() - 1);
+    let args: Vec<String> = s.params.iter().enumerate().map(|(i, p)| if Some(i) == each { "1".into() } else { arg(&p.ty) }).collect();
     let name = super::names::shown(&s.module, &s.name);
     if args.is_empty() { name } else { format!("({name} {})", args.join(" ")) }
 }
@@ -351,7 +351,8 @@ impl std::fmt::Debug for Builtin {
 pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
     let imp = |sig: &'static Sig| implementation(sig).unwrap_or(Impl::Missing);
     let builtin = |(id, sig): (usize, &'static Sig)| {
-        let value = |i: usize| sig.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..) | Ty::Any));
+        let each = sig.each().map(|_| sig.params.len() - 1);
+        let value = |i: usize| sig.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..))) && each.is_none_or(|e| i < e);
         Builtin {
             name: sig.name.as_str(),
             module: sig.module.as_str(),
@@ -371,8 +372,14 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
     match index(name) {
         Some(i) => Some(&BUILTINS[i]),
+        None if name == "==" || name == "!=" => Some(super::traits::core(super::traits::Core::Eq).methods[0]),
         None => super::sums::ctor(name).or_else(|| super::traits::method(name)),
     }
+}
+
+/// The operator a method named `name` is: `==`.
+pub(crate) fn operator_of(name: &str) -> Option<Operator> {
+    (name == "==").then_some(Operator::Cmp(Cmp::Eq))
 }
 
 /// The built-in function of the signature `sig` that `imp` runs, made while a program is read
@@ -386,7 +393,7 @@ pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bo
         return b;
     }
     let sig: &'static Sig = Box::leak(Box::new(sig));
-    let value = |i: usize| values && sig.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..) | Ty::Any));
+    let value = |i: usize| values && sig.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..)));
     let b: &'static Builtin = Box::leak(Box::new(Builtin {
         name: sig.name.as_str(),
         module: sig.module.as_str(),
@@ -404,7 +411,7 @@ pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bo
 
 /// The Rust code of the built-in function `sig`: the language's own by its full name, or what
 /// the host implements (`builtin_passes::implementation`) by its name.
-fn implementation(sig: &'static Sig) -> Option<Impl> {
+pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
     let full = sig.full();
     match OWN.iter().find(|(n, _)| *n == full) {
         Some((_, imp)) => Some(imp.clone()),
@@ -418,19 +425,72 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
     vec![
         ("pipe.union", Impl::owned(union)),
         ("pipe.first", Impl::owned(first)),
+        ("num.(eq num).==", Impl::native(same)),
+        ("num.(eq text).==", Impl::native(same)),
+        ("num.(eq [a]).==", Impl::native(|_, vs, y, env| {
+            let d = &env.where_dicts()[0];
+            let (Value::List(a), Value::List(b)) = (&vs[0], y.get()) else { return Ok(Value::Num(0)) };
+            if a.len() != b.len() {
+                return Ok(Value::Num(0));
+            }
+            for (x, y) in a.iter().zip(b) {
+                if !d.eq(env, x, y)? {
+                    return Ok(Value::Num(0));
+                }
+            }
+            Ok(Value::Num(1))
+        })),
+        ("num.(eq a?).==", Impl::native(|_, vs, y, env| Ok(Value::Num(match (&vs[0], y.get()) {
+            (Value::None, Value::None) => true,
+            (Value::None, _) | (_, Value::None) => false,
+            (x, y) => env.where_dicts()[0].eq(env, x, y)?,
+        } as u64)))),
+        ("io.(show num).show", Impl::native(|_, _, x, _| Ok(Value::Text(shown(x.get()).into())))),
+        ("io.(show text).show", Impl::native(|_, _, x, _| Ok(x.value()))),
+        ("io.(show [a]).show", Impl::native(|_, _, x, env| {
+            let d = &env.where_dicts()[0];
+            let shown = x.get().elems().iter().map(|v| d.show(env, v)).collect::<Result<Vec<_>, _>>()?;
+            Ok(Value::Text(format!("[{}]", shown.join(", ")).into()))
+        })),
+        ("io.(show a?).show", Impl::native(|_, _, x, env| Ok(Value::Text(match x.get() {
+            Value::None => "none".into(),
+            v => env.where_dicts()[0].show(env, v)?.into(),
+        })))),
         ("pipe.if", Impl::owned(|a, _, x, env| {
             let i = if env.holds(&a[0], &x) { 1 } else { 2 };
             run_arg(a, i, x, env)
         })),
         ("pipe.id", Impl::owned(|_, _, x, _| Ok(x))),
-        ("pipe.same", Impl::of(|r: Option<&Value>, x: &Value| r.is_some_and(|r| r.same(x)))),
+        ("pipe.same", Impl::native(|_, vs, x, env| Ok(Value::Num(match &vs[0] {
+            Value::None => false,
+            r => env.where_dicts()[0].eq(env, r, x.get())?,
+        } as u64)))),
         ("pipe.else", Impl::owned(|_, vs, x, _| match x {
             Value::None => Ok(vs[0].clone()),
             x => Ok(x),
         })),
         ("list.filter", Impl::owned(|a, _, l, env| Ok(Value::List(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
         ("list.empty", Impl::of(Vec::<Value>::new)),
-        ("list.distinct", Impl::owned(|_, _, l, _| Ok(Value::List(distinct(l.into_elems()))))),
+        ("list.distinct", Impl::owned(|_, _, l, env| {
+            let d = &env.where_dicts()[0];
+            if d.structural() {
+                return Ok(Value::List(distinct(l.into_elems())));
+            }
+            let mut out: Vec<Value> = Vec::new();
+            for c in l.into_elems() {
+                let mut seen = false;
+                for o in &out {
+                    if d.eq(env, o, &c)? {
+                        seen = true;
+                        break;
+                    }
+                }
+                if !seen {
+                    out.push(c);
+                }
+            }
+            Ok(Value::List(out))
+        })),
         ("list.any", Impl::native(|a, _, l, env| Ok(Value::Num(l.get().elems().iter().any(|x| env.holds(&a[0], x)) as u64)))),
         ("list.all", Impl::native(|a, _, l, env| Ok(Value::Num((!l.get().elems().is_empty() && l.get().elems().iter().all(|x| env.holds(&a[0], x))) as u64)))),
         ("list.index", Impl::of(|i: u64, l: &[Value]| usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get(i).cloned()))),
@@ -445,8 +505,6 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("num.<=", op(Operator::Cmp(Cmp::Le))),
         ("num.>", op(Operator::Cmp(Cmp::Gt))),
         ("num.>=", op(Operator::Cmp(Cmp::Ge))),
-        ("num.==", op(Operator::Cmp(Cmp::Eq))),
-        ("num.!=", op(Operator::Cmp(Cmp::Ne))),
         ("num.&&", op(Operator::And)),
         ("num.||", op(Operator::Or)),
         ("num.!", op(Operator::Not)),
@@ -518,15 +576,29 @@ fn union(ps: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     Ok(Value::List(out))
 }
 
+/// `x == y` for the values of `num` or `text`, the implementations of `eq` the language has.
+fn same(_: &Args, vs: &[Value], y: In, _: &Env) -> Steps {
+    Ok(Value::Num(vs[0].same(y.get()) as u64))
+}
+
 fn first(ps: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     if ps.is_empty() {
         return Ok(Value::List(Vec::new()));
     }
+    let d = env.where_dicts()[0].clone();
     for i in 0..ps.len() {
         let out = run_arg(ps, i, set.clone(), env)?;
         let (o, s) = (out.elems(), set.elems());
-        if !o.is_empty() && (o.len() != s.len() || o.iter().zip(s).any(|(a, b)| !a.same(b))) {
+        if o.is_empty() {
+            continue;
+        }
+        if o.len() != s.len() {
             return Ok(out);
+        }
+        for (a, b) in o.iter().zip(s) {
+            if !d.eq(env, a, b)? {
+                return Ok(out);
+            }
         }
     }
     Ok(set)
@@ -545,18 +617,21 @@ fn assert(_: &Args, vs: &[Value], set: Value, _: &Env) -> Steps {
     }))
 }
 
+/// Writes each argument by its dictionary of `show`, in order; without arguments, the value
+/// it is given.
 fn print(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
-    let show = |a: &Pipe| -> Result<String, Error> {
-        Ok(match a {
-            Pipe::Text(t) => t.to_string(),
-            Pipe::Var(Slot::Local(g, Holds::Value)) => shown(&env.reg(g)),
-            a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?),
-            s => shown(&step(s, set.clone(), env)?),
-        })
+    let dicts = env.where_dicts();
+    let show = |(a, d): (&Pipe, &super::traits::Dict)| -> Result<String, Error> {
+        match a {
+            Pipe::Text(t) => Ok(t.to_string()),
+            Pipe::Var(Slot::Local(g, Holds::Value)) => d.show(env, &env.reg(g)),
+            a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => d.show(env, &env.tuple_value(a, &set)?),
+            s => d.show(env, &step(s, set.clone(), env)?),
+        }
     };
     let shown = match args.is_empty() {
-        true => vec![shown(&set)],
-        false => args.iter().map(show).collect::<Result<Vec<_>, _>>()?,
+        true => vec![dicts[0].show(env, &set)?],
+        false => args.iter().zip(dicts.iter()).map(show).collect::<Result<Vec<_>, _>>()?,
     };
     super::eval::failed().map_or(Ok(()), Err)?;
     let line = shown.join(" ");
@@ -574,8 +649,9 @@ pub(crate) fn num_of(v: &Value) -> u64 {
     }
 }
 
-/// The value `v` as `print` writes it: a list as `[a, b, ...]`, an element as its type shows
-/// it, none as `none`, a tuple as `(a, b, ...)`.
+/// The value `v` as the implementations of `show` that are structural write it: a list as
+/// `[a, b, ...]`, an element as its type shows it, none as `none`, a tuple as `(a, b, ...)`, a
+/// value of a sum as its tag or `(TAG VALUE)`.
 pub(crate) fn shown(v: &Value) -> String {
     match v {
         Value::Num(INF) => "inf".into(),
@@ -584,7 +660,7 @@ pub(crate) fn shown(v: &Value) -> String {
         Value::Foreign(o) => o.show(),
         Value::None => "none".into(),
         Value::Text(t) => t.to_string(),
-        Value::Fn(_) => "function".into(),
+        Value::Fn(_) => unreachable!("a function value has no show"),
         Value::Tuple(vs) => format!("({})", vs.iter().map(shown).collect::<Vec<_>>().join(", ")),
         Value::Sum(t, None) => super::sums::tag_name(*t).to_string(),
         Value::Sum(t, Some(v)) => format!("({} {})", super::sums::tag_name(*t), shown(v)),

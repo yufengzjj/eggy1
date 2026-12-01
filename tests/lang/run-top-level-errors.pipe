@@ -3,20 +3,20 @@
 (import "mba")
 lowbits
 
-# expect error: the program's value is written, and lowbits is a function lowbits_lims->term->term
+# expect error: the program writes its value lowbits: lowbits_lims->term->term has no show: function values have no impls
 
 # ---
 (import "mba")
 simplify
 
-# expect error: the program's value is written, and simplify is a function [term]->[term]
+# expect error: the program writes its value simplify: [term]->[term] has no show: function values have no impls
 
 # ---
 (import "mba")
 t = (parse num_type "x")
 simplify
 
-# expect error: the program's value is written, and simplify is a function [term]->[term]
+# expect error: the program writes its value simplify: [term]->[term] has no show: function values have no impls
 
 # ---
 (import "mba")
@@ -27,7 +27,7 @@ t = ((lowbits lowbits_lims) | unshift)
 # ---
 show
 
-# expect error: the program's value is written, and show is a function term->text
+# expect error: show needs show for a type nothing tells: write the type of a parameter, as in x:TYPE
 
 # ---
 (import "mba")
@@ -51,10 +51,10 @@ mba.num_type = "u7"
 (import "mba")
 (parse num_type "x") | main | show | rewrite
 
-# expect error: rewrite takes g:[term]; here it gets text?: (rewrite g:[term]) [term]
+# expect error: rewrite takes g:[term]; here it gets a text: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
 (parse num_type "x") | (repeat 2 show)
 
-# expect error: repeat takes p:[a]->[a]; show gives [text]
+# expect error: repeat takes p:[a]->[a]; show gives text

@@ -8,10 +8,10 @@
 (extern @pure (new_table) (table a b))
 
 # The table t with the value v for the key k, in place of the one it had.
-(extern @eq @pure (put k:a v:b t:(table a b)) (table a b))
+(extern @pure (put k:a v:b t:(table a b)) (table a b) where a: eq)
 
 # The value of the key k in t, none where it has none.
-(extern @eq @pure (get k:a t:(table a b)) b?)
+(extern @pure (get k:a t:(table a b)) b? where a: eq)
 
 # The number of entries.
 (extern @pure (count t:(table a b)) num)
@@ -27,3 +27,9 @@
 
 # The weight of a table is the sum of the weights of its keys.
 (impl (weighted (table k v)) (extern @pure (weight t:(table k v)) num where k: weighted))
+
+# Tables are equal when they have equal keys in the same order with equal values.
+(impl (eq (table k v)) (extern @pure (== x:(table k v) y:(table k v)) num where k: eq, v: eq))
+
+# A table as table(k: v, ...).
+(impl (show (table k v)) (extern @pure (show t:(table k v)) text where k: show, v: show))

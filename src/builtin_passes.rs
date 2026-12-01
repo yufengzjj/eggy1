@@ -31,6 +31,9 @@ pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
     if let Some((_, imp)) = OWN.iter().find(|(n, _)| *n == name) {
         return Some(imp.clone());
     }
+    if name.starts_with("(show ") && name.ends_with(").show") {
+        return Some(Impl::native(|_, _, x, _| Ok(Value::Text(crate::lang::builtins::shown(x.get()).into()))));
+    }
     if let Some((_, f)) = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == name) {
         let alt = sig.result.is_opt().then(|| linear_mba::ALTERNATIVES.iter().find(|(a, _)| *a == name).map_or(0, |(_, bit)| *bit));
         return Some(pass(sig, *f, alt));
@@ -81,7 +84,7 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("reprint", Impl::of(reprint)),
         ("settle", Impl::owned(settle)),
         ("parse", Impl::of(parse_text)),
-        ("show", Impl::of(Cand::show)),
+        ("(eq term).==", Impl::native(|_, vs, y, _| Ok(Value::Num(vs[0].same(y.get()) as u64)))),
         ("new_counter", Impl::of(Counter::new)),
         ("counter", Impl::of(Counter::within)),
         ("left", Impl::of(Counter::left)),

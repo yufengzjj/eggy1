@@ -242,7 +242,7 @@ t | (if (size > 1) empty id)
 (import "mba")
 rewrite
 
-# expect error: the program's value is written, and rewrite is a function [term]->[term]
+# expect error: the program writes its value rewrite: [term]->[term] has no show: function values have no impls
 
 # ---
 (import "mba")
@@ -392,7 +392,7 @@ t | main | q
 # ---
 # 4. A function written alone follows the filling rule: print and assert too.
 1 | print | (print) | (print "a" id) | (print (1 + id))
-(parse "i64" "x") | (union) | (first) | (print)
+(parse "i64" "x") | (union) | (first) | (filter (size > 0)) | (print)
 
 # expect stderr: 1
 # expect stderr: 1
@@ -405,12 +405,12 @@ t | main | q
 # A program that is print alone ends in its function value, which cannot be its value.
 print
 
-# expect error: the program's value is written, and print is a function without a result
+# expect error: the program writes its value print: a function without a result has no show: function values have no impls
 
 # ---
 (print print)
 
-# expect error: print writes values, and print is a function without a result
+# expect error: print writes print: a function without a result has no show: function values have no impls
 
 # ---
 # The previous step's output fills the last parameter of assert, msg:text.

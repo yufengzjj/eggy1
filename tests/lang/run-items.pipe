@@ -24,7 +24,7 @@
 
 # ---
 (import "mba")
-(parse num_type "x") | empty | main | show
+(parse num_type "x") | empty | main | size
 
 # expect warning: empty does not read the previous step's output, which is dropped
 # expect value: none

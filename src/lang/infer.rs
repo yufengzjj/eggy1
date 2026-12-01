@@ -84,12 +84,11 @@ impl<'a> Elab<'a> {
     }
 }
 
-/// A change `Infer` can take back: a variable bound, marked as one whose values compare, or
-/// an equation of two `X?` added.
+/// A change `Infer` can take back: a variable bound, an equation of two `X?` added, or a need
+/// of an implementation recorded.
 #[derive(Clone, Copy)]
 enum Undo {
     Bound(u32),
-    Eq(u32),
     Same,
     Wanted,
 }
@@ -100,6 +99,8 @@ enum Undo {
 #[derive(Clone)]
 pub(crate) enum Need {
     Trait(std::sync::Arc<super::traits::Trait>),
+    /// `==` or `!=`: `eq` for its one type.
+    Compare,
     Def(super::traits::WhereCell),
     Own(usize),
 }
@@ -282,7 +283,6 @@ enum Outcome {
 /// parameters of the function whose body it is, and the local variables bound so far.
 pub(crate) struct Infer<'a> {
     vars: Vec<Option<Ty>>,
-    eq: Vec<bool>,
     trail: Vec<Undo>,
     waiting: Vec<Junction<'a>>,
     /// The length of `trail` at the last `settle`: nothing new is bound while it is the same.
@@ -303,12 +303,6 @@ pub(crate) struct Infer<'a> {
     pub(crate) own: Vec<Own>,
     /// The feed of the result of each `def` checked (`At::Out`).
     pub(crate) out: Vec<Feed>,
-    /// The variables an `@eq` call needs values of that compare: the function and the type of
-    /// its input, for the error.
-    eq_calls: Vec<(u32, &'a str, Ty)>,
-    /// The values written out (by `print`, or as the program's value): the start of the error
-    /// where one is a function, the step that gives it and its type.
-    written: Vec<(String, String, Ty)>,
     /// The nodes whose types the run reads, and their types.
     pub(crate) checked: Vec<(super::ast::TyCell, Ty)>,
     /// The local variables bound again while the type they hold is unknown: the name, the
@@ -338,19 +332,17 @@ pub(crate) struct Infer<'a> {
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), eq_calls: Vec::new(), written: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new() }
+        Infer { vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new() }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
     pub(crate) fn reserve(&mut self, n: usize) {
         self.vars.reserve(n);
-        self.eq.reserve(n);
         self.trail.reserve(n);
     }
 
     pub(crate) fn fresh(&mut self) -> Ty {
         self.vars.push(None);
-        self.eq.push(false);
         Ty::Var(self.vars.len() as u32 - 1)
     }
 
@@ -410,30 +402,9 @@ impl<'a> Infer<'a> {
         }
     }
 
-    /// Marks the variables left in `t` as ones whose values compare.
-    pub(crate) fn mark_eq(&mut self, t: &Ty) {
-        match self.resolve(t) {
-            Ty::Var(j) if !self.eq[j as usize] => {
-                self.eq[j as usize] = true;
-                self.trail.push(Undo::Eq(j));
-            }
-            Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => self.mark_eq(&t),
-            Ty::Fn(a, b) => {
-                self.mark_eq(&a);
-                self.mark_eq(&b);
-            }
-            Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().for_each(|t| self.mark_eq(t)),
-            Ty::Sum(s) | Ty::Rec(s) => s.parts().for_each(|t| self.mark_eq(t)),
-            _ => {}
-        }
-    }
-
     fn bind(&mut self, k: u32, t: Ty) -> bool {
         if matches!(t, Ty::Nothing | Ty::Any) || self.occurs(k, &t) || t.has_free_rec() {
             return false;
-        }
-        if self.eq[k as usize] {
-            self.mark_eq(&t);
         }
         self.vars[k as usize] = Some(t);
         self.trail.push(Undo::Bound(k));
@@ -478,7 +449,6 @@ impl<'a> Infer<'a> {
         while self.trail.len() > at {
             match self.trail.pop().unwrap() {
                 Undo::Bound(k) => self.vars[k as usize] = None,
-                Undo::Eq(k) => self.eq[k as usize] = false,
                 Undo::Same => {
                     self.same.pop();
                 }
@@ -1187,20 +1157,26 @@ impl<'a> Infer<'a> {
         for _ in 0..n {
             self.fresh();
         }
-        if s.eq {
-            for k in base..base + n {
-                self.eq[k as usize] = true;
-            }
-        }
         Inst { sig: s, base: Some(base) }
     }
 
     /// Records what the call `cell` of `f`, of the signature `inst`, needs of the
     /// implementations: those of its constraints.
     pub(crate) fn wants(&mut self, inst: &Inst, cell: Cell, f: &str) {
-        for (k, t) in &inst.sig.wheres {
+        let each = inst.sig.each();
+        for (k, t) in inst.sig.wheres.iter().filter(|(k, _)| Some(*k) != each) {
             let ty = inst.ty(&Ty::Var(*k)).into_owned();
             self.want(Need::Trait(t.clone()), vec![ty], cell, f);
+        }
+    }
+
+    /// Records that the call `cell` of the function of the signature `s`, a parameter of which
+    /// takes values each of a type of its own (`Sig::each`), needs the constraints on that
+    /// parameter's type for `t`, the type of one of them; `who` says the value in errors.
+    pub(crate) fn wants_each(&mut self, s: &Sig, t: &Ty, cell: Cell, who: &str) {
+        let each = s.each();
+        for (_, tr) in s.wheres.iter().filter(|(k, _)| Some(*k) == each) {
+            self.want(Need::Trait(tr.clone()), vec![t.clone()], cell, who);
         }
     }
 
@@ -1234,45 +1210,11 @@ impl<'a> Infer<'a> {
             .iter()
             .filter_map(|w| match &w.need {
                 Need::Trait(t) => Some(super::traits::Ob { want: super::traits::Want::Trait(t.clone()), args: w.args.iter().map(free).collect(), cell: w.cell, who: w.who.clone() }),
+                Need::Compare => Some(super::traits::Ob { want: super::traits::Want::Compare, args: w.args.iter().map(free).collect(), cell: w.cell, who: w.who.clone() }),
                 Need::Def(c) => Some(super::traits::Ob { want: super::traits::Want::Def(c.clone()), args: w.args.iter().map(free).collect(), cell: w.cell, who: w.who.clone() }),
                 Need::Own(_) => None,
             })
             .collect()
-    }
-
-    /// Records that the call of `f` on the input `input` needs the values of its variables
-    /// `inst` made to compare.
-    pub(crate) fn needs_eq(&mut self, inst: &Inst, f: &'a str, input: &Ty) {
-        if let (true, Some(base)) = (inst.sig.eq, inst.base) {
-            for k in base..base + inst.sig.vars() {
-                self.eq_calls.push((k, f, input.clone()));
-            }
-        }
-    }
-
-    /// Records that the value of type `t` the step `stage` gives is written out; `who` starts the
-    /// error where it is or holds a function.
-    pub(crate) fn writes(&mut self, who: String, stage: String, t: &Ty) {
-        self.written.push((who, stage, t.clone()));
-    }
-
-    /// The error of an `@eq` call whose values are functions, or of a value written out that
-    /// is or holds a function.
-    pub(crate) fn no_functions(&self) -> Result<(), String> {
-        for (k, f, input) in &self.eq_calls {
-            if self.zonk(&Ty::Var(*k)).has_fn() {
-                return Err(format!("{f} compares elements, and {} holds functions, which are not compared", self.zonk(input)));
-            }
-        }
-        for (who, stage, t) in &self.written {
-            match self.zonk(t) {
-                Ty::Fn(_, r) if *r == Ty::Nothing => return Err(format!("{who}, and {stage} is a function without a result")),
-                t @ Ty::Fn(..) => return Err(format!("{who}, and {stage} is a function {t}")),
-                t if t.has_fn() => return Err(format!("{who}, and {stage} holds a function: {t}")),
-                _ => {}
-            }
-        }
-        Ok(())
     }
 
     /// Writes the types of the nodes the run reads (`checked`), as the check leaves them.
@@ -1282,23 +1224,16 @@ impl<'a> Infer<'a> {
         }
     }
 
-    /// Whether the variable `k` is one an `@eq` call needs values of that compare.
-    fn is_eq(&self, k: u32) -> bool {
-        self.eq[k as usize]
-    }
-
     /// The types `ts` of a function's signature with their variables left made the type
-    /// variables of the signature, by first appearance, whether it needs values that compare,
-    /// and the variables made the signature's, in order.
-    pub(crate) fn generalize(&self, ts: &[Ty]) -> (Vec<Ty>, bool, Vec<u32>) {
+    /// variables of the signature, by first appearance, and the variables made the signature's,
+    /// in order.
+    pub(crate) fn generalize(&self, ts: &[Ty]) -> (Vec<Ty>, Vec<u32>) {
         let zonked: Vec<Ty> = ts.iter().map(|t| self.zonk(t)).collect();
         let mut order: Vec<u32> = Vec::new();
-        let mut eq = false;
         let out = zonked
             .iter()
             .map(|t| {
                 t.map_vars(&mut |k| {
-                    eq |= self.is_eq(k);
                     let i = order.iter().position(|o| *o == k).unwrap_or_else(|| {
                         order.push(k);
                         order.len() - 1
@@ -1307,7 +1242,7 @@ impl<'a> Infer<'a> {
                 })
             })
             .collect();
-        (out, eq, order)
+        (out, order)
     }
 
     /// The type a local variable holds.

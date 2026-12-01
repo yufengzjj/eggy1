@@ -55,7 +55,7 @@ y:<a | b>= 3
 # A type of no name.
 (type t <x: bogus>)
 
-# expect error: unknown type bogus in (type t <x: bogus>); known: num text any term counter proof_lims tfunc_lims lowbits_lims split_lims dec_lims region_lims linear_lims semi_lims block_lims wide_lims poly_lims relate_lims polish_lims minimal_lims, [X], X?, (A, B) and A->B
+# expect error: unknown type bogus in (type t <x: bogus>); known: num text term counter proof_lims tfunc_lims lowbits_lims split_lims dec_lims region_lims linear_lims semi_lims block_lims wide_lims poly_lims relate_lims polish_lims minimal_lims, [X], X?, (A, B) and A->B
 
 # ---
 # Alias parameters by count.

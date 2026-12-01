@@ -1,0 +1,2 @@
+# An alias of the same structure as other modules' opt, with its impls derived.
+(type @derive eq @derive show (opt a) <none | some: a>)

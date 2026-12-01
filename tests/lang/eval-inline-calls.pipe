@@ -72,7 +72,7 @@
 (def (h k t:term) (size t) + k)
 (h 2)
 
-# expect error: the program's value is written, and (h 2) is a function term->num
+# expect error: the program writes its value (h 2): term->num has no show: function values have no impls
 
 # ---
 # A term parameter is a term in the body: it goes where a term is taken.

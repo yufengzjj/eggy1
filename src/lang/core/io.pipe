@@ -1,7 +1,25 @@
 # The module io: what a program writes and checks. Every program opens it.
 
-# The values x written to stderr, separated by spaces.
-(extern (print x:any...))
+# Values that print writes: show x is the text of x. A tuple has it where the type of each
+# position has it, written (a, b, ...).
+(trait (show a)
+  # The text of x.
+  @pure (show x:a) text)
+
+# A number in decimal, inf as inf.
+(impl (show num) (extern @pure (show x:num) text))
+
+# A text as it is.
+(impl (show text) (extern @pure (show x:text) text))
+
+# A list as [x, y, ...].
+(impl (show [a]) (extern @pure (show x:[a]) text where a: show))
+
+# A value as itself, a none as none.
+(impl (show a?) (extern @pure (show x:a?) text where a: show))
+
+# The values x written to stderr, each by its show, separated by spaces.
+(extern (print x:a...) where a: show)
 
 # Nothing when c is not 0; else the run ends with the error msg.
 (extern (assert c:num msg:text))

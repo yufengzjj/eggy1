@@ -160,11 +160,19 @@ pub(crate) fn head_at(toks: &[Tok], item: &str) -> Option<(Head, usize)> {
 
 /// The `type` item `toks` hold, `(type NAME STRUCT)` or `(type (NAME PARAM ...) STRUCT)`: the
 /// alias's name, its parameters and the type it names, as written.
-pub(crate) fn type_item(toks: &[Tok]) -> Result<(String, Vec<String>, String), String> {
+pub(crate) fn type_item(toks: &[Tok]) -> Result<(String, Vec<String>, String, Vec<String>), String> {
     let mut r = Reader { toks, at: 0 };
     let bad = |r: &Reader| format!("expected (type NAME <...>) or (type (NAME PARAM ...) <...>), found {}", r.found());
     if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "type") {
         return Err(bad(&r));
+    }
+    let mut derives = Vec::new();
+    while r.peek() == Some(&Tok::At) {
+        r.at += 1;
+        match r.name("an attribute after @")?.as_str() {
+            "derive" => derives.push(r.name("a trait after @derive")?),
+            a => return Err(format!("unknown attribute @{a} of a type; known: @derive")),
+        }
     }
     let (name, params) = match r.peek() {
         Some(Tok::Open) => {
@@ -186,7 +194,7 @@ pub(crate) fn type_item(toks: &[Tok]) -> Result<(String, Vec<String>, String), S
     let body = r.type_text()?;
     r.expect(Tok::Close, &format!(") after the type {name} names"))?;
     r.end()?;
-    Ok((name, params, body))
+    Ok((name, params, body, derives))
 }
 
 fn starts_item(t: Option<&Tok>) -> bool {
@@ -624,10 +632,9 @@ impl<'t> Reader<'t> {
                         }
                         match Ty::parse(&t) {
                             Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes numbers, terms, lists, texts, tuples and functions, and gives one of those or term?")),
-                            Ok(Ty::Any) => return Err(format!("type any of parameter {n}: any is the type of the values print writes; known: {}", super::types::known_types(false))),
                             Ok(ty) => Some(ty),
                             Err(e) if t.contains('(') || !e.starts_with("unknown type") => return Err(format!("type {t} of parameter {n}: {e}")),
-                            Err(_) => return Err(format!("unknown type {t} of parameter {n}; known: {}", super::types::known_types(false))),
+                            Err(_) => return Err(format!("unknown type {t} of parameter {n}; known: {}", super::types::known_types())),
                         }
                     } else {
                         None

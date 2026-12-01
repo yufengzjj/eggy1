@@ -99,13 +99,15 @@ impl Compiled {
                 before = Some(&top.pipe);
             }
         }
-        match self.program.iter().rfind(|t| t.run) {
-            Some(Top { pipe: p @ Pipe::Var(Slot::Local(_, Holds::Fn(f))), gives: Gives::Fn, .. }) => cx.writes("the program's value is written".into(), show(p), f),
-            _ if let Some(p) = before => cx.writes("the program's value is written".into(), show(p), &t),
-            _ => {}
+        let value = match self.program.iter().rfind(|t| t.run) {
+            Some(Top { pipe: p @ Pipe::Var(Slot::Local(_, Holds::Fn(f))), gives: Gives::Fn, .. }) => Some((show(p), f.clone())),
+            _ => before.map(|p| (show(p), t)),
+        };
+        if let Some((stage, t)) = value {
+            let show = super::traits::core(super::traits::Core::Show);
+            cx.want(super::infer::Need::Trait(show), vec![t], self.shows, &format!("the program writes its value {stage}"));
         }
         cx.finish()?;
-        cx.no_functions()?;
         cx.write_checked();
         let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };
         super::traits::solve(&[top], &[])

@@ -283,8 +283,11 @@ lims! {
 #[cfg(test)]
 pub(crate) fn of_spec<T: Foreign + Copy>(spec: &str) -> T {
     let (source, _) = crate::cli::passes::translate(spec).unwrap();
-    let out = crate::lang::run(&format!("(import \"mba\")\n{source}0 | mba.{}", T::NAME), &[]).unwrap();
-    T::from_value(&out.value.unwrap())
+    let mut prog = crate::lang::Program::new();
+    prog.read(&format!("(import \"mba\")\n{source}lims = mba.{}", T::NAME)).unwrap();
+    let (p, _) = prog.finish().unwrap();
+    let got = || crate::lang::vars::value(crate::lang::vars::var_index("lims").expect("the variable lims"));
+    T::from_value(&crate::lang::run::execute_then(&p, &[], got).unwrap().1)
 }
 
 /// `of_spec` of the default program.

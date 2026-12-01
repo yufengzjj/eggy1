@@ -534,7 +534,7 @@ impl<'a> Elab<'a> {
         let mut args = Vec::new();
         for p in &s.params {
             args.push(match (&p.ty, p.rep) {
-                (Ty::Any, _) | (_, Rep::Many) => return Ok(None),
+                (_, Rep::Many) => return Ok(None),
                 _ => Arg::Hole,
             });
         }
@@ -1450,14 +1450,14 @@ impl<'a> Elab<'a> {
         let open = self.defs.get_full(&s.full()).and_then(|d| d.def.as_ref()).is_some_and(|d| d.open);
         let arity = || format!("{f} takes {}: {s}", s.arity());
         let mut args = Vec::new();
-        for p in &s.params {
+        let each = s.each().map(|_| s.params.len() - 1);
+        for (i, p) in s.params.iter().enumerate() {
             let k = reading_of(&p.ty);
             self.input = k != Choice::WHOLE && (input || k == Choice::STEP);
             if let Some(lists) = holes
                 && c.at_close()
                 && p.rep == Rep::One
                 && match &p.ty {
-                    Ty::Any => false,
                     Ty::List(_) => lists,
                     _ => true,
                 }
@@ -1478,7 +1478,7 @@ impl<'a> Elab<'a> {
                 }
             }
             args.push(match (&p.ty, p.rep) {
-                (Ty::Any, _) => {
+                _ if each == Some(i) => {
                     let mut xs = Vec::new();
                     while !c.at_close() {
                         xs.push(self.any_arg(c)?);

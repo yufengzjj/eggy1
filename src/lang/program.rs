@@ -27,6 +27,8 @@ pub struct Compiled {
     pub defines: Vec<usize>,
     /// The imports of the program's own text, in order.
     pub imports: Vec<Import>,
+    /// The dictionary of `show` by which its value is written, which the check gives.
+    pub shows: super::ast::Cell,
 }
 
 /// An import of the program's own text: the path as written, `@qualified`, the positions in

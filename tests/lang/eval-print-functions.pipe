@@ -73,7 +73,7 @@ h * 2
 (def (h t) t | size + 1)
 u = (parse num_type "x") | (print size h)
 
-# expect error: print writes values, and size is a function term->num
+# expect error: print writes size: term->num has no show: function values have no impls
 
 # ---
 (import "mba")
@@ -110,25 +110,25 @@ u = (parse num_type "x") | (print size h)
 # A value that holds a function is not printed either: a tuple with a function position.
 (print (size, 1))
 
-# expect error: print writes values, and (size, 1) holds a function: (term->num, num)
+# expect error: print writes (size, 1): term->num has no show: function values have no impls
 
 # ---
 # A function variable is a function value.
 f:term->num = size
 (print f)
 
-# expect error: print writes values, and f is a function term->num
+# expect error: print writes f: term->num has no show: function values have no impls
 
 # ---
 # The previous step's output print writes may not be a function.
 (import "mba")
 (parse num_type "x") | (repeat 2) | print
 
-# expect error: print writes values, and the previous step's output is a function ([term]->[term])->[term]
+# expect error: print writes the previous step's output: ([term]->[term])->[term] has no show: function values have no impls
 
 # ---
 # The program's value may not hold a function: a sum that carries one.
-(type (opt a) <none | some: a>)
+(type @derive show (opt a) <none | some: a>)
 (some size)
 
-# expect error: the program's value is written, and (some size) holds a function: (opt (term->num))
+# expect error: the program writes its value (some size): term->num has no show: function values have no impls

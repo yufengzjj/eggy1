@@ -165,7 +165,7 @@ impl Sum {
 }
 
 impl Ty {
-    const WORDS: [(&'static str, Ty); 3] = [("num", Ty::Num), ("text", Ty::Text), ("any", Ty::Any)];
+    const WORDS: [(&'static str, Ty); 2] = [("num", Ty::Num), ("text", Ty::Text)];
 
     /// The host's element type, `term`.
     pub fn term() -> Ty {
@@ -329,6 +329,18 @@ impl Ty {
         }
     }
 
+    /// Whether it holds the variable `k`.
+    pub fn holds_var(&self, k: u32) -> bool {
+        match self {
+            Ty::Var(j) => *j == k,
+            Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => t.holds_var(k),
+            Ty::Fn(a, b) => a.holds_var(k) || b.holds_var(k),
+            Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(|t| t.holds_var(k)),
+            Ty::Sum(s) | Ty::Rec(s) => s.parts().any(|t| t.holds_var(k)),
+            _ => false,
+        }
+    }
+
     /// The largest variable it holds, plus 1; 0 without any.
     pub fn var_count(&self) -> u32 {
         match self {
@@ -487,18 +499,17 @@ impl Ty {
             Ty::Opt(e) if matches!(**e, Ty::Fn(..)) => format!("({})?", e.shown(names)),
             Ty::Opt(e) => format!("{}?", e.shown(names)),
             Ty::Var(k) => name(*k, names),
+            Ty::Any => "any".into(),
             t => Ty::WORDS.iter().find(|(_, w)| w == t).unwrap().0.to_string(),
         }
     }
 }
 
-/// The types a program writes: the names, then how types are built of them; `any` among the
-/// names where a declaration may write it.
-pub(crate) fn known_types(any: bool) -> String {
-    let any = if any { " any" } else { "" };
+/// The types a program writes: the names, then how types are built of them.
+pub(crate) fn known_types() -> String {
     let mut foreign: Vec<String> = foreign_types().iter().map(ForeignType::written).collect();
     foreign.extend(super::names::with(|s| s.seen_aliases()));
-    format!("num text{any} {}, [X], X?, (A, B) and A->B", foreign.join(" "))
+    format!("num text {}, [X], X?, (A, B) and A->B", foreign.join(" "))
 }
 
 /// The letter of the `i`-th type variable of a signature: `a`, `b`, ...
@@ -530,7 +541,7 @@ struct TypeReader<'s, 'v> {
 
 impl<'s> TypeReader<'s, '_> {
     fn unknown(&self, w: &str) -> String {
-        format!("unknown type {w}; known: {}", known_types(true))
+        format!("unknown type {w}; known: {}", known_types())
     }
 
     /// The next character that is no whitespace, which it moves to.
@@ -833,8 +844,6 @@ pub struct Sig {
     pub result: Ty,
     /// `@timed`: a call past the time limit is skipped, giving its last parameter's value.
     pub timed: bool,
-    /// `@eq`: each type variable stands for a type whose values compare (no function values).
-    pub eq: bool,
     /// `@pure`: a call gives the same value for the same arguments and values of the variables,
     /// and does nothing else.
     pub pure: bool,
@@ -850,6 +859,15 @@ impl Sig {
     pub fn same_shape(&self, o: &Sig) -> bool {
         let shape = |p: &Param| (p.ty.clone(), p.rep);
         self.params.iter().map(shape).eq(o.params.iter().map(shape)) && self.last.as_ref().map(shape) == o.last.as_ref().map(shape) && self.result == o.result
+    }
+
+    /// The type variable of its last `TYPE...` parameter where no other parameter and not the
+    /// result has it: each argument there gives it a type of its own (`print`).
+    pub fn each(&self) -> Option<u32> {
+        let (p, rest) = self.params.split_last()?;
+        let Ty::Var(k) = p.ty else { return None };
+        let mut others = rest.iter().chain(&self.last).map(|p| &p.ty).chain([&self.result]);
+        (p.rep == Rep::Many && !others.any(|t| t.holds_var(k))).then_some(k)
     }
 
     /// How many type variables it holds.
@@ -930,7 +948,7 @@ impl Sig {
     }
 
     fn decl_as(&self, name: &str) -> String {
-        let attrs = [(self.eq, "@eq "), (self.pure, "@pure "), (self.timed, "@timed ")];
+        let attrs = [(self.pure, "@pure "), (self.timed, "@timed ")];
         let attrs: String = attrs.iter().filter(|(on, _)| *on).map(|(_, a)| *a).collect();
         format!("(extern {attrs}{})", self.written(name))
     }
@@ -1025,7 +1043,7 @@ mod tests {
         assert_eq!(returned.params_of(), (vec![&Ty::Num], &Ty::parse("num->num").unwrap()));
         assert_eq!(Ty::function(&[Ty::Num], Ty::parse("num->num").unwrap()), returned);
         assert!(Ty::parse("[term]->[term]").unwrap().is_pipe() && Ty::parse("pipe").is_err() && Ty::parse("term->num").unwrap().is_expr() && !Ty::parse("term->term").unwrap().is_expr());
-        for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num text any term counter proof_lims tfunc_lims "), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("term??", "term?? is written term?"), ("(num, [term]", "unknown type (num, [term]"), ("(num, int)", "unknown type int")] {
+        for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num text term counter proof_lims tfunc_lims "), ("any", "unknown type any"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("term??", "term?? is written term?"), ("(num, [term]", "unknown type (num, [term]"), ("(num, int)", "unknown type int")] {
             let e = Ty::parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");
         }

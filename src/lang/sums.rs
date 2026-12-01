@@ -153,10 +153,10 @@ fn inhabited(t: &Ty, depth: u32) -> bool {
 }
 
 /// Reads the item `(type ...)` of the module of the parse under way: the alias, its tags as
-/// functions of the module.
-pub(crate) fn item(item: &str, defs: &Defs) -> Result<(), String> {
+/// functions of the module; the implementations its `@derive` attributes make.
+pub(crate) fn item(item: &str, defs: &Defs) -> Result<Vec<Arc<super::traits::ImplDef>>, String> {
     let toks = super::lexer::lex(item)?;
-    let (name, params, body) = super::reader::type_item(&toks)?;
+    let (name, params, body, derives) = super::reader::type_item(&toks)?;
     let own = super::names::own();
     if !super::names::is_part(&name) {
         return Err(format!("a type is defined in its own module: write (type {} ...)", super::names::split(&name).1));
@@ -172,7 +172,7 @@ pub(crate) fn item(item: &str, defs: &Defs) -> Result<(), String> {
     if super::types::Elem::named(&name).is_some() {
         return Err(format!("type {name} is a foreign type"));
     }
-    if ["num", "text", "any"].contains(&name.as_str()) {
+    if ["num", "text"].contains(&name.as_str()) {
         return Err(format!("type {name} is a type of the language"));
     }
     if super::names::with(|s| s.aliases.contains_key(&super::names::full(&own, &name))) {
@@ -196,6 +196,7 @@ pub(crate) fn item(item: &str, defs: &Defs) -> Result<(), String> {
         return Err(format!("{name} has no finite value: some tag must carry no {name}"));
     }
     let mut tags = Vec::with_capacity(sum.tags.len());
+    let mut derived = Vec::with_capacity(sum.tags.len());
     for (t, c) in sum.tags.iter() {
         if c.as_ref().is_some_and(Ty::has_fn) {
             return Err(format!("tag {t} carries a function, which a tag does not carry yet: {item}"));
@@ -214,7 +215,7 @@ pub(crate) fn item(item: &str, defs: &Defs) -> Result<(), String> {
             true => c.walk(0, &mut |u, d| matches!(u, Ty::RecVar(k) if *k == d).then(|| ty.clone())),
             false => c.clone(),
         });
-        let sig = Sig { name: t.to_string(), module: own.clone(), params: Vec::new(), last: carries.clone().map(|ty| Param { name: "v".into(), ty, rep: Rep::One }), result: ty.clone(), timed: false, eq: false, pure: true, doc: format!("The tag {t} of {written}."), wheres: Vec::new() };
+        let sig = Sig { name: t.to_string(), module: own.clone(), params: Vec::new(), last: carries.clone().map(|ty| Param { name: "v".into(), ty, rep: Rep::One }), result: ty.clone(), timed: false, pure: true, doc: format!("The tag {t} of {written}."), wheres: Vec::new() };
         let id = tag_id(t);
         let some = carries.is_some();
         let key = format!("tag {t} {sig:?}");
@@ -222,13 +223,21 @@ pub(crate) fn item(item: &str, defs: &Defs) -> Result<(), String> {
             true => Impl::native(move |_, _, x: In, _| Ok(Value::Sum(id, Some(Rc::new(x.value()))))),
             false => Impl::native(move |_, _, _, _| Ok(Value::Sum(id, None))),
         }, true);
+        derived.push((id, carries.clone()));
         tags.push(TagDef { name: t.clone(), carries, ctor });
     }
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let alias = Arc::new(Alias { name, module: own.clone(), params: letters, ty, tags, item: item.trim().to_string(), seq });
+    let alias = Arc::new(Alias { name, module: own.clone(), params: letters.clone(), ty: ty.clone(), tags, item: item.trim().to_string(), seq });
     super::names::parsed_mut(|p| p.space.add_alias(&own, alias));
-    Ok(())
+    let mut made = Vec::new();
+    for (i, w) in derives.iter().enumerate() {
+        if derives[..i].contains(w) {
+            return Err(format!("{written} derives {w} twice"));
+        }
+        made.extend(super::traits::derive(w, &written, &ty, &letters, derived.clone())?);
+    }
+    Ok(made)
 }
 
 /// What a branch of a `case` runs on: the value its tag carries, nothing, or the whole value
@@ -491,7 +500,7 @@ impl<'a> super::elab::Elab<'a> {
             }
             false => (Some(x), r),
         };
-        let sig = Sig { name: "case".into(), module: String::new(), params, last, result, timed: false, eq: false, pure: true, doc: String::new(), wheres: Vec::new() };
+        let sig = Sig { name: "case".into(), module: String::new(), params, last, result, timed: false, pure: true, doc: String::new(), wheres: Vec::new() };
         let key = format!("case {sig:?} {shape:?} {idle}");
         let branches = shape.into_iter().map(|(tag, form, pat, binds)| Branch { tag, form, pat, binds }).collect();
         let cases = Arc::new(Cases { branches, nothing, idle });

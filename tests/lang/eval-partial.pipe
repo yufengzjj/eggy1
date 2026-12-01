@@ -42,7 +42,7 @@ b:([term]->[term])->[term]->[term] = (f1 3)
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (parse num_type "x") | (f1 3)
 
-# expect error: the program's value is written, and (f1 3) is a function ([term]->[term])->[term]
+# expect error: the program writes its value (f1 3): ([term]->[term])->[term] has no show: function values have no impls
 
 # ---
 # With no previous step's output at the top level, a function alone is its function value,
@@ -50,7 +50,7 @@ b:([term]->[term])->[term]->[term] = (f1 3)
 (import "mba")
 rewrite
 
-# expect error: the program's value is written, and rewrite is a function [term]->[term]
+# expect error: the program writes its value rewrite: [term]->[term] has no show: function values have no impls
 
 # ---
 # A partial application passed to a function-typed parameter and called there, the call's

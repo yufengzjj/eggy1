@@ -13,12 +13,14 @@ use super::run::{Gives, Top};
 use super::names::{CORE, PROGRAM, full, split};
 use super::vars::{PARSED, Parsed, define, global_slot, parsed_defines, parsing, fixed_position};
 
-/// The sources of the language's modules, which every program opens.
+/// The sources of the language's modules, which every program opens, in the order they are
+/// read: a source settles the constraints of its `def`s once read, so `num` and `io`, whose
+/// traits have the implementations the others use, come first.
 pub(crate) const CORE_SOURCES: [(&str, &str); 5] = [
-    ("list", include_str!("core/list.pipe")),
-    ("pipe", include_str!("core/pipe.pipe")),
     ("num", include_str!("core/num.pipe")),
     ("io", include_str!("core/io.pipe")),
+    ("list", include_str!("core/list.pipe")),
+    ("pipe", include_str!("core/pipe.pipe")),
     ("time", include_str!("core/time.pipe")),
 ];
 
@@ -83,7 +85,8 @@ impl Program {
     /// nothing: a `def` defined after the program's libraries and never used, and
     /// what `Compiled::warnings` finds.
     pub fn finish(self) -> Result<(Compiled, Vec<String>), String> {
-        let Program { passes, state: lets, .. } = self;
+        let Program { mut passes, state: lets, .. } = self;
+        passes.shows = Default::default();
         let uses = parsing(&mut passes.globals.clone(), || passes.uses());
         parsing(&mut passes.globals.clone(), || passes.check_uses(&uses))?;
         let unused = lets.defined.iter().filter(|(head, _)| !lets.used.iter().any(|n| head.split(' ').next().is_some_and(|h| h == n || h == split(n).1)));
@@ -269,8 +272,12 @@ impl Compiled {
             Some("extern" | "foreign") if lets.registered() => return Ok(()),
             Some("foreign") => return Err(NO_FOREIGN.into()),
             Some("def" | "extern") => return self.form(item, toks, defs, lets),
-            Some("type") => return super::sums::item(item, defs),
-            Some("trait") => return super::traits::trait_item(item, defs),
+            Some("type") => {
+                let derived = super::sums::item(item, defs)?;
+                lets.impls.extend(derived);
+                return Ok(());
+            }
+            Some("trait") => return super::traits::trait_item(item, defs, lets.registered()),
             Some("impl") => return self.impl_item(item, defs, lets),
             _ => {}
         }

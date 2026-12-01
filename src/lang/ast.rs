@@ -226,7 +226,14 @@ pub struct Cell(&'static CellData);
 
 pub struct CellData {
     bits: std::sync::atomic::AtomicU64,
-    dicts: std::sync::atomic::AtomicPtr<std::sync::Arc<[super::traits::DictSrc]>>,
+    dicts: std::sync::atomic::AtomicPtr<CallDicts>,
+}
+
+/// The dictionaries a call passes: how each is got, and all of them where none reads the run's
+/// own, made once.
+pub struct CallDicts {
+    pub srcs: std::sync::Arc<[super::traits::DictSrc]>,
+    pub built: Option<std::sync::Arc<[super::traits::Dict]>>,
 }
 
 /// The arguments whose result conversion a cell holds; past them a result is taken as it is.
@@ -286,7 +293,7 @@ impl Cell {
 
     /// The dictionaries a call passes, one for each constraint of the function it calls.
     #[inline]
-    pub fn dicts(self) -> Option<&'static std::sync::Arc<[super::traits::DictSrc]>> {
+    pub fn dicts(self) -> Option<&'static CallDicts> {
         let p = self.0.dicts.load(std::sync::atomic::Ordering::Acquire);
         // SAFETY: a non-null pointer is one `set_dicts` leaked, never freed.
         unsafe { p.as_ref() }
@@ -298,16 +305,17 @@ impl Cell {
     }
 
     /// Writes the dictionaries the check gives the call, once.
-    pub fn set_dicts(self, d: std::sync::Arc<[super::traits::DictSrc]>) {
+    pub fn set_dicts(self, srcs: std::sync::Arc<[super::traits::DictSrc]>) {
         if self.dicts().is_none() {
-            let p = Box::leak(Box::new(d));
+            let built = (!srcs.iter().any(super::traits::DictSrc::reads_run)).then(|| srcs.iter().map(|s| s.get(None)).collect());
+            let p = Box::leak(Box::new(CallDicts { srcs, built }));
             let _ = self.0.dicts.compare_exchange(std::ptr::null_mut(), p, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire);
         }
     }
 
     /// Whether the dictionaries a call passes come from those of the run it is in.
     pub fn reads_dicts(self) -> bool {
-        self.dicts().is_some_and(|ds| ds.iter().any(super::traits::DictSrc::reads_run))
+        self.dicts().is_some_and(|ds| ds.built.is_none())
     }
 }
 
@@ -487,6 +495,7 @@ impl Pipe {
     pub fn app(name: &str, args: Vec<Pipe>) -> Pipe {
         let b = super::builtins::builtin(name).unwrap_or_else(|| panic!("no built-in {name}"));
         match b.imp {
+            super::builtins::Impl::Operator(_) if name == "!=" => Pipe::App(Fun::Op(Operator::Cmp(super::builtins::Cmp::Ne), b), args.into()),
             super::builtins::Impl::Operator(o) => Pipe::App(Fun::Op(o, b), args.into()),
             _ => Pipe::App(Fun::Builtin(b), args.into()),
         }

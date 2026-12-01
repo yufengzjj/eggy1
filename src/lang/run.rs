@@ -79,10 +79,11 @@ pub struct Outcome {
     pub warnings: Vec<String>,
 }
 
-/// What running a program gave: the value of its last top-level statement, and the steps
-/// skipped past a time limit.
+/// What running a program gave: the value of its last top-level statement, as its dictionary
+/// of `show` writes it too, and the steps skipped past a time limit.
 pub struct Ran {
     pub value: Option<Value>,
+    pub written: Option<String>,
     pub skipped: u64,
 }
 
@@ -92,7 +93,7 @@ pub fn run(source: &str, globals: &[(&str, &str)]) -> Result<Outcome, String> {
     let mut prog = Program::new();
     prog.read(source)?;
     let (passes, warnings) = prog.finish()?;
-    let Ran { value, skipped } = execute(&passes, globals)?;
+    let Ran { value, skipped, .. } = execute(&passes, globals)?;
     Ok(Outcome { value, skipped, warnings })
 }
 
@@ -139,7 +140,12 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
                 return Err(e.to_string());
             }
         }
-        Ok((Ran { value, skipped: super::eval::skips() }, f()))
+        let written = match (&value, env.call_dicts(&super::ast::Args::with_cell(Vec::new(), p.shows))) {
+            (Some(v), Some(ds)) => Some(ds[0].show(&env, v).map_err(|e| e.to_string())?),
+            (Some(v), None) => Some(super::builtins::shown(v)),
+            (None, _) => None,
+        };
+        Ok((Ran { value, written, skipped: super::eval::skips() }, f()))
     }))
 }
 

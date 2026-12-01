@@ -220,7 +220,7 @@
 (import "mba")
 (parse num_type "x") | main | same = 1
 
-# expect error: same is computed from the list and cannot be assigned: (same r:a? x:a) num
+# expect error: same is computed from the list and cannot be assigned: (same r:a? x:a) num where a: eq
 
 # ---
 (import "mba")

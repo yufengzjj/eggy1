@@ -1,9 +1,10 @@
 # Constructors: written in full, filled by the previous step's output, alone, and as values.
-(type (opt a) <none | some: a>)
-(print (some 3) none)
+(type @derive eq @derive show (opt a) <none | some: a>)
+(def (unset x:(opt num)) x)
+(print (some 3) (unset none))
 3 | some | (print id)
 4 | (some) | (print id)
-(print none)
+(print (unset none))
 (print (some (some "a")))
 (some 5)
 
@@ -17,8 +18,8 @@
 # ---
 # A constructor is a function value where nothing fills its parameter; partial application
 # and function variables hold it.
-(type (opt a) <none | some: a>)
-(type pair <two: (num, num)>)
+(type @derive eq @derive show (opt a) <none | some: a>)
+(type @derive eq @derive show pair <two: (num, num)>)
 f:num->(opt num) = some
 (print (3 | f))
 g:(num, num)->pair = two
@@ -30,8 +31,8 @@ g:(num, num)->pair = two
 # ---
 # A constructor is a function at a junction: a type variable takes a list whole, a num
 # parameter is fed each element.
-(type (opt a) <none | some: a>)
-(type result <ok: num | err: text>)
+(type @derive eq @derive show (opt a) <none | some: a>)
+(type @derive eq @derive show result <ok: num | err: text>)
 (print (1 | (union id 2 3) | some))
 (print (1 | (union id 2 3) | ok))
 (print (err "no"))
@@ -42,7 +43,7 @@ g:(num, num)->pair = two
 
 # ---
 # case takes apart the previous step's output or the value written last.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (print ((some 3) | (case (some v) v + 1 none 0)))
 (print (case (some v) v + 1 none 0 (some 4)))
 (print (case (some v) v + 1 none 0 none))
@@ -54,7 +55,7 @@ g:(num, num)->pair = two
 # ---
 # A branch reads the value its tag carries; (TAG NAME) also binds it; a tag without a value
 # starts with no previous output.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (parse "i64" "x + y") | some | (case some size none 0)
 (print id)
 (print ((some 2) | (case (some v) (v | (print "carried")) none 0)))
@@ -66,7 +67,7 @@ g:(num, num)->pair = two
 
 # ---
 # A tuple pattern binds each position.
-(type shape <circle: num | rect: (num, num) | dot>)
+(type @derive eq @derive show shape <circle: num | rect: (num, num) | dot>)
 (def (area s) s | (case (circle r) 3 * r * r (rect (w, h)) w * h dot 0))
 (print (area (rect (2, 5))) (area dot) (area (circle 2)))
 (print (rect (2, 5)))
@@ -76,7 +77,7 @@ g:(num, num)->pair = two
 
 # ---
 # _ takes the tags not written and reads the whole value.
-(type color <red | green | blue>)
+(type @derive eq @derive show color <red | green | blue>)
 (def (warm c) c | (case red 1 _ 0))
 (def (name c) c | (case red "red" _ (case green "green" _ "blue")))
 (print (warm red) (warm blue) (name green) (name red))
@@ -85,7 +86,7 @@ g:(num, num)->pair = two
 
 # ---
 # Only the branch taken runs.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (def (pick x) x | (case (some v) (v | (print "some")) none (0 | (print "none"))))
 (print (pick (some 1)) (pick none))
 
@@ -95,7 +96,7 @@ g:(num, num)->pair = two
 
 # ---
 # Branches that give no value: case passes on what it is given.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (some 3) | (case (some v) (print "got" v) none (print "nothing")) | (case (some v) v none 0)
 
 # expect stderr: got 3
@@ -103,14 +104,14 @@ g:(num, num)->pair = two
 
 # ---
 # A list of values is taken apart element by element, as a junction feeds a list.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (some 1) | (union id none (some 3)) | (case (some v) v none 0)
 
 # expect value: [1, 0, 3]
 
 # ---
 # case in an expression and in a function-typed position.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (print ((some 3) | (case (some v) v none 0) + 1))
 (some 1) | (union id none (some 7)) | (filter (case (some v) (v > 2) none 0))
 
@@ -119,7 +120,7 @@ g:(num, num)->pair = two
 
 # ---
 # Without a value to take apart and no previous output, case is a function value.
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 f:(opt num)->num = (case (some v) v none 7)
 (print (none | f) ((some 2) | f))
 
@@ -127,7 +128,7 @@ f:(opt num)->num = (case (some v) v none 7)
 
 # ---
 # Recursive types: a list, a fold over it, and functions that call each other.
-(type (list a) <nil | cons: (a, (list a))>)
+(type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
 (def (sum l) l | (case nil 0 (cons (h, t)) h + (sum t)))
 (def (fold f:num->num->num z:num l) l | (case nil z (cons (h, t)) (f h (fold f z t))))
 (def (times a b) a * b)
@@ -142,9 +143,9 @@ xs
 
 # ---
 # A tree, and a rose tree, whose children are a list of trees.
-(type (list a) <nil | cons: (a, (list a))>)
-(type (tree a) <leaf | node: ((tree a), a, (tree a))>)
-(type (rose a) <rose: (a, (list (rose a)))>)
+(type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
+(type @derive eq @derive show (tree a) <leaf | node: ((tree a), a, (tree a))>)
+(type @derive eq @derive show (rose a) <rose: (a, (list (rose a)))>)
 (def (height t) t | (case leaf 0 (node (l, v, r)) (deeper (height l) (height r)) + 1 + v - v))
 (def (deeper a b) a * (a > b) + b * (a <= b))
 (def (count r) r | (case (rose (v, kids)) 1 + (total kids) + v - v))
@@ -157,8 +158,8 @@ xs
 
 # ---
 # Sums compare where what they carry compares: == and distinct.
-(type (opt a) <none | some: a>)
-(type result <ok: num | err: text>)
+(type @derive eq @derive show (opt a) <none | some: a>)
+(type @derive eq @derive show result <ok: num | err: text>)
 (print (some 3) == (some 3) (some 3) == none (ok 1) != (err "x") (some (some 1)) == (some (some 2)))
 (some 1) | (union id (some 2) (some 1) none none) | distinct
 
@@ -168,7 +169,7 @@ xs
 # ---
 # Two modules' aliases of one structure are one type.
 (import @qualified "imports/opt2.pipe")
-(type (opt a) <none | some: a>)
+(type @derive eq @derive show (opt a) <none | some: a>)
 (def (get x:(opt num)) x | (case (some v) v none 0))
 (print (get (opt2.some 5)) (get (some 6)))
 (opt2.some 5) == (some 5)

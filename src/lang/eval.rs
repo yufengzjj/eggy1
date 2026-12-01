@@ -532,7 +532,7 @@ impl<'a> Env<'a> {
                 (Operator::Arith(op), [x, y]) => super::builtins::arith(*op, self.value(x, set), self.value(y, set)),
                 (Operator::Cmp(c @ (Cmp::Eq | Cmp::Ne)), [x, y]) => match (self.operand(x, set), self.operand(y, set)) {
                     (Value::Num(a), Value::Num(b)) => c.holds(a, b) as u64,
-                    (a, b) => ((*c == Cmp::Eq) == a.same(&b)) as u64,
+                    (a, b) => ((*c == Cmp::Eq) == self.equal(args, &a, &b)) as u64,
                 },
                 (Operator::Cmp(op), [x, y]) => op.holds(self.value(x, set), self.value(y, set)) as u64,
                 (Operator::Not, [x]) => !self.holds(x, set) as u64,
@@ -602,6 +602,18 @@ impl<'a> Env<'a> {
             e => self.value_of(e, set).unwrap_or_else(|err| {
                 fail(&err);
                 Value::Num(0)
+            }),
+        }
+    }
+
+    /// `a == b` by the dictionary of `eq` the check wrote for the comparison `args`; by
+    /// `Value::same` where it wrote none, as for a structural one.
+    fn equal(&self, args: &Args, a: &Value, b: &Value) -> bool {
+        match self.call_dicts(args) {
+            None => a.same(b),
+            Some(ds) => ds[0].eq(self, a, b).unwrap_or_else(|e| {
+                fail(&e);
+                false
             }),
         }
     }
@@ -690,7 +702,7 @@ impl<'a> Env<'a> {
             let all: Args = args.iter().cloned().chain([input]).collect();
             all.cell.set_feed(Feed::Whole);
             if let Some(ds) = args.cell.dicts() {
-                all.cell.set_dicts(ds.clone());
+                all.cell.set_dicts(ds.srcs.clone());
             }
             // An `@inline` body has its arguments in place, so it is made again with the last one.
             let remade = c.def.inline.then(|| c.with_args(&all).map(std::sync::Arc::new)).transpose().map_err(Error)?;
@@ -920,9 +932,12 @@ impl<'a> Env<'a> {
     /// without constraints.
     #[inline]
     pub(crate) fn call_dicts(&self, args: &Args) -> Option<std::sync::Arc<[super::traits::Dict]>> {
-        let srcs = args.cell.dicts()?;
+        let ds = args.cell.dicts()?;
+        if let Some(b) = &ds.built {
+            return Some(b.clone());
+        }
         let lex = self.lex.borrow();
-        Some(srcs.iter().map(|s| s.get(lex.dicts.as_deref())).collect())
+        Some(ds.srcs.iter().map(|s| s.get(lex.dicts.as_deref())).collect())
     }
 
     /// `f` in a run of its own whose arguments given are `given` and whose dictionaries are
