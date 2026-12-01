@@ -44,7 +44,7 @@
 性质只看项本身或它的附带信息。
 
 **带参数的函数**：
-- `main` 是模块 `list` 里的 `(def @inline (main l) (list.index 0 l))`，签名 `(main l:[a]) a?`：`(main R)` 是 `R` 的第一个元素，单独写在要元素的地方是上一步输出的第一个元素（`(size main)`），单独作一步时给出它（`a | main | prepass ...`）；`R` 为空时是 none。`(list.index I R)` 是第 `I` 个（从 0 起）元素；`I` 为 `inf` 或超出时是 none。
+- `main` 是模块 `list` 里的 宏 `(def @inline (main l) (list.index 0 l))`，展开后给出 `a?`：`(main R)` 是 `R` 的第一个元素，单独写在要元素的地方是上一步输出的第一个元素（`(size main)`），单独作一步时给出它（`a | main | prepass ...`）；`R` 为空时是 none。`(list.index I R)` 是第 `I` 个（从 0 起）元素；`I` 为 `inf` 或超出时是 none。
 - `(size (main R))`：`R` 第一个元素的大小，类型 `num?`；`R` 为空时是 none。要数的地方写 `(else D (size (main R)))`。
 - `(else D X)`（模块 `pipe`，`(else d:a x:a?) a`）：`X` 有值时是它，none 时是 `D`。`D` 是值参数，同所有值参数在每次调用时求值（《[函数定义](functions.md)》 第 2.1 节）。`X` 是最后一个参数：`main | size | (else 0)` 同 `(else 0 (size main))`。
 - `(same r x)`（模块 `pipe`，`(same r:a? x:a) num`，带 `@eq`）：`x` 和 `r` 相等时为 1（《[列表、元素和管线](pipeline.md)》 第 1.1 节；`(same (main R) main)`，在 `filter` 里 `(same (main R))`）；`r` 为 none 时为 0。

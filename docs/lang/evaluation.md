@@ -231,7 +231,7 @@ t = ((parse "x + 0") | (union id (parse "y")))
 (print (drop_identities t) (t | drop_identities) (t | main | size) ((parse "z") | (print "inner")))   # 写 inner，再写 [x, y] [x, y] 3 z
 ```
 
-"有上一步的输出"是静态的，见第 6 节。函数类型的参数里总有（那个函数被给的值）；`def` 的函数体开头没有，除非函数体从一个参数开始（`(def (f g) g | ...)`，《[函数定义](functions.md)》 第 1 节）。写了括号的 `(minimal minimal_lims)`、`(h)` 是调用，和单独写的一样由上一步的输出填入最后一个参数，没有时是函数值。
+"有上一步的输出"是静态的，见第 6 节。函数类型的参数里总有（那个函数被给的值）；不带 `@inline` 的 `def` 的函数体开头没有，除非函数体从一个参数开始（`(def (f g) g | ...)`，《[函数定义](functions.md)》 第 1 节）；`@inline` 的 `def` 在写它的地方展开，函数体开头读调用处的上一步输出（《[函数定义](functions.md)》 第 4 节）。写了括号的 `(minimal minimal_lims)`、`(h)` 是调用，和单独写的一样由上一步的输出填入最后一个参数，没有时是函数值。
 
 ## 5. 表达式读什么
 

@@ -69,7 +69,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 **`cand`** 不是内置函数，是 `mba.pipe` 里的 `@inline @timed` 函数：
 
 ```
-(def @inline @timed (cand enabled:num n p g) g | (if enabled (origin n (bit_split_budget = (counter cand_bit_splits bit_split_budget) | p)) empty))
+(def @inline @timed (cand enabled:num n p) (if enabled (origin n (bit_split_budget = (counter cand_bit_splits bit_split_budget) | p)) empty))
 ```
 
 `(cand pre_unified "unified" p)` 是预处理的一种重建：开关 `pre_unified` 为 0 时给出空列表，否则在最多 `cand_bit_splits` 对的 `bit_split_budget` 下运行 `p`（括号里的序列是作用域，这个计数器到此为止），来源都改为 `unified`，记 `pre/unified/made`。开关作为值参数显式写出，因为语言里不能由文本 `n` 拼出变量名 `pre_n`；没有开关的写 `(cand 1 "first" p)`。

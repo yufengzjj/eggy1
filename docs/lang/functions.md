@@ -19,13 +19,13 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME g) g 
   - 管线：返回它最后一步给出的类型（列表、一个元素、`X?`……；`(def (k3 g) g | (lowbits lowbits_lims))` 是 `(k3 g:term) term`，`main` 是 `a?`，第 4 节）。
   - 以数或文本结束的管线（`(lowbits lowbits_lims) | main | size | (else 0)`、`g | (lowbits lowbits_lims) | main | size | (else 0) > 3`、`main | show`，《[表达式](expressions.md)》 第 3 节）：返回数或文本（最后一步在 `X?` 上时是 `num?`、`text?`，`main | show` 是 `text?`）。
   - 表达式（以数、`!`、存数的变量、数值函数、返回数的函数或参数开头：`(def (f n) n + 1)` 是 `(f n:num) num`）：返回数；一个文本（字符串、文本变量或参数、`(show (main t))`、返回文本的函数）：返回文本。返回数或文本的函数一样：不带 `@inline` 时是自己的一次运行（不能 `@timed`），调用给出一个值，写在要这种值的地方（`(def (q) "x + 1")` 之后 `(parse q)`、`q | parse`、`(tag q p)`）；参数就是头里写的，`(def (q) "x + 1")` 是 `(q) text`，`(def (fv) (parse "x"))` 是 `(fv) term`。
-- **参数就是头里写的**：函数体不向调用者和管线露出，不由函数体缺什么推出参数。函数体开头没有上一步的输出，除非函数体从一个参数开始；从上一步的输出开始的函数把它写成最后一个参数：`(def (twice g) g | rewrite | rewrite)`。函数体开头少写最后一个参数的调用是函数值（《[求值](evaluation.md)》 第 4 节），接不上所在的位置就是类型错误：`(def (under k) size <= k)` 报 `size gives term->num here, where <= needs a num`，写 `(def (under k t) (size t) <= k)` 或 `(def (under k t) t | size <= k)`。
+- **参数就是头里写的**：函数体不向调用者和管线露出，不由函数体缺什么推出参数。函数体开头没有上一步的输出，除非函数体从一个参数开始；从上一步的输出开始的函数把它写成最后一个参数：`(def (twice g) g | rewrite | rewrite)`。函数体开头少写最后一个参数的调用是函数值（《[求值](evaluation.md)》 第 4 节），接不上所在的位置就是类型错误：`(def (under k) size <= k)` 报 `size gives term->num here, where <= needs a num`，写 `(def (under k t) (size t) <= k)` 或 `(def (under k t) t | size <= k)`。这条说的是函数（不带 `@inline` 的 `def`）；`@inline` 的 `def` 是宏，在写它的地方展开，是函数体露出来的唯一地方（第 4 节）。
 - **最后一个参数**（少写时由上一步的输出填入，《[求值](evaluation.md)》 第 1 节）：
   - 最后一个参数单独写在函数体开头（没写类型，或写了类型）时，函数体从它开始：调用少写它时绑定上一步的输出（`(f x)` 在 `a | (f x)` 里即 `(f x a)`），写全时就是写出的值。没写类型时，它的类型由接收它的那一步按接点的规则（《[求值](evaluation.md)》 第 3 节）推出：`(def (f p:[term]->[term] g) g | p | rewrite)` 是 `(f p:[term]->[term] g:[term]) [term]`，`(def (h g) g | size)` 是 `(h g:term) num`；接收它的函数的最后一个参数是类型变量时，它也是类型变量：`(def (kk g) g)` 是 `(kk g:a) a`。只把收到的值往下传的步骤（赋值、`print`、`assert`、没有结果的函数）不算接收它，看再下一步。最后一个参数是 `term` 的函数拿到一个列表时，照接点的规则对每个元素运行。
   - 最后一个参数由用法推出（`(main g)`、`(list.index 0 g)`、`(p g)`）、函数体是读它的表达式时，也是这样。`(def (twice p g) (p (p g)))` 是 `(twice p:a->a g:a) a`。
   - 函数体以值开头（值也包括数、文本和值参数：`(def (p s:text) s | parse)`）、最后一个参数不是列表时，最后一个参数照常由调用填入：`(def (double n:num) n * 2)` 写全是 `(double 3)`，写在 `|` 后面时取前一步给出的数（`main | size | double`，《[求值](evaluation.md)》 第 1、2 节）。
 - 函数体里的名字在读到定义时解析。`@inline` 函数只能用在定义之后，用的是那时的定义（重新定义 `gates` 这样的 `@inline` 函数，不会改变已经读好的 `prepass_steps`）。不带 `@inline` 的 `def` 在定义之前也能调用，调用在运行时取这个名字最后的定义（第 6 节）：`mba.pipe` 里 `rewrite` 和 `simba_steps` 互相调用。
-- `--show-passes` 和 `Display` 把 `def` 写在各条管线之前，每个前一行注释是它的签名（`# (twice p:a->a g:a) a`），照写下的样子打印：参数的类型里没有类型变量时带类型（`n:num`、`s:text`、`p:[term]->[term]`、`r:[term]`、`t:term`），有类型变量的不写（程序里写不出类型变量，读回来再推一遍得同一个签名），所以读回来不变；`@inline` 函数也一样，`(def @inline (lim n:num p:[term]->[term] g:[term]) g | split_runs = n | p)`。`--show-builtins` 在每个模块一节的最后列出 `def` 的签名，`--passes` 定义的在最后一节。`def` 调用里唯一的、也是最后一个的函数参数照内置函数的写法打印，不加括号（它读到 `)` 为止）。
+- `--show-passes` 和 `Display` 把 `def` 写在各条管线之前，每个前一行注释是它的签名（`# (twice p:a->a g:a) a`），照写下的样子打印：参数的类型里没有类型变量时带类型（`n:num`、`s:text`、`p:[term]->[term]`、`r:[term]`、`t:term`），有类型变量的不写（程序里写不出类型变量，读回来再推一遍得同一个签名），所以读回来不变。`@inline` 的 `def` 是宏，没有自己推出的签名，注释照头写下的样子打印，不加类型（`# @inline (lim n p:[term]->[term])`）。`--show-builtins` 在每个模块一节的最后列出 `def` 的签名，`--passes` 定义的在最后一节。`def` 调用里唯一的、也是最后一个的函数参数照内置函数的写法打印，不加括号（它读到 `)` 为止）。
 
 ## 2. 参数
 
@@ -55,7 +55,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME g) g 
 - **调用**：`(f x)`、`x | f`，写在表达式里、步骤里都一样；写出的参数照接点的规则交给 `f` 的参数类型（`(def (ap f:term->num t:term) (f t) + 0)`）。
 - 是闭包：见第 3 节。
 
-一个位置是值还是函数，由被调函数在那里的参数类型定，解析时已知（内置函数按声明，`def` 按签名或先调用后定义时的头）。
+一个位置是值还是函数，由被调函数在那里的参数类型定，解析时已知（内置函数按声明，`def` 按签名）。
 
 **2.3 没写类型的参数**
 
@@ -104,19 +104,21 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME g) g 
 - 它有自己的局部变量：调用处的局部变量看不到（值参数除外），函数体里绑定的在返回后也看不到。
 - 在 `scope` 里调用时，单项 pass 仍共用那个 `scope` 的缓存。
 
-**`@inline` 函数**不开新的运行，函数体在调用处的运行里执行，共享调用处的作用域和局部变量：
+**`@inline` 的 `def` 是宏，不是函数**：在写它的地方展开，不开新的运行，共享调用处的作用域和局部变量：
 
-- 函数体的各步接在调用处的序列里（调用写成 `NAME` 或 `(NAME ARG ...)` 都是；函数体写成 `a | b` 还是 `(a | b)` 都一样），里面的赋值作用到那条序列的末尾，里面绑定的局部变量调用之后也能读。
+- 函数体的各步接在调用处的序列里（调用写成 `NAME` 或 `(NAME ARG ...)` 都是；函数体写成 `a | b` 还是 `(a | b)` 都一样），里面的赋值作用到那条序列的末尾，里面绑定的局部变量调用之后也能读。函数体开头少写最后一个参数的一步读调用处的上一步输出：`(def @inline (lb) (lowbits lowbits_lims) | (relate relate_lims memo_key rewrite))` 在 `a | lb` 里就是 `a | (lowbits lowbits_lims) | (relate relate_lims memo_key rewrite)`。这是函数体露出来的唯一地方，它的参数仍只是头里写的，签名照头写，不加参数。
+- 函数体按展开后的样子在调用处检查（类型、局部变量和赋值的检查、警告）。
+- 它不是函数值：单独写的名字（要参数或要上一步输出的宏）不能传给函数类型的参数，不能存进函数变量，也不能打印（`h is @inline, a macro ...`）。写在函数类型位置里的调用 `(h ...)`、含它的管线 `(h | id)` 是在那里展开，可以写：`(best 1 p (cand 1 "first" rebuild_main))`。不带参数、只给出一个值的宏（`region_lims`）就是那个值。
+- 读到时就展开：之后重新定义它，已经读好的地方不变（没有晚绑定，第 6 节）；它不能调用自己（直接或经过别的 `@inline`）。
 - 参数照第 2 节传：值参数（也包括最后一个参数）在调用时求一次值，按值传，放在调用处变量表里这次调用自己的名字下（`g#N`，用户写不出），函数体里的 `g` 读它，所以嵌套的调用互不覆盖；函数参数是闭包。任何类型的参数都可以。
-- 局部变量和赋值的检查、警告按写出的样子在调用处做。
-- 函数体给出一个元素时（如 `list` 里的 `(def @inline (main l) (list.index 0 l))`），函数返回那个类型：签名是 `(main l:[a]) a?`；`(main r)` 是 `r` 的第一个元素，单独写在要元素的地方是上一步输出的第一个元素，照写下的样子打印（`(main r)`、`main`）。
+- 函数体给出一个元素时（如 `list` 里的 `(def @inline (main l) (list.index 0 l))`），展开后的那一步给出那个类型：`(main r)` 是 `r` 的第一个元素，单独写在要元素的地方是上一步输出的第一个元素，照写下的样子打印（`(main r)`、`main`）。
 - 给出数、文本、元组或函数值的函数也可以带 `@inline`：函数体在调用处的运行里求值，给出那个值（`(def @inline (sq n:num) n * n)`、`(def @inline (mk n) (n + 1, n))`）。
 
 要让赋值影响后面的步骤、共用局部变量，用 `@inline`；要隔离，用不带属性的 `def`。
 
 ## 5. 返回类型
 
-返回类型就是函数体的类型，推出的签名的最后写着它：`(try_without p:[term]->[term] g:[term]) [term]`、`(big k:num g:[term]) num`、`(main l:[a]) a?`。
+返回类型就是函数体的类型，推出的签名的最后写着它：`(try_without p:[term]->[term] g:[term]) [term]`、`(big k:num g:[term]) num`。
 
 - 返回数和文本以外的值的函数写在步骤位置；没有参数时写名字，有参数时写 `(NAME ARG ...)`。
 - 返回数的函数只能写在要数的地方：`(if (big 3) p id)`、`(filter (big 3))`、`keep = (big 3)`、表达式里；也可以作管线的最后一步（《[求值](evaluation.md)》 第 2 节）。最后一个参数没写时由上一步的输出填入，写了时是那个值：`(big 3 t)`、`(big 3 ((lowbits lowbits_lims) | unshift))`。没有参数的返回数的函数写在括号里时，`(f)`、`(f t)`、`(f (a | b))` 是调用，`(f < 3)` 是表达式。
@@ -128,8 +130,8 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME g) g 
 
 - 函数名和同一个模块里的变量、函数（内置的和已定义的 `def`）不能重复（报 `the name of a pass or form`、`the name of a variable or function`）；不同模块可以有同名的函数，不带模块的 `(def (f) ...)` 定义本模块的 `f`，`(def (mba.rewrite g) ...)` 重新定义 `mba` 的 `rewrite`（《[词法和语法](syntax.md)》 第 3.2 节）。`def @inline` 可以重新定义已有的 `@inline` 函数，之后的项用新的定义，已经读好的调用不变；带不带 `@inline` 的定义不能互相替换（`f is already defined as a function that runs on its own; a later definition replaces it only with the same attributes`，反过来是 `... as a function @inline; ...`）。
 - **不带 `@inline` 的 `def` 按全名是全局的，调用时才取定义**：程序先整个读完、检查，再执行；`def` 的调用在运行时取这个全名**最后的**定义。后面的 `def` 重新定义同一个名字时（同一个或之后的源文本、`import` 的文件、`--passes` 的项），替换它的所有调用，也包括在它之前读好的调用（别的函数的函数体、`mba.pipe` 里的、传给 pass 的函数参数）。新的定义按原来的签名检查：参数和结果先定成原来的类型再推函数体，新的函数体可以更一般（`(def (f g) g)` 替换 `(f g:[term]) [term]` 时签名仍是原来的，`(def (mba.rewrite g) g)` 之后 `rewrite` 仍是 `(rewrite g:[term]) [term]`），参数的个数和种类对不上时报两个签名（参数名和 `@timed` 可以不同）（`f is defined before as (f g:[term]) [term]; a later definition replaces it only with the same signature, not (f n:num g:[term]) [term]`）。原来的函数给出列表时，新的函数体按给出列表的管线读（以数结束报 `gives a number, not a list`）。《[化简库的内置函数](../lang-lib/builtins.md)》 第 1 节的 `pipeline`、`prepass_steps`、`polish_steps`、`rewrite`、`simba_steps` 就这样被替换。
-- **先调用后定义**：同一个源文本里，前面的项和函数自己的函数体可以调用后面才定义的 `def`。调用按定义的签名读：先按定义的头读整个源文本（参数都写了类型的，当作给出列表的函数），某个定义推出的签名和头给的不同，或因为头不够（有参数没写类型）读不下去时，用第一遍得到的签名再读一遍。两遍都读不下去时（参数没写类型的函数调用自己；互相调用的返回数的函数，头只能当作给出列表的函数）报错并说明（`f is called before its definition, where a call reads it by its head: ...`）。
-- **递归**：任何 `def` 都可以调用自己，直接、经过别的函数或经过函数参数（`rewrite` 经过 `(again rewrite p)`、`(regions rewrite p)`、`(poly_mba poly_lims rewrite cofactor_steps)` 回到自己，`simba_steps` 经过 `peel` 回到自己；`mba.pipe` 的 `repeat_then`、`repeat_smaller` 是递归写的循环）。解析时不检查会不会停；运行时嵌套的调用（`def` 的调用、函数值的调用、pass 运行它的函数参数）多于 2000 层时，运行以错误 `recursion deeper than 2000 calls in f` 结束，`f` 是超出的那一层调用的函数（函数值写出它的项），所以 `prepass=lowbits | prepass_steps`、`rewrite=(again rewrite rewrite)` 在运行时报错。正常的程序嵌套的层数和它重建的项的深度相当（deep、Tigress、LLVM 数据上最多 128 层）。剩下的栈不到 1 MB 时，调用在新分配的 8 MB 栈段上继续，所以到 2000 层也不会栈溢出（Windows 主线程的栈只有 1 MB）。
+- **先调用后定义**：定义的先后不影响类型，不用为此写类型。同一个源文本里，前面的项和函数体可以调用后面才定义的 `def`。检查前先把源文本的所有项读成语法树，不带 `@inline` 的 `def` 按函数体里调用的 `def` 分组：互相调用（直接或经过别的 `def`）的在同一组。被调用的组先推出签名并泛化；同一组的 `def` 一起推断，组内的调用用同一个还没泛化的类型，整组推完再泛化（同 Haskell 顶层定义的依赖分析）。推不出唯一的类型时是类型错误，提示写出参数的类型，不按默认猜。函数体（`@inline` 的也是）也可以读同一个源文本里后面才赋值的全局变量，类型取自定义它的赋值；全局变量的定义调用了读它的函数时是环，报错（`this item uses the item at line N, which uses it: only functions (def without @inline) may use each other`）。
+- **递归**：任何不带 `@inline` 的 `def` 都可以调用自己，直接、经过别的函数或经过函数参数（`rewrite` 经过 `(again rewrite p)`、`(regions rewrite p)`、`(poly_mba poly_lims rewrite cofactor_steps)` 回到自己，`simba_steps` 经过 `peel` 回到自己；`mba.pipe` 的 `repeat_then`、`repeat_smaller` 是递归写的循环）。解析时不检查会不会停；运行时嵌套的调用（`def` 的调用、函数值的调用、pass 运行它的函数参数）多于 2000 层时，运行以错误 `recursion deeper than 2000 calls in f` 结束，`f` 是超出的那一层调用的函数（函数值写出它的项），所以 `prepass=lowbits | prepass_steps`、`rewrite=(again rewrite rewrite)` 在运行时报错。正常的程序嵌套的层数和它重建的项的深度相当（deep、Tigress、LLVM 数据上最多 128 层）。剩下的栈不到 1 MB 时，调用在新分配的 8 MB 栈段上继续，所以到 2000 层也不会栈溢出（Windows 主线程的栈只有 1 MB）。
 
 ## 7. 错误和警告
 
@@ -191,7 +193,7 @@ prepass=(small_only 20)                                   # small 在 keep_if �
 
 ```
 (def (twice g) g | rewrite | rewrite)
-(def @inline (lb g) g | (lowbits lowbits_lims) | (relate relate_lims memo_key rewrite))
+(def @inline (lb) (lowbits lowbits_lims) | (relate relate_lims memo_key rewrite))
 prepass=lb | twice | (finish rewrite)   # 即 lowbits | (relate memo_key rewrite) | twice | (finish rewrite)
 
 (def (try_without p g) g | (best 1 p (use_relate = 0 | p)))
@@ -208,7 +210,7 @@ prepass=(t = id) | (f (t | rewrite))         # 参数里的 t 读调用处的 t�
 (def (f n g) g | (if_small (n * 2) (rewrite | (filter (size <= n)))))
 prepass=(f ((else 0 (size main)) / 2)) | (with_budget 8 (relate relate_lims memo_key rewrite))   # n 是调用时上一步输出大小的一半；filter 在 if_small 里运行，读 f 的 n
 
-(def @inline (lim n p:[term]->[term] g) g | split_runs = n | p)
+(def @inline (lim n p:[term]->[term]) split_runs = n | p)
 prepass=(lim ((else 0 (size main)) - 1) rewrite) | (relate relate_lims memo_key rewrite)    # split_runs 的赋值作用到序列末尾，relate 也读到
 
 (def (tagged n p:[term]->[term] g) g | (tag n p))   # (tagged n:text p:[term]->[term] g:[term]) [term]
