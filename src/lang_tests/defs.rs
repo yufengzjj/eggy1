@@ -21,8 +21,8 @@ fn inline_calls_run_in_place_where_that_is_the_same() {
     let p = Passes::parse("(def @inline (k n p:[term]->[term]) (if (n > 1) p id)) (def @inline (two r:[term] p:[term]->[term]) p | (union id r)) prepass=(r = id) | (filter (size < (else 0 (size (main r))))) | (k 2 rewrite) | (k time_limit rewrite) | (two r rewrite) | (two r (r = id)) | main").unwrap();
     let mut shown = Vec::new();
     any(&p.prepass(), false, &mut |q| {
-        if let Some((c, _)) = q.call().filter(|(c, _)| c.def.inline) {
-            shown.push(format!("{}: {}", c.def.name, c.direct.as_deref().map_or("-".into(), show)));
+        if let Some((c, args)) = q.call().filter(|(c, _)| c.def.inline) {
+            shown.push(format!("{}: {}", c.def.name, c.direct(args).map_or("-".into(), |d| show(d))));
         }
         false
     });

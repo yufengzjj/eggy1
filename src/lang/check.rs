@@ -275,7 +275,7 @@ impl Uses {
             Pipe::Seq(ps) => self.seq(ps),
             // An `@inline` body is checked as written out where it is called.
             Pipe::App(Fun::Def(c), args) if c.def.inline => {
-                for (a, p) in args.iter().zip(&c.def.params) {
+                for (a, p) in args.iter().zip(c.params().iter()) {
                     match &p.ty {
                         super::types::Ty::Fn(..) if p.ty.is_expr() => self.arg(|u| u.expr(a)),
                         super::types::Ty::Fn(..) => {}
@@ -339,7 +339,7 @@ impl Uses {
         ps.iter().for_each(|p| self.walk(p));
         // The list arguments of the `@inline` calls written out are read there.
         for (c, args) in written.iter().filter_map(|p| p.call()).filter(|(c, _)| c.def.inline) {
-            for (a, p) in args.iter().zip(&c.def.params) {
+            for (a, p) in args.iter().zip(c.params().iter()) {
                 if let (Pipe::Var(Slot::Local(r, Holds::Value)), false) = (a, matches!(p.ty, super::types::Ty::Fn(..))) {
                     self.seen(r);
                 }
@@ -429,7 +429,7 @@ impl Uses {
 
     fn call_args(&mut self, c: &Call, args: &[Pipe]) {
         use super::types::Ty;
-        for (a, p) in args.iter().zip(&c.def.params) {
+        for (a, p) in args.iter().zip(c.params().iter()) {
             match &p.ty {
                 Ty::Fn(..) if p.ty.is_expr() => self.arg(|u| u.expr(a)),
                 Ty::Fn(..) => self.repeated(a),
@@ -576,7 +576,8 @@ fn dropped(p: &Pipe, unread: &mut bool, dropping: &mut Vec<String>) {
 fn flat_stages(p: &Pipe) -> Vec<Pipe> {
     match p {
         Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.timed() => {
-            let num = args.iter().zip(&c.def.params).filter(|(_, p)| p.ty.is_expr());
+            let params = c.params();
+            let num = args.iter().zip(params.iter()).filter(|(_, p)| p.ty.is_expr());
             let filters = num.map(|(e, _)| Pipe::app("filter", vec![e.clone()]));
             let body = expand(c, args);
             let body = match &*body {
@@ -601,7 +602,8 @@ fn reads_var(e: &Pipe, i: usize) -> bool {
         Pipe::App(Fun::Op(..), cs) => cs.iter().any(|c| reads_var(c, i)),
         Pipe::Seq(ps) => !matches!(&ps[..ps.len() - 1], [p] if list(p)) || reads_var(&ps[ps.len() - 1], i),
         Pipe::App(Fun::Def(c), args) => {
-            let num = args.iter().zip(&c.def.params).filter(|(_, p)| p.ty.is_expr());
+            let params = c.params();
+            let num = args.iter().zip(params.iter()).filter(|(_, p)| p.ty.is_expr());
             c.def.steps || args.get(c.def.params.len()).is_some_and(|p| !list(p)) || num.into_iter().any(|(e, _)| reads_var(e, i))
         }
         _ => false,
@@ -648,7 +650,7 @@ fn uses_input(p: &Pipe) -> bool {
         Pipe::App(Fun::Def(c), args) => match args.get(c.def.params.len()) {
             Some(q) => uses_input(q),
             None if args.len() < c.def.params.len() => true,
-            None => c.def.step() || c.def.implicit().is_some() || args.iter().zip(&c.def.params).any(|(a, q)| q.ty == super::types::Ty::Num && uses_input(a)),
+            None => c.def.step() || c.def.implicit().is_some() || args.iter().zip(c.params().iter()).any(|(a, q)| q.ty == super::types::Ty::Num && uses_input(a)),
         },
         _ => true,
     }

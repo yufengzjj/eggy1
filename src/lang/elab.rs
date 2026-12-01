@@ -1060,6 +1060,61 @@ impl<'a> Elab<'a> {
         Ok((steps, None))
     }
 
+    /// What the steps `ss` give by how they are written, as `stages` reads them: no value
+    /// where none of them gives one, a number or a text where the last value they give is one
+    /// (`size`, `g | rewrite | main | size | (else 0)`, `main | show`), else a list or another
+    /// value. The functions `defs` defines are read by what they give.
+    pub(crate) fn written_gives(&self, ss: Stages) -> super::defs::Gives {
+        use super::defs::Gives;
+        if (0..ss.len()).all(|i| self.no_value(&ss.at(i)[0])) {
+            return Gives::Nothing;
+        }
+        let of = |t: &Ty| match t {
+            Ty::Num => Gives::Num,
+            Ty::Text => Gives::Text,
+            _ => Gives::Steps,
+        };
+        let mut i = 0;
+        while i < ss.len() {
+            let Some(mut ty) = self.item_gives(&ss.at(i)[0]) else {
+                i += 1;
+                continue;
+            };
+            // The functions after it that take the value, as `then_applied` reads them.
+            while let Some(n) = ss.get(i + 1) {
+                let y = &n[0];
+                if let Some((_, s)) = self.taker(y, &ty) {
+                    ty = given_result(s, &ty);
+                } else if !self.no_value(y) {
+                    break;
+                }
+                i += 1;
+                if !matches!(ty, Ty::Num | Ty::Text) {
+                    break;
+                }
+            }
+            if i + 1 == ss.len() {
+                return of(&ty);
+            }
+            i += 1;
+        }
+        Gives::Steps
+    }
+
+    /// The number or text the item `x` gives as a step, by how it is written.
+    fn item_gives(&self, x: &Syn) -> Option<Ty> {
+        match &x.node {
+            _ if self.text_item(x) => Some(Ty::Text),
+            _ if x.name() == Some("inf") || self.number_item(x) => Some(Ty::Num),
+            Node::Paren(pl) if pl.stages.len() > 1 => match self.written_gives(Stages::of(pl)) {
+                super::defs::Gives::Num => Some(Ty::Num),
+                super::defs::Gives::Text => Some(Ty::Text),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Whether the step `x` gives no value: an assignment, or a call of a function without a
     /// result (`print`, `assert`, a `def` whose body gives none).
     pub(crate) fn no_value(&self, x: &Syn) -> bool {
@@ -1333,6 +1388,7 @@ impl<'a> Elab<'a> {
             }
             _ if self.param(n).is_some_and(|i| self.params[i].ty.is_none()) && any_args && !(st.items.len() == 2 && self.input_next(&c, false)) => {
                 self.count_param(n);
+                self.called_param(n);
                 let i = self.param(n).unwrap();
                 self.value_call(param_var(i, n.into()), None, &mut c)?
             }
@@ -1994,7 +2050,8 @@ impl<'a> Elab<'a> {
     /// a function value.
     fn any_arg(&mut self, c: &mut Items) -> Result<Pipe, String> {
         let Some(x) = c.next() else { return Err(format!("expected an expression, found {}", self.tok(c.end))) };
-        if !self.input {
+        // A macro that takes arguments is a function value alone, with or without an input.
+        if !self.input || x.name().is_some_and(|n| self.param(n).is_none() && self.defs.get(n).is_some_and(|d| !d.run && !d.params.is_empty()) && !self.lacks_last(n)) {
             self.no_macro_value(x, "a value is printed")?;
         }
         if let Some(p) = self.tuple_index(x)? {

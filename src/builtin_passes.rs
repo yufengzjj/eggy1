@@ -582,7 +582,7 @@ impl<'a> NumArg<'a> {
     fn new(a: &'a Pipe, tuple: bool, lex: Option<&Rc<Lex>>, passes: &'a Compiled) -> NumArg<'a> {
         let body = match a {
             Pipe::App(Fun::Def(c), args) if args.is_empty() && c.def.late() && c.def.params.is_empty() => &*c.latest_def(&passes.defs).pipeline,
-            Pipe::App(Fun::Def(c), args) if args.is_empty() && c.def.params.is_empty() && let Some(d) = &c.direct => &**d,
+            Pipe::App(Fun::Def(c), args) if args.is_empty() && c.def.params.is_empty() && let Some(d) = c.direct(args) => &**d,
             a => a,
         };
         let global = |q: &Pipe| matches!(q, Pipe::Var(Slot::Global(_)));

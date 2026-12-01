@@ -198,7 +198,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
             expr(cx, p, input)?;
             Ok(Ty::Num)
         }
-        Pipe::App(Fun::Def(c), args) => def_call(cx, c, args, input, false),
+        Pipe::App(Fun::Def(c), args) => def_call(cx, c, args, input, false, p),
         Pipe::Tuple(ps) => positions(cx, ps, input),
         Pipe::Index(t, i) => index(cx, t, *i, input),
         Pipe::Unpack(slots, e) => {
@@ -379,7 +379,7 @@ fn param_value(cx: &mut Infer, n: &str) -> Result<Option<Ty>, String> {
 /// feeds it (`cell`).
 fn param_step(cx: &mut Infer, i: usize, input: &Ty, cell: Cell, at: &Pipe) -> Result<Ty, String> {
     let i = cx.base + i;
-    let n = &cx.names[i];
+    let n = cx.names[i].clone();
     if cx.values.contains(&i) {
         return Err(format!("parameter {n} is used as a value and as a function, the step {}", super::ast::show_stage(at)));
     }
@@ -391,7 +391,6 @@ fn param_step(cx: &mut Infer, i: usize, input: &Ty, cell: Cell, at: &Pipe) -> Re
         Err(t) => return Err(format!("parameter {n} is used as {} and as a step", cx.zonk(&t))),
     };
     if matches!(cx.resolve(input), Ty::Nothing) {
-        let n = n.clone();
         return Ok(cx.unfilled(&n, &Ty::func(a, r)));
     }
     cx.junction(Rule::Last, input, &a, &r, At::Feed(cell), ALL, None, move |cx, _, g, _| Some(format!("parameter {} is used as {} and as a step on {}", cx.names[i], cx.zonk(&cx.params[i]), what(cx, g))))
@@ -536,28 +535,123 @@ fn call_args<'a>(cx: &mut Infer<'a>, inst: &Inst, callee: Callee<'a>, args: &'a 
     Ok(())
 }
 
-/// What a call of the `def` `c` with `args` gives on `input`; `value` where it is an
-/// expression.
-fn def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, input: &Ty, value: bool) -> Result<Ty, String> {
-    let d = &c.def;
+/// What a call of the `def` `c` with `args`, `at` as written, gives on `input`; `value` where
+/// it is an expression.
+fn def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, input: &Ty, value: bool, at: &Pipe) -> Result<Ty, String> {
+    if c.def.inline {
+        let sig = expanded_sig(&c.def);
+        let inst = cx.instance(&sig);
+        let result = if c.def.sig.gives_nothing() { Ty::Nothing } else { cx.fresh() };
+        let (gives, on) = def_call_on(cx, c, &inst, &result, args, input, value)?;
+        let unfilled = cx.unfilled_name(&gives).is_some();
+        expansion(cx, c, at, &inst, &on, &result, unfilled)?;
+        return Ok(gives);
+    }
     let (sig, own) = def_sig(cx, c);
     let inst = if own { Inst::plain(&sig) } else { cx.instance(&sig) };
+    let result = inst.result().into_owned();
+    def_call_on(cx, c, &inst, &result, args, input, value).map(|(t, _)| t)
+}
+
+/// The signature the check of a call of the `@inline` function `d` starts from: the types its
+/// head writes, the function types its body's uses give its parameters and the input a body
+/// that gives a number or a text reads (`size <= k`), a fresh variable for each other type.
+fn expanded_sig(d: &super::defs::Def) -> Sig {
+    let mut sig = d.sig.clone();
+    let mut next = sig.vars();
+    let mut fresh = || {
+        next += 1;
+        Ty::Var(next - 1)
+    };
+    let kept = |i: usize, t: &Ty| d.written.get(i).is_some_and(Option::is_some) || matches!(t, Ty::Fn(..));
+    for (i, p) in sig.params.iter_mut().enumerate() {
+        if !kept(i, &p.ty) {
+            p.ty = fresh();
+        }
+    }
+    let k = sig.params.len();
+    let own = d.params.len() + usize::from(d.input.is_some()) > k;
+    if let Some(l) = sig.last.as_mut()
+        && !(own && kept(k, &l.ty) || !own && d.implicit().is_some())
+    {
+        l.ty = fresh();
+    }
+    if !sig.gives_nothing() {
+        sig.result = fresh();
+    }
+    sig
+}
+
+/// Checks the body of the `@inline` call `c`, written `at`, where it is put in place: its
+/// parameters of the types `inst` gives them at the call, on a value of type `on`, giving
+/// `result`; `unfilled` where it is a function value at the start of a program. An error in
+/// it names the call.
+fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &Pipe, inst: &Inst, on: &Ty, result: &Ty, unfilled: bool) -> Result<(), String> {
+    let d = &c.def;
+    let k = inst.sig.params.len();
+    let last = inst.last().map_or_else(|| on.clone(), |t| t.into_owned());
+    let mut types: Vec<Ty> = (0..d.params.len()).map(|i| if i < k { inst.ty(&inst.sig.params[i].ty).into_owned() } else { last.clone() }).collect();
+    let mut names: Vec<String> = d.params.iter().map(|p| p.name.clone()).collect();
+    if let Some(g) = &d.input {
+        types.push(on.clone());
+        names.push(g.clone());
+    }
+    let base = cx.params.len();
+    let value = |t: &Ty| matches!(t, Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_));
+    cx.values.extend(d.params.iter().enumerate().filter(|(_, p)| value(&p.ty)).map(|(i, _)| base + i));
+    if d.input.is_some() {
+        cx.values.push(base + d.params.len());
+    }
+    let span = names.len();
+    cx.params.extend(types.iter().cloned());
+    cx.names.extend(names);
+    let outer = (cx.base, cx.span);
+    (cx.base, cx.span) = (base, span);
+    let call = super::ast::show(at);
+    let k = cx.expand(call.clone());
+    let gives = match &d.value {
+        Some(_) => match &*c.own {
+            Pipe::App(Fun::Builtin(_), a) => expr(cx, &a[0], on),
+            e => expr(cx, e, on),
+        },
+        None => step(cx, &c.own, on),
+    };
+    cx.expanded();
+    (cx.base, cx.span) = outer;
+    let inside = |e: String| super::infer::within(&[call.clone()], &[], e);
+    let gives = gives.map_err(inside)?;
+    if *result != Ty::Nothing && !cx.unify(result, &gives) {
+        return Err(inside(format!("the body gives {}, where {} is taken", cx.zonk(&gives), cx.zonk(result))));
+    }
+    if unfilled {
+        cx.decide_expansion(k)?;
+    }
+    cx.checked.push((c.types, Ty::Tuple(types.into_iter().chain([on.clone(), result.clone()]).collect())));
+    Ok(())
+}
+
+/// What a call of the `def` `c` with `args` gives on `input`, `inst` the instance of its
+/// signature there and `result` what the function gives; and the value its body starts on.
+#[allow(clippy::too_many_arguments)]
+fn def_call_on<'a>(cx: &mut Infer<'a>, c: &'a Call, inst: &Inst, result: &Ty, args: &'a Args, input: &Ty, value: bool) -> Result<(Ty, Ty), String> {
+    let d = &c.def;
+    let sig = inst.sig;
     let n = sig.params.len();
     let lacks_last = !d.step() && args.len() == n && d.params.len() == n + 1;
-    let result = inst.result().into_owned();
+    let result = result.clone();
     let written = &args[..n.min(args.len())];
     // A function written as the last argument, the input, is an argument, not a step.
     if let (Some(q), Some(i)) = (args.get(n).filter(|_| !d.step()), inst.last().filter(|i| matches!(**i, Ty::Fn(..))))
         && args.len() == n + 1
     {
         let i = i.into_owned();
-        call_args(cx, &inst, Callee::Def(c), written, input, args.cell, false)?;
+        call_args(cx, inst, Callee::Def(c), written, input, args.cell, false)?;
         arg(cx, &i, q, input, Owner::Input(c), At::Wrap(args.cell, n))?;
-        return Ok(result);
+        return Ok((result, input.clone()));
     }
     if !(d.step() || lacks_last || args.len() > n) || inst.last().is_none() {
-        call_args(cx, &inst, Callee::Def(c), written, input, args.cell, false)?;
-        return Ok(if sig.gives_nothing() { input.clone() } else { result });
+        call_args(cx, inst, Callee::Def(c), written, input, args.cell, false)?;
+        return Ok((if d.sig.gives_nothing() { input.clone() } else { result }, input.clone()));
     }
     let want = inst.last().unwrap().into_owned();
     let given = match args.get(n) {
@@ -566,9 +660,9 @@ fn def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, input: &Ty, val
         None => input.clone(),
     };
     if matches!(cx.resolve(&given), Ty::Nothing) {
-        call_args(cx, &inst, Callee::Def(c), written, &given, args.cell, false)?;
-        let left: Vec<Ty> = inst.sig.params.iter().skip(written.len()).map(|p| inst.ty(&p.ty).into_owned()).chain([want]).collect();
-        return Ok(cx.unfilled(&d.shown(), &Ty::function(&left, result)));
+        call_args(cx, inst, Callee::Def(c), written, &given, args.cell, false)?;
+        let left: Vec<Ty> = inst.sig.params.iter().skip(written.len()).map(|p| inst.ty(&p.ty).into_owned()).chain([want.clone()]).collect();
+        return Ok((cx.unfilled(&d.shown(), &Ty::function(&left, result)), want));
     }
     let reads = (!written.is_empty() && args.len() <= n).then(|| cx.fresh());
     let gives = cx.junction(Rule::Last, &given, &want, &result, At::Feed(args.cell), if value { NO_MAP } else { ALL }, reads.as_ref(), move |cx, f, g, _| {
@@ -582,13 +676,13 @@ fn def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, input: &Ty, val
             (Fault::NoRule | Fault::Opt, _) => takes_error(cx, &d.shown(), &sig, g),
         })
     })?;
-    cx.needs_eq(&inst, &d.name, &given);
+    cx.needs_eq(inst, &d.name, &given);
     match &reads {
-        Some(reads) => call_args(cx, &inst, Callee::Def(c), written, reads, args.cell, false)?,
-        None if args.len() > n => call_args(cx, &inst, Callee::Def(c), written, input, args.cell, false)?,
+        Some(reads) => call_args(cx, inst, Callee::Def(c), written, reads, args.cell, false)?,
+        None if args.len() > n => call_args(cx, inst, Callee::Def(c), written, input, args.cell, false)?,
         None => {}
     }
-    Ok(if sig.gives_nothing() { input.clone() } else { gives })
+    Ok((if d.sig.gives_nothing() { input.clone() } else { gives }, want))
 }
 
 /// Checks the application `a` on `input`: its arguments, and the input where it fills the
@@ -596,6 +690,7 @@ fn def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, input: &Ty, val
 fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty) -> Result<Ty, String> {
     let sig = match &a.head {
         Head::Call { call: Pipe::App(Fun::Builtin(b), _), .. } => Some((std::borrow::Cow::Borrowed(b.sig), false)),
+        Head::Call { call: Pipe::App(Fun::Def(c), _), .. } if c.def.inline => Some((std::borrow::Cow::Owned(expanded_sig(&c.def)), false)),
         Head::Call { call: Pipe::App(Fun::Def(c), _), .. } => Some(def_sig(cx, c)),
         _ => None,
     };
@@ -606,9 +701,10 @@ fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty) -> Result<Ty, String>
     };
     // The holes and the result in the variables of the call's instance, or fresh ones alike.
     let all = Ty::Tuple(a.holes.iter().map(|p| p.ty.clone()).chain([a.result.clone()]).collect());
-    let all = match &inst {
-        Some(i) => i.ty(&all).into_owned(),
-        None => fresh_vars(cx, &all),
+    let all = match (&inst, &a.head) {
+        (Some(i), Head::Call { call: Pipe::App(Fun::Def(c), args), .. }) if c.def.inline => inline_holes(cx, a, c, args, i),
+        (Some(i), _) => i.ty(&all).into_owned(),
+        (None, _) => fresh_vars(cx, &all),
     };
     let (result, holes) = all.positions().expect("a tuple of the types").split_last().expect("a result");
     let (holes, result) = (holes.to_vec(), result.clone());
@@ -618,7 +714,7 @@ fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty) -> Result<Ty, String>
         && let Some(last) = a.holes.last()
     {
         if matches!(cx.resolve(input), Ty::Nothing) {
-            head(cx, a, &holes[left], inst.as_ref())?;
+            head(cx, a, &holes[left], inst.as_ref(), &result)?;
             cx.checked.push((a.checked, Ty::function(&holes, result.clone())));
             return Ok(cx.unfilled(&a.name(), &Ty::function(&holes, result)));
         }
@@ -633,17 +729,35 @@ fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty) -> Result<Ty, String>
             };
             Some(format!("{} takes {shown}; here it gets {}{sig}", a.name(), what(cx, g)))
         })?;
-        head(cx, a, &want, inst.as_ref())?;
+        head(cx, a, &want, inst.as_ref(), &result)?;
         cx.checked.push((a.checked, gives));
         return Ok(t);
     }
     let want = holes.last().cloned().unwrap_or_else(|| Ty::list(Ty::term()));
-    head(cx, a, &want, inst.as_ref())?;
+    head(cx, a, &want, inst.as_ref(), &result)?;
     cx.checked.push((a.checked, gives.clone()));
     Ok(match matches!(cx.resolve(input), Ty::Nothing) && !holes.is_empty() {
         true => cx.unfilled(&a.name(), &gives),
         false => gives,
     })
+}
+
+/// The types of the parameters left of the call `a` of the `@inline` function `c` with `args`
+/// (some of them `Slot::Given`), the input last, and its result, as a tuple: those of `inst`,
+/// the instance of the signature its expansion is checked by.
+fn inline_holes(cx: &mut Infer, a: &Apply, c: &Call, args: &[Pipe], inst: &Inst) -> Ty {
+    let k = inst.sig.params.len();
+    let last = inst.last().map_or_else(|| cx.fresh(), |t| t.into_owned());
+    let mut holes: Vec<Option<Ty>> = vec![None; a.holes.len()];
+    for (j, q) in args.iter().enumerate() {
+        if let Pipe::Var(Slot::Given(h)) = q
+            && let Some(slot) = holes.get_mut(*h)
+        {
+            *slot = Some(if j < k { inst.ty(&inst.sig.params[j].ty).into_owned() } else { last.clone() });
+        }
+    }
+    let result = if c.def.sig.gives_nothing() { Ty::Nothing } else { cx.fresh() };
+    Ty::Tuple(holes.into_iter().map(|t| t.unwrap_or_else(|| last.clone())).chain([result]).collect())
 }
 
 /// Whether the function value `a` applies takes the previous step's output as a step does: its type
@@ -654,7 +768,7 @@ fn gives_whole_fn(a: &Apply) -> bool {
 
 /// Checks the head of the application `a`, whose call takes `input`, by the instance `inst`
 /// of the function it calls.
-fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>) -> Result<(), String> {
+fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>, result: &Ty) -> Result<(), String> {
     match (&a.head, inst) {
         (Head::Call { call: Pipe::App(Fun::Builtin(b), args), .. }, Some(inst)) => {
             let want = inst.last().map_or_else(|| input.clone(), |t| t.into_owned());
@@ -662,10 +776,14 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>) -
             let n = b.sig.params.len().min(args.len());
             call_args(cx, inst, Callee::Builtin(b), &args[..n], &want, args.cell, false)
         }
-        (Head::Call { call: Pipe::App(Fun::Def(c), args), .. }, Some(inst)) => {
+        (Head::Call { call: Pipe::App(Fun::Def(c), args), written, .. }, Some(inst)) => {
             let want = inst.last().map_or_else(|| input.clone(), |t| t.into_owned());
             let n = inst.sig.params.len().min(args.len());
-            call_args(cx, inst, Callee::Def(c), &args[..n], &want, args.cell, false)
+            call_args(cx, inst, Callee::Def(c), &args[..n], &want, args.cell, false)?;
+            match c.def.inline {
+                true => expansion(cx, c, written, inst, &want, result, a.unfilled()),
+                false => Ok(()),
+            }
         }
         (Head::Call { .. }, _) => Ok(()),
         (Head::Value(f, args), _) => {
@@ -729,7 +847,7 @@ pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty
             }
             expr(cx, last, &t)
         }
-        Pipe::App(Fun::Def(c), args) => def_call(cx, c, args, input, true),
+        Pipe::App(Fun::Def(c), args) => def_call(cx, c, args, input, true, e),
         Pipe::Var(Slot::Local(n, Holds::Fn(t))) => {
             if matches!(cx.resolve(input), Ty::Nothing) {
                 return Ok(cx.unfilled(n, t));
@@ -918,7 +1036,7 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
     let names: Vec<String> = group.iter().flat_map(|d| d.names.iter().cloned()).collect();
     let cx = &mut Infer::none();
     cx.reserve(64 * group.len());
-    cx.names = &names;
+    cx.names = names;
     let mut parts = Vec::with_capacity(group.len());
     for d in group {
         let base = cx.params.len();

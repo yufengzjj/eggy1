@@ -26,7 +26,7 @@
 (def (f g) g | x = (size main) | (lowbits lowbits_lims))
 (print f)
 
-# expect error: def (f g): parameter g goes where lowbits takes t:term and where main takes l:[a]; the types written do not tell which it is: write g:TYPE
+# expect error: def (f g): parameter g goes where list.index takes l:[a] in @inline main and where lowbits takes t:term; the types written do not tell which it is: write g:TYPE
 
 # ---
 (import "mba")

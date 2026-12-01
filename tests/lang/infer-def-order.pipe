@@ -100,3 +100,39 @@ x = (f 1)
 (def (k s:text g) g | (tag s rewrite))
 
 # expect error: k is defined before as (k n:num g:[term]) [term]; a later definition replaces it only with the same signature, not (k s:text g:[term]) [term]
+
+# ---
+# What a function of a group gives (a list, a number, a text or no value) is decided from how
+# the bodies are written before any of them is read: f gives what g gives, a number.
+(def (f n:num) (g n))
+(def (g n:num) (n == 0) || (f (n - 1)))
+(print f g (f 3) ((f 2) + 1))
+
+# expect stderr: (f n:num) num (g n:num) num 1 2
+
+# ---
+# Where the bodies give only what each other give, nothing tells it: an error, not a guess.
+(def (f n:num) (g n))
+(def (g n:num) (f n))
+(print f g)
+
+# expect error: the bodies of f, g give only what they give each other, so nothing tells whether f gives a list, a number, a text or no value: end its body with a step that tells it, as in ... | (union id) for a list or ... + 0 for a number
+
+# ---
+(def (f t) t | f)
+(f 1)
+
+# expect error: the body of f gives only what f gives, so nothing tells whether f gives a list, a number, a text or no value: end its body with a step that tells it, as in ... | (union id) for a list or ... + 0 for a number
+
+# ---
+# An @inline function in a group is put in place in the bodies that call it, which are
+# inferred with the group.
+(import "mba")
+(def (r g) g | (if 0 s id))
+(def @inline (h p) p | (if 0 r id))
+(def (s g) g | (h rewrite))
+(print r s)
+(parse "x + 0") | r | main | show
+
+# expect stderr: (r g:[term]) [term] (s g:[term]) [term]
+# expect value: (x + 0)

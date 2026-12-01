@@ -146,10 +146,9 @@ impl Compiled {
 
     /// The functions of the `def` items `group` (of `items`, lexed as `lexed`), which call each
     /// other: the functions that are not `@inline` are declared first (`defs::declared`), so
-    /// that the bodies read call them, then the `@inline` ones are read in order, then the
-    /// other bodies are checked together (`flow::check_defs`). Where a definition is another
-    /// shape of function than its declaration (`shape`), the group is read again with the
-    /// shapes found. An error gives the item it is for.
+    /// that the bodies read call them, each giving what its body gives by how it is written
+    /// (`gives`); then the `@inline` ones are read in order, then the other bodies are read
+    /// and checked together (`flow::check_defs`). An error gives the item it is for.
     fn forms(&mut self, group: &[usize], items: &[(usize, String)], lexed: &[Lexed], defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
         let toks = |k: usize| lexed[k].as_deref().map_err(|e| (k, e.clone()));
         let (mut read, mut inline) = (Vec::with_capacity(group.len()), Vec::new());
@@ -162,58 +161,95 @@ impl Compiled {
             let name = super::names::defined(&item.head.name).map_err(|e| (k, e))?;
             read.push((k, item, name));
         }
-        let saved = (self.clone(), defs.clone(), lets.clone());
-        let mut found: Option<Vec<std::sync::Arc<Def>>> = None;
-        loop {
-            let mut stubs = Vec::with_capacity(read.len());
-            for (i, (k, item, name)) in read.iter().enumerate() {
-                let slot = defs.get_full(name).and_then(|n| n.def.as_ref()).and_then(|d| d.slot).or_else(|| lets.reserve(name)).unwrap_or(self.defs.len());
-                let def = std::sync::Arc::new(match &found {
-                    Some(ds) => ds[i].declared_at(slot),
-                    None => super::defs::declared(item, toks(*k)?, defs, slot),
-                });
-                match slot == self.defs.len() {
-                    true => self.defs.push(def.clone()),
-                    false => self.defs[slot] = def.clone(),
-                }
-                defs.insert(name.clone(), Named::of(Call::bare(&def), true, def.params.clone(), def.clone(), None));
-                stubs.push(def);
+        let mut slots = Vec::with_capacity(read.len());
+        for (_, item, name) in &read {
+            let slot = defs.get_full(name).and_then(|n| n.def.as_ref()).and_then(|d| d.slot).or_else(|| lets.reserve(name)).unwrap_or(self.defs.len());
+            if slot == self.defs.len() {
+                let (module, short) = split(name);
+                self.defs.push(std::sync::Arc::new(Def::placeholder(short, module)));
             }
-            for &k in &inline {
-                self.item(&items[k].1, lexed[k].as_deref().ok(), defs, lets).map_err(|e| (k, e))?;
-            }
-            let mut used = Vec::new();
-            let definitions = {
-                let mut reads = Vec::with_capacity(read.len());
-                for (k, item, _) in &read {
-                    reads.push(super::names::checked(|| super::defs::read(item, toks(*k).expect("lexed before"), defs, false)).map_err(|e| (*k, e))?);
-                }
-                let checks: Vec<_> = reads.iter().map(|r| r.check()).collect();
-                let types = super::names::checked(|| super::flow::check_defs(&checks)).map_err(|e| (read[0].0, e))?;
-                drop(checks);
-                let mut out = Vec::with_capacity(reads.len());
-                for ((k, ..), (r, t)) in read.iter().zip(reads.into_iter().zip(types)) {
-                    out.push(r.finish(t, &mut used).map_err(|e| (*k, e))?);
-                }
-                out
-            };
-            let mut defined = Vec::with_capacity(definitions.len());
-            for ((k, ..), d) in read.iter().zip(definitions) {
-                defined.push(self.define(d, true, defs, lets).map_err(|e| (*k, e))?);
-            }
-            let differs = stubs.iter().zip(&defined).position(|(a, b)| shape(a) != shape(b));
-            match (differs, &found) {
-                (None, _) => {
-                    lets.used.extend(used);
-                    return Ok(());
-                }
-                (Some(i), Some(_)) => return Err((read[i].0, format!("{} is called in the functions it calls each other with as {}, but defined as {}", defined[i].name, sig_of(&stubs[i]), sig_of(&defined[i])))),
-                (Some(_), None) => {
-                    (*self, *defs, *lets) = saved.clone();
-                    found = Some(defined);
-                }
+            slots.push((slot, item));
+        }
+        let gives = self.gives(&read, &slots, lexed, defs)?;
+        let stubs = self.declare(&read, &slots, &gives, defs);
+        for &k in &inline {
+            self.item(&items[k].1, lexed[k].as_deref().ok(), defs, lets).map_err(|e| (k, e))?;
+        }
+        let mut used = Vec::new();
+        let mut reads = Vec::with_capacity(read.len());
+        for (k, item, _) in &read {
+            reads.push(super::names::checked(|| super::defs::read(item, toks(*k).expect("lexed before"), defs, false)).map_err(|e| (*k, e))?);
+        }
+        let checks: Vec<_> = reads.iter().map(|r| r.check()).collect();
+        let types = super::names::checked(|| super::flow::check_defs(&checks)).map_err(|e| (read[0].0, e))?;
+        drop(checks);
+        let mut definitions = Vec::with_capacity(reads.len());
+        for ((k, ..), (r, t)) in read.iter().zip(reads.into_iter().zip(types)) {
+            definitions.push(r.finish(t, &mut used).map_err(|e| (*k, e))?);
+        }
+        for (((k, ..), d), stub) in read.iter().zip(definitions).zip(&stubs) {
+            let def = self.define(d, true, defs, lets).map_err(|e| (*k, e))?;
+            if shape(stub) != shape(&def) {
+                return Err((*k, format!("{} is called in the functions it calls each other with as {}, but defined as {}: those calls are read before the types are checked, by the types its head writes and what its body gives by how it is written; write the types of its parameters", def.name, sig_of(stub), sig_of(&def))));
             }
         }
+        lets.used.extend(used);
+        Ok(())
+    }
+
+    /// What the bodies of the functions `read` (at `slots`) of a group give by how they are
+    /// written (`defs::body_gives`), each reading the calls of the others by what theirs give:
+    /// the one answer every start gives alike. Where the bodies give only what each other
+    /// give, nothing tells what that is: an error.
+    #[allow(clippy::type_complexity)]
+    fn gives(&mut self, read: &[(usize, super::syntax::DefItem, String)], slots: &[(usize, &super::syntax::DefItem)], lexed: &[Lexed], defs: &mut Defs) -> Result<Vec<super::defs::Gives>, (usize, String)> {
+        use super::defs::Gives;
+        let n = read.len();
+        let mut found: Option<Vec<Gives>> = None;
+        for start in [Gives::Steps, Gives::Num, Gives::Text, Gives::Nothing] {
+            let mut gives = vec![start; n];
+            let mut settled = false;
+            for _ in 0..=4 * n {
+                self.declare(read, slots, &gives, defs);
+                let mut next = Vec::with_capacity(n);
+                for (k, item, _) in read {
+                    let toks = lexed[*k].as_deref().map_err(|e| (*k, e.clone()))?;
+                    next.push(super::names::checked(|| Ok(super::defs::body_gives(item, toks, defs))).map_err(|e| (*k, e))?);
+                }
+                settled = next == gives;
+                gives = next;
+                if settled {
+                    break;
+                }
+            }
+            let open = match &found {
+                _ if !settled => Some(0),
+                Some(f) => f.iter().zip(&gives).position(|(a, b)| a != b),
+                None => None,
+            };
+            if let Some(i) = open {
+                let names: Vec<&str> = read.iter().map(|(_, item, _)| item.head.name.as_str()).collect();
+                let which = match names.len() {
+                    1 => format!("the body of {} gives only what {} gives", names[0], names[0]),
+                    _ => format!("the bodies of {} give only what they give each other", names.join(", ")),
+                };
+                return Err((read[i].0, format!("{which}, so nothing tells whether {} gives a list, a number, a text or no value: end its body with a step that tells it, as in ... | (union id) for a list or ... + 0 for a number", names[i])));
+            }
+            found.get_or_insert(gives);
+        }
+        Ok(found.expect("a start"))
+    }
+
+    /// Declares the functions `read` at `slots`, their bodies giving `gives`; the declarations.
+    fn declare(&mut self, read: &[(usize, super::syntax::DefItem, String)], slots: &[(usize, &super::syntax::DefItem)], gives: &[super::defs::Gives], defs: &mut Defs) -> Vec<std::sync::Arc<Def>> {
+        let mut stubs = Vec::with_capacity(read.len());
+        for (((_, _, name), (slot, item)), g) in read.iter().zip(slots).zip(gives) {
+            let def = std::sync::Arc::new(super::defs::declared(item, *slot, *g));
+            self.defs[*slot] = def.clone();
+            defs.insert(name.clone(), Named::of(Call::bare(&def), true, def.params.clone(), def.clone(), None));
+            stubs.push(def);
+        }
+        stubs
     }
 
     /// The items of a program's text (`items_of`) applied in the order `order` gives: each

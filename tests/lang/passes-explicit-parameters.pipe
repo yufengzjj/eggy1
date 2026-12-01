@@ -56,8 +56,9 @@
 # ---
 (import "mba")
 (def @inline (f g:[term]) g | size)
+(print (f ((parse "x") | (union id))))
 
-# expect error: def @inline (f g): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: in @inline (f ((parse "x") | (union id))): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
 
 # ---
 (import "mba")

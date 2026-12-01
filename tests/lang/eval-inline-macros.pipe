@@ -82,3 +82,57 @@ time.time_limit = 0
 # expect stderr: (x + 0)
 # expect warning: (h (parse "x + 0")) does not read the previous step's output, which is dropped
 # expect value: [(Var "y")]
+
+# ---
+# Its body is checked where it is put in place, with the types of that call: the parameter
+# holds a tuple of a number at one call and of a list at another.
+(import "mba")
+(def @inline (first_of x) x | (tuple.index 0))
+(print (first_of (1, "a")) ((first_of (((parse "x") | (union id id)), 2)) | (list.index 1) | (else (parse "y")) | show))
+
+# expect stderr: 1 x
+
+# ---
+# Each call has its own copy of the body, fed as that call takes it: size on a term at one
+# call, on each element of a list at another.
+(def @inline (sz) size)
+(print ((parse "x + y") | sz) ((parse "x") | (union id id) | sz))
+
+# expect stderr: 3 [1, 1]
+
+# ---
+# An error in the body put in place names the call.
+(def @inline (inc n) n + 1)
+(print (inc 2))
+(print (inc "a"))
+
+# expect error: in @inline (inc "a"): n holds text, not a number
+
+# ---
+# Also inside a function's body, which the error names first.
+(def @inline (inc n) n + 1)
+(def (f s:text) (inc s))
+
+# expect error: def (f s): in @inline (inc s): n holds text, not a number
+
+# ---
+# Its definition is read for names when defined, before any call.
+(def @inline (h g) g | nope)
+
+# expect error: unknown pass nope
+
+# ---
+# The kinds of its parameters come from the uses in its body, so a conflict is an error where
+# it is defined: the body starts from p, a value, and runs it as a step.
+(def @inline (twice p) p | p)
+
+# expect error: def @inline (twice p): parameter p is used as a value and as a function
+
+# ---
+# A function parameter's argument is read as a step, a value parameter's as it is written.
+(import "mba")
+(def @inline (keep_if c g) g | (filter c))
+(def @inline (add k n) n + k)
+(print ((parse "x + y") | (union id (parse "x")) | (keep_if (size <= 1)) | show) (add 2 (3 * 4)))
+
+# expect stderr: [x] 14

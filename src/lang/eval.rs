@@ -221,6 +221,18 @@ fn skipped(feed: Feed, v: Value, wraps: bool) -> Value {
     }
 }
 
+/// How the first step of the body `p` of an `@inline` function is fed what the body starts
+/// on, after the input it names.
+fn first_feed(p: &Pipe) -> Feed {
+    match p {
+        Pipe::Seq(ps) => ps.iter().find(|q| !matches!(q, Pipe::Var(Slot::Local(_, Holds::Value)))).map_or(Feed::Whole, first_feed),
+        Pipe::App(_, args) => args.cell.feed(),
+        Pipe::Apply(a) => a.feed.feed(),
+        Pipe::Var(Slot::Param(_, _, c)) => c.feed(),
+        _ => Feed::Whole,
+    }
+}
+
 /// The result `r` of a pipeline argument made the value its parameter takes (`ast::Feed`:
 /// `Whole`, `Single`, `SingleOpt`).
 #[inline]
@@ -661,7 +673,7 @@ impl<'a> Env<'a> {
         }
         let (own, lex) = read_here(self, &d.sig.params, &args[..k], args, v, false)?;
         // An `@inline` body has its arguments in place, so it is made again with those read here.
-        let remade = (d.inline && lex.is_some()).then(|| super::defs::Call::new(d, &own).map(std::sync::Arc::new)).transpose().map_err(Error)?;
+        let remade = (d.inline && lex.is_some()).then(|| c.with_args(&own).map(std::sync::Arc::new)).transpose().map_err(Error)?;
         let c = remade.as_ref().unwrap_or(c);
         self.within_given(lex, || fed(feed, In::Own(input), |x| self.def_whole(c, &own, x.value())))
     }
@@ -689,7 +701,7 @@ impl<'a> Env<'a> {
             let all: Args = args.iter().cloned().chain([input]).collect();
             all.cell.set_feed(Feed::Whole);
             // An `@inline` body has its arguments in place, so it is made again with the last one.
-            let remade = c.def.inline.then(|| super::defs::Call::new(d, &all).map(std::sync::Arc::new)).transpose().map_err(Error)?;
+            let remade = c.def.inline.then(|| c.with_args(&all).map(std::sync::Arc::new)).transpose().map_err(Error)?;
             let c = remade.as_ref().unwrap_or(c);
             let run = || self.def_whole(c, &all, Value::List(Vec::new()));
             return match given {
@@ -726,7 +738,7 @@ impl<'a> Env<'a> {
                 scoped(|| run.tuple_value(&c.body, &x))
             });
         }
-        if let Some(body) = &c.direct {
+        if let Some(body) = c.direct(args) {
             return match &**body {
                 Pipe::Seq(ps) => ps.iter().try_fold(x, |s, p| step(p, s, self)),
                 body => step(body, x, self),
@@ -765,9 +777,10 @@ impl<'a> Env<'a> {
         let caller = self.lex.borrow().clone();
         let frame = Frame { call: c.clone(), args: args.clone(), caller: caller.clone() };
         let lex = Lex { regs: caller.regs.clone(), frame: Some(frame), given: caller.given.clone() };
-        let body = c.direct.as_ref().unwrap_or(&c.body);
+        let direct = c.direct(args);
+        let body = direct.unwrap_or(&c.body);
         let (binds, last) = match &**body {
-            Pipe::Seq(ps) if c.direct.is_none() && c.def.has_names() => ps.split_last().map(|(l, b)| (b, l)).expect("a body"),
+            Pipe::Seq(ps) if direct.is_none() && c.def.has_names() => ps.split_last().map(|(l, b)| (b, l)).expect("a body"),
             b => (&[][..], b),
         };
         let run = || -> Steps {
@@ -778,14 +791,14 @@ impl<'a> Env<'a> {
                 Pipe::App(Fun::Builtin(b), a) if c.def.value.is_some() && b.name == "filter" => &a[0],
                 e => e,
             };
-            Ok(match c.def.result() {
+            Ok(match c.result() {
                 Ty::Num if c.def.value.is_some() => Value::Num(self.value(e, &x)),
                 Ty::Text if c.def.value.is_some() => Value::Text(self.text_of(e, &x)?),
                 Ty::Opt(_) if c.def.value.is_some() => self.value_of(e, &x)?,
                 _ => self.tuple_value(e, &x)?,
             })
         };
-        let out = match c.direct.is_some() {
+        let out = match direct.is_some() {
             true => scoped(run),
             false => {
                 let outer = self.lex.replace(Rc::new(lex));
@@ -927,7 +940,7 @@ fn is_first(p: &Pipe) -> bool {
     let whole = |a: &Args| matches!(a.cell.feed(), Feed::Whole | Feed::Single | Feed::SingleOpt);
     match p {
         Pipe::App(Fun::Builtin(b), a) => b.name == "index" && matches!(&a[..], [Pipe::Num(0)]) && whole(a),
-        Pipe::App(Fun::Def(c), a) => whole(a) && c.direct.as_deref().is_some_and(is_first),
+        Pipe::App(Fun::Def(c), a) => whole(a) && c.direct(a).is_some_and(|d| is_first(d)),
         _ => false,
     }
 }
@@ -1115,7 +1128,10 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             let feed = args.cell.feed();
             if d.timed() && past(0.0) {
                 skip(env);
-                return Ok(skipped(feed, v, false));
+                return match d.inline {
+                    true => fed(feed, In::Own(v), |x| Ok(skipped(first_feed(&c.own), x.value(), false))),
+                    false => Ok(skipped(feed, v, false)),
+                };
             }
             fed(feed, In::Own(v), |x| env.def_whole(c, args, x.value()))
         }
@@ -1322,7 +1338,8 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
             if let Fun::Def(c) = f
                 && c.def.inline
             {
-                reads(c.direct.as_ref().unwrap_or(&c.body), names, params);
+                // The body's parameters are the call's own.
+                reads(&c.body, names, &mut Vec::new());
             }
         }
         Pipe::Seq(ps) => all(ps),

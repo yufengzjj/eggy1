@@ -16,6 +16,8 @@ pub(crate) struct ParamUse {
     pub(crate) ty: Option<Ty>,
     pub(crate) annotated: bool,
     pub(crate) uses: usize,
+    /// Used as a function where its type is not written: a step, or called with arguments.
+    pub(crate) function: bool,
 }
 
 impl ParamUse {
@@ -60,8 +62,16 @@ impl<'a> Elab<'a> {
             Some(_) => self.use_param(n, Ty::pipe()),
             None => {
                 self.count_param(n);
+                self.called_param(n);
                 Ok(())
             }
+        }
+    }
+
+    /// Records `n`, a parameter without a type, used as a function.
+    pub(crate) fn called_param(&mut self, n: &str) {
+        if let Some(i) = self.param(n) {
+            self.params[i].function = true;
         }
     }
 
@@ -213,6 +223,10 @@ struct Junction<'a> {
     /// The variables it waits on (`Infer::unknowns`).
     on: [u32; 2],
     why: Why<'a>,
+    /// The `@inline` calls whose bodies put in place it is in (`Infer::expanding`).
+    inside: Vec<String>,
+    /// The innermost of them, by `Infer::expansions`, 0 for none.
+    from: usize,
 }
 
 enum Outcome {
@@ -236,7 +250,7 @@ pub(crate) struct Infer<'a> {
     /// The parameters of the functions checked together, and where those of the body under
     /// check start: its `Slot::Param(i)` is `params[base + i]`.
     pub(crate) params: Vec<Ty>,
-    pub(crate) names: &'a [String],
+    pub(crate) names: Vec<String>,
     pub(crate) base: usize,
     pub(crate) span: usize,
     /// The parameters read as values (a list or an element), by position in `params`.
@@ -262,11 +276,17 @@ pub(crate) struct Infer<'a> {
     /// The variables that stand for the function values of calls the previous step's output
     /// would fill where there is none (the start of a program), and the functions' names.
     unfilled: Vec<(u32, String)>,
+    /// The `@inline` functions whose bodies put in place are being checked, outermost first.
+    pub(crate) expanding: Vec<String>,
+    /// The number of `@inline` calls whose bodies were put in place, and the one of each of
+    /// `expanding`.
+    expansions: usize,
+    expanding_at: Vec<usize>,
 }
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: &[], base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new() }
+        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new() }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -593,7 +613,7 @@ impl<'a> Infer<'a> {
             Outcome::Wait => {
                 let gives = self.fresh();
                 let on = self.unknowns(g);
-                self.waiting.push(Junction { rule, g: g.clone(), p: p.clone(), r: r.clone(), gives: gives.clone(), at, allow, reads: reads.cloned(), on, why: Box::new(why) });
+                self.waiting.push(Junction { rule, g: g.clone(), p: p.clone(), r: r.clone(), gives: gives.clone(), at, allow, reads: reads.cloned(), on, why: Box::new(why), inside: self.expanding.clone(), from: self.expanding_at.last().copied().unwrap_or(0) });
                 Ok(gives)
             }
             Outcome::Fail => match {
@@ -667,8 +687,44 @@ impl<'a> Infer<'a> {
         Ok(())
     }
 
+    /// Starts the check of the body of the `@inline` call shown as `call` put in place; its
+    /// number, for `decide_expansion`.
+    pub(crate) fn expand(&mut self, call: String) -> usize {
+        self.expansions += 1;
+        self.expanding.push(call);
+        self.expanding_at.push(self.expansions);
+        self.expansions
+    }
+
+    /// Ends the check of the body put in place `expand` started last.
+    pub(crate) fn expanded(&mut self) {
+        self.expanding.pop();
+        self.expanding_at.pop();
+    }
+
+    /// Decides the junctions the body put in place numbered `k` waits on, the unknown types
+    /// made the ones their functions take there, as `finish` does: for its function value at
+    /// the start of a program, which goes nowhere a step can tell them.
+    pub(crate) fn decide_expansion(&mut self, k: usize) -> Result<(), String> {
+        let (js, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|j| j.from == k);
+        self.waiting = rest;
+        for j in &js {
+            if let (a, Some(b)) = self.assumed(j.rule, &j.g, &j.p) {
+                self.attempt(|cx| cx.unify(&a, &b));
+            }
+        }
+        for j in &js {
+            self.take(j, true)?;
+        }
+        self.settle()
+    }
+
     /// Decides the waiting junction `j`: true where it was.
     fn take(&mut self, j: &Junction<'a>, forced: bool) -> Result<bool, String> {
+        self.take_in(j, forced).map_err(|e| within(&j.inside, &self.expanding, e))
+    }
+
+    fn take_in(&mut self, j: &Junction<'a>, forced: bool) -> Result<bool, String> {
         let t = match self.decide(j.rule, &j.g, &j.p, &j.r) {
             Outcome::Wait if forced => self.default(j.rule, &j.g, &j.p, &j.r),
             o => o,
@@ -972,7 +1028,12 @@ impl<'a> Infer<'a> {
     /// The error where the unknown type `a` the junctions `js` wait on is taken (`assumed`) as
     /// types that differ.
     fn open_type(&self, a: &Ty, js: &[Junction<'a>], assumed: &[(Ty, Option<Ty>)]) -> String {
-        let takes: Vec<String> = js.iter().zip(assumed).filter(|(_, (b, _))| b == a).map(|(j, _)| (j.why)(self, Fault::NoRule, &j.g, &j.p).unwrap_or_default().split(';').next().unwrap_or_default().to_string()).collect();
+        let place = |j: &Junction<'a>| {
+            let e = (j.why)(self, Fault::NoRule, &j.g, &j.p).unwrap_or_default();
+            let e = e.split(';').next().unwrap_or_default().to_string();
+            j.inside.iter().rev().fold(e, |e, n| format!("{e} in @inline {n}"))
+        };
+        let takes: Vec<String> = js.iter().zip(assumed).filter(|(_, (b, _))| b == a).map(|(j, _)| place(j)).collect();
         let mut by: Vec<&str> = takes.iter().map(String::as_str).collect();
         by.sort_unstable();
         by.dedup();
@@ -1137,4 +1198,11 @@ impl Ty {
             _ => false,
         }
     }
+}
+
+/// The error `e` of a check inside the bodies of the `@inline` calls `inside` (outermost
+/// first), told where they are put in place, those of `active` aside, whose check says it.
+pub(crate) fn within(inside: &[String], active: &[String], e: String) -> String {
+    let k = inside.iter().zip(active).take_while(|(a, b)| a == b).count();
+    inside[k..].iter().rev().fold(e, |e, n| format!("in @inline {n}: {e}"))
 }

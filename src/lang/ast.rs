@@ -393,9 +393,14 @@ impl Pipe {
         }
     }
 
-    /// The same node with a cell of its own, for a use of it that the check feeds apart.
+    /// The same node with a cell of its own, for a use of it that the check feeds apart; an
+    /// `@inline` call with a copy of the body of its own.
     pub fn with_fresh_cell(&self) -> Pipe {
         match self {
+            Pipe::App(Fun::Def(c), args) if c.def.inline => {
+                let c = Call::new(&c.def, args).unwrap_or_else(|e| unreachable!("the arguments of a call read before take the same names: {e}"));
+                Pipe::App(Fun::Def(std::sync::Arc::new(c)), Args::from(&args[..]))
+            }
             Pipe::App(f, args) => Pipe::App(f.clone(), Args::from(&args[..])),
             p => p.clone(),
         }
@@ -784,7 +789,7 @@ pub fn show(p: &Pipe) -> String {
             format!("({}) = {}", names.join(", "), show_tuple_input(q))
         }
         Pipe::App(Fun::Def(c), args) => {
-            let all: Vec<String> = args.iter().zip(&c.def.params).map(|(a, p)| show_call_arg(a, p)).chain(args.get(c.def.params.len()).map(stage)).collect();
+            let all: Vec<String> = args.iter().zip(c.params().iter()).map(|(a, p)| show_call_arg(a, p)).chain(args.get(c.def.params.len()).map(stage)).collect();
             if all.is_empty() { c.def.shown() } else { form(&c.def.shown(), &all) }
         }
         Pipe::Var(Slot::Param(_, n, _) | Slot::Local(n, _)) | Pipe::Name(n) => written(n).into(),
@@ -878,7 +883,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
             nested(&b.shown(), fixed, ps)
         }
         Pipe::App(Fun::Def(c), args) if !args.is_empty() && args.len() <= c.def.params.len() => {
-            let params = &c.def.params;
+            let params = &*c.params();
             let names = params.iter().take_while(|p| matches!(p.ty, Ty::Text | Ty::Num)).count();
             let pipes: Vec<&Pipe> = args.iter().zip(params).skip(names).filter(|(_, p)| p.ty.is_step()).map(|(q, _)| q).collect();
             if names + pipes.len() < args.len() {
