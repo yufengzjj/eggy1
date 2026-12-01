@@ -1,6 +1,6 @@
 # 化简库的变量
 
-全局变量都在 `src/mba.pipe` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[词法和语法](../lang/syntax.md)》 第 3.2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码按位置读其中的几个设置和时限，它读哪些名字、怎样用列在 Rust 的一张表里（`rust_vars::SETTINGS`、`RUN`、`time_limit`），启动时按全名对上：表里的名字都要在 `mba` 里有定义（`time_limit` 是语言的模块 `time` 的 `time.time_limit`），否则启动就报错。开关（第 1 节）和限值（第 4 节）不在表里：管线用 `if` 测开关，或者作参数传给内置函数；限值由 `mba.pipe` 的函数按族放进化简库的外部类型的值里（第 4.1 节），作参数传给 pass。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
+全局变量都在 `src/mba.pipe` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[词法和语法](../lang/syntax.md)》 第 3.2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码不读这些变量：管线用 `if` 测开关，或者把变量作参数传给内置函数（`(egglog "first" iter_limit match_limit ban_length trace)`、`(semi_linear ... semi_leaves ...)`）；限值由 `mba.pipe` 的函数按族放进化简库的外部类型的值里（第 4.1 节），作参数传给 pass；数值类型在项里（`num_type` 只是 `parse` 的参数）。语言自己按位置读的只有时限 `time.time_limit`（语言的模块 `time` 定义它）。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
 
 ## 1. 开关
 
@@ -31,18 +31,18 @@ Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` �
 | 名字 | 默认 | 含义 |
 |---|---|---|
 | `restarts` | 来自 `-m` | 总轮数；默认 `pipeline` 写 `(repeat_then (restarts - 1) later ...)`，因为第一轮单独写出。程序没给时它和 `iter_limit` 是 `inf` |
-| `iter_limit` | 来自 `-i` | 每轮 egglog 重复调度几次 |
+| `iter_limit` | 来自 `-i` | 每轮 egglog 重复调度几次；默认管线作参数传给 `egglog` |
 | `keep` | 2 | 预处理保留几个重建（`(best keep id)`；`best` 至少保留一个，所以 `keep = 0` 也留一个） |
 | `extra` | 2 | 预处理还在改变结果时，额外跑几轮 |
 | `printed` | 2 | 从打印结果再跑几轮（0 不跑）；默认 `pipeline` 写 `(repeat (printed - 1) later)` |
-| `match_limit` | 64 | back-off 调度：一条规则每次运行最多匹配几次，超过就被禁用；下一轮 egglog 起生效 |
-| `ban_length` | 3 | back-off 调度：被禁用的规则先停几次运行；下一轮 egglog 起生效 |
-| `num_type` | 来自 `-n`（`mba.pipe` 定义成 `i64`） | 数值类型，值是类型名（《[管线语言](../lang/README.md)》 第 1.2 节） |
-| `trace` | 来自 `--trace`（`mba.pipe` 定义成 0，关） | 把预处理的各个重建和每轮的大小写到 stderr |
+| `match_limit` | 64 | back-off 调度：一条规则每次运行最多匹配几次，超过就被禁用；作参数传给 `egglog`，下一轮 egglog 起生效 |
+| `ban_length` | 3 | back-off 调度：被禁用的规则先停几次运行；作参数传给 `egglog`，下一轮 egglog 起生效 |
+| `num_type` | 来自 `-n`（`mba.pipe` 定义成 `"i64"`） | 数值类型的名字（文本），`parse` 的参数：`(parse num_type "EXPR")`；读入的项带着类型（《[管线语言](../lang/README.md)》 第 1.2 节） |
+| `trace` | 来自 `--trace`（`mba.pipe` 定义成 0，关） | 不为 0 时把预处理的各个重建和每轮的大小写到 stderr；作参数传给打印它们的 `tag`、`label`、`pre_done`、`egglog` |
 
 ## 3. 预算与时限
 
-预算是化简库的外部类型 `counter` 的值（计数器）：`(new_counter n)` 做一个有 `n` 次的计数器（`inf` 不限，但用掉一次就少一次），`(counter n from)` 做一个最多有 `from` 剩下的次数的计数器，从它用掉的也从 `from` 扣，`(left c)` 是 `c` 剩下的次数（《[化简库的内置函数](builtins.md)》 第 4.1 节）。给预算变量绑定一个由外层的值做出的计数器，就把作用域里的次数限在外层剩下的之内，用掉的外层也少了：`(rewrites = (counter unified_rewrites rewrites) | ...)`。用它的内置函数把它当参数收：`(memo "rewrite" memo_key rewrites region_lims ...)`、`(semi_linear semi_lims semi_switches bit_split_budget rewrite)`。
+预算是化简库的外部类型 `counter` 的值（计数器）：`(new_counter n)` 做一个有 `n` 次的计数器（`inf` 不限，但用掉一次就少一次），`(counter n from)` 做一个最多有 `from` 剩下的次数的计数器，从它用掉的也从 `from` 扣，`(left c)` 是 `c` 剩下的次数（《[化简库的内置函数](builtins.md)》 第 4.1 节）。给预算变量绑定一个由外层的值做出的计数器，就把作用域里的次数限在外层剩下的之内，用掉的外层也少了：`(rewrites = (counter unified_rewrites rewrites) | ...)`。用它的内置函数把它当参数收：`(memo "rewrite" memo_key rewrites region_lims ...)`、`(semi_linear semi_lims semi_switches semi_leaves bit_split_budget rewrite)`。
 
 | 名字 | 默认 | 含义 |
 |---|---|---|
@@ -53,7 +53,7 @@ Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` �
 ## 4. 限值
 
 
-限值都是存数的普通全局变量，下表是它们的默认值和意思。`semi_leaves`（Rust 也按位置读它）、`relate_leaves`（在缓存键 `memo_key` 里传给 `relate`）、`tiny_size`、`split_size`、`unclustered_*`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 由管线直接读；其余的经第 4.1 节的外部类型的值交给 pass。
+限值都是存数的普通全局变量，下表是它们的默认值和意思。`semi_leaves`（作参数传给 `semi_linear`，也在缓存键 `memo_key` 里）、`relate_leaves`（在缓存键 `memo_key` 里传给 `relate`）、`tiny_size`、`split_size`、`unclustered_*`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 由管线直接读；其余的经第 4.1 节的外部类型的值交给 pass。
 
 | 名字 | 默认 | 含义 |
 |---|---|---|

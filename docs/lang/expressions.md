@@ -23,7 +23,7 @@
 
 ## 3. 数值函数
 
-数值函数每次调用时现算，什么都不存。数值函数交给它的值照接点的规则（《[求值](evaluation.md)》 第 3 节）：最后一个参数是 `term` 的数值函数在列表上 map，得 `[num]`（`(parse "x") | (union id (parse "x + y")) | size` 是 `[1, 3]`），所以在要数的地方（条件、运算、`num` 参数、全局变量的右边）给它列表是错误，要写出元素：`(size main)`、`(size (list.index i r))`。在 `term?` 上它给出 `num?`：none 时（列表为空、`index` 超出）不调用，得 none。`num?` 给要数的地方（运算符的操作数、条件、`num` 参数、存数的全局变量）是检查错误（《[求值](evaluation.md)》 第 3 节规则 5），`==`、`!=` 除外，它们把 none 当可选值比；要数就用 `(else D X)` 写出 none 时用的数（见下）。最后一个参数是列表的数值函数（`any`、`all`、`minimal`）在空列表上照常求值，得 0。要处理空列表的地方显式写：`((else inf (size main)) < (else inf (size (main old))))`（列表为空时为假）、`(if (any 1) ...)`。程序顶层开头没有上一步的输出，不是空列表（《[求值](evaluation.md)》 第 6 节）；要在空列表上求值就从空列表开始：`e = ((parse "x") | (filter 0))` 之后 `(print (any 1 e))` 写 0（全局变量的类型要由定义定下，`empty` 给出的 `[a]` 定不下）。
+数值函数每次调用时现算，什么都不存。数值函数交给它的值照接点的规则（《[求值](evaluation.md)》 第 3 节）：最后一个参数是 `term` 的数值函数在列表上 map，得 `[num]`（`(parse num_type "x") | (union id (parse num_type "x + y")) | size` 是 `[1, 3]`），所以在要数的地方（条件、运算、`num` 参数、全局变量的右边）给它列表是错误，要写出元素：`(size main)`、`(size (list.index i r))`。在 `term?` 上它给出 `num?`：none 时（列表为空、`index` 超出）不调用，得 none。`num?` 给要数的地方（运算符的操作数、条件、`num` 参数、存数的全局变量）是检查错误（《[求值](evaluation.md)》 第 3 节规则 5），`==`、`!=` 除外，它们把 none 当可选值比；要数就用 `(else D X)` 写出 none 时用的数（见下）。最后一个参数是列表的数值函数（`any`、`all`、`minimal`）在空列表上照常求值，得 0。要处理空列表的地方显式写：`((else inf (size main)) < (else inf (size (main old))))`（列表为空时为假）、`(if (any 1) ...)`。程序顶层开头没有上一步的输出，不是空列表（《[求值](evaluation.md)》 第 6 节）；要在空列表上求值就从空列表开始：`e = ((parse num_type "x") | (filter 0))` 之后 `(print (any 1 e))` 写 0（全局变量的类型要由定义定下，`empty` 给出的 `[a]` 定不下）。
 
 **形状**（模块 `term` 的函数，一个项的数）：`size`（节点数）、`vars`、`depth`、`mul`（乘积数）、`bitconst`（与常数的位运算数）、`arith_in_bit`（位运算下的算术数）、`shift`、`div`。
 

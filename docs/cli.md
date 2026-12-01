@@ -2,7 +2,7 @@
 
 `--passes` 的值是若干**项**。命令行把每一项写成程序源文本里的一项（下表），排在 `(import "mba")`、`-n`、`-m`、`-i` 的定义之后、化简的语句之前（《[管线语言](lang/README.md)》 第 1 节）；`NAME=VALUE`、`pipeline=P`、`off=a,b` 这样的项只是命令行的简写。
 
-`eggy1 run FILE.pipe` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`eggy1 run -e SOURCE` 执行一段源代码字符串，`eggy1 run -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数、文本照写，`inf` 写成 `inf`，列表写成 `[a, b, ...]`，元素（单独的也一样，如以 `main` 结束的程序）按程序的 `num_type` 写成中缀，none 写成 `none`，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
+`eggy1 run FILE.pipe` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`eggy1 run -e SOURCE` 执行一段源代码字符串，`eggy1 run -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数、文本照写，`inf` 写成 `inf`，列表写成 `[a, b, ...]`，元素（单独的也一样，如以 `main` 结束的程序）按它自己的类型写成中缀，none 写成 `none`，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
 
 `eggy1 --show-builtins` 按模块写出内置函数：每个模块一节，节里按源里的顺序写每个声明的说明和用全名写的 `extern` 声明（核心的带类型变量和 `@eq`），`tuple` 一节写形式 `(tuple.index i t)`，节末是这个模块的 `def` 的签名。
 
@@ -31,7 +31,7 @@
 
 各项按出现顺序成为程序的项；`schedule` 项没有语言的写法，由命令行直接改程序的调度。`--show-passes` 怎样写出 `def` 见《[函数定义](lang/functions.md)》 第 1 节。顶层的定义在表达式之前执行，那时还没有上一步的输出，所以 `split_runs=(vars main)*3` 报 `main gives [a]->a? here, where vars takes t:term (the program starts with no previous output)`（要按要化简的项算就写进管线里）；在列表上单独的 `vars` 给出 `[num]`，赋给全局变量时报错，要写出元素 `(vars main)`（《[求值](lang/evaluation.md)》 第 3、6 节）。
 
-命令行的 `-n T`、`-m N`、`-i N`、`--trace` 也是程序里的定义（`mba.num_type = T`、`mba.restarts = N`、`mba.iter_limit = N`、`mba.trace = 1`），同样替换 `mba.pipe` 里的定义。
+命令行的 `-n T`、`-m N`、`-i N`、`--trace` 也是程序里的定义（`mba.num_type = "T"`、`mba.restarts = N`、`mba.iter_limit = N`、`mba.trace = 1`），同样替换 `mba.pipe` 里的定义。
 
 ## 3. 源文件
 
@@ -48,7 +48,7 @@ use_relate = 1
 max_leaves = 6
 semi_leaves = max_leaves
 rewrites = (new_counter inf)
-(def (later rebuilt:[term]->[term] seen:[term]->[term] g) g | rebuilt | seen | (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "later")) | seen)
+(def (later rebuilt:[term]->[term] seen:[term]->[term] g) g | rebuilt | seen | (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "later" iter_limit match_limit ban_length trace)) | seen)
 (def (pipeline g)
   g | pre_of = empty
   | ...)

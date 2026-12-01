@@ -2,7 +2,7 @@
 
 这里是管线语言怎样求值的唯一说明：求值的模型，最后一个参数怎样填，值怎样在步骤之间传，一个值怎样交给一个函数（接点的规则），单独写的函数名是什么，表达式读什么，顶层、元组和部分应用。别的文档讲各自的主题，用到这些规则时链到这里。
 
-下面的例子大多在 `tests/lang/evaluation.pipe` 里运行；用到化简库的函数（`rewrite`、`lowbits`、`size`……）的例子在那里以 `(import "mba")` 开头，这里略去。例子里的列表写成 `[x, y]`，元素写成中缀，同 `eggy1 run` 的打印。
+下面的例子大多在 `tests/lang/evaluation.pipe` 里运行；用到化简库的函数和变量（`rewrite`、`lowbits`、`parse` 的参数 `num_type`……）的例子在那里以 `(import "mba")` 开头，这里略去。例子里的列表写成 `[x, y]`，元素写成中缀，同 `eggy1 run` 的打印。
 
 ## 0. 模型
 
@@ -15,7 +15,7 @@
 
 纯的参数（只读全局变量、不读上一步的输出、只用纯的函数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节 `@pure`）同一个调用再次求值时，只要没有全局变量变过，核心可以用上次的值而不再求值：纯的参数在同样的变量的值上给出同样的值，此外不做任何事，所以程序分不出来。
 
-求值不出错：一个值交给一个地方，只要类型接得上就有结果。类型在运行前定下，要的类型和给的类型接不上（也包括 `X?` 给要 `X` 的地方，第 3 节规则 5）都是检查错误。位置、写法和参数个数没有特例：单独写的函数名（第 4 节）、没写实参的 `TYPE...`（第 8 节）都照填入的规则和类型读。运行时结束一次运行的只有语言之外的失败：`assert` 不成立、递归超过 2000 层、库函数自己失败（`(parse "x +")`），见《[检查与警告](errors.md)》。
+求值不出错：一个值交给一个地方，只要类型接得上就有结果。类型在运行前定下，要的类型和给的类型接不上（也包括 `X?` 给要 `X` 的地方，第 3 节规则 5）都是检查错误。位置、写法和参数个数没有特例：单独写的函数名（第 4 节）、没写实参的 `TYPE...`（第 8 节）都照填入的规则和类型读。运行时结束一次运行的只有语言之外的失败：`assert` 不成立、递归超过 2000 层、库函数自己失败（`(parse num_type "x +")`），见《[检查与警告](errors.md)》。
 
 ## 1. 最后一个参数
 
@@ -28,24 +28,24 @@
 ```
 
 ```
-t = (parse "x + 0")
+t = (parse num_type "x + 0")
 (drop_identities t) | show    # x，同 t | drop_identities | show
 ```
 
 写出的最后一个参数和别的值参数一样是一项，任何给出它的类型的写法都可以（《[函数定义](functions.md)》 第 2.1 节）：一个变量、参数、数、字符串、元组、表达式或括号里的一步（`(new_counter inf)`、`(double 3)`、`(id 1)`）。一步里不管有几个调用、嵌在哪一层，凡是没写最后一个参数的，都由上一步的输出填入；写出的最后一个参数从不是别的参数读的值。所以 `a | (f (size main) g)` 里 `f` 的最后一个参数是 `g`，不由 `a` 填；`main` 的没写，由 `a` 填，`(size main)` 读的是 `a`。`(f x g)` 和 `g | (f x)` 可以不同：后者里 `x` 读 `g`。对所有类型、内置函数和 `def` 都一样：
 
 ```
-r = ((parse "x") | (union id (parse "y + z") (parse "u")))
-(parse "a + b") | (list.index ((else 0 (size main)) - 2) r)    # y + z：main 是 a + b
-(parse "a + b") | (r | (list.index ((else 0 (size main)) - 2)))   # x：main 是 r 的第一个元素
+r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "u")))
+(parse num_type "a + b") | (list.index ((else 0 (size main)) - 2) r)    # y + z：main 是 a + b
+(parse num_type "a + b") | (r | (list.index ((else 0 (size main)) - 2)))   # x：main 是 r 的第一个元素
 ```
 
-（`(size main)` 给出 `num?`，要数的地方由 `else` 给出数，第 3 节规则 5。）`(parse "x + 0") | (g2 (else (parse "0") main) 1)`（`(def (g2 t:term n:num) (size t) + n)`）的 `main` 是上一步输出的第一个元素；`(g3 (else 0 (size main)) r)`（`(def (g3 n:num t:term) (size t) + n)`，`r` 是列表）照接点的规则（第 3 节）对 `r` 的每个元素调用一次，`(size main)` 读的是上一步的输出。最后一个参数由上一步的输出填入、又照接点的规则 map 时，别的参数读的是每个元素（第 3 节）。函数类型的位置上没写最后一个参数的调用是函数值（第 0 节第 3 条），它读的是那个函数被给的值：`(filter ((else 0 (size main)) > 1) r)` 里的 `main` 是每个元素。一步里没有没写最后一个参数的调用时，它给出自己的值（`1 | 2` 给出 2，第 2 节）。
+（`(size main)` 给出 `num?`，要数的地方由 `else` 给出数，第 3 节规则 5。）`(parse num_type "x + 0") | (g2 (else (parse num_type "0") main) 1)`（`(def (g2 t:term n:num) (size t) + n)`）的 `main` 是上一步输出的第一个元素；`(g3 (else 0 (size main)) r)`（`(def (g3 n:num t:term) (size t) + n)`，`r` 是列表）照接点的规则（第 3 节）对 `r` 的每个元素调用一次，`(size main)` 读的是上一步的输出。最后一个参数由上一步的输出填入、又照接点的规则 map 时，别的参数读的是每个元素（第 3 节）。函数类型的位置上没写最后一个参数的调用是函数值（第 0 节第 3 条），它读的是那个函数被给的值：`(filter ((else 0 (size main)) > 1) r)` 里的 `main` 是每个元素。一步里没有没写最后一个参数的调用时，它给出自己的值（`1 | 2` 给出 2，第 2 节）。
 
 写出的参数加上上一步的输出填不满参数时，这一步的值是剩下参数的函数值（部分应用，第 8 节）：
 
 ```
-(parse "x") | (repeat 3)     # 函数值：3 填 n，上一步的输出填 g（作成只含它的列表，第 3 节），剩下 p
+(parse num_type "x") | (repeat 3)     # 函数值：3 填 n，上一步的输出填 g（作成只含它的列表，第 3 节），剩下 p
 ```
 
 ```
@@ -61,11 +61,11 @@ r = ((parse "x") | (union id (parse "y + z") (parse "u")))
 
   ```
   (def (add k n:num) n + k)
-  (parse "x") | 1 | (add 1) | (add 1)                   # 3
+  (parse num_type "x") | 1 | (add 1) | (add 1)                   # 3
   ```
 
   ```
-  (parse "x + y") | show | parse | show                 # (x + y)
+  (parse num_type "x + y") | show | (parse num_type) | show      # (x + y)
   ```
 
 - **没有值的步骤**：`print`、`assert`、赋值（也包括 `(a, b) = ...`，《[列表、元素和管线](pipeline.md)》 第 2 节）、调用没有结果的函数（《[函数定义](functions.md)》 第 1 节）。它们照常执行，把收到的值原样传给下一步。这只是管线的规则，函数并不因此多一个参数：
@@ -78,18 +78,18 @@ r = ((parse "x") | (union id (parse "y + z") (parse "u")))
 - **括号不特殊**：括号里的管线是一步，给出它最后一步给出或传下的值，写在哪里都一样。以值开头的括号管线不读外面上一步的输出：
 
   ```
-  (parse "x") | ((parse "y") | (print "a")) | show   # 写 a，给出 y
+  (parse num_type "x") | ((parse num_type "y") | (print "a")) | show   # 写 a，给出 y
   ```
 
   ```
   (def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
-  (parse "x") | ((1, 2) | (print "a")) | sum         # 写 a，给出 3
+  (parse num_type "x") | ((1, 2) | (print "a")) | sum         # 写 a，给出 3
   ```
 
 - **管线可以从任何值开始**：变量、`(parse ...)`、数、字符串、元组、写全了的调用；括号里的管线也是。
 
   ```
-  "x + y" | parse | show    # (x + y)
+  "x + y" | (parse num_type) | show    # (x + y)
   ```
 
   ```
@@ -102,23 +102,23 @@ r = ((parse "x") | (union id (parse "y + z") (parse "u")))
   ```
   (def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
   (print ((1, 2) | sum))           # 3
-  t = (parse "x")
+  t = (parse num_type "x")
   t | show                         # x
   ```
 
-- **读上一步的输出**：一步里某处有一个没写最后一个参数的调用（最外层的，或嵌在参数里、括号里的步骤里的；函数类型的位置上的除外，第 0 节），如 `(print "size" (size main))` 里的 `main`。不读的一步（变量 `t`、写全的调用、`(parse "x")`、数、文本、元组、不读它的表达式、以值开头的括号管线）写在 `|` 后面时，它的值往下传，前一步的值不再用；对所有的值都一样：`1 | 2` 给出 2，`"a" | (parse "x")` 给出 `x`，`(1, 2) | 3` 给出 3。前一步给出的值没人读过就这样被丢掉时，警告 `... does not read the previous step's output, which is dropped`：
+- **读上一步的输出**：一步里某处有一个没写最后一个参数的调用（最外层的，或嵌在参数里、括号里的步骤里的；函数类型的位置上的除外，第 0 节），如 `(print "size" (size main))` 里的 `main`。不读的一步（变量 `t`、写全的调用、`(parse num_type "x")`、数、文本、元组、不读它的表达式、以值开头的括号管线）写在 `|` 后面时，它的值往下传，前一步的值不再用；对所有的值都一样：`1 | 2` 给出 2，`"a" | (parse num_type "x")` 给出 `x`，`(1, 2) | 3` 给出 3。前一步给出的值没人读过就这样被丢掉时，警告 `... does not read the previous step's output, which is dropped`：
 
   ```
-  (def (f g) g | main | (parse "y"))
-  (parse "x") | (union id) | f      # 警告 f: (parse "y") does not read the previous step's output, ...，给出 y
+  (def (f g) g | main | (parse num_type "y"))
+  (parse num_type "x") | (union id) | f      # 警告 f: (parse num_type "y") does not read the previous step's output, ...，给出 y
   ```
 
-  管线开头、读了这个值的赋值（`R = id`）或 `print` 之后（`main | (print size) | (parse "y")`）不警告。程序顶层的语句是一条序列（第 6 节），同样检查：`(parse "x")` 下一行的 `(parse "y")` 警告 `(parse "y") does not read the previous step's output, which is dropped`。
+  管线开头、读了这个值的赋值（`R = id`）或 `print` 之后（`main | (print size) | (parse num_type "y")`）不警告。程序顶层的语句是一条序列（第 6 节），同样检查：`(parse num_type "x")` 下一行的 `(parse num_type "y")` 警告 `(parse num_type "y") does not read the previous step's output, which is dropped`。
 
 - **接不上时报类型错误**，写出两边：下一步里由它填最后一个参数的调用按接点的规则（第 3 节）接不上这个值。数、文本、元组之后也一样：
 
   ```
-  (parse "x") | 1 | lowbits     # lowbits takes t:term; here it gets a number: (lowbits t:term) term
+  (parse num_type "x") | 1 | lowbits     # lowbits takes t:term; here it gets a number: (lowbits t:term) term
   ```
 
   管线最后一步的值是整条管线的值。
@@ -139,37 +139,37 @@ r = ((parse "x") | (union id (parse "y + z") (parse "u")))
 `G` 的外层还不知道时（一个还没定下的参数、变量的类型），等后面的用法定下它；函数体或顶层查完还在等的接点，把所等的类型当成函数在那里要的类型，再按上面定。两个接点把同一个类型当成不同的类型是错误：`parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE`。每个接点的做法在运行前定下，和写的先后无关，运行时不按值查类型。
 
 ```
-(parse "x + 0") | (union id (parse "x") (parse "y * 1")) | drop_identities              # [x, x, y]
-(parse "x + 0") | (union id (parse "x") (parse "y * 1")) | drop_identities | distinct   # [x, y]
+(parse num_type "x + 0") | (union id (parse num_type "x") (parse num_type "y * 1")) | drop_identities              # [x, x, y]
+(parse num_type "x + 0") | (union id (parse num_type "x") (parse num_type "y * 1")) | drop_identities | distinct   # [x, y]
 ```
 
 ```
-(parse "x * y") | (union id (parse "(x | y) - (x & y)")) | (small_blocks block_lims)      # [x ^ y]：x * y 没有结果（none）
+(parse num_type "x * y") | (union id (parse num_type "(x | y) - (x & y)")) | (small_blocks block_lims)      # [x ^ y]：x * y 没有结果（none）
 ```
 
 ```
-(parse "x") | (union id (parse "y")) | reprint                                # [x, y]：reprint 给出列表，接起来
+(parse num_type "x") | (union id (parse num_type "y")) | reprint                                # [x, y]：reprint 给出列表，接起来
 ```
 
 ```
-(parse "x + y") | size                                  # 3
-(parse "x + y") | (union id (parse "x")) | size         # [3, 1]
+(parse num_type "x + y") | size                                  # 3
+(parse num_type "x + y") | (union id (parse num_type "x")) | size         # [3, 1]
 ```
 
-要数的地方给一个列表是错误，并提示写出元素：`(parse "x") | (union id (parse "y")) | (if (size > 1) rewrite id)` 报 `size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))`。
+要数的地方给一个列表是错误，并提示写出元素：`(parse num_type "x") | (union id (parse num_type "y")) | (if (size > 1) rewrite id)` 报 `size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))`。
 
 没有隐式的"取第一个元素"：要第一个元素写 `main`（或 `(list.index i r)`），它给出 `X?`。
 
 ```
-(parse "x") | (union id (parse "y")) | main | (union id (parse "z"))   # [x, z]
+(parse num_type "x") | (union id (parse num_type "y")) | main | (union id (parse num_type "z"))   # [x, z]
 ```
 
 ```
-(parse "x") | empty | main | (print (any 1)) | (union id (parse "z"))  # 写 0，给出 [z]
+(parse num_type "x") | empty | main | (print (any 1)) | (union id (parse num_type "z"))  # 写 0，给出 [z]
 ```
 
 ```
-(parse "x") | empty | main | (lowbits lowbits_lims)                                  # none
+(parse num_type "x") | empty | main | (lowbits lowbits_lims)                                  # none
 ```
 
 要处理空列表的地方显式写，如 `(if (any 1) ...)`、`((else inf (size main)) < k)`。
@@ -185,24 +185,24 @@ r = ((parse "x") | (union id (parse "y + z") (parse "u")))
 
 ```
 (def (small t) (size t) <= 1)
-(parse "x + y") | (union id (parse "x")) | (filter small)    # 规则 1：[x]
+(parse num_type "x + y") | (union id (parse num_type "x")) | (filter small)    # 规则 1：[x]
 ```
 
 ```
 (def (h t) (size t) + 1)
-(parse "x + y") | (print size h (size + 1) rewrite)   # 规则 2：写 3 4 4 [(x + y)]
+(parse num_type "x + y") | (print size h (size + 1) rewrite)   # 规则 2：写 3 4 4 [(x + y)]
 1 | (print "a" id) | (print (1 + id))                 # 规则 2：id 由 1 填入，写 a 1，再写 2
 ```
 
 ```
 (def (sz t:term) (size t))                    # (sz t:term) num：只差最后一个参数 t
-(parse "x + y") | (union id (parse "x")) | (filter (sz < 5)) | main | sz    # 规则 2：条件里用在每个元素上，最后一步给出 3
+(parse num_type "x + y") | (union id (parse num_type "x")) | (filter (sz < 5)) | main | sz    # 规则 2：条件里用在每个元素上，最后一步给出 3
 ```
 
 ```
 (def (under k t) (size t) <= k)
 (print size under)                     # 规则 2，没有上一步的输出：写 (size t:term) num (under k:num t:term) num
-(parse "x") | (print under)            # 规则 2，under 还少 k：写 (under k:num t:term) num
+(parse num_type "x") | (print under)            # 规则 2，under 还少 k：写 (under k:num t:term) num
 ```
 
 ```
@@ -222,15 +222,15 @@ size + 1          # size gives term->num here, where + needs a num (the program 
 1 | (id print)    # print 由 1 填入、求值，没有结果：print gives no value, where id takes x:a
 ```
 
-求值时照常按第 3 节相接：`(parse "x") | (union id (parse "y")) | (print size)` 里 `size` 拿到一个列表，map，写 `[1, 1]`。
+求值时照常按第 3 节相接：`(parse num_type "x") | (union id (parse num_type "y")) | (print size)` 里 `size` 拿到一个列表，map，写 `[1, 1]`。
 
-步骤位置上单独写的函数没法求值时（顶层开头没有上一步的输出，或者它还少别的参数）是它的函数值（第 8 节）：顶层开头单独写 `rewrite`、`show`、`size` 是函数值，`(parse "x") | repeat` 是剩下 `n`、`p` 的函数值。参数都写了、只差最后一个参数的调用也一样：顶层开头的 `(rewrite_top rewrite)` 是 `term->term` 的函数值，`(print (repeat 2 rewrite) (h 4))`（`(def (h n g:[term]) ...)`）写两个函数值的类型。函数值不能存进没写类型的变量：`t = rewrite` 在顶层开头报 `rewrite gives [term]->[term], a function value: a variable holds one where its type is written, as in t:[term]->[term] = ...`。没有结果的函数也一样：只有一行 `print` 的程序的值是它的函数值（`eggy1 run` 写 `function`），它的类型见第 8 节。
+步骤位置上单独写的函数没法求值时（顶层开头没有上一步的输出，或者它还少别的参数）是它的函数值（第 8 节）：顶层开头单独写 `rewrite`、`show`、`size` 是函数值，`(parse num_type "x") | repeat` 是剩下 `n`、`p` 的函数值。参数都写了、只差最后一个参数的调用也一样：顶层开头的 `(rewrite_top rewrite)` 是 `term->term` 的函数值，`(print (repeat 2 rewrite) (h 4))`（`(def (h n g:[term]) ...)`）写两个函数值的类型。函数值不能存进没写类型的变量：`t = rewrite` 在顶层开头报 `rewrite gives [term]->[term], a function value: a variable holds one where its type is written, as in t:[term]->[term] = ...`。没有结果的函数也一样：只有一行 `print` 的程序的值是它的函数值（`eggy1 run` 写 `function`），它的类型见第 8 节。
 
 **`any` 位置**（`print` 的 `x:any...`）接所有的值和函数值。单独写的函数由规则 2 定：有上一步的输出时求值，写出结果（`id` 写出上一步的输出）；求不了值时写它的签名。括号里的写法按它给出的东西读：调用（也包括写了最后一个参数的调用）、括号里的管线给出它们的值，表达式给出数。函数变量写它的名字和类型（`f:term->num`）。
 
 ```
-t = ((parse "x + 0") | (union id (parse "y")))
-(print (drop_identities t) (t | drop_identities) (t | main | size) ((parse "z") | (print "inner")))   # 写 inner，再写 [x, y] [x, y] 3 z
+t = ((parse num_type "x + 0") | (union id (parse num_type "y")))
+(print (drop_identities t) (t | drop_identities) (t | main | size) ((parse num_type "z") | (print "inner")))   # 写 inner，再写 [x, y] [x, y] 3 z
 ```
 
 "有上一步的输出"是静态的，见第 6 节。函数类型的参数里总有（那个函数被给的值）；不带 `@inline` 的 `def` 的函数体开头没有，除非函数体从一个参数开始（`(def (f g) g | ...)`，《[函数定义](functions.md)》 第 1 节）；`@inline` 的 `def` 在写它的地方展开，函数体开头读调用处的上一步输出（《[函数定义](functions.md)》 第 4 节）。写了括号的 `(minimal minimal_lims)`、`(h)` 是调用，和单独写的一样由上一步的输出填入最后一个参数，没有时是函数值。
@@ -245,14 +245,14 @@ t = ((parse "x + 0") | (union id (parse "y")))
 - `if` 的条件 `c:a->num`：给 `if` 的最后一个参数 `x` 的值，一个列表就是整个列表，在 `main |` 之后是一个元素；`retry` 的条件 `c:[term]->num` 给 `a` 的结果。
 
 ```
-t = ((parse "x + y") | (union id (parse "x")))
+t = ((parse num_type "x + y") | (union id (parse num_type "x")))
 (print (t | (filter (size <= 1)) | main | size))                      # 1
 (print (t | (if (any (size <= 1)) (filter (size > 1)) id) | main | size))  # 3
 t | main | (if (size > 1) (print "one term after main") id)               # 写 one term after main
 ```
 
 ```
-t = ((parse "x + y") | (union id (parse "x")))
+t = ((parse num_type "x + y") | (union id (parse num_type "x")))
 t | (if (size > 1) empty id)    # size takes t:term and gives num; here it gets a list ...
 ```
 
@@ -278,10 +278,10 @@ t | (if (size > 1) empty id)    # size takes t:term and gives num; here it gets 
   mba.split_runs = (else 0 (vars main)) * 3     # main gives [a]->a? here, where vars takes t:term (the program starts with no previous output)
   ```
 
-- **每条语句接着前一条给出的值走**：前面的某一步给出了值，后面的语句就有上一步的输出；以值开头的语句（`(parse s)`、变量）从那个值开始。赋值把收到的值原样传下，所以只有赋值的语句之后仍然没有：`u = (parse "x") | (print size)` 写的是 `size` 的签名。定义全局变量的项（`mba.keep = 3`，《[管线语言](README.md)》 第 1.1 节）不是语句，不在这条序列里。
+- **每条语句接着前一条给出的值走**：前面的某一步给出了值，后面的语句就有上一步的输出；以值开头的语句（`(parse num_type s)`、变量）从那个值开始。赋值把收到的值原样传下，所以只有赋值的语句之后仍然没有：`u = (parse num_type "x") | (print size)` 写的是 `size` 的签名。定义全局变量的项（`mba.keep = 3`，《[管线语言](README.md)》 第 1.1 节）不是语句，不在这条序列里。
 
   ```
-  (parse "x + y")
+  (parse num_type "x + y")
   (print size)        # 3
   show                # 程序的值：(x + y)
   ```
@@ -289,11 +289,11 @@ t | (if (size > 1) empty id)    # size takes t:term and gives num; here it gets 
 - **程序的值**是最后一步给出或传下的值：最后一步是没有值的步骤（`print`、`assert`、赋值、没有结果的函数）时是它传下的值；从没有一步给出过值时，程序没有值。
 
   ```
-  (parse "x") | (print "a")     # 写 a，程序的值是 x
+  (parse num_type "x") | (print "a")     # 写 a，程序的值是 x
   ```
 
   ```
-  (parse "x") | k = 5           # 程序的值是 x
+  (parse num_type "x") | k = 5           # 程序的值是 x
   ```
 
 ## 7. 元组
@@ -308,15 +308,15 @@ t | (if (size > 1) empty id)    # size takes t:term and gives num; here it gets 
 (def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
 (def (pair n:num g:[term]) (g, n))
 (print (size, 1))                                   # (term->num, 1)
-(print ((parse "x + y") | (size, mul)))             # (3, 0)
+(print ((parse num_type "x + y") | (size, mul)))             # (3, 0)
 (print ((mk 2) | (print "a") | swap) ((3, 4) | sum)) # 写 a，再写 (2, 3) 7
-(parse "x + y") | (pair 4) | (tuple.index 0) | main | show # (x + y)
+(parse num_type "x + y") | (pair 4) | (tuple.index 0) | main | show # (x + y)
 ```
 
 ```
 (def (pair n:num g:[term]) (g, n))
-(parse "x") | (pair 3) | size     # size takes t:term; here it gets ([term], num): (size t:term) num
-(parse "x") | (pair 3) | main     # ([x], 3)：main 取 l:[a]，元组作成只含它的列表（第 3 节规则 4）
+(parse num_type "x") | (pair 3) | size     # size takes t:term; here it gets ([term], num): (size t:term) num
+(parse num_type "x") | (pair 3) | main     # ([x], 3)：main 取 l:[a]，元组作成只含它的列表（第 3 节规则 4）
 ```
 
 元组的写法、类型、`index`、拆开绑定和取元组的函数见《[元组](tuples.md)》。
@@ -326,10 +326,10 @@ t | (if (size > 1) empty id)    # size takes t:term and gives num; here it gets 
 **规则**：每一步都求值。写出的参数从左往右填参数，上一步的输出填最后一个参数；填不满时，这一步的值是剩下的参数组成的**函数值**，剩下的参数保持原来的顺序。这个值照常往下传，只有下一步接不上时才报错。
 
 - `(def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))`：`a | (f1 3)` 里 3 填 `x`，`a` 填 `g`，给出 `([term]->[term])->[term]`；`a | f1` 给出 `num->([term]->[term])->[term]`；顶层开头没有上一步的输出时 `(f1 3)` 给出 `([term]->[term])->[term]->[term]`（两个参数 `[term]->[term]` 和 `[term]`，给出 `[term]`）。
-- 内置函数一样：`(parse "x") | (repeat 2)` 剩下 `p`；`(if mixed)` 少了 `p`、`q` 和最后一个参数 `x`，给出这三个参数的函数值。
+- 内置函数一样：`(parse num_type "x") | (repeat 2)` 剩下 `p`；`(if mixed)` 少了 `p`、`q` 和最后一个参数 `x`，给出这三个参数的函数值。
 - 最后一个参数是 `TYPE...`、一个实参都没写时，算作最后一个参数没写，由上一步的输出填入一个值：`1 | (print)`、`1 | print` 写 `1`，传下 `1`；没有上一步的输出时是函数值。作函数值时 `TYPE...` 是它的最后一个参数，调用时填一个值，类型照签名写（`print` 写 `(print x:any...)`）。没有结果的函数的函数值只能传给 `any` 位置（`(print print)` 在程序开头写 `(print x:any...)`），别处是类型错误（程序开头的 `(id print)` 报 `print is a function value only an any position takes, where id takes x:a`）；程序里写不出 `any`，所以它也存不进函数变量。没有结果的函数填满了参数、写在要值的地方，也包括 `any` 位置，报错：`1 | (id print)` 报 `print gives no value, where id takes x:a`，`(print (say 1))`（《[函数定义](functions.md)》 第 1 节的 `say`）报 `say gives no value, ...`。
 - 不是最后一个参数的 `TYPE...` 可以一个实参都不写，得到它自然的空的情形：`(union)`、`(best K)`、`(first)` 没有分支，也就没有结果，给出空列表。
-- 管线可以以函数值结束（顶层语句、括号里的管线、`def` 的函数体），程序的值也可以是函数值；函数值只能存进写了类型的局部变量（`k:([term]->[term])->[term] = ((parse "x") | (repeat 2))`）。
+- 管线可以以函数值结束（顶层语句、括号里的管线、`def` 的函数体），程序的值也可以是函数值；函数值只能存进写了类型的局部变量（`k:([term]->[term])->[term] = ((parse num_type "x") | (repeat 2))`）。
 
 **函数类型**有任意个参数，参数和结果可以是任何类型：`num->([term]->[term])->[term]`、`text->term`、`(num, num)->num`、`term->term?`、`(text->[term])->[term]`。参数的个数是类型的一部分：`A->B->C` 取 `A` 和 `B` 两个参数，给出 `C`；结果是函数时写在括号里，`A->(B->C)` 只取 `A`，给出 `B->C` 的函数值。两者是不同的类型，不能互相给。
 
@@ -343,8 +343,8 @@ t | (if (size > 1) empty id)    # size takes t:term and gives num; here it gets 
 
 **怎样用函数值**，规则和调用函数一样：
 
-- 下一步由它填最后一个参数：`(parse "x + 0") | (f1 3) | f2`，`f2` 的最后一个参数是 `h:([term]->[term])->[term]`。
-- 带参数调用存函数值的参数或变量：`(h drop_identities)`；参数从左填，少写时上一步的输出填最后一个，还剩的就是新的函数值：`k:([term]->[term])->[term]->[term] = (h 2)` 给 `h:num->([term]->[term])->[term]->[term]` 填了 `num`，`(parse "x + 0") | (k drop_identities)` 再填 `[term]->[term]`，上一步的输出填最后的 `[term]`，这才调用 `f1`。
+- 下一步由它填最后一个参数：`(parse num_type "x + 0") | (f1 3) | f2`，`f2` 的最后一个参数是 `h:([term]->[term])->[term]`。
+- 带参数调用存函数值的参数或变量：`(h drop_identities)`；参数从左填，少写时上一步的输出填最后一个，还剩的就是新的函数值：`k:([term]->[term])->[term]->[term] = (h 2)` 给 `h:num->([term]->[term])->[term]->[term]` 填了 `num`，`(parse num_type "x + 0") | (k drop_identities)` 再填 `[term]->[term]`，上一步的输出填最后的 `[term]`，这才调用 `f1`。
 - 传给函数类型的参数：`(call2 f1)`、`(call2 (f1))`，`call2` 取 `h:num->([term]->[term])->[term]->[term]`。这种参数位置（参数不止一个，或者结果是函数）写的就是那个函数值；只有一个参数、结果不是函数的函数类型（`[term]->[term]`、`term->num`、`a->b`、`num->num`），不管参数是什么类型，照第 5 节读：写在那里的一步是函数值，没写最后一个参数的调用读的是那个函数被给的值。
 - 单独写在步骤位置时，上一步的输出填最后一个参数：`x | h`。
 
@@ -353,23 +353,23 @@ t | (if (size > 1) empty id)    # size takes t:term and gives num; here it gets 
 ```
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (f2 g:[term]) g)
-(parse "x") | (f1 3) | f2     # f1 got 2 of its 3 arguments, so it gives ([term]->[term])->[term]; f2 takes g:[term]
+(parse num_type "x") | (f1 3) | f2     # f1 got 2 of its 3 arguments, so it gives ([term]->[term])->[term]; f2 takes g:[term]
 ```
 
 `def` 给出的函数值接不上时，报的类型带着括号；参数个数不同的函数类型也接不上：
 
 ```
 (def (h x g) g | (f1 x))
-(parse "x") | h | f2          # h got 1 of its 2 arguments, so it gives num->(([term]->[term])->[term]); f2 takes g:[term]
-(parse "x") | (h 1) | f2      # (h 1) gives ([term]->[term])->[term]; f2 takes g:[term]
+(parse num_type "x") | h | f2          # h got 1 of its 2 arguments, so it gives num->(([term]->[term])->[term]); f2 takes g:[term]
+(parse num_type "x") | (h 1) | f2      # (h 1) gives ([term]->[term])->[term]; f2 takes g:[term]
 w:num->[term]->([term]->[term])->[term] = h   # w holds num->[term]->([term]->[term])->[term]; h is num->[term]->(([term]->[term])->[term])
 ```
 
 ```
-(parse "x") | (best 1 repeat)    # repeat got 1 of its 3 arguments, so it gives num->([a]->[a])->[a]; best takes p:[term]->[term]...
+(parse num_type "x") | (best 1 repeat)    # repeat got 1 of its 3 arguments, so it gives num->([a]->[a])->[a]; best takes p:[term]->[term]...
 ```
 
-上一步的输出填的是最后一个参数，类型不对也报错：`parse | (mix 1 (2, 3))`（`mix` 的最后一个参数是元组）报 `parse gives text->term here, where mix takes t:(num, num) (the program starts with no previous output)`。
+上一步的输出填的是最后一个参数，类型不对也报错：`(parse num_type) | (mix 1 (2, 3))`（`mix` 的最后一个参数是元组）报 `parse gives text->term here, where mix takes t:(num, num) (the program starts with no previous output)`。
 
 **推断**：没写类型的参数带着参数调用时（`(def (k h) (h 3 drop_identities))`），写出的参数就是它的全部参数，类型按写法定（数、文本、元组、变量，步骤是函数），结果由这一步所在的位置定，所以 `h` 是 `num->([term]->[term])->[term]`；传给函数类型的参数时取那个参数的类型（`(def (k2 h) (call3 h))`，结果是函数的类型也一样：`(def (k6 f g:[term]) g | (use6 f))` 的 `f` 是 `[term]->(([term]->[term])->[term])`）。
 

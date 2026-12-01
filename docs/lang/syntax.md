@@ -5,7 +5,7 @@
 - 空白只用来分隔；`#` 到行尾是注释。换行分开顶层的项（第 2 节）。
 - **名字**以字母或 `_` 开头，只含字母、数字和 `_`：`polish_factor`、`semi_bit_split`、`split_runs`。`-`、`/` 这些有含义的符号都不在名字里，所以 `size-mul` 是 `size - mul`，`x/2` 是 `x / 2`。名字可以带上它的模块，写成**全名** `MODULE.NAME`（第 3.2 节）：两段都照上面的规则，中间一个 `.`，两边不能有空白。只有一层模块：`a.b.c` 报 `a name has one '.' at most: MODULE.NAME`，`x.2` 报 `a name part starts with a letter or _: x.2`，`list. index` 报 `unexpected character '.' in pipeline`（数只有整数，`.` 别处没有用处）。
 - **数**是十进制非负整数，最大 18446744073709551614（2^64 - 2；再大报 `number too large`）。
-- **字符串**写在双引号里：`"max_leaves is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值（类型 `text`），写在要文本的地方：参数（`assert` 的消息、`print` 的值、`(tag "rerun_printed" p)` 这样的统计名）、`parse` 的参数，或单独一条顶层语句（它的值是这段文本）。
+- **字符串**写在双引号里：`"max_leaves is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值（类型 `text`），写在要文本的地方：参数（`assert` 的消息、`print` 的值、`(tag "rerun_printed" trace p)` 这样的统计名）、`parse` 的参数，或单独一条顶层语句（它的值是这段文本）。
 - 内置的数值只有 `inf`（+∞，《[表达式](expressions.md)》 第 1 节）；空列表是内置函数 `empty` 给出的值（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4.1 节）。
 - 其他记号：`( ) [ ] ? | = || && ! + - * / < <= > >= == != @ : ,`。`=` 是定义和赋值，`==` 是比较；`@` 写 `def` 和 `extern` 的属性，`:` 写参数的类型（《[函数定义](functions.md)》 第 1、2 节），`[` `]` 和 `?` 只写在类型里（列表 `[X]`、`X?`；没有列表的字面量，空列表是 `empty`），`,` 隔开元组的位置（《[元组](tuples.md)》）。别的字符（如 `;`）报 `unexpected character ';' in pipeline`。
 
@@ -17,7 +17,7 @@
 - 用 `|` 接：行尾是 `|`，或下一行（它的代码，不算空行和注释）以 `|` 开头，都接着读下一行。
 
 ```
-(parse "x + 0")
+(parse num_type "x + 0")
   | main
   | show
 ```
@@ -76,7 +76,7 @@ TYPE    := 'num' | 'text' | FOREIGN | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TY
 
 - **变量**有绑定，能赋值：全局变量按作用域查找（《[变量与作用域](variables.md)》 第 1 节），局部变量按词法查找（《[变量与作用域](variables.md)》 第 5 节）。
 - **函数**没有绑定，只有参数（少写的最后一个参数由上一步的输出填入），按返回的东西分：
-  - 函数给出它的签名写的结果类型的值：数（**数值函数**，`mixed`、`size`、`(any C)`，《[表达式](expressions.md)》 第 3 节）、列表（`rewrite`、`(egglog LABEL)`、参数里有管线的**高阶函数** `(best K a b)`、`(repeat N p)`，没有参数的 `empty`）、一个元素（`lowbits`、`main`）、文本（`show`）、元组（`used`）。化简库的这些函数习惯上叫 pass（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4 节）。
+  - 函数给出它的签名写的结果类型的值：数（**数值函数**，`mixed`、`size`、`(any C)`，《[表达式](expressions.md)》 第 3 节）、列表（`rewrite`、`(egglog LABEL iter_limit match_limit ban_length trace)`、参数里有管线的**高阶函数** `(best K a b)`、`(repeat N p)`，没有参数的 `empty`）、一个元素（`lowbits`、`main`）、文本（`show`）、元组（`used`）。化简库的这些函数习惯上叫 pass（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4 节）。
   - **没有返回值的函数**：`print`、`assert`，以及没有函数体或函数体不给出值的 `def`（《[函数定义](functions.md)》 第 1 节），作一步时原样传下收到的值（《[求值](evaluation.md)》 第 2 节）。
   - 内置函数带什么参数、给出什么、一个值怎样交给它，都由它的 `extern` 声明（在各模块登记的源里，第 3.2 节）里的签名和接点的规则（《[求值](evaluation.md)》 第 3 节）决定（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；`def` 定义的函数的签名由函数体推出（《[函数定义](functions.md)》）。
 
