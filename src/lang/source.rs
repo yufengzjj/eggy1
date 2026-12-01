@@ -606,8 +606,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
         .map(|k| {
             let toks = lexed[k].as_deref().unwrap_or(&[]);
             let body = &toks[starts[k].min(toks.len())..];
-            let bound = if starts[k] > 0 { bound_names(body) } else { Vec::new() };
-            let local = |m: &str| params[k].iter().any(|p| p == m) || bound.contains(&m);
+            let local = |m: &str| params[k].iter().any(|p| p == m);
             let mut ns: Vec<String> = body.iter().filter_map(|t| if let Tok::Name(m) = t { Some(m) } else { None }).filter(|m| !local(m)).map(|m| named(m)).collect();
             ns.sort();
             ns.dedup();
@@ -685,57 +684,6 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
         _ => None,
     });
     Ok((out, new.collect()))
-}
-
-/// The names the tokens `toks` of a body bind: `NAME = ...`, `NAME:TYPE = ...` and the names of
-/// `(a, b) = ...`.
-fn bound_names(toks: &[Tok]) -> Vec<&str> {
-    let mut out = Vec::new();
-    for (i, t) in toks.iter().enumerate() {
-        match t {
-            Tok::Name(n) => {
-                let mut j = i + 1;
-                if toks.get(j) == Some(&Tok::Colon) {
-                    let mut depth = 0i32;
-                    j += 1;
-                    while let Some(u) = toks.get(j) {
-                        match u {
-                            Tok::Open | Tok::OpenList => depth += 1,
-                            Tok::Close | Tok::CloseList if depth > 0 => depth -= 1,
-                            Tok::Name(_) | Tok::Arrow | Tok::Question | Tok::Close | Tok::CloseList => {}
-                            Tok::Comma if depth > 0 => {}
-                            _ => break,
-                        }
-                        j += 1;
-                    }
-                }
-                if toks.get(j) == Some(&Tok::Assign) {
-                    out.push(n.as_str());
-                }
-            }
-            Tok::Open => {
-                let mut depth = 0i32;
-                let close = toks[i..].iter().position(|u| {
-                    match u {
-                        Tok::Open => depth += 1,
-                        Tok::Close => depth -= 1,
-                        _ => {}
-                    }
-                    depth == 0
-                });
-                if let Some(c) = close.map(|c| i + c)
-                    && toks.get(c + 1) == Some(&Tok::Assign)
-                {
-                    out.extend(toks[i..c].windows(2).filter_map(|w| match (&w[0], &w[1]) {
-                        (Tok::Name(n), Tok::Comma | Tok::Close | Tok::Colon) => Some(n.as_str()),
-                        _ => None,
-                    }));
-                }
-            }
-            _ => {}
-        }
-    }
-    out
 }
 
 /// The strongly connected components of the graph whose node `k` uses the nodes `deps[k]`,

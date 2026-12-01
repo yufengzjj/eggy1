@@ -299,11 +299,20 @@ impl Uses {
                 self.call_args(c, args);
             }
             Pipe::Var(Slot::Param(..)) => {}
-            Pipe::Apply(a) => match &a.head {
-                super::ast::Head::Value(f, args) if args.is_empty() => self.walk(f),
-                _ => self.expr(p),
-            },
+            Pipe::Apply(a) => self.apply(a),
             e => self.expr(e),
+        }
+    }
+
+    /// A function value applied or left with parameters: the function and the arguments
+    /// written, which run where it is applied.
+    fn apply(&mut self, a: &super::ast::Apply) {
+        match &a.head {
+            super::ast::Head::Call { call, .. } => self.arg(|u| u.walk(call)),
+            super::ast::Head::Value(f, args) => {
+                self.walk(f);
+                args.iter().for_each(|(q, t)| self.arg(|u| if t.is_expr() { u.expr(q) } else { u.walk(q) }));
+            }
         }
     }
 
@@ -558,6 +567,7 @@ impl Uses {
             Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
             Pipe::Tuple(ps) => self.positions(ps),
             Pipe::Index(t, _) => self.walk(t),
+            Pipe::Apply(a) => self.apply(a),
             _ => {}
         }
     }

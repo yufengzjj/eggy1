@@ -99,3 +99,21 @@ mba.max_leaves = ((parse "x") | (union id (parse "y")) | size)
 (def (mba.prepass_steps g) g | max_leaves = ((parse "x") | (union id (parse "y")) | size) | g)
 
 # expect error: def (mba.prepass_steps g): max_leaves holds num, so it cannot be bound to [num]: ((parse "x") | (union id (parse "y")) | size) gives [num]
+
+# ---
+# A def body that assigns a name the source defines later as a global variable binds that global,
+# whatever else the body uses.
+(def (r) k)
+(def (f n:num) k = n | (r))
+(def (f2 n:num) k = n + 1 | k)
+k = 5
+(print (f 3) (f2 3) k)
+
+# expect stderr: 3 4 5
+
+# ---
+(def (f n:num) k = n | k + 1)
+(f 1)
+k = 5
+
+# expect error: this item uses the item at line 1, which uses it: only functions (def without @inline) may use each other

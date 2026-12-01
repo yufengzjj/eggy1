@@ -489,3 +489,46 @@ t = (parse "x")
 (parse "x") | (f ("a", 1))
 
 # expect error: f takes t:(num, num); ("a", 1) gives (text, num)
+
+# ---
+# A def in a position that takes a function is its function value, applied after an unpack, by
+# tuple.index, through a function variable and through another def.
+(def (dbl n:num) n * 2)
+(def (g fs:(num, num->num)) (a, h:num->num) = fs | a | h)
+(def (g2 fs:(num, num->num)) (a, h:num->num) = fs | (h a))
+(def (g3 fs:(num, num->num)) k:num->num = (tuple.index 1 fs) | (tuple.index 0 fs) | k)
+(def (pass fs:(num, num->num)) (g fs))
+(print (g (3, dbl)) (g2 (4, dbl)) (g3 (5, dbl)) (pass (6, dbl)))
+h:num->num = dbl
+7 | h
+
+# expect stderr: 6 8 10 12
+# expect value: 14
+
+# ---
+# Partially applied defs and defs of several parameters in a tuple.
+(def (add k:num n:num) n + k)
+(def (g fs:(num, num->num)) (a, h:num->num) = fs | (h a))
+(def (g2 fs:(num, num->num->num)) (a, h:num->num->num) = fs | (h a 10))
+(def (g3 fs:(num, num->num->num)) (a, h:num->num->num) = fs | a | (h 10))
+(def (g4 n:num) x = n + 1 | t = (3, (add x)) | (b, h:num->num) = t | b | h)
+(print (g (3, (add 1))) (g2 (3, add)) (g3 (3, add)) (g4 1))
+u = (3, (add 2))
+(a, h:num->num) = u
+(h a)
+
+# expect stderr: 4 13 13 5
+# expect value: 5
+
+# ---
+(def @inline (dbl n:num) n * 2)
+(def (g fs:(num, num->num)) (a, h:num->num) = fs | a | h)
+(g (3, dbl))
+
+# expect error: dbl is @inline, a macro put in place where it is written, which is no function value: a position of the tuple takes num->num; write the steps it stands for, or define dbl without @inline
+
+# ---
+(def @inline (dbl n:num) n * 2)
+t = (3, dbl)
+
+# expect error: t = (3, dbl): dbl is @inline, a macro put in place where it is written, which is no function value: it is written alone with no previous step's output; write the steps it stands for, or define dbl without @inline

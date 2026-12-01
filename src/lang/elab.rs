@@ -449,7 +449,7 @@ impl<'a> Elab<'a> {
         if self.param(n).is_some() || self.fn_var(n).is_some() || self.value_var(n) || !self.defs.get(n).is_some_and(function) {
             return Ok(());
         }
-        Err(format!("{n} is @inline, a macro put in place where it is written, which is no function value: {place}; write the steps it stands for, or define {n} without @inline"))
+        Err(macro_value(n, place))
     }
 
     /// The function variable `n` read.
@@ -996,6 +996,9 @@ impl<'a> Elab<'a> {
         if let Some(d) = self.defs.get(n) {
             if !d.params.is_empty() {
                 let s = self.sig_named(n);
+                if d.def.as_ref().is_some_and(|f| f.inline) && !self.input {
+                    return Err(macro_value(n, "it is written alone with no previous step's output"));
+                }
                 if d.def.is_some()
                     && let Some(p) = self.bare_partial(n, &s, false)?
                 {
@@ -2036,6 +2039,11 @@ pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok]>, defs: &Defs, top: &
     let input = (input != Ty::Nothing).then_some(input);
     *top = TopNames { values, types, input, fns, value };
     Ok(tops)
+}
+
+/// The error for the `@inline` function `n` taken as a function value by `place`.
+fn macro_value(n: &str, place: &str) -> String {
+    format!("{n} is @inline, a macro put in place where it is written, which is no function value: {place}; write the steps it stands for, or define {n} without @inline")
 }
 
 /// Parses `s` in the pipeline language.

@@ -404,7 +404,7 @@ impl<'a> Env<'a> {
     /// function of the parameters still left.
     pub(crate) fn run_closure(&self, c: &Closure, input: In, want: &Ty) -> Result<Value, Error> {
         match &*c.body {
-            Pipe::Apply(_) => self.apply_fn(c, Vec::new(), Some(input.value()), want),
+            Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) => self.apply_fn(c, Vec::new(), Some(input.value()), want),
             body => self.apply_in(body, c.lex.clone(), input, want),
         }
     }
@@ -455,7 +455,14 @@ impl<'a> Env<'a> {
     /// The closure `c` given `args` for its first parameters left and `input` for its last:
     /// the function of the parameters still left, or what it gives, of type `want`.
     pub(crate) fn apply_fn(&self, c: &Closure, args: Vec<Value>, input: Option<Value>, want: &Ty) -> Result<Value, Error> {
-        let Pipe::Apply(a) = &*c.body else {
+        let head = match &*c.body {
+            Pipe::Apply(a) => match &a.head {
+                Head::Call { call, on_set, .. } => Some((a, call, on_set)),
+                Head::Value(..) => None,
+            },
+            _ => None,
+        };
+        let Some((a, call, on_set)) = head else {
             return match args.into_iter().chain(input).next() {
                 Some(v) => self.apply_in(&c.body, c.lex.clone(), In::Own(v), want),
                 None => Ok(Value::Fn(c.clone())),
@@ -474,7 +481,6 @@ impl<'a> Env<'a> {
         if lex.given.iter().any(Option::is_none) {
             return Ok(Value::Fn(Closure { body: c.body.clone(), lex }));
         }
-        let Head::Call { call, on_set, .. } = &a.head else { unreachable!("a closure of a function value applied") };
         let set = match (on_set, lex.given.last()) {
             (true, Some(Some(v))) => v.clone(),
             _ => Value::List(Vec::new()),
@@ -1301,15 +1307,18 @@ fn capture(body: &std::sync::Arc<Pipe>, lex: &Lex) -> Closure {
         names.into_iter().filter_map(|n| all.get(&n).cloned().map(|v| (n, v))).collect()
     };
     let frame = lex.frame.as_ref().filter(|_| !params.is_empty()).cloned();
-    let lex = Lex { regs: Rc::new(RefCell::new(regs)), frame, given: lex.given.clone() };
+    let given = match &**body {
+        Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) => vec![None; a.holes.len()],
+        _ => lex.given.clone(),
+    };
+    let lex = Lex { regs: Rc::new(RefCell::new(regs)), frame, given };
     Closure { body: body.clone(), lex: Rc::new(lex) }
 }
 
 /// The function value of the call `a` with its parameters left, written in the run `lex`:
 /// none of them given yet.
 pub(crate) fn partial_closure(a: &std::sync::Arc<Apply>, lex: &Lex) -> Closure {
-    let c = capture(&std::sync::Arc::new(Pipe::Apply(a.clone())), lex);
-    Closure { lex: c.lex.giving(vec![None; a.holes.len()]), body: c.body }
+    capture(&std::sync::Arc::new(Pipe::Apply(a.clone())), lex)
 }
 
 /// The names `p` may read as variables, and the parameters it reads, by position; inside the
