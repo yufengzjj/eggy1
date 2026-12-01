@@ -160,6 +160,8 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME g) g 
 
 接不上时报错写出两边的类型：`each takes f:term->term; (best 1 rewrite) gives [term]`、`keep_if takes pred:term->num: ...; f is term->term`、`f holds term->term; (best 1 rewrite) is [term]->[term]`。函数变量的调用和别的调用一样读：`f:term->num` 写在步骤位置拿到列表时报 `f takes term; here it gets a list`。
 
+**函数值不能写出**：`print` 不收函数值，程序的值也不能是函数值（同 Haskell 的 `print` 要 `Show`，函数没有）。函数变量、单独写的函数名、部分应用都是函数值，含函数值的列表、元组、`X?`、和类型的值也算：`(print size)` 报 `print writes values, and size is a function term->num`，`(print (size, 1))` 报 `print writes values, and (size, 1) holds a function: (term->num, num)`，最后一步给出 `rewrite` 的程序报 `the program's value is written, and rewrite is a function [term]->[term]`（《[求值](evaluation.md)》 第 4、6 节）。要看函数的签名和类型用工具：`--show-passes` 写出各 `def` 的签名，`--show-builtins` 写出内置函数的声明；语言的测试用 `# expect signature NAME: SIGNATURE` 查推出的签名。现在的检查只看写出处已知的类型：经过类型变量传到 `print` 的函数值（`(def (f x) (print x))` 后 `(f size)`）还查不出，写出 `function`；`print` 写成 `where a: show`（第 3 步 3b）后，`f` 推出 `where a: show`，`(f size)` 是函数没有 `show` 的检查错误。
+
 核心函数和推出的 `def` 是多态的（第 2 节），用户不写类型变量。语言里没有遍历列表元素的循环：对每个元素做的事由接点的 map 做（《[求值](evaluation.md)》 第 3 节）。
 
 例子（各段都能读进来）：

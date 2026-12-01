@@ -75,7 +75,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
   (def (pair_it x y) ((pretty x), (pretty y))) # (pair_it x:a y:b) (text, text) where a: pretty, b: pretty
   ```
 
-  一个变量要几个 trait 时用 `+` 连起：`where a: pretty + size_of`。变量按签名里第一次出现的先后，trait 按名字。调用 `show_it` 的地方照那里的类型定下实现，所以约束是签名的一部分：`--show-builtins`、`--show-passes` 的 `def` 注释、报错里附的签名都写出它（约束在源读完后定下，所以同一个源里读的时候报的错误附的签名还没有约束）。`print` 写不出带约束的函数的签名：那里的类型变量定不下，是歧义的错误（第 4 节）。`def` 的头照旧不写含类型变量的类型，所以也不写约束；读回来再推一遍得同一个签名。
+  一个变量要几个 trait 时用 `+` 连起：`where a: pretty + size_of`。变量按签名里第一次出现的先后，trait 按名字。调用 `show_it` 的地方照那里的类型定下实现，所以约束是签名的一部分：`--show-builtins`、`--show-passes` 的 `def` 注释、报错里附的签名都写出它（约束在源读完后定下，所以同一个源里读的时候报的错误附的签名还没有约束）。函数值不能打印（《[函数定义](functions.md)》 第 8 节），看签名用工具；测试里用 `# expect signature show_it: (show_it x:a) text where a: pretty`。`def` 的头照旧不写含类型变量的类型，所以也不写约束；读回来再推一遍得同一个签名。
 - 约束只在类型变量上：要的实现在具体的类型上时（`(pretty (some x))` 里 `(opt a)` 的实现），换成那个实现的上下文代入后的约束（`a: pretty`）。
 - 互相调用的 `def`（同一组）一起推出约束：组里的调用者带上被调者在共有的变量上的约束。
 - `@inline` 的 `def` 是宏，在调用处检查，它用到的方法的约束算在调用处，宏没有约束。
@@ -86,10 +86,10 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 
 - 类型照常在每一项（或互相调用的一组 `def`）读的时候推出；约束在**一个源读完之后**一起定下：这个源的每个 `def` 的约束、每个 `impl` 的上下文。所以同一个源里，一个 `impl` 的函数体可以调用后面才定义的 `def`，那个 `def` 又可以在别的类型上用这个 `impl`。
 - 程序的顶层语句不推广：约束在检查整个程序时定下，这时每个类型都要定下。
-- **歧义**：要的实现落在一个什么都定不下的类型上，是检查错误，没有默认：在 `def` 里是签名里没有的类型变量，在顶层是没有定下的类型。`print` 的参数、程序的值也一样：单独写的带约束的函数要在那里定下它的类型变量。
+- **歧义**：要的实现落在一个什么都定不下的类型上，是检查错误，没有默认：在 `def` 里是签名里没有的类型变量，在顶层是没有定下的类型。没有例外。
 
   ```
-  (print show_it)                   # show_it needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE
+  (pretty none)                     # pretty needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE
   (def (f g) g | (if ((pretty empty) == "") id id))   # 同上，在 f 里：empty 的元素的类型定不下
   ```
 
@@ -115,7 +115,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 | `@pure` 的方法不纯 | `(impl (sized num)): size_of is @pure in sized, and its body is not pure` |
 | 没有实现 | `def (f x): pretty: text has no pretty: write (impl (pretty text) ...)`、`pretty: (opt num) has no pretty: write (impl (pretty (opt a)) ...)`、`pretty: [num] has no pretty: write (impl (pretty [a]) ...)` |
 | 函数类型、元组 | `pretty: term->num has no pretty: function values have no impls`、`pretty: (num, num) has no pretty: a tuple has no impls` |
-| 歧义 | `pretty needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE`（`(pretty none)`、`(print show_it)`、程序的值 `pretty`） |
+| 歧义 | `pretty needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE`（`(pretty none)`） |
 | 重新定义多出约束 | `def (f x): f is defined before as (f x:a) text; a later definition replaces it only with the same signature, not (f x:a) text where a: pretty` |
 | 程序写约束 | `a program writes no constraints: the check gives them` |
 
