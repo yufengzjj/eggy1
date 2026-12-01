@@ -54,7 +54,7 @@
 
 变量（《[化简库的变量](../lang-lib/variables.md)》）在表达式里读当前绑定的值：`(if rerun_input ...)`、`(repeat (restarts - 1) later)`、`(filter (size <= split_size))`。
 
-**以数结束的管线**：管线的最后一步可以是给出数的步骤（数值函数、返回数的函数，可以带运算：`a | main | size | (else 0) > 3`），整条管线就给出一个数（《[求值](evaluation.md)》 第 2 节）。在表达式里写在括号里，凡是要数的地方都能写：赋值右边 `x = (rewrite | main | size)`（`x` 是 `num?`）、表达式参数 `(repeat (rewrite | main | size | (else 0)) p)`、比较和运算的一边 `((rewrite | main | size | (else 0)) < (else 0 (size main)))`、`def` 的值参数、`filter`、`any`、`all` 的条件。括号里 `|` 之前的位置是一个数值函数或返回数的函数时，那仍是它的调用（`(f 3 a | b)` 是 `f` 的最后一个函数参数）；否则括号里有一个不在更深括号里的 `|` 时就是这种管线。
+**以数结束的管线**：管线的最后一步可以是给出数的步骤（数值函数、返回数的函数，可以带运算：`a | main | size | (else 0) > 3`），整条管线就给出那一步给出的值（《[求值](evaluation.md)》 第 2 节）：在一个元素上是数，在列表上照接点的规则是 `[num]`；写在要数的地方时由检查看它是不是数。在表达式里写在括号里，凡是要数的地方都能写：赋值右边 `x = (rewrite | main | size)`（`x` 是 `num?`）、表达式参数 `(repeat (rewrite | main | size | (else 0)) p)`、比较和运算的一边 `((rewrite | main | size | (else 0)) < (else 0 (size main)))`、`def` 的值参数、`filter`、`any`、`all` 的条件。括号里有一个不在更深括号里的 `|` 时就是这种管线。
 
 - 从上一步的输出开始运行（以值开头的 `(t | rewrite | main | size)` 从那个值开始），各步是所在运行的步骤：读写所在运行的局部变量和参数（`((t = rewrite | main | size | (else 0)) > 0)` 之后 `t` 可读），过了截止时刻各步照常跳过，最后的数在当时的值上算。它是一条普通的序列：前面各步的赋值对最后给出数的一步也起作用；全局变量在里面的绑定到整条管线结束为止，局部变量在里面的绑定留在所在的运行里（《[变量与作用域](variables.md)》 第 1、5 节），所以上面的 `t` 之后可读。所以 `t` 的线性区域有 5 个叶子、`max_leaves` 是默认的 6 时，`(print "B" (t | (max_leaves = 3 | (wide region_lims main))))` 和 `n = (t | (max_leaves = 3 | (wide region_lims main))) | (print "B" n)` 都写 `B 1`。
 - 在 `filter`、`any`、`all` 里对每个元素单独运行。
