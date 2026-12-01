@@ -1,6 +1,7 @@
 //! Shortest bitwise expressions for truth tables, and `g(A) op h(B)` decompositions.
 
 use super::*;
+use std::cell::RefCell;
 pub(super) use crate::lims::DecLims as Dec;
 
 #[derive(Clone)]
@@ -90,50 +91,57 @@ pub(super) fn bool_expr_with(tt: u64, n: usize, dec: Dec) -> BE {
     if n <= 3 {
         return bool_expr_uncached(tt, n, false, None);
     }
-    bool_expr_cached(tt, n, true, dec)
+    with_cache(dec, |c| bool_expr_cached(tt, n, true, dec, c))
 }
 
 type Cache = crate::eval::FastMap<(u64, usize, bool), BE>;
 
+type Shared = std::rc::Rc<RefCell<Cache>>;
+
 thread_local! {
     /// One cache per value of `Dec` met on this thread.
-    static CACHE: std::cell::RefCell<Vec<(Dec, Cache)>> = Default::default();
+    static CACHE: RefCell<Vec<(Dec, Shared)>> = Default::default();
 }
 
-fn bool_expr_cache<R>(f: impl FnOnce(&mut Vec<(Dec, Cache)>) -> R) -> R {
-    CACHE.with(|c| f(&mut c.borrow_mut()))
+/// Runs `f` with the cache of `dec`, found once per search rather than per lookup.
+fn with_cache<R>(dec: Dec, f: impl FnOnce(&RefCell<Cache>) -> R) -> R {
+    let c = CACHE.with(|v| {
+        let mut v = v.borrow_mut();
+        match v.iter().find(|(d, _)| *d == dec) {
+            Some((_, c)) => c.clone(),
+            None => {
+                let c = Shared::default();
+                v.push((dec, c.clone()));
+                c
+            }
+        }
+    });
+    f(&c)
 }
 
 /// `bool_expr_canon`; `top` is false for the tables its own search builds from, which
 /// `decompose` splits without filling free points (they come back many times, and that
 /// search costs more than it gains there).
-fn bool_expr_cached(tt: u64, n: usize, top: bool, dec: Dec) -> BE {
+fn bool_expr_cached(tt: u64, n: usize, top: bool, dec: Dec, cache: &RefCell<Cache>) -> BE {
     if n <= 3 {
         return bool_expr_uncached(tt, n, false, None);
     }
-    let known = bool_expr_cache(|c| c.iter().find(|(d, _)| *d == dec).and_then(|(_, m)| m.get(&(tt, n, top)).cloned()));
-    if let Some(r) = known {
-        return r;
+    if let Some(r) = cache.borrow().get(&(tt, n, top)) {
+        return r.clone();
     }
-    let r = bool_expr_uncached(tt, n, top, Some(dec));
-    bool_expr_cache(|c| {
-        let i = c.iter().position(|(d, _)| *d == dec).unwrap_or_else(|| {
-            c.push((dec, Cache::default()));
-            c.len() - 1
-        });
-        c[i].1.insert((tt, n, top), r.clone());
-    });
+    let r = bool_expr_uncached(tt, n, top, Some((dec, cache)));
+    cache.borrow_mut().insert((tt, n, top), r.clone());
     r
 }
 
 /// Whether the table `tt` over `n > 3` variables is cached under `dec`.
 #[cfg(test)]
 pub(super) fn bool_expr_cached_now(tt: u64, n: usize, dec: Dec) -> bool {
-    bool_expr_cache(|c| c.iter().any(|(d, m)| *d == dec && m.contains_key(&(tt, n, true))))
+    CACHE.with(|v| v.borrow().iter().any(|(d, m)| *d == dec && m.borrow().contains_key(&(tt, n, true))))
 }
 
 /// `dec` is `None` only for `n <= 3`, which looks the table up.
-fn bool_expr_uncached(tt: u64, n: usize, top: bool, dec: Option<Dec>) -> BE {
+fn bool_expr_uncached(tt: u64, n: usize, top: bool, dec: Option<(Dec, &RefCell<Cache>)>) -> BE {
     let pts = 1usize << n;
     if tt == 0 {
         return BE::Zero;
@@ -145,7 +153,7 @@ fn bool_expr_uncached(tt: u64, n: usize, top: bool, dec: Option<Dec>) -> BE {
         let (c, b) = bool_table(n)[tt as usize].as_ref().expect("non-constant table");
         return BE::E(*c, b.clone());
     }
-    let dec = dec.expect("read for more than 3 variables");
+    let (dec, cache) = dec.expect("read for more than 3 variables");
     let not = |b: B| B::Not(Arc::new(b));
     let bin = |op, x: B, y: B| B::Bin(op, Arc::new(x), Arc::new(y));
     let mut best: Option<(usize, B)> = None;
@@ -160,7 +168,7 @@ fn bool_expr_uncached(tt: u64, n: usize, top: bool, dec: Option<Dec>) -> BE {
         }
         let x = B::V(i);
         let sub_full = table_full(n - 1);
-        let inner = |t: u64| bool_expr_cached(t, n - 1, false, dec);
+        let inner = |t: u64| bool_expr_cached(t, n - 1, false, dec, cache);
         let cost = match (inner(f0), inner(f1)) {
             (BE::Zero, BE::Ones) => 1,
             (BE::Ones, BE::Zero) => 2,
@@ -204,7 +212,7 @@ fn bool_expr_uncached(tt: u64, n: usize, top: bool, dec: Option<Dec>) -> BE {
         }
     }
     let bound = best.as_ref().map_or(usize::MAX, |b| b.0);
-    if let Some(cand) = if n <= dec.max_vars { decompose(tt, n, bound, top, dec) } else { None } {
+    if let Some(cand) = if n <= dec.max_vars { decompose_in(tt, n, bound, top, dec, cache) } else { None } {
         best = Some(cand);
     }
     let (c, b) = best.unwrap();
@@ -220,6 +228,10 @@ fn bool_expr_uncached(tt: u64, n: usize, top: bool, dec: Option<Dec>) -> BE {
 /// alone set either way (`(e | (f & c)) & (c ^ e ^ m)`), and for `^` both sides with a
 /// function of `A ∩ B` (at most `decompose_xor_max_shared` variables) XORed in.
 pub(super) fn decompose(tt: u64, n: usize, bound: usize, free_points: bool, dec: Dec) -> Option<(usize, B)> {
+    with_cache(dec, |c| decompose_in(tt, n, bound, free_points, dec, c))
+}
+
+fn decompose_in(tt: u64, n: usize, bound: usize, free_points: bool, dec: Dec, cache: &RefCell<Cache>) -> Option<(usize, B)> {
     let full_vars = (1usize << n) - 1;
     let full = table_full(n);
     // Table with variable `i` forced to `v`, still over all `n` variables.
@@ -244,7 +256,7 @@ pub(super) fn decompose(tt: u64, n: usize, bound: usize, free_points: bool, dec:
                 break;
             }
         }
-        match bool_expr_cached(st, keep.count_ones() as usize, false, dec) {
+        match bool_expr_cached(st, keep.count_ones() as usize, false, dec, cache) {
             BE::E(c, b) => Some((c, b)),
             _ => None,
         }
