@@ -47,7 +47,7 @@ fn number_pipelines_and_explicit_inputs() {
     assert_eq!(op_of(&gt).map(|(o, a)| (o.to_string(), a.to_vec())), Some((">".to_string(), vec![unshift_size.clone(), Pipe::Lit(Lit::Word(3))])), "a pipeline that ends in a number is a sequence");
     let Pipe::Seq(main_g) = parse("g = id | (main g)").unwrap() else { panic!() };
     let main_g = &main_g[1];
-    assert_eq!(parse("g = id | (if (else 0 (mixed (main g))) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Value), Arc::new(Pipe::id())), Pipe::app("if", vec![Pipe::app("else", vec![Pipe::Lit(Lit::Word(0)), Pipe::app("mixed", vec![main_g.clone()])]), Pipe::id(), Pipe::id()])]), "the written last parameter follows the other arguments");
+    assert_eq!(parse("g = id | (if (else 0 (mixed (main g))) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Value), Arc::new(Pipe::id()), Default::default()), Pipe::app("if", vec![Pipe::app("else", vec![Pipe::Lit(Lit::Word(0)), Pipe::app("mixed", vec![main_g.clone()])]), Pipe::id(), Pipe::id()])]), "the written last parameter follows the other arguments");
     assert_eq!(cond("(mixed (unshift))"), Pipe::app("mixed", vec![Pipe::app("unshift", vec![])]));
     assert_eq!(cond("(else 0 (size main))"), Pipe::app("else", vec![Pipe::Lit(Lit::Word(0)), Pipe::app("size", vec![main])]), "main alone where a term is wanted is main of the previous step's output");
     for s in ["(if (((lowbits lowbits_lims) | main | size | (else 0)) > 3) id id)", "g = id | (if (else 0 (mixed (main g))) id id)", "g = id | (if ((else 0 ((main g) | mixed)) + (minimal minimal_lims g) + (else 0 (size (list.index 1 g)))) id id)", "(if (rewrite | (minimal minimal_lims)) id id)", "g = id | (if (same (main g) main) id id)", "(if (else 0 (size main)) id id)", "main | (prepass id)"] {
@@ -223,16 +223,16 @@ fn a_slash_between_names_divides() {
 #[test]
 fn list_assignments() {
     crate::passes::mba_names();
-    let bind = |n: &str, p: &str| Pipe::Bind(Slot::Local(n.into(), Holds::Value), Arc::new(parse(p).unwrap()));
+    let bind = |n: &str, p: &str| Pipe::Bind(Slot::Local(n.into(), Holds::Value), Arc::new(parse(p).unwrap()), Default::default());
     assert_eq!(parse("t = ((lowbits lowbits_lims) | unshift)").unwrap(), bind("t", "(lowbits lowbits_lims) | unshift"));
     assert_eq!(parse("t = rewrite | unshift").unwrap(), Pipe::Seq(vec![bind("t", "rewrite"), parse("unshift").unwrap()]));
-    assert_eq!(parse("t = u | rewrite").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("t".into(), Holds::Value), Arc::new(list("u".into()))), parse("rewrite").unwrap()]), "t = u binds u's list");
+    assert_eq!(parse("t = u | rewrite").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("t".into(), Holds::Value), Arc::new(list("u".into())), Default::default()), parse("rewrite").unwrap()]), "t = u binds u's list");
     assert_eq!(show(&parse("(u = id) | t = (u | unshift)").unwrap()), "u = id | t = (u | unshift)");
     assert_eq!(parse("t = unshift").unwrap(), bind("t", "unshift"), "unshift after a list variable is the pass");
     assert_eq!(parse("t = (use_relate = 0 | rewrite)").unwrap(), bind("t", "use_relate = 0 | rewrite"));
     assert_eq!(parse("t = (best 1 id rewrite)").unwrap(), bind("t", "(best 1 id rewrite)"));
-    assert!(matches!(parse("keep = keep + 1").unwrap(), Pipe::Bind(Slot::Global(_), _)), "a variable that holds a number takes an expression");
-    assert!(matches!(parse("use_relate = (size > 3)").unwrap(), Pipe::Bind(Slot::Global(_), _)));
+    assert!(matches!(parse("keep = keep + 1").unwrap(), Pipe::Bind(Slot::Global(_), _, _)), "a variable that holds a number takes an expression");
+    assert!(matches!(parse("use_relate = (size > 3)").unwrap(), Pipe::Bind(Slot::Global(_), _, _)));
     for s in ["t = ((lowbits lowbits_lims) | unshift) | (t | rewrite)", "t = rewrite | unshift", "(if mixed (t = rewrite) id) | u = (v = t) | (filter (same (main u)))", "t = u | rewrite"] {
         assert_eq!(show(&parse(s).unwrap()), s, "{s}");
         assert_eq!(parse(&show(&parse(s).unwrap())).unwrap(), parse(s).unwrap(), "{s}");
@@ -254,8 +254,8 @@ fn nested_assignments_parse_once() {
         let p = parse(s).unwrap();
         assert_eq!(parse(&show(&p)).unwrap(), p, "{s}");
     }
-    assert!(matches!(parse(&number).unwrap(), Pipe::Bind(Slot::Global(_), _)));
-    assert!(matches!(parse(&list).unwrap(), Pipe::Bind(Slot::Local(_, Holds::Value), _)));
+    assert!(matches!(parse(&number).unwrap(), Pipe::Bind(Slot::Global(_), _, _)));
+    assert!(matches!(parse(&list).unwrap(), Pipe::Bind(Slot::Local(_, Holds::Value), _, _)));
     assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
     for (s, msg) in [("keep = (((lowbits lowbits_lims) | size) + 1)", ""), ("t = (((lowbits lowbits_lims) | unshift) | (tfunc tfunc_lims))", ""), ("t = (((lowbits lowbits_lims) | size) | (tfunc tfunc_lims))", "tfunc takes t:term; here it gets a num"), ("t = (u)", "unknown name u")] {
         match parse(s) {
@@ -286,12 +286,12 @@ fn every_variable_binds_with_one_node() {
     crate::passes::mba_names();
     let p = parse("keep = 2 | n = (size * 2) | t = rewrite | f:term->num = (size <= n) | (filter f) | (repeat n t)").unwrap();
     let Pipe::Seq(steps) = &p else { panic!("{p:?}") };
-    let slots: Vec<&Slot> = steps[..4].iter().map(|s| if let Pipe::Bind(x, _) = s { x } else { panic!("{s:?}") }).collect();
+    let slots: Vec<&Slot> = steps[..4].iter().map(|s| if let Pipe::Bind(x, _, _) = s { x } else { panic!("{s:?}") }).collect();
     assert_eq!(slots[0], &Slot::Global(var_index("keep").unwrap()));
     assert_eq!(slots[1], &Slot::Local("n".into(), Holds::Value));
     assert_eq!(slots[2], &Slot::Local("t".into(), Holds::Value));
-    assert_eq!(slots[3], &Slot::Local("f".into(), Holds::Fn(Ty::parse("term->num").unwrap())));
+    assert_eq!(slots[3], &Slot::Local("f".into(), Holds::Fn(Ty::parse("term->num").unwrap(), Default::default())));
     let Pipe::App(_, filter) = &steps[4] else { panic!() };
-    assert_eq!(filter[0], Pipe::Var(Slot::Local("f".into(), Holds::Fn(Ty::parse("term->num").unwrap()))), "a read has the slot its binding has");
+    assert_eq!(filter[0], Pipe::Var(Slot::Local("f".into(), Holds::Fn(Ty::parse("term->num").unwrap(), Default::default()))), "a read has the slot its binding has");
     assert_eq!(show(&p), "keep = 2 | n = size * 2 | t = rewrite | f:term->num = size <= n | (filter f) | (repeat n t)");
 }

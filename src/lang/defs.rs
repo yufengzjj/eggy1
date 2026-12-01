@@ -1028,12 +1028,12 @@ pub(crate) fn instance(def: &Def, own: &Arc<Pipe>, args: &[Pipe]) -> Result<Arc<
     if let Some(g) = &def.input {
         let n = fresh(g);
         s.owned.push((g.clone(), n.clone()));
-        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(Pipe::id())));
+        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(Pipe::id()), Default::default()));
     }
     for (i, p) in def.params.iter().enumerate().take(args.len()).filter(|(_, p)| !matches!(p.ty, Ty::Fn(..))) {
         let n = fresh(&p.name);
         s.owned.push((p.name.clone(), n.clone()));
-        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(Pipe::Var(Slot::Param(i, p.name.clone(), Default::default())))));
+        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(Pipe::Var(Slot::Param(i, p.name.clone(), Default::default()))), Default::default()));
     }
     let body = s.pipe(own)?;
     Ok(Arc::new(match body {
@@ -1084,8 +1084,8 @@ impl<'s> Subst<'s> {
             Pipe::Seq(ps) => ps.iter().any(one),
             Pipe::Tuple(ps) => ps.iter().any(|(q, _)| one(q)),
             Pipe::Unpack(slots, q) => slots.iter().any(|x| matches!(x, Slot::Local(n, Holds::Value) if self.renamed(n).is_some())) || one(q),
-            Pipe::Bind(Slot::Local(n, Holds::Value), q) => self.renamed(n).is_some() || one(q),
-            Pipe::Index(q, _) | Pipe::Bind(_, q) | Pipe::FnValue(q) => one(q),
+            Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => self.renamed(n).is_some() || one(q),
+            Pipe::Index(q, _) | Pipe::Bind(_, q, _) | Pipe::FnValue(q) => one(q),
             Pipe::Apply(a) => match &a.head {
                 super::ast::Head::Call { call, written, .. } => one(call) || one(written),
                 super::ast::Head::Value(h, args) => one(h) || args.iter().any(|(q, _)| one(q)),
@@ -1136,8 +1136,8 @@ impl<'s> Subst<'s> {
                 });
                 Pipe::Unpack(slots.collect(), Arc::new(self.pipe(q)?))
             }
-            Pipe::Bind(Slot::Local(n, Holds::Value), q) => Pipe::Bind(Slot::Local(self.name(n), Holds::Value), Arc::new(self.pipe(q)?)),
-            Pipe::Bind(x, q) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?)),
+            Pipe::Bind(Slot::Local(n, Holds::Value), q, c) => Pipe::Bind(Slot::Local(self.name(n), Holds::Value), Arc::new(self.pipe(q)?), *c),
+            Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?), *c),
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
             Pipe::Choice(c) => match c.pick().filter(|_| !self.fresh) {
                 Some(k) => self.pipe(c.reading(k)?)?,
@@ -1238,7 +1238,7 @@ impl Settled<'_> {
             Pipe::Tuple(ps) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into()),
             Pipe::Index(q, i) => Pipe::Index(Arc::new(self.pipe(q)?), *i),
             Pipe::Unpack(slots, q) => Pipe::Unpack(slots.clone(), Arc::new(self.pipe(q)?)),
-            Pipe::Bind(x, q) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?)),
+            Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?), *c),
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
             Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| self.pipe(q))?)),
             Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => p.clone(),
@@ -1294,7 +1294,7 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
     let own = &c.own;
     let types = c.checked().map(|(ts, ..)| ts);
     let ty = |i: usize| types.as_ref().and_then(|ts| ts.get(i).cloned()).unwrap_or_else(|| def.params[i].ty.clone());
-    let assigned = |i: usize| std::iter::once(&**own).chain(args).any(|q| any(q, true, &mut |b| matches!(b, Pipe::Bind(Slot::Global(j), _) if *j == i)));
+    let assigned = |i: usize| std::iter::once(&**own).chain(args).any(|q| any(q, true, &mut |b| matches!(b, Pipe::Bind(Slot::Global(j), _, _) if *j == i)));
     let mut s = Subst { owned: Vec::new(), pipes: vec![None; args.len()], values: Vec::new(), runs: true, fresh: false };
     for (i, (p, a)) in def.params.iter().zip(args).enumerate() {
         match (ty(i), a) {
@@ -1385,7 +1385,7 @@ fn settled(a: &Pipe) -> bool {
 fn names(p: &Pipe, n: &str, reads: bool) -> bool {
     let named = |m: &String| m == n;
     any(p, true, &mut |q| match q {
-        Pipe::Bind(Slot::Local(m, _), _) | Pipe::Name(m) => named(m),
+        Pipe::Bind(Slot::Local(m, _), _, _) | Pipe::Name(m) => named(m),
         Pipe::Unpack(slots, _) => slots.iter().any(|x| matches!(x, Slot::Local(m, _) if named(m))),
         Pipe::Var(Slot::Local(m, _)) => reads && named(m),
         _ => false,
@@ -1408,7 +1408,7 @@ pub(crate) fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> b
         }
         Pipe::Seq(ps) => any_of(ps.iter(), bodies, f),
         Pipe::Tuple(ps) => any_of(ps.iter().map(|(q, _)| q), bodies, f),
-        Pipe::Bind(_, q) | Pipe::Index(q, _) | Pipe::Unpack(_, q) | Pipe::FnValue(q) => any(q, bodies, f),
+        Pipe::Bind(_, q, _) | Pipe::Index(q, _) | Pipe::Unpack(_, q) | Pipe::FnValue(q) => any(q, bodies, f),
         Pipe::Apply(a) => match &a.head {
             super::ast::Head::Call { call, .. } => any(call, bodies, f),
             super::ast::Head::Value(h, args) => any_of(std::iter::once(h).chain(args.iter().map(|(q, _)| q)), bodies, f),

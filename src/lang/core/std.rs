@@ -195,10 +195,10 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
             }
             Ok(Value::Word(1))
         })),
-        ("num.(eq a?).==", Impl::native(|_, vs, y, env| Ok(Value::Word(match (&vs[0], y.get()) {
-            (Value::None, Value::None) => true,
-            (Value::None, _) | (_, Value::None) => false,
-            (x, y) => env.where_dicts()[0].eq(env, x, y)?,
+        ("num.(eq a?).==", Impl::native(|_, vs, y, env| Ok(Value::Word(match (vs[0].as_some(), y.get().as_some()) {
+            (None, None) => true,
+            (Some(x), Some(y)) => env.where_dicts()[0].eq(env, x, y)?,
+            _ => false,
         } as u64)))),
         ("num.(ord num).<", op(Operator::Less)),
         ("num.(ord text).<", Impl::native(|_, vs, y, _| Ok(Value::Word(match (&vs[0], y.get()) {
@@ -223,9 +223,9 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
             let shown = x.get().elems().iter().map(|v| d.show(env, v)).collect::<Result<Vec<_>, _>>()?;
             Ok(Value::Str(format!("[{}]", shown.join(", ")).into()))
         })),
-        ("io.(show a?).show", Impl::native(|_, _, x, env| Ok(Value::Str(match x.get() {
-            Value::None => "none".into(),
-            v => env.where_dicts()[0].show(env, v)?.into(),
+        ("io.(show a?).show", Impl::unstructural(|_, _, x, env| Ok(Value::Str(match x.get().as_some() {
+            None => "none".into(),
+            Some(v) => env.where_dicts()[0].show(env, v)?.into(),
         })))),
         ("io.assert", Impl::owned(assert)),
         ("io.print", Impl::owned(print)),
@@ -234,14 +234,11 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
             run_arg(a, i, x, env)
         })),
         ("pipe.id", Impl::owned(|_, _, x, _| Ok(x))),
-        ("pipe.same", Impl::native(|_, vs, x, env| Ok(Value::Word(match &vs[0] {
-            Value::None => false,
-            r => env.where_dicts()[0].eq(env, r, x.get())?,
+        ("pipe.same", Impl::native(|_, vs, x, env| Ok(Value::Word(match (vs[0].as_some(), x.get().as_some()) {
+            (Some(r), Some(x)) => env.where_dicts()[0].eq(env, r, x)?,
+            _ => false,
         } as u64)))),
-        ("pipe.else", Impl::owned(|_, vs, x, _| match x {
-            Value::None => Ok(vs[0].clone()),
-            x => Ok(x),
-        })),
+        ("pipe.else", Impl::owned(|_, vs, x, _| Ok(x.into_some().unwrap_or_else(|| vs[0].clone())))),
         ("list.filter", Impl::owned(|a, _, l, env| Ok(Value::List(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
         ("list.empty", Impl::of(Vec::<Value>::new)),
         ("list.distinct", Impl::owned(|_, _, l, env| {

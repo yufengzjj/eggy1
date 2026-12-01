@@ -904,7 +904,7 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
         let of = if module.is_empty() { format!("{head_text} (the language)") } else { format!("{head_text} ({module})") };
         return Err(format!("{shown} is written in module {own}; an impl is written in the module of {} ({}) or of {of}", tr.shown(), tr.module));
     }
-    if let Some(o) = super::names::with(|s| s.impls.iter().find(|i| i.tr == tr && super::flow::unifiable(&i.head, &head)).cloned()) {
+    if let Some(o) = super::names::with(|s| s.impls.iter().find(|i| i.tr == tr && super::flow::same_heads(&i.head, &head)).cloned()) {
         return Err(format!("{} {} is implemented in {} and in {own}: one impl for a type", tr.shown(), pattern(&head), o.module));
     }
     let seq = next_seq();
@@ -1023,7 +1023,7 @@ pub(crate) fn derive(w: &str, alias: &str, head: &Ty, letters: &[char], tags: Ve
     if tr.core.is_none() {
         return Err(format!("@derive takes eq, ord or show; found {w}: write (impl ({w} {alias}) ...)"));
     }
-    if let Some(o) = super::names::with(|s| s.impls.iter().find(|i| i.tr == tr && super::flow::unifiable(&i.head, head)).cloned()) {
+    if let Some(o) = super::names::with(|s| s.impls.iter().find(|i| i.tr == tr && super::flow::same_heads(&i.head, head)).cloned()) {
         return match o.derived {
             true => Ok(None),
             false => Err(format!("{} {} is implemented in {} and by @derive in {}: one impl for a type", tr.shown(), pattern(head), o.module, super::names::own())),

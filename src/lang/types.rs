@@ -159,7 +159,7 @@ pub enum Ty {
     Foreign(Elem, Arc<[Ty]>),
     /// `[X]`: a list of values of one type.
     List(Arc<Ty>),
-    /// `X?`: a value of `X` or none; never itself `Y?`.
+    /// `X?`: a value of `X` or none, a value of the sum `<none | some: X>`.
     Opt(Arc<Ty>),
     /// A type variable: in a declaration, the letters by first appearance (`a` is 0); while a
     /// pipeline is checked, a variable of the inference (`infer::Infer`).
@@ -221,6 +221,14 @@ impl Sum {
         self.tags.iter().find(|(t, _)| &**t == n).map(|(_, t)| t.as_ref())
     }
 
+    /// The type `some` carries where the sum is `<none | some: X>`, the structure of `X?`.
+    pub fn opt_of(&self) -> Option<&Ty> {
+        match &self.tags[..] {
+            [(n, None), (s, Some(t))] if &**n == "none" && &**s == "some" => Some(t),
+            _ => None,
+        }
+    }
+
     /// Whether `o` has the same tags, each carrying a value or not alike.
     pub fn same_tags(&self, o: &Sum) -> bool {
         self.tags.len() == o.tags.len() && self.tags.iter().zip(o.tags.iter()).all(|(a, b)| a.0 == b.0 && a.1.is_some() == b.1.is_some())
@@ -243,12 +251,9 @@ impl Ty {
         Ty::List(Arc::new(t))
     }
 
-    /// `t?`; `t` itself where it is one already.
+    /// `t?`.
     pub fn opt(t: Ty) -> Ty {
-        match t {
-            t @ Ty::Opt(_) => t,
-            t => Ty::Opt(Arc::new(t)),
-        }
+        Ty::Opt(Arc::new(t))
     }
 
     pub fn func(a: Ty, b: Ty) -> Ty {
@@ -266,6 +271,15 @@ impl Ty {
 
     pub fn is_opt(&self) -> bool {
         matches!(self, Ty::Opt(_))
+    }
+
+    /// Whether it is `X?` or a sum of its structure `<none | some: X>`, which is the same type.
+    pub fn is_opt_like(&self) -> bool {
+        match self {
+            Ty::Opt(_) => true,
+            Ty::Sum(s) => s.opt_of().is_some(),
+            _ => false,
+        }
     }
 
     /// Whether it is a value one element stands for: a foreign value, `X?`, or a variable.
@@ -629,10 +643,7 @@ impl<'s> TypeReader<'s, '_> {
         let (mut t, mut closed) = self.atom()?;
         while self.peek() == Some('?') {
             self.at += 1;
-            if matches!(t, Ty::Opt(_)) {
-                return Err(format!("{t}? is written {t}, in {}", self.s));
-            }
-            t = Ty::opt(t);
+            t = Ty::Opt(Arc::new(t));
             closed = false;
         }
         Ok((t, closed))
@@ -1081,10 +1092,13 @@ mod tests {
         assert_eq!(returned.params_of(), (vec![&num], &Ty::parse("num->num").unwrap()));
         assert_eq!(Ty::function(&[num], Ty::parse("num->num").unwrap()), returned);
         assert!(Ty::parse("[term]->[term]").unwrap().is_pipe() && Ty::parse("pipe").is_err() );
-        for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num text term counter proof_lims tfunc_lims "), ("any", "unknown type any"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("term??", "term?? is written term?"), ("(num, [term]", "unknown type (num, [term]"), ("(num, int)", "unknown type int")] {
+        for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num text term counter proof_lims tfunc_lims "), ("any", "unknown type any"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("(num, [term]", "unknown type (num, [term]"), ("(num, int)", "unknown type int")] {
             let e = Ty::parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");
         }
+        assert_eq!(Ty::parse("term??").unwrap(), Ty::Opt(Arc::new(Ty::parse("term?").unwrap())), "X?? is a type of its own");
+        assert_ne!(Ty::parse("term??").unwrap(), Ty::parse("term?").unwrap());
+        assert_eq!(Ty::parse("term??").unwrap().to_string(), "term??");
         assert_eq!(Ty::parse("<a | b: num>").unwrap(), Ty::parse("<b: num | a>").unwrap());
         assert_ne!(Ty::parse("<a | b: num>").unwrap(), Ty::parse("<a | b: text>").unwrap());
         for (bad, msg) in [("<>", "a sum has one or more tags: <>"), ("<a | a>", "tag a appears twice in <a | a>"), ("<a | b", "unknown type <a | b")] {

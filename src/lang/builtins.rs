@@ -407,7 +407,7 @@ pub(crate) fn constant(b: &'static Builtin) -> Option<Lit> {
         .get_or_init(|| {
             let literal = |t: &Ty| matches!(t, Ty::Foreign(e, _) if super::types::Literal::of(e.ty().carrier).and_then(super::types::Literal::ty) == Some(t));
             match &b.imp {
-                Impl::Native(f) if literal(&s.result) => alone(f, Value::None).ok().and_then(|v| Lit::of(v).ok()),
+                Impl::Native(f) if literal(&s.result) => alone(f, Value::Nothing).ok().and_then(|v| Lit::of(v).ok()),
                 _ => None,
             }
         })
@@ -451,14 +451,14 @@ pub(crate) fn word_of(v: &Value) -> u64 {
 }
 
 /// The value `v` as the implementations of `show` that are structural write it: a word in
-/// decimal, a text as it is, a list as `[a, b, ...]`, an element as its type shows it, none as
-/// `none`, a tuple as `(a, b, ...)`, a value of a sum as its tag or `(TAG VALUE)`.
+/// decimal, a text as it is, a list as `[a, b, ...]`, an element as its type shows it, a tuple
+/// as `(a, b, ...)`, a value of a sum as its tag or `(TAG VALUE)`.
 pub(crate) fn shown(v: &Value) -> String {
     match v {
         Value::Word(n) => n.to_string(),
         Value::List(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
         Value::Foreign(o) => o.show(),
-        Value::None => "none".into(),
+        Value::Nothing => unreachable!("no value is shown"),
         Value::Str(t) => t.to_string(),
         Value::Fn(_) => unreachable!("a function value has no show"),
         Value::Tuple(vs) => format!("({})", vs.iter().map(shown).collect::<Vec<_>>().join(", ")),

@@ -59,7 +59,7 @@ impl Compiled {
         if defined.is_empty() {
             return Vec::new();
         }
-        let mut text: Vec<String> = self.program.iter().map(|t| if let Pipe::Bind(Slot::Global(_), v) = &t.pipe { show(v) } else { show(&t.pipe) }).collect();
+        let mut text: Vec<String> = self.program.iter().map(|t| if let Pipe::Bind(Slot::Global(_), v, _) = &t.pipe { show(v) } else { show(&t.pipe) }).collect();
         text.extend(self.defs.iter().map(|d| show_def(d)));
         let words: std::collections::HashSet<&str> = text.iter().flat_map(|t| t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))).collect();
         defined.into_iter().map(|i| var(i).shown()).filter(|n| !words.contains(n.as_str())).collect()

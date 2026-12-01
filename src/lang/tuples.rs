@@ -152,7 +152,7 @@ impl<'a> Elab<'a> {
             Node::Name(n) if alone && self.tuple_var(n).is_some() => self.tuple_term(x, want)?,
             Node::Name(n) if alone && self.param(n).is_none() && self.fn_var(n).is_some() => {
                 let f = self.fn_read(n.to_string());
-                let Pipe::Var(Slot::Local(_, Holds::Fn(t))) = &f else { unreachable!("a function variable read") };
+                let Pipe::Var(Slot::Local(_, Holds::Fn(t, _))) = &f else { unreachable!("a function variable read") };
                 let t = t.clone();
                 (f, t)
             }
@@ -251,11 +251,11 @@ impl<'a> Elab<'a> {
             let holds = match t {
                 None => Holds::Value,
                 Some(t) => match Ty::parse(t) {
-                    Ok(ty) if ty.is_function() => Holds::Fn(ty),
+                    Ok(ty) if ty.is_function() => Holds::Fn(ty, Default::default()),
                     _ => return Err(format!("{n}:{t} in {lhs} = ...: a name there takes a type where it holds a function value, as in (h:term->num, k) = ...")),
                 },
             };
-            let kind = if matches!(holds, Holds::Fn(_)) { "function" } else { "value" };
+            let kind = if matches!(holds, Holds::Fn(..)) { "function" } else { "value" };
             if let Some(k) = self.local_kind(n).filter(|k| *k != kind) {
                 return Err(format!("{n} is a {k} variable, so it cannot hold position {i} of {}", show_tuple_input(&e)));
             }
@@ -265,7 +265,7 @@ impl<'a> Elab<'a> {
             self.local_name(n)?;
             match &holds {
                 Holds::Value if !self.value_var(n) => self.values.push(n.to_string()),
-                Holds::Fn(t) => self.fns.push((n.to_string(), t.clone())),
+                Holds::Fn(t, _) => self.fns.push((n.to_string(), t.clone())),
                 _ => {}
             }
             slots.push(Slot::Local(n.to_string(), holds));
@@ -328,7 +328,7 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
         ),
         Pipe::Seq(ps) => Pipe::Seq(all(ps)),
         Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args), args.cell)),
-        Pipe::Bind(x, q) => Pipe::Bind(x.clone(), Arc::new(fill(q, params))),
+        Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(fill(q, params)), *c),
         Pipe::Index(q, i) => Pipe::Index(Arc::new(fill(q, params)), *i),
         Pipe::Unpack(x, q) => Pipe::Unpack(x.clone(), Arc::new(fill(q, params))),
         Pipe::FnValue(q) => Pipe::FnValue(Arc::new(fill(q, params))),

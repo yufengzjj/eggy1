@@ -83,6 +83,7 @@ impl Program {
     pub fn finish(self) -> Result<(Compiled, Vec<String>), String> {
         let Program { mut passes, state: lets, .. } = self;
         passes.shows = Default::default();
+        passes.value_ty = Default::default();
         let uses = parsing(&mut passes.globals.clone(), || passes.uses());
         parsing(&mut passes.globals.clone(), || passes.check_uses(&uses))?;
         let unused = lets.defined.iter().filter(|(head, _)| !lets.used.iter().any(|n| head.split(' ').next().is_some_and(|h| h == n || h == split(n).1)));
@@ -478,7 +479,7 @@ impl Compiled {
             self.defines.push(self.program.len());
         }
         let pipe = parse_assign_on(name, val, defs, top, used)?;
-        let Pipe::Bind(Slot::Global(i), e) = &pipe else { unreachable!("a definition of a global variable") };
+        let Pipe::Bind(Slot::Global(i), e, _) = &pipe else { unreachable!("a definition of a global variable") };
         if let Some(t) = super::flow::defined_type(&top.types, top.input.as_ref().unwrap_or(&Ty::Nothing), &pipe)? {
             if t.has_vars() || !t.is_value() && !matches!(t, Ty::Tuple(_)) {
                 return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));

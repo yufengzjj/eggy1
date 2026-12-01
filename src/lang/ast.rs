@@ -32,7 +32,9 @@ pub enum Pipe {
     /// to the value the right side gives, a value variable to the value the right side gives
     /// as a scope of its own, in the run's table, a function variable to the right side as a
     /// closure over the values of the variables it reads (`crate::lang::eval::Closure`).
-    Bind(Slot, std::sync::Arc<Pipe>),
+    /// The cell holds how the value bound is made the one the variable holds (`Feed::Whole`,
+    /// `Feed::Pure`); for a function variable, how its result is made the one its type gives.
+    Bind(Slot, std::sync::Arc<Pipe>, Cell),
     /// A function, built-in or `def`, written alone where it is not applied: in an `any`
     /// argument (`print`) where it lacks other arguments or the step has no input, or a
     /// function without a result with no input.
@@ -209,33 +211,79 @@ impl Apply {
 }
 
 /// How a value given to a function is fed to its input, as the check decides it from the
-/// types (`docs/list-design.md` 2.4); also how a pipeline argument's result is made the list
-/// its parameter takes (`Whole`, `Single`, `SingleOpt`).
+/// types (`docs/lang/evaluation.md` 3); also how a result or an argument is made the value its
+/// parameter takes (`Whole`, `Pure`, `Single`, `SingleOpt` and theirs with `Pure`). A `...Pure`
+/// feed makes each value it hands on (the value, each element, the element of the list) the
+/// `some` of it first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feed {
     /// As it is.
     Whole,
     /// Each element of a list, the results a list.
     Map,
-    /// Each element of a list, the results that are not none a list.
+    /// Each element of a list, the values of the results that are not none a list.
     MapSome,
     /// Each element of a list, the result lists joined.
     Concat,
-    /// The value of an `X?` when there is one; none stays none.
-    Opt,
+    /// The value of an `X?` when there is one, the result an `X?` itself; none stays none.
+    OptBind,
+    /// The value of an `X?` when there is one, the result made the `some` of it; none stays none.
+    OptMap,
     /// The value of an `X?` when there is one, giving a list; none is the empty list.
     OptList,
     /// The list of the value alone.
     Single,
     /// The list of the value of an `X?` alone; none is the empty list.
     SingleOpt,
+    Pure,
+    MapPure,
+    MapSomePure,
+    ConcatPure,
+    SinglePure,
+    SingleOptPure,
 }
 
 impl Feed {
-    const ALL: [Feed; 8] = [Feed::Whole, Feed::Map, Feed::MapSome, Feed::Concat, Feed::Opt, Feed::OptList, Feed::Single, Feed::SingleOpt];
+    const ALL: [Feed; 15] = [Feed::Whole, Feed::Map, Feed::MapSome, Feed::Concat, Feed::OptBind, Feed::OptMap, Feed::OptList, Feed::Single, Feed::SingleOpt, Feed::Pure, Feed::MapPure, Feed::MapSomePure, Feed::ConcatPure, Feed::SinglePure, Feed::SingleOptPure];
 
     fn of(bits: u64) -> Feed {
-        Feed::ALL[(bits & 7) as usize]
+        Feed::ALL[(bits & 15) as usize]
+    }
+
+    /// This feed with each value it hands on made the `some` of it.
+    pub fn pure(self) -> Feed {
+        match self {
+            Feed::Whole => Feed::Pure,
+            Feed::Map => Feed::MapPure,
+            Feed::MapSome => Feed::MapSomePure,
+            Feed::Concat => Feed::ConcatPure,
+            Feed::Single => Feed::SinglePure,
+            Feed::SingleOpt => Feed::SingleOptPure,
+            f => unreachable!("{f:?} hands on the value of an X?, which no X? takes"),
+        }
+    }
+
+    /// This feed without `pure`, and whether it has it.
+    pub fn base(self) -> (Feed, bool) {
+        match self {
+            Feed::Pure => (Feed::Whole, true),
+            Feed::MapPure => (Feed::Map, true),
+            Feed::MapSomePure => (Feed::MapSome, true),
+            Feed::ConcatPure => (Feed::Concat, true),
+            Feed::SinglePure => (Feed::Single, true),
+            Feed::SingleOptPure => (Feed::SingleOpt, true),
+            f => (f, false),
+        }
+    }
+
+    /// Whether it feeds each element of a list.
+    pub fn maps(self) -> bool {
+        matches!(self.base().0, Feed::Map | Feed::MapSome | Feed::Concat)
+    }
+
+    /// Whether it makes the list of the value (`Single`, `SingleOpt` and theirs with `pure`).
+    pub fn lists(self) -> bool {
+        matches!(self.base().0, Feed::Single | Feed::SingleOpt)
     }
 }
 
@@ -249,6 +297,7 @@ pub struct CellData {
     bits: std::sync::atomic::AtomicU64,
     dicts: std::sync::atomic::AtomicPtr<CallDicts>,
     fast: std::sync::atomic::AtomicU8,
+    skip: std::sync::atomic::AtomicU8,
 }
 
 /// How a call of a method runs where the implementation the check found for it needs no steps of
@@ -271,8 +320,9 @@ pub struct CallDicts {
     pub built: Option<std::sync::Arc<[super::traits::Dict]>>,
 }
 
-/// The arguments whose result conversion a cell holds; past them a result is taken as it is.
-const WRAPPED: usize = 20;
+/// The arguments whose result conversion a cell holds, 4 bits each after the feed's 4; the
+/// check reports a conversion past them (`Cell::set_wrap`).
+pub const WRAPPED: usize = 15;
 
 impl Cell {
     pub fn new() -> Cell {
@@ -283,7 +333,7 @@ impl Cell {
         FREE.with(|f| {
             let mut free = f.get();
             if free.is_empty() {
-                free = Box::leak((0..CHUNK).map(|_| CellData { bits: std::sync::atomic::AtomicU64::new(0), dicts: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()), fast: std::sync::atomic::AtomicU8::new(0) }).collect::<Box<[_]>>());
+                free = Box::leak((0..CHUNK).map(|_| CellData { bits: std::sync::atomic::AtomicU64::new(0), dicts: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()), fast: std::sync::atomic::AtomicU8::new(0), skip: std::sync::atomic::AtomicU8::new(0) }).collect::<Box<[_]>>());
             }
             let (c, rest) = free.split_first().unwrap();
             f.set(rest);
@@ -298,7 +348,7 @@ impl Cell {
 
     pub fn set_feed(self, f: Feed) {
         let v = self.0.bits.load(std::sync::atomic::Ordering::Relaxed);
-        self.0.bits.store(v & !7 | f as u64, std::sync::atomic::Ordering::Relaxed);
+        self.0.bits.store(v & !15 | f as u64, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The reading of a `Choice` the check picked; its cell holds no feed.
@@ -310,20 +360,24 @@ impl Cell {
         self.0.bits.store(k as u64 + 1, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// How the result of argument `i` is made the list its parameter takes.
+    /// How the result of argument `i` is made the value its parameter takes.
     #[inline]
     pub fn wrap(self, i: usize) -> Feed {
         match i < WRAPPED {
-            true => Feed::of(self.0.bits.load(std::sync::atomic::Ordering::Relaxed) >> (3 + 3 * i)),
+            true => Feed::of(self.0.bits.load(std::sync::atomic::Ordering::Relaxed) >> (4 + 4 * i)),
             false => Feed::Whole,
         }
     }
 
-    pub fn set_wrap(self, i: usize, f: Feed) {
-        if i < WRAPPED {
-            let v = self.0.bits.load(std::sync::atomic::Ordering::Relaxed);
-            self.0.bits.store(v & !(7 << (3 + 3 * i)) | (f as u64) << (3 + 3 * i), std::sync::atomic::Ordering::Relaxed);
+    /// Writes the conversion of argument `i`; false where it is past those a cell holds and is
+    /// not `Whole`.
+    pub fn set_wrap(self, i: usize, f: Feed) -> bool {
+        if i >= WRAPPED {
+            return f == Feed::Whole;
         }
+        let v = self.0.bits.load(std::sync::atomic::Ordering::Relaxed);
+        self.0.bits.store(v & !(15 << (4 + 4 * i)) | (f as u64) << (4 + 4 * i), std::sync::atomic::Ordering::Relaxed);
+        true
     }
 
     /// The dictionaries a call passes, one for each constraint of the function it calls.
@@ -367,6 +421,17 @@ impl Cell {
             Fast::Op(o) => 3 + o.code(),
         };
         self.0.fast.store(c, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How a call of a `@timed` function skipped past the time limit makes the value its last
+    /// parameter takes the value it gives (`Feed::Whole`, `Pure`, `Single`, `SingleOpt`).
+    #[inline]
+    pub fn skip(self) -> Feed {
+        Feed::of(self.0.skip.load(std::sync::atomic::Ordering::Relaxed) as u64)
+    }
+
+    pub fn set_skip(self, f: Feed) {
+        self.0.skip.store(f as u8, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Whether the dictionaries a call passes come from those of the run it is in.
@@ -512,7 +577,8 @@ pub enum Slot {
 pub enum Holds {
     /// The value its binding gives, of the type the check gives that binding.
     Value,
-    Fn(super::types::Ty),
+    /// A function value of the type; the cell of a read holds how it is fed its input.
+    Fn(super::types::Ty, Cell),
 }
 
 impl Holds {
@@ -520,7 +586,7 @@ impl Holds {
     pub fn what(&self) -> String {
         match self {
             Holds::Value => "a value".into(),
-            Holds::Fn(t) => format!("a function {t}"),
+            Holds::Fn(t, _) => format!("a function {t}"),
         }
     }
 }
@@ -584,7 +650,7 @@ impl Pipe {
 
     /// Whether this is a function value or a function variable: `print` writes its signature.
     pub fn is_function_value(&self) -> bool {
-        matches!(self, Pipe::Var(Slot::Local(_, Holds::Fn(_))) | Pipe::FnValue(_))
+        matches!(self, Pipe::Var(Slot::Local(_, Holds::Fn(..))) | Pipe::FnValue(_))
     }
 
     /// Whether this gives a term? (`(main r)`, `(index i r)`, `main`): steps whose last picks
@@ -605,7 +671,7 @@ impl Pipe {
 
     /// `x = e` for the global variable at `i`.
     pub fn assign(i: usize, e: Pipe) -> Pipe {
-        Pipe::Bind(Slot::Global(i), std::sync::Arc::new(e))
+        Pipe::Bind(Slot::Global(i), std::sync::Arc::new(e), Default::default())
     }
 }
 
@@ -630,7 +696,7 @@ impl Pipe {
                 }
             }
             Pipe::Seq(ps) => ps.iter().for_each(f),
-            Pipe::Bind(_, p) => f(p),
+            Pipe::Bind(_, p, _) => f(p),
             Pipe::Tuple(ps) => ps.iter().for_each(|(q, _)| f(q)),
             Pipe::Index(q, _) | Pipe::Unpack(_, q) => f(q),
             Pipe::Apply(a) => match &a.head {
@@ -785,7 +851,7 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
         p @ Pipe::Seq(_) if let Some(s) = input_written(p) => (s, 7),
         Pipe::Seq(ps) => match &ps[..] {
             [g, f] if let Some(r) = value_name(g)
-                && (matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.last.as_ref().is_some_and(|i| i.ty.is_list() || i.ty.is_element())) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_))))) =>
+                && (matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.last.as_ref().is_some_and(|i| i.ty.is_list() || i.ty.is_element())) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(..))))) =>
             {
                 let s = show_expr(f, 7);
                 let inner = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or(&s);
@@ -912,7 +978,7 @@ pub fn show(p: &Pipe) -> String {
             let names: Vec<String> = slots
                 .iter()
                 .map(|x| match x {
-                    Slot::Local(n, Holds::Fn(t)) => format!("{n}:{t}"),
+                    Slot::Local(n, Holds::Fn(t, _)) => format!("{n}:{t}"),
                     Slot::Local(n, _) => n.clone(),
                     x => format!("{x:?}"),
                 })
@@ -926,11 +992,11 @@ pub fn show(p: &Pipe) -> String {
         Pipe::Var(Slot::Param(_, n, _) | Slot::Local(n, _)) | Pipe::Name(n) => written(n).into(),
         Pipe::Var(Slot::Given(k)) => format!("#{k}"),
         Pipe::Lit(Lit::Str(t)) => quoted(t),
-        Pipe::Bind(Slot::Local(n, Holds::Value), q) => format!("{} = {}", written(n), bound(q, show(q))),
-        Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) if t.is_step() => format!("{n}:{t} = {}", stage(q)),
-        Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) => format!("{n}:{t} = {}", show_assigned(q)),
-        Pipe::Bind(Slot::Global(i), v) => format!("{} = {}", var(*i).shown(), show_assigned(v)),
-        Pipe::Bind(Slot::Param(..), _) => unreachable!("a parameter is not assigned"),
+        Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => format!("{} = {}", written(n), bound(q, show(q))),
+        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) if t.is_step() => format!("{n}:{t} = {}", stage(q)),
+        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) => format!("{n}:{t} = {}", show_assigned(q)),
+        Pipe::Bind(Slot::Global(i), v, _) => format!("{} = {}", var(*i).shown(), show_assigned(v)),
+        Pipe::Bind(Slot::Param(..), _, _) => unreachable!("a parameter is not assigned"),
         e => show_expr(e, 1),
     }
 }
@@ -1023,7 +1089,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
             }
             nested(&c.def.shown(), args[..names].iter().zip(params).map(|(a, p)| show_call_arg(a, p)).collect(), pipes)
         }
-        Pipe::Bind(Slot::Local(n, Holds::Value), q) => format!("{} = {}", written(n), bound(q, pretty_at(q, indent + 2))),
+        Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => format!("{} = {}", written(n), bound(q, pretty_at(q, indent + 2))),
         Pipe::Unpack(slots, q) if matches!(&**q, Pipe::App(..)) => {
             let names: Vec<&str> = slots.iter().map(|x| if let Slot::Local(n, _) = x { n.as_str() } else { unreachable!("a tuple binds local variables") }).collect();
             format!("({}) = {}", names.join(", "), pretty_at(q, indent + 2))

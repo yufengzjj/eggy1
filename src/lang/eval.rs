@@ -30,23 +30,60 @@ pub struct Env<'a> {
 }
 
 /// What a term of the language gives: a value of a foreign type by its carrier (a machine
-/// word, a text, an object of the host), a list, none (an element that is not there), a
-/// function value, a tuple of those or a value of a sum.
+/// word, a text, an object of the host), a list, a function value, a tuple of those or a value
+/// of a sum, which a value of `X?` is (`Value::NONE`, `Value::some`).
 #[derive(Clone)]
 pub enum Value {
     Word(u64),
     Str(std::sync::Arc<str>),
     List(Vec<Value>),
     Foreign(Obj),
-    None,
     Fn(Closure),
     Tuple(Rc<[Value]>),
     /// A value of a sum: its tag (`sums::tag_id`) and the value it carries.
     Sum(u32, Option<Rc<Value>>),
+    /// No value of the language: what a branch of a tag without a value starts on, and the
+    /// places of arguments a call does not evaluate.
+    Nothing,
 }
 
 impl Value {
-    /// The elements of a list; an element alone; none of none or of any other value.
+    /// The none of `X?`.
+    pub const NONE: Value = Value::Sum(super::sums::NONE, None);
+
+    /// The `some` of `v`.
+    #[inline]
+    pub fn some(v: Value) -> Value {
+        Value::Sum(super::sums::SOME, Some(Rc::new(v)))
+    }
+
+    /// The value of `X?` that `v` is.
+    #[inline]
+    pub fn opt(v: Option<Value>) -> Value {
+        v.map_or(Value::NONE, Value::some)
+    }
+
+    /// The value a `some` carries; `None` for none.
+    #[inline]
+    pub fn as_some(&self) -> Option<&Value> {
+        match self {
+            Value::Sum(super::sums::SOME, Some(v)) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// `as_some`, owned.
+    #[inline]
+    pub fn into_some(self) -> Option<Value> {
+        match self {
+            Value::Sum(super::sums::SOME, Some(v)) => Some(Rc::try_unwrap(v).unwrap_or_else(|v| (*v).clone())),
+            _ => None,
+        }
+    }
+}
+
+impl Value {
+    /// The elements of a list; an element alone; none of any other value.
     #[inline]
     pub fn elems(&self) -> &[Value] {
         match self {
@@ -73,13 +110,12 @@ impl Value {
         }
     }
 
-    /// Equal values: numbers, texts and none by value, lists and tuples position by position,
-    /// foreign values by `Obj::same`; function values are never equal.
+    /// Equal values: numbers and texts by value, lists and tuples position by position, values
+    /// of sums by tag and value, foreign values by `Obj::same`; function values are never equal.
     pub fn same(&self, o: &Value) -> bool {
         match (self, o) {
             (Value::Word(a), Value::Word(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
-            (Value::None, Value::None) => true,
             (Value::Foreign(a), Value::Foreign(b)) => a.same(b),
             (Value::List(a), Value::List(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same(y)),
             (Value::Tuple(a), Value::Tuple(b)) => a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.same(y)),
@@ -100,6 +136,9 @@ impl Value {
 pub struct Closure {
     pub(crate) body: std::sync::Arc<Pipe>,
     pub(crate) lex: Rc<Lex>,
+    /// How its result is made the one its type gives: as it is, or as the binding of a function
+    /// variable records it.
+    pub(crate) out: Feed,
 }
 
 /// The input a function is applied to: the value a step takes, or the one an expression reads.
@@ -159,18 +198,22 @@ pub(crate) struct Frame {
     pub(crate) caller: Rc<Lex>,
 }
 
-/// `f` on `v` fed as `feed`: as it is, on each element of a list (the results a list, those
-/// that are not none, or the result lists joined), on the value of an `X?` (none staying none,
-/// or the empty list), or on the list of `v` alone.
+/// `f` on `v` fed as `feed`: as it is, on each element of a list (the results a list, the
+/// values of those that are not none, or the result lists joined), on the value of an `X?`
+/// (none staying none, or the empty list), or on the list of `v` alone; with `pure`, each value
+/// handed on made the `some` of it first.
 #[inline]
 pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
     match feed {
         Feed::Whole => f(v),
-        Feed::Map | Feed::MapSome | Feed::Concat => {
+        Feed::Pure => f(In::Own(Value::some(v.value()))),
+        Feed::Map | Feed::MapSome | Feed::Concat | Feed::MapPure | Feed::MapSomePure | Feed::ConcatPure => {
+            let (each_feed, pure) = feed.base();
             let mut out = Vec::new();
             let mut each = |x: In| -> Result<(), Error> {
-                match (feed, f(x)?) {
-                    (Feed::MapSome, Value::None) => {}
+                let x = if pure { In::Own(Value::some(x.value())) } else { x };
+                match (each_feed, f(x)?) {
+                    (Feed::MapSome, r) => out.extend(r.into_some()),
                     (Feed::Concat, r) => out.extend(r.into_elems_all()),
                     (_, r) => out.push(r),
                 }
@@ -183,52 +226,42 @@ pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
             }
             Ok(Value::List(out))
         }
-        Feed::Opt if matches!(v.get(), Value::None) => Ok(Value::None),
-        Feed::OptList if matches!(v.get(), Value::None) => Ok(Value::List(Vec::new())),
-        Feed::Opt | Feed::OptList => f(v),
-        Feed::Single => f(In::Own(Value::List(vec![v.value()]))),
-        Feed::SingleOpt => f(In::Own(Value::List(match v.value() {
-            Value::None => Vec::new(),
-            v => vec![v],
-        }))),
+        Feed::OptBind | Feed::OptMap | Feed::OptList => {
+            let r = match v {
+                In::Ref(x) => x.as_some().map(|x| f(In::Ref(x))),
+                In::Own(x) => x.into_some().map(|x| f(In::Own(x))),
+            };
+            match (feed, r) {
+                (Feed::OptMap, Some(r)) => r.map(Value::some),
+                (_, Some(r)) => r,
+                (Feed::OptList, None) => Ok(Value::List(Vec::new())),
+                (_, None) => Ok(Value::NONE),
+            }
+        }
+        Feed::Single | Feed::SinglePure | Feed::SingleOpt | Feed::SingleOptPure => f(In::Own(wrapped(feed, v.value()))),
     }
 }
 
-/// The value a step fed as `feed` gives where it is skipped past the time limit: its input,
-/// as the list of it where the function takes no list and gives one (`wraps`).
-fn skipped(feed: Feed, v: Value, wraps: bool) -> Value {
-    let list = |v: Value| match v {
-        Value::None => Value::List(Vec::new()),
-        v => Value::List(vec![v]),
-    };
-    match feed {
-        Feed::Whole | Feed::Opt if wraps => list(v),
-        Feed::OptList | Feed::Single | Feed::SingleOpt => list(v),
-        _ => v,
-    }
+/// The value a step fed as `feed` gives where it is skipped past the time limit: its input, made
+/// the value its function gives as `conv` says (`ast::Cell::skip`).
+fn skipped(feed: Feed, v: Value, conv: Feed) -> Value {
+    fed(feed, In::Own(v), |x| Ok(wrapped(conv, x.value()))).unwrap_or_else(|_| unreachable!("a skipped step fails nowhere"))
 }
 
-/// How the first step of the body `p` of an `@inline` function is fed what the body starts
-/// on, after the input it names.
-fn first_feed(p: &Pipe) -> Feed {
-    match p {
-        Pipe::Seq(ps) => ps.iter().find(|q| !matches!(q, Pipe::Var(Slot::Local(_, Holds::Value)))).map_or(Feed::Whole, first_feed),
-        Pipe::App(_, args) => args.cell.feed(),
-        Pipe::Apply(a) => a.feed.feed(),
-        Pipe::Var(Slot::Param(_, _, c)) => c.feed(),
-        _ => Feed::Whole,
-    }
-}
-
-/// The result `r` of a pipeline argument made the value its parameter takes (`ast::Feed`:
-/// `Whole`, `Single`, `SingleOpt`).
+/// The value `r` made the value a parameter takes as `w` says: as it is, its `some`, the list of
+/// it or of its `some`, or the list of the value of the `X?` it is (`ast::Feed`).
 #[inline]
 fn wrapped(w: Feed, r: Value) -> Value {
-    match (w, r) {
-        (Feed::Single, r) => Value::List(vec![r]),
-        (Feed::SingleOpt, Value::None) => Value::List(Vec::new()),
-        (Feed::SingleOpt, r) => Value::List(vec![r]),
-        (_, r) => r,
+    match w {
+        Feed::Pure => Value::some(r),
+        Feed::Single => Value::List(vec![r]),
+        Feed::SinglePure => Value::List(vec![Value::some(r)]),
+        Feed::SingleOpt => Value::List(r.into_some().into_iter().collect()),
+        Feed::SingleOptPure => Value::List(match r.as_some() {
+            Some(_) => vec![r],
+            None => Vec::new(),
+        }),
+        _ => r,
     }
 }
 
@@ -244,10 +277,10 @@ fn kind_of(v: &Value) -> String {
         Value::Str(_) => "a str".into(),
         Value::List(_) => "a list".into(),
         Value::Foreign(o) => format!("a {}", o.type_name()),
-        Value::None => "none".into(),
         Value::Fn(_) => "a function".into(),
         Value::Tuple(_) => "a tuple".into(),
         Value::Sum(..) => "a value of a sum".into(),
+        Value::Nothing => "no value".into(),
     }
 }
 
@@ -299,13 +332,13 @@ impl<'a> Env<'a> {
         }
     }
 
-    /// The first element of the list the value variable `r` holds.
-    pub(crate) fn reg_main(&self, r: &str) -> Option<Value> {
+    /// The first element of the list the value variable `r` holds, a value of `X?`.
+    pub(crate) fn reg_main(&self, r: &str) -> Value {
         match self.lex.borrow().regs.borrow().get(r) {
-            Some(v) => v.elems().first().cloned(),
+            Some(v) => Value::opt(v.elems().first().cloned()),
             _ => {
                 fail(&unbound(r));
-                None
+                Value::NONE
             }
         }
     }
@@ -369,7 +402,7 @@ impl<'a> Env<'a> {
     pub(crate) fn run_closure(&self, c: &Closure, input: In, want: &Ty) -> Result<Value, Error> {
         match &*c.body {
             Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) => self.apply_fn(c, Vec::new(), Some(input.value()), want),
-            body => self.apply_in(body, c.lex.clone(), input, want),
+            body => Ok(wrapped(c.out, self.apply_in(body, c.lex.clone(), input, want)?)),
         }
     }
 
@@ -391,7 +424,7 @@ impl<'a> Env<'a> {
     /// (a position of a tuple, a call of a `def` that gives one), or `p` on its input.
     pub(crate) fn closure_of(&self, p: &Pipe) -> Result<Closure, Error> {
         Ok(match p {
-            Pipe::Var(Slot::Local(n, Holds::Fn(_))) => match self.lex.borrow().regs.borrow().get(n) {
+            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => match self.lex.borrow().regs.borrow().get(n) {
                 Some(Value::Fn(c)) => c.clone(),
                 _ => unreachable!("{n} holds no function value"),
             },
@@ -428,7 +461,7 @@ impl<'a> Env<'a> {
         };
         let Some((a, call, on_set)) = head else {
             return match args.into_iter().chain(input).next() {
-                Some(v) => self.apply_in(&c.body, c.lex.clone(), In::Own(v), want),
+                Some(v) => Ok(wrapped(c.out, self.apply_in(&c.body, c.lex.clone(), In::Own(v), want)?)),
                 None => Ok(Value::Fn(c.clone())),
             };
         };
@@ -443,13 +476,13 @@ impl<'a> Env<'a> {
         }
         let lex = c.lex.giving(given);
         if lex.given.iter().any(Option::is_none) {
-            return Ok(Value::Fn(Closure { body: c.body.clone(), lex }));
+            return Ok(Value::Fn(Closure { body: c.body.clone(), lex, out: c.out }));
         }
         let set = match (on_set, lex.given.last()) {
             (true, Some(Some(v))) => v.clone(),
             _ => Value::List(Vec::new()),
         };
-        deeper(|| a.name(), || self.within(lex, || self.result_of(call, set, &a.result)))
+        deeper(|| a.name(), || self.within(lex, || self.result_of(call, set, &a.result))).map(|r| wrapped(c.out, r))
     }
 
     /// What `p` gives on `set`, a value of type `ty`.
@@ -549,7 +582,7 @@ impl<'a> Env<'a> {
             Pipe::Apply(a) => self.apply_step(a, set.clone()),
             Pipe::Index(..) => self.tuple_value(e, set),
             Pipe::Seq(ps) => scoped(|| run_seq(ps, set.clone(), self)),
-            Pipe::Var(Slot::Local(n, Holds::Fn(t))) if t.reads_input() && !(matches!(set, Value::None) && matches!(t, Ty::Fn(a, _) if !a.is_opt())) => self.apply_var(n, In::Ref(set), &Ty::Any),
+            Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) if t.reads_input() => fed(cell.feed(), In::Ref(set), |x| self.apply_var(n, x, &Ty::Any)),
             Pipe::Var(Slot::Given(k)) => match self.given(*k) {
                 Value::Fn(c) => self.run_closure(&c, In::Ref(set), &Ty::Any),
                 v => Ok(v),
@@ -567,7 +600,7 @@ impl<'a> Env<'a> {
         let feed = args.cell.feed();
         if d.timed() && past(0.0) {
             skip(self);
-            return Ok(skipped(feed, input, false));
+            return Ok(skipped(feed, input, args.cell.skip()));
         }
         let (own, lex) = read_here(self, &d.sig.params, &args[..k], args, v)?;
         // An `@inline` body has its arguments in place, so it is made again with those read here.
@@ -699,10 +732,10 @@ impl<'a> Env<'a> {
         match p {
             Pipe::Var(Slot::Local(r, Holds::Value)) => self.reg(r),
             Pipe::Seq(ps) if matches!(&ps[..], [Pipe::Var(Slot::Local(_, Holds::Value)), first] if is_first(first)) => match &ps[0] {
-                Pipe::Var(Slot::Local(r, _)) => self.reg_main(r).unwrap_or(Value::None),
+                Pipe::Var(Slot::Local(r, _)) => self.reg_main(r),
                 _ => unreachable!(),
             },
-            p if is_first(p) => set.elems().first().cloned().unwrap_or(Value::None),
+            p if is_first(p) => Value::opt(set.elems().first().cloned()),
             p => self.value_of(p, set).unwrap_or_else(|e| {
                 fail(&e);
                 Value::List(Vec::new())
@@ -720,7 +753,7 @@ impl<'a> Env<'a> {
                 let mut err = None;
                 let vs: Rc<[Value]> = ps.iter().map(|(q, t)| self.position(q, t, set).unwrap_or_else(|e| {
                     err.get_or_insert(e);
-                    Value::None
+                    Value::Nothing
                 })).collect();
                 match err {
                     Some(e) => return Err(e),
@@ -814,22 +847,15 @@ impl<'a> Env<'a> {
     }
 }
 
-/// The error where the expression `e` gives none where a value is needed, which the check rules out.
+/// The error where the expression `e` gives a value that is no word, which the check rules out.
 fn no_word(e: &Pipe, v: &Value) -> Error {
-    match v {
-        Value::None => none(e),
-        v => Error(format!("internal error: {} gives {}, no word, which the check should have reported", super::ast::show_expr(e, 1), kind_of(v))),
-    }
+    Error(format!("internal error: {} gives {}, no word, which the check should have reported", super::ast::show_expr(e, 1), kind_of(v)))
 }
 
-pub(crate) fn none(e: &Pipe) -> Error {
-    Error(format!("internal error: {} gives none where a value is needed, which the check should have reported", super::ast::show_expr(e, 7)))
-}
-
-/// Whether `p` is `(index 0)` on the previous step's output, or an `@inline` call that runs it (`main`),
-/// fed its input as it is or as the list of it.
+/// Whether `p` is `(index 0)` on the previous step's output, or an `@inline` call that runs it
+/// (`main`), fed the list as it is.
 fn is_first(p: &Pipe) -> bool {
-    let whole = |a: &Args| matches!(a.cell.feed(), Feed::Whole | Feed::Single | Feed::SingleOpt);
+    let whole = |a: &Args| a.cell.feed() == Feed::Whole;
     match p {
         Pipe::App(Fun::Builtin(b), a) => b.name == "index" && matches!(&a[..], [Pipe::Lit(Lit::Word(0))]) && whole(a),
         Pipe::App(Fun::Def(c), a) => whole(a) && c.direct(a).is_some_and(|d| is_first(d)),
@@ -1007,10 +1033,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             let feed = args.cell.feed();
             if d.timed() && past(0.0) {
                 skip(env);
-                return match d.inline {
-                    true => fed(feed, In::Own(v), |x| Ok(skipped(first_feed(&c.own), x.value(), false))),
-                    false => Ok(skipped(feed, v, false)),
-                };
+                return Ok(skipped(feed, v, args.cell.skip()));
             }
             fed(feed, In::Own(v), |x| env.def_whole(c, args, x.value()))
         }
@@ -1024,11 +1047,8 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             };
             fed(cell.feed(), In::Own(v), |x| env.apply_param(*i, x, &want))
         }
-        Pipe::Var(Slot::Local(n, Holds::Fn(t))) if t.reads_input() => match (&v, t) {
-            (Value::None, Ty::Fn(a, _)) if !a.is_opt() => Ok(Value::None),
-            _ => env.apply_var(n, In::Own(v), t.params_of().1),
-        },
-        Pipe::Var(Slot::Local(_, Holds::Fn(_))) => env.tuple_value(p, &v),
+        Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) if t.reads_input() => fed(cell.feed(), In::Own(v), |x| env.apply_var(n, x, t.params_of().1)),
+        Pipe::Var(Slot::Local(_, Holds::Fn(..))) => env.tuple_value(p, &v),
         Pipe::Var(Slot::Local(r, Holds::Value)) => Ok(env.reg(r)),
         Pipe::Var(Slot::Global(i)) => Ok(super::vars::value(*i)),
         Pipe::Var(Slot::Given(k)) => match env.given(*k) {
@@ -1054,17 +1074,17 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             }
             Ok(v)
         }
-        Pipe::Bind(x, e) => {
+        Pipe::Bind(x, e, cell) => {
             match x {
                 Slot::Global(i) => {
                     let val = scoped(|| step(e, v.clone(), env))?;
-                    super::vars::bind(*i, val)
+                    super::vars::bind(*i, wrapped(cell.feed(), val))
                 }
                 Slot::Local(r, held) => {
                     let val = match held {
                         Holds::Value => scoped(|| step(e, v.clone(), env))?,
-                        Holds::Fn(t) if !t.reads_input() || matches!(**e, Pipe::Index(..)) => scoped(|| step(e, v.clone(), env))?,
-                        Holds::Fn(_) => Value::Fn(capture(e, &env.lex.borrow())),
+                        Holds::Fn(t, _) if !t.reads_input() || matches!(**e, Pipe::Index(..)) => scoped(|| step(e, v.clone(), env))?,
+                        Holds::Fn(..) => Value::Fn(Closure { out: cell.feed(), ..capture(e, &env.lex.borrow()) }),
                     };
                     env.lex.borrow().regs.borrow_mut().insert(r.clone(), val);
                 }
@@ -1093,8 +1113,7 @@ fn builtin_step(b: &Builtin, args: &Args, v: Value, env: &Env) -> Steps {
     let feed = args.cell.feed();
     if b.timed && past(0.0) {
         skip(env);
-        let wraps = b.sig.last.as_ref().is_some_and(|i| !i.ty.is_list()) && b.sig.result.is_list();
-        return Ok(skipped(feed, input, wraps));
+        return Ok(skipped(feed, input, args.cell.skip()));
     }
     let out = match at {
         Some((k, v)) => with_values(env, b, args, k, Some(&v), In::Own(input), |vs, input| fed(feed, input, |x| call_on(b, args, vs, x, env)))??,
@@ -1174,7 +1193,7 @@ fn capture(body: &std::sync::Arc<Pipe>, lex: &Lex) -> Closure {
         _ => lex.given.clone(),
     };
     let lex = Lex { regs: Rc::new(RefCell::new(regs)), frame, given, dicts: lex.dicts.clone() };
-    Closure { body: body.clone(), lex: Rc::new(lex) }
+    Closure { body: body.clone(), lex: Rc::new(lex), out: Feed::Whole }
 }
 
 /// The function value of the call `a` with its parameters left, written in the run `lex`:
@@ -1200,7 +1219,7 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
             }
         }
         Pipe::Seq(ps) => all(ps),
-        Pipe::Bind(_, q) | Pipe::Index(q, _) | Pipe::Unpack(_, q) => reads(q, names, params),
+        Pipe::Bind(_, q, _) | Pipe::Index(q, _) | Pipe::Unpack(_, q) => reads(q, names, params),
         Pipe::Tuple(ps) => ps.iter().for_each(|(q, _)| reads(q, names, params)),
         Pipe::Apply(a) => match &a.head {
             Head::Call { call, .. } => reads(call, names, params),
@@ -1318,7 +1337,7 @@ fn more_values<'i, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&
         ..=16 => values_in::<16, R>(env, b, args, m, x, kept, input, f),
         ..=24 => values_in::<24, R>(env, b, args, m, x, kept, input, f),
         _ => {
-            let mut vs = vec![Value::None; m];
+            let mut vs = vec![Value::Nothing; m];
             fill(env, b, args, x, kept, &input, &mut vs)?;
             Ok(f(&vs, input))
         }
@@ -1329,7 +1348,7 @@ fn more_values<'i, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn values_in<'i, const N: usize, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, kept: Option<&Kept>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
-    let mut vs: [Value; N] = std::array::from_fn(|_| Value::None);
+    let mut vs: [Value; N] = std::array::from_fn(|_| Value::Nothing);
     fill(env, b, args, x, kept, &input, &mut vs[..m])?;
     Ok(f(&vs[..m], input))
 }
@@ -1459,7 +1478,7 @@ impl Kept {
         if let Some(vs) = hit {
             return Ok(f(&vs, input));
         }
-        let mut vs = vec![Value::None; m];
+        let mut vs = vec![Value::Nothing; m];
         fill(env, b, args, x, None, &input, &mut vs)?;
         let vs: Rc<[Value]> = vs.into();
         *self.every.borrow_mut() = Some((at, vs.clone()));
@@ -1484,12 +1503,16 @@ impl Kept {
 }
 
 /// The value the arguments of a call read: the value the step gave, where the call is made
-/// the list of it (`Feed::Single`), else the one the call takes.
+/// the list of it (`x`, the list made by `Feed::Single` and the like), else the one the call takes.
 fn args_input<'v>(args: &Args, x: &'v Value) -> std::borrow::Cow<'v, Value> {
-    match args.cell.feed() {
-        Feed::Single | Feed::SingleOpt => std::borrow::Cow::Owned(x.elems().first().cloned().unwrap_or(Value::None)),
-        _ => std::borrow::Cow::Borrowed(x),
-    }
+    let first = || x.elems().first().cloned();
+    std::borrow::Cow::Owned(match args.cell.feed() {
+        Feed::Single => first().expect("the list of one value"),
+        Feed::SinglePure => first().and_then(Value::into_some).expect("the list of the some of one value"),
+        Feed::SingleOpt => Value::opt(first()),
+        Feed::SingleOptPure => first().unwrap_or(Value::NONE),
+        _ => return std::borrow::Cow::Borrowed(x),
+    })
 }
 
 /// Binds in the run `lex` of the call `c` its value parameters to the values their arguments
@@ -1500,7 +1523,7 @@ fn bind_args(c: &super::defs::Call, args: &Args, lex: &Lex, set: &Value, env: &E
     let values: Vec<(String, Value)> = c.def.params.iter().zip(args.iter()).enumerate().filter(|(_, (p, _))| !matches!(p.ty, Ty::Fn(..))).map(|(i, (p, a))| {
         let v = env.arg_value(a, &p.ty, &given).unwrap_or_else(|e| {
             fail(&e);
-            Value::None
+            Value::Nothing
         });
         (p.name.clone(), wrapped(args.cell.wrap(i), v))
     }).collect();

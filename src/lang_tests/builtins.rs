@@ -9,7 +9,7 @@ fn declarations() {
     crate::passes::mba_names();
     let s = get("if").unwrap();
     assert_eq!(s.to_string(), "(if c:a->num p:a->b q:a->b x:a) b");
-    assert_eq!(get("same").unwrap().decl(), "(extern @pure (same r:a? x:a) num where a: eq)");
+    assert_eq!(get("same").unwrap().decl(), "(extern @pure (same r:a? x:a?) num where a: eq)");
     assert_eq!(get("first").unwrap().decl(), "(extern @timed (first p:[a]->[a]... l:[a]) [a] where a: eq)");
     assert_eq!(get("union").unwrap().decl(), "(extern @pure (union p:[a]->[b]... l:[a]) [b])");
     assert_eq!(s.arity(), "4 arguments; | gives the last");
@@ -46,7 +46,6 @@ fn declarations() {
         ("# a\n(extern (x p:[term]->[term]) [term])", "the last parameter p:[term]->[term] is a value"),
         ("# a\n(extern (x n:num... g:[term]) [term])", "only functions that give lists take"),
         ("# a\n(extern (x g:[term]) [term] where a: eq)", "unknown type a in where"),
-        ("# a\n(extern (x g:[a]) a??)", "a?? is written a?"),
         ("# a\n(extern (x n:int g:[term]) [term])", "unknown type int"),
         ("# a\n(extern @pure @timed (x g:[term]) [term])", "a @timed call depends on the clock, so it is not @pure"),
         ("# a\n(extern @kept (x g:[term]) [term])", "unknown attribute @kept; known: @pure @timed"),

@@ -312,7 +312,7 @@ impl Passes {
             // The switches `off=`, `off+=` and `off-=` set: every `use_*` in order, or a run of
             // them set to 0 or to 1.
             let switch = |k: usize| match spec.get(k) {
-                Some(Pipe::Bind(Slot::Global(v), val)) if !self.defines.contains(&(self.shown_from + k)) => match (sw.iter().position(|(p, _)| p == v), &**val) {
+                Some(Pipe::Bind(Slot::Global(v), val, _)) if !self.defines.contains(&(self.shown_from + k)) => match (sw.iter().position(|(p, _)| p == v), &**val) {
                     (Some(j), Pipe::Lit(Lit::Word(on @ (0 | 1)))) => Some((j, *on == 1)),
                     _ => None,
                 },
@@ -334,12 +334,12 @@ impl Passes {
                 continue;
             }
             match spec[i] {
-                Pipe::Bind(Slot::Global(v), val) if self.defines.contains(&(self.shown_from + i)) => {
+                Pipe::Bind(Slot::Global(v), val, _) if self.defines.contains(&(self.shown_from + i)) => {
                     let v = var(*v);
                     write!(f, " {} = {}", crate::lang::names::shown_defined(v.module, v.name), show_assigned(val))?
                 }
-                Pipe::Bind(Slot::Global(v), val) if *v == crate::lang::vars::DEADLINE && let Some(ms) = from_clock(val) => write!(f, " time_limit={}", show_assigned(ms))?,
-                Pipe::Bind(Slot::Global(v), val) => write!(f, " {}={}", var(*v).shown(), show_assigned(val))?,
+                Pipe::Bind(Slot::Global(v), val, _) if *v == crate::lang::vars::DEADLINE && let Some(ms) = from_clock(val) => write!(f, " time_limit={}", show_assigned(ms))?,
+                Pipe::Bind(Slot::Global(v), val, _) => write!(f, " {}={}", var(*v).shown(), show_assigned(val))?,
                 p => write!(f, " {}", show(p))?,
             }
             i += 1;

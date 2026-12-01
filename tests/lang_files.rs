@@ -10,6 +10,7 @@ use std::process::{Command, ExitCode};
 use std::sync::Mutex;
 
 use eggy1::lang::{self, Value};
+use eggy1::lang::types::Ty;
 
 const EXPECT: &str = "# expect ";
 const SEPARATOR: &str = "# ---";
@@ -52,7 +53,7 @@ fn run_child(path: &Path, section: usize) {
     match lang::execute(&compiled, &[]) {
         Ok(ran) => {
             if let Some(v) = ran.value {
-                tagged("value", &shown(&v));
+                tagged("value", &shown(&v, compiled.value_ty.get().as_ref()));
             }
         }
         Err(e) => tagged("error", &e),
@@ -64,19 +65,31 @@ fn signature_names(block: &str) -> Vec<&str> {
     block.lines().filter_map(|l| l.strip_prefix(EXPECT)?.strip_prefix(SIGNATURE)?.split_once(": ").map(|(n, _)| n)).collect()
 }
 
-/// A value as the expectations write it.
-fn shown(v: &Value) -> String {
-    match v {
-        Value::Word(u64::MAX) => "inf".into(),
-        Value::Word(n) => n.to_string(),
-        Value::Str(t) => t.to_string(),
-        Value::List(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
-        Value::Fn(_) => "function".into(),
-        Value::Foreign(o) => o.get::<eggy1::cand::Cand>().map_or_else(|| o.show(), |c| c.term().to_string()),
-        Value::None => "none".into(),
-        Value::Tuple(vs) => format!("({})", vs.iter().map(shown).collect::<Vec<_>>().join(", ")),
-        Value::Sum(t, None) => eggy1::lang::sums::tag_name(*t).to_string(),
-        Value::Sum(t, Some(v)) => format!("({} {})", eggy1::lang::sums::tag_name(*t), shown(v)),
+/// A value of type `t` as the expectations write it: a term as its egglog form, a value of
+/// `X?` as its value or `none`.
+fn shown(v: &Value, t: Option<&Ty>) -> String {
+    match (v, t) {
+        (Value::Sum(_, x), Some(Ty::Opt(e))) => x.as_ref().map_or_else(|| "none".into(), |x| shown(x, Some(e))),
+        (Value::Word(u64::MAX), _) => "inf".into(),
+        (Value::Word(n), _) => n.to_string(),
+        (Value::Str(t), _) => t.to_string(),
+        (Value::List(g), t) => format!("[{}]", g.iter().map(|x| shown(x, t.and_then(Ty::elem))).collect::<Vec<_>>().join(", ")),
+        (Value::Fn(_), _) => "function".into(),
+        (Value::Foreign(o), _) => o.get::<eggy1::cand::Cand>().map_or_else(|| o.show(), |c| c.term().to_string()),
+        (Value::Tuple(vs), t) => {
+            let ts = t.and_then(Ty::positions);
+            format!("({})", vs.iter().enumerate().map(|(i, x)| shown(x, ts.and_then(|ts| ts.get(i)))).collect::<Vec<_>>().join(", "))
+        }
+        (Value::Sum(k, None), _) => eggy1::lang::sums::tag_name(*k).to_string(),
+        (Value::Sum(k, Some(x)), t) => {
+            let name = eggy1::lang::sums::tag_name(*k);
+            let carried = match t {
+                Some(Ty::Sum(s)) => s.tag(&name).flatten(),
+                _ => None,
+            };
+            format!("({name} {})", shown(x, carried))
+        }
+        (Value::Nothing, _) => unreachable!("no value is a program's value"),
     }
 }
 

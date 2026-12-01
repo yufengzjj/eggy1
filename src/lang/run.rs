@@ -52,7 +52,7 @@ impl Top {
     /// The variable a whole top-level item `NAME = VALUE` defines.
     pub(crate) fn defined_slot(&self) -> Option<&Slot> {
         match &self.pipe {
-            Pipe::Bind(x @ (Slot::Global(_) | Slot::Local(..)), _) if self.defines => Some(x),
+            Pipe::Bind(x @ (Slot::Global(_) | Slot::Local(..)), _, _) if self.defines => Some(x),
             _ => None,
         }
     }
@@ -115,7 +115,7 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
         for t in p.program.iter().filter(|t| t.run) {
             match t.gives {
                 Gives::Fn => {
-                    let Pipe::Var(Slot::Local(n, Holds::Fn(_))) = &t.pipe else { unreachable!("a function value is a function variable") };
+                    let Pipe::Var(Slot::Local(n, Holds::Fn(..))) = &t.pipe else { unreachable!("a function value is a function variable") };
                     value = lex.regs.borrow().get(n).cloned();
                 }
                 _ => {

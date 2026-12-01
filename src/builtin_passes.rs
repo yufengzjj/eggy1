@@ -60,7 +60,10 @@ fn pass(sig: &'static Sig, f: TermPass, alt: Option<u8>) -> Impl {
             Some(bit) if bit != 0 && linear_mba::switch(bit, fns.num(0)) == 0 => None,
             _ => term_pass(fns.name(), |t, w| f(t, w, &fns), alt, c, w),
         });
-        Ok(out.unwrap_or_else(|| if alt.is_some() { Value::None } else { c.clone() }))
+        match alt {
+            Some(_) => out.ret(),
+            None => Ok(out.unwrap_or_else(|| c.clone())),
+        }
     })
 }
 
@@ -447,7 +450,7 @@ impl<'a> Sub<'a> {
                     let f = lex.as_ref().and_then(|l| l.frame.clone()).expect("a parameter outside the body of its function");
                     (&f.args[*i] as *const Pipe as u64, f.args[*i].clone(), Some(f.caller.clone()))
                 }
-                Pipe::Var(x @ (Slot::Local(_, Holds::Fn(_)) | Slot::Given(_))) => {
+                Pipe::Var(x @ (Slot::Local(_, Holds::Fn(..)) | Slot::Given(_))) => {
                     let c = match (x, lex.as_ref()) {
                         (Slot::Local(n, _), Some(l)) => l.regs.borrow().get(n).cloned(),
                         (Slot::Given(k), Some(l)) => l.given.get(*k).cloned().flatten(),
@@ -549,7 +552,7 @@ impl<'a> Sub<'a> {
             // `fast` holds only where the value arguments do not read the input.
             let go = |subs: &Subs<'_>| {
                 let kept = self.kept.get_or_init(|| Kept::new(run, b, args, args.len()));
-                with_kept_values(run, b, args, kept, Some(&Value::None), In::Ref(&Value::None), |vals, _| {
+                with_kept_values(run, b, args, kept, Some(&Value::Nothing), In::Ref(&Value::Nothing), |vals, _| {
                     let fns = Fns::new(subs, vals);
                     let r = match fast {
                         Fast::Each(f) => f(t, w, &fns),

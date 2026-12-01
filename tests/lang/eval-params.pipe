@@ -89,10 +89,10 @@ x = (parse "i64" "a")
 
 # ---
 # == and != on X? compare as options: none equals none and no value.
-(def (is2 k:num?) k == 2)
+(def (is2 k:num?) (else 0 k) == 2)
 (parse "i64" "x") | (filter 0) | t = main | n = (size main) | u = ((parse "i64" "x") | main) | m = (size u)
-(print "term?:" (t == t) (t == u) (u == u) (t != u) (t != t) (u != (parse "i64" "x")))
-(print "num?:" (n == n) (n == m) (m == m) (n != m) (m != 1) (n != 2))
+(print "term?:" (t == t) (t == u) (u == u) (t != u) (t != t) ((else (parse "i64" "y") u) != (parse "i64" "x")))
+(print "num?:" (n == n) (n == m) (m == m) (n != m) ((else 0 m) != 1) ((else 0 n) != 2))
 (print "parameter:" (is2 n) (is2 2))
 
 # expect stderr: term?: 1 0 1 1 0 0

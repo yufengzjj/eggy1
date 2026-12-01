@@ -1,7 +1,7 @@
 # print writes numbers, inf, variables, list variables in infix, names and function signatures; assert passes the value it gets on.
 (import "mba")
 x3 = (parse num_type "x + 253")
-r = (x3 | main | (assert (size == 3) "three"))
+r = (x3 | main | (assert ((else 0 size) == 3) "three"))
 (print r)
 
 # expect stderr: (x + 0xfd)

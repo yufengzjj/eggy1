@@ -770,7 +770,7 @@ mod tests {
             Pipe::App(Fun::Builtin(b), args) => applied(&b.sig.full(), args),
             Pipe::App(Fun::Def(c), args) => applied(&c.def.full(), args),
             Pipe::Seq(ps) => steps(ps.iter().map(built)),
-            Pipe::Bind(s, rhs) => Shape::Assign(slot(s), Box::new(built(rhs))),
+            Pipe::Bind(s, rhs, _) => Shape::Assign(slot(s), Box::new(built(rhs))),
             Pipe::FnValue(q) => built(q),
             Pipe::Choice(c) => c.shown().map_or_else(|| leaf("?"), built),
             Pipe::Tuple(ps) => Shape::Tuple(ps.iter().map(|(q, _)| built(q)).collect()),

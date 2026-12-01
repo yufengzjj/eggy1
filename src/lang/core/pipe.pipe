@@ -13,8 +13,8 @@
 # p where c holds for the input, else q.
 (extern @timed (if c:a->num p:a->b q:a->b x:a) b)
 
-# 1 when the value is r, as in (same (main r) main); 0 when r is none.
-(extern @pure (same r:a? x:a) num where a: eq)
+# 1 when r and x are values that are equal, as in (same (main r) main); 0 when either is none.
+(extern @pure (same r:a? x:a?) num where a: eq)
 
 # x where it has a value, else d, as in (else 0 (size main)).
 (extern @pure (else d:a x:a?) a)

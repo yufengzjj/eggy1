@@ -10,10 +10,11 @@ l = (x | (union id (parse num_type "y")))
 # expect stderr: 1 0 1 1
 
 # ---
-# A side X? and a side X compare as X?: none equals only none.
+# Two sides X? compare as X?: none equals only none. A side X beside a side X? is a type error
+# (eval-opt.pipe).
 (import "mba")
 x = (parse num_type "x + y")
-(print ((size (main x)) == 3) ((x | (filter 0) | main | size) == 3) ((x | (filter 0) | main) == (x | (filter 0) | main)))
+(print ((size (main x)) == (size (main x))) ((size (main x)) == (x | (filter 0) | main | size)) ((x | (filter 0) | main) == (x | (filter 0) | main)))
 
 # expect stderr: 1 0 1
 

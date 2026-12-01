@@ -6,7 +6,7 @@
 use super::ast::{Apply, Args, Cell, Choice, Feed, Fun, Head, Holds, Lit, On, Pipe, Slot, show_expr};
 use super::builtins::Builtin;
 use super::defs::Call;
-use super::infer::{ALL, At, Fault, Form, Infer, Inst, Own, Rule, Take, TupleUse, only};
+use super::infer::{ALL, At, Fault, Form, Infer, Inst, Own, Rule, Take, TupleUse, UNWRAPPED, only};
 use super::types::{Literal, Rep, Sig, Ty};
 
 /// The function a call calls, for the messages of its junctions.
@@ -129,6 +129,15 @@ pub(crate) fn unifiable(a: &Ty, b: &Ty) -> bool {
     cx.unify(&a, &b)
 }
 
+/// `unifiable` for the heads of two implementations: `X?` and the sum of its structure apart.
+pub(crate) fn same_heads(a: &Ty, b: &Ty) -> bool {
+    let mut cx = Infer::none();
+    cx.opt_sums = false;
+    let a = fresh_vars(&mut cx, a);
+    let b = fresh_vars(&mut cx, b);
+    cx.unify(&a, &b)
+}
+
 /// Whether a value of type `have` goes where `want` is taken, the type variables of either
 /// taken as unknown types: a function as a junction converts it.
 pub(crate) fn fits(have: &Ty, want: &Ty) -> bool {
@@ -202,7 +211,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
                         }
                         Some(had) => takes.push((i, Take::Again(n.clone(), had))),
                     },
-                    Slot::Local(n, Holds::Fn(f)) => takes.push((i, Take::Fn(n.clone(), f.clone()))),
+                    Slot::Local(n, Holds::Fn(f, _)) => takes.push((i, Take::Fn(n.clone(), f.clone()))),
                     _ => {}
                 }
             }
@@ -214,18 +223,18 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
             None => Ok(cx.local(n).unwrap_or_else(|| cx.fresh())),
         },
         Pipe::Var(Slot::Param(i, _, cell)) => param_step(cx, *i, input, *cell, p),
-        Pipe::Var(Slot::Local(n, Holds::Fn(t))) => {
+        Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) => {
             if matches!(cx.resolve(input), Ty::Nothing) {
                 return Ok(cx.unfilled(n, t));
             }
             match t {
-                Ty::Fn(a, r) if t.reads_input() => cx.junction(Rule::Last, input, a, r, At::Nowhere, only(&[Feed::Whole, Feed::Opt]), None, move |cx, _, g, a| Some(format!("{n} takes {a}; here it gets {}", what(cx, g)))),
+                Ty::Fn(a, r) if t.reads_input() => cx.junction(Rule::Last, input, a, r, At::Feed(*cell), only(&[Feed::Whole, Feed::Pure, Feed::OptBind, Feed::OptMap]), None, move |cx, _, g, a| Some(format!("{n} takes {a}; here it gets {}", what(cx, g)))),
                 t => Ok(t.clone()),
             }
         }
         Pipe::Var(Slot::Global(i)) => Ok(global_type(cx, *i)),
         Pipe::Var(Slot::Given(_)) => Ok(cx.fresh()),
-        Pipe::Bind(Slot::Local(n, Holds::Value), q) => {
+        Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => {
             let t = value_step(cx, q, input, |_| format!("{} is bound", super::ast::written(n)))?;
             if cx.unfilled_name(&t).is_some() {
                 let f = cx.zonk(&t);
@@ -234,33 +243,33 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
             bind_local(cx, n, &t, &|| super::ast::stage(q))?;
             Ok(input.clone())
         }
-        Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) if matches!(**q, Pipe::Index(..)) => {
+        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) if matches!(**q, Pipe::Index(..)) => {
             let g = step(cx, q, input)?;
-            if !cx.fn_fits(&g, t) {
+            if !cx.fn_runs_as(&g, t) {
                 return Err(format!("{n} holds {t}; {} gives {}", super::ast::stage(q), cx.zonk(&g)));
             }
             Ok(input.clone())
         }
-        Pipe::Bind(Slot::Local(_, Holds::Fn(t)), q) if t.reads_input() => {
+        Pipe::Bind(Slot::Local(_, Holds::Fn(t, _)), q, cell) if t.reads_input() => {
             let Ty::Fn(a, r) = t else { unreachable!("a function type") };
             let gives = step(cx, q, a)?;
-            cx.junction(Rule::Arg, &gives, r, r, At::Nowhere, ALL, None, move |cx, _, g, _| Some(format!("{} gives {}; it is bound to {t}", super::ast::stage(q), cx.zonk(g))))?;
+            cx.junction(Rule::Arg, &gives, r, r, At::Feed(*cell), ALL, None, move |cx, _, g, _| Some(format!("{} gives {}; it is bound to {t}", super::ast::stage(q), cx.zonk(g))))?;
             Ok(input.clone())
         }
-        Pipe::Bind(Slot::Local(n, Holds::Fn(t)), q) => {
+        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) => {
             let g = step(cx, q, input)?;
-            if !cx.fn_fits(&g, t) {
+            if !cx.fn_runs_as(&g, t) {
                 return Err(format!("{n} holds {t}; {} gives {}", super::ast::stage(q), cx.zonk(&g)));
             }
             Ok(input.clone())
         }
-        Pipe::Bind(Slot::Global(i), e) => {
+        Pipe::Bind(Slot::Global(i), e, cell) => {
             let i = *i;
             match super::vars::type_of(i) {
                 Some(had) => {
                     let t = step(cx, e, input)?;
                     let want = had.clone();
-                    cx.junction(Rule::Arg, &t, &had, &had, At::Nowhere, only(&[Feed::Whole]), None, move |cx, f, g, _| {
+                    cx.junction(Rule::Arg, &t, &had, &had, At::Feed(*cell), only(&[Feed::Whole, Feed::Pure]), None, move |cx, f, g, _| {
                         let g = cx.zonk(g);
                         let e = show_expr(e, 1);
                         let write = if f == Fault::Opt { format!("; write (else D {e})") } else { String::new() };
@@ -306,7 +315,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
 /// what it gives: `f1 got 2 of its 3 arguments, so it gives ...; f2 takes g:[term]`.
 pub(crate) fn fn_given(cx: &Infer, before: Option<&Pipe>, e: String) -> String {
     let Some((takes, _)) = e.split_once("; here it gets a function") else { return e };
-    if let Some(Pipe::Var(Slot::Local(n, Holds::Fn(t)))) = before {
+    if let Some(Pipe::Var(Slot::Local(n, Holds::Fn(t, _)))) = before {
         return format!("{n} gives {t} here, where {takes} {}", no_output_note(!cx.own.is_empty()));
     }
     let Some(p) = before.filter(|p| super::elab::gives_fn(p).is_some()) else { return e };
@@ -424,7 +433,7 @@ fn mapped(cx: &Infer, e: &Pipe, g: &Ty, w: &Ty) -> Option<String> {
     if !unifiable(&cx.zonk(&x), &cx.zonk(w)) {
         return None;
     }
-    let each = |a: &Args| matches!(a.cell.feed(), Feed::Map | Feed::MapSome | Feed::Concat);
+    let each = |a: &Args| a.cell.feed().maps();
     match e {
         Pipe::App(Fun::Builtin(b), args) if each(args) && b.sig.last.is_some() => Some(element(b, &args[..written_last_at(b, args).unwrap_or(args.len())])),
         Pipe::App(Fun::Def(c), args) if each(args) => {
@@ -441,17 +450,25 @@ fn mapped(cx: &Infer, e: &Pipe, g: &Ty, w: &Ty) -> Option<String> {
 }
 
 /// The check of the call `e` of the built-in `b` written with an operator, with `args` on
-/// `input`: `==` by its own rule (its sides of one type, or one the `X?` of the other, compared
-/// as `X?`); a method whose two operands are of its trait's type has their types compared
-/// first, so an error names an operand; any other as a call without a last parameter.
+/// `input`: `==` with its sides of one type, compared by `Value::same` where the implementation
+/// of `eq` it finds is structural; a method whose two operands are of its trait's type has
+/// their types compared first, so an error names an operand; any other as a call without a
+/// last parameter.
 fn infix_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, input: &Ty, e: &'a Pipe) -> Result<Ty, String> {
     let (shown, name) = cx.infix.clone().unwrap_or_else(|| (show_expr(e, 1), b.name.to_string()));
     if *b == *super::traits::core(super::traits::Core::Eq).methods[0] {
         let (x, y) = (step(cx, &args[0], input)?, step(cx, &args[1], input)?);
-        if !cx.unify(&Ty::opt(x.clone()), &Ty::opt(y.clone())) {
-            return Err(format!("{shown} compares {} and {}", cx.zonk(&x), cx.zonk(&y)));
-        }
-        cx.want(super::infer::Need::Compare, vec![Ty::opt(x)], args.cell, &shown);
+        // A side whose type is not known yet takes the other's, once the check tells it.
+        let (g, w, first) = match cx.resolve(&x) {
+            Ty::Var(_) => (x.clone(), y.clone(), true),
+            _ => (y.clone(), x.clone(), false),
+        };
+        let s2 = shown.clone();
+        cx.junction(Rule::Arg, &g, &w, &w, At::Nowhere, only(&[Feed::Whole]), None, move |cx, _, g, w| Some(match first {
+            true => compares(cx, &s2, args, g, w),
+            false => compares(cx, &s2, args, w, g),
+        }))?;
+        cx.want(super::infer::Need::Compare, vec![x], args.cell, &shown);
         return Ok(b.sig.result.clone());
     }
     let [p, q] = &b.sig.params[..] else { return builtin_call(cx, b, args, input) };
@@ -490,6 +507,20 @@ fn infix_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, input
     let a = inst.ty(&p.ty).into_owned();
     cx.unify(&a, &g0);
     Ok(inst.result().into_owned())
+}
+
+/// The error where the sides `args` of the comparison `shown` give `x` and `y`, two types: where
+/// one is the `X?` of the other, how to write them of one type.
+fn compares(cx: &Infer, shown: &str, args: &[Pipe], x: &Ty, y: &Ty) -> String {
+    let (x, y) = (cx.zonk(x), cx.zonk(y));
+    for (i, (g, other)) in [(&x, &y), (&y, &x)].into_iter().enumerate() {
+        if let Ty::Opt(v) = g
+            && unifiable(v, other)
+        {
+            return format!("{shown} compares {x} and {y}: write (else D {})", show_expr(written(cx, &args[i]), 1));
+        }
+    }
+    format!("{shown} compares {x} and {y}")
 }
 
 /// The error where the operands `args` of the call `shown` of `b`, which takes two values of one
@@ -636,6 +667,9 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, inp
         let left: Vec<Ty> = inst.sig.params.iter().skip(own.len()).map(|p| inst.ty(&p.ty).into_owned()).chain([want]).collect();
         call_args(cx, &inst, Callee::Builtin(b), own, &given, args.cell, false)?;
         return Ok(cx.unfilled(&b.shown(), &Ty::function(&left, result)));
+    }
+    if b.timed {
+        cx.skips.push((args.cell, want.clone(), result.clone()));
     }
     // Beside a written last parameter the arguments read the previous step's output; else what
     // the junction gives the last parameter (each element where it maps).
@@ -799,7 +833,7 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Call
     match t {
         Ty::Fn(..) if !t.reads_input() && !matches!(a, Pipe::Var(Slot::Param(..))) => {
             let g = step(cx, a, &Ty::Nothing)?;
-            if !cx.fn_fits(&g, t) {
+            if !cx.fn_runs_as(&g, t) {
                 return Err(format!("{} takes {}: {}; {} is {}", callee.name(), callee.param(cx, i), callee.sig(cx), super::ast::stage(a), cx.zonk(&g)));
             }
         }
@@ -1086,6 +1120,9 @@ fn def_call_on<'a>(cx: &mut Infer<'a>, c: &'a Call, inst: &Inst, result: &Ty, ar
         let left: Vec<Ty> = inst.sig.params.iter().skip(written.len()).map(|p| inst.ty(&p.ty).into_owned()).chain([want.clone()]).collect();
         return Ok((cx.unfilled(&d.shown(), &Ty::function(&left, result)), want));
     }
+    if d.timed() {
+        cx.skips.push((args.cell, want.clone(), result.clone()));
+    }
     let reads = (!written.is_empty() && args.len() <= n).then(|| cx.fresh());
     let gives = cx.junction(Rule::Last, &given, &want, &result, At::Feed(args.cell), ALL, reads.as_ref(), move |cx, f, g, _| {
         let d = &c.def;
@@ -1196,11 +1233,17 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>, r
         (Head::Call { call: Pipe::App(Fun::Builtin(b), args), .. }, Some(inst)) => {
             let want = inst.last().map_or_else(|| input.clone(), |t| t.into_owned());
             cx.fits(input, &want);
+            if b.timed {
+                cx.skips.push((args.cell, want.clone(), result.clone()));
+            }
             let n = b.sig.params.len().min(args.len());
             call_args(cx, inst, Callee::Builtin(b), &args[..n], &want, args.cell, false)
         }
         (Head::Call { call: Pipe::App(Fun::Def(c), args), written, .. }, Some(inst)) => {
             let want = inst.last().map_or_else(|| input.clone(), |t| t.into_owned());
+            if c.def.timed() {
+                cx.skips.push((args.cell, want.clone(), result.clone()));
+            }
             let n = inst.sig.params.len().min(args.len());
             call_args(cx, inst, Callee::Def(c), &args[..n], &want, args.cell, false)?;
             match c.def.inline {
@@ -1285,7 +1328,7 @@ fn positions<'a>(cx: &mut Infer<'a>, ps: &'a [(Pipe, Ty)], input: &Ty) -> Result
 fn position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty, input: &Ty) -> Result<Ty, String> {
     Ok(match (t, q) {
         (Ty::Any, Pipe::Var(Slot::Param(i, ..))) => cx.params[cx.base + *i].clone(),
-        (t, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(_)))) if t.is_function() => t.clone(),
+        (t, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(..)))) if t.is_function() => t.clone(),
         (t, q) if t.is_function() => {
             fn_position(cx, q, t)?;
             t.clone()
@@ -1302,7 +1345,7 @@ fn fn_position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty) -> Result<(), String
     match t {
         Ty::Fn(a, r) if t.reads_input() => {
             let gives = step(cx, q, a)?;
-            cx.junction(Rule::Arg, &gives, r, r, At::Nowhere, ALL, None, move |cx, f, g, w| Some(match f {
+            cx.junction(Rule::Arg, &gives, r, r, At::Nowhere, UNWRAPPED, None, move |cx, f, g, w| Some(match f {
                 Fault::Opt => opt_needed(cx, &super::ast::stage(q), g),
                 _ => format!("{takes}; {} gives {}{}", super::ast::stage(q), cx.zonk(g), not_what(cx, w)),
             }))?;
@@ -1310,7 +1353,7 @@ fn fn_position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty) -> Result<(), String
         }
         _ => {
             let g = step(cx, q, &Ty::Nothing)?;
-            match cx.fn_fits(&g, t) {
+            match cx.fn_runs_as(&g, t) {
                 true => Ok(()),
                 false => Err(format!("{takes}; {} is {}", super::ast::stage(q), cx.zonk(&g))),
             }
@@ -1351,7 +1394,7 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
                 let have = cx.params[i].clone();
                 let fits = match have {
                     Ty::Var(_) => cx.unify(&have, t),
-                    _ => cx.fn_fits(&have, t),
+                    _ => cx.fn_runs_as(&have, t),
                 };
                 if !fits {
                     return Err(format!("parameter {} is used as {} and as {t}", cx.names[i], cx.zonk(&have)));

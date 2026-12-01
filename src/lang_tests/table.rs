@@ -73,7 +73,7 @@ pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
         }),
         "get" => Impl::native(|_, vs, t, env| {
             let t = table(t.get());
-            Ok(place(&env.where_dicts()[0], &vs[0], t, env)?.map_or(Value::None, |i| t.0[i].1.clone()))
+            Ok(Value::opt(place(&env.where_dicts()[0], &vs[0], t, env)?.map(|i| t.0[i].1.clone())))
         }),
         "(show (table k v)).show" => Impl::native(|_, _, t, env| {
             let ds = env.where_dicts();

@@ -118,9 +118,10 @@ f3:text->result = err
 # expect error: (some (some 1)) == (some 1) compares (opt (opt num)) and (opt num)
 
 # ---
-# (opt num) is not num?.
+# (opt num) is num?: a value of X? is a value of the sum <none | some: a>.
 (type @derive eq @derive show (opt a) <none | some: a>)
 (def (f x:num?) 1)
 (f (some 3))
 
-# expect error: f takes x:num?; here it gets (opt num): (f x:num?) num
+# expect warning: def (f x): parameter x is never used in the body
+# expect value: 1

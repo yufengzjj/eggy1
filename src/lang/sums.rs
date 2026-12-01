@@ -121,10 +121,19 @@ struct Tags {
 
 static TAGS: Mutex<Option<Tags>> = Mutex::new(None);
 
+/// The tags of the values of `X?`, numbered first in every process: `NONE` and `SOME`.
+const OPT_TAGS: [&str; 2] = ["none", "some"];
+pub const NONE: u32 = 0;
+pub const SOME: u32 = 1;
+
 /// The number of the tag name `n` in this process, which values hold.
 pub fn tag_id(n: &str) -> u32 {
     let mut t = TAGS.lock().unwrap();
-    let t = t.get_or_insert_with(|| Tags { names: Vec::new(), ids: FastMap::default() });
+    let t = t.get_or_insert_with(|| {
+        let names: Vec<Arc<str>> = OPT_TAGS.iter().map(|n| Arc::from(*n)).collect();
+        let ids = names.iter().enumerate().map(|(k, n)| (n.clone(), k as u32)).collect();
+        Tags { names, ids }
+    });
     if let Some(k) = t.ids.get(n) {
         return *k;
     }
@@ -137,6 +146,9 @@ pub fn tag_id(n: &str) -> u32 {
 
 /// The tag name of number `k`.
 pub fn tag_name(k: u32) -> Arc<str> {
+    if let Some(n) = OPT_TAGS.get(k as usize) {
+        return Arc::from(*n);
+    }
     TAGS.lock().unwrap().as_ref().expect("a tag made").names[k as usize].clone()
 }
 
@@ -277,8 +289,8 @@ impl Cases {
         let Value::Sum(t, carried) = &x else { return Err(super::error::Error("internal error: case takes apart a value of no sum".into())) };
         let i = self.branches.iter().position(|b| b.tag == Some(*t)).or_else(|| self.branches.iter().position(|b| b.tag.is_none())).expect("a branch for each tag");
         match self.branches[i].form {
-            Form::Carried => step(&args[i], carried.as_deref().cloned().unwrap_or(Value::None), env),
-            Form::Bare => step(&args[i], Value::None, env),
+            Form::Carried => step(&args[i], carried.as_deref().cloned().expect("a tag that carries a value"), env),
+            Form::Bare => step(&args[i], Value::Nothing, env),
             Form::Whole => step(&args[i], x.clone(), env),
         }
     }

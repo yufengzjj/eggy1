@@ -4,7 +4,7 @@
 //! a value, a step, or a function value.
 
 use super::ast::Lit;
-use super::ast::{Apply, Choice, Fun, Head, Holds, On, Pipe, Slot, show, stage, starts_with_value};
+use super::ast::{Apply, Cell, Choice, Fun, Head, Holds, On, Pipe, Slot, show, stage, starts_with_value};
 use super::builtins::names;
 use super::names::{get, step as resolve};
 use super::defs::{Call, Defs, Named, def_sig};
@@ -379,7 +379,7 @@ impl<'a> Elab<'a> {
         if !t.fits(want) {
             return Err(format!("{}; {n} is {t}", whose()));
         }
-        Ok(Some(Pipe::Var(Slot::Local(n.into(), Holds::Fn(t)))))
+        Ok(Some(Pipe::Var(Slot::Local(n.into(), Holds::Fn(t, Cell::new())))))
     }
 
     /// The parameter `n` at `i` read: its value where its type is known to be no function,
@@ -406,7 +406,7 @@ impl<'a> Elab<'a> {
     /// The function variable `n` read.
     pub(crate) fn fn_read(&self, n: String) -> Pipe {
         let t = self.fn_var(&n).unwrap_or_else(Ty::pipe);
-        Pipe::Var(Slot::Local(n, Holds::Fn(t)))
+        Pipe::Var(Slot::Local(n, Holds::Fn(t, Cell::new())))
     }
 
     /// The type of the function a stage is: a built-in function without its input, a
@@ -423,7 +423,7 @@ impl<'a> Elab<'a> {
         match p {
             Pipe::App(Fun::Builtin(b), _) => b.sig.last.as_ref().map(|i| Ty::func(i.ty.clone(), b.sig.result.clone())),
             Pipe::Var(Slot::Param(i, _, _)) => self.params[*i].ty.clone(),
-            Pipe::Var(Slot::Local(_, Holds::Fn(t))) => Some(t.clone()),
+            Pipe::Var(Slot::Local(_, Holds::Fn(t, _))) => Some(t.clone()),
             Pipe::App(Fun::Def(c), _) if c.def.step() && !c.def.expr && c.def.gives().is_none() => Some(Ty::func(c.def.in_ty().clone(), c.def.result().clone())),
             Pipe::Apply(a) => Some(a.gives()),
             _ => None,
@@ -603,7 +603,7 @@ impl<'a> Elab<'a> {
                 args.iter().zip(&c.def.params).filter(|(_, p)| !matches!(p.ty, Ty::Fn(..))).fold(own, |acc, (a, _)| join(acc, self.input_ty(a)))
             }
             Pipe::Var(Slot::Param(i, _, _)) => self.params.get(*i).and_then(|p| p.ty.as_ref()).and_then(input),
-            Pipe::Var(Slot::Local(_, Holds::Fn(t))) => input(t),
+            Pipe::Var(Slot::Local(_, Holds::Fn(t, _))) => input(t),
             _ => None,
         }
     }
@@ -691,7 +691,7 @@ impl<'a> Elab<'a> {
         }
         self.local_name(n)?;
         self.fns.push((n.to_string(), ty.clone()));
-        Ok(Pipe::Bind(Slot::Local(n.to_string(), Holds::Fn(ty)), Arc::new(f)))
+        Ok(Pipe::Bind(Slot::Local(n.to_string(), Holds::Fn(ty, Cell::new())), Arc::new(f), Cell::new()))
     }
 
     /// `n = p`: the value of `p` bound to the value variable `n`.
@@ -703,7 +703,7 @@ impl<'a> Elab<'a> {
         if !self.value_var(n) {
             self.values.push(n.to_string());
         }
-        Ok(Pipe::Bind(Slot::Local(n.to_string(), Holds::Value), Arc::new(p)))
+        Ok(Pipe::Bind(Slot::Local(n.to_string(), Holds::Value), Arc::new(p), Default::default()))
     }
 
     /// `n` written where a value variable is: an error for a function or tuple variable or a
@@ -835,7 +835,7 @@ impl<'a> Elab<'a> {
         // walked once and the names it binds kept.
         fn walk(p: &Pipe, bodies: &mut Vec<(Arc<Pipe>, Vec<String>)>, add: &mut dyn FnMut(&str)) {
             match p {
-                Pipe::Bind(Slot::Local(n, Holds::Value), _) => add(n),
+                Pipe::Bind(Slot::Local(n, Holds::Value), _, _) => add(n),
                 Pipe::App(Fun::Def(c), _) if c.def.inline => {
                     let i = match bodies.iter().position(|(b, _)| Arc::ptr_eq(b, &c.body)) {
                         Some(i) => i,
@@ -889,7 +889,7 @@ impl<'a> Elab<'a> {
         if self.param(n).is_none()
             && let Some(t) = self.fn_var(n)
         {
-            return Ok(self.value_alone(Pipe::Var(Slot::Local(n.into(), Holds::Fn(t.clone()))), &t));
+            return Ok(self.value_alone(Pipe::Var(Slot::Local(n.into(), Holds::Fn(t.clone(), Cell::new()))), &t));
         }
         if let Some(i) = self.param(n) {
             if let Some(t) = self.params[i].ty.clone().filter(|t| matches!(t, Ty::Fn(..)) && !t.reads_input()) {
@@ -1130,7 +1130,7 @@ impl<'a> Elab<'a> {
             && self.param(n).is_none()
             && let Some(t) = self.fn_var(n)
         {
-            return Ok(Pipe::Var(Slot::Local(n.into(), Holds::Fn(t))));
+            return Ok(Pipe::Var(Slot::Local(n.into(), Holds::Fn(t, Cell::new()))));
         }
         self.rhs(x)
     }

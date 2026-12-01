@@ -38,11 +38,11 @@ impl Compiled {
     /// definition, or by that definition.
     fn check_top(&self, top: &Uses) -> Result<(), String> {
         let run: Vec<&super::run::Top> = self.program.iter().filter(|t| t.run).collect();
-        let defined_at = |i: usize| run.iter().position(|t| matches!(t.pipe, Pipe::Bind(Slot::Global(j), _) if t.defines && j == i));
+        let defined_at = |i: usize| run.iter().position(|t| matches!(t.pipe, Pipe::Bind(Slot::Global(j), _, _) if t.defines && j == i));
         for (k, t) in run.iter().enumerate() {
             let (mut read, mut bound, mut seen) = (Vec::new(), Vec::new(), Vec::new());
             match &t.pipe {
-                Pipe::Bind(Slot::Global(_), e) if t.defines => globals_read(e, &self.defs, &mut read, &mut bound, &mut seen),
+                Pipe::Bind(Slot::Global(_), e, _) if t.defines => globals_read(e, &self.defs, &mut read, &mut bound, &mut seen),
                 p => globals_read(p, &self.defs, &mut read, &mut bound, &mut seen),
             }
             let early = read.into_iter().filter(|i| !bound.contains(i)).find(|i| defined_at(*i).is_some_and(|j| j >= k));
@@ -98,10 +98,11 @@ impl Compiled {
             }
         }
         let value = match self.program.iter().rfind(|t| t.run) {
-            Some(Top { pipe: p @ Pipe::Var(Slot::Local(_, Holds::Fn(f))), gives: Gives::Fn, .. }) => Some((show(p), f.clone())),
+            Some(Top { pipe: p @ Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), gives: Gives::Fn, .. }) => Some((show(p), f.clone())),
             _ => before.map(|p| (show(p), t)),
         };
         if let Some((stage, t)) = value {
+            cx.checked.push((self.value_ty, t.clone()));
             let show = super::traits::core(super::traits::Core::Show);
             cx.want(super::infer::Need::Trait(show), vec![t], self.shows, &format!("the program writes its value {stage}"));
         }
@@ -160,7 +161,7 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
     let all = |ps: &[Pipe], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Vec<String>| ps.iter().for_each(|q| globals_read(q, defs, read, bound, seen));
     match p {
         Pipe::Var(Slot::Global(i)) => read.push(*i),
-        Pipe::Bind(x, q) => {
+        Pipe::Bind(x, q, _) => {
             globals_read(q, defs, read, bound, seen);
             if let Slot::Global(i) = x {
                 bound.push(*i);
@@ -200,13 +201,13 @@ fn bind_before(uses: &Uses, r: &str) -> String {
 
 /// Whether `p` only binds a global: an assignment.
 fn binds(p: &Pipe) -> bool {
-    matches!(p, Pipe::Bind(Slot::Global(_), _))
+    matches!(p, Pipe::Bind(Slot::Global(_), _, _))
 }
 
 /// The global variable the assignment `p` binds, as the program writes it.
 fn bound_name(p: &Pipe) -> String {
     match p {
-        Pipe::Bind(Slot::Global(i), _) => super::vars::var(*i).shown(),
+        Pipe::Bind(Slot::Global(i), _, _) => super::vars::var(*i).shown(),
         p => show(p),
     }
 }
@@ -251,7 +252,7 @@ impl Uses {
     fn walk(&mut self, p: &Pipe) {
         match p {
             Pipe::App(Fun::Builtin(b), args) => self.app(b, args),
-            Pipe::Bind(Slot::Local(r, Holds::Value), p) => {
+            Pipe::Bind(Slot::Local(r, Holds::Value), p, _) => {
                 self.walk(p);
                 self.bound(r);
                 if binds(p) {
@@ -259,8 +260,8 @@ impl Uses {
                 }
             }
             Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
-            Pipe::Var(Slot::Local(r, Holds::Fn(_))) => self.read_as(r, FUNCTION),
-            Pipe::Bind(Slot::Local(r, Holds::Fn(t)), p) => {
+            Pipe::Var(Slot::Local(r, Holds::Fn(..))) => self.read_as(r, FUNCTION),
+            Pipe::Bind(Slot::Local(r, Holds::Fn(t, _)), p, _) => {
                 let start = self.bound.len();
                 self.walk(p);
                 if t.reads_input() && !matches!(**p, Pipe::Index(..)) {
@@ -268,7 +269,7 @@ impl Uses {
                 }
                 self.bound_as(r, FUNCTION);
             }
-            Pipe::Bind(_, v) => self.expr(v),
+            Pipe::Bind(_, v, _) => self.expr(v),
             Pipe::Tuple(ps) => self.positions(ps),
             Pipe::Index(t, _) => self.walk(t),
             Pipe::Unpack(slots, e) => {
@@ -276,7 +277,7 @@ impl Uses {
                 for x in slots.iter() {
                     match x {
                         Slot::Local(r, Holds::Value) => self.bound(r),
-                        Slot::Local(r, Holds::Fn(_)) => self.bound_as(r, FUNCTION),
+                        Slot::Local(r, Holds::Fn(..)) => self.bound_as(r, FUNCTION),
                         x => unreachable!("{x:?} is not a local variable"),
                     }
                 }
@@ -342,7 +343,7 @@ impl Uses {
         let mut pending: Vec<usize> = Vec::new();
         for p in ps {
             match p {
-                Pipe::Bind(Slot::Global(i), v) => {
+                Pipe::Bind(Slot::Global(i), v, _) => {
                     if reads_var(v, *i) {
                         pending.retain(|j| j != i);
                     }
@@ -571,7 +572,7 @@ impl Uses {
                 args.get(c.def.params.len()).iter().for_each(|p| self.arg(|u| u.walk(p)));
                 self.call_args(c, args);
             }
-            Pipe::Var(Slot::Local(r, Holds::Fn(_))) => self.read_as(r, FUNCTION),
+            Pipe::Var(Slot::Local(r, Holds::Fn(..))) => self.read_as(r, FUNCTION),
             Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
             Pipe::Tuple(ps) => self.positions(ps),
             Pipe::Index(t, _) => self.walk(t),
@@ -605,7 +606,7 @@ fn flat_stages(p: &Pipe) -> Vec<Pipe> {
             let once = c.def.input.is_none() && !c.def.step();
             let num = args.iter().zip(params.iter()).filter(|(_, p)| !matches!(p.ty, super::types::Ty::Fn(..)));
             let filters = num.map(|(e, p)| match once {
-                true => Pipe::Bind(Slot::Local(format!("{}#", p.name), Holds::Value), std::sync::Arc::new(e.clone())),
+                true => Pipe::Bind(Slot::Local(format!("{}#", p.name), Holds::Value), std::sync::Arc::new(e.clone()), Default::default()),
                 false => Pipe::app("filter", vec![e.clone()]),
             });
             let body = expand(c, args);
@@ -663,8 +664,8 @@ fn uses_input(p: &Pipe) -> bool {
             }
             false
         }
-        Pipe::Bind(Slot::Local(_, Holds::Fn(_)), _) => false,
-        Pipe::Bind(_, e) => uses_input(e),
+        Pipe::Bind(Slot::Local(_, Holds::Fn(..)), _, _) => false,
+        Pipe::Bind(_, e, _) => uses_input(e),
         Pipe::App(Fun::Builtin(b), args) if b.sig.gives_nothing() => args.iter().any(uses_input),
         Pipe::App(Fun::Builtin(b), args) => match b.last_at(args) {
             Some(k) => uses_input(&args[k]) || reads_beside(&args[..k], &b.sig.params),
@@ -727,7 +728,7 @@ fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*
             super::ast::Head::Value(..) => false,
         },
         Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_some_and(|q| pure_in(q, defs, seen, run)),
-        Pipe::Bind(Slot::Local(..), q) | Pipe::Unpack(_, q) if run => pure_in(q, defs, seen, run),
+        Pipe::Bind(Slot::Local(..), q, _) | Pipe::Unpack(_, q) if run => pure_in(q, defs, seen, run),
         Pipe::Bind(..) | Pipe::Unpack(..) => false,
     }
 }
@@ -748,7 +749,7 @@ fn reads_run(e: &Pipe, params: bool) -> bool {
         Pipe::Var(Slot::Param(..)) => !params,
         Pipe::Var(_) | Pipe::Name(_) => true,
         Pipe::Tuple(ps) => ps.iter().any(|(q, _)| reads_run(q, params)),
-        Pipe::Index(q, _) | Pipe::FnValue(q) | Pipe::Bind(_, q) | Pipe::Unpack(_, q) => reads_run(q, params),
+        Pipe::Index(q, _) | Pipe::FnValue(q) | Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads_run(q, params),
         Pipe::Seq(ps) => any(ps),
         Pipe::App(Fun::Def(c), args) => any(args) || c.def.inline && reads_run(&c.own, true),
         Pipe::App(_, args) => any(args),

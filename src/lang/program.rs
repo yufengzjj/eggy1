@@ -29,6 +29,8 @@ pub struct Compiled {
     pub imports: Vec<Import>,
     /// The dictionary of `show` by which its value is written, which the check gives.
     pub shows: super::ast::Cell,
+    /// The type of its value, which the check gives.
+    pub value_ty: super::ast::TyCell,
 }
 
 /// An import of the program's own text: the path as written, `@qualified`, the positions in
@@ -58,8 +60,8 @@ impl Compiled {
                 return Some(super::defs::sig_comment(d, false));
             }
             self.program.iter().rev().find_map(|t| match &t.pipe {
-                Pipe::Bind(Slot::Global(i), _) if t.defines && (var(*i).name == name || var(*i).full() == name) => super::vars::type_of(*i).map(|t| t.to_string()),
-                Pipe::Bind(Slot::Local(n, Holds::Fn(t)), _) if n == name => Some(t.to_string()),
+                Pipe::Bind(Slot::Global(i), _, _) if t.defines && (var(*i).name == name || var(*i).full() == name) => super::vars::type_of(*i).map(|t| t.to_string()),
+                Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), _, _) if n == name => Some(t.to_string()),
                 _ => None,
             })
         })

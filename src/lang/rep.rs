@@ -223,15 +223,12 @@ impl<T: Rep> Arg for Vec<T> {
     }
 }
 
-/// `X?`: none or a value.
+/// `X?`: none or the value its `some` carries.
 impl<A: Arg> Arg for Option<A> {
     type Of<'a> = Option<A::Of<'a>>;
     #[inline]
     fn arg(v: &Value) -> Option<A::Of<'_>> {
-        match v {
-            Value::None => None,
-            v => Some(A::arg(v)),
-        }
+        v.as_some().map(A::arg)
     }
 }
 
@@ -271,11 +268,14 @@ impl Ret for Vec<Value> {
     }
 }
 
-/// `X?`: none or a value.
+/// `X?`: none or the `some` of a value.
 impl<T: Ret> Ret for Option<T> {
     #[inline]
     fn ret(self) -> Result<Value, Error> {
-        self.map_or(Ok(Value::None), T::ret)
+        match self {
+            Some(x) => Ok(Value::some(x.ret()?)),
+            None => Ok(Value::NONE),
+        }
     }
 }
 

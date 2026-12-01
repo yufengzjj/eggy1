@@ -84,12 +84,10 @@ impl<'a> Elab<'a> {
     }
 }
 
-/// A change `Infer` can take back: a variable bound, an equation of two `X?` added, or a need
-/// of an implementation recorded.
+/// A change `Infer` can take back: a variable bound, or a need of an implementation recorded.
 #[derive(Clone, Copy)]
 enum Undo {
     Bound(u32),
-    Same,
     Wanted,
 }
 
@@ -156,13 +154,16 @@ pub(crate) enum Fault {
 }
 
 /// The feeds a place takes, as a mask of `Feed` bits.
-pub(crate) const ALL: u8 = u8::MAX;
+pub(crate) const ALL: u16 = u16::MAX;
 
-pub(crate) const fn only(fs: &[Feed]) -> u8 {
+/// The feeds that make no value the `some` of it, for a place that records no conversion.
+pub(crate) const UNWRAPPED: u16 = only(&[Feed::Whole, Feed::Map, Feed::MapSome, Feed::Concat, Feed::OptBind, Feed::OptMap, Feed::OptList, Feed::Single, Feed::SingleOpt]);
+
+pub(crate) const fn only(fs: &[Feed]) -> u16 {
     let mut m = 0;
     let mut i = 0;
     while i < fs.len() {
-        m |= 1 << fs[i] as u8;
+        m |= 1 << fs[i] as u16;
         i += 1;
     }
     m
@@ -212,7 +213,7 @@ impl TupleUse<'_> {
                     .enumerate()
                     .map(|(i, x)| match (x, typed) {
                         (super::ast::Slot::Local(n, _), Some((k, t))) if k == i => format!("{n}:{t}"),
-                        (super::ast::Slot::Local(n, super::ast::Holds::Fn(t)), _) => format!("{n}:{t}"),
+                        (super::ast::Slot::Local(n, super::ast::Holds::Fn(t, _)), _) => format!("{n}:{t}"),
                         (super::ast::Slot::Local(n, _), _) => n.clone(),
                         _ => String::new(),
                     })
@@ -240,7 +241,7 @@ struct Junction<'a> {
     r: Ty,
     gives: Ty,
     at: At,
-    allow: u8,
+    allow: u16,
     reads: Option<Ty>,
     /// The variables it waits on (`Infer::unknowns`).
     on: [u32; 2],
@@ -286,9 +287,6 @@ pub(crate) struct Infer<'a> {
     waiting: Vec<Junction<'a>>,
     /// The length of `trail` at the last `settle`: nothing new is bound while it is the same.
     settled: usize,
-    /// The values of two `X?` that are the same, one of them unknown: `a? = b?` holds where `a`
-    /// is `b`, but also where one is the other's `X?`, which a later binding tells.
-    same: Vec<(Ty, Ty)>,
     /// The parameters of the functions checked together, and where those of the body under
     /// check start: its `Slot::Param(i)` is `params[base + i]`.
     pub(crate) params: Vec<Ty>,
@@ -304,6 +302,9 @@ pub(crate) struct Infer<'a> {
     pub(crate) out: Vec<Feed>,
     /// The nodes whose types the run reads, and their types.
     pub(crate) checked: Vec<(super::ast::TyCell, Ty)>,
+    /// The calls of `@timed` functions, the type their last parameter takes and the one they
+    /// give, whose conversion of the one to the other `write_checked` writes (`Cell::skip`).
+    pub(crate) skips: Vec<(Cell, Ty, Ty)>,
     /// The local variables bound again while the type they hold is unknown: the name, the
     /// type held, the new one and the step that gives it. The new type must be the one held
     /// once that is known, by the binding before and the uses, as where it is known already.
@@ -332,11 +333,14 @@ pub(crate) struct Infer<'a> {
     pub(crate) infix: Option<(String, String)>,
     /// The operands of that call.
     pub(crate) infix_args: Option<&'a [super::ast::Pipe]>,
+    /// `X?` and a sum `<none | some: X>` are one type; not for the heads of implementations,
+    /// which keep the language's `X?` and an alias of its structure apart (`flow::same_heads`).
+    pub(crate) opt_sums: bool,
 }
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new(), infix: None, infix_args: None }
+        Infer { vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(), skips: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new(), infix: None, infix_args: None, opt_sums: true }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -363,14 +367,6 @@ impl<'a> Infer<'a> {
             }
         }
         t
-    }
-
-    /// The value type of `X?` given its inside `e`: `e` resolved, without an `?` of its own.
-    fn inside<'t>(&'t self, e: &'t Ty) -> &'t Ty {
-        match self.top(e) {
-            Ty::Opt(e) => self.top(e),
-            e => e,
-        }
     }
 
     /// `t` with every variable bound written out.
@@ -421,19 +417,8 @@ impl<'a> Infer<'a> {
         match (self.resolve(a), self.resolve(b)) {
             (Ty::Var(x), Ty::Var(y)) if x == y => true,
             (Ty::Var(x), t) | (t, Ty::Var(x)) => self.bind(x, t),
-            (Ty::Opt(x), Ty::Opt(y)) => {
-                let (x, y) = (self.inside(&x).clone(), self.inside(&y).clone());
-                match (&x, &y) {
-                    (Ty::Var(a), Ty::Var(b)) if a == b => true,
-                    (Ty::Var(_), _) | (_, Ty::Var(_)) => {
-                        self.same.push((x, y));
-                        self.trail.push(Undo::Same);
-                        true
-                    }
-                    _ => self.unify(&x, &y),
-                }
-            }
-            (Ty::List(x), Ty::List(y)) | (Ty::Returned(x), Ty::Returned(y)) => self.unify(&x, &y),
+            (Ty::List(x), Ty::List(y)) | (Ty::Opt(x), Ty::Opt(y)) | (Ty::Returned(x), Ty::Returned(y)) => self.unify(&x, &y),
+            (Ty::Opt(x), Ty::Sum(s)) | (Ty::Sum(s), Ty::Opt(x)) if self.opt_sums => s.opt_of().is_some_and(|t| self.unify(&x, t)),
             (Ty::Fn(a, b), Ty::Fn(c, d)) => self.unify(&a, &c) && self.unify(&b, &d),
             (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| self.unify(x, y)),
             (Ty::Foreign(e, xs), Ty::Foreign(f, ys)) => e == f && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| self.unify(x, y)),
@@ -454,9 +439,6 @@ impl<'a> Infer<'a> {
         while self.trail.len() > at {
             match self.trail.pop().unwrap() {
                 Undo::Bound(k) => self.vars[k as usize] = None,
-                Undo::Same => {
-                    self.same.pop();
-                }
                 Undo::Wanted => {
                     self.wanted.pop();
                 }
@@ -479,14 +461,15 @@ impl<'a> Infer<'a> {
         self.attempt(|cx| cx.unify(a, b))
     }
 
-    /// Whether a value of type `g` goes where `p` is taken as it is: the same type, or `S`
-    /// where `S?` is taken.
+    /// Whether a value of type `g` goes where `p` is taken as it is or as its `some`: the same
+    /// type, or `S` where `S?` is taken.
     pub(crate) fn fits(&mut self, g: &Ty, p: &Ty) -> bool {
-        match (self.resolve(g), self.resolve(p)) {
-            (g @ Ty::Opt(_), p) => self.attempt(|cx| cx.unify(&g, &p)),
-            (g, Ty::Opt(e)) => self.attempt(|cx| cx.unify(&g, &e)),
-            (g, p) => self.attempt(|cx| cx.unify(&g, &p)),
+        let at = self.snapshot();
+        let fits = self.fit(g, p).is_some();
+        if !fits {
+            self.rollback(at);
         }
+        fits
     }
 
     /// The row of `rule` a value of type `g` fed to `p`, a function giving `r`, is decided by,
@@ -508,19 +491,19 @@ impl<'a> Infer<'a> {
         let input = rule == Rule::Last;
         match (&gt, p) {
             (Ty::Var(_), _) => Outcome::Wait,
-            (Ty::Opt(_), Ty::Opt(_)) => self.whole(g, p, r),
+            (g, p) if g.is_opt_like() && p.is_opt_like() => self.whole(g, p, r),
             (Ty::Opt(e), Ty::List(pe)) => {
-                let e = self.inside(e).clone();
+                let e = self.top(e).clone();
                 match &e {
                     Ty::Var(_) if input => Outcome::Wait,
-                    Ty::List(_) if input => self.with(if matches!(r, Ty::List(_)) { Feed::OptList } else { Feed::Opt }, &e, p, Self::some(r)),
+                    Ty::List(_) if input => self.with(Self::opt_feed(r), &e, p, Self::some(r)),
                     _ => self.with(Feed::SingleOpt, &e, pe, r.clone()),
                 }
             }
             (Ty::Opt(_), _) if !input => Outcome::Fail,
             (Ty::Opt(e), _) => {
-                let e = self.inside(e).clone();
-                self.with(if matches!(r, Ty::List(_)) { Feed::OptList } else { Feed::Opt }, &e, p, Self::some(r))
+                let e = self.top(e).clone();
+                self.with(Self::opt_feed(r), &e, p, Self::some(r))
             }
             (_, Ty::Opt(x)) if matches!(**x, Ty::Var(_)) => self.whole(g, p, r),
             (Ty::List(ge), _) if !matches!(p, Ty::List(_)) && !matches!(p, Ty::Opt(x) if matches!(**x, Ty::List(_))) => {
@@ -535,11 +518,17 @@ impl<'a> Infer<'a> {
                 self.with(f, &ge, p, t)
             }
             (_, Ty::List(pe)) if !gt.is_list() => self.with(Feed::Single, g, pe, r.clone()),
-            (_, Ty::Opt(x)) => match &**x {
-                Ty::List(pe) if !gt.is_list() => self.with(Feed::Single, g, pe, r.clone()),
-                _ => self.whole(g, p, r),
-            },
             _ => self.whole(g, p, r),
+        }
+    }
+
+    /// How the value of an `X?` is fed to a function giving `r`: the result a list (none the empty
+    /// list), an `X?` itself, or made the `some` of it.
+    fn opt_feed(r: &Ty) -> Feed {
+        match r {
+            Ty::List(_) => Feed::OptList,
+            Ty::Opt(_) => Feed::OptBind,
+            _ => Feed::OptMap,
         }
     }
 
@@ -548,11 +537,17 @@ impl<'a> Infer<'a> {
         self.with(Feed::Whole, g, p, r.clone())
     }
 
-    /// The feed `f` giving `t`, where the value `g` it hands on fits `p`.
+    /// The feed `f` giving `t`, where the value `g` it hands on fits `p`, as it is or as its
+    /// `some` (`Feed::pure`).
     fn with(&mut self, f: Feed, g: &Ty, p: &Ty, t: Ty) -> Outcome {
-        match self.attempt(|cx| cx.fit(g, p)) {
-            true => Outcome::Fed(f, t),
-            false => Outcome::Fail,
+        let at = self.snapshot();
+        match self.fit(g, p) {
+            Some(false) => Outcome::Fed(f, t),
+            Some(true) => Outcome::Fed(f.pure(), t),
+            None => {
+                self.rollback(at);
+                Outcome::Fail
+            }
         }
     }
 
@@ -565,20 +560,23 @@ impl<'a> Infer<'a> {
         }
     }
 
-    /// What a function giving `r` gives on an `X?`: none where `r` is no list.
+    /// What a function giving `r` gives on an `X?`: `r` where it is a list or an `X?`, else
+    /// `r?`.
     fn some(r: &Ty) -> Ty {
         match r {
-            Ty::List(_) => r.clone(),
+            Ty::List(_) | Ty::Opt(_) => r.clone(),
             r => Ty::opt(r.clone()),
         }
     }
 
-    /// Makes `g` the type `p` takes as it is: the same type, or `S` where `S?` is taken.
-    fn fit(&mut self, g: &Ty, p: &Ty) -> bool {
+    /// Makes `g` the type `p` takes: the same type (false), or `S` where `S?` is taken, which
+    /// the value's `some` is (true); `None` where neither holds, some variables maybe bound.
+    fn fit(&mut self, g: &Ty, p: &Ty) -> Option<bool> {
         match (self.resolve(g), self.resolve(p)) {
-            (Ty::Var(_) | Ty::Opt(_), _) => self.unify(g, p),
-            (_, Ty::Opt(e)) => self.unify(g, &e),
-            _ => self.unify(g, p),
+            (Ty::Var(_), _) => self.unify(g, p).then_some(false),
+            (g, _) if g.is_opt_like() => self.unify(&g, p).then_some(false),
+            (_, Ty::Opt(e)) => self.unify(g, &e).then_some(true),
+            _ => self.unify(g, p).then_some(false),
         }
     }
 
@@ -588,8 +586,7 @@ impl<'a> Infer<'a> {
     /// number `num`.
     fn assumed(&self, rule: Rule, g: &Ty, p: &Ty) -> (Ty, Option<Ty>) {
         let inner = match self.top(g) {
-            Ty::Opt(e) => Some(self.inside(e)),
-            Ty::List(e) => Some(self.top(e)),
+            Ty::Opt(e) | Ty::List(e) => Some(self.top(e)),
             _ => None,
         };
         let a = inner.unwrap_or_else(|| self.top(g)).clone();
@@ -633,8 +630,8 @@ impl<'a> Infer<'a> {
     /// error `why` gives. `reads`, where given, is made the type the call's arguments read:
     /// the value the call is made on, before row 4 or 5 makes it the list of it.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn junction(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty, at: At, allow: u8, reads: Option<&Ty>, why: impl Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String> + 'a) -> Result<Ty, String> {
-        if (!self.waiting.is_empty() || !self.same.is_empty() || !self.rebinds.is_empty() || !self.tuples.is_empty()) && self.trail.len() != self.settled {
+    pub(crate) fn junction(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty, at: At, allow: u16, reads: Option<&Ty>, why: impl Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String> + 'a) -> Result<Ty, String> {
+        if (!self.waiting.is_empty() || !self.rebinds.is_empty() || !self.tuples.is_empty()) && self.trail.len() != self.settled {
             self.settle()?;
         }
         match self.decide(rule, g, p, r) {
@@ -696,20 +693,24 @@ impl<'a> Infer<'a> {
     /// Writes the feed `f` a junction of `g` and `p` is decided with at `at`, and binds the
     /// type its arguments read; an error where `allow` does not take it.
     #[allow(clippy::too_many_arguments)]
-    fn fed(&mut self, f: Feed, at: At, allow: u8, g: &Ty, p: &Ty, reads: Option<&Ty>, why: &dyn Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String>) -> Result<(), String> {
-        if allow & (1 << f as u8) == 0
+    fn fed(&mut self, f: Feed, at: At, allow: u16, g: &Ty, p: &Ty, reads: Option<&Ty>, why: &dyn Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String>) -> Result<(), String> {
+        if allow & (1 << f as u16) == 0
             && let Some(e) = why(self, Fault::Feed(f), g, p)
         {
             return Err(e);
         }
         match at {
             At::Feed(c) => c.set_feed(f),
-            At::Wrap(c, i) => c.set_wrap(i, f),
+            At::Wrap(c, i) => {
+                if !c.set_wrap(i, f) {
+                    return Err(format!("an argument past the {}th is made the value its parameter takes ({f:?}), which a call does not record", super::ast::WRAPPED));
+                }
+            }
             At::Out(i) => self.out[i] = f,
             At::Nowhere => {}
         }
         if let Some(a) = reads {
-            let on = if matches!(f, Feed::Single | Feed::SingleOpt) { g } else { p };
+            let on = if f.lists() { g } else { p };
             self.unify(a, on);
         }
         Ok(())
@@ -780,26 +781,6 @@ impl<'a> Infer<'a> {
             });
         }
         Ok(true)
-    }
-
-    /// Makes the values of the `X?` equations the same where both are now known, or, with
-    /// `last`, all of them.
-    fn equate(&mut self, last: bool) -> Result<(), String> {
-        let mut i = 0;
-        while i < self.same.len() {
-            let (x, y) = self.same[i].clone();
-            let (a, b) = (self.inside(&x).clone(), self.inside(&y).clone());
-            if !last && (matches!(a, Ty::Var(_)) || matches!(b, Ty::Var(_))) {
-                i += 1;
-                continue;
-            }
-            self.same.remove(i);
-            if !self.unify(&a, &b) {
-                return Err(format!("{} and {} are not the same type", self.zonk(&Ty::opt(a)), self.zonk(&Ty::opt(b))));
-            }
-            i = 0;
-        }
-        Ok(())
     }
 
     /// Records that the local variable `n` of type `had` is bound again to a value of type
@@ -895,7 +876,7 @@ impl<'a> Infer<'a> {
                 }
                 Take::Again(n, had) => self.rebind(n, had, p, &from)?,
                 Take::Fn(n, f) => {
-                    if !self.fn_fits(p, f) {
+                    if !self.fn_runs_as(p, f) {
                         return Err(format!("{n} holds {f}; {} gives {}", from(), self.zonk(p)));
                     }
                 }
@@ -978,7 +959,6 @@ impl<'a> Infer<'a> {
     pub(crate) fn settle(&mut self) -> Result<(), String> {
         self.tuples_known(false)?;
         self.rebind_known(false)?;
-        self.equate(false)?;
         let mut i = 0;
         while i < self.waiting.len() {
             if self.waiting[i].on.iter().all(|&k| k == u32::MAX || self.vars[k as usize].is_none()) {
@@ -988,7 +968,6 @@ impl<'a> Infer<'a> {
             let mut j = self.waiting.remove(i);
             match self.take(&j, false)? {
                 true => {
-                    self.equate(false)?;
                     i = 0;
                 }
                 false => {
@@ -1010,8 +989,7 @@ impl<'a> Infer<'a> {
             _ => u32::MAX,
         };
         let inside = match self.top(g) {
-            Ty::Opt(e) => var(self.inside(e)),
-            Ty::List(e) => var(self.top(e)),
+            Ty::Opt(e) | Ty::List(e) => var(self.top(e)),
             _ => u32::MAX,
         };
         [var(self.top(g)), inside]
@@ -1036,7 +1014,6 @@ impl<'a> Infer<'a> {
             self.settle()?;
             if self.waiting.is_empty() {
                 if self.rebinds.is_empty() {
-                    self.equate(true)?;
                     return self.no_fn_values();
                 }
                 self.rebind_known(true)?;
@@ -1128,12 +1105,25 @@ impl<'a> Infer<'a> {
     /// Whether a function value of type `have` goes where `want` is taken: the values `want`
     /// takes fed to it as a junction feeds them give what `want` gives, made the value it
     /// takes as an argument is; a none is no value of a type without one, so `S?` goes where
-    /// `S?` or a list is taken, not `S`.
+    /// `S?` or a list is taken, not `S`. A step read in that place records the junctions it
+    /// makes; a function value passed on runs as it is (`fn_runs_as`).
     pub(crate) fn fn_fits(&mut self, have: &Ty, want: &Ty) -> bool {
+        self.fn_fits_by(have, want, true)
+    }
+
+    /// `fn_fits` for a function value that runs as it is: no value it is fed or gives is made
+    /// the `some` of it.
+    pub(crate) fn fn_runs_as(&mut self, have: &Ty, want: &Ty) -> bool {
+        self.fn_fits_by(have, want, false)
+    }
+
+    fn fn_fits_by(&mut self, have: &Ty, want: &Ty, pure: bool) -> bool {
+        let wraps = |f: Feed| !pure && f.base().1;
         self.attempt(|cx| match (cx.resolve(have), cx.resolve(want)) {
             (Ty::Fn(p, r), Ty::Fn(w, v)) => match cx.decide_now(Rule::Last, &w, &p, &r) {
+                Outcome::Fed(f, _) if wraps(f) => false,
                 Outcome::Fed(_, t) if cx.resolve(&t).is_opt() && !matches!(cx.resolve(&v), Ty::Opt(_) | Ty::List(_) | Ty::Var(_)) => false,
-                Outcome::Fed(_, t) => matches!(cx.decide_now(Rule::Arg, &t, &v, &v), Outcome::Fed(..)),
+                Outcome::Fed(_, t) => matches!(cx.decide_now(Rule::Arg, &t, &v, &v), Outcome::Fed(f, _) if !wraps(f)),
                 _ => false,
             },
             (h, w) => cx.unify(&h, &w),
@@ -1214,6 +1204,9 @@ impl<'a> Infer<'a> {
     pub(crate) fn write_checked(&self) {
         for (c, t) in &self.checked {
             c.set(self.zonk(t));
+        }
+        for (c, p, r) in &self.skips {
+            c.set_skip(skip_conv(&self.zonk(p), &self.zonk(r)));
         }
     }
 
@@ -1299,4 +1292,18 @@ impl Ty {
 pub(crate) fn within(inside: &[String], active: &[String], e: String) -> String {
     let k = inside.iter().zip(active).take_while(|(a, b)| a == b).count();
     inside[k..].iter().rev().filter(|n| !n.is_empty()).fold(e, |e, n| format!("in @inline {n}: {e}"))
+}
+
+/// How a call of a `@timed` function whose last parameter takes `p` and that gives `r` gives
+/// that value where it is skipped past the time limit: as it is, the list of it, the list of the
+/// value of the `X?` it is, or its `some`, by the outer shapes of the two; as it is where a type
+/// is not known (the types of a generic body).
+fn skip_conv(p: &Ty, r: &Ty) -> Feed {
+    match (p, r) {
+        (Ty::Var(_), _) | (_, Ty::Var(_)) | (Ty::List(_), _) => Feed::Whole,
+        (Ty::Opt(_), Ty::List(_)) => Feed::SingleOpt,
+        (_, Ty::List(_)) => Feed::Single,
+        (p, Ty::Opt(_)) if !p.is_opt() => Feed::Pure,
+        _ => Feed::Whole,
+    }
 }
