@@ -33,7 +33,8 @@ pub fn listing(passes: &Passes) -> String {
             out += &format!("{item}\n");
         }
         match *m {
-            "num" => out += "# a rule: a tuple has eq where the type of each position has it, compared position by position\n",
+            "num" => out += "# a rule: a tuple has eq and ord where the type of each position has them, compared position by position, ordered by the first position that differs
+",
             "io" => out += "# a rule: a tuple has show where the type of each position has it, written (a, b, ...)\n",
             _ => {}
         }

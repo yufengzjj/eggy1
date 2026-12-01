@@ -22,7 +22,7 @@
 (print ((n1 (parse num_type "x + y")) + 1))
 (print ((l1 (parse num_type "x + y")) + 1))
 
-# expect error: (l1 (parse num_type "x + y")) gives [term], not a number
+# expect error: (l1 (parse num_type "x + y")) + 1 has operands of two types: [term] and num
 
 # ---
 (import "mba")
@@ -33,7 +33,7 @@
 (print ((n1 (parse num_type "x + y")) + 1))
 (print ((l1 (parse num_type "x + y")) + 1))
 
-# expect error: (l1 (parse num_type "x + y")) gives [term], not a number
+# expect error: (l1 (parse num_type "x + y")) + 1 has operands of two types: [term] and num
 
 # ---
 # A call that gives a text where a text is taken.

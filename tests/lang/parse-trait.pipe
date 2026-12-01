@@ -168,7 +168,7 @@
 # trait, impl and where are reserved.
 (def (impl x) 1)
 
-# expect error: def (impl x): the name of a pass or form
+# expect error: def (impl x): the name of a function or form
 
 # ---
 (def (f where) 1)

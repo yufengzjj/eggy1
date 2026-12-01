@@ -2,19 +2,19 @@
 (import "mba")
 (parse num_type "x") | main | (filter (size vars))
 
-# expect error: size takes t:term; here it gets a number: (size t:term) num
+# expect error: size takes t:term; here it gets a num: (size t:term) num
 
 # ---
 (import "mba")
 (parse num_type "x") | main | (if (egglog "round" iter_limit match_limit ban_length trace) id id)
 
-# expect error: if takes c:a->num; (egglog "round" iter_limit match_limit ban_length trace) gives [term], not a number
+# expect error: if takes c:a->num; (egglog "round" iter_limit match_limit ban_length trace) gives [term], not a num
 
 # ---
 (import "mba")
 (parse num_type "x") | main | (if (best 1 id) id id)
 
-# expect error: if takes c:a->num; (best 1 id) gives [term], not a number
+# expect error: if takes c:a->num; (best 1 id) gives [term], not a num
 
 # ---
 (import "mba")
@@ -53,7 +53,7 @@
 (import "mba")
 (parse num_type "x") | main | (seq)
 
-# expect error: unknown pass seq
+# expect error: unknown name seq
 
 # ---
 (import "mba")
@@ -104,13 +104,13 @@
 (import "mba")
 (parse num_type "x") | main | rewrite | size | rewrite
 
-# expect error: rewrite takes g:[term]; here it gets [num]: (rewrite g:[term]) [term]
+# expect error: rewrite takes g:[term]; here it gets a list: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
 (parse num_type "x") | main | (load t)
 
-# expect error: unknown pass load
+# expect error: unknown name load
 
 # ---
 (import "mba")
@@ -220,16 +220,16 @@
 (import "mba")
 (parse num_type "x") | main | same = 1
 
-# expect error: same is computed from the list and cannot be assigned: (same r:a? x:a) num where a: eq
+# expect error: same is a function and cannot be assigned: (same r:a? x:a) num where a: eq
 
 # ---
 (import "mba")
 (parse num_type "x") | main | nope
 
-# expect error: unknown pass nope
+# expect error: unknown name nope
 
 # ---
 (import "mba")
 (parse num_type "x") | main | (if nope id id)
 
-# expect error: unknown pass nope
+# expect error: unknown name nope

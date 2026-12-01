@@ -327,11 +327,16 @@ pub(crate) struct Infer<'a> {
     pub(crate) body: usize,
     /// What the calls checked need of the implementations.
     pub(crate) wanted: Vec<Wanted>,
+    /// The call written with an operator whose `@inline` body is under check, as written,
+    /// which errors in that body name.
+    pub(crate) infix: Option<(String, String)>,
+    /// The operands of that call.
+    pub(crate) infix_args: Option<&'a [super::ast::Pipe]>,
 }
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new() }
+        Infer { vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new(), infix: None, infix_args: None }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -1289,8 +1294,9 @@ impl Ty {
 }
 
 /// The error `e` of a check inside the bodies of the `@inline` calls `inside` (outermost
-/// first), told where they are put in place, those of `active` aside, whose check says it.
+/// first), told where they are put in place, those of `active` aside, whose check says it; a
+/// call written with an operator (written as empty) is not told.
 pub(crate) fn within(inside: &[String], active: &[String], e: String) -> String {
     let k = inside.iter().zip(active).take_while(|(a, b)| a == b).count();
-    inside[k..].iter().rev().fold(e, |e, n| format!("in @inline {n}: {e}"))
+    inside[k..].iter().rev().filter(|n| !n.is_empty()).fold(e, |e, n| format!("in @inline {n}: {e}"))
 }

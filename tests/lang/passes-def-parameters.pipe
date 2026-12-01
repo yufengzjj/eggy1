@@ -51,7 +51,7 @@
 (def (f n p g) g | (repeat n p))
 (def (mba.prepass_steps g) g | (f id id))
 
-# expect error: def (mba.prepass_steps g): id gives [term], not a number
+# expect error: def (mba.prepass_steps g): id gives [term], not a num
 
 # ---
 (import "mba")

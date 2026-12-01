@@ -4,6 +4,6 @@ eggy1 --passes "pipeline=(nosuch)" x
 2
 ==== stdout
 ==== stderr
-error: invalid value 'pipeline=(nosuch)' for '--passes <PASSES>': unknown pass nosuch
+error: invalid value 'pipeline=(nosuch)' for '--passes <PASSES>': unknown name nosuch
 
 For more information, try '--help'.

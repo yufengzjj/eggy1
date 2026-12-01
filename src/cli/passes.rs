@@ -274,7 +274,7 @@ pub fn polish(names: &[&str]) -> String {
 /// `ms` where `val` is `clock + ms`, as `time_limit=MS` writes it.
 fn from_clock(val: &Pipe) -> Option<&Pipe> {
     match val {
-        Pipe::App(crate::lang::ast::Fun::Op(crate::lang::builtins::Operator::Arith('+'), _), args) if matches!(&args[..], [Pipe::App(crate::lang::ast::Fun::Builtin(b), a), _] if b.name == "clock" && a.is_empty()) => Some(&args[1]),
+        Pipe::App(crate::lang::ast::Fun::Builtin(p), args) if p.name == "+" && matches!(&args[..], [Pipe::App(crate::lang::ast::Fun::Builtin(b), a), _] if b.name == "clock" && a.is_empty()) => Some(&args[1]),
         _ => None,
     }
 }

@@ -53,4 +53,4 @@ sub | c7 | r = id | (print "a closure passed on reads the local of the def it is
 (import "mba")
 (def (mba.prepass_steps g) g | main | size = 3)
 
-# expect error: size is computed from the list and cannot be assigned: (size t:term) num
+# expect error: size is a function and cannot be assigned: (size t:term) num

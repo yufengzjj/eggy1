@@ -47,34 +47,32 @@ eggy1 --show-builtins
 (foreign @integers num word)
 # The number greater than every other, which arithmetic takes as +infinity.
 (extern @pure (num.inf) num)
-# a plus b.
-(extern (num.+ a:num b:num) num)
-# a minus b, at least 0.
-(extern (num.- a:num b:num) num)
-# a times b.
-(extern (num.* a:num b:num) num)
-# a divided by b, rounded down.
-(extern (num./ a:num b:num) num)
-# 1 when a is less than b.
-(extern (num.< a:num b:num) num)
-# 1 when a is at most b.
-(extern (num.<= a:num b:num) num)
-# 1 when a is greater than b.
-(extern (num.> a:num b:num) num)
-# 1 when a is at least b.
-(extern (num.>= a:num b:num) num)
-# 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
-(extern (num.&& a:num b:a->num...) num)
-# 1 when a or some b is not 0; each b is evaluated only while all before are 0.
-(extern (num.|| a:num b:a->num...) num)
 # 1 when a is 0.
-(extern (num.! a:num) num)
+(extern @pure (num.! a:num) num)
+# 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
+(extern @pure (num.&& a:num b:a->num...) num)
+# 1 when a or some b is not 0; each b is evaluated only while all before are 0.
+(extern @pure (num.|| a:num b:a->num...) num)
 (trait (eq a) @pure (== x:a y:a) num)
+(trait (ord a) @pure (< x:a y:a) num)
+(trait (arith a) @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a)
 (impl (eq num) (extern @pure (== x:num y:num) num))
 (impl (eq text) (extern @pure (== x:text y:text) num))
 (impl (eq [a]) (extern @pure (== x:[a] y:[a]) num where a: eq))
 (impl (eq a?) (extern @pure (== x:a? y:a?) num where a: eq))
-# a rule: a tuple has eq where the type of each position has it, compared position by position
+(impl (ord num) (extern @pure (< x:num y:num) num))
+(impl (ord text) (extern @pure (< x:text y:text) num))
+(impl (arith num)
+  (extern @pure (+ x:num y:num) num)
+  (extern @pure (- x:num y:num) num)
+  (extern @pure (* x:num y:num) num)
+  (extern @pure (/ x:num y:num) num))
+# a rule: a tuple has eq and ord where the type of each position has them, compared position by position, ordered by the first position that differs
+# defined by def:
+@inline (num.!= x y)
+@inline (num.> x y)
+@inline (num.<= x y)
+@inline (num.>= x y)
 
 # --- module io (the language, which every program opens)
 # Texts; the type of the string literals.

@@ -4,5 +4,6 @@
 (extern (clock) num)
 
 # The deadline past which a call of a @timed function is skipped, in the ms of `clock`; inf
-# for none. An assignment gives the rest of its scope a deadline no later than the outer one.
-time_limit = inf
+# for none. An assignment gives the rest of its scope a deadline no later than the outer one;
+# @deadline makes it the variable the language reads before each @timed call.
+@deadline time_limit = inf

@@ -2,7 +2,7 @@
 (import "mba")
 (def (under k) size <= k)
 
-# expect error: def (under k): size gives term->num here, where <= needs a num (the body starts with no previous output)
+# expect error: def (under k): size gives term->num here, where <= needs a value (the body starts with no previous output)
 
 # ---
 (import "mba")

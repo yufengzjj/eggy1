@@ -5,7 +5,7 @@
 
 use super::ast::Lit;
 use super::ast::{Apply, Choice, Fun, Head, Holds, On, Pipe, Slot, show, stage, starts_with_value};
-use super::builtins::{number_names, step_names};
+use super::builtins::names;
 use super::names::{get, step as resolve};
 use super::defs::{Call, Defs, Named, def_sig};
 use super::infer::ParamUse;
@@ -156,11 +156,6 @@ fn param_var(i: usize, n: String) -> Pipe {
     Pipe::Var(Slot::Param(i, n, super::ast::Cell::new()))
 }
 
-/// The operator `op` applied to its operands.
-pub(crate) fn op(op: &str, args: Vec<Pipe>) -> Pipe {
-    Pipe::app(op, args)
-}
-
 fn unimplemented(s: &Sig) -> String {
     format!("{s} is declared but nothing implements it")
 }
@@ -171,7 +166,7 @@ fn name_expr(n: &str) -> Result<Pipe, String> {
         Ok(Pipe::global(i))
     } else {
         let vars = super::vars::var_names();
-        Err(super::warn::unknown(format!("unknown name {n} in an expression"), n, number_names().chain(vars)))
+        Err(super::warn::unknown(format!("unknown name {n} in an expression"), n, names().chain(vars)))
     }
 }
 
@@ -598,7 +593,6 @@ impl<'a> Elab<'a> {
                     args.iter().fold(own, |acc, a| join(acc, self.input_ty(a)))
                 }
             },
-            Pipe::App(Fun::Op(..), args) => args.iter().fold(None, |acc, a| join(acc, self.input_ty(a))),
             Pipe::Seq(_) => steps(e),
             Pipe::App(Fun::Def(c), args) => {
                 let own = match args.get(c.def.params.len()) {
@@ -883,7 +877,7 @@ impl<'a> Elab<'a> {
         match &x.node {
             Node::Name(n) => self.name_step(n),
             Node::Paren(_) => self.inside(|e| e.paren_step(x)),
-            _ => Err(format!("expected a pass or (, found {}", self.tok(x.at))),
+            _ => Err(format!("expected a name or (, found {}", self.tok(x.at))),
         }
     }
 
@@ -1474,7 +1468,7 @@ impl<'a> Elab<'a> {
                 return Ok(f);
             }
         }
-        self.operand(x)
+        self.operand(x, &Ty::Var(ELEM))
     }
 
     pub(crate) fn expr_next(&mut self, c: &mut Items) -> Result<Pipe, String> {
@@ -1485,35 +1479,58 @@ impl<'a> Elab<'a> {
     }
 
 
-    /// The value `x` written out (`value_step`): a literal, or an operator applied to its
-    /// operands, each a value argument; else the item read as an operand.
+    /// The value `x` written out (`value_step`): a literal, or a call written with an operator;
+    /// else the item read as a value of a type the check gives.
     pub(crate) fn expr(&mut self, x: &Syn) -> Result<Pipe, String> {
         Ok(match &x.node {
-            Node::Or(es) => op("||", es.iter().map(|e| self.operand(e)).collect::<Result<_, _>>()?),
-            Node::And(es) => op("&&", es.iter().map(|e| self.operand(e)).collect::<Result<_, _>>()?),
-            Node::Not(e) => op("!", vec![self.operand(e)?]),
-            Node::Op(o, a, b) => {
-                let a = self.operand(a)?;
-                op(o, vec![a, self.operand(b)?])
-            }
+            Node::Or(es) => self.infix("||", &es.iter().collect::<Vec<_>>())?,
+            Node::And(es) => self.infix("&&", &es.iter().collect::<Vec<_>>())?,
+            Node::Not(e) => self.infix("!", &[e])?,
+            Node::Op(o, a, b) => self.infix(o, &[a, b])?,
             Node::Num(n) => Pipe::Lit(Lit::Word(*n)),
             Node::Str(t) => Pipe::Lit(Lit::Str((*t).into())),
             Node::Assign(..) => return Err(NO_ASSIGN.into()),
-            _ => return self.operand(x),
+            _ => return self.operand(x, &Ty::Var(ELEM)),
         })
     }
 
-    /// An operand of an operator: a value argument whose type the check gives.
-    fn operand(&mut self, x: &Syn) -> Result<Pipe, String> {
+    /// The call of the function the operator `o` names, with the operands `xs`, each read as
+    /// its parameter's type reads an argument.
+    fn infix(&mut self, o: &str, xs: &[&Syn]) -> Result<Pipe, String> {
+        if self.defs.contains_key(o) {
+            let mut args = Vec::with_capacity(xs.len());
+            for x in xs {
+                args.push(Arg::Pipe(self.operand(x, &Ty::Var(ELEM))?));
+            }
+            self.used.push(o.to_string());
+            return self.call_of(o, args, None);
+        }
+        let b = super::names::builtin(o).ok_or_else(|| format!("unknown name {o}"))?;
+        let outer = self.input;
+        let mut args = Vec::with_capacity(xs.len());
+        for (i, x) in xs.iter().enumerate() {
+            let p = b.sig.param(i).ok_or_else(|| format!("{o} takes {}: {}", b.sig.arity(), b.sig))?;
+            let a = match reading_of(&p.ty) {
+                Choice::VALUE => self.operand(x, &p.ty),
+                k => self.arg_read(x, outer, &p.ty, k, &|| format!("{o} takes {p}: {}", b.sig)),
+            };
+            self.input = outer;
+            args.push(a?);
+        }
+        Ok(Pipe::App(Fun::Builtin(b), args.into()))
+    }
+
+    /// An operand of a call written with an operator for a value parameter of type `want`.
+    fn operand(&mut self, x: &Syn, want: &Ty) -> Result<Pipe, String> {
         if let Node::Name(n) = &x.node {
             if let Some(t) = self.tuple_var(n) {
-                return Err(format!("{n} holds {t}, not a number: read a position with (tuple.index i {n})"));
+                return Err(format!("{n} holds {t}, a tuple: read a position with (tuple.index i {n})"));
             }
             if self.param(n).is_none() && self.fn_var(n).is_none() && !self.value_var(n) && self.unknown(n) {
                 return name_expr(n);
             }
         }
-        self.value_item(x, &Ty::Var(ELEM))
+        self.value_item(x, want)
     }
 
     /// A call of the function `n` defined with parameters, after its name: a call of a
@@ -1589,12 +1606,13 @@ impl<'a> Elab<'a> {
 }
 
 /// The type of the value `p` gives where its writing gives it: a literal of the type declared
-/// for it, an operator applied of the type its declaration gives; `None` for anything else.
+/// for it, a call written with an operator of the result its declaration gives, where that is
+/// no type variable; `None` for anything else.
 pub(crate) fn written_ty(p: &Pipe) -> Option<Ty> {
     match p {
         Pipe::Lit(Lit::Word(_)) => super::types::Literal::Integers.ty().cloned(),
         Pipe::Lit(Lit::Str(_)) => super::types::Literal::Strings.ty().cloned(),
-        Pipe::App(Fun::Op(_, b), _) => Some(b.sig.result.clone()),
+        Pipe::App(Fun::Builtin(b), _) if b.sig.is_op() && !b.sig.result.has_vars() => Some(b.sig.result.clone()),
         _ => None,
     }
 }
@@ -1635,9 +1653,7 @@ fn assignable(n: &str) -> Result<usize, String> {
     if let Some(i) = var_index(n) {
         return Ok(i);
     }
-    Err(if let Some(s) = get(n).filter(|s| s.is_number()) {
-        format!("{n} is computed from the list and cannot be assigned: {s}")
-    } else if let Some(s) = get(n) {
+    Err(if let Some(s) = get(n) {
         format!("{n} is a function and cannot be assigned: {s}")
     } else {
         super::warn::unknown(format!("unknown variable {n}"), n, super::vars::var_names())
@@ -1663,7 +1679,6 @@ pub(crate) fn written_last(input: Pipe, p: Pipe) -> Pipe {
         Fun::Builtin(b) => b.last_at(args).is_none() && b.sig.last.is_some() && b.sig.params.iter().all(|q| q.rep == Rep::One) && args.len() == b.sig.params.len(),
         Fun::Def(c) if c.def.inline => super::check::reads_beside(args, &c.def.sig.params) && c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, Ty::Fn(..))) && args.len() == c.def.sig.params.len(),
         Fun::Def(c) => c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, Ty::Fn(..))) && args.len() == c.def.sig.params.len(),
-        _ => false,
     };
     match fits {
         true => Pipe::App(f.clone(), args.iter().cloned().chain([input]).collect::<Vec<_>>().into()),
@@ -1684,8 +1699,8 @@ fn bare(n: &str) -> Result<Pipe, String> {
         _ if var_index(n).is_some() => format!("{n} is a variable, not a step: assign it with {n} = VALUE, or read it in an expression"),
         _ => {
             let mut names: Vec<String> = super::names::with(|s| s.tags.keys().map(|k| super::names::split(k).1.to_string()).collect());
-            names.extend(step_names().map(str::to_string));
-            super::warn::unknown(format!("unknown pass {n}"), n, names.iter().map(String::as_str))
+            names.extend(super::builtins::names().map(str::to_string));
+            super::warn::unknown(format!("unknown name {n}"), n, names.iter().map(String::as_str))
         }
     })
 }

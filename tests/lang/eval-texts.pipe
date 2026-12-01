@@ -109,7 +109,7 @@ f:term->text = show
 # A string literal where a function type is taken is a type error.
 (print (filter "x" (1 | (union id))))
 
-# expect error: filter takes c:a->num; "x" gives text, not a number
+# expect error: filter takes c:a->num; "x" gives text, not a num
 
 # ---
 (def (g h) (h 1))
@@ -120,4 +120,4 @@ f:term->text = show
 # ---
 (print (1 + "x"))
 
-# expect error: "x" gives text, not a number
+# expect error: 1 + "x" has operands of two types: num and text

@@ -80,7 +80,7 @@ f | double
 (import "mba")
 (parse num_type "x") | 1 | (lowbits lowbits_lims)
 
-# expect error: lowbits takes t:term; here it gets a number: (lowbits lim:lowbits_lims t:term) term
+# expect error: lowbits takes t:term; here it gets a num: (lowbits lim:lowbits_lims t:term) term
 
 # ---
 # The top level starts with no previous step's output: a call that reads it is an error there.

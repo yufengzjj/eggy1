@@ -37,7 +37,7 @@ modf.count = 5
 (import @qualified "imports/modf.pipe")
 (parse "i64" "y") | f
 
-# expect error: unknown pass f; f is not opened: write modf.f
+# expect error: unknown name f; f is not opened: write modf.f
 
 # ---
 # A file whose name is not a name cannot be a module.

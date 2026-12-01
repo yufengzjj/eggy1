@@ -234,39 +234,9 @@ impl Ty {
         TERM.clone()
     }
 
-    /// std's `num`.
-    pub fn num() -> Ty {
-        Ty::num_ref().clone()
-    }
-
-    pub fn num_ref() -> &'static Ty {
-        static NUM: LazyLock<Ty> = LazyLock::new(|| Ty::Foreign(Elem::named("num").expect("std declares num"), no_args()));
-        &NUM
-    }
-
-    /// std's `text` (`is_text`).
-    pub fn text() -> Ty {
-        Ty::text_ref().clone()
-    }
-
-    pub fn text_ref() -> &'static Ty {
-        static TEXT: LazyLock<Ty> = LazyLock::new(|| Ty::Foreign(Elem::named("text").expect("std declares text"), no_args()));
-        &TEXT
-    }
-
-    #[inline]
-    pub fn is_num(&self) -> bool {
-        matches!((self, Ty::num_ref()), (Ty::Foreign(e, _), Ty::Foreign(n, _)) if e == n)
-    }
-
-    #[inline]
-    pub fn is_text(&self) -> bool {
-        matches!((self, Ty::text_ref()), (Ty::Foreign(e, _), Ty::Foreign(n, _)) if e == n)
-    }
-
-    /// Whether it is std's `num` or `text`, which `is_element` and `is_value` leave out.
-    pub(crate) fn is_num_or_text(&self) -> bool {
-        self.is_num() || self.is_text()
+    /// Whether it is the type a registered source declares for the literals `l`.
+    pub fn is_literal(&self, l: Literal) -> bool {
+        matches!((self, l.ty()), (Ty::Foreign(e, _), Some(Ty::Foreign(n, _))) if e == n)
     }
 
     pub fn list(t: Ty) -> Ty {
@@ -957,19 +927,15 @@ impl Sig {
         self.params.iter().chain(&self.last).map(|p| p.ty.var_count()).chain([self.result.var_count()]).max().unwrap_or(0)
     }
 
-    /// Whether it is an operator, written infix (`a + b`) or prefix (`!a`), not by name.
+    /// Whether it is named by an operator's symbol, so a call writes it infix (`a + b`) or
+    /// prefix (`!a`), not by name.
     pub fn is_op(&self) -> bool {
-        self.last.is_none() && self.result != Ty::Nothing && !self.params.is_empty()
+        super::lexer::is_operator(&self.name)
     }
 
     /// Whether it gives no value, so a step of it passes its input on.
     pub fn gives_nothing(&self) -> bool {
         self.result == Ty::Nothing
-    }
-
-    /// Whether it gives a number, which messages that suggest names set apart.
-    pub fn is_number(&self) -> bool {
-        self.result.is_num()
     }
 
     /// The parameter an argument at position `i` of a call is for: the last one for the
@@ -1108,11 +1074,12 @@ mod tests {
             assert_eq!(Ty::parse(shown).unwrap(), t, "{s}");
         }
         let curried = Ty::parse("term->[term]->num").unwrap();
-        assert_eq!(curried, Ty::func(Ty::term(), Ty::func(Ty::list(Ty::term()), Ty::num())));
+        let num = Ty::parse("num").unwrap();
+        assert_eq!(curried, Ty::func(Ty::term(), Ty::func(Ty::list(Ty::term()), num.clone())));
         let returned = Ty::parse("num->(num->num)").unwrap();
         assert_ne!(returned, Ty::parse("num->num->num").unwrap());
-        assert_eq!(returned.params_of(), (vec![&Ty::num()], &Ty::parse("num->num").unwrap()));
-        assert_eq!(Ty::function(&[Ty::num()], Ty::parse("num->num").unwrap()), returned);
+        assert_eq!(returned.params_of(), (vec![&num], &Ty::parse("num->num").unwrap()));
+        assert_eq!(Ty::function(&[num], Ty::parse("num->num").unwrap()), returned);
         assert!(Ty::parse("[term]->[term]").unwrap().is_pipe() && Ty::parse("pipe").is_err() );
         for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num text term counter proof_lims tfunc_lims "), ("any", "unknown type any"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("term??", "term?? is written term?"), ("(num, [term]", "unknown type (num, [term]"), ("(num, int)", "unknown type int")] {
             let e = Ty::parse(bad).unwrap_err();

@@ -87,7 +87,7 @@ f3:text->result = err
 (type @derive eq @derive show (opt a) <none | some: a>)
 3 | (case (some v) v none 0)
 
-# expect error: case takes x:(opt a); here it gets a number: (case some:a->b none:b x:(opt a)) b
+# expect error: case takes x:(opt a); here it gets a num: (case some:a->b none:b x:(opt a)) b
 
 # ---
 # The branches give one type.

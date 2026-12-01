@@ -19,6 +19,8 @@ pub(crate) mod reader;
 pub mod rep;
 pub mod run;
 pub mod source;
+#[path = "core/std.rs"]
+pub mod std;
 pub mod sums;
 pub(crate) mod syntax;
 pub mod traits;

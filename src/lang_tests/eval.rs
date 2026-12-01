@@ -130,7 +130,8 @@ fn restarts_less_one_counts_the_later_rounds() {
     let x = "(Var \"x\")";
     let env = Env::new(&passes);
     let input = || Cand::new(x, "input", T32);
-    let Pipe::App(_, args) = crate::lang::elab::parse("(best (restarts - 1) id)").unwrap() else { unreachable!() };
+    let checked = Passes::parse("prepass=(best (restarts - 1) id)").unwrap();
+    let Pipe::App(_, args) = checked.prepass() else { unreachable!() };
     let count = &args[0];
     let rounds = |m: usize| {
         let cli = crate::Cli { max_restarts: m, ..Default::default() };

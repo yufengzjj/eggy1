@@ -8,15 +8,42 @@ use super::types::Ty;
 /// Which variable it is, which decides how a binding combines with the outer ones.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VarKind {
-    /// `time.time_limit`, a deadline in ms of `epoch_ns`: a binding is never later than the
-    /// outer one.
+    /// The deadline, the variable a registered source defines `@deadline` (`time.time_limit`):
+    /// a time in ms of `epoch_ns`, the largest word for none; a binding is never later than
+    /// the outer one.
     Deadline,
     /// Any other variable a source file defines.
     Global,
 }
 
-/// The position of `time.time_limit`, which `@timed` calls compare the clock with.
+/// The position of the deadline, which `@timed` calls compare the clock with.
 pub const DEADLINE: usize = 0;
+
+/// The module and name of the deadline and its type, which the item `@deadline NAME = VALUE` of a
+/// registered source gives.
+static DEADLINE_VAR: std::sync::OnceLock<(&'static str, &'static str)> = std::sync::OnceLock::new();
+static DEADLINE_TYPE: std::sync::OnceLock<Ty> = std::sync::OnceLock::new();
+
+/// Makes the variable of the full name `f` the deadline; an error where another one is.
+pub(crate) fn declare_deadline(f: &str) -> Result<(), String> {
+    let (m, n) = super::names::split(intern(f));
+    let (dm, dn) = *DEADLINE_VAR.get_or_init(|| (m, n));
+    match (dm, dn) == (m, n) {
+        true => Ok(()),
+        false => Err(format!("the deadline is {}; a program has one", super::names::full(dm, dn))),
+    }
+}
+
+/// Records `t`, the type of the definition of the deadline, which a word carries.
+pub(crate) fn deadline_type(t: Ty) -> Result<(), String> {
+    match &t {
+        Ty::Foreign(e, _) if e.ty().carrier == super::rep::Carrier::Word => {
+            let _ = DEADLINE_TYPE.set(t);
+            Ok(())
+        }
+        t => Err(format!("{} is the deadline, a time held in a word; found {t}", var(DEADLINE).shown())),
+    }
+}
 
 /// The position of the first variable the source files define besides the deadline.
 const FIRST: usize = DEADLINE + 1;
@@ -41,7 +68,8 @@ impl Var {
     }
 }
 
-/// `inf`, no limit: the value of every variable until it is assigned.
+/// The largest word: the deadline that sets no limit, and the value of every variable until it
+/// is assigned.
 pub const INF: u64 = u64::MAX;
 
 /// The kind of the variable at position `i`.
@@ -58,7 +86,7 @@ static GLOBAL_INDEX: std::sync::LazyLock<std::sync::RwLock<super::host::FastMap<
 
 /// The variable at position `i`.
 pub fn var(i: usize) -> Var {
-    let (module, name) = if i == DEADLINE { ("time", "time_limit") } else { GLOBALS.read().unwrap()[i - FIRST] };
+    let (module, name) = if i == DEADLINE { DEADLINE_VAR.get().copied().unwrap_or(("", "")) } else { GLOBALS.read().unwrap()[i - FIRST] };
     Var { name, module, kind: kind(i) }
 }
 
@@ -94,11 +122,10 @@ pub(crate) fn is_defined(i: usize) -> bool {
     }
 }
 
-/// The type of the variable at `i` where the parse under way, else the prelude, gives it one:
-/// `num` for the deadline.
+/// The type of the variable at `i` where the parse under way, else the prelude, gives it one.
 pub(crate) fn type_of(i: usize) -> Option<Ty> {
     if i == DEADLINE {
-        return Some(Ty::num());
+        return DEADLINE_TYPE.get().cloned();
     }
     let k = i - FIRST;
     match PARSED.with(|p| p.borrow().as_ref().map(|g| g.types.get(k).cloned().flatten())) {
@@ -125,7 +152,7 @@ pub(crate) fn position(f: &str) -> Option<usize> {
 
 /// The position of the deadline where `f` is its full name.
 pub(crate) fn fixed_position(f: &str) -> Option<usize> {
-    (f == "time.time_limit").then_some(DEADLINE)
+    DEADLINE_VAR.get().is_some_and(|(m, n)| super::names::is_full(f, m, n)).then_some(DEADLINE)
 }
 
 /// The position of the variable past the deadline of the full name `f`, whichever source file
@@ -196,7 +223,7 @@ pub fn var_names() -> Vec<&'static str> {
         Some(g) => mark(&g.vars),
         None => mark(&prelude_names().vars),
     });
-    let name = |i: usize| if i == DEADLINE { "time_limit" } else { globals[i - FIRST].1 };
+    let name = |i: usize| if i == DEADLINE { var(DEADLINE).name } else { globals[i - FIRST].1 };
     (0..defined.len()).filter(|i| defined[*i]).map(name).collect()
 }
 

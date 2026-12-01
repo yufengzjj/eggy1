@@ -4,6 +4,6 @@ eggy1 --passes "prepass=seq(lowbits,rewrite)" x
 2
 ==== stdout
 ==== stderr
-error: invalid value 'prepass=seq(lowbits,rewrite)' for '--passes <PASSES>': unknown pass seq
+error: invalid value 'prepass=seq(lowbits,rewrite)' for '--passes <PASSES>': unknown name seq
 
 For more information, try '--help'.

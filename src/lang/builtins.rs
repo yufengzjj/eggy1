@@ -2,15 +2,12 @@
 //! `extern` items of the sources the language and the host register, each in the module of its
 //! source (`docs/lang-lib/builtins.md`), which elaboration reads calls by and the
 //! checks read the attributes of; the dispatch table `BUILTINS`, which pairs each with its
-//! implementation; and the implementations that do not depend on the simplification: the
-//! combinators, the operators, `print` and `assert`.
+//! implementation, the language's modules' (`std`) or the host's.
 
-use super::ast::{Args, Fun, Holds, Lit, Pipe, Slot};
-use super::eval::{Env, In, Steps, Value, distinct, run_arg, step};
-use super::error::Error;
+use super::ast::{Args, Fun, Lit, Pipe};
+use super::eval::{Env, In, Steps, Value};
 use super::host;
 use super::types::{Param, Rep, Sig, Ty};
-use super::vars::INF;
 use std::sync::{Arc, LazyLock};
 
 /// The declarations of the module `module` in its source `text`, in order: the items
@@ -120,8 +117,8 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
         }
         return Ok(s);
     };
-    if OPERATORS.contains(&name.as_str()) {
-        return operator(sig(params, None, result), timed || pure || !wheres.is_empty());
+    if super::lexer::is_operator(&name) {
+        return operator(sig(params, None, result));
     }
     if params.is_empty() {
         return Ok(sig(params, None, result));
@@ -143,22 +140,14 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
     Ok(sig(params, Some(input), result))
 }
 
-/// The operators of the language, as the reader reads them.
-pub const OPERATORS: [&str; 13] = ["+", "-", "*", "/", "<", "<=", ">", ">=", "==", "!=", "&&", "||", "!"];
-
-/// The declaration of an operator: numbers to a number, no input and no attribute; only the
-/// last operand may be `[a]->num...`, a function of the operator's own input that it calls
-/// while the result is still open (`&&`, `||`). `==` is the method of the trait `eq`, and `!=`
-/// is read as its negation.
-fn operator(sig: Sig, attrs: bool) -> Result<Sig, String> {
+/// The declaration of a function named by an operator's symbol: a call writes all its operands,
+/// so it has no last parameter; each operand is a value, written once, but the last may be a
+/// function `a->r...` of the value of the step the call is in (`&&`, `||`).
+fn operator(sig: Sig) -> Result<Sig, String> {
     let n = sig.params.len();
-    let lazy = |p: &Param| p.rep == Rep::Many && matches!(&p.ty, Ty::Fn(a, b) if a.is_argument() && b.is_num());
-    let operand = |(i, p): (usize, &Param)| p.ty.is_num() && p.rep == Rep::One || i + 1 == n && lazy(p);
-    if ["==", "!="].contains(&sig.name.as_str()) {
-        return Err(format!("{}: == is the method of the trait eq, and != is read as its negation", sig.name));
-    }
-    if attrs || !sig.result.is_num() || n == 0 || !sig.params.iter().enumerate().all(operand) {
-        return Err(format!("{}: an operator takes numbers to num, without attributes; only its last operand may be a function that gives num...", sig.name));
+    let operand = |(i, p): (usize, &Param)| p.ty.is_argument() && p.rep == Rep::One || i + 1 == n && p.rep == Rep::Many && p.ty.reads_input();
+    if sig.timed || n == 0 || !sig.params.iter().enumerate().all(operand) {
+        return Err(format!("{}: an operator takes values, each written once, and only its last operand may be a function of one value written ...; it is not @timed", sig.name));
     }
     Ok(sig)
 }
@@ -181,11 +170,11 @@ static TABLE: LazyLock<(Vec<Sig>, super::host::FastMap<String, usize>)> = LazyLo
     (sigs, index)
 });
 
-/// The modules that declare a built-in function `n`, operators aside.
+/// The modules that declare a built-in function `n`.
 pub fn modules_of(n: &str) -> &'static [&'static str] {
     static MODULES: LazyLock<super::host::FastMap<&'static str, Vec<&'static str>>> = LazyLock::new(|| {
         let mut m: super::host::FastMap<&'static str, Vec<&'static str>> = Default::default();
-        all().iter().filter(|s| !s.is_op()).for_each(|s| m.entry(s.name.as_str()).or_default().push(s.module.as_str()));
+        all().iter().for_each(|s| m.entry(s.name.as_str()).or_default().push(s.module.as_str()));
         m
     });
     MODULES.get(n).map_or(&[], Vec::as_slice)
@@ -197,7 +186,7 @@ pub fn all() -> &'static [Sig] {
 }
 
 /// The built-in function of the full name `name`, or of the name where only one module
-/// declares it; for `==` and `!=`, the method of `eq`.
+/// declares it.
 pub fn get(name: &str) -> Option<&'static Sig> {
     builtin(name).map(|b| b.sig)
 }
@@ -207,14 +196,9 @@ pub fn index(name: &str) -> Option<usize> {
     TABLE.1.get(name).copied()
 }
 
-/// The names of the functions a step can call, for error messages.
-pub fn step_names() -> impl Iterator<Item = &'static str> {
-    all().iter().filter(|s| !s.is_number()).map(|s| s.name.as_str())
-}
-
-/// The names of the functions an expression can call, for error messages.
-pub fn number_names() -> impl Iterator<Item = &'static str> {
-    all().iter().filter(|s| s.is_number() && !s.is_op()).map(|s| s.name.as_str())
+/// The names of the built-in functions a call writes by name, for error messages.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    all().iter().filter(|s| !s.is_op()).map(|s| s.name.as_str())
 }
 
 /// A call of `s` with placeholder arguments: `1`, `x`, `id`.
@@ -227,9 +211,9 @@ pub(crate) fn sample(s: &Sig) -> String {
     }
     fn arg(t: &Ty) -> String {
         match t {
-            t if t.is_num() || matches!(t, Ty::Fn(_, b) if b.is_num()) => "1".into(),
+            t if t.is_literal(super::types::Literal::Integers) || matches!(t, Ty::Fn(_, b) if b.is_literal(super::types::Literal::Integers)) => "1".into(),
             t if t.is_step() => "id".into(),
-            t if t.is_text() => "\"m\"".into(),
+            t if t.is_literal(super::types::Literal::Strings) => "\"m\"".into(),
             Ty::Opt(_) => "(main x)".into(),
             Ty::Tuple(ts) => format!("({})", ts.iter().map(arg).collect::<Vec<_>>().join(", ")),
             _ => "x".into(),
@@ -252,9 +236,12 @@ pub(crate) enum Impl {
     /// the declared result type; `apply` feeds it as the check decided (`ast::Feed`), on each
     /// element of a list among others.
     Native(NativeFn),
-    /// An operator; its applications hold it (`Fun::Op`) and `Env::operate` evaluates them in
-    /// place on words.
-    Operator(Operator),
+    /// Like `Native`, for the method of a language trait (`eq`, `show`) that does not compare
+    /// as `Value::same` or write as `shown` does, which a structural dictionary does instead.
+    Unstructural(NativeFn),
+    /// Code that evaluates a call in place on words (`Env::operate`), without the steps of a
+    /// call: it evaluates the operands itself, a later one only where it needs it.
+    Operator(super::std::Operator),
     /// A `case`: its arguments are its branches, then the value it takes apart where written.
     Case(Arc<super::sums::Cases>),
     /// The method at this place of its trait, run by the implementation the call's dictionary
@@ -269,21 +256,15 @@ impl Impl {
         Impl::Native(Arc::new(f))
     }
 
+    /// `native` for a method of a language trait that is not structural (`Unstructural`).
+    pub(crate) fn unstructural(f: impl Fn(&Args, &[Value], In<'_>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+        Impl::Unstructural(Arc::new(f))
+    }
+
     /// `native` for code that takes its input owned.
     pub(crate) fn owned(f: impl Fn(&Args, &[Value], Value, &Env) -> Steps + Send + Sync + 'static) -> Impl {
         Impl::native(move |a, vs, i, env| f(a, vs, i.value(), env))
     }
-}
-
-/// The operators: `+ - * /` (`arith`), the comparisons, `!`, and `&&`, `||`, which
-/// evaluate their operands in turn only until one decides the result.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Operator {
-    Arith(char),
-    Cmp(Cmp),
-    Not,
-    And,
-    Or,
 }
 
 /// A built-in function: its declaration and how it runs.
@@ -364,7 +345,7 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
             imp: imp(sig),
             timed: sig.timed,
             constrained: !sig.wheres.is_empty(),
-            last_at: (sig.last.is_some() && !sig.is_op() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
+            last_at: (sig.last.is_some() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
             values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),
             folded: Default::default(),
         }
@@ -376,14 +357,8 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
     match index(name) {
         Some(i) => Some(&BUILTINS[i]),
-        None if name == "==" || name == "!=" => Some(super::traits::core(super::traits::Core::Eq).methods[0]),
         None => super::sums::ctor(name).or_else(|| super::traits::method(name)),
     }
-}
-
-/// The operator a method named `name` is: `==`.
-pub(crate) fn operator_of(name: &str) -> Option<Operator> {
-    (name == "==").then_some(Operator::Cmp(Cmp::Eq))
 }
 
 /// The built-in function of the signature `sig` that `imp` runs, made while a program is read
@@ -414,111 +389,11 @@ pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bo
     b
 }
 
-/// The Rust code of the built-in function `sig`: the language's own by its full name, or what
-/// the host implements (`builtin_passes::implementation`) by its name.
+/// The Rust code of the built-in function `sig`: what the language's own modules implement
+/// (`std::implementation`) by its full name, else what the host implements.
 pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
-    let full = sig.full();
-    match OWN.iter().find(|(n, _)| *n == full) {
-        Some((_, imp)) => Some(imp.clone()),
-        None => host::implementation(sig),
-    }
+    super::std::implementation(&sig.full()).or_else(|| host::implementation(sig))
 }
-
-/// The built-in functions the language implements, by full name.
-pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
-    let op = Impl::Operator;
-    vec![
-        ("pipe.union", Impl::owned(union)),
-        ("pipe.first", Impl::owned(first)),
-        ("num.(eq num).==", Impl::native(same)),
-        ("num.(eq text).==", Impl::native(same)),
-        ("num.(eq [a]).==", Impl::native(|_, vs, y, env| {
-            let d = &env.where_dicts()[0];
-            let (Value::List(a), Value::List(b)) = (&vs[0], y.get()) else { return Ok(Value::Word(0)) };
-            if a.len() != b.len() {
-                return Ok(Value::Word(0));
-            }
-            for (x, y) in a.iter().zip(b) {
-                if !d.eq(env, x, y)? {
-                    return Ok(Value::Word(0));
-                }
-            }
-            Ok(Value::Word(1))
-        })),
-        ("num.(eq a?).==", Impl::native(|_, vs, y, env| Ok(Value::Word(match (&vs[0], y.get()) {
-            (Value::None, Value::None) => true,
-            (Value::None, _) | (_, Value::None) => false,
-            (x, y) => env.where_dicts()[0].eq(env, x, y)?,
-        } as u64)))),
-        ("io.(show num).show", Impl::native(|_, _, x, _| Ok(Value::Str(match x.get() {
-            Value::Word(INF) => "inf".into(),
-            v => shown(v).into(),
-        })))),
-        ("io.(show text).show", Impl::native(|_, _, x, _| Ok(x.value()))),
-        ("io.(show [a]).show", Impl::native(|_, _, x, env| {
-            let d = &env.where_dicts()[0];
-            let shown = x.get().elems().iter().map(|v| d.show(env, v)).collect::<Result<Vec<_>, _>>()?;
-            Ok(Value::Str(format!("[{}]", shown.join(", ")).into()))
-        })),
-        ("io.(show a?).show", Impl::native(|_, _, x, env| Ok(Value::Str(match x.get() {
-            Value::None => "none".into(),
-            v => env.where_dicts()[0].show(env, v)?.into(),
-        })))),
-        ("pipe.if", Impl::owned(|a, _, x, env| {
-            let i = if env.holds(&a[0], &x) { 1 } else { 2 };
-            run_arg(a, i, x, env)
-        })),
-        ("pipe.id", Impl::owned(|_, _, x, _| Ok(x))),
-        ("pipe.same", Impl::native(|_, vs, x, env| Ok(Value::Word(match &vs[0] {
-            Value::None => false,
-            r => env.where_dicts()[0].eq(env, r, x.get())?,
-        } as u64)))),
-        ("pipe.else", Impl::owned(|_, vs, x, _| match x {
-            Value::None => Ok(vs[0].clone()),
-            x => Ok(x),
-        })),
-        ("list.filter", Impl::owned(|a, _, l, env| Ok(Value::List(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
-        ("list.empty", Impl::of(Vec::<Value>::new)),
-        ("list.distinct", Impl::owned(|_, _, l, env| {
-            let d = &env.where_dicts()[0];
-            if d.structural() {
-                return Ok(Value::List(distinct(l.into_elems())));
-            }
-            let mut out: Vec<Value> = Vec::new();
-            for c in l.into_elems() {
-                let mut seen = false;
-                for o in &out {
-                    if d.eq(env, o, &c)? {
-                        seen = true;
-                        break;
-                    }
-                }
-                if !seen {
-                    out.push(c);
-                }
-            }
-            Ok(Value::List(out))
-        })),
-        ("list.any", Impl::native(|a, _, l, env| Ok(Value::Word(l.get().elems().iter().any(|x| env.holds(&a[0], x)) as u64)))),
-        ("list.all", Impl::native(|a, _, l, env| Ok(Value::Word((!l.get().elems().is_empty() && l.get().elems().iter().all(|x| env.holds(&a[0], x))) as u64)))),
-        ("list.index", Impl::of(|i: u64, l: &[Value]| usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get(i).cloned()))),
-        ("time.clock", Impl::of(|| super::vars::epoch_ns() / 1_000_000)),
-        ("num.inf", Impl::of(|| INF)),
-        ("io.assert", Impl::owned(assert)),
-        ("io.print", Impl::owned(print)),
-        ("num.+", op(Operator::Arith('+'))),
-        ("num.-", op(Operator::Arith('-'))),
-        ("num.*", op(Operator::Arith('*'))),
-        ("num./", op(Operator::Arith('/'))),
-        ("num.<", op(Operator::Cmp(Cmp::Lt))),
-        ("num.<=", op(Operator::Cmp(Cmp::Le))),
-        ("num.>", op(Operator::Cmp(Cmp::Gt))),
-        ("num.>=", op(Operator::Cmp(Cmp::Ge))),
-        ("num.&&", op(Operator::And)),
-        ("num.||", op(Operator::Or)),
-        ("num.!", op(Operator::Not)),
-    ]
-});
 
 /// The value of a call of `b` where it is computed before the run: `b` is `@pure`, has no
 /// parameters and gives the type of the literals of its result's carrier, which the literal
@@ -548,23 +423,15 @@ pub(crate) fn alone(f: &NativeFn, x: Value) -> Steps {
 }
 
 /// The text of the literal `l` in source: a string quoted; an integer as the `show` of the type
-/// declared `@integers` writes it, an `extern` of the language found by its full name.
+/// declared `@integers` writes it.
 pub(crate) fn literal_text(l: &Lit) -> String {
     let n = match l {
         Lit::Str(t) => return super::lexer::quoted(t),
         Lit::Word(n) => *n,
     };
-    let shown = super::types::Literal::Integers.ty().and_then(|t| {
-        let tr = super::traits::core(super::traits::Core::Show);
-        let Ty::Foreign(e, _) = t else { return None };
-        let Some(Impl::Native(f)) = [tr.module.as_str(), e.ty().module].iter().find_map(|m| {
-            let full = format!("{m}.({} {t}).{}", tr.name, tr.methods[0].name);
-            OWN.iter().find(|(k, _)| *k == full).map(|(_, i)| i.clone())
-        }) else { return None };
-        match alone(&f, Value::Word(n)) {
-            Ok(Value::Str(s)) => Some(s.to_string()),
-            _ => None,
-        }
+    let shown = super::types::Literal::Integers.ty().and_then(super::traits::show_native).and_then(|f| match alone(&f, Value::Word(n)) {
+        Ok(Value::Str(s)) => Some(s.to_string()),
+        _ => None,
     });
     shown.unwrap_or_else(|| n.to_string())
 }
@@ -575,141 +442,13 @@ pub fn resolve(name: &str) -> Option<Pipe> {
     Some(Pipe::App(Fun::Builtin(b), Vec::new().into()))
 }
 
-/// `a op b` for `+ - * /`, `inf` as +∞: `+` and `*` give `inf` on overflow or an `inf`
-/// operand, `-` stops at 0 (`n - inf` is 0), `/` gives `inf` for a 0 divisor and 0 for an
-/// `inf` one.
-pub fn arith(op: char, a: u64, b: u64) -> u64 {
-    match op {
-        '+' if a != INF && b != INF => a.checked_add(b).unwrap_or(INF),
-        '*' if a != INF && b != INF => a.checked_mul(b).unwrap_or(INF),
-        '+' | '*' => INF,
-        '-' if b == INF => 0,
-        '-' if a == INF => INF,
-        '-' => a.saturating_sub(b),
-        _ if b == 0 => INF,
-        _ if b == INF => 0,
-        _ if a == INF => INF,
-        _ => a / b,
-    }
-}
-
-/// A comparison operator.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Cmp {
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Eq,
-    Ne,
-}
-
-impl Cmp {
-    pub const ALL: [(Cmp, &'static str); 6] = [(Cmp::Lt, "<"), (Cmp::Le, "<="), (Cmp::Gt, ">"), (Cmp::Ge, ">="), (Cmp::Eq, "=="), (Cmp::Ne, "!=")];
-
-    pub fn symbol(self) -> &'static str {
-        Cmp::ALL.iter().find(|(c, _)| *c == self).unwrap().1
-    }
-
-    pub fn holds(self, a: u64, b: u64) -> bool {
-        match self {
-            Cmp::Lt => a < b,
-            Cmp::Le => a <= b,
-            Cmp::Gt => a > b,
-            Cmp::Ge => a >= b,
-            Cmp::Eq => a == b,
-            Cmp::Ne => a != b,
-        }
-    }
-}
-
-fn union(ps: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
-    let mut out = Vec::new();
-    for i in 0..ps.len() {
-        match run_arg(ps, i, set.clone(), env)? {
-            Value::List(l) => out.extend(l),
-            v => unreachable!("a pipeline of union gives a list, not {}", shown(&v)),
-        }
-    }
-    Ok(Value::List(out))
-}
-
-/// `x == y` for the values of `num` or `text`, the implementations of `eq` the language has.
-fn same(_: &Args, vs: &[Value], y: In, _: &Env) -> Steps {
-    Ok(Value::Word(vs[0].same(y.get()) as u64))
-}
-
-fn first(ps: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
-    if ps.is_empty() {
-        return Ok(Value::List(Vec::new()));
-    }
-    let d = env.where_dicts()[0].clone();
-    for i in 0..ps.len() {
-        let out = run_arg(ps, i, set.clone(), env)?;
-        let (o, s) = (out.elems(), set.elems());
-        if o.is_empty() {
-            continue;
-        }
-        if o.len() != s.len() {
-            return Ok(out);
-        }
-        for (a, b) in o.iter().zip(s) {
-            if !d.eq(env, a, b)? {
-                return Ok(out);
-            }
-        }
-    }
-    Ok(set)
-}
-
-fn assert(_: &Args, vs: &[Value], set: Value, _: &Env) -> Steps {
-    if num_of(&vs[0]) != 0 {
-        return Ok(set);
-    }
-    Err(Error(match vs.get(1) {
-        Some(Value::Str(m)) => m.to_string(),
-        _ => match &set {
-            Value::Str(t) => t.to_string(),
-            v => shown(v),
-        },
-    }))
-}
-
-/// Writes each argument by its dictionary of `show`, in order; without arguments, the value
-/// it is given.
-fn print(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
-    let dicts = env.where_dicts();
-    let show = |(a, d): (&Pipe, &super::traits::Dict)| -> Result<String, Error> {
-        match a {
-            Pipe::Lit(Lit::Str(t)) => Ok(t.to_string()),
-            Pipe::Var(Slot::Local(g, Holds::Value)) => d.show(env, &env.reg(g)),
-            a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => d.show(env, &env.tuple_value(a, &set)?),
-            s => d.show(env, &step(s, set.clone(), env)?),
-        }
-    };
-    let shown = match args.is_empty() {
-        true => vec![dicts[0].show(env, &set)?],
-        false => args.iter().zip(dicts.iter()).map(show).collect::<Result<Vec<_>, _>>()?,
-    };
-    super::eval::failed().map_or(Ok(()), Err)?;
-    let line = shown.join(" ");
-    #[cfg(test)]
-    PRINTED.with(|p| p.borrow_mut().push(line.clone()));
-    eprintln!("{line}");
-    Ok(set)
-}
-
-/// The number `v` holds.
-pub(crate) fn num_of(v: &Value) -> u64 {
+/// The word `v` holds, where the check made it a value of a type carried as one.
+pub(crate) fn word_of(v: &Value) -> u64 {
     match v {
         Value::Word(n) => *n,
-        v => unreachable!("{} is no number, which the check rules out", shown(v)),
+        v => unreachable!("{} is no word, which the check rules out", shown(v)),
     }
 }
-
-/// The implementations in `OWN` of `eq` and `show` that do not compare as `Value::same` or
-/// write as `shown` does.
-pub(crate) const UNSTRUCTURAL: [&str; 1] = ["io.(show num).show"];
 
 /// The value `v` as the implementations of `show` that are structural write it: a word in
 /// decimal, a text as it is, a list as `[a, b, ...]`, an element as its type shows it, none as

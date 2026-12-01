@@ -24,10 +24,10 @@ fn declarations() {
     assert_eq!(get("union").unwrap().each(), None);
     assert!(get("assert").unwrap().gives_nothing());
     assert!(get("load").is_none() && get("main").is_none());
-    assert_eq!(get("&&").unwrap().decl(), "(extern (&& a:num b:a->num...) num)");
+    assert_eq!(get("&&").unwrap().decl(), "(extern @pure (&& a:num b:a->num...) num)");
     assert!(get("!").unwrap().is_op());
-    assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.name.as_str()).collect::<Vec<_>>(), OPERATORS.iter().filter(|o| !["==", "!="].contains(o)).copied().collect::<Vec<_>>());
-    assert_eq!(get("==").unwrap().to_string(), "(== x:a y:a) num where a: eq");
+    assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.name.as_str()).collect::<Vec<_>>(), ["!", "&&", "||"]);
+    assert_eq!(get("num.==").unwrap().to_string(), "(== x:a y:a) num where a: eq");
     assert_eq!(get("simba").unwrap().to_string(), "(simba p:[term]->[term] t:term) term?");
     assert_eq!(get("prepass").unwrap().to_string(), "(prepass p:[term]->[term] t:term) [term]");
     assert!(get("egglog").unwrap().required());
@@ -49,7 +49,6 @@ fn declarations() {
         ("# a\n(extern (x g:[a]) a??)", "a?? is written a?"),
         ("# a\n(extern (x n:int g:[term]) [term])", "unknown type int"),
         ("# a\n(extern @pure @timed (x g:[term]) [term])", "a @timed call depends on the clock, so it is not @pure"),
-        ("# a\n(extern @pure (+ a:num b:num) num)", "an operator takes"),
         ("# a\n(extern @kept (x g:[term]) [term])", "unknown attribute @kept; known: @pure @timed"),
         ("# a\n(extern @uncounted (x g:[term]) [term])", "unknown attribute @uncounted"),
         ("# a\n(extern @switch (x g:[term]) [term])", "unknown attribute @switch"),
@@ -59,7 +58,7 @@ fn declarations() {
         ("# a\n(extern @pipe (x g:[term]) [term])", "unknown attribute"),
         ("# a\n(extern (x f:term->num))", "a function without a result takes values and a last x:a..."),
         ("# a
-(extern (+ a:num g:[term]) num)", "an operator takes"),
+(extern (+ a:num b:num...) num)", "an operator takes"),
         ("# a
 (extern (+ a:[term]->num... b:num) num)", "an operator takes"),
     ] {
@@ -101,13 +100,13 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     for b in BUILTINS.iter() {
         let runs_as_declared = match &b.imp {
             Impl::Missing | Impl::Case(_) | Impl::Method(_) => false,
-            Impl::Native(_) => !b.sig.is_op(),
+            Impl::Native(_) | Impl::Unstructural(_) => !b.sig.is_op(),
             Impl::Operator(o) => {
                 let reps: Vec<Rep> = b.sig.params.iter().map(|p| p.rep).collect();
                 let arity: &[Rep] = match o {
-                    Operator::Not => &[Rep::One],
-                    Operator::Arith(_) | Operator::Cmp(_) => &[Rep::One, Rep::One],
-                    Operator::And | Operator::Or => &[Rep::One, Rep::Many],
+                    crate::lang::std::Operator::Not => &[Rep::One],
+                    crate::lang::std::Operator::And | crate::lang::std::Operator::Or => &[Rep::One, Rep::Many],
+                    _ => &[Rep::One, Rep::One],
                 };
                 b.sig.is_op() && reps == arity
             }
@@ -119,7 +118,7 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     let lims = crate::lims::NAMES.iter().map(|n| format!("new_{n}"));
     let table = BUILTINS.iter().filter(|b| b.module == "table").map(|b| b.name.to_string());
     let methods = |n: &&str| !n.contains('(');
-    let mut rust: Vec<String> = OWN.iter().chain(crate::builtin_passes::OWN.iter()).map(|(n, _)| *n).filter(methods).map(str::to_string).chain(term).chain(polish).chain(lims).chain(table).collect();
+    let mut rust: Vec<String> = crate::lang::std::OWN.iter().chain(crate::builtin_passes::OWN.iter()).map(|(n, _)| *n).filter(methods).map(str::to_string).chain(term).chain(polish).chain(lims).chain(table).collect();
     for n in &rust {
         assert!(builtin(n).is_some(), "{n} has no extern in a registered source");
     }
@@ -136,14 +135,14 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
 
 /// Whether a call of `s` without its last parameter written takes the terms these tests give it.
 pub(super) fn takes_terms(s: &crate::lang::types::Sig) -> bool {
-    let term = |t: &Ty| !matches!(t, Ty::Foreign(..)) || t.is_num_or_text() || *t == Ty::term();
-    s.params.iter().all(|p| term(&p.ty)) && s.last.as_ref().is_none_or(|l| !l.ty.is_num_or_text() && term(&l.ty))
+    let term = |t: &Ty| !matches!(t, Ty::Foreign(..)) || t.is_num() || t.is_text() || *t == Ty::term();
+    s.params.iter().all(|p| term(&p.ty)) && s.last.as_ref().is_none_or(|l| !(l.ty.is_num() || l.ty.is_text()) && term(&l.ty))
 }
 
 #[test]
 fn timed_matches_the_attribute() {
     crate::passes::mba_names();
-    for s in crate::lang::builtins::all().iter().filter(|s| !s.is_number() && !s.result.is_text() && takes_terms(s) && s.module != "table") {
+    for s in crate::lang::builtins::all().iter().filter(|s| !s.result.is_num() && !s.result.is_text() && takes_terms(s) && s.module != "table") {
         let call = crate::lang::builtins::sample(s);
         let p = match s.result.positions() {
             Some(_) => match crate::lang::elab::parse(&format!("{call} | (tuple.index 0)")).unwrap() {

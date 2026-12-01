@@ -84,13 +84,13 @@ two | size
 (import "mba")
 3 | (filter (size < 2))
 
-# expect error: size takes t:term; here it gets a number: (size t:term) num
+# expect error: size takes t:term; here it gets a num: (size t:term) num
 
 # ---
 (import "mba")
 ((parse num_type "x + y") | (union id (parse num_type "x"))) | size | (filter (size < 2))
 
-# expect error: size takes t:term; here it gets a number: (size t:term) num
+# expect error: size takes t:term; here it gets a num: (size t:term) num
 
 # ---
 # A number list is filtered by a condition that reads no element.

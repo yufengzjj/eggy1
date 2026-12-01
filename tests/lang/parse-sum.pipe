@@ -153,7 +153,7 @@ y:<a | b>= 3
 (type (opt a) <none | some: a>)
 (somee 3)
 
-# expect error: unknown pass somee; did you mean some?
+# expect error: unknown name somee; did you mean some?
 
 # ---
 # A tag in two modules seen here is ambiguous.
@@ -248,7 +248,7 @@ y:<a | b>= 3
 (type (opt a) <none | some: a>)
 (def (f x) x | (case (some v) v none 0) | v)
 
-# expect error: unknown pass v
+# expect error: unknown name v
 
 # ---
 # A name a branch binds is unused: a warning, as for any variable.
@@ -264,7 +264,7 @@ y:<a | b>= 3
 (type (opt a) <none | some: a>)
 (some 3) | (case (some size) 1 none 0)
 
-# expect error: size is computed from the list and cannot be assigned: (size t:term) num
+# expect error: size is a function and cannot be assigned: (size t:term) num
 
 # ---
 # Types print in messages by the alias, short where it is seen.
@@ -272,13 +272,13 @@ y:<a | b>= 3
 (def (f x:(opt num)) x)
 (f 3)
 
-# expect error: f takes x:(opt num); here it gets a number: (f x:(opt num)) (opt num)
+# expect error: f takes x:(opt num); here it gets a num: (f x:(opt num)) (opt num)
 
 # ---
 # case and type are words of the language; _ names no tag.
 (def (case x) x)
 
-# expect error: def (case x): the name of a pass or form
+# expect error: def (case x): the name of a function or form
 
 # ---
 type = 3

@@ -26,19 +26,19 @@
 (import "mba")
 (parse num_type "x") | main | size = 1
 
-# expect error: size is computed from the list and cannot be assigned: (size t:term) num
+# expect error: size is a function and cannot be assigned: (size t:term) num
 
 # ---
 (import "mba")
 (parse num_type "x") | main | mixed = 1
 
-# expect error: mixed is computed from the list and cannot be assigned: (mixed t:term) num
+# expect error: mixed is a function and cannot be assigned: (mixed t:term) num
 
 # ---
 (import "mba")
 (parse num_type "x") | main | minimal = 1
 
-# expect error: minimal is computed from the list and cannot be assigned: (minimal lim:minimal_lims g:[term]) num
+# expect error: minimal is a function and cannot be assigned: (minimal lim:minimal_lims g:[term]) num
 
 # ---
 (import "mba")
@@ -50,7 +50,7 @@
 (import "mba")
 (parse num_type "x") | main | (if nope id id)
 
-# expect error: unknown pass nope
+# expect error: unknown name nope
 
 # ---
 (import "mba")
@@ -74,19 +74,19 @@
 (import "mba")
 (parse num_type "x") | main | (with rewrites=8 semi_leaves=2 rewrite)
 
-# expect error: unknown pass with
+# expect error: unknown name with
 
 # ---
 (import "mba")
 (parse num_type "x") | main | rewrite | (with bit_splits=2 rewrite)
 
-# expect error: unknown pass with
+# expect error: unknown name with
 
 # ---
 (import "mba")
 (parse num_type "x") | main | with
 
-# expect error: unknown pass with
+# expect error: unknown name with
 
 # ---
 (import "mba")
@@ -104,7 +104,7 @@
 (import "mba")
 (parse num_type "x") | main | (if true id id)
 
-# expect error: unknown pass true
+# expect error: unknown name true
 
 # ---
 (import "mba")
@@ -146,7 +146,7 @@
 (import "mba")
 (parse num_type "x") | main | t = (u)
 
-# expect error: unknown pass u
+# expect error: unknown name u
 
 # ---
 (import "mba")
@@ -176,7 +176,7 @@
 (import "mba")
 (parse num_type "x") | main | size = id
 
-# expect error: size is computed from the list and cannot be assigned: (size t:term) num
+# expect error: size is a function and cannot be assigned: (size t:term) num
 
 # ---
 (import "mba")

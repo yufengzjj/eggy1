@@ -28,13 +28,13 @@
 (import "mba")
 (def (mba.prepass_steps g) g | rewrite | size | rewrite)
 
-# expect error: def (mba.prepass_steps g): rewrite takes g:[term]; here it gets [num]: (rewrite g:[term]) [term]
+# expect error: def (mba.prepass_steps g): rewrite takes g:[term]; here it gets a list: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | (if ((rewrite | id) < 3) id id))
 
-# expect error: def (mba.prepass_steps g): (rewrite | id) gives [term], not a number
+# expect error: def (mba.prepass_steps g): (rewrite | id) < 3 has operands of two types: [term] and num
 
 # ---
 (import "mba")

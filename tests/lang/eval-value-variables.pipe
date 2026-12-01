@@ -39,7 +39,7 @@
 (def (f g:[term]) g | ns = ((union id id) | size) | (if (ns > 1) id rewrite))
 (parse num_type "x + y") | f
 
-# expect error: def (f g): ns holds [num], not a number
+# expect error: def (f g): ns holds [num], not a num
 
 # ---
 # A top-level item whose value is a list defines a variable of the top level, not a number:
@@ -50,7 +50,7 @@ ns = (t | size)
 (print ns)
 n = (ns + 1)
 
-# expect error: n = (ns + 1): ns holds [num], not a number
+# expect error: n = (ns + 1): ns holds [num], not a num
 
 # ---
 # A top-level item whose value is a number defines a global variable, which a def reads.

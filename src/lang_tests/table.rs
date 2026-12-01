@@ -201,7 +201,7 @@ fn errors_of_types_with_parameters() {
     let e = error("(def (f t:(table num text)) (count t))\nnew_table | (put 1 2) | f");
     assert!(e.contains("(table num num)") && e.contains("t:(table num text)"), "{e}");
     let e = error("t = (new_table | (put 1 \"x\"))\nt | (put \"k\" \"y\")");
-    assert!(e.contains("\"k\" gives text, not a number"), "{e}");
+    assert!(e.contains("\"k\" gives text, not a num"), "{e}");
     let e = error("t = new_table\n0");
     assert!(e.contains("(table a b)"), "{e}");
     let e = error("(foreign (pair a b) obj)");

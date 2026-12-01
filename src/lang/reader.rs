@@ -274,7 +274,7 @@ impl<'t> Reader<'t> {
 
     fn stage(&mut self) -> Result<Stage<'t>, String> {
         if !starts_item(self.peek()) {
-            return Err(format!("expected a pass or (, found {}", self.found()));
+            return Err(format!("expected a name or (, found {}", self.found()));
         }
         let mut items = Vec::new();
         while starts_item(self.peek()) {
@@ -625,7 +625,11 @@ impl<'t> Reader<'t> {
                     }
                 }
                 self.expect(Tok::Open, "(NAME) after def")?;
-                let name = self.name("a name after (def (")?;
+                let name = match self.next() {
+                    Some(Tok::Name(n)) => n,
+                    Some(t @ (Tok::Arith(_) | Tok::Cmp(_) | Tok::And | Tok::Or | Tok::Not)) => show_tok(Some(&t)),
+                    t => return Err(format!("expected a name after (def (, found {}", show_tok(t.as_ref()))),
+                };
                 while self.peek() != Some(&Tok::Close) {
                     let n = self.name(&format!("a parameter name or ) in (def ({name} ...)"))?;
                     let ty = if self.peek() == Some(&Tok::Colon) {
@@ -761,7 +765,7 @@ mod tests {
             Pipe::Lit(Lit::Str(_)) => leaf("S"),
             Pipe::Name(n) => leaf(n),
             Pipe::Var(s) => leaf(&slot(s)),
-            Pipe::App(Fun::Op(..), _) => leaf("E"),
+            p if crate::lang::ast::op_of(p).is_some() => leaf("E"),
             Pipe::App(Fun::Builtin(b), _) if crate::lang::sums::cases(b).is_some() => leaf("case"),
             Pipe::App(Fun::Builtin(b), args) => applied(&b.sig.full(), args),
             Pipe::App(Fun::Def(c), args) => applied(&c.def.full(), args),

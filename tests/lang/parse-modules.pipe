@@ -47,7 +47,7 @@ t | mba.rewrite | pipe.id | list.main | io.show
 # A function of a module the program does not import.
 (parse "i64" "x") | (lowbits lowbits_lims)
 
-# expect error: unknown pass lowbits; lowbits is mba.lowbits, which this program does not import: (import "mba")
+# expect error: unknown name lowbits; lowbits is mba.lowbits, which this program does not import: (import "mba")
 
 # ---
 # @qualified reads a module without opening it: its names are written in full.
@@ -60,7 +60,7 @@ t | mba.rewrite | pipe.id | list.main | io.show
 (import @qualified "mba")
 (parse "i64" "x + 0") | drop_identities
 
-# expect error: unknown pass drop_identities; drop_identities is not opened: write mba.drop_identities
+# expect error: unknown name drop_identities; drop_identities is not opened: write mba.drop_identities
 
 # ---
 # An unknown attribute of import.
@@ -123,4 +123,4 @@ keep = 3
 # A form cannot be defined again.
 (def (tuple.index) id)
 
-# expect error: def (tuple.index): the name of a pass or form
+# expect error: def (tuple.index): the name of a function or form

@@ -18,16 +18,17 @@ pub struct Trait {
     pub methods: Vec<&'static Builtin>,
     pub item: String,
     pub seq: u64,
-    /// For the language's `eq` and `show`: which one.
+    /// For the language's `eq`, `ord` and `show`: which one.
     pub core: Option<Core>,
 }
 
-/// The traits of the language: `num.eq`, whose method is `==`, and `io.show`, by which `print`
-/// writes values. Tuples have them by a rule of the language, and `@derive` makes them for an
-/// alias.
+/// The traits of the language: `num.eq`, whose method is `==`, `num.ord`, whose method is `<`,
+/// and `io.show`, by which `print` writes values. Tuples have them by a rule of the language,
+/// and `@derive` makes them for an alias.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Core {
     Eq,
+    Ord,
     Show,
 }
 
@@ -153,11 +154,12 @@ impl ImplDef {
     }
 
     /// Whether its method does what `Value::same` or `builtins::shown` does where the
-    /// implementations for its letters do: an `extern` of the language's `eq` or `show`, or one
-    /// `@derive` makes whose tags carry such types.
+    /// implementations for its letters do: an `extern` of the language's `eq` or `show` its
+    /// implementation does not mark `Impl::Unstructural`, or one `@derive` makes whose tags
+    /// carry such types.
     pub fn structural(self: &Arc<ImplDef>) -> bool {
         *self.structural.get_or_init(|| match &self.methods[..] {
-            [Method::Extern { sig, .. }, ..] => self.tr.core.is_some() && !super::builtins::UNSTRUCTURAL.contains(&sig.full().as_str()),
+            [Method::Extern { imp, .. }, ..] => self.tr.core.is_some() && !matches!(imp, Impl::Unstructural(_)),
             [Method::Derived { recipes, .. }] => recipes.get().is_some_and(|rs| rs.iter().flatten().all(|r| r.structural_in(self))),
             _ => false,
         })
@@ -207,6 +209,7 @@ impl Dict {
         let Some(imp) = &self.0.imp else {
             return match self.0.tr.core {
                 Some(Core::Eq) => Ok(Value::Word(self.tuple_eq(env, &vals[0], input.get())? as u64)),
+                Some(Core::Ord) => Ok(Value::Word(self.tuple_lt(env, &vals[0], input.get())? as u64)),
                 _ => Ok(Value::Str(self.tuple_show(env, input.get())?.into())),
             };
         };
@@ -225,7 +228,8 @@ impl Dict {
                 let ctx = imp.context();
                 let mine: Arc<[Dict]> = sig.wheres.iter().map(|w| self.0.subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
                 match run {
-                    Impl::Native(f) => env.with_state(std::rc::Rc::new(WhereDicts(mine)), || f(args, vals, input, env)),
+                    Impl::Native(f) | Impl::Unstructural(f) => env.with_state(std::rc::Rc::new(WhereDicts(mine)), || f(args, vals, input, env)),
+                    Impl::Operator(o) => Ok(o.values(&vals[0], input.get())),
                     _ => unreachable!("an extern method is native"),
                 }
             }
@@ -241,6 +245,11 @@ impl Dict {
                             (Some(x), Some(y)) => carried(*s).eq(env, x, y)?,
                             _ => true,
                         },
+                        _ => false,
+                    } as u64)),
+                    Some(Core::Ord) => Ok(Value::Word(match (&vals[0], input.get()) {
+                        (Value::Sum(s, Some(x)), Value::Sum(t, Some(y))) if s == t => carried(*s).lt(env, x, y)?,
+                        (Value::Sum(s, _), Value::Sum(t, _)) => super::sums::tag_name(*s) < super::sums::tag_name(*t),
                         _ => false,
                     } as u64)),
                     _ => Ok(Value::Str(match input.get() {
@@ -268,6 +277,22 @@ impl Dict {
         }
     }
 
+    /// Whether the tuple `x` comes before `y`: by its first position, then by the next where
+    /// those are equal, each by the dictionary of `ord` of its position.
+    fn tuple_lt(&self, env: &Env, x: &Value, y: &Value) -> Result<bool, Error> {
+        if let (Value::Tuple(a), Value::Tuple(b)) = (x, y) {
+            for ((d, a), b) in self.0.subs.iter().zip(a.iter()).zip(b.iter()) {
+                if d.lt(env, a, b)? {
+                    return Ok(true);
+                }
+                if d.lt(env, b, a)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn tuple_show(&self, env: &Env, x: &Value) -> Result<String, Error> {
         match x {
             Value::Tuple(vs) => Ok(format!("({})", self.0.subs.iter().zip(vs.iter()).map(|(d, v)| d.show(env, v)).collect::<Result<Vec<_>, _>>()?.join(", "))),
@@ -285,7 +310,21 @@ impl Dict {
         if self.structural() {
             return Ok(x.same(y));
         }
-        Ok(super::builtins::num_of(&self.run(0, &NO_ARGS, std::slice::from_ref(x), In::Ref(y), env)?) != 0)
+        Ok(super::builtins::word_of(&self.run(0, &NO_ARGS, std::slice::from_ref(x), In::Ref(y), env)?) != 0)
+    }
+
+    /// `x < y` by this dictionary of `ord`.
+    pub fn lt(&self, env: &Env, x: &Value, y: &Value) -> Result<bool, Error> {
+        Ok(super::builtins::word_of(&self.run(0, &NO_ARGS, std::slice::from_ref(x), In::Ref(y), env)?) != 0)
+    }
+
+    /// The operator the method `m` of its implementation is (`Impl::Operator`), which a call
+    /// evaluates in place.
+    pub(crate) fn operator(&self, m: usize) -> Option<super::std::Operator> {
+        match self.0.imp.as_ref()?.methods.get(m)? {
+            Method::Extern { imp: Impl::Operator(o), .. } => Some(*o),
+            _ => None,
+        }
     }
 
     /// `x` as this dictionary of `show` writes it.
@@ -463,7 +502,10 @@ fn write(obs: &[Ob], wheres: &Wheres) -> Result<(), String> {
         let srcs = match &ob.want {
             Want::Trait(t) => vec![src(t, &ob.args[0], wheres, &ob.who)?],
             Want::Compare => match src(&core(Core::Eq), &ob.args[0], wheres, &ob.who)? {
-                DictSrc::Built(d) if d.structural() => Vec::new(),
+                DictSrc::Built(d) if d.structural() => {
+                    ob.cell.set_fast(super::ast::Fast::Same);
+                    Vec::new()
+                }
                 s => vec![s],
             },
             Want::Def(w) => w.get().iter().map(|(k, t)| src(t, &ob.args[*k as usize], wheres, &ob.who)).collect::<Result<_, _>>()?,
@@ -688,7 +730,7 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
         if let Some(a) = m.attrs.iter().find(|a| *a != "pure") {
             return Err(format!("a method is @pure or has no attribute; found @{a}"));
         }
-        let op = super::builtins::OPERATORS.contains(&m.name.as_str());
+        let op = super::lexer::is_operator(&m.name);
         if op && !registered {
             return Err(format!("{} is an operator of the language; a trait of a program names its methods", m.name));
         }
@@ -724,11 +766,7 @@ fn made(name: String, module: String, letter: char, sigs: Vec<Sig>, item: &str, 
         .map(|(k, mut sig)| {
             sig.wheres = vec![(0, light.clone())];
             let key = format!("method {} {seq} {k}", sig.name);
-            let imp = match super::builtins::operator_of(&sig.name) {
-                Some(o) => Impl::Operator(o),
-                None => Impl::Method(k),
-            };
-            super::builtins::made(key, sig, || imp, true)
+            super::builtins::made(key, sig, || Impl::Method(k), true)
         })
         .collect();
     Arc::new(Trait { methods, name, module, letter, item: item.trim().to_string(), seq, core })
@@ -745,11 +783,7 @@ static REGISTERED: std::sync::LazyLock<Vec<Arc<Trait>>> = std::sync::LazyLock::n
                 let (name, params, methods) = super::reader::trait_item(&super::lexer::lex(&item)?)?;
                 let letter = letter_of(&name, &params)?;
                 let sigs = method_sigs(&name, module, letter, &methods, &item, true)?;
-                let core = match (*module, name.as_str()) {
-                    ("num", "eq") => Some(Core::Eq),
-                    ("io", "show") => Some(Core::Show),
-                    _ => None,
-                };
+                let core = super::std::core_trait(module, &name);
                 Ok(made(name, module.to_string(), letter, sigs, &item.split_whitespace().collect::<Vec<_>>().join(" "), core))
             };
             out.push(read().unwrap_or_else(|e| panic!("the source of {module}, line {n}: {e}")));
@@ -774,7 +808,16 @@ pub(crate) fn registered_named(w: &str, module: &str) -> Option<Arc<Trait>> {
 
 /// The language's trait `core`.
 pub(crate) fn core(c: Core) -> Arc<Trait> {
-    REGISTERED.iter().find(|t| t.core == Some(c)).cloned().expect("the language declares eq and show")
+    REGISTERED.iter().find(|t| t.core == Some(c)).cloned().expect("the language declares eq, ord and show")
+}
+
+/// The Rust code of the `extern` implementation of `show` for the type `t`.
+pub(crate) fn show_native(t: &Ty) -> Option<super::builtins::NativeFn> {
+    let (imp, _) = find(&core(Core::Show), t)?;
+    match imp.methods.first()? {
+        Method::Extern { imp: Impl::Native(f) | Impl::Unstructural(f), .. } => Some(f.clone()),
+        _ => None,
+    }
 }
 
 fn known_in(e: String, item: &str) -> String {
@@ -878,7 +921,7 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
                 }
                 match (stoks.get(i), stoks.get(i + 1)) {
                     (Some(super::lexer::Tok::Open), Some(super::lexer::Tok::Name(n))) => n.clone(),
-                    (Some(super::lexer::Tok::Open), Some(t @ super::lexer::Tok::Cmp(_))) => super::lexer::show_tok(Some(t)),
+                    (Some(super::lexer::Tok::Open), Some(t @ (super::lexer::Tok::Cmp(_) | super::lexer::Tok::Arith(_) | super::lexer::Tok::And | super::lexer::Tok::Or | super::lexer::Tok::Not))) => super::lexer::show_tok(Some(t)),
                     _ => return Err(found()),
                 }
             }
@@ -943,7 +986,7 @@ fn extern_method(sub: &str, sig: &Sig, letters: &[char], tr: &Trait, head: &str)
         Some(r) => Ty::parse_in(r, Some(&mut vars))?,
         None => Ty::Nothing,
     };
-    let last = if super::builtins::operator_of(&e.name).is_some() { None } else { params.pop() };
+    let last = if super::lexer::is_operator(&e.name) { None } else { params.pop() };
     let mut wheres = Vec::new();
     for (v, ts) in &e.wheres {
         let Some(k) = vars.iter().position(|c| v.len() == 1 && v.starts_with(*c)) else { return Err(format!("unknown type {v} in {sub}")) };
@@ -978,7 +1021,7 @@ pub(crate) fn derive(w: &str, alias: &str, head: &Ty, letters: &[char], tags: Ve
         }
     };
     if tr.core.is_none() {
-        return Err(format!("@derive takes eq or show; found {w}: write (impl ({w} {alias}) ...)"));
+        return Err(format!("@derive takes eq, ord or show; found {w}: write (impl ({w} {alias}) ...)"));
     }
     if let Some(o) = super::names::with(|s| s.impls.iter().find(|i| i.tr == tr && super::flow::unifiable(&i.head, head)).cloned()) {
         return match o.derived {

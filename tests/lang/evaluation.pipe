@@ -96,7 +96,7 @@ t | main | show
 (import "mba")
 (parse num_type "x") | 1 | (lowbits lowbits_lims)
 
-# expect error: lowbits takes t:term; here it gets a number: (lowbits lim:lowbits_lims t:term) term
+# expect error: lowbits takes t:term; here it gets a num: (lowbits lim:lowbits_lims t:term) term
 
 # ---
 # 3. A list to a function of one element: each element, in order, repeats kept.
@@ -417,7 +417,7 @@ print
 # The previous step's output fills the last parameter of assert, msg:text.
 1 | assert
 
-# expect error: assert takes msg:text; here it gets a number: (assert c:num msg:text)
+# expect error: assert takes msg:text; here it gets a num: (assert c:num msg:text)
 
 # ---
 # A function without a result where a value is taken.

@@ -149,7 +149,7 @@ empty == empty
 (trait (pretty a) (pretty x:a) text)
 (type @derive pretty (opt a) <none | some: a>)
 
-# expect error: @derive takes eq or show; found pretty: write (impl (pretty (opt a)) ...)
+# expect error: @derive takes eq, ord or show; found pretty: write (impl (pretty (opt a)) ...)
 
 # ---
 (import "mba")

@@ -7,10 +7,15 @@ use crate::lang::types::Ty;
 use crate::lang::vars::{INF, var_index};
 use std::sync::Arc;
 use crate::lang::ast::{Lit, op_of, pretty};
-use crate::lang::builtins::{Operator, all, sample};
+use crate::lang::builtins::{all, sample};
 use crate::lang::defs::parse_definition;
 use crate::lang::lexer::lex;
 use crate::passes::Passes;
+
+/// The call of the built-in the operator `o` names with the operands `args`.
+fn op(o: &str, args: Vec<Pipe>) -> Pipe {
+    Pipe::App(Fun::Builtin(crate::lang::names::builtin(o).unwrap()), args.into())
+}
 
 /// `s` parsed with the names `mba.pipe` defines (`rewrite`, `prepass_steps`, ...), as a
 /// pipeline on one term, where a function of a term reads it.
@@ -38,7 +43,8 @@ fn number_pipelines_and_explicit_inputs() {
     };
     let main = parse("main").unwrap();
     let unshift_size = Pipe::Seq(vec![Pipe::app("unshift", vec![]), main.clone(), Pipe::app("size", vec![]), Pipe::app("else", vec![Pipe::Lit(Lit::Word(0))])]);
-    assert_eq!(cond("((unshift | main | size | (else 0)) > 3)"), op(">", vec![unshift_size.clone(), Pipe::Lit(Lit::Word(3))]), "a pipeline that ends in a number is a sequence");
+    let gt = cond("((unshift | main | size | (else 0)) > 3)");
+    assert_eq!(op_of(&gt).map(|(o, a)| (o.to_string(), a.to_vec())), Some((">".to_string(), vec![unshift_size.clone(), Pipe::Lit(Lit::Word(3))])), "a pipeline that ends in a number is a sequence");
     let Pipe::Seq(main_g) = parse("g = id | (main g)").unwrap() else { panic!() };
     let main_g = &main_g[1];
     assert_eq!(parse("g = id | (if (else 0 (mixed (main g))) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Value), Arc::new(Pipe::id())), Pipe::app("if", vec![Pipe::app("else", vec![Pipe::Lit(Lit::Word(0)), Pipe::app("mixed", vec![main_g.clone()])]), Pipe::id(), Pipe::id()])]), "the written last parameter follows the other arguments");
@@ -63,7 +69,7 @@ fn forms_and_conditions() {
 (best 2 rewrite (scope unshift)) # more", "(best 2 rewrite (scope unshift))");
     let p = parse("(filter (size > (else 0 (size (main f))) * 3/4 || (same (main r))))").unwrap();
     let Pipe::App(_, f) = &p else { panic!("{p:?}") };
-    let Some((Operator::Or, cs)) = op_of(&f[0]) else { panic!("{p:?}") };
+    let Some(("||", cs)) = op_of(&f[0]) else { panic!("{p:?}") };
     let main = |r: &str| {
         let Pipe::App(_, a) = parse(&format!("(filter (else 0 (size (main {r}))))")).unwrap() else { panic!() };
         let Pipe::App(_, e) = &a[0] else { panic!() };
@@ -72,7 +78,7 @@ fn forms_and_conditions() {
     };
     assert_eq!(cs[1], Pipe::app("same", vec![main("r")]));
     let three_quarters = op("/", vec![op("*", vec![Pipe::app("else", vec![Pipe::Lit(Lit::Word(0)), Pipe::app("size", vec![main("f")])]), Pipe::Lit(Lit::Word(3))]), Pipe::Lit(Lit::Word(4))]);
-    assert_eq!(cs[0], op(">", vec![Pipe::app("size", vec![]), three_quarters]));
+    assert_eq!(op_of(&cs[0]).map(|(o, a)| (o.to_string(), a.to_vec())), Some((">".to_string(), vec![Pipe::app("size", vec![]), three_quarters])));
     for ok in [
         "(if !((minimal minimal_lims) && (else 0 (tiny main))) id id)",
         "(filter (any (mul >= 2)))",
@@ -157,7 +163,7 @@ fn every_builtin_parses_to_its_application() {
     crate::passes::mba_names();
     for s in all().iter().filter(|s| !s.result.is_text() && super::builtins::takes_terms(s) && s.module != "table") {
         let call = sample(s);
-        let p = match s.is_number() {
+        let p = match s.result.is_num() {
             true => {
                 let Pipe::App(_, args) = parse(&format!("(filter {call})")).unwrap_or_else(|e| panic!("{call}: {e}")) else { panic!("{call}") };
                 args[0].clone()
@@ -169,7 +175,7 @@ fn every_builtin_parses_to_its_application() {
             false => parse(&call).unwrap_or_else(|e| panic!("{call}: {e}")),
         };
         match &p {
-            Pipe::App(Fun::Builtin(b) | Fun::Op(_, b), _) => assert_eq!(b.name, s.name, "{}", s.decl()),
+            Pipe::App(Fun::Builtin(b), _) => assert_eq!(b.name, s.name, "{}", s.decl()),
             Pipe::Seq(_) => assert_eq!(s.name, "seq"),
             Pipe::Lit(l) => assert_eq!(Some(l), crate::lang::builtins::constant(crate::lang::builtins::builtin(&s.full()).unwrap()).as_ref(), "{} is folded", s.decl()),
             p => panic!("{}: {p:?}", s.decl()),
@@ -198,7 +204,7 @@ fn calls_follow_signatures() {
     same("(filter (any mul > 1 && tiny))", "(filter (any (mul > 1 && tiny)))");
     assert_eq!(parse("(if use_lowbits id id)").unwrap(), Pipe::app("if", vec![Pipe::global(var_index("use_lowbits").unwrap()), id(), id()]), "a switch in an expression");
     for (bad, msg) in [
-        ("(save t)", "unknown pass save"),
+        ("(save t)", "unknown name save"),
     ] {
         let e = parse(bad).unwrap_err();
         assert!(e.contains(msg), "{bad}: {e}");
@@ -251,7 +257,7 @@ fn nested_assignments_parse_once() {
     assert!(matches!(parse(&number).unwrap(), Pipe::Bind(Slot::Global(_), _)));
     assert!(matches!(parse(&list).unwrap(), Pipe::Bind(Slot::Local(_, Holds::Value), _)));
     assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
-    for (s, msg) in [("keep = (((lowbits lowbits_lims) | size) + 1)", ""), ("t = (((lowbits lowbits_lims) | unshift) | (tfunc tfunc_lims))", ""), ("t = (((lowbits lowbits_lims) | size) | (tfunc tfunc_lims))", "tfunc takes t:term; here it gets a number"), ("t = (u)", "unknown pass u")] {
+    for (s, msg) in [("keep = (((lowbits lowbits_lims) | size) + 1)", ""), ("t = (((lowbits lowbits_lims) | unshift) | (tfunc tfunc_lims))", ""), ("t = (((lowbits lowbits_lims) | size) | (tfunc tfunc_lims))", "tfunc takes t:term; here it gets a num"), ("t = (u)", "unknown name u")] {
         match parse(s) {
             Ok(_) => assert!(msg.is_empty(), "{s}"),
             Err(e) => assert!(!msg.is_empty() && e.contains(msg), "{s}: {e}"),
@@ -264,13 +270,12 @@ fn operators_are_applications_of_builtins() {
     crate::passes::mba_names();
     let p = parse("(filter (size + 1 > 2 && !mixed || vars == 3))").unwrap();
     let Pipe::App(_, f) = &p else { panic!("{p:?}") };
-    let Some((Operator::Or, ors)) = op_of(&f[0]) else { panic!("{p:?}") };
-    let Some((Operator::And, ands)) = op_of(&ors[0]) else { panic!("{p:?}") };
-    assert!(matches!(op_of(&ands[1]), Some((Operator::Not, [_]))));
-    let Pipe::App(Fun::Op(_, gt), _) = &ands[0] else { panic!("{p:?}") };
-    assert_eq!(gt.sig.to_string(), "(> a:num b:num) num");
-    assert!(gt.sig.is_op());
-    assert_eq!(ands[0], op(">", vec![op("+", vec![Pipe::app("size", vec![]), Pipe::Lit(Lit::Word(1))]), Pipe::Lit(Lit::Word(2))]));
+    let Some(("||", ors)) = op_of(&f[0]) else { panic!("{p:?}") };
+    let Some(("&&", ands)) = op_of(&ors[0]) else { panic!("{p:?}") };
+    assert!(matches!(op_of(&ands[1]), Some(("!", [_]))));
+    let Pipe::App(Fun::Def(gt), args) = &ands[0] else { panic!("{p:?}") };
+    assert!(gt.def.inline && gt.def.full() == "num.>", "> is the @inline def of num");
+    assert_eq!(&args[..], &[op("+", vec![Pipe::app("size", vec![]), Pipe::Lit(Lit::Word(1))]), Pipe::Lit(Lit::Word(2))]);
     assert_eq!(show(&p), "(filter (size + 1 > 2 && !mixed || vars == 3))", "printed infix as written");
     assert!(crate::lang::builtins::get("&&").unwrap().params[1].ty == Ty::func(Ty::Var(0), Ty::num()), "&& and || declare their later operands as functions");
     assert!(parse("(+ 1 2)").is_err() && resolve("+").is_none(), "an operator is written infix only");

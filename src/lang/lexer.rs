@@ -31,6 +31,21 @@ pub(crate) enum Tok {
     Ellipsis,
 }
 
+/// The symbols a call is written with infix (`a + b`) or, `!`, before its one operand, each with
+/// its precedence: a call of a lower one is in parentheses where it is an operand of a higher.
+const OPERATORS: [(&str, u8); 13] = [("||", 1), ("&&", 2), ("!", 3), ("<", 4), ("<=", 4), (">", 4), (">=", 4), ("==", 4), ("!=", 4), ("+", 5), ("-", 5), ("*", 6), ("/", 6)];
+
+/// Whether `name` is one of the symbols a call is written with infix or prefix, not by name.
+pub fn is_operator(name: &str) -> bool {
+    OPERATORS.iter().any(|(o, _)| *o == name)
+}
+
+/// The precedence of the operator `name`; a call of it is written in parentheses where a higher
+/// one takes it as an operand.
+pub(crate) fn precedence(name: &str) -> Option<u8> {
+    OPERATORS.iter().find(|(o, _)| *o == name).map(|(_, p)| *p)
+}
+
 pub(crate) fn name_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }

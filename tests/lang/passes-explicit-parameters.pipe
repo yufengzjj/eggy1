@@ -12,13 +12,13 @@
 (import "mba")
 (def (mba.prepass_steps g) g | size | rewrite)
 
-# expect error: def (mba.prepass_steps g): rewrite takes g:[term]; here it gets [num]: (rewrite g:[term]) [term]
+# expect error: def (mba.prepass_steps g): rewrite takes g:[term]; here it gets a list: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | rewrite | size | rewrite)
 
-# expect error: def (mba.prepass_steps g): rewrite takes g:[term]; here it gets [num]: (rewrite g:[term]) [term]
+# expect error: def (mba.prepass_steps g): rewrite takes g:[term]; here it gets a list: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
@@ -45,7 +45,7 @@
 (import "mba")
 (def (big k g:[term]) size > k)
 
-# expect error: def (big k g): size gives term->num here, where > needs a num (the body starts with no previous output)
+# expect error: def (big k g): size > k: term->num has no ord: function values have no impls
 
 # ---
 (import "mba")
@@ -70,7 +70,7 @@
 (import "mba")
 (def (f p:[term]->[term]) (repeat p id))
 
-# expect error: def (f p): p gives [term], not a number
+# expect error: def (f p): p gives [term], not a num
 
 # ---
 (import "mba")
@@ -99,7 +99,7 @@
 (def (f p:[term]->[term] g:[term]) g | p)
 (def (mba.prepass_steps g) g | (f id 1))
 
-# expect error: def (mba.prepass_steps g): f takes g:[term]; here it gets a number: (f p:[term]->[term] g:[term]) [term]
+# expect error: def (mba.prepass_steps g): f takes g:[term]; here it gets a num: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")

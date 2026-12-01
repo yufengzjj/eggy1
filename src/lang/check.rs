@@ -284,9 +284,11 @@ impl Uses {
             Pipe::Seq(ps) => self.seq(ps),
             // An `@inline` body is checked as written out where it is called.
             Pipe::App(Fun::Def(c), args) if c.def.inline => {
+                let once = c.def.input.is_none() && !c.def.step();
                 for (a, p) in args.iter().zip(c.params().iter()) {
                     match &p.ty {
                         super::types::Ty::Fn(..) => {}
+                        _ if once => self.walk(a),
                         _ => self.arg(|u| u.walk(a)),
                     }
                 }
@@ -454,9 +456,12 @@ impl Uses {
 
     fn call_args(&mut self, c: &Call, args: &[Pipe]) {
         use super::types::Ty;
+        // An `@inline` call without an input binds each value argument once, in order.
+        let once = c.def.inline && c.def.input.is_none() && !c.def.step();
         for (a, p) in args.iter().zip(c.params().iter()) {
             match &p.ty {
                 Ty::Fn(..) => self.repeated(a),
+                _ if once => self.walk(a),
                 _ => self.arg(|u| u.walk(a)),
             }
         }
@@ -543,24 +548,17 @@ impl Uses {
                     }
                     None => &args[..],
                 };
+                // A call without a last parameter evaluates each value argument once, in order.
+                let once = b.sig.last.is_none() && !b.sig.gives_nothing();
                 for (i, a) in args.iter().enumerate() {
                     match a {
-                        _ if b.sig.param(i).is_some_and(|p| p.ty.is_step()) => self.repeated(a),
+                        _ if b.sig.param(i).is_some_and(|p| p.ty.is_step()) => self.maybe(a),
                         Pipe::Name(r) => self.read(r),
+                        a if once => self.expr(a),
                         a => self.arg(|u| u.expr(a)),
                     }
                 }
             }
-            // Every operand runs, in order, but those after the first of `&&` and `||`.
-            Pipe::App(Fun::Op(o, _), args) => match o {
-                super::builtins::Operator::And | super::builtins::Operator::Or => {
-                    if let Some((a, rest)) = args.split_first() {
-                        self.expr(a);
-                        rest.iter().for_each(|a| self.arg(|u| u.expr(a)));
-                    }
-                }
-                _ => args.iter().for_each(|a| self.expr(a)),
-            },
             Pipe::Seq(ps) => {
                 let Some((e, steps)) = ps.split_last() else { return };
                 match steps {
@@ -598,13 +596,18 @@ fn dropped(p: &Pipe, unread: &mut bool, dropping: &mut Vec<String>) {
 }
 
 /// The stages `p` stands for in a sequence, for `Uses`: those of an `@inline` body written
-/// out, after a `filter` of each numeric argument (read at the call, a step there).
+/// out, after each value argument: bound first, once and in order, by a call without an input,
+/// else read at the call, a step there (a `filter` of it).
 fn flat_stages(p: &Pipe) -> Vec<Pipe> {
     match p {
         Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.timed() => {
             let params = c.params();
+            let once = c.def.input.is_none() && !c.def.step();
             let num = args.iter().zip(params.iter()).filter(|(_, p)| !matches!(p.ty, super::types::Ty::Fn(..)));
-            let filters = num.map(|(e, _)| Pipe::app("filter", vec![e.clone()]));
+            let filters = num.map(|(e, p)| match once {
+                true => Pipe::Bind(Slot::Local(format!("{}#", p.name), Holds::Value), std::sync::Arc::new(e.clone())),
+                false => Pipe::app("filter", vec![e.clone()]),
+            });
             let body = expand(c, args);
             let body = match &*body {
                 Pipe::Seq(ps) if c.def.flat => ps.iter().flat_map(flat_stages).collect(),
@@ -625,7 +628,6 @@ fn reads_var(e: &Pipe, i: usize) -> bool {
             Some(k) => !list(&cs[k]) && (!cs[k].picks() || reads_var(&cs[k], i)) || cs[..k].iter().any(|c| reads_var(c, i)),
             None => cs.iter().any(|c| reads_var(c, i)),
         },
-        Pipe::App(Fun::Op(..), cs) => cs.iter().any(|c| reads_var(c, i)),
         Pipe::Seq(ps) => !matches!(&ps[..ps.len() - 1], [p] if list(p)) || reads_var(&ps[ps.len() - 1], i),
         Pipe::App(Fun::Def(c), args) => {
             let params = c.params();
@@ -664,10 +666,9 @@ fn uses_input(p: &Pipe) -> bool {
         Pipe::Bind(Slot::Local(_, Holds::Fn(_)), _) => false,
         Pipe::Bind(_, e) => uses_input(e),
         Pipe::App(Fun::Builtin(b), args) if b.sig.gives_nothing() => args.iter().any(uses_input),
-        Pipe::App(Fun::Op(..), args) => args.iter().any(uses_input),
         Pipe::App(Fun::Builtin(b), args) => match b.last_at(args) {
             Some(k) => uses_input(&args[k]) || reads_beside(&args[..k], &b.sig.params),
-            None => b.sig.last.is_some(),
+            None => b.sig.last.is_some() || args.iter().any(uses_input),
         },
         Pipe::App(Fun::Def(c), args) if c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, super::types::Ty::Fn(..))) && args.len() > c.def.sig.params.len() => {
             let k = c.def.sig.params.len();
@@ -706,7 +707,6 @@ fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*
         Pipe::Tuple(ps) => ps.iter().all(|(q, _)| pure_in(q, defs, seen, run)),
         Pipe::Index(q, _) | Pipe::FnValue(q) => pure_in(q, defs, seen, run),
         Pipe::Seq(ps) => all(ps, seen),
-        Pipe::App(Fun::Op(..), args) => all(args, seen),
         Pipe::App(Fun::Builtin(b), args) => b.sig.pure && all(args, seen),
         Pipe::App(Fun::Def(c), args) => {
             let d = c.latest_def(defs);

@@ -106,20 +106,20 @@ time.time_limit = 0
 (print (inc 2))
 (print (inc "a"))
 
-# expect error: in @inline (inc "a"): n holds text, not a number
+# expect error: in @inline (inc "a"): n + 1 has operands of two types: text and num
 
 # ---
 # Also inside a function's body, which the error names first.
 (def @inline (inc n) n + 1)
 (def (f s:text) (inc s))
 
-# expect error: def (f s): in @inline (inc s): n holds text, not a number
+# expect error: def (f s): in @inline (inc s): n + 1 has operands of two types: text and num
 
 # ---
 # Its definition is read for names when defined, before any call.
 (def @inline (h g) g | nope)
 
-# expect error: unknown pass nope
+# expect error: unknown name nope
 
 # ---
 # The kinds of its parameters come from the uses in its body, so a conflict is an error where

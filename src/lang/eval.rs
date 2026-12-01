@@ -5,8 +5,8 @@
 //! it is, on each element of a list, on the value of an `X?`, or as the list of it; a built-in
 //! function then runs through its entry of `builtins::BUILTINS`.
 
-use super::ast::{Apply, Args, Feed, Fun, Head, Holds, Lit, Pipe, Slot};
-use super::builtins::{Builtin, Cmp, Impl, Operator};
+use super::ast::{Apply, Args, Fast, Feed, Fun, Head, Holds, Lit, Pipe, Slot};
+use super::builtins::{Builtin, Impl};
 use super::error::Error;
 use super::host;
 use super::program::Compiled;
@@ -240,8 +240,8 @@ pub(crate) fn run_arg(args: &Args, i: usize, v: Value, env: &Env) -> Steps {
 
 fn kind_of(v: &Value) -> String {
     match v {
-        Value::Word(_) => "a number".into(),
-        Value::Str(_) => "a text".into(),
+        Value::Word(_) => "a word".into(),
+        Value::Str(_) => "a str".into(),
         Value::List(_) => "a list".into(),
         Value::Foreign(o) => format!("a {}", o.type_name()),
         Value::None => "none".into(),
@@ -497,13 +497,14 @@ impl<'a> Env<'a> {
         })
     }
 
-    /// The number `e` gives on `set`: an operator applied in place, a literal or a global
-    /// variable read without a call, else the value `value_of` gives.
+    /// The word `e` gives on `set`, where the check made it a value of a type carried as one: a
+    /// call evaluated in place (`fast`), a literal or a global variable read without a call,
+    /// else the value `value_of` gives.
     #[inline]
     pub(crate) fn word(&self, e: &Pipe, set: &Value) -> Result<u64, Error> {
         match e {
             Pipe::Lit(Lit::Word(n)) => Ok(*n),
-            Pipe::App(Fun::Op(o, _), args) => self.operate(*o, args, set),
+            Pipe::App(Fun::Builtin(b), args) if let Some(f) = fast(b, args) => self.operate(f, args, set),
             Pipe::Var(Slot::Global(i)) => match super::vars::value(*i) {
                 Value::Word(n) => Ok(n),
                 v => Err(no_word(e, &v)),
@@ -515,51 +516,13 @@ impl<'a> Env<'a> {
         }
     }
 
-    /// The operator `o` applied to `args` on `set`, the fast path of an `Impl::Operator`.
-    fn operate(&self, o: Operator, args: &Args, set: &Value) -> Result<u64, Error> {
-        Ok(match (o, &args[..]) {
-            (Operator::Arith(op), [x, y]) => super::builtins::arith(op, self.word(x, set)?, self.word(y, set)?),
-            (Operator::Cmp(c @ (Cmp::Eq | Cmp::Ne)), [x, y]) => match (self.operand(x, set)?, self.operand(y, set)?) {
-                (Value::Word(a), Value::Word(b)) => c.holds(a, b) as u64,
-                (a, b) => ((c == Cmp::Eq) == self.equal(args, &a, &b)?) as u64,
-            },
-            (Operator::Cmp(op), [x, y]) => op.holds(self.word(x, set)?, self.word(y, set)?) as u64,
-            (Operator::Not, [x]) => (self.word(x, set)? == 0) as u64,
-            (Operator::And, xs) => {
-                for c in xs {
-                    if self.word(c, set)? == 0 {
-                        return Ok(0);
-                    }
-                }
-                1
-            }
-            (Operator::Or, xs) => {
-                for c in xs {
-                    if self.word(c, set)? != 0 {
-                        return Ok(1);
-                    }
-                }
-                0
-            }
-            _ => unreachable!("{o:?} applied to {} operands", args.len()),
-        })
-    }
-
-    /// The value of the operand `e` of `==` or `!=` on `set`, none included.
-    fn operand(&self, e: &Pipe, set: &Value) -> Steps {
-        match e {
-            Pipe::Lit(Lit::Word(n)) => Ok(Value::Word(*n)),
-            Pipe::App(Fun::Op(o, _), args) => Ok(Value::Word(self.operate(*o, args, set)?)),
-            e => self.value_of(e, set),
-        }
-    }
-
-    /// `a == b` by the dictionary of `eq` the check wrote for the comparison `args`; by
-    /// `Value::same` where it wrote none, as for a structural one.
-    fn equal(&self, args: &Args, a: &Value, b: &Value) -> Result<bool, Error> {
-        match self.call_dicts(args) {
-            None => Ok(a.same(b)),
-            Some(ds) => ds[0].eq(self, a, b),
+    /// The call of `args` that runs as `f` says, on `set`: in place on words, or by
+    /// `Value::same` on its two operands.
+    #[inline]
+    fn operate(&self, f: Fast, args: &Args, set: &Value) -> Result<u64, Error> {
+        match f {
+            Fast::Op(o) => o.apply(self, args, set),
+            _ => Ok(self.value_of(&args[0], set)?.same(&self.value_of(&args[1], set)?) as u64),
         }
     }
 
@@ -570,7 +533,7 @@ impl<'a> Env<'a> {
             Pipe::Lit(l) => Ok(l.value()),
             Pipe::Var(Slot::Global(i)) => Ok(super::vars::value(*i)),
             Pipe::Var(Slot::Local(r, Holds::Value)) => Ok(self.reg(r)),
-            Pipe::App(Fun::Op(o, _), args) => Ok(Value::Word(self.operate(*o, args, set)?)),
+            Pipe::App(Fun::Builtin(b), args) if let Some(f) = fast(b, args) => Ok(Value::Word(self.operate(f, args, set)?)),
             Pipe::App(Fun::Builtin(b), args) if !b.timed && !b.sig.gives_nothing() => match super::flow::written_last_at(b, args) {
                 None => apply(b, args, In::Ref(set), self),
                 Some(k) => {
@@ -849,21 +812,13 @@ impl<'a> Env<'a> {
         let lex = RefCell::new(Lex::new(None));
         Env { passes: self.passes, lex, states: self.states.clone() }
     }
-
-    /// Whether `e` is not 0 for the input `set`.
-    pub(crate) fn holds(&self, e: &Pipe, set: &Value) -> bool {
-        self.word(e, set).unwrap_or_else(|err| {
-            fail(&err);
-            0
-        }) != 0
-    }
 }
 
 /// The error where the expression `e` gives none where a value is needed, which the check rules out.
 fn no_word(e: &Pipe, v: &Value) -> Error {
     match v {
         Value::None => none(e),
-        v => Error(format!("internal error: {} gives {}, no number, which the check should have reported", super::ast::show_expr(e, 1), kind_of(v))),
+        v => Error(format!("internal error: {} gives {}, no word, which the check should have reported", super::ast::show_expr(e, 1), kind_of(v))),
     }
 }
 
@@ -1029,6 +984,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
         return Err(e);
     }
     match p {
+        Pipe::App(Fun::Builtin(b), args) if let Some(f) = fast(b, args) => Ok(Value::Word(env.operate(f, args, &v)?)),
         Pipe::App(Fun::Builtin(b), args) => builtin_step(b, args, v, env),
         Pipe::App(Fun::Def(c), args) if c.def.sig.gives_nothing() => {
             if c.def.late().then(|| c.latest_def(&env.passes.defs)).unwrap_or(&c.def).timed() && past(0.0) {
@@ -1058,7 +1014,6 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             }
             fed(feed, In::Own(v), |x| env.def_whole(c, args, x.value()))
         }
-        Pipe::App(Fun::Op(o, _), args) => Ok(Value::Word(env.operate(*o, args, &v)?)),
         Pipe::Seq(ps) => scoped(|| run_seq(ps, v, env)),
         Pipe::Var(Slot::Param(i, _, cell)) => {
             let ty = env.lex.borrow().frame.as_ref().map(|f| f.call.def.params[*i].ty.clone());
@@ -1259,6 +1214,34 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
     }
 }
 
+/// How the call of `b` with `args` runs where it needs no steps of a call: an operator's code,
+/// or a method whose implementation the check found is one, or `==` whose dictionary is
+/// structural (`ast::Fast`).
+#[inline]
+fn fast(b: &Builtin, args: &Args) -> Option<Fast> {
+    match &b.imp {
+        Impl::Operator(o) => Some(Fast::Op(*o)),
+        Impl::Method(m) => match args.cell.fast() {
+            Fast::Call => None,
+            Fast::Unknown => found_fast(*m, args),
+            f => Some(f),
+        },
+        _ => None,
+    }
+}
+
+/// `fast` for the call `args` of the method `m` the first time it runs: an operator where the
+/// dictionary the check made is of an implementation whose method is one.
+#[cold]
+fn found_fast(m: usize, args: &Args) -> Option<Fast> {
+    let f = match args.cell.dicts().and_then(|d| d.built.as_ref()).and_then(|ds| ds[0].operator(m)) {
+        Some(o) => Fast::Op(o),
+        None => Fast::Call,
+    };
+    args.cell.set_fast(f);
+    (f != Fast::Call).then_some(f)
+}
+
 /// The built-in function `b` applied to `args` and `input`, fed as the check decided.
 #[inline]
 fn apply(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error> {
@@ -1275,14 +1258,21 @@ fn call(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error> 
 #[inline]
 fn call_on(b: &Builtin, args: &Args, vals: &[Value], input: In, env: &Env) -> Result<Value, Error> {
     match &b.imp {
-        Impl::Native(f) if b.constrained => {
+        Impl::Native(f) | Impl::Unstructural(f) if b.constrained => {
             let ds = env.call_dicts(args).expect("the dictionaries of a call the check wrote");
             env.with_state(Rc::new(super::traits::WhereDicts(ds)), || f(args, vals, input, env))
         }
-        Impl::Native(f) => f(args, vals, input, env),
-        Impl::Method(m) => env.call_dicts(args).expect("the dictionary of a method's call")[0].run(*m, args, vals, input, env),
+        Impl::Native(f) | Impl::Unstructural(f) => f(args, vals, input, env),
+        Impl::Method(m) => {
+            let d = &env.call_dicts(args).expect("the dictionary of a method's call")[0];
+            // A call of an operator writes every operand; a dictionary takes the last as its input.
+            match (b.sig.last.is_none(), vals.split_last()) {
+                (true, Some((y, xs))) => d.run(*m, args, xs, In::Ref(y), env),
+                _ => d.run(*m, args, vals, input, env),
+            }
+        }
         Impl::Case(c) => c.run(args, input, env),
-        Impl::Operator(_) => unreachable!("{} is evaluated by Env::value", b.name),
+        Impl::Operator(_) => unreachable!("{} is evaluated in place (Env::operate)", b.name),
         Impl::Missing => unreachable!("{} is not implemented", b.name),
     }
 }

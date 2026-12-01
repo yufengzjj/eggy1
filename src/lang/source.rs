@@ -13,16 +13,12 @@ use super::run::{Gives, Top};
 use super::names::{CORE, PROGRAM, full, split};
 use super::vars::{PARSED, Parsed, define, global_slot, parsed_defines, parsing, fixed_position};
 
-/// The sources of the language's modules, which every program opens, in the order they are
-/// read: a source settles the constraints of its `def`s once read, so `num` and `io`, whose
-/// traits have the implementations the others use, come first.
-pub(crate) const CORE_SOURCES: [(&str, &str); 5] = [
-    ("num", include_str!("core/num.pipe")),
-    ("io", include_str!("core/io.pipe")),
-    ("list", include_str!("core/list.pipe")),
-    ("pipe", include_str!("core/pipe.pipe")),
-    ("time", include_str!("core/time.pipe")),
-];
+pub(crate) use super::std::SOURCES as CORE_SOURCES;
+
+/// Whether the module `m` is one the language or the host registers a source for.
+pub(crate) fn registered(m: &str) -> bool {
+    CORE_SOURCES.iter().chain(super::host::SOURCES.iter()).any(|(n, _)| *n == m)
+}
 
 /// A program being read: the passes and steps its items define, the names `def`
 /// define, and what the parse keeps between items.
@@ -282,6 +278,17 @@ impl Compiled {
             _ => {}
         }
         let default = lets.in_library();
+        let item = match item.strip_prefix("@deadline") {
+            Some(rest) if rest.starts_with(char::is_whitespace) => {
+                if !lets.registered() {
+                    return Err("@deadline is written only in the sources the language and the host register".into());
+                }
+                let Some((name, _)) = top_assignment(rest.trim()) else { return Err(format!("expected @deadline NAME = VALUE: {item}")) };
+                super::vars::declare_deadline(&super::names::defined(name)?)?;
+                rest.trim()
+            }
+            _ => item,
+        };
         let Some((name, val)) = top_assignment(item) else { return self.statement(item, toks, defs, lets) };
         let f = super::names::defined(name).map_err(|e| format!("{item}: {e}"))?;
         // A name another module seen here has is defined anew in this one, not assigned there.
@@ -476,7 +483,10 @@ impl Compiled {
             if t.has_vars() || !t.is_value() && !matches!(t, Ty::Tuple(_)) {
                 return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));
             }
-            super::vars::set_type(*i, t);
+            match *i == super::vars::DEADLINE {
+                true => super::vars::deadline_type(t)?,
+                false => super::vars::set_type(*i, t),
+            }
         }
         self.place(Top { pipe, gives: Gives::Nothing, defines: true, run: true })
     }

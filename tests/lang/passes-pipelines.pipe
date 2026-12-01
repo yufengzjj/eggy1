@@ -77,7 +77,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.prepass_steps g) g | (filter lt))
 
-# expect error: unknown pass lt
+# expect error: unknown name lt
 
 # ---
 (import "mba")
@@ -112,13 +112,13 @@ mba.keep = 1
 (def @inline (x) id)
 (def @inline (y) nope)
 
-# expect error: unknown pass nope
+# expect error: unknown name nope
 
 # ---
 (import "mba")
 (def (mba.pipeline g) g | undefined_name)
 
-# expect error: unknown pass undefined_name
+# expect error: unknown name undefined_name
 
 # ---
 (import "mba")
@@ -148,19 +148,19 @@ mba.keep = 1
 (import "mba")
 (def (mba.prepass_steps g) g | (with rewrites=8 rewrite))
 
-# expect error: unknown pass with
+# expect error: unknown name with
 
 # ---
 (import "mba")
 (def @inline (w) (with semi_leaves=2 rewrite))
 
-# expect error: unknown pass with
+# expect error: unknown name with
 
 # ---
 (import "mba")
 (def (mba.pipeline g) g | (if true id id))
 
-# expect error: unknown pass true
+# expect error: unknown name true
 
 # ---
 (import "mba")
@@ -188,7 +188,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline g) g | nope)
 
-# expect error: unknown pass nope
+# expect error: unknown name nope
 
 # ---
 (import "mba")
@@ -200,13 +200,13 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline g) g | (repeat 2 a b))
 
-# expect error: unknown pass a
+# expect error: unknown name a
 
 # ---
 (import "mba")
 (def (mba.pipeline g) g | (loop rewrite))
 
-# expect error: unknown pass loop
+# expect error: unknown name loop
 
 # ---
 (import "mba")
@@ -218,7 +218,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline g) g | (if nope id id))
 
-# expect error: unknown pass nope
+# expect error: unknown name nope
 
 # ---
 (import "mba")

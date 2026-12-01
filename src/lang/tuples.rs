@@ -295,7 +295,7 @@ impl<'a> Elab<'a> {
                 Ty::Any => match q {
                     Pipe::Index(..) | Pipe::Tuple(_) => self.tuple_reads(q),
                     Pipe::Var(Slot::Param(..)) => false,
-                    Pipe::App(Fun::Op(..), _) | Pipe::Lit(_) => self.input_ty(q).is_some(),
+                    q if super::ast::written_value(q) => self.input_ty(q).is_some(),
                     q => !starts_with_value(q),
                 },
                 _ => false,

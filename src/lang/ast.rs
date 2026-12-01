@@ -1,6 +1,5 @@
 //! The tree of the pipeline language and how it is printed back as source.
 
-use super::builtins::Operator;
 use super::defs::Call;
 use super::eval::Value;
 use super::lexer::quoted;
@@ -249,6 +248,20 @@ pub struct Cell(&'static CellData);
 pub struct CellData {
     bits: std::sync::atomic::AtomicU64,
     dicts: std::sync::atomic::AtomicPtr<CallDicts>,
+    fast: std::sync::atomic::AtomicU8,
+}
+
+/// How a call of a method runs where the implementation the check found for it needs no steps of
+/// a call: in place on words (`Impl::Operator`), or, for a comparison `==` whose dictionary is
+/// structural, by `Value::same`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fast {
+    /// Not looked at yet.
+    Unknown,
+    /// As a call, by its dictionary.
+    Call,
+    Same,
+    Op(super::std::Operator),
 }
 
 /// The dictionaries a call passes: how each is got, and all of them where none reads the run's
@@ -270,7 +283,7 @@ impl Cell {
         FREE.with(|f| {
             let mut free = f.get();
             if free.is_empty() {
-                free = Box::leak((0..CHUNK).map(|_| CellData { bits: std::sync::atomic::AtomicU64::new(0), dicts: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) }).collect::<Box<[_]>>());
+                free = Box::leak((0..CHUNK).map(|_| CellData { bits: std::sync::atomic::AtomicU64::new(0), dicts: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()), fast: std::sync::atomic::AtomicU8::new(0) }).collect::<Box<[_]>>());
             }
             let (c, rest) = free.split_first().unwrap();
             f.set(rest);
@@ -333,6 +346,27 @@ impl Cell {
             let p = Box::leak(Box::new(CallDicts { srcs, built }));
             let _ = self.0.dicts.compare_exchange(std::ptr::null_mut(), p, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire);
         }
+    }
+
+    /// How the call of a method runs (`Fast`).
+    #[inline]
+    pub fn fast(self) -> Fast {
+        match self.0.fast.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => Fast::Unknown,
+            1 => Fast::Call,
+            2 => Fast::Same,
+            c => Fast::Op(super::std::Operator::of_code(c - 3)),
+        }
+    }
+
+    pub fn set_fast(self, f: Fast) {
+        let c = match f {
+            Fast::Unknown => 0,
+            Fast::Call => 1,
+            Fast::Same => 2,
+            Fast::Op(o) => 3 + o.code(),
+        };
+        self.0.fast.store(c, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Whether the dictionaries a call passes come from those of the run it is in.
@@ -491,12 +525,10 @@ impl Holds {
     }
 }
 
-/// The function an `App` applies: a built-in, an operator (a built-in too, its `Impl` held
-/// in the node so that evaluating it reads nothing else) or a `def`.
+/// The function an `App` applies: a built-in or a `def`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fun {
     Builtin(&'static super::builtins::Builtin),
-    Op(super::builtins::Operator, &'static super::builtins::Builtin),
     Def(std::sync::Arc<Call>),
 }
 
@@ -506,7 +538,7 @@ impl Fun {
     pub fn param_ty(&self, args: &[Pipe], i: usize) -> Option<&super::types::Ty> {
         match self {
             Fun::Builtin(b) if b.last_at(args) == Some(i) => None,
-            Fun::Builtin(b) | Fun::Op(_, b) => b.sig.params.get(i).or(b.sig.params.last()).map(|p| &p.ty),
+            Fun::Builtin(b) => b.sig.params.get(i).or(b.sig.params.last()).map(|p| &p.ty),
             Fun::Def(c) => c.def.params.get(i).map(|p| &p.ty),
         }
     }
@@ -516,11 +548,7 @@ impl Pipe {
     /// The built-in function `name` applied to `args`; `name` must be declared.
     pub fn app(name: &str, args: Vec<Pipe>) -> Pipe {
         let b = super::builtins::builtin(name).unwrap_or_else(|| panic!("no built-in {name}"));
-        match b.imp {
-            super::builtins::Impl::Operator(_) if name == "!=" => Pipe::App(Fun::Op(Operator::Cmp(super::builtins::Cmp::Ne), b), args.into()),
-            super::builtins::Impl::Operator(o) => Pipe::App(Fun::Op(o, b), args.into()),
-            _ => Pipe::App(Fun::Builtin(b), args.into()),
-        }
+        Pipe::App(Fun::Builtin(b), args.into())
     }
 
     /// The same node with a cell of its own, for a use of it that the check feeds apart; an
@@ -631,12 +659,18 @@ impl Pipe {
     }
 }
 
-/// The operator `p` applies, and its operands.
-pub(crate) fn op_of(p: &Pipe) -> Option<(Operator, &[Pipe])> {
+/// The operator `p` is a call of, written infix or prefix, and its operands.
+pub(crate) fn op_of(p: &Pipe) -> Option<(&str, &[Pipe])> {
     match p {
-        Pipe::App(Fun::Op(o, _), args) => Some((*o, args)),
+        Pipe::App(Fun::Builtin(b), args) if b.sig.is_op() => Some((b.name, args)),
+        Pipe::App(Fun::Def(c), args) if super::lexer::is_operator(&c.def.name) => Some((c.def.name.as_str(), args)),
         _ => None,
     }
+}
+
+/// Whether `p` is written as a value: a literal or a call written infix or prefix.
+pub(crate) fn written_value(p: &Pipe) -> bool {
+    matches!(p, Pipe::Lit(_)) || op_of(p).is_some()
 }
 
 /// The local variable `n` as written: the copy of an `@inline` call's own (`g#3`) is `g`.
@@ -734,18 +768,13 @@ pub fn show_assigned(e: &Pipe) -> String {
 pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
     let (s, prec) = match e {
         Pipe::Lit(l @ Lit::Word(_)) => (super::builtins::literal_text(l), 7),
-        _ if op_of(e).is_some() => {
-            let (o, args) = op_of(e).unwrap();
-            let all = |need: u8, sep: &str| args.iter().map(|c| show_expr(c, need)).collect::<Vec<_>>().join(sep);
-            match o {
-                Operator::Not => (format!("!{}", show_expr(&args[0], 7)), 3),
-                Operator::And => (all(3, " && "), 2),
-                Operator::Or => (all(2, " || "), 1),
-                Operator::Cmp(op) => (format!("{} {} {}", show_expr(&args[0], 5), op.symbol(), show_expr(&args[1], 5)), 4),
-                Operator::Arith(op) => {
-                    let prec = if matches!(op, '+' | '-') { 5 } else { 6 };
-                    (format!("{} {op} {}", show_expr(&args[0], prec), show_expr(&args[1], prec + 1)), prec)
-                }
+        _ if let Some((o, args)) = op_of(e) => {
+            let p = super::lexer::precedence(o).expect("an operator");
+            match args {
+                [x] => (format!("{o}{}", show_expr(x, 7)), p),
+                [x, y] if p == 4 => (format!("{} {o} {}", show_expr(x, 5), show_expr(y, 5)), p),
+                [x, y] if p > 4 => (format!("{} {o} {}", show_expr(x, p), show_expr(y, p + 1)), p),
+                xs => (xs.iter().map(|c| show_expr(c, p + 1)).collect::<Vec<_>>().join(&format!(" {o} ")), p),
             }
         }
         Pipe::App(Fun::Builtin(b), args) if let Some(c) = super::sums::cases(b) => (super::sums::shown(c, args, &stage), 7),
@@ -788,7 +817,7 @@ pub(crate) fn piped(e: &Pipe) -> Option<String> {
 /// `e` as an argument of a form.
 fn show_arg(e: &Pipe) -> String {
     match op_of(e) {
-        Some((Operator::Not, x)) => format!("!{}", show_arg(&x[0])),
+        Some(("!", [x])) => format!("!{}", show_arg(x)),
         _ => show_expr(e, 7),
     }
 }
@@ -828,7 +857,7 @@ pub(crate) fn stage(p: &Pipe) -> String {
 fn arg_stage(p: &Pipe) -> String {
     match p {
         Pipe::Bind(..) => format!("({})", show(p)),
-        Pipe::App(Fun::Op(..), _) | Pipe::Lit(_) => show_arg(p),
+        p if written_value(p) => show_arg(p),
         _ => stage(p),
     }
 }
@@ -859,6 +888,7 @@ fn show_call_arg(a: &Pipe, p: &Param) -> String {
 pub fn show(p: &Pipe) -> String {
     let stages = |ps: &[Pipe]| ps.iter().map(stage).collect::<Vec<_>>();
     match p {
+        p if op_of(p).is_some() => show_expr(p, 1),
         Pipe::App(Fun::Builtin(b), args) if let Some(c) = super::sums::cases(b) => super::sums::shown(c, args, &stage),
         Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(&b.shown(), &args.iter().map(|a| if let Pipe::Lit(Lit::Str(t)) = a { quoted(t) } else { show_expr(a, 7) }).collect::<Vec<_>>()),
         Pipe::App(Fun::Builtin(b), args) => {
@@ -875,7 +905,7 @@ pub fn show(p: &Pipe) -> String {
             Head::Value(h, args) if args.is_empty() => show(h),
             Head::Value(h, args) => form(&show(h), &args.iter().map(|(q, t)| show_value_arg(q, t)).collect::<Vec<_>>()),
         },
-        Pipe::Tuple(ps) => format!("({})", ps.iter().map(|(q, _)| if matches!(q, Pipe::App(Fun::Op(..), _) | Pipe::Lit(_)) { show_expr(q, 1) } else { stage(q) }).collect::<Vec<_>>().join(", ")),
+        Pipe::Tuple(ps) => format!("({})", ps.iter().map(|(q, _)| if written_value(q) { show_expr(q, 1) } else { stage(q) }).collect::<Vec<_>>().join(", ")),
         Pipe::Index(q, i) if is_input(q) => format!("({} {i})", super::names::shown("tuple", "index")),
         Pipe::Index(q, i) => format!("({} {i} {})", super::names::shown("tuple", "index"), show_tuple_input(q)),
         Pipe::Unpack(slots, q) => {
@@ -908,7 +938,7 @@ pub fn show(p: &Pipe) -> String {
 /// The argument `q` of type `t` of a function value.
 fn show_value_arg(q: &Pipe, t: &Ty) -> String {
     match (t, q) {
-        (_, q @ (Pipe::Lit(_) | Pipe::App(Fun::Op(..), _))) => show_arg(q),
+        (_, q) if written_value(q) => show_arg(q),
         (_, Pipe::Var(Slot::Local(n, _))) => n.clone(),
         (_, q) => stage(q),
     }
@@ -986,7 +1016,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
         }
         Pipe::App(Fun::Def(c), args) if !args.is_empty() && args.len() <= c.def.params.len() => {
             let params = &*c.params();
-            let names = args.iter().zip(params).take_while(|(a, p)| !p.ty.is_step() && matches!(a, Pipe::Lit(_) | Pipe::App(Fun::Op(..), _) | Pipe::Var(Slot::Global(_)))).count();
+            let names = args.iter().zip(params).take_while(|(a, p)| !p.ty.is_step() && (written_value(a) || matches!(a, Pipe::Var(Slot::Global(_))))).count();
             let pipes: Vec<&Pipe> = args.iter().zip(params).skip(names).filter(|(_, p)| nests(&p.ty)).map(|(q, _)| q).collect();
             if names + pipes.len() < args.len() {
                 return one;

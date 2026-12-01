@@ -480,7 +480,7 @@ t = (parse "i64" "x")
 (def (again n g) g | (score (show, 2) n))
 (parse "i64" "x") | (again 1)
 
-# expect error: def (again n g): a position of the tuple takes term->num; show gives text, not a number
+# expect error: def (again n g): a position of the tuple takes term->num; show gives text, not a num
 
 # ---
 # A tuple goes only to a parameter that takes a tuple of its type.

@@ -78,7 +78,7 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 (def (each f:term->term g:[term]) g | f)
 (def (mba.prepass_steps g) g | main | (each (best 1 rewrite)))
 
-# expect error: def (mba.prepass_steps g): each takes f:term->term; (best 1 rewrite) gives [term]
+# expect error: def (mba.prepass_steps g): each takes f:term->term; (best 1 rewrite) gives [term], not a term
 
 # ---
 (import "mba")

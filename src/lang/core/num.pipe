@@ -1,8 +1,9 @@
-# The module num: the type num, inf and the operators, written infix as in a + b (! before its operand) and
-# evaluated on the input of the expression they are in, never by name. Arithmetic takes inf
-# as +infinity: + and * give inf on overflow or an inf operand, - stops at 0 (n - inf is 0),
-# / gives inf for a 0 divisor and 0 for an inf one. A comparison or !, &&, || gives 1 or 0.
-# Every program opens it.
+# The module num: the type num, inf, the traits eq, ord and arith, whose methods are the
+# operators == < + - * /, the operators != > <= >= written by them, and the conditions !, &&,
+# ||. An operator is a function written infix as in a + b (! before its operand), never by name.
+# Arithmetic on num takes inf as +infinity: + and * give inf on overflow or an inf operand, -
+# stops at 0 (n - inf is 0), / gives inf for a 0 divisor and 0 for an inf one. A comparison or
+# !, &&, || gives 1 or 0. Every program opens it.
 
 # Non-negative integers and inf, greater than all of them; the type of integer literals.
 (foreign @integers num word)
@@ -10,38 +11,14 @@
 # The number greater than every other, which arithmetic takes as +infinity.
 (extern @pure (inf) num)
 
-# a plus b.
-(extern (+ a:num b:num) num)
-
-# a minus b, at least 0.
-(extern (- a:num b:num) num)
-
-# a times b.
-(extern (* a:num b:num) num)
-
-# a divided by b, rounded down.
-(extern (/ a:num b:num) num)
-
-# 1 when a is less than b.
-(extern (< a:num b:num) num)
-
-# 1 when a is at most b.
-(extern (<= a:num b:num) num)
-
-# 1 when a is greater than b.
-(extern (> a:num b:num) num)
-
-# 1 when a is at least b.
-(extern (>= a:num b:num) num)
+# 1 when a is 0.
+(extern @pure (! a:num) num)
 
 # 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
-(extern (&& a:num b:a->num...) num)
+(extern @pure (&& a:num b:a->num...) num)
 
 # 1 when a or some b is not 0; each b is evaluated only while all before are 0.
-(extern (|| a:num b:a->num...) num)
-
-# 1 when a is 0.
-(extern (! a:num) num)
+(extern @pure (|| a:num b:a->num...) num)
 
 # Values that compare: a == b is 1 when a equals b, a != b is !(a == b). A tuple has it where
 # the type of each position has it, compared position by position.
@@ -60,3 +37,46 @@
 
 # Two nones are equal, a none and a value are not, and two values are as a compares them.
 (impl (eq a?) (extern @pure (== x:a? y:a?) num where a: eq))
+
+# 1 when x does not equal y.
+(def @inline (!= x y) !(x == y))
+
+# Values in an order: a < b is 1 when a comes before b; a > b is b < a, a <= b is !(b < a),
+# a >= b is !(a < b). A tuple has it where the type of each position has it, ordered by its
+# first position, then by the next where those are equal.
+(trait (ord a)
+  # 1 when x comes before y.
+  @pure (< x:a y:a) num)
+
+# Numbers from the least, inf last.
+(impl (ord num) (extern @pure (< x:num y:num) num))
+
+# Texts byte by byte, a text before the longer ones that start with it.
+(impl (ord text) (extern @pure (< x:text y:text) num))
+
+# 1 when x comes after y.
+(def @inline (> x y) y < x)
+
+# 1 when x does not come after y.
+(def @inline (<= x y) !(y < x))
+
+# 1 when x does not come before y.
+(def @inline (>= x y) !(x < y))
+
+# Values with arithmetic: + - * /.
+(trait (arith a)
+  # x plus y.
+  @pure (+ x:a y:a) a
+  # x minus y.
+  @pure (- x:a y:a) a
+  # x times y.
+  @pure (* x:a y:a) a
+  # x divided by y.
+  @pure (/ x:a y:a) a)
+
+# Numbers, inf as +infinity: - stops at 0 and / rounds down.
+(impl (arith num)
+  (extern @pure (+ x:num y:num) num)
+  (extern @pure (- x:num y:num) num)
+  (extern @pure (* x:num y:num) num)
+  (extern @pure (/ x:num y:num) num))

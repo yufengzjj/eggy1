@@ -72,35 +72,26 @@ pub(crate) fn no_output_note(body: bool) -> &'static str {
     }
 }
 
-/// Whether `t` is a type messages name by a noun of its own (`a number`, `a text`), which an
-/// error for a value given where it is read says it is not.
-fn scalar(cx: &Infer, t: &Ty) -> bool {
-    let t = cx.resolve(t);
-    t.is_num() || t.is_text()
+/// Whether messages name `t` by a noun, `a NAME` (`a num`, `a term`): a foreign type without
+/// parameters, which an error for a value given where it is read says the value is not.
+fn noun(cx: &Infer, t: &Ty) -> bool {
+    matches!(cx.resolve(t), Ty::Foreign(_, ts) if ts.is_empty())
 }
 
-/// Whether messages name `t` `a number`, where an error says what the value is not without the
-/// place that reads it.
-fn number(cx: &Infer, t: &Ty) -> bool {
-    cx.resolve(t).is_num()
-}
-
-/// `, not a number` where `t` is a type `scalar` names, else nothing.
+/// `, not a NAME` where `t` is a type `noun` names, else nothing.
 fn not_what(cx: &Infer, t: &Ty) -> String {
-    match scalar(cx, t) {
+    match noun(cx, t) {
         true => format!(", not {}", what(cx, t)),
         false => String::new(),
     }
 }
 
-/// A value of type `t`, for messages: `a number`, `a list`, ...
+/// A value of type `t`, for messages: `a num`, `a list`, ...
 fn what(cx: &Infer, t: &Ty) -> String {
     match cx.resolve(t) {
-        t if t.is_num() => "a number".into(),
-        t if t.is_text() => "a text".into(),
         Ty::Fn(..) => "a function".into(),
         Ty::Nothing => "none".into(),
-        Ty::List(e) if matches!(cx.resolve(&e), Ty::Foreign(..) | Ty::Var(_)) && !cx.resolve(&e).is_num_or_text() => "a list".into(),
+        Ty::List(e) if matches!(cx.resolve(&e), Ty::Foreign(..) | Ty::Var(_)) => "a list".into(),
         Ty::Foreign(e, ts) if ts.is_empty() => format!("a {}", e.name()),
         t => cx.zonk(&t).to_string(),
     }
@@ -193,8 +184,8 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
             }
             Ok(t)
         }
+        Pipe::App(Fun::Builtin(b), args) if b.sig.is_op() => infix_call(cx, b, args, input, p),
         Pipe::App(Fun::Builtin(b), args) => builtin_call(cx, b, args, input),
-        Pipe::App(Fun::Op(o, b), args) => op_call(cx, *o, *b, args, input, p),
         Pipe::App(Fun::Def(c), args) => def_call(cx, c, args, input, p),
         Pipe::Tuple(ps) => positions(cx, ps, input),
         Pipe::Index(t, i) => index(cx, t, *i, input),
@@ -411,13 +402,6 @@ fn bind_local(cx: &mut Infer, n: &str, t: &Ty, from: &dyn Fn() -> String) -> Res
     }
 }
 
-/// The junction of the value `e`, which gives `t`, where a value of type `want` is read, the
-/// place `wanted` (`+ needs a num`, `f takes n:num`).
-fn need<'a>(cx: &mut Infer<'a>, t: &Ty, want: &Ty, e: &'a Pipe, wanted: String) -> Result<(), String> {
-    cx.junction(Rule::Arg, t, want, want, At::Nowhere, ALL, None, move |cx, f, g, w| Some(value_error(cx, f, g, w, e, &wanted)))
-        .map(|_| ())
-}
-
 /// Why the value `e`, which gives `g`, does not go where `w` is read (`wanted`): an `X?` where an
 /// `X` goes, a list a call gave by mapping where its element goes, or a value of another type.
 fn value_error(cx: &Infer, f: Fault, g: &Ty, w: &Ty, e: &Pipe, wanted: &str) -> String {
@@ -456,29 +440,110 @@ fn mapped(cx: &Infer, e: &Pipe, g: &Ty, w: &Ty) -> Option<String> {
     }
 }
 
-/// The check of a call of the operator `o` (built-in `b`) with `args` on `input`, written `e`: its
-/// operands are values of the types its declaration gives, each evaluated on `input`; a function
-/// operand (the later ones of `&&`, `||`) reads `input` too.
-fn op_call<'a>(cx: &mut Infer<'a>, o: super::builtins::Operator, b: &'static Builtin, args: &'a Args, input: &Ty, e: &'a Pipe) -> Result<Ty, String> {
-    if let super::builtins::Operator::Cmp(super::builtins::Cmp::Eq | super::builtins::Cmp::Ne) = o {
+/// The check of the call `e` of the built-in `b` written with an operator, with `args` on
+/// `input`: `==` by its own rule (its sides of one type, or one the `X?` of the other, compared
+/// as `X?`); a method whose two operands are of its trait's type has their types compared
+/// first, so an error names an operand; any other as a call without a last parameter.
+fn infix_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, input: &Ty, e: &'a Pipe) -> Result<Ty, String> {
+    let (shown, name) = cx.infix.clone().unwrap_or_else(|| (show_expr(e, 1), b.name.to_string()));
+    if *b == *super::traits::core(super::traits::Core::Eq).methods[0] {
         let (x, y) = (step(cx, &args[0], input)?, step(cx, &args[1], input)?);
         if !cx.unify(&Ty::opt(x.clone()), &Ty::opt(y.clone())) {
-            return Err(format!("{} compares {} and {}", show_expr(e, 1), cx.zonk(&x), cx.zonk(&y)));
+            return Err(format!("{shown} compares {} and {}", cx.zonk(&x), cx.zonk(&y)));
         }
-        cx.want(super::infer::Need::Compare, vec![Ty::opt(x)], args.cell, &show_expr(e, 1));
+        cx.want(super::infer::Need::Compare, vec![Ty::opt(x)], args.cell, &shown);
         return Ok(b.sig.result.clone());
     }
-    let inst = cx.instance(b.sig);
-    for (i, a) in args.iter().enumerate() {
-        let decl = inst.ty(&b.sig.param(i).expect("an operand's parameter").ty).into_owned();
-        let want = match decl {
-            Ty::Fn(_, r) => (*r).clone(),
-            t => t,
-        };
-        let g = step(cx, a, input)?;
-        need(cx, &g, &want, a, format!("{} needs a {want}", b.name))?;
+    let [p, q] = &b.sig.params[..] else { return builtin_call(cx, b, args, input) };
+    if !matches!((&p.ty, &q.ty), (Ty::Var(i), Ty::Var(j)) if i == j) {
+        return builtin_call(cx, b, args, input);
     }
+    let wanted = |cx: &Infer| format!("{} takes {p}", b.name).replace(&format!("{p}"), &cx.zonk(&p.ty).to_string());
+    let g0 = value_step(cx, &args[0], input, wanted)?;
+    let g1 = value_step(cx, &args[1], input, wanted)?;
+    for (g, w) in [(&g0, &g1), (&g1, &g0)] {
+        if cx.unfilled_name(g).is_some() {
+            let needs = match cx.resolve(w) {
+                Ty::Var(_) => format!("{name} needs a value"),
+                _ => format!("{name} needs {}", what(cx, w)),
+            };
+            return Err(no_output(cx, g, &needs));
+        }
+    }
+    // An operand whose type is not known yet takes the other's as an argument does, once the
+    // check of the group tells it.
+    let (g, w) = match cx.resolve(&g0) {
+        Ty::Var(_) => (g0.clone(), g1.clone()),
+        _ => (g1.clone(), g0.clone()),
+    };
+    let (n2, s2) = (name.clone(), shown.clone());
+    let first = matches!(cx.resolve(&g0), Ty::Var(_));
+    cx.junction(Rule::Arg, &g, &w, &w, At::Nowhere, only(&[Feed::Whole]), None, move |cx, _, g, w| Some(match first {
+        true => operands(cx, &n2, &s2, args, g, w),
+        false => operands(cx, &n2, &s2, args, w, g),
+    }))?;
+    if let Some(err) = element_has(cx, b, &name, args, &g0) {
+        return Err(err);
+    }
+    let inst = cx.instance(b.sig);
+    cx.wants(&inst, args.cell, &shown);
+    let a = inst.ty(&p.ty).into_owned();
+    cx.unify(&a, &g0);
     Ok(inst.result().into_owned())
+}
+
+/// The error where the operands `args` of the call `shown` of `b`, which takes two values of one
+/// type, give `g0` and `g1`: an `X?` or a list where the other gives `X`, a function value where
+/// there is no previous output to fill it, or two types.
+fn operands(cx: &Infer, name: &str, shown: &str, args: &[Pipe], g0: &Ty, g1: &Ty) -> String {
+    let needs = |t: &Ty| match cx.resolve(t) {
+        Ty::Var(_) => format!("{name} needs a value"),
+        _ => format!("{name} needs {}", what(cx, t)),
+    };
+    for (a, g, other) in [(written(cx, &args[0]), g0, g1), (written(cx, &args[1]), g1, g0)] {
+        match cx.resolve(g) {
+            Ty::Opt(x) if unifiable(&cx.zonk(&x), &cx.zonk(other)) => return opt_needed(cx, &show_expr(a, 1), g),
+            Ty::List(x) if unifiable(&cx.zonk(&x), &cx.zonk(other)) => return value_error(cx, Fault::NoRule, g, other, a, &needs(other)),
+            _ if cx.unfilled_name(g).is_some() => return no_output(cx, g, &needs(other)),
+            _ => {}
+        }
+    }
+    // The types in the order the operands are written, which the body of an `@inline`
+    // function named by an operator may swap.
+    let at = |a: &Pipe| cx.infix_args.and_then(|ops| ops.iter().position(|o| std::ptr::eq(o, written(cx, a))));
+    let (g0, g1) = match (at(&args[0]), at(&args[1])) {
+        (Some(i), Some(j)) if i > j => (g1, g0),
+        _ => (g0, g1),
+    };
+    format!("{shown} has operands of two types: {} and {}", cx.zonk(g0), cx.zonk(g1))
+}
+
+/// The operand `a` as written: in the body of an `@inline` function named by an operator, the
+/// operand of its call its parameter is named after (`Infer::infix_args`).
+fn written<'s>(cx: &'s Infer<'_>, a: &'s Pipe) -> &'s Pipe {
+    match (a, cx.infix_args) {
+        (Pipe::Var(Slot::Local(n, Holds::Value)), Some(ops)) => ops.iter().find(|o| show_expr(o, 7) == *n).unwrap_or(a),
+        _ => a,
+    }
+}
+
+/// For the operands `args` of `b`, of type `t`: where `t` is an `X?` or a list `[X]` that has no
+/// implementation of the trait of `b` and `X` has one, the error that says to write the `X`.
+fn element_has(cx: &Infer, b: &Builtin, name: &str, args: &[Pipe], t: &Ty) -> Option<String> {
+    let tr = b.sig.wheres.first().map(|(_, t)| t.clone())?;
+    let t = cx.zonk(t);
+    let x = match &t {
+        Ty::Opt(x) | Ty::List(x) if !x.has_vars() => (**x).clone(),
+        _ => return None,
+    };
+    if super::traits::find(&tr, &t).is_some() || super::traits::find(&tr, &x).is_none() {
+        return None;
+    }
+    let a = written(cx, &args[0]);
+    Some(match &t {
+        Ty::Opt(_) => opt_needed(cx, &show_expr(a, 1), &t),
+        _ => value_error(cx, Fault::NoRule, &t, &x, a, &format!("{name} needs a {x}")),
+    })
 }
 
 /// The type of the parameter `n` where a name reads it as a value; an error where it holds a
@@ -486,6 +551,9 @@ fn op_call<'a>(cx: &mut Infer<'a>, o: super::builtins::Operator, b: &'static Bui
 fn param_value(cx: &mut Infer, n: &str) -> Result<Option<Ty>, String> {
     let Some(i) = cx.names[cx.base..cx.base + cx.span].iter().position(|m| m == n).map(|i| cx.base + i) else { return Ok(None) };
     match cx.resolve(&cx.params[i].clone()) {
+        // An operand of a call written with an operator, which the body reads, is a value
+        // whatever it gives; the body's check says where that does not fit.
+        Ty::Fn(..) if cx.infix.is_some() => Ok(Some(cx.params[i].clone())),
         t @ (Ty::Fn(..) | Ty::Returned(_)) => Err(format!("parameter {n} is used as {} and as a value", cx.zonk(&t))),
         t => {
             if !cx.values.contains(&i) {
@@ -747,6 +815,12 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Call
             }
         }
         Ty::Fn(w, v) if t.reads_input() => {
+            // A function a declared function without a last parameter takes reads the value
+            // of the step the call is in.
+            if let Callee::Builtin(b) = callee
+                && b.sig.last.is_none()
+            {
+            }
             let whose = move |cx: &Infer| format!("{} takes {}", callee.name(), callee.param(cx, i));
             if !matches!(**v, Ty::Fn(..)) && super::elab::gives_fn(a).is_some() {
                 return Err(mismatch(&super::elab::says_fn(a), &whose(cx)));
@@ -768,14 +842,17 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Call
 
 /// What a call of the `def` `c` with `args`, `at` as written, gives on `input`; `value` where
 /// it is an expression.
-fn def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, input: &Ty, at: &Pipe) -> Result<Ty, String> {
+fn def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, input: &Ty, at: &'a Pipe) -> Result<Ty, String> {
+    if c.def.inline && super::lexer::is_operator(&c.def.name) {
+        return infix_def_call(cx, c, args, input, at);
+    }
     if c.def.inline {
         let sig = expanded_sig(&c.def);
         let inst = cx.instance(&sig);
         let result = if c.def.sig.gives_nothing() { Ty::Nothing } else { cx.fresh() };
         let (gives, on) = def_call_on(cx, c, &inst, &result, args, input, None)?;
         let unfilled = cx.unfilled_name(&gives).is_some();
-        expansion(cx, c, at, &inst, &on, &result, unfilled)?;
+        expansion(cx, c, at, param_types(c, &inst, &on), &on, &result, unfilled)?;
         return Ok(gives);
     }
     if c.def.open {
@@ -786,6 +863,30 @@ fn def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, input: &Ty, at:
     wants_call(cx, c, &inst, own, args.cell);
     let result = inst.result().into_owned();
     def_call_on(cx, c, &inst, &result, args, input, None).map(|(t, _)| t)
+}
+
+/// The types of the parameters of the `@inline` call `c` of the signature `inst`, its input
+/// taking `on`.
+fn param_types(c: &Call, inst: &Inst, on: &Ty) -> Vec<Ty> {
+    let k = inst.sig.params.len();
+    let last = inst.last().map_or_else(|| on.clone(), |t| t.into_owned());
+    (0..c.def.params.len()).map(|i| if i < k { inst.ty(&inst.sig.params[i].ty).into_owned() } else { last.clone() }).collect()
+}
+
+/// What the call `at` of the `@inline` function `c` named by an operator gives on `input`: each
+/// operand a value on `input`, as those of a built-in written with an operator, then its body
+/// put in place with the operands' types.
+fn infix_def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, input: &Ty, at: &'a Pipe) -> Result<Ty, String> {
+    let mut types = Vec::with_capacity(args.len());
+    for a in args.iter() {
+        types.push(value_step(cx, a, input, |_| format!("{} takes a value", c.def.name))?);
+    }
+    if let Some(g) = types.iter().find(|g| cx.unfilled_name(g).is_some()) {
+        return Err(no_output(cx, g, &format!("{} needs a value", c.def.name)));
+    }
+    let result = cx.fresh();
+    expansion(cx, c, at, types, input, &result, false)?;
+    Ok(result)
 }
 
 /// Records what the call `cell` of `c`, of the signature `inst`, needs of the implementations.
@@ -891,15 +992,29 @@ fn expanded_sig(d: &super::defs::Def) -> Sig {
 /// parameters of the types `inst` gives them at the call, on a value of type `on`, giving
 /// `result`; `unfilled` where it is a function value at the start of a program. An error in
 /// it names the call.
-fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &Pipe, inst: &Inst, on: &Ty, result: &Ty, unfilled: bool) -> Result<(), String> {
+fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &'a Pipe, mut types: Vec<Ty>, on: &Ty, result: &Ty, unfilled: bool) -> Result<(), String> {
     let d = &c.def;
-    let k = inst.sig.params.len();
-    let last = inst.last().map_or_else(|| on.clone(), |t| t.into_owned());
-    let mut types: Vec<Ty> = (0..d.params.len()).map(|i| if i < k { inst.ty(&inst.sig.params[i].ty).into_owned() } else { last.clone() }).collect();
     let mut names: Vec<String> = d.params.iter().map(|p| p.name.clone()).collect();
     if let Some(g) = &d.input {
         types.push(on.clone());
         names.push(g.clone());
+    }
+    // A call written with an operator names its operands, not the parameters they are given to.
+    let infix = super::lexer::is_operator(&d.name);
+    let mut own: &'a Pipe = &c.own;
+    if let (true, Pipe::App(_, args)) = (infix, at) {
+        let texts: Vec<(String, String)> = d.params.iter().zip(args.iter()).map(|(p, a)| (p.name.clone(), show_expr(a, 7))).collect();
+        let renamed = match c.operands.get() {
+            Some(r) => r,
+            None => {
+                let r = std::sync::Arc::new(super::defs::renamed(&c.own, texts.clone())?);
+                c.operands.get_or_init(|| r)
+            }
+        };
+        own = renamed;
+        for (n, (_, t)) in names.iter_mut().zip(texts) {
+            *n = t;
+        }
     }
     let base = cx.params.len();
     let value = |t: &Ty| matches!(t, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_));
@@ -913,11 +1028,18 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &Pipe, inst: &Inst, on: &T
     let outer = (cx.base, cx.span);
     (cx.base, cx.span) = (base, span);
     let call = super::ast::show(at);
-    let k = cx.expand(call.clone());
-    let gives = step(cx, &c.own, on);
+    let k = cx.expand(if infix { String::new() } else { call.clone() });
+    let outer_infix = std::mem::replace(&mut cx.infix, infix.then(|| (call.clone(), d.name.clone())));
+    let outer_args = std::mem::replace(&mut cx.infix_args, match (infix, at) {
+        (true, Pipe::App(_, args)) => Some(&args[..]),
+        _ => None,
+    });
+    let gives = step(cx, own, on);
+    cx.infix = outer_infix;
+    cx.infix_args = outer_args;
     cx.expanded();
     (cx.base, cx.span) = outer;
-    let inside = |e: String| super::infer::within(&[call.clone()], &[], e);
+    let inside = |e: String| if infix { e } else { super::infer::within(&[call.clone()], &[], e) };
     let gives = gives.map_err(inside)?;
     if *result != Ty::Nothing && !cx.unify(result, &gives) {
         return Err(inside(format!("the body gives {}, where {} is taken", cx.zonk(&gives), cx.zonk(result))));
@@ -1082,7 +1204,7 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>, r
             let n = inst.sig.params.len().min(args.len());
             call_args(cx, inst, Callee::Def(c), &args[..n], &want, args.cell, false)?;
             match c.def.inline {
-                true => expansion(cx, c, written, inst, &want, result, a.unfilled()),
+                true => expansion(cx, c, written, param_types(c, inst, &want), &want, result, a.unfilled()),
                 false => Ok(()),
             }
         }
@@ -1250,7 +1372,7 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
         Some(match a {
             a if f == Fault::Opt => opt_needed(cx, &super::ast::stage(a), g),
             Pipe::Var(Slot::Local(n, Holds::Value)) if cx.names[base..base + cx.span].contains(n) => format!("{}; parameter {n} is {}", owner.show(cx), cx.zonk(g)),
-            a if number(cx, w) => value_error(cx, f, g, w, a, &owner.show(cx)),
+            a if noun(cx, w) => value_error(cx, f, g, w, a, &owner.show(cx)),
             _ if let Some(m) = mapped(cx, a, g, w) => m,
             Pipe::Var(Slot::Param(i, ..)) => format!("{}; parameter {} is {}", owner.show(cx), cx.names[base + *i], cx.zonk(g)),
             a => format!("{}; {} gives {}{}", owner.show(cx), super::ast::stage(a), cx.zonk(g), not_what(cx, w)),

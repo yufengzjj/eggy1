@@ -177,6 +177,10 @@ pub struct Call {
     /// parameters (`direct`): that body, which runs in the caller's run without a frame; made
     /// once the check has written the cells it reads.
     direct: std::sync::OnceLock<Option<std::sync::Arc<Pipe>>>,
+    /// For a call of an `@inline` function named by an operator: `own` with each parameter
+    /// named as its operand is written, which the check reads, so that errors name the
+    /// operands.
+    pub operands: std::sync::OnceLock<std::sync::Arc<Pipe>>,
 }
 
 /// The body is made from the function and the arguments (an `@inline` one with an input
@@ -207,12 +211,12 @@ impl Call {
             true => Arc::new(Subst::fresh().pipe(&def.body)?),
             false => def.body.clone(),
         };
-        Ok(Call { def: def.clone(), body: instance(def, &own, args)?, own, types: Default::default(), direct: Default::default() })
+        Ok(Call { def: def.clone(), body: instance(def, &own, args)?, own, types: Default::default(), direct: Default::default(), operands: Default::default() })
     }
 
     /// The same call, checked, with the arguments `args` read at the run.
     pub fn with_args(&self, args: &[Pipe]) -> Result<Call, String> {
-        Ok(Call { def: self.def.clone(), own: self.own.clone(), body: instance(&self.def, &self.own, args)?, types: self.types, direct: Default::default() })
+        Ok(Call { def: self.def.clone(), own: self.own.clone(), body: instance(&self.def, &self.own, args)?, types: self.types, direct: Default::default(), operands: Default::default() })
     }
 
     /// The definition the call runs: the one at its place in `defs`.
@@ -571,10 +575,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
 /// `sig` it stands for; the names of the functions it uses are added to `used`.
 pub(crate) fn method_definition(s: &str, defs: &Defs, sig: &Sig, inside: &str, used: &mut Vec<String>) -> Result<(Definition, Vec<u32>), String> {
     let go = || {
-        let mut toks = lex(s)?;
-        if let [Tok::Open, Tok::Name(_), Tok::Open, t @ Tok::Cmp(_), ..] = &mut toks[..] {
-            *t = Tok::Name(super::lexer::show_tok(Some(t)));
-        }
+        let toks = lex(s)?;
         let mut item = super::reader::definition(&toks, s)?;
         let h = &item.head;
         let head: String = std::iter::once(h.name.as_str()).chain(h.params.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
@@ -699,11 +700,14 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         let alias = super::names::with(|s| s.tags.get(&full).map(|(a, _)| a.name.clone())).unwrap_or_default();
         return Err(format!("{what}: {} is defined in module {} as a tag of {alias} and as a def", b.name, b.module));
     }
-    if !method && (function.is_some() || super::builtins::resolve(&full).is_some()) || super::names::is_form(&full) || ["extern", "def", "case", "type", "trait", "impl", "where"].contains(&name.as_str()) {
-        return Err(format!("{what}: the name of a pass or form"));
+    if !method && super::lexer::is_operator(&name) && !super::source::registered(super::names::split(&full).0) {
+        return Err(format!("{what}: {name} is an operator; only the sources the language and the host register define one"));
     }
-    if super::vars::position(&full).is_some_and(super::vars::is_defined) || function.is_some() {
-        return Err(format!("{what}: the name of a variable or function"));
+    if function.is_some() || super::names::is_form(&full) || ["extern", "def", "case", "type", "trait", "impl", "where"].contains(&name.as_str()) {
+        return Err(format!("{what}: the name of a function or form"));
+    }
+    if super::vars::position(&full).is_some_and(super::vars::is_defined) {
+        return Err(format!("{what}: the name of a variable"));
     }
     match defs.get_full(&full) {
         Some(d) if d.run != (kind == DefKind::Run) => return Err(format!("{what}: {name} is already defined as a function {}; a later definition replaces it only with the same attributes", if d.run { "that runs on its own" } else { "@inline" })),
@@ -1119,7 +1123,7 @@ impl<'s> Subst<'s> {
                 Some(a) => a.clone(),
                 None => Pipe::Var(Slot::Param(*i, n.clone(), self.cell(*c))),
             },
-            Pipe::App(f @ (Fun::Builtin(_) | Fun::Op(..)), args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, self.cell(args.cell))),
+            Pipe::App(f @ Fun::Builtin(_), args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, self.cell(args.cell))),
             Pipe::App(Fun::Def(c), args) if args.len() < c.def.params.len() && !self.fresh => p.clone(),
             Pipe::App(Fun::Def(c), args) => self.call(c, args)?,
             Pipe::Seq(ps) => Pipe::Seq(all(ps)?),
@@ -1161,7 +1165,7 @@ impl<'s> Subst<'s> {
         let call = match self.fresh {
             true => Call::new(&c.def, &args)?,
             false if c.def.inline => c.with_args(&args)?,
-            false => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types, direct: Default::default() },
+            false => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types, direct: Default::default(), operands: Default::default() },
         };
         Ok(Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, self.cell(given.cell))))
     }
@@ -1225,8 +1229,8 @@ impl Settled<'_> {
                 };
                 let call = match real {
                     Some(d) if !d.inline => Call::new(d, &args)?,
-                    d if c.def.inline => Call { def: d.unwrap_or(&c.def).clone(), own: Arc::new(self.pipe(&c.own)?), body: Arc::new(self.pipe(&c.body)?), types: c.types, direct: Default::default() },
-                    _ => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types, direct: Default::default() },
+                    d if c.def.inline => Call { def: d.unwrap_or(&c.def).clone(), own: Arc::new(self.pipe(&c.own)?), body: Arc::new(self.pipe(&c.body)?), types: c.types, direct: Default::default(), operands: Default::default() },
+                    _ => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types, direct: Default::default(), operands: Default::default() },
                 };
                 Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, args_cell(p)))
             }
@@ -1297,6 +1301,10 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
             (t, Pipe::Lit(_)) if !matches!(t, Ty::Fn(..)) => s.values.push((p.name.clone(), a)),
             (t, Pipe::Var(Slot::Global(j))) if !matches!(t, Ty::Fn(..)) && super::vars::kind(*j) != super::vars::VarKind::Deadline && !assigned(*j) => s.values.push((p.name.clone(), a)),
             (t, a) if matches!(t, Ty::Fn(..)) && !matches!(a, Pipe::Apply(_) | Pipe::FnValue(_)) && !any(a, true, &mut |q| matches!(q, Pipe::Var(Slot::Given(_)))) => s.pipes[i] = Some(a),
+            // A value the body reads once, where it is evaluated once, that does nothing but give
+            // the same value wherever it is evaluated in the call: in place, the order of the reads
+            // cannot be told.
+            (t, a) if !matches!(t, Ty::Fn(..)) && reads_once(own, &p.name) == Some(1) && settled(a) && !any(own, true, &mut |b| matches!(b, Pipe::Bind(..))) => s.values.push((p.name.clone(), a)),
             _ => return None,
         }
     }
@@ -1328,6 +1336,49 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
         }
     };
     s.pipe(&body).ok().map(Arc::new)
+}
+
+/// How many times `p` reads the value variable `n`, each read evaluated once where `p` is;
+/// `None` where one is inside an argument a function may evaluate any number of times.
+fn reads_once(p: &Pipe, n: &str) -> Option<usize> {
+    let mut count = 0;
+    let mut once = true;
+    fn walk(p: &Pipe, n: &str, in_fn: bool, count: &mut usize, once: &mut bool) {
+        match p {
+            Pipe::Var(Slot::Local(m, Holds::Value)) if m == n => {
+                *count += 1;
+                *once &= !in_fn;
+            }
+            Pipe::App(f, args) => {
+                for (i, a) in args.iter().enumerate() {
+                    let fun = f.param_ty(args, i).is_none_or(|t| matches!(t, Ty::Fn(..)));
+                    walk(a, n, in_fn || fun, count, once);
+                }
+            }
+            Pipe::Seq(ps) => ps.iter().for_each(|q| walk(q, n, in_fn, count, once)),
+            Pipe::Lit(_) | Pipe::Var(_) => {}
+            p => {
+                if names(p, n, true) {
+                    *once = false;
+                }
+            }
+        }
+    }
+    walk(p, n, false, &mut count, &mut once);
+    once.then_some(count)
+}
+
+/// Whether the value `a` gives the same value wherever a call evaluates it and does nothing
+/// else: literals, value variables, global variables but the deadline, and calls of `@pure`
+/// built-ins and `@inline` functions that are not `@timed` on such values.
+fn settled(a: &Pipe) -> bool {
+    match a {
+        Pipe::Lit(_) | Pipe::Var(Slot::Local(_, Holds::Value)) => true,
+        Pipe::Var(Slot::Global(j)) => super::vars::kind(*j) != super::vars::VarKind::Deadline,
+        Pipe::App(Fun::Builtin(b), args) => b.sig.pure && !b.timed && args.iter().all(settled),
+        Pipe::App(Fun::Def(c), args) => c.def.inline && !c.def.timed() && args.iter().all(settled),
+        _ => false,
+    }
 }
 
 /// Whether `p` names the local variable `n`: reads it (`reads`), or else only binds it.
