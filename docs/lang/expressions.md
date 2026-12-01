@@ -21,7 +21,7 @@
 | `a - b` | 饱和：小于 0 时得 0；`inf - n` 是 `inf`，`n - inf` 是 0（`inf - inf` 也是 0） |
 | `a / b` | 向下取整；`b` 为 0 时得 `inf`（`inf / 0` 也是）；`n / inf` 是 0（`inf / inf` 也是），`inf / n` 是 `inf` |
 | `a < b`、`a > b`、`a <= b`、`a >= b` | 两边是同一类型的值，照它的类型的 `ord` 的实现比较：数从小到大（`inf` 最大），文本逐个字节、前缀在前，元组按位置的字典序，别名照 `@derive ord` 或写出的实现；类型没有 `ord` 报错（`x < x: term has no ord: ...`） |
-| `a == b`、`a != b` | 两边是同一类型的值，照它的类型的 `eq` 的实现比较（`==` 是 trait `eq` 的方法，`a != b` 读作 `!(a == b)`，《[trait 和实现](traits.md)》 第 7 节）：数、文本照值，`term` 照结构，列表、元组逐个比，别名照 `@derive eq` 或写出的实现；一边是 `X?` 时两边按可选值比：都是 none 为相等，none 和任何值不等（`!=` 相反）；两边类型不同报错（`x == 3 compares term and num`），类型没有 `eq` 报错（`(a 1) == (a 1): t has no eq: ...`，函数值没有） |
+| `a == b`、`a != b` | 两边是同一类型的值，照它的类型的 `eq` 的实现比较（`==` 是 trait `eq` 的方法，`a != b` 读作 `!(a == b)`，《[trait 和实现](traits.md)》 第 7 节）：数、文本照值，`term` 照结构，列表、元组逐个比，别名照 `@derive eq` 或写出的实现，两边是 `X?` 时都是 none 为相等，none 和任何值不等（`!=` 相反）；两边类型不同报错（`x == 3 compares term and num`），同其他 trait 的方法，一边是 `X?`、另一边是 `X` 也是类型不同，提示写出 `X`：`(size main) == 3` 报 `(size main) == 3 compares num? and num: write (else D (size main))`，类型没有 `eq` 报错（`(a 1) == (a 1): t has no eq: ...`，函数值没有） |
 | `!a` | `a` 为 0 时得 1，否则得 0 |
 | `a && b`、`a \|\| b` | 得 1 或 0；从左到右，结果确定后不再求后面的操作数 |
 
@@ -29,7 +29,7 @@
 
 ## 3. 数值函数
 
-数值函数每次调用时现算，什么都不存。数值函数交给它的值照接点的规则（《[求值](evaluation.md)》 第 3 节）：最后一个参数是 `term` 的数值函数在列表上 map，得 `[num]`（`(parse num_type "x") | (union id (parse num_type "x + y")) | size` 是 `[1, 3]`），所以在要 `num` 的地方（条件、运算符的操作数、`num` 参数、存 `num` 的全局变量的右边）给它列表是错误，要写出元素：`(size main)`、`(size (list.index i r))`。在 `term?` 上它给出 `num?`：none 时（列表为空、`index` 超出）不调用，得 none。`num?` 给要 `num` 的地方（运算符的操作数、条件、`num` 参数、存 `num` 的全局变量）是检查错误（《[求值](evaluation.md)》 第 3 节规则 5），`==`、`!=` 除外，它们把 none 当可选值比；要数就用 `(else D X)` 写出 none 时用的数（见下）。最后一个参数是列表的数值函数（`any`、`all`、`minimal`）在空列表上照常求值，得 0。要处理空列表的地方显式写：`((else inf (size main)) < (else inf (size (main old))))`（列表为空时为假）、`(if (any 1) ...)`。程序顶层开头没有上一步的输出，不是空列表（《[求值](evaluation.md)》 第 6 节）；要在空列表上求值就从空列表开始：`e = ((parse num_type "x") | (filter 0))` 之后 `(print (any 1 e))` 写 0（全局变量的类型要由定义定下，`empty` 给出的 `[a]` 定不下）。
+数值函数每次调用时现算，什么都不存。数值函数交给它的值照接点的规则（《[求值](evaluation.md)》 第 3 节）：最后一个参数是 `term` 的数值函数在列表上 map，得 `[num]`（`(parse num_type "x") | (union id (parse num_type "x + y")) | size` 是 `[1, 3]`），所以在要 `num` 的地方（条件、运算符的操作数、`num` 参数、存 `num` 的全局变量的右边）给它列表是错误，要写出元素：`(size main)`、`(size (list.index i r))`。在 `term?` 上它给出 `num?`：none 时（列表为空、`index` 超出）不调用，得 none。`num?` 给要 `num` 的地方（运算符的操作数，`==`、`!=` 也是，条件、`num` 参数、存 `num` 的全局变量）是检查错误（《[求值](evaluation.md)》 第 3 节规则 5）；要数就用 `(else D X)` 写出 none 时用的数（见下）。最后一个参数是列表的数值函数（`any`、`all`、`minimal`）在空列表上照常求值，得 0。要处理空列表的地方显式写：`((else inf (size main)) < (else inf (size (main old))))`（列表为空时为假）、`(if (any 1) ...)`。程序顶层开头没有上一步的输出，不是空列表（《[求值](evaluation.md)》 第 6 节）；要在空列表上求值就从空列表开始：`e = ((parse num_type "x") | (filter 0))` 之后 `(print (any 1 e))` 写 0（全局变量的类型要由定义定下，`empty` 给出的 `[a]` 定不下）。
 
 **形状**（模块 `term` 的函数，一个项的数）：`size`（节点数）、`vars`、`depth`、`mul`（乘积数）、`bitconst`（与常数的位运算数）、`arith_in_bit`（位运算下的算术数）、`shift`、`div`。
 
@@ -53,7 +53,7 @@
 - `main` 是模块 `list` 里的 宏 `(def @inline (main l) (list.index 0 l))`，展开后给出 `a?`：`(main R)` 是 `R` 的第一个元素，单独写在要元素的地方是上一步输出的第一个元素（`(size main)`），单独作一步时给出它（`a | main | prepass ...`）；`R` 为空时是 none。`(list.index I R)` 是第 `I` 个（从 0 起）元素；`I` 为 `inf` 或超出时是 none。
 - `(size (main R))`：`R` 第一个元素的大小，类型 `num?`；`R` 为空时是 none。要数的地方写 `(else D (size (main R)))`。
 - `(else D X)`（模块 `pipe`，`(else d:a x:a?) a`）：`X` 有值时是它，none 时是 `D`。`D` 是值参数，同所有值参数在每次调用时求值（《[函数定义](functions.md)》 第 2.1 节）。`X` 是最后一个参数：`main | size | (else 0)` 同 `(else 0 (size main))`。
-- `(same r x)`（模块 `pipe`，`(same r:a? x:a) num where a: eq`）：`x` 和 `r` 相等时为 1（《[列表、元素和管线](pipeline.md)》 第 1.1 节；`(same (main R) main)`，在 `filter` 里 `(same (main R))`）；`r` 为 none 时为 0。
+- `(same r x)`（模块 `pipe`，`(same r:a? x:a?) num where a: eq`）：`r`、`x` 都有值、两个值相等时为 1（《[列表、元素和管线](pipeline.md)》 第 1.1 节；`(same (main R) main)`，在 `filter` 里 `(same (main R))`，元素照规则 6 当 `some`）；有一个是 none 时为 0，所以两个空列表的 `(same (main R) main)` 是 0。
 - `(any C)`：有一个元素单独满足 `C`；`(all C)`：列表不空，且每个元素都单独满足（`C` 是 `a->num`）；空列表上都得 0。`(any 1)` 就是"列表不空"。
 
 默认管线在可能为空的地方都显式处理：`repeat_then` 比较 `((any 1) && (same (main old) main))`，`smaller`、`repeat_smaller` 比较 `((else inf (size main)) < (else inf (size (main old))))`，`pipeline` 写 `(printed && (any 1) && !(same (main input) main))`。

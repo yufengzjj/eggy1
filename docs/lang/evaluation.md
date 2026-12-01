@@ -133,8 +133,10 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 2. 外层相同：原样。`[[term]]` 给要 `[term]` 的地方是错误。
 3. `G` 是列表 `[E]`、`P` 不是列表：**map**，对每个元素各调用一次，结果按原来的顺序（第一个元素的结果在前），不去重（要去重写 `distinct`）。按 `R` 的外层：`R` 是列表时各个结果接起来，`R` 是 `S?` 时去掉 none、得 `[S]`，其它（也包括类型变量）得 `[R]`。
 4. `G` 是其它、`P` 是列表：作成只含它的列表；`G` 是 `E?` 时作成含零个或一个元素的列表（none 得 `[]`）。这条只看类型，不在接点上也照用。
-5. `G` 是 `E?`：none 时不调用。`P` 是列表时：`E` 是列表就用那个列表，`E` 是其它就作成只含它的列表，none 得 `[]`。`P` 是其它时有值才调用：`R` 是列表时 none 得 `[]`，否则得 `R?`（none 得 none）。不在接点上（别的参数、运算符的操作数、函数参数的结果）时没有这条：`(size main) < 3`、`(repeat (size main) p)` 报 `(size main) gives num?, where a num is needed: write (else D (size main))`。要的是一个 `num`，就由 `X` 有值时给出它、none 时给出 `D` 的 `(else D X)`（模块 `pipe`，`(else d:a x:a?) a`，《[表达式](expressions.md)》 第 3 节）给出：`((else inf (size main)) < 3)`。
-6. `G` 不是 `X?`、`P` 是 `X?`：按 `P` 是 `X` 定。
+5. `G` 是 `E?`：none 时不调用。`P` 是列表时：`E` 是列表就用那个列表，`E` 是其它就作成只含它的列表，none 得 `[]`。`P` 是其它时有值才调用：`R` 是列表时 none 得 `[]`；声明的 `R` 是 `S?` 时得 `R`，调用给出的就是结果（none 得 none）；否则得 `R?`，调用给出的值作成它的 `some`（none 得 none）。只看声明的 `R`：声明是类型变量时按"否则"，后来定成 `S?` 也得 `S??`。不在接点上（别的参数、运算符的操作数、函数参数的结果）时没有这条：`(size main) < 3`、`(repeat (size main) p)` 报 `(size main) gives num?, where a num is needed: write (else D (size main))`。要的是一个 `num`，就由 `X` 有值时给出它、none 时给出 `D` 的 `(else D X)`（模块 `pipe`，`(else d:a x:a?) a`，《[表达式](expressions.md)》 第 3 节）给出：`((else inf (size main)) < 3)`。
+6. `G` 不是 `X?`、`P` 是 `X?`：按 `P` 是 `X` 定，交给函数的值作成它的 `some`：原样时是这个值的 `some`，map 时是每个元素的 `some`，作成列表时是列表里那个元素的 `some`。不在接点上也照用：别的参数、函数参数的结果、存 `X?` 的全局变量的赋值、函数变量的结果。只套这一层：`X?` 给要 `X??` 的地方是类型不同。
+
+`X?` 的值是和类型 `<none | some: X>` 的值（《[列表、元素和管线](pipeline.md)》 第 1.1 节）：上面"有值才调用"拆开 `some`，"作成 `some`"包上一层，都由检查在运行前记下，运行时不按值决定。
 
 `G` 的外层还不知道时（一个还没定下的参数、变量的类型），等后面的用法定下它；函数体或顶层查完还在等的接点，把所等的类型当成函数在那里要的类型，再按上面定。两个接点把同一个类型当成不同的类型是错误：`parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE`。每个接点的做法在运行前定下，和写的先后无关，运行时不按值查类型。
 
