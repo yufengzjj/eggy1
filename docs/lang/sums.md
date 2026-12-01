@@ -79,9 +79,9 @@
   - 带值的标签的分支在函数类型的位置上，同 `if` 的分支读 `x`：它读这个标签带的值，没写最后一个参数的调用由带的值填入（`x | (case some show none "none")`）；`(TAG NAME)` 另外把它绑定成 `NAME`。
   - 不带值的标签的分支同一个值参数的参数，开头没有上一步的输出：`none d` 的 `d` 是参数 `d` 的值，单独的 `size` 是函数值。
   - `_` 的分支读被拆的整个值。
-- **只运行选中的分支**，别的分支不求值。分支不是作用域，也不是一次运行；分支里的赋值和绑定只在那个分支里算数（同写在调用的参数里的绑定，《[检查与警告](errors.md)》），所以 `case` 后面读不到它们（`(case (some v) v none 0) | v` 报 `unknown pass v`）。每个分支绑定的名字是它自己的，几个分支可以用同一个名字存不同类型的值（`(ok v) v (err v) (v == "e")`）。绑定了却没读时照常警告（`variable v is bound and never read`）。
+- **只运行选中的分支**，别的分支不求值。分支不是作用域，也不是一次运行；分支里的赋值和绑定只在那个分支里算数（同写在调用的参数里的绑定，《[检查与警告](errors.md)》），所以 `case` 后面读不到它们（`(case (some v) v none 0) | v` 报 `unknown name v`）。每个分支绑定的名字是它自己的，几个分支可以用同一个名字存不同类型的值（`(ok v) v (err v) (v == "e")`）。绑定了却没读时照常警告（`variable v is bound and never read`）。
 - **`case` 给出的值**：各分支给出同一个类型 `R`（不同时报 `the branches of case give num and text`），`case` 给出 `R`。各分支都不给出值时（`print`、`assert`、没有结果的函数），`case` 是没有值的步骤，原样传下收到的值；一部分给出、一部分不给出报 `the branch none of case gives no value, where the others give one`。
-- **接点**：被拆的值交给 `case` 同交给一个最后参数是这个和的函数（《[求值](evaluation.md)》 第 3 节）：一个值时拆它，列表时对每个元素拆（结果照第 3 条），`X?` 有值时才拆；拆的类型接不上时报 `case takes x:(opt a); here it gets a number: (case some:a->b none:b x:(opt a)) b`（签名里分支写成以标签为名的参数）。分支都不给出值时只拆一个值。
+- **接点**：被拆的值交给 `case` 同交给一个最后参数是这个和的函数（《[求值](evaluation.md)》 第 3 节）：一个值时拆它，列表时对每个元素拆（结果照第 3 条），`X?` 有值时才拆；拆的类型接不上时报 `case takes x:(opt a); here it gets a num: (case some:a->b none:b x:(opt a)) b`（签名里分支写成以标签为名的参数）。分支都不给出值时只拆一个值。
 - 它是一个调用，写在哪里都一样：步骤、参数、表达式（`((some 3) | (case (some v) v none 0)) + 1`）、函数类型的位置（`(filter (case (some v) (v > 2) none 0))` 对每个元素拆）。
 
 ## 5. 类型检查

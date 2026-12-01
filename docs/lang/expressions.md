@@ -2,7 +2,12 @@
 
 ## 1. 求值
 
-- **运算符表达式是写成中缀的调用**：`a OP b`（`!a`）是名字为 `OP` 的函数的调用，操作数是它的值参数（《[函数定义](functions.md)》 第 2.1 节），读法同别的值参数的实参，在调用处求一次值，类型由检查照运算符的声明给：`+ - * / < <= > >=` 和 `!`、`&&`、`||` 收 `num`，`==`、`!=` 两边是同一类型的任何值（第 2 节）。所以表达式里单独写的没写类型的参数是值参数，类型由检查给（`(def (f n) n + 1)` 是 `(f n:num) num`，`(def (g x y) x == y)` 是 `(g x:a y:a) num where a: eq`），读的时候不定类型。运算符表达式给出声明的结果，`num`（`inf` 是模块 `num` 的没有参数的函数，给出最大的数，算作 +∞）。操作数里没写最后一个参数的调用读什么（上一步的输出、每个元素、`retry` 里 `a` 的结果），见《[求值](evaluation.md)》 第 5 节。
+- **运算符表达式是写成中缀的调用**：`a OP b`（`!a`）是看得见的、名字为 `OP` 的函数的调用，按一般的名字查找（运算符的符号只在登记的源里作名字，所以总是模块 `num` 的），优先级和结合是语法，和类型无关。核心不知道任何运算符的意思，它们都是模块 `num` 写的函数：
+  - `==`、`<`、`+ - * /` 是 trait `eq`、`ord`、`arith` 的方法（《[trait 和实现](traits.md)》 第 7 节），两个操作数是同一类型的值，类型由检查给，调用要那个类型的实现；
+  - `!= > <= >=` 是 `@inline` 定义：`a != b` 即 `!(a == b)`，`a > b` 即 `b < a`，`a <= b` 即 `!(b < a)`，`a >= b` 即 `!(a < b)`；操作数仍按写下的先后求值，照写下的样子打印，报错说写下的调用；
+  - `!`、`&&`、`||` 是 `num` 上的普通 `extern`：`(! a:num) num`、`(&& a:num b:a->num...) num`、`(|| a:num b:a->num...) num`（条件是数）。
+
+  操作数的读法照参数的类型（《[函数定义](functions.md)》 第 2 节）：值参数的实参在调用处求一次值；`&&`、`||` 后面的操作数是函数参数，读所在这一步的值（《[求值](evaluation.md)》 第 5 节）。所以表达式里单独写的没写类型的参数是值参数，类型由检查给，只用比较、算术的参数的签名带约束（`(def (lt m n) m < n)` 是 `(lt m:a n:a) num where a: ord`，`(def (add m n) m + n)` 是 `(add m:a n:a) a where a: arith`），字面量定下类型（`(def (f n) n + 1)` 是 `(f n:num) num`），读的时候不定类型。运算符表达式给出它的函数的结果（`inf` 是模块 `num` 的没有参数的函数，给出最大的数，算作 +∞）。操作数里没写最后一个参数的调用读什么（上一步的输出、每个元素、`retry` 里 `a` 的结果），见《[求值](evaluation.md)》 第 5 节。
 - 运算符表达式写在哪里都是一个值：一步（给出它的值）、值参数的实参、函数类型的位置（读那个函数被给的值的一步，《[求值](evaluation.md)》 第 5 节）、赋值的右边。读法只看位置的类型是不是函数类型，不看要的是不是数（《[函数定义](functions.md)》 第 2 节）。
 - 值参数（`repeat`、`repeat_smaller` 的次数、`best` 的个数）在调用时、函数运行之前求值（《[函数定义](functions.md)》 第 2.1 节）。
 - 作条件用时，非 0 为真（`inf` 为真）。
@@ -15,12 +20,12 @@
 | `a + b`、`a * b` | 溢出或有一边是 `inf` 时得 `inf` |
 | `a - b` | 饱和：小于 0 时得 0；`inf - n` 是 `inf`，`n - inf` 是 0（`inf - inf` 也是 0） |
 | `a / b` | 向下取整；`b` 为 0 时得 `inf`（`inf / 0` 也是）；`n / inf` 是 0（`inf / inf` 也是），`inf / n` 是 `inf` |
-| 比较 | 照常比较，`inf` 大于所有整数，`inf == inf` |
+| `a < b`、`a > b`、`a <= b`、`a >= b` | 两边是同一类型的值，照它的类型的 `ord` 的实现比较：数从小到大（`inf` 最大），文本逐个字节、前缀在前，元组按位置的字典序，别名照 `@derive ord` 或写出的实现；类型没有 `ord` 报错（`x < x: term has no ord: ...`） |
 | `a == b`、`a != b` | 两边是同一类型的值，照它的类型的 `eq` 的实现比较（`==` 是 trait `eq` 的方法，`a != b` 读作 `!(a == b)`，《[trait 和实现](traits.md)》 第 7 节）：数、文本照值，`term` 照结构，列表、元组逐个比，别名照 `@derive eq` 或写出的实现；一边是 `X?` 时两边按可选值比：都是 none 为相等，none 和任何值不等（`!=` 相反）；两边类型不同报错（`x == 3 compares term and num`），类型没有 `eq` 报错（`(a 1) == (a 1): t has no eq: ...`，函数值没有） |
 | `!a` | `a` 为 0 时得 1，否则得 0 |
 | `a && b`、`a \|\| b` | 得 1 或 0；从左到右，结果确定后不再求后面的操作数 |
 
-这些运算是《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节说的运算符，声明在模块 `num`（`--show-builtins` 的 `# --- module num` 一节）。操作数是值参数，不 map；`==`、`!=` 以外的照声明只收 `num`：给 `[num]` 报错，操作数是 map 出列表的调用时提示写出元素（`size takes t:term and gives num; here it gets a list: write the element, ...`，《[求值](evaluation.md)》 第 3 节）。
+上面 `+ - * /` 的规则是 `num` 的 `arith` 的实现；`! && ||` 只收 `num`。这些函数声明、定义在模块 `num`（`--show-builtins` 的 `# --- module num` 一节）。操作数是值参数，不 map：`[num]` 没有 `ord`、`arith`，给它报错，操作数是 map 出列表的调用时提示写出元素（`size takes t:term and gives num; here it gets a list: write the element, ...`，《[求值](evaluation.md)》 第 3 节）；两个操作数的类型不同报 `1 + "x" has operands of two types: num and text`。
 
 ## 3. 数值函数
 
@@ -59,4 +64,4 @@
 
 - 从上一步的输出开始运行（以值开头的 `(t | rewrite | main | size)` 从那个值开始），各步是所在运行的步骤：读写所在运行的局部变量和参数（`((t = rewrite | main | size | (else 0)) > 0)` 之后 `t` 可读），过了截止时刻各步照常跳过，最后的数在当时的值上算。它是一条普通的序列：前面各步的赋值对最后给出数的一步也起作用；全局变量在里面的绑定到整条管线结束为止，局部变量在里面的绑定留在所在的运行里（《[变量与作用域](variables.md)》 第 1、5 节），所以上面的 `t` 之后可读。所以 `t` 的线性区域有 5 个叶子、`max_leaves` 是默认的 6 时，`(print "B" (t | (max_leaves = 3 | (wide region_lims main))))` 和 `n = (t | (max_leaves = 3 | (wide region_lims main))) | (print "B" n)` 都写 `B 1`。
 - 在 `filter`、`any`、`all` 里对每个元素单独运行。
-- `--show-passes` 照写下的样子打印：`(minimal minimal_lims ((lowbits lowbits_lims) | unshift))` 打印成这样，`((lowbits lowbits_lims) | unshift | (minimal minimal_lims))` 也照写下的样子；运算符表达式按节点的形状（是运算符的应用）照优先级写，不看类型。
+- `--show-passes` 照写下的样子打印：`(minimal minimal_lims ((lowbits lowbits_lims) | unshift))` 打印成这样，`((lowbits lowbits_lims) | unshift | (minimal minimal_lims))` 也照写下的样子；名字是运算符的符号的函数的调用照优先级写成中缀，不看类型。

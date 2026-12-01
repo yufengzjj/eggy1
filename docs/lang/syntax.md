@@ -5,7 +5,7 @@
 - 空白只用来分隔；`#` 到行尾是注释。换行分开顶层的项（第 2 节）。
 - **名字**以字母或 `_` 开头，只含字母、数字和 `_`：`polish_factor`、`semi_bit_split`、`split_runs`。`-`、`/` 这些有含义的符号都不在名字里，所以 `size-mul` 是 `size - mul`，`x/2` 是 `x / 2`。名字可以带上它的模块，写成**全名** `MODULE.NAME`（第 3.2 节）：两段都照上面的规则，中间一个 `.`，两边不能有空白。只有一层模块：`a.b.c` 报 `a name has one '.' at most: MODULE.NAME`，`x.2` 报 `a name part starts with a letter or _: x.2`，`list. index` 报 `unexpected character '.' in pipeline`（数只有整数，`.` 别处没有用处）。
 - **数**（整数字面量）是十进制非负整数，最大 18446744073709551614（2^64 - 2；再大报 `number too large`）。它的类型是登记的源声明为 `@integers` 的外部类型，即模块 `num` 的 `num`（第 3.3 节）。
-- **字符串**写在双引号里：`"max_leaves is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值，类型是登记的源声明为 `@strings` 的外部类型，即模块 `io` 的 `text`（第 3.3 节）；它和数一样是一项，凡是取一个值的地方都可以写，和参数的类型怎样写无关：要文本的参数（`assert` 的消息、`print` 的值、`(tag "rerun_printed" trace p)` 这样的统计名、`parse` 的参数）、类型是类型变量或没写类型的参数（`(id "x")`、`(same "a" "b")`、`(def (f s) s)` 之后的 `(f "y")`）、列表参数（照接点的规则作成只含它的列表：`(distinct "a")` 给出 `[a]`）、元组的位置、表达式的操作数，或一步、单独一条顶层语句（它的值是这段文本）。接不上所在的位置是检查时的类型错误：`(1 + "x")` 报 `"x" gives text, not a number`，函数类型的位置上 `(filter "x" l)` 报 `filter takes c:a->num; "x" gives text, not a number`。
+- **字符串**写在双引号里：`"max_leaves is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值，类型是登记的源声明为 `@strings` 的外部类型，即模块 `io` 的 `text`（第 3.3 节）；它和数一样是一项，凡是取一个值的地方都可以写，和参数的类型怎样写无关：要文本的参数（`assert` 的消息、`print` 的值、`(tag "rerun_printed" trace p)` 这样的统计名、`parse` 的参数）、类型是类型变量或没写类型的参数（`(id "x")`、`(same "a" "b")`、`(def (f s) s)` 之后的 `(f "y")`）、列表参数（照接点的规则作成只含它的列表：`(distinct "a")` 给出 `[a]`）、元组的位置、表达式的操作数，或一步、单独一条顶层语句（它的值是这段文本）。接不上所在的位置是检查时的类型错误：`(1 + "x")` 报 `"x" gives text, not a num`，函数类型的位置上 `(filter "x" l)` 报 `filter takes c:a->num; "x" gives text, not a num`。
 - `inf` 不是字面量，是模块 `num` 的没有参数的函数 `(extern @pure (inf) num)`，给出比所有整数都大的数（+∞，《[表达式](expressions.md)》 第 1 节）；名字照一般的规则查找（第 3.2 节）：可以写全名 `num.inf`，参数不能叫 `inf`（看得见的全局名字），程序在自己的模块里定义 `inf` 之后，不带模块写 `inf` 有歧义（`inf is ambiguous: program.inf and num.inf are both visible; write one of them`）。空列表同样是内置函数 `empty` 给出的值（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4.1 节）。
 - 其他记号：`( ) [ ] ? | = || && ! + - * / < <= > >= == != @ : ,`。`=` 是定义和赋值，`==` 是比较；`@` 写 `def` 和 `extern` 的属性，`:` 写参数的类型（《[函数定义](functions.md)》 第 1、2 节），`[` `]` 和 `?` 只写在类型里（列表 `[X]`、`X?`；没有列表的字面量，空列表是 `empty`），`,` 隔开元组的位置（《[元组](tuples.md)》）。类型的位置上 `<` `>` 括起和类型，`|` 隔开它的选项，`:` 写选项带的值的类型（`<none | some: num>`，《[和类型、case 和类型别名](sums.md)》 第 1 节）；别处 `<`、`>` 是比较。别的字符（如 `;`）报 `unexpected character ';' in pipeline`。
 
@@ -91,7 +91,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 |---|---|
 | 步骤 | 任何函数（包括 `def` 定义的）、变量和参数的值，或表达式（《[求值](evaluation.md)》 第 2 节） |
 | `=` 左边 | 变量（全局变量，或局部变量） |
-| 运算符的操作数 | 值参数的实参（《[函数定义](functions.md)》 第 2.1 节）：全局变量、值变量和值参数、调用（包括 `def` 的）、括号里的管线、字面量、函数变量和函数参数（由上一步的输出填入最后一个参数）；类型由检查照运算符的声明看（`+` 等要 `num`，`==`、`!=` 两边是同一类型的任何值） |
+| 运算符的操作数 | 照运算符的函数的参数的类型读（《[函数定义](functions.md)》 第 2 节）：值参数的实参是全局变量、值变量和值参数、调用（包括 `def` 的）、括号里的管线、字面量、函数变量和函数参数（由上一步的输出填入最后一个参数）；`&&`、`||` 后面的操作数是函数参数的实参（一步）。类型由检查给（`==`、`<`、`+ - * /` 两边是同一类型的值，要那个类型有 `eq`、`ord`、`arith`，`!`、`&&`、`||` 要 `num`） |
 
 函数不建作用域，只有调用是一次运行的函数例外（不带 `@inline` 的 `def` 和《[化简库的内置函数](../lang-lib/builtins.md)》 第 1 节的那几个，《[函数定义](functions.md)》 第 4 节）。内置函数不绑定任何变量，所以这不影响什么。
 
@@ -106,7 +106,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 | `list` | `filter`、`any`、`all`、`empty`、`index`、`distinct`，`def` `main` | 语言（`src/lang/core/list.pipe`） |
 | `pipe` | `id`、`union`、`first`、`if`、`same`，`def` `repeat_then`、`repeat` | 语言（`src/lang/core/pipe.pipe`） |
 | `tuple` | 形式 `index`（《[元组](tuples.md)》 第 2 节） | 语言 |
-| `num` | 运算符 `+ - * / < <= > >= == != && \|\| !`（只写成中缀，不按名字写，`num.+` 读不出来；`==` 是 trait `eq` 的方法，`!=` 是它的否定），trait `eq` | 语言（`src/lang/core/num.pipe`） |
+| `num` | 外部类型 `num`、`inf`，trait `eq`、`ord`、`arith` 和它们的方法 `==`、`<`、`+ - * /`，`@inline` 定义 `!= > <= >=`，`extern` `! && \|\|`（运算符只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`src/lang/core/num.pipe`） |
 | `io` | `print`、`assert`，trait `show` 和它的方法 `show` | 语言（`src/lang/core/io.pipe`） |
 | `time` | `clock`，变量 `time_limit` | 语言（`src/lang/core/time.pipe`） |
 | `term` | `size`、`vars`、`depth`、`mul`、`bitconst`、`arith_in_bit`、`shift`、`div`、`parse`，`term` 的 `eq`、`show` 的实现 | 宿主（`src/term.pipe`，外部类型 `term` 的函数） |
@@ -118,9 +118,11 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 - **不带模块的名字**在本模块和打开的模块里找（本模块不优先）：只有一个模块有它就是它；有几个就报错，要写全名：`index is ambiguous: list.index and tuple.index are both visible; write one of them`。所以 `index` 总要写成 `list.index` 或 `tuple.index`。冲突在用到时才报，打开两个有同名成员的模块没有错。参数、局部变量这些局部名字不能和看得见的全局名字同名，所以也不会和它们冲突；局部名字不能带 `.`（`a local name has no '.': a.b`）。
 - **全名** `M.n` 只在 `M` 里找，`M` 要已读入，不用打开：`no module lst; did you mean list?`、`list has no indx; did you mean list.index?`。
 - 没找到的名字的报错指出它在哪：`lowbits is mba.lowbits, which this program does not import: (import "mba")`；`@qualified` 导入的模块里有的：`drop_identities is not opened: write mba.drop_identities`。
-- **定义**：不带模块的 `(def (n) ...)`、`n = VALUE` 总是定义**本模块**的 `n`，即使打开的模块里也有 `n`（那样两个都在，之后不带模块写 `n` 有歧义）。本模块已有 `n` 时是重新定义它（《[函数定义](functions.md)》 第 6 节、《[管线语言](README.md)》 第 1.1 节）。要重新定义别的模块的名字，写全名：`(def (mba.rewrite g) g | P)`、`mba.max_leaves = 5`，规则相同（签名或值的种类不变，原位替换，晚绑定：那个模块里的调用也取新的定义）。别的模块里没有的名字不能这样新建：`list has no foo: a program defines new names only in its own module`。内置函数和形式不能重新定义（`the name of a pass or form`）。
+- **定义**：不带模块的 `(def (n) ...)`、`n = VALUE` 总是定义**本模块**的 `n`，即使打开的模块里也有 `n`（那样两个都在，之后不带模块写 `n` 有歧义）。本模块已有 `n` 时是重新定义它（《[函数定义](functions.md)》 第 6 节、《[管线语言](README.md)》 第 1.1 节）。要重新定义别的模块的名字，写全名：`(def (mba.rewrite g) g | P)`、`mba.max_leaves = 5`，规则相同（签名或值的种类不变，原位替换，晚绑定：那个模块里的调用也取新的定义）。别的模块里没有的名字不能这样新建：`list has no foo: a program defines new names only in its own module`。内置函数和形式不能重新定义（`the name of a function or form`）。
 - **打印**用读得回同一个东西的最短写法：名字的模块看得见、别的看得见的模块又没有这个名字时写短名，否则写全名（`list.index`、`tuple.index`、`program.rewrite`）。定义的头部（`(def (mba.rewrite g) ...)`）照定义的规则：不是本模块的写全名。
 - `extern` 只能写在语言和宿主登记的源里，写在别处报 `extern declarations are only read from the sources the language and the host register`。
+- **运算符的符号作名字**：只有登记的源能用 `+ - * / < <= > >= == != && || !` 作名字：`extern` 的名字、trait 的方法名、`def` 名（`(def @inline (> x y) y < x)`）。程序的 `def` 用它报 `def (> x y): > is an operator; only the sources the language and the host register define one`，程序的 trait 用它报 `== is an operator of the language; a trait of a program names its methods`。这些函数只写成中缀（第 3 节文法的 `expr`），按一般的名字查找；名字是运算符的函数没有最后一个参数，调用写出全部操作数。
+- **`@deadline NAME = VALUE`**：登记的源里定义全局变量的一项可以带属性 `@deadline`，标出语言读的截止时刻（`src/lang/core/time.pipe` 的 `@deadline time_limit = inf`，《[变量与作用域](variables.md)》 第 3 节）；程序里写报 `@deadline is written only in the sources the language and the host register`。
 
 ### 3.3 外部类型
 

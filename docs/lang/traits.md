@@ -21,7 +21,7 @@
 (some 3) | pretty                         # 同上
 ```
 
-语言自己的 trait `eq`（`==` 是它的方法）和 `show`（`print` 照它写出值）见第 7 节，`@derive` 见第 8 节。这一节的例子在 `tests/lang/parse-trait.pipe`、`infer-trait.pipe`、`eval-trait.pipe`、`eval-eq.pipe` 里运行。
+语言自己的 trait `eq`（`==` 是它的方法）、`ord`（`<`）、`arith`（`+ - * /`）和 `show`（`print` 照它写出值）见第 7 节，`@derive` 见第 8 节。这一节的例子在 `tests/lang/parse-trait.pipe`、`infer-trait.pipe`、`eval-trait.pipe`、`eval-eq.pipe`、`eval-ord-arith.pipe` 里运行。
 
 ## 1. trait
 
@@ -114,48 +114,54 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 | 方法的 `def` | `def (m x y) in (impl (eg num)): m takes 1 argument: (m x:num) num`、`... parameter x:text is num in (impl (eg num))`、`... the def of a method has no attributes`、`def (pretty x) in (impl (pretty (opt a))): the body of pretty takes (opt num), where pretty in (impl (pretty (opt a))) takes (opt a)` |
 | `@pure` 的方法不纯 | `(impl (sized num)): size_of is @pure in sized, and its body is not pure` |
 | 没有实现 | `def (f x): pretty: text has no pretty: write (impl (pretty text) ...)`、`pretty: (opt num) has no pretty: write (impl (pretty (opt a)) ...)`、`pretty: [num] has no pretty: write (impl (pretty [a]) ...)` |
-| 函数类型、元组 | `pretty: term->num has no pretty: function values have no impls`、`pretty: (num, num) has no pretty: a tuple has no impls`（`eq`、`show` 的元组见第 7 节） |
+| 函数类型、元组 | `pretty: term->num has no pretty: function values have no impls`、`pretty: (num, num) has no pretty: a tuple has no impls`（`eq`、`ord`、`show` 的元组见第 7 节） |
 | 程序的 trait 用运算符作方法名 | `== is an operator of the language; a trait of a program names its methods` |
-| 写出的值、比较的值没有实现 | `print writes (a 1): t has no show: write (impl (show t) ...)`、`the program writes its value rewrite: [term]->[term] has no show: function values have no impls`、`(a 1) == (a 1): t has no eq: write (impl (eq t) ...)`、`distinct: counter has no eq: write (impl (eq counter) ...)` |
-| `@derive` | `@derive takes eq or show; found pretty: write (impl (pretty (opt a)) ...)`、`(opt a) derives eq twice`、`cannot derive eq for budget: counter has no eq: write (impl (eq counter) ...)`、`unknown attribute @derived of a type; known: @derive` |
+| 写出的值、比较的值、运算符的操作数没有实现 | `print writes (a 1): t has no show: write (impl (show t) ...)`、`the program writes its value rewrite: [term]->[term] has no show: function values have no impls`、`(a 1) == (a 1): t has no eq: write (impl (eq t) ...)`、`distinct: counter has no eq: write (impl (eq counter) ...)` |
+| `@derive` | `@derive takes eq, ord or show; found pretty: write (impl (pretty (opt a)) ...)`、`(opt a) derives eq twice`、`cannot derive eq for budget: counter has no eq: write (impl (eq counter) ...)`、`unknown attribute @derived of a type; known: @derive` |
 | 歧义 | `pretty needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE`（`(pretty none)`） |
 | 重新定义多出约束 | `def (f x): f is defined before as (f x:a) text; a later definition replaces it only with the same signature, not (f x:a) text where a: pretty` |
 | 程序写约束 | `a program writes no constraints: the check gives them` |
 
 都在检查时报，求值不出错。
 
-## 7. 语言的 trait：`eq` 和 `show`
+## 7. 语言的 trait：`eq`、`ord`、`arith` 和 `show`
 
-语言的源声明两个 trait，每个程序都看得见（模块 `num`、`io` 都是打开的）：
+语言的源声明四个 trait，每个程序都看得见（模块 `num`、`io` 都是打开的）：
 
 ```
 (trait (eq a) @pure (== x:a y:a) num)       # 模块 num：x 等于 y 时为 1
+(trait (ord a) @pure (< x:a y:a) num)       # 模块 num：x 在 y 之前时为 1
+(trait (arith a)                            # 模块 num：x 加、减、乘、除 y
+  @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a)
 (trait (show a) @pure (show x:a) text)      # 模块 io：x 写成的文本
 ```
 
-- **`eq`** 的方法是运算符 `==`，照旧只写成中缀（`a == b`），`num.==` 读不出来；运算符的符号作方法名只在语言的源里，程序的 trait 给方法起名字（`== is an operator of the language; a trait of a program names its methods`）。`a != b` 不是方法，读作 `==` 的否定，照写下的样子打印。两边要是同一类型（`x == 3 compares term and num`）；一边是 `X?`、另一边是 `X` 时两边都当 `X?` 比，用 `eq X?` 的实现（none 只等于 none）。这是 `==` 自己的读法，只对语言的 `X?`，和类型的值不这样提升（`(some (some 1)) == (some 1)` 报两边的类型不同）。
+- **运算符是方法**：`==`、`<`、`+ - * /` 是这些 trait 的方法，只写成中缀（`a == b`、`a < b`），`num.<` 读不出来；运算符的符号作方法名、`def` 名只在登记的源里，程序的 trait 给方法起名字（`== is an operator of the language; a trait of a program names its methods`）。`a OP b` 是看得见的名字为 `OP` 的函数的调用（《[表达式](expressions.md)》 第 1 节），两个操作数是同一类型的值，类型不同报 `x < 3 has operands of two types: term and num`。`!= > <= >=` 不是方法，是模块 `num` 的 `@inline` 定义：`(def @inline (!= x y) !(x == y))`、`(def @inline (> x y) y < x)`、`(def @inline (<= x y) !(y < x))`、`(def @inline (>= x y) !(x < y))`，所以一个类型有 `ord` 就有 `> <= >=`，有 `eq` 就有 `!=`；操作数照写下的先后求值，照写下的样子打印，报错说写下的调用和操作数，不带 `in @inline` 的前缀。`ord` 没有超类：有 `ord` 不要求有 `eq`。
+- **`eq`**：两边要是同一类型（`x == 3 compares term and num`）；一边是 `X?`、另一边是 `X` 时两边都当 `X?` 比，用 `eq X?` 的实现（none 只等于 none）。这是 `==` 自己的读法，只对语言的 `X?`，和类型的值不这样提升（`(some (some 1)) == (some 1)` 报两边的类型不同）。
 - **`show`** 的方法 `show` 是普通的函数：`(show x)`、`x | show`。它的参数是类型变量，所以列表原样交给它（规则 1），`[term] | show` 给出整个列表的文本 `[x, (x + y)]`，不对每个元素调用；要每个元素的文本时给元素类型的参数写函数（`(def (txt t:term) (show t))`，`g | txt`）。`main | show` 给出 `text`（none 写成 `none`）。
 - **实现**：
 
-  | 类型 | `eq` | `show` | 写在 |
-  |---|---|---|---|
-  | `num` | 同一个数 | 十进制，最大的数（`inf` 给出的）写 `inf` | `core/num.pipe`、`core/io.pipe` |
-  | `text` | 同一段文本 | 原样 | 同上 |
-  | `[a]` | 长度相同、逐个位置按 `a` 的相等，要 `a: eq` | `[x, y, ...]`，要 `a: show` | 同上 |
-  | `a?` | 都是 none 为相等，一个是 none 不等，否则按 `a` 的，要 `a: eq` | 值照 `a` 的写，none 写 `none`，要 `a: show` | 同上 |
-  | 元组 | 语言的规则：每个位置的类型有 `eq` 时有，逐个位置比 | 同样，写成 `(a, b, ...)` | 无 |
-  | `term` | 结构完全相同（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3.1 节） | 中缀 | `src/term.pipe` |
-  | `counter`、14 个 `NAME_lims` | 没有 | `counter(N)`、`NAME(...)` | `src/mba.pipe` |
-  | 别名 | `@derive eq` 或写出的 `impl` | `@derive show` 或写出的 `impl` | 别名所在的模块 |
-  | 函数类型 | 没有，也写不出 | 没有 | — |
+  | 类型 | `eq` | `ord` | `arith` | `show` | 写在 |
+  |---|---|---|---|---|---|
+  | `num` | 同一个数 | 从小到大，`inf` 最后 | 《[表达式](expressions.md)》 第 2 节的饱和算术 | 十进制，最大的数（`inf` 给出的）写 `inf` | `core/num.pipe`、`core/io.pipe` |
+  | `text` | 同一段文本 | 逐个字节的字典序，前缀在前 | 没有 | 原样 | 同上 |
+  | `[a]` | 长度相同、逐个位置按 `a` 的相等，要 `a: eq` | 没有 | 没有 | `[x, y, ...]`，要 `a: show` | 同上 |
+  | `a?` | 都是 none 为相等，一个是 none 不等，否则按 `a` 的，要 `a: eq` | 没有 | 没有 | 值照 `a` 的写，none 写 `none`，要 `a: show` | 同上 |
+  | 元组 | 语言的规则：每个位置的类型有 `eq` 时有，逐个位置比 | 语言的规则：每个位置的类型有 `ord` 时有，按第一个位置，相等时按下一个（字典序） | 没有 | 同样，写成 `(a, b, ...)` | 无 |
+  | `term` | 结构完全相同（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3.1 节） | 没有 | 没有 | 中缀 | `src/term.pipe` |
+  | `counter`、14 个 `NAME_lims` | 没有 | 没有 | 没有 | `counter(N)`、`NAME(...)` | `src/mba.pipe` |
+  | 别名 | `@derive eq` 或写出的 `impl` | `@derive ord` 或写出的 `impl` | 写出的 `impl` | `@derive show` 或写出的 `impl` | 别名所在的模块 |
+  | 函数类型 | 没有，也写不出 | 没有 | 没有 | 没有 | — |
 
-  元组的位置个数不定，写不成有限个 `impl` 项，所以是语言的一条规则；只对 `eq`、`show`，程序的 trait 照旧没有元组的实现（`a tuple has no impls`）。`--show-builtins` 在 `num`、`io` 两节各写一行注释说明它。
+  元组的位置个数不定，写不成有限个 `impl` 项，所以是语言的一条规则；只对 `eq`、`ord`、`show`，程序的 trait 照旧没有元组的实现（`a tuple has no impls`）。`--show-builtins` 在 `num`、`io` 两节各写一行注释说明它。列表、`X?` 先没有 `ord`；`arith` 只有 `num` 的，程序可以给自己的类型写（`(impl (arith money) (def (+ x y) ...) ...)`）。
+- **没有实现**：`x < x` 在 `term` 上报 `x < x: term has no ord: write (impl (ord term) ...)`，`x > x` 同样（`>` 调用 `<`）；`"a" + "b"` 报 `"a" + "b": text has no arith: write (impl (arith text) ...)`。一个操作数是 `X?` 或列表、而另一个是 `X` 或要的实现在 `X` 上有时，提示写出 `X`：`((size main) < 3)` 报 `(size main) gives num?, where a num is needed: write (else D (size main))`，在列表上 map 出 `[num]` 的调用报 `size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))`。
+- **约束**：只用比较、算术的没写类型的参数，类型由检查给，签名带约束：`(def (lt m n) m < n)` 是 `(lt m:a n:a) num where a: ord`，`(def (add m n) m + n)` 是 `(add m:a n:a) a where a: arith`；字面量定下类型：`(def (inc n) n + 1)` 是 `(inc n:num) num`。
 - **用到它们的内置函数**带约束：`(extern @pure (distinct l:[a]) [a] where a: eq)`、`(extern @timed (first p:[a]->[a]... l:[a]) [a] where a: eq)`（"和收到的值不同"逐个元素按 `eq` 比）、`(extern @pure (same r:a? x:a) num where a: eq)`、`(extern (print x:a...) where a: show)`。它们照约束收实现，写出的实现（不按结构比较的 `eq`）对 `==`、`distinct`、`same`、`first`、列表、`X?`、元组、derive 的和都给出同一个答案。`repeat_then`、`repeat` 调用 `same`，推出的签名带 `where a: eq`。
 - **`print`** 的每个实参各有自己的类型：声明里只有最后一个 `TYPE...` 参数用到的类型变量（`print` 的 `a`）在每个实参处各是那个实参的类型（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节），所以 `(print 1 "a" (1, x))` 对 `num`、`text`、`(num, term)` 各要一个 `show`；没写实参、写上一步的输出时要那个值的类型的 `show`。每个值照它的类型的 `show` 写出，用空格隔开。
 - **程序的值**同样照它的类型的 `show` 写出（`eggy1 run` 写到 stdout），所以检查整个程序时要它的类型有 `show`。
 - 所以**函数值不能写出**：函数类型没有 `show`，经过类型变量传过去的也在检查时报出：`(def (f x) (print x))` 推出 `(f x:a) where a: show`，之后的 `(f size)` 报 `f: term->num has no show: function values have no impls`；`(print (size, 1))` 报 `print writes (size, 1): term->num has no show: function values have no impls`；最后一步给出 `rewrite` 的程序报 `the program writes its value rewrite: [term]->[term] has no show: function values have no impls`。
 - 类型定不下时同第 4 节的歧义，`print` 的参数、程序的值、比较都没有例外：`empty | distinct` 报 `distinct needs eq for a type nothing tells: ...`，`empty == empty` 报 `empty == empty needs eq for a type nothing tells: ...`，`(print none)`（`none` 是 `(opt a)` 的标签）报 `print writes none needs show for a type nothing tells: ...`。写出类型的写法：给参数写类型的 `def`（`(def (unset x:(opt num)) x)`，`(print (unset none))`），或让别的步骤定下它（`t | (filter 0)` 是 `[term]`）。
-- **运行时**：实现是**结构化的**（表里语言的、外部类型的 `extern` 实现，derive 的，元组的规则，而且所带的实现也是）时，比较和写出只看值的结构，不运行实现的方法：这样的 `==` 检查不给它写实现，两个数直接比较，别的值按结构比较；`distinct`、`same`、`first` 按结构比较，`print` 和程序的值按结构写。只有写出的 `def` 实现（或带着它的列表、`X?`、元组、和）才运行方法。
+- **运行时**：`eq`、`show` 的实现是**结构化的**（表里语言的、外部类型的 `extern` 实现，derive 的，元组的规则，而且所带的实现也是）时，比较和写出只看值的结构，不运行实现的方法：这样的 `==` 检查不给它写实现，按结构比较；`distinct`、`same`、`first` 按结构比较，`print` 和程序的值按结构写。只有写出的 `def` 实现（或带着它的列表、`X?`、元组、和）才运行方法。哪个 `extern` 实现不是结构化的，由实现它的 Rust 代码标出（`Impl::Unstructural`：`num` 的 `show` 把最大的数写成 `inf`），核心不按名字认。检查定下的实现是在字上直接算的代码（`Impl::Operator`：`num` 的 `==`、`<`、`+ - * /` 和 `! && ||`）时，调用在原地求值，不经字典。
 
 ## 8. `@derive`
 
@@ -164,9 +170,9 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 (type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
 ```
 
-- 写在别名的项上，`(type` 之后、头之前，每个 `@derive` 后面一个 trait 名；能 derive 的只有 `eq` 和 `show`（`@derive takes eq or show; found pretty: write (impl (pretty (opt a)) ...)`），一个 trait 写一次（`(opt a) derives eq twice`）。别名的别的属性报 `unknown attribute @derived of a type; known: @derive`。
-- 生成的实现是普通的 `impl`，写在别名所在的模块：`eq` 在两个值的标签相同、带的值按它的类型的 `eq` 相等时为 1（带的值是元组时照元组的规则）；`show` 写不带值的标签的名字，带值的写 `(TAG VALUE)`（`(some 3)`、`(cons (1, nil))`，标签只写名字，不写模块），带的值照它的类型的 `show` 写。递归的别名（`list`）带的值里的它自己用这个实现。
+- 写在别名的项上，`(type` 之后、头之前，每个 `@derive` 后面一个 trait 名；能 derive 的只有 `eq`、`ord` 和 `show`（`@derive takes eq, ord or show; found pretty: write (impl (pretty (opt a)) ...)`），一个 trait 写一次（`(opt a) derives eq twice`）。别名的别的属性报 `unknown attribute @derived of a type; known: @derive`。
+- 生成的实现是普通的 `impl`，写在别名所在的模块：`eq` 在两个值的标签相同、带的值按它的类型的 `eq` 相等时为 1（带的值是元组时照元组的规则）；`ord` 先按标签的名字排（和类型的标签没有先后，所以只能按名字），标签相同时按带的值的 `ord`（不带值的标签相同时不在前）：`(type @derive ord (shape a) <none | box: a | circle: (a, a)>)` 里 `(box 9) < (circle (1, 1))`、`(circle (1, 2)) < (circle (1, 3))`；`show` 写不带值的标签的名字，带值的写 `(TAG VALUE)`（`(some 3)`、`(cons (1, nil))`，标签只写名字，不写模块），带的值照它的类型的 `show` 写。递归的别名（`list`）带的值里的它自己用这个实现。
 - 上下文由带的值的类型推出（同写出的 `impl`，第 2 节）：`(opt a)` 的 `eq` 要 `a: eq`；带的类型没有实现时报 `cannot derive eq for budget: counter has no eq: write (impl (eq counter) ...)`。
 - 两个模块里结构相同的别名是同一个类型（《[和类型、case 和类型别名](sums.md)》 第 3 节）：都 `@derive` 同一个 trait 时它们是同一个实现，留先读的那个；一个 derive、一个写出 `impl` 报 `eq (opt a) is implemented in optderived and in program: one impl for a type`。
-- 不写 `@derive` 的别名没有 `eq`、`show`：比较它的值报 `(a 1) == (a 1): t has no eq: write (impl (eq t) ...)`，打印报 `print writes (a 1): t has no show: write (impl (show t) ...)`。
+- 不写 `@derive` 的别名没有 `eq`、`ord`、`show`：比较它的值报 `(a 1) == (a 1): t has no eq: write (impl (eq t) ...)`，打印报 `print writes (a 1): t has no show: write (impl (show t) ...)`。
 - `--show-passes` 照写下的样子写别名的项（带 `@derive`），生成的实现不另写；`--show-builtins` 也不写它们。

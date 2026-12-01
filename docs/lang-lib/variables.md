@@ -1,6 +1,6 @@
 # 化简库的变量
 
-全局变量都在 `src/mba.pipe` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[词法和语法](../lang/syntax.md)》 第 3.2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码不读这些变量：管线用 `if` 测开关，或者把变量作参数传给内置函数（`(egglog "first" iter_limit match_limit ban_length trace)`、`(semi_linear ... semi_leaves ...)`）；限值由 `mba.pipe` 的函数按族放进化简库的外部类型的值里（第 4.1 节），作参数传给 pass；数值类型在项里（`num_type` 只是 `parse` 的参数）。语言自己按位置读的只有时限 `time.time_limit`（语言的模块 `time` 定义它）。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
+全局变量都在 `src/mba.pipe` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[词法和语法](../lang/syntax.md)》 第 3.2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码不读这些变量：管线用 `if` 测开关，或者把变量作参数传给内置函数（`(egglog "first" iter_limit match_limit ban_length trace)`、`(semi_linear ... semi_leaves ...)`）；限值由 `mba.pipe` 的函数按族放进化简库的外部类型的值里（第 4.1 节），作参数传给 pass；数值类型在项里（`num_type` 只是 `parse` 的参数）。语言自己读的只有时限 `time.time_limit`（语言的模块 `time` 写成 `@deadline time_limit = inf`，语言按这个属性认它，《[变量与作用域](../lang/variables.md)》 第 3 节）。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
 
 ## 1. 开关
 
@@ -48,7 +48,7 @@ Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` �
 |---|---|---|
 | `rewrites` | `(new_counter inf)` | 剩下的未缓存 `rewrite` 调用次数，`memo` 每算一个新结果用掉一次，用完后原样返回；`within` 在它用完时给出空列表 |
 | `bit_split_budget` | `(new_counter inf)` | 剩下的 `bit_split` 拆分对数，`semi_linear` 用；每个 `cand` 绑定成 `(counter cand_bit_splits bit_split_budget)`（`cand_bit_splits` 是默认管线读的限值，Rust 不读） |
-| `time_limit` | `inf`（语言的模块 `time` 定义，`src/lang/core/time.pipe`；全名 `time.time_limit`） | 截止时刻，`clock` 的毫秒（《[变量与作用域](../lang/variables.md)》 第 3 节）：`time_limit = clock + 2000`。`--passes time_limit=MS` 写成 `time_limit = clock + (MS)`。bench 用 `-t` 乘以它的 `--time-limit` 比例（默认 0.8）作 `time_limit=MS` 传给子进程，比例为 0 时传 `inf`；写在 `--passes` 里的在它之后，所以优先。`time_limit = 0` 是已经过去的截止时刻 |
+| `time_limit` | `inf`（语言的模块 `time` 定义，`src/lang/core/time.pipe` 的 `@deadline time_limit = inf`；全名 `time.time_limit`） | 截止时刻，`clock` 的毫秒（《[变量与作用域](../lang/variables.md)》 第 3 节）：`time_limit = clock + 2000`。`--passes time_limit=MS` 写成 `time_limit = clock + (MS)`。bench 用 `-t` 乘以它的 `--time-limit` 比例（默认 0.8）作 `time_limit=MS` 传给子进程，比例为 0 时传 `inf`；写在 `--passes` 里的在它之后，所以优先。`time_limit = 0` 是已经过去的截止时刻 |
 
 ## 4. 限值
 

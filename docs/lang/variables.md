@@ -22,7 +22,7 @@
 
 ## 3. 时限
 
-- `time_limit`（模块 `time` 的变量，`src/lang/core/time.pipe` 定义为 `inf`）存截止时刻，单位是内置函数 `(clock)` 的毫秒（进程开始以来的毫秒数）：`time_limit = clock + 2000` 是从此刻起 2000 ms，`time_limit = 0` 是已经过去的截止时刻，`time_limit = inf` 是不限。读它得到截止时刻本身，剩下的毫秒数写 `time_limit - clock`。作用域里的绑定不晚于外层的（第 1 节）。
+- `time_limit`（模块 `time` 的变量，`src/lang/core/time.pipe` 写成 `@deadline time_limit = inf`）存截止时刻。语言按属性 `@deadline` 认它（只能写在登记的源里，一个程序只有一个；别处写报 `@deadline is written only in the sources the language and the host register`），不按名字：它定义的类型要由字承载（`num` 的载体是 `word`，否则报 `time_limit is the deadline, a time held in a word; found ...`），最大的字（`inf`）是不限。它单位是内置函数 `(clock)` 的毫秒（进程开始以来的毫秒数）：`time_limit = clock + 2000` 是从此刻起 2000 ms，`time_limit = 0` 是已经过去的截止时刻，`time_limit = inf` 是不限。读它得到截止时刻本身，剩下的毫秒数写 `time_limit - clock`。作用域里的绑定不晚于外层的（第 1 节）。
 - 过了截止时刻，调用带 `@timed` 的函数时跳过这次调用，原样返回最后一个参数的值（取元组的函数返回它取的元组，《[元组](tuples.md)》 第 4 节），所以任何时候停下来结果都正确；不带 `@timed` 的函数照常执行。只看这个属性，内置函数（`extern`）和 `def`（`@inline` 的也一样）都是：`(def @timed (f g:[term]) ...)` 整个跳过；带 `@timed` 的 `@inline` 宏跳过时给出展开处函数体开头那一步取的值（头里写了最后一个参数时是它的值，否则是调用处上一步的输出），不带它的 `def` 运行函数体，函数体的各步按各自的属性跳过。带 `@timed` 的是计算列表的内置函数：单项 pass、alternative、polish pass、`prepass`、`polish`、`egglog`、`take_minimal`、`reprint`，以及高阶函数 `best`、`first`、`if`、`retry`、`scope`、`regions`、`again`、`tag`、`origin`；`mba.pipe` 里是 `cand`。不带的有序列、`union`、`used`、`label`、`filter`、`id`、`empty`、`pre_done`、`assert`、`print`、`parse`、`show`、`settle`、`index`（和序言的 `main`）、数值函数和运算符；`mba.pipe` 的 `pipeline`、`simplify`、`smallest_first`、`within` 也不带（它们的各步各自跳过），所以 `time_limit = 0` 之后 `simplify` 照常给出 `g` 并记下截断，`smallest_first` 照常把记下的最小的项放到前面。赋值不是函数调用，照常执行。所以局部变量照常可用，时限所在的作用域结束后，外面的步骤接着运行。每次跳过都计数，并计入 `time_limit/skipped`。
 - 时限只在步骤之间检查，打断不了正在运行的单个步骤（一轮 egglog、一次大的 `poly_mba` 展开）。一轮 egglog 开始前，按上一轮用的时间估计：估计会超过截止时刻就跳过。
 - 一次运行里因时限跳过了几步是运行的结果（`lang::run`、`lang::execute` 返回的 `skipped`），不是语言里能读的值；算不算截断由调用方定：`eggy1` 有跳过时打印提示，bench 把有跳过、没解出的用例记作 `cut`。
@@ -55,7 +55,7 @@ use_poly_mba = use_poly_mba && (else 0 (mul main)) > 0        # 按上一步输�
 
 **一个变量只有一种类型**，运行前就定下：再绑定时右边要给出同一类型的值，否则报 `n holds num?, so it cannot be bound to [term]: rewrite gives [term]`（`t = empty | ... | t = id` 可以：`[a]` 和 `[term]` 是同一类型）。前一个绑定的类型在再绑定处还不知道时，它由前一个绑定和别的用法定下（和先后无关），再绑定照样要给出这个类型，报的也是这条（`(def (f g) g | r = id | r = (size g) | r)` 报 `r holds term, so it cannot be bound to num: (size g) gives num`）；值变量和函数变量之间也不能互换（`f is a function variable, so it cannot hold the value 3 gives`）。不能和全局变量、函数、`def` 名或参数同名，所以遮不住全局变量。
 
-**读值变量**：单独写成一个名字时就是它的值，写在哪里都一样，不读上一步的输出：写在步骤位置时给出它的值（管线从它开始，`... | ns` 丢掉前一步的值，《[求值](evaluation.md)》 第 2 节），写在表达式里、要数或文本的参数里、列表参数的位置（`(main R)`、`(list.index I R)`、`(label R)`）也是这个值；它的类型对不上那个位置时报类型错误（`ns holds [num], not a number`、`main takes l:[a] ...`）。右边在执行到这一步时求一次值（`main | n = (else 0 size) | rewrite | (if (n > (else 0 (size main))) ...)` 比的是 `rewrite` 前后的大小）。
+**读值变量**：单独写成一个名字时就是它的值，写在哪里都一样，不读上一步的输出：写在步骤位置时给出它的值（管线从它开始，`... | ns` 丢掉前一步的值，《[求值](evaluation.md)》 第 2 节），写在表达式里、要数或文本的参数里、列表参数的位置（`(main R)`、`(list.index I R)`、`(label R)`）也是这个值；它的类型对不上那个位置时报类型错误（`ns holds [num], not a num`、`main takes l:[a] ...`）。右边在执行到这一步时求一次值（`main | n = (else 0 size) | rewrite | (if (n > (else 0 (size main))) ...)` 比的是 `rewrite` 前后的大小）。
 
 ```
 t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (else inf (size (main t)))))   # rewrite 的结果比 t 小才留下

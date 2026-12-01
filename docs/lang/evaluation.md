@@ -118,7 +118,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 - **接不上时报类型错误**，写出两边：下一步里由它填最后一个参数的调用按接点的规则（第 3 节）接不上这个值。数、文本、元组之后也一样：
 
   ```
-  (parse num_type "x") | 1 | lowbits     # lowbits takes t:term; here it gets a number: (lowbits t:term) term
+  (parse num_type "x") | 1 | lowbits     # lowbits takes t:term; here it gets a num: (lowbits t:term) term
   ```
 
   管线最后一步的值是整条管线的值。
@@ -234,7 +234,7 @@ size + 1          # size gives term->num here, where + needs a num (the program 
 
 ```
 1 | print         # 同 1 | (print)：写 1，传下 1
-1 | assert        # 1 填入最后一个参数 msg：assert takes msg:text; here it gets a number: (assert c:num msg:text)
+1 | assert        # 1 填入最后一个参数 msg：assert takes msg:text; here it gets a num: (assert c:num msg:text)
 1 | (id print)    # print 由 1 填入、求值，没有结果：print gives no value, where id takes x:a
 ```
 
@@ -259,6 +259,7 @@ t = ((parse num_type "x + 0") | (union id (parse num_type "y")))
 
 - `filter`、`any`、`all` 的条件 `c:a->num`：给每个元素，各自求值。
 - `if` 的条件 `c:a->num`：给 `if` 的最后一个参数 `x` 的值，一个列表就是整个列表，在 `main |` 之后是一个元素；`retry` 的条件 `c:[term]->num` 给 `a` 的结果。
+- **没有最后一个参数的函数**（声明的函数，如 `&&`、`||`）：它的读一个值的函数参数读**所在这一步的值**，即这一步收到的、由上一步的输出给它的值。检查把那个参数的输入类型和这一步的输入合一，运行时实现把这一步的值交给它。这是一般的规则，不只对运算符：`(&& a:num b:a->num...)` 的 `b` 在 `x | (if (1 && size > 2) ...)` 里读 `if` 的条件收到的值；没写类型的参数写在这样的位置是函数参数（照它的类型读，《[函数定义](functions.md)》 第 2 节）。`&&`、`||` 从左到右，结果定下后不再求后面的操作数，所以后面的操作数可以不运行（`(0 && ((print "b") | 1))` 不写 `b`）。
 
 ```
 t = ((parse num_type "x + y") | (union id (parse num_type "x")))
