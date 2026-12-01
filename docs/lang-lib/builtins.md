@@ -22,7 +22,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 (extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE) [RESULT])
 ```
 
-- 类型（写法见《[词法和语法](../lang/syntax.md)》 第 3 节）：`num`、`text`（统计名、来源名、标签都是文本，`(tag "rerun_printed" trace p)`）、外部类型 `term`、`counter`（预算，第 4.1 节）和存各族 pass 的限值的 `NAME_lims`（第 4.7 节）、列表 `[X]`、`X?`（`X` 或 none：`list.index`、`main` 的结果，`same` 的 `r`）、元组 `(A, B, ...)`、函数类型 `A->B`，`any`（只用来格式化的值，见 `print`；只能是最后一个参数 `x:any...`）。核心的声明用**类型变量**（一个小写字母，每个声明各自的一套）写多态的签名：`(extern (filter c:a->num l:[a]) [a])`、`(extern (union p:[a]->[b]... l:[a]) [b])`；每个调用处给它们新的推断变量，按参数定下。库的声明都是单态的。最后一个参数是 `TYPE...` 时，一个实参都没写算作最后一个参数没写，由上一步的输出填入一个值（《[求值](../lang/evaluation.md)》 第 8 节）；别的 `TYPE...` 可以一个实参都不写，得到自然的空的情形（`(union)`、`(best K)`、`(first)` 没有分支，给出空列表）；没有别的可以省略的参数。
+- 类型（写法见《[词法和语法](../lang/syntax.md)》 第 3 节）：`num`、`text`（统计名、来源名、标签都是文本，`(tag "rerun_printed" trace p)`）、外部类型 `term`、`counter`（预算，第 4.1 节）和存各族 pass 的限值的 `NAME_lims`（第 4.7 节）（外部类型由登记的源声明，第 2.1 节；带类型参数的写成 `(table a b)`）、列表 `[X]`、`X?`（`X` 或 none：`list.index`、`main` 的结果，`same` 的 `r`）、元组 `(A, B, ...)`、函数类型 `A->B`，`any`（只用来格式化的值，见 `print`；只能是最后一个参数 `x:any...`）。核心的声明用**类型变量**（一个小写字母，每个声明各自的一套）写多态的签名：`(extern (filter c:a->num l:[a]) [a])`、`(extern (union p:[a]->[b]... l:[a]) [b])`；每个调用处给它们新的推断变量，按参数定下。库的声明都是单态的。最后一个参数是 `TYPE...` 时，一个实参都没写算作最后一个参数没写，由上一步的输出填入一个值（《[求值](../lang/evaluation.md)》 第 8 节）；别的 `TYPE...` 可以一个实参都不写，得到自然的空的情形（`(union)`、`(best K)`、`(first)` 没有分支，给出空列表）；没有别的可以省略的参数。
 - 作参数时只分两种（《[函数定义](../lang/functions.md)》 第 2 节）：**值参数**（不是函数类型的任何类型：`num`、`text`、`term`、`counter`、`NAME_lims`、列表、`X?`、元组、类型变量）在调用时、函数运行之前求一次值（`best` 的个数、`tag` 的名字、`label` 的列表、`memo` 的计数器），实参是任何给出这个类型的值的一项；**函数参数**（`p:[term]->[term]`、`c:a->num`、`sub:[term]->[term]`）不求值，原样传进去，在函数里运行：只有一个参数、结果不是函数的函数类型，写在那里的一步是函数值，里面没写最后一个参数的调用读这个函数被给的值（《[求值](../lang/evaluation.md)》 第 0、5 节），所以给出数的（`filter`、`any`、`all`、`if` 的 `c:a->num`，`retry` 的 `c:[term]->num`）写法和表达式一样。任何位置的参数都可以是任何类型（`same` 的 `r:a?` 不是最后一个）。每个内置函数都一样（有没有函数参数，`label`、`counter`、`egglog`、`memo`、`relate`、`best`、单项 pass）：值参数由语言在调用时、实现运行之前按写出的顺序求好，实参是全局变量时直接读它的值；实现拿到的是这些值（按参数的位置）和函数参数的实参（闭包：写下的样子和所在的运行，`memo` 的缓存键用到它的地址），不看值参数写成什么样。`print` 的 `x:any...` 不求值：它按写法格式化（函数值写签名）。
 - 调用少写最后一个参数时由上一步的输出填入；也可以写出（《[函数定义](../lang/functions.md)》 第 3 节）。一个值怎样交给它（原样、对每个元素、作成只含它的列表、有值才调用）由声明的最后一个参数的类型按接点的规则定（《[求值](../lang/evaluation.md)》 第 3 节），所以实现只看到它声明的类型的值：`(extern @timed (lowbits lim:lowbits_lims t:term) term)` 在列表上是对每个元素调用，`(extern @timed (small_blocks lim:block_lims t:term) term?)` 去掉 none，`(extern @timed (prepass p:[term]->[term] t:term) [term])` 的结果接起来。返回类型写在最后；不写返回类型的声明（`(extern (print x:any...))`、`(extern (assert c:num msg:text))`）没有返回值（同没有函数体的 `def`，《[函数定义](../lang/functions.md)》 第 1 节：头后面什么也没有，`extern` 在那里写结果类型，`def` 写函数体），作一步时原样传下收到的值；它们的最后一个参数同别的函数，没写时由上一步的输出填入（`1 | print` 写 `1`；`1 | assert` 把 `1` 填进 `msg:text`，检查报类型错误）。没有参数的声明（`(extern (empty) [a])`、`(extern (clock) num)`）是一个值。
 - 声明前紧挨着的一行注释是它的说明。
@@ -33,9 +33,41 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 解析照签名读参数：值参数是一项，读法同赋值的右边（数、字符串、名字、元组、括号里的调用或管线；运算符表达式也是一项，`(filter size > 2)` 是 `(filter (size > 2))`），函数参数 `p:A->B...` 是零个或多个步骤，其他函数参数各是一项（含 `|` 的管线写在括号里，《[词法和语法](../lang/syntax.md)》 第 3 节）。位置、参数个数和类型的检查都照签名做（《[检查与警告](../lang/errors.md)》），报错时附上签名。
 
-解析后，每个内置函数的调用（包括 `best`、`if` 这些带函数参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时照检查时定下的接点的做法（`ast::Feed`）把值交给它的最后一个参数，再经 Rust 里的一张分派表（`lang::builtins::BUILTINS`，每个声明一项）调用它的实现。实现只有一种形状 `Impl::Native`：拿到调用的函数参数的实参、值参数求好的值和声明的最后一个参数的类型的一个值（没有最后一个参数时是 none），给出声明的结果类型的值；运算符是 `Impl::Operator`，由求值直接算（不经函数指针，没有分配）。测试检查每个声明都有实现，每个实现都有声明。
+解析后，每个内置函数的调用（包括 `best`、`if` 这些带函数参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时照检查时定下的接点的做法（`ast::Feed`）把值交给它的最后一个参数，再经 Rust 里的一张分派表（`lang::builtins::BUILTINS`，每个声明一项）调用它的实现。实现只有一种形状 `Impl::Native`：拿到调用的函数参数的实参、值参数求好的值和声明的最后一个参数的类型的一个值（没有最后一个参数时是 none），给出声明的结果类型的值；没有函数参数的内置函数写成普通的 Rust 函数，由第 2.2 节的转换做成这种形状。运算符是 `Impl::Operator`，由求值直接算（不经函数指针，没有分配）。测试检查每个声明都有实现，每个实现都有声明。
 
 解析结果（`lang::ast::Pipe`）只有这几种节点：应用（内置函数或 `def`；写出的最后一个参数跟在别的参数后面，`(size (main r))`；参数填不满时是函数值）、字面量（数、名字、字符串）、变量的读（全局变量按下标，局部变量按名字并记下它是值变量还是函数变量，参数按位置）、管线字面量（序列；最后一步返回数时整个序列返回数，`((lowbits lowbits_lims) | size)`：前面的步骤作为一个作用域在当前运行里跑完，再在它们的结果上求最后一步）、一种绑定 `x = e`（全局变量和局部的值变量、函数变量都是它；值变量的类型由检查定，《[变量与作用域](../lang/variables.md)》 第 5、6 节）和单独写成值的函数（`Pipe::FnValue`，《[函数定义](../lang/functions.md)》 第 8 节）。
+
+### 2.1 外部类型的登记
+
+外部类型由登记的源里的 `(foreign ...)` 项声明，项前紧挨着的一行注释是它的说明：
+
+```
+(foreign NAME CARRIER)                   # 不带参数：(foreign term obj)
+(foreign (NAME PARAM ...) CARRIER)       # 带类型参数：(foreign (table k v) obj)
+```
+
+- 参数是各不相同的一个小写字母，个数就是写类型时要给的参数的个数（《[词法和语法](../lang/syntax.md)》 第 3.3 节）；名字不能和 `num`、`text`、`any` 或别的外部类型重名。声明里可以用参数写别的声明的类型：`(extern @eq @pure (get k:a t:(table a b)) b?)`。
+- `CARRIER` 是**载体**，核心按它存、传这个类型的值，不知道值的意思：`word`（一个机器字，`Value::Num`）、`str`（文本，`Value::Text`）、`seq`（值的序列，`Value::List`）、`obj`（宿主的不透明对象，`Value::Foreign`）。`word`、`str`、`seq` 是核心的 `num`、`text`、`[X]` 用的；外部类型都是 `obj`，写别的报 `a foreign type is carried as obj; ...`。
+- 宿主的 Rust 类型实现 `lang::value::Foreign`：`NAME` 是登记的名字，`same` 是相等（`distinct`、`first`、`same`、`==` 用），`show` 是 `print` 的写法。带类型参数的类型，它存的元素是语言的值（`Value`），Rust 一侧不按参数区分（`(table term num)` 和 `(table num text)` 是同一个 Rust 类型）；类型参数只在检查里。
+- 宿主的外部类型：`src/term.pipe` 的 `term`，`src/mba.pipe` 的 `counter` 和 14 个 `NAME_lims`，都是 `obj`。`--show-builtins` 在每个模块的开头写它的 `(foreign ...)` 项。单元测试另外登记模块 `table`（`src/lang_tests/table.pipe`，`(foreign (table k v) obj)`），只在 `cargo test --lib` 里有。
+
+### 2.2 用 Rust 写内置函数
+
+Rust 一侧用 trait `lang::rep::Rep` 把载体和 Rust 类型对上：`const CARRIER`、`from_value(&Value) -> Self`、`into_value(self) -> Value`。`from_value` 不会失败：检查已经保证实参是参数的类型。有实现的类型：`u64`、`usize`、`u32`（`inf` 和更大的数是 `u32::MAX`）、`bool`（条件，1 和 0）是 `word`，`Arc<str>`、`String` 是 `str`，`Vec<T: Rep>` 是 `seq`，实现了 `Foreign` 且能 `Clone` 的类型是 `obj`（`Cand`、`Counter`、各个 `NAME_lims`）。借用的读法是 `RepRef`（`from_ref(&Value) -> &Self`）：外部类型、`str`、`[Value]`（列表的元素）和 `Value`（任何值，类型参数的元素）。
+
+内置函数写成普通的 Rust 函数，登记时由 `Impl::of(f)` 按函数的签名做成 `Impl::Native`：前面的参数依次取值参数求好的值，最后一个取声明的最后一个参数的值，结果转成值。
+
+```rust
+("size", Impl::of(Cand::size)),                       // (extern @pure (size t:term) num)，fn size(&self) -> usize
+("counter", Impl::of(Counter::within)),               // (extern (counter n:num from:counter) counter)
+("list.index", Impl::of(|i: u64, l: &[Value]| ...)),  // (extern @pure (index i:num l:[a]) a?)，给出 Option<Value>
+("egglog", Impl::of_env(egglog)),                     // 还读调用所在的运行：fn egglog(env: &Env, label: &str, ..., set: &[Value]) -> Result<Vec<Value>, Error>
+```
+
+- 参数的 Rust 类型：`u64`、`usize`、`u32`、`bool`、`Arc<str>`、`String`、`Vec<T: Rep>`（取值），`&T`（`T: RepRef`，借用，不复制：`&Cand`、`&str`、`&[Value]`、`&Value`），`Option<A>`（`X?`，none 是 `None`），`(A, B)`（元组）。`word`、`str`、`obj` 的参数不分配：数按值取，文本和对象借用。
+- 结果的 Rust 类型：任何 `Rep` 的类型、`Value`、`Vec<Value>`、`Option<T>`（`X?`）、`(A, B)`、`Result<T, Error>`（实现自己的失败）。
+- 最多六个参数（`Impl::of_env` 不算 `&Env`）。限值的构造函数（字段多达十九个）由 `lims!` 生成，同样用 `Rep::from_value` 读各个字段。
+- 带函数参数的内置函数（`best`、`union`、`if`、`memo`、`relate` 等单项 pass 和 polish pass）直接写 `Impl::Native` 的形状：它们要调用的实参是闭包（`Sub`），不是值。把收到的列表原样传下的 `settle`、`label`，和 `id`、`else`、`distinct`、`assert`、`print` 也直接写，它们拿走输入的值而不复制。
 
 ## 3. 带参数的列表函数
 

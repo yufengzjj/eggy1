@@ -54,10 +54,11 @@ def     := '(' 'def' ATTR* '(' NAME param* ')' body? ')'    # 定义函数（《
 ATTR    := '@inline' | '@timed'                # extern 的属性是 @eq、@pure、@timed（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）
 param   := NAME | NAME ':' TYPE            # TYPE 见下面的类型（《[函数定义](functions.md)》 第 8 节）
 body    := program | numpipe | expr
-TYPE    := 'num' | 'text' | FOREIGN | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
+TYPE    := 'num' | 'text' | FOREIGN | '(' FOREIGN ATYPE+ ')' | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
+ATYPE   := TYPE                            # 外部类型的类型参数（第 3.3 节）：不是 A->B 的类型，函数类型写在括号里
 ```
 
-- 类型：`FOREIGN` 是库登记的外部类型（`term`）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）和 `any`、`@eq`、`@pure` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里不写类型变量，多态的签名由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`），`any` 除外（`any` 只是 `print` 写的值的类型）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter, [X], X?, (A, B) and A->B`。
+- 类型：`FOREIGN` 是库登记的外部类型（`term`），带类型参数的写成 `(FOREIGN A ...)`（`(table term num)`，第 3.3 节）；`[X]` 是列表，`X?` 是 `X` 或 none，`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）和 `any`、`@eq`、`@pure` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里不写类型变量，多态的签名由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`），`any` 除外（`any` 只是 `print` 写的值的类型）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter ..., [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，带参数的写成 `(table k v)`）。
 
 - 优先级从松到紧，只看字面：
   1. `|`：分开它所在括号里的步骤；
@@ -116,3 +117,14 @@ TYPE    := 'num' | 'text' | FOREIGN | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TY
 - **定义**：不带模块的 `(def (n) ...)`、`n = VALUE` 总是定义**本模块**的 `n`，即使打开的模块里也有 `n`（那样两个都在，之后不带模块写 `n` 有歧义）。本模块已有 `n` 时是重新定义它（《[函数定义](functions.md)》 第 6 节、《[管线语言](README.md)》 第 1.1 节）。要重新定义别的模块的名字，写全名：`(def (mba.rewrite g) g | P)`、`mba.max_leaves = 5`，规则相同（签名或值的种类不变，原位替换，晚绑定：那个模块里的调用也取新的定义）。别的模块里没有的名字不能这样新建：`list has no foo: a program defines new names only in its own module`。内置函数和形式不能重新定义（`the name of a pass or form`）。
 - **打印**用读得回同一个东西的最短写法：名字的模块看得见、别的看得见的模块又没有这个名字时写短名，否则写全名（`list.index`、`tuple.index`、`program.rewrite`）。定义的头部（`(def (mba.rewrite g) ...)`）照定义的规则：不是本模块的写全名。
 - `extern` 只能写在语言和宿主登记的源里，写在别处报 `extern declarations are only read from the sources the language and the host register`。
+
+### 3.3 外部类型
+
+**外部类型**是宿主登记的类型（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2.1 节）：化简库的 `term`、`counter` 和 14 个 `NAME_lims`。语言不知道它的值是什么，只存、传、放进列表，相等由宿主定（《[列表、元素和管线](pipeline.md)》 第 1.1 节）。
+
+- 外部类型可以带**类型参数**：登记成 `(foreign (table k v) obj)` 的 `table` 有两个参数，写类型时给出各个参数，写在括号里，参数之间用空白隔开：`(table term num)`、`[(table term num)]`、`(table term num)?`、`(table (table num text) [term])`。参数是任何类型，函数类型要加括号：`(table (term->num) num)`。不带参数的外部类型照旧写名字（`term`；`(term)` 是分组，同 `term`）。类型名不属于模块，哪个登记的源声明的，每个程序都看得见。
+- 参数的个数要和登记的一样，写错时报：`table has 2 type parameters, as in (table k v); found (table num)`；只写名字 `table` 也是这条（`found table`）；`term has no type parameters; found (term num)`。在参数的注解里报成 `type (table num) of parameter t: table has 2 type parameters, ...`。
+- **类型相同**要名字相同、各个参数都相同：`(table term num)` 和 `(table term text)` 是不同的类型，参数不变（没有协变、逆变）。推断按名字和各个参数合一（同元组按位置合一，《[元组](tuples.md)》），参数可以是类型变量：核心和宿主的声明可以写 `(extern (put k:a v:b t:(table a b)) (table a b))`，`def` 的签名照常由推断给出并泛化（`(def (twice k v t) t | (put k v) | (put k v))` 是 `(twice k:a v:b t:(table a b)) (table a b)`）。参数不同的类型接不上时报的是两边的类型（`... gives (table num num); f takes t:(table num text)`）。
+- 在接点上，外部类型的值（带不带参数）都是一个值，同 `term`（《[求值](evaluation.md)》 第 3 节）：给列表参数时成为只含它的列表，`[X]` 给它时对每个元素调用。
+- **打印**：类型照写法打印，带参数的写成 `(table term num)`，读回来是同一个类型（签名、报错、`--show-builtins` 都这样写）；报错里说一个值时，不带参数的写 `a term`，带参数的写类型 `(table term num)`。
+- `(foreign ...)` 只能写在语言和宿主登记的源里，写在别处报 `foreign types are only declared by the sources the language and the host register`。
