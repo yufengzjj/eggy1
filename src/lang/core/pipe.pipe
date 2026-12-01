@@ -2,10 +2,10 @@
 # Every program opens it.
 
 # The value unchanged.
-(extern (id x:a) a)
+(extern @pure (id x:a) a)
 
 # Every pipeline on the same input, their lists joined in order.
-(extern (union p:[a]->[b]... l:[a]) [b])
+(extern @pure (union p:[a]->[b]... l:[a]) [b])
 
 # The first result that is not empty and differs from the input, else the input.
 (extern @eq @timed (first p:[a]->[a]... l:[a]) [a])
@@ -14,10 +14,10 @@
 (extern @timed (if c:a->num p:a->b q:a->b x:a) b)
 
 # 1 when the value is r, as in (same (main r) main); 0 when r is none.
-(extern @eq (same r:a? x:a) num)
+(extern @eq @pure (same r:a? x:a) num)
 
 # x where it has a value, else d, as in (else 0 (size main)).
-(extern (else d:a x:a?) a)
+(extern @pure (else d:a x:a?) a)
 
 # p repeated while it changes the first element, at most n times; rest after the n-th when
 # that one still changed it.

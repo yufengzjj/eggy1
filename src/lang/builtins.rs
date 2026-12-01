@@ -71,13 +71,17 @@ fn one(text: &str) -> Result<Sig, String> {
     let toks = super::lexer::lex(text)?;
     let e = super::reader::extern_item(&toks)?;
     let name = e.name;
-    let (mut timed, mut eq) = (false, false);
+    let (mut timed, mut eq, mut pure) = (false, false, false);
     for a in &e.attrs {
         match a.as_str() {
             "timed" => timed = true,
             "eq" => eq = true,
-            _ => return Err(format!("unknown attribute @{a}; known: @eq @timed")),
+            "pure" => pure = true,
+            _ => return Err(format!("unknown attribute @{a}; known: @eq @pure @timed")),
         }
+    }
+    if pure && timed {
+        return Err(format!("{name}: a @timed call depends on the clock, so it is not @pure"));
     }
     let mut vars = Vec::new();
     let mut params = Vec::new();
@@ -92,7 +96,7 @@ fn one(text: &str) -> Result<Sig, String> {
     if eq && vars.is_empty() {
         return Err(format!("{name}: @eq is for a declaration with type variables"));
     }
-    let sig = |params, input, result| Sig { name: name.clone(), params, last: input, result, timed, eq, doc: String::new(), module: String::new() };
+    let sig = |params, input, result| Sig { name: name.clone(), params, last: input, result, timed, eq, pure, doc: String::new(), module: String::new() };
     let Some(result) = result else {
         if params.iter().any(|p| !matches!(p.ty, Ty::Num | Ty::Text | Ty::Any)) {
             return Err(format!("{name}: a function without a result takes numbers, texts and any"));
@@ -100,7 +104,7 @@ fn one(text: &str) -> Result<Sig, String> {
         return Ok(sig(params, None, Ty::Nothing));
     };
     if OPERATORS.contains(&name.as_str()) {
-        return operator(sig(params, None, result), timed || eq);
+        return operator(sig(params, None, result), timed || eq || pure);
     }
     if params.is_empty() {
         return Ok(sig(params, None, result));
@@ -228,40 +232,31 @@ pub(crate) fn sample(s: &Sig) -> String {
 pub(crate) enum Impl {
     /// Declared but not implemented, which parsing a call reports.
     Missing,
-    /// The Rust code, given the call's arguments and the value of the declared input type
-    /// (`Value::None` without an input), giving a value of the declared result type; `apply`
-    /// feeds it as the check decided (`ast::Feed`), on each element of a list among others.
+    /// The Rust code, given the call's arguments (for its function parameters), the values of
+    /// the arguments of its value parameters (`Value::None` in the places of the others) and
+    /// the value of the declared input type (`Value::None` without an input), giving a value of
+    /// the declared result type; `apply` feeds it as the check decided (`ast::Feed`), on each
+    /// element of a list among others.
     Native(NativeFn),
-    /// `Native` for code that reads its value arguments itself when the call starts (as one
-    /// with function parameters does), so the call does not evaluate them first.
-    Reads(NativeFn),
     /// An operator; its applications hold it (`Fun::Op`) and `Env::value` evaluates them inline.
     Operator(Operator),
 }
 
-pub(crate) type NativeFn = Arc<dyn Fn(&Args, In<'_>, &Env) -> Steps + Send + Sync>;
+pub(crate) type NativeFn = Arc<dyn Fn(&Args, &[Value], In<'_>, &Env) -> Steps + Send + Sync>;
 
 impl Impl {
-    pub(crate) fn native(f: impl Fn(&Args, In<'_>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+    pub(crate) fn native(f: impl Fn(&Args, &[Value], In<'_>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
         Impl::Native(Arc::new(f))
     }
 
-    /// This implementation, reading its value arguments itself (`Reads`).
-    pub(crate) fn reading(self) -> Impl {
-        match self {
-            Impl::Native(f) => Impl::Reads(f),
-            i => i,
-        }
-    }
-
     /// `native` for code that takes its input owned.
-    pub(crate) fn owned(f: impl Fn(&Args, Value, &Env) -> Steps + Send + Sync + 'static) -> Impl {
-        Impl::native(move |a, i, env| f(a, i.value(), env))
+    pub(crate) fn owned(f: impl Fn(&Args, &[Value], Value, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+        Impl::native(move |a, vs, i, env| f(a, vs, i.value(), env))
     }
 
     /// `native` for code that gives a number.
-    pub(crate) fn num(f: impl Fn(&Args, &Value, &Env) -> u64 + Send + Sync + 'static) -> Impl {
-        Impl::native(move |a, i, env| Ok(Value::Num(f(a, i.get(), env))))
+    pub(crate) fn num(f: impl Fn(&[Value], &Value, &Env) -> u64 + Send + Sync + 'static) -> Impl {
+        Impl::native(move |_, vs, i, env| Ok(Value::Num(f(vs, i.get(), env))))
     }
 }
 
@@ -290,15 +285,9 @@ pub struct Builtin {
     /// not `parse`), that number: an argument past them is the last parameter written
     /// (`(size (main r))`, `(list.index i r)`).
     last_at: Option<usize>,
-    /// Whether the call evaluates its value arguments (other than the last) before running it:
-    /// it has some and no function parameter, whose argument a copy of the arguments would move
-    /// (memo keys hold the addresses of function arguments); one with function parameters reads
-    /// them first itself.
-    pub(crate) values: bool,
-    /// Whether it has value parameters other than its last; where it also has function ones,
-    /// the call evaluates them only where the value its last parameter takes was made the
-    /// list of the step's value, which they read.
-    pub(crate) reads: bool,
+    /// The arguments a call evaluates before running it, by position (`Sig::param`): those of
+    /// its value parameters, not of function parameters or `any` ones, which `print` formats.
+    values: u32,
 }
 
 impl Builtin {
@@ -313,9 +302,20 @@ impl Builtin {
         self.last_at.filter(|n| args.len() > *n)
     }
 
-    /// Whether it has no function parameters, so a call of it runs no pipeline.
-    pub(crate) fn runs_nothing(&self) -> bool {
-        !self.sig.params.iter().any(|p| matches!(p.ty, Ty::Fn(..)))
+    /// Whether the call evaluates its argument at position `i` before running it.
+    #[inline]
+    pub(crate) fn is_value(&self, i: usize) -> bool {
+        self.values >> i.min(31) & 1 != 0
+    }
+
+    /// The number of the first of `n` arguments up to the last that a call evaluates.
+    #[inline]
+    pub(crate) fn values_end(&self, n: usize) -> usize {
+        match n {
+            0 => 0,
+            n if n > 32 && self.values >> 31 != 0 => n,
+            n => (32 - (self.values & u32::MAX >> (32 - n.min(32))).leading_zeros()) as usize,
+        }
     }
 }
 
@@ -335,18 +335,16 @@ impl std::fmt::Debug for Builtin {
 pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
     let imp = |sig: &'static Sig| implementation(sig).unwrap_or(Impl::Missing);
     let builtin = |(id, sig): (usize, &'static Sig)| {
-        let imp = imp(sig);
-        let own = matches!(imp, Impl::Reads(_));
+        let value = |i: usize| sig.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..) | Ty::Any));
         Builtin {
             name: sig.name.as_str(),
             module: sig.module.as_str(),
             sig,
             id,
-            imp,
+            imp: imp(sig),
             timed: sig.timed,
             last_at: (sig.last.is_some() && !sig.is_op() && !sig.from_text() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
-            values: !own && sig.params.iter().any(|p| !matches!(p.ty, Ty::Fn(..) | Ty::Any)) && !sig.params.iter().any(|p| matches!(p.ty, Ty::Fn(..))),
-            reads: !own && sig.params.iter().any(|p| !matches!(p.ty, Ty::Fn(..) | Ty::Any)),
+            values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),
         }
     };
     all().iter().enumerate().map(builtin).collect()
@@ -373,26 +371,23 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
     vec![
         ("pipe.union", Impl::owned(union)),
         ("pipe.first", Impl::owned(first)),
-        ("pipe.if", Impl::owned(|a, x, env| {
+        ("pipe.if", Impl::owned(|a, _, x, env| {
             let i = if env.holds(&a[0], &x) { 1 } else { 2 };
             run_arg(a, i, x, env)
         })),
-        ("pipe.id", Impl::owned(|_, x, _| Ok(x))),
-        ("pipe.same", Impl::num(|a, x, env| {
-            let r = env.list_of(&a[0], x);
-            (!matches!(r, Value::None) && r.same(x)) as u64
-        })),
-        ("pipe.else", Impl::owned(|a, x, env| match x {
-            Value::None => Ok(env.list_of(&a[0], &Value::None)),
+        ("pipe.id", Impl::owned(|_, _, x, _| Ok(x))),
+        ("pipe.same", Impl::num(|vs, x, _| (!matches!(vs[0], Value::None) && vs[0].same(x)) as u64)),
+        ("pipe.else", Impl::owned(|_, vs, x, _| match x {
+            Value::None => Ok(vs[0].clone()),
             x => Ok(x),
         })),
-        ("list.filter", Impl::owned(|a, l, env| Ok(Value::List(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
-        ("list.empty", Impl::owned(|_, _, _| Ok(Value::List(Vec::new())))),
-        ("list.distinct", Impl::owned(|_, l, _| Ok(Value::List(distinct(l.into_elems()))))),
-        ("list.any", Impl::num(|a, l, env| l.elems().iter().any(|x| env.holds(&a[0], x)) as u64)),
-        ("list.all", Impl::num(|a, l, env| (!l.elems().is_empty() && l.elems().iter().all(|x| env.holds(&a[0], x))) as u64)),
-        ("list.index", Impl::native(|a, l, env| {
-            let i = env.value(&a[0], l.get());
+        ("list.filter", Impl::owned(|a, _, l, env| Ok(Value::List(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
+        ("list.empty", Impl::owned(|_, _, _, _| Ok(Value::List(Vec::new())))),
+        ("list.distinct", Impl::owned(|_, _, l, _| Ok(Value::List(distinct(l.into_elems()))))),
+        ("list.any", Impl::native(|a, _, l, env| Ok(Value::Num(l.get().elems().iter().any(|x| env.holds(&a[0], x)) as u64)))),
+        ("list.all", Impl::native(|a, _, l, env| Ok(Value::Num((!l.get().elems().is_empty() && l.get().elems().iter().all(|x| env.holds(&a[0], x))) as u64)))),
+        ("list.index", Impl::native(|_, vs, l, _| {
+            let i = num_of(&vs[0]);
             Ok(usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get().elems().get(i).cloned()).unwrap_or(Value::None))
         })),
         ("time.clock", Impl::num(|_, _, _| super::vars::epoch_ns() / 1_000_000)),
@@ -468,7 +463,7 @@ impl Cmp {
     }
 }
 
-fn union(ps: &Args, set: Value, env: &Env) -> Steps {
+fn union(ps: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     let mut out = Vec::new();
     for i in 0..ps.len() {
         match run_arg(ps, i, set.clone(), env)? {
@@ -479,7 +474,7 @@ fn union(ps: &Args, set: Value, env: &Env) -> Steps {
     Ok(Value::List(out))
 }
 
-fn first(ps: &Args, set: Value, env: &Env) -> Steps {
+fn first(ps: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     if ps.is_empty() {
         return Ok(Value::List(Vec::new()));
     }
@@ -493,23 +488,23 @@ fn first(ps: &Args, set: Value, env: &Env) -> Steps {
     Ok(set)
 }
 
-fn assert(args: &Args, set: Value, env: &Env) -> Steps {
-    if env.value(&args[0], &set) != 0 {
+fn assert(_: &Args, vs: &[Value], set: Value, _: &Env) -> Steps {
+    if num_of(&vs[0]) != 0 {
         return Ok(set);
     }
-    Err(Error(match args.get(1) {
-        Some(m) => env.text_of(m, &set)?,
-        None => match &set {
-            Value::Text(t) => t.clone(),
+    Err(Error(match vs.get(1) {
+        Some(Value::Text(m)) => m.to_string(),
+        _ => match &set {
+            Value::Text(t) => t.to_string(),
             v => shown(v, None),
         },
     }))
 }
 
-fn print(args: &Args, set: Value, env: &Env) -> Steps {
+fn print(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     let show = |a: &Pipe| -> Result<String, Error> {
         Ok(match a {
-            Pipe::Text(t) => t.clone(),
+            Pipe::Text(t) => t.to_string(),
             Pipe::Var(Slot::Local(n, Holds::Fn(t))) => format!("{n}:{t}"),
             Pipe::FnValue(f) => match &**f {
                 Pipe::App(Fun::Def(c), _) => super::defs::sig_of(&c.def).to_string(),
@@ -534,6 +529,14 @@ fn print(args: &Args, set: Value, env: &Env) -> Steps {
     Ok(set)
 }
 
+/// The number `v` holds.
+pub(crate) fn num_of(v: &Value) -> u64 {
+    match v {
+        Value::Num(n) => *n,
+        v => unreachable!("{} is no number, which the check rules out", shown(v, None)),
+    }
+}
+
 /// The value `v` of type `ty` as `print` writes it: a list as `[a, b, ...]`, an element as its
 /// type shows it, none as `none`, a function by its type, a tuple as `(a, b, ...)`.
 fn shown(v: &Value, ty: Option<&Ty>) -> String {
@@ -543,7 +546,7 @@ fn shown(v: &Value, ty: Option<&Ty>) -> String {
         Value::List(g) => format!("[{}]", g.iter().map(|x| shown(x, None)).collect::<Vec<_>>().join(", ")),
         Value::Foreign(o) => o.show(),
         Value::None => "none".into(),
-        Value::Text(t) => t.clone(),
+        Value::Text(t) => t.to_string(),
         Value::Fn(c) => ty.filter(|t| matches!(t, Ty::Fn(..))).cloned().or_else(|| c.ty()).map_or_else(|| "function".into(), |t| t.to_string()),
         Value::Tuple(vs) => {
             let ts = ty.and_then(Ty::positions);

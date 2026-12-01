@@ -66,7 +66,7 @@ impl Def {
     /// is read.
     pub fn placeholder(name: &str, module: &str) -> Def {
         let body = Arc::new(Pipe::id());
-        let sig = Sig { name: name.into(), module: module.into(), params: Vec::new(), last: None, result: Ty::Nothing, timed: false, eq: false, doc: String::new() };
+        let sig = Sig { name: name.into(), module: module.into(), params: Vec::new(), last: None, result: Ty::Nothing, timed: false, eq: false, pure: false, doc: String::new() };
         Def { name: name.into(), module: module.into(), params: Vec::new(), body: body.clone(), pipeline: body, inline: false, flat: false, input: None, value: None, steps: false, out: super::ast::Feed::Whole, sig, slot: None, written: Vec::new(), open: false }
     }
 
@@ -256,7 +256,15 @@ impl Call {
 
     /// The type of what an `@inline` call gives by its check there, else by its head.
     pub fn result(&self) -> Ty {
-        self.checked().map_or_else(|| self.def.result().clone(), |(.., r)| r)
+        self.with_result(Ty::clone)
+    }
+
+    /// `f` on `result`, without a copy.
+    pub fn with_result<R>(&self, f: impl FnOnce(&Ty) -> R) -> R {
+        self.types.read(|t| match t.and_then(Ty::positions).filter(|ts| ts.len() >= 2).and_then(|ts| ts.last()) {
+            Some(r) => f(r),
+            None => f(self.def.result()),
+        })
     }
 }
 
@@ -851,6 +859,7 @@ pub fn def_sig(name: &str, params: &[Param]) -> Sig {
         result: Ty::list(Ty::term()),
         timed: false,
         eq: false,
+        pure: false,
         doc: String::new(),
     }
 }

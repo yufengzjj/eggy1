@@ -471,6 +471,9 @@ pub struct Sig {
     pub timed: bool,
     /// `@eq`: each type variable stands for a type whose values compare (no function values).
     pub eq: bool,
+    /// `@pure`: a call gives the same value for the same arguments and values of the variables,
+    /// and does nothing else.
+    pub pure: bool,
     /// The comment line before the declaration.
     pub doc: String,
 }
@@ -566,7 +569,7 @@ impl Sig {
     }
 
     fn decl_as(&self, name: &str) -> String {
-        let attrs = [(self.eq, "@eq "), (self.timed, "@timed ")];
+        let attrs = [(self.eq, "@eq "), (self.pure, "@pure "), (self.timed, "@timed ")];
         let attrs: String = attrs.iter().filter(|(on, _)| *on).map(|(_, a)| *a).collect();
         format!("(extern {attrs}{})", self.written(name))
     }

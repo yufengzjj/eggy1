@@ -20,7 +20,7 @@ pub enum Pipe {
     /// The list variable a built-in binds or reads (`(label t)`).
     Name(String),
     /// A string literal (`text`), its escapes read.
-    Text(String),
+    Text(std::sync::Arc<str>),
     /// A read of a variable or parameter.
     Var(Slot),
     /// A function applied to its arguments in the order of its parameters; for a function
@@ -311,6 +311,14 @@ pub struct TyCell(&'static std::sync::RwLock<Option<Ty>>);
 impl TyCell {
     pub fn get(self) -> Option<Ty> {
         self.0.read().ok().and_then(|t| t.clone())
+    }
+
+    /// `f` on the type held, without a copy.
+    pub fn read<R>(self, f: impl FnOnce(Option<&Ty>) -> R) -> R {
+        match self.0.read() {
+            Ok(t) => f(t.as_ref()),
+            Err(_) => f(None),
+        }
     }
 
     pub fn set(self, t: Ty) {

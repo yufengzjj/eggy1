@@ -376,19 +376,19 @@ fn push_not(t: &T, w: &Ctx) -> T {
 }
 
 
-type Pass = (&'static str, fn(&T, &Ctx, &Fns<'_>) -> Option<T>);
+type Pass = (&'static str, fn(&T, &Ctx, &Fns<'_, '_>) -> Option<T>);
 
 /// The polish passes by name, in their default order, given the function arguments of the
 /// call; `None` where a limits argument could not be evaluated.
 pub(crate) const POLISH: [Pass; 10] = [
     ("push_not", |t, w, _| Some(push_not(t, w))),
-    ("join_constants", |t, w, f| Some(join_constants(t, w, false, &f.lims(w)?, f.sub(0)))),
-    ("join_linear", |t, w, f| Some(join_linear(t, w, false, &f.lims(w)?, f.sub(0)))),
+    ("join_constants", |t, w, f| Some(join_constants(t, w, false, &f.lims(), f.sub(0)))),
+    ("join_linear", |t, w, f| Some(join_linear(t, w, false, &f.lims(), f.sub(0)))),
     ("over_const_bitwise", |t, w, f| Some(over_const_bitwise(t, w, f.sub(0)))),
     ("over_shared_bitwise", |t, w, f| Some(over_shared_bitwise(t, w, f.sub(0)))),
-    ("over_products", |t, w, f| Some(crate::lowbits::over_products(t, w, &f.lims(w)?, |a| f.sub(0).term(a, w)))),
-    ("recombine", |t, w, f| Some(if selectors(t, w, &f.lims(w)?).is_empty() { recombine_regions(t, w, false, f.sub(0)) } else { t.clone() })),
-    ("shift_cases", |t, w, f| Some(shift_cases(t, w, &f.lims(w)?, f.sub(0)))),
-    ("decompose", |t, w, f| Some(decompose_regions(t, w, false, &f.lims(w)?))),
+    ("over_products", |t, w, f| Some(crate::lowbits::over_products(t, w, &f.lims(), |a| f.sub(0).term(a, w)))),
+    ("recombine", |t, w, f| Some(if selectors(t, w, &f.lims()).is_empty() { recombine_regions(t, w, false, f.sub(0)) } else { t.clone() })),
+    ("shift_cases", |t, w, f| Some(shift_cases(t, w, &f.lims(), f.sub(0)))),
+    ("decompose", |t, w, f| Some(decompose_regions(t, w, false, &f.lims()))),
     ("factor", |t, w, _| Some(factor_regions(t, w, false))),
 ];

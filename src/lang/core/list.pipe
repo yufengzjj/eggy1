@@ -2,22 +2,22 @@
 # (docs/lang-lib/builtins.md). Every program opens it.
 
 # The elements c holds for, each taken alone.
-(extern (filter c:a->num l:[a]) [a])
+(extern @pure (filter c:a->num l:[a]) [a])
 
 # 1 when c holds for some element alone.
-(extern (any c:a->num l:[a]) num)
+(extern @pure (any c:a->num l:[a]) num)
 
 # 1 when the list is not empty and c holds for each element alone.
-(extern (all c:a->num l:[a]) num)
+(extern @pure (all c:a->num l:[a]) num)
 
 # The empty list, a value.
-(extern (empty) [a])
+(extern @pure (empty) [a])
 
 # The element at position i, from 0; none past the last or for i inf.
-(extern (index i:num l:[a]) a?)
+(extern @pure (index i:num l:[a]) a?)
 
 # The first element of the list l; none for an empty list.
 (def @inline (main l) (list.index 0 l))
 
 # The list without repeats, the first of each kept.
-(extern @eq (distinct l:[a]) [a])
+(extern @eq @pure (distinct l:[a]) [a])

@@ -112,7 +112,7 @@ pub fn execute_then<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() 
 fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
     host::start();
     clear_failed();
-    scoped(|| {
+    super::eval::keeping(p, || scoped(|| {
         let lex = Lex::new(None);
         let mut set = Value::List(Vec::new());
         for (name, val) in globals {
@@ -143,7 +143,7 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
             }
         }
         Ok((Ran { value, skipped: super::eval::skips() }, f()))
-    })
+    }))
 }
 
 /// `f` after the program `p`, in its outermost scope (`execute_then`).

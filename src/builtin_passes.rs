@@ -7,14 +7,15 @@ use crate::{linear_mba, minimal, stats};
 use crate::cand::{self, Cand, intern};
 use crate::eval::{Op, Term, parse, show, size};
 use crate::lang::ast::{Args, Feed, Fun, Holds, Pipe, Slot};
-use crate::lang::builtins::{BUILTINS, Builtin, Impl};
-use crate::lang::eval::{Env, In, Lex, Steps, Value, apply_arg, fail, failed, fed, past, reads, run_arg, scoped};
+use crate::lang::builtins::{BUILTINS, Builtin, Impl, num_of};
+use crate::lang::check::reads_beside;
+use crate::lang::eval::{Env, In, Kept, Lex, Steps, Value, apply_arg, fail, failed, fed, past, reads, run_arg, scoped, with_kept_values};
+use crate::lang::flow::written_last_at;
 use crate::lang::types::{Sig, Ty};
 use crate::lang::value::Foreign;
 use crate::linear_mba::{Ctx, GIVEN, Key, TermPass};
 use crate::lang::Compiled;
 use crate::rust_vars::num_type;
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
@@ -35,32 +36,33 @@ pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
     }
     let (_, f) = linear_mba::POLISH.iter().find(|(n, _)| name.strip_prefix("polish_") == Some(n))?;
     let f = *f;
-    Some(Impl::native(move |args, c, env| {
-        let fns = Fns::of(sig, args, env);
+    Some(Impl::native(move |args, vals, c, env| {
+        let subs = Subs::of(sig, args, env);
+        let fns = Fns::new(&subs, vals);
         let c = c.get();
-        Ok(with_ctx(env, |w| term_pass(&fns.name, |t, w| f(t, w, &fns), None, c, w)).unwrap_or_else(|| c.clone()))
-    }).reading())
+        Ok(with_ctx(env, |w| term_pass(fns.name(), |t, w| f(t, w, &fns), None, c, w)).unwrap_or_else(|| c.clone()))
+    }))
 }
 
 /// The pass over one term `f`, an alternative setting the `used` bit `alt` where it is one: an
 /// alternative gives none without a form, any other pass its input unchanged. An alternative
 /// with a `used` bit takes its switch first (`linear_mba::switch`) and gives none where it is 0.
 fn pass(sig: &'static Sig, f: TermPass, alt: Option<u8>) -> Impl {
-    Impl::native(move |args, c, env| {
-        let fns = Fns::of(sig, args, env);
+    Impl::native(move |args, vals, c, env| {
+        let subs = Subs::of(sig, args, env);
+        let fns = Fns::new(&subs, vals);
         let c = c.get();
         let out = with_ctx(env, |w| match alt {
-            Some(bit) if bit != 0 && linear_mba::switch(bit, fns.num(0, w)) == 0 => None,
-            _ => term_pass(&fns.name, |t, w| f(t, w, &fns), alt, c, w),
+            Some(bit) if bit != 0 && linear_mba::switch(bit, fns.num(0)) == 0 => None,
+            _ => term_pass(fns.name(), |t, w| f(t, w, &fns), alt, c, w),
         });
         Ok(out.unwrap_or_else(|| if alt.is_some() { Value::None } else { c.clone() }))
     })
-    .reading()
 }
 
 /// A function of one term that gives a number.
-fn term_num(f: impl Fn(&Args, &Cand, &Env) -> u64 + Send + Sync + 'static) -> Impl {
-    Impl::num(move |a, t, env| f(a, cand::of(t), env))
+fn term_num(f: impl Fn(&[Value], &Cand, &Env) -> u64 + Send + Sync + 'static) -> Impl {
+    Impl::num(move |vs, t, env| f(vs, cand::of(t), env))
 }
 
 /// The built-in functions the simplification implements other than the passes over one term,
@@ -76,22 +78,19 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("tag", Impl::owned(tag)),
         ("origin", Impl::owned(origin)),
         ("label", Impl::owned(label)),
-        ("prepass", Impl::native(|a, t, env| prepass(a, t.get(), env))),
+        ("prepass", Impl::native(|a, _, t, env| prepass(a, t.get(), env))),
         ("egglog", Impl::owned(egglog)),
-        ("take_minimal", Impl::native(|a, set, env| take_minimal(lims_arg(&a[0], env), set.value()))),
+        ("take_minimal", Impl::native(|_, vs, set, _| take_minimal(lims_of(&vs[0]), set.value()))),
         ("polish", Impl::owned(polish)),
-        ("reprint", Impl::native(|_, t, _| reprint(t.get()))),
+        ("reprint", Impl::native(|_, _, t, _| reprint(t.get()))),
         ("settle", Impl::owned(settle)),
-        ("parse", Impl::native(|a, i, env| match a.first() {
-            Some(t) => parse_text(&env.text_of(t, i.get())?),
-            None => match i.get() {
-                Value::Text(t) => parse_text(t),
-                _ => unreachable!("parse takes a text"),
-            },
+        ("parse", Impl::native(|_, vs, i, _| match vs.first().unwrap_or(i.get()) {
+            Value::Text(t) => parse_text(t),
+            _ => unreachable!("parse takes a text"),
         })),
-        ("show", Impl::native(|_, t, _| Ok(Value::Text(cand::of(t.get()).show())))),
-        ("new_counter", Impl::native(|_, n, _| Ok(counter::value(Counter::new(match n.get() { Value::Num(n) => *n, _ => unreachable!("new_counter takes a number") }))))),
-        ("counter", Impl::native(|a, from, env| Ok(counter::value(Counter::within(env.value(&a[0], from.get()), counter::of(from.get())))))),
+        ("show", Impl::native(|_, _, t, _| Ok(Value::Text(cand::of(t.get()).show().into())))),
+        ("new_counter", Impl::native(|_, _, n, _| Ok(counter::value(Counter::new(num_of(n.get())))))),
+        ("counter", Impl::native(|_, vs, from, _| Ok(counter::value(Counter::within(num_of(&vs[0]), counter::of(from.get())))))),
         ("left", Impl::num(|_, c, _| counter::of(c).left())),
         ("pre_done", Impl::owned(pre_done)),
         ("size", term_num(|_, m, _| m.size() as u64)),
@@ -103,12 +102,12 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("shift", term_num(|_, m, _| stats::shape(m.tree()).shift as u64)),
         ("div", term_num(|_, m, _| stats::shape(m.tree()).div as u64)),
         ("opaque", term_num(|_, m, _| opaque(m.tree()) as u64)),
-        ("minimal", Impl::num(|a, set, env| proved_minimal(set.elems(), &lims_arg(&a[0], env)).is_some() as u64)),
+        ("minimal", Impl::num(|vs, set, _| proved_minimal(set.elems(), &lims_of(&vs[0])).is_some() as u64)),
         ("mixed", term_num(|_, m, _| crate::mixed(m.tree()) as u64)),
-        ("selects", term_num(|a, m, env| with_ctx(env, |w| linear_mba::selects(m.tree(), w, &lims_arg(&a[0], env))) as u64)),
-        ("replaceable", term_num(|a, m, env| with_ctx(env, |c| crate::tfunc::replacement(m.tree(), c, &lims_arg(&a[0], env)).is_some()) as u64)),
+        ("selects", term_num(|vs, m, env| with_ctx(env, |w| linear_mba::selects(m.tree(), w, &lims_of(&vs[0]))) as u64)),
+        ("replaceable", term_num(|vs, m, env| with_ctx(env, |c| crate::tfunc::replacement(m.tree(), c, &lims_of(&vs[0])).is_some()) as u64)),
         ("no_leaves", term_num(|_, m, env| with_ctx(env, |w| linear_mba::leaf_count(m.tree(), w) == 0) as u64)),
-        ("wide", term_num(|a, m, env| with_ctx(env, |w| linear_mba::leaf_count(m.tree(), w) > lims_arg::<crate::lims::RegionLims>(&a[0], env).max_leaves) as u64).reading()),
+        ("wide", term_num(|vs, m, env| with_ctx(env, |w| linear_mba::leaf_count(m.tree(), w) > lims_of::<crate::lims::RegionLims>(&vs[0]).max_leaves) as u64)),
         ("const_bitwise", term_num(|_, m, env| with_ctx(env, |w| linear_mba::const_bitwise(m.tree(), w)) as u64)),
     ]
 });
@@ -118,7 +117,7 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
 #[derive(Clone, Copy)]
 enum Fast {
     Each(TermPass),
-    Polish(fn(&Term, &Ctx, &Fns<'_>) -> Option<Term>),
+    Polish(fn(&Term, &Ctx, &Fns<'_, '_>) -> Option<Term>),
 }
 
 static FAST: LazyLock<Vec<Option<Fast>>> = LazyLock::new(|| {
@@ -134,19 +133,6 @@ static FAST: LazyLock<Vec<Option<Fast>>> = LazyLock::new(|| {
 
 /// The input features of `stats::shape` that conditions compare (`mul >= 4`).
 pub const FEATURES: [&str; 8] = ["size", "vars", "depth", "mul", "bitconst", "arith_in_bit", "shift", "div"];
-
-/// The text argument `a` of a call written in the run `lex`: a string literal, a text
-/// parameter's or text variable's value.
-pub(crate) fn text_arg<'p>(a: &'p Pipe, lex: Option<&Rc<Lex>>) -> Cow<'p, str> {
-    match a {
-        Pipe::Text(t) => Cow::Borrowed(t),
-        Pipe::Var(Slot::Local(n, _)) => match lex.and_then(|l| l.regs.borrow().get(n).cloned()) {
-            Some(Value::Text(t)) => Cow::Owned(t),
-            _ => Cow::Borrowed(""),
-        },
-        a => unreachable!("{a:?} is a text only a run gives"),
-    }
-}
 
 /// `f` on the context of the run's innermost `scope`, or on a fresh one.
 pub(crate) fn with_ctx<R>(env: &Env, f: impl FnOnce(&Ctx) -> R) -> R {
@@ -169,11 +155,17 @@ pub(crate) fn opaque(t: &Term) -> bool {
     }
 }
 
-/// The value of the foreign type `T` the argument `a` of a call in the run `env` gives, read
-/// as `Fns` reads it.
-fn lims_arg<T: Foreign + Copy>(a: &Pipe, env: &Env) -> T {
-    let v = NumArg::new(a, false, Some(&env.lex.borrow()), env.passes).read();
-    crate::lims::of(&v.unwrap_or_else(|| env.list_of(a, &Value::List(Vec::new())))).expect("a value of the type")
+/// The value of the foreign type `T` in `v`, a value argument the check gave that type.
+fn lims_of<T: Foreign + Copy>(v: &Value) -> T {
+    crate::lims::of(v).expect("a value of the type")
+}
+
+/// The text in `v`, a value argument the check gave that type.
+fn text_of(v: &Value) -> &str {
+    match v {
+        Value::Text(t) => t,
+        _ => unreachable!("a text argument"),
+    }
 }
 
 /// The first element of `set` proved minimal. Without a shift, division or mulhi in the
@@ -212,7 +204,7 @@ pub(crate) fn skipped(_: &Env) {
     stats::add("time_limit/skipped", 0.0);
 }
 
-fn scope(args: &Args, set: Value, env: &Env) -> Steps {
+fn scope(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     let ctx = Rc::new(Ctx::typed(env.w, env.signed));
     let out = env.with_state(ctx.clone(), || scoped(|| run_arg(args, 0, set, env)));
     put_used(env, take_used(env) | ctx.swap_used(0));
@@ -229,7 +221,7 @@ fn put_used(env: &Env, bits: u8) {
 }
 
 /// `(p's list, the bits of clustered (1) and wide_blocks (2) whose forms a pass kept while p ran)`.
-fn used(args: &Args, set: Value, env: &Env) -> Result<Value, crate::lang::Error> {
+fn used(args: &Args, _: &[Value], set: Value, env: &Env) -> Result<Value, crate::lang::Error> {
     let outer = take_used(env);
     let out = run_arg(args, 0, set, env);
     let bits = take_used(env);
@@ -237,8 +229,8 @@ fn used(args: &Args, set: Value, env: &Env) -> Result<Value, crate::lang::Error>
     Ok(Value::Tuple(Rc::from([out?.into_list(), Value::Num((bits & !GIVEN) as u64)])))
 }
 
-fn tag(args: &Args, set: Value, env: &Env) -> Steps {
-    let name = &env.text_of(&args[0], &set)?;
+fn tag(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
+    let name = text_of(&vs[0]);
     let clock = std::time::Instant::now();
     let before = set.elems().first().cloned();
     let mut out = run_arg(args, 1, set, env)?.into_elems();
@@ -258,15 +250,15 @@ fn tag(args: &Args, set: Value, env: &Env) -> Steps {
     Ok(Value::List(out))
 }
 
-fn origin(args: &Args, set: Value, env: &Env) -> Steps {
-    let name = intern(&env.text_of(&args[0], &set)?);
+fn origin(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
+    let name = intern(text_of(&vs[0]));
     let clock = std::time::Instant::now();
     let out = run_arg(args, 1, set, env)?;
     stats::add(&format!("pre/{name}/made"), stats::since(clock));
     Ok(Value::List(out.elems().iter().map(|c| cand::of(c).with_origin(name)).collect()))
 }
 
-fn regions(args: &Args, set: Value, env: &Env) -> Steps {
+fn regions(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     let (sub, p) = (Sub::of(&args[0], env), &args[1]);
     let w = with_ctx(env, |c| c.narrow(c.w));
     let set = set.into_elems();
@@ -296,7 +288,7 @@ fn regions(args: &Args, set: Value, env: &Env) -> Steps {
     Ok(Value::List(out))
 }
 
-fn again(args: &Args, set: Value, env: &Env) -> Steps {
+fn again(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     let sub = Sub::of(&args[0], env);
     let mut out = run_arg(args, 1, set.clone(), env)?.into_elems();
     if let (Some(m), Some(t)) = (out.first_mut(), set.elems().first()) {
@@ -346,8 +338,8 @@ fn run_key(env: &Env) -> usize {
     env as *const Env as usize
 }
 
-fn best(args: &Args, set: Value, env: &Env) -> Steps {
-    let k = env.times(&args[0], &set);
+fn best(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
+    let k = usize::try_from(num_of(&vs[0])).unwrap_or(usize::MAX);
     let mut out = Vec::new();
     for i in 1..args.len() {
         let r = run_arg(args, i, set.clone(), env)?;
@@ -362,7 +354,7 @@ fn best(args: &Args, set: Value, env: &Env) -> Steps {
     Ok(Value::List(out))
 }
 
-fn retry(args: &Args, set: Value, env: &Env) -> Steps {
+fn retry(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     let out = run_arg(args, 1, set.clone(), env)?;
     if !env.holds(&args[0], &out) {
         return Ok(out);
@@ -387,11 +379,19 @@ pub(crate) struct Sub<'a> {
     /// The run it is written in; `None` for the body of a function without parameters, which
     /// is a run of its own.
     lex: Option<Rc<Lex>>,
-    /// The function arguments of a `Body::Def` that is one pass over one term, made on first
-    /// use: they are the same at every call.
-    fns: std::cell::OnceCell<Box<Fns<'a>>>,
     /// How the call of a function without parameters is fed the list, which runs its body.
     feed: Feed,
+    /// How it runs at once (`FAST`): where its body is a call of a pass over one term or a
+    /// polish pass that leaves the last parameter to its input, and whose value arguments do
+    /// not read that input.
+    fast: Option<Fast>,
+    /// The function arguments of that call where the body is a `Body::Def`, made on first
+    /// use: they are the same at every call.
+    subs: std::cell::OnceCell<Box<Subs<'a>>>,
+    /// The run its value arguments are evaluated in, made on first use.
+    run: std::cell::OnceCell<Env<'a>>,
+    /// Their values, kept from one run at once to the next (`Kept`), made on first use.
+    kept: std::cell::OnceCell<Kept>,
 }
 
 /// What a `Sub` runs.
@@ -413,9 +413,22 @@ impl Body<'_> {
             Body::Partial(c) => &c.body,
         }
     }
+
+    /// How a `Sub` with this body runs at once (`Sub::fast`).
+    fn fast(&self) -> Option<Fast> {
+        match self.pipe() {
+            Pipe::App(Fun::Builtin(b), args) if written_last_at(b, args).is_none() && !reads_beside(args, &b.sig.params) => FAST[b.id],
+            _ => None,
+        }
+    }
 }
 
 impl<'a> Sub<'a> {
+    fn of_body(id: Option<u64>, passes: &'a Compiled, body: Body<'a>, lex: Option<Rc<Lex>>, feed: Feed) -> Sub<'a> {
+        let fast = body.fast();
+        Sub { id, passes, body, lex, feed, fast, subs: Default::default(), run: Default::default(), kept: Default::default() }
+    }
+
     /// The function `arg` written in the run `lex`: a parameter's argument or a function
     /// variable's closure, as written where they come from, and a function without
     /// parameters by the definition a call runs.
@@ -435,13 +448,13 @@ impl<'a> Sub<'a> {
                     };
                     let Some(Value::Fn(c)) = c else { unreachable!("{p:?} holds no function value") };
                     if matches!(*c.body, Pipe::Apply(_)) {
-                        return Sub { id: None, passes, body: Body::Partial(c), lex: None, fns: Default::default(), feed: Feed::Whole };
+                        return Sub::of_body(None, passes, Body::Partial(c), None, Feed::Whole);
                     }
                     (Arc::as_ptr(&c.body) as u64, (*c.body).clone(), Some(c.lex.clone()))
                 }
                 Pipe::Apply(a) => {
                     let c = crate::lang::eval::partial_closure(a, lex.as_ref().expect("a call written in a run"));
-                    return Sub { id: None, passes, body: Body::Partial(c), lex: None, fns: Default::default(), feed: Feed::Whole };
+                    return Sub::of_body(None, passes, Body::Partial(c), None, Feed::Whole);
                 }
                 Pipe::App(Fun::Def(c), args) if c.def.late() => {
                     let d = c.latest_def(&passes.defs);
@@ -454,7 +467,7 @@ impl<'a> Sub<'a> {
                         Some(d) => Body::Def(d, &d.pipeline),
                         None => Body::Term((*d.pipeline).clone(), Some(d.clone())),
                     };
-                    return Sub { id, passes, body, lex: None, fns: Default::default(), feed: args.cell.feed() };
+                    return Sub::of_body(id, passes, body, None, args.cell.feed());
                 }
                 _ => break,
             };
@@ -466,7 +479,7 @@ impl<'a> Sub<'a> {
             names.is_empty() && params.is_empty()
         };
         let id = (bare || closed()).then_some(at);
-        Sub { id, passes, body: Body::Term(p, None), lex, fns: Default::default(), feed: Feed::Whole }
+        Sub::of_body(id, passes, Body::Term(p, None), lex, Feed::Whole)
     }
 
     /// `new` for an argument of a call in the run `env`.
@@ -509,33 +522,44 @@ impl<'a> Sub<'a> {
     /// Its main result on the term `t` of the run `w`: a pass over one term runs at once,
     /// without the counts of a step; anything else as a run of its own.
     fn on(&self, t: &Term, w: &Ctx) -> Option<Term> {
-        crate::lang::eval::deeper(|| self.name(), || Ok(self.on_once(t, w))).unwrap_or_else(|e| {
+        crate::lang::eval::deeper(|| self.name(), || self.on_once(t, w)).unwrap_or_else(|e| {
             fail(&e);
             None
         })
     }
 
-    fn on_once(&self, t: &Term, w: &Ctx) -> Option<Term> {
-        if let Pipe::App(Fun::Builtin(b), args) = self.body.pipe()
-            && let Some(fast) = FAST[b.id]
+    fn on_once(&self, t: &Term, w: &Ctx) -> Result<Option<Term>, crate::lang::Error> {
+        if let Some(fast) = self.fast
+            && let Pipe::App(Fun::Builtin(b), args) = self.body.pipe()
         {
-            let run = |fns: &Fns| match fast {
-                Fast::Each(f) => f(t, w, fns).unwrap_or_else(|| t.clone()),
-                Fast::Polish(f) => f(t, w, fns).unwrap_or_else(|| t.clone()),
+            let run = self.run.get_or_init(|| {
+                let run = Env::with(self.passes, w.w, w.signed, false);
+                if let Some(l) = &self.lex {
+                    run.lex.replace(l.clone());
+                }
+                run
+            });
+            // `fast` holds only where the value arguments do not read the input.
+            let go = |subs: &Subs<'_>| {
+                let kept = self.kept.get_or_init(|| Kept::new(run, b, args, args.len()));
+                with_kept_values(run, b, args, kept, Some(&Value::None), In::Ref(&Value::None), |vals, _| {
+                    let fns = Fns::new(subs, vals);
+                    let r = match fast {
+                        Fast::Each(f) => f(t, w, &fns),
+                        Fast::Polish(f) => f(t, w, &fns),
+                    };
+                    Some(r.unwrap_or_else(|| t.clone()))
+                })
             };
-            let r = match &self.body {
-                &Body::Def(_, body) => match body {
-                    Pipe::App(Fun::Builtin(b), args) => run(self.fns.get_or_init(|| Box::new(Fns::new(b.sig, args, None, self.passes)))),
-                    _ => unreachable!(),
-                },
-                Body::Term(..) | Body::Partial(_) => run(&Fns::new(b.sig, args, self.lex.as_ref(), self.passes)),
+            return match &self.body {
+                &Body::Def(_, body) => go(self.subs.get_or_init(|| Box::new(Subs::new(b.sig, call_args(body), None, self.passes)))),
+                _ => go(&Subs::new(b.sig, args, self.lex.as_ref(), self.passes)),
             };
-            return Some(r);
         }
         let env = Env::with(self.passes, w.w, w.signed, false);
         let input = Cand::named(t.clone(), "input");
         let out = env.with_state(Rc::new(w.narrow(w.w)), || scoped(|| self.run_body(Value::List(vec![input]), &env)));
-        Some(cand::into_tree(out.inspect_err(fail).ok()?.into_elems().into_iter().next()?))
+        Ok(out.inspect_err(fail).ok().and_then(|o| o.into_elems().into_iter().next()).map(cand::into_tree))
     }
 
     /// Its main result on `t`, or `t` when it gives none.
@@ -549,198 +573,115 @@ impl<'a> Sub<'a> {
     }
 }
 
-/// The function arguments of a call of a pass over one term, its number and tuple arguments
-/// (switches, the memo key), its foreign ones (a counter, the limits of its family) by the
-/// name of their type, and the name it is counted as: its name argument where its first
-/// parameter is a name (`memo`), else its own.
-pub(crate) struct Fns<'a> {
-    pub(crate) name: Cow<'a, str>,
+/// The arguments of the call `p`.
+fn call_args(p: &Pipe) -> &Args {
+    match p {
+        Pipe::App(_, args) => args,
+        _ => unreachable!("a call"),
+    }
+}
+
+/// The function arguments of a call of a pass over one term, and the places of its other
+/// arguments: numbers and tuples (switches, the memo key), foreign values (a counter, the
+/// limits of its family) by the name of their type, and whether the first is the name it is
+/// counted as (`memo`), else its own.
+pub(crate) struct Subs<'a> {
+    name: &'static str,
+    named: bool,
     /// In order; no pass takes more than two (`poly_mba`).
     subs: [Option<Sub<'a>>; 2],
     /// In order; no pass takes more than two (`poly_mba`).
-    nums: [Option<NumArg<'a>>; 2],
+    nums: [usize; 2],
     /// No pass takes more than two (`semi_linear`).
-    foreign: [Option<(&'static str, NumArg<'a>)>; 2],
+    foreign: [(&'static str, usize); 2],
 }
 
-/// How a pass reads a number, tuple or foreign argument at each use: a `Sub` that runs a pass
-/// at once has no run to evaluate it in, and the variables it reads change between uses.
-enum NumArg<'a> {
-    /// A global variable or a tuple of them, written so or as the body of a function without
-    /// parameters.
-    Vars(&'a Pipe),
-    /// The value the call evaluated it to.
-    Fixed(Value),
-    /// A call of the constructor of a foreign type of the library (`lims::maker`) on arguments
-    /// of these kinds, written so or as the body of a function without parameters.
-    Made(fn(&mut dyn Iterator<Item = Value>) -> Value, Vec<NumArg<'a>>),
-    /// Any other argument, evaluated in the run it is written in; whether it is a tuple.
-    Other(&'a Pipe, Option<Rc<Lex>>, &'a Compiled, bool),
-}
-
-impl<'a> NumArg<'a> {
-    fn new(a: &'a Pipe, tuple: bool, lex: Option<&Rc<Lex>>, passes: &'a Compiled) -> NumArg<'a> {
-        let body = match a {
-            Pipe::App(Fun::Def(c), args) if args.is_empty() && c.def.late() && c.def.params.is_empty() => &*c.latest_def(&passes.defs).pipeline,
-            Pipe::App(Fun::Def(c), args) if args.is_empty() && c.def.params.is_empty() && let Some(d) = c.direct(args) => &**d,
-            a => a,
-        };
-        let global = |q: &Pipe| matches!(q, Pipe::Var(Slot::Global(_)));
-        let (call, last) = match body {
-            Pipe::Seq(ps) if let [last, call] = &ps[..] => (call, Some(last)),
-            call => (call, None),
-        };
-        if let Pipe::App(Fun::Builtin(b), args) = call
-            && let Some(make) = crate::lims::maker(&b.sig.name)
-            && args.len() + last.is_some() as usize == b.sig.params.len() + 1
-        {
-            let args: Vec<NumArg> = args.iter().chain(last).map(|q| NumArg::new(q, false, lex, passes)).collect();
-            if args.iter().all(|q| matches!(q, NumArg::Vars(Pipe::Var(_)) | NumArg::Made(..))) {
-                return NumArg::Made(make, args);
-            }
-        }
-        match body {
-            Pipe::Num(n) => NumArg::Fixed(Value::Num(*n)),
-            Pipe::Var(Slot::Given(k)) if let Some(v) = lex.and_then(|l| l.given.get(*k).cloned().flatten()) => NumArg::Fixed(v),
-            Pipe::Tuple(ps) if ps.iter().all(|(q, _)| global(q)) => NumArg::Vars(body),
-            q if global(q) => NumArg::Vars(body),
-            _ => NumArg::Other(a, lex.cloned(), passes, tuple),
-        }
-    }
-
-    /// Its value now where that needs no run, a foreign value; `None` for `Other`.
-    fn read(&self) -> Option<Value> {
-        match self {
-            NumArg::Vars(Pipe::Var(Slot::Global(i))) => Some(crate::lang::vars::value(*i)),
-            NumArg::Vars(_) => unreachable!("a foreign value is no tuple"),
-            NumArg::Fixed(v) => Some(v.clone()),
-            NumArg::Made(make, args) => Some(make(&mut args.iter().map(|q| q.read().expect("a global variable or a made value")))),
-            NumArg::Other(..) => None,
-        }
-    }
-
-    /// Its value now, a foreign value; `None` where evaluating it failed.
-    fn value(&self, w: &Ctx) -> Option<Value> {
-        match self {
-            NumArg::Other(a, lex, passes, _) => {
-                let env = Env::with(passes, w.w, w.signed, false);
-                if let Some(l) = lex {
-                    env.lex.replace(l.clone());
-                }
-                apply_arg(a, Value::List(Vec::new()), &env).inspect_err(fail).ok()
-            }
-            q => q.read(),
-        }
-    }
-
-    /// Its numbers now, 0 past the end.
-    fn values<const N: usize>(&self, w: &Ctx) -> [u64; N] {
-        let global = |q: &Pipe| match q {
-            Pipe::Var(Slot::Global(i)) => crate::lang::vars::get(*i),
-            _ => 0,
-        };
-        match self {
-            NumArg::Vars(Pipe::Tuple(ps)) => std::array::from_fn(|i| ps.get(i).map_or(0, |(q, _)| global(q))),
-            NumArg::Vars(q) => std::array::from_fn(|i| if i == 0 { global(q) } else { 0 }),
-            NumArg::Fixed(Value::Tuple(vs)) => std::array::from_fn(|i| match vs.get(i) {
-                Some(Value::Num(n)) => *n,
-                _ => 0,
-            }),
-            NumArg::Fixed(Value::Num(n)) => std::array::from_fn(|i| if i == 0 { *n } else { 0 }),
-            NumArg::Fixed(_) | NumArg::Made(..) => [0; N],
-            NumArg::Other(a, lex, passes, tuple) => {
-                let env = Env::with(passes, w.w, w.signed, false);
-                if let Some(l) = lex {
-                    env.lex.replace(l.clone());
-                }
-                let none = Value::List(Vec::new());
-                let vs: Vec<u64> = match tuple {
-                    true => env.tuple(a, &none).inspect_err(fail).unwrap_or_default().iter().map(|v| if let Value::Num(n) = v { *n } else { 0 }).collect(),
-                    false => vec![env.value(a, &none)],
-                };
-                std::array::from_fn(|i| vs.get(i).copied().unwrap_or(0))
-            }
-        }
-    }
-}
-
-impl<'a> Fns<'a> {
-    pub(crate) fn new(sig: &'static Sig, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Compiled) -> Fns<'a> {
-        let name = match (sig.params.first(), args.first()) {
-            (Some(p), Some(a)) if p.ty == Ty::Text => text_arg(a, lex),
-            _ => Cow::Borrowed(sig.name.as_str()),
-        };
-        Fns::named(sig, args, lex, passes, name)
-    }
-
-    fn named(sig: &Sig, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Compiled, name: Cow<'a, str>) -> Fns<'a> {
+impl<'a> Subs<'a> {
+    pub(crate) fn new(sig: &'static Sig, args: &'a [Pipe], lex: Option<&Rc<Lex>>, passes: &'a Compiled) -> Subs<'a> {
         let mut subs = [None, None];
         let fns = args.iter().enumerate().filter(|(i, _)| sig.param(*i).is_some_and(|p| p.ty.is_step()));
         for (s, (_, a)) in subs.iter_mut().zip(fns) {
             *s = Some(Sub::new(a, lex, passes));
         }
-        let mut nums = [None, None];
-        let ns = args.iter().enumerate().filter_map(|(i, a)| sig.param(i).filter(|p| matches!(p.ty, Ty::Num | Ty::Tuple(_))).map(|p| (a, matches!(p.ty, Ty::Tuple(_)))));
-        for (s, (a, tuple)) in nums.iter_mut().zip(ns) {
-            *s = Some(NumArg::new(a, tuple, lex, passes));
+        let mut nums = [usize::MAX; 2];
+        for (s, i) in nums.iter_mut().zip(sig.params.iter().enumerate().filter(|(_, p)| matches!(p.ty, Ty::Num | Ty::Tuple(_))).map(|(i, _)| i)) {
+            *s = i;
         }
-        let mut foreign = [None, None];
-        let fs = args.iter().enumerate().take(sig.params.len()).filter_map(|(i, a)| match sig.param(i).map(|p| &p.ty) {
-            Some(Ty::Foreign(e)) => Some((e.name(), a)),
+        let mut foreign = [("", usize::MAX); 2];
+        let fs = sig.params.iter().enumerate().filter_map(|(i, p)| match &p.ty {
+            Ty::Foreign(e) => Some((e.name(), i)),
             _ => None,
         });
-        for (s, (ty, a)) in foreign.iter_mut().zip(fs) {
-            *s = Some((ty, NumArg::new(a, false, lex, passes)));
+        for (s, f) in foreign.iter_mut().zip(fs) {
+            *s = f;
         }
-        Fns { name, subs, nums, foreign }
+        let named = sig.params.first().is_some_and(|p| p.ty == Ty::Text);
+        Subs { name: sig.name.as_str(), named, subs, nums, foreign }
     }
 
     /// `new` for a call in the run `env`.
-    pub(crate) fn of(sig: &'static Sig, args: &'a [Pipe], env: &Env<'a>) -> Fns<'a> {
-        let name = match (sig.params.first(), args.first()) {
-            (Some(p), Some(Pipe::Text(t))) if p.ty == Ty::Text => Cow::Borrowed(t.as_str()),
-            (Some(p), Some(a)) if p.ty == Ty::Text => Cow::Owned(env.text_of(a, &Value::List(Vec::new())).unwrap_or_else(|e| {
-                crate::lang::eval::fail(&e);
-                String::new()
-            })),
-            _ => Cow::Borrowed(sig.name.as_str()),
-        };
-        Fns::named(sig, args, Some(&env.lex.borrow()), env.passes, name)
+    pub(crate) fn of(sig: &'static Sig, args: &'a [Pipe], env: &Env<'a>) -> Subs<'a> {
+        Subs::new(sig, args, Some(&env.lex.borrow()), env.passes)
+    }
+}
+
+/// What a pass over one term is given: its function arguments and the values of the others,
+/// by the place of its parameter.
+pub(crate) struct Fns<'f, 'a> {
+    subs: &'f Subs<'a>,
+    vals: &'f [Value],
+}
+
+impl<'f, 'a> Fns<'f, 'a> {
+    pub(crate) fn new(subs: &'f Subs<'a>, vals: &'f [Value]) -> Fns<'f, 'a> {
+        Fns { subs, vals }
+    }
+
+    /// The name it is counted as.
+    pub(crate) fn name(&self) -> &str {
+        match self.subs.named {
+            true => text_of(&self.vals[0]),
+            false => self.subs.name,
+        }
     }
 
     /// The function argument `i`, counted among the function parameters.
     pub(crate) fn sub(&self, i: usize) -> &Sub<'a> {
-        self.subs[i].as_ref().expect("a function argument")
+        self.subs.subs[i].as_ref().expect("a function argument")
     }
 
-    /// The number and tuple argument `i`, counted among those parameters, now.
-    pub(crate) fn nums<const N: usize>(&self, i: usize, w: &Ctx) -> [u64; N] {
-        self.nums[i].as_ref().expect("a number or tuple argument").values(w)
+    /// The number and tuple argument `i`, counted among those parameters, 0 past the end.
+    pub(crate) fn nums<const N: usize>(&self, i: usize) -> [u64; N] {
+        match &self.vals[self.subs.nums[i]] {
+            Value::Tuple(vs) => std::array::from_fn(|j| vs.get(j).map_or(0, num_of)),
+            v => std::array::from_fn(|j| if j == 0 { num_of(v) } else { 0 }),
+        }
     }
 
     /// `nums` of a number.
-    pub(crate) fn num(&self, i: usize, w: &Ctx) -> u64 {
-        self.nums::<1>(i, w)[0]
+    pub(crate) fn num(&self, i: usize) -> u64 {
+        num_of(&self.vals[self.subs.nums[i]])
     }
 
-    /// The memo key, the first tuple argument (`mba.memo_key`), now.
-    pub(crate) fn key(&self, w: &Ctx) -> Key {
-        self.nums(0, w)
+    /// The memo key, the first tuple argument (`mba.memo_key`).
+    pub(crate) fn key(&self) -> Key {
+        self.nums(0)
     }
 
-    /// The foreign argument of the type `ty` now.
-    fn foreign(&self, ty: &str, w: &Ctx) -> Option<Value> {
-        self.foreign.iter().flatten().find(|(t, _)| *t == ty).expect("a foreign argument of the type").1.value(w)
+    /// The foreign argument of the type `ty`.
+    fn foreign(&self, ty: &str) -> &Value {
+        let (_, i) = self.subs.foreign.iter().find(|(t, _)| *t == ty).expect("a foreign argument of the type");
+        &self.vals[*i]
     }
 
-    /// The counter argument now; an empty one where evaluating it failed.
-    pub(crate) fn counter(&self, w: &Ctx) -> Value {
-        self.foreign(Counter::NAME, w).unwrap_or_else(|| counter::value(Counter::new(0)))
+    /// The counter argument.
+    pub(crate) fn counter(&self) -> &Value {
+        self.foreign(Counter::NAME)
     }
 
-    /// The limits argument of the type `T` now; `None` where evaluating it failed.
-    pub(crate) fn lims<T: Foreign + Copy>(&self, w: &Ctx) -> Option<T> {
-        crate::lims::of(&self.foreign(T::NAME, w)?)
+    /// The limits argument of the type `T`.
+    pub(crate) fn lims<T: Foreign + Copy>(&self) -> T {
+        lims_of(self.foreign(T::NAME))
     }
 }
 
@@ -755,7 +696,7 @@ pub(crate) fn with_fns<R>(names: &[&str], f: impl FnOnce(&[Sub]) -> R) -> R {
 
 /// The polish `args[0]` on each element, an element given back as the one of `set` it
 /// equals (`kept`).
-fn polish(args: &Args, set: Value, env: &Env) -> Steps {
+fn polish(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     let set = set.elems();
     if set.is_empty() {
         return Ok(Value::List(Vec::new()));
@@ -786,11 +727,11 @@ fn pre(e: &str) -> String {
     format!("pre/{}", stats::source_of(e).unwrap_or_else(|| "unlabeled".into()))
 }
 
-fn label(args: &Args, set: Value, env: &Env) -> Steps {
+fn label(_: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
     if set.elems().is_empty() {
         return Ok(set);
     }
-    let first = env.list_of(&args[0], &set).elems().first().cloned();
+    let first = vs[0].elems().first().cloned();
     for c in set.elems().iter().map(cand::of).filter(|_| stats::on()) {
         if let Some(f) = first.as_ref().map(cand::of).filter(|f| f.origin != c.origin) {
             stats::add(&format!("pre/{}/differs", c.origin), 0.0);
@@ -805,8 +746,8 @@ fn label(args: &Args, set: Value, env: &Env) -> Steps {
     Ok(set)
 }
 
-fn pre_done(args: &Args, set: Value, env: &Env) -> Steps {
-    let t0 = env.trace.then(|| env.list_of(&args[0], &set));
+fn pre_done(_: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
+    let t0 = env.trace.then_some(&vs[0]);
     let set = set.elems();
     if set.is_empty() {
         return Ok(Value::List(Vec::new()));
@@ -854,7 +795,7 @@ fn reprint(m: &Value) -> Steps {
     Ok(Value::List(cand::kept(vec![Cand::new(&crate::infix_to_egglog(&out, true), main.origin)], std::slice::from_ref(m))))
 }
 
-fn settle(_: &Args, set: Value, _: &Env) -> Steps {
+fn settle(_: &Args, _: &[Value], set: Value, _: &Env) -> Steps {
     if let Some(r) = set.elems().first().map(cand::of) {
         stats::add(&format!("final/{}", r.origin), 0.0);
         stats::settle(r.tree());
@@ -876,10 +817,10 @@ fn parse_text(s: &str) -> Steps {
     Ok(Cand::new(&egg, "input"))
 }
 
-fn egglog(args: &Args, set: Value, env: &Env) -> Steps {
+fn egglog(_: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
     let Some(main) = set.elems().first().map(cand::of) else { return Ok(set) };
-    let name = match args.first() {
-        Some(l) => format!("egglog/{}", env.text_of(l, &set)?),
+    let name = match vs.first() {
+        Some(l) => format!("egglog/{}", text_of(l)),
         None => "egglog".to_string(),
     };
     if past_deadline(LAST_ROUND.with(|r| r.get()), env) {

@@ -38,7 +38,7 @@ pub struct Env<'a> {
 #[derive(Clone)]
 pub enum Value {
     Num(u64),
-    Text(String),
+    Text(std::sync::Arc<str>),
     List(Vec<Value>),
     Foreign(Obj),
     None,
@@ -302,7 +302,7 @@ impl<'a> Env<'a> {
 
     /// The text `p` gives on `set`: a string literal, a variable or parameter that holds one, a function
     /// that gives a text on its input written or on `set`, or steps that end in one.
-    pub(crate) fn text_of(&self, p: &Pipe, set: &Value) -> Result<String, Error> {
+    pub(crate) fn text_of(&self, p: &Pipe, set: &Value) -> Result<std::sync::Arc<str>, Error> {
         match p {
             Pipe::Text(t) => Ok(t.clone()),
             Pipe::Var(Slot::Local(n, Holds::Value)) => match self.lex.borrow().regs.borrow().get(n) {
@@ -312,12 +312,12 @@ impl<'a> Env<'a> {
             },
             Pipe::Var(Slot::Param(i, _, _)) => match self.apply_param(*i, In::Ref(set), &Ty::Text)? {
                 Value::Text(t) => Ok(t),
-                _ => Ok(String::new()),
+                _ => Ok("".into()),
             },
             p => match self.value_of(p, set)? {
                 Value::Text(t) => Ok(t),
                 Value::None => Err(none(p)),
-                _ => Ok(String::new()),
+                _ => Ok("".into()),
             },
         }
     }
@@ -637,11 +637,7 @@ impl<'a> Env<'a> {
                 Some(k) => {
                     let input = self.list_of(&args[k], set);
                     failed().map_or(Ok(()), Err)?;
-                    if k == 0 {
-                        return apply(b, args, In::Own(input), self);
-                    }
-                    let (own, lex) = builtin_args(self, b, k, args, set)?;
-                    self.within_given(lex, || apply(b, &own, In::Own(input), self))
+                    with_values(self, b, args, k, Some(set), In::Own(input), |vs, input| fed(args.cell.feed(), input, |x| call_on(b, args, vs, x, self)))?
                 }
             },
             Pipe::App(Fun::Def(c), args) => match written_at(&c.def, args) {
@@ -671,7 +667,7 @@ impl<'a> Env<'a> {
             skip(self);
             return Ok(skipped(feed, input, false));
         }
-        let (own, lex) = read_here(self, &d.sig.params, &args[..k], args, v, false)?;
+        let (own, lex) = read_here(self, &d.sig.params, &args[..k], args, v)?;
         // An `@inline` body has its arguments in place, so it is made again with those read here.
         let remade = (d.inline && lex.is_some()).then(|| c.with_args(&own).map(std::sync::Arc::new)).transpose().map_err(Error)?;
         let c = remade.as_ref().unwrap_or(c);
@@ -718,7 +714,7 @@ impl<'a> Env<'a> {
             };
         }
         if c.def.inline && (d.value.is_some() || d.gives().is_some()) {
-            return deeper(|| c.def.name.clone(), || self.inline_value(c, args, x));
+            return self.inline_value(c, args, x);
         }
         if d.value.is_some() {
             let c = &c.latest(args, &self.passes.defs);
@@ -774,9 +770,6 @@ impl<'a> Env<'a> {
     /// The call of the `@inline` function `c` that gives a number, a text, a tuple or a function
     /// value with `args` on `x`, in this run: its parameters bound, then its body's value.
     fn inline_value(&self, c: &std::sync::Arc<super::defs::Call>, args: &Args, x: Value) -> Steps {
-        let caller = self.lex.borrow().clone();
-        let frame = Frame { call: c.clone(), args: args.clone(), caller: caller.clone() };
-        let lex = Lex { regs: caller.regs.clone(), frame: Some(frame), given: caller.given.clone() };
         let direct = c.direct(args);
         let body = direct.unwrap_or(&c.body);
         let (binds, last) = match &**body {
@@ -791,16 +784,20 @@ impl<'a> Env<'a> {
                 Pipe::App(Fun::Builtin(b), a) if c.def.value.is_some() && b.name == "filter" => &a[0],
                 e => e,
             };
-            Ok(match c.result() {
-                Ty::Num if c.def.value.is_some() => Value::Num(self.value(e, &x)),
-                Ty::Text if c.def.value.is_some() => Value::Text(self.text_of(e, &x)?),
-                Ty::Opt(_) if c.def.value.is_some() => self.value_of(e, &x)?,
-                _ => self.tuple_value(e, &x)?,
-            })
+            let value = c.def.value.is_some();
+            match c.with_result(|t| (matches!(t, Ty::Num), matches!(t, Ty::Text), matches!(t, Ty::Opt(_)))) {
+                (true, _, _) if value => Ok(Value::Num(self.value(e, &x))),
+                (_, true, _) if value => Ok(Value::Text(self.text_of(e, &x)?)),
+                (_, _, true) if value => self.value_of(e, &x),
+                _ => self.tuple_value(e, &x),
+            }
         };
         let out = match direct.is_some() {
             true => scoped(run),
             false => {
+                let caller = self.lex.borrow().clone();
+                let frame = Frame { call: c.clone(), args: args.clone(), caller: caller.clone() };
+                let lex = Lex { regs: caller.regs.clone(), frame: Some(frame), given: caller.given.clone() };
                 let outer = self.lex.replace(Rc::new(lex));
                 let out = scoped(run);
                 self.lex.replace(outer);
@@ -833,7 +830,17 @@ impl<'a> Env<'a> {
     pub(crate) fn tuple_value(&self, p: &Pipe, set: &Value) -> Result<Value, Error> {
         failed().map_or(Ok(()), Err)?;
         Ok(match p {
-            Pipe::Tuple(ps) => Value::Tuple(ps.iter().map(|(q, t)| self.position(q, t, set)).collect::<Result<Rc<[Value]>, Error>>()?),
+            Pipe::Tuple(ps) => {
+                let mut err = None;
+                let vs: Rc<[Value]> = ps.iter().map(|(q, t)| self.position(q, t, set).unwrap_or_else(|e| {
+                    err.get_or_insert(e);
+                    Value::None
+                })).collect();
+                match err {
+                    Some(e) => return Err(e),
+                    None => Value::Tuple(vs),
+                }
+            }
             Pipe::Var(Slot::Local(n, _)) => self.lex.borrow().regs.borrow().get(n).cloned().ok_or_else(|| unbound(n))?,
             Pipe::Var(Slot::Given(k)) => self.given(*k),
             Pipe::Apply(a) => self.apply_step(a, set.clone())?,
@@ -921,11 +928,6 @@ impl<'a> Env<'a> {
     /// Whether `e` is not 0 for the input `set`.
     pub(crate) fn holds(&self, e: &Pipe, set: &Value) -> bool {
         self.value(e, set) != 0
-    }
-
-    /// `e` as a count: `inf` is no limit.
-    pub(crate) fn times(&self, e: &Pipe, set: &Value) -> usize {
-        self.value(e, set).try_into().unwrap_or(usize::MAX)
     }
 }
 
@@ -1229,11 +1231,8 @@ fn builtin_step(b: &Builtin, args: &Args, v: Value, env: &Env) -> Steps {
         return Ok(skipped(feed, input, wraps));
     }
     let out = match at {
-        Some((k, v)) if k > 0 => {
-            let (own, lex) = builtin_args(env, b, k, args, &v)?;
-            env.within_given(lex, || fed(feed, In::Own(input), |x| call(b, &own, x, env)))?
-        }
-        _ => fed(feed, In::Own(input), |x| call(b, args, x, env))?,
+        Some((k, v)) => with_values(env, b, args, k, Some(&v), In::Own(input), |vs, input| fed(feed, input, |x| call_on(b, args, vs, x, env)))??,
+        None => fed(feed, In::Own(input), |x| call(b, args, x, env))?,
     };
     failed().map_or(Ok(out), Err)
 }
@@ -1253,19 +1252,14 @@ fn written_at(d: &super::defs::Def, args: &Args) -> Option<usize> {
     (d.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, Ty::Fn(..))) && args.len() > k).then_some(k)
 }
 
-/// The arguments `args` (for `params`) of a call (`all`, whose cell they keep) with each value
-/// argument evaluated on `v`, the value the arguments read: a number or text written in its
-/// place, another value given (`Slot::Given`) by the run's variables returned; `None` where
-/// every one is a value already. Where the function runs no pipeline (`globals_kept`), nothing
-/// assigns a global variable before it reads one, so those are left for it to read.
-fn evaluated(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Args, v: &Value, globals_kept: bool) -> Result<Option<(Args, Option<Rc<Lex>>)>, Error> {
+/// The arguments `args` (for `params`) of a call of a `def` (`all`, whose cell they keep) with
+/// each value argument evaluated on `v`, the value the arguments read: a number or text written
+/// in its place, another value given (`Slot::Given`) by the run's variables returned; `None`
+/// where every one is a value already.
+fn evaluated(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Args, v: &Value) -> Result<Option<(Args, Option<Rc<Lex>>)>, Error> {
     let ty = |i: usize| params.get(i).or_else(|| params.last().filter(|p| p.rep == super::types::Rep::Many)).map(|p| &p.ty).filter(|t| !matches!(t, Ty::Fn(..) | Ty::Any));
-    let done = |i: usize, a: &Pipe| match a {
-        Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(Slot::Given(_)) => true,
-        Pipe::Var(Slot::Global(_)) => globals_kept && all.cell.wrap(i) == Feed::Whole,
-        _ => false,
-    };
-    if args.iter().enumerate().all(|(i, a)| done(i, a) || ty(i).is_none()) {
+    let done = |a: &Pipe| matches!(a, Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(Slot::Given(_)));
+    if args.iter().enumerate().all(|(i, a)| done(a) || ty(i).is_none()) {
         return Ok(None);
     }
     let base = env.lex.borrow().given.len();
@@ -1273,7 +1267,7 @@ fn evaluated(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Arg
     let mut out = Vec::with_capacity(args.len());
     for (i, a) in args.iter().enumerate() {
         out.push(match ty(i) {
-            Some(t) if !done(i, a) => match wrapped(all.cell.wrap(i), env.arg_value(a, t, v)?) {
+            Some(t) if !done(a) => match wrapped(all.cell.wrap(i), env.arg_value(a, t, v)?) {
                 Value::Num(n) => Pipe::Num(n),
                 Value::Text(t) => Pipe::Text(t),
                 v => {
@@ -1294,18 +1288,9 @@ fn evaluated(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Arg
     Ok(Some((Args::with_cell(out, all.cell), lex)))
 }
 
-/// The arguments before the last one written (at `k`) of a call of the built-in `b`, read here
-/// unless its implementation reads them itself.
-fn builtin_args(env: &Env, b: &Builtin, k: usize, args: &Args, v: &Value) -> Result<(Args, Option<Rc<Lex>>), Error> {
-    match b.imp {
-        Impl::Reads(_) => Ok((Args::with_cell(args[..k].to_vec(), args.cell), None)),
-        _ => read_here(env, &b.sig.params, &args[..k], args, v, b.runs_nothing()),
-    }
-}
-
 /// `evaluated`, the arguments as they are where none needs it.
-fn read_here(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Args, v: &Value, globals_kept: bool) -> Result<(Args, Option<Rc<Lex>>), Error> {
-    Ok(evaluated(env, params, args, all, v, globals_kept)?.unwrap_or_else(|| (Args::with_cell(args.to_vec(), all.cell), None)))
+fn read_here(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Args, v: &Value) -> Result<(Args, Option<Rc<Lex>>), Error> {
+    Ok(evaluated(env, params, args, all, v)?.unwrap_or_else(|| (Args::with_cell(args.to_vec(), all.cell), None)))
 }
 
 /// The closure of `body` written in the run `lex`: the values of the local variables it reads
@@ -1371,22 +1356,221 @@ fn apply(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error>
 /// arguments evaluated first.
 #[inline]
 fn call(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error> {
-    if !b.values && !(b.reads && matches!(args.cell.feed(), Feed::Single | Feed::SingleOpt)) {
-        return call_on(b, args, input, env);
+    with_values(env, b, args, args.len(), None, input, |vs, input| call_on(b, args, vs, input, env))?
+}
+
+#[inline]
+fn call_on(b: &Builtin, args: &Args, vals: &[Value], input: In, env: &Env) -> Result<Value, Error> {
+    match &b.imp {
+        Impl::Native(f) => f(args, vals, input, env),
+        Impl::Operator(_) => unreachable!("{} is evaluated by Env::value", b.name),
+        Impl::Missing => unreachable!("{} is not implemented", b.name),
     }
-    let x = args_input(args, input.get());
-    match evaluated(env, &b.sig.params, args, args, &x, b.runs_nothing())? {
-        Some((own, lex)) => env.within_given(lex, || call_on(b, &own, input, env)),
-        None => call_on(b, args, input, env),
+}
+
+/// `f` on the values of the arguments `args[..n]` of a call of `b`, each made the value its
+/// parameter takes, up to the last it evaluates (`Builtin::is_value`), none in the places of
+/// the others; and on `input`. The arguments read `x`, else the value the call's input gives
+/// them (`args_input`).
+#[inline]
+pub(crate) fn with_values<'i, R>(env: &Env, b: &Builtin, args: &Args, n: usize, x: Option<&Value>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
+    match b.values_end(n) {
+        0 => Ok(f(&[], input)),
+        m => match Kept::of(env, b, args, m) {
+            Some(k) => k.with(env, b, args, m, x, input, f),
+            None => values_of(env, b, args, m, x, None, input, f),
+        },
+    }
+}
+
+/// `with_values` for all the arguments of the call `args` of `b`, with the values `kept`
+/// keeps for it (`Kept::new`).
+pub(crate) fn with_kept_values<'i, R>(env: &Env, b: &Builtin, args: &Args, kept: &Kept, x: Option<&Value>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
+    match b.values_end(args.len()) {
+        0 => Ok(f(&[], input)),
+        m => kept.with(env, b, args, m, x, input, f),
     }
 }
 
 #[inline]
-fn call_on(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error> {
-    match &b.imp {
-        Impl::Native(f) | Impl::Reads(f) => f(args, input, env),
-        Impl::Operator(_) => unreachable!("{} is evaluated by Env::value", b.name),
-        Impl::Missing => unreachable!("{} is not implemented", b.name),
+#[allow(clippy::too_many_arguments)]
+fn values_of<'i, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, kept: Option<&Kept>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
+    match m {
+        ..=4 => values_in::<4, R>(env, b, args, m, x, kept, input, f),
+        m => more_values(env, b, args, m, x, kept, input, f),
+    }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn more_values<'i, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, kept: Option<&Kept>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
+    match m {
+        ..=8 => values_in::<8, R>(env, b, args, m, x, kept, input, f),
+        ..=16 => values_in::<16, R>(env, b, args, m, x, kept, input, f),
+        ..=24 => values_in::<24, R>(env, b, args, m, x, kept, input, f),
+        _ => {
+            let mut vs = vec![Value::None; m];
+            fill(env, b, args, x, kept, &input, &mut vs)?;
+            Ok(f(&vs, input))
+        }
+    }
+}
+
+/// `with_values` with room for `N` values on the stack.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn values_in<'i, const N: usize, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, kept: Option<&Kept>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
+    let mut vs: [Value; N] = std::array::from_fn(|_| Value::None);
+    fill(env, b, args, x, kept, &input, &mut vs[..m])?;
+    Ok(f(&vs[..m], input))
+}
+
+/// Evaluates into `vs` the arguments of `args` in its places that `b` evaluates, on `x` or
+/// else on what `input` gives them; those `kept` keeps for the values the global variables
+/// have now are taken from it, and it keeps those it may.
+fn fill(env: &Env, b: &Builtin, args: &Args, x: Option<&Value>, kept: Option<&Kept>, input: &In, vs: &mut [Value]) -> Result<(), Error> {
+    let x = match x {
+        Some(x) => std::borrow::Cow::Borrowed(x),
+        None => args_input(args, input.get()),
+    };
+    for (i, (v, a)) in vs.iter_mut().zip(args.iter()).enumerate() {
+        if !b.is_value(i) {
+            continue;
+        }
+        let keep = kept.filter(|k| k.reusable >> i.min(31) & 1 != 0);
+        if let Some(got) = keep.and_then(|k| k.get(i)) {
+            *v = got;
+            continue;
+        }
+        let at = super::vars::version();
+        let got = match a {
+            Pipe::Var(Slot::Global(g)) => super::vars::value(*g),
+            a => env.arg_value(a, &b.sig.param(i).expect("a parameter").ty, &x)?,
+        };
+        *v = wrapped(args.cell.wrap(i), got);
+        if let Some(k) = keep.filter(|_| failed().is_none()) {
+            k.put(i, at, v);
+        }
+    }
+    failed().map_or(Ok(()), Err)
+}
+
+/// The values of the arguments of one call kept for its later evaluations: of those that are
+/// pure and read no variable but global ones (`check::reusable`), with the `vars::version` they
+/// were evaluated at. Taking one again while no global variable changed cannot be told from
+/// evaluating it again: a pure argument gives the same value on the same values of the
+/// variables it reads and does nothing else.
+pub(crate) struct Kept {
+    /// The positions of the arguments whose values it keeps, by bit.
+    reusable: u32,
+    /// It keeps every value the call evaluates, as one list (`every`).
+    all: bool,
+    values: RefCell<Vec<Option<(u64, Value)>>>,
+    every: RefCell<Option<(u64, Rc<[Value]>)>>,
+}
+
+/// The calls whose values are kept (`Kept`) while a program runs, by the address of their
+/// arguments, with the arguments, which keep that address theirs; and the program, whose
+/// definitions they were judged by.
+struct Store {
+    passes: *const Compiled,
+    calls: host::FastMap<*const Pipe, (Args, Rc<Kept>)>,
+}
+
+/// The calls a store keeps at most; past that it starts again.
+const STORE_CALLS: usize = 4096;
+
+thread_local! {
+    static STORE: RefCell<Option<Store>> = const { RefCell::new(None) };
+}
+
+/// `f` as a run of the program `passes`: the values of the pure arguments of the calls it makes
+/// are kept (`Kept`) until it ends; a run it starts keeps none.
+pub(crate) fn keeping<R>(passes: &Compiled, f: impl FnOnce() -> R) -> R {
+    struct End(bool);
+    impl Drop for End {
+        fn drop(&mut self) {
+            if self.0 {
+                STORE.with_borrow_mut(|s| *s = None);
+            }
+        }
+    }
+    let _end = End(STORE.with_borrow_mut(|s| match s {
+        Some(_) => false,
+        None => {
+            *s = Some(Store { passes, calls: Default::default() });
+            true
+        }
+    }));
+    f()
+}
+
+impl Kept {
+    /// The values kept for the call `args` of `b` whose first `m` arguments it evaluates.
+    pub(crate) fn new(env: &Env, b: &Builtin, args: &Args, m: usize) -> Kept {
+        let ok = |(i, a): &(usize, &Pipe)| b.is_value(*i) && super::check::reusable(a, &env.passes.defs);
+        let reusable = args.iter().take(m.min(32)).enumerate().filter(ok).fold(0, |s, (i, _)| s | 1 << i);
+        let all = m <= 32 && (0..m).all(|i| !b.is_value(i) || reusable >> i & 1 != 0);
+        Kept { reusable, all, values: RefCell::new(Vec::new()), every: RefCell::new(None) }
+    }
+
+    /// The values kept for the call `args` of `b` in the run of the program under way; none
+    /// outside one, in a run it starts, or where every argument is quick to evaluate.
+    fn of(env: &Env, b: &Builtin, args: &Args, m: usize) -> Option<Rc<Kept>> {
+        let quick = |a: &Pipe| matches!(a, Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(_));
+        if args.iter().take(m).enumerate().all(|(i, a)| !b.is_value(i) || quick(a)) {
+            return None;
+        }
+        STORE.with_borrow_mut(|s| {
+            let s = s.as_mut().filter(|s| std::ptr::eq(s.passes, env.passes))?;
+            if let Some((_, k)) = s.calls.get(&args.as_ptr()) {
+                return Some(k.clone());
+            }
+            if s.calls.len() >= STORE_CALLS {
+                s.calls.clear();
+            }
+            let k = Rc::new(Kept::new(env, b, args, m));
+            s.calls.insert(args.as_ptr(), (args.clone(), k.clone()));
+            Some(k)
+        })
+    }
+
+    /// `f` on the values of the first `m` arguments of the call `args` of `b`, those it keeps
+    /// for the values the global variables have now taken again.
+    #[allow(clippy::too_many_arguments)]
+    fn with<'i, R>(&self, env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
+        if !self.all {
+            return values_of(env, b, args, m, x, Some(self), input, f);
+        }
+        let at = super::vars::version();
+        let hit = match &*self.every.borrow() {
+            Some((v, vs)) if *v == at && vs.len() == m => Some(vs.clone()),
+            _ => None,
+        };
+        if let Some(vs) = hit {
+            return Ok(f(&vs, input));
+        }
+        let mut vs = vec![Value::None; m];
+        fill(env, b, args, x, None, &input, &mut vs)?;
+        let vs: Rc<[Value]> = vs.into();
+        *self.every.borrow_mut() = Some((at, vs.clone()));
+        Ok(f(&vs, input))
+    }
+
+    /// The value kept at `i`, if evaluated at the values the global variables have now.
+    fn get(&self, i: usize) -> Option<Value> {
+        match self.values.borrow().get(i) {
+            Some(Some((at, v))) if *at == super::vars::version() => Some(v.clone()),
+            _ => None,
+        }
+    }
+
+    fn put(&self, i: usize, at: u64, v: &Value) {
+        let mut vs = self.values.borrow_mut();
+        if vs.len() <= i {
+            vs.resize(i + 1, None);
+        }
+        vs[i] = Some((at, v.clone()));
     }
 }
 

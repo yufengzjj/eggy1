@@ -217,6 +217,15 @@ thread_local! {
     static GLOBAL_VALS: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The scopes under way, innermost last: each variable bound there and its value outside.
     static FRAMES: std::cell::RefCell<Vec<Vec<(usize, Value)>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// How many times a global variable was given a value (`version`).
+    static VERSION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// A number that changes whenever a global variable is given a value (an assignment, a binding,
+/// a scope putting one back, the Rust code setting one): every global variable has the same
+/// value while it is the same.
+pub(crate) fn version() -> u64 {
+    VERSION.with(|v| v.get())
 }
 
 /// The value of variable `i`, which holds a number; `inf` where it holds none.
@@ -246,6 +255,7 @@ pub fn set(i: usize, v: u64) {
 
 /// `set` for a value of any type; those the Rust code reads hold numbers.
 pub fn set_value(i: usize, v: Value) {
+    VERSION.with(|n| n.set(n.get() + 1));
     if i >= RUST_VARS {
         GLOBAL_VALS.with(|g| {
             let mut g = g.borrow_mut();

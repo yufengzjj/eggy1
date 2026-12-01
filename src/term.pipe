@@ -2,31 +2,31 @@
 # registers and every program opens.
 
 # The node count; (size (main r)) of the first element of the list variable r.
-(extern (size t:term) num)
+(extern @pure (size t:term) num)
 
 # The number of variables.
-(extern (vars t:term) num)
+(extern @pure (vars t:term) num)
 
 # The depth of the tree.
-(extern (depth t:term) num)
+(extern @pure (depth t:term) num)
 
 # The number of products.
-(extern (mul t:term) num)
+(extern @pure (mul t:term) num)
 
 # The number of bitwise operations with a constant operand.
-(extern (bitconst t:term) num)
+(extern @pure (bitconst t:term) num)
 
 # The number of arithmetic operations under a bitwise one.
-(extern (arith_in_bit t:term) num)
+(extern @pure (arith_in_bit t:term) num)
 
 # The number of shifts.
-(extern (shift t:term) num)
+(extern @pure (shift t:term) num)
 
 # The number of divisions.
-(extern (div t:term) num)
+(extern @pure (div t:term) num)
 
 # The expression s, infix or an egglog term, read in the type num_type.
-(extern (parse s:text) term)
+(extern @pure (parse s:text) term)
 
 # The term as infix, its constants written as the type num_type prints them.
-(extern (show t:term) text)
+(extern @pure (show t:term) text)

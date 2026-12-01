@@ -661,3 +661,75 @@ fn uses_input(p: &Pipe) -> bool {
         _ => true,
     }
 }
+
+/// Whether evaluating `e` gives the same value wherever the variables have the same values,
+/// and does nothing else: literals, reads of value variables and parameters (not of the
+/// deadline, which the clock moves; a parameter's argument is judged at the call), tuples,
+/// operators, calls of `@pure` built-ins and of functions not `@timed` whose bodies are pure,
+/// all on pure arguments. A late-bound function is judged by its definition in `defs`.
+pub(crate) fn pure(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
+    pure_in(e, defs, &mut Vec::new())
+}
+
+fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*const super::defs::Def>) -> bool {
+    let all = |ps: &[Pipe], seen: &mut Vec<_>| ps.iter().all(|q| pure_in(q, defs, seen));
+    match e {
+        Pipe::Num(_) | Pipe::Text(_) | Pipe::Name(_) => true,
+        Pipe::Var(Slot::Global(i)) => super::vars::kind(*i) != super::vars::VarKind::Deadline,
+        Pipe::Var(Slot::Local(_, Holds::Value) | Slot::Param(..)) => true,
+        Pipe::Var(_) => false,
+        Pipe::Tuple(ps) => ps.iter().all(|(q, _)| pure_in(q, defs, seen)),
+        Pipe::Index(q, _) | Pipe::FnValue(q) => pure_in(q, defs, seen),
+        Pipe::Seq(ps) => all(ps, seen),
+        Pipe::App(Fun::Op(..), args) => all(args, seen),
+        Pipe::App(Fun::Builtin(b), args) => b.sig.pure && all(args, seen),
+        Pipe::App(Fun::Def(c), args) => {
+            let d = c.latest_def(defs);
+            if d.timed() || !all(args, seen) {
+                return false;
+            }
+            if seen.contains(&std::sync::Arc::as_ptr(d)) {
+                return true;
+            }
+            seen.push(std::sync::Arc::as_ptr(d));
+            match d.inline {
+                true => pure_in(&c.own, defs, seen),
+                false => pure_in(d.value.as_ref().unwrap_or(&d.body), defs, seen),
+            }
+        }
+        Pipe::Apply(a) => match &a.head {
+            super::ast::Head::Call { call, .. } => pure_in(call, defs, seen),
+            super::ast::Head::Value(..) => false,
+        },
+        Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_some_and(|q| pure_in(q, defs, seen)),
+        Pipe::Bind(..) | Pipe::Unpack(..) => false,
+    }
+}
+
+/// Whether the value of the argument `e` of a call may be kept for later evaluations of the
+/// call (`eval::Kept`): pure, reading neither the call's input nor any variable but global ones.
+pub(crate) fn reusable(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
+    !uses_input(e) && !reads_run(e, false) && pure(e, defs)
+}
+
+/// Whether `e` reads a local variable, a parameter (outside the body of an `@inline` call, where
+/// `params` they are its arguments, read on their own) or an argument given, which belong to the
+/// run it is evaluated in.
+fn reads_run(e: &Pipe, params: bool) -> bool {
+    let any = |ps: &[Pipe]| ps.iter().any(|q| reads_run(q, params));
+    match e {
+        Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(Slot::Global(_)) => false,
+        Pipe::Var(Slot::Param(..)) => !params,
+        Pipe::Var(_) | Pipe::Name(_) => true,
+        Pipe::Tuple(ps) => ps.iter().any(|(q, _)| reads_run(q, params)),
+        Pipe::Index(q, _) | Pipe::FnValue(q) | Pipe::Bind(_, q) | Pipe::Unpack(_, q) => reads_run(q, params),
+        Pipe::Seq(ps) => any(ps),
+        Pipe::App(Fun::Def(c), args) => any(args) || c.def.inline && reads_run(&c.own, true),
+        Pipe::App(_, args) => any(args),
+        Pipe::Apply(a) => match &a.head {
+            super::ast::Head::Call { call, .. } => reads_run(call, params),
+            super::ast::Head::Value(..) => true,
+        },
+        Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_none_or(|q| reads_run(q, params)),
+    }
+}

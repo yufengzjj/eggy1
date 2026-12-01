@@ -51,7 +51,7 @@ fn shown(v: &Value) -> String {
     match v {
         Value::Num(u64::MAX) => "inf".into(),
         Value::Num(n) => n.to_string(),
-        Value::Text(t) => t.clone(),
+        Value::Text(t) => t.to_string(),
         Value::List(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
         Value::Fn(c) => c.ty().map_or_else(|| "function".into(), |t| t.to_string()),
         Value::Foreign(o) => o.get::<eggy1::cand::Cand>().map_or_else(|| o.show(), |c| c.term().to_string()),

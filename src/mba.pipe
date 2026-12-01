@@ -343,7 +343,7 @@ minimal_max_size_8bit = 5
 # The variables the passes inside `rewrite` and `relate` read that a pipeline changes within a
 # scope: a memoized result is reused where those it read have the same values. The passes know
 # them by their position here.
-(def (memo_key) (semi_leaves, use_clustered, use_wide_blocks, relate_leaves, relate_parts))
+(def @inline (memo_key) (semi_leaves, use_clustered, use_wide_blocks, relate_leaves, relate_parts))
 
 # The switches of the sources of `semi_linear`'s forms, in the order the Rust code reads them.
 (def (semi_switches) (use_semi_grouped, use_semi_peel_grouped, use_semi_shapes, use_semi_pairs, use_semi_peel_shapes, use_semi_split, use_semi_scaled, use_semi_bit_split, use_semi_short_consts))
@@ -734,13 +734,13 @@ minimal_max_size_8bit = 5
 (extern @timed (polish_factor t:term) term)
 
 # A shift, division or mulhi.
-(extern (opaque t:term) num)
+(extern @pure (opaque t:term) num)
 
 # Some element is proved minimal (the proofs limited by lim).
 (extern (minimal lim:minimal_lims g:[term]) num)
 
 # Arithmetic or a constant directly under a bitwise operation.
-(extern (mixed t:term) num)
+(extern @pure (mixed t:term) num)
 
 # A product selected by one bit: a factor that is 0 or 2^k.
 (extern (selects lim:lowbits_lims t:term) num)
@@ -758,43 +758,43 @@ minimal_max_size_8bit = 5
 (extern (const_bitwise t:term) num)
 
 # The limits of the T-function proofs (`tfunc`, `lowbits`).
-(extern (new_proof_lims tfunc_max_carries:num tfunc_max_states:num tfunc_max_factor:num) proof_lims)
+(extern @pure (new_proof_lims tfunc_max_carries:num tfunc_max_states:num tfunc_max_factor:num) proof_lims)
 
 # The limits of `tfunc`, `tfunc_whole` and `replaceable`.
-(extern (new_tfunc_lims tfunc_max_vars:num tfunc_max_size:num tfunc_points:num tfunc_max_try:num proof:proof_lims) tfunc_lims)
+(extern @pure (new_tfunc_lims tfunc_max_vars:num tfunc_max_size:num tfunc_points:num tfunc_max_try:num proof:proof_lims) tfunc_lims)
 
 # The limits of `lowbits` and the passes that follow known bits.
-(extern (new_lowbits_lims lowbits_max_bits:num lowbits_max_context_bits:num lowbits_narrow_context_bits:num lowbits_max_try:num lowbits_max_values:num lowbits_max_product_bits:num lowbits_budget:num lowbits_wide_budget:num lowbits_max_low_rebuild:num lowbits_refine_bits:num lowbits_max_refine_bits:num lowbits_refine_budget:num lowbits_max_factor_terms:num proof:proof_lims) lowbits_lims)
+(extern @pure (new_lowbits_lims lowbits_max_bits:num lowbits_max_context_bits:num lowbits_narrow_context_bits:num lowbits_max_try:num lowbits_max_values:num lowbits_max_product_bits:num lowbits_budget:num lowbits_wide_budget:num lowbits_max_low_rebuild:num lowbits_refine_bits:num lowbits_max_refine_bits:num lowbits_refine_budget:num lowbits_max_factor_terms:num proof:proof_lims) lowbits_lims)
 
 # The limits of `split_bits`.
-(extern (new_split_lims splits:num split_depth:num split_runs:num split_max_unknown_bits:num lowbits:lowbits_lims) split_lims)
+(extern @pure (new_split_lims splits:num split_depth:num split_runs:num split_max_unknown_bits:num lowbits:lowbits_lims) split_lims)
 
 # The limits of the search of the shortest bitwise expressions (`decompose`).
-(extern (new_dec_lims decompose_max_vars:num decompose_min_free_size:num decompose_max_free_classes:num decompose_fill_max_vars:num decompose_xor_max_shared:num) dec_lims)
+(extern @pure (new_dec_lims decompose_max_vars:num decompose_min_free_size:num decompose_max_free_classes:num decompose_fill_max_vars:num decompose_xor_max_shared:num) dec_lims)
 
 # The sizes of the linear regions rebuilt and evaluated whole, and the results the memos of their rebuilds keep.
-(extern (new_region_lims max_leaves:num max_wide_leaves:num used_leaves_budget:num memo_contexts:num) region_lims)
+(extern @pure (new_region_lims max_leaves:num max_wide_leaves:num used_leaves_budget:num memo_contexts:num) region_lims)
 
 # The limits of the rebuilds of a linear region from its values.
-(extern (new_linear_lims common_multiple_min:num common_multiple_tries:num overlap_max_values:num overlap_max_choices:num overlap_max_terms:num related_rebuilds:num related_leaves_max_arith:num region:region_lims dec:dec_lims) linear_lims)
+(extern @pure (new_linear_lims common_multiple_min:num common_multiple_tries:num overlap_max_values:num overlap_max_choices:num overlap_max_terms:num related_rebuilds:num related_leaves_max_arith:num region:region_lims dec:dec_lims) linear_lims)
 
 # The limits of `semi_linear`.
-(extern (new_semi_lims bit_splits:num semi_split_max_combos:num semi_half_flips:num semi_max_merges:num semi_max_code_groups:num shapes_max_size:num pairs_max_groups:num pairs_budget:num pairs_max_size:num pairs_max_scales:num pairs_max_carries:num linear:linear_lims) semi_lims)
+(extern @pure (new_semi_lims bit_splits:num semi_split_max_combos:num semi_half_flips:num semi_max_merges:num semi_max_code_groups:num shapes_max_size:num pairs_max_groups:num pairs_budget:num pairs_max_size:num pairs_max_scales:num pairs_max_carries:num linear:linear_lims) semi_lims)
 
 # The limits of the block rebuilds, `small_blocks` and `wide_blocks`.
-(extern (new_block_lims block_leaves:num block_combos:num block_max_block:num block_descent_rounds:num block_spread_points:num wide_blocks_max_term_leaves:num wide_blocks_max_block:num wide_blocks_steps:num wide_blocks_max_tables:num wide_blocks_max_wide_tables:num wide_blocks_max_functions:num wide_blocks_cache_size:num wide_blocks_descent_rounds:num wide_blocks_min_ratio:num region:region_lims dec:dec_lims) block_lims)
+(extern @pure (new_block_lims block_leaves:num block_combos:num block_max_block:num block_descent_rounds:num block_spread_points:num wide_blocks_max_term_leaves:num wide_blocks_max_block:num wide_blocks_steps:num wide_blocks_max_tables:num wide_blocks_max_wide_tables:num wide_blocks_max_functions:num wide_blocks_cache_size:num wide_blocks_descent_rounds:num wide_blocks_min_ratio:num region:region_lims dec:dec_lims) block_lims)
 
 # The limits of `clustered`, `cluster_regions` and `peel`.
-(extern (new_wide_lims cluster_depth:num peel_min_size:num peel_spread_points:num region:region_lims) wide_lims)
+(extern @pure (new_wide_lims cluster_depth:num peel_min_size:num peel_spread_points:num region:region_lims) wide_lims)
 
 # The limits of `poly_mba`.
-(extern (new_poly_lims poly_max_monos:num poly_monos_per_node:num poly_factor_tries:num poly_max_factor_monos:num poly_max_factor_vars:num poly_max_pivots:num poly_max_roots:num poly_max_factor_steps:num poly_max_solutions:num poly_max_shifted:num poly_max_shifted_monos:num poly_shifted_rest_ratio:num poly_max_atoms:num poly_max_masked_monos:num poly_masked_monos_ratio:num poly_max_masked_size:num poly_builds:num poly_branch_monos:num region:region_lims) poly_lims)
+(extern @pure (new_poly_lims poly_max_monos:num poly_monos_per_node:num poly_factor_tries:num poly_max_factor_monos:num poly_max_factor_vars:num poly_max_pivots:num poly_max_roots:num poly_max_factor_steps:num poly_max_solutions:num poly_max_shifted:num poly_max_shifted_monos:num poly_shifted_rest_ratio:num poly_max_atoms:num poly_max_masked_monos:num poly_masked_monos_ratio:num poly_max_masked_size:num poly_builds:num poly_branch_monos:num region:region_lims) poly_lims)
 
 # The limits of `relate` and `unify_operands`.
-(extern (new_relate_lims related:num relate_max_written_out:num relate_max_free_product:num relate_max_parts:num relate_wide_max_percent:num unify_operands_max_leaves:num region:region_lims poly:poly_lims) relate_lims)
+(extern @pure (new_relate_lims related:num relate_max_written_out:num relate_max_free_product:num relate_max_parts:num relate_wide_max_percent:num unify_operands_max_leaves:num region:region_lims poly:poly_lims) relate_lims)
 
 # The limits of the polish passes `join_constants`, `join_linear` and `shift_cases`.
-(extern (new_polish_lims join_constants_max_leaves:num join_constants_max_sets:num join_linear_max_groups:num join_linear_near_slack:num join_linear_near_moves:num join_linear_max_near_groups:num shift_cases_depth:num shift_cases_max_size:num shift_cases_amounts:num region:region_lims) polish_lims)
+(extern @pure (new_polish_lims join_constants_max_leaves:num join_constants_max_sets:num join_linear_max_groups:num join_linear_near_slack:num join_linear_near_moves:num join_linear_max_near_groups:num shift_cases_depth:num shift_cases_max_size:num shift_cases_amounts:num region:region_lims) polish_lims)
 
 # The limits of the minimality proofs.
-(extern (new_minimal_lims minimal_points:num minimal_lanes:num minimal_budget:num minimal_max_vars:num minimal_max_size_4bit:num minimal_max_size_8bit:num) minimal_lims)
+(extern @pure (new_minimal_lims minimal_points:num minimal_lanes:num minimal_budget:num minimal_max_vars:num minimal_max_size_4bit:num minimal_max_size_8bit:num) minimal_lims)

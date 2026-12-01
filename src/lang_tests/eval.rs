@@ -131,10 +131,10 @@ fn restarts_less_one_counts_the_later_rounds() {
     let count = &args[0];
     let rounds = |m: usize| {
         let cli = crate::Cli { max_restarts: m, ..Default::default() };
-        crate::lang::run::within(&crate::cli::parse(&cli, None).unwrap().0, || env.times(&count, &Value::List(vec![input()])))
+        crate::lang::run::within(&crate::cli::parse(&cli, None).unwrap().0, || env.value(count, &Value::List(vec![input()])))
     };
     for m in [0, 1, 2, 5] {
-        assert_eq!(rounds(m), m.max(1) - 1, "-m {m}: the later rounds, as when restarts read as -m less 1");
+        assert_eq!(rounds(m), (m.max(1) - 1) as u64, "-m {m}: the later rounds, as when restarts read as -m less 1");
     }
 }
 
@@ -182,15 +182,6 @@ fn locals_and_function_values_read_back() {
 }
 
 #[test]
-fn none_as_a_count_is_no_limit() {
-    crate::passes::mba_names();
-    let passes = Passes::default();
-    let env = Env::with(&passes, 32, None, false);
-    let Pipe::App(_, args) = crate::lang::elab::parse("(filter inf)").unwrap() else { unreachable!() };
-    crate::rust_vars::in_default_run(|| assert_eq!(env.times(&args[0], &Value::List(Vec::new())), usize::MAX));
-}
-
-#[test]
 fn time_limit_skips_only_timed_calls() {
     crate::passes::mba_names();
     let passes = Passes::default();
@@ -210,4 +201,22 @@ fn time_limit_skips_only_timed_calls() {
         step("time_limit = inf", input());
         assert_eq!(step("rewrite", input()), ["(Xor (Var \"x\") (Var \"y\"))"], "a clear lets the rest run");
     });
+}
+
+#[test]
+fn pure_arguments() {
+    crate::passes::mba_names();
+    let defs = &crate::passes::DEFAULT.0.compiled.defs;
+    let arg = |s: &str| match parse_default(&format!("(memo \"rewrite\" memo_key rewrites {s} rewrite)")) {
+        Pipe::App(_, args) => args[3].clone(),
+        p => panic!("{p:?}"),
+    };
+    for (s, pure) in [("region_lims", true), ("(new_region_lims max_leaves 2 3 (4 + clock))", false), ("(new_region_lims max_leaves 2 3 (time_limit - 1))", false)] {
+        assert_eq!(crate::lang::check::pure(&arg(s), defs), pure, "{s}");
+    }
+    let key = match parse_default("(memo \"rewrite\" memo_key rewrites region_lims rewrite)") {
+        Pipe::App(_, args) => args[1].clone(),
+        p => panic!("{p:?}"),
+    };
+    assert!(crate::lang::check::reusable(&key, defs));
 }

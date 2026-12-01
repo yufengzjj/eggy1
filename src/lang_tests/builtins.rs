@@ -9,9 +9,9 @@ fn declarations() {
     crate::passes::mba_names();
     let s = get("if").unwrap();
     assert_eq!(s.to_string(), "(if c:a->num p:a->b q:a->b x:a) b");
-    assert_eq!(get("same").unwrap().decl(), "(extern @eq (same r:a? x:a) num)");
+    assert_eq!(get("same").unwrap().decl(), "(extern @eq @pure (same r:a? x:a) num)");
     assert_eq!(get("first").unwrap().decl(), "(extern @eq @timed (first p:[a]->[a]... l:[a]) [a])");
-    assert_eq!(get("union").unwrap().decl(), "(extern (union p:[a]->[b]... l:[a]) [b])");
+    assert_eq!(get("union").unwrap().decl(), "(extern @pure (union p:[a]->[b]... l:[a]) [b])");
     assert_eq!(s.arity(), "4 arguments; | gives the last");
     assert_eq!(get("best").unwrap().arity(), "3 or more arguments; | gives the last");
     assert_eq!(get("retry").unwrap().arity(), "4 arguments; | gives the last");
@@ -33,6 +33,8 @@ fn declarations() {
     let sigs = parse(ok, "").unwrap();
     assert_eq!(sigs[1].doc, "The second describes it.");
     assert_eq!(sigs[1].decl(), "(extern @timed (y n:text t:term) term?)");
+    let pure = parse("# Pure.\n(extern @pure @eq (z l:[a]) [a])", "").unwrap();
+    assert_eq!(pure[0].decl(), "(extern @eq @pure (z l:[a]) [a])");
     let tuples = parse("# A tuple.\n(extern (z lims:(num, (num, [term]->[term])) g:[term]) ([term], num))", "").unwrap();
     assert_eq!(tuples[0].decl(), "(extern (z lims:(num, (num, [term]->[term])) g:[term]) ([term], num))");
     for (bad, msg) in [
@@ -43,7 +45,9 @@ fn declarations() {
         ("# a\n(extern @eq (x g:[term]) [term])", "@eq is for a declaration with type variables"),
         ("# a\n(extern (x g:[a]) a??)", "a?? is written a?"),
         ("# a\n(extern (x n:int g:[term]) [term])", "unknown type int"),
-        ("# a\n(extern @pure (x g:[term]) [term])", "unknown attribute @pure; known: @eq @timed"),
+        ("# a\n(extern @pure @timed (x g:[term]) [term])", "a @timed call depends on the clock, so it is not @pure"),
+        ("# a\n(extern @pure (+ a:num b:num) num)", "an operator takes"),
+        ("# a\n(extern @kept (x g:[term]) [term])", "unknown attribute @kept; known: @eq @pure @timed"),
         ("# a\n(extern @uncounted (x g:[term]) [term])", "unknown attribute @uncounted"),
         ("# a\n(extern @switch (x g:[term]) [term])", "unknown attribute @switch"),
         ("# a\n(extern (x g:[term]) [term]", "unclosed"),
@@ -92,7 +96,7 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
     for b in BUILTINS.iter() {
         let runs_as_declared = match &b.imp {
             Impl::Missing => false,
-            Impl::Native(_) | Impl::Reads(_) => !b.sig.is_op(),
+            Impl::Native(_) => !b.sig.is_op(),
             Impl::Operator(o) => {
                 let reps: Vec<Rep> = b.sig.params.iter().map(|p| p.rep).collect();
                 let arity: &[Rep] = match o {

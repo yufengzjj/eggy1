@@ -6,8 +6,7 @@
 
 use crate::lang::Value;
 use crate::lang::builtins::Impl;
-use crate::lang::eval::Env;
-use crate::lang::types::{Sig, Ty};
+use crate::lang::types::Sig;
 use crate::lang::value::{Foreign, Obj};
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
@@ -143,13 +142,13 @@ macro_rules! lims {
 
         /// The constructor `new_NAME` as a function of its fields `vs`, in order. A call with
         /// the fields of the thread's last call gives back its value.
-        pub(crate) fn maker(name: &str) -> Option<fn(&mut dyn Iterator<Item = Value>) -> Value> {
+        fn maker(name: &str) -> Option<fn(&mut dyn Iterator<Item = &Value>) -> Value> {
             $(if name == concat!("new_", $name) {
-                fn make(vs: &mut dyn Iterator<Item = Value>) -> Value {
+                fn make(vs: &mut dyn Iterator<Item = &Value>) -> Value {
                     thread_local! {
                         static LAST: RefCell<Option<($ty, Value)>> = const { RefCell::new(None) };
                     }
-                    $(let $field = <$ft as Field>::read(&vs.next().expect(stringify!($field)));)*
+                    $(let $field = <$ft as Field>::read(vs.next().expect(stringify!($field)));)*
                     LAST.with_borrow_mut(|l| match l {
                         Some((o, v)) if true $(&& Field::same(&o.$field, &$field))* => v.clone(),
                         _ => {
@@ -167,21 +166,11 @@ macro_rules! lims {
     };
 }
 
-/// The built-in `new_NAME` declared `sig`.
+/// The built-in `new_NAME` declared `sig`: its fields are the values of its arguments, then
+/// its input.
 pub(crate) fn constructor(sig: &'static Sig) -> Option<Impl> {
     let make = maker(&sig.name)?;
-    Some(Impl::native(move |a, last, env| Ok(make(&mut arguments(sig, a, last.get(), env).into_iter()))))
-}
-
-/// The arguments of a call of the constructor declared `sig`: those written before the last,
-/// read by the types of their parameters, then `last`.
-fn arguments(sig: &Sig, a: &[crate::lang::ast::Pipe], last: &Value, env: &Env) -> Vec<Value> {
-    let mut vs: Vec<Value> = a.iter().enumerate().map(|(i, p)| match sig.param(i).map(|p| &p.ty) {
-        Some(Ty::Num) => Value::Num(env.value(p, last)),
-        _ => env.list_of(p, last),
-    }).collect();
-    vs.push(last.clone());
-    vs
+    Some(Impl::native(move |_, vs, last, _| Ok(make(&mut vs.iter().chain([last.get()])))))
 }
 
 lims! {

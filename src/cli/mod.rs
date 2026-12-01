@@ -170,7 +170,7 @@ fn shown(v: &crate::lang::Value, ty: &str) -> String {
     match v {
         Value::Num(u64::MAX) => "inf".into(),
         Value::Num(n) => n.to_string(),
-        Value::Text(t) => t.clone(),
+        Value::Text(t) => t.to_string(),
         Value::List(g) => format!("[{}]", g.iter().map(|c| shown(c, ty)).collect::<Vec<_>>().join(", ")),
         Value::Fn(c) => c.ty().map_or_else(|| "function".into(), |t| t.to_string()),
         Value::Foreign(o) => match o.get::<crate::cand::Cand>() {

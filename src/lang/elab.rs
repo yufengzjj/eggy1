@@ -591,7 +591,7 @@ impl<'a> Elab<'a> {
     /// a number, a text, a tuple, a list value, or a step.
     fn untyped_arg(&mut self, x: &Syn) -> Result<(Pipe, Ty), String> {
         Ok(match &x.node {
-            Node::Str(t) => (Pipe::Text(t.to_string()), Ty::Text),
+            Node::Str(t) => (Pipe::Text((*t).into()), Ty::Text),
             Node::Num(_) | Node::Not(_) | Node::Op(..) | Node::And(_) | Node::Or(_) => (self.expr(x)?, Ty::Num),
             Node::Tuple(_) => self.tuple_literal(x, Wanted::Nothing)?,
             Node::Name(n) if self.list_value(n) => {
@@ -873,7 +873,7 @@ impl<'a> Elab<'a> {
     /// The value `x` written out (`value_step`).
     pub(crate) fn value_of(&mut self, x: &Syn) -> Result<Pipe, String> {
         match &x.node {
-            Node::Str(t) => Ok(Pipe::Text(t.to_string())),
+            Node::Str(t) => Ok(Pipe::Text((*t).into())),
             Node::Name(n) if self.text_name(n) => self.text_value(x),
             _ => self.expr(x),
         }
@@ -1165,7 +1165,7 @@ impl<'a> Elab<'a> {
     /// call or pipeline, whose type the check gives.
     pub(crate) fn text_value(&mut self, x: &Syn) -> Result<Pipe, String> {
         match &x.node {
-            Node::Str(t) => return Ok(Pipe::Text(t.to_string())),
+            Node::Str(t) => return Ok(Pipe::Text((*t).into())),
             Node::Name(n) if let Some(i) = self.param(n) => {
                 match self.text_fn_name(n) {
                     true => self.count_param(n),

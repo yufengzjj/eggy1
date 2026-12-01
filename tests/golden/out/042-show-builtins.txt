@@ -7,33 +7,33 @@ eggy1 --show-builtins
 
 # --- module list (the language, which every program opens)
 # The elements c holds for, each taken alone.
-(extern (list.filter c:a->num l:[a]) [a])
+(extern @pure (list.filter c:a->num l:[a]) [a])
 # 1 when c holds for some element alone.
-(extern (list.any c:a->num l:[a]) num)
+(extern @pure (list.any c:a->num l:[a]) num)
 # 1 when the list is not empty and c holds for each element alone.
-(extern (list.all c:a->num l:[a]) num)
+(extern @pure (list.all c:a->num l:[a]) num)
 # The empty list, a value.
-(extern (list.empty) [a])
+(extern @pure (list.empty) [a])
 # The element at position i, from 0; none past the last or for i inf.
-(extern (list.index i:num l:[a]) a?)
+(extern @pure (list.index i:num l:[a]) a?)
 # The list without repeats, the first of each kept.
-(extern @eq (list.distinct l:[a]) [a])
+(extern @eq @pure (list.distinct l:[a]) [a])
 # defined by def:
 @inline (list.main l)
 
 # --- module pipe (the language, which every program opens)
 # The value unchanged.
-(extern (pipe.id x:a) a)
+(extern @pure (pipe.id x:a) a)
 # Every pipeline on the same input, their lists joined in order.
-(extern (pipe.union p:[a]->[b]... l:[a]) [b])
+(extern @pure (pipe.union p:[a]->[b]... l:[a]) [b])
 # The first result that is not empty and differs from the input, else the input.
 (extern @eq @timed (pipe.first p:[a]->[a]... l:[a]) [a])
 # p where c holds for the input, else q.
 (extern @timed (pipe.if c:a->num p:a->b q:a->b x:a) b)
 # 1 when the value is r, as in (same (main r) main); 0 when r is none.
-(extern @eq (pipe.same r:a? x:a) num)
+(extern @eq @pure (pipe.same r:a? x:a) num)
 # x where it has a value, else d, as in (else 0 (size main)).
-(extern (pipe.else d:a x:a?) a)
+(extern @pure (pipe.else d:a x:a?) a)
 # defined by def:
 (pipe.repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a]
 (pipe.repeat n:num p:[a]->[a] g:[a]) [a]
@@ -82,25 +82,25 @@ eggy1 --show-builtins
 
 # --- module term (the host's element type, which every program opens)
 # The node count; (size (main r)) of the first element of the list variable r.
-(extern (term.size t:term) num)
+(extern @pure (term.size t:term) num)
 # The number of variables.
-(extern (term.vars t:term) num)
+(extern @pure (term.vars t:term) num)
 # The depth of the tree.
-(extern (term.depth t:term) num)
+(extern @pure (term.depth t:term) num)
 # The number of products.
-(extern (term.mul t:term) num)
+(extern @pure (term.mul t:term) num)
 # The number of bitwise operations with a constant operand.
-(extern (term.bitconst t:term) num)
+(extern @pure (term.bitconst t:term) num)
 # The number of arithmetic operations under a bitwise one.
-(extern (term.arith_in_bit t:term) num)
+(extern @pure (term.arith_in_bit t:term) num)
 # The number of shifts.
-(extern (term.shift t:term) num)
+(extern @pure (term.shift t:term) num)
 # The number of divisions.
-(extern (term.div t:term) num)
+(extern @pure (term.div t:term) num)
 # The expression s, infix or an egglog term, read in the type num_type.
-(extern (term.parse s:text) term)
+(extern @pure (term.parse s:text) term)
 # The term as infix, its constants written as the type num_type prints them.
-(extern (term.show t:term) text)
+(extern @pure (term.show t:term) text)
 
 # --- module mba (the library of the simplification, which (import "mba") reads)
 # Every pipeline on the same input, then the k smallest of their elements, at least 1.
@@ -228,11 +228,11 @@ eggy1 --show-builtins
 # Terms of one coefficient summed under it.
 (extern @timed (mba.polish_factor t:term) term)
 # A shift, division or mulhi.
-(extern (mba.opaque t:term) num)
+(extern @pure (mba.opaque t:term) num)
 # Some element is proved minimal (the proofs limited by lim).
 (extern (mba.minimal lim:minimal_lims g:[term]) num)
 # Arithmetic or a constant directly under a bitwise operation.
-(extern (mba.mixed t:term) num)
+(extern @pure (mba.mixed t:term) num)
 # A product selected by one bit: a factor that is 0 or 2^k.
 (extern (mba.selects lim:lowbits_lims t:term) num)
 # The whole term has a smaller T-function form.
@@ -244,33 +244,33 @@ eggy1 --show-builtins
 # It has a bitwise operation with a constant operand.
 (extern (mba.const_bitwise t:term) num)
 # The limits of the T-function proofs (`tfunc`, `lowbits`).
-(extern (mba.new_proof_lims tfunc_max_carries:num tfunc_max_states:num tfunc_max_factor:num) proof_lims)
+(extern @pure (mba.new_proof_lims tfunc_max_carries:num tfunc_max_states:num tfunc_max_factor:num) proof_lims)
 # The limits of `tfunc`, `tfunc_whole` and `replaceable`.
-(extern (mba.new_tfunc_lims tfunc_max_vars:num tfunc_max_size:num tfunc_points:num tfunc_max_try:num proof:proof_lims) tfunc_lims)
+(extern @pure (mba.new_tfunc_lims tfunc_max_vars:num tfunc_max_size:num tfunc_points:num tfunc_max_try:num proof:proof_lims) tfunc_lims)
 # The limits of `lowbits` and the passes that follow known bits.
-(extern (mba.new_lowbits_lims lowbits_max_bits:num lowbits_max_context_bits:num lowbits_narrow_context_bits:num lowbits_max_try:num lowbits_max_values:num lowbits_max_product_bits:num lowbits_budget:num lowbits_wide_budget:num lowbits_max_low_rebuild:num lowbits_refine_bits:num lowbits_max_refine_bits:num lowbits_refine_budget:num lowbits_max_factor_terms:num proof:proof_lims) lowbits_lims)
+(extern @pure (mba.new_lowbits_lims lowbits_max_bits:num lowbits_max_context_bits:num lowbits_narrow_context_bits:num lowbits_max_try:num lowbits_max_values:num lowbits_max_product_bits:num lowbits_budget:num lowbits_wide_budget:num lowbits_max_low_rebuild:num lowbits_refine_bits:num lowbits_max_refine_bits:num lowbits_refine_budget:num lowbits_max_factor_terms:num proof:proof_lims) lowbits_lims)
 # The limits of `split_bits`.
-(extern (mba.new_split_lims splits:num split_depth:num split_runs:num split_max_unknown_bits:num lowbits:lowbits_lims) split_lims)
+(extern @pure (mba.new_split_lims splits:num split_depth:num split_runs:num split_max_unknown_bits:num lowbits:lowbits_lims) split_lims)
 # The limits of the search of the shortest bitwise expressions (`decompose`).
-(extern (mba.new_dec_lims decompose_max_vars:num decompose_min_free_size:num decompose_max_free_classes:num decompose_fill_max_vars:num decompose_xor_max_shared:num) dec_lims)
+(extern @pure (mba.new_dec_lims decompose_max_vars:num decompose_min_free_size:num decompose_max_free_classes:num decompose_fill_max_vars:num decompose_xor_max_shared:num) dec_lims)
 # The sizes of the linear regions rebuilt and evaluated whole, and the results the memos of their rebuilds keep.
-(extern (mba.new_region_lims max_leaves:num max_wide_leaves:num used_leaves_budget:num memo_contexts:num) region_lims)
+(extern @pure (mba.new_region_lims max_leaves:num max_wide_leaves:num used_leaves_budget:num memo_contexts:num) region_lims)
 # The limits of the rebuilds of a linear region from its values.
-(extern (mba.new_linear_lims common_multiple_min:num common_multiple_tries:num overlap_max_values:num overlap_max_choices:num overlap_max_terms:num related_rebuilds:num related_leaves_max_arith:num region:region_lims dec:dec_lims) linear_lims)
+(extern @pure (mba.new_linear_lims common_multiple_min:num common_multiple_tries:num overlap_max_values:num overlap_max_choices:num overlap_max_terms:num related_rebuilds:num related_leaves_max_arith:num region:region_lims dec:dec_lims) linear_lims)
 # The limits of `semi_linear`.
-(extern (mba.new_semi_lims bit_splits:num semi_split_max_combos:num semi_half_flips:num semi_max_merges:num semi_max_code_groups:num shapes_max_size:num pairs_max_groups:num pairs_budget:num pairs_max_size:num pairs_max_scales:num pairs_max_carries:num linear:linear_lims) semi_lims)
+(extern @pure (mba.new_semi_lims bit_splits:num semi_split_max_combos:num semi_half_flips:num semi_max_merges:num semi_max_code_groups:num shapes_max_size:num pairs_max_groups:num pairs_budget:num pairs_max_size:num pairs_max_scales:num pairs_max_carries:num linear:linear_lims) semi_lims)
 # The limits of the block rebuilds, `small_blocks` and `wide_blocks`.
-(extern (mba.new_block_lims block_leaves:num block_combos:num block_max_block:num block_descent_rounds:num block_spread_points:num wide_blocks_max_term_leaves:num wide_blocks_max_block:num wide_blocks_steps:num wide_blocks_max_tables:num wide_blocks_max_wide_tables:num wide_blocks_max_functions:num wide_blocks_cache_size:num wide_blocks_descent_rounds:num wide_blocks_min_ratio:num region:region_lims dec:dec_lims) block_lims)
+(extern @pure (mba.new_block_lims block_leaves:num block_combos:num block_max_block:num block_descent_rounds:num block_spread_points:num wide_blocks_max_term_leaves:num wide_blocks_max_block:num wide_blocks_steps:num wide_blocks_max_tables:num wide_blocks_max_wide_tables:num wide_blocks_max_functions:num wide_blocks_cache_size:num wide_blocks_descent_rounds:num wide_blocks_min_ratio:num region:region_lims dec:dec_lims) block_lims)
 # The limits of `clustered`, `cluster_regions` and `peel`.
-(extern (mba.new_wide_lims cluster_depth:num peel_min_size:num peel_spread_points:num region:region_lims) wide_lims)
+(extern @pure (mba.new_wide_lims cluster_depth:num peel_min_size:num peel_spread_points:num region:region_lims) wide_lims)
 # The limits of `poly_mba`.
-(extern (mba.new_poly_lims poly_max_monos:num poly_monos_per_node:num poly_factor_tries:num poly_max_factor_monos:num poly_max_factor_vars:num poly_max_pivots:num poly_max_roots:num poly_max_factor_steps:num poly_max_solutions:num poly_max_shifted:num poly_max_shifted_monos:num poly_shifted_rest_ratio:num poly_max_atoms:num poly_max_masked_monos:num poly_masked_monos_ratio:num poly_max_masked_size:num poly_builds:num poly_branch_monos:num region:region_lims) poly_lims)
+(extern @pure (mba.new_poly_lims poly_max_monos:num poly_monos_per_node:num poly_factor_tries:num poly_max_factor_monos:num poly_max_factor_vars:num poly_max_pivots:num poly_max_roots:num poly_max_factor_steps:num poly_max_solutions:num poly_max_shifted:num poly_max_shifted_monos:num poly_shifted_rest_ratio:num poly_max_atoms:num poly_max_masked_monos:num poly_masked_monos_ratio:num poly_max_masked_size:num poly_builds:num poly_branch_monos:num region:region_lims) poly_lims)
 # The limits of `relate` and `unify_operands`.
-(extern (mba.new_relate_lims related:num relate_max_written_out:num relate_max_free_product:num relate_max_parts:num relate_wide_max_percent:num unify_operands_max_leaves:num region:region_lims poly:poly_lims) relate_lims)
+(extern @pure (mba.new_relate_lims related:num relate_max_written_out:num relate_max_free_product:num relate_max_parts:num relate_wide_max_percent:num unify_operands_max_leaves:num region:region_lims poly:poly_lims) relate_lims)
 # The limits of the polish passes `join_constants`, `join_linear` and `shift_cases`.
-(extern (mba.new_polish_lims join_constants_max_leaves:num join_constants_max_sets:num join_linear_max_groups:num join_linear_near_slack:num join_linear_near_moves:num join_linear_max_near_groups:num shift_cases_depth:num shift_cases_max_size:num shift_cases_amounts:num region:region_lims) polish_lims)
+(extern @pure (mba.new_polish_lims join_constants_max_leaves:num join_constants_max_sets:num join_linear_max_groups:num join_linear_near_slack:num join_linear_near_moves:num join_linear_max_near_groups:num shift_cases_depth:num shift_cases_max_size:num shift_cases_amounts:num region:region_lims) polish_lims)
 # The limits of the minimality proofs.
-(extern (mba.new_minimal_lims minimal_points:num minimal_lanes:num minimal_budget:num minimal_max_vars:num minimal_max_size_4bit:num minimal_max_size_8bit:num) minimal_lims)
+(extern @pure (mba.new_minimal_lims minimal_points:num minimal_lanes:num minimal_budget:num minimal_max_vars:num minimal_max_size_4bit:num minimal_max_size_8bit:num) minimal_lims)
 # defined by def:
 @inline (mba.check_limits)
 @inline (mba.proof_lims)
@@ -301,7 +301,7 @@ eggy1 --show-builtins
 (mba.rounds rebuilt:[term]->[term] g:[term]) [term]
 (mba.pipeline g:[term]) [term]
 (mba.simplify g:[term]) [term]
-(mba.memo_key) (num, num, num, num, num)
+@inline (mba.memo_key)
 (mba.semi_switches) (num, num, num, num, num, num, num, num, num)
 @inline (mba.rebuild_main)
 @inline (mba.rebuild_plain)
