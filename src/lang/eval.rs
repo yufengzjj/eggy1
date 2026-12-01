@@ -1186,9 +1186,6 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
                 Slot::Global(i) => {
                     let val = match &**e {
                         Pipe::Name(t) => Value::Num(host::NUM_TYPES.iter().position(|n| n == t).map_or(INF, |k| k as u64)),
-                        Pipe::Var(Slot::Global(j)) => super::vars::value(*j),
-                        e if super::ast::gives_text(e) => Value::Text(env.text_of(e, &v)?),
-                        e if super::flow::is_expr(e) => Value::Num(env.value(e, &v)),
                         e => scoped(|| step(e, v.clone(), env))?,
                     };
                     super::vars::bind(*i, val)

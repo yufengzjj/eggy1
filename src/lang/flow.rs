@@ -274,7 +274,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
             let i = *i;
             match super::vars::type_of(i) {
                 Some(Ty::Num) => {
-                    let t = if is_expr(e) || !matches!(**e, Pipe::Seq(_)) { expr(cx, e, input)? } else { step(cx, e, input)? };
+                    let t = if matches!(**e, Pipe::Seq(_)) { step(cx, e, input)? } else { expr(cx, e, input)? };
                     cx.junction(Rule::Number, &t, &Ty::Num, &Ty::Num, At::Nowhere, ALL, None, move |cx, f, g, _| {
                         let g = cx.zonk(g);
                         let e = show_expr(e, 1);

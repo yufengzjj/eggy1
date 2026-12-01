@@ -43,3 +43,59 @@ c = (new_counter 5)
 
 # expect stderr: 5 3 5 counter(5)
 # expect stderr: inf inf
+
+# ---
+# A number function at the end of the right side maps over a list: the global holds [num].
+xs = ((parse "x") | (union id (parse "y")) | size)
+xs
+
+# expect value: [1, 1]
+
+# ---
+# A text function maps the same way.
+ts = ((parse "x") | (union id (parse "y")) | show)
+ts
+
+# expect value: [x, y]
+
+# ---
+# A number function on none gives none: the global holds num?.
+n = ((parse "x") | (filter 0) | main | size)
+n
+
+# expect value: none
+
+# ---
+# A local of the same right side.
+(parse "x") | (union id (parse "y")) | xs = (size) | xs
+
+# expect value: [1, 1]
+
+# ---
+# A global bound again in a def body.
+xs = ((parse "x") | size | (filter 0))
+(def (f) xs = ((parse "x") | (union id (parse "y")) | size) | xs)
+f
+
+# expect value: [1, 1]
+
+# ---
+# A global that holds a number takes no list.
+k = 3
+k = ((parse "x") | (union id (parse "y")) | size)
+
+# expect error: k = ((parse "x") | (union id (parse "y")) | size): k holds num, so it cannot be bound to [num]: ((parse "x") | (union id (parse "y")) | size) gives [num]
+
+# ---
+# A redefined global of the library that holds a number takes no list.
+(import "mba")
+mba.max_leaves = ((parse "x") | (union id (parse "y")) | size)
+
+# expect error: mba.max_leaves = ((parse "x") | (union id (parse "y")) | size): max_leaves holds num, so it cannot be bound to [num]: ((parse "x") | (union id (parse "y")) | size) gives [num]
+
+# ---
+# Bound in a pipeline, the same.
+(import "mba")
+(def (mba.prepass_steps g) g | max_leaves = ((parse "x") | (union id (parse "y")) | size) | g)
+
+# expect error: def (mba.prepass_steps g): max_leaves holds num, so it cannot be bound to [num]: ((parse "x") | (union id (parse "y")) | size) gives [num]
