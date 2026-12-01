@@ -1082,7 +1082,6 @@ impl<'a> Elab<'a> {
     fn paren_step(&mut self, x: &Syn) -> Result<Pipe, String> {
         let Some(st) = x.head_stage() else { return self.paren_pipe(x.paren().expect("no tuple")) };
         let head = &st.items[0];
-        let args_follow = st.items.get(1).is_some_and(|a| !matches!(a.node, Node::Str(_)));
         let any_args = st.items.len() > 1;
         let mut c = Items::of(x);
         let n = match &head.node {
@@ -1092,7 +1091,7 @@ impl<'a> Elab<'a> {
             _ => return self.paren_pipe(x.paren().unwrap()),
         };
         let p = match () {
-            _ if self.defs.get(n).is_some_and(|d| !d.params.is_empty() || (d.run || d.input.is_some()) && args_follow) => self.def_call(n, &mut c)?,
+            _ if self.defs.get(n).is_some_and(|d| !d.params.is_empty() || (d.run || d.input.is_some()) && any_args) => self.def_call(n, &mut c)?,
             _ if self.param(n).is_none() && self.fn_var(n).is_some_and(|t| !t.on_step_value()) && any_args => {
                 let t = self.fn_var(n).unwrap();
                 self.value_call(self.fn_read(n.into()), Some(t), &mut c)?
@@ -1109,18 +1108,18 @@ impl<'a> Elab<'a> {
                 let i = self.param(n).unwrap();
                 self.value_call(param_var(i, n.into()), None, &mut c)?
             }
-            _ if self.param(n).is_none() && self.fn_var(n).is_some_and(|t| t.on_step_value()) && args_follow => {
+            _ if self.param(n).is_none() && self.fn_var(n).is_some_and(|t| t.on_step_value()) && any_args => {
                 let Some(input) = self.list_input(&mut c)? else { return Err(format!("{n} takes a list value: ({n} g)")) };
                 Pipe::Seq(vec![input, self.fn_read(n.into())])
             }
-            _ if self.param(n).is_some_and(|i| !self.params[i].ty.as_ref().is_some_and(Ty::is_list)) && args_follow => {
+            _ if self.param(n).is_some_and(|i| !self.params[i].ty.as_ref().is_some_and(Ty::is_list)) && any_args => {
                 let Some(input) = self.list_input(&mut c)? else { return Err(format!("parameter {n} takes a list value: ({n} g)")) };
                 self.step_param(n)?;
                 Pipe::Seq(vec![input, param_var(self.param(n).unwrap(), n.into())])
             }
             _ if n == "import" => return Err(NO_IMPORT.into()),
             _ => match get(n) {
-                Some(s) if !s.params.is_empty() || args_follow || any_args && super::names::resolve(n).is_some_and(|f| super::sums::ctor(&f).is_some()) => self.call(s, &mut c)?,
+                Some(s) if !s.params.is_empty() || any_args => self.call(s, &mut c)?,
                 _ => return self.paren_pipe(x.paren().unwrap()),
             },
         };
@@ -1708,6 +1707,7 @@ impl<'a> Elab<'a> {
         }
         match &x.node {
             Node::Num(n) => Ok(Pipe::Num(*n)),
+            Node::Str(t) => Ok(Pipe::Text((*t).into())),
             Node::Name(n) => self.name_atom(n),
             Node::Paren(_) => self.inside(|e| e.paren_atom(x)),
             _ => Err(format!("expected an expression, found {}", self.tok(x.at))),

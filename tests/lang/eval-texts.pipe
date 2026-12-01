@@ -94,3 +94,28 @@ f:term->text = show
 (def @inline (i) "a")
 
 # expect warning: (def @inline (i) ...) is never used: it runs only where a later item calls it
+
+# ---
+# A string literal is a value argument wherever a value is taken: a parameter whose type is a
+# type variable, an untyped parameter of a def, a list parameter, a tuple, both sides of same.
+(def (f s) s)
+(print (id "x") (f "y") ("z" | id) (distinct "a") (list.index 0 "b") (id ("c", 1)) (same "a" "b") (same "a" "a"))
+
+# expect stderr: x y z [a] b (c, 1) 0 1
+
+# ---
+# A string literal where a function type is taken is a type error.
+(print (filter "x" (1 | (union id))))
+
+# expect error: filter takes c:a->num; "x" gives text, not a number
+
+# ---
+(def (g h) (h 1))
+(print (g "x"))
+
+# expect error: g takes h:num->[term]; "x" gives text
+
+# ---
+(print (1 + "x"))
+
+# expect error: "x" gives text, not a number
