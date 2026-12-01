@@ -1,18 +1,17 @@
 //! Reading programs: the caller's source text and the files it imports, their top-level items
-//! `(def ...)`, `(import "PATH")`, `NAME = VALUE` and statements, in order.
+//! `(def ...)`, `(import "PATH")`, `NAME = VALUE` and statements, each after the items it uses
+//! (`order`).
 
 use super::ast::{Pipe, Slot};
-use super::defs::{Call, Def, DefKind, Defs, Named, declared, sig_of};
-use super::reader::head_of;
-use super::syntax::Head;
-use super::host;
+use super::defs::{Call, Def, DefKind, Definition, Defs, Named, sig_of};
+use super::host::{self, FastMap};
 use super::program::Compiled;
 use super::lexer::{NO_EXTERN, Tok, code_part, depth_of, lex};
-use super::elab::{TopNames, free_name, parse_assign_on, parse_statement};
+use super::elab::{TopNames, parse_assign_on, parse_statement};
 use super::types::Ty;
 use super::run::{Gives, Top};
 use super::names::{CORE, PROGRAM, full, split};
-use super::vars::{PARSED, Parsed, define, global_slot, is_defined, parsed_defines, parsing, position, rust_index};
+use super::vars::{PARSED, Parsed, define, global_slot, parsed_defines, parsing, rust_index};
 
 /// The sources of the language's modules, which every program opens.
 pub(crate) const CORE_SOURCES: [(&str, &str); 5] = [
@@ -101,14 +100,6 @@ impl Program {
     }
 }
 
-/// The head of the definition item `item`, lexed as `toks` or here.
-fn lex_head(item: &str, toks: Option<&[Tok]>) -> Option<Head> {
-    match toks {
-        Some(t) => head_of(t, item),
-        None => head_of(&super::lexer::lex(item).ok()?, item),
-    }
-}
-
 impl Compiled {
     /// A form of a program: `(def ...)`.
     pub(crate) fn form(&mut self, item: &str, toks: Option<&[Tok]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
@@ -118,180 +109,141 @@ impl Compiled {
         if !item.starts_with("(def") {
             return Err(format!("expected (def ...) or NAME = VALUE: {item}"));
         }
-        let declared = lex_head(item, toks).and_then(|h| super::names::defined(&h.name).ok()).is_some_and(|f| lets.ahead.declared.contains(&f));
-        let redefines = !declared;
-        let mut d = super::defs::definition(item, toks, defs, &mut lets.used, redefines)?;
+        let d = super::defs::definition(item, toks, defs, &mut lets.used, true)?;
+        self.define(d, false, defs, lets).map(|_| ())
+    }
+
+    /// Puts the function `d` defines in the program: a definition of a name defined before
+    /// takes its place, with its signature, unless `declared`, where that is the declaration of
+    /// a function of a group read together (`forms`).
+    fn define(&mut self, mut d: Definition, declared: bool, defs: &mut Defs, lets: &mut Lets) -> Result<std::sync::Arc<Def>, String> {
         lets.notes.extend(d.notes.iter().cloned());
         let head = std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).collect::<Vec<_>>().join(" ");
         let inline = d.kind == DefKind::Inline;
         let name = full(&d.module, &d.name);
         let earlier = defs.get_full(&name).filter(|n| n.run).and_then(|n| n.def.clone());
-        let ahead = lets.ahead.declared.iter().position(|n| *n == name).map(|i| lets.ahead.declared.remove(i)).is_some();
-        let (pipe, def) = {
-            let pipe = std::mem::replace(&mut d.pipe, Pipe::id());
-            let body = std::sync::Arc::new(d.value.clone().map_or(pipe, |v| Pipe::app("filter", vec![v])));
-            let slot = earlier.as_ref().and_then(|e| e.slot);
-            let def = std::sync::Arc::new(Def::of(&d, body, Some(slot.unwrap_or(self.defs.len()))));
-            if let Some(e) = &earlier {
-                let (was, now) = (sig_of(e), sig_of(&def));
-                if !was.same_shape(&now) {
-                    match ahead && !lets.ahead.second {
-                        // A call in its own body takes the types the body has there.
-                        true if lets.ahead.own_only.contains(&name) => {}
-                        true => lets.ahead.retry = true,
-                        false if ahead => return Err(format!("{} is called before its definition as {was}, but defined as {now}", d.name)),
-                        false => return Err(format!("{} is defined before as {was}; a later definition replaces it only with the same signature, not {now}", d.name)),
-                    }
-                }
+        let pipe = std::mem::replace(&mut d.pipe, Pipe::id());
+        let body = std::sync::Arc::new(d.value.clone().map_or(pipe, |v| Pipe::app("filter", vec![v])));
+        let slot = earlier.as_ref().and_then(|e| e.slot).or_else(|| lets.reserve(&name));
+        let def = std::sync::Arc::new(Def::of(&d, body, Some(slot.unwrap_or(self.defs.len()))));
+        if let Some(e) = earlier.as_ref().filter(|_| !declared) {
+            let (was, now) = (sig_of(e), sig_of(&def));
+            if !was.same_shape(&now) {
+                return Err(format!("{} is defined before as {was}; a later definition replaces it only with the same signature, not {now}", d.name));
             }
-            match slot {
-                Some(i) => self.defs[i] = def.clone(),
-                None => self.defs.push(def.clone()),
-            }
-            lets.ahead.found.push(def.clone());
-            (Call::bare(&def), Some(def))
-        };
+        }
+        match slot {
+            Some(i) => self.defs[i] = def.clone(),
+            None => self.defs.push(def.clone()),
+        }
         let input = if inline { d.input.clone() } else { None };
-        defs.insert(name, Named::of(pipe, d.kind == DefKind::Run, d.params, def.expect("a definition"), input));
-        if !lets.in_library() && (ahead || earlier.is_none()) {
+        defs.insert(name, Named::of(Call::bare(&def), d.kind == DefKind::Run, d.params, def.clone(), input));
+        if !lets.in_library() && (declared || earlier.is_none()) {
             lets.defined.push((head, d.kind));
         }
-        Ok(())
+        Ok(def)
     }
 
-    /// The `def` items of `items` that an earlier item or their own body calls, with names
-    /// nothing else defines, each with the item before which it is declared. The items it
-    /// lexes are kept in `lexed`.
-    fn called_ahead(items: &[(usize, String)], lexed: &mut [Option<Lexed>], defs: &Defs) -> (Vec<(usize, Head)>, Vec<String>) {
-        // Only a `(def ...)` item has a head.
-        let mut heads: Vec<Option<Head>> = (0..items.len()).map(|k| if items[k].1.starts_with("(def") { head_of(tokens(items, lexed, k), &items[k].1) } else { None }).collect();
-        // A name token is a word of the item's text, which rules out most items unlexed: for
-        // each name a `def` defines, the items it is a word of and how many times.
-        let mut names: Vec<String> = heads.iter().flatten().filter(|h| h.kind == DefKind::Run).map(|h| h.name.clone()).collect();
-        names.sort();
-        names.dedup();
-        let mut words: Vec<Vec<(usize, usize)>> = vec![Vec::new(); names.len()];
-        let lengths = names.iter().fold(0u64, |m, n| m | 1u64.checked_shl(n.len() as u32).unwrap_or(0));
-        let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-        for (j, (_, s)) in items.iter().enumerate() {
-            let b = s.as_bytes();
-            let mut i = 0;
-            while i < b.len() {
-                let start = i;
-                while i < b.len() && word(b[i]) {
-                    i += 1;
-                }
-                if i == start {
-                    i += 1;
-                    continue;
-                }
-                if lengths & 1u64.checked_shl((i - start) as u32).unwrap_or(0) == 0 {
-                    continue;
-                }
-                if let Ok(n) = names.binary_search_by(|n| n.as_bytes().cmp(&b[start..i])) {
-                    match words[n].last_mut() {
-                        Some((at, count)) if *at == j => *count += 1,
-                        _ => words[n].push((j, 1)),
-                    }
-                }
-            }
-        }
-        let (mut out, mut own_only) = (Vec::new(), Vec::new());
-        for k in 0..heads.len() {
-            let Some(n) = heads[k].as_ref().filter(|h| h.kind == DefKind::Run).map(|h| h.name.clone()) else { continue };
-            let Ok(f) = super::names::defined(&n) else { continue };
-            let free = defs.get_full(&f).is_none() && super::builtins::get(&f).is_none() && !position(&f).is_some_and(is_defined) && free_name(split(&f).1) && heads[..k].iter().all(|j| j.as_ref().is_none_or(|j| j.name != n));
-            if !free {
+    /// The functions of the `def` items `group` (of `items`, lexed as `lexed`), which call each
+    /// other: the functions that are not `@inline` are declared first (`defs::declared`), so
+    /// that the bodies read call them, then the `@inline` ones are read in order, then the
+    /// other bodies are checked together (`flow::check_defs`). Where a definition is another
+    /// shape of function than its declaration (`shape`), the group is read again with the
+    /// shapes found. An error gives the item it is for.
+    fn forms(&mut self, group: &[usize], items: &[(usize, String)], lexed: &[Lexed], defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
+        let toks = |k: usize| lexed[k].as_deref().map_err(|e| (k, e.clone()));
+        let (mut read, mut inline) = (Vec::with_capacity(group.len()), Vec::new());
+        for &k in group {
+            let item = super::reader::definition(toks(k)?, &items[k].1).map_err(|e| (k, e))?;
+            if item.head.kind == DefKind::Inline {
+                inline.push(k);
                 continue;
             }
-            let mut uses = |j: usize| tokens(items, lexed, j).iter().filter(|t| matches!(t, Tok::Name(m) if *m == n)).count();
-            let found = &words[names.binary_search(&n).expect("the name of a def")];
-            let own = found.iter().any(|&(j, count)| j == k && count > 1) && uses(k) > 1;
-            let Some(first) = found.iter().map(|&(j, _)| j).take_while(|j| *j < k).find(|j| uses(*j) > 0).or(own.then_some(k)) else { continue };
-            if first == k {
-                own_only.push(f.clone());
-            }
-            // After the imports before that item, which must not see it.
-            let at = items[..first].iter().rposition(|(_, s)| s.starts_with("(import")).map_or(0, |i| i + 1);
-            let mut h = heads[k].take().unwrap();
-            h.name = f;
-            out.push((at, h));
+            let name = super::names::defined(&item.head.name).map_err(|e| (k, e))?;
+            read.push((k, item, name));
         }
-        (out, own_only)
-    }
-
-    /// Makes the functions `ahead` callable before their definitions: each has its place in
-    /// `defs` until its definition takes it over, with the signature `found` gives it, else
-    /// the one its head declares.
-    fn declare<'h>(&mut self, ahead: impl Iterator<Item = &'h Head>, found: &[std::sync::Arc<Def>], defs: &mut Defs, lets: &mut Lets) {
-        for h in ahead {
-            if defs.get_full(&h.name).is_some() {
-                continue;
+        let saved = (self.clone(), defs.clone(), lets.clone());
+        let mut found: Option<Vec<std::sync::Arc<Def>>> = None;
+        loop {
+            let mut stubs = Vec::with_capacity(read.len());
+            for (i, (k, item, name)) in read.iter().enumerate() {
+                let slot = defs.get_full(name).and_then(|n| n.def.as_ref()).and_then(|d| d.slot).or_else(|| lets.reserve(name)).unwrap_or(self.defs.len());
+                let def = std::sync::Arc::new(match &found {
+                    Some(ds) => ds[i].declared_at(slot),
+                    None => super::defs::declared(item, toks(*k)?, defs, slot),
+                });
+                match slot == self.defs.len() {
+                    true => self.defs.push(def.clone()),
+                    false => self.defs[slot] = def.clone(),
+                }
+                defs.insert(name.clone(), Named::of(Call::bare(&def), true, def.params.clone(), def.clone(), None));
+                stubs.push(def);
             }
-            let slot = self.defs.len();
-            let def = match found.iter().find(|d| d.is(&h.name)) {
-                Some(d) => d.declared_at(slot),
-                None => match declared(h, slot) {
-                    Some(d) => d,
-                    None => continue,
-                },
+            for &k in &inline {
+                self.item(&items[k].1, lexed[k].as_deref().ok(), defs, lets).map_err(|e| (k, e))?;
+            }
+            let mut used = Vec::new();
+            let definitions = {
+                let mut reads = Vec::with_capacity(read.len());
+                for (k, item, _) in &read {
+                    reads.push(super::names::checked(|| super::defs::read(item, toks(*k).expect("lexed before"), defs, false)).map_err(|e| (*k, e))?);
+                }
+                let checks: Vec<_> = reads.iter().map(|r| r.check()).collect();
+                let types = super::names::checked(|| super::flow::check_defs(&checks)).map_err(|e| (read[0].0, e))?;
+                drop(checks);
+                let mut out = Vec::with_capacity(reads.len());
+                for ((k, ..), (r, t)) in read.iter().zip(reads.into_iter().zip(types)) {
+                    out.push(r.finish(t, &mut used).map_err(|e| (*k, e))?);
+                }
+                out
             };
-            let def = std::sync::Arc::new(def);
-            self.defs.push(def.clone());
-            defs.insert(h.name.clone(), Named::of(Call::bare(&def), true, def.params.clone(), def, None));
-            lets.ahead.declared.push(h.name.clone());
+            let mut defined = Vec::with_capacity(definitions.len());
+            for ((k, ..), d) in read.iter().zip(definitions) {
+                defined.push(self.define(d, true, defs, lets).map_err(|e| (*k, e))?);
+            }
+            let differs = stubs.iter().zip(&defined).position(|(a, b)| shape(a) != shape(b));
+            match (differs, &found) {
+                (None, _) => {
+                    lets.used.extend(used);
+                    return Ok(());
+                }
+                (Some(i), Some(_)) => return Err((read[i].0, format!("{} is called in the functions it calls each other with as {}, but defined as {}", defined[i].name, sig_of(&stubs[i]), sig_of(&defined[i])))),
+                (Some(_), None) => {
+                    (*self, *defs, *lets) = saved.clone();
+                    found = Some(defined);
+                }
+            }
         }
     }
 
-    /// The items of a program's text (`items_of`) applied in turn. `lines` puts the line number
-    /// before an error.
+    /// The items of a program's text (`items_of`) applied in the order `order` gives: each
+    /// after the items it uses. `lines` puts the line number before an error.
     pub(crate) fn apply_source(&mut self, text: &str, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
         let items = items_of(text)?;
-        let mut lexed = vec![None; items.len()];
-        let (ahead, own_only) = Compiled::called_ahead(&items, &mut lexed, defs);
-        if ahead.is_empty() {
-            return self.items(&items, &lexed, &[], &[], defs, lets, lines, false);
-        }
-        // Read twice when a call before a definition took another signature than the
-        // definition gives, the second time with the signatures the first found.
-        let outer = std::mem::take(&mut lets.ahead);
-        lets.ahead.own_only = own_only;
-        let saved = (self.clone(), defs.clone(), lets.clone(), PARSED.with(|g| g.borrow().clone()));
-        let first = self.items(&items, &lexed, &ahead, &[], defs, lets, lines, true);
-        let r = if first.is_ok() && !lets.ahead.retry {
-            first
-        } else {
-            let found = std::mem::take(&mut lets.ahead.found);
-            (*self, *defs, *lets) = (saved.0, saved.1, saved.2);
-            super::names::forget_all();
-            PARSED.with(|g| *g.borrow_mut() = saved.3);
-            lets.ahead.second = true;
-            self.items(&items, &lexed, &ahead, &found, defs, lets, lines, false).map_err(|e| match ahead.iter().map(|(_, h)| h).find(|h| !found.iter().any(|d| d.is(&h.name)) && e.contains(split(&h.name).1)) {
-                Some(h) => format!("{e}; {} is called before its definition, where a call reads it by its head: a function that gives a list, its parameters of the types written", split(&h.name).1),
-                None => e,
-            })
-        };
-        lets.ahead = outer;
-        r
-    }
-
-    /// The functions `ahead` are declared before their items (`declare`); `lexed` holds the
-    /// tokens of the items lexed before, which an item lexes itself otherwise;
-    /// `all`: past an error too, which the result gives, to find the later definitions.
-    #[allow(clippy::too_many_arguments)]
-    fn items(&mut self, items: &[(usize, String)], lexed: &[Option<Lexed>], ahead: &[(usize, Head)], found: &[std::sync::Arc<Def>], defs: &mut Defs, lets: &mut Lets, lines: bool, all: bool) -> Result<(), String> {
-        let mut first = Ok(());
-        for (k, ((start, item), toks)) in items.iter().zip(lexed).enumerate() {
-            self.declare(ahead.iter().filter(|(at, _)| *at == k).map(|(_, h)| h), found, defs, lets);
-            let toks = toks.as_ref().and_then(|t| t.as_deref().ok());
-            if let Err(e) = self.item(item, toks, defs, lets) {
-                first = first.and(Err(if lines { format!("line {start}: {e}") } else { e }));
-                if !all {
-                    break;
+        let lexed: Vec<Lexed> = items.iter().map(|(_, s)| lex(s)).collect();
+        let at = |k: usize, e: String| if lines { format!("line {}: {e}", items[k].0) } else { e };
+        let (groups, new) = order(&items, &lexed, defs).map_err(|(k, e)| at(k, e))?;
+        // After the imports the text starts with, which may be libraries (`import`).
+        let mut new = Some(new);
+        for (group, together) in groups {
+            if !(group.len() == 1 && items[group[0]].1.starts_with("(import"))
+                && let Some(new) = new.take()
+            {
+                for f in new {
+                    let (module, name) = split(&f);
+                    lets.reserved.push((f.clone(), self.defs.len()));
+                    self.defs.push(std::sync::Arc::new(Def::placeholder(name, module)));
                 }
             }
+            match together {
+                false => {
+                    let k = group[0];
+                    self.item(&items[k].1, lexed[k].as_deref().ok(), defs, lets).map_err(|e| at(k, e))?;
+                }
+                true => self.forms(&group, &items, &lexed, defs, lets).map_err(|(k, e)| at(k, e))?,
+            }
         }
-        first
+        Ok(())
     }
 
     /// One top-level item; an error a lookup of a name met ends it (`names::checked`).
@@ -594,9 +546,286 @@ pub(crate) fn top_assignment(item: &str) -> Option<(&str, &str)> {
 /// An item lexed.
 type Lexed = Result<Vec<Tok>, String>;
 
-/// The tokens of item `k`, lexed on first use into `lexed`; none where it does not lex.
-fn tokens<'l>(items: &[(usize, String)], lexed: &'l mut [Option<Lexed>], k: usize) -> &'l [Tok] {
-    lexed[k].get_or_insert_with(|| lex(&items[k].1)).as_deref().unwrap_or(&[])
+/// What an item of a source text defines, for the order of its items (`order`).
+#[derive(Clone, PartialEq)]
+enum Defines {
+    /// A `def` that is not `@inline`, of a full name.
+    Function(String),
+    /// A `def @inline`, of a full name.
+    Inline(String),
+    /// `NAME = VALUE` of a global variable, by full name.
+    Global(String),
+    /// `(import ...)`.
+    Import,
+    /// A statement, or an item that does not read.
+    Other,
+}
+
+/// The order the items of a source text are read in, as groups: each item after the items it
+/// uses, `true` for a group of `def` items that call each other (through `@inline` ones too),
+/// which are read together; and the full names of the functions the items define anew, in the
+/// order of the items, which take their places in the program in that order. The functions
+/// (`def` without `@inline`) of the text are seen from every item, and a global variable's
+/// definition from the bodies of `def`s; statements, definitions of variables and imports keep
+/// their order, and an `@inline` function is seen from the items after it, an item that uses
+/// one before a later definition of it read first. Where items other than functions use each
+/// other, an error for one of them.
+#[allow(clippy::type_complexity)]
+fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec<(Vec<usize>, bool)>, Vec<String>), (usize, String)> {
+    let n = items.len();
+    let own = super::names::own();
+    let mut kinds = Vec::with_capacity(n);
+    // Where each item's body starts: after the head of a `def`, whose parameters it names.
+    let mut starts = Vec::with_capacity(n);
+    let mut params: Vec<Vec<String>> = Vec::with_capacity(n);
+    let mut assigned: Vec<String> = Vec::new();
+    for (k, (_, item)) in items.iter().enumerate() {
+        let toks = lexed[k].as_deref().unwrap_or(&[]);
+        let mut own_params = Vec::new();
+        let (kind, start) = if item.starts_with("(import") {
+            (Defines::Import, 0)
+        } else if item.starts_with("(def") {
+            match super::reader::head_at(toks, item).and_then(|(h, at)| super::names::defined(&h.name).ok().map(|f| (h.kind, h.params, f, at))) {
+                Some((kind, ps, f, at)) => {
+                    own_params = ps;
+                    (if kind == DefKind::Run { Defines::Function(f) } else { Defines::Inline(f) }, at)
+                }
+                None => (Defines::Other, 0),
+            }
+        } else if let Some(f) = top_assignment(item).and_then(|(name, _)| super::names::defined(name).ok().map(|f| (name, f))).filter(|(name, f)| {
+            let known = assigned.contains(f) || parsed_defines(f) || rust_index(f).is_some() || name.contains('.') || super::names::with(|s| s.sees(name));
+            known || !super::reader::statement(toks).is_ok_and(|p| p.stages.len() > 1)
+        }) {
+            assigned.push(f.1.clone());
+            (Defines::Global(f.1), 0)
+        } else {
+            (Defines::Other, 0)
+        };
+        kinds.push(kind);
+        starts.push(start);
+        params.push(own_params);
+    }
+    let named = |w: &str| if w.contains('.') { w.to_string() } else { full(&own, w) };
+    let mentions: Vec<Vec<String>> = (0..n)
+        .map(|k| {
+            let toks = lexed[k].as_deref().unwrap_or(&[]);
+            let body = &toks[starts[k].min(toks.len())..];
+            let bound = if starts[k] > 0 { bound_names(body) } else { Vec::new() };
+            let local = |m: &str| params[k].iter().any(|p| p == m) || bound.contains(&m);
+            let mut ns: Vec<String> = body.iter().filter_map(|t| if let Tok::Name(m) = t { Some(m) } else { None }).filter(|m| !local(m)).map(|m| named(m)).collect();
+            ns.sort();
+            ns.dedup();
+            ns
+        })
+        .collect();
+    let (mut functions, mut globals, mut inline) = (FastMap::default(), FastMap::default(), FastMap::<&str, Vec<usize>>::default());
+    for (k, d) in kinds.iter().enumerate() {
+        match d {
+            Defines::Function(f) => {
+                functions.entry(f.as_str()).or_insert(k);
+            }
+            Defines::Global(f) => {
+                globals.entry(f.as_str()).or_insert(k);
+            }
+            Defines::Inline(f) => inline.entry(f.as_str()).or_default().push(k),
+            _ => {}
+        }
+    }
+    let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut chain: Option<usize> = None;
+    let mut import: Option<usize> = None;
+    for k in 0..n {
+        let body = matches!(kinds[k], Defines::Function(_) | Defines::Inline(_));
+        match body {
+            true => deps[k].extend(import),
+            false => {
+                deps[k].extend(chain);
+                chain = Some(k);
+            }
+        }
+        match &kinds[k] {
+            Defines::Import => import = Some(k),
+            Defines::Function(f) => deps[k].extend(functions.get(f.as_str()).filter(|j| **j != k)),
+            Defines::Inline(f) => deps[k].extend((0..k).filter(|j| mentions[*j].binary_search(f).is_ok() || kinds[*j] == kinds[k])),
+            _ => {}
+        }
+        for m in &mentions[k] {
+            if let Some(&j) = functions.get(m.as_str())
+                && defs.get_full(m).is_none()
+                && (j != k || matches!(kinds[k], Defines::Function(_)))
+            {
+                deps[k].push(j);
+            }
+            match inline.get(m.as_str()) {
+                Some(js) if let Some(&j) = js.iter().rev().find(|j| **j < k) => deps[k].push(j),
+                Some(_) if body && defs.get_full(m).is_none() => {
+                    let what = match kinds[k] == Defines::Inline(m.clone()) {
+                        true => "it cannot call itself: define it without @inline",
+                        false => "it is used only after its definition: define it before this item, or without @inline",
+                    };
+                    return Err((k, format!("{} is @inline, a macro put in place where it is written, so {what}", split(m).1)));
+                }
+                _ => {}
+            }
+            if body && let Some(&j) = globals.get(m.as_str()) {
+                deps[k].push(j);
+            }
+        }
+    }
+    let comps = components(&deps);
+    let mut out = Vec::with_capacity(comps.len());
+    for c in comps {
+        let together = c.len() > 1 || deps[c[0]].contains(&c[0]);
+        if together && let Some(&k) = c.iter().find(|k| !matches!(kinds[**k], Defines::Function(_) | Defines::Inline(_))) {
+            let other = c.iter().find(|j| **j != k).copied().unwrap_or(k);
+            let line = |j: usize| items[j].0;
+            return Err((k, format!("this item uses the item at line {}, which uses it: only functions (def without @inline) may use each other", line(other))));
+        }
+        out.push((c, together));
+    }
+    let new = kinds.iter().enumerate().filter_map(|(k, d)| match d {
+        Defines::Function(f) if defs.get_full(f).is_none() && functions.get(f.as_str()) == Some(&k) => Some(f.clone()),
+        Defines::Inline(f) => Some(f.clone()),
+        _ => None,
+    });
+    Ok((out, new.collect()))
+}
+
+/// The names the tokens `toks` of a body bind: `NAME = ...`, `NAME:TYPE = ...` and the names of
+/// `(a, b) = ...`.
+fn bound_names(toks: &[Tok]) -> Vec<&str> {
+    let mut out = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        match t {
+            Tok::Name(n) => {
+                let mut j = i + 1;
+                if toks.get(j) == Some(&Tok::Colon) {
+                    let mut depth = 0i32;
+                    j += 1;
+                    while let Some(u) = toks.get(j) {
+                        match u {
+                            Tok::Open | Tok::OpenList => depth += 1,
+                            Tok::Close | Tok::CloseList if depth > 0 => depth -= 1,
+                            Tok::Name(_) | Tok::Arrow | Tok::Question | Tok::Close | Tok::CloseList => {}
+                            Tok::Comma if depth > 0 => {}
+                            _ => break,
+                        }
+                        j += 1;
+                    }
+                }
+                if toks.get(j) == Some(&Tok::Assign) {
+                    out.push(n.as_str());
+                }
+            }
+            Tok::Open => {
+                let mut depth = 0i32;
+                let close = toks[i..].iter().position(|u| {
+                    match u {
+                        Tok::Open => depth += 1,
+                        Tok::Close => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0
+                });
+                if let Some(c) = close.map(|c| i + c)
+                    && toks.get(c + 1) == Some(&Tok::Assign)
+                {
+                    out.extend(toks[i..c].windows(2).filter_map(|w| match (&w[0], &w[1]) {
+                        (Tok::Name(n), Tok::Comma | Tok::Close | Tok::Colon) => Some(n.as_str()),
+                        _ => None,
+                    }));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The strongly connected components of the graph whose node `k` uses the nodes `deps[k]`,
+/// each sorted, in an order where a component comes after those it uses and else by its
+/// first node.
+fn components(deps: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    struct Tarjan<'d> {
+        deps: &'d [Vec<usize>],
+        index: Vec<Option<usize>>,
+        low: Vec<usize>,
+        on: Vec<bool>,
+        stack: Vec<usize>,
+        next: usize,
+        comp: Vec<usize>,
+        comps: Vec<Vec<usize>>,
+    }
+    impl Tarjan<'_> {
+        fn visit(&mut self, v: usize) {
+            self.index[v] = Some(self.next);
+            self.low[v] = self.next;
+            self.next += 1;
+            self.stack.push(v);
+            self.on[v] = true;
+            for &w in &self.deps[v] {
+                match self.index[w] {
+                    None => {
+                        self.visit(w);
+                        self.low[v] = self.low[v].min(self.low[w]);
+                    }
+                    Some(i) if self.on[w] => self.low[v] = self.low[v].min(i),
+                    Some(_) => {}
+                }
+            }
+            if Some(self.low[v]) == self.index[v] {
+                let mut c = Vec::new();
+                while let Some(w) = self.stack.pop() {
+                    self.on[w] = false;
+                    self.comp[w] = self.comps.len();
+                    c.push(w);
+                    if w == v {
+                        break;
+                    }
+                }
+                c.sort_unstable();
+                self.comps.push(c);
+            }
+        }
+    }
+    let n = deps.len();
+    let mut t = Tarjan { deps, index: vec![None; n], low: vec![0; n], on: vec![false; n], stack: Vec::new(), next: 0, comp: vec![0; n], comps: Vec::new() };
+    for v in 0..n {
+        if t.index[v].is_none() {
+            t.visit(v);
+        }
+    }
+    let m = t.comps.len();
+    let mut waits = vec![0usize; m];
+    let mut users: Vec<Vec<usize>> = vec![Vec::new(); m];
+    for (v, ds) in deps.iter().enumerate() {
+        let mut seen: Vec<usize> = ds.iter().map(|w| t.comp[*w]).filter(|c| *c != t.comp[v]).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        waits[t.comp[v]] += seen.len();
+        for c in seen {
+            users[c].push(t.comp[v]);
+        }
+    }
+    let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<(usize, usize)>> = (0..m).filter(|c| waits[*c] == 0).map(|c| std::cmp::Reverse((t.comps[c][0], c))).collect();
+    let mut out = Vec::with_capacity(m);
+    while let Some(std::cmp::Reverse((_, c))) = ready.pop() {
+        for &u in &users[c] {
+            waits[u] -= 1;
+            if waits[u] == 0 {
+                ready.push(std::cmp::Reverse((t.comps[u][0], u)));
+            }
+        }
+        out.push(std::mem::take(&mut t.comps[c]));
+    }
+    out
+}
+
+/// The shape of the function `d` that its calls are read by: what its parameters take and
+/// whether it gives a number or a text.
+fn shape(d: &Def) -> (usize, bool, bool, Option<Ty>, Option<bool>) {
+    let value = d.value.as_ref().map(|_| d.result().clone());
+    (d.params.len(), d.input.is_some(), d.step(), value, d.gives().map(|t| t.positions().is_some()))
 }
 
 /// Whether `s` is a name a variable can have: a name, or one in a module (`names::is_name`).
@@ -617,23 +846,8 @@ pub(crate) struct Lets {
     /// The files being imported, innermost last.
     pub(crate) importing: Vec<Importing>,
     pub(crate) imported: Vec<String>,
-    /// The functions the source read calls before their definitions.
-    pub(crate) ahead: Ahead,
-}
-
-/// The functions a source text calls before their definitions (`Compiled::declare`).
-#[derive(Clone, Default)]
-pub(crate) struct Ahead {
-    /// Those whose definitions are still to come.
-    pub(crate) declared: Vec<String>,
-    /// The functions the text defined.
-    pub(crate) found: Vec<std::sync::Arc<Def>>,
-    /// A definition gave another signature than its calls before it took.
-    pub(crate) retry: bool,
-    /// The second reading, with the signatures of the first.
-    pub(crate) second: bool,
-    /// Those that only their own body calls before their definitions.
-    pub(crate) own_only: Vec<String>,
+    /// The places in the program kept for the functions the source read defines, by full name.
+    pub(crate) reserved: Vec<(String, usize)>,
 }
 
 /// A source being imported.
@@ -650,6 +864,12 @@ pub(crate) struct Importing {
 }
 
 impl Lets {
+    /// The place kept for the function `f` (`reserved`), taken.
+    fn reserve(&mut self, f: &str) -> Option<usize> {
+        let i = self.reserved.iter().position(|(n, _)| n == f)?;
+        Some(self.reserved.remove(i).1)
+    }
+
     /// Whether the item read is in a library: an import at the start of the program, or the prelude.
     pub(crate) fn in_library(&self) -> bool {
         self.importing.iter().any(|i| i.library)

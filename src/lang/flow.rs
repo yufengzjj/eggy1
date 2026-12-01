@@ -57,7 +57,7 @@ impl Owner<'_> {
 /// The error where `g`, the function value of a call with no previous step's output to fill
 /// it, goes where `wanted` (`size takes t:term`, `+ needs a num`).
 fn no_output(cx: &Infer, g: &Ty, wanted: &str) -> String {
-    format!("{} gives {} here, where {wanted} {}", cx.unfilled_name(g).unwrap_or_default(), cx.zonk(g), no_output_note(cx.own.is_some()))
+    format!("{} gives {} here, where {wanted} {}", cx.unfilled_name(g).unwrap_or_default(), cx.zonk(g), no_output_note(!cx.own.is_empty()))
 }
 
 /// Why a step has no previous output: it starts a function's body (`body`) or the program.
@@ -164,7 +164,7 @@ pub(crate) fn is_expr(p: &Pipe) -> bool {
 /// checked, with the types it has there, and true.
 fn def_sig<'c>(cx: &Infer, c: &'c Call) -> (std::borrow::Cow<'c, Sig>, bool) {
     let s = super::defs::sig_ref(&c.def);
-    let Some(own) = cx.own.as_ref().filter(|o| c.def.is(&o.full)) else { return (std::borrow::Cow::Borrowed(s), false) };
+    let Some(own) = cx.own.iter().find(|o| c.def.is(&o.full)) else { return (std::borrow::Cow::Borrowed(s), false) };
     let mut s = s.clone();
     let k = s.params.len();
     let (params, input) = match own.params.len() {
@@ -173,12 +173,12 @@ fn def_sig<'c>(cx: &Infer, c: &'c Call) -> (std::borrow::Cow<'c, Sig>, bool) {
         _ => return (std::borrow::Cow::Owned(s), false),
     };
     for (p, t) in s.params.iter_mut().zip(params) {
-        p.ty = t.clone();
+        p.ty = cx.zonk(t);
     }
     if let Some(i) = s.last.as_mut() {
-        i.ty = input;
+        i.ty = cx.zonk(&input);
     }
-    s.result = own.result.clone();
+    s.result = cx.zonk(&own.result);
     (std::borrow::Cow::Owned(s), true)
 }
 
@@ -301,7 +301,10 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
         Pipe::FnValue(f) => {
             let t = match &**f {
                 Pipe::App(Fun::Builtin(b), _) => fn_type(b.sig),
-                Pipe::App(Fun::Def(c), _) => fn_type(&super::defs::sig_of(&c.def)),
+                Pipe::App(Fun::Def(c), _) => match def_sig(cx, c) {
+                    (s, true) => return Ok(fn_type(&s)),
+                    (s, false) => fn_type(&s),
+                },
                 _ => return Ok(cx.fresh()),
             };
             Ok(fresh_vars(cx, &t))
@@ -347,7 +350,7 @@ fn need<'a>(cx: &mut Infer<'a>, t: &Ty, e: &'a Pipe, wanted: String) -> Result<(
         Some(match e {
             e if f == Fault::Opt => opt_needed(cx, &show_expr(e, 1), g),
             _ if f == Fault::NoInput => no_output(cx, g, &wanted),
-            Pipe::Apply(a) if a.unfilled() => format!("{} gives {} here, where {wanted} {}", a.name(), cx.zonk(g), no_output_note(cx.own.is_some())),
+            Pipe::Apply(a) if a.unfilled() => format!("{} gives {} here, where {wanted} {}", a.name(), cx.zonk(g), no_output_note(!cx.own.is_empty())),
             Pipe::Apply(_) if matches!(cx.resolve(g), Ty::Fn(..)) => mismatch(&super::elab::says_fn(e), &wanted),
             Pipe::Var(Slot::Local(n, _)) => format!("{n} holds {}, not a number", cx.zonk(g)),
             Pipe::Var(Slot::Global(i)) => format!("{} holds {}, not a number", super::vars::var(*i).shown(), cx.zonk(g)),
@@ -360,7 +363,7 @@ fn need<'a>(cx: &mut Infer<'a>, t: &Ty, e: &'a Pipe, wanted: String) -> Result<(
 /// The type of the parameter `n` where a name reads it as a value; an error where it holds a
 /// function.
 fn param_value(cx: &mut Infer, n: &str) -> Result<Option<Ty>, String> {
-    let Some(i) = cx.names.iter().position(|m| m == n) else { return Ok(None) };
+    let Some(i) = cx.names[cx.base..cx.base + cx.span].iter().position(|m| m == n).map(|i| cx.base + i) else { return Ok(None) };
     match cx.resolve(&cx.params[i].clone()) {
         t @ (Ty::Fn(..) | Ty::Returned(_)) => Err(format!("parameter {n} is used as {} and as a value", cx.zonk(&t))),
         t => {
@@ -375,6 +378,7 @@ fn param_value(cx: &mut Infer, n: &str) -> Result<Option<Ty>, String> {
 /// The parameter `i` written as a step on `input`: a function of that input, fed as the junction
 /// feeds it (`cell`).
 fn param_step(cx: &mut Infer, i: usize, input: &Ty, cell: Cell, at: &Pipe) -> Result<Ty, String> {
+    let i = cx.base + i;
     let n = &cx.names[i];
     if cx.values.contains(&i) {
         return Err(format!("parameter {n} is used as a value and as a function, the step {}", super::ast::show_stage(at)));
@@ -555,11 +559,12 @@ fn def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, input: &Ty, val
         call_args(cx, &inst, Callee::Def(c), written, input, args.cell, false)?;
         return Ok(if sig.gives_nothing() { input.clone() } else { result });
     }
+    let want = inst.last().unwrap().into_owned();
     let given = match args.get(n) {
+        Some(Pipe::Var(Slot::Param(i, ..))) if matches!(want, Ty::Var(_)) => cx.params[cx.base + *i].clone(),
         Some(q) => value_step(cx, q, input, |cx| format!("{} takes {}", d.shown(), def_sig(cx, c).0.last.as_ref().unwrap()))?,
         None => input.clone(),
     };
-    let want = inst.last().unwrap().into_owned();
     if matches!(cx.resolve(&given), Ty::Nothing) {
         call_args(cx, &inst, Callee::Def(c), written, &given, args.cell, false)?;
         let left: Vec<Ty> = inst.sig.params.iter().skip(written.len()).map(|p| inst.ty(&p.ty).into_owned()).chain([want]).collect();
@@ -665,7 +670,7 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>) -
         (Head::Call { .. }, _) => Ok(()),
         (Head::Value(f, args), _) => {
             if let Pipe::Var(Slot::Param(i, ..)) = f {
-                let i = *i;
+                let i = cx.base + *i;
                 let r = cx.fresh();
                 let f = args.iter().rev().fold(r.clone(), |r, (_, t)| Ty::func(t.clone(), r));
                 let t = cx.params[i].clone();
@@ -740,7 +745,8 @@ pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty
             }
         }
         Pipe::Var(Slot::Param(i, ..)) => {
-            let t = cx.params[*i].clone();
+            let i = cx.base + *i;
+            let t = cx.params[i].clone();
             match cx.resolve(&t) {
                 Ty::Var(_) => {
                     cx.unify(&t, &Ty::Num);
@@ -751,7 +757,6 @@ pub(crate) fn expr<'a>(cx: &mut Infer<'a>, e: &'a Pipe, input: &Ty) -> Result<Ty
                     if matches!(cx.resolve(input), Ty::Nothing) {
                         return Ok(r);
                     }
-                    let i = *i;
                     cx.junction(Rule::Last, input, &a, &r, At::Nowhere, only(&[Feed::Whole, Feed::Opt]), None, move |cx, _, g, _| Some(format!("parameter {} is used as {} and as a function of {}", cx.names[i], cx.zonk(&cx.params[i]), what(cx, g))))
                 }
                 t => Ok(t),
@@ -792,7 +797,7 @@ fn positions<'a>(cx: &mut Infer<'a>, ps: &'a [(Pipe, Ty)], input: &Ty) -> Result
                 expr(cx, q, input)?;
                 Ty::Text
             }
-            (Ty::Any, Pipe::Var(Slot::Param(i, ..))) => cx.params[*i].clone(),
+            (Ty::Any, Pipe::Var(Slot::Param(i, ..))) => cx.params[cx.base + *i].clone(),
             (t, _) if t.is_function() => t.clone(),
             _ => step(cx, q, input)?,
         });
@@ -841,19 +846,22 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
         }
         Ty::Fn(..) => {
             if let Pipe::Var(Slot::Param(i, ..)) = a {
-                let have = cx.params[*i].clone();
+                let i = cx.base + *i;
+                let have = cx.params[i].clone();
                 let fits = match have {
                     Ty::Var(_) => cx.unify(&have, t),
                     _ => cx.fn_fits(&have, t),
                 };
                 if !fits {
-                    return Err(format!("parameter {} is used as {} and as {t}", cx.names[*i], cx.zonk(&have)));
+                    return Err(format!("parameter {} is used as {} and as {t}", cx.names[i], cx.zonk(&have)));
                 }
             }
             return Ok(());
         }
         Ty::List(_) | Ty::Foreign(_) | Ty::Opt(_) | Ty::Var(_) => match a {
             Pipe::Name(n) => cx.local(n).unwrap_or_else(|| cx.fresh()),
+            // A parameter given on to one whose type the declaration leaves open is its value.
+            Pipe::Var(Slot::Param(i, ..)) if matches!(t, Ty::Var(_)) => cx.params[cx.base + *i].clone(),
             a => value_step(cx, a, input, |cx| owner.show(cx))?,
         },
         Ty::Tuple(_) => {
@@ -862,10 +870,11 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
         }
         _ => return Ok(()),
     };
+    let base = cx.base;
     cx.junction(Rule::Arg, &gives, t, t, at, ALL, None, move |cx, f, g, _| {
         Some(match a {
             a if f == Fault::Opt => opt_needed(cx, &super::ast::stage(a), g),
-            Pipe::Var(Slot::Param(i, ..)) => format!("{}; parameter {} is {}", owner.show(cx), cx.names[*i], cx.zonk(g)),
+            Pipe::Var(Slot::Param(i, ..)) => format!("{}; parameter {} is {}", owner.show(cx), cx.names[base + *i], cx.zonk(g)),
             a => format!("{}; {} gives {}", owner.show(cx), super::ast::stage(a), cx.zonk(g)),
         })
     })?;
@@ -882,62 +891,100 @@ pub(crate) struct DefTypes {
     pub(crate) out: Feed,
 }
 
-/// What a function's body says of its types (`DefTypes`). `names` and `params` are its
-/// parameters, their types written or given by their uses (`None` for one to infer), `lead`
-/// the one that is its input; `input`, the input's type where it is known (an expression's
-/// implicit input, the earlier definition's), else what the body takes; `result`,
-/// the earlier definition's result, which the body must give. `values` are the parameters read
-/// as values. `body` is checked on the input, or the expression `value` instead. Errors name
-/// the definition `what`; a type the body does not fix is a type variable of the signature.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn check_def(what: &str, full: &str, names: &[String], params: &[Option<Ty>], lead: Option<usize>, input: Option<&Ty>, result: Option<&Ty>, body: &Pipe, value: Option<&Pipe>, values: &[usize]) -> Result<DefTypes, String> {
+/// A function's body to check (`check_defs`): `what` names it in errors, `full` is its full
+/// name; `names` and `params` are its parameters, their types written or given by their uses
+/// (`None` for one to infer), `lead` the one that is its input; `input`, the input's type where
+/// it is known (an expression's implicit input, the earlier definition's), else what the body
+/// takes; `result`, the earlier definition's result, which the body must give. `values` are the
+/// parameters read as values. `body` is checked on the input, or the expression `value` instead.
+pub(crate) struct DefCheck<'a> {
+    pub(crate) what: &'a str,
+    pub(crate) full: &'a str,
+    pub(crate) names: &'a [String],
+    pub(crate) params: &'a [Option<Ty>],
+    pub(crate) lead: Option<usize>,
+    pub(crate) input: Option<&'a Ty>,
+    pub(crate) result: Option<&'a Ty>,
+    pub(crate) body: &'a Pipe,
+    pub(crate) value: Option<&'a Pipe>,
+    pub(crate) values: &'a [usize],
+}
+
+/// What the bodies of a group of functions that call each other say of their types
+/// (`DefTypes`), one each. They are inferred together, a call inside the group with the types
+/// the callee has there, and generalized after the whole group; a type no body fixes is a type
+/// variable of the signature.
+pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
+    let names: Vec<String> = group.iter().flat_map(|d| d.names.iter().cloned()).collect();
     let cx = &mut Infer::none();
-    cx.reserve(64);
-    let ps: Vec<Ty> = params.iter().map(|t| match t {
-        Some(t) => seed(cx, t),
-        None => cx.fresh(),
-    }).collect();
-    let input = match (lead, input) {
-        (Some(i), _) => ps[i].clone(),
-        (None, Some(t)) => seed(cx, t),
-        (None, None) => cx.fresh(),
-    };
-    let result_ty = match result {
-        Some(t) => seed(cx, t),
-        None => cx.fresh(),
-    };
-    cx.params = ps.clone();
-    cx.names = names;
-    cx.values = values.to_vec();
-    let others: Vec<Ty> = ps.iter().enumerate().filter(|(i, _)| Some(*i) != lead).map(|(_, t)| t.clone()).collect();
-    cx.own = Some(Own { full: full.to_string(), params: others.clone(), input: input.clone(), result: result_ty.clone() });
-    let gives = match value {
-        Some(e) => expr(cx, e, &input),
-        None => step(cx, body, &input),
+    cx.reserve(64 * group.len());
+    cx.names = &names;
+    let mut parts = Vec::with_capacity(group.len());
+    for d in group {
+        let base = cx.params.len();
+        let ps: Vec<Ty> = d.params.iter().map(|t| match t {
+            Some(t) => seed(cx, t),
+            None => cx.fresh(),
+        }).collect();
+        let input = match (d.lead, d.input) {
+            (Some(i), _) => ps[i].clone(),
+            (None, Some(t)) => seed(cx, t),
+            (None, None) => cx.fresh(),
+        };
+        let result = match d.result {
+            Some(t) => seed(cx, t),
+            None => cx.fresh(),
+        };
+        let others: Vec<Ty> = ps.iter().enumerate().filter(|(i, _)| Some(*i) != d.lead).map(|(_, t)| t.clone()).collect();
+        cx.values.extend(d.values.iter().map(|i| base + i));
+        cx.params.extend(ps);
+        cx.own.push(Own { full: d.full.to_string(), params: others.clone(), input: input.clone(), result: result.clone() });
+        cx.out.push(Feed::Whole);
+        parts.push((base, others, input, result));
     }
-    .and_then(|t| cx.finish().map(|_| t))
-    .map_err(|e| format!("{what}: {e}"))?;
-    // A result only a call of itself gives is what it takes.
-    if result.is_none() && matches!((cx.resolve(&gives), cx.resolve(&result_ty)), (Ty::Var(a), Ty::Var(b)) if a == b) {
-        cx.unify(&gives, &input);
+    let mut gives = Vec::with_capacity(group.len());
+    for (d, (base, ..)) in group.iter().zip(&parts) {
+        (cx.base, cx.span) = (*base, d.names.len());
+        let t = match d.value {
+            Some(e) => expr(cx, e, &parts[gives.len()].2),
+            None => step(cx, d.body, &parts[gives.len()].2),
+        }
+        .and_then(|t| cx.settle().map(|_| t))
+        .map_err(|e| format!("{}: {e}", d.what))?;
+        gives.push(t);
     }
-    let result_ty = match result {
-        None if matches!(cx.resolve(&gives), Ty::Any) => gives.clone(),
-        _ => result_ty,
-    };
-    cx.junction(Rule::Arg, &gives, &result_ty, &result_ty, At::Out, ALL, None, |cx, _, g, r| Some(format!("the body gives {}, where its definition before gives {}", cx.zonk(g), cx.zonk(r))))
-        .and_then(|_| cx.finish())
-        .and_then(|_| cx.check_eq())
-        .map_err(|e| format!("{what}: {e}"))?;
+    let what = |e: String| format!("{}: {e}", group.iter().map(|d| d.what).collect::<Vec<_>>().join(", "));
+    cx.finish().map_err(what)?;
+    for (k, (d, (_, _, input, result))) in group.iter().zip(&mut parts).enumerate() {
+        // A result only a call of itself gives is what it takes.
+        if d.result.is_none() && matches!((cx.resolve(&gives[k]), cx.resolve(result)), (Ty::Var(a), Ty::Var(b)) if a == b) {
+            cx.unify(&gives[k], input);
+        }
+        if d.result.is_none() && matches!(cx.resolve(&gives[k]), Ty::Any) {
+            *result = gives[k].clone();
+        }
+        let before = d.result.is_some();
+        cx.junction(Rule::Arg, &gives[k], result, result, At::Out(k), ALL, None, move |cx, _, g, r| match before {
+            true => Some(format!("the body gives {}, where its definition before gives {}", cx.zonk(g), cx.zonk(r))),
+            false => Some(format!("the body gives {}, where its calls in the functions it calls each other with take {}", cx.zonk(g), cx.zonk(r))),
+        })
+            .map_err(|e| format!("{}: {e}", d.what))?;
+    }
+    cx.finish().and_then(|_| cx.check_eq()).map_err(what)?;
     cx.write_checked();
-    let out = cx.out;
-    let mut all = others;
-    all.push(input);
-    all.push(result_ty);
-    let (mut ts, eq) = cx.generalize(&all);
-    let result = ts.pop().unwrap();
-    let input = ts.pop().unwrap();
-    Ok(DefTypes { params: ts, input, result, eq, out })
+    Ok(parts
+        .into_iter()
+        .enumerate()
+        .map(|(k, (_, others, input, result))| {
+            let mut all = others;
+            all.push(input);
+            all.push(result);
+            let (mut ts, eq) = cx.generalize(&all);
+            let result = ts.pop().unwrap();
+            let input = ts.pop().unwrap();
+            DefTypes { params: ts, input, result, eq, out: cx.out[k] }
+        })
+        .collect())
 }
 
 /// The type `t` a definition is read with, its type variables (from a signature, or an

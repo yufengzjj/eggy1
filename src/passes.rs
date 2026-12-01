@@ -401,8 +401,8 @@ mod tests {
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(Passes::default().check(), Ok(()));
         assert_eq!(Passes::default().polish(), parse_default(&polish(&crate::linear_mba::POLISH.map(|(n, _)| n))));
-        let p = Passes::parse("(def @inline (twice) (repeat 2 rewrite)) prepass=twice | (best 1 twice (simba simba_steps)) pipeline=(repeat 1 (first_round (main | (prepass prepass_steps)) id)) | (polish polish_steps)").unwrap();
-        assert_eq!(p.prepass().to_string(), "twice | (best 1 twice (simba simba_steps))");
+        let p = Passes::parse("(def @inline (twice) (repeat 2 rewrite)) prepass=twice | (best 1 (twice | rewrite) (simba simba_steps)) pipeline=(repeat 1 (first_round (main | (prepass prepass_steps)) id)) | (polish polish_steps)").unwrap();
+        assert_eq!(p.prepass().to_string(), "twice | (best 1 (twice | rewrite) (simba simba_steps))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let dir = std::env::temp_dir().join(format!("eggy1-passes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -556,7 +556,7 @@ times = extra + 1 # a new variable
         let spec = "(def (with_budget n p:[term]->[term] x) x | rewrites = (counter n rewrites) | p) (def (if_small k p x) x | (if ((else 0 (size main)) <= k) p id)) (def (gq q:[term]->[term] x) x | q | rewrite)             (def (f n x) x | (if_small (n * 2) (gq ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))             (def @inline (lim n p:[term]->[term]) split_runs = n | p) (def @inline (lim2 n p:[term]->[term]) (split_runs = n | p))             prepass=(f 3) | (lim inf id) | (lim2 ((else 0 (size main)) - 1) (with_budget 8 rewrite))";
         let p = Passes::parse(spec).unwrap();
         assert_eq!(p.prepass().to_string(), "(f 3) | (lim inf id) | (lim2 ((else 0 (size main)) - 1) (with_budget 8 rewrite))");
-        assert!(p.to_string().contains(" (def @inline (lim n:num p:[term]->[term]) split_runs = n | p) (def @inline (lim2 n:num p:[term]->[term]) split_runs = n | p) "), "{p}");
+        assert!(p.to_string().contains(" (def @inline (lim n p:[term]->[term]) split_runs = n | p) (def @inline (lim2 n p:[term]->[term]) split_runs = n | p) "), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap_or_else(|e| panic!("{e}: {p}")), p);
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
     }

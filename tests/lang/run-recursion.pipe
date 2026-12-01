@@ -55,7 +55,7 @@
 # ---
 (def (f) (f 1))
 
-# expect error: expected ), found 1; f is called before its definition, where a call reads it by its head: a function that gives a list, its parameters of the types written
+# expect error: expected ), found 1
 
 # ---
 (import "mba")

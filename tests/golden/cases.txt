@@ -118,3 +118,7 @@ run
 --passes time_limit=0 -n u32 "(x ^ y) + 2*(x & y)"
 --passes time_limit=60000 -n u32 "(x ^ y) + 2*(x & y)"
 --passes time_limit=inf -n u32 "(x ^ y) + 2*(x & y)"
+
+[full]
+# An @inline def is a macro: its comment writes the head as written.
+--show-passes --passes "(def @inline @timed (lim n p:[term]->[term]) split_runs = n | p) prepass=(lim 3 rewrite)"

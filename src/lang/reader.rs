@@ -57,9 +57,11 @@ pub(crate) fn extern_item(toks: &[Tok]) -> Result<Extern, String> {
     Reader { toks, at: 0 }.extern_item()
 }
 
-/// The head of the definition item `item` lexed as `toks`, when it is one.
-pub(crate) fn head_of(toks: &[Tok], item: &str) -> Option<Head> {
-    Reader { toks, at: 0 }.head(item).ok()
+/// The head of the definition item `item` lexed as `toks`, and the position of the token after it.
+pub(crate) fn head_at(toks: &[Tok], item: &str) -> Option<(Head, usize)> {
+    let mut r = Reader { toks, at: 0 };
+    let h = r.head(item).ok()?;
+    Some((h, r.at))
 }
 
 fn starts_item(t: Option<&Tok>) -> bool {

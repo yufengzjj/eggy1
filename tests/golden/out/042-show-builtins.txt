@@ -19,7 +19,7 @@ eggy1 --show-builtins
 # The list without repeats, the first of each kept.
 (extern @eq (list.distinct l:[a]) [a])
 # defined by def:
-(list.main l:[a]) a?
+@inline (list.main l)
 
 # --- module pipe (the language, which every program opens)
 # The value unchanged.
@@ -272,33 +272,28 @@ eggy1 --show-builtins
 # The limits of the minimality proofs.
 (extern (mba.new_minimal_lims minimal_points:num minimal_lanes:num minimal_budget:num minimal_max_vars:num minimal_max_size_4bit:num minimal_max_size_8bit:num) minimal_lims)
 # defined by def:
-(mba.repeat_smaller n:num p:[term]->[term] g:[term]) [term]
-(mba.prepass_steps g:[term]) [term]
-(mba.polish_steps g:[term]) [term]
-(mba.rewrite g:[term]) [term]
-(mba.simba_steps g:[term]) [term]
-(mba.cofactor_steps g:[term]) [term]
-(mba.check_limits)
-(mba.proof_lims) proof_lims
-(mba.tfunc_lims) tfunc_lims
-(mba.lowbits_lims) lowbits_lims
-(mba.split_lims) split_lims
-(mba.dec_lims) dec_lims
-(mba.region_lims) region_lims
-(mba.linear_lims) linear_lims
-(mba.semi_lims) semi_lims
-(mba.block_lims) block_lims
-(mba.wide_lims) wide_lims
-(mba.poly_lims) poly_lims
-(mba.relate_lims) relate_lims
-(mba.polish_lims) polish_lims
-(mba.minimal_lims) minimal_lims
-(mba.tiny t:term) num
-(mba.fits_split t:term) num
+@inline (mba.check_limits)
+@inline (mba.proof_lims)
+@inline (mba.tfunc_lims)
+@inline (mba.lowbits_lims)
+@inline (mba.split_lims)
+@inline (mba.dec_lims)
+@inline (mba.region_lims)
+@inline (mba.linear_lims)
+@inline (mba.semi_lims)
+@inline (mba.block_lims)
+@inline (mba.wide_lims)
+@inline (mba.poly_lims)
+@inline (mba.relate_lims)
+@inline (mba.polish_lims)
+@inline (mba.minimal_lims)
+@inline (mba.tiny t:term)
+@inline (mba.fits_split t:term)
 (mba.smaller n:text p:[term]->[term] g:[term]) [term]
+(mba.repeat_smaller n:num p:[term]->[term] g:[term]) [term]
 (mba.clustered_bit u:num) num
 (mba.wide_bit u:num) num
-(mba.cand enabled:num n:text p:[term]->[term]) [term]
+@inline @timed (mba.cand enabled:num n p)
 (mba.within g:[term]) [term]
 (mba.later rebuilt:[term]->[term] seen:[term]->[term] g:[term]) [term]
 (mba.first_round rebuilt:[term]->[term] seen:[term]->[term] g:[term]) [term]
@@ -308,10 +303,15 @@ eggy1 --show-builtins
 (mba.simplify g:[term]) [term]
 (mba.memo_key) (num, num, num, num, num)
 (mba.semi_switches) (num, num, num, num, num, num, num, num, num)
-(mba.rebuild_main) [term]
-(mba.rebuild_plain) [term]
+@inline (mba.rebuild_main)
+@inline (mba.rebuild_plain)
 (mba.rebuild sub:[term]->[term] t:term) [term]
 (mba.finish sub:[term]->[term] t:term) term
-(mba.gates g:[term]) [term]
-(mba.region_steps wide_term:[term]->[term] g:[term]) [term]
+@inline (mba.gates g:[term])
+(mba.prepass_steps g:[term]) [term]
+(mba.polish_steps g:[term]) [term]
+(mba.rewrite g:[term]) [term]
+@inline (mba.region_steps wide_term:[term]->[term] g:[term])
+(mba.simba_steps g:[term]) [term]
+(mba.cofactor_steps g:[term]) [term]
 ==== stderr

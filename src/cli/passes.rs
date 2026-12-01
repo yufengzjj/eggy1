@@ -4,7 +4,7 @@
 
 use crate::lang::Program;
 use crate::lang::ast::{Pipe, Slot, pretty, show, show_assigned};
-use crate::lang::defs::{pretty_def, show_def, written_sig};
+use crate::lang::defs::{pretty_def, show_def, sig_comment};
 use crate::lang::lexer::{code_part, quoted};
 use crate::lang::source::{is_name, top_assignment};
 use crate::lang::vars::{var, var_names};
@@ -352,7 +352,7 @@ impl Passes {
                 continue;
             }
             if f.alternate() {
-                write!(f, "\n# {}\n{}", written_sig(d), pretty_def(d))?;
+                write!(f, "\n# {}\n{}", sig_comment(d, false), pretty_def(d))?;
             } else {
                 write!(f, " {}", show_def(d))?;
             }

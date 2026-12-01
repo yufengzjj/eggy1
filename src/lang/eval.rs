@@ -363,11 +363,17 @@ impl<'a> Env<'a> {
     /// The value of the argument of the value parameter `i` (of type `t`) of the call whose
     /// body runs on `x`, evaluated in the run where the call is written.
     fn value_arg(&self, i: usize, t: Ty, x: &Value) -> Result<Value, Error> {
-        let (call, caller) = {
+        let (call, caller, name) = {
             let lex = self.lex.borrow();
             let f = lex.frame.as_ref().expect("a parameter outside the body of its function");
-            (f.args.clone(), f.caller.clone())
+            (f.args.clone(), f.caller.clone(), f.call.def.params.get(i).map(|p| p.name.clone()))
         };
+        // A last parameter the call leaves to the value it is made on is bound to it (`bind_args`).
+        if i >= call.len()
+            && let Some(n) = name
+        {
+            return Ok(self.reg(&n));
+        }
         let given = args_input(&call, x);
         let v = self.within(caller, || self.arg_value(&call[i], &t, &given))?;
         Ok(wrapped(call.cell.wrap(i), v))

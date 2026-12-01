@@ -16,9 +16,9 @@
 (def @inline (lim n p:[term]->[term]) split_runs = n | p)
 (def @inline (lim2 n p:[term]->[term]) (split_runs = n | p))
 (def (mba.prepass_steps g2) g2 | (f 3) | (lim inf id) | (lim2 ((else 0 (size main)) - 1) (with_budget 8 rewrite)))
-(print with_budget f lim)
+(print with_budget f)
 
-# expect stderr: (with_budget n:num p:[term]->[term] g2:[term]) [term] (f n:num g2:[term]) [term] (lim n:num p:[term]->[term] g:[term]) [term]
+# expect stderr: (with_budget n:num p:[term]->[term] g2:[term]) [term] (f n:num g2:[term]) [term]
 
 # ---
 (import "mba")
@@ -33,7 +33,6 @@
 (import "mba")
 (def (f g) g | rewrite | main | size)
 (def (h g:[term]) g | (lowbits lowbits_lims) | main | size | (else 0) > 3)
-(def @inline (k p:[term]->[term] g:[term]) g | p | (union id g))
-(print f h k)
+(print f h)
 
-# expect stderr: (f g:[term]) num? (h g:[term]) num (k p:[term]->[term] g:[term]) [term]
+# expect stderr: (f g:[term]) num? (h g:[term]) num

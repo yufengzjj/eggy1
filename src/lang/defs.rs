@@ -47,6 +47,8 @@ pub struct Def {
     /// The position in `Compiled::defs`, which a later definition of the name takes over; a call
     /// of one that is not `inline` runs the definition there when it runs.
     pub slot: Option<usize>,
+    /// For an `@inline` one, the types its head writes for its parameters, the input last.
+    pub written: Vec<Option<Ty>>,
 }
 
 impl Def {
@@ -54,14 +56,22 @@ impl Def {
     pub fn of(d: &Definition, body: Arc<Pipe>, slot: Option<usize>) -> Def {
         let inline = d.kind == DefKind::Inline;
         let pipeline = on_input(d.input.as_deref(), &body).unwrap_or_else(|| body.clone());
-        Def { name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body, pipeline, inline, flat: inline, input: d.input.clone(), value: d.value.clone(), steps: d.value.as_ref().is_some_and(has_steps), out: d.out, sig: make_sig(d), slot }
+        Def { name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body, pipeline, inline, flat: inline, input: d.input.clone(), value: d.value.clone(), steps: d.value.as_ref().is_some_and(has_steps), out: d.out, sig: make_sig(d), slot, written: if inline { d.written.clone() } else { Vec::new() } }
     }
 
     /// The same function read by its signature alone, at `slot`, for the calls read before
     /// its body.
     pub fn declared_at(&self, slot: usize) -> Def {
         let body = Arc::new(Pipe::id());
-        Def { name: self.name.clone(), module: self.module.clone(), params: self.params.clone(), body: body.clone(), pipeline: body, inline: false, flat: false, input: self.input.clone(), value: self.value.clone(), steps: self.steps, out: self.out, sig: self.sig.clone(), slot: Some(slot) }
+        Def { name: self.name.clone(), module: self.module.clone(), params: self.params.clone(), body: body.clone(), pipeline: body, inline: false, flat: false, input: self.input.clone(), value: self.value.clone(), steps: self.steps, out: self.out, sig: self.sig.clone(), slot: Some(slot), written: self.written.clone() }
+    }
+
+    /// The place of the function `name` of `module` kept in the program until its definition
+    /// is read.
+    pub fn placeholder(name: &str, module: &str) -> Def {
+        let body = Arc::new(Pipe::id());
+        let sig = Sig { name: name.into(), module: module.into(), params: Vec::new(), last: None, result: Ty::Nothing, timed: false, eq: false, doc: String::new() };
+        Def { name: name.into(), module: module.into(), params: Vec::new(), body: body.clone(), pipeline: body, inline: false, flat: false, input: None, value: None, steps: false, out: super::ast::Feed::Whole, sig, slot: None, written: Vec::new() }
     }
 
     /// `MODULE.NAME`.
@@ -315,6 +325,8 @@ pub struct Definition {
     pub out: super::ast::Feed,
     /// Warnings of reading it.
     pub notes: Vec<String>,
+    /// The types its head writes for its parameters.
+    pub written: Vec<Option<Ty>>,
 }
 
 /// `body` without the input `g` it starts from, where it reads it nowhere else.
@@ -337,14 +349,30 @@ pub fn sig_of(d: &Def) -> Sig {
     d.sig.clone()
 }
 
-/// The signature of `d` as its head writes it: an `@inline` function whose body reads the
-/// caller's previous output where it is put in place shows no parameter for it.
-pub fn written_sig(d: &Def) -> Sig {
-    let mut s = d.sig.clone();
-    if d.inline && d.step() && d.input.is_none() {
-        s.last = None;
+/// The comment `--show-passes` and `--show-builtins` write before a `def`: its signature, or
+/// for an `@inline` one, which is a macro without a signature of its own, its head as written
+/// (`@inline (lim n p:[term]->[term])`); `full`: the name with its module.
+pub fn sig_comment(d: &Def, full: bool) -> String {
+    if !d.inline {
+        return if full { d.sig.full_written() } else { d.sig.to_string() };
     }
-    s
+    let name = if full { d.full() } else { super::names::shown_defined(&d.module, &d.name) };
+    format!("@inline {}", written_head(d, name))
+}
+
+/// `(NAME PARAM ...)` and the attributes of the `@inline` function `d`, each parameter with the
+/// type its head writes; `@timed` before it.
+fn written_head(d: &Def, name: String) -> String {
+    let names = d.params.iter().map(|p| &p.name).chain(&d.input);
+    let params = names.zip(d.written.iter().chain(std::iter::repeat(&None))).map(|(n, t)| match t {
+        Some(t) => format!("{n}:{t}"),
+        None => n.clone(),
+    });
+    let head = std::iter::once(name).chain(params).collect::<Vec<_>>().join(" ");
+    match d.timed() {
+        true => format!("@timed ({head})"),
+        false => format!("({head})"),
+    }
 }
 
 /// `sig_of` without a copy.
@@ -399,13 +427,13 @@ pub fn parse_definition(s: &str, defs: &Defs, used: &mut Vec<String>) -> Result<
     definition(s, None, defs, used, true)
 }
 
-/// The function a `(def ...)` item declares by its head alone, at `slot`, for the calls read
-/// before its body: one that gives a list, its last parameter a list it takes as a step where
-/// that is a list or has no type written. `None` for an `@inline` one.
-pub(crate) fn declared(h: &Head, slot: usize) -> Option<Def> {
-    if h.kind != DefKind::Run {
-        return None;
-    }
+/// The function the `def` item `item` (lexed as `toks`) of a group of functions that call each
+/// other declares at `slot`, for the calls the group's bodies make before they are checked
+/// together: its parameters of the types written, type variables where none is; its last
+/// parameter what the body starts from where it does; a number or a text where the body is an
+/// expression or a text, else a value of a type variable.
+pub(crate) fn declared(item: &DefItem, toks: &[Tok], defs: &Defs, slot: usize) -> Def {
+    let h = &item.head;
     let mut next = 0;
     let mut unknown = || {
         next += 1;
@@ -413,10 +441,36 @@ pub(crate) fn declared(h: &Head, slot: usize) -> Option<Def> {
     };
     let mut params: Vec<Param> = h.params.iter().zip(&h.types).map(|(n, t)| Param { name: n.clone(), ty: t.clone().unwrap_or_else(&mut unknown), rep: Rep::One }).collect();
     let (module, name) = super::names::split(&h.name);
-    let input = params.pop_if(|p| p.ty.is_list() || matches!(p.ty, Ty::Var(_)));
-    let in_ty = input.as_ref().map_or(Ty::Nothing, |p| if p.ty.is_list() { p.ty.clone() } else { Ty::list(Ty::term()) });
-    let d = Definition { name: name.to_string(), module: module.to_string(), kind: DefKind::Run, params, pipe: Pipe::id(), flat: false, step: input.is_some(), input: input.map(|p| p.name), value: None, implicit: None, gives: None, timed: h.timed, in_ty, result: Ty::list(Ty::term()), eq: false, out: super::ast::Feed::Whole, notes: Vec::new() };
-    Some(Def::of(&d, Arc::new(Pipe::id()), Some(slot)))
+    let module = match module {
+        "" => super::names::own(),
+        m => m.to_string(),
+    };
+    let mut p = Elab::new(toks, defs);
+    p.params = h.params.iter().zip(&h.types).map(|(name, ty)| ParamUse { name: name.clone(), annotated: ty.is_some(), ty: ty.clone(), uses: 0 }).collect();
+    p.body = true;
+    let (lead, value) = match &item.body {
+        None => (false, Some(Ty::Nothing)),
+        Some(b) => {
+            let ss = Stages::of(b);
+            let x = &ss.at(0)[0];
+            let single = ss.len() == 1 && ss.at(0).len() == 1;
+            let value = match single {
+                true if p.text_item(x) => Some(Ty::Text),
+                true if p.value_body(x) => Some(Ty::Num),
+                _ => None,
+            };
+            let lead = value.is_none() && ss.at(0).len() == 1 && matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(n), Some(g), Some(t)) if n == g && matches!(t, None | Some(Ty::Foreign(_) | Ty::Opt(_) | Ty::List(_))));
+            (lead, value)
+        }
+    };
+    let input = params.pop_if(|_| lead);
+    let in_ty = input.as_ref().map_or_else(|| params.last().map_or(Ty::Nothing, |p| p.ty.clone()), |p| p.ty.clone());
+    let result = value.clone().unwrap_or_else(&mut unknown);
+    let silent = value == Some(Ty::Nothing);
+    let value = value.filter(|t| *t != Ty::Nothing).map(|_| Pipe::Num(0));
+    let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: Pipe::id(), flat: false, step: lead, input: input.map(|p| p.name), value, implicit: None, gives: None, timed: h.timed, in_ty: if silent { Ty::Nothing } else { in_ty }, result, eq: false, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone() };
+    let body = Arc::new(Pipe::id());
+    Def::of(&d, body, Some(slot))
 }
 
 /// The definition item `s`, lexed as `toks` or here when `None`; the names of `defs` it uses
@@ -449,6 +503,39 @@ impl<'a> Elab<'a> {
 }
 
 fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, redefines: bool) -> Result<Definition, String> {
+    let r = read(item, toks, defs, redefines)?;
+    let types = super::flow::check_defs(&[r.check()])?.pop().expect("the types of the definition");
+    r.finish(types, used)
+}
+
+/// A definition item read, its types not yet checked (`flow::check_defs`).
+pub(crate) struct Read<'a> {
+    p: Elab<'a>,
+    what: String,
+    full: String,
+    kind: DefKind,
+    timed: bool,
+    pipe: Pipe,
+    flat: bool,
+    value: Option<Pipe>,
+    implicit: Option<Ty>,
+    holes: Vec<String>,
+    index_body: bool,
+    input: Option<String>,
+    step: bool,
+    notes: Vec<String>,
+    names: Vec<String>,
+    seeds: Vec<Option<Ty>>,
+    values: Vec<usize>,
+    lead_at: Option<usize>,
+    before: Option<Arc<Def>>,
+    in_seed: Option<Ty>,
+    result: Option<Ty>,
+    written: Vec<Option<Ty>>,
+}
+
+/// Reads the definition item `item` lexed as `toks` (`definition`), up to the check of its types.
+pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool) -> Result<Read<'a>, String> {
     let Head { kind, name, params, types, timed } = &item.head;
     let (kind, name, timed) = (*kind, name.clone(), *timed);
     let head: String = std::iter::once(name.as_str()).chain(params.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
@@ -472,7 +559,7 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
         if n.contains('.') {
             return Err(format!("{what}: a local name has no '.': {n}"));
         }
-        let taken = var_index(n).is_some() || get(n).is_some() || resolve(n).is_some() || defs.contains_key(n);
+        let taken = var_index(n).is_some() || get(n).is_some() || resolve(n).is_some() || defs.contains_key(n) || *n == name;
         if taken || ["inf", "def", "extern"].contains(&n.as_str()) {
             return Err(format!("{what}: parameter {n} is the name of a variable, function or definition"));
         }
@@ -585,10 +672,24 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
         false => before.as_ref().map(|d| d.in_ty().clone()).filter(|t| *t != Ty::Nothing).or(implicit.clone()),
     };
     let result = match silent {
-        true => Some(&Ty::Nothing),
-        false => before.as_ref().map(|d| d.result()),
+        true => Some(Ty::Nothing),
+        false => before.as_ref().map(|d| d.result().clone()),
     };
-    let types = super::flow::check_def(&what, &full, &names, &seeds, lead_at, in_seed.as_ref(), result, &pipe, value.as_ref(), &values)?;
+    let written = types.clone();
+    Ok(Read { written, p, what, full, kind, timed, pipe, flat, value, implicit, holes, index_body, input, step, notes, names, seeds, values, lead_at, before, in_seed, result })
+}
+
+impl<'a> Read<'a> {
+    /// What the check of the types takes.
+    pub(crate) fn check(&self) -> super::flow::DefCheck<'_> {
+        super::flow::DefCheck { what: &self.what, full: &self.full, names: &self.names, params: &self.seeds, lead: self.lead_at, input: self.in_seed.as_ref(), result: self.result.as_ref(), body: &self.pipe, value: self.value.as_ref(), values: &self.values }
+    }
+
+    /// The definition, its types `types` by the check; the names of the functions it uses are
+    /// added to `used`.
+    pub(crate) fn finish(self, types: super::flow::DefTypes, used: &mut Vec<String>) -> Result<Definition, String> {
+    let Read { written, mut p, what, full, kind, timed, mut pipe, flat, mut value, implicit, holes, index_body, input, step, notes, names: _, seeds: _, values: _, lead_at, before, in_seed: _, result: _ } = self;
+    let name = super::names::split(&full).1.to_string();
     let mut others = types.params.into_iter();
     for (i, u) in p.params.iter_mut().enumerate() {
         u.ty = Some(match Some(i) == lead_at {
@@ -637,7 +738,8 @@ fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, 
         }
         _ => (input, pipe),
     };
-    Ok(Definition { name, module, kind, params, pipe, flat, input, step, value, implicit, gives: tuple, timed, in_ty, result, eq: types.eq, out: types.out, notes })
+    Ok(Definition { name, module, kind, params, pipe, flat, input, step, value, implicit, gives: tuple, timed, in_ty, result, eq: types.eq, out: types.out, notes, written })
+    }
 }
 
 /// An error for a tuple type with a position that holds no value a tuple holds.
@@ -675,6 +777,9 @@ pub fn def_sig(name: &str, params: &[Param]) -> Sig {
 }
 
 fn def_head(d: &Def) -> String {
+    if d.inline {
+        return format!("@inline {}", written_head(d, super::names::shown_defined(&d.module, &d.name)));
+    }
     // A type with variables is not written (a program writes none); the body gives it again.
     let params = d.params.iter().map(|p| match &p.ty {
         t if t.has_vars() => p.name.clone(),

@@ -32,7 +32,7 @@ pub fn listing(passes: &Passes) -> String {
         if !defs.is_empty() {
             out += "# defined by def:\n";
             for d in defs {
-                out += &format!("{}\n", crate::lang::defs::written_sig(d).full_written());
+                out += &format!("{}\n", crate::lang::defs::sig_comment(d, true));
             }
         }
     }
@@ -40,7 +40,7 @@ pub fn listing(passes: &Passes) -> String {
     if !rest.is_empty() {
         out += "\n# --- defined by def in the program\n";
         for d in rest {
-            out += &format!("{}\n", crate::lang::defs::written_sig(d).full_written());
+            out += &format!("{}\n", crate::lang::defs::sig_comment(d, true));
         }
     }
     out

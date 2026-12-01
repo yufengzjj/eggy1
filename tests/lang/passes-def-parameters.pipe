@@ -162,7 +162,7 @@
 (import "mba")
 (def (f f) id)
 
-# expect error: def (f f): parameter f is the name of a variable, function or definition; f is called before its definition, where a call reads it by its head: a function that gives a list, its parameters of the types written
+# expect error: def (f f): parameter f is the name of a variable, function or definition
 
 # ---
 (import "mba")

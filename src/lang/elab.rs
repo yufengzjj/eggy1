@@ -6,7 +6,7 @@
 use super::ast::{Apply, Fun, Head, Holds, Pipe, Slot, gives_tuple, piped, show, show_expr, stage, starts_with_value, value_ty};
 use super::builtins::{number_names, step_names};
 use super::names::{get, step as resolve};
-use super::defs::{Call, Defs, def_sig, sig_of};
+use super::defs::{Call, Defs, Named, def_sig, sig_of};
 use super::infer::ParamUse;
 use super::lexer::{NO_EXTERN, Tok, lex, show_tok};
 use super::reader::NO_ASSIGN;
@@ -471,6 +471,18 @@ impl<'a> Elab<'a> {
             Some(t) if !matches!(t, Ty::Fn(..)) => name_read(n.into()),
             _ => param_var(i, n.into()),
         }
+    }
+
+    /// An error for `x` where it is the name of an `@inline` function alone that takes arguments
+    /// or the previous step's output, taken as a function value by `place`: a macro is put in
+    /// place where it is written and has no value.
+    pub(crate) fn no_macro_value(&self, x: &Syn, place: &str) -> Result<(), String> {
+        let Some(n) = x.name() else { return Ok(()) };
+        let function = |d: &Named| !d.run && (!d.params.is_empty() || d.def.as_ref().is_some_and(|f| f.step() || f.input.is_some()));
+        if self.param(n).is_some() || self.fn_var(n).is_some() || self.value_var(n) || !self.defs.get(n).is_some_and(function) {
+            return Ok(());
+        }
+        Err(format!("{n} is @inline, a macro put in place where it is written, which is no function value: {place}; write the steps it stands for, or define {n} without @inline"))
     }
 
     /// The function variable `n` read.
@@ -1788,6 +1800,7 @@ impl<'a> Elab<'a> {
     /// `n:t = f`: the variable `n` bound to the function `f` of that type.
     fn typed_bind(&mut self, n: &str, t: &str, rhs: &Syn) -> Result<Pipe, String> {
         let ty = Ty::parse(t).ok().filter(Ty::is_function).ok_or_else(|| format!("{n}:{t} = ...: a function variable takes a function type, as in term->num or term->term"))?;
+        self.no_macro_value(rhs, &format!("the function variable {n}"))?;
         let outer = std::mem::replace(&mut self.input, true);
         let f = self.fn_rhs(n, &ty, rhs);
         self.input = outer;
@@ -1881,6 +1894,8 @@ impl<'a> Elab<'a> {
     fn args_on(&mut self, s: &Sig, input: bool, c: &mut Items) -> Result<Vec<Arg>, String> {
         let holes = self.open_args.take();
         let f = s.name.as_str();
+        // An `@inline` function's function parameter is put in place, not given a value.
+        let into_macro = self.defs.get_full(&s.full()).is_some_and(|d| !d.run);
         let arity = || format!("{f} takes {}: {s}", s.arity());
         let mut args = Vec::new();
         for p in &s.params {
@@ -1899,8 +1914,8 @@ impl<'a> Elab<'a> {
                 continue;
             }
             let whose = || format!("{f} takes {p}: {s}");
-            // A parameter of a function called before its definition whose type its head
-            // leaves open: the argument as it is written.
+            // A parameter of a function of the group read together (`Compiled::forms`) whose
+            // type its head leaves open: the argument as it is written.
             if let (Ty::Var(_), Some(x)) = (&p.ty, c.peek()) {
                 c.k += 1;
                 args.push(match &x.node {
@@ -1911,6 +1926,11 @@ impl<'a> Elab<'a> {
                     _ => Arg::Pipe(self.value_item(x, &p.ty)?),
                 });
                 continue;
+            }
+            if matches!(p.ty, Ty::Fn(..)) && !into_macro {
+                for x in c.items[c.k..].iter().take(if p.rep == Rep::Many { usize::MAX } else { 1 }) {
+                    self.no_macro_value(x, &whose())?;
+                }
             }
             if matches!(p.ty, Ty::Fn(..)) && !p.ty.is_pipe() && p.rep == Rep::One
                 && let Some(q) = self.function_name(c, &p.ty, &whose)?
@@ -1974,6 +1994,9 @@ impl<'a> Elab<'a> {
     /// a function value.
     fn any_arg(&mut self, c: &mut Items) -> Result<Pipe, String> {
         let Some(x) = c.next() else { return Err(format!("expected an expression, found {}", self.tok(c.end))) };
+        if !self.input {
+            self.no_macro_value(x, "a value is printed")?;
+        }
         if let Some(p) = self.tuple_index(x)? {
             return Ok(p);
         }
@@ -2438,11 +2461,6 @@ fn assignable(n: &str) -> Result<usize, String> {
     } else {
         super::warn::unknown(format!("unknown variable {n}"), n, super::vars::var_names())
     })
-}
-
-/// Whether a source file may define a variable named `n`: it names nothing yet.
-pub fn free_name(n: &str) -> bool {
-    !(known_name(n) || resolve(n).is_some() || ["inf", "def", "extern"].contains(&n))
 }
 
 pub(crate) fn known_name(n: &str) -> bool {

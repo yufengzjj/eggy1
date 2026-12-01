@@ -1,0 +1,102 @@
+# The order of definitions does not change the types: a function called before its definition
+# gets the signature it has when defined first.
+(import "mba")
+(def (f t) (h t))
+(def (h t) (size t) + 1)
+(print f h)
+(f (parse "x + y"))
+
+# expect stderr: (f t:term) num (h t:term) num
+# expect value: 4
+
+# ---
+(import "mba")
+(def (h t) (size t) + 1)
+(def (f t) (h t))
+(print f h)
+(f (parse "x + y"))
+
+# expect stderr: (f t:term) num (h t:term) num
+# expect value: 4
+
+# ---
+# A polymorphic function called before its definition is polymorphic at the call too.
+(def (a x) x | b)
+(def (b y) y)
+(print a b ((parse "x") | a | main | show) (3 | a))
+
+# expect stderr: (a x:a) a (b y:a) a x 3
+
+# ---
+# Functions that call each other are inferred together: an untyped parameter takes the type
+# its uses in the whole group give.
+(import "mba")
+(def (even n:num g) g | (if (n > 0) (odd (n - 1)) (union id)))
+(def (odd n:num g) g | (if (n > 0) (even (n - 1)) (union id)))
+(print even odd)
+(parse "x") | (even 3) | main | show
+
+# expect stderr: (even n:num g:[a]) [a] (odd n:num g:[a]) [a]
+# expect value: x
+
+# ---
+# Inside the group a call takes the types the callee has there, not generalized: a function of
+# the group is used at one type.
+(def (f x) (g x))
+(def (g y) y | (print (f 1) (f "a")))
+
+# expect error: def (g y): f takes x:num; here it gets a text: (f x:num) a
+
+# ---
+# The calls of a group through an @inline function defined between them.
+(import "mba")
+(def (r g:[term]) g | (if 0 s id))
+(def @inline (h g:[term]) g | (if 0 r id))
+(def (s g:[term]) g | h)
+(print r s)
+(parse "x") | r | main | show
+
+# expect stderr: (r g:[term]) [term] (s g:[term]) [term]
+# expect value: x
+
+# ---
+# A function's body reads a global variable defined later; its type is the one its definition gives.
+(def (f t) t | (filter (size <= lim)))
+lim = 2
+(print f)
+(parse "x + y") | (union id (parse "x")) | f
+
+# expect stderr: (f t:[term]) [term]
+# expect value: [(Var "x")]
+
+# ---
+(def (f n:num) n + k)
+k = 5
+(f 1)
+
+# expect value: 6
+
+# ---
+# A global variable defined by a call of a function that reads it: the two use each other.
+(def (f n:num) n + x)
+x = (f 1)
+
+# expect error: this item uses the item at line 2, which uses it: only functions (def without @inline) may use each other
+
+# ---
+# A function that calls itself with a parameter it was given keeps the parameter's type open.
+(def (keep n:num x g) g | (if (n > 0) (keep (n - 1) x) id))
+(print keep)
+(parse "y") | (keep 3 "unused") | main | show
+
+# expect stderr: (keep n:num x:a g:b) b
+# expect value: y
+
+# ---
+# A later definition is still checked against the first one's signature.
+(import "mba")
+(def (f g) g | (k 1))
+(def (k n:num g) g | (repeat n rewrite))
+(def (k s:text g) g | (tag s rewrite))
+
+# expect error: k is defined before as (k n:num g:[term]) [term]; a later definition replaces it only with the same signature, not (k s:text g:[term]) [term]

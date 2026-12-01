@@ -82,8 +82,8 @@ enum Undo {
     Same,
 }
 
-/// The function whose body is checked, which a call of it inside its body calls with the types
-/// it has there, not generalized.
+/// A function of the group whose bodies are checked together, which a call of it inside them
+/// calls with the types it has there, not generalized.
 pub(crate) struct Own {
     pub(crate) full: String,
     pub(crate) params: Vec<Ty>,
@@ -106,8 +106,8 @@ pub(crate) enum Rule {
 pub(crate) enum At {
     Feed(Cell),
     Wrap(Cell, usize),
-    /// The feed of a `def`'s result, `Infer::out`.
-    Out,
+    /// The feed of the result of the `def` at that place in the group checked, `Infer::out`.
+    Out(usize),
     Nowhere,
 }
 
@@ -233,15 +233,19 @@ pub(crate) struct Infer<'a> {
     /// The values of two `X?` that are the same, one of them unknown: `a? = b?` holds where `a`
     /// is `b`, but also where one is the other's `X?`, which a later binding tells.
     same: Vec<(Ty, Ty)>,
+    /// The parameters of the functions checked together, and where those of the body under
+    /// check start: its `Slot::Param(i)` is `params[base + i]`.
     pub(crate) params: Vec<Ty>,
     pub(crate) names: &'a [String],
-    /// The parameters read as values (a list or an element), by position.
+    pub(crate) base: usize,
+    pub(crate) span: usize,
+    /// The parameters read as values (a list or an element), by position in `params`.
     pub(crate) values: Vec<usize>,
     /// The local variables that hold a value a step gives, and its type, the latest last.
     pub(crate) locals: Vec<(String, Ty)>,
-    pub(crate) own: Option<Own>,
-    /// The feed of the result of the `def` checked (`At::Out`).
-    pub(crate) out: Feed,
+    pub(crate) own: Vec<Own>,
+    /// The feed of the result of each `def` checked (`At::Out`).
+    pub(crate) out: Vec<Feed>,
     /// The variables an `@eq` call needs values of that compare: the function and the type of
     /// its input, for the error.
     eq_calls: Vec<(u32, &'a str, Ty)>,
@@ -262,7 +266,7 @@ pub(crate) struct Infer<'a> {
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: &[], values: Vec::new(), locals: Vec::new(), own: None, out: Feed::Whole, eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new() }
+        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: &[], base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new() }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -653,7 +657,7 @@ impl<'a> Infer<'a> {
         match at {
             At::Feed(c) => c.set_feed(f),
             At::Wrap(c, i) => c.set_wrap(i, f),
-            At::Out => self.out = f,
+            At::Out(i) => self.out[i] = f,
             At::Nowhere => {}
         }
         if let Some(a) = reads {
