@@ -1,12 +1,12 @@
-# Sum types written in parameter types, with ?, functions and nested sums; printed back.
+# Sum types written in parameter types, with ?, functions and nested sums; written back in its signature.
 (type (opt a) <none | some: a>)
 (def (f x:<b: num | a> y:<c | d: <e | f2: text>>? z:<p: [num]>->num) 1)
-f
 
+# expect signature f: (f x:<a | b: num> y:<c | d: <e | f2: text>>? z:<p: [num]>->num) num
+# expect warning: (def (f x y z) ...) is never used: it runs only where a later item calls it
 # expect warning: def (f x y z): parameter x is never used in the body
 # expect warning: def (f x y z): parameter y is never used in the body
 # expect warning: def (f x y z): parameter z is never used in the body
-# expect value: <a | b: num>-><c | d: <e | f2: text>>?->(<p: [num]>->num)->num
 
 # ---
 # A sum has one tag or more.

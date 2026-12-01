@@ -26,10 +26,10 @@ fn print_and_assert_read_back() {
     let p = Passes::parse("prepass=main | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")").unwrap();
     assert_eq!(crate::lang::ast::show(&p.prepass()), "main | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")");
     assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "strings are written back as read");
-    let p = Passes::parse("prepass=main | f:term->num = size | (print f rewrite)").unwrap();
+    let p = Passes::parse("prepass=main | n = size | (print n rewrite)").unwrap();
     let Pipe::Seq(steps) = &p.prepass() else { panic!() };
     let Pipe::App(_, args) = &steps[2] else { panic!() };
-    assert!(matches!(&args[0], Pipe::Var(Slot::Local(n, Holds::Fn(_))) if n == "f") && matches!(&args[1], Pipe::App(Fun::Def(c), a) if c.def.name == "rewrite" && a.is_empty()));
+    assert!(matches!(&args[0], Pipe::Var(Slot::Local(n, Holds::Value)) if n == "n") && matches!(&args[1], Pipe::App(Fun::Def(c), a) if c.def.name == "rewrite" && a.is_empty()));
 }
 
 #[test]

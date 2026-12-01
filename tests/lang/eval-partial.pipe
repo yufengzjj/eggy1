@@ -22,27 +22,35 @@
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (def (f3 h:num->([term]->[term])->[term]) (h 5 drop_identities))
-(print ((parse num_type "x") | f1) (f1 3) f1)
+a:num->([term]->[term])->[term] = ((parse num_type "x") | f1)
+b:([term]->[term])->[term]->[term] = (f1 3)
+(parse num_type "y + 0") | (b drop_identities) | main | show | (print id)
+(a 4 drop_identities) | main | show | (print id)
 (parse num_type "x + 0") | f1 | f3 | main | show
 
-# expect stderr: num->([term]->[term])->[term] ([term]->[term])->[term]->[term] (f1 x:num p:[term]->[term] g:[term]) [term]
+# expect stderr: 3
+# expect stderr: y
+# expect stderr: 4
+# expect stderr: x
 # expect stderr: 5
+# expect signature f1: (f1 x:num p:[term]->[term] g:[term]) [term]
 # expect value: x
 
 # ---
-# A pipeline may end with a function value; so may the program.
+# A pipeline may end with a function value; the program may not, since its value is written.
 (import "mba")
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (parse num_type "x") | (f1 3)
 
-# expect value: ([term]->[term])->[term]
+# expect error: the program's value is written, and (f1 3) is a function ([term]->[term])->[term]
 
 # ---
-# With no previous step's output at the top level, a function alone is its function value.
+# With no previous step's output at the top level, a function alone is its function value,
+# which cannot be the program's value.
 (import "mba")
 rewrite
 
-# expect value: [term]->[term]
+# expect error: the program's value is written, and rewrite is a function [term]->[term]
 
 # ---
 # A partial application passed to a function-typed parameter and called there, the call's
@@ -65,10 +73,10 @@ rewrite
 h:num->([term]->[term])->[term]->[term] = f1
 k:([term]->[term])->[term]->[term] = (h 2)
 (parse num_type "x + 0") | (k drop_identities) | main | show
-(print h k)
 
 # expect stderr: 2
-# expect stderr: h:num->([term]->[term])->[term]->[term] k:([term]->[term])->[term]->[term]
+# expect signature h: num->([term]->[term])->[term]->[term]
+# expect signature k: ([term]->[term])->[term]->[term]
 # expect value: x
 
 # ---
@@ -130,13 +138,13 @@ k:([term]->[term])->[term]->[term] = (h 2)
 (def (h x g) g | (f1 x))
 (def (mk) (parse num_type "x + 0") | (f1 3))
 (def (use f:([term]->[term])->[term]) (f drop_identities))
-(print h mk ((parse num_type "x") | (h 4)))
 (parse num_type "y * 1") | (h 5) | use | main | show
 mk | use | main | show
 
-# expect stderr: (h x:num g:[term]) ([term]->[term])->[term] ([term]->[term])->[term] ([term]->[term])->[term]
 # expect stderr: 5
 # expect stderr: 3
+# expect signature h: (h x:num g:[term]) ([term]->[term])->[term]
+# expect signature mk: (mk) ([term]->[term])->[term]
 # expect warning: mk does not read the previous step's output, which is dropped
 # expect value: x
 
@@ -150,13 +158,13 @@ mk | use | main | show
 (def (h2 g:[term]) g | (f1 3))
 (def (use f:([term]->[term])->[term]) (f drop_identities))
 (def (use3 f:num->(([term]->[term])->[term])) (f 9) | use)
-(print h2 ((parse num_type "x") | h) ((parse num_type "x") | h2))
 (parse num_type "x + 0") | h | use3 | main | show
 (parse num_type "y * 1") | h2 | use | main | show
 
-# expect stderr: (h2 g:[term]) ([term]->[term])->[term] num->(([term]->[term])->[term]) ([term]->[term])->[term]
 # expect stderr: 9
 # expect stderr: 3
+# expect signature h: (h x:num g:[term]) ([term]->[term])->[term]
+# expect signature h2: (h2 g:[term]) ([term]->[term])->[term]
 # expect warning: (parse num_type "y * 1") does not read the previous step's output, which is dropped
 # expect value: y
 
@@ -171,13 +179,13 @@ mk | use | main | show
 (def (use6 f:[term]->(([term]->[term])->[term]) g:[term]) g | (f g) | use)
 (def (k6 f g:[term]) g | (use6 f))
 k:num->[term]->(([term]->[term])->[term]) = h
-(print k k6)
 (parse num_type "x * 1") | (k 6) | use | main | show
 (parse num_type "x + 0") | (k6 h2) | main | show
 
-# expect stderr: k:num->[term]->(([term]->[term])->[term]) (k6 f:[term]->(([term]->[term])->[term]) g:[term]) [term]
 # expect stderr: 6
 # expect stderr: 3
+# expect signature k: num->[term]->(([term]->[term])->[term])
+# expect signature k6: (k6 f:[term]->(([term]->[term])->[term]) g:[term]) [term]
 # expect warning: (parse num_type "x + 0") does not read the previous step's output, which is dropped
 # expect value: x
 
@@ -241,10 +249,10 @@ x = ((parse num_type "x") | (repeat 2))
 (def (k h) (h 3 drop_identities))
 (def (k2 h) (call3 h))
 (def (call3 h:num->([term]->[term])->[term]) (h 4 drop_identities))
-(print k k2)
 (parse num_type "x + 0") | repeat | k | main | show
 (parse num_type "y * 1") | repeat | k2 | main | show
 
-# expect stderr: (k h:num->([term]->[term])->[term]) [term] (k2 h:num->([term]->[term])->[term]) [term]
+# expect signature k: (k h:num->([term]->[term])->[term]) [term]
+# expect signature k2: (k2 h:num->([term]->[term])->[term]) [term]
 # expect warning: (parse num_type "y * 1") does not read the previous step's output, which is dropped
 # expect value: y

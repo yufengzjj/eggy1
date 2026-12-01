@@ -1,45 +1,45 @@
 # Written parameter types, function types and list parameters, printed as the signature.
 (import "mba")
 (def (f p:[term]->[term] g) g | p | (lowbits lowbits_lims))
-(print f)
 
-# expect stderr: (f p:[term]->[term] g:[term]) [term]
+# expect signature f: (f p:[term]->[term] g:[term]) [term]
+# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f p:[term] -> [term] g) g | (best 1 p))
-(print f)
 
-# expect stderr: (f p:[term]->[term] g:[term]) [term]
+# expect signature f: (f p:[term]->[term] g:[term]) [term]
+# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f r:[term]) u = r | (u | id))
-(print f)
 
-# expect stderr: (f r:[term]) [term]
+# expect signature f: (f r:[term]) [term]
+# expect warning: (def (f r) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f a:[term] p:[term]->[term] g) g | p | (a | id))
-(print f)
 
-# expect stderr: (f a:[term] p:[term]->[term] g:[term]) [term]
+# expect signature f: (f a:[term] p:[term]->[term] g:[term]) [term]
+# expect warning: (def (f a p) ...) is never used: it runs only where a later item calls it
 # expect warning: f: a | id does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
 (def (f k:num t) t | (if ((else 0 (size main)) <= k) (lowbits lowbits_lims) id))
-(print f)
 
-# expect stderr: (f k:num t:term) term
+# expect signature f: (f k:num t:term) term
+# expect warning: (def (f k) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f k:num t) t | (if (size <= k) (lowbits lowbits_lims) id))
-(print f)
 
-# expect stderr: (f k:num t:term) term
+# expect signature f: (f k:num t:term) term
+# expect warning: (def (f k) ...) is never used: it runs only where a later item calls it
 
 # ---
 # A list type is written [term]; group is no type.
@@ -63,12 +63,13 @@
 (def (f x:term?) x | (if ((else 0 size) > 1) id id))
 (def (f2 x:num?) (else 0 x) + 1)
 (def (f3 n:num x:term?) (same x (parse num_type "y")) + n)
-(print f f2 f3)
 (print (f2 3) ((parse num_type "y") | main | (f3 1)) ((parse num_type "y + z") | main | f))
 (parse num_type "a + b") | main | (lowbits lowbits_lims) | size | f2
 
-# expect stderr: (f x:term?) term? (f2 x:num?) num (f3 n:num x:term?) num
 # expect stderr: 4 2 (y + z)
+# expect signature f: (f x:term?) term?
+# expect signature f2: (f2 x:num?) num
+# expect signature f3: (f3 n:num x:term?) num
 # expect value: 4
 
 # ---

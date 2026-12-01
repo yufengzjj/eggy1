@@ -4,7 +4,7 @@
 use super::ast::{Fun, Holds, Pipe, Slot, show};
 use super::defs::{Call, expand};
 use super::program::Compiled;
-use super::run::Gives;
+use super::run::{Gives, Top};
 use super::vars::var;
 
 impl Compiled {
@@ -99,8 +99,13 @@ impl Compiled {
                 before = Some(&top.pipe);
             }
         }
+        match self.program.iter().rfind(|t| t.run) {
+            Some(Top { pipe: p @ Pipe::Var(Slot::Local(_, Holds::Fn(f))), gives: Gives::Fn, .. }) => cx.writes("the program's value is written".into(), show(p), f),
+            _ if let Some(p) = before => cx.writes("the program's value is written".into(), show(p), &t),
+            _ => {}
+        }
         cx.finish()?;
-        cx.check_eq()?;
+        cx.no_functions()?;
         cx.write_checked();
         let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };
         super::traits::solve(&[top], &[])
@@ -428,7 +433,6 @@ impl Uses {
             "print" => args.iter().for_each(|a| match a {
                 Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
                 Pipe::Name(_) | Pipe::Text(_) => {}
-                f if f.is_function_value() => {}
                 s if super::flow::is_list_step(s) => self.arg(|u| u.walk(s)),
                 e => self.arg(|u| u.expr(e)),
             }),

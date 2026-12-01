@@ -524,7 +524,7 @@ impl<'a> Elab<'a> {
         };
         let arity = s.params.len() + 1;
         let on_set = !in_args;
-        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written: shown, arity, on_set }, holes, takes_input: self.input, result: s.result.clone(), feed: Default::default(), checked: Default::default() })))
+        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written: shown, arity, on_set }, holes, takes_input: self.input, result: s.result.clone(), feed: Default::default() })))
     }
 
     /// The function `f` (signature `s`) written alone with every parameter left: its function
@@ -549,7 +549,7 @@ impl<'a> Elab<'a> {
     fn value_alone(&self, f: Pipe, ty: &Ty) -> Pipe {
         let (ps, r) = ty.params_of();
         let holes = ps.iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One }).collect();
-        Pipe::Apply(Arc::new(Apply { head: Head::Value(f, Vec::new()), holes, takes_input: self.input, result: r.clone(), feed: Default::default(), checked: Default::default() }))
+        Pipe::Apply(Arc::new(Apply { head: Head::Value(f, Vec::new()), holes, takes_input: self.input, result: r.clone(), feed: Default::default() }))
     }
 
     /// The function value `f` applied to the arguments in `c`, read by `ty`'s parameters, or
@@ -562,7 +562,7 @@ impl<'a> Elab<'a> {
             while let Some(x) = c.next() {
                 args.push(self.untyped_arg(x)?);
             }
-            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes: Vec::new(), takes_input: false, result: Ty::list(Ty::term()), feed: Default::default(), checked: Default::default() })));
+            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes: Vec::new(), takes_input: false, result: Ty::list(Ty::term()), feed: Default::default() })));
         };
         let (ps, r) = ty.params_of();
         let mut args = Vec::new();
@@ -583,7 +583,7 @@ impl<'a> Elab<'a> {
         }
         let holes: Vec<Param> = ps[i..].iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One }).collect();
         let takes_input = self.input && !holes.is_empty();
-        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes, takes_input, result: r.clone(), feed: Default::default(), checked: Default::default() })))
+        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes, takes_input, result: r.clone(), feed: Default::default() })))
     }
 
     /// An argument of a parameter without a type called as a function, by how it is written:
@@ -1072,7 +1072,7 @@ impl<'a> Elab<'a> {
         match (&s.last, self.input) {
             (Some(i), false) if !s.gives_nothing() => {
                 let written = p.clone();
-                Pipe::Apply(Arc::new(Apply { head: Head::Call { call: p, written, arity: 1, on_set: true }, holes: vec![i.clone()], takes_input: false, result: s.result.clone(), feed: Default::default(), checked: Default::default() }))
+                Pipe::Apply(Arc::new(Apply { head: Head::Call { call: p, written, arity: 1, on_set: true }, holes: vec![i.clone()], takes_input: false, result: s.result.clone(), feed: Default::default() }))
             }
             _ => p,
         }
@@ -1890,15 +1890,6 @@ pub(crate) fn gives_fn(p: &Pipe) -> Option<Ty> {
         _ => return None,
     };
     matches!(t, Ty::Fn(..)).then_some(t)
-}
-
-/// `gives_fn` with the types the check gave the function values partly applied.
-pub(crate) fn shown_fn(p: &Pipe) -> Option<Ty> {
-    match p {
-        Pipe::Apply(a) => Some(a.shown_ty()).filter(|t| matches!(t, Ty::Fn(..))),
-        Pipe::Seq(ps) => ps.iter().rev().find(|q| !super::ast::passes_on(q)).and_then(shown_fn),
-        p => gives_fn(p),
-    }
 }
 
 /// What the step `p`, which gives a function value, gives, for errors: `f1 got 2 of its 3

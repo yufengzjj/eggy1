@@ -42,10 +42,11 @@ mba.keep = "a"
 (def (p1 s:text) s | (parse num_type))
 (def (p2 s:text) (parse num_type s))
 (def (p3 s) (parse num_type s))
-(print p1 p2 p3)
 (p1 "x") | main | show | p2 | main | show | p3 | main | show
 
-# expect stderr: (p1 s:text) term (p2 s:text) term (p3 s:text) term
+# expect signature p1: (p1 s:text) term
+# expect signature p2: (p2 s:text) term
+# expect signature p3: (p3 s:text) term
 # expect value: x
 
 # ---
@@ -54,10 +55,11 @@ mba.keep = "a"
 (import "mba")
 (def (q) "x + 2")
 (def (shown t:term) (show t))
-(print q (parse num_type q) shown)
+(print q (parse num_type q))
 q | (parse num_type) | (shown main) | (parse num_type) | (assert 1 q) | (tag q trace id) | main | show
 
-# expect stderr: x + 2 (x + 2) (shown t:term) text
+# expect stderr: x + 2 (x + 2)
+# expect signature shown: (shown t:term) text
 # expect value: (x + 2)
 
 # ---

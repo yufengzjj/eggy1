@@ -5,11 +5,10 @@ mba.num_type = "u32"
 sub = (parse num_type "(x | y) - (x & y)")
 l = (sub | (union id rewrite))
 (def (pass p x) x | p)
-(print pass)
 (print (l | id) (l | (pass distinct)) (l | (if (any (size > 5)) (filter (size < 5)) id)))
 
-# expect stderr: (pass p:a->b x:a) b
 # expect stderr: [((x | y) - (x & y)), (x ^ y)] [((x | y) - (x & y)), (x ^ y)] [(x ^ y)]
+# expect signature pass: (pass p:a->b x:a) b
 
 # ---
 # Where both sides' outer types are known, a list given to an element is mapped (the results
@@ -35,11 +34,11 @@ mba.num_type = "u32"
 sub = (parse num_type "(x | y) - (x & y)")
 (def (o1 g) (else 0 (size (main g))) + (else 0 (size (main (rewrite g)))))
 (def (o2 g) (else 0 (size (main (rewrite g)))) + (else 0 (size (main g))))
-(print o1 o2)
 (print (sub | o1) (sub | o2))
 
-# expect stderr: (o1 g:[term]) num (o2 g:[term]) num
 # expect stderr: 10 10
+# expect signature o1: (o1 g:[term]) num
+# expect signature o2: (o2 g:[term]) num
 
 # ---
 # Uses that fit g as an element and as a list leave its type open: an error, which writing the
@@ -63,11 +62,11 @@ mba.num_type = "u32"
 sub = (parse num_type "(x | y) - (x & y)")
 (def (a3 g:term) (size g) + (else 0 (size (main (rewrite g)))))
 (def (a1 g:[term]) g | main | (filter ((rewrite | main | size | (else 0)) < size)))
-(print a3 a1)
 (print (sub | a3) (sub | a1))
 
-# expect stderr: (a3 g:term) num (a1 g:[term]) [term]
 # expect stderr: 10 [((x | y) - (x & y))]
+# expect signature a3: (a3 g:term) num
+# expect signature a1: (a1 g:[term]) [term]
 
 # ---
 # The branches of an if give one type b, taken as it is: a list and an element are an error.
@@ -91,14 +90,13 @@ mba.num_type = "u32"
 sub = (parse num_type "(x | y) - (x & y)")
 (def (ap p t:term) t | p)
 ll = (sub | (union id) | (ap (union id rewrite)))
-(print ap)
 (print ll (ll | (union id id) | distinct) (ll | main | main) (ll | (filter (any (size > 4)))) (ll | (list.index 0) | (list.index 1)))
 (print (ll | (first id)) (ll | (filter (same (main ll)))) (ll | id | main | main | size))
 ll | (union id id) | (filter (all 1)) | distinct
 
-# expect stderr: (ap p:term->a t:term) a
 # expect stderr: [[((x | y) - (x & y)), (x ^ y)]] [[((x | y) - (x & y)), (x ^ y)]] ((x | y) - (x & y)) [[((x | y) - (x & y)), (x ^ y)]] (x ^ y)
 # expect stderr: [[((x | y) - (x & y)), (x ^ y)]] [[((x | y) - (x & y)), (x ^ y)]] 7
+# expect signature ap: (ap p:term->a t:term) a
 # expect value: [[(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y"))), (Xor (Var "x") (Var "y"))]]
 
 # ---
@@ -115,9 +113,9 @@ ll | (union id id) | (filter (all 1)) | distinct
 (import "mba")
 (def (big k g:[term]) (else 0 (size (main g))) > k)
 (def (c14 g) g | main | (filter (big 9)))
-(print c14)
 
-# expect stderr: (c14 g:[[term]]) [[term]]
+# expect signature c14: (c14 g:[[term]]) [[term]]
+# expect warning: (def (c14) ...) is never used: it runs only where a later item calls it
 
 # ---
 # A call made on the list of the step's element (row 4) reads that element in its arguments,

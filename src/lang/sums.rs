@@ -508,7 +508,7 @@ impl<'a> super::elab::Elab<'a> {
             return Ok(Pipe::FnValue(Arc::new(call)));
         }
         let x = b.sig.last.clone().expect("the value case takes apart");
-        let apply = super::ast::Apply { head: super::ast::Head::Call { call: call.clone(), written: call, arity: b.sig.params.len() + 1, on_set: true }, holes: vec![x], takes_input: false, result: b.sig.result.clone(), feed: Default::default(), checked: Default::default() };
+        let apply = super::ast::Apply { head: super::ast::Head::Call { call: call.clone(), written: call, arity: b.sig.params.len() + 1, on_set: true }, holes: vec![x], takes_input: false, result: b.sig.result.clone(), feed: Default::default() };
         Ok(Pipe::Apply(Arc::new(apply)))
     }
 }

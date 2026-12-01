@@ -14,14 +14,16 @@ t | simplify | (show main)
 (def (check n:num) (assert (n > 0) "n is 0"))
 (def (nothing x))
 (def (f g) g | id | (print "a"))
-(print say check nothing f)
 1 | say | (say) | (say 7) | (check 2) | check | nothing | (nothing 5) | f
 
-# expect stderr: (say x:num) (check n:num) (nothing x:a) (f g:a) a
 # expect stderr: v 1
 # expect stderr: v 1
 # expect stderr: v 7
 # expect stderr: a
+# expect signature say: (say x:num)
+# expect signature check: (check n:num)
+# expect signature nothing: (nothing x:a)
+# expect signature f: (f g:a) a
 # expect warning: def (nothing x): parameter x is never used in the body
 # expect value: 1
 
@@ -33,8 +35,9 @@ t | simplify | (show main)
 # expect error: say gives no value, where id takes x:a
 
 # ---
-# Without a previous step's output a function without a result is a function value.
+# Without a previous step's output a function without a result is a function value, which
+# cannot be the program's value.
 (def (say x:num) (print "v" x))
 say
 
-# expect value: function
+# expect error: the program's value is written, and say is a function without a result

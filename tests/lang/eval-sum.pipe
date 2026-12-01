@@ -3,14 +3,14 @@
 (print (some 3) none)
 3 | some | (print id)
 4 | (some) | (print id)
-(print some none)
+(print none)
 (print (some (some "a")))
 (some 5)
 
 # expect stderr: (some 3) none
 # expect stderr: (some 3)
 # expect stderr: (some 4)
-# expect stderr: (some v:a) (opt a) none
+# expect stderr: none
 # expect stderr: (some (some a))
 # expect value: (some 5)
 
@@ -23,11 +23,9 @@ f:num->(opt num) = some
 (print (3 | f))
 g:(num, num)->pair = two
 (print ((1, 2) | g))
-some
 
 # expect stderr: (some 3)
 # expect stderr: (two (1, 2))
-# expect value: a->(opt a)
 
 # ---
 # A constructor is a function at a junction: a type variable takes a list whole, a num
@@ -124,10 +122,8 @@ some
 (type (opt a) <none | some: a>)
 f:(opt num)->num = (case (some v) v none 7)
 (print (none | f) ((some 2) | f))
-(case (some v) v none 7)
 
 # expect stderr: 7 2
-# expect value: (opt num)->num
 
 # ---
 # Recursive types: a list, a fold over it, and functions that call each other.

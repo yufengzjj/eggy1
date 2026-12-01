@@ -32,9 +32,9 @@
 # ---
 (import "mba")
 (def (f c:num->term t) t | c)
-(print f)
 
-# expect stderr: (f c:num->term t:num) term
+# expect signature f: (f c:num->term t:num) term
+# expect warning: (def (f c) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")

@@ -101,24 +101,6 @@ pub struct Closure {
     pub(crate) lex: Rc<Lex>,
 }
 
-impl Closure {
-    /// Its type where the term it runs tells it: a function written alone or applied to some
-    /// of its arguments.
-    pub fn ty(&self) -> Option<Ty> {
-        let t = match &*self.body {
-            Pipe::Apply(a) => Some(a.shown_ty()),
-            Pipe::Var(Slot::Local(_, Holds::Fn(t))) => Some(t.clone()),
-            Pipe::FnValue(f) => match &**f {
-                Pipe::App(Fun::Builtin(b), _) => Some(super::flow::fn_type(b.sig)),
-                Pipe::App(Fun::Def(c), _) => Some(super::flow::fn_type(&super::defs::sig_of(&c.def))),
-                _ => None,
-            },
-            _ => None,
-        };
-        t.filter(Ty::is_function)
-    }
-}
-
 /// The input a function is applied to: the value a step takes, or the one an expression reads.
 pub(crate) enum In<'s> {
     Own(Value),

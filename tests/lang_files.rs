@@ -1,7 +1,9 @@
 //! Language tests: each `tests/lang/*.pipe` holds programs, separated by `# ---` lines, each run
 //! by `eggy1::lang::run` in a child process of this test so that what `print` writes to stderr is
-//! captured. What a program gives is compared with the `# expect ...` lines that end it;
-//! `UPDATE_GOLDEN=1 cargo test --test lang_files` rewrites them.
+//! captured. What a program gives is compared with the `# expect ...` lines that end it, and
+//! each `# expect signature NAME: SIGNATURE` line with the signature the check gave the `def` or
+//! the type of the global variable `NAME`; `UPDATE_GOLDEN=1 cargo test --test lang_files`
+//! rewrites them, keeping the names of the signature lines.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -11,6 +13,7 @@ use eggy1::lang::{self, Value};
 
 const EXPECT: &str = "# expect ";
 const SEPARATOR: &str = "# ---";
+const SIGNATURE: &str = "signature ";
 
 /// The programs of a file, split at its `# ---` lines.
 fn sections(text: &str) -> Vec<String> {
@@ -33,17 +36,32 @@ fn sections(text: &str) -> Vec<String> {
 fn run_child(path: &Path, section: usize) {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).replace("\r\n", "\n");
     let parts = sections(&text);
-    let (source, _) = split_block(&parts[section]);
+    let (source, block) = split_block(&parts[section]);
     let tagged = |tag: &str, text: &str| text.lines().for_each(|l| println!("{tag}: {l}"));
-    match lang::run(source, &[]) {
-        Ok(out) => {
-            out.warnings.iter().for_each(|w| tagged("warning", w));
-            if let Some(v) = out.value {
+    let mut program = lang::Program::new();
+    let read = program.read(source).and_then(|_| program.finish());
+    for name in signature_names(&block) {
+        let sig = read.as_ref().ok().and_then(|(c, _)| c.signature(name));
+        println!("{SIGNATURE}{name}: {}", sig.as_deref().unwrap_or("(none)"));
+    }
+    let (compiled, warnings) = match read {
+        Ok(r) => r,
+        Err(e) => return tagged("error", &e),
+    };
+    warnings.iter().for_each(|w| tagged("warning", w));
+    match lang::execute(&compiled, &[]) {
+        Ok(ran) => {
+            if let Some(v) = ran.value {
                 tagged("value", &shown(&v));
             }
         }
         Err(e) => tagged("error", &e),
     }
+}
+
+/// The names of the `# expect signature NAME: ...` lines of `block`, in order.
+fn signature_names(block: &str) -> Vec<&str> {
+    block.lines().filter_map(|l| l.strip_prefix(EXPECT)?.strip_prefix(SIGNATURE)?.split_once(": ").map(|(n, _)| n)).collect()
 }
 
 /// A value as the expectations write it.
@@ -53,7 +71,7 @@ fn shown(v: &Value) -> String {
         Value::Num(n) => n.to_string(),
         Value::Text(t) => t.to_string(),
         Value::List(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
-        Value::Fn(c) => c.ty().map_or_else(|| "function".into(), |t| t.to_string()),
+        Value::Fn(_) => "function".into(),
         Value::Foreign(o) => o.get::<eggy1::cand::Cand>().map_or_else(|| o.show(), |c| c.term().to_string()),
         Value::None => "none".into(),
         Value::Tuple(vs) => format!("({})", vs.iter().map(shown).collect::<Vec<_>>().join(", ")),

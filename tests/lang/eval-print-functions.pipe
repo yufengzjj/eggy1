@@ -1,14 +1,16 @@
-# A function written alone: where it lacks only its last parameter and the step has one, applied to it; where it cannot be evaluated, a function value (print writes its signature).
+# A function written alone: where it lacks only its last parameter and the step has one, applied to it; where it cannot be evaluated, a function value, which print does not take.
 (import "mba")
 (def (under k t) t | (size <= k))
 (def (big k g:[term]) (else 0 (size (main g))) > k)
 (def (f g) g | rewrite | main | size)
 (def (h t) t | size + 1)
-(print size under big f h)
-(parse num_type "(x | y) - (x & y)") | main | (print size f h under big (f) (h) (under 9) (big 3))
+(parse num_type "(x | y) - (x & y)") | main | (print size f h (f) (h) (under 9) (big 3))
 
-# expect stderr: (size t:term) num (under k:num t:term) num (big k:num g:[term]) num (f g:[term]) num? (h t:term) num
-# expect stderr: 7 3 8 (under k:num t:term) num (big k:num g:[term]) num 3 8 1 1
+# expect stderr: 7 3 8 3 8 1 1
+# expect signature under: (under k:num t:term) num
+# expect signature big: (big k:num g:[term]) num
+# expect signature f: (f g:[term]) num?
+# expect signature h: (h t:term) num
 # expect value: (Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))
 
 # ---
@@ -37,11 +39,11 @@
 (def (small t) t | size <= 3)
 f:term->num = size
 s:term->num = small
-(print f s)
 (parse num_type "(x | y) - (x & y)") | main | (union id rewrite) | (filter small) | a = id | (filter size) | b = id | (print a b)
 
-# expect stderr: f:term->num s:term->num
 # expect stderr: [(x ^ y)] [(x ^ y)]
+# expect signature f: term->num
+# expect signature s: term->num
 # expect value: [(Xor (Var "x") (Var "y"))]
 
 # ---
@@ -71,7 +73,7 @@ h * 2
 (def (h t) t | size + 1)
 u = (parse num_type "x") | (print size h)
 
-# expect stderr: (size t:term) num (h t:term) num
+# expect error: print writes values, and size is a function term->num
 
 # ---
 (import "mba")
@@ -87,11 +89,46 @@ u = (parse num_type "x") | (print size h)
 # expect error: size gives term->num here, where + needs a num (the program starts with no previous output)
 
 # ---
-# A function partly applied prints the types the check gives it.
+# A function partly applied has the type the check gives it.
 (import "mba")
 (def (h n g:[term]) g | (repeat n rewrite))
-(print (repeat 2 rewrite) (h 4) (if mixed) ((parse num_type "x") | (repeat 2)))
-(parse num_type "x") | (repeat 2)
+(def (p1) (repeat 2 rewrite))
+(def (p2) (h 4))
+(def (p3) (if mixed))
+(def (p4) (parse num_type "x") | (repeat 2))
 
-# expect stderr: [term]->[term] [term]->[term] (term->a)->(term->a)->term->a ([term]->[term])->[term]
-# expect value: ([term]->[term])->[term]
+# expect signature p1: (p1) [term]->[term]
+# expect signature p2: (p2) [term]->[term]
+# expect signature p3: (p3) (term->a)->(term->a)->term->a
+# expect signature p4: (p4) ([term]->[term])->[term]
+# expect warning: (def (p1) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p2) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p3) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p4) ...) is never used: it runs only where a later item calls it
+
+# ---
+# A value that holds a function is not printed either: a tuple with a function position.
+(print (size, 1))
+
+# expect error: print writes values, and (size, 1) holds a function: (term->num, num)
+
+# ---
+# A function variable is a function value.
+f:term->num = size
+(print f)
+
+# expect error: print writes values, and f is a function term->num
+
+# ---
+# The previous step's output print writes may not be a function.
+(import "mba")
+(parse num_type "x") | (repeat 2) | print
+
+# expect error: print writes values, and the previous step's output is a function ([term]->[term])->[term]
+
+# ---
+# The program's value may not hold a function: a sum that carries one.
+(type (opt a) <none | some: a>)
+(some size)
+
+# expect error: the program's value is written, and (some size) holds a function: (opt (term->num))

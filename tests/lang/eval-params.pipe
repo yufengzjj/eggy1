@@ -43,19 +43,21 @@ r = ((parse num_type "x") | (union id))
 # A function parameter called in an expression takes the argument written.
 (def (ap f:term->num t:term) (f t) + 0)
 (def (ap2 f t:term) (f t) > 1)
-(print ap2)
 (parse "i64" "x + 0") | (ap (size + 1))
 
-# expect stderr: (ap2 f:term->num t:term) num
+# expect signature ap2: (ap2 f:term->num t:term) num
+# expect warning: (def (ap2 f t) ...) is never used: it runs only where a later item calls it
 # expect value: 4
 
 # ---
 # A parameter without a type is a value where it is used as one; the check gives its type.
 (def (f n) n + 1)
 (def (g s) (parse "i64" s))
-(print f g (f 2))
+(print (f 2) (show (g "x")))
 
-# expect stderr: (f n:num) num (g s:text) term 3
+# expect stderr: 3 x
+# expect signature f: (f n:num) num
+# expect signature g: (g s:text) term
 
 # ---
 # @inline functions take parameters of any type, and give any value.
@@ -80,10 +82,10 @@ r = ((parse num_type "x") | (union id))
 x = (parse "i64" "a")
 (print (x == x) (x != (parse "i64" "b")) ((size x) == 1) ("a" == "a") ((1, x) == (1, x)))
 (def (same2 a b) a == b)
-(print same2)
 
 # expect stderr: 1 1 1 1 1
-# expect stderr: (same2 a:a b:a) num
+# expect signature same2: (same2 a:a b:a) num
+# expect warning: (def (same2 a b) ...) is never used: it runs only where a later item calls it
 
 # ---
 # == and != on X? compare as options: none equals none and no value.

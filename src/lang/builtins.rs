@@ -512,7 +512,7 @@ fn union(ps: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     for i in 0..ps.len() {
         match run_arg(ps, i, set.clone(), env)? {
             Value::List(l) => out.extend(l),
-            v => unreachable!("a pipeline of union gives a list, not {}", shown(&v, None)),
+            v => unreachable!("a pipeline of union gives a list, not {}", shown(&v)),
         }
     }
     Ok(Value::List(out))
@@ -540,7 +540,7 @@ fn assert(_: &Args, vs: &[Value], set: Value, _: &Env) -> Steps {
         Some(Value::Text(m)) => m.to_string(),
         _ => match &set {
             Value::Text(t) => t.to_string(),
-            v => shown(v, None),
+            v => shown(v),
         },
     }))
 }
@@ -549,20 +549,13 @@ fn print(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     let show = |a: &Pipe| -> Result<String, Error> {
         Ok(match a {
             Pipe::Text(t) => t.to_string(),
-            Pipe::Var(Slot::Local(n, Holds::Fn(t))) => format!("{n}:{t}"),
-            Pipe::FnValue(f) => match &**f {
-                Pipe::App(Fun::Def(c), _) => super::defs::sig_of(&c.def).to_string(),
-                Pipe::App(Fun::Builtin(b), _) => b.sig.to_string(),
-                f => unreachable!("a function value is a def or a built-in: {f:?}"),
-            },
-            Pipe::Var(Slot::Local(g, Holds::Value)) => shown(&env.reg(g), None),
-            a if let Some(t) = super::elab::shown_fn(a) => t.to_string(),
-            a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?, super::ast::value_ty(a).as_ref()),
-            s => shown(&step(s, set.clone(), env)?, None),
+            Pipe::Var(Slot::Local(g, Holds::Value)) => shown(&env.reg(g)),
+            a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => shown(&env.tuple_value(a, &set)?),
+            s => shown(&step(s, set.clone(), env)?),
         })
     };
     let shown = match args.is_empty() {
-        true => vec![shown(&set, None)],
+        true => vec![shown(&set)],
         false => args.iter().map(show).collect::<Result<Vec<_>, _>>()?,
     };
     super::eval::failed().map_or(Ok(()), Err)?;
@@ -577,27 +570,24 @@ fn print(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
 pub(crate) fn num_of(v: &Value) -> u64 {
     match v {
         Value::Num(n) => *n,
-        v => unreachable!("{} is no number, which the check rules out", shown(v, None)),
+        v => unreachable!("{} is no number, which the check rules out", shown(v)),
     }
 }
 
-/// The value `v` of type `ty` as `print` writes it: a list as `[a, b, ...]`, an element as its
-/// type shows it, none as `none`, a function by its type, a tuple as `(a, b, ...)`.
-pub(crate) fn shown(v: &Value, ty: Option<&Ty>) -> String {
+/// The value `v` as `print` writes it: a list as `[a, b, ...]`, an element as its type shows
+/// it, none as `none`, a tuple as `(a, b, ...)`.
+pub(crate) fn shown(v: &Value) -> String {
     match v {
         Value::Num(INF) => "inf".into(),
         Value::Num(n) => n.to_string(),
-        Value::List(g) => format!("[{}]", g.iter().map(|x| shown(x, None)).collect::<Vec<_>>().join(", ")),
+        Value::List(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
         Value::Foreign(o) => o.show(),
         Value::None => "none".into(),
         Value::Text(t) => t.to_string(),
-        Value::Fn(c) => ty.filter(|t| matches!(t, Ty::Fn(..))).cloned().or_else(|| c.ty()).map_or_else(|| "function".into(), |t| t.to_string()),
-        Value::Tuple(vs) => {
-            let ts = ty.and_then(Ty::positions);
-            format!("({})", vs.iter().enumerate().map(|(i, v)| shown(v, ts.and_then(|ts| ts.get(i)))).collect::<Vec<_>>().join(", "))
-        }
+        Value::Fn(_) => "function".into(),
+        Value::Tuple(vs) => format!("({})", vs.iter().map(shown).collect::<Vec<_>>().join(", ")),
         Value::Sum(t, None) => super::sums::tag_name(*t).to_string(),
-        Value::Sum(t, Some(v)) => format!("({} {})", super::sums::tag_name(*t), shown(v, None)),
+        Value::Sum(t, Some(v)) => format!("({} {})", super::sums::tag_name(*t), shown(v)),
     }
 }
 

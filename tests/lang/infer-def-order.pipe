@@ -3,29 +3,31 @@
 (import "mba")
 (def (f t) (h t))
 (def (h t) (size t) + 1)
-(print f h)
 (f (parse num_type "x + y"))
 
-# expect stderr: (f t:term) num (h t:term) num
+# expect signature f: (f t:term) num
+# expect signature h: (h t:term) num
 # expect value: 4
 
 # ---
 (import "mba")
 (def (h t) (size t) + 1)
 (def (f t) (h t))
-(print f h)
 (f (parse num_type "x + y"))
 
-# expect stderr: (f t:term) num (h t:term) num
+# expect signature f: (f t:term) num
+# expect signature h: (h t:term) num
 # expect value: 4
 
 # ---
 # A polymorphic function called before its definition is polymorphic at the call too.
 (def (a x) x | b)
 (def (b y) y)
-(print a b ((parse "i64" "x") | a | main | show) (3 | a))
+(print ((parse "i64" "x") | a | main | show) (3 | a))
 
-# expect stderr: (a x:a) a (b y:a) a x 3
+# expect stderr: x 3
+# expect signature a: (a x:a) a
+# expect signature b: (b y:a) a
 
 # ---
 # Functions that call each other are inferred together: an untyped parameter takes the type
@@ -33,10 +35,10 @@
 (import "mba")
 (def (even n:num g) g | (if (n > 0) (odd (n - 1)) (union id)))
 (def (odd n:num g) g | (if (n > 0) (even (n - 1)) (union id)))
-(print even odd)
 (parse num_type "x") | (even 3) | main | show
 
-# expect stderr: (even n:num g:[a]) [a] (odd n:num g:[a]) [a]
+# expect signature even: (even n:num g:[a]) [a]
+# expect signature odd: (odd n:num g:[a]) [a]
 # expect value: x
 
 # ---
@@ -53,20 +55,19 @@
 (def (r g:[term]) g | (if 0 s id))
 (def @inline (h g:[term]) g | (if 0 r id))
 (def (s g:[term]) g | h)
-(print r s)
 (parse num_type "x") | r | main | show
 
-# expect stderr: (r g:[term]) [term] (s g:[term]) [term]
+# expect signature r: (r g:[term]) [term]
+# expect signature s: (s g:[term]) [term]
 # expect value: x
 
 # ---
 # A function's body reads a global variable defined later; its type is the one its definition gives.
 (def (f t) t | (filter (size <= lim)))
 lim = 2
-(print f)
 (parse "i64" "x + y") | (union id (parse "i64" "x")) | f
 
-# expect stderr: (f t:[term]) [term]
+# expect signature f: (f t:[term]) [term]
 # expect value: [(Var "x")]
 
 # ---
@@ -86,10 +87,9 @@ x = (f 1)
 # ---
 # A function that calls itself with a parameter it was given keeps the parameter's type open.
 (def (keep n:num x g) g | (if (n > 0) (keep (n - 1) x) id))
-(print keep)
 (parse "i64" "y") | (keep 3 "unused") | main | show
 
-# expect stderr: (keep n:num x:a g:b) b
+# expect signature keep: (keep n:num x:a g:b) b
 # expect value: y
 
 # ---
@@ -106,24 +106,25 @@ x = (f 1)
 # check of the group's bodies: f gives what g gives, a number, which a later item reads as one.
 (def (f n:num) (g n))
 (def (g n:num) (n == 0) || (f (n - 1)))
-(print f g (f 3) ((f 2) + 1))
+(print (f 3) ((f 2) + 1))
 
-# expect stderr: (f n:num) num (g n:num) num 1 2
+# expect stderr: 1 2
+# expect signature f: (f n:num) num
+# expect signature g: (g n:num) num
 
 # ---
 # Where the bodies give only what each other give, that is a type of its own: a type variable.
 (def (f n:num) (g n))
 (def (g n:num) (f n))
-(print f g)
 
-# expect stderr: (f n:num) a (g n:num) a
+# expect signature f: (f n:num) a
+# expect signature g: (g n:num) a
 
 # ---
 # A body that gives only what a call of itself gives gives what it takes.
 (def (f t) t | f)
-(print f)
 
-# expect stderr: (f t:a) a
+# expect signature f: (f t:a) a
 
 # ---
 # Whether an argument is a value or a function is what the type of the parameter there says,
@@ -131,20 +132,20 @@ x = (f 1)
 (import "mba")
 (def (a n g) g | (if (n > 0) (b rewrite (n - 1)) id))
 (def (b p n g) g | p | (a n))
-(print a b)
 (parse num_type "x + 0") | (a 2) | main | show
 
-# expect stderr: (a n:num g:[term]) [term] (b p:[term]->[term] n:num g:[term]) [term]
+# expect signature a: (a n:num g:[term]) [term]
+# expect signature b: (b p:[term]->[term] n:num g:[term]) [term]
 # expect value: x
 
 # ---
 (import "mba")
 (def (b p n g) g | p | (a n))
 (def (a n g) g | (if (n > 0) (b rewrite (n - 1)) id))
-(print a b)
 (parse num_type "x + 0") | (a 2) | main | show
 
-# expect stderr: (a n:num g:[term]) [term] (b p:[term]->[term] n:num g:[term]) [term]
+# expect signature a: (a n:num g:[term]) [term]
+# expect signature b: (b p:[term]->[term] n:num g:[term]) [term]
 # expect value: x
 
 # ---
@@ -153,10 +154,10 @@ x = (f 1)
 (import "mba")
 (def (keep2 x n g) g | (if (n > 0) (keep3 x (n - 1)) id))
 (def (keep3 x n g) g | (keep2 x n))
-(print keep2 keep3)
 (parse num_type "x + 0") | (keep2 rewrite 2) | main | show
 
-# expect stderr: (keep2 x:a n:num g:b) b (keep3 x:a n:num g:b) b
+# expect signature keep2: (keep2 x:a n:num g:b) b
+# expect signature keep3: (keep3 x:a n:num g:b) b
 # expect value: (x + 0)
 
 # ---
@@ -166,11 +167,11 @@ x = (f 1)
 (def (f2 x:num p:[term]->[term]) (parse num_type "y + 0") | p | (print x))
 (def (call2 h n g) g | (if (n > 0) (use2 h (n - 1)) id))
 (def (use2 h n g) g | (h 3 drop_identities) | (call2 h n))
-(print call2 use2)
 (parse num_type "x + 0") | (call2 f2 1) | main | show
 
-# expect stderr: (call2 h:num->([term]->[term])->[term] n:num g:[term]) [term] (use2 h:num->([term]->[term])->[term] n:num g:[term]) [term]
 # expect stderr: 3
+# expect signature call2: (call2 h:num->([term]->[term])->[term] n:num g:[term]) [term]
+# expect signature use2: (use2 h:num->([term]->[term])->[term] n:num g:[term]) [term]
 # expect value: y
 
 # ---
@@ -180,27 +181,29 @@ x = (f 1)
 (import "mba")
 (def (f n:num) (g n) | show)
 (def (g n:num) (if (n > 0) (parse num_type (f (n - 1))) id (parse num_type "x + y")))
-(print f g (f 1) ((parse num_type (f 1)) | size))
+(print (f 1) ((parse num_type (f 1)) | size))
 
-# expect stderr: (f n:num) text (g n:num) term (x + y) 3
+# expect stderr: (x + y) 3
+# expect signature f: (f n:num) text
+# expect signature g: (g n:num) term
 
 # ---
 # Where the call gives no value the step after it has no previous step's output: size there is
 # a function value, in either order.
 (import "mba")
 (def (f n:num) (g n) | size)
-(def (g n:num) (print "g" (f n)))
-(print f g)
+(def (g n:num) h:term->num = (f n) | (print "g" ((parse num_type "x") | (filter h))))
 
-# expect stderr: (f n:num) term->num (g n:num)
+# expect signature f: (f n:num) term->num
+# expect signature g: (g n:num)
 
 # ---
 (import "mba")
-(def (g n:num) (print "g" (f n)))
+(def (g n:num) h:term->num = (f n) | (print "g" ((parse num_type "x") | (filter h))))
 (def (f n:num) (g n) | size)
-(print f g)
 
-# expect stderr: (f n:num) term->num (g n:num)
+# expect signature f: (f n:num) term->num
+# expect signature g: (g n:num)
 
 # ---
 # A call of a function of the group that gives no value, where a value is taken.
@@ -217,8 +220,8 @@ x = (f 1)
 (def (r g) g | (if 0 s id))
 (def @inline (h p) p | (if 0 r id))
 (def (s g) g | (h rewrite))
-(print r s)
 (parse num_type "x + 0") | r | main | show
 
-# expect stderr: (r g:[term]) [term] (s g:[term]) [term]
+# expect signature r: (r g:[term]) [term]
+# expect signature s: (s g:[term]) [term]
 # expect value: (x + 0)

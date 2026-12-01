@@ -8,30 +8,30 @@
 # ---
 (import "mba")
 (def (k g) g)
-(print k)
 
-# expect stderr: (k g:a) a
+# expect signature k: (k g:a) a
+# expect warning: (def (k) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f p g) g | p | rewrite)
-(print f)
 
-# expect stderr: (f p:a->[term] g:a) [term]
+# expect signature f: (f p:a->[term] g:a) [term]
+# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f p q t) t | p | q)
-(print f)
 
-# expect stderr: (f p:a->b q:b->c t:a) c
+# expect signature f: (f p:a->b q:b->c t:a) c
+# expect warning: (def (f p q) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f n p t) t | rewrites = (counter n rewrites) | p)
-(print f)
 
-# expect stderr: (f n:num p:a->b t:a) b
+# expect signature f: (f n:num p:a->b t:a) b
+# expect warning: (def (f n p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")

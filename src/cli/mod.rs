@@ -156,7 +156,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     match crate::lang::run::execute(&passes, &[]) {
         Ok(crate::lang::Ran { value: Some(v), .. }) => {
-            println!("{}", shown(&v));
+            println!("{}", crate::lang::builtins::shown(&v));
             0
         }
         Ok(_) => 0,
@@ -164,22 +164,5 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("error: {e}");
             1
         }
-    }
-}
-
-/// A program's value as `run` writes it: a list as `[a, b, ...]`, an element in infix in its
-/// type.
-fn shown(v: &crate::lang::Value) -> String {
-    use crate::lang::Value;
-    match v {
-        Value::Num(u64::MAX) => "inf".into(),
-        Value::Num(n) => n.to_string(),
-        Value::Text(t) => t.to_string(),
-        Value::List(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
-        Value::Fn(c) => c.ty().map_or_else(|| "function".into(), |t| t.to_string()),
-        Value::Foreign(o) => o.show(),
-        Value::None => "none".into(),
-        Value::Tuple(vs) => format!("({})", vs.iter().map(shown).collect::<Vec<_>>().join(", ")),
-        Value::Sum(..) => crate::lang::builtins::shown(v, None),
     }
 }

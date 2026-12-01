@@ -127,8 +127,6 @@ pub struct Apply {
     pub result: Ty,
     /// How the previous step's output is fed to it.
     pub feed: Cell,
-    /// What it gives by the check, its type variables those the check left.
-    pub checked: TyCell,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -156,11 +154,6 @@ impl Apply {
                 Head::Call { arity, .. } => *arity == self.holes.len(),
                 Head::Value(_, args) => args.is_empty(),
             }
-    }
-
-    /// What it gives by the check, else as declared.
-    pub fn shown_ty(&self) -> Ty {
-        self.checked.get().unwrap_or_else(|| self.gives())
     }
 
     /// The function's name, for errors.

@@ -413,7 +413,7 @@ fn value_step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty, wanted: impl FnOn
     }
     let t = step(cx, p, input)?;
     match p {
-        Pipe::FnValue(f) if let Some(n) = super::ast::no_value_of(f) => Err(format!("{n} is a function value only an any position takes, where {}", wanted(cx))),
+        Pipe::FnValue(f) if let Some(n) = super::ast::no_value_of(f) => Err(format!("{n} has no result, and a function without a result is no value, where {}", wanted(cx))),
         _ => Ok(t),
     }
 }
@@ -529,6 +529,9 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, inp
     let result = inst.result().into_owned();
     let Some(want) = inst.last().map(|t| t.into_owned()) else {
         call_args(cx, &inst, Callee::Builtin(b), own, input, args.cell, b.sig.gives_nothing())?;
+        if own.is_empty() && b.sig.params.last().is_some_and(|p| p.ty == Ty::Any) {
+            cx.writes(format!("{} writes values", b.shown()), "the previous step's output".into(), input);
+        }
         if let Some(p) = b.sig.params.last().filter(|p| b.sig.gives_nothing() && p.rep == Rep::One && own.len() + 1 == b.sig.params.len()) {
             let want = inst.ty(&p.ty).into_owned();
             cx.junction(Rule::Last, input, &want, &want, At::Nowhere, only(&[Feed::Whole]), None, move |cx, _, g, _| Some(format!("{} takes {p}; here it gets {}: {}", b.shown(), what(cx, g), b.sig)))?;
@@ -704,12 +707,13 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Call
                 return Err(format!("{} takes {}: {}; {} is {}", callee.name(), callee.param(cx, i), callee.sig(cx), super::ast::stage(a), cx.zonk(&g)));
             }
         }
-        Ty::Any if matches!(a, Pipe::FnValue(_)) => {
-            step(cx, a, &Ty::Nothing)?;
-        }
-        Ty::Any if matches!(a, Pipe::Var(Slot::Local(..)) | Pipe::Name(_) | Pipe::Text(_)) || a.is_function_value() => {}
+        Ty::Any if matches!(a, Pipe::Name(_) | Pipe::Text(_)) => {}
         Ty::Any => {
-            value_step(cx, a, input, |cx| format!("{} takes {}", callee.name(), callee.param(cx, i)))?;
+            let g = match a.is_function_value() {
+                true => step(cx, a, &Ty::Nothing)?,
+                false => value_step(cx, a, input, |cx| format!("{} takes {}", callee.name(), callee.param(cx, i)))?,
+            };
+            cx.writes(format!("{} writes values", callee.name()), super::ast::stage(a), &g);
         }
         Ty::Num => {
             let g = expr(cx, a, input)?;
@@ -1001,7 +1005,6 @@ fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty) -> Result<Ty, String>
     {
         if matches!(cx.resolve(input), Ty::Nothing) {
             head(cx, a, &holes[left], inst.as_ref(), &result)?;
-            cx.checked.push((a.checked, Ty::function(&holes, result.clone())));
             return Ok(cx.unfilled(&a.name(), &Ty::function(&holes, result)));
         }
         let want = holes[left].clone();
@@ -1016,12 +1019,10 @@ fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty) -> Result<Ty, String>
             Some(format!("{} takes {shown}; here it gets {}{sig}", a.name(), what(cx, g)))
         })?;
         head(cx, a, &want, inst.as_ref(), &result)?;
-        cx.checked.push((a.checked, gives));
         return Ok(t);
     }
     let want = holes.last().cloned().unwrap_or_else(|| Ty::list(Ty::term()));
     head(cx, a, &want, inst.as_ref(), &result)?;
-    cx.checked.push((a.checked, gives.clone()));
     Ok(match matches!(cx.resolve(input), Ty::Nothing) && !holes.is_empty() {
         true => cx.unfilled(&a.name(), &gives),
         false => gives,
@@ -1441,7 +1442,7 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
         })
             .map_err(|e| format!("{}: {e}", d.what))?;
     }
-    cx.finish().and_then(|_| cx.check_eq()).map_err(what)?;
+    cx.finish().and_then(|_| cx.no_functions()).map_err(what)?;
     cx.write_checked();
     let general: Vec<(Vec<Ty>, bool, Vec<u32>)> = parts
         .into_iter()
@@ -1559,6 +1560,6 @@ pub(crate) fn check_on(p: &Pipe, input: &Ty) -> Result<Ty, String> {
     let cx = &mut Infer::none();
     let t = step(cx, p, input)?;
     cx.finish()?;
-    cx.check_eq()?;
+    cx.no_functions()?;
     Ok(cx.zonk(&t))
 }

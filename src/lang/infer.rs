@@ -306,6 +306,9 @@ pub(crate) struct Infer<'a> {
     /// The variables an `@eq` call needs values of that compare: the function and the type of
     /// its input, for the error.
     eq_calls: Vec<(u32, &'a str, Ty)>,
+    /// The values written out (by `print`, or as the program's value): the start of the error
+    /// where one is a function, the step that gives it and its type.
+    written: Vec<(String, String, Ty)>,
     /// The nodes whose types the run reads, and their types.
     pub(crate) checked: Vec<(super::ast::TyCell, Ty)>,
     /// The local variables bound again while the type they hold is unknown: the name, the
@@ -335,7 +338,7 @@ pub(crate) struct Infer<'a> {
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new() }
+        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), eq_calls: Vec::new(), written: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new() }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -1247,11 +1250,26 @@ impl<'a> Infer<'a> {
         }
     }
 
-    /// The error of an `@eq` call whose values are functions.
-    pub(crate) fn check_eq(&self) -> Result<(), String> {
+    /// Records that the value of type `t` the step `stage` gives is written out; `who` starts the
+    /// error where it is or holds a function.
+    pub(crate) fn writes(&mut self, who: String, stage: String, t: &Ty) {
+        self.written.push((who, stage, t.clone()));
+    }
+
+    /// The error of an `@eq` call whose values are functions, or of a value written out that
+    /// is or holds a function.
+    pub(crate) fn no_functions(&self) -> Result<(), String> {
         for (k, f, input) in &self.eq_calls {
             if self.zonk(&Ty::Var(*k)).has_fn() {
                 return Err(format!("{f} compares elements, and {} holds functions, which are not compared", self.zonk(input)));
+            }
+        }
+        for (who, stage, t) in &self.written {
+            match self.zonk(t) {
+                Ty::Fn(_, r) if *r == Ty::Nothing => return Err(format!("{who}, and {stage} is a function without a result")),
+                t @ Ty::Fn(..) => return Err(format!("{who}, and {stage} is a function {t}")),
+                t if t.has_fn() => return Err(format!("{who}, and {stage} holds a function: {t}")),
+                _ => {}
             }
         }
         Ok(())

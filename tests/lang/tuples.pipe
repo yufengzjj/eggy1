@@ -81,15 +81,16 @@ g = (parse "i64" "x")
 (def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
 (def (swap2 u) (swap u))
 (def (twice_sum u) (sum u) * 2)
-(print mk swap swap2)
 (print (mk 4) (swap (mk 4)) (swap2 (swap (mk 4))) (sum (mk 4)) (twice_sum (mk 1)))
 (print ((3, 4) | sum) ((mk 2) | swap | sum))
 s = (swap (5, 6))
 (sum s)
 
-# expect stderr: (mk n:num) (num, num) (swap t:(num, num)) (num, num) (swap2 u:(num, num)) (num, num)
 # expect stderr: (5, 4) (4, 5) (5, 4) 9 6
 # expect stderr: 7 5
+# expect signature mk: (mk n:num) (num, num)
+# expect signature swap: (swap t:(num, num)) (num, num)
+# expect signature swap2: (swap2 u:(num, num)) (num, num)
 # expect value: 11
 
 # ---
@@ -97,13 +98,12 @@ s = (swap (5, 6))
 # last parameter takes that tuple.
 (def (pair n:num g:[term]) (g, n))
 (def (snd t:([term], num)) (tuple.index 1 t))
-(print pair)
 p = (parse "i64" "x + y")
 (print (p | (pair 3) | snd))
 p | (pair 4) | (tuple.index 0) | main | show
 
-# expect stderr: (pair n:num g:[term]) ([term], num)
 # expect stderr: 3
+# expect signature pair: (pair n:num g:[term]) ([term], num)
 # expect value: (x + y)
 
 # ---
@@ -111,12 +111,10 @@ p | (pair 4) | (tuple.index 0) | main | show
 (def (score fs:(term->num, num) g) g | (h:term->num, k) = fs | (filter (h <= k)))
 f:term->num = size
 fs = (f, 1)
-(print fs)
-(print score)
 (parse "i64" "x + y") | (union id (parse "i64" "x")) | (score fs)
 
-# expect stderr: (term->num, 1)
-# expect stderr: (score fs:(term->num, num) g:[term]) [term]
+# expect signature score: (score fs:(term->num, num) g:[term]) [term]
+# expect signature fs: (term->num, num)
 # expect value: [(Var "x")]
 
 # ---
@@ -167,26 +165,27 @@ n = 1
 (def (sw2 u) (u, (swap u)))
 (def (wrap r) (r, (else 0 (size (main r)))))
 (def (lit u) (swap (u, 3)))
-(print twin sw2 lit)
 (print (twin 4) (sw2 (1, 2)) (lit 7))
 (wrap (parse "i64" "x + y"))
 
-# expect stderr: (twin n:num) (num, num) (sw2 u:(num, num)) ((num, num), (num, num)) (lit u:num) (num, num)
 # expect stderr: (4, 5) ((1, 2), (2, 1)) (3, 7)
+# expect signature twin: (twin n:num) (num, num)
+# expect signature sw2: (sw2 u:(num, num)) ((num, num), (num, num))
+# expect signature lit: (lit u:num) (num, num)
 # expect value: ([(Add (Var "x") (Var "y"))], 3)
 
 # ---
 # A parameter written alone in a position and nowhere else has a type variable for its type.
 (def (wrap u) (u, 1))
-(print wrap)
 
-# expect stderr: (wrap u:a) (a, num)
+# expect signature wrap: (wrap u:a) (a, num)
+# expect warning: (def (wrap u) ...) is never used: it runs only where a later item calls it
 
 # ---
 (def (wrap u) (tuple.index 0 (u, 1)))
-(print wrap)
 
-# expect stderr: (wrap u:a) a
+# expect signature wrap: (wrap u:a) a
+# expect warning: (def (wrap u) ...) is never used: it runs only where a later item calls it
 
 # ---
 # A step with no value passes a tuple on to the next step.
@@ -194,15 +193,14 @@ n = 1
 (def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
 (def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
 (def (f a) (mk a) | (print "made" a) | k = a * 2 | (assert (k > 0) "positive") | swap)
-(print f)
 (print (f 3))
 (mk 2) | (print "a") | n = 5 | time_limit = inf | (print n) | sum
 
-# expect stderr: (f a:num) (num, num)
 # expect stderr: made 3
 # expect stderr: (3, 4)
 # expect stderr: a
 # expect stderr: 5
+# expect signature f: (f a:num) (num, num)
 # expect value: 5
 
 # ---
@@ -250,14 +248,13 @@ keep
 # gives that tuple.
 time.time_limit = inf
 (def @timed (bump t:(num, num)) ((tuple.index 0 t) + 1, (tuple.index 1 t)))
-(print bump)
 (print (bump (1, 2)) ((5, 6) | bump | bump))
 (print ((3, 4) | time_limit = 0 | bump))
 (bump (7, 8))
 
-# expect stderr: (bump t:(num, num)) (num, num)
 # expect stderr: (2, 2) (7, 6)
 # expect stderr: (3, 4)
+# expect signature bump: (bump t:(num, num)) (num, num)
 # expect value: (8, 8)
 
 # ---
@@ -273,15 +270,16 @@ time.time_limit = inf
 # ---
 # A function written alone in a position is applied to the previous step's output, each position to the
 # same value; at the top level before any value it is the function value.
-(print (size, 1))
+q = (size, 1)
 t = (parse "i64" "x + y")
 (print (t | (size, mul)))
 (print (t | ((else 0 (size main)) + 1, (else 0 (mul main)), id, "a")))
 t | (size, (depth, show))
 
-# expect stderr: (term->num, 1)
 # expect stderr: (3, 0)
 # expect stderr: (4, 0, (x + y), a)
+# expect signature q: (term->num, num)
+# expect warning: q is defined and never read
 # expect value: (3, (1, (x + y)))
 
 # ---
@@ -294,10 +292,9 @@ t | (size, (depth, show))
 # ---
 # A tuple step reads the previous step's output when a position does.
 (def (f g) g | main | ((else 0 size), 1))
-(print f)
 (parse "i64" "x") | main | f
 
-# expect stderr: (f g:[term]) (num, num)
+# expect signature f: (f g:[term]) (num, num)
 # expect value: (1, 1)
 
 # ---
@@ -307,10 +304,11 @@ t | (size, (depth, show))
 (def (sw t:(num, term)) (tuple.index 1 t))
 t = (wrap 3)
 v = ((wrap (parse "i64" "x")) | id)
-(print t (tuple.index 0 t) + 1 (tuple.index 0 v) (wrap 4) sw)
+(print t (tuple.index 0 t) + 1 (tuple.index 0 v) (wrap 4))
 (sw (1, (parse "i64" "y")))
 
-# expect stderr: (3, 1) 4 x (4, 1) (sw t:(num, term)) term
+# expect stderr: (3, 1) 4 x (4, 1)
+# expect signature sw: (sw t:(num, term)) term
 # expect value: (Var "y")
 
 # ---
@@ -319,10 +317,11 @@ v = ((wrap (parse "i64" "x")) | id)
 (def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
 (def (first2 t) (tuple.index 0 t) + (sum t))
 s = ((mk 3) | id)
-(print first2 (first2 s) (s | sum))
+(print (first2 s) (s | sum))
 s | (tuple.index 1)
 
-# expect stderr: (first2 t:(num, num)) num 11 7
+# expect stderr: 11 7
+# expect signature first2: (first2 t:(num, num)) num
 # expect value: 3
 
 # ---
@@ -336,19 +335,19 @@ s | (tuple.index 1)
 # tells the tuple's positions, whichever def is written first.
 (def (f2 n:num) (if (n > 0) (n, (g2 (n - 1))) (n, 0) n))
 (def (g2 n:num) (tuple.index 0 (f2 n)))
-(print f2 g2)
 (g2 1)
 
-# expect stderr: (f2 n:num) (num, num) (g2 n:num) num
+# expect signature f2: (f2 n:num) (num, num)
+# expect signature g2: (g2 n:num) num
 # expect value: 1
 
 # ---
 (def (g2 n:num) (tuple.index 0 (f2 n)))
 (def (f2 n:num) (if (n > 0) (n, (g2 (n - 1))) (n, 0) n))
-(print f2 g2)
 (g2 1)
 
-# expect stderr: (f2 n:num) (num, num) (g2 n:num) num
+# expect signature f2: (f2 n:num) (num, num)
+# expect signature g2: (g2 n:num) num
 # expect value: 1
 
 # ---
@@ -356,10 +355,11 @@ s | (tuple.index 1)
 (def (a1 n:num) (if (n > 0) (a2 (n - 1)) (n, (b1 n)) n))
 (def (a2 n:num) (a1 n))
 (def (b1 n:num) (if (n > 0) (tuple.index 0 (a2 (n - 1))) 7 n))
-(print a1 a2 b1)
 (b1 3) + (tuple.index 1 (a1 2))
 
-# expect stderr: (a1 n:num) (num, num) (a2 n:num) (num, num) (b1 n:num) num
+# expect signature a1: (a1 n:num) (num, num)
+# expect signature a2: (a2 n:num) (num, num)
+# expect signature b1: (b1 n:num) num
 # expect value: 7
 
 # ---
@@ -378,20 +378,20 @@ s | (tuple.index 1)
 (def (f fs t) (h:term->num, k) = fs | (h t) + k)
 (def (g fs) (t, h:term->num) = fs | (h t))
 (def (sw fs) (a, b) = fs | (b, a))
-(print f g sw)
 (print (g ((parse num_type "x"), size)) (sw (1, "a")))
 (f (size, 2) (parse num_type "x + y"))
 
-# expect stderr: (f fs:(term->num, num) t:term) num (g fs:(term, term->num)) num (sw fs:(a, b)) (b, a)
 # expect stderr: 1 (a, 1)
+# expect signature f: (f fs:(term->num, num) t:term) num
+# expect signature g: (g fs:(term, term->num)) num
+# expect signature sw: (sw fs:(a, b)) (b, a)
 # expect value: 5
 
 # ---
 (def (f fs) (h:term->num, k) = fs | k)
-(print f)
 (f (size, 2))
 
-# expect stderr: (f fs:(term->num, a)) a
+# expect signature f: (f fs:(term->num, a)) a
 # expect warning: f: function variable h is bound and never read
 # expect value: 2
 
@@ -405,10 +405,9 @@ s | (tuple.index 1)
 # The value a tuple's positions read is of the type the check gives it.
 (import "mba")
 (def (fs t) t | (size, 1))
-(print fs)
 (parse num_type "x + y") | fs
 
-# expect stderr: (fs t:term) (num, num)
+# expect signature fs: (fs t:term) (num, num)
 # expect value: (3, 1)
 
 # ---
@@ -419,9 +418,10 @@ f:term->num = size
 fs = (f, 2)
 (h:term->num, k) = fs
 g:term->num = (tuple.index 0 fs)
-(print fs (h (parse num_type "x + y")) k (g (parse num_type "x")))
+(print (h (parse num_type "x + y")) k (g (parse num_type "x")))
 
-# expect stderr: (term->num, 2) 3 2 1
+# expect stderr: 3 2 1
+# expect signature fs: (term->num, num)
 
 # ---
 # A variable without a type written holds no function value.
@@ -445,10 +445,10 @@ t = (parse "i64" "x")
 # gives the position its type.
 (def (w t:term) (if 0 (tuple.index 0 (t | (k, 1))) id (size t)))
 (def (k t:term) (w t))
-(print w k)
 (parse "i64" "x + y") | (w, k)
 
-# expect stderr: (w t:term) num (k t:term) num
+# expect signature w: (w t:term) num
+# expect signature k: (k t:term) num
 # expect value: (3, 3)
 
 # ---
@@ -470,10 +470,9 @@ t = (parse "i64" "x")
 # ---
 (def (score fs n g) g | (h:term->num, k) = fs | (filter (h <= k)) | (if (n > 0) (again (n - 1)) id))
 (def (again n g) g | (score (size, 2) n))
-(print score)
 (parse "i64" "x + y") | (union id (parse "i64" "x")) | (again 1)
 
-# expect stderr: (score fs:(term->num, num) n:num g:[term]) [term]
+# expect signature score: (score fs:(term->num, num) n:num g:[term]) [term]
 # expect value: [(Var "x")]
 
 # ---

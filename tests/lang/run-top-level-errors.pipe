@@ -1,22 +1,22 @@
-# Top-level programs: a function alone with no list to work on is its function value; the
-# others are errors (no previous step's output, unbound list variables, wrong kinds).
+# Top-level programs: a function alone with no list to work on is its function value, which
+# cannot be the program's value; the others are errors (no previous step's output, unbound list variables, wrong kinds).
 (import "mba")
 lowbits
 
-# expect value: lowbits_lims->term->term
+# expect error: the program's value is written, and lowbits is a function lowbits_lims->term->term
 
 # ---
 (import "mba")
 simplify
 
-# expect value: [term]->[term]
+# expect error: the program's value is written, and simplify is a function [term]->[term]
 
 # ---
 (import "mba")
 t = (parse num_type "x")
 simplify
 
-# expect value: [term]->[term]
+# expect error: the program's value is written, and simplify is a function [term]->[term]
 
 # ---
 (import "mba")
@@ -27,7 +27,7 @@ t = ((lowbits lowbits_lims) | unshift)
 # ---
 show
 
-# expect value: term->text
+# expect error: the program's value is written, and show is a function term->text
 
 # ---
 (import "mba")

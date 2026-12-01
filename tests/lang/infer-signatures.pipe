@@ -1,59 +1,57 @@
 # The parameter types inferred from their uses, printed as the signature.
 (import "mba")
 (def (f p:[term]->[term] g) g | p | rewrite)
-(print f)
 
-# expect stderr: (f p:[term]->[term] g:[term]) [term]
+# expect signature f: (f p:[term]->[term] g:[term]) [term]
+# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f g) g | (lowbits lowbits_lims))
-(print f)
 
-# expect stderr: (f g:term) term
+# expect signature f: (f g:term) term
+# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f g) g | x = 3 | (print "a") | (lowbits lowbits_lims))
-(print f)
 
-# expect stderr: (f g:term) term
+# expect signature f: (f g:term) term
+# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
 # expect warning: f: variable x is bound and never read
 
 # ---
 # g fits both as an element (lowbits) and as a list (main): its type is left open.
 (import "mba")
 (def (f g) g | x = (size main) | (lowbits lowbits_lims))
-(print f)
 
 # expect error: def (f g): parameter g goes where list.index takes l:[a] in @inline main and where lowbits takes t:term; the types written do not tell which it is: write g:TYPE
 
 # ---
 (import "mba")
 (def (f g:[term]) g | (lowbits lowbits_lims))
-(print f)
 
-# expect stderr: (f g:[term]) [term]
+# expect signature f: (f g:[term]) [term]
+# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f p:[term]->[term] g) g | p | rewrite)
-(print f)
 
-# expect stderr: (f p:[term]->[term] g:[term]) [term]
+# expect signature f: (f p:[term]->[term] g:[term]) [term]
+# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (k g:term) g)
-(print k)
 
-# expect stderr: (k g:term) term
+# expect signature k: (k g:term) term
+# expect warning: (def (k) ...) is never used: it runs only where a later item calls it
 
 # ---
 # A parameter takes what it is given as it is: p takes a term, then a list.
 (import "mba")
 (def (f t:term p) t | p | (best 1 p))
-(print f)
 
 # expect error: def (f t p): parameter p is used as term->a and as a step on a list
 
@@ -61,7 +59,6 @@
 # p takes the term lowbits gives, then the list best gives it.
 (import "mba")
 (def (f p g) g | (lowbits lowbits_lims) | p | (best 1 p))
-(print f)
 
 # expect error: def (f p g): lowbits gives term here, where [term] is taken
 
@@ -69,35 +66,34 @@
 # p's result fits both as a list (best) and as an element (lowbits): its type is left open.
 (import "mba")
 (def (f p g) g | p | (lowbits lowbits_lims) | (best 1 p))
-(print f)
 
 # expect error: def (f p g): a value goes where best takes p:[term]->[term]... and where lowbits takes t:term; the types written do not tell which it is: write the type
 
 # ---
 (import "mba")
 (def (twice p g) (p (p g)))
-(print twice)
 
-# expect stderr: (twice p:a->a g:a) a
+# expect signature twice: (twice p:a->a g:a) a
+# expect warning: (def (twice p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f r t2) t2 | t = r | t)
-(print f)
 
-# expect stderr: (f r:a->b t2:a) b
+# expect signature f: (f r:a->b t2:a) b
+# expect warning: (def (f r) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f p g) g | x = (p | size) | (lowbits lowbits_lims))
-(print f)
 
-# expect stderr: (f p:term->term g:term) term
+# expect signature f: (f p:term->term g:term) term
+# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
 # expect warning: f: variable x is bound and never read
 
 # ---
 (import "mba")
 (def (h g) g | size)
-(print h)
 
-# expect stderr: (h g:term) num
+# expect signature h: (h g:term) num
+# expect warning: (def (h) ...) is never used: it runs only where a later item calls it

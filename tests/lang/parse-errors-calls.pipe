@@ -18,9 +18,10 @@
 
 # ---
 (import "mba")
-(parse num_type "x") | main | (if (else 0 mixed))
+(def (p g:[term]) g | main | (if (else 0 mixed)))
 
-# expect value: (term?->a)->(term?->a)->a
+# expect signature p: (p g:[term]) (term?->a)->(term?->a)->a
+# expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -36,15 +37,17 @@
 
 # ---
 (import "mba")
-(parse num_type "x") | main | (repeat 3)
+(def (p g:[term]) g | main | (repeat 3))
 
-# expect value: ([term]->[term])->[term]
+# expect signature p: (p g:[term]) ([term]->[term])->[term]
+# expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
-(parse num_type "x") | main | (repeat)
+(def (p g:[term]) g | main | (repeat))
 
-# expect value: num->([term]->[term])->[term]
+# expect signature p: (p g:[term]) num->([term]->[term])->[term]
+# expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -72,9 +75,10 @@
 
 # ---
 (import "mba")
-(parse num_type "x") | main | (tag)
+(def (p g:[term]) g | main | (tag))
 
-# expect value: text->num->([term]->[term])->[term]
+# expect signature p: (p g:[term]) text->num->([term]->[term])->[term]
+# expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -110,9 +114,10 @@
 
 # ---
 (import "mba")
-(parse num_type "x") | main | repeat
+(def (p g:[term]) g | main | repeat)
 
-# expect value: num->([term]->[term])->[term]
+# expect signature p: (p g:[term]) num->([term]->[term])->[term]
+# expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -206,9 +211,10 @@
 
 # ---
 (import "mba")
-(parse num_type "x") | main | (relate relate_lims)
+(def (p g:[term]) g | main | (relate relate_lims))
 
-# expect value: (num, num, num, num, num)->([term]->[term])->term
+# expect signature p: (p g:[term]) ((num, num, num, num, num)->([term]->[term])->term)?
+# expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")

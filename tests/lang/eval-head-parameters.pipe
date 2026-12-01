@@ -16,18 +16,19 @@
 (def (under k t) (size t) <= k)
 (def (under2 k t) t | size <= k)
 (def (twice g) g | rewrite | rewrite)
-(print under under2 twice)
 (parse num_type "x + y") | (union id (parse num_type "x")) | (filter (under 1)) | (filter (under2 1)) | twice
 
-# expect stderr: (under k:num t:term) num (under2 k:num t:term) num (twice g:[term]) [term]
+# expect signature under: (under k:num t:term) num
+# expect signature under2: (under2 k:num t:term) num
+# expect signature twice: (twice g:[term]) [term]
 # expect value: [(Var "x")]
 
 # ---
 # A call lacking its last parameter at the start of a body is a function value.
 (def (sz) size)
-(print sz)
 
-# expect stderr: term->num
+# expect signature sz: (sz) term->num
+# expect warning: (def (sz) ...) is never used: it runs only where a later item calls it
 
 # ---
 # A body that starts with a value reads no previous output: no parameter is added.

@@ -1,10 +1,13 @@
-# Constructors have the signatures their aliases give; printed by the alias.
+# Constructors have the signatures their aliases give, written by the alias.
 (type (opt a) <none | some: a>)
 (type (list a) <nil | cons: (a, (list a))>)
 (type result <ok: term | err: text>)
-(print some none cons nil ok err)
+f1:num->(opt num) = some
+f2:(num, (list num))->(list num) = cons
+f3:text->result = err
+(print (3 | f1) none ((1, nil) | f2) nil ((parse "i64" "x") | main | ok) ("e" | f3))
 
-# expect stderr: (some v:a) (opt a) none (cons v:(a, (list a))) (list a) nil (ok v:term) result (err v:text) result
+# expect stderr: (some 3) none (cons (1, nil)) nil (ok x) (err e)
 
 # ---
 # A def's signature is inferred from case and generalized.
@@ -14,11 +17,13 @@
 (def (sum l) l | (case nil 0 (cons (h, t)) h + (sum t)))
 (def (len l) (case nil 0 (cons p) (len (tuple.index 1 p)) + 1 l))
 (def (head l) l | (case nil none (cons (h, t)) (some h)))
-(print unwrap sum len head)
 (print (unwrap 0 (some 2)) (len (cons ("a", nil))) (head (cons (5, nil))))
 
-# expect stderr: (unwrap d:a x:(opt a)) a (sum l:(list num)) num (len l:(list a)) num (head l:(list a)) (opt a)
 # expect stderr: 2 1 (some 5)
+# expect signature unwrap: (unwrap d:a x:(opt a)) a
+# expect signature sum: (sum l:(list num)) num
+# expect signature len: (len l:(list a)) num
+# expect signature head: (head l:(list a)) (opt a)
 # expect warning: head: variable t is bound and never read
 
 # ---
@@ -28,12 +33,12 @@
 (type result <ok: num | err: text>)
 (def (f r:<err: text | ok: num>) r | (case (ok n) n (err e) (e | (print "error") | 0)))
 (def (g x:(opt num)) x | (case (some v) v none 0))
-(print f g)
 (print (f (ok 3)) (f (err "e")) (g (some 4)))
 
-# expect stderr: (f r:<err: text | ok: num>) num (g x:(opt num)) num
 # expect stderr: error
 # expect stderr: 3 0 4
+# expect signature f: (f r:<err: text | ok: num>) num
+# expect signature g: (g x:(opt num)) num
 # expect warning: f: 0 does not read the previous step's output, which is dropped
 
 # ---
@@ -49,13 +54,12 @@
 # Types of values print by the alias they were made by; a sum without one by its tags.
 (type (opt a) <none | some: a>)
 (def (wrap x:<none | some: num>) x)
-(print wrap)
 (print (some (some 1)))
-(some size)
+(some (wrap none))
 
-# expect stderr: (wrap x:<none | some: num>) <none | some: num>
 # expect stderr: (some (some 1))
-# expect value: (some term->num)
+# expect signature wrap: (wrap x:<none | some: num>) <none | some: num>
+# expect value: (some none)
 
 # ---
 # A type variable never stands for a recursive type's inside: an alias of another structure

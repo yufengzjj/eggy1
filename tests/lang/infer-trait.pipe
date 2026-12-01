@@ -112,15 +112,15 @@
 # ---
 (trait (pretty a) (pretty x:a) text)
 (def (show_it x) (pretty x))
-(print show_it)
 
-# expect error: show_it needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE
+# expect signature show_it: (show_it x:a) text where a: pretty
+# expect warning: (def (show_it x) ...) is never used: it runs only where a later item calls it
 
 # ---
 (trait (pretty a) (pretty x:a) text)
 pretty
 
-# expect error: pretty needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE
+# expect error: the program's value is written, and pretty is a function a->text
 
 # ---
 # The body of a method may not make the impl's letters a known type.

@@ -53,10 +53,11 @@
 # to the step's element by the same rule, in a condition to each element.
 (import "mba")
 (def (h k t:term) (size t) + k)
-(parse num_type "x + 0") | (union id rewrite) | (filter ((h 2) < 4)) | (print (h 2 main)) | main | (print (h 1) h) | (h 3)
+(parse num_type "x + 0") | (union id rewrite) | (filter ((h 2) < 4)) | (print (h 2 main)) | main | (print (h 1)) | (h 3)
 
 # expect stderr: 3
-# expect stderr: 2 (h k:num t:term) num
+# expect stderr: 2
+# expect signature h: (h k:num t:term) num
 # expect value: 4
 
 # ---
@@ -71,7 +72,7 @@
 (def (h k t:term) (size t) + k)
 (h 2)
 
-# expect value: term->num
+# expect error: the program's value is written, and (h 2) is a function term->num
 
 # ---
 # A term parameter is a term in the body: it goes where a term is taken.

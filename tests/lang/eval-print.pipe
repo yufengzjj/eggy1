@@ -38,18 +38,18 @@ two | main | (union id rewrite) | u = id | (print u)
 (import "mba")
 (def (g t) t | id)
 x3 = (parse num_type "x + 253")
-x3 | main | f:term->num = size | (print f g) | g
+x3 | main | (print g) | g
 
-# expect stderr: f:term->num (x + 0xfd)
+# expect stderr: (x + 0xfd)
 # expect value: (Add (Var "x") (Num 253))
 
 # ---
 (import "mba")
 (def @inline (l) rewrite | (lowbits lowbits_lims))
 x3 = (parse num_type "x + 253")
-x3 | main | (print repeat l rewrite)
+x3 | main | (print l rewrite)
 
-# expect stderr: (repeat n:num p:[a]->[a] g:[a]) [a] [(x + 0xfd)] [(x + 0xfd)]
+# expect stderr: [(x + 0xfd)] [(x + 0xfd)]
 # expect value: (Add (Var "x") (Num 253))
 
 # ---
@@ -73,9 +73,13 @@ x3 | main | t = id | (print t) | (assert (else 0 (size (main t))) "m")
 # At the top-level start, before any value, a function written alone is a function value.
 (import "mba")
 (def (g t) t | id)
-(print repeat rewrite g)
+f:[term]->[term] = rewrite
+k:num->([term]->[term])->[term]->[term] = repeat
+h:term->term = g
+(parse num_type "x + 0") | (k 2 f) | main | h | show
 
-# expect stderr: (repeat n:num p:[a]->[a] g:[a]) [a] (rewrite g:[term]) [term] (g t:a) a
+# expect signature g: (g t:a) a
+# expect value: x
 
 # ---
 # A list is written in brackets, an element alone without.

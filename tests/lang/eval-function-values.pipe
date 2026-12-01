@@ -6,7 +6,6 @@ sub = (parse num_type "(x | y) - (x & y)")
 (def (under k t) t | (size <= k))
 (def (each f:term->term g:[term]) g | f)
 (def (pick pred g) g | (t = id) | (if ((pred t) > 5) rewrite id))
-(print pick under each keep_if)
 (def (c1 g) g | main | (union id rewrite) | (keep_if (size <= 5)))
 sub | c1 | r1 = id | (print "the condition is a function applied to each element:" r1)
 (def (c2 g) g | main | small:term->num = (size <= 5) | (union id rewrite) | (filter small))
@@ -45,7 +44,6 @@ sub | c15 | r15 = id | (print "a parameter called on a list is a function:" r15)
 (def (c16 g) g | main | (pick (else 0 (vars main))))
 sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 
-# expect stderr: (pick pred:[term]->num g:[term]) [term] (under k:num t:term) num (each f:term->term g:[term]) [term] (keep_if pred:term->num g:[term]) [term]
 # expect stderr: the condition is a function applied to each element: [(x ^ y)]
 # expect stderr: a stored function value: [(x ^ y)]
 # expect stderr: a stored function applied to the input of the step: [(x ^ y)]
@@ -62,6 +60,10 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 # expect stderr: (when (else 0 (size main)) rewrite): [(x ^ y)]
 # expect stderr: a parameter called on a list is a function: [(x ^ y)]
 # expect stderr: (pick (else 0 (vars main))): [((x | y) - (x & y))]
+# expect signature pick: (pick pred:[term]->num g:[term]) [term]
+# expect signature under: (under k:num t:term) num
+# expect signature each: (each f:term->term g:[term]) [term]
+# expect signature keep_if: (keep_if pred:term->num g:[term]) [term]
 # expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---
@@ -150,10 +152,9 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 # as the check decided.
 (import "mba")
 k:([term]->[term])->[term] = ((parse num_type "x + 0") | (union id) | (repeat 2))
-(print k)
 (k rewrite)
 
-# expect stderr: k:([term]->[term])->[term]
+# expect signature k: ([term]->[term])->[term]
 # expect value: [(Var "x")]
 
 # ---

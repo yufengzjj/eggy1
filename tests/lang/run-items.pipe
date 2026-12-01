@@ -33,9 +33,13 @@
 # A call with all its arguments and only its last parameter left gives a function value where there is no previous step's output.
 (import "mba")
 (def (h n g:[term]) g | (filter (size < n)))
-(print (repeat 2 rewrite) (h 4))
+(def (p1) (repeat 2 rewrite))
+(def (p2) (h 4))
 
-# expect stderr: [term]->[term] [term]->[term]
+# expect signature p1: (p1) [term]->[term]
+# expect signature p2: (p2) [term]->[term]
+# expect warning: (def (p1) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p2) ...) is never used: it runs only where a later item calls it
 
 # ---
 # A later top-level definition replaces the earlier one in its place: every reader sees it.

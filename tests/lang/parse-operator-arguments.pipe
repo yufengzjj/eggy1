@@ -19,7 +19,6 @@ sub | c5 | r = id | (print "(repeat restarts - 1 again_rw):" r)
 sub | c6 | r = id | (print "(f size / 2 rewrite):" r)
 (def (c7 g) g | main | (f (else 0 size) / 3 rewrite))
 sub | c7 | r = id | (print "(f size / 3 rewrite):" r)
-(print f)
 
 # expect stderr: (filter size < 5): [(x ^ y)]
 # expect stderr: the whole expression: [(x ^ y)]
@@ -28,7 +27,7 @@ sub | c7 | r = id | (print "(f size / 3 rewrite):" r)
 # expect stderr: (repeat restarts - 1 again_rw): [((x | y) - (x & y))]
 # expect stderr: (f size / 2 rewrite): [(x ^ y)]
 # expect stderr: (f size / 3 rewrite): [((x | y) - (x & y))]
-# expect stderr: (f n:num p:[term]->[term] g:[term]) [term]
+# expect signature f: (f n:num p:[term]->[term] g:[term]) [term]
 # expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
 
 # ---

@@ -1170,7 +1170,7 @@ impl<'s> Subst<'s> {
             Pipe::Apply(a) => {
                 let mut b = a.map(|q| self.pipe(q))?;
                 if self.fresh {
-                    (b.feed, b.checked) = Default::default();
+                    b.feed = Default::default();
                 }
                 Pipe::Apply(Arc::new(b))
             }

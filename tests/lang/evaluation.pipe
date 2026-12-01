@@ -166,12 +166,12 @@ t | main | show
 # 4. Rule 3: a function value where one fits and it cannot be evaluated.
 (import "mba")
 (def (under k t) t | size <= k)
-(print size under)
-(parse num_type "x") | main | (print under)
+s:term->num = size
+u:num->term->num = under
+(parse num_type "x") | main | (print (u 3)) | s
 
-# expect stderr: (size t:term) num (under k:num t:term) num
-# expect stderr: (under k:num t:term) num
-# expect value: (Var "x")
+# expect stderr: 1
+# expect value: 1
 
 # ---
 # 4. Rule 4: an error where only a result fits.
@@ -191,15 +191,17 @@ size + 1
 # 8. A call that leaves out more than its last parameter gives the function value of the parameters
 # left (section 8).
 (import "mba")
-(parse num_type "x") | (repeat 3)
+(def (use f:([term]->[term])->[term]) (f drop_identities))
+(parse num_type "x + 0") | (repeat 3) | use | main | show
 
-# expect value: ([term]->[term])->[term]
+# expect value: x
 
 # ---
 (def (add k n:num) n + k)
-3 | add
+(def (two f:num->num) (f 2))
+3 | add | two
 
-# expect value: num->num
+# expect value: 5
 
 # ---
 (import "mba")
@@ -235,11 +237,12 @@ t | (if (size > 1) empty id)
 # expect stderr: hello
 
 # ---
-# A function alone with no previous step's output is its function value.
+# A function alone with no previous step's output is its function value, which cannot be the
+# program's value.
 (import "mba")
 rewrite
 
-# expect value: [term]->[term]
+# expect error: the program's value is written, and rewrite is a function [term]->[term]
 
 # ---
 (import "mba")
@@ -278,12 +281,10 @@ show
 (def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
 (def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
 (def (pair n:num g:[term]) (g, n))
-(print (size, 1))
 (print ((parse num_type "x + y") | (size, mul)))
 (print ((mk 2) | (print "a") | swap) ((3, 4) | sum))
 (parse num_type "x + y") | (pair 4) | (tuple.index 0) | main | show
 
-# expect stderr: (term->num, 1)
 # expect stderr: (3, 0)
 # expect stderr: a
 # expect stderr: (2, 3) 7
@@ -377,13 +378,15 @@ t | (mul + 1 | double)
 (def (q u:term) u | n = (size | double) | (print n) | n)
 mba.keep = 5
 t = (parse num_type "x + y")
-(print g k f m)
 (print (t | main | g) (t | k) (t | f) (t | m))
 t | main | q
 
-# expect stderr: (g u:term) num (k g2:[term]) num? (f g2:term) num 10
 # expect stderr: 6 6 4 10
 # expect stderr: 6
+# expect signature g: (g u:term) num
+# expect signature k: (k g2:[term]) num?
+# expect signature f: (f g2:term) num
+# expect signature m: (m) num
 # expect value: 6
 
 # ---
@@ -399,15 +402,15 @@ t | main | q
 # expect value: []
 
 # ---
-# A program that is print alone gives its function value.
+# A program that is print alone ends in its function value, which cannot be its value.
 print
 
-# expect value: function
+# expect error: the program's value is written, and print is a function without a result
 
 # ---
 (print print)
 
-# expect stderr: (print x:any...)
+# expect error: print writes values, and print is a function without a result
 
 # ---
 # The previous step's output fills the last parameter of assert, msg:text.
@@ -440,9 +443,16 @@ size | double
 # Calls written in parentheses without their last parameter at the start: function values.
 (import "mba")
 (def (h t) t | size + 1)
-(print (minimal minimal_lims) (h) (rewrite_top rewrite))
+m:[term]->num = (minimal minimal_lims)
+k:term->num = (h)
+r:term->term = (rewrite_top rewrite)
+(parse num_type "x + 0") | (union id) | m | (print id)
+(parse num_type "x + 0") | main | k | (print id)
+(parse num_type "x + 0") | main | r | show
 
-# expect stderr: [term]->num term->num term->term
+# expect stderr: 0
+# expect stderr: 4
+# expect value: x
 
 # ---
 # best with no alternative gives the empty list.
@@ -452,7 +462,7 @@ size | double
 # expect value: []
 
 # ---
-# The function value of a function without a result goes only to an any position.
+# A function without a result gives no function value a position takes.
 (id print)
 
-# expect error: print is a function value only an any position takes, where id takes x:a
+# expect error: print has no result, and a function without a result is no value, where id takes x:a

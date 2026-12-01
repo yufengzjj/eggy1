@@ -22,7 +22,7 @@ impl Foreign for Table {
     }
 
     fn show(&self) -> String {
-        let entries: Vec<String> = self.0.iter().map(|(k, v)| format!("{}: {}", shown(k, None), shown(v, None))).collect();
+        let entries: Vec<String> = self.0.iter().map(|(k, v)| format!("{}: {}", shown(k), shown(v))).collect();
         format!("table({})", entries.join(", "))
     }
 }
@@ -77,7 +77,7 @@ pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
 
 fn value(source: &str) -> Result<String, String> {
     let v = run(&format!("(import \"table\")\n{source}"), &[])?.value;
-    Ok(v.map_or_else(|| "nothing".into(), |v| shown(&v, None)))
+    Ok(v.map_or_else(|| "nothing".into(), |v| shown(&v)))
 }
 
 fn error(source: &str) -> String {
@@ -143,8 +143,11 @@ fn inference_through_polymorphic_defs() {
     let src = "(def (twice k v t) t | (put k v) | (put k v))\n(def (size_of t) (count t))\n";
     assert_eq!(value(&format!("{src}new_table | (twice 1 \"x\") | size_of")).unwrap(), "1");
     assert_eq!(value(&format!("{src}new_table | (twice \"k\" (1, 2)) | (get \"k\") | (else (0, 0))")).unwrap(), "(1, 2)");
-    let sigs = value(&format!("{src}(print twice size_of)\n0")).map(|_| crate::lang::builtins::PRINTED.with(|p| p.borrow().last().cloned().unwrap()));
-    assert_eq!(sigs.unwrap(), "(twice k:a v:b t:(table a b)) (table a b) (size_of t:(table a b)) num");
+    let mut prog = crate::lang::Program::new();
+    prog.read(&format!("(import \"table\")\n{src}")).unwrap();
+    let (c, _) = prog.finish().unwrap();
+    assert_eq!(c.signature("twice").unwrap(), "(twice k:a v:b t:(table a b)) (table a b)");
+    assert_eq!(c.signature("size_of").unwrap(), "(size_of t:(table a b)) num");
     assert_eq!(value("(def (f t:(table num text)) (count t))\nnew_table | (put 1 \"x\") | f").unwrap(), "1");
     let t = value("t = (new_table | (put 1 \"x\"))\n(print t)\n0").map(|_| crate::lang::builtins::PRINTED.with(|p| p.borrow().last().cloned().unwrap()));
     assert_eq!(t.unwrap(), "table(1: x)");

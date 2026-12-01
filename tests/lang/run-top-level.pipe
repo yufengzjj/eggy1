@@ -34,7 +34,7 @@ keep = 3
 f:term->num = size
 f
 
-# expect value: function
+# expect error: the program's value is written, and f is a function term->num
 
 # ---
 (import "mba")

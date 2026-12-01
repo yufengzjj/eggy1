@@ -99,8 +99,7 @@ two | size
 # expect value: 1
 
 # ---
-# The signatures of the core functions, their type variables named in order.
+# The signature of a core function, its type variables named in order.
 (import "mba")
-(print filter list.index distinct id union first if same repeat_then)
 
-# expect stderr: (filter c:a->num l:[a]) [a] (list.index i:num l:[a]) a? (distinct l:[a]) [a] (id x:a) a (union p:[a]->[b]... l:[a]) [b] (first p:[a]->[a]... l:[a]) [a] (if c:a->num p:a->b q:a->b x:a) b (same r:a? x:a) num (repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a]
+# expect signature repeat_then: (repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a]

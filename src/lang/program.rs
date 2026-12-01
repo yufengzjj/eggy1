@@ -1,6 +1,8 @@
 //! A program read and checked (`source::Program::finish`): its top-level steps, the functions
 //! it defines, the variables its sources define and the imports of its own text.
 
+use super::ast::{Holds, Pipe, Slot};
+use super::vars::var;
 use super::defs::Def;
 use super::run::Top;
 
@@ -43,5 +45,21 @@ impl Compiled {
     /// The body of the function of the full name `name`, without the input it starts from.
     pub fn body(&self, name: &str) -> Option<&super::ast::Pipe> {
         self.defs.iter().find(|d| d.is(name)).map(|d| &*d.pipeline)
+    }
+
+    /// The signature of the latest `def` named `name` (short or full), as `--show-passes`
+    /// writes it, else the type of the global variable a top-level item of that name defines or of the
+    /// function variable a top-level step binds.
+    pub fn signature(&self, name: &str) -> Option<String> {
+        super::vars::parsing(&mut self.globals.clone(), || {
+            if let Some(d) = self.defs.iter().rev().find(|d| !d.method && (d.name == name || d.full() == name)) {
+                return Some(super::defs::sig_comment(d, false));
+            }
+            self.program.iter().rev().find_map(|t| match &t.pipe {
+                Pipe::Bind(Slot::Global(i), _) if t.defines && (var(*i).name == name || var(*i).full() == name) => super::vars::type_of(*i).map(|t| t.to_string()),
+                Pipe::Bind(Slot::Local(n, Holds::Fn(t)), _) if n == name => Some(t.to_string()),
+                _ => None,
+            })
+        })
     }
 }
