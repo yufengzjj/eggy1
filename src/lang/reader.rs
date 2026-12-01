@@ -571,6 +571,7 @@ mod tests {
             Pipe::Seq(ps) => steps(ps.iter().map(built)),
             Pipe::Bind(s, rhs) => Shape::Assign(slot(s), Box::new(built(rhs))),
             Pipe::FnValue(q) => built(q),
+            Pipe::Choice(c) => c.shown().map_or_else(|| leaf("?"), built),
             Pipe::Tuple(ps) => Shape::Tuple(ps.iter().map(|(q, _)| built(q)).collect()),
             Pipe::Index(q, _) if is_input(q) => call(vec![leaf("tuple.index"), leaf("N")]),
             Pipe::Index(q, _) => call(vec![leaf("tuple.index"), leaf("N"), built(q)]),

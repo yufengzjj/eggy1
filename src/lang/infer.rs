@@ -229,6 +229,27 @@ struct Junction<'a> {
     from: usize,
 }
 
+/// A reading the check picks once a type it depends on is known (`ast::Choice`, or whether a
+/// call of a function of the group gives a value): `decide` gives the reading where the type
+/// tells it, `run` checks that reading; where no type tells it by the end of the group's
+/// bodies, `default` is taken. It is checked where it was met: the body's parameters, local
+/// variables and `@inline` calls are those of then.
+struct Pending<'a> {
+    decide: Decide<'a>,
+    run: Run<'a>,
+    default: Fallback<'a>,
+    base: usize,
+    span: usize,
+    locals: Vec<(String, Ty)>,
+    inside: Vec<String>,
+    /// The body it is in, by its place in the group (`Infer::body`).
+    body: usize,
+}
+
+type Decide<'a> = Box<dyn Fn(&Infer<'a>) -> Option<usize> + 'a>;
+type Fallback<'a> = Box<dyn Fn(&Infer<'a>) -> usize + 'a>;
+type Run<'a> = Box<dyn FnOnce(&mut Infer<'a>, usize) -> Result<(), String> + 'a>;
+
 enum Outcome {
     Wait,
     Fail,
@@ -282,11 +303,15 @@ pub(crate) struct Infer<'a> {
     /// `expanding`.
     expansions: usize,
     expanding_at: Vec<usize>,
+    /// The readings waiting for a type (`Pending`).
+    pending: Vec<Pending<'a>>,
+    /// The body under check, by its place in the group.
+    pub(crate) body: usize,
 }
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new() }
+        Infer { vars: Vec::new(), eq: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, same: Vec::new(), params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), eq_calls: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0 }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -909,6 +934,42 @@ impl<'a> Infer<'a> {
         Ok(())
     }
 
+    /// Waits with the reading `run` checks until `decide` tells which, or the end of the
+    /// group's bodies, where `default` is taken.
+    pub(crate) fn wait(&mut self, decide: Decide<'a>, default: Fallback<'a>, run: Run<'a>) {
+        let p = Pending { decide, run, default, base: self.base, span: self.span, locals: self.locals.clone(), inside: self.expanding.clone(), body: self.body };
+        self.pending.push(p);
+    }
+
+    /// Checks the waiting readings: each one a type tells, until none is told; then every one
+    /// left takes its default, all of them before any is checked, and so on until none waits.
+    /// So the order they were met in does not count. An error gives the body it is in.
+    pub(crate) fn choose(&mut self) -> Result<(), (usize, String)> {
+        loop {
+            self.settle().map_err(|e| (self.body, e))?;
+            let told = self.pending.iter().position(|p| (p.decide)(self).is_some());
+            let picks: Vec<(Pending<'a>, usize)> = match told {
+                Some(i) => {
+                    let p = self.pending.remove(i);
+                    let k = (p.decide)(self).expect("a reading told");
+                    vec![(p, k)]
+                }
+                None if self.pending.is_empty() => return Ok(()),
+                None => std::mem::take(&mut self.pending).into_iter().map(|p| {
+                    let k = (p.default)(self);
+                    (p, k)
+                }).collect(),
+            };
+            for (p, k) in picks {
+                let outer = (self.base, self.span, std::mem::replace(&mut self.locals, p.locals), std::mem::replace(&mut self.expanding, p.inside.clone()), self.body);
+                (self.base, self.span, self.body) = (p.base, p.span, p.body);
+                let r = (p.run)(self, k);
+                (self.base, self.span, self.locals, self.expanding, self.body) = outer;
+                r.map_err(|e| (p.body, within(&p.inside, &self.expanding, e)))?;
+            }
+        }
+    }
+
     /// Decides the waiting junctions whose variables are now bound, until none is.
     pub(crate) fn settle(&mut self) -> Result<(), String> {
         self.tuples_known(false)?;
@@ -958,6 +1019,7 @@ impl<'a> Infer<'a> {
     /// rest are decided by the types that gives. So the order junctions were made in does not
     /// count; a type that cannot be both is an error asking for it to be written.
     pub(crate) fn finish(&mut self) -> Result<(), String> {
+        self.choose().map_err(|(_, e)| e)?;
         loop {
             self.settle()?;
             if self.waiting.is_empty() {

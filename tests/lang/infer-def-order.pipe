@@ -102,8 +102,8 @@ x = (f 1)
 # expect error: k is defined before as (k n:num g:[term]) [term]; a later definition replaces it only with the same signature, not (k s:text g:[term]) [term]
 
 # ---
-# What a function of a group gives (a list, a number, a text or no value) is decided from how
-# the bodies are written before any of them is read: f gives what g gives, a number.
+# What a function of a group gives (a list, a number, a text or no value) is decided by the
+# check of the group's bodies: f gives what g gives, a number, which a later item reads as one.
 (def (f n:num) (g n))
 (def (g n:num) (n == 0) || (f (n - 1)))
 (print f g (f 3) ((f 2) + 1))
@@ -111,18 +111,104 @@ x = (f 1)
 # expect stderr: (f n:num) num (g n:num) num 1 2
 
 # ---
-# Where the bodies give only what each other give, nothing tells it: an error, not a guess.
+# Where the bodies give only what each other give, that is a type of its own: a type variable.
 (def (f n:num) (g n))
 (def (g n:num) (f n))
 (print f g)
 
-# expect error: the bodies of f, g give only what they give each other, so nothing tells whether f gives a list, a number, a text or no value: end its body with a step that tells it, as in ... | (union id) for a list or ... + 0 for a number
+# expect stderr: (f n:num) a (g n:num) a
 
 # ---
+# A body that gives only what a call of itself gives gives what it takes.
 (def (f t) t | f)
-(f 1)
+(print f)
 
-# expect error: the body of f gives only what f gives, so nothing tells whether f gives a list, a number, a text or no value: end its body with a step that tells it, as in ... | (union id) for a list or ... + 0 for a number
+# expect stderr: (f t:a) a
+
+# ---
+# Whether an argument is a value or a function is what the type of the parameter there says,
+# which the check of the group gives: p is a function by b's body, in either order.
+(import "mba")
+(def (a n g) g | (if (n > 0) (b rewrite (n - 1)) id))
+(def (b p n g) g | p | (a n))
+(print a b)
+(parse "x + 0") | (a 2) | main | show
+
+# expect stderr: (a n:num g:[term]) [term] (b p:[term]->[term] n:num g:[term]) [term]
+# expect value: x
+
+# ---
+(import "mba")
+(def (b p n g) g | p | (a n))
+(def (a n g) g | (if (n > 0) (b rewrite (n - 1)) id))
+(print a b)
+(parse "x + 0") | (a 2) | main | show
+
+# expect stderr: (a n:num g:[term]) [term] (b p:[term]->[term] n:num g:[term]) [term]
+# expect value: x
+
+# ---
+# A parameter that the functions of a group only give on to each other is a value, of a type
+# variable: rewrite there runs on the previous step's output.
+(import "mba")
+(def (keep2 x n g) g | (if (n > 0) (keep3 x (n - 1)) id))
+(def (keep3 x n g) g | (keep2 x n))
+(print keep2 keep3)
+(parse "x + 0") | (keep2 rewrite 2) | main | show
+
+# expect stderr: (keep2 x:a n:num g:b) b (keep3 x:a n:num g:b) b
+# expect value: (x + 0)
+
+# ---
+# A function value of several parameters goes where the group's check says the parameter
+# takes one.
+(import "mba")
+(def (f2 x:num p:[term]->[term]) (parse "y + 0") | p | (print x))
+(def (call2 h n g) g | (if (n > 0) (use2 h (n - 1)) id))
+(def (use2 h n g) g | (h 3 drop_identities) | (call2 h n))
+(print call2 use2)
+(parse "x + 0") | (call2 f2 1) | main | show
+
+# expect stderr: (call2 h:num->([term]->[term])->[term] n:num g:[term]) [term] (use2 h:num->([term]->[term])->[term] n:num g:[term]) [term]
+# expect stderr: 3
+# expect value: y
+
+# ---
+# A step after a call of a function of the group has the previous step's output where the
+# call gives a value, which the check of the group tells; f gives a text, which a later item
+# reads as one.
+(import "mba")
+(def (f n:num) (g n) | show)
+(def (g n:num) (if (n > 0) (parse (f (n - 1))) id (parse "x + y")))
+(print f g (f 1) ((parse (f 1)) | size))
+
+# expect stderr: (f n:num) text (g n:num) term (x + y) 3
+
+# ---
+# Where the call gives no value the step after it has no previous step's output: size there is
+# a function value, in either order.
+(import "mba")
+(def (f n:num) (g n) | size)
+(def (g n:num) (print "g" (f n)))
+(print f g)
+
+# expect stderr: (f n:num) term->num (g n:num)
+
+# ---
+(import "mba")
+(def (g n:num) (print "g" (f n)))
+(def (f n:num) (g n) | size)
+(print f g)
+
+# expect stderr: (f n:num) term->num (g n:num)
+
+# ---
+# A call of a function of the group that gives no value, where a value is taken.
+(import "mba")
+(def (f n:num) (id (g n)))
+(def (g n:num) (print "g" (f n)))
+
+# expect error: def (f n): g gives no value, where id takes x:a
 
 # ---
 # An @inline function in a group is put in place in the bodies that call it, which are

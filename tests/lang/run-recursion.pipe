@@ -53,13 +53,13 @@
 # expect value: b
 
 # ---
-(def (f) (f 1) + 0)
+(def (f) (f 1))
 
 # expect error: expected ), found 1
 
 # ---
 (import "mba")
-(def (f t) t | f | (union id))
+(def (f t) t | f)
 (parse "x") | f
 
 # expect error: recursion deeper than 2000 calls in f
@@ -88,7 +88,7 @@
 
 # ---
 (import "mba")
-(def (f n:num t) t | (f (n + 1)) | (union id))
+(def (f n:num t) t | (f (n + 1)) | id)
 (parse "x") | (f 0)
 
 # expect error: recursion deeper than 2000 calls in f

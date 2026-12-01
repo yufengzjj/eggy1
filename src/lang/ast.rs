@@ -51,6 +51,63 @@ pub enum Pipe {
     /// A function applied to fewer arguments than it takes, or a function value applied to
     /// arguments (`docs/lang/evaluation.md` section 8).
     Apply(std::sync::Arc<Apply>),
+    /// The readings of one item where how it is read depends on a type the check gives: an
+    /// argument of a function of the group read together, or the steps after a call of one
+    /// (`Choice`). Only the check sees it: the reading it picks takes its place before the run.
+    Choice(std::sync::Arc<Choice>),
+}
+
+/// The readings of one item, the check picking one by a type (`On`): each read as the item
+/// is written, an error where it cannot be read so.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub on: On,
+    pub readings: Vec<Result<Pipe, String>>,
+    /// The reading picked, written by the check.
+    pub picked: Cell,
+}
+
+/// What a `Choice` is picked by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On {
+    /// An argument for a parameter whose type the head leaves open: read as a value
+    /// (`VALUE`), a step on the value a function is given (`STEP`), or a function value
+    /// (`WHOLE`), by the type of the parameter.
+    Arg,
+    /// The steps after a call that is the first to maybe give a value: read without
+    /// (`NO_INPUT`) and with (`INPUT`) a previous step's output, by whether the call gives one.
+    Input,
+}
+
+impl Choice {
+    pub const VALUE: usize = 0;
+    pub const STEP: usize = 1;
+    pub const WHOLE: usize = 2;
+    pub const NO_INPUT: usize = 0;
+    pub const INPUT: usize = 1;
+
+    /// The reading the check picked.
+    pub fn pick(&self) -> Option<usize> {
+        self.picked.pick()
+    }
+
+    /// The reading at `k`, or its error.
+    pub fn reading(&self, k: usize) -> Result<&Pipe, String> {
+        self.readings[k].as_ref().map_err(String::clone)
+    }
+
+    /// The reading taken where no type tells which.
+    pub fn default(&self) -> usize {
+        match self.on {
+            On::Arg => Choice::VALUE,
+            On::Input => Choice::INPUT,
+        }
+    }
+
+    /// A reading that is read, for printing: the one picked, else the first.
+    pub fn shown(&self) -> Option<&Pipe> {
+        self.pick().and_then(|k| self.readings[k].as_ref().ok()).or_else(|| self.readings.iter().find_map(|r| r.as_ref().ok()))
+    }
 }
 
 /// A function applied to the arguments written and, where `takes_input`, the previous step's output:
@@ -201,6 +258,15 @@ impl Cell {
     pub fn set_feed(self, f: Feed) {
         let v = self.0.load(std::sync::atomic::Ordering::Relaxed);
         self.0.store(v & !7 | f as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The reading of a `Choice` the check picked; its cell holds no feed.
+    pub fn pick(self) -> Option<usize> {
+        (self.0.load(std::sync::atomic::Ordering::Relaxed) as usize).checked_sub(1)
+    }
+
+    pub fn set_pick(self, k: usize) {
+        self.0.store(k as u64 + 1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// How the result of argument `i` is made the list its parameter takes.
@@ -497,6 +563,7 @@ impl Pipe {
                     }
                 }
             },
+            Pipe::Choice(c) => c.readings.iter().flatten().for_each(f),
             Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) | Pipe::FnValue(_) => {}
         }
     }
@@ -769,6 +836,7 @@ pub fn show(p: &Pipe) -> String {
         Pipe::Seq(ps) if ps.len() > 1 => stages(ps).join(" | "),
         Pipe::Seq(ps) => format!("({})", stages(ps).join(" | ")),
         Pipe::FnValue(q) => show(q),
+        Pipe::Choice(c) => c.shown().map_or_else(String::new, show),
         Pipe::Apply(a) => match &a.head {
             Head::Call { written, .. } => show(written),
             Head::Value(h, args) if args.is_empty() => show(h),

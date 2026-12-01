@@ -49,6 +49,9 @@ pub struct Def {
     pub slot: Option<usize>,
     /// For an `@inline` one, the types its head writes for its parameters, the input last.
     pub written: Vec<Option<Ty>>,
+    /// Declared for the calls of the bodies of a group read together, before their check: the
+    /// types its head leaves open are the check's to give (`declared`).
+    pub open: bool,
 }
 
 impl Def {
@@ -56,7 +59,7 @@ impl Def {
     pub fn of(d: &Definition, body: Arc<Pipe>, slot: Option<usize>) -> Def {
         let inline = d.kind == DefKind::Inline;
         let pipeline = on_input(d.input.as_deref(), &body).unwrap_or_else(|| body.clone());
-        Def { name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body, pipeline, inline, flat: inline, input: d.input.clone(), value: d.value.clone(), steps: d.value.as_ref().is_some_and(has_steps), out: d.out, sig: make_sig(d), slot, written: if inline { d.written.clone() } else { Vec::new() } }
+        Def { name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body, pipeline, inline, flat: inline, input: d.input.clone(), value: d.value.clone(), steps: d.value.as_ref().is_some_and(has_steps), out: d.out, sig: make_sig(d), slot, written: if inline { d.written.clone() } else { Vec::new() }, open: false }
     }
 
     /// The place of the function `name` of `module` kept in the program until its definition
@@ -64,7 +67,15 @@ impl Def {
     pub fn placeholder(name: &str, module: &str) -> Def {
         let body = Arc::new(Pipe::id());
         let sig = Sig { name: name.into(), module: module.into(), params: Vec::new(), last: None, result: Ty::Nothing, timed: false, eq: false, doc: String::new() };
-        Def { name: name.into(), module: module.into(), params: Vec::new(), body: body.clone(), pipeline: body, inline: false, flat: false, input: None, value: None, steps: false, out: super::ast::Feed::Whole, sig, slot: None, written: Vec::new() }
+        Def { name: name.into(), module: module.into(), params: Vec::new(), body: body.clone(), pipeline: body, inline: false, flat: false, input: None, value: None, steps: false, out: super::ast::Feed::Whole, sig, slot: None, written: Vec::new(), open: false }
+    }
+
+    /// The same function with its body as `settled` puts it.
+    pub(crate) fn settled(&self, settled: &Settled) -> Result<Def, String> {
+        let body = Arc::new(settled.pipe(&self.body)?);
+        let value = self.value.as_ref().map(|v| settled.pipe(v)).transpose()?;
+        let pipeline = on_input(self.input.as_deref(), &body).unwrap_or_else(|| body.clone());
+        Ok(Def { name: self.name.clone(), module: self.module.clone(), params: self.params.clone(), body, pipeline, inline: self.inline, flat: self.flat, input: self.input.clone(), value, steps: self.steps, out: self.out, sig: self.sig.clone(), slot: self.slot, written: self.written.clone(), open: false })
     }
 
     /// `MODULE.NAME`.
@@ -467,35 +478,14 @@ pub fn parse_definition(s: &str, defs: &Defs, used: &mut Vec<String>) -> Result<
     definition(s, None, defs, used, true)
 }
 
-/// What the body of a function gives by how it is written, which the calls of a function of a
-/// group read before its body is checked (`Compiled::forms`) are read by.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Gives {
-    /// A list, an element, a tuple or a function value.
-    Steps,
-    Num,
-    Text,
-    /// No value: a function without a result.
-    Nothing,
-}
-
-/// What the body of the `def` item `item` (lexed as `toks`) gives by how it is written, the
-/// functions `defs` defines read by what they give (`Elab::written_gives`).
-pub(crate) fn body_gives(item: &DefItem, toks: &[Tok], defs: &Defs) -> Gives {
-    let Some(b) = &item.body else { return Gives::Nothing };
-    let h = &item.head;
-    let mut p = Elab::new(toks, defs);
-    p.params = h.params.iter().zip(&h.types).map(|(name, ty)| ParamUse { name: name.clone(), annotated: ty.is_some(), ty: ty.clone(), uses: 0, function: false }).collect();
-    p.body = true;
-    p.written_gives(Stages::of(b))
-}
-
-/// The function the `def` item `item` (lexed as `toks`) of a group of functions that call each
-/// other declares at `slot`, its body giving `gives`, for the calls the group's bodies make
-/// before they are checked together: its parameters of the types written, type variables where
-/// none is; its last parameter what the body starts from where it does, or a list it takes
-/// where the body gives a number or a text.
-pub(crate) fn declared(item: &DefItem, slot: usize, gives: Gives) -> Def {
+/// The function the `def` item `item` of a group of functions that call each other declares
+/// at `slot`, for the calls the group's bodies make before they are checked together (`open`):
+/// its parameters of the types written, each other one a type variable the check of the group
+/// gives a type; what it gives a type variable too, none where it has no body. Its last
+/// parameter is what the body starts from where the body starts with it alone, or with a
+/// value or an expression where that parameter is written a list; the definition read takes
+/// it so too.
+pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
     let h = &item.head;
     let mut next = 0;
     let mut unknown = || {
@@ -508,33 +498,20 @@ pub(crate) fn declared(item: &DefItem, slot: usize, gives: Gives) -> Def {
         "" => super::names::own(),
         m => m.to_string(),
     };
-    let value = match gives {
-        Gives::Num => Some(Ty::Num),
-        Gives::Text => Some(Ty::Text),
-        Gives::Nothing => Some(Ty::Nothing),
-        Gives::Steps => None,
-    };
-    let first = item.body.as_ref().map(|b| {
-        let ss = Stages::of(b);
-        (ss.len(), ss.at(0))
-    });
-    let lead = value != Some(Ty::Nothing) && matches!(first, Some((n, [x])) if matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(m), Some(g), Some(t)) if m == g && (n > 1 || value.is_none()) && matches!(t, None | Some(Ty::Foreign(_) | Ty::Opt(_) | Ty::List(_)))));
-    // A body that is a value or starts from one takes a last parameter written a list as the
-    // input it reads.
-    let starts = matches!(first, Some((_, [x])) if match &x.node {
-        Node::Num(_) | Node::Str(_) | Node::Tuple(_) => true,
+    let first = item.body.as_ref().map(|b| &b.stages[0].items[..]);
+    let lead = matches!(first, Some([x]) if matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(m), Some(g), Some(t)) if m == g && matches!(t, None | Some(Ty::Foreign(_) | Ty::Opt(_) | Ty::List(_)))));
+    let starts = matches!(first, Some([x, ..]) if match &x.node {
+        Node::Num(_) | Node::Str(_) | Node::Tuple(_) | Node::Op(..) | Node::Not(_) | Node::And(_) | Node::Or(_) => true,
         Node::Name(m) => h.params.iter().zip(&h.types).any(|(p, t)| p == m && t.as_ref().is_some_and(Ty::is_value)) || super::vars::var_index(m).is_some(),
         _ => false,
     });
-    let list_last = (matches!(value, Some(Ty::Num | Ty::Text)) || starts) && h.types.last().is_some_and(|t| t.as_ref().is_some_and(Ty::is_list));
-    let input = params.pop_if(|_| lead || list_last);
+    let list_last = !lead && starts && h.types.last().is_some_and(|t| t.as_ref().is_some_and(Ty::is_list));
+    let silent = item.body.is_none();
+    let input = params.pop_if(|_| !silent && (lead || list_last));
     let in_ty = input.as_ref().map_or_else(|| params.last().map_or(Ty::Nothing, |p| p.ty.clone()), |p| p.ty.clone());
-    let result = value.clone().unwrap_or_else(&mut unknown);
-    let silent = value == Some(Ty::Nothing);
-    let value = value.filter(|t| *t != Ty::Nothing).map(|_| Pipe::Num(0));
-    let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: Pipe::id(), flat: false, step: input.is_some() && !silent, input: input.map(|p| p.name), value, implicit: None, gives: None, timed: h.timed, in_ty: if silent { Ty::Nothing } else { in_ty }, result, eq: false, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone() };
-    let body = Arc::new(Pipe::id());
-    Def::of(&d, body, Some(slot))
+    let result = if silent { Ty::Nothing } else { unknown() };
+    let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: Pipe::id(), flat: false, step: input.is_some(), input: input.map(|p| p.name), value: None, implicit: None, gives: None, timed: h.timed, in_ty: if silent { Ty::Nothing } else { in_ty }, result, eq: false, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone() };
+    Def { open: true, ..Def::of(&d, Arc::new(Pipe::id()), Some(slot)) }
 }
 
 /// The definition item `s`, lexed as `toks` or here when `None`; the names of `defs` it uses
@@ -587,7 +564,6 @@ pub(crate) struct Read<'a> {
     value: Option<Pipe>,
     implicit: Option<Ty>,
     holes: Vec<String>,
-    index_body: bool,
     input: Option<String>,
     step: bool,
     notes: Vec<String>,
@@ -634,6 +610,7 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
             return Err(format!("{what}: parameter {n} is written twice"));
         }
     }
+    let open = defs.get_full(&full).and_then(|d| d.def.clone()).filter(|d| d.open);
     let mut p = Elab::new(toks, defs);
     p.params = params.iter().zip(types).map(|(name, ty)| ParamUse { name: name.clone(), annotated: ty.is_some(), ty: ty.clone(), uses: 0, function: false }).collect();
     // A definition of a function that gives a list again reads a pipeline of them.
@@ -696,7 +673,6 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
     })();
     let (mut pipe, flat, tail, lead, mut value, implicit) = read?;
     let holes = std::mem::take(&mut p.holes);
-    let index_body = matches!(pipe, Pipe::Index(..));
     let tuple = value_ty(&pipe).filter(|t| t.positions().is_some()).or_else(|| super::elab::gives_fn(&pipe)).filter(|_| value.is_none() && tail.is_none());
     // The input a tuple's positions read is of the type the check gives it.
     let implicit = match &tuple {
@@ -704,9 +680,11 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
         None => implicit,
     };
     let starts = starts_with_value(&pipe);
-    // The last parameter is the input where it is a list the body starts from or reads.
-    let input = match p.params.last() {
-        Some(u) if (value.is_some() || tuple.is_some() || starts) && u.ty.as_ref().is_some_and(Ty::is_list) || lead.is_some() => Some(u.name.clone()),
+    // The last parameter is the input where it is a list the body starts from or reads; for
+    // a function of a group read together, as its calls in the group read it.
+    let input = match (open.as_ref(), p.params.last()) {
+        (Some(d), _) => d.input.clone(),
+        (None, Some(u)) if (value.is_some() || tuple.is_some() || starts) && u.ty.as_ref().is_some_and(Ty::is_list) || lead.is_some() => Some(u.name.clone()),
         _ => None,
     };
     let implicit = match p.params.last().and_then(|u| u.ty.clone()) {
@@ -743,7 +721,7 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
         false => before.as_ref().map(|d| d.result().clone()),
     };
     let written = types.clone();
-    Ok(Read { written, p, what, full, kind, timed, pipe, flat, value, implicit, holes, index_body, input, step, notes, names, seeds, values, lead_at, before, in_seed, result })
+    Ok(Read { written, p, what, full, kind, timed, pipe, flat, value, implicit, holes, input, step, notes, names, seeds, values, lead_at, before, in_seed, result })
 }
 
 impl<'a> Read<'a> {
@@ -799,7 +777,7 @@ impl<'a> Read<'a> {
     /// The definition, its types `types` by the check; the names of the functions it uses are
     /// added to `used`.
     pub(crate) fn finish(self, types: super::flow::DefTypes, used: &mut Vec<String>) -> Result<Definition, String> {
-    let Read { written, mut p, what, full, kind, timed, mut pipe, flat, mut value, implicit, holes, index_body, input, step, notes, names: _, seeds: _, values: _, lead_at, before, in_seed: _, result: _ } = self;
+    let Read { written, mut p, what, full, kind, timed, mut pipe, flat, mut value, implicit, holes, input, step, notes, names: _, seeds: _, values: _, lead_at, before, in_seed: _, result: _ } = self;
     let name = super::names::split(&full).1.to_string();
     let mut others = types.params.into_iter();
     for (i, u) in p.params.iter_mut().enumerate() {
@@ -816,8 +794,8 @@ impl<'a> Read<'a> {
         value = value.map(|e| fill(&e, &p.params));
     }
     check_tuple(&types.result)?;
-    // A position read alone gives a number or a text where the check says so.
-    if index_body && value.is_none() && matches!(types.result, Ty::Num | Ty::Text) {
+    // A body that gives a number or a text by the check is one a call evaluates for it.
+    if value.is_none() && matches!(types.result, Ty::Num | Ty::Text) {
         value = Some(std::mem::replace(&mut pipe, Pipe::id()));
     }
     let tuple = Some(types.result.clone()).filter(|t| t.positions().is_some() || matches!(t, Ty::Fn(..))).filter(|_| value.is_none());
@@ -850,6 +828,15 @@ impl<'a> Read<'a> {
         _ => (input, pipe),
     };
     Ok(Definition { name, module, kind, params, pipe, flat, input, step, value, implicit, gives: tuple, timed, in_ty, result, eq: types.eq, out: types.out, notes, written })
+    }
+}
+
+impl Definition {
+    /// The same definition with its body as `settled` puts it.
+    pub(crate) fn settled(mut self, settled: &Settled) -> Result<Definition, String> {
+        self.pipe = settled.pipe(&self.pipe)?;
+        self.value = self.value.as_ref().map(|v| settled.pipe(v)).transpose()?;
+        Ok(self)
     }
 }
 
@@ -1023,6 +1010,7 @@ impl<'s> Subst<'s> {
                 super::ast::Head::Call { call, written, .. } => one(call) || one(written),
                 super::ast::Head::Value(h, args) => one(h) || args.iter().any(|(q, _)| one(q)),
             },
+            Pipe::Choice(c) => c.readings.iter().flatten().any(one),
             Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(_) => false,
         }
     }
@@ -1071,6 +1059,16 @@ impl<'s> Subst<'s> {
             Pipe::Bind(Slot::Local(n, Holds::Value), q) => Pipe::Bind(Slot::Local(self.name(n), Holds::Value), Arc::new(self.pipe(q)?)),
             Pipe::Bind(x, q) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?)),
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
+            Pipe::Choice(c) => match c.pick().filter(|_| !self.fresh) {
+                Some(k) => self.pipe(c.reading(k)?)?,
+                None => {
+                    let readings = c.readings.iter().map(|r| match r {
+                        Ok(q) => self.pipe(q).map(Ok),
+                        Err(e) => Ok(Err(e.clone())),
+                    });
+                    Pipe::Choice(Arc::new(super::ast::Choice { on: c.on, readings: readings.collect::<Result<_, String>>()?, picked: self.cell(c.picked) }))
+                }
+            },
             Pipe::Apply(a) => {
                 let mut b = a.map(|q| self.pipe(q))?;
                 if self.fresh {
@@ -1090,6 +1088,84 @@ impl<'s> Subst<'s> {
             false => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types, direct: Default::default() },
         };
         Ok(Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, self.cell(given.cell))))
+    }
+}
+
+/// What a body read in a group of functions that call each other runs once the group is
+/// checked: each `ast::Choice` its reading the check picked, or for one no check picked (in the
+/// body of an `@inline` function, checked where it is put in place) the reading the types of
+/// the function as defined pick; each call of a function of the group (`Def::open`) a call of
+/// `real` at its place, each `@inline` function of the group one of `inline`.
+pub(crate) struct Settled<'s> {
+    pub(crate) real: &'s [Arc<Def>],
+    pub(crate) inline: &'s [Arc<Def>],
+}
+
+impl Settled<'_> {
+    fn def(&self, d: &Def) -> Option<&Arc<Def>> {
+        match d.open {
+            true => self.real.iter().find(|r| r.slot == d.slot),
+            false => self.inline.iter().find(|r| r.is(&d.full())),
+        }
+    }
+
+    pub(crate) fn pipe(&self, p: &Pipe) -> Result<Pipe, String> {
+        let all = |ps: &[Pipe]| ps.iter().map(|q| self.pipe(q)).collect::<Result<Vec<_>, String>>();
+        Ok(match p {
+            Pipe::Choice(c) => self.pipe(c.reading(c.pick().unwrap_or(c.default()))?)?,
+            Pipe::Seq(ps) => {
+                let mut out = Vec::with_capacity(ps.len());
+                for (i, q) in ps.iter().enumerate() {
+                    out.push(match (q, i.checked_sub(1).map(|j| &ps[j])) {
+                        (Pipe::Choice(c), Some(Pipe::App(Fun::Def(f), _))) if c.pick().is_none() && f.def.open => {
+                            let gives = self.def(&f.def).is_none_or(|d| !d.sig.gives_nothing());
+                            c.picked.set_pick(if gives { super::ast::Choice::INPUT } else { super::ast::Choice::NO_INPUT });
+                            self.pipe(q)?
+                        }
+                        _ => self.pipe(q)?,
+                    });
+                }
+                Pipe::Seq(out)
+            }
+            Pipe::App(Fun::Def(c), args) => {
+                let real = self.def(&c.def);
+                if let Some(d) = real.filter(|_| c.def.open) {
+                    for (a, t) in args.iter().zip(d.params.iter().map(|p| &p.ty).chain(d.sig.last.iter().map(|l| &l.ty))) {
+                        if let Pipe::Choice(k) = a
+                            && k.pick().is_none()
+                        {
+                            k.picked.set_pick(match t {
+                                f @ Ty::Fn(..) if f.reads_input() => super::ast::Choice::STEP,
+                                Ty::Fn(..) => super::ast::Choice::WHOLE,
+                                _ => super::ast::Choice::VALUE,
+                            });
+                        }
+                    }
+                }
+                let args = all(args)?;
+                let call = match real {
+                    Some(d) if !d.inline => Call::new(d, &args)?,
+                    d if c.def.inline => Call { def: d.unwrap_or(&c.def).clone(), own: Arc::new(self.pipe(&c.own)?), body: Arc::new(self.pipe(&c.body)?), types: c.types, direct: Default::default() },
+                    _ => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types, direct: Default::default() },
+                };
+                Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, args_cell(p)))
+            }
+            Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, args.cell)),
+            Pipe::Tuple(ps) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into()),
+            Pipe::Index(q, i) => Pipe::Index(Arc::new(self.pipe(q)?), *i),
+            Pipe::Unpack(slots, q) => Pipe::Unpack(slots.clone(), Arc::new(self.pipe(q)?)),
+            Pipe::Bind(x, q) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?)),
+            Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
+            Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| self.pipe(q))?)),
+            Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) => p.clone(),
+        })
+    }
+}
+
+fn args_cell(p: &Pipe) -> super::ast::Cell {
+    match p {
+        Pipe::App(_, args) => args.cell,
+        _ => unreachable!("an application"),
     }
 }
 
@@ -1170,6 +1246,7 @@ pub(crate) fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> b
             super::ast::Head::Call { call, .. } => any(call, bodies, f),
             super::ast::Head::Value(h, args) => any_of(std::iter::once(h).chain(args.iter().map(|(q, _)| q)), bodies, f),
         },
+        Pipe::Choice(c) => any_of(c.readings.iter().flatten(), bodies, f),
         Pipe::Num(_) | Pipe::Name(_) | Pipe::Text(_) | Pipe::Var(_) => false,
     }
 }

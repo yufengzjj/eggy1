@@ -1161,6 +1161,10 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             x => Ok(x),
         },
         Pipe::Apply(a) => env.apply_step(a, v),
+        Pipe::Choice(c) => match c.pick().map(|k| c.reading(k)) {
+            Some(Ok(q)) => step(q, v, env),
+            _ => Err(Error("internal error: a reading the check did not pick".into())),
+        },
         Pipe::Index(q, i) if super::ast::is_input(q) => position_of(v, *i),
         Pipe::Index(..) => env.tuple_value(p, &v),
         Pipe::Tuple(_) => env.tuple_value(p, &v),
@@ -1352,6 +1356,7 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
                 args.iter().for_each(|(q, _)| reads(q, names, params));
             }
         },
+        Pipe::Choice(c) => c.readings.iter().flatten().for_each(|q| reads(q, names, params)),
         Pipe::Num(_) | Pipe::Text(_) | Pipe::Var(Slot::Global(_) | Slot::Given(_)) | Pipe::FnValue(_) => {}
     }
 }

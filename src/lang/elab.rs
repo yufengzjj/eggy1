@@ -3,7 +3,7 @@
 //! is read by what it takes (`docs/lang/evaluation.md`): a number, a list, a tuple, a text or
 //! a function value.
 
-use super::ast::{Apply, Fun, Head, Holds, Pipe, Slot, gives_tuple, piped, show, show_expr, stage, starts_with_value, value_ty};
+use super::ast::{Apply, Choice, Fun, Head, Holds, On, Pipe, Slot, gives_tuple, piped, show, show_expr, stage, starts_with_value, value_ty};
 use super::builtins::{number_names, step_names};
 use super::names::{get, step as resolve};
 use super::defs::{Call, Defs, Named, def_sig, sig_of};
@@ -938,8 +938,25 @@ impl<'a> Elab<'a> {
                 None => self.stage(x)?,
             };
             self.one_item(s)?;
+            let had = self.input;
             self.input |= starts_with_value(&p) || super::eval::step_kind(&p) != super::eval::StepKind::Nothing;
             let more = i + 1 < ss.len();
+            // Whether the steps after a call of a function of the group read together have the
+            // previous step's output is whether it gives a value, which the check tells.
+            if !had && more && matches!(&p, Pipe::App(Fun::Def(c), _) if c.def.open) {
+                stages.push(p);
+                let rest = ss.from(i + 1);
+                let q = self.readings(On::Input, 2, &mut |e: &mut Self, k| {
+                    e.input = k == Choice::INPUT;
+                    let (steps, tail) = e.stages(rest, Vec::new())?;
+                    Ok(match tail {
+                        Some(t) => number_seq(seq_of(steps), t),
+                        None => seq_of(steps),
+                    })
+                })?;
+                stages.push(q);
+                return Ok((stages, None));
+            }
             if gives_value(&p) && !more {
                 return Ok((stages, Some(p)));
             }
@@ -1058,61 +1075,6 @@ impl<'a> Elab<'a> {
         steps.push(e);
         steps.append(&mut after);
         Ok((steps, None))
-    }
-
-    /// What the steps `ss` give by how they are written, as `stages` reads them: no value
-    /// where none of them gives one, a number or a text where the last value they give is one
-    /// (`size`, `g | rewrite | main | size | (else 0)`, `main | show`), else a list or another
-    /// value. The functions `defs` defines are read by what they give.
-    pub(crate) fn written_gives(&self, ss: Stages) -> super::defs::Gives {
-        use super::defs::Gives;
-        if (0..ss.len()).all(|i| self.no_value(&ss.at(i)[0])) {
-            return Gives::Nothing;
-        }
-        let of = |t: &Ty| match t {
-            Ty::Num => Gives::Num,
-            Ty::Text => Gives::Text,
-            _ => Gives::Steps,
-        };
-        let mut i = 0;
-        while i < ss.len() {
-            let Some(mut ty) = self.item_gives(&ss.at(i)[0]) else {
-                i += 1;
-                continue;
-            };
-            // The functions after it that take the value, as `then_applied` reads them.
-            while let Some(n) = ss.get(i + 1) {
-                let y = &n[0];
-                if let Some((_, s)) = self.taker(y, &ty) {
-                    ty = given_result(s, &ty);
-                } else if !self.no_value(y) {
-                    break;
-                }
-                i += 1;
-                if !matches!(ty, Ty::Num | Ty::Text) {
-                    break;
-                }
-            }
-            if i + 1 == ss.len() {
-                return of(&ty);
-            }
-            i += 1;
-        }
-        Gives::Steps
-    }
-
-    /// The number or text the item `x` gives as a step, by how it is written.
-    fn item_gives(&self, x: &Syn) -> Option<Ty> {
-        match &x.node {
-            _ if self.text_item(x) => Some(Ty::Text),
-            _ if x.name() == Some("inf") || self.number_item(x) => Some(Ty::Num),
-            Node::Paren(pl) if pl.stages.len() > 1 => match self.written_gives(Stages::of(pl)) {
-                super::defs::Gives::Num => Some(Ty::Num),
-                super::defs::Gives::Text => Some(Ty::Text),
-                _ => None,
-            },
-            _ => None,
-        }
     }
 
     /// Whether the step `x` gives no value: an assignment, or a call of a function without a
@@ -1416,7 +1378,7 @@ impl<'a> Elab<'a> {
                 Some(s) if args_follow => {
                     let Some(input) = self.last_arg(s.last.as_ref().map(|l| &l.ty), &mut c, false)? else { return Err(format!("{n} takes {}: {s}", s.arity())) };
                     written_value(&input, n, s)?;
-                    explicit(input, construct(n, Vec::new()).ok_or_else(|| unimplemented(s))?)
+                    written_last(input, construct(n, Vec::new()).ok_or_else(|| unimplemented(s))?)
                 }
                 _ => return self.paren_pipe(x.paren().unwrap()),
             },
@@ -1517,6 +1479,9 @@ impl<'a> Elab<'a> {
                 return Ok(p);
             }
             _ => {}
+        }
+        if x.name().or_else(|| x.head_name()).is_some_and(|n| self.open_def(n)) {
+            return self.inside(|e| e.atom(x));
         }
         if !self.text_fn(x) {
             return Err(format!("expected a text, as in \"x + y\" or (show (main t)), found {}", self.tok(x.at)));
@@ -1952,6 +1917,7 @@ impl<'a> Elab<'a> {
         let f = s.name.as_str();
         // An `@inline` function's function parameter is put in place, not given a value.
         let into_macro = self.defs.get_full(&s.full()).is_some_and(|d| !d.run);
+        let open = self.defs.get_full(&s.full()).and_then(|d| d.def.as_ref()).is_some_and(|d| d.open);
         let arity = || format!("{f} takes {}: {s}", s.arity());
         let mut args = Vec::new();
         for p in &s.params {
@@ -1970,17 +1936,10 @@ impl<'a> Elab<'a> {
                 continue;
             }
             let whose = || format!("{f} takes {p}: {s}");
-            // A parameter of a function of the group read together (`Compiled::forms`) whose
-            // type its head leaves open: the argument as it is written.
-            if let (Ty::Var(_), Some(x)) = (&p.ty, c.peek()) {
-                c.k += 1;
-                args.push(match &x.node {
-                    Node::Name(n) if let Some(i) = self.param(n) => {
-                        self.count_param(n);
-                        Arg::Pipe(self.param_read(i, n))
-                    }
-                    _ => Arg::Pipe(self.value_item(x, &p.ty)?),
-                });
+            if open && matches!(p.ty, Ty::Var(_))
+                && let Some(x) = c.next()
+            {
+                args.push(Arg::Pipe(self.open_arg(x, input, &p.ty)?));
                 continue;
             }
             if matches!(p.ty, Ty::Fn(..)) && !into_macro {
@@ -2042,6 +2001,100 @@ impl<'a> Elab<'a> {
             return Err(arity());
         }
         Ok(args)
+    }
+
+    /// The argument `x` for a parameter (declared `ty`) of a function of the group read
+    /// together whose head leaves its type open: its readings as a value, a step on the value
+    /// a function is given and a function value (`ast::Choice`), on the previous step's output
+    /// where `input`.
+    fn open_arg(&mut self, x: &Syn, input: bool, ty: &Ty) -> Result<Pipe, String> {
+        self.readings(On::Arg, 3, &mut |e: &mut Self, k| {
+            e.input = match k {
+                Choice::VALUE => input,
+                Choice::STEP => true,
+                _ => false,
+            };
+            if let Some(n) = x.name() {
+                if let Some(i) = e.param(n) {
+                    e.count_param(n);
+                    return Ok(if k == Choice::VALUE { e.param_read(i, n) } else { param_var(i, n.into()) });
+                }
+                if k != Choice::VALUE && e.fn_var(n).is_some() {
+                    return Ok(e.fn_read(n.into()));
+                }
+            }
+            match k {
+                Choice::VALUE => e.value_item(x, ty),
+                Choice::STEP => e.inside(|e| e.item_steps(x)),
+                _ => e.stage(x),
+            }
+        })
+    }
+
+    /// The item `x` read as a pipeline of one step, which may give a number or a text.
+    fn item_steps(&mut self, x: &Syn) -> Result<Pipe, String> {
+        let (stages, tail) = self.stages(Stages { first: std::slice::from_ref(x), rest: &[] }, Vec::new())?;
+        Ok(match tail {
+            Some(e) => number_seq(seq_of(stages), e),
+            None => seq_of(stages),
+        })
+    }
+
+    /// The item read in each of the `n` ways `read` reads it, as a `Choice` on `on` the
+    /// check picks from: each from the state before; a parameter's uses kept where every
+    /// reading read gives them alike, as the check of the one picked tells the rest. An error
+    /// where no reading reads.
+    pub(crate) fn readings(&mut self, on: On, n: usize, read: &mut dyn FnMut(&mut Self, usize) -> Result<Pipe, String>) -> Result<Pipe, String> {
+        let (params, values, fns, holes) = (self.params.clone(), self.values.clone(), self.fns.clone(), self.holes.clone());
+        let (input, text_tail, top, open_args) = (self.input, self.text_tail, self.top, self.open_args);
+        let mut out = Vec::with_capacity(n);
+        let mut read_by = Vec::new();
+        for k in 0..n {
+            (self.params, self.values, self.fns, self.holes) = (params.clone(), values.clone(), fns.clone(), holes.clone());
+            (self.input, self.text_tail, self.top, self.open_args) = (input, text_tail, top, open_args);
+            let r = read(self, k);
+            if r.is_ok() {
+                read_by.push((std::mem::take(&mut self.params), std::mem::take(&mut self.values), std::mem::take(&mut self.fns), std::mem::take(&mut self.holes)));
+            }
+            out.push(r);
+        }
+        (self.input, self.text_tail, self.top, self.open_args) = (input, text_tail, top, open_args);
+        (self.params, self.values, self.fns, self.holes) = (params, values, fns, holes);
+        if read_by.is_empty() {
+            return Err(out.swap_remove(0).expect_err("an error"));
+        }
+        for (i, u) in self.params.iter_mut().enumerate() {
+            let (first, rest) = read_by.split_first().expect("a reading");
+            let p = &first.0[i];
+            if rest.iter().all(|r| r.0[i].ty == p.ty && r.0[i].function == p.function) {
+                (u.ty, u.function) = (p.ty.clone(), p.function);
+            }
+            u.uses = read_by.iter().map(|r| r.0[i].uses).max().unwrap_or(u.uses);
+        }
+        for (_, vs, fs, hs) in read_by {
+            for v in vs {
+                if !self.values.contains(&v) {
+                    self.values.push(v);
+                }
+            }
+            for f in fs {
+                if !self.fns.iter().any(|(g, _)| *g == f.0) {
+                    self.fns.push(f);
+                }
+            }
+            for h in hs {
+                if !self.holes.contains(&h) {
+                    self.holes.push(h);
+                }
+            }
+        }
+        Ok(Pipe::Choice(Arc::new(Choice { on, readings: out, picked: super::ast::Cell::new() })))
+    }
+
+    /// Whether `n` names a function of the group read together whose head leaves types open
+    /// (`Def::open`).
+    pub(crate) fn open_def(&self, n: &str) -> bool {
+        self.param(n).is_none() && self.defs.get(n).and_then(|d| d.def.as_ref()).is_some_and(|d| d.open)
     }
 
     /// An argument of type `any`: a string literal, a list value, a function value, or an
@@ -2202,6 +2255,17 @@ impl<'a> Elab<'a> {
         if let Some(p) = self.number_value(n)? {
             return Ok(p);
         }
+        if self.open_def(n) {
+            let def = self.defs[n].def.clone().unwrap();
+            self.used.push(n.into());
+            if self.defs[n].params.is_empty() {
+                return Ok(self.lone(Call::bare(&def), &def.sig));
+            }
+            let s = self.sig_named(n);
+            if let Some(p) = self.bare_partial(n, s, false)? {
+                return Ok(p);
+            }
+        }
         if self.number_def(n) && (self.defs[n].params.is_empty() || self.lacks_last(n)) {
             self.used.push(n.into());
             let def = self.defs[n].def.clone().unwrap();
@@ -2294,6 +2358,12 @@ impl<'a> Elab<'a> {
             if let Some(s) = get(k).filter(|s| (s.is_number() || s.gives_var() && s.last.is_some()) && (st.items.len() > 1 || !s.params.is_empty())) {
                 let mut c = Items::of(x);
                 let e = self.number_call(s, &mut c)?;
+                self.close(&c)?;
+                return Ok(e);
+            }
+            if self.open_def(k) && (st.items.len() > 1 || !self.defs[k].params.is_empty()) {
+                let mut c = Items::of(x);
+                let e = self.def_call(k, &mut c)?;
                 self.close(&c)?;
                 return Ok(e);
             }
@@ -2539,7 +2609,10 @@ pub(crate) fn written_last(input: Pipe, p: Pipe) -> Pipe {
         Fun::Def(c) if c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, Ty::Fn(..))) && args.len() == c.def.sig.params.len() => &c.def.sig.params,
         _ => return explicit(input, p),
     };
-    if !super::check::reads_beside(args, params) {
+    // A call of a function of the group read together stays an argument, which the check
+    // tells gives a value.
+    let open = matches!(&input, Pipe::App(Fun::Def(c), _) if c.def.open);
+    if !open && !super::check::reads_beside(args, params) {
         return explicit(input, p);
     }
     Pipe::App(f.clone(), args.iter().cloned().chain([input]).collect::<Vec<_>>().into())
