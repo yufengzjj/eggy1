@@ -50,7 +50,7 @@ fn number_pipelines_and_explicit_inputs() {
     assert_eq!(parse("g = id | (if (same main (main g)) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Value), Arc::new(Pipe::app("id", vec![])), Default::default()), Pipe::app("if", vec![Pipe::app("same", vec![main.clone(), main_g.clone()]), Pipe::app("id", vec![]), Pipe::app("id", vec![])])]), "the written last parameter follows the other arguments");
     assert_eq!(cond("(mixed (unshift))"), Pipe::app("mixed", vec![Pipe::app("unshift", vec![])]));
     assert_eq!(parse("(filter (same main))").unwrap(), Pipe::app("filter", vec![Pipe::app("same", vec![main])]), "main alone where a value is wanted is main of the previous step's output");
-    for s in ["(if (((lowbits lowbits_lims) | main | size | (else 0)) > 3) id id)", "g = id | (if (else 0 (mixed (main g))) id id)", "g = id | (if ((else 0 ((main g) | mixed)) + (minimal minimal_lims g) + (else 0 (size (list.index 1 g)))) id id)", "(if (rewrite | (minimal minimal_lims)) id id)", "g = id | (if (same (main g) main) id id)", "(if (else 0 (size main)) id id)", "main | (prepass id)"] {
+    for s in ["(if (((lowbits lowbits_lims) | main | size | (else 0)) > 3) id id)", "g = id | (if (else 0 (mixed (main g))) id id)", "g = id | (if ((else 0 ((main g) | mixed)) + (minimal minimal_lims g) + (else 0 (size (index 1 g)))) id id)", "(if (rewrite | (minimal minimal_lims)) id id)", "g = id | (if (same (main g) main) id id)", "(if (else 0 (size main)) id id)", "main | (prepass id)"] {
         assert_eq!(show(&parse(s).unwrap()), s, "{s}");
     }
 }
@@ -168,10 +168,6 @@ fn every_builtin_parses_to_its_application() {
                 let Pipe::App(_, args) = parse(&format!("(filter {call})")).unwrap_or_else(|e| panic!("{call}: {e}")) else { panic!("{call}") };
                 args[0].clone()
             }
-            false if s.result.positions().is_some() => match parse(&format!("{call} | (tuple.index 0)")).unwrap_or_else(|e| panic!("{call}: {e}")) {
-                Pipe::Seq(ps) => ps[0].clone(),
-                p => panic!("{call}: {p:?}"),
-            },
             false => parse(&call).unwrap_or_else(|e| panic!("{call}: {e}")),
         };
         match &p {

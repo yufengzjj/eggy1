@@ -72,25 +72,44 @@ pub struct Ran {
     pub written: Option<String>,
 }
 
-/// Reads, checks and runs the program `source`; `globals` are `NAME = VALUE` assignments
-/// made before its first step.
-pub fn run(source: &str, globals: &[(&str, &str)]) -> Result<Outcome, String> {
+/// The deepest nesting of calls a run allows unless its `Options` say otherwise. Programs nest
+/// calls about as deep as the terms they rebuild (128 at most over the deep, Tigress and LLVM
+/// data).
+pub const DEFAULT_MAX_DEPTH: u32 = 2000;
+
+/// How a program runs: `globals`, `NAME = VALUE` assignments made before its first step, and
+/// `max_depth`, the deepest nesting of calls (of `def`s, function values and the functions a
+/// pass runs) it may reach, past which the run ends with an error.
+#[derive(Clone, Copy, Debug)]
+pub struct Options<'a> {
+    pub globals: &'a [(&'a str, &'a str)],
+    pub max_depth: u32,
+}
+
+impl Default for Options<'_> {
+    fn default() -> Self {
+        Options { globals: &[], max_depth: DEFAULT_MAX_DEPTH }
+    }
+}
+
+/// Reads, checks and runs the program `source`.
+pub fn run(source: &str, options: &Options) -> Result<Outcome, String> {
     let mut prog = Program::new();
     prog.read(source)?;
     let (passes, warnings) = prog.finish()?;
-    let Ran { value, .. } = execute(&passes, globals)?;
+    let Ran { value, .. } = execute(&passes, options)?;
     Ok(Outcome { value, warnings })
 }
 
 /// Runs the program `p` read before (`run`).
-pub fn execute(p: &Compiled, globals: &[(&str, &str)]) -> Result<Ran, String> {
-    execute_then(p, globals, || ()).map(|(v, ())| v)
+pub fn execute(p: &Compiled, options: &Options) -> Result<Ran, String> {
+    execute_then(p, options, || ()).map(|(v, ())| v)
 }
 
 /// `execute`, then `f` in the program's outermost scope, where its global variables still
 /// have the values it gave them.
-pub fn execute_then<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
-    parsing(&mut p.globals.clone(), || run_program(p, globals, f))
+pub fn execute_then<R>(p: &Compiled, options: &Options, f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
+    parsing(&mut p.globals.clone(), || super::eval::with_max_depth(options.max_depth, || run_program(p, options.globals, f)))
 }
 
 /// `execute_then` with the names of `p` the ones the parse under way defines, as the program
@@ -136,13 +155,13 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
 /// `f` after the program `p`, in its outermost scope (`execute_then`).
 #[cfg(test)]
 pub(crate) fn within<R>(p: &Compiled, f: impl FnOnce() -> R) -> R {
-    execute_then(p, &[], f).unwrap_or_else(|e| panic!("{e}")).1
+    execute_then(p, &Options::default(), f).unwrap_or_else(|e| panic!("{e}")).1
 }
 
 /// The value the program `source` gives.
 #[cfg(test)]
 pub(crate) fn value(source: &str) -> Result<Option<Value>, String> {
-    run(source, &[]).map(|o| o.value)
+    run(source, &Options::default()).map(|o| o.value)
 }
 
 /// The run of the top-level steps, with the program's value variables.

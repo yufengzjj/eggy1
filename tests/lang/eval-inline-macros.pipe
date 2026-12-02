@@ -73,10 +73,12 @@ f:[term]->[term] = h
 # Its body is checked where it is put in place, with the types of that call: the parameter
 # holds a tuple of a number at one call and of a list at another.
 (import "mba")
-(def @inline (first_of x) x | (tuple.index 0))
+(def (fst t) (a, b) = t | a)
+(def @inline (first_of x) x | fst)
 (print (first_of (1, "a")) ((first_of (((parse num_type "x") | (union id id)), 2)) | (list.index 1) | (else (parse num_type "y")) | show))
 
 # expect stderr: 1 x
+# expect warning: fst: variable b is bound and never read
 
 # ---
 # Each call has its own copy of the body, fed as that call takes it: size on a term at one

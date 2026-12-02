@@ -45,10 +45,6 @@ eggy1 --show-builtins
 (pipe.repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a] where a: eq
 (pipe.repeat n:num p:[a]->[a] g:[a]) [a] where a: eq
 
-# --- module tuple (the language, which every program opens)
-# a form: the position i of the tuple t, a number written out, whose type is that of the position
-(tuple.index i t)
-
 # --- module num (the language, which every program opens)
 # Non-negative integers and inf, greater than all of them; the type of integer literals.
 (foreign @integers num word)

@@ -33,7 +33,7 @@ pub mod warn;
 
 pub use error::Error;
 pub use eval::Value;
-pub use run::{Outcome, Ran, execute, run};
+pub use run::{Options, Outcome, Ran, execute, run};
 pub use program::{Compiled, Import};
 pub use source::Program;
 

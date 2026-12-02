@@ -6,7 +6,7 @@ use crate::lang::builtins::{Impl, shown};
 use crate::lang::error::Error;
 use crate::lang::eval::Env;
 use crate::lang::traits::Dict;
-use crate::lang::run::run;
+use crate::lang::run::{Options, run};
 use crate::lang::types::{Sig, Ty};
 use crate::lang::value::Foreign;
 use std::rc::Rc;
@@ -112,7 +112,7 @@ pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
 }
 
 fn value(source: &str) -> Result<String, String> {
-    let v = run(&format!("(import \"table\")\n{source}"), &[])?.value;
+    let v = run(&format!("(import \"table\")\n{source}"), &Options::default())?.value;
     Ok(v.map_or_else(|| "nothing".into(), |v| shown(&v)))
 }
 

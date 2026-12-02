@@ -45,5 +45,5 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 r = ((parse "i64" "x") | (union id (parse "i64" "y + z")))
 (parse "i64" "a + b") | (list.index 1 r)
 
-# expect warning: (list.index 1 r) does not read the previous step's output, which is dropped
+# expect warning: (index 1 r) does not read the previous step's output, which is dropped
 # expect value: (Add (Var "y") (Var "z"))

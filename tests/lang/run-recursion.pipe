@@ -62,7 +62,7 @@
 (def (f t) t | f)
 (parse num_type "x") | f
 
-# expect error: recursion deeper than 2000 calls in f
+# expect error: recursion deeper than 2000 calls in f, the run's limit
 
 # ---
 (import "mba")
@@ -70,25 +70,25 @@
 (def (f g) g | (app f))
 (parse num_type "x") | f
 
-# expect error: recursion deeper than 2000 calls in f
+# expect error: recursion deeper than 2000 calls in f, the run's limit
 
 # ---
 (import "mba")
 (def (f g) g | (memo "loop" memo_key rewrites region_lims f))
 (parse num_type "x + y") | f
 
-# expect error: recursion deeper than 2000 calls in f
+# expect error: recursion deeper than 2000 calls in f, the run's limit
 
 # ---
 (import "mba")
 (def (f g) g | (regions f f))
 (parse num_type "x + y") | f
 
-# expect error: recursion deeper than 2000 calls in f
+# expect error: recursion deeper than 2000 calls in f, the run's limit
 
 # ---
 (import "mba")
 (def (f n:num t) t | (f (n + 1)) | id)
 (parse num_type "x") | (f 0)
 
-# expect error: recursion deeper than 2000 calls in f
+# expect error: recursion deeper than 2000 calls in f, the run's limit

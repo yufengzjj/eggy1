@@ -1,36 +1,31 @@
-# Tuples: construction, nested tuples, index on tuples and on lists, print.
+# Tuples: construction, nested tuples, destructuring, index on lists, print.
 t = (1, 2 + 3)
 (print t)
 u = ((parse "i64" "x + y"), (t, "text"), 7)
 (print u)
-(print (tuple.index 0 u) (tuple.index 1 (tuple.index 1 u)) (tuple.index 2 u))
-(print ((tuple.index 1 t) * 2))
+(a, b, c) = u
+(d, e) = b
+(print a d e c)
+(f, k) = t
+(print f (k * 2))
 g = ((parse "i64" "x") | (union id (parse "i64" "y")))
 n = 1
-(print (size (list.index n g)) (size (list.index 0 g)))
-(tuple.index 1 u)
+(print (size (index n g)) (size (index 0 g)))
+b
 
 # expect stderr: (1, 5)
 # expect stderr: ((x + y), ((1, 5), text), 7)
-# expect stderr: (x + y) text 7
-# expect stderr: 10
+# expect stderr: (x + y) (1, 5) text 7
+# expect stderr: 1 10
 # expect stderr: 1 1
 # expect value: ((1, 5), text)
 
 # ---
-# A position past the end is an error when the program is read.
+# A tuple has no form that reads a position by its number.
 t = (1, 2)
-(print (tuple.index 2 t))
+(print (tuple.index 0 t))
 
-# expect error: (tuple.index 2 t) is out of range: (num, num) has positions 0 to 1
-
-# ---
-# The position of a tuple is a number written out.
-t = (1, 2)
-n = 0
-(print (tuple.index n t))
-
-# expect error: (tuple.index n t): a position of a tuple is a number written out, as in (tuple.index 0 t), since each position has its own type
+# expect error: no module tuple
 
 # ---
 # Destructuring binds each name by the type of its position.
@@ -77,8 +72,8 @@ g = (parse "i64" "x")
 # ---
 # Functions that take and give tuples, their parameter types inferred.
 (def (mk n) (n + 1, n))
-(def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
-(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
+(def (swap t:(num, num)) (a, b) = t | (b, a))
+(def (sum t:(num, num)) (a, b) = t | a + b)
 (def (swap2 u) (swap u))
 (def (twice_sum u) (sum u) * 2)
 (print (mk 4) (swap (mk 4)) (swap2 (swap (mk 4))) (sum (mk 4)) (twice_sum (mk 1)))
@@ -94,16 +89,19 @@ s = (swap (5, 6))
 # expect value: 11
 
 # ---
-# A tuple goes from a step to the next one that takes it: (tuple.index i), or a function whose
-# last parameter takes that tuple.
+# A tuple goes from a step to the next one that takes it: a function whose last parameter
+# takes that tuple.
 (def (pair n:num g:[term]) (g, n))
-(def (snd t:([term], num)) (tuple.index 1 t))
+(def (snd t:([term], num)) (a, b) = t | b)
+(def (fst t:([term], num)) (a, b) = t | a)
 p = (parse "i64" "x + y")
 (print (p | (pair 3) | snd))
-p | (pair 4) | (tuple.index 0) | main | show
+p | (pair 4) | fst | main | show
 
 # expect stderr: 3
 # expect signature pair: (pair n:num g:[term]) ([term], num)
+# expect warning: snd: variable a is bound and never read
+# expect warning: fst: variable b is bound and never read
 # expect value: (x + y)
 
 # ---
@@ -120,7 +118,7 @@ fs = (f, 1)
 # ---
 # A tuple fits only a step that takes a tuple of its type.
 (def (pair n:num g:[term]) (g, n))
-(def (fst t:(num, num)) (tuple.index 0 t))
+(def (fst t:(num, num)) (a, b) = t | a)
 (parse "i64" "x") | (pair 3) | fst
 
 # expect error: fst takes t:(num, num); here it gets ([term], num): (fst t:(num, num)) num
@@ -130,13 +128,6 @@ fs = (f, 1)
 (parse "i64" "x") | (pair 3) | main
 
 # expect value: ([(Var "x")], 3)
-
-# ---
-(def (pair n:num g:[term]) (g, n))
-n = 1
-(parse "i64" "x") | (pair 3) | (tuple.index n)
-
-# expect error: (pair 3) | (tuple.index n): a position of a tuple is a number written out, as in (tuple.index 0), since each position has its own type ((pair 3) is ([term], num))
 
 # ---
 (1, 2) | (print "a tuple goes to a step that takes it")
@@ -161,7 +152,7 @@ n = 1
 # ---
 # A parameter written alone in a position gets its type from its other uses, also later ones.
 (def (twin n) (n, n + 1))
-(def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
+(def (swap t:(num, num)) (a, b) = t | (b, a))
 (def (sw2 u) (u, (swap u)))
 (def (wrap r) (r, (else 0 (size (main r)))))
 (def (lit u) (swap (u, 3)))
@@ -182,16 +173,17 @@ n = 1
 # expect warning: (def (wrap u) ...) is never used: it runs only where a later item calls it
 
 # ---
-(def (wrap u) (tuple.index 0 (u, 1)))
+(def (wrap u) (a, b) = (u, 1) | a)
 
 # expect signature wrap: (wrap u:a) a
 # expect warning: (def (wrap u) ...) is never used: it runs only where a later item calls it
+# expect warning: wrap: variable b is bound and never read
 
 # ---
 # A step with no value passes a tuple on to the next step.
 (def (mk n) (n + 1, n))
-(def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
-(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
+(def (swap t:(num, num)) (a, b) = t | (b, a))
+(def (sum t:(num, num)) (a, b) = t | a + b)
 (def (f a) (mk a) | (print "made" a) | k = a * 2 | (assert (k > 0) "positive") | swap)
 (print (f 3))
 (mk 2) | (print "a") | n = 5 | (print n) | sum
@@ -206,21 +198,24 @@ n = 1
 # ---
 # The steps between run after the tuple, in the scope of the sequence they are written in.
 (def (mk n) (n + 1, n))
-(def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
+(def (swap t:(num, num)) (a, b) = t | (b, a))
+(def (fst t:(num, num)) (a, b) = t | a)
 keep = 2
 t = ((mk 1) | keep = 7 | (print "inside" keep) | swap)
 (print t keep)
 (c, d) = ((1, 2) | (print "unpack"))
-(print c d (tuple.index 1 ((mk 8) | (print "index"))))
-(mk 3) | keep = 5 | (tuple.index 0)
+(e, f) = ((mk 8) | (print "again"))
+(print c d f)
+(mk 3) | keep = 5 | fst
 keep
 
 # expect stderr: inside 7
 # expect stderr: (1, 2) 2
 # expect stderr: unpack
-# expect stderr: index
+# expect stderr: again
 # expect stderr: 1 2 8
 # expect warning: keep does not read the previous step's output, which is dropped
+# expect warning: fst: variable b is bound and never read
 # expect value: 5
 
 # ---
@@ -275,77 +270,81 @@ t | (size, (depth, show))
 
 # ---
 # A variable holds the tuple a polymorphic function gives, of the type the check gives it:
-# (tuple.index i t) reads its positions, also through a step that passes it on.
+# (a, b) = t reads its positions, also through a step that passes it on.
 (def (wrap u) (u, 1))
-(def (sw t:(num, term)) (tuple.index 1 t))
+(def (sw t:(num, term)) (a, b) = t | b)
 t = (wrap 3)
 v = ((wrap (parse "i64" "x")) | id)
-(print t (tuple.index 0 t) + 1 (tuple.index 0 v) (wrap 4))
+(a, b) = t
+(c, d) = v
+(print t a + 1 c (wrap 4))
 (sw (1, (parse "i64" "y")))
 
 # expect stderr: (3, 1) 4 x (4, 1)
 # expect signature sw: (sw t:(num, term)) term
+# expect warning: sw: variable a is bound and never read
 # expect value: (Var "y")
 
 # ---
-# A parameter read with tuple.index takes its positions from its other uses, also later ones.
+# A parameter read with (a, b) = t takes its positions from its other uses, also later ones.
 (def (mk n) (n + 1, n))
-(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
-(def (first2 t) (tuple.index 0 t) + (sum t))
+(def (sum t:(num, num)) (a, b) = t | a + b)
+(def (first2 t) (a, b) = t | a + (sum t))
+(def (snd t) (a, b) = t | b)
 s = ((mk 3) | id)
 (print (first2 s) (s | sum))
-s | (tuple.index 1)
+s | snd
 
 # expect stderr: 11 7
 # expect signature first2: (first2 t:(num, num)) num
+# expect warning: first2: variable b is bound and never read
+# expect warning: snd: variable a is bound and never read
 # expect value: 3
 
 # ---
-# A tuple whose positions nothing tells cannot be read.
-(def (f t) (tuple.index 1 t))
-
-# expect error: def (f t): (tuple.index 1 t) reads a tuple whose positions nothing tells: write t:TYPE, as in t:(num, num)
-
-# ---
-# tuple.index reads the result of a function of its own group: the check of the whole group
+# (a, b) = t reads the result of a function of its own group: the check of the whole group
 # tells the tuple's positions, whichever def is written first.
 (def (f2 n:num) (if (n > 0) (n, (g2 (n - 1))) (n, 0) n))
-(def (g2 n:num) (tuple.index 0 (f2 n)))
+(def (g2 n:num) (a, b) = (f2 n) | a)
 (g2 1)
 
 # expect signature f2: (f2 n:num) (num, num)
 # expect signature g2: (g2 n:num) num
+# expect warning: g2: variable b is bound and never read
 # expect value: 1
 
 # ---
-(def (g2 n:num) (tuple.index 0 (f2 n)))
+(def (g2 n:num) (a, b) = (f2 n) | a)
 (def (f2 n:num) (if (n > 0) (n, (g2 (n - 1))) (n, 0) n))
 (g2 1)
 
 # expect signature f2: (f2 n:num) (num, num)
 # expect signature g2: (g2 n:num) num
+# expect warning: g2: variable b is bound and never read
 # expect value: 1
 
 # ---
 # A tuple given on through two functions of the group is read by a third.
 (def (a1 n:num) (if (n > 0) (a2 (n - 1)) (n, (b1 n)) n))
 (def (a2 n:num) (a1 n))
-(def (b1 n:num) (if (n > 0) (tuple.index 0 (a2 (n - 1))) 7 n))
-(b1 3) + (tuple.index 1 (a1 2))
+(def (b1 n:num) (if (n > 0) ((x, y) = (a2 (n - 1)) | x) 7 n))
+(x, y) = (a1 2)
+(b1 3) + y
 
 # expect signature a1: (a1 n:num) (num, num)
 # expect signature a2: (a2 n:num) (num, num)
 # expect signature b1: (b1 n:num) num
+# expect warning: b1: variable y is bound and never read
 # expect value: 7
 
 # ---
 # A body starting with a call that lacks its last parameter gives a function value, which
-# tuple.index does not read.
+# (a, b) = t does not read.
 (def (f2 n:num) (if (n > 0) (n, (g2 (n - 1))) (n, 0)))
-(def (g2 n:num) (tuple.index 0 (f2 n)))
+(def (g2 n:num) (a, b) = (f2 n) | a)
 (g2 1)
 
-# expect error: def (g2 n): tuple.index takes a tuple: (tuple.index i t); (f2 n) is a->(num, num)
+# expect error: def (f2 n): the body gives a->(num, num), where its calls in the functions it calls each other with take (a, b)
 
 # ---
 # (a, b) = t makes t a tuple of as many positions as names; the types written and the uses tell
@@ -373,9 +372,9 @@ s | (tuple.index 1)
 
 # ---
 # The positions (a, b) = t binds are all t has.
-(def (f fs) (a, b) = fs | (tuple.index 2 fs))
+(def (f fs) (a, b) = fs | (c, d, e) = fs | e)
 
-# expect error: def (f fs): (tuple.index 2 fs) is out of range: (a, b) has positions 0 to 1
+# expect error: def (f fs): (c, d, e) = fs binds 3 names, but fs is (a, b), which has 2 positions
 
 # ---
 # The value a tuple's positions read is of the type the check gives it.
@@ -387,14 +386,12 @@ s | (tuple.index 1)
 # expect value: (3, 1)
 
 # ---
-# A name of (a, b) = t holds a function where its type is written; (tuple.index i t) gives a
-# function value to a function variable.
+# A name of (a, b) = t holds a function where its type is written.
 (import "mba")
 f:term->num = size
 fs = (f, 2)
 (h:term->num, k) = fs
-g:term->num = (tuple.index 0 fs)
-(print (h (parse num_type "x + y")) k (g (parse num_type "x")))
+(print (h (parse num_type "x + y")) k (h (parse num_type "x")))
 
 # expect stderr: 3 2 1
 # expect signature fs: (term->num, num)
@@ -410,7 +407,7 @@ f:term->num = size
 # ---
 # A variable holds one type: a tuple variable cannot hold a term.
 t = (3, 4)
-(print (tuple.index 0 t))
+(print t)
 t = (parse "i64" "x")
 
 # expect error: t = (parse "i64" "x"): t holds (num, num), so it cannot be bound to term: (parse "i64" "x") gives term
@@ -419,12 +416,13 @@ t = (parse "i64" "x")
 # A function written alone in a position is read the same whatever it gives, whether its type
 # is known when it is read (size) or given by the check of the group it is in (k): the check
 # gives the position its type.
-(def (w t:term) (if 0 (tuple.index 0 (t | (k, 1))) id (size t)))
+(def (w t:term) (if 0 ((a, b) = (t | (k, 1)) | a) id (size t)))
 (def (k t:term) (w t))
 (parse "i64" "x + y") | (w, k)
 
 # expect signature w: (w t:term) num
 # expect signature k: (k t:term) num
+# expect warning: w: variable b is bound and never read
 # expect value: (3, 3)
 
 # ---
@@ -466,12 +464,12 @@ t = (parse "i64" "x")
 # expect error: f takes t:(num, num); ("a", 1) gives (text, num)
 
 # ---
-# A def in a position that takes a function is its function value, applied after an unpack, by
-# tuple.index, through a function variable and through another def.
+# A def in a position that takes a function is its function value, applied after an unpack,
+# through a function variable and through another def.
 (def (dbl n:num) n * 2)
 (def (g fs:(num, num->num)) (a, h:num->num) = fs | a | h)
 (def (g2 fs:(num, num->num)) (a, h:num->num) = fs | (h a))
-(def (g3 fs:(num, num->num)) k:num->num = (tuple.index 1 fs) | (tuple.index 0 fs) | k)
+(def (g3 fs:(num, num->num)) (a, h:num->num) = fs | k:num->num = h | a | k)
 (def (pass fs:(num, num->num)) (g fs))
 (print (g (3, dbl)) (g2 (4, dbl)) (g3 (5, dbl)) (pass (6, dbl)))
 h:num->num = dbl

@@ -50,7 +50,7 @@ fn run_child(path: &Path, section: usize) {
         Err(e) => return tagged("error", &e),
     };
     warnings.iter().for_each(|w| tagged("warning", w));
-    match lang::execute(&compiled, &[]) {
+    match lang::execute(&compiled, &lang::Options::default()) {
         Ok(ran) => {
             if let Some(v) = ran.value {
                 tagged("value", &shown(&v, compiled.value_ty.get().as_ref()));

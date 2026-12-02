@@ -287,7 +287,7 @@ pub(crate) fn of_spec<T: Foreign + Copy>(spec: &str) -> T {
     prog.read(&format!("(import \"mba\")\n{source}lims = mba.{}", T::NAME)).unwrap();
     let (p, _) = prog.finish().unwrap();
     let got = || crate::lang::vars::value(crate::lang::vars::var_index("lims").expect("the variable lims"));
-    T::from_value(&crate::lang::run::execute_then(&p, &[], got).unwrap().1)
+    T::from_value(&crate::lang::run::execute_then(&p, &crate::lang::Options::default(), got).unwrap().1)
 }
 
 /// `of_spec` of the default program.

@@ -24,8 +24,8 @@ pub(crate) const SOURCES: [(&str, &str); 6] = [
     ("time", include_str!("time.pipe")),
 ];
 
-/// The language's modules every program opens, the forms' `tuple` among them.
-pub const OPENED: [&str; 7] = ["opt", "list", "pipe", "tuple", "num", "io", "time"];
+/// The language's modules every program opens.
+pub const OPENED: [&str; 6] = ["opt", "list", "pipe", "num", "io", "time"];
 
 /// The `num` that `inf` gives: greater than every other, +infinity to arithmetic.
 const INF: u64 = u64::MAX;
@@ -313,7 +313,7 @@ fn print(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
         match a {
             Pipe::Lit(Lit::Str(t)) => Ok(t.to_string()),
             Pipe::Var(Slot::Local(g, Holds::Value)) => d.show(env, &env.reg(g)),
-            a if matches!(a, Pipe::Index(..)) || super::ast::gives_tuple(a) => d.show(env, &env.tuple_value(a, &set)?),
+            a if super::ast::gives_tuple(a) => d.show(env, &env.tuple_value(a, &set)?),
             s => d.show(env, &step(s, set.clone(), env)?),
         }
     };

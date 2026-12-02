@@ -41,8 +41,6 @@ pub enum Pipe {
     FnValue(std::sync::Arc<Pipe>),
     /// A tuple `(a, b, ...)`: each position and its type, evaluated on the input.
     Tuple(std::sync::Arc<[(Pipe, Ty)]>),
-    /// `(index i t)` of a tuple `t`: its position `i`, whose type is known when parsed.
-    Index(std::sync::Arc<Pipe>, usize),
     /// `(a, b, ...) = t`: each local variable bound to its position of the tuple `t`, the input
     /// passing on.
     Unpack(std::sync::Arc<[Slot]>, std::sync::Arc<Pipe>),
@@ -740,7 +738,7 @@ impl Pipe {
             Pipe::Seq(ps) => ps.iter().for_each(f),
             Pipe::Bind(_, p, _) => f(p),
             Pipe::Tuple(ps) => ps.iter().for_each(|(q, _)| f(q)),
-            Pipe::Index(q, _) | Pipe::Unpack(_, q) => f(q),
+            Pipe::Unpack(_, q) => f(q),
             Pipe::Apply(a) => match &a.head {
                 Head::Call { call, .. } => call.each(f),
                 Head::Value(h, args) => {
@@ -800,7 +798,6 @@ pub fn starts_with_value(p: &Pipe) -> bool {
     match p {
         p if value_name(p).is_some() => true,
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_)) => true,
-        Pipe::Index(t, _) => starts_with_value(t),
         Pipe::Seq(ps) => ps.first().is_some_and(starts_with_value),
         Pipe::App(Fun::Def(c), args) if c.def.step() && args.len() > c.def.sig.params.len() => starts_with_value(&args[c.def.sig.params.len()]) && !super::check::reads_beside(&args[..c.def.sig.params.len()], &c.def.sig.params),
         Pipe::App(Fun::Def(c), _) => !c.def.step(),
@@ -811,13 +808,12 @@ pub fn starts_with_value(p: &Pipe) -> bool {
     }
 }
 
-/// The type of the value `p` gives where it is a tuple or a position of one by how it is
-/// written: a tuple, a call of a function that gives a tuple, `(index i t)` of such a tuple,
-/// or a sequence that ends in one; `None` for anything else, whose type the check gives.
+/// The type of the value `p` gives where it is a tuple by how it is written: a tuple, a call
+/// of a function that gives a tuple, or a sequence that ends in one; `None` for anything else,
+/// whose type the check gives.
 pub fn value_ty(p: &Pipe) -> Option<Ty> {
     match p {
         Pipe::Tuple(ps) => Some(Ty::Tuple(ps.iter().map(|(_, t)| t.clone()).collect())),
-        Pipe::Index(t, i) => value_ty(t)?.positions()?.get(*i).cloned(),
         Pipe::App(Fun::Def(c), _) => c.def.gives().cloned(),
         Pipe::App(Fun::Builtin(b), _) => b.sig.result.positions().map(|_| b.sig.result.clone()),
         Pipe::Seq(ps) => ps.iter().rev().find(|q| !passes_on(q)).and_then(value_ty),
@@ -825,8 +821,8 @@ pub fn value_ty(p: &Pipe) -> Option<Ty> {
     }
 }
 
-/// The name of the tuple a step is given, which `(index i)` after a tuple reads: no name of
-/// the language.
+/// The name of the value a step is given, which the arms of `case` bind: no name of the
+/// language.
 pub(crate) const INPUT: &str = "#input";
 
 /// The tuple the step is given, read: a name, which a step reads as its input.
@@ -1018,8 +1014,6 @@ pub fn show(p: &Pipe) -> String {
             Head::Value(h, args) => form(&show(h), &args.iter().map(|(q, t)| show_value_arg(q, t)).collect::<Vec<_>>()),
         },
         Pipe::Tuple(ps) => format!("({})", ps.iter().map(|(q, _)| if written_value(q) { show_expr(q, 1) } else { stage(q) }).collect::<Vec<_>>().join(", ")),
-        Pipe::Index(q, i) if is_input(q) => format!("({} {i})", super::names::shown("tuple", "index")),
-        Pipe::Index(q, i) => format!("({} {i} {})", super::names::shown("tuple", "index"), show_tuple_input(q)),
         Pipe::Unpack(slots, q) => {
             let names: Vec<String> = slots
                 .iter()

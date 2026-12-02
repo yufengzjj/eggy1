@@ -152,7 +152,7 @@ fn steps_past_the_limit_are_counted() {
         step("time_limit = 0 | rewrite | rewrite");
         assert_eq!(crate::builtin_passes::skips(), 2, "each step skipped past the limit counts");
     });
-    let skipped = |s: &str| crate::lang::run(s, &[]).map(|_| crate::builtin_passes::skips()).unwrap();
+    let skipped = |s: &str| crate::lang::run(s, &crate::lang::Options::default()).map(|_| crate::builtin_passes::skips()).unwrap();
     assert_eq!(skipped("(import \"mba\")\n(parse num_type \"x\") | (time_limit = 0 | rewrite)"), 1, "a program counts the steps it skipped");
     assert_eq!(skipped("(import \"mba\")\n(parse num_type \"x\") | rewrite"), 0, "and starts with none");
 }

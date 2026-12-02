@@ -4,13 +4,14 @@
 (parse "i64" "x") | (union id) | (hold empty) | (print "a constant:" id)
 (def (tg s:text n:num) n)
 s = (1, "q")
-(print "a text from a position:" (tg (tuple.index 1 s) 3) (tg (show (parse "i64" "x")) 4))
+(k, w) = s
+(print "a text from a position:" k (tg w 3) (tg (show (parse "i64" "x")) 4))
 (def (pair2 x g) (x, g))
 (parse "i64" "a") | (pair2 "s") | (print "a text where a type variable is:" id)
 
 # expect stderr: a list written as a step: [x, y]
 # expect stderr: a constant: [x]
-# expect stderr: a text from a position: 3 4
+# expect stderr: a text from a position: 1 3 4
 # expect stderr: a text where a type variable is: (s, a)
 # expect warning: def (tg s n): parameter s is never used in the body
 # expect value: (s, (Var "a"))
@@ -62,17 +63,18 @@ r = ((parse num_type "x") | (union id))
 # ---
 # @inline functions take parameters of any type, and give any value.
 (def @inline (f t:term? g:[term]) g | (print (size t)))
-(def @inline (h t:(num, num) g:[term]) g | (print (tuple.index 0 t)))
+(def @inline (h t:(num, num) g:[term]) g | (a, b) = t | (print a b))
 (def @inline (sq n:num) n * n)
 (def @inline (sz t:term) (size t) + 1)
 (def @inline (mk n) (n + 1, n))
 (parse "i64" "a + b") | (union id) | (f main) | (h (1, 2))
-(print (sq 3) (mk 2) ((mk 2) | (tuple.index 0)))
+(c, d) = (mk 2)
+(print (sq 3) (mk 2) c d)
 (parse "i64" "a + b") | (print (sz main)) | main | sz
 
 # expect stderr: 3
-# expect stderr: 1
-# expect stderr: 9 (3, 2) 3
+# expect stderr: 1 2
+# expect stderr: 9 (3, 2) 3 2
 # expect stderr: 4
 # expect warning: (parse "i64" "a + b") does not read the previous step's output, which is dropped
 # expect value: 4

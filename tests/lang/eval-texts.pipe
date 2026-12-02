@@ -76,9 +76,11 @@ q | (parse num_type) | (shown main) | (parse num_type) | (assert 1 q) | (tag q t
 (def (both s:text) (s, (parse num_type s)))
 (a, b) = (both "y")
 (print a b)
-(parse num_type "x + 0") | shown | both | (tuple.index 1) | main | show
+(def (snd t:(text, term)) (s, g) = t | g)
+(parse num_type "x + 0") | shown | both | snd | main | show
 
 # expect stderr: y y
+# expect warning: snd: variable s is bound and never read
 # expect value: (x + 0)
 
 # ---

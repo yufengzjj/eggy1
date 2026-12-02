@@ -740,7 +740,7 @@ impl<'t> Reader<'t> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lang::ast::{Fun, Head as Applied, Lit, Pipe, Slot, is_input};
+    use crate::lang::ast::{Fun, Head as Applied, Lit, Pipe, Slot};
     use crate::lang::lexer::lex;
     use crate::lang::source::{Program, items_of, top_assignment};
     use crate::lang::vars::var;
@@ -850,8 +850,6 @@ mod tests {
             Pipe::FnValue(q) => built(q),
             Pipe::Choice(c) => c.shown().map_or_else(|| leaf("?"), built),
             Pipe::Tuple(ps) => Shape::Tuple(ps.iter().map(|(q, _)| built(q)).collect()),
-            Pipe::Index(q, _) if is_input(q) => call(vec![leaf("tuple.index"), leaf("N")]),
-            Pipe::Index(q, _) => call(vec![leaf("tuple.index"), leaf("N"), built(q)]),
             Pipe::Unpack(ss, q) => Shape::Assign(ss.iter().map(slot).collect::<Vec<_>>().join(","), Box::new(built(q))),
             Pipe::Apply(a) => match &a.head {
                 Applied::Call { written, .. } => built(written),

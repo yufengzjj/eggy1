@@ -127,13 +127,15 @@ f:(opt num)->num = (case (some v) v none 7)
 (def (sum l) l | (case nil 0 (cons (h, t)) h + (sum t)))
 (def (fold f:num->num->num z:num l) l | (case nil z (cons (h, t)) (f h (fold f z t))))
 (def (times a b) a * b)
-(def (even l) l | (case nil 1 (cons p) (odd (tuple.index 1 p))))
-(def (odd l) l | (case nil 0 (cons p) (even (tuple.index 1 p))))
+(def (even l) l | (case nil 1 (cons p) ((h, t) = p | (odd t))))
+(def (odd l) l | (case nil 0 (cons p) ((h, t) = p | (even t))))
 xs = (cons (1, (cons (2, (cons (3, nil))))))
 (print (sum xs) (fold times 1 xs) (even xs) (odd xs))
 xs
 
 # expect stderr: 6 6 0 1
+# expect warning: even: variable h is bound and never read
+# expect warning: odd: variable h is bound and never read
 # expect value: (cons (1, (cons (2, (cons (3, nil))))))
 
 # ---

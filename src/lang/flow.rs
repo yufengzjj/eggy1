@@ -6,7 +6,7 @@
 use super::ast::{Apply, Args, Cell, Choice, Feed, Fun, Parts, Head, Holds, Lit, On, Pipe, Slot, show_expr};
 use super::builtins::Builtin;
 use super::defs::Call;
-use super::infer::{At, Fault, Form, Infer, Inst, Own, Rule, Take, TupleUse};
+use super::infer::{At, Fault, Infer, Inst, Own, Rule, Take, TupleUse};
 use super::types::{Rep, Sig, Spelling, Ty};
 
 /// The function a call calls, for the messages of its junctions.
@@ -196,7 +196,6 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
         Pipe::App(Fun::Builtin(b), args) => builtin_call(cx, b, args, input),
         Pipe::App(Fun::Def(c), args) => def_call(cx, c, args, input, p),
         Pipe::Tuple(ps) => positions(cx, ps, input),
-        Pipe::Index(t, i) => index(cx, t, *i, input),
         Pipe::Unpack(slots, e) => {
             let t = step(cx, e, input)?;
             let mut takes = Vec::new();
@@ -214,7 +213,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
                     _ => {}
                 }
             }
-            cx.tuple_use(TupleUse { ty: t, takes, form: Form::Unpack(slots), of: e })?;
+            cx.tuple_use(TupleUse { ty: t, takes, slots, of: e })?;
             Ok(input.clone())
         }
         Pipe::Var(Slot::Local(n, Holds::Value)) => match param_value(cx, n)? {
@@ -240,13 +239,6 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
                 return Err(format!("{} gives {f}, a function value: a variable holds one where its type is written, as in {}:{f} = ...", super::ast::stage(q), super::ast::written(n)));
             }
             bind_local(cx, n, &t, &|| super::ast::stage(q))?;
-            Ok(input.clone())
-        }
-        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) if matches!(**q, Pipe::Index(..)) => {
-            let g = step(cx, q, input)?;
-            if !cx.fn_runs_as(&g, t) {
-                return Err(format!("{n} holds {t}; {} gives {}", super::ast::stage(q), cx.zonk(&g)));
-            }
             Ok(input.clone())
         }
         Pipe::Bind(Slot::Local(_, Holds::Fn(t, _)), q, cell) if t.reads_input() => {
@@ -1366,15 +1358,6 @@ fn fn_position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty) -> Result<(), String
     }
 }
 
-/// Checks `(tuple.index i t)` on `input` (`t` the previous step's output where it is `input_of`): the type
-/// of the position, once the tuple's type is known.
-fn index<'a>(cx: &mut Infer<'a>, t: &'a Pipe, i: usize, input: &Ty) -> Result<Ty, String> {
-    let tt = step(cx, t, input)?;
-    let out = cx.fresh();
-    cx.tuple_use(TupleUse { ty: tt, takes: vec![(i, Take::Same(out.clone()))], form: Form::Index(i), of: t })?;
-    Ok(out)
-}
-
 /// Checks an argument for a parameter of type `t` (a function, a list, an element or a
 /// tuple) of a call whose function takes `input`: a function of the input is given that
 /// input, and what it gives goes where its result is. How its result is made the value its
@@ -1514,7 +1497,7 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
     }
     let what = |e: String| format!("{}: {e}", group.iter().map(|d| d.what).collect::<Vec<_>>().join(", "));
     cx.choose().map_err(|(k, e)| format!("{}: {e}", group[k].what))?;
-    cx.decide_all().map_err(what)?;
+    cx.finish().map_err(what)?;
     for (k, (d, (_, _, input, result))) in group.iter().zip(&mut parts).enumerate() {
         // A result only a call of itself gives is what it takes.
         if d.result.is_none() && matches!((cx.resolve(&gives[k]), cx.resolve(result)), (Ty::Var(a), Ty::Var(b)) if a == b) {

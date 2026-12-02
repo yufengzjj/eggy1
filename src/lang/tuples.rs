@@ -1,9 +1,7 @@
-//! Tuples in elaboration (`docs/lang/tuples.md`): `(a, b, ...)`; the form `(tuple.index i t)`,
-//! whose position `i` is a number written out, the type of the position the check's; `(a, b) =
-//! t`.
+//! Tuples in elaboration (`docs/lang/tuples.md`): `(a, b, ...)` and `(a, b) = t`.
 
-use super::ast::{Choice, Fun, Holds, On, Pipe, Slot, input_of, show_expr, show_tuple_input, stage, starts_with_value, value_ty};
-use super::elab::{ELEM, Elab, Items, name_read, reading_of, some_value};
+use super::ast::{Choice, Fun, Holds, On, Pipe, Slot, show_tuple_input, stage, starts_with_value};
+use super::elab::{ELEM, Elab, name_read, reading_of, some_value};
 use super::syntax::{Node, Pipeline, Syn};
 use super::types::Ty;
 use super::vars::var_index;
@@ -35,59 +33,6 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// Whether the name `n` written is the form `tuple.index`.
-    pub(crate) fn is_tuple_index(&self, n: &str) -> bool {
-        n.ends_with("index") && self.param(n).is_none() && super::names::resolve(n).as_deref() == Some("tuple.index")
-    }
-
-    /// Whether `x` is written `(tuple.index i t)` or `(tuple.index i)`.
-    fn index_form(&self, x: &Syn) -> bool {
-        x.head_stage().is_some_and(|st| st.items.len() >= 2 && st.items[0].name().is_some_and(|n| self.is_tuple_index(n)))
-    }
-
-    /// `(tuple.index i t)` where `x` is written so, and `(tuple.index i)`, which reads the
-    /// tuple the step is given; `None` for anything else. Whether `t` gives a tuple, and of
-    /// what type the position is, the check says.
-    pub(crate) fn tuple_index(&mut self, x: &Syn) -> Result<Option<Pipe>, String> {
-        self.tuple_index_after(x, None)
-    }
-
-    /// `tuple_index` of the step `x` after the step `before`, which errors name.
-    pub(crate) fn tuple_index_after(&mut self, x: &Syn, before: Option<&Pipe>) -> Result<Option<Pipe>, String> {
-        if !self.index_form(x) {
-            return Ok(None);
-        }
-        let st = x.head_stage().unwrap();
-        let tx = st.items.get(2);
-        let shown = |e: &mut Self| -> Result<String, String> {
-            Ok(match tx {
-                Some(t) => format!(" {}", show_tuple_input(&e.tuple_subject(t)?)),
-                None => String::new(),
-            })
-        };
-        let i = match &st.items[1].node {
-            Node::Num(i) => *i,
-            _ => {
-                let mut c = Items::of(x);
-                let e = self.expr_next(&mut c)?;
-                let t = shown(self)?;
-                let (origin, ty) = match before.filter(|_| tx.is_none()) {
-                    Some(b) => (format!("{} | ", stage(b)), value_ty(b).map_or_else(String::new, |ty| format!(" ({} is {ty})", stage(b)))),
-                    None => (String::new(), String::new()),
-                };
-                return Err(format!("{origin}(tuple.index {}{t}): a position of a tuple is a number written out, as in (tuple.index 0{t}), since each position has its own type{ty}", show_expr(&e, 7)));
-            }
-        };
-        if let Some(y) = st.items.get(3) {
-            return Err(format!("expected ), found {}", self.tok(y.at)));
-        }
-        let t = match tx {
-            Some(t) => self.tuple_subject(t)?,
-            None => input_of(),
-        };
-        Ok(Some(Pipe::Index(Arc::new(t), usize::try_from(i).unwrap_or(usize::MAX))))
-    }
-
     /// The value `x` a tuple is read from: a parameter or variable, a tuple written out, a
     /// call, or a step.
     pub(crate) fn tuple_subject(&mut self, x: &Syn) -> Result<Pipe, String> {
@@ -101,7 +46,6 @@ impl<'a> Elab<'a> {
             }
             Node::Name(n) if self.value_var(n) => Ok(name_read(n.to_string())),
             Node::Tuple(_) => Ok(self.tuple_literal(x, Wanted::Nothing)?.0),
-            Node::Paren(_) if self.index_form(x) => Ok(self.tuple_index(x)?.expect("an index form")),
             _ => self.stage(x),
         }
     }
@@ -134,7 +78,7 @@ impl<'a> Elab<'a> {
     }
 
     /// A position of a tuple, one item, and how the run reads it (`some_value` where the check
-    /// gives its type): a text, `(tuple.index i t)`, a tuple, a function variable or parameter
+    /// gives its type): a text, a tuple, a function variable or parameter
     /// alone (its function value). Where `want` is a function type, any other item is read as an
     /// argument of that type is (`elab::reading_of`); where it is the type the check gives a
     /// parameter of the group read together, in each of those readings (`ast::Choice`), which
@@ -147,7 +91,6 @@ impl<'a> Elab<'a> {
         let out = match &x.node {
             Node::Assign(super::syntax::Lhs::Name(n), _) => return Err(format!("a position of a tuple is a value, not an assignment: {n} = ...")),
             Node::Tuple(_) => self.tuple_literal(x, want)?,
-            _ if let Some(p) = self.tuple_index(x)? => (p, some_value()),
             Node::Name(n) if alone && self.tuple_var(n).is_some() => self.tuple_term(x, want)?,
             Node::Name(n) if alone && self.param(n).is_none() && self.fn_var(n).is_some() => {
                 let f = self.fn_read(n.to_string());
@@ -198,13 +141,12 @@ impl<'a> Elab<'a> {
     }
 
     /// Whether the item `x` may be read as a function where a type says so: anything but a
-    /// text, a tuple, `(tuple.index i t)` and a name that names a parameter, a variable or
-    /// nothing.
+    /// text, a tuple and a name that names a parameter, a variable or nothing.
     fn may_be_function(&self, x: &Syn) -> bool {
         match &x.node {
             Node::Str(_) | Node::Tuple(_) => false,
             Node::Name(n) => self.param(n).is_none() && self.fn_var(n).is_none() && !self.value_var(n) && var_index(n).is_none() && !self.unknown(n),
-            _ => !self.index_form(x),
+            _ => true,
         }
     }
 
@@ -290,7 +232,7 @@ impl<'a> Elab<'a> {
         match p {
             Pipe::Tuple(ps) => ps.iter().any(|(q, t)| match t {
                 Ty::Var(ELEM) => match q {
-                    Pipe::Index(..) | Pipe::Tuple(_) => self.tuple_reads(q),
+                    Pipe::Tuple(_) => self.tuple_reads(q),
                     Pipe::Var(Slot::Param(..)) => false,
                     q if super::ast::written_value(q) => self.input_ty(q).is_some(),
                     q => !starts_with_value(q),
@@ -299,7 +241,6 @@ impl<'a> Elab<'a> {
                 Ty::Tuple(_) => self.tuple_reads(q),
                 _ => false,
             }),
-            Pipe::Index(t, _) => self.tuple_reads(t),
             Pipe::Name(n) => n == super::ast::INPUT,
             Pipe::App(Fun::Def(c), args) => c.def.step() && args.len() <= c.def.params.len(),
             Pipe::Apply(a) => a.takes_input,
@@ -328,7 +269,6 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
         Pipe::Seq(ps) => Pipe::Seq(all(ps)),
         Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args), args.cell)),
         Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(fill(q, params)), *c),
-        Pipe::Index(q, i) => Pipe::Index(Arc::new(fill(q, params)), *i),
         Pipe::Unpack(x, q) => Pipe::Unpack(x.clone(), Arc::new(fill(q, params))),
         Pipe::FnValue(q) => Pipe::FnValue(Arc::new(fill(q, params))),
         Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| Ok::<_, ()>(fill(q, params))).unwrap())),

@@ -16,7 +16,7 @@ f3:text->result = err
 (type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
 (def (unwrap d x) x | (case (some v) v none d))
 (def (sum l) l | (case nil 0 (cons (h, t)) h + (sum t)))
-(def (len l) (case nil 0 (cons p) (len (tuple.index 1 p)) + 1 l))
+(def (len l) (case nil 0 (cons p) ((h, t) = p | (len t)) + 1 l))
 (def (head l) l | (case nil none (cons (h, t)) (some h)))
 (print (unwrap 0 (some 2)) (len (cons ("a", nil))) (head (cons (5, nil))))
 
@@ -25,6 +25,7 @@ f3:text->result = err
 # expect signature sum: (sum l:(list num)) num
 # expect signature len: (len l:(list a)) num
 # expect signature head: (head l:(list a)) a?
+# expect warning: len: variable h is bound and never read
 # expect warning: head: variable t is bound and never read
 
 # ---

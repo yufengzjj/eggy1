@@ -26,7 +26,7 @@ fn inline_calls_run_in_place_where_that_is_the_same() {
         }
         false
     });
-    assert_eq!(shown, ["main: (list.index 0)", "else: (case (some v) v none 0)", "k: (if (2 > 1) rewrite id)", "k: (if (time_limit > 1) rewrite id)", "two: -", "two: -", "main: (list.index 0)"]);
+    assert_eq!(shown, ["main: (index 0)", "else: (case (some v) v none 0)", "k: (if (2 > 1) rewrite id)", "k: (if (time_limit > 1) rewrite id)", "two: -", "two: -", "main: (index 0)"]);
     assert_eq!(show(&p.prepass()), "r = id | (filter (size < (else 0 (size (main r))))) | (k 2 rewrite) | (k time_limit rewrite) | (two r rewrite) | (two r (r = id)) | main", "printed as written");
 }
 

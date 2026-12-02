@@ -61,7 +61,7 @@ r = ((parse "i64" "x") | (union id (parse "i64" "y + z") (parse "i64" "u")))
 
 # ---
 # 2.4 A pipeline may start from any value.
-(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
+(def (sum t:(num, num)) (a, b) = t | a + b)
 (print ((1, 2) | sum))
 t = (parse "i64" "x")
 t | main | show
@@ -278,16 +278,18 @@ show
 # 7. Tuples.
 (import "mba")
 (def (mk n) (n + 1, n))
-(def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
-(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
+(def (swap t:(num, num)) (a, b) = t | (b, a))
+(def (sum t:(num, num)) (a, b) = t | a + b)
 (def (pair n:num g:[term]) (g, n))
+(def (fst t:([term], num)) (g, n) = t | g)
 (print ((parse num_type "x + y") | (size, mul)))
 (print ((mk 2) | (print "a") | swap) ((3, 4) | sum))
-(parse num_type "x + y") | (pair 4) | (tuple.index 0) | main | show
+(parse num_type "x + y") | (pair 4) | fst | main | show
 
 # expect stderr: (3, 0)
 # expect stderr: a
 # expect stderr: (2, 3) 7
+# expect warning: fst: variable n is bound and never read
 # expect value: (x + y)
 
 # ---
@@ -333,7 +335,7 @@ x = (1 | (add 1))
 # expect value: (1, 2)
 
 # ---
-(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
+(def (sum t:(num, num)) (a, b) = t | a + b)
 (parse "i64" "x") | ((1, 2) | (print "a")) | sum
 
 # expect stderr: a

@@ -763,10 +763,9 @@ impl<'a> Elab<'a> {
                 Node::Paren(_) => x.head_name().is_some_and(|n| self.defs.get(n).is_some_and(|d| d.flat && !d.params.is_empty())),
                 _ => false,
             };
-            let p = match self.tuple_index_after(x, stages.last())? {
-                Some(p) => p,
-                None if self.value_step(x) => self.expr(x)?,
-                None => self.stage(x)?,
+            let p = match self.value_step(x) {
+                true => self.expr(x)?,
+                false => self.stage(x)?,
             };
             self.one_item(s)?;
             let had = self.input;
@@ -864,9 +863,6 @@ impl<'a> Elab<'a> {
         }
         if x.name().is_some_and(|n| self.tuple_var(n).is_some()) {
             return self.tuple_subject(x);
-        }
-        if let Some(p) = self.tuple_index(x)? {
-            return Ok(p);
         }
         match &x.node {
             Node::Name(n) => self.name_step(n),
@@ -1090,11 +1086,10 @@ impl<'a> Elab<'a> {
     /// The value the item `x` gives, as the right side of an assignment to a local variable
     /// reads it: a tuple, a value written out, or a step.
     fn rhs(&mut self, x: &Syn) -> Result<Pipe, String> {
-        Ok(match self.tuple_index(x)? {
-            Some(p) => p,
-            None if self.written_tuple(x) => self.tuple_term(x, Wanted::Nothing)?.0,
-            None if self.value_step(x) => self.expr(x)?,
-            None => self.rhs_step(x)?,
+        Ok(match () {
+            _ if self.written_tuple(x) => self.tuple_term(x, Wanted::Nothing)?.0,
+            _ if self.value_step(x) => self.expr(x)?,
+            _ => self.rhs_step(x)?,
         })
     }
 
@@ -1165,9 +1160,6 @@ impl<'a> Elab<'a> {
 
     /// The right side `x` of `n:t = ...`, a function of type `ty`.
     pub(crate) fn fn_rhs(&mut self, n: &str, ty: &Ty, x: &Syn) -> Result<Pipe, String> {
-        if let Some(p) = self.tuple_index(x)? {
-            return Ok(p);
-        }
         if !ty.reads_input() {
             let outer = std::mem::replace(&mut self.input, false);
             let q = self.stage(x);
@@ -1419,9 +1411,6 @@ impl<'a> Elab<'a> {
         if !self.input || x.name().is_some_and(|n| self.param(n).is_none() && self.defs.get(n).is_some_and(|d| !d.run && !d.params.is_empty()) && !self.lacks_last(n)) {
             self.no_macro_value(x, "a value is printed")?;
         }
-        if let Some(p) = self.tuple_index(x)? {
-            return Ok(p);
-        }
         if self.written_tuple(x) {
             return Ok(self.tuple_term(x, Wanted::Nothing)?.0);
         }
@@ -1446,14 +1435,6 @@ impl<'a> Elab<'a> {
         }
         self.operand(x, &Ty::Var(ELEM))
     }
-
-    pub(crate) fn expr_next(&mut self, c: &mut Items) -> Result<Pipe, String> {
-        match c.next() {
-            Some(x) => self.expr(x),
-            None => Err(format!("expected an expression, found {}", self.tok(c.end))),
-        }
-    }
-
 
     /// The value `x` written out (`value_step`): a literal, or a call written with an operator;
     /// else the item read as a value of a type the check gives.
@@ -1500,7 +1481,7 @@ impl<'a> Elab<'a> {
     fn operand(&mut self, x: &Syn, want: &Ty) -> Result<Pipe, String> {
         if let Node::Name(n) = &x.node {
             if let Some(t) = self.tuple_var(n) {
-                return Err(format!("{n} holds {t}, a tuple: read a position with (tuple.index i {n})"));
+                return Err(format!("{n} holds {t}, a tuple: read its positions with (a, b) = {n}"));
             }
             if self.param(n).is_none() && self.fn_var(n).is_none() && !self.value_var(n) && self.unknown(n) {
                 return name_expr(n);

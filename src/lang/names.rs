@@ -13,15 +13,6 @@ pub const PROGRAM: &str = "program";
 /// The modules every program opens: the language's and those the host opens.
 pub static CORE: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| super::std::OPENED.iter().chain(super::host::OPENED).copied().collect());
 
-/// The forms that have a name in a module, which the reader reads by their own rules:
-/// `(tuple.index i t)`, whose type is that of the position `i` written.
-pub const FORMS: [(&str, &str); 1] = [("tuple", "index")];
-
-/// Whether the full name `f` names a form.
-pub fn is_form(f: &str) -> bool {
-    FORMS.iter().any(|(m, n)| f == full(m, n))
-}
-
 /// The modules of a parse: the module whose text is read, the modules that text opened, every
 /// module read and where from, and which modules define each name that is not built in.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -62,7 +53,7 @@ impl Space {
 
     /// Whether the module `m` has the name `n`: a built-in declared there, or a definition.
     pub fn has(&self, m: &str, n: &str) -> bool {
-        self.defined.get(n).is_some_and(|ms| ms.iter().any(|x| x == m)) || self.is_loaded(m) && (super::builtins::modules_of(n).contains(&m) || FORMS.contains(&(m, n)))
+        self.defined.get(n).is_some_and(|ms| ms.iter().any(|x| x == m)) || self.is_loaded(m) && super::builtins::modules_of(n).contains(&m)
     }
 
     /// Records that the module `m` defines `n`.
@@ -152,9 +143,8 @@ impl Space {
     fn having<'a>(&'a self, n: &'a str) -> impl Iterator<Item = &'a str> {
         let defined = self.defined.get(n).map_or(&[][..], Vec::as_slice);
         let built = super::builtins::modules_of(n);
-        let form = FORMS.iter().any(|(_, f)| *f == n);
-        let any = !defined.is_empty() || !built.is_empty() || form;
-        self.visible().filter(move |m| any && (defined.iter().any(|x| x == m) || (built.contains(m) || form && FORMS.contains(&(*m, n))) && self.is_loaded(m)))
+        let any = !defined.is_empty() || !built.is_empty();
+        self.visible().filter(move |m| any && (defined.iter().any(|x| x == m) || built.contains(m) && self.is_loaded(m)))
     }
 
     /// Whether a module seen here has `n`.
@@ -175,7 +165,6 @@ impl Space {
     /// The names of the module `m`, built in or defined.
     fn members(&self, m: &str) -> Vec<String> {
         let mut out: Vec<String> = super::builtins::all().iter().filter(|s| s.module == m && !s.is_op()).map(|s| s.name.clone()).collect();
-        out.extend(FORMS.iter().filter(|(fm, _)| *fm == m).map(|(_, n)| n.to_string()));
         out.extend(self.defined.iter().filter(|(_, ms)| ms.iter().any(|x| x == m)).map(|(n, _)| n.clone()));
         out.sort();
         out

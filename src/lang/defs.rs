@@ -688,7 +688,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
     if !method && super::lexer::is_operator(&name) && !super::source::registered(super::names::split(&full).0) {
         return Err(format!("{what}: {name} is an operator; only the sources the language and the host register define one"));
     }
-    if function.is_some() || super::names::is_form(&full) || ["extern", "def", "case", "type", "trait", "impl", "where", "junction"].contains(&name.as_str()) {
+    if function.is_some() || ["extern", "def", "case", "type", "trait", "impl", "where", "junction"].contains(&name.as_str()) {
         return Err(format!("{what}: the name of a function or form"));
     }
     if super::vars::position(&full).is_some_and(super::vars::is_defined) {
@@ -731,16 +731,11 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         let ss = Stages::of(body);
         let x = &ss.at(0)[0];
         let single = ss.len() == 1 && ss.at(0).len() == 1;
-        let indexed = match single {
-            true => p.tuple_index(x)?,
-            false => None,
-        };
         // An `@inline` body that is a value written out reads the input of its call only where
         // a call in it lacks its last parameter.
-        let expr = indexed.is_none() && inline && single && p.value_step(x);
+        let expr = inline && single && p.value_step(x);
         let lead = !expr && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && u.ty.as_ref().is_none_or(Ty::is_argument));
-        let (pipe, flat, lead) = match indexed {
-            Some(e) => (e, false, None),
+        let (pipe, flat, lead) = match () {
             _ if lead => {
                 let g = x.name().unwrap().to_string();
                 p.count_param(&g);
@@ -1073,7 +1068,7 @@ impl<'s> Subst<'s> {
             Pipe::Tuple(ps) => ps.iter().any(|(q, _)| one(q)),
             Pipe::Unpack(slots, q) => slots.iter().any(|x| matches!(x, Slot::Local(n, Holds::Value) if self.renamed(n).is_some())) || one(q),
             Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => self.renamed(n).is_some() || one(q),
-            Pipe::Index(q, _) | Pipe::Bind(_, q, _) | Pipe::FnValue(q) => one(q),
+            Pipe::Bind(_, q, _) | Pipe::FnValue(q) => one(q),
             Pipe::Apply(a) => match &a.head {
                 super::ast::Head::Call { call, written, .. } => one(call) || one(written),
                 super::ast::Head::Value(h, args) => one(h) || args.iter().any(|(q, _)| one(q)),
@@ -1116,7 +1111,6 @@ impl<'s> Subst<'s> {
             Pipe::App(Fun::Def(c), args) => self.call(c, args)?,
             Pipe::Seq(ps) => Pipe::Seq(all(ps)?),
             Pipe::Tuple(ps) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into()),
-            Pipe::Index(q, i) => Pipe::Index(Arc::new(self.pipe(q)?), *i),
             Pipe::Unpack(slots, q) => {
                 let slots = slots.iter().map(|x| match x {
                     Slot::Local(n, Holds::Value) => Slot::Local(self.name(n), Holds::Value),
@@ -1224,7 +1218,6 @@ impl Settled<'_> {
             }
             Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, args.cell)),
             Pipe::Tuple(ps) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into()),
-            Pipe::Index(q, i) => Pipe::Index(Arc::new(self.pipe(q)?), *i),
             Pipe::Unpack(slots, q) => Pipe::Unpack(slots.clone(), Arc::new(self.pipe(q)?)),
             Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?), *c),
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
@@ -1395,7 +1388,7 @@ pub(crate) fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> b
         }
         Pipe::Seq(ps) => any_of(ps.iter(), bodies, f),
         Pipe::Tuple(ps) => any_of(ps.iter().map(|(q, _)| q), bodies, f),
-        Pipe::Bind(_, q, _) | Pipe::Index(q, _) | Pipe::Unpack(_, q) | Pipe::FnValue(q) => any(q, bodies, f),
+        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) | Pipe::FnValue(q) => any(q, bodies, f),
         Pipe::Apply(a) => match &a.head {
             super::ast::Head::Call { call, .. } => any(call, bodies, f),
             super::ast::Head::Value(h, args) => any_of(std::iter::once(h).chain(args.iter().map(|(q, _)| q)), bodies, f),

@@ -432,7 +432,7 @@ impl<'a> Env<'a> {
                 return Ok(self.within(caller, || self.closure_of(&args[*i]))?.then(args.cell.wrap(*i)));
             }
             Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_input => partial_closure(a, &self.lex.borrow()),
-            p if matches!(p, Pipe::Index(..)) || super::elab::gives_fn(p).is_some() => match self.tuple_value(p, &Value::Nothing)? {
+            p if super::elab::gives_fn(p).is_some() => match self.tuple_value(p, &Value::Nothing)? {
                 Value::Fn(c) => c,
                 v => return Err(Error(format!("internal error: {} gives {}, no function value, which the check should have reported", super::ast::show(p), kind_of(&v)))),
             },
@@ -571,7 +571,6 @@ impl<'a> Env<'a> {
                 None => fed(args.cell.feed(), In::Ref(set), |x| self.def_whole(c, args, x.value())),
             },
             Pipe::Apply(a) => self.apply_step(a, set.clone()),
-            Pipe::Index(..) => self.tuple_value(e, set),
             Pipe::Seq(ps) => scoped(|| run_seq(ps, set.clone(), self)),
             Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) if t.reads_input() => fed(cell.feed(), In::Ref(set), |x| self.apply_var(n, x)),
             Pipe::Var(Slot::Given(k)) => match self.given(*k) {
@@ -728,9 +727,8 @@ impl<'a> Env<'a> {
         }
     }
 
-    /// The tuple or function value `p` gives on `set`, or the value of its position where `p`
-    /// is `(index i t)`: a tuple, a tuple variable, a call of a function that gives one, or
-    /// steps that end in one.
+    /// The tuple or function value `p` gives on `set`: a tuple, a tuple variable, a call of a
+    /// function that gives one, or steps that end in one.
     pub(crate) fn tuple_value(&self, p: &Pipe, set: &Value) -> Result<Value, Error> {
         failed().map_or(Ok(()), Err)?;
         Ok(match p {
@@ -748,7 +746,6 @@ impl<'a> Env<'a> {
             Pipe::Var(Slot::Local(n, _)) => self.lex.borrow().regs.borrow().get(n).cloned().ok_or_else(|| unbound(n))?,
             Pipe::Var(Slot::Given(k)) => self.given(*k),
             Pipe::Apply(a) => self.apply_step(a, set.clone())?,
-            Pipe::Index(t, i) => position_of(self.tuple_value(t, set)?, *i)?,
             Pipe::App(Fun::Def(c), args) if let Some(k) = written_at(&c.def, args) => self.def_written(c, args, k, set)?,
             Pipe::App(Fun::Def(c), args) if c.def.inline => fed(args.cell.feed(), In::Ref(set), |x| self.def_whole(c, args, x.value()))?,
             Pipe::App(Fun::Def(c), args) => {
@@ -881,11 +878,6 @@ pub fn run(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
     scoped(|| step(p, v, env)).and_then(|out| failed().map_or(Ok(out), Err))
 }
 
-/// The deepest nesting of calls (of `def`s, function values and the functions a pass runs) a
-/// program may reach; past it the run ends with an error. Programs nest calls about as deep as
-/// the terms they rebuild (128 at most over the deep, Tigress and LLVM data).
-pub const MAX_DEPTH: u32 = 2000;
-
 /// The stack a call needs left, else it continues on a new one of `STACK_SEGMENT` bytes: more
 /// than the work between two nested calls takes (an egglog run, a pass), which ran on 1 MB
 /// stacks (a Windows main thread) before.
@@ -894,9 +886,23 @@ const STACK_SEGMENT: usize = 8 << 20;
 
 thread_local! {
     static DEPTH: Cell<u32> = const { Cell::new(0) };
+    static MAX_DEPTH: Cell<u32> = const { Cell::new(super::run::DEFAULT_MAX_DEPTH) };
 }
 
-/// `f` one call deeper, the call one of `name`; past `MAX_DEPTH` the error that ends the run.
+/// `f` with `max` the deepest nesting of calls `deeper` allows.
+pub(crate) fn with_max_depth<R>(max: u32, f: impl FnOnce() -> R) -> R {
+    struct Back(u32);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            MAX_DEPTH.with(|m| m.set(self.0));
+        }
+    }
+    let _back = Back(MAX_DEPTH.with(|m| m.replace(max)));
+    f()
+}
+
+/// `f` one call deeper, the call one of `name`; past the run's `max_depth` the error that ends
+/// the run.
 pub(crate) fn deeper<R>(name: impl FnOnce() -> String, f: impl FnOnce() -> Result<R, Error>) -> Result<R, Error> {
     struct Up;
     impl Drop for Up {
@@ -904,9 +910,10 @@ pub(crate) fn deeper<R>(name: impl FnOnce() -> String, f: impl FnOnce() -> Resul
             DEPTH.with(|d| d.set(d.get() - 1));
         }
     }
-    if DEPTH.with(|d| d.replace(d.get() + 1)) >= MAX_DEPTH {
+    let max = MAX_DEPTH.with(Cell::get);
+    if DEPTH.with(|d| d.replace(d.get() + 1)) >= max {
         DEPTH.with(|d| d.set(d.get() - 1));
-        return Err(Error(format!("recursion deeper than {MAX_DEPTH} calls in {}", name())));
+        return Err(Error(format!("recursion deeper than {max} calls in {}, the run's limit", name())));
     }
     let _up = Up;
     stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, f)
@@ -986,8 +993,6 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             Some(Ok(q)) => step(q, v, env),
             _ => Err(Error("internal error: a reading the check did not pick".into())),
         },
-        Pipe::Index(q, i) if super::ast::is_input(q) => position_of(v, *i),
-        Pipe::Index(..) => env.tuple_value(p, &v),
         Pipe::Tuple(_) => env.tuple_value(p, &v),
         Pipe::Unpack(slots, e) => {
             let vs = env.tuple(e, &v)?;
@@ -1009,7 +1014,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
                 Slot::Local(r, held) => {
                     let val = match held {
                         Holds::Value => scoped(|| step(e, v.clone(), env))?,
-                        Holds::Fn(t, _) if !t.reads_input() || matches!(**e, Pipe::Index(..)) => scoped(|| step(e, v.clone(), env))?,
+                        Holds::Fn(t, _) if !t.reads_input() => scoped(|| step(e, v.clone(), env))?,
                         Holds::Fn(..) => Value::Fn(Closure { out: cell.feed(), ..capture(e, &env.lex.borrow()) }),
                     };
                     env.lex.borrow().regs.borrow_mut().insert(r.clone(), val);
@@ -1042,14 +1047,6 @@ fn builtin_step(b: &Builtin, args: &Args, v: Value, env: &Env) -> Steps {
         None => fed(feed, In::Own(input), |x| call(b, args, x, env))?,
     };
     failed().map_or(Ok(out), Err)
-}
-
-/// Position `i` of the tuple `v`.
-fn position_of(v: Value, i: usize) -> Result<Value, Error> {
-    match v {
-        Value::Tuple(vs) if i < vs.len() => Ok(vs[i].clone()),
-        v => Err(Error(format!("internal error: position {i} of {}, which the check should have reported", kind_of(&v)))),
-    }
 }
 
 /// The position of the last parameter written in the arguments `args` of a call of `d`; a
@@ -1141,7 +1138,7 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
             }
         }
         Pipe::Seq(ps) => all(ps),
-        Pipe::Bind(_, q, _) | Pipe::Index(q, _) | Pipe::Unpack(_, q) => reads(q, names, params),
+        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads(q, names, params),
         Pipe::Tuple(ps) => ps.iter().for_each(|(q, _)| reads(q, names, params)),
         Pipe::Apply(a) => match &a.head {
             Head::Call { call, .. } => reads(call, names, params),

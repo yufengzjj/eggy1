@@ -40,7 +40,7 @@ fn main() {
     if cli.stats {
         eggy1::stats::enable();
     }
-    let result = passes.execute(&[]);
+    let result = passes.execute(&eggy1::lang::Options::default());
     if result.is_ok() && eggy1::builtin_passes::skips() > 0 {
         eprintln!("time limit reached: the result is the smallest form found by then");
     }

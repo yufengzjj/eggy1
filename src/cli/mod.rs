@@ -12,8 +12,7 @@ use crate::passes::Passes;
 pub mod passes;
 
 /// Every declaration with its description by module, in each in the order of its source, the
-/// foreign types first, and the forms (`--show-builtins`); the functions `passes` defines
-/// follow, by module.
+/// foreign types first (`--show-builtins`); the functions `passes` defines follow, by module.
 pub fn listing(passes: &Passes) -> String {
     let mut out = String::from("# The foreign types and built-in functions by module, in each in the order of its source, the functions written with their full names.\n");
     for m in crate::lang::names::CORE.iter().chain(["mba"].iter()) {
@@ -37,9 +36,6 @@ pub fn listing(passes: &Passes) -> String {
 ",
             "io" => out += "# a rule: a tuple has show where the type of each position has it, written (a, b, ...)\n",
             _ => {}
-        }
-        if crate::lang::names::FORMS.contains(&(*m, "index")) {
-            out += "# a form: the position i of the tuple t, a number written out, whose type is that of the position\n(tuple.index i t)\n";
         }
         let defs: Vec<_> = passes.defs.iter().filter(|d| d.module == *m && !d.method).collect();
         if !defs.is_empty() {
@@ -163,7 +159,7 @@ pub fn run(args: &[String]) -> i32 {
     for w in warnings {
         eprintln!("warning: {w}");
     }
-    match crate::lang::run::execute(&passes, &[]) {
+    match crate::lang::run::execute(&passes, &crate::lang::Options::default()) {
         Ok(crate::lang::Ran { written: Some(v), .. }) => {
             println!("{v}");
             0

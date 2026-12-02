@@ -1,10 +1,10 @@
-# Names of modules written in full, MODULE.NAME: functions, variables and forms.
+# Names of modules written in full, MODULE.NAME: functions and variables.
 (import "mba")
 t = (parse num_type "(x ^ y) + 2*(x & y)")
-(print (term.size (list.index 0 t)) mba.keep (tuple.index 1 (1, 2)))
+(print (term.size (list.index 0 t)) mba.keep)
 t | mba.rewrite | pipe.id | list.main | io.show
 
-# expect stderr: 9 2 2
+# expect stderr: 9 2
 # expect value: (x + y)
 
 # ---
@@ -26,10 +26,11 @@ t | mba.rewrite | pipe.id | list.main | io.show
 # expect error: unexpected character '.' in pipeline
 
 # ---
-# index is a name of list and of tuple, both opened: written alone it is an error.
+# index is a name of list and of the program, both visible: written alone it is an error.
+(def (index n:num g:[term]) g)
 (parse "i64" "x") | (index 0)
 
-# expect error: index is ambiguous: list.index and tuple.index are both visible; write one of them
+# expect error: index is ambiguous: program.index and list.index are both visible; write one of them
 
 # ---
 # A module not read.
@@ -121,6 +122,6 @@ keep = 3
 
 # ---
 # A form cannot be defined again.
-(def (tuple.index) id)
+(def (case) id)
 
-# expect error: def (tuple.index): the name of a function or form
+# expect error: def (case): the name of a function or form

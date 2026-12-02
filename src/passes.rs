@@ -68,8 +68,8 @@ impl Passes {
     }
 
     /// Runs the program, its egglog rounds with its schedule (`lang::execute`).
-    pub fn execute(&self, globals: &[(&str, &str)]) -> Result<Ran, String> {
-        crate::schedule::with(&self.schedule, || crate::lang::execute(&self.compiled, globals))
+    pub fn execute(&self, options: &crate::lang::Options) -> Result<Ran, String> {
+        crate::schedule::with(&self.schedule, || crate::lang::execute(&self.compiled, options))
     }
 
 }
@@ -281,7 +281,7 @@ mod tests {
         ];
         let prepass = |spec: &str| {
             let (source, _) = crate::cli::passes::translate(spec).unwrap();
-            crate::lang::run(&format!("(import \"mba\")\n{source}(parse num_type \"x - y\") | check_limits"), &[]).err()
+            crate::lang::run(&format!("(import \"mba\")\n{source}(parse num_type \"x - y\") | check_limits"), &crate::lang::Options::default()).err()
         };
         for (name, cap) in caps {
             let msg = format!("{name} is at most {cap}");

@@ -13,7 +13,7 @@ fn passes(source: &str) -> Compiled {
 fn caller_globals_come_first() {
     crate::passes::mba_names();
     let at = |n: &str| crate::lang::vars::position(&format!("mba.{n}")).unwrap();
-    let r = execute_then(&passes("(import \"mba\")\nmba.trace = 0\nmba.num_type = \"u16\""), &[("num_type", "\"u8\""), ("restarts", "5")], || (crate::lang::vars::value(at("num_type")), get(at("restarts")))).unwrap().1;
+    let r = execute_then(&passes("(import \"mba\")\nmba.trace = 0\nmba.num_type = \"u16\""), &Options { globals: &[("num_type", "\"u8\""), ("restarts", "5")], ..Options::default() }, || (crate::lang::vars::value(at("num_type")), get(at("restarts")))).unwrap().1;
     assert!(matches!(&r, (crate::lang::Value::Str(t), INF) if &**t == "u16"),"the caller's globals come first; the program's definitions replace them");
 }
 
@@ -41,4 +41,12 @@ fn imports() {
     std::fs::remove_dir_all(&dir).unwrap();
     let twice = passes("(import \"mba\")\n(import \"mba\")");
     assert_eq!(twice, crate::passes::DEFAULT.0.compiled, "the default library is read once");
+}
+
+#[test]
+fn the_run_sets_the_recursion_limit() {
+    let p = passes("(def (down n:num) (if n (down (n - 1)) 0 n))\n(down 50)");
+    let deep = |max_depth| execute(&p, &Options { max_depth, ..Options::default() }).map(|r| r.written);
+    assert_eq!(deep(DEFAULT_MAX_DEPTH), Ok(Some("0".into())));
+    assert_eq!(deep(20).err().as_deref(), Some("recursion deeper than 20 calls in down, the run's limit"));
 }

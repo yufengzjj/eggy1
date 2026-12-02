@@ -83,20 +83,20 @@ k:([term]->[term])->[term]->[term] = (h 2)
 # Parameters of several types: a number, a function of a text, a tuple; the tuple given
 # fills the last.
 (import "mba")
-(def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 0 t)))
+(def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (a, b) = t | (print n a b))
 (def (feed f:(text->[term])->[term]) (f (parse num_type)))
 (1, 2) | (mix 5) | feed | main | show
 
-# expect stderr: 5 1
+# expect stderr: 5 1 2
 # expect value: (x + 0)
 
 # ---
 # (parse num_type) with no previous step's output is text->[term], given to mix as a written argument.
 (import "mba")
-(def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 1 t)))
+(def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (a, b) = t | (print n b a))
 (3, 4) | (mix 1 (parse num_type)) | main | show
 
-# expect stderr: 1 4
+# expect stderr: 1 4 3
 # expect value: (x + 0)
 
 # ---
@@ -125,7 +125,7 @@ k:([term]->[term])->[term]->[term] = (h 2)
 # ---
 # The previous step's output fills the last parameter, which must take it.
 (import "mba")
-(def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (print n (tuple.index 0 t)))
+(def (mix n:num h:text->[term] t:(num, num)) (h "x + 0") | (a, b) = t | (print n a b))
 (parse num_type) | (mix 1 (2, 3))
 
 # expect error: parse gives text->term here, where mix takes t:(num, num) (the program starts with no previous output)

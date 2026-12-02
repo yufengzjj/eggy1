@@ -8,7 +8,7 @@
 # expect stderr: the first: 9 9 3
 # expect stderr: [((x ^ y) + (2 * (x & y))), (x + y)] 9 9 3
 # expect stderr: 1 0 0 0 1
-# expect warning: t | main | (print (same (main t)) (same (main e)) (same (list.index 1 u)) (same (list.index 2 u)) (rewrite | main | (same (list.index 1 u)))) does not read the previous step's output, which is dropped
+# expect warning: t | main | (print (same (main t)) (same (main e)) (same (index 1 u)) (same (index 2 u)) (rewrite | main | (same (index 1 u)))) does not read the previous step's output, which is dropped
 # expect value: (Add (Xor (Var "x") (Var "y")) (Mul (Num 2) (And (Var "x") (Var "y"))))
 
 # ---
