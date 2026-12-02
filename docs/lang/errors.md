@@ -16,7 +16,7 @@
 - 外部类型的类型参数个数和登记的不同（`table has 2 type parameters, as in (table k v); found (table num)`、`term has no type parameters; found (term num)`，《[词法和语法](syntax.md)》 第 3.3 节）。
 - 名字：有歧义（几个看得见的模块都有它）、全名的模块没读入或没有这个名字、给别的模块新建名字、局部名字带 `.`、文件名不能作模块名、两个文件给出同一个模块名（《[词法和语法](syntax.md)》 第 3.2 节）。
 - 递归不检查：运行时嵌套多于 2000 层调用时报 `recursion deeper than 2000 calls in f`（《[函数定义](functions.md)》 第 6 节）。
-- 局部变量的读（值变量和函数变量，写在哪里都一样）前面必须有**一定**先执行的、绑定它的赋值（明确赋值，规则只按结构定，《[变量与作用域](variables.md)》 第 5 节）：序列里一步的绑定在它后面的各步算数（这一步是分组序列、赋值的右边、`@inline` 函数体时也是）；写在某个调用的参数里的绑定（内置函数和 `def` 一样：函数参数、`if` 的条件和分支、`best`、`union`、`first`、`retry` 的各个参数）只在那个参数自己后面的各步算数，所以 `(if c (t = id) id) | t`、`(best 1 (d = id) (d | p))`、循环体里读上一轮的绑定都报 `reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call`。`R = p` 先算右边，所以 `t = (filter (same (main t)))`、`t = t` 报错；`t = u` 是读 `u`。没绑定过、也不是任何名字的单独一个名字写在步骤位置报 `unknown pass`。每个 `def` 的函数体单独检查（它有自己的局部变量，参数算已绑定）；`@inline` 函数按写出的样子在调用处检查。函数参数读写调用处的局部变量，在调用处检查。检查通过的程序运行时读到的局部变量都已绑定。
+- 局部变量的读（值变量和函数变量，写在哪里都一样）前面必须有**一定**先执行的、绑定它的赋值（明确赋值，规则只按结构定，《[变量与作用域](variables.md)》 第 5 节）：序列里一步的绑定在它后面的各步算数（这一步是分组序列、赋值的右边、`@inline` 函数体时也是）；写在某个调用的参数里的绑定（任何调用的任何参数：内置函数和 `def`、值参数和函数参数都一样）只在那个参数自己后面的各步算数，所以 `(if c (t = id) id) | t`、`(best 1 (d = id) (d | p))`、循环体里读上一轮的绑定都报 `reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call`。`R = p` 先算右边，所以 `t = (filter (same (main t)))`、`t = t` 报错；`t = u` 是读 `u`。没绑定过、也不是任何名字的单独一个名字写在步骤位置报 `unknown pass`。每个 `def` 的函数体单独检查（它有自己的局部变量，参数算已绑定）；`@inline` 函数按写出的样子在调用处检查。函数参数读写调用处的局部变量，在调用处检查。检查通过的程序运行时读到的局部变量都已绑定。
 
 检查通过的程序求值不出错（《[求值](evaluation.md)》 第 0 节）。运行时结束一次运行的只有语言之外的失败：`assert` 不成立（错误是它的 `msg`）；递归超过 2000 层（`recursion deeper than 2000 calls in f`）；库函数自己失败（`(parse num_type "x +")` 读不了的文本）。
 
@@ -29,7 +29,7 @@
 
 - 新的局部变量名和某个全局变量只差一两个字母（3、4 个字母的名字差 1 个，更长的差 1 或 2 个；编辑距离）：`prepass_steps: variable kep is a new local variable; did you mean keep?`，和"绑定了却从不读"的警告一起给出，用来发现写错的全局变量名。
 - 函数体里没用到的参数（`parameter q is never used in the body`），每个函数都一样，没有函数体的 `def` 也是。
-- 绑定了却从不读的局部变量（`variable t is bound and never read`，也包括作所在序列最后一步的赋值）；同一层又绑定了一次、中间没读的死存储（写在 `if`（`cand`）、`first` 的后几支、`retry` 的 `b` 或循环体里的绑定不和外面的比较，所以 `t = id | (if c (t = id) id)` 这种先存默认值再覆盖的写法不算）。
+- 绑定了却从不读的局部变量（`variable t is bound and never read`，也包括作所在序列最后一步的赋值）；同一层又绑定了一次、中间没读的死存储。调用的参数只按签名算：值参数的实参算执行一次，里面的绑定和外面的比较；函数参数的实参可能不运行、也可能运行几次，里面的绑定不和外面的比较，所以 `t = id | (if c (t = id) id)` 这种先存默认值再覆盖的写法不算，`if` 的两支都绑定了 `t`、后面又绑定 `t` 也不算。
 - 同一条序列里同一个变量连赋两次，中间只有赋值，也没有读它。
 - `case` 的 `_` 一个标签也不管（`the branch _ of case covers no tag: ...`，顶层的也报）。
 - 不读上一步输出的一步（`a | t`、`a | empty`、`a | (lowbits lowbits_lims t)`、`a | (size (main t))`、`a | (t | ...)`）丢掉了前一步给出、没人读过的值：`t does not read the previous step's output, which is dropped`（《[求值](evaluation.md)》 第 2 节，那里有不警告的情况）；`@inline` 调用生成的绑定（`g#N`）也不警告。
