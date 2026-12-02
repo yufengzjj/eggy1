@@ -9,8 +9,8 @@ use super::value::{Foreign, Obj};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// How the core holds a value: a machine word (`Value::Word`), a text (`Value::Str`), a list of
-/// values (`Value::List`) or an opaque object of the host (`Value::Foreign`).
+/// How the core holds a value: a machine word (`Value::Word`), a text (`Value::Str`), a sequence of
+/// values (`Value::Seq`) or an opaque object of the host (`Value::Obj`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Carrier {
     Word,
@@ -129,7 +129,7 @@ impl<T: Rep> Rep for Vec<T> {
         v.elems().iter().map(T::from_value).collect()
     }
     fn into_value(self) -> Value {
-        Value::List(self.into_iter().map(T::into_value).collect())
+        Value::Seq(self.into_iter().map(T::into_value).collect())
     }
 }
 
@@ -141,7 +141,7 @@ impl<T: Foreign + Clone> Rep for T {
     }
     #[inline]
     fn into_value(self) -> Value {
-        Value::Foreign(Obj::new(self))
+        Value::Obj(Obj::new(self))
     }
 }
 
@@ -155,7 +155,7 @@ impl<T: Foreign> RepRef for T {
     #[inline]
     fn from_ref(v: &Value) -> &T {
         match v {
-            Value::Foreign(o) => o.get::<T>(),
+            Value::Obj(o) => o.get::<T>(),
             _ => None,
         }
         .unwrap_or_else(|| unreachable!("a value of type {}, which the check gives", T::NAME))
@@ -264,7 +264,7 @@ impl Ret for Value {
 impl Ret for Vec<Value> {
     #[inline]
     fn ret(self) -> Result<Value, Error> {
-        Ok(Value::List(self))
+        Ok(Value::Seq(self))
     }
 }
 

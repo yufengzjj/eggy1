@@ -124,7 +124,7 @@ impl Compiled {
 /// `p.prepass()` on `input`, after the program `p`.
 #[cfg(test)]
 pub(crate) fn prepass_of(p: &Compiled, input: crate::lang::Value) -> Result<Vec<crate::lang::Value>, crate::lang::Error> {
-    crate::lang::run::within(p, || crate::lang::eval::run(&p.prepass(), crate::lang::Value::List(vec![input.clone()]), &crate::lang::eval::Env::new(p)).map(crate::lang::Value::into_elems))
+    crate::lang::run::within(p, || crate::lang::eval::run(&p.prepass(), crate::lang::Value::Seq(vec![input.clone()]), &crate::lang::eval::Env::new(p)).map(crate::lang::Value::into_elems))
 }
 
 #[cfg(test)]
@@ -180,7 +180,7 @@ mod tests {
             in_scope(|| {
                 bind(switch("relate"), crate::lang::Value::Word(1));
                 let env = crate::lang::eval::Env::new(&p);
-                let r = crate::lang::eval::run(&parse("(if use_relate id empty)").unwrap(), crate::lang::Value::List(vec![x()]), &env).unwrap().into_elems();
+                let r = crate::lang::eval::run(&parse("(if use_relate id empty)").unwrap(), crate::lang::Value::Seq(vec![x()]), &env).unwrap().into_elems();
                 assert_eq!(r.len(), 1, "a run inside the program keeps the bindings of its caller");
                 bind(switch("tfunc"), crate::lang::Value::Word(0));
             });
@@ -316,7 +316,7 @@ mod tests {
         let plain = Passes::default();
         crate::lang::run::within(&plain, || {
             assert_eq!(mba_var("lowbits_max_try"), 256);
-            crate::lang::eval::run(&parse("lowbits_max_try = 1 | id").unwrap(), crate::lang::Value::List(vec![t()]), &crate::lang::eval::Env::new(&plain)).unwrap();
+            crate::lang::eval::run(&parse("lowbits_max_try = 1 | id").unwrap(), crate::lang::Value::Seq(vec![t()]), &crate::lang::eval::Env::new(&plain)).unwrap();
             assert_eq!(mba_var("lowbits_max_try"), 256, "a run ends the bindings made in it");
         });
     }

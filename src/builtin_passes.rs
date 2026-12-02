@@ -45,7 +45,7 @@ fn timed_impl(sig: &'static Sig, f: crate::lang::builtins::NativeFn) -> Impl {
     let give: fn(Value) -> Value = match &sig.result {
         r if r == last => |x| x,
         r if r.opt_of() == Some(last) => Value::some,
-        r if r.elem() == Some(last) => |x| Value::List(vec![x]),
+        r if r.elem() == Some(last) => |x| Value::Seq(vec![x]),
         r => panic!("{}: a timed built-in gives its input as {r}, which it takes as {last}", sig.name),
     };
     Impl::native(move |args, vals, x, env| match past_deadline(0.0) {
@@ -318,7 +318,7 @@ fn tag(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
         }
         *o = m.with_origin(intern(name));
     }
-    Ok(Value::List(out))
+    Ok(Value::Seq(out))
 }
 
 fn origin(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
@@ -326,20 +326,20 @@ fn origin(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
     let clock = std::time::Instant::now();
     let out = run_arg(args, 1, set, env)?;
     stats::add(&format!("pre/{name}/made"), stats::since(clock));
-    Ok(Value::List(out.elems().iter().map(|c| Cand::from_ref(c).with_origin(name)).collect()))
+    Ok(Value::Seq(out.elems().iter().map(|c| Cand::from_ref(c).with_origin(name)).collect()))
 }
 
 fn regions(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     let (sub, p) = (Sub::of(&args[0], env), &args[1]);
     let set = set.into_elems();
-    let Some(first) = set.first() else { return Ok(Value::List(set)) };
+    let Some(first) = set.first() else { return Ok(Value::Seq(set)) };
     let w = with_ctx(env, Cand::from_ref(first), |c| c.narrow(c.w));
     let mut out = Vec::with_capacity(set.len());
     for c in set {
         let (mut err, mut won) = (None, None);
         let r = linear_mba::on_region(Cand::from_ref(&c).tree(), &w, &sub, || {
             DEFERRED.with(|d| d.borrow_mut().push((run_key(env), None)));
-            let rebuilt = apply_arg(p, Value::List(vec![c.clone()]), env);
+            let rebuilt = apply_arg(p, Value::Seq(vec![c.clone()]), env);
             won = DEFERRED.with(|d| d.borrow_mut().pop()).and_then(|(_, w)| w);
             match rebuilt {
                 Ok(o) => o.elems().first().map(|b| Cand::from_ref(b).tree().clone()),
@@ -357,7 +357,7 @@ fn regions(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
         }
         out.push(Cand::of(r, &c));
     }
-    Ok(Value::List(out))
+    Ok(Value::Seq(out))
 }
 
 fn again(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
@@ -368,7 +368,7 @@ fn again(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
             *m = Cand::of(r, m);
         }
     }
-    Ok(Value::List(out))
+    Ok(Value::Seq(out))
 }
 
 /// A `won` to count: the winning pass, each pass's size, the input's size.
@@ -423,7 +423,7 @@ fn best(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
     let mut out = cand::distinct(out);
     out.sort_by_cached_key(|c| Cand::from_ref(c).size());
     out.truncate(k.max(1));
-    Ok(Value::List(out))
+    Ok(Value::Seq(out))
 }
 
 fn retry(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
@@ -567,7 +567,7 @@ impl<'a> Sub<'a> {
 
     fn run_body(&self, set: Value, env: &Env) -> Steps {
         if let Body::Partial(c) = &self.body {
-            return env.run_closure(c, In::Own(set), &Ty::Any);
+            return env.run_closure(c, In::Own(set));
         }
         match &self.lex {
             None if self.feed != Feed::Whole => fed(self.feed, In::Own(set), |x| apply_arg(self.body.pipe(), x.value(), env)),
@@ -630,7 +630,7 @@ impl<'a> Sub<'a> {
         }
         let env = Env::new(self.passes);
         let input = Cand::named(t.clone(), "input", w.ty());
-        let out = env.with_state(Rc::new(w.narrow(w.w)), || scoped(|| self.run_body(Value::List(vec![input]), &env)));
+        let out = env.with_state(Rc::new(w.narrow(w.w)), || scoped(|| self.run_body(Value::Seq(vec![input]), &env)));
         Ok(out.inspect_err(fail).ok().and_then(|o| o.into_elems().into_iter().next()).map(cand::into_tree))
     }
 
@@ -771,9 +771,9 @@ pub(crate) fn with_fns<R>(names: &[&str], f: impl FnOnce(&[Sub]) -> R) -> R {
 fn polish(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     let set = set.elems();
     if set.is_empty() {
-        return Ok(Value::List(Vec::new()));
+        return Ok(Value::Seq(Vec::new()));
     }
-    Ok(Value::List(cand::kept(set.iter().map(|c| polish_one(args, c, env).unwrap_or_else(|| c.clone())).collect(), set)))
+    Ok(Value::Seq(cand::kept(set.iter().map(|c| polish_one(args, c, env).unwrap_or_else(|| c.clone())).collect(), set)))
 }
 
 /// The polish `args[0]` on `c` alone, as a run of its own (its list variables),
@@ -781,7 +781,7 @@ fn polish(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
 fn polish_one(args: &Args, c: &Value, env: &Env) -> Option<Value> {
     let f = Sub::of(&args[0], env);
     let run = Env::new(env.passes);
-    let out = scoped(|| f.run_in(Value::List(vec![c.clone()]), &run));
+    let out = scoped(|| f.run_in(Value::Seq(vec![c.clone()]), &run));
     out.inspect_err(fail).ok()?.into_elems().into_iter().next().filter(|r| Cand::from_ref(r).size() < Cand::from_ref(c).size())
 }
 
@@ -789,7 +789,7 @@ fn polish_one(args: &Args, c: &Value, env: &Env) -> Option<Value> {
 /// rebuild and the others to union with it; `egg` itself when it gives none.
 fn prepass_run(f: &Sub, egg: &str, ty: TermType) -> (String, Vec<String>) {
     let env = Env::new(f.passes);
-    let out = scoped(|| f.run_in(Value::List(vec![Cand::new(egg, "input", ty)]), &env)).and_then(|out| failed().map_or(Ok(out), Err));
+    let out = scoped(|| f.run_in(Value::Seq(vec![Cand::new(egg, "input", ty)]), &env)).and_then(|out| failed().map_or(Ok(out), Err));
     let mut out = out.inspect_err(fail).map(Value::into_elems).unwrap_or_default().into_iter().map(|c| Cand::from_ref(&c).term().to_string());
     (out.next().unwrap_or_else(|| egg.to_string()), out.collect())
 }
@@ -839,7 +839,7 @@ fn pre_done(trace: bool, input: &[Value], set: &[Value]) -> Vec<Value> {
 fn prepass(args: &Args, main: &Value, env: &Env) -> Steps {
     let ty = Cand::from_ref(main).ty;
     let (alt, other) = prepass_run(&Sub::of(&args[0], env), Cand::from_ref(main).term(), ty);
-    Ok(Value::List(cand::kept(std::iter::once(alt).chain(other).map(|e| Cand::new(&e, intern(&pre(&e)), ty)).collect(), std::slice::from_ref(main))))
+    Ok(Value::Seq(cand::kept(std::iter::once(alt).chain(other).map(|e| Cand::new(&e, intern(&pre(&e)), ty)).collect(), std::slice::from_ref(main))))
 }
 
 fn take_minimal(lim: &MinimalLims, set: &[Value]) -> Vec<Value> {

@@ -12,7 +12,7 @@ const T32: cand::TermType = cand::TermType { bits: 32, signed: None };
 
 /// `p` on the list `set`.
 fn run_on(p: &Pipe, set: Vec<Value>, env: &Env) -> Result<Vec<Value>, crate::lang::Error> {
-    apply_arg(p, Value::List(set), env).map(Value::into_elems)
+    apply_arg(p, Value::Seq(set), env).map(Value::into_elems)
 }
 
 /// `s` parsed with the names `mba.pipe` defines, as a pipeline on one term.
@@ -133,7 +133,7 @@ fn restarts_less_one_counts_the_later_rounds() {
     let count = &args[0];
     let rounds = |m: usize| {
         let cli = crate::Cli { max_restarts: m, ..Default::default() };
-        crate::lang::run::within(&crate::cli::parse(&cli, None).unwrap().0, || env.word(count, &Value::List(vec![input()])).unwrap())
+        crate::lang::run::within(&crate::cli::parse(&cli, None).unwrap().0, || env.word(count, &Value::Seq(vec![input()])).unwrap())
     };
     for m in [0, 1, 2, 5] {
         assert_eq!(rounds(m), (m.max(1) - 1) as u64, "-m {m}: the later rounds, as when restarts read as -m less 1");

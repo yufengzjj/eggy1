@@ -168,8 +168,6 @@ impl Elem {
 /// A parameter or result type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
-    /// A value only formatted (`print`): any value.
-    Any,
     /// A value of a type a library registers (`term`), with its type arguments
     /// (`(table term num)`), as many as its parameters; `[X]` is the `@brackets` one.
     Foreign(Elem, Arc<[Ty]>),
@@ -305,8 +303,7 @@ impl Ty {
         matches!(self, Ty::Fn(..))
     }
 
-    /// Whether a value of this type is one a step gives or takes: no function, `any` or
-    /// nothing.
+    /// Whether a value of this type is one a step gives or takes: no function or nothing.
     pub(crate) fn is_value(&self) -> bool {
         matches!(self, Ty::Foreign(..) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
     }
@@ -314,7 +311,7 @@ impl Ty {
     /// Whether this is a function value's type: its parameters and its result values, the
     /// result maybe a function value itself.
     pub fn is_function(&self) -> bool {
-        let value = |t: &Ty| !matches!(t, Ty::Any | Ty::Nothing | Ty::Returned(_));
+        let value = |t: &Ty| !matches!(t, Ty::Nothing | Ty::Returned(_));
         match self {
             Ty::Fn(a, b) => value(a) && (value(b) || matches!(&**b, Ty::Returned(f) if f.is_function())),
             _ => false,
@@ -335,9 +332,9 @@ impl Ty {
     }
 
     /// Whether a value of this type is one an argument of a value parameter gives: no
-    /// function, `any` or nothing.
+    /// function or nothing.
     pub(crate) fn is_argument(&self) -> bool {
-        !matches!(self, Ty::Fn(..) | Ty::Any | Ty::Nothing | Ty::Returned(_))
+        !matches!(self, Ty::Fn(..) | Ty::Nothing | Ty::Returned(_))
     }
 
     /// The parameter types of a function type, in order, and its result: `A->B->C` takes `A`
@@ -557,7 +554,6 @@ impl Ty {
             },
             Ty::RecVar(k) => format!("^{k}"),
             Ty::Var(k) => name(*k, names),
-            Ty::Any => "any".into(),
         }
     }
 }

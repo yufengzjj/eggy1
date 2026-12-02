@@ -486,7 +486,7 @@ impl<'a> Elab<'a> {
 
     /// The function `f` (signature `s`) written alone with every parameter left: its function
     /// value, the previous step's output filling the last where the step has one; `None` where a
-    /// parameter cannot be left (`any`, or one written any number of times).
+    /// parameter cannot be left (one written any number of times).
     fn bare_partial(&mut self, f: &str, s: &Sig, builtin: bool) -> Result<Option<Pipe>, String> {
         let mut args = Vec::new();
         for p in &s.params {
@@ -1275,7 +1275,7 @@ impl<'a> Elab<'a> {
                 _ if each == Some(i) => {
                     let mut xs = Vec::new();
                     while !c.at_close() {
-                        xs.push(self.any_arg(c)?);
+                        xs.push(self.each_arg(c)?);
                     }
                     Arg::Pipes(xs)
                 }
@@ -1409,11 +1409,11 @@ impl<'a> Elab<'a> {
         }
         Ok(Pipe::Choice(Arc::new(Choice { on, readings: out, picked: super::ast::Cell::new() })))
     }
-    /// An argument of type `any`: a string literal, a value's name, a function value, or an
-    /// expression. A function written alone that lacks at most its input is
+    /// An argument of a type of its own (`Sig::each`): a string literal, a value's name, a
+    /// function value, or an expression. A function written alone that lacks at most its input is
     /// applied where it can be (the step has an input, or the function takes none), else it is
     /// a function value.
-    fn any_arg(&mut self, c: &mut Items) -> Result<Pipe, String> {
+    fn each_arg(&mut self, c: &mut Items) -> Result<Pipe, String> {
         let Some(x) = c.next() else { return Err(format!("expected an expression, found {}", self.tok(c.end))) };
         // A macro that takes arguments is a function value alone, with or without an input.
         if !self.input || x.name().is_some_and(|n| self.param(n).is_none() && self.defs.get(n).is_some_and(|d| !d.run && !d.params.is_empty()) && !self.lacks_last(n)) {

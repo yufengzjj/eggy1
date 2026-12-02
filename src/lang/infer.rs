@@ -385,7 +385,7 @@ impl<'a> Infer<'a> {
     }
 
     fn bind(&mut self, k: u32, t: Ty) -> bool {
-        if matches!(t, Ty::Nothing | Ty::Any) || self.occurs(k, &t) || t.has_free_rec() {
+        if matches!(t, Ty::Nothing) || self.occurs(k, &t) || t.has_free_rec() {
             return false;
         }
         self.vars[k as usize] = Some(t);
@@ -406,7 +406,6 @@ impl<'a> Infer<'a> {
                 (Some(x), Some(y)) => self.unify(x, y),
                 _ => true,
             }),
-            (Ty::Any, _) | (_, Ty::Any) => true,
             (x, y) => x == y,
         }
     }
@@ -468,7 +467,6 @@ impl<'a> Infer<'a> {
         }
         let input = rule == Rule::Last;
         match (&gt, outer(&gt), outer(p)) {
-            (Ty::Any, ..) => Outcome::Fed(Feed::Whole, r.clone()),
             (Ty::Var(_), ..) => Outcome::Wait,
             (_, Some((m, _)), Some((n, _))) if m == n => self.whole(g, p, r),
             (_, Some((m, e)), Some((n, x))) if m.converts(n) => {

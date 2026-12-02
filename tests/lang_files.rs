@@ -73,9 +73,9 @@ fn shown(v: &Value, t: Option<&Ty>) -> String {
         (Value::Word(u64::MAX), _) => "inf".into(),
         (Value::Word(n), _) => n.to_string(),
         (Value::Str(t), _) => t.to_string(),
-        (Value::List(g), t) => format!("[{}]", g.iter().map(|x| shown(x, t.and_then(Ty::elem))).collect::<Vec<_>>().join(", ")),
+        (Value::Seq(g), t) => format!("[{}]", g.iter().map(|x| shown(x, t.and_then(Ty::elem))).collect::<Vec<_>>().join(", ")),
         (Value::Fn(_), _) => "function".into(),
-        (Value::Foreign(o), _) => o.get::<eggy1::cand::Cand>().map_or_else(|| o.show(), |c| c.term().to_string()),
+        (Value::Obj(o), _) => o.get::<eggy1::cand::Cand>().map_or_else(|| o.show(), |c| c.term().to_string()),
         (Value::Tuple(vs), t) => {
             let ts = t.and_then(Ty::positions);
             format!("({})", vs.iter().enumerate().map(|(i, x)| shown(x, ts.and_then(|ts| ts.get(i)))).collect::<Vec<_>>().join(", "))

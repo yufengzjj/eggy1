@@ -533,7 +533,7 @@ fn src(t: &Arc<Trait>, ty: &Ty, wheres: &Wheres, who: &str) -> Result<DictSrc, S
         Ty::Tuple(ts) if t.core.is_some() => (None, ts.iter().map(|u| src(t, u, wheres, who)).collect::<Result<Vec<_>, _>>()?),
         _ => {
             let (imp, args) = find_for(t, ty, who)?;
-            let subs = imp.context().iter().map(|(j, s)| src(s, &args[*j as usize], wheres, who)).collect::<Result<Vec<_>, _>>()?;
+            let subs = imp.context().iter().map(|(j, s)| src(s, letter(&args, *j, s, who)?, wheres, who)).collect::<Result<Vec<_>, _>>()?;
             (Some(imp), subs)
         }
     };
@@ -565,7 +565,12 @@ fn need(t: &Arc<Trait>, ty: &Ty, set: &mut Wheres, who: &str) -> Result<(), Stri
         return ts.iter().try_for_each(|u| need(t, u, set, who));
     }
     let (imp, args) = find_for(t, ty, who)?;
-    imp.context().iter().try_for_each(|(j, s)| need(s, &args[*j as usize], set, who))
+    imp.context().iter().try_for_each(|(j, s)| need(s, letter(&args, *j, s, who)?, set, who))
+}
+
+/// The type the letter `j` of an implementation stands for (`find`), which needs `t`.
+fn letter<'t>(args: &'t [Option<Ty>], j: u32, t: &Trait, who: &str) -> Result<&'t Ty, String> {
+    args[j as usize].as_ref().ok_or_else(|| ambiguous(t, who))
 }
 
 fn ambiguous(t: &Trait, who: &str) -> String {
@@ -574,7 +579,7 @@ fn ambiguous(t: &Trait, who: &str) -> String {
 
 /// The implementation of `t` for `ty` and the types its letters stand for there; the error
 /// where there is none.
-fn find_for(t: &Arc<Trait>, ty: &Ty, who: &str) -> Result<(Arc<ImplDef>, Vec<Ty>), String> {
+fn find_for(t: &Arc<Trait>, ty: &Ty, who: &str) -> Result<(Arc<ImplDef>, Vec<Option<Ty>>), String> {
     if let Some(f) = find(t, ty) {
         return Ok(f);
     }
@@ -589,12 +594,12 @@ fn find_for(t: &Arc<Trait>, ty: &Ty, who: &str) -> Result<(Arc<ImplDef>, Vec<Ty>
 }
 
 /// The implementation of `t` for `ty` among those of the modules read, and the types its
-/// letters stand for.
-pub(crate) fn find(t: &Arc<Trait>, ty: &Ty) -> Option<(Arc<ImplDef>, Vec<Ty>)> {
+/// letters stand for; `None` for a letter no part of `ty` fixes.
+pub(crate) fn find(t: &Arc<Trait>, ty: &Ty) -> Option<(Arc<ImplDef>, Vec<Option<Ty>>)> {
     super::names::with(|s| {
         s.impls.iter().filter(|i| *i.tr == **t).find_map(|i| {
             let mut got = vec![None; i.letters.len()];
-            matches(&i.head, ty, &mut got).then(|| (i.clone(), got.into_iter().map(|g| g.unwrap_or(Ty::Any)).collect()))
+            matches(&i.head, ty, &mut got).then(|| (i.clone(), got))
         })
     })
 }

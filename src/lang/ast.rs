@@ -35,9 +35,9 @@ pub enum Pipe {
     /// The cell holds how the value bound is made the one the variable holds (`Feed::Whole`,
     /// `Feed::WholePure`); for a function variable, how its result is made the one its type gives.
     Bind(Slot, std::sync::Arc<Pipe>, Cell),
-    /// A function, built-in or `def`, written alone where it is not applied: in an `any`
-    /// argument (`print`) where it lacks other arguments or the step has no input, or a
-    /// function without a result with no input.
+    /// A function, built-in or `def`, written alone where it is not applied: in an argument
+    /// of a type of its own (`Sig::each`, `print`) where it lacks other arguments or the step
+    /// has no input, or a function without a result with no input.
     FnValue(std::sync::Arc<Pipe>),
     /// A tuple `(a, b, ...)`: each position and its type, evaluated on the input.
     Tuple(std::sync::Arc<[(Pipe, Ty)]>),
@@ -287,11 +287,6 @@ impl Parts {
     /// The value handed on as it is or as the pure of the sum.
     pub fn whole(self) -> bool {
         self.split == Split::None && self.hand == Hand::AsIs
-    }
-
-    /// No seq taken apart or made.
-    pub fn no_seq(self) -> bool {
-        matches!(self.split, Split::None | Split::Sum) && self.hand == Hand::AsIs
     }
 }
 

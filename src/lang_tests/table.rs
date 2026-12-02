@@ -46,7 +46,7 @@ fn place(eq: &Dict, k: &Value, t: &Table, env: &Env) -> Result<Option<usize>, Er
 
 fn table(v: &Value) -> &Table {
     match v {
-        Value::Foreign(o) => o.get::<Table>().expect("a table"),
+        Value::Obj(o) => o.get::<Table>().expect("a table"),
         _ => unreachable!("a table"),
     }
 }
@@ -69,7 +69,7 @@ pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
                 Some(i) => out[i].1 = vs[1].clone(),
                 None => out.push((vs[0].clone(), vs[1].clone())),
             }
-            Ok(Value::Foreign(crate::lang::value::Obj::new(Table(Rc::new(out)))))
+            Ok(Value::Obj(crate::lang::value::Obj::new(Table(Rc::new(out)))))
         }),
         "get" => Impl::native(|_, vs, t, env| {
             let t = table(t.get());
@@ -98,7 +98,7 @@ pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
         "(weighted (table k v)).weight" => Impl::native(|_, _, t, env| {
             let key = env.where_dicts()[0].clone();
             let t = t.get();
-            let Value::Foreign(o) = t else { unreachable!("a table") };
+            let Value::Obj(o) = t else { unreachable!("a table") };
             let mut sum = 0;
             for (k, _) in o.get::<Table>().expect("a table").0.iter() {
                 if let Value::Word(n) = key.call(0, Vec::new(), k.clone(), env)? {

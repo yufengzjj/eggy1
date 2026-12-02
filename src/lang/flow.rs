@@ -227,7 +227,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
                 return Ok(cx.unfilled(n, t));
             }
             match t {
-                Ty::Fn(a, r) if t.reads_input() => cx.junction(Rule::Last, input, a, r, At::Feed(*cell), Parts::no_seq, None, move |cx, _, g, a| Some(format!("{n} takes {a}; here it gets {}", what(cx, g)))),
+                Ty::Fn(a, r) if t.reads_input() => cx.junction(Rule::Last, input, a, r, At::Feed(*cell), Parts::any, None, move |cx, _, g, a| Some(format!("{n} takes {a}; here it gets {}", what(cx, g)))),
                 t => Ok(t.clone()),
             }
         }
@@ -757,18 +757,29 @@ fn call_args<'a>(cx: &mut Infer<'a>, inst: &Inst, callee: Callee<'a>, args: &'a 
     let each = sig.each().map(|_| sig.params.len() - 1);
     for (i, a) in args.iter().enumerate() {
         let Some(p) = sig.params.get(i).or_else(|| sig.params.last().filter(|p| p.rep == Rep::Many)) else { continue };
-        let decl = if each.is_some_and(|e| i >= e) { Ty::Any } else { inst.ty(&p.ty).into_owned() };
+        if each.is_some_and(|e| i >= e) {
+            let a = match a {
+                Pipe::Choice(c) => {
+                    c.picked.set_pick(Choice::VALUE);
+                    c.reading(Choice::VALUE)?
+                }
+                a => a,
+            };
+            each_arg(cx, a, input, callee, i, cell)?;
+            continue;
+        }
+        let decl = inst.ty(&p.ty).into_owned();
         let at = if effect { At::Nowhere } else { At::Wrap(cell, i) };
         match a {
             Pipe::Choice(c) => {
                 let input = input.clone();
                 chosen(cx, c, decl, move |cx, k, t| {
-                    one_arg(cx, &t, c.reading(k)?, &input, callee, i, at, cell)
+                    one_arg(cx, &t, c.reading(k)?, &input, callee, i, at)
                 })?;
             }
             a => {
                 let t = arg_ty(cx, &decl);
-                one_arg(cx, &t, a, input, callee, i, at, cell)?;
+                one_arg(cx, &t, a, input, callee, i, at)?;
             }
         }
     }
@@ -783,7 +794,6 @@ fn arg_ty(cx: &mut Infer, decl: &Ty) -> Ty {
             let (a, r) = param_fn(cx, decl).expect("a function type");
             Ty::func(a, r)
         }
-        (Ty::Var(_), Ty::Any) => Ty::Any,
         (Ty::Var(_), _) | (Ty::Fn(..), _) => decl.clone(),
         _ => cx.zonk(decl),
     }
@@ -822,28 +832,31 @@ fn chosen<'a>(cx: &mut Infer<'a>, c: &'a Choice, decl: Ty, run: impl FnOnce(&mut
     Ok(())
 }
 
+/// Checks the argument `a` of a call of `callee` for its parameter `i` whose arguments each
+/// have a type of their own (`Sig::each`), on the value `input` the function takes; the call
+/// `cell` passes a dictionary for its constraints for each.
+fn each_arg<'a>(cx: &mut Infer<'a>, a: &'a Pipe, input: &Ty, callee: Callee<'a>, i: usize, cell: Cell) -> Result<(), String> {
+    let g = match a {
+        Pipe::Lit(l @ Lit::Str(_)) => literal(l)?,
+        Pipe::Name(_) => input.clone(),
+        a if a.is_function_value() => step(cx, a, &Ty::Nothing)?,
+        a => value_step(cx, a, input, |cx| format!("{} takes {}", callee.name(), callee.param(cx, i)))?,
+    };
+    if let Callee::Builtin(b) = callee {
+        cx.wants_each(b.sig, &g, cell, &format!("{} writes {}", b.shown(), super::ast::stage(a)));
+    }
+    Ok(())
+}
+
 /// Checks the argument `a` of a call of `callee` for its parameter `i` of type `t`, on the
 /// value `input` the function takes; how its result is made the value its parameter takes is
-/// written at `at`. `t` is `any` for the parameter whose arguments each have a type of their
-/// own (`Sig::each`), whose constraints the call `cell` passes a dictionary for, for each.
-#[allow(clippy::too_many_arguments)]
-fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Callee<'a>, i: usize, at: At, cell: Cell) -> Result<(), String> {
+/// written at `at`.
+fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Callee<'a>, i: usize, at: At) -> Result<(), String> {
     match t {
         Ty::Fn(..) if !t.reads_input() && !matches!(a, Pipe::Var(Slot::Param(..))) => {
             let g = step(cx, a, &Ty::Nothing)?;
             if !cx.fn_runs_as(&g, t) {
                 return Err(format!("{} takes {}: {}; {} is {}", callee.name(), callee.param(cx, i), callee.sig(cx), super::ast::stage(a), cx.zonk(&g)));
-            }
-        }
-        Ty::Any => {
-            let g = match a {
-                Pipe::Lit(l @ Lit::Str(_)) => literal(l)?,
-                Pipe::Name(_) => input.clone(),
-                a if a.is_function_value() => step(cx, a, &Ty::Nothing)?,
-                a => value_step(cx, a, input, |cx| format!("{} takes {}", callee.name(), callee.param(cx, i)))?,
-            };
-            if let Callee::Builtin(b) = callee {
-                cx.wants_each(b.sig, &g, cell, &format!("{} writes {}", b.shown(), super::ast::stage(a)));
             }
         }
         Ty::Fn(w, v) if t.reads_input() => {
@@ -1318,7 +1331,7 @@ fn positions<'a>(cx: &mut Infer<'a>, ps: &'a [(Pipe, Ty)], input: &Ty) -> Result
 /// Checks the position `q` of a tuple read as `t` says, evaluated on `input`; its type.
 fn position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty, input: &Ty) -> Result<Ty, String> {
     Ok(match (t, q) {
-        (Ty::Any, Pipe::Var(Slot::Param(i, ..))) => cx.params[cx.base + *i].clone(),
+        (Ty::Var(super::elab::ELEM), Pipe::Var(Slot::Param(i, ..))) => cx.params[cx.base + *i].clone(),
         (t, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(..)))) if t.is_function() => t.clone(),
         (t, q) if t.is_function() => {
             fn_position(cx, q, t)?;
@@ -1507,9 +1520,6 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
         if d.result.is_none() && matches!((cx.resolve(&gives[k]), cx.resolve(result)), (Ty::Var(a), Ty::Var(b)) if a == b) {
             cx.unify(&gives[k], input);
         }
-        if d.result.is_none() && matches!(cx.resolve(&gives[k]), Ty::Any) {
-            *result = gives[k].clone();
-        }
         let before = d.result.is_some();
         cx.junction(Rule::Arg, &gives[k], result, result, At::Out(k), Parts::any, None, move |cx, _, g, r| match before {
             true => Some(format!("the body gives {}, where its definition before gives {}", cx.zonk(g), cx.zonk(r))),
@@ -1591,8 +1601,8 @@ fn seed(cx: &mut Infer, t: &Ty) -> Ty {
 }
 
 /// The types of the top-level local variables `locals` and of the value `input` the steps
-/// before give, after the top-level steps `tops`; after an error the check finds the value is
-/// of any type.
+/// before give, after the top-level steps `tops`; after an error the value's type is a
+/// variable.
 pub(crate) fn top_types(locals: &mut Vec<(String, Ty)>, input: &mut Ty, tops: &[super::run::Top]) {
     let cx = &mut Infer::none();
     for (n, t) in locals.iter() {
@@ -1612,7 +1622,7 @@ pub(crate) fn top_types(locals: &mut Vec<(String, Ty)>, input: &mut Ty, tops: &[
     }
     ok = ok && cx.finish().is_ok();
     *locals = cx.locals.iter().map(|(n, t)| (n.clone(), cx.zonk(t))).collect();
-    *input = if ok { cx.zonk(&t) } else { Ty::Any };
+    *input = if ok { cx.zonk(&t) } else { Ty::Var(0) };
 }
 
 /// The type the top-level definition `p` of a global variable gives it where none is recorded

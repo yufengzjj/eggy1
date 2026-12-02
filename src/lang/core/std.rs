@@ -194,7 +194,7 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("num.(eq text).==", Impl::native(|_, vs, y, _| Ok(Value::Word(vs[0].same(y.get()) as u64)))),
         ("num.(eq [a]).==", Impl::native(|_, vs, y, env| {
             let d = &env.where_dicts()[0];
-            let (Value::List(a), Value::List(b)) = (&vs[0], y.get()) else { return Ok(Value::Word(0)) };
+            let (Value::Seq(a), Value::Seq(b)) = (&vs[0], y.get()) else { return Ok(Value::Word(0)) };
             if a.len() != b.len() {
                 return Ok(Value::Word(0));
             }
@@ -248,12 +248,12 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
             (Some(r), Some(x)) => env.where_dicts()[0].eq(env, r, x)?,
             _ => false,
         } as u64)))),
-        ("list.filter", Impl::owned(|a, _, l, env| Ok(Value::List(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
+        ("list.filter", Impl::owned(|a, _, l, env| Ok(Value::Seq(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
         ("list.empty", Impl::of(Vec::<Value>::new)),
         ("list.distinct", Impl::owned(|_, _, l, env| {
             let d = &env.where_dicts()[0];
             if d.structural() {
-                return Ok(Value::List(distinct(l.into_elems())));
+                return Ok(Value::Seq(distinct(l.into_elems())));
             }
             let mut out: Vec<Value> = Vec::new();
             for c in l.into_elems() {
@@ -268,7 +268,7 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
                     out.push(c);
                 }
             }
-            Ok(Value::List(out))
+            Ok(Value::Seq(out))
         })),
         ("list.any", Impl::native(|a, _, l, env| Ok(Value::Word(l.get().elems().iter().any(|x| env.holds(&a[0], x)) as u64)))),
         ("list.all", Impl::native(|a, _, l, env| Ok(Value::Word((!l.get().elems().is_empty() && l.get().elems().iter().all(|x| env.holds(&a[0], x))) as u64)))),
@@ -281,16 +281,16 @@ fn union(ps: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     let mut out = Vec::new();
     for i in 0..ps.len() {
         match run_arg(ps, i, set.clone(), env)? {
-            Value::List(l) => out.extend(l),
+            Value::Seq(l) => out.extend(l),
             v => unreachable!("a pipeline of union gives a list, not {}", shown(&v)),
         }
     }
-    Ok(Value::List(out))
+    Ok(Value::Seq(out))
 }
 
 fn first(ps: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     if ps.is_empty() {
-        return Ok(Value::List(Vec::new()));
+        return Ok(Value::Seq(Vec::new()));
     }
     let d = env.where_dicts()[0].clone();
     for i in 0..ps.len() {

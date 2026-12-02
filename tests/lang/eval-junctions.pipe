@@ -128,3 +128,17 @@ t | main | (best (else 1 size) id)
 
 # expect stderr: (x + y) [(x + y)] [(x + y)]
 # expect value: [(Add (Var "x") (Var "y"))]
+
+# ---
+# A function variable written alone where a function is taken meets the value that function is
+# given at a junction as a function parameter does: made a list, mapped over a list, called
+# on the value of an X?.
+(def (on_term p:term->[num] t:term) t | p)
+(def (on_list p:[term]->[num] g:[term]) g | p)
+(def (on_opt p:term?->num? t:term?) t | p)
+whole:[term]->[num] = size
+each:term->num = size
+t = (parse "u8" "x + 1")
+(print (t | (on_term whole)) (t | (union id (parse "u8" "y")) | (on_list each)) (t | main | (on_opt each)))
+
+# expect stderr: [3] [3, 1] 3

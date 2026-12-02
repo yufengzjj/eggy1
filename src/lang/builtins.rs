@@ -120,10 +120,10 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
         return Ok(sig(params, None, result));
     }
     let input = params.pop().unwrap();
-    if input.rep != Rep::One || matches!(input.ty, Ty::Fn(..) | Ty::Any) {
+    if input.rep != Rep::One || matches!(input.ty, Ty::Fn(..)) {
         return Err(format!("{name}: the last parameter {input} is a value, written once"));
     }
-    if matches!(result, Ty::Any | Ty::Returned(_)) {
+    if matches!(result, Ty::Returned(_)) {
         return Err(format!("{name}: a function gives a value"));
     }
     for p in &params {
@@ -278,7 +278,8 @@ pub struct Builtin {
     /// (`(size (main r))`, `(list.index i r)`).
     last_at: Option<usize>,
     /// The arguments a call evaluates before running it, by position (`Sig::param`): those of
-    /// its value parameters, not of function parameters or `any` ones, which `print` formats.
+    /// its value parameters, not of function parameters or of one whose arguments each have a
+    /// type of their own (`Sig::each`), which `print` formats.
     values: u32,
     /// What `constant` gives, once computed.
     folded: std::sync::OnceLock<Option<Lit>>,
@@ -453,8 +454,8 @@ pub(crate) fn word_of(v: &Value) -> u64 {
 pub(crate) fn shown(v: &Value) -> String {
     match v {
         Value::Word(n) => n.to_string(),
-        Value::List(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
-        Value::Foreign(o) => o.show(),
+        Value::Seq(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
+        Value::Obj(o) => o.show(),
         Value::Nothing => unreachable!("no value is shown"),
         Value::Str(t) => t.to_string(),
         Value::Fn(_) => unreachable!("a function value has no show"),
