@@ -24,20 +24,8 @@ pub(crate) const SOURCES: [(&str, &str); 6] = [
     ("time", include_str!("time.pipe")),
 ];
 
-/// The modules every program opens: the language's, the forms' `tuple` and the one the host
-/// registers for its element type.
-pub const OPENED: [&str; 8] = ["opt", "list", "pipe", "tuple", "num", "io", "time", "term"];
-
-/// Which of the language's traits the trait `name` of the module `module` is: `eq`, `ord` and
-/// `show`, which tuples have by a rule and `@derive` makes.
-pub(crate) fn core_trait(module: &str, name: &str) -> Option<super::traits::Core> {
-    match (module, name) {
-        ("num", "eq") => Some(super::traits::Core::Eq),
-        ("num", "ord") => Some(super::traits::Core::Ord),
-        ("io", "show") => Some(super::traits::Core::Show),
-        _ => None,
-    }
-}
+/// The language's modules every program opens, the forms' `tuple` among them.
+pub const OPENED: [&str; 7] = ["opt", "list", "pipe", "tuple", "num", "io", "time"];
 
 /// The `num` that `inf` gives: greater than every other, +infinity to arithmetic.
 const INF: u64 = u64::MAX;

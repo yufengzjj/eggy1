@@ -60,8 +60,8 @@ eggy1 --show-builtins
 (extern @pure (num.&& a:num b:a->num...) num)
 # 1 when a or some b is not 0; each b is evaluated only while all before are 0.
 (extern @pure (num.|| a:num b:a->num...) num)
-(trait (eq a) @pure (== x:a y:a) num)
-(trait (ord a) @pure (< x:a y:a) num)
+(trait @equality (eq a) @pure (== x:a y:a) num)
+(trait @order (ord a) @pure (< x:a y:a) num)
 (trait (arith a) @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a)
 (impl (eq num) (extern @pure (== x:num y:num) num))
 (impl (eq text) (extern @pure (== x:text y:text) num))
@@ -88,7 +88,7 @@ eggy1 --show-builtins
 (extern (io.print x:a...) where a: show)
 # Nothing when c is not 0; else the run ends with the error msg.
 (extern (io.assert c:num msg:text))
-(trait (show a) @pure (show x:a) text)
+(trait @display (show a) @pure (show x:a) text)
 (impl (show num) (extern @pure (show x:num) text))
 (impl (show text) (extern @pure (show x:text) text))
 (impl (show [a]) (extern @pure (show x:[a]) text where a: show))

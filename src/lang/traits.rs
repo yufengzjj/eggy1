@@ -18,18 +18,54 @@ pub struct Trait {
     pub methods: Vec<&'static Builtin>,
     pub item: String,
     pub seq: u64,
-    /// For the language's `eq`, `ord` and `show`: which one.
+    /// The role its attribute gives it (`Core::of`).
     pub core: Option<Core>,
 }
 
-/// The traits of the language: `num.eq`, whose method is `==`, `num.ord`, whose method is `<`,
-/// and `io.show`, by which `print` writes values. Tuples have them by a rule of the language,
-/// and `@derive` makes them for an alias.
+/// The roles a registered source gives a trait by an attribute: `@equality` (its method `==`
+/// compares, as `distinct` does), `@order` (its method `<`) and `@display` (its method writes a
+/// value for `print` and the program's value). Tuples have them by a rule of the language, and
+/// `@derive` makes them for an alias.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Core {
     Eq,
     Ord,
     Show,
+}
+
+impl Core {
+    const NAMES: [(Core, &'static str); 3] = [(Core::Eq, "equality"), (Core::Ord, "order"), (Core::Show, "display")];
+
+    /// The role the attributes `attrs` of the trait `name` give it.
+    fn of(attrs: &[String], name: &str) -> Result<Option<Core>, String> {
+        let mut out = None;
+        for a in attrs {
+            let Some((c, _)) = Core::NAMES.iter().find(|(_, n)| n == a) else {
+                let known: Vec<String> = Core::NAMES.iter().map(|(_, n)| format!("@{n}")).collect();
+                return Err(format!("unknown attribute @{a}; known: {}", known.join(" ")));
+            };
+            if let Some(o) = out.replace(*c) {
+                return Err(format!("trait {name} has one role; found @{} and @{a}", o.name()));
+            }
+        }
+        Ok(out)
+    }
+
+    fn name(self) -> &'static str {
+        Core::NAMES.iter().find(|(c, _)| *c == self).map(|(_, n)| *n).unwrap()
+    }
+
+    /// Whether `sigs` are the methods a trait of this role has: for `@equality` and `@order`
+    /// one operator on two values of its type giving the `@integers` type, for `@display` one
+    /// function of a value of its type giving the `@strings` type.
+    fn fits(self, sigs: &[Sig]) -> bool {
+        let a = Ty::Var(0);
+        match (self, sigs) {
+            (Core::Eq | Core::Ord, [s]) => s.last.is_none() && s.params.len() == 2 && s.params.iter().all(|p| p.ty == a) && s.result.is_literal(super::types::Spelling::Integers),
+            (Core::Show, [s]) => s.params.is_empty() && s.last.as_ref().is_some_and(|p| p.ty == a) && s.result.is_literal(super::types::Spelling::Strings),
+            _ => false,
+        }
+    }
 }
 
 impl Trait {
@@ -676,7 +712,10 @@ fn next_seq() -> u64 {
 /// trait made before its declarations were read (`registered_trait`).
 pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs, registered: bool) -> Result<(), String> {
     let toks = super::lexer::lex(item)?;
-    let (name, params, methods) = super::reader::trait_item(&toks)?;
+    let (attrs, name, params, methods) = super::reader::trait_item(&toks)?;
+    if !registered && let Some(a) = attrs.first() {
+        return Err(format!("trait {name}: @{a} is written only in the sources the language and the host register"));
+    }
     let own = super::names::own();
     if !super::names::is_part(&name) {
         return Err(format!("a trait is defined in its own module: write (trait ({} a) ...)", super::names::split(&name).1));
@@ -785,10 +824,16 @@ static REGISTERED: std::sync::LazyLock<Vec<Arc<Trait>>> = std::sync::LazyLock::n
         let items = super::builtins::declarations(text, "(trait").unwrap_or_else(|e| panic!("the source of {module}: {e}"));
         for (n, _, item) in items {
             let read = || -> Result<Arc<Trait>, String> {
-                let (name, params, methods) = super::reader::trait_item(&super::lexer::lex(&item)?)?;
+                let (attrs, name, params, methods) = super::reader::trait_item(&super::lexer::lex(&item)?)?;
                 let letter = letter_of(&name, &params)?;
                 let sigs = method_sigs(&name, module, letter, &methods, &item, true)?;
-                let core = super::std::core_trait(module, &name);
+                let core = Core::of(&attrs, &name)?;
+                if let Some(c) = core.filter(|c| !c.fits(&sigs)) {
+                    return Err(format!("trait {name}: @{} is on a trait whose one method is (== x:a y:a) num, (< x:a y:a) num or (show x:a) text", c.name()));
+                }
+                if let Some(t) = out.iter().find(|t: &&Arc<Trait>| t.core.is_some() && t.core == core) {
+                    return Err(format!("@{} is declared on {} and on {name}: one trait has it", core.unwrap().name(), t.name));
+                }
                 Ok(made(name, module.to_string(), letter, sigs, &item.split_whitespace().collect::<Vec<_>>().join(" "), core))
             };
             out.push(read().unwrap_or_else(|e| panic!("the source of {module}, line {n}: {e}")));
@@ -813,7 +858,7 @@ pub(crate) fn registered_named(w: &str, module: &str) -> Option<Arc<Trait>> {
 
 /// The language's trait `core`.
 pub(crate) fn core(c: Core) -> Arc<Trait> {
-    REGISTERED.iter().find(|t| t.core == Some(c)).cloned().expect("the language declares eq, ord and show")
+    REGISTERED.iter().find(|t| t.core == Some(c)).cloned().unwrap_or_else(|| panic!("no registered trait is declared @{}", c.name()))
 }
 
 /// The Rust code of the `extern` implementation of `show` for the type `t`.

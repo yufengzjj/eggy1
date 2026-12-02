@@ -181,3 +181,10 @@
 (m 4)
 
 # expect value: 5
+
+# ---
+# The role attributes of a trait are for the registered sources.
+(trait @equality (same2 a) (== x:a y:a) num)
+1
+
+# expect error: trait same2: @equality is written only in the sources the language and the host register

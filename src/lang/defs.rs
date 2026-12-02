@@ -13,7 +13,7 @@ use super::types::{Param, Rep, Sig, Ty};
 use super::vars::var_index;
 use std::sync::Arc;
 
-/// A function `(def (NAME PARAM ...) body)` defined in `--passes` or `mba.pipe`.
+/// A function `(def (NAME PARAM ...) body)` defined in a program or a library.
 #[derive(Debug, PartialEq)]
 pub struct Def {
     pub name: String,

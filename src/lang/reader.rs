@@ -62,12 +62,20 @@ pub(crate) struct MethodDecl {
     pub(crate) result: Option<String>,
 }
 
-/// The `trait` item `toks` hold, `(trait (NAME a) METHOD ...)`: its name, its parameters as
-/// written and its methods.
-pub(crate) fn trait_item(toks: &[Tok]) -> Result<(String, Vec<String>, Vec<MethodDecl>), String> {
+/// The `trait` item `toks` hold, `(trait [@ATTR] (NAME a) METHOD ...)`: its attributes, its
+/// name, its parameters as written and its methods.
+pub(crate) fn trait_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<String>, Vec<MethodDecl>), String> {
     let mut r = Reader { toks, at: 0 };
-    let bad = |r: &Reader| format!("expected (trait (NAME a) (METHOD PARAM:TYPE ...) RESULT ...), found {}", r.found());
-    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "trait") || r.next() != Some(Tok::Open) {
+    let bad = |r: &Reader| format!("expected (trait [@ATTR] (NAME a) (METHOD PARAM:TYPE ...) RESULT ...), found {}", r.found());
+    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "trait") {
+        return Err(bad(&r));
+    }
+    let mut attrs = Vec::new();
+    while r.peek() == Some(&Tok::At) {
+        r.at += 1;
+        attrs.push(r.name("an attribute after @")?);
+    }
+    if r.next() != Some(Tok::Open) {
         return Err(bad(&r));
     }
     let name = r.name("a trait name after (trait (")?;
@@ -95,7 +103,7 @@ pub(crate) fn trait_item(toks: &[Tok]) -> Result<(String, Vec<String>, Vec<Metho
     if methods.is_empty() {
         return Err(format!("trait {name} has no methods: write (trait ({name} a) (METHOD PARAM:TYPE ...) RESULT)"));
     }
-    Ok((name, params, methods))
+    Ok((attrs, name, params, methods))
 }
 
 /// The head of the `impl` item `toks` hold, `(impl (TRAIT TYPE) ...)`: the trait's name and the

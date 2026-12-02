@@ -10,7 +10,8 @@ use super::vars::{PARSED, Parsed};
 /// The module of a program the caller gives as a text, not read from a file.
 pub const PROGRAM: &str = "program";
 
-pub use super::std::OPENED as CORE;
+/// The modules every program opens: the language's and those the host opens.
+pub static CORE: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| super::std::OPENED.iter().chain(super::host::OPENED).copied().collect());
 
 /// The forms that have a name in a module, which the reader reads by their own rules:
 /// `(tuple.index i t)`, whose type is that of the position `i` written.

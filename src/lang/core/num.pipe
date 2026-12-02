@@ -22,7 +22,7 @@
 
 # Values that compare: a == b is 1 when a equals b, a != b is !(a == b). A tuple has it where
 # the type of each position has it, compared position by position.
-(trait (eq a)
+(trait @equality (eq a)
   # 1 when x equals y.
   @pure (== x:a y:a) num)
 
@@ -44,7 +44,7 @@
 # Values in an order: a < b is 1 when a comes before b; a > b is b < a, a <= b is !(b < a),
 # a >= b is !(a < b). A tuple has it where the type of each position has it, ordered by its
 # first position, then by the next where those are equal.
-(trait (ord a)
+(trait @order (ord a)
   # 1 when x comes before y.
   @pure (< x:a y:a) num)
 

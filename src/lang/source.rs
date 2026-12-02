@@ -478,16 +478,17 @@ impl Compiled {
 type Library = ((String, String, String, bool), Compiled, Defs, Vec<String>, Vec<String>, TopNames, Parsed);
 static LIBRARIES: std::sync::Mutex<Vec<Library>> = std::sync::Mutex::new(Vec::new());
 
-/// What the prelude (the language's modules `src/lang/core/` and the host's `term`) defines, which every program starts with: its
-/// variables, and the names of its functions.
+/// What the prelude (the language's modules `src/lang/core/` and the host's modules every
+/// program opens, `host::OPENED`) defines, which every program starts with: its variables, and
+/// the names of its functions.
 static PRELUDE: std::sync::LazyLock<(Compiled, Defs)> = std::sync::LazyLock::new(|| {
     let (mut passes, mut defs, mut lets) = (Compiled::default(), Defs::default(), Lets::default());
     let mut globals = Parsed::default();
     globals.space.opened = CORE.iter().map(|m| m.to_string()).collect();
     globals.space.loaded = CORE.iter().map(|m| (m.to_string(), m.to_string(), m.to_string())).collect();
-    let term = host::SOURCES.iter().filter(|(m, _)| *m == "term");
+    let opened = host::SOURCES.iter().filter(|(m, _)| host::OPENED.contains(m));
     parsing(&mut globals, || {
-        for (m, text) in CORE_SOURCES.iter().chain(term) {
+        for (m, text) in CORE_SOURCES.iter().chain(opened) {
             super::names::with_mut(|s| s.own = m.to_string());
             lets.importing.push(Importing { key: m.to_string(), dir: None, library: true, registered: true });
             passes.apply_source(text, &mut defs, &mut lets, true).unwrap_or_else(|e| panic!("the source of {m}: {e}"));

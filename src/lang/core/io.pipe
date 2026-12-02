@@ -5,7 +5,7 @@
 
 # Values that print writes: show x is the text of x. A tuple has it where the type of each
 # position has it, written (a, b, ...).
-(trait (show a)
+(trait @display (show a)
   # The text of x.
   @pure (show x:a) text)
 
