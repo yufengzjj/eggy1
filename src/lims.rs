@@ -144,7 +144,7 @@ macro_rules! lims {
 /// of its last parameter.
 pub(crate) fn constructor(sig: &'static Sig) -> Option<Impl> {
     let make = maker(&sig.name)?;
-    Some(Impl::native(move |_, vs, last, _| Ok(make(&mut vs.iter().chain([last.get()])))))
+    Some(Impl::native(move |c, last| Ok(make(&mut c.values().iter().chain([last.get()])))))
 }
 
 lims! {

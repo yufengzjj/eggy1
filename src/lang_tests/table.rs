@@ -62,27 +62,28 @@ fn keys(t: &Table) -> Vec<Value> {
 pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
     Some(match sig.name.as_str() {
         "new_table" => Impl::of(new_table),
-        "put" => Impl::native(|_, vs, t, env| {
+        "put" => Impl::native(|c, t| {
             let t = table(t.get());
             let mut out = (*t.0).clone();
-            match place(&env.where_dicts()[0], &vs[0], t, env)? {
-                Some(i) => out[i].1 = vs[1].clone(),
-                None => out.push((vs[0].clone(), vs[1].clone())),
+            match place(&c.dicts()[0], c.value(0), t, c.env())? {
+                Some(i) => out[i].1 = c.value(1).clone(),
+                None => out.push((c.value(0).clone(), c.value(1).clone())),
             }
             Ok(Value::Obj(crate::lang::value::Obj::new(Table(Rc::new(out)))))
         }),
-        "get" => Impl::native(|_, vs, t, env| {
+        "get" => Impl::native(|c, t| {
             let t = table(t.get());
-            Ok(Value::opt(place(&env.where_dicts()[0], &vs[0], t, env)?.map(|i| t.0[i].1.clone())))
+            let i = place(&c.dicts()[0], c.value(0), t, c.env())?;
+            Ok(Value::opt(i.map(|i| t.0[i].1.clone())))
         }),
-        "(show (table k v)).show" => Impl::native(|_, _, t, env| {
-            let ds = env.where_dicts();
+        "(show (table k v)).show" => Impl::native(|c, t| {
+            let (ds, env) = (c.dicts(), c.env());
             let entries = table(t.get()).0.iter().map(|(k, v)| Ok(format!("{}: {}", ds[0].show(env, k)?, ds[1].show(env, v)?))).collect::<Result<Vec<_>, Error>>()?;
             Ok(Value::Str(format!("table({})", entries.join(", ")).into()))
         }),
-        "(eq (table k v)).==" => Impl::native(|_, vs, y, env| {
-            let ds = env.where_dicts();
-            let (a, b) = (table(&vs[0]), table(y.get()));
+        "(eq (table k v)).==" => Impl::native(|c, y| {
+            let (ds, env) = (c.dicts(), c.env());
+            let (a, b) = (table(c.value(0)), table(y.get()));
             if a.0.len() != b.0.len() {
                 return Ok(Value::Word(0));
             }
@@ -95,8 +96,8 @@ pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
         }),
         "count" => Impl::of(count),
         "keys" => Impl::of(keys),
-        "(weighted (table k v)).weight" => Impl::native(|_, _, t, env| {
-            let key = env.where_dicts()[0].clone();
+        "(weighted (table k v)).weight" => Impl::native(|c, t| {
+            let (key, env) = (c.dicts()[0].clone(), c.env());
             let t = t.get();
             let Value::Obj(o) = t else { unreachable!("a table") };
             let mut sum = 0;

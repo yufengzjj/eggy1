@@ -2,7 +2,7 @@
 //! the Rust types of a carrier, and the adapters that make a plain Rust function a built-in
 //! (`Impl::of`, `Impl::of_env`), reading each argument as the type of its parameter.
 
-use super::builtins::Impl;
+use super::builtins::{Impl, Typed};
 use super::error::Error;
 use super::eval::{Env, Value};
 use super::value::{Foreign, Obj};
@@ -305,32 +305,43 @@ pub(crate) trait NativeEnv<M> {
 
 macro_rules! natives {
     ($($a:ident)* ; $($last:ident)?) => {
-        impl<F, $($a: Arg + 'static,)* $($last: Arg + 'static,)? R: Ret + 'static> Native<fn($($a,)* $($last)?) -> R> for F
+        impl<F, $($a: Arg + 'static,)* $($last: Arg + 'static,)? R: Ret + 'static>
+            Native<fn($($a,)* $($last)?) -> R> for F
         where
-            F: Fn($($a,)* $($last)?) -> R + for<'x> Fn($($a::Of<'x>,)* $($last::Of<'x>)?) -> R + Send + Sync + 'static,
+            F: Fn($($a,)* $($last)?) -> R
+                + for<'x> Fn($($a::Of<'x>,)* $($last::Of<'x>)?) -> R
+                + Copy + Send + Sync + 'static,
         {
             #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
             fn native(self) -> Impl {
-                Impl::native(move |_, vs, last, _| {
+                let typed = Typed {
+                    f: Arc::new(self),
+                    path: std::any::type_name::<F>(),
+                    sig: std::any::type_name::<fn($($a,)* $($last)?) -> R>(),
+                };
+                Impl::typed(move |c, last| {
                     let mut k = 0;
-                    $(let $a = $a::arg(&vs[k]);
+                    $(let $a = c.arg::<$a>(k);
                     k += 1;)*
                     self($($a,)* $($last::arg(last.get()))?).ret()
-                })
+                }, typed)
             }
         }
 
-        impl<F, $($a: Arg + 'static,)* $($last: Arg + 'static,)? R: Ret + 'static> NativeEnv<fn($($a,)* $($last)?) -> R> for F
+        impl<F, $($a: Arg + 'static,)* $($last: Arg + 'static,)? R: Ret + 'static>
+            NativeEnv<fn($($a,)* $($last)?) -> R> for F
         where
-            F: for<'e, 'p> Fn(&'e Env<'p>, $($a,)* $($last)?) -> R + for<'x, 'e, 'p> Fn(&'e Env<'p>, $($a::Of<'x>,)* $($last::Of<'x>)?) -> R + Send + Sync + 'static,
+            F: for<'e, 'p> Fn(&'e Env<'p>, $($a,)* $($last)?) -> R
+                + for<'x, 'e, 'p> Fn(&'e Env<'p>, $($a::Of<'x>,)* $($last::Of<'x>)?) -> R
+                + Send + Sync + 'static,
         {
             #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
             fn native(self) -> Impl {
-                Impl::native(move |_, vs, last, env| {
+                Impl::native(move |c, last| {
                     let mut k = 0;
-                    $(let $a = $a::arg(&vs[k]);
+                    $(let $a = c.arg::<$a>(k);
                     k += 1;)*
-                    self(env, $($a,)* $($last::arg(last.get()))?).ret()
+                    self(c.env(), $($a,)* $($last::arg(last.get()))?).ret()
                 })
             }
         }

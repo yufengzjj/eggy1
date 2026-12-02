@@ -288,8 +288,8 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
         let some = carries.is_some();
         let key = format!("tag {t} {sig:?}");
         let ctor = super::builtins::made(key, sig, || match some {
-            true => Impl::native(move |_, _, x: Last, _| Ok(Value::Sum(id, Some(Rc::new(x.value()))))),
-            false => Impl::native(move |_, _, _, _| Ok(Value::Sum(id, None))),
+            true => Impl::native(move |_, x: Last| Ok(Value::Sum(id, Some(Rc::new(x.value()))))),
+            false => Impl::native(move |_, _| Ok(Value::Sum(id, None))),
         }, true);
         derived.push((id, carries.clone()));
         tags.push(TagDef { name: t.clone(), carries, ctor });

@@ -1,0 +1,95 @@
+//! What a native function is given besides its last parameter: the call's arguments, the values
+//! of its value arguments and the run it is in.
+
+use super::ast::Args;
+use super::error::Error;
+use super::eval::{Env, Value, run_arg};
+use super::rep::Arg;
+use super::traits::{Dict, WhereDicts};
+use std::any::Any;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// A call of a native function, made on the stack for each call.
+pub(crate) struct Call<'c> {
+    args: &'c Args,
+    values: &'c [Value],
+    env: &'c Env<'c>,
+}
+
+impl<'c> Call<'c> {
+    #[inline]
+    pub(crate) fn new(args: &'c Args, values: &'c [Value], env: &'c Env<'c>) -> Call<'c> {
+        Call { args, values, env }
+    }
+
+    /// The arguments as written, function arguments among them.
+    #[inline]
+    pub(crate) fn args(&self) -> &'c Args {
+        self.args
+    }
+
+    /// The values of the value arguments, `Value::Nothing` in the places of the others.
+    #[inline]
+    pub(crate) fn values(&self) -> &'c [Value] {
+        self.values
+    }
+
+    /// The value of the value argument `i`.
+    #[inline]
+    pub(crate) fn value(&self, i: usize) -> &'c Value {
+        &self.values[i]
+    }
+
+    /// The value argument `i` read as the type of its parameter.
+    #[inline]
+    pub(crate) fn arg<A: Arg>(&self, i: usize) -> A::Of<'c> {
+        A::arg(&self.values[i])
+    }
+
+    #[inline]
+    pub(crate) fn env(&self) -> &'c Env<'c> {
+        self.env
+    }
+
+    /// The function argument `i` applied to `v`, its result made the value its parameter takes.
+    #[inline]
+    pub(crate) fn run(&self, i: usize, v: Value) -> Result<Value, Error> {
+        run_arg(self.args, i, v, self.env)
+    }
+
+    /// Whether the condition argument `i` is not 0 for `v`.
+    #[inline]
+    pub(crate) fn holds(&self, i: usize, v: &Value) -> bool {
+        self.env.holds(&self.args[i], v)
+    }
+
+    /// The innermost state of type `T` (`Env::with_state`).
+    #[inline]
+    pub(crate) fn state<T: Any>(&self) -> Option<Rc<T>> {
+        self.env.state::<T>()
+    }
+
+    /// `f` with `v` as the innermost state of its type, for this run and the runs it starts.
+    #[inline]
+    pub(crate) fn with_state<T: Any, R>(&self, v: Rc<T>, f: impl FnOnce() -> R) -> R {
+        self.env.with_state(v, f)
+    }
+
+    /// The dictionaries of the constraints of the function called, in the order of its
+    /// declaration's `where`.
+    pub(crate) fn dicts(&self) -> Arc<[Dict]> {
+        self.env.state::<WhereDicts>().map_or_else(|| Arc::from([]), |w| w.0.clone())
+    }
+
+    /// A number that tells the run the call is in from the other runs under way.
+    #[inline]
+    pub(crate) fn run_id(&self) -> usize {
+        self.env as *const Env as usize
+    }
+
+    /// The error a nested run of the run under way recorded and could not return.
+    pub(crate) fn failed(&self) -> Option<Error> {
+        super::eval::failed()
+    }
+}

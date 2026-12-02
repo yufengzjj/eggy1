@@ -7,9 +7,12 @@ use crate::{linear_mba, minimal, stats};
 use crate::cand::{self, Cand, TermType, intern};
 use crate::eval::{Op, Term, parse, show, size};
 use crate::lang::ast::{Args, Feed, Fun, Holds, Pipe, Slot};
+use crate::lang::Error;
 use crate::lang::builtins::{BUILTINS, Builtin, Impl};
+use crate::lang::call::Call;
 use crate::lang::check::reads_beside;
-use crate::lang::eval::{Env, Last, Kept, Lex, Steps, Value, apply_arg, fail, failed, fed, reads, run_arg, scoped, with_kept_values};
+use crate::lang::eval::{Env, Last, Kept, Lex, Steps, Value, apply_arg, fail, failed, fed, reads};
+use crate::lang::eval::{scoped, with_kept_values};
 use crate::lang::flow::written_last_at;
 use crate::lang::types::{Sig, Ty};
 use crate::lang::rep::{Rep, RepRef, Ret};
@@ -48,9 +51,9 @@ fn timed_impl(sig: &'static Sig, f: crate::lang::builtins::NativeFn) -> Impl {
         r if r.elem() == Some(last) => |x| Value::Seq(vec![x]),
         r => panic!("{}: a timed built-in gives its last parameter as {r}, which it takes as {last}", sig.name),
     };
-    Impl::native(move |args, vals, x, env| match past_deadline(0.0) {
+    Impl::native(move |c, x| match past_deadline(0.0) {
         true => Ok(give(x.value())),
-        false => f(args, vals, x, env),
+        false => f.call(c, x),
     })
 }
 
@@ -65,7 +68,8 @@ fn untimed(sig: &'static Sig) -> Option<Impl> {
         return Some(imp.clone());
     }
     if name.starts_with("(show ") && name.ends_with(").show") {
-        return Some(Impl::native(|_, _, x, _| Ok(Value::Str(crate::lang::builtins::shown(x.get()).into()))));
+        let show = |_: &Call, x: Last| Ok(Value::Str(crate::lang::builtins::shown(x.get()).into()));
+        return Some(Impl::native(show));
     }
     if let Some((_, f)) = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == name) {
         let alt = sig.result.opt_of().is_some().then(|| linear_mba::ALTERNATIVES.iter().find(|(a, _)| *a == name).map_or(0, |(_, bit)| *bit));
@@ -73,11 +77,14 @@ fn untimed(sig: &'static Sig) -> Option<Impl> {
     }
     let (_, f) = linear_mba::POLISH.iter().find(|(n, _)| name.strip_prefix("polish_") == Some(n))?;
     let f = *f;
-    Some(Impl::native(move |args, vals, c, env| {
-        let subs = Subs::of(sig, args, env);
-        let fns = Fns::new(&subs, vals);
+    Some(Impl::native(move |call, c| {
+        let subs = Subs::of(sig, call.args(), call.env());
+        let fns = Fns::new(&subs, call.values());
         let c = c.get();
-        Ok(with_ctx(env, Cand::from_ref(c), |w| term_pass(fns.name(), |t, w| f(t, w, &fns), None, c, w)).unwrap_or_else(|| c.clone()))
+        let out = with_ctx(call.env(), Cand::from_ref(c), |w| {
+            term_pass(fns.name(), |t, w| f(t, w, &fns), None, c, w)
+        });
+        Ok(out.unwrap_or_else(|| c.clone()))
     }))
 }
 
@@ -86,11 +93,11 @@ fn untimed(sig: &'static Sig) -> Option<Impl> {
 /// alternative with a `used` bit takes its switch first (`linear_mba::switch`) and gives none where
 /// it is 0.
 fn pass(sig: &'static Sig, f: TermPass, alt: Option<u8>) -> Impl {
-    Impl::native(move |args, vals, c, env| {
-        let subs = Subs::of(sig, args, env);
-        let fns = Fns::new(&subs, vals);
+    Impl::native(move |call, c| {
+        let subs = Subs::of(sig, call.args(), call.env());
+        let fns = Fns::new(&subs, call.values());
         let c = c.get();
-        let out = with_ctx(env, Cand::from_ref(c), |w| match alt {
+        let out = with_ctx(call.env(), Cand::from_ref(c), |w| match alt {
             Some(bit) if bit != 0 && linear_mba::switch(bit, fns.num(0)) == 0 => None,
             _ => term_pass(fns.name(), |t, w| f(t, w, &fns), alt, c, w),
         });
@@ -114,7 +121,7 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("tag", Impl::owned(tag)),
         ("origin", Impl::owned(origin)),
         ("label", Impl::owned(label)),
-        ("prepass", Impl::native(|a, _, t, env| prepass(a, t.get(), env))),
+        ("prepass", Impl::native(|c, t| prepass(c, t.get()))),
         ("egglog", Impl::of(egglog)),
         ("take_minimal", Impl::of(take_minimal)),
         ("polish", Impl::owned(polish)),
@@ -122,13 +129,13 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("settle", Impl::owned(settle)),
         (
             "skip",
-            Impl::native(|_, _, x, _| {
+            Impl::native(|_, x| {
                 skipped();
                 Ok(x.value())
             }),
         ),
         ("parse", Impl::of(parse_text)),
-        ("(eq term).==", Impl::native(|_, vs, y, _| Ok(Value::Word(vs[0].same(y.get()) as u64)))),
+        ("(eq term).==", Impl::native(|c, y| Ok(Value::Word(c.value(0).same(y.get()) as u64)))),
         ("new_counter", Impl::of(Counter::new)),
         ("counter", Impl::of(Counter::within)),
         ("left", Impl::of(Counter::left)),
@@ -273,39 +280,41 @@ pub fn skips() -> u64 {
 }
 
 /// `p` on a context of the type of the first element; on an empty list, `p` alone.
-fn scope(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
-    let Some(ty) = set.elems().first().map(|c| Cand::from_ref(c).ty) else { return scoped(|| run_arg(args, 0, set, env)) };
+fn scope(c: &Call, set: Value) -> Result<Value, Error> {
+    let Some(ty) = set.elems().first().map(|c| Cand::from_ref(c).ty) else {
+        return scoped(|| c.run(0, set));
+    };
     let ctx = Rc::new(Ctx::of(ty));
-    let out = env.with_state(ctx.clone(), || scoped(|| run_arg(args, 0, set, env)));
-    put_used(env, take_used(env) | ctx.swap_used(0));
+    let out = c.with_state(ctx.clone(), || scoped(|| c.run(0, set)));
+    put_used(c, take_used(c) | ctx.swap_used(0));
     out
 }
 
 /// The `used` bits of the run's innermost scope set since the last call, which clears them.
-fn take_used(env: &Env) -> u8 {
-    env.state::<Ctx>().map_or(0, |c| c.swap_used(0))
+fn take_used(c: &Call) -> u8 {
+    c.state::<Ctx>().map_or(0, |w| w.swap_used(0))
 }
 
-fn put_used(env: &Env, bits: u8) {
-    if let Some(c) = env.state::<Ctx>() {
-        c.swap_used(bits);
+fn put_used(c: &Call, bits: u8) {
+    if let Some(w) = c.state::<Ctx>() {
+        w.swap_used(bits);
     }
 }
 
 /// `(p's list, the bits of clustered (1) and wide_blocks (2) whose forms a pass kept while p ran)`.
-fn used(args: &Args, _: &[Value], set: Value, env: &Env) -> Result<Value, crate::lang::Error> {
-    let outer = take_used(env);
-    let out = run_arg(args, 0, set, env);
-    let bits = take_used(env);
-    put_used(env, outer | bits);
+fn used(c: &Call, set: Value) -> Result<Value, Error> {
+    let outer = take_used(c);
+    let out = c.run(0, set);
+    let bits = take_used(c);
+    put_used(c, outer | bits);
     (out?, u64::from(bits & !GIVEN)).ret()
 }
 
-fn tag(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
-    let (name, trace) = (str::from_ref(&vs[0]), bool::from_value(&vs[1]));
+fn tag(c: &Call, set: Value) -> Result<Value, Error> {
+    let (name, trace) = (c.arg::<&str>(0), c.arg::<bool>(1));
     let clock = std::time::Instant::now();
     let before = set.elems().first().cloned();
-    let mut out = run_arg(args, 2, set, env)?.into_elems();
+    let mut out = c.run(2, set)?.into_elems();
     stats::add(&format!("{name}/run"), stats::since(clock));
     if let Some(o) = out.first_mut().filter(|m| !before.as_ref().is_some_and(|b| b.same(m))) {
         let m = Cand::from_ref(o);
@@ -322,16 +331,17 @@ fn tag(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
     Ok(Value::Seq(out))
 }
 
-fn origin(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
-    let name = intern(str::from_ref(&vs[0]));
+fn origin(c: &Call, set: Value) -> Result<Value, Error> {
+    let name = intern(c.arg::<&str>(0));
     let clock = std::time::Instant::now();
-    let out = run_arg(args, 1, set, env)?;
+    let out = c.run(1, set)?;
     stats::add(&format!("pre/{name}/made"), stats::since(clock));
     Ok(Value::Seq(out.elems().iter().map(|c| Cand::from_ref(c).with_origin(name)).collect()))
 }
 
-fn regions(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
-    let (sub, p) = (Sub::of(&args[0], env), &args[1]);
+fn regions(call: &Call, set: Value) -> Result<Value, Error> {
+    let (env, p) = (call.env(), &call.args()[1]);
+    let sub = Sub::of(&call.args()[0], env);
     let set = set.into_elems();
     let Some(first) = set.first() else { return Ok(Value::Seq(set)) };
     let w = with_ctx(env, Cand::from_ref(first), |c| c.narrow(c.w));
@@ -339,7 +349,7 @@ fn regions(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     for c in set {
         let (mut err, mut won) = (None, None);
         let r = linear_mba::on_region(Cand::from_ref(&c).tree(), &w, &sub, || {
-            DEFERRED.with(|d| d.borrow_mut().push((run_key(env), None)));
+            DEFERRED.with(|d| d.borrow_mut().push((call.run_id(), None)));
             let rebuilt = apply_arg(p, Value::Seq(vec![c.clone()]), env);
             won = DEFERRED.with(|d| d.borrow_mut().pop()).and_then(|(_, w)| w);
             match rebuilt {
@@ -361,11 +371,13 @@ fn regions(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
     Ok(Value::Seq(out))
 }
 
-fn again(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
-    let sub = Sub::of(&args[0], env);
-    let mut out = run_arg(args, 1, set.clone(), env)?.into_elems();
+fn again(c: &Call, set: Value) -> Result<Value, Error> {
+    let sub = Sub::of(&c.args()[0], c.env());
+    let mut out = c.run(1, set.clone())?.into_elems();
     if let (Some(m), Some(t)) = (out.first_mut(), set.elems().first()) {
-        if let Some(r) = with_ctx(env, Cand::from_ref(t), |w| linear_mba::again(Cand::from_ref(t).tree(), Cand::from_ref(m).tree(), w, &sub)) {
+        let (mt, tt) = (Cand::from_ref(m).tree(), Cand::from_ref(t).tree());
+        let r = with_ctx(c.env(), Cand::from_ref(t), |w| linear_mba::again(tt, mt, w, &sub));
+        if let Some(r) = r {
             *m = Cand::of(r, m);
         }
     }
@@ -377,7 +389,7 @@ type Won = (&'static str, Vec<(&'static str, usize)>, usize);
 
 /// Counts `won` for the alternative pass (`linear_mba::ALTERNATIVES`, the origin of its
 /// elements) whose element `best` keeps; inside a `regions`, leaves it for that to count.
-fn count_won(out: &[Value], set: &[Value], env: &Env) {
+fn count_won(out: &[Value], set: &[Value], run_id: usize) {
     let name = |c: &Cand| match linear_mba::ALTERNATIVES.iter().any(|(a, _)| *a == c.origin) {
         true => c.origin,
         false => "",
@@ -391,7 +403,7 @@ fn count_won(out: &[Value], set: &[Value], env: &Env) {
     let mut won = Some((winner, sizes, input.size()));
     DEFERRED.with(|d| {
         if let Some((k, w @ None)) = d.borrow_mut().last_mut()
-            && *k == run_key(env)
+            && *k == run_id
         {
             *w = won.take();
         }
@@ -402,24 +414,20 @@ fn count_won(out: &[Value], set: &[Value], env: &Env) {
 }
 
 thread_local! {
-    /// The `won` each `regions` under way leaves for itself, by the address of its run: a
+    /// The `won` each `regions` under way leaves for itself, by `Call::run_id` of its run: a
     /// `best` of that run, not of a run it starts, leaves its count there.
     static DEFERRED: std::cell::RefCell<Vec<(usize, Option<Won>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-fn run_key(env: &Env) -> usize {
-    env as *const Env as usize
-}
-
-fn best(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
-    let k = usize::from_value(&vs[0]);
+fn best(c: &Call, set: Value) -> Result<Value, Error> {
+    let k = c.arg::<usize>(0);
     let mut out = Vec::new();
-    for i in 1..args.len() {
-        let r = run_arg(args, i, set.clone(), env)?;
+    for i in 1..c.args().len() {
+        let r = c.run(i, set.clone())?;
         out.extend(r.into_elems());
     }
     if stats::on() {
-        count_won(&out, set.elems(), env);
+        count_won(&out, set.elems(), c.run_id());
     }
     let mut out = cand::distinct(out);
     out.sort_by_cached_key(|c| Cand::from_ref(c).size());
@@ -427,12 +435,12 @@ fn best(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {
     Ok(Value::Seq(out))
 }
 
-fn retry(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
-    let out = run_arg(args, 1, set.clone(), env)?;
-    if !env.holds(&args[0], &out) {
+fn retry(c: &Call, set: Value) -> Result<Value, Error> {
+    let out = c.run(1, set.clone())?;
+    if !c.holds(0, &out) {
         return Ok(out);
     }
-    let again = run_arg(args, 2, set, env)?;
+    let again = c.run(2, set)?;
     let take = match (again.elems().first(), out.elems().first()) {
         (Some(b), Some(a)) => Cand::from_ref(b).size() <= Cand::from_ref(a).size(),
         (b, _) => b.is_some(),
@@ -770,19 +778,20 @@ pub(crate) fn with_fns<R>(names: &[&str], f: impl FnOnce(&[Sub]) -> R) -> R {
 
 /// The polish `args[0]` on each element, an element given back as the one of `set` it
 /// equals (`kept`).
-fn polish(args: &Args, _: &[Value], set: Value, env: &Env) -> Steps {
+fn polish(call: &Call, set: Value) -> Result<Value, Error> {
     let set = set.elems();
     if set.is_empty() {
         return Ok(Value::Seq(Vec::new()));
     }
-    Ok(Value::Seq(cand::kept(set.iter().map(|c| polish_one(args, c, env).unwrap_or_else(|| c.clone())).collect(), set)))
+    let out = set.iter().map(|c| polish_one(call, c).unwrap_or_else(|| c.clone())).collect();
+    Ok(Value::Seq(cand::kept(out, set)))
 }
 
 /// The polish `args[0]` on `c` alone, as a run of its own (its list variables),
 /// when it makes it smaller.
-fn polish_one(args: &Args, c: &Value, env: &Env) -> Option<Value> {
-    let f = Sub::of(&args[0], env);
-    let run = Env::new(env.passes);
+fn polish_one(call: &Call, c: &Value) -> Option<Value> {
+    let f = Sub::of(&call.args()[0], call.env());
+    let run = Env::new(call.env().passes);
     let out = scoped(|| f.run_in(Value::Seq(vec![c.clone()]), &run));
     out.inspect_err(fail).ok()?.into_elems().into_iter().next().filter(|r| Cand::from_ref(r).size() < Cand::from_ref(c).size())
 }
@@ -800,11 +809,11 @@ fn pre(e: &str) -> String {
     format!("pre/{}", stats::source_of(e).unwrap_or_else(|| "unlabeled".into()))
 }
 
-fn label(_: &Args, vs: &[Value], set: Value, _: &Env) -> Steps {
+fn label(call: &Call, set: Value) -> Result<Value, Error> {
     if set.elems().is_empty() {
         return Ok(set);
     }
-    let first = vs[1].elems().first().cloned();
+    let first = call.value(1).elems().first().cloned();
     for c in set.elems().iter().map(Cand::from_ref).filter(|_| stats::on()) {
         if let Some(f) = first.as_ref().map(Cand::from_ref).filter(|f| f.origin != c.origin) {
             stats::add(&format!("pre/{}/differs", c.origin), 0.0);
@@ -812,7 +821,7 @@ fn label(_: &Args, vs: &[Value], set: Value, _: &Env) -> Steps {
         }
         stats::label(&show(c.tree()), c.origin);
     }
-    if bool::from_value(&vs[0]) {
+    if call.arg::<bool>(0) {
         let all: Vec<String> = set.elems().iter().map(Cand::from_ref).map(|c| format!("{} {}", c.origin, c.size())).collect();
         eprintln!("prepass: candidates: {}", all.join(", "));
     }
@@ -838,9 +847,10 @@ fn pre_done(trace: bool, input: &[Value], set: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn prepass(args: &Args, main: &Value, env: &Env) -> Steps {
+fn prepass(c: &Call, main: &Value) -> Result<Value, Error> {
     let ty = Cand::from_ref(main).ty;
-    let (alt, other) = prepass_run(&Sub::of(&args[0], env), Cand::from_ref(main).term(), ty);
+    let f = Sub::of(&c.args()[0], c.env());
+    let (alt, other) = prepass_run(&f, Cand::from_ref(main).term(), ty);
     Ok(Value::Seq(cand::kept(std::iter::once(alt).chain(other).map(|e| Cand::new(&e, intern(&pre(&e)), ty)).collect(), std::slice::from_ref(main))))
 }
 
@@ -864,7 +874,7 @@ fn reprint(m: &Value) -> Vec<Value> {
     cand::kept(vec![Cand::new(&crate::infix_to_egglog(&out, true), main.origin, main.ty)], std::slice::from_ref(m))
 }
 
-fn settle(_: &Args, _: &[Value], set: Value, _: &Env) -> Steps {
+fn settle(_: &Call, set: Value) -> Result<Value, Error> {
     if let Some(r) = set.elems().first().map(Cand::from_ref) {
         stats::add(&format!("final/{}", r.origin), 0.0);
         stats::settle(r.tree(), r.ty.mask());

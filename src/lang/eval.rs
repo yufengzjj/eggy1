@@ -7,6 +7,7 @@
 
 use super::ast::{Apply, Args, Each, Fast, Feed, Fun, Head, Holds, Lit, Pipe, Slot};
 use super::builtins::{Builtin, Impl};
+use super::call::Call;
 use super::error::Error;
 use super::host;
 use super::program::Compiled;
@@ -1220,9 +1221,10 @@ fn call_on(b: &Builtin, args: &Args, vals: &[Value], last: Last, env: &Env) -> R
     match &b.imp {
         Impl::Native(f) | Impl::Unstructural(f) if b.constrained => {
             let ds = env.call_dicts(args).expect("the dictionaries of a call the check wrote");
-            env.with_state(Rc::new(super::traits::WhereDicts(ds)), || f(args, vals, last, env))
+            let c = Call::new(args, vals, env);
+            env.with_state(Rc::new(super::traits::WhereDicts(ds)), || f.call(&c, last))
         }
-        Impl::Native(f) | Impl::Unstructural(f) => f(args, vals, last, env),
+        Impl::Native(f) | Impl::Unstructural(f) => f.call(&Call::new(args, vals, env), last),
         Impl::Method(m) => {
             let d = &env.call_dicts(args).expect("the dictionary of a method's call")[0];
             // A call of an operator writes every operand; a dictionary takes the last as its last

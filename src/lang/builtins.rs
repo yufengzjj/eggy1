@@ -4,8 +4,10 @@
 //! checks read the attributes of; the dispatch table `BUILTINS`, which pairs each with its
 //! implementation, the language's modules' (`std`) or the host's.
 
-use super::ast::{Args, Fun, Lit, Pipe};
-use super::eval::{Env, Last, Steps, Value};
+use super::ast::{Fun, Lit, Pipe};
+use super::call::Call;
+use super::error::Error;
+use super::eval::{Env, Last, Value};
 use super::host;
 use super::types::{Param, Rep, Sig, Ty};
 use std::sync::{Arc, LazyLock};
@@ -226,11 +228,11 @@ pub(crate) fn sample(s: &Sig) -> String {
 pub(crate) enum Impl {
     /// Declared but not implemented, which parsing a call reports.
     Missing,
-    /// The Rust code, given the call's arguments (for its function parameters), the values of
-    /// the arguments of its value parameters (`Value::None` in the places of the others) and
-    /// the value of the declared last parameter's type (`Value::None` without one), giving a value
-    /// of the declared result type; `apply` feeds it as the check decided (`ast::Feed`), on each
-    /// element of a list among others.
+    /// The Rust code, given the call (`Call`: its arguments, for its function parameters, and
+    /// the values of the arguments of its value parameters) and the value of the declared last
+    /// parameter's type (`Value::Nothing` without one), giving a value of the declared result
+    /// type; `apply` feeds it as the check decided (`ast::Feed`), on each element of a list
+    /// among others.
     Native(NativeFn),
     /// Like `Native`, for the method of a language trait (`eq`, `show`) that does not compare
     /// as `Value::same` or write as `shown` does, which a structural dictionary does instead.
@@ -245,21 +247,58 @@ pub(crate) enum Impl {
     Method(usize),
 }
 
-pub(crate) type NativeFn = Arc<dyn Fn(&Args, &[Value], Last<'_>, &Env) -> Steps + Send + Sync>;
+/// The Rust code of a built-in: the call and its last parameter to the result.
+#[derive(Clone)]
+pub(crate) struct NativeFn {
+    run: Arc<dyn Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync>,
+    typed: Option<Arc<Typed>>,
+}
+
+impl NativeFn {
+    #[inline]
+    pub(crate) fn call(&self, c: &Call, last: Last) -> Result<Value, Error> {
+        (self.run)(c, last)
+    }
+}
+
+/// The plain Rust function a built-in runs (`Impl::of`), for code that calls it without
+/// making its arguments and result values.
+pub struct Typed {
+    /// The function, of the type `path` names.
+    pub f: Arc<dyn std::any::Any + Send + Sync>,
+    /// `std::any::type_name` of the function.
+    pub path: &'static str,
+    /// `std::any::type_name` of its signature as a `fn` type.
+    pub sig: &'static str,
+}
 
 impl Impl {
-    pub(crate) fn native(f: impl Fn(&Args, &[Value], Last<'_>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
-        Impl::Native(Arc::new(f))
+    pub(crate) fn native(
+        f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
+    ) -> Impl {
+        Impl::Native(NativeFn { run: Arc::new(f), typed: None })
+    }
+
+    /// `native` for the plain Rust function `typed` that `f` runs.
+    pub(crate) fn typed(
+        f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
+        typed: Typed,
+    ) -> Impl {
+        Impl::Native(NativeFn { run: Arc::new(f), typed: Some(Arc::new(typed)) })
     }
 
     /// `native` for a method of a language trait that is not structural (`Unstructural`).
-    pub(crate) fn unstructural(f: impl Fn(&Args, &[Value], Last<'_>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
-        Impl::Unstructural(Arc::new(f))
+    pub(crate) fn unstructural(
+        f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
+    ) -> Impl {
+        Impl::Unstructural(NativeFn { run: Arc::new(f), typed: None })
     }
 
     /// `native` for code that takes the value of its last parameter owned.
-    pub(crate) fn owned(f: impl Fn(&Args, &[Value], Value, &Env) -> Steps + Send + Sync + 'static) -> Impl {
-        Impl::native(move |a, vs, i, env| f(a, vs, i.value(), env))
+    pub(crate) fn owned(
+        f: impl Fn(&Call, Value) -> Result<Value, Error> + Send + Sync + 'static,
+    ) -> Impl {
+        Impl::native(move |c, last| f(c, last.value()))
     }
 }
 
@@ -286,6 +325,13 @@ pub struct Builtin {
 }
 
 impl Builtin {
+    /// The plain Rust function it runs, where it was made from one (`Impl::of`).
+    pub fn typed(&self) -> Option<&Typed> {
+        match &self.imp {
+            Impl::Native(f) => f.typed.as_deref(),
+            _ => None,
+        }
+    }
 
     /// The name as the parse under way writes it (`names::shown`).
     pub fn shown(&self) -> String {
@@ -409,11 +455,11 @@ pub(crate) fn constant(b: &'static Builtin) -> Option<Lit> {
 }
 
 /// The native function `f` run on `x` without arguments, outside a program.
-pub(crate) fn alone(f: &NativeFn, x: Value) -> Steps {
+pub(crate) fn alone(f: &NativeFn, x: Value) -> Result<Value, Error> {
     thread_local! {
         static NONE: &'static super::program::Compiled = Box::leak(Box::default());
     }
-    NONE.with(|p| f(&super::traits::NO_ARGS, &[], Last::Own(x), &Env::new(p)))
+    NONE.with(|p| f.call(&Call::new(&super::traits::NO_ARGS, &[], &Env::new(p)), Last::Own(x)))
 }
 
 /// The text of the literal `l` in source: a string quoted; an integer as the `show` of the type

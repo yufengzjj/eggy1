@@ -264,7 +264,10 @@ impl Dict {
                 let ctx = imp.context();
                 let mine: Arc<[Dict]> = sig.wheres.iter().map(|w| self.0.subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
                 match run {
-                    Impl::Native(f) | Impl::Unstructural(f) => env.with_state(std::rc::Rc::new(WhereDicts(mine)), || f(args, vals, last, env)),
+                    Impl::Native(f) | Impl::Unstructural(f) => {
+                        let c = super::call::Call::new(args, vals, env);
+                        env.with_state(std::rc::Rc::new(WhereDicts(mine)), || f.call(&c, last))
+                    }
                     Impl::Operator(o) => Ok(o.values(&vals[0], last.get())),
                     _ => unreachable!("an extern method is native"),
                 }
@@ -377,14 +380,6 @@ impl Dict {
 
 /// The dictionaries of the constraints of the native function that runs, by its `where`.
 pub(crate) struct WhereDicts(pub(crate) Arc<[Dict]>);
-
-impl Env<'_> {
-    /// The dictionaries of the constraints of the native function that runs, in the order of
-    /// its declaration's `where`.
-    pub fn where_dicts(&self) -> Arc<[Dict]> {
-        self.state::<WhereDicts>().map_or_else(|| Arc::from([]), |w| w.0.clone())
-    }
-}
 
 /// How a call gets the dictionary of one constraint: made before the run, the run's own at a
 /// position, or an implementation of the trait (none for a tuple, by the language's rule) with
