@@ -151,7 +151,24 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 
 别的参数、运算符的操作数和函数参数的结果是带类型的值，只按第 1、2、3 条和套一层 pure 相接，不在接点上也照用：别的参数、函数参数的结果、存 `X?` 的全局变量的赋值、函数变量的结果。第 4 条（map、有值才调用）只在接点上，所以 `[E]`、`E?` 给要 `E` 的地方是检查错误：`(size main) < 3`、`(repeat (size main) p)` 报 `(size main) gives num?, where a num is needed: write (else D (size main))`。提示里的函数是值的外层的声明写的 `default`（`X?` 的是 `else`）。要的是一个 `num`，就由 `X` 有值时给出它、none 时给出 `D` 的 `(else D X)`（模块 `opt`，照 `(else d:a x:a?) a` 用，《[表达式](expressions.md)》 第 3 节）给出：`((else inf (size main)) < 3)`。
 
-`X?` 是模块 `opt` 带 `@postfix` 的别名 `(opt X)`，它的值是和类型 `<none | some: X>` 的值（《[列表、元素和管线](pipeline.md)》 第 1.1 节）。接点声明挂在结构上，结构相同的别的别名也一样，不看名字。拆开、包上、转换都由检查在运行前记下（`ast::Feed`，每种做法是上面一条用在列表或 `X?` 上的样子），核心直接拆、造这些值，不调用函数，运行时不按值决定。
+`X?` 是模块 `opt` 带 `@postfix` 的别名 `(opt X)`，它的值是和类型 `<none | some: X>` 的值（《[列表、元素和管线](pipeline.md)》 第 1.1 节）。接点声明挂在结构上，结构相同的别的别名也一样，不看名字。拆开、包上、转换都由检查在运行前记下，核心直接拆、造这些值，不调用函数，运行时不按值决定。
+
+**做法**：上面的规则用在"一个 `seq` 的声明（列表）、一个和的声明（`X?`，能转换成列表）"上，一共 15 种做法（`ast::Feed`），这是固定的词表：登记的源里至多一个载体是 `seq` 的类型、至多一个和带接点声明（《[和类型、case 和类型别名](sums.md)》 第 7 节），所以不会有别的。每种做法由三部分定（`ast::Parts`）：拆什么（不拆；列表的每个元素；和的 bind 标签带的值；先把和转换成列表再拆），拆开时每个结果怎样作成（原样，结果已是拆的那个构造子的值；作成它的 pure；转换成它），交给函数前对值做什么（原样；作成只含它的列表；把和转换成列表）；另有一个标记：交出去的每个值先作成和的 pure（"套一层 pure"）。名字照这个顺序说：
+
+| 做法 | 拆 | 每个结果 | 交出前 | 规则 |
+|---|---|---|---|---|
+| `Whole` | 不拆 | — | 原样 | 第 1 条 |
+| `SeqJoin` | 列表 | 原样（接起来） | 原样 | 第 4 条，`R` 是列表 |
+| `SeqMap` | 列表 | 作成列表的 pure（`[R]`） | 原样 | 第 4 条，其它 |
+| `SeqConv` | 列表 | 和转换成列表（去掉 none） | 原样 | 第 4 条，`R` 是 `S?` |
+| `SumJoin` | 和 | 原样（none 得 none） | 原样 | 第 4 条，`R` 是 `S?` |
+| `SumMap` | 和 | 作成和的 pure（`some`） | 原样 | 第 4 条，其它 |
+| `SumSeqJoin` | 和先转换成列表 | 原样（none 得 `[]`） | 原样 | 第 2 条在接点上、第 4 条，`R` 是列表 |
+| `ToSeq` | 不拆 | — | 只含它的列表 | 第 3 条，列表 |
+| `SumToSeq` | 不拆 | — | 和转换成列表 | 第 2 条 |
+| 上面拆列表或不拆的 6 种加 `Pure`（`WholePure`、`SeqJoinPure`、`SeqMapPure`、`SeqConvPure`、`ToSeqPure`、`SumToSeqPure`） | 同 | 同 | 交出去的每个值先作成和的 pure | 套一层 pure |
+
+拆和的做法没有 `Pure`：交出去的是和带的值，和的值本身原样交给要和的地方。有的地方只收其中几种，按部分判断：全局变量的赋值只收不拆、交出前原样的（`Whole`、`WholePure`），单独写在函数类型位置上的函数变量不收拆列表或作成列表的。
 
 `G` 的外层还不知道时（一个还没定下的参数、变量的类型），等后面的用法定下它；函数体或顶层查完还在等的接点，把所等的类型当成函数在那里要的类型，再按上面定。两个接点把同一个类型当成不同的类型是错误：`parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE`。这条只在其中一种类型能让所有这些接点都定下时报（写出类型就解决）；哪一种都不行时是用法冲突，报第一种类型下接不上的那个接点的错误：`(def (f p g) g | (filter p) | (best 1 p))` 报 `best takes p:[term]->[term]...; p gives num`，`(def (f r) r | (tag r trace id))` 报 `tag takes n:text; parameter r is [term]`。每个接点的做法在运行前定下，和写的先后无关，运行时不按值查类型。
 
@@ -195,13 +212,13 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 
 上面的规则不是新的东西，用 monad 的说法就是：每个接点在检查时按 `G` 和 `P` 的外层选一个 monad，用它的 bind 把相邻两步接起来，一条管线就是这样一串 bind 的组合（同 Kleisli 组合，只是各个接点的 monad 可以不同）。接点声明就是给一个构造子写出它的 monad：bind、pure 和到别的 monad 的转换（自然变换）；核心对每个声明用同一套规则，现在有列表（模块 `list` 声明）和 `X?`（模块 `opt` 声明）两个：
 
-| `G` | `P` | 等于 |
-|---|---|---|
-| 外层相同或 `P` 是类型变量（第 1 条） | | 恒等 monad：直接调用 |
-| `E?` | 列表（第 2 条） | 从 opt 到列表的转换：零个或一个元素 |
-| 其它 | 列表、`X?`（第 3 条） | 列表、opt 的 `pure`：成为一个元素的列表、`some` |
-| `[E]` | 不是列表（第 4 条） | 列表的 bind（`concatMap`）；结果是 `S?` 时 none 去掉，即把 opt 的结果转成列表再接起来 |
-| `E?` | 不是列表（第 4 条） | opt 的 bind：有值才调用；结果是列表时先转成列表再用列表的 bind |
+| `G` | `P` | 等于 | 做法（第 3 节） |
+|---|---|---|---|
+| 外层相同或 `P` 是类型变量（第 1 条） | | 恒等 monad：直接调用 | `Whole` |
+| `E?` | 列表（第 2 条） | 从 opt 到列表的转换：零个或一个元素 | `SumToSeq` |
+| 其它 | 列表、`X?`（第 3 条） | 列表、opt 的 `pure`：成为一个元素的列表、`some` | `ToSeq`、`WholePure` |
+| `[E]` | 不是列表（第 4 条） | 列表的 bind（`concatMap`）；结果是 `S?` 时 none 去掉，即把 opt 的结果转成列表再接起来 | `SeqJoin`、`SeqMap`、`SeqConv` |
+| `E?` | 不是列表（第 4 条） | opt 的 bind：有值才调用；结果是列表时先转成列表再用列表的 bind | `SumJoin`、`SumMap`、`SumSeqJoin` |
 
 所有步骤还共用一层效果：全局变量的读写和作用域、`print`，没有值的步骤（`print`、`assert`、赋值、没有结果的函数）原样传下收到的值（同 Haskell 的 `x <$ effect`）。
 
