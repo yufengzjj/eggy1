@@ -27,7 +27,8 @@ use std::sync::LazyLock;
 /// `timed_impl`. Every program opens `term`; `(import "mba")` reads `mba`.
 pub fn library() -> Library {
     let mut l = Library::new("mba");
-    l.source("term", include_str!("term.pipe")).source("mba", include_str!("mba.pipe"));
+    l.source("term", include_str!("term.pipe"), "the host's element type");
+    l.source("mba", include_str!("mba.pipe"), "the library of the simplification");
     l.opens("term");
     l.foreign::<Cand>("eggy1::cand::Cand").foreign::<Counter>("eggy1::counter::Counter");
     crate::lims::register(&mut l);

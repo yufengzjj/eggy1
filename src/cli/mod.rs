@@ -5,7 +5,6 @@
 
 use crate::Cli;
 use crate::lang::Program;
-use crate::lang::builtins::all;
 use crate::lang::lexer::quoted;
 use crate::passes::Passes;
 
@@ -14,47 +13,25 @@ pub mod passes;
 /// Every declaration with its description by module, in each in the order of its source, the
 /// foreign types first (`--show-builtins`); the functions `passes` defines follow, by module.
 pub fn listing(passes: &Passes) -> String {
-    let mut out = String::from("# The foreign types and built-in functions by module, in each in the order of its source, the functions written with their full names.\n");
-    for m in crate::lang::names::core().iter().chain(["mba"].iter()) {
-        let by = match *m {
-            "term" => " (the host's element type, which every program opens)",
-            "mba" => " (the library of the simplification, which (import \"mba\") reads)",
-            _ => " (the language, which every program opens)",
+    let mut out = String::from(
+        "# The foreign types and built-in functions by module, in each in the order of its \
+         source, the functions written with their full names.\n",
+    );
+    let registry = crate::lang::installed();
+    let modules = registry.modules();
+    for m in &modules {
+        let (name, about) = (m.name, m.about);
+        let how = match m.opened {
+            true => "which every program opens".to_string(),
+            false => format!("which (import {}) reads", quoted(name)),
         };
-        out += &format!("\n# --- module {m}{by}\n");
-        for t in crate::lang::types::foreign_types().iter().filter(|t| t.module == *m) {
-            out += &format!("# {}\n{}\n", t.doc, t.decl());
-        }
-        for s in all().iter().filter(|s| s.module == *m) {
-            out += &format!("# {}\n{}\n", s.doc, s.decl_full());
-        }
-        for item in crate::lang::vars::parsing(&mut passes.globals.clone(), || crate::lang::sums::items_of(m).into_iter().chain(crate::lang::junctions::items_of(m)).chain(crate::lang::traits::items_of(m)).collect::<Vec<_>>()) {
-            out += &format!("{item}\n");
-        }
-        match *m {
-            "num" => out += "# a rule: a tuple has eq and ord where the type of each position has them, compared position by position, ordered by the first position that differs
-",
-            "io" => out += "# a rule: a tuple has show where the type of each position has it, written (a, b, ...)\n",
-            _ => {}
-        }
-        let defs: Vec<_> = passes.defs.iter().filter(|d| d.module == *m && !d.method).collect();
-        if !defs.is_empty() {
-            out += "# defined by def:\n";
-            for d in defs {
-                out += &format!("{}\n", crate::lang::defs::sig_comment(d, true));
-            }
-        }
+        out += &format!("\n# --- module {name} ({about}, {how})\n");
+        out += &registry.module_listing(name, passes);
     }
-    let core = crate::lang::names::core();
-    let own = |d: &&std::sync::Arc<crate::lang::defs::Def>| {
-        !core.contains(&d.module.as_str()) && d.module != "mba" && !d.method
-    };
-    let rest: Vec<_> = passes.defs.iter().filter(own).collect();
+    let rest = passes.def_signatures(|d| !modules.iter().any(|m| m.name == d));
     if !rest.is_empty() {
         out += "\n# --- defined by def in the program\n";
-        for d in rest {
-            out += &format!("{}\n", crate::lang::defs::sig_comment(d, true));
-        }
+        rest.iter().for_each(|d| out += &format!("{d}\n"));
     }
     out
 }
@@ -83,7 +60,7 @@ pub fn parse(cli: &Cli, statement: Option<&str>) -> Result<(Passes, Vec<String>,
     let preamble = preamble(cli);
     let mut prog = Program::new();
     prog.read(&preamble).map_err(|e| e.to_string())?;
-    prog.passes.shown_from = prog.passes.program.len();
+    prog.show_from_here();
     prog.read(&spec).map_err(|e| e.to_string())?;
     if let Some(s) = statement {
         prog.read(s).map_err(|e| e.to_string())?;
@@ -165,7 +142,7 @@ pub fn run(args: &[String]) -> i32 {
     for w in warnings {
         eprintln!("warning: {w}");
     }
-    match crate::lang::run::execute(&passes, &crate::lang::Options::default()) {
+    match crate::lang::execute(&passes, &crate::lang::Options::default()) {
         Ok(crate::lang::Ran { written: Some(v), .. }) => {
             println!("{v}");
             0

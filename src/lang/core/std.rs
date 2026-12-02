@@ -37,7 +37,7 @@ const INF: u64 = u64::MAX;
 pub fn library() -> Library {
     let mut l = Library::new("std");
     for (module, text) in SOURCES {
-        l.source(module, text);
+        l.source(module, text, "the language");
     }
     for module in OPENED {
         l.opens(module);

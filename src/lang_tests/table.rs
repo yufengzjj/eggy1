@@ -62,7 +62,8 @@ fn keys(t: &Table) -> Vec<Value> {
 /// The module `table`, which `(import "table")` reads, and its Rust code.
 pub(crate) fn library() -> Library {
     let mut l = Library::new("table");
-    l.source("table", include_str!("table.pipe")).foreign::<Table>(crate::rust_path!(Table));
+    l.source("table", include_str!("table.pipe"), "a table for tests");
+    l.foreign::<Table>(crate::rust_path!(Table));
     l.func("table.new_table", native!(new_table));
     l.imp("table.put", Impl::native(|c, t| {
         let t = table(t.get());

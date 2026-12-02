@@ -119,7 +119,7 @@ fn the_installed_libraries_pass_the_checks_and_install_once() {
 /// The library `t` of the source `text` of module `t1`, given to `f`.
 fn lib(text: &'static str, f: impl FnOnce(&mut Library)) -> Library {
     let mut l = Library::new("t");
-    l.source("t1", text);
+    l.source("t1", text, "a test");
     f(&mut l);
     l
 }

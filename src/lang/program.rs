@@ -9,8 +9,7 @@ use super::run::Top;
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Compiled {
     /// The top-level steps of the program, in order, imports in place: the first `defaults`
-    /// from the library it starts with; the host's `--passes` form writes those from
-    /// `shown_from` on.
+    /// from the library it starts with; `items` gives those from `shown_from` on.
     pub program: Vec<Top>,
     pub defaults: usize,
     pub shown_from: usize,
@@ -55,7 +54,7 @@ impl Compiled {
     /// writes it, else the type of the global variable a top-level item of that name defines or of the
     /// function variable a top-level step binds.
     pub fn signature(&self, name: &str) -> Option<String> {
-        super::vars::parsing(&mut self.globals.clone(), || {
+        self.in_names(|| {
             if let Some(d) = self.defs.iter().rev().find(|d| !d.method && (d.name == name || d.full() == name)) {
                 return Some(super::defs::sig_comment(d, false));
             }

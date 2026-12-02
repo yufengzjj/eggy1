@@ -31,7 +31,7 @@ pub struct RustType {
 /// every program opens, a wrapper around its own code, and what it does when a program starts.
 pub struct Library {
     name: &'static str,
-    sources: Vec<(&'static str, &'static str)>,
+    sources: Vec<(&'static str, &'static str, &'static str)>,
     opens: Vec<&'static str>,
     types: Vec<RustType>,
     defs: Vec<(String, Factory)>,
@@ -52,9 +52,15 @@ impl Library {
         }
     }
 
-    /// The source `text` of the module `module`, read in the order sources are registered.
-    pub fn source(&mut self, module: &'static str, text: &'static str) -> &mut Library {
-        self.sources.push((module, text));
+    /// The source `text` of the module `module`, read in the order sources are registered, and
+    /// what the module is, in a few words for listings (`the language`).
+    pub fn source(
+        &mut self,
+        module: &'static str,
+        text: &'static str,
+        about: &'static str,
+    ) -> &mut Library {
+        self.sources.push((module, text, about));
         self
     }
 
@@ -217,10 +223,11 @@ impl Items {
     }
 }
 
-/// A registered source and its items.
+/// A registered source, what its module is, and its items.
 pub(crate) struct Source {
     pub(crate) module: &'static str,
     pub(crate) text: &'static str,
+    pub(crate) about: &'static str,
     pub(crate) items: Items,
 }
 
@@ -272,7 +279,7 @@ static INSTALLED: OnceLock<&'static Registry> = OnceLock::new();
 
 /// The libraries installed.
 #[inline]
-pub(crate) fn installed() -> &'static Registry {
+pub fn installed() -> &'static Registry {
     match INSTALLED.get() {
         Some(r) => r,
         None => not_installed(),
@@ -320,9 +327,9 @@ fn registry(libs: Vec<Library>, sources: Vec<Items>) -> Registry {
     };
     let mut sources = sources.into_iter();
     for (k, lib) in libs.into_iter().enumerate() {
-        for (module, text) in lib.sources {
+        for (module, text, about) in lib.sources {
             let items = sources.next().expect("the items of each source");
-            r.sources.push(Source { module, text, items });
+            r.sources.push(Source { module, text, about, items });
         }
         r.opened.extend(lib.opens);
         r.defs.extend(lib.defs.into_iter().map(|(n, f)| (n, (f, k))));
@@ -354,7 +361,7 @@ pub fn check(libs: &[Library]) -> Result<(), Error> {
     let sources = check_names(libs).map_err(Error::new)?;
     let mut items = sources.iter();
     for lib in libs {
-        for (module, _) in &lib.sources {
+        for (module, ..) in &lib.sources {
             let externs = &items.next().expect("the items of each source").externs;
             let sigs = super::builtins::sigs_of(externs, module);
             for sig in sigs.map_err(|e| Error::new(format!("the source of {module}: {e}")))? {
@@ -381,7 +388,7 @@ fn check_names(libs: &[Library]) -> Result<Vec<Items>, String> {
         let name = lib.name;
         let mut declared: Vec<String> = Vec::new();
         let mut foreign: Vec<(String, Carrier)> = Vec::new();
-        for (module, text) in &lib.sources {
+        for (module, text, _) in &lib.sources {
             if modules.contains(module) {
                 return Err(format!("library {name}: module {module} has two sources"));
             }
@@ -391,7 +398,7 @@ fn check_names(libs: &[Library]) -> Result<Vec<Items>, String> {
             read_names(module, &items, &mut declared, &mut foreign).map_err(at)?;
             out.push(items);
         }
-        if let Some(m) = lib.opens.iter().find(|m| !lib.sources.iter().any(|(s, _)| s == *m)) {
+        if let Some(m) = lib.opens.iter().find(|m| !lib.sources.iter().any(|(s, ..)| s == *m)) {
             return Err(format!("library {name} opens module {m}, which is none of its sources"));
         }
         let twice = declared.iter().enumerate().find(|(i, d)| declared[..*i].contains(d));

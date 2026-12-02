@@ -39,11 +39,6 @@ pub(crate) static DEFAULT: std::sync::LazyLock<(Passes, Defs)> = std::sync::Lazy
     (p, defs)
 });
 
-/// `f` with the names a program sees after `(import "mba")`.
-pub fn with_mba<R>(f: impl FnOnce() -> R) -> R {
-    crate::lang::vars::parsing(&mut DEFAULT.0.globals.clone(), f)
-}
-
 /// Makes the names a program sees after `(import "mba")` those a lookup outside a parse sees
 /// on this thread, for the rest of a test.
 #[cfg(test)]
@@ -152,7 +147,10 @@ mod tests {
 
     /// The switches `off=` sets: those of `off` to 0, the others to 1.
     fn switches_off(off: &[&str]) -> Vec<Pipe> {
-        with_mba(crate::cli::passes::switches).into_iter().map(|(i, n)| Pipe::assign(i, Pipe::Lit(Lit::Word(u64::from(!off.contains(&n)))))).collect()
+        let at = |n: &str| crate::lang::vars::position(&format!("mba.use_{n}")).unwrap();
+        let on = |n: &str| Pipe::Lit(Lit::Word(u64::from(!off.contains(&n))));
+        let switches = crate::cli::passes::switches(&DEFAULT.0).into_iter();
+        switches.map(|n| Pipe::assign(at(n), on(n))).collect()
     }
 
     /// Whether the pass `name` is off on this thread: its switch `mba.use_NAME` is 0.
@@ -244,7 +242,7 @@ mod tests {
         let lims_fields: Vec<&str> = crate::lims::NAMES.iter().map(|n| crate::lang::builtins::get(&format!("new_{n}")).unwrap()).flat_map(|s| s.params.iter().chain(&s.last)).map(|p| p.name.as_str()).collect();
         let only_pipelines: Vec<&str> = p.globals.vars.iter().map(|i| var(*i).name).filter(|n| !lims_fields.contains(n)).collect();
         let pre = ["pre_unified", "pre_no_wide", "pre_split_bits", "pre_halve_first", "pre_over_products", "pre_over_const_bitwise", "pre_over_shared_bitwise", "pre_halve_input", "pre_unclustered"];
-        let switches: Vec<&str> = with_mba(crate::cli::passes::switches).into_iter().map(|(_, n)| n).collect();
+        let switches = crate::cli::passes::switches(&p);
         assert_eq!(switches.len(), 34);
         let uses: Vec<String> = switches.iter().map(|n| format!("use_{n}")).collect();
         let uses: Vec<&str> = uses.iter().map(String::as_str).collect();

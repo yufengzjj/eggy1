@@ -150,6 +150,12 @@ fn defaults_read() {
 
 /// The names of all variables `var_index` finds, in order.
 pub fn var_names() -> Vec<&'static str> {
+    defined_vars().into_iter().map(|v| v.name).collect()
+}
+
+/// The variables the parse under way, else the prelude, defines, in the order of their
+/// positions.
+pub(crate) fn defined_vars() -> Vec<Var> {
     defaults_read();
     let globals = GLOBALS.read().unwrap();
     let mut defined = vec![false; globals.len()];
@@ -158,7 +164,8 @@ pub fn var_names() -> Vec<&'static str> {
         Some(g) => mark(&g.vars),
         None => mark(&prelude_names().vars),
     });
-    (0..defined.len()).filter(|i| defined[*i]).map(|i| globals[i].1).collect()
+    let at = globals.iter().zip(defined).filter(|(_, d)| *d);
+    at.map(|(&(module, name), _)| Var { name, module }).collect()
 }
 
 thread_local! {

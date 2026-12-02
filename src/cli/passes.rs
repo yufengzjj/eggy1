@@ -2,13 +2,9 @@
 //! `file=PATH`, definitions), written as the program source they stand for, and the
 //! `--passes` form of a program read back.
 
-use crate::lang::Program;
-use crate::lang::ast::Lit;
-use crate::lang::ast::{Pipe, Slot, pretty, show, show_assigned};
-use crate::lang::defs::{pretty_def, show_def, sig_comment};
 use crate::lang::lexer::{code_part, quoted};
 use crate::lang::source::{is_name, top_assignment};
-use crate::lang::vars::{var, var_names};
+use crate::lang::{Compiled, Expr, Item, Program};
 use crate::passes::{DEFAULT, Passes};
 use crate::schedule::{RULESETS, STEPS, Step};
 use std::fmt;
@@ -24,21 +20,23 @@ fn variable(key: &str) -> Result<String, String> {
     if key.contains('.') {
         return Ok(key.to_string());
     }
-    let found = crate::lang::names::with(|s| s.candidates(key));
-    match found.iter().find(|f| crate::lang::vars::position(f).is_some()) {
+    let found = mba().full_names(key);
+    match found.iter().find(|f| mba().is_variable(f)) {
         Some(f) => Ok(f.clone()),
         None if found.is_empty() => Ok(key.to_string()),
         None => Err(format!("{key} names a function or a definition, not a variable")),
     }
 }
 
-/// The switches `mba.use_NAME` of the passes, by position and `NAME`, in the order `mba.pipe`
-/// defines them.
-pub(crate) fn switches() -> Vec<(usize, &'static str)> {
-    let mut out: Vec<(usize, &str)> = var_names().into_iter().filter_map(|n| Some((crate::lang::vars::position(&format!("mba.{n}"))?, n.strip_prefix("use_")?))).collect();
-    out.sort_unstable();
-    out.dedup();
-    out
+/// The program `(import "mba")`, whose names the `--passes` items are read with.
+fn mba() -> &'static Compiled {
+    &DEFAULT.0
+}
+
+/// The switches `mba.use_NAME` of the passes in `c`, by `NAME`, in the order `mba.pipe` defines
+/// them.
+pub(crate) fn switches(c: &Compiled) -> Vec<&'static str> {
+    c.variables("mba").into_iter().filter_map(|n| n.strip_prefix("use_")).collect()
 }
 
 /// A change of the egglog schedule a `schedule` item makes.
@@ -99,10 +97,6 @@ fn items(spec: &str) -> Vec<String> {
 /// items of the source as they are. Names are read as a program after `(import "mba")` sees
 /// them.
 pub fn translate(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
-    crate::passes::with_mba(|| translate_items(spec))
-}
-
-fn translate_items(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
     let mut out = String::new();
     let mut edits: Vec<ScheduleEdit> = Vec::new();
     let mut line = |s: &str| {
@@ -147,12 +141,15 @@ fn translate_items(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
             .find_map(|op| item.split_once(op).map(|(k, v)| (k, *op, v)))
             .ok_or_else(|| format!("expected key=value: {item}"))?;
         let names = |known: &[&'static str]| -> Result<Vec<&'static str>, String> {
-            let unknown = |n: &str| crate::lang::warn::unknown(format!("unknown {key} name {n}"), n, known.iter().copied());
+            let unknown = |n: &str| {
+                mba().did_you_mean(format!("unknown {key} name {n}"), n, known.iter().copied())
+            };
             val.split(',').filter(|s| !s.is_empty()).map(|n| known.iter().find(|k| **k == n).copied().ok_or_else(|| unknown(n))).collect()
         };
         // `pre=a,b` sets the switches `pre_a`, `pre_b` to 1 and the other `pre_*` to 0.
         if key == "pre" {
-            let all: Vec<&'static str> = var_names().into_iter().filter_map(|n| n.strip_prefix("pre_")).collect();
+            let pre = mba().variables("mba").into_iter().filter_map(|n| n.strip_prefix("pre_"));
+            let all: Vec<&'static str> = pre.collect();
             let ns = names(&all)?;
             let set: Vec<(&str, bool)> = match op {
                 "=" => all.iter().map(|n| (*n, ns.contains(n))).collect(),
@@ -165,7 +162,7 @@ fn translate_items(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
         }
         // `off=a,b` sets the switches `use_a`, `use_b` to 0 and the other `use_*` to 1.
         if key == "off" {
-            let all: Vec<&'static str> = switches().into_iter().map(|(_, n)| n).collect();
+            let all: Vec<&'static str> = switches(mba());
             let ns = names(&all)?;
             let set: Vec<(&str, bool)> = match op {
                 "=" => all.iter().map(|n| (*n, !ns.contains(n))).collect(),
@@ -242,7 +239,10 @@ fn defined_name(item: &str) -> Option<String> {
 /// where an earlier item or a module seen defines that name, or the item writes it.
 fn last_name(named: &[String], item: &str) -> String {
     let written: Vec<&str> = item.split(|c: char| !(c.is_alphanumeric() || c == '_')).collect();
-    (0..).map(|i| if i == 0 { "g".to_string() } else { format!("g{i}") }).find(|n| !named.contains(n) && !written.contains(&n.as_str()) && crate::lang::names::with(|s| s.candidates(n)).is_empty()).unwrap()
+    let free = |n: &String| {
+        !named.contains(n) && !written.contains(&n.as_str()) && mba().full_names(n).is_empty()
+    };
+    (0..).map(|i| if i == 0 { "g".to_string() } else { format!("g{i}") }).find(free).unwrap()
 }
 
 /// The polish `polish=a,b,...` writes: the polish passes `names` in turn, each kept when
@@ -269,58 +269,50 @@ pub fn polish(names: &[&str]) -> String {
     format!("(scope (rewrites = (counter polish_rewrites rewrites)\n  | (repeat_smaller polish_wins\n  ({steps}))))")
 }
 
-/// The spec `Passes::parse` reads back to these passes: the top-level steps from `shown_from`
-/// on as `--passes` items, the functions defined past `mba`, the pipelines; `{:#}` puts
-/// each pipeline on its own lines.
 /// `ms` where `val` is `clock + ms`, as `time_limit=MS` writes it.
-fn from_clock(val: &Pipe) -> Option<&Pipe> {
-    match val {
-        Pipe::App(crate::lang::ast::Fun::Builtin(p), args) if p.name == "+" && matches!(&args[..], [Pipe::App(crate::lang::ast::Fun::Builtin(b), a), _] if b.name == "clock" && a.is_empty()) => Some(&args[1]),
+fn from_clock<'a>(val: &Expr<'a>) -> Option<Expr<'a>> {
+    match &val.call_of("num.+")?[..] {
+        [clock, ms] if clock.call_of("time.clock").is_some_and(|a| a.is_empty()) => Some(*ms),
         _ => None,
     }
 }
 
-/// `m` as a `--passes` item: `file=PATH`, or the form `(import ...)` where the path does not
-/// fit an item or the import is `@qualified`.
-fn write_import(f: &mut fmt::Formatter, m: &crate::lang::Import) -> fmt::Result {
-    let plain = !m.qualified && !m.path.is_empty() && !m.path.contains(|c: char| c.is_whitespace() || ";#\"()".contains(c));
-    match plain {
-        true => write!(f, " file={}", m.path),
-        false => write!(f, " (import {}{})", if m.qualified { "@qualified " } else { "" }, quoted(&m.path)),
+/// An import as a `--passes` item: `file=PATH`, or the form `(import ...)` where the path does
+/// not fit an item or the import is `@qualified`.
+fn write_import(f: &mut fmt::Formatter, path: &str, qualified: bool) -> fmt::Result {
+    let odd = |c: char| c.is_whitespace() || ";#\"()".contains(c);
+    match !qualified && !path.is_empty() && !path.contains(odd) {
+        true => write!(f, " file={path}"),
+        false => {
+            let attr = if qualified { "@qualified " } else { "" };
+            write!(f, " (import {attr}{})", quoted(path))
+        }
     }
 }
 
+/// The spec `Passes::parse` reads back to these passes: the items from `shown_from` on as
+/// `--passes` items, the pipelines; `{:#}` puts each definition and pipeline on its own lines.
 impl fmt::Display for Passes {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        crate::lang::vars::parsing(&mut self.globals.clone(), || self.write_spec(f))
-    }
-}
-
-impl Passes {
-    fn write_spec(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let steps: Vec<String> = self.schedule.iter().map(|(s, rs)| format!("{}:{rs}", STEPS.iter().find(|(k, _)| k == s).unwrap().1)).collect();
         write!(f, "schedule={}", steps.join(","))?;
-        let spec: Vec<&Pipe> = self.program[self.shown_from..].iter().map(|t| &t.pipe).collect();
-        let mut imports = self.imports.iter().filter(|m| m.steps.start >= self.shown_from).peekable();
-        let sw = switches();
+        let items = self.items();
+        let sw = switches(self);
+        let sep = if f.alternate() { "\n" } else { " " };
         let mut i = 0;
-        while i < spec.len() {
-            if let Some(m) = imports.next_if(|m| m.steps.start <= self.shown_from + i) {
-                write_import(f, m)?;
-                i = i.max(m.steps.end - self.shown_from);
-                continue;
-            }
+        while i < items.len() {
             // The switches `off=`, `off+=` and `off-=` set: every `use_*` in order, or a run of
             // them set to 0 or to 1.
-            let switch = |k: usize| match spec.get(k) {
-                Some(Pipe::Bind(Slot::Global(v), val, _)) if !self.defines.contains(&(self.shown_from + k)) => match (sw.iter().position(|(p, _)| p == v), &**val) {
-                    (Some(j), Pipe::Lit(Lit::Word(on @ (0 | 1)))) => Some((j, *on == 1)),
-                    _ => None,
-                },
+            let switch = |k: usize| match items.get(k) {
+                Some(Item::Assign { full, defines: false, value, .. }) => {
+                    let j = sw.iter().position(|n| full.strip_prefix("mba.use_") == Some(n))?;
+                    value.word().filter(|on| *on <= 1).map(|on| (j, on == 1))
+                }
                 _ => None,
             };
             if !sw.is_empty() && (0..sw.len()).all(|j| switch(i + j).is_some_and(|(v, _)| v == j)) {
-                let off: Vec<&str> = (0..sw.len()).filter(|j| switch(i + j).is_some_and(|(_, on)| !on)).map(|j| sw[j].1).collect();
+                let off = (0..sw.len()).filter(|j| switch(i + j).is_some_and(|(_, on)| !on));
+                let off: Vec<&str> = off.map(|j| sw[j]).collect();
                 write!(f, " off={}", off.join(","))?;
                 i += sw.len();
                 continue;
@@ -328,43 +320,37 @@ impl Passes {
             if let Some((_, on)) = switch(i) {
                 let mut ns = Vec::new();
                 while let Some((v, _)) = switch(i).filter(|(_, o)| *o == on) {
-                    ns.push(sw[v].1);
+                    ns.push(sw[v]);
                     i += 1;
                 }
                 write!(f, " off{}={}", if on { "-" } else { "+" }, ns.join(","))?;
                 continue;
             }
-            match spec[i] {
-                Pipe::Bind(Slot::Global(v), val, _) if self.defines.contains(&(self.shown_from + i)) => {
-                    let v = var(*v);
-                    write!(f, " {} = {}", crate::lang::names::shown_defined(v.module, v.name), show_assigned(val))?
+            match &items[i] {
+                Item::Assign { shown, defines: true, value, .. } => {
+                    write!(f, " {shown} = {}", value.text())?
                 }
-                Pipe::Bind(Slot::Global(v), val, _) if var(*v).full() == crate::builtin_passes::TIME_LIMIT && let Some(ms) = from_clock(val) => write!(f, " time_limit={}", show_assigned(ms))?,
-                Pipe::Bind(Slot::Global(v), val, _) => write!(f, " {}={}", var(*v).shown(), show_assigned(val))?,
-                p => write!(f, " {}", show(p))?,
+                Item::Assign { full, value, .. }
+                    if full == crate::builtin_passes::TIME_LIMIT
+                        && let Some(ms) = from_clock(value) =>
+                {
+                    write!(f, " time_limit={}", ms.text())?
+                }
+                Item::Assign { shown, value, .. } => write!(f, " {shown}={}", value.text())?,
+                Item::Import { path, qualified } => write_import(f, path, *qualified)?,
+                Item::Statement(s) => write!(f, " {s}")?,
+                Item::TypeItem(t) => write!(f, "{sep}{t}")?,
+                Item::Def { comment, pretty, .. } if f.alternate() => {
+                    write!(f, "\n# {comment}\n{pretty}")?
+                }
+                Item::Def { one_line, .. } => write!(f, " {one_line}")?,
             }
             i += 1;
         }
-        imports.try_for_each(|m| write_import(f, m))?;
-        let show = if f.alternate() { pretty } else { show };
-        let sep = if f.alternate() { "\n" } else { " " };
-        for t in crate::lang::sums::items_of(&self.globals.space.own).into_iter().chain(crate::lang::traits::items_of(&self.globals.space.own)) {
-            write!(f, "{sep}{t}")?;
-        }
-        let imported = |j: usize| self.imports.iter().any(|m| j >= m.defs_from && m.defs.get(j - m.defs_from) == Some(&self.defs[j]));
-        for (j, d) in self.defs.iter().enumerate().skip(self.default_defs) {
-            if imported(j) || d.method {
-                continue;
-            }
-            if f.alternate() {
-                write!(f, "\n# {}\n{}", sig_comment(d, false), pretty_def(d))?;
-            } else {
-                write!(f, " {}", show_def(d))?;
-            }
-        }
         for (name, def) in PIPELINES {
-            if let Some(p) = self.body(def) {
-                write!(f, "{sep}{name}={}", show(p))?;
+            if let Some(p) = self.def_body(def) {
+                let body = if f.alternate() { p.pretty() } else { p.text() };
+                write!(f, "{sep}{name}={body}")?;
             }
         }
         Ok(())

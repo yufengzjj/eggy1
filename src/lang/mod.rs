@@ -33,12 +33,14 @@ pub(crate) mod tuples;
 pub mod types;
 pub mod value;
 pub mod vars;
+pub mod view;
 pub mod warn;
 
 pub use error::Error;
 pub use eval::Value;
 pub use run::{Options, Outcome, Ran, execute, run};
 pub use program::{Compiled, Import};
-pub use registry::{Global, Library, Start, check, clock_ns, install};
+pub use registry::{Global, Library, Registry, Start, check, clock_ns, install, installed};
 pub use source::Program;
+pub use view::{Expr, Item, Module};
 
