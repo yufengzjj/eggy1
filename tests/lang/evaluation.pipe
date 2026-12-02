@@ -25,7 +25,7 @@ t | drop_identities | main | show
 # 1. Every call in the step whose last parameter is not written takes the previous step's
 # output; a written last parameter is not what the other arguments read.
 r = ((parse "i64" "x") | (union id (parse "i64" "y + z") (parse "i64" "u")))
-(parse "i64" "a + b") | (print (list.index ((else 0 (size main)) - 2) r) (r | (list.index ((else 0 (size main)) - 2))))
+(parse "i64" "a + b") | (print (list.index ((else 0 (size (index 0))) - 2) r) (r | (list.index ((else 0 (size (index 0))) - 2))))
 
 # expect stderr: (y + z) x
 # expect value: (Add (Var "a") (Var "b"))
@@ -39,7 +39,7 @@ r = ((parse "i64" "x") | (union id (parse "i64" "y + z") (parse "i64" "u")))
 # expect value: 3
 
 # ---
-(parse "i64" "x + y") | main | show | (parse "i64") | main | show
+(parse "i64" "x + y") | (index 0) | show | (parse "i64") | (index 0) | show
 
 # expect value: (x + y)
 
@@ -53,7 +53,7 @@ r = ((parse "i64" "x") | (union id (parse "i64" "y + z") (parse "i64" "u")))
 
 # ---
 # 2.3 Parentheses are not special.
-(parse "i64" "x") | ((parse "i64" "y") | (print "a")) | main | show
+(parse "i64" "x") | ((parse "i64" "y") | (print "a")) | (index 0) | show
 
 # expect stderr: a
 # expect warning: (parse "i64" "y") | (print "a") does not read the previous step's output, which is dropped
@@ -64,19 +64,19 @@ r = ((parse "i64" "x") | (union id (parse "i64" "y + z") (parse "i64" "u")))
 (def (sum t:(num, num)) (a, b) = t | a + b)
 (print ((1, 2) | sum))
 t = (parse "i64" "x")
-t | main | show
+t | (index 0) | show
 
 # expect stderr: 3
 # expect value: x
 
 # ---
-"x + y" | (parse "i64") | main | show
+"x + y" | (parse "i64") | (index 0) | show
 
 # expect value: (x + y)
 
 # ---
 # 2.5 A dropped value that nothing read: a warning.
-(def (f g) g | main | (parse "i64" "y") | main)
+(def (f g) g | (index 0) | (parse "i64" "y") | (index 0))
 (parse "i64" "x") | f
 
 # expect warning: f: (parse "i64" "y") does not read the previous step's output, which is dropped
@@ -294,7 +294,7 @@ show
 
 # ---
 (def (pair n:num g:[term]) (g, n))
-(parse "i64" "x") | (pair 3) | main
+(parse "i64" "x") | (pair 3) | (index 0)
 
 # expect value: ([(Var "x")], 3)
 
@@ -309,7 +309,7 @@ x = (1 | (add 1))
 # expect value: 3
 
 # ---
-("x + y" | (parse "i64")) | main | show
+("x + y" | (parse "i64")) | (index 0) | show
 
 # expect value: (x + y)
 

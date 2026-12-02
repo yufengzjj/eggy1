@@ -34,7 +34,7 @@ f:term->num = size
 (h:term->num, ab) = (f, (k + 1, 9))
 (a, b) = ab
 (print r k a b)
-(print (h (main r)))
+(print (h (index 0 r)))
 (c, d) = (1, (2, 3))
 (e, w) = d
 e + w + c
@@ -96,7 +96,7 @@ s = (swap (5, 6))
 (def (fst t:([term], num)) (a, b) = t | a)
 p = (parse "i64" "x + y")
 (print (p | (pair 3) | snd))
-p | (pair 4) | fst | main | show
+p | (pair 4) | fst | (index 0) | show
 
 # expect stderr: 3
 # expect signature pair: (pair n:num g:[term]) ([term], num)
@@ -125,7 +125,7 @@ fs = (f, 1)
 
 # ---
 (def (pair n:num g:[term]) (g, n))
-(parse "i64" "x") | (pair 3) | main
+(parse "i64" "x") | (pair 3) | (index 0)
 
 # expect value: ([(Var "x")], 3)
 
@@ -154,7 +154,7 @@ fs = (f, 1)
 (def (twin n) (n, n + 1))
 (def (swap t:(num, num)) (a, b) = t | (b, a))
 (def (sw2 u) (u, (swap u)))
-(def (wrap r) (r, (else 0 (size (main r)))))
+(def (wrap r) (r, (else 0 (size (index 0 r)))))
 (def (lit u) (swap (u, 3)))
 (print (twin 4) (sw2 (1, 2)) (lit 7))
 (wrap (parse "i64" "x + y"))
@@ -233,7 +233,7 @@ keep
 
 # ---
 (def (pair n:num g:[term]) (g, n))
-(parse "i64" "x") | (pair 3) | (print "x") | main
+(parse "i64" "x") | (pair 3) | (print "x") | (index 0)
 
 # expect stderr: x
 # expect value: ([(Var "x")], 3)
@@ -244,7 +244,7 @@ keep
 q = (size, 1)
 t = (parse "i64" "x + y")
 (print (t | (size, mul)))
-(print (t | ((else 0 (size main)) + 1, (else 0 (mul main)), id, "a")))
+(print (t | ((else 0 (size (index 0))) + 1, (else 0 (mul (index 0))), id, "a")))
 t | (size, (depth, show))
 
 # expect stderr: (3, 0)
@@ -262,8 +262,8 @@ t | (size, (depth, show))
 
 # ---
 # A tuple step reads the previous step's output when a position does.
-(def (f g) g | main | ((else 0 size), 1))
-(parse "i64" "x") | main | f
+(def (f g) g | (index 0) | ((else 0 size), 1))
+(parse "i64" "x") | (index 0) | f
 
 # expect signature f: (f g:[term]) (num, num)
 # expect value: (1, 1)
@@ -428,7 +428,7 @@ t = (parse "i64" "x")
 # ---
 # On a list, a function written alone in a position runs on each element, as a step does.
 (print ((parse "i64" "x + y") | (union id (parse "i64" "x")) | (size, show)))
-(parse "i64" "x + y") | main | (size, 1)
+(parse "i64" "x + y") | (index 0) | (size, 1)
 
 # expect stderr: ([3, 1], [(x + y), x])
 # expect value: (3, 1)

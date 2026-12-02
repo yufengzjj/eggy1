@@ -83,7 +83,7 @@ h:term->term = g
 
 # ---
 # A list is written in brackets, an element alone without.
-(parse "i64" "x + y") | t = (union id id) | (print t (main t) main (list.index 1 t) (t | (filter 0)))
+(parse "i64" "x + y") | t = (union id id) | (print t (index 0 t) (index 0) (list.index 1 t) (t | (filter 0)))
 
 # expect stderr: [(x + y), (x + y)] (x + y) (x + y) (x + y) []
 # expect value: (Add (Var "x") (Var "y"))

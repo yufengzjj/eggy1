@@ -67,10 +67,10 @@ r = ((parse num_type "x") | (union id))
 (def @inline (sq n:num) n * n)
 (def @inline (sz t:term) (size t) + 1)
 (def @inline (mk n) (n + 1, n))
-(parse "i64" "a + b") | (union id) | (f main) | (h (1, 2))
+(parse "i64" "a + b") | (union id) | (f (index 0)) | (h (1, 2))
 (c, d) = (mk 2)
 (print (sq 3) (mk 2) c d)
-(parse "i64" "a + b") | (print (sz main)) | main | sz
+(parse "i64" "a + b") | (print (sz (index 0))) | (index 0) | sz
 
 # expect stderr: 3
 # expect stderr: 1 2
@@ -92,7 +92,7 @@ x = (parse "i64" "a")
 # ---
 # == and != on X? compare as options: none equals none and no value.
 (def (is2 k:num?) (else 0 k) == 2)
-(parse "i64" "x") | (filter 0) | t = main | n = (size main) | u = ((parse "i64" "x") | main) | m = (size u)
+(parse "i64" "x") | (filter 0) | t = (index 0) | n = (size (index 0)) | u = ((parse "i64" "x") | (index 0)) | m = (size u)
 (print "term?:" (t == t) (t == u) (u == u) (t != u) (t != t) ((else (parse "i64" "y") u) != (parse "i64" "x")))
 (print "num?:" (n == n) (n == m) (m == m) (n != m) ((else 0 m) != 1) ((else 0 n) != 2))
 (print "parameter:" (is2 n) (is2 2))
@@ -104,7 +104,7 @@ x = (parse "i64" "a")
 
 # ---
 # Other operators on an X? are a check error.
-(parse "i64" "x") | (filter 0) | n = (size main) | (n < 1)
+(parse "i64" "x") | (filter 0) | n = (size (index 0)) | (n < 1)
 
 # expect error: n gives num?, where a num is needed: write (else D n)
 

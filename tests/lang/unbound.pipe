@@ -1,6 +1,6 @@
 # Reading a list variable that nothing bound is an error before the program runs.
 (print "not reached")
-(size (main nothing_here))
+(size (index 0 nothing_here))
 
 # expect error: the program reads variable nothing_here where it may be unbound: bind it (nothing_here = ...) before the read, not in an argument of a call
 

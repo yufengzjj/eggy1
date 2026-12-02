@@ -274,6 +274,30 @@ fn own() -> Vec<(&'static str, Impl)> {
             }
             Ok(Value::Seq(out))
         })),
+        ("list.map", Impl::owned(|c, l| {
+            let out = l.into_elems().into_iter().map(|x| c.run(0, x));
+            Ok(Value::Seq(out.collect::<Result<_, _>>()?))
+        })),
+        ("list.flat_map", Impl::owned(|c, l| {
+            let mut out = Vec::new();
+            for x in l.into_elems() {
+                out.extend(c.run(0, x)?.into_elems());
+            }
+            Ok(Value::Seq(out))
+        })),
+        ("list.filter_map", Impl::owned(|c, l| {
+            let mut out = Vec::new();
+            for x in l.into_elems() {
+                out.extend(c.run(0, x)?.into_some());
+            }
+            Ok(Value::Seq(out))
+        })),
+        ("list.one", Impl::owned(|_, x| Ok(Value::Seq(vec![x])))),
+        ("list.concat", Impl::owned(|c, y| {
+            let mut out = c.value(0).elems().to_vec();
+            out.extend(y.into_elems());
+            Ok(Value::Seq(out))
+        })),
         ("list.any", Impl::native(|c, l| {
             Ok(Value::Word(l.get().elems().iter().any(|x| c.holds(0, x)) as u64))
         })),

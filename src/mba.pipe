@@ -264,6 +264,9 @@ minimal_max_size_8bit = 5
 (def @inline (polish_lims) (new_polish_lims join_constants_max_leaves join_constants_max_sets join_linear_max_groups join_linear_near_slack join_linear_near_moves join_linear_max_near_groups shift_cases_depth shift_cases_max_size shift_cases_amounts region_lims))
 (def @inline (minimal_lims) (new_minimal_lims minimal_points minimal_lanes minimal_budget minimal_max_vars minimal_max_size_4bit minimal_max_size_8bit))
 
+# The first element of the list l; none for an empty list.
+(def @inline (main l) l | (index 0))
+
 # Rebuilds of at most tiny_size nodes are not searched further.
 (def @inline (tiny t:term) (size t) <= tiny_size)
 

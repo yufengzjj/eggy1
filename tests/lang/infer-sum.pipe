@@ -7,7 +7,7 @@ f2:(num, (list num))->(list num) = cons
 f3:text->result = err
 (def (o x:(maybe num)) x)
 (def (l x:(list num)) x)
-(print (3 | f1) (o nothing) ((1, nil) | f2) (l nil) ((parse "i64" "x") | main | ok) ("e" | f3))
+(print (3 | f1) (o nothing) ((1, nil) | f2) (l nil) ((parse "i64" "x") | (index 0) | ok) ("e" | f3))
 
 # expect stderr: (just 3) nothing (cons (1, nil)) nil (ok x) (err e)
 
@@ -130,7 +130,7 @@ f3:text->result = err
 (def (f x:(maybe num)) x | (case (opt.some v) v opt.none 0))
 (def (g x:num?) x)
 (def (k x:(maybe term)) x)
-(print (f (g 3)) (f 4) (f (main (5 | (union id)))) (k (parse "i64" "x")) (k opt.none))
+(print (f (g 3)) (f 4) (f (index 0 (5 | (union id)))) (k (parse "i64" "x")) (k opt.none))
 (parse "i64" "x + y") | k | size
 
 # expect stderr: 3 4 5 x none

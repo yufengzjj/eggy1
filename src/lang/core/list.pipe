@@ -23,8 +23,20 @@
 # The element at position i, from 0; none past the last or for i inf.
 (extern @pure (index i:num l:[a]) a?)
 
-# The first element of the list l; none for an empty list.
-(def @inline (main l) l | (index 0))
-
 # The list without repeats, the first of each kept.
 (extern @pure (distinct l:[a]) [a] where a: eq)
+
+# f applied to each element, the results in order.
+(extern @pure (map f:a->b l:[a]) [b])
+
+# f applied to each element, the lists it gives joined in order.
+(extern @pure (flat_map f:a->[b] l:[a]) [b])
+
+# The values f gives on the elements in order, its nones dropped.
+(extern @pure (filter_map f:a->b? l:[a]) [b])
+
+# The list of x alone.
+(extern @pure (one x:a) [a])
+
+# The elements of x, then those of y.
+(extern @pure (concat x:[a] y:[a]) [a])

@@ -2,7 +2,7 @@
 (import "mba")
 t = (parse num_type "(x ^ y) + 2*(x & y)")
 (print (term.size (list.index 0 t)) mba.keep)
-t | mba.rewrite | pipe.id | list.main | io.show
+t | mba.rewrite | pipe.id | mba.main | io.show
 
 # expect stderr: 9 2
 # expect value: (x + y)
@@ -53,7 +53,7 @@ t | mba.rewrite | pipe.id | list.main | io.show
 # ---
 # @qualified reads a module without opening it: its names are written in full.
 (import @qualified "mba")
-(parse "i64" "x + 0") | mba.drop_identities | main | show
+(parse "i64" "x + 0") | mba.drop_identities | mba.main | show
 
 # expect value: x
 

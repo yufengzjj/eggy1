@@ -17,7 +17,7 @@ s = "y"
 # ---
 # A binding gives the type of the definition.
 t = (parse "i64" "x")
-(parse "i64" "y") | main | t = id
+(parse "i64" "y") | (index 0) | t = id
 
 # expect error: t holds term, so it cannot be bound to term?: id gives term?; write (else D id)
 
@@ -60,7 +60,7 @@ ts
 
 # ---
 # A number function on none gives none: the global holds num?.
-n = ((parse "i64" "x") | (filter 0) | main | size)
+n = ((parse "i64" "x") | (filter 0) | (index 0) | size)
 n
 
 # expect value: none

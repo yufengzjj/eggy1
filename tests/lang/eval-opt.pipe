@@ -1,5 +1,5 @@
 # A value of X? is a value of the sum <none | some: a>: case takes apart what main gives.
-(def (first_or d l) (main l) | (case (some v) v none d))
+(def (first_or d l) (index 0 l) | (case (some v) v none d))
 l = (5 | (union id id))
 (print (first_or 0 l) (first_or 7 (l | (filter 0))))
 
@@ -19,7 +19,7 @@ l = (5 | (union id id))
 # the value a case on X? takes apart.
 (def (plus x:num? d:num) x | (case (some v) v + d none 0))
 (def (tag x:num?) x | (case (some v) v + 10 none 0))
-n = (5 | (union id) | (filter 0) | main)
+n = (5 | (union id) | (filter 0) | (index 0))
 (print (plus 4 1) (4 | tag) (2 | (union id id) | tag) (tag n))
 0 | n = 3 | (print (tag n))
 (print (4 | (case (some v) v + 10 none 0)))
@@ -46,15 +46,15 @@ x | time_limit = 0 | (small_blocks block_lims) | (print value)
 # ---
 # same is 0 where either side is none, so the first elements of two empty lists are not the same.
 e = (0 | (union id) | (filter 0))
-(print (same (main e) (main e)) (same (main (3 | (union id))) (3 | (union id) | main)) (same (main (3 | (union id))) 3))
+(print (same (index 0 e) (index 0 e)) (same (index 0 (3 | (union id))) (3 | (union id) | (index 0))) (same (index 0 (3 | (union id))) 3))
 
 # expect stderr: 0 1 1
 
 # ---
 # print and a program's value write a value of X? as its value, none as none.
 l = (5 | (union id))
-(print (main l) (l | (filter 0) | main))
-(main l)
+(print (index 0 l) (l | (filter 0) | (index 0)))
+(index 0 l)
 
 # expect stderr: 5 none
 # expect value: 5
@@ -62,9 +62,9 @@ l = (5 | (union id))
 # ---
 # == takes two values of one type: an X? beside an X is a type error.
 l = (5 | (union id))
-(main l) == 5
+(index 0 l) == 5
 
-# expect error: (main l) == 5 compares num? and num: write (else D (main l))
+# expect error: (index 0 l) == 5 compares num? and num: write (else D (index 0 l))
 
 # ---
 # none and some, the tags of opt, are seen in every program.

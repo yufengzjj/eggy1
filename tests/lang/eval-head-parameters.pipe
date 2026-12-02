@@ -61,7 +61,7 @@ fv | (parse "i64" q) | (union id)
 # expect error: repeat got 1 of its 3 arguments, so it gives num->([a]->[a])->[a]; best takes p:[term]->[term]...
 
 # ---
-(parse "i64" "x") | main | (if same id id)
+(parse "i64" "x") | (index 0) | (if same id id)
 
 # expect error: same got 1 of its 2 arguments, so it gives a?->num; if takes c:a->num
 

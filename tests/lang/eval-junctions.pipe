@@ -139,6 +139,6 @@ t | main | (best (else 1 size) id)
 whole:[term]->[num] = size
 each:term->num = size
 t = (parse "u8" "x + 1")
-(print (t | (on_term whole)) (t | (union id (parse "u8" "y")) | (on_list each)) (t | main | (on_opt each)))
+(print (t | (on_term whole)) (t | (union id (parse "u8" "y")) | (on_list each)) (t | (index 0) | (on_opt each)))
 
 # expect stderr: [3] [3, 1] 3

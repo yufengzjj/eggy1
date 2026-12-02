@@ -23,7 +23,7 @@
 # A polymorphic function called before its definition is polymorphic at the call too.
 (def (a x) x | b)
 (def (b y) y)
-(print ((parse "i64" "x") | a | main | show) (3 | a))
+(print ((parse "i64" "x") | a | (index 0) | show) (3 | a))
 
 # expect stderr: x 3
 # expect signature a: (a x:a) a
@@ -87,7 +87,7 @@ x = (f 1)
 # ---
 # A function that calls itself with a parameter it was given keeps the parameter's type open.
 (def (keep n:num x g) g | (if (n > 0) (keep (n - 1) x) id))
-(parse "i64" "y") | (keep 3 "unused") | main | show
+(parse "i64" "y") | (keep 3 "unused") | (index 0) | show
 
 # expect signature keep: (keep n:num x:a g:b) b
 # expect value: y

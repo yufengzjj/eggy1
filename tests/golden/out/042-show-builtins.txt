@@ -26,9 +26,17 @@ eggy1 --show-builtins
 (extern @pure (list.index i:num l:[a]) a?)
 # The list without repeats, the first of each kept.
 (extern @pure (list.distinct l:[a]) [a] where a: eq)
+# f applied to each element, the results in order.
+(extern @pure (list.map f:a->b l:[a]) [b])
+# f applied to each element, the lists it gives joined in order.
+(extern @pure (list.flat_map f:a->[b] l:[a]) [b])
+# The values f gives on the elements in order, its nones dropped.
+(extern @pure (list.filter_map f:a->b? l:[a]) [b])
+# The list of x alone.
+(extern @pure (list.one x:a) [a])
+# The elements of x, then those of y.
+(extern @pure (list.concat x:[a] y:[a]) [a])
 (junction (array a) (bind seq))
-# defined by def:
-@inline (list.main l)
 
 # --- module pipe (the language, which every program opens)
 # The value unchanged.
@@ -39,7 +47,7 @@ eggy1 --show-builtins
 (extern (pipe.first p:[a]->[a]... l:[a]) [a] where a: eq)
 # p where c holds for x, else q.
 (extern (pipe.if c:a->num p:a->b q:a->b x:a) b)
-# 1 when r and x are values that are equal, as in (same (main r) main); 0 when either is none.
+# 1 when r and x are values that are equal, as in (same (index 0 r) (index 0)); else 0.
 (extern @pure (pipe.same r:a? x:a?) num where a: eq)
 # defined by def:
 (pipe.repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a] where a: eq
@@ -351,6 +359,7 @@ eggy1 --show-builtins
 @inline (mba.relate_lims)
 @inline (mba.polish_lims)
 @inline (mba.minimal_lims)
+@inline (mba.main l)
 @inline (mba.tiny t:term)
 @inline (mba.fits_split t:term)
 (mba.smaller n:text p:[term]->[term] g:[term]) [term]

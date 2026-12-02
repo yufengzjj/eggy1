@@ -36,7 +36,7 @@ show
 # expect value: x
 
 # ---
-(size (main t))
+(size (index 0 t))
 
 # expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
