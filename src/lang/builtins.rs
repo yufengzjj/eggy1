@@ -286,10 +286,6 @@ pub struct Builtin {
 }
 
 impl Builtin {
-    /// Whether it gives the element at a position, by its implementation (`list.index`).
-    pub(crate) fn picks_at(&self) -> bool {
-        super::std::is_index(&self.imp)
-    }
 
     /// The name as the parse under way writes it (`names::shown`).
     pub fn shown(&self) -> String {

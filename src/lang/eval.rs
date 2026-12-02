@@ -333,16 +333,6 @@ impl<'a> Env<'a> {
         }
     }
 
-    /// The first element of the list the value variable `r` holds, a value of `X?`.
-    pub(crate) fn reg_main(&self, r: &str) -> Value {
-        match self.lex.borrow().regs.borrow().get(r) {
-            Some(v) => Value::opt(v.elems().first().cloned()),
-            _ => {
-                fail(&unbound(r));
-                Value::none()
-            }
-        }
-    }
 
     /// The function `f` written in the run `lex` applied to `input`. Every function value and
     /// pipeline argument is applied through it.
@@ -731,11 +721,6 @@ impl<'a> Env<'a> {
     pub(crate) fn list_of(&self, p: &Pipe, set: &Value) -> Value {
         match p {
             Pipe::Var(Slot::Local(r, Holds::Value)) => self.reg(r),
-            Pipe::Seq(ps) if matches!(&ps[..], [Pipe::Var(Slot::Local(_, Holds::Value)), first] if is_first(first)) => match &ps[0] {
-                Pipe::Var(Slot::Local(r, _)) => self.reg_main(r),
-                _ => unreachable!(),
-            },
-            p if is_first(p) => Value::opt(set.elems().first().cloned()),
             p => self.value_of(p, set).unwrap_or_else(|e| {
                 fail(&e);
                 Value::Nothing
@@ -845,17 +830,6 @@ impl<'a> Env<'a> {
 /// The error where the expression `e` gives a value that is no word, which the check rules out.
 fn no_word(e: &Pipe, v: &Value) -> Error {
     Error(format!("internal error: {} gives {}, no word, which the check should have reported", super::ast::show_expr(e, 1), kind_of(v)))
-}
-
-/// Whether `p` takes the element at 0 of the previous step's output (`(list.index 0)`, known by
-/// its implementation), or is an `@inline` call that runs that (`main`), fed the list as it is.
-fn is_first(p: &Pipe) -> bool {
-    let whole = |a: &Args| a.cell.feed() == Feed::Whole;
-    match p {
-        Pipe::App(Fun::Builtin(b), a) => b.picks_at() && matches!(&a[..], [Pipe::Lit(Lit::Word(0))]) && whole(a),
-        Pipe::App(Fun::Def(c), a) => whole(a) && c.direct(a).is_some_and(|d| is_first(d)),
-        _ => false,
-    }
 }
 
 /// `set` without repeats, the first of each kept (`list.distinct`).
