@@ -512,3 +512,22 @@ t = (3, dbl)
 (h (pipe.id, 1))
 
 # expect error: a position of the tuple takes num->[num]; id gives num
+
+# ---
+# The names an @inline body binds by destructuring a tuple are its own at each call.
+(def @inline (fst t) t | (a, b) = id | a)
+(print (fst (1, 2)))
+(print (fst ("x", 2)))
+
+# expect stderr: 1
+# expect stderr: x
+
+# ---
+# They do not clash with the caller's variables of the same names.
+(def @inline (fst t) t | (a, b) = id | a)
+(def (g n:num) (a, b) = (n, "s") | (fst (b, a)) | (print a b))
+(g 4)
+
+# expect stderr: 4 s
+# expect warning: g: variable b is bound and never read
+# expect value: s

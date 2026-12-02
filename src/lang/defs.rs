@@ -991,7 +991,7 @@ pub(crate) fn instance(def: &Def, own: &Arc<Pipe>, args: &[Pipe]) -> Result<Arc<
 /// an address of its own (memo keys hold the addresses of function arguments), sharing the
 /// cells the check wrote; else it is only read by the checks. `fresh`: a copy of the
 /// definition's body for a call, with cells of its own and its `@inline` calls copied too, and
-/// the names its `case` branches bind its own (`branches`).
+/// the names its `case` branches and tuple destructurings bind its own (`branches`).
 pub(crate) struct Subst<'s> {
     owned: Vec<(String, String)>,
     pipes: Vec<Option<&'s Pipe>>,
@@ -1015,15 +1015,23 @@ impl<'s> Subst<'s> {
     }
 
     fn name(&self, n: &str) -> String {
+        self.local(n, false)
+    }
+
+    /// The name of the local `n` in the copy; `binds`: `n` is bound by destructuring a tuple.
+    fn local(&self, n: &str, binds: bool) -> String {
         if let Some(a) = self.renamed(n) {
             return a.clone();
         }
-        if !(self.fresh && super::sums::branch_local(n)) {
+        if !self.fresh {
             return n.to_string();
         }
         let mut b = self.branches.borrow_mut();
         if let Some((_, a)) = b.iter().find(|(m, _)| m == n) {
             return a.clone();
+        }
+        if !(binds || super::sums::branch_local(n)) {
+            return n.to_string();
         }
         let a = super::sums::apart(n);
         b.push((n.to_string(), a.clone()));
@@ -1087,11 +1095,12 @@ impl<'s> Subst<'s> {
             Pipe::Seq(ps) => Pipe::Seq(all(ps)?),
             Pipe::Tuple(ps) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into()),
             Pipe::Unpack(slots, q) => {
+                let q = Arc::new(self.pipe(q)?);
                 let slots = slots.iter().map(|x| match x {
-                    Slot::Local(n, Holds::Value) => Slot::Local(self.name(n), Holds::Value),
+                    Slot::Local(n, Holds::Value) => Slot::Local(self.local(n, true), Holds::Value),
                     x => x.clone(),
                 });
-                Pipe::Unpack(slots.collect(), Arc::new(self.pipe(q)?))
+                Pipe::Unpack(slots.collect(), q)
             }
             Pipe::Bind(Slot::Local(n, Holds::Value), q, c) => Pipe::Bind(Slot::Local(self.name(n), Holds::Value), Arc::new(self.pipe(q)?), *c),
             Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?), *c),
