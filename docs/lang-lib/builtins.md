@@ -29,7 +29,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 - 调用少写最后一个参数时由上一步的输出填入；也可以写出（《[函数定义](../lang/functions.md)》 第 3 节）。一个值怎样交给它（原样、对每个元素、作成只含它的列表、有值才调用）由声明的最后一个参数的类型按接点的规则定（《[求值](../lang/evaluation.md)》 第 3 节），所以实现只看到它声明的类型的值：`(extern (lowbits lim:lowbits_lims t:term) term)` 在列表上是对每个元素调用，`(extern (small_blocks lim:block_lims t:term) term?)` 去掉 none，`(extern (prepass p:[term]->[term] t:term) [term])` 的结果接起来。返回类型写在最后；不写返回类型的声明（`(extern (print x:a...) where a: show)`、`(extern (assert c:num msg:text))`）没有返回值（同没有函数体的 `def`，《[函数定义](../lang/functions.md)》 第 1 节：头后面什么也没有，`extern` 在那里写结果类型，`def` 写函数体），作一步时原样传下收到的值；它们的最后一个参数同别的函数，没写时由上一步的输出填入（`1 | print` 写 `1`；`1 | assert` 把 `1` 填进 `msg:text`，检查报类型错误）。没有参数的声明（`(extern (empty) [a])`、`(extern (clock) num)`、`(extern @pure (inf) num)`）是一个值。没有参数、带 `@pure`、结果是字面量的类型（`num`、`text`）的声明在检查时就算好，读成那个值的字面量（`inf` 读成最大的数），打印时照它的类型的 `show` 写（`inf`）。
 - 声明前紧挨着的一行注释是它的说明。
 - **时限**：`mba` 的单项 pass、alternative、polish pass，`prepass`、`polish`、`egglog`、`take_minimal`、`reprint` 和高阶函数 `best`、`retry`、`scope`、`regions`、`again`、`tag`、`origin` 在调用时先比较 `clock` 和 `mba.time_limit`（《[化简库的变量](variables.md)》 第 3 节）：已经过了就不运行，给回最后一个参数的值（结果是 `term?` 的给出它的 `some`，取 `term` 给出 `[term]` 的给出只含它的列表），计一次跳过。值参数照常求值，函数参数不运行。这是宿主的做法（`builtin_passes::library` 用 `Library::around` 按自己的表 `TIMED` 包一层，读时限经 `Global`，《[宿主怎样登记](host.md)》 第 2.2、8 节），声明上没有属性；这些函数都不带 `@pure`。`mba` 的别的函数（`used`、`label`、`settle`、`skip`、计数器、特征、条件）照常执行。
-- 属性只有 `@pure`：同样的参数和变量的值给出同样的值，此外什么也不做（不打印、不读时钟、不改状态、不用预算）。带它的有：`num` 的 `inf ! && ||` 和 `eq`、`ord`、`arith` 的方法、`list` 的 `filter any all empty index distinct`、`pipe` 的 `id union same`、`term` 的 `size vars depth mul bitconst arith_in_bit shift div parse`、`mba` 的 `opaque mixed` 和 14 个限值构造函数 `new_NAME_lims`（第 4.7 节）；`clock`、`print`、`assert`、`new_counter`、`counter`、`left`、读 `scope` 的上下文的（`selects`、`wide`……）和查时限的不带。检查由它推出一个参数是不是纯的（《[求值](../lang/evaluation.md)》 第 0 节）：字面量、变量的读（`time_limit` 也是：它只随赋值变，读时钟的是 `clock`）、元组、运算符、`@pure` 内置函数和函数体是纯的 `def` 的调用，参数也都是纯的；赋值、函数值的应用不算。单项 pass 和 alternative 的开关是 `mba.pipe` 定义的变量 `use_NAME`（《[化简库的变量](variables.md)》 第 1 节），不是声明的属性：管线用 `if` 测它（`(if use_relate (relate relate_lims memo_key rewrite) id)`），开关管的是内置函数里面的步骤时作参数传给那个函数（`(semi_linear semi_lims semi_switches semi_leaves bit_split_budget rewrite)`）。
+- 属性只有 `@pure`：同样的参数和变量的值给出同样的值，此外什么也不做（不打印、不读时钟、不改状态、不用预算）。带它的有：`num` 的 `inf ! && ||` 和 `eq`、`ord`、`arith` 的方法、`list` 的 `filter any all empty index distinct map flat_map filter_map one concat`、`pipe` 的 `id union same`、`term` 的 `size vars depth mul bitconst arith_in_bit shift div parse`、`mba` 的 `opaque mixed` 和 14 个限值构造函数 `new_NAME_lims`（第 4.7 节）；`clock`、`print`、`assert`、`new_counter`、`counter`、`left`、读 `scope` 的上下文的（`selects`、`wide`……）和查时限的不带。检查由它推出一个参数是不是纯的（《[求值](../lang/evaluation.md)》 第 0 节）：字面量、变量的读（`time_limit` 也是：它只随赋值变，读时钟的是 `clock`）、元组、运算符、`@pure` 内置函数和函数体是纯的 `def` 的调用，参数也都是纯的；赋值、函数值的应用不算。单项 pass 和 alternative 的开关是 `mba.pipe` 定义的变量 `use_NAME`（《[化简库的变量](variables.md)》 第 1 节），不是声明的属性：管线用 `if` 测它（`(if use_relate (relate relate_lims memo_key rewrite) id)`），开关管的是内置函数里面的步骤时作参数传给那个函数（`(semi_linear semi_lims semi_switches semi_leaves bit_split_budget rewrite)`）。
 - **运算符**：名字是运算符的符号（`+ - * / < <= > >= == != && || !`）的函数只照《[表达式](../lang/expressions.md)》 第 1 节写成中缀（`!` 写在前面），不能按名字调用（`(+ 1 2)` 报错）；它们和别的函数一样按名字查找，只有登记的源能用这些符号作名字（`extern`、trait 的方法、`def`，《[词法和语法](../lang/syntax.md)》 第 3 节）。模块 `num` 里：`== < + - * /` 是 trait `eq`、`ord`、`arith` 的方法，`num` 的实现是 `(impl (ord num) (extern @pure (< x:num y:num) num))` 这样的 `extern`；`!= > <= >=` 是 `@inline` 定义；`! && ||` 是 `extern`：`(extern @pure (! a:num) num)`、`(extern @pure (&& a:num b:a->num...) num)`。名字是运算符的声明没有最后一个参数（调用写出全部操作数）：每个操作数是值参数、写一次，只有最后一个可以是 `a->r...` 的函数参数（`+: an operator takes values, each written once, and only its last operand may be a function of one value written ...`）。`&&`、`||` 的后面的操作数是函数参数，照没有最后一个参数的函数的一般规则读所在这一步的值（《[求值](../lang/evaluation.md)》 第 5 节），由实现决定调不调用——从左到右，结果一旦确定（`&&` 遇到 0、`||` 遇到非 0）就不再求后面的（短路）。运行时，实现是 `Impl::Operator` 的调用（`! && ||`，检查给方法定下的实现是 `Impl::Operator` 的 `num` 的 `== < + - * /`）直接在字上算，不经字典，操作数是字面量、全局变量或嵌套的这种调用时不分配；`!= > <= >=` 的展开在操作数是字面量、变量或纯的调用时把它们放进函数体，也落在这种调用上。
 - `extern` 只能写在语言和宿主登记的源里，写在 `--passes`、导入的文件或管线里报错。赋值不是函数，没有声明。
 - 实现按全名对上声明，经同一个登记表：语言自己的模块的由 `lang::std` 的库 `std` 登记（文件 `src/lang/core/std.rs`：`list.index`、`pipe.if`、`num.(ord num).<`……，也给出运算符在字上算的代码、条件是不是 0、`num`、`text` 的名字），`install` 把它放在宿主的库前面；化简库的由 `builtin_passes::library` 登记（《[宿主怎样登记](host.md)》）。核心只经登记表读代码，不叫 `num`、`text` 的名字。`eq`、`show` 的 `extern` 实现默认是结构化的，不是的由实现自己标成 `Impl::Unstructural`（`num` 的 `show` 把最大的数写成 `inf`）；字面量照它的类型的 `show` 的实现写出，核心经 trait 找这个实现，不按名字；元组的位置用拆开绑定读出，不经内置函数（《[元组](../lang/tuples.md)》 第 2 节）。
@@ -71,10 +71,16 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | `(first a b ...)` | 依次运行，返回第一个非空、且与收到的值不同的结果；都没有就返回收到的值。"不同"按元素的 `eq`（`where a: eq`） | 一支都不写的 `(first)` 给出空列表 |
 | `(same r)` | 数值函数 `(same r:a? x:a?) num`：`r`、`x` 都有值且相等时为 1，有一个是 none 时为 0（元素照接点的套一层 pure 当 `some`，《[表达式](../lang/expressions.md)》 第 3 节） | — |
 | `(else D X)` | 模块 `opt` 的 `@inline` 定义（`case` 拆 `X`，照 `(else d:a x:a?) a` 用；它是 `opt` 的接点声明的 `default`，《[和类型、case 和类型别名](../lang/sums.md)》 第 7 节）：`X` 有值时给出它，none 时给出 `D`（`D` 是值参数，每次调用都求值）；`X?` 用在要 `X` 的地方时这样给出 `X`（《[求值](../lang/evaluation.md)》 第 3 节规则 5） | — |
+| `main` | 模块 `mba` 的 `@inline` 定义 `(def @inline (main l) l \| (index 0))`（照 `(main l:[a]) a?` 用）：列表的第一个元素，`(main R)` 是 `R` 的，单独写在要元素的地方是上一步输出的 | 空列表给出 none |
 | `(if C a b)` | 对 `x` 求 `C`，真时运行 `a`，否则运行 `b`（什么都不做就写 `id`）；`(if c:a->num p:a->b q:a->b x:a) b`，两个分支给同一个类型 | — |
 | `(retry C a b)` | 运行 `a`；`C` 对 `a` 的结果成立时，在收到的值上运行 `b`，`b` 的第一个元素不比 `a` 的大时取 `b` | `b` 给出空列表时取 `a`；`a` 给出空列表、`b` 不空时取 `b` |
 | `(filter C)` | 对每个元素单独求 `C`，只保留成立的 | — |
 | `distinct` | 去掉重复的元素，每个留第一次出现的（相等的标准见《[列表、元素和管线](../lang/pipeline.md)》 第 1.1 节）。语言的其他函数都不去重；`mba.pipe` 在哪里写它见第 3.1 节 | — |
+| `(map f)` | `(map f:a->b l:[a]) [b]`：对每个元素调用 `f`，结果按原来的顺序；`f` 给出列表时它是结果的一个元素，不接起来。普通函数：`f` 由 `map` 自己对每个元素调用，不经接点 | 空列表给出空列表 |
+| `(flat_map f)` | `(flat_map f:a->[b] l:[a]) [b]`：对每个元素调用 `f`，给出的列表按原来的顺序接起来 | 空列表给出空列表 |
+| `(filter_map f)` | `(filter_map f:a->b? l:[a]) [b]`：对每个元素调用 `f`，留下有值的结果带的值，按原来的顺序，去掉 none | 空列表给出空列表 |
+| `one` | `(one x:a) [a]`：只含 `x` 的列表；`x` 是列表时给出只含这个列表的列表 | — |
+| `(concat X)` | `(concat x:[a] y:[a]) [a]`：`x` 的元素，再接上 `y` 的元素（`g \| (concat X)` 是 `X` 在前）。语言没有 `++` 这样的运算符：运算符的符号是词法固定的一组 | 一边为空时是另一边 |
 | `(tag "NAME" trace p)` | 运行 `p`，记时间 `NAME/run`；第一个元素变了时记 `NAME/won` 和 `NAME/won/来源`，变小时把少掉的节点数记进 `NAME/gain`（数 `trace` 不为 0 时打印 `NAME: 原大小 -> 新大小`，`mba.pipe` 传变量 `trace`），来源改为 `NAME`；名字是值参数 | — |
 | `(origin "NAME" p)` | 运行 `p`，结果的来源都改为 `NAME`，记时间 `pre/NAME/made` | — |
 | `(scope p)` | `p` 里对同一个项的各 pass 共用一个运行上下文（缓存，位宽取收到的第一个元素的类型；收到空列表时 `p` 不带上下文运行）；是作用域。里面记下的 `used` 位也算在外面的 `scope` 上 | — |
@@ -102,12 +108,14 @@ time_limit = inf
 
 `(cand pre_unified "unified" p)` 是预处理的一种重建：开关 `pre_unified` 为 0 时给出空列表，否则在最多 `cand_bit_splits` 对的 `bit_split_budget` 下运行 `p`（括号里的序列是作用域，这个计数器到此为止），来源都改为 `unified`，记 `pre/unified/made`。开关作为值参数显式写出，因为语言里不能由文本 `n` 拼出变量名 `pre_n`；没有开关的写 `(cand 1 "first" p)`。
 
-**循环**也不是内置函数，是递归的 `def`（没有循环的语法）：`repeat`、`repeat_then` 在语言的模块 `pipe` 里（`src/lang/core/pipe.pipe`，只用 `if`、`same`、`main`，每个程序都能用；签名由函数体推出，对元素类型多态：`(repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a]`），按大小比较的 `smaller`、`repeat_smaller` 在 `mba` 里。`repeat` 的意思同 Stratego、Ltac 的 `repeat`：重复到第一个元素不再变化，`(repeat 0 p)` 和 `(repeat n id)` 都是 `id`。
+**循环**也不是内置函数，是递归的 `def`（没有循环的语法）：`repeat`、`repeat_then` 在语言的模块 `pipe` 里（`src/lang/core/pipe.pipe`，只用 `if`、`same`、`index`，每个程序都能用；签名由函数体推出，对元素类型多态：`(repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a]`），按大小比较的 `smaller`、`repeat_smaller` 在 `mba` 里。`repeat` 的意思同 Stratego、Ltac 的 `repeat`：重复到第一个元素不再变化，`(repeat 0 p)` 和 `(repeat n id)` 都是 `id`。
 
 ```
 (def (repeat_then n:num p rest g)
   g | (if (n > 0)
-    (old = id | p | (if ((any 1) && (same (main old) main)) id (if (n > 1) (repeat_then (n - 1) p rest) rest)))
+    (old = id | p | (if ((any 1) && (same (index 0 old) (index 0)))
+      id
+      (if (n > 1) (repeat_then (n - 1) p rest) rest)))
     rest))
 (def (repeat n:num p g) g | (repeat_then n p id))
 (def (smaller n:text p:[term]->[term] g) g | (tag n trace (old = id | p | (if ((else inf (size main)) < (else inf (size (main old)))) id old))))

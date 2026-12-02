@@ -50,13 +50,13 @@
 性质只看项本身或它的附带信息。
 
 **带参数的函数**：
-- `main` 是模块 `list` 里的 宏 `(def @inline (main l) l | (list.index 0))`，展开后给出 `a?`：`(main R)` 是 `R` 的第一个元素，单独写在要元素的地方是上一步输出的第一个元素（`(size main)`），单独作一步时给出它（`a | main | prepass ...`）；`R` 为空时是 none。`(list.index I R)` 是第 `I` 个（从 0 起）元素；`I` 为 `inf` 或超出时是 none。
+- `main` 是模块 `mba` 里的宏 `(def @inline (main l) l | (index 0))`，展开后给出 `a?`：`(main R)` 是 `R` 的第一个元素，单独写在要元素的地方是上一步输出的第一个元素（`(size main)`），单独作一步时给出它（`a | main | prepass ...`）；`R` 为空时是 none。`(list.index I R)` 是第 `I` 个（从 0 起）元素；`I` 为 `inf` 或超出时是 none。
 - `(size (main R))`：`R` 第一个元素的大小，类型 `num?`；`R` 为空时是 none。要数的地方写 `(else D (size (main R)))`。
 - `(else D X)`（模块 `opt` 的 `@inline` 定义 `(def @inline (else d x) x | (case (some v) v none d))`，在调用处展开，照 `(else d:a x:a?) a` 用）：`X` 有值时是它，none 时是 `D`。`D` 是值参数，同所有值参数在每次调用时求值（《[函数定义](functions.md)》 第 2.1 节）。`X` 是最后一个参数：`main | size | (else 0)` 同 `(else 0 (size main))`。
 - `(same r x)`（模块 `pipe`，`(same r:a? x:a?) num where a: eq`）：`r`、`x` 都有值、两个值相等时为 1（《[列表、元素和管线](pipeline.md)》 第 1.1 节；`(same (main R) main)`，在 `filter` 里 `(same (main R))`，元素照第 3 节的套一层 pure 当 `some`）；有一个是 none 时为 0，所以两个空列表的 `(same (main R) main)` 是 0。
 - `(any C)`：有一个元素单独满足 `C`；`(all C)`：列表不空，且每个元素都单独满足（`C` 是 `a->num`）；空列表上都得 0。`(any 1)` 就是"列表不空"。
 
-默认管线在可能为空的地方都显式处理：`repeat_then` 比较 `((any 1) && (same (main old) main))`，`smaller`、`repeat_smaller` 比较 `((else inf (size main)) < (else inf (size (main old))))`，`pipeline` 写 `(printed && (any 1) && !(same (main input) main))`。
+默认管线在可能为空的地方都显式处理：`repeat_then` 比较 `((any 1) && (same (index 0 old) (index 0)))`，`smaller`、`repeat_smaller` 比较 `((else inf (size main)) < (else inf (size (main old))))`，`pipeline` 写 `(printed && (any 1) && !(same (main input) main))`。
 
 变量（《[化简库的变量](../lang-lib/variables.md)》）作操作数时读当前绑定的值：`(if rerun_input ...)`、`(repeat (restarts - 1) later)`、`(filter (size <= split_size))`。
 

@@ -1,6 +1,6 @@
 # 管线语言
 
-eggy1 执行的是语言写的程序：调用方给出一段源文本，从上到下执行一次。化简的流程由几条管线描述，默认的写在库 `src/mba.pipe` 里，程序用 `(import "mba")` 读入；命令行 `eggy1` 把选项写成这样一段程序再执行它，`--passes` 的项是它的简写，`--show-passes` 打印当前的全部设置。本文是这门语言的参考：程序、名字、数据模型、语法、变量与作用域、函数定义、表达式、内置函数、`--passes` 的写法、静态检查。
+eggy1 执行的是语言写的程序：调用方给出一段源文本，从上到下执行一次。化简的流程由几条管线描述，默认的写在库 `src/mba.pipe` 里，程序用 `(import "mba")` 读入；命令行 `eggy1` 把选项写成这样一段程序再执行它，`--passes` 的项是它的简写，`--show-passes` 打印当前的全部设置。本文是这门语言的参考：程序、名字、数据模型、语法、变量与作用域、函数定义、表达式、内置函数、`--passes` 的写法、静态检查。文中的例子用到化简库的名字（`num_type`、`rewrite`、`main`……）时，程序都先写 `(import "mba")`。
 
 - [词法和语法](syntax.md)
 - [列表、元素和管线](pipeline.md)
@@ -35,7 +35,7 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 
 **`mba.pipe` 是库**（模块 `mba`）：只有定义（全局变量和它们的默认值、`def`、化简库内置函数的 `extern` 声明），没有要执行的语句。它定义的 `(def (simplify g:[term]) g | check_limits | pipeline | (if !(any 1) g id) | settle)` 是一次化简：先 `check_limits`，再 `pipeline`，`pipeline` 给出空列表时用 `g`，最后 `settle` 记下统计。
 
-**序言**：每个程序先读入语言的模块 `src/lang/core/{list,pipe,num,io,time}.pipe` 和宿主登记成每个程序都打开的模块（`Library::opens`；化简部分是 `src/term.pipe`）（`Program::new`，`source::prelude()`），各在自己的模块里，并打开它们（《[词法和语法](syntax.md)》 第 3.2 节）。它们声明内置函数，另外定义 `(def @inline (main l) l | (index 0))`（《[表达式](expressions.md)》 第 3 节）、`repeat`、`repeat_then`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
+**序言**：每个程序先读入语言的模块 `src/lang/core/{list,pipe,num,io,time}.pipe` 和宿主登记成每个程序都打开的模块（`Library::opens`；化简部分是 `src/term.pipe`）（`Program::new`，`source::prelude()`），各在自己的模块里，并打开它们（《[词法和语法](syntax.md)》 第 3.2 节）。它们声明内置函数，另外定义 `else`（《[表达式](expressions.md)》 第 3 节）、`repeat`、`repeat_then`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
 
 **命令行**写出的程序（`--show-passes` 开头的注释照这个样子每项一行写出）：
 
