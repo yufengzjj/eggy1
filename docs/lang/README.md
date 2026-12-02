@@ -34,7 +34,7 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 
 **`mba.pipe` 是库**（模块 `mba`）：只有定义（全局变量和它们的默认值、`def`、化简库内置函数的 `extern` 声明），没有要执行的语句。它定义的 `(def (simplify g:[term]) g | check_limits | pipeline | (if !(any 1) g id) | settle)` 是一次化简：先 `check_limits`，再 `pipeline`，`pipeline` 给出空列表时用 `g`，最后 `settle` 记下统计。
 
-**序言**：每个程序先读入语言的模块 `src/lang/core/{list,pipe,num,io,time}.pipe` 和宿主的 `src/term.pipe`（`Program::new`，`source::prelude()`），各在自己的模块里，并打开它们和形式的模块 `tuple`（《[词法和语法](syntax.md)》 第 3.2 节）。它们声明内置函数，另外定义 `(def @inline (main l) l | (list.index 0))`（《[表达式](expressions.md)》 第 3 节）、`repeat`、`repeat_then`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
+**序言**：每个程序先读入语言的模块 `src/lang/core/{list,pipe,num,io,time}.pipe` 和宿主声明每个程序都打开的模块（`host::OPENED`；化简部分是 `src/term.pipe`）（`Program::new`，`source::prelude()`），各在自己的模块里，并打开它们和形式的模块 `tuple`（《[词法和语法](syntax.md)》 第 3.2 节）。它们声明内置函数，另外定义 `(def @inline (main l) l | (list.index 0))`（《[表达式](expressions.md)》 第 3 节）、`repeat`、`repeat_then`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
 
 **命令行**写出的程序（`--show-passes` 开头的注释照这个样子每项一行写出）：
 

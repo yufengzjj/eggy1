@@ -16,7 +16,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 ## 2. 内置函数的签名
 
-内置函数的签名用 `extern` 声明在它所属模块登记的源里（《[词法和语法](../lang/syntax.md)》 第 3.2 节）：语言的 `src/lang/core/{list,pipe,num,io,time}.pipe`，宿主的 `src/term.pipe`（外部类型 `term` 的函数）和 `src/mba.pipe`（化简库）；进程启动时全部读入，模块 `mba` 的函数要在程序 `(import "mba")` 后才看得见。函数体在 Rust 里实现；《[表达式](../lang/expressions.md)》 第 3 节，第 3、4 节的表是它们的说明，完整的签名以这些源为准（`--show-builtins` 按模块列出，写全名）：
+内置函数的签名用 `extern` 声明在它所属模块登记的源里（《[词法和语法](../lang/syntax.md)》 第 3.2 节）：语言的 `src/lang/core/{list,pipe,num,io,time}.pipe`，宿主的 `src/term.pipe`（外部类型 `term` 的函数）和 `src/mba.pipe`（化简库）；进程启动时全部读入；宿主在 `host::OPENED` 列出每个程序都打开的模块（`term`），这些模块不能导入，别的（`mba`）的函数要在程序 `(import "mba")` 后才看得见。函数体在 Rust 里实现；《[表达式](../lang/expressions.md)》 第 3 节，第 3、4 节的表是它们的说明，完整的签名以这些源为准（`--show-builtins` 按模块列出，写全名）：
 
 ```
 (extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE) [RESULT] [where a: TRAIT + ..., b: TRAIT])

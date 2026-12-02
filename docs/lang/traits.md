@@ -24,7 +24,7 @@
 ## 1. trait
 
 ```
-(trait (NAME a)
+(trait [@ROLE] (NAME a)
   METHOD
   ...)
 METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
@@ -32,7 +32,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 
 - trait 是顶层的一项，任何源都可以写。头 `(NAME a)` 写 trait 的名字和它的**参数**：一个小写字母（`eg: the parameter of a trait is one letter, as in (eg a); found (eg a b)`）。
 - 后面是一个或多个**方法**，每个照 `extern` 的写法写出签名（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）：每个参数写类型，结果写在后面；方法都给出一个值，没写结果报 `m: a method gives a value: write its type after (m ...)`。类型里可以写 trait 的参数和任何程序能写的类型；别的字母报 `unknown type b in (trait (eg a) ...)`。`TYPE...` 不能写。参数和结果可以是函数类型，规则同 `extern`。
-- 方法的属性只有 `@pure`（写在签名前，见第 5 节）；别的报 `a method is @pure or has no attribute; found @inline`。
+- 头前的 `@ROLE` 只写在登记的源里（第 7 节）。方法的属性只有 `@pure`（写在签名前，见第 5 节）；别的报 `a method is @pure or has no attribute; found @inline`。
 - 至少一个方法（`trait eg has no methods: write (trait (eg a) (METHOD PARAM:TYPE ...) RESULT)`）。方法名是名字（`pretty`、`size_of`），不能重复（`eg has two methods named m`）。
 - trait 的参数和程序别处写的字母无关：这一项之外没有类型变量（《[词法和语法](syntax.md)》 第 3 节）。
 
@@ -127,12 +127,14 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 语言的源声明四个 trait，每个程序都看得见（模块 `num`、`io` 都是打开的）：
 
 ```
-(trait (eq a) @pure (== x:a y:a) num)       # 模块 num：x 等于 y 时为 1
-(trait (ord a) @pure (< x:a y:a) num)       # 模块 num：x 在 y 之前时为 1
+(trait @equality (eq a) @pure (== x:a y:a) num)   # 模块 num：x 等于 y 时为 1
+(trait @order (ord a) @pure (< x:a y:a) num)       # 模块 num：x 在 y 之前时为 1
 (trait (arith a)                            # 模块 num：x 加、减、乘、除 y
   @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a)
-(trait (show a) @pure (show x:a) text)      # 模块 io：x 写成的文本
+(trait @display (show a) @pure (show x:a) text)   # 模块 io：x 写成的文本
 ```
+
+- **角色的属性**：`@equality`、`@order`、`@display` 告诉核心这个 trait 担任的角色：`@equality` 的方法是比较（`distinct`、`==` 的元组规则、结构化的比较），`@order` 的是先后，`@display` 的是 `print` 和程序的值的写出；元组的规则和 `@derive` 只对这三个。核心按属性找它们，不按名字。属性写在 `trait` 之后、头之前，每个 trait 至多一个（`trait eq has one role; found @equality and @order`），每个属性至多一个 trait 有（`@equality is declared on eq and on eq2: one trait has it`），方法要合这个角色：`@equality`、`@order` 的 trait 只有一个方法、是两个参数类型的值给出 `num` 的运算符，`@display` 的只有一个方法、取一个参数类型的值给出 `text`；别的属性报 `unknown attribute @hash; known: @equality @order @display`。这些是读登记的源时的错误；程序的 trait 不能写属性（`trait same2: @equality is written only in the sources the language and the host register`）。
 
 - **运算符是方法**：`==`、`<`、`+ - * /` 是这些 trait 的方法，只写成中缀（`a == b`、`a < b`），`num.<` 读不出来；运算符的符号作方法名、`def` 名只在登记的源里，程序的 trait 给方法起名字（`== is an operator of the language; a trait of a program names its methods`）。`a OP b` 是看得见的名字为 `OP` 的函数的调用（《[表达式](expressions.md)》 第 1 节），两个操作数是同一类型的值，类型不同报 `x < 3 has operands of two types: term and num`。`!= > <= >=` 不是方法，是模块 `num` 的 `@inline` 定义：`(def @inline (!= x y) !(x == y))`、`(def @inline (> x y) y < x)`、`(def @inline (<= x y) !(y < x))`、`(def @inline (>= x y) !(x < y))`，所以一个类型有 `ord` 就有 `> <= >=`，有 `eq` 就有 `!=`；操作数照写下的先后求值，照写下的样子打印，报错说写下的调用和操作数，不带 `in @inline` 的前缀。`ord` 没有超类：有 `ord` 不要求有 `eq`。
 - **`eq`**：两边要是同一类型（`x == 3 compares term and num`），同其他 trait 的方法，没有例外：一边是 `X?`、另一边是 `X` 也是类型不同（`(size main) == 3 compares num? and num: write (else D (size main))`），和类型的值也一样（`(some (some 1)) == (some 1)` 报两边的类型不同）。
