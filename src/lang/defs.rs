@@ -929,15 +929,15 @@ fn check_tuple(t: &Ty) -> Result<(), String> {
     }
 }
 
-/// The signature of a function `(def (NAME PARAM ...) p)`: its parameters, then the list
-/// it takes and gives.
+/// The signature of a function `(def (NAME PARAM ...) p)` before its body is checked: its
+/// parameters, then a value it takes, the types of that value and the result left open.
 pub fn def_sig(name: &str, params: &[Param]) -> Sig {
     Sig {
         name: name.into(),
         module: String::new(),
         params: params.to_vec(),
-        last: Some(Param { name: "g".into(), ty: Ty::list(Ty::term()), rep: Rep::One }),
-        result: Ty::list(Ty::term()),
+        last: Some(Param { name: "g".into(), ty: Ty::Var(0), rep: Rep::One }),
+        result: Ty::Var(1),
         pure: false,
         doc: String::new(),
         wheres: Vec::new(),

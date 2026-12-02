@@ -41,19 +41,19 @@ impl<'a> Callee<'a> {
 }
 
 /// The parameter an argument goes to, for messages: `f takes p:TYPE`.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Owner<'a> {
     Param(Callee<'a>, usize),
     Input(&'a Call),
-    Apply(&'a Apply, &'a Ty),
+    Apply(&'a Apply, Ty),
 }
 
 impl Owner<'_> {
-    fn show(self, cx: &Infer) -> String {
+    fn show(&self, cx: &Infer) -> String {
         match self {
-            Owner::Param(c, i) => format!("{} takes {}", c.name(), c.param(cx, i)),
+            Owner::Param(c, i) => format!("{} takes {}", c.name(), c.param(cx, *i)),
             Owner::Input(c) => format!("{} takes {}", c.def.name, def_sig(cx, c).0.last.as_ref().unwrap()),
-            Owner::Apply(a, t) => format!("{} takes {t}", a.name()),
+            Owner::Apply(a, t) => format!("{} takes {}", a.name(), cx.zonk(t)),
         }
     }
 }
@@ -1191,7 +1191,7 @@ fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty) -> Result<Ty, String>
         head(cx, a, &want, inst.as_ref(), &result)?;
         return Ok(t);
     }
-    let want = holes.last().cloned().unwrap_or_else(|| Ty::list(Ty::term()));
+    let want = holes.last().cloned().unwrap_or_else(|| cx.fresh());
     head(cx, a, &want, inst.as_ref(), &result)?;
     Ok(match matches!(cx.resolve(input), Ty::Nothing) && !holes.is_empty() {
         true => cx.unfilled(&a.name(), &gives),
@@ -1244,25 +1244,25 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>, r
         }
         (Head::Call { .. }, _) => Ok(()),
         (Head::Value(f, args), _) => {
+            let ts: Vec<Ty> = args.iter().map(|(_, t)| fresh_vars(cx, t)).collect();
             if let Pipe::Var(Slot::Param(i, ..)) = f {
                 let i = cx.base + *i;
                 let r = cx.fresh();
-                let f = args.iter().rev().fold(r.clone(), |r, (_, t)| Ty::func(t.clone(), r));
+                let f = ts.iter().rev().fold(r.clone(), |r, t| Ty::func(t.clone(), r));
                 let t = cx.params[i].clone();
                 if !cx.unify(&t, &f) {
                     return Err(format!("parameter {} is used as {} and as {}", cx.names[i], cx.zonk(&t), cx.zonk(&f)));
                 }
                 if a.holes.is_empty() {
-                    let res = fresh_vars(cx, &a.result);
-                    cx.unify(&r, &res);
+                    cx.unify(&r, result);
                 }
             }
-            for (k, (q, t)) in args.iter().enumerate() {
+            for (k, ((q, _), t)) in args.iter().zip(ts).enumerate() {
                 match t {
                     Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) => {
                         step(cx, q, input)?;
                     }
-                    t => arg(cx, t, q, input, Owner::Apply(a, t), At::Wrap(a.feed, k))?,
+                    t => arg(cx, &t, q, input, Owner::Apply(a, t.clone()), At::Wrap(a.feed, k))?,
                 }
             }
             Ok(())

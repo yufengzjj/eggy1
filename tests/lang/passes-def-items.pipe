@@ -101,7 +101,7 @@
 (def (f t) t | id)
 (def (mba.prepass_steps g) g | f = 1)
 
-# expect error: f is a function and cannot be assigned: (f g:[term]) [term]
+# expect error: f is a function and cannot be assigned: (f t:a) a
 
 # ---
 (import "mba")

@@ -101,6 +101,8 @@
 (def (h r g) g | (repeat 2 r))
 (def (mba.prepass_steps g) g | (f rewrite) | (h id))
 
+# expect warning: f: t does not read the previous step's output, which is dropped
+
 # ---
 (import "mba")
 (def (h r) r)

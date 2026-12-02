@@ -253,12 +253,6 @@ impl Sum {
 }
 
 impl Ty {
-    /// The host's element type, `term`.
-    pub fn term() -> Ty {
-        static TERM: LazyLock<Ty> = LazyLock::new(|| Ty::Foreign(Elem::named("term").expect("the host registers term"), no_args()));
-        TERM.clone()
-    }
-
     /// Whether it is the type a registered source declares for the literals `l`.
     pub fn is_literal(&self, l: Spelling) -> bool {
         matches!((self, l.ty()), (Ty::Foreign(e, _), Some(Ty::Foreign(n, _))) if e == n)
@@ -281,11 +275,6 @@ impl Ty {
 
     pub fn func(a: Ty, b: Ty) -> Ty {
         Ty::Fn(Arc::new(a), Arc::new(b))
-    }
-
-    /// `[term]->[term]`.
-    pub fn pipe() -> Ty {
-        Ty::func(Ty::list(Ty::term()), Ty::list(Ty::term()))
     }
 
     /// Whether it is `[X]`, the `@brackets` type.
@@ -1088,7 +1077,7 @@ mod tests {
         }
         let curried = Ty::parse("term->[term]->num").unwrap();
         let num = Ty::parse("num").unwrap();
-        assert_eq!(curried, Ty::func(Ty::term(), Ty::func(Ty::list(Ty::term()), num.clone())));
+        assert_eq!(curried, Ty::func(Ty::parse("term").unwrap(), Ty::func(Ty::parse("[term]").unwrap(), num.clone())));
         let returned = Ty::parse("num->(num->num)").unwrap();
         assert_ne!(returned, Ty::parse("num->num->num").unwrap());
         assert_eq!(returned.params_of(), (vec![&num], &Ty::parse("num->num").unwrap()));

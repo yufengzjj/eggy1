@@ -75,7 +75,7 @@
 (def (ap f) (f size))
 (ap list.any)
 
-# expect error: ap takes f:(term->num)->[term]; any is (a->num)->[a]->num
+# expect error: the program writes its value (ap any): [term]->num has no show: function values have no impls
 
 # ---
 # A function of the right type is taken.

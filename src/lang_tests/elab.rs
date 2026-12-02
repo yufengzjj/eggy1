@@ -1,7 +1,7 @@
 use crate::lang::elab::*;
 use crate::lang::ast::{Fun, Holds, Pipe, Slot, show};
 use crate::lang::builtins::resolve;
-use crate::lang::defs::{Defs, def_sig};
+use crate::lang::defs::Defs;
 use crate::lang::lexer::Tok;
 use crate::lang::types::Ty;
 use crate::lang::vars::{INF, var_index};
@@ -20,7 +20,7 @@ fn op(o: &str, args: Vec<Pipe>) -> Pipe {
 /// `s` parsed with the names `mba.pipe` defines (`rewrite`, `prepass_steps`, ...), as a
 /// pipeline on one term, where a function of a term reads it.
 fn parse(s: &str) -> Result<Pipe, String> {
-    parse_on(s, &crate::passes::DEFAULT.1, &mut Vec::new(), crate::lang::types::Ty::term())
+    parse_on(s, &crate::passes::DEFAULT.1, &mut Vec::new(), crate::lang::types::Ty::parse("term").unwrap())
 }
 
 #[test]
@@ -238,7 +238,7 @@ fn list_assignments() {
         assert_eq!(parse(&show(&parse(s).unwrap())).unwrap(), parse(s).unwrap(), "{s}");
     }
     let d = parse_definition("(def (f p:[term]->[term] g:[term]) g | p)", &Defs::default(), &mut Vec::new()).unwrap();
-    assert_eq!((d.input.as_deref(), def_sig(&d.name, &d.params).to_string().as_str()), (Some("g"), "(f p:[term]->[term] g:[term]) [term]"), "a last list parameter the body starts with is its input");
+    assert_eq!((d.input.as_deref(), d.in_ty.to_string().as_str()), (Some("g"), "[term]"), "a last list parameter the body starts with is its input");
 }
 
 #[test]

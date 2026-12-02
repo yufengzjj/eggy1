@@ -147,7 +147,7 @@ mod tests {
 
     /// `s` parsed with the names `mba.pipe` defines, as a pipeline on one term.
     fn parse_default(s: &str) -> Pipe {
-        crate::lang::elab::parse_on(s, &DEFAULT.1, &mut Vec::new(), crate::lang::types::Ty::list(crate::lang::types::Ty::term())).unwrap()
+        crate::lang::elab::parse_on(s, &DEFAULT.1, &mut Vec::new(), crate::lang::types::Ty::parse("[term]").unwrap()).unwrap()
     }
 
     /// The switches `off=` sets: those of `off` to 0, the others to 1.

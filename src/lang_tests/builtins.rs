@@ -76,7 +76,7 @@ fn condition_signatures() {
     let sigs = parse("# a\n(extern (x c:term->num p:[term]->[term]... g:[term]) [term])", "").unwrap();
     assert_eq!(sigs[0].to_string(), "(x c:term->num p:[term]->[term]... g:[term]) [term]");
     assert_eq!(parse("# a\n(extern (x f:term->term g:[term]) [term])", "").unwrap()[0].to_string(), "(x f:term->term g:[term]) [term]");
-    assert!(Ty::parse("term->term").unwrap().fits(&Ty::pipe()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("[term]->num").unwrap()) && !Ty::pipe().fits(&Ty::parse("term->term").unwrap()));
+    assert!(Ty::parse("term->term").unwrap().fits(&Ty::parse("[term]->[term]").unwrap()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("[term]->num").unwrap()) && !Ty::parse("[term]->[term]").unwrap().fits(&Ty::parse("term->term").unwrap()));
     for (bad, msg) in [
         ("# a\n(extern (x c:term->num... g:[term]) [term])", "only functions that give lists take ..."),
         ("# a\n(extern (x g:[term]) any)", "unknown type any"),
@@ -131,7 +131,7 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
 
 /// Whether a call of `s` without its last parameter written takes the terms these tests give it.
 pub(super) fn takes_terms(s: &crate::lang::types::Sig) -> bool {
-    let term = |t: &Ty| !matches!(t, Ty::Foreign(..)) || t.is_num() || t.is_text() || *t == Ty::term();
+    let term = |t: &Ty| !matches!(t, Ty::Foreign(..)) || t.is_num() || t.is_text() || *t == Ty::parse("term").unwrap();
     s.params.iter().all(|p| term(&p.ty)) && s.last.as_ref().is_none_or(|l| !(l.ty.is_num() || l.ty.is_text()) && term(&l.ty))
 }
 

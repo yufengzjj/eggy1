@@ -44,7 +44,7 @@ impl<'a> Elab<'a> {
         match &p.ty {
             Some(t) if *t == ty || unwrapped(t) == Some(&ty) || matches!(t, Ty::Fn(..)) && t.fits(&ty) => Ok(()),
             Some(t) if t.is_value() && ty.is_value() => Ok(()),
-            Some(t) if p.annotated && matches!(t, Ty::Fn(..)) && !t.is_pipe() => Err(format!("parameter {n}:{t} is used where {ty} is wanted")),
+            Some(t) if p.annotated && matches!(t, Ty::Fn(..)) => Err(format!("parameter {n}:{t} is used where {ty} is wanted")),
             Some(t) => Err(format!("parameter {n} is used as {t} and as {ty}")),
             None => {
                 p.ty = Some(ty);
@@ -61,7 +61,7 @@ impl<'a> Elab<'a> {
                 self.count_param(n);
                 Ok(())
             }
-            Some(_) => self.use_param(n, Ty::pipe()),
+            Some(t) => Err(format!("parameter {n} is used as {t} and as a function")),
             None => {
                 self.count_param(n);
                 self.called_param(n);

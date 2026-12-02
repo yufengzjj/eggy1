@@ -213,13 +213,13 @@ impl<'a> Elab<'a> {
     fn position_value(&mut self, x: &Syn, alone: bool) -> Result<(Pipe, Ty), String> {
         Ok(match &x.node {
             Node::Name(n) if alone && self.list_value(n) => {
-                let t = self.param(n).and_then(|i| self.params[i].ty.clone()).unwrap_or_else(|| Ty::list(Ty::term()));
+                let t = self.param(n).and_then(|i| self.params[i].ty.clone()).unwrap_or_else(super::elab::some_value);
                 self.use_param(n, super::elab::some_list())?;
                 (name_read(n.to_string()), t)
             }
             Node::Name(n) if alone && self.param(n).is_none() && self.unknown(n) && self.local_kind(n).is_none() => {
                 self.list_name(n)?;
-                (name_read(n.to_string()), Ty::list(Ty::term()))
+                (name_read(n.to_string()), super::elab::some_value())
             }
             Node::Name(n) if alone && self.param(n).is_some_and(|i| self.params[i].ty.is_none()) => {
                 self.count_param(n);

@@ -115,7 +115,7 @@ f:term->text = show
 (def (g h) (h 1))
 (print (g "x"))
 
-# expect error: g takes h:num->[term]; "x" gives text
+# expect stderr: x
 
 # ---
 (print (1 + "x"))

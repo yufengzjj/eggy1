@@ -80,8 +80,9 @@
 (import "mba")
 (def (f r t2) t2 | t = r | t)
 
-# expect signature f: (f r:a->b t2:a) b
+# expect signature f: (f r:a t2:b) a
 # expect warning: (def (f r) ...) is never used: it runs only where a later item calls it
+# expect warning: f: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")

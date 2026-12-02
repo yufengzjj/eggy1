@@ -71,7 +71,9 @@ sub | c18 | r18 = id | (print "t = (split_runs = 3 | id):" r18)
 # expect warning: c7: t does not read the previous step's output, which is dropped
 # expect warning: f9: empty does not read the previous step's output, which is dropped
 # expect warning: c9: t does not read the previous step's output, which is dropped
+# expect warning: c11: u does not read the previous step's output, which is dropped
 # expect warning: c14: u does not read the previous step's output, which is dropped
+# expect warning: f15: u does not read the previous step's output, which is dropped
 # expect warning: c16: variable t is bound and never read
 # expect warning: c16: variable use_tfunc is bound and never read
 # expect warning: c18: variable t is bound and never read

@@ -4,7 +4,7 @@
 //! a value, a step, or a function value.
 
 use super::ast::Lit;
-use super::ast::{Apply, Cell, Choice, Fun, Head, Holds, On, Pipe, Slot, show, stage, starts_with_value};
+use super::ast::{Apply, Cell, Choice, Fun, Head, Holds, On, Pipe, Slot, stage, starts_with_value};
 use super::builtins::names;
 use super::names::{get, step as resolve};
 use super::defs::{Call, Defs, Named, def_sig};
@@ -129,13 +129,23 @@ pub(crate) fn construct(f: &str, args: Vec<Arg>) -> Option<Pipe> {
     })
 }
 
-/// The variable that stands for an element type elaboration leaves to the check: a parameter
-/// read as a list value is `[ELEM]`, a list of elements of a type its uses give.
+/// The variable that stands for a type elaboration leaves to the check; `ELEM - k` are more
+/// such variables, apart from it.
 pub(crate) const ELEM: u32 = u32::MAX;
 
 /// A list of elements of a type the check gives (`ELEM`).
 pub(crate) fn some_list() -> Ty {
     Ty::list(Ty::Var(ELEM))
+}
+
+/// A value of a type the check gives (`ELEM`).
+pub(crate) fn some_value() -> Ty {
+    Ty::Var(ELEM)
+}
+
+/// A function of one parameter whose types the check gives.
+pub(crate) fn some_fn() -> Ty {
+    Ty::func(Ty::Var(ELEM), Ty::Var(ELEM - 1))
 }
 
 /// The value variable `n` read: its value.
@@ -405,14 +415,14 @@ impl<'a> Elab<'a> {
 
     /// The function variable `n` read.
     pub(crate) fn fn_read(&self, n: String) -> Pipe {
-        let t = self.fn_var(&n).unwrap_or_else(Ty::pipe);
+        let t = self.fn_var(&n).expect("a function variable");
         Pipe::Var(Slot::Local(n, Holds::Fn(t, Cell::new())))
     }
 
     /// The type of the function a stage is: a built-in function without its input, a
-    /// parameter, a function variable, else `pipe`.
+    /// parameter, a function variable, else a function of one parameter whose types the check gives.
     pub(crate) fn stage_ty(&self, p: &Pipe) -> Ty {
-        self.known_stage_ty(p).unwrap_or_else(Ty::pipe)
+        self.known_stage_ty(p).unwrap_or_else(some_fn)
     }
 
     /// `stage_ty` where the stage tells it; `None` for one whose type only the check gives.
@@ -513,7 +523,7 @@ impl<'a> Elab<'a> {
             while let Some(x) = c.next() {
                 args.push(self.untyped_arg(x)?);
             }
-            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes: Vec::new(), takes_input: false, result: Ty::list(Ty::term()), feed: Default::default() })));
+            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes: Vec::new(), takes_input: false, result: some_value(), feed: Default::default() })));
         };
         let (ps, r) = ty.params_of();
         let mut args = Vec::new();
@@ -544,14 +554,11 @@ impl<'a> Elab<'a> {
             Node::Tuple(_) => self.tuple_literal(x, Wanted::Nothing)?,
             _ if self.value_step(x) => {
                 let e = self.expr(x)?;
-                let t = written_ty(&e).ok_or_else(|| format!("{} has no type its writing gives: write the parameter's type", show(&e)))?;
+                let t = written_ty(&e).unwrap_or_else(some_value);
                 (e, t)
             }
             Node::Name(n) if self.list_value(n) => {
-                let t = match self.param(n) {
-                    Some(i) => self.params[i].ty.clone().unwrap_or_else(|| Ty::list(Ty::term())),
-                    None => Ty::list(Ty::term()),
-                };
+                let t = self.param(n).and_then(|i| self.params[i].ty.clone()).unwrap_or_else(some_value);
                 self.use_param(n, some_list())?;
                 (name_read(n.to_string()), t)
             }
@@ -560,10 +567,7 @@ impl<'a> Elab<'a> {
                 let q = self.stage(x);
                 self.input = outer;
                 let q = q?;
-                let t = match written_ty(&q).unwrap_or_else(|| self.stage_ty(&q)) {
-                    t if t.fits(&Ty::pipe()) => Ty::pipe(),
-                    t => t,
-                };
+                let t = written_ty(&q).unwrap_or_else(|| self.stage_ty(&q));
                 (q, t)
             }
         })
@@ -1070,7 +1074,7 @@ impl<'a> Elab<'a> {
     /// it. Where a name fits both (a parameter `r`), the kind of variable decides.
     fn assign(&mut self, n: &str, rhs: &Syn) -> Result<Pipe, String> {
         if let Some(d) = self.defs.get(n).filter(|d| d.run) {
-            return Err(format!("{n} is a function and cannot be assigned: {}", def_sig(n, &d.params)));
+            return Err(format!("{n} is a function and cannot be assigned: {}", d.sig));
         }
         if self.param(n).is_some() {
             return Err(format!("parameter {n} cannot be assigned"));
@@ -1148,10 +1152,10 @@ impl<'a> Elab<'a> {
     }
 
     /// Whether the name `n` alone on the right side of an assignment is a value variable: a
-    /// name that is no variable, function or definition, or a parameter used as a list.
+    /// name that is no variable, function or definition, or a parameter not used as a function.
     fn list_var_alone(&self, n: &str) -> bool {
         match self.param(n) {
-            Some(i) => self.params[i].ty.as_ref().is_some_and(Ty::is_list),
+            Some(i) => !self.params[i].function && !self.params[i].ty.as_ref().is_some_and(|t| matches!(t, Ty::Fn(..))),
             None => self.fn_var(n).is_none() && !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type", "junction"].contains(&n)),
         }
     }
@@ -1610,6 +1614,7 @@ pub(crate) fn written_ty(p: &Pipe) -> Option<Ty> {
         Pipe::Lit(Lit::Word(_)) => super::types::Spelling::Integers.ty().cloned(),
         Pipe::Lit(Lit::Str(_)) => super::types::Spelling::Strings.ty().cloned(),
         Pipe::App(Fun::Builtin(b), _) if b.sig.is_op() && !b.sig.result.has_vars() => Some(b.sig.result.clone()),
+        Pipe::App(Fun::Def(c), _) if c.def.sig.is_op() && !c.def.sig.result.has_vars() => Some(c.def.sig.result.clone()),
         _ => None,
     }
 }
@@ -1778,7 +1783,7 @@ pub fn parse(s: &str) -> Result<Pipe, String> {
 /// added to `used`.
 #[cfg(test)]
 pub fn parse_with(s: &str, defs: &Defs, used: &mut Vec<String>) -> Result<Pipe, String> {
-    parse_on(s, defs, used, Ty::list(Ty::term()))
+    parse_on(s, defs, used, Ty::parse("[term]").unwrap())
 }
 
 /// `parse_with` for a pipeline whose input is `input`: a list, or one term.
