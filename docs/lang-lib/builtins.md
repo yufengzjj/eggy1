@@ -19,7 +19,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 内置函数的签名用 `extern` 声明在它所属模块登记的源里（《[词法和语法](../lang/syntax.md)》 第 3.2 节）：语言的 `src/lang/core/{list,pipe,num,io,time}.pipe`，宿主的 `src/term.pipe`（外部类型 `term` 的函数）和 `src/mba.pipe`（化简库）；进程启动时全部读入；宿主在 `host::OPENED` 列出每个程序都打开的模块（`term`），这些模块不能导入，别的（`mba`）的函数要在程序 `(import "mba")` 后才看得见。函数体在 Rust 里实现；《[表达式](../lang/expressions.md)》 第 3 节，第 3、4 节的表是它们的说明，完整的签名以这些源为准（`--show-builtins` 按模块列出，写全名）：
 
 ```
-(extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE) [RESULT] [where a: TRAIT + ..., b: TRAIT])
+(extern [@ATTR ...] (NAME PARAM:TYPE ... LAST:TYPE) [RESULT] [where a: TRAIT + ..., b: TRAIT])
 ```
 
 `where` 写类型变量要的 trait 的实现（《[trait 和实现](../lang/traits.md)》 第 2、3、7 节）：`(extern @pure (distinct l:[a]) [a] where a: eq)`、`impl` 的 `extern` 方法 `(extern @pure (== x:[a] y:[a]) num where a: eq)`。trait 是登记的源声明的（语言的 `eq`、`ord`、`arith`、`show`，测试登记的 `weighted`），这些源的 trait 在读 `extern` 声明之前读好；写本模块的、每个程序打开的模块的 trait 名，或全名；未知的报 `NAME: unknown trait eqq`，字母不是声明的类型变量报 `NAME: unknown type a in where`。调用照约束传实现，Rust 的实现用 `Env::where_dicts` 读这些实现的字典（按变量，一个变量的几个 trait 按名字），经 `Dict::eq`、`Dict::show`、`Dict::call` 调用它们的方法；字典是结构化的（`Dict::structural`）时 `Dict::eq` 就是 `Value::same`、`Dict::show` 就是 `builtins::shown`，不运行方法。
@@ -71,7 +71,7 @@ Rust 一侧用 trait `lang::rep::Rep` 把载体和 Rust 类型对上：`const CA
 - 参数的 Rust 类型：`u64`、`usize`、`u32`、`bool`、`Arc<str>`、`String`、`Vec<T: Rep>`（取值），`&T`（`T: RepRef`，借用，不复制：`&Cand`、`&str`、`&[Value]`、`&Value`），`Option<A>`（`X?`：none 是 `None`，`some` 是 `Some` 它带的值），`(A, B)`（元组）。`word`、`str`、`obj` 的参数不分配：数按值取，文本和对象借用。
 - 结果的 Rust 类型：任何 `Rep` 的类型、`Value`、`Vec<Value>`、`Option<T>`（`X?`：`None` 是 none，`Some(x)` 是 `x` 的 `some`）、`(A, B)`、`Result<T, Error>`（实现自己的失败）。
 - 最多六个参数（`Impl::of_env` 不算 `&Env`）。限值的构造函数（字段多达十九个）由 `lims!` 生成，同样用 `Rep::from_value` 读各个字段。
-- 带函数参数的内置函数（`best`、`union`、`if`、`memo`、`relate` 等单项 pass 和 polish pass）直接写 `Impl::Native` 的形状：它们要调用的实参是闭包（`Sub`），不是值。把收到的列表原样传下的 `settle`、`label`，和 `id`、`distinct`、`assert`、`print` 也直接写，它们拿走输入的值而不复制。
+- 带函数参数的内置函数（`best`、`union`、`if`、`memo`、`relate` 等单项 pass 和 polish pass）直接写 `Impl::Native` 的形状：它们要调用的实参是闭包（`Sub`），不是值。把收到的列表原样传下的 `settle`、`label`，和 `id`、`distinct`、`assert`、`print` 也直接写，它们拿走收到的值而不复制。
 
 ## 3. 带参数的列表函数
 
@@ -133,7 +133,7 @@ time_limit = inf
 - `(smaller "NAME" p)` 运行 `p`，第一个元素严格变小才采用，否则返回收到的值；外面的 `tag` 记时间 `NAME/run`，采用时记 `NAME/won`、`NAME/gain`，来源改为 `NAME`。
 - `(repeat_smaller N p)` 重复 `p`，一轮让第一个元素变小就再来一轮，至多 `N` 轮；`N` 为 0 时不运行 `p`。
 
-次数在调用时求一次值；嵌套的调用数在运行时的深度上限之内（《[函数定义](../lang/functions.md)》 第 6 节）。过了截止时刻，循环体里查时限的调用给回输入，第一个元素不再变化，循环自己停下。
+次数在调用时求一次值；嵌套的调用数在运行时的深度上限之内（《[函数定义](../lang/functions.md)》 第 6 节）。过了截止时刻，循环体里查时限的调用给回最后一个参数的值，第一个元素不再变化，循环自己停下。
 
 **留下见过的最小的项**：默认 `pipeline` 把至今见过的最小的项存在变量 `low`（`[term]`）里。开头 `low = empty`；每次预处理、每次提取之后（还有 polish 之后、各轮之后），一步
 
@@ -147,7 +147,7 @@ low = (newest = id | low | (best 1 id newest))
 (def (smallest_first low:[term] g:[term]) g | (union (low | (filter (size < (else 0 (size (main g)))))) id))
 ```
 
-在 `low` 的项比结果的第一个元素严格更小时把它放到最前面，否则原样返回。`best` 过了时限给回输入，`union`、`filter` 和 `smallest_first` 照常执行，所以过了截止时刻 `low` 不再更新，`smallest_first` 照常把截止前记下的项放到前面。
+在 `low` 的项比结果的第一个元素严格更小时把它放到最前面，否则原样返回。`best` 过了时限给回最后一个参数的值，`union`、`filter` 和 `smallest_first` 照常执行，所以过了截止时刻 `low` 不再更新，`smallest_first` 照常把截止前记下的项放到前面。
 
 ### 3.1 项、相等、来源和去重
 
@@ -303,7 +303,7 @@ b = id | (if (mixed main) (rewrite | b = id) id) | (b | id)
 # 变量存另一条管线的结果，收到的值原样传下去
 t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (else inf (size (main t)))))
 
-# 给一段步骤限时，到期后其中 mba 的函数给回输入，接着运行后面的
+# 给一段步骤限时，到期后其中 mba 的函数给回最后一个参数的值，接着运行后面的
 (lowbits lowbits_lims) | time_limit = clock + 500 | (relate relate_lims memo_key rewrite) | (tfunc tfunc_lims) | time_limit = inf | (finish rewrite)
 
 # 只在这一段里改限值，值按上一步的输出算
