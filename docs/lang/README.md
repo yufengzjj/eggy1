@@ -30,11 +30,11 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 
 **程序的库**：程序开头的导入（在它之前什么也没读）是这个程序的库。读好的库按文件和文本缓存在进程里，之后的程序以同样的导入开头时从这份拷贝开始，不再读一遍；所有文件都一样，不只 `"mba"`。库里的定义不做"定义了却没用到"的警告，`--show-passes` 从库之后的项开始写出。
 
-**执行函数**（Rust，`lang::run`）：`run(source, globals)` 解析、检查、执行，返回结果和警告（`Outcome { value, warnings }`），错误是一段文字（解析和检查的错误、运行时的错误都是）。`globals` 是在程序之前执行的 `NAME = VALUE`（名字照程序读，`("num_type", "\"u8\"")` 是 `mba.num_type = "u8"`）；程序（包括它导入的 `mba.pipe`）里这个变量的定义照第 1.1 节替换它们。程序在模块 `program` 里读；`Program::named(M)` 给它别的模块名，`Program::of_file(PATH)` 用文件名。`Program` 可以分几次读入文本（`read`），`finish` 检查并给出警告，`execute` 执行读好的程序。
+**执行函数**（Rust，`lang::run`）：`run(source, options)` 解析、检查、执行，返回结果和警告（`Outcome { value, warnings }`），错误是一段文字（解析和检查的错误、运行时的错误都是）。`options` 是这次运行的设定（`Options`，`Options::default()` 是核心的默认值）：`globals` 是在程序之前执行的 `NAME = VALUE`（默认没有；名字照程序读，`("num_type", "\"u8\"")` 是 `mba.num_type = "u8"`），程序（包括它导入的 `mba.pipe`）里这个变量的定义照第 1.1 节替换它们；`max_depth` 是运行时嵌套调用的最多层数（默认 `DEFAULT_MAX_DEPTH`，2000；《[函数定义](functions.md)》 第 6 节），eggy1 用默认值。程序在模块 `program` 里读；`Program::named(M)` 给它别的模块名，`Program::of_file(PATH)` 用文件名。`Program` 可以分几次读入文本（`read`），`finish` 检查并给出警告，`execute(compiled, options)` 执行读好的程序。
 
 **`mba.pipe` 是库**（模块 `mba`）：只有定义（全局变量和它们的默认值、`def`、化简库内置函数的 `extern` 声明），没有要执行的语句。它定义的 `(def (simplify g:[term]) g | check_limits | pipeline | (if !(any 1) g id) | settle)` 是一次化简：先 `check_limits`，再 `pipeline`，`pipeline` 给出空列表时用 `g`，最后 `settle` 记下统计。
 
-**序言**：每个程序先读入语言的模块 `src/lang/core/{list,pipe,num,io,time}.pipe` 和宿主声明每个程序都打开的模块（`host::OPENED`；化简部分是 `src/term.pipe`）（`Program::new`，`source::prelude()`），各在自己的模块里，并打开它们和形式的模块 `tuple`（《[词法和语法](syntax.md)》 第 3.2 节）。它们声明内置函数，另外定义 `(def @inline (main l) l | (list.index 0))`（《[表达式](expressions.md)》 第 3 节）、`repeat`、`repeat_then`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
+**序言**：每个程序先读入语言的模块 `src/lang/core/{list,pipe,num,io,time}.pipe` 和宿主声明每个程序都打开的模块（`host::OPENED`；化简部分是 `src/term.pipe`）（`Program::new`，`source::prelude()`），各在自己的模块里，并打开它们（《[词法和语法](syntax.md)》 第 3.2 节）。它们声明内置函数，另外定义 `(def @inline (main l) l | (index 0))`（《[表达式](expressions.md)》 第 3 节）、`repeat`、`repeat_then`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
 
 **命令行**写出的程序（`--show-passes` 开头的注释照这个样子每项一行写出）：
 
@@ -52,7 +52,7 @@ mba.trace = 1           # 只在 --trace 时
 
 `eggy1` 打印程序给出的文本。时限是 `mba` 的事：`mba` 的函数过了 `mba.time_limit` 给回输入并计数（`builtin_passes::skips`，不是语言里能读的值），`eggy1` 读这个计数，有跳过时在 stderr 写 `time limit reached: ...`，bench 据此记 `cut`。bench 的子进程、测试写同样的程序；`fuzz --prepass` 写 `(parse num_type "EXPR") | (prepass prepass_steps)`。
 
-`--show-passes` 先打印注释行 `# The program:`，再把上面的程序（`EXPR` 照写）每项写成一行注释（`# (import "mba")`、`# mba.num_type = "i64"`……，去掉 `# ` 就能当程序读），再打印 `--passes` 写法的全部设置（从 `--passes` 的项开始），所以它的输出可以原样传给 `--passes`。`--show-builtins` 按模块分节（`# --- module opt`、`# --- module list` ……`# --- module mba`），节里按源里的顺序列出内置函数的说明和用全名写的声明（`(extern (list.index i:num l:[a]) a?)`，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节），`tuple` 一节列出形式 `(tuple.index i t)`，每节最后是这个模块的 `def` 的签名；程序（`--passes`）定义的 `def` 最后一节。
+`--show-passes` 先打印注释行 `# The program:`，再把上面的程序（`EXPR` 照写）每项写成一行注释（`# (import "mba")`、`# mba.num_type = "i64"`……，去掉 `# ` 就能当程序读），再打印 `--passes` 写法的全部设置（从 `--passes` 的项开始），所以它的输出可以原样传给 `--passes`。`--show-builtins` 按模块分节（`# --- module opt`、`# --- module list` ……`# --- module mba`），节里按源里的顺序列出内置函数的说明和用全名写的声明（`(extern (list.index i:num l:[a]) a?)`，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节），每节最后是这个模块的 `def` 的签名；程序（`--passes`）定义的 `def` 最后一节。
 
 ### 1.1 定义变量
 

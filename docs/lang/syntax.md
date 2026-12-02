@@ -107,7 +107,6 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 | `opt` | 别名 `(type @postfix (opt a) <none \| some: a>)`（`X?` 是它的写法）和它的标签 `none`、`some`，接点声明 `(junction (opt a) (bind some) (to [a]) (default else))`（《[和类型、case 和类型别名](sums.md)》 第 7 节），`@inline` 定义 `else` | 语言（`src/lang/core/opt.pipe`，语言的源里第一个读） |
 | `list` | 外部类型 `array`（`[X]` 是它的写法）和它的接点声明 `(junction (array a) (bind seq))`（《[和类型、case 和类型别名](sums.md)》 第 7 节），`filter`、`any`、`all`、`empty`、`index`、`distinct`，`def` `main` | 语言（`src/lang/core/list.pipe`） |
 | `pipe` | `id`、`union`、`first`、`if`、`same`，`def` `repeat_then`、`repeat` | 语言（`src/lang/core/pipe.pipe`） |
-| `tuple` | 形式 `index`（《[元组](tuples.md)》 第 2 节） | 语言 |
 | `num` | 外部类型 `num`、`inf`，trait `eq`、`ord`、`arith` 和它们的方法 `==`、`<`、`+ - * /`，`@inline` 定义 `!= > <= >=`，`extern` `! && \|\|`（运算符只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`src/lang/core/num.pipe`） |
 | `io` | `print`、`assert`，trait `show` 和它的方法 `show` | 语言（`src/lang/core/io.pipe`） |
 | `time` | `clock` | 语言（`src/lang/core/time.pipe`） |
@@ -116,12 +115,12 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 
 - **一个源就是一个模块**：`import` 的文件的模块名是文件名去掉 `.pipe`（`(import "lib/foo.pipe")` 是模块 `foo`），必须是一个名字（`my-lib.pipe` 报 `the module name of "my-lib.pipe" is my-lib, not a name: rename the file`）；登记的源的模块名是登记名（`"mba"`）。两个不同的文件给出同一个模块名时报 `module foo is read from a/foo.pipe and from b/foo.pipe`。文件里不写模块声明。
 - **调用方给的程序**也是一个模块：`eggy1 run FILE` 读的文件是文件名去掉 `.pipe` 的模块（`eggy1 run prog.pipe` 是 `prog`，不是名字时同样报错）；别的程序（`eggy1 run -e`、`eggy1 run -`、命令行写出的程序、`lang::run` 给的文本）是模块 `program`。
-- **打开**：每个程序打开 `opt`、`list`、`pipe`、`tuple`、`num`、`io`、`time` 和宿主声明每个程序都打开的模块（化简部分是 `term`）。所以 `none`、`some` 在每个程序里看得见：程序自己定义的 `none`（`(def (none) 3)`）是第二个，不带模块写 `none` 报 `none is ambiguous: program.none and opt.none are both visible; write one of them`。`(import "X")` 读入并打开 `X`，`(import @qualified "X")` 只读入不打开。打开只对写 `import` 的那个源有效：导入的文件打开的模块，导入它的程序看不到（要用就自己导入，同一个文件只读一次）。
-- **不带模块的名字**在本模块和打开的模块里找（本模块不优先）：只有一个模块有它就是它；有几个就报错，要写全名：`index is ambiguous: list.index and tuple.index are both visible; write one of them`。所以 `index` 总要写成 `list.index` 或 `tuple.index`。冲突在用到时才报，打开两个有同名成员的模块没有错。参数、局部变量这些局部名字不能和看得见的全局名字同名，所以也不会和它们冲突；局部名字不能带 `.`（`a local name has no '.': a.b`）。
+- **打开**：每个程序打开 `opt`、`list`、`pipe`、`num`、`io`、`time` 和宿主声明每个程序都打开的模块（化简部分是 `term`）。所以 `none`、`some` 在每个程序里看得见：程序自己定义的 `none`（`(def (none) 3)`）是第二个，不带模块写 `none` 报 `none is ambiguous: program.none and opt.none are both visible; write one of them`。`(import "X")` 读入并打开 `X`，`(import @qualified "X")` 只读入不打开。打开只对写 `import` 的那个源有效：导入的文件打开的模块，导入它的程序看不到（要用就自己导入，同一个文件只读一次）。
+- **不带模块的名字**在本模块和打开的模块里找（本模块不优先）：只有一个模块有它就是它；有几个就报错，要写全名：程序定义了自己的 `index` 时，不带模块写 `index` 报 `index is ambiguous: program.index and list.index are both visible; write one of them`。冲突在用到时才报，打开两个有同名成员的模块没有错。参数、局部变量这些局部名字不能和看得见的全局名字同名，所以也不会和它们冲突；局部名字不能带 `.`（`a local name has no '.': a.b`）。
 - **全名** `M.n` 只在 `M` 里找，`M` 要已读入，不用打开：`no module lst; did you mean list?`、`list has no indx; did you mean list.index?`。
 - 没找到的名字的报错指出它在哪：`lowbits is mba.lowbits, which this program does not import: (import "mba")`；`@qualified` 导入的模块里有的：`drop_identities is not opened: write mba.drop_identities`。
 - **定义**：不带模块的 `(def (n) ...)`、`n = VALUE` 总是定义**本模块**的 `n`，即使打开的模块里也有 `n`（那样两个都在，之后不带模块写 `n` 有歧义）。本模块已有 `n` 时是重新定义它（《[函数定义](functions.md)》 第 6 节、《[管线语言](README.md)》 第 1.1 节）。要重新定义别的模块的名字，写全名：`(def (mba.rewrite g) g | P)`、`mba.max_leaves = 5`，规则相同（签名或值的种类不变，原位替换，晚绑定：那个模块里的调用也取新的定义）。别的模块里没有的名字不能这样新建：`list has no foo: a program defines new names only in its own module`。内置函数和形式不能重新定义（`the name of a function or form`）。
-- **打印**用读得回同一个东西的最短写法：名字的模块看得见、别的看得见的模块又没有这个名字时写短名，否则写全名（`list.index`、`tuple.index`、`program.rewrite`）。定义的头部（`(def (mba.rewrite g) ...)`）照定义的规则：不是本模块的写全名。
+- **打印**用读得回同一个东西的最短写法：名字的模块看得见、别的看得见的模块又没有这个名字时写短名，否则写全名（`index`，程序定义了自己的 `index` 时 `list.index`、`program.index`）。定义的头部（`(def (mba.rewrite g) ...)`）照定义的规则：不是本模块的写全名。
 - `extern` 只能写在语言和宿主登记的源里，写在别处报 `extern declarations are only read from the sources the language and the host register`。`junction` 也是（`junction (box a): a junction is declared only in the sources the language and the host register`，《[和类型、case 和类型别名](sums.md)》 第 7 节）。
 - **运算符的符号作名字**：只有登记的源能用 `+ - * / < <= > >= == != && || !` 作名字：`extern` 的名字、trait 的方法名、`def` 名（`(def @inline (> x y) y < x)`）。程序的 `def` 用它报 `def (> x y): > is an operator; only the sources the language and the host register define one`，程序的 trait 用它报 `== is an operator of the language; a trait of a program names its methods`。这些函数只写成中缀（第 3 节文法的 `expr`），按一般的名字查找；名字是运算符的函数没有最后一个参数，调用写出全部操作数。
 

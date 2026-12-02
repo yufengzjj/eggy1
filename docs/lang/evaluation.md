@@ -15,7 +15,7 @@
 
 纯的参数（只读全局变量、不读上一步的输出、只用纯的函数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节 `@pure`）同一个调用再次求值时，只要没有全局变量变过，核心可以用上次的值而不再求值：纯的参数在同样的变量的值上给出同样的值，此外不做任何事，所以程序分不出来。
 
-求值不出错：一个值交给一个地方，只要类型接得上就有结果。类型在运行前定下，要的类型和给的类型接不上（也包括 `X?` 给要 `X` 的地方，第 3 节第 4 条）都是检查错误。位置、写法和参数个数没有特例：单独写的函数名（第 4 节）、没写实参的 `TYPE...`（第 8 节）都照填入的规则和类型读。运行时结束一次运行的只有语言之外的失败：`assert` 不成立、递归超过 2000 层、库函数自己失败（`(parse num_type "x +")`），见《[检查与警告](errors.md)》。
+求值不出错：一个值交给一个地方，只要类型接得上就有结果。类型在运行前定下，要的类型和给的类型接不上（也包括 `X?` 给要 `X` 的地方，第 3 节第 4 条）都是检查错误。位置、写法和参数个数没有特例：单独写的函数名（第 4 节）、没写实参的 `TYPE...`（第 8 节）都照填入的规则和类型读。运行时结束一次运行的只有语言之外的失败：`assert` 不成立、递归超过运行设定的层数（默认 2000）、库函数自己失败（`(parse num_type "x +")`），见《[检查与警告](errors.md)》。
 
 ## 1. 最后一个参数
 
@@ -82,7 +82,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
   ```
 
   ```
-  (def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
+  (def (sum t:(num, num)) (a, b) = t | a + b)
   (parse num_type "x") | ((1, 2) | (print "a")) | sum         # 写 a，给出 3
   ```
 
@@ -100,7 +100,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
   ```
 
   ```
-  (def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
+  (def (sum t:(num, num)) (a, b) = t | a + b)
   (print ((1, 2) | sum))           # 3
   t = (parse num_type "x")
   t | show                         # x
@@ -351,16 +351,17 @@ t | (if (size > 1) empty id)    # size takes t:term and gives num; here it gets 
 
 - 元组的各位置按第 4 节读，不看写在那里的函数返回什么，位置的类型由检查定：位置要函数类型时（元组交给元组类型的参数）照那个类型读，同参数（《[函数定义](functions.md)》 第 2.2 节，《[元组](tuples.md)》 第 1 节）；别处有上一步的输出时由它填入，几个位置用的是同一个值，是列表时照接点的规则对每个元素运行；没有时是函数值。
 - 元组和数、文本一样在步骤之间传：没有值的步骤把它原样传下；`|` 后面不读上一步输出的一步丢掉前一步的值，同第 2 节。
-- 给出元组的一步后面，`(tuple.index i)`（`i` 是写出来的数）取那个位置，最后一个参数取同一种元组的函数由元组填入它；别的由它填最后一个参数的调用照接点的规则取它，接不上时报错，写出两边。
+- 给出元组的一步后面，最后一个参数取同一种元组的函数由元组填入它（位置用拆开绑定 `(a, b) = t` 读出，《[元组](tuples.md)》 第 2 节）；别的由它填最后一个参数的调用照接点的规则取它，接不上时报错，写出两边。
 
 ```
 (def (mk n) (n + 1, n))
-(def (swap t:(num, num)) ((tuple.index 1 t), (tuple.index 0 t)))
-(def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
+(def (swap t:(num, num)) (a, b) = t | (b, a))
+(def (sum t:(num, num)) (a, b) = t | a + b)
 (def (pair n:num g:[term]) (g, n))
+(def (fst t:([term], num)) (g, n) = t | g)
 (print ((parse num_type "x + y") | (size, mul)))             # (3, 0)
 (print ((mk 2) | (print "a") | swap) ((3, 4) | sum)) # 写 a，再写 (2, 3) 7
-(parse num_type "x + y") | (pair 4) | (tuple.index 0) | main | show # (x + y)
+(parse num_type "x + y") | (pair 4) | fst | main | show # (x + y)
 ```
 
 ```
