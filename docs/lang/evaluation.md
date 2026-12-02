@@ -168,7 +168,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 | `SumToSeq` | 不拆 | — | 和转换成列表 | 第 2 条 |
 | 上面拆列表或不拆的 6 种加 `Pure`（`WholePure`、`SeqJoinPure`、`SeqMapPure`、`SeqConvPure`、`ToSeqPure`、`SumToSeqPure`） | 同 | 同 | 交出去的每个值先作成和的 pure | 套一层 pure |
 
-拆和的做法没有 `Pure`：交出去的是和带的值，和的值本身原样交给要和的地方。有的地方只收其中几种，按部分判断：全局变量的赋值只收不拆、交出前原样的（`Whole`、`WholePure`），单独写在函数类型位置上的函数变量不收拆列表或作成列表的。
+拆和的做法没有 `Pure`：交出去的是和带的值，和的值本身原样交给要和的地方。有的地方只收其中几种，按部分判断：全局变量的赋值只收不拆、交出前原样的（`Whole`、`WholePure`）。
 
 `G` 的外层还不知道时（一个还没定下的参数、变量的类型），等后面的用法定下它；函数体或顶层查完还在等的接点，把所等的类型当成函数在那里要的类型，再按上面定。两个接点把同一个类型当成不同的类型是错误：`parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE`。这条只在其中一种类型能让所有这些接点都定下时报（写出类型就解决）；哪一种都不行时是用法冲突，报第一种类型下接不上的那个接点的错误：`(def (f p g) g | (filter p) | (best 1 p))` 报 `best takes p:[term]->[term]...; p gives num`，`(def (f r) r | (tag r trace id))` 报 `tag takes n:text; parameter r is [term]`。每个接点的做法在运行前定下，和写的先后无关，运行时不按值查类型。
 

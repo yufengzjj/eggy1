@@ -38,7 +38,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 
 ### 1.1 名字
 
-- **trait 名是类型名**，同别名（《[和类型、case 和类型别名](sums.md)》 第 2 节）：属于定义它的模块，和函数、变量、模块名分开；查找同别名：不带模块的 `pretty` 在本模块和打开的模块里找，几个模块都有时报歧义，写 `m.pretty`。一个模块里 trait 和别名不同名（`pretty is defined in module m as a type and as a trait`），一个 trait 不定义两次（`trait pretty is defined twice in module m`），不能和外部类型、`num`、`text`、`any` 同名（`trait term has the name of a type`）。
+- **trait 名是类型名**，同别名（《[和类型、case 和类型别名](sums.md)》 第 2 节）：属于定义它的模块，和函数、变量、模块名分开；查找同别名：不带模块的 `pretty` 在本模块和打开的模块里找，几个模块都有时报歧义，写 `m.pretty`。一个模块里 trait 和别名不同名（`pretty is defined in module m as a type and as a trait`），一个 trait 不定义两次（`trait pretty is defined twice in module m`），不能和外部类型、`num`、`text` 同名（`trait term has the name of a type`）。
 - **方法是所在模块的函数**：`(trait (pretty a) (pretty x:a) text)` 写在模块 `m` 里就定义了函数 `m.pretty`，签名是 `(pretty x:a) text where a: pretty`。查找、全名、打开、歧义、打印同别的函数（《[词法和语法](syntax.md)》 第 3.2 节）；一个模块里方法和函数、变量、`def`、标签互不同名（`m is defined in module m as a method of other and as a method of eg`、`m is defined in module m as a tag of maybe and as a method of eg`，`def` 用方法的名字报 `def (m x): m is a method of eg; impls give it, not a definition`）；方法不能重新定义（`pretty is a method of pretty; impls give it, not a definition`）。trait 名和方法名可以相同，因为类型名和函数名分开。
 - trait 写在用到它的项（方法的调用、`impl`）之前：`(trait ...)` 之后的每一项都排在它后面读，同别名。
 
