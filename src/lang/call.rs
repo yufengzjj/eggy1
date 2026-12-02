@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// A call of a native function, made on the stack for each call.
-pub(crate) struct Call<'c> {
+pub struct Call<'c> {
     args: &'c Args,
     values: &'c [Value],
     env: &'c Env<'c>,
@@ -31,19 +31,19 @@ impl<'c> Call<'c> {
 
     /// The values of the value arguments, `Value::Nothing` in the places of the others.
     #[inline]
-    pub(crate) fn values(&self) -> &'c [Value] {
+    pub fn values(&self) -> &'c [Value] {
         self.values
     }
 
     /// The value of the value argument `i`.
     #[inline]
-    pub(crate) fn value(&self, i: usize) -> &'c Value {
+    pub fn value(&self, i: usize) -> &'c Value {
         &self.values[i]
     }
 
     /// The value argument `i` read as the type of its parameter.
     #[inline]
-    pub(crate) fn arg<A: Arg>(&self, i: usize) -> A::Of<'c> {
+    pub fn arg<A: Arg>(&self, i: usize) -> A::Of<'c> {
         A::arg(&self.values[i])
     }
 
@@ -52,27 +52,38 @@ impl<'c> Call<'c> {
         self.env
     }
 
+    /// How many arguments the call writes.
+    #[inline]
+    pub fn arg_count(&self) -> usize {
+        self.args.len()
+    }
+
+    /// `f` as a scope: the assignments it makes end with it.
+    pub fn scoped<R>(&self, f: impl FnOnce() -> R) -> R {
+        super::eval::scoped(f)
+    }
+
     /// The function argument `i` applied to `v`, its result made the value its parameter takes.
     #[inline]
-    pub(crate) fn run(&self, i: usize, v: Value) -> Result<Value, Error> {
+    pub fn run(&self, i: usize, v: Value) -> Result<Value, Error> {
         run_arg(self.args, i, v, self.env)
     }
 
     /// Whether the condition argument `i` is not 0 for `v`.
     #[inline]
-    pub(crate) fn holds(&self, i: usize, v: &Value) -> bool {
+    pub fn holds(&self, i: usize, v: &Value) -> bool {
         self.env.holds(&self.args[i], v)
     }
 
     /// The innermost state of type `T` (`Env::with_state`).
     #[inline]
-    pub(crate) fn state<T: Any>(&self) -> Option<Rc<T>> {
+    pub fn state<T: Any>(&self) -> Option<Rc<T>> {
         self.env.state::<T>()
     }
 
     /// `f` with `v` as the innermost state of its type, for this run and the runs it starts.
     #[inline]
-    pub(crate) fn with_state<T: Any, R>(&self, v: Rc<T>, f: impl FnOnce() -> R) -> R {
+    pub fn with_state<T: Any, R>(&self, v: Rc<T>, f: impl FnOnce() -> R) -> R {
         self.env.with_state(v, f)
     }
 
@@ -82,14 +93,14 @@ impl<'c> Call<'c> {
         self.env.state::<WhereDicts>().map_or_else(|| Arc::from([]), |w| w.0.clone())
     }
 
-    /// A number that tells the run the call is in from the other runs under way.
-    #[inline]
-    pub(crate) fn run_id(&self) -> usize {
-        self.env as *const Env as usize
+    /// The error a nested run of the run under way recorded and could not return.
+    pub fn failed(&self) -> Option<Error> {
+        super::eval::failed()
     }
 
-    /// The error a nested run of the run under way recorded and could not return.
-    pub(crate) fn failed(&self) -> Option<Error> {
-        super::eval::failed()
+    /// A number that tells the run the call is in from the other runs under way.
+    #[inline]
+    pub fn run_id(&self) -> usize {
+        self.env as *const Env as usize
     }
 }

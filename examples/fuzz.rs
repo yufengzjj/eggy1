@@ -8,7 +8,7 @@
 use clap::Parser;
 use eggy1::eval::{self, NumType, Op, Term};
 use eggy1::expr_convert::{egglog_to_infix, infix_to_egglog};
-use eggy1::lang::lexer::quoted;
+use eggy1::lang::quoted;
 use eggy1::{Cli, simplify};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read, Write};
@@ -948,7 +948,10 @@ fn run_default(ty: &str, code: &str) -> Vec<String> {
     match eggy1::lang::run(&format!("(import \"mba\")
 mba.num_type = \"{ty}\"
 {code}"), &eggy1::lang::Options::default()) {
-        Ok(eggy1::lang::Outcome { value: Some(eggy1::lang::Value::Seq(g)), .. }) => g.iter().map(|c| <eggy1::cand::Cand as eggy1::lang::rep::RepRef>::from_ref(c).term().to_string()).collect(),
+        Ok(eggy1::lang::Outcome { value: Some(eggy1::lang::Value::Seq(g)), .. }) => {
+            use eggy1::lang::RepRef;
+            g.iter().map(|c| eggy1::cand::Cand::from_ref(c).term().to_string()).collect()
+        }
         Ok(_) => panic!("{code} gives no list"),
         Err(e) => panic!("{code}: {e}"),
     }

@@ -11,7 +11,7 @@ fn passes(source: &str) -> Compiled {
 
 #[test]
 fn caller_globals_come_first() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let at = |n: &str| crate::lang::vars::position(&format!("mba.{n}")).unwrap();
     let r = execute_then(&passes("(import \"mba\")\nmba.trace = 0\nmba.num_type = \"u16\""), &Options { globals: &[("num_type", "\"u8\""), ("restarts", "5")], ..Options::default() }, || (crate::lang::vars::value(at("num_type")), get(at("restarts")))).unwrap().1;
     assert!(matches!(&r, (crate::lang::Value::Str(t), INF) if &**t == "u16"),"the caller's globals come first; the program's definitions replace them");
@@ -19,13 +19,13 @@ fn caller_globals_come_first() {
 
 #[test]
 fn a_call_before_its_definition_reads_its_arguments_as_written() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     assert!(value("(def (f n g) g | (repeat n (f n)))").is_ok());
 }
 
 #[test]
 fn imports() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let dir = std::env::temp_dir().join(format!("eggy1-imports-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     std::fs::write(dir.join("a.pipe"), "(import \"sub/b.pipe\")\nimported_a = imported_b + 1\n").unwrap();
@@ -40,7 +40,7 @@ fn imports() {
     assert!(e.contains("import cycle: ") && e.contains("c.pipe -> ") && e.contains("d.pipe -> "), "{e}");
     std::fs::remove_dir_all(&dir).unwrap();
     let twice = passes("(import \"mba\")\n(import \"mba\")");
-    assert_eq!(twice, crate::passes::DEFAULT.0.compiled, "the default library is read once");
+    assert_eq!(twice, crate::passes::DEFAULT.compiled, "the default library is read once");
 }
 
 #[test]

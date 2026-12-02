@@ -2,9 +2,7 @@
 //! `file=PATH`, definitions), written as the program source they stand for, and the
 //! `--passes` form of a program read back.
 
-use crate::lang::lexer::{code_part, quoted};
-use crate::lang::source::{is_name, top_assignment};
-use crate::lang::{Compiled, Expr, Item, Program};
+use crate::lang::{Compiled, Expr, Item, Program, code_part, is_name, quoted, top_assignment};
 use crate::passes::{DEFAULT, Passes};
 use crate::schedule::{RULESETS, STEPS, Step};
 use std::fmt;
@@ -21,7 +19,7 @@ fn variable(key: &str) -> Result<String, String> {
         return Ok(key.to_string());
     }
     let found = mba().full_names(key);
-    match found.iter().find(|f| mba().is_variable(f)) {
+    match found.iter().find(|f| mba().global(f).is_some()) {
         Some(f) => Ok(f.clone()),
         None if found.is_empty() => Ok(key.to_string()),
         None => Err(format!("{key} names a function or a definition, not a variable")),
@@ -30,7 +28,7 @@ fn variable(key: &str) -> Result<String, String> {
 
 /// The program `(import "mba")`, whose names the `--passes` items are read with.
 fn mba() -> &'static Compiled {
-    &DEFAULT.0
+    &DEFAULT
 }
 
 /// The switches `mba.use_NAME` of the passes in `c`, by `NAME`, in the order `mba.pipe` defines
@@ -215,7 +213,7 @@ impl Passes {
     pub fn parse_noting(spec: &str) -> Result<(Passes, Vec<String>), String> {
         crate::install();
         if spec.trim().is_empty() {
-            return Ok((DEFAULT.0.clone(), Vec::new()));
+            return Ok((DEFAULT.clone(), Vec::new()));
         }
         let (source, schedule) = translate(spec)?;
         let mut prog = Program::new();

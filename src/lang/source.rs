@@ -66,6 +66,7 @@ impl Program {
     }
 
     /// `(import "name")` of a source the host registers.
+    #[cfg(test)]
     pub(crate) fn read_registered(&mut self, name: &str) -> Result<(), String> {
         self.parsing(|p, defs, state| p.import(name, false, defs, state))
     }
@@ -79,13 +80,14 @@ impl Program {
     }
 
     /// The names `def` defined so far.
+    #[cfg(test)]
     pub(crate) fn defs(&self) -> &Defs {
         &self.defs
     }
 
-    /// The program checked (`Compiled::check`), and warnings about parts of it that do
+    /// The program checked (`Compiled::check_uses`), and warnings about parts of it that do
     /// nothing: a `def` defined after the program's libraries and never used, and
-    /// what `Compiled::warnings` finds.
+    /// what `Compiled::warnings_of` finds.
     pub fn finish(self) -> Result<(Compiled, Vec<String>), Error> {
         let Program { mut passes, state: lets, .. } = self;
         passes.shows = Default::default();
@@ -570,7 +572,7 @@ pub(crate) fn prelude_names() -> &'static Parsed {
 }
 
 /// `NAME = VALUE` split into its name and value.
-pub(crate) fn top_assignment(item: &str) -> Option<(&str, &str)> {
+pub fn top_assignment(item: &str) -> Option<(&str, &str)> {
     let (name, val) = item.split_once('=')?;
     let name = name.trim_end();
     (super::names::is_name(name) && !val.starts_with('=')).then_some((name, val.trim()))
@@ -815,11 +817,6 @@ fn components(deps: &[Vec<usize>]) -> Vec<Vec<usize>> {
         out.push(std::mem::take(&mut t.comps[c]));
     }
     out
-}
-
-/// Whether `s` is a name a variable can have: a name, or one in a module (`names::is_name`).
-pub(crate) fn is_name(s: &str) -> bool {
-    super::names::is_name(s)
 }
 
 /// What the parse of a program keeps between its items: the `def` names defined

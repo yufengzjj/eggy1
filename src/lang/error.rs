@@ -5,12 +5,20 @@
 pub struct Error(String);
 
 impl Error {
+    /// The error that says `message`.
     pub fn new(message: impl Into<String>) -> Error {
         Error(message.into())
     }
 
+    /// What it says.
     pub fn message(&self) -> &str {
         &self.0
+    }
+
+    /// Records it as the error of the run under way, for a nested run that cannot return it:
+    /// every later step of the run gives it.
+    pub fn fail(&self) {
+        super::eval::fail(self)
     }
 }
 

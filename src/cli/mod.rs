@@ -5,7 +5,7 @@
 
 use crate::Cli;
 use crate::lang::Program;
-use crate::lang::lexer::quoted;
+use crate::lang::quoted;
 use crate::passes::Passes;
 
 pub mod passes;
@@ -75,12 +75,12 @@ pub fn parse(cli: &Cli, statement: Option<&str>) -> Result<(Passes, Vec<String>,
 pub fn comment_lines(text: &str) -> String {
     let mut items: Vec<String> = Vec::new();
     let mut depth = 0;
-    for line in text.lines().map(|l| crate::lang::lexer::code_part(l).trim()).filter(|l| !l.is_empty()) {
+    for line in text.lines().map(|l| crate::lang::code_part(l).trim()).filter(|l| !l.is_empty()) {
         match items.last_mut() {
             Some(last) if depth > 0 || last.ends_with('|') || line.starts_with('|') => *last = format!("{last} {line}"),
             _ => items.push(line.to_string()),
         }
-        depth += crate::lang::lexer::depth_of(line);
+        depth += crate::lang::depth_of(line);
     }
     items.iter().map(|i| format!("# {i}
 ")).collect()

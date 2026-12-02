@@ -5,6 +5,7 @@
 use super::builtins::Impl;
 use super::error::Error;
 use super::hash::FastMap;
+use super::builtins::NativeFn;
 use super::rep::{Carrier, Native, Shape};
 use super::types::{Sig, Ty};
 use super::value::Foreign;
@@ -40,6 +41,7 @@ pub struct Library {
 }
 
 impl Library {
+    /// A library named `name`, with nothing registered yet.
     pub fn new(name: &'static str) -> Library {
         Library {
             name,
@@ -88,32 +90,41 @@ impl Library {
     }
 
     /// The code of the `extern` item of full name `full`, made from its declaration.
-    pub(crate) fn define(
+    pub fn define(
         &mut self,
         full: &str,
-        f: impl Fn(&'static Sig) -> Impl + Send + Sync + 'static,
+        f: impl Fn(&'static Sig) -> NativeFn + Send + Sync + 'static,
     ) -> &mut Library {
-        self.defs.push((full.to_string(), Arc::new(f)));
+        self.defs.push((full.to_string(), Arc::new(move |sig| Impl::Native(f(sig)))));
         self
     }
 
     /// `define` with code that does not depend on the declaration.
+    pub fn native(&mut self, full: &str, f: NativeFn) -> &mut Library {
+        self.define(full, move |_| f.clone())
+    }
+
+    /// `native` with code of any kind the language has.
     pub(crate) fn imp(&mut self, full: &str, imp: Impl) -> &mut Library {
-        self.define(full, move |_| imp.clone())
+        self.defs.push((full.to_string(), Arc::new(move |_| imp.clone())));
+        self
     }
 
     /// `define` with the plain Rust function `f` (`native!`).
-    pub(crate) fn func<M>(&mut self, full: &str, f: Named<impl Native<M>>) -> &mut Library {
-        self.imp(full, Impl::of(f))
+    pub fn func<M>(&mut self, full: &str, f: Named<impl Native<M>>) -> &mut Library {
+        self.native(full, NativeFn::of(f))
     }
 
-    /// `f` makes the code of each `extern` item of this library from its declaration and the
-    /// code registered for it.
-    pub(crate) fn around(
+    /// `f` makes the native code of each `extern` item of this library from its declaration
+    /// and the code registered for it.
+    pub fn around(
         &mut self,
-        f: impl Fn(&'static Sig, Impl) -> Impl + Send + Sync + 'static,
+        f: impl Fn(&'static Sig, NativeFn) -> NativeFn + Send + Sync + 'static,
     ) -> &mut Library {
-        self.around = Some(Arc::new(f));
+        self.around = Some(Arc::new(move |sig, imp| match imp {
+            Impl::Native(n) => Impl::Native(f(sig, n)),
+            imp => imp,
+        }));
         self
     }
 
@@ -142,7 +153,7 @@ macro_rules! rust_path {
 #[macro_export]
 macro_rules! native {
     ($f:path) => {
-        $crate::lang::registry::Named { f: $f, path: $crate::rust_path!($f) }
+        $crate::lang::Named { f: $f, path: $crate::rust_path!($f) }
     };
 }
 
@@ -244,6 +255,11 @@ pub struct Registry {
 }
 
 impl Registry {
+    /// Every `extern` item of the installed sources, by `Builtin::id`.
+    pub fn builtins(&self) -> &'static [super::builtins::Builtin] {
+        &super::builtins::BUILTINS
+    }
+
     /// Every registered source, in the order of the libraries and of their registration.
     pub(crate) fn sources(&self) -> &[Source] {
         &self.sources
@@ -291,11 +307,12 @@ fn not_installed() -> ! {
     panic!("no libraries are installed: call lang::install first")
 }
 
-/// Installs `libs` for the rest of the process, `std` first (`lang::std::library`), after
+/// Installs the language's own library and then `libs` for the rest of the process, after
 /// `check`ing them. Installing the same libraries again does nothing; others are an error.
 pub fn install(libs: Vec<Library>) -> Result<(), Error> {
     static LOCK: Mutex<()> = Mutex::new(());
     let _held = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let libs: Vec<Library> = std::iter::once(super::std::library()).chain(libs).collect();
     let names: Vec<&'static str> = libs.iter().map(|l| l.name).collect();
     if let Some(r) = INSTALLED.get() {
         if r.names != names {
@@ -553,15 +570,29 @@ impl Start {
     }
 }
 
-/// A global variable a program defines, found when it starts (`Start::global`).
+/// A global variable a program defines (`Start::global`, `Compiled::global`).
 #[derive(Clone, Copy, Debug)]
-pub struct Global(usize);
+pub struct Global(pub(crate) usize);
 
 impl Global {
-    /// The number it holds in the scope under way.
+    /// The number it holds in the scope under way, `INF` outside any run.
     #[inline]
     pub fn word(self) -> u64 {
         super::vars::get(self.0)
+    }
+
+    /// The value it holds in the scope under way.
+    pub fn value(self) -> super::eval::Value {
+        super::vars::value(self.0)
+    }
+
+    /// `f` with the variable holding `v`, as an assignment in a sequence of its own would run
+    /// it: the value it held comes back after `f`.
+    pub fn with<R>(self, v: super::eval::Value, f: impl FnOnce() -> R) -> R {
+        super::vars::in_scope(|| {
+            super::vars::bind(self.0, v);
+            f()
+        })
     }
 }
 

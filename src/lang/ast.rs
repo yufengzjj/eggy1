@@ -480,11 +480,6 @@ impl Cell {
         };
         self.0.fast.store(c, std::sync::atomic::Ordering::Relaxed);
     }
-
-    /// Whether the dictionaries a call passes come from those of the run it is in.
-    pub fn reads_dicts(self) -> bool {
-        self.dicts().is_some_and(|ds| ds.built.is_none())
-    }
 }
 
 impl Default for Cell {
@@ -512,14 +507,6 @@ pub struct TyCell(&'static std::sync::RwLock<Option<Ty>>);
 impl TyCell {
     pub fn get(self) -> Option<Ty> {
         self.0.read().ok().and_then(|t| t.clone())
-    }
-
-    /// `f` on the type held, without a copy.
-    pub fn read<R>(self, f: impl FnOnce(Option<&Ty>) -> R) -> R {
-        match self.0.read() {
-            Ok(t) => f(t.as_ref()),
-            Err(_) => f(None),
-        }
     }
 
     pub fn set(self, t: Ty) {

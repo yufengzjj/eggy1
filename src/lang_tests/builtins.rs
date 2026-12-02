@@ -6,7 +6,7 @@ use crate::linear_mba;
 
 #[test]
 fn declarations() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let s = get("if").unwrap();
     assert_eq!(s.to_string(), "(if c:a->num p:a->b q:a->b x:a) b");
     assert_eq!(get("same").unwrap().decl(), "(extern @pure (same r:a? x:a?) num where a: eq)");
@@ -67,7 +67,7 @@ fn declarations() {
 
 #[test]
 fn condition_signatures() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let ty = |f: &str| get(f).unwrap().params[0].ty.clone();
     for f in ["filter", "any", "all", "if"] {
         assert_eq!(ty(f), Ty::func(Ty::Var(0), Ty::num()), "{f}");
@@ -93,7 +93,7 @@ fn condition_signatures() {
 
 #[test]
 fn every_pass_over_one_term_takes_a_term() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let alternative = |n: &str| linear_mba::ALTERNATIVES.iter().any(|(a, _)| *a == n);
     for (n, _) in linear_mba::TERM_PASSES {
         let s = &builtin(&format!("mba.{n}")).unwrap().sig;
@@ -104,7 +104,7 @@ fn every_pass_over_one_term_takes_a_term() {
 
 /// The libraries the unit tests install.
 fn installed() -> Vec<Library> {
-    vec![crate::lang::std::library(), crate::builtin_passes::library(), super::table::library()]
+    vec![crate::builtin_passes::library(), super::table::library()]
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn the_installed_libraries_pass_the_checks_and_install_once() {
     crate::install();
     crate::lang::check(&installed()).unwrap();
     crate::lang::install(installed()).unwrap();
-    let e = crate::lang::install(vec![crate::lang::std::library()]).unwrap_err().to_string();
+    let e = crate::lang::install(Vec::new()).unwrap_err().to_string();
     assert_eq!(e, "the libraries std mba table are installed; std cannot be installed too");
 }
 

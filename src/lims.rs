@@ -4,10 +4,7 @@
 //! parameter. The key, a hash of the fields made once, tells values apart and keys the memos of
 //! the passes that read them.
 
-use crate::lang::{Library, Value};
-use crate::lang::builtins::Impl;
-use crate::lang::rep::Rep;
-use crate::lang::value::Foreign;
+use crate::lang::{Foreign, Library, NativeFn, Rep, Value};
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 
@@ -133,7 +130,7 @@ macro_rules! lims {
                     })
                 }
                 l.foreign::<$ty>(crate::rust_path!($ty));
-                l.imp(concat!("mba.new_", $name), constructor(make));
+                l.native(concat!("mba.new_", $name), constructor(make));
             })*
         }
     };
@@ -141,8 +138,8 @@ macro_rules! lims {
 
 /// The constructor of a limits type that `make` makes from its fields: the values of its
 /// arguments, then of its last parameter.
-fn constructor(make: fn(&mut dyn Iterator<Item = &Value>) -> Value) -> Impl {
-    Impl::native(move |c, last| Ok(make(&mut c.values().iter().chain([last.get()]))))
+fn constructor(make: fn(&mut dyn Iterator<Item = &Value>) -> Value) -> NativeFn {
+    NativeFn::new(move |c, last| Ok(make(&mut c.values().iter().chain([last.get()]))))
 }
 
 lims! {
@@ -284,8 +281,9 @@ pub(crate) fn of_spec<T: Foreign + Copy>(spec: &str) -> T {
     let mut prog = crate::lang::Program::new();
     prog.read(&format!("(import \"mba\")\n{source}lims = mba.{}", T::NAME)).unwrap();
     let (p, _) = prog.finish().unwrap();
-    let got = || crate::lang::vars::value(crate::lang::vars::var_index("lims").expect("the variable lims"));
-    T::from_value(&crate::lang::run::execute_then(&p, &crate::lang::Options::default(), got).unwrap().1)
+    let lims = p.global("program.lims").expect("the variable lims");
+    let got = crate::lang::execute_then(&p, &crate::lang::Options::default(), || lims.value());
+    T::from_value(&got.unwrap().1)
 }
 
 /// `of_spec` of the default program.

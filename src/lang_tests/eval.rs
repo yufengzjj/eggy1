@@ -17,12 +17,13 @@ fn run_on(p: &Pipe, set: Vec<Value>, env: &Env) -> Result<Vec<Value>, crate::lan
 
 /// `s` parsed with the names `mba.pipe` defines, as a pipeline on one term.
 fn parse_default(s: &str) -> Pipe {
-    crate::lang::elab::parse_on(s, &crate::passes::DEFAULT.1, &mut Vec::new(), crate::lang::types::Ty::parse("[term]").unwrap()).unwrap()
+    let terms = crate::lang::types::Ty::parse("[term]").unwrap();
+    crate::lang::elab::parse_on(s, &crate::lang_tests::MBA_DEFS, &mut Vec::new(), terms).unwrap()
 }
 
 #[test]
 fn print_and_assert_read_back() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let p = Passes::parse("prepass=main | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")").unwrap();
     assert_eq!(crate::lang::ast::show(&p.prepass()), "main | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")");
     assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "strings are written back as read");
@@ -34,7 +35,7 @@ fn print_and_assert_read_back() {
 
 #[test]
 fn time_limit_ends_with_its_sequence() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let passes = Passes::default();
     let env = Env::new(&passes);
     let at = crate::lang::vars::var_index("time_limit").unwrap();
@@ -56,7 +57,7 @@ fn time_limit_ends_with_its_sequence() {
 
 #[test]
 fn switches_reach_the_runs_started_inside() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let passes = Passes::default();
     let env = Env::new(&passes);
     let step = |p: &str| run_on(&parse_default(p), vec![Cand::new("(Var \"x\")", "input", T32)], &env).unwrap();
@@ -78,7 +79,7 @@ fn switches_reach_the_runs_started_inside() {
 
 #[test]
 fn cand_is_defined_in_the_language() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let x = "(Sub (Var \"x\") (Var \"y\"))";
     let run = |spec: &str| {
         let p = Passes::parse(&format!("prepass={spec}")).unwrap();
@@ -101,7 +102,7 @@ fn cand_is_defined_in_the_language() {
 
 #[test]
 fn run_settings_come_from_the_command_line() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     use crate::lang::vars::{INF, get, var_index};
     let passes = Passes::default();
     let x = "(Sub (Var \"x\") (Var \"y\"))";
@@ -123,7 +124,7 @@ fn run_settings_come_from_the_command_line() {
 
 #[test]
 fn restarts_less_one_counts_the_later_rounds() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let passes = Passes::default();
     let x = "(Var \"x\")";
     let env = Env::new(&passes);
@@ -142,7 +143,7 @@ fn restarts_less_one_counts_the_later_rounds() {
 
 #[test]
 fn steps_past_the_limit_are_counted() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let passes = Passes::default();
     let env = Env::new(&passes);
     let step = |p: &str| run_on(&parse_default(p), vec![Cand::new("(Var \"x\")", "input", T32)], &env).unwrap();
@@ -168,14 +169,14 @@ fn prepass_of(spec: &str) -> Vec<Value> {
 
 #[test]
 fn a_name_parameter_names_the_origin() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let out = prepass_of("(def (named n p g) g | (tag n trace p)) prepass=main | (named \"mine\" rewrite)");
     assert_eq!(Cand::from_ref(&out[0]).origin, "mine", "a name parameter as a stats name");
 }
 
 #[test]
 fn locals_and_function_values_read_back() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let p = Passes::parse("prepass=main | n = ((else 0 size) * 2) | f:term->num = (size <= n) | (repeat n (filter f))").unwrap();
     assert_eq!(p.prepass().to_string(), "main | n = (else 0 size) * 2 | f:term->num = size <= n | (repeat n (filter f))");
     assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
@@ -186,7 +187,7 @@ fn locals_and_function_values_read_back() {
 
 #[test]
 fn time_limit_skips_only_mba_built_ins() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let passes = Passes::default();
     let x = "(Sub (Or (Var \"x\") (Var \"y\")) (And (Var \"x\") (Var \"y\")))";
     let env = Env::new(&passes);
@@ -209,8 +210,8 @@ fn time_limit_skips_only_mba_built_ins() {
 
 #[test]
 fn pure_arguments() {
-    crate::passes::mba_names();
-    let defs = &crate::passes::DEFAULT.0.compiled.defs;
+    crate::lang_tests::mba_names();
+    let defs = &crate::passes::DEFAULT.compiled.defs;
     let arg = |s: &str| match parse_default(&format!("(memo \"rewrite\" memo_key rewrites {s} rewrite)")) {
         Pipe::App(_, args) => args[3].clone(),
         p => panic!("{p:?}"),

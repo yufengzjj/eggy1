@@ -5,6 +5,7 @@ pub mod counter;
 pub mod dag;
 pub mod eval;
 pub mod expr_convert;
+mod hash;
 pub mod known_bits;
 pub mod lang;
 pub mod linear_mba;
@@ -18,6 +19,8 @@ mod minimal;
 mod tfunc;
 #[cfg(test)]
 mod lang_tests;
+#[cfg(test)]
+mod surface;
 
 pub use crate::known_bits::{kz_add, kz_low, kz_mul, kz_shl, kz_shr};
 use crate::expr_convert::{egglog_to_infix, infix_to_egglog};
@@ -1022,7 +1025,7 @@ pub(crate) fn egg_program(num_type: &'static str) -> std::rc::Rc<str> {
 pub fn install() {
     static DONE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     DONE.get_or_init(|| {
-        let libs = [lang::std::library(), builtin_passes::library()].into_iter();
+        let libs = [builtin_passes::library()].into_iter();
         #[cfg(test)]
         let libs = libs.chain([lang_tests::table::library()]);
         lang::install(libs.collect()).unwrap_or_else(|e| panic!("{e}"));

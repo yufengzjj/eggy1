@@ -116,6 +116,11 @@ impl Compiled {
         out
     }
 
+    /// The type of the value the program gives, which the check decides.
+    pub fn value_type(&self) -> Option<super::types::Ty> {
+        self.value_ty.get()
+    }
+
     /// The body of the function of full name `full`, without the last parameter it starts from.
     pub fn def_body(&self, full: &str) -> Option<Expr<'_>> {
         let pipe = self.body(full)?;
@@ -127,10 +132,10 @@ impl Compiled {
         self.in_names(|| super::names::with(|s| s.candidates(n)))
     }
 
-    /// Whether this program defines a variable of full name `full`.
-    pub fn is_variable(&self, full: &str) -> bool {
-        let at = || super::vars::position(full).is_some_and(super::vars::is_defined);
-        self.in_names(at)
+    /// The variable of full name `full` where this program defines it.
+    pub fn global(&self, full: &str) -> Option<super::registry::Global> {
+        let at = || super::vars::position(full).filter(|i| super::vars::is_defined(*i));
+        self.in_names(at).map(super::registry::Global)
     }
 
     /// The names of the variables of the module `m` this program defines, in the order they

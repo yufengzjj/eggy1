@@ -48,6 +48,14 @@ pub enum Value {
 }
 
 impl Value {
+    /// The name of its tag, where it is a value of a sum.
+    pub fn tag_name(&self) -> Option<std::sync::Arc<str>> {
+        match self {
+            Value::Sum(t, _) => Some(super::sums::tag_name(*t)),
+            _ => None,
+        }
+    }
+
     /// The none of `X?`.
     #[inline]
     pub fn none() -> Value {
@@ -148,21 +156,21 @@ impl Closure {
 
 /// The value a function is applied to for its last parameter: the value a step takes, or the one an
 /// expression reads.
-pub(crate) enum Last<'s> {
+pub enum Last<'s> {
     Own(Value),
     Ref(&'s Value),
 }
 
 impl Last<'_> {
     #[inline]
-    pub(crate) fn get(&self) -> &Value {
+    pub fn get(&self) -> &Value {
         match self {
             Last::Own(v) => v,
             Last::Ref(v) => v,
         }
     }
 
-    pub(crate) fn value(self) -> Value {
+    pub fn value(self) -> Value {
         match self {
             Last::Own(v) => v,
             Last::Ref(v) => v.clone(),
@@ -895,6 +903,7 @@ pub(crate) fn clear_failed() {
 }
 
 /// What the pipeline `p` gives for `v`, as a scope of the program under way.
+#[cfg(test)]
 pub fn run(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
     scoped(|| step(p, v, env)).and_then(|out| failed().map_or(Ok(out), Err))
 }

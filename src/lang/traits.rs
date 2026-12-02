@@ -163,11 +163,6 @@ pub(crate) enum Method {
 }
 
 impl ImplDef {
-    /// `(TRAIT TYPE)` as its item writes it.
-    pub fn shown(&self) -> String {
-        format!("({} {})", self.tr.shown(), pattern(&self.head))
-    }
-
     /// Its context: what the methods need of the types its letters stand for.
     pub fn context(&self) -> Wheres {
         self.context.get()
@@ -340,6 +335,7 @@ impl Dict {
     }
 
     /// The method `m` of its trait on the values `vals` and `last`, called from Rust.
+    #[cfg(test)]
     pub fn call(&self, m: usize, vals: Vec<Value>, last: Value, env: &Env) -> Steps {
         self.run(m, &NO_ARGS, &vals, Last::Own(last), env)
     }

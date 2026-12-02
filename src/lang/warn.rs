@@ -6,15 +6,10 @@ use super::program::Compiled;
 use super::vars::{parsing, var, var_names};
 
 impl Compiled {
-    /// Parts of the pipelines that do nothing: a value variable never read in its pipeline or
-    /// bound again before any read on every path, a global variable assigned at the end of its
-    /// sequence, and
-    /// one assigned again in its sequence before any read of it or any other step.
-    pub fn warnings(&self) -> Vec<String> {
-        self.warnings_of(&self.uses())
-    }
-
-    /// `warnings` with what each function's body uses (`uses`).
+    /// Parts of the pipelines that do nothing, given what each function's body uses (`uses`): a
+    /// value variable never read in its pipeline or bound again before any read on every path, a
+    /// global variable assigned at the end of its sequence, and one assigned again in its
+    /// sequence before any read of it or any other step.
     pub(crate) fn warnings_of(&self, all: &[(String, super::check::Uses)]) -> Vec<String> {
         parsing(&mut self.globals.clone(), || self.warnings_here(all))
     }

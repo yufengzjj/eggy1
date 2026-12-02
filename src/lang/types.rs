@@ -253,17 +253,17 @@ impl Sum {
 
 impl Ty {
     /// Whether it is the type a registered source declares for the literals `l`.
-    pub fn is_literal(&self, l: Spelling) -> bool {
+    pub(crate) fn is_literal(&self, l: Spelling) -> bool {
         matches!((self, l.ty()), (Ty::Foreign(e, _), Some(Ty::Foreign(n, _))) if e == n)
     }
 
     /// `[t]`: the `@brackets` type of `t`.
-    pub fn list(t: Ty) -> Ty {
+    pub(crate) fn list(t: Ty) -> Ty {
         Ty::Foreign(Spelling::Brackets.elem().expect("the module list declares a type @brackets"), Arc::new([t]))
     }
 
     /// `t?`: the `@postfix` alias of `t`.
-    pub fn opt(t: Ty) -> Ty {
+    pub(crate) fn opt(t: Ty) -> Ty {
         let p = super::sums::postfix();
         let tags: Arc<[(Arc<str>, Option<Ty>)]> = match p.value_at {
             0 => Arc::new([(p.value.clone(), Some(t.clone())), (p.empty.clone(), None)]),
@@ -272,7 +272,7 @@ impl Ty {
         Ty::Sum(Arc::new(Sum { tags, hint: Hint(Some(Arc::new((p.full.clone(), Arc::new([t]))))) }))
     }
 
-    pub fn func(a: Ty, b: Ty) -> Ty {
+    pub(crate) fn func(a: Ty, b: Ty) -> Ty {
         Ty::Fn(Arc::new(a), Arc::new(b))
     }
 
@@ -287,6 +287,14 @@ impl Ty {
     pub fn opt_of(&self) -> Option<&Ty> {
         match self {
             Ty::Sum(s) => s.opt_of(),
+            _ => None,
+        }
+    }
+
+    /// The name of a foreign type (`term`, `num`, `array`).
+    pub fn foreign_name(&self) -> Option<&'static str> {
+        match self {
+            Ty::Foreign(e, _) => Some(e.name()),
             _ => None,
         }
     }
@@ -311,7 +319,7 @@ impl Ty {
 
     /// Whether this is a function value's type: its parameters and its result values, the
     /// result maybe a function value itself.
-    pub fn is_function(&self) -> bool {
+    pub(crate) fn is_function(&self) -> bool {
         let value = |t: &Ty| !matches!(t, Ty::Nothing | Ty::Returned(_));
         match self {
             Ty::Fn(a, b) => value(a) && (value(b) || matches!(&**b, Ty::Returned(f) if f.is_function())),
@@ -321,7 +329,7 @@ impl Ty {
 
     /// Whether an argument of this function type is written as a step or an expression on the
     /// value it is given: one parameter, of a type a step gives, and a result that is no function.
-    pub fn reads_given(&self) -> bool {
+    pub(crate) fn reads_given(&self) -> bool {
         matches!(self, Ty::Fn(a, b) if a.is_argument() && !matches!(**b, Ty::Fn(..) | Ty::Returned(_)))
     }
 
@@ -340,7 +348,7 @@ impl Ty {
 
     /// The parameter types of a function type, in order, and its result: `A->B->C` takes `A`
     /// and `B`, `A->(B->C)` takes `A` and gives `B->C`.
-    pub fn params_of(&self) -> (Vec<&Ty>, &Ty) {
+    pub(crate) fn params_of(&self) -> (Vec<&Ty>, &Ty) {
         let (mut ps, mut t) = (Vec::new(), self);
         while let Ty::Fn(a, b) = t {
             ps.push(&**a);
@@ -354,7 +362,7 @@ impl Ty {
 
     /// The function type that takes `params` in order and gives `result`; `result` itself
     /// without parameters.
-    pub fn function(params: &[Ty], result: Ty) -> Ty {
+    pub(crate) fn function(params: &[Ty], result: Ty) -> Ty {
         let result = match result {
             f @ Ty::Fn(..) if !params.is_empty() => Ty::Returned(Arc::new(f)),
             r => r,
@@ -364,7 +372,7 @@ impl Ty {
 
     /// Whether a value of this type can be given where `want` is wanted, converted as a junction
     /// converts (`flow::fits`).
-    pub fn fits(&self, want: &Ty) -> bool {
+    pub(crate) fn fits(&self, want: &Ty) -> bool {
         self == want || super::flow::fits(self, want)
     }
 
@@ -377,7 +385,7 @@ impl Ty {
     }
 
     /// Whether it holds a type variable.
-    pub fn has_vars(&self) -> bool {
+    pub(crate) fn has_vars(&self) -> bool {
         match self {
             Ty::Var(_) => true,
             Ty::Returned(t) => t.has_vars(),
@@ -389,7 +397,7 @@ impl Ty {
     }
 
     /// Whether it holds the variable `k`.
-    pub fn holds_var(&self, k: u32) -> bool {
+    pub(crate) fn holds_var(&self, k: u32) -> bool {
         match self {
             Ty::Var(j) => *j == k,
             Ty::Returned(t) => t.holds_var(k),
@@ -401,7 +409,7 @@ impl Ty {
     }
 
     /// The largest variable it holds, plus 1; 0 without any.
-    pub fn var_count(&self) -> u32 {
+    pub(crate) fn var_count(&self) -> u32 {
         match self {
             Ty::Var(k) => k.saturating_add(1),
             Ty::Returned(t) => t.var_count(),
@@ -413,7 +421,7 @@ impl Ty {
     }
 
     /// `f` on each variable, bottom up.
-    pub fn map_vars(&self, f: &mut dyn FnMut(u32) -> Ty) -> Ty {
+    pub(crate) fn map_vars(&self, f: &mut dyn FnMut(u32) -> Ty) -> Ty {
         if !self.has_vars() {
             return self.clone();
         }
@@ -431,7 +439,7 @@ impl Ty {
 
     /// `t` with `f` on each part, `depth` the `Rec`s around it: where `f` gives a type, that
     /// type, else the part made of its own parts so. A `Rec`'s hint is outside it.
-    pub fn walk(&self, depth: u32, f: &mut dyn FnMut(&Ty, u32) -> Option<Ty>) -> Ty {
+    pub(crate) fn walk(&self, depth: u32, f: &mut dyn FnMut(&Ty, u32) -> Option<Ty>) -> Ty {
         if let Some(t) = f(self, depth) {
             return t;
         }
@@ -448,7 +456,7 @@ impl Ty {
     }
 
     /// Whether it refers to a recursive sum outside it.
-    pub fn has_free_rec(&self) -> bool {
+    pub(crate) fn has_free_rec(&self) -> bool {
         fn free(t: &Ty, d: u32) -> bool {
             match t {
                 Ty::RecVar(k) => *k >= d,
@@ -464,7 +472,7 @@ impl Ty {
     }
 
     /// The sum of a `Sum` or `Rec`.
-    pub fn sum(&self) -> Option<&Sum> {
+    pub(crate) fn sum(&self) -> Option<&Sum> {
         match self {
             Ty::Sum(s) | Ty::Rec(s) => Some(s),
             _ => None,
@@ -473,7 +481,7 @@ impl Ty {
 
     /// Reads `num`, `[term]->[term]`, `term->[term]->num`, `num->(num->num)`, `(num, [term])`,
     /// `term?`, `(table term num)`: a type a program writes, without type variables.
-    pub fn parse(s: &str) -> Result<Ty, String> {
+    pub(crate) fn parse(s: &str) -> Result<Ty, String> {
         Ty::parse_in(s, None)
     }
 
@@ -505,7 +513,7 @@ impl Ty {
     }
 
     /// The tuple type of `ts`.
-    pub fn tuple(ts: Vec<Ty>) -> Result<Ty, String> {
+    pub(crate) fn tuple(ts: Vec<Ty>) -> Result<Ty, String> {
         if let Some(t) = ts.iter().find(|t| matches!(t, Ty::Nothing | Ty::Returned(_))) {
             return Err(format!("a tuple holds values, not {t}"));
         }
@@ -903,14 +911,14 @@ pub struct Sig {
 impl Sig {
     /// Whether a call written for `self` fits `o`: the same parameter and last parameter types and
     /// result, the names aside.
-    pub fn same_shape(&self, o: &Sig) -> bool {
+    pub(crate) fn same_shape(&self, o: &Sig) -> bool {
         let shape = |p: &Param| (p.ty.clone(), p.rep);
         self.params.iter().map(shape).eq(o.params.iter().map(shape)) && self.last.as_ref().map(shape) == o.last.as_ref().map(shape) && self.result == o.result
     }
 
     /// The type variable of its last `TYPE...` parameter where no other parameter and not the
     /// result has it: each argument there gives it a type of its own (`print`).
-    pub fn each(&self) -> Option<u32> {
+    pub(crate) fn each(&self) -> Option<u32> {
         let (p, rest) = self.params.split_last()?;
         let Ty::Var(k) = p.ty else { return None };
         let mut others = rest.iter().chain(&self.last).map(|p| &p.ty).chain([&self.result]);
@@ -918,7 +926,7 @@ impl Sig {
     }
 
     /// How many type variables it holds.
-    pub fn vars(&self) -> u32 {
+    pub(crate) fn vars(&self) -> u32 {
         self.params.iter().chain(&self.last).map(|p| p.ty.var_count()).chain([self.result.var_count()]).max().unwrap_or(0)
     }
 
@@ -929,7 +937,7 @@ impl Sig {
     }
 
     /// Whether it gives no value, so a step of it passes on the value it is given.
-    pub fn gives_nothing(&self) -> bool {
+    pub(crate) fn gives_nothing(&self) -> bool {
         self.result == Ty::Nothing
     }
 
@@ -940,13 +948,13 @@ impl Sig {
     }
 
     /// Whether a call must write an argument.
-    pub fn required(&self) -> bool {
+    pub(crate) fn required(&self) -> bool {
         !self.params.is_empty()
     }
 
     /// How many arguments a call takes, the last parameter among them: `3 arguments; | gives the
     /// last`.
-    pub fn arity(&self) -> String {
+    pub(crate) fn arity(&self) -> String {
         let last = usize::from(self.last.is_some());
         let least = self.params.len() + last;
         let n = match self.params.iter().any(|p| p.rep == Rep::Many) {
@@ -961,22 +969,23 @@ impl Sig {
     }
 
     /// `MODULE.NAME`.
-    pub fn full(&self) -> String {
+    pub(crate) fn full(&self) -> String {
         super::names::full(&self.module, &self.name)
     }
 
     /// The declaration as its source writes it.
-    pub fn decl(&self) -> String {
+    #[cfg(test)]
+    pub(crate) fn decl(&self) -> String {
         self.decl_as(&self.name)
     }
 
     /// The declaration with the full name.
-    pub fn decl_full(&self) -> String {
+    pub(crate) fn decl_full(&self) -> String {
         self.decl_as(&self.full())
     }
 
     /// `(MODULE.NAME PARAM:TYPE ...) RESULT`.
-    pub fn full_written(&self) -> String {
+    pub(crate) fn full_written(&self) -> String {
         self.written(&self.full())
     }
 

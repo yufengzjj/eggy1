@@ -10,26 +10,26 @@ use super::run::Top;
 pub struct Compiled {
     /// The top-level steps of the program, in order, imports in place: the first `defaults`
     /// from the library it starts with; `items` gives those from `shown_from` on.
-    pub program: Vec<Top>,
-    pub defaults: usize,
-    pub shown_from: usize,
+    pub(crate) program: Vec<Top>,
+    pub(crate) defaults: usize,
+    pub(crate) shown_from: usize,
     /// The functions `(def ...)` defines, in order (`Def::slot`); a later definition of a
     /// function without parameters takes the place of the earlier one. The first
     /// `default_defs` come from the library it starts with.
-    pub defs: Vec<std::sync::Arc<Def>>,
-    pub default_defs: usize,
+    pub(crate) defs: Vec<std::sync::Arc<Def>>,
+    pub(crate) default_defs: usize,
     /// The variables the source files define (`NAME = VALUE` items), in order; the first
     /// `default_globals` in the library it starts with.
-    pub globals: super::vars::Parsed,
-    pub default_globals: usize,
+    pub(crate) globals: super::vars::Parsed,
+    pub(crate) default_globals: usize,
     /// The positions in `program` of the items past the library that define a variable.
-    pub defines: Vec<usize>,
+    pub(crate) defines: Vec<usize>,
     /// The imports of the program's own text, in order.
-    pub imports: Vec<Import>,
+    pub(crate) imports: Vec<Import>,
     /// The dictionary of `show` by which its value is written, which the check gives.
-    pub shows: super::ast::Cell,
+    pub(crate) shows: super::ast::Cell,
     /// The type of its value, which the check gives.
-    pub value_ty: super::ast::TyCell,
+    pub(crate) value_ty: super::ast::TyCell,
 }
 
 /// An import of the program's own text: the path as written, `@qualified`, the positions in
@@ -37,16 +37,16 @@ pub struct Compiled {
 /// `defs_from` on, as it left them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Import {
-    pub path: String,
-    pub qualified: bool,
-    pub steps: std::ops::Range<usize>,
-    pub defs_from: usize,
-    pub defs: Vec<std::sync::Arc<Def>>,
+    pub(crate) path: String,
+    pub(crate) qualified: bool,
+    pub(crate) steps: std::ops::Range<usize>,
+    pub(crate) defs_from: usize,
+    pub(crate) defs: Vec<std::sync::Arc<Def>>,
 }
 
 impl Compiled {
     /// The body of the function of the full name `name`, without the last parameter it starts from.
-    pub fn body(&self, name: &str) -> Option<&super::ast::Pipe> {
+    pub(crate) fn body(&self, name: &str) -> Option<&super::ast::Pipe> {
         self.defs.iter().find(|d| d.is(name)).map(|d| &*d.pipeline)
     }
 

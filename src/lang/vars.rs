@@ -201,11 +201,6 @@ pub fn value(i: usize) -> Value {
 }
 
 /// Sets variable `i` outside any binding: a scope that binds it later restores this value.
-pub fn set(i: usize, v: u64) {
-    set_value(i, Value::Word(v));
-}
-
-/// `set` for a value of any type.
 pub fn set_value(i: usize, v: Value) {
     VERSION.with(|n| n.set(n.get() + 1));
     GLOBAL_VALS.with(|g| {

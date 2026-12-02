@@ -1,4 +1,4 @@
-//! The checks of the pipelines a run may use (`Compiled::check`): local variables read before
+//! The checks of the pipelines a run may use (`Compiled::check_uses`): local variables read before
 //! they are bound; and what a pipeline uses, which the warnings read too.
 
 use super::ast::{Fun, Holds, Pipe, Slot, show};
@@ -8,13 +8,8 @@ use super::run::{Gives, Top};
 use super::vars::var;
 
 impl Compiled {
-    /// Rejects pipelines that cannot run: a read of a local variable that is not bound on every
-    /// way there.
-    pub(crate) fn check(&self) -> Result<(), String> {
-        self.check_uses(&self.uses())
-    }
-
-    /// `check` with what each function's body uses (`uses`).
+    /// Rejects pipelines that cannot run, given what each function's body uses (`uses`): a
+    /// read of a local variable that is not bound on every way there.
     pub(crate) fn check_uses(&self, all: &[(String, Uses)]) -> Result<(), String> {
         for (name, uses) in all {
             if let Some((f, r)) = uses.lost_assignment() {
@@ -214,7 +209,7 @@ fn bound_name(p: &Pipe) -> String {
     }
 }
 
-/// What a pipeline uses, for `Compiled::check` and `Compiled::warnings`.
+/// What a pipeline uses, for `Compiled::check_uses` and `Compiled::warnings_of`.
 #[derive(Default)]
 pub(crate) struct Uses {
     /// The local variables bound by now on every way here: by a step before in the sequence

@@ -10,7 +10,7 @@ use std::process::{Command, ExitCode};
 use std::sync::Mutex;
 
 use eggy1::lang::{self, Value};
-use eggy1::lang::types::Ty;
+use eggy1::lang::Ty;
 
 const EXPECT: &str = "# expect ";
 const SEPARATOR: &str = "# ---";
@@ -54,7 +54,7 @@ fn run_child(path: &Path, section: usize) {
     match lang::execute(&compiled, &lang::Options::default()) {
         Ok(ran) => {
             if let Some(v) = ran.value {
-                tagged("value", &shown(&v, compiled.value_ty.get().as_ref()));
+                tagged("value", &shown(&v, compiled.value_type().as_ref()));
             }
         }
         Err(e) => tagged("error", e.message()),
@@ -81,9 +81,9 @@ fn shown(v: &Value, t: Option<&Ty>) -> String {
             let ts = t.and_then(Ty::positions);
             format!("({})", vs.iter().enumerate().map(|(i, x)| shown(x, ts.and_then(|ts| ts.get(i)))).collect::<Vec<_>>().join(", "))
         }
-        (Value::Sum(k, None), _) => eggy1::lang::sums::tag_name(*k).to_string(),
-        (Value::Sum(k, Some(x)), t) => {
-            let name = eggy1::lang::sums::tag_name(*k);
+        (Value::Sum(_, None), _) => v.tag_name().unwrap_or_default().to_string(),
+        (Value::Sum(_, Some(x)), t) => {
+            let name = v.tag_name().unwrap_or_default();
             let carried = match t {
                 Some(Ty::Sum(s)) => s.tag(&name).flatten(),
                 _ => None,

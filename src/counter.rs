@@ -2,7 +2,7 @@
 //! of the library, made by `new_counter` and `counter`, read by `left`, and taken from by the
 //! passes given one.
 
-use crate::lang::value::Foreign;
+use crate::lang::Foreign;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -59,7 +59,7 @@ impl Foreign for Counter {
 
     fn show(&self) -> String {
         match self.left() {
-            crate::lang::vars::INF => "counter(inf)".into(),
+            crate::lang::INF => "counter(inf)".into(),
             n => format!("counter({n})"),
         }
     }

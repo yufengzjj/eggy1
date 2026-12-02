@@ -143,21 +143,17 @@ fn arith(op: Operator, a: u64, b: u64) -> u64 {
 
 impl Ty {
     /// The type `num` of the module `num`.
-    pub fn num() -> Ty {
+    #[cfg(test)]
+    pub(crate) fn num() -> Ty {
         Ty::num_ref().clone()
     }
 
-    pub fn num_ref() -> &'static Ty {
+    pub(crate) fn num_ref() -> &'static Ty {
         static NUM: LazyLock<Ty> = LazyLock::new(|| Ty::Foreign(Elem::named("num").expect("the module num declares num"), no_args()));
         &NUM
     }
 
-    /// The type `text` of the module `io`.
-    pub fn text() -> Ty {
-        Ty::text_ref().clone()
-    }
-
-    pub fn text_ref() -> &'static Ty {
+    pub(crate) fn text_ref() -> &'static Ty {
         static TEXT: LazyLock<Ty> = LazyLock::new(|| Ty::Foreign(Elem::named("text").expect("the module io declares text"), no_args()));
         &TEXT
     }

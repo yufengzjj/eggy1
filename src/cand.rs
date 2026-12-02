@@ -1,9 +1,7 @@
 //! The terms the pipelines run on, the element type of the language's lists.
 
 use crate::eval::{Term, parse, show, size};
-use crate::lang::Value;
-use crate::lang::rep::{Rep, RepRef};
-use crate::lang::value::Foreign;
+use crate::lang::{Foreign, Rep, RepRef, Value};
 use std::cell::OnceCell;
 use std::rc::Rc;
 

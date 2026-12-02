@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// A function argument, resolved where the call that gives it runs.
-pub(crate) struct Fun<'a> {
+pub struct Fun<'a> {
     id: Option<u64>,
     passes: &'a Compiled,
     body: Body<'a>,
@@ -136,14 +136,14 @@ impl<'a> Fun<'a> {
     }
 
     /// The function argument `i` of the call `call`.
-    pub(crate) fn of(call: &Call<'a>, i: usize) -> Fun<'a> {
+    pub fn of(call: &Call<'a>, i: usize) -> Fun<'a> {
         let env = call.env();
         Fun::new(&call.args()[i], Some(&env.lex.borrow()), env.passes)
     }
 
     /// The function without parameters `full` of `passes`, as a call without arguments gives it.
     #[cfg(test)]
-    pub(crate) fn named(passes: &'a Compiled, full: &str) -> Fun<'a> {
+    pub fn named(passes: &'a Compiled, full: &str) -> Fun<'a> {
         let d = passes.defs.iter().find(|d| d.full() == full).expect("a definition of the name");
         Fun::new(&super::defs::Call::bare(d), None, passes)
     }
@@ -151,12 +151,12 @@ impl<'a> Fun<'a> {
     /// Tells functions apart in memo keys: the definition run, or the term written; `None` for
     /// one that reads variables of the run it is written in, whose results are not memoized.
     #[inline]
-    pub(crate) fn id(&self) -> Option<u64> {
+    pub fn id(&self) -> Option<u64> {
         self.id
     }
 
     /// The function's name, or the term written, for errors.
-    pub(crate) fn name(&self) -> String {
+    pub fn name(&self) -> String {
         match &self.body {
             Body::Def(d, _) => d.name.clone(),
             Body::Term(_, Some(d)) => d.name.clone(),
@@ -166,13 +166,13 @@ impl<'a> Fun<'a> {
     }
 
     /// What it gives for `x`, as a run of its own, one call deeper.
-    pub(crate) fn call(&self, x: Value) -> Result<Value, Error> {
+    pub fn call(&self, x: Value) -> Result<Value, Error> {
         let env = Env::new(self.passes);
         scoped(|| deeper(|| self.name(), || self.body_on(x, &env)))
     }
 
     /// `call` with `state` the innermost state of its type in that run.
-    pub(crate) fn call_with<T: Any>(&self, x: Value, state: Rc<T>) -> Result<Value, Error> {
+    pub fn call_with<T: Any>(&self, x: Value, state: Rc<T>) -> Result<Value, Error> {
         let env = Env::new(self.passes);
         env.with_state(state, || scoped(|| deeper(|| self.name(), || self.body_on(x, &env))))
     }
@@ -199,27 +199,33 @@ impl<'a> Fun<'a> {
     /// Its body as a call of a built-in that leaves the last parameter to the previous step's
     /// output and whose value arguments do not read that output.
     #[inline]
-    pub(crate) fn native(&self) -> Option<NativeCall<'_, 'a>> {
+    pub fn native(&self) -> Option<NativeCall<'_, 'a>> {
         self.native.map(|builtin| NativeCall { builtin, fun: self })
     }
 
     /// The error a nested run of the run under way recorded and could not return.
-    pub(crate) fn failed(&self) -> Option<Error> {
+    pub fn failed(&self) -> Option<Error> {
         super::eval::failed()
     }
 }
 
 /// The body of a `Fun` that is a call of a built-in (`Fun::native`).
-pub(crate) struct NativeCall<'f, 'a> {
-    pub(crate) builtin: &'static Builtin,
+pub struct NativeCall<'f, 'a> {
+    builtin: &'static Builtin,
     fun: &'f Fun<'a>,
 }
 
 impl<'f, 'a> NativeCall<'f, 'a> {
+    /// The built-in called.
+    #[inline]
+    pub fn builtin(&self) -> &'static Builtin {
+        self.builtin
+    }
+
     /// `f` on the values of the call's value arguments and its function arguments, one call
     /// deeper.
     #[inline]
-    pub(crate) fn with_values<R>(
+    pub fn with_values<R>(
         &self,
         f: impl FnOnce(&[Value], &'f [Fun<'a>]) -> R,
     ) -> Result<R, Error> {

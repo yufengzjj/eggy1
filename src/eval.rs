@@ -1,7 +1,7 @@
 //! Egglog `Expr` terms as a tree, with concrete evaluation that matches the
 //! `wrapping-<op>-<type>` primitives in `lib.rs`.
 
-pub use crate::lang::hash::{FastHasher, FastMap, FastSet};
+pub use crate::hash::{FastHasher, FastMap, FastSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Term {

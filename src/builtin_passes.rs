@@ -6,15 +6,9 @@ use crate::counter::Counter;
 use crate::{linear_mba, minimal, stats};
 use crate::cand::{self, Cand, TermType, intern};
 use crate::eval::{Op, Term, parse, show, size};
-use crate::lang::builtins::{BUILTINS, Builtin, Impl};
-use crate::lang::{Error, Global, Library, Start, clock_ns};
+use crate::lang::{Builtin, Call, Error, Foreign, Fun, Global, Library, NativeFn, Start};
+use crate::lang::{Rep, RepRef, Ret, Sig, Value, clock_ns};
 use crate::native;
-use crate::lang::call::Call;
-use crate::lang::fun::Fun;
-use crate::lang::eval::{Env, Steps, Value, apply_arg, fail, scoped};
-use crate::lang::types::{Sig, Ty};
-use crate::lang::rep::{Rep, RepRef, Ret};
-use crate::lang::value::Foreign;
 use crate::lims::{LowbitsLims, MinimalLims, RegionLims, TfuncLims};
 use crate::linear_mba::{Ctx, GIVEN, Key, TermPass};
 use std::cell::Cell;
@@ -43,15 +37,18 @@ pub fn library() -> Library {
     for (name, f) in linear_mba::POLISH {
         l.define(&format!("mba.polish_{name}"), move |sig| polish_pass(sig, f));
     }
-    let show = Impl::native(|_, x| Ok(Value::Str(crate::lang::builtins::shown(x.get()).into())));
-    l.imp("term.(show term).show", show.clone());
-    l.imp("mba.(show counter).show", show.clone());
+    let show = NativeFn::new(|_, x| match x.get() {
+        Value::Obj(o) => Ok(Value::Str(o.show().into())),
+        _ => unreachable!("a foreign value"),
+    });
+    l.native("term.(show term).show", show.clone());
+    l.native("mba.(show counter).show", show.clone());
     for name in crate::lims::NAMES {
-        l.imp(&format!("mba.(show {name}).show"), show.clone());
+        l.native(&format!("mba.(show {name}).show"), show.clone());
     }
-    l.around(|sig, imp| match (timed(sig), imp) {
-        (true, Impl::Native(f)) => timed_impl(sig, f),
-        (_, imp) => imp,
+    l.around(|sig, f| match timed(sig) {
+        true => timed_impl(sig, f),
+        false => f,
     });
     l.on_start(start);
     l
@@ -72,7 +69,7 @@ const TIMED: [&str; 12] = ["best", "retry", "scope", "regions", "again", "tag", 
 
 /// `f`, which past the time limit gives its last parameter as the value of `sig`'s result: as it
 /// is, its `some`, or the list of it.
-fn timed_impl(sig: &'static Sig, f: crate::lang::builtins::NativeFn) -> Impl {
+fn timed_impl(sig: &'static Sig, f: NativeFn) -> NativeFn {
     assert!(!sig.pure, "{}: a timed built-in reads the clock, so it is not @pure", sig.name);
     let last = &sig.last.as_ref().unwrap_or_else(|| panic!("{}: a timed built-in takes a last parameter", sig.name)).ty;
     let give: fn(Value) -> Value = match &sig.result {
@@ -81,21 +78,21 @@ fn timed_impl(sig: &'static Sig, f: crate::lang::builtins::NativeFn) -> Impl {
         r if r.elem() == Some(last) => |x| Value::Seq(vec![x]),
         r => panic!("{}: a timed built-in gives its last parameter as {r}, which it takes as {last}", sig.name),
     };
-    Impl::native(move |c, x| match past_deadline(0.0) {
+    NativeFn::new(move |c, x| match past_deadline(0.0) {
         true => Ok(give(x.value())),
         false => f.call(c, x),
     })
 }
 
 /// The polish pass `f` declared `sig`.
-fn polish_pass(sig: &'static Sig, f: TermPass) -> Impl {
+fn polish_pass(sig: &'static Sig, f: TermPass) -> NativeFn {
     let layout = Layout::of(sig);
-    Impl::native(move |call, c| {
+    NativeFn::new(move |call, c| {
         let funs = fun_args(call, sig);
         let subs = Subs::new(&layout, funs.iter().flatten());
         let fns = Fns::new(&subs, call.values());
         let c = c.get();
-        let out = with_ctx(call.env(), Cand::from_ref(c), |w| {
+        let out = with_ctx(call, Cand::from_ref(c), |w| {
             term_pass(fns.name(), |t, w| f(t, w, &fns), None, c, w)
         });
         Ok(out.unwrap_or_else(|| c.clone()))
@@ -106,14 +103,14 @@ fn polish_pass(sig: &'static Sig, f: TermPass) -> Impl {
 /// alternative gives none without a form, any other pass the term it is given unchanged. An
 /// alternative with a `used` bit takes its switch first (`linear_mba::switch`) and gives none where
 /// it is 0.
-fn pass(sig: &'static Sig, f: TermPass, alt: Option<u8>) -> Impl {
+fn pass(sig: &'static Sig, f: TermPass, alt: Option<u8>) -> NativeFn {
     let layout = Layout::of(sig);
-    Impl::native(move |call, c| {
+    NativeFn::new(move |call, c| {
         let funs = fun_args(call, sig);
         let subs = Subs::new(&layout, funs.iter().flatten());
         let fns = Fns::new(&subs, call.values());
         let c = c.get();
-        let out = with_ctx(call.env(), Cand::from_ref(c), |w| match alt {
+        let out = with_ctx(call, Cand::from_ref(c), |w| match alt {
             Some(bit) if bit != 0 && linear_mba::switch(bit, fns.num(0)) == 0 => None,
             _ => term_pass(fns.name(), |t, w| f(t, w, &fns), alt, c, w),
         });
@@ -127,27 +124,27 @@ fn pass(sig: &'static Sig, f: TermPass, alt: Option<u8>) -> Impl {
 /// Registers the built-in functions the simplification implements other than the passes over
 /// one term, the polish passes and the limits.
 fn own(l: &mut Library) {
-    l.imp("mba.scope", Impl::owned(scope));
-    l.imp("mba.best", Impl::owned(best));
-    l.imp("mba.retry", Impl::owned(retry));
-    l.imp("mba.used", Impl::owned(used));
-    l.imp("mba.regions", Impl::owned(regions));
-    l.imp("mba.again", Impl::owned(again));
-    l.imp("mba.tag", Impl::owned(tag));
-    l.imp("mba.origin", Impl::owned(origin));
-    l.imp("mba.label", Impl::owned(label));
-    l.imp("mba.prepass", Impl::native(|c, t| prepass(c, t.get())));
+    l.native("mba.scope", NativeFn::owned(scope));
+    l.native("mba.best", NativeFn::owned(best));
+    l.native("mba.retry", NativeFn::owned(retry));
+    l.native("mba.used", NativeFn::owned(used));
+    l.native("mba.regions", NativeFn::owned(regions));
+    l.native("mba.again", NativeFn::owned(again));
+    l.native("mba.tag", NativeFn::owned(tag));
+    l.native("mba.origin", NativeFn::owned(origin));
+    l.native("mba.label", NativeFn::owned(label));
+    l.native("mba.prepass", NativeFn::new(|c, t| prepass(c, t.get())));
     l.func("mba.egglog", native!(egglog));
     l.func("mba.take_minimal", native!(take_minimal));
-    l.imp("mba.polish", Impl::owned(polish));
+    l.native("mba.polish", NativeFn::owned(polish));
     l.func("mba.reprint", native!(reprint));
-    l.imp("mba.settle", Impl::owned(settle));
-    l.imp("mba.skip", Impl::native(|_, x| {
+    l.native("mba.settle", NativeFn::owned(settle));
+    l.native("mba.skip", NativeFn::new(|_, x| {
         skipped();
         Ok(x.value())
     }));
     l.func("term.parse", native!(parse_text));
-    l.imp("term.(eq term).==", Impl::native(|c, y| {
+    l.native("term.(eq term).==", NativeFn::new(|c, y| {
         Ok(Value::Word(c.value(0).same(y.get()) as u64))
     }));
     l.func("mba.new_counter", native!(Counter::new));
@@ -165,11 +162,11 @@ fn own(l: &mut Library) {
     l.func("mba.opaque", native!(opaque_term));
     l.func("mba.minimal", native!(minimal));
     l.func("mba.mixed", native!(mixed));
-    l.imp("mba.selects", Impl::of_env(selects));
-    l.imp("mba.replaceable", Impl::of_env(replaceable));
-    l.imp("mba.no_leaves", Impl::of_env(no_leaves));
-    l.imp("mba.wide", Impl::of_env(wide));
-    l.imp("mba.const_bitwise", Impl::of_env(const_bitwise));
+    l.native("mba.selects", NativeFn::of_call(selects));
+    l.native("mba.replaceable", NativeFn::of_call(replaceable));
+    l.native("mba.no_leaves", NativeFn::of_call(no_leaves));
+    l.native("mba.wide", NativeFn::of_call(wide));
+    l.native("mba.const_bitwise", NativeFn::of_call(const_bitwise));
 }
 
 fn vars(t: &Cand) -> usize {
@@ -212,24 +209,24 @@ fn mixed(t: &Cand) -> bool {
     crate::mixed(t.tree())
 }
 
-fn selects(env: &Env, lim: &LowbitsLims, t: &Cand) -> bool {
-    with_ctx(env, t, |w| linear_mba::selects(t.tree(), w, lim))
+fn selects(c: &Call, lim: &LowbitsLims, t: &Cand) -> bool {
+    with_ctx(c, t, |w| linear_mba::selects(t.tree(), w, lim))
 }
 
-fn replaceable(env: &Env, lim: &TfuncLims, t: &Cand) -> bool {
-    with_ctx(env, t, |c| crate::tfunc::replacement(t.tree(), c, lim).is_some())
+fn replaceable(c: &Call, lim: &TfuncLims, t: &Cand) -> bool {
+    with_ctx(c, t, |c| crate::tfunc::replacement(t.tree(), c, lim).is_some())
 }
 
-fn no_leaves(env: &Env, t: &Cand) -> bool {
-    with_ctx(env, t, |w| linear_mba::leaf_count(t.tree(), w) == 0)
+fn no_leaves(c: &Call, t: &Cand) -> bool {
+    with_ctx(c, t, |w| linear_mba::leaf_count(t.tree(), w) == 0)
 }
 
-fn wide(env: &Env, lim: &RegionLims, t: &Cand) -> bool {
-    with_ctx(env, t, |w| linear_mba::leaf_count(t.tree(), w) > lim.max_leaves)
+fn wide(c: &Call, lim: &RegionLims, t: &Cand) -> bool {
+    with_ctx(c, t, |w| linear_mba::leaf_count(t.tree(), w) > lim.max_leaves)
 }
 
-fn const_bitwise(env: &Env, t: &Cand) -> bool {
-    with_ctx(env, t, |w| linear_mba::const_bitwise(t.tree(), w))
+fn const_bitwise(c: &Call, t: &Cand) -> bool {
+    with_ctx(c, t, |w| linear_mba::const_bitwise(t.tree(), w))
 }
 
 /// How `Sub` runs a built-in function at once, by `Builtin::id`: the passes over one term that
@@ -251,15 +248,16 @@ static FAST: LazyLock<Vec<Option<(Fast, Layout)>>> = LazyLock::new(|| {
             None => linear_mba::POLISH.iter().find(|(n, _)| b.name.strip_prefix("polish_") == Some(n)).map(|(_, f)| Fast::Polish(*f)),
         }
     };
-    BUILTINS.iter().map(|b| fast(b).map(|f| (f, Layout::of(b.sig)))).collect()
+    let all = crate::lang::installed().builtins();
+    all.iter().map(|b| fast(b).map(|f| (f, Layout::of(b.sig)))).collect()
 });
 
 /// The input features of `stats::shape` that conditions compare (`mul >= 4`).
 pub const FEATURES: [&str; 8] = ["size", "vars", "depth", "mul", "bitconst", "arith_in_bit", "shift", "div"];
 
 /// `f` on the context of the run's innermost `scope`, or on a fresh one of the type of `t`.
-pub(crate) fn with_ctx<R>(env: &Env, t: &Cand, f: impl FnOnce(&Ctx) -> R) -> R {
-    match env.state::<Ctx>() {
+pub(crate) fn with_ctx<R>(call: &Call, t: &Cand, f: impl FnOnce(&Ctx) -> R) -> R {
+    match call.state::<Ctx>() {
         Some(c) => f(&c),
         None => f(&Ctx::of(t.ty)),
     }
@@ -313,7 +311,7 @@ fn past(secs: f64) -> bool {
     let Some(g) = TIME_LIMIT_AT.with(|t| t.get()) else { return false };
     let at = g.word();
     let end = clock_ns().saturating_add((secs * 1e9) as u64);
-    at != crate::lang::vars::INF && end >= at.saturating_mul(1_000_000)
+    at != crate::lang::INF && end >= at.saturating_mul(1_000_000)
 }
 
 /// `past`, the step then skipped (`skipped`).
@@ -339,10 +337,10 @@ pub fn skips() -> u64 {
 /// `p` on a context of the type of the first element; on an empty list, `p` alone.
 fn scope(c: &Call, set: Value) -> Result<Value, Error> {
     let Some(ty) = set.elems().first().map(|c| Cand::from_ref(c).ty) else {
-        return scoped(|| c.run(0, set));
+        return c.scoped(|| c.run(0, set));
     };
     let ctx = Rc::new(Ctx::of(ty));
-    let out = c.with_state(ctx.clone(), || scoped(|| c.run(0, set)));
+    let out = c.with_state(ctx.clone(), || c.scoped(|| c.run(0, set)));
     put_used(c, take_used(c) | ctx.swap_used(0));
     out
 }
@@ -397,18 +395,17 @@ fn origin(c: &Call, set: Value) -> Result<Value, Error> {
 }
 
 fn regions(call: &Call, set: Value) -> Result<Value, Error> {
-    let (env, p) = (call.env(), &call.args()[1]);
     let fun = Fun::of(call, 0);
     let sub = Sub::new(&fun);
     let set = set.into_elems();
     let Some(first) = set.first() else { return Ok(Value::Seq(set)) };
-    let w = with_ctx(env, Cand::from_ref(first), |c| c.narrow(c.w));
+    let w = with_ctx(call, Cand::from_ref(first), |c| c.narrow(c.w));
     let mut out = Vec::with_capacity(set.len());
     for c in set {
         let (mut err, mut won) = (None, None);
         let r = linear_mba::on_region(Cand::from_ref(&c).tree(), &w, &sub, || {
             DEFERRED.with(|d| d.borrow_mut().push((call.run_id(), None)));
-            let rebuilt = apply_arg(p, Value::Seq(vec![c.clone()]), env);
+            let rebuilt = call.run(1, Value::Seq(vec![c.clone()]));
             won = DEFERRED.with(|d| d.borrow_mut().pop()).and_then(|(_, w)| w);
             match rebuilt {
                 Ok(o) => o.elems().first().map(|b| Cand::from_ref(b).tree().clone()),
@@ -435,7 +432,7 @@ fn again(c: &Call, set: Value) -> Result<Value, Error> {
     let mut out = c.run(1, set.clone())?.into_elems();
     if let (Some(m), Some(t)) = (out.first_mut(), set.elems().first()) {
         let (mt, tt) = (Cand::from_ref(m).tree(), Cand::from_ref(t).tree());
-        let r = with_ctx(c.env(), Cand::from_ref(t), |w| linear_mba::again(tt, mt, w, &sub));
+        let r = with_ctx(c, Cand::from_ref(t), |w| linear_mba::again(tt, mt, w, &sub));
         if let Some(r) = r {
             *m = Cand::of(r, m);
         }
@@ -481,7 +478,7 @@ thread_local! {
 fn best(c: &Call, set: Value) -> Result<Value, Error> {
     let k = c.arg::<usize>(0);
     let mut out = Vec::new();
-    for i in 1..c.args().len() {
+    for i in 1..c.arg_count() {
         let r = c.run(i, set.clone())?;
         out.extend(r.into_elems());
     }
@@ -519,7 +516,7 @@ pub(crate) struct Sub<'f, 'a> {
 
 impl<'f, 'a> Sub<'f, 'a> {
     pub(crate) fn new(fun: &'f Fun<'a>) -> Sub<'f, 'a> {
-        let fast = fun.native().and_then(|n| FAST.get(n.builtin.id)?.as_ref());
+        let fast = fun.native().and_then(|n| FAST.get(n.builtin().id)?.as_ref());
         Sub { fun, fast }
     }
 
@@ -554,7 +551,7 @@ impl<'f, 'a> Sub<'f, 'a> {
             }
         };
         out.unwrap_or_else(|e| {
-            fail(&e);
+            e.fail();
             None
         })
     }
@@ -587,15 +584,13 @@ impl Layout {
     fn of(sig: &'static Sig) -> Layout {
         let mut nums = [usize::MAX; 2];
         let ns = sig.params.iter().enumerate();
-        let ns = ns.filter(|(_, p)| p.ty.is_num() || matches!(p.ty, Ty::Tuple(_))).map(|(i, _)| i);
+        let ns = ns.filter(|(_, p)| p.ty.is_num() || p.ty.positions().is_some()).map(|(i, _)| i);
         for (s, i) in nums.iter_mut().zip(ns) {
             *s = i;
         }
         let mut foreign = [("", usize::MAX); 2];
-        let fs = sig.params.iter().enumerate().filter_map(|(i, p)| match &p.ty {
-            Ty::Foreign(e, _) if !p.ty.is_num() && !p.ty.is_text() && !p.ty.is_list() => {
-                Some((e.name(), i))
-            }
+        let fs = sig.params.iter().enumerate().filter_map(|(i, p)| match p.ty.foreign_name() {
+            Some(n) if !p.ty.is_num() && !p.ty.is_text() && !p.ty.is_list() => Some((n, i)),
             _ => None,
         });
         for (s, f) in foreign.iter_mut().zip(fs) {
@@ -626,7 +621,7 @@ impl<'f, 'a> Subs<'f, 'a> {
 /// The first two function arguments of the call `call` of `sig`.
 fn fun_args<'c>(call: &Call<'c>, sig: &Sig) -> [Option<Fun<'c>>; 2] {
     let mut out = [None, None];
-    let fs = (0..call.args().len()).filter(|i| sig.param(*i).is_some_and(|p| p.ty.is_step()));
+    let fs = (0..call.arg_count()).filter(|i| sig.param(*i).is_some_and(|p| p.ty.is_step()));
     for (s, i) in out.iter_mut().zip(fs) {
         *s = Some(Fun::of(call, i));
     }
@@ -697,7 +692,7 @@ impl<'f, 'a> Fns<'f, 'a> {
 /// `f` given the functions `mba.pipe` defines by `names`, as a pass is given them.
 #[cfg(test)]
 pub(crate) fn with_fns<R>(names: &[&str], f: impl FnOnce(&[Sub]) -> R) -> R {
-    let passes = &crate::passes::DEFAULT.0.compiled;
+    let passes = &crate::passes::DEFAULT.compiled;
     let funs: Vec<Fun> = names.iter().map(|n| Fun::named(passes, &format!("mba.{n}"))).collect();
     let subs: Vec<Sub> = funs.iter().map(Sub::new).collect();
     f(&subs)
@@ -718,7 +713,8 @@ fn polish(call: &Call, set: Value) -> Result<Value, Error> {
 /// when it makes it smaller.
 fn polish_one(call: &Call, c: &Value) -> Option<Value> {
     let out = Fun::of(call, 0).call(Value::Seq(vec![c.clone()]));
-    out.inspect_err(fail).ok()?.into_elems().into_iter().next().filter(|r| Cand::from_ref(r).size() < Cand::from_ref(c).size())
+    let smaller = |r: &Value| Cand::from_ref(r).size() < Cand::from_ref(c).size();
+    out.inspect_err(Error::fail).ok()?.into_elems().into_iter().next().filter(smaller)
 }
 
 /// The pre-pass `f` on the egglog term `egg` of the type `ty`, as a run of its own: its main
@@ -726,7 +722,8 @@ fn polish_one(call: &Call, c: &Value) -> Option<Value> {
 fn prepass_run(f: &Fun, egg: &str, ty: TermType) -> (String, Vec<String>) {
     let out = f.call(Value::Seq(vec![Cand::new(egg, "input", ty)]));
     let out = out.and_then(|out| f.failed().map_or(Ok(out), Err));
-    let mut out = out.inspect_err(fail).map(Value::into_elems).unwrap_or_default().into_iter().map(|c| Cand::from_ref(&c).term().to_string());
+    let out = out.inspect_err(Error::fail).map(Value::into_elems).unwrap_or_default();
+    let mut out = out.into_iter().map(|c| Cand::from_ref(&c).term().to_string());
     (out.next().unwrap_or_else(|| egg.to_string()), out.collect())
 }
 
@@ -812,8 +809,8 @@ fn settle(_: &Call, set: Value) -> Result<Value, Error> {
 
 /// The term `s` stands for, of the numeric type named `ty`: an egglog term as written, or an
 /// infix expression read in egglog form.
-fn parse_text(ty: &str, s: &str) -> Steps {
-    let bad = |m: String| crate::lang::Error::new(format!("parse: {m}"));
+fn parse_text(ty: &str, s: &str) -> Result<Value, Error> {
+    let bad = |m: String| Error::new(format!("parse: {m}"));
     let Some(ty) = TermType::named(ty) else {
         let names = TermType::NAMES.join(" ");
         return Err(bad(format!("no numeric type {ty}; the types are {names}")));
@@ -829,13 +826,20 @@ fn parse_text(ty: &str, s: &str) -> Steps {
     Ok(Cand::new(&egg, "input", ty))
 }
 
-fn egglog(label: &str, iter_limit: u64, match_limit: u64, ban_length: u64, trace: bool, set: &[Value]) -> Result<Vec<Value>, crate::lang::Error> {
+fn egglog(
+    label: &str,
+    iter_limit: u64,
+    match_limit: u64,
+    ban_length: u64,
+    trace: bool,
+    set: &[Value],
+) -> Result<Vec<Value>, Error> {
     let Some(main) = set.first().map(Cand::from_ref) else { return Ok(Vec::new()) };
     let name = format!("egglog/{label}");
     let Some(ty) = main.ty.name() else {
         let bits = main.ty.bits;
         let msg = format!("{name}: no egglog program for terms of {bits} bits");
-        return Err(crate::lang::Error::new(msg));
+        return Err(Error::new(msg));
     };
     if past_deadline(LAST_ROUND.with(|r| r.get())) {
         return Ok(set.to_vec());

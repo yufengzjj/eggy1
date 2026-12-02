@@ -933,7 +933,7 @@ fn substitute_atoms(t: &T, w: &Ctx, sub: &Sub) -> T {
     }
 }
 
-/// The passes over one term that `crate::lang::eval` runs by name, given the function
+/// The passes over one term that `builtin_passes` registers as built-ins, given the function
 /// arguments of the call: each gives an equivalent term, or `None` when it does not apply
 /// (see `ALTERNATIVES`).
 pub(crate) type TermPass = fn(&T, &Ctx, &Fns<'_, '_>) -> Option<T>;

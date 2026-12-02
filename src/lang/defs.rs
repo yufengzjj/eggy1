@@ -261,19 +261,6 @@ impl Call {
             _ => std::borrow::Cow::Borrowed(&self.def.params),
         }
     }
-
-    /// The type of what an `@inline` call gives by its check there, else by its head.
-    pub fn result(&self) -> Ty {
-        self.with_result(Ty::clone)
-    }
-
-    /// `f` on `result`, without a copy.
-    pub fn with_result<R>(&self, f: impl FnOnce(&Ty) -> R) -> R {
-        self.types.read(|t| match t.and_then(Ty::positions).filter(|ts| ts.len() >= 2).and_then(|ts| ts.last()) {
-            Some(r) => f(r),
-            None => f(self.def.result()),
-        })
-    }
 }
 
 /// What a name `(def ...)` defined stands for.
@@ -339,10 +326,6 @@ impl Defs {
     pub fn len(&self) -> usize {
         self.0.len()
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
 }
 
 impl std::ops::Index<&str> for Defs {
@@ -370,7 +353,6 @@ pub struct Definition {
     pub kind: DefKind,
     pub params: Vec<Param>,
     pub pipe: Pipe,
-    pub flat: bool,
     /// The last parameter when the body starts from it, not among `params`.
     pub last: Option<String>,
     /// A call takes the previous step's output.
@@ -380,8 +362,6 @@ pub struct Definition {
     /// The value a body that gives a number reads where it is not written (`size <= k`), so
     /// that the function takes it implicitly.
     pub implicit: Option<Ty>,
-    /// The type of the tuple or the function value the body gives.
-    pub gives: Option<Ty>,
     /// The types of its last parameter and result.
     pub in_ty: Ty,
     pub result: Ty,
@@ -487,6 +467,7 @@ fn make_sig(d: &Definition) -> Sig {
 /// caller's run, or `(def (NAME) p)`, a function called as a run of its own;
 /// the names of `defs` it uses are added to `used`. A `def` may define a function `defs` has
 /// again; the caller checks the signatures agree.
+#[cfg(test)]
 pub fn parse_definition(s: &str, defs: &Defs, used: &mut Vec<String>) -> Result<Definition, String> {
     definition(s, None, defs, used, true)
 }
@@ -524,7 +505,7 @@ pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
     let last = params.pop_if(|_| starts_from_last(item));
     let in_ty = last.as_ref().map_or_else(|| params.last().map_or(Ty::Nothing, |p| p.ty.clone()), |p| p.ty.clone());
     let result = if silent { Ty::Nothing } else { unknown() };
-    let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: super::ast::given_value(), flat: false, step: last.is_some(), last: last.map(|p| p.name), expr: false, implicit: None, gives: None, in_ty: if silent { Ty::Nothing } else { in_ty }, result, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone(), wheres: Default::default(), obs: Vec::new(), before: None };
+    let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: super::ast::given_value(), step: last.is_some(), last: last.map(|p| p.name), expr: false, implicit: None, in_ty: if silent { Ty::Nothing } else { in_ty }, result, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone(), wheres: Default::default(), obs: Vec::new(), before: None };
     Def { open: true, ..Def::of(&d, Arc::new(super::ast::given_value()), Some(slot)) }
 }
 
@@ -641,7 +622,6 @@ pub(crate) struct Read<'a> {
     full: String,
     pub(crate) kind: DefKind,
     pipe: Pipe,
-    flat: bool,
     expr: bool,
     implicit: Option<Ty>,
     holes: Vec<String>,
@@ -728,7 +708,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
     p.has_previous = !silent && inline;
     p.body = !inline;
     let read = (|| -> Result<_, String> {
-        let Some(body) = &item.body else { return Ok((Pipe::Seq(Vec::new()), false, None, false, None)) };
+        let Some(body) = &item.body else { return Ok((Pipe::Seq(Vec::new()), None, false, None)) };
         let ss = Stages::of(body);
         let x = &ss.at(0)[0];
         let single = ss.len() == 1 && ss.at(0).len() == 1;
@@ -736,25 +716,20 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         // a call in it lacks its last parameter.
         let expr = inline && single && p.value_step(x);
         let lead = !expr && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && u.ty.as_ref().is_none_or(Ty::is_argument));
-        let (pipe, flat, lead) = match () {
+        let (pipe, lead) = match () {
             _ if lead => {
                 let g = x.name().unwrap().to_string();
                 p.count_param(&g);
                 let first = vec![list(g.clone())];
                 let stages = if ss.len() == 1 { first } else { p.stages(ss.from(1), first)? };
-                let flat = kind != DefKind::Run && stages.len() > 1;
-                (seq_of(stages), flat, Some(g))
+                (seq_of(stages), Some(g))
             }
-            _ => {
-                let stages = p.stages(ss, Vec::new())?;
-                let flat = kind != DefKind::Run && stages.len() > 1;
-                (seq_of(stages), flat, None)
-            }
+            _ => (seq_of(p.stages(ss, Vec::new())?), None),
         };
         let implicit = if expr { p.previous_ty(&pipe) } else { None };
-        Ok((pipe, flat, lead, expr, implicit))
+        Ok((pipe, lead, expr, implicit))
     })();
-    let (pipe, flat, lead, expr, implicit) = read?;
+    let (pipe, lead, expr, implicit) = read?;
     let holes = std::mem::take(&mut p.holes);
     let tuple = value_ty(&pipe).filter(|t| t.positions().is_some()).or_else(|| super::elab::gives_fn(&pipe)).filter(|_| !expr && inline);
     // The value a tuple's positions read is of the type the check gives it.
@@ -796,7 +771,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         false => before.as_ref().map(|d| d.result().clone()),
     };
     let written = types.clone();
-    Ok(Read { wheres: Default::default(), link: false, written, p, what, full, kind, pipe, flat, expr, implicit, holes, last, step, notes, names, seeds, values, lead_at, before, in_seed, result })
+    Ok(Read { wheres: Default::default(), link: false, written, p, what, full, kind, pipe, expr, implicit, holes, last, step, notes, names, seeds, values, lead_at, before, in_seed, result })
 }
 
 impl<'a> Read<'a> {
@@ -852,7 +827,7 @@ impl<'a> Read<'a> {
     /// The definition, its types `types` by the check; the names of the functions it uses are
     /// added to `used`.
     pub(crate) fn finish(self, types: super::flow::DefTypes, used: &mut Vec<String>) -> Result<Definition, String> {
-    let Read { wheres, link: _, written, mut p, what, full, kind, mut pipe, flat, expr, implicit, holes, last, step, notes, names: _, seeds: _, values: _, lead_at, before, in_seed: _, result: _ } = self;
+    let Read { wheres, link: _, written, mut p, what, full, kind, mut pipe, expr, implicit, holes, last, step, notes, names: _, seeds: _, values: _, lead_at, before, in_seed: _, result: _ } = self;
     let name = super::names::split(&full).1.to_string();
     let mut others = types.params.into_iter();
     for (i, u) in p.params.iter_mut().enumerate() {
@@ -868,7 +843,6 @@ impl<'a> Read<'a> {
         pipe = fill(&pipe, &p.params);
     }
     check_tuple(&types.result)?;
-    let tuple = Some(types.result.clone()).filter(|t| t.positions().is_some() || matches!(t, Ty::Fn(..))).filter(|_| !expr);
     let mut params = std::mem::take(&mut p.params);
     if last.is_some() {
         params.pop();
@@ -892,7 +866,7 @@ impl<'a> Read<'a> {
         _ => (last, pipe),
     };
     let before = before.map(|d| (d.wheres.clone(), sig_of(&d)));
-    Ok(Definition { name, module, kind, params, pipe, flat, last, step, expr, implicit, gives: tuple, in_ty, result, out: types.out, notes, written, wheres, obs: types.obs, before })
+    Ok(Definition { name, module, kind, params, pipe, last, step, expr, implicit, in_ty, result, out: types.out, notes, written, wheres, obs: types.obs, before })
     }
 }
 

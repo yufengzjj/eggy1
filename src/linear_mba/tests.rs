@@ -1,7 +1,7 @@
 use super::*;
 use crate::eval::{NumType, eval, parse};
 use std::collections::HashMap;
-use crate::lang::rep::RepRef;
+use crate::lang::RepRef;
 
 /// `f` in a run of the default passes, given the functions `rewrite` and `simba_steps` of
 /// `mba.pipe` as a pass is given them.
@@ -335,16 +335,13 @@ fn memoized_rewrites_do_not_depend_on_earlier_settings() {
                 let depth = 2 + (r.next() % 3) as u32;
                 let t = random_term_in(&mut r, depth, &VARS[..4]);
                 let shared = Ctx::new(w);
-                let narrow = crate::lang::vars::in_scope(|| {
-                    crate::lang::vars::bind(crate::lang::vars::position("mba.semi_leaves").unwrap(), crate::lang::Value::Word(2));
-                    crate::lang::vars::bind(crate::lang::vars::position("mba.relate_leaves").unwrap(), crate::lang::Value::Word(2));
+                let two = [("semi_leaves", 2), ("relate_leaves", 2)];
+                let narrow = crate::passes::with_vars(&two, || {
                     (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key()))
                 });
                 crate::passes::with_vars(&[("use_clustered", 0), ("use_wide_blocks", 0)], || (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key())));
-                crate::lang::vars::in_scope(|| {
-                    crate::lang::vars::bind(crate::lang::vars::position("mba.rewrites").unwrap(), crate::lang::rep::Rep::into_value(crate::counter::Counter::new(2)));
-                    rw.term(&t, &shared)
-                });
+                let budget = crate::lang::Rep::into_value(crate::counter::Counter::new(2));
+                crate::passes::with_value("rewrites", budget, || rw.term(&t, &shared));
                 let again = (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key()));
                 let fresh = Ctx::new(w);
                 let alone = (rw.term(&t, &fresh), relate(&t, &fresh, &lim, rw, &current_key()));
@@ -412,7 +409,6 @@ fn b_size(b: &B) -> usize {
 
 #[test]
 fn bool_expr_cache_keeps_decompose_values_apart() {
-    crate::passes::mba_names();
     // `((w ^ x) | (x & y)) & ~(y ^ z)` over variables 0..4, which `decompose` splits.
     let tt = (0..16usize).filter(|&p| ((p ^ p >> 1) | (p >> 1 & p >> 2)) & !(p >> 2 ^ p >> 3) & 1 == 1).fold(0u64, |t, p| t | 1 << p);
     let cost = |spec: &str| {
@@ -440,7 +436,6 @@ fn shapes_grow_past_a_smaller_max() {
 
 #[test]
 fn shape_candidates_follow_shapes_max_size() {
-    crate::passes::mba_names();
     // `(x ^ 0x5a) | (y & 0x33)` over 8 bits, a bitwise expression with constants of size 7.
     let (x, y) = (T::Var("x".into()), T::Var("y".into()));
     let t = T::Op(Op::Or, vec![T::Op(Op::Xor, vec![x.clone(), T::Num(0x5a)]), T::Op(Op::And, vec![y.clone(), T::Num(0x33)])]);
@@ -491,8 +486,10 @@ fn bool_expr_matches_table() {
 /// The main candidate of the pre-pass of the default passes on the egglog term `egg` in `u8`.
 fn prepass_u8(egg: &str) -> String {
     crate::install();
-    let code = format!("(import \"mba\")\nmba.num_type = \"u8\"\n(parse num_type {}) | (prepass prepass_steps)", crate::lang::lexer::quoted(egg));
-    match crate::lang::run::value(&code) {
+    let egg = crate::lang::quoted(egg);
+    let head = "(import \"mba\")\nmba.num_type = \"u8\"\n";
+    let code = format!("{head}(parse num_type {egg}) | (prepass prepass_steps)");
+    match crate::lang::run(&code, &crate::lang::Options::default()).map(|o| o.value) {
         Ok(Some(crate::lang::Value::Seq(g))) => crate::cand::Cand::from_ref(&g[0]).term().to_string(),
         r => panic!("{code}: {}", r.err().map(|e| e.to_string()).unwrap_or_default()),
     }

@@ -15,6 +15,7 @@ use std::sync::{Arc, LazyLock};
 /// The declarations of the module `module` in its source `text`, in order: the items
 /// `(extern [@ATTR ...] (NAME PARAM:TYPE ... LAST:TYPE) RESULT)`, each after a comment line
 /// that describes it; the other items are read with the module's definitions.
+#[cfg(test)]
 pub fn parse(text: &str, module: &str) -> Result<Vec<Sig>, String> {
     sigs_of(&super::registry::Items::of(text)?.externs, module)
 }
@@ -216,24 +217,49 @@ pub(crate) enum Impl {
 
 /// The Rust code of a built-in: the call and its last parameter to the result.
 #[derive(Clone)]
-pub(crate) struct NativeFn {
+pub struct NativeFn {
     run: Arc<dyn Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync>,
     typed: Option<Arc<Typed>>,
 }
 
 impl NativeFn {
+    /// The code `f`, given the call and the value of the declared last parameter's type
+    /// (`Value::Nothing` without one), giving a value of the declared result type.
+    pub fn new(
+        f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
+    ) -> NativeFn {
+        NativeFn { run: Arc::new(f), typed: None }
+    }
+
+    /// `new` for code that takes the value of its last parameter owned.
+    pub fn owned(
+        f: impl Fn(&Call, Value) -> Result<Value, Error> + Send + Sync + 'static,
+    ) -> NativeFn {
+        NativeFn::new(move |c, last| f(c, last.value()))
+    }
+
+    /// `new` for the plain Rust function `typed` that `f` runs.
+    pub(crate) fn with_typed(
+        f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
+        typed: Typed,
+    ) -> NativeFn {
+        NativeFn { run: Arc::new(f), typed: Some(Arc::new(typed)) }
+    }
+
+    /// Runs the code on the call `c` and the value of its last parameter.
     #[inline]
-    pub(crate) fn call(&self, c: &Call, last: Last) -> Result<Value, Error> {
+    pub fn call(&self, c: &Call, last: Last) -> Result<Value, Error> {
         (self.run)(c, last)
     }
 
-    /// The plain Rust function it runs, where it was made from one (`Impl::of`).
-    pub(crate) fn typed(&self) -> Option<&Typed> {
+    /// The plain Rust function it runs, where it was made from one (`NativeFn::of`), for code
+    /// that calls it without making values.
+    pub fn typed(&self) -> Option<&Typed> {
         self.typed.as_deref()
     }
 }
 
-/// The plain Rust function a built-in runs (`Impl::of`), for code that calls it without
+/// The plain Rust function a built-in runs (`NativeFn::of`), for code that calls it without
 /// making its arguments and result values.
 pub struct Typed {
     /// The function, of the type `path` names.
@@ -251,15 +277,7 @@ impl Impl {
     pub(crate) fn native(
         f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
     ) -> Impl {
-        Impl::Native(NativeFn { run: Arc::new(f), typed: None })
-    }
-
-    /// `native` for the plain Rust function `typed` that `f` runs.
-    pub(crate) fn typed(
-        f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
-        typed: Typed,
-    ) -> Impl {
-        Impl::Native(NativeFn { run: Arc::new(f), typed: Some(Arc::new(typed)) })
+        Impl::Native(NativeFn::new(f))
     }
 
     /// `native` for a method of a language trait that is not structural (`Unstructural`).
@@ -273,7 +291,7 @@ impl Impl {
     pub(crate) fn owned(
         f: impl Fn(&Call, Value) -> Result<Value, Error> + Send + Sync + 'static,
     ) -> Impl {
-        Impl::native(move |c, last| f(c, last.value()))
+        Impl::Native(NativeFn::owned(f))
     }
 }
 
@@ -300,7 +318,8 @@ pub struct Builtin {
 }
 
 impl Builtin {
-    /// The plain Rust function it runs, where it was made from one (`Impl::of`).
+    /// The plain Rust function it runs, where it was made from one (`NativeFn::of`), for code
+    /// that calls it without making values.
     pub fn typed(&self) -> Option<&Typed> {
         match &self.imp {
             Impl::Native(f) => f.typed(),
@@ -309,13 +328,13 @@ impl Builtin {
     }
 
     /// The name as the parse under way writes it (`names::shown`).
-    pub fn shown(&self) -> String {
+    pub(crate) fn shown(&self) -> String {
         super::names::shown(self.module, self.name)
     }
 
     /// The position of the last parameter written in the arguments `args`; `None` where it is
     /// left to the previous step's output.
-    pub fn last_at(&self, args: &[Pipe]) -> Option<usize> {
+    pub(crate) fn last_at(&self, args: &[Pipe]) -> Option<usize> {
         self.last_at.filter(|n| args.len() > *n)
     }
 

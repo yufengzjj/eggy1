@@ -20,12 +20,13 @@ fn op(o: &str, args: Vec<Pipe>) -> Pipe {
 /// `s` parsed with the names `mba.pipe` defines (`rewrite`, `prepass_steps`, ...), as a
 /// pipeline on one term, where a function of a term reads it.
 fn parse(s: &str) -> Result<Pipe, String> {
-    parse_on(s, &crate::passes::DEFAULT.1, &mut Vec::new(), crate::lang::types::Ty::parse("term").unwrap())
+    let term = crate::lang::types::Ty::parse("term").unwrap();
+    parse_on(s, &crate::lang_tests::MBA_DEFS, &mut Vec::new(), term)
 }
 
 #[test]
 fn defaults_read_back() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let d = Passes::default();
     for (name, p) in [("pipeline", &d.pipeline()), ("prepass", &d.prepass()), ("polish", &d.polish()), ("rewrite", &d.rewrite()), ("simba", &d.simba())] {
         for s in [show(p), pretty(p)] {
@@ -36,7 +37,7 @@ fn defaults_read_back() {
 
 #[test]
 fn number_pipelines_and_explicit_values() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let cond = |s: &str| match parse(&format!("(if {s} id id)")).unwrap() {
         Pipe::App(_, args) => args[0].clone(),
         p => panic!("{p:?}"),
@@ -57,7 +58,7 @@ fn number_pipelines_and_explicit_values() {
 
 #[test]
 fn forms_and_conditions() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
     same("(lowbits lowbits_lims) | rewrite | (tfunc tfunc_lims)", "((lowbits lowbits_lims) | rewrite | (tfunc tfunc_lims))");
     same("(if (else 0 (mixed main)) rewrite (union id))", "(if (else 0 (mixed main)) rewrite (union id))");
@@ -107,7 +108,7 @@ fn forms_and_conditions() {
 
 #[test]
 fn numbers_and_hyphens() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let p = parse("id | split_runs = size-mul").unwrap();
     let Pipe::Seq(steps) = &p else { panic!() };
     assert_eq!(steps[1], Pipe::assign(var_index("split_runs").unwrap(), op("-", vec![Pipe::app("size", vec![]), Pipe::app("mul", vec![])])));
@@ -122,7 +123,7 @@ fn numbers_and_hyphens() {
 
 #[test]
 fn assignments() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
     let at = |n: &str| var_index(n).unwrap();
     let assign = |n: &str, v: Pipe| Pipe::assign(at(n), v);
@@ -160,7 +161,7 @@ fn assignments() {
 
 #[test]
 fn every_builtin_parses_to_its_application() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     for s in all().iter().filter(|s| !s.result.is_text() && super::builtins::takes_terms(s) && s.module != "table") {
         let call = sample(s);
         let p = match s.result.is_num() {
@@ -185,7 +186,7 @@ fn every_builtin_parses_to_its_application() {
 
 #[test]
 fn calls_follow_signatures() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
     let id = || Pipe::app("id", vec![]);
     let global = |n: &str| Pipe::global(var_index(n).unwrap());
@@ -209,7 +210,7 @@ fn calls_follow_signatures() {
 
 #[test]
 fn a_slash_between_names_divides() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
     same("split_runs = split_runs/2 | rewrite", "split_runs = split_runs / 2 | rewrite");
     same("(if (size/2 > vars/3) id id)", "(if (size / 2 > vars / 3) id id)");
@@ -218,7 +219,7 @@ fn a_slash_between_names_divides() {
 
 #[test]
 fn list_assignments() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let bind = |n: &str, p: &str| Pipe::Bind(Slot::Local(n.into(), Holds::Value), Arc::new(parse(p).unwrap()), Default::default());
     assert_eq!(parse("t = ((lowbits lowbits_lims) | unshift)").unwrap(), bind("t", "(lowbits lowbits_lims) | unshift"));
     assert_eq!(parse("t = rewrite | unshift").unwrap(), Pipe::Seq(vec![bind("t", "rewrite"), parse("unshift").unwrap()]));
@@ -239,7 +240,7 @@ fn list_assignments() {
 
 #[test]
 fn nested_assignments_parse_once() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let (mut list, mut number) = ("rewrite".to_string(), "keep = 1".to_string());
     for i in 0..24 {
         list = format!("t{i} = ({list} | unshift)");
@@ -263,7 +264,7 @@ fn nested_assignments_parse_once() {
 
 #[test]
 fn operators_are_applications_of_builtins() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let p = parse("(filter (size + 1 > 2 && !mixed || vars == 3))").unwrap();
     let Pipe::App(_, f) = &p else { panic!("{p:?}") };
     let Some(("||", ors)) = op_of(&f[0]) else { panic!("{p:?}") };
@@ -279,7 +280,7 @@ fn operators_are_applications_of_builtins() {
 
 #[test]
 fn every_variable_binds_with_one_node() {
-    crate::passes::mba_names();
+    crate::lang_tests::mba_names();
     let p = parse("keep = 2 | n = (size * 2) | t = rewrite | f:term->num = (size <= n) | (filter f) | (repeat n t)").unwrap();
     let Pipe::Seq(steps) = &p else { panic!("{p:?}") };
     let slots: Vec<&Slot> = steps[..4].iter().map(|s| if let Pipe::Bind(x, _, _) = s { x } else { panic!("{s:?}") }).collect();

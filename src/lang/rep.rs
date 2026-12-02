@@ -1,10 +1,11 @@
 //! How the core holds values and how Rust code reads and makes them: the carriers, `Rep` for
 //! the Rust types of a carrier, and the adapters that make a plain Rust function a built-in
-//! (`Impl::of`, `Impl::of_env`), reading each argument as the type of its parameter.
+//! (`NativeFn::of`, `NativeFn::of_call`), reading each argument as the type of its parameter.
 
-use super::builtins::{Impl, Typed};
+use super::builtins::{NativeFn, Typed};
+use super::call::Call;
 use super::error::Error;
-use super::eval::{Env, Value};
+use super::eval::Value;
 use super::value::{Foreign, Obj};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -398,14 +399,14 @@ impl<T: Ret> Ret for Result<T, Error> {
 
 /// A Rust function that is a built-in without function parameters: its parameters in order,
 /// the last the declared last parameter. `M` is its signature, which tells the impls apart.
-pub(crate) trait Native<M> {
+pub trait Native<M> {
     /// The built-in, `path` the function's Rust path.
-    fn native(self, path: &'static str) -> Impl;
+    fn native(self, path: &'static str) -> NativeFn;
 }
 
-/// `Native` for a function that also reads the run it is called in, its first parameter.
-pub(crate) trait NativeEnv<M> {
-    fn native(self) -> Impl;
+/// `Native` for a function that also reads the call, its first parameter.
+pub trait NativeOfCall<M> {
+    fn native(self) -> NativeFn;
 }
 
 macro_rules! natives {
@@ -418,7 +419,7 @@ macro_rules! natives {
                 + Copy + Send + Sync + 'static,
         {
             #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
-            fn native(self, path: &'static str) -> Impl {
+            fn native(self, path: &'static str) -> NativeFn {
                 let typed = Typed {
                     f: Arc::new(self),
                     path,
@@ -426,7 +427,7 @@ macro_rules! natives {
                     params: vec![$($a::shape(),)* $($last::shape())?],
                     result: R::shape(),
                 };
-                Impl::typed(move |c, last| {
+                NativeFn::with_typed(move |c, last| {
                     let mut k = 0;
                     $(let $a = c.arg::<$a>(k);
                     k += 1;)*
@@ -436,19 +437,19 @@ macro_rules! natives {
         }
 
         impl<F, $($a: Arg + 'static,)* $($last: Arg + 'static,)? R: Ret + 'static>
-            NativeEnv<fn($($a,)* $($last)?) -> R> for F
+            NativeOfCall<fn($($a,)* $($last)?) -> R> for F
         where
-            F: for<'e, 'p> Fn(&'e Env<'p>, $($a,)* $($last)?) -> R
-                + for<'x, 'e, 'p> Fn(&'e Env<'p>, $($a::Of<'x>,)* $($last::Of<'x>)?) -> R
+            F: for<'e, 'p> Fn(&'e Call<'p>, $($a,)* $($last)?) -> R
+                + for<'x, 'e, 'p> Fn(&'e Call<'p>, $($a::Of<'x>,)* $($last::Of<'x>)?) -> R
                 + Send + Sync + 'static,
         {
             #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
-            fn native(self) -> Impl {
-                Impl::native(move |c, last| {
+            fn native(self) -> NativeFn {
+                NativeFn::new(move |c, last| {
                     let mut k = 0;
                     $(let $a = c.arg::<$a>(k);
                     k += 1;)*
-                    self(c.env(), $($a,)* $($last::arg(last.get()))?).ret()
+                    self(c, $($a,)* $($last::arg(last.get()))?).ret()
                 })
             }
         }
@@ -463,15 +464,15 @@ natives!(A B C; L);
 natives!(A B C D; L);
 natives!(A B C D E; L);
 
-impl Impl {
-    /// The built-in the Rust function `f` (`native!`) is: each argument read as its
+impl NativeFn {
+    /// The plain Rust function `f` (`native!`) as a built-in: each argument read as its
     /// parameter's type, the last from the value the call is given, the result made a value.
-    pub(crate) fn of<M>(f: super::registry::Named<impl Native<M>>) -> Impl {
+    pub fn of<M>(f: super::registry::Named<impl Native<M>>) -> NativeFn {
         f.f.native(f.path)
     }
 
-    /// `of` for a function that also reads the run it is called in.
-    pub(crate) fn of_env<M>(f: impl NativeEnv<M>) -> Impl {
+    /// `of` for a function that also reads the call, its first parameter.
+    pub fn of_call<M>(f: impl NativeOfCall<M>) -> NativeFn {
         f.native()
     }
 }

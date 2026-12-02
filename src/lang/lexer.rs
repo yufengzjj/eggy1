@@ -165,7 +165,7 @@ pub fn quoted(s: &str) -> String {
 }
 
 /// `s` up to a `#` that starts a comment, outside string literals.
-pub(crate) fn code_part(s: &str) -> &str {
+pub fn code_part(s: &str) -> &str {
     let (mut in_str, mut esc) = (false, false);
     for (i, c) in s.bytes().enumerate() {
         match c {
