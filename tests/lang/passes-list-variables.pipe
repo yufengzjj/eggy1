@@ -176,3 +176,15 @@
 (def (mba.prepass_steps g) g | (if (else 0 (mixed main)) (t = id) (t = id)) | t)
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+
+# ---
+# A function argument may not run, so bindings in both branches of `if` do not make the next one dead.
+(import "mba")
+(def (mba.prepass_steps g) g | (if (else 0 (mixed main)) (t = rewrite) (t = id)) | t = id | t)
+
+# ---
+# A value argument runs once, so a binding in it is compared with the one after.
+(import "mba")
+(def (mba.prepass_steps g) g | (print ((n = 1 | 3) + 1)) | n = 2 | (print n))
+
+# expect warning: prepass_steps: variable n is bound again before its value is read

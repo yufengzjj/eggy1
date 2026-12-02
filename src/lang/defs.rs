@@ -66,7 +66,7 @@ impl Def {
     /// The place of the function `name` of `module` kept in the program until its definition
     /// is read.
     pub fn placeholder(name: &str, module: &str) -> Def {
-        let body = Arc::new(Pipe::id());
+        let body = Arc::new(super::ast::input_of());
         let sig = Sig { name: name.into(), module: module.into(), params: Vec::new(), last: None, result: Ty::Nothing, pure: false, doc: String::new(), wheres: Vec::new() };
         Def { name: name.into(), module: module.into(), params: Vec::new(), body: body.clone(), pipeline: body, inline: false, flat: false, input: None, expr: false, out: super::ast::Feed::Whole, sig, slot: None, written: Vec::new(), open: false, wheres: Default::default(), method: false }
     }
@@ -532,8 +532,8 @@ pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
     let input = params.pop_if(|_| starts_from_last(item));
     let in_ty = input.as_ref().map_or_else(|| params.last().map_or(Ty::Nothing, |p| p.ty.clone()), |p| p.ty.clone());
     let result = if silent { Ty::Nothing } else { unknown() };
-    let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: Pipe::id(), flat: false, step: input.is_some(), input: input.map(|p| p.name), expr: false, implicit: None, gives: None, in_ty: if silent { Ty::Nothing } else { in_ty }, result, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone(), wheres: Default::default(), obs: Vec::new(), before: None };
-    Def { open: true, ..Def::of(&d, Arc::new(Pipe::id()), Some(slot)) }
+    let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: super::ast::input_of(), flat: false, step: input.is_some(), input: input.map(|p| p.name), expr: false, implicit: None, gives: None, in_ty: if silent { Ty::Nothing } else { in_ty }, result, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone(), wheres: Default::default(), obs: Vec::new(), before: None };
+    Def { open: true, ..Def::of(&d, Arc::new(super::ast::input_of()), Some(slot)) }
 }
 
 /// The definition item `s`, lexed as `toks` or here when `None`; the names of `defs` it uses
@@ -1012,7 +1012,7 @@ pub(crate) fn instance(def: &Def, own: &Arc<Pipe>, args: &[Pipe]) -> Result<Arc<
     if let Some(g) = &def.input {
         let n = fresh(g);
         s.owned.push((g.clone(), n.clone()));
-        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(Pipe::id()), Default::default()));
+        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(super::ast::input_of()), Default::default()));
     }
     for (i, p) in def.params.iter().enumerate().take(args.len()).filter(|(_, p)| !matches!(p.ty, Ty::Fn(..))) {
         let n = fresh(&p.name);

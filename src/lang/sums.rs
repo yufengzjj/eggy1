@@ -535,10 +535,10 @@ impl<'a> super::elab::Elab<'a> {
                         slots.push(Slot::Local(n.to_string(), Holds::Value));
                         renamed.push((n.to_string(), apart(n)));
                     }
-                    steps.push(Pipe::Unpack(slots.into(), Arc::new(Pipe::id())));
+                    steps.push(Pipe::Unpack(slots.into(), Arc::new(super::ast::input_of())));
                 }
                 ([v], false) => {
-                    steps.push(self.bind(v, Pipe::id())?);
+                    steps.push(self.bind(v, super::ast::input_of())?);
                     renamed.push((v.to_string(), apart(v)));
                 }
                 _ => unreachable!("one name or a tuple"),

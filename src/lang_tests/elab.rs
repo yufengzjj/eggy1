@@ -47,7 +47,7 @@ fn number_pipelines_and_explicit_inputs() {
     assert_eq!((&steps[..3], three), (&[Pipe::app("unshift", vec![]), main.clone(), Pipe::app("size", vec![])][..], &Pipe::Lit(Lit::Word(3))), "a pipeline that ends in a number is a sequence");
     let Pipe::Seq(main_g) = parse("g = id | (main g)").unwrap() else { panic!() };
     let main_g = &main_g[1];
-    assert_eq!(parse("g = id | (if (same main (main g)) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Value), Arc::new(Pipe::id()), Default::default()), Pipe::app("if", vec![Pipe::app("same", vec![main.clone(), main_g.clone()]), Pipe::id(), Pipe::id()])]), "the written last parameter follows the other arguments");
+    assert_eq!(parse("g = id | (if (same main (main g)) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Value), Arc::new(Pipe::app("id", vec![])), Default::default()), Pipe::app("if", vec![Pipe::app("same", vec![main.clone(), main_g.clone()]), Pipe::app("id", vec![]), Pipe::app("id", vec![])])]), "the written last parameter follows the other arguments");
     assert_eq!(cond("(mixed (unshift))"), Pipe::app("mixed", vec![Pipe::app("unshift", vec![])]));
     assert_eq!(parse("(filter (same main))").unwrap(), Pipe::app("filter", vec![Pipe::app("same", vec![main])]), "main alone where a value is wanted is main of the previous step's output");
     for s in ["(if (((lowbits lowbits_lims) | main | size | (else 0)) > 3) id id)", "g = id | (if (else 0 (mixed (main g))) id id)", "g = id | (if ((else 0 ((main g) | mixed)) + (minimal minimal_lims g) + (else 0 (size (list.index 1 g)))) id id)", "(if (rewrite | (minimal minimal_lims)) id id)", "g = id | (if (same (main g) main) id id)", "(if (else 0 (size main)) id id)", "main | (prepass id)"] {
@@ -191,7 +191,7 @@ fn every_builtin_parses_to_its_application() {
 fn calls_follow_signatures() {
     crate::passes::mba_names();
     let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
-    let id = Pipe::id;
+    let id = || Pipe::app("id", vec![]);
     let global = |n: &str| Pipe::global(var_index(n).unwrap());
     assert_eq!(parse("(egglog \"later\" 1 match_limit ban_length 0)").unwrap(), Pipe::app("egglog", vec![Pipe::Lit(Lit::Str("later".into())), Pipe::Lit(Lit::Word(1)), global("match_limit"), global("ban_length"), Pipe::Lit(Lit::Word(0))]));
     same("(repeat 3 (lowbits lowbits_lims) | rewrite)", "(repeat 3 (lowbits lowbits_lims)) | rewrite");

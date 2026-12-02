@@ -602,6 +602,7 @@ impl Fun {
 
 impl Pipe {
     /// The built-in function `name` applied to `args`; `name` must be declared.
+    #[cfg(test)]
     pub fn app(name: &str, args: Vec<Pipe>) -> Pipe {
         let b = super::builtins::builtin(name).unwrap_or_else(|| panic!("no built-in {name}"));
         Pipe::App(Fun::Builtin(b), args.into())
@@ -618,16 +619,6 @@ impl Pipe {
             Pipe::App(f, args) => Pipe::App(f.clone(), Args::from(&args[..])),
             p => p.clone(),
         }
-    }
-
-    /// The step `id`.
-    pub fn id() -> Pipe {
-        Pipe::app("id", Vec::new())
-    }
-
-    /// Whether this is the step `id`.
-    pub fn is_id(&self) -> bool {
-        matches!(self, Pipe::App(Fun::Builtin(b), _) if b.name == "id")
     }
 
     /// The `Def` this calls, and the arguments.

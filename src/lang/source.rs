@@ -125,7 +125,7 @@ impl Compiled {
         let inline = d.kind == DefKind::Inline;
         let name = full(&d.module, &d.name);
         let earlier = defs.get_full(&name).filter(|n| n.run).and_then(|n| n.def.clone());
-        let pipe = std::mem::replace(&mut d.pipe, Pipe::id());
+        let pipe = std::mem::replace(&mut d.pipe, super::ast::input_of());
         let body = std::sync::Arc::new(pipe);
         let slot = earlier.as_ref().and_then(|e| e.slot).or_else(|| lets.reserve(&name));
         let def = std::sync::Arc::new(Def::of(&d, body, Some(slot.unwrap_or(self.defs.len()))));
@@ -196,7 +196,7 @@ impl Compiled {
         for ((k, ..), (r, t)) in read.iter().zip(reads.into_iter().zip(types)) {
             definitions.push(r.finish(t, &mut used).map_err(|e| (*k, e))?);
         }
-        let real: Vec<_> = definitions.iter().zip(&slots).map(|(d, slot)| std::sync::Arc::new(Def::of(d, std::sync::Arc::new(Pipe::id()), Some(*slot)))).collect();
+        let real: Vec<_> = definitions.iter().zip(&slots).map(|(d, slot)| std::sync::Arc::new(Def::of(d, std::sync::Arc::new(super::ast::input_of()), Some(*slot)))).collect();
         let mut inlines = Vec::with_capacity(inline.len());
         for (k, name) in &inline {
             let named = defs.get_full(name).expect("an @inline function read");
