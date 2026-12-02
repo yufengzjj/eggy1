@@ -6,7 +6,7 @@
 use super::ast::{Apply, Args, Cell, Choice, Feed, Fun, Head, Holds, Lit, On, Pipe, Slot, show_expr};
 use super::builtins::Builtin;
 use super::defs::Call;
-use super::infer::{ALL, At, Fault, Form, Infer, Inst, Own, Rule, Take, TupleUse, UNWRAPPED, only};
+use super::infer::{ALL, At, Fault, Form, Infer, Inst, Own, Rule, Take, TupleUse, only};
 use super::types::{Rep, Sig, Spelling, Ty};
 
 /// The function a call calls, for the messages of its junctions.
@@ -1341,14 +1341,15 @@ fn position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty, input: &Ty) -> Result<T
 }
 
 /// Checks the position `q` of a tuple that holds a function of type `t`: a step on the value
-/// it is given where `t` takes one value and gives no function, else a function value.
+/// it is given where `t` takes one value and gives no function, else a function value. Its
+/// result is of the type `t` gives, as it is: a tuple records no conversion of it.
 fn fn_position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty) -> Result<(), String> {
     let t = &cx.zonk(t);
     let takes = format!("a position of the tuple takes {t}");
     match t {
         Ty::Fn(a, r) if t.reads_input() => {
             let gives = step(cx, q, a)?;
-            cx.junction(Rule::Arg, &gives, r, r, At::Nowhere, UNWRAPPED, None, move |cx, f, g, w| Some(match f {
+            cx.junction(Rule::Arg, &gives, r, r, At::Nowhere, only(&[Feed::Whole]), None, move |cx, f, g, w| Some(match f {
                 Fault::Default => opt_needed(cx, &super::ast::stage(q), g),
                 _ => format!("{takes}; {} gives {}{}", super::ast::stage(q), cx.zonk(g), not_what(cx, w)),
             }))?;
@@ -1402,6 +1403,11 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
                 if !fits {
                     return Err(format!("parameter {} is used as {} and as {t}", cx.names[i], cx.zonk(&have)));
                 }
+                return Ok(());
+            }
+            let g = step(cx, a, &Ty::Nothing)?;
+            if !cx.fn_runs_as(&g, t) {
+                return Err(format!("{}; {} is {}", owner.show(cx), super::ast::stage(a), cx.zonk(&g)));
             }
             return Ok(());
         }

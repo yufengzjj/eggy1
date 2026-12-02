@@ -431,7 +431,7 @@ impl Uses {
                 e => self.arg(|u| u.walk(e)),
             }),
             "scope" => self.arg(|u| u.walk(&args[0])),
-            "tag" | "origin" => self.arg(|u| u.walk(&args[1])),
+            "origin" => self.arg(|u| u.walk(&args[1])),
             "regions" => {
                 self.repeated(&args[0]);
                 self.repeated(&args[1]);

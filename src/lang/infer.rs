@@ -158,9 +158,6 @@ pub(crate) enum Fault {
 /// The feeds a place takes, as a mask of `Feed` bits.
 pub(crate) const ALL: u16 = u16::MAX;
 
-/// The feeds that make no value the pure of a declared sum, for a place that records no conversion.
-pub(crate) const UNWRAPPED: u16 = only(&[Feed::Whole, Feed::Map, Feed::MapSome, Feed::Concat, Feed::OptBind, Feed::OptMap, Feed::OptList, Feed::Single, Feed::SingleOpt]);
-
 pub(crate) const fn only(fs: &[Feed]) -> u16 {
     let mut m = 0;
     let mut i = 0;

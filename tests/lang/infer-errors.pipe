@@ -62,3 +62,26 @@
 (def (f p q) q | (best 1 p) | p | (lowbits lowbits_lims) | (filter p))
 
 # expect error: def (f p q): best takes p:[term]->[term]...; p gives num
+
+# ---
+# A function given where a function of a function is taken is checked against that type.
+(def (ap f:(term->num)->num) (f size))
+(ap size)
+
+# expect error: ap takes f:(term->num)->num; size is term->num
+
+# ---
+# The same through a parameter whose type its use gives.
+(def (ap f) (f size))
+(ap list.any)
+
+# expect error: ap takes f:(term->num)->[term]; any is (a->num)->[a]->num
+
+# ---
+# A function of the right type is taken.
+(def (ap f:(term->num)->num) (f size))
+(def (seven h:term->num) 7)
+(ap seven)
+
+# expect warning: def (seven h): parameter h is never used in the body
+# expect value: 7

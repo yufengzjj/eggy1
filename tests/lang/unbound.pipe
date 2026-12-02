@@ -3,3 +3,11 @@
 (size (main nothing_here))
 
 # expect error: the program reads variable nothing_here where it may be unbound: bind it (nothing_here = ...) before the read, not in an argument of a call
+
+# ---
+# The pipeline argument of tag, after its value parameters, is checked like any other.
+(import @qualified "mba")
+(def (f g:[term]) g | (pipe.if 0 (r = id) id) | (mba.tag "x" 1 (r | id)))
+(parse "u8" "x") | f
+
+# expect error: f reads variable r where it may be unbound: bind it (r = ...) before the read, not in an argument of a call
