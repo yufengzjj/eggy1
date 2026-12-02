@@ -9,6 +9,8 @@
 (def (NAME PARAM ...))                         # 没有函数体：没有结果的函数
 (def (NAME PARAM ... g) g | BODY)              # 最后一个参数 g：少写时由上一步的输出填入
 (def @inline (NAME PARAM ...) BODY)            # 不开运行，在调用处的运行里执行（第 4 节）
+(def @junction (NAME step x) BODY)             # 接点定义：下一步 step 和流过来的值 x（第 10 节）
+(def @convert (NAME x) BODY)                   # 转换定义：把 x 转成另一种类型（第 10 节）
 pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME g) g | P)，NAME 见《[化简库的内置函数](../lang-lib/builtins.md)》 第 1 节
 ```
 
@@ -224,3 +226,24 @@ prepass=(f rewrite) | t = id | u = (twice (relate relate_lims memo_key rewrite) 
 (def @inline (k p g:[term]) g | p | (union id g))
 prepass=t = rewrite | (if ((else 0 (size (main t))) < size_after) (k rewrite t) id) | (filter (h ((lowbits lowbits_lims) | unshift)))
 ```
+
+## 10. `@junction` 和 `@convert`
+
+`@junction` 定义一个**接点**：拿着下一步（一个函数参数）和流过来的值，给出这一步的结果；`@convert` 定义一个**转换**：把一个值转成另一种类型。两者都是 `@inline` 的 `def`（第 4 节），多带一个角色：
+
+```
+(def @junction (apply step x) (step x))                  # @junction (apply step:a->b x:a) b
+(def @junction (each step l) (list.flat_map step l))     # @junction (each step:a->[b] l:[a]) [b]
+(def @junction (when step o) (case (some v) (opt.some (step v)) none none o))   # @junction (when step:a->b o:a?) b?
+(def (fold f st es) s = st | (case (some e) (f s e) none s (list.index 0 es)))
+(def @junction (machine step t) (st, es) = t | (fold step st es))               # @junction (machine step:a->b->a t:(a, [b])) a
+(def @convert (wrap x) (opt.some x))                     # @convert (wrap x:a) a?
+```
+
+**现在只读入、推出签名、检查重叠，还不用**：步与步之间仍照《[求值](evaluation.md)》 第 3 节的规则相接；在接点处按这些定义选（最具体的那个、每个填入的参数至多一个转换）以后再做。按名字直接调用时，它是一个普通的 `@inline` 调用（`(apply inc 4)` 是 5）。
+
+- **写法**：`@junction` 和 `@convert` 本身就是 `@inline`，不再写 `@inline`（`def @junction: a @junction def is @inline already; write @junction alone, without @inline`），两个也不同时写（`a def is @junction or @convert, not both`）。`@junction` 恰好两个参数，先是下一步、后是流过来的值；`@convert` 恰好一个参数；个数不对报 `a @junction def takes two parameters, the step, a function, and then the value that flows to it: (NAME step x)`、`a @convert def takes one parameter, the value it converts: (NAME x)`。都要有函数体（`a @junction def has a body, the value it gives`）。之后再定义同一个名字要带同样的属性（第 6 节，`j is already defined as a function @junction; ...`）。
+- **签名**：头里不写类型变量（程序写不出），签名由函数体推出并泛化，同不带 `@inline` 的 `def`（第 2、5 节）：函数体照"一次运行的函数体"检查一次，推出的签名是定义的签名，所以这两种 `@inline` 定义有签名，普通的 `@inline` 仍然没有。函数体里的调用要实现时，签名带上约束（`(def @convert (self_eq x) x == x)` 是 `@convert (self_eq x:a) num where a: eq`）。`@junction` 的第一个参数必须推出函数类型（`its first parameter n is the step, a function; here a`），它的参数个数就是这个接点给下一步填的参数个数。`--show-passes`、`--show-builtins` 在注释里写出属性和推出的签名（`# @junction (apply step:a->b x:a) b`），定义照写的样子写出。
+- **函数体里没有数据流动**：`|` 只分开各步，前一步给出的值不交给后一步；函数体里用写出参数的调用（`(step x)`、`(list.map step l)`）、`(a, b) = t`、右边写出的赋值、写出被拆值的 `case`。一步给出值以后，后面的步里有调用会由上一步的输出填参数时报错：`(def @junction (j step x) x | step)` 报 `step would take the previous step's output: a @junction or @convert body has no data flow, its | only separates steps; write every argument`，`o | (case (some v) (step v) none none)`、`(step x) | id * 2` 也一样。这条只查函数体的各步，不查括号里的管线和 `case` 的分支。
+- **不能递归**（同 `@inline`）：`j is @junction, a macro put in place where it is written, so it cannot call itself: it can call a def that does`；要循环就调用普通的递归 `def`（上面的 `fold`）。
+- **重叠**：读完整个程序（包括导入的所有模块，不看打开了哪些）后，同一种角色的定义两两比较，按它们匹配的类型：`@junction` 是（流过来的值，下一步）的类型，`@convert` 是（转换前，转换后）的类型。一个定义**比另一个具体**，是它的类型是另一个的特例（单向匹配：另一个的类型变量换掉就得到它的）。两个定义的类型能合一时，合一的结果（两者的交）要被盖住：其中一个比另一个具体（`each` 的下一步给列表，比 `map` 的 `step:a->b` 具体），或者有第三个定义的类型正好是这个交。否则报 `@junction left and right both take a step (num, text)->a on (num, text), and neither is more specific: define a @junction for that`（`@convert` 写 `both convert num to (num, num)`）。类型一样（只差类型变量的名字）的两个定义报 `@junction apply and call both take a step a->b on a; keep one`。后面的定义替换同名的前一个，只比较最后的那个。这个检查只看定义之间；因为步的签名是多态的、在接点处才分不出的（`apply` 和 `map` 不重叠，`id` 却两个都匹配），以后在接点处报。
