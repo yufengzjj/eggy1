@@ -12,6 +12,8 @@ eggy1 --show-builtins
 @inline (opt.else d x)
 
 # --- module list (the language, which every program opens)
+# Lists of values of a, the first first, repeats kept; [a] is written for (array a) and printed so.
+(foreign @brackets (array a) seq)
 # The elements c holds for, each taken alone.
 (extern @pure (list.filter c:a->num l:[a]) [a])
 # 1 when c holds for some element alone.

@@ -269,7 +269,7 @@ impl<'a> Elab<'a> {
     /// text that names nothing else, or a global variable that holds no number.
     pub(crate) fn list_value(&self, n: &str) -> bool {
         match self.param(n) {
-            Some(i) => self.params[i].ty.as_ref().is_some_and(|t| matches!(t, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_))),
+            Some(i) => self.params[i].ty.as_ref().is_some_and(|t| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_))),
             None => self.values.iter().any(|v| v == n) && !self.defs.contains_key(n) && !known_name(n) && resolve(n).is_none() || var_index(n).is_some(),
         }
     }
@@ -573,7 +573,7 @@ impl<'a> Elab<'a> {
     /// one term, `[term]` where it reads more, `None` where it reads none.
     pub(crate) fn input_ty(&self, e: &Pipe) -> Option<Ty> {
         let join = |a: Option<Ty>, b: Option<Ty>| match (a, b) {
-            (Some(t @ Ty::List(_)), _) | (_, Some(t @ Ty::List(_))) => Some(t),
+            (Some(t), _) | (_, Some(t)) if t.is_list() => Some(t),
             (a, b) => a.or(b),
         };
         let input = |t: &Ty| match t {
@@ -1112,7 +1112,7 @@ impl<'a> Elab<'a> {
             && !self.params[i].ty.as_ref().is_some_and(|t| matches!(t, Ty::Fn(..)))
         {
             match want {
-                Ty::List(_) if want.has_vars() => self.use_param(n, some_list())?,
+                t if t.is_list() && want.has_vars() => self.use_param(n, some_list())?,
                 _ if want.has_vars() => self.count_param(n),
                 _ => self.use_param(n, want.clone())?,
             }
@@ -1263,7 +1263,7 @@ impl<'a> Elab<'a> {
                 && c.at_close()
                 && p.rep == Rep::One
                 && match &p.ty {
-                    Ty::List(_) => lists,
+                    t if t.is_list() => lists,
                     _ => true,
                 }
             {
@@ -1350,7 +1350,7 @@ impl<'a> Elab<'a> {
         if k != Choice::VALUE
             && ty.is_pipe()
             && let Some(n) = x.name()
-            && let Some(i) = self.param(n).filter(|i| !self.params[*i].ty.as_ref().is_some_and(|t| matches!(t, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_))))
+            && let Some(i) = self.param(n).filter(|i| !self.params[*i].ty.as_ref().is_some_and(|t| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_))))
         {
             self.step_param(n)?;
             return Ok(param_var(i, n.into()));
@@ -1607,8 +1607,8 @@ impl<'a> Elab<'a> {
 /// no type variable; `None` for anything else.
 pub(crate) fn written_ty(p: &Pipe) -> Option<Ty> {
     match p {
-        Pipe::Lit(Lit::Word(_)) => super::types::Literal::Integers.ty().cloned(),
-        Pipe::Lit(Lit::Str(_)) => super::types::Literal::Strings.ty().cloned(),
+        Pipe::Lit(Lit::Word(_)) => super::types::Spelling::Integers.ty().cloned(),
+        Pipe::Lit(Lit::Str(_)) => super::types::Spelling::Strings.ty().cloned(),
         Pipe::App(Fun::Builtin(b), _) if b.sig.is_op() && !b.sig.result.has_vars() => Some(b.sig.result.clone()),
         _ => None,
     }

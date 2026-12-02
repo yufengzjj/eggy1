@@ -854,7 +854,7 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
         p @ Pipe::Seq(_) if let Some(s) = input_written(p) => (s, 7),
         Pipe::Seq(ps) => match &ps[..] {
             [g, f] if let Some(r) = value_name(g)
-                && (matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.last.as_ref().is_some_and(|i| i.ty.is_list() || i.ty.is_element())) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(..))))) =>
+                && (matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.last.as_ref().is_some_and(|i| i.ty.is_value())) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(..))))) =>
             {
                 let s = show_expr(f, 7);
                 let inner = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or(&s);
@@ -951,7 +951,7 @@ fn show_fixed(a: &Pipe) -> String {
 fn show_call_arg(a: &Pipe, p: &Param) -> String {
     match (&p.ty, a) {
         (_, Pipe::Name(n)) => n.clone(),
-        (Ty::List(_), a) if let Some(n) = value_name(a) => n,
+        (t, a) if t.is_list() && let Some(n) = value_name(a) => n,
         (t, a) if t.is_step() => arg_stage(a),
         (_, a) => show_arg(a),
     }
@@ -1106,9 +1106,9 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
 }
 
 /// Whether an argument for a parameter of type `t` is written on a line of its own where a call
-/// is spread over several: a function that gives no value of a foreign type.
+/// is spread over several: a function that gives a list or no value of a foreign type.
 fn nests(t: &Ty) -> bool {
-    matches!(t, Ty::Fn(_, r) if !matches!(**r, Ty::Foreign(..)))
+    matches!(t, Ty::Fn(_, r) if r.is_list() || !matches!(**r, Ty::Foreign(..)))
 }
 
 /// A stage of a sequence: a nested sequence in parentheses.

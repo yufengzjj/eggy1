@@ -512,7 +512,7 @@ pub(crate) fn starts_from_last(item: &DefItem) -> bool {
     let h = &item.head;
     let Some(body) = &item.body else { return false };
     let first = &body.stages[0].items[..];
-    let lead = matches!(first, [x] if matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(m), Some(g), Some(t)) if m == g && t.as_ref().is_none_or(|t| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::List(_)))));
+    let lead = matches!(first, [x] if matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(m), Some(g), Some(t)) if m == g && t.as_ref().is_none_or(|t| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_)))));
     let starts = matches!(first, [x, ..] if match &x.node {
         Node::Num(_) | Node::Str(_) | Node::Tuple(_) | Node::Op(..) | Node::Not(_) | Node::And(_) | Node::Or(_) => true,
         Node::Name(m) => h.params.iter().zip(&h.types).any(|(p, t)| p == m && t.as_ref().is_some_and(Ty::is_value)) || super::vars::var_index(m).is_some(),
@@ -641,7 +641,7 @@ fn same_up_to_vars(want: &Ty, got: &Ty, vars: &mut Vec<Option<u32>>) -> bool {
                 }
             }
         }
-        (Ty::List(a), Ty::List(b)) | (Ty::Returned(a), Ty::Returned(b)) => same_up_to_vars(a, b, vars),
+        (Ty::Returned(a), Ty::Returned(b)) => same_up_to_vars(a, b, vars),
         (Ty::Fn(a, b), Ty::Fn(c, d)) => same_up_to_vars(a, c, vars) && same_up_to_vars(b, d, vars),
         (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| same_up_to_vars(x, y, vars)),
         (Ty::Foreign(e, xs), Ty::Foreign(f, ys)) => e == f && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| same_up_to_vars(x, y, vars)),
@@ -761,7 +761,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         // An `@inline` body that is a value written out reads the input of its call only where
         // a call in it lacks its last parameter.
         let expr = indexed.is_none() && inline && single && p.value_step(x);
-        let lead = !expr && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && u.ty.as_ref().is_none_or(|t| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::List(_))));
+        let lead = !expr && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && u.ty.as_ref().is_none_or(|t| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_))));
         let (pipe, flat, lead) = match indexed {
             Some(e) => (e, false, None),
             _ if lead => {
@@ -797,7 +797,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         _ => None,
     };
     let implicit = match p.params.last().and_then(|u| u.ty.clone()) {
-        Some(t @ (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_))) if lead.is_some() => Some(t),
+        Some(t @ (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_))) if lead.is_some() && !t.is_list() => Some(t),
         _ => implicit.filter(|_| input.is_none()),
     };
     let step = !silent && (input.is_some() || inline && (!expr && tuple.is_none() && !starts || implicit.is_some()));
@@ -806,7 +806,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
     let notes: Vec<String> = p.params.iter().enumerate().filter(|(i, u)| !read_params.contains(i) && !read_names.contains(&u.name) && lead.as_ref() != Some(&u.name)).map(|(_, u)| format!("{what}: parameter {} is never used in the body", u.name)).collect();
     let names: Vec<String> = p.params.iter().map(|u| u.name.clone()).collect();
     let mut seeds: Vec<Option<Ty>> = p.params.iter().map(ParamUse::seed).collect();
-    let values: Vec<usize> = p.params.iter().enumerate().filter(|(_, u)| Some(&u.name) == lead.as_ref() || u.ty.as_ref().is_some_and(|t| t.is_list() || matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_)))).map(|(i, _)| i).collect();
+    let values: Vec<usize> = p.params.iter().enumerate().filter(|(_, u)| Some(&u.name) == lead.as_ref() || u.ty.as_ref().is_some_and(|t| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_)))).map(|(i, _)| i).collect();
     let lead_at = input.as_ref().map(|_| names.len() - 1);
     let before = defs.get_full(&full).filter(|_| redefines).and_then(|d| d.def.clone());
     // A definition again takes its input as the earlier one does.

@@ -609,7 +609,7 @@ fn matches(head: &Ty, ty: &Ty, got: &mut Vec<Option<Ty>>) -> bool {
                 true
             }
         },
-        (Ty::List(a), Ty::List(b)) | (Ty::Returned(a), Ty::Returned(b)) => matches(a, b, got),
+        (Ty::Returned(a), Ty::Returned(b)) => matches(a, b, got),
         (Ty::Fn(a, b), Ty::Fn(c, d)) => matches(a, c, got) && matches(b, d, got),
         (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| matches(x, y, got)),
         (Ty::Foreign(e, xs), Ty::Foreign(f, ys)) => e == f && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| matches(x, y, got)),
@@ -625,6 +625,7 @@ fn matches(head: &Ty, ty: &Ty, got: &mut Vec<Option<Ty>>) -> bool {
 fn pattern(t: &Ty) -> String {
     let letters = |n: usize| (0..n).map(|i| ((b'a' + i as u8) as char).to_string()).collect::<Vec<_>>().join(" ");
     match t {
+        t if t.is_list() => "[a]".into(),
         Ty::Foreign(e, ts) if !ts.is_empty() => format!("({} {})", e.name(), letters(ts.len())),
         Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {
             Some(h) if *h.0 == *super::sums::postfix().full => "a?".into(),
@@ -632,7 +633,6 @@ fn pattern(t: &Ty) -> String {
             Some(h) => format!("({} {})", super::sums::shown_alias(&h.0), letters(h.1.len())),
             None => t.to_string(),
         },
-        Ty::List(_) => "[a]".into(),
         t => t.to_string(),
     }
 }
@@ -892,7 +892,6 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
     let bad = || format!("the type of an impl is a type with distinct letters as its parameters, as in (opt a); found {head_text}");
     let distinct = |ts: &[Ty]| ts.len() == letters.len() && ts.iter().enumerate().all(|(i, t)| *t == Ty::Var(i as u32));
     let module = match &head {
-        Ty::List(e) if **e == Ty::Var(0) && letters.len() == 1 => String::new(),
         Ty::Foreign(e, ts) if distinct(ts) => e.ty().module.to_string(),
         Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {
             Some(h) if distinct(&h.1) => super::names::split(&h.0).0.to_string(),
@@ -901,8 +900,7 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
         _ => return Err(bad()),
     };
     if own != tr.module && own != module {
-        let of = if module.is_empty() { format!("{head_text} (the language)") } else { format!("{head_text} ({module})") };
-        return Err(format!("{shown} is written in module {own}; an impl is written in the module of {} ({}) or of {of}", tr.shown(), tr.module));
+        return Err(format!("{shown} is written in module {own}; an impl is written in the module of {} ({}) or of {head_text} ({module})", tr.shown(), tr.module));
     }
     if let Some(o) = super::names::with(|s| s.impls.iter().find(|i| i.tr == tr && super::flow::unifiable(&i.head, &head)).cloned()) {
         return Err(format!("{} {} is implemented in {} and in {own}: one impl for a type", tr.shown(), pattern(&head), o.module));

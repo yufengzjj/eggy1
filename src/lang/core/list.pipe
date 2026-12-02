@@ -1,5 +1,8 @@
-# The module list: the language's functions of lists, ordered sequences of values of one type
-# (docs/lang-lib/builtins.md). Every program opens it.
+# The module list: the language's lists, ordered sequences of values of one type, and their
+# functions (docs/lang-lib/builtins.md). Every program opens it.
+
+# Lists of values of a, the first first, repeats kept; [a] is written for (array a) and printed so.
+(foreign @brackets (array a) seq)
 
 # The elements c holds for, each taken alone.
 (extern @pure (filter c:a->num l:[a]) [a])

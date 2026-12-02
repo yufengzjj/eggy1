@@ -13,44 +13,60 @@ pub struct ForeignType {
     pub carrier: Carrier,
     pub module: &'static str,
     pub doc: String,
-    /// The literals it is the type of (`@integers`, `@strings`).
-    pub literal: Option<Literal>,
+    /// The spelling it has: the literals it is the type of (`@integers`, `@strings`), or `[X]`
+    /// (`@brackets`).
+    pub spelling: Option<Spelling>,
 }
 
-/// The literals a foreign type declares itself the type of: `@integers` (`3`, carried as
-/// `word`) or `@strings` (`"abc"`, carried as `str`).
+/// A spelling of the language a foreign type declares its own by an attribute: integer literals
+/// (`@integers`: `3`, carried as `word`), string literals (`@strings`: `"abc"`, carried as
+/// `str`) or `[X]` (`@brackets`: the type of one parameter carried as `seq`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Literal {
+pub enum Spelling {
     Integers,
     Strings,
+    Brackets,
 }
 
-impl Literal {
-    const ALL: [(Literal, &'static str, Carrier); 2] = [(Literal::Integers, "integers", Carrier::Word), (Literal::Strings, "strings", Carrier::Str)];
+impl Spelling {
+    const ALL: [(Spelling, &'static str, Carrier, usize); 3] = [
+        (Spelling::Integers, "integers", Carrier::Word, 0),
+        (Spelling::Strings, "strings", Carrier::Str, 0),
+        (Spelling::Brackets, "brackets", Carrier::Seq, 1),
+    ];
+
+    fn row(self) -> &'static (Spelling, &'static str, Carrier, usize) {
+        Spelling::ALL.iter().find(|r| r.0 == self).unwrap()
+    }
 
     pub fn name(self) -> &'static str {
-        Literal::ALL.iter().find(|(l, ..)| *l == self).unwrap().1
+        self.row().1
     }
 
     /// The carrier its values have.
     pub fn carrier(self) -> Carrier {
-        Literal::ALL.iter().find(|(l, ..)| *l == self).unwrap().2
+        self.row().2
     }
 
-    fn named(n: &str) -> Option<Literal> {
-        Literal::ALL.iter().find(|(_, m, _)| *m == n).map(|(l, ..)| *l)
+    fn named(n: &str) -> Option<Spelling> {
+        Spelling::ALL.iter().find(|r| r.1 == n).map(|r| r.0)
     }
 
     /// The literals whose values a carrier holds.
-    pub fn of(c: Carrier) -> Option<Literal> {
-        Literal::ALL.iter().find(|(.., k)| *k == c).map(|(l, ..)| *l)
+    pub fn of(c: Carrier) -> Option<Spelling> {
+        Spelling::ALL.iter().find(|r| r.2 == c && r.3 == 0).map(|r| r.0)
+    }
+
+    /// The foreign type a registered source declares with it.
+    #[inline]
+    pub fn elem(self) -> Option<Elem> {
+        static ELEMS: LazyLock<[Option<Elem>; 3]> = LazyLock::new(|| Spelling::ALL.map(|r| foreign_types().iter().position(|t| t.spelling == Some(r.0)).map(|i| Elem(i as u8))));
+        ELEMS[self as usize]
     }
 
     /// The type of these literals, which a registered source declares.
     pub fn ty(self) -> Option<&'static Ty> {
-        static TYS: LazyLock<Vec<(Literal, Ty)>> = LazyLock::new(|| {
-            (0..foreign_types().len()).filter_map(|i| foreign_types()[i].literal.map(|l| (l, Ty::Foreign(Elem(i as u8), no_args())))).collect()
-        });
+        static TYS: LazyLock<Vec<(Spelling, Ty)>> = LazyLock::new(|| [Spelling::Integers, Spelling::Strings].into_iter().filter_map(|l| l.elem().map(|e| (l, Ty::Foreign(e, no_args())))).collect());
         TYS.iter().find(|(l, _)| *l == self).map(|(_, t)| t)
     }
 }
@@ -64,7 +80,7 @@ pub(crate) fn no_args() -> Arc<[Ty]> {
 impl ForeignType {
     /// The item that declares it.
     pub fn decl(&self) -> String {
-        let attr = self.literal.map_or_else(String::new, |l| format!("@{} ", l.name()));
+        let attr = self.spelling.map_or_else(String::new, |l| format!("@{} ", l.name()));
         format!("(foreign {attr}{} {})", self.written(), self.carrier.name())
     }
 
@@ -106,28 +122,28 @@ pub(crate) fn foreign_type(item: &str, module: &'static str, doc: Option<String>
         return Err(format!("{name}: the parameters of a type are distinct letters, as in (table k v), not {p}"));
     }
     let carrier = match Carrier::named(&carrier) {
-        Some(Carrier::Seq) => return Err(format!("{name}: a foreign type is carried as word, str or obj; seq carries the lists of the core")),
+        Some(Carrier::Seq) if params.len() != 1 => return Err(format!("{name}: seq carries the values of the one parameter of a type, as in (array a)")),
         Some(c) => c,
-        None => return Err(format!("{name}: unknown carrier {carrier}; carriers: word str obj")),
+        None => return Err(format!("{name}: unknown carrier {carrier}; carriers: word str seq obj")),
     };
-    let mut literal = None;
+    let mut spelling = None;
     for a in &attrs {
-        let Some(l) = Literal::named(a) else { return Err(format!("{name}: unknown attribute @{a}; known: @integers @strings")) };
-        if let Some(k) = literal {
-            return Err(format!("{name}: a type is the type of one kind of literal; found @{} and @{a}", Literal::name(k)));
+        let Some(l) = Spelling::named(a) else { return Err(format!("{name}: unknown attribute @{a}; known: @integers @strings @brackets")) };
+        if let Some(k) = spelling {
+            return Err(format!("{name}: a type has one spelling; found @{} and @{a}", Spelling::name(k)));
         }
-        if let Some(o) = before.iter().find(|t| t.literal == Some(l)) {
+        if let Some(o) = before.iter().find(|t| t.spelling == Some(l)) {
             return Err(format!("@{a} is declared on {} and on {name}: one type has it", o.name));
         }
         if carrier != l.carrier() {
             return Err(format!("{name}: @{a} needs the carrier {}; found {}", l.carrier().name(), carrier.name()));
         }
-        if !params.is_empty() {
+        if l.row().3 == 0 && !params.is_empty() {
             return Err(format!("{name}: @{a} is on a type without parameters"));
         }
-        literal = Some(l);
+        spelling = Some(l);
     }
-    Ok(ForeignType { name, params, carrier, module, doc, literal })
+    Ok(ForeignType { name, params, carrier, module, doc, spelling })
 }
 
 /// A foreign type, by its place in `foreign_types`.
@@ -155,10 +171,8 @@ pub enum Ty {
     /// A value only formatted (`print`): any value.
     Any,
     /// A value of a type a library registers (`term`), with its type arguments
-    /// (`(table term num)`), as many as its parameters.
+    /// (`(table term num)`), as many as its parameters; `[X]` is the `@brackets` one.
     Foreign(Elem, Arc<[Ty]>),
-    /// `[X]`: a list of values of one type.
-    List(Arc<Ty>),
     /// A type variable: in a declaration, the letters by first appearance (`a` is 0); while a
     /// pipeline is checked, a variable of the inference (`infer::Infer`).
     Var(u32),
@@ -246,12 +260,13 @@ impl Ty {
     }
 
     /// Whether it is the type a registered source declares for the literals `l`.
-    pub fn is_literal(&self, l: Literal) -> bool {
+    pub fn is_literal(&self, l: Spelling) -> bool {
         matches!((self, l.ty()), (Ty::Foreign(e, _), Some(Ty::Foreign(n, _))) if e == n)
     }
 
+    /// `[t]`: the `@brackets` type of `t`.
     pub fn list(t: Ty) -> Ty {
-        Ty::List(Arc::new(t))
+        Ty::Foreign(Spelling::Brackets.elem().expect("the module list declares a type @brackets"), Arc::new([t]))
     }
 
     /// `t?`: the `@postfix` alias of `t`.
@@ -273,8 +288,10 @@ impl Ty {
         Ty::func(Ty::list(Ty::term()), Ty::list(Ty::term()))
     }
 
+    /// Whether it is `[X]`, the `@brackets` type.
+    #[inline]
     pub fn is_list(&self) -> bool {
-        matches!(self, Ty::List(_))
+        matches!(self, Ty::Foreign(e, _) if Some(*e) == Spelling::Brackets.elem())
     }
 
     /// `X` where it is `X?`, a sum of the structure of the `@postfix` alias.
@@ -286,15 +303,10 @@ impl Ty {
         }
     }
 
-    /// Whether it is a value one element stands for: a foreign value, `X?`, or a variable.
-    pub fn is_element(&self) -> bool {
-        matches!(self, Ty::Foreign(..) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
-    }
-
     /// The type of the elements of a list type.
     pub fn elem(&self) -> Option<&Ty> {
         match self {
-            Ty::List(e) => Some(e),
+            Ty::Foreign(_, ts) if self.is_list() => ts.first(),
             _ => None,
         }
     }
@@ -312,7 +324,7 @@ impl Ty {
     /// Whether a value of this type is one a step gives or takes: no function, `any` or
     /// nothing.
     pub(crate) fn is_value(&self) -> bool {
-        matches!(self, Ty::List(_) | Ty::Foreign(..) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
+        matches!(self, Ty::Foreign(..) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
     }
 
     /// Whether this is a function value's type: its parameters and its result values, the
@@ -386,7 +398,7 @@ impl Ty {
     pub fn has_vars(&self) -> bool {
         match self {
             Ty::Var(_) => true,
-            Ty::List(t) | Ty::Returned(t) => t.has_vars(),
+            Ty::Returned(t) => t.has_vars(),
             Ty::Fn(a, b) => a.has_vars() || b.has_vars(),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(Ty::has_vars),
             Ty::Sum(s) | Ty::Rec(s) => s.parts().any(Ty::has_vars),
@@ -398,7 +410,7 @@ impl Ty {
     pub fn holds_var(&self, k: u32) -> bool {
         match self {
             Ty::Var(j) => *j == k,
-            Ty::List(t) | Ty::Returned(t) => t.holds_var(k),
+            Ty::Returned(t) => t.holds_var(k),
             Ty::Fn(a, b) => a.holds_var(k) || b.holds_var(k),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(|t| t.holds_var(k)),
             Ty::Sum(s) | Ty::Rec(s) => s.parts().any(|t| t.holds_var(k)),
@@ -410,7 +422,7 @@ impl Ty {
     pub fn var_count(&self) -> u32 {
         match self {
             Ty::Var(k) => k.saturating_add(1),
-            Ty::List(t) | Ty::Returned(t) => t.var_count(),
+            Ty::Returned(t) => t.var_count(),
             Ty::Fn(a, b) => a.var_count().max(b.var_count()),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().map(Ty::var_count).max().unwrap_or(0),
             Ty::Sum(s) | Ty::Rec(s) => s.parts().map(Ty::var_count).max().unwrap_or(0),
@@ -425,7 +437,6 @@ impl Ty {
         }
         match self {
             Ty::Var(k) => f(*k),
-            Ty::List(t) => Ty::list(t.map_vars(f)),
             Ty::Returned(t) => Ty::Returned(Arc::new(t.map_vars(f))),
             Ty::Fn(a, b) => Ty::func(a.map_vars(f), b.map_vars(f)),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.map_vars(f)).collect()),
@@ -443,7 +454,6 @@ impl Ty {
             return t;
         }
         match self {
-            Ty::List(t) => Ty::List(Arc::new(t.walk(depth, f))),
             Ty::Returned(t) => Ty::Returned(Arc::new(t.walk(depth, f))),
             Ty::Fn(a, b) => Ty::func(a.walk(depth, f), b.walk(depth, f)),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.walk(depth, f)).collect()),
@@ -460,7 +470,7 @@ impl Ty {
         fn free(t: &Ty, d: u32) -> bool {
             match t {
                 Ty::RecVar(k) => *k >= d,
-                Ty::List(t) | Ty::Returned(t) => free(t, d),
+                Ty::Returned(t) => free(t, d),
                 Ty::Fn(a, b) => free(a, d) || free(b, d),
                 Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(|t| free(t, d)),
                 Ty::Sum(s) => s.parts().any(|t| free(t, d)),
@@ -543,6 +553,7 @@ impl Ty {
             Ty::Tuple(ts) => format!("({})", ts.iter().map(|t| t.shown(names)).collect::<Vec<_>>().join(", ")),
             Ty::Nothing => String::new(),
             Ty::Foreign(e, ts) if ts.is_empty() => e.name().to_string(),
+            Ty::Foreign(_, ts) if self.is_list() => format!("[{}]", ts[0].shown(names)),
             Ty::Foreign(e, ts) => {
                 let args: Vec<String> = ts.iter().map(|t| if matches!(t, Ty::Fn(..)) { format!("({})", t.shown(names)) } else { t.shown(names) }).collect();
                 format!("({} {})", e.name(), args.join(" "))
@@ -561,16 +572,16 @@ impl Ty {
                 }
             },
             Ty::RecVar(k) => format!("^{k}"),
-            Ty::List(e) => format!("[{}]", e.shown(names)),
             Ty::Var(k) => name(*k, names),
             Ty::Any => "any".into(),
         }
     }
 }
 
-/// The types a program writes: the names, then how types are built of them.
+/// The types a program writes: the names, then how types are built of them, `[X]` the
+/// `@brackets` type.
 pub(crate) fn known_types() -> String {
-    let mut foreign: Vec<String> = foreign_types().iter().map(ForeignType::written).collect();
+    let mut foreign: Vec<String> = foreign_types().iter().filter(|t| t.spelling != Some(Spelling::Brackets)).map(ForeignType::written).collect();
     foreign.extend(super::names::with(|s| s.seen_aliases()));
     format!("{}, [X], X?, (A, B) and A->B", foreign.join(" "))
 }

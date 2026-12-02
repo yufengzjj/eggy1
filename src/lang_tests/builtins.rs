@@ -156,29 +156,36 @@ fn timed_matches_the_attribute() {
 
 #[test]
 fn foreign_declarations_and_literals() {
-    use crate::lang::types::{Literal, foreign_type, foreign_types};
+    use crate::lang::types::{Spelling, foreign_type, foreign_types};
     let read = |item: &str, before: &[crate::lang::types::ForeignType]| foreign_type(item, "m", Some("d".into()), before);
     assert_eq!(read("(foreign @integers int word)", &[]).unwrap().decl(), "(foreign @integers int word)");
-    assert_eq!(read("(foreign @strings name str)", &[]).unwrap().literal, Some(Literal::Strings));
-    assert_eq!(read("(foreign count word)", foreign_types()).unwrap().literal, None);
+    assert_eq!(read("(foreign @strings name str)", &[]).unwrap().spelling, Some(Spelling::Strings));
+    assert_eq!(read("(foreign count word)", foreign_types()).unwrap().spelling, None);
     for (item, msg) in [
         ("(foreign @integers int word)", "@integers is declared on num and on int: one type has it"),
         ("(foreign @strings name str)", "@strings is declared on text and on name: one type has it"),
+        ("(foreign @brackets (vec a) seq)", "@brackets is declared on array and on vec: one type has it"),
     ] {
         assert_eq!(read(item, foreign_types()).unwrap_err(), msg);
     }
     for (item, msg) in [
         ("(foreign @integers int str)", "int: @integers needs the carrier word; found str"),
         ("(foreign @strings name obj)", "name: @strings needs the carrier str; found obj"),
-        ("(foreign @integers @strings n word)", "n: a type is the type of one kind of literal; found @integers and @strings"),
+        ("(foreign @integers @strings n word)", "n: a type has one spelling; found @integers and @strings"),
+        ("(foreign @brackets @integers (w a) seq)", "w: a type has one spelling; found @brackets and @integers"),
+        ("(foreign @brackets (w a) obj)", "w: @brackets needs the carrier seq; found obj"),
+        ("(foreign @brackets (w a b) seq)", "w: seq carries the values of the one parameter of a type, as in (array a)"),
         ("(foreign @integers (w a) word)", "w: @integers is on a type without parameters"),
-        ("(foreign @floats f word)", "f: unknown attribute @floats; known: @integers @strings"),
-        ("(foreign (w a) seq)", "w: a foreign type is carried as word, str or obj; seq carries the lists of the core"),
-        ("(foreign w words)", "w: unknown carrier words; carriers: word str obj"),
+        ("(foreign @floats f word)", "f: unknown attribute @floats; known: @integers @strings @brackets"),
+        ("(foreign w seq)", "w: seq carries the values of the one parameter of a type, as in (array a)"),
+        ("(foreign w words)", "w: unknown carrier words; carriers: word str seq obj"),
     ] {
         assert_eq!(read(item, &[]).unwrap_err(), msg);
     }
-    assert_eq!((Literal::Integers.ty(), Literal::Strings.ty()), (Some(Ty::num_ref()), Some(Ty::text_ref())));
+    assert_eq!((Spelling::Integers.ty(), Spelling::Strings.ty(), Spelling::Brackets.ty()), (Some(Ty::num_ref()), Some(Ty::text_ref()), None));
+    assert_eq!(read("(foreign @brackets (vec a) seq)", &[]).unwrap().decl(), "(foreign @brackets (vec a) seq)");
+    assert_eq!(read("(foreign (set a) seq)", foreign_types()).unwrap().spelling, None);
+    assert_eq!((Ty::parse("[num]").unwrap(), Ty::parse("[num]").unwrap().to_string()), (Ty::parse("(array num)").unwrap(), "[num]".to_string()));
     assert_eq!(get("inf").unwrap().decl(), "(extern @pure (inf) num)");
     assert_eq!(constant(builtin("num.inf").unwrap()), Some(crate::lang::ast::Lit::Word(u64::MAX)));
     assert_eq!(constant(builtin("time.clock").unwrap()), None, "clock is not @pure");

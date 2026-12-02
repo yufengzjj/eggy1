@@ -619,7 +619,7 @@ impl<'a> Subs<'a> {
         }
         let mut foreign = [("", usize::MAX); 2];
         let fs = sig.params.iter().enumerate().filter_map(|(i, p)| match &p.ty {
-            Ty::Foreign(e, _) if !p.ty.is_num() && !p.ty.is_text() => Some((e.name(), i)),
+            Ty::Foreign(e, _) if !p.ty.is_num() && !p.ty.is_text() && !p.ty.is_list() => Some((e.name(), i)),
             _ => None,
         });
         for (s, f) in foreign.iter_mut().zip(fs) {

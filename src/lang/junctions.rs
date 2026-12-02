@@ -77,7 +77,7 @@ impl Decl {
 #[inline]
 pub fn outer(t: &Ty) -> Option<(Ctor, &Ty)> {
     match t {
-        Ty::List(e) => Some((Ctor::List, e)),
+        Ty::Foreign(_, ts) if t.is_list() => Some((Ctor::List, &ts[0])),
         Ty::Sum(s) => sum_decl(s),
         _ => None,
     }

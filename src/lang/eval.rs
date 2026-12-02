@@ -531,7 +531,7 @@ impl<'a> Env<'a> {
     /// The argument `q` for a parameter of type `t`, on `set`.
     fn arg_value(&self, q: &Pipe, t: &Ty, set: &Value) -> Result<Value, Error> {
         Ok(match t {
-            Ty::List(_)| Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_) => self.list_of(q, set),
+            Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_) => self.list_of(q, set),
             Ty::Tuple(_) => self.tuple_value(q, set)?,
             _ => Value::Fn(self.closure_of(q)?),
         })
@@ -629,7 +629,7 @@ impl<'a> Env<'a> {
     fn def_whole(&self, c: &std::sync::Arc<super::defs::Call>, args: &Args, x: Value) -> Steps {
         let late = c.def.late().then(|| c.latest_def(&self.passes.defs));
         let d = late.unwrap_or(&c.def);
-        if args.len() + 1 == d.params.len() && !d.step() && (d.inline || !d.params.last().is_some_and(|p| p.ty.is_element() || p.ty.is_list())) {
+        if args.len() + 1 == d.params.len() && !d.step() && (d.inline || !d.params.last().is_some_and(|p| p.ty.is_value())) {
             let base = self.lex.borrow().given.len();
             let (input, given) = match Lit::of(x) {
                 Ok(l) => (Pipe::Lit(l), None),
@@ -800,7 +800,7 @@ impl<'a> Env<'a> {
     /// The position `q` of type `t` of a tuple, on `set`.
     fn position(&self, q: &Pipe, t: &Ty, set: &Value) -> Result<Value, Error> {
         Ok(match t {
-            Ty::List(_) => self.list_of(q, set),
+            t if t.is_list() => self.list_of(q, set),
             Ty::Fn(..) => Value::Fn(capture(&std::sync::Arc::new(q.clone()), &self.lex.borrow())),
             _ => self.tuple_value(q, set)?,
         })

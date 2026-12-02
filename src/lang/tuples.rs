@@ -290,7 +290,7 @@ impl<'a> Elab<'a> {
     pub(crate) fn tuple_reads(&self, p: &Pipe) -> bool {
         match p {
             Pipe::Tuple(ps) => ps.iter().any(|(q, t)| match t {
-                Ty::List(_) => !starts_with_value(q),
+                t if t.is_list() => !starts_with_value(q),
                 Ty::Tuple(_) => self.tuple_reads(q),
                 Ty::Any => match q {
                     Pipe::Index(..) | Pipe::Tuple(_) => self.tuple_reads(q),

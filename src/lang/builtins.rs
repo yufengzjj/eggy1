@@ -133,7 +133,7 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
     for p in &params {
         match &p.ty {
             t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes values and gives one")),
-            t if p.rep == Rep::Many && !matches!(t, Ty::Fn(_, r) if !matches!(**r, Ty::Foreign(..))) => return Err(format!("{name}: {p}: only functions that give lists take ..., and a last parameter x:a... of a function without a result")),
+            t if p.rep == Rep::Many && !matches!(t, Ty::Fn(_, r) if r.is_list()) => return Err(format!("{name}: {p}: only functions that give lists take ..., and a last parameter x:a... of a function without a result")),
             _ => {}
         }
     }
@@ -211,9 +211,9 @@ pub(crate) fn sample(s: &Sig) -> String {
     }
     fn arg(t: &Ty) -> String {
         match t {
-            t if t.is_literal(super::types::Literal::Integers) || matches!(t, Ty::Fn(_, b) if b.is_literal(super::types::Literal::Integers)) => "1".into(),
+            t if t.is_literal(super::types::Spelling::Integers) || matches!(t, Ty::Fn(_, b) if b.is_literal(super::types::Spelling::Integers)) => "1".into(),
             t if t.is_step() => "id".into(),
-            t if t.is_literal(super::types::Literal::Strings) => "\"m\"".into(),
+            t if t.is_literal(super::types::Spelling::Strings) => "\"m\"".into(),
             t if super::junctions::unwrapped(t).is_some() => "(main x)".into(),
             Ty::Tuple(ts) => format!("({})", ts.iter().map(arg).collect::<Vec<_>>().join(", ")),
             _ => "x".into(),
@@ -405,7 +405,7 @@ pub(crate) fn constant(b: &'static Builtin) -> Option<Lit> {
     }
     b.folded
         .get_or_init(|| {
-            let literal = |t: &Ty| matches!(t, Ty::Foreign(e, _) if super::types::Literal::of(e.ty().carrier).and_then(super::types::Literal::ty) == Some(t));
+            let literal = |t: &Ty| matches!(t, Ty::Foreign(e, _) if super::types::Spelling::of(e.ty().carrier).and_then(super::types::Spelling::ty) == Some(t));
             match &b.imp {
                 Impl::Native(f) if literal(&s.result) => alone(f, Value::Nothing).ok().and_then(|v| Lit::of(v).ok()),
                 _ => None,
@@ -429,7 +429,7 @@ pub(crate) fn literal_text(l: &Lit) -> String {
         Lit::Str(t) => return super::lexer::quoted(t),
         Lit::Word(n) => *n,
     };
-    let shown = super::types::Literal::Integers.ty().and_then(super::traits::show_native).and_then(|f| match alone(&f, Value::Word(n)) {
+    let shown = super::types::Spelling::Integers.ty().and_then(super::traits::show_native).and_then(|f| match alone(&f, Value::Word(n)) {
         Ok(Value::Str(s)) => Some(s.to_string()),
         _ => None,
     });
