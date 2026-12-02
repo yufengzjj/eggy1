@@ -354,7 +354,7 @@ impl<'a> Elab<'a> {
 
     /// Whether `n` names no variable, function, definition or word of the language.
     pub(crate) fn unknown(&self, n: &str) -> bool {
-        !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type"].contains(&n))
+        !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type", "junction"].contains(&n))
     }
 
     /// The type of the function variable `n` bound before in the text.
@@ -586,7 +586,7 @@ impl<'a> Elab<'a> {
                 Some(k) if matches!(&args[k], Pipe::Seq(_)) => steps(&args[k]),
                 Some(k) => self.input_ty(&args[k]),
                 None => {
-                    let own = b.sig.last.as_ref().map(|i| i.ty.opt_of().unwrap_or(&i.ty).clone());
+                    let own = b.sig.last.as_ref().map(|i| super::junctions::unwrapped(&i.ty).unwrap_or(&i.ty).clone());
                     args.iter().fold(own, |acc, a| join(acc, self.input_ty(a)))
                 }
             },
@@ -661,7 +661,7 @@ impl<'a> Elab<'a> {
         if self.defs.contains_key(n) {
             return Err(format!("{n} is a function defined by def and cannot be assigned"));
         }
-        if known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type"].contains(&n) {
+        if known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type", "junction"].contains(&n) {
             return Err(assignable(n).err().unwrap_or_else(|| format!("{n} cannot be assigned")));
         }
         Ok(())
@@ -1152,7 +1152,7 @@ impl<'a> Elab<'a> {
     fn list_var_alone(&self, n: &str) -> bool {
         match self.param(n) {
             Some(i) => self.params[i].ty.as_ref().is_some_and(Ty::is_list),
-            None => self.fn_var(n).is_none() && !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type"].contains(&n)),
+            None => self.fn_var(n).is_none() && !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type", "junction"].contains(&n)),
         }
     }
 
@@ -1677,9 +1677,12 @@ pub(crate) fn written_last(input: Pipe, p: Pipe) -> Pipe {
         Fun::Def(c) if c.def.inline => super::check::reads_beside(args, &c.def.sig.params) && c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, Ty::Fn(..))) && args.len() == c.def.sig.params.len(),
         Fun::Def(c) => c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, Ty::Fn(..))) && args.len() == c.def.sig.params.len(),
     };
-    match fits {
-        true => Pipe::App(f.clone(), args.iter().cloned().chain([input]).collect::<Vec<_>>().into()),
-        false => explicit(input, p),
+    match (fits, f) {
+        (true, _) => Pipe::App(f.clone(), args.iter().cloned().chain([input]).collect::<Vec<_>>().into()),
+        (false, Fun::Def(c)) if c.def.inline && c.def.input.is_some() => {
+            explicit(input, Pipe::App(Fun::Def(Arc::new(c.last_written())), args.clone()))
+        }
+        (false, _) => explicit(input, p),
     }
 }
 

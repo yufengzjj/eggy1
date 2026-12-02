@@ -211,29 +211,32 @@ impl Apply {
 }
 
 /// How a value given to a function is fed to its input, as the check decides it from the
-/// types (`docs/lang/evaluation.md` 3); also how a result or an argument is made the value its
-/// parameter takes (`Whole`, `Pure`, `Single`, `SingleOpt` and theirs with `Pure`). A `...Pure`
-/// feed makes each value it hands on (the value, each element, the element of the list) the
-/// `some` of it first.
+/// types (`docs/lang/evaluation.md` 3): each kind is a row of the junction rule used on the list
+/// or on the declared sum (`junctions`, `X?`); also how a result or an argument is made the
+/// value its parameter takes (`Whole`, `Pure`, `Single`, `SingleOpt` and theirs with `Pure`). A
+/// `...Pure` feed makes each value it hands on (the value, each element, the element of the
+/// list) the pure of the declared sum first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feed {
     /// As it is.
     Whole,
     /// Each element of a list, the results a list.
     Map,
-    /// Each element of a list, the values of the results that are not none a list.
+    /// Each element of a list, the values the bind tags of the results carry a list.
     MapSome,
     /// Each element of a list, the result lists joined.
     Concat,
-    /// The value of an `X?` when there is one, the result an `X?` itself; none stays none.
+    /// The value the bind tag of a declared sum carries, when it has it, the result of that sum
+    /// itself; another tag stays as it is.
     OptBind,
-    /// The value of an `X?` when there is one, the result made the `some` of it; none stays none.
+    /// The value the bind tag carries, when it has it, the result made the pure of it; another
+    /// tag stays as it is.
     OptMap,
-    /// The value of an `X?` when there is one, giving a list; none is the empty list.
+    /// The value the bind tag carries, when it has it, giving a list; another tag is the empty list.
     OptList,
     /// The list of the value alone.
     Single,
-    /// The list of the value of an `X?` alone; none is the empty list.
+    /// The list of the value the bind tag carries; another tag is the empty list.
     SingleOpt,
     Pure,
     MapPure,
@@ -250,7 +253,7 @@ impl Feed {
         Feed::ALL[(bits & 15) as usize]
     }
 
-    /// This feed with each value it hands on made the `some` of it.
+    /// This feed with each value it hands on made the pure of the declared sum.
     pub fn pure(self) -> Feed {
         match self {
             Feed::Whole => Feed::Pure,
@@ -259,7 +262,7 @@ impl Feed {
             Feed::Concat => Feed::ConcatPure,
             Feed::Single => Feed::SinglePure,
             Feed::SingleOpt => Feed::SingleOptPure,
-            f => unreachable!("{f:?} hands on the value of an X?, which no X? takes"),
+            f => unreachable!("{f:?} hands on what a declared sum holds, which is never made its pure"),
         }
     }
 
@@ -653,11 +656,11 @@ impl Pipe {
         matches!(self, Pipe::Var(Slot::Local(_, Holds::Fn(..))) | Pipe::FnValue(_))
     }
 
-    /// Whether this gives a term? (`(main r)`, `(index i r)`, `main`): steps whose last picks
-    /// one element of a list.
+    /// Whether this gives a term? (`(main r)`, `(index i r)`, `main`): steps whose last takes a
+    /// list and gives a declared sum that converts to a list, one element or none.
     pub fn picks(&self) -> bool {
         match self {
-            Pipe::App(Fun::Builtin(b), _) => b.sig.last.as_ref().is_some_and(|i| i.ty.is_list()) && b.sig.result.opt_of().is_some(),
+            Pipe::App(Fun::Builtin(b), _) => b.sig.last.as_ref().is_some_and(|i| i.ty.is_list()) && super::junctions::outer(&b.sig.result).is_some_and(|(m, _)| m.converts(super::junctions::Ctor::List)),
             Pipe::Seq(ps) => ps.last().is_some_and(Pipe::picks),
             Pipe::App(Fun::Def(c), _) => c.def.picks(),
             _ => false,
@@ -897,7 +900,11 @@ pub fn show_stage(p: &Pipe) -> String {
 fn input_written(p: &Pipe) -> Option<String> {
     let Pipe::Seq(ps) = p else { return None };
     let [g, call @ Pipe::App(Fun::Def(c), _)] = &ps[..] else { return None };
-    let g = value_name(g)?;
+    let g = match g {
+        g if let Some(n) = value_name(g) => n,
+        g if c.last_written => stage(g),
+        _ => return None,
+    };
     if !(c.def.inline && c.def.input.is_some()) {
         return None;
     }

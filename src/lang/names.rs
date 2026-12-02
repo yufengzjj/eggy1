@@ -131,7 +131,7 @@ impl Space {
     /// The aliases seen here as written with their parameters, `(list a)`, in the order read;
     /// not the `@postfix` one, which is written `X?`.
     pub fn seen_aliases(&self) -> Vec<String> {
-        let mut all: Vec<&std::sync::Arc<super::sums::Alias>> = self.aliases.values().filter(|a| self.visible().any(|v| v == a.module) && a.full() != super::sums::postfix().full).collect();
+        let mut all: Vec<&std::sync::Arc<super::sums::Alias>> = self.aliases.values().filter(|a| self.visible().any(|v| v == a.module) && *a.full() != *super::sums::postfix().full).collect();
         all.sort_by_key(|a| a.seq);
         all.iter().map(|a| a.shown()).collect()
     }

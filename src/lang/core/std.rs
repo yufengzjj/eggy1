@@ -240,7 +240,6 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
             (Some(r), Some(x)) => env.where_dicts()[0].eq(env, r, x)?,
             _ => false,
         } as u64)))),
-        ("pipe.else", Impl::owned(|_, vs, x, _| Ok(x.into_some().unwrap_or_else(|| vs[0].clone())))),
         ("list.filter", Impl::owned(|a, _, l, env| Ok(Value::List(l.into_elems().into_iter().filter(|x| env.holds(&a[0], x)).collect())))),
         ("list.empty", Impl::of(Vec::<Value>::new)),
         ("list.distinct", Impl::owned(|_, _, l, env| {

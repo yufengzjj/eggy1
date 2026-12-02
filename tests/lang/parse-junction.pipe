@@ -1,0 +1,146 @@
+# A junction is declared only in the sources the language and the host register: a program's
+# item is checked as theirs are, then refused.
+(type (box a) <nothing | full: a>)
+(junction (box a) (bind full) (to [a]))
+
+# expect error: junction (box a): a junction is declared only in the sources the language and the host register
+
+# ---
+# The junction of opt is declared in its module.
+(junction (opt a) (bind some))
+
+# expect error: junction (opt a): opt is a type of module opt, where its junction is declared
+
+# ---
+# A structure has one junction: an alias of the structure of opt shares the junction of opt.
+(type (maybe a) <none | some: a>)
+(junction (maybe a) (bind some))
+
+# expect error: junction (maybe a) is declared in opt and in program: a structure has one junction
+
+# ---
+# A foreign type is no sum.
+(junction num (bind some))
+
+# expect error: junction num: num is a foreign type, no sum
+
+# ---
+# A junction names a type the program knows.
+(junction (pair a) (bind left))
+
+# expect error: junction (pair a): unknown type pair
+
+# ---
+# A junction is declared on a type of one parameter.
+(type (two a b) <left: a | right: b>)
+(junction (two a b) (bind left))
+
+# expect error: junction (two a b): a junction is declared on a type of one parameter, as in (junction (opt a) ...)
+
+# ---
+# The head writes the parameter of the alias.
+(type (box a) <nothing | full: a>)
+(junction (box b) (bind full))
+
+# expect error: junction (box b): write the type with its parameter as its alias does, (box a)
+
+# ---
+# A junction names the tag of its bind.
+(type (box a) <nothing | full: a>)
+(junction (box a) (to [a]))
+
+# expect error: junction (box a): write the tag its bind takes apart, (bind TAG)
+
+# ---
+# The tag of the bind is a tag of the alias.
+(type (box a) <nothing | full: a>)
+(junction (box a) (bind some))
+
+# expect error: junction (box a): bind some: some is not a tag of box; its tags: full nothing
+
+# ---
+# The tag of the bind carries the parameter.
+(type (box a) <nothing | full: a | count: num>)
+(junction (box a) (bind count))
+
+# expect error: junction (box a): bind count: the tag of the bind carries a, the parameter; count carries num
+
+# ---
+# The tag of the bind carries a value.
+(type (box a) <nothing | full: a>)
+(junction (box a) (bind nothing))
+
+# expect error: junction (box a): bind nothing: the tag of the bind carries a, the parameter; nothing carries no value
+
+# ---
+# The other tags carry no value.
+(type (box a) <nothing | full: a | count: num>)
+(junction (box a) (bind full))
+
+# expect error: junction (box a): bind full: the other tags of (box a) carry no value; count carries num
+
+# ---
+# A junction converts to the list of its parameter.
+(type (box a) <nothing | full: a>)
+(junction (box a) (bind full) (to [num]))
+
+# expect error: junction (box a): to [num]: a junction converts to [a], the list of its parameter
+
+# ---
+# The default takes a value and the sum and gives the value.
+(type (box a) <nothing | full: a>)
+(def (pick d x) d)
+(junction (box a) (bind full) (default pick))
+
+# expect error: junction (box a): default pick: the default is a function (F d:a x:(box a)) a
+
+# ---
+# A default of that signature is checked and the item then refused.
+(type (box a) <nothing | full: a>)
+(def (unbox d x) (case (full v) v nothing d x))
+(junction (box a) (bind full) (default unbox))
+
+# expect error: junction (box a): a junction is declared only in the sources the language and the host register
+
+# ---
+# An @inline default is checked by its body.
+(type (box a) <nothing | full: a>)
+(def @inline (unbox d x) x | (case (full v) v nothing d))
+(junction (box a) (bind full) (default unbox))
+
+# expect error: junction (box a): a junction is declared only in the sources the language and the host register
+
+# ---
+# An @inline default whose body fixes a type is refused.
+(type (box a) <nothing | full: a>)
+(def @inline (unbox d x) x | (case (full v) v + 1 nothing d))
+(junction (box a) (bind full) (default unbox))
+
+# expect error: junction (box a): default unbox: the default is a function (F d:a x:(box a)) a
+
+# ---
+# The default is a function the program knows.
+(type (box a) <nothing | full: a>)
+(junction (box a) (bind full) (default unbox))
+
+# expect error: junction (box a): default unbox: unknown function unbox
+
+# ---
+# A clause is written once.
+(type (box a) <nothing | full: a>)
+(junction (box a) (bind full) (bind full))
+
+# expect error: junction (box a): (bind ...) is written twice
+
+# ---
+# The clauses are bind, to and default.
+(type (box a) <nothing | full: a>)
+(junction (box a) (bind full) (pure full))
+
+# expect error: junction (box a): unknown clause (pure ...); known: bind to default
+
+# ---
+# junction is a reserved word.
+(def (junction x) x)
+
+# expect error: def (junction x): the name of a function or form

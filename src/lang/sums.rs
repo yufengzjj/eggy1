@@ -145,7 +145,7 @@ pub fn tag_name(k: u32) -> Arc<str> {
 /// the sorted tags. A registered source declares it; it is read before any signature, which may
 /// write `X?`.
 pub struct Postfix {
-    pub full: String,
+    pub full: Arc<str>,
     pub name: String,
     pub value: Arc<str>,
     pub empty: Arc<str>,
@@ -196,7 +196,7 @@ fn postfix_of(t: &super::reader::TypeItem, module: &str) -> Result<Postfix, Stri
         [(_, Some(Ty::Var(0))), (_, None)] => 0,
         _ => return Err(bad()),
     };
-    Ok(Postfix { full: super::names::full(module, name), name: name.clone(), value: tags[value_at].0.clone(), empty: tags[1 - value_at].0.clone(), value_at })
+    Ok(Postfix { full: super::names::full(module, name).into(), name: name.clone(), value: tags[value_at].0.clone(), empty: tags[1 - value_at].0.clone(), value_at })
 }
 
 /// The tags of the `@postfix` alias in this process: the one that carries nothing, and the one
@@ -254,11 +254,11 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
         t => return Err(format!("a type alias names a sum <...>; {t} is no sum")),
     };
     let full = super::names::full(&own, &name);
-    if marked && !(registered && postfix().full == full) {
+    if marked && !(registered && *postfix().full == *full) {
         return Err(format!("@postfix is declared on {} and on {name}: one type has it", postfix().name));
     }
     let vars: Arc<[Ty]> = (0..letters.len() as u32).map(Ty::Var).collect();
-    let sum = Sum { tags: sum.tags.clone(), hint: Hint(Some(Arc::new((full.clone(), vars)))) };
+    let sum = Sum { tags: sum.tags.clone(), hint: Hint(Some(Arc::new((full.as_str().into(), vars)))) };
     let ty = if recursive { Ty::Rec(Arc::new(sum.clone())) } else { Ty::Sum(Arc::new(sum.clone())) };
     if recursive && !inhabited(&Ty::Sum(Arc::new(sum.clone())), 0) {
         return Err(format!("{name} has no finite value: some tag must carry no {name}"));
@@ -390,6 +390,12 @@ struct Pat<'s> {
 /// A branch's names are renamed apart per `case`, so each holds its own type.
 static RENAMED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The name a branch of a `case` binds as `n` (`v` or `v#c1`) renamed apart from all others.
+pub(crate) fn apart(n: &str) -> String {
+    let base = n.split_once('#').map_or(n, |(b, _)| b);
+    format!("{base}#c{}", RENAMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
 /// Whether the local name `n` is one a branch of a `case` binds.
 pub(crate) fn branch_local(n: &str) -> bool {
     n.split_once('#').is_some_and(|(_, k)| k.starts_with('c'))
@@ -517,7 +523,6 @@ impl<'a> super::elab::Elab<'a> {
             };
             let mut steps = Vec::new();
             let mut renamed = Vec::new();
-            let k = RENAMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             match (p.binds.as_slice(), p.tuple) {
                 ([], _) => {}
                 (ns, true) => {
@@ -528,13 +533,13 @@ impl<'a> super::elab::Elab<'a> {
                             self.values.push(n.to_string());
                         }
                         slots.push(Slot::Local(n.to_string(), Holds::Value));
-                        renamed.push((n.to_string(), format!("{n}#c{k}")));
+                        renamed.push((n.to_string(), apart(n)));
                     }
                     steps.push(Pipe::Unpack(slots.into(), Arc::new(Pipe::id())));
                 }
                 ([v], false) => {
                     steps.push(self.bind(v, Pipe::id())?);
-                    renamed.push((v.to_string(), format!("{v}#c{k}")));
+                    renamed.push((v.to_string(), apart(v)));
                 }
                 _ => unreachable!("one name or a tuple"),
             }

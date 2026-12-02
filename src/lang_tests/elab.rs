@@ -42,14 +42,14 @@ fn number_pipelines_and_explicit_inputs() {
         p => panic!("{p:?}"),
     };
     let main = parse("main").unwrap();
-    let unshift_size = Pipe::Seq(vec![Pipe::app("unshift", vec![]), main.clone(), Pipe::app("size", vec![]), Pipe::app("else", vec![Pipe::Lit(Lit::Word(0))])]);
     let gt = cond("((unshift | main | size | (else 0)) > 3)");
-    assert_eq!(op_of(&gt).map(|(o, a)| (o.to_string(), a.to_vec())), Some((">".to_string(), vec![unshift_size.clone(), Pipe::Lit(Lit::Word(3))])), "a pipeline that ends in a number is a sequence");
+    let Some((">", [Pipe::Seq(steps), three])) = op_of(&gt) else { panic!("{gt:?}") };
+    assert_eq!((&steps[..3], three), (&[Pipe::app("unshift", vec![]), main.clone(), Pipe::app("size", vec![])][..], &Pipe::Lit(Lit::Word(3))), "a pipeline that ends in a number is a sequence");
     let Pipe::Seq(main_g) = parse("g = id | (main g)").unwrap() else { panic!() };
     let main_g = &main_g[1];
-    assert_eq!(parse("g = id | (if (else 0 (mixed (main g))) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Value), Arc::new(Pipe::id()), Default::default()), Pipe::app("if", vec![Pipe::app("else", vec![Pipe::Lit(Lit::Word(0)), Pipe::app("mixed", vec![main_g.clone()])]), Pipe::id(), Pipe::id()])]), "the written last parameter follows the other arguments");
+    assert_eq!(parse("g = id | (if (same main (main g)) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Value), Arc::new(Pipe::id()), Default::default()), Pipe::app("if", vec![Pipe::app("same", vec![main.clone(), main_g.clone()]), Pipe::id(), Pipe::id()])]), "the written last parameter follows the other arguments");
     assert_eq!(cond("(mixed (unshift))"), Pipe::app("mixed", vec![Pipe::app("unshift", vec![])]));
-    assert_eq!(cond("(else 0 (size main))"), Pipe::app("else", vec![Pipe::Lit(Lit::Word(0)), Pipe::app("size", vec![main])]), "main alone where a term is wanted is main of the previous step's output");
+    assert_eq!(parse("(filter (same main))").unwrap(), Pipe::app("filter", vec![Pipe::app("same", vec![main])]), "main alone where a value is wanted is main of the previous step's output");
     for s in ["(if (((lowbits lowbits_lims) | main | size | (else 0)) > 3) id id)", "g = id | (if (else 0 (mixed (main g))) id id)", "g = id | (if ((else 0 ((main g) | mixed)) + (minimal minimal_lims g) + (else 0 (size (list.index 1 g)))) id id)", "(if (rewrite | (minimal minimal_lims)) id id)", "g = id | (if (same (main g) main) id id)", "(if (else 0 (size main)) id id)", "main | (prepass id)"] {
         assert_eq!(show(&parse(s).unwrap()), s, "{s}");
     }
@@ -71,13 +71,13 @@ fn forms_and_conditions() {
     let Pipe::App(_, f) = &p else { panic!("{p:?}") };
     let Some(("||", cs)) = op_of(&f[0]) else { panic!("{p:?}") };
     let main = |r: &str| {
-        let Pipe::App(_, a) = parse(&format!("(filter (else 0 (size (main {r}))))")).unwrap() else { panic!() };
-        let Pipe::App(_, e) = &a[0] else { panic!() };
-        let Pipe::App(_, m) = &e[1] else { panic!() };
+        let Pipe::App(_, a) = parse(&format!("(filter (same (main {r})))")).unwrap() else { panic!() };
+        let Pipe::App(_, m) = &a[0] else { panic!() };
         m[0].clone()
     };
     assert_eq!(cs[1], Pipe::app("same", vec![main("r")]));
-    let three_quarters = op("/", vec![op("*", vec![Pipe::app("else", vec![Pipe::Lit(Lit::Word(0)), Pipe::app("size", vec![main("f")])]), Pipe::Lit(Lit::Word(3))]), Pipe::Lit(Lit::Word(4))]);
+    let Pipe::App(_, a) = parse("(filter (else 0 (size (main f))))").unwrap() else { panic!() };
+    let three_quarters = op("/", vec![op("*", vec![a[0].clone(), Pipe::Lit(Lit::Word(3))]), Pipe::Lit(Lit::Word(4))]);
     assert_eq!(op_of(&cs[0]).map(|(o, a)| (o.to_string(), a.to_vec())), Some((">".to_string(), vec![Pipe::app("size", vec![]), three_quarters])));
     for ok in [
         "(if !((minimal minimal_lims) && (else 0 (tiny main))) id id)",

@@ -191,7 +191,7 @@ pub struct Sum {
 /// The alias a type came from and its arguments, which it is printed by; types are equal
 /// whatever their hints.
 #[derive(Clone, Debug, Default)]
-pub struct Hint(pub Option<Arc<(String, Arc<[Ty]>)>>);
+pub struct Hint(pub Option<Arc<(Arc<str>, Arc<[Ty]>)>>);
 
 impl PartialEq for Hint {
     fn eq(&self, _: &Hint) -> bool {
@@ -548,8 +548,8 @@ impl Ty {
                 format!("({} {})", e.name(), args.join(" "))
             }
             Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {
-                Some(h) if h.0 == super::sums::postfix().full && matches!(h.1[0], Ty::Fn(..)) => format!("({})?", h.1[0].shown(names)),
-                Some(h) if h.0 == super::sums::postfix().full => format!("{}?", h.1[0].shown(names)),
+                Some(h) if *h.0 == *super::sums::postfix().full && matches!(h.1[0], Ty::Fn(..)) => format!("({})?", h.1[0].shown(names)),
+                Some(h) if *h.0 == *super::sums::postfix().full => format!("{}?", h.1[0].shown(names)),
                 Some(h) if h.1.is_empty() => super::sums::shown_alias(&h.0),
                 Some(h) => {
                     let args: Vec<String> = h.1.iter().map(|t| if matches!(t, Ty::Fn(..)) { format!("({})", t.shown(names)) } else { t.shown(names) }).collect();

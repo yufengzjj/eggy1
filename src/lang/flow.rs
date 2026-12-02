@@ -103,11 +103,22 @@ pub(crate) fn mismatch(given: &str, takes: &str) -> String {
     format!("{given}; {takes}")
 }
 
-/// The error where `e` gives `g`, an `X?`, off a junction, where an `X` is needed.
+/// The error where `e` gives `g`, a declared sum with a default (`X?`), off a junction, where
+/// what it holds is needed.
 fn opt_needed(cx: &Infer, e: &str, g: &Ty) -> String {
     let g = cx.zonk(g);
-    let x = g.opt_of().unwrap_or(&g).clone();
-    format!("{e} gives {g}, where a {x} is needed: write (else D {e})")
+    let x = super::junctions::unwrapped(&g).unwrap_or(&g).clone();
+    format!("{e} gives {g}, where a {x} is needed: {}", write_default(cx, &g, e))
+}
+
+/// The hint that writes the default of the declared sum `g` around `e`: `write (else D e)`.
+fn write_default(cx: &Infer, g: &Ty, e: &str) -> String {
+    let g = cx.zonk(g);
+    let f = super::junctions::defaulted(&g).map_or_else(String::new, |(_, f)| {
+        let (m, n) = super::names::split(f);
+        super::names::shown(m, n)
+    });
+    format!("write ({f} D {e})")
 }
 
 /// `t` with fresh variables of `cx` for its type variables.
@@ -260,7 +271,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, input: &Ty) -> Result<Ty
                     cx.junction(Rule::Arg, &t, &had, &had, At::Feed(*cell), only(&[Feed::Whole, Feed::Pure]), None, move |cx, f, g, _| {
                         let g = cx.zonk(g);
                         let e = show_expr(e, 1);
-                        let write = if f == Fault::Opt { format!("; write (else D {e})") } else { String::new() };
+                        let write = if f == Fault::Default { format!("; {}", write_default(cx, &g, &e)) } else { String::new() };
                         Some(format!("{} holds {want}, so it cannot be bound to {g}: {e} gives {g}{write}", super::vars::var(i).shown()))
                     })?;
                 }
@@ -403,7 +414,7 @@ fn bind_local(cx: &mut Infer, n: &str, t: &Ty, from: &dyn Fn() -> String) -> Res
 /// `X` goes, a list a call gave by mapping where its element goes, or a value of another type.
 fn value_error(cx: &Infer, f: Fault, g: &Ty, w: &Ty, e: &Pipe, wanted: &str) -> String {
     match e {
-        e if f == Fault::Opt => opt_needed(cx, &show_expr(e, 1), g),
+        e if f == Fault::Default => opt_needed(cx, &show_expr(e, 1), g),
         _ if f == Fault::NoInput => no_output(cx, g, wanted),
         _ if let Some(m) = mapped(cx, e, g, w) => m,
         Pipe::Apply(a) if a.unfilled() => format!("{} gives {} here, where {wanted} {}", a.name(), cx.zonk(g), no_output_note(!cx.own.is_empty())),
@@ -502,10 +513,10 @@ fn infix_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, input
 fn compares(cx: &Infer, shown: &str, args: &[Pipe], x: &Ty, y: &Ty) -> String {
     let (x, y) = (cx.zonk(x), cx.zonk(y));
     for (i, (g, other)) in [(&x, &y), (&y, &x)].into_iter().enumerate() {
-        if let Some(v) = g.opt_of()
+        if let Some((v, _)) = super::junctions::defaulted(g)
             && unifiable(v, other)
         {
-            return format!("{shown} compares {x} and {y}: write (else D {})", show_expr(written(cx, &args[i]), 1));
+            return format!("{shown} compares {x} and {y}: {}", write_default(cx, g, &show_expr(written(cx, &args[i]), 1)));
         }
     }
     format!("{shown} compares {x} and {y}")
@@ -521,7 +532,7 @@ fn operands(cx: &Infer, name: &str, shown: &str, args: &[Pipe], g0: &Ty, g1: &Ty
     };
     for (a, g, other) in [(written(cx, &args[0]), g0, g1), (written(cx, &args[1]), g1, g0)] {
         match cx.resolve(g) {
-            t if t.opt_of().is_some_and(|x| unifiable(&cx.zonk(x), &cx.zonk(other))) => return opt_needed(cx, &show_expr(a, 1), g),
+            t if super::junctions::defaulted(&t).is_some_and(|(x, _)| unifiable(&cx.zonk(x), &cx.zonk(other))) => return opt_needed(cx, &show_expr(a, 1), g),
             Ty::List(x) if unifiable(&cx.zonk(&x), &cx.zonk(other)) => return value_error(cx, Fault::NoRule, g, other, a, &needs(other)),
             _ if cx.unfilled_name(g).is_some() => return no_output(cx, g, &needs(other)),
             _ => {}
@@ -553,7 +564,7 @@ fn element_has(cx: &Infer, b: &Builtin, name: &str, args: &[Pipe], t: &Ty) -> Op
     let t = cx.zonk(t);
     let x = match &t {
         Ty::List(x) if !x.has_vars() => (**x).clone(),
-        t if let Some(x) = t.opt_of().filter(|x| !x.has_vars()) => x.clone(),
+        t if let Some((x, _)) = super::junctions::defaulted(t).filter(|(x, _)| !x.has_vars()) => x.clone(),
         _ => return None,
     };
     if super::traits::find(&tr, &t).is_some() || super::traits::find(&tr, &x).is_none() {
@@ -561,7 +572,7 @@ fn element_has(cx: &Infer, b: &Builtin, name: &str, args: &[Pipe], t: &Ty) -> Op
     }
     let a = written(cx, &args[0]);
     Some(match &t {
-        t if t.opt_of().is_some() => opt_needed(cx, &show_expr(a, 1), t),
+        t if super::junctions::defaulted(t).is_some() => opt_needed(cx, &show_expr(a, 1), t),
         _ => value_error(cx, Fault::NoRule, &t, &x, a, &format!("{name} needs a {x}")),
     })
 }
@@ -668,7 +679,7 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, inp
             Fault::Feed(_) => element(b, own),
             Fault::NoInput => no_output(cx, g, &format!("{} takes {}", b.shown(), b.sig.last.as_ref().unwrap())),
             _ if let Some(a) = written.map(|k| &args[k]).filter(|a| matches!(a, Pipe::Apply(_))) => mismatch(&super::elab::says_fn(a), &format!("{} takes {}", b.shown(), b.sig.last.as_ref().unwrap())),
-            Fault::NoRule | Fault::Opt => takes_error(cx, &b.shown(), b.sig, g),
+            Fault::NoRule | Fault::Default => takes_error(cx, &b.shown(), b.sig, g),
         })
     })?;
     match &reads {
@@ -853,7 +864,7 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Call
                 return Err(mismatch(&super::elab::says_fn(a), &whose(cx)));
             }
             cx.junction(Rule::Arg, &gives, v, v, at, ALL, None, move |cx, f, g, w| Some(match f {
-                Fault::Opt => opt_needed(cx, &super::ast::stage(a), g),
+                Fault::Default => opt_needed(cx, &super::ast::stage(a), g),
                 _ if let Some(m) = mapped(cx, a, g, w) => m,
                 _ => format!("{}; {} gives {}{}", whose(cx), super::ast::stage(a), cx.zonk(g), not_what(cx, w)),
             }))?;
@@ -1121,7 +1132,7 @@ fn def_call_on<'a>(cx: &mut Infer<'a>, c: &'a Call, inst: &Inst, result: &Ty, ar
             (Fault::Feed(_), false) => format!("{} takes {} and gives {}; here it gets a list: write the element, as in ({} main) or ({} (list.index i r))", d.name, sig.last.as_ref().unwrap(), sig.result, d.name, d.name),
             (Fault::NoInput, _) => no_output(cx, g, &format!("{} takes {}", d.shown(), sig.last.as_ref().unwrap())),
             _ if let Some(a) = at_n.filter(|a| matches!(a, Pipe::Apply(_))) => mismatch(&super::elab::says_fn(a), &format!("{} takes {}", d.shown(), sig.last.as_ref().unwrap())),
-            (Fault::NoRule | Fault::Opt, _) => takes_error(cx, &d.shown(), &sig, g),
+            (Fault::NoRule | Fault::Default, _) => takes_error(cx, &d.shown(), &sig, g),
         })
     })?;
     match &reads {
@@ -1335,7 +1346,7 @@ fn fn_position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty) -> Result<(), String
         Ty::Fn(a, r) if t.reads_input() => {
             let gives = step(cx, q, a)?;
             cx.junction(Rule::Arg, &gives, r, r, At::Nowhere, UNWRAPPED, None, move |cx, f, g, w| Some(match f {
-                Fault::Opt => opt_needed(cx, &super::ast::stage(q), g),
+                Fault::Default => opt_needed(cx, &super::ast::stage(q), g),
                 _ => format!("{takes}; {} gives {}{}", super::ast::stage(q), cx.zonk(g), not_what(cx, w)),
             }))?;
             Ok(())
@@ -1371,7 +1382,7 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
                 return Err(mismatch(&super::elab::says_fn(a), &owner.show(cx)));
             }
             cx.junction(Rule::Arg, &gives, v, v, at, ALL, None, move |cx, f, g, w| Some(match f {
-                Fault::Opt => opt_needed(cx, &super::ast::stage(a), g),
+                Fault::Default => opt_needed(cx, &super::ast::stage(a), g),
                 _ if let Some(m) = mapped(cx, a, g, w) => m,
                 _ => format!("{}; {} gives {}{}", owner.show(cx), super::ast::stage(a), cx.zonk(g), not_what(cx, w)),
             }))?;
@@ -1402,7 +1413,7 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
     let base = cx.base;
     cx.junction(Rule::Arg, &gives, t, t, at, ALL, None, move |cx, f, g, w| {
         Some(match a {
-            a if f == Fault::Opt => opt_needed(cx, &super::ast::stage(a), g),
+            a if f == Fault::Default => opt_needed(cx, &super::ast::stage(a), g),
             Pipe::Var(Slot::Local(n, Holds::Value)) if cx.names[base..base + cx.span].contains(n) => format!("{}; parameter {n} is {}", owner.show(cx), cx.zonk(g)),
             a if noun(cx, w) => value_error(cx, f, g, w, a, &owner.show(cx)),
             _ if let Some(m) = mapped(cx, a, g, w) => m,

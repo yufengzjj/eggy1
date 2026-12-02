@@ -203,19 +203,20 @@ pub(crate) struct Frame {
 }
 
 /// `f` on `v` fed as `feed`: as it is, on each element of a list (the results a list, the
-/// values of those that are not none, or the result lists joined), on the value of an `X?`
-/// (none staying none, or the empty list), or on the list of `v` alone; with `pure`, each value
-/// handed on made the `some` of it first.
+/// values the bind tags of the results carry, or the result lists joined), on the value the
+/// bind tag of a declared sum carries (another tag staying as it is, or the empty list), or on
+/// the list of `v` alone; with `pure`, each value handed on made the pure of the declared sum
+/// first (`junctions`).
 #[inline]
 pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
     match feed {
         Feed::Whole => f(v),
-        Feed::Pure => f(In::Own(Value::some(v.value()))),
+        Feed::Pure => f(In::Own(super::junctions::pure(v.value()))),
         Feed::Map | Feed::MapSome | Feed::Concat | Feed::MapPure | Feed::MapSomePure | Feed::ConcatPure => {
             let (each_feed, pure) = feed.base();
             let mut out = Vec::new();
             let mut each = |x: In| -> Result<(), Error> {
-                let x = if pure { In::Own(Value::some(x.value())) } else { x };
+                let x = if pure { In::Own(super::junctions::pure(x.value())) } else { x };
                 match (each_feed, f(x)?) {
                     (Feed::MapSome, r) => out.extend(r.into_some()),
                     (Feed::Concat, r) => out.extend(r.into_elems_all()),
@@ -231,15 +232,16 @@ pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
             Ok(Value::List(out))
         }
         Feed::OptBind | Feed::OptMap | Feed::OptList => {
+            let Value::Sum(tag, _) = *v.get() else { unreachable!("the check feeds a value of a sum") };
             let r = match v {
                 In::Ref(x) => x.as_some().map(|x| f(In::Ref(x))),
                 In::Own(x) => x.into_some().map(|x| f(In::Own(x))),
             };
             match (feed, r) {
-                (Feed::OptMap, Some(r)) => r.map(Value::some),
+                (Feed::OptMap, Some(r)) => r.map(super::junctions::pure),
                 (_, Some(r)) => r,
                 (Feed::OptList, None) => Ok(Value::List(Vec::new())),
-                (_, None) => Ok(Value::none()),
+                (_, None) => Ok(Value::Sum(tag, None)),
             }
         }
         Feed::Single | Feed::SinglePure | Feed::SingleOpt | Feed::SingleOptPure => f(In::Own(wrapped(feed, v.value()))),
@@ -252,14 +254,15 @@ fn skipped(feed: Feed, v: Value, conv: Feed) -> Value {
     fed(feed, In::Own(v), |x| Ok(wrapped(conv, x.value()))).unwrap_or_else(|_| unreachable!("a skipped step fails nowhere"))
 }
 
-/// The value `r` made the value a parameter takes as `w` says: as it is, its `some`, the list of
-/// it or of its `some`, or the list of the value of the `X?` it is (`ast::Feed`).
+/// The value `r` made the value a parameter takes as `w` says: as it is, its pure, the list of
+/// it or of its pure, or the list of the value the bind tag of the declared sum it is carries
+/// (`ast::Feed`).
 #[inline]
 fn wrapped(w: Feed, r: Value) -> Value {
     match w {
-        Feed::Pure => Value::some(r),
+        Feed::Pure => super::junctions::pure(r),
         Feed::Single => Value::List(vec![r]),
-        Feed::SinglePure => Value::List(vec![Value::some(r)]),
+        Feed::SinglePure => Value::List(vec![super::junctions::pure(r)]),
         Feed::SingleOpt => Value::List(r.into_some().into_iter().collect()),
         Feed::SingleOptPure => Value::List(match r.as_some() {
             Some(_) => vec![r],

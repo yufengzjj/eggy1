@@ -181,6 +181,9 @@ pub struct Call {
     /// named as its operand is written, which the check reads, so that errors name the
     /// operands.
     pub operands: std::sync::OnceLock<std::sync::Arc<Pipe>>,
+    /// For an `@inline` call with an input, whether the input was written as its last
+    /// argument, `(main r)`, not as the step before it, `r | main`; only how it prints.
+    pub last_written: bool,
 }
 
 /// The body is made from the function and the arguments (an `@inline` one with an input
@@ -211,12 +214,17 @@ impl Call {
             true => Arc::new(Subst::fresh().pipe(&def.body)?),
             false => def.body.clone(),
         };
-        Ok(Call { def: def.clone(), body: instance(def, &own, args)?, own, types: Default::default(), direct: Default::default(), operands: Default::default() })
+        Ok(Call { def: def.clone(), body: instance(def, &own, args)?, own, types: Default::default(), direct: Default::default(), operands: Default::default(), last_written: false })
+    }
+
+    /// The same call, its input written as its last argument.
+    pub fn last_written(&self) -> Call {
+        Call { def: self.def.clone(), own: self.own.clone(), body: self.body.clone(), types: self.types, direct: Default::default(), operands: Default::default(), last_written: true }
     }
 
     /// The same call, checked, with the arguments `args` read at the run.
     pub fn with_args(&self, args: &[Pipe]) -> Result<Call, String> {
-        Ok(Call { def: self.def.clone(), own: self.own.clone(), body: instance(&self.def, &self.own, args)?, types: self.types, direct: Default::default(), operands: Default::default() })
+        Ok(Call { def: self.def.clone(), own: self.own.clone(), body: instance(&self.def, &self.own, args)?, types: self.types, direct: Default::default(), operands: Default::default(), last_written: self.last_written })
     }
 
     /// The definition the call runs: the one at its place in `defs`.
@@ -703,7 +711,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
     if !method && super::lexer::is_operator(&name) && !super::source::registered(super::names::split(&full).0) {
         return Err(format!("{what}: {name} is an operator; only the sources the language and the host register define one"));
     }
-    if function.is_some() || super::names::is_form(&full) || ["extern", "def", "case", "type", "trait", "impl", "where"].contains(&name.as_str()) {
+    if function.is_some() || super::names::is_form(&full) || ["extern", "def", "case", "type", "trait", "impl", "where", "junction"].contains(&name.as_str()) {
         return Err(format!("{what}: the name of a function or form"));
     }
     if super::vars::position(&full).is_some_and(super::vars::is_defined) {
@@ -718,7 +726,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
             return Err(format!("{what}: a local name has no '.': {n}"));
         }
         let taken = var_index(n).is_some() || get(n).is_some() || resolve(n).is_some() || defs.contains_key(n) || *n == name;
-        if taken || ["def", "extern", "case", "type", "trait", "impl", "where"].contains(&n.as_str()) {
+        if taken || ["def", "extern", "case", "type", "trait", "impl", "where", "junction"].contains(&n.as_str()) {
             return Err(format!("{what}: parameter {n} is the name of a variable, function or definition"));
         }
         if *n == name || params[..i].contains(n) {
@@ -1006,7 +1014,7 @@ fn def_body(d: &Def, s: String) -> String {
 /// checks of list variables and assignments see it.
 pub fn expand<'c>(c: &'c Call, args: &[Pipe]) -> std::borrow::Cow<'c, Pipe> {
     let pipes = args.iter().zip(&c.def.params).map(|(a, p)| p.ty.is_step().then_some(a)).collect();
-    let s = Subst { owned: Vec::new(), pipes, values: Vec::new(), runs: false, fresh: false };
+    let s = Subst { owned: Vec::new(), pipes, values: Vec::new(), runs: false, fresh: false, branches: Default::default() };
     match s.changed(&c.body).expect("no name to put in place") {
         Some(p) => std::borrow::Cow::Owned(p),
         None => std::borrow::Cow::Borrowed(&c.body),
@@ -1021,7 +1029,7 @@ pub(crate) fn instance(def: &Def, own: &Arc<Pipe>, args: &[Pipe]) -> Result<Arc<
     }
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let fresh = |g: &str| format!("{g}#{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    let mut s = Subst { owned: Vec::new(), pipes: vec![None; def.params.len()], values: Vec::new(), runs: true, fresh: false };
+    let mut s = Subst { owned: Vec::new(), pipes: vec![None; def.params.len()], values: Vec::new(), runs: true, fresh: false, branches: Default::default() };
     // An `@inline` call shares the caller's variables, so its input and value arguments are
     // bound under names of its own there.
     let mut binds = Vec::new();
@@ -1046,18 +1054,20 @@ pub(crate) fn instance(def: &Def, own: &Arc<Pipe>, args: &[Pipe]) -> Result<Arc<
 /// the pipeline arguments (`expand`). `runs`: the copy runs, so it is made whole, each term at
 /// an address of its own (memo keys hold the addresses of function arguments), sharing the
 /// cells the check wrote; else it is only read by the checks. `fresh`: a copy of the
-/// definition's body for a call, with cells of its own and its `@inline` calls copied too.
+/// definition's body for a call, with cells of its own and its `@inline` calls copied too, and
+/// the names its `case` branches bind its own (`branches`).
 pub(crate) struct Subst<'s> {
     owned: Vec<(String, String)>,
     pipes: Vec<Option<&'s Pipe>>,
     values: Vec<(String, &'s Pipe)>,
     runs: bool,
     fresh: bool,
+    branches: std::cell::RefCell<Vec<(String, String)>>,
 }
 
 impl<'s> Subst<'s> {
     fn fresh() -> Subst<'s> {
-        Subst { owned: Vec::new(), pipes: Vec::new(), values: Vec::new(), runs: true, fresh: true }
+        Subst { owned: Vec::new(), pipes: Vec::new(), values: Vec::new(), runs: true, fresh: true, branches: Default::default() }
     }
 
     fn renamed(&self, n: &str) -> Option<&String> {
@@ -1069,7 +1079,19 @@ impl<'s> Subst<'s> {
     }
 
     fn name(&self, n: &str) -> String {
-        self.renamed(n).map_or(n, |a| a).to_string()
+        if let Some(a) = self.renamed(n) {
+            return a.clone();
+        }
+        if !(self.fresh && super::sums::branch_local(n)) {
+            return n.to_string();
+        }
+        let mut b = self.branches.borrow_mut();
+        if let Some((_, a)) = b.iter().find(|(m, _)| m == n) {
+            return a.clone();
+        }
+        let a = super::sums::apart(n);
+        b.push((n.to_string(), a.clone()));
+        a
     }
 
     /// Whether the copy of `p` puts anything in place.
@@ -1163,9 +1185,9 @@ impl<'s> Subst<'s> {
     fn call(&self, c: &Call, given: &super::ast::Args) -> Result<Pipe, String> {
         let args = given.iter().map(|a| self.pipe(a)).collect::<Result<Vec<_>, String>>()?;
         let call = match self.fresh {
-            true => Call::new(&c.def, &args)?,
+            true => Call { last_written: c.last_written, ..Call::new(&c.def, &args)? },
             false if c.def.inline => c.with_args(&args)?,
-            false => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types, direct: Default::default(), operands: Default::default() },
+            false => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types, direct: Default::default(), operands: Default::default(), last_written: c.last_written },
         };
         Ok(Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, self.cell(given.cell))))
     }
@@ -1176,7 +1198,7 @@ pub(crate) fn renamed(p: &Pipe, names: Vec<(String, String)>) -> Result<Pipe, St
     if names.is_empty() {
         return Ok(p.clone());
     }
-    Subst { owned: names, pipes: Vec::new(), values: Vec::new(), runs: false, fresh: false }.pipe(p)
+    Subst { owned: names, pipes: Vec::new(), values: Vec::new(), runs: false, fresh: false, branches: Default::default() }.pipe(p)
 }
 
 /// What a body read in a group of functions that call each other runs once the group is
@@ -1229,8 +1251,8 @@ impl Settled<'_> {
                 };
                 let call = match real {
                     Some(d) if !d.inline => Call::new(d, &args)?,
-                    d if c.def.inline => Call { def: d.unwrap_or(&c.def).clone(), own: Arc::new(self.pipe(&c.own)?), body: Arc::new(self.pipe(&c.body)?), types: c.types, direct: Default::default(), operands: Default::default() },
-                    _ => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types, direct: Default::default(), operands: Default::default() },
+                    d if c.def.inline => Call { def: d.unwrap_or(&c.def).clone(), own: Arc::new(self.pipe(&c.own)?), body: Arc::new(self.pipe(&c.body)?), types: c.types, direct: Default::default(), operands: Default::default(), last_written: c.last_written },
+                    _ => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types, direct: Default::default(), operands: Default::default(), last_written: c.last_written },
                 };
                 Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, args_cell(p)))
             }
@@ -1295,7 +1317,7 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
     let types = c.checked().map(|(ts, ..)| ts);
     let ty = |i: usize| types.as_ref().and_then(|ts| ts.get(i).cloned()).unwrap_or_else(|| def.params[i].ty.clone());
     let assigned = |i: usize| std::iter::once(&**own).chain(args).any(|q| any(q, true, &mut |b| matches!(b, Pipe::Bind(Slot::Global(j), _, _) if *j == i)));
-    let mut s = Subst { owned: Vec::new(), pipes: vec![None; args.len()], values: Vec::new(), runs: true, fresh: false };
+    let mut s = Subst { owned: Vec::new(), pipes: vec![None; args.len()], values: Vec::new(), runs: true, fresh: false, branches: Default::default() };
     for (i, (p, a)) in def.params.iter().zip(args).enumerate() {
         match (ty(i), a) {
             (t, Pipe::Lit(_)) if !matches!(t, Ty::Fn(..)) => s.values.push((p.name.clone(), a)),

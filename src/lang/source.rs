@@ -276,6 +276,7 @@ impl Compiled {
             }
             Some("trait") => return super::traits::trait_item(item, defs, lets.registered()),
             Some("impl") => return self.impl_item(item, defs, lets),
+            Some("junction") => return super::junctions::item(item, defs, lets.registered()),
             _ => {}
         }
         let default = lets.in_library();
@@ -468,7 +469,7 @@ impl Compiled {
                 if defs.get_full(name).is_some_and(|d| d.run && d.params.is_empty()) {
                     return Err(format!("{short} is a function: a source file defines it as (def ({short} ...) ...)"));
                 }
-                if ["def", "extern", "case", "type"].contains(&short) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
+                if ["def", "extern", "case", "type", "junction"].contains(&short) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
                     return Err(format!("{short} names a function or a definition, not a variable"));
                 }
                 global_slot(name);

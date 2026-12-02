@@ -12,6 +12,7 @@ pub mod eval;
 pub(crate) mod flow;
 pub(crate) mod host;
 pub(crate) mod infer;
+pub mod junctions;
 pub mod lexer;
 pub mod names;
 pub mod program;

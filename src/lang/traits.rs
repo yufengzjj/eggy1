@@ -627,7 +627,7 @@ fn pattern(t: &Ty) -> String {
     match t {
         Ty::Foreign(e, ts) if !ts.is_empty() => format!("({} {})", e.name(), letters(ts.len())),
         Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {
-            Some(h) if h.0 == super::sums::postfix().full => "a?".into(),
+            Some(h) if *h.0 == *super::sums::postfix().full => "a?".into(),
             Some(h) if h.1.is_empty() => super::sums::shown_alias(&h.0),
             Some(h) => format!("({} {})", super::sums::shown_alias(&h.0), letters(h.1.len())),
             None => t.to_string(),

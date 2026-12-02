@@ -7,6 +7,7 @@
 use super::ast::{Cell, Feed};
 
 use super::elab::Elab;
+use super::junctions::{Ctor, outer, unwrapped};
 use super::types::{Sig, Ty};
 use std::borrow::Cow;
 
@@ -41,7 +42,7 @@ impl<'a> Elab<'a> {
         let p = &mut self.params[i];
         p.uses += 1;
         match &p.ty {
-            Some(t) if *t == ty || t.opt_of() == Some(&ty) || matches!(t, Ty::Fn(..)) && t.fits(&ty) => Ok(()),
+            Some(t) if *t == ty || unwrapped(t) == Some(&ty) || matches!(t, Ty::Fn(..)) && t.fits(&ty) => Ok(()),
             Some(t) if t.is_value() && ty.is_value() => Ok(()),
             Some(t) if p.annotated && matches!(t, Ty::Fn(..)) && !t.is_pipe() => Err(format!("parameter {n}:{t} is used where {ty} is wanted")),
             Some(t) => Err(format!("parameter {n} is used as {t} and as {ty}")),
@@ -142,12 +143,13 @@ pub(crate) enum At {
     Nowhere,
 }
 
-/// Why a junction is an error: no row of its rule holds, the value is an `X?` where its place
-/// takes no `X?` and is no junction, or the row that holds gives a feed its place does not take.
+/// Why a junction is an error: no row of its rule holds, the value is a declared sum with a
+/// default (`X?`) where its place takes what it holds and is no junction, or the row that holds
+/// gives a feed its place does not take.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fault {
     NoRule,
-    Opt,
+    Default,
     /// The value is the function value of a call with no previous step's output to fill it.
     NoInput,
     Feed(Feed),
@@ -156,7 +158,7 @@ pub(crate) enum Fault {
 /// The feeds a place takes, as a mask of `Feed` bits.
 pub(crate) const ALL: u16 = u16::MAX;
 
-/// The feeds that make no value the `some` of it, for a place that records no conversion.
+/// The feeds that make no value the pure of a declared sum, for a place that records no conversion.
 pub(crate) const UNWRAPPED: u16 = only(&[Feed::Whole, Feed::Map, Feed::MapSome, Feed::Concat, Feed::OptBind, Feed::OptMap, Feed::OptList, Feed::Single, Feed::SingleOpt]);
 
 pub(crate) const fn only(fs: &[Feed]) -> u16 {
@@ -456,8 +458,8 @@ impl<'a> Infer<'a> {
         self.attempt(|cx| cx.unify(a, b))
     }
 
-    /// Whether a value of type `g` goes where `p` is taken as it is or as its `some`: the same
-    /// type, or `S` where `S?` is taken.
+    /// Whether a value of type `g` goes where `p` is taken as it is or as its pure: the same
+    /// type, or `S` where a declared sum of `S` (`S?`) is taken.
     pub(crate) fn fits(&mut self, g: &Ty, p: &Ty) -> bool {
         let at = self.snapshot();
         let fits = self.fit(g, p).is_some();
@@ -468,10 +470,11 @@ impl<'a> Infer<'a> {
     }
 
     /// The row of `rule` a value of type `g` fed to `p`, a function giving `r`, is decided by,
-    /// and what the step then gives (`docs/list-design.md`, "接点的规则"): a type variable
-    /// `p` takes the value as it is; otherwise the outer constructors of the two decide, and
-    /// the junction waits while one it needs of the value is unknown. `p` and `r` are the
-    /// types the function is declared with, not resolved: a variable of them stays one.
+    /// and what the step then gives (`docs/lang/evaluation.md` 3): a type variable `p` takes the
+    /// value as it is; otherwise the outer constructors of the two with a junction declaration
+    /// (`junctions::outer`) decide, and the junction waits while one it needs of the value is
+    /// unknown. `p` and `r` are the types the function is declared with, not resolved: a
+    /// variable of them stays one.
     fn decide(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
         let gt = self.resolve(g);
         if let Ty::Var(_) = p {
@@ -480,50 +483,55 @@ impl<'a> Infer<'a> {
                 false => Outcome::Fail,
             };
         }
-        if let Ty::Any = gt {
-            return Outcome::Fed(Feed::Whole, r.clone());
-        }
         let input = rule == Rule::Last;
-        match (&gt, p) {
-            (Ty::Var(_), _) => Outcome::Wait,
-            (g, p) if g.opt_of().is_some() && p.opt_of().is_some() => self.whole(g, p, r),
-            (g, Ty::List(pe)) if let Some(e) = g.opt_of() => {
+        match (&gt, outer(&gt), outer(p)) {
+            (Ty::Any, ..) => Outcome::Fed(Feed::Whole, r.clone()),
+            (Ty::Var(_), ..) => Outcome::Wait,
+            (_, Some((m, _)), Some((n, _))) if m == n => self.whole(g, p, r),
+            (_, Some((m, e)), Some((n, x))) if m.converts(n) => {
                 let e = self.top(e).clone();
-                match &e {
-                    Ty::Var(_) if input => Outcome::Wait,
-                    Ty::List(_) if input => self.with(Self::opt_feed(r), &e, p, Self::some(r)),
-                    _ => self.with(Feed::SingleOpt, &e, pe, r.clone()),
+                match outer(&e) {
+                    _ if !input => self.with(conv_feed(m, n), &e, x, r.clone()),
+                    _ if matches!(e, Ty::Var(_)) => Outcome::Wait,
+                    Some((k, _)) if k == n => self.bind_of(m, &e, p, r),
+                    _ => self.with(conv_feed(m, n), &e, x, r.clone()),
                 }
             }
-            (g, _) if g.opt_of().is_some() && !input => Outcome::Fail,
-            (g, _) if let Some(e) = g.opt_of() => {
+            (_, Some((m, _)), Some((n, x))) if matches!(x, Ty::Var(_)) || outer(x).is_some_and(|(k, _)| k == m) => self.pure(n, g, x, r),
+            (_, Some(_), _) if !input => Outcome::Fail,
+            (_, Some((m, e)), n) => {
                 let e = self.top(e).clone();
-                self.with(Self::opt_feed(r), &e, p, Self::some(r))
-            }
-            (_, p) if matches!(p.opt_of(), Some(Ty::Var(_))) => self.whole(g, p, r),
-            (Ty::List(ge), _) if !matches!(p, Ty::List(_)) && !matches!(p.opt_of(), Some(Ty::List(_))) => {
-                if !input {
-                    return Outcome::Fail;
+                match n.is_some() && matches!(e, Ty::Var(_)) {
+                    true => Outcome::Wait,
+                    false => self.bind_of(m, &e, p, r),
                 }
-                if matches!(self.top(ge), Ty::Var(_)) && p.opt_of().is_some() {
-                    return Outcome::Wait;
-                }
-                let (f, t) = Self::map(r);
-                let ge = (**ge).clone();
-                self.with(f, &ge, p, t)
             }
-            (_, Ty::List(pe)) if !gt.is_list() => self.with(Feed::Single, g, pe, r.clone()),
-            _ => self.whole(g, p, r),
+            (_, None, Some((n, x))) => self.pure(n, g, x, r),
+            (_, None, None) => self.whole(g, p, r),
         }
     }
 
-    /// How the value of an `X?` is fed to a function giving `r`: the result a list (none the empty
-    /// list), an `X?` itself, or made the `some` of it.
-    fn opt_feed(r: &Ty) -> Feed {
-        match r {
-            Ty::List(_) => Feed::OptList,
-            r if r.opt_of().is_some() => Feed::OptBind,
-            _ => Feed::OptMap,
+    /// The bind of `m` on a value holding `e` fed to `p`, by the outer constructor of `r`: the
+    /// result one of `m` itself, a constructor `m` converts to (the value converted first), one
+    /// that converts to `m` (each result converted), else each result made the pure of `m`.
+    fn bind_of(&mut self, m: Ctor, e: &Ty, p: &Ty, r: &Ty) -> Outcome {
+        let (f, t) = match outer(r) {
+            Some((k, _)) if k == m => (bind_feed(m), r.clone()),
+            Some((k, _)) if m.converts(k) => (conv_bind_feed(m, k), r.clone()),
+            Some((k, s)) if k.converts(m) => (bind_conv_feed(m, k), m.make(s.clone())),
+            _ => (map_feed(m), m.make(r.clone())),
+        };
+        self.with(f, e, p, t)
+    }
+
+    /// The pure of `n`: the value `g` made one of `n` where it fits `x`, what `n` holds.
+    fn pure(&mut self, n: Ctor, g: &Ty, x: &Ty, r: &Ty) -> Outcome {
+        match n {
+            Ctor::List => self.with(Feed::Single, g, x, r.clone()),
+            Ctor::Sum(_) => match self.attempt(|cx| cx.unify(g, x)) {
+                true => Outcome::Fed(Feed::Pure, r.clone()),
+                false => Outcome::Fail,
+            },
         }
     }
 
@@ -532,8 +540,8 @@ impl<'a> Infer<'a> {
         self.with(Feed::Whole, g, p, r.clone())
     }
 
-    /// The feed `f` giving `t`, where the value `g` it hands on fits `p`, as it is or as its
-    /// `some` (`Feed::pure`).
+    /// The feed `f` giving `t`, where the value `g` it hands on fits `p`, as it is or as the
+    /// pure of a declared sum (`Feed::pure`).
     fn with(&mut self, f: Feed, g: &Ty, p: &Ty, t: Ty) -> Outcome {
         let at = self.snapshot();
         match self.fit(g, p) {
@@ -546,62 +554,38 @@ impl<'a> Infer<'a> {
         }
     }
 
-    /// How each element is fed to a function giving `r`, and what that gives.
-    fn map(r: &Ty) -> (Feed, Ty) {
-        match r {
-            Ty::List(_) => (Feed::Concat, r.clone()),
-            r if let Some(s) = r.opt_of() => (Feed::MapSome, Ty::list(s.clone())),
-            _ => (Feed::Map, Ty::list(r.clone())),
-        }
-    }
-
-    /// What a function giving `r` gives on an `X?`: `r` where it is a list or an `X?`, else
-    /// `r?`.
-    fn some(r: &Ty) -> Ty {
-        match r {
-            Ty::List(_) => r.clone(),
-            r if r.opt_of().is_some() => r.clone(),
-            r => Ty::opt(r.clone()),
-        }
-    }
-
-    /// Makes `g` the type `p` takes: the same type (false), or `S` where `S?` is taken, which
-    /// the value's `some` is (true); `None` where neither holds, some variables maybe bound.
+    /// Makes `g` the type `p` takes: the same type (false), or `S` where a declared sum of `S`
+    /// is taken, which the value's pure is (true); `None` where neither holds, some variables
+    /// maybe bound. A value of a declared sum is taken as it is.
     fn fit(&mut self, g: &Ty, p: &Ty) -> Option<bool> {
         match (self.resolve(g), self.resolve(p)) {
             (Ty::Var(_), _) => self.unify(g, p).then_some(false),
-            (g, _) if g.opt_of().is_some() => self.unify(&g, p).then_some(false),
-            (_, ref p) if let Some(e) = p.opt_of() => self.unify(g, e).then_some(true),
+            (g, _) if unwrapped(&g).is_some() => self.unify(&g, p).then_some(false),
+            (_, ref p) if let Some(e) = unwrapped(p) => self.unify(g, e).then_some(true),
             _ => self.unify(g, p).then_some(false),
         }
     }
 
     /// The unknown type a waiting junction of `g` fed to `p` by `rule` needs, and the one its
-    /// function takes there, which it is made: the value the parameter, the value of an `X?`
-    /// given to `[X]` that `X`, an element mapped to an `X?` that `X?`, a value read as a
-    /// number `num`.
-    fn assumed(&self, rule: Rule, g: &Ty, p: &Ty) -> (Ty, Option<Ty>) {
-        let inner = match self.top(g) {
-            Ty::List(e) => Some(self.top(e)),
-            g => g.opt_of().map(|e| self.top(e)),
+    /// function takes there, which it is made: the value the parameter, what a value holds
+    /// given to a constructor it converts to what that one holds, else the parameter.
+    fn assumed(&self, g: &Ty, p: &Ty) -> (Ty, Ty) {
+        let gt = self.top(g);
+        let (a, b) = match (outer(gt), outer(p)) {
+            (Some((m, e)), Some((n, x))) if m.converts(n) => (e, x),
+            (Some((_, e)), _) => (e, p),
+            _ => (gt, p),
         };
-        let a = inner.unwrap_or_else(|| self.top(g)).clone();
-        let b = match (rule, self.top(g), p) {
-            (_, g, Ty::List(pe)) if g.opt_of().is_some() => Some((**pe).clone()),
-            _ => Some(p.clone()),
-        };
-        (a, b)
+        (self.top(a).clone(), b.clone())
     }
 
-    /// The feed a junction still waiting after `assumed` takes: as it is, the list of the
-    /// value of an `X?`, or each element.
-    fn default(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
-        match (rule, self.resolve(g), p) {
-            (_, ref g, Ty::List(pe)) if let Some(e) = g.opt_of() => self.with(Feed::SingleOpt, e, pe, r.clone()),
-            (_, Ty::List(e), _) => {
-                let (f, t) = Self::map(r);
-                self.with(f, &e, p, t)
-            }
+    /// The feed a junction still waiting after `assumed` takes: as it is, the value converted,
+    /// or the bind of its constructor.
+    fn default(&mut self, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
+        let gt = self.resolve(g);
+        match (outer(&gt), outer(p)) {
+            (Some((m, e)), Some((n, x))) if m.converts(n) => self.with(conv_feed(m, n), &e.clone(), x, r.clone()),
+            (Some((m, e)), _) => self.bind_of(m, &e.clone(), p, r),
             _ => self.whole(g, p, r),
         }
     }
@@ -609,10 +593,10 @@ impl<'a> Infer<'a> {
     /// `decide`, an unknown type it needs made the one the function takes (`assumed`).
     fn decide_now(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
         match self.decide(rule, g, p, r) {
-            Outcome::Wait => match self.assumed(rule, g, p) {
-                (a, Some(b)) if !self.unify(&a, &b) => Outcome::Fail,
+            Outcome::Wait => match self.assumed(g, p) {
+                (a, b) if !self.unify(&a, &b) => Outcome::Fail,
                 _ => match self.decide(rule, g, p, r) {
-                    Outcome::Wait => self.default(rule, g, p, r),
+                    Outcome::Wait => self.default(g, p, r),
                     o => o,
                 },
             },
@@ -668,19 +652,19 @@ impl<'a> Infer<'a> {
         self.unfilled.iter().find(|(j, _)| j == k).map(|(_, n)| n.as_str())
     }
 
-    /// Why a junction of `g` to `p` by `rule` holds no row: `g` is an `X?` off a junction where
-    /// its `X` fits, or else none.
+    /// Why a junction of `g` to `p` by `rule` holds no row: `g` is a declared sum with a
+    /// default off a junction where what it holds fits, or else none.
     fn fault(&mut self, rule: Rule, g: &Ty, p: &Ty) -> Fault {
         if self.unfilled_name(g).is_some() {
             return Fault::NoInput;
         }
         let want = p.clone();
         match (rule, self.resolve(g)) {
-            (Rule::Arg, ref g) if let Some(x) = g.opt_of() => {
+            (Rule::Arg, ref g) if let Some((x, _)) = super::junctions::defaulted(g) => {
                 let at = self.snapshot();
                 let fits = self.unify(x, &want);
                 self.rollback(at);
-                if fits { Fault::Opt } else { Fault::NoRule }
+                if fits { Fault::Default } else { Fault::NoRule }
             }
             _ => Fault::NoRule,
         }
@@ -734,9 +718,8 @@ impl<'a> Infer<'a> {
         let (js, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|j| j.from == k);
         self.waiting = rest;
         for j in &js {
-            if let (a, Some(b)) = self.assumed(j.rule, &j.g, &j.p) {
-                self.attempt(|cx| cx.unify(&a, &b));
-            }
+            let (a, b) = self.assumed(&j.g, &j.p);
+            self.attempt(|cx| cx.unify(&a, &b));
         }
         for j in &js {
             self.take(j, true)?;
@@ -751,7 +734,7 @@ impl<'a> Infer<'a> {
 
     fn take_in(&mut self, j: &Junction<'a>, forced: bool) -> Result<bool, String> {
         let t = match self.decide(j.rule, &j.g, &j.p, &j.r) {
-            Outcome::Wait if forced => self.default(j.rule, &j.g, &j.p, &j.r),
+            Outcome::Wait if forced => self.default(&j.g, &j.p, &j.r),
             o => o,
         };
         let t = match t {
@@ -984,10 +967,7 @@ impl<'a> Infer<'a> {
             Ty::Var(k) => *k,
             _ => u32::MAX,
         };
-        let inside = match self.top(g) {
-            Ty::List(e) => var(self.top(e)),
-            g => g.opt_of().map_or(u32::MAX, |e| var(self.top(e))),
-        };
+        let inside = outer(self.top(g)).map_or(u32::MAX, |(_, e)| var(self.top(e)));
         [var(self.top(g)), inside]
     }
 
@@ -1028,7 +1008,7 @@ impl<'a> Infer<'a> {
                     }
                 }
             }
-            let needs: Vec<(Ty, Option<Ty>)> = self.waiting.iter().map(|j| self.assumed(j.rule, &j.g, &j.p)).collect();
+            let needs: Vec<(Ty, Ty)> = self.waiting.iter().map(|j| self.assumed(&j.g, &j.p)).collect();
             let root = |i: usize, a: &Ty| !matches!(a, Ty::Var(k) if given.iter().any(|&(j, m)| j != i && m == *k));
             let all = !needs.iter().enumerate().any(|(i, (a, _))| root(i, a));
             let mut js = Vec::new();
@@ -1043,9 +1023,7 @@ impl<'a> Infer<'a> {
                 }
             }
             for (a, b) in &assumed {
-                if let Some(b) = b
-                    && !self.attempt(|cx| cx.unify(a, b))
-                {
+                if !self.attempt(|cx| cx.unify(a, b)) {
                     return Err(self.open_type(a, &js, &assumed));
                 }
             }
@@ -1072,7 +1050,7 @@ impl<'a> Infer<'a> {
 
     /// The error where the unknown type `a` the junctions `js` wait on is taken (`assumed`) as
     /// types that differ.
-    fn open_type(&self, a: &Ty, js: &[Junction<'a>], assumed: &[(Ty, Option<Ty>)]) -> String {
+    fn open_type(&self, a: &Ty, js: &[Junction<'a>], assumed: &[(Ty, Ty)]) -> String {
         let place = |j: &Junction<'a>| {
             let e = (j.why)(self, Fault::NoRule, &j.g, &j.p).unwrap_or_default();
             let e = e.split(';').next().unwrap_or_default().to_string();
@@ -1108,7 +1086,7 @@ impl<'a> Infer<'a> {
     }
 
     /// `fn_fits` for a function value that runs as it is: no value it is fed or gives is made
-    /// the `some` of it.
+    /// the pure of a declared sum.
     pub(crate) fn fn_runs_as(&mut self, have: &Ty, want: &Ty) -> bool {
         self.fn_fits_by(have, want, false)
     }
@@ -1118,7 +1096,7 @@ impl<'a> Infer<'a> {
         self.attempt(|cx| match (cx.resolve(have), cx.resolve(want)) {
             (Ty::Fn(p, r), Ty::Fn(w, v)) => match cx.decide_now(Rule::Last, &w, &p, &r) {
                 Outcome::Fed(f, _) if wraps(f) => false,
-                Outcome::Fed(_, t) if cx.resolve(&t).opt_of().is_some() && !matches!(cx.resolve(&v), Ty::List(_) | Ty::Var(_)) && cx.resolve(&v).opt_of().is_none() => false,
+                Outcome::Fed(_, t) if let Some((m, _)) = outer(&cx.resolve(&t)).filter(|(m, _)| matches!(m, Ctor::Sum(_))) && !matches!(cx.resolve(&v), Ty::Var(_)) && !outer(&cx.resolve(&v)).is_some_and(|(n, _)| n == m || m.converts(n)) => false,
                 Outcome::Fed(_, t) => matches!(cx.decide_now(Rule::Arg, &t, &v, &v), Outcome::Fed(f, _) if !wraps(f)),
                 _ => false,
             },
@@ -1291,15 +1269,63 @@ pub(crate) fn within(inside: &[String], active: &[String], e: String) -> String 
 }
 
 /// How a call of a `@timed` function whose last parameter takes `p` and that gives `r` gives
-/// that value where it is skipped past the time limit: as it is, the list of it, the list of the
-/// value of the `X?` it is, or its `some`, by the outer shapes of the two; as it is where a type
-/// is not known (the types of a generic body).
+/// that value where it is skipped past the time limit: as it is, converted (the list of the
+/// value of the `X?` it is), or made the pure of the outer constructor of `r` (the list of it,
+/// its `some`), by the junction declarations of the two; as it is where a type is not known
+/// (the types of a generic body).
 fn skip_conv(p: &Ty, r: &Ty) -> Feed {
-    match (p, r) {
-        (Ty::Var(_), _) | (_, Ty::Var(_)) | (Ty::List(_), _) => Feed::Whole,
-        (p, Ty::List(_)) if p.opt_of().is_some() => Feed::SingleOpt,
-        (_, Ty::List(_)) => Feed::Single,
-        (p, r) if r.opt_of().is_some() && p.opt_of().is_none() => Feed::Pure,
-        _ => Feed::Whole,
+    match (p, outer(p), outer(r)) {
+        (Ty::Var(_), ..) | (_, _, None) => Feed::Whole,
+        (_, Some((m, _)), Some((n, _))) if m == n => Feed::Whole,
+        (_, Some((m, _)), Some((n, _))) if m.converts(n) => conv_feed(m, n),
+        (_, _, Some((n, _))) => pure_feed(n),
+    }
+}
+
+/// The feed that makes a value the pure of `n`.
+fn pure_feed(n: Ctor) -> Feed {
+    match n {
+        Ctor::List => Feed::Single,
+        Ctor::Sum(_) => Feed::Pure,
+    }
+}
+
+/// The feed that converts a value of `m` to one of `n`.
+fn conv_feed(m: Ctor, n: Ctor) -> Feed {
+    match (m, n) {
+        (Ctor::Sum(_), Ctor::List) => Feed::SingleOpt,
+        _ => unreachable!("only a declared sum converts, to a list"),
+    }
+}
+
+/// The feed of the bind of `m` whose results are of `m`.
+fn bind_feed(m: Ctor) -> Feed {
+    match m {
+        Ctor::List => Feed::Concat,
+        Ctor::Sum(_) => Feed::OptBind,
+    }
+}
+
+/// The feed of the bind of `m` whose results are each made the pure of `m`.
+fn map_feed(m: Ctor) -> Feed {
+    match m {
+        Ctor::List => Feed::Map,
+        Ctor::Sum(_) => Feed::OptMap,
+    }
+}
+
+/// The feed of the bind of `k` on a value of `m` converted to `k`.
+fn conv_bind_feed(m: Ctor, k: Ctor) -> Feed {
+    match (m, k) {
+        (Ctor::Sum(_), Ctor::List) => Feed::OptList,
+        _ => unreachable!("only a declared sum converts, to a list"),
+    }
+}
+
+/// The feed of the bind of `m` whose results, of `k`, are each converted to `m`.
+fn bind_conv_feed(m: Ctor, k: Ctor) -> Feed {
+    match (m, k) {
+        (Ctor::List, Ctor::Sum(_)) => Feed::MapSome,
+        _ => unreachable!("only a declared sum converts, to a list"),
     }
 }

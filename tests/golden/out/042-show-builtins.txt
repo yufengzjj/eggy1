@@ -7,6 +7,9 @@ eggy1 --show-builtins
 
 # --- module opt (the language, which every program opens)
 (type @postfix (opt a) <none | some: a>)
+(junction (opt a) (bind some) (to [a]) (default else))
+# defined by def:
+@inline (opt.else d x)
 
 # --- module list (the language, which every program opens)
 # The elements c holds for, each taken alone.
@@ -35,8 +38,6 @@ eggy1 --show-builtins
 (extern @timed (pipe.if c:a->num p:a->b q:a->b x:a) b)
 # 1 when r and x are values that are equal, as in (same (main r) main); 0 when either is none.
 (extern @pure (pipe.same r:a? x:a?) num where a: eq)
-# x where it has a value, else d, as in (else 0 (size main)).
-(extern @pure (pipe.else d:a x:a?) a)
 # defined by def:
 (pipe.repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a] where a: eq
 (pipe.repeat n:num p:[a]->[a] g:[a]) [a] where a: eq

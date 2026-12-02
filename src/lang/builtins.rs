@@ -214,7 +214,7 @@ pub(crate) fn sample(s: &Sig) -> String {
             t if t.is_literal(super::types::Literal::Integers) || matches!(t, Ty::Fn(_, b) if b.is_literal(super::types::Literal::Integers)) => "1".into(),
             t if t.is_step() => "id".into(),
             t if t.is_literal(super::types::Literal::Strings) => "\"m\"".into(),
-            t if t.opt_of().is_some() => "(main x)".into(),
+            t if super::junctions::unwrapped(t).is_some() => "(main x)".into(),
             Ty::Tuple(ts) => format!("({})", ts.iter().map(arg).collect::<Vec<_>>().join(", ")),
             _ => "x".into(),
         }
