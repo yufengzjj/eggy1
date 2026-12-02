@@ -69,7 +69,7 @@ impl Compiled {
             if t.run {
                 match t.gives {
                     Gives::Fn => unread = true,
-                    _ if t.pipe.call().is_some_and(|(c, _)| c.def.inline && !c.def.timed()) => flat_stages(&t.pipe).iter().for_each(|p| dropped(p, &mut unread, &mut uses.dropping)),
+                    _ if t.pipe.call().is_some_and(|(c, _)| c.def.inline) => flat_stages(&t.pipe).iter().for_each(|p| dropped(p, &mut unread, &mut uses.dropping)),
                     _ => dropped(&t.pipe, &mut unread, &mut uses.dropping),
                 }
             }
@@ -293,10 +293,7 @@ impl Uses {
                         _ => self.arg(|u| u.walk(a)),
                     }
                 }
-                match c.def.timed() {
-                    true => self.arg(|u| u.walk(&expand(c, args))),
-                    false => self.walk(&expand(c, args)),
-                }
+                self.walk(&expand(c, args));
             }
             // A pipeline argument runs with the caller's local variables, at any point of the call
             // and any number of times.
@@ -333,7 +330,7 @@ impl Uses {
     fn seq(&mut self, ps: &[Pipe]) {
         let written = ps;
         let flat: Vec<Pipe>;
-        let ps = match ps.iter().any(|p| p.call().is_some_and(|(c, _)| c.def.inline && !c.def.timed())) {
+        let ps = match ps.iter().any(|p| p.call().is_some_and(|(c, _)| c.def.inline)) {
             true => {
                 flat = ps.iter().flat_map(flat_stages).collect();
                 &flat
@@ -601,7 +598,7 @@ fn dropped(p: &Pipe, unread: &mut bool, dropping: &mut Vec<String>) {
 /// else read at the call, a step there (a `filter` of it).
 fn flat_stages(p: &Pipe) -> Vec<Pipe> {
     match p {
-        Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.timed() => {
+        Pipe::App(Fun::Def(c), args) if c.def.inline => {
             let params = c.params();
             let once = c.def.input.is_none() && !c.def.step();
             let num = args.iter().zip(params.iter()).filter(|(_, p)| !matches!(p.ty, super::types::Ty::Fn(..)));
@@ -685,10 +682,10 @@ fn uses_input(p: &Pipe) -> bool {
 }
 
 /// Whether evaluating `e` gives the same value wherever the variables have the same values,
-/// and does nothing else: literals, reads of value variables and parameters (not of the
-/// deadline, which the clock moves; a parameter's argument is judged at the call), tuples,
-/// operators, calls of `@pure` built-ins and of functions not `@timed` whose bodies are pure,
-/// all on pure arguments. A late-bound function is judged by its definition in `defs`.
+/// and does nothing else: literals, reads of global variables, value variables and parameters
+/// (a parameter's argument is judged at the call), tuples, operators, calls of `@pure`
+/// built-ins and of functions whose bodies are pure, all on pure arguments. A late-bound
+/// function is judged by its definition in `defs`.
 pub(crate) fn pure(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
     pure_in(e, defs, &mut Vec::new(), false)
 }
@@ -702,8 +699,7 @@ fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*
     let all = |ps: &[Pipe], seen: &mut Vec<_>| ps.iter().all(|q| pure_in(q, defs, seen, run));
     match e {
         Pipe::Lit(_) | Pipe::Name(_) => true,
-        Pipe::Var(Slot::Global(i)) => super::vars::kind(*i) != super::vars::VarKind::Deadline,
-        Pipe::Var(Slot::Local(_, Holds::Value) | Slot::Param(..)) => true,
+        Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Value) | Slot::Param(..)) => true,
         Pipe::Var(_) => false,
         Pipe::Tuple(ps) => ps.iter().all(|(q, _)| pure_in(q, defs, seen, run)),
         Pipe::Index(q, _) | Pipe::FnValue(q) => pure_in(q, defs, seen, run),
@@ -711,7 +707,7 @@ fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*
         Pipe::App(Fun::Builtin(b), args) => b.sig.pure && all(args, seen),
         Pipe::App(Fun::Def(c), args) => {
             let d = c.latest_def(defs);
-            if d.timed() || !all(args, seen) {
+            if !all(args, seen) {
                 return false;
             }
             if seen.contains(&std::sync::Arc::as_ptr(d)) {

@@ -59,20 +59,17 @@ impl Top {
 }
 
 /// What a program gave: the value of its last top-level statement (none when that is a
-/// definition or an assignment), the steps skipped past a time limit, and the warnings of
-/// reading it.
+/// definition or an assignment) and the warnings of reading it.
 pub struct Outcome {
     pub value: Option<Value>,
-    pub skipped: u64,
     pub warnings: Vec<String>,
 }
 
 /// What running a program gave: the value of its last top-level statement, as its dictionary
-/// of `show` writes it too, and the steps skipped past a time limit.
+/// of `show` writes it too.
 pub struct Ran {
     pub value: Option<Value>,
     pub written: Option<String>,
-    pub skipped: u64,
 }
 
 /// Reads, checks and runs the program `source`; `globals` are `NAME = VALUE` assignments
@@ -81,8 +78,8 @@ pub fn run(source: &str, globals: &[(&str, &str)]) -> Result<Outcome, String> {
     let mut prog = Program::new();
     prog.read(source)?;
     let (passes, warnings) = prog.finish()?;
-    let Ran { value, skipped, .. } = execute(&passes, globals)?;
-    Ok(Outcome { value, skipped, warnings })
+    let Ran { value, .. } = execute(&passes, globals)?;
+    Ok(Outcome { value, warnings })
 }
 
 /// Runs the program `p` read before (`run`).
@@ -99,7 +96,6 @@ pub fn execute_then<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() 
 /// `execute_then` with the names of `p` the ones the parse under way defines, as the program
 /// writes them.
 fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
-    super::vars::set(super::vars::DEADLINE, super::vars::INF);
     host::start();
     clear_failed();
     super::eval::keeping(p, || scoped(|| {
@@ -133,7 +129,7 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
             (Some(v), None) => Some(super::builtins::shown(v)),
             (None, _) => None,
         };
-        Ok((Ran { value, written, skipped: super::eval::skips() }, f()))
+        Ok((Ran { value, written }, f()))
     }))
 }
 

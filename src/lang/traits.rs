@@ -751,7 +751,7 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
             return Err(format!("unknown type {c} in {item}"));
         }
         let last = if op { None } else { params.pop() };
-        built.push(Sig { name: m.name.clone(), module: module.to_string(), params, last, result, timed: false, pure: m.attrs.iter().any(|a| a == "pure"), doc: format!("A method of {name}."), wheres: Vec::new() });
+        built.push(Sig { name: m.name.clone(), module: module.to_string(), params, last, result, pure: m.attrs.iter().any(|a| a == "pure"), doc: format!("A method of {name}."), wheres: Vec::new() });
     }
     Ok(built)
 }
@@ -994,7 +994,7 @@ fn extern_method(sub: &str, sig: &Sig, letters: &[char], tr: &Trait, head: &str)
         }
     }
     let name = format!("({} {head}).{}", tr.name, e.name);
-    let got = Sig { name, module: super::names::own(), params, last, result, timed: false, pure: e.attrs.iter().any(|a| a == "pure"), doc: String::new(), wheres: sorted(wheres) };
+    let got = Sig { name, module: super::names::own(), params, last, result, pure: e.attrs.iter().any(|a| a == "pure"), doc: String::new(), wheres: sorted(wheres) };
     if !got.same_shape(sig) {
         return Err(format!("{sub}: the method {} of ({} {head}) is declared {sig}", e.name, tr.name));
     }

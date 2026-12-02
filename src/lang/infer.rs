@@ -301,9 +301,6 @@ pub(crate) struct Infer<'a> {
     pub(crate) out: Vec<Feed>,
     /// The nodes whose types the run reads, and their types.
     pub(crate) checked: Vec<(super::ast::TyCell, Ty)>,
-    /// The calls of `@timed` functions, the type their last parameter takes and the one they
-    /// give, whose conversion of the one to the other `write_checked` writes (`Cell::skip`).
-    pub(crate) skips: Vec<(Cell, Ty, Ty)>,
     /// The local variables bound again while the type they hold is unknown: the name, the
     /// type held, the new one and the step that gives it. The new type must be the one held
     /// once that is known, by the binding before and the uses, as where it is known already.
@@ -336,7 +333,7 @@ pub(crate) struct Infer<'a> {
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(), skips: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new(), infix: None, infix_args: None }
+        Infer { vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new(), infix: None, infix_args: None }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -1175,9 +1172,6 @@ impl<'a> Infer<'a> {
         for (c, t) in &self.checked {
             c.set(self.zonk(t));
         }
-        for (c, p, r) in &self.skips {
-            c.set_skip(skip_conv(&self.zonk(p), &self.zonk(r)));
-        }
     }
 
     /// The types `ts` of a function's signature with their variables left made the type
@@ -1262,28 +1256,6 @@ impl Ty {
 pub(crate) fn within(inside: &[String], active: &[String], e: String) -> String {
     let k = inside.iter().zip(active).take_while(|(a, b)| a == b).count();
     inside[k..].iter().rev().filter(|n| !n.is_empty()).fold(e, |e, n| format!("in @inline {n}: {e}"))
-}
-
-/// How a call of a `@timed` function whose last parameter takes `p` and that gives `r` gives
-/// that value where it is skipped past the time limit: as it is, converted (the list of the
-/// value of the `X?` it is), or made the pure of the outer constructor of `r` (the list of it,
-/// its `some`), by the junction declarations of the two; as it is where a type is not known
-/// (the types of a generic body).
-fn skip_conv(p: &Ty, r: &Ty) -> Feed {
-    match (p, outer(p), outer(r)) {
-        (Ty::Var(_), ..) | (_, _, None) => Feed::Whole,
-        (_, Some((m, _)), Some((n, _))) if m == n => Feed::Whole,
-        (_, Some((m, _)), Some((n, _))) if m.converts(n) => conv_feed(m, n),
-        (_, _, Some((n, _))) => pure_feed(n),
-    }
-}
-
-/// The feed that makes a value the pure of `n`.
-fn pure_feed(n: Ctor) -> Feed {
-    match n {
-        Ctor::Seq => Feed::Single,
-        Ctor::Sum(_) => Feed::Pure,
-    }
 }
 
 /// The feed that converts a value of `m` to one of `n`.

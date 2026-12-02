@@ -1,8 +1,8 @@
 //! What the language reads of the simplification, which embeds it: the built-in functions it
-//! implements, what a program start and a skipped step mean to it, and the sources it
+//! implements, what a program start means to it, and the sources it
 //! registers. Every use of it in `lang` goes through here.
 
-pub(crate) use crate::builtin_passes::{skipped, start};
+pub(crate) use crate::builtin_passes::start;
 pub(crate) use crate::eval::FastMap;
 
 /// The sources the host registers, by module name: `term`, its element type and its functions,

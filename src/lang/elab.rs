@@ -1658,7 +1658,7 @@ fn assignable(n: &str) -> Result<usize, String> {
 }
 
 pub(crate) fn known_name(n: &str) -> bool {
-    var_index(n).is_some() || get(n).is_some() || super::names::defined(n).is_ok_and(|f| super::vars::fixed_position(&f).is_some())
+    var_index(n).is_some() || get(n).is_some()
 }
 
 /// `p` on the list value `input` instead of the previous step's output (`(f g)`, `g | f`).

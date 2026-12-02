@@ -41,19 +41,17 @@ fn time_limit_ends_with_its_sequence() {
     let limit = |ms: Option<u64>| Pipe::assign(at, Pipe::Lit(Lit::Word(ms.unwrap_or(INF))));
     crate::passes::in_default_run(|| {
         run_on(&limit(Some(0)), vec![], &env).unwrap();
-        assert!(past_deadline(0.0, &env), "a deadline at 0 ms of clock is past");
+        assert!(past_deadline(0.0), "a deadline at 0 ms of clock is past");
         scoped(|| {
             run_on(&limit(None), vec![], &env).unwrap();
-            assert!(past_deadline(0.0, &env), "a clear inside keeps the outer limit");
-            run_on(&limit(Some(100_000)), vec![], &env).unwrap();
-            assert!(past_deadline(0.0, &env), "an inner limit is never later than the outer one");
+            assert!(!past_deadline(0.0), "the innermost binding is in force, later than the outer one or not");
         });
-        assert!(past_deadline(0.0, &env));
+        assert!(past_deadline(0.0), "and ends with its sequence");
         run_on(&limit(None), vec![], &env).unwrap();
-        assert!(!past_deadline(0.0, &env));
+        assert!(!past_deadline(0.0));
         run_on(&limit(Some(0)), vec![], &env).unwrap();
     });
-    assert!(!past_deadline(0.0, &env), "a limit ends with its sequence");
+    assert!(!past_deadline(0.0), "a limit ends with its sequence");
 }
 
 #[test]
@@ -150,7 +148,7 @@ fn steps_past_the_limit_are_counted() {
     let step = |p: &str| run_on(&parse_default(p), vec![Cand::new("(Var \"x\")", "input", T32)], &env).unwrap();
     crate::passes::in_default_run(|| {
         step("rewrite | (time_limit = 0 | id)");
-        assert_eq!(crate::builtin_passes::skips(), 0, "an untimed step past the limit runs");
+        assert_eq!(crate::builtin_passes::skips(), 0, "a step past the limit that is no mba built-in runs");
         step("time_limit = 0 | rewrite | rewrite");
         assert_eq!(crate::builtin_passes::skips(), 2, "each step skipped past the limit counts");
     });
@@ -187,7 +185,7 @@ fn locals_and_function_values_read_back() {
 }
 
 #[test]
-fn time_limit_skips_only_timed_calls() {
+fn time_limit_skips_only_mba_built_ins() {
     crate::passes::mba_names();
     let passes = Passes::default();
     let x = "(Sub (Or (Var \"x\") (Var \"y\")) (And (Var \"x\") (Var \"y\")))";
@@ -201,8 +199,9 @@ fn time_limit_skips_only_timed_calls() {
         step("(t = id)", input());
         step("time_limit = 0", input());
         assert_eq!(step("rewrite", input()), [x], "work past the limit is skipped");
-        assert_eq!(step("(t = id) | empty | t | (filter 1)", input()), [x], "untimed functions still run");
-        assert_eq!(step("time_limit = inf | rewrite", input()), [x], "a clear restores the limit outside its sequence");
+        assert_eq!(step("(t = id) | empty | t | (filter 1)", input()), [x], "other functions still run");
+        assert_eq!(step("time_limit = inf | rewrite", input()), ["(Xor (Var \"x\") (Var \"y\"))"], "an inner clear holds in its sequence");
+        assert_eq!(step("rewrite", input()), [x], "and the outer limit after it");
         step("time_limit = inf", input());
         assert_eq!(step("rewrite", input()), ["(Xor (Var \"x\") (Var \"y\"))"], "a clear lets the rest run");
     });
@@ -216,7 +215,7 @@ fn pure_arguments() {
         Pipe::App(_, args) => args[3].clone(),
         p => panic!("{p:?}"),
     };
-    for (s, pure) in [("region_lims", true), ("(new_region_lims max_leaves 2 3 (4 + clock))", false), ("(new_region_lims max_leaves 2 3 (time_limit - 1))", false)] {
+    for (s, pure) in [("region_lims", true), ("(new_region_lims max_leaves 2 3 (4 + clock))", false), ("(new_region_lims max_leaves 2 3 (time_limit - 1))", true)] {
         assert_eq!(crate::lang::check::pure(&arg(s), defs), pure, "{s}");
     }
     let key = match parse_default("(memo \"rewrite\" memo_key rewrites region_lims rewrite)") {

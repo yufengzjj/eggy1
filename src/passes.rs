@@ -137,8 +137,8 @@ mod tests {
     use crate::cli::passes::polish;
     use crate::lang::ast::show;
     use crate::lang::elab::parse;
-    use crate::lang::vars::{INF, VarKind, bind, epoch_ns, in_scope, kind, var_index, var_names};
-    use crate::lang::vars::{DEADLINE, var};
+    use crate::lang::vars::{INF, bind, epoch_ns, in_scope, var_index, var_names};
+    use crate::lang::vars::var;
     use super::{mba_var, with_vars};
 
     fn x() -> crate::lang::Value {
@@ -230,7 +230,7 @@ mod tests {
         let all = || p.globals.vars.iter().copied();
         let inf = |i: usize| matches!(crate::lang::vars::value(i), crate::lang::Value::Word(INF));
         let unset: Vec<&str> = crate::lang::run::within(&p, || all().filter(|&i| inf(i)).map(|i| var(i).name).collect());
-        assert_eq!(unset, ["time_limit", "restarts", "iter_limit"]);
+        assert_eq!(unset, ["restarts", "iter_limit", "time_limit"]);
         let (cli, _, _) = crate::cli::parse(&crate::Cli::default(), None).unwrap();
         let unset: Vec<&str> = crate::lang::run::within(&cli, || all().filter(|&i| inf(i)).map(|i| var(i).name).collect());
         assert_eq!(unset, ["time_limit"], "-m and -i set restarts and iter_limit");
@@ -242,22 +242,18 @@ mod tests {
         crate::passes::mba_names();
         let p = Passes::default();
         let lims_fields: Vec<&str> = crate::lims::NAMES.iter().map(|n| crate::lang::builtins::get(&format!("new_{n}")).unwrap()).flat_map(|s| s.params.iter().chain(&s.last)).map(|p| p.name.as_str()).collect();
-        let only_pipelines: Vec<&str> = p.globals.vars.iter().filter(|i| **i != DEADLINE).map(|i| var(*i).name).filter(|n| !lims_fields.contains(n)).collect();
+        let only_pipelines: Vec<&str> = p.globals.vars.iter().map(|i| var(*i).name).filter(|n| !lims_fields.contains(n)).collect();
         let pre = ["pre_unified", "pre_no_wide", "pre_split_bits", "pre_halve_first", "pre_over_products", "pre_over_const_bitwise", "pre_over_shared_bitwise", "pre_halve_input", "pre_unclustered"];
         let switches: Vec<&str> = with_mba(crate::cli::passes::switches).into_iter().map(|(_, n)| n).collect();
         assert_eq!(switches.len(), 34);
         let uses: Vec<String> = switches.iter().map(|n| format!("use_{n}")).collect();
         let uses: Vec<&str> = uses.iter().map(String::as_str).collect();
-        let tail = ["rewrites", "bit_split_budget", "restarts", "iter_limit", "num_type", "trace", "unclustered_relate_leaves", "unclustered_rewrites", "unclustered_after", "unified_rewrites", "cand_bit_splits", "split_size", "polish_rewrites", "polish_wins", "tiny_size", "semi_leaves", "relate_leaves"];
+        let tail = ["rewrites", "bit_split_budget", "restarts", "iter_limit", "num_type", "trace", "time_limit", "unclustered_relate_leaves", "unclustered_rewrites", "unclustered_after", "unified_rewrites", "cand_bit_splits", "split_size", "polish_rewrites", "polish_wins", "tiny_size", "semi_leaves", "relate_leaves"];
         assert_eq!(only_pipelines, [&["keep", "extra", "printed", "rerun_input", "prove_minimal", "match_limit", "ban_length", "relate_parts"][..], &uses, &pre, &tail].concat());
         let mut all = p.clone();
         all.default_globals = 0;
         assert_eq!(all.unread_globals(), ["num_type"], "a pipeline reads each variable but num_type, which the programs that parse terms read");
         assert_eq!(Passes::parse_noting("").unwrap().1, Vec::<String>::new(), "mba.pipe gives no warnings");
-        let kinds = [("use_relate", VarKind::Global), ("rerun_input", VarKind::Global), ("relate_leaves", VarKind::Global), ("max_leaves", VarKind::Global), ("memo_contexts", VarKind::Global), ("wide_blocks_cache_size", VarKind::Global), ("semi_leaves", VarKind::Global), ("keep", VarKind::Global), ("rewrites", VarKind::Global), ("bit_split_budget", VarKind::Global), ("time_limit", VarKind::Deadline), ("extra", VarKind::Global)];
-        for (n, k) in kinds {
-            assert_eq!(kind(var_index(n).unwrap()), k, "{n}");
-        }
     }
 
     #[test]
@@ -328,7 +324,7 @@ mod tests {
     #[test]
     fn time_limit_zero_is_a_deadline() {
         crate::passes::mba_names();
-        let at = |spec: &str| crate::lang::run::within(&Passes::parse(spec).unwrap(), || (get(DEADLINE), epoch_ns()));
+        let at = |spec: &str| crate::lang::run::within(&Passes::parse(spec).unwrap(), || (get(var_index("time_limit").unwrap()), epoch_ns()));
         assert_eq!(at("time_limit=inf").0, INF);
         let (deadline, now) = at("time_limit=0");
         assert!(deadline * 1_000_000 <= now, "0 is a deadline now");

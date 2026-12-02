@@ -55,14 +55,13 @@ pub(crate) struct Pipeline<'t> {
 }
 
 /// The head of a definition item: how it defines its name, the name, the parameters and the
-/// types written for them, `@timed`.
+/// types written for them.
 #[derive(Clone, Debug)]
 pub(crate) struct Head {
     pub(crate) kind: DefKind,
     pub(crate) name: String,
     pub(crate) params: Vec<String>,
     pub(crate) types: Vec<Option<Ty>>,
-    pub(crate) timed: bool,
 }
 
 /// A definition item `(def ... (NAME ...) body)`.

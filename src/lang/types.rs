@@ -910,8 +910,6 @@ pub struct Sig {
     pub last: Option<Param>,
     /// `Ty::Nothing` for a function declared without one.
     pub result: Ty,
-    /// `@timed`: a call past the time limit is skipped, giving its last parameter's value.
-    pub timed: bool,
     /// `@pure`: a call gives the same value for the same arguments and values of the variables,
     /// and does nothing else.
     pub pure: bool,
@@ -1001,8 +999,7 @@ impl Sig {
     }
 
     fn decl_as(&self, name: &str) -> String {
-        let attrs = [(self.pure, "@pure "), (self.timed, "@timed ")];
-        let attrs: String = attrs.iter().filter(|(on, _)| *on).map(|(_, a)| *a).collect();
+        let attrs = if self.pure { "@pure " } else { "" };
         format!("(extern {attrs}{})", self.written(name))
     }
 

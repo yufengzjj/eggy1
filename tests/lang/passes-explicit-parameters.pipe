@@ -51,7 +51,7 @@
 (import "mba")
 (def @pipe (f g) rewrite)
 
-# expect error: unknown attribute @pipe of def; known: @inline @timed
+# expect error: unknown attribute @pipe of def; known: @inline
 
 # ---
 (import "mba")

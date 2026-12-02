@@ -11,7 +11,7 @@ use super::elab::{TopNames, parse_assign_on, parse_statement};
 use super::types::Ty;
 use super::run::{Gives, Top};
 use super::names::{CORE, PROGRAM, full, split};
-use super::vars::{PARSED, Parsed, define, global_slot, parsed_defines, parsing, fixed_position};
+use super::vars::{PARSED, Parsed, global_slot, parsed_defines, parsing};
 
 pub(crate) use super::std::SOURCES as CORE_SOURCES;
 
@@ -280,22 +280,11 @@ impl Compiled {
             _ => {}
         }
         let default = lets.in_library();
-        let item = match item.strip_prefix("@deadline") {
-            Some(rest) if rest.starts_with(char::is_whitespace) => {
-                if !lets.registered() {
-                    return Err("@deadline is written only in the sources the language and the host register".into());
-                }
-                let Some((name, _)) = top_assignment(rest.trim()) else { return Err(format!("expected @deadline NAME = VALUE: {item}")) };
-                super::vars::declare_deadline(&super::names::defined(name)?)?;
-                rest.trim()
-            }
-            _ => item,
-        };
         let Some((name, val)) = top_assignment(item) else { return self.statement(item, toks, defs, lets) };
         let f = super::names::defined(name).map_err(|e| format!("{item}: {e}"))?;
         // A name another module seen here has is defined anew in this one, not assigned there.
         let elsewhere = name.contains('.') || super::names::with(|s| s.sees(name));
-        if !(parsed_defines(&f) || fixed_position(&f).is_some() || elsewhere) {
+        if !(parsed_defines(&f) || elsewhere) {
             let lexed;
             let toks = match toks {
                 Some(t) => t,
@@ -458,24 +447,17 @@ impl Compiled {
     /// `name`, in place of an earlier one (`place`). `top`: the local variables the statements
     /// before bound, and whether one gave a value.
     pub(crate) fn assign_top(&mut self, name: &str, val: &str, default: bool, top: &TopNames, defs: &Defs, used: &mut Vec<String>) -> Result<(), String> {
-        let new = match fixed_position(name) {
-            _ if parsed_defines(name) => false,
-            Some(i) => {
-                define(i);
-                true
+        let new = !parsed_defines(name);
+        if new {
+            let short = split(name).1;
+            if defs.get_full(name).is_some_and(|d| d.run && d.params.is_empty()) {
+                return Err(format!("{short} is a function: a source file defines it as (def ({short} ...) ...)"));
             }
-            None => {
-                let short = split(name).1;
-                if defs.get_full(name).is_some_and(|d| d.run && d.params.is_empty()) {
-                    return Err(format!("{short} is a function: a source file defines it as (def ({short} ...) ...)"));
-                }
-                if ["def", "extern", "case", "type", "junction"].contains(&short) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
-                    return Err(format!("{short} names a function or a definition, not a variable"));
-                }
-                global_slot(name);
-                true
+            if ["def", "extern", "case", "type", "junction"].contains(&short) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
+                return Err(format!("{short} names a function or a definition, not a variable"));
             }
-        };
+            global_slot(name);
+        }
         if new && !default {
             self.defines.push(self.program.len());
         }
@@ -485,10 +467,7 @@ impl Compiled {
             if t.has_vars() || !t.is_value() && !matches!(t, Ty::Tuple(_)) {
                 return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));
             }
-            match *i == super::vars::DEADLINE {
-                true => super::vars::deadline_type(t)?,
-                false => super::vars::set_type(*i, t),
-            }
+            super::vars::set_type(*i, t);
         }
         self.place(Top { pipe, gives: Gives::Nothing, defines: true, run: true })
     }
@@ -646,7 +625,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
                 None => (Defines::Other, 0),
             }
         } else if let Some(f) = top_assignment(item).and_then(|(name, _)| super::names::defined(name).ok().map(|f| (name, f))).filter(|(name, f)| {
-            let known = assigned.contains(f) || parsed_defines(f) || fixed_position(f).is_some() || name.contains('.') || super::names::with(|s| s.sees(name));
+            let known = assigned.contains(f) || parsed_defines(f) || name.contains('.') || super::names::with(|s| s.sees(name));
             known || !super::reader::statement(toks).is_ok_and(|p| p.stages.len() > 1)
         }) {
             assigned.push(f.1.clone());

@@ -121,6 +121,6 @@ run
 
 [full]
 # An @inline def is a macro: its comment writes the head as written.
---show-passes --passes "(def @inline @timed (lim n p:[term]->[term]) split_runs = n | p) prepass=(lim 3 rewrite)"
+--show-passes --passes "(def @inline (lim n p:[term]->[term]) split_runs = n | p) prepass=(lim 3 rewrite)"
 # A trait and its impl are written after the aliases; a def's comment writes its constraints.
 --show-passes --passes "(trait (eg a) (m x:a) num);(impl (eg num) (def (m x) x + 1));(def (g x) (m x))"

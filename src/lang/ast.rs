@@ -300,7 +300,6 @@ pub struct CellData {
     bits: std::sync::atomic::AtomicU64,
     dicts: std::sync::atomic::AtomicPtr<CallDicts>,
     fast: std::sync::atomic::AtomicU8,
-    skip: std::sync::atomic::AtomicU8,
 }
 
 /// How a call of a method runs where the implementation the check found for it needs no steps of
@@ -336,7 +335,7 @@ impl Cell {
         FREE.with(|f| {
             let mut free = f.get();
             if free.is_empty() {
-                free = Box::leak((0..CHUNK).map(|_| CellData { bits: std::sync::atomic::AtomicU64::new(0), dicts: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()), fast: std::sync::atomic::AtomicU8::new(0), skip: std::sync::atomic::AtomicU8::new(0) }).collect::<Box<[_]>>());
+                free = Box::leak((0..CHUNK).map(|_| CellData { bits: std::sync::atomic::AtomicU64::new(0), dicts: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()), fast: std::sync::atomic::AtomicU8::new(0) }).collect::<Box<[_]>>());
             }
             let (c, rest) = free.split_first().unwrap();
             f.set(rest);
@@ -424,17 +423,6 @@ impl Cell {
             Fast::Op(o) => 3 + o.code(),
         };
         self.0.fast.store(c, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// How a call of a `@timed` function skipped past the time limit makes the value its last
-    /// parameter takes the value it gives (`Feed::Whole`, `Pure`, `Single`, `SingleOpt`).
-    #[inline]
-    pub fn skip(self) -> Feed {
-        Feed::of(self.0.skip.load(std::sync::atomic::Ordering::Relaxed) as u64)
-    }
-
-    pub fn set_skip(self, f: Feed) {
-        self.0.skip.store(f as u8, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Whether the dictionaries a call passes come from those of the run it is in.
@@ -559,8 +547,7 @@ impl fmt::Debug for Args {
 /// A variable or parameter, resolved when parsed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slot {
-    /// A global variable, by its position in `VARS`, looked up along the calls; `time_limit`
-    /// reads as the milliseconds left, `keep` as at least 1.
+    /// A global variable, by its position in `VARS`, looked up along the calls.
     Global(usize),
     /// A local variable of the run, looked up in the text. A value variable read gives its
     /// value whatever the input; a function variable is applied to the input.

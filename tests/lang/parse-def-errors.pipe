@@ -9,7 +9,7 @@
 (import "mba")
 (def @pure (f) id)
 
-# expect error: unknown attribute @pure of def; known: @inline @timed
+# expect error: unknown attribute @pure of def; known: @inline
 
 # ---
 (import "mba")
@@ -46,7 +46,7 @@
 (import "mba")
 (def @pipe (f g) g | (lowbits lowbits_lims))
 
-# expect error: unknown attribute @pipe of def; known: @inline @timed
+# expect error: unknown attribute @pipe of def; known: @inline
 
 # ---
 (import "mba")

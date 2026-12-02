@@ -1,37 +1,17 @@
-# Only @timed definitions are skipped past the time limit.
+# Past the time limit, a step under mba's timed gives its input, as mba's built-ins do; the
+# other steps run.
 (import "mba")
 mba.num_type = "u32"
-(def (f) (print 1))
-(def @timed (g) (print 2))
-(def @inline @timed (h) (print 3))
-(def @inline @timed (k n) (print n))
+(def (f l:[term]) l | (print 1))
+(def (g l:[term]) l | (timed ((print 2) | empty)))
 v = (parse num_type "x")
-(v | main | f | g | h | (k 4))
+(print (v | f | g))
 (print "past the time limit:")
-(v | main | time_limit = 0 | f | g | h | (k 4))
+(print (v | time_limit = 0 | f | g))
 
 # expect stderr: 1
 # expect stderr: 2
-# expect stderr: 3
-# expect stderr: 4
+# expect stderr: []
 # expect stderr: past the time limit:
 # expect stderr: 1
-# expect warning: v | main | time_limit = 0 | f | g | h | (k 4) does not read the previous step's output, which is dropped
-# expect value: (Var "x")
-
-# ---
-(import "mba")
-(def @timed (n t) (size t) + 1)
-
-# expect error: def (n t): @timed is for a function that gives what it takes, which a call past the time limit gives instead: a list, or the tuple its last parameter takes
-
-# ---
-(import "mba")
-(def @timed (mba.prepass_steps g) g | id | (print "a function of mba.pipe defined again may be @timed"))
-v = (parse num_type "x")
-(v | prepass_steps)
-(v | time_limit = 0 | prepass_steps)
-
-# expect stderr: a function of mba.pipe defined again may be @timed
-# expect warning: v | time_limit = 0 | prepass_steps does not read the previous step's output, which is dropped
-# expect value: [(Var "x")]
+# expect stderr: [x]

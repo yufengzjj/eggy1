@@ -669,9 +669,6 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, inp
         call_args(cx, &inst, Callee::Builtin(b), own, &given, args.cell, false)?;
         return Ok(cx.unfilled(&b.shown(), &Ty::function(&left, result)));
     }
-    if b.timed {
-        cx.skips.push((args.cell, want.clone(), result.clone()));
-    }
     // Beside a written last parameter the arguments read the previous step's output; else what
     // the junction gives the last parameter (each element where it maps).
     let reads = (!own.is_empty() && written.is_none()).then(|| cx.fresh());
@@ -1123,9 +1120,6 @@ fn def_call_on<'a>(cx: &mut Infer<'a>, c: &'a Call, inst: &Inst, result: &Ty, ar
         let left: Vec<Ty> = inst.sig.params.iter().skip(written.len()).map(|p| inst.ty(&p.ty).into_owned()).chain([want.clone()]).collect();
         return Ok((cx.unfilled(&d.shown(), &Ty::function(&left, result)), want));
     }
-    if d.timed() {
-        cx.skips.push((args.cell, want.clone(), result.clone()));
-    }
     let reads = (!written.is_empty() && args.len() <= n).then(|| cx.fresh());
     let gives = cx.junction(Rule::Last, &given, &want, &result, At::Feed(args.cell), ALL, reads.as_ref(), move |cx, f, g, _| {
         let d = &c.def;
@@ -1236,17 +1230,11 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>, r
         (Head::Call { call: Pipe::App(Fun::Builtin(b), args), .. }, Some(inst)) => {
             let want = inst.last().map_or_else(|| input.clone(), |t| t.into_owned());
             cx.fits(input, &want);
-            if b.timed {
-                cx.skips.push((args.cell, want.clone(), result.clone()));
-            }
             let n = b.sig.params.len().min(args.len());
             call_args(cx, inst, Callee::Builtin(b), &args[..n], &want, args.cell, false)
         }
         (Head::Call { call: Pipe::App(Fun::Def(c), args), written, .. }, Some(inst)) => {
             let want = inst.last().map_or_else(|| input.clone(), |t| t.into_owned());
-            if c.def.timed() {
-                cx.skips.push((args.cell, want.clone(), result.clone()));
-            }
             let n = inst.sig.params.len().min(args.len());
             call_args(cx, inst, Callee::Def(c), &args[..n], &want, args.cell, false)?;
             match c.def.inline {

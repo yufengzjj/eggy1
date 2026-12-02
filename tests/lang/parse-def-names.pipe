@@ -42,15 +42,9 @@
 
 # ---
 (import "mba")
-(def @inline (time.time_limit) id)
+(def @inline (mba.time_limit) id)
 
-# expect error: def @inline (time.time_limit): the name of a variable
-
-# ---
-(import "mba")
-(def @inline (time.time_limit) id)
-
-# expect error: def @inline (time.time_limit): the name of a variable
+# expect error: def @inline (mba.time_limit): the name of a variable
 
 # ---
 (import "mba")

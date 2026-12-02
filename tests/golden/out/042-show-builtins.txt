@@ -36,9 +36,9 @@ eggy1 --show-builtins
 # Every pipeline on the same input, their lists joined in order.
 (extern @pure (pipe.union p:[a]->[b]... l:[a]) [b])
 # The first result that is not empty and differs from the input, else the input.
-(extern @timed (pipe.first p:[a]->[a]... l:[a]) [a] where a: eq)
+(extern (pipe.first p:[a]->[a]... l:[a]) [a] where a: eq)
 # p where c holds for the input, else q.
-(extern @timed (pipe.if c:a->num p:a->b q:a->b x:a) b)
+(extern (pipe.if c:a->num p:a->b q:a->b x:a) b)
 # 1 when r and x are values that are equal, as in (same (main r) main); 0 when either is none.
 (extern @pure (pipe.same r:a? x:a?) num where a: eq)
 # defined by def:
@@ -96,7 +96,7 @@ eggy1 --show-builtins
 # a rule: a tuple has show where the type of each position has it, written (a, b, ...)
 
 # --- module time (the language, which every program opens)
-# The time in ms since the process started, which time_limit is compared with.
+# The time in ms since the process started.
 (extern (time.clock) num)
 
 # --- module term (the host's element type, which every program opens)

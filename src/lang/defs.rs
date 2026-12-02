@@ -67,7 +67,7 @@ impl Def {
     /// is read.
     pub fn placeholder(name: &str, module: &str) -> Def {
         let body = Arc::new(Pipe::id());
-        let sig = Sig { name: name.into(), module: module.into(), params: Vec::new(), last: None, result: Ty::Nothing, timed: false, pure: false, doc: String::new(), wheres: Vec::new() };
+        let sig = Sig { name: name.into(), module: module.into(), params: Vec::new(), last: None, result: Ty::Nothing, pure: false, doc: String::new(), wheres: Vec::new() };
         Def { name: name.into(), module: module.into(), params: Vec::new(), body: body.clone(), pipeline: body, inline: false, flat: false, input: None, expr: false, out: super::ast::Feed::Whole, sig, slot: None, written: Vec::new(), open: false, wheres: Default::default(), method: false }
     }
 
@@ -128,11 +128,6 @@ impl Def {
     /// The type of what a call gives.
     pub fn result(&self) -> &Ty {
         &self.sig.result
-    }
-
-    /// `@timed`: a call past the time limit is skipped and gives its input.
-    pub fn timed(&self) -> bool {
-        self.sig.timed
     }
 
     /// Whether a call runs the definition at `slot` when it runs, not the one it was read with.
@@ -386,8 +381,6 @@ pub struct Definition {
     pub implicit: Option<Ty>,
     /// The type of the tuple or the function value the body gives.
     pub gives: Option<Ty>,
-    /// `@timed`.
-    pub timed: bool,
     /// The types of its input and result.
     pub in_ty: Ty,
     pub result: Ty,
@@ -438,8 +431,8 @@ pub fn sig_comment(d: &Def, full: bool) -> String {
     format!("@inline {}", written_head(d, name))
 }
 
-/// `(NAME PARAM ...)` and the attributes of the `@inline` function `d`, each parameter with the
-/// type its head writes; `@timed` before it.
+/// `(NAME PARAM ...)` of the `@inline` function `d`, each parameter with the type its head
+/// writes.
 fn written_head(d: &Def, name: String) -> String {
     let names = d.params.iter().map(|p| &p.name).chain(&d.input);
     let params = names.zip(d.written.iter().chain(std::iter::repeat(&None))).map(|(n, t)| match t {
@@ -447,10 +440,7 @@ fn written_head(d: &Def, name: String) -> String {
         None => n.clone(),
     });
     let head = std::iter::once(name).chain(params).collect::<Vec<_>>().join(" ");
-    match d.timed() {
-        true => format!("@timed ({head})"),
-        false => format!("({head})"),
-    }
+    format!("({head})")
 }
 
 /// `sig_of` without a copy.
@@ -464,13 +454,11 @@ fn make_sig(d: &Definition) -> Sig {
     if d.result == Ty::Nothing {
         sig.last = sig.params.pop();
         sig.result = Ty::Nothing;
-        sig.timed = d.timed;
         return sig;
     }
     // A function that runs on its own takes only the parameters its head writes.
     if d.kind == DefKind::Run && !d.step {
         sig.last = sig.params.pop();
-        sig.timed = d.timed;
         sig.result = d.result.clone();
         return sig;
     }
@@ -480,7 +468,6 @@ fn make_sig(d: &Definition) -> Sig {
     } else if from_param {
         sig.last = sig.params.pop();
     }
-    sig.timed = d.timed;
     sig.result = d.result.clone();
     if let Some(t) = &d.implicit {
         let name = d.input.clone().unwrap_or_else(|| if t.is_list() { "g".into() } else { "t".into() });
@@ -545,7 +532,7 @@ pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
     let input = params.pop_if(|_| starts_from_last(item));
     let in_ty = input.as_ref().map_or_else(|| params.last().map_or(Ty::Nothing, |p| p.ty.clone()), |p| p.ty.clone());
     let result = if silent { Ty::Nothing } else { unknown() };
-    let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: Pipe::id(), flat: false, step: input.is_some(), input: input.map(|p| p.name), expr: false, implicit: None, gives: None, timed: h.timed, in_ty: if silent { Ty::Nothing } else { in_ty }, result, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone(), wheres: Default::default(), obs: Vec::new(), before: None };
+    let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: Pipe::id(), flat: false, step: input.is_some(), input: input.map(|p| p.name), expr: false, implicit: None, gives: None, in_ty: if silent { Ty::Nothing } else { in_ty }, result, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone(), wheres: Default::default(), obs: Vec::new(), before: None };
     Def { open: true, ..Def::of(&d, Arc::new(Pipe::id()), Some(slot)) }
 }
 
@@ -588,7 +575,7 @@ pub(crate) fn method_definition(s: &str, defs: &Defs, sig: &Sig, inside: &str, u
         let h = &item.head;
         let head: String = std::iter::once(h.name.as_str()).chain(h.params.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
         let what = format!("def ({head}) in {inside}");
-        if h.kind != DefKind::Run || h.timed {
+        if h.kind != DefKind::Run {
             return Err(format!("{what}: the def of a method has no attributes"));
         }
         let want: Vec<Ty> = sig.params.iter().chain(&sig.last).map(|p| p.ty.clone()).collect();
@@ -661,7 +648,6 @@ pub(crate) struct Read<'a> {
     what: String,
     full: String,
     pub(crate) kind: DefKind,
-    timed: bool,
     pipe: Pipe,
     flat: bool,
     expr: bool,
@@ -688,8 +674,8 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
 /// `read`; for the `def` of a method of an implementation (`method`), which is no name of its
 /// module, without the checks of its name.
 fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool, method: bool) -> Result<Read<'a>, String> {
-    let Head { kind, name, params, types, timed } = &item.head;
-    let (kind, name, timed) = (*kind, name.clone(), *timed);
+    let Head { kind, name, params, types } = &item.head;
+    let (kind, name) = (*kind, name.clone());
     let head: String = std::iter::once(name.as_str()).chain(params.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
     let what = match kind {
         DefKind::Inline => format!("def @inline ({head})"),
@@ -824,7 +810,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         false => before.as_ref().map(|d| d.result().clone()),
     };
     let written = types.clone();
-    Ok(Read { wheres: Default::default(), link: false, written, p, what, full, kind, timed, pipe, flat, expr, implicit, holes, input, step, notes, names, seeds, values, lead_at, before, in_seed, result })
+    Ok(Read { wheres: Default::default(), link: false, written, p, what, full, kind, pipe, flat, expr, implicit, holes, input, step, notes, names, seeds, values, lead_at, before, in_seed, result })
 }
 
 impl<'a> Read<'a> {
@@ -880,7 +866,7 @@ impl<'a> Read<'a> {
     /// The definition, its types `types` by the check; the names of the functions it uses are
     /// added to `used`.
     pub(crate) fn finish(self, types: super::flow::DefTypes, used: &mut Vec<String>) -> Result<Definition, String> {
-    let Read { wheres, link: _, written, mut p, what, full, kind, timed, mut pipe, flat, expr, implicit, holes, input, step, notes, names: _, seeds: _, values: _, lead_at, before, in_seed: _, result: _ } = self;
+    let Read { wheres, link: _, written, mut p, what, full, kind, mut pipe, flat, expr, implicit, holes, input, step, notes, names: _, seeds: _, values: _, lead_at, before, in_seed: _, result: _ } = self;
     let name = super::names::split(&full).1.to_string();
     let mut others = types.params.into_iter();
     for (i, u) in p.params.iter_mut().enumerate() {
@@ -897,13 +883,6 @@ impl<'a> Read<'a> {
     }
     check_tuple(&types.result)?;
     let tuple = Some(types.result.clone()).filter(|t| t.positions().is_some() || matches!(t, Ty::Fn(..))).filter(|_| !expr);
-    // A call skipped past the time limit gives what it takes: its list input, or the tuple
-    // its last parameter takes.
-    let takes_tuple = tuple.as_ref().is_some_and(|t| t.positions().is_some()) && p.params.last().and_then(|u| u.ty.as_ref()) == tuple.as_ref();
-    let takes = |t: &Ty| t.is_list() || *t == types.input || matches!(t, Ty::Nothing | Ty::Var(_));
-    if timed && (!takes(&types.result) && tuple.is_none() || tuple.is_some() && !takes_tuple) {
-        return Err(format!("{what}: @timed is for a function that gives what it takes, which a call past the time limit gives instead: a list, or the tuple its last parameter takes"));
-    }
     let mut params = std::mem::take(&mut p.params);
     if input.is_some() {
         params.pop();
@@ -927,7 +906,7 @@ impl<'a> Read<'a> {
         _ => (input, pipe),
     };
     let before = before.map(|d| (d.wheres.clone(), sig_of(&d)));
-    Ok(Definition { name, module, kind, params, pipe, flat, input, step, expr, implicit, gives: tuple, timed, in_ty, result, out: types.out, notes, written, wheres, obs: types.obs, before })
+    Ok(Definition { name, module, kind, params, pipe, flat, input, step, expr, implicit, gives: tuple, in_ty, result, out: types.out, notes, written, wheres, obs: types.obs, before })
     }
 }
 
@@ -959,7 +938,6 @@ pub fn def_sig(name: &str, params: &[Param]) -> Sig {
         params: params.to_vec(),
         last: Some(Param { name: "g".into(), ty: Ty::list(Ty::term()), rep: Rep::One }),
         result: Ty::list(Ty::term()),
-        timed: false,
         pure: false,
         doc: String::new(),
         wheres: Vec::new(),
@@ -980,9 +958,7 @@ fn def_head(d: &Def) -> String {
         false => format!("{g}:{}", d.in_ty()),
     });
     let head = std::iter::once(super::names::shown_defined(&d.module, &d.name)).chain(params).chain(input).collect::<Vec<_>>().join(" ");
-    let attrs = [(d.inline, "@inline "), (d.timed(), "@timed ")];
-    let attrs: String = attrs.iter().filter(|(on, _)| *on).map(|(_, a)| *a).collect();
-    format!("{attrs}({head})")
+    format!("({head})")
 }
 
 /// `(def (NAME PARAM ...) body)` on one line.
@@ -1321,7 +1297,7 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
     for (i, (p, a)) in def.params.iter().zip(args).enumerate() {
         match (ty(i), a) {
             (t, Pipe::Lit(_)) if !matches!(t, Ty::Fn(..)) => s.values.push((p.name.clone(), a)),
-            (t, Pipe::Var(Slot::Global(j))) if !matches!(t, Ty::Fn(..)) && super::vars::kind(*j) != super::vars::VarKind::Deadline && !assigned(*j) => s.values.push((p.name.clone(), a)),
+            (t, Pipe::Var(Slot::Global(j))) if !matches!(t, Ty::Fn(..)) && !assigned(*j) => s.values.push((p.name.clone(), a)),
             (t, a) if matches!(t, Ty::Fn(..)) && !matches!(a, Pipe::Apply(_) | Pipe::FnValue(_)) && !any(a, true, &mut |q| matches!(q, Pipe::Var(Slot::Given(_)))) => s.pipes[i] = Some(a),
             // A value the body reads once, where it is evaluated once, that does nothing but give
             // the same value wherever it is evaluated in the call: in place, the order of the reads
@@ -1391,14 +1367,13 @@ fn reads_once(p: &Pipe, n: &str) -> Option<usize> {
 }
 
 /// Whether the value `a` gives the same value wherever a call evaluates it and does nothing
-/// else: literals, value variables, global variables but the deadline, and calls of `@pure`
-/// built-ins and `@inline` functions that are not `@timed` on such values.
+/// else: literals, value variables, global variables, and calls of `@pure` built-ins and
+/// `@inline` functions on such values.
 fn settled(a: &Pipe) -> bool {
     match a {
-        Pipe::Lit(_) | Pipe::Var(Slot::Local(_, Holds::Value)) => true,
-        Pipe::Var(Slot::Global(j)) => super::vars::kind(*j) != super::vars::VarKind::Deadline,
-        Pipe::App(Fun::Builtin(b), args) => b.sig.pure && !b.timed && args.iter().all(settled),
-        Pipe::App(Fun::Def(c), args) => c.def.inline && !c.def.timed() && args.iter().all(settled),
+        Pipe::Lit(_) | Pipe::Var(Slot::Local(_, Holds::Value)) | Pipe::Var(Slot::Global(_)) => true,
+        Pipe::App(Fun::Builtin(b), args) => b.sig.pure && args.iter().all(settled),
+        Pipe::App(Fun::Def(c), args) => c.def.inline && args.iter().all(settled),
         _ => false,
     }
 }

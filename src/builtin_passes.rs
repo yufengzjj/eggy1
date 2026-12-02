@@ -9,7 +9,7 @@ use crate::eval::{Op, Term, parse, show, size};
 use crate::lang::ast::{Args, Feed, Fun, Holds, Pipe, Slot};
 use crate::lang::builtins::{BUILTINS, Builtin, Impl};
 use crate::lang::check::reads_beside;
-use crate::lang::eval::{Env, In, Kept, Lex, Steps, Value, apply_arg, fail, failed, fed, past, reads, run_arg, scoped, with_kept_values};
+use crate::lang::eval::{Env, In, Kept, Lex, Steps, Value, apply_arg, fail, failed, fed, reads, run_arg, scoped, with_kept_values};
 use crate::lang::flow::written_last_at;
 use crate::lang::types::{Sig, Ty};
 use crate::lang::rep::{Rep, RepRef, Ret};
@@ -48,7 +48,7 @@ fn timed_impl(sig: &'static Sig, f: crate::lang::builtins::NativeFn) -> Impl {
         r if r.elem() == Some(last) => |x| Value::List(vec![x]),
         r => panic!("{}: a timed built-in gives its input as {r}, which it takes as {last}", sig.name),
     };
-    Impl::native(move |args, vals, x, env| match past_deadline(0.0, env) {
+    Impl::native(move |args, vals, x, env| match past_deadline(0.0) {
         true => Ok(give(x.value())),
         false => f(args, vals, x, env),
     })
@@ -114,15 +114,15 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("origin", Impl::owned(origin)),
         ("label", Impl::owned(label)),
         ("prepass", Impl::native(|a, _, t, env| prepass(a, t.get(), env))),
-        ("egglog", Impl::of_env(egglog)),
+        ("egglog", Impl::of(egglog)),
         ("take_minimal", Impl::of(take_minimal)),
         ("polish", Impl::owned(polish)),
         ("reprint", Impl::of(reprint)),
         ("settle", Impl::owned(settle)),
         (
             "skip",
-            Impl::native(|_, _, x, env| {
-                skipped(env);
+            Impl::native(|_, _, x, _| {
+                skipped();
                 Ok(x.value())
             }),
         ),
@@ -230,25 +230,37 @@ thread_local! {
     static LAST_ROUND: Cell<f64> = const { Cell::new(0.0) };
     /// The steps skipped past the time limit since the program started.
     static SKIPS: Cell<u64> = const { Cell::new(0) };
+    /// The position of `TIME_LIMIT` where the program defines it.
+    static TIME_LIMIT_AT: Cell<Option<usize>> = const { Cell::new(None) };
 }
+
+/// The full name of the variable that holds the time limit, in ms of `clock`.
+pub const TIME_LIMIT: &str = "mba.time_limit";
 
 /// Starts a program on this thread: no egglog round timed yet, no step skipped.
 pub fn start() {
     LAST_ROUND.with(|r| r.set(0.0));
     SKIPS.with(|s| s.set(0));
+    TIME_LIMIT_AT.with(|t| t.set(crate::lang::vars::position(TIME_LIMIT).filter(|i| crate::lang::vars::is_defined(*i))));
 }
 
-/// Whether work taking `secs` more would end past the `time_limit` in force; the step is then
-/// skipped (`skipped`).
-pub(crate) fn past_deadline(secs: f64, env: &Env) -> bool {
+/// Whether work taking `secs` more would end past the `time_limit` in force.
+fn past(secs: f64) -> bool {
+    let Some(i) = TIME_LIMIT_AT.with(|t| t.get()) else { return false };
+    let at = crate::lang::vars::get(i);
+    at != crate::lang::vars::INF && crate::lang::vars::epoch_ns().saturating_add((secs * 1e9) as u64) >= at.saturating_mul(1_000_000)
+}
+
+/// `past`, the step then skipped (`skipped`).
+pub(crate) fn past_deadline(secs: f64) -> bool {
     past(secs) && {
-        skipped(env);
+        skipped();
         true
     }
 }
 
 /// A step skipped past the time limit: counted in `skips` and in `time_limit/skipped`.
-pub(crate) fn skipped(_: &Env) {
+pub(crate) fn skipped() {
     SKIPS.with(|s| s.set(s.get() + 1));
     stats::add("time_limit/skipped", 0.0);
 }
@@ -873,11 +885,11 @@ fn parse_text(ty: &str, s: &str) -> Steps {
     Ok(Cand::new(&egg, "input", ty))
 }
 
-fn egglog(env: &Env, label: &str, iter_limit: u64, match_limit: u64, ban_length: u64, trace: bool, set: &[Value]) -> Result<Vec<Value>, crate::lang::Error> {
+fn egglog(label: &str, iter_limit: u64, match_limit: u64, ban_length: u64, trace: bool, set: &[Value]) -> Result<Vec<Value>, crate::lang::Error> {
     let Some(main) = set.first().map(Cand::from_ref) else { return Ok(Vec::new()) };
     let name = format!("egglog/{label}");
     let Some(ty) = main.ty.name() else { return Err(crate::lang::Error(format!("{name}: no egglog program for terms of {} bits", main.ty.bits))) };
-    if past_deadline(LAST_ROUND.with(|r| r.get()), env) {
+    if past_deadline(LAST_ROUND.with(|r| r.get())) {
         return Ok(set.to_vec());
     }
     let mut roots: Vec<&str> = Vec::with_capacity(set.len());

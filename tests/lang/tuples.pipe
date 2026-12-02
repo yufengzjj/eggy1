@@ -194,7 +194,7 @@ n = 1
 (def (sum t:(num, num)) (tuple.index 0 t) + (tuple.index 1 t))
 (def (f a) (mk a) | (print "made" a) | k = a * 2 | (assert (k > 0) "positive") | swap)
 (print (f 3))
-(mk 2) | (print "a") | n = 5 | time_limit = inf | (print n) | sum
+(mk 2) | (print "a") | n = 5 | (print n) | sum
 
 # expect stderr: made 3
 # expect stderr: (3, 4)
@@ -242,30 +242,6 @@ keep
 
 # expect stderr: x
 # expect value: ([(Var "x")], 3)
-
-# ---
-# A @timed function that gives the tuple its last parameter takes; past the time limit a call
-# gives that tuple.
-time.time_limit = inf
-(def @timed (bump t:(num, num)) ((tuple.index 0 t) + 1, (tuple.index 1 t)))
-(print (bump (1, 2)) ((5, 6) | bump | bump))
-(print ((3, 4) | time_limit = 0 | bump))
-(bump (7, 8))
-
-# expect stderr: (2, 2) (7, 6)
-# expect stderr: (3, 4)
-# expect signature bump: (bump t:(num, num)) (num, num)
-# expect value: (8, 8)
-
-# ---
-(def @timed (mk n:num) (n, n))
-
-# expect error: def (mk n): @timed is for a function that gives what it takes, which a call past the time limit gives instead: a list, or the tuple its last parameter takes
-
-# ---
-(def @timed (pair n:num g:[term]) (g, n))
-
-# expect error: def (pair n g): @timed is for a function that gives what it takes, which a call past the time limit gives instead: a list, or the tuple its last parameter takes
 
 # ---
 # A function written alone in a position is applied to the previous step's output, each position to the

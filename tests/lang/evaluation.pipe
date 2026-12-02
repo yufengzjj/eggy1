@@ -46,7 +46,7 @@ r = ((parse "i64" "x") | (union id (parse "i64" "y + z") (parse "i64" "u")))
 # ---
 # 2.2 A step with no value passes on what it is given.
 (def (add k n:num) n + k)
-2 | (print "a") | k = 5 | time_limit = inf | (assert (k > 0) "positive") | (add k)
+2 | (print "a") | k = 5 | (assert (k > 0) "positive") | (add k)
 
 # expect stderr: a
 # expect value: 7

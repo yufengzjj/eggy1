@@ -34,7 +34,7 @@ fn imports() {
     std::fs::write(dir.join("sub/d.pipe"), "(import \"c.pipe\")\n").unwrap();
     let a = dir.join("a.pipe").display().to_string().replace('\\', "/");
     let p = passes(&format!("(import \"{a}\")\n(import \"{a}\")"));
-    assert_eq!(p.program.len(), 3, "the prelude's time_limit, then a file imported once per program, its imports relative to it");
+    assert_eq!(p.program.len(), 2, "a file imported once per program, its imports relative to it");
     let c = dir.join("sub/c.pipe").display().to_string().replace('\\', "/");
     let e = value(&format!("(import \"{c}\")")).err().unwrap();
     assert!(e.contains("import cycle: ") && e.contains("c.pipe -> ") && e.contains("d.pipe -> "), "{e}");

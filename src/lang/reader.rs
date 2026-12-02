@@ -682,7 +682,6 @@ impl<'t> Reader<'t> {
         let head = self.name("def")?;
         let mut params: Vec<String> = Vec::new();
         let mut types: Vec<Option<Ty>> = Vec::new();
-        let mut timed = false;
         let (kind, name) = match head.as_str() {
             "def" => {
                 let mut kind = DefKind::Run;
@@ -690,8 +689,7 @@ impl<'t> Reader<'t> {
                     self.at += 1;
                     match self.name("an attribute after @")?.as_str() {
                         "inline" => kind = DefKind::Inline,
-                        "timed" => timed = true,
-                        a => return Err(format!("unknown attribute @{a} of def; known: @inline @timed")),
+                        a => return Err(format!("unknown attribute @{a} of def; known: @inline")),
                     }
                 }
                 self.expect(Tok::Open, "(NAME) after def")?;
@@ -727,7 +725,7 @@ impl<'t> Reader<'t> {
             }
             _ => return Err(format!("expected (def (NAME ...) body): {s}")),
         };
-        Ok(Head { kind, name, params, types, timed })
+        Ok(Head { kind, name, params, types })
     }
 }
 

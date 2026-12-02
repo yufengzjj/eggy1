@@ -1,5 +1,5 @@
 ==== command
-eggy1 --show-passes --passes "(def @inline @timed (lim n p:[term]->[term]) split_runs = n | p) prepass=(lim 3 rewrite)"
+eggy1 --show-passes --passes "(def @inline (lim n p:[term]->[term]) split_runs = n | p) prepass=(lim 3 rewrite)"
 ==== exit
 0
 ==== stdout
@@ -8,12 +8,12 @@ eggy1 --show-passes --passes "(def @inline @timed (lim n p:[term]->[term]) split
 # mba.num_type = "i64"
 # mba.restarts = 2
 # mba.iter_limit = 10
-# (def @inline @timed (lim n p:[term]->[term]) split_runs = n | p)
+# (def @inline (lim n p:[term]->[term]) split_runs = n | p)
 # (def (mba.prepass_steps g) g | (lim 3 rewrite))
 # (parse num_type "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify
-# @inline @timed (lim n p:[term]->[term])
-(def @inline @timed (lim n p:[term]->[term]) split_runs = n | p)
+# @inline (lim n p:[term]->[term])
+(def @inline (lim n p:[term]->[term]) split_runs = n | p)
 pipeline=pre_of = empty
 | pre = empty
 | (rounds

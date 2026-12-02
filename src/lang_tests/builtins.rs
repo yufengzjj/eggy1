@@ -1,8 +1,6 @@
 use crate::lang::builtins::*;
-use crate::lang::ast::Pipe;
 use crate::lang::types::Ty;
 use crate::linear_mba;
-use crate::lang::eval::timed;
 
 #[test]
 fn declarations() {
@@ -10,7 +8,7 @@ fn declarations() {
     let s = get("if").unwrap();
     assert_eq!(s.to_string(), "(if c:a->num p:a->b q:a->b x:a) b");
     assert_eq!(get("same").unwrap().decl(), "(extern @pure (same r:a? x:a?) num where a: eq)");
-    assert_eq!(get("first").unwrap().decl(), "(extern @timed (first p:[a]->[a]... l:[a]) [a] where a: eq)");
+    assert_eq!(get("first").unwrap().decl(), "(extern (first p:[a]->[a]... l:[a]) [a] where a: eq)");
     assert_eq!(get("union").unwrap().decl(), "(extern @pure (union p:[a]->[b]... l:[a]) [b])");
     assert_eq!(s.arity(), "4 arguments; | gives the last");
     assert_eq!(get("best").unwrap().arity(), "3 or more arguments; | gives the last");
@@ -32,10 +30,10 @@ fn declarations() {
     assert_eq!(get("prepass").unwrap().to_string(), "(prepass p:[term]->[term] t:term) [term]");
     assert!(get("egglog").unwrap().required());
     assert!(all().iter().all(|s| !s.doc.is_empty()));
-    let ok = "# The input.\n(extern (x g:[term]) [term])\n\n# Two lines\n# The second describes it.\n(extern @timed (y n:text\n  t:term) term?)";
+    let ok = "# The input.\n(extern (x g:[term]) [term])\n\n# Two lines\n# The second describes it.\n(extern (y n:text\n  t:term) term?)";
     let sigs = parse(ok, "").unwrap();
     assert_eq!(sigs[1].doc, "The second describes it.");
-    assert_eq!(sigs[1].decl(), "(extern @timed (y n:text t:term) term?)");
+    assert_eq!(sigs[1].decl(), "(extern (y n:text t:term) term?)");
     let pure = parse("# Pure.\n(extern @pure (z l:[a]) [a] where a: eq)", "").unwrap();
     assert_eq!(pure[0].decl(), "(extern @pure (z l:[a]) [a] where a: eq)");
     let tuples = parse("# A tuple.\n(extern (z lims:(num, (num, [term]->[term])) g:[term]) ([term], num))", "").unwrap();
@@ -47,13 +45,12 @@ fn declarations() {
         ("# a\n(extern (x n:num... g:[term]) [term])", "only functions that give lists take"),
         ("# a\n(extern (x g:[term]) [term] where a: eq)", "unknown type a in where"),
         ("# a\n(extern (x n:int g:[term]) [term])", "unknown type int"),
-        ("# a\n(extern @pure @timed (x g:[term]) [term])", "a @timed call depends on the clock, so it is not @pure"),
-        ("# a\n(extern @kept (x g:[term]) [term])", "unknown attribute @kept; known: @pure @timed"),
+        ("# a\n(extern @kept (x g:[term]) [term])", "unknown attribute @kept; known: @pure"),
         ("# a\n(extern @uncounted (x g:[term]) [term])", "unknown attribute @uncounted"),
         ("# a\n(extern @switch (x g:[term]) [term])", "unknown attribute @switch"),
         ("# a\n(extern (x g:[term]) [term]", "unclosed"),
         ("# a
-(extern @timed (+ a:num b:num) num)", "an operator takes"),
+(extern @timed (+ a:num b:num) num)", "unknown attribute @timed; known: @pure"),
         ("# a\n(extern @pipe (x g:[term]) [term])", "unknown attribute"),
         ("# a\n(extern (x f:term->num))", "a function without a result takes values and a last x:a..."),
         ("# a
@@ -83,7 +80,7 @@ fn condition_signatures() {
     for (bad, msg) in [
         ("# a\n(extern (x c:term->num... g:[term]) [term])", "only functions that give lists take ..."),
         ("# a\n(extern (x g:[term]) any)", "unknown type any"),
-        ("# a\n(extern @eq (x g:[a]) [a])", "unknown attribute @eq; known: @pure @timed"),
+        ("# a\n(extern @eq (x g:[a]) [a])", "unknown attribute @eq; known: @pure"),
         ("# a\n(extern (x g:[a]) [a] where a: eqq)", "unknown trait eqq"),
         ("# a\n(extern (x y:a... n:num))", "a function without a result takes values and a last x:a... of a type of its own"),
     ] {
@@ -136,22 +133,6 @@ fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
 pub(super) fn takes_terms(s: &crate::lang::types::Sig) -> bool {
     let term = |t: &Ty| !matches!(t, Ty::Foreign(..)) || t.is_num() || t.is_text() || *t == Ty::term();
     s.params.iter().all(|p| term(&p.ty)) && s.last.as_ref().is_none_or(|l| !(l.ty.is_num() || l.ty.is_text()) && term(&l.ty))
-}
-
-#[test]
-fn timed_matches_the_attribute() {
-    crate::passes::mba_names();
-    for s in crate::lang::builtins::all().iter().filter(|s| !s.result.is_num() && !s.result.is_text() && takes_terms(s) && s.module != "table") {
-        let call = crate::lang::builtins::sample(s);
-        let p = match s.result.positions() {
-            Some(_) => match crate::lang::elab::parse(&format!("{call} | (tuple.index 0)")).unwrap() {
-                Pipe::Seq(ps) => ps[0].clone(),
-                p => panic!("{p:?}"),
-            },
-            None => crate::lang::elab::parse(&call).unwrap(),
-        };
-        assert_eq!(timed(&p), s.timed, "{}", s.decl());
-    }
 }
 
 #[test]

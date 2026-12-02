@@ -30,8 +30,8 @@ n = (5 | (union id) | (filter 0) | main)
 # expect value: 0
 
 # ---
-# A call of a @timed function skipped past the time limit gives what it takes as the value it
-# gives: small_blocks, term -> term?, gives the some of its input.
+# Past the time limit, a built-in of mba gives what it takes as the value it gives:
+# small_blocks, term -> term?, gives the some of its input.
 (import "mba")
 mba.num_type = "u32"
 (def (value t:term?) t | (case (some v) (v | size) none 0))

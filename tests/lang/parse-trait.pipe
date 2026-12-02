@@ -31,9 +31,9 @@
 # expect error: m: a method gives a value: write its type after (m ...)
 
 # ---
-(trait (eg a) @timed (m x:a) num)
+(trait (eg a) @inline (m x:a) num)
 
-# expect error: a method is @pure or has no attribute; found @timed
+# expect error: a method is @pure or has no attribute; found @inline
 
 # ---
 (trait (eg a) (m x:a) num (m y:a) text)

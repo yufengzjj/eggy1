@@ -70,20 +70,6 @@ f:[term]->[term] = h
 # expect error: h is @inline, a macro put in place where it is written, so it is used only after its definition: define it before this item, or without @inline
 
 # ---
-# Skipped past the time limit, a @timed @inline call gives what the first step of its body
-# takes: the last parameter its head writes, else the previous step's output.
-(import "mba")
-(def @inline @timed (h t:term) (lowbits lowbits_lims t))
-(def @inline @timed (k) (union id id))
-time.time_limit = 0
-(print ((parse num_type "y") | (h (parse num_type "x + 0")) | show))
-(parse num_type "y") | k
-
-# expect stderr: (x + 0)
-# expect warning: (h (parse num_type "x + 0")) does not read the previous step's output, which is dropped
-# expect value: [(Var "y")]
-
-# ---
 # Its body is checked where it is put in place, with the types of that call: the parameter
 # holds a tuple of a number at one call and of a list at another.
 (import "mba")

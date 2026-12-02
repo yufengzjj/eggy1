@@ -249,12 +249,6 @@ pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
     }
 }
 
-/// The value a step fed as `feed` gives where it is skipped past the time limit: its input, made
-/// the value its function gives as `conv` says (`ast::Cell::skip`).
-fn skipped(feed: Feed, v: Value, conv: Feed) -> Value {
-    fed(feed, In::Own(v), |x| Ok(wrapped(conv, x.value()))).unwrap_or_else(|_| unreachable!("a skipped step fails nowhere"))
-}
-
 /// The value `r` made the value a parameter takes as `w` says: as it is, its pure, the list of
 /// it or of its pure, or the list of the value the bind tag of the declared sum it is carries
 /// (`ast::Feed`).
@@ -574,7 +568,7 @@ impl<'a> Env<'a> {
             Pipe::Var(Slot::Global(i)) => Ok(super::vars::value(*i)),
             Pipe::Var(Slot::Local(r, Holds::Value)) => Ok(self.reg(r)),
             Pipe::App(Fun::Builtin(b), args) if let Some(f) = fast(b, args) => Ok(Value::Word(self.operate(f, args, set)?)),
-            Pipe::App(Fun::Builtin(b), args) if !b.timed && !b.sig.gives_nothing() => match super::flow::written_last_at(b, args) {
+            Pipe::App(Fun::Builtin(b), args) if !b.sig.gives_nothing() => match super::flow::written_last_at(b, args) {
                 None => apply(b, args, In::Ref(set), self),
                 Some(k) => {
                     let input = self.list_of(&args[k], set);
@@ -582,7 +576,7 @@ impl<'a> Env<'a> {
                     with_values(self, b, args, k, Some(set), In::Own(input), |vs, input| fed(args.cell.feed(), input, |x| call_on(b, args, vs, x, self)))?
                 }
             },
-            Pipe::App(Fun::Def(c), args) if !c.def.sig.gives_nothing() && !c.def.late().then(|| c.latest_def(&self.passes.defs)).unwrap_or(&c.def).timed() => match written_at(&c.def, args) {
+            Pipe::App(Fun::Def(c), args) if !c.def.sig.gives_nothing() => match written_at(&c.def, args) {
                 Some(k) => self.def_written(c, args, k, set),
                 None => fed(args.cell.feed(), In::Ref(set), |x| self.def_whole(c, args, x.value())),
             },
@@ -605,10 +599,6 @@ impl<'a> Env<'a> {
         failed().map_or(Ok(()), Err)?;
         let d = &c.def;
         let feed = args.cell.feed();
-        if d.timed() && past(0.0) {
-            skip(self);
-            return Ok(skipped(feed, input, args.cell.skip()));
-        }
         let (own, lex) = read_here(self, &d.sig.params, &args[..k], args, v)?;
         // An `@inline` body has its arguments in place, so it is made again with those read here.
         let remade = (d.inline && lex.is_some()).then(|| c.with_args(&own).map(std::sync::Arc::new)).transpose().map_err(Error)?;
@@ -778,10 +768,6 @@ impl<'a> Env<'a> {
             Pipe::App(Fun::Def(c), args) if c.def.inline => fed(args.cell.feed(), In::Ref(set), |x| self.def_whole(c, args, x.value()))?,
             Pipe::App(Fun::Def(c), args) => {
                 let c = c.latest(args, &self.passes.defs);
-                if c.def.timed() && past(0.0) {
-                    skip(self);
-                    return self.tuple_value(args.last().expect("a @timed function that gives a tuple takes one"), set);
-                }
                 return deeper(|| c.def.name.clone(), || {
                     let run = self.call_env(&c, args, set);
                     scoped(|| run.tuple_value(&c.body, set))
@@ -884,11 +870,6 @@ pub(crate) fn distinct(set: Vec<Value>) -> Vec<Value> {
     out
 }
 
-pub(crate) fn past(secs: f64) -> bool {
-    let at = super::vars::get(super::vars::DEADLINE);
-    at != super::vars::INF && super::vars::epoch_ns().saturating_add((secs * 1e9) as u64) >= at.saturating_mul(1_000_000)
-}
-
 /// `f` as a scope (a sequence, `scope` or a pipeline run): an assignment inside it ends
 /// with it.
 pub(crate) fn scoped<R>(f: impl FnOnce() -> R) -> R {
@@ -898,19 +879,6 @@ pub(crate) fn scoped<R>(f: impl FnOnce() -> R) -> R {
 thread_local! {
     /// The first error of the run under way that a nested run could not return.
     static FAILED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-    /// The steps skipped past the time limit since the program started.
-    static SKIPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// A step skipped past the time limit: counted (`skips`), and passed on to the host.
-pub fn skip(env: &Env) {
-    SKIPS.with(|s| s.set(s.get() + 1));
-    host::skipped(env);
-}
-
-/// The steps skipped past the time limit since the program started.
-pub fn skips() -> u64 {
-    SKIPS.with(|s| s.get())
 }
 
 /// The error of a read of the local `n` before it is bound, which the check rules out.
@@ -930,10 +898,9 @@ pub(crate) fn failed() -> Option<Error> {
     FAILED.with(|f| f.borrow().clone()).map(Error)
 }
 
-/// Forgets the error `fail` recorded and the steps skipped, for a program that starts.
+/// Forgets the error `fail` recorded, for a program that starts.
 pub(crate) fn clear_failed() {
     FAILED.with(|f| f.borrow_mut().take());
-    SKIPS.with(|s| s.set(0));
 }
 
 /// What the pipeline `p` gives for `v`, as a scope of the program under way.
@@ -970,17 +937,6 @@ pub(crate) fn deeper<R>(name: impl FnOnce() -> String, f: impl FnOnce() -> Resul
     }
     let _up = Up;
     stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, f)
-}
-
-/// Whether `p` calls a `@timed` function (a built-in or `def`), which past the time
-/// limit is skipped and gives its input.
-#[cfg(test)]
-pub(crate) fn timed(p: &Pipe) -> bool {
-    match p {
-        Pipe::App(Fun::Builtin(b), _) => b.timed,
-        Pipe::App(Fun::Def(c), _) => c.def.timed(),
-        _ => false,
-    }
 }
 
 /// What a step of a sequence passes on.
@@ -1023,10 +979,6 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
         Pipe::App(Fun::Builtin(b), args) if let Some(f) = fast(b, args) => Ok(Value::Word(env.operate(f, args, &v)?)),
         Pipe::App(Fun::Builtin(b), args) => builtin_step(b, args, v, env),
         Pipe::App(Fun::Def(c), args) if c.def.sig.gives_nothing() => {
-            if c.def.late().then(|| c.latest_def(&env.passes.defs)).unwrap_or(&c.def).timed() && past(0.0) {
-                skip(env);
-                return Ok(v);
-            }
             let kept = v.clone();
             match written_at(&c.def, args) {
                 Some(k) => env.def_written(c, args, k, &v)?,
@@ -1038,14 +990,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             if let Some(k) = written_at(&c.def, args) {
                 return env.def_written(c, args, k, &v);
             }
-            let late = c.def.late().then(|| c.latest_def(&env.passes.defs));
-            let d = late.unwrap_or(&c.def);
-            let feed = args.cell.feed();
-            if d.timed() && past(0.0) {
-                skip(env);
-                return Ok(skipped(feed, v, args.cell.skip()));
-            }
-            fed(feed, In::Own(v), |x| env.def_whole(c, args, x.value()))
+            fed(args.cell.feed(), In::Own(v), |x| env.def_whole(c, args, x.value()))
         }
         Pipe::Seq(ps) => scoped(|| run_seq(ps, v, env)),
         Pipe::Var(Slot::Param(i, _, cell)) => {
@@ -1121,10 +1066,6 @@ fn builtin_step(b: &Builtin, args: &Args, v: Value, env: &Env) -> Steps {
         None => (v, None),
     };
     let feed = args.cell.feed();
-    if b.timed && past(0.0) {
-        skip(env);
-        return Ok(skipped(feed, input, args.cell.skip()));
-    }
     let out = match at {
         Some((k, v)) => with_values(env, b, args, k, Some(&v), In::Own(input), |vs, input| fed(feed, input, |x| call_on(b, args, vs, x, env)))??,
         None => fed(feed, In::Own(input), |x| call(b, args, x, env))?,

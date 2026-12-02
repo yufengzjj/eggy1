@@ -84,6 +84,10 @@ iter_limit = inf
 num_type = "i64"
 trace = 0
 
+# The time in ms of `clock` past which the built-ins and `timed` give their input, inf for
+# none (`--passes time_limit=MS` sets it to `clock + (MS)`).
+time_limit = inf
+
 # Limits of the passes.
 unclustered_relate_leaves = 10
 unclustered_rewrites = 256

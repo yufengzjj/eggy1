@@ -201,7 +201,7 @@ fn translate_items(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
         // `time_limit` holds a deadline; the item gives the milliseconds from when it runs.
         let var = variable(key).map_err(|e| format!("{key} = {val}: {e}"))?;
         match var.as_str() {
-            "time.time_limit" => line(&format!("{var} = clock + ({val})")),
+            crate::builtin_passes::TIME_LIMIT => line(&format!("{var} = clock + ({val})")),
             _ => line(&format!("{var} = {val}")),
         }
     }
@@ -338,7 +338,7 @@ impl Passes {
                     let v = var(*v);
                     write!(f, " {} = {}", crate::lang::names::shown_defined(v.module, v.name), show_assigned(val))?
                 }
-                Pipe::Bind(Slot::Global(v), val, _) if *v == crate::lang::vars::DEADLINE && let Some(ms) = from_clock(val) => write!(f, " time_limit={}", show_assigned(ms))?,
+                Pipe::Bind(Slot::Global(v), val, _) if var(*v).full() == crate::builtin_passes::TIME_LIMIT && let Some(ms) = from_clock(val) => write!(f, " time_limit={}", show_assigned(ms))?,
                 Pipe::Bind(Slot::Global(v), val, _) => write!(f, " {}={}", var(*v).shown(), show_assigned(val))?,
                 p => write!(f, " {}", show(p))?,
             }

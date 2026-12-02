@@ -78,16 +78,12 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
     let toks = super::lexer::lex(text)?;
     let e = super::reader::extern_item(&toks)?;
     let name = e.name;
-    let (mut timed, mut pure) = (false, false);
+    let mut pure = false;
     for a in &e.attrs {
         match a.as_str() {
-            "timed" => timed = true,
             "pure" => pure = true,
-            _ => return Err(format!("unknown attribute @{a}; known: @pure @timed")),
+            _ => return Err(format!("unknown attribute @{a}; known: @pure")),
         }
-    }
-    if pure && timed {
-        return Err(format!("{name}: a @timed call depends on the clock, so it is not @pure"));
     }
     let mut vars = Vec::new();
     let mut params = Vec::new();
@@ -108,7 +104,7 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
         }
     }
     let wheres = super::traits::sorted(wheres);
-    let sig = |params, input, result| Sig { name: name.clone(), params, last: input, result, timed, pure, doc: String::new(), module: String::new(), wheres: wheres.clone() };
+    let sig = |params, input, result| Sig { name: name.clone(), params, last: input, result, pure, doc: String::new(), module: String::new(), wheres: wheres.clone() };
     let Some(result) = result else {
         let s = sig(params, None, Ty::Nothing);
         let each = s.each().map(|_| s.params.len() - 1);
@@ -146,8 +142,8 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
 fn operator(sig: Sig) -> Result<Sig, String> {
     let n = sig.params.len();
     let operand = |(i, p): (usize, &Param)| p.ty.is_argument() && p.rep == Rep::One || i + 1 == n && p.rep == Rep::Many && p.ty.reads_input();
-    if sig.timed || n == 0 || !sig.params.iter().enumerate().all(operand) {
-        return Err(format!("{}: an operator takes values, each written once, and only its last operand may be a function of one value written ...; it is not @timed", sig.name));
+    if n == 0 || !sig.params.iter().enumerate().all(operand) {
+        return Err(format!("{}: an operator takes values, each written once, and only its last operand may be a function of one value written ...", sig.name));
     }
     Ok(sig)
 }
@@ -275,8 +271,6 @@ pub struct Builtin {
     /// Its position in `BUILTINS`, for tables a library keeps beside it.
     pub id: usize,
     pub(crate) imp: Impl,
-    /// `sig.timed`, read for every step run.
-    pub(crate) timed: bool,
     /// Its signature has constraints, so a call passes dictionaries.
     pub(crate) constrained: bool,
     /// For a function with a last parameter after a fixed number of others (not an operator,
@@ -348,7 +342,6 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
             sig,
             id,
             imp: imp(sig),
-            timed: sig.timed,
             constrained: !sig.wheres.is_empty(),
             last_at: (sig.last.is_some() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
             values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),
@@ -384,7 +377,6 @@ pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bo
         sig,
         id: usize::MAX,
         imp: imp(),
-        timed: false,
         constrained: !sig.wheres.is_empty(),
         last_at: sig.last.as_ref().map(|_| sig.params.len()),
         values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),

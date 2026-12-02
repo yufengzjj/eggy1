@@ -2,7 +2,6 @@
 
 use super::ast::{Pipe, Slot, show};
 use super::defs::show_def;
-use super::vars::DEADLINE;
 use super::program::Compiled;
 use super::vars::{parsing, var, var_names};
 
@@ -55,7 +54,7 @@ impl Compiled {
     /// The variables the program defines past `mba` that no pipeline or top-level step reads,
     /// as the program writes them.
     pub(crate) fn unread_globals(&self) -> Vec<String> {
-        let defined: Vec<usize> = self.globals.vars[self.default_globals..].iter().copied().filter(|i| *i != DEADLINE).collect();
+        let defined: Vec<usize> = self.globals.vars[self.default_globals..].to_vec();
         if defined.is_empty() {
             return Vec::new();
         }

@@ -124,22 +124,16 @@ x | (if (1 && size > 2) (print "big") id) | size
 # expect value: 3
 
 # ---
-# The deadline is the variable time.pipe defines @deadline: a time in ms of clock, inf for none;
-# a @timed call past it is skipped. A program's definition of it replaces the one of time.pipe
-# where that one stands, before the program's steps.
+# mba's time_limit is a time in ms of clock, inf for none; past it mba's built-ins give their
+# input. A program's definition of it replaces the one of mba.pipe where that one stands,
+# before the program's steps.
 (import "mba")
 (print time_limit)
-time.time_limit = 0
+mba.time_limit = 0
 (parse num_type "x + 0") | rewrite | main | show
 
 # expect stderr: 0
 # expect value: (x + 0)
-
-# ---
-# Only a registered source names the deadline.
-@deadline limit = 5
-
-# expect error: @deadline is written only in the sources the language and the host register
 
 # ---
 # A program names no function by an operator.

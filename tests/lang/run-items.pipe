@@ -58,8 +58,9 @@ r = 5
 # expect error: r = 5: r holds term, so it cannot be bound to num: 5 gives num
 
 # ---
-# time_limit holds a deadline in the ms of clock.
-time.time_limit = clock + 60000
+# mba's time_limit holds a deadline in the ms of clock.
+(import "mba")
+mba.time_limit = clock + 60000
 (print (time_limit > clock) ((time_limit - clock) <= 60000))
 
 # expect stderr: 1 1
