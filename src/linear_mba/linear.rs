@@ -7,12 +7,12 @@ use super::*;
 /// regions.
 pub(crate) fn simba_memo(t: &T, w: &Ctx, region: &Sub, k: &Key, most: usize) -> Option<T> {
     let f = || region.alt(t, w);
-    let Some(id) = region.id else { return f() };
+    let Some(id) = region.id() else { return f() };
     let key = (w.w, id, t.clone());
     if let Some(r) = memo_get(&w.st.simba_memo, &key, k, w, "simba", f) {
         return r;
     }
-    memo_compute(&w.st.simba_memo, key, k, w, most, f)
+    memo_compute(&w.st.simba_memo, key, k, w, most, region, f)
 }
 
 /// The leaves of the linear region `t` and, when asked for, its values on {0,1}^n, kept

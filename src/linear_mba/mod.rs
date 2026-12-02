@@ -600,7 +600,7 @@ pub(crate) fn memo(t: &T, w: &Ctx, f: &Fns) -> T {
     let (name, p) = (f.name(), f.sub(0));
     let run = || stats::try_pass(name, t, || p.term(t, w));
     let budget = f.counter();
-    let Some(id) = p.id else {
+    let Some(id) = p.id() else {
         return if w.take_budget(budget) { run() } else { t.clone() };
     };
     let k = f.key();
@@ -611,7 +611,7 @@ pub(crate) fn memo(t: &T, w: &Ctx, f: &Fns) -> T {
     if !w.take_budget(budget) {
         return t.clone();
     }
-    memo_compute(&w.st.rewritten, key, &k, w, f.lims::<RegionLims>().memo_contexts, run)
+    memo_compute(&w.st.rewritten, key, &k, w, f.lims::<RegionLims>().memo_contexts, p, run)
 }
 
 /// `t` with its linear region rebuilt by `rebuild` and the atom leaves of that form
@@ -871,9 +871,17 @@ fn holds<V>(e: &Entry<V>, k: &Key, w: &Ctx) -> bool {
 
 /// `f()`, memoized for `key` and the memo key `k`, at most `most` results per key, unless a
 /// budget, a cycle check or the time limit cut it short or the run failed.
-fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(memo: &Memo<K, V>, key: K, k: &Key, w: &Ctx, most: usize, f: impl FnOnce() -> V) -> V {
+fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(
+    memo: &Memo<K, V>,
+    key: K,
+    k: &Key,
+    w: &Ctx,
+    most: usize,
+    sub: &Sub,
+    f: impl FnOnce() -> V,
+) -> V {
     let (v, used, mut looked, mut d) = tracked(w, f);
-    if d.cut || crate::lang::eval::failed().is_some() {
+    if d.cut || sub.failed() {
         return v;
     }
     // `clustered` and `wide_blocks` are alternatives: a result neither gave holds without them.

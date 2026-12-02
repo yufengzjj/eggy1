@@ -100,12 +100,12 @@ pub(super) fn relate(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub, k: &Key) -> T 
         return t.clone();
     }
     let f = || relate_uncached(t, w, lim, sub, k);
-    let Some(id) = sub.id else { return f() };
+    let Some(id) = sub.id() else { return f() };
     let key = (w.w, id, t.clone());
     if let Some(r) = memo_get(&w.st.related, &key, k, w, "relate", f) {
         return r;
     }
-    memo_compute(&w.st.related, key, k, w, lim.region.memo_contexts, f)
+    memo_compute(&w.st.related, key, k, w, lim.region.memo_contexts, sub, f)
 }
 
 fn relate_uncached(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub, k: &Key) -> T {

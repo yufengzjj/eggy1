@@ -5,6 +5,7 @@
 pub mod ast;
 pub mod builtins;
 pub(crate) mod call;
+pub(crate) mod fun;
 pub mod check;
 pub mod defs;
 pub(crate) mod elab;

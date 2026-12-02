@@ -23,10 +23,10 @@ const SHIFTS: [i64; 3] = [-1, 0, 1];
 struct Expansion<'a, 's, 'r> {
     w: &'a Ctx,
     /// Rebuilds the leaves and the factors with a constant bitwise operation.
-    sub: &'a Sub<'s>,
+    sub: &'a Sub<'a, 's>,
     /// Rebuilds the linear cofactors, memoized under the memo key; `None` where nothing is
     /// built.
-    region: Option<(&'a Sub<'r>, Key)>,
+    region: Option<(&'a Sub<'a, 'r>, Key)>,
     leaves: Vec<T>,
     lim: Lims,
     built: std::cell::RefCell<crate::eval::FastMap<(Poly, bool), T>>,
@@ -40,7 +40,13 @@ struct Expansion<'a, 's, 'r> {
 }
 
 impl<'a, 's, 'r> Expansion<'a, 's, 'r> {
-    fn new(w: &'a Ctx, lim: &Lims, atoms: Vec<u64>, sub: &'a Sub<'s>, region: Option<(&'a Sub<'r>, Key)>) -> Self {
+    fn new(
+        w: &'a Ctx,
+        lim: &Lims,
+        atoms: Vec<u64>,
+        sub: &'a Sub<'a, 's>,
+        region: Option<(&'a Sub<'a, 'r>, Key)>,
+    ) -> Self {
         Expansion { w, sub, region, lim: *lim, leaves: Vec::new(), built: Default::default(), builds: Default::default(), linear: Default::default(), atoms, base: Vec::new() }
     }
 
