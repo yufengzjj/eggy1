@@ -122,6 +122,26 @@ impl Space {
         Ok(having(n).iter().any(|x| x == m).then(|| w.to_string()))
     }
 
+    /// The full name of the tag the written name `w` stands for, as `resolve` among tags alone.
+    pub fn resolve_tag(&self, w: &str) -> Result<Option<String>, String> {
+        let Some((m, _)) = w.split_once('.') else {
+            let found: Vec<String> =
+                self.visible().map(|m| full(m, w)).filter(|f| self.tags.contains_key(f)).collect();
+            return match &found[..] {
+                [] => Ok(None),
+                [f] => Ok(Some(f.clone())),
+                [rest @ .., last] => Err(format!(
+                    "{w} is ambiguous: {} and {last} are both visible; write one of them",
+                    rest.join(", ")
+                )),
+            };
+        };
+        if !self.is_loaded(m) && m != self.own {
+            return Err(super::warn::unknown(format!("no module {m}"), m, self.modules()));
+        }
+        Ok(self.tags.contains_key(w).then(|| w.to_string()))
+    }
+
     /// The aliases seen here as written with their parameters, `(list a)`, in the order read;
     /// not the `@postfix` one, which is written `X?`.
     pub fn seen_aliases(&self) -> Vec<String> {

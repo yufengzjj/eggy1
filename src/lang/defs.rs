@@ -406,6 +406,11 @@ impl Defs {
     pub fn len(&self) -> usize {
         self.0.len()
     }
+
+    /// The functions defined.
+    pub(crate) fn functions(&self) -> impl Iterator<Item = &Arc<Def>> {
+        self.0.values().filter_map(|n| n.def.as_ref())
+    }
 }
 
 impl std::ops::Index<&str> for Defs {
@@ -637,7 +642,11 @@ fn elaborate(
     let r = read(item, toks, defs, redefines)?;
     let types = match r.kind {
         DefKind::Inline => r.head_types()?,
-        DefKind::Run => super::flow::check_defs(&[r.check()])?.pop().expect("the types of the definition"),
+        DefKind::Run => {
+            let check = || super::flow::check_defs(&[r.check()]);
+            let types = super::shadow::scope(defs.functions(), check)?;
+            types.into_iter().next().expect("the types of the definition")
+        }
     };
     let what = r.what.clone();
     let mut d = r.finish(types, used)?;
@@ -702,7 +711,9 @@ pub(crate) fn method_definition(s: &str, defs: &Defs, sig: &Sig, inside: &str, u
         if sig.result != Ty::Nothing {
             r.result = Some(sig.result.clone());
         }
-        let types = super::flow::check_defs(&[r.check()])?.pop().expect("the types of the definition");
+        let check = || super::flow::check_defs(&[r.check()]);
+        let types = super::shadow::scope(defs.functions(), check)?;
+        let types = types.into_iter().next().expect("the types of the definition");
         let mut others = types.params.iter();
         let got: Vec<Ty> = (0..want.len()).map(|i| if Some(i) == r.lead_at { types.last.clone() } else { others.next().cloned().unwrap_or(Ty::Nothing) }).collect();
         let mut vars: Vec<Option<u32>> = Vec::new();
@@ -1474,7 +1485,10 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
             {
                 return s.pipe(&Pipe::App(f.clone(), super::ast::Args::with_cell(xs[..k].to_vec(), xs.cell))).ok().map(Arc::new);
             }
-            let Pipe::Seq(ps) = &**own else { return None };
+            let ps = match &**own {
+                Pipe::Seq(ps) => &ps[..],
+                step => std::slice::from_ref(step),
+            };
             let rest = match ps.split_first() {
                 Some((Pipe::Var(Slot::Local(n, Holds::Value)), rest)) if n == g && !rest.iter().any(|q| names(q, g, true)) => rest,
                 _ => return None,

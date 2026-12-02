@@ -11,7 +11,7 @@ eggy1 --show-passes --passes "(trait (eg a) (m x:a) num);(impl (eg num) (def (m 
 # (trait (eg a) (m x:a) num)
 # (impl (eg num) (def (m x) x + 1))
 # (def (g x) (m x))
-# (parse num_type "EXPR") | simplify | main | show
+# (parse num_type "EXPR") | list.one | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify
 (trait (eg a) (m x:a) num)
 (impl (eg num) (def (m x) x + 1))
@@ -22,13 +22,14 @@ pipeline=pre_of = empty
 | (rounds
     (if ((any 1) && (same (main pre_of) main))
       pre
-      (pre_of = id | pre = (main | (prepass prepass_steps)) | pre)))
+      (pre_of = all_of | pre = (on_main empty (prepass prepass_steps)) | pre)
+      all_of))
 prepass=(scope
-  (t0 = id
+  (t0 = all_of
   | gates
-  | (if use_lowbits (lowbits lowbits_lims) id)
-  | (if use_unshift unshift id)
-  | t = id
+  | (if use_lowbits (lowbits lowbits_lims) id all_of)
+  | (if use_unshift (list.map unshift) id all_of)
+  | t = all_of
   | before = (left rewrites)
   | after = before
   | (r, used_r) = (used
@@ -36,17 +37,20 @@ prepass=(scope
           ((cand 1 "first" rebuild_main) | after = (left rewrites))
           (cand pre_unified "unified"
             (t
-            | (if use_unify_operands (unify_operands relate_lims) id)
+            | (if use_unify_operands (unify_operands relate_lims) id all_of)
             | (filter !(same (main t)))
             | (rewrites = (counter unified_rewrites rewrites)
               | (first
-                  (if use_tfunc_whole (tfunc_whole tfunc_lims) id)
+                  (if use_tfunc_whole (tfunc_whole tfunc_lims) id all_of)
                   (rewrite
                   | within
-                  | (if use_cluster_regions (cluster_regions wide_lims use_clustered rewrite) id)
-                  | (if use_relate (relate relate_lims memo_key rewrite) id)
+                  | (if use_cluster_regions
+                      (cluster_regions wide_lims use_clustered rewrite)
+                      id
+                      all_of)
+                  | (if use_relate (relate relate_lims memo_key rewrite) id all_of)
                   | within
-                  | (if use_tfunc (tfunc tfunc_lims) id))))))))
+                  | (if use_tfunc (tfunc tfunc_lims) id all_of))))))))
   | n = empty
   | (b, used_b) = (used
         (r
@@ -56,45 +60,48 @@ prepass=(scope
               (if (wide_bit used_r)
                 (t
                 | (use_wide_blocks = 0 | rebuild_main)
-                | n = id
-                | (filter (size < (else 0 (size (main r))))))
-                empty))
+                | n = all_of
+                | (filter (size < (on_main 0 size r))))
+                empty
+                all_of))
             (cand 1 "no_wide_abstracted"
               (n
               | (use_wide_blocks = 0
                 | (union
                     (over_const_bitwise (rebuild rewrite))
                     (over_shared_bitwise (rebuild rewrite))))
-              | (filter (size < (else 0 (size (main r))) && size <= (else 0 (size (main n))) * 3 / 4))))
+              | (filter (size < (on_main 0 size r) && size <= (on_main 0 size n) * 3 / 4))))
             (cand pre_split_bits "split_bits"
-              (if (else 0 (fits_split main))
+              (if (on_main 0 fits_split)
                 ((split_bits split_lims (rebuild rewrite)) | (filter !(same (main r))))
-                empty))
+                empty
+                all_of))
             (cand pre_halve_first "halve_first"
               ((halve rewrite) | (filter !(same (main r))) | rebuild_plain))
             (cand pre_over_products "over_products"
               ((over_products lowbits_lims (rebuild rewrite)) | (filter !(same (main r))))))
         | distinct
         | (finish rewrite)
-        | f = id
+        | f = all_of
         | a = (r
             | (union
                 (cand pre_over_const_bitwise "over_const_bitwise"
                   ((over_const_bitwise (rebuild rewrite))
                   | (filter !(same (main r)))
                   | (finish rewrite)
-                  | (filter (size <= (else 0 (size (main f))) * 3 / 4))))
+                  | (filter (size <= (on_main 0 size f) * 3 / 4))))
                 (cand pre_over_shared_bitwise "over_shared_bitwise"
                   ((over_shared_bitwise (rebuild rewrite))
                   | (filter !(same (main r)))
                   | (finish rewrite)
-                  | (filter (size <= (else 0 (size (main f))) * 3 / 4))))))
+                  | (filter (size <= (on_main 0 size f) * 3 / 4))))))
         | h = (r
             | (cand pre_halve_input "halve_input"
                 (semi_leaves = 2
-                | (if (else 1 (tiny main))
+                | (if (on_main 1 tiny)
                     empty
-                    (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain))))
+                    (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain)
+                    all_of)))
             | (finish rewrite))
         | (union id a h)
         | distinct))
@@ -103,31 +110,33 @@ prepass=(scope
   | (cand pre_unclustered "unclustered"
       (if (((clustered_bit used_r) || (clustered_bit used_b)) && after + unclustered_after >= before)
         (t
-        | (if !(else 0 (replaceable tfunc_lims main))
+        | (if !(on_main 0 (replaceable tfunc_lims))
             (relate_leaves = unclustered_relate_leaves
             | relate_parts = 0
             | rewrites = (counter unclustered_rewrites rewrites)
             | use_clustered = 0
             | rewrite
             | within
-            | (if use_relate (relate relate_lims memo_key rewrite) id)
+            | (if use_relate (relate relate_lims memo_key rewrite) id all_of)
             | within
-            | (if use_tfunc (tfunc tfunc_lims) id)
+            | (if use_tfunc (tfunc tfunc_lims) id all_of)
             | (finish rewrite)
             | drop_identities)
-            empty))
-        empty))
+            empty
+            all_of))
+        empty
+        all_of))
   | (label trace b)
-  | u = id
+  | u = all_of
   | (b | (best keep id))
-  | m = id
+  | m = all_of
   | (union
-      (u | (filter (size < (else 0 (size (main m))))))
+      (u | (filter (size < (on_main 0 size m))))
       m
-      (u | (filter (size > (else inf (size (main m))) && size < (else 0 (size (main t0)))))))
+      (u | (filter (size > (on_main inf size m) && size < (on_main 0 size t0)))))
   | distinct
   | (pre_done trace t0)
-  | (if (same (main t0) main) ((union (main t0) id) | distinct) id)))
+  | (if (same (main t0) main) ((union (on_main empty one t0) id) | distinct) id all_of)))
 polish=(scope
   (rewrites = (counter polish_rewrites rewrites)
   | (repeat_smaller polish_wins
@@ -154,10 +163,13 @@ rewrite=(memo "rewrite" memo_key rewrites region_lims
       (regions
         rewrite
         (best 1
-          (if use_simba (simba simba_steps) empty)
-          (if use_small_blocks (small_blocks block_lims) empty)
+          (if use_simba (simba simba_steps) empty all_of)
+          (if use_small_blocks (small_blocks block_lims) empty all_of)
           (wide_blocks block_lims use_wide_blocks)))
-      (if use_poly_mba (poly_mba poly_lims memo_key use_poly_masked rewrite cofactor_steps) empty))))
-simba=(region_steps (if use_one_wide_term (one_wide_term linear_lims) empty))
+      (if use_poly_mba
+        (poly_mba poly_lims memo_key use_poly_masked rewrite cofactor_steps)
+        empty
+        all_of))))
+simba=(region_steps (if use_one_wide_term (one_wide_term linear_lims) empty all_of))
 ==== stderr
 --passes: warning: (def (g x) ...) is never used: it runs only where a later item calls it

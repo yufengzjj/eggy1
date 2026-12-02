@@ -24,6 +24,7 @@ pub(crate) mod registry;
 pub(crate) mod reader;
 pub(crate) mod rep;
 pub(crate) mod run;
+pub(crate) mod shadow;
 pub(crate) mod source;
 #[path = "core/std.rs"]
 pub(crate) mod std;

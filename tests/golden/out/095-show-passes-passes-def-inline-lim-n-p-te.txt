@@ -10,7 +10,7 @@ eggy1 --show-passes --passes "(def @inline (lim n p:[term]->[term]) split_runs =
 # mba.iter_limit = 10
 # (def @inline (lim n p:[term]->[term]) split_runs = n | p)
 # (def (mba.prepass_steps g) g | (lim 3 rewrite))
-# (parse num_type "EXPR") | simplify | main | show
+# (parse num_type "EXPR") | list.one | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify
 # @inline (lim n p:[term]->[term])
 (def @inline (lim n p:[term]->[term]) split_runs = n | p)
@@ -19,7 +19,8 @@ pipeline=pre_of = empty
 | (rounds
     (if ((any 1) && (same (main pre_of) main))
       pre
-      (pre_of = id | pre = (main | (prepass prepass_steps)) | pre)))
+      (pre_of = all_of | pre = (on_main empty (prepass prepass_steps)) | pre)
+      all_of))
 prepass=(lim 3 rewrite)
 polish=(scope
   (rewrites = (counter polish_rewrites rewrites)
@@ -47,9 +48,12 @@ rewrite=(memo "rewrite" memo_key rewrites region_lims
       (regions
         rewrite
         (best 1
-          (if use_simba (simba simba_steps) empty)
-          (if use_small_blocks (small_blocks block_lims) empty)
+          (if use_simba (simba simba_steps) empty all_of)
+          (if use_small_blocks (small_blocks block_lims) empty all_of)
           (wide_blocks block_lims use_wide_blocks)))
-      (if use_poly_mba (poly_mba poly_lims memo_key use_poly_masked rewrite cofactor_steps) empty))))
-simba=(region_steps (if use_one_wide_term (one_wide_term linear_lims) empty))
+      (if use_poly_mba
+        (poly_mba poly_lims memo_key use_poly_masked rewrite cofactor_steps)
+        empty
+        all_of))))
+simba=(region_steps (if use_one_wide_term (one_wide_term linear_lims) empty all_of))
 ==== stderr

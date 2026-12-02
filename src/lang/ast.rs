@@ -1104,9 +1104,10 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
         Pipe::App(Fun::Builtin(b), _) if super::sums::cases(b).is_some() => one,
         Pipe::App(Fun::Builtin(b), args) if b.sig.params.iter().any(|q| nests(&q.ty)) => {
             let step = |i: usize| b.sig.param(i).is_some_and(|p| nests(&p.ty));
-            let fixed = args.iter().enumerate().filter(|(i, _)| !step(*i)).map(|(_, a)| show_fixed(a)).collect();
-            let ps = args.iter().enumerate().filter(|(i, _)| step(*i)).map(|(_, a)| a).collect();
-            nested(&b.shown(), fixed, ps)
+            // The arguments after the first on a line of its own each get one, in order.
+            let first = (0..args.len()).find(|i| step(*i)).unwrap_or(args.len());
+            let fixed = args[..first].iter().map(show_fixed).collect();
+            nested(&b.shown(), fixed, args[first..].iter().collect())
         }
         Pipe::App(Fun::Def(c), args) if !args.is_empty() && args.len() <= c.def.params.len() => {
             let params = &*c.params();

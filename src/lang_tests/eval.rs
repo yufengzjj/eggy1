@@ -225,3 +225,20 @@ fn pure_arguments() {
     };
     assert!(crate::lang::check::reusable(&key, defs));
 }
+
+#[test]
+fn an_inline_call_reads_the_names_it_binds_as_its_own() {
+    crate::lang_tests::mba_names();
+    let p = parse_default("r = all_of | (best 1 (on_main empty rewrite) (on_main r rewrite))");
+    let mut args = Vec::new();
+    crate::lang::defs::any(&p, false, &mut |q| {
+        if let Pipe::App(Fun::Builtin(b), a) = q
+            && b.name == "best"
+        {
+            args = a.to_vec();
+        }
+        false
+    });
+    let closed: Vec<bool> = args[1..3].iter().map(crate::lang::fun::closed).collect();
+    assert_eq!(closed, [true, false], "the second reads r, a variable of the run");
+}

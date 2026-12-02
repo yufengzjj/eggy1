@@ -281,3 +281,10 @@ type = 3
 (type @postfix @postfix (maybe a) <nothing | just: a>)
 
 # expect error: a type has @postfix once
+
+# ---
+# A pattern names a tag: a @convert some of the program does not hide the tag some.
+(def @convert (some x) (opt.some x))
+(list.index 0 (list.one 5)) | (case (some v) v none 0)
+
+# expect value: 5

@@ -126,12 +126,7 @@ impl<'a> Fun<'a> {
             };
         }
         let bare = lex.as_ref().is_none_or(|l| l.frame.is_none() && l.regs.borrow().is_empty());
-        let closed = || {
-            let (mut names, mut params) = (Vec::new(), Vec::new());
-            super::eval::reads(&p, &mut names, &mut params);
-            names.is_empty() && params.is_empty()
-        };
-        let id = (bare || closed()).then_some(at);
+        let id = (bare || closed(&p)).then_some(at);
         Fun::of_body(id, passes, Body::Term(p, None), lex, Feed::Whole)
     }
 
@@ -207,6 +202,13 @@ impl<'a> Fun<'a> {
     pub fn failed(&self) -> Option<Error> {
         super::eval::failed()
     }
+}
+
+/// Whether `p` reads no local variable or parameter of the run it is written in.
+pub(crate) fn closed(p: &Pipe) -> bool {
+    let (mut names, mut params) = (Vec::new(), Vec::new());
+    super::eval::reads(p, &mut names, &mut params);
+    names.is_empty() && params.is_empty()
 }
 
 /// The body of a `Fun` that is a call of a built-in (`Fun::native`).

@@ -49,7 +49,8 @@ pub fn preamble(cli: &Cli) -> String {
 /// The statement that simplifies `expr` (infix or an egglog term) and gives the infix of the
 /// result.
 pub fn statement(expr: &str) -> String {
-    format!("(parse num_type {}) | simplify | main | show\n", quoted(&expr.replace(['\n', '\r'], " ")))
+    let expr = quoted(&expr.replace(['\n', '\r'], " "));
+    format!("(parse num_type {expr}) | list.one | simplify | main | show\n")
 }
 
 /// The program `cli` stands for, read and checked: `preamble`, the `--passes` items, then

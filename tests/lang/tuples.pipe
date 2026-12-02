@@ -531,3 +531,13 @@ t = (3, dbl)
 # expect stderr: 4 s
 # expect warning: g: variable b is bound and never read
 # expect value: s
+
+# ---
+# A parameter of a tuple type written as an argument of a function parameter is a value.
+(def (f step t:(num, text)) (step t))
+(def (fst_of p:(num, text)) (n, s) = p | (print s) | n)
+(f fst_of (1, "a"))
+
+# expect stderr: a
+# expect signature f: (f step:(num, text)->a t:(num, text)) a
+# expect value: 1

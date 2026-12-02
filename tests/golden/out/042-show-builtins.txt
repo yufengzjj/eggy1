@@ -344,6 +344,11 @@ eggy1 --show-builtins
 (impl (show polish_lims) (extern @pure (show l:polish_lims) text))
 (impl (show minimal_lims) (extern @pure (show l:minimal_lims) text))
 # defined by def:
+@junction (mba.apply step:a->b x:a) b
+@junction (mba.map step:a->b l:[a]) [b]
+@junction (mba.flat_each step:a->[b] l:[a]) [b]
+@junction (mba.keep_some step:a->b? l:[a]) [b]
+@convert (mba.wrap x:a) a?
 @inline (mba.check_limits)
 @inline (mba.proof_lims)
 @inline (mba.tfunc_lims)
@@ -360,6 +365,8 @@ eggy1 --show-builtins
 @inline (mba.polish_lims)
 @inline (mba.minimal_lims)
 @inline (mba.main l)
+@inline (mba.all_of g:[term])
+@inline (mba.on_main d f g:[term])
 @inline (mba.tiny t:term)
 @inline (mba.fits_split t:term)
 (mba.smaller n:text p:[term]->[term] g:[term]) [term]

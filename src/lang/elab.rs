@@ -288,7 +288,7 @@ impl<'a> Elab<'a> {
     /// the text that names nothing else, or a global variable.
     pub(crate) fn names_value(&self, n: &str) -> bool {
         match self.param(n) {
-            Some(i) => self.params[i].ty.as_ref().is_some_and(Ty::is_value),
+            Some(i) => self.params[i].ty.as_ref().is_some_and(Ty::is_argument),
             None => self.values.iter().any(|v| v == n) && !self.defs.contains_key(n) && !known_name(n) && resolve(n).is_none() || var_index(n).is_some(),
         }
     }

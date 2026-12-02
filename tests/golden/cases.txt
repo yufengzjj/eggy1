@@ -124,5 +124,6 @@ run
 --show-passes --passes "(def @inline (lim n p:[term]->[term]) split_runs = n | p) prepass=(lim 3 rewrite)"
 # A trait and its impl are written after the aliases; a def's comment writes its constraints.
 --show-passes --passes "(trait (eg a) (m x:a) num);(impl (eg num) (def (m x) x + 1));(def (g x) (m x))"
-# A @junction or @convert def: its comment writes the signature its body gives; it is written as read.
---show-passes --passes "(def @junction (apply step x) (step x));(def @convert (some x) (opt.some x))"
+# A @junction or @convert def, here mba's own defined again: its comment writes the signature its
+# body gives; it is written as read.
+--show-passes --passes "(def @junction (mba.apply step x) (step x));(def @convert (mba.wrap x) (opt.some x))"

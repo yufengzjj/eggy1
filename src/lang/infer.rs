@@ -8,6 +8,7 @@ use super::ast::{Cell, Each, Feed, Hand, Parts, Split};
 
 use super::elab::Elab;
 use super::junctions::{Ctor, outer, unwrapped};
+use super::shadow::{Kind, Next, Site};
 use super::types::{Sig, Ty};
 use std::borrow::Cow;
 
@@ -43,7 +44,7 @@ impl<'a> Elab<'a> {
         p.uses += 1;
         match &p.ty {
             Some(t) if *t == ty || unwrapped(t) == Some(&ty) || matches!(t, Ty::Fn(..)) && t.fits(&ty) => Ok(()),
-            Some(t) if t.is_value() && ty.is_value() => Ok(()),
+            Some(t) if t.is_argument() && ty.is_argument() => Ok(()),
             Some(t) if p.annotated && matches!(t, Ty::Fn(..)) => Err(format!("parameter {n}:{t} is used where {ty} is wanted")),
             Some(t) => Err(format!("parameter {n} is used as {t} and as {ty}")),
             None => {
@@ -224,6 +225,8 @@ struct Junction<'a> {
     inside: Vec<String>,
     /// The innermost of them, by `Infer::expansions`, 0 for none.
     from: usize,
+    /// Its place in `Infer::sites`.
+    site: Option<usize>,
 }
 
 /// A reading the check picks once a type it depends on is known (`ast::Choice`, or whether a
@@ -302,11 +305,21 @@ pub(crate) struct Infer<'a> {
     pub(crate) infix: Option<(String, String)>,
     /// The operands of that call.
     pub(crate) infix_args: Option<&'a [super::ast::Pipe]>,
+    /// The junctions decided, for `shadow`, and what the next one is there.
+    pub(crate) sites: Vec<Site>,
+    next_site: Option<Next>,
 }
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(), rebinds: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new(), infix: None, infix_args: None }
+        Infer {
+            vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0,
+            params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(),
+            locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(),
+            rebinds: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
+            expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0,
+            wanted: Vec::new(), infix: None, infix_args: None, sites: Vec::new(), next_site: None,
+        }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -578,11 +591,17 @@ impl<'a> Infer<'a> {
         if (!self.waiting.is_empty() || !self.rebinds.is_empty()) && self.trail.len() != self.settled {
             self.settle()?;
         }
+        let site = self.open_site(rule, g, p, r);
         match self.decide(rule, g, p, r) {
             Outcome::Wait => {
                 let gives = self.fresh();
                 let on = self.unknowns(g);
-                self.waiting.push(Junction { rule, g: g.clone(), p: p.clone(), r: r.clone(), gives: gives.clone(), at, allow, reads: reads.cloned(), on, why: Box::new(why), inside: self.expanding.clone(), from: self.expanding_at.last().copied().unwrap_or(0) });
+                let from = self.expanding_at.last().copied().unwrap_or(0);
+                self.waiting.push(Junction {
+                    rule, g: g.clone(), p: p.clone(), r: r.clone(), gives: gives.clone(), at,
+                    allow, reads: reads.cloned(), on, why: Box::new(why),
+                    inside: self.expanding.clone(), from, site,
+                });
                 Ok(gives)
             }
             Outcome::Fail => match {
@@ -594,8 +613,99 @@ impl<'a> Infer<'a> {
             },
             Outcome::Fed(f, t) => {
                 self.fed(f, at, allow, g, p, reads, &why)?;
+                self.close_site(site, f);
                 Ok(t)
             }
+        }
+    }
+
+    /// Says what the next junction decided is under §16 (`shadow`), named `what`; `inst`, the
+    /// signature of the function called there, whose variables the step may choose.
+    pub(crate) fn site(&mut self, kind: Kind, inst: Option<&Inst>, what: impl FnOnce() -> String) {
+        if super::shadow::active() {
+            let generic = inst.map_or(0..0, Inst::vars);
+            self.next_site = Some(Next { kind, what: what(), step: None, generic });
+        }
+    }
+
+    /// `site`, for a step that lacks the parameters `params` and gives `result`.
+    pub(crate) fn site_lacking(
+        &mut self, what: impl FnOnce() -> String, inst: Option<&Inst>, params: &[Ty], result: &Ty,
+    ) {
+        if super::shadow::active() {
+            let step = Some((params.to_vec(), result.clone()));
+            let generic = inst.map_or(0..0, Inst::vars);
+            self.next_site = Some(Next { kind: Kind::Filled, what: what(), step, generic });
+        }
+    }
+
+    fn open_site(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Option<usize> {
+        let next = self.next_site.take();
+        if !super::shadow::active() {
+            return None;
+        }
+        let kind = if rule == Rule::Last { Kind::Filled } else { Kind::Value };
+        let next = next.unwrap_or(Next { kind, what: String::new(), step: None, generic: 0..0 });
+        let (params, result) = match &next.step {
+            Some((ps, r)) => (ps.iter().map(|t| self.zonk(t)).collect(), self.zonk(r)),
+            None => (vec![self.zonk(p)], self.zonk(r)),
+        };
+        self.sites.push(Site {
+            kind: next.kind, what: next.what, g: g.clone(), params, result, feed: None,
+            inside: self.expanding.clone(), parts: Vec::new(), generic: next.generic,
+        });
+        Some(self.sites.len() - 1)
+    }
+
+    fn close_site(&mut self, site: Option<usize>, f: Feed) {
+        if let Some(i) = site {
+            self.sites[i].feed = Some(f);
+        }
+    }
+
+    /// Where the sites the steps checked next record start.
+    pub(crate) fn sites_mark(&self) -> usize {
+        self.sites.len()
+    }
+
+    /// The sites since `mark` of calls that read `previous`, the value an expression giving
+    /// `result` is given, made one site of the expression (`docs/core-design.md` 16-P).
+    pub(crate) fn expression_site(
+        &mut self, mark: usize, previous: &Ty, result: &Ty, what: impl FnOnce() -> String,
+    ) {
+        if !super::shadow::active() {
+            return;
+        }
+        let reads = |s: &Site| s.kind == Kind::Filled && s.g == *previous && s.params.len() == 1;
+        let parts: Vec<usize> =
+            (mark..self.sites.len()).filter(|i| reads(&self.sites[*i])).collect();
+        let Some(first) = parts.first() else { return };
+        let params = self.sites[*first].params.clone();
+        let generic = self.sites[*first].generic.clone();
+        for i in &parts {
+            self.sites[*i].kind = Kind::Merged;
+        }
+        let result = self.zonk(result);
+        self.sites.push(Site {
+            kind: Kind::Filled, what: what(), g: previous.clone(), params, result, feed: None,
+            inside: self.expanding.clone(), parts, generic,
+        });
+    }
+
+    /// The sites since `mark`, of a function written alone where a function is taken, made
+    /// sites of its function value.
+    pub(crate) fn fn_value_sites(&mut self, mark: usize) {
+        for s in &mut self.sites[mark..] {
+            if s.kind == Kind::Filled {
+                s.kind = Kind::FnValue;
+            }
+        }
+    }
+
+    /// Compares the sites of this check with the choice of §16, `context` naming it.
+    pub(crate) fn compare_sites(&self, context: impl FnOnce() -> String) {
+        if super::shadow::active() {
+            super::shadow::compare(&self.sites, &|t| self.zonk(t), &context());
         }
     }
 
@@ -721,6 +831,7 @@ impl<'a> Infer<'a> {
             },
             Outcome::Fed(f, t) => {
                 self.fed(f, j.at, j.allow, &j.g, &j.p, j.reads.as_ref(), &*j.why)?;
+                self.close_site(j.site, f);
                 t
             }
         };
@@ -1021,15 +1132,38 @@ impl<'a> Infer<'a> {
 
     fn fn_fits_by(&mut self, have: &Ty, want: &Ty, pure: bool) -> bool {
         let wraps = |f: Feed| !pure && f.parts().pure;
-        self.attempt(|cx| match (cx.resolve(have), cx.resolve(want)) {
+        let mut fed = [Feed::Whole; 2];
+        let fits = self.attempt(|cx| match (cx.resolve(have), cx.resolve(want)) {
             (Ty::Fn(p, r), Ty::Fn(w, v)) => match cx.decide_now(Rule::Last, &w, &p, &r) {
                 Outcome::Fed(f, _) if wraps(f) => false,
                 Outcome::Fed(_, t) if let Some((m, _)) = outer(&cx.resolve(&t)).filter(|(m, _)| matches!(m, Ctor::Sum(_))) && !matches!(cx.resolve(&v), Ty::Var(_)) && !outer(&cx.resolve(&v)).is_some_and(|(n, _)| n == m || m.converts(n)) => false,
-                Outcome::Fed(_, t) => matches!(cx.decide_now(Rule::Arg, &t, &v, &v), Outcome::Fed(f, _) if !wraps(f)),
+                Outcome::Fed(f, t) => match cx.decide_now(Rule::Arg, &t, &v, &v) {
+                    Outcome::Fed(e, _) if !wraps(e) => {
+                        fed = [f, e];
+                        true
+                    }
+                    _ => false,
+                },
                 _ => false,
             },
             (h, w) => cx.unify(&h, &w),
-        })
+        });
+        if let Some(f) = fed.into_iter().find(|f| *f != Feed::Whole).filter(|_| fits) {
+            self.fn_value_site(have, want, f);
+        }
+        fits
+    }
+
+    /// Records a function value of type `have` taken as `want` by the feed `f`, for `shadow`.
+    fn fn_value_site(&mut self, have: &Ty, want: &Ty, f: Feed) {
+        if super::shadow::active() {
+            let (have, want) = (self.zonk(have), self.zonk(want));
+            self.sites.push(Site {
+                kind: Kind::FnValue, what: format!("a function value {have}"), g: have,
+                params: vec![want.clone()], result: want, feed: Some(f),
+                inside: self.expanding.clone(), parts: Vec::new(), generic: 0..0,
+            });
+        }
     }
 
     /// The signature `s` with fresh variables for its type variables; `s` itself without any.
@@ -1153,6 +1287,11 @@ impl<'s> Inst<'s> {
     /// The signature `s` taken as it is, its variables those of the check.
     pub(crate) fn plain(s: &'s Sig) -> Inst<'s> {
         Inst { sig: s, base: None }
+    }
+
+    /// The variables of the check that stand for those of the signature.
+    pub(crate) fn vars(&self) -> std::ops::Range<u32> {
+        self.base.map_or(0..0, |b| b..b + self.sig.vars())
     }
 
     /// The type `t` of the signature at the call.

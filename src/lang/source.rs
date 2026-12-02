@@ -96,6 +96,7 @@ impl Program {
         parsing(&mut passes.globals.clone(), || passes.check_uses(&uses)).map_err(Error::new)?;
         let overlaps = || super::overlap::check(&passes.defs);
         parsing(&mut passes.globals.clone(), overlaps).map_err(Error::new)?;
+        super::shadow::summary(&passes.globals.space.own);
         let unused = lets.defined.iter().filter(|(head, _)| !lets.used.iter().any(|n| head.split(' ').next().is_some_and(|h| h == n || h == split(n).1)));
         let mut notes: Vec<String> = unused
             .map(|(n, k)| match k {
@@ -207,7 +208,8 @@ impl Compiled {
             reads.push(super::names::checked(|| super::defs::read(item, toks(*k).expect("lexed before"), defs, false)).map_err(|e| (*k, e))?);
         }
         let checks: Vec<_> = reads.iter().map(|r| r.check()).collect();
-        let types = super::names::checked(|| super::flow::check_defs(&checks)).map_err(|e| (read[0].0, e))?;
+        let check = || super::names::checked(|| super::flow::check_defs(&checks));
+        let types = super::shadow::scope(defs.functions(), check).map_err(|e| (read[0].0, e))?;
         drop(checks);
         let mut definitions = Vec::with_capacity(reads.len());
         for ((k, ..), (r, t)) in read.iter().zip(reads.into_iter().zip(types)) {
@@ -480,7 +482,9 @@ impl Compiled {
         }
         let pipe = parse_assign_on(name, val, defs, top, used)?;
         let Pipe::Bind(Slot::Global(i), e, _) = &pipe else { unreachable!("a definition of a global variable") };
-        if let Some(t) = super::flow::defined_type(&top.types, top.previous.as_ref().unwrap_or(&Ty::Nothing), &pipe)? {
+        let previous = top.previous.as_ref().unwrap_or(&Ty::Nothing);
+        let check = || super::flow::defined_type(&top.types, previous, &pipe);
+        if let Some(t) = super::shadow::scope(defs.functions(), check)? {
             if t.has_vars() || !t.is_value() && !matches!(t, Ty::Tuple(_)) {
                 return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));
             }

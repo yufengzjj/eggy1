@@ -452,9 +452,9 @@ impl<'a> super::elab::Elab<'a> {
             },
             _ => return Err(bad()),
         };
-        let full = super::names::resolve(tag);
+        let full = super::names::with(|s| s.resolve_tag(tag))?;
         let found = full.as_deref().and_then(tag_of);
-        if found.is_none() && full.is_some() {
+        if found.is_none() && super::names::resolve(tag).is_some() {
             return Err(format!("{tag} is no tag: expected a branch of case: TAG, (TAG NAME) or _"));
         }
         let Some((alias, i)) = found else {

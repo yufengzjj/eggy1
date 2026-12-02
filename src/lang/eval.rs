@@ -1157,6 +1157,7 @@ pub(crate) fn partial_closure(a: &std::sync::Arc<Apply>, lex: &Lex) -> Closure {
 pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) {
     let mut all = |ps: &[Pipe]| ps.iter().for_each(|q| reads(q, names, params));
     match p {
+        Pipe::Name(n) if n == super::ast::GIVEN => {}
         Pipe::Name(n) | Pipe::Var(Slot::Local(n, _)) => names.push(n.clone()),
         Pipe::Var(Slot::Param(i, _, _)) => params.push(*i),
         Pipe::App(f, ps) => {
@@ -1164,8 +1165,12 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
             if let Fun::Def(c) = f
                 && c.def.inline
             {
-                // The body's parameters are the call's own.
-                reads(&c.body, names, &mut Vec::new());
+                // The body's parameters are the call's own, and so are the locals it binds,
+                // which each copy of the body binds under names of its own.
+                let mut own = Vec::new();
+                reads(&c.body, &mut own, &mut Vec::new());
+                own.retain(|n| !binds(&c.body, n));
+                names.append(&mut own);
             }
         }
         Pipe::Seq(ps) => all(ps),
@@ -1181,6 +1186,15 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
         Pipe::Choice(c) => c.readings.iter().flatten().for_each(|q| reads(q, names, params)),
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_) | Slot::Given(_)) | Pipe::FnValue(_) => {}
     }
+}
+
+/// Whether `p` binds the local variable `n`, in the bodies of its `@inline` calls too.
+fn binds(p: &Pipe, n: &str) -> bool {
+    super::defs::any(p, true, &mut |q| match q {
+        Pipe::Bind(Slot::Local(m, _), _, _) => m == n,
+        Pipe::Unpack(slots, _) => slots.iter().any(|x| matches!(x, Slot::Local(m, _) if m == n)),
+        _ => false,
+    })
 }
 
 /// How the call of `b` with `args` runs where it needs no steps of a call: an operator's code,

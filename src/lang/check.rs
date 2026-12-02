@@ -18,7 +18,7 @@ impl Compiled {
             }
         }
         self.check_top(&all[0].1)?;
-        self.check_flow()?;
+        super::shadow::scope(self.defs.iter(), || self.check_flow())?;
         for (name, uses) in &all[1..] {
             if let Some(r) = &uses.unsaved {
                 return Err(format!("{name} reads {} {r} where it may be unbound: {}", uses.kind(r), bind_before(uses, r)));
@@ -104,6 +104,7 @@ impl Compiled {
             cx.want(super::infer::Need::Trait(show), vec![t], self.shows, &format!("the program writes its value {stage}"));
         }
         cx.finish()?;
+        cx.compare_sites(|| "the program".into());
         cx.write_checked();
         let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };
         super::traits::solve(&[top], &[])
