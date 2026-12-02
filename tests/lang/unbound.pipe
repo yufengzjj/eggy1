@@ -11,3 +11,10 @@
 (parse "u8" "x") | f
 
 # expect error: f reads variable r where it may be unbound: bind it (r = ...) before the read, not in an argument of a call
+
+# ---
+# A binding in a branch of case counts in that branch only.
+(def (c n:num) (some n) | (case (some v) (w = v) none (w = 0)) | w)
+(c 1)
+
+# expect error: c reads variable w where it may be unbound: bind it (w = ...) before the read, not in an argument of a call

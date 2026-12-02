@@ -463,6 +463,13 @@ fn make_sig(d: &Definition) -> Sig {
     sig
 }
 
+/// Whether `p` starts with a value, past the assignments before it whose right sides `value`.
+fn starts_past_binds(p: &Pipe, value: impl Fn(&Pipe) -> bool) -> bool {
+    let Pipe::Seq(ps) = p else { return starts_with_value(p) };
+    let binds = |q: &&Pipe| matches!(q, Pipe::Bind(_, r, _) | Pipe::Unpack(_, r) if value(r));
+    ps.iter().find(|q| !binds(q)).is_some_and(starts_with_value)
+}
+
 /// Parses a definition item: `(def @inline (NAME) p)`, a function whose call runs in the
 /// caller's run, or `(def (NAME) p)`, a function called as a run of its own;
 /// the names of `defs` it uses are added to `used`. A `def` may define a function `defs` has
@@ -737,7 +744,10 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         Some(_) => p.tuple_reads(&pipe).then_some(Ty::Var(0)),
         None => implicit,
     };
-    let starts = starts_with_value(&pipe);
+    let starts = starts_past_binds(&pipe, |r| match r {
+        Pipe::Tuple(_) => !p.tuple_reads(r),
+        r => starts_with_value(r),
+    });
     let last = match (inline, p.params.last()) {
         (false, Some(u)) if starts_from_last(item) => Some(u.name.clone()),
         (true, Some(u)) if lead.is_some() => Some(u.name.clone()),
@@ -1059,7 +1069,6 @@ impl<'s> Subst<'s> {
             Pipe::Name(n) => self.renamed(n).is_some(),
             Pipe::Var(Slot::Local(n, Holds::Value)) => self.renamed(n).is_some() || self.value(n).is_some(),
             Pipe::Var(Slot::Param(i, _, _)) => self.pipes.get(*i).copied().flatten().is_some(),
-            Pipe::App(Fun::Def(c), args) if args.len() < c.def.params.len() => false,
             Pipe::App(_, ps) => ps.iter().any(one),
             Pipe::Seq(ps) => ps.iter().any(one),
             Pipe::Tuple(ps) => ps.iter().any(|(q, _)| one(q)),
@@ -1108,7 +1117,6 @@ impl<'s> Subst<'s> {
                 None => Pipe::Var(Slot::Param(*i, n.clone(), self.cell(*c))),
             },
             Pipe::App(f @ Fun::Builtin(_), args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, self.cell(args.cell))),
-            Pipe::App(Fun::Def(c), args) if args.len() < c.def.params.len() && !self.fresh => p.clone(),
             Pipe::App(Fun::Def(c), args) => self.call(c, args)?,
             Pipe::Seq(ps) => Pipe::Seq(all(ps)?),
             Pipe::Tuple(ps) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into()),
