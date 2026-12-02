@@ -53,6 +53,70 @@ pub struct Def {
     pub wheres: super::traits::WhereCell,
     /// A method of an implementation, not a name of its module.
     pub method: bool,
+    /// For a `@junction` or `@convert` one, its role and its signature inferred from its body.
+    pub role: Option<RoleSig>,
+}
+
+/// The role of an `@inline` def written `@junction` or `@convert`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Junction,
+    Convert,
+}
+
+impl Role {
+    pub fn attr(self) -> &'static str {
+        match self {
+            Role::Junction => "@junction",
+            Role::Convert => "@convert",
+        }
+    }
+
+    pub(crate) fn arity(self) -> usize {
+        match self {
+            Role::Junction => 2,
+            Role::Convert => 1,
+        }
+    }
+
+    /// The parameters it takes, for errors.
+    pub(crate) fn shape(self) -> &'static str {
+        match self {
+            Role::Junction => {
+                "a @junction def takes two parameters, the step, a function, and then the value \
+                 that flows to it: (NAME step x)"
+            }
+            Role::Convert => "a @convert def takes one parameter, the value it converts: (NAME x)",
+        }
+    }
+}
+
+/// The role of a `@junction` or `@convert` def and the signature its body gives, checked as
+/// that of a def that runs on its own with no data flow between its steps.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoleSig {
+    pub role: Role,
+    pub sig: Sig,
+    pub wheres: super::traits::WhereCell,
+    /// The item as written, on one line: the body read prints `(step x)` as `x | step`, which
+    /// a junction body cannot have.
+    pub text: Arc<str>,
+}
+
+impl RoleSig {
+    /// The types it is chosen by: the value that flows and the step for a `@junction`, the type
+    /// it converts from and the one it gives for a `@convert`.
+    pub(crate) fn pattern(&self) -> (Ty, Ty) {
+        let from = self.sig.last.as_ref().map_or(Ty::Nothing, |p| p.ty.clone());
+        match self.role {
+            Role::Junction => (from, self.sig.params.first().map_or(Ty::Nothing, |p| p.ty.clone())),
+            Role::Convert => (from, self.sig.result.clone()),
+        }
+    }
+
+    pub(crate) fn sig(&self) -> Sig {
+        Sig { wheres: self.wheres.get(), ..self.sig.clone() }
+    }
 }
 
 impl Def {
@@ -60,7 +124,12 @@ impl Def {
     pub fn of(d: &Definition, body: Arc<Pipe>, slot: Option<usize>) -> Def {
         let inline = d.kind == DefKind::Inline;
         let pipeline = without_last(d.last.as_deref(), &body).unwrap_or_else(|| body.clone());
-        Def { name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body, pipeline, inline, flat: inline, last: d.last.clone(), expr: d.expr, out: d.out, sig: make_sig(d), slot, written: if inline { d.written.clone() } else { Vec::new() }, open: false, wheres: d.wheres.clone(), method: false }
+        Def {
+            name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body,
+            pipeline, inline, flat: inline, last: d.last.clone(), expr: d.expr, out: d.out,
+            sig: make_sig(d), slot, written: if inline { d.written.clone() } else { Vec::new() },
+            open: false, wheres: d.wheres.clone(), method: false, role: d.role.clone(),
+        }
     }
 
     /// The place of the function `name` of `module` kept in the program until its definition
@@ -68,14 +137,25 @@ impl Def {
     pub fn placeholder(name: &str, module: &str) -> Def {
         let body = Arc::new(super::ast::given_value());
         let sig = Sig { name: name.into(), module: module.into(), params: Vec::new(), last: None, result: Ty::Nothing, pure: false, doc: String::new(), wheres: Vec::new() };
-        Def { name: name.into(), module: module.into(), params: Vec::new(), body: body.clone(), pipeline: body, inline: false, flat: false, last: None, expr: false, out: super::ast::Feed::Whole, sig, slot: None, written: Vec::new(), open: false, wheres: Default::default(), method: false }
+        Def {
+            name: name.into(), module: module.into(), params: Vec::new(), body: body.clone(),
+            pipeline: body, inline: false, flat: false, last: None, expr: false,
+            out: super::ast::Feed::Whole, sig, slot: None, written: Vec::new(), open: false,
+            wheres: Default::default(), method: false, role: None,
+        }
     }
 
     /// The same function with its body as `settled` puts it.
     pub(crate) fn settled(&self, settled: &Settled) -> Result<Def, String> {
         let body = Arc::new(settled.pipe(&self.body)?);
         let pipeline = without_last(self.last.as_deref(), &body).unwrap_or_else(|| body.clone());
-        Ok(Def { name: self.name.clone(), module: self.module.clone(), params: self.params.clone(), body, pipeline, inline: self.inline, flat: self.flat, last: self.last.clone(), expr: self.expr, out: self.out, sig: self.sig.clone(), slot: self.slot, written: self.written.clone(), open: false, wheres: self.wheres.clone(), method: self.method })
+        Ok(Def {
+            name: self.name.clone(), module: self.module.clone(), params: self.params.clone(), body,
+            pipeline, inline: self.inline, flat: self.flat, last: self.last.clone(),
+            expr: self.expr, out: self.out, sig: self.sig.clone(), slot: self.slot,
+            written: self.written.clone(), open: false, wheres: self.wheres.clone(),
+            method: self.method, role: self.role.clone(),
+        })
     }
 
     /// `MODULE.NAME`.
@@ -376,6 +456,10 @@ pub struct Definition {
     pub(crate) before: Option<(super::traits::WhereCell, Sig)>,
     /// The types its head writes for its parameters.
     pub written: Vec<Option<Ty>>,
+    /// For a `@junction` or `@convert` def, its role and signature, and what the calls in its
+    /// body need of the implementations.
+    pub role: Option<RoleSig>,
+    pub(crate) role_obs: Vec<super::traits::Ob>,
 }
 
 /// `body` without the last parameter `g` it starts from, where it reads it nowhere else.
@@ -402,8 +486,13 @@ pub fn sig_of(d: &Def) -> Sig {
 
 /// The comment `--show-passes` and `--show-builtins` write before a `def`: its signature, or
 /// for an `@inline` one, which is a macro without a signature of its own, its head as written
-/// (`@inline (lim n p:[term]->[term])`); `full`: the name with its module.
+/// (`@inline (lim n p:[term]->[term])`), for a `@junction` or `@convert` one the signature its
+/// body gives after the attribute; `full`: the name with its module.
 pub fn sig_comment(d: &Def, full: bool) -> String {
+    if let Some(r) = &d.role {
+        let s = r.sig();
+        return format!("{} {}", r.role.attr(), if full { s.full_written() } else { s.to_string() });
+    }
     if !d.inline {
         let s = sig_of(d);
         return if full { s.full_written() } else { s.to_string() };
@@ -512,7 +601,13 @@ pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
     let last = params.pop_if(|_| starts_from_last(item));
     let in_ty = last.as_ref().map_or_else(|| params.last().map_or(Ty::Nothing, |p| p.ty.clone()), |p| p.ty.clone());
     let result = if silent { Ty::Nothing } else { unknown() };
-    let d = Definition { name: name.to_string(), module, kind: DefKind::Run, params, pipe: super::ast::given_value(), step: last.is_some(), last: last.map(|p| p.name), expr: false, implicit: None, in_ty: if silent { Ty::Nothing } else { in_ty }, result, out: super::ast::Feed::Whole, notes: Vec::new(), written: h.types.clone(), wheres: Default::default(), obs: Vec::new(), before: None };
+    let d = Definition {
+        name: name.to_string(), module, kind: DefKind::Run, params, pipe: super::ast::given_value(),
+        step: last.is_some(), last: last.map(|p| p.name), expr: false, implicit: None,
+        in_ty: if silent { Ty::Nothing } else { in_ty }, result, out: super::ast::Feed::Whole,
+        notes: Vec::new(), written: h.types.clone(), wheres: Default::default(), obs: Vec::new(),
+        before: None, role: None, role_obs: Vec::new(),
+    };
     Def { open: true, ..Def::of(&d, Arc::new(super::ast::given_value()), Some(slot)) }
 }
 
@@ -531,18 +626,50 @@ pub(crate) fn definition(s: &str, toks: Option<&[Tok]>, defs: &Defs, used: &mut 
             }
         };
         let item = super::reader::definition(toks, s)?;
-        elaborate(&item, toks, defs, used, redefines)
+        elaborate(&item, s, toks, defs, used, redefines)
     };
     super::names::checked(go)
 }
 
-fn elaborate(item: &DefItem, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, redefines: bool) -> Result<Definition, String> {
+fn elaborate(
+    item: &DefItem, s: &str, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, redefines: bool,
+) -> Result<Definition, String> {
     let r = read(item, toks, defs, redefines)?;
     let types = match r.kind {
         DefKind::Inline => r.head_types()?,
         DefKind::Run => super::flow::check_defs(&[r.check()])?.pop().expect("the types of the definition"),
     };
-    r.finish(types, used)
+    let what = r.what.clone();
+    let mut d = r.finish(types, used)?;
+    if let Some(role) = item.head.role {
+        let (r, obs) = role_sig(item, s, toks, defs, role, &what)?;
+        (d.role, d.role_obs) = (Some(r), obs);
+    }
+    Ok(d)
+}
+
+/// The signature of the `@junction` or `@convert` def `item`, written `s` (`what` in errors):
+/// its body read and checked once as that of a def that runs on its own, its steps without data
+/// flow between them, and generalized; and what the calls in it need of the implementations.
+fn role_sig(
+    item: &DefItem, s: &str, toks: &[Tok], defs: &Defs, role: Role, what: &str,
+) -> Result<(RoleSig, Vec<super::traits::Ob>), String> {
+    let mut plain = item.clone();
+    plain.head.kind = DefKind::Run;
+    let r = read(&plain, toks, defs, false)?;
+    let types = super::flow::check_defs(&[r.check()])?.pop().expect("the types of the definition");
+    let d = r.finish(types, &mut Vec::new())?;
+    let mut sig = make_sig(&d);
+    sig.module = d.module.clone();
+    if let (Role::Junction, Some(p)) = (role, sig.params.first())
+        && !matches!(p.ty, Ty::Fn(..))
+    {
+        let (n, t) = (&p.name, &p.ty);
+        return Err(format!("{what}: its first parameter {n} is the step, a function; here {t}"));
+    }
+    let lines: Vec<&str> = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let text = lines.join(" ").into();
+    Ok((RoleSig { role, sig, wheres: d.wheres, text }, d.obs))
 }
 
 /// The `def` item `s` of the method `sig` (its types those of the implementation's type) of the
@@ -592,7 +719,7 @@ pub(crate) fn method_definition(s: &str, defs: &Defs, sig: &Sig, inside: &str, u
 
 /// Whether `got` is `want` with its variables renamed one to one: `vars[k]`, the variable of
 /// `want` the variable `k` of `got` stands for.
-fn same_up_to_vars(want: &Ty, got: &Ty, vars: &mut Vec<Option<u32>>) -> bool {
+pub(crate) fn same_up_to_vars(want: &Ty, got: &Ty, vars: &mut Vec<Option<u32>>) -> bool {
     match (want, got) {
         (Ty::Var(w), Ty::Var(g)) => {
             let i = *g as usize;
@@ -653,12 +780,14 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
 /// `read`; for the `def` of a method of an implementation (`method`), which is no name of its
 /// module, without the checks of its name.
 fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool, method: bool) -> Result<Read<'a>, String> {
-    let Head { kind, name, params, types } = &item.head;
+    let Head { kind, name, params, types, .. } = &item.head;
     let (kind, name) = (*kind, name.clone());
     let head: String = std::iter::once(name.as_str()).chain(params.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
-    let what = match kind {
-        DefKind::Inline => format!("def @inline ({head})"),
-        DefKind::Run => format!("def ({head})"),
+    let role = item.head.role;
+    let what = match (role, kind) {
+        (Some(r), _) => format!("def {} ({head})", r.attr()),
+        (None, DefKind::Inline) => format!("def @inline ({head})"),
+        (None, DefKind::Run) => format!("def ({head})"),
     };
     let full = match method {
         true => super::names::full(&super::names::own(), &name),
@@ -683,7 +812,20 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         return Err(format!("{what}: the name of a variable"));
     }
     match defs.get_full(&full) {
-        Some(d) if d.run != (kind == DefKind::Run) => return Err(format!("{what}: {name} is already defined as a function {}; a later definition replaces it only with the same attributes", if d.run { "that runs on its own" } else { "@inline" })),
+        Some(d)
+            if d.run != (kind == DefKind::Run && role.is_none())
+                || d.def.as_ref().is_some_and(|f| f.role.as_ref().map(|r| r.role) != role) =>
+        {
+            let had = match (d.run, d.def.as_ref().and_then(|f| f.role.as_ref())) {
+                (true, _) => "that runs on its own",
+                (false, Some(r)) => r.role.attr(),
+                (false, None) => "@inline",
+            };
+            return Err(format!(
+                "{what}: {name} is already defined as a function {had}; a later definition \
+                 replaces it only with the same attributes"
+            ));
+        }
         _ => {}
     }
     for (i, n) in params.iter().enumerate() {
@@ -714,6 +856,9 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
     let inline = kind == DefKind::Inline;
     p.has_previous = !silent && inline;
     p.body = !inline;
+    p.separate = role.is_some() && !inline;
+    let separate = p.separate;
+    let seq = |stages: Vec<Pipe>| if separate { Pipe::Seq(stages) } else { seq_of(stages) };
     let read = (|| -> Result<_, String> {
         let Some(body) = &item.body else { return Ok((Pipe::Seq(Vec::new()), None, false, None)) };
         let ss = Stages::of(body);
@@ -729,9 +874,9 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
                 p.count_param(&g);
                 let first = vec![list(g.clone())];
                 let stages = if ss.len() == 1 { first } else { p.stages(ss.from(1), first)? };
-                (seq_of(stages), Some(g))
+                (seq(stages), Some(g))
             }
-            _ => (seq_of(p.stages(ss, Vec::new())?), None),
+            _ => (seq(p.stages(ss, Vec::new())?), None),
         };
         let implicit = if expr { p.previous_ty(&pipe) } else { None };
         Ok((pipe, lead, expr, implicit))
@@ -831,7 +976,12 @@ impl<'a> Read<'a> {
 
     /// What the check of the types takes.
     pub(crate) fn check(&self) -> super::flow::DefCheck<'_> {
-        super::flow::DefCheck { wheres: &self.wheres, link: self.link, what: &self.what, full: &self.full, names: &self.names, params: &self.seeds, lead: self.lead_at, last: self.in_seed.as_ref(), result: self.result.as_ref(), body: &self.pipe, values: &self.values }
+        super::flow::DefCheck {
+            wheres: &self.wheres, link: self.link, what: &self.what, full: &self.full,
+            names: &self.names, params: &self.seeds, lead: self.lead_at,
+            last: self.in_seed.as_ref(), result: self.result.as_ref(), body: &self.pipe,
+            values: &self.values, separate: self.p.separate,
+        }
     }
 
     /// The definition, its types `types` by the check; the names of the functions it uses are
@@ -876,7 +1026,10 @@ impl<'a> Read<'a> {
         _ => (last, pipe),
     };
     let before = before.map(|d| (d.wheres.clone(), sig_of(&d)));
-    Ok(Definition { name, module, kind, params, pipe, last, step, expr, implicit, in_ty, result, out: types.out, notes, written, wheres, obs: types.obs, before })
+    Ok(Definition {
+        name, module, kind, params, pipe, last, step, expr, implicit, in_ty, result, out: types.out,
+        notes, written, wheres, obs: types.obs, before, role: None, role_obs: Vec::new(),
+    })
     }
 }
 
@@ -916,7 +1069,9 @@ pub fn def_sig(name: &str, params: &[Param]) -> Sig {
 
 fn def_head(d: &Def) -> String {
     if d.inline {
-        return format!("@inline {}", written_head(d, super::names::shown_defined(&d.module, &d.name)));
+        let attr = d.role.as_ref().map_or("@inline", |r| r.role.attr());
+        let name = super::names::shown_defined(&d.module, &d.name);
+        return format!("{attr} {}", written_head(d, name));
     }
     // A type with variables is not written (a program writes none); the body gives it again.
     let params = d.params.iter().map(|p| match &p.ty {
@@ -933,6 +1088,9 @@ fn def_head(d: &Def) -> String {
 
 /// `(def (NAME PARAM ...) body)` on one line.
 pub fn show_def(d: &Def) -> String {
+    if let Some(r) = &d.role {
+        return r.text.to_string();
+    }
     match &*d.body {
         Pipe::Seq(ps) if ps.is_empty() => format!("(def {})", def_head(d)),
         body => format!("(def {} {})", def_head(d), def_body(d, show(body))),
@@ -942,7 +1100,7 @@ pub fn show_def(d: &Def) -> String {
 /// `show_def` over several lines when it is wider than `WIDTH`.
 pub fn pretty_def(d: &Def) -> String {
     let one = show_def(d);
-    if one.len() <= WIDTH {
+    if one.len() <= WIDTH || d.role.is_some() {
         return one;
     }
     format!("(def {}\n  {})", def_head(d), def_body(d, pretty_at(&d.body, 2)))

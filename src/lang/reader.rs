@@ -2,7 +2,7 @@
 //! side in parentheses are a call, `,` separates the positions of a tuple, `NAME = VALUE`
 //! assigns, and expressions bind tighter than the side by side items (`(any mul > 1)`).
 
-use super::defs::DefKind;
+use super::defs::{DefKind, Role};
 use super::lexer::{Tok, show_tok};
 use super::syntax::{DefItem, Head, Lhs, Node, Pipeline, Stage, Syn};
 use super::types::Ty;
@@ -40,7 +40,23 @@ pub(crate) fn definition<'t>(toks: &'t [Tok], s: &str) -> Result<DefItem<'t>, St
     };
     r.expect(Tok::Close, ")")?;
     r.end()?;
+    if let Some(role) = head.role {
+        let written: Vec<_> = std::iter::once(&head.name).chain(&head.params).cloned().collect();
+        let what = format!("def {} ({})", role.attr(), written.join(" "));
+        if head.params.len() != role.arity() {
+            return Err(format!("{what}: {}", role.shape()));
+        }
+        if body.is_none() {
+            return Err(format!("{what}: a {} def has a body, the value it gives", role.attr()));
+        }
+    }
     Ok(DefItem { head, body })
+}
+
+/// The error of a def written with `@inline` and the attribute of `role`.
+fn inline_role(role: Role) -> String {
+    let a = role.attr();
+    format!("def {a}: a {a} def is @inline already; write {a} alone, without @inline")
 }
 
 /// An `extern` declaration as written: its attributes, its name, each parameter's name, type
@@ -690,15 +706,35 @@ impl<'t> Reader<'t> {
         let head = self.name("def")?;
         let mut params: Vec<String> = Vec::new();
         let mut types: Vec<Option<Ty>> = Vec::new();
+        let mut role = None;
         let (kind, name) = match head.as_str() {
             "def" => {
                 let mut kind = DefKind::Run;
                 while self.peek() == Some(&Tok::At) {
                     self.at += 1;
-                    match self.name("an attribute after @")?.as_str() {
-                        "inline" => kind = DefKind::Inline,
-                        a => return Err(format!("unknown attribute @{a} of def; known: @inline")),
+                    let r = match self.name("an attribute after @")?.as_str() {
+                        "inline" if let Some(r) = role => return Err(inline_role(r)),
+                        "inline" => {
+                            kind = DefKind::Inline;
+                            continue;
+                        }
+                        "junction" => Role::Junction,
+                        "convert" => Role::Convert,
+                        a => {
+                            let known = "@inline @junction @convert";
+                            return Err(format!("unknown attribute @{a} of def; known: {known}"));
+                        }
+                    };
+                    match role {
+                        Some(o) => {
+                            let (o, r) = (o.attr(), r.attr());
+                            let e = "a def is @junction or @convert, not both";
+                            return Err(format!("def {o} {r}: {e}"));
+                        }
+                        None if kind == DefKind::Inline => return Err(inline_role(r)),
+                        None => role = Some(r),
                     }
+                    kind = DefKind::Inline;
                 }
                 self.expect(Tok::Open, "(NAME) after def")?;
                 let name = match self.next() {
@@ -733,7 +769,7 @@ impl<'t> Reader<'t> {
             }
             _ => return Err(format!("expected (def (NAME ...) body): {s}")),
         };
-        Ok(Head { kind, name, params, types })
+        Ok(Head { kind, role, name, params, types })
     }
 }
 

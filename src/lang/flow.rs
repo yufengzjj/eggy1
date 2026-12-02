@@ -137,6 +137,15 @@ pub(crate) fn unifiable(a: &Ty, b: &Ty) -> bool {
     cx.unify(&a, &b)
 }
 
+/// The most general type both `a` and `b` are instances of, their variables apart; `None`
+/// where they do not unify.
+pub(crate) fn meet(a: &Ty, b: &Ty) -> Option<Ty> {
+    let mut cx = Infer::none();
+    let a = fresh_vars(&mut cx, a);
+    let b = fresh_vars(&mut cx, b);
+    cx.unify(&a, &b).then(|| cx.zonk(&a))
+}
+
 /// Whether a value of type `have` goes where `want` is taken, the type variables of either
 /// taken as unknown types: a function as a junction converts it.
 pub(crate) fn fits(have: &Ty, want: &Ty) -> bool {
@@ -300,6 +309,30 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
             _ => Ok(cx.fresh()),
         },
     }
+}
+
+/// The steps `ps` of a `@junction` or `@convert` body on `previous`: each after a step that
+/// gives a value is checked on none, and an error where a call in it would take that value.
+fn separate_steps<'a>(cx: &mut Infer<'a>, ps: &'a [Pipe], previous: &Ty) -> Result<Ty, String> {
+    let mut t = previous.clone();
+    let mut flows = false;
+    for q in ps {
+        let had = cx.unfilled_count();
+        let got = step(cx, q, if flows { &Ty::Nothing } else { &t });
+        if let Some(n) = cx.unfilled_since(had).filter(|_| flows) {
+            return Err(format!(
+                "{n} would take the previous step's output: a @junction or @convert body has no \
+                 data flow, its | only separates steps; write every argument"
+            ));
+        }
+        let got = got?;
+        if super::eval::step_kind(q) != super::eval::StepKind::Nothing {
+            (t, flows) = (got, true);
+        } else if !flows {
+            t = got;
+        }
+    }
+    Ok(t)
 }
 
 /// The error `e` of a step given a function value by the step `before`, as that step says
@@ -1448,6 +1481,9 @@ pub(crate) struct DefCheck<'a> {
     pub(crate) result: Option<&'a Ty>,
     pub(crate) body: &'a Pipe,
     pub(crate) values: &'a [usize],
+    /// A `@junction` or `@convert` body, its steps in a `Pipe::Seq` one each: no step takes
+    /// the previous step's output.
+    pub(crate) separate: bool,
 }
 
 /// What the bodies of a group of functions that call each other say of their types
@@ -1490,7 +1526,10 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
     let mut gives = Vec::with_capacity(group.len());
     for (k, (d, (base, ..))) in group.iter().zip(&parts).enumerate() {
         (cx.base, cx.span, cx.body) = (*base, d.names.len(), k);
-        let t = step(cx, d.body, &parts[gives.len()].2)
+        let t = match (d.separate, d.body) {
+            (true, Pipe::Seq(ps)) => separate_steps(cx, ps, &parts[gives.len()].2),
+            _ => step(cx, d.body, &parts[gives.len()].2),
+        }
         .and_then(|t| cx.settle().map(|_| t))
         .map_err(|e| format!("{}: {e}", d.what))?;
         gives.push(t);

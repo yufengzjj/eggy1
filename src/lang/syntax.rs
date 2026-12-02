@@ -59,6 +59,8 @@ pub(crate) struct Pipeline<'t> {
 #[derive(Clone, Debug)]
 pub(crate) struct Head {
     pub(crate) kind: DefKind,
+    /// `@junction` or `@convert`, which make it `@inline` too.
+    pub(crate) role: Option<super::defs::Role>,
     pub(crate) name: String,
     pub(crate) params: Vec<String>,
     pub(crate) types: Vec<Option<Ty>>,

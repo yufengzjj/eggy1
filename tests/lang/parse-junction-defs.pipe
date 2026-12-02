@@ -1,0 +1,141 @@
+# A @junction def takes the step and then the value that flows to it.
+(def @junction (j step) step)
+
+# expect error: def @junction (j step): a @junction def takes two parameters, the step, a function, and then the value that flows to it: (NAME step x)
+
+# ---
+# A @convert def takes the value it converts.
+(def @convert (c x y) x)
+
+# expect error: def @convert (c x y): a @convert def takes one parameter, the value it converts: (NAME x)
+
+# ---
+(def @junction (j step x))
+
+# expect error: def @junction (j step x): a @junction def has a body, the value it gives
+
+# ---
+# @junction and @convert make a def @inline; writing @inline too is an error.
+(def @inline @junction (j step x) (step x))
+
+# expect error: def @junction: a @junction def is @inline already; write @junction alone, without @inline
+
+# ---
+(def @convert @inline (c x) x)
+
+# expect error: def @convert: a @convert def is @inline already; write @convert alone, without @inline
+
+# ---
+(def @junction @convert (j step x) (step x))
+
+# expect error: def @junction @convert: a def is @junction or @convert, not both
+
+# ---
+(def @junction (j n x) n + x)
+
+# expect error: def @junction (j n x): its first parameter n is the step, a function; here a
+
+# ---
+# The steps of a @junction or @convert body take no previous step's output.
+(def @junction (j step x) x | step)
+
+# expect error: def @junction (j step x): step would take the previous step's output: a @junction or @convert body has no data flow, its | only separates steps; write every argument
+
+# ---
+(def @junction (j step l) l | (list.map step))
+
+# expect error: def @junction (j step l): map would take the previous step's output: a @junction or @convert body has no data flow, its | only separates steps; write every argument
+
+# ---
+(def @convert (c x) x | list.one)
+
+# expect error: def @convert (c x): one would take the previous step's output: a @junction or @convert body has no data flow, its | only separates steps; write every argument
+
+# ---
+(def @junction (j step o) o | (case (some v) (step v) none none))
+
+# expect error: def @junction (j step o): case would take the previous step's output: a @junction or @convert body has no data flow, its | only separates steps; write every argument
+
+# ---
+(def @junction (j step x) (step x) | id * 2)
+
+# expect error: def @junction (j step x): id would take the previous step's output: a @junction or @convert body has no data flow, its | only separates steps; write every argument
+
+# ---
+(def @junction (j step x) (j step x))
+
+# expect error: j is @junction, a macro put in place where it is written, so it cannot call itself: it can call a def that does
+
+# ---
+(def @junction (j step x) (step x))
+(def @inline (j step x) (step x))
+
+# expect error: def @inline (j step x): j is already defined as a function @junction; a later definition replaces it only with the same attributes
+
+# ---
+(def (f x) x)
+(def @convert (f x) x)
+
+# expect error: def @convert (f x): f is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
+
+# ---
+# Two definitions that match the same types.
+(def @junction (apply step x) (step x))
+(def @junction (call step y) (step y))
+
+# expect error: @junction apply and call both take a step a->b on a; keep one
+
+# ---
+(def @convert (wrap x) (opt.some x))
+(def @convert (wrap2 y) (opt.some y))
+
+# expect error: @convert wrap and wrap2 both convert a to a?; keep one
+
+# ---
+# Two definitions that meet where neither is more specific and no third one is defined.
+(def @junction (left step t) (x, y) = t | z = x + 1 | (step (z, y)))
+(def @junction (right step t) (x, y) = t | z = (y == "s") | (step (x, y)))
+
+# expect error: @junction left and right both take a step (num, text)->a on (num, text), and neither is more specific: define a @junction for that
+
+# ---
+(def @convert (front x) (x, 1))
+(def @convert (back x) (1, x))
+
+# expect error: @convert front and back both convert num to (num, num), and neither is more specific: define a @convert for that
+
+# ---
+# The definitions are checked together whatever module they are in.
+(import "imports/junction_apply.pipe")
+(def @junction (call step y) (step y))
+
+# expect error: @junction apply and call both take a step a->b on a; keep one
+
+# ---
+# One more specific than the other: each takes a step that gives a list.
+(def @junction (each step l) (list.flat_map step l))
+(def @junction (map step l) (list.map step l))
+1
+
+# expect value: 1
+
+# ---
+# A third definition is exactly where the two meet.
+(def @junction (left step t) (x, y) = t | z = x + 1 | (step (z, y)))
+(def @junction (right step t) (x, y) = t | z = (y == "s") | (step (x, y)))
+(def @junction (both step t:(num, text)) (x, y) = t | (step (x, y)))
+(def @convert (front x) (x, 1))
+(def @convert (back x) (1, x))
+(def @convert (pair x:num) (x, x))
+1
+
+# expect value: 1
+
+# ---
+# A definition again with the same attribute replaces the earlier one.
+(def @junction (apply step x) (step x))
+(def @junction (apply step x) (step x))
+1
+
+# expect signature apply: @junction (apply step:a->b x:a) b
+# expect value: 1

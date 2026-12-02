@@ -3,7 +3,7 @@
 //! (`order`).
 
 use super::ast::{Pipe, Slot};
-use super::defs::{Call, Def, DefKind, Definition, Defs, Named, sig_of};
+use super::defs::{Call, Def, DefKind, Definition, Defs, Named, Role, sig_of};
 use super::hash::FastMap;
 use super::program::Compiled;
 use super::lexer::{NO_EXTERN, NO_FOREIGN, Tok, code_part, depth_of, lex};
@@ -94,6 +94,8 @@ impl Program {
         passes.value_ty = Default::default();
         let uses = parsing(&mut passes.globals.clone(), || passes.uses());
         parsing(&mut passes.globals.clone(), || passes.check_uses(&uses)).map_err(Error::new)?;
+        let overlaps = || super::overlap::check(&passes.defs);
+        parsing(&mut passes.globals.clone(), overlaps).map_err(Error::new)?;
         let unused = lets.defined.iter().filter(|(head, _)| !lets.used.iter().any(|n| head.split(' ').next().is_some_and(|h| h == n || h == split(n).1)));
         let mut notes: Vec<String> = unused
             .map(|(n, k)| match k {
@@ -141,6 +143,12 @@ impl Compiled {
             let before = before.map(|(w, s)| (w, s, def.sig.clone()));
             lets.owners.push(super::traits::Owner { what: format!("def ({head})"), wheres: d.wheres.clone(), obs, before });
         }
+        if let Some(r) = d.role.as_ref().filter(|_| !d.role_obs.is_empty()) {
+            let obs = std::mem::take(&mut d.role_obs);
+            let what = format!("def {} ({head})", r.role.attr());
+            let wheres = r.wheres.clone();
+            lets.owners.push(super::traits::Owner { what, wheres, obs, before: None });
+        }
         if let Some(e) = earlier.as_ref().filter(|_| !declared) {
             let (was, now) = (sig_of(e), sig_of(&def));
             if !was.same_shape(&now) {
@@ -153,7 +161,8 @@ impl Compiled {
         }
         let last = if inline { d.last.clone() } else { None };
         defs.insert(name, Named::of(Call::bare(&def), d.kind == DefKind::Run, d.params, def.clone(), last));
-        if !lets.in_library() && (declared || earlier.is_none()) {
+        // A @junction or @convert def is not called by name.
+        if !lets.in_library() && (declared || earlier.is_none()) && d.role.is_none() {
             lets.defined.push((head, d.kind));
         }
         Ok(def)
@@ -614,6 +623,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
     let n = items.len();
     let own = super::names::own();
     let mut kinds = Vec::with_capacity(n);
+    let mut roles = Vec::with_capacity(n);
     // Where each item's body starts: after the head of a `def`, whose parameters it names.
     let mut starts = Vec::with_capacity(n);
     let mut params: Vec<Vec<String>> = Vec::with_capacity(n);
@@ -621,6 +631,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
     for (k, (_, item)) in items.iter().enumerate() {
         let toks = lexed[k].as_deref().unwrap_or(&[]);
         let mut own_params = Vec::new();
+        let mut role = None;
         let (kind, start) = if item.starts_with("(import") {
             (Defines::Import, 0)
         } else if item.starts_with("(type") || item.starts_with("(trait") {
@@ -628,9 +639,12 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
         } else if item.starts_with("(impl") {
             (Defines::Impl, 0)
         } else if item.starts_with("(def") {
-            match super::reader::head_at(toks, item).and_then(|(h, at)| super::names::defined(&h.name).ok().map(|f| (h.kind, h.params, f, at))) {
-                Some((kind, ps, f, at)) => {
+            let head = super::reader::head_at(toks, item);
+            let full = head.and_then(|(h, at)| Some((super::names::defined(&h.name).ok()?, h, at)));
+            match full.map(|(f, h, at)| (h.kind, h.role, h.params, f, at)) {
+                Some((kind, r, ps, f, at)) => {
                     own_params = ps;
+                    role = r;
                     (if kind == DefKind::Run { Defines::Function(f) } else { Defines::Inline(f) }, at)
                 }
                 None => (Defines::Other, 0),
@@ -645,6 +659,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
             (Defines::Other, 0)
         };
         kinds.push(kind);
+        roles.push(role);
         starts.push(start);
         params.push(own_params);
     }
@@ -708,11 +723,18 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
             match inline.get(m.as_str()) {
                 Some(js) if let Some(&j) = js.iter().rev().find(|j| **j < k) => deps[k].push(j),
                 Some(_) if body && defs.get_full(m).is_none() => {
-                    let what = match kinds[k] == Defines::Inline(m.clone()) {
-                        true => "it cannot call itself: define it without @inline",
-                        false => "it is used only after its definition: define it before this item, or without @inline",
+                    let what = match (kinds[k] == Defines::Inline(m.clone()), roles[k]) {
+                        (true, Some(_)) => "it cannot call itself: it can call a def that does",
+                        (true, None) => "it cannot call itself: define it without @inline",
+                        (false, _) => {
+                            "it is used only after its definition: define it before this item, or \
+                             without @inline"
+                        }
                     };
-                    return Err((k, format!("{} is @inline, a macro put in place where it is written, so {what}", split(m).1)));
+                    let own = roles[k].filter(|_| kinds[k] == Defines::Inline(m.clone()));
+                    let (n, attr) = (split(m).1, own.map_or("@inline", Role::attr));
+                    let e = format!("{n} is {attr}, a macro put in place where it is written");
+                    return Err((k, format!("{e}, so {what}")));
                 }
                 _ => {}
             }

@@ -361,7 +361,11 @@ fn default_fits(j: &JunctionItem, f: &str, alias: &super::sums::Alias, defs: &su
         let open: Vec<Option<Ty>> = vec![None; names.len()];
         let values: Vec<usize> = (0..names.len()).collect();
         let wheres = super::traits::WhereCell::default();
-        let check = super::flow::DefCheck { wheres: &wheres, link: false, what: "default", full: &full, names: &names, params: &open, lead: def.last.as_ref().map(|_| names.len() - 1), last: None, result: None, body: &call.own, values: &values };
+        let check = super::flow::DefCheck {
+            wheres: &wheres, link: false, what: "default", full: &full, names: &names,
+            params: &open, lead: def.last.as_ref().map(|_| names.len() - 1), last: None,
+            result: None, body: &call.own, values: &values, separate: false,
+        };
         let types = super::flow::check_defs(&[check]).map_err(|e| format!("{}: {e}", wanted()))?.pop().expect("the types of the default");
         let last = if def.last.is_some() { types.last.clone() } else { types.params.last().cloned().unwrap_or(Ty::Nothing) };
         let params = &types.params[..types.params.len() - usize::from(def.last.is_none())];

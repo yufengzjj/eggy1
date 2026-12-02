@@ -196,6 +196,9 @@ pub(crate) struct Elab<'a> {
     /// The step read has a previous output: not at the top level of a program before a step gives a
     /// value. A function that gives a number written alone is applied to it only then.
     pub(crate) has_previous: bool,
+    /// The steps of a `@junction` or `@convert` body read for its signature: an `@inline` call's
+    /// steps stay one step.
+    pub(crate) separate: bool,
     /// Reading the top level of a statement, outside parentheses.
     pub(crate) top: bool,
     /// Reading the body of a function that runs on its own, which starts with no previous
@@ -238,6 +241,7 @@ impl<'a> Elab<'a> {
             fns: Vec::new(),
             holes: Vec::new(),
             has_previous: true,
+            separate: false,
             top: false,
             body: false,
             open_args: false,
@@ -793,7 +797,7 @@ impl<'a> Elab<'a> {
                 return Ok(stages);
             }
             match p {
-                Pipe::Seq(ps) if flat => stages.extend(ps),
+                Pipe::Seq(ps) if flat && !self.separate => stages.extend(ps),
                 p => stages.push(p),
             }
         }

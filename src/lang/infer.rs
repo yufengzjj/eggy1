@@ -610,6 +610,15 @@ impl<'a> Infer<'a> {
         v
     }
 
+    pub(crate) fn unfilled_count(&self) -> usize {
+        self.unfilled.len()
+    }
+
+    /// The name of the first function of the calls with nothing to fill them from the `k`th on.
+    pub(crate) fn unfilled_since(&self, k: usize) -> Option<&str> {
+        self.unfilled.get(k).map(|(_, n)| n.as_str())
+    }
+
     /// The name of the function whose call with nothing to fill it `g` stands for.
     pub(crate) fn unfilled_name(&self, g: &Ty) -> Option<&str> {
         let Ty::Var(k) = g else { return None };

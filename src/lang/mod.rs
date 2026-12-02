@@ -18,6 +18,7 @@ pub(crate) mod infer;
 pub(crate) mod junctions;
 pub(crate) mod lexer;
 pub(crate) mod names;
+pub(crate) mod overlap;
 pub(crate) mod program;
 pub(crate) mod registry;
 pub(crate) mod reader;
