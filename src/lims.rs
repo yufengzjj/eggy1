@@ -4,9 +4,8 @@
 //! parameter. The key, a hash of the fields made once, tells values apart and keys the memos of
 //! the passes that read them.
 
-use crate::lang::Value;
+use crate::lang::{Library, Value};
 use crate::lang::builtins::Impl;
-use crate::lang::types::Sig;
 use crate::lang::rep::Rep;
 use crate::lang::value::Foreign;
 use std::cell::RefCell;
@@ -111,13 +110,13 @@ macro_rules! lims {
         )*
 
         /// The names of the limits types, in the order of their constructors.
-        #[cfg(test)]
         pub(crate) const NAMES: [&str; [$($name),*].len()] = [$($name),*];
 
-        /// The constructor `new_NAME` as a function of its fields `vs`, in order. A call with
-        /// the fields of the thread's last call gives back its value.
-        fn maker(name: &str) -> Option<fn(&mut dyn Iterator<Item = &Value>) -> Value> {
-            $(if name == concat!("new_", $name) {
+        /// Registers the limits types and their constructors `mba.new_NAME`, each a function of
+        /// its fields, in order. A call with the fields of the thread's last call gives back its
+        /// value.
+        pub(crate) fn register(l: &mut Library) {
+            $({
                 fn make(vs: &mut dyn Iterator<Item = &Value>) -> Value {
                     thread_local! {
                         static LAST: RefCell<Option<($ty, Value)>> = const { RefCell::new(None) };
@@ -133,18 +132,17 @@ macro_rules! lims {
                         }
                     })
                 }
-                return Some(make);
+                l.foreign::<$ty>(crate::rust_path!($ty));
+                l.imp(concat!("mba.new_", $name), constructor(make));
             })*
-            None
         }
     };
 }
 
-/// The built-in `new_NAME` declared `sig`: its fields are the values of its arguments, then
-/// of its last parameter.
-pub(crate) fn constructor(sig: &'static Sig) -> Option<Impl> {
-    let make = maker(&sig.name)?;
-    Some(Impl::native(move |c, last| Ok(make(&mut c.values().iter().chain([last.get()])))))
+/// The constructor of a limits type that `make` makes from its fields: the values of its
+/// arguments, then of its last parameter.
+fn constructor(make: fn(&mut dyn Iterator<Item = &Value>) -> Value) -> Impl {
+    Impl::native(move |c, last| Ok(make(&mut c.values().iter().chain([last.get()]))))
 }
 
 lims! {

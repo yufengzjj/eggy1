@@ -15,7 +15,7 @@ pub mod passes;
 /// foreign types first (`--show-builtins`); the functions `passes` defines follow, by module.
 pub fn listing(passes: &Passes) -> String {
     let mut out = String::from("# The foreign types and built-in functions by module, in each in the order of its source, the functions written with their full names.\n");
-    for m in crate::lang::names::CORE.iter().chain(["mba"].iter()) {
+    for m in crate::lang::names::core().iter().chain(["mba"].iter()) {
         let by = match *m {
             "term" => " (the host's element type, which every program opens)",
             "mba" => " (the library of the simplification, which (import \"mba\") reads)",
@@ -45,7 +45,11 @@ pub fn listing(passes: &Passes) -> String {
             }
         }
     }
-    let rest: Vec<_> = passes.defs.iter().filter(|d| !crate::lang::names::CORE.contains(&d.module.as_str()) && d.module != "mba" && !d.method).collect();
+    let core = crate::lang::names::core();
+    let own = |d: &&std::sync::Arc<crate::lang::defs::Def>| {
+        !core.contains(&d.module.as_str()) && d.module != "mba" && !d.method
+    };
+    let rest: Vec<_> = passes.defs.iter().filter(own).collect();
     if !rest.is_empty() {
         out += "\n# --- defined by def in the program\n";
         for d in rest {
@@ -74,6 +78,7 @@ pub fn statement(expr: &str) -> String {
 /// The program `cli` stands for, read and checked: `preamble`, the `--passes` items, then
 /// `statement` when given; its warnings; its source text.
 pub fn parse(cli: &Cli, statement: Option<&str>) -> Result<(Passes, Vec<String>, String), String> {
+    crate::install();
     let (spec, schedule) = passes::translate(&cli.passes)?;
     let preamble = preamble(cli);
     let mut prog = Program::new();
@@ -108,6 +113,7 @@ pub fn comment_lines(text: &str) -> String {
 /// the program (in the module the file's name without `.pipe` names, else `program`) (a file's imports relative to its directory, the others' to the current one)
 /// and writes its warnings and errors to stderr and its value to stdout; the exit code.
 pub fn run(args: &[String]) -> i32 {
+    crate::install();
     let mut prog = Program::new();
     let text = match args {
         [flag, source] if flag == "-e" => source.clone(),

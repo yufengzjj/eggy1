@@ -9,7 +9,6 @@ use super::ast::{Apply, Args, Each, Fast, Feed, Fun, Head, Holds, Lit, Pipe, Slo
 use super::builtins::{Builtin, Impl};
 use super::call::Call;
 use super::error::Error;
-use super::host;
 use super::program::Compiled;
 use super::types::Ty;
 use super::value::Obj;
@@ -1346,7 +1345,7 @@ pub(crate) struct Kept {
 /// definitions they were judged by.
 struct Store {
     passes: *const Compiled,
-    calls: host::FastMap<*const Pipe, (Args, Rc<Kept>)>,
+    calls: super::hash::FastMap<*const Pipe, (Args, Rc<Kept>)>,
 }
 
 /// The calls a store keeps at most; past that it starts again.

@@ -1,4 +1,6 @@
+use crate::lang::Library;
 use crate::lang::builtins::*;
+use crate::native;
 use crate::lang::types::Ty;
 use crate::linear_mba;
 
@@ -90,43 +92,151 @@ fn condition_signatures() {
 }
 
 #[test]
-fn every_builtin_has_an_implementation_and_every_implementation_an_extern() {
+fn every_pass_over_one_term_takes_a_term() {
     crate::passes::mba_names();
-    use crate::lang::types::Rep;
-    for b in BUILTINS.iter() {
-        let runs_as_declared = match &b.imp {
-            Impl::Missing | Impl::Case(_) | Impl::Method(_) => false,
-            Impl::Native(_) | Impl::Unstructural(_) => !b.sig.is_op(),
-            Impl::Operator(o) => {
-                let reps: Vec<Rep> = b.sig.params.iter().map(|p| p.rep).collect();
-                let arity: &[Rep] = match o {
-                    crate::lang::std::Operator::Not => &[Rep::One],
-                    crate::lang::std::Operator::And | crate::lang::std::Operator::Or => &[Rep::One, Rep::Many],
-                    _ => &[Rep::One, Rep::One],
-                };
-                b.sig.is_op() && reps == arity
-            }
-        };
-        assert!(runs_as_declared, "{}: no implementation that fits its declaration", b.sig.decl());
-    }
-    let term = linear_mba::TERM_PASSES.iter().map(|(n, _)| n.to_string());
-    let polish = linear_mba::POLISH.iter().map(|(n, _)| format!("polish_{n}"));
-    let lims = crate::lims::NAMES.iter().map(|n| format!("new_{n}"));
-    let table = BUILTINS.iter().filter(|b| b.module == "table").map(|b| b.name.to_string());
-    let methods = |n: &&str| !n.contains('(');
-    let mut rust: Vec<String> = crate::lang::std::OWN.iter().chain(crate::builtin_passes::OWN.iter()).map(|(n, _)| *n).filter(methods).map(str::to_string).chain(term).chain(polish).chain(lims).chain(table).collect();
-    for n in &rust {
-        assert!(builtin(n).is_some(), "{n} has no extern in a registered source");
-    }
-    rust.sort();
-    rust.dedup();
-    assert_eq!(rust.len(), BUILTINS.len(), "an implementation is given twice");
     let alternative = |n: &str| linear_mba::ALTERNATIVES.iter().any(|(a, _)| *a == n);
     for (n, _) in linear_mba::TERM_PASSES {
-        let s = &builtin(n).unwrap().sig;
+        let s = &builtin(&format!("mba.{n}")).unwrap().sig;
         assert!(s.last.as_ref().is_some_and(|i| i.ty == Ty::parse("term").unwrap()), "{}: a pass over one term takes a term", s.decl());
         assert_eq!(s.result, Ty::parse(if alternative(n) { "term?" } else { "term" }).unwrap(), "{}: an alternative gives term?, any other pass term", s.decl());
     }
+}
+
+/// The libraries the unit tests install.
+fn installed() -> Vec<Library> {
+    vec![crate::lang::std::library(), crate::builtin_passes::library(), super::table::library()]
+}
+
+#[test]
+fn the_installed_libraries_pass_the_checks_and_install_once() {
+    crate::install();
+    crate::lang::check(&installed()).unwrap();
+    crate::lang::install(installed()).unwrap();
+    let e = crate::lang::install(vec![crate::lang::std::library()]).unwrap_err().to_string();
+    assert_eq!(e, "the libraries std mba table are installed; std cannot be installed too");
+}
+
+/// The library `t` of the source `text` of module `t1`, given to `f`.
+fn lib(text: &'static str, f: impl FnOnce(&mut Library)) -> Library {
+    let mut l = Library::new("t");
+    l.source("t1", text);
+    f(&mut l);
+    l
+}
+
+/// What `check` reports on `libs`.
+fn error(libs: &[Library]) -> String {
+    crate::install();
+    crate::lang::check(libs).unwrap_err().to_string()
+}
+
+const F: &str = "# f.\n(extern @pure (f x:num) num)";
+
+fn word(x: u64) -> u64 {
+    x
+}
+
+fn text_of(x: &str) -> u64 {
+    x.len() as u64
+}
+
+fn word_text(x: u64) -> String {
+    x.to_string()
+}
+
+fn counted(c: &crate::counter::Counter) -> u64 {
+    c.left()
+}
+
+#[test]
+fn install_reports_an_extern_without_code() {
+    assert_eq!(error(&[lib(F, |_| {})]), "library t: extern t1.f has no code: register it");
+    let method = "# a method\n(impl (show num) (extern @pure (show x:num) text))";
+    let e = error(&[lib(method, |_| {})]);
+    assert_eq!(e, "library t: extern t1.(show num).show has no code: register it");
+}
+
+#[test]
+fn install_reports_code_without_an_extern() {
+    let e = error(&[lib(F, |l| {
+        l.func("t1.f", native!(word)).func("t1.g", native!(word));
+    })]);
+    let no = "its sources declare no extern t1.g";
+    assert_eq!(e, format!("library t: the code of t1.g is registered, and {no}"));
+    let e = error(&[lib(F, |l| {
+        l.func("f", native!(word));
+    })]);
+    assert_eq!(e, "library t: the code of f is registered, and its sources declare no extern f");
+}
+
+#[test]
+fn install_reports_a_name_given_twice() {
+    let e = error(&[lib(F, |l| {
+        l.func("t1.f", native!(word)).func("t1.f", native!(word));
+    })]);
+    assert_eq!(e, "library t: the code of t1.f is registered twice");
+    let e = error(&[lib("# f.\n(extern (f x:num) num)\n# f.\n(extern (f y:num) num)", |l| {
+        l.func("t1.f", native!(word));
+    })]);
+    assert_eq!(e, "library t: t1.f is declared twice");
+    let two = [lib(F, |l| {
+        l.func("t1.f", native!(word));
+    }), lib(F, |l| {
+        l.func("t1.f", native!(word));
+    })];
+    assert_eq!(error(&two), "library t: module t1 has two sources");
+}
+
+#[test]
+fn install_reports_an_operator_of_the_wrong_shape() {
+    let e = error(&[lib("# not.\n(extern @pure (! a:num) num)", |l| {
+        l.func("t1.!", native!(word));
+    })]);
+    assert_eq!(e, "(extern @pure (t1.! a:num) num): no code that fits its declaration");
+}
+
+#[test]
+fn install_reports_carriers_and_rust_types_that_do_not_fit() {
+    let e = error(&[lib(F, |l| {
+        l.func("t1.f", native!(text_of));
+    })]);
+    assert!(e.ends_with("text_of (fn(&str) -> u64) takes a text as parameter 1"), "{e}");
+    let e = error(&[lib(F, |l| {
+        l.func("t1.f", native!(word_text));
+    })]);
+    assert!(e.ends_with("gives a text"), "{e}");
+    let e = error(&[lib("# f.\n(extern (f t:term) num)", |l| {
+        l.func("t1.f", native!(counted));
+    })]);
+    let path = "eggy1::lang_tests::builtins::counted";
+    assert!(e.starts_with(&format!("(extern (t1.f t:term) num): {path} (")), "{e}");
+    assert!(e.ends_with(") takes a counter as parameter 1"), "{e}");
+}
+
+#[test]
+fn install_reports_foreign_types_without_their_rust_types() {
+    let thing = "# A thing.\n(foreign thing obj)";
+    let e = error(&[lib(thing, |_| {})]);
+    let none = "has no Rust type: register it (Library::foreign)";
+    assert_eq!(e, format!("library t: the foreign type thing {none}"));
+    let e = error(&[lib("# A table.\n(foreign table word)", |l| {
+        l.foreign::<super::table::Table>("Table");
+    })]);
+    let rust = "its Rust type Table is carried as obj";
+    assert_eq!(e, format!("library t: the foreign type table is carried as word; {rust}"));
+    let e = error(&[lib(thing, |l| {
+        l.foreign::<super::table::Table>("Table");
+    })]);
+    let what = "the foreign type table, which its sources do not declare";
+    assert_eq!(e, format!("library t: Table (table) is registered for {what}"));
+}
+
+#[test]
+fn install_reports_a_module_opened_by_another_library() {
+    let e = error(&[lib(F, |l| {
+        l.func("t1.f", native!(word)).opens("term");
+    })]);
+    assert_eq!(e, "library t opens module term, which is none of its sources");
 }
 
 /// Whether a call of `s` without its last parameter written takes the terms these tests give it.
@@ -137,6 +247,7 @@ pub(super) fn takes_terms(s: &crate::lang::types::Sig) -> bool {
 
 #[test]
 fn foreign_declarations_and_literals() {
+    crate::install();
     use crate::lang::types::{Spelling, foreign_type, foreign_types};
     let read = |item: &str, before: &[crate::lang::types::ForeignType]| foreign_type(item, "m", Some("d".into()), before);
     assert_eq!(read("(foreign @integers int word)", &[]).unwrap().decl(), "(foreign @integers int word)");

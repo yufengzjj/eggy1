@@ -7,11 +7,11 @@ use crate::lang::error::Error;
 use crate::lang::eval::Env;
 use crate::lang::traits::Dict;
 use crate::lang::run::{Options, run};
-use crate::lang::types::{Sig, Ty};
+use crate::lang::types::Ty;
 use crate::lang::value::Foreign;
+use crate::lang::Library;
+use crate::native;
 use std::rc::Rc;
-
-pub(crate) const SOURCE: (&str, &str) = ("table", include_str!("table.pipe"));
 
 /// Entries in the order their keys were first put; its elements are values of the language.
 #[derive(Clone)]
@@ -59,57 +59,61 @@ fn keys(t: &Table) -> Vec<Value> {
     t.0.iter().map(|(k, _)| k.clone()).collect()
 }
 
-pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
-    Some(match sig.name.as_str() {
-        "new_table" => Impl::of(new_table),
-        "put" => Impl::native(|c, t| {
-            let t = table(t.get());
-            let mut out = (*t.0).clone();
-            match place(&c.dicts()[0], c.value(0), t, c.env())? {
-                Some(i) => out[i].1 = c.value(1).clone(),
-                None => out.push((c.value(0).clone(), c.value(1).clone())),
-            }
-            Ok(Value::Obj(crate::lang::value::Obj::new(Table(Rc::new(out)))))
-        }),
-        "get" => Impl::native(|c, t| {
-            let t = table(t.get());
-            let i = place(&c.dicts()[0], c.value(0), t, c.env())?;
-            Ok(Value::opt(i.map(|i| t.0[i].1.clone())))
-        }),
-        "(show (table k v)).show" => Impl::native(|c, t| {
-            let (ds, env) = (c.dicts(), c.env());
-            let entries = table(t.get()).0.iter().map(|(k, v)| Ok(format!("{}: {}", ds[0].show(env, k)?, ds[1].show(env, v)?))).collect::<Result<Vec<_>, Error>>()?;
-            Ok(Value::Str(format!("table({})", entries.join(", ")).into()))
-        }),
-        "(eq (table k v)).==" => Impl::native(|c, y| {
-            let (ds, env) = (c.dicts(), c.env());
-            let (a, b) = (table(c.value(0)), table(y.get()));
-            if a.0.len() != b.0.len() {
+/// The module `table`, which `(import "table")` reads, and its Rust code.
+pub(crate) fn library() -> Library {
+    let mut l = Library::new("table");
+    l.source("table", include_str!("table.pipe")).foreign::<Table>(crate::rust_path!(Table));
+    l.func("table.new_table", native!(new_table));
+    l.imp("table.put", Impl::native(|c, t| {
+        let t = table(t.get());
+        let mut out = (*t.0).clone();
+        match place(&c.dicts()[0], c.value(0), t, c.env())? {
+            Some(i) => out[i].1 = c.value(1).clone(),
+            None => out.push((c.value(0).clone(), c.value(1).clone())),
+        }
+        Ok(Value::Obj(crate::lang::value::Obj::new(Table(Rc::new(out)))))
+    }));
+    l.imp("table.get", Impl::native(|c, t| {
+        let t = table(t.get());
+        let i = place(&c.dicts()[0], c.value(0), t, c.env())?;
+        Ok(Value::opt(i.map(|i| t.0[i].1.clone())))
+    }));
+    l.imp("table.(show (table k v)).show", Impl::native(|c, t| {
+        let (ds, env) = (c.dicts(), c.env());
+        let entry = |(k, v): &(Value, Value)| {
+            Ok(format!("{}: {}", ds[0].show(env, k)?, ds[1].show(env, v)?))
+        };
+        let entries = table(t.get()).0.iter().map(entry).collect::<Result<Vec<_>, Error>>()?;
+        Ok(Value::Str(format!("table({})", entries.join(", ")).into()))
+    }));
+    l.imp("table.(eq (table k v)).==", Impl::native(|c, y| {
+        let (ds, env) = (c.dicts(), c.env());
+        let (a, b) = (table(c.value(0)), table(y.get()));
+        if a.0.len() != b.0.len() {
+            return Ok(Value::Word(0));
+        }
+        for ((k, v), (l, w)) in a.0.iter().zip(b.0.iter()) {
+            if !ds[0].eq(env, k, l)? || !ds[1].eq(env, v, w)? {
                 return Ok(Value::Word(0));
             }
-            for ((k, v), (l, w)) in a.0.iter().zip(b.0.iter()) {
-                if !ds[0].eq(env, k, l)? || !ds[1].eq(env, v, w)? {
-                    return Ok(Value::Word(0));
-                }
+        }
+        Ok(Value::Word(1))
+    }));
+    l.func("table.count", native!(count));
+    l.func("table.keys", native!(keys));
+    l.imp("table.(weighted (table k v)).weight", Impl::native(|c, t| {
+        let (key, env) = (c.dicts()[0].clone(), c.env());
+        let t = t.get();
+        let Value::Obj(o) = t else { unreachable!("a table") };
+        let mut sum = 0;
+        for (k, _) in o.get::<Table>().expect("a table").0.iter() {
+            if let Value::Word(n) = key.call(0, Vec::new(), k.clone(), env)? {
+                sum += n;
             }
-            Ok(Value::Word(1))
-        }),
-        "count" => Impl::of(count),
-        "keys" => Impl::of(keys),
-        "(weighted (table k v)).weight" => Impl::native(|c, t| {
-            let (key, env) = (c.dicts()[0].clone(), c.env());
-            let t = t.get();
-            let Value::Obj(o) = t else { unreachable!("a table") };
-            let mut sum = 0;
-            for (k, _) in o.get::<Table>().expect("a table").0.iter() {
-                if let Value::Word(n) = key.call(0, Vec::new(), k.clone(), env)? {
-                    sum += n;
-                }
-            }
-            Ok(Value::Word(sum))
-        }),
-        _ => return None,
-    })
+        }
+        Ok(Value::Word(sum))
+    }));
+    l
 }
 
 fn value(source: &str) -> Result<String, String> {
@@ -124,6 +128,7 @@ fn error(source: &str) -> String {
 
 #[test]
 fn types_with_parameters_read_and_print() {
+    crate::install();
     for (s, shown) in [
         ("(table term num)", "(table term num)"),
         ("( table  term   num )", "(table term num)"),
@@ -159,6 +164,7 @@ fn types_with_parameters_read_and_print() {
 
 #[test]
 fn declarations_with_parameters() {
+    crate::install();
     let get = crate::lang::builtins::get("table.get").unwrap();
     assert_eq!(get.decl(), "(extern @pure (get k:a t:(table a b)) b? where a: eq)");
     let t = crate::lang::types::foreign_types().iter().find(|t| t.name == "table").unwrap();
@@ -168,6 +174,7 @@ fn declarations_with_parameters() {
 
 #[test]
 fn values_of_types_with_parameters() {
+    crate::install();
     assert_eq!(value("new_table | (put 1 \"x\") | (put 2 \"y\") | (put 1 \"z\")").unwrap(), "table(1: z, 2: y)");
     assert_eq!(value("t = (new_table | (put 1 \"x\"))\nt | (get 1) | (else \"none\")").unwrap(), "x");
     assert_eq!(value("t = (new_table | (put 1 \"x\"))\nt | (get 2) | (else \"none\")").unwrap(), "none");
@@ -179,6 +186,7 @@ fn values_of_types_with_parameters() {
 
 #[test]
 fn inference_through_polymorphic_defs() {
+    crate::install();
     let src = "(def (twice k v t) t | (put k v) | (put k v))\n(def (size_of t) (count t))\n";
     assert_eq!(value(&format!("{src}new_table | (twice 1 \"x\") | size_of")).unwrap(), "1");
     assert_eq!(value(&format!("{src}new_table | (twice \"k\" (1, 2)) | (get \"k\") | (else (0, 0))")).unwrap(), "(1, 2)");
@@ -194,6 +202,7 @@ fn inference_through_polymorphic_defs() {
 
 #[test]
 fn errors_of_types_with_parameters() {
+    crate::install();
     let e = error("(def (f t:(table num)) (count t))\n0");
     assert!(e.contains("type (table num) of parameter t: table has 2 type parameters, as in (table k v); found (table num)"), "{e}");
     let e = error("(def (f t:table) (count t))\n0");
@@ -212,6 +221,7 @@ fn errors_of_types_with_parameters() {
 
 #[test]
 fn impls_for_types_with_parameters() {
+    crate::install();
     let sized = "(new_table) | (put 3 \"a\") | (put 4 \"b\") | weight";
     assert_eq!(value(sized), Ok("7".into()));
     assert_eq!(value("(def (twice t) (weight t) * 2)

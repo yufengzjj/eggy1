@@ -3,7 +3,6 @@
 
 use super::ast::{Holds, Pipe, Slot};
 use super::eval::{Env, Lex, StepKind, Value, apply_arg, clear_failed, failed, scoped, step, step_kind};
-use super::host;
 use super::program::Compiled;
 use super::elab::parse_assign;
 use super::error::Error;
@@ -124,7 +123,7 @@ fn run_program<R>(
     globals: &[(&str, &str)],
     f: impl FnOnce() -> R,
 ) -> Result<(Ran, R), Error> {
-    host::start();
+    super::registry::start();
     clear_failed();
     super::eval::keeping(p, || scoped(|| {
         let lex = Lex::new(None);

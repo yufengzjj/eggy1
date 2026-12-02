@@ -815,13 +815,14 @@ fn made(name: String, module: String, letter: char, sigs: Vec<Sig>, item: &str, 
 /// `extern` declarations are read, which name them in `where`.
 static REGISTERED: std::sync::LazyLock<Vec<Arc<Trait>>> = std::sync::LazyLock::new(|| {
     let mut out = Vec::new();
-    for (module, text) in super::source::CORE_SOURCES.iter().chain(super::host::SOURCES.iter()) {
-        let items = super::builtins::declarations(text, "(trait").unwrap_or_else(|e| panic!("the source of {module}: {e}"));
-        for (n, _, item) in items {
+    for s in super::registry::installed().sources() {
+        let module = s.module;
+        for (n, _, item) in &s.items.traits {
             let read = || -> Result<Arc<Trait>, String> {
-                let (attrs, name, params, methods) = super::reader::trait_item(&super::lexer::lex(&item)?)?;
+                let toks = super::lexer::lex(item)?;
+                let (attrs, name, params, methods) = super::reader::trait_item(&toks)?;
                 let letter = letter_of(&name, &params)?;
-                let sigs = method_sigs(&name, module, letter, &methods, &item, true)?;
+                let sigs = method_sigs(&name, module, letter, &methods, item, true)?;
                 let core = Core::of(&attrs, &name)?;
                 if let Some(c) = core.filter(|c| !c.fits(&sigs)) {
                     return Err(format!("trait {name}: @{} is on a trait whose one method is (== x:a y:a) num, (< x:a y:a) num or (show x:a) text", c.name()));
@@ -837,6 +838,11 @@ static REGISTERED: std::sync::LazyLock<Vec<Arc<Trait>>> = std::sync::LazyLock::n
     out
 });
 
+/// The traits the registered sources declare.
+pub(crate) fn registered() -> &'static [Arc<Trait>] {
+    &REGISTERED
+}
+
 /// The trait of full name `full` a registered source declares.
 fn registered_trait(full: &str) -> Option<Arc<Trait>> {
     REGISTERED.iter().find(|t| t.full() == full).cloned()
@@ -847,7 +853,10 @@ fn registered_trait(full: &str) -> Option<Arc<Trait>> {
 pub(crate) fn registered_named(w: &str, module: &str) -> Option<Arc<Trait>> {
     match w.contains('.') {
         true => registered_trait(w),
-        false => REGISTERED.iter().find(|t| t.name == w && (t.module == module || super::names::CORE.contains(&t.module.as_str()))).cloned(),
+        false => {
+            let visible = |m: &str| m == module || super::names::core().contains(&m);
+            REGISTERED.iter().find(|t| t.name == w && visible(&t.module)).cloned()
+        }
     }
 }
 
@@ -874,7 +883,7 @@ fn known_in(e: String, item: &str) -> String {
 }
 
 /// The items inside the parentheses of `item` after its first `skip` items, as written.
-fn inner_items(item: &str, skip: usize) -> Vec<String> {
+pub(crate) fn inner_items(item: &str, skip: usize) -> Vec<String> {
     let (mut out, mut depth, mut start, mut seen) = (Vec::new(), 0i32, 0, 0);
     let (mut in_str, mut esc) = (false, false);
     for (i, c) in item.char_indices() {
@@ -1048,6 +1057,7 @@ fn extern_method(sub: &str, sig: &Sig, letters: &[char], tr: &Trait, head: &str)
     }
     let sig: &'static Sig = Box::leak(Box::new(got));
     let imp = super::builtins::implementation(sig).ok_or_else(|| format!("{}: no implementation", sig.full()))?;
+    super::registry::check_rust(sig, &imp)?;
     Ok(Method::Extern { sig, imp })
 }
 

@@ -30,7 +30,7 @@ impl std::ops::DerefMut for Passes {
 /// The program `(import "mba")`: the default passes, and the names `mba.pipe`
 /// defines for the items after it, which a program that starts with that import starts from.
 pub(crate) static DEFAULT: std::sync::LazyLock<(Passes, Defs)> = std::sync::LazyLock::new(|| {
-    crate::lang::builtins::all();
+    crate::install();
     let mut prog = Program::new();
     prog.read_registered("mba").unwrap_or_else(|e| panic!("src/{e}"));
     let defs = prog.defs().clone();

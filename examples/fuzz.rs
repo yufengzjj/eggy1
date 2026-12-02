@@ -70,6 +70,7 @@ struct Args {
 }
 
 fn main() {
+    eggy1::install();
     let args = Args::parse();
     if args.one {
         run_one();

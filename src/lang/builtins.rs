@@ -8,7 +8,7 @@ use super::ast::{Fun, Lit, Pipe};
 use super::call::Call;
 use super::error::Error;
 use super::eval::{Env, Last, Value};
-use super::host;
+use super::hash::FastMap;
 use super::types::{Param, Rep, Sig, Ty};
 use std::sync::{Arc, LazyLock};
 
@@ -16,59 +16,23 @@ use std::sync::{Arc, LazyLock};
 /// `(extern [@ATTR ...] (NAME PARAM:TYPE ... LAST:TYPE) RESULT)`, each after a comment line
 /// that describes it; the other items are read with the module's definitions.
 pub fn parse(text: &str, module: &str) -> Result<Vec<Sig>, String> {
+    sigs_of(&super::registry::Items::of(text)?.externs, module)
+}
+
+/// The declarations of the `extern` items `items` of the module `module` (`parse`).
+pub(crate) fn sigs_of(items: &[super::registry::Item], module: &str) -> Result<Vec<Sig>, String> {
     let mut out: Vec<Sig> = Vec::new();
-    for (n, doc, decl) in declarations(text, "(extern")? {
+    for (n, doc, decl) in items {
         let at = |e: String| format!("line {n}: {e}");
-        let mut sig = one(&decl, module).map_err(at)?;
+        let mut sig = one(decl, module).map_err(at)?;
         sig.module = module.to_string();
-        sig.doc = doc.ok_or_else(|| at(format!("{} has no description: write one comment line right before it", sig.name)))?;
+        let write = "write one comment line right before it";
+        let undescribed = || at(format!("{} has no description: {write}", sig.name));
+        sig.doc = doc.clone().ok_or_else(undescribed)?;
         if out.iter().any(|s| s.name == sig.name) {
             return Err(at(format!("{} is declared twice", sig.name)));
         }
         out.push(sig);
-    }
-    Ok(out)
-}
-
-/// The items of `text` that start with `head`, in order: the line each starts on, the comment
-/// line right before it, and its code on one line.
-pub(crate) fn declarations(text: &str, head: &str) -> Result<Vec<(usize, Option<String>, String)>, String> {
-    let mut out = Vec::new();
-    let mut doc: Option<&str> = None;
-    let mut decl = String::new();
-    let mut decl_doc = None;
-    let (mut open, mut depth, mut wanted) = (None, 0, false);
-    for (n, line) in text.lines().enumerate() {
-        let code = super::lexer::code_part(line).trim();
-        if open.is_some() {
-            if wanted {
-                decl += " ";
-                decl += code;
-            }
-        } else if code.is_empty() {
-            doc = line.trim().strip_prefix('#').map(str::trim);
-            continue;
-        } else {
-            open = Some(n);
-            wanted = code.starts_with(head);
-            decl_doc = doc.take();
-            if wanted {
-                decl = code.to_string();
-            }
-        }
-        depth += super::lexer::depth_of(code);
-        if depth > 0 {
-            continue;
-        }
-        let start = open.take().unwrap_or(n);
-        depth = 0;
-        if wanted {
-            out.push((start + 1, decl_doc.take().filter(|d| !d.is_empty()).map(str::to_string), std::mem::take(&mut decl)));
-        }
-    }
-    if let Some(start) = open {
-        let decl: Vec<&str> = text.lines().skip(start).map(|l| super::lexer::code_part(l).trim()).collect();
-        return Err(format!("unclosed declaration: {}", decl.join(" ")));
     }
     Ok(out)
 }
@@ -152,13 +116,16 @@ fn operator(sig: Sig) -> Result<Sig, String> {
 
 /// Every declaration, in the order of the sources, and the position of each by its full name,
 /// and by its name where no other module declares it.
-static TABLE: LazyLock<(Vec<Sig>, super::host::FastMap<String, usize>)> = LazyLock::new(|| {
+static TABLE: LazyLock<(Vec<Sig>, FastMap<String, usize>)> = LazyLock::new(|| {
     let mut sigs = Vec::new();
-    for (module, text) in super::source::CORE_SOURCES.iter().chain(super::host::SOURCES.iter()) {
-        sigs.extend(parse(text, module).unwrap_or_else(|e| panic!("the source of {module}: {e}")));
+    for s in super::registry::installed().sources() {
+        let module = s.module;
+        let read = sigs_of(&s.items.externs, module);
+        sigs.extend(read.unwrap_or_else(|e| panic!("the source of {module}: {e}")));
     }
-    let mut index: super::host::FastMap<String, usize> = sigs.iter().enumerate().map(|(i, s): (usize, &Sig)| (s.full(), i)).collect();
-    let mut count: super::host::FastMap<&str, usize> = Default::default();
+    let mut index: FastMap<String, usize> = FastMap::default();
+    index.extend(sigs.iter().enumerate().map(|(i, s)| (s.full(), i)));
+    let mut count: FastMap<&str, usize> = Default::default();
     sigs.iter().for_each(|s| *count.entry(s.name.as_str()).or_default() += 1);
     for (i, s) in sigs.iter().enumerate() {
         if count[s.name.as_str()] == 1 {
@@ -170,8 +137,8 @@ static TABLE: LazyLock<(Vec<Sig>, super::host::FastMap<String, usize>)> = LazyLo
 
 /// The modules that declare a built-in function `n`.
 pub fn modules_of(n: &str) -> &'static [&'static str] {
-    static MODULES: LazyLock<super::host::FastMap<&'static str, Vec<&'static str>>> = LazyLock::new(|| {
-        let mut m: super::host::FastMap<&'static str, Vec<&'static str>> = Default::default();
+    static MODULES: LazyLock<FastMap<&'static str, Vec<&'static str>>> = LazyLock::new(|| {
+        let mut m: FastMap<&'static str, Vec<&'static str>> = Default::default();
         all().iter().for_each(|s| m.entry(s.name.as_str()).or_default().push(s.module.as_str()));
         m
     });
@@ -259,6 +226,11 @@ impl NativeFn {
     pub(crate) fn call(&self, c: &Call, last: Last) -> Result<Value, Error> {
         (self.run)(c, last)
     }
+
+    /// The plain Rust function it runs, where it was made from one (`Impl::of`).
+    pub(crate) fn typed(&self) -> Option<&Typed> {
+        self.typed.as_deref()
+    }
 }
 
 /// The plain Rust function a built-in runs (`Impl::of`), for code that calls it without
@@ -266,10 +238,13 @@ impl NativeFn {
 pub struct Typed {
     /// The function, of the type `path` names.
     pub f: Arc<dyn std::any::Any + Send + Sync>,
-    /// `std::any::type_name` of the function.
+    /// Its Rust path, as registered (`native!`).
     pub path: &'static str,
     /// `std::any::type_name` of its signature as a `fn` type.
     pub sig: &'static str,
+    /// What it takes, the last parameter last, and what it gives.
+    pub params: Vec<super::rep::Shape>,
+    pub result: super::rep::Shape,
 }
 
 impl Impl {
@@ -328,7 +303,7 @@ impl Builtin {
     /// The plain Rust function it runs, where it was made from one (`Impl::of`).
     pub fn typed(&self) -> Option<&Typed> {
         match &self.imp {
-            Impl::Native(f) => f.typed.as_deref(),
+            Impl::Native(f) => f.typed(),
             _ => None,
         }
     }
@@ -406,7 +381,8 @@ pub fn builtin(name: &str) -> Option<&'static Builtin> {
 /// (a tag's constructor, a `case`); one made before for an equal signature and implementation
 /// `key` is given again.
 pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bool) -> &'static Builtin {
-    static MADE: std::sync::Mutex<Option<host::FastMap<String, &'static Builtin>>> = std::sync::Mutex::new(None);
+    type Made = FastMap<String, &'static Builtin>;
+    static MADE: std::sync::Mutex<Option<Made>> = std::sync::Mutex::new(None);
     let mut made = MADE.lock().unwrap();
     let made = made.get_or_insert_with(Default::default);
     if let Some(b) = made.get(&key) {
@@ -429,10 +405,9 @@ pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bo
     b
 }
 
-/// The Rust code of the built-in function `sig`: what the language's own modules implement
-/// (`std::implementation`) by its full name, else what the host implements.
+/// The Rust code of the built-in function `sig`, registered by its full name.
 pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
-    super::std::implementation(&sig.full()).or_else(|| host::implementation(sig))
+    super::registry::installed().implementation(sig)
 }
 
 /// The value of a call of `b` where it is computed before the run: `b` is `@pure`, has no

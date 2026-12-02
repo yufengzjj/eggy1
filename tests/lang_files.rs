@@ -39,6 +39,7 @@ fn run_child(path: &Path, section: usize) {
     let parts = sections(&text);
     let (source, block) = split_block(&parts[section]);
     let tagged = |tag: &str, text: &str| text.lines().for_each(|l| println!("{tag}: {l}"));
+    eggy1::install();
     let mut program = lang::Program::new();
     let read = program.read(source).and_then(|_| program.finish());
     for name in signature_names(&block) {

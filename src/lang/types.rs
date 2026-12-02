@@ -97,10 +97,11 @@ impl ForeignType {
 pub fn foreign_types() -> &'static [ForeignType] {
     static ALL: LazyLock<Vec<ForeignType>> = LazyLock::new(|| {
         let mut out: Vec<ForeignType> = Vec::new();
-        for (module, text) in super::source::CORE_SOURCES.iter().chain(super::host::SOURCES.iter()) {
-            let items = super::builtins::declarations(text, "(foreign").unwrap_or_else(|e| panic!("the source of {module}: {e}"));
-            for (n, doc, item) in items {
-                let t = foreign_type(&item, module, doc, &out).unwrap_or_else(|e| panic!("the source of {module}: line {n}: {e}"));
+        for s in super::registry::installed().sources() {
+            let module = s.module;
+            for (n, doc, item) in &s.items.foreign {
+                let t = foreign_type(item, module, doc.clone(), &out);
+                let t = t.unwrap_or_else(|e| panic!("the source of {module}: line {n}: {e}"));
                 out.push(t);
             }
         }
@@ -1035,6 +1036,7 @@ mod tests {
 
     #[test]
     fn types() {
+        crate::install();
         for (s, shown) in [
             ("num", "num"),
             ("term?", "term?"),

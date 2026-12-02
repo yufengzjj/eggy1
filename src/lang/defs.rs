@@ -311,7 +311,7 @@ impl Named {
 /// The functions `def` defined, by full name; a name written is looked up by what it stands
 /// for (`names::resolve`).
 #[derive(Clone, Default)]
-pub struct Defs(super::host::FastMap<String, Named>);
+pub struct Defs(super::hash::FastMap<String, Named>);
 
 impl Defs {
     /// The function the name `w` stands for.

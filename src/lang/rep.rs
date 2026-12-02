@@ -31,12 +31,44 @@ impl Carrier {
     }
 }
 
+/// The values a Rust type stands for, which `install` checks against declared types: those of
+/// any type, of a type carried as a word, a text or a sequence of the values of its parameter,
+/// of the foreign type the Rust type of this id holds, of `X?`, of a tuple.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Any,
+    Word,
+    Str,
+    Seq(Box<Shape>),
+    Obj(std::any::TypeId, &'static str),
+    Opt(Box<Shape>),
+    Tuple(Vec<Shape>),
+}
+
+impl std::fmt::Display for Shape {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Shape::Any => f.write_str("any value"),
+            Shape::Word => f.write_str("a word"),
+            Shape::Str => f.write_str("a text"),
+            Shape::Seq(s) => write!(f, "a sequence of {s}"),
+            Shape::Obj(_, n) => write!(f, "a {n}"),
+            Shape::Opt(s) => write!(f, "none or {s}"),
+            Shape::Tuple(ss) => {
+                let ss: Vec<String> = ss.iter().map(Shape::to_string).collect();
+                write!(f, "({})", ss.join(", "))
+            }
+        }
+    }
+}
+
 /// A Rust type whose values a carrier holds. `from_value` does not fail: the check gives every
 /// argument the type of its parameter.
 pub trait Rep: Sized {
     const CARRIER: Carrier;
     fn from_value(v: &Value) -> Self;
     fn into_value(self) -> Value;
+    fn shape() -> Shape;
 }
 
 /// The word a value carried as `word` holds.
@@ -50,6 +82,9 @@ fn word(v: &Value) -> u64 {
 
 impl Rep for u64 {
     const CARRIER: Carrier = Carrier::Word;
+    fn shape() -> Shape {
+        Shape::Word
+    }
     #[inline]
     fn from_value(v: &Value) -> u64 {
         word(v)
@@ -62,6 +97,9 @@ impl Rep for u64 {
 
 impl Rep for usize {
     const CARRIER: Carrier = Carrier::Word;
+    fn shape() -> Shape {
+        Shape::Word
+    }
     #[inline]
     fn from_value(v: &Value) -> usize {
         usize::try_from(word(v)).unwrap_or(usize::MAX)
@@ -75,6 +113,9 @@ impl Rep for usize {
 /// `inf` and numbers past `u32::MAX` are `u32::MAX`.
 impl Rep for u32 {
     const CARRIER: Carrier = Carrier::Word;
+    fn shape() -> Shape {
+        Shape::Word
+    }
     #[inline]
     fn from_value(v: &Value) -> u32 {
         u32::try_from(word(v)).unwrap_or(u32::MAX)
@@ -88,6 +129,9 @@ impl Rep for u32 {
 /// A condition: 1 and 0.
 impl Rep for bool {
     const CARRIER: Carrier = Carrier::Word;
+    fn shape() -> Shape {
+        Shape::Word
+    }
     #[inline]
     fn from_value(v: &Value) -> bool {
         word(v) != 0
@@ -100,6 +144,9 @@ impl Rep for bool {
 
 impl Rep for Arc<str> {
     const CARRIER: Carrier = Carrier::Str;
+    fn shape() -> Shape {
+        Shape::Str
+    }
     #[inline]
     fn from_value(v: &Value) -> Arc<str> {
         match v {
@@ -115,6 +162,9 @@ impl Rep for Arc<str> {
 
 impl Rep for String {
     const CARRIER: Carrier = Carrier::Str;
+    fn shape() -> Shape {
+        Shape::Str
+    }
     fn from_value(v: &Value) -> String {
         str::from_ref(v).to_string()
     }
@@ -125,6 +175,9 @@ impl Rep for String {
 
 impl<T: Rep> Rep for Vec<T> {
     const CARRIER: Carrier = Carrier::Seq;
+    fn shape() -> Shape {
+        Shape::Seq(Box::new(T::shape()))
+    }
     fn from_value(v: &Value) -> Vec<T> {
         v.elems().iter().map(T::from_value).collect()
     }
@@ -135,6 +188,9 @@ impl<T: Rep> Rep for Vec<T> {
 
 impl<T: Foreign + Clone> Rep for T {
     const CARRIER: Carrier = Carrier::Obj;
+    fn shape() -> Shape {
+        Shape::Obj(std::any::TypeId::of::<T>(), T::NAME)
+    }
     #[inline]
     fn from_value(v: &Value) -> T {
         T::from_ref(v).clone()
@@ -149,9 +205,13 @@ impl<T: Foreign + Clone> Rep for T {
 /// list, any value.
 pub trait RepRef {
     fn from_ref(v: &Value) -> &Self;
+    fn shape() -> Shape;
 }
 
 impl<T: Foreign> RepRef for T {
+    fn shape() -> Shape {
+        Shape::Obj(std::any::TypeId::of::<T>(), T::NAME)
+    }
     #[inline]
     fn from_ref(v: &Value) -> &T {
         match v {
@@ -163,6 +223,9 @@ impl<T: Foreign> RepRef for T {
 }
 
 impl RepRef for str {
+    fn shape() -> Shape {
+        Shape::Str
+    }
     #[inline]
     fn from_ref(v: &Value) -> &str {
         match v {
@@ -174,6 +237,9 @@ impl RepRef for str {
 
 /// The elements of a list.
 impl RepRef for [Value] {
+    fn shape() -> Shape {
+        Shape::Seq(Box::new(Shape::Any))
+    }
     #[inline]
     fn from_ref(v: &Value) -> &[Value] {
         v.elems()
@@ -181,6 +247,9 @@ impl RepRef for [Value] {
 }
 
 impl RepRef for Value {
+    fn shape() -> Shape {
+        Shape::Any
+    }
     #[inline]
     fn from_ref(v: &Value) -> &Value {
         v
@@ -192,10 +261,14 @@ impl RepRef for Value {
 pub trait Arg {
     type Of<'a>;
     fn arg(v: &Value) -> Self::Of<'_>;
+    fn shape() -> Shape;
 }
 
 impl<T: RepRef + ?Sized + 'static> Arg for &T {
     type Of<'a> = &'a T;
+    fn shape() -> Shape {
+        T::shape()
+    }
     #[inline]
     fn arg(v: &Value) -> &T {
         T::from_ref(v)
@@ -206,6 +279,9 @@ macro_rules! owned_args {
     ($($t:ty),*) => {
         $(impl Arg for $t {
             type Of<'a> = $t;
+            fn shape() -> Shape {
+                <$t as Rep>::shape()
+            }
             #[inline]
             fn arg(v: &Value) -> $t {
                 <$t as Rep>::from_value(v)
@@ -218,6 +294,9 @@ owned_args!(u64, usize, u32, bool, Arc<str>, String);
 
 impl<T: Rep> Arg for Vec<T> {
     type Of<'a> = Vec<T>;
+    fn shape() -> Shape {
+        <Vec<T> as Rep>::shape()
+    }
     fn arg(v: &Value) -> Vec<T> {
         Vec::from_value(v)
     }
@@ -226,6 +305,9 @@ impl<T: Rep> Arg for Vec<T> {
 /// `X?`: none or the value its `some` carries.
 impl<A: Arg> Arg for Option<A> {
     type Of<'a> = Option<A::Of<'a>>;
+    fn shape() -> Shape {
+        Shape::Opt(Box::new(A::shape()))
+    }
     #[inline]
     fn arg(v: &Value) -> Option<A::Of<'_>> {
         v.as_some().map(A::arg)
@@ -234,6 +316,9 @@ impl<A: Arg> Arg for Option<A> {
 
 impl<A: Arg, B: Arg> Arg for (A, B) {
     type Of<'a> = (A::Of<'a>, B::Of<'a>);
+    fn shape() -> Shape {
+        Shape::Tuple(vec![A::shape(), B::shape()])
+    }
     fn arg(v: &Value) -> (A::Of<'_>, B::Of<'_>) {
         match v {
             Value::Tuple(vs) => (A::arg(&vs[0]), B::arg(&vs[1])),
@@ -245,9 +330,13 @@ impl<A: Arg, B: Arg> Arg for (A, B) {
 /// The result of a built-in written as a Rust function.
 pub trait Ret {
     fn ret(self) -> Result<Value, Error>;
+    fn shape() -> Shape;
 }
 
 impl<T: Rep> Ret for T {
+    fn shape() -> Shape {
+        T::shape()
+    }
     #[inline]
     fn ret(self) -> Result<Value, Error> {
         Ok(self.into_value())
@@ -255,6 +344,9 @@ impl<T: Rep> Ret for T {
 }
 
 impl Ret for Value {
+    fn shape() -> Shape {
+        Shape::Any
+    }
     #[inline]
     fn ret(self) -> Result<Value, Error> {
         Ok(self)
@@ -262,6 +354,9 @@ impl Ret for Value {
 }
 
 impl Ret for Vec<Value> {
+    fn shape() -> Shape {
+        Shape::Seq(Box::new(Shape::Any))
+    }
     #[inline]
     fn ret(self) -> Result<Value, Error> {
         Ok(Value::Seq(self))
@@ -270,6 +365,9 @@ impl Ret for Vec<Value> {
 
 /// `X?`: none or the `some` of a value.
 impl<T: Ret> Ret for Option<T> {
+    fn shape() -> Shape {
+        Shape::Opt(Box::new(T::shape()))
+    }
     #[inline]
     fn ret(self) -> Result<Value, Error> {
         match self {
@@ -280,12 +378,18 @@ impl<T: Ret> Ret for Option<T> {
 }
 
 impl<A: Ret, B: Ret> Ret for (A, B) {
+    fn shape() -> Shape {
+        Shape::Tuple(vec![A::shape(), B::shape()])
+    }
     fn ret(self) -> Result<Value, Error> {
         Ok(Value::Tuple(Rc::from([self.0.ret()?, self.1.ret()?])))
     }
 }
 
 impl<T: Ret> Ret for Result<T, Error> {
+    fn shape() -> Shape {
+        T::shape()
+    }
     #[inline]
     fn ret(self) -> Result<Value, Error> {
         self?.ret()
@@ -295,7 +399,8 @@ impl<T: Ret> Ret for Result<T, Error> {
 /// A Rust function that is a built-in without function parameters: its parameters in order,
 /// the last the declared last parameter. `M` is its signature, which tells the impls apart.
 pub(crate) trait Native<M> {
-    fn native(self) -> Impl;
+    /// The built-in, `path` the function's Rust path.
+    fn native(self, path: &'static str) -> Impl;
 }
 
 /// `Native` for a function that also reads the run it is called in, its first parameter.
@@ -313,11 +418,13 @@ macro_rules! natives {
                 + Copy + Send + Sync + 'static,
         {
             #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
-            fn native(self) -> Impl {
+            fn native(self, path: &'static str) -> Impl {
                 let typed = Typed {
                     f: Arc::new(self),
-                    path: std::any::type_name::<F>(),
+                    path,
                     sig: std::any::type_name::<fn($($a,)* $($last)?) -> R>(),
+                    params: vec![$($a::shape(),)* $($last::shape())?],
+                    result: R::shape(),
                 };
                 Impl::typed(move |c, last| {
                     let mut k = 0;
@@ -357,10 +464,10 @@ natives!(A B C D; L);
 natives!(A B C D E; L);
 
 impl Impl {
-    /// The built-in the Rust function `f` is: each argument read as its parameter's type, the
-    /// last from the value the call is given, the result made a value.
-    pub(crate) fn of<M>(f: impl Native<M>) -> Impl {
-        f.native()
+    /// The built-in the Rust function `f` (`native!`) is: each argument read as its
+    /// parameter's type, the last from the value the call is given, the result made a value.
+    pub(crate) fn of<M>(f: super::registry::Named<impl Native<M>>) -> Impl {
+        f.f.native(f.path)
     }
 
     /// `of` for a function that also reads the run it is called in.

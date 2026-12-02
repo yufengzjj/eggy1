@@ -6,7 +6,7 @@ use super::ast::{Args, Fun, Holds, Pipe, Slot};
 use super::builtins::{Builtin, Impl};
 use super::defs::Defs;
 use super::eval::{Env, Last, Steps, Value, step};
-use super::host::FastMap;
+use super::hash::FastMap;
 use super::syntax::{Node, Syn};
 use super::types::{Hint, Param, Rep, Sig, Sum, Ty};
 use std::rc::Rc;
@@ -156,11 +156,11 @@ pub struct Postfix {
 pub fn postfix() -> &'static Postfix {
     static P: std::sync::LazyLock<Postfix> = std::sync::LazyLock::new(|| {
         let mut found: Option<Postfix> = None;
-        for (module, text) in super::source::CORE_SOURCES.iter().chain(super::host::SOURCES.iter()) {
-            let items = super::builtins::declarations(text, "(type").unwrap_or_else(|e| panic!("the source of {module}: {e}"));
-            for (n, _, item) in items {
+        for s in super::registry::installed().sources() {
+            let module = s.module;
+            for (n, _, item) in &s.items.types {
                 let read = || -> Result<Option<Postfix>, String> {
-                    let t = super::reader::type_item(&super::lexer::lex(&item)?)?;
+                    let t = super::reader::type_item(&super::lexer::lex(item)?)?;
                     if !t.postfix {
                         return Ok(None);
                     }

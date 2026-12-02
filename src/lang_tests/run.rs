@@ -45,6 +45,7 @@ fn imports() {
 
 #[test]
 fn the_run_sets_the_recursion_limit() {
+    crate::install();
     let p = passes("(def (down n:num) (if n (down (n - 1)) 0 n))\n(down 50)");
     let deep = |max_depth| execute(&p, &Options { max_depth, ..Options::default() }).map(|r| r.written);
     assert_eq!(deep(DEFAULT_MAX_DEPTH), Ok(Some("0".into())));

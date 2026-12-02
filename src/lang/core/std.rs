@@ -1,22 +1,24 @@
-//! The Rust code of the language's own modules (`core/*.pipe`): the built-in functions they
-//! declare and the implementations of their traits for `num` and `text`, by full name
-//! (`implementation`), as `host` gives the host's; the operators a call of an `Impl::Operator`
-//! evaluates in place on words; what a condition is; the types `num` and `text` by name, for
-//! the host. The rest of the language reads none of it but through `implementation`.
+//! The language's own modules (`core/*.pipe`) as a library (`library`): their sources, the
+//! Rust code of the built-in functions they declare and of the implementations of their traits
+//! for `num` and `text`, by full name, and the Rust types of their foreign types; the operators
+//! a call of an `Impl::Operator` evaluates in place on words; what a condition is; the types
+//! `num` and `text` by name, for the host.
 
 use super::ast::{Holds, Lit, Pipe, Slot};
 use super::builtins::{Impl, shown, word_of};
 use super::call::Call;
 use super::error::Error;
 use super::eval::{Env, Value, distinct, step};
+use super::registry::Library;
+use super::rep::Carrier;
 use super::types::{Elem, Ty, no_args};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 /// The sources of the language's modules, which every program opens, in the order they are
 /// read: `opt` first, since `X?` is written in the others; a source settles the constraints of
 /// its `def`s once read, so `num` and `io`, whose traits have the implementations the others use,
 /// come next.
-pub(crate) const SOURCES: [(&str, &str); 6] = [
+const SOURCES: [(&str, &str); 6] = [
     ("opt", include_str!("opt.pipe")),
     ("num", include_str!("num.pipe")),
     ("io", include_str!("io.pipe")),
@@ -26,15 +28,31 @@ pub(crate) const SOURCES: [(&str, &str); 6] = [
 ];
 
 /// The language's modules every program opens.
-pub const OPENED: [&str; 6] = ["opt", "list", "pipe", "num", "io", "time"];
+const OPENED: [&str; 6] = ["opt", "list", "pipe", "num", "io", "time"];
 
 /// The `num` that `inf` gives: greater than every other, +infinity to arithmetic.
 const INF: u64 = u64::MAX;
 
-/// The Rust code of the built-in function or method of the full name `full` a module of the
-/// language declares.
-pub(crate) fn implementation(full: &str) -> Option<Impl> {
-    OWN.iter().find(|(n, _)| *n == full).map(|(_, imp)| imp.clone())
+/// The language's modules, the first library every host installs.
+pub fn library() -> Library {
+    let mut l = Library::new("std");
+    for (module, text) in SOURCES {
+        l.source(module, text);
+    }
+    for module in OPENED {
+        l.opens(module);
+    }
+    l.rust_type::<u64>("num", "u64", Carrier::Word);
+    l.rust_type::<Arc<str>>("text", "std::sync::Arc<str>", Carrier::Str);
+    l.rust_type::<Vec<Value>>("array", "std::vec::Vec<a>", Carrier::Seq);
+    for (full, imp) in own() {
+        l.imp(full, imp);
+    }
+    l.func("num.inf", crate::native!(inf));
+    l.func("list.empty", crate::native!(empty));
+    l.func("list.index", crate::native!(index));
+    l.func("time.clock", crate::native!(clock));
+    l
 }
 
 /// The code of the calls the check resolves to the methods of `eq`, `ord` and `arith` for
@@ -166,8 +184,9 @@ impl Env<'_> {
 }
 
 
-/// The built-in functions and methods the language's modules declare, by full name.
-pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
+/// The built-in functions and methods the language's modules declare, by full name, but those
+/// that are plain Rust functions.
+fn own() -> Vec<(&'static str, Impl)> {
     let op = Impl::Operator;
     vec![
         ("pipe.union", Impl::owned(union)),
@@ -208,7 +227,6 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("num.!", op(Operator::Not)),
         ("num.&&", op(Operator::And)),
         ("num.||", op(Operator::Or)),
-        ("num.inf", Impl::of(|| INF)),
         ("io.(show num).show", Impl::unstructural(|_, x| Ok(Value::Str(match x.get() {
             Value::Word(INF) => "inf".into(),
             v => shown(v).into(),
@@ -240,7 +258,6 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("list.filter", Impl::owned(|c, l| {
             Ok(Value::Seq(l.into_elems().into_iter().filter(|x| c.holds(0, x)).collect()))
         })),
-        ("list.empty", Impl::of(Vec::<Value>::new)),
         ("list.distinct", Impl::owned(|c, l| {
             let (d, env) = (&c.dicts()[0], c.env());
             if d.structural() {
@@ -268,10 +285,24 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
             let l = l.get().elems();
             Ok(Value::Word((!l.is_empty() && l.iter().all(|x| c.holds(0, x))) as u64))
         })),
-        ("list.index", Impl::of(|i: u64, l: &[Value]| usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get(i).cloned()))),
-        ("time.clock", Impl::of(|| super::vars::epoch_ns() / 1_000_000)),
     ]
-});
+}
+
+fn inf() -> u64 {
+    INF
+}
+
+fn empty() -> Vec<Value> {
+    Vec::new()
+}
+
+fn index(i: u64, l: &[Value]) -> Option<Value> {
+    usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get(i).cloned())
+}
+
+fn clock() -> u64 {
+    super::vars::epoch_ns() / 1_000_000
+}
 
 fn union(c: &Call, set: Value) -> Result<Value, Error> {
     let mut out = Vec::new();

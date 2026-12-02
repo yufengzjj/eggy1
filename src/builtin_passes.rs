@@ -6,11 +6,12 @@ use crate::counter::Counter;
 use crate::{linear_mba, minimal, stats};
 use crate::cand::{self, Cand, TermType, intern};
 use crate::eval::{Op, Term, parse, show, size};
-use crate::lang::Error;
 use crate::lang::builtins::{BUILTINS, Builtin, Impl};
+use crate::lang::{Error, Global, Library, Start, clock_ns};
+use crate::native;
 use crate::lang::call::Call;
 use crate::lang::fun::Fun;
-use crate::lang::eval::{Env, Last, Steps, Value, apply_arg, fail, scoped};
+use crate::lang::eval::{Env, Steps, Value, apply_arg, fail, scoped};
 use crate::lang::types::{Sig, Ty};
 use crate::lang::rep::{Rep, RepRef, Ret};
 use crate::lang::value::Foreign;
@@ -20,19 +21,51 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-/// The Rust code of the built-in function `sig` that the simplification implements (`untimed`),
-/// those that check the time limit themselves (`TIMED`, the passes over one term, the polish
-/// passes) wrapped by `timed_impl`.
-pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
-    let imp = untimed(sig)?;
-    let timed = TIMED.contains(&sig.name.as_str()) || linear_mba::TERM_PASSES.iter().any(|(n, _)| *n == sig.name) || sig.name.strip_prefix("polish_").is_some_and(|p| linear_mba::POLISH.iter().any(|(n, _)| *n == p));
-    match (timed, imp) {
-        (true, Impl::Native(f)) => Some(timed_impl(sig, f)),
-        (_, imp) => Some(imp),
+/// The sources `term.pipe` and `mba.pipe`, the Rust code of their built-in functions, the Rust
+/// types of their foreign types and what a program start means to them; those that check the
+/// time limit themselves (`TIMED`, the passes over one term, the polish passes) wrapped by
+/// `timed_impl`. Every program opens `term`; `(import "mba")` reads `mba`.
+pub fn library() -> Library {
+    let mut l = Library::new("mba");
+    l.source("term", include_str!("term.pipe")).source("mba", include_str!("mba.pipe"));
+    l.opens("term");
+    l.foreign::<Cand>("eggy1::cand::Cand").foreign::<Counter>("eggy1::counter::Counter");
+    crate::lims::register(&mut l);
+    own(&mut l);
+    for (name, f) in linear_mba::TERM_PASSES {
+        let alt = linear_mba::ALTERNATIVES.iter().find(|(a, _)| a == name);
+        let alt = alt.map_or(0, |(_, bit)| *bit);
+        l.define(&format!("mba.{name}"), move |sig| {
+            pass(sig, *f, sig.result.opt_of().map(|_| alt))
+        });
     }
+    for (name, f) in linear_mba::POLISH {
+        l.define(&format!("mba.polish_{name}"), move |sig| polish_pass(sig, f));
+    }
+    let show = Impl::native(|_, x| Ok(Value::Str(crate::lang::builtins::shown(x.get()).into())));
+    l.imp("term.(show term).show", show.clone());
+    l.imp("mba.(show counter).show", show.clone());
+    for name in crate::lims::NAMES {
+        l.imp(&format!("mba.(show {name}).show"), show.clone());
+    }
+    l.around(|sig, imp| match (timed(sig), imp) {
+        (true, Impl::Native(f)) => timed_impl(sig, f),
+        (_, imp) => imp,
+    });
+    l.on_start(start);
+    l
 }
 
-/// The built-ins of `OWN` that give their last parameter back once the clock is past the time
+/// Whether `sig` gives its last parameter back past the time limit (`timed_impl`).
+fn timed(sig: &Sig) -> bool {
+    let name = sig.name.as_str();
+    let polish = |n: &str| linear_mba::POLISH.iter().any(|(p, _)| *p == n);
+    TIMED.contains(&name)
+        || linear_mba::TERM_PASSES.iter().any(|(n, _)| *n == name)
+        || name.strip_prefix("polish_").is_some_and(polish)
+}
+
+/// The built-ins of `own` that give their last parameter back once the clock is past the time
 /// limit, as every pass over one term and every polish pass does.
 const TIMED: [&str; 12] = ["best", "retry", "scope", "regions", "again", "tag", "origin", "prepass", "egglog", "take_minimal", "polish", "reprint"];
 
@@ -53,27 +86,10 @@ fn timed_impl(sig: &'static Sig, f: crate::lang::builtins::NativeFn) -> Impl {
     })
 }
 
-/// The Rust code of `sig` without the time limit: `OWN`, the passes over one term, or the
-/// polish passes (`polish_NAME`), each by its name.
-fn untimed(sig: &'static Sig) -> Option<Impl> {
-    let name = sig.name.as_str();
-    if let Some(imp) = crate::lims::constructor(sig) {
-        return Some(imp);
-    }
-    if let Some((_, imp)) = OWN.iter().find(|(n, _)| *n == name) {
-        return Some(imp.clone());
-    }
-    if name.starts_with("(show ") && name.ends_with(").show") {
-        let show = |_: &Call, x: Last| Ok(Value::Str(crate::lang::builtins::shown(x.get()).into()));
-        return Some(Impl::native(show));
-    }
-    if let Some((_, f)) = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == name) {
-        let alt = sig.result.opt_of().is_some().then(|| linear_mba::ALTERNATIVES.iter().find(|(a, _)| *a == name).map_or(0, |(_, bit)| *bit));
-        return Some(pass(sig, *f, alt));
-    }
-    let (_, f) = linear_mba::POLISH.iter().find(|(n, _)| name.strip_prefix("polish_") == Some(n))?;
-    let (f, layout) = (*f, Layout::of(sig));
-    Some(Impl::native(move |call, c| {
+/// The polish pass `f` declared `sig`.
+fn polish_pass(sig: &'static Sig, f: TermPass) -> Impl {
+    let layout = Layout::of(sig);
+    Impl::native(move |call, c| {
         let funs = fun_args(call, sig);
         let subs = Subs::new(&layout, funs.iter().flatten());
         let fns = Fns::new(&subs, call.values());
@@ -82,7 +98,7 @@ fn untimed(sig: &'static Sig) -> Option<Impl> {
             term_pass(fns.name(), |t, w| f(t, w, &fns), None, c, w)
         });
         Ok(out.unwrap_or_else(|| c.clone()))
-    }))
+    })
 }
 
 /// The pass over one term `f`, an alternative setting the `used` bit `alt` where it is one: an
@@ -107,56 +123,93 @@ fn pass(sig: &'static Sig, f: TermPass, alt: Option<u8>) -> Impl {
     })
 }
 
-/// The built-in functions the simplification implements other than the passes over one term,
-/// by name.
-pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
-    vec![
-        ("scope", Impl::owned(scope)),
-        ("best", Impl::owned(best)),
-        ("retry", Impl::owned(retry)),
-        ("used", Impl::owned(used)),
-        ("regions", Impl::owned(regions)),
-        ("again", Impl::owned(again)),
-        ("tag", Impl::owned(tag)),
-        ("origin", Impl::owned(origin)),
-        ("label", Impl::owned(label)),
-        ("prepass", Impl::native(|c, t| prepass(c, t.get()))),
-        ("egglog", Impl::of(egglog)),
-        ("take_minimal", Impl::of(take_minimal)),
-        ("polish", Impl::owned(polish)),
-        ("reprint", Impl::of(reprint)),
-        ("settle", Impl::owned(settle)),
-        (
-            "skip",
-            Impl::native(|_, x| {
-                skipped();
-                Ok(x.value())
-            }),
-        ),
-        ("parse", Impl::of(parse_text)),
-        ("(eq term).==", Impl::native(|c, y| Ok(Value::Word(c.value(0).same(y.get()) as u64)))),
-        ("new_counter", Impl::of(Counter::new)),
-        ("counter", Impl::of(Counter::within)),
-        ("left", Impl::of(Counter::left)),
-        ("pre_done", Impl::of(pre_done)),
-        ("size", Impl::of(Cand::size)),
-        ("vars", Impl::of(|t: &Cand| stats::shape(t.tree()).vars)),
-        ("depth", Impl::of(|t: &Cand| stats::shape(t.tree()).depth)),
-        ("mul", Impl::of(|t: &Cand| stats::shape(t.tree()).mul)),
-        ("bitconst", Impl::of(|t: &Cand| stats::shape(t.tree()).bitconst)),
-        ("arith_in_bit", Impl::of(|t: &Cand| stats::shape(t.tree()).arith_in_bit)),
-        ("shift", Impl::of(|t: &Cand| stats::shape(t.tree()).shift)),
-        ("div", Impl::of(|t: &Cand| stats::shape(t.tree()).div)),
-        ("opaque", Impl::of(|t: &Cand| opaque(t.tree()))),
-        ("minimal", Impl::of(|lim: &MinimalLims, set: &[Value]| proved_minimal(set, lim).is_some())),
-        ("mixed", Impl::of(|t: &Cand| crate::mixed(t.tree()))),
-        ("selects", Impl::of_env(selects)),
-        ("replaceable", Impl::of_env(replaceable)),
-        ("no_leaves", Impl::of_env(no_leaves)),
-        ("wide", Impl::of_env(wide)),
-        ("const_bitwise", Impl::of_env(const_bitwise)),
-    ]
-});
+/// Registers the built-in functions the simplification implements other than the passes over
+/// one term, the polish passes and the limits.
+fn own(l: &mut Library) {
+    l.imp("mba.scope", Impl::owned(scope));
+    l.imp("mba.best", Impl::owned(best));
+    l.imp("mba.retry", Impl::owned(retry));
+    l.imp("mba.used", Impl::owned(used));
+    l.imp("mba.regions", Impl::owned(regions));
+    l.imp("mba.again", Impl::owned(again));
+    l.imp("mba.tag", Impl::owned(tag));
+    l.imp("mba.origin", Impl::owned(origin));
+    l.imp("mba.label", Impl::owned(label));
+    l.imp("mba.prepass", Impl::native(|c, t| prepass(c, t.get())));
+    l.func("mba.egglog", native!(egglog));
+    l.func("mba.take_minimal", native!(take_minimal));
+    l.imp("mba.polish", Impl::owned(polish));
+    l.func("mba.reprint", native!(reprint));
+    l.imp("mba.settle", Impl::owned(settle));
+    l.imp("mba.skip", Impl::native(|_, x| {
+        skipped();
+        Ok(x.value())
+    }));
+    l.func("term.parse", native!(parse_text));
+    l.imp("term.(eq term).==", Impl::native(|c, y| {
+        Ok(Value::Word(c.value(0).same(y.get()) as u64))
+    }));
+    l.func("mba.new_counter", native!(Counter::new));
+    l.func("mba.counter", native!(Counter::within));
+    l.func("mba.left", native!(Counter::left));
+    l.func("mba.pre_done", native!(pre_done));
+    l.func("term.size", native!(Cand::size));
+    l.func("term.vars", native!(vars));
+    l.func("term.depth", native!(depth));
+    l.func("term.mul", native!(mul));
+    l.func("term.bitconst", native!(bitconst));
+    l.func("term.arith_in_bit", native!(arith_in_bit));
+    l.func("term.shift", native!(shift));
+    l.func("term.div", native!(div));
+    l.func("mba.opaque", native!(opaque_term));
+    l.func("mba.minimal", native!(minimal));
+    l.func("mba.mixed", native!(mixed));
+    l.imp("mba.selects", Impl::of_env(selects));
+    l.imp("mba.replaceable", Impl::of_env(replaceable));
+    l.imp("mba.no_leaves", Impl::of_env(no_leaves));
+    l.imp("mba.wide", Impl::of_env(wide));
+    l.imp("mba.const_bitwise", Impl::of_env(const_bitwise));
+}
+
+fn vars(t: &Cand) -> usize {
+    stats::shape(t.tree()).vars
+}
+
+fn depth(t: &Cand) -> usize {
+    stats::shape(t.tree()).depth
+}
+
+fn mul(t: &Cand) -> usize {
+    stats::shape(t.tree()).mul
+}
+
+fn bitconst(t: &Cand) -> usize {
+    stats::shape(t.tree()).bitconst
+}
+
+fn arith_in_bit(t: &Cand) -> usize {
+    stats::shape(t.tree()).arith_in_bit
+}
+
+fn shift(t: &Cand) -> usize {
+    stats::shape(t.tree()).shift
+}
+
+fn div(t: &Cand) -> usize {
+    stats::shape(t.tree()).div
+}
+
+fn opaque_term(t: &Cand) -> bool {
+    opaque(t.tree())
+}
+
+fn minimal(lim: &MinimalLims, set: &[Value]) -> bool {
+    proved_minimal(set, lim).is_some()
+}
+
+fn mixed(t: &Cand) -> bool {
+    crate::mixed(t.tree())
+}
 
 fn selects(env: &Env, lim: &LowbitsLims, t: &Cand) -> bool {
     with_ctx(env, t, |w| linear_mba::selects(t.tree(), w, lim))
@@ -188,6 +241,9 @@ enum Fast {
 
 static FAST: LazyLock<Vec<Option<(Fast, Layout)>>> = LazyLock::new(|| {
     let fast = |b: &Builtin| {
+        if b.module != "mba" {
+            return None;
+        }
         let pass = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == b.name).filter(|_| !b.sig.result.opt_of().is_some());
         match pass {
             Some((_, f)) => Some(Fast::Each(*f)),
@@ -237,25 +293,26 @@ thread_local! {
     static LAST_ROUND: Cell<f64> = const { Cell::new(0.0) };
     /// The steps skipped past the time limit since the program started.
     static SKIPS: Cell<u64> = const { Cell::new(0) };
-    /// The position of `TIME_LIMIT` where the program defines it.
-    static TIME_LIMIT_AT: Cell<Option<usize>> = const { Cell::new(None) };
+    /// `TIME_LIMIT` where the program defines it.
+    static TIME_LIMIT_AT: Cell<Option<Global>> = const { Cell::new(None) };
 }
 
 /// The full name of the variable that holds the time limit, in ms of `clock`.
 pub const TIME_LIMIT: &str = "mba.time_limit";
 
 /// Starts a program on this thread: no egglog round timed yet, no step skipped.
-pub fn start() {
+fn start(s: &Start) {
     LAST_ROUND.with(|r| r.set(0.0));
     SKIPS.with(|s| s.set(0));
-    TIME_LIMIT_AT.with(|t| t.set(crate::lang::vars::position(TIME_LIMIT).filter(|i| crate::lang::vars::is_defined(*i))));
+    TIME_LIMIT_AT.with(|t| t.set(s.global(TIME_LIMIT)));
 }
 
 /// Whether work taking `secs` more would end past the `time_limit` in force.
 fn past(secs: f64) -> bool {
-    let Some(i) = TIME_LIMIT_AT.with(|t| t.get()) else { return false };
-    let at = crate::lang::vars::get(i);
-    at != crate::lang::vars::INF && crate::lang::vars::epoch_ns().saturating_add((secs * 1e9) as u64) >= at.saturating_mul(1_000_000)
+    let Some(g) = TIME_LIMIT_AT.with(|t| t.get()) else { return false };
+    let at = g.word();
+    let end = clock_ns().saturating_add((secs * 1e9) as u64);
+    at != crate::lang::vars::INF && end >= at.saturating_mul(1_000_000)
 }
 
 /// `past`, the step then skipped (`skipped`).

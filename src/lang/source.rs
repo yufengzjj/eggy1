@@ -4,21 +4,26 @@
 
 use super::ast::{Pipe, Slot};
 use super::defs::{Call, Def, DefKind, Definition, Defs, Named, sig_of};
-use super::host::{self, FastMap};
+use super::hash::FastMap;
 use super::program::Compiled;
 use super::lexer::{NO_EXTERN, NO_FOREIGN, Tok, code_part, depth_of, lex};
 use super::elab::{TopNames, parse_assign_on, parse_statement};
 use super::error::Error;
 use super::types::Ty;
 use super::run::{Gives, Top};
-use super::names::{CORE, PROGRAM, full, split};
+use super::names::{PROGRAM, core, full, split};
 use super::vars::{PARSED, Parsed, global_slot, parsed_defines, parsing};
 
-pub(crate) use super::std::SOURCES as CORE_SOURCES;
-
-/// Whether the module `m` is one the language or the host registers a source for.
+/// Whether the module `m` is one an installed library registers a source for.
 pub(crate) fn registered(m: &str) -> bool {
-    CORE_SOURCES.iter().chain(super::host::SOURCES.iter()).any(|(n, _)| *n == m)
+    super::registry::installed().source(m).is_some()
+}
+
+/// The text of the source registered as `name` that `(import "name")` reads: one no library
+/// opens.
+fn importable(name: &str) -> Option<&'static str> {
+    let r = super::registry::installed();
+    r.source(name).filter(|s| !r.opened().contains(&s.module)).map(|s| s.text)
 }
 
 /// A program being read: the passes and steps its items define, the names `def`
@@ -350,7 +355,7 @@ impl Compiled {
             let text = std::fs::read_to_string(&file).map_err(|e| format!("import \"{path}\": {e}"))?;
             let key = std::fs::canonicalize(&file).map_or_else(|_| file.display().to_string(), |f| f.display().to_string());
             (key, std::borrow::Cow::Owned(text), file.parent().map(std::path::Path::to_path_buf), module_of(&file)?, false)
-        } else if let Some(text) = host::source(path) {
+        } else if let Some(text) = importable(path) {
             (path.to_string(), std::borrow::Cow::Borrowed(text), None, path.to_string(), true)
         } else {
             return Err(format!("import \"{path}\": no file {} and no source named {path}", file.display()));
@@ -397,7 +402,7 @@ impl Compiled {
         lets.imported.push(key.clone());
         let outer = super::names::with_mut(|s| {
             s.loaded.push((module.clone(), key.clone(), path.to_string()));
-            let opened = CORE.iter().map(|m| m.to_string()).collect();
+            let opened = core().iter().map(|m| m.to_string()).collect();
             (std::mem::replace(&mut s.own, module.clone()), std::mem::replace(&mut s.opened, opened))
         });
         lets.importing.push(Importing { key: key.clone(), dir, library, registered });
@@ -479,17 +484,19 @@ impl Compiled {
 type Library = ((String, String, String, bool), Compiled, Defs, Vec<String>, Vec<String>, TopNames, Parsed);
 static LIBRARIES: std::sync::Mutex<Vec<Library>> = std::sync::Mutex::new(Vec::new());
 
-/// What the prelude (the language's modules `src/lang/core/` and the host's modules every
-/// program opens, `host::OPENED`) defines, which every program starts with: its variables, and
-/// the names of its functions.
+/// What the prelude (the sources of the modules the installed libraries open, the language's
+/// `src/lang/core/` first) defines, which every program starts with: its variables, and the
+/// names of its functions.
 static PRELUDE: std::sync::LazyLock<(Compiled, Defs)> = std::sync::LazyLock::new(|| {
     let (mut passes, mut defs, mut lets) = (Compiled::default(), Defs::default(), Lets::default());
     let mut globals = Parsed::default();
-    globals.space.opened = CORE.iter().map(|m| m.to_string()).collect();
-    globals.space.loaded = CORE.iter().map(|m| (m.to_string(), m.to_string(), m.to_string())).collect();
-    let opened = host::SOURCES.iter().filter(|(m, _)| host::OPENED.contains(m));
+    globals.space.opened = core().iter().map(|m| m.to_string()).collect();
+    let loaded = core().iter().map(|m| (m.to_string(), m.to_string(), m.to_string()));
+    globals.space.loaded = loaded.collect();
+    let r = super::registry::installed();
+    let opened = r.sources().iter().filter(|s| r.opened().contains(&s.module));
     parsing(&mut globals, || {
-        for (m, text) in CORE_SOURCES.iter().chain(opened) {
+        for (m, text) in opened.map(|s| (s.module, s.text)) {
             super::names::with_mut(|s| s.own = m.to_string());
             lets.importing.push(Importing { key: m.to_string(), dir: None, library: true, registered: true });
             passes.apply_source(text, &mut defs, &mut lets, true).unwrap_or_else(|e| panic!("the source of {m}: {e}"));

@@ -1,6 +1,7 @@
 //! The pipeline language (`docs/lang/`): its tree, types, syntax tree and reader,
 //! elaboration, definitions, checks, warnings, global variables and evaluator, and the built-in functions that
-//! do not depend on the simplification. `host` is all it reads of the rest of the crate.
+//! do not depend on the simplification. It reads nothing of the rest of the crate: hosts
+//! register their libraries (`registry::install`).
 
 pub mod ast;
 pub mod builtins;
@@ -11,13 +12,14 @@ pub mod defs;
 pub(crate) mod elab;
 pub mod error;
 pub mod eval;
+pub mod hash;
 pub(crate) mod flow;
-pub(crate) mod host;
 pub(crate) mod infer;
 pub mod junctions;
 pub mod lexer;
 pub mod names;
 pub mod program;
+pub mod registry;
 pub(crate) mod reader;
 pub mod rep;
 pub mod run;
@@ -37,5 +39,6 @@ pub use error::Error;
 pub use eval::Value;
 pub use run::{Options, Outcome, Ran, execute, run};
 pub use program::{Compiled, Import};
+pub use registry::{Global, Library, Start, check, clock_ns, install};
 pub use source::Program;
 

@@ -490,6 +490,7 @@ fn bool_expr_matches_table() {
 
 /// The main candidate of the pre-pass of the default passes on the egglog term `egg` in `u8`.
 fn prepass_u8(egg: &str) -> String {
+    crate::install();
     let code = format!("(import \"mba\")\nmba.num_type = \"u8\"\n(parse num_type {}) | (prepass prepass_steps)", crate::lang::lexer::quoted(egg));
     match crate::lang::run::value(&code) {
         Ok(Some(crate::lang::Value::Seq(g))) => crate::cand::Cand::from_ref(&g[0]).term().to_string(),

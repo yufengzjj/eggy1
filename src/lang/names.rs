@@ -4,14 +4,16 @@
 //! found in more than one of them is an error. The modules of the parse under way are in
 //! `vars::PARSED` beside its variables, so that a snapshot of the parse holds both.
 
-use super::host::FastMap;
+use super::hash::FastMap;
 use super::vars::{PARSED, Parsed};
 
 /// The module of a program the caller gives as a text, not read from a file.
 pub const PROGRAM: &str = "program";
 
-/// The modules every program opens: the language's and those the host opens.
-pub static CORE: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| super::std::OPENED.iter().chain(super::host::OPENED).copied().collect());
+/// The modules every program opens: those the installed libraries open, the language's first.
+pub fn core() -> &'static [&'static str] {
+    super::registry::installed().opened()
+}
 
 /// The modules of a parse: the module whose text is read, the modules that text opened, every
 /// module read and where from, and which modules define each name that is not built in.

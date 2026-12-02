@@ -916,6 +916,7 @@ mod tests {
 
     #[test]
     fn elaboration_keeps_the_division_the_reader_gives() {
+        crate::install();
         assert!(compare("src/mba.pipe", include_str!("../mba.pipe")));
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lang");
         let mut read = 0;

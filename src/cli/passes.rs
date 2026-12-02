@@ -216,6 +216,7 @@ impl Passes {
 
     /// `parse`, and the warnings of reading it (`Program::finish`).
     pub fn parse_noting(spec: &str) -> Result<(Passes, Vec<String>), String> {
+        crate::install();
         if spec.trim().is_empty() {
             return Ok((DEFAULT.0.clone(), Vec::new()));
         }

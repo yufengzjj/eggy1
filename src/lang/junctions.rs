@@ -151,13 +151,14 @@ pub fn table() -> &'static Table {
     static T: LazyLock<Table> = LazyLock::new(|| {
         let mut decls: Vec<Decl> = Vec::new();
         let mut tos: Vec<(JunctionItem, Vec<char>, &str, usize)> = Vec::new();
-        for (module, text) in super::source::CORE_SOURCES.iter().chain(super::host::SOURCES.iter()) {
-            let items = super::builtins::declarations(text, "(junction").unwrap_or_else(|e| panic!("the source of {module}: {e}"));
-            for (n, _, item) in items {
+        for s in super::registry::installed().sources() {
+            let module = &s.module;
+            for (n, _, item) in &s.items.junctions {
+                let n = *n;
                 let read = || -> Result<(Decl, Option<(JunctionItem, Vec<char>)>), String> {
-                    let j = super::reader::junction_item(&super::lexer::lex(&item)?)?;
+                    let j = super::reader::junction_item(&super::lexer::lex(item)?)?;
                     if let Some(e) = Elem::named(&j.name) {
-                        let d = seq_declaration(&j, e, module, &item)?;
+                        let d = seq_declaration(&j, e, module, item)?;
                         if e.ty().module != *module {
                             return Err(format!("junction {}: {} is a type of module {}, where its junction is declared", j.head, j.name, e.ty().module));
                         }
@@ -169,8 +170,8 @@ pub fn table() -> &'static Table {
                         }
                         return Ok((d, None));
                     }
-                    let (ty, letters) = registered_alias(text, &j)?;
-                    let d = declaration(&j, &ty, &letters, module, &item)?;
+                    let (ty, letters) = registered_alias(&s.items.types, &j)?;
+                    let d = declaration(&j, &ty, &letters, module, item)?;
                     let tags = &d.sum().expect("a sum junction").tags;
                     if let Some(o) = decls.iter().find(|o| o.sum().is_some_and(|s| s.tags == *tags)) {
                         return Err(twice(&d, o));
@@ -204,10 +205,13 @@ fn twice(d: &Decl, o: &Decl) -> String {
     format!("junction {} is declared in {} and in {}: a structure has one junction", d.head, o.module, d.module)
 }
 
-/// The alias `j` names in the registered source `text`: its type and parameters.
-fn registered_alias(text: &str, j: &JunctionItem) -> Result<(Ty, Vec<char>), String> {
-    for (_, _, item) in super::builtins::declarations(text, "(type")? {
-        let t = super::reader::type_item(&super::lexer::lex(&item)?)?;
+/// The alias `j` names among the `type` items `types` of its source: its type and parameters.
+fn registered_alias(
+    types: &[super::registry::Item],
+    j: &JunctionItem,
+) -> Result<(Ty, Vec<char>), String> {
+    for (_, _, item) in types {
+        let t = super::reader::type_item(&super::lexer::lex(item)?)?;
         if t.name == j.name {
             let letters: Vec<char> = t.params.iter().filter_map(|p| p.chars().next()).collect();
             return Ok((Ty::parse_alias(&t.body, &t.name, &letters)?.0, letters));

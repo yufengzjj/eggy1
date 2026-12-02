@@ -1569,6 +1569,7 @@ fn extract_restart() {
     let round = format!("(import \"mba\")
 mba.iter_limit = 2
 (parse num_type {}) | (union id (prepass prepass_steps)) | (egglog \"round\" iter_limit match_limit ban_length trace)",eggy1::lang::lexer::quoted(&seed));
+    eggy1::install();
     let again = match eggy1::lang::run(&round, &eggy1::lang::Options::default()).unwrap().value {
         Some(eggy1::lang::Value::Seq(g)) => <eggy1::cand::Cand as eggy1::lang::rep::RepRef>::from_ref(&g[0]).term().to_string(),
         _ => panic!("{round} gives no candidates"),

@@ -1017,6 +1017,18 @@ pub(crate) fn egg_program(num_type: &'static str) -> std::rc::Rc<str> {
     })
 }
 
+/// Installs the language's library and the simplification's (`builtin_passes::library`), and in
+/// the unit tests the module `table`; the entry points call it first, and again does nothing.
+pub fn install() {
+    static DONE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    DONE.get_or_init(|| {
+        let libs = [lang::std::library(), builtin_passes::library()].into_iter();
+        #[cfg(test)]
+        let libs = libs.chain([lang_tests::table::library()]);
+        lang::install(libs.collect()).unwrap_or_else(|e| panic!("{e}"));
+    });
+}
+
 /// `expr` (infix or an egglog term) simplified as the command line `cli` does: the program
 /// `cli::parse` writes for it, run.
 pub fn simplify(expr: &str, cli: &Cli) -> Result<String, String> {

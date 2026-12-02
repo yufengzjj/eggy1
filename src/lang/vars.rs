@@ -32,7 +32,8 @@ pub const INF: u64 = u64::MAX;
 static GLOBALS: std::sync::RwLock<Vec<(&'static str, &'static str)>> = std::sync::RwLock::new(Vec::new());
 
 /// The position in `GLOBALS` of each full name.
-static GLOBAL_INDEX: std::sync::LazyLock<std::sync::RwLock<super::host::FastMap<&'static str, usize>>> = std::sync::LazyLock::new(Default::default);
+type Index = std::sync::RwLock<super::hash::FastMap<&'static str, usize>>;
+static GLOBAL_INDEX: std::sync::LazyLock<Index> = std::sync::LazyLock::new(Default::default);
 
 /// The variable at position `i`.
 pub fn var(i: usize) -> Var {
