@@ -4,7 +4,7 @@
 
 `eggy1 run FILE.pipe` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`eggy1 run -e SOURCE` 执行一段源代码字符串，`eggy1 run -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数、文本照写，`inf` 写成 `inf`，列表写成 `[a, b, ...]`，元素（单独的也一样，如以 `main` 结束的程序）按它自己的类型写成中缀，none 写成 `none`，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
 
-`eggy1 --show-builtins` 按模块写出内置函数：每个模块一节，节里按源里的顺序写每个声明的说明和用全名写的 `extern` 声明（核心的带类型变量和 `where`），再写这个模块的 `trait`、`impl` 项（`num`、`io` 两节各加一行注释说明元组的规则，《[trait 和实现](lang/traits.md)》 第 7 节），`tuple` 一节写形式 `(tuple.index i t)`，节末是这个模块的 `def` 的签名。
+`eggy1 --show-builtins` 按模块写出内置函数：每个模块一节，节里按源里的顺序写每个声明的说明和用全名写的 `extern` 声明（核心的带类型变量和 `where`），再写这个模块的 `type`、`trait`、`impl` 项（`opt` 一节是 `(type @postfix (opt a) <none | some: a>)`；`num`、`io` 两节各加一行注释说明元组的规则，《[trait 和实现](lang/traits.md)》 第 7 节），`tuple` 一节写形式 `(tuple.index i t)`，节末是这个模块的 `def` 的签名。
 
 ## 1. 分项
 
