@@ -30,7 +30,7 @@
 source  := item*                           # 程序（《[管线语言](README.md)》 第 1 节），每项到行尾为止（第 2 节）
 item    := def | NAME '=' VALUE | '(' 'import' '@qualified'? STRING ')' | alias | junction | trait | impl | statement   # NAME 可以是全名 M.n（第 3.2 节）
 alias   := '(' 'type' (NAME | '(' NAME LETTER+ ')') SUM ')'   # 类型别名（《[和类型、case 和类型别名](sums.md)》 第 2 节）
-junction := '(' 'junction' '(' NAME LETTER ')' ('(' 'bind' NAME ')' | '(' 'to' '[' LETTER ']' ')' | '(' 'default' NAME ')')* ')'   # 接点声明，只在登记的源里（《[和类型、case 和类型别名](sums.md)》 第 7 节）；每个子句至多一次
+junction := '(' 'junction' '(' NAME LETTER ')' ('(' 'bind' NAME ')' | '(' 'to' TYPE ')' | '(' 'default' NAME ')')* ')'   # 接点声明，只在登记的源里（《[和类型、case 和类型别名](sums.md)》 第 7 节）；每个子句至多一次；bind 的 NAME 是标签或 seq
 trait   := '(' 'trait' '(' NAME LETTER ')' method+ ')'          # trait（《[trait 和实现](traits.md)》 第 1 节）
 method  := '@pure'? '(' NAME (NAME ':' TYPE)* ')' TYPE        # 方法的签名，类型里可以写 trait 的字母
 impl    := '(' 'impl' '(' NAME HEAD ')' def+ ')'               # 实现（《[trait 和实现](traits.md)》 第 2 节）；登记的源里也可以写 extern
@@ -105,7 +105,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 | 模块 | 成员 | 由谁登记 |
 |---|---|---|
 | `opt` | 别名 `(type @postfix (opt a) <none \| some: a>)`（`X?` 是它的写法）和它的标签 `none`、`some`，接点声明 `(junction (opt a) (bind some) (to [a]) (default else))`（《[和类型、case 和类型别名](sums.md)》 第 7 节），`@inline` 定义 `else` | 语言（`src/lang/core/opt.pipe`，语言的源里第一个读） |
-| `list` | 外部类型 `array`（`[X]` 是它的写法），`filter`、`any`、`all`、`empty`、`index`、`distinct`，`def` `main` | 语言（`src/lang/core/list.pipe`） |
+| `list` | 外部类型 `array`（`[X]` 是它的写法）和它的接点声明 `(junction (array a) (bind seq))`（《[和类型、case 和类型别名](sums.md)》 第 7 节），`filter`、`any`、`all`、`empty`、`index`、`distinct`，`def` `main` | 语言（`src/lang/core/list.pipe`） |
 | `pipe` | `id`、`union`、`first`、`if`、`same`，`def` `repeat_then`、`repeat` | 语言（`src/lang/core/pipe.pipe`） |
 | `tuple` | 形式 `index`（《[元组](tuples.md)》 第 2 节） | 语言 |
 | `num` | 外部类型 `num`、`inf`，trait `eq`、`ord`、`arith` 和它们的方法 `==`、`<`、`+ - * /`，`@inline` 定义 `!= > <= >=`，`extern` `! && \|\|`（运算符只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`src/lang/core/num.pipe`） |

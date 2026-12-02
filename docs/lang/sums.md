@@ -102,27 +102,37 @@
 
 ```
 (junction (opt a) (bind some) (to [a]) (default else))     # 模块 opt
+(junction (array a) (bind seq))                            # 模块 list
 ```
 
-一个值交给函数时怎样相接（《[求值](evaluation.md)》 第 3 节）看两边类型的**外层构造子**：列表 `[X]` 的那一套由核心给出，别的由 `junction` 项声明。这一项说一个和类型的别名作外层时的三件事：
+一个值交给函数时怎样相接（《[求值](evaluation.md)》 第 3 节）看两边类型的**外层构造子**，每个构造子的那一套都由 `junction` 项声明，写在和类型的别名上或载体是 `seq` 的外部类型上。写在和类型的别名上时，这一项说它作外层时的三件事：
 
 - **`(bind TAG)`**：bind。值是带 `TAG` 的时，对它带的值调用函数；是别的标签时不调用，结果就是这个值（结果的类型外层也是这个别名时；否则见《[求值](evaluation.md)》 第 3 节第 4 条）。由它也得到 **pure**：把一个值作成这个别名的值，就是 `(TAG v)`。`TAG` 带的类型恰好是头里的参数，别的标签都不带值，所以核心不调用函数，直接拆、造这个值。
-- **`(to [a])`**：可选。值给要列表的地方时转换成列表：`TAG` 带的值是唯一的元素，别的标签是空列表。目标只能是头的参数的列表 `[a]`。
+- **`(to [a])`**：可选。值给要列表的地方时转换成列表：`TAG` 带的值是唯一的元素，别的标签是空列表。目标照签名里的类型读，只能是带 `(bind seq)` 声明的类型给头的参数：`[a]`，写 `(to (array a))` 也一样。
 - **`(default F)`**：可选。只用于提示：这个别名的值用在要它带的类型的地方（不在接点上）时，报错写出 `write (F D X)`。`F` 是两个参数的函数 `(F d:a x:(NAME a)) a`：内置函数和 `def` 按签名查，`@inline` 的 `def` 按函数体在这两个参数的类型上查出的类型查。
+
+写在载体是 `seq` 的外部类型上时只有一个子句 **`(bind seq)`**：bind 是对序列的每个元素各调用一次，结果接起来（《[求值](evaluation.md)》 第 3 节第 4 条）；pure 是只含这个值的序列。同 `(bind TAG)`，核心按载体直接拆、造，不调用函数。这样的类型没有 `to`、`default`。
 
 规则：
 
-- 头是 `(NAME a)`：一个参数的别名，参数照它的别名写；声明写在别名所在的模块（`junction (opt a): opt is a type of module opt, where its junction is declared`）。
+- 头是 `(NAME a)`：一个参数的别名，参数照它的别名写，或一个参数、载体是 `seq` 的外部类型，参数照它的 `foreign` 项写；声明写在别名所在的模块（`junction (opt a): opt is a type of module opt, where its junction is declared`）。
+- `seq` 不是标签：`(bind seq)` 只写在外部类型上，`(bind TAG)` 只写在和类型上。
 - **挂在结构上**：和类型按结构比较（第 1 节），所以声明对结构相同的所有别名成立，它们共用这一个声明；所有读入的模块里同一个结构只能声明一次：`junction (maybe a) is declared in opt and in program: a structure has one junction`。
-- **只写在语言和宿主登记的源里**，同 `extern`、`@postfix`：接点的做法对所有程序一样、在运行前定下，每个进程读一次。程序写的 `junction` 项照样检查，然后报 `junction (box a): a junction is declared only in the sources the language and the host register`。登记的源里至多一个和带声明（它的 pure 不用记下是哪个和）。
+- **只写在语言和宿主登记的源里**，同 `extern`、`@postfix`：接点的做法对所有程序一样、在运行前定下，每个进程读一次。程序写的 `junction` 项照样检查，然后报 `junction (box a): a junction is declared only in the sources the language and the host register`。登记的源里至多一个和带声明（它的 pure 不用记下是哪个和），也至多一个载体是 `seq` 的类型带声明；两种分开数。`to` 的目标在读完所有登记的源的 `junction` 项之后再查，所以 `opt` 的项可以写在 `list` 的项之前。
 - 语言的模块 `opt` 声明 `(junction (opt a) (bind some) (to [a]) (default else))`：`X?` 有值才调用、`X` 作成 `X?` 是 `some`、给列表参数时是零个或一个元素，提示写 `(else D X)`（`else` 是同一模块的 `@inline` 定义，`(def @inline (else d x) x | (case (some v) v none d))`）。核心不认 `opt`、`none`、`some`、`else` 这些名字，都从这个声明来；`@postfix`（第 2 节）只是 `X?` 的写法。
+- 语言的模块 `list` 声明 `(junction (array a) (bind seq))`：列表给要元素的地方时对每个元素调用、结果接起来，一个值给要列表的地方时是只含它的列表。核心不认 `array` 这个名字，从这个声明来；`@brackets` 只是 `[X]` 的写法。
 - `--show-builtins` 在模块的一节里照写下的样子写出它的 `junction` 项。
 
 报错（`tests/lang/parse-junction.pipe`）：
 
 | 情形 | 报错 |
 |---|---|
-| 外部类型 | `junction num: num is a foreign type, no sum` |
+| 外部类型的载体不是 `seq` | `junction num: num is carried as word; a foreign type has a junction where it is carried as seq` |
+| 外部类型不在本模块 | `junction (array a): array is a type of module list, where its junction is declared` |
+| 外部类型的参数和声明写的不同 | `junction (array b): write the type with its parameter as its declaration does, (array a)` |
+| 外部类型没写 `bind`、写的不是 `seq` | `junction (array a): write its bind, (bind seq)`、`junction (array a): bind some: array is carried as seq, whose bind is written (bind seq)` |
+| 外部类型写了 `to`、`default` | `junction (array a): a type carried as seq has no (to ...)`、`junction (array a): a type carried as seq has no (default ...)` |
+| 和类型写 `bind seq` | `junction (box a): bind seq: seq is the carrier of a foreign type; (box a) is a sum, whose bind takes apart one of its tags` |
 | 没有这个别名 | `junction (pair a): unknown type pair` |
 | 别名不是一个参数 | `junction (two a b): a junction is declared on a type of one parameter, as in (junction (opt a) ...)` |
 | 参数和别名写的不同 | `junction (box b): write the type with its parameter as its alias does, (box a)` |
@@ -130,7 +140,7 @@
 | 不是它的标签 | `junction (box a): bind some: some is not a tag of box; its tags: full nothing` |
 | 标签带的不是参数 | `junction (box a): bind count: the tag of the bind carries a, the parameter; count carries num`（不带值时 `nothing carries no value`） |
 | 别的标签带值 | `junction (box a): bind full: the other tags of (box a) carry no value; count carries num` |
-| 转换的目标不对 | `junction (box a): to [num]: a junction converts to [a], the list of its parameter` |
+| 转换的目标不对 | `junction (box a): to [num]: a junction converts to [a], the list of its parameter`（`[b]` 同样）；目标是载体 `seq` 的类型、却没有 `(bind seq)` 的声明时 `to [a]: [a] has no junction (bind seq)` |
 | `default` 的签名不对 | `junction (box a): default pick: the default is a function (F d:a x:(box a)) a` |
 | `default` 不是函数 | `junction (box a): default unbox: unknown function unbox` |
 | 一个子句写两次、未知的子句 | `junction (box a): (bind ...) is written twice`、`junction (box a): unknown clause (pure ...); known: bind to default` |
