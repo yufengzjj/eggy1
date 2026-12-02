@@ -11,29 +11,18 @@
 - 赋值是没有值的步骤，原样传下收到的值（《[求值](evaluation.md)》 第 2 节），所以可以写在序列的任何位置。
 - 赋值右边在执行到这一步时求值，里面没写最后一个参数的调用由当时上一步的输出填入。
 
-变量是**最内层的绑定起作用**，只有时限是**链上所有绑定都起作用**：`time_limit` 存的是截止时刻（第 3 节），链上最早的截止时刻起作用，所以里层的绑定不会晚于外层。化简库的预算不是这样的变量，而是它的外部类型 `counter` 的值：里层绑定一个由外层的值做出的计数器（`rewrites = (counter 8 rewrites)`），用掉的也从外层扣（《[化简库的变量](../lang-lib/variables.md)》 第 3 节）。
+变量是**最内层的绑定起作用**。化简库的预算不是这样的变量，而是它的外部类型 `counter` 的值：里层绑定一个由外层的值做出的计数器（`rewrites = (counter 8 rewrites)`），用掉的也从外层扣（《[化简库的变量](../lang-lib/variables.md)》 第 3 节）。
 
 ## 2. 值
 
-- 全局变量的值是定义它的右边那一类型的值：数（非负整数，或 `inf`）、文本、列表、元素、元组、库的外部类型（`counter`）。变量要先定义才能读：读一个还没有定义的名字是未知的名字（`unknown name keep in an expression`），在管线里给它赋值是 `unknown variable keep`。没有不定义就能读的变量：pass 的开关也是 `mba.pipe` 定义的普通变量（第 4 节），`time_limit` 由语言的模块 `time`（`src/lang/core/time.pipe`）定义，每个程序都有。
-- `inf`（模块 `num` 的函数 `(extern @pure (inf) num)`）给出一个数，比所有整数都大（+∞），算术照《[表达式](expressions.md)》 第 1 节。上限类变量（`split_runs`、`time_limit`……）是 `inf` 就是不限。
+- 全局变量的值是定义它的右边那一类型的值：数（非负整数，或 `inf`）、文本、列表、元素、元组、库的外部类型（`counter`）。变量要先定义才能读：读一个还没有定义的名字是未知的名字（`unknown name keep in an expression`），在管线里给它赋值是 `unknown variable keep`。没有不定义就能读的变量：pass 的开关和时限 `time_limit` 也是 `mba.pipe` 定义的普通变量（第 4 节）。
+- `inf`（模块 `num` 的函数 `(extern @pure (inf) num)`）给出一个数，比所有整数都大（+∞），算术照《[表达式](expressions.md)》 第 1 节。上限类变量（`split_runs`……）是 `inf` 就是不限。
 - 布尔值就是数：开关写 1（开）或 0（关），非 0 都算开，比如 `use_relate = 0`、`prove_minimal = 1`。`inf` 不是 0，所以作开关时算开。
 - 有上限的变量（`max_leaves` 最多 6）的上限不在 Rust 里，而是 `mba.pipe` 的检查 `(def @inline (check_limits) ...)`：一串 `(assert (NAME <= CAP) "NAME is at most CAP")`。`simplify` 开始时执行它一次（`simplify` 读到的是读它时的定义，之后重新定义 `check_limits` 不影响 `simplify`）。赋值本身不检查；程序给的值超过上限（`inf` 也算超过）时 `simplify` 停下，返回这个错误（`max_leaves is at most 6`），所以 `--passes max_leaves=7` 在化简开始时报。管线里的赋值（`(max_leaves = 7 | rewrite)`）不检查，超限的值交给 Rust，后果自负；需要时在赋值后面自己写 `check_limits` 或 `assert`。不经 `simplify` 直接调用 pass 的程序（`(parse num_type s) | (prepass prepass_steps)`）也不检查。
 
-## 3. 时限
+## 3. 时间
 
-- `time_limit`（模块 `time` 的变量，`src/lang/core/time.pipe` 写成 `@deadline time_limit = inf`）存截止时刻。语言按属性 `@deadline` 认它（只能写在登记的源里，一个程序只有一个；别处写报 `@deadline is written only in the sources the language and the host register`），不按名字：它定义的类型要由字承载（`num` 的载体是 `word`，否则报 `time_limit is the deadline, a time held in a word; found ...`），最大的字（`inf`）是不限。它单位是内置函数 `(clock)` 的毫秒（进程开始以来的毫秒数）：`time_limit = clock + 2000` 是从此刻起 2000 ms，`time_limit = 0` 是已经过去的截止时刻，`time_limit = inf` 是不限。读它得到截止时刻本身，剩下的毫秒数写 `time_limit - clock`。作用域里的绑定不晚于外层的（第 1 节）。
-- 过了截止时刻，调用带 `@timed` 的函数时跳过这次调用，返回最后一个参数的值，照接点的规则作成调用给出的类型（《[求值](evaluation.md)》 第 3 节：`a->a` 原样，`a->a?` 作成它的 `some`，`a->[a]` 作成只含它的列表，`a?->[a]` 作成零个或一个元素的列表；取元组的函数返回它取的元组，《[元组](tuples.md)》 第 4 节），所以任何时候停下来结果都正确；做法由检查按调用处的类型记下，类型在泛型的函数体里还不知道时原样返回；不带 `@timed` 的函数照常执行。只看这个属性，内置函数（`extern`）和 `def`（`@inline` 的也一样）都是：`(def @timed (f g:[term]) ...)` 整个跳过；带 `@timed` 的 `@inline` 宏跳过时给出它取的值（头里写了最后一个参数时是它的值，否则是调用处上一步的输出），同样作成展开处函数体给出的类型，不带它的 `def` 运行函数体，函数体的各步按各自的属性跳过。带 `@timed` 的是 std 的 `first`、`if`。`mba` 计算项的内置函数（单项 pass、alternative、polish pass、`prepass`、`polish`、`egglog`、`take_minimal`、`reprint`，高阶函数 `best`、`retry`、`scope`、`regions`、`again`、`tag`、`origin`）不带属性，由宿主在调用时自己查时限，给回输入的做法相同（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；`mba.pipe` 的 `cand` 用库里的 `timed`。不带的有序列、`union`、`used`、`label`、`filter`、`id`、`empty`、`pre_done`、`assert`、`print`、`parse`、`show`、`settle`、`index`（和序言的 `main`）、数值函数和运算符；`mba.pipe` 的 `pipeline`、`simplify`、`smallest_first`、`within` 也不带（它们的各步各自跳过），所以 `time_limit = 0` 之后 `simplify` 照常给出 `g` 并记下截断，`smallest_first` 照常把记下的最小的项放到前面。赋值不是函数调用，照常执行。所以局部变量照常可用，时限所在的作用域结束后，外面的步骤接着运行。每次跳过都计数，并计入 `time_limit/skipped`。
-- 时限只在步骤之间检查，打断不了正在运行的单个步骤（一轮 egglog、一次大的 `poly_mba` 展开）。一轮 egglog 开始前，按上一轮用的时间估计：估计会超过截止时刻就跳过。
-- 一次运行里因时限跳过了几步由宿主计数（`builtin_passes::skips`，`@timed` 的跳过也计入），不是语言里能读的值；算不算截断由调用方定：`eggy1` 有跳过时打印提示，bench 把有跳过、没解出的用例记作 `cut`。
-- 截断时得到的结果不进缓存。
-
-```
-a | time_limit = clock + 1000 | b | time_limit = inf | c     # 只限 b
-a | (time_limit = clock + 1000 | b) | c                     # 同上
-a | time_limit = clock + 1000 | b | c                       # b、c 共用 1000 ms
-a | (if ((else 0 (size main)) > 100) (time_limit = clock + 200) id) | b | c   # 上一步的输出大时 b、c 共用 200 ms
-```
+语言没有时限：核心不在步骤之间查时间，也不跳过步骤。模块 `time` 的 `(clock)` 给出进程开始以来的毫秒数，同别的数一样比较、计算。化简库的时限是它自己的全局变量 `mba.time_limit`：`mba` 的内置函数和库里的 `timed` 过了这个时刻给回输入（《[化简库的变量](../lang-lib/variables.md)》 第 3 节，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）。
 
 ## 4. 开关
 
@@ -63,9 +52,9 @@ t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (else inf (si
 ns = (t | size) | (print ns) | ns | (list.index 0)               # ns 是 [num]
 ```
 
-- 右边的步骤是本次运行的步骤：读写本次运行的局部变量，过了截止时刻右边的计算步骤照常跳过（绑定本身是赋值，照常执行，所以 `R = rewrite` 得到当时上一步的输出）。右边总是一个作用域，只是一步时也是：`t = (use_relate = 0)` 的赋值到右边结束为止，不影响后面的步骤（所以这样写什么也不做，给警告）。
+- 右边的步骤是本次运行的步骤，读写本次运行的局部变量。右边总是一个作用域，只是一步时也是：`t = (use_relate = 0)` 的赋值到右边结束为止，不影响后面的步骤（所以这样写什么也不做，给警告）。
 - 局部变量**按词法**查找：每次运行（`pipeline`、`prepass`、`polish`、`def` 的调用……）有自己的一套，不受序列、`scope` 的作用域限制；被调用的 `def` 看不到调用处的局部变量，函数参数读写写下它的那次运行的，`@inline` 调用共用调用处的（《[函数定义](functions.md)》 第 3、4 节；`@inline` 函数体里绑定的变量，调用之后的文字也能读）。全局变量沿调用链动态查找（第 1 节），局部变量不参与这种查找。函数变量的值存的是它读到的局部变量的副本，所以里面不能给它所在的运行的局部变量赋值（《[函数定义](functions.md)》 第 8 节）。
-- 局部变量读之前**一定**要绑定过，这在运行前按结构检查（同 Java 的明确赋值）：序列里一步的绑定在它之后的各步算数，包括这一步是一条分组序列、赋值的右边或 `@inline` 函数（不带 `@timed`）的函数体时；写在某个调用的参数里的绑定（函数参数、`if` 的分支和条件、`best`、`union`、`first` 的各个参数、带 `@timed` 的调用）只在那个参数自己后面的各步里算数，因为调用者可能不运行它、运行几次或者过了时限跳过它。读的时候不是一定绑定过就报 `R where it may be unbound: bind it (R = ...) before the read, not in an argument of a call`（《[检查与警告](errors.md)》）。只在某个分支里才有的值要先给它一个值：`n = empty | ... (if c (... | n = id) ...) ... | n`（`n` 的类型是两次绑定共同的类型）。
+- 局部变量读之前**一定**要绑定过，这在运行前按结构检查（同 Java 的明确赋值）：序列里一步的绑定在它之后的各步算数，包括这一步是一条分组序列、赋值的右边或 `@inline` 函数的函数体时；写在某个调用的参数里的绑定（函数参数、`if` 的分支和条件、`best`、`union`、`first` 的各个参数）只在那个参数自己后面的各步里算数，因为调用者可能不运行它或运行几次。读的时候不是一定绑定过就报 `R where it may be unbound: bind it (R = ...) before the read, not in an argument of a call`（《[检查与警告](errors.md)》）。只在某个分支里才有的值要先给它一个值：`n = empty | ... (if c (... | n = id) ...) ... | n`（`n` 的类型是两次绑定共同的类型）。
 
 ## 6. 赋值的右边
 

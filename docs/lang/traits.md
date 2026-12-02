@@ -32,7 +32,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 
 - trait 是顶层的一项，任何源都可以写。头 `(NAME a)` 写 trait 的名字和它的**参数**：一个小写字母（`eg: the parameter of a trait is one letter, as in (eg a); found (eg a b)`）。
 - 后面是一个或多个**方法**，每个照 `extern` 的写法写出签名（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）：每个参数写类型，结果写在后面；方法都给出一个值，没写结果报 `m: a method gives a value: write its type after (m ...)`。类型里可以写 trait 的参数和任何程序能写的类型；别的字母报 `unknown type b in (trait (eg a) ...)`。`TYPE...` 不能写。参数和结果可以是函数类型，规则同 `extern`。
-- 方法的属性只有 `@pure`（写在签名前，见第 5 节）；别的报 `a method is @pure or has no attribute; found @timed`。
+- 方法的属性只有 `@pure`（写在签名前，见第 5 节）；别的报 `a method is @pure or has no attribute; found @inline`。
 - 至少一个方法（`trait eg has no methods: write (trait (eg a) (METHOD PARAM:TYPE ...) RESULT)`）。方法名是名字（`pretty`、`size_of`），不能重复（`eg has two methods named m`）。
 - trait 的参数和程序别处写的字母无关：这一项之外没有类型变量（《[词法和语法](syntax.md)》 第 3 节）。
 
@@ -101,7 +101,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 |---|---|
 | trait 的头 | `eg: the parameter of a trait is one letter, as in (eg a); found (eg a b)` |
 | 方法签名里的类型、没写结果 | `unknown type b in (trait (eg a) (m x:b) num)`、`m: a method gives a value: write its type after (m ...)` |
-| 方法的属性、重复、没有方法 | `a method is @pure or has no attribute; found @timed`、`eg has two methods named m`、`trait eg has no methods: ...` |
+| 方法的属性、重复、没有方法 | `a method is @pure or has no attribute; found @inline`、`eg has two methods named m`、`trait eg has no methods: ...` |
 | trait 名冲突、重复 | `maybe is defined in module program as a type and as a trait`、`trait eg is defined twice in module program`、`trait term has the name of a type` |
 | 方法名冲突、重新定义 | `m is defined in module program as a method of other and as a method of eg`、`def (m x): m is a method of eg; impls give it, not a definition` |
 | 未知的 trait | `unknown trait egg; did you mean eg?` |
@@ -154,7 +154,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
   元组的位置个数不定，写不成有限个 `impl` 项，所以是语言的一条规则；只对 `eq`、`ord`、`show`，程序的 trait 照旧没有元组的实现（`a tuple has no impls`）。`--show-builtins` 在 `num`、`io` 两节各写一行注释说明它。列表、`X?` 先没有 `ord`；`arith` 只有 `num` 的，程序可以给自己的类型写（`(impl (arith money) (def (+ x y) ...) ...)`）。
 - **没有实现**：`x < x` 在 `term` 上报 `x < x: term has no ord: write (impl (ord term) ...)`，`x > x` 同样（`>` 调用 `<`）；`"a" + "b"` 报 `"a" + "b": text has no arith: write (impl (arith text) ...)`。一个操作数是 `X?` 或列表、而另一个是 `X` 或要的实现在 `X` 上有时，提示写出 `X`：`((size main) < 3)` 报 `(size main) gives num?, where a num is needed: write (else D (size main))`，在列表上 map 出 `[num]` 的调用报 `size takes t:term and gives num; here it gets a list: write (size X), X one element of it`。
 - **约束**：只用比较、算术的没写类型的参数，类型由检查给，签名带约束：`(def (lt m n) m < n)` 是 `(lt m:a n:a) num where a: ord`，`(def (add m n) m + n)` 是 `(add m:a n:a) a where a: arith`；字面量定下类型：`(def (inc n) n + 1)` 是 `(inc n:num) num`。
-- **用到它们的内置函数**带约束：`(extern @pure (distinct l:[a]) [a] where a: eq)`、`(extern @timed (first p:[a]->[a]... l:[a]) [a] where a: eq)`（"和收到的值不同"逐个元素按 `eq` 比）、`(extern @pure (same r:a? x:a?) num where a: eq)`、`(extern (print x:a...) where a: show)`。它们照约束收实现，写出的实现（不按结构比较的 `eq`）对 `==`、`distinct`、`same`、`first`、列表、`X?`、元组、derive 的和都给出同一个答案。`repeat_then`、`repeat` 调用 `same`，推出的签名带 `where a: eq`。
+- **用到它们的内置函数**带约束：`(extern @pure (distinct l:[a]) [a] where a: eq)`、`(extern (first p:[a]->[a]... l:[a]) [a] where a: eq)`（"和收到的值不同"逐个元素按 `eq` 比）、`(extern @pure (same r:a? x:a?) num where a: eq)`、`(extern (print x:a...) where a: show)`。它们照约束收实现，写出的实现（不按结构比较的 `eq`）对 `==`、`distinct`、`same`、`first`、列表、`X?`、元组、derive 的和都给出同一个答案。`repeat_then`、`repeat` 调用 `same`，推出的签名带 `where a: eq`。
 - **`print`** 的每个实参各有自己的类型：声明里只有最后一个 `TYPE...` 参数用到的类型变量（`print` 的 `a`）在每个实参处各是那个实参的类型（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节），所以 `(print 1 "a" (1, x))` 对 `num`、`text`、`(num, term)` 各要一个 `show`；没写实参、写上一步的输出时要那个值的类型的 `show`。每个值照它的类型的 `show` 写出，用空格隔开。
 - **程序的值**同样照它的类型的 `show` 写出（`eggy1 run` 写到 stdout），所以检查整个程序时要它的类型有 `show`。
 - 所以**函数值不能写出**：函数类型没有 `show`，经过类型变量传过去的也在检查时报出：`(def (f x) (print x))` 推出 `(f x:a) where a: show`，之后的 `(f size)` 报 `f: term->num has no show: function values have no impls`；`(print (size, 1))` 报 `print writes (size, 1): term->num has no show: function values have no impls`；最后一步给出 `rewrite` 的程序报 `the program writes its value rewrite: [term]->[term] has no show: function values have no impls`。

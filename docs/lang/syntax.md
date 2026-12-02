@@ -55,7 +55,7 @@ item    := NAME | NUM | STRING | TUPLE     # 一项：名字、字面量、元�
          | '(' program ')'                 # 括号里的管线：一条序列，给出最后一步的值
 CMP     := '<' | '<=' | '>' | '>=' | '==' | '!='
 def     := '(' 'def' ATTR* '(' NAME param* ')' body? ')'    # 定义函数（《[函数定义](functions.md)》），是 --passes 的一项；没有 body 时没有结果
-ATTR    := '@inline' | '@timed'                # extern 的属性是 @pure、@timed（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md)》 第 8 节）
+ATTR    := '@inline'                           # extern 的属性是 @pure（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md)》 第 8 节）
 param   := NAME | NAME ':' TYPE            # TYPE 见下面的类型（《[函数定义](functions.md)》 第 8 节）
 body    := program                         # 函数体只有一种，结果类型由检查给
 TYPE    := FOREIGN | '(' FOREIGN ATYPE+ ')' | ALIAS | '(' ALIAS ATYPE+ ')' | SUM | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
@@ -100,7 +100,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 
 ### 3.2 模块和全名
 
-每个函数、每个全局变量属于一个**模块**，全名是 `模块.名字`：`list.index`、`mba.rewrite`、`mba.max_leaves`、`time.time_limit`。只有一层，没有子模块。模块名和函数名、变量名、类型名分开：`term` 既是类型也是模块，`simplify` 是函数 `mba.simplify`。类型别名的名字也属于定义它的模块，按同样的规则查找和打印，但和函数、变量的名字分开（《[和类型、case 和类型别名](sums.md)》 第 2 节）；别名的标签是模块的函数。
+每个函数、每个全局变量属于一个**模块**，全名是 `模块.名字`：`list.index`、`mba.rewrite`、`mba.max_leaves`、`mba.time_limit`。只有一层，没有子模块。模块名和函数名、变量名、类型名分开：`term` 既是类型也是模块，`simplify` 是函数 `mba.simplify`。类型别名的名字也属于定义它的模块，按同样的规则查找和打印，但和函数、变量的名字分开（《[和类型、case 和类型别名](sums.md)》 第 2 节）；别名的标签是模块的函数。
 
 | 模块 | 成员 | 由谁登记 |
 |---|---|---|
@@ -110,7 +110,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 | `tuple` | 形式 `index`（《[元组](tuples.md)》 第 2 节） | 语言 |
 | `num` | 外部类型 `num`、`inf`，trait `eq`、`ord`、`arith` 和它们的方法 `==`、`<`、`+ - * /`，`@inline` 定义 `!= > <= >=`，`extern` `! && \|\|`（运算符只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`src/lang/core/num.pipe`） |
 | `io` | `print`、`assert`，trait `show` 和它的方法 `show` | 语言（`src/lang/core/io.pipe`） |
-| `time` | `clock`，变量 `time_limit` | 语言（`src/lang/core/time.pipe`） |
+| `time` | `clock` | 语言（`src/lang/core/time.pipe`） |
 | `term` | `size`、`vars`、`depth`、`mul`、`bitconst`、`arith_in_bit`、`shift`、`div`、`parse`，`term` 的 `eq`、`show` 的实现 | 宿主（`src/term.pipe`，外部类型 `term` 的函数） |
 | `mba` | 化简库的全部内置函数、`def` 和变量 | 宿主（`src/mba.pipe`，`(import "mba")` 读入） |
 
@@ -124,7 +124,6 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 - **打印**用读得回同一个东西的最短写法：名字的模块看得见、别的看得见的模块又没有这个名字时写短名，否则写全名（`list.index`、`tuple.index`、`program.rewrite`）。定义的头部（`(def (mba.rewrite g) ...)`）照定义的规则：不是本模块的写全名。
 - `extern` 只能写在语言和宿主登记的源里，写在别处报 `extern declarations are only read from the sources the language and the host register`。`junction` 也是（`junction (box a): a junction is declared only in the sources the language and the host register`，《[和类型、case 和类型别名](sums.md)》 第 7 节）。
 - **运算符的符号作名字**：只有登记的源能用 `+ - * / < <= > >= == != && || !` 作名字：`extern` 的名字、trait 的方法名、`def` 名（`(def @inline (> x y) y < x)`）。程序的 `def` 用它报 `def (> x y): > is an operator; only the sources the language and the host register define one`，程序的 trait 用它报 `== is an operator of the language; a trait of a program names its methods`。这些函数只写成中缀（第 3 节文法的 `expr`），按一般的名字查找；名字是运算符的函数没有最后一个参数，调用写出全部操作数。
-- **`@deadline NAME = VALUE`**：登记的源里定义全局变量的一项可以带属性 `@deadline`，标出语言读的截止时刻（`src/lang/core/time.pipe` 的 `@deadline time_limit = inf`，《[变量与作用域](variables.md)》 第 3 节）；程序里写报 `@deadline is written only in the sources the language and the host register`。
 
 ### 3.3 外部类型
 

@@ -33,7 +33,6 @@
 - **在步骤之间传递**：元组怎样在步骤之间传、接它的步骤是哪些，见《[求值](evaluation.md)》 第 2、7 节；接它的调用把它直接作为最后一个参数（同函数值，《[求值](evaluation.md)》 第 8 节），少写了别的参数时给出函数值（`(1, 2) | (mix 5)`）：`p | (pair 3) | (tuple.index 0)`、`(mk 2) | swap | sum`，`(def (f a) (mk a) | (print a) | swap)`。原样传下元组的步骤（`print`、`assert`、赋值）的参数和右边里没写最后一个参数的调用拿到这个元组，照常报类型错误（`size takes t:term; here it gets ([term], num): (size t:term) num`）。
 - 管线以给出元组的一步结束（或之后只有原样传下它的步骤）时，整条管线给出这个元组（顶层语句、函数体、`t = (... | (mk 3))`）；要列表的地方照接点的规则作成只含它的列表（《[求值](evaluation.md)》 第 3 节）。括号不特殊：括号里给出元组的管线也是元组，写在哪里都一样：`(tuple.index 1 ((mk 8) | (print "x")))`、`t = ((mk 1) | keep = 7)`、`((1, 2) | (print "a"))`。
 - 打印照写下的样子：`(mk a) | (print a) | (tuple.index 1)`。
-- **`@timed`**：过了截止时刻跳过的调用给出它的最后一个参数的值（《[变量与作用域](variables.md)》 第 3 节），所以函数给出的要能由它取的得到：最后一个参数的值不经 map 就能转成结果的函数（`a->a`、`a->a?`、`a->[a]`、`[a]->[a]`），或最后一个参数取的元组类型和返回的元组类型相同的函数（`(def @timed (bump t:(num, num)) ((tuple.index 0 t) + 1, (tuple.index 1 t)))`，跳过时给出 `t`）。返回元组而最后一个参数是列表的函数，同返回数的函数一样，不能带 `@timed`（`@timed is for a function that gives what it takes, which a call past the time limit gives instead: a list, or the tuple its last parameter takes`）。
 
 ## 5. 打印
 

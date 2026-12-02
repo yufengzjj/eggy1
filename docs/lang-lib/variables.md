@@ -1,6 +1,6 @@
 # 化简库的变量
 
-全局变量都在 `src/mba.pipe` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[词法和语法](../lang/syntax.md)》 第 3.2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码不读这些变量：管线用 `if` 测开关，或者把变量作参数传给内置函数（`(egglog "first" iter_limit match_limit ban_length trace)`、`(semi_linear ... semi_leaves ...)`）；限值由 `mba.pipe` 的函数按族放进化简库的外部类型的值里（第 4.1 节），作参数传给 pass；数值类型在项里（`num_type` 只是 `parse` 的参数）。语言自己读的只有时限 `time.time_limit`（语言的模块 `time` 写成 `@deadline time_limit = inf`，语言按这个属性认它，《[变量与作用域](../lang/variables.md)》 第 3 节）。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
+全局变量都在 `src/mba.pipe` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[词法和语法](../lang/syntax.md)》 第 3.2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码不读这些变量：管线用 `if` 测开关，或者把变量作参数传给内置函数（`(egglog "first" iter_limit match_limit ban_length trace)`、`(semi_linear ... semi_leaves ...)`）；限值由 `mba.pipe` 的函数按族放进化简库的外部类型的值里（第 4.1 节），作参数传给 pass；数值类型在项里（`num_type` 只是 `parse` 的参数）。时限 `time_limit` 也是这里的普通变量，由宿主的内置函数读（第 3 节）；语言自己不读任何变量。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
 
 ## 1. 开关
 
@@ -48,7 +48,20 @@ Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` �
 |---|---|---|
 | `rewrites` | `(new_counter inf)` | 剩下的未缓存 `rewrite` 调用次数，`memo` 每算一个新结果用掉一次，用完后原样返回；`within` 在它用完时给出空列表 |
 | `bit_split_budget` | `(new_counter inf)` | 剩下的 `bit_split` 拆分对数，`semi_linear` 用；每个 `cand` 绑定成 `(counter cand_bit_splits bit_split_budget)`（`cand_bit_splits` 是默认管线读的限值，Rust 不读） |
-| `time_limit` | `inf`（语言的模块 `time` 定义，`src/lang/core/time.pipe` 的 `@deadline time_limit = inf`；全名 `time.time_limit`） | 截止时刻，`clock` 的毫秒（《[变量与作用域](../lang/variables.md)》 第 3 节）：`time_limit = clock + 2000`。`--passes time_limit=MS` 写成 `time_limit = clock + (MS)`。bench 用 `-t` 乘以它的 `--time-limit` 比例（默认 0.8）作 `time_limit=MS` 传给子进程，比例为 0 时传 `inf`；写在 `--passes` 里的在它之后，所以优先。`time_limit = 0` 是已经过去的截止时刻 |
+| `time_limit` | `inf`（全名 `mba.time_limit`） | 截止时刻，`clock` 的毫秒（进程开始以来的毫秒数）：`time_limit = clock + 2000` 是从此刻起 2000 ms，`time_limit = 0` 是已经过去的截止时刻，`inf` 不限；读它得到截止时刻本身，剩下的毫秒数写 `time_limit - clock`。过了它，`mba` 的内置函数和 `timed` 给回输入（见下）。`--passes time_limit=MS` 写成 `mba.time_limit = clock + (MS)`。bench 用 `-t` 乘以它的 `--time-limit` 比例（默认 0.8）作 `time_limit=MS` 传给子进程，比例为 0 时传 `inf`；写在 `--passes` 里的在它之后，所以优先 |
+
+`time_limit` 是普通的全局变量，照《[变量与作用域](../lang/variables.md)》 第 1 节最内层的绑定起作用，里层的绑定可以晚于外层：
+
+```
+a | time_limit = clock + 1000 | b | time_limit = inf | c     # 只限 b
+a | (time_limit = clock + 1000 | b) | c                     # 同上
+a | time_limit = clock + 1000 | b | c                       # b、c 共用 1000 ms
+a | time_limit = clock + 1000 | (time_limit = inf | b) | c  # b 不限，c 限 1000 ms
+```
+
+- 查时限的是 `mba` 的内置函数（《[化简库的内置函数](builtins.md)》 第 2 节）和 `mba.pipe` 的 `timed`：过了截止时刻它们不运行，给回输入，计一次跳过。别的步骤（序列、赋值、`print`、`assert`、std 的 `if`、`first`、`union`、`filter`，`mba.pipe` 的 `pipeline`、`simplify`、`smallest_first`、`within`）照常执行：`if` 照常算条件、运行一支，里面 `mba` 的函数各自给回输入。所以任何时候停下来结果都正确，`time_limit = 0` 之后 `simplify` 照常给出 `g` 并记下截断，`smallest_first` 照常把记下的最小的项放到前面。
+- 时限只在调用这些函数时检查，打断不了正在运行的单个调用（一轮 egglog、一次大的 `poly_mba` 展开）。一轮 egglog 开始前按上一轮用的时间估计：估计会超过截止时刻就给回输入。
+- 跳过的次数由宿主计数（`builtin_passes::skips`，也计入统计 `time_limit/skipped`），不是语言里能读的值；算不算截断由调用方定：`eggy1` 有跳过时在 stderr 写 `time limit reached`，bench 把有跳过、没解出的用例记作 `cut`。截断时得到的结果不进缓存。
 
 ## 4. 限值
 
