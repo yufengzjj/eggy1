@@ -104,7 +104,7 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
     clear_failed();
     super::eval::keeping(p, || scoped(|| {
         let lex = Lex::new(None);
-        let mut set = Value::List(Vec::new());
+        let mut set = Value::Nothing;
         for (name, val) in globals {
             let assign = parse_assign(name, val)?;
             set = apply_arg(&assign, set, &top_env(p, &lex)).map_err(|e| e.to_string())?;
@@ -120,7 +120,7 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
                 }
                 _ => {
                     let had = value.is_some();
-                    let v = step(&t.pipe, value.take().unwrap_or(Value::List(Vec::new())), &env).map_err(|e| e.to_string())?;
+                    let v = step(&t.pipe, value.take().unwrap_or(Value::Nothing), &env).map_err(|e| e.to_string())?;
                     value = (had || step_kind(&t.pipe) != StepKind::Nothing).then_some(v);
                 }
             }

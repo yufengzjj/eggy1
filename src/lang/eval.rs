@@ -87,13 +87,12 @@ impl Value {
 }
 
 impl Value {
-    /// The elements of a list; an element alone; none of any other value.
+    /// The elements of a list.
     #[inline]
     pub fn elems(&self) -> &[Value] {
         match self {
             Value::List(g) => g,
-            Value::Foreign(_) => std::slice::from_ref(self),
-            _ => &[],
+            v => unreachable!("the check gives a list where elements are read, not {}", kind_of(v)),
         }
     }
 
@@ -101,16 +100,7 @@ impl Value {
     pub fn into_elems(self) -> Vec<Value> {
         match self {
             Value::List(g) => g,
-            Value::Foreign(_) => vec![self],
-            _ => Vec::new(),
-        }
-    }
-
-    /// The list of `elems`.
-    pub fn into_list(self) -> Value {
-        match self {
-            Value::List(_) => self,
-            v => Value::List(v.into_elems()),
+            v => unreachable!("the check gives a list where elements are read, not {}", kind_of(&v)),
         }
     }
 
@@ -141,8 +131,19 @@ pub struct Closure {
     pub(crate) body: std::sync::Arc<Pipe>,
     pub(crate) lex: Rc<Lex>,
     /// How its result is made the one its type gives: as it is, or as the binding of a function
-    /// variable records it.
+    /// variable or the argument of a function parameter records it.
     pub(crate) out: Feed,
+}
+
+impl Closure {
+    /// It with its result then made a value as `w` says.
+    fn then(self, w: Feed) -> Closure {
+        match (self.out, w) {
+            (_, Feed::Whole) => self,
+            (Feed::Whole, w) => Closure { out: w, ..self },
+            (o, w) => unreachable!("the check makes a function's result a value once, not {o:?} then {w:?}"),
+        }
+    }
 }
 
 /// The input a function is applied to: the value a step takes, or the one an expression reads.
@@ -219,7 +220,7 @@ pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
                 let x = if pure { In::Own(super::junctions::pure(x.value())) } else { x };
                 match (each_feed, f(x)?) {
                     (Feed::MapSome, r) => out.extend(r.into_some()),
-                    (Feed::Concat, r) => out.extend(r.into_elems_all()),
+                    (Feed::Concat, r) => out.extend(r.into_elems()),
                     (_, r) => out.push(r),
                 }
                 Ok(())
@@ -272,6 +273,15 @@ fn wrapped(w: Feed, r: Value) -> Value {
     }
 }
 
+/// The argument `v` made the value its parameter takes as `w` says: a function value's result,
+/// any other value itself.
+fn made(w: Feed, v: Value) -> Value {
+    match v {
+        Value::Fn(c) => Value::Fn(c.then(w)),
+        v => wrapped(w, v),
+    }
+}
+
 /// The pipeline argument `args[i]` applied to `v`, its result made the value its parameter
 /// takes.
 pub(crate) fn run_arg(args: &Args, i: usize, v: Value, env: &Env) -> Steps {
@@ -288,16 +298,6 @@ fn kind_of(v: &Value) -> String {
         Value::Tuple(_) => "a tuple".into(),
         Value::Sum(..) => "a value of a sum".into(),
         Value::Nothing => "no value".into(),
-    }
-}
-
-impl Value {
-    /// The values of a list; any other value alone.
-    fn into_elems_all(self) -> Vec<Value> {
-        match self {
-            Value::List(g) => g,
-            v => vec![v],
-        }
     }
 }
 
@@ -334,7 +334,7 @@ impl<'a> Env<'a> {
             Some(v) => v.clone(),
             _ => {
                 fail(&unbound(r));
-                Value::List(Vec::new())
+                Value::Nothing
             }
         }
     }
@@ -445,10 +445,10 @@ impl<'a> Env<'a> {
                     let f = lex.frame.as_ref().expect("a parameter outside the body of its function");
                     (f.args.clone(), f.caller.clone())
                 };
-                return self.within(caller, || self.closure_of(&args[*i]));
+                return Ok(self.within(caller, || self.closure_of(&args[*i]))?.then(args.cell.wrap(*i)));
             }
             Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_input => partial_closure(a, &self.lex.borrow()),
-            p if matches!(p, Pipe::Index(..)) || super::elab::gives_fn(p).is_some() => match self.tuple_value(p, &Value::List(Vec::new()))? {
+            p if matches!(p, Pipe::Index(..)) || super::elab::gives_fn(p).is_some() => match self.tuple_value(p, &Value::Nothing)? {
                 Value::Fn(c) => c,
                 v => return Err(Error(format!("internal error: {} gives {}, no function value, which the check should have reported", super::ast::show(p), kind_of(&v)))),
             },
@@ -487,7 +487,7 @@ impl<'a> Env<'a> {
         }
         let set = match (on_set, lex.given.last()) {
             (true, Some(Some(v))) => v.clone(),
-            _ => Value::List(Vec::new()),
+            _ => Value::Nothing,
         };
         deeper(|| a.name(), || self.within(lex, || self.result_of(call, set, &a.result))).map(|r| wrapped(c.out, r))
     }
@@ -521,7 +521,7 @@ impl<'a> Env<'a> {
             }
             Head::Value(f, args) => {
                 let c = self.closure_of(f)?;
-                let vals = args.iter().map(|(q, t)| self.arg_value(q, t, &v)).collect::<Result<Vec<_>, _>>()?;
+                let vals = args.iter().enumerate().map(|(k, (q, t))| Ok(made(a.feed.wrap(k), self.arg_value(q, t, &v)?))).collect::<Result<Vec<_>, Error>>()?;
                 let input = a.takes_input.then_some(v);
                 deeper(|| super::ast::show(f), || self.apply_fn(&c, vals, input, &a.result))
             }
@@ -637,13 +637,16 @@ impl<'a> Env<'a> {
             };
             let all: Args = args.iter().cloned().chain([input]).collect();
             all.cell.set_feed(Feed::Whole);
+            for i in 0..args.len() {
+                all.cell.set_wrap(i, args.cell.wrap(i));
+            }
             if let Some(ds) = args.cell.dicts() {
                 all.cell.set_dicts(ds.srcs.clone());
             }
             // An `@inline` body has its arguments in place, so it is made again with the last one.
             let remade = c.def.inline.then(|| c.with_args(&all).map(std::sync::Arc::new)).transpose().map_err(Error)?;
             let c = remade.as_ref().unwrap_or(c);
-            let run = || self.def_whole(c, &all, Value::List(Vec::new()));
+            let run = || self.def_whole(c, &all, Value::Nothing);
             return match given {
                 Some(v) => {
                     let lex = {
@@ -733,8 +736,8 @@ impl<'a> Env<'a> {
         failed().map_or(out, Err)
     }
 
-    /// What the list step `p` gives on `set`; an empty list after an error, which the run
-    /// then gives.
+    /// What the list step `p` gives on `set`; no value after an error, which the run then
+    /// gives.
     pub(crate) fn list_of(&self, p: &Pipe, set: &Value) -> Value {
         match p {
             Pipe::Var(Slot::Local(r, Holds::Value)) => self.reg(r),
@@ -745,7 +748,7 @@ impl<'a> Env<'a> {
             p if is_first(p) => Value::opt(set.elems().first().cloned()),
             p => self.value_of(p, set).unwrap_or_else(|e| {
                 fail(&e);
-                Value::List(Vec::new())
+                Value::Nothing
             }),
         }
     }
@@ -859,12 +862,12 @@ fn no_word(e: &Pipe, v: &Value) -> Error {
     Error(format!("internal error: {} gives {}, no word, which the check should have reported", super::ast::show_expr(e, 1), kind_of(v)))
 }
 
-/// Whether `p` is `(index 0)` on the previous step's output, or an `@inline` call that runs it
-/// (`main`), fed the list as it is.
+/// Whether `p` takes the element at 0 of the previous step's output (`(list.index 0)`, known by
+/// its implementation), or is an `@inline` call that runs that (`main`), fed the list as it is.
 fn is_first(p: &Pipe) -> bool {
     let whole = |a: &Args| a.cell.feed() == Feed::Whole;
     match p {
-        Pipe::App(Fun::Builtin(b), a) => b.name == "index" && matches!(&a[..], [Pipe::Lit(Lit::Word(0))]) && whole(a),
+        Pipe::App(Fun::Builtin(b), a) => b.picks_at() && matches!(&a[..], [Pipe::Lit(Lit::Word(0))]) && whole(a),
         Pipe::App(Fun::Def(c), a) => whole(a) && c.direct(a).is_some_and(|d| is_first(d)),
         _ => false,
     }

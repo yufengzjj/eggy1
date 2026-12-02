@@ -40,7 +40,7 @@
 (import "mba")
 (def (f g:[term]) (else 0 (size (main g))) > (g | rewrite | size))
 
-# expect error: def (f g): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: def (f g): size takes t:term and gives num; here it gets a list: write (size X), X one element of it
 
 # ---
 (import "mba")

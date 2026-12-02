@@ -235,7 +235,7 @@ fn used(args: &Args, _: &[Value], set: Value, env: &Env) -> Result<Value, crate:
     let out = run_arg(args, 0, set, env);
     let bits = take_used(env);
     put_used(env, outer | bits);
-    (out?.into_list(), u64::from(bits & !GIVEN)).ret()
+    (out?, u64::from(bits & !GIVEN)).ret()
 }
 
 fn tag(args: &Args, vs: &[Value], set: Value, env: &Env) -> Steps {

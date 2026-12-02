@@ -9,7 +9,7 @@ use super::builtins::{Impl, shown, word_of};
 use super::error::Error;
 use super::eval::{Env, Steps, Value, distinct, run_arg, step};
 use super::types::{Elem, Ty, no_args};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 /// The sources of the language's modules, which every program opens, in the order they are
 /// read: `opt` first, since `X?` is written in the others; a source settles the constraints of
@@ -176,6 +176,14 @@ impl Env<'_> {
     }
 }
 
+/// `list.index`, whose call `(index 0)` on a list variable `eval` runs without copying the list.
+static INDEX: LazyLock<Impl> = LazyLock::new(|| Impl::of(|i: u64, l: &[Value]| usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get(i).cloned())));
+
+/// Whether `imp` is the implementation of `list.index`.
+pub(crate) fn is_index(imp: &Impl) -> bool {
+    matches!((imp, &*INDEX), (Impl::Native(a), Impl::Native(b)) if std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b)))
+}
+
 /// The built-in functions and methods the language's modules declare, by full name.
 pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
     let op = Impl::Operator;
@@ -264,7 +272,7 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         })),
         ("list.any", Impl::native(|a, _, l, env| Ok(Value::Word(l.get().elems().iter().any(|x| env.holds(&a[0], x)) as u64)))),
         ("list.all", Impl::native(|a, _, l, env| Ok(Value::Word((!l.get().elems().is_empty() && l.get().elems().iter().all(|x| env.holds(&a[0], x))) as u64)))),
-        ("list.index", Impl::of(|i: u64, l: &[Value]| usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get(i).cloned()))),
+        ("list.index", INDEX.clone()),
         ("time.clock", Impl::of(|| super::vars::epoch_ns() / 1_000_000)),
     ]
 });

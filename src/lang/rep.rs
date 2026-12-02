@@ -172,7 +172,7 @@ impl RepRef for str {
     }
 }
 
-/// The elements of a list; a list's element given alone is a list of it.
+/// The elements of a list.
 impl RepRef for [Value] {
     #[inline]
     fn from_ref(v: &Value) -> &[Value] {

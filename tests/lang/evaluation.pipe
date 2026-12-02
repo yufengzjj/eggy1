@@ -228,7 +228,7 @@ t | main | (if ((else 0 size) > 1) (print "one term after main") id)
 t = ((parse num_type "x + y") | (union id (parse num_type "x")))
 t | (if (size > 1) empty id)
 
-# expect error: size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: size takes t:term and gives num; here it gets a list: write (size X), X one element of it
 
 # ---
 # 6. The top level starts with no previous step's output.

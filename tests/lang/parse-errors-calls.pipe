@@ -33,7 +33,7 @@
 (import "mba")
 (parse num_type "x") | main | (retry mixed id)
 
-# expect error: mixed takes t:term and gives num; here it gets a list: write the element, as in (mixed main) or (mixed (list.index i r))
+# expect error: mixed takes t:term and gives num; here it gets a list: write (mixed X), X one element of it
 
 # ---
 (import "mba")
@@ -147,7 +147,7 @@
 (import "mba")
 (parse num_type "x") | main | (if (size (rewrite)) id id)
 
-# expect error: size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: size takes t:term and gives num; here it gets a list: write (size X), X one element of it
 
 # ---
 (import "mba")

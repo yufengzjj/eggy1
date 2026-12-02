@@ -657,10 +657,14 @@ impl Pipe {
     }
 
     /// Whether this gives a term? (`(main r)`, `(index i r)`, `main`): steps whose last takes a
-    /// list and gives a declared sum that converts to a list, one element or none.
+    /// value of a junction declaration and gives one of a declaration that converts to it, one
+    /// element or none.
     pub fn picks(&self) -> bool {
         match self {
-            Pipe::App(Fun::Builtin(b), _) => b.sig.last.as_ref().is_some_and(|i| i.ty.is_list()) && super::junctions::outer(&b.sig.result).is_some_and(|(m, _)| m.converts(super::junctions::Ctor::Seq)),
+            Pipe::App(Fun::Builtin(b), _) => {
+                let outer = super::junctions::outer;
+                b.sig.last.as_ref().and_then(|i| outer(&i.ty)).zip(outer(&b.sig.result)).is_some_and(|((n, _), (m, _))| m.converts(n))
+            }
             Pipe::Seq(ps) => ps.last().is_some_and(Pipe::picks),
             Pipe::App(Fun::Def(c), _) => c.def.picks(),
             _ => false,

@@ -440,8 +440,8 @@ fn mapped(cx: &Infer, e: &Pipe, g: &Ty, w: &Ty) -> Option<String> {
             let d = &c.def;
             let sig = def_sig(cx, c).0;
             Some(match d.implicit().is_some() {
-                true => format!("{} takes one element and here it gets a list: write the element, as in ({} ... main)", d.name, d.name),
-                false => format!("{} takes {} and gives {}; here it gets a list: write the element, as in ({} main) or ({} (list.index i r))", d.name, sig.last.as_ref()?, sig.result, d.name, d.name),
+                true => format!("{} takes one element and here it gets a list: write ({} ... X), X one element of it", d.name, d.name),
+                false => format!("{} takes {} and gives {}; here it gets a list: write ({} X), X one element of it", d.name, sig.last.as_ref()?, sig.result, d.name),
             })
         }
         Pipe::Seq(ps) => ps.last().and_then(|q| mapped(cx, q, g, w)),
@@ -749,7 +749,7 @@ fn element(b: &'static Builtin, args: &[Pipe]) -> String {
         None => format!("({call} {x})"),
     };
     let input = b.sig.last.as_ref().unwrap();
-    format!("{} takes {input} and gives {}; here it gets a list: write the element, as in {} or {}", b.name, b.sig.result, with("main"), with("(list.index i r)"))
+    format!("{} takes {input} and gives {}; here it gets a list: write {}, X one element of it", b.name, b.sig.result, with("X"))
 }
 
 /// Checks the arguments `args` of a call of `inst` (of `callee`) on the value `input` the
@@ -854,7 +854,9 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, callee: Call
             // of the step the call is in.
             if let Callee::Builtin(b) = callee
                 && b.sig.last.is_none()
+                && !matches!(cx.resolve(input), Ty::Nothing)
             {
+                cx.unify(w, input);
             }
             let whose = move |cx: &Infer| format!("{} takes {}", callee.name(), callee.param(cx, i));
             if !matches!(**v, Ty::Fn(..)) && super::elab::gives_fn(a).is_some() {
@@ -1129,8 +1131,8 @@ fn def_call_on<'a>(cx: &mut Infer<'a>, c: &'a Call, inst: &Inst, result: &Ty, ar
         let d = &c.def;
         let sig = def_sig(cx, c).0;
         Some(match (f, d.implicit().is_some()) {
-            (Fault::Feed(_), true) => format!("{} takes one element and here it gets a list: write the element, as in ({} ... main)", d.name, d.name),
-            (Fault::Feed(_), false) => format!("{} takes {} and gives {}; here it gets a list: write the element, as in ({} main) or ({} (list.index i r))", d.name, sig.last.as_ref().unwrap(), sig.result, d.name, d.name),
+            (Fault::Feed(_), true) => format!("{} takes one element and here it gets a list: write ({} ... X), X one element of it", d.name, d.name),
+            (Fault::Feed(_), false) => format!("{} takes {} and gives {}; here it gets a list: write ({} X), X one element of it", d.name, sig.last.as_ref().unwrap(), sig.result, d.name),
             (Fault::NoInput, _) => no_output(cx, g, &format!("{} takes {}", d.shown(), sig.last.as_ref().unwrap())),
             _ if let Some(a) = at_n.filter(|a| matches!(a, Pipe::Apply(_))) => mismatch(&super::elab::says_fn(a), &format!("{} takes {}", d.shown(), sig.last.as_ref().unwrap())),
             (Fault::NoRule | Fault::Default, _) => takes_error(cx, &d.shown(), &sig, g),
@@ -1267,12 +1269,12 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>, r
                     cx.unify(&r, &res);
                 }
             }
-            for (q, t) in args {
+            for (k, (q, t)) in args.iter().enumerate() {
                 match t {
                     Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) => {
                         step(cx, q, input)?;
                     }
-                    t => arg(cx, t, q, input, Owner::Apply(a, t), At::Nowhere)?,
+                    t => arg(cx, t, q, input, Owner::Apply(a, t), At::Wrap(a.feed, k))?,
                 }
             }
             Ok(())

@@ -224,10 +224,10 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline g) g | (if mixed id id id))
 
-# expect error: def (mba.pipeline g): mixed takes t:term and gives num; here it gets a list: write the element, as in (mixed main) or (mixed (list.index i r))
+# expect error: def (mba.pipeline g): mixed takes t:term and gives num; here it gets a list: write (mixed X), X one element of it
 
 # ---
 (import "mba")
 (def (mba.pipeline g) g | (retry mixed id))
 
-# expect error: def (mba.pipeline g): mixed takes t:term and gives num; here it gets a list: write the element, as in (mixed main) or (mixed (list.index i r))
+# expect error: def (mba.pipeline g): mixed takes t:term and gives num; here it gets a list: write (mixed X), X one element of it

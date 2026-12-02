@@ -1293,7 +1293,7 @@ fn pure_feed(n: Ctor) -> Feed {
 fn conv_feed(m: Ctor, n: Ctor) -> Feed {
     match (m, n) {
         (Ctor::Sum(_), Ctor::Seq) => Feed::SingleOpt,
-        _ => unreachable!("only a declared sum converts, to a list"),
+        _ => unreachable!("only a declared sum converts, to the type with the seq junction"),
     }
 }
 
@@ -1317,7 +1317,7 @@ fn map_feed(m: Ctor) -> Feed {
 fn conv_bind_feed(m: Ctor, k: Ctor) -> Feed {
     match (m, k) {
         (Ctor::Sum(_), Ctor::Seq) => Feed::OptList,
-        _ => unreachable!("only a declared sum converts, to a list"),
+        _ => unreachable!("only a declared sum converts, to the type with the seq junction"),
     }
 }
 
@@ -1325,6 +1325,6 @@ fn conv_bind_feed(m: Ctor, k: Ctor) -> Feed {
 fn bind_conv_feed(m: Ctor, k: Ctor) -> Feed {
     match (m, k) {
         (Ctor::Seq, Ctor::Sum(_)) => Feed::MapSome,
-        _ => unreachable!("only a declared sum converts, to a list"),
+        _ => unreachable!("only a declared sum converts, to the type with the seq junction"),
     }
 }

@@ -97,7 +97,7 @@ x = (parse num_type "x + y")
 x = (parse num_type "x + y")
 x | (union id id) | (if (size < 3) id id)
 
-# expect error: size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: size takes t:term and gives num; here it gets a list: write (size X), X one element of it
 
 # ---
 # Operands of two types.

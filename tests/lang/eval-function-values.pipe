@@ -71,7 +71,7 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 (def (when c:[term]->num p g) g | (if (c > 5) p id))
 (def (mba.prepass_steps g) g | (when size rewrite))
 
-# expect error: def (mba.prepass_steps g): size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))
+# expect error: def (mba.prepass_steps g): size takes t:term and gives num; here it gets a list: write (size X), X one element of it
 
 # ---
 (import "mba")
