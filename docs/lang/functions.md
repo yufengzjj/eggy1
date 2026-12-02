@@ -100,9 +100,9 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME g) g 
 - 它有自己的局部变量：调用处的局部变量看不到（值参数除外），函数体里绑定的在返回后也看不到。
 - 在 `scope` 里调用时，单项 pass 仍共用那个 `scope` 的缓存。
 
-**`@inline` 的 `def` 是宏，不是函数**：在写它的地方展开，不开新的运行，共享调用处的作用域和局部变量：
+**`@inline` 的 `def` 是宏，不是函数**：在写它的地方展开，不开新的运行，共享调用处的作用域，局部变量各是各的：
 
-- 函数体的各步接在调用处的序列里（调用写成 `NAME` 或 `(NAME ARG ...)` 都是；函数体写成 `a | b` 还是 `(a | b)` 都一样），里面的赋值作用到那条序列的末尾，里面绑定的局部变量调用之后也能读。拆开绑定 `(a, b) = t`（《[元组](tuples.md)》 第 3 节）的名字例外，同 `case` 分支绑定的名字（《[和类型、case 和类型别名](sums.md)》 第 4 节）：每个调用处各自改名，只在这次展开的函数体里读得到，不和调用处同名的变量冲突，同一条序列里的几次调用可以拆出不同类型的值（`(def @inline (fst t) t | (a, b) = id | a)` 之后 `(fst (1, 2))` 和 `(fst ("x", 2))` 可以写在一起）。函数体开头少写最后一个参数的一步读调用处的上一步输出：`(def @inline (lb) (lowbits lowbits_lims) | (relate relate_lims memo_key rewrite))` 在 `a | lb` 里就是 `a | (lowbits lowbits_lims) | (relate relate_lims memo_key rewrite)`。这是函数体露出来的唯一地方，它的参数仍只是头里写的，签名照头写，不加参数。
+- 函数体的各步接在调用处的序列里（调用写成 `NAME` 或 `(NAME ARG ...)` 都是；函数体写成 `a | b` 还是 `(a | b)` 都一样），里面给全局变量的赋值作用到那条序列的末尾（`(def @inline (lim n p:[term]->[term]) split_runs = n | p)`）。函数体绑定的局部变量（值变量、函数变量、拆开绑定 `(a, b) = t` 的名字，《[元组](tuples.md)》 第 3 节）同 `case` 分支绑定的名字（《[和类型、case 和类型别名](sums.md)》 第 4 节）：每个调用处各自改名，只在这次展开的函数体里读得到，调用之后读不到（`(f 1) | x` 报 `unknown name x`），不和调用处同名的变量冲突，同一条序列里的几次调用可以绑定不同类型的值（`(def @inline (f t) t | x = id | x)` 之后 `(f 1)` 和 `(f "x")` 可以写在一起）。函数体开头少写最后一个参数的一步读调用处的上一步输出：`(def @inline (lb) (lowbits lowbits_lims) | (relate relate_lims memo_key rewrite))` 在 `a | lb` 里就是 `a | (lowbits lowbits_lims) | (relate relate_lims memo_key rewrite)`。这是函数体露出来的唯一地方，它的参数仍只是头里写的，签名照头写，不加参数。
 - 函数体按展开后的样子在调用处检查（类型、局部变量和赋值的检查、警告）。定义时只读名字和语法（未知的名字在定义处报错），类型在每个调用处各查一次，各用那个调用的类型（`(def @inline (pair_of x) (x, x))` 在 `(pair_of 1)` 里给出 `(num, num)`，在 `(pair_of r)` 里给出 `([term], [term])`），每个调用的接点各自决定；没有调用的宏不查类型。展开处的错误写在调用所在的项里，前面写出这个调用：`in @inline (inc "a"): n + 1 has operands of two types: text and num`。名字是运算符的 `@inline` 定义（模块 `num` 的 `!= > <= >=`）的调用写成中缀，报错不带这个前缀，说写下的调用和操作数（`x > 3 has operands of two types: term and num`、`(size main) gives num?, where a num is needed: write (else D (size main))`）：检查把操作数当作值参数的实参在调用处查，函数体里的参数照操作数写下的样子命名。
 - 它不是函数值：单独写的名字（要参数或要上一步输出的宏）不能传给函数类型的参数，不能存进函数变量，也不能打印（`h is @inline, a macro ...`）。写在函数类型位置里的调用 `(h ...)`、含它的管线 `(h | id)` 是在那里展开，可以写：`(best 1 p (cand 1 "first" rebuild_main))`。不带参数、只给出一个值的宏（`region_lims`）就是那个值。
 - 读到时就展开：之后重新定义它，已经读好的地方不变（没有晚绑定，第 6 节）；它不能调用自己（直接或经过别的 `@inline`）。
@@ -110,7 +110,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME g) g 
 - 函数体以最后一个参数单独开头时（没写类型或写的不是函数类型，同第 2 节），调用少写它时它是调用处上一步的输出，写出时是写出的值；以值、表达式或别的调用开头时，最后一个参数和别的参数一样，不管类型。所以 `list` 里的 `main` 写成 `(def @inline (main l) l | (list.index 0))`：`(main r)` 是 `r` 的第一个元素，单独写在要元素的地方是上一步输出的第一个元素，照写下的样子打印（`(main r)`、`main`）；展开后的那一步给出函数体给出的类型。
 - 给出数、文本、元组或函数值的函数也可以带 `@inline`：函数体在调用处的运行里求值，给出那个值（`(def @inline (sq n:num) n * n)`、`(def @inline (mk n) (n + 1, n))`）。
 
-要让赋值影响后面的步骤、共用局部变量，用 `@inline`；要隔离，用不带属性的 `def`。
+要让全局变量的赋值影响调用处后面的步骤，用 `@inline`；要隔离，用不带属性的 `def`。局部变量两种都不和调用处共用。
 
 ## 5. 返回类型
 
