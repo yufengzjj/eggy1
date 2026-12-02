@@ -173,7 +173,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 (parse num_type "x + y") | (union id (parse num_type "x")) | size         # [3, 1]
 ```
 
-要 `num` 的地方（运算符的操作数、`num` 参数、`a->num` 的条件）给一个列表是错误（不在接点上，不 map）；那个列表是一个调用对每个元素运行给出的时，提示写出元素：`(parse num_type "x") | (union id (parse num_type "y")) | (if (size > 1) rewrite id)` 报 `size takes t:term and gives num; here it gets a list: write the element, as in (size main) or (size (list.index i r))`。
+要 `num` 的地方（运算符的操作数、`num` 参数、`a->num` 的条件）给一个列表是错误（不在接点上，不 map）；那个列表是一个调用对每个元素运行给出的时，提示写出元素：`(parse num_type "x") | (union id (parse num_type "y")) | (if (size > 1) rewrite id)` 报 `size takes t:term and gives num; here it gets a list: write (size X), X one element of it`。
 
 没有隐式的"取第一个元素"：要第一个元素写 `main`（或 `(list.index i r)`），它给出 `X?`。
 

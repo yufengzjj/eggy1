@@ -7,7 +7,7 @@
   - `!= > <= >=` 是 `@inline` 定义：`a != b` 即 `!(a == b)`，`a > b` 即 `b < a`，`a <= b` 即 `!(b < a)`，`a >= b` 即 `!(a < b)`；操作数仍按写下的先后求值，照写下的样子打印，报错说写下的调用；
   - `!`、`&&`、`||` 是 `num` 上的普通 `extern`：`(! a:num) num`、`(&& a:num b:a->num...) num`、`(|| a:num b:a->num...) num`（条件是数）。
 
-  操作数的读法照参数的类型（《[函数定义](functions.md)》 第 2 节）：值参数的实参在调用处求一次值；`&&`、`||` 后面的操作数是函数参数，读所在这一步的值（《[求值](evaluation.md)》 第 5 节）。所以表达式里单独写的没写类型的参数是值参数，类型由检查给，只用比较、算术的参数的签名带约束（`(def (lt m n) m < n)` 是 `(lt m:a n:a) num where a: ord`，`(def (add m n) m + n)` 是 `(add m:a n:a) a where a: arith`），字面量定下类型（`(def (f n) n + 1)` 是 `(f n:num) num`），读的时候不定类型。运算符表达式给出它的函数的结果（`inf` 是模块 `num` 的没有参数的函数，给出最大的数，算作 +∞）。操作数里没写最后一个参数的调用读什么（上一步的输出、每个元素、`retry` 里 `a` 的结果），见《[求值](evaluation.md)》 第 5 节。
+  操作数的读法照参数的类型（《[函数定义](functions.md)》 第 2 节）：值参数的实参在调用处求一次值；`&&`、`||` 后面的操作数是函数参数，读所在这一步的值（《[求值](evaluation.md)》 第 5 节），它的参数类型 `a` 就是这一步的值的类型。所以表达式里单独写的没写类型的参数是值参数，类型由检查给，只用比较、算术的参数的签名带约束（`(def (lt m n) m < n)` 是 `(lt m:a n:a) num where a: ord`，`(def (add m n) m + n)` 是 `(add m:a n:a) a where a: arith`），字面量定下类型（`(def (f n) n + 1)` 是 `(f n:num) num`），读的时候不定类型。运算符表达式给出它的函数的结果（`inf` 是模块 `num` 的没有参数的函数，给出最大的数，算作 +∞）。操作数里没写最后一个参数的调用读什么（上一步的输出、每个元素、`retry` 里 `a` 的结果），见《[求值](evaluation.md)》 第 5 节。
 - 运算符表达式写在哪里都是一个值：一步（给出它的值）、值参数的实参、函数类型的位置（读那个函数被给的值的一步，《[求值](evaluation.md)》 第 5 节）、赋值的右边。读法只看位置的类型是不是函数类型，不看要的是不是数（《[函数定义](functions.md)》 第 2 节）。
 - 值参数（`repeat`、`repeat_smaller` 的次数、`best` 的个数）在调用时、函数运行之前求值（《[函数定义](functions.md)》 第 2.1 节）。
 - 作条件用时，非 0 为真（`inf` 为真）。
@@ -25,7 +25,7 @@
 | `!a` | `a` 为 0 时得 1，否则得 0 |
 | `a && b`、`a \|\| b` | 得 1 或 0；从左到右，结果确定后不再求后面的操作数 |
 
-上面 `+ - * /` 的规则是 `num` 的 `arith` 的实现；`! && ||` 只收 `num`。这些函数声明、定义在模块 `num`（`--show-builtins` 的 `# --- module num` 一节）。操作数是值参数，不 map：`[num]` 没有 `ord`、`arith`，给它报错，操作数是 map 出列表的调用时提示写出元素（`size takes t:term and gives num; here it gets a list: write the element, ...`，《[求值](evaluation.md)》 第 3 节）；两个操作数的类型不同报 `1 + "x" has operands of two types: num and text`。
+上面 `+ - * /` 的规则是 `num` 的 `arith` 的实现；`! && ||` 只收 `num`。这些函数声明、定义在模块 `num`（`--show-builtins` 的 `# --- module num` 一节）。操作数是值参数，不 map：`[num]` 没有 `ord`、`arith`，给它报错，操作数是 map 出列表的调用时提示写出元素（`size takes t:term and gives num; here it gets a list: write (size X), X one element of it`，《[求值](evaluation.md)》 第 3 节）；两个操作数的类型不同报 `1 + "x" has operands of two types: num and text`。
 
 ## 3. 数值函数
 
