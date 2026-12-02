@@ -50,7 +50,7 @@ mba.trace = 1           # 只在 --trace 时
 
 这些定义写全名（程序在模块 `program` 里，不带模块写会定义 `program` 自己的变量），照第 1.1 节在 `mba.pipe` 里的定义的位置替换它们，所以 `mba.pipe` 里排在后面、读它们的定义（`semi_leaves = max_leaves`）读到的是命令行给的值。
 
-`eggy1` 打印程序给出的文本。一次运行里因时限跳过了几步是运行的结果，不是语言里能读的值：`lang::run`、`lang::execute` 的返回值里带着它（`skipped`）；算不算截断由调用方定：`eggy1` 有跳过时在 stderr 写 `time limit reached: ...`，bench 据此记 `cut`。bench 的子进程、测试写同样的程序；`fuzz --prepass` 写 `(parse num_type "EXPR") | (prepass prepass_steps)`。
+`eggy1` 打印程序给出的文本。一次运行里因时限跳过了几步由宿主计数（`builtin_passes::skips`），不是语言里能读的值；算不算截断由调用方定：`eggy1` 有跳过时在 stderr 写 `time limit reached: ...`，bench 据此记 `cut`。bench 的子进程、测试写同样的程序；`fuzz --prepass` 写 `(parse num_type "EXPR") | (prepass prepass_steps)`。
 
 `--show-passes` 先打印注释行 `# The program:`，再把上面的程序（`EXPR` 照写）每项写成一行注释（`# (import "mba")`、`# mba.num_type = "i64"`……，去掉 `# ` 就能当程序读），再打印 `--passes` 写法的全部设置（从 `--passes` 的项开始），所以它的输出可以原样传给 `--passes`。`--show-builtins` 按模块分节（`# --- module opt`、`# --- module list` ……`# --- module mba`），节里按源里的顺序列出内置函数的说明和用全名写的声明（`(extern (list.index i:num l:[a]) a?)`，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节），`tuple` 一节列出形式 `(tuple.index i t)`，每节最后是这个模块的 `def` 的签名；程序（`--passes`）定义的 `def` 最后一节。
 
