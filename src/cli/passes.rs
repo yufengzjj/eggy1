@@ -221,9 +221,9 @@ impl Passes {
         }
         let (source, schedule) = translate(spec)?;
         let mut prog = Program::new();
-        prog.read("(import \"mba\")")?;
-        prog.read(&source)?;
-        let (compiled, warnings) = prog.finish()?;
+        prog.read("(import \"mba\")").map_err(|e| e.to_string())?;
+        prog.read(&source).map_err(|e| e.to_string())?;
+        let (compiled, warnings) = prog.finish().map_err(|e| e.to_string())?;
         let mut p = Passes::new(compiled);
         schedule.into_iter().for_each(|edit| edit(&mut p.schedule));
         Ok((p, warnings))

@@ -68,7 +68,7 @@ impl Passes {
     }
 
     /// Runs the program, its egglog rounds with its schedule (`lang::execute`).
-    pub fn execute(&self, options: &crate::lang::Options) -> Result<Ran, String> {
+    pub fn execute(&self, options: &crate::lang::Options) -> Result<Ran, crate::lang::Error> {
         crate::schedule::with(&self.schedule, || crate::lang::execute(&self.compiled, options))
     }
 
@@ -288,7 +288,8 @@ mod tests {
             assert!(include_str!("mba.pipe").contains(&format!("(assert ({name} <= {cap}) \"{msg}\")")), "{name}");
             assert_eq!(prepass(&format!("{name}={cap}")), None, "{name}");
             for bad in [(cap + 1).to_string(), "inf".into()] {
-                assert_eq!(prepass(&format!("{name}={bad}")).as_deref(), Some(msg.as_str()), "{name}={bad}");
+                let e = prepass(&format!("{name}={bad}"));
+                assert_eq!(e.as_ref().map(|e| e.message()), Some(msg.as_str()), "{name}={bad}");
             }
         }
     }

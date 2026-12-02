@@ -47,7 +47,7 @@ fn run_child(path: &Path, section: usize) {
     }
     let (compiled, warnings) = match read {
         Ok(r) => r,
-        Err(e) => return tagged("error", &e),
+        Err(e) => return tagged("error", e.message()),
     };
     warnings.iter().for_each(|w| tagged("warning", w));
     match lang::execute(&compiled, &lang::Options::default()) {
@@ -56,7 +56,7 @@ fn run_child(path: &Path, section: usize) {
                 tagged("value", &shown(&v, compiled.value_ty.get().as_ref()));
             }
         }
-        Err(e) => tagged("error", &e),
+        Err(e) => tagged("error", e.message()),
     }
 }
 

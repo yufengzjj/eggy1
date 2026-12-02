@@ -112,7 +112,8 @@ pub(crate) fn implementation(sig: &Sig) -> Option<Impl> {
 }
 
 fn value(source: &str) -> Result<String, String> {
-    let v = run(&format!("(import \"table\")\n{source}"), &Options::default())?.value;
+    let ran = run(&format!("(import \"table\")\n{source}"), &Options::default());
+    let v = ran.map_err(|e| e.to_string())?.value;
     Ok(v.map_or_else(|| "nothing".into(), |v| shown(&v)))
 }
 

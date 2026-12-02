@@ -77,13 +77,13 @@ pub fn parse(cli: &Cli, statement: Option<&str>) -> Result<(Passes, Vec<String>,
     let (spec, schedule) = passes::translate(&cli.passes)?;
     let preamble = preamble(cli);
     let mut prog = Program::new();
-    prog.read(&preamble)?;
+    prog.read(&preamble).map_err(|e| e.to_string())?;
     prog.passes.shown_from = prog.passes.program.len();
-    prog.read(&spec)?;
+    prog.read(&spec).map_err(|e| e.to_string())?;
     if let Some(s) = statement {
-        prog.read(s)?;
+        prog.read(s).map_err(|e| e.to_string())?;
     }
-    let (compiled, warnings) = prog.finish()?;
+    let (compiled, warnings) = prog.finish().map_err(|e| e.to_string())?;
     let mut passes = Passes::new(compiled);
     schedule.into_iter().for_each(|edit| edit(&mut passes.schedule));
     Ok((passes, warnings, [preamble, spec, statement.unwrap_or("").to_string()].concat()))

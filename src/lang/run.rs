@@ -6,6 +6,7 @@ use super::eval::{Env, Lex, StepKind, Value, apply_arg, clear_failed, failed, sc
 use super::host;
 use super::program::Compiled;
 use super::elab::parse_assign;
+use super::error::Error;
 use super::source::Program;
 use super::vars::parsing;
 
@@ -93,7 +94,7 @@ impl Default for Options<'_> {
 }
 
 /// Reads, checks and runs the program `source`.
-pub fn run(source: &str, options: &Options) -> Result<Outcome, String> {
+pub fn run(source: &str, options: &Options) -> Result<Outcome, Error> {
     let mut prog = Program::new();
     prog.read(source)?;
     let (passes, warnings) = prog.finish()?;
@@ -102,27 +103,35 @@ pub fn run(source: &str, options: &Options) -> Result<Outcome, String> {
 }
 
 /// Runs the program `p` read before (`run`).
-pub fn execute(p: &Compiled, options: &Options) -> Result<Ran, String> {
+pub fn execute(p: &Compiled, options: &Options) -> Result<Ran, Error> {
     execute_then(p, options, || ()).map(|(v, ())| v)
 }
 
 /// `execute`, then `f` in the program's outermost scope, where its global variables still
 /// have the values it gave them.
-pub fn execute_then<R>(p: &Compiled, options: &Options, f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
+pub fn execute_then<R>(
+    p: &Compiled,
+    options: &Options,
+    f: impl FnOnce() -> R,
+) -> Result<(Ran, R), Error> {
     parsing(&mut p.globals.clone(), || super::eval::with_max_depth(options.max_depth, || run_program(p, options.globals, f)))
 }
 
 /// `execute_then` with the names of `p` the ones the parse under way defines, as the program
 /// writes them.
-fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R) -> Result<(Ran, R), String> {
+fn run_program<R>(
+    p: &Compiled,
+    globals: &[(&str, &str)],
+    f: impl FnOnce() -> R,
+) -> Result<(Ran, R), Error> {
     host::start();
     clear_failed();
     super::eval::keeping(p, || scoped(|| {
         let lex = Lex::new(None);
         let mut set = Value::Nothing;
         for (name, val) in globals {
-            let assign = parse_assign(name, val)?;
-            set = apply_arg(&assign, set, &top_env(p, &lex)).map_err(|e| e.to_string())?;
+            let assign = parse_assign(name, val).map_err(Error::new)?;
+            set = apply_arg(&assign, set, &top_env(p, &lex))?;
         }
         let env = top_env(p, &lex);
         // The value the last step gave or passed on: none until a step gives one.
@@ -135,16 +144,16 @@ fn run_program<R>(p: &Compiled, globals: &[(&str, &str)], f: impl FnOnce() -> R)
                 }
                 _ => {
                     let had = value.is_some();
-                    let v = step(&t.pipe, value.take().unwrap_or(Value::Nothing), &env).map_err(|e| e.to_string())?;
+                    let v = step(&t.pipe, value.take().unwrap_or(Value::Nothing), &env)?;
                     value = (had || step_kind(&t.pipe) != StepKind::Nothing).then_some(v);
                 }
             }
             if let Some(e) = failed() {
-                return Err(e.to_string());
+                return Err(e);
             }
         }
         let written = match (&value, env.call_dicts(&super::ast::Args::with_cell(Vec::new(), p.shows))) {
-            (Some(v), Some(ds)) => Some(ds[0].show(&env, v).map_err(|e| e.to_string())?),
+            (Some(v), Some(ds)) => Some(ds[0].show(&env, v)?),
             (Some(v), None) => Some(super::builtins::shown(v)),
             (None, _) => None,
         };
@@ -160,7 +169,7 @@ pub(crate) fn within<R>(p: &Compiled, f: impl FnOnce() -> R) -> R {
 
 /// The value the program `source` gives.
 #[cfg(test)]
-pub(crate) fn value(source: &str) -> Result<Option<Value>, String> {
+pub(crate) fn value(source: &str) -> Result<Option<Value>, Error> {
     run(source, &Options::default()).map(|o| o.value)
 }
 

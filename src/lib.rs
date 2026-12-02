@@ -1027,7 +1027,7 @@ pub fn simplify(expr: &str, cli: &Cli) -> Result<String, String> {
 /// (`--passes time_limit=MS`).
 pub fn simplify_cut(expr: &str, cli: &Cli) -> Result<(String, bool), String> {
     let (passes, _, _) = cli::parse(cli, Some(&cli::statement(expr)))?;
-    match passes.execute(&lang::Options::default())? {
+    match passes.execute(&lang::Options::default()).map_err(|e| e.to_string())? {
         lang::Ran { value: Some(lang::Value::Str(t)), .. } => Ok((t.to_string(), builtin_passes::skips() > 0)),
         _ => Err("the program gave no text".into()),
     }
@@ -1107,6 +1107,6 @@ impl Default for Cli {
 
 impl From<Error> for lang::Error {
     fn from(e: Error) -> lang::Error {
-        lang::Error(e.to_string())
+        lang::Error::new(e.to_string())
     }
 }

@@ -296,7 +296,7 @@ fn assert(_: &Args, vs: &[Value], set: Value, _: &Env) -> Steps {
     if word_of(&vs[0]) != 0 {
         return Ok(set);
     }
-    Err(Error(match vs.get(1) {
+    Err(Error::new(match vs.get(1) {
         Some(Value::Str(m)) => m.to_string(),
         _ => match &set {
             Value::Str(t) => t.to_string(),

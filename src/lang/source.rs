@@ -8,6 +8,7 @@ use super::host::{self, FastMap};
 use super::program::Compiled;
 use super::lexer::{NO_EXTERN, NO_FOREIGN, Tok, code_part, depth_of, lex};
 use super::elab::{TopNames, parse_assign_on, parse_statement};
+use super::error::Error;
 use super::types::Ty;
 use super::run::{Gives, Top};
 use super::names::{CORE, PROGRAM, full, split};
@@ -49,14 +50,14 @@ impl Program {
     }
 
     /// A program read from the file `path`, in the module its name without `.pipe` names.
-    pub fn of_file(path: &std::path::Path) -> Result<Program, String> {
-        Ok(Program::named(&module_of(path)?))
+    pub fn of_file(path: &std::path::Path) -> Result<Program, Error> {
+        Ok(Program::named(&module_of(path).map_err(Error::new)?))
     }
 
     /// The top-level items of `text` added in order; it imports files relative to the current
     /// directory.
-    pub fn read(&mut self, text: &str) -> Result<(), String> {
-        self.parsing(|p, defs, state| p.apply_source(text, defs, state, false))
+    pub fn read(&mut self, text: &str) -> Result<(), Error> {
+        self.parsing(|p, defs, state| p.apply_source(text, defs, state, false)).map_err(Error::new)
     }
 
     /// `(import "name")` of a source the host registers.
@@ -80,12 +81,12 @@ impl Program {
     /// The program checked (`Compiled::check`), and warnings about parts of it that do
     /// nothing: a `def` defined after the program's libraries and never used, and
     /// what `Compiled::warnings` finds.
-    pub fn finish(self) -> Result<(Compiled, Vec<String>), String> {
+    pub fn finish(self) -> Result<(Compiled, Vec<String>), Error> {
         let Program { mut passes, state: lets, .. } = self;
         passes.shows = Default::default();
         passes.value_ty = Default::default();
         let uses = parsing(&mut passes.globals.clone(), || passes.uses());
-        parsing(&mut passes.globals.clone(), || passes.check_uses(&uses))?;
+        parsing(&mut passes.globals.clone(), || passes.check_uses(&uses)).map_err(Error::new)?;
         let unused = lets.defined.iter().filter(|(head, _)| !lets.used.iter().any(|n| head.split(' ').next().is_some_and(|h| h == n || h == split(n).1)));
         let mut notes: Vec<String> = unused
             .map(|(n, k)| match k {

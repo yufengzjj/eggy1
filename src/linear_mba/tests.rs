@@ -493,6 +493,6 @@ fn prepass_u8(egg: &str) -> String {
     let code = format!("(import \"mba\")\nmba.num_type = \"u8\"\n(parse num_type {}) | (prepass prepass_steps)", crate::lang::lexer::quoted(egg));
     match crate::lang::run::value(&code) {
         Ok(Some(crate::lang::Value::Seq(g))) => crate::cand::Cand::from_ref(&g[0]).term().to_string(),
-        r => panic!("{code}: {}", r.err().unwrap_or_default()),
+        r => panic!("{code}: {}", r.err().map(|e| e.to_string()).unwrap_or_default()),
     }
 }

@@ -345,7 +345,10 @@ impl Cases {
             Some(a) => env.list_of(a, last.get()),
             None => last.value(),
         };
-        let Value::Sum(t, carried) = &x else { return Err(super::error::Error("internal error: case takes apart a value of no sum".into())) };
+        let Value::Sum(t, carried) = &x else {
+            let msg = "internal error: case takes apart a value of no sum";
+            return Err(super::error::Error::new(msg));
+        };
         let i = self.branches.iter().position(|b| b.tag == Some(*t)).or_else(|| self.branches.iter().position(|b| b.tag.is_none())).expect("a branch for each tag");
         match self.branches[i].form {
             Form::Carried => step(&args[i], carried.as_deref().cloned().expect("a tag that carries a value"), env),

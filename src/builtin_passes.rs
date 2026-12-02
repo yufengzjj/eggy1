@@ -878,11 +878,18 @@ fn settle(_: &Args, _: &[Value], set: Value, _: &Env) -> Steps {
 /// The term `s` stands for, of the numeric type named `ty`: an egglog term as written, or an
 /// infix expression read in egglog form.
 fn parse_text(ty: &str, s: &str) -> Steps {
-    let Some(ty) = TermType::named(ty) else { return Err(crate::lang::Error(format!("parse: no numeric type {ty}; the types are {}", TermType::NAMES.join(" ")))) };
+    let bad = |m: String| crate::lang::Error::new(format!("parse: {m}"));
+    let Some(ty) = TermType::named(ty) else {
+        let names = TermType::NAMES.join(" ");
+        return Err(bad(format!("no numeric type {ty}; the types are {names}")));
+    };
     let s = s.trim();
     let egg = match crate::expr_convert::is_egglog(s) {
-        true => crate::eval::check(s).map(|_| s.to_string()).map_err(|e| crate::lang::Error(format!("parse: {s:?}: {e}")))?,
-        false => crate::expr_convert::parse_infix(s).map_err(|e| crate::lang::Error(format!("parse: {s:?}: {e}")))?,
+        true => {
+            crate::eval::check(s).map_err(|e| bad(format!("{s:?}: {e}")))?;
+            s.to_string()
+        }
+        false => crate::expr_convert::parse_infix(s).map_err(|e| bad(format!("{s:?}: {e}")))?,
     };
     Ok(Cand::new(&egg, "input", ty))
 }
@@ -890,7 +897,11 @@ fn parse_text(ty: &str, s: &str) -> Steps {
 fn egglog(label: &str, iter_limit: u64, match_limit: u64, ban_length: u64, trace: bool, set: &[Value]) -> Result<Vec<Value>, crate::lang::Error> {
     let Some(main) = set.first().map(Cand::from_ref) else { return Ok(Vec::new()) };
     let name = format!("egglog/{label}");
-    let Some(ty) = main.ty.name() else { return Err(crate::lang::Error(format!("{name}: no egglog program for terms of {} bits", main.ty.bits))) };
+    let Some(ty) = main.ty.name() else {
+        let bits = main.ty.bits;
+        let msg = format!("{name}: no egglog program for terms of {bits} bits");
+        return Err(crate::lang::Error::new(msg));
+    };
     if past_deadline(LAST_ROUND.with(|r| r.get())) {
         return Ok(set.to_vec());
     }

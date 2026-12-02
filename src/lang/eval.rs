@@ -229,7 +229,12 @@ pub(crate) fn fed(feed: Feed, v: Last, mut f: impl FnMut(Last) -> Steps) -> Step
             match v {
                 Last::Own(Value::Seq(l)) => l.into_iter().try_for_each(|x| each(Last::Own(x)))?,
                 Last::Ref(Value::Seq(l)) => l.iter().try_for_each(|x| each(Last::Ref(x)))?,
-                v => return Err(Error(format!("internal error: {} is mapped, which the check should have made a list", kind_of(v.get())))),
+                v => {
+                    let k = kind_of(v.get());
+                    let msg = format!("internal error: {k} is mapped, which \
+                        the check should have made a list");
+                    return Err(Error::new(msg));
+                }
             }
             Ok(Value::Seq(out))
         }
@@ -435,7 +440,12 @@ impl<'a> Env<'a> {
             Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_previous => partial_closure(a, &self.lex.borrow()),
             p if super::elab::gives_fn(p).is_some() => match self.tuple_value(p, &Value::Nothing)? {
                 Value::Fn(c) => c,
-                v => return Err(Error(format!("internal error: {} gives {}, no function value, which the check should have reported", super::ast::show(p), kind_of(&v)))),
+                v => {
+                    let (p, k) = (super::ast::show(p), kind_of(&v));
+                    let msg = format!("internal error: {p} gives {k}, no function value, which \
+                        the check should have reported");
+                    return Err(Error::new(msg));
+                }
             },
             p => capture(&std::sync::Arc::new(p.clone()), &self.lex.borrow()),
         })
@@ -591,7 +601,8 @@ impl<'a> Env<'a> {
         let feed = args.cell.feed();
         let (own, lex) = read_here(self, &d.sig.params, &args[..k], args, v)?;
         // An `@inline` body has its arguments in place, so it is made again with those read here.
-        let remade = (d.inline && lex.is_some()).then(|| c.with_args(&own).map(std::sync::Arc::new)).transpose().map_err(Error)?;
+        let remade = (d.inline && lex.is_some()).then(|| c.with_args(&own));
+        let remade = remade.transpose().map_err(Error::new)?.map(std::sync::Arc::new);
         let c = remade.as_ref().unwrap_or(c);
         self.within_given(lex, || fed(feed, Last::Own(last), |x| self.def_whole(c, &own, x.value())))
     }
@@ -624,7 +635,8 @@ impl<'a> Env<'a> {
                 all.cell.set_dicts(ds.srcs.clone());
             }
             // An `@inline` body has its arguments in place, so it is made again with the last one.
-            let remade = c.def.inline.then(|| c.with_args(&all).map(std::sync::Arc::new)).transpose().map_err(Error)?;
+            let remade = c.def.inline.then(|| c.with_args(&all).map(std::sync::Arc::new));
+            let remade = remade.transpose().map_err(Error::new)?;
             let c = remade.as_ref().unwrap_or(c);
             let run = || self.def_whole(c, &all, Value::Nothing);
             return match given {
@@ -766,7 +778,11 @@ impl<'a> Env<'a> {
     pub(crate) fn tuple(&self, p: &Pipe, set: &Value) -> Result<Rc<[Value]>, Error> {
         match self.tuple_value(p, set)? {
             Value::Tuple(vs) => Ok(vs),
-            v => Err(Error(format!("internal error: {} gives {}, no tuple, which the check should have reported", super::ast::show(p), kind_of(&v)))),
+            v => {
+                let (p, k) = (super::ast::show(p), kind_of(&v));
+                Err(Error::new(format!("internal error: {p} gives {k}, no tuple, which the check \
+                    should have reported")))
+            }
         }
     }
 
@@ -828,7 +844,9 @@ impl<'a> Env<'a> {
 
 /// The error where the expression `e` gives a value that is no word, which the check rules out.
 fn no_word(e: &Pipe, v: &Value) -> Error {
-    Error(format!("internal error: {} gives {}, no word, which the check should have reported", super::ast::show_expr(e, 1), kind_of(v)))
+    let (e, k) = (super::ast::show_expr(e, 1), kind_of(v));
+    Error::new(format!("internal error: {e} gives {k}, no word, which the check should have \
+        reported"))
 }
 
 /// `set` without repeats, the first of each kept (`list.distinct`).
@@ -855,7 +873,8 @@ thread_local! {
 
 /// The error of a read of the local `n` before it is bound, which the check rules out.
 fn unbound(n: &str) -> Error {
-    Error(format!("internal error: {n} is read before it is bound, which the check should have reported"))
+    Error::new(format!("internal error: {n} is read before it is bound, which the check should \
+        have reported"))
 }
 
 /// Records `e` as the run's error: every later step and `run` give it.
@@ -867,7 +886,7 @@ pub(crate) fn fail(e: &Error) {
 
 /// The error recorded by `fail` in the run under way.
 pub(crate) fn failed() -> Option<Error> {
-    FAILED.with(|f| f.borrow().clone()).map(Error)
+    FAILED.with(|f| f.borrow().clone()).map(Error::new)
 }
 
 /// Forgets the error `fail` recorded, for a program that starts.
@@ -915,7 +934,8 @@ pub(crate) fn deeper<R>(name: impl FnOnce() -> String, f: impl FnOnce() -> Resul
     let max = MAX_DEPTH.with(Cell::get);
     if DEPTH.with(|d| d.replace(d.get() + 1)) >= max {
         DEPTH.with(|d| d.set(d.get() - 1));
-        return Err(Error(format!("recursion deeper than {max} calls in {}, the run's limit", name())));
+        let msg = format!("recursion deeper than {max} calls in {}, the run's limit", name());
+        return Err(Error::new(msg));
     }
     let _up = Up;
     stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, f)
@@ -993,7 +1013,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
         Pipe::Apply(a) => env.apply_step(a, v),
         Pipe::Choice(c) => match c.pick().map(|k| c.reading(k)) {
             Some(Ok(q)) => step(q, v, env),
-            _ => Err(Error("internal error: a reading the check did not pick".into())),
+            _ => Err(Error::new("internal error: a reading the check did not pick")),
         },
         Pipe::Tuple(_) => env.tuple_value(p, &v),
         Pipe::Unpack(slots, e) => {

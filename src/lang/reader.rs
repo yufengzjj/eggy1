@@ -865,7 +865,7 @@ mod tests {
         let mut prog = Program::new();
         let read = match what {
             "src/mba.pipe" => prog.read_registered("mba"),
-            _ => prog.read(text),
+            _ => prog.read(text).map_err(|e| e.to_string()),
         };
         if read.is_err() {
             return false;
