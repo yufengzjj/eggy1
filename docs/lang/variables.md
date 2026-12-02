@@ -44,7 +44,7 @@ use_poly_mba = use_poly_mba && (else 0 (mul main)) > 0        # 按上一步输�
 
 **一个变量只有一种类型**，运行前就定下：再绑定时右边要给出同一类型的值，否则报 `n holds num?, so it cannot be bound to [term]: rewrite gives [term]`（`t = empty | ... | t = id` 可以：`[a]` 和 `[term]` 是同一类型）。前一个绑定的类型在再绑定处还不知道时，它由前一个绑定和别的用法定下（和先后无关），再绑定照样要给出这个类型，报的也是这条（`(def (f g) g | r = id | r = (size g) | r)` 报 `r holds term, so it cannot be bound to num: (size g) gives num`）；值变量和函数变量之间也不能互换（`f is a function variable, so it cannot hold the value 3 gives`）。不能和全局变量、函数、`def` 名或参数同名，所以遮不住全局变量。
 
-**读值变量**：单独写成一个名字时就是它的值，写在哪里都一样，不读上一步的输出：写在步骤位置时给出它的值（管线从它开始，`... | ns` 丢掉前一步的值，《[求值](evaluation.md)》 第 2 节），写在表达式里、要数或文本的参数里、列表参数的位置（`(main R)`、`(list.index I R)`、`(label R)`）也是这个值；它的类型对不上那个位置时报类型错误（`ns holds [num], not a num`、`main takes l:[a] ...`）。右边在执行到这一步时求一次值（`main | n = (else 0 size) | rewrite | (if (n > (else 0 (size main))) ...)` 比的是 `rewrite` 前后的大小）。
+**读值变量**：单独写成一个名字时就是它的值，写在哪里都一样，不读上一步的输出：写在步骤位置时给出它的值（管线从它开始，`... | ns` 丢掉前一步的值，《[求值](evaluation.md)》 第 2 节），写在表达式里、任何值参数的位置（`(main R)`、`(list.index I R)`、`(label R)`、`(size T)`）也是这个值；它的类型对不上那个位置时报类型错误（`ns holds [num], not a num`、`main takes l:[a] ...`）。右边在执行到这一步时求一次值（`main | n = (else 0 size) | rewrite | (if (n > (else 0 (size main))) ...)` 比的是 `rewrite` 前后的大小）。
 
 ```
 t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (else inf (size (main t)))))   # rewrite 的结果比 t 小才留下

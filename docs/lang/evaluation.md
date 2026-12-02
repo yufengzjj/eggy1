@@ -153,7 +153,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 
 `X?` 是模块 `opt` 带 `@postfix` 的别名 `(opt X)`，它的值是和类型 `<none | some: X>` 的值（《[列表、元素和管线](pipeline.md)》 第 1.1 节）。接点声明挂在结构上，结构相同的别的别名也一样，不看名字。拆开、包上、转换都由检查在运行前记下（`ast::Feed`，每种做法是上面一条用在列表或 `X?` 上的样子），核心直接拆、造这些值，不调用函数，运行时不按值决定。
 
-`G` 的外层还不知道时（一个还没定下的参数、变量的类型），等后面的用法定下它；函数体或顶层查完还在等的接点，把所等的类型当成函数在那里要的类型，再按上面定。两个接点把同一个类型当成不同的类型是错误：`parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE`。每个接点的做法在运行前定下，和写的先后无关，运行时不按值查类型。
+`G` 的外层还不知道时（一个还没定下的参数、变量的类型），等后面的用法定下它；函数体或顶层查完还在等的接点，把所等的类型当成函数在那里要的类型，再按上面定。两个接点把同一个类型当成不同的类型是错误：`parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE`。这条只在其中一种类型能让所有这些接点都定下时报（写出类型就解决）；哪一种都不行时是用法冲突，报第一种类型下接不上的那个接点的错误：`(def (f p g) g | (filter p) | (best 1 p))` 报 `best takes p:[term]->[term]...; p gives num`，`(def (f r) r | (tag r trace id))` 报 `tag takes n:text; parameter r is [term]`。每个接点的做法在运行前定下，和写的先后无关，运行时不按值查类型。
 
 ```
 (parse num_type "x + 0") | (union id (parse num_type "x") (parse num_type "y * 1")) | drop_identities              # [x, x, y]
