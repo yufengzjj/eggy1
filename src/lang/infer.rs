@@ -4,7 +4,7 @@
 //! at each call, and the generalization of a `def`'s inferred types. Elaboration records the
 //! uses of a parameter whose position fixes a type (`ParamUse`), which the check starts from.
 
-use super::ast::{Cell, Feed};
+use super::ast::{Cell, Each, Feed, Hand, Parts, Split};
 
 use super::elab::Elab;
 use super::junctions::{Ctor, outer, unwrapped};
@@ -155,18 +155,8 @@ pub(crate) enum Fault {
     Feed(Feed),
 }
 
-/// The feeds a place takes, as a mask of `Feed` bits.
-pub(crate) const ALL: u16 = u16::MAX;
-
-pub(crate) const fn only(fs: &[Feed]) -> u16 {
-    let mut m = 0;
-    let mut i = 0;
-    while i < fs.len() {
-        m |= 1 << fs[i] as u16;
-        i += 1;
-    }
-    m
-}
+/// The feeds a place takes, by their parts.
+pub(crate) type Allow = fn(Parts) -> bool;
 
 /// The message of a junction that is an error, made where it is decided from the value and
 /// the parameter; `None` where its failure is no error.
@@ -240,7 +230,7 @@ struct Junction<'a> {
     r: Ty,
     gives: Ty,
     at: At,
-    allow: u16,
+    allow: Allow,
     reads: Option<Ty>,
     /// The variables it waits on (`Infer::unknowns`).
     on: [u32; 2],
@@ -484,10 +474,10 @@ impl<'a> Infer<'a> {
             (_, Some((m, e)), Some((n, x))) if m.converts(n) => {
                 let e = self.top(e).clone();
                 match outer(&e) {
-                    _ if !input => self.with(conv_feed(m, n), &e, x, r.clone()),
+                    _ if !input => self.with(Feed::SumToSeq, &e, x, r.clone()),
                     _ if matches!(e, Ty::Var(_)) => Outcome::Wait,
                     Some((k, _)) if k == n => self.bind_of(m, &e, p, r),
-                    _ => self.with(conv_feed(m, n), &e, x, r.clone()),
+                    _ => self.with(Feed::SumToSeq, &e, x, r.clone()),
                 }
             }
             (_, Some((m, _)), Some((n, x))) if matches!(x, Ty::Var(_)) || outer(x).is_some_and(|(k, _)| k == m) => self.pure(n, g, x, r),
@@ -508,21 +498,21 @@ impl<'a> Infer<'a> {
     /// result one of `m` itself, a constructor `m` converts to (the value converted first), one
     /// that converts to `m` (each result converted), else each result made the pure of `m`.
     fn bind_of(&mut self, m: Ctor, e: &Ty, p: &Ty, r: &Ty) -> Outcome {
-        let (f, t) = match outer(r) {
-            Some((k, _)) if k == m => (bind_feed(m), r.clone()),
-            Some((k, _)) if m.converts(k) => (conv_bind_feed(m, k), r.clone()),
-            Some((k, s)) if k.converts(m) => (bind_conv_feed(m, k), m.make(s.clone())),
-            _ => (map_feed(m), m.make(r.clone())),
+        let (split, each, t) = match outer(r) {
+            Some((k, _)) if k == m => (split(m), Each::Kept, r.clone()),
+            Some((k, _)) if m.converts(k) => (Split::SumToSeq, Each::Kept, r.clone()),
+            Some((k, s)) if k.converts(m) => (split(m), Each::Conv, m.make(s.clone())),
+            _ => (split(m), Each::Pure, m.make(r.clone())),
         };
-        self.with(f, e, p, t)
+        self.with(Feed::with(Parts { split, each, hand: Hand::AsIs, pure: false }), e, p, t)
     }
 
     /// The pure of `n`: the value `g` made one of `n` where it fits `x`, what `n` holds.
     fn pure(&mut self, n: Ctor, g: &Ty, x: &Ty, r: &Ty) -> Outcome {
         match n {
-            Ctor::Seq => self.with(Feed::Single, g, x, r.clone()),
+            Ctor::Seq => self.with(Feed::ToSeq, g, x, r.clone()),
             Ctor::Sum(_) => match self.attempt(|cx| cx.unify(g, x)) {
-                true => Outcome::Fed(Feed::Pure, r.clone()),
+                true => Outcome::Fed(Feed::WholePure, r.clone()),
                 false => Outcome::Fail,
             },
         }
@@ -577,7 +567,7 @@ impl<'a> Infer<'a> {
     fn default(&mut self, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
         let gt = self.resolve(g);
         match (outer(&gt), outer(p)) {
-            (Some((m, e)), Some((n, x))) if m.converts(n) => self.with(conv_feed(m, n), &e.clone(), x, r.clone()),
+            (Some((m, e)), Some((n, x))) if m.converts(n) => self.with(Feed::SumToSeq, &e.clone(), x, r.clone()),
             (Some((m, e)), _) => self.bind_of(m, &e.clone(), p, r),
             _ => self.whole(g, p, r),
         }
@@ -603,7 +593,7 @@ impl<'a> Infer<'a> {
     /// error `why` gives. `reads`, where given, is made the type the call's arguments read:
     /// the value the call is made on, before row 4 or 5 makes it the list of it.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn junction(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty, at: At, allow: u16, reads: Option<&Ty>, why: impl Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String> + 'a) -> Result<Ty, String> {
+    pub(crate) fn junction(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty, at: At, allow: Allow, reads: Option<&Ty>, why: impl Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String> + 'a) -> Result<Ty, String> {
         if (!self.waiting.is_empty() || !self.rebinds.is_empty() || !self.tuples.is_empty()) && self.trail.len() != self.settled {
             self.settle()?;
         }
@@ -666,8 +656,8 @@ impl<'a> Infer<'a> {
     /// Writes the feed `f` a junction of `g` and `p` is decided with at `at`, and binds the
     /// type its arguments read; an error where `allow` does not take it.
     #[allow(clippy::too_many_arguments)]
-    fn fed(&mut self, f: Feed, at: At, allow: u16, g: &Ty, p: &Ty, reads: Option<&Ty>, why: &dyn Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String>) -> Result<(), String> {
-        if allow & (1 << f as u16) == 0
+    fn fed(&mut self, f: Feed, at: At, allow: Allow, g: &Ty, p: &Ty, reads: Option<&Ty>, why: &dyn Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String>) -> Result<(), String> {
+        if !allow(f.parts())
             && let Some(e) = why(self, Fault::Feed(f), g, p)
         {
             return Err(e);
@@ -1104,7 +1094,7 @@ impl<'a> Infer<'a> {
     }
 
     fn fn_fits_by(&mut self, have: &Ty, want: &Ty, pure: bool) -> bool {
-        let wraps = |f: Feed| !pure && f.base().1;
+        let wraps = |f: Feed| !pure && f.parts().pure;
         self.attempt(|cx| match (cx.resolve(have), cx.resolve(want)) {
             (Ty::Fn(p, r), Ty::Fn(w, v)) => match cx.decide_now(Rule::Last, &w, &p, &r) {
                 Outcome::Fed(f, _) if wraps(f) => false,
@@ -1277,42 +1267,10 @@ pub(crate) fn within(inside: &[String], active: &[String], e: String) -> String 
     inside[k..].iter().rev().filter(|n| !n.is_empty()).fold(e, |e, n| format!("in @inline {n}: {e}"))
 }
 
-/// The feed that converts a value of `m` to one of `n`.
-fn conv_feed(m: Ctor, n: Ctor) -> Feed {
-    match (m, n) {
-        (Ctor::Sum(_), Ctor::Seq) => Feed::SingleOpt,
-        _ => unreachable!("only a declared sum converts, to the type with the seq junction"),
-    }
-}
-
-/// The feed of the bind of `m` whose results are of `m`.
-fn bind_feed(m: Ctor) -> Feed {
+/// What a feed takes apart where it binds `m`.
+fn split(m: Ctor) -> Split {
     match m {
-        Ctor::Seq => Feed::Concat,
-        Ctor::Sum(_) => Feed::OptBind,
-    }
-}
-
-/// The feed of the bind of `m` whose results are each made the pure of `m`.
-fn map_feed(m: Ctor) -> Feed {
-    match m {
-        Ctor::Seq => Feed::Map,
-        Ctor::Sum(_) => Feed::OptMap,
-    }
-}
-
-/// The feed of the bind of `k` on a value of `m` converted to `k`.
-fn conv_bind_feed(m: Ctor, k: Ctor) -> Feed {
-    match (m, k) {
-        (Ctor::Sum(_), Ctor::Seq) => Feed::OptList,
-        _ => unreachable!("only a declared sum converts, to the type with the seq junction"),
-    }
-}
-
-/// The feed of the bind of `m` whose results, of `k`, are each converted to `m`.
-fn bind_conv_feed(m: Ctor, k: Ctor) -> Feed {
-    match (m, k) {
-        (Ctor::Seq, Ctor::Sum(_)) => Feed::MapSome,
-        _ => unreachable!("only a declared sum converts, to the type with the seq junction"),
+        Ctor::Seq => Split::Seq,
+        Ctor::Sum(_) => Split::Sum,
     }
 }

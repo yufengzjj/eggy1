@@ -5,7 +5,7 @@
 //! it is, on each element of a list, on the value of an `X?`, or as the list of it; a built-in
 //! function then runs through its entry of `builtins::BUILTINS`.
 
-use super::ast::{Apply, Args, Fast, Feed, Fun, Head, Holds, Lit, Pipe, Slot};
+use super::ast::{Apply, Args, Each, Fast, Feed, Fun, Head, Holds, Lit, Pipe, Slot};
 use super::builtins::{Builtin, Impl};
 use super::error::Error;
 use super::host;
@@ -212,16 +212,16 @@ pub(crate) struct Frame {
 pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
     match feed {
         Feed::Whole => f(v),
-        Feed::Pure => f(In::Own(super::junctions::pure(v.value()))),
-        Feed::Map | Feed::MapSome | Feed::Concat | Feed::MapPure | Feed::MapSomePure | Feed::ConcatPure => {
-            let (each_feed, pure) = feed.base();
+        Feed::WholePure => f(In::Own(super::junctions::pure(v.value()))),
+        Feed::SeqMap | Feed::SeqConv | Feed::SeqJoin | Feed::SeqMapPure | Feed::SeqConvPure | Feed::SeqJoinPure => {
+            let p = feed.parts();
             let mut out = Vec::new();
             let mut each = |x: In| -> Result<(), Error> {
-                let x = if pure { In::Own(super::junctions::pure(x.value())) } else { x };
-                match (each_feed, f(x)?) {
-                    (Feed::MapSome, r) => out.extend(r.into_some()),
-                    (Feed::Concat, r) => out.extend(r.into_elems()),
-                    (_, r) => out.push(r),
+                let x = if p.pure { In::Own(super::junctions::pure(x.value())) } else { x };
+                match (p.each, f(x)?) {
+                    (Each::Conv, r) => out.extend(r.into_some()),
+                    (Each::Kept, r) => out.extend(r.into_elems()),
+                    (Each::Pure, r) => out.push(r),
                 }
                 Ok(())
             };
@@ -232,20 +232,20 @@ pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
             }
             Ok(Value::List(out))
         }
-        Feed::OptBind | Feed::OptMap | Feed::OptList => {
+        Feed::SumJoin | Feed::SumMap | Feed::SumSeqJoin => {
             let Value::Sum(tag, _) = *v.get() else { unreachable!("the check feeds a value of a sum") };
             let r = match v {
                 In::Ref(x) => x.as_some().map(|x| f(In::Ref(x))),
                 In::Own(x) => x.into_some().map(|x| f(In::Own(x))),
             };
             match (feed, r) {
-                (Feed::OptMap, Some(r)) => r.map(super::junctions::pure),
+                (Feed::SumMap, Some(r)) => r.map(super::junctions::pure),
                 (_, Some(r)) => r,
-                (Feed::OptList, None) => Ok(Value::List(Vec::new())),
+                (Feed::SumSeqJoin, None) => Ok(Value::List(Vec::new())),
                 (_, None) => Ok(Value::Sum(tag, None)),
             }
         }
-        Feed::Single | Feed::SinglePure | Feed::SingleOpt | Feed::SingleOptPure => f(In::Own(wrapped(feed, v.value()))),
+        Feed::ToSeq | Feed::ToSeqPure | Feed::SumToSeq | Feed::SumToSeqPure => f(In::Own(wrapped(feed, v.value()))),
     }
 }
 
@@ -255,11 +255,11 @@ pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
 #[inline]
 fn wrapped(w: Feed, r: Value) -> Value {
     match w {
-        Feed::Pure => super::junctions::pure(r),
-        Feed::Single => Value::List(vec![r]),
-        Feed::SinglePure => Value::List(vec![super::junctions::pure(r)]),
-        Feed::SingleOpt => Value::List(r.into_some().into_iter().collect()),
-        Feed::SingleOptPure => Value::List(match r.as_some() {
+        Feed::WholePure => super::junctions::pure(r),
+        Feed::ToSeq => Value::List(vec![r]),
+        Feed::ToSeqPure => Value::List(vec![super::junctions::pure(r)]),
+        Feed::SumToSeq => Value::List(r.into_some().into_iter().collect()),
+        Feed::SumToSeqPure => Value::List(match r.as_some() {
             Some(_) => vec![r],
             None => Vec::new(),
         }),
@@ -1453,14 +1453,14 @@ impl Kept {
 }
 
 /// The value the arguments of a call read: the value the step gave, where the call is made
-/// the list of it (`x`, the list made by `Feed::Single` and the like), else the one the call takes.
+/// the list of it (`x`, the list made by `Feed::ToSeq` and the like), else the one the call takes.
 fn args_input<'v>(args: &Args, x: &'v Value) -> std::borrow::Cow<'v, Value> {
     let first = || x.elems().first().cloned();
     std::borrow::Cow::Owned(match args.cell.feed() {
-        Feed::Single => first().expect("the list of one value"),
-        Feed::SinglePure => first().and_then(Value::into_some).expect("the list of the some of one value"),
-        Feed::SingleOpt => Value::opt(first()),
-        Feed::SingleOptPure => first().unwrap_or(Value::none()),
+        Feed::ToSeq => first().expect("the list of one value"),
+        Feed::ToSeqPure => first().and_then(Value::into_some).expect("the list of the some of one value"),
+        Feed::SumToSeq => Value::opt(first()),
+        Feed::SumToSeqPure => first().unwrap_or(Value::none()),
         _ => return std::borrow::Cow::Borrowed(x),
     })
 }

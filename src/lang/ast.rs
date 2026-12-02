@@ -33,7 +33,7 @@ pub enum Pipe {
     /// as a scope of its own, in the run's table, a function variable to the right side as a
     /// closure over the values of the variables it reads (`crate::lang::eval::Closure`).
     /// The cell holds how the value bound is made the one the variable holds (`Feed::Whole`,
-    /// `Feed::Pure`); for a function variable, how its result is made the one its type gives.
+    /// `Feed::WholePure`); for a function variable, how its result is made the one its type gives.
     Bind(Slot, std::sync::Arc<Pipe>, Cell),
     /// A function, built-in or `def`, written alone where it is not applied: in an `any`
     /// argument (`print`) where it lacks other arguments or the step has no input, or a
@@ -211,82 +211,144 @@ impl Apply {
 }
 
 /// How a value given to a function is fed to its input, as the check decides it from the
-/// types (`docs/lang/evaluation.md` 3): each kind is a row of the junction rule used on the list
-/// or on the declared sum (`junctions`, `X?`); also how a result or an argument is made the
-/// value its parameter takes (`Whole`, `Pure`, `Single`, `SingleOpt` and theirs with `Pure`). A
-/// `...Pure` feed makes each value it hands on (the value, each element, the element of the
-/// list) the pure of the declared sum first.
+/// types (`docs/lang/evaluation.md` 3): one of the 15 ways the junction rule applies with one
+/// declared seq (lists) and one declared sum (`X?`), which converts to the seq (`junctions`).
+/// Each is three parts (`Parts`): what it takes apart, how each result is made, and what it
+/// does to a value before handing it on; the names say them in that order, `Pure` last for a
+/// value handed on made the pure of the sum. The ways that take nothing apart also make a
+/// result or an argument the value its parameter takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feed {
-    /// As it is.
     Whole,
-    /// Each element of a list, the results a list.
-    Map,
-    /// Each element of a list, the values the bind tags of the results carry a list.
-    MapSome,
-    /// Each element of a list, the result lists joined.
-    Concat,
-    /// The value the bind tag of a declared sum carries, when it has it, the result of that sum
-    /// itself; another tag stays as it is.
-    OptBind,
-    /// The value the bind tag carries, when it has it, the result made the pure of it; another
-    /// tag stays as it is.
-    OptMap,
-    /// The value the bind tag carries, when it has it, giving a list; another tag is the empty list.
-    OptList,
-    /// The list of the value alone.
-    Single,
-    /// The list of the value the bind tag carries; another tag is the empty list.
-    SingleOpt,
+    SeqMap,
+    SeqConv,
+    SeqJoin,
+    SumJoin,
+    SumMap,
+    SumSeqJoin,
+    ToSeq,
+    SumToSeq,
+    WholePure,
+    SeqMapPure,
+    SeqConvPure,
+    SeqJoinPure,
+    ToSeqPure,
+    SumToSeqPure,
+}
+
+/// What a feed takes apart: nothing, a seq (each element), the sum (the value its bind tag
+/// carries), or the sum converted to the seq first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Split {
+    None,
+    Seq,
+    Sum,
+    SumToSeq,
+}
+
+/// How a feed that takes a value apart makes each result: kept, being of what it took apart
+/// already; made its pure; or converted to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Each {
+    Kept,
     Pure,
-    MapPure,
-    MapSomePure,
-    ConcatPure,
-    SinglePure,
-    SingleOptPure,
+    Conv,
+}
+
+/// What a feed does to a value before handing it on: nothing, makes the seq of it alone, or
+/// converts the sum to the seq.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hand {
+    AsIs,
+    ToSeq,
+    SumToSeq,
+}
+
+/// The parts of a feed; `pure`: each value handed on is first made the pure of the sum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parts {
+    pub split: Split,
+    pub each: Each,
+    pub hand: Hand,
+    pub pure: bool,
+}
+
+impl Parts {
+    /// Any feed.
+    pub fn any(self) -> bool {
+        true
+    }
+
+    /// The value handed on as it is.
+    pub fn as_is(self) -> bool {
+        self.split == Split::None && self.hand == Hand::AsIs && !self.pure
+    }
+
+    /// The value handed on as it is or as the pure of the sum.
+    pub fn whole(self) -> bool {
+        self.split == Split::None && self.hand == Hand::AsIs
+    }
+
+    /// No seq taken apart or made.
+    pub fn no_seq(self) -> bool {
+        matches!(self.split, Split::None | Split::Sum) && self.hand == Hand::AsIs
+    }
+}
+
+const fn parts(split: Split, each: Each, hand: Hand, pure: bool) -> Parts {
+    Parts { split, each, hand, pure }
 }
 
 impl Feed {
-    const ALL: [Feed; 15] = [Feed::Whole, Feed::Map, Feed::MapSome, Feed::Concat, Feed::OptBind, Feed::OptMap, Feed::OptList, Feed::Single, Feed::SingleOpt, Feed::Pure, Feed::MapPure, Feed::MapSomePure, Feed::ConcatPure, Feed::SinglePure, Feed::SingleOptPure];
+    pub const ALL: [Feed; 15] = [Feed::Whole, Feed::SeqMap, Feed::SeqConv, Feed::SeqJoin, Feed::SumJoin, Feed::SumMap, Feed::SumSeqJoin, Feed::ToSeq, Feed::SumToSeq, Feed::WholePure, Feed::SeqMapPure, Feed::SeqConvPure, Feed::SeqJoinPure, Feed::ToSeqPure, Feed::SumToSeqPure];
+
+    /// The parts of each feed, in the order of `ALL`.
+    const PARTS: [Parts; 15] = [
+        parts(Split::None, Each::Kept, Hand::AsIs, false),
+        parts(Split::Seq, Each::Pure, Hand::AsIs, false),
+        parts(Split::Seq, Each::Conv, Hand::AsIs, false),
+        parts(Split::Seq, Each::Kept, Hand::AsIs, false),
+        parts(Split::Sum, Each::Kept, Hand::AsIs, false),
+        parts(Split::Sum, Each::Pure, Hand::AsIs, false),
+        parts(Split::SumToSeq, Each::Kept, Hand::AsIs, false),
+        parts(Split::None, Each::Kept, Hand::ToSeq, false),
+        parts(Split::None, Each::Kept, Hand::SumToSeq, false),
+        parts(Split::None, Each::Kept, Hand::AsIs, true),
+        parts(Split::Seq, Each::Pure, Hand::AsIs, true),
+        parts(Split::Seq, Each::Conv, Hand::AsIs, true),
+        parts(Split::Seq, Each::Kept, Hand::AsIs, true),
+        parts(Split::None, Each::Kept, Hand::ToSeq, true),
+        parts(Split::None, Each::Kept, Hand::SumToSeq, true),
+    ];
 
     fn of(bits: u64) -> Feed {
         Feed::ALL[(bits & 15) as usize]
     }
 
+    pub fn parts(self) -> Parts {
+        Feed::PARTS[self as usize]
+    }
+
+    /// The feed of the parts `p`; the sum never takes its own pure, so the feeds that take it
+    /// apart have no `pure`.
+    pub fn with(p: Parts) -> Feed {
+        let i = Feed::PARTS.iter().position(|q| *q == p).unwrap_or_else(|| unreachable!("no feed has the parts {p:?}"));
+        Feed::ALL[i]
+    }
+
     /// This feed with each value it hands on made the pure of the declared sum.
     pub fn pure(self) -> Feed {
-        match self {
-            Feed::Whole => Feed::Pure,
-            Feed::Map => Feed::MapPure,
-            Feed::MapSome => Feed::MapSomePure,
-            Feed::Concat => Feed::ConcatPure,
-            Feed::Single => Feed::SinglePure,
-            Feed::SingleOpt => Feed::SingleOptPure,
-            f => unreachable!("{f:?} hands on what a declared sum holds, which is never made its pure"),
-        }
+        Feed::with(Parts { pure: true, ..self.parts() })
     }
 
-    /// This feed without `pure`, and whether it has it.
-    pub fn base(self) -> (Feed, bool) {
-        match self {
-            Feed::Pure => (Feed::Whole, true),
-            Feed::MapPure => (Feed::Map, true),
-            Feed::MapSomePure => (Feed::MapSome, true),
-            Feed::ConcatPure => (Feed::Concat, true),
-            Feed::SinglePure => (Feed::Single, true),
-            Feed::SingleOptPure => (Feed::SingleOpt, true),
-            f => (f, false),
-        }
-    }
-
-    /// Whether it feeds each element of a list.
+    /// Whether it feeds each element of a seq.
     pub fn maps(self) -> bool {
-        matches!(self.base().0, Feed::Map | Feed::MapSome | Feed::Concat)
+        self.parts().split == Split::Seq
     }
 
-    /// Whether it makes the list of the value (`Single`, `SingleOpt` and theirs with `pure`).
+    /// Whether it makes the seq of the value.
     pub fn lists(self) -> bool {
-        matches!(self.base().0, Feed::Single | Feed::SingleOpt)
+        self.parts().hand != Hand::AsIs
     }
 }
 
