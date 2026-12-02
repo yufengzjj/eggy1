@@ -14,6 +14,7 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 - [检查与警告](errors.md)
 - [化简库的内置函数](../lang-lib/builtins.md)
 - [化简库的变量](../lang-lib/variables.md)
+- [宿主怎样登记](../lang-lib/host.md)
 - [命令行和 --passes](../cli.md)
 
 语言里的名字只有两类：**变量**（《[变量与作用域](variables.md)》，《[化简库的变量](../lang-lib/variables.md)》）、**函数**（内置的见《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节，《[表达式](expressions.md)》 第 3 节，《[化简库的内置函数](../lang-lib/builtins.md)》 第 3、4 节，用户定义的见《[函数定义](functions.md)》）。值是数、文本、函数值、**列表**（`[X]`：一种类型的值的有序序列，不去重，第一个元素在前；空列表是值 `empty`；模块 `list` 的外部类型 `(array X)` 的写法）、**外部值**（库登记的类型的值，如化简库的 `term`）、`X?`（`X` 的一个值或 none，模块 `opt` 的别名 `(opt X)`），**元组**（固定个数的值，各位置类型可以不同，《[元组](tuples.md)》），或**和类型**的值（几个标签之一，可以带一个值，由类型别名的构造子造出、`case` 拆开，《[和类型、case 和类型别名](sums.md)》）；见《[列表、元素和管线](pipeline.md)》 第 1 节。函数只有参数；调用少写最后一个参数时由上一步的输出填入（《[求值](evaluation.md)》 第 0、1 节）；函数返回它的签名写的类型的一个值，也可以没有返回值（`print`、`assert`）。核心函数的签名带类型变量（`(list.filter c:a->num l:[a]) [a]`），`def` 的签名由函数体推出，可以是多态的（《[函数定义](functions.md)》 第 2 节）。eggy1 的化简流程由几个**定义的函数**（管线）描述。
@@ -30,11 +31,11 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 
 **程序的库**：程序开头的导入（在它之前什么也没读）是这个程序的库。读好的库按文件和文本缓存在进程里，之后的程序以同样的导入开头时从这份拷贝开始，不再读一遍；所有文件都一样，不只 `"mba"`。库里的定义不做"定义了却没用到"的警告，`--show-passes` 从库之后的项开始写出。
 
-**执行函数**（Rust，`lang::run`）：`run(source, options)` 解析、检查、执行，返回结果和警告（`Outcome { value, warnings }`），错误是一段文字（解析和检查的错误、运行时的错误都是）。`options` 是这次运行的设定（`Options`，`Options::default()` 是核心的默认值）：`globals` 是在程序之前执行的 `NAME = VALUE`（默认没有；名字照程序读，`("num_type", "\"u8\"")` 是 `mba.num_type = "u8"`），程序（包括它导入的 `mba.pipe`）里这个变量的定义照第 1.1 节替换它们；`max_depth` 是运行时嵌套调用的最多层数（默认 `DEFAULT_MAX_DEPTH`，2000；《[函数定义](functions.md)》 第 6 节），eggy1 用默认值。程序在模块 `program` 里读；`Program::named(M)` 给它别的模块名，`Program::of_file(PATH)` 用文件名。`Program` 可以分几次读入文本（`read`），`finish` 检查并给出警告，`execute(compiled, options)` 执行读好的程序。
+**执行函数**（Rust，`lang::run`）：`run(source, options)` 解析、检查、执行，返回结果和警告（`Outcome { value, warnings }`），错误是 `lang::Error`（解析和检查的错误、运行时的错误都是，`message()` 是它的文字）。`options` 是这次运行的设定（`Options`，`Options::default()` 是核心的默认值）：`globals` 是在程序之前执行的 `NAME = VALUE`（默认没有；名字照程序读，`("num_type", "\"u8\"")` 是 `mba.num_type = "u8"`），程序（包括它导入的 `mba.pipe`）里这个变量的定义照第 1.1 节替换它们；`max_depth` 是运行时嵌套调用的最多层数（默认 `DEFAULT_MAX_DEPTH`，2000；《[函数定义](functions.md)》 第 6 节），eggy1 用默认值。程序在模块 `program` 里读；`Program::named(M)` 给它别的模块名，`Program::of_file(PATH)` 用文件名。`Program` 可以分几次读入文本（`read`），`finish` 检查并给出警告，`execute(compiled, options)` 执行读好的程序。这些和宿主登记库的接口见《[宿主怎样登记](../lang-lib/host.md)》。
 
 **`mba.pipe` 是库**（模块 `mba`）：只有定义（全局变量和它们的默认值、`def`、化简库内置函数的 `extern` 声明），没有要执行的语句。它定义的 `(def (simplify g:[term]) g | check_limits | pipeline | (if !(any 1) g id) | settle)` 是一次化简：先 `check_limits`，再 `pipeline`，`pipeline` 给出空列表时用 `g`，最后 `settle` 记下统计。
 
-**序言**：每个程序先读入语言的模块 `src/lang/core/{list,pipe,num,io,time}.pipe` 和宿主声明每个程序都打开的模块（`host::OPENED`；化简部分是 `src/term.pipe`）（`Program::new`，`source::prelude()`），各在自己的模块里，并打开它们（《[词法和语法](syntax.md)》 第 3.2 节）。它们声明内置函数，另外定义 `(def @inline (main l) l | (index 0))`（《[表达式](expressions.md)》 第 3 节）、`repeat`、`repeat_then`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
+**序言**：每个程序先读入语言的模块 `src/lang/core/{list,pipe,num,io,time}.pipe` 和宿主登记成每个程序都打开的模块（`Library::opens`；化简部分是 `src/term.pipe`）（`Program::new`，`source::prelude()`），各在自己的模块里，并打开它们（《[词法和语法](syntax.md)》 第 3.2 节）。它们声明内置函数，另外定义 `(def @inline (main l) l | (index 0))`（《[表达式](expressions.md)》 第 3 节）、`repeat`、`repeat_then`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
 
 **命令行**写出的程序（`--show-passes` 开头的注释照这个样子每项一行写出）：
 

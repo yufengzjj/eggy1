@@ -77,7 +77,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 - 约束只在类型变量上：要的实现在具体的类型上时（`(pretty (some x))` 里 `a?` 的实现），换成那个实现的上下文代入后的约束（`a: pretty`）。
 - 互相调用的 `def`（同一组）一起推出约束：组里的调用者带上被调者在共有的变量上的约束。
 - `@inline` 的 `def` 是宏，在调用处检查，它用到的方法的约束算在调用处，宏没有约束。
-- **登记的源**里 `extern` 声明（`impl` 的方法和别的内置函数）可以在结果后写约束（`(extern @pure (weight t:(table k v)) num where k: weighted)`、`(extern @pure (distinct l:[a]) [a] where a: eq)`）。登记的源的 trait 在读它们的 `extern` 声明之前就读好，所以 `where` 可以写任何登记的源的 trait（本模块的、每个程序打开的模块的，或写全名）。实现在 Rust 里用 `Env::where_dicts` 读这些实现的字典（按 `where` 的先后），经 `Dict::eq`、`Dict::show`、`Dict::call` 调用它们的方法。程序不写约束，写了报 `a program writes no constraints: the check gives them`。
+- **登记的源**里 `extern` 声明（`impl` 的方法和别的内置函数）可以在结果后写约束（`(extern @pure (weight t:(table k v)) num where k: weighted)`、`(extern @pure (distinct l:[a]) [a] where a: eq)`）。登记的源的 trait 在读它们的 `extern` 声明之前就读好，所以 `where` 可以写任何登记的源的 trait（本模块的、每个程序打开的模块的，或写全名）。实现在 Rust 里用 `Call::dicts` 读这些实现的字典（按 `where` 的先后；只在 crate 里面，《[宿主怎样登记](../lang-lib/host.md)》 第 3 节），经 `Dict::eq`、`Dict::show`、`Dict::call` 调用它们的方法。程序不写约束，写了报 `a program writes no constraints: the check gives them`。
 - **重新定义**一个带约束的 `def`（《[函数定义](functions.md)》 第 6 节）时，新的函数体只能要原来签名里有的约束（可以更少）：之前读好的调用按原来的约束传实现。多要的报 `f is defined before as (f x:a) text where a: pretty; a later definition replaces it only with the same signature, not (f x:a) text where a: pretty + size_of`。
 
 ## 4. 什么时候定下
