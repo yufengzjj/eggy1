@@ -97,7 +97,7 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 (import "mba")
 (def (mba.prepass_steps g) g | main | f:term->num = size | (best 1 f))
 
-# expect error: def (mba.prepass_steps g): best takes p:[term]->[term]...; f gives [num]
+# expect error: best takes p:[term]->[term]...: (best k:num p:[term]->[term]... g:[term]) [term]; f is term->num
 
 # ---
 (import "mba")

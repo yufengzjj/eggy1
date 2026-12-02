@@ -129,7 +129,7 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
     for p in &params {
         match &p.ty {
             t @ Ty::Fn(..) if !t.is_function() => return Err(format!("{name}: {p}: a function takes values and gives one")),
-            t if p.rep == Rep::Many && !matches!(t, Ty::Fn(_, r) if r.is_list()) => return Err(format!("{name}: {p}: only functions that give lists take ..., and a last parameter x:a... of a function without a result")),
+            t if p.rep == Rep::Many && !matches!(t, Ty::Fn(..)) => return Err(format!("{name}: {p}: only function parameters take ..., and a last parameter x:a... of a function without a result")),
             _ => {}
         }
     }

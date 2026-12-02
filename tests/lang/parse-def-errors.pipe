@@ -52,7 +52,7 @@
 (import "mba")
 (def (f c:term->num) (best 1 c))
 
-# expect error: def (f c): best takes p:[term]->[term]...; c gives [num]
+# expect error: parameter c:term->num is used where [term]->[term] is wanted
 
 # ---
 (import "mba")

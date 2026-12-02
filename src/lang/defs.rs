@@ -106,7 +106,7 @@ impl Def {
     }
 
     /// The type of the tuple or the function value the body gives; `None` for a function that
-    /// gives a list, an element, a number or a text.
+    /// gives any other value.
     pub fn gives(&self) -> Option<&Ty> {
         Some(&self.sig.result).filter(|t| matches!(t, Ty::Tuple(_) | Ty::Fn(..)))
     }
@@ -136,7 +136,7 @@ impl Def {
     }
 
     /// Whether a run of `pipeline` alone is a call: no parameters, an input only the start
-    /// of the body reads, a list.
+    /// of the body reads.
     pub fn bare(&self) -> bool {
         self.params.is_empty() && !self.expr && self.gives().is_none() && (self.input.is_none() || !Arc::ptr_eq(&self.pipeline, &self.body))
     }
@@ -287,12 +287,12 @@ pub struct Named {
     pub params: Vec<Param>,
     /// The function `(def (NAME ...) p)` defines.
     pub def: Option<Arc<Def>>,
-    /// For an `@inline` function put in place whose body starts from its last parameter, a
-    /// list: that parameter, which a call gives or leaves to the previous step's output (`main`).
+    /// For an `@inline` function put in place whose body starts from its last parameter: that
+    /// parameter, which a call gives or leaves to the previous step's output (`main`).
     pub input: Option<String>,
     /// The signature of the function.
     pub sig: Sig,
-    /// The signature its arguments are read by: every parameter, then a list input.
+    /// The signature its arguments are read by: every parameter, then the input.
     pub reading: Sig,
 }
 
@@ -370,7 +370,7 @@ pub struct Definition {
     pub params: Vec<Param>,
     pub pipe: Pipe,
     pub flat: bool,
-    /// The last parameter when it is the list input, not among `params`.
+    /// The last parameter when the body starts from it, not among `params`.
     pub input: Option<String>,
     /// A call takes the previous step's output.
     pub step: bool,
@@ -470,7 +470,7 @@ fn make_sig(d: &Definition) -> Sig {
     }
     sig.result = d.result.clone();
     if let Some(t) = &d.implicit {
-        let name = d.input.clone().unwrap_or_else(|| if t.is_list() { "g".into() } else { "t".into() });
+        let name = d.input.clone().unwrap_or_else(|| "x".into());
         sig.last = Some(Param { name, ty: t.clone(), rep: Rep::One });
     }
     if d.in_ty == Ty::Nothing {
@@ -490,31 +490,22 @@ pub fn parse_definition(s: &str, defs: &Defs, used: &mut Vec<String>) -> Result<
     definition(s, None, defs, used, true)
 }
 
-/// Whether the last parameter of the function the `def` item `item` defines (not `@inline`)
-/// is the value its body starts from, which a call that leaves it out takes from the previous
-/// step's output: the body starts with it alone (written of no type, an element type or a
-/// list), or starts with a value or an expression and the parameter is written a list. It is
-/// read from how the head and the body are written, so every call is read alike.
+/// Whether the last parameter of the function the `def` item `item` defines is the value its
+/// body starts from, which a call that leaves it out takes from the previous step's output:
+/// the body starts with it alone and it is written of no type or of a value type. It is read
+/// from how the head and the body are written, so every call is read alike.
 pub(crate) fn starts_from_last(item: &DefItem) -> bool {
     let h = &item.head;
     let Some(body) = &item.body else { return false };
-    let first = &body.stages[0].items[..];
-    let lead = matches!(first, [x] if matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(m), Some(g), Some(t)) if m == g && t.as_ref().is_none_or(|t| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_)))));
-    let starts = matches!(first, [x, ..] if match &x.node {
-        Node::Num(_) | Node::Str(_) | Node::Tuple(_) | Node::Op(..) | Node::Not(_) | Node::And(_) | Node::Or(_) => true,
-        Node::Name(m) => h.params.iter().zip(&h.types).any(|(p, t)| p == m && t.as_ref().is_some_and(Ty::is_value)) || super::vars::var_index(m).is_some(),
-        _ => false,
-    });
-    lead || starts && h.types.last().is_some_and(|t| t.as_ref().is_some_and(Ty::is_list))
+    matches!(&body.stages[0].items[..], [x] if matches!((&x.node, h.params.last(), h.types.last()), (Node::Name(m), Some(g), Some(t)) if m == g && t.as_ref().is_none_or(Ty::is_argument)))
 }
 
 /// The function the `def` item `item` of a group of functions that call each other declares
 /// at `slot`, for the calls the group's bodies make before they are checked together (`open`):
 /// its parameters of the types written, each other one a type variable the check of the group
 /// gives a type; what it gives a type variable too, none where it has no body. Its last
-/// parameter is what the body starts from where the body starts with it alone, or with a
-/// value or an expression where that parameter is written a list; the definition read takes
-/// it so too.
+/// parameter is what the body starts from where the body starts with it alone; the definition
+/// read takes it so too.
 pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
     let h = &item.head;
     let mut next = 0;
@@ -747,7 +738,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         // An `@inline` body that is a value written out reads the input of its call only where
         // a call in it lacks its last parameter.
         let expr = indexed.is_none() && inline && single && p.value_step(x);
-        let lead = !expr && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && u.ty.as_ref().is_none_or(|t| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_))));
+        let lead = !expr && ss.at(0).len() == 1 && matches!((&x.node, p.params.last()), (Node::Name(n), Some(u)) if *n == u.name && u.ty.as_ref().is_none_or(Ty::is_argument));
         let (pipe, flat, lead) = match indexed {
             Some(e) => (e, false, None),
             _ if lead => {
@@ -776,14 +767,13 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         None => implicit,
     };
     let starts = starts_with_value(&pipe);
-    // The last parameter is the input where it is a list the body starts from or reads.
     let input = match (inline, p.params.last()) {
         (false, Some(u)) if starts_from_last(item) => Some(u.name.clone()),
-        (true, Some(u)) if (expr || tuple.is_some() || starts) && u.ty.as_ref().is_some_and(Ty::is_list) || lead.is_some() => Some(u.name.clone()),
+        (true, Some(u)) if lead.is_some() => Some(u.name.clone()),
         _ => None,
     };
     let implicit = match p.params.last().and_then(|u| u.ty.clone()) {
-        Some(t @ (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_))) if lead.is_some() && !t.is_list() => Some(t),
+        Some(t) if lead.is_some() && t.is_argument() => Some(t),
         _ => implicit.filter(|_| input.is_none()),
     };
     let step = !silent && (input.is_some() || inline && (!expr && tuple.is_none() && !starts || implicit.is_some()));
@@ -987,7 +977,7 @@ fn def_body(d: &Def, s: String) -> String {
 }
 
 /// The body of a call of an `@inline` function with its pipeline arguments in place, as the
-/// checks of list variables and assignments see it.
+/// checks of value variables and assignments see it.
 pub fn expand<'c>(c: &'c Call, args: &[Pipe]) -> std::borrow::Cow<'c, Pipe> {
     let pipes = args.iter().zip(&c.def.params).map(|(a, p)| p.ty.is_step().then_some(a)).collect();
     let s = Subst { owned: Vec::new(), pipes, values: Vec::new(), runs: false, fresh: false, branches: Default::default() };
@@ -1026,7 +1016,7 @@ pub(crate) fn instance(def: &Def, own: &Arc<Pipe>, args: &[Pipe]) -> Result<Arc<
     }))
 }
 
-/// What a copy of a body puts in place: list variables renamed, and by parameter position
+/// What a copy of a body puts in place: value variables renamed, and by parameter position
 /// the pipeline arguments (`expand`). `runs`: the copy runs, so it is made whole, each term at
 /// an address of its own (memo keys hold the addresses of function arguments), sharing the
 /// cells the check wrote; else it is only read by the checks. `fresh`: a copy of the
@@ -1281,7 +1271,7 @@ fn args_cell(p: &Pipe) -> super::ast::Cell {
 /// The body of the `@inline` call `c` with `args` with each argument in place of its
 /// parameter, where running it in the caller's run is the same as the call: numbers and texts
 /// written as literals, variables that only assignments change and none in the body or an
-/// argument does, list variables that neither the body nor an argument binds or names,
+/// argument does, value variables that neither the body nor an argument binds or names,
 /// pipelines that are not function values or arguments given to one, and the input only where
 /// the body starts from it and reads it nowhere else. `None` otherwise.
 fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {

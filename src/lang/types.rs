@@ -300,11 +300,6 @@ impl Ty {
         }
     }
 
-    /// `[A]->[B]`: a function of a list that gives a list.
-    pub fn is_pipe(&self) -> bool {
-        matches!(self, Ty::Fn(a, b) if a.is_list() && b.is_list())
-    }
-
     /// Whether an argument of this type is a function, written as a step or a function value.
     pub fn is_step(&self) -> bool {
         matches!(self, Ty::Fn(..))
@@ -1082,7 +1077,7 @@ mod tests {
         assert_ne!(returned, Ty::parse("num->num->num").unwrap());
         assert_eq!(returned.params_of(), (vec![&num], &Ty::parse("num->num").unwrap()));
         assert_eq!(Ty::function(&[num], Ty::parse("num->num").unwrap()), returned);
-        assert!(Ty::parse("[term]->[term]").unwrap().is_pipe() && Ty::parse("pipe").is_err() );
+        assert!(Ty::parse("pipe").is_err());
         for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num text term counter proof_lims tfunc_lims "), ("any", "unknown type any"), ("term->", "unknown type term->"), ("->num", "unknown type ->num"), ("(num, [term]", "unknown type (num, [term]"), ("(num, int)", "unknown type int")] {
             let e = Ty::parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");

@@ -212,13 +212,13 @@ impl<'a> Elab<'a> {
     /// The position `x` read as a value, `alone` where it is all the position holds.
     fn position_value(&mut self, x: &Syn, alone: bool) -> Result<(Pipe, Ty), String> {
         Ok(match &x.node {
-            Node::Name(n) if alone && self.list_value(n) => {
+            Node::Name(n) if alone && self.names_value(n) => {
                 let t = self.param(n).and_then(|i| self.params[i].ty.clone()).unwrap_or_else(super::elab::some_value);
-                self.use_param(n, super::elab::some_list())?;
+                self.use_param(n, super::elab::some_value())?;
                 (name_read(n.to_string()), t)
             }
             Node::Name(n) if alone && self.param(n).is_none() && self.unknown(n) && self.local_kind(n).is_none() => {
-                self.list_name(n)?;
+                self.value_use(n)?;
                 (name_read(n.to_string()), super::elab::some_value())
             }
             Node::Name(n) if alone && self.param(n).is_some_and(|i| self.params[i].ty.is_none()) => {
@@ -290,7 +290,7 @@ impl<'a> Elab<'a> {
     pub(crate) fn tuple_reads(&self, p: &Pipe) -> bool {
         match p {
             Pipe::Tuple(ps) => ps.iter().any(|(q, t)| match t {
-                t if t.is_list() => !starts_with_value(q),
+                t if t.is_value() => !starts_with_value(q),
                 Ty::Tuple(_) => self.tuple_reads(q),
                 Ty::Any => match q {
                     Pipe::Index(..) | Pipe::Tuple(_) => self.tuple_reads(q),

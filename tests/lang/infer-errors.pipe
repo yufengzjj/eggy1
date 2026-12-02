@@ -43,25 +43,25 @@
 (import "mba")
 (def (f p g) g | (best 1 p) | (filter p))
 
-# expect error: def (f p g): best takes p:[term]->[term]...; p gives num
+# expect error: def (f p g): filter takes c:a->num; p gives [term], not a num
 
 # ---
 (import "mba")
 (def (f p g) g | id | p | (filter (same (main p))))
 
-# expect error: def (f p g): parameter p is used as a value and as a function, the step p
+# expect error: def (f p g): parameter p is used as a function, a->b, and as a value
 
 # ---
 (import "mba")
 (def (f r) r | (tag r trace id))
 
-# expect error: def (f r): parameter r goes where tag takes g:[term] and where tag takes n:text; the types written do not tell which it is: write r:TYPE
+# expect error: def (f r): tag takes n:text; parameter r is [term]
 
 # ---
 (import "mba")
 (def (f p q) q | (best 1 p) | p | (lowbits lowbits_lims) | (filter p))
 
-# expect error: def (f p q): best takes p:[term]->[term]...; p gives num
+# expect error: def (f p q): filter takes c:a->num; p gives [term], not a num
 
 # ---
 # A function given where a function of a function is taken is checked against that type.

@@ -68,7 +68,10 @@ impl Compiled {
             if t.run {
                 match t.gives {
                     Gives::Fn => unread = true,
-                    _ if t.pipe.call().is_some_and(|(c, _)| c.def.inline) => flat_stages(&t.pipe).iter().for_each(|(p, read)| dropped(p, *read, &mut unread, &mut uses.dropping)),
+                    _ if t.pipe.call().is_some_and(|(c, _)| c.def.inline) => {
+                        dropped_whole(&t.pipe, &mut unread, &mut uses.dropping);
+                        flat_stages(&t.pipe).iter().for_each(|(p, read)| dropped(p, *read, &mut unread, &mut uses.dropping));
+                    }
                     _ => dropped(&t.pipe, false, &mut unread, &mut uses.dropping),
                 }
             }
@@ -328,13 +331,20 @@ impl Uses {
     /// The steps `ps` of a sequence.
     fn seq(&mut self, ps: &[Pipe]) {
         let written = ps;
-        let flat: Vec<(Pipe, bool)>;
+        let mut flat: Vec<(Pipe, bool)> = Vec::new();
+        let mut ends = Vec::with_capacity(ps.len());
         let ps: Vec<(&Pipe, bool)> = match ps.iter().any(|p| p.call().is_some_and(|(c, _)| c.def.inline)) {
             true => {
-                flat = ps.iter().flat_map(flat_stages).collect();
+                for p in ps {
+                    flat.extend(flat_stages(p));
+                    ends.push(flat.len());
+                }
                 flat.iter().map(|(p, read)| (p, *read)).collect()
             }
-            false => ps.iter().map(|p| (p, false)).collect(),
+            false => {
+                ends.extend(1..=ps.len());
+                ps.iter().map(|p| (p, false)).collect()
+            }
         };
         let mut pending: Vec<usize> = Vec::new();
         for (p, read) in &ps {
@@ -349,14 +359,19 @@ impl Uses {
             }
         }
         let mut unread = false;
-        ps.iter().for_each(|(p, read)| dropped(p, *read, &mut unread, &mut self.dropping));
+        let mut at = 0;
+        for (w, &end) in written.iter().zip(&ends) {
+            dropped_whole(w, &mut unread, &mut self.dropping);
+            ps[at..end].iter().for_each(|(p, read)| dropped(p, *read, &mut unread, &mut self.dropping));
+            at = end;
+        }
         for (p, read) in &ps {
             match read {
                 true => self.arg(|u| u.walk(p)),
                 false => self.walk(p),
             }
         }
-        // The list arguments of the `@inline` calls written out are read there.
+        // The value arguments of the `@inline` calls written out are read there.
         for (c, args) in written.iter().filter_map(|p| p.call()).filter(|(c, _)| c.def.inline) {
             for (a, p) in args.iter().zip(c.params().iter()) {
                 if let (Pipe::Var(Slot::Local(r, Holds::Value)), false) = (a, matches!(p.ty, super::types::Ty::Fn(..))) {
@@ -496,6 +511,19 @@ fn dropped(p: &Pipe, read: bool, unread: &mut bool, dropping: &mut Vec<String>) 
             }
             *unread = true;
         }
+    }
+}
+
+/// The call `p` of an `@inline` function that binds its value arguments first, checked as a
+/// whole, since the stages it stands for read only those bindings.
+fn dropped_whole(p: &Pipe, unread: &mut bool, dropping: &mut Vec<String>) {
+    if *unread
+        && p.call().is_some_and(|(c, args)| c.def.inline && c.def.input.is_none() && !c.def.step() && args.iter().zip(c.params().iter()).any(|(_, q)| !matches!(q.ty, super::types::Ty::Fn(..))))
+        && super::eval::step_kind(p) != super::eval::StepKind::Nothing
+        && !uses_input(p)
+    {
+        dropping.push(show(p));
+        *unread = false;
     }
 }
 

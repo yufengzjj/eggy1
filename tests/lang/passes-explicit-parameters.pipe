@@ -45,7 +45,7 @@
 (import "mba")
 (def (big k g:[term]) size > k)
 
-# expect error: def (big k g): size > k: term->num has no ord: function values have no impls
+# expect error: def (big k g): size gives term->num here, where > needs a value (the body starts with no previous output)
 
 # ---
 (import "mba")

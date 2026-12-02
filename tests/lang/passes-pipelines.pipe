@@ -95,7 +95,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.prepass_steps g) g | (label))
 
-# expect error: label takes 3 arguments; | gives the last: (label trace:num r:[term] g:[term]) [term]
+# expect error: def (mba.prepass_steps g): the body gives num->[term]->[term], where its definition before gives [term]
 
 # ---
 (import "mba")

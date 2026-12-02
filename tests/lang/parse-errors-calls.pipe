@@ -71,7 +71,7 @@
 (import "mba")
 (parse num_type "x") | main | (label)
 
-# expect error: label takes 3 arguments; | gives the last: (label trace:num r:[term] g:[term]) [term]
+# expect error: the program writes its value label: num->[term]->[term] has no show: function values have no impls
 
 # ---
 (import "mba")

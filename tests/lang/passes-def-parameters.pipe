@@ -58,7 +58,7 @@
 (def (f n p g) g | (repeat n p))
 (def (mba.prepass_steps g) g | (f 3 4))
 
-# expect error: f takes 3 arguments; | gives the last: (f n:num p:[a]->[a] g:[a]) [a]
+# expect error: def (mba.prepass_steps g): f takes p:[a]->[a]; 4 gives num
 
 # ---
 (import "mba")
@@ -114,13 +114,13 @@
 (import "mba")
 (def (f p g) g | id | p | (filter (same (main p))))
 
-# expect error: def (f p g): parameter p is used as a value and as a function, the step p
+# expect error: def (f p g): parameter p is used as a function, a->b, and as a value
 
 # ---
 (import "mba")
 (def (f r) r | (tag r trace id))
 
-# expect error: def (f r): parameter r goes where tag takes g:[term] and where tag takes n:text; the types written do not tell which it is: write r:TYPE
+# expect error: def (f r): tag takes n:text; parameter r is [term]
 
 # ---
 (import "mba")

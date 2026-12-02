@@ -145,7 +145,7 @@ pub(crate) fn value(source: &str) -> Result<Option<Value>, String> {
     run(source, &[]).map(|o| o.value)
 }
 
-/// The run of the top-level steps, with the program's list variables.
+/// The run of the top-level steps, with the program's value variables.
 fn top_env<'a>(p: &'a Compiled, lex: &std::rc::Rc<Lex>) -> Env<'a> {
     let env = Env::new(p);
     env.lex.replace(lex.clone());

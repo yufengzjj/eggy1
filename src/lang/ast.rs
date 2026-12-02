@@ -16,7 +16,7 @@ pub enum Pipe {
     /// read; also the value of a call of a `@pure` function without parameters, computed before
     /// the run (`builtins::constant`), and an argument evaluated in a run.
     Lit(Lit),
-    /// The list variable a built-in binds or reads (`(label t)`).
+    /// The value variable a built-in binds or reads (`(label t)`).
     Name(String),
     /// A read of a variable or parameter.
     Var(Slot),
@@ -933,7 +933,7 @@ fn show_fixed(a: &Pipe) -> String {
 fn show_call_arg(a: &Pipe, p: &Param) -> String {
     match (&p.ty, a) {
         (_, Pipe::Name(n)) => n.clone(),
-        (t, a) if t.is_list() && let Some(n) = value_name(a) => n,
+        (t, a) if !t.is_step() && let Some(n) = value_name(a) => n,
         (t, a) if t.is_step() => arg_stage(a),
         (_, a) => show_arg(a),
     }

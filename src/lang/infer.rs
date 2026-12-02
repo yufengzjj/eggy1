@@ -292,7 +292,7 @@ pub(crate) struct Infer<'a> {
     pub(crate) names: Vec<String>,
     pub(crate) base: usize,
     pub(crate) span: usize,
-    /// The parameters read as values (a list or an element), by position in `params`.
+    /// The parameters read as values, by position in `params`.
     pub(crate) values: Vec<usize>,
     /// The local variables that hold a value a step gives, and its type, the latest last.
     pub(crate) locals: Vec<(String, Ty)>,
@@ -1017,7 +1017,7 @@ impl<'a> Infer<'a> {
             }
             for (a, b) in &assumed {
                 if !self.attempt(|cx| cx.unify(a, b)) {
-                    return Err(self.open_type(a, &js, &assumed));
+                    return Err(self.conflict(a, &js, &assumed).unwrap_or_else(|| self.open_type(a, &js, &assumed)));
                 }
             }
             for j in &js {
@@ -1039,6 +1039,25 @@ impl<'a> Infer<'a> {
             Ty::Sum(s) | Ty::Rec(s) => s.parts().for_each(|t| self.each_var(t, f)),
             _ => {}
         }
+    }
+
+    /// Where no type the junctions `js` take the unknown type `a` as (`assumed`) lets them all
+    /// be decided, the error the first such type gives: the uses clash, so no written type helps.
+    fn conflict(&mut self, a: &Ty, js: &[Junction<'a>], assumed: &[(Ty, Ty)]) -> Option<String> {
+        let mut first = None;
+        for (_, b) in assumed.iter().filter(|(x, _)| x == a) {
+            let at = self.snapshot();
+            let r = self.unify(a, b).then(|| js.iter().try_for_each(|j| self.take(j, true).map(|_| ())));
+            self.rollback(at);
+            match r {
+                Some(Ok(())) => return None,
+                Some(Err(e)) => {
+                    first.get_or_insert(e);
+                }
+                None => {}
+            }
+        }
+        first
     }
 
     /// The error where the unknown type `a` the junctions `js` wait on is taken (`assumed`) as

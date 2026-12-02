@@ -22,7 +22,7 @@ pub(crate) type Steps = Result<Value, Error>;
 /// What the passes of one run share.
 pub struct Env<'a> {
     pub(crate) passes: &'a Compiled,
-    /// The run's list variables and arguments; those of the call where a pipeline argument
+    /// The run's value variables and arguments; those of the call where a pipeline argument
     /// is written while it runs.
     pub(crate) lex: RefCell<Rc<Lex>>,
     /// The libraries' states (`with_state`), innermost last; shared by the runs it starts.
@@ -789,13 +789,12 @@ impl<'a> Env<'a> {
     /// The position `q` of type `t` of a tuple, on `set`.
     fn position(&self, q: &Pipe, t: &Ty, set: &Value) -> Result<Value, Error> {
         Ok(match t {
-            t if t.is_list() => self.list_of(q, set),
             Ty::Fn(..) => Value::Fn(capture(&std::sync::Arc::new(q.clone()), &self.lex.borrow())),
             _ => self.tuple_value(q, set)?,
         })
     }
 
-    /// The run of a call of `c` on `set`, with its own list variables and the call's arguments.
+    /// The run of a call of `c` on `set`, with its own value variables and the call's arguments.
     fn call_env(&self, c: &std::sync::Arc<super::defs::Call>, args: &Args, set: &Value) -> Env<'a> {
         let run = self.run_env();
         if let Some(lex) = self.call_lex(c, args, set) {
@@ -804,7 +803,7 @@ impl<'a> Env<'a> {
         run
     }
 
-    /// The list variables and frame of a call of `c` on `set`; `None` for one without
+    /// The value variables and frame of a call of `c` on `set`; `None` for one without
     /// arguments or input, whose body reads neither.
     fn call_lex(&self, c: &std::sync::Arc<super::defs::Call>, args: &Args, set: &Value) -> Option<Rc<Lex>> {
         let dicts = self.call_dicts(args);

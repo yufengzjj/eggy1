@@ -586,7 +586,7 @@ fn param_value(cx: &mut Infer, n: &str) -> Result<Option<Ty>, String> {
         // An operand of a call written with an operator, which the body reads, is a value
         // whatever it gives; the body's check says where that does not fit.
         Ty::Fn(..) if cx.infix.is_some() => Ok(Some(cx.params[i].clone())),
-        t @ (Ty::Fn(..) | Ty::Returned(_)) => Err(format!("parameter {n} is used as {} and as a value", cx.zonk(&t))),
+        t @ (Ty::Fn(..) | Ty::Returned(_)) => Err(format!("parameter {n} is used as a function, {}, and as a value", cx.zonk(&t))),
         t => {
             if !cx.values.contains(&i) {
                 cx.values.push(i);

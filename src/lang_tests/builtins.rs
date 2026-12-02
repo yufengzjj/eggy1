@@ -42,7 +42,7 @@ fn declarations() {
         ("(extern (x g:[term]) [term])", "no description"),
         ("# a\n(extern (x g:[term]) [term])\n# b\n(extern (x g:[term]) [term])", "declared twice"),
         ("# a\n(extern (x p:[term]->[term]) [term])", "the last parameter p:[term]->[term] is a value"),
-        ("# a\n(extern (x n:num... g:[term]) [term])", "only functions that give lists take"),
+        ("# a\n(extern (x n:num... g:[term]) [term])", "only function parameters take ..."),
         ("# a\n(extern (x g:[term]) [term] where a: eq)", "unknown type a in where"),
         ("# a\n(extern (x n:int g:[term]) [term])", "unknown type int"),
         ("# a\n(extern @kept (x g:[term]) [term])", "unknown attribute @kept; known: @pure"),
@@ -75,10 +75,10 @@ fn condition_signatures() {
     assert_eq!(get("filter").unwrap().arity(), "2 arguments; | gives the last");
     let sigs = parse("# a\n(extern (x c:term->num p:[term]->[term]... g:[term]) [term])", "").unwrap();
     assert_eq!(sigs[0].to_string(), "(x c:term->num p:[term]->[term]... g:[term]) [term]");
+    assert_eq!(parse("# a\n(extern (x c:term->num... g:[term]) [term])", "").unwrap()[0].to_string(), "(x c:term->num... g:[term]) [term]");
     assert_eq!(parse("# a\n(extern (x f:term->term g:[term]) [term])", "").unwrap()[0].to_string(), "(x f:term->term g:[term]) [term]");
     assert!(Ty::parse("term->term").unwrap().fits(&Ty::parse("[term]->[term]").unwrap()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("[term]->num").unwrap()) && !Ty::parse("[term]->[term]").unwrap().fits(&Ty::parse("term->term").unwrap()));
     for (bad, msg) in [
-        ("# a\n(extern (x c:term->num... g:[term]) [term])", "only functions that give lists take ..."),
         ("# a\n(extern (x g:[term]) any)", "unknown type any"),
         ("# a\n(extern @eq (x g:[a]) [a])", "unknown attribute @eq; known: @pure"),
         ("# a\n(extern (x g:[a]) [a] where a: eqq)", "unknown trait eqq"),

@@ -31,7 +31,7 @@
 # expect signature big: (big k:num g:[term]) num
 # expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
 # expect warning: (def (twice p g) ...) is never used: it runs only where a later item calls it
-# expect warning: (def (big k) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (big k g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
