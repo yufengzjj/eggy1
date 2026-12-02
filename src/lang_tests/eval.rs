@@ -83,7 +83,7 @@ fn cand_is_defined_in_the_language() {
     crate::passes::mba_names();
     let x = "(Sub (Var \"x\") (Var \"y\"))";
     let run = |spec: &str| {
-        let p = Passes::parse(&format!("prepass=main | {spec}")).unwrap();
+        let p = Passes::parse(&format!("prepass={spec}")).unwrap();
         let env = Env::new(&p);
         PRINTED.with(|l| l.borrow_mut().clear());
         let out = crate::lang::run::within(&p, || run_on(&p.prepass(), vec![Cand::new(x, "input", T32)], &env).unwrap());
@@ -150,12 +150,13 @@ fn steps_past_the_limit_are_counted() {
     let step = |p: &str| run_on(&parse_default(p), vec![Cand::new("(Var \"x\")", "input", T32)], &env).unwrap();
     crate::passes::in_default_run(|| {
         step("rewrite | (time_limit = 0 | id)");
-        assert_eq!(skips(), 0, "an untimed step past the limit runs");
+        assert_eq!(crate::builtin_passes::skips(), 0, "an untimed step past the limit runs");
         step("time_limit = 0 | rewrite | rewrite");
-        assert_eq!(skips(), 2, "each step skipped past the limit counts");
+        assert_eq!(crate::builtin_passes::skips(), 2, "each step skipped past the limit counts");
     });
-    assert_eq!(crate::lang::run("(import \"mba\")\n(parse num_type \"x\") | (time_limit = 0 | rewrite)", &[]).unwrap().skipped, 1, "a program gives the steps it skipped");
-    assert_eq!(crate::lang::run("(import \"mba\")\n(parse num_type \"x\") | rewrite", &[]).unwrap().skipped, 0, "and starts with none");
+    let skipped = |s: &str| crate::lang::run(s, &[]).map(|_| crate::builtin_passes::skips()).unwrap();
+    assert_eq!(skipped("(import \"mba\")\n(parse num_type \"x\") | (time_limit = 0 | rewrite)"), 1, "a program counts the steps it skipped");
+    assert_eq!(skipped("(import \"mba\")\n(parse num_type \"x\") | rewrite"), 0, "and starts with none");
 }
 
 const SUB: &str = "(Sub (Or (Var \"x\") (Var \"y\")) (And (Var \"x\") (Var \"y\")))";

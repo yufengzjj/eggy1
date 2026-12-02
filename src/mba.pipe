@@ -277,10 +277,16 @@ minimal_max_size_8bit = 5
 (def (clustered_bit u:num) u - u / 2 * 2)
 (def (wide_bit u:num) u / 2 - u / 4 * 2)
 
+# 1 once the clock is past time_limit.
+(def (past) clock >= time_limit)
+
+# p, or its input as it is, counted as a skip, once the clock is past time_limit.
+(def @inline (timed p) (if past skip p))
+
 # A pre-pass term with origin n, built when `enabled` (a `pre_NAME` switch, or 1) is not
-# 0, on its own budget of bit_split pairs. The switch is an argument: a text does not name a
-# variable.
-(def @inline @timed (cand enabled:num n p) (if enabled (origin n (bit_split_budget = (counter cand_bit_splits bit_split_budget) | p)) empty))
+# 0, on its own budget of bit_split pairs; past time_limit its input. The switch is an
+# argument: a text does not name a variable.
+(def @inline (cand enabled:num n p) (timed (if enabled (origin n (bit_split_budget = (counter cand_bit_splits bit_split_budget) | p)) empty)))
 
 # The empty list once the rewrites budget is used up, else g.
 (def (within g:[term]) g | (filter ((left rewrites) > 0)))
@@ -546,52 +552,58 @@ minimal_max_size_8bit = 5
 # which costs more there than it gains.
 (def (cofactor_steps g:[term]) g | (region_steps empty))
 
-# The built-in functions of the library, implemented in Rust.
+# The built-in functions of the library, implemented in Rust. Those that build or choose
+# terms (all but used, label, settle, skip, the counters, the features and the tests) give
+# their input back unchanged once the clock is past time_limit, a term -> term? one its
+# some, a term -> [term] one the list of it, counted as a skip.
 
 # Every pipeline on the same input, then the k smallest of their elements, at least 1.
-(extern @timed (best k:num p:[term]->[term]... g:[term]) [term])
+(extern (best k:num p:[term]->[term]... g:[term]) [term])
 
 # a, and where c holds for its result, b on the same input, taken when no larger.
-(extern @timed (retry c:[term]->num a:[term]->[term] b:[term]->[term] g:[term]) [term])
+(extern (retry c:[term]->num a:[term]->[term] b:[term]->[term] g:[term]) [term])
 
 # p on one shared context of memos; a scope.
-(extern @timed (scope p:[term]->[term] g:[term]) [term])
+(extern (scope p:[term]->[term] g:[term]) [term])
 
 # The list p gives, and which passes gave a form a choice among forms kept while p ran: 1 for clustered, 2 for wide_blocks, added.
 (extern (used p:[term]->[term] g:[term]) ([term], num))
 
 # Each element that is a linear region rebuilt by p with its atom leaves rebuilt by sub, else its operands rebuilt by sub.
-(extern @timed (regions sub:[term]->[term] p:[term]->[term] g:[term]) [term])
+(extern (regions sub:[term]->[term] p:[term]->[term] g:[term]) [term])
 
 # p, then sub on its first element where it changed an arithmetic leaf of a bitwise operation, kept when smaller.
-(extern @timed (again sub:[term]->[term] p:[term]->[term] g:[term]) [term])
+(extern (again sub:[term]->[term] p:[term]->[term] g:[term]) [term])
 
 # p timed as n/run; a changed first element is counted in n/won and n/won/ORIGIN, the nodes it saved in n/gain, and gets origin n; where trace is not 0, a smaller one's sizes go to stderr.
-(extern @timed (tag n:text trace:num p:[term]->[term] g:[term]) [term])
+(extern (tag n:text trace:num p:[term]->[term] g:[term]) [term])
 
 # p with origin n on every element, timed as pre/n/made (a pre-pass term, cand).
-(extern @timed (origin n:text p:[term]->[term] g:[term]) [term])
+(extern (origin n:text p:[term]->[term] g:[term]) [term])
 
 # Counts the elements for stats against the first element of the list variable r; where trace is not 0, writes their origins and sizes to stderr.
 (extern (label trace:num r:[term] g:[term]) [term])
 
 # The pre-pass p of the term, as a run of its own: the main rebuild, then those to union with it, by their sources.
-(extern @timed (prepass p:[term]->[term] t:term) [term])
+(extern (prepass p:[term]->[term] t:term) [term])
 
 # One egglog round on all elements unioned, iter_limit repetitions of the schedule with the back-off scheduler's match_limit and ban_length: its extraction, timed as egglog/label; where trace is not 0, the sizes go to stderr.
-(extern @timed (egglog label:text iter_limit:num match_limit:num ban_length:num trace:num g:[term]) [term])
+(extern (egglog label:text iter_limit:num match_limit:num ban_length:num trace:num g:[term]) [term])
 
 # The first element proved minimal (the proofs limited by lim), else the input.
-(extern @timed (take_minimal lim:minimal_lims g:[term]) [term])
+(extern (take_minimal lim:minimal_lims g:[term]) [term])
 
 # The polish p on each element, as a run of its own, each kept when smaller.
-(extern @timed (polish p:[term]->[term] g:[term]) [term])
+(extern (polish p:[term]->[term] g:[term]) [term])
 
 # The term printed as infix and read back.
-(extern @timed (reprint t:term) [term])
+(extern (reprint t:term) [term])
 
 # The end of a simplification: counts final/ORIGIN of the first element, the gains of the forms in it, and time/cut.
 (extern (settle g:[term]) [term])
+
+# x, counted as a step skipped past time_limit.
+(extern (skip x:a) a)
 
 # A counter, a budget of the passes, which new_counter and counter make and the passes given one take from.
 (foreign counter obj)
@@ -612,133 +624,133 @@ minimal_max_size_8bit = 5
 (extern (pre_done trace:num t0:[term] g:[term]) [term])
 
 # Known-bits reasoning: bitwise operations on known bits as additions, low bits cut.
-(extern @timed (lowbits lim:lowbits_lims t:term) term)
+(extern (lowbits lim:lowbits_lims t:term) term)
 
 # Shifts written as masks, so regions become semi-linear.
-(extern @timed (unshift t:term) term)
+(extern (unshift t:term) term)
 
 # The whole term replaced by a smaller T-function form.
-(extern @timed (tfunc_whole lim:tfunc_lims t:term) term)
+(extern (tfunc_whole lim:tfunc_lims t:term) term)
 
 # p on the term, memoized in the scope by the term, p and the parts of the key k read, at most memo_contexts of lim results a term, each result computed taking one from the counter c; counted as n.
-(extern @timed (memo n:text k:(num, num, num, num, num) c:counter lim:region_lims p:[term]->[term] t:term) term)
+(extern (memo n:text k:(num, num, num, num, num) c:counter lim:region_lims p:[term]->[term] t:term) term)
 
 # p, counted as rewrite_top.
-(extern @timed (rewrite_top p:[term]->[term] t:term) term)
+(extern (rewrite_top p:[term]->[term] t:term) term)
 
 # Each region of the term rebuilt in clusters of the leaves its terms use (clustered, where its switch c is not 0), each cluster by sub.
-(extern @timed (cluster_regions lim:wide_lims c:num sub:[term]->[term] t:term) term)
+(extern (cluster_regions lim:wide_lims c:num sub:[term]->[term] t:term) term)
 
 # cluster_regions, counted apart.
-(extern @timed (cluster_top lim:wide_lims c:num sub:[term]->[term] t:term) term)
+(extern (cluster_top lim:wide_lims c:num sub:[term]->[term] t:term) term)
 
 # Arithmetic leaves of bitwise operations replaced by placeholders and related to the region, rebuilt by sub; regions wider than relate_leaves of k only in parts, where relate_parts of k is not 0.
-(extern @timed (relate lim:relate_lims k:(num, num, num, num, num) sub:[term]->[term] t:term) term)
+(extern (relate lim:relate_lims k:(num, num, num, num, num) sub:[term]->[term] t:term) term)
 
 # Subterms replaced by smaller T-function forms.
-(extern @timed (tfunc lim:tfunc_lims t:term) term)
+(extern (tfunc lim:tfunc_lims t:term) term)
 
 # Operands of bitwise operations written alike, so regions share more leaves.
-(extern @timed (unify_operands lim:relate_lims t:term) term)
+(extern (unify_operands lim:relate_lims t:term) term)
 
 # Sums of two products joined back into one product, proved and rebuilt by sub.
-(extern @timed (recombine sub:[term]->[term] t:term) term)
+(extern (recombine sub:[term]->[term] t:term) term)
 
 # Constants of product factors cut below the other factor's trailing zeros, the cut factors rebuilt by sub.
-(extern @timed (cut_products lim:lowbits_lims sub:[term]->[term] t:term) term)
+(extern (cut_products lim:lowbits_lims sub:[term]->[term] t:term) term)
 
 # 2^k*(a ^ K) + c written as (2^k*a) ^ (2^k*K + c).
-(extern @timed (shifted_xor t:term) term)
+(extern (shifted_xor t:term) term)
 
 # The lowbits steps for rebuilt terms only, such as cut multipliers.
-(extern @timed (simplify_rebuilt lim:lowbits_lims t:term) term)
+(extern (simplify_rebuilt lim:lowbits_lims t:term) term)
 
 # Operands 2^k*a + c of bitwise operations split into high and low parts, rebuilt by sub.
-(extern @timed (halve sub:[term]->[term] t:term) term)
+(extern (halve sub:[term]->[term] t:term) term)
 
 # Bitwise operations with constants abstracted to variables, rebuilt by sub and put back.
-(extern @timed (over_const_bitwise sub:[term]->[term] t:term) term)
+(extern (over_const_bitwise sub:[term]->[term] t:term) term)
 
 # Shared bitwise subterms abstracted to variables, rebuilt by sub and put back.
-(extern @timed (over_shared_bitwise sub:[term]->[term] t:term) term)
+(extern (over_shared_bitwise sub:[term]->[term] t:term) term)
 
 # Products abstracted to variables, rebuilt by sub and put back.
-(extern @timed (over_products lim:lowbits_lims sub:[term]->[term] t:term) term)
+(extern (over_products lim:lowbits_lims sub:[term]->[term] t:term) term)
 
 # Rebuilds by sub by cases on one bit of a variable, undoing selections.
-(extern @timed (split_bits lim:split_lims sub:[term]->[term] t:term) term)
+(extern (split_bits lim:split_lims sub:[term]->[term] t:term) term)
 
 # Additions of 0 and multiplications by 1 dropped.
-(extern @timed (drop_identities t:term) term)
+(extern (drop_identities t:term) term)
 
 # p on a linear region.
-(extern @timed (simba p:[term]->[term] t:term) term?)
+(extern (simba p:[term]->[term] t:term) term?)
 
 # One bitwise term per block of at most 3 leaves of the conjunction basis.
-(extern @timed (small_blocks lim:block_lims t:term) term?)
+(extern (small_blocks lim:block_lims t:term) term?)
 
 # Block rebuild of a wide region, where its switch on is not 0.
-(extern @timed (wide_blocks lim:block_lims on:num t:term) term?)
+(extern (wide_blocks lim:block_lims on:num t:term) term?)
 
 # Polynomial MBA: expanded over leaves rebuilt by sub, reduced and factored, its linear cofactors rebuilt by sub_region; the masked expansion where its switch masked is not 0.
-(extern @timed (poly_mba lim:poly_lims k:(num, num, num, num, num) masked:num sub:[term]->[term] sub_region:[term]->[term] t:term) term?)
+(extern (poly_mba lim:poly_lims k:(num, num, num, num, num) masked:num sub:[term]->[term] sub_region:[term]->[term] t:term) term?)
 
 # The leaves the values do not depend on set to 0, then rebuilt by sub.
-(extern @timed (drop_unused lim:region_lims sub:[term]->[term] t:term) term?)
+(extern (drop_unused lim:region_lims sub:[term]->[term] t:term) term?)
 
 # Terms grouped by the leaves they use, each group rebuilt by sub, where its switch on is not 0.
-(extern @timed (clustered lim:wide_lims on:num sub:[term]->[term] t:term) term?)
+(extern (clustered lim:wide_lims on:num sub:[term]->[term] t:term) term?)
 
 # One term peeled off and the rest rebuilt by sub_region.
-(extern @timed (peel lim:wide_lims sub_region:[term]->[term] t:term) term?)
+(extern (peel lim:wide_lims sub_region:[term]->[term] t:term) term?)
 
 # peel on the clustered form.
-(extern @timed (peel_clustered lim:wide_lims sub_region:[term]->[term] t:term) term?)
+(extern (peel_clustered lim:wide_lims sub_region:[term]->[term] t:term) term?)
 
 # Bit-by-bit rebuild of a region with constant masks of at most max_leaves leaves, the sides of a bit split rebuilt by sub, each pair taking one from the counter c; each source of forms where its switch in on is not 0.
-(extern @timed (semi_linear lim:semi_lims on:(num, num, num, num, num, num, num, num, num) max_leaves:num c:counter sub:[term]->[term] t:term) term?)
+(extern (semi_linear lim:semi_lims on:(num, num, num, num, num, num, num, num, num) max_leaves:num c:counter sub:[term]->[term] t:term) term?)
 
 # Rebuild from the region's values on {0,1}^n.
-(extern @timed (rebuild_values lim:linear_lims t:term) term?)
+(extern (rebuild_values lim:linear_lims t:term) term?)
 
 # A common multiple c*(v_1 + ... + v_k) of close coefficients pulled out.
-(extern @timed (common_multiple lim:linear_lims t:term) term?)
+(extern (common_multiple lim:linear_lims t:term) term?)
 
 # Small multiples of zero relations between leaves added, then rebuilt.
-(extern @timed (related_leaves lim:linear_lims t:term) term?)
+(extern (related_leaves lim:linear_lims t:term) term?)
 
 # The whole region as one bitwise term.
-(extern @timed (one_wide_term lim:linear_lims t:term) term?)
+(extern (one_wide_term lim:linear_lims t:term) term?)
 
 # Complements pushed inward.
-(extern @timed (polish_push_not t:term) term)
+(extern (polish_push_not t:term) term)
 
 # Pairs of leaves rebuilt together with the constants by sub.
-(extern @timed (polish_join_constants lim:polish_lims sub:[term]->[term] t:term) term)
+(extern (polish_join_constants lim:polish_lims sub:[term]->[term] t:term) term)
 
 # Leaves moved between linear groups, rebuilt by sub.
-(extern @timed (polish_join_linear lim:polish_lims sub:[term]->[term] t:term) term)
+(extern (polish_join_linear lim:polish_lims sub:[term]->[term] t:term) term)
 
 # over_const_bitwise as a polish pass.
-(extern @timed (polish_over_const_bitwise sub:[term]->[term] t:term) term)
+(extern (polish_over_const_bitwise sub:[term]->[term] t:term) term)
 
 # over_shared_bitwise as a polish pass.
-(extern @timed (polish_over_shared_bitwise sub:[term]->[term] t:term) term)
+(extern (polish_over_shared_bitwise sub:[term]->[term] t:term) term)
 
 # over_products as a polish pass.
-(extern @timed (polish_over_products lim:lowbits_lims sub:[term]->[term] t:term) term)
+(extern (polish_over_products lim:lowbits_lims sub:[term]->[term] t:term) term)
 
 # recombine, skipped where a product selects by one bit.
-(extern @timed (polish_recombine lim:lowbits_lims sub:[term]->[term] t:term) term)
+(extern (polish_recombine lim:lowbits_lims sub:[term]->[term] t:term) term)
 
 # Rebuilds by sub by cases on variable shift amounts, also proving the cases equal.
-(extern @timed (polish_shift_cases lim:polish_lims sub:[term]->[term] t:term) term)
+(extern (polish_shift_cases lim:polish_lims sub:[term]->[term] t:term) term)
 
 # Bitwise parts written as g(A) op h(B).
-(extern @timed (polish_decompose lim:dec_lims t:term) term)
+(extern (polish_decompose lim:dec_lims t:term) term)
 
 # Terms of one coefficient summed under it.
-(extern @timed (polish_factor t:term) term)
+(extern (polish_factor t:term) term)
 
 # A shift, division or mulhi.
 (extern @pure (opaque t:term) num)

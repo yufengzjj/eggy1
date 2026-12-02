@@ -41,7 +41,7 @@ fn main() {
         eggy1::stats::enable();
     }
     let result = passes.execute(&[]);
-    if result.as_ref().is_ok_and(|r| r.skipped > 0) {
+    if result.is_ok() && eggy1::builtin_passes::skips() > 0 {
         eprintln!("time limit reached: the result is the smallest form found by then");
     }
     if cli.stats {

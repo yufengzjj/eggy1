@@ -21,9 +21,42 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
-/// The Rust code of the built-in function `sig` that the simplification implements: `OWN`,
-/// the passes over one term, or the polish passes (`polish_NAME`), each by its name.
+/// The Rust code of the built-in function `sig` that the simplification implements (`untimed`),
+/// those that check the time limit themselves (`TIMED`, the passes over one term, the polish
+/// passes) wrapped by `timed_impl`.
 pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
+    let imp = untimed(sig)?;
+    let timed = TIMED.contains(&sig.name.as_str()) || linear_mba::TERM_PASSES.iter().any(|(n, _)| *n == sig.name) || sig.name.strip_prefix("polish_").is_some_and(|p| linear_mba::POLISH.iter().any(|(n, _)| *n == p));
+    match (timed, imp) {
+        (true, Impl::Native(f)) => Some(timed_impl(sig, f)),
+        (_, imp) => Some(imp),
+    }
+}
+
+/// The built-ins of `OWN` that give their input back once the clock is past the time limit,
+/// as every pass over one term and every polish pass does.
+const TIMED: [&str; 12] = ["best", "retry", "scope", "regions", "again", "tag", "origin", "prepass", "egglog", "take_minimal", "polish", "reprint"];
+
+/// `f`, which past the time limit gives its input as the value of `sig`'s result: as it is,
+/// its `some`, or the list of it.
+fn timed_impl(sig: &'static Sig, f: crate::lang::builtins::NativeFn) -> Impl {
+    assert!(!sig.pure, "{}: a timed built-in reads the clock, so it is not @pure", sig.name);
+    let last = &sig.last.as_ref().unwrap_or_else(|| panic!("{}: a timed built-in takes a last parameter", sig.name)).ty;
+    let give: fn(Value) -> Value = match &sig.result {
+        r if r == last => |x| x,
+        r if r.opt_of() == Some(last) => Value::some,
+        r if r.elem() == Some(last) => |x| Value::List(vec![x]),
+        r => panic!("{}: a timed built-in gives its input as {r}, which it takes as {last}", sig.name),
+    };
+    Impl::native(move |args, vals, x, env| match past_deadline(0.0, env) {
+        true => Ok(give(x.value())),
+        false => f(args, vals, x, env),
+    })
+}
+
+/// The Rust code of `sig` without the time limit: `OWN`, the passes over one term, or the
+/// polish passes (`polish_NAME`), each by its name.
+fn untimed(sig: &'static Sig) -> Option<Impl> {
     let name = sig.name.as_str();
     if let Some(imp) = crate::lims::constructor(sig) {
         return Some(imp);
@@ -86,6 +119,13 @@ pub(crate) static OWN: LazyLock<Vec<(&str, Impl)>> = LazyLock::new(|| {
         ("polish", Impl::owned(polish)),
         ("reprint", Impl::of(reprint)),
         ("settle", Impl::owned(settle)),
+        (
+            "skip",
+            Impl::native(|_, _, x, env| {
+                skipped(env);
+                Ok(x.value())
+            }),
+        ),
         ("parse", Impl::of(parse_text)),
         ("(eq term).==", Impl::native(|_, vs, y, _| Ok(Value::Word(vs[0].same(y.get()) as u64)))),
         ("new_counter", Impl::of(Counter::new)),
@@ -188,25 +228,35 @@ pub(crate) fn proved_minimal<'v>(set: &'v [Value], lim: &crate::lims::MinimalLim
 thread_local! {
     /// Seconds the last egglog round took.
     static LAST_ROUND: Cell<f64> = const { Cell::new(0.0) };
+    /// The steps skipped past the time limit since the program started.
+    static SKIPS: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Starts a program on this thread: no egglog round timed yet.
+/// Starts a program on this thread: no egglog round timed yet, no step skipped.
 pub fn start() {
     LAST_ROUND.with(|r| r.set(0.0));
+    SKIPS.with(|s| s.set(0));
 }
 
 /// Whether work taking `secs` more would end past the `time_limit` in force; the step is then
-/// skipped (`crate::lang::eval::skip`).
+/// skipped (`skipped`).
 pub(crate) fn past_deadline(secs: f64, env: &Env) -> bool {
     past(secs) && {
-        crate::lang::eval::skip(env);
+        skipped(env);
         true
     }
 }
 
-/// What a step skipped past the time limit means here: a count in `time_limit/skipped`.
+/// A step skipped past the time limit: counted in `skips` and in `time_limit/skipped`.
 pub(crate) fn skipped(_: &Env) {
+    SKIPS.with(|s| s.set(s.get() + 1));
     stats::add("time_limit/skipped", 0.0);
+}
+
+/// The steps skipped past the time limit since the program on this thread started: a run
+/// with some was cut short.
+pub fn skips() -> u64 {
+    SKIPS.with(|s| s.get())
 }
 
 /// `p` on a context of the type of the first element; on an empty list, `p` alone.
@@ -805,7 +855,7 @@ fn settle(_: &Args, _: &[Value], set: Value, _: &Env) -> Steps {
         stats::add(&format!("final/{}", r.origin), 0.0);
         stats::settle(r.tree(), r.ty.mask());
     }
-    if crate::lang::eval::skips() > 0 {
+    if skips() > 0 {
         stats::add("time/cut", 0.0);
     }
     Ok(set)

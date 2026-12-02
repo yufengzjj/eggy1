@@ -796,9 +796,9 @@ fn tracked<R>(w: &Ctx, f: impl FnOnce() -> R) -> (R, u8, u8, Deps) {
     let used0 = w.st.used.swap(0, Relaxed);
     let looked0 = LOOKED.with(|l| l.replace(0));
     let deps0 = std::mem::take(&mut *w.st.deps.lock().unwrap());
-    let skips = crate::lang::eval::skips();
+    let skips = crate::builtin_passes::skips();
     let r = f();
-    if crate::lang::eval::skips() != skips {
+    if crate::builtin_passes::skips() != skips {
         w.read(|d| d.cut = true);
     }
     let used = w.st.used.load(Relaxed);

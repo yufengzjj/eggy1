@@ -1028,7 +1028,7 @@ pub fn simplify(expr: &str, cli: &Cli) -> Result<String, String> {
 pub fn simplify_cut(expr: &str, cli: &Cli) -> Result<(String, bool), String> {
     let (passes, _, _) = cli::parse(cli, Some(&cli::statement(expr)))?;
     match passes.execute(&[])? {
-        lang::Ran { value: Some(lang::Value::Str(t)), skipped, .. } => Ok((t.to_string(), skipped > 0)),
+        lang::Ran { value: Some(lang::Value::Str(t)), .. } => Ok((t.to_string(), builtin_passes::skips() > 0)),
         _ => Err("the program gave no text".into()),
     }
 }
