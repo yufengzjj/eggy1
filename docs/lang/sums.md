@@ -14,7 +14,7 @@
 (parse "u8" "x + y") | some | (case some size none 0)      # 3
 ```
 
-`X?` 是模块 `opt` 的别名 `(type @postfix (opt a) <none | some: a>)` 的写法（第 2 节的 `@postfix`），每个程序打开 `opt`，所以上面的 `some`、`none` 是它的标签：`(opt num)` 和 `num?` 是同一个类型，`case` 拆 `main` 给出的值，`(some 3)` 能给要 `num?` 的地方。结构相同的别的别名（`(type (maybe a) <none | some: a>)`）也是这个类型：接点的规则（有值才调用、作成 `some`，《[求值](evaluation.md)》 第 3 节）、`eq` 和 `show` 的实现（`3`、`none`）都按结构对它成立，只是打印照它的名字写 `(maybe num)`。这一节的例子在 `tests/lang/eval-sum.pipe`、`infer-sum.pipe`、`parse-sum.pipe`、`eval-opt.pipe` 里运行。
+`X?` 是模块 `opt` 的别名 `(type @postfix (opt a) <none | some: a>)` 的写法（第 2 节的 `@postfix`），每个程序打开 `opt`，所以上面的 `some`、`none` 是它的标签：`(opt num)` 和 `num?` 是同一个类型，`case` 拆 `main` 给出的值，`(some 3)` 能给要 `num?` 的地方。结构相同的别的别名（`(type (maybe a) <none | some: a>)`）也是这个类型：模块 `opt` 的接点声明（第 7 节：有值才调用、作成 `some`，《[求值](evaluation.md)》 第 3 节）、`eq` 和 `show` 的实现（`3`、`none`）都按结构对它成立，只是打印照它的名字写 `(maybe num)`。这一节的例子在 `tests/lang/eval-sum.pipe`、`infer-sum.pipe`、`parse-sum.pipe`、`eval-opt.pipe` 里运行。
 
 ## 1. 和类型
 
@@ -35,7 +35,7 @@
 
 - 写法照外部类型的 `(foreign (table k v) obj)`。`STRUCT` 是一个和类型（这一步里别名只给和起名字：`(type pair (num, num))` 报 `a type alias names a sum <...>; (num, num) is no sum`）。参数是这一项右边的类型变量，这是程序唯一能写类型变量的地方；右边其他的单个字母是未知的类型（`unknown type b in (type (t a) <x: b>)`）。
 - **`@derive`** 写在 `(type` 之后，给别名生成 `eq`、`show` 的实现（《[trait 和实现](traits.md)》 第 8 节）；不写的别名的值不能比较、不能写出。
-- **`@postfix`** 写在 `(type` 之后，标出 `X?` 写的别名：`X?` 读成这个别名给参数 `X`，它的类型打印成 `X?`（签名、报错里照写 `term?`、`a?`）。读入的所有模块里至多一个别名带它，同外部类型的 `@integers`（《[词法和语法](syntax.md)》 第 3.3 节）：语言的模块 `opt` 写 `(type @postfix (opt a) <none | some: a>)`，读任何签名之前读好；别的再写报 `@postfix is declared on opt and on maybe: one type has it`，写两次报 `a type has @postfix once`。它有一个参数，名字是两个标签的和，一个带这个参数、一个不带值；核心从这个声明知道哪个标签是 none、哪个是 some，不按名字认。别的属性报 `unknown attribute @derived of a type; known: @derive @postfix`。
+- **`@postfix`** 写在 `(type` 之后，标出 `X?` 写的别名：`X?` 读成这个别名给参数 `X`，它的类型打印成 `X?`（签名、报错里照写 `term?`、`a?`）。读入的所有模块里至多一个别名带它，同外部类型的 `@integers`（《[词法和语法](syntax.md)》 第 3.3 节）：语言的模块 `opt` 写 `(type @postfix (opt a) <none | some: a>)`，读任何签名之前读好；别的再写报 `@postfix is declared on opt and on maybe: one type has it`，写两次报 `a type has @postfix once`。它有一个参数，名字是两个标签的和，一个带这个参数、一个不带值。它只管写法：接点上哪个标签有值、怎样作成 `X?`，由第 7 节的 `junction` 声明，核心不按名字认。别的属性报 `unknown attribute @derived of a type; known: @derive @postfix`。
 - **用别名**照外部类型的写法：带参数的写在括号里，`(opt num)`（就是 `num?`）、`[(list term)]`、`(list (num, text))`；不带参数的只写名字 `result`。参数个数不对报 `opt has 1 type parameter, as in (opt a); found (opt num text)`（只写 `opt` 时 `found opt`），`result has no type parameters; found (result num)`。
 - 别名是顶层的一项，任何源都可以写（也包括语言和宿主登记的源）。它属于所在的模块：名字是**类型名**，和函数、变量、模块名分开（`(type cons ...)` 和标签 `cons` 不冲突），查找同函数名：不带模块的 `list` 在本模块和打开的模块里找，几个模块都有时报歧义，写 `m.list`；程序可以定义自己的 `opt`，之后不带模块写 `opt` 报 `opt is ambiguous: program.opt and opt.opt are both visible; write one of them`。别名不能和外部类型（`num`、`text`、`term` ……）、`any` 同名（`type term is a foreign type`、`type num is a foreign type`），一个模块里不能定义两次（`type maybe is defined twice in module program`），不能重新定义。
 - **用在后面**：一个别名的右边只能用它前面的项定义的别名（`(type t <x: u>)` 在 `(type u ...)` 之前报 `unknown type u in (type t <x: u>)`），所以别名之间不能互相递归。别的项（`def`、语句、变量的定义）用的别名和标签也要在它前面定义：`(type ...)` 之后的每一项都排在它后面读（《[管线语言](README.md)》 第 1 节）。
@@ -65,7 +65,7 @@
 (case PAT BODY PAT BODY ... [_ BODY] [X])
 ```
 
-`case` 是语言的形式（同 `def`、`import`；`case`、`type` 是保留字），不属于模块。
+`case` 是语言的形式（同 `def`、`import`；`case`、`type`、`junction` 是保留字），不属于模块。
 
 - **被拆的值**是它的最后一个参数：`case` 后面的项每两个一个分支，项数是奇数时最后一项是 `X`（写出的值），偶数时 `X` 由上一步的输出填入。这只看项数，不看名字。`X` 和别的参数一样是一项（《[函数定义](functions.md)》 第 2.1 节）。没有写出 `X`、也没有上一步的输出时（程序开头、`def` 的函数体开头），`case` 是函数值 `S->R`（`S` 是它拆的类型，`R` 是它给出的），同少写最后一个参数的调用：`f:num?->num = (case (some v) v none 7)`。
 - **PAT** 是三种之一：
@@ -80,9 +80,9 @@
   - 带值的标签的分支在函数类型的位置上，同 `if` 的分支读 `x`：它读这个标签带的值，没写最后一个参数的调用由带的值填入（`x | (case some show none "none")`）；`(TAG NAME)` 另外把它绑定成 `NAME`。
   - 不带值的标签的分支同一个值参数的参数，开头没有上一步的输出：`none d` 的 `d` 是参数 `d` 的值，单独的 `size` 是函数值。
   - `_` 的分支读被拆的整个值。
-- **只运行选中的分支**，别的分支不求值。分支不是作用域，也不是一次运行；分支里的赋值和绑定只在那个分支里算数（同写在调用的参数里的绑定，《[检查与警告](errors.md)》），所以 `case` 后面读不到它们（`(case (some v) v none 0) | v` 报 `unknown name v`）。每个分支绑定的名字是它自己的，几个分支可以用同一个名字存不同类型的值（`(ok v) v (err v) (v == "e")`）。绑定了却没读时照常警告（`variable v is bound and never read`）。
+- **只运行选中的分支**，别的分支不求值。分支不是作用域，也不是一次运行；分支里的赋值和绑定只在那个分支里算数（同写在调用的参数里的绑定，《[检查与警告](errors.md)》），所以 `case` 后面读不到它们（`(case (some v) v none 0) | v` 报 `unknown name v`）。每个分支绑定的名字是它自己的，几个分支可以用同一个名字存不同类型的值（`(ok v) v (err v) (v == "e")`）；`@inline` 函数体里的 `case` 在每个调用处各展开一份，各自绑定，所以 `else` 在一个函数体里用几次、拆的类型各不相同也可以。绑定了却没读时照常警告（`variable v is bound and never read`）。
 - **`case` 给出的值**：各分支给出同一个类型 `R`（不同时报 `the branches of case give num and text`），`case` 给出 `R`。各分支都不给出值时（`print`、`assert`、没有结果的函数），`case` 是没有值的步骤，原样传下收到的值；一部分给出、一部分不给出报 `the branch none of case gives no value, where the others give one`。
-- **接点**：被拆的值交给 `case` 同交给一个最后参数是这个和的函数（《[求值](evaluation.md)》 第 3 节）：一个值时拆它，列表时对每个元素拆（结果照第 3 条），`X?` 有值时才拆，拆的就是 `X?`（结构是 `<none | some: a>`）时直接拆它（`(main l) | (case (some v) v none 0)`），拆 `X?` 的 `case` 收到 `X` 时拆它的 `some`（`3 | (case (some v) v none 0)` 给出 3）；拆的类型接不上时报 `case takes x:result; here it gets a num: (case ok:num->a err:text->a x:result) a`（签名里分支写成以标签为名的参数）。分支都不给出值时只拆一个值。
+- **接点**：被拆的值交给 `case` 同交给一个最后参数是这个和的函数（《[求值](evaluation.md)》 第 3 节）：一个值时拆它，列表时对每个元素拆（结果照第 4 条），`X?` 有值时才拆（第 7 节的声明），拆的就是 `X?`（结构是 `<none | some: a>`）时直接拆它（`(main l) | (case (some v) v none 0)`），拆 `X?` 的 `case` 收到 `X` 时拆它的 `some`（`3 | (case (some v) v none 0)` 给出 3）；拆的类型接不上时报 `case takes x:result; here it gets a num: (case ok:num->a err:text->a x:result) a`（签名里分支写成以标签为名的参数）。分支都不给出值时只拆一个值。
 - 它是一个调用，写在哪里都一样：步骤、参数、表达式（`((some 3) | (case (some v) v none 0)) + 1`）、函数类型的位置（`(filter (case (some v) (v > 2) none 0))` 对每个元素拆）。
 
 ## 5. 类型检查
@@ -97,3 +97,40 @@
 - 和类型的值是一个标签和它带的值（`eval::Value::Sum`）。按标签名比较：结构相同的两个别名的值相同当且仅当标签相同、带的值相同。
 - `@derive show` 生成的实现照构造的写法写：`nothing`、`(just 3)`、`(cons (1, (cons (2, nil))))`、`(rect (2, 5))`；标签写名字，不写模块。`@derive eq` 生成的实现在标签相同、带的值相等时为 1。
 - 这一步没有宿主函数取或给出和类型的值。
+
+## 7. 接点的声明 `junction`
+
+```
+(junction (opt a) (bind some) (to [a]) (default else))     # 模块 opt
+```
+
+一个值交给函数时怎样相接（《[求值](evaluation.md)》 第 3 节）看两边类型的**外层构造子**：列表 `[X]` 的那一套由核心给出，别的由 `junction` 项声明。这一项说一个和类型的别名作外层时的三件事：
+
+- **`(bind TAG)`**：bind。值是带 `TAG` 的时，对它带的值调用函数；是别的标签时不调用，结果就是这个值（结果的类型外层也是这个别名时；否则见《[求值](evaluation.md)》 第 3 节第 4 条）。由它也得到 **pure**：把一个值作成这个别名的值，就是 `(TAG v)`。`TAG` 带的类型恰好是头里的参数，别的标签都不带值，所以核心不调用函数，直接拆、造这个值。
+- **`(to [a])`**：可选。值给要列表的地方时转换成列表：`TAG` 带的值是唯一的元素，别的标签是空列表。目标只能是头的参数的列表 `[a]`。
+- **`(default F)`**：可选。只用于提示：这个别名的值用在要它带的类型的地方（不在接点上）时，报错写出 `write (F D X)`。`F` 是两个参数的函数 `(F d:a x:(NAME a)) a`：内置函数和 `def` 按签名查，`@inline` 的 `def` 按函数体在这两个参数的类型上查出的类型查。
+
+规则：
+
+- 头是 `(NAME a)`：一个参数的别名，参数照它的别名写；声明写在别名所在的模块（`junction (opt a): opt is a type of module opt, where its junction is declared`）。
+- **挂在结构上**：和类型按结构比较（第 1 节），所以声明对结构相同的所有别名成立，它们共用这一个声明；所有读入的模块里同一个结构只能声明一次：`junction (maybe a) is declared in opt and in program: a structure has one junction`。
+- **只写在语言和宿主登记的源里**，同 `extern`、`@postfix`：接点的做法对所有程序一样、在运行前定下，每个进程读一次。程序写的 `junction` 项照样检查，然后报 `junction (box a): a junction is declared only in the sources the language and the host register`。登记的源里至多一个和带声明（它的 pure 不用记下是哪个和）。
+- 语言的模块 `opt` 声明 `(junction (opt a) (bind some) (to [a]) (default else))`：`X?` 有值才调用、`X` 作成 `X?` 是 `some`、给列表参数时是零个或一个元素，提示写 `(else D X)`（`else` 是同一模块的 `@inline` 定义，`(def @inline (else d x) x | (case (some v) v none d))`）。核心不认 `opt`、`none`、`some`、`else` 这些名字，都从这个声明来；`@postfix`（第 2 节）只是 `X?` 的写法。
+- `--show-builtins` 在模块的一节里照写下的样子写出它的 `junction` 项。
+
+报错（`tests/lang/parse-junction.pipe`）：
+
+| 情形 | 报错 |
+|---|---|
+| 外部类型 | `junction num: num is a foreign type, no sum` |
+| 没有这个别名 | `junction (pair a): unknown type pair` |
+| 别名不是一个参数 | `junction (two a b): a junction is declared on a type of one parameter, as in (junction (opt a) ...)` |
+| 参数和别名写的不同 | `junction (box b): write the type with its parameter as its alias does, (box a)` |
+| 没写 `bind` | `junction (box a): write the tag its bind takes apart, (bind TAG)` |
+| 不是它的标签 | `junction (box a): bind some: some is not a tag of box; its tags: full nothing` |
+| 标签带的不是参数 | `junction (box a): bind count: the tag of the bind carries a, the parameter; count carries num`（不带值时 `nothing carries no value`） |
+| 别的标签带值 | `junction (box a): bind full: the other tags of (box a) carry no value; count carries num` |
+| 转换的目标不对 | `junction (box a): to [num]: a junction converts to [a], the list of its parameter` |
+| `default` 的签名不对 | `junction (box a): default pick: the default is a function (F d:a x:(box a)) a` |
+| `default` 不是函数 | `junction (box a): default unbox: unknown function unbox` |
+| 一个子句写两次、未知的子句 | `junction (box a): (bind ...) is written twice`、`junction (box a): unknown clause (pure ...); known: bind to default` |

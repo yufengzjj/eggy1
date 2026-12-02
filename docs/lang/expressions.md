@@ -29,7 +29,7 @@
 
 ## 3. 数值函数
 
-数值函数每次调用时现算，什么都不存。数值函数交给它的值照接点的规则（《[求值](evaluation.md)》 第 3 节）：最后一个参数是 `term` 的数值函数在列表上 map，得 `[num]`（`(parse num_type "x") | (union id (parse num_type "x + y")) | size` 是 `[1, 3]`），所以在要 `num` 的地方（条件、运算符的操作数、`num` 参数、存 `num` 的全局变量的右边）给它列表是错误，要写出元素：`(size main)`、`(size (list.index i r))`。在 `term?` 上它给出 `num?`：none 时（列表为空、`index` 超出）不调用，得 none。`num?` 给要 `num` 的地方（运算符的操作数，`==`、`!=` 也是，条件、`num` 参数、存 `num` 的全局变量）是检查错误（《[求值](evaluation.md)》 第 3 节规则 5）；要数就用 `(else D X)` 写出 none 时用的数（见下）。最后一个参数是列表的数值函数（`any`、`all`、`minimal`）在空列表上照常求值，得 0。要处理空列表的地方显式写：`((else inf (size main)) < (else inf (size (main old))))`（列表为空时为假）、`(if (any 1) ...)`。程序顶层开头没有上一步的输出，不是空列表（《[求值](evaluation.md)》 第 6 节）；要在空列表上求值就从空列表开始：`e = ((parse num_type "x") | (filter 0))` 之后 `(print (any 1 e))` 写 0（全局变量的类型要由定义定下，`empty` 给出的 `[a]` 定不下）。
+数值函数每次调用时现算，什么都不存。数值函数交给它的值照接点的规则（《[求值](evaluation.md)》 第 3 节）：最后一个参数是 `term` 的数值函数在列表上 map，得 `[num]`（`(parse num_type "x") | (union id (parse num_type "x + y")) | size` 是 `[1, 3]`），所以在要 `num` 的地方（条件、运算符的操作数、`num` 参数、存 `num` 的全局变量的右边）给它列表是错误，要写出元素：`(size main)`、`(size (list.index i r))`。在 `term?` 上它给出 `num?`：none 时（列表为空、`index` 超出）不调用，得 none。`num?` 给要 `num` 的地方（运算符的操作数，`==`、`!=` 也是，条件、`num` 参数、存 `num` 的全局变量）是检查错误（《[求值](evaluation.md)》 第 3 节第 4 条）；要数就用 `(else D X)` 写出 none 时用的数（见下）。最后一个参数是列表的数值函数（`any`、`all`、`minimal`）在空列表上照常求值，得 0。要处理空列表的地方显式写：`((else inf (size main)) < (else inf (size (main old))))`（列表为空时为假）、`(if (any 1) ...)`。程序顶层开头没有上一步的输出，不是空列表（《[求值](evaluation.md)》 第 6 节）；要在空列表上求值就从空列表开始：`e = ((parse num_type "x") | (filter 0))` 之后 `(print (any 1 e))` 写 0（全局变量的类型要由定义定下，`empty` 给出的 `[a]` 定不下）。
 
 **形状**（模块 `term` 的函数，一个项的数）：`size`（节点数）、`vars`、`depth`、`mul`（乘积数）、`bitconst`（与常数的位运算数）、`arith_in_bit`（位运算下的算术数）、`shift`、`div`。
 
@@ -52,8 +52,8 @@
 **带参数的函数**：
 - `main` 是模块 `list` 里的 宏 `(def @inline (main l) (list.index 0 l))`，展开后给出 `a?`：`(main R)` 是 `R` 的第一个元素，单独写在要元素的地方是上一步输出的第一个元素（`(size main)`），单独作一步时给出它（`a | main | prepass ...`）；`R` 为空时是 none。`(list.index I R)` 是第 `I` 个（从 0 起）元素；`I` 为 `inf` 或超出时是 none。
 - `(size (main R))`：`R` 第一个元素的大小，类型 `num?`；`R` 为空时是 none。要数的地方写 `(else D (size (main R)))`。
-- `(else D X)`（模块 `pipe`，`(else d:a x:a?) a`）：`X` 有值时是它，none 时是 `D`。`D` 是值参数，同所有值参数在每次调用时求值（《[函数定义](functions.md)》 第 2.1 节）。`X` 是最后一个参数：`main | size | (else 0)` 同 `(else 0 (size main))`。
-- `(same r x)`（模块 `pipe`，`(same r:a? x:a?) num where a: eq`）：`r`、`x` 都有值、两个值相等时为 1（《[列表、元素和管线](pipeline.md)》 第 1.1 节；`(same (main R) main)`，在 `filter` 里 `(same (main R))`，元素照规则 6 当 `some`）；有一个是 none 时为 0，所以两个空列表的 `(same (main R) main)` 是 0。
+- `(else D X)`（模块 `opt` 的 `@inline` 定义 `(def @inline (else d x) x | (case (some v) v none d))`，在调用处展开，照 `(else d:a x:a?) a` 用）：`X` 有值时是它，none 时是 `D`。`D` 是值参数，同所有值参数在每次调用时求值（《[函数定义](functions.md)》 第 2.1 节）。`X` 是最后一个参数：`main | size | (else 0)` 同 `(else 0 (size main))`。
+- `(same r x)`（模块 `pipe`，`(same r:a? x:a?) num where a: eq`）：`r`、`x` 都有值、两个值相等时为 1（《[列表、元素和管线](pipeline.md)》 第 1.1 节；`(same (main R) main)`，在 `filter` 里 `(same (main R))`，元素照第 3 节的套一层 pure 当 `some`）；有一个是 none 时为 0，所以两个空列表的 `(same (main R) main)` 是 0。
 - `(any C)`：有一个元素单独满足 `C`；`(all C)`：列表不空，且每个元素都单独满足（`C` 是 `a->num`）；空列表上都得 0。`(any 1)` 就是"列表不空"。
 
 默认管线在可能为空的地方都显式处理：`repeat_then` 比较 `((any 1) && (same (main old) main))`，`smaller`、`repeat_smaller` 比较 `((else inf (size main)) < (else inf (size (main old))))`，`pipeline` 写 `(printed && (any 1) && !(same (main input) main))`。

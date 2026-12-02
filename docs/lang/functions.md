@@ -120,7 +120,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME g) g 
 - 函数的调用写在哪里都一样读：没有参数时写名字，有参数时写 `(NAME ARG ...)`，写在步骤位置、表达式里、要文本的地方、赋值右边、`print` 的参数里都是同一个调用；它给出的类型接不接得上所在的位置由检查看，不看它返回什么来读，内置函数、之前定义的 `def` 和同一组的 `def` 都一样（`(def (z1 x:num) x + 1)` 之后 `(if 1 (z1 2) id 0)` 给出 3：`if` 的 `p:a->b` 那一步给出数；`((l1 t) + 1)` 里 `l1` 给出列表时报 `(l1 t) gives [term], not a num`）。
 - 返回数的函数写在要 `num` 的地方：`(if (big 3) p id)`、`(filter (big 3))`、`keep = (big 3)`、运算符的操作数；也可以作管线的一步（《[求值](evaluation.md)》 第 2 节）。最后一个参数没写时由上一步的输出填入，写了时是那个值：`(big 3 t)`、`(big 3 ((lowbits lowbits_lims) | unshift))`。没有参数的函数写在括号里时，`(f)`、`(f t)`、`(f (a | b))` 是调用，`(f < 3)` 是括号里的管线（一步运算符表达式）。
 - 返回数的函数的调用和别的一样是一次运行，带 `@inline` 时在调用处的运行里求值。
-- 函数体里的数值函数在 `X?` 上给出 `num?`，给要数的地方是检查错误（《[求值](evaluation.md)》 第 3 节规则 5），所以返回数的函数要写出空列表时用的数，如 `(def (small k g) (else inf (size (main g))) < k)`。
+- 函数体里的数值函数在 `X?` 上给出 `num?`，给要数的地方是检查错误（《[求值](evaluation.md)》 第 3 节第 4 条），所以返回数的函数要写出空列表时用的数，如 `(def (small k g) (else inf (size (main g))) < k)`。
 - 相邻步骤的类型按《[求值](evaluation.md)》 第 2、3 节相接。
 
 ## 6. 名字和递归

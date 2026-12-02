@@ -22,7 +22,7 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 
 一个**程序**是一段源文本，由顶层项组成，一行一项（《[词法和语法](syntax.md)》 第 2 节），按顺序执行一次：
 
-- 定义：`(def ...)`（《[函数定义](functions.md)》）；`(type ...)`：类型别名和它的标签（《[和类型、case 和类型别名](sums.md)》 第 2 节），之后的项读在它后面；`(trait ...)`、`(impl ...)`：trait 和它的方法、实现（《[trait 和实现](traits.md)》），trait 之后的项读在它后面；`NAME = VALUE`：**定义**变量 `NAME`（《[化简库的变量](../lang-lib/variables.md)》，第 1.1 节）。
+- 定义：`(def ...)`（《[函数定义](functions.md)》）；`(type ...)`：类型别名和它的标签（《[和类型、case 和类型别名](sums.md)》 第 2 节），之后的项读在它后面；`(trait ...)`、`(impl ...)`：trait 和它的方法、实现（《[trait 和实现](traits.md)》），trait 之后的项读在它后面；`(junction ...)`：外层构造子的接点声明，只在语言和宿主登记的源里（《[和类型、case 和类型别名](sums.md)》 第 7 节）；`NAME = VALUE`：**定义**变量 `NAME`（《[化简库的变量](../lang-lib/variables.md)》，第 1.1 节）。
 - `(import "PATH")`：只能写在顶层，解析时处理（不是运行时的函数）。先按导入它的文件所在的目录找（调用方给的文本按当前目录），再找宿主登记的源文件（化简部分把 `src/mba.pipe` 编进程序，登记为 `"mba"`），都没有时报错。被导入文件的各项在导入的位置展开：定义照常登记，顶层语句在那里执行。同一个程序里一个文件只导入一次（再写只是在这里也打开它），成环报错并列出环上的文件（`import cycle: a.pipe -> b.pipe -> a.pipe`）。一个文件是一个模块，`import` 读入并打开它，`(import @qualified "PATH")` 只读入（《[词法和语法](syntax.md)》 第 3.2 节）。语言的模块和宿主的 `term` 不经 `import`，每个程序都打开。
 - **语句**：任何步骤或管线（`(parse num_type "x + y") | simplify | main | show`、`(print "hello world")`、`1 + 2`）；它的值不管是什么类型，照它的类型的 `show` 写出。
 
