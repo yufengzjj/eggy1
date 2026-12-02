@@ -660,7 +660,7 @@ impl Pipe {
     /// list and gives a declared sum that converts to a list, one element or none.
     pub fn picks(&self) -> bool {
         match self {
-            Pipe::App(Fun::Builtin(b), _) => b.sig.last.as_ref().is_some_and(|i| i.ty.is_list()) && super::junctions::outer(&b.sig.result).is_some_and(|(m, _)| m.converts(super::junctions::Ctor::List)),
+            Pipe::App(Fun::Builtin(b), _) => b.sig.last.as_ref().is_some_and(|i| i.ty.is_list()) && super::junctions::outer(&b.sig.result).is_some_and(|(m, _)| m.converts(super::junctions::Ctor::Seq)),
             Pipe::Seq(ps) => ps.last().is_some_and(Pipe::picks),
             Pipe::App(Fun::Def(c), _) => c.def.picks(),
             _ => false,

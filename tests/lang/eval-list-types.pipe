@@ -104,3 +104,18 @@ two | size
 (import "mba")
 
 # expect signature repeat_then: (repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a] where a: eq
+
+# ---
+# (array a) is the type [a] is written for, and is printed so.
+(def (total l:(array num)) (else 0 (list.index 0 l)) + (else 0 (list.index 1 l)))
+(def (pair x:num) x | (union id (x + 1)))
+(def (both l:(array num)) l | total)
+(print (total (pair 3)) (both (pair 5)))
+xs = (pair 2)
+xs
+
+# expect stderr: 7 11
+# expect signature total: (total l:[num]) num
+# expect signature both: (both l:[num]) num
+# expect signature xs: [num]
+# expect value: [2, 3]

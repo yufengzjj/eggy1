@@ -526,7 +526,7 @@ impl<'a> Infer<'a> {
     /// The pure of `n`: the value `g` made one of `n` where it fits `x`, what `n` holds.
     fn pure(&mut self, n: Ctor, g: &Ty, x: &Ty, r: &Ty) -> Outcome {
         match n {
-            Ctor::List => self.with(Feed::Single, g, x, r.clone()),
+            Ctor::Seq => self.with(Feed::Single, g, x, r.clone()),
             Ctor::Sum(_) => match self.attempt(|cx| cx.unify(g, x)) {
                 true => Outcome::Fed(Feed::Pure, r.clone()),
                 false => Outcome::Fail,
@@ -1284,7 +1284,7 @@ fn skip_conv(p: &Ty, r: &Ty) -> Feed {
 /// The feed that makes a value the pure of `n`.
 fn pure_feed(n: Ctor) -> Feed {
     match n {
-        Ctor::List => Feed::Single,
+        Ctor::Seq => Feed::Single,
         Ctor::Sum(_) => Feed::Pure,
     }
 }
@@ -1292,7 +1292,7 @@ fn pure_feed(n: Ctor) -> Feed {
 /// The feed that converts a value of `m` to one of `n`.
 fn conv_feed(m: Ctor, n: Ctor) -> Feed {
     match (m, n) {
-        (Ctor::Sum(_), Ctor::List) => Feed::SingleOpt,
+        (Ctor::Sum(_), Ctor::Seq) => Feed::SingleOpt,
         _ => unreachable!("only a declared sum converts, to a list"),
     }
 }
@@ -1300,7 +1300,7 @@ fn conv_feed(m: Ctor, n: Ctor) -> Feed {
 /// The feed of the bind of `m` whose results are of `m`.
 fn bind_feed(m: Ctor) -> Feed {
     match m {
-        Ctor::List => Feed::Concat,
+        Ctor::Seq => Feed::Concat,
         Ctor::Sum(_) => Feed::OptBind,
     }
 }
@@ -1308,7 +1308,7 @@ fn bind_feed(m: Ctor) -> Feed {
 /// The feed of the bind of `m` whose results are each made the pure of `m`.
 fn map_feed(m: Ctor) -> Feed {
     match m {
-        Ctor::List => Feed::Map,
+        Ctor::Seq => Feed::Map,
         Ctor::Sum(_) => Feed::OptMap,
     }
 }
@@ -1316,7 +1316,7 @@ fn map_feed(m: Ctor) -> Feed {
 /// The feed of the bind of `k` on a value of `m` converted to `k`.
 fn conv_bind_feed(m: Ctor, k: Ctor) -> Feed {
     match (m, k) {
-        (Ctor::Sum(_), Ctor::List) => Feed::OptList,
+        (Ctor::Sum(_), Ctor::Seq) => Feed::OptList,
         _ => unreachable!("only a declared sum converts, to a list"),
     }
 }
@@ -1324,7 +1324,7 @@ fn conv_bind_feed(m: Ctor, k: Ctor) -> Feed {
 /// The feed of the bind of `m` whose results, of `k`, are each converted to `m`.
 fn bind_conv_feed(m: Ctor, k: Ctor) -> Feed {
     match (m, k) {
-        (Ctor::List, Ctor::Sum(_)) => Feed::MapSome,
+        (Ctor::Seq, Ctor::Sum(_)) => Feed::MapSome,
         _ => unreachable!("only a declared sum converts, to a list"),
     }
 }
