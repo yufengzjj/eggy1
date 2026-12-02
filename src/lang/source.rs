@@ -270,7 +270,7 @@ impl Compiled {
             Some("foreign") => return Err(NO_FOREIGN.into()),
             Some("def" | "extern") => return self.form(item, toks, defs, lets),
             Some("type") => {
-                let derived = super::sums::item(item, defs)?;
+                let derived = super::sums::item(item, defs, lets.registered())?;
                 lets.impls.extend(derived);
                 return Ok(());
             }

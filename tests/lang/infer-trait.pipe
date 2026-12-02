@@ -22,7 +22,6 @@
 
 # ---
 # An implementation whose context needs nothing: none of its letters' implementations.
-(type (opt a) <none | some: a>)
 (trait (pretty a) (pretty x:a) text)
 (impl (pretty (opt a)) (def (pretty x) x | (case (some v) "some" none "none")))
 (def (some_text x) (pretty (some x)))
@@ -64,11 +63,10 @@
 # expect error: def (f x): pretty: text has no pretty: write (impl (pretty text) ...)
 
 # ---
-(type (opt a) <none | some: a>)
 (trait (pretty a) (pretty x:a) text)
 (pretty (some 3))
 
-# expect error: pretty: (opt num) has no pretty: write (impl (pretty (opt a)) ...)
+# expect error: pretty: num? has no pretty: write (impl (pretty a?) ...)
 
 # ---
 (trait (pretty a) (pretty x:a) text)
@@ -94,7 +92,6 @@
 # ---
 # Ambiguity: what a constraint needs falls on a type nothing tells, in a def, at the top level,
 # in print and as the program's value.
-(type (opt a) <none | some: a>)
 (trait (pretty a) (pretty x:a) text)
 (impl (pretty (opt a)) (def (pretty x) x | (case (some v) (pretty v) none "none")))
 (pretty none)
@@ -102,7 +99,6 @@
 # expect error: pretty needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE
 
 # ---
-(type (opt a) <none | some: a>)
 (trait (pretty a) (pretty x:a) text)
 (impl (pretty (opt a)) (def (pretty x) x | (case (some v) (pretty v) none "none")))
 (def (f g) (pretty none))
@@ -124,11 +120,10 @@ pretty
 
 # ---
 # The body of a method may not make the impl's letters a known type.
-(type (opt a) <none | some: a>)
 (trait (pretty a) (pretty x:a) text)
 (impl (pretty (opt a)) (def (pretty x) x | (case (some v) (v + 1) none 0) | (print) | "a"))
 
-# expect error: def (pretty x) in (impl (pretty (opt a))): the body of pretty takes (opt num), where pretty in (impl (pretty (opt a))) takes (opt a)
+# expect error: def (pretty x) in (impl (pretty (opt a))): the body of pretty takes num?, where pretty in (impl (pretty (opt a))) takes a?
 
 # ---
 # A @pure method's impls are pure.

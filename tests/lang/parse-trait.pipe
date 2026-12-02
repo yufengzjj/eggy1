@@ -47,10 +47,10 @@
 
 # ---
 # A trait's name is a type name: not that of an alias of its module, nor a foreign type's.
-(type (opt a) <none | some: a>)
-(trait (opt a) (m x:a) num)
+(type (maybe a) <nothing | just: a>)
+(trait (maybe a) (m x:a) num)
 
-# expect error: opt is defined in module program as a type and as a trait
+# expect error: maybe is defined in module program as a type and as a trait
 
 # ---
 (trait (term a) (m x:a) num)
@@ -78,9 +78,9 @@
 
 # ---
 (trait (eg a) (m x:a) num)
-(type (opt a) <none | m: a>)
+(type (maybe a) <nothing | m: a>)
 
-# expect error: m is defined in module program as a tag of opt and as a method of eg
+# expect error: m is defined in module program as a tag of maybe and as a method of eg
 
 # ---
 (trait (eg a) (size x:a) num)
@@ -90,7 +90,6 @@
 
 # ---
 # The head of an impl is a type constructor with distinct letters.
-(type (opt a) <none | some: a>)
 (trait (eg a) (m x:a) num)
 (impl (eg (opt num)) (def (m x) 1))
 

@@ -16,7 +16,6 @@ f:num->num = size_of
 # ---
 # Implementations for sums by their aliases, for recursive sums, and a context from the
 # method's body.
-(type (opt a) <none | some: a>)
 (type (list a) <nil | cons: (a, (list a))>)
 (trait (pretty a) (pretty x:a) text)
 (impl (pretty num) (def (pretty x) "n"))
@@ -90,18 +89,18 @@ f:num->num = size_of
 # One impl for a type among the modules read: two aliases of one structure are one type.
 (import "imports/sized.pipe")
 (import @qualified "imports/optsized.pipe")
-(type (opt a) <none | some: a>)
-(impl (sized (opt a)) (def (size_of x) 2))
+(type (maybe a) <nothing | just: a>)
+(impl (sized (maybe a)) (def (size_of x) 2))
 
-# expect error: sized (opt a) is implemented in optsized and in program: one impl for a type
+# expect error: sized (maybe a) is implemented in optsized and in program: one impl for a type
 
 # ---
 # An impl from a module read: the alias of another module is the same type.
 (import "imports/sized.pipe")
 (import @qualified "imports/optsized.pipe")
-(type (maybe a) <none | some: a>)
-(def (m x:(maybe num)) (size_of x))
-(print (m (optsized.some 4)) (sized.doubled 3) (sized.doubled (optsized.some 1)))
+(type (perhaps a) <nothing | just: a>)
+(def (m x:(perhaps num)) (size_of x))
+(print (m (optsized.just 4)) (sized.doubled 3) (sized.doubled (optsized.just 1)))
 
 # expect stderr: 41 60 22
 

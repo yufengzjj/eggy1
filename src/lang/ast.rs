@@ -657,7 +657,7 @@ impl Pipe {
     /// one element of a list.
     pub fn picks(&self) -> bool {
         match self {
-            Pipe::App(Fun::Builtin(b), _) => b.sig.last.as_ref().is_some_and(|i| i.ty.is_list()) && b.sig.result.is_opt(),
+            Pipe::App(Fun::Builtin(b), _) => b.sig.last.as_ref().is_some_and(|i| i.ty.is_list()) && b.sig.result.opt_of().is_some(),
             Pipe::Seq(ps) => ps.last().is_some_and(Pipe::picks),
             Pipe::App(Fun::Def(c), _) => c.def.picks(),
             _ => false,

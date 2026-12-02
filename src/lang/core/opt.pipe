@@ -1,0 +1,5 @@
+# The module opt: values that may be missing. X? is written for (opt X) and printed so. Every
+# program opens it.
+
+# A value of a, some v, or none.
+(type @postfix (opt a) <none | some: a>)

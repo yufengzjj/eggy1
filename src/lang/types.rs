@@ -159,8 +159,6 @@ pub enum Ty {
     Foreign(Elem, Arc<[Ty]>),
     /// `[X]`: a list of values of one type.
     List(Arc<Ty>),
-    /// `X?`: a value of `X` or none, a value of the sum `<none | some: X>`.
-    Opt(Arc<Ty>),
     /// A type variable: in a declaration, the letters by first appearance (`a` is 0); while a
     /// pipeline is checked, a variable of the inference (`infer::Infer`).
     Var(u32),
@@ -221,10 +219,15 @@ impl Sum {
         self.tags.iter().find(|(t, _)| &**t == n).map(|(_, t)| t.as_ref())
     }
 
-    /// The type `some` carries where the sum is `<none | some: X>`, the structure of `X?`.
+    /// The type of the value where the sum has the structure of the `@postfix` alias, as
+    /// `X?` has: `X`.
     pub fn opt_of(&self) -> Option<&Ty> {
+        let p = super::sums::postfix();
         match &self.tags[..] {
-            [(n, None), (s, Some(t))] if &**n == "none" && &**s == "some" => Some(t),
+            [a, b] => {
+                let (v, e) = if p.value_at == 0 { (a, b) } else { (b, a) };
+                (v.0 == p.value && e.0 == p.empty && e.1.is_none()).then_some(v.1.as_ref()).flatten()
+            }
             _ => None,
         }
     }
@@ -251,9 +254,14 @@ impl Ty {
         Ty::List(Arc::new(t))
     }
 
-    /// `t?`.
+    /// `t?`: the `@postfix` alias of `t`.
     pub fn opt(t: Ty) -> Ty {
-        Ty::Opt(Arc::new(t))
+        let p = super::sums::postfix();
+        let tags: Arc<[(Arc<str>, Option<Ty>)]> = match p.value_at {
+            0 => Arc::new([(p.value.clone(), Some(t.clone())), (p.empty.clone(), None)]),
+            _ => Arc::new([(p.empty.clone(), None), (p.value.clone(), Some(t.clone()))]),
+        };
+        Ty::Sum(Arc::new(Sum { tags, hint: Hint(Some(Arc::new((p.full.clone(), Arc::new([t]))))) }))
     }
 
     pub fn func(a: Ty, b: Ty) -> Ty {
@@ -269,22 +277,18 @@ impl Ty {
         matches!(self, Ty::List(_))
     }
 
-    pub fn is_opt(&self) -> bool {
-        matches!(self, Ty::Opt(_))
-    }
-
-    /// Whether it is `X?` or a sum of its structure `<none | some: X>`, which is the same type.
-    pub fn is_opt_like(&self) -> bool {
+    /// `X` where it is `X?`, a sum of the structure of the `@postfix` alias.
+    #[inline]
+    pub fn opt_of(&self) -> Option<&Ty> {
         match self {
-            Ty::Opt(_) => true,
-            Ty::Sum(s) => s.opt_of().is_some(),
-            _ => false,
+            Ty::Sum(s) => s.opt_of(),
+            _ => None,
         }
     }
 
     /// Whether it is a value one element stands for: a foreign value, `X?`, or a variable.
     pub fn is_element(&self) -> bool {
-        matches!(self, Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
+        matches!(self, Ty::Foreign(..) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
     }
 
     /// The type of the elements of a list type.
@@ -305,18 +309,10 @@ impl Ty {
         matches!(self, Ty::Fn(..))
     }
 
-    /// The type of the value of an `X?`, `X`; else the type itself.
-    pub fn inner(&self) -> &Ty {
-        match self {
-            Ty::Opt(x) => x,
-            t => t,
-        }
-    }
-
     /// Whether a value of this type is one a step gives or takes: no function, `any` or
     /// nothing.
     pub(crate) fn is_value(&self) -> bool {
-        matches!(self, Ty::List(_) | Ty::Foreign(..) | Ty::Opt(_) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
+        matches!(self, Ty::List(_) | Ty::Foreign(..) | Ty::Var(_) | Ty::Sum(_) | Ty::Rec(_))
     }
 
     /// Whether this is a function value's type: its parameters and its result values, the
@@ -390,7 +386,7 @@ impl Ty {
     pub fn has_vars(&self) -> bool {
         match self {
             Ty::Var(_) => true,
-            Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => t.has_vars(),
+            Ty::List(t) | Ty::Returned(t) => t.has_vars(),
             Ty::Fn(a, b) => a.has_vars() || b.has_vars(),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(Ty::has_vars),
             Ty::Sum(s) | Ty::Rec(s) => s.parts().any(Ty::has_vars),
@@ -402,7 +398,7 @@ impl Ty {
     pub fn holds_var(&self, k: u32) -> bool {
         match self {
             Ty::Var(j) => *j == k,
-            Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => t.holds_var(k),
+            Ty::List(t) | Ty::Returned(t) => t.holds_var(k),
             Ty::Fn(a, b) => a.holds_var(k) || b.holds_var(k),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(|t| t.holds_var(k)),
             Ty::Sum(s) | Ty::Rec(s) => s.parts().any(|t| t.holds_var(k)),
@@ -414,7 +410,7 @@ impl Ty {
     pub fn var_count(&self) -> u32 {
         match self {
             Ty::Var(k) => k.saturating_add(1),
-            Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => t.var_count(),
+            Ty::List(t) | Ty::Returned(t) => t.var_count(),
             Ty::Fn(a, b) => a.var_count().max(b.var_count()),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().map(Ty::var_count).max().unwrap_or(0),
             Ty::Sum(s) | Ty::Rec(s) => s.parts().map(Ty::var_count).max().unwrap_or(0),
@@ -430,7 +426,6 @@ impl Ty {
         match self {
             Ty::Var(k) => f(*k),
             Ty::List(t) => Ty::list(t.map_vars(f)),
-            Ty::Opt(t) => Ty::opt(t.map_vars(f)),
             Ty::Returned(t) => Ty::Returned(Arc::new(t.map_vars(f))),
             Ty::Fn(a, b) => Ty::func(a.map_vars(f), b.map_vars(f)),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.map_vars(f)).collect()),
@@ -449,7 +444,6 @@ impl Ty {
         }
         match self {
             Ty::List(t) => Ty::List(Arc::new(t.walk(depth, f))),
-            Ty::Opt(t) => Ty::Opt(Arc::new(t.walk(depth, f))),
             Ty::Returned(t) => Ty::Returned(Arc::new(t.walk(depth, f))),
             Ty::Fn(a, b) => Ty::func(a.walk(depth, f), b.walk(depth, f)),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.walk(depth, f)).collect()),
@@ -466,7 +460,7 @@ impl Ty {
         fn free(t: &Ty, d: u32) -> bool {
             match t {
                 Ty::RecVar(k) => *k >= d,
-                Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => free(t, d),
+                Ty::List(t) | Ty::Returned(t) => free(t, d),
                 Ty::Fn(a, b) => free(a, d) || free(b, d),
                 Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(|t| free(t, d)),
                 Ty::Sum(s) => s.parts().any(|t| free(t, d)),
@@ -554,6 +548,8 @@ impl Ty {
                 format!("({} {})", e.name(), args.join(" "))
             }
             Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {
+                Some(h) if h.0 == super::sums::postfix().full && matches!(h.1[0], Ty::Fn(..)) => format!("({})?", h.1[0].shown(names)),
+                Some(h) if h.0 == super::sums::postfix().full => format!("{}?", h.1[0].shown(names)),
                 Some(h) if h.1.is_empty() => super::sums::shown_alias(&h.0),
                 Some(h) => {
                     let args: Vec<String> = h.1.iter().map(|t| if matches!(t, Ty::Fn(..)) { format!("({})", t.shown(names)) } else { t.shown(names) }).collect();
@@ -566,8 +562,6 @@ impl Ty {
             },
             Ty::RecVar(k) => format!("^{k}"),
             Ty::List(e) => format!("[{}]", e.shown(names)),
-            Ty::Opt(e) if matches!(**e, Ty::Fn(..)) => format!("({})?", e.shown(names)),
-            Ty::Opt(e) => format!("{}?", e.shown(names)),
             Ty::Var(k) => name(*k, names),
             Ty::Any => "any".into(),
         }
@@ -643,7 +637,7 @@ impl<'s> TypeReader<'s, '_> {
         let (mut t, mut closed) = self.atom()?;
         while self.peek() == Some('?') {
             self.at += 1;
-            t = Ty::Opt(Arc::new(t));
+            t = Ty::opt(t);
             closed = false;
         }
         Ok((t, closed))
@@ -1096,7 +1090,9 @@ mod tests {
             let e = Ty::parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");
         }
-        assert_eq!(Ty::parse("term??").unwrap(), Ty::Opt(Arc::new(Ty::parse("term?").unwrap())), "X?? is a type of its own");
+        assert_eq!(Ty::parse("term??").unwrap(), Ty::opt(Ty::parse("term?").unwrap()), "X?? is a type of its own");
+        assert_eq!(Ty::parse("term?").unwrap(), Ty::parse("<none | some: term>").unwrap(), "X? is the sum of the @postfix alias");
+        assert_eq!(Ty::parse("<none | some: term>").unwrap().to_string(), "<none | some: term>");
         assert_ne!(Ty::parse("term??").unwrap(), Ty::parse("term?").unwrap());
         assert_eq!(Ty::parse("term??").unwrap().to_string(), "term??");
         assert_eq!(Ty::parse("<a | b: num>").unwrap(), Ty::parse("<b: num | a>").unwrap());

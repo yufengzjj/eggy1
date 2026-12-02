@@ -1,19 +1,18 @@
 # Constructors have the signatures their aliases give, written by the alias.
-(type @derive eq @derive show (opt a) <none | some: a>)
+(type @derive eq @derive show (maybe a) <nothing | just: a>)
 (type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
 (type @derive eq @derive show result <ok: term | err: text>)
-f1:num->(opt num) = some
+f1:num->(maybe num) = just
 f2:(num, (list num))->(list num) = cons
 f3:text->result = err
-(def (o x:(opt num)) x)
+(def (o x:(maybe num)) x)
 (def (l x:(list num)) x)
-(print (3 | f1) (o none) ((1, nil) | f2) (l nil) ((parse "i64" "x") | main | ok) ("e" | f3))
+(print (3 | f1) (o nothing) ((1, nil) | f2) (l nil) ((parse "i64" "x") | main | ok) ("e" | f3))
 
-# expect stderr: (some 3) none (cons (1, nil)) nil (ok x) (err e)
+# expect stderr: (just 3) nothing (cons (1, nil)) nil (ok x) (err e)
 
 # ---
 # A def's signature is inferred from case and generalized.
-(type @derive eq @derive show (opt a) <none | some: a>)
 (type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
 (def (unwrap d x) x | (case (some v) v none d))
 (def (sum l) l | (case nil 0 (cons (h, t)) h + (sum t)))
@@ -21,17 +20,16 @@ f3:text->result = err
 (def (head l) l | (case nil none (cons (h, t)) (some h)))
 (print (unwrap 0 (some 2)) (len (cons ("a", nil))) (head (cons (5, nil))))
 
-# expect stderr: 2 1 (some 5)
-# expect signature unwrap: (unwrap d:a x:(opt a)) a
+# expect stderr: 2 1 5
+# expect signature unwrap: (unwrap d:a x:a?) a
 # expect signature sum: (sum l:(list num)) num
 # expect signature len: (len l:(list a)) num
-# expect signature head: (head l:(list a)) (opt a)
+# expect signature head: (head l:(list a)) a?
 # expect warning: head: variable t is bound and never read
 
 # ---
 # A parameter written with a sum's type, an alias or the sum itself, takes a value of an
 # alias of that structure.
-(type @derive eq @derive show (opt a) <none | some: a>)
 (type @derive eq @derive show result <ok: num | err: text>)
 (def (f r:<err: text | ok: num>) r | (case (ok n) n (err e) (e | (print "error") | 0)))
 (def (g x:(opt num)) x | (case (some v) v none 0))
@@ -40,13 +38,12 @@ f3:text->result = err
 # expect stderr: error
 # expect stderr: 3 0 4
 # expect signature f: (f r:<err: text | ok: num>) num
-# expect signature g: (g x:(opt num)) num
+# expect signature g: (g x:num?) num
 # expect warning: f: 0 does not read the previous step's output, which is dropped
 
 # ---
 # Tag order does not matter: two aliases that list the same tags are one type.
 (import @qualified "imports/back.pipe")
-(type @derive eq @derive show (opt a) <none | some: a>)
 (def (g x:(opt num)) x | (case (some v) v none 0))
 (print (g (back.some 4)) (g back.none))
 
@@ -54,14 +51,14 @@ f3:text->result = err
 
 # ---
 # Types of values print by the alias they were made by; a sum without one by its tags.
-(type @derive eq @derive show (opt a) <none | some: a>)
-(def (wrap x:<none | some: num>) x)
-(print (some (some 1)))
-(some (wrap none))
+(type @derive eq @derive show (maybe a) <nothing | just: a>)
+(def (wrap x:<nothing | just: num>) x)
+(print (just (just 1)))
+(just (wrap nothing))
 
-# expect stderr: (some (some 1))
-# expect signature wrap: (wrap x:<none | some: num>) <none | some: num>
-# expect value: (some none)
+# expect stderr: (just (just 1))
+# expect signature wrap: (wrap x:<just: num | nothing>) <just: num | nothing>
+# expect value: (just nothing)
 
 # ---
 # A type variable never stands for a recursive type's inside: an alias of another structure
@@ -84,44 +81,67 @@ f3:text->result = err
 
 # ---
 # case on a value of no sum, or of another sum.
-(type @derive eq @derive show (opt a) <none | some: a>)
-3 | (case (some v) v none 0)
+(type result <ok: num | err: text>)
+3 | (case (ok v) v (err e) 0)
 
-# expect error: case takes x:(opt a); here it gets a num: (case some:a->b none:b x:(opt a)) b
+# expect error: case takes x:result; here it gets a num: (case ok:num->a err:text->a x:result) a
 
 # ---
 # The branches give one type.
-(type @derive eq @derive show (opt a) <none | some: a>)
 (some 3) | (case (some v) v none "a")
 
 # expect error: the branches of case give num and text
 
 # ---
 # Branches give values or none at all.
-(type @derive eq @derive show (opt a) <none | some: a>)
 (some 3) | (case (some v) v none (print "none"))
 
 # expect error: the branch none of case gives no value, where the others give one
 
 # ---
 # Values of sums that carry functions are not compared.
-(type @derive eq @derive show (opt a) <none | some: a>)
 (some size) == (some size)
 
 # expect error: (some size) == (some size): term->num has no eq: function values have no impls
 
 # ---
 # Two sums of different structures do not compare.
-(type @derive eq @derive show (opt a) <none | some: a>)
 (some (some 1)) == (some 1)
 
-# expect error: (some (some 1)) == (some 1) compares (opt (opt num)) and (opt num)
+# expect error: (some (some 1)) == (some 1) compares num?? and num?: write (else D (some (some 1)))
 
 # ---
-# (opt num) is num?: a value of X? is a value of the sum <none | some: a>.
-(type @derive eq @derive show (opt a) <none | some: a>)
-(def (f x:num?) 1)
-(f (some 3))
+# (opt num) is num?: the @postfix alias opt is written and printed X?.
+(def (f x:(opt num)) x | (case (some v) v none 0))
+(def (g x:num?) (f x))
+(def (h x:(opt (opt num))) x)
+(print (g (some 3)) (f 4) (g none) (h (some none)))
 
-# expect warning: def (f x): parameter x is never used in the body
-# expect value: 1
+# expect stderr: 3 4 0 none
+# expect signature f: (f x:num?) num
+# expect signature g: (g x:num?) num
+# expect signature h: (h x:num??) num??
+
+# ---
+# An alias of the structure of X? under another name is X?: it takes values of X? and gives
+# them, junctions treat it as X?, and it prints as written.
+(type (maybe a) <none | some: a>)
+(def (f x:(maybe num)) x | (case (opt.some v) v opt.none 0))
+(def (g x:num?) x)
+(def (k x:(maybe term)) x)
+(print (f (g 3)) (f 4) (f (main (5 | (union id)))) (k (parse "i64" "x")) (k opt.none))
+(parse "i64" "x + y") | k | size
+
+# expect stderr: 3 4 5 x none
+# expect signature f: (f x:(maybe num)) num
+# expect signature g: (g x:num?) num?
+# expect signature k: (k x:(maybe term)) (maybe term)
+# expect value: 3
+
+# ---
+# none and some of the module opt are seen in every program, and the program's own are a
+# second module's: written without a module they are ambiguous.
+(type (maybe a) <none | some: a>)
+(some 3)
+
+# expect error: some is ambiguous: program.some and opt.some are both visible; write one of them

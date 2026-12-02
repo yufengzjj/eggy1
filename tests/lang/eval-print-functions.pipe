@@ -128,7 +128,6 @@ f:term->num = size
 
 # ---
 # The program's value may not hold a function: a sum that carries one.
-(type @derive show (opt a) <none | some: a>)
 (some size)
 
 # expect error: the program writes its value (some size): term->num has no show: function values have no impls

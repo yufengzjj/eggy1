@@ -4,6 +4,6 @@ eggy1 --passes polish=nope x
 2
 ==== stdout
 ==== stderr
-error: invalid value 'polish=nope' for '--passes <PASSES>': unknown name nope
+error: invalid value 'polish=nope' for '--passes <PASSES>': unknown name nope; did you mean none?
 
 For more information, try '--help'.

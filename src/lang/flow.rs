@@ -106,10 +106,7 @@ pub(crate) fn mismatch(given: &str, takes: &str) -> String {
 /// The error where `e` gives `g`, an `X?`, off a junction, where an `X` is needed.
 fn opt_needed(cx: &Infer, e: &str, g: &Ty) -> String {
     let g = cx.zonk(g);
-    let x = match &g {
-        Ty::Opt(x) => (**x).clone(),
-        g => g.clone(),
-    };
+    let x = g.opt_of().unwrap_or(&g).clone();
     format!("{e} gives {g}, where a {x} is needed: write (else D {e})")
 }
 
@@ -124,15 +121,6 @@ fn fresh_vars(cx: &mut Infer, t: &Ty) -> Ty {
 /// Whether the types `a` and `b`, their variables apart, can be the same type.
 pub(crate) fn unifiable(a: &Ty, b: &Ty) -> bool {
     let mut cx = Infer::none();
-    let a = fresh_vars(&mut cx, a);
-    let b = fresh_vars(&mut cx, b);
-    cx.unify(&a, &b)
-}
-
-/// `unifiable` for the heads of two implementations: `X?` and the sum of its structure apart.
-pub(crate) fn same_heads(a: &Ty, b: &Ty) -> bool {
-    let mut cx = Infer::none();
-    cx.opt_sums = false;
     let a = fresh_vars(&mut cx, a);
     let b = fresh_vars(&mut cx, b);
     cx.unify(&a, &b)
@@ -514,7 +502,7 @@ fn infix_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, input
 fn compares(cx: &Infer, shown: &str, args: &[Pipe], x: &Ty, y: &Ty) -> String {
     let (x, y) = (cx.zonk(x), cx.zonk(y));
     for (i, (g, other)) in [(&x, &y), (&y, &x)].into_iter().enumerate() {
-        if let Ty::Opt(v) = g
+        if let Some(v) = g.opt_of()
             && unifiable(v, other)
         {
             return format!("{shown} compares {x} and {y}: write (else D {})", show_expr(written(cx, &args[i]), 1));
@@ -533,7 +521,7 @@ fn operands(cx: &Infer, name: &str, shown: &str, args: &[Pipe], g0: &Ty, g1: &Ty
     };
     for (a, g, other) in [(written(cx, &args[0]), g0, g1), (written(cx, &args[1]), g1, g0)] {
         match cx.resolve(g) {
-            Ty::Opt(x) if unifiable(&cx.zonk(&x), &cx.zonk(other)) => return opt_needed(cx, &show_expr(a, 1), g),
+            t if t.opt_of().is_some_and(|x| unifiable(&cx.zonk(x), &cx.zonk(other))) => return opt_needed(cx, &show_expr(a, 1), g),
             Ty::List(x) if unifiable(&cx.zonk(&x), &cx.zonk(other)) => return value_error(cx, Fault::NoRule, g, other, a, &needs(other)),
             _ if cx.unfilled_name(g).is_some() => return no_output(cx, g, &needs(other)),
             _ => {}
@@ -564,7 +552,8 @@ fn element_has(cx: &Infer, b: &Builtin, name: &str, args: &[Pipe], t: &Ty) -> Op
     let tr = b.sig.wheres.first().map(|(_, t)| t.clone())?;
     let t = cx.zonk(t);
     let x = match &t {
-        Ty::Opt(x) | Ty::List(x) if !x.has_vars() => (**x).clone(),
+        Ty::List(x) if !x.has_vars() => (**x).clone(),
+        t if let Some(x) = t.opt_of().filter(|x| !x.has_vars()) => x.clone(),
         _ => return None,
     };
     if super::traits::find(&tr, &t).is_some() || super::traits::find(&tr, &x).is_none() {
@@ -572,7 +561,7 @@ fn element_has(cx: &Infer, b: &Builtin, name: &str, args: &[Pipe], t: &Ty) -> Op
     }
     let a = written(cx, &args[0]);
     Some(match &t {
-        Ty::Opt(_) => opt_needed(cx, &show_expr(a, 1), &t),
+        t if t.opt_of().is_some() => opt_needed(cx, &show_expr(a, 1), t),
         _ => value_error(cx, Fault::NoRule, &t, &x, a, &format!("{name} needs a {x}")),
     })
 }
@@ -1051,7 +1040,7 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &'a Pipe, mut types: Vec<T
         }
     }
     let base = cx.params.len();
-    let value = |t: &Ty| matches!(t, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_));
+    let value = |t: &Ty| matches!(t, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_));
     cx.values.extend(d.params.iter().enumerate().filter(|(_, p)| value(&p.ty)).map(|(i, _)| base + i));
     if d.input.is_some() {
         cx.values.push(base + d.params.len());
@@ -1223,7 +1212,7 @@ fn inline_holes(cx: &mut Infer, a: &Apply, c: &Call, args: &[Pipe], inst: &Inst)
 /// Whether the function value `a` applies takes the previous step's output as a step does: its type
 /// reads its input.
 fn gives_whole_fn(a: &Apply) -> bool {
-    a.holes.last().is_some_and(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::Var(_)))
+    a.holes.last().is_some_and(|p| matches!(p.ty, Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_)))
 }
 
 /// Checks the head of the application `a`, whose call takes `input`, by the instance `inst`
@@ -1268,7 +1257,7 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, input: &Ty, inst: Option<&Inst>, r
             }
             for (q, t) in args {
                 match t {
-                    Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) => {
+                    Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) => {
                         step(cx, q, input)?;
                     }
                     t => arg(cx, t, q, input, Owner::Apply(a, t), At::Nowhere)?,
@@ -1402,7 +1391,7 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, input: &Ty, owner: Owner<'a>
             }
             return Ok(());
         }
-        Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::Var(_) | Ty::Tuple(_) => match a {
+        Ty::List(_) | Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_) | Ty::Tuple(_) => match a {
             Pipe::Name(n) => cx.local(n).unwrap_or_else(|| cx.fresh()),
             // A parameter given on to one whose type the declaration leaves open is its value.
             Pipe::Var(Slot::Param(i, ..)) if matches!(t, Ty::Var(_)) => cx.params[cx.base + *i].clone(),

@@ -35,7 +35,7 @@ pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
         return Some(Impl::native(|_, _, x, _| Ok(Value::Str(crate::lang::builtins::shown(x.get()).into()))));
     }
     if let Some((_, f)) = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == name) {
-        let alt = sig.result.is_opt().then(|| linear_mba::ALTERNATIVES.iter().find(|(a, _)| *a == name).map_or(0, |(_, bit)| *bit));
+        let alt = sig.result.opt_of().is_some().then(|| linear_mba::ALTERNATIVES.iter().find(|(a, _)| *a == name).map_or(0, |(_, bit)| *bit));
         return Some(pass(sig, *f, alt));
     }
     let (_, f) = linear_mba::POLISH.iter().find(|(n, _)| name.strip_prefix("polish_") == Some(n))?;
@@ -141,7 +141,7 @@ enum Fast {
 
 static FAST: LazyLock<Vec<Option<Fast>>> = LazyLock::new(|| {
     let fast = |b: &Builtin| {
-        let pass = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == b.name).filter(|_| !b.sig.result.is_opt());
+        let pass = linear_mba::TERM_PASSES.iter().find(|(n, _)| *n == b.name).filter(|_| !b.sig.result.opt_of().is_some());
         match pass {
             Some((_, f)) => Some(Fast::Each(*f)),
             None => linear_mba::POLISH.iter().find(|(n, _)| b.name.strip_prefix("polish_") == Some(n)).map(|(_, f)| Fast::Polish(*f)),

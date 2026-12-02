@@ -69,7 +69,7 @@ fn signature_names(block: &str) -> Vec<&str> {
 /// `X?` as its value or `none`.
 fn shown(v: &Value, t: Option<&Ty>) -> String {
     match (v, t) {
-        (Value::Sum(_, x), Some(Ty::Opt(e))) => x.as_ref().map_or_else(|| "none".into(), |x| shown(x, Some(e))),
+        (Value::Sum(_, x), Some(t)) if let Some(e) = t.opt_of() => x.as_ref().map_or_else(|| "none".into(), |x| shown(x, Some(e))),
         (Value::Word(u64::MAX), _) => "inf".into(),
         (Value::Word(n), _) => n.to_string(),
         (Value::Str(t), _) => t.to_string(),

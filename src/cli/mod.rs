@@ -29,7 +29,7 @@ pub fn listing(passes: &Passes) -> String {
         for s in all().iter().filter(|s| s.module == *m) {
             out += &format!("# {}\n{}\n", s.doc, s.decl_full());
         }
-        for item in crate::lang::vars::parsing(&mut passes.globals.clone(), || crate::lang::traits::items_of(m)) {
+        for item in crate::lang::vars::parsing(&mut passes.globals.clone(), || crate::lang::sums::items_of(m).into_iter().chain(crate::lang::traits::items_of(m)).collect::<Vec<_>>()) {
             out += &format!("{item}\n");
         }
         match *m {

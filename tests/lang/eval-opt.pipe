@@ -1,5 +1,4 @@
 # A value of X? is a value of the sum <none | some: a>: case takes apart what main gives.
-(type (opt a) <none | some: a>)
 (def (first_or d l) (main l) | (case (some v) v none d))
 l = (5 | (union id id))
 (print (first_or 0 l) (first_or 7 (l | (filter 0))))
@@ -9,7 +8,6 @@ l = (5 | (union id id))
 
 # ---
 # X?? is a type of its own: (some none) is a value, not none.
-(type (opt a) <none | some: a>)
 (def (nest x:num??) x | (case (some y) (y | (case (some v) v none 1)) none 0))
 (print (nest none) (nest (some none)) (nest (some (some 3))))
 
@@ -17,16 +15,18 @@ l = (5 | (union id id))
 
 # ---
 # A value X given where X? is taken is the some of it (rule 6): at an argument, at the last
-# parameter, for each element of a list mapped and in an assignment to a global variable.
-(type (opt a) <none | some: a>)
+# parameter, for each element of a list mapped, in an assignment to a global variable and for
+# the value a case on X? takes apart.
 (def (plus x:num? d:num) x | (case (some v) v + d none 0))
 (def (tag x:num?) x | (case (some v) v + 10 none 0))
 n = (5 | (union id) | (filter 0) | main)
 (print (plus 4 1) (4 | tag) (2 | (union id id) | tag) (tag n))
 0 | n = 3 | (print (tag n))
+(print (4 | (case (some v) v + 10 none 0)))
 
 # expect stderr: 5 14 [12, 12] 0
 # expect stderr: 13
+# expect stderr: 14
 # expect value: 0
 
 # ---
@@ -34,7 +34,6 @@ n = (5 | (union id) | (filter 0) | main)
 # gives: small_blocks, term -> term?, gives the some of its input.
 (import "mba")
 mba.num_type = "u32"
-(type (opt a) <none | some: a>)
 (def (value t:term?) t | (case (some v) (v | size) none 0))
 x = (parse num_type "x * y")
 x | (small_blocks block_lims) | (print value)
@@ -66,3 +65,17 @@ l = (5 | (union id))
 (main l) == 5
 
 # expect error: (main l) == 5 compares num? and num: write (else D (main l))
+
+# ---
+# none and some, the tags of opt, are seen in every program.
+(def (f x:num?) x)
+(print (some 3) (f none) (opt.some 4) (f opt.none) ((some 5) | (case (some v) v + 1 none 0)))
+
+# expect stderr: 3 none 4 none 6
+
+# ---
+# A program's own none is a second one: none written without a module is ambiguous.
+(def (none) 3)
+none
+
+# expect error: none is ambiguous: program.none and opt.none are both visible; write one of them

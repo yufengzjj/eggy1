@@ -112,7 +112,7 @@ mba.keep = 1
 (def @inline (x) id)
 (def @inline (y) nope)
 
-# expect error: unknown name nope
+# expect error: unknown name nope; did you mean none?
 
 # ---
 (import "mba")
@@ -188,7 +188,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline g) g | nope)
 
-# expect error: unknown name nope
+# expect error: unknown name nope; did you mean none?
 
 # ---
 (import "mba")
@@ -218,7 +218,7 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline g) g | (if nope id id))
 
-# expect error: unknown name nope
+# expect error: unknown name nope; did you mean none?
 
 # ---
 (import "mba")

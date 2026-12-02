@@ -50,7 +50,7 @@
 (import "mba")
 (parse num_type "x") | main | (if nope id id)
 
-# expect error: unknown name nope
+# expect error: unknown name nope; did you mean none?
 
 # ---
 (import "mba")

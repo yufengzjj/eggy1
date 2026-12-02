@@ -166,18 +166,20 @@ pub(crate) fn head_at(toks: &[Tok], item: &str) -> Option<(Head, usize)> {
 
 /// The `type` item `toks` hold, `(type NAME STRUCT)` or `(type (NAME PARAM ...) STRUCT)`: the
 /// alias's name, its parameters and the type it names, as written.
-pub(crate) fn type_item(toks: &[Tok]) -> Result<(String, Vec<String>, String, Vec<String>), String> {
+pub(crate) fn type_item(toks: &[Tok]) -> Result<TypeItem, String> {
     let mut r = Reader { toks, at: 0 };
     let bad = |r: &Reader| format!("expected (type NAME <...>) or (type (NAME PARAM ...) <...>), found {}", r.found());
     if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "type") {
         return Err(bad(&r));
     }
-    let mut derives = Vec::new();
+    let (mut derives, mut postfix) = (Vec::new(), false);
     while r.peek() == Some(&Tok::At) {
         r.at += 1;
         match r.name("an attribute after @")?.as_str() {
             "derive" => derives.push(r.name("a trait after @derive")?),
-            a => return Err(format!("unknown attribute @{a} of a type; known: @derive")),
+            "postfix" if postfix => return Err("a type has @postfix once".into()),
+            "postfix" => postfix = true,
+            a => return Err(format!("unknown attribute @{a} of a type; known: @derive @postfix")),
         }
     }
     let (name, params) = match r.peek() {
@@ -200,7 +202,17 @@ pub(crate) fn type_item(toks: &[Tok]) -> Result<(String, Vec<String>, String, Ve
     let body = r.type_text()?;
     r.expect(Tok::Close, &format!(") after the type {name} names"))?;
     r.end()?;
-    Ok((name, params, body, derives))
+    Ok(TypeItem { name, params, body, derives, postfix })
+}
+
+/// An item `(type ...)` as read: its name, parameters, body, the traits of its `@derive`s and
+/// whether it has `@postfix`.
+pub(crate) struct TypeItem {
+    pub name: String,
+    pub params: Vec<String>,
+    pub body: String,
+    pub derives: Vec<String>,
+    pub postfix: bool,
 }
 
 fn starts_item(t: Option<&Tok>) -> bool {

@@ -12,9 +12,11 @@ use super::types::{Elem, Ty, no_args};
 use std::sync::LazyLock;
 
 /// The sources of the language's modules, which every program opens, in the order they are
-/// read: a source settles the constraints of its `def`s once read, so `num` and `io`, whose
-/// traits have the implementations the others use, come first.
-pub(crate) const SOURCES: [(&str, &str); 5] = [
+/// read: `opt` first, since `X?` is written in the others; a source settles the constraints of
+/// its `def`s once read, so `num` and `io`, whose traits have the implementations the others use,
+/// come next.
+pub(crate) const SOURCES: [(&str, &str); 6] = [
+    ("opt", include_str!("opt.pipe")),
     ("num", include_str!("num.pipe")),
     ("io", include_str!("io.pipe")),
     ("list", include_str!("list.pipe")),
@@ -24,7 +26,7 @@ pub(crate) const SOURCES: [(&str, &str); 5] = [
 
 /// The modules every program opens: the language's, the forms' `tuple` and the one the host
 /// registers for its element type.
-pub const OPENED: [&str; 7] = ["list", "pipe", "tuple", "num", "io", "time", "term"];
+pub const OPENED: [&str; 8] = ["opt", "list", "pipe", "tuple", "num", "io", "time", "term"];
 
 /// Which of the language's traits the trait `name` of the module `module` is: `eq`, `ord` and
 /// `show`, which tuples have by a rule and `@derive` makes.

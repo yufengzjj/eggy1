@@ -41,7 +41,7 @@ impl<'a> Elab<'a> {
         let p = &mut self.params[i];
         p.uses += 1;
         match &p.ty {
-            Some(t) if *t == ty || matches!(t, Ty::Opt(e) if **e == ty) || matches!(t, Ty::Fn(..)) && t.fits(&ty) => Ok(()),
+            Some(t) if *t == ty || t.opt_of() == Some(&ty) || matches!(t, Ty::Fn(..)) && t.fits(&ty) => Ok(()),
             Some(t) if t.is_value() && ty.is_value() => Ok(()),
             Some(t) if p.annotated && matches!(t, Ty::Fn(..)) && !t.is_pipe() => Err(format!("parameter {n}:{t} is used where {ty} is wanted")),
             Some(t) => Err(format!("parameter {n} is used as {t} and as {ty}")),
@@ -333,14 +333,11 @@ pub(crate) struct Infer<'a> {
     pub(crate) infix: Option<(String, String)>,
     /// The operands of that call.
     pub(crate) infix_args: Option<&'a [super::ast::Pipe]>,
-    /// `X?` and a sum `<none | some: X>` are one type; not for the heads of implementations,
-    /// which keep the language's `X?` and an alias of its structure apart (`flow::same_heads`).
-    pub(crate) opt_sums: bool,
 }
 
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
-        Infer { vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(), skips: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new(), infix: None, infix_args: None, opt_sums: true }
+        Infer { vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0, params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(), locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(), skips: Vec::new(), rebinds: Vec::new(), tuples: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(), expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0, wanted: Vec::new(), infix: None, infix_args: None }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -380,7 +377,6 @@ impl<'a> Infer<'a> {
                 None => t.clone(),
             },
             Ty::List(t) => Ty::list(self.zonk(t)),
-            Ty::Opt(t) => Ty::opt(self.zonk(t)),
             Ty::Returned(t) => Ty::Returned(std::sync::Arc::new(self.zonk(t))),
             Ty::Fn(a, b) => Ty::func(self.zonk(a), self.zonk(b)),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.zonk(t)).collect()),
@@ -395,7 +391,7 @@ impl<'a> Infer<'a> {
     fn occurs(&self, k: u32, t: &Ty) -> bool {
         match t {
             Ty::Var(j) => *j == k || self.vars[*j as usize].as_ref().is_some_and(|u| self.occurs(k, u)),
-            Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => self.occurs(k, t),
+            Ty::List(t) | Ty::Returned(t) => self.occurs(k, t),
             Ty::Fn(a, b) => self.occurs(k, a) || self.occurs(k, b),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(|t| self.occurs(k, t)),
             Ty::Sum(s) | Ty::Rec(s) => s.parts().any(|t| self.occurs(k, t)),
@@ -417,8 +413,7 @@ impl<'a> Infer<'a> {
         match (self.resolve(a), self.resolve(b)) {
             (Ty::Var(x), Ty::Var(y)) if x == y => true,
             (Ty::Var(x), t) | (t, Ty::Var(x)) => self.bind(x, t),
-            (Ty::List(x), Ty::List(y)) | (Ty::Opt(x), Ty::Opt(y)) | (Ty::Returned(x), Ty::Returned(y)) => self.unify(&x, &y),
-            (Ty::Opt(x), Ty::Sum(s)) | (Ty::Sum(s), Ty::Opt(x)) if self.opt_sums => s.opt_of().is_some_and(|t| self.unify(&x, t)),
+            (Ty::List(x), Ty::List(y)) | (Ty::Returned(x), Ty::Returned(y)) => self.unify(&x, &y),
             (Ty::Fn(a, b), Ty::Fn(c, d)) => self.unify(&a, &c) && self.unify(&b, &d),
             (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| self.unify(x, y)),
             (Ty::Foreign(e, xs), Ty::Foreign(f, ys)) => e == f && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| self.unify(x, y)),
@@ -491,8 +486,8 @@ impl<'a> Infer<'a> {
         let input = rule == Rule::Last;
         match (&gt, p) {
             (Ty::Var(_), _) => Outcome::Wait,
-            (g, p) if g.is_opt_like() && p.is_opt_like() => self.whole(g, p, r),
-            (Ty::Opt(e), Ty::List(pe)) => {
+            (g, p) if g.opt_of().is_some() && p.opt_of().is_some() => self.whole(g, p, r),
+            (g, Ty::List(pe)) if let Some(e) = g.opt_of() => {
                 let e = self.top(e).clone();
                 match &e {
                     Ty::Var(_) if input => Outcome::Wait,
@@ -500,17 +495,17 @@ impl<'a> Infer<'a> {
                     _ => self.with(Feed::SingleOpt, &e, pe, r.clone()),
                 }
             }
-            (Ty::Opt(_), _) if !input => Outcome::Fail,
-            (Ty::Opt(e), _) => {
+            (g, _) if g.opt_of().is_some() && !input => Outcome::Fail,
+            (g, _) if let Some(e) = g.opt_of() => {
                 let e = self.top(e).clone();
                 self.with(Self::opt_feed(r), &e, p, Self::some(r))
             }
-            (_, Ty::Opt(x)) if matches!(**x, Ty::Var(_)) => self.whole(g, p, r),
-            (Ty::List(ge), _) if !matches!(p, Ty::List(_)) && !matches!(p, Ty::Opt(x) if matches!(**x, Ty::List(_))) => {
+            (_, p) if matches!(p.opt_of(), Some(Ty::Var(_))) => self.whole(g, p, r),
+            (Ty::List(ge), _) if !matches!(p, Ty::List(_)) && !matches!(p.opt_of(), Some(Ty::List(_))) => {
                 if !input {
                     return Outcome::Fail;
                 }
-                if matches!(self.top(ge), Ty::Var(_)) && matches!(p, Ty::Opt(_)) {
+                if matches!(self.top(ge), Ty::Var(_)) && p.opt_of().is_some() {
                     return Outcome::Wait;
                 }
                 let (f, t) = Self::map(r);
@@ -527,7 +522,7 @@ impl<'a> Infer<'a> {
     fn opt_feed(r: &Ty) -> Feed {
         match r {
             Ty::List(_) => Feed::OptList,
-            Ty::Opt(_) => Feed::OptBind,
+            r if r.opt_of().is_some() => Feed::OptBind,
             _ => Feed::OptMap,
         }
     }
@@ -555,7 +550,7 @@ impl<'a> Infer<'a> {
     fn map(r: &Ty) -> (Feed, Ty) {
         match r {
             Ty::List(_) => (Feed::Concat, r.clone()),
-            Ty::Opt(s) => (Feed::MapSome, Ty::list((**s).clone())),
+            r if let Some(s) = r.opt_of() => (Feed::MapSome, Ty::list(s.clone())),
             _ => (Feed::Map, Ty::list(r.clone())),
         }
     }
@@ -564,7 +559,8 @@ impl<'a> Infer<'a> {
     /// `r?`.
     fn some(r: &Ty) -> Ty {
         match r {
-            Ty::List(_) | Ty::Opt(_) => r.clone(),
+            Ty::List(_) => r.clone(),
+            r if r.opt_of().is_some() => r.clone(),
             r => Ty::opt(r.clone()),
         }
     }
@@ -574,8 +570,8 @@ impl<'a> Infer<'a> {
     fn fit(&mut self, g: &Ty, p: &Ty) -> Option<bool> {
         match (self.resolve(g), self.resolve(p)) {
             (Ty::Var(_), _) => self.unify(g, p).then_some(false),
-            (g, _) if g.is_opt_like() => self.unify(&g, p).then_some(false),
-            (_, Ty::Opt(e)) => self.unify(g, &e).then_some(true),
+            (g, _) if g.opt_of().is_some() => self.unify(&g, p).then_some(false),
+            (_, ref p) if let Some(e) = p.opt_of() => self.unify(g, e).then_some(true),
             _ => self.unify(g, p).then_some(false),
         }
     }
@@ -586,12 +582,12 @@ impl<'a> Infer<'a> {
     /// number `num`.
     fn assumed(&self, rule: Rule, g: &Ty, p: &Ty) -> (Ty, Option<Ty>) {
         let inner = match self.top(g) {
-            Ty::Opt(e) | Ty::List(e) => Some(self.top(e)),
-            _ => None,
+            Ty::List(e) => Some(self.top(e)),
+            g => g.opt_of().map(|e| self.top(e)),
         };
         let a = inner.unwrap_or_else(|| self.top(g)).clone();
         let b = match (rule, self.top(g), p) {
-            (_, Ty::Opt(_), Ty::List(pe)) => Some((**pe).clone()),
+            (_, g, Ty::List(pe)) if g.opt_of().is_some() => Some((**pe).clone()),
             _ => Some(p.clone()),
         };
         (a, b)
@@ -601,7 +597,7 @@ impl<'a> Infer<'a> {
     /// value of an `X?`, or each element.
     fn default(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
         match (rule, self.resolve(g), p) {
-            (_, Ty::Opt(e), Ty::List(pe)) => self.with(Feed::SingleOpt, &e, pe, r.clone()),
+            (_, ref g, Ty::List(pe)) if let Some(e) = g.opt_of() => self.with(Feed::SingleOpt, e, pe, r.clone()),
             (_, Ty::List(e), _) => {
                 let (f, t) = Self::map(r);
                 self.with(f, &e, p, t)
@@ -680,9 +676,9 @@ impl<'a> Infer<'a> {
         }
         let want = p.clone();
         match (rule, self.resolve(g)) {
-            (Rule::Arg, Ty::Opt(x)) => {
+            (Rule::Arg, ref g) if let Some(x) = g.opt_of() => {
                 let at = self.snapshot();
-                let fits = self.unify(&x, &want);
+                let fits = self.unify(x, &want);
                 self.rollback(at);
                 if fits { Fault::Opt } else { Fault::NoRule }
             }
@@ -989,8 +985,8 @@ impl<'a> Infer<'a> {
             _ => u32::MAX,
         };
         let inside = match self.top(g) {
-            Ty::Opt(e) | Ty::List(e) => var(self.top(e)),
-            _ => u32::MAX,
+            Ty::List(e) => var(self.top(e)),
+            g => g.opt_of().map_or(u32::MAX, |e| var(self.top(e))),
         };
         [var(self.top(g)), inside]
     }
@@ -1063,7 +1059,7 @@ impl<'a> Infer<'a> {
     fn each_var(&self, t: &Ty, f: &mut impl FnMut(u32)) {
         match self.top(t) {
             Ty::Var(k) => f(*k),
-            Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => self.each_var(t, f),
+            Ty::List(t) | Ty::Returned(t) => self.each_var(t, f),
             Ty::Fn(a, b) => {
                 self.each_var(a, f);
                 self.each_var(b, f);
@@ -1122,7 +1118,7 @@ impl<'a> Infer<'a> {
         self.attempt(|cx| match (cx.resolve(have), cx.resolve(want)) {
             (Ty::Fn(p, r), Ty::Fn(w, v)) => match cx.decide_now(Rule::Last, &w, &p, &r) {
                 Outcome::Fed(f, _) if wraps(f) => false,
-                Outcome::Fed(_, t) if cx.resolve(&t).is_opt() && !matches!(cx.resolve(&v), Ty::Opt(_) | Ty::List(_) | Ty::Var(_)) => false,
+                Outcome::Fed(_, t) if cx.resolve(&t).opt_of().is_some() && !matches!(cx.resolve(&v), Ty::List(_) | Ty::Var(_)) && cx.resolve(&v).opt_of().is_none() => false,
                 Outcome::Fed(_, t) => matches!(cx.decide_now(Rule::Arg, &t, &v, &v), Outcome::Fed(f, _) if !wraps(f)),
                 _ => false,
             },
@@ -1278,7 +1274,7 @@ impl Ty {
     pub(crate) fn has_fn(&self) -> bool {
         match self {
             Ty::Fn(..) => true,
-            Ty::List(t) | Ty::Opt(t) | Ty::Returned(t) => t.has_fn(),
+            Ty::List(t) | Ty::Returned(t) => t.has_fn(),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(Ty::has_fn),
             Ty::Sum(s) | Ty::Rec(s) => s.tags.iter().filter_map(|(_, t)| t.as_ref()).any(Ty::has_fn),
             _ => false,
@@ -1301,9 +1297,9 @@ pub(crate) fn within(inside: &[String], active: &[String], e: String) -> String 
 fn skip_conv(p: &Ty, r: &Ty) -> Feed {
     match (p, r) {
         (Ty::Var(_), _) | (_, Ty::Var(_)) | (Ty::List(_), _) => Feed::Whole,
-        (Ty::Opt(_), Ty::List(_)) => Feed::SingleOpt,
+        (p, Ty::List(_)) if p.opt_of().is_some() => Feed::SingleOpt,
         (_, Ty::List(_)) => Feed::Single,
-        (p, Ty::Opt(_)) if !p.is_opt() => Feed::Pure,
+        (p, r) if r.opt_of().is_some() && p.opt_of().is_none() => Feed::Pure,
         _ => Feed::Whole,
     }
 }

@@ -5,6 +5,9 @@ eggy1 --show-builtins
 ==== stdout
 # The foreign types and built-in functions by module, in each in the order of its source, the functions written with their full names.
 
+# --- module opt (the language, which every program opens)
+(type @postfix (opt a) <none | some: a>)
+
 # --- module list (the language, which every program opens)
 # The elements c holds for, each taken alone.
 (extern @pure (list.filter c:a->num l:[a]) [a])

@@ -1,2 +1,2 @@
-# An alias of the same structure as other modules' opt, with its impls derived.
-(type @derive eq @derive show (opt a) <none | some: a>)
+# An alias of the same structure as other modules' maybe, with its impls derived.
+(type @derive eq @derive show (maybe a) <nothing | just: a>)

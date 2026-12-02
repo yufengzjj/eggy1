@@ -121,19 +121,10 @@ struct Tags {
 
 static TAGS: Mutex<Option<Tags>> = Mutex::new(None);
 
-/// The tags of the values of `X?`, numbered first in every process: `NONE` and `SOME`.
-const OPT_TAGS: [&str; 2] = ["none", "some"];
-pub const NONE: u32 = 0;
-pub const SOME: u32 = 1;
-
 /// The number of the tag name `n` in this process, which values hold.
 pub fn tag_id(n: &str) -> u32 {
     let mut t = TAGS.lock().unwrap();
-    let t = t.get_or_insert_with(|| {
-        let names: Vec<Arc<str>> = OPT_TAGS.iter().map(|n| Arc::from(*n)).collect();
-        let ids = names.iter().enumerate().map(|(k, n)| (n.clone(), k as u32)).collect();
-        Tags { names, ids }
-    });
+    let t = t.get_or_insert_with(|| Tags { names: Vec::new(), ids: FastMap::default() });
     if let Some(k) = t.ids.get(n) {
         return *k;
     }
@@ -146,10 +137,74 @@ pub fn tag_id(n: &str) -> u32 {
 
 /// The tag name of number `k`.
 pub fn tag_name(k: u32) -> Arc<str> {
-    if let Some(n) = OPT_TAGS.get(k as usize) {
-        return Arc::from(*n);
-    }
     TAGS.lock().unwrap().as_ref().expect("a tag made").names[k as usize].clone()
+}
+
+/// The alias marked `@postfix`, which `X?` writes and prints: its full name and short name, its
+/// tag that carries the value and the one that carries none, and the place of the first among
+/// the sorted tags. A registered source declares it; it is read before any signature, which may
+/// write `X?`.
+pub struct Postfix {
+    pub full: String,
+    pub name: String,
+    pub value: Arc<str>,
+    pub empty: Arc<str>,
+    pub value_at: usize,
+}
+
+/// The `@postfix` alias of the registered sources.
+pub fn postfix() -> &'static Postfix {
+    static P: std::sync::LazyLock<Postfix> = std::sync::LazyLock::new(|| {
+        let mut found: Option<Postfix> = None;
+        for (module, text) in super::source::CORE_SOURCES.iter().chain(super::host::SOURCES.iter()) {
+            let items = super::builtins::declarations(text, "(type").unwrap_or_else(|e| panic!("the source of {module}: {e}"));
+            for (n, _, item) in items {
+                let read = || -> Result<Option<Postfix>, String> {
+                    let t = super::reader::type_item(&super::lexer::lex(&item)?)?;
+                    if !t.postfix {
+                        return Ok(None);
+                    }
+                    if let Some(o) = &found {
+                        return Err(format!("@postfix is declared on {} and on {}: one type has it", o.name, t.name));
+                    }
+                    postfix_of(&t, module).map(Some)
+                };
+                if let Some(p) = read().unwrap_or_else(|e| panic!("the source of {module}, line {n}: {e}")) {
+                    found = Some(p);
+                }
+            }
+        }
+        found.expect("a registered source declares a type @postfix, which X? writes")
+    });
+    &P
+}
+
+/// The `Postfix` of the item `t` of the module `module`: an alias of one parameter naming a sum
+/// of two tags, one carrying that parameter and one carrying nothing.
+fn postfix_of(t: &super::reader::TypeItem, module: &str) -> Result<Postfix, String> {
+    let name = &t.name;
+    let bad = || format!("{name}: @postfix is on a type of one parameter naming two tags, one carrying the parameter and one nothing, as in ({name} a) <none | some: a>");
+    let [p] = &t.params[..] else { return Err(bad()) };
+    let letter: Vec<char> = p.chars().collect();
+    let (ty, recursive) = Ty::parse_alias(&t.body, name, &letter)?;
+    let tags = match &ty {
+        Ty::Sum(s) if !recursive => &s.tags,
+        _ => return Err(bad()),
+    };
+    let value_at = match &tags[..] {
+        [(_, None), (_, Some(Ty::Var(0)))] => 1,
+        [(_, Some(Ty::Var(0))), (_, None)] => 0,
+        _ => return Err(bad()),
+    };
+    Ok(Postfix { full: super::names::full(module, name), name: name.clone(), value: tags[value_at].0.clone(), empty: tags[1 - value_at].0.clone(), value_at })
+}
+
+/// The tags of the `@postfix` alias in this process: the one that carries nothing, and the one
+/// that carries the value.
+#[inline]
+pub fn opt_ids() -> (u32, u32) {
+    static IDS: std::sync::LazyLock<(u32, u32)> = std::sync::LazyLock::new(|| (tag_id(&postfix().empty), tag_id(&postfix().value)));
+    *IDS
 }
 
 /// Whether a value of `t` can be made of finitely many tags, a reference to the sum `depth`
@@ -164,11 +219,12 @@ fn inhabited(t: &Ty, depth: u32) -> bool {
     }
 }
 
-/// Reads the item `(type ...)` of the module of the parse under way: the alias, its tags as
-/// functions of the module; the implementations its `@derive` attributes make.
-pub(crate) fn item(item: &str, defs: &Defs) -> Result<Vec<Arc<super::traits::ImplDef>>, String> {
+/// Reads the item `(type ...)` of the module of the parse under way, `registered` where a
+/// registered source writes it: the alias, its tags as functions of the module; the
+/// implementations its `@derive` attributes make.
+pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<super::traits::ImplDef>>, String> {
     let toks = super::lexer::lex(item)?;
-    let (name, params, body, derives) = super::reader::type_item(&toks)?;
+    let super::reader::TypeItem { name, params, body, derives, postfix: marked } = super::reader::type_item(&toks)?;
     let own = super::names::own();
     if !super::names::is_part(&name) {
         return Err(format!("a type is defined in its own module: write (type {} ...)", super::names::split(&name).1));
@@ -198,6 +254,9 @@ pub(crate) fn item(item: &str, defs: &Defs) -> Result<Vec<Arc<super::traits::Imp
         t => return Err(format!("a type alias names a sum <...>; {t} is no sum")),
     };
     let full = super::names::full(&own, &name);
+    if marked && !(registered && postfix().full == full) {
+        return Err(format!("@postfix is declared on {} and on {name}: one type has it", postfix().name));
+    }
     let vars: Arc<[Ty]> = (0..letters.len() as u32).map(Ty::Var).collect();
     let sum = Sum { tags: sum.tags.clone(), hint: Hint(Some(Arc::new((full.clone(), vars)))) };
     let ty = if recursive { Ty::Rec(Arc::new(sum.clone())) } else { Ty::Sum(Arc::new(sum.clone())) };

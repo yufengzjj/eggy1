@@ -1,2 +1,2 @@
-# An alias of the same structure as other modules' opt.
-(type (opt a) <none | some: a>)
+# An alias of the same structure as other modules' maybe.
+(type (maybe a) <nothing | just: a>)

@@ -274,7 +274,7 @@ impl<T: Ret> Ret for Option<T> {
     fn ret(self) -> Result<Value, Error> {
         match self {
             Some(x) => Ok(Value::some(x.ret()?)),
-            None => Ok(Value::NONE),
+            None => Ok(Value::none()),
         }
     }
 }

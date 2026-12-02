@@ -31,7 +31,7 @@ pub struct Env<'a> {
 
 /// What a term of the language gives: a value of a foreign type by its carrier (a machine
 /// word, a text, an object of the host), a list, a function value, a tuple of those or a value
-/// of a sum, which a value of `X?` is (`Value::NONE`, `Value::some`).
+/// of a sum, which a value of `X?` is (`Value::none`, `Value::some`).
 #[derive(Clone)]
 pub enum Value {
     Word(u64),
@@ -49,25 +49,29 @@ pub enum Value {
 
 impl Value {
     /// The none of `X?`.
-    pub const NONE: Value = Value::Sum(super::sums::NONE, None);
+    #[inline]
+    pub fn none() -> Value {
+        Value::Sum(super::sums::opt_ids().0, None)
+    }
 
     /// The `some` of `v`.
     #[inline]
     pub fn some(v: Value) -> Value {
-        Value::Sum(super::sums::SOME, Some(Rc::new(v)))
+        Value::Sum(super::sums::opt_ids().1, Some(Rc::new(v)))
     }
 
     /// The value of `X?` that `v` is.
     #[inline]
     pub fn opt(v: Option<Value>) -> Value {
-        v.map_or(Value::NONE, Value::some)
+        v.map_or_else(Value::none, Value::some)
     }
 
-    /// The value a `some` carries; `None` for none.
+    /// The value a `some` carries; `None` for none. Of the two tags of `X?`, only `some`
+    /// carries a value.
     #[inline]
     pub fn as_some(&self) -> Option<&Value> {
         match self {
-            Value::Sum(super::sums::SOME, Some(v)) => Some(v),
+            Value::Sum(_, Some(v)) => Some(v),
             _ => None,
         }
     }
@@ -76,7 +80,7 @@ impl Value {
     #[inline]
     pub fn into_some(self) -> Option<Value> {
         match self {
-            Value::Sum(super::sums::SOME, Some(v)) => Some(Rc::try_unwrap(v).unwrap_or_else(|v| (*v).clone())),
+            Value::Sum(_, Some(v)) => Some(Rc::try_unwrap(v).unwrap_or_else(|v| (*v).clone())),
             _ => None,
         }
     }
@@ -235,7 +239,7 @@ pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
                 (Feed::OptMap, Some(r)) => r.map(Value::some),
                 (_, Some(r)) => r,
                 (Feed::OptList, None) => Ok(Value::List(Vec::new())),
-                (_, None) => Ok(Value::NONE),
+                (_, None) => Ok(Value::none()),
             }
         }
         Feed::Single | Feed::SinglePure | Feed::SingleOpt | Feed::SingleOptPure => f(In::Own(wrapped(feed, v.value()))),
@@ -338,7 +342,7 @@ impl<'a> Env<'a> {
             Some(v) => Value::opt(v.elems().first().cloned()),
             _ => {
                 fail(&unbound(r));
-                Value::NONE
+                Value::none()
             }
         }
     }
@@ -524,7 +528,7 @@ impl<'a> Env<'a> {
     /// The argument `q` for a parameter of type `t`, on `set`.
     fn arg_value(&self, q: &Pipe, t: &Ty, set: &Value) -> Result<Value, Error> {
         Ok(match t {
-            Ty::List(_)| Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Opt(_) | Ty::Var(_) => self.list_of(q, set),
+            Ty::List(_)| Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_) => self.list_of(q, set),
             Ty::Tuple(_) => self.tuple_value(q, set)?,
             _ => Value::Fn(self.closure_of(q)?),
         })
@@ -1510,7 +1514,7 @@ fn args_input<'v>(args: &Args, x: &'v Value) -> std::borrow::Cow<'v, Value> {
         Feed::Single => first().expect("the list of one value"),
         Feed::SinglePure => first().and_then(Value::into_some).expect("the list of the some of one value"),
         Feed::SingleOpt => Value::opt(first()),
-        Feed::SingleOptPure => first().unwrap_or(Value::NONE),
+        Feed::SingleOptPure => first().unwrap_or(Value::none()),
         _ => return std::borrow::Cow::Borrowed(x),
     })
 }
