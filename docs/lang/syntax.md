@@ -63,7 +63,7 @@ SUM     := '<' TAG (':' TYPE)? ('|' TAG (':' TYPE)?)* '>'   # 和类型（《[�
 ATYPE   := TYPE                            # 外部类型的类型参数（第 3.3 节）：不是 A->B 的类型，函数类型写在括号里
 ```
 
-- 类型：`ALIAS` 是类型别名（`(type (maybe a) <nothing | just: a>)` 定义的 `maybe`），带参数的同外部类型写成 `(maybe num)`；`SUM` 是和类型。`FOREIGN` 是登记的外部类型（语言的 `num`、`text`，宿主的 `term`），带类型参数的写成 `(FOREIGN A ...)`（`(table term num)`，第 3.3 节）；`[X]` 是列表，`X?` 是 `X` 或 none（模块 `opt` 的别名 `(opt X)`，第 3.3 节），`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）、`@pure` 和 `where` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里的字母只写在别名的头、trait 的头和方法的签名、`impl` 的头里，只在那一项里有意义（《[和类型、case 和类型别名](sums.md)》 第 2 节、《[trait 和实现](traits.md)》）；别处不写类型变量，多态的签名和它的约束由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter ..., [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，带参数的写成 `(table k v)`）。
+- 类型：`ALIAS` 是类型别名（`(type (maybe a) <nothing | just: a>)` 定义的 `maybe`），带参数的同外部类型写成 `(maybe num)`；`SUM` 是和类型。`FOREIGN` 是登记的外部类型（语言的 `num`、`text`，宿主的 `term`），带类型参数的写成 `(FOREIGN A ...)`（`(table term num)`，第 3.3 节）；`[X]` 是列表（模块 `list` 的外部类型 `array` 的写法，`(array X)` 也能写，第 3.3 节），`X?` 是 `X` 或 none（模块 `opt` 的别名 `(opt X)`，第 3.3 节），`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）、`@pure` 和 `where` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里的字母只写在别名的头、trait 的头和方法的签名、`impl` 的头里，只在那一项里有意义（《[和类型、case 和类型别名](sums.md)》 第 2 节、《[trait 和实现](traits.md)》）；别处不写类型变量，多态的签名和它的约束由推断给出（《[函数定义](functions.md)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter ..., [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，带参数的写成 `(table k v)`）。
 
 - 优先级从松到紧，只看字面：
   1. `|`：分开它所在括号里的步骤；
@@ -105,7 +105,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 | 模块 | 成员 | 由谁登记 |
 |---|---|---|
 | `opt` | 别名 `(type @postfix (opt a) <none \| some: a>)`（`X?` 是它的写法）和它的标签 `none`、`some`，接点声明 `(junction (opt a) (bind some) (to [a]) (default else))`（《[和类型、case 和类型别名](sums.md)》 第 7 节），`@inline` 定义 `else` | 语言（`src/lang/core/opt.pipe`，语言的源里第一个读） |
-| `list` | `filter`、`any`、`all`、`empty`、`index`、`distinct`，`def` `main` | 语言（`src/lang/core/list.pipe`） |
+| `list` | 外部类型 `array`（`[X]` 是它的写法），`filter`、`any`、`all`、`empty`、`index`、`distinct`，`def` `main` | 语言（`src/lang/core/list.pipe`） |
 | `pipe` | `id`、`union`、`first`、`if`、`same`，`def` `repeat_then`、`repeat` | 语言（`src/lang/core/pipe.pipe`） |
 | `tuple` | 形式 `index`（《[元组](tuples.md)》 第 2 节） | 语言 |
 | `num` | 外部类型 `num`、`inf`，trait `eq`、`ord`、`arith` 和它们的方法 `==`、`<`、`+ - * /`，`@inline` 定义 `!= > <= >=`，`extern` `! && \|\|`（运算符只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`src/lang/core/num.pipe`） |
@@ -128,9 +128,10 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 
 ### 3.3 外部类型
 
-**外部类型**是语言和宿主登记的源声明的类型（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2.1 节）：语言的 `num`（模块 `num`，载体 `word`）、`text`（模块 `io`，载体 `str`），化简库的 `term`、`counter` 和 14 个 `NAME_lims`（载体 `obj`）。语言按载体存、传、放进列表，不知道值的意思，相等和写法由声明它的源给的实现定（《[列表、元素和管线](pipeline.md)》 第 1.1 节）。`num`、`text` 的读法（表达式、文本，《[表达式](expressions.md)》）仍按这两个类型定。
+**外部类型**是语言和宿主登记的源声明的类型（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2.1 节）：语言的 `num`（模块 `num`，载体 `word`）、`text`（模块 `io`，载体 `str`）、`array`（模块 `list`，载体 `seq`，列表 `[X]`），化简库的 `term`、`counter` 和 14 个 `NAME_lims`（载体 `obj`）。语言按载体存、传、放进列表，不知道值的意思，相等和写法由声明它的源给的实现定（《[列表、元素和管线](pipeline.md)》 第 1.1 节）。`num`、`text` 的读法（表达式、文本，《[表达式](expressions.md)》）仍按这两个类型定。
 
 - **字面量的类型**由外部类型的声明标出：`@integers` 的类型是整数字面量的类型，`@strings` 的是字符串字面量的类型（语言的源写 `(foreign @integers num word)`、`(foreign @strings text str)`）。没有类型这样声明时写这种字面量是检查错误：`an integer literal has no type: no foreign type is declared @integers`（字符串同样）。
+- **`[X]` 的写法**由外部类型的声明的属性 `@brackets` 标出：`[X]` 读成带 `@brackets` 的类型给参数 `X` 的类型，这个类型打印成 `[X]`。语言的源写 `(foreign @brackets (array a) seq)`（模块 `list`），所以 `[X]` 就是 `(array X)`，两种写法都能读。带 `@brackets` 的类型载体是 `seq`，所以恰好一个参数；所有登记的源里至多一个类型带它，同 `@integers`（`@brackets is declared on array and on vec: one type has it`、`w: @brackets needs the carrier seq; found obj`）。一个类型至多带 `@integers`、`@strings`、`@brackets` 中的一个（`n: a type has one spelling; found @integers and @strings`）。
 - **`X?` 的写法**由别名的属性 `@postfix` 标出：`X?` 读成带 `@postfix` 的别名给参数 `X` 的类型，这个别名的类型（参数是 `X`）打印成 `X?`。语言的源写 `(type @postfix (opt a) <none | some: a>)`（模块 `opt`），所以 `X?` 就是 `(opt X)`。读入的所有模块里至多一个别名带 `@postfix`，同 `@integers`：它在登记的源里，读任何签名之前就读好（签名里写 `X?`）；别的别名再写报 `@postfix is declared on opt and on maybe: one type has it`，一个别名写两次报 `a type has @postfix once`。带它的别名只有一个参数，名字是两个标签的和，一个带这个参数、一个不带值。`@postfix` 只管写法：`X?` 在接点上怎样相接、哪个标签有值，核心从同一模块的 `junction` 声明知道（《[和类型、case 和类型别名](sums.md)》 第 7 节），不认名字。
 
 - 外部类型可以带**类型参数**：登记成 `(foreign (table k v) obj)` 的 `table` 有两个参数，写类型时给出各个参数，写在括号里，参数之间用空白隔开：`(table term num)`、`[(table term num)]`、`(table term num)?`、`(table (table num text) [term])`。参数是任何类型，函数类型要加括号：`(table (term->num) num)`。不带参数的外部类型照旧写名字（`term`；`(term)` 是分组，同 `term`）。类型名不属于模块，哪个登记的源声明的，每个程序都看得见。

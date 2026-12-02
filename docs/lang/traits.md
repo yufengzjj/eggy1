@@ -56,7 +56,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 - 登记的源里方法也可以写成 `extern`（函数体在 Rust 里）：`(extern @pure (MNAME PARAM:TYPE ...) RESULT [where ...])`，类型里的字母是 `TYPE` 的字母，签名要是方法的签名代入 `TYPE` 之后的样子，参数名可以不同；`where` 写它要的这些字母的实现（第 3 节）。Rust 的实现按全名 `MODULE.(TRAIT TYPE).MNAME` 找（测试登记的 `table.(weighted (table k v)).weight`）。别处报 `extern declarations are only read from the sources the language and the host register`。
 - **实现的上下文**：实现可以要它的字母有别的 trait 的实现，如 `(impl (pretty (opt a)))` 的函数体调用 `(pretty v)`，`v` 的类型是 `a`，所以要 `a: pretty`。上下文由方法的函数体推出（`extern` 的方法由它的 `where` 给出），程序不写；用这个实现时，字母代入的类型也要有那些实现。
 - **一致性**：
-  - `impl` 只能写在 trait 所在的模块，或类型所在的模块（别名所在的模块、登记外部类型的源的模块）；`[X]` 是语言的类型，它的实现只能写在 trait 所在的模块；`X?` 是模块 `opt` 的别名，它的实现写在 trait 所在的模块或 `opt`（语言的 `(impl (eq a?) ...)`、`(impl (show a?) ...)` 写在 trait 所在的 `num`、`io`）；`num`、`text` 是外部类型，它们的模块是声明它们的 `num`、`io`。别处报 `(impl (sized text)) is written in module program; an impl is written in the module of sized (sized) or of text (io)`。
+  - `impl` 只能写在 trait 所在的模块，或类型所在的模块（别名所在的模块、登记外部类型的源的模块）；`[X]` 是模块 `list` 的外部类型 `array`，它的实现写在 trait 所在的模块或 `list`（语言的 `(impl (eq [a]) ...)`、`(impl (show [a]) ...)` 写在 trait 所在的 `num`、`io`）；`X?` 是模块 `opt` 的别名，它的实现写在 trait 所在的模块或 `opt`（语言的 `(impl (eq a?) ...)`、`(impl (show a?) ...)` 写在 trait 所在的 `num`、`io`）；`num`、`text` 是外部类型，它们的模块是声明它们的 `num`、`io`。别处报 `(impl (sized text)) is written in module program; an impl is written in the module of sized (sized) or of text (io)`。
   - 一个 trait 对一个类型只有一个实现。和类型按结构比较，两个模块的结构相同的别名是同一个类型，所以这条对程序读入的**所有模块**的实现查：读入一个 `impl` 时，同一个 trait 已有的实现的类型和它的类型能是同一个类型就报 `pretty (maybe a) is implemented in program and in opt2: one impl for a type`。结构同 `X?` 的别名就是 `X?`，所以有语言给 `a?` 的实现，不能再写或 derive：`eq (maybe a) is implemented in num and by @derive in program: one impl for a type`。
   - 实现在读入它的程序里处处起作用，不管它的模块打开没有：实现不是名字，找到的只有一个。
 - 同一个源里 `impl` 和 `def` 的先后不影响什么：约束在整个源读完后一起定下（第 4 节）。`impl` 要写在它的 trait 之后。
@@ -106,7 +106,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 | 方法名冲突、重新定义 | `m is defined in module program as a method of other and as a method of eg`、`def (m x): m is a method of eg; impls give it, not a definition` |
 | 未知的 trait | `unknown trait egg; did you mean eg?` |
 | `impl` 的类型 | `the type of an impl is a type with distinct letters as its parameters, as in (opt a); found (opt num)` |
-| `impl` 写的模块 | `(impl (sized text)) is written in module program; an impl is written in the module of sized (sized) or of text (the language)` |
+| `impl` 写的模块 | `(impl (sized text)) is written in module program; an impl is written in the module of sized (sized) or of text (io)` |
 | 一个类型两个实现 | `sized (maybe a) is implemented in optsized and in program: one impl for a type` |
 | 方法缺、多、重复 | `(impl (eg num)) has no n: write (def (n x) ...)`、`k is no method of eg; its methods: m`、`(impl (eg num)) writes m twice` |
 | 方法的 `def` | `def (m x y) in (impl (eg num)): m takes 1 argument: (m x:num) num`、`... parameter x:text is num in (impl (eg num))`、`... the def of a method has no attributes`、`def (pretty x) in (impl (pretty (opt a))): the body of pretty takes num?, where pretty in (impl (pretty (opt a))) takes a?` |
