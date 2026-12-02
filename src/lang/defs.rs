@@ -991,7 +991,7 @@ pub(crate) fn instance(def: &Def, own: &Arc<Pipe>, args: &[Pipe]) -> Result<Arc<
 /// an address of its own (memo keys hold the addresses of function arguments), sharing the
 /// cells the check wrote; else it is only read by the checks. `fresh`: a copy of the
 /// definition's body for a call, with cells of its own and its `@inline` calls copied too, and
-/// the names its `case` branches and tuple destructurings bind its own (`branches`).
+/// the local variables it binds its own (`branches`).
 pub(crate) struct Subst<'s> {
     owned: Vec<(String, String)>,
     pipes: Vec<Option<&'s Pipe>>,
@@ -1018,7 +1018,7 @@ impl<'s> Subst<'s> {
         self.local(n, false)
     }
 
-    /// The name of the local `n` in the copy; `binds`: `n` is bound by destructuring a tuple.
+    /// The name of the local `n` in the copy; `binds`: the copy binds `n` here.
     fn local(&self, n: &str, binds: bool) -> String {
         if let Some(a) = self.renamed(n) {
             return a.clone();
@@ -1038,6 +1038,20 @@ impl<'s> Subst<'s> {
         a
     }
 
+    fn holds(&self, h: &Holds) -> Holds {
+        match h {
+            Holds::Value => Holds::Value,
+            Holds::Fn(t, c) => Holds::Fn(t.clone(), self.cell(*c)),
+        }
+    }
+
+    fn bound(&self, x: &Slot) -> Slot {
+        match x {
+            Slot::Local(n, h) => Slot::Local(self.local(n, true), self.holds(h)),
+            x => x.clone(),
+        }
+    }
+
     /// Whether the copy of `p` puts anything in place.
     fn touches(&self, p: &Pipe) -> bool {
         let one = |q: &Pipe| self.touches(q);
@@ -1049,9 +1063,13 @@ impl<'s> Subst<'s> {
             Pipe::App(_, ps) => ps.iter().any(one),
             Pipe::Seq(ps) => ps.iter().any(one),
             Pipe::Tuple(ps) => ps.iter().any(|(q, _)| one(q)),
-            Pipe::Unpack(slots, q) => slots.iter().any(|x| matches!(x, Slot::Local(n, Holds::Value) if self.renamed(n).is_some())) || one(q),
-            Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => self.renamed(n).is_some() || one(q),
+            Pipe::Unpack(slots, q) => {
+                let local = |x: &Slot| matches!(x, Slot::Local(n, _) if self.renamed(n).is_some());
+                slots.iter().any(local) || one(q)
+            }
+            Pipe::Bind(Slot::Local(n, _), q, _) => self.renamed(n).is_some() || one(q),
             Pipe::Bind(_, q, _) | Pipe::FnValue(q) => one(q),
+            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.renamed(n).is_some(),
             Pipe::Apply(a) => match &a.head {
                 super::ast::Head::Call { call, written, .. } => one(call) || one(written),
                 super::ast::Head::Value(h, args) => one(h) || args.iter().any(|(q, _)| one(q)),
@@ -1096,14 +1114,15 @@ impl<'s> Subst<'s> {
             Pipe::Tuple(ps) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into()),
             Pipe::Unpack(slots, q) => {
                 let q = Arc::new(self.pipe(q)?);
-                let slots = slots.iter().map(|x| match x {
-                    Slot::Local(n, Holds::Value) => Slot::Local(self.local(n, true), Holds::Value),
-                    x => x.clone(),
-                });
-                Pipe::Unpack(slots.collect(), q)
+                Pipe::Unpack(slots.iter().map(|x| self.bound(x)).collect(), q)
             }
-            Pipe::Bind(Slot::Local(n, Holds::Value), q, c) => Pipe::Bind(Slot::Local(self.name(n), Holds::Value), Arc::new(self.pipe(q)?), *c),
-            Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?), *c),
+            Pipe::Bind(x, q, c) => {
+                let q = Arc::new(self.pipe(q)?);
+                Pipe::Bind(self.bound(x), q, *c)
+            }
+            Pipe::Var(Slot::Local(n, h @ Holds::Fn(..))) => {
+                Pipe::Var(Slot::Local(self.name(n), self.holds(h)))
+            }
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
             Pipe::Choice(c) => match c.pick().filter(|_| !self.fresh) {
                 Some(k) => self.pipe(c.reading(k)?)?,

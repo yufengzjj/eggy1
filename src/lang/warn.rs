@@ -1,6 +1,6 @@
 //! Warnings about parts of the pipelines that do nothing.
 
-use super::ast::{Pipe, Slot, show};
+use super::ast::{Pipe, Slot, show, written};
 use super::defs::show_def;
 use super::program::Compiled;
 use super::vars::{parsing, var, var_names};
@@ -24,19 +24,30 @@ impl Compiled {
             unread.dedup();
             out.extend(unread.into_iter().map(|r| format!("{name}: {} {} is bound and never read", uses.kind(r), super::ast::written(r))));
             out.extend(uses.idle_cases.iter().map(|c| format!("{name}: the branch _ of case covers no tag: {c}")));
-            let mut dead: Vec<String> = uses.dead.iter().filter(|r| !r.contains('#')).cloned().collect();
-            dead.dedup();
-            out.extend(dead.iter().map(|r| format!("{name}: {} {r} is bound again before its value is read", uses.kind(r))));
+            let own = |r: &&String| !r.contains('#') || super::sums::branch_local(r);
+            let mut dead: Vec<&String> = Vec::new();
+            for r in uses.dead.iter().filter(own) {
+                if !dead.iter().any(|d| written(d) == written(r)) {
+                    dead.push(r);
+                }
+            }
+            out.extend(dead.iter().map(|r| {
+                let (kind, r) = (uses.kind(r), written(r));
+                format!("{name}: {kind} {r} is bound again before its value is read")
+            }));
             out.extend(uses.idle_assign.iter().map(|t| format!("{name}: {} {t} is bound and never read", uses.kind(t))));
             out.extend(uses.reassigned.iter().map(|v| format!("{name}: {v} is assigned again before anything reads it")));
             out.extend(uses.dropping.iter().map(|v| format!("{name}: {v} does not read the previous step's output, which is dropped")));
             let params = self.defs.iter().find(|d| d.is(name)).map_or_else(Vec::new, |d| d.bound());
-            let mut locals: Vec<&String> = uses.bound.iter().filter(|r| !params.contains(r)).collect();
+            let locals = uses.bound.iter().filter(|r| !params.contains(r) && own(r));
+            let mut locals: Vec<(&str, &String)> = locals.map(|r| (written(r), r)).collect();
             locals.sort();
-            locals.dedup();
-            for r in locals {
+            locals.dedup_by(|a, b| a.0 == b.0);
+            for (r, bound) in locals {
                 if let Some(g) = globals.iter().find(|g| near(r, g)) {
-                    out.push(format!("{name}: {} {r} is a new local variable; did you mean {g}?", uses.kind(r)));
+                    let kind = uses.kind(bound);
+                    let new = format!("{kind} {r} is a new local variable");
+                    out.push(format!("{name}: {new}; did you mean {g}?"));
                 }
             }
         }

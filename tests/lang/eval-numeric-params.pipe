@@ -42,11 +42,11 @@ sub | c12 | r = id | (print "n is 4: the filter drops the input:" r)
 (def @inline (lim n p:[term]->[term]) split_runs = n | p)
 (def (c13 g) g | main | (lim 3 id) | (if (split_runs == 3) id empty))
 sub | c13 | r = id | (print "an @inline body shares the caller's sequence:" r)
-(def @inline (hold n) (s = id) | (filter (size == n)))
-(def (c14 g) g | main | rewrite | (hold 3) | (union id s))
-sub | c14 | r = id | (print "and its list variables:" r)
-(def (c15 g) g | (hold 4) | s)
-sub | c15 | r = id | (print "(hold 4) | s:" r)
+(def @inline (hold n) (s = id) | (filter (size == n)) | (union id s))
+(def (c14 g) g | main | rewrite | (hold 3))
+sub | c14 | r = id | (print "its body reads its list variables:" r)
+(def (c15 g) g | s = empty | (hold 4) | s)
+sub | c15 | r = id | (print "and they are its own: the caller's s is unchanged:" r)
 (def @inline (i16 m p) p | (filter (m == 1)))
 (def (f16 n g) g | (i16 1 (filter (n == 7))))
 (def (c16 g) g | main | (f16 (else 0 size)))
@@ -65,8 +65,8 @@ sub | c16 | r = id | (print "an argument of an @inline call reads the frame it i
 # expect stderr: k is 6, under the size: [((x | y) - (x & y))]
 # expect stderr: n is 4: the filter drops the input: [((x | y) - (x & y))]
 # expect stderr: an @inline body shares the caller's sequence: [((x | y) - (x & y))]
-# expect stderr: and its list variables: [(x ^ y), (x ^ y)]
-# expect stderr: (hold 4) | s: [((x | y) - (x & y))]
+# expect stderr: its body reads its list variables: [(x ^ y), (x ^ y)]
+# expect stderr: and they are its own: the caller's s is unchanged: []
 # expect stderr: an argument of an @inline call reads the frame it is written in: [((x | y) - (x & y))]
 # expect warning: c15: s does not read the previous step's output, which is dropped
 # expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]

@@ -124,3 +124,44 @@ f:[term]->[term] = h
 (print ((parse num_type "x + y") | (union id (parse num_type "x")) | (keep_if (size <= 1)) | show) (add 2 (3 * 4)))
 
 # expect stderr: [x] 14
+
+# ---
+# The local variables an @inline body binds are its own at each call: two calls in one
+# sequence may bind them to values of different types.
+(def @inline (f t) t | x = id | x)
+(f 1) | (print)
+(f "x") | (print)
+
+# expect stderr: 1
+# expect stderr: x
+# expect warning: (f "x") does not read the previous step's output, which is dropped
+# expect value: x
+
+# ---
+# They are not readable after the call.
+(def @inline (f t) t | x = id | x)
+(def (g n:num) (f n) | x)
+(g 1)
+
+# expect error: unknown name x
+
+# ---
+# Nor are its function variables.
+(def (add k:num n:num) n + k)
+(def @inline (k n:num) n | (h:num->num = (add 1)) | h)
+(def (g n:num) (k n) | (h 2))
+(g 1)
+
+# expect error: unknown name h
+
+# ---
+# Each call binds a function variable of its own.
+(def (add k:num n:num) n + k)
+(def @inline (k n:num) n | (h:num->num = (add 1)) | h)
+(k 1) | (print)
+(k 10) | (print)
+
+# expect stderr: 2
+# expect stderr: 11
+# expect warning: (k 10) does not read the previous step's output, which is dropped
+# expect value: 11

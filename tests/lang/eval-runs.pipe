@@ -23,14 +23,14 @@ sub | f | r2 = id | (print "a def runs on the list, with its own assignments and
 sub | p = id | f | p | r3 = id | (print "a def has its own list variables:" r3)
 (sub | s1 = empty | f | (if (split_runs == 3) (s1 = id) id) | s1) | r4 = id | (print "an assignment in a def ends with its run:" r4)
 (sub | split_runs = 5 | k) | r5 = id | (print "a def reads the caller's bindings:" r5)
-sub | (union id) | q = id | g | q | r6 = id | (print "an @inline def shares the caller's list variables:" r6)
+sub | (union id) | q = id | g | q | r6 = id | (print "an @inline def binds its own list variables, not the caller's:" r6)
 (sub | s4 = empty | g | (if (split_runs == 3) (s4 = id) id) | s4) | r7 = id | (print "and its sequence: the assignment reaches the steps after it:" r7)
 
 # expect stderr: a def runs on the list, with its own assignments and list variables: [(x ^ y)]
 # expect stderr: a def has its own list variables: ((x | y) - (x & y))
 # expect stderr: an assignment in a def ends with its run: []
 # expect stderr: a def reads the caller's bindings: [((x | y) - (x & y))]
-# expect stderr: an @inline def shares the caller's list variables: [(x ^ y)]
+# expect stderr: an @inline def binds its own list variables, not the caller's: [((x | y) - (x & y))]
 # expect stderr: and its sequence: the assignment reaches the steps after it: [(x ^ y)]
 # expect warning: (def (h) ...) is never used: it runs only where a later item calls it
 # expect warning: (def @inline (h2) ...) is never used: it runs only where a later item calls it

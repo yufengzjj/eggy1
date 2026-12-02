@@ -204,8 +204,6 @@ pub(crate) struct Elab<'a> {
     /// The arguments of the call read next may leave parameters to the function value it
     /// gives (`Arg::Hole`).
     pub(crate) open_args: bool,
-    /// The `@inline` bodies `note_bound` walked, with the value variables each binds.
-    bodies: Vec<(Arc<Pipe>, Vec<String>)>,
 }
 
 /// The local variables the top-level statements of a program bound so far, which the later
@@ -231,7 +229,19 @@ impl TopNames {
 
 impl<'a> Elab<'a> {
     pub(crate) fn new(toks: &'a [Tok], defs: &'a Defs) -> Elab<'a> {
-        Elab { toks, defs, used: Vec::new(), params: Vec::new(), values: Vec::new(), fns: Vec::new(), holes: Vec::new(), has_previous: true, top: false, body: false, open_args: false, bodies: Vec::new() }
+        Elab {
+            toks,
+            defs,
+            used: Vec::new(),
+            params: Vec::new(),
+            values: Vec::new(),
+            fns: Vec::new(),
+            holes: Vec::new(),
+            has_previous: true,
+            top: false,
+            body: false,
+            open_args: false,
+        }
     }
 
     pub(crate) fn tok(&self, i: usize) -> String {
@@ -821,40 +831,22 @@ impl<'a> Elab<'a> {
         self.note_bound(&p);
         Ok(p)
     }
-    /// Adds the value variables `p` binds in this run to those a name can read: those of the
-    /// bodies of `@inline` functions, which share it.
+    /// Adds the value variables `p` binds in this run to those a name can read.
     fn note_bound(&mut self, p: &Pipe) {
-        // A stage is walked again inside every stage around it, so each `@inline` body is
-        // walked once and the names it binds kept.
-        fn walk(p: &Pipe, bodies: &mut Vec<(Arc<Pipe>, Vec<String>)>, add: &mut dyn FnMut(&str)) {
-            match p {
-                Pipe::Bind(Slot::Local(n, Holds::Value), _, _) => add(n),
-                Pipe::App(Fun::Def(c), _) if c.def.inline => {
-                    let i = match bodies.iter().position(|(b, _)| Arc::ptr_eq(b, &c.body)) {
-                        Some(i) => i,
-                        None => {
-                            let mut names = Vec::new();
-                            walk(&c.body, bodies, &mut |n| names.push(n.to_string()));
-                            bodies.push((c.body.clone(), names));
-                            bodies.len() - 1
-                        }
-                    };
-                    bodies[i].1.iter().for_each(|n| add(n));
-                }
-                _ => {}
+        fn walk(p: &Pipe, add: &mut dyn FnMut(&str)) {
+            if let Pipe::Bind(Slot::Local(n, Holds::Value), _, _) = p {
+                add(n);
             }
-            p.each(&mut |q| walk(q, bodies, add));
+            p.each(&mut |q| walk(q, add));
         }
-        let mut bodies = std::mem::take(&mut self.bodies);
         let mut found: Vec<String> = Vec::new();
         let known = |n: &str| n.contains('#') || self.value_var(n) || self.param(n).is_some();
-        walk(p, &mut bodies, &mut |n| {
+        walk(p, &mut |n| {
             if !known(n) && !found.iter().any(|f| f == n) {
                 found.push(n.to_string());
             }
         });
         self.values.extend(found);
-        self.bodies = bodies;
     }
 
     fn stage_of(&mut self, x: &Syn) -> Result<Pipe, String> {

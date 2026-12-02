@@ -63,8 +63,8 @@ sub | c21 | r = id | (print "each call binds its own:" r)
 (def (c22 g) g | main | rewrite | t = id | empty | ((k20 id t) | id))
 sub | c22 | r = id | (print "an explicit input:" r)
 (def @inline (k23 g:[term]) g | u = id)
-(def (c23 g) g | main | rewrite | k23 | empty | u)
-sub | c23 | r = id | (print "it shares the caller's list variables:" r)
+(def (c23 g) g | main | rewrite | u = id | empty | k23 | u)
+sub | c23 | r = id | (print "its list variables are its own, the caller's u is unchanged:" r)
 
 # expect stderr: | fills in the input: [(x ^ y)]
 # expect stderr: an explicit input: [(x ^ y)]
@@ -90,14 +90,14 @@ sub | c23 | r = id | (print "it shares the caller's list variables:" r)
 # expect stderr: @inline with an input: bound in the caller's list variables: [(x ^ y), ((x | y) - (x & y))]
 # expect stderr: each call binds its own: [(x ^ y), ((x | y) - (x & y)), ((x | y) - (x & y))]
 # expect stderr: an explicit input: [(x ^ y), (x ^ y)]
-# expect stderr: it shares the caller's list variables: [(x ^ y)]
+# expect stderr: its list variables are its own, the caller's u is unchanged: [(x ^ y)]
 # expect warning: c2: (f id t) | id does not read the previous step's output, which is dropped
 # expect warning: c3: t | (f id) does not read the previous step's output, which is dropped
 # expect warning: c6: (f6 (else (parse num_type "0") (main t)) id) | id does not read the previous step's output, which is dropped
 # expect warning: c10: (twice rewrite t) does not read the previous step's output, which is dropped
 # expect warning: c18: u does not read the previous step's output, which is dropped
 # expect warning: c22: (k20 id t) | id does not read the previous step's output, which is dropped
-# expect warning: c23: u does not read the previous step's output, which is dropped
+# expect warning: c23: variable u is bound and never read
 # expect value: [(Xor (Var "x") (Var "y"))]
 
 # ---
