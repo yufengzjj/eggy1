@@ -31,8 +31,8 @@ fn inline_calls_run_in_place_where_that_is_the_same() {
 }
 
 #[test]
-fn a_definition_read_alone_takes_the_input_its_steps_take() {
+fn a_definition_read_alone_takes_what_its_steps_take() {
     crate::passes::mba_names();
     let d = parse_definition("(def (f k:num t) t | (if (size <= k) (lowbits lowbits_lims) id))", &crate::passes::DEFAULT.1, &mut Vec::new()).unwrap();
-    assert_eq!(d.in_ty, crate::lang::types::Ty::parse("term").unwrap(), "the condition reads an element, which the input is");
+    assert_eq!(d.in_ty, crate::lang::types::Ty::parse("term").unwrap(), "the condition reads an element, which the last parameter is");
 }

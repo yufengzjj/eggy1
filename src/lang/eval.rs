@@ -1,9 +1,9 @@
 //! Runs an `ast::Pipe`. Every step maps a value to another: a list (an ordered sequence of
 //! values of one type, the first one first), a value of a foreign type or none, a tuple or a
 //! function value; an operator applied to a value of its own. A function
-//! is fed its input as the check decided from the types (`ast::Feed`, in the node's cell): as
-//! it is, on each element of a list, on the value of an `X?`, or as the list of it; a built-in
-//! function then runs through its entry of `builtins::BUILTINS`.
+//! is fed the value it is given as the check decided from the types (`ast::Feed`, in the node's
+//! cell): as it is, on each element of a list, on the value of an `X?`, or as the list of it; a
+//! built-in function then runs through its entry of `builtins::BUILTINS`.
 
 use super::ast::{Apply, Args, Each, Fast, Feed, Fun, Head, Holds, Lit, Pipe, Slot};
 use super::builtins::{Builtin, Impl};
@@ -122,7 +122,7 @@ impl Value {
     }
 }
 
-/// A function value: a term that takes the input implicitly (`size`, `(under 20)`,
+/// A function value: a term that takes the value it is given implicitly (`size`, `(under 20)`,
 /// `(with_budget 8 rewrite)`), or a call with parameters left (`ast::Apply`), and what it
 /// reads of the run it is written in: the values its local variables had then, the call's
 /// arguments, and for a call the arguments given so far (`Lex::given`), wherever it is applied.
@@ -146,25 +146,26 @@ impl Closure {
     }
 }
 
-/// The input a function is applied to: the value a step takes, or the one an expression reads.
-pub(crate) enum In<'s> {
+/// The value a function is applied to for its last parameter: the value a step takes, or the one an
+/// expression reads.
+pub(crate) enum Last<'s> {
     Own(Value),
     Ref(&'s Value),
 }
 
-impl In<'_> {
+impl Last<'_> {
     #[inline]
     pub(crate) fn get(&self) -> &Value {
         match self {
-            In::Own(v) => v,
-            In::Ref(v) => v,
+            Last::Own(v) => v,
+            Last::Ref(v) => v,
         }
     }
 
     pub(crate) fn value(self) -> Value {
         match self {
-            In::Own(v) => v,
-            In::Ref(v) => v.clone(),
+            Last::Own(v) => v,
+            Last::Ref(v) => v.clone(),
         }
     }
 }
@@ -209,15 +210,15 @@ pub(crate) struct Frame {
 /// the list of `v` alone; with `pure`, each value handed on made the pure of the declared sum
 /// first (`junctions`).
 #[inline]
-pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
+pub(crate) fn fed(feed: Feed, v: Last, mut f: impl FnMut(Last) -> Steps) -> Steps {
     match feed {
         Feed::Whole => f(v),
-        Feed::WholePure => f(In::Own(super::junctions::pure(v.value()))),
+        Feed::WholePure => f(Last::Own(super::junctions::pure(v.value()))),
         Feed::SeqMap | Feed::SeqConv | Feed::SeqJoin | Feed::SeqMapPure | Feed::SeqConvPure | Feed::SeqJoinPure => {
             let p = feed.parts();
             let mut out = Vec::new();
-            let mut each = |x: In| -> Result<(), Error> {
-                let x = if p.pure { In::Own(super::junctions::pure(x.value())) } else { x };
+            let mut each = |x: Last| -> Result<(), Error> {
+                let x = if p.pure { Last::Own(super::junctions::pure(x.value())) } else { x };
                 match (p.each, f(x)?) {
                     (Each::Conv, r) => out.extend(r.into_some()),
                     (Each::Kept, r) => out.extend(r.into_elems()),
@@ -226,8 +227,8 @@ pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
                 Ok(())
             };
             match v {
-                In::Own(Value::Seq(l)) => l.into_iter().try_for_each(|x| each(In::Own(x)))?,
-                In::Ref(Value::Seq(l)) => l.iter().try_for_each(|x| each(In::Ref(x)))?,
+                Last::Own(Value::Seq(l)) => l.into_iter().try_for_each(|x| each(Last::Own(x)))?,
+                Last::Ref(Value::Seq(l)) => l.iter().try_for_each(|x| each(Last::Ref(x)))?,
                 v => return Err(Error(format!("internal error: {} is mapped, which the check should have made a list", kind_of(v.get())))),
             }
             Ok(Value::Seq(out))
@@ -235,8 +236,8 @@ pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
         Feed::SumJoin | Feed::SumMap | Feed::SumSeqJoin => {
             let Value::Sum(tag, _) = *v.get() else { unreachable!("the check feeds a value of a sum") };
             let r = match v {
-                In::Ref(x) => x.as_some().map(|x| f(In::Ref(x))),
-                In::Own(x) => x.into_some().map(|x| f(In::Own(x))),
+                Last::Ref(x) => x.as_some().map(|x| f(Last::Ref(x))),
+                Last::Own(x) => x.into_some().map(|x| f(Last::Own(x))),
             };
             match (feed, r) {
                 (Feed::SumMap, Some(r)) => r.map(super::junctions::pure),
@@ -245,7 +246,7 @@ pub(crate) fn fed(feed: Feed, v: In, mut f: impl FnMut(In) -> Steps) -> Steps {
                 (_, None) => Ok(Value::Sum(tag, None)),
             }
         }
-        Feed::ToSeq | Feed::ToSeqPure | Feed::SumToSeq | Feed::SumToSeqPure => f(In::Own(wrapped(feed, v.value()))),
+        Feed::ToSeq | Feed::ToSeqPure | Feed::SumToSeq | Feed::SumToSeqPure => f(Last::Own(wrapped(feed, v.value()))),
     }
 }
 
@@ -334,29 +335,29 @@ impl<'a> Env<'a> {
     }
 
 
-    /// The function `f` written in the run `lex` applied to `input`. Every function value and
+    /// The function `f` written in the run `lex` applied to `last`. Every function value and
     /// pipeline argument is applied through it.
-    fn apply_in(&self, f: &Pipe, lex: Rc<Lex>, input: In) -> Result<Value, Error> {
+    fn apply_in(&self, f: &Pipe, lex: Rc<Lex>, last: Last) -> Result<Value, Error> {
         deeper(|| super::ast::show(f), || {
             let outer = self.lex.replace(lex);
-            let out = match input {
-                In::Ref(v) => self.value_of(f, v),
-                In::Own(v) => step(f, v, self),
+            let out = match last {
+                Last::Ref(v) => self.value_of(f, v),
+                Last::Own(v) => step(f, v, self),
             };
             self.lex.replace(outer);
             out
         })
     }
 
-    /// The argument of parameter `i` of the call whose body runs, applied to `input` in the
+    /// The argument of parameter `i` of the call whose body runs, applied to `last` in the
     /// run where the call is written, its result made the value the parameter takes.
-    fn apply_param(&self, i: usize, input: In) -> Result<Value, Error> {
+    fn apply_param(&self, i: usize, last: Last) -> Result<Value, Error> {
         let (call, caller) = {
             let lex = self.lex.borrow();
             let f = lex.frame.as_ref().expect("a parameter outside the body of its function");
             (f.args.clone(), f.caller.clone())
         };
-        let out = self.apply_in(&call[i], caller, input)?;
+        let out = self.apply_in(&call[i], caller, last)?;
         Ok(wrapped(call.cell.wrap(i), out))
     }
 
@@ -374,26 +375,26 @@ impl<'a> Env<'a> {
         {
             return Ok(self.reg(&n));
         }
-        let given = args_input(&call, x);
+        let given = read_by_args(&call, x);
         let v = self.within(caller, || self.arg_value(&call[i], &t, &given))?;
         Ok(wrapped(call.cell.wrap(i), v))
     }
 
-    /// The function value the variable `name` of the run holds applied to `input`.
-    fn apply_var(&self, name: &str, input: In) -> Result<Value, Error> {
+    /// The function value the variable `name` of the run holds applied to `last`.
+    fn apply_var(&self, name: &str, last: Last) -> Result<Value, Error> {
         let f = match self.lex.borrow().regs.borrow().get(name) {
             Some(Value::Fn(c)) => c.clone(),
             _ => unreachable!("{name} holds no function value"),
         };
-        self.run_closure(&f, input)
+        self.run_closure(&f, last)
     }
 
-    /// The closure `c` applied to `input`, its last parameter: what it gives, or the
+    /// The closure `c` applied to `last`, its last parameter: what it gives, or the
     /// function of the parameters still left.
-    pub(crate) fn run_closure(&self, c: &Closure, input: In) -> Result<Value, Error> {
+    pub(crate) fn run_closure(&self, c: &Closure, last: Last) -> Result<Value, Error> {
         match &*c.body {
-            Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) => self.apply_fn(c, Vec::new(), Some(input.value())),
-            body => Ok(wrapped(c.out, self.apply_in(body, c.lex.clone(), input)?)),
+            Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) => self.apply_fn(c, Vec::new(), Some(last.value())),
+            body => Ok(wrapped(c.out, self.apply_in(body, c.lex.clone(), last)?)),
         }
     }
 
@@ -412,7 +413,7 @@ impl<'a> Env<'a> {
 
     /// The function value the term `p` stands for in this run: a function variable's, a
     /// parameter's or an argument given, a call with parameters left, the one a step gives
-    /// (a position of a tuple, a call of a `def` that gives one), or `p` on its input.
+    /// (a position of a tuple, a call of a `def` that gives one), or `p` on the value it is given.
     pub(crate) fn closure_of(&self, p: &Pipe) -> Result<Closure, Error> {
         Ok(match p {
             Pipe::Var(Slot::Local(n, Holds::Fn(..))) => match self.lex.borrow().regs.borrow().get(n) {
@@ -431,7 +432,7 @@ impl<'a> Env<'a> {
                 };
                 return Ok(self.within(caller, || self.closure_of(&args[*i]))?.then(args.cell.wrap(*i)));
             }
-            Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_input => partial_closure(a, &self.lex.borrow()),
+            Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_previous => partial_closure(a, &self.lex.borrow()),
             p if super::elab::gives_fn(p).is_some() => match self.tuple_value(p, &Value::Nothing)? {
                 Value::Fn(c) => c,
                 v => return Err(Error(format!("internal error: {} gives {}, no function value, which the check should have reported", super::ast::show(p), kind_of(&v)))),
@@ -440,9 +441,9 @@ impl<'a> Env<'a> {
         })
     }
 
-    /// The closure `c` given `args` for its first parameters left and `input` for its last:
+    /// The closure `c` given `args` for its first parameters left and `last` for its last:
     /// the function of the parameters still left, or what it gives.
-    pub(crate) fn apply_fn(&self, c: &Closure, args: Vec<Value>, input: Option<Value>) -> Result<Value, Error> {
+    pub(crate) fn apply_fn(&self, c: &Closure, args: Vec<Value>, last: Option<Value>) -> Result<Value, Error> {
         let head = match &*c.body {
             Pipe::Apply(a) => match &a.head {
                 Head::Call { call, on_set, .. } => Some((a, call, on_set)),
@@ -451,8 +452,8 @@ impl<'a> Env<'a> {
             _ => None,
         };
         let Some((a, call, on_set)) = head else {
-            return match args.into_iter().chain(input).next() {
-                Some(v) => Ok(wrapped(c.out, self.apply_in(&c.body, c.lex.clone(), In::Own(v))?)),
+            return match args.into_iter().chain(last).next() {
+                Some(v) => Ok(wrapped(c.out, self.apply_in(&c.body, c.lex.clone(), Last::Own(v))?)),
                 None => Ok(Value::Fn(c.clone())),
             };
         };
@@ -461,7 +462,7 @@ impl<'a> Env<'a> {
             let k = given.iter().position(Option::is_none).expect("a parameter left");
             given[k] = Some(v);
         }
-        if let Some(v) = input {
+        if let Some(v) = last {
             let k = given.iter().rposition(Option::is_none).expect("a parameter left");
             given[k] = Some(v);
         }
@@ -488,8 +489,8 @@ impl<'a> Env<'a> {
     /// The step `a` on the value `v` the step before gave, fed as the check decided.
     pub(crate) fn apply_step(&self, a: &std::sync::Arc<Apply>, v: Value) -> Result<Value, Error> {
         failed().map_or(Ok(()), Err)?;
-        match a.takes_input {
-            true => fed(a.feed.feed(), In::Own(v), |x| self.apply_whole(a, x.value())),
+        match a.takes_previous {
+            true => fed(a.feed.feed(), Last::Own(v), |x| self.apply_whole(a, x.value())),
             false => self.apply_whole(a, v),
         }
     }
@@ -498,7 +499,7 @@ impl<'a> Env<'a> {
         match &a.head {
             Head::Call { .. } => {
                 let c = partial_closure(a, &self.lex.borrow());
-                match a.takes_input {
+                match a.takes_previous {
                     true => self.apply_fn(&c, Vec::new(), Some(v)),
                     false => Ok(Value::Fn(c)),
                 }
@@ -506,8 +507,8 @@ impl<'a> Env<'a> {
             Head::Value(f, args) => {
                 let c = self.closure_of(f)?;
                 let vals = args.iter().enumerate().map(|(k, (q, t))| Ok(made(a.feed.wrap(k), self.arg_value(q, t, &v)?))).collect::<Result<Vec<_>, Error>>()?;
-                let input = a.takes_input.then_some(v);
-                deeper(|| super::ast::show(f), || self.apply_fn(&c, vals, input))
+                let last = a.takes_previous.then_some(v);
+                deeper(|| super::ast::show(f), || self.apply_fn(&c, vals, last))
             }
         }
     }
@@ -559,22 +560,22 @@ impl<'a> Env<'a> {
             Pipe::Var(Slot::Local(r, Holds::Value)) => Ok(self.reg(r)),
             Pipe::App(Fun::Builtin(b), args) if let Some(f) = fast(b, args) => Ok(Value::Word(self.operate(f, args, set)?)),
             Pipe::App(Fun::Builtin(b), args) if !b.sig.gives_nothing() => match super::flow::written_last_at(b, args) {
-                None => apply(b, args, In::Ref(set), self),
+                None => apply(b, args, Last::Ref(set), self),
                 Some(k) => {
-                    let input = self.list_of(&args[k], set);
+                    let last = self.list_of(&args[k], set);
                     failed().map_or(Ok(()), Err)?;
-                    with_values(self, b, args, k, Some(set), In::Own(input), |vs, input| fed(args.cell.feed(), input, |x| call_on(b, args, vs, x, self)))?
+                    with_values(self, b, args, k, Some(set), Last::Own(last), |vs, last| fed(args.cell.feed(), last, |x| call_on(b, args, vs, x, self)))?
                 }
             },
             Pipe::App(Fun::Def(c), args) if !c.def.sig.gives_nothing() => match written_at(&c.def, args) {
                 Some(k) => self.def_written(c, args, k, set),
-                None => fed(args.cell.feed(), In::Ref(set), |x| self.def_whole(c, args, x.value())),
+                None => fed(args.cell.feed(), Last::Ref(set), |x| self.def_whole(c, args, x.value())),
             },
             Pipe::Apply(a) => self.apply_step(a, set.clone()),
             Pipe::Seq(ps) => scoped(|| run_seq(ps, set.clone(), self)),
-            Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) if t.reads_input() => fed(cell.feed(), In::Ref(set), |x| self.apply_var(n, x)),
+            Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) if t.reads_given() => fed(cell.feed(), Last::Ref(set), |x| self.apply_var(n, x)),
             Pipe::Var(Slot::Given(k)) => match self.given(*k) {
-                Value::Fn(c) => self.run_closure(&c, In::Ref(set)),
+                Value::Fn(c) => self.run_closure(&c, Last::Ref(set)),
                 v => Ok(v),
             },
             e => scoped(|| step(e, set.clone(), self)),
@@ -584,7 +585,7 @@ impl<'a> Env<'a> {
     /// The call of the `def` `c` whose last parameter `args[k]` is written, after a step that
     /// gave `v`: it and the other arguments evaluated on `v`, the call made on its value.
     fn def_written(&self, c: &std::sync::Arc<super::defs::Call>, args: &Args, k: usize, v: &Value) -> Steps {
-        let input = self.list_of(&args[k], v);
+        let last = self.list_of(&args[k], v);
         failed().map_or(Ok(()), Err)?;
         let d = &c.def;
         let feed = args.cell.feed();
@@ -592,7 +593,7 @@ impl<'a> Env<'a> {
         // An `@inline` body has its arguments in place, so it is made again with those read here.
         let remade = (d.inline && lex.is_some()).then(|| c.with_args(&own).map(std::sync::Arc::new)).transpose().map_err(Error)?;
         let c = remade.as_ref().unwrap_or(c);
-        self.within_given(lex, || fed(feed, In::Own(input), |x| self.def_whole(c, &own, x.value())))
+        self.within_given(lex, || fed(feed, Last::Own(last), |x| self.def_whole(c, &own, x.value())))
     }
 
     /// `f` with the run's arguments given extended to `lex`'s, where there is one.
@@ -610,11 +611,11 @@ impl<'a> Env<'a> {
         let d = late.unwrap_or(&c.def);
         if args.len() + 1 == d.params.len() && !d.step() && (d.inline || !d.params.last().is_some_and(|p| p.ty.is_value())) {
             let base = self.lex.borrow().given.len();
-            let (input, given) = match Lit::of(x) {
+            let (last, given) = match Lit::of(x) {
                 Ok(l) => (Pipe::Lit(l), None),
                 Err(v) => (Pipe::Var(Slot::Given(base)), Some(v)),
             };
-            let all: Args = args.iter().cloned().chain([input]).collect();
+            let all: Args = args.iter().cloned().chain([last]).collect();
             all.cell.set_feed(Feed::Whole);
             for i in 0..args.len() {
                 all.cell.set_wrap(i, args.cell.wrap(i));
@@ -671,8 +672,9 @@ impl<'a> Env<'a> {
         }
         let out = d.out;
         deeper(|| d.name.clone(), || {
-            // Without arguments or input a call has no frame, and its body is the definition's.
-            if args.is_empty() && d.input.is_none() && d.params.is_empty() && args.cell.dicts().is_none() {
+            // Without arguments or a last parameter a call has no frame, and its body is the
+            // definition's.
+            if args.is_empty() && d.last.is_none() && d.params.is_empty() && args.cell.dicts().is_none() {
                 let run = self.run_env();
                 return scoped(|| step(&d.body, x, &run)).map(|r| wrapped(out, r));
             }
@@ -747,7 +749,7 @@ impl<'a> Env<'a> {
             Pipe::Var(Slot::Given(k)) => self.given(*k),
             Pipe::Apply(a) => self.apply_step(a, set.clone())?,
             Pipe::App(Fun::Def(c), args) if let Some(k) = written_at(&c.def, args) => self.def_written(c, args, k, set)?,
-            Pipe::App(Fun::Def(c), args) if c.def.inline => fed(args.cell.feed(), In::Ref(set), |x| self.def_whole(c, args, x.value()))?,
+            Pipe::App(Fun::Def(c), args) if c.def.inline => fed(args.cell.feed(), Last::Ref(set), |x| self.def_whole(c, args, x.value()))?,
             Pipe::App(Fun::Def(c), args) => {
                 let c = c.latest(args, &self.passes.defs);
                 return deeper(|| c.def.name.clone(), || {
@@ -786,10 +788,10 @@ impl<'a> Env<'a> {
     }
 
     /// The value variables and frame of a call of `c` on `set`; `None` for one without
-    /// arguments or input, whose body reads neither.
+    /// arguments or a last parameter, whose body reads neither.
     fn call_lex(&self, c: &std::sync::Arc<super::defs::Call>, args: &Args, set: &Value) -> Option<Rc<Lex>> {
         let dicts = self.call_dicts(args);
-        if args.is_empty() && c.def.input.is_none() && c.def.params.is_empty() {
+        if args.is_empty() && c.def.last.is_none() && c.def.params.is_empty() {
             return dicts.map(|d| Rc::new(Lex { regs: Default::default(), frame: None, given: Vec::new(), dicts: Some(d) }));
         }
         let caller = self.lex.borrow().clone();
@@ -970,7 +972,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             if let Some(k) = written_at(&c.def, args) {
                 return env.def_written(c, args, k, &v);
             }
-            fed(args.cell.feed(), In::Own(v), |x| env.def_whole(c, args, x.value()))
+            fed(args.cell.feed(), Last::Own(v), |x| env.def_whole(c, args, x.value()))
         }
         Pipe::Seq(ps) => scoped(|| run_seq(ps, v, env)),
         Pipe::Var(Slot::Param(i, _, cell)) => {
@@ -978,14 +980,14 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             if let Some(t) = ty.filter(|t| !matches!(t, Ty::Fn(..))) {
                 return env.value_arg(*i, t, &v);
             }
-            fed(cell.feed(), In::Own(v), |x| env.apply_param(*i, x))
+            fed(cell.feed(), Last::Own(v), |x| env.apply_param(*i, x))
         }
-        Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) if t.reads_input() => fed(cell.feed(), In::Own(v), |x| env.apply_var(n, x)),
+        Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) if t.reads_given() => fed(cell.feed(), Last::Own(v), |x| env.apply_var(n, x)),
         Pipe::Var(Slot::Local(_, Holds::Fn(..))) => env.tuple_value(p, &v),
         Pipe::Var(Slot::Local(r, Holds::Value)) => Ok(env.reg(r)),
         Pipe::Var(Slot::Global(i)) => Ok(super::vars::value(*i)),
         Pipe::Var(Slot::Given(k)) => match env.given(*k) {
-            Value::Fn(c) => env.run_closure(&c, In::Own(v)),
+            Value::Fn(c) => env.run_closure(&c, Last::Own(v)),
             x => Ok(x),
         },
         Pipe::Apply(a) => env.apply_step(a, v),
@@ -1014,7 +1016,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
                 Slot::Local(r, held) => {
                     let val = match held {
                         Holds::Value => scoped(|| step(e, v.clone(), env))?,
-                        Holds::Fn(t, _) if !t.reads_input() => scoped(|| step(e, v.clone(), env))?,
+                        Holds::Fn(t, _) if !t.reads_given() => scoped(|| step(e, v.clone(), env))?,
                         Holds::Fn(..) => Value::Fn(Closure { out: cell.feed(), ..capture(e, &env.lex.borrow()) }),
                     };
                     env.lex.borrow().regs.borrow_mut().insert(r.clone(), val);
@@ -1033,18 +1035,18 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
 /// it does, `v` passing on; else `b` fed its last parameter (`v`, or the one written in `args`).
 fn builtin_step(b: &Builtin, args: &Args, v: Value, env: &Env) -> Steps {
     if b.sig.gives_nothing() {
-        call(b, args, In::Ref(&v), env)?;
+        call(b, args, Last::Ref(&v), env)?;
         return Ok(v);
     }
     let written = super::flow::written_last_at(b, args);
-    let (input, at) = match written {
+    let (last, at) = match written {
         Some(k) => (env.list_of(&args[k], &v), Some((k, v))),
         None => (v, None),
     };
     let feed = args.cell.feed();
     let out = match at {
-        Some((k, v)) => with_values(env, b, args, k, Some(&v), In::Own(input), |vs, input| fed(feed, input, |x| call_on(b, args, vs, x, env)))??,
-        None => fed(feed, In::Own(input), |x| call(b, args, x, env))?,
+        Some((k, v)) => with_values(env, b, args, k, Some(&v), Last::Own(last), |vs, last| fed(feed, last, |x| call_on(b, args, vs, x, env)))??,
+        None => fed(feed, Last::Own(last), |x| call(b, args, x, env))?,
     };
     failed().map_or(Ok(out), Err)
 }
@@ -1180,36 +1182,37 @@ fn found_fast(m: usize, args: &Args) -> Option<Fast> {
     (f != Fast::Call).then_some(f)
 }
 
-/// The built-in function `b` applied to `args` and `input`, fed as the check decided.
+/// The built-in function `b` applied to `args` and `last`, fed as the check decided.
 #[inline]
-fn apply(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error> {
-    fed(args.cell.feed(), input, |x| call(b, args, x, env))
+fn apply(b: &Builtin, args: &Args, last: Last, env: &Env) -> Result<Value, Error> {
+    fed(args.cell.feed(), last, |x| call(b, args, x, env))
 }
 
-/// The built-in function `b` applied to `args` and the value `input` it takes, its value
+/// The built-in function `b` applied to `args` and the value `last` it takes, its value
 /// arguments evaluated first.
 #[inline]
-fn call(b: &Builtin, args: &Args, input: In, env: &Env) -> Result<Value, Error> {
-    with_values(env, b, args, args.len(), None, input, |vs, input| call_on(b, args, vs, input, env))?
+fn call(b: &Builtin, args: &Args, last: Last, env: &Env) -> Result<Value, Error> {
+    with_values(env, b, args, args.len(), None, last, |vs, last| call_on(b, args, vs, last, env))?
 }
 
 #[inline]
-fn call_on(b: &Builtin, args: &Args, vals: &[Value], input: In, env: &Env) -> Result<Value, Error> {
+fn call_on(b: &Builtin, args: &Args, vals: &[Value], last: Last, env: &Env) -> Result<Value, Error> {
     match &b.imp {
         Impl::Native(f) | Impl::Unstructural(f) if b.constrained => {
             let ds = env.call_dicts(args).expect("the dictionaries of a call the check wrote");
-            env.with_state(Rc::new(super::traits::WhereDicts(ds)), || f(args, vals, input, env))
+            env.with_state(Rc::new(super::traits::WhereDicts(ds)), || f(args, vals, last, env))
         }
-        Impl::Native(f) | Impl::Unstructural(f) => f(args, vals, input, env),
+        Impl::Native(f) | Impl::Unstructural(f) => f(args, vals, last, env),
         Impl::Method(m) => {
             let d = &env.call_dicts(args).expect("the dictionary of a method's call")[0];
-            // A call of an operator writes every operand; a dictionary takes the last as its input.
+            // A call of an operator writes every operand; a dictionary takes the last as its last
+            // parameter.
             match (b.sig.last.is_none(), vals.split_last()) {
-                (true, Some((y, xs))) => d.run(*m, args, xs, In::Ref(y), env),
-                _ => d.run(*m, args, vals, input, env),
+                (true, Some((y, xs))) => d.run(*m, args, xs, Last::Ref(y), env),
+                _ => d.run(*m, args, vals, last, env),
             }
         }
-        Impl::Case(c) => c.run(args, input, env),
+        Impl::Case(c) => c.run(args, last, env),
         Impl::Operator(_) => unreachable!("{} is evaluated in place (Env::operate)", b.name),
         Impl::Missing => unreachable!("{} is not implemented", b.name),
     }
@@ -1217,48 +1220,48 @@ fn call_on(b: &Builtin, args: &Args, vals: &[Value], input: In, env: &Env) -> Re
 
 /// `f` on the values of the arguments `args[..n]` of a call of `b`, each made the value its
 /// parameter takes, up to the last it evaluates (`Builtin::is_value`), none in the places of
-/// the others; and on `input`. The arguments read `x`, else the value the call's input gives
-/// them (`args_input`).
+/// the others; and on `last`. The arguments read `x`, else the value `last` gives
+/// them (`read_by_args`).
 #[inline]
-pub(crate) fn with_values<'i, R>(env: &Env, b: &Builtin, args: &Args, n: usize, x: Option<&Value>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
+pub(crate) fn with_values<'i, R>(env: &Env, b: &Builtin, args: &Args, n: usize, x: Option<&Value>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
     match b.values_end(n) {
-        0 => Ok(f(&[], input)),
+        0 => Ok(f(&[], last)),
         m => match Kept::of(env, b, args, m) {
-            Some(k) => k.with(env, b, args, m, x, input, f),
-            None => values_of(env, b, args, m, x, None, input, f),
+            Some(k) => k.with(env, b, args, m, x, last, f),
+            None => values_of(env, b, args, m, x, None, last, f),
         },
     }
 }
 
 /// `with_values` for all the arguments of the call `args` of `b`, with the values `kept`
 /// keeps for it (`Kept::new`).
-pub(crate) fn with_kept_values<'i, R>(env: &Env, b: &Builtin, args: &Args, kept: &Kept, x: Option<&Value>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
+pub(crate) fn with_kept_values<'i, R>(env: &Env, b: &Builtin, args: &Args, kept: &Kept, x: Option<&Value>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
     match b.values_end(args.len()) {
-        0 => Ok(f(&[], input)),
-        m => kept.with(env, b, args, m, x, input, f),
+        0 => Ok(f(&[], last)),
+        m => kept.with(env, b, args, m, x, last, f),
     }
 }
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
-fn values_of<'i, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, kept: Option<&Kept>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
+fn values_of<'i, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, kept: Option<&Kept>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
     match m {
-        ..=4 => values_in::<4, R>(env, b, args, m, x, kept, input, f),
-        m => more_values(env, b, args, m, x, kept, input, f),
+        ..=4 => values_in::<4, R>(env, b, args, m, x, kept, last, f),
+        m => more_values(env, b, args, m, x, kept, last, f),
     }
 }
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn more_values<'i, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, kept: Option<&Kept>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
+fn more_values<'i, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, kept: Option<&Kept>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
     match m {
-        ..=8 => values_in::<8, R>(env, b, args, m, x, kept, input, f),
-        ..=16 => values_in::<16, R>(env, b, args, m, x, kept, input, f),
-        ..=24 => values_in::<24, R>(env, b, args, m, x, kept, input, f),
+        ..=8 => values_in::<8, R>(env, b, args, m, x, kept, last, f),
+        ..=16 => values_in::<16, R>(env, b, args, m, x, kept, last, f),
+        ..=24 => values_in::<24, R>(env, b, args, m, x, kept, last, f),
         _ => {
             let mut vs = vec![Value::Nothing; m];
-            fill(env, b, args, x, kept, &input, &mut vs)?;
-            Ok(f(&vs, input))
+            fill(env, b, args, x, kept, &last, &mut vs)?;
+            Ok(f(&vs, last))
         }
     }
 }
@@ -1266,19 +1269,19 @@ fn more_values<'i, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&
 /// `with_values` with room for `N` values on the stack.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn values_in<'i, const N: usize, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, kept: Option<&Kept>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
+fn values_in<'i, const N: usize, R>(env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, kept: Option<&Kept>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
     let mut vs: [Value; N] = std::array::from_fn(|_| Value::Nothing);
-    fill(env, b, args, x, kept, &input, &mut vs[..m])?;
-    Ok(f(&vs[..m], input))
+    fill(env, b, args, x, kept, &last, &mut vs[..m])?;
+    Ok(f(&vs[..m], last))
 }
 
 /// Evaluates into `vs` the arguments of `args` in its places that `b` evaluates, on `x` or
-/// else on what `input` gives them; those `kept` keeps for the values the global variables
+/// else on what `last` gives them; those `kept` keeps for the values the global variables
 /// have now are taken from it, and it keeps those it may.
-fn fill(env: &Env, b: &Builtin, args: &Args, x: Option<&Value>, kept: Option<&Kept>, input: &In, vs: &mut [Value]) -> Result<(), Error> {
+fn fill(env: &Env, b: &Builtin, args: &Args, x: Option<&Value>, kept: Option<&Kept>, last: &Last, vs: &mut [Value]) -> Result<(), Error> {
     let x = match x {
         Some(x) => std::borrow::Cow::Borrowed(x),
-        None => args_input(args, input.get()),
+        None => read_by_args(args, last.get()),
     };
     for (i, (v, a)) in vs.iter_mut().zip(args.iter()).enumerate() {
         if !b.is_value(i) {
@@ -1385,9 +1388,9 @@ impl Kept {
     /// `f` on the values of the first `m` arguments of the call `args` of `b`, those it keeps
     /// for the values the global variables have now taken again.
     #[allow(clippy::too_many_arguments)]
-    fn with<'i, R>(&self, env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, input: In<'i>, f: impl FnOnce(&[Value], In<'i>) -> R) -> Result<R, Error> {
+    fn with<'i, R>(&self, env: &Env, b: &Builtin, args: &Args, m: usize, x: Option<&Value>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
         if !self.all {
-            return values_of(env, b, args, m, x, Some(self), input, f);
+            return values_of(env, b, args, m, x, Some(self), last, f);
         }
         let at = super::vars::version();
         let hit = match &*self.every.borrow() {
@@ -1395,13 +1398,13 @@ impl Kept {
             _ => None,
         };
         if let Some(vs) = hit {
-            return Ok(f(&vs, input));
+            return Ok(f(&vs, last));
         }
         let mut vs = vec![Value::Nothing; m];
-        fill(env, b, args, x, None, &input, &mut vs)?;
+        fill(env, b, args, x, None, &last, &mut vs)?;
         let vs: Rc<[Value]> = vs.into();
         *self.every.borrow_mut() = Some((at, vs.clone()));
-        Ok(f(&vs, input))
+        Ok(f(&vs, last))
     }
 
     /// The value kept at `i`, if evaluated at the values the global variables have now.
@@ -1423,7 +1426,7 @@ impl Kept {
 
 /// The value the arguments of a call read: the value the step gave, where the call is made
 /// the list of it (`x`, the list made by `Feed::ToSeq` and the like), else the one the call takes.
-fn args_input<'v>(args: &Args, x: &'v Value) -> std::borrow::Cow<'v, Value> {
+fn read_by_args<'v>(args: &Args, x: &'v Value) -> std::borrow::Cow<'v, Value> {
     let first = || x.elems().first().cloned();
     std::borrow::Cow::Owned(match args.cell.feed() {
         Feed::ToSeq => first().expect("the list of one value"),
@@ -1435,10 +1438,10 @@ fn args_input<'v>(args: &Args, x: &'v Value) -> std::borrow::Cow<'v, Value> {
 }
 
 /// Binds in the run `lex` of the call `c` its value parameters to the values their arguments
-/// give on `set` in the caller's run `env`, and its input parameter to `set` (a last value
+/// give on `set` in the caller's run `env`, and its last parameter to `set` (a last value
 /// parameter not written too).
 fn bind_args(c: &super::defs::Call, args: &Args, lex: &Lex, set: &Value, env: &Env) {
-    let given = args_input(args, set);
+    let given = read_by_args(args, set);
     let values: Vec<(String, Value)> = c.def.params.iter().zip(args.iter()).enumerate().filter(|(_, (p, _))| !matches!(p.ty, Ty::Fn(..))).map(|(i, (p, a))| {
         let v = env.arg_value(a, &p.ty, &given).unwrap_or_else(|e| {
             fail(&e);
@@ -1448,7 +1451,7 @@ fn bind_args(c: &super::defs::Call, args: &Args, lex: &Lex, set: &Value, env: &E
     }).collect();
     let mut regs = lex.regs.borrow_mut();
     regs.extend(values);
-    if let Some(g) = &c.def.input {
+    if let Some(g) = &c.def.last {
         regs.insert(g.clone(), set.clone());
     }
     if let Some(p) = c.def.params.get(args.len()).filter(|p| args.len() + 1 == c.def.params.len() && !c.def.step() && !matches!(p.ty, Ty::Fn(..))) {

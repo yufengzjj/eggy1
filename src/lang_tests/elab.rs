@@ -35,7 +35,7 @@ fn defaults_read_back() {
 }
 
 #[test]
-fn number_pipelines_and_explicit_inputs() {
+fn number_pipelines_and_explicit_values() {
     crate::passes::mba_names();
     let cond = |s: &str| match parse(&format!("(if {s} id id)")).unwrap() {
         Pipe::App(_, args) => args[0].clone(),
@@ -234,7 +234,7 @@ fn list_assignments() {
         assert_eq!(parse(&show(&parse(s).unwrap())).unwrap(), parse(s).unwrap(), "{s}");
     }
     let d = parse_definition("(def (f p:[term]->[term] g:[term]) g | p)", &Defs::default(), &mut Vec::new()).unwrap();
-    assert_eq!((d.input.as_deref(), d.in_ty.to_string().as_str()), (Some("g"), "[term]"), "a last list parameter the body starts with is its input");
+    assert_eq!((d.last.as_deref(), d.in_ty.to_string().as_str()), (Some("g"), "[term]"), "a last list parameter the body starts with is kept as its last");
 }
 
 #[test]

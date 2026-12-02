@@ -1,6 +1,6 @@
 //! Tuples in elaboration (`docs/lang/tuples.md`): `(a, b, ...)` and `(a, b) = t`.
 
-use super::ast::{Choice, Fun, Holds, On, Pipe, Slot, show_tuple_input, stage, starts_with_value};
+use super::ast::{Choice, Fun, Holds, On, Pipe, Slot, show_tuple_taken, stage, starts_with_value};
 use super::elab::{ELEM, Elab, name_read, reading_of, some_value};
 use super::syntax::{Node, Pipeline, Syn};
 use super::types::Ty;
@@ -107,13 +107,13 @@ impl<'a> Elab<'a> {
                 && w.is_function() =>
             {
                 self.no_macro_value(x, &format!("a position of the tuple takes {w}"))?;
-                let outer = self.input;
+                let outer = self.has_previous;
                 let f = self.arg_read(x, outer, w, reading_of(w), &|| format!("a position of the tuple takes {w}"));
-                self.input = outer;
+                self.has_previous = outer;
                 (f?, w.clone())
             }
             _ if matches!(want, Wanted::Open) && self.may_be_function(x) => {
-                let (input, mut value) = (self.input, some_value());
+                let (has_previous, mut value) = (self.has_previous, some_value());
                 let p = self.readings(On::Arg, 3, &mut |e: &mut Self, k| match k {
                     Choice::VALUE => {
                         let (p, t) = e.position_value(x, alone)?;
@@ -121,9 +121,9 @@ impl<'a> Elab<'a> {
                         Ok(p)
                     }
                     k => {
-                        e.input = k == Choice::STEP;
+                        e.has_previous = k == Choice::STEP;
                         let r = e.reading(x, &Ty::Var(0), k);
-                        e.input = input;
+                        e.has_previous = has_previous;
                         r
                     }
                 })?;
@@ -198,7 +198,7 @@ impl<'a> Elab<'a> {
             };
             let kind = if matches!(holds, Holds::Fn(..)) { "function" } else { "value" };
             if let Some(k) = self.local_kind(n).filter(|k| *k != kind) {
-                return Err(format!("{n} is a {k} variable, so it cannot hold position {i} of {}", show_tuple_input(&e)));
+                return Err(format!("{n} is a {k} variable, so it cannot hold position {i} of {}", show_tuple_taken(&e)));
             }
             if var_index(n).is_some() {
                 return Err(format!("{n} is a global variable; {lhs} = ... binds local variables"));
@@ -226,24 +226,24 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// Whether the tuple or function value `p` gives reads the input of the step: one of the
-    /// tuple's positions does, or the call that gives it takes the input.
+    /// Whether the tuple or function value `p` gives reads the previous step's output: one of
+    /// the tuple's positions does, or the call that gives it takes that output.
     pub(crate) fn tuple_reads(&self, p: &Pipe) -> bool {
         match p {
             Pipe::Tuple(ps) => ps.iter().any(|(q, t)| match t {
                 Ty::Var(ELEM) => match q {
                     Pipe::Tuple(_) => self.tuple_reads(q),
                     Pipe::Var(Slot::Param(..)) => false,
-                    q if super::ast::written_value(q) => self.input_ty(q).is_some(),
+                    q if super::ast::written_value(q) => self.previous_ty(q).is_some(),
                     q => !starts_with_value(q),
                 },
                 t if t.is_value() => !starts_with_value(q),
                 Ty::Tuple(_) => self.tuple_reads(q),
                 _ => false,
             }),
-            Pipe::Name(n) => n == super::ast::INPUT,
+            Pipe::Name(n) => n == super::ast::GIVEN,
             Pipe::App(Fun::Def(c), args) => c.def.step() && args.len() <= c.def.params.len(),
-            Pipe::Apply(a) => a.takes_input,
+            Pipe::Apply(a) => a.takes_previous,
             Pipe::Seq(ps) => !ps.first().is_some_and(starts_with_value),
             _ => false,
         }

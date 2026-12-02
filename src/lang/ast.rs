@@ -28,21 +28,21 @@ pub enum Pipe {
     /// Each in turn on what the one before gives (`a | b`), as a scope; it gives what the last
     /// gives (`(lowbits | size)`).
     Seq(Vec<Pipe>),
-    /// `NAME = VALUE`, the input passing on unchanged. A global binds in the enclosing scope
-    /// to the value the right side gives, a value variable to the value the right side gives
+    /// `NAME = VALUE`, the value it is given passing on unchanged. A global binds in the enclosing
+    /// scope to the value the right side gives, a value variable to the value the right side gives
     /// as a scope of its own, in the run's table, a function variable to the right side as a
-    /// closure over the values of the variables it reads (`crate::lang::eval::Closure`).
-    /// The cell holds how the value bound is made the one the variable holds (`Feed::Whole`,
+    /// closure over the values of the variables it reads (`crate::lang::eval::Closure`). The cell
+    /// holds how the value bound is made the one the variable holds (`Feed::Whole`,
     /// `Feed::WholePure`); for a function variable, how its result is made the one its type gives.
     Bind(Slot, std::sync::Arc<Pipe>, Cell),
     /// A function, built-in or `def`, written alone where it is not applied: in an argument
     /// of a type of its own (`Sig::each`, `print`) where it lacks other arguments or the step
-    /// has no input, or a function without a result with no input.
+    /// has no previous output, or a function without a result with no previous output.
     FnValue(std::sync::Arc<Pipe>),
-    /// A tuple `(a, b, ...)`: each position and its type, evaluated on the input.
+    /// A tuple `(a, b, ...)`: each position and its type, evaluated on the value the step is given.
     Tuple(std::sync::Arc<[(Pipe, Ty)]>),
-    /// `(a, b, ...) = t`: each local variable bound to its position of the tuple `t`, the input
-    /// passing on.
+    /// `(a, b, ...) = t`: each local variable bound to its position of the tuple `t`, the value
+    /// it is given passing on.
     Unpack(std::sync::Arc<[Slot]>, std::sync::Arc<Pipe>),
     /// A function applied to fewer arguments than it takes, or a function value applied to
     /// arguments (`docs/lang/evaluation.md` section 8).
@@ -96,16 +96,17 @@ pub enum On {
     /// (`WHOLE`), by the type of the parameter.
     Arg,
     /// The steps after a call that is the first to maybe give a value: read without
-    /// (`NO_INPUT`) and with (`INPUT`) a previous step's output, by whether the call gives one.
-    Input,
+    /// (`NO_PREVIOUS`) and with (`PREVIOUS`) a previous step's output, by whether the call gives
+    /// one.
+    Previous,
 }
 
 impl Choice {
     pub const VALUE: usize = 0;
     pub const STEP: usize = 1;
     pub const WHOLE: usize = 2;
-    pub const NO_INPUT: usize = 0;
-    pub const INPUT: usize = 1;
+    pub const NO_PREVIOUS: usize = 0;
+    pub const PREVIOUS: usize = 1;
 
     /// The reading the check picked.
     pub fn pick(&self) -> Option<usize> {
@@ -121,7 +122,7 @@ impl Choice {
     pub fn default(&self) -> usize {
         match self.on {
             On::Arg => Choice::VALUE,
-            On::Input => Choice::INPUT,
+            On::Previous => Choice::PREVIOUS,
         }
     }
 
@@ -131,19 +132,19 @@ impl Choice {
     }
 }
 
-/// A function applied to the arguments written and, where `takes_input`, the previous step's output:
-/// the parameters left (`holes`) make the function value the step gives; a function value
+/// A function applied to the arguments written and, where `takes_previous`, the previous step's
+/// output: the parameters left (`holes`) make the function value the step gives; a function value
 /// applied so that none are left gives its result.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Apply {
     /// A named function: its call with each parameter not written read as `Slot::Given(k)`,
     /// `k` the position among `holes`; or the function value applied (`Head::Value`).
     pub head: Head,
-    /// The parameters left after the arguments written, in order, the input last when it is
-    /// one of them.
+    /// The parameters left after the arguments written, in order, the one the previous step's
+    /// output fills last when it is one of them.
     pub holes: Vec<Param>,
-    /// The step's input fills the last of `holes`.
-    pub takes_input: bool,
+    /// The previous step's output fills the last of `holes`.
+    pub takes_previous: bool,
     /// What the function gives once every parameter is filled.
     pub result: Ty,
     /// How the previous step's output is fed to it.
@@ -163,14 +164,14 @@ pub enum Head {
 impl Apply {
     /// The type of what the step gives: the function of the parameters left, or the result.
     pub fn gives(&self) -> Ty {
-        let left = self.holes.len() - usize::from(self.takes_input);
+        let left = self.holes.len() - usize::from(self.takes_previous);
         Ty::function(&self.holes[..left].iter().map(|p| p.ty.clone()).collect::<Vec<_>>(), self.result.clone())
     }
 
     /// Whether it is a call with no argument written and no previous step's output to fill its
     /// last parameter: the start of a program.
     pub fn unfilled(&self) -> bool {
-        !self.takes_input
+        !self.takes_previous
             && match &self.head {
                 Head::Call { arity, .. } => *arity == self.holes.len(),
                 Head::Value(_, args) => args.is_empty(),
@@ -196,19 +197,19 @@ impl Apply {
         Ok(Apply { head, ..self.clone() })
     }
 
-    /// How many arguments it got, the input among them, and how many it takes: `got 2 of its
-    /// 3 arguments`.
+    /// How many arguments it got, the previous step's output among them, and how many it takes:
+    /// `got 2 of its 3 arguments`.
     pub fn got(&self) -> String {
         let all = match &self.head {
             Head::Call { arity, .. } => *arity,
             Head::Value(_, args) => args.len() + self.holes.len(),
         };
-        let got = all - self.holes.len() + usize::from(self.takes_input);
+        let got = all - self.holes.len() + usize::from(self.takes_previous);
         format!("got {got} of its {all} argument{}", if all == 1 { "" } else { "s" })
     }
 }
 
-/// How a value given to a function is fed to its input, as the check decides it from the
+/// How a value given to a function is fed to its last parameter, as the check decides it from the
 /// types (`docs/lang/evaluation.md` 3): one of the 15 ways the junction rule applies with one
 /// declared seq (lists) and one declared sum (`X?`), which converts to the seq (`junctions`).
 /// Each is three parts (`Parts`): what it takes apart, how each result is made, and what it
@@ -605,12 +606,12 @@ pub enum Slot {
     /// A global variable, by its position in `VARS`, looked up along the calls.
     Global(usize),
     /// A local variable of the run, looked up in the text. A value variable read gives its
-    /// value whatever the input; a function variable is applied to the input.
+    /// value whatever the step is given; a function variable is applied to that value.
     Local(String, Holds),
     /// A function parameter of the function whose body this is, by its position, and its name:
     /// the argument runs where the call is written (a value parameter is read as a local
     /// variable; this reads its argument only where an `@inline` call binds it). The cell holds
-    /// how a step of it is fed its input.
+    /// how a step of it is fed the value it is given.
     Param(usize, String, Cell),
     /// The argument a function value was given for its parameter `k` (`Apply::holes`), in the
     /// run of the call it completes.
@@ -622,7 +623,7 @@ pub enum Slot {
 pub enum Holds {
     /// The value its binding gives, of the type the check gives that binding.
     Value,
-    /// A function value of the type; the cell of a read holds how it is fed its input.
+    /// A function value of the type; the cell of a read holds how it is fed the value it is given.
     Fn(super::types::Ty, Cell),
 }
 
@@ -644,8 +645,8 @@ pub enum Fun {
 }
 
 impl Fun {
-    /// The type of the parameter argument `i` of `args` is for; `None` for the input written
-    /// after the arguments of a function that gives a number, or as the only one (`parse`).
+    /// The type of the parameter argument `i` of `args` is for; `None` for the last parameter
+    /// written after the arguments of a function that gives a number, or as the only one (`parse`).
     pub fn param_ty(&self, args: &[Pipe], i: usize) -> Option<&super::types::Ty> {
         match self {
             Fun::Builtin(b) if b.last_at(args) == Some(i) => None,
@@ -723,7 +724,7 @@ impl fmt::Display for Pipe {
 
 impl Pipe {
     /// `f` on each pipeline directly inside `self`, also inside its expressions: the
-    /// pipeline arguments, the steps of a sequence and the inputs written of calls, the
+    /// pipeline arguments, the steps of a sequence and the last arguments written of calls, the
     /// pipeline arguments of a call (not the body it calls).
     pub fn each<'p>(&'p self, f: &mut dyn FnMut(&'p Pipe)) {
         match self {
@@ -793,7 +794,7 @@ pub(crate) fn value_name(p: &Pipe) -> Option<String> {
     }
 }
 
-/// Whether `p` gives what it gives whatever its input: it starts with a value.
+/// Whether `p` gives what it gives whatever it is given: it starts with a value.
 pub fn starts_with_value(p: &Pipe) -> bool {
     match p {
         p if value_name(p).is_some() => true,
@@ -803,7 +804,7 @@ pub fn starts_with_value(p: &Pipe) -> bool {
         Pipe::App(Fun::Def(c), _) => !c.def.step(),
         Pipe::App(Fun::Builtin(b), args) if let Some(k) = b.last_at(args) => starts_with_value(&args[k]) && !super::check::reads_beside(&args[..k], &b.sig.params),
         Pipe::App(Fun::Builtin(b), _) => b.sig.last.is_none() && b.sig.params.is_empty() && !b.sig.gives_nothing(),
-        Pipe::Apply(a) => !a.takes_input,
+        Pipe::Apply(a) => !a.takes_previous,
         _ => false,
     }
 }
@@ -823,16 +824,16 @@ pub fn value_ty(p: &Pipe) -> Option<Ty> {
 
 /// The name of the value a step is given, which the arms of `case` bind: no name of the
 /// language.
-pub(crate) const INPUT: &str = "#input";
+pub(crate) const GIVEN: &str = "#given";
 
-/// The tuple the step is given, read: a name, which a step reads as its input.
-pub(crate) fn input_of() -> Pipe {
-    Pipe::Name(INPUT.into())
+/// The tuple the step is given, read: a name, which a step reads as the value it is given.
+pub(crate) fn given_value() -> Pipe {
+    Pipe::Name(GIVEN.into())
 }
 
-/// Whether `p` reads the tuple the step is given (`input_of`).
-pub(crate) fn is_input(p: &Pipe) -> bool {
-    matches!(p, Pipe::Name(n) if n == INPUT)
+/// Whether `p` reads the tuple the step is given (`given_value`).
+pub(crate) fn is_given(p: &Pipe) -> bool {
+    matches!(p, Pipe::Name(n) if n == GIVEN)
 }
 
 /// Whether the step `p` gives no value of its own, passing on the one it is given: an
@@ -886,7 +887,7 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
         Pipe::App(Fun::Builtin(b), args) => (form(&b.shown(), &args.iter().map(|a| if let Pipe::Name(n) = a { n.clone() } else { show_expr(a, 1) }).collect::<Vec<_>>()), 7),
         Pipe::Var(Slot::Global(i)) => (var(*i).shown(), 7),
         Pipe::Var(Slot::Param(_, n, _)) => (n.clone(), 7),
-        p @ Pipe::Seq(_) if let Some(s) = input_written(p) => (s, 7),
+        p @ Pipe::Seq(_) if let Some(s) = inline_last_written(p) => (s, 7),
         Pipe::Seq(ps) => match &ps[..] {
             [g, f] if let Some(r) = value_name(g)
                 && (matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.last.as_ref().is_some_and(|i| i.ty.is_value())) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(..))))) =>
@@ -931,8 +932,8 @@ pub fn show_stage(p: &Pipe) -> String {
     stage(p)
 }
 
-/// A call of an `@inline` function with its input written, `(main r)`, as written.
-fn input_written(p: &Pipe) -> Option<String> {
+/// A call of an `@inline` function with its last parameter written, `(main r)`, as written.
+fn inline_last_written(p: &Pipe) -> Option<String> {
     let Pipe::Seq(ps) = p else { return None };
     let [g, call @ Pipe::App(Fun::Def(c), _)] = &ps[..] else { return None };
     let g = match g {
@@ -940,7 +941,7 @@ fn input_written(p: &Pipe) -> Option<String> {
         g if c.last_written => stage(g),
         _ => return None,
     };
-    if !(c.def.inline && c.def.input.is_some()) {
+    if !(c.def.inline && c.def.last.is_some()) {
         return None;
     }
     let f = show(call);
@@ -951,7 +952,7 @@ fn input_written(p: &Pipe) -> Option<String> {
 }
 
 pub(crate) fn stage(p: &Pipe) -> String {
-    if let Some(s) = input_written(p) {
+    if let Some(s) = inline_last_written(p) {
         return s;
     }
     match p {
@@ -1003,7 +1004,7 @@ pub fn show(p: &Pipe) -> String {
             let shown: Vec<String> = args.iter().enumerate().map(|(i, a)| if b.sig.param(i).is_some_and(|p| p.ty.is_step()) { arg_stage(a) } else { show_fixed(a) }).collect();
             if shown.is_empty() { b.shown() } else { form(&b.shown(), &shown) }
         }
-        p if let Some(s) = input_written(p) => s,
+        p if let Some(s) = inline_last_written(p) => s,
         Pipe::Seq(ps) if ps.len() > 1 => stages(ps).join(" | "),
         Pipe::Seq(ps) => format!("({})", stages(ps).join(" | ")),
         Pipe::FnValue(q) => show(q),
@@ -1023,7 +1024,7 @@ pub fn show(p: &Pipe) -> String {
                     x => format!("{x:?}"),
                 })
                 .collect();
-            format!("({}) = {}", names.join(", "), show_tuple_input(q))
+            format!("({}) = {}", names.join(", "), show_tuple_taken(q))
         }
         Pipe::App(Fun::Def(c), args) => {
             let all: Vec<String> = args.iter().zip(c.params().iter()).map(|(a, p)| show_call_arg(a, p)).chain(args.get(c.def.params.len()).map(stage)).collect();
@@ -1050,9 +1051,9 @@ fn show_value_arg(q: &Pipe, t: &Ty) -> String {
     }
 }
 
-/// `q` written where a value is taken: a call with its input written as written
+/// `q` written where a value is taken: a call with its last parameter written as written
 /// (`(f x g)`), else as a stage.
-fn show_input(q: &Pipe) -> String {
+fn show_taken(q: &Pipe) -> String {
     match q {
         Pipe::Seq(ps) if matches!(&ps[..], [g, Pipe::App(..)] if value_name(g).is_some()) => {
             let (Some(g), call) = (value_name(&ps[0]), show(&ps[1])) else { unreachable!() };
@@ -1065,10 +1066,10 @@ fn show_input(q: &Pipe) -> String {
     }
 }
 
-/// `q` written where a tuple is taken: as `show_input`, a sequence in parentheses.
-pub(crate) fn show_tuple_input(q: &Pipe) -> String {
+/// `q` written where a tuple is taken: as `show_taken`, a sequence in parentheses.
+pub(crate) fn show_tuple_taken(q: &Pipe) -> String {
     match q {
-        Pipe::Seq(ps) if ps.len() == 2 && value_name(&ps[0]).is_some() => show_input(q),
+        Pipe::Seq(ps) if ps.len() == 2 && value_name(&ps[0]).is_some() => show_taken(q),
         q => stage(q),
     }
 }

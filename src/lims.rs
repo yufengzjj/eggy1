@@ -141,7 +141,7 @@ macro_rules! lims {
 }
 
 /// The built-in `new_NAME` declared `sig`: its fields are the values of its arguments, then
-/// its input.
+/// of its last parameter.
 pub(crate) fn constructor(sig: &'static Sig) -> Option<Impl> {
     let make = maker(&sig.name)?;
     Some(Impl::native(move |_, vs, last, _| Ok(make(&mut vs.iter().chain([last.get()])))))

@@ -33,11 +33,11 @@ eggy1 --show-builtins
 # --- module pipe (the language, which every program opens)
 # The value unchanged.
 (extern @pure (pipe.id x:a) a)
-# Every pipeline on the same input, their lists joined in order.
+# Every pipeline on l, their lists joined in order.
 (extern @pure (pipe.union p:[a]->[b]... l:[a]) [b])
-# The first result that is not empty and differs from the input, else the input.
+# The first result that is not empty and differs from l, else l.
 (extern (pipe.first p:[a]->[a]... l:[a]) [a] where a: eq)
-# p where c holds for the input, else q.
+# p where c holds for x, else q.
 (extern (pipe.if c:a->num p:a->b q:a->b x:a) b)
 # 1 when r and x are values that are equal, as in (same (main r) main); 0 when either is none.
 (extern @pure (pipe.same r:a? x:a?) num where a: eq)

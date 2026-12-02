@@ -155,7 +155,7 @@ impl Ty {
 }
 
 impl Env<'_> {
-    /// Whether the condition `e`, a `num`, is not 0 for the input `set`.
+    /// Whether the condition `e`, a `num`, is not 0 for the value `set`.
     pub(crate) fn holds(&self, e: &Pipe, set: &Value) -> bool {
         self.word(e, set).unwrap_or_else(|err| {
             super::eval::fail(&err);

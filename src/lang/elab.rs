@@ -34,7 +34,7 @@ pub(crate) enum Arg {
 /// function, else a function value. A type variable is no function.
 pub(crate) fn reading_of(t: &Ty) -> usize {
     match t {
-        t if t.reads_input() => Choice::STEP,
+        t if t.reads_given() => Choice::STEP,
         Ty::Fn(..) => Choice::WHOLE,
         _ => Choice::VALUE,
     }
@@ -193,9 +193,9 @@ pub(crate) struct Elab<'a> {
     /// The parameters without a type written alone in a position of a tuple, whose type the
     /// tuple's takes once the parameter's other uses give it.
     pub(crate) holes: Vec<String>,
-    /// The step read has an input: not at the top level of a program before a step gives a
+    /// The step read has a previous output: not at the top level of a program before a step gives a
     /// value. A function that gives a number written alone is applied to it only then.
-    pub(crate) input: bool,
+    pub(crate) has_previous: bool,
     /// Reading the top level of a statement, outside parentheses.
     pub(crate) top: bool,
     /// Reading the body of a function that runs on its own, which starts with no previous
@@ -216,9 +216,9 @@ pub(crate) struct TopNames {
     /// The types of the value variables by the check of the statements before.
     pub(crate) types: Vec<(String, Ty)>,
     /// The type of the value the statements before give; `None` before one gives one.
-    pub(crate) input: Option<Ty>,
+    pub(crate) previous: Option<Ty>,
     fns: Vec<(String, Ty)>,
-    /// A statement gave a value, which the later ones take as their input.
+    /// A statement gave a value, which the later ones are given.
     pub(crate) value: bool,
 }
 
@@ -231,7 +231,7 @@ impl TopNames {
 
 impl<'a> Elab<'a> {
     pub(crate) fn new(toks: &'a [Tok], defs: &'a Defs) -> Elab<'a> {
-        Elab { toks, defs, used: Vec::new(), params: Vec::new(), values: Vec::new(), fns: Vec::new(), holes: Vec::new(), input: true, top: false, body: false, open_args: false, bodies: Vec::new() }
+        Elab { toks, defs, used: Vec::new(), params: Vec::new(), values: Vec::new(), fns: Vec::new(), holes: Vec::new(), has_previous: true, top: false, body: false, open_args: false, bodies: Vec::new() }
     }
 
     pub(crate) fn tok(&self, i: usize) -> String {
@@ -285,33 +285,33 @@ impl<'a> Elab<'a> {
         self.values.iter().any(|v| v == n) || var_index(n).is_some()
     }
 
-    fn input_name(&self, n: &str, loose: bool) -> bool {
+    fn explicit_name(&self, n: &str, loose: bool) -> bool {
         self.names_value(n) || self.param(n).is_some_and(|i| self.params[i].ty.is_none()) || loose && self.param(n).is_none() && self.unknown(n)
     }
 
-    /// Whether `n` is a function put in place that takes only its input (`main`), which
-    /// `input_arg` reads as an explicit input.
-    fn input_def(&self, n: &str) -> bool {
-        self.param(n).is_none() && self.defs.get(n).is_some_and(|d| d.input.is_some() && d.params.is_empty())
+    /// Whether `n` is a function put in place that takes only its last parameter (`main`),
+    /// which `explicit_arg` reads as an explicit value.
+    fn takes_only_last(&self, n: &str) -> bool {
+        self.param(n).is_none() && self.defs.get(n).is_some_and(|d| d.last.is_some() && d.params.is_empty())
     }
 
-    /// An explicit input next in a call: a value's name, a step in parentheses (run on the
+    /// An explicit value next in a call: a value's name, a step in parentheses (run on the
     /// previous step's output unless it starts with a value), or with `loose` a name that names
     /// nothing else, read as a value variable (the checks find it unbound); `None` (nothing
     /// read) otherwise.
-    fn input_arg(&mut self, c: &mut Items) -> Result<Option<Pipe>, String> {
-        self.input_arg_of(c, true)
+    fn explicit_arg(&mut self, c: &mut Items) -> Result<Option<Pipe>, String> {
+        self.explicit_arg_of(c, true)
     }
 
-    fn input_arg_of(&mut self, c: &mut Items, loose: bool) -> Result<Option<Pipe>, String> {
+    fn explicit_arg_of(&mut self, c: &mut Items, loose: bool) -> Result<Option<Pipe>, String> {
         let Some(x) = c.peek() else { return Ok(None) };
         match &x.node {
-            Node::Name(n) if self.input_def(n) => {
+            Node::Name(n) if self.takes_only_last(n) => {
                 c.k += 1;
                 self.used.push(n.to_string());
                 self.call_of(n, Vec::new(), None).map(Some)
             }
-            Node::Name(n) if self.input_name(n, loose) => {
+            Node::Name(n) if self.explicit_name(n, loose) => {
                 c.k += 1;
                 self.use_param(n, some_value())?;
                 Ok(Some(name_read(n.to_string())))
@@ -330,7 +330,7 @@ impl<'a> Elab<'a> {
     fn last_arg(&mut self, ty: Option<&Ty>, c: &mut Items, loose: bool) -> Result<Option<Pipe>, String> {
         let (Some(ty), Some(x)) = (ty, c.peek()) else { return Ok(None) };
         match &x.node {
-            Node::Name(n) if self.param(n).is_none() && self.input_def(n) => self.input_arg_of(c, loose),
+            Node::Name(n) if self.param(n).is_none() && self.takes_only_last(n) => self.explicit_arg_of(c, loose),
             Node::Name(n) if self.param(n).is_none() && self.unknown(n) && !(loose && self.local_kind(n).is_none()) && !self.value_var(n) => Ok(None),
             _ => {
                 c.k += 1;
@@ -348,10 +348,10 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// Whether an explicit input is next in `c`, as `input_arg` reads it.
-    fn input_next(&self, c: &Items, loose: bool) -> bool {
+    /// Whether an explicit value is next in `c`, as `explicit_arg` reads it.
+    fn explicit_next(&self, c: &Items, loose: bool) -> bool {
         match c.peek().map(|x| &x.node) {
-            Some(Node::Name(n)) => self.input_name(n, loose) || self.input_def(n),
+            Some(Node::Name(n)) => self.explicit_name(n, loose) || self.takes_only_last(n),
             Some(Node::Paren(_) | Node::Tuple(_)) => true,
             _ => false,
         }
@@ -402,7 +402,7 @@ impl<'a> Elab<'a> {
     /// place where it is written and has no value.
     pub(crate) fn no_macro_value(&self, x: &Syn, place: &str) -> Result<(), String> {
         let Some(n) = x.name() else { return Ok(()) };
-        let function = |d: &Named| !d.run && (!d.params.is_empty() || d.def.as_ref().is_some_and(|f| f.step() || f.input.is_some()));
+        let function = |d: &Named| !d.run && (!d.params.is_empty() || d.def.as_ref().is_some_and(|f| f.step() || f.last.is_some()));
         if self.param(n).is_some() || self.fn_var(n).is_some() || self.value_var(n) || !self.defs.get(n).is_some_and(function) {
             return Ok(());
         }
@@ -415,7 +415,7 @@ impl<'a> Elab<'a> {
         Pipe::Var(Slot::Local(n, Holds::Fn(t, Cell::new())))
     }
 
-    /// The type of the function a stage is: a built-in function without its input, a
+    /// The type of the function a stage is: a built-in function without its last parameter, a
     /// parameter, a function variable, else a function of one parameter whose types the check gives.
     pub(crate) fn stage_ty(&self, p: &Pipe) -> Ty {
         self.known_stage_ty(p).unwrap_or_else(some_fn)
@@ -454,12 +454,12 @@ impl<'a> Elab<'a> {
                 }
             }
         }
-        let input = s.last.clone().expect("a function with parameters left takes an input");
+        let last = s.last.clone().expect("a function with parameters left takes a last parameter");
         let in_args = !builtin && self.defs[f].def.as_ref().is_some_and(|d| !d.step());
         if in_args {
             full.push(Arg::Pipe(Pipe::Var(Slot::Given(holes.len()))));
         }
-        holes.push(input);
+        holes.push(last);
         let (call, shown) = match builtin {
             true => {
                 let b = super::names::builtin(f).unwrap();
@@ -481,7 +481,7 @@ impl<'a> Elab<'a> {
         };
         let arity = s.params.len() + 1;
         let on_set = !in_args;
-        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written: shown, arity, on_set }, holes, takes_input: self.input, result: s.result.clone(), feed: Default::default() })))
+        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written: shown, arity, on_set }, holes, takes_previous: self.has_previous, result: s.result.clone(), feed: Default::default() })))
     }
 
     /// The function `f` (signature `s`) written alone with every parameter left: its function
@@ -502,11 +502,11 @@ impl<'a> Elab<'a> {
     }
 
     /// The function value `f` of type `ty` written alone where a step is: applied to the
-    /// step's input where it has one.
+    /// previous step's output where there is one.
     fn value_alone(&self, f: Pipe, ty: &Ty) -> Pipe {
         let (ps, r) = ty.params_of();
         let holes = ps.iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One }).collect();
-        Pipe::Apply(Arc::new(Apply { head: Head::Value(f, Vec::new()), holes, takes_input: self.input, result: r.clone(), feed: Default::default() }))
+        Pipe::Apply(Arc::new(Apply { head: Head::Value(f, Vec::new()), holes, takes_previous: self.has_previous, result: r.clone(), feed: Default::default() }))
     }
 
     /// The function value `f` applied to the arguments in `c`, read by `ty`'s parameters, or
@@ -519,7 +519,7 @@ impl<'a> Elab<'a> {
             while let Some(x) = c.next() {
                 args.push(self.untyped_arg(x)?);
             }
-            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes: Vec::new(), takes_input: false, result: some_value(), feed: Default::default() })));
+            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes: Vec::new(), takes_previous: false, result: some_value(), feed: Default::default() })));
         };
         let (ps, r) = ty.params_of();
         let mut args = Vec::new();
@@ -528,9 +528,9 @@ impl<'a> Elab<'a> {
             let t = ps[i].clone();
             let whose = || format!("{shown} takes {t}; it is {ty}");
             let x = c.next().expect("an argument before the )");
-            let outer = self.input;
+            let outer = self.has_previous;
             let q = self.arg_read(x, outer, &t, reading_of(&t), &whose);
-            self.input = outer;
+            self.has_previous = outer;
             let q = q?;
             args.push((q, t));
             i += 1;
@@ -539,8 +539,8 @@ impl<'a> Elab<'a> {
             return Err(format!("{shown} takes {} argument{}: it is {ty}", ps.len(), if ps.len() == 1 { "" } else { "s" }));
         }
         let holes: Vec<Param> = ps[i..].iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One }).collect();
-        let takes_input = self.input && !holes.is_empty();
-        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes, takes_input, result: r.clone(), feed: Default::default() })))
+        let takes_previous = self.has_previous && !holes.is_empty();
+        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes, takes_previous, result: r.clone(), feed: Default::default() })))
     }
 
     /// An argument of a parameter without a type called as a function, by how it is written:
@@ -559,9 +559,9 @@ impl<'a> Elab<'a> {
                 (name_read(n.to_string()), t)
             }
             _ => {
-                let outer = std::mem::replace(&mut self.input, true);
+                let outer = std::mem::replace(&mut self.has_previous, true);
                 let q = self.stage(x);
-                self.input = outer;
+                self.has_previous = outer;
                 let q = q?;
                 let t = written_ty(&q).unwrap_or_else(|| self.stage_ty(&q));
                 (q, t)
@@ -569,11 +569,11 @@ impl<'a> Elab<'a> {
         })
     }
 
-    /// The type of the input the expression `e` reads where it is not written: the one the
-    /// first call that reads it takes, one the check gives where a step reads it, `None` where
+    /// The type of the previous output the expression `e` reads where it is not written: the one
+    /// the first call that reads it takes, one the check gives where a step reads it, `None` where
     /// it reads none.
-    pub(crate) fn input_ty(&self, e: &Pipe) -> Option<Ty> {
-        let input = |t: &Ty| match t {
+    pub(crate) fn previous_ty(&self, e: &Pipe) -> Option<Ty> {
+        let previous = |t: &Ty| match t {
             Ty::Fn(a, _) => Some((**a).clone()),
             _ => None,
         };
@@ -581,10 +581,10 @@ impl<'a> Elab<'a> {
         match e {
             Pipe::App(Fun::Builtin(b), args) => match b.last_at(args) {
                 Some(k) if matches!(&args[k], Pipe::Seq(_)) => steps(&args[k]),
-                Some(k) => self.input_ty(&args[k]),
+                Some(k) => self.previous_ty(&args[k]),
                 None => {
                     let own = b.sig.last.as_ref().map(|i| super::junctions::unwrapped(&i.ty).unwrap_or(&i.ty).clone());
-                    args.iter().fold(own, |acc, a| acc.or_else(|| self.input_ty(a)))
+                    args.iter().fold(own, |acc, a| acc.or_else(|| self.previous_ty(a)))
                 }
             },
             Pipe::Seq(_) => steps(e),
@@ -594,10 +594,10 @@ impl<'a> Elab<'a> {
                     None if c.def.step() => Some(super::defs::sig_of(&c.def).last.map_or_else(some_value, |i| i.ty)),
                     None => None,
                 };
-                args.iter().zip(&c.def.params).filter(|(_, p)| !matches!(p.ty, Ty::Fn(..))).fold(own, |acc, (a, _)| acc.or_else(|| self.input_ty(a)))
+                args.iter().zip(&c.def.params).filter(|(_, p)| !matches!(p.ty, Ty::Fn(..))).fold(own, |acc, (a, _)| acc.or_else(|| self.previous_ty(a)))
             }
-            Pipe::Var(Slot::Param(i, _, _)) => self.params.get(*i).and_then(|p| p.ty.as_ref()).and_then(input),
-            Pipe::Var(Slot::Local(_, Holds::Fn(t, _))) => input(t),
+            Pipe::Var(Slot::Param(i, _, _)) => self.params.get(*i).and_then(|p| p.ty.as_ref()).and_then(previous),
+            Pipe::Var(Slot::Local(_, Holds::Fn(t, _))) => previous(t),
             _ => None,
         }
     }
@@ -608,8 +608,8 @@ impl<'a> Elab<'a> {
         &defs[n].sig
     }
 
-    /// The signature of the function `n` names when it lacks at most its input written alone:
-    /// a built-in or a `def` (one that gives a number without parameters); `None` for
+    /// The signature of the function `n` names when it lacks at most its last parameter written
+    /// alone: a built-in or a `def` (one that gives a number without parameters); `None` for
     /// another name.
     pub(crate) fn bare_fn(&self, n: &str) -> Option<&'a Sig> {
         if self.param(n).is_some() || self.value_var(n) || self.fn_var(n).is_some() {
@@ -713,9 +713,9 @@ impl<'a> Elab<'a> {
     }
 
     /// The call of the function `n` defined with `args` read by its parameters, and for one
-    /// put in place that starts from its input, that input when written (`(main r)`), else the
-    /// step's (`main`).
-    pub(crate) fn call_of(&self, n: &str, args: Vec<Arg>, input: Option<Pipe>) -> Result<Pipe, String> {
+    /// put in place that starts from its last parameter, `last` when written (`(main r)`), else
+    /// the previous step's output (`main`).
+    pub(crate) fn call_of(&self, n: &str, args: Vec<Arg>, last: Option<Pipe>) -> Result<Pipe, String> {
         let d = &self.defs[n];
         let args: Vec<Pipe> = args
             .into_iter()
@@ -727,7 +727,7 @@ impl<'a> Elab<'a> {
         match &d.def {
             Some(def) => {
                 let call = Pipe::App(Fun::Def(Arc::new(Call::new(def, &args)?)), args.into());
-                Ok(match input {
+                Ok(match last {
                     Some(i) => written_last(i, call),
                     None => call,
                 })
@@ -747,10 +747,10 @@ impl<'a> Elab<'a> {
     }
     /// The stages of a pipeline whose first `stages` are elaborated already.
     pub(crate) fn stages(&mut self, ss: Stages, stages: Vec<Pipe>) -> Result<Vec<Pipe>, String> {
-        let outer = self.input;
-        self.input |= stages.iter().any(starts_with_value);
+        let outer = self.has_previous;
+        self.has_previous |= stages.iter().any(starts_with_value);
         let r = self.stages_on(ss, stages);
-        self.input = outer;
+        self.has_previous = outer;
         r
     }
 
@@ -768,15 +768,15 @@ impl<'a> Elab<'a> {
                 false => self.stage(x)?,
             };
             self.one_item(s)?;
-            let had = self.input;
-            self.input |= starts_with_value(&p) || super::eval::step_kind(&p) != super::eval::StepKind::Nothing;
+            let had = self.has_previous;
+            self.has_previous |= starts_with_value(&p) || super::eval::step_kind(&p) != super::eval::StepKind::Nothing;
             // Whether the steps after a call of a function of the group read together have the
             // previous step's output is whether it gives a value, which the check tells.
             if !had && i + 1 < ss.len() && matches!(&p, Pipe::App(Fun::Def(c), _) if c.def.open) {
                 stages.push(p);
                 let rest = ss.from(i + 1);
-                let q = self.readings(On::Input, 2, &mut |e: &mut Self, k| {
-                    e.input = k == Choice::INPUT;
+                let q = self.readings(On::Previous, 2, &mut |e: &mut Self, k| {
+                    e.has_previous = k == Choice::PREVIOUS;
                     Ok(seq_of(e.stages(rest, Vec::new())?))
                 })?;
                 stages.push(q);
@@ -882,14 +882,14 @@ impl<'a> Elab<'a> {
             return Ok(self.value_alone(Pipe::Var(Slot::Local(n.into(), Holds::Fn(t.clone(), Cell::new()))), &t));
         }
         if let Some(i) = self.param(n) {
-            if let Some(t) = self.params[i].ty.clone().filter(|t| matches!(t, Ty::Fn(..)) && !t.reads_input()) {
+            if let Some(t) = self.params[i].ty.clone().filter(|t| matches!(t, Ty::Fn(..)) && !t.reads_given()) {
                 self.use_param(n, t.clone())?;
                 return Ok(self.value_alone(param_var(i, n.into()), &t));
             }
             self.step_param(n)?;
             return Ok(param_var(i, n.into()));
         }
-        if self.defs.get(n).is_some_and(|d| d.input.is_some() && d.params.is_empty()) {
+        if self.defs.get(n).is_some_and(|d| d.last.is_some() && d.params.is_empty()) {
             self.used.push(n.into());
             let p = self.call_of(n, Vec::new(), None)?;
             return Ok(self.lone(p, &self.sig_named(n)));
@@ -901,7 +901,7 @@ impl<'a> Elab<'a> {
         if let Some(d) = self.defs.get(n) {
             if !d.params.is_empty() {
                 let s = self.sig_named(n);
-                if d.def.as_ref().is_some_and(|f| f.inline) && !self.input {
+                if d.def.as_ref().is_some_and(|f| f.inline) && !self.has_previous {
                     return Err(macro_value(n, "it is written alone with no previous step's output"));
                 }
                 if d.def.is_some()
@@ -912,7 +912,7 @@ impl<'a> Elab<'a> {
                 return Err(format!("{n} needs parentheses: ({n} ...); {s}"));
             }
             let step = d.def.as_ref().is_none_or(|d| d.step());
-            let p = match d.def.as_ref().is_some_and(|d| d.inline && d.input.is_some()) {
+            let p = match d.def.as_ref().is_some_and(|d| d.inline && d.last.is_some()) {
                 true => self.call_of(n, Vec::new(), None)?,
                 false => d.pipe.with_fresh_cell(),
             };
@@ -959,11 +959,11 @@ impl<'a> Elab<'a> {
         if many && !args.is_empty() || left == 0 {
             return call(self, args);
         }
-        if !self.input && args.is_empty() {
+        if !self.has_previous && args.is_empty() {
             let f = call(self, Vec::new())?;
             return Ok(Pipe::FnValue(Arc::new(f)));
         }
-        if left == 1 && self.input {
+        if left == 1 && self.has_previous {
             return call(self, args);
         }
         let mut view = s.clone();
@@ -975,13 +975,13 @@ impl<'a> Elab<'a> {
         self.partial(&f, &view, args, builtin.is_some())
     }
 
-    /// The step `p`, a function `s` that takes only its input: where the step has none, its
-    /// function value.
+    /// The step `p`, a function `s` that takes only its last parameter: where the step has no
+    /// previous output, its function value.
     fn lone(&self, p: Pipe, s: &Sig) -> Pipe {
-        match (&s.last, self.input) {
+        match (&s.last, self.has_previous) {
             (Some(i), false) if !s.gives_nothing() => {
                 let written = p.clone();
-                Pipe::Apply(Arc::new(Apply { head: Head::Call { call: p, written, arity: 1, on_set: true }, holes: vec![i.clone()], takes_input: false, result: s.result.clone(), feed: Default::default() }))
+                Pipe::Apply(Arc::new(Apply { head: Head::Call { call: p, written, arity: 1, on_set: true }, holes: vec![i.clone()], takes_previous: false, result: s.result.clone(), feed: Default::default() }))
             }
             _ => p,
         }
@@ -1000,31 +1000,31 @@ impl<'a> Elab<'a> {
             _ => return self.paren_pipe(x.paren().unwrap()),
         };
         let p = match () {
-            _ if self.defs.get(n).is_some_and(|d| !d.params.is_empty() || (d.run || d.input.is_some()) && any_args) => self.def_call(n, &mut c)?,
-            _ if self.param(n).is_none() && self.fn_var(n).is_some_and(|t| !(t.on_step_value() && st.items.len() == 2 && self.input_next(&c, false))) && any_args => {
+            _ if self.defs.get(n).is_some_and(|d| !d.params.is_empty() || (d.run || d.last.is_some()) && any_args) => self.def_call(n, &mut c)?,
+            _ if self.param(n).is_none() && self.fn_var(n).is_some_and(|t| !(t.on_step_value() && st.items.len() == 2 && self.explicit_next(&c, false))) && any_args => {
                 let t = self.fn_var(n).unwrap();
                 self.value_call(self.fn_read(n.into()), Some(t), &mut c)?
             }
-            _ if self.param(n).is_some_and(|i| self.params[i].ty.as_ref().is_some_and(|t| matches!(t, Ty::Fn(..)) && !(t.on_step_value() && st.items.len() == 2 && self.input_next(&c, false)))) && any_args => {
+            _ if self.param(n).is_some_and(|i| self.params[i].ty.as_ref().is_some_and(|t| matches!(t, Ty::Fn(..)) && !(t.on_step_value() && st.items.len() == 2 && self.explicit_next(&c, false)))) && any_args => {
                 let i = self.param(n).unwrap();
                 let t = self.params[i].ty.clone().unwrap();
                 self.use_param(n, t.clone())?;
                 self.value_call(param_var(i, n.into()), Some(t), &mut c)?
             }
-            _ if self.param(n).is_some_and(|i| self.params[i].ty.is_none()) && any_args && !(st.items.len() == 2 && self.input_next(&c, false)) => {
+            _ if self.param(n).is_some_and(|i| self.params[i].ty.is_none()) && any_args && !(st.items.len() == 2 && self.explicit_next(&c, false)) => {
                 self.count_param(n);
                 self.called_param(n);
                 let i = self.param(n).unwrap();
                 self.value_call(param_var(i, n.into()), None, &mut c)?
             }
             _ if self.param(n).is_none() && self.fn_var(n).is_some_and(|t| t.on_step_value()) && any_args => {
-                let Some(input) = self.input_arg(&mut c)? else { return Err(format!("{n} takes one value: ({n} x)")) };
-                Pipe::Seq(vec![input, self.fn_read(n.into())])
+                let Some(value) = self.explicit_arg(&mut c)? else { return Err(format!("{n} takes one value: ({n} x)")) };
+                Pipe::Seq(vec![value, self.fn_read(n.into())])
             }
             _ if self.param(n).is_some() && any_args => {
-                let Some(input) = self.input_arg(&mut c)? else { return Err(format!("parameter {n} takes one value: ({n} x)")) };
+                let Some(value) = self.explicit_arg(&mut c)? else { return Err(format!("parameter {n} takes one value: ({n} x)")) };
                 self.step_param(n)?;
-                Pipe::Seq(vec![input, param_var(self.param(n).unwrap(), n.into())])
+                Pipe::Seq(vec![value, param_var(self.param(n).unwrap(), n.into())])
             }
             _ if n == "import" => return Err(NO_IMPORT.into()),
             _ => match get(n) {
@@ -1151,19 +1151,19 @@ impl<'a> Elab<'a> {
     fn typed_bind(&mut self, n: &str, t: &str, rhs: &Syn) -> Result<Pipe, String> {
         let ty = Ty::parse(t).ok().filter(Ty::is_function).ok_or_else(|| format!("{n}:{t} = ...: a function variable takes a function type, as in term->num or term->term"))?;
         self.no_macro_value(rhs, &format!("the function variable {n}"))?;
-        let outer = std::mem::replace(&mut self.input, true);
+        let outer = std::mem::replace(&mut self.has_previous, true);
         let f = self.fn_rhs(n, &ty, rhs);
-        self.input = outer;
+        self.has_previous = outer;
         let f = f?;
         self.bind_fn(n, f, ty)
     }
 
     /// The right side `x` of `n:t = ...`, a function of type `ty`.
     pub(crate) fn fn_rhs(&mut self, n: &str, ty: &Ty, x: &Syn) -> Result<Pipe, String> {
-        if !ty.reads_input() {
-            let outer = std::mem::replace(&mut self.input, false);
+        if !ty.reads_given() {
+            let outer = std::mem::replace(&mut self.has_previous, false);
             let q = self.stage(x);
-            self.input = outer;
+            self.has_previous = outer;
             let q = q?;
             if let Some(t) = written_ty(&q) {
                 return Err(format!("{n} holds {ty}; {} gives {t}, not a function value", stage(&q)));
@@ -1184,7 +1184,7 @@ impl<'a> Elab<'a> {
             self.use_param(&m.clone(), ty.clone())?;
         }
         let have = match &q {
-            Pipe::Apply(a) if a.takes_input => Some(Ty::function(&a.holes.iter().map(|p| p.ty.clone()).collect::<Vec<_>>(), a.result.clone())),
+            Pipe::Apply(a) if a.takes_previous => Some(Ty::function(&a.holes.iter().map(|p| p.ty.clone()).collect::<Vec<_>>(), a.result.clone())),
             q => self.known_stage_ty(q),
         };
         if let Some(have) = have.filter(|have| !have.fits(ty)) {
@@ -1215,12 +1215,12 @@ impl<'a> Elab<'a> {
         if args.iter().any(|a| matches!(a, Arg::Hole)) {
             return self.partial(&s.full(), s, args, true);
         }
-        let input = self.last_arg(s.last.as_ref().map(|l| &l.ty), c, true)?;
-        if input.is_none() && !self.input && !s.gives_nothing() && s.last.is_some() {
+        let last = self.last_arg(s.last.as_ref().map(|l| &l.ty), c, true)?;
+        if last.is_none() && !self.has_previous && !s.gives_nothing() && s.last.is_some() {
             return self.partial(&s.full(), s, args, true);
         }
         let p = construct(&s.full(), args).ok_or_else(|| unimplemented(s))?;
-        Ok(match input {
+        Ok(match last {
             Some(i) => written_last(i, p),
             None => p,
         })
@@ -1229,13 +1229,13 @@ impl<'a> Elab<'a> {
     /// The arguments of a call of `s` after its name: an expression argument (a number, a
     /// name, `!` and an argument, or one in parentheses), a name, or one item per pipeline.
     pub(crate) fn args(&mut self, s: &Sig, c: &mut Items) -> Result<Vec<Arg>, String> {
-        let outer = self.input;
+        let outer = self.has_previous;
         let r = self.args_on(s, outer, c);
-        self.input = outer;
+        self.has_previous = outer;
         r
     }
 
-    fn args_on(&mut self, s: &Sig, input: bool, c: &mut Items) -> Result<Vec<Arg>, String> {
+    fn args_on(&mut self, s: &Sig, has_previous: bool, c: &mut Items) -> Result<Vec<Arg>, String> {
         let holes = std::mem::take(&mut self.open_args);
         let f = s.name.as_str();
         // An `@inline` function's function parameter is put in place, not given a value.
@@ -1246,7 +1246,7 @@ impl<'a> Elab<'a> {
         let each = s.each().map(|_| s.params.len() - 1);
         for (i, p) in s.params.iter().enumerate() {
             let k = reading_of(&p.ty);
-            self.input = k != Choice::WHOLE && (input || k == Choice::STEP);
+            self.has_previous = k != Choice::WHOLE && (has_previous || k == Choice::STEP);
             if holes && c.at_close() && p.rep == Rep::One {
                 args.push(Arg::Hole);
                 continue;
@@ -1255,7 +1255,7 @@ impl<'a> Elab<'a> {
             if open && matches!(p.ty, Ty::Var(_))
                 && let Some(x) = c.next()
             {
-                args.push(Arg::Pipe(self.open_arg(x, input, &p.ty)?));
+                args.push(Arg::Pipe(self.open_arg(x, has_previous, &p.ty)?));
                 continue;
             }
             if matches!(p.ty, Ty::Fn(..)) && !into_macro {
@@ -1274,12 +1274,12 @@ impl<'a> Elab<'a> {
                 (_, Rep::Many) if k != Choice::VALUE => {
                     let mut out = Vec::new();
                     while let Some(x) = c.next() {
-                        out.push(self.arg_read(x, input, &p.ty, k, &whose)?);
+                        out.push(self.arg_read(x, has_previous, &p.ty, k, &whose)?);
                     }
                     Arg::Pipes(out)
                 }
                 (t, _) => match c.next() {
-                    Some(x) => Arg::Pipe(self.arg_read(x, input, t, k, &whose)?),
+                    Some(x) => Arg::Pipe(self.arg_read(x, has_previous, t, k, &whose)?),
                     None => return Err(arity()),
                 },
             });
@@ -1293,11 +1293,11 @@ impl<'a> Elab<'a> {
     /// The argument `x` for a parameter (declared `ty`) of a function of the group read
     /// together whose head leaves its type open: its readings as a value, a step on the value
     /// a function is given and a function value (`ast::Choice`), on the previous step's output
-    /// where `input`.
-    fn open_arg(&mut self, x: &Syn, input: bool, ty: &Ty) -> Result<Pipe, String> {
+    /// where `has_previous`.
+    fn open_arg(&mut self, x: &Syn, has_previous: bool, ty: &Ty) -> Result<Pipe, String> {
         self.readings(On::Arg, 3, &mut |e: &mut Self, k| {
-            e.input = match k {
-                Choice::VALUE => input,
+            e.has_previous = match k {
+                Choice::VALUE => has_previous,
                 Choice::STEP => true,
                 _ => false,
             };
@@ -1318,12 +1318,12 @@ impl<'a> Elab<'a> {
     }
 
     /// The argument `x` for a parameter of type `ty`, read by `k`, which that type picks
-    /// (`reading_of`), on the previous step's output where `input`; `whose` names the
+    /// (`reading_of`), on the previous step's output where `has_previous`; `whose` names the
     /// parameter. A parameter or function variable written alone where a function is taken is
     /// that function.
-    pub(crate) fn arg_read(&mut self, x: &Syn, input: bool, ty: &Ty, k: usize, whose: &dyn Fn() -> String) -> Result<Pipe, String> {
-        self.input = match k {
-            Choice::VALUE => input,
+    pub(crate) fn arg_read(&mut self, x: &Syn, has_previous: bool, ty: &Ty, k: usize, whose: &dyn Fn() -> String) -> Result<Pipe, String> {
+        self.has_previous = match k {
+            Choice::VALUE => has_previous,
             Choice::STEP => true,
             _ => false,
         };
@@ -1357,19 +1357,19 @@ impl<'a> Elab<'a> {
     /// where no reading reads.
     pub(crate) fn readings(&mut self, on: On, n: usize, read: &mut dyn FnMut(&mut Self, usize) -> Result<Pipe, String>) -> Result<Pipe, String> {
         let (params, values, fns, holes) = (self.params.clone(), self.values.clone(), self.fns.clone(), self.holes.clone());
-        let (input, top, open_args) = (self.input, self.top, self.open_args);
+        let (has_previous, top, open_args) = (self.has_previous, self.top, self.open_args);
         let mut out = Vec::with_capacity(n);
         let mut read_by = Vec::new();
         for k in 0..n {
             (self.params, self.values, self.fns, self.holes) = (params.clone(), values.clone(), fns.clone(), holes.clone());
-            (self.input, self.top, self.open_args) = (input, top, open_args);
+            (self.has_previous, self.top, self.open_args) = (has_previous, top, open_args);
             let r = read(self, k);
             if r.is_ok() {
                 read_by.push((std::mem::take(&mut self.params), std::mem::take(&mut self.values), std::mem::take(&mut self.fns), std::mem::take(&mut self.holes)));
             }
             out.push(r);
         }
-        (self.input, self.top, self.open_args) = (input, top, open_args);
+        (self.has_previous, self.top, self.open_args) = (has_previous, top, open_args);
         (self.params, self.values, self.fns, self.holes) = (params, values, fns, holes);
         if read_by.is_empty() {
             return Err(out.swap_remove(0).expect_err("an error"));
@@ -1402,13 +1402,14 @@ impl<'a> Elab<'a> {
         Ok(Pipe::Choice(Arc::new(Choice { on, readings: out, picked: super::ast::Cell::new() })))
     }
     /// An argument of a type of its own (`Sig::each`): a string literal, a value's name, a
-    /// function value, or an expression. A function written alone that lacks at most its input is
-    /// applied where it can be (the step has an input, or the function takes none), else it is
-    /// a function value.
+    /// function value, or an expression. A function written alone that lacks at most its last
+    /// parameter is applied where it can be (the step has a previous output, or the function takes
+    /// none), else it is a function value.
     fn each_arg(&mut self, c: &mut Items) -> Result<Pipe, String> {
         let Some(x) = c.next() else { return Err(format!("expected an expression, found {}", self.tok(c.end))) };
-        // A macro that takes arguments is a function value alone, with or without an input.
-        if !self.input || x.name().is_some_and(|n| self.param(n).is_none() && self.defs.get(n).is_some_and(|d| !d.run && !d.params.is_empty()) && !self.lacks_last(n)) {
+        // A macro that takes arguments is a function value alone, with or without a previous
+        // output.
+        if !self.has_previous || x.name().is_some_and(|n| self.param(n).is_none() && self.defs.get(n).is_some_and(|d| !d.run && !d.params.is_empty()) && !self.lacks_last(n)) {
             self.no_macro_value(x, "a value is printed")?;
         }
         if self.written_tuple(x) {
@@ -1426,7 +1427,7 @@ impl<'a> Elab<'a> {
             return Ok(name_read(n.into()));
         }
         if self.param(n).is_none() && !self.value_var(n) && super::names::constant(n).is_none() {
-            if self.bare_fn(n).is_some_and(|s| self.input || s.last.is_none()) {
+            if self.bare_fn(n).is_some_and(|s| self.has_previous || s.last.is_none()) {
                 return self.name_step(n);
             }
             if let Some(f) = self.function_value(n) {
@@ -1463,7 +1464,7 @@ impl<'a> Elab<'a> {
             return self.call_of(o, args, None);
         }
         let b = super::names::builtin(o).ok_or_else(|| format!("unknown name {o}"))?;
-        let outer = self.input;
+        let outer = self.has_previous;
         let mut args = Vec::with_capacity(xs.len());
         for (i, x) in xs.iter().enumerate() {
             let p = b.sig.param(i).ok_or_else(|| format!("{o} takes {}: {}", b.sig.arity(), b.sig))?;
@@ -1471,7 +1472,7 @@ impl<'a> Elab<'a> {
                 Choice::VALUE => self.operand(x, &p.ty),
                 k => self.arg_read(x, outer, &p.ty, k, &|| format!("{o} takes {p}: {}", b.sig)),
             };
-            self.input = outer;
+            self.has_previous = outer;
             args.push(a?);
         }
         Ok(Pipe::App(Fun::Builtin(b), args.into()))
@@ -1514,7 +1515,7 @@ impl<'a> Elab<'a> {
         }
         // `(main NAME)` reads NAME as a value variable, also one nothing binds, for the checks to
         // report.
-        if let (Some(_), true, Some(Syn { node: Node::Name(g), .. })) = (&d.input, d.params.is_empty(), c.peek())
+        if let (Some(_), true, Some(Syn { node: Node::Name(g), .. })) = (&d.last, d.params.is_empty(), c.peek())
             && c.before_close()
             && !self.defs.contains_key(*g)
         {
@@ -1523,20 +1524,20 @@ impl<'a> Elab<'a> {
             self.used.push(n.to_string());
             return self.call_of(n, Vec::new(), Some(name_read(g.to_string())));
         }
-        let takes_input = d.input.is_some() || d.def.as_ref().is_some_and(|d| d.input.is_some());
-        if d.params.is_empty() && !self.last_next(c, takes_input) {
+        let takes_previous = d.last.is_some() || d.def.as_ref().is_some_and(|d| d.last.is_some());
+        if d.params.is_empty() && !self.last_next(c, takes_previous) {
             return Err(format!("{n} takes {}: {shown}", sig.arity()));
         }
         let reading = &d.reading;
         self.open_args = d.def.is_some();
-        let args = match d.params.is_empty() && takes_input {
+        let args = match d.params.is_empty() && takes_previous {
             true => Vec::new(),
             false => self.args(reading, c).map_err(|e| e.replace(&reading.to_string(), &shown.to_string()).replace(&format!("{n} takes {}", reading.arity()), &format!("{n} takes {}", sig.arity())))?,
         };
         self.open_args = false;
         let mut args = args;
         // Only the last parameter left, with a previous step's output: the call takes it.
-        if self.input && d.def.as_ref().is_some_and(|f| !f.step()) && args.iter().position(|a| matches!(a, Arg::Hole)) == Some(args.len() - 1) {
+        if self.has_previous && d.def.as_ref().is_some_and(|f| !f.step()) && args.iter().position(|a| matches!(a, Arg::Hole)) == Some(args.len() - 1) {
             args.pop();
             self.used.push(n.to_string());
             return self.call_of(n, args, None);
@@ -1544,17 +1545,17 @@ impl<'a> Elab<'a> {
         if args.iter().any(|a| matches!(a, Arg::Hole)) {
             return self.partial(n, &sig, args, false);
         }
-        let input = self.last_arg(sig.last.as_ref().map(|l| &l.ty), c, !d.params.is_empty() || takes_input)?;
-        if input.is_none() && !self.input && d.def.as_ref().is_some_and(|d| d.step()) && !args.is_empty() {
+        let last = self.last_arg(sig.last.as_ref().map(|l| &l.ty), c, !d.params.is_empty() || takes_previous)?;
+        if last.is_none() && !self.has_previous && d.def.as_ref().is_some_and(|d| d.step()) && !args.is_empty() {
             return self.partial(n, &sig, args, false);
         }
         self.used.push(n.to_string());
-        if d.input.is_some() {
-            return self.call_of(n, args, input);
+        if d.last.is_some() {
+            return self.call_of(n, args, last);
         }
         let call = self.call_of(n, args, None)?;
         let step = d.def.as_ref().is_none_or(|d| d.step());
-        match input {
+        match last {
             Some(i) if step => Ok(written_last(i, call)),
             Some(_) => Err(format!("{n} takes {}: {shown}", sig.arity())),
             None => Ok(call),
@@ -1601,7 +1602,7 @@ pub(crate) fn says_fn(p: &Pipe) -> String {
     match p {
         Pipe::Seq(ps) => ps.iter().rev().find(|q| !super::ast::passes_on(q)).map_or_else(String::new, says_fn),
         Pipe::Apply(a) if a.unfilled() => format!("{} gives {} here", a.name(), a.gives()),
-        Pipe::Apply(a) if a.holes.len() > usize::from(a.takes_input) => format!("{} {}, so it gives {}", a.name(), a.got(), a.gives()),
+        Pipe::Apply(a) if a.holes.len() > usize::from(a.takes_previous) => format!("{} {}, so it gives {}", a.name(), a.got(), a.gives()),
         p => format!("{} gives {}", stage(p), gives_fn(p).map_or_else(String::new, |t| t.to_string())),
     }
 }
@@ -1622,28 +1623,28 @@ pub(crate) fn known_name(n: &str) -> bool {
     var_index(n).is_some() || get(n).is_some()
 }
 
-/// `p` on the value `input` instead of the previous step's output (`(f g)`, `g | f`).
-pub(crate) fn explicit(input: Pipe, p: Pipe) -> Pipe {
-    Pipe::Seq(vec![input, p])
+/// `p` on `value` instead of the previous step's output (`(f g)`, `g | f`).
+pub(crate) fn explicit(value: Pipe, p: Pipe) -> Pipe {
+    Pipe::Seq(vec![value, p])
 }
 
-/// The call `p` with its last parameter written as `input`, as an argument after the others,
-/// which read the previous step's output, never `input`; `input | p` where the function takes
-/// no last parameter after a fixed number of others. An `@inline` call keeps `input | p` where
+/// The call `p` with its last parameter written as `last`, as an argument after the others,
+/// which read the previous step's output, never `last`; `last | p` where the function takes
+/// no last parameter after a fixed number of others. An `@inline` call keeps `last | p` where
 /// no other argument reads the previous step's output, which its body is put in place on.
-pub(crate) fn written_last(input: Pipe, p: Pipe) -> Pipe {
-    let Pipe::App(f, args) = &p else { return explicit(input, p) };
+pub(crate) fn written_last(last: Pipe, p: Pipe) -> Pipe {
+    let Pipe::App(f, args) = &p else { return explicit(last, p) };
     let fits = match f {
         Fun::Builtin(b) => b.last_at(args).is_none() && b.sig.last.is_some() && b.sig.params.iter().all(|q| q.rep == Rep::One) && args.len() == b.sig.params.len(),
         Fun::Def(c) if c.def.inline => super::check::reads_beside(args, &c.def.sig.params) && c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, Ty::Fn(..))) && args.len() == c.def.sig.params.len(),
         Fun::Def(c) => c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, Ty::Fn(..))) && args.len() == c.def.sig.params.len(),
     };
     match (fits, f) {
-        (true, _) => Pipe::App(f.clone(), args.iter().cloned().chain([input]).collect::<Vec<_>>().into()),
-        (false, Fun::Def(c)) if c.def.inline && c.def.input.is_some() => {
-            explicit(input, Pipe::App(Fun::Def(Arc::new(c.last_written())), args.clone()))
+        (true, _) => Pipe::App(f.clone(), args.iter().cloned().chain([last]).collect::<Vec<_>>().into()),
+        (false, Fun::Def(c)) if c.def.inline && c.def.last.is_some() => {
+            explicit(last, Pipe::App(Fun::Def(Arc::new(c.last_written())), args.clone()))
         }
-        (false, _) => explicit(input, p),
+        (false, _) => explicit(last, p),
     }
 }
 
@@ -1672,8 +1673,8 @@ pub fn parse_assign(name: &str, val: &str) -> Result<Pipe, String> {
 }
 
 /// `parse_assign` as a top-level item of a program: the names of `defs` and the local
-/// variables of the statements before (`top`) are known, and the step has an input only
-/// where one of them gave a value. The names of the functions it calls are added to `used`.
+/// variables of the statements before (`top`) are known, and the step has a previous output
+/// only where one of them gave a value. The names of the functions it calls are added to `used`.
 pub(crate) fn parse_assign_on(name: &str, val: &str, defs: &Defs, top: &TopNames, used: &mut Vec<String>) -> Result<Pipe, String> {
     let go = || {
         assignable(name)?;
@@ -1682,7 +1683,7 @@ pub(crate) fn parse_assign_on(name: &str, val: &str, defs: &Defs, top: &TopNames
         let mut p = Elab::new(&toks, defs);
         p.values = top.values.clone();
         p.fns = top.fns.clone();
-        p.input = top.value;
+        p.has_previous = top.value;
         p.top = true;
         let a = p.assign(name, &rhs)?;
         Ok::<_, String>((a, p.used))
@@ -1709,7 +1710,7 @@ pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok]>, defs: &Defs, top: &
         let mut p = Elab::new(toks, defs);
         p.values = top.values.clone();
         p.fns = top.fns.clone();
-        p.input = top.value;
+        p.has_previous = top.value;
         p.top = true;
         let tops = p.statement(&pl)?;
         Ok::<_, String>((tops, p.used, p.values, p.fns))
@@ -1717,10 +1718,10 @@ pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok]>, defs: &Defs, top: &
     let (tops, names, values, fns) = super::names::checked(go)?;
     used.extend(names);
     let value = top.value || tops.iter().any(|t| matches!(t.gives, Gives::Value) && starts_with_value(&t.pipe));
-    let (mut types, mut input) = (std::mem::take(&mut top.types), top.input.take().unwrap_or(Ty::Nothing));
-    super::flow::top_types(&mut types, &mut input, &tops);
-    let input = (input != Ty::Nothing).then_some(input);
-    *top = TopNames { values, types, input, fns, value };
+    let (mut types, mut previous) = (std::mem::take(&mut top.types), top.previous.take().unwrap_or(Ty::Nothing));
+    super::flow::top_types(&mut types, &mut previous, &tops);
+    let previous = (previous != Ty::Nothing).then_some(previous);
+    *top = TopNames { values, types, previous, fns, value };
     Ok(tops)
 }
 
@@ -1742,16 +1743,16 @@ pub fn parse_with(s: &str, defs: &Defs, used: &mut Vec<String>) -> Result<Pipe, 
     parse_on(s, defs, used, Ty::parse("[term]").unwrap())
 }
 
-/// `parse_with` for a pipeline whose input is of type `input`.
+/// `parse_with` for a pipeline given a value of type `previous`.
 #[cfg(test)]
-pub(crate) fn parse_on(s: &str, defs: &Defs, used: &mut Vec<String>, input: Ty) -> Result<Pipe, String> {
+pub(crate) fn parse_on(s: &str, defs: &Defs, used: &mut Vec<String>, previous: Ty) -> Result<Pipe, String> {
     let go = || {
         let toks = lex(s)?;
         let pl = super::reader::statement(&toks)?;
         let mut p = Elab::new(&toks, defs);
         p.top = true;
         let pipe = p.pipe(Stages::of(&pl))?;
-        super::flow::check_on(&pipe, &input)?;
+        super::flow::check_on(&pipe, &previous)?;
         Ok::<_, String>((pipe, p.used))
     };
     let (pipe, names) = super::names::checked(go)?;

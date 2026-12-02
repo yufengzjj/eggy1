@@ -120,7 +120,7 @@ pub(crate) struct Wanted {
 pub(crate) struct Own {
     pub(crate) full: String,
     pub(crate) params: Vec<Ty>,
-    pub(crate) input: Ty,
+    pub(crate) last: Ty,
     pub(crate) result: Ty,
 }
 
@@ -151,7 +151,7 @@ pub(crate) enum Fault {
     NoRule,
     Default,
     /// The value is the function value of a call with no previous step's output to fill it.
-    NoInput,
+    NoPrevious,
     Feed(Feed),
 }
 
@@ -199,9 +199,9 @@ impl TupleUse<'_> {
 
     /// The value read as a tuple, as written.
     fn of_shown(&self) -> String {
-        match super::ast::is_input(self.of) {
+        match super::ast::is_given(self.of) {
             true => "the previous step's output".into(),
-            false => super::ast::show_tuple_input(self.of),
+            false => super::ast::show_tuple_taken(self.of),
         }
     }
 }
@@ -448,21 +448,21 @@ impl<'a> Infer<'a> {
                 false => Outcome::Fail,
             };
         }
-        let input = rule == Rule::Last;
+        let last = rule == Rule::Last;
         match (&gt, outer(&gt), outer(p)) {
             (Ty::Var(_), ..) => Outcome::Wait,
             (_, Some((m, _)), Some((n, _))) if m == n => self.whole(g, p, r),
             (_, Some((m, e)), Some((n, x))) if m.converts(n) => {
                 let e = self.top(e).clone();
                 match outer(&e) {
-                    _ if !input => self.with(Feed::SumToSeq, &e, x, r.clone()),
+                    _ if !last => self.with(Feed::SumToSeq, &e, x, r.clone()),
                     _ if matches!(e, Ty::Var(_)) => Outcome::Wait,
                     Some((k, _)) if k == n => self.bind_of(m, &e, p, r),
                     _ => self.with(Feed::SumToSeq, &e, x, r.clone()),
                 }
             }
             (_, Some((m, _)), Some((n, x))) if matches!(x, Ty::Var(_)) || outer(x).is_some_and(|(k, _)| k == m) => self.pure(n, g, x, r),
-            (_, Some(_), _) if !input => Outcome::Fail,
+            (_, Some(_), _) if !last => Outcome::Fail,
             (_, Some((m, e)), n) => {
                 let e = self.top(e).clone();
                 match n.is_some() && matches!(e, Ty::Var(_)) {
@@ -620,7 +620,7 @@ impl<'a> Infer<'a> {
     /// default off a junction where what it holds fits, or else none.
     fn fault(&mut self, rule: Rule, g: &Ty, p: &Ty) -> Fault {
         if self.unfilled_name(g).is_some() {
-            return Fault::NoInput;
+            return Fault::NoPrevious;
         }
         let want = p.clone();
         match (rule, self.resolve(g)) {

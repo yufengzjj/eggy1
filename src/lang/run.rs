@@ -1,5 +1,5 @@
 //! Running a program: its source text read into `Compiled` (`source::Program`), checked, and
-//! its top-level steps run once, in order, as one sequence that starts with no input.
+//! its top-level steps run once, in order, as one sequence that starts with no previous output.
 
 use super::ast::{Holds, Pipe, Slot};
 use super::eval::{Env, Lex, StepKind, Value, apply_arg, clear_failed, failed, scoped, step, step_kind};

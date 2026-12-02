@@ -5,13 +5,13 @@
 //! implementation, the language's modules' (`std`) or the host's.
 
 use super::ast::{Args, Fun, Lit, Pipe};
-use super::eval::{Env, In, Steps, Value};
+use super::eval::{Env, Last, Steps, Value};
 use super::host;
 use super::types::{Param, Rep, Sig, Ty};
 use std::sync::{Arc, LazyLock};
 
 /// The declarations of the module `module` in its source `text`, in order: the items
-/// `(extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE) RESULT)`, each after a comment line
+/// `(extern [@ATTR ...] (NAME PARAM:TYPE ... LAST:TYPE) RESULT)`, each after a comment line
 /// that describes it; the other items are read with the module's definitions.
 pub fn parse(text: &str, module: &str) -> Result<Vec<Sig>, String> {
     let mut out: Vec<Sig> = Vec::new();
@@ -104,7 +104,7 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
         }
     }
     let wheres = super::traits::sorted(wheres);
-    let sig = |params, input, result| Sig { name: name.clone(), params, last: input, result, pure, doc: String::new(), module: String::new(), wheres: wheres.clone() };
+    let sig = |params, last, result| Sig { name: name.clone(), params, last, result, pure, doc: String::new(), module: String::new(), wheres: wheres.clone() };
     let Some(result) = result else {
         let s = sig(params, None, Ty::Nothing);
         let each = s.each().map(|_| s.params.len() - 1);
@@ -119,9 +119,9 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
     if params.is_empty() {
         return Ok(sig(params, None, result));
     }
-    let input = params.pop().unwrap();
-    if input.rep != Rep::One || matches!(input.ty, Ty::Fn(..)) {
-        return Err(format!("{name}: the last parameter {input} is a value, written once"));
+    let last = params.pop().unwrap();
+    if last.rep != Rep::One || matches!(last.ty, Ty::Fn(..)) {
+        return Err(format!("{name}: the last parameter {last} is a value, written once"));
     }
     if matches!(result, Ty::Returned(_)) {
         return Err(format!("{name}: a function gives a value"));
@@ -133,7 +133,7 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
             _ => {}
         }
     }
-    Ok(sig(params, Some(input), result))
+    Ok(sig(params, Some(last), result))
 }
 
 /// The declaration of a function named by an operator's symbol: a call writes all its operands,
@@ -141,7 +141,7 @@ fn one(text: &str, module: &str) -> Result<Sig, String> {
 /// function `a->r...` of the value of the step the call is in (`&&`, `||`).
 fn operator(sig: Sig) -> Result<Sig, String> {
     let n = sig.params.len();
-    let operand = |(i, p): (usize, &Param)| p.ty.is_argument() && p.rep == Rep::One || i + 1 == n && p.rep == Rep::Many && p.ty.reads_input();
+    let operand = |(i, p): (usize, &Param)| p.ty.is_argument() && p.rep == Rep::One || i + 1 == n && p.rep == Rep::Many && p.ty.reads_given();
     if n == 0 || !sig.params.iter().enumerate().all(operand) {
         return Err(format!("{}: an operator takes values, each written once, and only its last operand may be a function of one value written ...", sig.name));
     }
@@ -228,8 +228,8 @@ pub(crate) enum Impl {
     Missing,
     /// The Rust code, given the call's arguments (for its function parameters), the values of
     /// the arguments of its value parameters (`Value::None` in the places of the others) and
-    /// the value of the declared input type (`Value::None` without an input), giving a value of
-    /// the declared result type; `apply` feeds it as the check decided (`ast::Feed`), on each
+    /// the value of the declared last parameter's type (`Value::None` without one), giving a value
+    /// of the declared result type; `apply` feeds it as the check decided (`ast::Feed`), on each
     /// element of a list among others.
     Native(NativeFn),
     /// Like `Native`, for the method of a language trait (`eq`, `show`) that does not compare
@@ -245,19 +245,19 @@ pub(crate) enum Impl {
     Method(usize),
 }
 
-pub(crate) type NativeFn = Arc<dyn Fn(&Args, &[Value], In<'_>, &Env) -> Steps + Send + Sync>;
+pub(crate) type NativeFn = Arc<dyn Fn(&Args, &[Value], Last<'_>, &Env) -> Steps + Send + Sync>;
 
 impl Impl {
-    pub(crate) fn native(f: impl Fn(&Args, &[Value], In<'_>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+    pub(crate) fn native(f: impl Fn(&Args, &[Value], Last<'_>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
         Impl::Native(Arc::new(f))
     }
 
     /// `native` for a method of a language trait that is not structural (`Unstructural`).
-    pub(crate) fn unstructural(f: impl Fn(&Args, &[Value], In<'_>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
+    pub(crate) fn unstructural(f: impl Fn(&Args, &[Value], Last<'_>, &Env) -> Steps + Send + Sync + 'static) -> Impl {
         Impl::Unstructural(Arc::new(f))
     }
 
-    /// `native` for code that takes its input owned.
+    /// `native` for code that takes the value of its last parameter owned.
     pub(crate) fn owned(f: impl Fn(&Args, &[Value], Value, &Env) -> Steps + Send + Sync + 'static) -> Impl {
         Impl::native(move |a, vs, i, env| f(a, vs, i.value(), env))
     }
@@ -413,7 +413,7 @@ pub(crate) fn alone(f: &NativeFn, x: Value) -> Steps {
     thread_local! {
         static NONE: &'static super::program::Compiled = Box::leak(Box::default());
     }
-    NONE.with(|p| f(&super::traits::NO_ARGS, &[], In::Own(x), &Env::new(p)))
+    NONE.with(|p| f(&super::traits::NO_ARGS, &[], Last::Own(x), &Env::new(p)))
 }
 
 /// The text of the literal `l` in source: a string quoted; an integer as the `show` of the type

@@ -5,7 +5,7 @@
 use super::ast::{Args, Cell, Pipe};
 use super::builtins::{Builtin, Impl};
 use super::error::Error;
-use super::eval::{Env, In, Steps, Value};
+use super::eval::{Env, Last, Steps, Value};
 use super::types::{Param, Rep, Sig, Ty};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -240,13 +240,13 @@ impl Dict {
     }
 
     /// The method `m` of its trait on the values `vals` (`Value::None` for function arguments,
-    /// which `args` holds) and `input`, in the run of `env`.
-    pub(crate) fn run(&self, m: usize, args: &Args, vals: &[Value], input: In, env: &Env) -> Steps {
+    /// which `args` holds) and `last`, in the run of `env`.
+    pub(crate) fn run(&self, m: usize, args: &Args, vals: &[Value], last: Last, env: &Env) -> Steps {
         let Some(imp) = &self.0.imp else {
             return match self.0.tr.core {
-                Some(Core::Eq) => Ok(Value::Word(self.tuple_eq(env, &vals[0], input.get())? as u64)),
-                Some(Core::Ord) => Ok(Value::Word(self.tuple_lt(env, &vals[0], input.get())? as u64)),
-                _ => Ok(Value::Str(self.tuple_show(env, input.get())?.into())),
+                Some(Core::Eq) => Ok(Value::Word(self.tuple_eq(env, &vals[0], last.get())? as u64)),
+                Some(Core::Ord) => Ok(Value::Word(self.tuple_lt(env, &vals[0], last.get())? as u64)),
+                _ => Ok(Value::Str(self.tuple_show(env, last.get())?.into())),
             };
         };
         match &imp.methods[m] {
@@ -255,17 +255,17 @@ impl Dict {
                 for (i, f) in functions.iter().enumerate() {
                     given.push(Some(match f {
                         true => Value::Fn(env.closure_of(&args[i])?),
-                        false => vals.get(i).cloned().unwrap_or_else(|| input.get().clone()),
+                        false => vals.get(i).cloned().unwrap_or_else(|| last.get().clone()),
                     }));
                 }
-                env.in_method(given, self.0.subs.clone(), || super::eval::step(call, input.value(), env))
+                env.in_method(given, self.0.subs.clone(), || super::eval::step(call, last.value(), env))
             }
             Method::Extern { sig, imp: run } => {
                 let ctx = imp.context();
                 let mine: Arc<[Dict]> = sig.wheres.iter().map(|w| self.0.subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
                 match run {
-                    Impl::Native(f) | Impl::Unstructural(f) => env.with_state(std::rc::Rc::new(WhereDicts(mine)), || f(args, vals, input, env)),
-                    Impl::Operator(o) => Ok(o.values(&vals[0], input.get())),
+                    Impl::Native(f) | Impl::Unstructural(f) => env.with_state(std::rc::Rc::new(WhereDicts(mine)), || f(args, vals, last, env)),
+                    Impl::Operator(o) => Ok(o.values(&vals[0], last.get())),
                     _ => unreachable!("an extern method is native"),
                 }
             }
@@ -276,19 +276,19 @@ impl Dict {
                     recipes[k].as_ref().expect("a tag that carries a value").get(Some(&self.0.subs))
                 };
                 match self.0.tr.core {
-                    Some(Core::Eq) => Ok(Value::Word(match (&vals[0], input.get()) {
+                    Some(Core::Eq) => Ok(Value::Word(match (&vals[0], last.get()) {
                         (Value::Sum(s, x), Value::Sum(t, y)) if s == t => match (x, y) {
                             (Some(x), Some(y)) => carried(*s).eq(env, x, y)?,
                             _ => true,
                         },
                         _ => false,
                     } as u64)),
-                    Some(Core::Ord) => Ok(Value::Word(match (&vals[0], input.get()) {
+                    Some(Core::Ord) => Ok(Value::Word(match (&vals[0], last.get()) {
                         (Value::Sum(s, Some(x)), Value::Sum(t, Some(y))) if s == t => carried(*s).lt(env, x, y)?,
                         (Value::Sum(s, _), Value::Sum(t, _)) => super::sums::tag_name(*s) < super::sums::tag_name(*t),
                         _ => false,
                     } as u64)),
-                    _ => Ok(Value::Str(match input.get() {
+                    _ => Ok(Value::Str(match last.get() {
                         Value::Sum(t, None) => super::sums::tag_name(*t).to_string(),
                         Value::Sum(t, Some(v)) => format!("({} {})", super::sums::tag_name(*t), carried(*t).show(env, v)?),
                         v => unreachable!("a derived show of a sum, not {}", super::builtins::shown(v)),
@@ -336,9 +336,9 @@ impl Dict {
         }
     }
 
-    /// The method `m` of its trait on the values `vals` and `input`, called from Rust.
-    pub fn call(&self, m: usize, vals: Vec<Value>, input: Value, env: &Env) -> Steps {
-        self.run(m, &NO_ARGS, &vals, In::Own(input), env)
+    /// The method `m` of its trait on the values `vals` and `last`, called from Rust.
+    pub fn call(&self, m: usize, vals: Vec<Value>, last: Value, env: &Env) -> Steps {
+        self.run(m, &NO_ARGS, &vals, Last::Own(last), env)
     }
 
     /// `x == y` by this dictionary of `eq`.
@@ -346,12 +346,12 @@ impl Dict {
         if self.structural() {
             return Ok(x.same(y));
         }
-        Ok(super::builtins::word_of(&self.run(0, &NO_ARGS, std::slice::from_ref(x), In::Ref(y), env)?) != 0)
+        Ok(super::builtins::word_of(&self.run(0, &NO_ARGS, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
     }
 
     /// `x < y` by this dictionary of `ord`.
     pub fn lt(&self, env: &Env, x: &Value, y: &Value) -> Result<bool, Error> {
-        Ok(super::builtins::word_of(&self.run(0, &NO_ARGS, std::slice::from_ref(x), In::Ref(y), env)?) != 0)
+        Ok(super::builtins::word_of(&self.run(0, &NO_ARGS, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
     }
 
     /// The operator the method `m` of its implementation is (`Impl::Operator`), which a call
@@ -368,7 +368,7 @@ impl Dict {
         if self.structural() {
             return Ok(super::builtins::shown(x));
         }
-        match self.run(0, &NO_ARGS, &[], In::Ref(x), env)? {
+        match self.run(0, &NO_ARGS, &[], Last::Ref(x), env)? {
             Value::Str(t) => Ok(t.to_string()),
             v => unreachable!("show gives a text, not {}", super::builtins::shown(&v)),
         }
@@ -1005,7 +1005,7 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
         }
         let (d, vars) = super::defs::method_definition(&sub, defs, &sig, &shown, used)?;
         let body = d.pipe.clone();
-        let what = format!("def ({}) in {shown}", std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.input.as_deref()).collect::<Vec<_>>().join(" "));
+        let what = format!("def ({}) in {shown}", std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.last.as_deref()).collect::<Vec<_>>().join(" "));
         let def = Arc::new(super::defs::Def { method: true, ..super::defs::Def::of(&d, Arc::new(body), Some(slot + out.len())) });
         if sig.pure && !super::check::pure_body(&def.body, &[]) {
             return Err(format!("{shown}: {} is @pure in {}, and its body is not pure", b.name, tr.shown()));

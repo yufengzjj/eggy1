@@ -5,7 +5,7 @@
 use super::ast::{Args, Fun, Holds, Pipe, Slot};
 use super::builtins::{Builtin, Impl};
 use super::defs::Defs;
-use super::eval::{Env, In, Steps, Value, step};
+use super::eval::{Env, Last, Steps, Value, step};
 use super::host::FastMap;
 use super::syntax::{Node, Syn};
 use super::types::{Hint, Param, Rep, Sig, Sum, Ty};
@@ -288,7 +288,7 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
         let some = carries.is_some();
         let key = format!("tag {t} {sig:?}");
         let ctor = super::builtins::made(key, sig, || match some {
-            true => Impl::native(move |_, _, x: In, _| Ok(Value::Sum(id, Some(Rc::new(x.value()))))),
+            true => Impl::native(move |_, _, x: Last, _| Ok(Value::Sum(id, Some(Rc::new(x.value()))))),
             false => Impl::native(move |_, _, _, _| Ok(Value::Sum(id, None))),
         }, true);
         derived.push((id, carries.clone()));
@@ -339,11 +339,11 @@ pub struct Cases {
 impl Cases {
     /// The branch for `x`, run on what it takes; the branches are `args`, the value taken apart
     /// after them where written and the branches give no value.
-    pub(crate) fn run(&self, args: &Args, input: In, env: &Env) -> Steps {
+    pub(crate) fn run(&self, args: &Args, last: Last, env: &Env) -> Steps {
         let n = self.branches.len();
         let x = match args.get(n).filter(|_| self.nothing) {
-            Some(a) => env.list_of(a, input.get()),
-            None => input.value(),
+            Some(a) => env.list_of(a, last.get()),
+            None => last.value(),
         };
         let Value::Sum(t, carried) = &x else { return Err(super::error::Error("internal error: case takes apart a value of no sum".into())) };
         let i = self.branches.iter().position(|b| b.tag == Some(*t)).or_else(|| self.branches.iter().position(|b| b.tag.is_none())).expect("a branch for each tag");
@@ -509,7 +509,7 @@ impl<'a> super::elab::Elab<'a> {
             return Err(format!("case on {} has no branch for {}: write {first} BODY, or _ BODY", alias.shown(), missing.join(" and ")));
         }
         let r = Ty::Var(alias.params.len() as u32);
-        let outer = self.input;
+        let outer = self.has_previous;
         let (values, fns) = (self.values.len(), self.fns.len());
         let mut out = Vec::with_capacity(pats.len() + 1);
         let mut params = Vec::with_capacity(pats.len() + 1);
@@ -535,20 +535,20 @@ impl<'a> super::elab::Elab<'a> {
                         slots.push(Slot::Local(n.to_string(), Holds::Value));
                         renamed.push((n.to_string(), apart(n)));
                     }
-                    steps.push(Pipe::Unpack(slots.into(), Arc::new(super::ast::input_of())));
+                    steps.push(Pipe::Unpack(slots.into(), Arc::new(super::ast::given_value())));
                 }
                 ([v], false) => {
-                    steps.push(self.bind(v, super::ast::input_of())?);
+                    steps.push(self.bind(v, super::ast::given_value())?);
                     renamed.push((v.to_string(), apart(v)));
                 }
                 _ => unreachable!("one name or a tuple"),
             }
-            self.input = on.is_some();
+            self.has_previous = on.is_some();
             let body = match form {
                 Form::Bare => self.value_item(&pair[1], &r),
                 _ => self.inside(|e| e.item_steps(&pair[1])),
             };
-            self.input = outer;
+            self.has_previous = outer;
             steps.push(body?);
             let binds = steps.len() > 1;
             let body = super::defs::renamed(&super::elab::seq_of(steps), renamed)?;
@@ -583,14 +583,14 @@ impl<'a> super::elab::Elab<'a> {
             return Ok(Pipe::App(Fun::Builtin(b), out.into()));
         }
         let call = Pipe::App(Fun::Builtin(b), out.into());
-        if self.input {
+        if self.has_previous {
             return Ok(call);
         }
         if nothing {
             return Ok(Pipe::FnValue(Arc::new(call)));
         }
         let x = b.sig.last.clone().expect("the value case takes apart");
-        let apply = super::ast::Apply { head: super::ast::Head::Call { call: call.clone(), written: call, arity: b.sig.params.len() + 1, on_set: true }, holes: vec![x], takes_input: false, result: b.sig.result.clone(), feed: Default::default() };
+        let apply = super::ast::Apply { head: super::ast::Head::Call { call: call.clone(), written: call, arity: b.sig.params.len() + 1, on_set: true }, holes: vec![x], takes_previous: false, result: b.sig.result.clone(), feed: Default::default() };
         Ok(Pipe::Apply(Arc::new(apply)))
     }
 }

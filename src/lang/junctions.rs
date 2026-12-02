@@ -353,14 +353,14 @@ fn default_fits(j: &JunctionItem, f: &str, alias: &super::sums::Alias, defs: &su
             };
         }
         let call = super::defs::Call::new(def, &[])?;
-        let names: Vec<String> = def.params.iter().map(|p| p.name.clone()).chain(def.input.clone()).collect();
+        let names: Vec<String> = def.params.iter().map(|p| p.name.clone()).chain(def.last.clone()).collect();
         let open: Vec<Option<Ty>> = vec![None; names.len()];
         let values: Vec<usize> = (0..names.len()).collect();
         let wheres = super::traits::WhereCell::default();
-        let check = super::flow::DefCheck { wheres: &wheres, link: false, what: "default", full: &full, names: &names, params: &open, lead: def.input.as_ref().map(|_| names.len() - 1), input: None, result: None, body: &call.own, values: &values };
+        let check = super::flow::DefCheck { wheres: &wheres, link: false, what: "default", full: &full, names: &names, params: &open, lead: def.last.as_ref().map(|_| names.len() - 1), last: None, result: None, body: &call.own, values: &values };
         let types = super::flow::check_defs(&[check]).map_err(|e| format!("{}: {e}", wanted()))?.pop().expect("the types of the default");
-        let last = if def.input.is_some() { types.input.clone() } else { types.params.last().cloned().unwrap_or(Ty::Nothing) };
-        let params = &types.params[..types.params.len() - usize::from(def.input.is_none())];
+        let last = if def.last.is_some() { types.last.clone() } else { types.params.last().cloned().unwrap_or(Ty::Nothing) };
+        let params = &types.params[..types.params.len() - usize::from(def.last.is_none())];
         return match general(params, &last, &types.result) {
             true => Ok(()),
             false => Err(wanted()),

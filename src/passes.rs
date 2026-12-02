@@ -500,7 +500,7 @@ times = extra + 1 # a new variable
             assert_ne!(short, d);
         }
         let (source, _) = crate::cli::passes::translate("(def (g h) h | rewrite) prepass=g | (repeat 2 g)").unwrap();
-        assert!(source.ends_with("(def (mba.prepass_steps g1) g1 | g | (repeat 2 g))\n"), "the input is named apart from the names the program writes: {source}");
+        assert!(source.ends_with("(def (mba.prepass_steps g1) g1 | g | (repeat 2 g))\n"), "the last parameter is named apart from the names the program writes: {source}");
         assert_eq!(Passes::parse("polish=factor,push_not").unwrap().polish(), parse_default(&polish(&["factor", "push_not"])));
         let p = Passes::parse("(def (twice g) g | rewrite | rewrite) (def (more g) g | twice | (relate relate_lims memo_key rewrite)) prepass=(lowbits lowbits_lims) | more | twice").unwrap();
         assert_eq!(p.defs.len(), p.default_defs + 2);

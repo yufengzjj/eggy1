@@ -622,7 +622,7 @@ impl<'t> Reader<'t> {
     /// `( extern @ATTR ... ( NAME PARAM:TYPE[...] ... ) [RESULT] )`, the name an operator's
     /// symbol where it is one.
     fn extern_item(&mut self) -> Result<Extern, String> {
-        let bad = |r: &Self| format!("expected (extern [@ATTR ...] (NAME PARAM:TYPE ... INPUT:TYPE) RESULT), found {}", r.found());
+        let bad = |r: &Self| format!("expected (extern [@ATTR ...] (NAME PARAM:TYPE ... LAST:TYPE) RESULT), found {}", r.found());
         if self.next() != Some(Tok::Open) || !matches!(self.next(), Some(Tok::Name(n)) if n == "extern") {
             self.at = self.at.saturating_sub(1);
             return Err(bad(self));
@@ -777,8 +777,8 @@ mod tests {
                     out.push(Shape::Call(xs));
                 }
                 Shape::Leaf(n) if given && !matches!(n.as_str(), "N" | "S" | "E") => {
-                    let input = out.pop().unwrap();
-                    out.push(Shape::Call(vec![Shape::Leaf(n), input]));
+                    let last = out.pop().unwrap();
+                    out.push(Shape::Call(vec![Shape::Leaf(n), last]));
                 }
                 s => out.push(s),
             }

@@ -122,7 +122,7 @@ fn translate_items(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
             line(&item.replace(['\n', '\r'], " "));
             continue;
         }
-        let g = input_name(&named, item);
+        let g = last_name(&named, item);
         if let Some(path) = item.strip_prefix("file=") {
             line(&format!("(import {})", quoted(path)));
             continue;
@@ -237,9 +237,9 @@ fn defined_name(item: &str) -> Option<String> {
     rest.split(|c: char| c.is_whitespace() || c == ')').next().map(str::to_string)
 }
 
-/// The parameter a pipeline item's definition takes its input as: `g`, or `g1`, `g2`, ...
+/// The name of the last parameter of a pipeline item's definition: `g`, or `g1`, `g2`, ...
 /// where an earlier item or a module seen defines that name, or the item writes it.
-fn input_name(named: &[String], item: &str) -> String {
+fn last_name(named: &[String], item: &str) -> String {
     let written: Vec<&str> = item.split(|c: char| !(c.is_alphanumeric() || c == '_')).collect();
     (0..).map(|i| if i == 0 { "g".to_string() } else { format!("g{i}") }).find(|n| !named.contains(n) && !written.contains(&n.as_str()) && crate::lang::names::with(|s| s.candidates(n)).is_empty()).unwrap()
 }

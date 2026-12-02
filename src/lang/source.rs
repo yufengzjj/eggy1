@@ -120,12 +120,12 @@ impl Compiled {
         lets.notes.extend(d.notes.iter().cloned());
         let obs = std::mem::take(&mut d.obs);
         let before = d.before.take();
-        let owner = (!obs.is_empty() || before.is_some()).then(|| std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.input.as_deref()).collect::<Vec<_>>().join(" "));
+        let owner = (!obs.is_empty() || before.is_some()).then(|| std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.last.as_deref()).collect::<Vec<_>>().join(" "));
         let head = std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).collect::<Vec<_>>().join(" ");
         let inline = d.kind == DefKind::Inline;
         let name = full(&d.module, &d.name);
         let earlier = defs.get_full(&name).filter(|n| n.run).and_then(|n| n.def.clone());
-        let pipe = std::mem::replace(&mut d.pipe, super::ast::input_of());
+        let pipe = std::mem::replace(&mut d.pipe, super::ast::given_value());
         let body = std::sync::Arc::new(pipe);
         let slot = earlier.as_ref().and_then(|e| e.slot).or_else(|| lets.reserve(&name));
         let def = std::sync::Arc::new(Def::of(&d, body, Some(slot.unwrap_or(self.defs.len()))));
@@ -143,8 +143,8 @@ impl Compiled {
             Some(i) => self.defs[i] = def.clone(),
             None => self.defs.push(def.clone()),
         }
-        let input = if inline { d.input.clone() } else { None };
-        defs.insert(name, Named::of(Call::bare(&def), d.kind == DefKind::Run, d.params, def.clone(), input));
+        let last = if inline { d.last.clone() } else { None };
+        defs.insert(name, Named::of(Call::bare(&def), d.kind == DefKind::Run, d.params, def.clone(), last));
         if !lets.in_library() && (declared || earlier.is_none()) {
             lets.defined.push((head, d.kind));
         }
@@ -196,7 +196,7 @@ impl Compiled {
         for ((k, ..), (r, t)) in read.iter().zip(reads.into_iter().zip(types)) {
             definitions.push(r.finish(t, &mut used).map_err(|e| (*k, e))?);
         }
-        let real: Vec<_> = definitions.iter().zip(&slots).map(|(d, slot)| std::sync::Arc::new(Def::of(d, std::sync::Arc::new(super::ast::input_of()), Some(*slot)))).collect();
+        let real: Vec<_> = definitions.iter().zip(&slots).map(|(d, slot)| std::sync::Arc::new(Def::of(d, std::sync::Arc::new(super::ast::given_value()), Some(*slot)))).collect();
         let mut inlines = Vec::with_capacity(inline.len());
         for (k, name) in &inline {
             let named = defs.get_full(name).expect("an @inline function read");
@@ -206,8 +206,8 @@ impl Compiled {
             if let Some(i) = def.slot {
                 self.defs[i] = def.clone();
             }
-            let input = named.input.clone();
-            defs.insert(name.clone(), Named::of(Call::bare(&def), false, def.params.clone(), def.clone(), input));
+            let last = named.last.clone();
+            defs.insert(name.clone(), Named::of(Call::bare(&def), false, def.params.clone(), def.clone(), last));
             inlines.push(def);
         }
         let settled = super::defs::Settled { real: &real, inline: &inlines };
@@ -463,7 +463,7 @@ impl Compiled {
         }
         let pipe = parse_assign_on(name, val, defs, top, used)?;
         let Pipe::Bind(Slot::Global(i), e, _) = &pipe else { unreachable!("a definition of a global variable") };
-        if let Some(t) = super::flow::defined_type(&top.types, top.input.as_ref().unwrap_or(&Ty::Nothing), &pipe)? {
+        if let Some(t) = super::flow::defined_type(&top.types, top.previous.as_ref().unwrap_or(&Ty::Nothing), &pipe)? {
             if t.has_vars() || !t.is_value() && !matches!(t, Ty::Tuple(_)) {
                 return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));
             }

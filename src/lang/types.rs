@@ -182,7 +182,7 @@ pub enum Ty {
     /// `(A, B, ...)`: a tuple of two or more values, each position of its own type.
     Tuple(Arc<[Ty]>),
     /// The result of a function declared without one (`print`, `assert`): a step that gives it
-    /// passes its input on.
+    /// passes on the value it is given.
     Nothing,
     /// `<tag: T | tag2 | ...>`: one of its tags, each with the value it carries.
     Sum(Arc<Sum>),
@@ -319,8 +319,8 @@ impl Ty {
     }
 
     /// Whether an argument of this function type is written as a step or an expression on the
-    /// implicit input: one parameter, of a type a step gives, and a result that is no function.
-    pub fn reads_input(&self) -> bool {
+    /// value it is given: one parameter, of a type a step gives, and a result that is no function.
+    pub fn reads_given(&self) -> bool {
         matches!(self, Ty::Fn(a, b) if a.is_argument() && !matches!(**b, Ty::Fn(..) | Ty::Returned(_)))
     }
 
@@ -900,7 +900,7 @@ pub struct Sig {
 }
 
 impl Sig {
-    /// Whether a call written for `self` fits `o`: the same parameter and input types and
+    /// Whether a call written for `self` fits `o`: the same parameter and last parameter types and
     /// result, the names aside.
     pub fn same_shape(&self, o: &Sig) -> bool {
         let shape = |p: &Param| (p.ty.clone(), p.rep);
@@ -927,13 +927,13 @@ impl Sig {
         super::lexer::is_operator(&self.name)
     }
 
-    /// Whether it gives no value, so a step of it passes its input on.
+    /// Whether it gives no value, so a step of it passes on the value it is given.
     pub fn gives_nothing(&self) -> bool {
         self.result == Ty::Nothing
     }
 
     /// The parameter an argument at position `i` of a call is for: the last one for the
-    /// arguments of a `TYPE...` parameter, the input for the one past the parameters.
+    /// arguments of a `TYPE...` parameter, the last parameter for the one past the others.
     pub fn param(&self, i: usize) -> Option<&Param> {
         self.params.get(i).or_else(|| self.params.last().filter(|p| p.rep == Rep::Many)).or_else(|| self.last.as_ref().filter(|_| i == self.params.len()))
     }
@@ -943,10 +943,11 @@ impl Sig {
         !self.params.is_empty()
     }
 
-    /// How many arguments a call takes, the input among them: `3 arguments; | gives the last`.
+    /// How many arguments a call takes, the last parameter among them: `3 arguments; | gives the
+    /// last`.
     pub fn arity(&self) -> String {
-        let input = usize::from(self.last.is_some());
-        let least = self.params.len() + input;
+        let last = usize::from(self.last.is_some());
+        let least = self.params.len() + last;
         let n = match self.params.iter().any(|p| p.rep == Rep::Many) {
             true => format!("{least} or more arguments"),
             false if least == 1 => "1 argument".into(),
@@ -983,7 +984,7 @@ impl Sig {
         format!("(extern {attrs}{})", self.written(name))
     }
 
-    /// `(NAME PARAM:TYPE ... INPUT:TYPE) RESULT` with the name `name`, the type variables
+    /// `(NAME PARAM:TYPE ... LAST:TYPE) RESULT` with the name `name`, the type variables
     /// named by first appearance.
     fn written(&self, name: &str) -> String {
         let names = &mut Vec::new();
@@ -1020,7 +1021,7 @@ pub(crate) fn where_text(ws: &super::traits::Wheres, names: &mut Vec<u32>) -> St
     format!(" where {}", parts.join(", "))
 }
 
-/// `(NAME PARAM:TYPE ... INPUT:TYPE) RESULT`, the name as the parse under way writes it.
+/// `(NAME PARAM:TYPE ... LAST:TYPE) RESULT`, the name as the parse under way writes it.
 impl fmt::Display for Sig {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let name = if self.module.is_empty() { self.name.clone() } else { super::names::shown(&self.module, &self.name) };

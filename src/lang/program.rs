@@ -46,7 +46,7 @@ pub struct Import {
 }
 
 impl Compiled {
-    /// The body of the function of the full name `name`, without the input it starts from.
+    /// The body of the function of the full name `name`, without the last parameter it starts from.
     pub fn body(&self, name: &str) -> Option<&super::ast::Pipe> {
         self.defs.iter().find(|d| d.is(name)).map(|d| &*d.pipeline)
     }

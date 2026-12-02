@@ -9,7 +9,7 @@ use crate::eval::{Op, Term, parse, show, size};
 use crate::lang::ast::{Args, Feed, Fun, Holds, Pipe, Slot};
 use crate::lang::builtins::{BUILTINS, Builtin, Impl};
 use crate::lang::check::reads_beside;
-use crate::lang::eval::{Env, In, Kept, Lex, Steps, Value, apply_arg, fail, failed, fed, reads, run_arg, scoped, with_kept_values};
+use crate::lang::eval::{Env, Last, Kept, Lex, Steps, Value, apply_arg, fail, failed, fed, reads, run_arg, scoped, with_kept_values};
 use crate::lang::flow::written_last_at;
 use crate::lang::types::{Sig, Ty};
 use crate::lang::rep::{Rep, RepRef, Ret};
@@ -33,12 +33,12 @@ pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
     }
 }
 
-/// The built-ins of `OWN` that give their input back once the clock is past the time limit,
-/// as every pass over one term and every polish pass does.
+/// The built-ins of `OWN` that give their last parameter back once the clock is past the time
+/// limit, as every pass over one term and every polish pass does.
 const TIMED: [&str; 12] = ["best", "retry", "scope", "regions", "again", "tag", "origin", "prepass", "egglog", "take_minimal", "polish", "reprint"];
 
-/// `f`, which past the time limit gives its input as the value of `sig`'s result: as it is,
-/// its `some`, or the list of it.
+/// `f`, which past the time limit gives its last parameter as the value of `sig`'s result: as it
+/// is, its `some`, or the list of it.
 fn timed_impl(sig: &'static Sig, f: crate::lang::builtins::NativeFn) -> Impl {
     assert!(!sig.pure, "{}: a timed built-in reads the clock, so it is not @pure", sig.name);
     let last = &sig.last.as_ref().unwrap_or_else(|| panic!("{}: a timed built-in takes a last parameter", sig.name)).ty;
@@ -46,7 +46,7 @@ fn timed_impl(sig: &'static Sig, f: crate::lang::builtins::NativeFn) -> Impl {
         r if r == last => |x| x,
         r if r.opt_of() == Some(last) => Value::some,
         r if r.elem() == Some(last) => |x| Value::Seq(vec![x]),
-        r => panic!("{}: a timed built-in gives its input as {r}, which it takes as {last}", sig.name),
+        r => panic!("{}: a timed built-in gives its last parameter as {r}, which it takes as {last}", sig.name),
     };
     Impl::native(move |args, vals, x, env| match past_deadline(0.0) {
         true => Ok(give(x.value())),
@@ -82,8 +82,9 @@ fn untimed(sig: &'static Sig) -> Option<Impl> {
 }
 
 /// The pass over one term `f`, an alternative setting the `used` bit `alt` where it is one: an
-/// alternative gives none without a form, any other pass its input unchanged. An alternative
-/// with a `used` bit takes its switch first (`linear_mba::switch`) and gives none where it is 0.
+/// alternative gives none without a form, any other pass the term it is given unchanged. An
+/// alternative with a `used` bit takes its switch first (`linear_mba::switch`) and gives none where
+/// it is 0.
 fn pass(sig: &'static Sig, f: TermPass, alt: Option<u8>) -> Impl {
     Impl::native(move |args, vals, c, env| {
         let subs = Subs::of(sig, args, env);
@@ -454,8 +455,8 @@ pub(crate) struct Sub<'a> {
     /// How the call of a function without parameters is fed the list, which runs its body.
     feed: Feed,
     /// How it runs at once (`FAST`): where its body is a call of a pass over one term or a
-    /// polish pass that leaves the last parameter to its input, and whose value arguments do
-    /// not read that input.
+    /// polish pass that leaves the last parameter to the previous step's output, and whose value
+    /// arguments do not read that output.
     fast: Option<Fast>,
     /// The function arguments of that call where the body is a `Body::Def`, made on first
     /// use: they are the same at every call.
@@ -468,12 +469,13 @@ pub(crate) struct Sub<'a> {
 
 /// What a `Sub` runs.
 enum Body<'a> {
-    /// A function without parameters of `Sub::passes`, and its body as a pipeline on the input.
+    /// A function without parameters of `Sub::passes`, and its body as a pipeline on the value it
+    /// is given.
     Def(&'a crate::lang::defs::Def, &'a Pipe),
     /// A term as written, and the function without parameters it is the body of, if any.
     Term(Pipe, Option<Arc<crate::lang::defs::Def>>),
-    /// A call with parameters left, the input the last (`ast::Apply`), and the arguments it
-    /// was given so far.
+    /// A call with parameters left, the previous step's output the last (`ast::Apply`), and the
+    /// arguments it was given so far.
     Partial(crate::lang::eval::Closure),
 }
 
@@ -567,10 +569,10 @@ impl<'a> Sub<'a> {
 
     fn run_body(&self, set: Value, env: &Env) -> Steps {
         if let Body::Partial(c) = &self.body {
-            return env.run_closure(c, In::Own(set));
+            return env.run_closure(c, Last::Own(set));
         }
         match &self.lex {
-            None if self.feed != Feed::Whole => fed(self.feed, In::Own(set), |x| apply_arg(self.body.pipe(), x.value(), env)),
+            None if self.feed != Feed::Whole => fed(self.feed, Last::Own(set), |x| apply_arg(self.body.pipe(), x.value(), env)),
             None => apply_arg(self.body.pipe(), set, env),
             Some(l) => {
                 let outer = env.lex.replace(l.clone());
@@ -611,10 +613,10 @@ impl<'a> Sub<'a> {
                 }
                 run
             });
-            // `fast` holds only where the value arguments do not read the input.
+            // `fast` holds only where the value arguments do not read the previous step's output.
             let go = |subs: &Subs<'_>| {
                 let kept = self.kept.get_or_init(|| Kept::new(run, b, args, args.len()));
-                with_kept_values(run, b, args, kept, Some(&Value::Nothing), In::Ref(&Value::Nothing), |vals, _| {
+                with_kept_values(run, b, args, kept, Some(&Value::Nothing), Last::Ref(&Value::Nothing), |vals, _| {
                     let fns = Fns::new(subs, vals);
                     let r = match fast {
                         Fast::Each(f) => f(t, w, &fns),
