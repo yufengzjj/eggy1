@@ -12,6 +12,7 @@
 2. 已经是值的东西求值得到它自己，不做事：常量（数和字符串的字面量；`inf`、`empty` 这样没有参数的函数，没有要填的参数）；绑定了的变量（读它得到它存的值，右边不再求值）；函数值（闭包、部分应用都是值，求值是把它传下去，不调用它）。
 3. 函数类型的参数拿到的是函数值，调用时不求值，每次被调用时才求值。
 4. 一个调用在它的参数都有了值时求值：写出的参数，以及由上一步的输出经接点填入的缺的参数（第 3 节）。副作用（`print`）只在这时发生。
+5. 函数的名字（`def`、内置函数、函数变量、函数参数）不论带不带括号都是调用；括号只为写出参数，`f` 和 `(f)` 是同一个调用，`(f x)` 是写出了 `x` 的调用。调用的值：缺的参数由接点填入（第 3 节），没有填入的留下，得到这些参数的函数值（第 8 节）；一个也没填时就是这个函数本身，参数都有了值时是它的结果。所以函数值不是另一种写法，是参数没填完的调用的值。顶层的各项和管线的各步一样照这条读。
 
 纯的参数（只读全局变量、不读上一步的输出、只用纯的函数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节 `@pure`）同一个调用再次求值时，只要没有全局变量变过，核心可以用上次的值而不再求值：纯的参数在同样的变量的值上给出同样的值，此外不做任何事，所以程序分不出来。
 
@@ -214,7 +215,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 
 ## 4. 单独写的函数
 
-不带括号、不带参数写出的函数名（内置函数和 `def` 一样，也包括没有结果的 `print`、`assert`）照填入的规则读，运行前就定（所在位置的类型由同一组的检查推出时，由检查定，《[函数定义](functions.md)》 第 2 节）：
+不带参数写出的函数名（带不带括号一样，`f` 即 `(f)`，第 0 节；内置函数和 `def` 一样，也包括没有结果的 `print`、`assert`）照填入的规则读，运行前就定（所在位置的类型由同一组的检查推出时，由检查定，《[函数定义](functions.md)》 第 2 节）：
 
 1. 位置要只有一个参数的函数类型时（`filter` 的 `c:a->num`、`best` 的 `p:[term]->[term]`、`f:term->num = ...`），单独写的名字（也包括不写参数的 `(f)`）是它的函数值，原样给那个位置，不经接点，函数类型之间也没有转换：类型合得上就是这个函数（`(filter small)`、`(filter size)`），否则报类型错误，写出缺的参数：`(best 1 reprint)` 报 `reprint takes t:term; here it gets a list: (reprint t:term) [term]`，`(filter under)` 报 `under takes (k:num, t:term); here it gets a term: (under k:num t:term) num`（缺两个参数要一个元组，第 3.1 节），`(best 1 repeat)` 报 `repeat takes (n:num, p:[term]->[term], g:[term]); here it gets a list: (repeat n:num p:[term]->[term] g:[term]) [term]`。它的结果也不经 `@convert`：`(def (ap f:term->num?) ...)` 之后 `(ap size)` 报 `ap takes f:term->num?; size gives num`，元组里函数类型的位置也一样（`a position of the tuple takes term->num?; size gives num`）。写了参数的调用和别的写法（`(filter (under 3))`、`(best 1 (lowbits lowbits_lims))`、`(filter (size > 1))`、`(size + 0)`）是一步，读那个函数被给的值，经接点（第 5 节），它给出的值照第 3.3 节可以经一个 `@convert`（`(ap (size + 0))` 经 `some`）。没有参数的函数（常量）单独写时不是函数值，是给出它的值的一步，同样可以转换：`(def (two) 2)` 之后，要 `num->[num]` 的位置上的 `two` 经 `one` 给出 `[2]`。位置要别的函数类型（几个参数、结果是函数）时，单独写的名字是它的函数值（元组传给 `fs:(term->num, num)` 的参数也是），在程序顶层也是。
 2. 别的位置：有上一步的输出、又有接点接得上时由它填入缺的参数（第 3 节），求值；否则（没有上一步的输出，或者没有接点接得上）是缺的参数的函数值（第 8 节）。
@@ -394,3 +395,137 @@ w:num->([term]->[term])->[term]->[term] = h   # w holds num->([term]->[term])->[
 **运行时**：函数值是"一次调用加上已经填了的参数"（`eval::Closure`，填了的参数在它的 `Lex::given` 里）。参数都填上时，调用读 `Slot::Given(k)` 取第 `k` 个参数，直接传值，不经过任何变量。一个元组或函数值作为下一步调用的最后一个参数时也这样直接传。
 
 这一节的例子在 `tests/lang/eval-partial.pipe` 里运行。
+
+## 9. 完整例子
+
+这一节用一组定义把第 0–8 节的规则各走一遍，例子在 `tests/lang/eval-sequence-examples.pipe` 里运行：前面是这组定义，后面一行（或几行）是要看的程序，`#` 后是它的值或错误。
+
+```
+(type @derive show (res a) <err: text | ok: a>)
+(def @junction (apply step x) (step x))                                       # 原样交给这一步
+(def @junction (map step l) (list.map step l))                                # 列表：每个元素调用一次
+(def @junction (each step l) (list.flat_map step l))                          # 每个元素给出列表：接起来
+(def @junction (then step r) (case (ok v) (step v) (err m) (err m) r))        # Result：给出 Result 的步
+(def @junction (lift step r) (case (ok v) (ok (step v)) (err m) (err m) r))   # Result：别的步
+(def @convert (one x) (list.one x))                                           # a -> [a]
+(def @convert (second t) (a, b) = t | b)                                      # (a, b) -> b
+(def (inc n:num) n + 1)
+(def (add k:num n:num) n + k)
+(def (pair a:num b:num) a * 10 + b)
+(def (dup n:num) (list.concat (list.one n) (list.one n)))
+(def (twice l:[num]) (list.concat l l))
+(def (head l:[num]) (else 0 (list.index 0 l)))
+(def (okp n:num) (ok n))
+(def (bad n:num) (err "not positive"))
+(def (pos n:num) (if (id > 0) okp bad n))
+(def (ap f:num->[num]) (f 2))
+(def (two) 2)
+(def (inc2 n) n + 1)
+l = (list.concat (list.one 1) (list.one 2))
+```
+
+**没有接点定义**（原则 3，只有 `inc`、`add` 两个定义）：管线只是分步求值，不报错；没填的调用是函数值，作程序的值时才报错。
+
+```
+5 | (inc 1) | (inc 2)    # 3，两条警告：(inc 1)、(inc 2) 不读上一步的输出
+(inc (inc 5))            # 7
+5 | inc                  # inc 的函数值：the program writes its value inc: num->num has no show: ...
+```
+
+**名字就是调用**（第 0 节）：`f` 和 `(f)` 是同一个调用。
+
+```
+5 | inc | inc            # 7：两次 apply
+5 | (inc)                # 6
+5 | (add 2)              # 7：缺 1 个参数
+```
+
+**选接点**（第 3.2 节）：最具体的那个；分不出报错。
+
+```
+l | inc                  # [2, 3]：apply 要 inc 收 [num]，接不上，只有 map
+l | dup                  # [1, 1, 2, 2]：map 和 each 都接得上，each 更具体
+l | id                   # 错误：id gets [num] by @junction apply and @junction map alike: write the type it takes
+```
+
+**先不转换，合不上才转换**（第 3.2、3.3 节）：
+
+```
+l | twice                # [1, 2, 1, 2]：apply 原样就接得上，不看 map 加 one
+3 | twice                # [3, 3]：原样接不上，apply 交出的 3 经 one 成 [3]
+```
+
+**缺几个参数要一个元组**（第 3.1 节）：
+
+```
+(3, 4) | add             # 7：缺 2 个参数，元组依次填入
+(3, 4) | pair            # 34
+3 | pair                 # pair 的函数值：要 (num, num)，没有接点接得上，3 不交给它
+```
+
+**不读值的步把值传下去**（第 2 节）：赋值、`print` 照做，下一步拿到的仍是它们收到的值。
+
+```
+5 | x = inc | (print x) | inc     # 打印 6，值 6：x = inc 读 5，print 之后传下去的仍是 5
+```
+
+**读值的调用读接点交出的值，各自转换**（第 1、3.4 节）：
+
+```
+3 | (add (inc))          # 7：add 收 3，参数里的 inc 读同一个 3
+3 | (add (head))         # 6：head 要 [num]，自己经 one 把 3 成 [3]
+l | (add (inc))          # [3, 5]：map 交出每个元素 x，算 (add (inc x) x)
+```
+
+**表达式是一步**（第 3.4 节）：参数 `p` 是每个读值调用都能原样或经一个 `@convert` 收的唯一类型。
+
+```
+3 | inc * 2              # 8
+3 | (inc) + (head)       # 7：inc 收 3，head 经 one 收 [3]
+(3, 4) | (pair) + (inc)  # 39：pair 收 (3, 4)，inc 经 second 收 4；没有 second 时报 no one type goes to all of them
+```
+
+**写全了参数的调用不是接点处**（第 1 节）：参数里缺参数的调用各自是接点处。
+
+```
+3 | (add inc 10)         # 14：inc 经 apply 收 3
+l | (add inc 10)         # 错误：inc takes n:num and gives num; here it gets a list: write (inc X), X one element of it
+```
+
+**接点的函数体由库写**（第 3.6 节）：Result 的错误往下传，后面的步不调用。
+
+```
+5 | pos | inc            # (ok 6)：pos 给 Result 走 then（更具体），inc 走 lift
+5 | pos | pos            # (ok 5)
+0 | pos | inc            # (err not positive)
+5 | pos | (id * 3)       # (ok 15)：表达式整体经 lift
+```
+
+**函数类型的位置**（第 4 节）：单独写的名字原样给，写出的步可以转换结果，常量是给出它的值的一步。
+
+```
+(ap inc)                 # 错误：ap takes f:num->[num]; inc gives num
+(ap (inc | id))          # [3]：结果经 one
+(ap two)                 # [2]
+```
+
+**没写类型的参数等别的约束**（第 3.5 节）：`inc2` 的 `n` 由 `+` 定成 `num`，之后再选接点。
+
+```
+l | inc2                 # [2, 3]
+```
+
+**`X?` 给要 `X` 的地方**（第 3.3 节）：按别名上的 `@default` 提示。
+
+```
+(inc (list.index 0 l))   # 错误：(index 0 l) gives num?, where a num is needed: write (else D (index 0 l))
+```
+
+**顶层**（第 6 节）：各项和管线的各步一样。
+
+```
+5
+inc
+x = (add 10)
+x                        # 16：inc 读 5 得 6，(add 10) 读 6
+```
