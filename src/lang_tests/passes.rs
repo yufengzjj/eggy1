@@ -25,7 +25,7 @@ fn source_defines_every_variable() {
     let only_pipelines: Vec<&str> = p.variables("mba").into_iter().filter(|n| !lims_fields.iter().any(|f| f == n)).collect();
     let pre = ["pre_unified", "pre_no_wide", "pre_split_bits", "pre_halve_first", "pre_over_products", "pre_over_const_bitwise", "pre_over_shared_bitwise", "pre_halve_input", "pre_unclustered"];
     let switches = crate::cli::passes::switches(&p);
-    assert_eq!(switches.len(), 34);
+    assert_eq!(switches.len(), 35);
     let uses: Vec<String> = switches.iter().map(|n| format!("use_{n}")).collect();
     let uses: Vec<&str> = uses.iter().map(String::as_str).collect();
     let tail = ["rewrites", "bit_split_budget", "restarts", "iter_limit", "num_type", "trace", "time_limit", "unclustered_relate_leaves", "unclustered_rewrites", "unclustered_after", "unified_rewrites", "cand_bit_splits", "split_size", "polish_rewrites", "polish_wins", "tiny_size", "semi_leaves", "relate_leaves"];
