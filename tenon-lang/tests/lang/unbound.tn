@@ -19,3 +19,12 @@
 (c 1)
 
 # expect error: c reads variable w where it may be unbound: bind it (w = ...) before the read, not in an argument of a call
+
+# ---
+# A binding in a branch of case is a local variable of the run in the later top-level steps too,
+# read where it may be unbound.
+(import "imports/flow.tn")
+(some 2) | (case (some v) (w = v) none (w = 0))
+w
+
+# expect error: the program reads variable w where it may be unbound: bind it (w = ...) before the read, not in an argument of a call

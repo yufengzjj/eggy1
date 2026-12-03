@@ -753,15 +753,15 @@ pub(crate) fn written_value(p: &Pipe) -> bool {
     matches!(p, Pipe::Lit(_)) || op_of(p).is_some()
 }
 
-/// The local variable `n` as written: the copy of an `@inline` call's own (`g#3`) is `g`.
+/// The local variable `n` as written: a name renamed apart (`g#3`, `v#c1`, `v#i2`) is `g`, `v`.
 pub(crate) fn written(n: &str) -> &str {
     n.split('#').next().unwrap_or(n)
 }
 
-/// The name of the value variable or the global variable `p` reads.
+/// The name of the value variable or the global variable `p` reads, as written.
 pub(crate) fn value_name(p: &Pipe) -> Option<String> {
     match p {
-        Pipe::Var(Slot::Local(n, Holds::Value)) => Some(n.clone()),
+        Pipe::Var(Slot::Local(n, Holds::Value)) => Some(written(n).to_string()),
         Pipe::Var(Slot::Global(i)) => Some(var(*i).shown()),
         _ => None,
     }

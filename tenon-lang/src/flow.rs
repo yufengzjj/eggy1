@@ -497,7 +497,7 @@ fn value_error(cx: &Infer, f: Fault, g: &Ty, w: &Ty, e: &Pipe, wanted: &str) -> 
         _ if let Some(m) = mapped(cx, e, g, w) => m,
         Pipe::Apply(a) if a.unfilled() => format!("{} gives {} here, where {wanted} {}", a.name(), cx.zonk(g), no_output_note(cx)),
         Pipe::Apply(_) if matches!(cx.resolve(g), Ty::Fn(..)) => mismatch(&super::elab::says_fn(e), wanted),
-        Pipe::Var(Slot::Local(n, _)) => format!("{n} holds {}, not {}", cx.zonk(g), what(cx, w)),
+        Pipe::Var(Slot::Local(n, _)) => format!("{} holds {}, not {}", super::ast::written(n), cx.zonk(g), what(cx, w)),
         Pipe::Var(Slot::Global(i)) => format!("{} holds {}, not {}", super::vars::var(*i).shown(), cx.zonk(g), what(cx, w)),
         e => format!("{} gives {}, not {}", show_expr(e, 1), cx.zonk(g), what(cx, w)),
     }

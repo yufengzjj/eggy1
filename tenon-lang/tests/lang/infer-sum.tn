@@ -152,3 +152,21 @@ f3:text->result = err
 (some 3)
 
 # expect error: some is ambiguous: program.some and opt.some are both visible; write one of them
+
+# ---
+# A name a branch of case binds is written as the program writes it in errors, in a def and in
+# the copy of an @inline body alike.
+(import "imports/flow.tn")
+(def (k n:text m:num) m)
+(def (p x:num?) x | (case (some v) (k v 1) none 0))
+(p (some 1))
+
+# expect error: def (p x): v holds num, not a text
+
+# ---
+(import "imports/flow.tn")
+(def (k n:text m:num) m)
+(def @inline (p x:num?) x | (case (some v) (k v 1) none 0))
+(p (some 1))
+
+# expect error: in @inline p: v holds num, not a text
