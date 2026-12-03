@@ -24,18 +24,18 @@ o = (list.index 5 l)                            # num?，none
 <a id="check-errors"></a>
 ## 1. 检查错误
 
-读完程序后检查，出错时拒绝整个程序：
+读完程序后检查，出错时拒绝整个程序，只报第一个错误（一个源里按读的次序；它后面的项仍读完，好定下签名的约束，但它们的错误不报，《[trait 和实现](traits.md#constraints)》 第 3 节）：
 
 <a id="top-level"></a>
 ### 1.1 顶层和定义次序
 
 - 顶层：读了顶层不一定绑定过的局部变量（`the program reads variable t where it may be unbound: ...`）；`import` 写在顶层以外、找不到文件、成环；同一个变量再定义时存的是另一种值（全局变量和顶层的函数变量互换：`NAME is defined before as A; a later definition replaces it only with the same kind of value, not B`；全局变量换了类型：`s = 3: s holds text, so it cannot be bound to num: 3 gives num`，《[变量与作用域](variables.md#top-level-definitions)》 第 7 节）；全局变量的定义定不下类型（`e = empty: empty gives [a]: a variable holds a value of one type, which its definition decides`）；一行写了几项（`;` 报 `unexpected character ';' in pipeline`，《[词法和语法](syntax.md#lines)》 第 2 节）。
-- 顶层的定义次序（《[变量与作用域](variables.md#top-level-definitions)》 第 7 节）：一步读它自己定义的名字（`n = n * 2 reads n, the name it defines`），或读一个定义在它之后执行的变量（替换的定义在被替换的位置执行，`a = b * 2 reads b before it is defined`），直接读或在它调用的函数体里读，都在检查时报错。没有定义过的变量是未知的名字（`(print keep2)` 报 `unknown name keep2 in an expression; did you mean keep?`）。
+- 顶层的定义次序（《[变量与作用域](variables.md#top-level-definitions)》 第 7 节）：一步读它自己定义的名字（`n = n * 2 reads n, the name it defines`），或读一个定义在它之后执行的变量（替换的定义在被替换的位置执行，`a = b * 2 reads b before it is defined`），直接读或在它调用的函数体里读，都在检查时报错。没有定义过的变量是未知的名字（`(print keep2)` 报 `unknown name keep2; did you mean keep?`）。
 
 <a id="names"></a>
 ### 1.2 名字和模块
 
-- 名字：未知的变量、函数，按一般的未知名字报（`unknown name nope`，运算符的操作数里 `unknown name x in an expression`；`print` 的参数也一样），和某个已知名字只差一两个字母时加上 `; did you mean any?`。名字里的 `-`、`/` 读作减号、除号，`keep-whole` 是表达式 `keep - whole`，报 `unknown name whole in an expression`，`keep/half` 报 `unknown name half in an expression`。
+- 名字：未知的变量、函数，写在任何位置（步骤、调用的参数、赋值的右边）都按一般的未知名字报（`unknown name nope`；`print` 的参数也一样），和某个已知名字只差一两个字母时加上 `; did you mean any?`。名字里的 `-`、`/` 读作减号、除号，`keep-whole` 是表达式 `keep - whole`，报 `unknown name whole`，`keep/half` 报 `unknown name half`。
 - 名字：有歧义（几个看得见的模块都有它）、全名的模块没读入或没有这个名字、给别的模块新建名字、局部名字带 `.`、文件名不能作模块名、两个文件给出同一个模块名（《[名字和模块](modules.md#import)》 第 3、4、5 节）。
 
 <a id="wording"></a>
@@ -74,7 +74,7 @@ o = (list.index 5 l)                            # num?，none
 <a id="definite-assignment"></a>
 ### 1.9 局部变量的明确赋值
 
-- 读局部变量（值变量和函数变量，写在哪里都一样）前面没有**一定**先执行的、绑定它的赋值（明确赋值，规则只按结构定，见《[变量与作用域](variables.md#locals)》 第 5 节）：`reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call`；没绑定过、也不是任何名字的单独一个名字写在步骤位置报 `unknown name foo`。
+- 读局部变量（值变量和函数变量，写在哪里都一样）前面没有**一定**先执行的、绑定它的赋值（明确赋值，规则只按结构定，见《[变量与作用域](variables.md#locals)》 第 5 节）：`reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call`；这只报这一项里有赋值绑定的名字，这一项里哪里也不绑定、也不是任何名字的名字写在任何位置都报 `unknown name foo`（《[函数定义](functions.md#calls-closures)》 第 3 节）。
 
 <a id="runtime"></a>
 ## 2. 运行时失败

@@ -77,7 +77,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
   (def (pair_it x y) ((pretty x), (pretty y))) # (pair_it x:a y:b) (text, text) where a: pretty, b: pretty
   ```
 
-  一个变量要几个 trait 时用 `+` 连起：`where a: pretty + size_of`。变量按签名里第一次出现的先后，trait 按名字。调用 `show_it` 的地方照那里的类型定下实现，所以约束是签名的一部分：列出声明和打印程序时 `def` 的注释、报错里附的签名都写出它（约束在源读完后定下，所以同一个源里读的时候报的错误附的签名还没有约束）。函数值不能打印（《[函数定义](functions.md#function-values)》 第 8 节），看签名用工具；测试里用 `# expect signature show_it: (show_it x:a) text where a: pretty`。`def` 的头照旧不写含类型变量的类型，所以也不写约束；读回来再推一遍得同一个签名。
+  一个变量要几个 trait 时用 `+` 连起：`where a: pretty + size_of`。变量按签名里第一次出现的先后，trait 按名字。调用 `show_it` 的地方照那里的类型定下实现，所以约束是签名的一部分：列出声明和打印程序时 `def` 的注释、报错里附的签名都写出它（约束在源读完后定下：读一个源时某一项出了错，它后面不用到出错的项的那些项照样读完，它们的错误不报，约束照读到的定下，再写出这个错误，所以附的签名也带约束，后面的 `impl` 给的也在内）。函数值不能打印（《[函数定义](functions.md#function-values)》 第 8 节），看签名用工具；测试里用 `# expect signature show_it: (show_it x:a) text where a: pretty`。`def` 的头照旧不写含类型变量的类型，所以也不写约束；读回来再推一遍得同一个签名。
 - 约束只在类型变量上：要的实现在具体的类型上时（`(pretty (some x))` 里 `a?` 的实现），换成那个实现的上下文代入后的约束（`a: pretty`）。
 - 互相调用的 `def`（同一组）一起推出约束：组里的调用者带上被调者在共有的变量上的约束。
 - `@inline` 的 `def` 是宏，在调用处检查，它用到的方法的约束算在调用处，宏没有约束。

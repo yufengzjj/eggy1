@@ -28,7 +28,7 @@ s = "y"
 <a id="global-values"></a>
 ## 2. 全局变量的值：inf、真假和上限
 
-- 全局变量的值是定义它的右边那一类型的值：数（非负整数，或 `inf`）、文本、列表、`X?`、元组、和类型、库的外部类型。变量要先定义才能读：读一个还没有定义的名字是未知的名字（`(print keep)` 在没有定义 `keep` 的程序里报 `unknown name keep in an expression`）；在管线里给它赋值是新建一个局部变量（第 5 节）。没有不定义就能读的变量：库的开关和时限也是它定义的普通变量。
+- 全局变量的值是定义它的右边那一类型的值：数（非负整数，或 `inf`）、文本、列表、`X?`、元组、和类型、库的外部类型。变量要先定义才能读：读一个还没有定义的名字是未知的名字（`(print keep)` 在没有定义 `keep` 的程序里报 `unknown name keep`）；在管线里给它赋值是新建一个局部变量（第 5 节）。没有不定义就能读的变量：库的开关和时限也是它定义的普通变量。
 - `inf`（模块 `num` 的函数 `(extern @pure (inf) num)`）给出一个数，比所有整数都大（+∞），算术照《[表达式](expressions.md#operators)》 第 1 节。作上限、次数用的变量是 `inf` 就是不限。
 - 布尔值就是数：开关写 1（开）或 0（关），非 0 都算开。`inf` 不是 0，所以作开关时算开。
 - 语言不给变量设上限，赋值本身也不检查：要上限的库自己写检查（一串 `(assert (NAME <= CAP) "NAME is at most CAP")`），在它开始时执行，程序给的值超过时这次运行以 `assert` 的消息结束。
@@ -72,7 +72,7 @@ l | ns = (l | inc) | (print ns) | ns | (index 0)       # 写 [2, 3]，给出 2�
 - 右边的步骤是本次运行的步骤，读写本次运行的局部变量。右边总是一个作用域，只是一步时也是：`t = (keep = 0)` 的赋值到右边结束为止，不影响后面的步骤（所以这样写什么也不做，给警告）。
 - 局部变量**按词法**查找：每次运行（顶层的程序、`def` 的调用……）有自己的一套，不受序列的作用域限制；被调用的 `def` 看不到调用处的局部变量，函数参数读写写下它的那次运行的，`@inline` 调用在调用处的那次运行里，函数体绑定的局部变量是每次展开自己的（《[函数定义](functions.md#calls-closures)》 第 3、4 节；调用之后读不到）。全局变量沿调用链动态查找（第 1 节），局部变量不参与这种查找。函数变量的值存的是它读到的局部变量的副本，所以里面不能给它所在的运行的局部变量赋值（《[函数定义](functions.md#function-values)》 第 8 节）。
 - 局部变量读之前**一定**要绑定过，这在运行前按结构检查（同 Java 的明确赋值）：序列里一步的绑定在它之后的各步算数，包括这一步是一条分组序列或赋值的右边时；写在某个调用的参数里的绑定只在那个参数自己后面的各步里算数，每个调用的每个参数都一样，只看签名、不看是哪个函数：函数参数可能不运行，也可能运行几次；值参数的实参在调用时求一次值，但调用本身可能不发生（上一步给出 `none` 时）。`@inline` 调用按展开后的样子算。读的时候不是一定绑定过就报 `R where it may be unbound: bind it (R = ...) before the read, not in an argument of a call`（《[检查与警告](errors.md)》）。只在某个分支里才有的值要先给它一个值：`n = empty | ... (if c (... | n = id) ...) ... | n`（`n` 的类型是两次绑定共同的类型）。
-- 所以 `l | (if (any 1) (t = (union id)) id) | t`、`l | (union (d = (union id)) d)`、循环体里读上一轮的绑定都报 `reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call`（顶层前面写 `the program`）。`R = p` 先算右边，所以 `t = (filter (same (index 0 t)))`、`t = t` 报错；`t = u` 是读 `u`。没绑定过、也不是任何名字的单独一个名字写在步骤位置报 `unknown name foo`。每个 `def` 的函数体单独检查（它有自己的局部变量，参数算已绑定）；`@inline` 函数按写出的样子在调用处检查。函数参数读写调用处的局部变量，在调用处检查。检查通过的程序运行时读到的局部变量都已绑定。
+- 所以 `l | (if (any 1) (t = (union id)) id) | t`、`l | (union (d = (union id)) d)`、循环体里读上一轮的绑定都报 `reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call`（顶层前面写 `the program`）。`R = p` 先算右边，所以 `t = (filter (same (index 0 t)))`、`t = t` 报错；`t = u` 是读 `u`。这一项里哪里也不绑定、也不是任何名字的名字，写在任何位置都报 `unknown name foo`（《[函数定义](functions.md#calls-closures)》 第 3 节）。每个 `def` 的函数体单独检查（它有自己的局部变量，参数算已绑定）；`@inline` 函数按写出的样子在调用处检查。函数参数读写调用处的局部变量，在调用处检查。检查通过的程序运行时读到的局部变量都已绑定。
 
 <a id="assignment-rhs"></a>
 ## 6. 赋值的右边
@@ -82,7 +82,7 @@ l | ns = (l | inc) | (print ns) | ns | (index 0)       # 写 [2, 3]，给出 2�
 - **左边是全局变量**：右边是那个变量的类型的值参数的实参（《[函数定义](functions.md#value-params)》 第 2.1 节），所有全局变量都一样（全局变量不存函数值，第 1 节）：一项，读到 `|`、`)` 或项尾为止（`keep = (else 0 (index 0)) * 2 | inc` 是 `(keep = ...) | inc`），可以是运算符表达式、括号里的管线（`keep = (inc | (else 0 (index 0)))`）、调用、变量、字面量。单独写的没写类型的参数是值参数，类型由这个变量的类型定（`(def (put u) s = u)` 在 `s` 存 `text` 时是 `(put u:text)`）。给出的值要是变量的类型（合不上时至多经一个 `@convert`，《[求值](evaluation.md#convert)》 第 3.3 节），接不上时报错，写出两边：`keep = (l | inc)` 报 `keep holds num, so it cannot be bound to [num]: (l | inc) gives [num]`，`keep = o`（`o` 是 `num?`）报 `keep holds num, so it cannot be bound to num?: o gives num?; write (else D o)`，`s = 8` 报 `s holds text, so it cannot be bound to num: 8 gives num`。
 - **左边是局部变量**：右边是**一个步骤**，同写在 `... |` 后面的一步，读到 `|` 或 `)` 为止：`t = inc | (union id)` 是 `(t = inc) | (union id)`；含 `|` 的管线要加括号，`ns = (l | inc)`。运算符表达式、字面量、元组、单独一个名字都是这样的一步：`n = (index 0)`、`m = inc + 1`、`s2 = ((index 0) | show)`、`t = u`（把 `u` 的值绑定到 `t`）。变量的类型就是这一步给出的值的类型（单独写的函数在列表上经接点逐个取，《[求值](evaluation.md#junctions)》 第 3 节：`ns = inc` 在列表上是 `[num]`）。右边单独一个不是变量、函数或定义的名字是局部变量（读写检查判断它绑定过没有）。
 - 右边单独一个没注解的参数两种都说得通时由左边定：`r` 在 `keep = r` 里是值参数（类型是 `keep` 的类型 `num`），在 `t = r` 里是这一步的函数（《[函数定义](functions.md#params)》 第 2 节）。
-- 右边像表达式却读不下去时报右边的错（`t = u + 1`，`u` 不是任何名字：`unknown name u in an expression`）。管线里全局变量写错了名字（`kep = 3`）会成为一个新的局部变量，由警告提示（`variable kep is bound and never read`、`variable kep is a new local variable; did you mean keep?`）；顶层写错的是一个新定义的变量（`kep is defined and never read; did you mean keep?`）。
+- 右边像表达式却读不下去时报右边的错（`t = u + 1`，`u` 不是任何名字：`unknown name u`）。管线里全局变量写错了名字（`kep = 3`）会成为一个新的局部变量，由警告提示（`variable kep is bound and never read`、`variable kep is a new local variable; did you mean keep?`）；顶层写错的是一个新定义的变量（`kep is defined and never read; did you mean keep?`）。
 
 <a id="top-level-definitions"></a>
 ## 7. 顶层定义全局变量

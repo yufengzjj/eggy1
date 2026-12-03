@@ -50,7 +50,7 @@ xs = (list.concat (list.one 3) (list.one 5))  # [3, 5]
 <a id="value-params"></a>
 ### 2.1 值参数
 
-- **写法**：实参是一项，读法同赋值的右边（《[变量与作用域](variables.md#assignment-rhs)》 第 6 节）：数、字符串、名字（变量、值参数、全局变量、没有参数的函数如 `inf`、`empty`）、元组 `(a, b)`、括号里的调用、管线或表达式；运算符表达式是一项（`(f sq / 2)` 即 `(f (sq / 2))`）。单独写的函数名照《[求值](evaluation.md#bare-names)》 第 4 节：只差最后一个参数时由上一步的输出填入、求值（`(hold grow)` 的 `r` 是上一步的输出经过 `grow` 的结果）。不是变量、函数或定义的名字读成局部变量，由读写检查判断。赋值不是一个值（`(index n = 3 xs)` 报 `an assignment is a step; compare with ==`）。
+- **写法**：实参是一项，读法同赋值的右边（《[变量与作用域](variables.md#assignment-rhs)》 第 6 节）：数、字符串、名字（变量、值参数、全局变量、没有参数的函数如 `inf`、`empty`）、元组 `(a, b)`、括号里的调用、管线或表达式；运算符表达式是一项（`(f sq / 2)` 即 `(f (sq / 2))`）。单独写的函数名照《[求值](evaluation.md#bare-names)》 第 4 节：只差最后一个参数时由上一步的输出填入、求值（`(hold grow)` 的 `r` 是上一步的输出经过 `grow` 的结果）。不是变量、函数或定义的名字照第 3 节：这一项里有赋值绑定它时是局部变量，否则是未知的名字。赋值不是一个值（`(index n = 3 xs)` 报 `an assignment is a step; compare with ==`）。
 - **求值**：在调用处、函数体运行之前求一次，按写出的顺序从左到右；里面没写最后一个参数的调用由这一步的上一步的输出填入（《[求值](evaluation.md#missing-args)》 第 1 节）。调用经 `map` 之类的接点对每个元素调用时，每个元素是一次调用，参数各求一次，读的是那个元素。实参是一个作用域，同赋值的右边：全局变量在里面的绑定到实参结束为止（局部变量照常属于所在的运行，《[变量与作用域](variables.md#locals)》 第 5 节）。
 - **转换**：写出的实参不经接点，值原样交给参数，类型合不上时至多经一个 `@convert`（《[求值](evaluation.md#convert)》 第 3.3 节；`one` 把一个值作成只含它的列表）；不逐个元素调用，给列表要元素的地方报错。类型接不上时报错写出两边：`(def (f r:[text]) r)` 之后 `(f 3)` 报 `f takes r:[text]; here it gets a num: (f r:[text]) [text]`。
 - **函数体里**：值参数是一个只读的值，读法同值变量（《[变量与作用域](variables.md#locals)》 第 5 节）：`(sq t)`、`n + 1`、单独写 `r` 给出它的值；交给函数时同写出的实参。被调用的函数看不到它，它不能被赋值。文本不能拼成变量名：要哪个变量就把它的值作参数传。
@@ -97,7 +97,7 @@ xs = (list.concat (list.one 3) (list.one 5))  # [3, 5]
 
 - 少写最后一个参数和写全的调用见《[求值](evaluation.md#missing-args)》 第 1 节。写出的最后一个参数和别的值参数一样是一项（2.1：变量名、参数、常量、数、字符串、元组，或括号里的一步，`(f x (sq | grow))`：以值开头时是那个值经过各步，否则是上一步的输出经过各步；`x` 读的仍是上一步的输出，所以和 `sq | grow | (f x)` 只在 `x` 不读它时相同：`(def (f x:num g:[num]) g | (add x))` 之后 `xs | (f head (sq | grow))` 给出 `[12, 28, 12, 28]`）：`a | (twice grow t) | sq`、`u = (twice grow t)`。
 - 内置函数也可以写出最后一个参数，任何类型都一样：`(index 0 xs)`、`(distinct xs)`、`(filter (id > 3) xs)`、`(assert 1 "a")`、`(id 1)`（写出的最后一个参数不经接点，列表写给 `msg:text` 的 `(assert 1 xs)` 报 `xs holds [num], not a text`）；只在写满了参数、后面又是一项时才这样读（`(if c a u)` 的 `u` 是参数 `b`）。`(index 0 xs)` 给出 `X?`，那组接点不给 `X?` 写接点：要它带的值写 `(else D X)` 或 `case`。
-- 写了参数的函数后面跟一个不是变量、函数或定义的名字时，也读成局部变量（在外层绑定的、或写错的），由读写检查判断（`(f x u)` 前面没有绑定 `u` 时报 `reads variable u where it may be unbound: ...`，不报参数个数）；没有参数的函数后面跟这样的名字仍按个数报错（`(clock x)` 报 `clock takes 0 arguments: (clock) num`）。
+- 一个名字在它写的地方不是变量、参数、函数或定义时，只在这一项（`def` 的函数体，或顶层的一项）里有赋值绑定它（写在它前面或后面、分支里都算）时是局部变量，由读写检查判断（`(f x u) | u = 3` 报 `reads variable u where it may be unbound: ...`）；否则是未知的名字，写在哪个位置都一样（步骤、调用的参数、赋值的右边）：`(size nope)`、`(f x nope)` 报 `unknown name nope`，和已知的名字只差一两个字母时加上 `; did you mean ...?`，运算符的操作数里写 `unknown name nope`。没有参数的函数后面多写的名字按个数报错（`(clock x)` 报 `clock takes 0 arguments: (clock) num`）。
 - 一步的参数里少写了最后一个参数的调用由上一步的输出填入（《[求值](evaluation.md#missing-args)》 第 1、5 节）；`def` 的函数体开头没有上一步的输出（第 1 节）。
 
 **函数参数是闭包**：传进去的函数带着它写下时所在的运行，即调用处的局部变量和参数。它在被调用的函数里每用一次就运行一次，但：
