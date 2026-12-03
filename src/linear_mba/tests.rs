@@ -1,12 +1,12 @@
 use super::*;
 use crate::eval::{NumType, eval, parse};
 use std::collections::HashMap;
-use crate::lang::RepRef;
+use pipe_lang::RepRef;
 
 /// `f` in a run of the default passes, given the functions `rewrite` and `simba_steps` of
 /// `mba.pipe` as a pass is given them.
 fn with_defaults<R>(f: impl FnOnce(&Sub, &Sub) -> R) -> R {
-    crate::passes::in_default_run(|| crate::builtin_passes::with_fns(&["rewrite", "simba_steps"], |s| f(&s[0], &s[1])))
+    crate::builtin_passes::with_fns(["rewrite", "simba_steps"], |s| f(&s[0], &s[1]))
 }
 
 fn full_eval(t: &T, w: &Ctx, env: &HashMap<String, u64>) -> u64 {
@@ -340,7 +340,7 @@ fn memoized_rewrites_do_not_depend_on_earlier_settings() {
                     (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key()))
                 });
                 crate::passes::with_vars(&[("use_clustered", 0), ("use_wide_blocks", 0)], || (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key())));
-                let budget = crate::lang::Rep::into_value(crate::counter::Counter::new(2));
+                let budget = pipe_lang::Rep::into_value(crate::counter::Counter::new(2));
                 crate::passes::with_value("rewrites", budget, || rw.term(&t, &shared));
                 let again = (rw.term(&t, &shared), relate(&t, &shared, &lim, rw, &current_key()));
                 let fresh = Ctx::new(w);
@@ -486,11 +486,11 @@ fn bool_expr_matches_table() {
 /// The main candidate of the pre-pass of the default passes on the egglog term `egg` in `u8`.
 fn prepass_u8(egg: &str) -> String {
     crate::install();
-    let egg = crate::lang::quoted(egg);
+    let egg = pipe_lang::quoted(egg);
     let head = "(import \"mba\")\nmba.num_type = \"u8\"\n";
     let code = format!("{head}(parse num_type {egg}) | (prepass prepass_steps)");
-    match crate::lang::run(&code, &crate::lang::Options::default()).map(|o| o.value) {
-        Ok(Some(crate::lang::Value::Seq(g))) => crate::cand::Cand::from_ref(&g[0]).term().to_string(),
+    match pipe_lang::run(&code, &pipe_lang::Options::default()).map(|o| o.value) {
+        Ok(Some(pipe_lang::Value::Seq(g))) => crate::cand::Cand::from_ref(&g[0]).term().to_string(),
         r => panic!("{code}: {}", r.err().map(|e| e.to_string()).unwrap_or_default()),
     }
 }

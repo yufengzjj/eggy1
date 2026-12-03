@@ -1,0 +1,37 @@
+//! What evaluation reads of the syntax tree: arguments kept between calls, functions that read
+//! their run.
+
+use super::syntax::probe;
+use crate::ast::{Fun, Pipe};
+
+#[test]
+fn pure_arguments() {
+    let arg = |s: &str| {
+        let (c, p) = probe("lim = 3", "num", &format!("(put 1 {s} new_table)")).unwrap_or_else(|e| panic!("{s}: {e}"));
+        let Pipe::App(_, args) = p else { panic!("{p:?}") };
+        (c, args[1].clone())
+    };
+    for (s, pure) in [("lim", true), ("(count (put lim (4 + clock) new_table))", false), ("(count (put lim (lim - 1) new_table))", true)] {
+        let (c, a) = arg(s);
+        assert_eq!(crate::check::pure(&a, &c.defs), pure, "{s}");
+    }
+    let (c, lim) = arg("lim");
+    assert!(crate::check::reusable(&lim, &c.defs));
+}
+
+#[test]
+fn an_inline_call_reads_the_names_it_binds_as_its_own() {
+    let on_first = "(def @inline (on_first d f g:[num]) g | (index 0) | (case some f none d))";
+    let (_, p) = probe(on_first, "[num]", "r = distinct | (union (on_first empty list.one) (on_first r list.one))").unwrap();
+    let mut args = Vec::new();
+    crate::defs::any(&p, false, &mut |q| {
+        if let Pipe::App(Fun::Builtin(b), a) = q
+            && b.name == "union"
+        {
+            args = a.to_vec();
+        }
+        false
+    });
+    let closed: Vec<bool> = args.iter().map(crate::fun::closed).collect();
+    assert_eq!(closed, [true, false], "the second reads r, a variable of the run");
+}

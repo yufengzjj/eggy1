@@ -1,0 +1,6 @@
+# A program file run by `pipe`.
+(import "mba")
+mba.num_type = "u32"
+(print "start")
+t = (parse num_type "(a ^ b) + 2*(a & b)")
+t | simplify

@@ -1,0 +1,8 @@
+# Command lines of `pipe` with mba installed (the arguments only), one per line, run from the
+# crate root. Snapshots are in tests/pipe/out/ (NNN-slug.txt, NNN the case's place in this file);
+# UPDATE_GOLDEN=1 cargo test --test pipe rewrites them.
+
+[full]
+# Running a program file.
+tests/pipe/fixtures/run.pipe
+tests/pipe/fixtures/modname.pipe

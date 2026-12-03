@@ -1,0 +1,7 @@
+==== command
+pipe -e
+==== exit
+2
+==== stdout
+==== stderr
+usage: pipe FILE.pipe | pipe -e SOURCE | pipe -

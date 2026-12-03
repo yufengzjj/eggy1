@@ -4,7 +4,7 @@
 //! parameter. The key, a hash of the fields made once, tells values apart and keys the memos of
 //! the passes that read them.
 
-use crate::lang::{Foreign, Library, NativeFn, Rep, Value};
+use pipe_lang::{Foreign, Library, NativeFn, Rep, Value};
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 
@@ -129,7 +129,7 @@ macro_rules! lims {
                         }
                     })
                 }
-                l.foreign::<$ty>(crate::rust_path!($ty));
+                l.foreign::<$ty>(pipe_lang::rust_path!($ty));
                 l.native(concat!("mba.new_", $name), constructor(make));
             })*
         }
@@ -277,12 +277,13 @@ lims! {
 /// items `spec`, for tests that call the passes directly.
 #[cfg(test)]
 pub(crate) fn of_spec<T: Foreign + Copy>(spec: &str) -> T {
+    crate::install();
     let (source, _) = crate::cli::passes::translate(spec).unwrap();
-    let mut prog = crate::lang::Program::new();
+    let mut prog = pipe_lang::Program::new();
     prog.read(&format!("(import \"mba\")\n{source}lims = mba.{}", T::NAME)).unwrap();
     let (p, _) = prog.finish().unwrap();
     let lims = p.global("program.lims").expect("the variable lims");
-    let got = crate::lang::execute_then(&p, &crate::lang::Options::default(), || lims.value());
+    let got = pipe_lang::execute_then(&p, &pipe_lang::Options::default(), || lims.value());
     T::from_value(&got.unwrap().1)
 }
 

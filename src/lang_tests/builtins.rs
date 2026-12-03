@@ -1,147 +1,44 @@
-use crate::lang::Library;
-use crate::lang::builtins::*;
-use crate::native;
-use crate::lang::types::Ty;
-use crate::linear_mba;
+use pipe_lang::{Builtin, Library, native};
 
-#[test]
-fn declarations() {
-    crate::lang_tests::mba_names();
-    let s = get("if").unwrap();
-    assert_eq!(s.to_string(), "(if c:a->num p:a->b q:a->b x:a) b");
-    assert_eq!(get("same").unwrap().decl(), "(extern @pure (same r:a? x:a?) num where a: eq)");
-    assert_eq!(get("first").unwrap().decl(), "(extern (first p:[a]->[a]... l:[a]) [a] where a: eq)");
-    assert_eq!(get("union").unwrap().decl(), "(extern @pure (union p:[a]->[b]... l:[a]) [b])");
-    assert_eq!(s.arity(), "4 arguments; | gives the last");
-    assert_eq!(get("best").unwrap().arity(), "3 or more arguments; | gives the last");
-    assert_eq!(get("retry").unwrap().arity(), "4 arguments; | gives the last");
-    assert_eq!(get("id").unwrap().arity(), "1 argument; | gives the last");
-    assert_eq!(get("print").unwrap().arity(), "1 or more arguments");
-    assert_eq!(get("label").unwrap().decl(), "(extern (label trace:num r:[term] g:[term]) [term])");
-    assert_eq!(get("relate").unwrap().decl(), "(extern (relate lim:relate_lims k:(num, num, num, num, num) sub:[term]->[term] t:term) term)");
-    assert_eq!(get("print").unwrap().to_string(), "(print x:a...) where a: show");
-    assert_eq!(get("print").unwrap().each(), Some(0));
-    assert_eq!(get("union").unwrap().each(), None);
-    assert!(get("assert").unwrap().gives_nothing());
-    assert!(get("load").is_none() && get("main").is_none());
-    assert_eq!(get("&&").unwrap().decl(), "(extern @pure (&& a:num b:a->num...) num)");
-    assert!(get("!").unwrap().is_op());
-    assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.name.as_str()).collect::<Vec<_>>(), ["!", "&&", "||"]);
-    assert_eq!(get("num.==").unwrap().to_string(), "(== x:a y:a) num where a: eq");
-    assert_eq!(get("simba").unwrap().to_string(), "(simba p:[term]->[term] t:term) term?");
-    assert_eq!(get("prepass").unwrap().to_string(), "(prepass p:[term]->[term] t:term) [term]");
-    assert!(get("egglog").unwrap().required());
-    assert!(all().iter().all(|s| !s.doc.is_empty()));
-    let ok = "# The input.\n(extern (x g:[term]) [term])\n\n# Two lines\n# The second describes it.\n(extern (y n:text\n  t:term) term?)";
-    let sigs = parse(ok, "").unwrap();
-    assert_eq!(sigs[1].doc, "The second describes it.");
-    assert_eq!(sigs[1].decl(), "(extern (y n:text t:term) term?)");
-    let pure = parse("# Pure.\n(extern @pure (z l:[a]) [a] where a: eq)", "").unwrap();
-    assert_eq!(pure[0].decl(), "(extern @pure (z l:[a]) [a] where a: eq)");
-    let tuples = parse("# A tuple.\n(extern (z lims:(num, (num, [term]->[term])) g:[term]) ([term], num))", "").unwrap();
-    assert_eq!(tuples[0].decl(), "(extern (z lims:(num, (num, [term]->[term])) g:[term]) ([term], num))");
-    for (bad, msg) in [
-        ("(extern (x g:[term]) [term])", "no description"),
-        ("# a\n(extern (x g:[term]) [term])\n# b\n(extern (x g:[term]) [term])", "declared twice"),
-        ("# a\n(extern (x p:[term]->[term]) [term])", "the last parameter p:[term]->[term] is a value"),
-        ("# a\n(extern (x n:num... g:[term]) [term])", "only function parameters take ..."),
-        ("# a\n(extern (x g:[term]) [term] where a: eq)", "unknown type a in where"),
-        ("# a\n(extern (x n:int g:[term]) [term])", "unknown type int"),
-        ("# a\n(extern @kept (x g:[term]) [term])", "unknown attribute @kept; known: @pure"),
-        ("# a\n(extern @uncounted (x g:[term]) [term])", "unknown attribute @uncounted"),
-        ("# a\n(extern @switch (x g:[term]) [term])", "unknown attribute @switch"),
-        ("# a\n(extern (x g:[term]) [term]", "unclosed"),
-        ("# a
-(extern @timed (+ a:num b:num) num)", "unknown attribute @timed; known: @pure"),
-        ("# a\n(extern @pipe (x g:[term]) [term])", "unknown attribute"),
-        ("# a\n(extern (x f:term->num))", "a function without a result takes values and a last x:a..."),
-        ("# a
-(extern (+ a:num b:num...) num)", "an operator takes"),
-        ("# a
-(extern (+ a:[term]->num... b:num) num)", "an operator takes"),
-    ] {
-        let e = parse(bad, "").unwrap_err();
-        assert!(e.contains(msg), "{bad}: {e}");
-    }
+/// The built-in `module.name`.
+fn builtin(full: &str) -> &'static Builtin {
+    crate::install();
+    let (module, name) = full.split_once('.').unwrap();
+    pipe_lang::installed().builtins().iter().find(|b| b.module == module && b.name == name).unwrap_or_else(|| panic!("no {full}"))
 }
 
 #[test]
-fn condition_signatures() {
-    crate::lang_tests::mba_names();
-    let ty = |f: &str| get(f).unwrap().params[0].ty.clone();
-    for f in ["filter", "any", "all", "if"] {
-        assert_eq!(ty(f), Ty::func(Ty::Var(0), Ty::num()), "{f}");
-    }
-    assert_eq!(ty("retry"), Ty::parse("[term]->num").unwrap());
-    assert_eq!(ty("best"), Ty::num());
-    assert_eq!(get("filter").unwrap().arity(), "2 arguments; | gives the last");
-    let sigs = parse("# a\n(extern (x c:term->num p:[term]->[term]... g:[term]) [term])", "").unwrap();
-    assert_eq!(sigs[0].to_string(), "(x c:term->num p:[term]->[term]... g:[term]) [term]");
-    assert_eq!(parse("# a\n(extern (x c:term->num... g:[term]) [term])", "").unwrap()[0].to_string(), "(x c:term->num... g:[term]) [term]");
-    assert_eq!(parse("# a\n(extern (x f:term->term g:[term]) [term])", "").unwrap()[0].to_string(), "(x f:term->term g:[term]) [term]");
-    assert!(!Ty::parse("term->term").unwrap().fits(&Ty::parse("[term]->[term]").unwrap()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("[term]->num").unwrap()) && !Ty::parse("[term]->[term]").unwrap().fits(&Ty::parse("term->term").unwrap()));
-    for (bad, msg) in [
-        ("# a\n(extern (x g:[term]) any)", "unknown type any"),
-        ("# a\n(extern @eq (x g:[a]) [a])", "unknown attribute @eq; known: @pure"),
-        ("# a\n(extern (x g:[a]) [a] where a: eqq)", "unknown trait eqq"),
-        ("# a\n(extern (x y:a... n:num))", "a function without a result takes values and a last x:a... of a type of its own"),
+fn declarations() {
+    for (full, sig) in [
+        ("mba.best", "(mba.best k:num p:[term]->[term]... g:[term]) [term]"),
+        ("mba.retry", "(mba.retry c:[term]->num a:[term]->[term] b:[term]->[term] g:[term]) [term]"),
+        ("mba.label", "(mba.label trace:num r:[term] g:[term]) [term]"),
+        ("mba.relate", "(mba.relate lim:relate_lims k:(num, num, num, num, num) sub:[term]->[term] t:term) term"),
+        ("mba.simba", "(mba.simba p:[term]->[term] t:term) term?"),
+        ("mba.prepass", "(mba.prepass p:[term]->[term] t:term) [term]"),
     ] {
-        let e = parse(bad, "").unwrap_err();
-        assert!(e.contains(msg), "{bad}: {e}");
+        assert_eq!(builtin(full).sig.to_string(), sig);
     }
+    assert!(!builtin("mba.egglog").sig.params.is_empty(), "a call of egglog writes its arguments");
 }
 
 #[test]
 fn every_pass_over_one_term_takes_a_term() {
-    crate::lang_tests::mba_names();
-    let alternative = |n: &str| linear_mba::ALTERNATIVES.iter().any(|(a, _)| *a == n);
-    for (n, _) in linear_mba::TERM_PASSES {
-        let s = &builtin(&format!("mba.{n}")).unwrap().sig;
-        assert!(s.last.as_ref().is_some_and(|i| i.ty == Ty::parse("term").unwrap()), "{}: a pass over one term takes a term", s.decl());
-        assert_eq!(s.result, Ty::parse(if alternative(n) { "term?" } else { "term" }).unwrap(), "{}: an alternative gives term?, any other pass term", s.decl());
+    let alternative = |n: &str| crate::linear_mba::ALTERNATIVES.iter().any(|(a, _)| *a == n);
+    for (n, _) in crate::linear_mba::TERM_PASSES {
+        let s = builtin(&format!("mba.{n}")).sig;
+        assert!(s.last.as_ref().is_some_and(|i| i.ty.to_string() == "term"), "{s}: a pass over one term takes a term");
+        assert_eq!(s.result.to_string(), if alternative(n) { "term?" } else { "term" }, "{s}: an alternative gives term?, any other pass term");
     }
-}
-
-/// The libraries the unit tests install.
-fn installed() -> Vec<Library> {
-    vec![crate::builtin_passes::library(), super::table::library()]
 }
 
 #[test]
 fn the_installed_libraries_pass_the_checks_and_install_once() {
     crate::install();
-    crate::lang::check(&installed()).unwrap();
-    crate::lang::install(installed()).unwrap();
-    let e = crate::lang::install(Vec::new()).unwrap_err().to_string();
-    assert_eq!(e, "the libraries std mba table are installed; std cannot be installed too");
-}
-
-/// The library `t` of the source `text` of module `t1`, given to `f`.
-fn lib(text: &'static str, f: impl FnOnce(&mut Library)) -> Library {
-    let mut l = Library::new("t");
-    l.source("t1", text, "a test");
-    f(&mut l);
-    l
-}
-
-/// What `check` reports on `libs`.
-fn error(libs: &[Library]) -> String {
-    crate::install();
-    crate::lang::check(libs).unwrap_err().to_string()
-}
-
-const F: &str = "# f.\n(extern @pure (f x:num) num)";
-
-fn word(x: u64) -> u64 {
-    x
-}
-
-fn text_of(x: &str) -> u64 {
-    x.len() as u64
-}
-
-fn word_text(x: u64) -> String {
-    x.to_string()
+    pipe_lang::check(&[crate::builtin_passes::library()]).unwrap();
+    pipe_lang::install(vec![crate::builtin_passes::library()]).unwrap();
+    let e = pipe_lang::install(Vec::new()).unwrap_err().to_string();
+    assert_eq!(e, "the libraries std mba are installed; std cannot be installed too");
 }
 
 fn counted(c: &crate::counter::Counter) -> u64 {
@@ -149,137 +46,13 @@ fn counted(c: &crate::counter::Counter) -> u64 {
 }
 
 #[test]
-fn install_reports_an_extern_without_code() {
-    assert_eq!(error(&[lib(F, |_| {})]), "library t: extern t1.f has no code: register it");
-    let method = "# a method\n(impl (show num) (extern @pure (show x:num) text))";
-    let e = error(&[lib(method, |_| {})]);
-    assert_eq!(e, "library t: extern t1.(show num).show has no code: register it");
-}
-
-#[test]
-fn install_reports_code_without_an_extern() {
-    let e = error(&[lib(F, |l| {
-        l.func("t1.f", native!(word)).func("t1.g", native!(word));
-    })]);
-    let no = "its sources declare no extern t1.g";
-    assert_eq!(e, format!("library t: the code of t1.g is registered, and {no}"));
-    let e = error(&[lib(F, |l| {
-        l.func("f", native!(word));
-    })]);
-    assert_eq!(e, "library t: the code of f is registered, and its sources declare no extern f");
-}
-
-#[test]
-fn install_reports_a_name_given_twice() {
-    let e = error(&[lib(F, |l| {
-        l.func("t1.f", native!(word)).func("t1.f", native!(word));
-    })]);
-    assert_eq!(e, "library t: the code of t1.f is registered twice");
-    let e = error(&[lib("# f.\n(extern (f x:num) num)\n# f.\n(extern (f y:num) num)", |l| {
-        l.func("t1.f", native!(word));
-    })]);
-    assert_eq!(e, "library t: t1.f is declared twice");
-    let two = [lib(F, |l| {
-        l.func("t1.f", native!(word));
-    }), lib(F, |l| {
-        l.func("t1.f", native!(word));
-    })];
-    assert_eq!(error(&two), "library t: module t1 has two sources");
-}
-
-#[test]
-fn install_reports_an_operator_of_the_wrong_shape() {
-    let e = error(&[lib("# not.\n(extern @pure (! a:num) num)", |l| {
-        l.func("t1.!", native!(word));
-    })]);
-    assert_eq!(e, "(extern @pure (t1.! a:num) num): no code that fits its declaration");
-}
-
-#[test]
 fn install_reports_carriers_and_rust_types_that_do_not_fit() {
-    let e = error(&[lib(F, |l| {
-        l.func("t1.f", native!(text_of));
-    })]);
-    assert!(e.ends_with("text_of (fn(&str) -> u64) takes a text as parameter 1"), "{e}");
-    let e = error(&[lib(F, |l| {
-        l.func("t1.f", native!(word_text));
-    })]);
-    assert!(e.ends_with("gives a text"), "{e}");
-    let e = error(&[lib("# f.\n(extern (f t:term) num)", |l| {
-        l.func("t1.f", native!(counted));
-    })]);
+    crate::install();
+    let mut l = Library::new("t");
+    l.source("t1", "# f.\n(extern (f t:term) num)", "a test");
+    l.func("t1.f", native!(counted));
+    let e = pipe_lang::check(&[l]).unwrap_err().to_string();
     let path = "eggy1::lang_tests::builtins::counted";
     assert!(e.starts_with(&format!("(extern (t1.f t:term) num): {path} (")), "{e}");
     assert!(e.ends_with(") takes a counter as parameter 1"), "{e}");
-}
-
-#[test]
-fn install_reports_foreign_types_without_their_rust_types() {
-    let thing = "# A thing.\n(foreign thing obj)";
-    let e = error(&[lib(thing, |_| {})]);
-    let none = "has no Rust type: register it (Library::foreign)";
-    assert_eq!(e, format!("library t: the foreign type thing {none}"));
-    let e = error(&[lib("# A table.\n(foreign table word)", |l| {
-        l.foreign::<super::table::Table>("Table");
-    })]);
-    let rust = "its Rust type Table is carried as obj";
-    assert_eq!(e, format!("library t: the foreign type table is carried as word; {rust}"));
-    let e = error(&[lib(thing, |l| {
-        l.foreign::<super::table::Table>("Table");
-    })]);
-    let what = "the foreign type table, which its sources do not declare";
-    assert_eq!(e, format!("library t: Table (table) is registered for {what}"));
-}
-
-#[test]
-fn install_reports_a_module_opened_by_another_library() {
-    let e = error(&[lib(F, |l| {
-        l.func("t1.f", native!(word)).opens("term");
-    })]);
-    assert_eq!(e, "library t opens module term, which is none of its sources");
-}
-
-/// Whether a call of `s` without its last parameter written takes the terms these tests give it.
-pub(super) fn takes_terms(s: &crate::lang::types::Sig) -> bool {
-    let term = |t: &Ty| !matches!(t, Ty::Foreign(..)) || t.is_num() || t.is_text() || *t == Ty::parse("term").unwrap();
-    s.params.iter().all(|p| term(&p.ty)) && s.last.as_ref().is_none_or(|l| !(l.ty.is_num() || l.ty.is_text()) && term(&l.ty))
-}
-
-#[test]
-fn foreign_declarations_and_literals() {
-    crate::install();
-    use crate::lang::types::{Spelling, foreign_type, foreign_types};
-    let read = |item: &str, before: &[crate::lang::types::ForeignType]| foreign_type(item, "m", Some("d".into()), before);
-    assert_eq!(read("(foreign @integers int word)", &[]).unwrap().decl(), "(foreign @integers int word)");
-    assert_eq!(read("(foreign @strings name str)", &[]).unwrap().spelling, Some(Spelling::Strings));
-    assert_eq!(read("(foreign count word)", foreign_types()).unwrap().spelling, None);
-    for (item, msg) in [
-        ("(foreign @integers int word)", "@integers is declared on num and on int: one type has it"),
-        ("(foreign @strings name str)", "@strings is declared on text and on name: one type has it"),
-        ("(foreign @brackets (vec a) seq)", "@brackets is declared on array and on vec: one type has it"),
-    ] {
-        assert_eq!(read(item, foreign_types()).unwrap_err(), msg);
-    }
-    for (item, msg) in [
-        ("(foreign @integers int str)", "int: @integers needs the carrier word; found str"),
-        ("(foreign @strings name obj)", "name: @strings needs the carrier str; found obj"),
-        ("(foreign @integers @strings n word)", "n: a type has one spelling; found @integers and @strings"),
-        ("(foreign @brackets @integers (w a) seq)", "w: a type has one spelling; found @brackets and @integers"),
-        ("(foreign @brackets (w a) obj)", "w: @brackets needs the carrier seq; found obj"),
-        ("(foreign @brackets (w a b) seq)", "w: seq carries the values of the one parameter of a type, as in (array a)"),
-        ("(foreign @integers (w a) word)", "w: @integers is on a type without parameters"),
-        ("(foreign @floats f word)", "f: unknown attribute @floats; known: @integers @strings @brackets"),
-        ("(foreign w seq)", "w: seq carries the values of the one parameter of a type, as in (array a)"),
-        ("(foreign w words)", "w: unknown carrier words; carriers: word str seq obj"),
-    ] {
-        assert_eq!(read(item, &[]).unwrap_err(), msg);
-    }
-    assert_eq!((Spelling::Integers.ty(), Spelling::Strings.ty(), Spelling::Brackets.ty()), (Some(Ty::num_ref()), Some(Ty::text_ref()), None));
-    assert_eq!(read("(foreign @brackets (vec a) seq)", &[]).unwrap().decl(), "(foreign @brackets (vec a) seq)");
-    assert_eq!(read("(foreign (set a) seq)", foreign_types()).unwrap().spelling, None);
-    assert_eq!((Ty::parse("[num]").unwrap(), Ty::parse("[num]").unwrap().to_string()), (Ty::parse("(array num)").unwrap(), "[num]".to_string()));
-    assert_eq!(get("inf").unwrap().decl(), "(extern @pure (inf) num)");
-    assert_eq!(constant(builtin("num.inf").unwrap()), Some(crate::lang::ast::Lit::Word(u64::MAX)));
-    assert_eq!(constant(builtin("time.clock").unwrap()), None, "clock is not @pure");
-    assert_eq!(constant(builtin("list.empty").unwrap()), None, "[a] is no literal type");
 }

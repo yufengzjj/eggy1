@@ -106,14 +106,6 @@
 # Spaces around = make an item the source form, which gives no warning.
 --passes "mba.keep = 3 extra=1" -n u32 "x + 0"
 
-# Running a program file.
-run tests/golden/fixtures/run.pipe
-run tests/golden/fixtures/modname.pipe
-run tests/golden/fixtures/no-such.pipe
-run -e "21 * 2"
-run -e "1 +"
-run
-
 [status]
 --passes time_limit=0 -n u32 "(x ^ y) + 2*(x & y)"
 --passes time_limit=60000 -n u32 "(x ^ y) + 2*(x & y)"

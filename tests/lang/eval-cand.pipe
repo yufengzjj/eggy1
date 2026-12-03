@@ -1,0 +1,22 @@
+# cand gives the pass a bit_split_budget of cand_bit_splits.
+(import "mba")
+(parse "u32" "x - y") | (all_of | (cand pre_unified "unified" ((print (left bit_split_budget)) | rewrite)))
+
+# expect stderr: 8
+# expect value: [(Sub (Var "x") (Var "y"))]
+
+# ---
+# The budget ends with cand.
+(import "mba")
+(parse "u32" "x - y") | (all_of | (cand pre_unified "unified" (print bit_split_budget)) | (print bit_split_budget))
+
+# expect stderr: counter(8)
+# expect stderr: counter(inf)
+# expect value: [(Sub (Var "x") (Var "y"))]
+
+# ---
+# A switch at 0 gives none and runs nothing.
+(import "mba")
+(parse "u32" "x - y") | (all_of | pre_unified = 0 | (cand pre_unified "unified" (print 1)))
+
+# expect value: []

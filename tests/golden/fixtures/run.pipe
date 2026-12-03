@@ -1,6 +1,0 @@
-# A program file run by `eggy1 run`.
-(import "mba")
-mba.num_type = "u32"
-(print "start")
-t = (parse num_type "(a ^ b) + 2*(a & b)")
-t | simplify

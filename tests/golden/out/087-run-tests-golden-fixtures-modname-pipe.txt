@@ -1,8 +1,0 @@
-==== command
-eggy1 run tests/golden/fixtures/modname.pipe
-==== exit
-0
-==== stdout
-x
-==== stderr
-f runs

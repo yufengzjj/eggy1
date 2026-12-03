@@ -910,7 +910,7 @@ mod tests {
     use crate::eval::{NumType, eval};
 
     fn with_defaults<R>(f: impl FnOnce(&Sub, &Sub) -> R) -> R {
-        crate::passes::in_default_run(|| crate::builtin_passes::with_fns(&["rewrite", "simba_steps"], |s| f(&s[0], &s[1])))
+        crate::builtin_passes::with_fns(["rewrite", "simba_steps"], |s| f(&s[0], &s[1]))
     }
 
     struct Rng(u64);

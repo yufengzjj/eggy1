@@ -2,7 +2,7 @@
 //! `file=PATH`, definitions), written as the program source they stand for, and the
 //! `--passes` form of a program read back.
 
-use crate::lang::{Compiled, Expr, Item, Program, code_part, is_name, quoted, top_assignment};
+use pipe_lang::{Compiled, Expr, Item, Program, code_part, is_name, quoted, top_assignment};
 use crate::passes::{DEFAULT, Passes};
 use crate::schedule::{RULESETS, STEPS, Step};
 use std::fmt;

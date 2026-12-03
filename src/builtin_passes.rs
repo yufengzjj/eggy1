@@ -6,9 +6,9 @@ use crate::counter::Counter;
 use crate::{linear_mba, minimal, stats};
 use crate::cand::{self, Cand, TermType, intern};
 use crate::eval::{Op, Term, parse, show, size};
-use crate::lang::{Builtin, Call, Error, Foreign, Fun, Global, Library, NativeFn, Start};
-use crate::lang::{Rep, RepRef, Ret, Sig, Value, clock_ns};
-use crate::native;
+use pipe_lang::{Builtin, Call, Error, Foreign, Fun, Global, Library, NativeFn, Start};
+use pipe_lang::{Rep, RepRef, Ret, Sig, Value, clock_ns};
+use pipe_lang::native;
 use crate::lims::{LowbitsLims, MinimalLims, RegionLims, TfuncLims};
 use crate::linear_mba::{Ctx, GIVEN, Key, TermPass};
 use std::cell::Cell;
@@ -248,7 +248,7 @@ static FAST: LazyLock<Vec<Option<(Fast, Layout)>>> = LazyLock::new(|| {
             None => linear_mba::POLISH.iter().find(|(n, _)| b.name.strip_prefix("polish_") == Some(n)).map(|(_, f)| Fast::Polish(*f)),
         }
     };
-    let all = crate::lang::installed().builtins();
+    let all = pipe_lang::installed().builtins();
     all.iter().map(|b| fast(b).map(|f| (f, Layout::of(b.sig)))).collect()
 });
 
@@ -311,7 +311,7 @@ fn past(secs: f64) -> bool {
     let Some(g) = TIME_LIMIT_AT.with(|t| t.get()) else { return false };
     let at = g.word();
     let end = clock_ns().saturating_add((secs * 1e9) as u64);
-    at != crate::lang::INF && end >= at.saturating_mul(1_000_000)
+    at != pipe_lang::INF && end >= at.saturating_mul(1_000_000)
 }
 
 /// `past`, the step then skipped (`skipped`).
@@ -518,7 +518,7 @@ impl<'f, 'a> Sub<'f, 'a> {
     pub(crate) fn new(fun: &'f Fun<'a>) -> Sub<'f, 'a> {
         // A pass over one term called by itself on each term is what mba's junctions `map` and
         // `keep_some` make of a call in a place that takes [term]->[term].
-        let each = |n: &crate::lang::NativeCall| {
+        let each = |n: &pipe_lang::NativeCall| {
             n.junction().is_some_and(|d| d.is("mba.map") || d.is("mba.keep_some"))
         };
         let fast = fun.native().filter(each).and_then(|n| FAST.get(n.builtin().id)?.as_ref());
@@ -694,13 +694,19 @@ impl<'f, 'a> Fns<'f, 'a> {
     }
 }
 
-/// `f` given the functions `mba.pipe` defines by `names`, as a pass is given them.
+/// `f` given the functions `mba.pipe` defines by `names`, as a pass is given them, in a run of
+/// the default passes.
 #[cfg(test)]
-pub(crate) fn with_fns<R>(names: &[&str], f: impl FnOnce(&[Sub]) -> R) -> R {
-    let passes = &crate::passes::DEFAULT.compiled;
-    let funs: Vec<Fun> = names.iter().map(|n| Fun::named(passes, &format!("mba.{n}"))).collect();
-    let subs: Vec<Sub> = funs.iter().map(Sub::new).collect();
-    f(&subs)
+pub(crate) fn with_fns<R>(names: [&str; 2], f: impl FnOnce(&[Sub; 2]) -> R) -> R {
+    let names = names.map(|n| format!("mba.{n}"));
+    with_fns_in(&crate::passes::DEFAULT, [&names[0], &names[1]], |funs| f(&[Sub::new(&funs[0]), Sub::new(&funs[1])]))
+}
+
+/// `f` given the functions `names` of the program `p`, in a run of it.
+#[cfg(test)]
+pub(crate) fn with_fns_in<R>(p: &pipe_lang::Compiled, names: [&str; 2], f: impl FnOnce(&[Fun; 2]) -> R) -> R {
+    let funs = names.map(|n| p.function(n).unwrap_or_else(|| panic!("a function {n}")));
+    crate::passes::after(p, || f(&funs))
 }
 
 /// The polish `args[0]` on each element, an element given back as the one of `set` it
@@ -856,7 +862,7 @@ fn egglog(
         }
     }
     let clock = std::time::Instant::now();
-    let e = crate::egglog_round(&crate::egg_program(ty), &roots, &crate::schedule::current_command(iter_limit, match_limit, ban_length))?;
+    let e = crate::egglog_round(&crate::egg_program(ty), &roots, &crate::schedule::current_command(iter_limit, match_limit, ban_length)).map_err(|e| Error::new(e.to_string()))?;
     LAST_ROUND.with(|r| r.set(clock.elapsed().as_secs_f64()));
     stats::add(&name, stats::since(clock));
     if trace {

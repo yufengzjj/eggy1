@@ -1,3 +1,6 @@
+//! Tests of the language with mba: what programs read, print and do, through the public
+//! interface of `pipe_lang`.
+
 mod builtins;
 mod defs;
 mod elab;
@@ -5,50 +8,57 @@ mod eval;
 mod passes;
 mod run;
 mod tuples;
-pub(crate) mod table;
 
-use crate::lang::Compiled;
-use crate::lang::ast::Pipe;
-use crate::lang::defs::Defs;
+use crate::passes::Passes;
 
-/// The names `mba.pipe` defines for the items after `(import "mba")`.
-pub(crate) static MBA_DEFS: std::sync::LazyLock<Defs> = std::sync::LazyLock::new(|| {
-    crate::install();
-    let mut prog = crate::lang::Program::new();
-    prog.read_registered("mba").unwrap_or_else(|e| panic!("src/{e}"));
-    prog.defs().clone()
-});
-
-/// Makes the names a program sees after `(import "mba")` those a lookup outside a parse sees
-/// on this thread, for the rest of a test.
-pub(crate) fn mba_names() {
-    let names = crate::passes::DEFAULT.globals.clone();
-    crate::lang::names::forget_all();
-    crate::lang::vars::PARSED.with(|p| {
-        p.borrow_mut().get_or_insert(names);
-    });
+/// The program of `(def (probe probe_in:IN) probe_in | s)` after `(import "mba")`.
+fn probe_on(input: &str, s: &str) -> Result<Passes, String> {
+    Passes::parse(&format!("(def (probe probe_in:{input}) probe_in |\n{s}\n)"))
 }
 
-/// The bodies of the functions `mba.pipe` defines without parameters, by the names of their
-/// `--passes` items (`cli::passes::PIPELINES`).
-impl Compiled {
-    fn named(&self, item: &str) -> Pipe {
-        let (_, def) = crate::cli::passes::PIPELINES.iter().find(|(n, _)| *n == item).unwrap();
-        self.body(def).unwrap_or_else(|| panic!("no {def}")).clone()
-    }
-    pub(crate) fn pipeline(&self) -> Pipe {
-        self.named("pipeline")
-    }
-    pub(crate) fn prepass(&self) -> Pipe {
-        self.named("prepass")
-    }
-    pub(crate) fn polish(&self) -> Pipe {
-        self.named("polish")
-    }
-    pub(crate) fn rewrite(&self) -> Pipe {
-        self.named("rewrite")
-    }
-    pub(crate) fn simba(&self) -> Pipe {
-        self.named("simba")
-    }
+/// The pipeline `s` on `input`, read with the names `mba.pipe` defines and written back; the
+/// text read again gives the same program.
+fn written_on(input: &str, s: &str) -> Result<String, String> {
+    let p = probe_on(input, s)?;
+    let text = p.def_body("program.probe").expect("the def probe").text();
+    let again = probe_on(input, &text).unwrap_or_else(|e| panic!("{s} written {text}: {e}"));
+    assert_eq!(again.def_body("program.probe").unwrap().text(), text, "{s}");
+    assert!(again == p || text != s, "{s}: written as read, it reads back to the same program");
+    Ok(text)
+}
+
+/// `written_on` a term.
+fn written(s: &str) -> Result<String, String> {
+    written_on("term", s)
+}
+
+/// `written_on` a list of terms.
+fn written_list(s: &str) -> Result<String, String> {
+    written_on("[term]", s)
+}
+
+/// Asserts that `a` and `b`, pipelines on a term, are read alike: written back the same.
+fn same(a: &str, b: &str) {
+    assert_eq!(written(a).unwrap_or_else(|e| panic!("{a}: {e}")), written(b).unwrap_or_else(|e| panic!("{b}: {e}")), "{a}");
+}
+
+/// The value of the program `source` after `(import "mba")`, as its `show` writes it.
+fn value(source: &str) -> Result<Option<String>, String> {
+    crate::install();
+    let ran = pipe_lang::execute(&read(source)?, &pipe_lang::Options::default());
+    ran.map(|r| r.written).map_err(|e| e.to_string())
+}
+
+/// The program `source` after `(import "mba")`, read and checked.
+fn read(source: &str) -> Result<pipe_lang::Compiled, String> {
+    crate::install();
+    let mut prog = pipe_lang::Program::new();
+    prog.read(&format!("(import \"mba\")\n{source}")).map_err(|e| e.to_string())?;
+    prog.finish().map(|(c, _)| c).map_err(|e| e.to_string())
+}
+
+/// The elements of the list the program `source` gives after `(import "mba")`.
+fn elems(source: &str) -> Vec<pipe_lang::Value> {
+    let ran = pipe_lang::execute(&read(source).unwrap(), &pipe_lang::Options::default()).unwrap_or_else(|e| panic!("{source}: {e}"));
+    ran.value.expect("a value").into_elems()
 }

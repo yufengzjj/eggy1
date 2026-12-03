@@ -1,0 +1,4 @@
+# A program file is the module its file name names.
+(def (f n:num) n + 1)
+(print "f runs")
+(modname.f 41)

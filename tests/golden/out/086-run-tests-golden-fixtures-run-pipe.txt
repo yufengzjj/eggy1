@@ -1,8 +1,0 @@
-==== command
-eggy1 run tests/golden/fixtures/run.pipe
-==== exit
-0
-==== stdout
-[(a + b)]
-==== stderr
-start

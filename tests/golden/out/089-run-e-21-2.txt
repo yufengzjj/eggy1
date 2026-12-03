@@ -1,7 +1,0 @@
-==== command
-eggy1 run -e "21 * 2"
-==== exit
-0
-==== stdout
-42
-==== stderr

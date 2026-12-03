@@ -505,7 +505,7 @@ version = "0.1.1"
 dependencies = [
  "clap",
  "egglog-experimental",
- "stacker",
+ "pipe_lang",
 ]
 
 [[package]]
@@ -1019,6 +1019,14 @@ checksum = "89815c69d36021a140146f26659a81d6c2afa33d216d736dd4be5381a7362220"
 dependencies = [
  "pest",
  "sha2",
+]
+
+[[package]]
+name = "pipe_lang"
+version = "0.1.0"
+dependencies = [
+ "pipe_lang",
+ "stacker",
 ]
 
 [[package]]

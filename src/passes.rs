@@ -1,8 +1,8 @@
-//! The program a simplification runs: a program read (`lang::Compiled`) and the egglog
+//! The program a simplification runs: a program read (`pipe_lang::Compiled`) and the egglog
 //! schedule of its rounds. `Passes::default()` is the library `mba.pipe`; `--passes` changes
 //! it with a spec such as `pre-=halve_input polish=push_not,factor extra=0`.
 
-use crate::lang::{Compiled, Program, Ran};
+use pipe_lang::{Compiled, Program, Ran};
 use crate::schedule::Schedule;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,16 +40,16 @@ impl Passes {
         Passes { schedule: crate::schedule::DEFAULT.to_vec(), compiled }
     }
 
-    /// Runs the program, its egglog rounds with its schedule (`lang::execute`).
-    pub fn execute(&self, options: &crate::lang::Options) -> Result<Ran, crate::lang::Error> {
-        crate::schedule::with(&self.schedule, || crate::lang::execute(&self.compiled, options))
+    /// Runs the program, its egglog rounds with its schedule (`pipe_lang::execute`).
+    pub fn execute(&self, options: &pipe_lang::Options) -> Result<Ran, pipe_lang::Error> {
+        crate::schedule::with(&self.schedule, || pipe_lang::execute(&self.compiled, options))
     }
 }
 
 /// `f` after the program `p`, in its outermost scope.
 #[cfg(test)]
 pub(crate) fn after<R>(p: &Compiled, f: impl FnOnce() -> R) -> R {
-    let ran = crate::lang::execute_then(p, &crate::lang::Options::default(), f);
+    let ran = pipe_lang::execute_then(p, &pipe_lang::Options::default(), f);
     ran.unwrap_or_else(|e| panic!("{e}")).1
 }
 
@@ -61,7 +61,7 @@ pub(crate) fn in_default_run<R>(f: impl FnOnce() -> R) -> R {
 
 /// The variable `mba.NAME`.
 #[cfg(test)]
-fn mba_global(name: &str) -> crate::lang::Global {
+fn mba_global(name: &str) -> pipe_lang::Global {
     DEFAULT.global(&format!("mba.{name}")).expect("a variable of mba")
 }
 
@@ -73,7 +73,7 @@ pub(crate) fn mba_var(name: &str) -> u64 {
 
 /// `f` with the variable `mba.NAME` holding `v`, as `(NAME = V | f)` would run it.
 #[cfg(test)]
-pub(crate) fn with_value<R>(name: &str, v: crate::lang::Value, f: impl FnOnce() -> R) -> R {
+pub(crate) fn with_value<R>(name: &str, v: pipe_lang::Value, f: impl FnOnce() -> R) -> R {
     mba_global(name).with(v, f)
 }
 
@@ -82,7 +82,7 @@ pub(crate) fn with_value<R>(name: &str, v: crate::lang::Value, f: impl FnOnce() 
 pub(crate) fn with_vars<R>(vars: &[(&str, u64)], f: impl FnOnce() -> R) -> R {
     match vars.split_first() {
         None => f(),
-        Some(((n, v), rest)) => with_value(n, crate::lang::Value::Word(*v), || with_vars(rest, f)),
+        Some(((n, v), rest)) => with_value(n, pipe_lang::Value::Word(*v), || with_vars(rest, f)),
     }
 }
 
@@ -90,7 +90,7 @@ pub(crate) fn with_vars<R>(vars: &[(&str, u64)], f: impl FnOnce() -> R) -> R {
 mod tests {
     use super::*;
     use crate::cli::passes::{PIPELINES, polish};
-    use crate::lang::{INF, Item, RepRef, Value, quoted};
+    use pipe_lang::{INF, Item, RepRef, Value, quoted};
     use crate::schedule::Step;
 
     fn x() -> Value {
@@ -206,7 +206,7 @@ mod tests {
         ];
         let prepass = |spec: &str| {
             let (source, _) = crate::cli::passes::translate(spec).unwrap();
-            crate::lang::run(&format!("(import \"mba\")\n{source}(parse num_type \"x - y\") | check_limits"), &crate::lang::Options::default()).err()
+            pipe_lang::run(&format!("(import \"mba\")\n{source}(parse num_type \"x - y\") | check_limits"), &pipe_lang::Options::default()).err()
         };
         for (name, cap) in caps {
             let msg = format!("{name} is at most {cap}");
@@ -230,14 +230,14 @@ mod tests {
         let p = Passes::parse(&format!("file={}", f.display())).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!([after_entry(&p, "many_g0"), after_entry(&p, "many_g150"), after_entry(&p, "many_g299")], [0, 150, 299]);
-        let prepass = crate::lang::Fun::named(&p, "mba.prepass_steps");
-        let r = after(&p, || prepass.call(Value::Seq(vec![x()]))).unwrap().into_elems();
+        let prepass = "mba.prepass_steps";
+        let r = crate::builtin_passes::with_fns_in(&p, [prepass, prepass], |s| s[0].call(Value::Seq(vec![x()]))).unwrap().into_elems();
         assert_eq!(crate::cand::Cand::from_ref(&r[0]).term().to_string(), crate::cand::Cand::from_ref(&x()).term().to_string());
     }
 
     #[test]
     fn time_limit_zero_is_a_deadline() {
-        let at = |spec: &str| after(&Passes::parse(spec).unwrap(), || (mba_var("time_limit"), crate::lang::clock_ns()));
+        let at = |spec: &str| after(&Passes::parse(spec).unwrap(), || (mba_var("time_limit"), pipe_lang::clock_ns()));
         assert_eq!(at("time_limit=inf").0, INF);
         let (deadline, now) = at("time_limit=0");
         assert!(deadline * 1_000_000 <= now, "0 is a deadline now");

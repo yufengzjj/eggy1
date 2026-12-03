@@ -1,0 +1,13 @@
+//! Unit tests of the language that read its internals, with the library `table` of the tests.
+
+mod builtins;
+mod eval;
+mod run;
+mod std_surface;
+mod syntax;
+pub(crate) mod table;
+
+/// Installs the language's library and `table`; again does nothing.
+pub(crate) fn install() {
+    crate::install(vec![table::library()]).unwrap_or_else(|e| panic!("{e}"));
+}

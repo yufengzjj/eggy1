@@ -7,7 +7,6 @@ pub mod eval;
 pub mod expr_convert;
 mod hash;
 pub mod known_bits;
-pub mod lang;
 pub mod linear_mba;
 mod lims;
 pub mod passes;
@@ -19,8 +18,6 @@ mod minimal;
 mod tfunc;
 #[cfg(test)]
 mod lang_tests;
-#[cfg(test)]
-mod surface;
 
 pub use crate::known_bits::{kz_add, kz_low, kz_mul, kz_shl, kz_shr};
 use crate::expr_convert::{egglog_to_infix, infix_to_egglog};
@@ -1020,15 +1017,12 @@ pub(crate) fn egg_program(num_type: &'static str) -> std::rc::Rc<str> {
     })
 }
 
-/// Installs the language's library and the simplification's (`builtin_passes::library`), and in
-/// the unit tests the module `table`; the entry points call it first, and again does nothing.
+/// Installs the language's library and the simplification's (`builtin_passes::library`); the
+/// entry points call it first, and again does nothing.
 pub fn install() {
     static DONE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     DONE.get_or_init(|| {
-        let libs = [builtin_passes::library()].into_iter();
-        #[cfg(test)]
-        let libs = libs.chain([lang_tests::table::library()]);
-        lang::install(libs.collect()).unwrap_or_else(|e| panic!("{e}"));
+        pipe_lang::install(vec![builtin_passes::library()]).unwrap_or_else(|e| panic!("{e}"));
     });
 }
 
@@ -1042,8 +1036,8 @@ pub fn simplify(expr: &str, cli: &Cli) -> Result<String, String> {
 /// (`--passes time_limit=MS`).
 pub fn simplify_cut(expr: &str, cli: &Cli) -> Result<(String, bool), String> {
     let (passes, _, _) = cli::parse(cli, Some(&cli::statement(expr)))?;
-    match passes.execute(&lang::Options::default()).map_err(|e| e.to_string())? {
-        lang::Ran { value: Some(lang::Value::Str(t)), .. } => Ok((t.to_string(), builtin_passes::skips() > 0)),
+    match passes.execute(&pipe_lang::Options::default()).map_err(|e| e.to_string())? {
+        pipe_lang::Ran { value: Some(pipe_lang::Value::Str(t)), .. } => Ok((t.to_string(), builtin_passes::skips() > 0)),
         _ => Err("the program gave no text".into()),
     }
 }
@@ -1117,11 +1111,5 @@ impl Default for Cli {
             stats: false,
             expr: String::new(),
         }
-    }
-}
-
-impl From<Error> for lang::Error {
-    fn from(e: Error) -> lang::Error {
-        lang::Error::new(e.to_string())
     }
 }

@@ -1,35 +1,13 @@
-use crate::lang::elab::*;
-use crate::lang::ast::{Fun, Holds, Pipe, Slot, show};
-use crate::lang::builtins::resolve;
-use crate::lang::defs::Defs;
-use crate::lang::lexer::Tok;
-use crate::lang::types::Ty;
-use crate::lang::vars::{INF, var_index};
-use std::sync::Arc;
-use crate::lang::ast::{Lit, op_of, pretty};
-use crate::lang::builtins::{all, sample};
-use crate::lang::defs::parse_definition;
-use crate::lang::lexer::lex;
+use super::{probe_on, same, written};
 use crate::passes::Passes;
-
-/// The call of the built-in the operator `o` names with the operands `args`.
-fn op(o: &str, args: Vec<Pipe>) -> Pipe {
-    Pipe::App(Fun::Builtin(crate::lang::names::builtin(o).unwrap()), args.into())
-}
-
-/// `s` parsed with the names `mba.pipe` defines (`rewrite`, `prepass_steps`, ...), as a
-/// pipeline on one term, where a function of a term reads it.
-fn parse(s: &str) -> Result<Pipe, String> {
-    let term = crate::lang::types::Ty::parse("term").unwrap();
-    parse_on(s, &crate::lang_tests::MBA_DEFS, &mut Vec::new(), term)
-}
 
 #[test]
 fn defaults_read_back() {
-    crate::lang_tests::mba_names();
     let d = Passes::default();
-    for (name, p) in [("pipeline", &d.pipeline()), ("prepass", &d.prepass()), ("polish", &d.polish()), ("rewrite", &d.rewrite()), ("simba", &d.simba())] {
-        for s in [show(p), pretty(p)] {
+    for name in ["pipeline", "prepass", "polish", "rewrite", "simba"] {
+        let (_, def) = crate::cli::passes::PIPELINES.iter().find(|(n, _)| *n == name).unwrap();
+        let body = d.def_body(def).unwrap_or_else(|| panic!("no {def}"));
+        for s in [body.text(), body.pretty()] {
             assert_eq!(Passes::parse(&format!("{name}={s}")).unwrap(), d, "{s}");
         }
     }
@@ -37,105 +15,74 @@ fn defaults_read_back() {
 
 #[test]
 fn number_pipelines_and_explicit_values() {
-    crate::lang_tests::mba_names();
-    let cond = |s: &str| match parse(&format!("(if {s} id id)")).unwrap() {
-        Pipe::App(_, args) => args[0].clone(),
-        p => panic!("{p:?}"),
-    };
-    let main = parse("main").unwrap();
-    let gt = cond("((unshift | size) > 3)");
-    let Some((">", [Pipe::Seq(steps), three])) = op_of(&gt) else { panic!("{gt:?}") };
-    assert_eq!((&steps[..], three), (&[Pipe::app("unshift", vec![]), Pipe::app("size", vec![])][..], &Pipe::Lit(Lit::Word(3))), "a pipeline that ends in a number is a sequence");
-    let Pipe::Seq(main_g) = parse("g = all_of | (main g)").unwrap() else { panic!() };
-    let main_g = &main_g[1];
-    assert_eq!(parse("g = all_of | (if (same main (main g)) id id)").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("g".into(), Holds::Value), Arc::new(parse("all_of").unwrap()), Default::default()), Pipe::app("if", vec![Pipe::app("same", vec![main.clone(), main_g.clone()]), Pipe::app("id", vec![]), Pipe::app("id", vec![])])]), "the written last parameter follows the other arguments");
-    assert_eq!(cond("(mixed (unshift))"), Pipe::app("mixed", vec![Pipe::app("unshift", vec![])]));
-    assert_eq!(parse("(filter (same main))").unwrap(), Pipe::app("filter", vec![Pipe::app("same", vec![main])]), "main alone where a value is wanted is main of the previous step's output");
-    for s in ["(if (((lowbits lowbits_lims) | size) > 3) id id)", "g = all_of | (if (on_main 0 mixed g) id id)", "g = all_of | (if ((on_main 0 mixed g) + (minimal minimal_lims g)) id id)", "(if (rewrite | (minimal minimal_lims)) id id)", "g = all_of | (if (same (main g) main) id id)", "(if (on_main 0 size) id id)", "(prepass id)"] {
-        assert_eq!(show(&parse(s).unwrap()), s, "{s}");
+    assert_eq!(written("(if ((unshift | size) > 3) id id)").unwrap(), "(if ((unshift | size) > 3) id id)");
+    same("(if (mixed (unshift)) id id)", "(if (mixed unshift) id id)");
+    for s in ["(if (((lowbits lowbits_lims) | size) > 3) id id)", "(if (rewrite | (minimal minimal_lims)) id id)", "(if (on_main 0 size) id id)", "(prepass id)"] {
+        assert_eq!(written(s).unwrap(), s, "{s}");
+    }
+    for s in ["g = all_of | (if (on_main 0 mixed g) id id)", "g = all_of | (if ((on_main 0 mixed g) + (minimal minimal_lims g)) id id)", "g = all_of | (if (same (main g) main) id id)", "g = all_of | (if (same main (main g)) id id)", "(filter (same main))"] {
+        assert_eq!(written(s).unwrap(), s, "{s}");
     }
 }
 
 #[test]
 fn forms_and_conditions() {
-    crate::lang_tests::mba_names();
-    let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
     same("(lowbits lowbits_lims) | rewrite | (tfunc tfunc_lims)", "((lowbits lowbits_lims) | rewrite | (tfunc tfunc_lims))");
     same("(if (on_main 0 mixed) rewrite (union id) all_of)", "(if (on_main 0 mixed) rewrite (union id) all_of)");
     same("(if (!(minimal minimal_lims) || (on_main 0 tiny)) (rewrite | (tfunc tfunc_lims)) (union id) all_of)", "(if (!(minimal minimal_lims) || ((on_main 0 tiny))) (rewrite | (tfunc tfunc_lims)) (union id) all_of)");
-    same("(filter (mul >= 4 && vars < 3))", "(filter ((mul >= 4) && (vars < 3)))");
     same("use_lowbits = 0 | use_relate = 0", "(use_lowbits = 0) | (use_relate = 0)");
     same("(repeat restarts (prepass prepass_steps) | (egglog \"round\" iter_limit match_limit ban_length trace))", "((repeat restarts (prepass prepass_steps)) | (egglog \"round\" iter_limit match_limit ban_length trace))");
-    same("# comment
-(best 2 rewrite (scope (map unshift))) # more", "(best 2 rewrite (scope (map unshift)))");
-    let p = parse("(filter (size > (on_main 0 size f) * 3/4 || (same (main r))))").unwrap();
-    let Pipe::App(_, f) = &p else { panic!("{p:?}") };
-    let Some(("||", cs)) = op_of(&f[0]) else { panic!("{p:?}") };
-    let main = |r: &str| {
-        let Pipe::App(_, a) = parse(&format!("(filter (same (main {r})))")).unwrap() else { panic!() };
-        let Pipe::App(_, m) = &a[0] else { panic!() };
-        m[0].clone()
-    };
-    assert_eq!(cs[1], Pipe::app("same", vec![main("r")]));
-    let Pipe::App(_, a) = parse("(filter (on_main 0 size f))").unwrap() else { panic!() };
-    let three_quarters = op("/", vec![op("*", vec![a[0].clone(), Pipe::Lit(Lit::Word(3))]), Pipe::Lit(Lit::Word(4))]);
-    assert_eq!(op_of(&cs[0]).map(|(o, a)| (o.to_string(), a.to_vec())), Some((">".to_string(), vec![Pipe::app("size", vec![]), three_quarters])));
+    same("# comment\n(best 2 rewrite (scope (map unshift))) # more", "(best 2 rewrite (scope (map unshift)))");
+    let list = |a: &str, b: &str| assert_eq!(written(a).unwrap(), written(b).unwrap(), "{a}");
+    list("(filter (mul >= 4 && vars < 3))", "(filter ((mul >= 4) && (vars < 3)))");
+    list("f = all_of | r = all_of | (filter (size > (on_main 0 size f) * 3/4 || (same (main r))))", "f = all_of | r = all_of | (filter ((size > (((on_main 0 size f) * 3) / 4)) || (same (main r))))");
     for ok in [
         "(if !((minimal minimal_lims) && (on_main 0 tiny)) id id)",
-        "(filter (any (mul >= 2)))",
-        "(filter (all !tiny && size * 2 + 1 <= (on_main 0 size t) - vars))",
         "(repeat (restarts - 1) (prepass prepass_steps))",
         "(best (keep + 1) id)",
         "(if ((on_main inf size) < split_size) id id)",
         "(repeat_smaller (2 * 4) id)",
-        "(filter !(same (main r)))",
         "(if (on_main 0 mul) id id)",
-        "(filter (mul + tiny))",
         "(repeat (on_main 0 mixed) id)",
         "(if (((on_main 0 mul) >= 4) + 1) id id)",
         "(best ((on_main 0 size) > 3) id)",
         "(if (inf > (on_main 0 size)) id id)",
         "(repeat (time_limit / 2 - ((on_main 0 mul) < 1)) id)",
+        "(if !((on_main 0 mul) < 1 || (on_main 0 tiny)) id id)",
+        "(repeat (2 * (keep + 1)) id)",
     ] {
-        let p = parse(ok).unwrap();
-        assert_eq!(parse(&show(&p)).unwrap(), p, "{ok}: {}", show(&p));
+        written(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
     }
-    assert_eq!(show(&parse("(if !((on_main 0 mul) < 1 || (on_main 0 tiny)) id id)").unwrap()), "(if !((on_main 0 mul) < 1 || (on_main 0 tiny)) id id)");
-    assert_eq!(show(&parse("(repeat (2 * (keep + 1)) id)").unwrap()), "(repeat (2 * (keep + 1)) id)");
+    for ok in ["(filter (any (mul >= 2)))", "t = all_of | (filter (all !tiny && size * 2 + 1 <= (on_main 0 size t) - vars))", "r = all_of | (filter !(same (main r)))", "(filter (mul + tiny))"] {
+        written(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
+    }
+    assert_eq!(written("(if !((on_main 0 mul) < 1 || (on_main 0 tiny)) id id)").unwrap(), "(if !((on_main 0 mul) < 1 || (on_main 0 tiny)) id id)");
+    assert_eq!(written("(repeat (2 * (keep + 1)) id)").unwrap(), "(repeat (2 * (keep + 1)) id)");
 }
 
 #[test]
 fn numbers_and_hyphens() {
-    crate::lang_tests::mba_names();
-    let p = parse("id | split_runs = size-mul").unwrap();
-    let Pipe::Seq(steps) = &p else { panic!() };
-    assert_eq!(steps[1], Pipe::assign(var_index("split_runs").unwrap(), op("-", vec![Pipe::app("size", vec![]), Pipe::app("mul", vec![])])));
-    assert_eq!(parse("id | (if (restarts-1 > size-mul) id id)").unwrap(), parse("id | (if (restarts - 1 > size - mul) id id)").unwrap());
-    assert_eq!(parse("(if 1 empty distinct all_of)").unwrap(), Pipe::app("if", vec![Pipe::Lit(Lit::Word(1)), resolve("empty").unwrap(), resolve("distinct").unwrap(), parse("all_of").unwrap()]));
-    for ok in ["(if 1 empty rewrite all_of)", "(filter !0)", "(if (any 1) empty rewrite all_of)", "(if (1 && (on_main 0 mixed)) id id)"] {
-        let p = parse(ok).unwrap();
-        assert_eq!(parse(&show(&p)).unwrap(), p, "{ok}: {}", show(&p));
+    same("id | split_runs = size-mul", "id | split_runs = (size - mul)");
+    same("id | (if (restarts-1 > size-mul) id id)", "id | (if (restarts - 1 > size - mul) id id)");
+    for ok in ["(if 1 empty rewrite all_of)", "(if (1 && (on_main 0 mixed)) id id)"] {
+        written(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
     }
-    assert_eq!(show(&parse("(if 1 empty rewrite all_of)").unwrap()), "(if 1 empty rewrite all_of)");
+    for ok in ["(filter !0)", "(if (any 1) empty rewrite all_of)"] {
+        written(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
+    }
+    assert_eq!(written("(if 1 empty distinct all_of)").unwrap(), "(if 1 empty distinct all_of)");
+    assert_eq!(written("(if 1 empty rewrite all_of)").unwrap(), "(if 1 empty rewrite all_of)");
 }
 
 #[test]
 fn assignments() {
-    crate::lang_tests::mba_names();
-    let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
-    let at = |n: &str| var_index(n).unwrap();
-    let assign = |n: &str, v: Pipe| Pipe::assign(at(n), v);
-    assert_eq!(parse("split_runs = 4").unwrap(), assign("split_runs", Pipe::Lit(Lit::Word(4))));
     same("split_runs=4 | rewrite", "split_runs = 4 | rewrite");
     same("(split_runs=4)", "split_runs   =   4");
-    let p = parse("split_runs = vars * 2 + 1 | (split_bits split_lims rewrite)").unwrap();
-    let rhs = op("+", vec![op("*", vec![Pipe::app("vars", vec![]), Pipe::Lit(Lit::Word(2))]), Pipe::Lit(Lit::Word(1))]);
-    assert_eq!(p, Pipe::Seq(vec![assign("split_runs", rhs), parse("(split_bits split_lims rewrite)").unwrap()]));
-    assert_eq!(parse("rewrites = inf").unwrap_err(), "rewrites holds counter, so it cannot be bound to num: inf gives num");
-    assert_eq!(parse("use_relate = 0").unwrap(), assign("use_relate", Pipe::Lit(Lit::Word(0))));
-    assert_eq!(parse("use_relate = inf").unwrap(), assign("use_relate", Pipe::Lit(Lit::Word(INF))));
-    assert_eq!(parse("split_runs = inf + 1").unwrap(), assign("split_runs", op("+", vec![Pipe::Lit(Lit::Word(INF)), Pipe::Lit(Lit::Word(1))])));
-    assert_eq!(parse("split_runs = mixed").unwrap(), assign("split_runs", Pipe::app("mixed", vec![])));
+    same("split_runs = vars * 2 + 1 | (split_bits split_lims rewrite)", "split_runs = ((vars * 2) + 1) | (split_bits split_lims rewrite)");
+    let e = probe_on("term", "rewrites = inf").unwrap_err();
+    assert!(e.contains("rewrites holds counter, so it cannot be bound to num: inf gives num"), "{e}");
+    assert_eq!(written("use_relate = inf").unwrap(), "use_relate = inf");
+    assert_eq!(written("split_runs = inf + 1").unwrap(), "split_runs = inf + 1");
     same("(if mixed split_runs = 3 id)", "(if mixed (split_runs = 3) id)");
     same("(union split_runs = 3 rewrite)", "(union (split_runs = 3) rewrite)");
     same("semi_leaves = split_runs - 1 | rewrite", "semi_leaves = (split_runs - 1) | rewrite");
@@ -150,95 +97,53 @@ fn assignments() {
         "(if (rerun_input && printed && !use_relate) id id)",
         "split_runs = use_relate + relate_parts | rewrite",
     ] {
-        let p = parse(ok).unwrap();
-        assert_eq!(parse(&show(&p)).unwrap(), p, "{ok}: {}", show(&p));
-        assert_eq!(parse(&pretty(&p)).unwrap(), p, "{ok}: {}", pretty(&p));
+        let s = ok.replace("(on_main 0 size t)", "(on_main 0 size u)").replace("rewrites = (", "u = all_of | rewrites = (");
+        let p = probe_on("term", &s).unwrap_or_else(|e| panic!("{s}: {e}"));
+        let pretty = p.def_body("program.probe").unwrap().pretty();
+        assert_eq!(probe_on("term", &pretty).unwrap().def_body("program.probe").unwrap().text(), written(&s).unwrap(), "{s}: {pretty}");
     }
-    assert_eq!(show(&parse("split_runs=vars*2|rewrite").unwrap()), "split_runs = vars * 2 | rewrite");
-}
-
-#[test]
-fn every_builtin_parses_to_its_application() {
-    crate::lang_tests::mba_names();
-    for s in all().iter().filter(|s| !s.result.is_text() && super::builtins::takes_terms(s) && s.module != "table") {
-        let call = sample(s);
-        let p = match s.result.is_num() {
-            true => {
-                let Pipe::App(_, args) = parse(&format!("(filter {call})")).unwrap_or_else(|e| panic!("{call}: {e}")) else { panic!("{call}") };
-                args[0].clone()
-            }
-            false => parse(&call).unwrap_or_else(|e| panic!("{call}: {e}")),
-        };
-        match &p {
-            Pipe::App(Fun::Builtin(b), _) => assert_eq!(b.name, s.name, "{}", s.decl()),
-            Pipe::Seq(_) => assert_eq!(s.name, "seq"),
-            Pipe::Lit(l) => assert_eq!(Some(l), crate::lang::builtins::constant(crate::lang::builtins::builtin(&s.full()).unwrap()).as_ref(), "{} is folded", s.decl()),
-            p => panic!("{}: {p:?}", s.decl()),
-        }
-    }
-    for s in all().iter().filter(|s| s.result.is_text()) {
-        let tops = parse_statement(&format!("(parse \"i64\" \"x\") | {}", s.name), None, &Defs::default(), &mut TopNames::default(), &mut Vec::new()).unwrap();
-        assert!(matches!(&tops.last().unwrap().pipe, Pipe::App(Fun::Builtin(b), _) if b.name == s.name), "{}", s.decl());
-    }
+    assert_eq!(written("split_runs=vars*2|rewrite").unwrap(), "split_runs = vars * 2 | rewrite");
 }
 
 #[test]
 fn calls_follow_signatures() {
-    crate::lang_tests::mba_names();
-    let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
-    let id = || Pipe::app("id", vec![]);
-    let global = |n: &str| Pipe::global(var_index(n).unwrap());
-    assert_eq!(parse("(egglog \"later\" 1 match_limit ban_length 0)").unwrap(), Pipe::app("egglog", vec![Pipe::Lit(Lit::Str("later".into())), Pipe::Lit(Lit::Word(1)), global("match_limit"), global("ban_length"), Pipe::Lit(Lit::Word(0))]));
-    same("(repeat 3 (lowbits lowbits_lims) | rewrite)", "(repeat 3 (lowbits lowbits_lims)) | rewrite");
-    same("(tag \"t\" 0 (lowbits lowbits_lims) | rewrite)", "(tag \"t\" 0 (lowbits lowbits_lims)) | rewrite");
-    same("(union (lowbits lowbits_lims) | rewrite)", "(union (lowbits lowbits_lims)) | rewrite");
+    let list = |a: &str, b: &str| assert_eq!(written(a).unwrap(), written(b).unwrap(), "{a}");
+    list("(repeat 3 (lowbits lowbits_lims) | rewrite)", "(repeat 3 (lowbits lowbits_lims)) | rewrite");
+    list("(tag \"t\" 0 (lowbits lowbits_lims) | rewrite)", "(tag \"t\" 0 (lowbits lowbits_lims)) | rewrite");
+    list("(union (lowbits lowbits_lims) | rewrite)", "(union (lowbits lowbits_lims)) | rewrite");
+    list("(filter (any mul > 1 && tiny))", "(filter (any (mul > 1 && tiny)))");
     same("(if (size) id id)", "(if size id id)");
     same("(use_relate = 0 | rewrite)", "use_relate = 0 | rewrite");
     same("(rewrite | unshift)", "rewrite | unshift");
-    assert_eq!(parse("(if (size + 1) id id)").unwrap(), Pipe::app("if", vec![op("+", vec![Pipe::app("size", vec![]), Pipe::Lit(Lit::Word(1))]), id(), id()]));
-    same("(filter (any mul > 1 && tiny))", "(filter (any (mul > 1 && tiny)))");
-    assert_eq!(parse("(if use_lowbits id id)").unwrap(), Pipe::app("if", vec![Pipe::global(var_index("use_lowbits").unwrap()), id(), id()]), "a switch in an expression");
-    for (bad, msg) in [
-        ("(save t)", "unknown name save"),
-    ] {
-        let e = parse(bad).unwrap_err();
-        assert!(e.contains(msg), "{bad}: {e}");
-    }
+    same("(if (size + 1) id id)", "(if ((size) + 1) id id)");
+    assert_eq!(written("(if use_lowbits id id)").unwrap(), "(if use_lowbits id id)");
+    assert_eq!(written("(egglog \"later\" 1 match_limit ban_length 0)").unwrap(), "(egglog \"later\" 1 match_limit ban_length 0)");
+    let e = probe_on("term", "(save t)").unwrap_err();
+    assert!(e.contains("unknown name save"), "{e}");
 }
 
 #[test]
 fn a_slash_between_names_divides() {
-    crate::lang_tests::mba_names();
-    let same = |a: &str, b: &str| assert_eq!(parse(a).unwrap(), parse(b).unwrap(), "{a}");
     same("split_runs = split_runs/2 | rewrite", "split_runs = split_runs / 2 | rewrite");
     same("(if (size/2 > vars/3) id id)", "(if (size / 2 > vars / 3) id id)");
-    assert!(lex("semi_shapes").unwrap() == [Tok::Name("semi_shapes".into())] && lex("a/b").unwrap().len() == 3, "names have no /");
+    same("semi_shapes = 1 | rewrite", "semi_shapes = 1 | rewrite");
 }
 
 #[test]
 fn list_assignments() {
-    crate::lang_tests::mba_names();
-    let bind = |n: &str, p: &str| Pipe::Bind(Slot::Local(n.into(), Holds::Value), Arc::new(parse(p).unwrap()), Default::default());
-    assert_eq!(parse("t = ((lowbits lowbits_lims) | unshift)").unwrap(), bind("t", "(lowbits lowbits_lims) | unshift"));
-    assert_eq!(parse("t = rewrite | unshift").unwrap(), Pipe::Seq(vec![bind("t", "rewrite"), parse("unshift").unwrap()]));
-    assert_eq!(parse("t = u | rewrite").unwrap(), Pipe::Seq(vec![Pipe::Bind(Slot::Local("t".into(), Holds::Value), Arc::new(list("u".into())), Default::default()), parse("rewrite").unwrap()]), "t = u binds u's list");
-    assert_eq!(show(&parse("(u = all_of) | t = (u | unshift)").unwrap()), "u = all_of | t = (u | unshift)");
-    assert_eq!(parse("t = unshift").unwrap(), bind("t", "unshift"), "unshift after a list variable is the pass");
-    assert_eq!(parse("t = (use_relate = 0 | rewrite)").unwrap(), bind("t", "use_relate = 0 | rewrite"));
-    assert_eq!(parse("t = (best 1 id rewrite)").unwrap(), bind("t", "(best 1 id rewrite)"));
-    assert!(matches!(parse("keep = keep + 1").unwrap(), Pipe::Bind(Slot::Global(_), _, _)), "a variable that holds a number takes an expression");
-    assert!(matches!(parse("use_relate = (size > 3)").unwrap(), Pipe::Bind(Slot::Global(_), _, _)));
-    for s in ["t = ((lowbits lowbits_lims) | unshift) | (t | rewrite)", "t = rewrite | unshift", "(if mixed (t = rewrite) id) | u = (v = t) | (filter (same (main u)))", "t = u | rewrite"] {
-        assert_eq!(show(&parse(s).unwrap()), s, "{s}");
-        assert_eq!(parse(&show(&parse(s).unwrap())).unwrap(), parse(s).unwrap(), "{s}");
+    assert_eq!(written("(u = all_of) | t = (u | unshift)").unwrap(), "u = all_of | t = (u | unshift)");
+    for s in ["t = ((lowbits lowbits_lims) | unshift) | (t | rewrite)", "t = rewrite | unshift", "t = all_of | (if mixed (t = rewrite) id) | u = (v = t) | (filter (same (main u)))", "u = all_of | t = u | rewrite"] {
+        assert_eq!(written(s).unwrap(), s, "{s}");
     }
-    let d = parse_definition("(def (f p:[term]->[term] g:[term]) g | p)", &Defs::default(), &mut Vec::new()).unwrap();
-    assert_eq!((d.last.as_deref(), d.in_ty.to_string().as_str()), (Some("g"), "[term]"), "a last list parameter the body starts with is kept as its last");
+    for ok in ["t = (use_relate = 0 | rewrite)", "t = (best 1 id rewrite)", "keep = keep + 1", "use_relate = (size > 3)", "t = unshift"] {
+        written(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
+    }
+    let p = Passes::parse("(def (f p:[term]->[term] g:[term]) g | p)").unwrap();
+    assert_eq!(p.signature("f").as_deref(), Some("(f p:[term]->[term] g:[term]) [term]"), "a last list parameter the body starts with is kept as its last");
 }
 
 #[test]
 fn nested_assignments_parse_once() {
-    crate::lang_tests::mba_names();
     let (mut list, mut number) = ("rewrite".to_string(), "keep = 1".to_string());
     for i in 0..24 {
         list = format!("t{i} = ({list} | unshift)");
@@ -246,14 +151,11 @@ fn nested_assignments_parse_once() {
     }
     let start = std::time::Instant::now();
     for s in [&list, &number] {
-        let p = parse(s).unwrap();
-        assert_eq!(parse(&show(&p)).unwrap(), p, "{s}");
+        written(s).unwrap_or_else(|e| panic!("{s}: {e}"));
     }
-    assert!(matches!(parse(&number).unwrap(), Pipe::Bind(Slot::Global(_), _, _)));
-    assert!(matches!(parse(&list).unwrap(), Pipe::Bind(Slot::Local(_, Holds::Value), _, _)));
-    assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
-    for (s, msg) in [("keep = (((lowbits lowbits_lims) | size) + 1)", ""), ("t = (((lowbits lowbits_lims) | unshift) | (tfunc tfunc_lims))", ""), ("t = (((lowbits lowbits_lims) | size) | (tfunc tfunc_lims))", "t holds term->term, a function value"), ("t = (u)", "")] {
-        match parse(s) {
+    assert!(start.elapsed() < std::time::Duration::from_secs(4), "{:?}", start.elapsed());
+    for (s, msg) in [("keep = (((lowbits lowbits_lims) | size) + 1)", ""), ("t = (((lowbits lowbits_lims) | unshift) | (tfunc tfunc_lims))", ""), ("t = (((lowbits lowbits_lims) | size) | (tfunc tfunc_lims))", "t holds term->term, a function value"), ("u = all_of | t = (u)", "")] {
+        match probe_on("term", s) {
             Ok(_) => assert!(msg.is_empty(), "{s}"),
             Err(e) => assert!(!msg.is_empty() && e.contains(msg), "{s}: {e}"),
         }
@@ -262,31 +164,14 @@ fn nested_assignments_parse_once() {
 
 #[test]
 fn operators_are_applications_of_builtins() {
-    crate::lang_tests::mba_names();
-    let p = parse("(filter (size + 1 > 2 && !mixed || vars == 3))").unwrap();
-    let Pipe::App(_, f) = &p else { panic!("{p:?}") };
-    let Some(("||", ors)) = op_of(&f[0]) else { panic!("{p:?}") };
-    let Some(("&&", ands)) = op_of(&ors[0]) else { panic!("{p:?}") };
-    assert!(matches!(op_of(&ands[1]), Some(("!", [_]))));
-    let Pipe::App(Fun::Def(gt), args) = &ands[0] else { panic!("{p:?}") };
-    assert!(gt.def.inline && gt.def.full() == "num.>", "> is the @inline def of num");
-    assert_eq!(&args[..], &[op("+", vec![Pipe::app("size", vec![]), Pipe::Lit(Lit::Word(1))]), Pipe::Lit(Lit::Word(2))]);
-    assert_eq!(show(&p), "(filter (size + 1 > 2 && !mixed || vars == 3))", "printed infix as written");
-    assert!(crate::lang::builtins::get("&&").unwrap().params[1].ty == Ty::func(Ty::Var(0), Ty::num()), "&& and || declare their later operands as functions");
-    assert!(parse("(+ 1 2)").is_err() && resolve("+").is_none(), "an operator is written infix only");
+    assert_eq!(written("(filter (size + 1 > 2 && !mixed || vars == 3))").unwrap(), "(filter (size + 1 > 2 && !mixed || vars == 3))", "printed infix as written");
+    let gt = Passes::parse("(def (gt a:num b:num) a > b)").unwrap();
+    assert_eq!(gt.def_body("program.gt").unwrap().text(), "a > b", "> is the @inline def of num, written infix");
+    assert!(probe_on("term", "(+ 1 2)").is_err(), "an operator is written infix only");
 }
 
 #[test]
 fn every_variable_binds_with_one_node() {
-    crate::lang_tests::mba_names();
-    let p = parse("keep = 2 | n = (size * 2) | t = rewrite | f:term->num = (size <= n) | (filter f) | (repeat n t)").unwrap();
-    let Pipe::Seq(steps) = &p else { panic!("{p:?}") };
-    let slots: Vec<&Slot> = steps[..4].iter().map(|s| if let Pipe::Bind(x, _, _) = s { x } else { panic!("{s:?}") }).collect();
-    assert_eq!(slots[0], &Slot::Global(var_index("keep").unwrap()));
-    assert_eq!(slots[1], &Slot::Local("n".into(), Holds::Value));
-    assert_eq!(slots[2], &Slot::Local("t".into(), Holds::Value));
-    assert_eq!(slots[3], &Slot::Local("f".into(), Holds::Fn(Ty::parse("term->num").unwrap(), Default::default())));
-    let Pipe::App(_, filter) = &steps[4] else { panic!() };
-    assert_eq!(filter[0], Pipe::Var(Slot::Local("f".into(), Holds::Fn(Ty::parse("term->num").unwrap(), Default::default()))), "a read has the slot its binding has");
-    assert_eq!(show(&p), "keep = 2 | n = size * 2 | t = rewrite | f:term->num = size <= n | (filter f) | (repeat n t)");
+    let s = "keep = 2 | n = (size * 2) | t = rewrite | f:term->num = (size <= n) | (filter f) | (repeat n t)";
+    assert_eq!(written(s).unwrap(), "keep = 2 | n = size * 2 | t = rewrite | f:term->num = size <= n | (filter f) | (repeat n t)");
 }

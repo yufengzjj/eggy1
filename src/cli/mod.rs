@@ -4,8 +4,8 @@
 //! `--show-builtins`.
 
 use crate::Cli;
-use crate::lang::Program;
-use crate::lang::quoted;
+use pipe_lang::Program;
+use pipe_lang::quoted;
 use crate::passes::Passes;
 
 pub mod passes;
@@ -17,7 +17,7 @@ pub fn listing(passes: &Passes) -> String {
         "# The foreign types and built-in functions by module, in each in the order of its \
          source, the functions written with their full names.\n",
     );
-    let registry = crate::lang::installed();
+    let registry = pipe_lang::installed();
     let modules = registry.modules();
     for m in &modules {
         let (name, about) = (m.name, m.about);
@@ -76,82 +76,13 @@ pub fn parse(cli: &Cli, statement: Option<&str>) -> Result<(Passes, Vec<String>,
 pub fn comment_lines(text: &str) -> String {
     let mut items: Vec<String> = Vec::new();
     let mut depth = 0;
-    for line in text.lines().map(|l| crate::lang::code_part(l).trim()).filter(|l| !l.is_empty()) {
+    for line in text.lines().map(|l| pipe_lang::code_part(l).trim()).filter(|l| !l.is_empty()) {
         match items.last_mut() {
             Some(last) if depth > 0 || last.ends_with('|') || line.starts_with('|') => *last = format!("{last} {line}"),
             _ => items.push(line.to_string()),
         }
-        depth += crate::lang::depth_of(line);
+        depth += pipe_lang::depth_of(line);
     }
     items.iter().map(|i| format!("# {i}
 ")).collect()
-}
-
-/// `eggy1 run FILE`, `eggy1 run -e SOURCE` or `eggy1 run -` (the program from stdin): runs
-/// the program (in the module the file's name without `.pipe` names, else `program`) (a file's imports relative to its directory, the others' to the current one)
-/// and writes its warnings and errors to stderr and its value to stdout; the exit code.
-pub fn run(args: &[String]) -> i32 {
-    crate::install();
-    let mut prog = Program::new();
-    let text = match args {
-        [flag, source] if flag == "-e" => source.clone(),
-        [dash] if dash == "-" => {
-            let mut t = String::new();
-            if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut t) {
-                eprintln!("error: cannot read stdin: {}", e.kind());
-                return 1;
-            }
-            t
-        }
-        [file] if !file.starts_with('-') => {
-            let path = std::path::Path::new(file);
-            let t = match std::fs::read_to_string(path) {
-                Ok(t) => t,
-                Err(e) => {
-                    eprintln!("error: cannot read {}: {}", path.display(), e.kind());
-                    return 1;
-                }
-            };
-            prog = match Program::of_file(path) {
-                Ok(p) => p,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return 1;
-                }
-            };
-            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                if let Err(e) = std::env::set_current_dir(dir) {
-                    eprintln!("error: cannot enter {}: {}", dir.display(), e.kind());
-                    return 1;
-                }
-            }
-            t
-        }
-        _ => {
-            eprintln!("usage: eggy1 run FILE.pipe | eggy1 run -e SOURCE | eggy1 run -");
-            return 2;
-        }
-    };
-    let read = prog.read(&text).and_then(|_| prog.finish());
-    let (passes, warnings) = match read {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 1;
-        }
-    };
-    for w in warnings {
-        eprintln!("warning: {w}");
-    }
-    match crate::lang::execute(&passes, &crate::lang::Options::default()) {
-        Ok(crate::lang::Ran { written: Some(v), .. }) => {
-            println!("{v}");
-            0
-        }
-        Ok(_) => 0,
-        Err(e) => {
-            eprintln!("error: {e}");
-            1
-        }
-    }
 }
