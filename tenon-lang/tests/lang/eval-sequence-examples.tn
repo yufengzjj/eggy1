@@ -1,4 +1,4 @@
-# The examples of docs/lang/evaluation.md section 9, one program each.
+# The examples of tenon-lang/docs/evaluation.md section 9, one program each.
 # Without junction definitions a pipeline is stepwise evaluation.
 (def (inc n:num) n + 1)
 (def (add k:num n:num) n + k)

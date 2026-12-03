@@ -1,5 +1,5 @@
 //! The check that the `@junction` definitions, and the `@convert` ones, of a program leave no
-//! types where two of them match and neither is more specific (`docs/lang/functions.md` 10).
+//! types where two of them match and neither is more specific (`tenon-lang/docs/functions.md` 10).
 
 use super::defs::{Def, Role, same_up_to_vars};
 use super::flow::meet;

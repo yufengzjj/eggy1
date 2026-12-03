@@ -1,5 +1,5 @@
 # The module list: the language's lists, ordered sequences of values of one type, and their
-# functions (docs/lang/std.md). Every program opens it.
+# functions (tenon-lang/docs/std.md). Every program opens it.
 
 # Lists of values of a, the first first, repeats kept; [a] is written for (array a) and printed so.
 (foreign @brackets (array a) seq)

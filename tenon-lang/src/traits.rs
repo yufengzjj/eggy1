@@ -1,4 +1,4 @@
-//! Traits (`docs/lang/traits.md`): the items `(trait ...)` and `(impl ...)`, the methods as
+//! Traits (`tenon-lang/docs/traits.md`): the items `(trait ...)` and `(impl ...)`, the methods as
 //! functions of their module, the constraints of signatures, how they are settled once a source
 //! is read (`solve`), and the dictionaries a run passes to the functions with constraints.
 

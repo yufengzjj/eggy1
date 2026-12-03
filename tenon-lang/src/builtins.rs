@@ -1,6 +1,6 @@
 //! The built-in functions of Tenon: their signatures, declared by the
 //! `extern` items of the sources the language and the host register, each in the module of its
-//! source (`docs/lang/std.md`), which elaboration reads calls by and the
+//! source (`tenon-lang/docs/std.md`), which elaboration reads calls by and the
 //! checks read the attributes of; the dispatch table `BUILTINS`, which pairs each with its
 //! implementation, the language's modules' (`std`) or the host's.
 

@@ -1,4 +1,4 @@
-//! Modules and the names in them (`docs/lang/modules.md`): every function and global
+//! Modules and the names in them (`tenon-lang/docs/modules.md`): every function and global
 //! variable belongs to a module and has the full name `MODULE.NAME`. A name written without a
 //! module is looked up in the module of the text being read and the modules it opened; one
 //! found in more than one of them is an error. The modules of the parse under way are in

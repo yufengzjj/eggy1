@@ -1,4 +1,4 @@
-# The module pipe: the language's combinators of pipelines (docs/lang/std.md).
+# The module pipe: the language's combinators of pipelines (tenon-lang/docs/std.md).
 # Every program opens it.
 
 # The value unchanged.

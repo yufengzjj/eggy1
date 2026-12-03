@@ -1,4 +1,4 @@
-# The examples of docs/lang/evaluation.md, by section.
+# The examples of tenon-lang/docs/evaluation.md, by section.
 # 1. A call without its last parameters takes the previous step's output, a tuple of them where
 # it lacks several.
 (import "imports/flow.tn")

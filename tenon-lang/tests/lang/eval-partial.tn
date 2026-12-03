@@ -1,4 +1,4 @@
-# Partial application (docs/lang/evaluation.md section 8): a call whose written arguments
+# Partial application (tenon-lang/docs/evaluation.md section 8): a call whose written arguments
 # and the previous step's output do not fill its parameters gives the function value of the ones left.
 # (f1 3) lacks p and g, a ([num]->[num], [num]); no junction takes the list a to it.
 (import "imports/flow.tn")

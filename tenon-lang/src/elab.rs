@@ -1,6 +1,6 @@
 //! Elaboration: the syntax tree (`syntax`) of a pipeline, a statement, an assignment or a
 //! definition made into `ast::Pipe`. Names are resolved by what they name, and each position
-//! is read by whether its type is a function type (`reading_of`, `docs/lang/evaluation.md`):
+//! is read by whether its type is a function type (`reading_of`, `tenon-lang/docs/evaluation.md`):
 //! a value, a step, or a function value.
 
 use super::ast::Lit;

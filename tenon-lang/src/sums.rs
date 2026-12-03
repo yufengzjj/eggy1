@@ -1,4 +1,4 @@
-//! Sum types (`docs/lang/sums.md`): the aliases `(type NAME STRUCT)` that name them, the
+//! Sum types (`tenon-lang/docs/sums.md`): the aliases `(type NAME STRUCT)` that name them, the
 //! constructors of their tags, `case`, which takes their values apart, and the tags of the
 //! values at run time.
 

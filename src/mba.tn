@@ -1,4 +1,4 @@
-# The module mba, the library of the simplification (docs/lang-lib/), which a program reads
+# The module mba, the library of the simplification (docs/mba/), which a program reads
 # with (import "mba"): the global variables and their default values, the pipelines the passes
 # are given, the function `simplify` and the declarations of the built-in functions the host
 # implements. It holds only definitions: forms `(def ...)`, which may span lines, `(foreign ...)`, `(extern

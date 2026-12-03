@@ -1,4 +1,4 @@
-//! Tuples in elaboration (`docs/lang/tuples.md`): `(a, b, ...)` and `(a, b) = t`.
+//! Tuples in elaboration (`tenon-lang/docs/tuples.md`): `(a, b, ...)` and `(a, b) = t`.
 
 use super::ast::{Choice, Fun, Holds, On, Pipe, Slot, show_tuple_taken, stage, starts_with_value};
 use super::elab::{ELEM, Elab, name_read, reading_of, some_value};
