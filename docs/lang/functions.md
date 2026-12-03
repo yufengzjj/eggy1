@@ -251,7 +251,15 @@ xs | t = grow | (if ((head t) < first_after) (k grow t) id) | (filter (h (sq | g
 <a id="junction-defs"></a>
 ## 10. `@junction` 和 `@convert` 的定义
 
-`@junction` 定义一个**接点**：拿着下一步（一个函数参数 `step`）和流过来的值，给出这一步的结果；`@convert` 定义一个**转换**：把一个值转成另一种类型。一步的值怎样交给下一步只由这两种定义给出，核心和语言的模块不带任何接点（《[求值](evaluation.md#junctions)》 第 3 节）。两者都是 `@inline` 的 `def`（第 4 节），多带一个角色：
+`@junction` 定义一个**接点**：管线里一步的值怎样交给下一步；`@convert` 定义一个**转换**：把一个值转成另一种类型。一步的值怎样交给下一步只由这两种定义给出，核心和语言的模块不带任何接点（《[求值](evaluation.md#junctions)》 第 3 节）。两者都是 `@inline` 的 `def`（第 4 节），多带一个角色。
+
+**名字是自己取的**：接点和转换的名字（下面的 `apply`、`each`、`when`、`machine`、`wrap`）和参数名（`step`、`x`、`l`、`o`、`t`）都是写定义的人取的，不是语言的标识，换成别的名字行为不变：`(def @junction (apply next v) (next v))` 和下面的 `apply` 一样。核心只认三样：
+
+1. 属性 `@junction` 或 `@convert`；
+2. 参数的位置：`@junction` 恰好两个参数，**第一个是下一步**（函数），**第二个是流过来的值**；`@convert` 恰好一个参数，是要转换的值；
+3. 由函数体推出的签名：流过来的值和下一步的类型套得上这个签名，这个接点才用得上（几个都套得上取最具体的，《[求值](evaluation.md#choosing)》 第 3.2 节）。
+
+接点不按名字调用，两个参数由核心在每个接点处给：第一个是那一处的下一步做成的闭包（缺参数的调用，`5 | (add 2)` 里是还缺最后一个参数的 `(add 2)`），第二个是上一步的值，原样交进来。所以 `5 | inc` 选中 `apply` 时就是 `(apply inc 5)`：`step` 是 `inc`，`x` 是 5，函数体 `(step x)` 即 `(inc 5)`。下一步要的类型和交给它的值合不上、接点是带一个 `@convert` 选中的时，转换发生在值填进 `step` 的参数时（下一步 `twice` 要 `[num]` 时，`3 | twice` 里 `step` 收到 3，经 `@convert one` 成 `[3]` 再调用 `twice`），接点的函数体照样原样交出它的值。
 
 ```
 (def @junction (apply step x) (step x))                  # @junction (apply step:a->b x:a) b
@@ -261,6 +269,14 @@ xs | t = grow | (if ((head t) < first_after) (k grow t) id) | (filter (h (sq | g
 (def @junction (machine step t) (st, es) = t | (fold_from step st es 0))       # @junction (machine step:(a, b)->a t:(a, [b])) a
 (def @convert (wrap x) (opt.some x))                     # @convert (wrap x:a) a?
 ```
+
+| 定义 | 函数体做什么 | 什么时候用上它 |
+|---|---|---|
+| `apply` | 把值原样交给下一步，调用一次 | 下一步收得下这个值 |
+| `each` | 对列表的每个元素调用下一步，给出的列表接起来 | 流过来的是列表，下一步收一个元素、给出列表 |
+| `when` | 有值才调用下一步，结果包成 `X?`；none 时给 none | 流过来的是 `X?`，下一步收 `X` |
+| `machine` | 流过来的是状态和一串事件，逐个事件调用下一步得新状态（循环在普通的递归 `def` `fold_from` 里） | 流过来的是 `(状态, [事件])`，下一步收 `(状态, 事件)`、给出状态 |
+| `wrap`（`@convert`） | 把值包成 `X?` | 要 `X?` 的地方给的是 `X` |
 
 在接点处怎样选（流过来的值和下一步的类型套进签名，取最具体的，填进去的值合不上时至多一个 `@convert`）见《[求值](evaluation.md#choosing)》 第 3.2、3.3 节。Result、状态机、解析器的例子在 `tests/lang/eval-junction-bodies.pipe`。
 
