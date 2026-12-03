@@ -105,7 +105,7 @@ pipeline=P、prepass=P、polish=P、rewrite=P、simba=P   # 即 (def (NAME g) g 
 **`@inline` 的 `def` 是宏，不是函数**：在写它的地方展开，不开新的运行，共享调用处的作用域，局部变量各是各的：
 
 - 函数体的各步接在调用处的序列里（调用写成 `NAME` 或 `(NAME ARG ...)` 都是；函数体写成 `a | b` 还是 `(a | b)` 都一样），里面给全局变量的赋值作用到那条序列的末尾（`(def @inline (lim n p:[term]->[term]) split_runs = n | p)`）。函数体绑定的局部变量（值变量、函数变量、拆开绑定 `(a, b) = t` 的名字，《[元组](tuples.md)》 第 3 节）同 `case` 分支绑定的名字（《[和类型、case 和类型别名](sums.md)》 第 4 节）：每个调用处各自改名，只在这次展开的函数体里读得到，调用之后读不到（`(f 1) | x` 报 `unknown name x`），不和调用处同名的变量冲突，同一条序列里的几次调用可以绑定不同类型的值（`(def @inline (f t) t | x = id | x)` 之后 `(f 1)` 和 `(f "x")` 可以写在一起）。函数体开头少写最后一个参数的一步读调用处的上一步输出：`(def @inline (lb) (lowbits lowbits_lims) | (relate relate_lims memo_key rewrite))` 在 `a | lb` 里就是 `a | (lowbits lowbits_lims) | (relate relate_lims memo_key rewrite)`。这是函数体露出来的唯一地方，它的参数仍只是头里写的，签名照头写，不加参数。
-- 函数体按展开后的样子在调用处检查（类型、局部变量和赋值的检查、警告）。定义时只读名字和语法（未知的名字在定义处报错），类型在每个调用处各查一次，各用那个调用的类型（`(def @inline (pair_of x) (x, x))` 在 `(pair_of 1)` 里给出 `(num, num)`，在 `(pair_of r)` 里给出 `([term], [term])`），每个调用的接点各自决定；没有调用的宏不查类型。展开处的错误写在调用所在的项里，前面写出这个调用：`in @inline (inc "a"): n + 1 has operands of two types: text and num`。名字是运算符的 `@inline` 定义（模块 `num` 的 `!= > <= >=`）的调用写成中缀，报错不带这个前缀，说写下的调用和操作数（`x > 3 has operands of two types: term and num`、`o gives num?, where a num is needed: write (else D o)`）：检查把操作数当作值参数的实参在调用处查，函数体里的参数照操作数写下的样子命名。
+- 函数体按展开后的样子在调用处检查（类型、局部变量和赋值的检查、警告）。函数体是按类型变量写的：它的值参数和它绑定的值变量存调用给它们的值，调用给的是函数值时也一样（`else` 在 `o:(num->num)?` 上给出函数值，《[和类型、case 和类型别名](sums.md)》 第 7 节），同不带 `@inline` 的多态 `def`；"值变量不存函数值"只查调用处自己写的变量。打印定义和展开处的错误照函数体写的名字写，不写每次展开的改名。定义时只读名字和语法（未知的名字在定义处报错），类型在每个调用处各查一次，各用那个调用的类型（`(def @inline (pair_of x) (x, x))` 在 `(pair_of 1)` 里给出 `(num, num)`，在 `(pair_of r)` 里给出 `([term], [term])`），每个调用的接点各自决定；没有调用的宏不查类型。展开处的错误写在调用所在的项里，前面写出这个调用：`in @inline (inc "a"): n + 1 has operands of two types: text and num`。名字是运算符的 `@inline` 定义（模块 `num` 的 `!= > <= >=`）的调用写成中缀，报错不带这个前缀，说写下的调用和操作数（`x > 3 has operands of two types: term and num`、`o gives num?, where a num is needed: write (else D o)`）：检查把操作数当作值参数的实参在调用处查，函数体里的参数照操作数写下的样子命名。
 - 它不是函数值：单独写的名字（要参数或要上一步输出的宏）不能传给函数类型的参数，不能存进函数变量，也不能打印（`h is @inline, a macro ...`）。写在函数类型位置里的调用 `(h ...)`、含它的管线 `(h | id)` 是在那里展开，可以写：`(best 1 p (cand 1 "first" rebuild_main))`。不带参数、只给出一个值的宏（`region_lims`）就是那个值。
 - 读到时就展开：之后重新定义它，已经读好的地方不变（没有晚绑定，第 6 节）；它不能调用自己（直接或经过别的 `@inline`）。
 - 参数照第 2 节传：值参数（也包括最后一个参数）在调用时求一次值，按值传，放在调用处变量表里这次调用自己的名字下（`g#N`，用户写不出），函数体里的 `g` 读它，所以嵌套的调用互不覆盖；函数参数是闭包。任何类型的参数都可以。参数的种类按函数体里的用法定（2.3），调用处按种类读实参：函数参数照 2.2，没写类型的值参数的实参照写出的样子读（2.1），它的类型在展开处检查。
@@ -171,7 +171,7 @@ prepass=(union id rewrite) | (keep_if (size <= 20))
 prepass=(union id rewrite) | (filter (under 20)) | (if (on_main 0 (under 9)) (relate relate_lims memo_key rewrite) id all_of)
 
 (def (each f:term->term g:[term]) g | f)
-prepass=(each (rewrite_top rewrite)) | f:term->num = (size <= 20) | (filter f) | g:term->term = (relate relate_lims memo_key rewrite) | (each g)
+prepass=(each (rewrite_top rewrite)) | f:term->num = (size <= 20) | (filter f) | h:term->term = (relate relate_lims memo_key rewrite) | (each h)
 
 (def (pick pred t) t | (if ((pred t) > 5) rewrite id))   # pred 推成 [term]->num
 prepass=(pick (on_main 0 size))                       # 对 t 求值：t 的第一个元素的大小，t 为空时 0

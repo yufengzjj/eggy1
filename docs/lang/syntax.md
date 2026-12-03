@@ -42,7 +42,7 @@ step    := NAME                            # 不带参数的函数（包括 def 
          | NAME ':' TYPE '=' item          # 绑定函数变量（《[函数定义](functions.md)》 第 8 节）
          | '(' FUNC arg* last? ')'         # 函数调用（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节、《[函数定义](functions.md)》 第 3 节）
          | '(' program ')'                 # 分组：一条嵌套的序列
-         | '(' 'case' (PAT BODY)+ X? ')'   # 按标签拆一个和类型的值（《[和类型、case 和类型别名](sums.md)》 第 4 节）；PAT := TAG | '(' TAG NAME ')' | '(' TAG '(' NAME (',' NAME)+ ')' ')' | '_'，BODY 和 X 各是一项
+         | '(' 'case' (PAT BODY)+ X? ')'   # 按标签拆一个和类型的值（《[和类型、case 和类型别名](sums.md)》 第 4 节）；PAT := TAG | '(' TAG BIND ')' | '(' TAG '(' BIND (',' BIND)+ ')' ')' | '_'，BIND := NAME | NAME ':' TYPE（函数变量），BODY 和 X 各是一项
 last    := NAME | '(' program ')'          # 写出的最后一个参数（《[函数定义](functions.md)》 第 3 节）
 expr    := expr '||' expr | expr '&&' expr | '!' expr       # 运算符表达式：写成中缀的调用（《[表达式](expressions.md)》 第 1 节）
          | sum CMP sum | sum

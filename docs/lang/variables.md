@@ -40,7 +40,7 @@ use_poly_mba = use_poly_mba && (on_main 0 mul) > 0        # 按上一步输出�
 给一个不是全局变量（《[化简库的变量](../lang-lib/variables.md)》）的名字赋值，就在本次运行里新建一个**局部变量**。局部变量有两种，由左边写没写类型定（第 6 节），不由名字或右边的写法定：
 
 - **值变量**存右边给出的值，它的类型是检查时右边的类型，同一条规则对所有的类型：`n = main` 是 `term?`，`n = ((on_main 0 size) * 2)` 是 `num`，`ns = (t | size)`（`t` 是列表）是 `[num]`，`x = main` 是元素 `term?`，`s = (main | show)` 是 `text`，`u = (f 3)`（`f` 给出元组）是元组。
-- **函数变量**存函数值，要写类型：`f:term->num = size`、`(h:term->num, k) = fs`（《[函数定义](functions.md)》 第 8 节，《[元组](tuples.md)》 第 3 节）。右边是函数值而左边没写类型时报错（`... gives term->num, a function value: a variable holds one where its type is written`），检查给出的类型是函数时也一样。
+- **函数变量**存函数值，要写类型：`f:term->num = size`、`(h:term->num, k) = fs`、`case` 的分支 `(some f:num->num)`（《[函数定义](functions.md)》 第 8 节，《[元组](tuples.md)》 第 3 节，《[和类型、case 和类型别名](sums.md)》 第 4 节）。右边是函数值而左边没写类型时报错（`... gives term->num, a function value: a variable holds one where its type is written`），检查给出的类型是函数时也一样。
 
 **一个变量只有一种类型**，运行前就定下：再绑定时右边要给出同一类型的值，否则报 `n holds num?, so it cannot be bound to [term]: rewrite gives [term]`（`t = empty | ... | t = id` 可以：`[a]` 和 `[term]` 是同一类型）。前一个绑定的类型在再绑定处还不知道时，它由前一个绑定和别的用法定下（和先后无关），再绑定照样要给出这个类型，报的也是这条（`(def (f g) g | r = id | r = (size g) | r)` 报 `r holds term, so it cannot be bound to num: (size g) gives num`）；值变量和函数变量之间也不能互换（`f is a function variable, so it cannot hold the value 3 gives`）。不能和全局变量、函数、`def` 名或参数同名，所以遮不住全局变量。
 

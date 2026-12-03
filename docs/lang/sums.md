@@ -74,6 +74,8 @@
   - `(TAG NAME)`：把带的值绑定到局部变量 `NAME`；
   - `(TAG (a, b, ...))`：带的值是元组时拆开，每个位置绑定一个名字（规则同 `(a, b) = t`，《[元组](tuples.md)》 第 3 节）。
 
+  名字同别的局部变量分两种，由写没写类型定（《[变量与作用域](variables.md)》 第 5 节）：只写名字是值变量；名字后面写函数类型（`(some f:num->num)`、`(some (f:term->num, k))`）是函数变量，存带的函数值，在分支里照函数变量读（`(f 3)`、`3 | f`）。名字后面写的不是函数类型时报 `n:num in (some n:num): a name there takes a type where it holds a function value, as in (some f:term->num)`；带的值是函数而名字没写类型时报 `f holds num->num, a function value: a branch of case binds one where its type is written, as in (TAG f:num->num)`；写的类型和带的值的类型不同时报 `f holds num->num; the value it is bound to is num`。
+
   模式只有这一层，`(some (some v))` 报 `expected a branch of case: TAG, (TAG NAME) or _; found (some (some v))`。`TAG` 只在标签里查找，写法同函数名（可以写 `m.some`），同名的函数（如 `@convert some`）不遮住标签；不是标签的名字报 `size is no tag: ...`，未知的报 `unknown name somee; did you mean some?`；不带值的标签写了绑定报 `none carries no value: write none, not (none v)`。`_` 是**默认分支**，管没写出的标签，只能写在最后（`the branch _ of case comes last`）。
 - 第一个带标签的 `PAT` 的别名定下 `case` 拆的类型：别的 `PAT` 的标签要是这个和的标签（结构相同的别名的标签也可以），否则报 `case takes a?; ok is not one of its tags: none some`；同一个标签不能有两个分支（`case has two branches for some`）；只有 `_` 时没有类型可定（`case needs a branch for a tag, which tells the type it takes apart`）。
 - **写全**：每个标签恰有一个分支，或者有 `_`，否则报 `case on a? has no branch for none: write none BODY, or _ BODY`。`_` 一个标签也不管时警告 `the branch _ of case covers no tag: ...`（在 `def` 里前面写出函数名）。
@@ -110,4 +112,5 @@
 - `F` 要是读完整个程序后的一个函数，两个参数，先是默认值、后是这个别名的值，给出它带的值：`(F d:a x:(T a)) a` 是它的签名的特例（`T` 是这个别名；`@inline` 的 `def` 没有签名，只查两个参数）。不是函数报 `maybe: @default nope names no function; @default names a function (nope D X) of a default and a value of maybe, giving what X holds, else D`，形状不对报 `maybe: @default pick is (pick d:num x:num) num; ...`。
 - 只写在一个参数的别名上：`(type @default else (two a b) ...)` 报 `two: @default else is on a type of one parameter, whose value the function gives with a default, as in (type @default else (two a) ...)`。
 - 一个别名写一次：`a type has @default once`。
+- `X` 是函数类型时 `else` 也照常用（`(else inc o)`，`o:(num->num)?`，给出 `num->num`）：`else` 的 `d` 是类型变量的值参数，单独写的函数名照《[求值](evaluation.md)》 第 4 节规则 2 读，没有上一步的输出时是它的函数值；有上一步的输出、又有接点接得上时由它填入（`1 | (else inc o)` 里 `inc` 由 `1` 填入，报 `the branches of case give num->num and num`）。要在那里给函数，先存进函数变量，或用 `case` 的函数变量拆它。
 - 核心不带 `X?` 的接点和转换：值有 `some` 时才调用下一步、把 `X` 作成 `X?` 这类做法，由程序或库写成 `@junction`、`@convert` 定义（《[函数定义](functions.md)》 第 10 节）。

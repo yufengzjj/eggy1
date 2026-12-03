@@ -306,8 +306,8 @@ t = all_of | (best 1 rewrite (t | use_clustered = 0 | rewrite))
 # 另一种重建，只在它确实不同且更小时加进列表里
 t = all_of | (union id (cand pre_halve_input "halve_input" (t | (halve rewrite) | (filter (!(same (main t)) && size < (on_main inf size t))) | (rebuild rewrite))))
 
-# 先存默认值，条件满足时覆盖
-b = all_of | (if (on_main 0 mixed) (rewrite | b = all_of) id all_of) | (b | all_of)
+# 条件满足时才改写，存下结果，后面再并进来
+b = (if (on_main 0 mixed) rewrite id all_of) | (lowbits lowbits_lims) | (union id b)
 
 # 变量存另一条管线的结果，收到的值原样传下去
 t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (on_main inf size t)))
@@ -315,14 +315,14 @@ t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (on_main inf 
 # 给一段步骤限时，到期后其中 mba 的函数给回最后一个参数的值，接着运行后面的
 (lowbits lowbits_lims) | time_limit = clock + 500 | (relate relate_lims memo_key rewrite) | (tfunc tfunc_lims) | time_limit = inf | (finish rewrite)
 
-# 只在这一段里改限值，值按上一步的输出算
-(split_lims = (new_split_lims splits split_depth ((on_main 0 vars) * 2) split_max_unknown_bits lowbits_lims) | (split_bits split_lims (rebuild rewrite))) | rewrite
+# 只在这一段里改限值（`split_lims` 由 `split_runs` 等变量造出），值按上一步的输出算
+(split_runs = (on_main 0 vars) * 2 | (split_bits split_lims (rebuild rewrite))) | rewrite
 
 # 局部改写：每步只在变小时采用，一轮变小了就再来一轮，至多 8 轮
-(scope (rewrites = polish_rewrites
+(scope (rewrites = (counter polish_rewrites rewrites)
   | (repeat_smaller 8
-      ((smaller "polish_push_not" polish_push_not)
-      | (smaller "polish_factor" polish_factor)))))
+      ((smaller "polish_push_not" (polish_push_not | drop_identities))
+      | (smaller "polish_factor" (polish_factor | drop_identities))))))
 ```
 
 命令行上：
@@ -331,7 +331,7 @@ t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (on_main inf 
 eggy1 --show-passes                                         # 命令行写的程序（注释行）和当前的全部设置
 eggy1 --passes "extra=0 off=relate" -n u32 "expr"
 eggy1 --passes "prepass=(lowbits lowbits_lims) | (if (on_main 0 mixed) rewrite id all_of)" -n u32 "expr"
-eggy1 --passes "prepass=lowbits | use_relate=0 | rewrite time_limit=2000" -n u32 "expr"   # 前一项里的赋值，后一项是时限
+eggy1 --passes "prepass=(lowbits lowbits_lims) | use_relate=0 | rewrite time_limit=2000" -n u32 "expr"   # 前一项里的赋值，后一项是时限
 eggy1 --passes "file=my.pipe" -n u32 "expr"
 cargo run --release --example bench -- --passes "pre-=halve_input" bench-data/a.txt
 python -I scripts/bench-shards.py ... "--passes=off=relate;extra=0"   # 写成一个参数
