@@ -1,6 +1,6 @@
 # 化简库的变量
 
-全局变量都在 `src/mba.pipe` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[词法和语法](../lang/syntax.md)》 第 3.2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码不读这些变量：管线用 `if` 测开关，或者把变量作参数传给内置函数（`(egglog "first" iter_limit match_limit ban_length trace)`、`(semi_linear ... semi_leaves ...)`）；限值由 `mba.pipe` 的函数按族放进化简库的外部类型的值里（第 4.1 节），作参数传给 pass；数值类型在项里（`num_type` 只是 `parse` 的参数）。时限 `time_limit` 也是这里的普通变量，由宿主的内置函数读（第 3 节）；语言自己不读任何变量。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md)》 第 2 节），下表的"上限"就是那里写的值。
+全局变量都在 `src/mba.pipe` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[名字和模块](../lang/modules.md#modules)》 第 2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码不读这些变量：管线用 `if` 测开关，或者把变量作参数传给内置函数（`(egglog "first" iter_limit match_limit ban_length trace)`、`(semi_linear ... semi_leaves ...)`）；限值由 `mba.pipe` 的函数按族放进化简库的外部类型的值里（第 4.1 节），作参数传给 pass；数值类型在项里（`num_type` 只是 `parse` 的参数）。时限 `time_limit` 也是这里的普通变量，由宿主的内置函数读（第 3 节）；语言自己不读任何变量。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.pipe` 的 `check_limits` 检查（《[变量与作用域](../lang/variables.md#global-values)》 第 2 节），下表的"上限"就是那里写的值。
 
 ## 1. 开关
 
@@ -37,7 +37,7 @@ Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` �
 | `printed` | 2 | 从打印结果再跑几轮（0 不跑）；默认 `pipeline` 写 `(repeat (printed - 1) later)` |
 | `match_limit` | 64 | back-off 调度：一条规则每次运行最多匹配几次，超过就被禁用；作参数传给 `egglog`，下一轮 egglog 起生效 |
 | `ban_length` | 3 | back-off 调度：被禁用的规则先停几次运行；作参数传给 `egglog`，下一轮 egglog 起生效 |
-| `num_type` | 来自 `-n`（`mba.pipe` 定义成 `"i64"`） | 数值类型的名字（文本），`parse` 的参数：`(parse num_type "EXPR")`；读入的项带着类型（《[管线语言](../lang/README.md)》 第 1.2 节） |
+| `num_type` | 来自 `-n`（`mba.pipe` 定义成 `"i64"`） | 数值类型的名字（文本），`parse` 的参数：`(parse num_type "EXPR")`；读入的项带着类型（《[程序](../lang/program.md#parse-show)》 第 5 节） |
 | `trace` | 来自 `--trace`（`mba.pipe` 定义成 0，关） | 不为 0 时把预处理的各个重建和每轮的大小写到 stderr；作参数传给打印它们的 `tag`、`label`、`pre_done`、`egglog` |
 
 ## 3. 预算与时限
@@ -50,7 +50,7 @@ Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` �
 | `bit_split_budget` | `(new_counter inf)` | 剩下的 `bit_split` 拆分对数，`semi_linear` 用；每个 `cand` 绑定成 `(counter cand_bit_splits bit_split_budget)`（`cand_bit_splits` 是默认管线读的限值，Rust 不读） |
 | `time_limit` | `inf`（全名 `mba.time_limit`） | 截止时刻，`clock` 的毫秒（进程开始以来的毫秒数）：`time_limit = clock + 2000` 是从此刻起 2000 ms，`time_limit = 0` 是已经过去的截止时刻，`inf` 不限；读它得到截止时刻本身，剩下的毫秒数写 `time_limit - clock`。过了它，`mba` 的内置函数和 `timed` 给回最后一个参数的值（见下）。`--passes time_limit=MS` 写成 `mba.time_limit = clock + (MS)`。bench 用 `-t` 乘以它的 `--time-limit` 比例（默认 0.8）作 `time_limit=MS` 传给子进程，比例为 0 时传 `inf`；写在 `--passes` 里的在它之后，所以优先 |
 
-`time_limit` 是普通的全局变量，照《[变量与作用域](../lang/variables.md)》 第 1 节最内层的绑定起作用，里层的绑定可以晚于外层：
+`time_limit` 是普通的全局变量，照《[变量与作用域](../lang/variables.md#global-scope)》 第 1 节最内层的绑定起作用，里层的绑定可以晚于外层：
 
 ```
 a | time_limit = clock + 1000 | b | time_limit = inf | c     # 只限 b

@@ -1,10 +1,10 @@
 # 命令行和 --passes
 
-`--passes` 的值是若干**项**。命令行把每一项写成程序源文本里的一项（下表），排在 `(import "mba")`、`-n`、`-m`、`-i` 的定义之后、化简的语句之前（《[管线语言](lang/README.md)》 第 1 节）；`NAME=VALUE`、`pipeline=P`、`off=a,b` 这样的项只是命令行的简写。
+`--passes` 的值是若干**项**。命令行把每一项写成程序源文本里的一项（下表），排在 `(import "mba")`、`-n`、`-m`、`-i` 的定义之后、化简的语句之前（《[程序](lang/program.md#command-line)》 第 4 节）；`NAME=VALUE`、`pipeline=P`、`off=a,b` 这样的项只是命令行的简写。
 
 `eggy1 run FILE.pipe` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`eggy1 run -e SOURCE` 执行一段源代码字符串，`eggy1 run -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数、文本照写，`inf` 写成 `inf`，列表写成 `[a, b, ...]`，元素（单独的也一样，如以 `main` 结束的程序）按它自己的类型写成中缀，none 写成 `none`，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
 
-`eggy1 --show-builtins` 按模块写出内置函数：每个模块一节，节里按源里的顺序写每个声明的说明和用全名写的 `extern` 声明（核心的带类型变量和 `where`），再写这个模块的 `type`、`trait`、`impl` 项（`opt` 一节是 `(type @postfix @default else (opt a) <none | some: a>)`，节末是 `@inline (opt.else d x)`；`num`、`io` 两节各加一行注释说明元组的规则，《[trait 和实现](lang/traits.md)》 第 7 节），节末是这个模块的 `def` 的签名。
+`eggy1 --show-builtins` 按模块写出内置函数：每个模块一节，节里按源里的顺序写每个声明的说明和用全名写的 `extern` 声明（核心的带类型变量和 `where`），再写这个模块的 `type`、`trait`、`impl` 项（`opt` 一节是 `(type @postfix @default else (opt a) <none | some: a>)`，节末是 `@inline (opt.else d x)`；`num`、`io` 两节各加一行注释说明元组的规则，《[trait 和实现](lang/traits.md#builtin-traits)》 第 7 节），节末是这个模块的 `def` 的签名。
 
 ## 1. 分项
 
@@ -12,34 +12,34 @@
 - 括号外的空白：后面一段以 `KEY=`、`KEY+=`、`KEY-=` 或 `(def` 开头，或是一个名字、再后面一段是单独的 `=`（`NAME = VALUE`），且前一段不以 `|` 结尾时，开始新的一项，否则接在上一项后面。所以 `prepass=a | split_runs=4 | b` 是一项，`prepass=a split_runs=4` 是两项。
 - `#` 到行尾是注释。
 
-命令行写出的程序一项一行（《[词法和语法](lang/syntax.md)》 第 2 节），项里的换行写成空格。
+命令行写出的程序一项一行（《[词法和语法](lang/syntax.md#lines)》 第 2 节），项里的换行写成空格。
 
 ## 2. 项
 
 | 项 | 含义 |
 |---|---|
-| `NAME=VALUE` | 程序的一项定义 `M.NAME = VALUE`，`M` 是 `mba` 或语言里有这个变量的那个模块（`max_leaves=7` 是 `mba.max_leaves = 7`；`NAME` 也可以写全名，`mba.max_leaves=7`；都没有时是程序自己的变量 `NAME = VALUE`，名字是函数时报错）：在原来定义的位置替换它（《[管线语言](lang/README.md)》 第 1.1 节），所以 `mba.pipe` 里读它的定义（`semi_leaves = max_leaves`）读到这个值。值同管线里的写法，可以是表达式，在那个位置求值，所以不能读它自己定义的名字或在那个位置之后才定义的名字（`iter_limit=iter_limit*2` 报 `iter_limit = iter_limit * 2 reads iter_limit, the name it defines`）。写错名字是一个新的变量，警告 `kep is defined and never read; did you mean keep?`。项里的空格只在后一段不像新的一项（不以 `KEY=` 开头）时才接在这一项里：`keep=keep + 1` 是一项（`Display` 就这样写），`keep=keep +1` 也是；要稳妥就不写空格 |
+| `NAME=VALUE` | 程序的一项定义 `M.NAME = VALUE`，`M` 是 `mba` 或语言里有这个变量的那个模块（`max_leaves=7` 是 `mba.max_leaves = 7`；`NAME` 也可以写全名，`mba.max_leaves=7`；都没有时是程序自己的变量 `NAME = VALUE`，名字是函数时报错）：在原来定义的位置替换它（《[变量与作用域](lang/variables.md#top-level-definitions)》 第 7 节），所以 `mba.pipe` 里读它的定义（`semi_leaves = max_leaves`）读到这个值。值同管线里的写法，可以是表达式，在那个位置求值，所以不能读它自己定义的名字或在那个位置之后才定义的名字（`iter_limit=iter_limit*2` 报 `iter_limit = iter_limit * 2 reads iter_limit, the name it defines`）。写错名字是一个新的变量，警告 `kep is defined and never read; did you mean keep?`。项里的空格只在后一段不像新的一项（不以 `KEY=` 开头）时才接在这一项里：`keep=keep + 1` 是一项（`Display` 就这样写），`keep=keep +1` 也是；要稳妥就不写空格 |
 | `time_limit=MS` | 写成 `mba.time_limit = clock + (MS)`：从这一项执行时起 `MS` 毫秒（《[化简库的变量](lang-lib/variables.md)》 第 3 节）；`time_limit=inf` 是 `clock + (inf)`，即不限。`--show-passes` 写回成 `time_limit=MS` |
 | `NAME = VALUE` | `=` 两边有空格：源文件的写法（第 3 节），原样成为程序的一项：不带模块时定义程序（模块 `program`）自己的变量，替换 `mba` 的变量要写 `mba.NAME = VALUE`。`--show-passes` 用它写出 `file=PATH` 定义的变量（用全名，`a.times = ...`） |
 | `off=a,b`、`off+=a`、`off-=a` | 对 pass 开关 `use_NAME`（《[化简库的变量](lang-lib/variables.md)》 第 1 节）的赋值，名字写 pass 名：`off+=a` 是 `mba.use_a = 0`，`off-=a` 是 `mba.use_a = 1`，`off=a,b` 按 `mba.pipe` 定义的顺序给模块 `mba` 里每个名字以 `use_` 开头的变量赋值，`use_a`、`use_b` 是 0，其余是 1。`--show-passes` 把这样一串赋值写回成 `off=`、`off+=`、`off-=` |
 | `pipeline=P`、`prepass=P`、`polish=P`、`rewrite=P`、`simba=P` | 重新定义 `mba.pipe` 的这个函数：`(def (mba.pipeline g) g \| P)`、`(def (mba.prepass_steps g) g \| P)`、`(def (mba.polish_steps g) g \| P)`、`(def (mba.rewrite g) g \| P)`、`(def (mba.simba_steps g) g \| P)` 的简写（《[化简库的内置函数](lang-lib/builtins.md)》 第 1 节；`P` 或前面的项写到 `g` 这个名字时，参数改叫 `g1`、`g2`……）；`rewrite=P` 不带缓存，要缓存写 `rewrite=(memo "rewrite" memo_key P)` |
 | `polish=a,b,...` | 全是 polish pass 名时：依次尝试这些 `polish_NAME`，变小才保留，有一个变小就重来，至多保留 `polish_wins` 次（`repeat_smaller`） |
 | `(def [@inline] (NAME PARAM ...) P)` | 定义函数（《[函数定义](lang/functions.md)》）：不带模块的 `NAME` 是程序自己的函数，`(def (mba.NAME g) g \| P)` 重新定义 `mba` 的。`mba.pipe` 定义的函数（`first_round`、`later`、`gates`、`rebuild_main`、`rebuild`、`finish`……）也能用 |
-| `file=PATH` | `(import "PATH")`（《[管线语言](lang/README.md)》 第 1 节） |
+| `file=PATH` | `(import "PATH")`（《[名字和模块](lang/modules.md#import)》 第 3 节） |
 | `pre=a,b`、`pre+=a`、`pre-=a` | 预处理造哪些重建，对开关 `pre_NAME`（《[化简库的变量](lang-lib/variables.md)》 第 1 节）的定义（写成 `mba.pre_NAME = ...`）：`pre=a,b` 把 `pre_a`、`pre_b` 设成 1、其余 `pre_*` 设成 0，`pre+=a` 是 `pre_a = 1`，`pre-=a` 是 `pre_a = 0`；名字是 `unified no_wide split_bits halve_first over_products over_const_bitwise over_shared_bitwise halve_input unclustered` |
 | `schedule=...`、`schedule+=`、`schedule-=` | 每轮 egglog 的步骤，逗号分隔的 `run:RS`（back-off 调度）、`once:RS`、`sat:RS`（饱和），`RS` 是 `default-ruleset canonicalization constant-folding analysis identity-zero-element simplify` 之一 |
 
-各项按出现顺序成为程序的项；`schedule` 项没有语言的写法，由命令行直接改程序的调度。`--show-passes` 怎样写出 `def` 见《[函数定义](lang/functions.md)》 第 1 节。顶层的定义在表达式之前执行，那时还没有上一步的输出，所以 `split_runs=(vars main)*3` 报 `main gives [a]->a? here, where vars takes t:term (the program starts with no previous output)`（要按要化简的项算就写进管线里）；在列表上单独的 `vars` 给出 `[num]`，赋给全局变量时报错，要写出元素 `(on_main 0 vars)`（《[求值](lang/evaluation.md)》 第 3、6 节）。
+各项按出现顺序成为程序的项；`schedule` 项没有语言的写法，由命令行直接改程序的调度。`--show-passes` 怎样写出 `def` 见《[函数定义](lang/functions.md#def)》 第 1 节。顶层的定义在表达式之前执行，那时还没有上一步的输出，所以 `split_runs=(vars main)*3` 报 `main gives [a]->a? here, where vars takes t:term (the program starts with no previous output)`（要按要化简的项算就写进管线里）；在列表上单独的 `vars` 给出 `[num]`，赋给全局变量时报错，要写出元素 `(on_main 0 vars)`（《[求值](lang/evaluation.md#junctions)》 第 3、6 节）。
 
 命令行的 `-n T`、`-m N`、`-i N`、`--trace` 也是程序里的定义（`mba.num_type = "T"`、`mba.restarts = N`、`mba.iter_limit = N`、`mba.trace = 1`），同样替换 `mba.pipe` 里的定义。
 
 ## 3. 源文件
 
-`src/mba.pipe` 和 `import` 读的文件都是源文件，由《[管线语言](lang/README.md)》 第 1 节的顶层项组成，一行一项（《[词法和语法](lang/syntax.md)》 第 2 节；一个文件是一个模块，名字是文件名去掉 `.pipe`，《[词法和语法](lang/syntax.md)》 第 3.2 节）；`mba.pipe` 只写定义：
+`src/mba.pipe` 和 `import` 读的文件都是源文件，由《[程序](lang/program.md#program)》 第 1 节的顶层项组成，一行一项（《[词法和语法](lang/syntax.md#lines)》 第 2 节；一个文件是一个模块，名字是文件名去掉 `.pipe`，《[名字和模块](lang/modules.md#import)》 第 3 节）；`mba.pipe` 只写定义：
 
 - 括号形式 `(def ...)`（`extern` 只在语言和宿主登记的源里），可以跨行；
-- 定义行 `NAME = VALUE`，到行尾为止。它**定义** `NAME`：之后它就是《[变量与作用域](lang/variables.md)》 第 1 节的全局变量，值是这一步的结果。是程序顶层的一步，在导入的位置按出现的顺序执行；后面（程序里、命令行写的）同名的定义在它的位置替换它（《[管线语言](lang/README.md)》 第 1.1 节）。`mba.pipe` 里的定义（`restarts = inf`、`time_limit = inf`、`rewrites = (new_counter inf)`……）也是这样的定义。
-- 语句（《[管线语言](lang/README.md)》 第 1 节），`mba.pipe` 里没有。
+- 定义行 `NAME = VALUE`，到行尾为止。它**定义** `NAME`：之后它就是《[变量与作用域](lang/variables.md#global-scope)》 第 1 节的全局变量，值是这一步的结果。是程序顶层的一步，在导入的位置按出现的顺序执行；后面（程序里、命令行写的）同名的定义在它的位置替换它（《[变量与作用域](lang/variables.md#top-level-definitions)》 第 7 节）。`mba.pipe` 里的定义（`restarts = inf`、`time_limit = inf`、`rewrites = (new_counter inf)`……）也是这样的定义。
+- 语句（《[程序](lang/program.md#program)》 第 1 节），`mba.pipe` 里没有。
 - `#` 到行尾是注释。
 
 ```

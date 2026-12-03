@@ -69,7 +69,7 @@ pub fn library() -> Library {
 
 ## 3. `NativeFn`
 
-一个内置函数的 Rust 代码：`Fn(&Call, Last) -> Result<Value, Error>`，`Send + Sync`。`Call` 是这次调用（第 4 节）；`Last` 是声明的最后一个参数的类型的一个值（`Last::Own(Value)` 或 `Last::Ref(&Value)`，`get()` 借用，`value()` 取走；没有最后一个参数的声明拿到 `Value::Nothing`）；结果是声明的结果类型的值。值怎样交给最后一个参数（经哪个 `@junction`、`@convert` 定义）检查时已经定好（《[求值](../lang/evaluation.md)》 第 3 节），代码只看到声明的类型的值；它不再判断类型，`Value` 的变体不对时是 `unreachable!`。
+一个内置函数的 Rust 代码：`Fn(&Call, Last) -> Result<Value, Error>`，`Send + Sync`。`Call` 是这次调用（第 4 节）；`Last` 是声明的最后一个参数的类型的一个值（`Last::Own(Value)` 或 `Last::Ref(&Value)`，`get()` 借用，`value()` 取走；没有最后一个参数的声明拿到 `Value::Nothing`）；结果是声明的结果类型的值。值怎样交给最后一个参数（经哪个 `@junction`、`@convert` 定义）检查时已经定好（《[求值](../lang/evaluation.md#junctions)》 第 3 节），代码只看到声明的类型的值；它不再判断类型，`Value` 的变体不对时是 `unreachable!`。
 
 做法有四种：
 
@@ -93,7 +93,7 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 
 **`Typed`**：`NativeFn::of` 做的代码还留着包装前的 Rust 函数，`NativeFn::typed()`、`Builtin::typed()` 给出：`f`（函数本身，`Arc<dyn Any + Send + Sync>`）、`path`（`native!` 写的路径）、`sig`（它作为 `fn` 类型的 `std::any::type_name`）、`params`（参数的形状，最后一个参数在最后）、`result`（结果的形状）。它给 `install` 核对载体和 Rust 类型（第 5 节），也留给以后的后端直接调用，不经 `Value`。`new`、`owned`、`of_call` 和 `around` 包过的代码没有 `Typed`，不核对。
 
-公开的接口做不出的两种代码只在 crate 里面写（`Library` 的 `pub(crate)` 方法 `imp`）：读 `where` 约束的字典的（`Call::dicts`，`table` 的 `put`、`get`），和不是结构化的 `eq`、`show` 方法（`Impl::Unstructural`，std 的 `(show num)`，《[trait 和实现](../lang/traits.md)》 第 7 节）。经 `native`、`define`、`func` 登记的方法都是结构化的：mba 的 `term.(show term).show` 就是 `Obj::show`。
+公开的接口做不出的两种代码只在 crate 里面写（`Library` 的 `pub(crate)` 方法 `imp`）：读 `where` 约束的字典的（`Call::dicts`，`table` 的 `put`、`get`），和不是结构化的 `eq`、`show` 方法（`Impl::Unstructural`，std 的 `(show num)`，《[trait 和实现](../lang/traits.md#builtin-traits)》 第 7 节）。经 `native`、`define`、`func` 登记的方法都是结构化的：mba 的 `term.(show term).show` 就是 `Obj::show`。
 
 ## 4. `Call`、`Fun`、`NativeCall`
 
@@ -162,7 +162,7 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 - **`run(source, &options)`**：读、查、跑，给出 `Outcome { value, warnings }`。
 - **`execute(&compiled, &options)`**：跑读好的程序，给出 `Ran { value, written }`：`value` 是最后一个顶层语句的值（最后是定义或赋值时没有），`written` 是它照类型的 `show` 写出的文本。
 - **`execute_then(&compiled, &options, f)`**：同 `execute`，然后在程序最外层的作用域里调用 `f`（全局变量还是程序给的值），给出 `(Ran, f 的结果)`；测试用它在默认程序的变量下调用库的代码。
-- **`Options { globals, max_depth }`**：`globals` 是程序第一步之前执行的 `NAME = VALUE`（按程序读名字），`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](../lang/functions.md)》 第 6 节）。
+- **`Options { globals, max_depth }`**：`globals` 是程序第一步之前执行的 `NAME = VALUE`（按程序读名字），`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](../lang/functions.md#redefinition-recursion)》 第 6 节）。
 - **`Error`**：读、查、跑的错误都是它，`run`、`execute`、`install`、`check` 和原生代码都返回 `Result<_, lang::Error>`。消息是私有的：`Error::new(msg)` 做一个，`message()` 读，`Display` 写出它。`fail()` 把它记成当前运行的错误，给嵌套的运行用：在 `Fun::call` 里失败、又不能返回 `Result` 的代码（mba 的 `Sub::on` 给出 `Option<Term>`）调 `e.fail()`，之后这个运行的每一步都给出这个错误；外层用 `Call::failed()`、`Fun::failed()` 查。
 
 跑的程序只经 `Compiled`：宿主不碰语法树。eggy1 的 `Passes`（`src/passes.rs`）是一个 `Compiled` 加 egglog 的调度，`Deref` 到 `Compiled`，`execute` 在调度下调 `lang::execute`。
@@ -214,7 +214,7 @@ fn past(secs: f64) -> bool {
 
 ## 9. 视图
 
-宿主打印程序或列出模块时只读视图，不碰语法树；名字照程序看得见的写法写出（《[词法和语法](../lang/syntax.md)》 第 3.2 节）。
+宿主打印程序或列出模块时只读视图，不碰语法树；名字照程序看得见的写法写出（《[名字和模块](../lang/modules.md#printing-names)》 第 6 节）。
 
 - **`Compiled::items()`**：程序库之后（或 `Program::show_from_here` 之后）的项，`Item`：`Assign { full, shown, defines, value }`（`NAME = VALUE`：全名、程序写的名字、是定义还是赋值、右边）、`Import { path, qualified }`、`Statement(文本)`、`TypeItem(文本)`、`Def { comment, pretty, one_line }`（签名注释、多行和一行的写法）。eggy1 的 `--show-passes` 和 `--passes` 的写回（`cli::passes`）由它写出。
 - **`Expr`**：程序的一部分（`Item::Assign` 的右边、`Compiled::def_body(full)` 给出的函数体）：`word()`（写的是数时给出它）、`call_of(full)`（是全名 `full` 的内置函数的调用时给出各个参数；cli 用它认 `time_limit = clock + MS`）、`text()`（一行）、`pretty()`（多行，每行约 100 列以内）。
