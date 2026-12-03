@@ -106,7 +106,7 @@ impl<'a> Elab<'a> {
             _ if let Wanted::Type(w) = want
                 && w.is_function() =>
             {
-                self.no_macro_value(x, &format!("a position of the tuple takes {w}"))?;
+                self.no_macro_value(x, || format!("a position of the tuple takes {w}"))?;
                 let outer = self.has_previous;
                 let f = self.arg_read(x, outer, w, reading_of(w), &|| format!("a position of the tuple takes {w}"));
                 self.has_previous = outer;

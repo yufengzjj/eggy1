@@ -333,7 +333,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
             Pipe::App(Fun::Builtin(b), args) => {
                 let inst = cx.instance(b.sig);
                 if b.constrained {
-                    cx.wants(&inst, args.cell, &b.shown());
+                    cx.wants(&inst, args.cell, || b.shown());
                 }
                 Ok(inst.ty(&fn_type(b.sig)).into_owned())
             }
@@ -596,7 +596,7 @@ fn infix_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, previ
         return Err(err);
     }
     let inst = cx.instance(b.sig);
-    cx.wants(&inst, args.cell, &shown);
+    cx.wants(&inst, args.cell, || shown);
     let a = inst.ty(&p.ty).into_owned();
     cx.unify(&a, &g0);
     Ok(inst.result().into_owned())
@@ -746,13 +746,13 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, pre
     let own = &args[..written.unwrap_or(args.len())];
     let inst = cx.instance(b.sig);
     if b.constrained {
-        cx.wants(&inst, args.cell, &b.shown());
+        cx.wants(&inst, args.cell, || b.shown());
     }
     let result = inst.result().into_owned();
     let Some(want) = inst.last().map(|t| t.into_owned()) else {
         call_args(cx, &inst, Callee::Builtin(b), own, previous, args.cell, b.sig.gives_nothing())?;
         if own.is_empty() && b.sig.each().is_some() {
-            cx.wants_each(b.sig, previous, args.cell, &format!("{} writes the previous step's output", b.shown()));
+            cx.wants_each(b.sig, previous, args.cell, || format!("{} writes the previous step's output", b.shown()));
         }
         if let Some(p) = b.sig.params.last().filter(|p| b.sig.gives_nothing() && p.rep == Rep::One && own.len() + 1 == b.sig.params.len()) {
             let want = inst.ty(&p.ty).into_owned();
@@ -953,7 +953,7 @@ fn each_arg<'a>(cx: &mut Infer<'a>, a: &'a Pipe, previous: &Ty, callee: Callee<'
         a => value_step(cx, a, previous, |cx| format!("{} takes {}", callee.name(), callee.param(cx, i)))?,
     };
     if let Callee::Builtin(b) = callee {
-        cx.wants_each(b.sig, &g, cell, &format!("{} writes {}", b.shown(), super::ast::stage(a)));
+        cx.wants_each(b.sig, &g, cell, || format!("{} writes {}", b.shown(), super::ast::stage(a)));
     }
     Ok(())
 }
@@ -1195,9 +1195,8 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &'a Pipe, mut types: Vec<T
     cx.names.extend(names);
     let outer = (cx.base, cx.span);
     (cx.base, cx.span) = (base, span);
-    let call = super::ast::show(at);
-    let k = cx.expand(if infix { String::new() } else { call.clone() });
-    let outer_infix = std::mem::replace(&mut cx.infix, infix.then(|| (call.clone(), d.name.clone())));
+    let k = cx.expand((!infix).then_some(at));
+    let outer_infix = std::mem::replace(&mut cx.infix, infix.then(|| (super::ast::show(at), d.name.clone())));
     let outer_args = std::mem::replace(&mut cx.infix_args, match (infix, at) {
         (true, Pipe::App(_, args)) => Some(&args[..]),
         _ => None,
@@ -1207,7 +1206,7 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &'a Pipe, mut types: Vec<T
     cx.infix_args = outer_args;
     cx.expanded();
     (cx.base, cx.span) = outer;
-    let inside = |e: String| if infix { e } else { super::infer::within(&[call.clone()], &[], e) };
+    let inside = |e: String| if infix { e } else { super::infer::within(&[Some(at)], &[], e) };
     let gives = gives.map_err(inside)?;
     if *result != Ty::Nothing && !cx.unify(result, &gives) {
         return Err(inside(format!("the body gives {}, where {} is taken", cx.zonk(&gives), cx.zonk(result))));
@@ -1297,7 +1296,7 @@ fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, previous: &Ty) -> Result<Ty, Stri
         None => None,
     };
     match (&inst, &a.head) {
-        (Some(i), Head::Call { call: Pipe::App(Fun::Builtin(b), args), .. }) if b.constrained => cx.wants(i, args.cell, &b.shown()),
+        (Some(i), Head::Call { call: Pipe::App(Fun::Builtin(b), args), .. }) if b.constrained => cx.wants(i, args.cell, || b.shown()),
         (Some(i), Head::Call { call: Pipe::App(Fun::Def(c), args), .. }) if !c.def.inline => wants_call(cx, c, i, matches!(sig, Some((_, true))), args.cell),
         _ => {}
     }

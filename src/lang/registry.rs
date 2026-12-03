@@ -169,6 +169,8 @@ pub(crate) struct Items {
     pub(crate) types: Vec<Item>,
     pub(crate) externs: Vec<Item>,
     pub(crate) impls: Vec<Item>,
+    /// The `extern` items read (`read_externs`), in order.
+    pub(crate) read: Vec<super::reader::Extern>,
 }
 
 type Bucket = fn(&mut Items) -> &mut Vec<Item>;
@@ -215,6 +217,16 @@ impl Items {
             return Err(format!("unclosed declaration: {}", decl.join(" ")));
         }
         Ok(items)
+    }
+
+    /// Reads the `extern` items into `read`; an error gives the line of the item.
+    pub(crate) fn read_externs(&mut self) -> Result<(), String> {
+        for (n, _, item) in &self.externs {
+            let at = |e: String| format!("line {n}: {e}");
+            let e = super::reader::extern_item(&super::lexer::lex(item).map_err(at)?).map_err(at)?;
+            self.read.push(e);
+        }
+        Ok(())
     }
 
     /// The list an item starting with `code` goes to, by its head.
@@ -376,8 +388,7 @@ pub fn check(libs: &[Library]) -> Result<(), Error> {
     let mut items = sources.iter();
     for lib in libs {
         for (module, ..) in &lib.sources {
-            let externs = &items.next().expect("the items of each source").externs;
-            let sigs = super::builtins::sigs_of(externs, module);
+            let sigs = super::builtins::sigs_of(items.next().expect("the items of each source"), module);
             for sig in sigs.map_err(|e| Error::new(format!("the source of {module}: {e}")))? {
                 let sig: &'static Sig = Box::leak(Box::new(sig));
                 let full = sig.full();
@@ -408,8 +419,8 @@ fn check_names(libs: &[Library]) -> Result<Vec<Items>, String> {
             }
             modules.push(module);
             let at = |e: String| format!("library {name}: the source of {module}: {e}");
-            let items = Items::of(text).map_err(at)?;
-            read_names(module, &items, &mut declared, &mut foreign).map_err(at)?;
+            let mut items = Items::of(text).map_err(at)?;
+            read_names(module, &mut items, &mut declared, &mut foreign).map_err(at)?;
             out.push(items);
         }
         if let Some(m) = lib.opens.iter().find(|m| !lib.sources.iter().any(|(s, ..)| s == *m)) {
@@ -458,21 +469,20 @@ fn check_names(libs: &[Library]) -> Result<Vec<Items>, String> {
     Ok(out)
 }
 
-/// Adds to `declared` the full names of the `extern` items of `items`, the source of `module`,
-/// and of the `extern` methods of its `impl` items, and to `foreign` its foreign types.
+/// Reads the `extern` items of `items`, the source of `module`, and adds to `declared` their
+/// full names and those of the `extern` methods of its `impl` items, and to `foreign` its
+/// foreign types.
 fn read_names(
     module: &str,
-    items: &Items,
+    items: &mut Items,
     declared: &mut Vec<String>,
     foreign: &mut Vec<(String, Carrier)>,
 ) -> Result<(), String> {
     use super::lexer::lex;
     use super::reader::{extern_item, foreign_item, impl_head};
     let at = |n: usize| move |e: String| format!("line {n}: {e}");
-    for (n, _, item) in &items.externs {
-        let e = extern_item(&lex(item).map_err(at(*n))?).map_err(at(*n))?;
-        declared.push(super::names::full(module, &e.name));
-    }
+    items.read_externs()?;
+    declared.extend(items.read.iter().map(|e| super::names::full(module, &e.name)));
     for (n, _, item) in &items.impls {
         let (tr, head) = impl_head(&lex(item).map_err(at(*n))?).map_err(at(*n))?;
         let tr = super::names::split(&tr).1;

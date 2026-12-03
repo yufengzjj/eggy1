@@ -3,7 +3,7 @@
 //! (`order`).
 
 use super::ast::{Pipe, Slot};
-use super::defs::{Call, Def, DefKind, Definition, Defs, Named, sig_of};
+use super::defs::{Def, DefKind, Definition, Defs, Named, sig_of};
 use super::hash::FastMap;
 use super::program::Compiled;
 use super::lexer::{NO_EXTERN, NO_FOREIGN, Tok, code_part, depth_of, lex};
@@ -165,7 +165,7 @@ impl Compiled {
             None => self.defs.push(def.clone()),
         }
         let last = if inline { d.last.clone() } else { None };
-        defs.insert(name, Named::of(Call::bare(&def), d.kind == DefKind::Run, d.params, def.clone(), last));
+        defs.insert(name, Named::of(d.kind == DefKind::Run, d.params, def.clone(), last));
         // A @junction or @convert def is not called by name.
         if lets.importing.is_empty() && (declared || earlier.is_none()) && d.role.is_none() {
             lets.defined.push((head, d.kind));
@@ -201,7 +201,7 @@ impl Compiled {
                 true => self.defs.push(def.clone()),
                 false => self.defs[slot] = def.clone(),
             }
-            defs.insert(name.clone(), Named::of(Call::bare(&def), true, def.params.clone(), def, None));
+            defs.insert(name.clone(), Named::of(true, def.params.clone(), def, None));
             slots.push(slot);
         }
         for (k, ..) in &inline {
@@ -235,7 +235,7 @@ impl Compiled {
                 self.defs[i] = def.clone();
             }
             let last = named.last.clone();
-            defs.insert(name.clone(), Named::of(Call::bare(&def), false, def.params.clone(), def.clone(), last));
+            defs.insert(name.clone(), Named::of(false, def.params.clone(), def.clone(), last));
             inlines.push(def);
         }
         let settled = super::defs::Settled { real: &real, inline: &inlines };
@@ -683,18 +683,6 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
         starts.push(start);
         params.push(own_params);
     }
-    let named = |w: &str| if w.contains('.') { w.to_string() } else { full(&own, w) };
-    let mentions: Vec<Vec<String>> = (0..n)
-        .map(|k| {
-            let toks = lexed[k].as_deref().unwrap_or(&[]);
-            let body = &toks[starts[k].min(toks.len())..];
-            let local = |m: &str| params[k].iter().any(|p| p == m);
-            let mut ns: Vec<String> = body.iter().filter_map(|t| if let Tok::Name(m) = t { Some(m) } else { None }).filter(|m| !local(m)).map(|m| named(m)).collect();
-            ns.sort();
-            ns.dedup();
-            ns
-        })
-        .collect();
     let (mut functions, mut globals, mut inline) = (FastMap::default(), FastMap::default(), FastMap::<&str, Vec<usize>>::default());
     for (k, d) in kinds.iter().enumerate() {
         match d {
@@ -710,6 +698,33 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
             _ => {}
         }
     }
+    // Only the names the items define matter here.
+    let names: FastMap<&str, ()> = functions.keys().chain(globals.keys()).chain(inline.keys()).map(|k| (*k, ())).collect();
+    let mut key = String::new();
+    let mut defined = |w: &str| {
+        let w = match w.contains('.') {
+            true => w,
+            false => {
+                key.clear();
+                key.push_str(&own);
+                key.push('.');
+                key.push_str(w);
+                &key
+            }
+        };
+        names.get_key_value(w).map(|(k, _)| *k)
+    };
+    let mentions: Vec<Vec<&str>> = (0..n)
+        .map(|k| {
+            let toks = lexed[k].as_deref().unwrap_or(&[]);
+            let body = &toks[starts[k].min(toks.len())..];
+            let local = |m: &str| params[k].iter().any(|p| p == m);
+            let mut ns: Vec<&str> = body.iter().filter_map(|t| if let Tok::Name(m) = t { Some(m) } else { None }).filter(|m| !local(m)).filter_map(|m| defined(m)).collect();
+            ns.sort_unstable();
+            ns.dedup();
+            ns
+        })
+        .collect();
     let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut chain: Option<usize> = None;
     let mut import: Option<usize> = None;
@@ -732,20 +747,20 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
         match &kinds[k] {
             Defines::Import => import = Some(k),
             Defines::Function(f) => deps[k].extend(functions.get(f.as_str()).filter(|j| **j != k)),
-            Defines::Inline(f) => deps[k].extend((0..k).filter(|j| mentions[*j].binary_search(f).is_ok() || kinds[*j] == kinds[k])),
+            Defines::Inline(f) => deps[k].extend((0..k).filter(|j| mentions[*j].binary_search(&f.as_str()).is_ok() || kinds[*j] == kinds[k])),
             _ => {}
         }
         for m in &mentions[k] {
-            if let Some(&j) = functions.get(m.as_str())
+            if let Some(&j) = functions.get(m)
                 && defs.get_full(m).is_none()
                 && (j != k || matches!(kinds[k], Defines::Function(_)))
             {
                 deps[k].push(j);
             }
-            match inline.get(m.as_str()) {
+            match inline.get(m) {
                 Some(js) if let Some(&j) = js.iter().rev().find(|j| **j < k) => deps[k].push(j),
                 Some(_) if body && defs.get_full(m).is_none() => {
-                    let what = match kinds[k] == Defines::Inline(m.clone()) {
+                    let what = match matches!(&kinds[k], Defines::Inline(f) if f == m) {
                         true => "it cannot call itself: define it without @inline",
                         false => {
                             "it is used only after its definition: define it before this item, or \
@@ -757,7 +772,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
                 }
                 _ => {}
             }
-            if body && let Some(&j) = globals.get(m.as_str()) {
+            if body && let Some(&j) = globals.get(m) {
                 deps[k].push(j);
             }
         }

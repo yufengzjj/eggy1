@@ -270,7 +270,7 @@ struct Junction<'a> {
     generic: std::ops::Range<u32>,
     lacking: Option<Ty>,
     /// The `@inline` calls whose bodies put in place it is in (`Infer::expanding`).
-    inside: Vec<String>,
+    inside: Vec<Expanding<'a>>,
     /// The innermost of them, by `Infer::expansions`, 0 for none.
     from: usize,
     /// For an expression, the sites of its calls that read its value, fed once the type it is
@@ -290,7 +290,7 @@ struct Pending<'a> {
     base: usize,
     span: usize,
     locals: Vec<(String, Ty)>,
-    inside: Vec<String>,
+    inside: Vec<Expanding<'a>>,
     /// The body it is in, by its place in the group (`Infer::body`).
     body: usize,
 }
@@ -344,8 +344,8 @@ pub(crate) struct Infer<'a> {
     /// The variables that stand for the function values of calls the previous step's output
     /// would fill where there is none (the start of a program), and the functions' names.
     unfilled: Vec<(u32, String)>,
-    /// The `@inline` functions whose bodies put in place are being checked, outermost first.
-    pub(crate) expanding: Vec<String>,
+    /// The `@inline` calls whose bodies put in place are being checked, outermost first.
+    pub(crate) expanding: Vec<Expanding<'a>>,
     /// The number of `@inline` calls whose bodies were put in place, and the one of each of
     /// `expanding`.
     expansions: usize,
@@ -1015,7 +1015,7 @@ impl<'a> Infer<'a> {
 
     /// Starts the check of the body of the `@inline` call shown as `call` put in place; its
     /// number, for `decide_expansion`.
-    pub(crate) fn expand(&mut self, call: String) -> usize {
+    pub(crate) fn expand(&mut self, call: Expanding<'a>) -> usize {
         self.expansions += 1;
         self.expanding.push(call);
         self.expanding_at.push(self.expansions);
@@ -1338,7 +1338,7 @@ impl<'a> Infer<'a> {
         let place = |j: &Junction<'a>| {
             let e = (j.why)(self, Fault::NoRule, &j.g, &j.p).unwrap_or_default();
             let e = e.split(';').next().unwrap_or_default().to_string();
-            j.inside.iter().rev().fold(e, |e, n| format!("{e} in @inline {n}"))
+            shown_calls(&j.inside).iter().rev().fold(e, |e, n| format!("{e} in @inline {n}"))
         };
         let takes: Vec<String> = js.iter().zip(assumed).filter(|(_, (b, _))| b == a).map(|(j, _)| place(j)).collect();
         let mut by: Vec<&str> = takes.iter().map(String::as_str).collect();
@@ -1386,21 +1386,31 @@ impl<'a> Infer<'a> {
 
     /// Records what the call `cell` of `f`, of the signature `inst`, needs of the
     /// implementations: those of its constraints.
-    pub(crate) fn wants(&mut self, inst: &Inst, cell: Cell, f: &str) {
+    pub(crate) fn wants(&mut self, inst: &Inst, cell: Cell, f: impl FnOnce() -> String) {
         let each = inst.sig.each();
-        for (k, t) in inst.sig.wheres.iter().filter(|(k, _)| Some(*k) != each) {
+        let mut wheres = inst.sig.wheres.iter().filter(|(k, _)| Some(*k) != each).peekable();
+        if wheres.peek().is_none() {
+            return;
+        }
+        let f = f();
+        for (k, t) in wheres {
             let ty = inst.ty(&Ty::Var(*k)).into_owned();
-            self.want(Need::Trait(t.clone()), vec![ty], cell, f);
+            self.want(Need::Trait(t.clone()), vec![ty], cell, &f);
         }
     }
 
     /// Records that the call `cell` of the function of the signature `s`, a parameter of which
     /// takes values each of a type of its own (`Sig::each`), needs the constraints on that
     /// parameter's type for `t`, the type of one of them; `who` says the value in errors.
-    pub(crate) fn wants_each(&mut self, s: &Sig, t: &Ty, cell: Cell, who: &str) {
+    pub(crate) fn wants_each(&mut self, s: &Sig, t: &Ty, cell: Cell, who: impl FnOnce() -> String) {
         let each = s.each();
-        for (_, tr) in s.wheres.iter().filter(|(k, _)| Some(*k) == each) {
-            self.want(Need::Trait(tr.clone()), vec![t.clone()], cell, who);
+        let mut wheres = s.wheres.iter().filter(|(k, _)| Some(*k) == each).peekable();
+        if wheres.peek().is_none() {
+            return;
+        }
+        let who = who();
+        for (_, tr) in wheres {
+            self.want(Need::Trait(tr.clone()), vec![t.clone()], cell, &who);
         }
     }
 
@@ -1532,9 +1542,19 @@ impl Ty {
 /// The error `e` of a check inside the bodies of the `@inline` calls `inside` (outermost
 /// first), told where they are put in place, those of `active` aside, whose check says it; a
 /// call written with an operator (written as empty) is not told.
-pub(crate) fn within(inside: &[String], active: &[String], e: String) -> String {
-    let k = inside.iter().zip(active).take_while(|(a, b)| a == b).count();
+pub(crate) fn within(inside: &[Expanding], active: &[Expanding], e: String) -> String {
+    let (inside, active) = (shown_calls(inside), shown_calls(active));
+    let k = inside.iter().zip(&active).take_while(|(a, b)| a == b).count();
     inside[k..].iter().rev().filter(|n| !n.is_empty()).fold(e, |e, n| format!("in @inline {n}: {e}"))
+}
+
+/// An `@inline` call whose body put in place is checked; none for one written with an operator,
+/// which errors name by its operands.
+pub(crate) type Expanding<'a> = Option<&'a super::ast::Pipe>;
+
+/// The calls `calls` as written, empty for none.
+fn shown_calls(calls: &[Expanding]) -> Vec<String> {
+    calls.iter().map(|c| c.map_or_else(String::new, super::ast::show)).collect()
 }
 
 /// What a site is named in errors, made where one needs it.

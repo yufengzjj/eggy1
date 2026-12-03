@@ -19,10 +19,10 @@ thread_local! {
 pub(crate) fn scope<'d, R>(defs: impl Iterator<Item = &'d Arc<Def>>, f: impl FnOnce() -> R) -> R {
     let mut roles: Vec<Arc<Def>> = Vec::new();
     for d in defs.filter(|d| d.role.is_some()) {
-        roles.retain(|e| !e.is(&d.full()));
+        roles.retain(|e| e.module != d.module || e.name != d.name);
         roles.push(d.clone());
     }
-    roles.sort_by_key(|d| d.full());
+    roles.sort_by(|a, b| (&a.module, &a.name).cmp(&(&b.module, &b.name)));
     let outer = ROLES.with(|r| std::mem::replace(&mut *r.borrow_mut(), Arc::from(roles)));
     let out = f();
     ROLES.with(|r| *r.borrow_mut() = outer);

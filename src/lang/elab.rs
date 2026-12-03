@@ -435,13 +435,13 @@ impl<'a> Elab<'a> {
     /// An error for `x` where it is the name of an `@inline` function alone that takes arguments
     /// or the previous step's output, taken as a function value by `place`: a macro is put in
     /// place where it is written and has no value.
-    pub(crate) fn no_macro_value(&self, x: &Syn, place: &str) -> Result<(), String> {
+    pub(crate) fn no_macro_value(&self, x: &Syn, place: impl FnOnce() -> String) -> Result<(), String> {
         let Some(n) = x.name() else { return Ok(()) };
         let function = |d: &Named| !d.run && (!d.params.is_empty() || d.def.as_ref().is_some_and(|f| f.step() || f.last.is_some()));
         if self.param(n).is_some() || self.fn_var(n).is_some() || self.value_var(n) || !self.defs.get(n).is_some_and(function) {
             return Ok(());
         }
-        Err(macro_value(n, place))
+        Err(macro_value(n, &place()))
     }
 
     /// The function variable `n` read.
@@ -940,7 +940,7 @@ impl<'a> Elab<'a> {
             let step = d.def.as_ref().is_none_or(|d| d.step());
             let p = match d.def.as_ref().is_some_and(|d| d.inline && d.last.is_some()) {
                 true => self.call_of(n, Vec::new(), None)?,
-                false => d.pipe.with_fresh_cell(),
+                false => d.pipe().with_fresh_cell(),
             };
             self.used.push(n.into());
             return Ok(if step { self.lone(p, &self.sig_named(n)) } else { p });
@@ -1204,7 +1204,7 @@ impl<'a> Elab<'a> {
     /// `n:t = f`: the variable `n` bound to the function `f` of that type.
     fn typed_bind(&mut self, n: &str, t: &str, rhs: &Syn) -> Result<Pipe, String> {
         let ty = Ty::parse(t).ok().filter(Ty::is_function).ok_or_else(|| format!("{n}:{t} = ...: a function variable takes a function type, as in num->num or text->text"))?;
-        self.no_macro_value(rhs, &format!("the function variable {n}"))?;
+        self.no_macro_value(rhs, || format!("the function variable {n}"))?;
         let outer = std::mem::replace(&mut self.has_previous, true);
         let f = self.fn_rhs(n, &ty, rhs);
         self.has_previous = outer;
@@ -1293,8 +1293,9 @@ impl<'a> Elab<'a> {
         let holes = std::mem::take(&mut self.open_args);
         let f = s.name.as_str();
         // An `@inline` function's function parameter is put in place, not given a value.
-        let into_macro = self.defs.get_full(&s.full()).is_some_and(|d| !d.run);
-        let open = self.defs.get_full(&s.full()).and_then(|d| d.def.as_ref()).is_some_and(|d| d.open);
+        let named = self.defs.get_full(&s.full());
+        let into_macro = named.is_some_and(|d| !d.run);
+        let open = named.and_then(|d| d.def.as_ref()).is_some_and(|d| d.open);
         let arity = || format!("{f} takes {}: {s}", s.arity());
         let mut args = Vec::new();
         let each = s.each().map(|_| s.params.len() - 1);
@@ -1314,7 +1315,7 @@ impl<'a> Elab<'a> {
             }
             if matches!(p.ty, Ty::Fn(..)) && !into_macro {
                 for x in c.items[c.k..].iter().take(if p.rep == Rep::Many { usize::MAX } else { 1 }) {
-                    self.no_macro_value(x, &whose())?;
+                    self.no_macro_value(x, &whose)?;
                 }
             }
             args.push(match (&p.ty, p.rep) {
@@ -1464,7 +1465,7 @@ impl<'a> Elab<'a> {
         // A macro that takes arguments is a function value alone, with or without a previous
         // output.
         if !self.has_previous || x.name().is_some_and(|n| self.param(n).is_none() && self.defs.get(n).is_some_and(|d| !d.run && !d.params.is_empty()) && !self.lacks_last(n)) {
-            self.no_macro_value(x, "a value is printed")?;
+            self.no_macro_value(x, || "a value is printed".into())?;
         }
         if self.written_tuple(x) {
             return Ok(self.tuple_term(x, Wanted::Nothing)?.0);

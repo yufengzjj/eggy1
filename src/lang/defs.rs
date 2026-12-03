@@ -363,8 +363,6 @@ impl Call {
 /// What a name `(def ...)` defined stands for.
 #[derive(Clone)]
 pub struct Named {
-    /// The call of the function without arguments.
-    pub pipe: Pipe,
     pub flat: bool,
     /// Defined by `(def (NAME ...) p)`: a function called as a run of its own.
     pub run: bool,
@@ -382,13 +380,18 @@ pub struct Named {
 }
 
 impl Named {
-    /// What the name of the function `def` stands for: the call `pipe` of it without
-    /// arguments, its parameters `params` and its `last` put in place.
-    pub fn of(pipe: Pipe, run: bool, params: Vec<Param>, def: Arc<Def>, last: Option<String>) -> Named {
+    /// What the name of the function `def` stands for: its parameters `params` and its `last`
+    /// put in place.
+    pub fn of(run: bool, params: Vec<Param>, def: Arc<Def>, last: Option<String>) -> Named {
         let sig = sig_of(&def);
         let mut reading = def_sig(&def.name, &params);
         reading.module = def.module.clone();
-        Named { pipe, flat: false, run, params, def: Some(def), last, sig, reading }
+        Named { flat: false, run, params, def: Some(def), last, sig, reading }
+    }
+
+    /// The call of the function without arguments.
+    pub fn pipe(&self) -> Pipe {
+        Call::bare(self.def.as_ref().expect("a function defined"))
     }
 }
 
@@ -1421,7 +1424,7 @@ impl Settled<'_> {
     fn def(&self, d: &Def) -> Option<&Arc<Def>> {
         match d.open {
             true => self.real.iter().find(|r| r.slot == d.slot),
-            false => self.inline.iter().find(|r| r.is(&d.full())),
+            false => self.inline.iter().find(|r| r.module == d.module && r.name == d.name),
         }
     }
 

@@ -17,13 +17,16 @@ use std::sync::{Arc, LazyLock};
 /// that describes it; the other items are read with the module's definitions.
 #[cfg(test)]
 pub fn parse(text: &str, module: &str) -> Result<Vec<Sig>, String> {
-    sigs_of(&super::registry::Items::of(text)?.externs, module)
+    let mut items = super::registry::Items::of(text)?;
+    items.read_externs()?;
+    sigs_of(&items, module)
 }
 
-/// The declarations of the `extern` items `items` of the module `module` (`parse`).
-pub(crate) fn sigs_of(items: &[super::registry::Item], module: &str) -> Result<Vec<Sig>, String> {
+/// The declarations of the `extern` items of `items`, read (`Items::read_externs`), of the module
+/// `module` (`parse`).
+pub(crate) fn sigs_of(items: &super::registry::Items, module: &str) -> Result<Vec<Sig>, String> {
     let mut out: Vec<Sig> = Vec::new();
-    for (n, doc, decl) in items {
+    for ((n, doc, _), decl) in items.externs.iter().zip(&items.read) {
         let at = |e: String| format!("line {n}: {e}");
         let mut sig = one(decl, module).map_err(at)?;
         sig.module = module.to_string();
@@ -38,13 +41,11 @@ pub(crate) fn sigs_of(items: &[super::registry::Item], module: &str) -> Result<V
     Ok(out)
 }
 
-/// The declaration `text` of the module `module`, read by the language's lexer and reader, its
-/// types with the type variables of the declaration (`a`, `b`, ...), its constraints naming the
-/// traits the registered sources declare.
-fn one(text: &str, module: &str) -> Result<Sig, String> {
-    let toks = super::lexer::lex(text)?;
-    let e = super::reader::extern_item(&toks)?;
-    let name = e.name;
+/// The declaration `e` of the module `module`, as the language's reader read it, its types with
+/// the type variables of the declaration (`a`, `b`, ...), its constraints naming the traits the
+/// registered sources declare.
+fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
+    let name = e.name.clone();
     let mut pure = false;
     for a in &e.attrs {
         match a.as_str() {
@@ -121,7 +122,7 @@ static TABLE: LazyLock<(Vec<Sig>, FastMap<String, usize>)> = LazyLock::new(|| {
     let mut sigs = Vec::new();
     for s in super::registry::installed().sources() {
         let module = s.module;
-        let read = sigs_of(&s.items.externs, module);
+        let read = sigs_of(&s.items, module);
         sigs.extend(read.unwrap_or_else(|e| panic!("the source of {module}: {e}")));
     }
     let mut index: FastMap<String, usize> = FastMap::default();

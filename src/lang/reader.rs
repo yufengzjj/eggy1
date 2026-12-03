@@ -99,7 +99,7 @@ pub(crate) fn trait_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<Strin
     let name = r.name("a trait name after (trait (")?;
     let mut params = Vec::new();
     while r.peek() != Some(&Tok::Close) {
-        params.push(r.name(&format!("a letter or ) in (trait ({name} ...)"))?);
+        params.push(r.name(|| format!("a letter or ) in (trait ({name} ...)"))?);
     }
     r.at += 1;
     let mut methods = Vec::new();
@@ -166,7 +166,7 @@ pub(crate) fn foreign_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<Str
             let name = r.name("a type name after (foreign (")?;
             let mut params = Vec::new();
             while r.peek() != Some(&Tok::Close) {
-                params.push(r.name(&format!("a type parameter or ) in (foreign ({name} ...)"))?);
+                params.push(r.name(|| format!("a type parameter or ) in (foreign ({name} ...)"))?);
             }
             r.at += 1;
             if params.is_empty() {
@@ -177,8 +177,8 @@ pub(crate) fn foreign_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<Str
         Some(Tok::Name(_)) => (r.name("a type name")?, Vec::new()),
         _ => return Err(bad(&r)),
     };
-    let carrier = r.name(&format!("a carrier after (foreign {name} ...)"))?;
-    r.expect(Tok::Close, &format!(") after the carrier of {name}"))?;
+    let carrier = r.name(|| format!("a carrier after (foreign {name} ...)"))?;
+    r.expect(Tok::Close, || format!(") after the carrier of {name}"))?;
     r.end()?;
     Ok((attrs, name, params, carrier))
 }
@@ -216,7 +216,7 @@ pub(crate) fn type_item(toks: &[Tok]) -> Result<TypeItem, String> {
             let name = r.name("a type name after (type (")?;
             let mut params = Vec::new();
             while r.peek() != Some(&Tok::Close) {
-                params.push(r.name(&format!("a type parameter or ) in (type ({name} ...)"))?);
+                params.push(r.name(|| format!("a type parameter or ) in (type ({name} ...)"))?);
             }
             r.at += 1;
             if params.is_empty() {
@@ -228,7 +228,7 @@ pub(crate) fn type_item(toks: &[Tok]) -> Result<TypeItem, String> {
         _ => return Err(bad(&r)),
     };
     let body = r.type_text()?;
-    r.expect(Tok::Close, &format!(") after the type {name} names"))?;
+    r.expect(Tok::Close, || format!(") after the type {name} names"))?;
     r.end()?;
     Ok(TypeItem { name, params, body, derives, postfix, default })
 }
@@ -283,17 +283,17 @@ impl<'t> Reader<'t> {
         t
     }
 
-    fn expect(&mut self, t: Tok, what: &str) -> Result<(), String> {
+    fn expect(&mut self, t: Tok, what: impl Expected) -> Result<(), String> {
         match self.next() {
             Some(x) if x == t => Ok(()),
-            x => Err(format!("expected {what}, found {}", show_tok(x.as_ref()))),
+            x => Err(format!("expected {}, found {}", what.text(), show_tok(x.as_ref()))),
         }
     }
 
-    fn name(&mut self, what: &str) -> Result<String, String> {
+    fn name(&mut self, what: impl Expected) -> Result<String, String> {
         match self.next() {
             Some(Tok::Name(n)) => Ok(n),
-            x => Err(format!("expected {what}, found {}", show_tok(x.as_ref()))),
+            x => Err(format!("expected {}, found {}", what.text(), show_tok(x.as_ref()))),
         }
     }
 
@@ -340,7 +340,7 @@ impl<'t> Reader<'t> {
             if self.pattern && matches!(self.peek(), Some(Tok::Close | Tok::Comma)) {
                 return Ok(Syn { node: Node::Typed(n, t), at });
             }
-            self.expect(Tok::Assign, &format!("= after {n}:{t}"))?;
+            self.expect(Tok::Assign, || format!("= after {n}:{t}"))?;
             let rhs = self.rhs()?;
             return Ok(Syn { node: Node::Assign(Lhs::Typed(n, t), Box::new(rhs)), at });
         }
@@ -625,8 +625,8 @@ impl<'t> Reader<'t> {
             self.at += 1;
             loop {
                 let v = self.name("a letter after where")?;
-                self.expect(Tok::Colon, &format!(": after {v}"))?;
-                let mut ts = vec![self.name(&format!("a trait after {v}:"))?];
+                self.expect(Tok::Colon, || format!(": after {v}"))?;
+                let mut ts = vec![self.name(|| format!("a trait after {v}:"))?];
                 while self.peek() == Some(&Tok::Arith('+')) {
                     self.at += 1;
                     ts.push(self.name("a trait after +")?);
@@ -638,14 +638,14 @@ impl<'t> Reader<'t> {
                 self.at += 1;
             }
         }
-        self.expect(Tok::Close, &format!(") after the declaration of {name}"))?;
+        self.expect(Tok::Close, || format!(") after the declaration of {name}"))?;
         self.end()?;
         Ok(Extern { attrs, name, params, result, wheres })
     }
 
     /// `( NAME PARAM:TYPE[...] ... )`, the name an operator's symbol where it is one.
     fn signature(&mut self, after: &str) -> Result<(String, Vec<(String, String, bool)>), String> {
-        self.expect(Tok::Open, &format!("( of a signature after {after}"))?;
+        self.expect(Tok::Open, || format!("( of a signature after {after}"))?;
         let name = match self.next() {
             Some(Tok::Name(n)) => n,
             Some(t @ (Tok::Arith(_) | Tok::Cmp(_) | Tok::And | Tok::Or | Tok::Not)) => show_tok(Some(&t)),
@@ -653,8 +653,8 @@ impl<'t> Reader<'t> {
         };
         let mut params = Vec::new();
         while self.peek() != Some(&Tok::Close) {
-            let n = self.name(&format!("a parameter NAME:TYPE or ) in ({name} ...)"))?;
-            self.expect(Tok::Colon, &format!(": after {n}"))?;
+            let n = self.name(|| format!("a parameter NAME:TYPE or ) in ({name} ...)"))?;
+            self.expect(Tok::Colon, || format!(": after {n}"))?;
             let t = self.type_text()?;
             let many = self.peek() == Some(&Tok::Ellipsis);
             self.at += usize::from(many);
@@ -706,7 +706,7 @@ impl<'t> Reader<'t> {
                     t => return Err(format!("expected a name after (def (, found {}", show_tok(t.as_ref()))),
                 };
                 while self.peek() != Some(&Tok::Close) {
-                    let n = self.name(&format!("a parameter name or ) in (def ({name} ...)"))?;
+                    let n = self.name(|| format!("a parameter name or ) in (def ({name} ...)"))?;
                     let ty = if self.peek() == Some(&Tok::Colon) {
                         self.at += 1;
                         let t = self.type_text()?;
@@ -733,6 +733,23 @@ impl<'t> Reader<'t> {
             _ => return Err(format!("expected (def (NAME ...) body): {s}")),
         };
         Ok(Head { kind, role, name, params, types })
+    }
+}
+
+/// What the reader expects next, as an error writes it; a closure where the text is built.
+trait Expected {
+    fn text(self) -> String;
+}
+
+impl Expected for &str {
+    fn text(self) -> String {
+        self.to_string()
+    }
+}
+
+impl<F: FnOnce() -> String> Expected for F {
+    fn text(self) -> String {
+        self()
     }
 }
 
@@ -905,7 +922,7 @@ mod tests {
             let got = match &named.def {
                 Some(d) if built(&d.body) != *want => built(&d.pipeline),
                 Some(d) => built(&d.body),
-                None => built(&named.pipe),
+                None => built(&named.pipe()),
             };
             assert_eq!(&got, want, "{what}: def {name}");
         }

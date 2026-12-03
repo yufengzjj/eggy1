@@ -13,7 +13,7 @@ pub(crate) fn check<'d>(defs: &'d [Arc<Def>]) -> Result<(), String> {
     for role in [Role::Junction, Role::Convert] {
         let of = |d: &'d Arc<Def>| Some((&**d, d.role.as_ref().filter(|r| r.role == role)?));
         let all: Vec<_> = defs.iter().filter_map(of).collect();
-        let replaced = |i: usize, d: &Def| all[i + 1..].iter().any(|(e, _)| e.is(&d.full()));
+        let replaced = |i: usize, d: &Def| all[i + 1..].iter().any(|(e, _)| e.module == d.module && e.name == d.name);
         let ds: Vec<(&Def, Ty)> = (0..all.len())
             .filter(|i| !replaced(*i, all[*i].0))
             .map(|i| (all[i].0, pair(all[i].1.pattern())))
@@ -21,15 +21,15 @@ pub(crate) fn check<'d>(defs: &'d [Arc<Def>]) -> Result<(), String> {
         for (i, (a, pa)) in ds.iter().enumerate() {
             for (b, pb) in &ds[i + 1..] {
                 let Some(m) = meet(pa, pb) else { continue };
-                let both = format!("{} {} and {}", role.attr(), a.shown(), b.shown());
+                let both = || format!("{} {} and {}", role.attr(), a.shown(), b.shown());
                 if variant(pa, pb) {
-                    return Err(format!("{both} both {}; keep one", matched(role, pa)));
+                    return Err(format!("{} both {}; keep one", both(), matched(role, pa)));
                 }
                 if variant(&m, pa) || variant(&m, pb) || ds.iter().any(|(_, pc)| variant(&m, pc)) {
                     continue;
                 }
                 let (m, one) = (matched(role, &m), role.attr());
-                let e = format!("{both} both {m}, and neither is more specific");
+                let e = format!("{} both {m}, and neither is more specific", both());
                 return Err(format!("{e}: define a {one} for that"));
             }
         }
