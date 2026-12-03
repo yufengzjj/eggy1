@@ -105,8 +105,9 @@
 (type @postfix @default else (opt a) <none | some: a>)     # 模块 opt
 ```
 
-`@default F` 写在 `(type` 之后，只用于提示：这个别名的值用在要它带的类型的地方（参数、运算符的操作数、全局变量的右边，《[求值](evaluation.md)》 第 3.3 节）时，报错写出 `write (F D X)`：`o gives num?, where a num is needed: write (else D o)`。`F` 照写进提示，核心不认 `else` 这个名字，也不查它是不是函数；没写 `@default` 的别名不提示。
+`@default F` 写在 `(type` 之后，只用于提示：这个别名的值用在要它带的类型的地方（参数，写出的最后一个参数也是；运算符的操作数、全局变量的右边，《[求值](evaluation.md)》 第 3.3 节）时，报错写出 `write (F D X)`：`o gives num?, where a num is needed: write (else D o)`。核心不认 `else` 这个名字；没写 `@default` 的别名不提示。
 
+- `F` 要是读完整个程序后的一个函数，两个参数，先是默认值、后是这个别名的值，给出它带的值：`(F d:a x:(T a)) a` 是它的签名的特例（`T` 是这个别名；`@inline` 的 `def` 没有签名，只查两个参数）。不是函数报 `maybe: @default nope names no function; @default names a function (nope D X) of a default and a value of maybe, giving what X holds, else D`，形状不对报 `maybe: @default pick is (pick d:num x:num) num; ...`。
 - 只写在一个参数的别名上：`(type @default else (two a b) ...)` 报 `two: @default else is on a type of one parameter, whose value the function gives with a default, as in (type @default else (two a) ...)`。
 - 一个别名写一次：`a type has @default once`。
 - 核心不带 `X?` 的接点和转换：值有 `some` 时才调用下一步、把 `X` 作成 `X?` 这类做法，由程序或库写成 `@junction`、`@convert` 定义（《[函数定义](functions.md)》 第 10 节）。

@@ -111,7 +111,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
   (parse num_type "x") | (union id) | f      # 警告 f: (parse num_type "y") does not read the previous step's output, ...，给出 y
   ```
 
-  管线开头、读了这个值的赋值（`R = id`）或 `print` 之后（`main | (print size) | (parse num_type "y")`）不警告。程序顶层的语句是一条序列（第 6 节），同样检查：`(parse num_type "x")` 下一行的 `(parse num_type "y")` 警告 `(parse num_type "y") does not read the previous step's output, which is dropped`。
+  管线开头、读了这个值的赋值（`R = id`）或 `print` 之后（`g | (print size) | (parse num_type "y")`）不警告。程序顶层的语句是一条序列（第 6 节），同样检查：`(parse num_type "x")` 下一行的 `(parse num_type "y")` 警告 `(parse num_type "y") does not read the previous step's output, which is dropped`。
 
 - **没有接点接得上时**，下一步不取这个值：缺参数的调用是它的函数值（第 3 节原则 3），之后照普通的类型错误报，如作程序的值：`(parse num_type "x") | 1 | (lowbits lowbits_lims)` 报 `the program writes its value (lowbits lowbits_lims): term->term has no show: function values have no impls`。写出的参数接不上时报类型错误，写出两边（第 1 节）。
 
@@ -190,7 +190,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 
 值放进类型已知的位置时，类型合不上就可以经**至多一个** `@convert`：接点填进去的值、写出的参数（最后一个参数也是）、运算符的操作数、全局变量的赋值、函数类型的位置上一步给出的值、`def` 函数体的结果。只在类型合不上时才找转换，这是"要不要转换"的条件，不是先后。从 `G` 到 `P` 的转换按同样的单向匹配找，取最具体的；几个一样具体报 `@convert A, B all make G P: keep one`。转换不串：`num` 到 `[num?]` 不经两个。流过来的值本身不转换：管线开头要别的类型时写出转换（`(start 0 empty) | ...`）。
 
-`X?` 给要 `X` 的地方没有转换，是检查错误；类型别名带 `@default F`（《[和类型、case 和类型别名](sums.md)》 第 2 节）时，作参数、操作数、全局变量的右边时提示写出 `F`：`o gives num?, where a num is needed: write (else D o)`（`X?` 的别名写 `(type @postfix @default else (opt a) <none | some: a>)`）。要的是一个 `num` 时由 `(else D X)`（模块 `opt`，照 `(else d:a x:a?) a` 用，《[表达式](expressions.md)》 第 3 节）给出：`((else inf o) < 3)`。
+`X?` 给要 `X` 的地方没有转换，是检查错误；类型别名带 `@default F`（《[和类型、case 和类型别名](sums.md)》 第 2 节）时，作参数（写出的最后一个参数也是）、操作数、全局变量的右边时提示写出 `F`：`o gives num?, where a num is needed: write (else D o)`（`X?` 的别名写 `(type @postfix @default else (opt a) <none | some: a>)`）。要的是一个 `num` 时由 `(else D X)`（模块 `opt`，照 `(else d:a x:a?) a` 用，《[表达式](expressions.md)》 第 3 节）给出：`((else inf o) < 3)`。
 
 ### 3.4 读值的表达式
 
