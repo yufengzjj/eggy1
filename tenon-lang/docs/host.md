@@ -1,6 +1,6 @@
 # 宿主怎样登记
 
-语言（crate `tenon-lang`，目录 `tenon-lang/`）不依赖任何宿主：它的内置函数、外部类型和每个程序都打开的模块，除了它自己的（`std`），都由**宿主**登记。eggy1 的宿主是化简库（`mba`，`builtin_passes::library()`），`tenon-lang` 的单元测试登记 `table`（`tenon-lang/src/tests/table.rs`）。宿主把自己的源和 Rust 代码做成一个 `Library`，进程开头 `install` 一次；之后 `Program`、`run`、`execute` 读、查、跑的程序都看得见它们。`extern` 一侧的写法（声明、类型、`@pure`、运算符）见《[语言的模块](../lang/std.md#declarations)》 第 1 节，本文是 Rust 一侧。
+语言（crate `tenon-lang`，目录 `tenon-lang/`）不依赖任何宿主：它的内置函数、外部类型和每个程序都打开的模块，除了它自己的（`std`），都由**宿主**登记。eggy1 的宿主是化简库（`mba`，`builtin_passes::library()`），`tenon-lang` 的单元测试登记 `table`（`tenon-lang/src/tests/table.rs`）。本文的例子多取自化简库（eggy1 的仓库）。宿主把自己的源和 Rust 代码做成一个 `Library`，进程开头 `install` 一次；之后 `Program`、`run`、`execute` 读、查、跑的程序都看得见它们。`extern` 一侧的写法（声明、类型、`@pure`、运算符）见《[语言的模块](std.md#declarations)》 第 1 节，本文是 Rust 一侧。
 
 ## 1. 公开的名字
 
@@ -49,7 +49,7 @@ pub fn library() -> Library {
 
 ### 2.1 源、打开的模块、外部类型
 
-- `source(module, text, about)`：模块 `module` 的源文本 `text`（一般是 `include_str!`），按登记的顺序读；`about` 是几个字的说明，`--show-builtins` 写在节头（`# --- module term (the host's element type, which every program opens)`）。源里只读 `foreign`、`trait`、`type`、`extern`、`impl` 项和定义（也包括 `@junction`、`@convert` 的 `def`）（《[语言的模块](../lang/std.md#declarations)》 第 1、1.1 节）。
+- `source(module, text, about)`：模块 `module` 的源文本 `text`（一般是 `include_str!`），按登记的顺序读；`about` 是几个字的说明，`--show-builtins` 写在节头（`# --- module term (the host's element type, which every program opens)`）。源里只读 `foreign`、`trait`、`type`、`extern`、`impl` 项和定义（也包括 `@junction`、`@convert` 的 `def`）（《[语言的模块](std.md#declarations)》 第 1、1.1 节）。
 - `opens(module)`：每个程序都打开 `module`，它必须是本库的一个源（mba 打开 `term`）。别的源由程序 `(import "NAME")` 读入（`(import "mba")`）；每个程序都打开的不能导入。
 - `foreign::<T>(path)`：外部类型 `T::NAME` 的值由 Rust 类型 `T` 存，载体 `obj`；`path` 是 `T` 的 Rust 路径，明确写出（`"eggy1::cand::Cand"`，或 `rust_path!(Cand)`），不用 `std::any::type_name`（它的写法不保证稳定），留给以后把程序编译成 Rust 的后端。登记的源里同时要有 `(foreign NAME obj)` 项。std 也经同一条路登记 `num`（`u64`，`word`）、`text`（`std::sync::Arc<str>`，`str`）、`array`（`std::vec::Vec<a>`，`seq`，参数的字母代表参数的 Rust 类型）。`Registry::rust_type(name)` 给出登记的 `TypeId`、路径和载体。
 
@@ -60,7 +60,7 @@ pub fn library() -> Library {
 - `define(full, f)`：`f` 拿到声明（`&'static Sig`）给出 `NativeFn`；用在代码要看声明的地方（mba 的单项 pass 按结果是 `term` 还是 `term?` 给出不同的包装，polish pass 按参数的布局读函数参数）。
 - `native(full, f)`：代码 `f: NativeFn` 不看声明。
 - `func(full, native!(f))`：普通的 Rust 函数 `f`，即 `native(full, NativeFn::of(native!(f)))`（第 3 节）。
-- `around(f)`：本库的每个 `extern` 的代码做好后再经 `f(sig, code)` 包一层，一个库至多一个（再写替换前一个）。mba 用它给查时限的内置函数加时限（`TIMED` 表和单项 pass、polish pass，《[化简库的内置函数](builtins.md)》 第 2 节"时限"）；包装做出的 `NativeFn` 没有 `Typed`。
+- `around(f)`：本库的每个 `extern` 的代码做好后再经 `f(sig, code)` 包一层，一个库至多一个（再写替换前一个）。mba 用它给查时限的内置函数加时限（`TIMED` 表和单项 pass、polish pass，《[化简库的内置函数](../../docs/mba/builtins.md)》 第 2 节"时限"）；包装做出的 `NativeFn` 没有 `Typed`。
 - `on_start(f)`：每次程序开始运行（`execute`，第 6 节）、第一步之前调用 `f(&Start)`；一个库至多一个。mba 在这里把上一轮 egglog 的时间、跳过的步数清零，并找到 `mba.time_limit`（第 5 节）。
 
 宏：
@@ -70,7 +70,7 @@ pub fn library() -> Library {
 
 ## 3. `NativeFn`
 
-一个内置函数的 Rust 代码：`Fn(&Call, Last) -> Result<Value, Error>`，`Send + Sync`。`Call` 是这次调用（第 4 节）；`Last` 是声明的最后一个参数的类型的一个值（`Last::Own(Value)` 或 `Last::Ref(&Value)`，`get()` 借用，`value()` 取走；没有最后一个参数的声明拿到 `Value::Nothing`）；结果是声明的结果类型的值。值怎样交给最后一个参数（经哪个 `@junction`、`@convert` 定义）检查时已经定好（《[求值](../lang/evaluation.md#junctions)》 第 3 节），代码只看到声明的类型的值；它不再判断类型，`Value` 的变体不对时是 `unreachable!`。
+一个内置函数的 Rust 代码：`Fn(&Call, Last) -> Result<Value, Error>`，`Send + Sync`。`Call` 是这次调用（第 4 节）；`Last` 是声明的最后一个参数的类型的一个值（`Last::Own(Value)` 或 `Last::Ref(&Value)`，`get()` 借用，`value()` 取走；没有最后一个参数的声明拿到 `Value::Nothing`）；结果是声明的结果类型的值。值怎样交给最后一个参数（经哪个 `@junction`、`@convert` 定义）检查时已经定好（《[求值](evaluation.md#junctions)》 第 3 节），代码只看到声明的类型的值；它不再判断类型，`Value` 的变体不对时是 `unreachable!`。
 
 做法有四种：
 
@@ -94,7 +94,7 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 
 **`Typed`**：`NativeFn::of` 做的代码还留着包装前的 Rust 函数，`NativeFn::typed()`、`Builtin::typed()` 给出：`f`（函数本身，`Arc<dyn Any + Send + Sync>`）、`path`（`native!` 写的路径）、`sig`（它作为 `fn` 类型的 `std::any::type_name`）、`params`（参数的形状，最后一个参数在最后）、`result`（结果的形状）。它给 `install` 核对载体和 Rust 类型（第 5 节），也留给以后的后端直接调用，不经 `Value`。`new`、`owned`、`of_call` 和 `around` 包过的代码没有 `Typed`，不核对。
 
-公开的接口做不出的两种代码只在 crate 里面写（`Library` 的 `pub(crate)` 方法 `imp`）：读 `where` 约束的字典的（`Call::dicts`，`table` 的 `put`、`get`），和不是结构化的 `eq`、`show` 方法（`Impl::Unstructural`，std 的 `(show num)`，《[trait 和实现](../lang/traits.md#builtin-traits)》 第 7 节）。经 `native`、`define`、`func` 登记的方法都是结构化的：mba 的 `term.(show term).show` 就是 `Obj::show`。
+公开的接口做不出的两种代码只在 crate 里面写（`Library` 的 `pub(crate)` 方法 `imp`）：读 `where` 约束的字典的（`Call::dicts`，`table` 的 `put`、`get`），和不是结构化的 `eq`、`show` 方法（`Impl::Unstructural`，std 的 `(show num)`，《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。经 `native`、`define`、`func` 登记的方法都是结构化的：mba 的 `term.(show term).show` 就是 `Obj::show`。
 
 ## 4. `Call`、`Fun`、`NativeCall`
 
@@ -122,7 +122,7 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 - `name()`：函数名或写出的项，用于报错。
 - `failed()`：同 `Call::failed`。
 - `Compiled::function(full)`：程序里全名 `full`、除了最后一个参数没有参数的定义，作成 `Fun`（没有这个定义时 `None`），给程序外面的代码调用；在运行里调用（`execute_then`），借着 `Compiled`（eggy1 的单元测试由它拿 `mba.tn` 的 `rewrite`、`simba_steps`，像 pass 收到的那样）。
-- `native()`：**快路径**。函数体只是一个内置函数的调用、最后一个参数留给上一步的输出、值参数不读那个输出时（`rewrite` 的函数体 `(memo "rewrite" memo_key ...)`），给出 `NativeCall`：`builtin()` 是被调用的内置函数，`with_values(f)` 深一层、用这次调用的值参数的值和函数参数（`&[Fun]`）调用 `f`，值和 `Fun` 在第一次用时做好、之后重用。库按 `Builtin::id` 在自己的旁表里查这个内置函数，直接调用它的 Rust 代码，不经值：mba 的 `Sub` 用表 `FAST` 直接跑单项 pass 和 polish pass，不像一步那样计入统计（《[化简库的内置函数](builtins.md)》 第 1 节）。
+- `native()`：**快路径**。函数体只是一个内置函数的调用、最后一个参数留给上一步的输出、值参数不读那个输出时（`rewrite` 的函数体 `(memo "rewrite" memo_key ...)`），给出 `NativeCall`：`builtin()` 是被调用的内置函数，`with_values(f)` 深一层、用这次调用的值参数的值和函数参数（`&[Fun]`）调用 `f`，值和 `Fun` 在第一次用时做好、之后重用。库按 `Builtin::id` 在自己的旁表里查这个内置函数，直接调用它的 Rust 代码，不经值：mba 的 `Sub` 用表 `FAST` 直接跑单项 pass 和 polish pass，不像一步那样计入统计（《[化简库的内置函数](../../docs/mba/builtins.md)》 第 1 节）。
 
 ## 5. `install`、`check` 和一致性检查
 
@@ -164,7 +164,7 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 - **`run(source, &options)`**：读、查、跑，给出 `Outcome { value, warnings }`。
 - **`execute(&compiled, &options)`**：跑读好的程序，给出 `Ran { value, written }`：`value` 是最后一个顶层语句的值（最后是定义或赋值时没有），`written` 是它照类型的 `show` 写出的文本。
 - **`execute_then(&compiled, &options, f)`**：同 `execute`，然后在程序最外层的作用域里调用 `f`（全局变量还是程序给的值），给出 `(Ran, f 的结果)`；测试用它在默认程序的变量下调用库的代码。
-- **`Options { globals, max_depth }`**：`globals` 是程序第一步之前执行的 `NAME = VALUE`（按程序读名字；程序和它导入的模块里这个变量的定义照《[变量与作用域](../lang/variables.md#top-level-definitions)》 第 7 节替换它们，《[eggy1 的程序](program.md#command-line)》 第 3 节），`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](../lang/functions.md#redefinition-recursion)》 第 6 节）。
+- **`Options { globals, max_depth }`**：`globals` 是程序第一步之前执行的 `NAME = VALUE`（按程序读名字；程序和它导入的模块里这个变量的定义照《[变量与作用域](variables.md#top-level-definitions)》 第 7 节替换它们，《[eggy1 的程序](../../docs/mba/program.md#command-line)》 第 3 节），`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
 - **`Error`**：读、查、跑的错误都是它，`run`、`execute`、`install`、`check` 和原生代码都返回 `Result<_, tenon_lang::Error>`。消息是私有的：`Error::new(msg)` 做一个，`message()` 读，`Display` 写出它。`fail()` 把它记成当前运行的错误，给嵌套的运行用：在 `Fun::call` 里失败、又不能返回 `Result` 的代码（mba 的 `Sub::on` 给出 `Option<Term>`）调 `e.fail()`，之后这个运行的每一步都给出这个错误；外层用 `Call::failed()`、`Fun::failed()` 查。
 
 跑的程序只经 `Compiled`：宿主不碰语法树。eggy1 的 `Passes`（`src/passes.rs`）是一个 `Compiled` 加 egglog 的调度，`Deref` 到 `Compiled`，`execute` 在调度下调 `tenon_lang::execute`。
@@ -219,7 +219,7 @@ fn past(secs: f64) -> bool {
 
 ## 9. 视图
 
-宿主打印程序或列出模块时只读视图，不碰语法树；名字照程序看得见的写法写出（《[名字和模块](../lang/modules.md#printing-names)》 第 6 节）。
+宿主打印程序或列出模块时只读视图，不碰语法树；名字照程序看得见的写法写出（《[名字和模块](modules.md#printing-names)》 第 6 节）。
 
 - **`Compiled::items()`**：程序库之后（或 `Program::show_from_here` 之后）的项，`Item`：`Assign { full, shown, defines, value }`（`NAME = VALUE`：全名、程序写的名字、是定义还是赋值、右边）、`Import { path, qualified }`、`Statement(文本)`、`TypeItem(文本)`、`Def { comment, pretty, one_line }`（签名注释、多行和一行的写法）。eggy1 的 `--show-passes` 和 `--passes` 的写回（`cli::passes`）由它写出。
 - **`Expr`**：程序的一部分（`Item::Assign` 的右边、`Compiled::def_body(full)` 给出的函数体）：`word()`（写的是数时给出它）、`call_of(full)`（是全名 `full` 的内置函数的调用时给出各个参数；cli 用它认 `time_limit = clock + MS`）、`text()`（一行）、`pretty()`（多行，每行约 100 列以内）。

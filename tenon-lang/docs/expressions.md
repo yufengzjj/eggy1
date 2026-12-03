@@ -51,7 +51,7 @@ keep = 2
 - `(same r x)`（模块 `pipe`，`(same r:a? x:a?) num where a: eq`）：`r`、`x` 都有值、两个值相等时为 1（《[值、类型和管线](pipeline.md#equality-printing)》 第 5 节；`(same (index 0 R) (index 0))`，在 `filter` 里 `(same (index 0 R))`，元素经 `@convert some` 当 `some`：`l | (filter (same (index 0 l)))` 是 `[1]`）；有一个是 none 时为 0，所以两个空列表的第一个元素 `(same (index 0 R) (index 0))` 是 0。
 - `(any C)`：有一个元素单独满足 `C`；`(all C)`：列表不空，且每个元素都单独满足（`C` 是 `a->num`）；空列表上都得 0。`(any 1)` 就是"列表不空"：`(print (any (id > 1) l) (all (id > 1) l) (any 1 l))` 写 `1 0 1`。
 
-变量作操作数时读当前绑定的值：`l | (filter (id <= keep))` 在 `keep = 1` 时是 `[1]`。语言的模块的函数见《[语言的模块](std.md)》，宿主登记的库的数值函数见各库的文档（化简库的项的形状和性质见《[化简库的内置函数](../lang-lib/builtins.md#shapes)》 第 3.2 节）。
+变量作操作数时读当前绑定的值：`l | (filter (id <= keep))` 在 `keep = 1` 时是 `[1]`。语言的模块的函数见《[语言的模块](std.md)》，宿主登记的库的函数见各库的文档。
 
 <a id="parenthesized"></a>
 ## 4. 括号里的管线

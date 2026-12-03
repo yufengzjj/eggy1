@@ -12,9 +12,9 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | `rewrite` | `rewrite=P` | 预处理的步骤，和几乎每个 pass 的 `sub` 参数 | 一个项的重建：`(memo "rewrite" memo_key ...)`，带缓存（第 4.2 节） |
 | `simba_steps` | `simba=P` | `(simba simba_steps)`、`poly_mba` 的线性余因子、`peel` 剩下的部分 | 线性区域的各种重建方法（第 4.3 节） |
 
-调用它们和调用别的 `def` 一样是一次**运行**（《[函数定义](../lang/functions.md#inline)》 第 4 节）；`prepass` 对一个项是一次单独的运行，`polish` 对每个元素也是。pass 在 Rust 里调用一个函数参数时，它也是一次单独的运行，里面的步骤照常计入统计（`(rebuild rewrite)` 的 `lowbits`、`unshift`……）；参数是单项内置函数的调用时（函数体只是 `(memo ...)` 的 `rewrite`），直接运行它，不像一个步骤那样计入统计。
+调用它们和调用别的 `def` 一样是一次**运行**（《[函数定义](../../tenon-lang/docs/functions.md#inline)》 第 4 节）；`prepass` 对一个项是一次单独的运行，`polish` 对每个元素也是。pass 在 Rust 里调用一个函数参数时，它也是一次单独的运行，里面的步骤照常计入统计（`(rebuild rewrite)` 的 `lowbits`、`unshift`……）；参数是单项内置函数的调用时（函数体只是 `(memo ...)` 的 `rewrite`），直接运行它，不像一个步骤那样计入统计。
 
-语言的规则在化简库里的几处用法（《[函数定义](../lang/functions.md)》）：
+语言的规则在化简库里的几处用法（《[函数定义](../../tenon-lang/docs/functions.md)》）：
 
 - **先调用后定义、晚绑定**（第 6 节）：`mba.tn` 里 `rewrite` 和 `simba_steps` 互相调用。后面的 `def`（`--passes` 的项、`file=PATH`）重新定义上表的函数时，替换它们的所有调用，也包括 `mba.tn` 里的、传给 pass 的函数参数；`(def (mba.rewrite g) g)` 之后 `rewrite` 仍是 `(rewrite g:[term]) [term]`。`@inline` 没有晚绑定：重新定义 `gates` 不会改变已经读好的 `prepass_steps`。
 - **递归**（第 6 节）：`rewrite` 经过 `(again rewrite p)`、`(regions rewrite p)`、`(poly_mba poly_lims rewrite cofactor_steps)` 回到自己，`simba_steps` 经过 `peel` 回到自己；`mba.tn` 的 `repeat_then`、`repeat_smaller` 是递归写的循环。eggy1 用默认的递归层数（2000），`prepass=lowbits | prepass_steps`、`rewrite=(again rewrite rewrite)` 在运行时报 `recursion deeper than 2000 calls in ..., the run's limit`。正常的程序嵌套的层数和它重建的项的深度相当（deep、Tigress、LLVM 数据上最多 128 层）。
@@ -23,26 +23,26 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 ## 2. 化简库的声明
 
-内置函数的声明、类型、参数、`@pure`、运算符和实现的一般规则，和语言自己的模块（std：`opt`、`list`、`pipe`、`num`、`io`、`time`）的函数，见《[语言的模块](../lang/std.md)》。化简库的函数声明在宿主登记的两个源里：`src/term.tn`（模块 `term`，外部类型 `term` 的函数，每个程序都打开）和 `src/mba.tn`（模块 `mba`，化简库，程序 `(import "mba")` 后才看得见）；本文第 3、4 节的表是它们的说明，完整的签名以这两个源为准（`--show-builtins` 按模块列出，写全名）。
+内置函数的声明、类型、参数、`@pure`、运算符和实现的一般规则，和语言自己的模块（std：`opt`、`list`、`pipe`、`num`、`io`、`time`）的函数，见《[语言的模块](../../tenon-lang/docs/std.md)》。化简库的函数声明在宿主登记的两个源里：`src/term.tn`（模块 `term`，外部类型 `term` 的函数，每个程序都打开）和 `src/mba.tn`（模块 `mba`，化简库，程序 `(import "mba")` 后才看得见）；本文第 3、4 节的表是它们的说明，完整的签名以这两个源为准（`--show-builtins` 按模块列出，写全名）。
 
 - 类型：外部类型 `term`（第 3.1 节）、`counter`（预算，第 4.1 节）和存各族 pass 的限值的 `NAME_lims`（第 4.7 节）；统计名、来源名、标签都是文本（`(tag "rerun_printed" trace p)`）。库的声明都是单态的。`TYPE...` 的函数参数可以一个实参都不写：`(best K)` 没有分支，给出空列表。
 - 值参数（`term`、`counter`、`NAME_lims` 也是）在调用时、函数运行之前求一次值（`best` 的个数、`tag` 的名字、`label` 的列表、`memo` 的计数器）；函数参数（`p:[term]->[term]`、`sub:[term]->[term]`，`retry` 的 `c:[term]->num`）原样传进去，在函数里运行，`memo` 的缓存键用到它的地址。每个内置函数都一样（`label`、`counter`、`egglog`、`memo`、`relate`、`best`、单项 pass）。
-- 一个值怎样交给它由 `mba` 的接点定义按声明的类型选（《[求值](../lang/evaluation.md#choosing)》 第 3.2 节），所以实现只看到它声明的类型的值：`(extern (lowbits lim:lowbits_lims t:term) term)` 在列表上经 `map` 对每个元素调用，`(extern (small_blocks lim:block_lims t:term) term?)` 经 `keep_some` 去掉 none，`(extern (prepass p:[term]->[term] t:term) [term])` 经 `each` 把结果接起来，一个项给 `g:[term]` 经 `@convert one` 成为只含它的列表。
-- **时限**：`mba` 的单项 pass、alternative、polish pass，`prepass`、`polish`、`egglog`、`take_minimal`、`reprint` 和高阶函数 `best`、`retry`、`scope`、`regions`、`again`、`tag`、`origin` 在调用时先比较 `clock` 和 `mba.time_limit`（《[化简库的变量](variables.md)》 第 3 节）：已经过了就不运行，给回最后一个参数的值（结果是 `term?` 的给出它的 `some`，取 `term` 给出 `[term]` 的给出只含它的列表），计一次跳过。值参数照常求值，函数参数不运行。这是宿主的做法（`builtin_passes::library` 用 `Library::around` 按自己的表 `TIMED` 包一层，读时限经 `Global`，《[宿主怎样登记](host.md)》 第 2.2、8 节），声明上没有属性；这些函数都不带 `@pure`。`mba` 的别的函数（`used`、`label`、`settle`、`skip`、计数器、特征、条件）照常执行。
+- 一个值怎样交给它由 `mba` 的接点定义按声明的类型选（《[求值](../../tenon-lang/docs/evaluation.md#choosing)》 第 3.2 节），所以实现只看到它声明的类型的值：`(extern (lowbits lim:lowbits_lims t:term) term)` 在列表上经 `map` 对每个元素调用，`(extern (small_blocks lim:block_lims t:term) term?)` 经 `keep_some` 去掉 none，`(extern (prepass p:[term]->[term] t:term) [term])` 经 `each` 把结果接起来，一个项给 `g:[term]` 经 `@convert one` 成为只含它的列表。
+- **时限**：`mba` 的单项 pass、alternative、polish pass，`prepass`、`polish`、`egglog`、`take_minimal`、`reprint` 和高阶函数 `best`、`retry`、`scope`、`regions`、`again`、`tag`、`origin` 在调用时先比较 `clock` 和 `mba.time_limit`（《[化简库的变量](variables.md)》 第 3 节）：已经过了就不运行，给回最后一个参数的值（结果是 `term?` 的给出它的 `some`，取 `term` 给出 `[term]` 的给出只含它的列表），计一次跳过。值参数照常求值，函数参数不运行。这是宿主的做法（`builtin_passes::library` 用 `Library::around` 按自己的表 `TIMED` 包一层，读时限经 `Global`，《[宿主怎样登记](../../tenon-lang/docs/host.md)》 第 2.2、8 节），声明上没有属性；这些函数都不带 `@pure`。`mba` 的别的函数（`used`、`label`、`settle`、`skip`、计数器、特征、条件）照常执行。
 - **`@pure`**：`term` 的 `size vars depth mul bitconst arith_in_bit shift div parse`、`mba` 的 `opaque mixed` 和 14 个限值构造函数 `new_NAME_lims`（第 4.7 节）带它；`new_counter`、`counter`、`left`、读 `scope` 的上下文的（`selects`、`wide`……）和查时限的不带。单项 pass 和 alternative 的开关是 `mba.tn` 定义的变量 `use_NAME`（《[化简库的变量](variables.md)》 第 1 节），不是声明的属性：管线用 `if` 测它（`(if use_relate (relate relate_lims memo_key rewrite) id)`），开关管的是内置函数里面的步骤时作参数传给那个函数（`(semi_linear semi_lims semi_switches semi_leaves bit_split_budget rewrite)`）。
-- 实现按全名对上声明：化简库的由 `builtin_passes::library` 登记（《[宿主怎样登记](host.md)》）。
+- 实现按全名对上声明：化简库的由 `builtin_passes::library` 登记（《[宿主怎样登记](../../tenon-lang/docs/host.md)》）。
 
 ### 2.1 化简库的外部类型
 
-宿主的外部类型：`src/term.tn` 的 `term`，`src/mba.tn` 的 `counter` 和 14 个 `NAME_lims`，都是载体 `obj`（`(foreign term obj)`；声明的写法见《[语言的模块](../lang/std.md#foreign-declarations)》 第 1.1 节）。Rust 类型用 `Library::foreign::<T>(path)` 登记（《[宿主怎样登记](host.md)》 第 2.1、7 节）：`same` 是相等，`show` 是写法。宿主在登记的源里给它们写 `(impl (eq term) (extern @pure (== x:term y:term) num))`、`(impl (show term) (extern @pure (show t:term) text))`，Rust 的实现就是 `same`、`show`（`term` 两个都有：结构完全相同时相等（第 3.1 节），写成中缀，常数照最后输出的写法，按这次运行的数值类型；`counter` 和 14 个 `NAME_lims` 只有 `show`，写成 `counter(N)`、`NAME(...)`；都没有 `ord`、`arith`；`mba` 的 `repeat_then`、`repeat` 调用 `same`，取 `[term]`，用 `term` 的实现）。`tenon-lang` 的单元测试另外登记模块 `table`（`tenon-lang/src/tests/table.tn`，`(foreign (table k v) obj)`），只在 `cargo test -p tenon-lang --lib` 里有。
+宿主的外部类型：`src/term.tn` 的 `term`，`src/mba.tn` 的 `counter` 和 14 个 `NAME_lims`，都是载体 `obj`（`(foreign term obj)`；声明的写法见《[语言的模块](../../tenon-lang/docs/std.md#foreign-declarations)》 第 1.1 节）。Rust 类型用 `Library::foreign::<T>(path)` 登记（《[宿主怎样登记](../../tenon-lang/docs/host.md)》 第 2.1、7 节）：`same` 是相等，`show` 是写法。宿主在登记的源里给它们写 `(impl (eq term) (extern @pure (== x:term y:term) num))`、`(impl (show term) (extern @pure (show t:term) text))`，Rust 的实现就是 `same`、`show`（`term` 两个都有：结构完全相同时相等（第 3.1 节），写成中缀，常数照最后输出的写法，按这次运行的数值类型；`counter` 和 14 个 `NAME_lims` 只有 `show`，写成 `counter(N)`、`NAME(...)`；都没有 `ord`、`arith`；`mba` 的 `repeat_then`、`repeat` 调用 `same`，取 `[term]`，用 `term` 的实现）。`tenon-lang` 的单元测试另外登记模块 `table`（`tenon-lang/src/tests/table.tn`，`(foreign (table k v) obj)`），只在 `cargo test -p tenon-lang --lib` 里有。
 
 ### 2.2 用 Rust 写内置函数
 
-`extern` 项的 Rust 代码由宿主按全名登记（`Library::func("term.size", native!(Cand::size))`），`install` 时核对每个声明恰有一份代码、载体和 Rust 类型合声明；做法（`NativeFn::new`、`owned`、`of`、`of_call`）、调用给代码的 `Call`、函数参数的 `Fun`、参数和结果的 Rust 类型（`Rep`、`RepRef`、`Arg`、`Ret`）和各种报错见《[宿主怎样登记](host.md)》。
+`extern` 项的 Rust 代码由宿主按全名登记（`Library::func("term.size", native!(Cand::size))`），`install` 时核对每个声明恰有一份代码、载体和 Rust 类型合声明；做法（`NativeFn::new`、`owned`、`of`、`of_call`）、调用给代码的 `Call`、函数参数的 `Fun`、参数和结果的 Rust 类型（`Rep`、`RepRef`、`Arg`、`Ret`）和各种报错见《[宿主怎样登记](../../tenon-lang/docs/host.md)》。
 
 ## 3. 带参数的列表函数
 
-化简库的组合子和带管线参数的函数。语言的 `union`、`first`、`if`、`filter`、`distinct`、`map`……见《[语言的模块](../lang/std.md)》 第 3、4 节。下表中 `p`、`a`、`b` 是管线，`C` 是条件（`retry` 的是 `[term]->num`），`K` 是次数（`num`），`R` 是一个变量。
+化简库的组合子和带管线参数的函数。语言的 `union`、`first`、`if`、`filter`、`distinct`、`map`……见《[语言的模块](../../tenon-lang/docs/std.md)》 第 3、4 节。下表中 `p`、`a`、`b` 是管线，`C` 是条件（`retry` 的是 `[term]->num`），`K` 是次数（`num`），`R` 是一个变量。
 
 | 函数 | 含义 | 空列表、顺序 |
 |---|---|---|
@@ -108,7 +108,7 @@ time_limit = inf
 - `(smaller "NAME" p)` 运行 `p`，第一个元素严格变小才采用，否则返回收到的值；外面的 `tag` 记时间 `NAME/run`，采用时记 `NAME/won`、`NAME/gain`，来源改为 `NAME`。
 - `(repeat_smaller N p)` 重复 `p`，一轮让第一个元素变小就再来一轮，至多 `N` 轮；`N` 为 0 时不运行 `p`。
 
-次数在调用时求一次值；嵌套的调用数在运行时的深度上限之内（《[函数定义](../lang/functions.md#redefinition-recursion)》 第 6 节）。过了截止时刻，循环体里查时限的调用给回最后一个参数的值，第一个元素不再变化，循环自己停下。
+次数在调用时求一次值；嵌套的调用数在运行时的深度上限之内（《[函数定义](../../tenon-lang/docs/functions.md#redefinition-recursion)》 第 6 节）。过了截止时刻，循环体里查时限的调用给回最后一个参数的值，第一个元素不再变化，循环自己停下。
 
 **留下见过的最小的项**：默认 `pipeline` 把至今见过的最小的项存在变量 `low`（`[term]`）里。开头 `low = empty`；每次预处理、每次提取之后（还有 polish 之后、各轮之后），一步
 
