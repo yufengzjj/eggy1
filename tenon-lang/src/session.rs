@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 /// A program read and run item by item; it reads and writes nothing itself.
 pub struct Session {
-    prog: Program,
+    pub(crate) prog: Program,
     /// The values of the global variables.
     globals: Vec<Value>,
     /// The run of each sequence (`Top::seq`) and the value its steps gave or passed on last.
@@ -89,6 +89,7 @@ impl Session {
         let checked = parsing(&mut names(), || p.check_new(from, &changed, before.top(), true)).map_err(Error::new)?;
         parsing(&mut names(), || crate::overlap::check(&p.defs)).map_err(Error::new)?;
         parsing(&mut names(), || crate::sums::check_defaults(&p.defs)).map_err(Error::new)?;
+        self.prog.passes.program[from..].iter_mut().for_each(|t| t.recorded = checked.recorded.clone());
         let mut warnings = self.prog.notes()[before.notes().len()..].to_vec();
         warnings.extend(checked.warnings);
         warnings.dedup();

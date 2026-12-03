@@ -9,13 +9,15 @@ use super::vars::var;
 
 impl Compiled {
     /// Rejects pipelines that cannot run, given what each function's body uses (`uses`): a
-    /// read of a local variable that is not bound on every way there.
-    pub(crate) fn check_uses(&self, all: &[(String, Uses)]) -> Result<(), String> {
+    /// read of a local variable that is not bound on every way there. Gives the types the
+    /// check of the top-level steps records.
+    pub(crate) fn check_uses(&self, all: &[(String, Uses)]) -> Result<super::infer::Recorded, String> {
         let tops = self.seqs.len() + 1;
         lost_assignments(all)?;
         self.check_top(&all[..tops], 0)?;
-        super::select::scope(self.defs.iter(), || self.check_flow())?;
-        unsaved_in_defs(&all[tops..])
+        let recorded = super::select::scope(self.defs.iter(), || self.check_flow())?;
+        unsaved_in_defs(&all[tops..])?;
+        Ok(recorded)
     }
 
     /// The top-level steps of the program from `from` on, whose uses are `tops`, by sequence: a
@@ -110,7 +112,7 @@ impl Compiled {
 
     /// What each step gives against what the next takes (`flow`) in the top-level steps; each
     /// function's body is checked where it is defined.
-    fn check_flow(&self) -> Result<(), String> {
+    fn check_flow(&self) -> Result<super::infer::Recorded, String> {
         use super::types::Ty;
         let cx = &mut super::infer::Infer::none();
         cx.record = true;
@@ -139,8 +141,9 @@ impl Compiled {
         }
         cx.finish()?;
         let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };
-        cx.write_checked();
-        super::traits::solve(&[top], &[])
+        let recorded = cx.write_checked();
+        super::traits::solve(&[top], &[])?;
+        Ok(recorded)
     }
 
     /// The check of the top-level steps from `from` on and of the functions at `changed` in
@@ -158,15 +161,15 @@ impl Compiled {
         lost_assignments(&all)?;
         self.check_top(&all[..tops], from)?;
         unsaved_in_defs(&all[tops..])?;
-        let (value, shows) = super::select::scope(self.defs.iter(), || self.check_flow_from(from, top, write))?;
+        let (value, shows, recorded) = super::select::scope(self.defs.iter(), || self.check_flow_from(from, top, write))?;
         let warnings = self.warnings_new(&all[..tops], &all[tops..]);
-        Ok(Checked { warnings, value, shows })
+        Ok(Checked { warnings, value, shows, recorded })
     }
 
     /// The flow of the top-level steps from `from` on (`check_new`): the type of the value the
     /// program's own steps among them give last, and the cell of its dictionary of `show`,
     /// where `write` and that value is no function and holds none.
-    fn check_flow_from(&self, from: usize, top: &super::elab::TopNames, write: bool) -> Result<(Option<super::types::Ty>, super::ast::Cell), String> {
+    fn check_flow_from(&self, from: usize, top: &super::elab::TopNames, write: bool) -> Result<(Option<super::types::Ty>, super::ast::Cell, super::infer::Recorded), String> {
         use super::types::Ty;
         let cx = &mut super::infer::Infer::none();
         cx.record = true;
@@ -206,9 +209,9 @@ impl Compiled {
             cx.finish()?;
         }
         let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };
-        cx.write_checked();
+        let recorded = cx.write_checked();
         super::traits::solve(&[top], &[])?;
-        Ok((value, shows))
+        Ok((value, shows, recorded))
     }
 
     /// What the top-level steps use, named by the empty name, then each function's body by
@@ -259,12 +262,13 @@ fn unsaved_in_defs(defs: &[(String, Uses)]) -> Result<(), String> {
 }
 
 /// What the check of the items a session read last gives (`Compiled::check_new`): its warnings,
-/// the type of the value they give (none where they give none) and the cell of the dictionary
-/// of `show` that writes it.
+/// the type of the value they give (none where they give none), the cell of the dictionary
+/// of `show` that writes it and the types recorded on the steps.
 pub(crate) struct Checked {
     pub(crate) warnings: Vec<String>,
     pub(crate) value: Option<super::types::Ty>,
     pub(crate) shows: super::ast::Cell,
+    pub(crate) recorded: super::infer::Recorded,
 }
 
 /// Whether a value of type `t` is or holds a function value, which has no `show`.

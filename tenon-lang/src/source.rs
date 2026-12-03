@@ -114,7 +114,8 @@ impl Program {
         passes.shows = Default::default();
         passes.value_ty = Default::default();
         let uses = parsing(&mut passes.globals.clone(), || passes.uses());
-        parsing(&mut passes.globals.clone(), || passes.check_uses(&uses)).map_err(Error::new)?;
+        let recorded = parsing(&mut passes.globals.clone(), || passes.check_uses(&uses)).map_err(Error::new)?;
+        passes.program.iter_mut().for_each(|t| t.recorded = recorded.clone());
         let overlaps = || super::overlap::check(&passes.defs);
         parsing(&mut passes.globals.clone(), overlaps).map_err(Error::new)?;
         parsing(&mut passes.globals.clone(), || super::sums::check_defaults(&passes.defs)).map_err(Error::new)?;
@@ -553,7 +554,7 @@ impl Compiled {
             }
             super::vars::set_type(*i, t);
         }
-        self.place(Top { pipe, gives: Gives::Nothing, defines: true, run: true, seq: top.seq })
+        self.place(Top { pipe, gives: Gives::Nothing, defines: true, run: true, seq: top.seq, recorded: Default::default() })
     }
 }
 

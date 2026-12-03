@@ -56,6 +56,8 @@ pub struct Def {
     pub method: bool,
     /// For a `@junction` or `@convert` one, its role and its signature inferred from its body.
     pub role: Option<RoleSig>,
+    /// The types the check records on its body.
+    pub(crate) recorded: super::infer::Recorded,
 }
 
 /// The role of an `@inline` def written `@junction` or `@convert`.
@@ -145,7 +147,7 @@ impl Def {
             name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body,
             pipeline, inline, flat: inline, last: d.last.clone(), expr: d.expr, out: d.out,
             sig: Sig { settles: super::types::Settles(Some(d.wheres.clone())), ..make_sig(d) }, slot, written: if inline { d.written.clone() } else { Vec::new() },
-            open: false, wheres: d.wheres.clone(), method: false, role: d.role.clone(),
+            open: false, wheres: d.wheres.clone(), method: false, role: d.role.clone(), recorded: d.recorded.clone(),
         }
     }
 
@@ -158,7 +160,7 @@ impl Def {
             name: name.into(), module: module.into(), params: Vec::new(), body: body.clone(),
             pipeline: body, inline: false, flat: false, last: None, expr: false,
             out: None, sig, slot: None, written: Vec::new(), open: false,
-            wheres: Default::default(), method: false, role: None,
+            wheres: Default::default(), method: false, role: None, recorded: Default::default(),
         }
     }
 
@@ -171,7 +173,7 @@ impl Def {
             pipeline, inline: self.inline, flat: self.flat, last: self.last.clone(),
             expr: self.expr, out: self.out, sig: self.sig.clone(), slot: self.slot,
             written: self.written.clone(), open: false, wheres: self.wheres.clone(),
-            method: self.method, role: self.role.clone(),
+            method: self.method, role: self.role.clone(), recorded: self.recorded.clone(),
         })
     }
 
@@ -513,6 +515,8 @@ pub struct Definition {
     /// body need of the implementations.
     pub role: Option<RoleSig>,
     pub(crate) role_obs: Vec<super::traits::Ob>,
+    /// The types the check records on its body.
+    pub(crate) recorded: super::infer::Recorded,
 }
 
 /// `body` without the last parameter `g` it starts from, where it reads it nowhere else.
@@ -650,7 +654,7 @@ pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
         step: last.is_some(), last: last.map(|p| p.name), expr: false, implicit: None,
         in_ty: if silent { Ty::Nothing } else { in_ty }, result, out: None,
         notes: Vec::new(), written: h.types.clone(), wheres: Default::default(), obs: Vec::new(),
-        before: None, role: None, role_obs: Vec::new(),
+        before: None, role: None, role_obs: Vec::new(), recorded: Default::default(),
     };
     Def { open: true, ..Def::of(&d, Arc::new(super::ast::given_value()), Some(slot)) }
 }
@@ -1039,7 +1043,7 @@ impl<'a> Read<'a> {
             Some(Ty::Nothing) => Ty::Nothing,
             _ => own(&written.or_else(tuple).unwrap_or(Ty::Var(0))),
         };
-        Ok(super::flow::DefTypes { params, last, result, out: None, obs: Vec::new() })
+        Ok(super::flow::DefTypes { params, last, result, out: None, obs: Vec::new(), recorded: Default::default() })
     }
 
     /// What the check of the types takes.
@@ -1096,7 +1100,7 @@ impl<'a> Read<'a> {
     let before = before.map(|d| (d.wheres.clone(), sig_of(&d)));
     Ok(Definition {
         name, module, kind, params, pipe, last, step, expr, implicit, in_ty, result, out: types.out,
-        notes, written, wheres, obs: types.obs, before, role: None, role_obs: Vec::new(),
+        notes, written, wheres, obs: types.obs, before, role: None, role_obs: Vec::new(), recorded: types.recorded,
     })
     }
 }

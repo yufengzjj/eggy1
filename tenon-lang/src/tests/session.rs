@@ -85,6 +85,39 @@ fn the_check_records_the_type_each_node_gives() {
 }
 
 #[test]
+fn the_types_a_check_records_go_with_what_holds_the_nodes() {
+    super::install();
+    let text = "(def (pair x y) (x, y))\n(def (both t:(num, text)) (pair t t))\n(both (pair 1 \"t\"))";
+    let finish = || {
+        let mut p = Program::new();
+        p.read(text).unwrap();
+        p.finish().unwrap().0
+    };
+    // Alive, it keeps the types of the nodes `c` shares with the library, so `c` keeps only its own.
+    let first = finish();
+    let c = finish();
+    let own = c.defs[c.default_defs..].iter().filter_map(|d| d.recorded.watch());
+    let watched: Vec<_> = c.program.last().unwrap().recorded.watch().into_iter().chain(own).collect();
+    assert_eq!(watched.iter().filter(|w| w.strong_count() > 0).count(), 3, "the top level, pair and both");
+    drop(c);
+    assert!(watched.iter().all(|w| w.strong_count() == 0));
+    drop(first);
+}
+
+#[test]
+fn a_definition_again_frees_the_types_of_the_one_before() {
+    let mut s = session();
+    let mut watched = Vec::new();
+    for _ in 0..20 {
+        s.feed("(def (twice n:num) n + n)").unwrap();
+        let d = s.prog.passes.defs.iter().rfind(|d| d.name == "twice").unwrap();
+        watched.extend(d.recorded.watch());
+    }
+    assert_eq!(watched.len(), 20);
+    assert_eq!(watched.iter().filter(|w| w.strong_count() > 0).count(), 1);
+}
+
+#[test]
 fn warnings_that_make_no_sense_in_a_session_are_off() {
     let mut s = session();
     assert!(s.feed("1").unwrap().warnings.is_empty());

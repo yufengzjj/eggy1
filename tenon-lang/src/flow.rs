@@ -1617,6 +1617,8 @@ pub(crate) struct DefTypes {
     pub(crate) out: Option<&'static super::ast::RoleCall>,
     /// What its calls need of the implementations, in the variables of its signature.
     pub(crate) obs: Vec<super::traits::Ob>,
+    /// The types the check records on its body.
+    pub(crate) recorded: super::infer::Recorded,
 }
 
 /// A function's body to check (`check_defs`): `what` names it in errors, `full` is its full
@@ -1721,7 +1723,7 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
         .collect();
     let orders: Vec<&[u32]> = general.iter().map(|g| &g.1[..]).collect();
     let obs: Vec<Vec<super::traits::Ob>> = (0..group.len()).map(|k| obligations(cx, k, &orders, group)).collect();
-    cx.write_checked_in(general.iter().map(|g| g.1.clone()).collect());
+    let recorded = cx.write_checked_in(general.iter().map(|g| g.1.clone()).collect());
     Ok(general
         .into_iter()
         .zip(obs)
@@ -1729,7 +1731,7 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
         .map(|(k, ((mut ts, _), obs))| {
             let result = ts.pop().unwrap();
             let previous = ts.pop().unwrap();
-            DefTypes { params: ts, last: previous, result, out: cx.out[k], obs }
+            DefTypes { params: ts, last: previous, result, out: cx.out[k], obs, recorded: recorded.clone() }
         })
         .collect())
 }

@@ -31,6 +31,8 @@ pub struct Top {
     /// The sequence it is a step of: 0 the program's own, else that of the statements of the
     /// module `Compiled::seqs[seq - 1]`.
     pub seq: usize,
+    /// The types the check of the top-level steps records on its nodes.
+    pub(crate) recorded: super::infer::Recorded,
 }
 
 impl Top {
@@ -40,7 +42,7 @@ impl Top {
             Pipe::Bind(..) | Pipe::Unpack(..) => Gives::Nothing,
             _ => Gives::Value,
         };
-        Top { pipe, gives, defines: false, run: true, seq: 0 }
+        Top { pipe, gives, defines: false, run: true, seq: 0, recorded: Default::default() }
     }
 
     /// The name a whole top-level item `NAME = VALUE` defines, and what it holds.

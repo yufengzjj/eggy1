@@ -435,16 +435,17 @@ impl Cell {
 
     /// The type the node gives by the check (`Infer::write_checked`): concrete at the top level
     /// and where an `@inline` body is put in place, in the type variables of its signature in
-    /// the body of a generalized `def`.
+    /// the body of a generalized `def`. None where nothing keeps the check's types any more
+    /// (`infer::Recorded`).
     pub fn ty(self) -> Option<Ty> {
         super::infer::Solved::written_at(self.0.ty.load(std::sync::atomic::Ordering::Acquire))
     }
 
-    /// Records where the type the node gives is (`Solved::at`), where no check recorded one:
-    /// the checks of a node give it one type.
-    pub(crate) fn set_ty(self, at: u64) {
+    /// Records where the type the node gives is (`Solved::at`) where it records `was`; else
+    /// what it records.
+    pub(crate) fn set_ty(self, was: u64, at: u64) -> Result<u64, u64> {
         use std::sync::atomic::Ordering;
-        let _ = self.0.ty.compare_exchange(0, at, Ordering::AcqRel, Ordering::Relaxed);
+        self.0.ty.compare_exchange(was, at, Ordering::AcqRel, Ordering::Acquire)
     }
 
     /// Whether `o` is this cell.

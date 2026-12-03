@@ -10,6 +10,7 @@ use super::elab::Elab;
 use super::select::Pick;
 use super::types::{Sig, Ty};
 use std::borrow::Cow;
+use std::sync::Arc;
 
 /// A parameter of the function whose body is read, and the type the uses read so far give it.
 #[derive(Clone)]
@@ -1440,29 +1441,26 @@ impl<'a> Infer<'a> {
             .collect()
     }
 
-    /// Writes the types of the nodes the run reads (`checked`), as the check leaves them.
     /// Writes the types the check gives into the cells of `checked` and `nodes`; the last use of
-    /// the check, whose variables the nodes' types keep (`Solved`).
-    pub(crate) fn write_checked(&mut self) {
-        self.write_checked_in(Vec::new());
+    /// the check, whose variables the nodes' types keep (`Solved`) while what holds the nodes
+    /// keeps what this gives.
+    pub(crate) fn write_checked(&mut self) -> Recorded {
+        self.write_checked_in(Vec::new())
     }
 
     /// `write_checked` for the bodies of a group of definitions, whose signatures' variables
     /// are `orders` (`generalize`).
-    pub(crate) fn write_checked_in(&mut self, orders: Vec<Vec<u32>>) {
+    pub(crate) fn write_checked_in(&mut self, orders: Vec<Vec<u32>>) -> Recorded {
         for (c, t) in &self.checked {
             c.set(self.zonk(t));
         }
         if self.nodes.is_empty() {
-            return;
+            return Recorded::default();
         }
         let (mut vars, mut nodes) = (std::mem::take(&mut self.vars), std::mem::take(&mut self.nodes));
         vars.shrink_to_fit();
         nodes.shrink_to_fit();
-        let (id, s) = Solved::keep(Solved { vars, orders, nodes });
-        for (i, (c, ..)) in s.nodes.iter().enumerate() {
-            c.set_ty(Solved::at(id, i));
-        }
+        Recorded { _solved: Some(Solved::keep(vars, orders, nodes)) }
     }
 
     /// The types `ts` of a function's signature with their variables left made the type
@@ -1523,23 +1521,99 @@ fn zonk_in(vars: &[Option<Ty>], t: &Ty) -> Ty {
 
 /// The types a check recorded on nodes, each with the body it is in, in the variables of the
 /// check as it ended, written out only where one is read (`ast::Cell::ty`); and for the bodies
-/// of definitions, the variables of each body's signature (`Infer::generalize`).
+/// of definitions, the variables of each body's signature (`Infer::generalize`). It keeps those
+/// whose types stay on cells of its nodes (`_deps`).
 pub(crate) struct Solved {
+    id: u32,
     vars: Vec<Option<Ty>>,
     orders: Vec<Vec<u32>>,
-    nodes: Vec<(super::ast::Cell, Ty, usize)>,
+    nodes: Vec<(Cell, Ty, usize)>,
+    _deps: Vec<Arc<Solved>>,
 }
 
-/// Every `Solved` kept, by number.
-static SOLVED: std::sync::RwLock<Vec<&'static Solved>> = std::sync::RwLock::new(Vec::new());
+/// The types a check recorded on the nodes something holds, kept while it holds them;
+/// comparisons do not look at them.
+#[derive(Clone, Default)]
+pub(crate) struct Recorded {
+    _solved: Option<Arc<Solved>>,
+}
+
+impl Recorded {
+    #[cfg(test)]
+    pub(crate) fn watch(&self) -> Option<std::sync::Weak<Solved>> {
+        self._solved.as_ref().map(Arc::downgrade)
+    }
+}
+
+impl PartialEq for Recorded {
+    fn eq(&self, _: &Recorded) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Recorded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Recorded")
+    }
+}
+
+/// The `Solved` alive, by number in increasing order, and the last number given.
+struct Live {
+    last: u32,
+    all: Vec<(u32, std::sync::Weak<Solved>)>,
+}
+
+impl Live {
+    fn get(&self, id: u32) -> Option<Arc<Solved>> {
+        let i = self.all.binary_search_by_key(&id, |e| e.0).ok()?;
+        self.all[i].1.upgrade()
+    }
+}
+
+static LIVE: std::sync::Mutex<Live> = std::sync::Mutex::new(Live { last: 0, all: Vec::new() });
+
+fn live() -> std::sync::MutexGuard<'static, Live> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Drop for Solved {
+    fn drop(&mut self) {
+        let mut live = live();
+        if let Ok(i) = live.all.binary_search_by_key(&self.id, |e| e.0) {
+            live.all.remove(i);
+        }
+    }
+}
 
 impl Solved {
-    /// Keeps `s` for the rest of the process; its number, from 1.
-    fn keep(s: Solved) -> (u32, &'static Solved) {
-        let s: &'static Solved = Box::leak(Box::new(s));
-        let mut all = SOLVED.write().unwrap_or_else(|e| e.into_inner());
-        all.push(s);
-        (all.len() as u32, s)
+    /// The types of `nodes`, recorded on each cell that no `Solved` alive records a type on,
+    /// and kept with those that do.
+    fn keep(vars: Vec<Option<Ty>>, orders: Vec<Vec<u32>>, nodes: Vec<(Cell, Ty, usize)>) -> Arc<Solved> {
+        // Held throughout so claims do not race; an `Arc` taken here goes into `deps`, since
+        // dropping the last one would lock again.
+        let mut live = live();
+        live.last += 1;
+        let id = live.last;
+        let mut deps: Vec<Arc<Solved>> = Vec::new();
+        for (i, (c, ..)) in nodes.iter().enumerate() {
+            let mut was = 0;
+            while let Err(now) = c.set_ty(was, Solved::at(id, i)) {
+                let k = (now >> 32) as u32;
+                if k == id || deps.iter().any(|d| d.id == k) {
+                    break;
+                }
+                match live.get(k) {
+                    Some(s) => {
+                        deps.push(s);
+                        break;
+                    }
+                    None => was = now,
+                }
+            }
+        }
+        let s = Arc::new(Solved { id, vars, orders, nodes, _deps: deps });
+        live.all.push((id, Arc::downgrade(&s)));
+        s
     }
 
     /// Where the type `i` of the `Solved` numbered `id` is, as a cell records it.
@@ -1547,10 +1621,13 @@ impl Solved {
         (u64::from(id) << 32) | i as u64
     }
 
-    /// The type a cell records at `at`, written out; `None` for 0, no type.
+    /// The type a cell records at `at`, written out; `None` for 0, no type, and for a
+    /// `Solved` no longer alive.
     pub(crate) fn written_at(at: u64) -> Option<Ty> {
-        let id = (at >> 32).checked_sub(1)?;
-        let s: &Solved = SOLVED.read().unwrap_or_else(|e| e.into_inner())[id as usize];
+        if at == 0 {
+            return None;
+        }
+        let s = live().get((at >> 32) as u32)?;
         let (_, t, body) = &s.nodes[at as u32 as usize];
         Some(s.written(t, *body))
     }
