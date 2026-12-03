@@ -23,7 +23,7 @@
 
 以下只给警告：`eggy1` 和 `bench` 的父进程打印到 stderr，`bench --one` 子进程不打印。
 
-- 程序库（《[管线语言](README.md)》 第 1 节）之后定义了却没用到的 `def`（`(def (f p n) ...) is never used: it runs only where a later item calls it`）。
+- 程序库（《[管线语言](README.md)》 第 1 节）之后定义了却没用到的 `def`（`(def (f p n) ...) is never used: it runs only where a later item calls it`，头照写下的样子写出全部参数，最后一个参数也写）。
 - 程序库之后定义的、Rust 代码和任何管线、语句都不读的全局变量（`NAME is defined and never read`，和某个已有的变量只差一两个字母时加上 `; did you mean keep?`）：`--passes kep=3` 这样写错的名字由它发现。
 
 以下几条对每条管线和每个 `def` 的函数体单独检查：
