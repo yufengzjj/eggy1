@@ -59,7 +59,7 @@ item    := NAME | NUM | STRING | TUPLE     # 一项：名字、字面量、元�
          | '(' program ')'                 # 括号里的管线：一条序列，给出最后一步的值
 CMP     := '<' | '<=' | '>' | '>=' | '==' | '!='
 def     := '(' 'def' ATTR* '(' NAME param* ')' body? ')'    # 定义函数（《[函数定义](functions.md)》）；没有 body 时没有结果
-ATTR    := '@inline' | '@junction' | '@convert'   # 三者只写一个（《[函数定义](functions.md#junction-defs)》 第 10 节）；extern 的属性是 @pure（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md#derive)》 第 8 节）、@postfix、@default F（《[和类型、case 和类型别名](sums.md#aliases)》 第 2、7 节）
+ATTR    := '@inline' | '@junction' | '@convert'   # 三者只写一个（《[函数定义](functions.md#junction-defs)》 第 10 节）；extern 的属性是 @pure（《[语言的模块](std.md#declarations)》 第 1 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md#derive)》 第 8 节）、@postfix、@default F（《[和类型、case 和类型别名](sums.md#aliases)》 第 2、7 节）
 param   := NAME | NAME ':' TYPE            # TYPE 见下面的类型（《[函数定义](functions.md#function-values)》 第 8 节）
 body    := program                         # 函数体只有一种，结果类型由检查给
 TYPE    := FOREIGN | '(' FOREIGN ATYPE+ ')' | ALIAS | '(' ALIAS ATYPE+ ')' | SUM | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
@@ -70,7 +70,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（《[�
 <a id="types"></a>
 ## 4. 类型的写法
 
-类型：`ALIAS` 是类型别名（`(type (maybe a) <nothing | just: a>)` 定义的 `maybe`），带参数的同外部类型写成 `(maybe num)`；`SUM` 是和类型。`FOREIGN` 是登记的外部类型（语言的 `num`、`text`，和宿主登记的），带类型参数的写成 `(FOREIGN A ...)`（`(table num text)`，《[值、类型和管线](pipeline.md#foreign)》 第 4 节）；`[X]` 是列表（模块 `list` 的外部类型 `array` 的写法，`(array X)` 也能写，《[值、类型和管线](pipeline.md#foreign)》 第 4 节），`X?` 是 `X` 或 none（模块 `opt` 的别名 `(opt X)`，《[值、类型和管线](pipeline.md#opt)》 第 3 节），`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）、`@pure` 和 `where` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里的字母只写在别名的头、trait 的头和方法的签名、`impl` 的头里，只在那一项里有意义（《[和类型、case 和类型别名](sums.md#aliases)》 第 2 节、《[trait 和实现](traits.md)》）；别处不写类型变量，多态的签名和它的约束由推断给出（《[函数定义](functions.md#params)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:text?`、`k:num?`、`f:num->num?`）；写错的类型报 `unknown type bogus of parameter x; known: num text, [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，`num text` 之后是宿主登记的，带参数的写成 `(table k v)`）。
+类型：`ALIAS` 是类型别名（`(type (maybe a) <nothing | just: a>)` 定义的 `maybe`），带参数的同外部类型写成 `(maybe num)`；`SUM` 是和类型。`FOREIGN` 是登记的外部类型（语言的 `num`、`text`，和宿主登记的），带类型参数的写成 `(FOREIGN A ...)`（`(table num text)`，《[值、类型和管线](pipeline.md#foreign)》 第 4 节）；`[X]` 是列表（模块 `list` 的外部类型 `array` 的写法，`(array X)` 也能写，《[值、类型和管线](pipeline.md#foreign)》 第 4 节），`X?` 是 `X` 或 none（模块 `opt` 的别名 `(opt X)`，《[值、类型和管线](pipeline.md#opt)》 第 3 节），`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）、`@pure` 和 `where` 只写在登记的源的 `extern` 声明里（《[语言的模块](std.md#declarations)》 第 1 节）；程序里的字母只写在别名的头、trait 的头和方法的签名、`impl` 的头里，只在那一项里有意义（《[和类型、case 和类型别名](sums.md#aliases)》 第 2 节、《[trait 和实现](traits.md)》）；别处不写类型变量，多态的签名和它的约束由推断给出（《[函数定义](functions.md#params)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:text?`、`k:num?`、`f:num->num?`）；写错的类型报 `unknown type bogus of parameter x; known: num text, [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，`num text` 之后是宿主登记的，带参数的写成 `(table k v)`）。
 
 <a id="precedence"></a>
 ## 5. 优先级、步骤和表达式

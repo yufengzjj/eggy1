@@ -37,7 +37,7 @@ mba.trace = 1           # 只在 --trace 时
 
 `eggy1` 打印程序给出的文本。时限是 `mba` 的事：`mba` 的函数过了 `mba.time_limit` 给回最后一个参数的值并计数（`builtin_passes::skips`，不是语言里能读的值），`eggy1` 读这个计数，有跳过时在 stderr 写 `time limit reached: ...`，bench 据此记 `cut`。bench 的子进程、测试写同样的程序；`fuzz --prepass` 写 `(parse num_type "EXPR") | (prepass prepass_steps)`。程序的检查错误由命令行报成 `--passes` 的错误。
 
-`--show-passes` 先打印注释行 `# The program:`，再把上面的程序（`EXPR` 照写）每项写成一行注释（`# (import "mba")`、`# mba.num_type = "i64"`……，去掉 `# ` 就能当程序读，《[词法和语法](../lang/syntax.md#lines)》 第 2 节），再打印 `--passes` 写法的全部设置（从 `--passes` 的项开始），所以它的输出可以原样传给 `--passes`。`--show-builtins` 按模块分节（`# --- module opt`、`# --- module list` ……`# --- module mba`），节里按源里的顺序列出内置函数的说明和用全名写的声明（`(extern (list.index i:num l:[a]) a?)`，《[化简库的内置函数](builtins.md)》 第 2 节），每节最后是这个模块的 `def` 的签名；程序（`--passes`）定义的 `def` 最后一节。
+`--show-passes` 先打印注释行 `# The program:`，再把上面的程序（`EXPR` 照写）每项写成一行注释（`# (import "mba")`、`# mba.num_type = "i64"`……，去掉 `# ` 就能当程序读，《[词法和语法](../lang/syntax.md#lines)》 第 2 节），再打印 `--passes` 写法的全部设置（从 `--passes` 的项开始），所以它的输出可以原样传给 `--passes`。`--show-builtins` 按模块分节（`# --- module opt`、`# --- module list` ……`# --- module mba`），节里按源里的顺序列出内置函数的说明和用全名写的声明（`(extern (list.index i:num l:[a]) a?)`，《[语言的模块](../lang/std.md#declarations)》 第 1 节），每节最后是这个模块的 `def` 的签名；程序（`--passes`）定义的 `def` 最后一节。
 
 **打印 `def`**：`--show-passes` 把 `def` 写在各条管线之前，每个前一行注释是它的签名（`# (twice p:a->a g:a) a`，`@junction`、`@convert` 带属性：`# @junction (apply step:a->b x:a) b`），定义照写的样子写出（《[函数定义](../lang/functions.md#def)》 第 1 节）；`--show-builtins` 在每个模块一节的最后列出 `def` 的签名，`--passes` 定义的在最后一节。看函数的签名和类型就用这两个工具。
 

@@ -8,7 +8,7 @@
 
 - 一步就是这个 pass 的，写成 `(if use_NAME NAME id)`（一串步骤里）或 `(if use_NAME NAME empty)`（alternative）：`lowbits unshift tfunc_whole relate tfunc unify_operands recombine cut_products shifted_xor simplify_rebuilt cluster_regions simba small_blocks poly_mba rebuild_values common_multiple related_leaves one_wide_term semi_linear drop_unused peel peel_clustered`（`recombine` 到 `simplify_rebuilt` 在 `finish` 里）。`cluster_top` 也由 `use_cluster_regions` 管，`rebuild` 里的那次也是；`rebuild` 里的 `lowbits unshift tfunc_whole tfunc` 不查开关（《[化简库的内置函数](builtins.md)》 第 4.6 节）。
 - 开关管的是内置函数里面的步骤的，作参数传给那个函数：`semi_*` 9 个是 `semi_linear` 的元组参数 `semi_switches`，`poly_masked` 是 `poly_mba` 的参数 `use_poly_masked`。
-- `clustered`、`wide_blocks` 的开关在缓存键 `memo_key` 里（《[化简库的内置函数](builtins.md)》 第 2 节），作参数传：`(clustered wide_lims use_clustered rewrite)`、`(wide_blocks block_lims use_wide_blocks)`，为 0 时不给出形式；`cluster_regions`、`cluster_top` 也收 `use_clustered`。
+- `clustered`、`wide_blocks` 的开关在缓存键 `memo_key` 里（《[化简库的内置函数](builtins.md)》 第 4.5 节），作参数传：`(clustered wide_lims use_clustered rewrite)`、`(wide_blocks block_lims use_wide_blocks)`，为 0 时不给出形式；`cluster_regions`、`cluster_top` 也收 `use_clustered`。
 
 Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` 也写 pass 名。全部 pass（开关是前面加 `use_`，按 `mba.pipe` 定义的顺序）：
 

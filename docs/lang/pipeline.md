@@ -11,7 +11,7 @@
 <a id="lists"></a>
 ## 2. 列表 `[X]`
 
-- **列表**（`[X]`）是有序序列，元素可以是任何一种类型，一个列表的元素类型相同；`[X]` 是模块 `list` 的外部类型 `(array X)` 的写法（声明 `(foreign @brackets (array a) seq)`，载体 `seq`，第 4 节），两种写法是同一个类型，读和打印都写 `[X]`；不去重，可以重复，第一个元素在最前。列表可以是空的，空列表是值 `empty`（类型 `[a]`）。空列表照常往下传，各步骤遇到空列表时怎么办，见《[表达式](expressions.md#numeric-functions)》 第 3 节和各函数的说明（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
+- **列表**（`[X]`）是有序序列，元素可以是任何一种类型，一个列表的元素类型相同；`[X]` 是模块 `list` 的外部类型 `(array X)` 的写法（声明 `(foreign @brackets (array a) seq)`，载体 `seq`，第 4 节），两种写法是同一个类型，读和打印都写 `[X]`；不去重，可以重复，第一个元素在最前。列表可以是空的，空列表是值 `empty`（类型 `[a]`）。空列表照常往下传，各步骤遇到空列表时怎么办，见《[表达式](expressions.md#numeric-functions)》 第 3 节和各函数的说明（《[语言的模块](std.md#list)》 第 3、4 节）。
 
 <a id="opt"></a>
 ## 3. `X?`：一个值或 none
@@ -21,7 +21,7 @@
 <a id="foreign"></a>
 ## 4. 外部类型
 
-**外部类型**是语言和宿主登记的源声明的类型（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2.1 节）：语言的 `num`（模块 `num`，载体 `word`）、`text`（模块 `io`，载体 `str`）、`array`（模块 `list`，载体 `seq`，列表 `[X]`），和宿主登记的（宿主的 Rust 值的载体是 `obj`）。语言按载体存、传、放进列表，不知道值的意思，相等和写法由声明它的源给的实现定（第 5 节）。`num`、`text` 的读法（表达式、文本，《[表达式](expressions.md)》）仍按这两个类型定。
+**外部类型**是语言和宿主登记的源声明的类型（《[语言的模块](std.md#foreign-declarations)》 第 1.1 节）：语言的 `num`（模块 `num`，载体 `word`）、`text`（模块 `io`，载体 `str`）、`array`（模块 `list`，载体 `seq`，列表 `[X]`），和宿主登记的（宿主的 Rust 值的载体是 `obj`）。语言按载体存、传、放进列表，不知道值的意思，相等和写法由声明它的源给的实现定（第 5 节）。`num`、`text` 的读法（表达式、文本，《[表达式](expressions.md)》）仍按这两个类型定。
 
 - **字面量的类型**由外部类型的声明标出：`@integers` 的类型是整数字面量的类型，`@strings` 的是字符串字面量的类型（语言的源写 `(foreign @integers num word)`、`(foreign @strings text str)`）。没有类型这样声明时写这种字面量是检查错误：`an integer literal has no type: no foreign type is declared @integers`（字符串同样）。
 - **`[X]` 的写法**由外部类型的声明的属性 `@brackets` 标出：`[X]` 读成带 `@brackets` 的类型给参数 `X` 的类型，这个类型打印成 `[X]`。语言的源写 `(foreign @brackets (array a) seq)`（模块 `list`），所以 `[X]` 就是 `(array X)`，两种写法都能读。带 `@brackets` 的类型载体是 `seq`，所以恰好一个参数；所有登记的源里至多一个类型带它，同 `@integers`（`@brackets is declared on array and on vec: one type has it`、`w: @brackets needs the carrier seq; found obj`）。一个类型至多带 `@integers`、`@strings`、`@brackets` 中的一个（`n: a type has one spelling; found @integers and @strings`）。
@@ -36,7 +36,7 @@
 <a id="equality-printing"></a>
 ## 5. 相等和打印
 
-- **相等**按类型的 `eq` 的实现（《[trait 和实现](traits.md#builtin-traits)》 第 7 节）：`num`、`text` 按值，列表、元组、`X?` 逐个位置比较（none 只等于 none），别名的值照 `@derive eq`（按标签和带的值）或写出的实现，外部值由登记它的库给实现（宿主的外部类型可以没有）；函数值没有相等。`distinct`、`first`、`same` 要元素相等，它们的声明带 `where a: eq`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节），用在没有 `eq` 的类型上是检查错误。
+- **相等**按类型的 `eq` 的实现（《[trait 和实现](traits.md#builtin-traits)》 第 7 节）：`num`、`text` 按值，列表、元组、`X?` 逐个位置比较（none 只等于 none），别名的值照 `@derive eq`（按标签和带的值）或写出的实现，外部值由登记它的库给实现（宿主的外部类型可以没有）；函数值没有相等。`distinct`、`first`、`same` 要元素相等，它们的声明带 `where a: eq`（《[语言的模块](std.md#declarations)》 第 1 节），用在没有 `eq` 的类型上是检查错误。
 - **打印**（`print`、程序的值）：列表写成 `[a, b, ...]`，空列表 `[]`，`X?` 的值有值时写那个值、没有时写 `none`（`show a?` 的实现，不照构造的写法），外部值由登记它的库写，元组写成 `(v1, v2)`，别名的值照它的 `show`（`@derive show` 照构造的写法：`nothing`、`(just 3)`）；`X?` 的结构的别名用 `show a?` 的实现，同 `X?`。函数值不能打印，也不能作程序的值，含函数值的值也一样（检查报错，《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。
 
 <a id="pipeline"></a>

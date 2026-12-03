@@ -11,7 +11,7 @@
 - **函数**没有绑定，只有参数（少写的最后一个参数由上一步的输出填入），按返回的东西分：
   - 函数给出它的签名写的结果类型的值：数（**数值函数**，`(any C)`、`(same r x)`，《[表达式](expressions.md#numeric-functions)》 第 3 节）、列表（`(filter C)`、`distinct`、参数里有管线的**高阶函数** `(union a b)`、`(list.map f)`，没有参数的 `empty`）、`X?`（`(index i)`）、文本（`show`）、元组（给出元组的 `def`，《[元组](tuples.md#functions)》 第 4 节）。
   - **没有返回值的函数**：`print`、`assert`，以及没有函数体或函数体不给出值的 `def`（《[函数定义](functions.md#def)》 第 1 节），作一步时原样传下收到的值（《[求值](evaluation.md#passing)》 第 2 节）。
-  - 内置函数带什么参数、给出什么、一个值怎样交给它，都由它的 `extern` 声明（在各模块登记的源里，第 2 节）里的签名和接点的规则（《[求值](evaluation.md#junctions)》 第 3 节）决定（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；`def` 定义的函数的签名由函数体推出（《[函数定义](functions.md)》）。
+  - 内置函数带什么参数、给出什么、一个值怎样交给它，都由它的 `extern` 声明（在各模块登记的源里，第 2 节）里的签名和接点的规则（《[求值](evaluation.md#junctions)》 第 3 节）决定（《[语言的模块](std.md#declarations)》 第 1 节）；`def` 定义的函数的签名由函数体推出（《[函数定义](functions.md)》）。
 
 名字按位置解释，放错位置是类型错误，解析时报出：
 

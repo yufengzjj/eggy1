@@ -1,6 +1,6 @@
 # 宿主怎样登记
 
-语言（`src/lang/`，Rust 模块 `lang`）不读 crate 的别处：它的内置函数、外部类型和每个程序都打开的模块，除了它自己的（`std`），都由**宿主**登记。eggy1 的宿主是化简库（`mba`，`builtin_passes::library()`），单元测试另外登记 `table`（`src/lang_tests/table.rs`）。宿主把自己的源和 Rust 代码做成一个 `Library`，进程开头 `install` 一次；之后 `Program`、`run`、`execute` 读、查、跑的程序都看得见它们。`extern` 一侧的写法（声明、类型、`@pure`、运算符）见《[化简库的内置函数](builtins.md)》 第 2 节，本文是 Rust 一侧。
+语言（`src/lang/`，Rust 模块 `lang`）不读 crate 的别处：它的内置函数、外部类型和每个程序都打开的模块，除了它自己的（`std`），都由**宿主**登记。eggy1 的宿主是化简库（`mba`，`builtin_passes::library()`），单元测试另外登记 `table`（`src/lang_tests/table.rs`）。宿主把自己的源和 Rust 代码做成一个 `Library`，进程开头 `install` 一次；之后 `Program`、`run`、`execute` 读、查、跑的程序都看得见它们。`extern` 一侧的写法（声明、类型、`@pure`、运算符）见《[语言的模块](../lang/std.md#declarations)》 第 1 节，本文是 Rust 一侧。
 
 ## 1. 公开的名字
 
@@ -48,7 +48,7 @@ pub fn library() -> Library {
 
 ### 2.1 源、打开的模块、外部类型
 
-- `source(module, text, about)`：模块 `module` 的源文本 `text`（一般是 `include_str!`），按登记的顺序读；`about` 是几个字的说明，`--show-builtins` 写在节头（`# --- module term (the host's element type, which every program opens)`）。源里只读 `foreign`、`trait`、`type`、`extern`、`impl` 项和定义（也包括 `@junction`、`@convert` 的 `def`）（《[化简库的内置函数](builtins.md)》 第 2、2.1 节）。
+- `source(module, text, about)`：模块 `module` 的源文本 `text`（一般是 `include_str!`），按登记的顺序读；`about` 是几个字的说明，`--show-builtins` 写在节头（`# --- module term (the host's element type, which every program opens)`）。源里只读 `foreign`、`trait`、`type`、`extern`、`impl` 项和定义（也包括 `@junction`、`@convert` 的 `def`）（《[语言的模块](../lang/std.md#declarations)》 第 1、1.1 节）。
 - `opens(module)`：每个程序都打开 `module`，它必须是本库的一个源（mba 打开 `term`）。别的源由程序 `(import "NAME")` 读入（`(import "mba")`）；每个程序都打开的不能导入。
 - `foreign::<T>(path)`：外部类型 `T::NAME` 的值由 Rust 类型 `T` 存，载体 `obj`；`path` 是 `T` 的 Rust 路径，明确写出（`"eggy1::cand::Cand"`，或 `rust_path!(Cand)`），不用 `std::any::type_name`（它的写法不保证稳定），留给以后把程序编译成 Rust 的后端。登记的源里同时要有 `(foreign NAME obj)` 项。std 也经同一条路登记 `num`（`u64`，`word`）、`text`（`std::sync::Arc<str>`，`str`）、`array`（`std::vec::Vec<a>`，`seq`，参数的字母代表参数的 Rust 类型）。`Registry::rust_type(name)` 给出登记的 `TypeId`、路径和载体。
 

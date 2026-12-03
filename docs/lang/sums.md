@@ -80,7 +80,7 @@
   - `(TAG NAME)`：把带的值绑定到局部变量 `NAME`；
   - `(TAG (a, b, ...))`：带的值是元组时拆开，每个位置绑定一个名字（规则同 `(a, b) = t`，《[元组](tuples.md#binding)》 第 3 节）。
 
-  名字同别的局部变量分两种，由写没写类型定（《[变量与作用域](variables.md#locals)》 第 5 节）：只写名字是值变量；名字后面写函数类型（`(some f:num->num)`、`(some (f:num->num, k))`）是函数变量，存带的函数值，在分支里照函数变量读（`(f 3)`、`3 | f`）。名字后面写的不是函数类型时报 `n:num in (some n:num): a name there takes a type where it holds a function value, as in (some f:term->num)`；带的值是函数而名字没写类型时报 `f holds num->num, a function value: a branch of case binds one where its type is written, as in (TAG f:num->num)`；写的类型和带的值的类型不同时报 `f holds num->num; the value it is bound to is num`。
+  名字同别的局部变量分两种，由写没写类型定（《[变量与作用域](variables.md#locals)》 第 5 节）：只写名字是值变量；名字后面写函数类型（`(some f:num->num)`、`(some (f:num->num, k))`）是函数变量，存带的函数值，在分支里照函数变量读（`(f 3)`、`3 | f`）。名字后面写的不是函数类型时报 `n:num in (some n:num): a name there takes a type where it holds a function value, as in (some f:num->num)`；带的值是函数而名字没写类型时报 `f holds num->num, a function value: a branch of case binds one where its type is written, as in (TAG f:num->num)`；写的类型和带的值的类型不同时报 `f holds num->num; the value it is bound to is num`。
 
   模式只有这一层，`(some (some v))` 报 `expected a branch of case: TAG, (TAG NAME) or _; found (some (some v))`。`TAG` 只在标签里查找，写法同函数名（可以写 `m.some`），同名的函数（如 `@convert some`）不遮住标签；不是标签的名字报 `inc is no tag: ...`，未知的报 `unknown name somee; did you mean some?`；不带值的标签写了绑定报 `none carries no value: write none, not (none v)`。`_` 是**默认分支**，管没写出的标签，只能写在最后（`the branch _ of case comes last`）。
 - 第一个带标签的 `PAT` 的别名定下 `case` 拆的类型：别的 `PAT` 的标签要是这个和的标签（结构相同的别名的标签也可以），否则报 `case takes a?; ok is not one of its tags: none some`；同一个标签不能有两个分支（`case has two branches for some`）；只有 `_` 时没有类型可定（`case needs a branch for a tag, which tells the type it takes apart`）。

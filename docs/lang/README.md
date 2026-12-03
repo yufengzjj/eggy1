@@ -1,6 +1,6 @@
 # 管线语言
 
-管线语言写的程序是一段源文本，从上到下执行一次。一步拿到一个值，给出一个值，`|` 把它交给下一步；函数只有参数，少写的最后一个参数由上一步的输出填入。列表、`X?`、数、文本、比较和算术、打印由语言的模块 `opt`、`list`、`pipe`、`num`、`io`、`time`（std）给出，一步的值怎样交给下一步由程序或库写的接点定义给出。用这门语言的宿主登记自己的库（内置函数、外部类型、模块）。本文是这门语言的参考：程序、名字和模块、数据模型、语法、求值、变量与作用域、函数定义、元组、和类型、trait、表达式、静态检查。
+管线语言写的程序是一段源文本，从上到下执行一次。一步拿到一个值，给出一个值，`|` 把它交给下一步；函数只有参数，少写的最后一个参数由上一步的输出填入。列表、`X?`、数、文本、比较和算术、打印由语言的模块 `opt`、`list`、`pipe`、`num`、`io`、`time`（std）给出，一步的值怎样交给下一步由程序或库写的接点定义给出。用这门语言的宿主登记自己的库（内置函数、外部类型、模块）。本文是这门语言的参考：程序、名字和模块、数据模型、语法、求值、变量与作用域、函数定义、元组、和类型、trait、表达式、静态检查、语言的模块（std）的函数。
 
 这些文档按主题分文件，每条规则只写在一处：主题索引（第 3 节）给出每个主题所在的文件和节，别处用到它时写一行并链过去。宿主和库一侧（Rust 的登记和运行接口，eggy1 的化简库和命令行）的文档在《[库和宿主](../lang-lib/README.md)》。
 
@@ -21,6 +21,7 @@
 | [trait 和实现](traits.md) | `trait`、`impl`、约束 `where`、歧义、`@pure` 方法、检查时的错误、语言的 `eq`、`ord`、`arith`、`show`、`@derive` |
 | [表达式](expressions.md) | 运算符表达式；算术、比较和逻辑；数值函数（`else`、`same`、`any`、`all`）；括号里的管线 |
 | [检查与警告](errors.md) | 全部检查错误的目录、运行时失败、警告 |
+| [语言的模块](std.md) | 内置函数的声明和实现、外部类型的声明；std 的模块 `opt`、`list`、`pipe`、`num`、`io`、`time` 的函数、trait 和实现 |
 
 <a id="overview"></a>
 ## 2. 名字、值和函数
@@ -107,3 +108,11 @@
 | 检查错误 | [errors.md #check-errors](errors.md#check-errors) |
 | 运行时失败 | [errors.md #runtime](errors.md#runtime) |
 | 警告 | [errors.md #warnings](errors.md#warnings) |
+| `extern` 的写法、`@pure`、运算符的声明、实现的分派 | [std.md #declarations](std.md#declarations) |
+| `foreign` 的写法、载体、`@integers`、`@strings`、`@brackets` | [std.md #foreign-declarations](std.md#foreign-declarations) |
+| `opt`：`(opt a)`、`else` | [std.md #opt](std.md#opt) |
+| `list`：`filter`、`any`、`all`、`empty`、`index`、`distinct`、`map`、`flat_map`、`filter_map`、`one`、`concat` | [std.md #list](std.md#list) |
+| `pipe`：`id`、`union`、`first`、`if`、`same` | [std.md #pipe](std.md#pipe) |
+| `num`：`inf`、`! && \|\|`、`eq`、`ord`、`arith` 和实现 | [std.md #num](std.md#num) |
+| `io`：`text`、`print`、`assert`、`show` | [std.md #io](std.md#io) |
+| `time`：`clock` | [std.md #time](std.md#time) |
