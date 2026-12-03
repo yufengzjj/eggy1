@@ -73,14 +73,14 @@
 (import "toy")
 (def (f g) g | (filter (same (main t))))
 
-# expect error: f reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")
 (def (f t2) t2 | (t = all_of))
 (def (toy.steps g) g | f | (filter (same (main t))))
 
-# expect error: steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")

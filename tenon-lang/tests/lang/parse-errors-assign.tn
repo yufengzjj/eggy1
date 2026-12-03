@@ -44,7 +44,7 @@
 (import "toy")
 (sym "x") | main | limit = on
 
-# expect error: the program reads variable on where it may be unbound: bind it (on = ...) before the read, not in an argument of a call
+# expect error: unknown name on
 
 # ---
 (import "toy")
@@ -92,13 +92,13 @@
 (import "toy")
 (sym "x") | main | (time-limit 500) | rewrite
 
-# expect error: unknown name time in an expression
+# expect error: unknown name time
 
 # ---
 (import "toy")
 (sym "x") | main | rewrite | time-limit
 
-# expect error: unknown name time in an expression
+# expect error: unknown name time
 
 # ---
 (import "toy")
@@ -110,43 +110,43 @@
 (import "toy")
 (sym "x") | main | (filter (true && vowels))
 
-# expect error: unknown name true in an expression
+# expect error: unknown name true
 
 # ---
 (import "toy")
 (sym "x") | main | limit = size-vowels-x
 
-# expect error: unknown name x in an expression
+# expect error: unknown name x
 
 # ---
 (import "toy")
 (sym "x") | main | upper-whole
 
-# expect error: unknown name whole in an expression
+# expect error: unknown name whole
 
 # ---
 (import "toy")
 (sym "x") | main | limit = size-vowels | upper-whole
 
-# expect error: unknown name whole in an expression
+# expect error: unknown name whole
 
 # ---
 (import "toy")
 (sym "x") | main | (if (fast-calls) id id)
 
-# expect error: unknown name fast in an expression
+# expect error: unknown name fast
 
 # ---
 (import "toy")
 (sym "x") | main | t = u + 1
 
-# expect error: unknown name u in an expression
+# expect error: unknown name u
 
 # ---
 (import "toy")
 (sym "x") | main | t = (u)
 
-# expect error: the program reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: unknown name u
 
 # ---
 (import "toy")

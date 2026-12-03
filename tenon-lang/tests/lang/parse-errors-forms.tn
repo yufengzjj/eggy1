@@ -28,7 +28,7 @@
 (import "toy")
 (sym "x") | main | (repeat many id)
 
-# expect error: the program reads variable many where it may be unbound: bind it (many = ...) before the read, not in an argument of a call
+# expect error: unknown name many; did you mean any?
 
 # ---
 (import "toy")

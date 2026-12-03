@@ -77,7 +77,7 @@
 (def (twice p g) (p (p g)))
 (def (toy.steps g) g | all_of | (twice rewrite t))
 
-# expect error: steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")
@@ -85,14 +85,14 @@
 (def (h a:[sym]) (f id a))
 (def (toy.steps g) g | (h u))
 
-# expect error: steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: unknown name u
 
 # ---
 (import "toy")
 (def (f p:[sym]->[sym] g:[sym]) g | p)
 (def (toy.steps g) g | (f id u))
 
-# expect error: steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: unknown name u
 
 # ---
 (import "toy")
@@ -113,4 +113,4 @@
 (def (big k g:[sym]) (on_main 0 size g) > k)
 (def (toy.steps g) g | t = (k + 1))
 
-# expect error: unknown name k in an expression
+# expect error: unknown name k

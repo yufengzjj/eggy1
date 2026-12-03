@@ -86,7 +86,7 @@
 (import "toy")
 (def (toy.steps g) g | (upper x))
 
-# expect error: upper takes 1 argument; | gives the last: (upper s:sym) sym
+# expect error: unknown name x
 
 # ---
 (import "toy")

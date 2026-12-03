@@ -22,7 +22,7 @@ x3 | main | time_limit = 0 | (assert 0 "past the limit too")
 (import "toy")
 (sym "x") | main | (assert 1 x)
 
-# expect error: the program reads variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
+# expect error: unknown name x
 
 # ---
 (import "toy")
@@ -47,10 +47,10 @@ x3 | main | time_limit = 0 | (assert 0 "past the limit too")
 # A name print is given is read like any other: one that names nothing is unknown.
 (print zzz)
 
-# expect error: unknown name zzz in an expression
+# expect error: unknown name zzz
 
 # ---
 (import "toy")
 (sym "x") | (print "size" size keeep)
 
-# expect error: unknown name keeep in an expression; did you mean keep?
+# expect error: unknown name keeep; did you mean keep?

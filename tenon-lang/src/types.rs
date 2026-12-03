@@ -906,6 +906,75 @@ pub struct Sig {
     pub doc: String,
     /// The constraints on its type variables (`where a: pretty`).
     pub wheres: super::traits::Wheres,
+    /// For a `def`'s signature, the constraints its source settles (`traits::WhereCell`).
+    pub settles: Settles,
+}
+
+/// The constraints a `def`'s signature takes from its definition once its source settles them;
+/// equal to any other, so that signatures compare by what they declare.
+#[derive(Clone, Default)]
+pub struct Settles(pub(crate) Option<super::traits::WhereCell>);
+
+impl PartialEq for Settles {
+    fn eq(&self, _: &Settles) -> bool {
+        true
+    }
+}
+
+impl fmt::Debug for Settles {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Settles")
+    }
+}
+
+/// How deep the reading of sources goes, and the signatures written into messages before their
+/// constraints were settled, each with the name it is written with.
+type Waiting = (u32, Vec<(Sig, String)>);
+
+thread_local! {
+    static WAITING: std::cell::RefCell<Waiting> = const { std::cell::RefCell::new((0, Vec::new())) };
+}
+
+const MARK: char = '\u{1}';
+const MARK_END: char = '\u{2}';
+
+/// `f`, reading a source: the signatures its messages write before their constraints are settled
+/// are kept for `settled_text` until the outermost source is read.
+pub(crate) fn deferring<R>(f: impl FnOnce() -> R) -> R {
+    WAITING.with(|w| w.borrow_mut().0 += 1);
+    let r = f();
+    WAITING.with(|w| {
+        let mut w = w.borrow_mut();
+        w.0 -= 1;
+        if w.0 == 0 {
+            w.1.clear();
+        }
+    });
+    r
+}
+
+/// The message `msg` with each signature written before its constraints were settled written
+/// with them as they are now.
+pub(crate) fn settled_text(msg: String) -> String {
+    if !msg.contains(MARK) {
+        return msg;
+    }
+    let mut out = String::with_capacity(msg.len());
+    let mut rest = msg.as_str();
+    while let Some(at) = rest.find(MARK) {
+        out += &rest[..at];
+        let after = &rest[at + MARK.len_utf8()..];
+        let end = after.find(MARK_END).expect("a mark is closed");
+        let i: usize = after[..end].parse().expect("a mark holds an index");
+        out += &WAITING.with(|w| {
+            let w = w.borrow();
+            let (s, name) = &w.1[i];
+            let wheres = s.settles.0.as_ref().map(|c| c.get()).unwrap_or_default();
+            Sig { wheres, settles: Settles::default(), ..s.clone() }.written(name)
+        });
+        rest = &after[end + MARK_END.len_utf8()..];
+    }
+    out + rest
 }
 
 impl Sig {
@@ -997,6 +1066,18 @@ impl Sig {
     /// `(NAME PARAM:TYPE ... LAST:TYPE) RESULT` with the name `name`, the type variables
     /// named by first appearance.
     fn written(&self, name: &str) -> String {
+        if self.wheres.is_empty() && self.settles.0.as_ref().is_some_and(|c| c.pending()) {
+            let mark = WAITING.with(|w| {
+                let mut w = w.borrow_mut();
+                (w.0 > 0).then(|| {
+                    w.1.push((self.clone(), name.to_string()));
+                    format!("{MARK}{}{MARK_END}", w.1.len() - 1)
+                })
+            });
+            if let Some(m) = mark {
+                return m;
+            }
+        }
         let names = &mut Vec::new();
         let mut s = format!("({name}");
         for p in self.params.iter().chain(&self.last) {

@@ -7,16 +7,23 @@ use crate::ast::{Fun, Pipe};
 #[test]
 fn pure_arguments() {
     let arg = |s: &str| {
-        let (c, p) = probe("lim = 3", "num", &format!("(put 1 {s} new_table)")).unwrap_or_else(|e| panic!("{s}: {e}"));
-        let Pipe::App(_, args) = p else { panic!("{p:?}") };
+        let (c, p) = probe("lim = 3
+tb = (new_table | (put 1 5))", "num", &format!("(put 1 {s} new_table)")).unwrap_or_else(|e| panic!("{s}: {e}"));
+        let call = match &p {
+            Pipe::Seq(ps) => ps.last().expect("a step"),
+            p => p,
+        };
+        let Pipe::App(_, args) = call else { panic!("{p:?}") };
         (c, args[1].clone())
     };
     for (s, pure) in [("lim", true), ("(count (put lim (4 + clock) new_table))", false), ("(count (put lim (lim - 1) new_table))", true)] {
         let (c, a) = arg(s);
         assert_eq!(crate::check::pure(&a, &c.defs), pure, "{s}");
     }
-    let (c, lim) = arg("lim");
-    assert!(crate::check::reusable(&lim, &c.defs));
+    for (s, reusable) in [("lim", true), ("(else 0 (get 1 tb))", true), ("((get 1 tb) | (else 0))", true), ("(case (some v) v none 0 (get 1 tb))", true), ("(else probe_in (get 1 tb))", false)] {
+        let (c, a) = arg(s);
+        assert_eq!(crate::check::reusable(&a, &c.defs), reusable, "{s}");
+    }
 }
 
 #[test]

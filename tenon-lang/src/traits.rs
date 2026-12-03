@@ -105,7 +105,7 @@ pub fn sorted(mut ws: Wheres) -> Wheres {
 /// The constraints of a `def`, which a source settles once it is read; shared by the copies of
 /// the definition.
 #[derive(Clone, Default)]
-pub struct WhereCell(Arc<RwLock<Wheres>>);
+pub struct WhereCell(Arc<RwLock<Wheres>>, Arc<std::sync::atomic::AtomicBool>);
 
 impl WhereCell {
     pub fn get(&self) -> Wheres {
@@ -116,6 +116,15 @@ impl WhereCell {
         if let Ok(mut s) = self.0.write() {
             *s = w;
         }
+    }
+
+    /// Whether its source has yet to settle it.
+    pub(crate) fn pending(&self) -> bool {
+        self.1.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_pending(&self, pending: bool) {
+        self.1.store(pending, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -515,6 +524,42 @@ pub(crate) fn solve(owners: &[Owner], impls: &[Arc<ImplDef>]) -> Result<(), Stri
     Ok(())
 }
 
+/// `solve` for the messages of a source whose reading failed: the constraints its needs give as
+/// far as they hold, each kept once found; nothing reported, no dictionaries written.
+pub(crate) fn settle(owners: &[Owner], impls: &[Arc<ImplDef>]) -> Result<(), String> {
+    let grow = |cell: &WhereCell, found: Wheres| {
+        let all = sorted(cell.get().into_iter().chain(found).collect());
+        let changed = all != cell.get();
+        cell.set(all);
+        changed
+    };
+    loop {
+        let mut changed = false;
+        for i in impls {
+            if let Ok(w) = i.needs() {
+                changed |= grow(&i.context, w);
+            }
+        }
+        for o in owners {
+            let mut set = Vec::new();
+            for ob in &o.obs {
+                let _ = needs(ob, &mut set);
+            }
+            changed |= grow(&o.wheres, set);
+        }
+        if !changed {
+            break;
+        }
+    }
+    for (before, now) in owners.iter().filter_map(|o| Some((&o.before.as_ref()?.0, &o.wheres))) {
+        let was = before.get();
+        if now.get().iter().all(|w| was.contains(w)) {
+            now.set(was);
+        }
+    }
+    Ok(())
+}
+
 fn at(o: &Owner, e: String) -> String {
     match o.what.is_empty() {
         true => e,
@@ -786,7 +831,7 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
             return Err(format!("unknown type {c} in {item}"));
         }
         let last = if op { None } else { params.pop() };
-        built.push(Sig { name: m.name.clone(), module: module.to_string(), params, last, result, pure: m.attrs.iter().any(|a| a == "pure"), doc: format!("A method of {name}."), wheres: Vec::new() });
+        built.push(Sig { name: m.name.clone(), module: module.to_string(), params, last, result, pure: m.attrs.iter().any(|a| a == "pure"), doc: format!("A method of {name}."), wheres: Vec::new(), settles: Default::default() });
     }
     Ok(built)
 }
@@ -1044,7 +1089,7 @@ fn extern_method(sub: &str, sig: &Sig, letters: &[char], tr: &Trait, head: &str)
         }
     }
     let name = format!("({} {head}).{}", tr.name, e.name);
-    let got = Sig { name, module: super::names::own(), params, last, result, pure: e.attrs.iter().any(|a| a == "pure"), doc: String::new(), wheres: sorted(wheres) };
+    let got = Sig { name, module: super::names::own(), params, last, result, pure: e.attrs.iter().any(|a| a == "pure"), doc: String::new(), wheres: sorted(wheres), settles: Default::default() };
     if !got.same_shape(sig) {
         return Err(format!("{sub}: the method {} of ({} {head}) is declared {sig}", e.name, tr.name));
     }

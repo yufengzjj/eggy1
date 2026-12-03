@@ -159,6 +159,7 @@ impl<'a> Elab<'a> {
                 (name_read(n.to_string()), t)
             }
             Node::Name(n) if alone && self.param(n).is_none() && self.unknown(n) && self.local_kind(n).is_none() => {
+                self.known_local(n)?;
                 self.value_use(n)?;
                 (name_read(n.to_string()), some_value())
             }

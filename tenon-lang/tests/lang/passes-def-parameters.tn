@@ -44,7 +44,7 @@
 (def (g) (if (size <= n) id id))
 (def (f n) (repeat n g))
 
-# expect error: unknown name n in an expression
+# expect error: unknown name n
 
 # ---
 (import "toy")
@@ -86,21 +86,21 @@
 (def (f n g) g | (repeat n id))
 (def (toy.steps g) g | (f t))
 
-# expect error: steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")
 (def (f n g) g | (repeat n id))
 (def (toy.steps g) g | (f ((on_main 0 size t) + 1)))
 
-# expect error: steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")
 (def @inline (f n) (filter (same (main t))) | (repeat n id))
 (def (toy.steps g) g | (f 1))
 
-# expect error: steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")
@@ -108,7 +108,7 @@
 (def @inline (i n) (k t) | (repeat n id))
 (def (toy.steps g) g | (i 1))
 
-# expect error: steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")
@@ -210,7 +210,7 @@
 (def (f r:[sym] p:[sym]->[sym]) r | p)
 (def (toy.steps g) g | (f t))
 
-# expect error: def (toy.steps g): the body gives ([sym]->[sym])->[sym], where its definition before gives [sym]
+# expect error: unknown name t
 
 # ---
 (import "toy")
@@ -231,14 +231,14 @@
 (def (f r:[sym]) r)
 (def (toy.steps g) g | (f t))
 
-# expect error: steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")
 (def (f a:[sym] b:[sym]) a | b)
 (def (toy.steps g) g | (t = all_of) | (f t u))
 
-# expect error: steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: unknown name u
 
 # ---
 (import "toy")
@@ -257,7 +257,7 @@
 (def (f p:[sym]->[sym] g) g | id | p)
 (def (toy.steps g) g | (f (filter (same (main t)))))
 
-# expect error: steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")

@@ -694,36 +694,55 @@ fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*
             super::ast::Head::Value(..) => false,
         },
         Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_some_and(|q| pure_in(q, defs, seen, run)),
-        Pipe::Bind(Slot::Local(..), q, _) | Pipe::Unpack(_, q) if run => pure_in(q, defs, seen, run),
+        Pipe::Bind(x, q, _) if run && matches!(x, Slot::Local(..)) || own_local(x) => pure_in(q, defs, seen, run),
+        Pipe::Unpack(xs, q) if run || xs.iter().all(own_local) => pure_in(q, defs, seen, run),
         Pipe::Bind(..) | Pipe::Unpack(..) => false,
     }
+}
+
+/// Whether `x` is a local renamed apart for the expression that binds it (a branch of a `case`,
+/// a copy of an `@inline` body), which nothing outside that expression reads.
+fn own_local(x: &Slot) -> bool {
+    matches!(x, Slot::Local(n, _) if super::sums::branch_local(n))
 }
 
 /// Whether the value of the argument `e` of a call may be kept for later evaluations of the
 /// call (`eval::Kept`): pure, reading neither the previous step's output nor any variable but
 /// global ones.
 pub(crate) fn reusable(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
-    !uses_previous(e) && !reads_run(e, false) && pure(e, defs)
+    !uses_previous(e) && !reads_run(e, false, &mut Vec::new()) && pure(e, defs)
 }
 
-/// Whether `e` reads a local variable, a parameter (outside the body of an `@inline` call, where
-/// `params` they are its arguments, read on their own) or an argument given, which belong to the
-/// run it is evaluated in.
-fn reads_run(e: &Pipe, params: bool) -> bool {
-    let any = |ps: &[Pipe]| ps.iter().any(|q| reads_run(q, params));
+/// Whether `e` reads a local variable it has not bound itself before (`bound`), a parameter
+/// (outside the body of an `@inline` call, where `params` its locals are its parameters, whose
+/// arguments are read on their own, or its own) or an argument given, which belong to the run it
+/// is evaluated in.
+fn reads_run(e: &Pipe, params: bool, bound: &mut Vec<String>) -> bool {
+    let any = |ps: &[Pipe], bound: &mut Vec<String>| ps.iter().any(|q| reads_run(q, params, bound));
     match e {
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_)) => false,
+        Pipe::Name(n) => n != super::ast::GIVEN,
         Pipe::Var(Slot::Param(..)) => !params,
-        Pipe::Var(_) | Pipe::Name(_) | Pipe::Step(_) => true,
-        Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| reads_run(q, params)),
-        Pipe::FnValue(q) | Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads_run(q, params),
-        Pipe::Seq(ps) => any(ps),
-        Pipe::App(Fun::Def(c), args) => any(args) || c.def.inline && reads_run(&c.own, true),
-        Pipe::App(_, args) => any(args),
+        Pipe::Var(Slot::Local(n, _)) => !params && !bound.contains(n),
+        Pipe::Var(_) | Pipe::Step(_) => true,
+        Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| reads_run(q, params, bound)),
+        Pipe::FnValue(q) | Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads_run(q, params, bound),
+        Pipe::Seq(ps) => {
+            let outer = bound.len();
+            let read = ps.iter().any(|q| {
+                let read = reads_run(q, params, bound);
+                bound.extend(super::eval::bound_locals(q).into_iter().cloned());
+                read
+            });
+            bound.truncate(outer);
+            read
+        }
+        Pipe::App(Fun::Def(c), args) => any(args, bound) || c.def.inline && reads_run(&c.own, true, &mut Vec::new()),
+        Pipe::App(_, args) => any(args, bound),
         Pipe::Apply(a) => match &a.head {
-            super::ast::Head::Call { call, .. } => reads_run(call, params),
+            super::ast::Head::Call { call, .. } => reads_run(call, params, bound),
             super::ast::Head::Value(..) => true,
         },
-        Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_none_or(|q| reads_run(q, params)),
+        Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_none_or(|q| reads_run(q, params, bound)),
     }
 }

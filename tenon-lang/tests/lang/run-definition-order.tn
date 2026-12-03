@@ -30,7 +30,7 @@ a = b
 (print keep)
 keep = 3
 
-# expect error: unknown name keep in an expression
+# expect error: unknown name keep
 
 # ---
 # A later def replaces a function in place: a definition that calls it reads what the new body
@@ -84,4 +84,4 @@ toy.keep = 3
 (import "toy")
 (sym "x") | (n = n + 1) | main | show
 
-# expect error: unknown name n in an expression
+# expect error: the program reads variable n where it may be unbound: bind it (n = ...) before the read, not in an argument of a call

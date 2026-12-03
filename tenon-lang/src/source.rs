@@ -140,13 +140,13 @@ impl Compiled {
         let def = std::sync::Arc::new(Def::of(&d, body, Some(slot.unwrap_or(self.defs.len()))));
         if let Some(head) = owner {
             let before = before.map(|(w, s)| (w, s, def.sig.clone()));
-            lets.owners.push(super::traits::Owner { what: format!("def ({head})"), wheres: d.wheres.clone(), obs, before });
+            lets.owe(super::traits::Owner { what: format!("def ({head})"), wheres: d.wheres.clone(), obs, before });
         }
         if let Some(r) = d.role.as_ref().filter(|_| !d.role_obs.is_empty()) {
             let obs = std::mem::take(&mut d.role_obs);
             let what = format!("def {} ({head})", r.role.attr());
             let wheres = r.wheres.clone();
-            lets.owners.push(super::traits::Owner { what, wheres, obs, before: None });
+            lets.owe(super::traits::Owner { what, wheres, obs, before: None });
         }
         if let Some(e) = earlier.as_ref().filter(|_| !declared) {
             let (was, now) = (sig_of(e), sig_of(&def));
@@ -242,23 +242,44 @@ impl Compiled {
     }
 
     /// The items of a program's text (`items_of`) applied in the order `order` gives: each
-    /// after the items it uses. `lines` puts the line number before an error.
+    /// after the items it uses. `lines` puts the line number before an error. An error is the
+    /// first an item meets; the items after it that do not use a failed one are read all the
+    /// same, their errors aside, and the constraints settled as far as they hold, so that the
+    /// signatures it writes have theirs (`types::settled_text`).
     pub(crate) fn apply_source(&mut self, text: &str, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
-        let outer = (std::mem::take(&mut lets.owners), std::mem::take(&mut lets.impls));
-        let r = self.apply_items(text, defs, lets, lines);
-        let (owners, impls) = (std::mem::replace(&mut lets.owners, outer.0), std::mem::replace(&mut lets.impls, outer.1));
-        r?;
-        super::names::checked(|| super::traits::solve(&owners, &impls))
+        super::types::deferring(|| {
+            let outer = (std::mem::take(&mut lets.owners), std::mem::take(&mut lets.impls));
+            let r = self.apply_items(text, defs, lets, lines);
+            let (owners, impls) = (std::mem::replace(&mut lets.owners, outer.0), std::mem::replace(&mut lets.impls, outer.1));
+            let r = match r {
+                Ok(()) => super::names::checked(|| super::traits::solve(&owners, &impls)),
+                Err(e) => {
+                    let _ = super::names::checked(|| super::traits::settle(&owners, &impls));
+                    Err(e)
+                }
+            };
+            for o in &owners {
+                o.wheres.set_pending(false);
+            }
+            r.map_err(super::types::settled_text)
+        })
     }
 
     fn apply_items(&mut self, text: &str, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
         let items = items_of(text)?;
         let lexed: Vec<Lexed> = items.iter().map(|(_, s)| lex(s)).collect();
         let at = |k: usize, e: String| if lines { format!("line {}: {e}", items[k].0) } else { e };
-        let (groups, new) = order(&items, &lexed, defs).map_err(|(k, e)| at(k, e))?;
+        let (groups, new, deps) = order(&items, &lexed, defs).map_err(|(k, e)| at(k, e))?;
         // After the imports the text starts with, which may be libraries (`import`).
         let mut new = Some(new);
+        let mut first = None;
+        let mut failed: Vec<bool> = Vec::new();
         for (group, together) in groups {
+            // After an error, an item that uses one that failed is not read.
+            if first.is_some() && group.iter().any(|k| deps[*k].iter().any(|j| failed[*j])) {
+                group.iter().for_each(|k| failed[*k] = true);
+                continue;
+            }
             if !(group.len() == 1 && items[group[0]].1.starts_with("(import"))
                 && let Some(new) = new.take()
             {
@@ -268,15 +289,20 @@ impl Compiled {
                     self.defs.push(std::sync::Arc::new(Def::placeholder(name, module)));
                 }
             }
-            match together {
+            let r = match together {
                 false => {
                     let k = group[0];
-                    self.item(&items[k].1, lexed[k].as_deref().ok(), defs, lets).map_err(|e| at(k, e))?;
+                    self.item(&items[k].1, lexed[k].as_deref().ok(), defs, lets).map_err(|e| at(k, e))
                 }
-                true => self.forms(&group, &items, &lexed, defs, lets).map_err(|(k, e)| at(k, e))?,
+                true => self.forms(&group, &items, &lexed, defs, lets).map_err(|(k, e)| at(k, e)),
+            };
+            if let Err(e) = r {
+                failed.resize(items.len(), false);
+                group.iter().for_each(|k| failed[*k] = true);
+                first.get_or_insert(e);
             }
         }
-        Ok(())
+        first.map_or(Ok(()), Err)
     }
 
     /// One top-level item; an error a lookup of a name met ends it (`names::checked`).
@@ -333,7 +359,7 @@ impl Compiled {
         let r = super::traits::impl_item(item, defs, self.defs.len(), lets.registered(), &mut lets.used)?;
         for (d, o) in r.defs {
             self.defs.push(d);
-            lets.owners.push(o);
+            lets.owe(o);
         }
         lets.impls.push(r.imp);
         Ok(())
@@ -626,14 +652,14 @@ enum Defines {
 /// The order the items of a source text are read in, as groups: each item after the items it
 /// uses, `true` for a group of `def` items that call each other (through `@inline` ones too),
 /// which are read together; and the full names of the functions the items define anew, in the
-/// order of the items, which take their places in the program in that order. The functions
-/// (`def` without `@inline`) of the text are seen from every item, and a global variable's
-/// definition from the bodies of `def`s; statements, definitions of variables and imports keep
-/// their order, and an `@inline` function is seen from the items after it, an item that uses
-/// one before a later definition of it read first. Where items other than functions use each
-/// other, an error for one of them.
+/// order of the items, which take their places in the program in that order; and the items
+/// each item uses. The functions (`def` without `@inline`) of the text are seen from every
+/// item, and a global variable's definition from the bodies of `def`s; statements, definitions
+/// of variables and imports keep their order, and an `@inline` function is seen from the items
+/// after it, an item that uses one before a later definition of it read first. Where items
+/// other than functions use each other, an error for one of them.
 #[allow(clippy::type_complexity)]
-fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec<(Vec<usize>, bool)>, Vec<String>), (usize, String)> {
+fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec<(Vec<usize>, bool)>, Vec<String>, Vec<Vec<usize>>), (usize, String)> {
     let n = items.len();
     let own = super::names::own();
     let mut kinds = Vec::with_capacity(n);
@@ -787,7 +813,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
         Defines::Inline(f) => Some(f.clone()),
         _ => None,
     });
-    Ok((out, new.collect()))
+    Ok((out, new.collect(), deps))
 }
 
 /// The strongly connected components of the graph whose node `k` uses the nodes `deps[k]`,
@@ -904,6 +930,12 @@ pub(crate) struct Importing {
 }
 
 impl Lets {
+    /// The function `o`, whose constraints the source read settles once read.
+    fn owe(&mut self, o: super::traits::Owner) {
+        o.wheres.set_pending(true);
+        self.owners.push(o);
+    }
+
     /// The place kept for the function `f` (`reserved`), taken.
     fn reserve(&mut self, f: &str) -> Option<usize> {
         let i = self.reserved.iter().position(|(n, _)| n == f)?;

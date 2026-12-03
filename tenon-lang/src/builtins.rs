@@ -72,7 +72,7 @@ fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
         }
     }
     let wheres = super::traits::sorted(wheres);
-    let sig = |params, last, result| Sig { name: name.clone(), params, last, result, pure, doc: String::new(), module: String::new(), wheres: wheres.clone() };
+    let sig = |params, last, result| Sig { name: name.clone(), params, last, result, pure, doc: String::new(), module: String::new(), wheres: wheres.clone(), settles: Default::default() };
     let Some(result) = result else {
         let s = sig(params, None, Ty::Nothing);
         let each = s.each().map(|_| s.params.len() - 1);

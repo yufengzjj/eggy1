@@ -76,7 +76,36 @@ pub(crate) struct DefItem<'t> {
     pub(crate) body: Option<Pipeline<'t>>,
 }
 
+impl<'t> Pipeline<'t> {
+    /// The names its assignments bind, at any depth.
+    pub(crate) fn assigned(&self, out: &mut Vec<String>) {
+        self.stages.iter().flat_map(|s| &s.items).for_each(|x| x.assigned(out));
+    }
+}
+
 impl<'t> Syn<'t> {
+    /// The names the assignments in it bind, at any depth.
+    pub(crate) fn assigned(&self, out: &mut Vec<String>) {
+        match &self.node {
+            Node::Assign(lhs, rhs) => {
+                match lhs {
+                    Lhs::Name(n) | Lhs::Typed(n, _) => out.push(n.to_string()),
+                    Lhs::Names(ns) => out.extend(ns.iter().map(|(n, _)| n.to_string())),
+                }
+                rhs.assigned(out);
+            }
+            Node::Not(x) => x.assigned(out),
+            Node::Op(_, a, b) => {
+                a.assigned(out);
+                b.assigned(out);
+            }
+            Node::And(xs) | Node::Or(xs) => xs.iter().for_each(|x| x.assigned(out)),
+            Node::Paren(pl) => pl.assigned(out),
+            Node::Tuple(ps) => ps.iter().for_each(|pl| pl.assigned(out)),
+            Node::Num(_) | Node::Str(_) | Node::Name(_) | Node::Typed(..) => {}
+        }
+    }
+
     pub(crate) fn name(&self) -> Option<&'t str> {
         match self.node {
             Node::Name(n) => Some(n),

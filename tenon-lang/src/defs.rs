@@ -144,7 +144,7 @@ impl Def {
         Def {
             name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body,
             pipeline, inline, flat: inline, last: d.last.clone(), expr: d.expr, out: d.out,
-            sig: make_sig(d), slot, written: if inline { d.written.clone() } else { Vec::new() },
+            sig: Sig { settles: super::types::Settles(Some(d.wheres.clone())), ..make_sig(d) }, slot, written: if inline { d.written.clone() } else { Vec::new() },
             open: false, wheres: d.wheres.clone(), method: false, role: d.role.clone(),
         }
     }
@@ -153,7 +153,7 @@ impl Def {
     /// is read.
     pub fn placeholder(name: &str, module: &str) -> Def {
         let body = Arc::new(super::ast::given_value());
-        let sig = Sig { name: name.into(), module: module.into(), params: Vec::new(), last: None, result: Ty::Nothing, pure: false, doc: String::new(), wheres: Vec::new() };
+        let sig = Sig { name: name.into(), module: module.into(), params: Vec::new(), last: None, result: Ty::Nothing, pure: false, doc: String::new(), wheres: Vec::new(), settles: Default::default() };
         Def {
             name: name.into(), module: module.into(), params: Vec::new(), body: body.clone(),
             pipeline: body, inline: false, flat: false, last: None, expr: false,
@@ -902,6 +902,9 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         }
     }
     let mut p = Elab::new(toks, defs);
+    if let Some(b) = &item.body {
+        b.assigned(&mut p.assigned);
+    }
     p.params = params.iter().zip(types).map(|(name, ty)| ParamUse { name: name.clone(), annotated: ty.is_some(), ty: ty.clone(), uses: 0, function: false }).collect();
     // A body whose steps give no value, or none, makes a function without a result, which
     // takes no previous step's output.
@@ -1129,6 +1132,7 @@ pub fn def_sig(name: &str, params: &[Param]) -> Sig {
         pure: false,
         doc: String::new(),
         wheres: Vec::new(),
+        settles: Default::default(),
     }
 }
 

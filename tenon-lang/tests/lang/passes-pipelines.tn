@@ -27,13 +27,13 @@ toy.keep = 1
 (import "toy")
 (def (toy.steps g) g | (if (nope >= 1) id id))
 
-# expect error: unknown name nope in an expression
+# expect error: unknown name nope
 
 # ---
 (import "toy")
 (def (toy.steps g) g | (if (vowels >= x) id id))
 
-# expect error: unknown name x in an expression
+# expect error: unknown name x
 
 # ---
 (import "toy")
@@ -51,7 +51,7 @@ toy.keep = 1
 (import "toy")
 (def (toy.steps g) g | (budget = x | all_of))
 
-# expect error: steps reads variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
+# expect error: unknown name x
 
 # ---
 (import "toy")
@@ -88,25 +88,25 @@ toy.keep = 1
 (import "toy")
 (def (toy.steps g) g | (time-limit 500) | rewrite)
 
-# expect error: unknown name time in an expression
+# expect error: unknown name time
 
 # ---
 (import "toy")
 (def (toy.steps g) g | time-limit)
 
-# expect error: unknown name time in an expression
+# expect error: unknown name time
 
 # ---
 (import "toy")
 (def (toy.steps g) g | (time-limit))
 
-# expect error: unknown name time in an expression
+# expect error: unknown name time
 
 # ---
 (import "toy")
 (def (toy.steps g) g | main | (if (size-x > 1) id id))
 
-# expect error: unknown name x in an expression
+# expect error: unknown name x
 
 # ---
 (import "toy")
@@ -146,7 +146,7 @@ toy.keep = 1
 (import "toy")
 (def (toy.steps g) g | tag/t)
 
-# expect error: unknown name t in an expression
+# expect error: unknown name t
 
 # ---
 (import "toy")
@@ -158,7 +158,7 @@ toy.keep = 1
 (import "toy")
 (def (toy.pipeline g) g | (best x rewrite))
 
-# expect error: pipeline reads variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
+# expect error: unknown name x
 
 # ---
 (import "toy")
@@ -176,7 +176,7 @@ toy.keep = 1
 (import "toy")
 (def (toy.pipeline g) g | (repeat many id))
 
-# expect error: pipeline reads variable many where it may be unbound: bind it (many = ...) before the read, not in an argument of a call
+# expect error: unknown name many; did you mean any?
 
 # ---
 (import "toy")

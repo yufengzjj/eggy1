@@ -10,4 +10,3 @@ x | time_limit = 0 | (small_blocks block_lims) | (print value)
 # expect stderr: 0
 # expect stderr: 3
 # expect value: (Mul (Var "x") (Var "y"))
-

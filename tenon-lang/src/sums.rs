@@ -374,7 +374,7 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
             true => c.walk(0, &mut |u, d| matches!(u, Ty::RecVar(k) if *k == d).then(|| ty.clone())),
             false => c.clone(),
         });
-        let sig = Sig { name: t.to_string(), module: own.clone(), params: Vec::new(), last: carries.clone().map(|ty| Param { name: "v".into(), ty, rep: Rep::One }), result: ty.clone(), pure: true, doc: format!("The tag {t} of {written}."), wheres: Vec::new() };
+        let sig = Sig { name: t.to_string(), module: own.clone(), params: Vec::new(), last: carries.clone().map(|ty| Param { name: "v".into(), ty, rep: Rep::One }), result: ty.clone(), pure: true, doc: format!("The tag {t} of {written}."), wheres: Vec::new(), settles: Default::default() };
         let id = tag_id(t);
         let some = carries.is_some();
         let key = format!("tag {t} {sig:?}");
@@ -706,7 +706,7 @@ impl<'a> super::elab::Elab<'a> {
             }
             false => (Some(x), r),
         };
-        let sig = Sig { name: "case".into(), module: String::new(), params, last, result, pure: true, doc: String::new(), wheres: Vec::new() };
+        let sig = Sig { name: "case".into(), module: String::new(), params, last, result, pure: true, doc: String::new(), wheres: Vec::new(), settles: Default::default() };
         let key = format!("case {sig:?} {shape:?} {idle}");
         let branches = shape.into_iter().map(|(tag, form, pat, binds)| Branch { tag, form, pat, binds }).collect();
         let cases = Arc::new(Cases { branches, nothing, idle });

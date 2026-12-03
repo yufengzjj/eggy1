@@ -190,7 +190,7 @@ fn def_sig<'c>(cx: &Infer, c: &'c Call) -> (std::borrow::Cow<'c, Sig>, bool) {
             false => (std::borrow::Cow::Owned(Sig { wheres: ws, ..s.clone() }), false),
         };
     };
-    let mut s = s.clone();
+    let mut s = super::types::Sig { settles: Default::default(), ..s.clone() };
     let k = s.params.len();
     let (params, previous) = match own.params.len() {
         n if n == k => (&own.params[..], own.last.clone()),

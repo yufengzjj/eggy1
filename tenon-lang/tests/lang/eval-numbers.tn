@@ -26,7 +26,7 @@ e = ((sym "x") | (filter 0))
 (import "toy")
 (sym "x") | main | (print (size (main u)))
 
-# expect error: the program reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: unknown name u
 
 # ---
 (import "toy")

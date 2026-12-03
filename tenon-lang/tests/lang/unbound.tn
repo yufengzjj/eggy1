@@ -2,7 +2,7 @@
 (print "not reached")
 (size (index 0 nothing_here))
 
-# expect error: the program reads variable nothing_here where it may be unbound: bind it (nothing_here = ...) before the read, not in an argument of a call
+# expect error: unknown name nothing_here
 
 # ---
 # The pipeline argument of tag, after its value parameters, is checked like any other.

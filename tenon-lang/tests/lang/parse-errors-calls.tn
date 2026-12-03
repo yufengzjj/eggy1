@@ -66,7 +66,7 @@
 (import "toy")
 (sym "x") | main | (memo "k" t id 1)
 
-# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")
@@ -85,7 +85,7 @@
 (import "toy")
 (sym "x") | main | (upper x)
 
-# expect error: upper takes 1 argument; | gives the last: (upper s:sym) sym
+# expect error: unknown name x
 
 # ---
 (import "toy")
@@ -136,13 +136,13 @@
 (import "toy")
 (sym "x") | main | (if (same t 1) id id)
 
-# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")
 (sym "x") | main | (if (size t) id id)
 
-# expect error: size takes 1 argument; | gives the last: (size s:sym) num
+# expect error: unknown name t
 
 # ---
 (import "toy")
@@ -154,31 +154,31 @@
 (import "toy")
 (sym "x") | main | (if (any vowels (main t)) id id)
 
-# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")
 (sym "x") | main | memo/x
 
-# expect error: unknown name x in an expression
+# expect error: unknown name x
 
 # ---
 (import "toy")
 (sym "x") | main | tag/b
 
-# expect error: unknown name b in an expression
+# expect error: unknown name b
 
 # ---
 (import "toy")
 (sym "x") | main | best/factor
 
-# expect error: unknown name factor in an expression
+# expect error: unknown name factor
 
 # ---
 (import "toy")
 (sym "x") | main | (tag best/factor upper)
 
-# expect error: unknown name factor in an expression
+# expect error: unknown name factor
 
 # ---
 (import "toy")
@@ -190,7 +190,7 @@
 (import "toy")
 (sym "x") | main | (if poly/masked id id)
 
-# expect error: unknown name poly in an expression
+# expect error: unknown name poly
 
 # ---
 (import "toy")

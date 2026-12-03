@@ -2,13 +2,13 @@
 (import "toy")
 (def (toy.steps g) g | (filter (same (main x))))
 
-# expect error: steps reads variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
+# expect error: unknown name x
 
 # ---
 (import "toy")
 (def (toy.steps g) g | (t = all_of) | (filter (same (main u))))
 
-# expect error: steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: unknown name u
 
 # ---
 (import "toy")
@@ -20,19 +20,19 @@
 (import "toy")
 (def (toy.pipeline g) g | (filter (size < (on_main 0 size t))))
 
-# expect error: pipeline reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")
 (def (toy.rewrite g) g | (if (same (main t) main) id id))
 
-# expect error: rewrite reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")
 (def (toy.steps g) g | (if (on_main 0 vowels) (t = all_of) id) | (list.concat u))
 
-# expect error: steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: unknown name u
 
 # ---
 (import "toy")
@@ -50,7 +50,7 @@
 (import "toy")
 (def (toy.steps g) g | t = u | t)
 
-# expect error: steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+# expect error: unknown name u
 
 # ---
 (import "toy")
@@ -62,14 +62,14 @@
 (import "toy")
 (def (toy.steps g) g | t = (u = all_of) | u | (filter (same (main v))))
 
-# expect error: steps reads variable v where it may be unbound: bind it (v = ...) before the read, not in an argument of a call
+# expect error: unknown name v
 
 # ---
 (import "toy")
 (def (f t2) t2 | all_of | t = all_of)
 (def (toy.steps g) g | f | (filter (same (main t))))
 
-# expect error: steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: unknown name t
 
 # ---
 (import "toy")

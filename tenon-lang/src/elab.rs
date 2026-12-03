@@ -176,7 +176,7 @@ fn name_expr(n: &str) -> Result<Pipe, String> {
         Ok(Pipe::global(i))
     } else {
         let vars = super::vars::var_names();
-        Err(super::warn::unknown(format!("unknown name {n} in an expression"), n, names().chain(vars)))
+        Err(super::warn::unknown(format!("unknown name {n}"), n, names().chain(vars)))
     }
 }
 
@@ -215,6 +215,9 @@ pub(crate) struct Elab<'a> {
     /// The arguments of the call read next may leave parameters to the function value it
     /// gives (`Arg::Hole`).
     pub(crate) open_args: bool,
+    /// The names the assignments of the item read bind, anywhere in it: a name that names
+    /// nothing else is a local variable only where one of them binds it.
+    pub(crate) assigned: Vec<String>,
 }
 
 /// The local variables the top-level statements of a program bound so far, which the later
@@ -266,7 +269,26 @@ impl<'a> Elab<'a> {
             top: false,
             body: false,
             open_args: false,
+            assigned: Vec::new(),
         }
+    }
+
+    /// An error where `n`, read as a local variable, names nothing: no parameter, variable or
+    /// function, and no assignment of the item binds it.
+    pub(crate) fn known_local(&self, n: &str) -> Result<(), String> {
+        let named = self.param(n).is_some() || self.value_var(n) || self.fn_var(n).is_some() || self.local_kind(n).is_some() || !self.unknown(n);
+        if named || self.assigned_here(n) {
+            return Ok(());
+        }
+        let mut known: Vec<&str> = names().chain(super::vars::var_names()).collect();
+        known.extend(self.params.iter().map(|p| p.name.as_str()));
+        known.extend(self.values.iter().map(String::as_str).chain(self.fns.iter().map(|(f, _)| f.as_str())));
+        Err(super::warn::unknown(format!("unknown name {n}"), n, known))
+    }
+
+    /// Whether an assignment of the item read binds `n`.
+    fn assigned_here(&self, n: &str) -> bool {
+        self.assigned.iter().any(|a| a == n)
     }
 
     pub(crate) fn tok(&self, i: usize) -> String {
@@ -332,8 +354,8 @@ impl<'a> Elab<'a> {
 
     /// An explicit value next in a call: a value's name, a step in parentheses (run on the
     /// previous step's output unless it starts with a value), or with `loose` a name that names
-    /// nothing else, read as a value variable (the checks find it unbound); `None` (nothing
-    /// read) otherwise.
+    /// nothing else, read as a value variable where an assignment of the item binds it, else an
+    /// unknown name (`known_local`); `None` (nothing read) otherwise.
     fn explicit_arg(&mut self, c: &mut Items) -> Result<Option<Pipe>, String> {
         self.explicit_arg_of(c, true)
     }
@@ -348,6 +370,7 @@ impl<'a> Elab<'a> {
             }
             Node::Name(n) if self.explicit_name(n, loose) => {
                 c.k += 1;
+                self.known_local(n)?;
                 self.use_param(n, some_value())?;
                 Ok(Some(name_read(n.to_string())))
             }
@@ -360,8 +383,8 @@ impl<'a> Elab<'a> {
     }
 
     /// The last parameter, of type `ty`, written next in `c`: a value argument (`value_item`);
-    /// a name that names nothing only with `loose`, read as a local variable. `None` (nothing
-    /// read) where nothing is written.
+    /// a name that names nothing only with `loose`, read as a local variable where an assignment
+    /// of the item binds it. `None` (nothing read) where nothing is written.
     fn last_arg(&mut self, ty: Option<&Ty>, c: &mut Items, loose: bool) -> Result<Option<Pipe>, String> {
         let (Some(ty), Some(x)) = (ty, c.peek()) else { return Ok(None) };
         match &x.node {
@@ -902,6 +925,10 @@ impl<'a> Elab<'a> {
             self.use_param(n, some_value())?;
             return Ok(name_read(n.into()));
         }
+        if self.param(n).is_none() && self.fn_var(n).is_none() && self.unknown(n) && self.assigned_here(n) {
+            self.value_use(n)?;
+            return Ok(name_read(n.into()));
+        }
         if self.param(n).is_none()
             && let Some(t) = self.fn_var(n)
         {
@@ -1186,6 +1213,7 @@ impl<'a> Elab<'a> {
         if let Node::Name(u) = &x.node
             && self.var_alone(u)
         {
+            self.known_local(u)?;
             self.value_use(u)?;
             return Ok(name_read(u.to_string()));
         }
@@ -1339,7 +1367,7 @@ impl<'a> Elab<'a> {
                 },
             });
         }
-        if !c.at_close() && !(s.last.is_some() && self.last_next(c, !s.params.is_empty())) {
+        if !c.at_close() && !(s.last.is_some() && self.last_next(c, true)) {
             return Err(arity());
         }
         Ok(args)
@@ -1539,7 +1567,7 @@ impl<'a> Elab<'a> {
             if let Some(t) = self.tuple_var(n) {
                 return Err(format!("{n} holds {t}, a tuple: read its positions with (a, b) = {n}"));
             }
-            if self.param(n).is_none() && self.fn_var(n).is_none() && !self.value_var(n) && self.unknown(n) {
+            if self.param(n).is_none() && self.fn_var(n).is_none() && !self.value_var(n) && self.unknown(n) && !self.assigned_here(n) {
                 return name_expr(n);
             }
         }
@@ -1565,13 +1593,14 @@ impl<'a> Elab<'a> {
             }).collect();
             return self.no_result(n, sig, args);
         }
-        // `(main NAME)` reads NAME as a value variable, also one nothing binds, for the checks to
-        // report.
+        // `(main NAME)` reads NAME as a value variable, also one bound only after it, for the
+        // checks to report.
         if let (Some(_), true, Some(Syn { node: Node::Name(g), .. })) = (&d.last, d.params.is_empty(), c.peek())
             && c.before_close()
             && !self.defs.contains_key(*g)
         {
             c.k += 1;
+            self.known_local(g)?;
             self.value_use(g)?;
             self.used.push(n.to_string());
             return self.call_of(n, Vec::new(), Some(name_read(g.to_string())));
@@ -1740,6 +1769,7 @@ pub(crate) fn parse_assign_on(name: &str, val: &str, defs: &Defs, top: &TopNames
         let toks = lex(val)?;
         let rhs = super::reader::value(&toks)?;
         let mut p = Elab::new(&toks, defs);
+        rhs.assigned(&mut p.assigned);
         p.values = top.values.clone();
         p.fns = top.fns.clone();
         p.earlier_fns = top.fns.len();
@@ -1768,6 +1798,7 @@ pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok]>, defs: &Defs, top: &
     let go = || {
         let pl = super::reader::statement(toks)?;
         let mut p = Elab::new(toks, defs);
+        pl.assigned(&mut p.assigned);
         p.values = top.values.clone();
         p.fns = top.fns.clone();
         p.earlier_fns = top.fns.len();

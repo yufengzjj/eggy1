@@ -1315,8 +1315,9 @@ pub(crate) fn partial_closure(a: &std::sync::Arc<Apply>, lex: &Lex) -> Closure {
     closure_over(&std::sync::Arc::new(Pipe::Apply(a.clone())), lex)
 }
 
-/// The names `p` may read as variables, and the parameters it reads, by position; inside the
-/// body of an `@inline` call too, which shares the run.
+/// The names `p` may read as variables of the run, not those a sequence in it binds before, and
+/// the parameters it reads, by position; inside the body of an `@inline` call too, which shares
+/// the run.
 pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) {
     let mut all = |ps: &[Pipe]| ps.iter().for_each(|q| reads(q, names, params));
     match p {
@@ -1328,15 +1329,24 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
             if let Fun::Def(c) = f
                 && c.def.inline
             {
-                // The body's parameters are the call's own, and so are the locals it binds,
-                // which each copy of the body binds under names of its own.
+                // The body's parameters are the call's own, those it leaves to the value it is
+                // fed too, and so are the locals it binds, which each copy of the body binds
+                // under names of its own.
                 let mut own = Vec::new();
                 reads(&c.body, &mut own, &mut Vec::new());
-                own.retain(|n| !binds(&c.body, n));
+                own.retain(|n| !binds(&c.body, n) && !c.def.params.iter().any(|q| q.name == *n));
                 names.append(&mut own);
             }
         }
-        Pipe::Seq(ps) => all(ps),
+        Pipe::Seq(ps) => {
+            let mut bound: Vec<&String> = Vec::new();
+            for q in ps {
+                let mut read = Vec::new();
+                reads(q, &mut read, params);
+                names.extend(read.into_iter().filter(|n| !bound.contains(&n)));
+                bound.extend(bound_locals(q));
+            }
+        }
         Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads(q, names, params),
         Pipe::Tuple(ps, _) => ps.iter().for_each(|(q, _)| reads(q, names, params)),
         Pipe::Apply(a) => match &a.head {
@@ -1349,6 +1359,15 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
         Pipe::Choice(c) => c.readings.iter().flatten().for_each(|q| reads(q, names, params)),
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_) | Slot::Given(_)) | Pipe::FnValue(_) => {}
         Pipe::Step(_) => params.push(usize::MAX),
+    }
+}
+
+/// The local variables the step `q` of a sequence binds for the steps after it.
+pub(crate) fn bound_locals(q: &Pipe) -> Vec<&String> {
+    match q {
+        Pipe::Bind(Slot::Local(n, _), _, _) => vec![n],
+        Pipe::Unpack(slots, _) => slots.iter().filter_map(|x| if let Slot::Local(n, _) = x { Some(n) } else { None }).collect(),
+        _ => Vec::new(),
     }
 }
 
