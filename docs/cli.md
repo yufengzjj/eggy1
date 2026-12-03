@@ -2,7 +2,7 @@
 
 `--passes` 的值是若干**项**。命令行把每一项写成程序源文本里的一项（下表），排在 `(import "mba")`、`-n`、`-m`、`-i` 的定义之后、化简的语句之前（《[eggy1 的程序](lang-lib/program.md#command-line)》 第 3 节）；`NAME=VALUE`、`pipeline=P`、`off=a,b` 这样的项只是命令行的简写。
 
-程序文件不经 `eggy1` 运行，用 `tenon`（eggy1 的 feature `tenon` 编出装了 mba 的 `tenon`：`cargo run --features tenon --bin tenon -- FILE`；`tenon-lang` 的 `tenon` 只有 std）：`tenon FILE.tn` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`tenon -e SOURCE` 执行一段源代码字符串，`tenon -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数、文本照写，`inf` 写成 `inf`，列表写成 `[a, b, ...]`，元素（单独的也一样，如以 `main` 结束的程序）按它自己的类型写成中缀，none 写成 `none`，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
+程序文件不经 `eggy1` 运行，用 `tenon`（`tenon-lang` 的 `tenon` 只有 std；eggy1 的 feature `tenon` 编出装了 mba 的 `tenon-mba`，用法相同：`cargo run --features tenon --bin tenon-mba -- FILE`）：`tenon FILE.tn` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`tenon -e SOURCE` 执行一段源代码字符串，`tenon -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数、文本照写，`inf` 写成 `inf`，列表写成 `[a, b, ...]`，元素（单独的也一样，如以 `main` 结束的程序）按它自己的类型写成中缀，none 写成 `none`，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
 
 `eggy1 --show-builtins` 按模块写出内置函数：每个模块一节，节里按源里的顺序写每个声明的说明和用全名写的 `extern` 声明（核心的带类型变量和 `where`），再写这个模块的 `type`、`trait`、`impl` 项（`opt` 一节是 `(type @postfix @default else (opt a) <none | some: a>)`，节末是 `@inline (opt.else d x)`；`num`、`io` 两节各加一行注释说明元组的规则，《[trait 和实现](lang/traits.md#builtin-traits)》 第 7 节），节末是这个模块的 `def` 的签名。
 

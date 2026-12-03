@@ -169,7 +169,7 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 
 跑的程序只经 `Compiled`：宿主不碰语法树。eggy1 的 `Passes`（`src/passes.rs`）是一个 `Compiled` 加 egglog 的调度，`Deref` 到 `Compiled`，`execute` 在调度下调 `tenon_lang::execute`。
 
-- **`shell::main(libs, args)`**：命令行 `tenon` 的主体：装好 `libs`，按 `args`（不含程序名）运行 `FILE`、`-e SOURCE` 或 `-`（从 stdin 读）；`FILE` 是文件名去掉 `.tn` 的模块，`import` 按它所在的目录找，别的在模块 `program`，按当前目录找；警告和错误写到 stderr（出错时退出码 1，用法不对时 2），程序的值照它的 `show` 写到 stdout。`tenon-lang` 的 bin `tenon` 只装 std；eggy1 的 feature `tenon` 编出装 mba 的 `tenon`（`src/bin/tenon.rs`），用法相同。
+- **`shell::main(libs, args)`**：命令行 `tenon` 的主体：装好 `libs`，按 `args`（不含程序名）运行 `FILE`、`-e SOURCE` 或 `-`（从 stdin 读）；`FILE` 是文件名去掉 `.tn` 的模块，`import` 按它所在的目录找，别的在模块 `program`，按当前目录找；警告和错误写到 stderr（出错时退出码 1，用法不对时 2），程序的值照它的 `show` 写到 stdout。`tenon-lang` 的 bin `tenon` 只装 std；eggy1 的 feature `tenon` 编出装 mba 的 `tenon-mba`（`src/bin/tenon-mba.rs`），用法相同；别的库的照此叫 `tenon-库名`，两个 bin 同在一个 target 目录里不会互相覆盖。
 - **`testing`**（feature `testing`）：两个 crate 共用的测试运行器。`lang_files(&LangFiles { dir, libs, show_obj })` 是不用 libtest 的测试的 `main`：`dir` 下每个 `.tn` 的每段程序在一个子进程里读、查、跑，结果和 `# expect` 行比较（`UPDATE_GOLDEN=1` 重写）；`golden(&Golden { dir, root, name, command, cut })` 在 `root` 里跑 `dir/cases.txt` 的每个命令行，和 `dir/out/` 的快照比较。
 
 ## 7. 值和 Rust 类型
