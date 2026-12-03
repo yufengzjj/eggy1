@@ -13,7 +13,7 @@
 | 登记 | `Library`、`Named`（`native!` 给出）、`install`、`check`、`installed`、`Registry`、`Start`、`Global` |
 | 原生代码 | `NativeFn`、`Typed`、`Call`、`Fun`、`NativeCall`、`Builtin`、`Last`、`Value`、`Error` |
 | 值和 Rust 类型 | `Foreign`、`Obj`、`Carrier`、`Rep`、`RepRef`、`Arg`、`Ret` |
-| 运行 | `Program`、`Compiled`、`run`、`execute`、`execute_then`、`Options`、`Outcome`、`Ran` |
+| 运行 | `Program`、`Compiled`、`run`、`execute`、`execute_then`、`Options`、`Outcome`、`Ran`；交互式会话 `Session`、`Reply` |
 | 视图 | `Item`、`Expr`、`Module` |
 | 签名 | `Sig`、`Param`、`Ty` |
 | 文本和数 | `code_part`、`depth_of`、`quoted`、`is_name`、`top_assignment`、`INF`、`clock_ns` |
@@ -189,8 +189,9 @@ fn run_fast(p: &Fun, g: Value) -> Result<Value, Error> {
 
 跑的程序只经 `Compiled`：宿主不碰语法树。宿主要给程序配上自己的东西时（比如运行前要设好的外部状态），包一个 `Compiled`，`Deref` 到它，运行时调 `tenon_lang::execute`。
 
-- **`shell::main(libs, args)`**：命令行 `tenon` 的主体：装好 `libs`，按 `args`（不含程序名）运行 `FILE`、`-e SOURCE` 或 `-`（从 stdin 读）；`FILE` 是文件名去掉 `.tn` 的模块，`import` 按它所在的目录找，别的在模块 `program`，按当前目录找；警告和错误写到 stderr（出错时退出码 1，用法不对时 2），程序的值照它的 `show` 写到 stdout。`tenon-lang` 的 bin `tenon` 只装 std；宿主装自己的库的 bin 照此叫 `tenon-库名`，用法相同，同在一个 target 目录里不会互相覆盖。
-- **`testing`**（feature `testing`）：两个 crate 共用的测试运行器。`lang_files(&LangFiles { dir, libs, show_obj })` 是不用 libtest 的测试的 `main`：`dir` 下每个 `.tn` 的每段程序在一个子进程里读、查、跑，结果和 `# expect` 行比较（`UPDATE_GOLDEN=1` 重写）；`golden(&Golden { dir, root, name, command, cut })` 在 `root` 里跑 `dir/cases.txt` 的每个命令行，和 `dir/out/` 的快照比较。
+- **`Session`**：交互式会话（《[交互式会话](repl.md)》），一个逐项增长的程序，自己不读不写，读行、写出由调用方做。`Session::new(libs)` 装好 `libs`（同 `install`）并开始模块 `program` 里的一个程序；`feed(text)` 把 `text` 的项作为程序的下一项读入、只检查新的、执行它们，给出 `Reply { value, shown, warnings }`（`value` 是它的语句给出的值，定义、导入、赋值没有；`shown` 是照类型的 `show` 写出的文本，文本加引号，函数值和含函数值的值是它的类型；`warnings` 不含交互时没有意义的两种）；出错时给出 `Error`，会话回到这一项之前。`load(path)` 是 `feed` 一个 `(import "PATH")`，读过的文件再读一遍。不改变会话的查询：`type_of(expr)`（不执行，类型的文本）、`info(name)`（函数、内置函数、变量的说明，多行文本）、`browse(m)`（模块 `m` 的列表，`None` 是程序自己的模块）、`show()`（到现在的程序，一项一行）、`complete(prefix)`（以 `prefix` 开头、程序看得见的名字，排好序）。`Session` 里有 `Value`，不跨线程；全局变量的值是它自己的，不影响同一线程上别的运行。
+- **`shell::main(libs, args)`**：命令行 `tenon` 的主体：装好 `libs`，按 `args`（不含程序名）运行 `FILE`、`-e SOURCE` 或 `-`（从 stdin 读），或 `repl` 开始交互式会话（《[交互式会话](repl.md)》，在 `Session` 上读行、写出；feature `repl` 打开时终端上有行编辑）；`FILE` 是文件名去掉 `.tn` 的模块，`import` 按它所在的目录找，别的在模块 `program`，按当前目录找；警告和错误写到 stderr（出错时退出码 1，用法不对时 2），程序的值照它的 `show` 写到 stdout。`tenon-lang` 的 bin `tenon` 只装 std；宿主装自己的库的 bin 照此叫 `tenon-库名`，用法相同，同在一个 target 目录里不会互相覆盖。
+- **`testing`**（feature `testing`）：两个 crate 共用的测试运行器。`lang_files(&LangFiles { dir, libs, show_obj })` 是不用 libtest 的测试的 `main`：`dir` 下每个 `.tn` 的每段程序在一个子进程里读、查、跑，结果和 `# expect` 行比较（`UPDATE_GOLDEN=1` 重写）；`golden(&Golden { dir, root, name, command, cut })` 在 `root` 里跑 `dir/cases.txt` 的每个命令行，和 `dir/out/` 的快照比较；`[repl]` 一组的每行是一个文件，它的行从 stdin 喂给 `repl`。
 
 ## 7. 值和 Rust 类型
 

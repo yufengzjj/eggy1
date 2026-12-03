@@ -33,3 +33,5 @@
 - 运行时嵌套调用的最多层数（默认 2000；《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
 
 调用方给的程序在模块 `program` 里读，从文件读的程序在文件名去掉 `.tn` 的模块里（《[名字和模块](modules.md#import)》 第 3 节）。
+
+一项一项地读入、执行的程序（`tenon repl`）见《[交互式会话](repl.md)》。

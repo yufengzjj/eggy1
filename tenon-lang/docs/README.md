@@ -22,6 +22,7 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | [表达式](expressions.md) | 运算符表达式；算术、比较和逻辑；数值函数（`else`、`same`、`any`、`all`）；括号里的管线 |
 | [检查与警告](errors.md) | 全部检查错误的目录、运行时失败、警告 |
 | [语言的模块](std.md) | 内置函数的声明和实现、外部类型的声明；std 的模块 `opt`、`list`、`pipe`、`num`、`io`、`time` 的函数、trait 和实现 |
+| [交互式会话](repl.md) | `tenon repl`：逐项增长的程序、只检查新的项、重新定义、出错回退、警告、值的写法；命令；续行、行编辑、Ctrl-C |
 | [宿主怎样登记](host.md) | Rust 一侧：`Library` 的登记、`install`、原生代码（`NativeFn`、`Call`、`Fun`）、外部值、运行入口、命令 `tenon` 的 `shell::main` |
 
 <a id="overview"></a>
@@ -37,6 +38,9 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | 程序、顶层项、语句 | [program.md #program](program.md#program) |
 | 程序的库、序言、宿主 | [program.md #library](program.md#library) |
 | 运行、运行的设定、递归层数 | [program.md #run-api](program.md#run-api) |
+| 交互式会话 `tenon repl`、逐项增长、出错回退 | [repl.md #session](repl.md#session) |
+| 会话的命令 `:t :i :browse :load :reload :show :set :{ :} :q :help` | [repl.md #commands](repl.md#commands) |
+| 会话的输入、续行、行编辑、Ctrl-C | [repl.md #input](repl.md#input) |
 | 程序的值、顶层的序列、开头没有上一步的输出 | [evaluation.md #top-level](evaluation.md#top-level) |
 | 词法：名字、全名的写法、数、字符串、注释、记号 | [syntax.md #lexical](syntax.md#lexical) |
 | 一行一项、跨行、`;` | [syntax.md #lines](syntax.md#lines) |
