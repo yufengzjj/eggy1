@@ -200,3 +200,11 @@ f:[term]->[term] = h
 (print (k 1) (k 10) (f 1) (f "x"))
 
 # expect stderr: 2 20 1 x
+
+# ---
+# The names an @inline body binds are written as the body writes them, not as their copy for
+# the call is named.
+(def @inline (second t) (a, b) = t | b)
+(second 3)
+
+# expect error: in @inline (second 3): (a, b) = ... takes a tuple, as in (a, b) = (1, t), a variable that holds one or a call of a function that gives one; t is num

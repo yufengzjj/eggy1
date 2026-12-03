@@ -106,3 +106,45 @@ o = (list.index 0 (list.one 3))
 (f o)
 
 # expect error: o gives num?, where a num is needed: write (else D o)
+
+# ---
+# An X? holding a function: built, taken apart by case with the type written for the name,
+# defaulted by else, mapped over a list, and its function given to a function parameter.
+(import "mba")
+(def (inc n:num) n + 1)
+(def (ap x f:num->num) (f x))
+(def (use o) o | (case (some f:num->num) (f 10) none 0))
+o = (some inc)
+p = (some (inc, 2))
+(print (o | (case (some f:num->num) (ap 3 f) none 0)) (case (some f:num->num) (f 4) none 0 o) (use none) (use (some inc)))
+(print (p | (case (some (f:num->num, k)) (f k) none 0)) ((list.one o) | (case (some f:num->num) (f 1) none 0)))
+(print ((else inc o) | (ap 5)) ((else inc none) | (ap 6)))
+
+# expect stderr: 4 5 0 11
+# expect stderr: 3 [2]
+# expect stderr: 6 7
+
+# ---
+# A name a branch binds without a type cannot hold a function value.
+(import "mba")
+(def (inc n:num) n + 1)
+(some inc) | (case (some f) 1 none 0)
+
+# expect error: f holds num->num, a function value: a branch of case binds one where its type is written, as in (TAG f:num->num)
+
+# ---
+# The type written in a pattern is a function type.
+(some 3) | (case (some n:num) n none 0)
+
+# expect error: n:num in (some n:num): a name there takes a type where it holds a function value, as in (some f:term->num)
+
+# ---
+# Where the call of else has a previous step's output, a function written alone as its default
+# is filled by it, as any value argument whose type is a type variable.
+(import "mba")
+(def (inc n:num) n + 1)
+(def (ap x f:num->num) (f x))
+o = (some inc)
+1 | (else inc o)
+
+# expect error: in @inline (else inc o): the branches of case give num->num and num

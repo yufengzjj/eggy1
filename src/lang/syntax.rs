@@ -28,6 +28,8 @@ pub(crate) enum Node<'t> {
     /// `(a, b, ...)`: the positions of a tuple.
     Tuple(Vec<Pipeline<'t>>),
     Assign(Lhs<'t>, Box<Syn<'t>>),
+    /// `NAME:TYPE` in a pattern of a `case` (`(some f:term->num)`), the type as written.
+    Typed(&'t str, String),
 }
 
 /// The left side of an assignment.

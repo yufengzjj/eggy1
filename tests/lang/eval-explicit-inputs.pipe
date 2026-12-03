@@ -83,4 +83,4 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z")))
 (parse num_type "x + 0") | (print (g2 (else (parse num_type "0") main) 1) (g2 (main | (lowbits lowbits_lims) | (else (parse num_type "0"))) 2))
 (print (g3 1 r) (r | (g3 1)) ((parse num_type "a") | (g3 (else 0 (size main)) r)))
 
-# expect error: in @inline (else (parse num_type "0")): parameter x is used as a function, term->term, and as a value
+# expect error: in @inline (else (parse num_type "0")): the branches of case give term->term and term

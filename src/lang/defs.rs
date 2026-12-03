@@ -1225,6 +1225,12 @@ pub(crate) fn instance(def: &Def, own: &Arc<Pipe>, args: &[Pipe]) -> Result<Arc<
     }))
 }
 
+/// Whether the local name `n` is one an `@inline` call binds its last or a value argument to
+/// (`instance`), which holds whatever the argument gives.
+pub(crate) fn param_local(n: &str) -> bool {
+    n.split_once('#').is_some_and(|(_, k)| k.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 /// What a copy of a body puts in place: value variables renamed, and by parameter position
 /// the pipeline arguments (`expand`). `runs`: the copy runs, so it is made whole, each term at
 /// an address of its own (memo keys hold the addresses of function arguments), sharing the
@@ -1272,7 +1278,7 @@ impl<'s> Subst<'s> {
         if !(binds || super::sums::branch_local(n)) {
             return n.to_string();
         }
-        let a = super::sums::apart(n);
+        let a = super::sums::copied(n);
         b.push((n.to_string(), a.clone()));
         a
     }

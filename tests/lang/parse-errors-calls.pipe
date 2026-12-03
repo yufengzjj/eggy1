@@ -27,7 +27,7 @@
 (import "mba")
 (parse num_type "x") | main | (if (else 0 mixed) id id id)
 
-# expect error: in @inline (else 0 mixed): parameter x is used as a function, term->num, and as a value
+# expect error: in @inline (else 0 mixed): the branches of case give term->num and num
 
 # ---
 (import "mba")

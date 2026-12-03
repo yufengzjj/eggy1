@@ -476,7 +476,8 @@ pub(crate) fn shown(c: &Cases, args: &[Pipe], arg: &dyn Fn(&Pipe) -> String) -> 
 /// A pattern of a `case` as read.
 struct Pat<'s> {
     tag: Option<(String, Arc<Alias>, usize)>,
-    binds: Vec<&'s str>,
+    /// The names bound, each with the type written for it, which makes it a function variable.
+    binds: Vec<(&'s str, Option<&'s str>)>,
     tuple: bool,
     text: String,
 }
@@ -490,9 +491,22 @@ pub(crate) fn apart(n: &str) -> String {
     format!("{base}#c{}", RENAMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
-/// Whether the local name `n` is one a branch of a `case` binds.
+/// The name `n` (`v`, `v#c1`) of a local of an `@inline` body has in a copy of it for a call.
+pub(crate) fn copied(n: &str) -> String {
+    let base = n.split_once('#').map_or(n, |(b, _)| b);
+    format!("{base}#i{}", RENAMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Whether the local name `n` is one a branch of a `case` binds, or a local of an `@inline` body
+/// copied for a call (`copied`).
 pub(crate) fn branch_local(n: &str) -> bool {
-    n.split_once('#').is_some_and(|(_, k)| k.starts_with('c'))
+    n.split_once('#').is_some_and(|(_, k)| k.starts_with('c') || k.starts_with('i'))
+}
+
+/// Whether the local name `n` is one of a copy of an `@inline` body, which holds what the body
+/// gives at the call, a function value too.
+pub(crate) fn copy_local(n: &str) -> bool {
+    n.split_once('#').is_some_and(|(_, k)| k.starts_with('i'))
 }
 
 impl<'a> super::elab::Elab<'a> {
@@ -526,13 +540,15 @@ impl<'a> super::elab::Elab<'a> {
             Node::Name(t) => (*t, Vec::new(), false),
             Node::Paren(_) => match x.head_stage().map(|s| &s.items[..]) {
                 Some([t, v]) => match (&t.node, &v.node) {
-                    (Node::Name(t), Node::Name(v)) => (*t, vec![*v], false),
+                    (Node::Name(t), Node::Name(v)) => (*t, vec![(*v, None)], false),
+                    (Node::Name(t), Node::Typed(v, ty)) => (*t, vec![(*v, Some(ty.as_str()))], false),
                     (Node::Name(t), Node::Tuple(ps)) => {
                         let mut ns = Vec::new();
                         for p in ps {
-                            match p.single().and_then(Syn::name) {
-                                Some(n) => ns.push(n),
-                                None => return Err(format!("expected a name in ({t} (a, b, ...)), found {}", self.tok(p.stages[0].items[0].at))),
+                            match p.single().map(|x| &x.node) {
+                                Some(Node::Name(n)) => ns.push((*n, None)),
+                                Some(Node::Typed(n, ty)) => ns.push((*n, Some(ty.as_str()))),
+                                _ => return Err(format!("expected a name in ({t} (a, b, ...)), found {}", self.tok(p.stages[0].items[0].at))),
                             }
                         }
                         (*t, ns, true)
@@ -552,13 +568,35 @@ impl<'a> super::elab::Elab<'a> {
             let all: Vec<String> = super::names::with(|s| s.tags.keys().map(|k| super::names::split(k).1.to_string()).collect());
             return Err(super::warn::unknown(format!("unknown name {tag}"), tag, all.iter().map(String::as_str)));
         };
+        let written = |(n, t): &(&str, Option<&str>)| t.map_or_else(|| n.to_string(), |t| format!("{n}:{t}"));
         let text = match (binds.as_slice(), tuple) {
             ([], _) => tag.to_string(),
-            (_, true) => format!("({tag} ({}))", binds.join(", ")),
-            ([v], false) => format!("({tag} {v})"),
+            (_, true) => format!("({tag} ({}))", binds.iter().map(written).collect::<Vec<_>>().join(", ")),
+            ([v], false) => format!("({tag} {})", written(v)),
             _ => unreachable!("one name or a tuple"),
         };
         Ok(Pat { tag: Some((full.unwrap().to_string(), alias, i)), binds, tuple, text })
+    }
+
+    /// The variable a branch of a `case` (written `pat`) binds as `n`: a value variable, or a
+    /// function variable where the function type `t` is written for it.
+    fn branch_slot(&mut self, n: &str, t: Option<&str>, pat: &str) -> Result<Slot, String> {
+        self.local_name(n)?;
+        let Some(t) = t else {
+            if !self.values.iter().any(|v| v == n) {
+                self.values.push(n.to_string());
+            }
+            return Ok(Slot::Local(n.to_string(), Holds::Value));
+        };
+        let ty = match Ty::parse(t) {
+            Ok(ty) if ty.is_function() => ty,
+            _ => return Err(format!("{n}:{t} in {pat}: a name there takes a type where it holds a function value, as in (some f:term->num)")),
+        };
+        if let Some(k) = self.local_kind(n).filter(|k| *k != "function") {
+            return Err(format!("{n} is a {k} variable, so it cannot hold a function value"));
+        }
+        self.fns.push((n.to_string(), ty.clone()));
+        Ok(Slot::Local(n.to_string(), Holds::Fn(ty, Default::default())))
     }
 
     /// `(case PAT BODY ... [X])`, the items after `case` in `x`.
@@ -621,18 +659,19 @@ impl<'a> super::elab::Elab<'a> {
                 ([], _) => {}
                 (ns, true) => {
                     let mut slots = Vec::with_capacity(ns.len());
-                    for n in ns {
-                        self.local_name(n)?;
-                        if !self.values.iter().any(|v| v == n) {
-                            self.values.push(n.to_string());
-                        }
-                        slots.push(Slot::Local(n.to_string(), Holds::Value));
+                    for (n, t) in ns {
+                        slots.push(self.branch_slot(n, *t, &p.text)?);
                         renamed.push((n.to_string(), apart(n)));
                     }
                     steps.push(Pipe::Unpack(slots.into(), Arc::new(super::ast::given_value())));
                 }
-                ([v], false) => {
+                ([(v, None)], false) => {
                     steps.push(self.bind(v, super::ast::given_value())?);
+                    renamed.push((v.to_string(), apart(v)));
+                }
+                ([(v, Some(t))], false) => {
+                    let slot = self.branch_slot(v, Some(t), &p.text)?;
+                    steps.push(Pipe::Bind(slot, Arc::new(super::ast::given_value()), Default::default()));
                     renamed.push((v.to_string(), apart(v)));
                 }
                 _ => unreachable!("one name or a tuple"),

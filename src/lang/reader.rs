@@ -12,11 +12,13 @@ pub(crate) const NO_ASSIGN: &str = "an assignment is a step; compare with ==";
 struct Reader<'t> {
     toks: &'t [Tok],
     at: usize,
+    /// Reading a pattern of a `case`, where `NAME:TYPE` binds a function variable.
+    pattern: bool,
 }
 
 /// The pipeline `toks` hold, a top-level statement or the text of a pipeline.
 pub(crate) fn statement(toks: &[Tok]) -> Result<Pipeline<'_>, String> {
-    let mut r = Reader { toks, at: 0 };
+    let mut r = Reader { toks, at: 0, pattern: false };
     let p = r.pipeline()?;
     r.end()?;
     Ok(p)
@@ -24,7 +26,7 @@ pub(crate) fn statement(toks: &[Tok]) -> Result<Pipeline<'_>, String> {
 
 /// The right side of an assignment `toks` hold.
 pub(crate) fn value(toks: &[Tok]) -> Result<Syn<'_>, String> {
-    let mut r = Reader { toks, at: 0 };
+    let mut r = Reader { toks, at: 0, pattern: false };
     let e = r.rhs()?;
     r.end()?;
     Ok(e)
@@ -32,7 +34,7 @@ pub(crate) fn value(toks: &[Tok]) -> Result<Syn<'_>, String> {
 
 /// The definition item `toks` hold, `s` its text.
 pub(crate) fn definition<'t>(toks: &'t [Tok], s: &str) -> Result<DefItem<'t>, String> {
-    let mut r = Reader { toks, at: 0 };
+    let mut r = Reader { toks, at: 0, pattern: false };
     let head = r.head(s, true)?;
     let body = match r.toks.get(r.at) {
         Some(Tok::Close) => None,
@@ -81,7 +83,7 @@ pub(crate) struct MethodDecl {
 /// The `trait` item `toks` hold, `(trait [@ATTR] (NAME a) METHOD ...)`: its attributes, its
 /// name, its parameters as written and its methods.
 pub(crate) fn trait_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<String>, Vec<MethodDecl>), String> {
-    let mut r = Reader { toks, at: 0 };
+    let mut r = Reader { toks, at: 0, pattern: false };
     let bad = |r: &Reader| format!("expected (trait [@ATTR] (NAME a) (METHOD PARAM:TYPE ...) RESULT ...), found {}", r.found());
     if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "trait") {
         return Err(bad(&r));
@@ -125,7 +127,7 @@ pub(crate) fn trait_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<Strin
 /// The head of the `impl` item `toks` hold, `(impl (TRAIT TYPE) ...)`: the trait's name and the
 /// type as written.
 pub(crate) fn impl_head(toks: &[Tok]) -> Result<(String, String), String> {
-    let mut r = Reader { toks, at: 0 };
+    let mut r = Reader { toks, at: 0, pattern: false };
     let bad = |r: &Reader| format!("expected (impl (TRAIT TYPE) (def ...) ...), found {}", r.found());
     if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "impl") || r.next() != Some(Tok::Open) {
         return Err(bad(&r));
@@ -141,14 +143,14 @@ pub(crate) fn impl_head(toks: &[Tok]) -> Result<(String, String), String> {
 
 /// The `extern` declaration `toks` hold.
 pub(crate) fn extern_item(toks: &[Tok]) -> Result<Extern, String> {
-    Reader { toks, at: 0 }.extern_item()
+    Reader { toks, at: 0, pattern: false }.extern_item()
 }
 
 /// The `foreign` item `toks` hold, `(foreign [@ATTR ...] NAME CARRIER)` or
 /// `(foreign [@ATTR ...] (NAME PARAM ...) CARRIER)`: its attributes, the type's name, its
 /// parameters and its carrier.
 pub(crate) fn foreign_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<String>, String), String> {
-    let mut r = Reader { toks, at: 0 };
+    let mut r = Reader { toks, at: 0, pattern: false };
     let bad = |r: &Reader| format!("expected (foreign [@ATTR ...] NAME CARRIER) or (foreign [@ATTR ...] (NAME PARAM ...) CARRIER), found {}", r.found());
     if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "foreign") {
         return Err(bad(&r));
@@ -183,7 +185,7 @@ pub(crate) fn foreign_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<Str
 
 /// The head of the definition item `item` lexed as `toks`, and the position of the token after it.
 pub(crate) fn head_at(toks: &[Tok], item: &str) -> Option<(Head, usize)> {
-    let mut r = Reader { toks, at: 0 };
+    let mut r = Reader { toks, at: 0, pattern: false };
     let h = r.head(item, false).ok()?;
     Some((h, r.at))
 }
@@ -191,7 +193,7 @@ pub(crate) fn head_at(toks: &[Tok], item: &str) -> Option<(Head, usize)> {
 /// The `type` item `toks` hold, `(type NAME STRUCT)` or `(type (NAME PARAM ...) STRUCT)`: the
 /// alias's name, its parameters and the type it names, as written.
 pub(crate) fn type_item(toks: &[Tok]) -> Result<TypeItem, String> {
-    let mut r = Reader { toks, at: 0 };
+    let mut r = Reader { toks, at: 0, pattern: false };
     let bad = |r: &Reader| format!("expected (type NAME <...>) or (type (NAME PARAM ...) <...>), found {}", r.found());
     if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "type") {
         return Err(bad(&r));
@@ -315,9 +317,16 @@ impl<'t> Reader<'t> {
         if !starts_item(self.peek()) {
             return Err(format!("expected a name or (, found {}", self.found()));
         }
-        let mut items = Vec::new();
+        let mut items: Vec<Syn<'t>> = Vec::new();
         while starts_item(self.peek()) {
-            items.push(self.item()?);
+            let pattern = match items.first().map(|x| &x.node) {
+                Some(Node::Name("case")) => items.len() % 2 == 1,
+                _ => self.pattern,
+            };
+            let outer = std::mem::replace(&mut self.pattern, pattern);
+            let x = self.item();
+            self.pattern = outer;
+            items.push(x?);
         }
         Ok(Stage { items, end: self.at })
     }
@@ -328,6 +337,9 @@ impl<'t> Reader<'t> {
         if let (Some(Tok::Name(n)), Some(Tok::Colon)) = (toks.get(self.at), toks.get(self.at + 1)) {
             self.at += 2;
             let t = self.type_text()?;
+            if self.pattern && matches!(self.peek(), Some(Tok::Close | Tok::Comma)) {
+                return Ok(Syn { node: Node::Typed(n, t), at });
+            }
             self.expect(Tok::Assign, &format!("= after {n}:{t}"))?;
             let rhs = self.rhs()?;
             return Ok(Syn { node: Node::Assign(Lhs::Typed(n, t), Box::new(rhs)), at });
@@ -776,7 +788,7 @@ mod tests {
             Node::Num(_) => leaf("N"),
             Node::Name(n) if crate::lang::names::constant(n).is_some() => leaf("N"),
             Node::Str(_) => leaf("S"),
-            Node::Name(n) => leaf(&full_name(n)),
+            Node::Name(n) | Node::Typed(n, _) => leaf(&full_name(n)),
             Node::Not(_) | Node::Op(..) | Node::And(_) | Node::Or(_) => leaf("E"),
             Node::Paren(_) if x.head_name() == Some("case") => leaf("case"),
             Node::Paren(p) => written(p),

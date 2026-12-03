@@ -234,9 +234,9 @@ impl TupleUse<'_> {
             .iter()
             .enumerate()
             .map(|(i, x)| match (x, typed) {
-                (super::ast::Slot::Local(n, _), Some((k, t))) if k == i => format!("{n}:{t}"),
-                (super::ast::Slot::Local(n, super::ast::Holds::Fn(t, _)), _) => format!("{n}:{t}"),
-                (super::ast::Slot::Local(n, _), _) => n.clone(),
+                (super::ast::Slot::Local(n, _), Some((k, t))) if k == i => format!("{}:{t}", super::ast::written(n)),
+                (super::ast::Slot::Local(n, super::ast::Holds::Fn(t, _)), _) => format!("{}:{t}", super::ast::written(n)),
+                (super::ast::Slot::Local(n, _), _) => super::ast::written(n).to_string(),
                 _ => String::new(),
             })
             .collect();
@@ -1141,9 +1141,13 @@ impl<'a> Infer<'a> {
     /// An error for a value variable that holds a function value, which only a variable with
     /// its type written holds.
     fn no_fn_values(&self) -> Result<(), String> {
-        for (n, t) in &self.locals {
+        for (n, t) in self.locals.iter().filter(|(n, _)| !super::defs::param_local(n) && !super::sums::copy_local(n)) {
             if let t @ Ty::Fn(..) = self.zonk(t) {
-                return Err(format!("{n} holds {t}, a function value: a variable holds one where its type is written, as in {n}:{t} = ..."));
+                let (branch, n) = (super::sums::branch_local(n), super::ast::written(n));
+                return Err(match branch {
+                    true => format!("{n} holds {t}, a function value: a branch of case binds one where its type is written, as in (TAG {n}:{t})"),
+                    false => format!("{n} holds {t}, a function value: a variable holds one where its type is written, as in {n}:{t} = ..."),
+                });
             }
         }
         Ok(())

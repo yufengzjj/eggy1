@@ -262,7 +262,7 @@ impl Uses {
             Pipe::Bind(Slot::Local(r, Holds::Fn(t, _)), p, _) => {
                 let start = self.bound.len();
                 self.walk(p);
-                if t.reads_given() {
+                if t.reads_given() && !super::ast::is_given(p) {
                     self.closures.push((r.clone(), start..self.bound.len()));
                 }
                 self.bound_as(r, FUNCTION);
@@ -601,7 +601,7 @@ fn uses_previous(p: &Pipe) -> bool {
             }
             false
         }
-        Pipe::Bind(Slot::Local(_, Holds::Fn(..)), _, _) => false,
+        Pipe::Bind(Slot::Local(_, Holds::Fn(..)), e, _) => super::ast::is_given(e),
         Pipe::Bind(_, e, _) => uses_previous(e),
         Pipe::App(Fun::Builtin(b), args) if b.sig.gives_nothing() => args.iter().any(uses_previous),
         Pipe::App(Fun::Builtin(b), args) => match b.last_at(args) {

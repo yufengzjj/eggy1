@@ -1006,8 +1006,8 @@ pub fn show(p: &Pipe) -> String {
             let names: Vec<String> = slots
                 .iter()
                 .map(|x| match x {
-                    Slot::Local(n, Holds::Fn(t, _)) => format!("{n}:{t}"),
-                    Slot::Local(n, _) => n.clone(),
+                    Slot::Local(n, Holds::Fn(t, _)) => format!("{}:{t}", written(n)),
+                    Slot::Local(n, _) => written(n).to_string(),
                     x => format!("{x:?}"),
                 })
                 .collect();
@@ -1021,8 +1021,8 @@ pub fn show(p: &Pipe) -> String {
         Pipe::Var(Slot::Given(k)) => format!("#{k}"),
         Pipe::Lit(Lit::Str(t)) => quoted(t),
         Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => format!("{} = {}", written(n), bound(q, show(q))),
-        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) if t.is_step() => format!("{n}:{t} = {}", stage(q)),
-        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) => format!("{n}:{t} = {}", show_assigned(q)),
+        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) if t.is_step() => format!("{}:{t} = {}", written(n), stage(q)),
+        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) => format!("{}:{t} = {}", written(n), show_assigned(q)),
         Pipe::Bind(Slot::Global(i), v, _) => format!("{} = {}", var(*i).shown(), show_assigned(v)),
         Pipe::Bind(Slot::Param(..), _, _) => unreachable!("a parameter is not assigned"),
         e => show_expr(e, 1),
@@ -1033,7 +1033,7 @@ pub fn show(p: &Pipe) -> String {
 fn show_value_arg(q: &Pipe, t: &Ty) -> String {
     match (t, q) {
         (_, q) if written_value(q) => show_arg(q),
-        (_, Pipe::Var(Slot::Local(n, _))) => n.clone(),
+        (_, Pipe::Var(Slot::Local(n, _))) => written(n).to_string(),
         (_, q) => stage(q),
     }
 }
@@ -1120,7 +1120,14 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
         }
         Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => format!("{} = {}", written(n), bound(q, pretty_at(q, indent + 2))),
         Pipe::Unpack(slots, q) if matches!(&**q, Pipe::App(..)) => {
-            let names: Vec<&str> = slots.iter().map(|x| if let Slot::Local(n, _) = x { n.as_str() } else { unreachable!("a tuple binds local variables") }).collect();
+            let names: Vec<String> = slots
+                .iter()
+                .map(|x| match x {
+                    Slot::Local(n, Holds::Fn(t, _)) => format!("{}:{t}", written(n)),
+                    Slot::Local(n, _) => written(n).to_string(),
+                    _ => unreachable!("a tuple binds local variables"),
+                })
+                .collect();
             format!("({}) = {}", names.join(", "), pretty_at(q, indent + 2))
         }
         _ => one,

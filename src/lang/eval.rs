@@ -673,9 +673,10 @@ impl<'a> Env<'a> {
 
     /// The argument `q` for a parameter of type `t`, on `set`.
     fn arg_value(&self, q: &Pipe, t: &Ty, set: &Value) -> Result<Value, Error> {
-        Ok(match t {
-            Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_) => self.list_of(q, set),
-            Ty::Tuple(_) => self.tuple_value(q, set)?,
+        Ok(match (t, q) {
+            (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_), Pipe::Var(Slot::Given(k))) => self.given(*k),
+            (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_), _) => self.list_of(q, set),
+            (Ty::Tuple(_), _) => self.tuple_value(q, set)?,
             _ => Value::Fn(self.closure_of(q)?),
         })
     }
@@ -1190,7 +1191,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
                 Slot::Local(r, held) => {
                     let val = match held {
                         Holds::Value => scoped(|| step(e, v.clone(), env))?,
-                        Holds::Fn(t, _) if !t.reads_given() => scoped(|| step(e, v.clone(), env))?,
+                        Holds::Fn(t, _) if !t.reads_given() || super::ast::is_given(e) => scoped(|| step(e, v.clone(), env))?,
                         Holds::Fn(..) => Value::Fn(Closure { out: cell.joint().and_then(|j| j.convert), ..capture(e, &env.lex.borrow()) }),
                     };
                     env.lex.borrow().regs.borrow_mut().insert(r.clone(), val);

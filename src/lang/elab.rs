@@ -863,6 +863,7 @@ impl<'a> Elab<'a> {
         match &x.node {
             Node::Name(n) => self.name_step(n),
             Node::Paren(_) => self.inside(|e| e.paren_step(x)),
+            Node::Typed(n, t) => Err(format!("expected = after {n}:{t}: a type is written after a name where it binds a variable")),
             _ => Err(format!("expected a name or (, found {}", self.tok(x.at))),
         }
     }

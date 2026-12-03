@@ -127,3 +127,4 @@ run
 # A @junction or @convert def, here mba's own defined again: its comment writes the signature its
 # body gives; it is written as read.
 --show-passes --passes "(def @junction (mba.apply step x) (step x));(def @convert (mba.some x) (opt.some x))"
+--show-passes --passes "(def (inc n:num) n + 1) (def @inline (call1 o) o | (case (some f:num->num) (f 1) none 0)) (def (k o) o | (case (some (f:num->num, n)) (f n) none 0)) prepass=split_runs = (call1 (some inc)) | split_depth = (k (some (inc, 2))) | rewrite"

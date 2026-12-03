@@ -277,6 +277,12 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
             bind_local(cx, n, &t, &|| super::ast::stage(q))?;
             Ok(previous.clone())
         }
+        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) if super::ast::is_given(q) => {
+            if !cx.fn_runs_as(previous, t) {
+                return Err(format!("{} holds {t}; the value it is bound to is {}", super::ast::written(n), cx.zonk(previous)));
+            }
+            Ok(previous.clone())
+        }
         Pipe::Bind(Slot::Local(_, Holds::Fn(t, _)), q, cell) if t.reads_given() => {
             let Ty::Fn(a, r) = t else { unreachable!("a function type") };
             let gives = step(cx, q, a)?;
@@ -652,6 +658,8 @@ fn param_value(cx: &mut Infer, n: &str) -> Result<Option<Ty>, String> {
         // An operand of a call written with an operator, which the body reads, is a value
         // whatever it gives; the body's check says where that does not fit.
         Ty::Fn(..) if cx.infix.is_some() => Ok(Some(cx.params[i].clone())),
+        // A parameter of an `@inline` call holds what its argument gives, a function value too.
+        Ty::Fn(..) if !cx.expanding.is_empty() => Ok(Some(cx.params[i].clone())),
         t @ (Ty::Fn(..) | Ty::Returned(_)) => Err(format!("parameter {n} is used as a function, {}, and as a value", cx.zonk(&t))),
         t => {
             if !cx.values.contains(&i) {

@@ -60,7 +60,7 @@ n = (t | main | size | (else 0))
 (print f)
 (parse num_type "x") | f
 
-# expect error: n = (t | main | size | (else 0)): in @inline (else 0): parameter x is used as a function, term->num, and as a value
+# expect error: n = (t | main | size | (else 0)): in @inline (else 0): the branches of case give term->num and num
 
 # ---
 # A step that does not read the previous step's output gives its own value, whatever the value before is.
