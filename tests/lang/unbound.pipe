@@ -10,10 +10,11 @@
 (def (f g:[term]) g | (pipe.if 0 (r = id) id) | (mba.tag "x" 1 (r | id)))
 (parse "u8" "x") | f
 
-# expect error: f reads variable r where it may be unbound: bind it (r = ...) before the read, not in an argument of a call
+# expect error: def (f g): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # A binding in a branch of case counts in that branch only.
+(import "imports/flow.pipe")
 (def (c n:num) (some n) | (case (some v) (w = v) none (w = 0)) | w)
 (c 1)
 

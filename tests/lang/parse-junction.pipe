@@ -165,7 +165,7 @@
 (def @inline (unbox d x) x | (case (full v) v nothing d))
 (junction (box a) (bind full) (default unbox))
 
-# expect error: junction (box a): a junction is declared only in the sources the language and the host register
+# expect error: junction (box a): default unbox: the default is a function (F d:a x:(box a)) a
 
 # ---
 # An @inline default whose body fixes a type is refused.

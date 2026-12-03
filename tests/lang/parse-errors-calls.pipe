@@ -2,51 +2,51 @@
 (import "mba")
 (parse num_type "x") | main | (filter (size vars))
 
-# expect error: size takes t:term; here it gets a num: (size t:term) num
+# expect error: size takes t:term; here it gets a function: (size t:term) num
 
 # ---
 (import "mba")
 (parse num_type "x") | main | (if (egglog "round" iter_limit match_limit ban_length trace) id id)
 
-# expect error: if takes c:a->num; (egglog "round" iter_limit match_limit ban_length trace) gives [term], not a num
+# expect error: if takes c:a->num; (egglog "round" iter_limit match_limit ban_length trace) gives [term]->[term], not a num
 
 # ---
 (import "mba")
 (parse num_type "x") | main | (if (best 1 id) id id)
 
-# expect error: if takes c:a->num; (best 1 id) gives [term], not a num
+# expect error: if takes c:a->num; (best 1 id) gives [term]->[term], not a num
 
 # ---
 (import "mba")
 (def (p g:[term]) g | main | (if (else 0 mixed)))
 
-# expect signature p: (p g:[term]) (term?->a)->(term?->a)->a
+# expect signature p: (p g:[term]) (term->a)->(term->a)->term->a
 # expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (parse num_type "x") | main | (if (else 0 mixed) id id id)
 
-# expect value: (Var "x")
+# expect error: in @inline (else 0 mixed): parameter x is used as a function, term->num, and as a value
 
 # ---
 (import "mba")
 (parse num_type "x") | main | (retry mixed id)
 
-# expect error: mixed takes t:term and gives num; here it gets a list: write (mixed X), X one element of it
+# expect error: mixed takes t:term; here it gets a list: (mixed t:term) num
 
 # ---
 (import "mba")
 (def (p g:[term]) g | main | (repeat 3))
 
-# expect signature p: (p g:[term]) ([term]->[term])->[term]
+# expect signature p: (p g:[term]) ([term]->[term])->[term]->[term]
 # expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (p g:[term]) g | main | (repeat))
 
-# expect signature p: (p g:[term]) num->([term]->[term])->[term]
+# expect signature p: (p g:[term]) num->([term]->[term])->[term]->[term]
 # expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
@@ -59,7 +59,7 @@
 (import "mba")
 (parse num_type "x") | main | (best 1)
 
-# expect value: []
+# expect error: the program writes its value (best 1): [term]->[term] has no show: function values have no impls
 
 # ---
 (import "mba")
@@ -71,13 +71,13 @@
 (import "mba")
 (parse num_type "x") | main | (label)
 
-# expect error: the program writes its value label: num->[term]->[term] has no show: function values have no impls
+# expect error: the program writes its value label: num->[term]->[term]->[term] has no show: function values have no impls
 
 # ---
 (import "mba")
 (def (p g:[term]) g | main | (tag))
 
-# expect signature p: (p g:[term]) text->num->([term]->[term])->[term]
+# expect signature p: (p g:[term]) text->num->([term]->[term])->[term]->[term]
 # expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
@@ -104,7 +104,7 @@
 (import "mba")
 (parse num_type "x") | main | rewrite | size | rewrite
 
-# expect error: rewrite takes g:[term]; here it gets a list: (rewrite g:[term]) [term]
+# expect error: the program writes its value rewrite: [term]->[term] has no show: function values have no impls
 
 # ---
 (import "mba")
@@ -116,20 +116,20 @@
 (import "mba")
 (def (p g:[term]) g | main | repeat)
 
-# expect signature p: (p g:[term]) num->([term]->[term])->[term]
+# expect signature p: (p g:[term]) num->([term]->[term])->[term]->[term]
 # expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (parse num_type "x") | main | (if any id id)
 
-# expect error: any got 1 of its 2 arguments, so it gives (a->num)->num; if takes c:a->num
+# expect error: any takes (c:a->num, l:[a]); here it gets term?: (any c:a->num l:[a]) num
 
 # ---
 (import "mba")
 (parse num_type "x") | main | (if (same) id id)
 
-# expect error: same got 1 of its 2 arguments, so it gives a?->num; if takes c:a->num
+# expect error: same takes (r:a?, x:a?); here it gets term?: (same r:a? x:a?) num where a: eq
 
 # ---
 (import "mba")
@@ -147,7 +147,7 @@
 (import "mba")
 (parse num_type "x") | main | (if (size (rewrite)) id id)
 
-# expect error: size takes t:term and gives num; here it gets a list: write (size X), X one element of it
+# expect error: size takes t:term; here it gets a function: (size t:term) num
 
 # ---
 (import "mba")
@@ -213,7 +213,7 @@
 (import "mba")
 (def (p g:[term]) g | main | (relate relate_lims))
 
-# expect signature p: (p g:[term]) ((num, num, num, num, num)->([term]->[term])->term)?
+# expect signature p: (p g:[term]) (num, num, num, num, num)->([term]->[term])->term->term
 # expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---

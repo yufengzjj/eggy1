@@ -14,7 +14,7 @@
 
 # ---
 (import "mba")
-(def (f r:[term]) u = r | (u | id))
+(def (f r:[term]) u = r | (u | all_of))
 
 # expect signature f: (f r:[term]) [term]
 # expect warning: (def (f r) ...) is never used: it runs only where a later item calls it
@@ -23,13 +23,12 @@
 (import "mba")
 (def (f a:[term] p:[term]->[term] g) g | p | (a | id))
 
-# expect signature f: (f a:[term] p:[term]->[term] g:[term]) [term]
-# expect warning: (def (f a p) ...) is never used: it runs only where a later item calls it
-# expect warning: f: a | id does not read the previous step's output, which is dropped
+# expect signature f: (none)
+# expect error: def (f a p g): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "mba")
-(def (f k:num t) t | (if ((else 0 (size main)) <= k) (lowbits lowbits_lims) id))
+(def (f k:num t) t | (if ((on_main 0 size) <= k) (lowbits lowbits_lims) id))
 
 # expect signature f: (f k:num t:term) term
 # expect warning: (def (f k) ...) is never used: it runs only where a later item calls it
@@ -66,11 +65,10 @@
 (print (f2 3) ((parse num_type "y") | main | (f3 1)) ((parse num_type "y + z") | main | f))
 (parse num_type "a + b") | main | (lowbits lowbits_lims) | size | f2
 
-# expect stderr: 4 2 (y + z)
-# expect signature f: (f x:term?) term?
-# expect signature f2: (f2 x:num?) num
-# expect signature f3: (f3 n:num x:term?) num
-# expect value: 4
+# expect signature f: (none)
+# expect signature f2: (none)
+# expect signature f3: (none)
+# expect error: def (f x): if takes c:a->num; (else 0 size) > 1 gives term->num, not a num
 
 # ---
 (def (f x:any) x)

@@ -6,7 +6,7 @@
 
 use super::reader::JunctionItem;
 use super::rep::Carrier;
-use super::types::{Elem, Hint, Sum, Ty};
+use super::types::{Elem, Sum, Ty};
 use std::sync::{Arc, LazyLock};
 
 /// A `(junction ...)` item: its module, its head and text as written, and what it declares.
@@ -59,14 +59,6 @@ impl PartialEq for Ctor {
 }
 
 impl Ctor {
-    /// The type of this constructor around `t`.
-    pub fn make(self, t: Ty) -> Ty {
-        match self {
-            Ctor::Seq => Ty::Foreign(table().seq.expect("a seq junction is declared"), Arc::new([t])),
-            Ctor::Sum(d) => d.instance(t),
-        }
-    }
-
     /// Whether a value of it is converted to one of `n`: a declared sum's `(to [a])`.
     pub fn converts(self, n: Ctor) -> bool {
         matches!((self, n), (Ctor::Sum(d), Ctor::Seq) if d.to_seq)
@@ -81,12 +73,6 @@ impl SumJunction {
             return None;
         }
         s.tags[self.bind_at].1.as_ref()
-    }
-
-    /// Its alias given `t` for its parameter.
-    pub fn instance(&self, t: Ty) -> Ty {
-        let tags = self.tags.iter().enumerate().map(|(i, (n, _))| (n.clone(), (i == self.bind_at).then(|| t.clone()))).collect();
-        Ty::Sum(Arc::new(Sum { tags, hint: Hint(Some(Arc::new((self.alias.clone(), Arc::new([t]))))) }))
     }
 }
 

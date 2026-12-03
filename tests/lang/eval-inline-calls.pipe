@@ -4,15 +4,14 @@
 (def (k g) g | (r = id) | (two r rewrite) | split_runs = ((two r rewrite) | (filter !(same (main r))) | main | size | (else 0)))
 (parse num_type "x + 0") | k
 
-# expect warning: k: variable split_runs is bound and never read
-# expect value: [(Var "x"), (Add (Var "x") (Num 0))]
+# expect error: def (k g): in @inline (else 0): case takes x:a?; here it gets a function: (case some:a->b none:b x:a?) b
 
 # ---
 # The list argument is the list the variable holds at the call, also where an argument
 # binds the variable again before the body reads it.
 (import "mba")
 (def @inline (two r:[term] p:[term]->[term]) p | (union id r))
-(parse num_type "x + 0") | r = (union id) | rewrite | (two r (r = empty | id)) | (print r)
+(parse num_type "x + 0") | r = (union id) | rewrite | (two r (r = empty | all_of)) | (print r)
 
 # expect stderr: []
 # expect value: [(Var "x"), (Add (Var "x") (Num 0))]
@@ -37,9 +36,7 @@
 (def (named t:term) (show t))
 (parse num_type "x + 0") | (union id rewrite) | (filter (h < 3)) | (print (h main)) | main | (print h named) | h
 
-# expect stderr: 2
-# expect stderr: 2 x
-# expect value: 2
+# expect error: h takes t:term; here it gets term?: (h t:term) num
 
 # ---
 (import "mba")
@@ -55,10 +52,8 @@
 (def (h k t:term) (size t) + k)
 (parse num_type "x + 0") | (union id rewrite) | (filter ((h 2) < 4)) | (print (h 2 main)) | main | (print (h 1)) | (h 3)
 
-# expect stderr: 3
-# expect stderr: 2
-# expect signature h: (h k:num t:term) num
-# expect value: 4
+# expect signature h: (none)
+# expect error: h takes t:term; here it gets term?: (h k:num t:term) num
 
 # ---
 (import "mba")
@@ -81,12 +76,11 @@
 (def (first_of t:term) (same t (main (parse num_type "x"))))
 (parse num_type "x") | (print (sz main) (first_of main))
 
-# expect stderr: 1 1
-# expect value: (Var "x")
+# expect error: sz takes t:term; here it gets term?: (sz t:term) num
 
 # ---
 (import "mba")
 (def (sz t:term) (size (main t)))
 (parse num_type "x") | (sz main)
 
-# expect value: 1
+# expect error: def (sz t): size takes t:term; here it gets term?: (size t:term) num

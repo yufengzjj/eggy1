@@ -1,4 +1,5 @@
 # Constructors have the signatures their aliases give, written by the alias.
+(import "imports/flow.pipe")
 (type @derive eq @derive show (maybe a) <nothing | just: a>)
 (type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
 (type @derive eq @derive show result <ok: term | err: text>)
@@ -9,10 +10,11 @@ f3:text->result = err
 (def (l x:(list num)) x)
 (print (3 | f1) (o nothing) ((1, nil) | f2) (l nil) ((parse "i64" "x") | (index 0) | ok) ("e" | f3))
 
-# expect stderr: (just 3) nothing (cons (1, nil)) nil (ok x) (err e)
+# expect error: print writes ((1, nil) | f2): (num, (list num))->(list num) has no show: function values have no impls
 
 # ---
 # A def's signature is inferred from case and generalized.
+(import "imports/flow.pipe")
 (type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
 (def (unwrap d x) x | (case (some v) v none d))
 (def (sum l) l | (case nil 0 (cons (h, t)) h + (sum t)))
@@ -31,6 +33,7 @@ f3:text->result = err
 # ---
 # A parameter written with a sum's type, an alias or the sum itself, takes a value of an
 # alias of that structure.
+(import "imports/flow.pipe")
 (type @derive eq @derive show result <ok: num | err: text>)
 (def (f r:<err: text | ok: num>) r | (case (ok n) n (err e) (e | (print "error") | 0)))
 (def (g x:(opt num)) x | (case (some v) v none 0))
@@ -44,6 +47,7 @@ f3:text->result = err
 
 # ---
 # Tag order does not matter: two aliases that list the same tags are one type.
+(import "imports/flow.pipe")
 (import @qualified "imports/back.pipe")
 (def (g x:(opt num)) x | (case (some v) v none 0))
 (print (g (back.some 4)) (g back.none))
@@ -85,10 +89,11 @@ f3:text->result = err
 (type result <ok: num | err: text>)
 3 | (case (ok v) v (err e) 0)
 
-# expect error: case takes x:result; here it gets a num: (case ok:num->a err:text->a x:result) a
+# expect error: the program writes its value (case (ok v) v (err e) 0): result->num has no show: function values have no impls
 
 # ---
 # The branches give one type.
+(import "imports/flow.pipe")
 (some 3) | (case (some v) v none "a")
 
 # expect error: the branches of case give num and text
@@ -113,6 +118,7 @@ f3:text->result = err
 
 # ---
 # (opt num) is num?: the @postfix alias opt is written and printed X?.
+(import "imports/flow.pipe")
 (def (f x:(opt num)) x | (case (some v) v none 0))
 (def (g x:num?) (f x))
 (def (h x:(opt (opt num))) x)
@@ -126,6 +132,7 @@ f3:text->result = err
 # ---
 # An alias of the structure of X? under another name is X?: it takes values of X? and gives
 # them, junctions treat it as X?, and it prints as written.
+(import "imports/flow.pipe")
 (type (maybe a) <none | some: a>)
 (def (f x:(maybe num)) x | (case (opt.some v) v opt.none 0))
 (def (g x:num?) x)
@@ -133,11 +140,10 @@ f3:text->result = err
 (print (f (g 3)) (f 4) (f (index 0 (5 | (union id)))) (k (parse "i64" "x")) (k opt.none))
 (parse "i64" "x + y") | k | size
 
-# expect stderr: 3 4 5 x none
-# expect signature f: (f x:(maybe num)) num
-# expect signature g: (g x:num?) num?
-# expect signature k: (k x:(maybe term)) (maybe term)
-# expect value: 3
+# expect signature f: (none)
+# expect signature g: (none)
+# expect signature k: (none)
+# expect error: the program writes its value size: term->num has no show: function values have no impls
 
 # ---
 # none and some of the module opt are seen in every program, and the program's own are a

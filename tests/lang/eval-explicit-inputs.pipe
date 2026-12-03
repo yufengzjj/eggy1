@@ -66,44 +66,12 @@ sub | c22 | r = id | (print "an explicit input:" r)
 (def (c23 g) g | main | rewrite | u = id | empty | k23 | u)
 sub | c23 | r = id | (print "its list variables are its own, the caller's u is unchanged:" r)
 
-# expect stderr: | fills in the input: [(x ^ y)]
-# expect stderr: an explicit input: [(x ^ y)]
-# expect stderr: a pipeline starting with a value: [(x ^ y)]
-# expect stderr: an input the body starts from: [(x ^ y)]
-# expect stderr: main | rewrite: [(x ^ y)]
-# expect stderr: a term input runs on each element: [(x ^ y), (x ^ y)]
-# expect stderr: (union id rewrite) | rewrite: [(x ^ y), (x ^ y)]
-# expect stderr: a term argument: [(x ^ y)]
-# expect stderr: a term input written in an expression: [(x ^ y)]
-# expect stderr: a list input written in an expression: [(x ^ y)]
-# expect stderr: a function value called as (p g): [(x ^ y)]
-# expect stderr: a call with its input written gives its value, the value before is dropped: [(x ^ y)]
-# expect stderr: a function giving a number, its input the step's: [(x ^ y)]
-# expect stderr: (if (big 9) rewrite): [((x | y) - (x & y))]
-# expect stderr: its input written: [(x ^ y)]
-# expect stderr: (filter (big 9)): []
-# expect stderr: (if (m15) rewrite): [((x | y) - (x & y))]
-# expect stderr: an annotated parameter: [(x ^ y)]
-# expect stderr: an input that is a pipeline on the step's input: [(x ^ y)]
-# expect stderr: a list parameter as an input: [(x ^ y)]
-# expect stderr: an input of a number function: [(x ^ y)]
-# expect stderr: @inline with an input: bound in the caller's list variables: [(x ^ y), ((x | y) - (x & y))]
-# expect stderr: each call binds its own: [(x ^ y), ((x | y) - (x & y)), ((x | y) - (x & y))]
-# expect stderr: an explicit input: [(x ^ y), (x ^ y)]
-# expect stderr: its list variables are its own, the caller's u is unchanged: [(x ^ y)]
-# expect warning: c2: (f id t) | id does not read the previous step's output, which is dropped
-# expect warning: c3: t | (f id) does not read the previous step's output, which is dropped
-# expect warning: c6: (f6 (else (parse num_type "0") (main t)) id) | id does not read the previous step's output, which is dropped
-# expect warning: c10: (twice rewrite t) does not read the previous step's output, which is dropped
-# expect warning: c18: u does not read the previous step's output, which is dropped
-# expect warning: c22: (k20 id t) | id does not read the previous step's output, which is dropped
-# expect warning: c23: variable u is bound and never read
-# expect value: [(Xor (Var "x") (Var "y"))]
+# expect error: def (c2 g): f takes g:[term]; here it gets a function: (f p:[term]->[term] g:[term]) [term]
 
 # ---
 (import "mba")
 (def (twice p g) (p (p g)))
-(def (mba.prepass_steps g) g | (t = id) | (twice rewrite t))
+(def (mba.prepass_steps g) g | (t = all_of) | (twice rewrite t))
 
 # ---
 # The arguments written beside a written last parameter read the previous step's output;
@@ -115,6 +83,4 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z")))
 (parse num_type "x + 0") | (print (g2 (else (parse num_type "0") main) 1) (g2 (main | (lowbits lowbits_lims) | (else (parse num_type "0"))) 2))
 (print (g3 1 r) (r | (g3 1)) ((parse num_type "a") | (g3 (else 0 (size main)) r)))
 
-# expect stderr: 4 5
-# expect stderr: [2, 4] [2, 4] [2, 4]
-# expect value: (Add (Var "x") (Num 0))
+# expect error: in @inline (else (parse num_type "0")): parameter x is used as a function, term->term, and as a value

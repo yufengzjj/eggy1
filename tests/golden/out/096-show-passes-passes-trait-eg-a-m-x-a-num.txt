@@ -11,7 +11,7 @@ eggy1 --show-passes --passes "(trait (eg a) (m x:a) num);(impl (eg num) (def (m 
 # (trait (eg a) (m x:a) num)
 # (impl (eg num) (def (m x) x + 1))
 # (def (g x) (m x))
-# (parse num_type "EXPR") | list.one | simplify | main | show
+# (parse num_type "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify
 (trait (eg a) (m x:a) num)
 (impl (eg num) (def (m x) x + 1))
@@ -28,7 +28,7 @@ prepass=(scope
   (t0 = all_of
   | gates
   | (if use_lowbits (lowbits lowbits_lims) id all_of)
-  | (if use_unshift (list.map unshift) id all_of)
+  | (if use_unshift (map unshift) id all_of)
   | t = all_of
   | before = (left rewrites)
   | after = before

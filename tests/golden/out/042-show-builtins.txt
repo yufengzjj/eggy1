@@ -49,9 +49,6 @@ eggy1 --show-builtins
 (extern (pipe.if c:a->num p:a->b q:a->b x:a) b)
 # 1 when r and x are values that are equal, as in (same (index 0 r) (index 0)); else 0.
 (extern @pure (pipe.same r:a? x:a?) num where a: eq)
-# defined by def:
-(pipe.repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a] where a: eq
-(pipe.repeat n:num p:[a]->[a] g:[a]) [a] where a: eq
 
 # --- module num (the language, which every program opens)
 # Non-negative integers and inf, greater than all of them; the type of integer literals.
@@ -346,9 +343,10 @@ eggy1 --show-builtins
 # defined by def:
 @junction (mba.apply step:a->b x:a) b
 @junction (mba.map step:a->b l:[a]) [b]
-@junction (mba.flat_each step:a->[b] l:[a]) [b]
+@junction (mba.each step:a->[b] l:[a]) [b]
 @junction (mba.keep_some step:a->b? l:[a]) [b]
-@convert (mba.wrap x:a) a?
+@convert (mba.some x:a) a?
+@convert (mba.one x:a) [a]
 @inline (mba.check_limits)
 @inline (mba.proof_lims)
 @inline (mba.tfunc_lims)
@@ -371,6 +369,8 @@ eggy1 --show-builtins
 @inline (mba.fits_split t:term)
 (mba.smaller n:text p:[term]->[term] g:[term]) [term]
 (mba.repeat_smaller n:num p:[term]->[term] g:[term]) [term]
+(mba.repeat_then n:num p:[term]->[term] rest:[term]->[term] g:[term]) [term]
+(mba.repeat n:num p:[term]->[term] g:[term]) [term]
 (mba.clustered_bit u:num) num
 (mba.wide_bit u:num) num
 (mba.past) num

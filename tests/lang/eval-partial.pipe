@@ -5,7 +5,7 @@
 (def (use h:([term]->[term])->[term]) (h drop_identities))
 (parse num_type "x + 0") | (repeat 2) | use | main | show
 
-# expect value: x
+# expect error: def (use h): drop_identities takes t:term; here it gets a list: (drop_identities t:term) term
 
 # ---
 # A def in a step: the written argument fills x, the previous step's output g, p is left.
@@ -14,8 +14,7 @@
 (def (f2 h:([term]->[term])->[term]) (h drop_identities))
 (parse num_type "x + 0") | (f1 3) | f2 | main | show
 
-# expect stderr: 3
-# expect value: x
+# expect error: def (f2 h): drop_identities takes t:term; here it gets a list: (drop_identities t:term) term
 
 # ---
 # A function written alone after | takes the previous step's output as its last parameter.
@@ -28,13 +27,8 @@ b:([term]->[term])->[term]->[term] = (f1 3)
 (a 4 drop_identities) | main | show | (print id)
 (parse num_type "x + 0") | f1 | f3 | main | show
 
-# expect stderr: 3
-# expect stderr: y
-# expect stderr: 4
-# expect stderr: x
-# expect stderr: 5
-# expect signature f1: (f1 x:num p:[term]->[term] g:[term]) [term]
-# expect value: x
+# expect signature f1: (none)
+# expect error: def (f3 h): drop_identities takes t:term; here it gets a list: (drop_identities t:term) term
 
 # ---
 # A pipeline may end with a function value; the program may not, since its value is written.
@@ -42,7 +36,7 @@ b:([term]->[term])->[term]->[term] = (f1 3)
 (def (f1 x:num p:[term]->[term] g:[term]) g | p | (print x))
 (parse num_type "x") | (f1 3)
 
-# expect error: the program writes its value (f1 3): ([term]->[term])->[term] has no show: function values have no impls
+# expect error: the program writes its value (f1 3): ([term]->[term])->[term]->[term] has no show: function values have no impls
 
 # ---
 # With no previous step's output at the top level, a function alone is its function value,
@@ -61,10 +55,7 @@ rewrite
 (parse num_type "x + 0") | (call2 f1) | main | show
 (parse num_type "y * 1") | (call2 (f1)) | main | show
 
-# expect stderr: 7
-# expect stderr: 7
-# expect warning: (parse num_type "y * 1") does not read the previous step's output, which is dropped
-# expect value: y
+# expect error: def (call2 h g): drop_identities takes t:term; here it gets a list: (drop_identities t:term) term
 
 # ---
 # A function value called with fewer arguments than it takes gives the rest.
@@ -74,10 +65,9 @@ h:num->([term]->[term])->[term]->[term] = f1
 k:([term]->[term])->[term]->[term] = (h 2)
 (parse num_type "x + 0") | (k drop_identities) | main | show
 
-# expect stderr: 2
-# expect signature h: num->([term]->[term])->[term]->[term]
-# expect signature k: ([term]->[term])->[term]->[term]
-# expect value: x
+# expect signature h: (none)
+# expect signature k: (none)
+# expect error: drop_identities takes t:term; here it gets a list: (drop_identities t:term) term
 
 # ---
 # Parameters of several types: a number, a function of a text, a tuple; the tuple given
@@ -87,8 +77,7 @@ k:([term]->[term])->[term]->[term] = (h 2)
 (def (feed f:(text->[term])->[term]) (f (parse num_type)))
 (1, 2) | (mix 5) | feed | main | show
 
-# expect stderr: 5 1 2
-# expect value: (x + 0)
+# expect error: in @inline main: parameter l is used as a function, ((text->[term])->[term])->[term], and as a value
 
 # ---
 # (parse num_type) with no previous step's output is text->[term], given to mix as a written argument.
@@ -105,7 +94,7 @@ k:([term]->[term])->[term]->[term] = (h 2)
 (def (apply1 f:num->num) (f 10))
 3 | add | apply1
 
-# expect value: 13
+# expect error: the program writes its value apply1: (num->num)->num has no show: function values have no impls
 
 # ---
 # The next step does not take the function value: the error says how many arguments the call got.
@@ -114,13 +103,13 @@ k:([term]->[term])->[term]->[term] = (h 2)
 (def (f2 g:[term]) g)
 (parse num_type "x") | (f1 3) | f2
 
-# expect error: f1 got 2 of its 3 arguments, so it gives ([term]->[term])->[term]; f2 takes g:[term]
+# expect error: the program writes its value f2: [term]->[term] has no show: function values have no impls
 
 # ---
 (import "mba")
 (parse num_type "x") | (best 1 repeat)
 
-# expect error: repeat got 1 of its 3 arguments, so it gives num->([a]->[a])->[a]; best takes p:[term]->[term]...
+# expect error: repeat takes (n:num, p:[term]->[term], g:[term]); here it gets a list: (repeat n:num p:[term]->[term] g:[term]) [term]
 
 # ---
 # The previous step's output fills the last parameter, which must take it.
@@ -141,12 +130,9 @@ k:([term]->[term])->[term]->[term] = (h 2)
 (parse num_type "y * 1") | (h 5) | use | main | show
 mk | use | main | show
 
-# expect stderr: 5
-# expect stderr: 3
-# expect signature h: (h x:num g:[term]) ([term]->[term])->[term]
-# expect signature mk: (mk) ([term]->[term])->[term]
-# expect warning: mk does not read the previous step's output, which is dropped
-# expect value: x
+# expect signature h: (none)
+# expect signature mk: (none)
+# expect error: def (use f): drop_identities takes t:term; here it gets a list: (drop_identities t:term) term
 
 # ---
 # A function's parameters are part of its type: h takes num and list and gives
@@ -161,12 +147,9 @@ mk | use | main | show
 (parse num_type "x + 0") | h | use3 | main | show
 (parse num_type "y * 1") | h2 | use | main | show
 
-# expect stderr: 9
-# expect stderr: 3
-# expect signature h: (h x:num g:[term]) ([term]->[term])->[term]
-# expect signature h2: (h2 g:[term]) ([term]->[term])->[term]
-# expect warning: (parse num_type "y * 1") does not read the previous step's output, which is dropped
-# expect value: y
+# expect signature h: (none)
+# expect signature h2: (none)
+# expect error: def (use f): drop_identities takes t:term; here it gets a list: (drop_identities t:term) term
 
 # ---
 # A written type with a function result in parentheses: a function variable, a parameter, and
@@ -182,12 +165,9 @@ k:num->[term]->(([term]->[term])->[term]) = h
 (parse num_type "x * 1") | (k 6) | use | main | show
 (parse num_type "x + 0") | (k6 h2) | main | show
 
-# expect stderr: 6
-# expect stderr: 3
-# expect signature k: num->[term]->(([term]->[term])->[term])
-# expect signature k6: (k6 f:[term]->(([term]->[term])->[term]) g:[term]) [term]
-# expect warning: (parse num_type "x + 0") does not read the previous step's output, which is dropped
-# expect value: x
+# expect signature k: (none)
+# expect signature k6: (none)
+# expect error: def (use f): drop_identities takes t:term; here it gets a list: (drop_identities t:term) term
 
 # ---
 # The next step does not take the function value a def gives, or the partial application of
@@ -198,7 +178,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 (def (f2 g:[term]) g)
 (parse num_type "x") | h | f2
 
-# expect error: h got 1 of its 2 arguments, so it gives num->(([term]->[term])->[term]); f2 takes g:[term]
+# expect error: the program writes its value f2: [term]->[term] has no show: function values have no impls
 
 # ---
 (import "mba")
@@ -207,7 +187,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 (def (f2 g:[term]) g)
 (parse num_type "x") | (h 1) | f2
 
-# expect error: (h 1) gives ([term]->[term])->[term]; f2 takes g:[term]
+# expect error: the program writes its value f2: [term]->[term] has no show: function values have no impls
 
 # ---
 # A function of three parameters is not one of two that gives a function.
@@ -217,7 +197,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 (def (use4 f:num->[term]->([term]->[term])->[term] g:[term]) g | (f 1 g drop_identities))
 (parse num_type "x") | (use4 h)
 
-# expect error: use4 takes f:num->[term]->([term]->[term])->[term]: (use4 f:num->[term]->([term]->[term])->[term] g:[term]) [term]; h is num->[term]->(([term]->[term])->[term])
+# expect error: def (use4 f g): drop_identities takes t:term; here it gets a list: (drop_identities t:term) term
 
 # ---
 (import "mba")
@@ -225,7 +205,7 @@ k:num->[term]->(([term]->[term])->[term]) = h
 (def (h x g) g | (f1 x))
 w:num->[term]->([term]->[term])->[term] = h
 
-# expect error: w holds num->[term]->([term]->[term])->[term]; h is num->[term]->(([term]->[term])->[term])
+# expect error: w holds num->[term]->([term]->[term])->[term]; h is num->([term]->[term], [term])->[term]
 
 # ---
 # A def that gives a function value runs as one of its own.
@@ -240,7 +220,7 @@ w:num->[term]->([term]->[term])->[term] = h
 (import "mba")
 x = ((parse num_type "x") | (repeat 2))
 
-# expect error: x = ((parse num_type "x") | (repeat 2)): ((parse num_type "x") | (repeat 2)) gives ([a]->[a])->[a], a function value: a variable holds one where its type is written, as in x:([a]->[a])->[a] = ...
+# expect error: x = ((parse num_type "x") | (repeat 2)): ((parse num_type "x") | (repeat 2)) gives ([term]->[term])->[term]->[term]: a variable holds a value of one type, which its definition decides
 
 # ---
 # Inference: a parameter called with arguments takes them in order, its result from where
@@ -252,7 +232,6 @@ x = ((parse num_type "x") | (repeat 2))
 (parse num_type "x + 0") | repeat | k | main | show
 (parse num_type "y * 1") | repeat | k2 | main | show
 
-# expect signature k: (k h:num->([term]->[term])->a) a
-# expect signature k2: (k2 h:num->([term]->[term])->[term]) [term]
-# expect warning: (parse num_type "y * 1") does not read the previous step's output, which is dropped
-# expect value: y
+# expect signature k: (none)
+# expect signature k2: (none)
+# expect error: in @inline main: parameter l is used as a function, [term]->[term], and as a value

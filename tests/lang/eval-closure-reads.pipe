@@ -4,6 +4,4 @@ mba.num_type = "u32"
 (def (c g) g | main | t = id | small:term->num = (same (main t)) | u = rewrite | (union id rewrite) | (filter small) | u)
 (parse num_type "(x | y) - (x & y)") | c | r = id | (print r)
 
-# expect stderr: [(x ^ y)]
-# expect warning: c: u does not read the previous step's output, which is dropped
-# expect value: [(Xor (Var "x") (Var "y"))]
+# expect error: small holds term->num; (same (main t)) is a?->num

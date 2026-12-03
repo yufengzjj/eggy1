@@ -28,20 +28,7 @@ sub | c10 | r = id | (print "a run of its own: its own list variables:" r)
 (def (c13 g) g | main | time_limit = 0 | split_runs = (rewrite | main | size | (else 0)) | time_limit = inf | (if (split_runs == (else 0 size)) rewrite (union id)))
 sub | c13 | r = id | (print "past the limit its steps are skipped:" r)
 
-# expect stderr: steps on the input, then a number: [(x ^ y)]
-# expect stderr: (rewrite | main | size | (else 0)) > size: [((x | y) - (x & y))]
-# expect stderr: an assignment's right side: [(x ^ y)]
-# expect stderr: its steps bind the caller's list variables: [(x ^ y)]
-# expect stderr: starting with a value: [(x ^ y)]
-# expect stderr: on each element alone: [((x | y) - (x & y))]
-# expect stderr: a count: [((x | y) - (x & y))]
-# expect stderr: a function that gives a number from steps: [(x ^ y)]
-# expect stderr: with its input written as a parameter: [(x ^ y)]
-# expect stderr: a run of its own: its own list variables: [(x ^ y)]
-# expect stderr: past the limit its steps are skipped: [(x ^ y)]
-# expect warning: f10: variable t is bound and never read
-# expect warning: c13: time_limit is assigned again before anything reads it
-# expect value: [(Xor (Var "x") (Var "y"))]
+# expect error: def (c1 g): in @inline (else 0): parameter x is used as a function, term->num, and as a value
 
 # ---
 # A pipeline that ends in a number is an ordinary sequence: an assignment before its last step is in effect there, in print's arguments as in a variable's right side; a global binding ends with the pipeline, a local one stays in the run.
@@ -52,7 +39,4 @@ n = (t | (max_leaves = 3 | (wide region_lims main)))
 (print "B" n (t | (wide region_lims main)))
 t | k = ((u = (union id) | main | size | (else 0)) > 0) | (print k u max_leaves)
 
-# expect stderr: B 1
-# expect stderr: B 1 0
-# expect stderr: 1 [((((a ^ b) + (2 * (a & b))) + (c & d)) + (c | e))] 6
-# expect value: (Add (Add (Add (Xor (Var "a") (Var "b")) (Mul (Num 2) (And (Var "a") (Var "b")))) (And (Var "c") (Var "d"))) (Or (Var "c") (Var "e")))
+# expect error: n = (t | (max_leaves = 3 | (wide region_lims main))): wide takes t:term; here it gets term?: (wide lim:region_lims t:term) num

@@ -4,11 +4,11 @@
 //! at each call, and the generalization of a `def`'s inferred types. Elaboration records the
 //! uses of a parameter whose position fixes a type (`ParamUse`), which the check starts from.
 
-use super::ast::{Cell, Each, Feed, Hand, Parts, Split};
+use super::ast::{Cell, Feed, Parts};
 
 use super::elab::Elab;
-use super::junctions::{Ctor, outer, unwrapped};
-use super::shadow::{Kind, Next, Site};
+use super::junctions::unwrapped;
+use super::select::Pick;
 use super::types::{Sig, Ty};
 use std::borrow::Cow;
 
@@ -125,9 +125,38 @@ pub(crate) struct Own {
     pub(crate) result: Ty,
 }
 
-/// What a junction is: a value fed to a function's last parameter (`Last`: every row of the table), a
-/// result or an argument made the value a parameter takes (`Arg`: as it is or the list of
-/// it).
+/// What a site is, which says how a value goes there (`docs/core-design.md` 16): a step that
+/// lacks its last parameter or reads the value it is given (`Filled`, by a `@junction`), a last
+/// parameter written (`Written`), the last parameter of an `@inline` call, which its body put in
+/// place reads (`Inline`), a step that gives no value (`NoResult`, by a `@junction`, the value
+/// it was given passing on), a function written alone where a function is taken (`FnValue`, as
+/// it is), an argument, an operand or the value of a global variable (`Value`), what a step
+/// where a function is taken gives or a `def`'s body (`Result`); the last four and `Inline` by a
+/// `@convert` where the type is not the one taken.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Kind {
+    Filled,
+    Written,
+    Inline,
+    NoResult,
+    FnValue,
+    Value,
+    Result,
+}
+
+/// What the next site checked is, as `Infer::site` says it: its kind, what it is named in
+/// errors, and the variables of the signature of the function called there.
+pub(crate) struct Next<'a> {
+    kind: Kind,
+    what: What<'a>,
+    generic: std::ops::Range<u32>,
+    /// The function value the step is where no junction fills it, where that is not the
+    /// function of its parameter to its result.
+    lacking: Option<Ty>,
+}
+
+/// Which way a junction's step is read: a value fed to a function's last parameter (`Last`), a
+/// result or an argument made the value a parameter takes (`Arg`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rule {
     Last,
@@ -144,9 +173,9 @@ pub(crate) enum At {
     Nowhere,
 }
 
-/// Why a junction is an error: no row of its rule holds, the value is a declared sum with a
-/// default (`X?`) where its place takes what it holds and is no junction, or the row that holds
-/// gives a feed its place does not take.
+/// Why a junction is an error: none fits, the value is a declared sum with a default (`X?`)
+/// where its place takes what it holds, or the one that fits gives a feed its place does not
+/// take.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fault {
     NoRule,
@@ -207,10 +236,10 @@ impl TupleUse<'_> {
     }
 }
 
-/// A junction waiting for a variable its rule depends on: the value `g` fed to `p`, the
-/// function giving `r`, and `gives`, the variable the step's type was given meanwhile.
+/// A junction waiting for a variable its choice depends on: the value `g` fed to a step taking
+/// `p` and giving `r`, and `gives`, the variable the step's type was given meanwhile.
 struct Junction<'a> {
-    rule: Rule,
+    kind: Kind,
     g: Ty,
     p: Ty,
     r: Ty,
@@ -218,15 +247,16 @@ struct Junction<'a> {
     at: At,
     allow: Allow,
     reads: Option<Ty>,
-    /// The variables it waits on (`Infer::unknowns`).
-    on: [u32; 2],
+    /// The variables it waits on: it is tried again once one of them is bound.
+    on: Vec<u32>,
     why: Why<'a>,
+    what: What<'a>,
+    generic: std::ops::Range<u32>,
+    lacking: Option<Ty>,
     /// The `@inline` calls whose bodies put in place it is in (`Infer::expanding`).
     inside: Vec<String>,
     /// The innermost of them, by `Infer::expansions`, 0 for none.
     from: usize,
-    /// Its place in `Infer::sites`.
-    site: Option<usize>,
 }
 
 /// A reading the check picks once a type it depends on is known (`ast::Choice`, or whether a
@@ -253,7 +283,12 @@ type Run<'a> = Box<dyn FnOnce(&mut Infer<'a>, usize) -> Result<(), String> + 'a>
 enum Outcome {
     Wait,
     Fail,
-    Fed(Feed, Ty),
+    /// The feed, what the step gives, what the junction fills its step with, and the
+    /// junction chosen.
+    Fed(Feed, Ty, Ty, Option<std::sync::Arc<super::defs::Def>>),
+    /// No junction fits: the step is a function value of this type.
+    NoFlow(Ty),
+    Error(String),
 }
 
 /// The types of one check: the variables of the inference, the junctions that wait, the
@@ -305,9 +340,13 @@ pub(crate) struct Infer<'a> {
     pub(crate) infix: Option<(String, String)>,
     /// The operands of that call.
     pub(crate) infix_args: Option<&'a [super::ast::Pipe]>,
-    /// The junctions decided, for `shadow`, and what the next one is there.
-    pub(crate) sites: Vec<Site>,
-    next_site: Option<Next>,
+    /// What the next junction decided is (`site`).
+    next: Option<Next<'a>>,
+    /// The expressions under check, innermost last: the variable of the value each is given,
+    /// and the sites of the calls in it that read that value (`docs/core-design.md` 16-T).
+    exprs: Vec<(u32, Vec<Junction<'a>>)>,
+    /// The next step checked is a function written alone where a function is taken.
+    bare: bool,
 }
 
 impl<'a> Infer<'a> {
@@ -318,7 +357,8 @@ impl<'a> Infer<'a> {
             locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(),
             rebinds: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
             expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0,
-            wanted: Vec::new(), infix: None, infix_args: None, sites: Vec::new(), next_site: None,
+            wanted: Vec::new(), infix: None, infix_args: None, next: None, exprs: Vec::new(),
+            bare: false,
         }
     }
 
@@ -436,282 +476,363 @@ impl<'a> Infer<'a> {
         self.attempt(|cx| cx.unify(a, b))
     }
 
-    /// Whether a value of type `g` goes where `p` is taken as it is or as its pure: the same
-    /// type, or `S` where a declared sum of `S` (`S?`) is taken.
+    /// Whether a value of type `g` goes where `p` is taken: the same type, or one a `@convert`
+    /// makes it.
     pub(crate) fn fits(&mut self, g: &Ty, p: &Ty) -> bool {
-        let at = self.snapshot();
-        let fits = self.fit(g, p).is_some();
-        if !fits {
-            self.rollback(at);
+        if self.same_type(g, p) {
+            return true;
         }
-        fits
-    }
-
-    /// The row of `rule` a value of type `g` fed to `p`, a function giving `r`, is decided by,
-    /// and what the step then gives (`docs/lang/evaluation.md` 3): a type variable `p` takes the
-    /// value as it is; otherwise the outer constructors of the two with a junction declaration
-    /// (`junctions::outer`) decide, and the junction waits while one it needs of the value is
-    /// unknown. `p` and `r` are the types the function is declared with, not resolved: a
-    /// variable of them stays one.
-    fn decide(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
-        let gt = self.resolve(g);
-        if let Ty::Var(_) = p {
-            return match self.attempt(|cx| cx.unify(g, p)) {
-                true => Outcome::Fed(Feed::Whole, r.clone()),
-                false => Outcome::Fail,
-            };
-        }
-        let last = rule == Rule::Last;
-        match (&gt, outer(&gt), outer(p)) {
-            (Ty::Var(_), ..) => Outcome::Wait,
-            (_, Some((m, _)), Some((n, _))) if m == n => self.whole(g, p, r),
-            (_, Some((m, e)), Some((n, x))) if m.converts(n) => {
-                let e = self.top(e).clone();
-                match outer(&e) {
-                    _ if !last => self.with(Feed::SumToSeq, &e, x, r.clone()),
-                    _ if matches!(e, Ty::Var(_)) => Outcome::Wait,
-                    Some((k, _)) if k == n => self.bind_of(m, &e, p, r),
-                    _ => self.with(Feed::SumToSeq, &e, x, r.clone()),
-                }
-            }
-            (_, Some((m, _)), Some((n, x))) if matches!(x, Ty::Var(_)) || outer(x).is_some_and(|(k, _)| k == m) => self.pure(n, g, x, r),
-            (_, Some(_), _) if !last => Outcome::Fail,
-            (_, Some((m, e)), n) => {
-                let e = self.top(e).clone();
-                match n.is_some() && matches!(e, Ty::Var(_)) {
-                    true => Outcome::Wait,
-                    false => self.bind_of(m, &e, p, r),
-                }
-            }
-            (_, None, Some((n, x))) => self.pure(n, g, x, r),
-            (_, None, None) => self.whole(g, p, r),
+        let roles = super::select::roles();
+        match super::select::convert(&roles, &self.zonk(g), &self.zonk(p)) {
+            Pick::One(c) => self.attempt(|cx| cx.converted(&c, g, p)),
+            _ => false,
         }
     }
 
-    /// The bind of `m` on a value holding `e` fed to `p`, by the outer constructor of `r`: the
-    /// result one of `m` itself, a constructor `m` converts to (the value converted first), one
-    /// that converts to `m` (each result converted), else each result made the pure of `m`.
-    fn bind_of(&mut self, m: Ctor, e: &Ty, p: &Ty, r: &Ty) -> Outcome {
-        let (split, each, t) = match outer(r) {
-            Some((k, _)) if k == m => (split(m), Each::Kept, r.clone()),
-            Some((k, _)) if m.converts(k) => (Split::SumToSeq, Each::Kept, r.clone()),
-            Some((k, s)) if k.converts(m) => (split(m), Each::Conv, m.make(s.clone())),
-            _ => (split(m), Each::Pure, m.make(r.clone())),
-        };
-        self.with(Feed::with(Parts { split, each, hand: Hand::AsIs, pure: false }), e, p, t)
+    /// Makes `g` the type the `@convert` `c` takes and `p` the one it gives.
+    fn converted(&mut self, c: &super::defs::Def, g: &Ty, p: &Ty) -> bool {
+        let Some(r) = &c.role else { return false };
+        let inst = self.instance(&r.sig);
+        let (from, to) = (inst.last().map(Cow::into_owned), inst.result().into_owned());
+        from.is_some_and(|f| self.unify(&f, g)) && self.unify(&to, p)
     }
 
-    /// The pure of `n`: the value `g` made one of `n` where it fits `x`, what `n` holds.
-    fn pure(&mut self, n: Ctor, g: &Ty, x: &Ty, r: &Ty) -> Outcome {
-        match n {
-            Ctor::Seq => self.with(Feed::ToSeq, g, x, r.clone()),
-            Ctor::Sum(_) => match self.attempt(|cx| cx.unify(g, x)) {
-                true => Outcome::Fed(Feed::WholePure, r.clone()),
+    /// The way a value of type `s.g` goes to the site `s` (`Kind`), and what the step then
+    /// gives. Where that depends on a variable not bound yet it waits, unless `forced`: at the
+    /// end of a check, where an unknown type of the value is taken as the one the step takes,
+    /// and an unknown type the step takes that is not its function's own as the value's
+    /// (`docs/core-design.md` 16-J).
+    fn decide(&mut self, s: &Site<'a>, forced: bool) -> Outcome {
+        match s.kind {
+            Kind::FnValue => match self.same_type(&s.g, &s.p) {
+                true => Outcome::Fed(Feed::Whole, s.r.clone(), s.p.clone(), None),
                 false => Outcome::Fail,
             },
-        }
-    }
-
-    /// The value taken as it is.
-    fn whole(&mut self, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
-        self.with(Feed::Whole, g, p, r.clone())
-    }
-
-    /// The feed `f` giving `t`, where the value `g` it hands on fits `p`, as it is or as the
-    /// pure of a declared sum (`Feed::pure`).
-    fn with(&mut self, f: Feed, g: &Ty, p: &Ty, t: Ty) -> Outcome {
-        let at = self.snapshot();
-        match self.fit(g, p) {
-            Some(false) => Outcome::Fed(f, t),
-            Some(true) => Outcome::Fed(f.pure(), t),
-            None => {
-                self.rollback(at);
-                Outcome::Fail
+            Kind::Value | Kind::Written | Kind::Inline | Kind::Result => {
+                self.convert_only(s, forced)
+            }
+            Kind::Filled => self.choose_junction(s, forced, true),
+            Kind::NoResult => {
+                let s = Site { r: self.fresh(), ..s.clone() };
+                self.choose_junction(&s, forced, true)
             }
         }
     }
 
-    /// Makes `g` the type `p` takes: the same type (false), or `S` where a declared sum of `S`
-    /// is taken, which the value's pure is (true); `None` where neither holds, some variables
-    /// maybe bound. A value of a declared sum is taken as it is.
-    fn fit(&mut self, g: &Ty, p: &Ty) -> Option<bool> {
-        match (self.resolve(g), self.resolve(p)) {
-            (Ty::Var(_), _) => self.unify(g, p).then_some(false),
-            (g, _) if unwrapped(&g).is_some() => self.unify(&g, p).then_some(false),
-            (_, ref p) if let Some(e) = unwrapped(p) => self.unify(g, e).then_some(true),
-            _ => self.unify(g, p).then_some(false),
+    /// The value as it is, or made the type taken by a `@convert`.
+    fn convert_only(&mut self, s: &Site<'a>, forced: bool) -> Outcome {
+        if !forced && !matches!(s.p, Ty::Var(_)) && matches!(self.resolve(&s.g), Ty::Var(_)) {
+            return Outcome::Wait;
+        }
+        if self.same_type(&s.g, &s.p) {
+            return Outcome::Fed(Feed::Whole, s.r.clone(), s.p.clone(), None);
+        }
+        let roles = super::select::roles();
+        let open = !forced && self.unbound_in(&[&s.g, &s.p]);
+        match super::select::convert(&roles, &self.zonk(&s.g), &self.zonk(&s.p)) {
+            Pick::One(c) => {
+                let Some(f) = super::select::feed(None, Some(&c)) else {
+                    return Outcome::Error(unrun(&c));
+                };
+                match self.attempt(|cx| cx.converted(&c, &s.g, &s.p)) {
+                    true => Outcome::Fed(f, s.r.clone(), s.g.clone(), None),
+                    false => Outcome::Fail,
+                }
+            }
+            Pick::Zero if open => Outcome::Wait,
+            Pick::Zero => Outcome::Fail,
+            Pick::Many(_) if open => Outcome::Wait,
+            Pick::Many(ns) => {
+                let (g, p) = (self.zonk(&s.g), self.zonk(&s.p));
+                Outcome::Error(format!("@convert {} all make {g} {p}: keep one", ns.join(", ")))
+            }
         }
     }
 
-    /// The unknown type a waiting junction of `g` fed to `p` by `rule` needs, and the one its
-    /// function takes there, which it is made: the value the parameter, what a value holds
-    /// given to a constructor it converts to what that one holds, else the parameter.
-    fn assumed(&self, g: &Ty, p: &Ty) -> (Ty, Ty) {
-        let gt = self.top(g);
-        let (a, b) = match (outer(gt), outer(p)) {
-            (Some((m, e)), Some((n, x))) if m.converts(n) => (e, x),
-            (Some((_, e)), _) => (e, p),
-            _ => (gt, p),
+    /// The `@junction` the value takes to the step (`select::junction`); none: the step is the
+    /// function value of the call, which no value fills.
+    fn choose_junction(&mut self, s: &Site<'a>, forced: bool, again: bool) -> Outcome {
+        if self.own_unknown(&s.p, &s.generic) {
+            self.unify(&s.p, &s.g);
+        } else if let Ty::Var(_) = self.resolve(&s.g) {
+            if !forced {
+                return Outcome::Wait;
+            }
+            self.unify(&s.g, &s.p);
+        }
+        let roles = super::select::roles();
+        let (g, p, r) = (self.zonk(&s.g), self.zonk(&s.p), self.zonk(&s.r));
+        let open = !forced && (g.has_vars() || p.has_vars());
+        match super::select::junction(&roles, &g, &p, &r) {
+            Pick::One(c) => {
+                let Some(f) = super::select::feed(Some(&c.junction), c.convert.as_deref()) else {
+                    return Outcome::Error(unrun(&c.junction));
+                };
+                let at = self.snapshot();
+                match self.joined(&c, s) {
+                    Some((t, fills)) => Outcome::Fed(f, t, fills, Some(c.junction.clone())),
+                    None => {
+                        self.rollback(at);
+                        Outcome::Fail
+                    }
+                }
+            }
+            Pick::Many(_) if open => Outcome::Wait,
+            Pick::Many(_) if again && self.own_unknown(&s.p, &s.generic) => {
+                self.unify(&s.p, &s.g);
+                self.choose_junction(s, forced, false)
+            }
+            Pick::Many(ns) => {
+                let names = ns.join(" and @junction ");
+                let what = (s.what)();
+                let e = format!("{what} gets {g} by @junction {names} alike");
+                let e = format!("{e}: write the type it takes");
+                Outcome::Error(e)
+            }
+            Pick::Zero if open => Outcome::Wait,
+            Pick::Zero if self.unfilled_name(&s.g).is_some() => Outcome::Fail,
+            Pick::Zero => {
+                let t = s.lacking.clone().unwrap_or_else(|| Ty::func(s.p.clone(), s.r.clone()));
+                Outcome::NoFlow(t)
+            }
+        }
+    }
+
+    /// Whether `p` is a variable not bound yet that is no variable of the signature called
+    /// (`generic`): a type the check gives from elsewhere.
+    fn own_unknown(&self, p: &Ty, generic: &std::ops::Range<u32>) -> bool {
+        matches!(self.resolve(p), Ty::Var(k) if !generic.contains(&k))
+    }
+
+    /// Whether any of `ts` holds a variable not bound yet.
+    fn unbound_in(&self, ts: &[&Ty]) -> bool {
+        ts.iter().any(|t| self.zonk(t).has_vars())
+    }
+
+    /// The junction `c` made at the site `s`: the value its pattern's, the step's parameter
+    /// what it fills (through its `@convert`), its result the step's; what it gives and what it
+    /// fills the step with.
+    fn joined(&mut self, c: &super::select::Chosen, s: &Site<'a>) -> Option<(Ty, Ty)> {
+        let r = c.junction.role.as_ref()?;
+        let inst = self.instance(&r.sig);
+        let flow = inst.last()?.into_owned();
+        let (takes, gives) = match inst.ty(&r.sig.params.first()?.ty).into_owned() {
+            Ty::Fn(a, b) => ((*a).clone(), (*b).clone()),
+            _ => return None,
         };
-        (self.top(a).clone(), b.clone())
-    }
-
-    /// The feed a junction still waiting after `assumed` takes: as it is, the value converted,
-    /// or the bind of its constructor.
-    fn default(&mut self, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
-        let gt = self.resolve(g);
-        match (outer(&gt), outer(p)) {
-            (Some((m, e)), Some((n, x))) if m.converts(n) => self.with(Feed::SumToSeq, &e.clone(), x, r.clone()),
-            (Some((m, e)), _) => self.bind_of(m, &e.clone(), p, r),
-            _ => self.whole(g, p, r),
+        let out = inst.result().into_owned();
+        if !self.unify(&flow, &s.g) {
+            return None;
         }
+        let filled = match &c.convert {
+            None => self.unify(&takes, &s.p),
+            Some(k) => self.converted(k, &takes, &s.p),
+        };
+        (filled && self.unify(&gives, &s.r)).then_some((out, takes))
     }
 
-    /// `decide`, an unknown type it needs made the one the function takes (`assumed`).
-    fn decide_now(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Outcome {
-        match self.decide(rule, g, p, r) {
-            Outcome::Wait => match self.assumed(g, p) {
-                (a, b) if !self.unify(&a, &b) => Outcome::Fail,
-                _ => match self.decide(rule, g, p, r) {
-                    Outcome::Wait => self.default(g, p, r),
-                    o => o,
-                },
-            },
-            o => o,
-        }
-    }
-
-    /// The junction of a value of type `g` fed to `p`, the function giving `r`, decided by
-    /// `rule` now or, while that depends on a variable, later (`settle`, `finish`): what the
-    /// step gives. The feed is written at `at`; one `allow` does not hold, or no row, is the
-    /// error `why` gives. `reads`, where given, is made the type the call's arguments read:
-    /// the value the call is made on, before row 4 or 5 makes it the list of it.
+    /// The junction of a value of type `g` fed to `p`, the function giving `r`, decided now or,
+    /// while that depends on a variable, later (`settle`, `finish`), by the kind of the site
+    /// `site` said last: what the step gives. The feed is written at `at`; one `allow` does not
+    /// hold, or none, is the error `why` gives. `reads`, where given, is made the type the
+    /// call's arguments read: what the junction fills the step with, before a `@convert`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn junction(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty, at: At, allow: Allow, reads: Option<&Ty>, why: impl Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String> + 'a) -> Result<Ty, String> {
         if (!self.waiting.is_empty() || !self.rebinds.is_empty()) && self.trail.len() != self.settled {
             self.settle()?;
         }
-        let site = self.open_site(rule, g, p, r);
-        match self.decide(rule, g, p, r) {
+        let kind = if rule == Rule::Last { Kind::Filled } else { Kind::Value };
+        let named = || std::rc::Rc::new(String::new) as What<'a>;
+        let next = self.next.take();
+        let next =
+            next.unwrap_or_else(|| Next { kind, what: named(), generic: 0..0, lacking: None });
+        let kind = if std::mem::take(&mut self.bare) { Kind::FnValue } else { next.kind };
+        let j = Junction {
+            kind, g: g.clone(), p: p.clone(), r: r.clone(), gives: Ty::Nothing, at, allow,
+            reads: reads.cloned(), on: Vec::new(), why: Box::new(why), what: next.what,
+            generic: next.generic, lacking: next.lacking, inside: self.expanding.clone(),
+            from: self.expanding_at.last().copied().unwrap_or(0),
+        };
+        if matches!(j.kind, Kind::Filled | Kind::Inline)
+            && let Some((v, _)) = self.exprs.last()
+            && matches!(self.resolve(&j.g), Ty::Var(k) if k == *v)
+        {
+            let r = j.r.clone();
+            self.exprs.last_mut().expect("an expression").1.push(j);
+            return Ok(r);
+        }
+        match self.outcome(&j, false) {
             Outcome::Wait => {
                 let gives = self.fresh();
-                let on = self.unknowns(g);
-                let from = self.expanding_at.last().copied().unwrap_or(0);
-                self.waiting.push(Junction {
-                    rule, g: g.clone(), p: p.clone(), r: r.clone(), gives: gives.clone(), at,
-                    allow, reads: reads.cloned(), on, why: Box::new(why),
-                    inside: self.expanding.clone(), from, site,
-                });
+                let on = self.unknowns(&j.g, &j.p);
+                self.waiting.push(Junction { gives: gives.clone(), on, ..j });
                 Ok(gives)
             }
-            Outcome::Fail => match {
-                let f = self.fault(rule, g, p);
-                why(self, f, g, p)
-            } {
-                Some(e) => Err(e),
-                None => Ok(r.clone()),
-            },
-            Outcome::Fed(f, t) => {
-                self.fed(f, at, allow, g, p, reads, &why)?;
-                self.close_site(site, f);
-                Ok(t)
-            }
+            o => self.taken(&j, o).map(|t| t.unwrap_or_else(|| j.r.clone())),
         }
     }
 
-    /// Says what the next junction decided is under §16 (`shadow`), named `what`; `inst`, the
-    /// signature of the function called there, whose variables the step may choose.
-    pub(crate) fn site(&mut self, kind: Kind, inst: Option<&Inst>, what: impl FnOnce() -> String) {
-        if super::shadow::active() {
-            let generic = inst.map_or(0..0, Inst::vars);
-            self.next_site = Some(Next { kind, what: what(), step: None, generic });
-        }
-    }
-
-    /// `site`, for a step that lacks the parameters `params` and gives `result`.
-    pub(crate) fn site_lacking(
-        &mut self, what: impl FnOnce() -> String, inst: Option<&Inst>, params: &[Ty], result: &Ty,
-    ) {
-        if super::shadow::active() {
-            let step = Some((params.to_vec(), result.clone()));
-            let generic = inst.map_or(0..0, Inst::vars);
-            self.next_site = Some(Next { kind: Kind::Filled, what: what(), step, generic });
-        }
-    }
-
-    fn open_site(&mut self, rule: Rule, g: &Ty, p: &Ty, r: &Ty) -> Option<usize> {
-        let next = self.next_site.take();
-        if !super::shadow::active() {
-            return None;
-        }
-        let kind = if rule == Rule::Last { Kind::Filled } else { Kind::Value };
-        let next = next.unwrap_or(Next { kind, what: String::new(), step: None, generic: 0..0 });
-        let (params, result) = match &next.step {
-            Some((ps, r)) => (ps.iter().map(|t| self.zonk(t)).collect(), self.zonk(r)),
-            None => (vec![self.zonk(p)], self.zonk(r)),
+    fn outcome(&mut self, j: &Junction<'a>, forced: bool) -> Outcome {
+        let s = Site {
+            kind: j.kind, g: j.g.clone(), p: j.p.clone(), r: j.r.clone(),
+            generic: j.generic.clone(), what: j.what.clone(), lacking: j.lacking.clone(),
         };
-        self.sites.push(Site {
-            kind: next.kind, what: next.what, g: g.clone(), params, result, feed: None,
-            inside: self.expanding.clone(), parts: Vec::new(), generic: next.generic,
-        });
-        Some(self.sites.len() - 1)
+        self.decide(&s, forced)
     }
 
-    fn close_site(&mut self, site: Option<usize>, f: Feed) {
-        if let Some(i) = site {
-            self.sites[i].feed = Some(f);
-        }
-    }
-
-    /// Where the sites the steps checked next record start.
-    pub(crate) fn sites_mark(&self) -> usize {
-        self.sites.len()
-    }
-
-    /// The sites since `mark` of calls that read `previous`, the value an expression giving
-    /// `result` is given, made one site of the expression (`docs/core-design.md` 16-P).
-    pub(crate) fn expression_site(
-        &mut self, mark: usize, previous: &Ty, result: &Ty, what: impl FnOnce() -> String,
-    ) {
-        if !super::shadow::active() {
-            return;
-        }
-        let reads = |s: &Site| s.kind == Kind::Filled && s.g == *previous && s.params.len() == 1;
-        let parts: Vec<usize> =
-            (mark..self.sites.len()).filter(|i| reads(&self.sites[*i])).collect();
-        let Some(first) = parts.first() else { return };
-        let params = self.sites[*first].params.clone();
-        let generic = self.sites[*first].generic.clone();
-        for i in &parts {
-            self.sites[*i].kind = Kind::Merged;
-        }
-        let result = self.zonk(result);
-        self.sites.push(Site {
-            kind: Kind::Filled, what: what(), g: previous.clone(), params, result, feed: None,
-            inside: self.expanding.clone(), parts, generic,
-        });
-    }
-
-    /// The sites since `mark`, of a function written alone where a function is taken, made
-    /// sites of its function value.
-    pub(crate) fn fn_value_sites(&mut self, mark: usize) {
-        for s in &mut self.sites[mark..] {
-            if s.kind == Kind::Filled {
-                s.kind = Kind::FnValue;
+    /// What the junction `j` decided as `o` gives, written where it is; `None` where it
+    /// failed with no error.
+    fn taken(&mut self, j: &Junction<'a>, o: Outcome) -> Result<Option<Ty>, String> {
+        let fail = |cx: &mut Infer<'a>| {
+            let f = cx.fault(j.kind, &j.g, &j.p);
+            match (j.why)(cx, f, &j.g, &j.p) {
+                Some(e) => Err(e),
+                None => Ok(None),
+            }
+        };
+        match o {
+            Outcome::Wait => unreachable!("a junction decided"),
+            Outcome::Fail => fail(self),
+            Outcome::Error(e) => Err(e),
+            Outcome::NoFlow(t) => match j.at {
+                At::Feed(c) if j.kind == Kind::Filled => {
+                    c.set_feed(Feed::NoFlow);
+                    Ok(Some(t))
+                }
+                _ => fail(self),
+            },
+            Outcome::Fed(f, t, fills, chosen) => {
+                self.fed(f, j.at, j.allow, &j.g, &j.p, j.reads.as_ref(), &fills, &*j.why)?;
+                if let (At::Feed(c), Some(d)) = (j.at, chosen) {
+                    c.set_junction(d);
+                }
+                Ok(Some(t))
             }
         }
     }
 
-    /// Compares the sites of this check with the choice of §16, `context` naming it.
-    pub(crate) fn compare_sites(&self, context: impl FnOnce() -> String) {
-        if super::shadow::active() {
-            super::shadow::compare(&self.sites, &|t| self.zonk(t), &context());
+    /// Starts the check of an expression: the variable of the value it is given, which the
+    /// calls in it that read it take as they are checked (`end_expression`).
+    pub(crate) fn start_expression(&mut self) -> Ty {
+        let v = self.fresh();
+        let Ty::Var(k) = v else { unreachable!("a fresh variable") };
+        self.exprs.push((k, Vec::new()));
+        v
+    }
+
+    /// Ends the check of the expression `start_expression` started last, which gives `t` and
+    /// is given a value of type `previous`: the type it takes is the one every call in it that
+    /// reads that value takes as it is or through one `@convert`, which each is then fed; and
+    /// the expression is a step taking it, fed by a junction at `at` (`why` its error). One
+    /// with no such call reads no value.
+    pub(crate) fn end_expression(
+        &mut self, previous: &Ty, t: Result<Ty, String>, at: At, what: impl FnOnce() -> String,
+        why: impl Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String> + 'a,
+    ) -> Result<Ty, String> {
+        let (k, reads) = self.exprs.pop().expect("an expression started");
+        let t = t?;
+        let p = Ty::Var(k);
+        if reads.is_empty() {
+            self.unify(&p, previous);
+            return Ok(t);
         }
+        let shown = what();
+        self.takes_one(&p, &reads, &shown)?;
+        for j in &reads {
+            let s = Site {
+                kind: Kind::Value, g: p.clone(), p: j.p.clone(), r: j.r.clone(), generic: 0..0,
+                what: j.what.clone(), lacking: None,
+            };
+            let o = self.convert_only(&s, true);
+            self.taken(j, o).map_err(|e| within(&j.inside, &self.expanding, e))?;
+        }
+        self.site(Kind::Filled, None, move || shown.clone());
+        self.junction(Rule::Last, previous, &p, &t, at, Parts::any, None, why)
+    }
+
+    /// Makes `p` the one type the calls `reads` of the expression `shown` take as it is or
+    /// through one `@convert` each.
+    fn takes_one(&mut self, p: &Ty, reads: &[Junction<'a>], shown: &str) -> Result<(), String> {
+        let at = self.snapshot();
+        if reads.iter().all(|j| self.unify(p, &j.p)) {
+            return Ok(());
+        }
+        self.rollback(at);
+        let roles = super::select::roles();
+        let mut tried: Vec<Ty> = reads.iter().map(|j| self.zonk(&j.p)).collect();
+        let converts = |d: &&std::sync::Arc<super::defs::Def>| {
+            d.role.as_ref().is_some_and(|r| r.role == super::defs::Role::Convert)
+        };
+        for c in roles.iter().filter(converts) {
+            let Some(r) = &c.role else { continue };
+            for j in reads {
+                let at = self.snapshot();
+                let inst = self.instance(&r.sig);
+                let (from, to) = (inst.last().map(Cow::into_owned), inst.result().into_owned());
+                if let Some(from) = from.filter(|_| self.unify(&to, &j.p)) {
+                    tried.push(self.zonk(&from));
+                }
+                self.rollback(at);
+            }
+        }
+        let mut found: Vec<Ty> = Vec::new();
+        for c in tried {
+            let at = self.snapshot();
+            if self.unify(p, &c) && reads.iter().all(|j| self.fits(p, &j.p)) {
+                let t = self.zonk(p);
+                if !found.contains(&t) {
+                    found.push(t);
+                }
+            }
+            self.rollback(at);
+        }
+        let wants = reads.iter().map(|j| format!("{} takes {}", (j.what)(), self.zonk(&j.p)));
+        let wants = wants.collect::<Vec<_>>().join(", ");
+        match &found[..] {
+            [t] => {
+                self.unify(p, t);
+                Ok(())
+            }
+            [] => {
+                let e = "no one type goes to all of them as it is or by one @convert";
+                Err(format!("in {shown}: {wants}; {e}"))
+            }
+            ts => {
+                let ts = ts.iter().map(Ty::to_string).collect::<Vec<_>>().join(", ");
+                Err(format!("in {shown}: {wants}; {ts} all go to them: write the type"))
+            }
+        }
+    }
+
+    /// Says what the next junction decided is (`Kind`), named `what`; `inst`, the signature of
+    /// the function called there, whose variables the step may choose.
+    pub(crate) fn site(&mut self, kind: Kind, inst: Option<&Inst>, what: impl Fn() -> String + 'a) {
+        let generic = inst.map_or(0..0, Inst::vars);
+        self.next = Some(Next { kind, what: std::rc::Rc::new(what), generic, lacking: None });
+    }
+
+    /// Says that the next site's step, where no junction fills it, is the function value `t`.
+    pub(crate) fn lacking(&mut self, t: Ty) {
+        if let Some(n) = self.next.as_mut() {
+            n.lacking = Some(t);
+        }
+    }
+
+    /// Says that the next step checked is a function written alone where a function is taken:
+    /// its function value, taken as it is.
+    pub(crate) fn bare_next(&mut self) {
+        self.bare = true;
+    }
+
+    /// Ends what `bare_next` said, where the step met no site.
+    pub(crate) fn bare_done(&mut self) {
+        self.bare = false;
     }
 
     /// A variable of the function value `t` of the call of `name` there is no previous step's
     /// output to fill.
     pub(crate) fn unfilled(&mut self, name: &str, t: &Ty) -> Ty {
+        self.bare = false;
         let v = self.fresh();
         self.unify(&v, t);
         if let Ty::Var(k) = v {
@@ -720,30 +841,22 @@ impl<'a> Infer<'a> {
         v
     }
 
-    pub(crate) fn unfilled_count(&self) -> usize {
-        self.unfilled.len()
-    }
-
-    /// The name of the first function of the calls with nothing to fill them from the `k`th on.
-    pub(crate) fn unfilled_since(&self, k: usize) -> Option<&str> {
-        self.unfilled.get(k).map(|(_, n)| n.as_str())
-    }
-
     /// The name of the function whose call with nothing to fill it `g` stands for.
     pub(crate) fn unfilled_name(&self, g: &Ty) -> Option<&str> {
         let Ty::Var(k) = g else { return None };
         self.unfilled.iter().find(|(j, _)| j == k).map(|(_, n)| n.as_str())
     }
 
-    /// Why a junction of `g` to `p` by `rule` holds no row: `g` is a declared sum with a
-    /// default off a junction where what it holds fits, or else none.
-    fn fault(&mut self, rule: Rule, g: &Ty, p: &Ty) -> Fault {
+    /// Why a junction of `g` to `p` at a site of kind `kind` fails: `g` is a declared sum with
+    /// a default where what it holds fits, or else none.
+    fn fault(&mut self, kind: Kind, g: &Ty, p: &Ty) -> Fault {
         if self.unfilled_name(g).is_some() {
             return Fault::NoPrevious;
         }
         let want = p.clone();
-        match (rule, self.resolve(g)) {
-            (Rule::Arg, ref g) if let Some((x, _)) = super::junctions::defaulted(g) => {
+        let arg = !matches!(kind, Kind::Filled | Kind::NoResult);
+        match self.resolve(g) {
+            ref g if arg && let Some((x, _)) = super::junctions::defaulted(g) => {
                 let at = self.snapshot();
                 let fits = self.unify(x, &want);
                 self.rollback(at);
@@ -754,9 +867,13 @@ impl<'a> Infer<'a> {
     }
 
     /// Writes the feed `f` a junction of `g` and `p` is decided with at `at`, and binds the
-    /// type its arguments read; an error where `allow` does not take it.
+    /// type its arguments read to `fills`, what it fills the step with; an error where `allow`
+    /// does not take it.
     #[allow(clippy::too_many_arguments)]
-    fn fed(&mut self, f: Feed, at: At, allow: Allow, g: &Ty, p: &Ty, reads: Option<&Ty>, why: &dyn Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String>) -> Result<(), String> {
+    fn fed(
+        &mut self, f: Feed, at: At, allow: Allow, g: &Ty, p: &Ty, reads: Option<&Ty>, fills: &Ty,
+        why: &dyn Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String>,
+    ) -> Result<(), String> {
         if !allow(f.parts())
             && let Some(e) = why(self, Fault::Feed(f), g, p)
         {
@@ -773,8 +890,7 @@ impl<'a> Infer<'a> {
             At::Nowhere => {}
         }
         if let Some(a) = reads {
-            let on = if f.lists() { g } else { p };
-            self.unify(a, on);
+            self.unify(a, fills);
         }
         Ok(())
     }
@@ -794,16 +910,11 @@ impl<'a> Infer<'a> {
         self.expanding_at.pop();
     }
 
-    /// Decides the junctions the body put in place numbered `k` waits on, the unknown types
-    /// made the ones their functions take there, as `finish` does: for its function value at
-    /// the start of a program, which goes nowhere a step can tell them.
+    /// Decides the junctions the body put in place numbered `k` waits on, as `finish` does: for
+    /// its function value at the start of a program, which goes nowhere a step can tell them.
     pub(crate) fn decide_expansion(&mut self, k: usize) -> Result<(), String> {
         let (js, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|j| j.from == k);
         self.waiting = rest;
-        for j in &js {
-            let (a, b) = self.assumed(&j.g, &j.p);
-            self.attempt(|cx| cx.unify(&a, &b));
-        }
         for j in &js {
             self.take(j, true)?;
         }
@@ -816,24 +927,12 @@ impl<'a> Infer<'a> {
     }
 
     fn take_in(&mut self, j: &Junction<'a>, forced: bool) -> Result<bool, String> {
-        let t = match self.decide(j.rule, &j.g, &j.p, &j.r) {
-            Outcome::Wait if forced => self.default(&j.g, &j.p, &j.r),
-            o => o,
-        };
-        let t = match t {
+        let t = match self.outcome(j, forced) {
             Outcome::Wait => return Ok(false),
-            Outcome::Fail => match {
-                let f = self.fault(j.rule, &j.g, &j.p);
-                (j.why)(self, f, &j.g, &j.p)
-            } {
-                Some(e) => return Err(e),
+            o => match self.taken(j, o)? {
+                Some(t) => t,
                 None => return Ok(true),
             },
-            Outcome::Fed(f, t) => {
-                self.fed(f, j.at, j.allow, &j.g, &j.p, j.reads.as_ref(), &*j.why)?;
-                self.close_site(j.site, f);
-                t
-            }
         };
         if !self.unify(&j.gives, &t)
             && let Some(e) = (j.why)(self, Fault::NoRule, &j.g, &j.p)
@@ -975,7 +1074,7 @@ impl<'a> Infer<'a> {
         self.rebind_known(false)?;
         let mut i = 0;
         while i < self.waiting.len() {
-            if self.waiting[i].on.iter().all(|&k| k == u32::MAX || self.vars[k as usize].is_none()) {
+            if self.waiting[i].on.iter().all(|&k| self.vars[k as usize].is_none()) {
                 i += 1;
                 continue;
             }
@@ -985,7 +1084,7 @@ impl<'a> Infer<'a> {
                     i = 0;
                 }
                 false => {
-                    j.on = self.unknowns(&j.g);
+                    j.on = self.unknowns(&j.g, &j.p);
                     self.waiting.insert(i, j);
                     i += 1;
                 }
@@ -995,22 +1094,20 @@ impl<'a> Infer<'a> {
         Ok(())
     }
 
-    /// The unknown variables a junction of the value `g` can wait on: its top and the top of
-    /// its value or element; it is tried again once one of them is bound.
-    fn unknowns(&self, g: &Ty) -> [u32; 2] {
-        let var = |t: &Ty| match t {
-            Ty::Var(k) => *k,
-            _ => u32::MAX,
-        };
-        let inside = outer(self.top(g)).map_or(u32::MAX, |(_, e)| var(self.top(e)));
-        [var(self.top(g)), inside]
+    /// The unknown variables a junction of the value `g` to a step taking `p` waits on; it is
+    /// tried again once one of them is bound.
+    fn unknowns(&self, g: &Ty, p: &Ty) -> Vec<u32> {
+        let mut on = Vec::new();
+        self.each_var(g, &mut |k| on.push(k));
+        self.each_var(p, &mut |k| on.push(k));
+        on
     }
 
-    /// Decides every junction left at the end of a check, in rounds: the unknown types no
-    /// waiting step gives are made the ones their functions take there (`assumed`), all of a
-    /// round before any of its junctions is decided, then the junctions they decide, and the
-    /// rest are decided by the types that gives. So the order junctions were made in does not
-    /// count; a type that cannot be both is an error asking for it to be written.
+    /// Decides every junction left at the end of a check, in rounds: the unknown types of the
+    /// values no waiting step gives are made the ones their steps take there, all of a round
+    /// before any of its junctions is decided, then the junctions they decide, and the rest are
+    /// decided by the types that gives. So the order junctions were made in does not count; a
+    /// type that cannot be both is an error asking for it to be written.
     pub(crate) fn finish(&mut self) -> Result<(), String> {
         self.choose().map_err(|(_, e)| e)?;
         loop {
@@ -1028,7 +1125,8 @@ impl<'a> Infer<'a> {
                     self.each_var(t, &mut |k| given.push((i, k)));
                 }
             }
-            let needs: Vec<(Ty, Ty)> = self.waiting.iter().map(|j| self.assumed(&j.g, &j.p)).collect();
+            let needs = self.waiting.iter().map(|j| (self.resolve(&j.g), j.p.clone()));
+            let needs: Vec<(Ty, Ty)> = needs.collect();
             let root = |i: usize, a: &Ty| !matches!(a, Ty::Var(k) if given.iter().any(|&(j, m)| j != i && m == *k));
             let all = !needs.iter().enumerate().any(|(i, (a, _))| root(i, a));
             let mut js = Vec::new();
@@ -1042,6 +1140,7 @@ impl<'a> Infer<'a> {
                     false => self.waiting.push(j),
                 }
             }
+            assumed.retain(|(a, _)| matches!(a, Ty::Var(_)));
             for (a, b) in &assumed {
                 if !self.attempt(|cx| cx.unify(a, b)) {
                     return Err(self.conflict(a, &js, &assumed).unwrap_or_else(|| self.open_type(a, &js, &assumed)));
@@ -1115,55 +1214,15 @@ impl<'a> Infer<'a> {
         format!("{what} goes where {}; the types written do not tell which it is: {write}", by.join(" and where "))
     }
 
-    /// Whether a function value of type `have` goes where `want` is taken: the values `want`
-    /// takes fed to it as a junction feeds them give what `want` gives, made the value it
-    /// takes as an argument is; a none is no value of a type without one, so `S?` goes where
-    /// `S?` or a list is taken, not `S`. A step read in that place records the junctions it
-    /// makes; a function value passed on runs as it is (`fn_runs_as`).
+    /// Whether a function value of type `have` goes where `want` is taken: as it is, no
+    /// junction or `@convert` between function types.
     pub(crate) fn fn_fits(&mut self, have: &Ty, want: &Ty) -> bool {
-        self.fn_fits_by(have, want, true)
+        self.same_type(have, want)
     }
 
-    /// `fn_fits` for a function value that runs as it is: no value it is fed or gives is made
-    /// the pure of a declared sum.
+    /// `fn_fits` for a function value that runs as it is.
     pub(crate) fn fn_runs_as(&mut self, have: &Ty, want: &Ty) -> bool {
-        self.fn_fits_by(have, want, false)
-    }
-
-    fn fn_fits_by(&mut self, have: &Ty, want: &Ty, pure: bool) -> bool {
-        let wraps = |f: Feed| !pure && f.parts().pure;
-        let mut fed = [Feed::Whole; 2];
-        let fits = self.attempt(|cx| match (cx.resolve(have), cx.resolve(want)) {
-            (Ty::Fn(p, r), Ty::Fn(w, v)) => match cx.decide_now(Rule::Last, &w, &p, &r) {
-                Outcome::Fed(f, _) if wraps(f) => false,
-                Outcome::Fed(_, t) if let Some((m, _)) = outer(&cx.resolve(&t)).filter(|(m, _)| matches!(m, Ctor::Sum(_))) && !matches!(cx.resolve(&v), Ty::Var(_)) && !outer(&cx.resolve(&v)).is_some_and(|(n, _)| n == m || m.converts(n)) => false,
-                Outcome::Fed(f, t) => match cx.decide_now(Rule::Arg, &t, &v, &v) {
-                    Outcome::Fed(e, _) if !wraps(e) => {
-                        fed = [f, e];
-                        true
-                    }
-                    _ => false,
-                },
-                _ => false,
-            },
-            (h, w) => cx.unify(&h, &w),
-        });
-        if let Some(f) = fed.into_iter().find(|f| *f != Feed::Whole).filter(|_| fits) {
-            self.fn_value_site(have, want, f);
-        }
-        fits
-    }
-
-    /// Records a function value of type `have` taken as `want` by the feed `f`, for `shadow`.
-    fn fn_value_site(&mut self, have: &Ty, want: &Ty, f: Feed) {
-        if super::shadow::active() {
-            let (have, want) = (self.zonk(have), self.zonk(want));
-            self.sites.push(Site {
-                kind: Kind::FnValue, what: format!("a function value {have}"), g: have,
-                params: vec![want.clone()], result: want, feed: Some(f),
-                inside: self.expanding.clone(), parts: Vec::new(), generic: 0..0,
-            });
-        }
+        self.same_type(have, want)
     }
 
     /// The signature `s` with fresh variables for its type variables; `s` itself without any.
@@ -1332,10 +1391,29 @@ pub(crate) fn within(inside: &[String], active: &[String], e: String) -> String 
     inside[k..].iter().rev().filter(|n| !n.is_empty()).fold(e, |e, n| format!("in @inline {n}: {e}"))
 }
 
-/// What a feed takes apart where it binds `m`.
-fn split(m: Ctor) -> Split {
-    match m {
-        Ctor::Seq => Split::Seq,
-        Ctor::Sum(_) => Split::Sum,
-    }
+/// What a site is named in errors, made where one needs it.
+type What<'a> = std::rc::Rc<dyn Fn() -> String + 'a>;
+
+/// The site a junction is decided at, as `Infer::junction` met it.
+#[derive(Clone)]
+struct Site<'a> {
+    kind: Kind,
+    g: Ty,
+    p: Ty,
+    r: Ty,
+    generic: std::ops::Range<u32>,
+    what: What<'a>,
+    lacking: Option<Ty>,
+}
+
+/// The error of the role definition `d`, chosen at a site, whose body is of no shape the run
+/// knows.
+fn unrun(d: &super::defs::Def) -> String {
+    let attr = d.role.as_ref().map_or("@junction", |r| r.role.attr());
+    format!(
+        "{attr} {} is chosen here, but the run runs only a body that is its step applied to the \
+         value, or a call of list.map, list.flat_map or list.filter_map on them, and a @convert \
+         body that is a call of opt.some or list.one",
+        d.shown()
+    )
 }

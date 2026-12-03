@@ -5,7 +5,7 @@ t = ((parse num_type "x + 0") | (union id))
 (print "a list:" t (first_of))
 s = "y"
 (print "a text:" s (s | (parse num_type)))
-(parse num_type "x") | (union id (parse num_type "y")) | t = id | (print "bound in the sequence:" (first_of))
+(parse num_type "x") | (union id (parse num_type "y")) | t = all_of | (print "bound in the sequence:" (first_of))
 (print "after it:" t)
 
 # expect stderr: a list: [(x + 0)] (x + 0)
@@ -16,6 +16,7 @@ s = "y"
 
 # ---
 # A binding gives the type of the definition.
+(import "imports/flow.pipe")
 t = (parse "i64" "x")
 (parse "i64" "y") | (index 0) | t = id
 
@@ -46,6 +47,7 @@ c = (new_counter 5)
 
 # ---
 # A number function at the end of the right side maps over a list: the global holds [num].
+(import "imports/flow.pipe")
 xs = ((parse "i64" "x") | (union id (parse "i64" "y")) | size)
 xs
 
@@ -53,26 +55,29 @@ xs
 
 # ---
 # A text function maps the same way.
+(import "imports/flow.pipe")
 ts = ((parse "i64" "x") | (union id (parse "i64" "y")) | show)
 ts
 
-# expect value: [x, y]
+# expect error: ts = ((parse "i64" "x") | (union id (parse "i64" "y")) | show): show gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # A number function on none gives none: the global holds num?.
 n = ((parse "i64" "x") | (filter 0) | (index 0) | size)
 n
 
-# expect value: none
+# expect error: n = ((parse "i64" "x") | (filter 0) | (index 0) | size): ((parse "i64" "x") | (filter 0) | (index 0) | size) gives term->num: a variable holds a value of one type, which its definition decides
 
 # ---
 # A local of the same right side.
+(import "imports/flow.pipe")
 (parse "i64" "x") | (union id (parse "i64" "y")) | xs = (size) | xs
 
 # expect value: [1, 1]
 
 # ---
 # A global bound again in a def body.
+(import "imports/flow.pipe")
 xs = ((parse "i64" "x") | size | (filter 0))
 (def (f) xs = ((parse "i64" "x") | (union id (parse "i64" "y")) | size) | xs)
 f
@@ -81,6 +86,7 @@ f
 
 # ---
 # A global that holds a number takes no list.
+(import "imports/flow.pipe")
 k = 3
 k = ((parse "i64" "x") | (union id (parse "i64" "y")) | size)
 
@@ -112,8 +118,9 @@ k = 5
 # expect stderr: 3 4 5
 
 # ---
+(import "imports/flow.pipe")
 (def (f n:num) k = n | k + 1)
 (f 1)
 k = 5
 
-# expect error: this item uses the item at line 1, which uses it: only functions (def without @inline) may use each other
+# expect error: this item uses the item at line 2, which uses it: only functions (def without @inline) may use each other

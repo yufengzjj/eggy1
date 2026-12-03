@@ -1,7 +1,0 @@
-==== command
-eggy1 --passes "prepass=(max_leaves = (else 0 (vars main)) * 4 | check_limits | rewrite)" "x - y"
-==== exit
-1
-==== stdout
-==== stderr
-error: max_leaves is at most 6

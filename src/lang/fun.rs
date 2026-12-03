@@ -224,6 +224,11 @@ impl<'f, 'a> NativeCall<'f, 'a> {
         self.builtin
     }
 
+    /// The `@junction` definition the check chose for the call, where it chose one.
+    pub fn junction(&self) -> Option<&'static Def> {
+        call_args(self.fun.body.pipe()).cell.junction()
+    }
+
     /// `f` on the values of the call's value arguments and its function arguments, one call
     /// deeper.
     #[inline]

@@ -118,7 +118,8 @@ pub(crate) fn library() -> Library {
 }
 
 fn value(source: &str) -> Result<String, String> {
-    let ran = run(&format!("(import \"table\")\n{source}"), &Options::default());
+    let flow = "(import \"tests/lang/imports/flow.pipe\")";
+    let ran = run(&format!("(import \"table\")\n{flow}\n{source}"), &Options::default());
     let v = ran.map_err(|e| e.to_string())?.value;
     Ok(v.map_or_else(|| "nothing".into(), |v| shown(&v)))
 }
@@ -192,7 +193,7 @@ fn inference_through_polymorphic_defs() {
     assert_eq!(value(&format!("{src}new_table | (twice 1 \"x\") | size_of")).unwrap(), "1");
     assert_eq!(value(&format!("{src}new_table | (twice \"k\" (1, 2)) | (get \"k\") | (else (0, 0))")).unwrap(), "(1, 2)");
     let mut prog = crate::lang::Program::new();
-    prog.read(&format!("(import \"table\")\n{src}")).unwrap();
+    prog.read(&format!("(import \"table\")\n(import \"tests/lang/imports/flow.pipe\")\n{src}")).unwrap();
     let (c, _) = prog.finish().unwrap();
     assert_eq!(c.signature("twice").unwrap(), "(twice k:a v:b t:(table a b)) (table a b) where a: eq");
     assert_eq!(c.signature("size_of").unwrap(), "(size_of t:(table a b)) num");
@@ -210,7 +211,7 @@ fn errors_of_types_with_parameters() {
     assert!(e.contains("table has 2 type parameters, as in (table k v); found table"), "{e}");
     let e = error("(def (f t:(term num)) t)\n0");
     assert!(e.contains("term has no type parameters; found (term num)"), "{e}");
-    let e = error("(def (f t:(table num text)) (count t))\nnew_table | (put 1 2) | f");
+    let e = error("(def (f t:(table num text)) (count t))\n(f (new_table | (put 1 2)))");
     assert!(e.contains("(table num num)") && e.contains("t:(table num text)"), "{e}");
     let e = error("t = (new_table | (put 1 \"x\"))\nt | (put \"k\" \"y\")");
     assert!(e.contains("\"k\" gives text, not a num"), "{e}");

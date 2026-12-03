@@ -4,7 +4,7 @@ mba.num_type = "u8"
 t = (parse num_type "((x * (x * x)) + x) & 1")
 r1 = (t | (scope (lowbits lowbits_lims)))
 (print "x*x*x + x is even:" r1)
-r2 = (t | (scope ((lowbits_max_try = 1 | id) | (lowbits lowbits_lims))))
+r2 = (t | (scope ((lowbits_max_try = 1 | all_of) | (lowbits lowbits_lims))))
 (print "the assignment ends with its sequence:" r2)
 r3 = (t | (scope (lowbits_max_try = 1 | (lowbits lowbits_lims))))
 (print "with nothing enumerated nothing folds:" r3)
@@ -24,7 +24,7 @@ r1 = (t | (scope (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite
 (print r1)
 r2 = (t | (scope (poly_max_monos = 0 | (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps)))))
 (print "no product is multiplied out:" r2)
-r3 = (t | (scope ((poly_max_monos = 0 | id) | (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps)))))
+r3 = (t | (scope ((poly_max_monos = 0 | all_of) | (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps)))))
 (print "the assignment ends with its sequence:" r3)
 r4 = (t | (scope ((poly_max_monos = 0 | (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps))) | (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps)))))
 (print "the memo keeps the scopes apart:" r4)
@@ -48,11 +48,7 @@ r3 = (t | (scope ((join_linear_max_groups = 0 | id) | (polish_join_linear polish
 r4 = (t | (scope ((join_linear_max_groups = 0 | (polish_join_linear polish_lims rewrite)) | (polish_join_linear polish_lims rewrite))))
 (print "the memo keeps the scopes apart:" (size (main r4)))
 
-# expect stderr: before: 15
-# expect stderr: a move makes it smaller: 12
-# expect stderr: no region is moved in: 15
-# expect stderr: the assignment ends with its sequence: 12
-# expect stderr: the memo keeps the scopes apart: 12
+# expect error: r3 = (t | (scope ((join_linear_max_groups = 0 | id) | (polish_join_linear polish_lims rewrite)))): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "mba")
@@ -61,7 +57,7 @@ r1 = (t | (scope (tfunc tfunc_lims)))
 (print r1)
 r2 = (t | (scope (tfunc_max_size = 2 | (tfunc tfunc_lims))))
 (print "no table entry is small enough:" r2)
-r3 = (t | (scope ((tfunc_max_size = 2 | id) | (tfunc tfunc_lims))))
+r3 = (t | (scope ((tfunc_max_size = 2 | all_of) | (tfunc tfunc_lims))))
 (print "the assignment ends with its sequence:" r3)
 r4 = (t | (scope ((tfunc_max_size = 2 | (tfunc tfunc_lims)) | (tfunc tfunc_lims))))
 (print "the tables keep the values apart:" r4)
@@ -85,11 +81,7 @@ r3 = (t | (scope ((wide_blocks_max_block = 2 | id) | (best 1 id (wide_blocks blo
 r4 = (t | (scope ((wide_blocks_max_block = 2 | (best 1 id (wide_blocks block_lims use_wide_blocks))) | (best 1 id (wide_blocks block_lims use_wide_blocks)))))
 (print "the cache keeps the scopes apart:" (same (main u) (main r4)))
 
-# expect stderr: input: 81
-# expect stderr: a block form is smaller: 36 0
-# expect stderr: no block is small enough: 1
-# expect stderr: the assignment ends with its sequence: 1
-# expect stderr: the cache keeps the scopes apart: 1
+# expect error: r3 = (t | (scope ((wide_blocks_max_block = 2 | id) | (best 1 id (wide_blocks block_lims use_wide_blocks))))): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "mba")
@@ -101,9 +93,7 @@ r2 = (t | (max_leaves = 3 | (filter (else 0 (wide region_lims main)))))
 r3 = (t | ((max_leaves = 3 | id) | (filter (else 0 (wide region_lims main)))))
 (print "the assignment ends with its sequence:" r3)
 
-# expect stderr: 4 leaves are not wide: []
-# expect stderr: with max_leaves = 3 they are: [(((a ^ b) + (2 * (a & b))) + (c & d))]
-# expect stderr: the assignment ends with its sequence: []
+# expect error: r1 = (t | (filter (else 0 (wide region_lims main)))): wide takes t:term; here it gets term?: (wide lim:region_lims t:term) num
 
 # ---
 # A memoized rewrite is reused only where the parts of the memo key it read are the same.

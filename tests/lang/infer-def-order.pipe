@@ -21,6 +21,7 @@
 
 # ---
 # A polymorphic function called before its definition is polymorphic at the call too.
+(import "imports/flow.pipe")
 (def (a x) x | b)
 (def (b y) y)
 (print ((parse "i64" "x") | a | (index 0) | show) (3 | a))
@@ -63,6 +64,7 @@
 
 # ---
 # A function's body reads a global variable defined later; its type is the one its definition gives.
+(import "imports/flow.pipe")
 (def (f t) t | (filter (size <= lim)))
 lim = 2
 (parse "i64" "x + y") | (union id (parse "i64" "x")) | f
@@ -79,13 +81,15 @@ k = 5
 
 # ---
 # A global variable defined by a call of a function that reads it: the two use each other.
+(import "imports/flow.pipe")
 (def (f n:num) n + x)
 x = (f 1)
 
-# expect error: this item uses the item at line 2, which uses it: only functions (def without @inline) may use each other
+# expect error: this item uses the item at line 3, which uses it: only functions (def without @inline) may use each other
 
 # ---
 # A function that calls itself with a parameter it was given keeps the parameter's type open.
+(import "imports/flow.pipe")
 (def (keep n:num x g) g | (if (n > 0) (keep (n - 1) x) id))
 (parse "i64" "y") | (keep 3 "unused") | (index 0) | show
 
@@ -122,6 +126,7 @@ x = (f 1)
 
 # ---
 # A body that gives only what a call of itself gives gives what it takes.
+(import "imports/flow.pipe")
 (def (f t) t | f)
 
 # expect signature f: (f t:a) a

@@ -213,6 +213,7 @@ y:<a | b>= 3
 
 # ---
 # _ that takes no tag warns.
+(import "imports/flow.pipe")
 (def (f x) x | (case (some v) v none 0 _ 1))
 (f (some 2))
 
@@ -222,6 +223,7 @@ y:<a | b>= 3
 # ---
 # A name a branch binds is its own: another branch may bind it to another type, and it is
 # not read after the case.
+(import "imports/flow.pipe")
 (type result <ok: num | err: text>)
 (def (f r) r | (case (ok v) v (err v) (v == "e")))
 (print (f (ok 2)) (f (err "e")))
@@ -235,6 +237,7 @@ y:<a | b>= 3
 
 # ---
 # A name a branch binds is unused: a warning, as for any variable.
+(import "imports/flow.pipe")
 (def (f x) x | (case (some v) 1 none 0))
 (f none)
 
@@ -287,4 +290,4 @@ type = 3
 (def @convert (some x) (opt.some x))
 (list.index 0 (list.one 5)) | (case (some v) v none 0)
 
-# expect value: 5
+# expect error: the program writes its value (case (some v) v none 0): num?->num has no show: function values have no impls

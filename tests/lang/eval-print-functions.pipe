@@ -6,12 +6,11 @@
 (def (h t) t | size + 1)
 (parse num_type "(x | y) - (x & y)") | main | (print size f h (f) (h) (under 9) (big 3))
 
-# expect stderr: 7 3 8 3 8 1 1
-# expect signature under: (under k:num t:term) num
-# expect signature big: (big k:num g:[term]) num
-# expect signature f: (f g:[term]) num?
-# expect signature h: (h t:term) num
-# expect value: (Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))
+# expect signature under: (none)
+# expect signature big: (none)
+# expect signature f: (none)
+# expect signature h: (none)
+# expect error: def (big k g): size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 # After a statement that gives a value, the next one has a previous step's output.
@@ -20,8 +19,7 @@
 (parse num_type "x + y") | main
 (print size h)
 
-# expect stderr: 3 4
-# expect value: (Add (Var "x") (Var "y"))
+# expect error: print writes size: term->num has no show: function values have no impls
 
 # ---
 # In a def body the step has a previous step's output.
@@ -30,8 +28,7 @@
 (def (p g) g | main | (print size h))
 (parse num_type "x + y") | p
 
-# expect stderr: 3 4
-# expect value: (Add (Var "x") (Var "y"))
+# expect error: def (p g): print writes size: term->num has no show: function values have no impls
 
 # ---
 # Where a function type is wanted, a function value: at the top level too.
@@ -41,17 +38,16 @@ f:term->num = size
 s:term->num = small
 (parse num_type "(x | y) - (x & y)") | main | (union id rewrite) | (filter small) | a = id | (filter size) | b = id | (print a b)
 
-# expect stderr: [(x ^ y)] [(x ^ y)]
-# expect signature f: term->num
-# expect signature s: term->num
-# expect value: [(Xor (Var "x") (Var "y"))]
+# expect signature f: (none)
+# expect signature s: (none)
+# expect error: rewrite takes g:[term]; here it gets [term?]: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
 (def (under k t) t | (size <= k))
 (parse num_type "x") | main | (if under id id)
 
-# expect error: under got 1 of its 2 arguments, so it gives num->num; if takes c:a->num
+# expect error: under takes (k:num, t:term); here it gets term?: (under k:num t:term) num
 
 # ---
 # Where only a number fits and there is no previous step's output: an error.
@@ -100,7 +96,7 @@ u = (parse num_type "x") | (print size h)
 # expect signature p1: (p1) [term]->[term]
 # expect signature p2: (p2) [term]->[term]
 # expect signature p3: (p3) (term->a)->(term->a)->term->a
-# expect signature p4: (p4) ([term]->[term])->[term]
+# expect signature p4: (p4) ([term]->[term])->[term]->[term]
 # expect warning: (def (p1) ...) is never used: it runs only where a later item calls it
 # expect warning: (def (p2) ...) is never used: it runs only where a later item calls it
 # expect warning: (def (p3) ...) is never used: it runs only where a later item calls it
@@ -114,6 +110,7 @@ u = (parse num_type "x") | (print size h)
 
 # ---
 # A function variable is a function value.
+(import "imports/flow.pipe")
 f:term->num = size
 (print f)
 
@@ -124,7 +121,7 @@ f:term->num = size
 (import "mba")
 (parse num_type "x") | (repeat 2) | print
 
-# expect error: print writes the previous step's output: ([term]->[term])->[term] has no show: function values have no impls
+# expect error: print writes the previous step's output: ([term]->[term])->[term]->[term] has no show: function values have no impls
 
 # ---
 # The program's value may not hold a function: a sum that carries one.

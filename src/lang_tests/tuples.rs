@@ -21,7 +21,7 @@ fn tuples_print_back_as_written() {
 #[test]
 fn steps_that_pass_a_tuple_on_print_back_as_written() {
     crate::lang_tests::mba_names();
-    let spec = "(def (mk n) (n + 1, n)) (def (swap t:(num, num)) (a, b) = t | (b, a)) (def (f a) (mk a) | (print \"made\" a) | k = a * 2 | swap | (print k)) (def (h) (y, z) = ((mk 1) | (print 1)) | x = y + z | (u, w) = ((2, 3) | (print x)) | (print u w)) prepass=id | h";
+    let spec = "(def (mk n) (n + 1, n)) (def (swap t:(num, num)) (a, b) = t | (b, a)) (def (f a) (mk a) | (print \"made\" a) | k = a * 2 | swap | (print k)) (def (h) (y, z) = ((mk 1) | (print 1)) | x = y + z | (u, w) = ((2, 3) | (print x)) | (print u w)) prepass=all_of | h";
     let p = Passes::parse(spec).unwrap();
     let shown: Vec<String> = p.defs[p.defs.len() - 2..].iter().map(|d| show_def(d)).collect();
     assert_eq!(shown, ["(def (f a:num) (mk a) | (print \"made\" a) | k = a * 2 | swap | (print k))", "(def (h) (y, z) = ((mk 1) | (print 1)) | x = y + z | (u, w) = ((2, 3) | (print x)) | (print u w))"]);

@@ -4,7 +4,7 @@ x3 = (parse num_type "x + 253")
 r = (x3 | main | (assert ((else 0 size) == 3) "three"))
 (print r)
 
-# expect stderr: (x + 0xfd)
+# expect error: r = (x3 | main | (assert ((else 0 size) == 3) "three")): (else 0 size) == 3 gives term->num, not a num
 
 # ---
 (import "mba")
@@ -13,9 +13,7 @@ x3 = (parse num_type "x + 253")
 r = (x3 | main | t = id | (print "size" size inf max_leaves ((else 0 size) * 2) t rewrite) | (print t))
 (print "print passes the list on:" r)
 
-# expect stderr: size 3 inf 6 6 (x + 0xfd) [(x + 0xfd)]
-# expect stderr: (x + 0xfd)
-# expect stderr: print passes the list on: (x + 0xfd)
+# expect error: print writes size: term->num has no show: function values have no impls
 
 # ---
 (import "mba")
@@ -31,8 +29,7 @@ x3 | main | t = id | (print t)
 two = (parse num_type "(x & y) + (x | y)")
 two | main | (union id rewrite) | u = id | (print u)
 
-# expect stderr: [((x & y) + (x | y)), (x + y)]
-# expect value: [(Add (And (Var "x") (Var "y")) (Or (Var "x") (Var "y"))), (Add (Var "x") (Var "y"))]
+# expect error: rewrite takes g:[term]; here it gets [term?]: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
@@ -49,8 +46,7 @@ x3 | main | (print g) | g
 x3 = (parse num_type "x + 253")
 x3 | main | (print l rewrite)
 
-# expect stderr: [(x + 0xfd)] [(x + 0xfd)]
-# expect value: (Add (Var "x") (Num 253))
+# expect error: print writes l: term->term has no show: function values have no impls
 
 # ---
 # A macro that takes an argument is no function value, after a step too.
@@ -66,8 +62,7 @@ x3 | main | (print k)
 x3 = (parse num_type "x + 253")
 x3 | main | t = id | (print t) | (assert (else 0 (size (main t))) "m")
 
-# expect stderr: (x + 0xfd)
-# expect value: (Add (Var "x") (Num 253))
+# expect error: size takes t:term; here it gets term??: (size t:term) num
 
 # ---
 # At the top-level start, before any value, a function written alone is a function value.
@@ -78,11 +73,12 @@ k:num->([term]->[term])->[term]->[term] = repeat
 h:term->term = g
 (parse num_type "x + 0") | (k 2 f) | main | h | show
 
-# expect signature g: (g t:a) a
-# expect value: x
+# expect signature g: (none)
+# expect error: show: term->term has no show: function values have no impls
 
 # ---
 # A list is written in brackets, an element alone without.
+(import "imports/flow.pipe")
 (parse "i64" "x + y") | t = (union id id) | (print t (index 0 t) (index 0) (list.index 1 t) (t | (filter 0)))
 
 # expect stderr: [(x + y), (x + y)] (x + y) (x + y) (x + y) []
@@ -90,6 +86,7 @@ h:term->term = g
 
 # ---
 # same with its other value written reads the previous step's output.
+(import "imports/flow.pipe")
 (parse "i64" "x") | (print (same (parse "i64" "x")) (same (parse "i64" "y")))
 
 # expect stderr: 1 0

@@ -5,7 +5,7 @@
 (type @postfix (opt a) <none | some: a>)
 
 # x where it has a value, else d, as in (else 0 (index 0 l)).
-(def @inline (else d x) x | (case (some v) v none d))
+(def @inline (else d x) (case (some v) v none d x))
 
 # A value of (opt a) is fed where a is taken by calling on the value some carries, none staying
 # none; it is made the some of a value, and the list of its value where a list is taken.

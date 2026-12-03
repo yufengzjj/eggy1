@@ -15,15 +15,3 @@
 
 # 1 when r and x are values that are equal, as in (same (index 0 r) (index 0)); else 0.
 (extern @pure (same r:a? x:a?) num where a: eq)
-
-# p repeated while it changes the first element, at most n times; rest after the n-th when
-# that one still changed it.
-(def (repeat_then n:num p rest g)
-  g | (if (n > 0)
-    (old = id | p | (if ((any 1) && (same (index 0 old) (index 0)))
-      id
-      (if (n > 1) (repeat_then (n - 1) p rest) rest)))
-    rest))
-
-# p repeated while it changes the first element, at most n times.
-(def (repeat n:num p g) g | (repeat_then n p id))

@@ -22,6 +22,7 @@
 
 # ---
 # An implementation whose context needs nothing: none of its letters' implementations.
+(import "imports/flow.pipe")
 (trait (pretty a) (pretty x:a) text)
 (impl (pretty (opt a)) (def (pretty x) x | (case (some v) "some" none "none")))
 (def (some_text x) (pretty (some x)))
@@ -56,6 +57,7 @@
 
 # ---
 # No implementation where the type is known.
+(import "imports/flow.pipe")
 (trait (pretty a) (pretty x:a) text)
 (impl (pretty num) (def (pretty x) "n"))
 (def (f x) (pretty x) | pretty)
@@ -83,15 +85,17 @@
 # ---
 # A list is a value of one type: the method's parameter is a type variable, so a list is given
 # as it is.
+(import "imports/flow.pipe")
 (trait (pretty a) (pretty x:a) text)
 (impl (pretty num) (def (pretty x) "n"))
 (1 | (union id id)) | pretty
 
-# expect error: pretty: [num] has no pretty: write (impl (pretty [a]) ...)
+# expect error: pretty gets [num] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # Ambiguity: what a constraint needs falls on a type nothing tells, in a def, at the top level,
 # in print and as the program's value.
+(import "imports/flow.pipe")
 (trait (pretty a) (pretty x:a) text)
 (impl (pretty (opt a)) (def (pretty x) x | (case (some v) (pretty v) none "none")))
 (pretty none)
@@ -99,6 +103,7 @@
 # expect error: pretty needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE
 
 # ---
+(import "imports/flow.pipe")
 (trait (pretty a) (pretty x:a) text)
 (impl (pretty (opt a)) (def (pretty x) x | (case (some v) (pretty v) none "none")))
 (def (f g) (pretty none))
@@ -120,6 +125,7 @@ pretty
 
 # ---
 # The body of a method may not make the impl's letters a known type.
+(import "imports/flow.pipe")
 (trait (pretty a) (pretty x:a) text)
 (impl (pretty (opt a)) (def (pretty x) x | (case (some v) (v + 1) none 0) | (print) | "a"))
 

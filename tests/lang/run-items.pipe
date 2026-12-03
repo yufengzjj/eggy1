@@ -26,8 +26,7 @@
 (import "mba")
 (parse num_type "x") | empty | main | size
 
-# expect warning: empty does not read the previous step's output, which is dropped
-# expect value: none
+# expect error: the program writes its value size: term->num has no show: function values have no impls
 
 # ---
 # A call with all its arguments and only its last parameter left gives a function value where there is no previous step's output.

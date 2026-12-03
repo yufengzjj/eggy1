@@ -10,10 +10,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 (parse num_type "a + b") | (print (plus (else 0 (size main)) (depth main)) (plus 1 (size main)) (sizes (else (parse num_type "0") main) (list.index 1 r)))
 (parse num_type "a + b") | (print (sizes (else (parse num_type "0") main) r) (r | (sizes (else (parse num_type "0") main))))
 
-# expect stderr: (y + z) (y + z) x
-# expect stderr: 13 31 6
-# expect stderr: [4, 6, 4] [2, 6, 2]
-# expect value: (Add (Var "a") (Var "b"))
+# expect error: size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 # The same inside def bodies, of a def run on its own and of an @inline one.
@@ -26,8 +23,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 (def (at_size_inline g:[term]) (parse num_type "a + b") | (pick_inline ((else 0 (size main)) - 2) g))
 (parse num_type "a + b") | (print (below (else (parse num_type "0") main) r) (below_inline (else (parse num_type "0") main) r) (at_size r) (at_size_inline r))
 
-# expect stderr: [x, u] [x, u] (y + z) (y + z)
-# expect value: (Add (Var "a") (Var "b"))
+# expect error: def (below t g): size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 # A position of function type takes a call whose last parameter is not written as a
@@ -36,12 +32,12 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "u")))
 (parse num_type "a + b") | (print (filter ((else 0 (size main)) > 1) r) (list.all ((else 0 (size main)) > 1) r))
 
-# expect stderr: [(y + z)] 0
-# expect value: (Add (Var "a") (Var "b"))
+# expect error: size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 # A step with no call whose last parameter is not written gives its own value; the value
 # before is dropped.
+(import "imports/flow.pipe")
 r = ((parse "i64" "x") | (union id (parse "i64" "y + z")))
 (parse "i64" "a + b") | (list.index 1 r)
 

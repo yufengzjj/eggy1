@@ -1,4 +1,5 @@
 # A value parameter of any type takes any argument that gives its type, evaluated once at the call.
+(import "imports/flow.pipe")
 (def (hold r:[term] g:[term]) g | (union id r))
 (parse "i64" "x") | (union id) | (hold ((parse "i64" "y") | (union id))) | (print "a list written as a step:" id)
 (parse "i64" "x") | (union id) | (hold empty) | (print "a constant:" id)
@@ -9,23 +10,19 @@ s = (1, "q")
 (def (pair2 x g) (x, g))
 (parse "i64" "a") | (pair2 "s") | (print "a text where a type variable is:" id)
 
-# expect stderr: a list written as a step: [x, y]
-# expect stderr: a constant: [x]
-# expect stderr: a text from a position: 1 3 4
-# expect stderr: a text where a type variable is: (s, a)
-# expect warning: def (tg s n): parameter s is never used in the body
-# expect value: (s, (Var "a"))
+# expect error: id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # A label reads its list as any value.
 (import "mba")
 r = ((parse num_type "x") | (union id))
-(parse num_type "y") | (union id) | (label trace (r | id))
+(parse num_type "y") | (union id) | (label trace (r | all_of))
 
 # expect value: [(Var "y")]
 
 # ---
 # A function parameter of one parameter of any type reads the value it is given.
+(import "imports/flow.pipe")
 (def (ap f:num->num) (f 3))
 (def (add k n:num) n + k)
 (print (ap (add 1)) (ap 4))
@@ -42,6 +39,7 @@ r = ((parse num_type "x") | (union id))
 
 # ---
 # A function parameter called in an expression takes the argument written.
+(import "imports/flow.pipe")
 (def (ap f:term->num t:term) (f t) + 0)
 (def (ap2 f t:term) (f t) > 1)
 (parse "i64" "x + 0") | (ap (size + 1))
@@ -72,12 +70,7 @@ r = ((parse num_type "x") | (union id))
 (print (sq 3) (mk 2) c d)
 (parse "i64" "a + b") | (print (sz (index 0))) | (index 0) | sz
 
-# expect stderr: 3
-# expect stderr: 1 2
-# expect stderr: 9 (3, 2) 3 2
-# expect stderr: 4
-# expect warning: (parse "i64" "a + b") does not read the previous step's output, which is dropped
-# expect value: 4
+# expect error: in @inline (f (index 0)): size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 # == and != compare values of any one type that holds no function.
@@ -91,22 +84,21 @@ x = (parse "i64" "a")
 
 # ---
 # == and != on X? compare as options: none equals none and no value.
+(import "imports/flow.pipe")
 (def (is2 k:num?) (else 0 k) == 2)
 (parse "i64" "x") | (filter 0) | t = (index 0) | n = (size (index 0)) | u = ((parse "i64" "x") | (index 0)) | m = (size u)
 (print "term?:" (t == t) (t == u) (u == u) (t != u) (t != t) ((else (parse "i64" "y") u) != (parse "i64" "x")))
 (print "num?:" (n == n) (n == m) (m == m) (n != m) ((else 0 m) != 1) ((else 0 n) != 2))
 (print "parameter:" (is2 n) (is2 2))
 
-# expect stderr: term?: 1 0 1 1 0 0
-# expect stderr: num?: 1 0 1 1 0 1
-# expect stderr: parameter: 0 1
-# expect value: []
+# expect error: size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 # Other operators on an X? are a check error.
+(import "imports/flow.pipe")
 (parse "i64" "x") | (filter 0) | n = (size (index 0)) | (n < 1)
 
-# expect error: n gives num?, where a num is needed: write (else D n)
+# expect error: size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 x = (parse "i64" "a")

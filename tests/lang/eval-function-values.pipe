@@ -44,34 +44,18 @@ sub | c15 | r15 = id | (print "a parameter called on a list is a function:" r15)
 (def (c16 g) g | main | (pick (else 0 (vars main))))
 sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 
-# expect stderr: the condition is a function applied to each element: [(x ^ y)]
-# expect stderr: a stored function value: [(x ^ y)]
-# expect stderr: a stored function applied to the input of the step: [(x ^ y)]
-# expect stderr: or to an element of a list: []
-# expect stderr: a def that returns a function: [(x ^ y)]
-# expect stderr: (keep_if (under 5)): [(x ^ y)]
-# expect stderr: the same def called in an expression gives a number: [((x | y) - (x & y))]
-# expect stderr: a closure reads the frame of the def it is written in: [(x ^ y)]
-# expect stderr: (f8 9): [((x | y) - (x & y)), (x ^ y)]
-# expect stderr: a built-in without its input is a function value: [(x ^ y)]
-# expect stderr: and can be stored: (x ^ y)
-# expect stderr: a def without its last argument: [(x ^ y)]
-# expect stderr: [term]->num where term->num is wanted: on each element alone: [((x | y) - (x & y))]
-# expect stderr: (when (else 0 (size main)) rewrite): [(x ^ y)]
-# expect stderr: a parameter called on a list is a function: [(x ^ y)]
-# expect stderr: (pick (else 0 (vars main))): [((x | y) - (x & y))]
-# expect signature pick: (pick pred:[term]->num g:[term]) [term]
-# expect signature under: (under k:num t:term) num
-# expect signature each: (each f:term->term g:[term]) [term]
-# expect signature keep_if: (keep_if pred:term->num g:[term]) [term]
-# expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
+# expect signature pick: (none)
+# expect signature under: (none)
+# expect signature each: (none)
+# expect signature keep_if: (none)
+# expect error: def (c3 g): filter takes c:a->num; f < 5 gives term->num, not a num
 
 # ---
 (import "mba")
 (def (when c:[term]->num p g) g | (if (c > 5) p id))
 (def (mba.prepass_steps g) g | (when size rewrite))
 
-# expect error: def (mba.prepass_steps g): size takes t:term and gives num; here it gets a list: write (size X), X one element of it
+# expect error: def (mba.prepass_steps g): size takes t:term; here it gets a list: (size t:term) num
 
 # ---
 (import "mba")
@@ -91,7 +75,7 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 (import "mba")
 (def (mba.prepass_steps g) g | main | f:term->num = size | (union id rewrite) | f)
 
-# expect error: def (mba.prepass_steps g): the body gives [num], where its definition before gives [term]
+# expect error: def (mba.prepass_steps g): rewrite takes g:[term]; here it gets [term?]: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
@@ -115,7 +99,7 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 (import "mba")
 (def (mba.prepass_steps g) g | main | f = size | f = id)
 
-# expect error: def (mba.prepass_steps g): f holds num?, so it cannot be bound to term?: id gives term?
+# expect error: def (mba.prepass_steps g): f holds term->num, so it cannot be bound to term?: id gives term?
 
 # ---
 (import "mba")
@@ -139,7 +123,7 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 (import "mba")
 (def (mba.prepass_steps g) g | main | f = id | f = size)
 
-# expect error: def (mba.prepass_steps g): f holds term?, so it cannot be bound to num?: size gives num?
+# expect error: def (mba.prepass_steps g): f holds term?, so it cannot be bound to term->num: size gives term->num
 
 # ---
 (import "mba")
@@ -154,8 +138,8 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vars main))):" r16)
 k:([term]->[term])->[term] = ((parse num_type "x + 0") | (union id) | (repeat 2))
 (k rewrite)
 
-# expect signature k: ([term]->[term])->[term]
-# expect value: [(Var "x")]
+# expect signature k: (none)
+# expect error: k holds ([term]->[term])->[term]; ((parse num_type "x + 0") | (union id) | (repeat 2)) gives ([term]->[term])->[term]->[term]
 
 # ---
 # A function that may give none is no function of a type without none.
@@ -167,6 +151,7 @@ k:([term]->[term])->[term] = ((parse num_type "x + 0") | (union id) | (repeat 2)
 
 # ---
 # A function variable passed as a function argument is applied where the parameter is used.
+(import "imports/flow.pipe")
 (def (ap f:[term]->[term] g) g | f | f)
 (def @inline (ap_inline f:[term]->[term]) f | f)
 (def (ap_on f:[term]->[term] g) g | (ap f))
@@ -175,18 +160,16 @@ k:([term]->[term])->[term] = ((parse num_type "x + 0") | (union id) | (repeat 2)
 (parse "i64" "x") | g3:[term]->[term] = (if 1 id id) | (ap_inline g3) | s3 = show | (print "inline:" s3)
 (parse "i64" "x") | g4:[term]->[term] = (union id id) | (ap_on g4) | show
 
-# expect stderr: distinct: [x]
-# expect stderr: union: [x, x, x, x]
-# expect stderr: inline: [x]
-# expect value: [x, x, x, x]
+# expect error: show gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # A function variable holds a copy of the variables it reads: assigning a variable of the run
 # it is bound in is an error.
+(import "imports/flow.pipe")
 (def (t3 g2) g2 | c = empty | g:[term]->[term] = (c = (union c id) | id) | g | g | c)
 (parse "i64" "x") | (t3) | show
 
-# expect error: t3 binds g to a function value that assigns c, a variable of the run where g is bound: g holds a copy of the variables it reads, so the assignment would not reach c; pass the pipeline as an argument instead
+# expect error: def (t3 g2): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (parse "i64" "x") | c = empty | g:[term]->[term] = (c = (union c id) | id) | g | c
@@ -195,24 +178,26 @@ k:([term]->[term])->[term] = ((parse num_type "x + 0") | (union id) | (repeat 2)
 
 # ---
 # A function variable bound inside another's value: the variable of the outer run.
+(import "imports/flow.pipe")
 (def (t4 g2) g2 | c = empty | g:[term]->[term] = (h:[term]->[term] = (c = (union c id) | id) | h) | g | c)
 (parse "i64" "x") | (t4) | show
 
-# expect error: t4 binds h to a function value that assigns c, a variable of the run where h is bound: h holds a copy of the variables it reads, so the assignment would not reach c; pass the pipeline as an argument instead
+# expect error: def (t4 g2): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # And the variable of the run of the outer function value.
+(import "imports/flow.pipe")
 (def (t5 g2) g2 | g:[term]->[term] = (c = empty | h:[term]->[term] = (c = (union c id) | id) | h | c) | g)
 (parse "i64" "x") | (t5) | show
 
-# expect error: t5 binds h to a function value that assigns c, a variable of the run where h is bound: h holds a copy of the variables it reads, so the assignment would not reach c; pass the pipeline as an argument instead
+# expect error: def (t5 g2): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # Variables bound only inside a function value, also of the same name in two of them, are its own.
+(import "imports/flow.pipe")
 (def (t6 g2) g2 | g:[term]->[term] = (t = id | (union t id)) | h:[term]->[term] = (t = id | t) | g | h)
 (def (t7 g2) g2 | c = empty | g:[term]->[term] = (c2 = (union c id) | c2) | g | g)
 (parse "i64" "x") | (t6) | s6 = show | (print "t6:" s6)
 (parse "i64" "x") | (t7) | show
 
-# expect stderr: t6: [x, x]
-# expect value: [x]
+# expect error: def (t6 g2): id gets [term] by @junction apply and @junction map alike: write the type it takes

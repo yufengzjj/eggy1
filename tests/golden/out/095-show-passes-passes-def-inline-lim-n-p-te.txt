@@ -10,7 +10,7 @@ eggy1 --show-passes --passes "(def @inline (lim n p:[term]->[term]) split_runs =
 # mba.iter_limit = 10
 # (def @inline (lim n p:[term]->[term]) split_runs = n | p)
 # (def (mba.prepass_steps g) g | (lim 3 rewrite))
-# (parse num_type "EXPR") | list.one | simplify | main | show
+# (parse num_type "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify
 # @inline (lim n p:[term]->[term])
 (def @inline (lim n p:[term]->[term]) split_runs = n | p)

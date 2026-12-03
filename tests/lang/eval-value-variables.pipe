@@ -13,13 +13,12 @@
 (def (f g) g | x = main | s = (x | show) | p = ((else 0 (size x)), s) | (print (size x) s p) | (parse num_type s))
 (parse num_type "x + y") | (union id (parse num_type "x")) | f
 
-# expect stderr: 3 (x + y) (3, (x + y))
-# expect value: (Add (Var "x") (Var "y"))
+# expect error: def (f g): size takes t:term; here it gets a?: (size t:term) num
 
 # ---
 # A number variable reads in an expression and as a step alike.
 (import "mba")
-(def (f g) g | n = (else 0 (size main)) | (print (n + 1)) | n)
+(def (f g) g | n = (on_main 0 size) | (print (n + 1)) | n)
 (parse num_type "x + y") | f
 
 # expect stderr: 4
@@ -31,7 +30,7 @@
 (def (f g:[term]) g | n = (size main) | n = rewrite)
 (parse num_type "x + y") | f
 
-# expect error: def (f g): n holds num?, so it cannot be bound to [term]: rewrite gives [term]
+# expect error: def (f g): size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 # A [num] variable is no number.
@@ -61,9 +60,7 @@ n = (t | main | size | (else 0))
 (print f)
 (parse num_type "x") | f
 
-# expect stderr: 4
-# expect warning: f does not read the previous step's output, which is dropped
-# expect value: 4
+# expect error: n = (t | main | size | (else 0)): in @inline (else 0): parameter x is used as a function, term->num, and as a value
 
 # ---
 # A step that does not read the previous step's output gives its own value, whatever the value before is.

@@ -162,9 +162,10 @@ pub enum Head {
 }
 
 impl Apply {
-    /// The type of what the step gives: the function of the parameters left, or the result.
+    /// The type of what the step gives: the function of the parameters left, or the result
+    /// where the previous step's output fills them all.
     pub fn gives(&self) -> Ty {
-        let left = self.holes.len() - usize::from(self.takes_previous);
+        let left = if self.takes_previous { 0 } else { self.holes.len() };
         Ty::function(&self.holes[..left].iter().map(|p| p.ty.clone()).collect::<Vec<_>>(), self.result.clone())
     }
 
@@ -204,7 +205,7 @@ impl Apply {
             Head::Call { arity, .. } => *arity,
             Head::Value(_, args) => args.len() + self.holes.len(),
         };
-        let got = all - self.holes.len() + usize::from(self.takes_previous);
+        let got = if self.takes_previous { all } else { all - self.holes.len() };
         format!("got {got} of its {all} argument{}", if all == 1 { "" } else { "s" })
     }
 }
@@ -233,6 +234,8 @@ pub enum Feed {
     SeqJoinPure,
     ToSeqPure,
     SumToSeqPure,
+    /// No junction fits: the step is the function value of the call, no value filling it.
+    NoFlow,
 }
 
 /// What a feed takes apart: nothing, a seq (each element), the sum (the value its bind tag
@@ -294,10 +297,14 @@ const fn parts(split: Split, each: Each, hand: Hand, pure: bool) -> Parts {
 }
 
 impl Feed {
-    pub const ALL: [Feed; 15] = [Feed::Whole, Feed::SeqMap, Feed::SeqConv, Feed::SeqJoin, Feed::SumJoin, Feed::SumMap, Feed::SumSeqJoin, Feed::ToSeq, Feed::SumToSeq, Feed::WholePure, Feed::SeqMapPure, Feed::SeqConvPure, Feed::SeqJoinPure, Feed::ToSeqPure, Feed::SumToSeqPure];
+    pub const ALL: [Feed; 16] = [
+        Feed::Whole, Feed::SeqMap, Feed::SeqConv, Feed::SeqJoin, Feed::SumJoin, Feed::SumMap,
+        Feed::SumSeqJoin, Feed::ToSeq, Feed::SumToSeq, Feed::WholePure, Feed::SeqMapPure,
+        Feed::SeqConvPure, Feed::SeqJoinPure, Feed::ToSeqPure, Feed::SumToSeqPure, Feed::NoFlow,
+    ];
 
     /// The parts of each feed, in the order of `ALL`.
-    const PARTS: [Parts; 15] = [
+    const PARTS: [Parts; 16] = [
         parts(Split::None, Each::Kept, Hand::AsIs, false),
         parts(Split::Seq, Each::Pure, Hand::AsIs, false),
         parts(Split::Seq, Each::Conv, Hand::AsIs, false),
@@ -313,6 +320,7 @@ impl Feed {
         parts(Split::Seq, Each::Kept, Hand::AsIs, true),
         parts(Split::None, Each::Kept, Hand::ToSeq, true),
         parts(Split::None, Each::Kept, Hand::SumToSeq, true),
+        parts(Split::None, Each::Pure, Hand::AsIs, false),
     ];
 
     fn of(bits: u64) -> Feed {
@@ -356,6 +364,7 @@ pub struct CellData {
     bits: std::sync::atomic::AtomicU64,
     dicts: std::sync::atomic::AtomicPtr<CallDicts>,
     fast: std::sync::atomic::AtomicU8,
+    junction: std::sync::atomic::AtomicPtr<super::defs::Def>,
 }
 
 /// How a call of a method runs where the implementation the check found for it needs no steps of
@@ -391,7 +400,14 @@ impl Cell {
         FREE.with(|f| {
             let mut free = f.get();
             if free.is_empty() {
-                free = Box::leak((0..CHUNK).map(|_| CellData { bits: std::sync::atomic::AtomicU64::new(0), dicts: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()), fast: std::sync::atomic::AtomicU8::new(0) }).collect::<Box<[_]>>());
+                use std::sync::atomic::{AtomicPtr, AtomicU8, AtomicU64};
+                let empty = |_| CellData {
+                    bits: AtomicU64::new(0),
+                    dicts: AtomicPtr::new(std::ptr::null_mut()),
+                    fast: AtomicU8::new(0),
+                    junction: AtomicPtr::new(std::ptr::null_mut()),
+                };
+                free = Box::leak((0..CHUNK).map(empty).collect::<Box<[_]>>());
             }
             let (c, rest) = free.split_first().unwrap();
             f.set(rest);
@@ -402,6 +418,16 @@ impl Cell {
     #[inline]
     pub fn feed(self) -> Feed {
         Feed::of(self.0.bits.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Takes what `o` holds, its feed as it is (`Feed::Whole`).
+    pub fn copy_whole(self, o: Cell) {
+        let v = o.0.bits.load(std::sync::atomic::Ordering::Relaxed);
+        self.0.bits.store(v & !15, std::sync::atomic::Ordering::Relaxed);
+        if let Some(ds) = o.dicts() {
+            self.set_dicts(ds.srcs.clone());
+        }
+        self.set_fast(o.fast());
     }
 
     pub fn set_feed(self, f: Feed) {
@@ -436,6 +462,21 @@ impl Cell {
         let v = self.0.bits.load(std::sync::atomic::Ordering::Relaxed);
         self.0.bits.store(v & !(15 << (4 + 4 * i)) | (f as u64) << (4 + 4 * i), std::sync::atomic::Ordering::Relaxed);
         true
+    }
+
+    /// The `@junction` definition the check chose for the node, where it chose one.
+    pub fn junction(self) -> Option<&'static super::defs::Def> {
+        let p = self.0.junction.load(std::sync::atomic::Ordering::Acquire);
+        // SAFETY: a non-null pointer is one `set_junction` took from an `Arc` it never drops.
+        unsafe { p.as_ref() }
+    }
+
+    /// Writes the `@junction` definition chosen for the node.
+    pub fn set_junction(self, d: std::sync::Arc<super::defs::Def>) {
+        if self.junction().is_none_or(|e| !std::ptr::eq(e, &*d)) {
+            let p = std::sync::Arc::into_raw(d).cast_mut();
+            self.0.junction.store(p, std::sync::atomic::Ordering::Release);
+        }
     }
 
     /// The dictionaries a call passes, one for each constraint of the function it calls.
@@ -649,6 +690,17 @@ impl Pipe {
     pub fn app(name: &str, args: Vec<Pipe>) -> Pipe {
         let b = super::builtins::builtin(name).unwrap_or_else(|| panic!("no built-in {name}"));
         Pipe::App(Fun::Builtin(b), args.into())
+    }
+
+    /// The same node fed its value as it is where the check found no junction for it
+    /// (`Feed::NoFlow`): the call its function value makes.
+    pub fn fed_whole(&self) -> Pipe {
+        let p = self.with_fresh_cell();
+        match (self, &p) {
+            (Pipe::App(_, a), Pipe::App(_, b)) => b.cell.copy_whole(a.cell),
+            _ => {}
+        }
+        p
     }
 
     /// The same node with a cell of its own, for a use of it that the check feeds apart; an

@@ -1,35 +1,35 @@
 # Calls with written last parameters and functions that give numbers: errors where kinds do not fit.
 (import "mba")
 (def (k r:[term] n:num p:[term]->[term] x:text) r | (repeat n p) | (tag x trace id))
-(def (mba.prepass_steps g) g | (t = id) | (k t 2 id "x"))
+(def (mba.prepass_steps g) g | (t = all_of) | (k t 2 id "x"))
 
 # ---
 (import "mba")
-(def (big k g:[term]) (else 0 (size (main g))) > k)
-(def (mba.prepass_steps g) g | keep = (big 3) | id)
+(def (big k g:[term]) (on_main 0 size g) > k)
+(def (mba.prepass_steps g) g | keep = (big 3) | all_of)
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | size | rewrite)
 
-# expect error: def (mba.prepass_steps g): rewrite takes g:[term]; here it gets a list: (rewrite g:[term]) [term]
+# expect error: def (mba.prepass_steps g): the body gives [term]->[term], where its definition before gives [term]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | rewrite | size | rewrite)
 
-# expect error: def (mba.prepass_steps g): rewrite takes g:[term]; here it gets a list: (rewrite g:[term]) [term]
+# expect error: def (mba.prepass_steps g): the body gives [term]->[term], where its definition before gives [term]
 
 # ---
 (import "mba")
 (def (big k g:[term]) (else 0 (size (main g))) > k)
 (def (mba.prepass_steps g) g | big | rewrite)
 
-# expect error: def (mba.prepass_steps g): big got 1 of its 2 arguments, so it gives num->num; rewrite takes g:[term]
+# expect error: def (big k g): size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 (import "mba")
-(def (big k g:[term]) (else 0 (size (main g))) > k)
+(def (big k g:[term]) (on_main 0 size g) > k)
 (def (mba.prepass_steps g) g | (big 3 ((lowbits lowbits_lims) | unshift)))
 
 # expect error: def (mba.prepass_steps g): the body gives num, where its definition before gives [term]
@@ -39,7 +39,7 @@
 (def (big k g:[term]) (else 0 (size (main g))) > k)
 (def (mba.prepass_steps g) g | id | t = (big 3 ((lowbits lowbits_lims) | unshift)) | t = id)
 
-# expect error: def (mba.prepass_steps g): t holds num, so it cannot be bound to [term]: id gives [term]
+# expect error: def (big k g): size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 (import "mba")
@@ -75,7 +75,7 @@
 # ---
 (import "mba")
 (def (twice p g) (p (p g)))
-(def (mba.prepass_steps g) g | id | (twice rewrite t))
+(def (mba.prepass_steps g) g | all_of | (twice rewrite t))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
@@ -106,11 +106,11 @@
 (def (big k g:[term]) (else 0 (size (main g))) > k)
 (def (mba.prepass_steps g) g | id | t = (big 3) | t = id)
 
-# expect error: def (mba.prepass_steps g): t holds num, so it cannot be bound to [term]: id gives [term]
+# expect error: def (big k g): size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 (import "mba")
-(def (big k g:[term]) (else 0 (size (main g))) > k)
+(def (big k g:[term]) (on_main 0 size g) > k)
 (def (mba.prepass_steps g) g | t = (k + 1))
 
 # expect error: unknown name k in an expression

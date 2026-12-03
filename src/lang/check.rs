@@ -18,7 +18,7 @@ impl Compiled {
             }
         }
         self.check_top(&all[0].1)?;
-        super::shadow::scope(self.defs.iter(), || self.check_flow())?;
+        super::select::scope(self.defs.iter(), || self.check_flow())?;
         for (name, uses) in &all[1..] {
             if let Some(r) = &uses.unsaved {
                 return Err(format!("{name} reads {} {r} where it may be unbound: {}", uses.kind(r), bind_before(uses, r)));
@@ -104,7 +104,6 @@ impl Compiled {
             cx.want(super::infer::Need::Trait(show), vec![t], self.shows, &format!("the program writes its value {stage}"));
         }
         cx.finish()?;
-        cx.compare_sites(|| "the program".into());
         cx.write_checked();
         let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };
         super::traits::solve(&[top], &[])
@@ -291,6 +290,9 @@ impl Uses {
                         _ => self.arg(|u| u.walk(a)),
                     }
                 }
+                // A value parameter no argument is written for is bound to the step's value.
+                let left = c.def.params.iter().skip(args.len()).filter(|p| !p.ty.is_step());
+                self.saved.extend(left.map(|p| p.name.clone()));
                 self.walk(&expand(c, args));
             }
             // A pipeline argument runs with the caller's local variables, at any point of the call
@@ -538,12 +540,18 @@ fn flat_stages(p: &Pipe) -> Vec<(Pipe, bool)> {
                 true => (Pipe::Bind(Slot::Local(format!("{}#", p.name), Holds::Value), std::sync::Arc::new(e.clone()), Default::default()), false),
                 false => (e.clone(), true),
             });
+            let left = c.def.params.iter().skip(args.len()).filter(|p| !p.ty.is_step());
+            let given = std::sync::Arc::new(super::ast::given_value());
+            let bind = |n: &str| {
+                Pipe::Bind(Slot::Local(n.into(), Holds::Value), given.clone(), Default::default())
+            };
+            let left = left.map(|p| (bind(&p.name), false));
             let body = expand(c, args);
             let body = match &*body {
                 Pipe::Seq(ps) if c.def.flat => ps.iter().flat_map(flat_stages).collect(),
                 q => flat_stages(q),
             };
-            values.chain(body).collect()
+            values.chain(left).chain(body).collect()
         }
         _ => vec![(p.clone(), false)],
     }

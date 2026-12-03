@@ -11,7 +11,7 @@ eggy1 --show-passes --passes "pre-=halve_input polish=push_not,factor extra=0"
 # mba.pre_halve_input = 0
 # (def (mba.polish_steps g) g | (scope (rewrites = (counter polish_rewrites rewrites) | (repeat_smaller polish_wins ((smaller "polish_push_not" (polish_push_not | drop_identities)) | (smaller "polish_factor" (polish_factor | drop_identities)))))))
 # mba.extra = 0
-# (parse num_type "EXPR") | list.one | simplify | main | show
+# (parse num_type "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify pre_halve_input=0 extra=0
 pipeline=pre_of = empty
 | pre = empty
@@ -24,7 +24,7 @@ prepass=(scope
   (t0 = all_of
   | gates
   | (if use_lowbits (lowbits lowbits_lims) id all_of)
-  | (if use_unshift (list.map unshift) id all_of)
+  | (if use_unshift (map unshift) id all_of)
   | t = all_of
   | before = (left rewrites)
   | after = before

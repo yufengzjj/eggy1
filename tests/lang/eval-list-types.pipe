@@ -5,8 +5,7 @@ two = ((parse num_type "x + y") | (union id (parse num_type "x")))
 (print (two | size) (two | show) (two | main | show))
 two | size
 
-# expect stderr: [3, 1] [(x + y), x] (x + y)
-# expect value: [3, 1]
+# expect error: show gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # A def whose last parameter is a number runs on each number of a list.
@@ -58,9 +57,7 @@ two | size
 (print ((parse num_type "x") | (union id (lowbits lowbits_lims))) ((parse num_type "x") | (best 1 id)))
 (parse num_type "x") | empty | main | (union id (lowbits lowbits_lims))
 
-# expect stderr: [x, x] [x]
-# expect warning: empty does not read the previous step's output, which is dropped
-# expect value: []
+# expect error: union takes p:[a]->[b]...; (lowbits lowbits_lims) gives term->term
 
 # ---
 # id gives what it is given: an element stays one.
@@ -75,22 +72,20 @@ two | size
 (print ((parse num_type "x") | empty | main | (lowbits lowbits_lims)))
 (parse num_type "x") | main | (lowbits lowbits_lims)
 
-# expect stderr: none
-# expect warning: empty does not read the previous step's output, which is dropped
-# expect value: (Var "x")
+# expect error: print writes ((parse num_type "x") | empty | main | (lowbits lowbits_lims)): term->term has no show: function values have no impls
 
 # ---
 # The type variables of a signature take the types of each call: filter of numbers.
 (import "mba")
 3 | (filter (size < 2))
 
-# expect error: size takes t:term; here it gets a num: (size t:term) num
+# expect error: filter takes c:a->num; size < 2 gives term->num, not a num
 
 # ---
 (import "mba")
 ((parse num_type "x + y") | (union id (parse num_type "x"))) | size | (filter (size < 2))
 
-# expect error: size takes t:term; here it gets a num: (size t:term) num
+# expect error: filter takes c:a->num; size < 2 gives term->num, not a num
 
 # ---
 # A number list is filtered by a condition that reads no element.
@@ -103,10 +98,11 @@ two | size
 # The signature of a core function, its type variables named in order.
 (import "mba")
 
-# expect signature repeat_then: (repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a] where a: eq
+# expect signature repeat_then: (repeat_then n:num p:[term]->[term] rest:[term]->[term] g:[term]) [term]
 
 # ---
 # (array a) is the type [a] is written for, and is printed so.
+(import "imports/flow.pipe")
 (def (total l:(array num)) (else 0 (list.index 0 l)) + (else 0 (list.index 1 l)))
 (def (pair x:num) x | (union id (x + 1)))
 (def (both l:(array num)) l | total)

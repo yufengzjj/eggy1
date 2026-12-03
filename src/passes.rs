@@ -279,8 +279,8 @@ mod tests {
         assert!(!is_off("relate"));
         with_vars(&[("use_poly_mba", 0)], || assert!(is_off("poly_mba") && !is_off("lowbits")));
         assert!(!is_off("poly_mba"));
-        let p = Passes::parse("prepass=use_lowbits = use_lowbits && !((else 0 (mul main)) < 1 && (else 0 (size main)) >= 10 || (else 0 (vars main)) >= 3) | (lowbits lowbits_lims)").unwrap();
-        assert_eq!(body(&p, "prepass"), "use_lowbits = use_lowbits && !((else 0 (mul main)) < 1 && (else 0 (size main)) >= 10 || (else 0 (vars main)) >= 3) | (lowbits lowbits_lims)");
+        let p = Passes::parse("prepass=use_lowbits = use_lowbits && !((on_main 0 mul) < 1 && (on_main 0 size) >= 10 || (on_main 0 vars) >= 3) | (lowbits lowbits_lims)").unwrap();
+        assert_eq!(body(&p, "prepass"), "use_lowbits = use_lowbits && !((on_main 0 mul) < 1 && (on_main 0 size) >= 10 || (on_main 0 vars) >= 3) | (lowbits lowbits_lims)");
         let p = Passes::parse("schedule-=sat:analysis schedule+=once:simplify,sat:analysis match_limit=128").unwrap();
         assert_eq!(p.schedule.last(), Some(&(Step::Saturate, "analysis")));
         assert_eq!(p.schedule.len(), 7);
@@ -296,24 +296,24 @@ mod tests {
         assert_eq!(body(&p, "pipeline"), "(lowbits lowbits_lims) | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild rewrite))) | (repeat 3 (egglog \"round\" iter_limit match_limit ban_length trace)) | polish_factor");
         assert_eq!((after_entry(&p, "keep"), after_entry(&p, "extra")), (1, 0));
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        let p = Passes::parse("pipeline=(repeat restarts (retry ((else 0 (mixed main)) && !(minimal minimal_lims)) (prepass prepass_steps) (egglog \"later\" iter_limit match_limit ban_length trace))) | (if !(else 0 (mixed main)) (tag \"t\" trace (polish polish_steps)) id)").unwrap();
-        assert_eq!(body(&p, "pipeline"), "(repeat restarts (retry ((else 0 (mixed main)) && !(minimal minimal_lims)) (prepass prepass_steps) (egglog \"later\" iter_limit match_limit ban_length trace))) | (if !(else 0 (mixed main)) (tag \"t\" trace (polish polish_steps)) id)");
+        let p = Passes::parse("pipeline=(repeat restarts (retry ((on_main 0 mixed) && !(minimal minimal_lims)) (prepass prepass_steps) (egglog \"later\" iter_limit match_limit ban_length trace))) | (if !(on_main 0 mixed) (tag \"t\" trace (polish polish_steps)) id)").unwrap();
+        assert_eq!(body(&p, "pipeline"), "(repeat restarts (retry ((on_main 0 mixed) && !(minimal minimal_lims)) (prepass prepass_steps) (egglog \"later\" iter_limit match_limit ban_length trace))) | (if !(on_main 0 mixed) (tag \"t\" trace (polish polish_steps)) id)");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(reread(&body(&d, "pipeline")), body(&d, "pipeline"));
         assert_eq!(body(&Passes::parse(&format!("prepass={}", body(&d, "prepass"))).unwrap(), "prepass"), body(&d, "prepass"));
         assert_eq!(Passes::parse(&d.to_string()).unwrap(), d);
         assert_eq!(Passes::parse(&format!("{d:#}")).unwrap(), d);
-        let p = Passes::parse("extra=0 prepass=(lowbits lowbits_lims) | (if (else 0 (mixed main)) rewrite id) # a comment\n| (polish polish_steps) keep=3;pipeline=(repeat 2 ((prepass prepass_steps) | (egglog \"round\" iter_limit match_limit ban_length trace)))").unwrap();
+        let p = Passes::parse("extra=0 prepass=(lowbits lowbits_lims) | (if (on_main 0 mixed) rewrite id) # a comment\n| (polish polish_steps) keep=3;pipeline=(repeat 2 ((prepass prepass_steps) | (egglog \"round\" iter_limit match_limit ban_length trace)))").unwrap();
         assert_eq!((after_entry(&p, "extra"), after_entry(&p, "keep")), (0, 3));
-        assert_eq!(body(&p, "prepass"), reread("(lowbits lowbits_lims) | (if (else 0 (mixed main)) rewrite id) | (polish polish_steps)"));
+        assert_eq!(body(&p, "prepass"), reread("(lowbits lowbits_lims) | (if (on_main 0 mixed) rewrite id) | (polish polish_steps)"));
         let pipeline = "(repeat 2 ((prepass prepass_steps) | (egglog \"round\" iter_limit match_limit ban_length trace)))";
         assert_eq!(body(&p, "pipeline"), body(&Passes::parse(&format!("pipeline={pipeline}")).unwrap(), "pipeline"));
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
-        let p = Passes::parse("prepass=(scope (t = id | (rewrites = (counter unified_rewrites rewrites) | semi_leaves = 2 | rewrite) | (filter (size < (else 0 (size (main t))) || size <= (else 0 (size (main t))) * 3 / 4 && !tiny)) | (cand pre_halve_input \"halve_input\" t)))").unwrap();
-        assert_eq!(body(&p, "prepass"), "(scope (t = id | (rewrites = (counter unified_rewrites rewrites) | semi_leaves = 2 | rewrite) | (filter (size < (else 0 (size (main t))) || size <= (else 0 (size (main t))) * 3 / 4 && !tiny)) | (cand pre_halve_input \"halve_input\" t)))");
+        let p = Passes::parse("prepass=(scope (t = all_of | (rewrites = (counter unified_rewrites rewrites) | semi_leaves = 2 | rewrite) | (filter (size < (on_main 0 size t) || size <= (on_main 0 size t) * 3 / 4 && !tiny)) | (cand pre_halve_input \"halve_input\" t)))").unwrap();
+        assert_eq!(body(&p, "prepass"), "(scope (t = all_of | (rewrites = (counter unified_rewrites rewrites) | semi_leaves = 2 | rewrite) | (filter (size < (on_main 0 size t) || size <= (on_main 0 size t) * 3 / 4 && !tiny)) | (cand pre_halve_input \"halve_input\" t)))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(body(&d, "polish"), reread(&polish(&crate::linear_mba::POLISH.map(|(n, _)| n))));
-        let p = Passes::parse("(def @inline (twice) (repeat 2 rewrite)) prepass=twice | (best 1 (twice | rewrite) (simba simba_steps)) pipeline=(repeat 1 (first_round (main | (prepass prepass_steps)) id)) | (polish polish_steps)").unwrap();
+        let p = Passes::parse("(def @inline (twice) (repeat 2 rewrite)) prepass=twice | (best 1 (twice | rewrite) (simba simba_steps)) pipeline=(repeat 1 (first_round (on_main empty (prepass prepass_steps)) id)) | (polish polish_steps)").unwrap();
         assert_eq!(body(&p, "prepass"), "twice | (best 1 (twice | rewrite) (simba simba_steps))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let dir = std::env::temp_dir().join(format!("eggy1-passes-{}", std::process::id()));
@@ -366,8 +366,8 @@ times = extra + 1 # a new variable
         prog.read(defs).unwrap();
         let unused: Vec<String> = prog.finish().unwrap().1.into_iter().filter(|w| w.contains("never used")).collect();
         assert_eq!(unused, ["(def (simplify) ...) is never used: it runs only where a later item calls it"], "mba.pipe uses its definitions but the one a program calls");
-        let p = Passes::parse("prepass=rewrite | time_limit = 500 | (relate relate_lims memo_key rewrite) | time_limit = (else 0 (size main))-1 * 2 | (tfunc tfunc_lims) | time_limit = inf | (lowbits lowbits_lims)").unwrap();
-        assert_eq!(body(&p, "prepass"), "rewrite | time_limit = 500 | (relate relate_lims memo_key rewrite) | time_limit = (else 0 (size main)) - 1 * 2 | (tfunc tfunc_lims) | time_limit = inf | (lowbits lowbits_lims)");
+        let p = Passes::parse("prepass=rewrite | time_limit = 500 | (relate relate_lims memo_key rewrite) | time_limit = (on_main 0 size)-1 * 2 | (tfunc tfunc_lims) | time_limit = inf | (lowbits lowbits_lims)").unwrap();
+        assert_eq!(body(&p, "prepass"), "rewrite | time_limit = 500 | (relate relate_lims memo_key rewrite) | time_limit = (on_main 0 size) - 1 * 2 | (tfunc tfunc_lims) | time_limit = inf | (lowbits lowbits_lims)");
         assert_eq!(p, Passes::parse(&body(&p, "prepass").replace("rewrite |", "prepass=rewrite |")).unwrap());
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let flat = Passes::parse("(def @inline (g) (relate relate_lims memo_key rewrite) | (tfunc tfunc_lims)) (def @inline (h) ((relate relate_lims memo_key rewrite) | (tfunc tfunc_lims))) prepass=(lowbits lowbits_lims) | g | (finish rewrite) rewrite=(lowbits lowbits_lims) | h | (finish rewrite)").unwrap();
@@ -389,8 +389,8 @@ times = extra + 1 # a new variable
         assert_eq!(steps.count(), 0, "an assignment after | stays in the pipeline");
         let p = Passes::parse("prepass=(lowbits lowbits_lims) split_runs=4").unwrap();
         assert_eq!((body(&p, "prepass").as_str(), after_entry(&p, "split_runs")), ("(lowbits lowbits_lims)", 4));
-        let p = Passes::parse("prepass=(lowbits lowbits_lims) | split_runs = (else 0 (vars main)) * 2 | rewrite extra=0").unwrap();
-        assert_eq!((body(&p, "prepass").as_str(), after_entry(&p, "extra")), ("(lowbits lowbits_lims) | split_runs = (else 0 (vars main)) * 2 | rewrite", 0));
+        let p = Passes::parse("prepass=(lowbits lowbits_lims) | split_runs = (on_main 0 vars) * 2 | rewrite extra=0").unwrap();
+        assert_eq!((body(&p, "prepass").as_str(), after_entry(&p, "extra")), ("(lowbits lowbits_lims) | split_runs = (on_main 0 vars) * 2 | rewrite", 0));
         let p = Passes::parse("time_limit=2000 cand_bit_splits=3").unwrap();
         assert_eq!(after_entry(&p, "cand_bit_splits"), 3);
         assert!(p.to_string().contains(" time_limit=2000 cand_bit_splits=3 "), "{p}");
@@ -428,19 +428,19 @@ times = extra + 1 # a new variable
 
     #[test]
     fn explicit_parameters() {
-        let spec = "(def (f p:[term]->[term] g:[term]) g | p) (def (twice p g:[term]) (p (p g))) (def (big k g:[term]) (else 0 (size (main g))) > k) prepass=(f rewrite) | t = id | u = (twice (relate relate_lims memo_key rewrite) t) | (if (big 3) u id)";
+        let spec = "(def (f p:[term]->[term] g:[term]) g | p) (def (twice p g:[term]) (p (p g))) (def (big k g:[term]) (on_main 0 size g) > k) prepass=(f rewrite) | t = all_of | u = (twice (relate relate_lims memo_key rewrite) t) | (if (big 3) u id)";
         let p = Passes::parse(spec).unwrap();
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
-        assert!(p.to_string().contains("(def (big k:num g:[term]) (else 0 (size (main g))) > k)"), "{p}");
+        assert!(p.to_string().contains("(def (big k:num g:[term]) (on_main 0 size g) > k)"), "{p}");
     }
 
     #[test]
     fn pipelines_that_give_a_number() {
-        let spec = "(def (f g) g | rewrite | main | size | (else 0)) (def (h g:[term]) g | (lowbits lowbits_lims) | main | size | (else 0) > 3) (def @inline (k p:[term]->[term] g:[term]) g | p | (union id g)) prepass=split_runs = (rewrite | main | size | (else 0)) | n = (t = rewrite | main | size | (else 0)) | (if (n < f) (k (t | rewrite)) id) | (filter (h ((lowbits lowbits_lims) | unshift)))";
+        let spec = "(def (f g) g | rewrite | (on_main 0 size)) (def (h g:[term]) g | (lowbits lowbits_lims) | (on_main 0 size) > 3) (def @inline (k p:[term]->[term] g:[term]) g | p | (union id g)) prepass=split_runs = (rewrite | (on_main 0 size)) | n = (t = rewrite | (on_main 0 size)) | (if (n < f) (k (t | rewrite)) id) | (filter (h ((lowbits lowbits_lims) | unshift)))";
         let p = Passes::parse(spec).unwrap();
         let s = p.to_string();
-        for part in ["(def (f g:[term]) g | rewrite | main | size | (else 0))", "(def (h g:[term]) g | (lowbits lowbits_lims) | main | size | (else 0) > 3)", "(def @inline (k p:[term]->[term] g:[term]) g | p | (union id g))", "split_runs = (rewrite | main | size | (else 0))", "n = (t = rewrite | main | size | (else 0)) | (if (n < f) (k (t | rewrite)) id)", "(filter (h ((lowbits lowbits_lims) | unshift)))"] {
+        for part in ["(def (f g:[term]) g | rewrite | (on_main 0 size))", "(def (h g:[term]) g | (lowbits lowbits_lims) | (on_main 0 size) > 3)", "(def @inline (k p:[term]->[term] g:[term]) g | p | (union id g))", "split_runs = (rewrite | (on_main 0 size))", "n = (t = rewrite | (on_main 0 size)) | (if (n < f) (k (t | rewrite)) id)", "(filter (h ((lowbits lowbits_lims) | unshift)))"] {
             assert!(s.contains(part), "{part}: {s}");
         }
         assert_eq!(Passes::parse(&s).unwrap(), p);
@@ -449,24 +449,24 @@ times = extra + 1 # a new variable
 
     #[test]
     fn def_parameters() {
-        let spec = "(def (try_without p g) g | (best 1 p (use_relate = 0 | p))) (def (hold r:[term] p:[term]->[term] g) g | p | (union id r)) prepass=(try_without rewrite) | t = id | (hold t ((lowbits lowbits_lims) | rewrite))";
+        let spec = "(def (try_without p g) g | (best 1 p (use_relate = 0 | p))) (def (hold r:[term] p:[term]->[term] g) g | p | (union id r)) prepass=(try_without rewrite) | t = all_of | (hold t ((lowbits lowbits_lims) | rewrite))";
         let p = Passes::parse(spec).unwrap();
-        assert_eq!(body(&p, "prepass"), "(try_without rewrite) | t = id | (hold t ((lowbits lowbits_lims) | rewrite))");
+        assert_eq!(body(&p, "prepass"), "(try_without rewrite) | t = all_of | (hold t ((lowbits lowbits_lims) | rewrite))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         assert!(format!("{p:#}").contains("
 # (hold r:[term] p:[term]->[term] g:[term]) [term]
 (def (hold r:[term] p:[term]->[term] g:[term]) g | p | (union id r))
 "), "{p:#}");
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);
-        let inline = Passes::parse("(def @inline (g r:[term] p:[term]->[term]) p | r) prepass=(t = id) | (g t rewrite) | u = id | (g u (if ((else 0 (size main)) > 1) id id))").unwrap();
-        assert_eq!(body(&inline, "prepass"), "t = id | (g t rewrite) | u = id | (g u (if ((else 0 (size main)) > 1) id id))", "an @inline call as written");
+        let inline = Passes::parse("(def @inline (g r:[term] p:[term]->[term]) p | r) prepass=(t = all_of) | (g t rewrite) | u = all_of | (g u (if ((on_main 0 size) > 1) id id))").unwrap();
+        assert_eq!(body(&inline, "prepass"), "t = all_of | (g t rewrite) | u = all_of | (g u (if ((on_main 0 size) > 1) id id))", "an @inline call as written");
     }
 
     #[test]
     fn numeric_parameters() {
-        let spec = "(def (with_budget n p:[term]->[term] x) x | rewrites = (counter n rewrites) | p) (def (if_small k p x) x | (if ((else 0 (size main)) <= k) p id)) (def (gq q:[term]->[term] x) x | q | rewrite)             (def (f n x) x | (if_small (n * 2) (gq ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))             (def @inline (lim n p:[term]->[term]) split_runs = n | p) (def @inline (lim2 n p:[term]->[term]) (split_runs = n | p))             prepass=(f 3) | (lim inf id) | (lim2 ((else 0 (size main)) - 1) (with_budget 8 rewrite))";
+        let spec = "(def (with_budget n p:[term]->[term] x) x | rewrites = (counter n rewrites) | p) (def (if_small k p x) x | (if ((on_main 0 size) <= k) p id)) (def (gq q:[term]->[term] x) x | q | rewrite)             (def (f n x) x | (if_small (n * 2) (gq ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))             (def @inline (lim n p:[term]->[term]) split_runs = n | p) (def @inline (lim2 n p:[term]->[term]) (split_runs = n | p))             prepass=(f 3) | (lim inf id) | (lim2 ((on_main 0 size) - 1) (with_budget 8 rewrite))";
         let p = Passes::parse(spec).unwrap();
-        assert_eq!(body(&p, "prepass"), "(f 3) | (lim inf id) | (lim2 ((else 0 (size main)) - 1) (with_budget 8 rewrite))");
+        assert_eq!(body(&p, "prepass"), "(f 3) | (lim inf id) | (lim2 ((on_main 0 size) - 1) (with_budget 8 rewrite))");
         assert!(p.to_string().contains(" (def @inline (lim n p:[term]->[term]) split_runs = n | p) (def @inline (lim2 n p:[term]->[term]) split_runs = n | p) "), "{p}");
         assert_eq!(Passes::parse(&p.to_string()).unwrap_or_else(|e| panic!("{e}: {p}")), p);
         assert_eq!(Passes::parse(&format!("{p:#}")).unwrap(), p);

@@ -25,7 +25,7 @@ fn off_ends_with_its_scope() {
         in_scope(|| {
             bind(switch("relate"), crate::lang::Value::Word(1));
             let env = crate::lang::eval::Env::new(&p);
-            let r = crate::lang::eval::run(&parse("(if use_relate id empty)").unwrap(), crate::lang::Value::Seq(vec![x()]), &env).unwrap().into_elems();
+            let r = crate::lang::eval::run(&crate::lang::elab::parse_on("(if use_relate id empty all_of)", &super::MBA_DEFS, &mut Vec::new(), crate::lang::types::Ty::parse("[term]").unwrap()).unwrap(), crate::lang::Value::Seq(vec![x()]), &env).unwrap().into_elems();
             assert_eq!(r.len(), 1, "a run inside the program keeps the bindings of its caller");
             bind(switch("tfunc"), crate::lang::Value::Word(0));
         });

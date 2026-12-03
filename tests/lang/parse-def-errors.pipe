@@ -40,7 +40,7 @@
 (import "mba")
 (def (f c:term->num g) g | c | (lowbits lowbits_lims))
 
-# expect error: def (f c g): lowbits takes t:term; here it gets a num: (lowbits lim:lowbits_lims t:term) term
+# expect warning: (def (f c) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")

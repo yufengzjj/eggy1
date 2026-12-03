@@ -4,6 +4,6 @@ eggy1 --passes "rewrite=(best 1 simba small_blocks)" -n u32 "(x ^ y) + 2*(x & y)
 2
 ==== stdout
 ==== stderr
-error: invalid value 'rewrite=(best 1 simba small_blocks)' for '--passes <PASSES>': def (mba.rewrite g): simba got 1 of its 2 arguments, so it gives ([term]->[term])->term?; best takes p:[term]->[term]...
+error: invalid value 'rewrite=(best 1 simba small_blocks)' for '--passes <PASSES>': def (mba.rewrite g): simba takes (p:[term]->[term], t:term); here it gets a list: (simba p:[term]->[term] t:term) term?
 
 For more information, try '--help'.

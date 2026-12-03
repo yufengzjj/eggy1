@@ -6,8 +6,7 @@
 use super::ast::{Apply, Args, Cell, Choice, Feed, Fun, Parts, Head, Holds, Lit, On, Pipe, Slot, show_expr};
 use super::builtins::Builtin;
 use super::defs::Call;
-use super::shadow::Kind;
-use super::infer::{At, Fault, Infer, Inst, Own, Rule, Take, TupleUse};
+use super::infer::{At, Fault, Infer, Inst, Kind, Own, Rule, Take, TupleUse};
 use super::types::{Rep, Sig, Spelling, Ty};
 
 /// The function a call calls, for the messages of its junctions.
@@ -220,10 +219,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
             Ok(t)
         }
         Pipe::App(Fun::Builtin(b), args) if b.sig.is_op() => {
-            let mark = cx.sites_mark();
-            let t = infix_call(cx, b, args, previous, p)?;
-            cx.expression_site(mark, previous, &t, || show_expr(p, 1));
-            Ok(t)
+            expression(cx, previous, p, args.cell, |cx, on| infix_call(cx, b, args, on, p))
         }
         Pipe::App(Fun::Builtin(b), args) => builtin_call(cx, b, args, previous),
         Pipe::App(Fun::Def(c), args) => def_call(cx, c, args, previous, p),
@@ -299,7 +295,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
                 Some(had) => {
                     let t = step(cx, e, previous)?;
                     let want = had.clone();
-                    cx.site(Kind::Value, None, || super::vars::var(i).shown());
+                    cx.site(Kind::Value, None, move || super::vars::var(i).shown());
                     cx.junction(Rule::Arg, &t, &had, &had, At::Feed(*cell), Parts::whole, None, move |cx, f, g, _| {
                         let g = cx.zonk(g);
                         let e = show_expr(e, 1);
@@ -342,21 +338,30 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
     }
 }
 
+/// The expression `e`, a call written with an operator whose cell is `cell`, given a value of
+/// type `previous` and checked by `f` on the value it takes (`Infer::end_expression`).
+fn expression<'a>(
+    cx: &mut Infer<'a>, previous: &Ty, e: &'a Pipe, cell: Cell,
+    f: impl FnOnce(&mut Infer<'a>, &Ty) -> Result<Ty, String>,
+) -> Result<Ty, String> {
+    if matches!(cx.resolve(previous), Ty::Nothing) {
+        return f(cx, previous);
+    }
+    let on = cx.start_expression();
+    let t = f(cx, &on);
+    let why = move |cx: &Infer, _, g: &Ty, p: &Ty| {
+        Some(format!("{} takes {}; here it gets {}", show_expr(e, 1), cx.zonk(p), what(cx, g)))
+    };
+    cx.end_expression(previous, t, At::Feed(cell), || show_expr(e, 1), why)
+}
+
 /// The steps `ps` of a `@junction` or `@convert` body on `previous`: each after a step that
-/// gives a value is checked on none, and an error where a call in it would take that value.
+/// gives a value is checked on none, no value flowing between them.
 fn separate_steps<'a>(cx: &mut Infer<'a>, ps: &'a [Pipe], previous: &Ty) -> Result<Ty, String> {
     let mut t = previous.clone();
     let mut flows = false;
     for q in ps {
-        let had = cx.unfilled_count();
-        let got = step(cx, q, if flows { &Ty::Nothing } else { &t });
-        if let Some(n) = cx.unfilled_since(had).filter(|_| flows) {
-            return Err(format!(
-                "{n} would take the previous step's output: a @junction or @convert body has no \
-                 data flow, its | only separates steps; write every argument"
-            ));
-        }
-        let got = got?;
+        let got = step(cx, q, if flows { &Ty::Nothing } else { &t })?;
         if super::eval::step_kind(q) != super::eval::StepKind::Nothing {
             (t, flows) = (got, true);
         } else if !flows {
@@ -520,7 +525,7 @@ fn infix_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, previ
             _ => (y.clone(), x.clone(), false),
         };
         let s2 = shown.clone();
-        cx.site(Kind::Value, None, || shown.clone());
+        cx.site(Kind::Value, None, { let s = shown.clone(); move || s.clone() });
         cx.junction(Rule::Arg, &g, &w, &w, At::Nowhere, Parts::as_is, None, move |cx, _, g, w| Some(match first {
             true => compares(cx, &s2, args, g, w),
             false => compares(cx, &s2, args, w, g),
@@ -552,7 +557,7 @@ fn infix_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, previ
     };
     let (n2, s2) = (name.clone(), shown.clone());
     let first = matches!(cx.resolve(&g0), Ty::Var(_));
-    cx.site(Kind::Value, None, || shown.clone());
+    cx.site(Kind::Value, None, { let s = shown.clone(); move || s.clone() });
     cx.junction(Rule::Arg, &g, &w, &w, At::Nowhere, Parts::as_is, None, move |cx, _, g, w| Some(match first {
         true => operands(cx, &n2, &s2, args, g, w),
         false => operands(cx, &n2, &s2, args, w, g),
@@ -670,7 +675,7 @@ fn param_step(cx: &mut Infer, i: usize, previous: &Ty, cell: Cell, at: &Pipe) ->
     if matches!(cx.resolve(previous), Ty::Nothing) {
         return Ok(cx.unfilled(&n, &Ty::func(a, r)));
     }
-    cx.site(Kind::Filled, None, || n.clone());
+    cx.site(Kind::Filled, None, { let n = n.clone(); move || n.clone() });
     cx.junction(Rule::Last, previous, &a, &r, At::Feed(cell), Parts::any, None, move |cx, _, g, _| Some(format!("parameter {} is used as {} and as a step on {}", cx.names[i], cx.zonk(&cx.params[i]), what(cx, g))))
 }
 
@@ -940,11 +945,12 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, previous: &Ty, callee: C
             if !matches!(**v, Ty::Fn(..)) && super::elab::gives_fn(a).is_some() {
                 return Err(mismatch(&super::elab::says_fn(a), &whose(cx)));
             }
-            let mark = cx.sites_mark();
-            let gives = step(cx, a, w)?;
             if bare(a) {
-                cx.fn_value_sites(mark);
+                cx.bare_next();
             }
+            let gives = step(cx, a, w);
+            cx.bare_done();
+            let gives = gives?;
             if matches!(cx.resolve(&gives), Ty::Fn(..)) && super::elab::gives_fn(a).is_some() {
                 return Err(mismatch(&super::elab::says_fn(a), &whose(cx)));
             }
@@ -964,10 +970,8 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, previous: &Ty, callee: C
 /// it is an expression.
 fn def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, previous: &Ty, at: &'a Pipe) -> Result<Ty, String> {
     if c.def.inline && super::lexer::is_operator(&c.def.name) {
-        let mark = cx.sites_mark();
-        let t = infix_def_call(cx, c, args, previous, at)?;
-        cx.expression_site(mark, previous, &t, || show_expr(at, 1));
-        return Ok(t);
+        let f = |cx: &mut Infer<'a>, on: &Ty| infix_def_call(cx, c, args, on, at);
+        return expression(cx, previous, at, args.cell, f);
     }
     if c.def.inline {
         let sig = expanded_sig(&c.def);
@@ -1212,8 +1216,8 @@ fn def_call_on<'a>(cx: &mut Infer<'a>, c: &'a Call, inst: &Inst, result: &Ty, ar
     let reads = (!written.is_empty() && args.len() <= n).then(|| cx.fresh());
     let kind = match () {
         _ if d.inline => Kind::Inline,
-        _ if d.sig.gives_nothing() => Kind::NoResult,
         _ if at_n.is_some() => Kind::Written,
+        _ if d.sig.gives_nothing() => Kind::NoResult,
         _ => Kind::Filled,
     };
     cx.site(kind, Some(inst), || d.shown());
@@ -1264,25 +1268,39 @@ fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, previous: &Ty) -> Result<Ty, Stri
     };
     let (result, holes) = all.positions().expect("a tuple of the types").split_last().expect("a result");
     let (holes, result) = (holes.to_vec(), result.clone());
-    let left = holes.len() - usize::from(a.takes_previous);
-    let gives = Ty::function(&holes[..left], result.clone());
+    let gives = Ty::function(&holes, result.clone());
     if a.takes_previous
         && let Some(last) = a.holes.last()
     {
+        let at_last = holes.last().cloned().expect("a hole");
         if matches!(cx.resolve(previous), Ty::Nothing) {
-            head(cx, a, &holes[left], inst.as_ref(), &result)?;
-            return Ok(cx.unfilled(&a.name(), &Ty::function(&holes, result)));
+            head(cx, a, &at_last, inst.as_ref(), &result)?;
+            return Ok(cx.unfilled(&a.name(), &gives));
         }
-        let want = holes[left].clone();
+        // The parameters left take one value, a tuple of them where there are several.
+        let want = match &holes[..] {
+            [h] => h.clone(),
+            hs => Ty::Tuple(hs.iter().cloned().collect()),
+        };
         let whole = matches!(a.head, Head::Value(..)) && !gives_whole_fn(a);
         match &a.head {
             Head::Call { call: Pipe::App(Fun::Def(c), _), .. } if c.def.inline => {
                 cx.site(Kind::Inline, None, || a.name())
             }
-            _ => cx.site_lacking(|| a.name(), inst.as_ref(), &holes, &result),
+            _ => cx.site(Kind::Filled, inst.as_ref(), || a.name()),
         }
-        let t = cx.junction(Rule::Last, previous, &want, &gives, At::Feed(a.feed), if whole { Parts::as_is } else { Parts::any }, None, move |cx, _, g, _| {
-            let shown = if last.name.is_empty() { last.ty.to_string() } else { last.to_string() };
+        cx.lacking(gives.clone());
+        let allow = if whole { Parts::as_is } else { Parts::any };
+        let (at, r) = (At::Feed(a.feed), &result);
+        let t = cx.junction(Rule::Last, previous, &want, r, at, allow, None, move |cx, _, g, _| {
+            let named = |h: &super::types::Param| match h.name.is_empty() {
+                true => h.ty.to_string(),
+                false => h.to_string(),
+            };
+            let shown = match &a.holes[..] {
+                [_] => named(last),
+                hs => format!("({})", hs.iter().map(named).collect::<Vec<_>>().join(", ")),
+            };
             let sig = match &a.head {
                 Head::Call { call: Pipe::App(Fun::Builtin(b), _), .. } => format!(": {}", b.sig),
                 Head::Call { call: Pipe::App(Fun::Def(c), _), .. } => format!(": {}", def_sig(cx, c).0),
@@ -1290,7 +1308,7 @@ fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, previous: &Ty) -> Result<Ty, Stri
             };
             Some(format!("{} takes {shown}; here it gets {}{sig}", a.name(), what(cx, g)))
         })?;
-        head(cx, a, &want, inst.as_ref(), &result)?;
+        head(cx, a, &at_last, inst.as_ref(), &result)?;
         return Ok(t);
     }
     let want = holes.last().cloned().unwrap_or_else(|| cx.fresh());
@@ -1347,6 +1365,16 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, previous: &Ty, inst: Option<&Inst>
         (Head::Call { .. }, _) => Ok(()),
         (Head::Value(f, args), _) => {
             let ts: Vec<Ty> = args.iter().map(|(_, t)| fresh_vars(cx, t)).collect();
+            if let Pipe::Var(Slot::Local(n, Holds::Fn(t, _))) = f {
+                let r = cx.fresh();
+                let f = ts.iter().rev().fold(r.clone(), |r, t| Ty::func(t.clone(), r));
+                if !cx.unify(t, &f) {
+                    return Err(format!("{n} holds {t}; here it is used as {}", cx.zonk(&f)));
+                }
+                if a.holes.is_empty() {
+                    cx.unify(&r, result);
+                }
+            }
             if let Pipe::Var(Slot::Param(i, ..)) = f {
                 let i = cx.base + *i;
                 let r = cx.fresh();
@@ -1360,12 +1388,7 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, previous: &Ty, inst: Option<&Inst>
                 }
             }
             for (k, ((q, _), t)) in args.iter().zip(ts).enumerate() {
-                match t {
-                    Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) => {
-                        step(cx, q, previous)?;
-                    }
-                    t => arg(cx, &t, q, previous, Owner::Apply(a, t.clone()), At::Wrap(a.feed, k))?,
-                }
+                arg(cx, &t, q, previous, Owner::Apply(a, t.clone()), At::Wrap(a.feed, k))?;
             }
             Ok(())
         }
@@ -1438,11 +1461,12 @@ fn fn_position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty) -> Result<(), String
     let takes = format!("a position of the tuple takes {t}");
     match t {
         Ty::Fn(a, r) if t.reads_given() => {
-            let mark = cx.sites_mark();
-            let gives = step(cx, q, a)?;
             if bare(q) {
-                cx.fn_value_sites(mark);
+                cx.bare_next();
             }
+            let gives = step(cx, q, a);
+            cx.bare_done();
+            let gives = gives?;
             cx.site(Kind::Result, None, || super::ast::stage(q));
             cx.junction(Rule::Arg, &gives, r, r, At::Nowhere, Parts::as_is, None, move |cx, f, g, w| Some(match f {
                 Fault::Default => opt_needed(cx, &super::ast::stage(q), g),
@@ -1467,11 +1491,12 @@ fn fn_position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty) -> Result<(), String
 fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, previous: &Ty, owner: Owner<'a>, at: At) -> Result<(), String> {
     let gives = match t {
         Ty::Fn(w, v) if t.reads_given() => {
-            let mark = cx.sites_mark();
-            let gives = step(cx, a, w)?;
             if bare(a) {
-                cx.fn_value_sites(mark);
+                cx.bare_next();
             }
+            let gives = step(cx, a, w);
+            cx.bare_done();
+            let gives = gives?;
             if matches!(cx.resolve(&gives), Ty::Fn(..)) && super::elab::gives_fn(a).is_some() {
                 return Err(mismatch(&super::elab::says_fn(a), &owner.show(cx)));
             }
@@ -1626,7 +1651,6 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
             .map_err(|e| format!("{}: {e}", d.what))?;
     }
     cx.finish().map_err(what)?;
-    cx.compare_sites(|| group.iter().map(|d| d.what).collect::<Vec<_>>().join(", "));
     cx.write_checked();
     let general: Vec<(Vec<Ty>, Vec<u32>)> = parts
         .into_iter()
@@ -1736,7 +1760,6 @@ pub(crate) fn defined_type(locals: &[(String, Ty)], previous: &Ty, p: &Pipe) -> 
     let t = fresh_vars(cx, previous);
     step(cx, p, &t)?;
     cx.finish()?;
-    cx.compare_sites(|| super::ast::show(p));
     Ok(cx.defined.take().map(|g| cx.zonk(&g)))
 }
 

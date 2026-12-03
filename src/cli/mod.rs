@@ -50,7 +50,7 @@ pub fn preamble(cli: &Cli) -> String {
 /// result.
 pub fn statement(expr: &str) -> String {
     let expr = quoted(&expr.replace(['\n', '\r'], " "));
-    format!("(parse num_type {expr}) | list.one | simplify | main | show\n")
+    format!("(parse num_type {expr}) | simplify | main | show\n")
 }
 
 /// The program `cli` stands for, read and checked: `preamble`, the `--passes` items, then

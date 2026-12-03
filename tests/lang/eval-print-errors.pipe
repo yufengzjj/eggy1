@@ -3,7 +3,7 @@
 x3 = (parse num_type "x + 253")
 x3 | main | (assert ((else 0 size) > 3) "not \"big\" \\ (#)") | rewrite
 
-# expect error: not "big" \ (#)
+# expect error: (else 0 size) > 3 gives term->num, not a num
 
 # ---
 (import "mba")

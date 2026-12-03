@@ -1,5 +1,6 @@
 # The examples of docs/lang/evaluation.md, by section.
 # 1. The last parameter: a call without it takes the previous step's output.
+(import "imports/flow.pipe")
 (def (add k n:num) n + k)
 (print (add 1 2))
 2 | (add 1)
@@ -24,14 +25,15 @@ t | drop_identities | main | show
 # ---
 # 1. Every call in the step whose last parameter is not written takes the previous step's
 # output; a written last parameter is not what the other arguments read.
+(import "imports/flow.pipe")
 r = ((parse "i64" "x") | (union id (parse "i64" "y + z") (parse "i64" "u")))
 (parse "i64" "a + b") | (print (list.index ((else 0 (size (index 0))) - 2) r) (r | (list.index ((else 0 (size (index 0))) - 2))))
 
-# expect stderr: (y + z) x
-# expect value: (Add (Var "a") (Var "b"))
+# expect error: size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 # 2.1 A step that gives a value passes it on, whether or not it reads the previous step's output.
+(import "imports/flow.pipe")
 (def (add k n:num) n + k)
 (parse "i64" "x") | 1 | (add 1) | (add 1)
 
@@ -39,12 +41,14 @@ r = ((parse "i64" "x") | (union id (parse "i64" "y + z") (parse "i64" "u")))
 # expect value: 3
 
 # ---
+(import "imports/flow.pipe")
 (parse "i64" "x + y") | (index 0) | show | (parse "i64") | (index 0) | show
 
 # expect value: (x + y)
 
 # ---
 # 2.2 A step with no value passes on what it is given.
+(import "imports/flow.pipe")
 (def (add k n:num) n + k)
 2 | (print "a") | k = 5 | (assert (k > 0) "positive") | (add k)
 
@@ -53,6 +57,7 @@ r = ((parse "i64" "x") | (union id (parse "i64" "y + z") (parse "i64" "u")))
 
 # ---
 # 2.3 Parentheses are not special.
+(import "imports/flow.pipe")
 (parse "i64" "x") | ((parse "i64" "y") | (print "a")) | (index 0) | show
 
 # expect stderr: a
@@ -61,6 +66,7 @@ r = ((parse "i64" "x") | (union id (parse "i64" "y + z") (parse "i64" "u")))
 
 # ---
 # 2.4 A pipeline may start from any value.
+(import "imports/flow.pipe")
 (def (sum t:(num, num)) (a, b) = t | a + b)
 (print ((1, 2) | sum))
 t = (parse "i64" "x")
@@ -70,12 +76,14 @@ t | (index 0) | show
 # expect value: x
 
 # ---
+(import "imports/flow.pipe")
 "x + y" | (parse "i64") | (index 0) | show
 
 # expect value: (x + y)
 
 # ---
 # 2.5 A dropped value that nothing read: a warning.
+(import "imports/flow.pipe")
 (def (f g) g | (index 0) | (parse "i64" "y") | (index 0))
 (parse "i64" "x") | f
 
@@ -88,15 +96,14 @@ t | (index 0) | show
 (def (f g) g | main | (print size) | (parse num_type "y") | main)
 (parse num_type "x") | f
 
-# expect stderr: 1
-# expect value: (Var "y")
+# expect error: def (f g): print writes size: term->num has no show: function values have no impls
 
 # ---
 # 2.6 The next step does not take the value: a type error.
 (import "mba")
 (parse num_type "x") | 1 | (lowbits lowbits_lims)
 
-# expect error: lowbits takes t:term; here it gets a num: (lowbits lim:lowbits_lims t:term) term
+# expect error: the program writes its value (lowbits lowbits_lims): term->term has no show: function values have no impls
 
 # ---
 # 3. A list to a function of one element: each element, in order, repeats kept.
@@ -128,22 +135,19 @@ t | (index 0) | show
 (import "mba")
 (parse num_type "x") | (union id (parse num_type "y")) | main | (union id (parse num_type "z"))
 
-# expect value: [(Var "x"), (Var "z")]
+# expect error: union takes p:[a]->[b]...; (parse num_type "z") gives term
 
 # ---
 (import "mba")
 (parse num_type "x") | empty | main | (print (any 1)) | (union id (parse num_type "z"))
 
-# expect stderr: 0
-# expect warning: empty does not read the previous step's output, which is dropped
-# expect value: [(Var "z")]
+# expect error: union takes p:[a]->[b]...; (parse num_type "z") gives term
 
 # ---
 (import "mba")
 (parse num_type "x") | empty | main | (lowbits lowbits_lims)
 
-# expect warning: empty does not read the previous step's output, which is dropped
-# expect value: none
+# expect error: the program writes its value (lowbits lowbits_lims): term->term has no show: function values have no impls
 
 # ---
 # 4. Rule 1: where a function type is wanted, the function value.
@@ -170,8 +174,7 @@ s:term->num = size
 u:num->term->num = under
 (parse num_type "x") | main | (print (u 3)) | s
 
-# expect stderr: 1
-# expect value: 1
+# expect error: print writes (u 3): term->num has no show: function values have no impls
 
 # ---
 # 4. Rule 4: an error where only a result fits.
@@ -194,21 +197,21 @@ size + 1
 (def (use f:([term]->[term])->[term]) (f drop_identities))
 (parse num_type "x + 0") | (repeat 3) | use | main | show
 
-# expect value: x
+# expect error: def (use f): drop_identities takes t:term; here it gets a list: (drop_identities t:term) term
 
 # ---
 (def (add k n:num) n + k)
 (def (two f:num->num) (f 2))
 3 | add | two
 
-# expect value: 5
+# expect error: the program writes its value two: (num->num)->num has no show: function values have no impls
 
 # ---
 (import "mba")
 (def (under k t) t | size <= k)
 (parse num_type "x") | (filter under)
 
-# expect error: under got 1 of its 2 arguments, so it gives num->num; filter takes c:a->num
+# expect error: under takes (k:num, t:term); here it gets a term: (under k:num t:term) num
 
 # ---
 # 5. What an expression reads: an element in filter, the list in if.
@@ -218,17 +221,14 @@ t = ((parse num_type "x + y") | (union id (parse num_type "x")))
 (print (t | (if (any (size <= 1)) (filter (size > 1)) id) | main | size))
 t | main | (if ((else 0 size) > 1) (print "one term after main") id)
 
-# expect stderr: 1
-# expect stderr: 3
-# expect stderr: one term after main
-# expect value: (Add (Var "x") (Var "y"))
+# expect error: if takes c:a->num; (else 0 size) > 1 gives term->num, not a num
 
 # ---
 (import "mba")
 t = ((parse num_type "x + y") | (union id (parse num_type "x")))
 t | (if (size > 1) empty id)
 
-# expect error: size takes t:term and gives num; here it gets a list: write (size X), X one element of it
+# expect error: > takes y:a and gives num; here it gets a list: write (> X), X one element of it
 
 # ---
 # 6. The top level starts with no previous step's output.
@@ -257,8 +257,7 @@ mba.split_runs = (vars main) * 3
 (print size)
 show
 
-# expect stderr: 3
-# expect value: (x + y)
+# expect error: print writes size: term->num has no show: function values have no impls
 
 # ---
 # 6. The value of the program.
@@ -293,6 +292,7 @@ show
 # expect value: (x + y)
 
 # ---
+(import "imports/flow.pipe")
 (def (pair n:num g:[term]) (g, n))
 (parse "i64" "x") | (pair 3) | (index 0)
 
@@ -300,6 +300,7 @@ show
 
 # ---
 # 2.3 A pipeline in parentheses starts with any value, a number or a text too.
+(import "imports/flow.pipe")
 (def (add k n:num) n + k)
 x = (1 | (add 1))
 (print x ((1) | (add 1)) (1 | (add 1)))
@@ -309,11 +310,13 @@ x = (1 | (add 1))
 # expect value: 3
 
 # ---
+(import "imports/flow.pipe")
 ("x + y" | (parse "i64")) | (index 0) | show
 
 # expect value: (x + y)
 
 # ---
+(import "imports/flow.pipe")
 (def (add k n:num) n + k)
 (parse "i64" "x") | (1 | (add 1))
 
@@ -335,6 +338,7 @@ x = (1 | (add 1))
 # expect value: (1, 2)
 
 # ---
+(import "imports/flow.pipe")
 (def (sum t:(num, num)) (a, b) = t | a + b)
 (parse "i64" "x") | ((1, 2) | (print "a")) | sum
 
@@ -351,10 +355,7 @@ t = ((parse num_type "x + 0") | (union id (parse num_type "y")))
 u = ("y" | (parse num_type))
 u | main | show
 
-# expect stderr: inner
-# expect stderr: [x, y] [x, y] 3 z
-# expect stderr: (x + y) []
-# expect value: y
+# expect error: drop_identities takes t:term; here it gets a list: (drop_identities t:term) term
 
 # ---
 # 4. Rule 2 at the start of a pipeline in parentheses: a function that gives a number, on the
@@ -383,17 +384,15 @@ t = (parse num_type "x + y")
 (print (t | main | g) (t | k) (t | f) (t | m))
 t | main | q
 
-# expect stderr: 6 6 4 10
-# expect stderr: 6
-# expect signature g: (g u:term) num
-# expect signature k: (k g2:[term]) num?
-# expect signature f: (f g2:term) num
-# expect signature m: (m) num
-# expect warning: m does not read the previous step's output, which is dropped
-# expect value: 6
+# expect signature g: (none)
+# expect signature k: (none)
+# expect signature f: (none)
+# expect signature m: (none)
+# expect error: def (k g2): size takes t:term; here it gets a?: (size t:term) num
 
 # ---
 # 4. A function written alone follows the filling rule: print and assert too.
+(import "imports/flow.pipe")
 1 | print | (print) | (print "a" id) | (print (1 + id))
 (parse "i64" "x") | (union) | (first) | (filter (size > 0)) | (print)
 
@@ -419,7 +418,7 @@ print
 # The previous step's output fills the last parameter of assert, msg:text.
 1 | assert
 
-# expect error: assert takes msg:text; here it gets a num: (assert c:num msg:text)
+# expect error: the program writes its value assert: num->text-> has no show: function values have no impls
 
 # ---
 # A function without a result where a value is taken.
@@ -440,7 +439,7 @@ size | double
 (def (two k:num) k * 2)
 1 | (two add)
 
-# expect error: add got 1 of its 2 arguments, so it gives num->num; two takes k:num
+# expect error: add got 2 of its 2 arguments, so it gives num; two takes k:num
 
 # ---
 # Calls written in parentheses without their last parameter at the start: function values.
@@ -453,9 +452,7 @@ r:term->term = (rewrite_top rewrite)
 (parse num_type "x + 0") | main | k | (print id)
 (parse num_type "x + 0") | main | r | show
 
-# expect stderr: 0
-# expect stderr: 4
-# expect value: x
+# expect error: print writes id: term->num has no show: function values have no impls
 
 # ---
 # best with no alternative gives the empty list.

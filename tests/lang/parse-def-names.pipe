@@ -240,15 +240,15 @@
 
 # ---
 (import "mba")
-(def (mba.pipeline g) g | id)
+(def (mba.pipeline g) g | all_of)
 
 # ---
 (import "mba")
-(def (mba.rewrite g) g | id)
+(def (mba.rewrite g) g | all_of)
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | id)
+(def (mba.prepass_steps g) g | all_of)
 
 # ---
 (import "mba")

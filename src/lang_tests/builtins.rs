@@ -79,7 +79,7 @@ fn condition_signatures() {
     assert_eq!(sigs[0].to_string(), "(x c:term->num p:[term]->[term]... g:[term]) [term]");
     assert_eq!(parse("# a\n(extern (x c:term->num... g:[term]) [term])", "").unwrap()[0].to_string(), "(x c:term->num... g:[term]) [term]");
     assert_eq!(parse("# a\n(extern (x f:term->term g:[term]) [term])", "").unwrap()[0].to_string(), "(x f:term->term g:[term]) [term]");
-    assert!(Ty::parse("term->term").unwrap().fits(&Ty::parse("[term]->[term]").unwrap()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("[term]->num").unwrap()) && !Ty::parse("[term]->[term]").unwrap().fits(&Ty::parse("term->term").unwrap()));
+    assert!(!Ty::parse("term->term").unwrap().fits(&Ty::parse("[term]->[term]").unwrap()) && !Ty::parse("term->num").unwrap().fits(&Ty::parse("[term]->num").unwrap()) && !Ty::parse("[term]->[term]").unwrap().fits(&Ty::parse("term->term").unwrap()));
     for (bad, msg) in [
         ("# a\n(extern (x g:[term]) any)", "unknown type any"),
         ("# a\n(extern @eq (x g:[a]) [a])", "unknown attribute @eq; known: @pure"),

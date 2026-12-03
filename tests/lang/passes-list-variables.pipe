@@ -6,19 +6,19 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (t = id) | (filter (same (main u))))
+(def (mba.prepass_steps g) g | (t = all_of) | (filter (same (main u))))
 
 # expect error: prepass_steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (filter (same (main t))) | t = id)
+(def (mba.prepass_steps g) g | (filter (same (main t))) | t = all_of)
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.polish_steps g) g | (filter (size < (else 0 (size (main t))))))
+(def (mba.polish_steps g) g | (filter (size < (on_main 0 size t))))
 
 # expect error: polish_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
@@ -30,19 +30,19 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (if (else 0 (mixed main)) (t = id) id) | (label trace u))
+(def (mba.prepass_steps g) g | (if (on_main 0 mixed) (t = all_of) id) | (label trace u))
 
 # expect error: prepass_steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.pipeline g) g | (retry ((else 0 (size main)) < (else 0 (size (main t)))) id (t = id)))
+(def (mba.pipeline g) g | (retry ((on_main 0 size) < (on_main 0 size t)) id (t = all_of)))
 
 # expect error: pipeline reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | id | t = (filter (same (main t))))
+(def (mba.prepass_steps g) g | all_of | t = (filter (same (main t))))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
@@ -54,44 +54,44 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (filter (same (main t))) | t = id)
+(def (mba.prepass_steps g) g | (filter (same (main t))) | t = all_of)
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | t = (u = id) | u | (filter (same (main v))))
+(def (mba.prepass_steps g) g | t = (u = all_of) | u | (filter (same (main v))))
 
 # expect error: prepass_steps reads variable v where it may be unbound: bind it (v = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (f t2) t2 | id | t = id)
+(def (f t2) t2 | all_of | t = all_of)
 (def (mba.prepass_steps g) g | f | (filter (same (main t))))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (if (else 0 (mixed main)) (t = id) id) | t)
+(def (mba.prepass_steps g) g | (if (on_main 0 mixed) (t = all_of) id) | t)
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (repeat 3 ((union (filter (same (main t))) id) | t = id)))
+(def (mba.prepass_steps g) g | (repeat 3 ((union (filter (same (main t))) id) | t = all_of)))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.pipeline g) g | (retry ((else 0 (size main)) < (else 0 (size (main t)))) (t = id) t))
+(def (mba.pipeline g) g | (retry ((on_main 0 size) < (on_main 0 size t)) (t = all_of) t))
 
 # expect error: pipeline reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (best (else 0 (size (main t))) (t = id) id))
+(def (mba.prepass_steps g) g | (best (on_main 0 size t) (t = all_of) id))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
@@ -101,7 +101,7 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | t = (u = id) | u | t)
+(def (mba.prepass_steps g) g | t = (u = all_of) | u | t)
 
 # expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
@@ -116,7 +116,7 @@
 (import "mba")
 (def @inline (foo) rewrite)
 (def @inline (bar) (lowbits lowbits_lims))
-(def (mba.prepass_steps g) g | bar | t = id | q = id | t | (use_relate = 0 | x = id | id) | (rewrite | use_relate = 0))
+(def (mba.prepass_steps g) g | bar | t = all_of | q = all_of | t | (use_relate = 0 | x = all_of | all_of) | (rewrite | use_relate = 0))
 
 # expect warning: (def @inline (foo) ...) is never used: it runs only where a later item calls it
 # expect warning: prepass_steps: variable q is bound and never read
@@ -125,7 +125,7 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (t = id) | rewrite | t = id | t)
+(def (mba.prepass_steps g) g | (t = all_of) | rewrite | t = all_of | t)
 
 # expect warning: prepass_steps: variable t is bound again before its value is read
 
@@ -138,36 +138,36 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | t = id | t = rewrite | t | u = rewrite | id)
+(def (mba.prepass_steps g) g | t = all_of | t = rewrite | t | u = rewrite | all_of)
 
 # expect warning: prepass_steps: variable u is bound and never read
 # expect warning: prepass_steps: variable t is bound again before its value is read
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (t = id) | (if (else 0 (mixed main)) (t = id) id) | t)
+(def (mba.prepass_steps g) g | (t = all_of) | (if (on_main 0 mixed) (t = all_of) id) | t)
 
 # expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (t = id) | (cand pre_unified "unified" (t = id)) | t)
+(def (mba.prepass_steps g) g | (t = all_of) | (cand pre_unified "unified" (t = all_of)) | t)
 
 # expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (repeat 3 ((t = id) | rewrite)) | t)
+(def (mba.prepass_steps g) g | (repeat 3 ((t = all_of) | rewrite)) | t)
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (t = id) | (filter (size < (else 0 (size (main t))))) | t = id | t)
+(def (mba.prepass_steps g) g | (t = all_of) | (filter (size < (on_main 0 size t))) | t = all_of | t)
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (t = id) | (first rewrite (t = id)) | t)
+(def (mba.prepass_steps g) g | (t = all_of) | (first rewrite (t = all_of)) | t)
 
 # expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
@@ -175,12 +175,14 @@
 (import "mba")
 (def (mba.prepass_steps g) g | (if (else 0 (mixed main)) (t = id) (t = id)) | t)
 
-# expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+# expect error: def (mba.prepass_steps g): mixed takes t:term; here it gets term?: (mixed t:term) num
 
 # ---
 # A function argument may not run, so bindings in both branches of `if` do not make the next one dead.
 (import "mba")
 (def (mba.prepass_steps g) g | (if (else 0 (mixed main)) (t = rewrite) (t = id)) | t = id | t)
+
+# expect error: def (mba.prepass_steps g): mixed takes t:term; here it gets term?: (mixed t:term) num
 
 # ---
 # A value argument runs once, so a binding in it is compared with the one after.

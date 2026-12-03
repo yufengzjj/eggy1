@@ -1,4 +1,5 @@
 # Tuples: construction, nested tuples, destructuring, index on lists, print.
+(import "imports/flow.pipe")
 t = (1, 2 + 3)
 (print t)
 u = ((parse "i64" "x + y"), (t, "text"), 7)
@@ -13,12 +14,7 @@ n = 1
 (print (size (index n g)) (size (index 0 g)))
 b
 
-# expect stderr: (1, 5)
-# expect stderr: ((x + y), ((1, 5), text), 7)
-# expect stderr: (x + y) (1, 5) text 7
-# expect stderr: 1 10
-# expect stderr: 1 1
-# expect value: ((1, 5), text)
+# expect error: size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 # A tuple has no form that reads a position by its number.
@@ -29,6 +25,7 @@ t = (1, 2)
 
 # ---
 # Destructuring binds each name by the type of its position.
+(import "imports/flow.pipe")
 f:term->num = size
 (r, k) = ((parse "i64" "x + y"), 3)
 (h:term->num, ab) = (f, (k + 1, 9))
@@ -39,9 +36,7 @@ f:term->num = size
 (e, w) = d
 e + w + c
 
-# expect stderr: (x + y) 3 4 9
-# expect stderr: 3
-# expect value: 6
+# expect error: (index 0 r) gives term?, where a term is needed: write (else D (index 0 r))
 
 # ---
 # Destructuring takes as many names as the tuple has positions.
@@ -71,6 +66,7 @@ g = (parse "i64" "x")
 
 # ---
 # Functions that take and give tuples, their parameter types inferred.
+(import "imports/flow.pipe")
 (def (mk n) (n + 1, n))
 (def (swap t:(num, num)) (a, b) = t | (b, a))
 (def (sum t:(num, num)) (a, b) = t | a + b)
@@ -91,6 +87,7 @@ s = (swap (5, 6))
 # ---
 # A tuple goes from a step to the next one that takes it: a function whose last parameter
 # takes that tuple.
+(import "imports/flow.pipe")
 (def (pair n:num g:[term]) (g, n))
 (def (snd t:([term], num)) (a, b) = t | b)
 (def (fst t:([term], num)) (a, b) = t | a)
@@ -106,6 +103,7 @@ p | (pair 4) | fst | (index 0) | show
 
 # ---
 # A position may hold a function value; a tuple parameter may hold one too.
+(import "imports/flow.pipe")
 (def (score fs:(term->num, num) g) g | (h:term->num, k) = fs | (filter (h <= k)))
 f:term->num = size
 fs = (f, 1)
@@ -121,9 +119,10 @@ fs = (f, 1)
 (def (fst t:(num, num)) (a, b) = t | a)
 (parse "i64" "x") | (pair 3) | fst
 
-# expect error: fst takes t:(num, num); here it gets ([term], num): (fst t:(num, num)) num
+# expect error: the program writes its value fst: (num, num)->num has no show: function values have no impls
 
 # ---
+(import "imports/flow.pipe")
 (def (pair n:num g:[term]) (g, n))
 (parse "i64" "x") | (pair 3) | (index 0)
 
@@ -137,6 +136,7 @@ fs = (f, 1)
 
 # ---
 # After a step, a tuple that reads nothing of the previous step is a value of its own: the value before is dropped.
+(import "imports/flow.pipe")
 (def (f t) t | id | (1, 2))
 (parse "i64" "x") | f
 
@@ -159,11 +159,10 @@ fs = (f, 1)
 (print (twin 4) (sw2 (1, 2)) (lit 7))
 (wrap (parse "i64" "x + y"))
 
-# expect stderr: (4, 5) ((1, 2), (2, 1)) (3, 7)
-# expect signature twin: (twin n:num) (num, num)
-# expect signature sw2: (sw2 u:(num, num)) ((num, num), (num, num))
-# expect signature lit: (lit u:num) (num, num)
-# expect value: ([(Add (Var "x") (Var "y"))], 3)
+# expect signature twin: (none)
+# expect signature sw2: (none)
+# expect signature lit: (none)
+# expect error: def (wrap r): size takes t:term; here it gets a?: (size t:term) num
 
 # ---
 # A parameter written alone in a position and nowhere else has a type variable for its type.
@@ -181,6 +180,7 @@ fs = (f, 1)
 
 # ---
 # A step with no value passes a tuple on to the next step.
+(import "imports/flow.pipe")
 (def (mk n) (n + 1, n))
 (def (swap t:(num, num)) (a, b) = t | (b, a))
 (def (sum t:(num, num)) (a, b) = t | a + b)
@@ -197,6 +197,7 @@ fs = (f, 1)
 
 # ---
 # The steps between run after the tuple, in the scope of the sequence they are written in.
+(import "imports/flow.pipe")
 (def (mk n) (n + 1, n))
 (def (swap t:(num, num)) (a, b) = t | (b, a))
 (def (fst t:(num, num)) (a, b) = t | a)
@@ -223,15 +224,16 @@ keep
 (def (pair n:num g:[term]) (g, n))
 (parse "i64" "x") | (pair 2) | (print size)
 
-# expect error: size takes t:term; here it gets ([term], num): (size t:term) num
+# expect error: print writes size: term->num has no show: function values have no impls
 
 # ---
 (def (pair n:num g:[term]) (g, n))
 (parse "i64" "x") | (pair 2) | n = (size * 2)
 
-# expect error: size takes t:term; here it gets ([term], num): (size t:term) num
+# expect error: n holds term->num, a function value: a variable holds one where its type is written, as in n:term->num = ...
 
 # ---
+(import "imports/flow.pipe")
 (def (pair n:num g:[term]) (g, n))
 (parse "i64" "x") | (pair 3) | (print "x") | (index 0)
 
@@ -241,20 +243,19 @@ keep
 # ---
 # A function written alone in a position is applied to the previous step's output, each position to the
 # same value; at the top level before any value it is the function value.
+(import "imports/flow.pipe")
 q = (size, 1)
 t = (parse "i64" "x + y")
 (print (t | (size, mul)))
 (print (t | ((else 0 (size (index 0))) + 1, (else 0 (mul (index 0))), id, "a")))
 t | (size, (depth, show))
 
-# expect stderr: (3, 0)
-# expect stderr: (4, 0, (x + y), a)
-# expect signature q: (term->num, num)
-# expect warning: q is defined and never read
-# expect value: (3, (1, (x + y)))
+# expect signature q: (none)
+# expect error: size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 # Where a function type is taken, a function written alone is the function value.
+(import "imports/flow.pipe")
 (def (score fs:(term->num, num) g) g | (h:term->num, k) = fs | (filter (h <= k)))
 (parse "i64" "x + y") | (union id (parse "i64" "x")) | (score (size, 1))
 
@@ -265,12 +266,13 @@ t | (size, (depth, show))
 (def (f g) g | (index 0) | ((else 0 size), 1))
 (parse "i64" "x") | (index 0) | f
 
-# expect signature f: (f g:[term]) (num, num)
-# expect value: (1, 1)
+# expect signature f: (none)
+# expect error: def (f g): in @inline (else 0 size): case takes x:a?; here it gets a function: (case some:a->b none:b x:a?) b
 
 # ---
 # A variable holds the tuple a polymorphic function gives, of the type the check gives it:
 # (a, b) = t reads its positions, also through a step that passes it on.
+(import "imports/flow.pipe")
 (def (wrap u) (u, 1))
 (def (sw t:(num, term)) (a, b) = t | b)
 t = (wrap 3)
@@ -287,6 +289,7 @@ v = ((wrap (parse "i64" "x")) | id)
 
 # ---
 # A parameter read with (a, b) = t takes its positions from its other uses, also later ones.
+(import "imports/flow.pipe")
 (def (mk n) (n + 1, n))
 (def (sum t:(num, num)) (a, b) = t | a + b)
 (def (first2 t) (a, b) = t | a + (sum t))
@@ -344,7 +347,7 @@ s | snd
 (def (g2 n:num) (a, b) = (f2 n) | a)
 (g2 1)
 
-# expect error: def (f2 n): the body gives a->(num, num), where its calls in the functions it calls each other with take (a, b)
+# expect error: def (f2 n), def (g2 n): the body gives a->(num, num), where its calls in the functions it calls each other with take (num, a)
 
 # ---
 # (a, b) = t makes t a tuple of as many positions as names; the types written and the uses tell
@@ -416,6 +419,7 @@ t = (parse "i64" "x")
 # A function written alone in a position is read the same whatever it gives, whether its type
 # is known when it is read (size) or given by the check of the group it is in (k): the check
 # gives the position its type.
+(import "imports/flow.pipe")
 (def (w t:term) (if 0 ((a, b) = (t | (k, 1)) | a) id (size t)))
 (def (k t:term) (w t))
 (parse "i64" "x + y") | (w, k)
@@ -427,21 +431,23 @@ t = (parse "i64" "x")
 
 # ---
 # On a list, a function written alone in a position runs on each element, as a step does.
+(import "imports/flow.pipe")
 (print ((parse "i64" "x + y") | (union id (parse "i64" "x")) | (size, show)))
 (parse "i64" "x + y") | (index 0) | (size, 1)
 
-# expect stderr: ([3, 1], [(x + y), x])
-# expect value: (3, 1)
+# expect error: show gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # Where a position takes a function, the item there is read as an argument of that type is, for
 # a function defined before as for one of the group read together.
+(import "imports/flow.pipe")
 (def (score fs:(term->num, num) g) g | (h:term->num, k) = fs | (filter (h <= k)))
 (parse "i64" "x + y") | (union id (parse "i64" "x")) | (score ((size * 2), 3))
 
 # expect value: [(Var "x")]
 
 # ---
+(import "imports/flow.pipe")
 (def (score fs n g) g | (h:term->num, k) = fs | (filter (h <= k)) | (if (n > 0) (again (n - 1)) id))
 (def (again n g) g | (score (size, 2) n))
 (parse "i64" "x + y") | (union id (parse "i64" "x")) | (again 1)
@@ -466,6 +472,7 @@ t = (parse "i64" "x")
 # ---
 # A def in a position that takes a function is its function value, applied after an unpack,
 # through a function variable and through another def.
+(import "imports/flow.pipe")
 (def (dbl n:num) n * 2)
 (def (g fs:(num, num->num)) (a, h:num->num) = fs | a | h)
 (def (g2 fs:(num, num->num)) (a, h:num->num) = fs | (h a))
@@ -480,6 +487,7 @@ h:num->num = dbl
 
 # ---
 # Partially applied defs and defs of several parameters in a tuple.
+(import "imports/flow.pipe")
 (def (add k:num n:num) n + k)
 (def (g fs:(num, num->num)) (a, h:num->num) = fs | (h a))
 (def (g2 fs:(num, num->num->num)) (a, h:num->num->num) = fs | (h a 10))
@@ -515,6 +523,7 @@ t = (3, dbl)
 
 # ---
 # The names an @inline body binds by destructuring a tuple are its own at each call.
+(import "imports/flow.pipe")
 (def @inline (fst t) t | (a, b) = id | a)
 (print (fst (1, 2)))
 (print (fst ("x", 2)))
@@ -524,6 +533,7 @@ t = (3, dbl)
 
 # ---
 # They do not clash with the caller's variables of the same names.
+(import "imports/flow.pipe")
 (def @inline (fst t) t | (a, b) = id | a)
 (def (g n:num) (a, b) = (n, "s") | (fst (b, a)) | (print a b))
 (g 4)

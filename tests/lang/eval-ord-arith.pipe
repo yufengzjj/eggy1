@@ -26,6 +26,7 @@
 # ---
 # A sum of a program implements arith, so + - * / work on it, and ord, so > <= >= work too:
 # they are calls of the language's @inline defs, which call its <.
+(import "imports/flow.pipe")
 (type @derive show money <cents: num>)
 (impl (arith money)
   (def (+ x y) x | (case (cents a) (y | (case (cents b) (cents (a + b))))))
@@ -83,21 +84,21 @@ x = (parse num_type "x")
 x = (parse num_type "x + y")
 x | (if ((size main) < 3) id id)
 
-# expect error: (size main) gives num?, where a num is needed: write (else D (size main))
+# expect error: size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 (import "mba")
 x = (parse num_type "x + y")
 (print ((size (main x)) > (size (main x))))
 
-# expect error: (size (main x)) gives num?, where a num is needed: write (else D (size (main x)))
+# expect error: size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 (import "mba")
 x = (parse num_type "x + y")
 x | (union id id) | (if (size < 3) id id)
 
-# expect error: size takes t:term and gives num; here it gets a list: write (size X), X one element of it
+# expect error: if takes c:a->num; size < 3 gives [num], not a num
 
 # ---
 # Operands of two types.

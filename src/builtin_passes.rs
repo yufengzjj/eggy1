@@ -516,7 +516,12 @@ pub(crate) struct Sub<'f, 'a> {
 
 impl<'f, 'a> Sub<'f, 'a> {
     pub(crate) fn new(fun: &'f Fun<'a>) -> Sub<'f, 'a> {
-        let fast = fun.native().and_then(|n| FAST.get(n.builtin().id)?.as_ref());
+        // A pass over one term called by itself on each term is what mba's junctions `map` and
+        // `keep_some` make of a call in a place that takes [term]->[term].
+        let each = |n: &crate::lang::NativeCall| {
+            n.junction().is_some_and(|d| d.is("mba.map") || d.is("mba.keep_some"))
+        };
+        let fast = fun.native().filter(each).and_then(|n| FAST.get(n.builtin().id)?.as_ref());
         Sub { fun, fast }
     }
 

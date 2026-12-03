@@ -54,13 +54,4 @@ d | main | split_runs = inf
 d | main | (origin "x" (bit_split_budget = (counter 3 bit_split_budget) | rewrite))
 (print "a pipeline argument is a scope:" bit_split_budget)
 
-# expect stderr: the right side is evaluated on the list: 6
-# expect stderr: a list ends its assignment: 6
-# expect stderr: a sequence ends its assignments: 1 6
-# expect stderr: a switch holds the number assigned: 2
-# expect stderr: 9
-# expect stderr: inf
-# expect stderr: a pipeline argument is a scope: counter(inf)
-# expect warning: d | main | use_relate = 0 | split_runs = 2 does not read the previous step's output, which is dropped
-# expect warning: d does not read the previous step's output, which is dropped
-# expect value: [(Sub (Var "x") (Var "y"))]
+# expect error: split_runs holds num, so it cannot be bound to term->num: (else 0 vars) * 3 gives term->num

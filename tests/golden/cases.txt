@@ -72,7 +72,7 @@
 --passes polish/factor x
 --passes "pipeline=seq(a,b)" x
 --passes "prepass=rewrite |" x
---passes "prepass=(max_leaves = (else 0 (vars main)) * 4 | check_limits | rewrite)" "x - y"
+--passes "prepass=(max_leaves = (on_main 0 vars) * 4 | check_limits | rewrite)" "x - y"
 
 # Spec items that are errors.
 --passes minimal=0 x
@@ -126,4 +126,4 @@ run
 --show-passes --passes "(trait (eg a) (m x:a) num);(impl (eg num) (def (m x) x + 1));(def (g x) (m x))"
 # A @junction or @convert def, here mba's own defined again: its comment writes the signature its
 # body gives; it is written as read.
---show-passes --passes "(def @junction (mba.apply step x) (step x));(def @convert (mba.wrap x) (opt.some x))"
+--show-passes --passes "(def @junction (mba.apply step x) (step x));(def @convert (mba.some x) (opt.some x))"

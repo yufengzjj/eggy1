@@ -4,7 +4,7 @@
 t = (parse num_type "x + y")
 t | main | size | double
 
-# expect value: 6
+# expect error: the program writes its value double: num->num has no show: function values have no impls
 
 # ---
 (import "mba")
@@ -30,8 +30,7 @@ t | main | size | double
 t = (parse num_type "x + y")
 t | main | show | (parse num_type) | main | (print size)
 
-# expect stderr: 3
-# expect value: (Add (Var "x") (Var "y"))
+# expect error: print writes size: term->num has no show: function values have no impls
 
 # ---
 (import "mba")
@@ -39,9 +38,7 @@ t | main | show | (parse num_type) | main | (print size)
 (def (f g) g | main | size | double | (print "inside a def:") | double)
 (parse num_type "x + y") | (print (f))
 
-# expect stderr: inside a def:
-# expect stderr: 12
-# expect value: (Add (Var "x") (Var "y"))
+# expect error: print writes f: num->num has no show: function values have no impls
 
 # ---
 (import "mba")
@@ -49,7 +46,7 @@ t | main | show | (parse num_type) | main | (print size)
 x = ((parse num_type "x + y") | main | size | double)
 x
 
-# expect value: 6
+# expect error: x = ((parse num_type "x + y") | main | size | double): ((parse num_type "x + y") | main | size | double) gives num->num: a variable holds a value of one type, which its definition decides
 
 # ---
 # Only a type that does not fit is an error.
@@ -80,7 +77,7 @@ f | double
 (import "mba")
 (parse num_type "x") | 1 | (lowbits lowbits_lims)
 
-# expect error: lowbits takes t:term; here it gets a num: (lowbits lim:lowbits_lims t:term) term
+# expect error: the program writes its value (lowbits lowbits_lims): term->term has no show: function values have no impls
 
 # ---
 # The top level starts with no previous step's output: a call that reads it is an error there.

@@ -2,43 +2,53 @@
 (import "mba")
 (def (mba.prepass_steps g) g | (repeat (else 0 (rewrite | main | size)) id))
 
+# expect error: def (mba.prepass_steps g): in @inline (else 0 (rewrite | main | size)): parameter x is used as a function, term->num, and as a value
+
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | main | (if ((else 0 (rewrite | main | size)) < (else 0 size)) id id))
+
+# expect error: def (mba.prepass_steps g): in @inline (else 0 (rewrite | main | size)): parameter x is used as a function, term->num, and as a value
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | (if (any (else 0 (rewrite | main | size)) < 3) id id))
 
+# expect error: def (mba.prepass_steps g): in @inline (else 0 (rewrite | main | size)): parameter x is used as a function, term->num, and as a value
+
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | (if ((else 0 (size (main (rewrite)))) < (else 0 (mixed (main ((lowbits lowbits_lims) | unshift))))) id id))
+
+# expect error: def (mba.prepass_steps g): size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 (import "mba")
 (def (mba.polish_steps g) g | keep = ((prepass prepass_steps) | main | size | (else 0)) | id)
 
+# expect error: def (mba.polish_steps g): in @inline (else 0): parameter x is used as a function, term->num, and as a value
+
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | (repeat 3 (rewrite | size)))
 
-# expect error: def (mba.prepass_steps g): repeat takes p:[a]->[a]; (rewrite | size) gives [num]
+# expect error: def (mba.prepass_steps g): repeat takes p:[term]->[term]; (rewrite | size) gives [num]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | rewrite | size | rewrite)
 
-# expect error: def (mba.prepass_steps g): rewrite takes g:[term]; here it gets a list: (rewrite g:[term]) [term]
+# expect error: def (mba.prepass_steps g): the body gives [term]->[term], where its definition before gives [term]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | (if ((rewrite | id) < 3) id id))
 
-# expect error: def (mba.prepass_steps g): (rewrite | id) < 3 has operands of two types: [term] and num
+# expect error: def (mba.prepass_steps g): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "mba")
-(def (f g:[term]) (else 0 (size (main g))) > (g | rewrite | size))
+(def (f g:[term]) (on_main 0 size g) > (g | rewrite | size))
 
 # expect error: def (f g): size takes t:term and gives num; here it gets a list: write (size X), X one element of it
 
@@ -53,17 +63,17 @@
 (import "mba")
 (def (mba.prepass_steps g) g | id | t = (rewrite | size) | t = id)
 
-# expect error: def (mba.prepass_steps g): t holds [num], so it cannot be bound to [term]: id gives [term]
+# expect error: def (mba.prepass_steps g): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (t = id) | t = 1 | t)
+(def (mba.prepass_steps g) g | (t = all_of) | t = 1 | t)
 
 # expect error: def (mba.prepass_steps g): t holds [term], so it cannot be bound to num: 1 gives num
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | id | keep = ((lowbits lowbits_lims) | unshift))
+(def (mba.prepass_steps g) g | all_of | keep = ((lowbits lowbits_lims) | unshift))
 
 # expect error: def (mba.prepass_steps g): keep holds num, so it cannot be bound to [term]: ((lowbits lowbits_lims) | unshift) gives [term]
 
@@ -80,13 +90,13 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (t = id) | rewrite | t)
+(def (mba.prepass_steps g) g | (t = all_of) | rewrite | t)
 
 # expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (t = id) | rewrite | t)
+(def (mba.prepass_steps g) g | (t = all_of) | rewrite | t)
 
 # expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 
@@ -101,9 +111,11 @@
 (def (h r g) g | (repeat 2 r))
 (def (mba.prepass_steps g) g | (f rewrite) | (h id))
 
-# expect warning: f: t does not read the previous step's output, which is dropped
+# expect error: def (mba.prepass_steps g): f gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "mba")
 (def (h r) r)
 (def (mba.prepass_steps g) g | (h id))
+
+# expect error: def (mba.prepass_steps g): id gets [term] by @junction apply and @junction map alike: write the type it takes

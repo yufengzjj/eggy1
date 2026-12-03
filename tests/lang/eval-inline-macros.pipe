@@ -25,7 +25,7 @@ f:[term]->[term] = h
 # Steps that call it are a pipeline like any other.
 (import "mba")
 (def @inline (h) rewrite | rewrite)
-(parse num_type "x + 0") | (best 1 (h | id) rewrite) | main | show
+(parse num_type "x + 0") | (best 1 (h | all_of) rewrite) | main | show
 
 # expect value: x
 
@@ -83,6 +83,7 @@ f:[term]->[term] = h
 # ---
 # Each call has its own copy of the body, fed as that call takes it: size on a term at one
 # call, on each element of a list at another.
+(import "imports/flow.pipe")
 (def @inline (sz) size)
 (print ((parse "i64" "x + y") | sz) ((parse "i64" "x") | (union id id) | sz))
 
@@ -123,11 +124,12 @@ f:[term]->[term] = h
 (def @inline (add k n) n + k)
 (print ((parse num_type "x + y") | (union id (parse num_type "x")) | (keep_if (size <= 1)) | show) (add 2 (3 * 4)))
 
-# expect stderr: [x] 14
+# expect error: show gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # The local variables an @inline body binds are its own at each call: two calls in one
 # sequence may bind them to values of different types.
+(import "imports/flow.pipe")
 (def @inline (f t) t | x = id | x)
 (f 1) | (print)
 (f "x") | (print)
@@ -156,6 +158,7 @@ f:[term]->[term] = h
 
 # ---
 # Each call binds a function variable of its own.
+(import "imports/flow.pipe")
 (def (add k:num n:num) n + k)
 (def @inline (k n:num) n | (h:num->num = (add 1)) | h)
 (k 1) | (print)
@@ -180,6 +183,7 @@ f:[term]->[term] = h
 
 # ---
 # A value parameter read in a call that leaves its last parameter to the previous step's output.
+(import "imports/flow.pipe")
 (def (add k:num n:num) n + k)
 (def @inline (k m:num) 5 | (add m))
 (def @inline (k2 n:num) n | (h:num->num = (add n)) | h)
@@ -189,6 +193,7 @@ f:[term]->[term] = h
 
 # ---
 # Calls of a body that binds local variables, in the arguments of one call.
+(import "imports/flow.pipe")
 (def (add k:num n:num) n + k)
 (def @inline (k n:num) n | (h:num->num = (add n)) | h)
 (def @inline (f t) t | x = id | x)

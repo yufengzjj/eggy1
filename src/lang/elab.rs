@@ -1015,12 +1015,12 @@ impl<'a> Elab<'a> {
             }
             _ if self.param(n).is_none() && self.fn_var(n).is_some_and(|t| t.on_step_value()) && any_args => {
                 let Some(value) = self.explicit_arg(&mut c)? else { return Err(format!("{n} takes one value: ({n} x)")) };
-                Pipe::Seq(vec![value, self.fn_read(n.into())])
+                applied(self.fn_read(n.into()), value)
             }
             _ if self.param(n).is_some() && any_args => {
                 let Some(value) = self.explicit_arg(&mut c)? else { return Err(format!("parameter {n} takes one value: ({n} x)")) };
                 self.step_param(n)?;
-                Pipe::Seq(vec![value, param_var(self.param(n).unwrap(), n.into())])
+                applied(param_var(self.param(n).unwrap(), n.into()), value)
             }
             _ if n == "import" => return Err(NO_IMPORT.into()),
             _ => match get(n) {
@@ -1619,6 +1619,13 @@ pub(crate) fn known_name(n: &str) -> bool {
     var_index(n).is_some() || get(n).is_some()
 }
 
+/// The function value `f` applied to `value`, written as its argument (`(f x)`).
+fn applied(f: Pipe, value: Pipe) -> Pipe {
+    let head = Head::Value(f, vec![(value, some_value())]);
+    let (holes, feed) = (Vec::new(), Default::default());
+    Pipe::Apply(Arc::new(Apply { head, holes, takes_previous: false, result: some_value(), feed }))
+}
+
 /// `p` on `value` instead of the previous step's output (`(f g)`, `g | f`).
 pub(crate) fn explicit(value: Pipe, p: Pipe) -> Pipe {
     Pipe::Seq(vec![value, p])
@@ -1715,7 +1722,7 @@ pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok]>, defs: &Defs, top: &
     used.extend(names);
     let value = top.value || tops.iter().any(|t| matches!(t.gives, Gives::Value) && starts_with_value(&t.pipe));
     let (mut types, mut previous) = (std::mem::take(&mut top.types), top.previous.take().unwrap_or(Ty::Nothing));
-    super::flow::top_types(&mut types, &mut previous, &tops);
+    super::select::scope(defs.roles(), || super::flow::top_types(&mut types, &mut previous, &tops));
     let previous = (previous != Ty::Nothing).then_some(previous);
     *top = TopNames { values, types, previous, fns, value };
     Ok(tops)
@@ -1748,7 +1755,7 @@ pub(crate) fn parse_on(s: &str, defs: &Defs, used: &mut Vec<String>, previous: T
         let mut p = Elab::new(&toks, defs);
         p.top = true;
         let pipe = p.pipe(Stages::of(&pl))?;
-        super::flow::check_on(&pipe, &previous)?;
+        super::select::scope(defs.roles(), || super::flow::check_on(&pipe, &previous))?;
         Ok::<_, String>((pipe, p.used))
     };
     let (pipe, names) = super::names::checked(go)?;

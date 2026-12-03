@@ -12,12 +12,13 @@
 
 # How a step takes the value the step before gives (docs/core-design.md 16): the value as it
 # is, each element of a list with the results kept, joined or with their nones dropped; and a
-# value made the some of it where a step takes X?.
+# value made the some of it where a step takes X?, or the list of it alone where it takes [X].
 (def @junction (apply step x) (step x))
 (def @junction (map step l) (list.map step l))
-(def @junction (flat_each step l) (list.flat_map step l))
+(def @junction (each step l) (list.flat_map step l))
 (def @junction (keep_some step l) (list.filter_map step l))
-(def @convert (wrap x) (opt.some x))
+(def @convert (some x) (opt.some x))
+(def @convert (one x) (list.one x))
 
 # Settings of the simplification.
 keep = 2
@@ -303,6 +304,22 @@ minimal_max_size_8bit = 5
     id
     all_of))
 
+# p repeated while it changes the first element, at most n times; rest after the n-th when
+# that one still changed it.
+(def (repeat_then n:num p:[term]->[term] rest:[term]->[term] g:[term])
+  g | (if (n > 0)
+    (old = all_of
+     | p
+     | (if ((any 1) && (same (index 0 old) (index 0)))
+         id
+         (if (n > 1) (repeat_then (n - 1) p rest) rest all_of)
+         all_of))
+    rest
+    all_of))
+
+# p repeated while it changes the first element, at most n times.
+(def (repeat n:num p:[term]->[term] g:[term]) g | (repeat_then n p id))
+
 # The bits of the number `used` gives: `clustered`, `wide_blocks`.
 (def (clustered_bit u:num) u - u / 2 * 2)
 (def (wide_bit u:num) u / 2 - u / 4 * 2)
@@ -446,7 +463,7 @@ minimal_max_size_8bit = 5
 # else rebuilt by sub, its regions clustered and its subterms replaced. Only the clustering
 # takes its switch.
 (def (rebuild sub:[term]->[term] t:term)
-  t | (lowbits lowbits_lims) | unshift | list.one
+  t | (lowbits lowbits_lims) | unshift
   | (first (tfunc_whole tfunc_lims)
       (sub
        | (if use_cluster_regions (cluster_top wide_lims use_clustered sub) id all_of)

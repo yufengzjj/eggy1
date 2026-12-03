@@ -1,5 +1,6 @@
 # Methods called in every way a function is: written out, on the previous step's output, in an
 # expression, in a function-typed position, as a function variable.
+(import "imports/flow.pipe")
 (trait (sized a) @pure (size_of x:a) num)
 (impl (sized num) (def (size_of x) x + 100))
 (impl (sized text) (def (size_of x) 2))
@@ -16,6 +17,7 @@ f:num->num = size_of
 # ---
 # Implementations for sums by their aliases, for recursive sums, and a context from the
 # method's body.
+(import "imports/flow.pipe")
 (type (list a) <nil | cons: (a, (list a))>)
 (trait (pretty a) (pretty x:a) text)
 (impl (pretty num) (def (pretty x) "n"))
@@ -41,6 +43,7 @@ f:num->num = size_of
 
 # ---
 # A method with a function parameter, and more parameters than the type's.
+(import "imports/flow.pipe")
 (trait (mapper a) (apply_to f:num->num k:num x:a) num)
 (impl (mapper num) (def (apply_to f k x) (f x) + k))
 (impl (mapper text) (def (apply_to f k x) (f k)))
@@ -51,6 +54,7 @@ f:num->num = size_of
 # ---
 # Dictionaries go with closures, function variables and partial applications into other
 # functions.
+(import "imports/flow.pipe")
 (trait (sized a) (size_of x:a) num)
 (impl (sized num) (def (size_of x) 1))
 (impl (sized text) (def (size_of x) 2))
@@ -73,9 +77,11 @@ f:num->num = size_of
 
 # ---
 # Two modules: an implementation from an imported module is used though not opened.
+(import "imports/flow.pipe")
 (import @qualified "imports/sized.pipe")
 (sized.size_of 5)
 
+# expect warning: (def (doubled x) ...) is never used: it runs only where a later item calls it
 # expect value: 50
 
 # ---
@@ -106,8 +112,13 @@ f:num->num = size_of
 
 # ---
 # Functions that call each other, and an impl whose method calls a def that uses the impl.
+(import "imports/flow.pipe")
 (import "imports/traitdefs.pipe")
 (print (even 3 (cons (4, nil))) (sum_of 1 (cons (2, nil))))
 
 # expect stderr: 40 30
+# expect warning: (def (doubled x) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (both x y) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (wrapped x) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (plus_twice x) ...) is never used: it runs only where a later item calls it
 # expect warning: pretty: variable t is bound and never read

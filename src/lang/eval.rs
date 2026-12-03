@@ -260,6 +260,32 @@ pub(crate) fn fed(feed: Feed, v: Last, mut f: impl FnMut(Last) -> Steps) -> Step
             }
         }
         Feed::ToSeq | Feed::ToSeqPure | Feed::SumToSeq | Feed::SumToSeqPure => f(Last::Own(wrapped(feed, v.value()))),
+        Feed::NoFlow => Err(Error::new("internal error: a step no junction fills is fed a value")),
+    }
+}
+
+/// Whether the check found no junction for the step `p`, which is then the function value of
+/// its call (`Feed::NoFlow`).
+#[inline]
+fn flows_not(p: &Pipe) -> bool {
+    let c = match p {
+        Pipe::App(_, args) => args.cell,
+        Pipe::Apply(a) => a.feed,
+        Pipe::Var(Slot::Param(_, _, c) | Slot::Local(_, Holds::Fn(_, c))) => *c,
+        _ => return false,
+    };
+    c.feed() == Feed::NoFlow
+}
+
+/// The value `v` that fills the parameters left of `a`: the arguments of all but the last of
+/// them, the positions of a tuple where there are several, and the one of the last.
+fn spread(a: &Apply, v: Value) -> (Vec<Value>, Value) {
+    match (a.holes.len(), v) {
+        (k, Value::Tuple(vs)) if k > 1 => {
+            let (last, more) = vs.split_last().expect("a position for each parameter left");
+            (more.to_vec(), last.clone())
+        }
+        (_, v) => (Vec::new(), v),
     }
 }
 
@@ -424,6 +450,16 @@ impl<'a> Env<'a> {
         r
     }
 
+    /// The function value of the step `p` no junction fills (`flows_not`).
+    fn unfilled_value(&self, p: &Pipe) -> Steps {
+        let c = match p {
+            Pipe::App(..) => capture(&std::sync::Arc::new(p.fed_whole()), &self.lex.borrow()),
+            Pipe::Apply(a) => partial_closure(a, &self.lex.borrow()),
+            p => self.closure_of(p)?,
+        };
+        Ok(Value::Fn(c))
+    }
+
     /// The function value the term `p` stands for in this run: a function variable's, a
     /// parameter's or an argument given, a call with parameters left, the one a step gives
     /// (a position of a tuple, a call of a `def` that gives one), or `p` on the value it is given.
@@ -518,14 +554,28 @@ impl<'a> Env<'a> {
             Head::Call { .. } => {
                 let c = partial_closure(a, &self.lex.borrow());
                 match a.takes_previous {
-                    true => self.apply_fn(&c, Vec::new(), Some(v)),
+                    true => {
+                        let (more, last) = spread(a, v);
+                        self.apply_fn(&c, more, Some(last))
+                    }
                     false => Ok(Value::Fn(c)),
                 }
             }
             Head::Value(f, args) => {
                 let c = self.closure_of(f)?;
-                let vals = args.iter().enumerate().map(|(k, (q, t))| Ok(made(a.feed.wrap(k), self.arg_value(q, t, &v)?))).collect::<Result<Vec<_>, Error>>()?;
-                let last = a.takes_previous.then_some(v);
+                let value = |(k, (q, t)): (usize, &(Pipe, Ty))| {
+                    Ok(made(a.feed.wrap(k), self.arg_value(q, t, &v)?))
+                };
+                let vals = args.iter().enumerate().map(value);
+                let mut vals = vals.collect::<Result<Vec<_>, Error>>()?;
+                let last = match a.takes_previous {
+                    true => {
+                        let (more, last) = spread(a, v);
+                        vals.extend(more);
+                        Some(last)
+                    }
+                    false => None,
+                };
                 deeper(|| super::ast::show(f), || self.apply_fn(&c, vals, last))
             }
         }
@@ -572,6 +622,9 @@ impl<'a> Env<'a> {
     /// What `e` gives on `set`, as `step` gives it on a copy of `set`: literals, variables,
     /// operators and calls read `set` in place.
     pub(crate) fn value_of(&self, e: &Pipe, set: &Value) -> Steps {
+        if flows_not(e) {
+            return self.unfilled_value(e);
+        }
         match e {
             Pipe::Lit(l) => Ok(l.value()),
             Pipe::Var(Slot::Global(i)) => Ok(super::vars::value(*i)),
@@ -753,6 +806,9 @@ impl<'a> Env<'a> {
     /// function that gives one, or steps that end in one.
     pub(crate) fn tuple_value(&self, p: &Pipe, set: &Value) -> Result<Value, Error> {
         failed().map_or(Ok(()), Err)?;
+        if flows_not(p) {
+            return self.unfilled_value(p);
+        }
         Ok(match p {
             Pipe::Tuple(ps) => {
                 let mut err = None;
@@ -986,6 +1042,9 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
     if let Some(e) = failed() {
         return Err(e);
     }
+    if flows_not(p) {
+        return env.unfilled_value(p);
+    }
     match p {
         Pipe::App(Fun::Builtin(b), args) if let Some(f) = fast(b, args) => Ok(Value::Word(env.operate(f, args, &v)?)),
         Pipe::App(Fun::Builtin(b), args) => builtin_step(b, args, v, env),
@@ -1202,6 +1261,9 @@ fn binds(p: &Pipe, n: &str) -> bool {
 /// structural (`ast::Fast`).
 #[inline]
 fn fast(b: &Builtin, args: &Args) -> Option<Fast> {
+    if args.cell.feed() != Feed::Whole {
+        return None;
+    }
     match &b.imp {
         Impl::Operator(o) => Some(Fast::Op(*o)),
         Impl::Method(m) => match args.cell.fast() {
@@ -1235,6 +1297,9 @@ fn apply(b: &Builtin, args: &Args, last: Last, env: &Env) -> Result<Value, Error
 /// arguments evaluated first.
 #[inline]
 fn call(b: &Builtin, args: &Args, last: Last, env: &Env) -> Result<Value, Error> {
+    if let Impl::Operator(o) = &b.imp {
+        return Ok(Value::Word(o.apply(env, args, last.get())?));
+    }
     with_values(env, b, args, args.len(), None, last, |vs, last| call_on(b, args, vs, last, env))?
 }
 

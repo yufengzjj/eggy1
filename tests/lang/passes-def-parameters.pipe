@@ -1,12 +1,12 @@
 # Parameters of definitions: their uses, arguments at calls, errors and warnings.
 (import "mba")
 (def (f a:[term]->[term] b:[term]->[term] g) g | a | b)
-(def (mba.prepass_steps g) g | (t = id) | (f t t))
+(def (mba.prepass_steps g) g | (t = all_of) | (f t t))
 
 # ---
 (import "mba")
-(def (f p:[term]->[term] g) g | (t = id) | p | t)
-(def (mba.prepass_steps g) g | (t = id) | (f (t | rewrite)))
+(def (f p:[term]->[term] g) g | (t = all_of) | p | t)
+(def (mba.prepass_steps g) g | (t = all_of) | (f (t | rewrite)))
 
 # expect warning: f: t does not read the previous step's output, which is dropped
 
@@ -17,14 +17,14 @@
 
 # ---
 (import "mba")
-(def (f r g) g | (if ((else 0 (size (main r))) > 1 && (same (main r) main)) id id) | (label trace r))
-(def (mba.prepass_steps g) g | (t = id) | (f t))
+(def (f r g) g | (if ((on_main 0 size r) > 1 && (same (main r) main)) id id) | (label trace r))
+(def (mba.prepass_steps g) g | (t = all_of) | (f t))
 
 # ---
 (import "mba")
 (def (f n) (repeat n n))
 
-# expect error: def (f n): parameter n goes where repeat takes n:num and where repeat takes p:[a]->[a]; the types written do not tell which it is: write n:TYPE
+# expect error: def (f n): repeat takes p:[term]->[term]; n gives num
 
 # ---
 (import "mba")
@@ -51,21 +51,21 @@
 (def (f n p g) g | (repeat n p))
 (def (mba.prepass_steps g) g | (f id id))
 
-# expect error: def (mba.prepass_steps g): id gives [term], not a num
+# expect error: def (mba.prepass_steps g): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "mba")
 (def (f n p g) g | (repeat n p))
 (def (mba.prepass_steps g) g | (f 3 4))
 
-# expect error: def (mba.prepass_steps g): f takes p:[a]->[a]; 4 gives num
+# expect error: def (mba.prepass_steps g): f takes p:[term]->[term]; 4 gives num
 
 # ---
 (import "mba")
 (def (f n p g) g | (repeat n p))
 (def (mba.prepass_steps g) g | (f 3))
 
-# expect error: def (mba.prepass_steps g): the body gives ([term]->[term])->[term], where its definition before gives [term]
+# expect error: def (mba.prepass_steps g): the body gives ([term]->[term])->[term]->[term], where its definition before gives [term]
 
 # ---
 (import "mba")
@@ -91,7 +91,7 @@
 # ---
 (import "mba")
 (def (f n g) g | (repeat n id))
-(def (mba.prepass_steps g) g | (f ((else 0 (size (main t))) + 1)))
+(def (mba.prepass_steps g) g | (f ((on_main 0 size t) + 1)))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
 
@@ -182,38 +182,42 @@
 (def (f p:[term]->[term] g) g | p)
 (def (mba.prepass_steps g) g | f)
 
-# expect error: def (mba.prepass_steps g): the body gives ([term]->[term])->[term], where its definition before gives [term]
+# expect error: def (mba.prepass_steps g): the body gives ([term]->[term])->[term]->[term], where its definition before gives [term]
 
 # ---
 (import "mba")
 (def (f p:[term]->[term] g) g | p)
 (def (mba.prepass_steps g) g | (f))
 
-# expect error: def (mba.prepass_steps g): the body gives ([term]->[term])->[term], where its definition before gives [term]
+# expect error: def (mba.prepass_steps g): the body gives ([term]->[term])->[term]->[term], where its definition before gives [term]
 
 # ---
 (import "mba")
 (def (f p:[term]->[term] g) g | p)
 (def (mba.prepass_steps g) g | (f id id))
 
+# expect error: def (mba.prepass_steps g): id gets [term] by @junction apply and @junction map alike: write the type it takes
+
 # ---
 (import "mba")
 (def (f r:[term] p:[term]->[term]) r | p)
 (def (mba.prepass_steps g) g | (f (id) id))
+
+# expect error: def (mba.prepass_steps g): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "mba")
 (def (f r:[term] p:[term]->[term]) r | p)
 (def (mba.prepass_steps g) g | (f t))
 
-# expect error: def (mba.prepass_steps g): f takes p:[term]->[term]; here it gets a list: (f r:[term] p:[term]->[term]) [term]
+# expect error: def (mba.prepass_steps g): the body gives ([term]->[term])->[term], where its definition before gives [term]
 
 # ---
 (import "mba")
 (def (f p:[term]->[term] g) g | p)
 (def (mba.prepass_steps g) g | (if f id id))
 
-# expect error: def (mba.prepass_steps g): f got 1 of its 2 arguments, so it gives ([term]->[term])->[term]; if takes c:a->num
+# expect error: def (mba.prepass_steps g): if takes c:a->num; f gives [term], not a num
 
 # ---
 (import "mba")
@@ -232,7 +236,7 @@
 # ---
 (import "mba")
 (def (f a:[term] b:[term]) a | b)
-(def (mba.prepass_steps g) g | (t = id) | (f t u))
+(def (mba.prepass_steps g) g | (t = all_of) | (f t u))
 
 # expect error: prepass_steps reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
@@ -266,7 +270,7 @@
 (import "mba")
 (def (f p:[term]->[term] g2) g2 | p)
 (def @inline (g p:[term]->[term]) p)
-(def (mba.prepass_steps g2) g2 | id)
+(def (mba.prepass_steps g2) g2 | all_of)
 
 # expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
 # expect warning: (def @inline (g p) ...) is never used: it runs only where a later item calls it
@@ -274,13 +278,13 @@
 # ---
 (import "mba")
 (def (f p n g) g | (repeat n p))
-(def (mba.prepass_steps g) g | id)
+(def (mba.prepass_steps g) g | all_of)
 
 # expect warning: (def (f p n) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
-(def @inline (f n) (s = id) | (repeat n id))
+(def @inline (f n) (s = all_of) | (repeat n id))
 (def (mba.prepass_steps g) g | (f 2) | rewrite)
 
 # expect warning: prepass_steps: variable s is bound and never read

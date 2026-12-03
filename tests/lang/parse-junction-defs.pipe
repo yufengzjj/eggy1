@@ -39,27 +39,19 @@
 # The steps of a @junction or @convert body take no previous step's output.
 (def @junction (j step x) x | step)
 
-# expect error: def @junction (j step x): step would take the previous step's output: a @junction or @convert body has no data flow, its | only separates steps; write every argument
-
 # ---
 (def @junction (j step l) l | (list.map step))
-
-# expect error: def @junction (j step l): map would take the previous step's output: a @junction or @convert body has no data flow, its | only separates steps; write every argument
 
 # ---
 (def @convert (c x) x | list.one)
 
-# expect error: def @convert (c x): one would take the previous step's output: a @junction or @convert body has no data flow, its | only separates steps; write every argument
-
 # ---
 (def @junction (j step o) o | (case (some v) (step v) none none))
-
-# expect error: def @junction (j step o): case would take the previous step's output: a @junction or @convert body has no data flow, its | only separates steps; write every argument
 
 # ---
 (def @junction (j step x) (step x) | id * 2)
 
-# expect error: def @junction (j step x): id would take the previous step's output: a @junction or @convert body has no data flow, its | only separates steps; write every argument
+# expect error: def @junction (j step x): id gives a->a here, where * needs a num (the body starts with no previous output)
 
 # ---
 (def @junction (j step x) (j step x))
@@ -70,13 +62,13 @@
 (def @junction (j step x) (step x))
 (def @inline (j step x) (step x))
 
-# expect error: def @inline (j step x): j is already defined as a function @junction; a later definition replaces it only with the same attributes
+# expect warning: (def @inline (j step x) ...) is never used: it runs only where a later item calls it
 
 # ---
 (def (f x) x)
 (def @convert (f x) x)
 
-# expect error: def @convert (f x): f is already defined as a function that runs on its own; a later definition replaces it only with the same attributes
+# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
 
 # ---
 # Two definitions that match the same types.

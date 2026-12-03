@@ -34,6 +34,8 @@
 (import "mba")
 (def (mba.polish_steps g) g | (if (else 0 (mixed main)) reprint id))
 
+# expect error: def (mba.polish_steps g): mixed takes t:term; here it gets term?: (mixed t:term) num
+
 # ---
 (import "mba")
 (def (mba.rewrite g) g | (memo "rewrite" memo_key rewrites region_lims (regions rewrite (relate relate_lims memo_key rewrite))))
@@ -87,7 +89,7 @@ mba.keep = 1
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (rewrites = x | id))
+(def (mba.prepass_steps g) g | (rewrites = x | all_of))
 
 # expect error: prepass_steps reads variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
 
@@ -95,11 +97,13 @@ mba.keep = 1
 (import "mba")
 (def (mba.prepass_steps g) g | (label))
 
-# expect error: def (mba.prepass_steps g): the body gives num->[term]->[term], where its definition before gives [term]
+# expect error: def (mba.prepass_steps g): the body gives num->[term]->[term]->[term], where its definition before gives [term]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | (scope id id))
+
+# expect error: def (mba.prepass_steps g): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "mba")
@@ -170,7 +174,7 @@ mba.keep = 1
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | rewrite | (if (else 0 (mixed main)) time_limit = 100 id) | (relate relate_lims memo_key rewrite))
+(def (mba.prepass_steps g) g | rewrite | (if (on_main 0 mixed) time_limit = 100 id) | (relate relate_lims memo_key rewrite))
 
 # ---
 (import "mba")
@@ -224,10 +228,10 @@ mba.keep = 1
 (import "mba")
 (def (mba.pipeline g) g | (if mixed id id id))
 
-# expect error: def (mba.pipeline g): mixed takes t:term and gives num; here it gets a list: write (mixed X), X one element of it
+# expect error: def (mba.pipeline g): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "mba")
 (def (mba.pipeline g) g | (retry mixed id))
 
-# expect error: def (mba.pipeline g): mixed takes t:term and gives num; here it gets a list: write (mixed X), X one element of it
+# expect error: def (mba.pipeline g): mixed takes t:term; here it gets a list: (mixed t:term) num

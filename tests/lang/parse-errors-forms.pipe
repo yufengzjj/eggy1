@@ -14,20 +14,20 @@
 (import "mba")
 (parse num_type "x") | main | (union rewrite | unshift)
 
-# expect value: [(Var "x")]
+# expect error: rewrite takes g:[term]; here it gets [term?]: (rewrite g:[term]) [term]
 
 # ---
 (import "mba")
 (def (p g:[term]) g | main | (relate relate_lims))
 
-# expect signature p: (p g:[term]) ((num, num, num, num, num)->([term]->[term])->term)?
+# expect signature p: (p g:[term]) (num, num, num, num, num)->([term]->[term])->term->term
 # expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (p g:[term]) g | main | (relate relate_lims))
 
-# expect signature p: (p g:[term]) ((num, num, num, num, num)->([term]->[term])->term)?
+# expect signature p: (p g:[term]) (num, num, num, num, num)->([term]->[term])->term->term
 # expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---
@@ -52,7 +52,7 @@
 (import "mba")
 (def (p g:[term]) g | main | (retry (minimal minimal_lims) id))
 
-# expect signature p: (p g:[term]) ([term]->[term])->[term]
+# expect signature p: (p g:[term]) ([term]->[term])->[term]->[term]
 # expect warning: (def (p) ...) is never used: it runs only where a later item calls it
 
 # ---

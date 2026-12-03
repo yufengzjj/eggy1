@@ -378,7 +378,7 @@ impl Named {
 /// The functions `def` defined, by full name; a name written is looked up by what it stands
 /// for (`names::resolve`).
 #[derive(Clone, Default)]
-pub struct Defs(super::hash::FastMap<String, Named>);
+pub struct Defs(super::hash::FastMap<String, Named>, Vec<Arc<Def>>);
 
 impl Defs {
     /// The function the name `w` stands for.
@@ -396,21 +396,34 @@ impl Defs {
         self.0.get(f)
     }
 
-    /// Defines the function of the full name `f`, in its module of the parse under way.
+    /// Defines the function of the full name `f`, in its module of the parse under way; a
+    /// `@junction` or `@convert` one apart, under no name a program writes.
     pub fn insert(&mut self, f: String, n: Named) {
+        if let Some(d) = n.def.as_ref().filter(|d| d.role.is_some()) {
+            self.1.retain(|e| !e.is(&f));
+            self.1.push(d.clone());
+            self.0.insert(role_key(&f), n);
+            return;
+        }
         let (m, s) = super::names::split(&f);
         super::names::define(m, s);
         self.0.insert(f, n);
+    }
+
+    /// The `@junction` or `@convert` definition of the full name `f`.
+    pub(crate) fn get_role(&self, f: &str) -> Option<&Named> {
+        self.0.get(&role_key(f))
     }
 
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
-    /// The functions defined.
-    pub(crate) fn functions(&self) -> impl Iterator<Item = &Arc<Def>> {
-        self.0.values().filter_map(|n| n.def.as_ref())
+    /// The `@junction` and `@convert` definitions.
+    pub(crate) fn roles(&self) -> impl Iterator<Item = &Arc<Def>> {
+        self.1.iter()
     }
+
 }
 
 impl std::ops::Index<&str> for Defs {
@@ -420,6 +433,21 @@ impl std::ops::Index<&str> for Defs {
     fn index(&self, w: &str) -> &Named {
         self.get(w).unwrap_or_else(|| panic!("{w} is not defined"))
     }
+}
+
+/// The full name a definition of `w` defines (`names::defined`); for a `@junction` or `@convert`
+/// one, which is no name of its module, also one of another module defined so before.
+pub(crate) fn role_defined(w: &str, role: bool, defs: &Defs) -> Result<String, String> {
+    match w.contains('.') && role && defs.get_role(w).is_some() {
+        true => Ok(w.to_string()),
+        false => super::names::defined(w),
+    }
+}
+
+/// The key a `@junction` or `@convert` definition of the full name `f` is held under, which no
+/// name written resolves to: they are not called by name.
+fn role_key(f: &str) -> String {
+    format!("@{f}")
 }
 
 /// How a definition item defines its name.
@@ -644,7 +672,7 @@ fn elaborate(
         DefKind::Inline => r.head_types()?,
         DefKind::Run => {
             let check = || super::flow::check_defs(&[r.check()]);
-            let types = super::shadow::scope(defs.functions(), check)?;
+            let types = super::select::scope(defs.roles(), check)?;
             types.into_iter().next().expect("the types of the definition")
         }
     };
@@ -712,7 +740,7 @@ pub(crate) fn method_definition(s: &str, defs: &Defs, sig: &Sig, inside: &str, u
             r.result = Some(sig.result.clone());
         }
         let check = || super::flow::check_defs(&[r.check()]);
-        let types = super::shadow::scope(defs.functions(), check)?;
+        let types = super::select::scope(defs.roles(), check)?;
         let types = types.into_iter().next().expect("the types of the definition");
         let mut others = types.params.iter();
         let got: Vec<Ty> = (0..want.len()).map(|i| if Some(i) == r.lead_at { types.last.clone() } else { others.next().cloned().unwrap_or(Ty::Nothing) }).collect();
@@ -802,7 +830,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
     };
     let full = match method {
         true => super::names::full(&super::names::own(), &name),
-        false => super::names::defined(&name).map_err(|e| format!("{what}: {e}"))?,
+        false => role_defined(&name, role.is_some(), defs).map_err(|e| format!("{what}: {e}"))?,
     };
     let function = super::builtins::get(&full).filter(|_| !method);
     if let Some(b) = super::traits::method(&full).filter(|_| !method) {
@@ -822,7 +850,11 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
     if super::vars::position(&full).is_some_and(super::vars::is_defined) {
         return Err(format!("{what}: the name of a variable"));
     }
-    match defs.get_full(&full) {
+    let had = match role {
+        Some(_) => defs.get_role(&full),
+        None => defs.get_full(&full),
+    };
+    match had {
         Some(d)
             if d.run != (kind == DefKind::Run && role.is_none())
                 || d.def.as_ref().is_some_and(|f| f.role.as_ref().map(|r| r.role) != role) =>
@@ -921,7 +953,11 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
     let mut seeds: Vec<Option<Ty>> = p.params.iter().map(ParamUse::seed).collect();
     let values: Vec<usize> = p.params.iter().enumerate().filter(|(_, u)| Some(&u.name) == lead.as_ref() || u.ty.as_ref().is_some_and(|t| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_)))).map(|(i, _)| i).collect();
     let lead_at = last.as_ref().map(|_| names.len() - 1);
-    let before = defs.get_full(&full).filter(|_| redefines).and_then(|d| d.def.clone());
+    let before = match item.head.role {
+        Some(_) => defs.get_role(&full),
+        None => defs.get_full(&full),
+    };
+    let before = before.filter(|_| redefines).and_then(|d| d.def.clone());
     // A definition again takes its last parameter as the earlier one does.
     if let (Some(i), Some(t)) = (lead_at, before.as_ref().map(|d| d.in_ty()).filter(|t| **t != Ty::Nothing))
         && seeds[i].is_none()

@@ -6,10 +6,11 @@ t = (parse num_type "x + 0")
 (assert (else 0 (under 5 (main t))) "x + 0 has at most 5 nodes")
 t | simplify | (show main)
 
-# expect value: x
+# expect error: under takes t2:term; here it gets term?: (under k:num t2:term) num
 
 # ---
 # A def whose body gives no value is a function without a result, also one without a body; a call passes on what it is given.
+(import "imports/flow.pipe")
 (def (say x:num) (print "v" x))
 (def (check n:num) (assert (n > 0) "n is 0"))
 (def (nothing x))

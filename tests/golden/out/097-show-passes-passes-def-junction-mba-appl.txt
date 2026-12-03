@@ -1,5 +1,5 @@
 ==== command
-eggy1 --show-passes --passes "(def @junction (mba.apply step x) (step x));(def @convert (mba.wrap x) (opt.some x))"
+eggy1 --show-passes --passes "(def @junction (mba.apply step x) (step x));(def @convert (mba.some x) (opt.some x))"
 ==== exit
 0
 ==== stdout
@@ -9,13 +9,13 @@ eggy1 --show-passes --passes "(def @junction (mba.apply step x) (step x));(def @
 # mba.restarts = 2
 # mba.iter_limit = 10
 # (def @junction (mba.apply step x) (step x))
-# (def @convert (mba.wrap x) (opt.some x))
-# (parse num_type "EXPR") | list.one | simplify | main | show
+# (def @convert (mba.some x) (opt.some x))
+# (parse num_type "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify
 # @junction (apply step:a->b x:a) b
 (def @junction (mba.apply step x) (step x))
-# @convert (wrap x:a) a?
-(def @convert (mba.wrap x) (opt.some x))
+# @convert (mba.some x:a) a?
+(def @convert (mba.some x) (opt.some x))
 pipeline=pre_of = empty
 | pre = empty
 | (rounds
@@ -27,7 +27,7 @@ prepass=(scope
   (t0 = all_of
   | gates
   | (if use_lowbits (lowbits lowbits_lims) id all_of)
-  | (if use_unshift (list.map unshift) id all_of)
+  | (if use_unshift (map unshift) id all_of)
   | t = all_of
   | before = (left rewrites)
   | after = before

@@ -24,10 +24,10 @@ fn parse_default(s: &str) -> Pipe {
 #[test]
 fn print_and_assert_read_back() {
     crate::lang_tests::mba_names();
-    let p = Passes::parse("prepass=main | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")").unwrap();
-    assert_eq!(crate::lang::ast::show(&p.prepass()), "main | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")");
+    let p = Passes::parse("prepass=all_of | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")").unwrap();
+    assert_eq!(crate::lang::ast::show(&p.prepass()), "all_of | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")");
     assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "strings are written back as read");
-    let p = Passes::parse("prepass=main | n = size | (print n rewrite)").unwrap();
+    let p = Passes::parse("prepass=all_of | n = (on_main 0 size) | (print n rewrite)").unwrap();
     let Pipe::Seq(steps) = &p.prepass() else { panic!() };
     let Pipe::App(_, args) = &steps[2] else { panic!() };
     assert!(matches!(&args[0], Pipe::Var(Slot::Local(n, Holds::Value)) if n == "n") && matches!(&args[1], Pipe::App(Fun::Def(c), a) if c.def.name == "rewrite" && a.is_empty()));
@@ -148,7 +148,7 @@ fn steps_past_the_limit_are_counted() {
     let env = Env::new(&passes);
     let step = |p: &str| run_on(&parse_default(p), vec![Cand::new("(Var \"x\")", "input", T32)], &env).unwrap();
     crate::passes::in_default_run(|| {
-        step("rewrite | (time_limit = 0 | id)");
+        step("rewrite | (time_limit = 0 | all_of)");
         assert_eq!(crate::builtin_passes::skips(), 0, "a step past the limit that is no mba built-in runs");
         step("time_limit = 0 | rewrite | rewrite");
         assert_eq!(crate::builtin_passes::skips(), 2, "each step skipped past the limit counts");
@@ -170,17 +170,17 @@ fn prepass_of(spec: &str) -> Vec<Value> {
 #[test]
 fn a_name_parameter_names_the_origin() {
     crate::lang_tests::mba_names();
-    let out = prepass_of("(def (named n p g) g | (tag n trace p)) prepass=main | (named \"mine\" rewrite)");
+    let out = prepass_of("(def (named n p g) g | (tag n trace p)) prepass=(named \"mine\" rewrite)");
     assert_eq!(Cand::from_ref(&out[0]).origin, "mine", "a name parameter as a stats name");
 }
 
 #[test]
 fn locals_and_function_values_read_back() {
     crate::lang_tests::mba_names();
-    let p = Passes::parse("prepass=main | n = ((else 0 size) * 2) | f:term->num = (size <= n) | (repeat n (filter f))").unwrap();
-    assert_eq!(p.prepass().to_string(), "main | n = (else 0 size) * 2 | f:term->num = size <= n | (repeat n (filter f))");
+    let p = Passes::parse("prepass=n = (on_main 0 size) * 2 | f:term->num = (size <= n) | (repeat n (filter f))").unwrap();
+    assert_eq!(p.prepass().to_string(), "n = (on_main 0 size) * 2 | f:term->num = size <= n | (repeat n (filter f))");
     assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-    let spec = "(def (pick pred t) t | (if ((pred t) > 5) rewrite id)) (def (under k t) (size t) <= k) (def (each f:term->term g:[term]) g | f) (def (keep_if pred g:[term]) g | (filter pred)) prepass=main | f:term->num = (size <= 5) | g:term->term = (rewrite_top rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (else 0 (size main)))";
+    let spec = "(def (pick pred t) t | (if ((pred t) > 5) rewrite id)) (def (under k t) (size t) <= k) (def (each f:term->term g:[term]) g | f) (def (keep_if pred g:[term]) g | (filter pred)) prepass=f:term->num = (size <= 5) | g:term->term = (rewrite_top rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (on_main 0 size))";
     let p = Passes::parse(spec).unwrap();
     assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "{p}");
 }
@@ -197,10 +197,10 @@ fn time_limit_skips_only_mba_built_ins() {
     let input = || vec![Cand::new(x, "input", T32)];
     crate::passes::in_default_run(|| {
         assert_eq!(step("rewrite", input()), ["(Xor (Var \"x\") (Var \"y\"))"]);
-        step("(t = id)", input());
+        step("(t = all_of)", input());
         step("time_limit = 0", input());
         assert_eq!(step("rewrite", input()), [x], "work past the limit is skipped");
-        assert_eq!(step("(t = id) | empty | t | (filter 1)", input()), [x], "other functions still run");
+        assert_eq!(step("(t = all_of) | empty | t | (filter 1)", input()), [x], "other functions still run");
         assert_eq!(step("time_limit = inf | rewrite", input()), ["(Xor (Var \"x\") (Var \"y\"))"], "an inner clear holds in its sequence");
         assert_eq!(step("rewrite", input()), [x], "and the outer limit after it");
         step("time_limit = inf", input());

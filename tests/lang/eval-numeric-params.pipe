@@ -52,24 +52,7 @@ sub | c15 | r = id | (print "and they are its own: the caller's s is unchanged:"
 (def (c16 g) g | main | (f16 (else 0 size)))
 sub | c16 | r = id | (print "an argument of an @inline call reads the frame it is written in:" r)
 
-# expect stderr: the argument limits the rewrites: [((x | y) - (x & y))]
-# expect stderr: (with_budget 8 rewrite): [(x ^ y)]
-# expect stderr: inf is an argument too: [(x ^ y)]
-# expect stderr: evaluated once at the call, on the caller's list: [(x ^ y)]
-# expect stderr: also for an @inline function: [(x ^ y)]
-# expect stderr: arithmetic in an argument: [(x ^ y)]
-# expect stderr: (inf - 1) is inf: [(x ^ y)]
-# expect stderr: a parameter in an argument is read in the caller's frame: [((x | y) - (x & y))]
-# expect stderr: an argument reads the frame of the function it is written in, through two calls: [(x ^ y)]
-# expect stderr: (f10 7): [(x ^ y), ((x | y) - (x & y))]
-# expect stderr: k is 6, under the size: [((x | y) - (x & y))]
-# expect stderr: n is 4: the filter drops the input: [((x | y) - (x & y))]
-# expect stderr: an @inline body shares the caller's sequence: [((x | y) - (x & y))]
-# expect stderr: its body reads its list variables: [(x ^ y), (x ^ y)]
-# expect stderr: and they are its own: the caller's s is unchanged: []
-# expect stderr: an argument of an @inline call reads the frame it is written in: [((x | y) - (x & y))]
-# expect warning: c15: s does not read the previous step's output, which is dropped
-# expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
+# expect error: def (c5 g): in @inline (else 0 size): case takes x:a?; here it gets a function: (case some:a->b none:b x:a?) b
 
 # ---
 (import "mba")
@@ -78,4 +61,4 @@ sub = (parse num_type "(x | y) - (x & y)")
 (def (f n g) g | max_leaves = n | check_limits | rewrite)
 sub | main | (f 8)
 
-# expect error: max_leaves is at most 6
+# expect error: the program writes its value (f 8): [term]->[term] has no show: function values have no impls

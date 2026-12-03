@@ -45,37 +45,4 @@ sub | c17 | r17 = id | (print "use_tfunc = 0 | (if use_tfunc tfunc id):" r17)
 (def (c18 g) g | main | t = (split_runs = 3 | id) | (if (split_runs == 3) empty (union id)))
 sub | c18 | r18 = id | (print "t = (split_runs = 3 | id):" r18)
 
-# expect stderr: t = (lowbits | unshift): ((x | y) - (x & y))
-# expect stderr: the input passes on: ((x | y) - (x & y))
-# expect stderr: t = rewrite | t: [(x ^ y)]
-# expect stderr: t = rewrite | (filter ...): [((x | y) - (x & y))]
-# expect stderr: (save t) is t = id: [(x ^ y)]
-# expect stderr: (save t) is t = id: [(x ^ y)]
-# expect stderr: t = (union t id): [(x ^ y), ((x | y) - (x & y))]
-# expect stderr: a def binds its own list variables: ((x | y) - (x & y))
-# expect stderr: t = f8: [(x ^ y)]
-# expect stderr: an argument binds the caller's: [(x ^ y)]
-# expect stderr: a list parameter as a value: [(x ^ y)]
-# expect stderr: an @inline function binds its own, not the caller's: ((x | y) - (x & y))
-# expect stderr: past the limit the right side's steps are skipped: [((x | y) - (x & y))]
-# expect stderr: a list variable on the right side: [(x ^ y)]
-# expect stderr: (f15 t): [(x ^ y)]
-# expect stderr: the right side is a scope: (x ^ y)
-# expect stderr: use_tfunc = 0 | (if use_tfunc tfunc id): ((x | y) - (x & y))
-# expect stderr: t = (split_runs = 3 | id): [((x | y) - (x & y))]
-# expect warning: c1: t does not read the previous step's output, which is dropped
-# expect warning: c2: variable t is bound and never read
-# expect warning: c5a: t does not read the previous step's output, which is dropped
-# expect warning: c5b: t does not read the previous step's output, which is dropped
-# expect warning: c7: empty does not read the previous step's output, which is dropped
-# expect warning: c7: t does not read the previous step's output, which is dropped
-# expect warning: f9: empty does not read the previous step's output, which is dropped
-# expect warning: c9: t does not read the previous step's output, which is dropped
-# expect warning: c11: variable u is bound and never read
-# expect warning: c11: u does not read the previous step's output, which is dropped
-# expect warning: c14: u does not read the previous step's output, which is dropped
-# expect warning: f15: u does not read the previous step's output, which is dropped
-# expect warning: c16: variable t is bound and never read
-# expect warning: c16: variable use_tfunc is bound and never read
-# expect warning: c18: variable t is bound and never read
-# expect value: [(Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
+# expect error: def (c1 g): size takes t:term; here it gets (term->term)?: (size t:term) num

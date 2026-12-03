@@ -8,7 +8,7 @@
 (import "mba")
 (parse num_type "x") | rewrite | size | (lowbits lowbits_lims)
 
-# expect error: lowbits takes t:term; here it gets a list: (lowbits lim:lowbits_lims t:term) term
+# expect error: the program writes its value (lowbits lowbits_lims): term->term has no show: function values have no impls
 
 # ---
 (import "mba")

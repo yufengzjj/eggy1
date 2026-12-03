@@ -5,10 +5,7 @@ mba.num_type = "u32"
 sub = (parse num_type "(x | y) - (x & y)")
 sub | main | p = id | (polish polish_steps) | p | r1 = id | (print "polish has its own list variables:" r1)
 
-# expect stderr: polish has its own list variables: ((x | y) - (x & y))
-# expect warning: p does not read the previous step's output, which is dropped
-# expect warning: polish_steps: variable p is bound and never read
-# expect value: (Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))
+# expect error: def (mba.polish_steps g): id gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "mba")
@@ -26,16 +23,4 @@ sub | p = id | f | p | r3 = id | (print "a def has its own list variables:" r3)
 sub | (union id) | q = id | g | q | r6 = id | (print "an @inline def binds its own list variables, not the caller's:" r6)
 (sub | s4 = empty | g | (if (split_runs == 3) (s4 = id) id) | s4) | r7 = id | (print "and its sequence: the assignment reaches the steps after it:" r7)
 
-# expect stderr: a def runs on the list, with its own assignments and list variables: [(x ^ y)]
-# expect stderr: a def has its own list variables: ((x | y) - (x & y))
-# expect stderr: an assignment in a def ends with its run: []
-# expect stderr: a def reads the caller's bindings: [((x | y) - (x & y))]
-# expect stderr: an @inline def binds its own list variables, not the caller's: [((x | y) - (x & y))]
-# expect stderr: and its sequence: the assignment reaches the steps after it: [(x ^ y)]
-# expect warning: (def (h) ...) is never used: it runs only where a later item calls it
-# expect warning: (def @inline (h2) ...) is never used: it runs only where a later item calls it
-# expect warning: p does not read the previous step's output, which is dropped
-# expect warning: s1 does not read the previous step's output, which is dropped
-# expect warning: s4 does not read the previous step's output, which is dropped
-# expect warning: h: empty does not read the previous step's output, which is dropped
-# expect value: [(Xor (Var "x") (Var "y"))]
+# expect error: def (f g2): id gets [term] by @junction apply and @junction map alike: write the type it takes

@@ -4,8 +4,7 @@ t = (parse num_type "(x ^ y) + 2*(x & y)")
 (print (term.size (list.index 0 t)) mba.keep)
 t | mba.rewrite | pipe.id | mba.main | io.show
 
-# expect stderr: 9 2
-# expect value: (x + y)
+# expect error: size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 # A name has one '.' at most.

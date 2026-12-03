@@ -3,7 +3,7 @@
 (def (f g) g | id)
 (def (f n:num g) g | (repeat n id))
 
-# expect error: f is defined before as (f g:a) a; a later definition replaces it only with the same signature, not (f n:num g:[a]) [a]
+# expect error: f is defined before as (f g:a) a; a later definition replaces it only with the same signature, not (f n:num g:[term]) [term]
 
 # ---
 (import "mba")
@@ -59,7 +59,7 @@
 
 # ---
 (import "mba")
-(def (mba.prepass_steps n:num g) g | id)
+(def (mba.prepass_steps n:num g) g | all_of)
 
 # expect error: prepass_steps is defined before as (prepass_steps g:[term]) [term]; a later definition replaces it only with the same signature, not (prepass_steps n:num g:[term]) [term]
 
@@ -77,7 +77,7 @@
 
 # ---
 (import "mba")
-(def (f t2) t2 | (t = id))
+(def (f t2) t2 | (t = all_of))
 (def (mba.prepass_steps g) g | f | (filter (same (main t))))
 
 # expect error: prepass_steps reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
@@ -120,7 +120,7 @@
 # ---
 (import "mba")
 (def (f g2) g2 | polish_steps)
-(def (g g2) g2 | (if (else 0 (mixed main)) f id))
+(def (g g2) g2 | (if (on_main 0 mixed) f id))
 (def (mba.polish_steps g2) g2 | g)
 
 # ---
@@ -147,8 +147,8 @@
 
 # ---
 (import "mba")
-(def (f t2) t2 | (t = id) | t)
-(def (mba.prepass_steps g) g | (t = id) | f | t)
+(def (f t2) t2 | (t = all_of) | t)
+(def (mba.prepass_steps g) g | (t = all_of) | f | t)
 
 # expect warning: prepass_steps: t does not read the previous step's output, which is dropped
 

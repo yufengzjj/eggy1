@@ -96,7 +96,6 @@ impl Program {
         parsing(&mut passes.globals.clone(), || passes.check_uses(&uses)).map_err(Error::new)?;
         let overlaps = || super::overlap::check(&passes.defs);
         parsing(&mut passes.globals.clone(), overlaps).map_err(Error::new)?;
-        super::shadow::summary(&passes.globals.space.own);
         let unused = lets.defined.iter().filter(|(head, _)| !lets.used.iter().any(|n| head.split(' ').next().is_some_and(|h| h == n || h == split(n).1)));
         let mut notes: Vec<String> = unused
             .map(|(n, k)| match k {
@@ -135,7 +134,11 @@ impl Compiled {
         let head = std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).collect::<Vec<_>>().join(" ");
         let inline = d.kind == DefKind::Inline;
         let name = full(&d.module, &d.name);
-        let earlier = defs.get_full(&name).filter(|n| n.run).and_then(|n| n.def.clone());
+        let earlier = match d.role {
+            Some(_) => defs.get_role(&name),
+            None => defs.get_full(&name),
+        };
+        let earlier = earlier.filter(|n| n.run).and_then(|n| n.def.clone());
         let pipe = std::mem::replace(&mut d.pipe, super::ast::given_value());
         let body = std::sync::Arc::new(pipe);
         let slot = earlier.as_ref().and_then(|e| e.slot).or_else(|| lets.reserve(&name));
@@ -181,9 +184,10 @@ impl Compiled {
         let (mut read, mut inline) = (Vec::with_capacity(group.len()), Vec::new());
         for &k in group {
             let item = super::reader::definition(toks(k)?, &items[k].1).map_err(|e| (k, e))?;
-            let name = super::names::defined(&item.head.name).map_err(|e| (k, e))?;
+            let name = super::defs::role_defined(&item.head.name, item.head.role.is_some(), defs);
+            let name = name.map_err(|e| (k, e))?;
             if item.head.kind == DefKind::Inline {
-                inline.push((k, name));
+                inline.push((k, name, item.head.role.is_some()));
                 continue;
             }
             read.push((k, item, name));
@@ -199,7 +203,7 @@ impl Compiled {
             defs.insert(name.clone(), Named::of(Call::bare(&def), true, def.params.clone(), def, None));
             slots.push(slot);
         }
-        for (k, _) in &inline {
+        for (k, ..) in &inline {
             self.item(&items[*k].1, lexed[*k].as_deref().ok(), defs, lets).map_err(|e| (*k, e))?;
         }
         let mut used = Vec::new();
@@ -209,7 +213,7 @@ impl Compiled {
         }
         let checks: Vec<_> = reads.iter().map(|r| r.check()).collect();
         let check = || super::names::checked(|| super::flow::check_defs(&checks));
-        let types = super::shadow::scope(defs.functions(), check).map_err(|e| (read[0].0, e))?;
+        let types = super::select::scope(defs.roles(), check).map_err(|e| (read[0].0, e))?;
         drop(checks);
         let mut definitions = Vec::with_capacity(reads.len());
         for ((k, ..), (r, t)) in read.iter().zip(reads.into_iter().zip(types)) {
@@ -217,8 +221,12 @@ impl Compiled {
         }
         let real: Vec<_> = definitions.iter().zip(&slots).map(|(d, slot)| std::sync::Arc::new(Def::of(d, std::sync::Arc::new(super::ast::given_value()), Some(*slot)))).collect();
         let mut inlines = Vec::with_capacity(inline.len());
-        for (k, name) in &inline {
-            let named = defs.get_full(name).expect("an @inline function read");
+        for (k, name, role) in &inline {
+            let named = match role {
+                true => defs.get_role(name),
+                false => defs.get_full(name),
+            };
+            let named = named.expect("an @inline function read");
             let d = named.def.clone().expect("its function");
             let settled = super::defs::Settled { real: &real, inline: &[] };
             let def = std::sync::Arc::new(d.settled(&settled).map_err(|e| (*k, e))?);
@@ -484,7 +492,7 @@ impl Compiled {
         let Pipe::Bind(Slot::Global(i), e, _) = &pipe else { unreachable!("a definition of a global variable") };
         let previous = top.previous.as_ref().unwrap_or(&Ty::Nothing);
         let check = || super::flow::defined_type(&top.types, previous, &pipe);
-        if let Some(t) = super::shadow::scope(defs.functions(), check)? {
+        if let Some(t) = super::select::scope(defs.roles(), check)? {
             if t.has_vars() || !t.is_value() && !matches!(t, Ty::Tuple(_)) {
                 return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));
             }

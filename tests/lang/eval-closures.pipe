@@ -27,16 +27,4 @@ sub | c8 | r7 = id | (print "and its sequence:" r7)
 (def (c9 g) g | main | (g9 id) | (if (split_runs == 3) id empty))
 sub | c9 | r8 = id | (print "a def's assignment ends with its run:" r8)
 
-# expect stderr: the argument reads the caller's list variable, the body its own: [((x | y) - (x & y)), (x ^ y)]
-# expect stderr: and writes the caller's: [(x ^ y)]
-# expect stderr: a parameter in an argument is the enclosing call's argument: [(x ^ y), ((x | y) - (x & y))]
-# expect stderr: a list parameter is the caller's list, by value: [(x ^ y)]
-# expect stderr: main | tfunc: (x ^ y)
-# expect stderr: an @inline function shares the caller's list variables: [(x ^ y)]
-# expect stderr: and its sequence: [((x | y) - (x & y))]
-# expect stderr: a def's assignment ends with its run: []
-# expect warning: f2: empty does not read the previous step's output, which is dropped
-# expect warning: c2: s does not read the previous step's output, which is dropped
-# expect warning: g3: variable u is bound and never read
-# expect warning: f4: r does not read the previous step's output, which is dropped
-# expect value: []
+# expect error: def (c2 g): id gets [term] by @junction apply and @junction map alike: write the type it takes

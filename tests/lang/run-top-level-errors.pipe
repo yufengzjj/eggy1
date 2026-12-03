@@ -51,10 +51,10 @@ mba.num_type = "u7"
 (import "mba")
 (parse num_type "x") | main | show | rewrite
 
-# expect error: rewrite takes g:[term]; here it gets a text: (rewrite g:[term]) [term]
+# expect error: the program writes its value rewrite: [term]->[term] has no show: function values have no impls
 
 # ---
 (import "mba")
 (parse num_type "x") | (repeat 2 show)
 
-# expect error: repeat takes p:[a]->[a]; show gives text
+# expect error: repeat takes p:[term]->[term]; show gives text

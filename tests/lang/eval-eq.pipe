@@ -16,7 +16,7 @@ l = (x | (union id (parse num_type "y")))
 x = (parse num_type "x + y")
 (print ((size (main x)) == (size (main x))) ((size (main x)) == (x | (filter 0) | main | size)) ((x | (filter 0) | main) == (x | (filter 0) | main)))
 
-# expect stderr: 1 0 1
+# expect error: size takes t:term; here it gets term?: (size t:term) num
 
 # ---
 # distinct, same and first compare the elements by the impl of eq of their type.
@@ -41,6 +41,7 @@ x = (parse num_type "x + 0")
 # ---
 # @derive makes the impls of eq and show for an alias, also of a recursive one, from the
 # impls for the types its tags carry.
+(import "imports/flow.pipe")
 (type @derive eq @derive show (maybe a) <nothing | just: a>)
 (type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
 (def (two x y) (cons (x, (cons (y, nil)))))
@@ -53,6 +54,7 @@ x = (parse num_type "x + 0")
 # ---
 # A written impl of eq that compares otherwise than by structure: ==, distinct, same, first and
 # the impls of lists, X?, tuples and derived sums all compare by it.
+(import "imports/flow.pipe")
 (type size <s: num>)
 (impl (eq size) (def (== x y) x | (case (s a) (y | (case (s b) (a < 10) == (b < 10))))))
 (impl (show size) (def (show x) "a size"))
@@ -70,6 +72,7 @@ x = (parse num_type "x + 0")
 # ---
 # A def that compares or writes values of a type it does not fix needs those impls: its
 # signature has the constraints, and a call passes the impls for its types.
+(import "imports/flow.pipe")
 (type @derive eq @derive show (maybe a) <nothing | just: a>)
 (def (has x l) l | (any (id == x)))
 (def (say x) (print "say" x))

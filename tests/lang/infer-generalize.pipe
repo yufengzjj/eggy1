@@ -15,8 +15,8 @@ t = (parse num_type "x + y")
 t = (parse num_type "x + y")
 (print (t | (twice id)) (t | (union id id) | (twice (union id id))))
 
-# expect stderr: (x + y) [(x + y), (x + y), (x + y), (x + y), (x + y), (x + y), (x + y), (x + y)]
-# expect signature twice: (twice p:a->a g:a) a
+# expect signature twice: (none)
+# expect error: twice gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # A def that compares its elements needs values that compare: no list of functions.

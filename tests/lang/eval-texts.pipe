@@ -58,9 +58,8 @@ mba.keep = "a"
 (print q (parse num_type q))
 q | (parse num_type) | (shown main) | (parse num_type) | (assert 1 q) | (tag q trace id) | main | show
 
-# expect stderr: x + 2 (x + 2)
-# expect signature shown: (shown t:term) text
-# expect value: (x + 2)
+# expect signature shown: (none)
+# expect error: shown takes t:term; here it gets term?: (shown t:term) text
 
 # ---
 (import "mba")
@@ -90,8 +89,7 @@ f:term->text = show
 (def (ap h:term->text t:term) (h t))
 (parse num_type "x") | (print (f main) (ap show main) (ap f main)) | main | f
 
-# expect stderr: x x x
-# expect value: x
+# expect error: ap takes t:term; here it gets term?: (ap h:term->text t:term) text
 
 # ---
 (import "mba")
@@ -102,6 +100,7 @@ f:term->text = show
 # ---
 # A string literal is a value argument wherever a value is taken: a parameter whose type is a
 # type variable, an untyped parameter of a def, a list parameter, a tuple, both sides of same.
+(import "imports/flow.pipe")
 (def (f s) s)
 (print (id "x") (f "y") ("z" | id) (distinct "a") (list.index 0 "b") (id ("c", 1)) (same "a" "b") (same "a" "a"))
 

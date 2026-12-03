@@ -8,7 +8,7 @@ eggy1 --show-passes
 # mba.num_type = "i64"
 # mba.restarts = 2
 # mba.iter_limit = 10
-# (parse num_type "EXPR") | list.one | simplify | main | show
+# (parse num_type "EXPR") | simplify | main | show
 schedule=run:default-ruleset,run:canonicalization,sat:constant-folding,sat:analysis,sat:identity-zero-element,run:simplify
 pipeline=pre_of = empty
 | pre = empty
@@ -21,7 +21,7 @@ prepass=(scope
   (t0 = all_of
   | gates
   | (if use_lowbits (lowbits lowbits_lims) id all_of)
-  | (if use_unshift (list.map unshift) id all_of)
+  | (if use_unshift (map unshift) id all_of)
   | t = all_of
   | before = (left rewrites)
   | after = before

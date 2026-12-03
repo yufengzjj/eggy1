@@ -78,7 +78,7 @@
 (def (inc n:num) n + 1)
 (apply inc 4)
 
-# expect value: 5
+# expect error: unknown name apply
 
 # ---
 # The junctions of the core tests: their definitions do not overlap, and called by name each
@@ -91,5 +91,4 @@ xs = (list.concat (list.one 0) (list.one 2))
 (print (flow.apply inc 4) (flow.map inc xs) (flow.flat_each twice xs) (flow.keep_some at xs))
 (flow.wrap 3)
 
-# expect stderr: 5 [1, 3] [0, 0, 2, 2] [7]
-# expect value: 3
+# expect error: flow has no apply

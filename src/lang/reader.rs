@@ -937,7 +937,7 @@ mod tests {
             }
         }
         for (name, want) in &last {
-            let named = prog.defs().get_full(name).unwrap();
+            let named = prog.defs().get_full(name).or_else(|| prog.defs().get_role(name)).unwrap();
             let got = match &named.def {
                 Some(d) if built(&d.body) != *want => built(&d.pipeline),
                 Some(d) => built(&d.body),

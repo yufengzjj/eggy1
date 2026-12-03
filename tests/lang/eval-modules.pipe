@@ -10,27 +10,33 @@
 # ---
 # A definition of a name of another module, written in full, takes its place: every call runs
 # the latest, also those in that module (late binding).
+(import "imports/flow.pipe")
 (import "imports/modf.pipe")
 (def (modf.g g2) g2 | (print "the program's g") | id)
 (parse "i64" "y") | modf.f | (index 0) | show
 
 # expect stderr: the program's g
+# expect warning: count is defined and never read
 # expect value: y
 
 # ---
 # The same with a variable: modf.f reads modf.count, which the program defines again.
+(import "imports/flow.pipe")
 (import "imports/modf.pipe")
 modf.count = 5
 (print modf.count)
 
 # expect stderr: 5
+# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
 
 # ---
 # Imported @qualified, a module's names are written in full; an unqualified one says so.
+(import "imports/flow.pipe")
 (import @qualified "imports/modf.pipe")
 (parse "i64" "y") | modf.f | (index 0) | show
 
 # expect stderr: modf g
+# expect warning: modf.count is defined and never read
 # expect value: y
 
 # ---
@@ -54,6 +60,7 @@ modf.count = 5
 
 # ---
 # The program's own module is program; a program defines its names there.
+(import "imports/flow.pipe")
 (def (h t) t | (print "h") | id)
 (parse "i64" "x") | program.h | (index 0) | show
 

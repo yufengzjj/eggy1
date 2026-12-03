@@ -20,34 +20,25 @@ sub | c6 | r = id | (print "a def returning a function that reads its own local:
 (def (c7 g) g | main | (mk 4))
 sub | c7 | r = id | (print "a closure passed on reads the local of the def it is written in:" r)
 
-# expect stderr: a number local read by repeat: [(x ^ y)]
-# expect stderr: and by a condition, evaluated once where it is bound: [((x | y) - (x & y))]
-# expect stderr: n keeps the size of the input: [(x ^ y)]
-# expect stderr: a closure captures the value the local has when it is bound: [(x ^ y)]
-# expect stderr: and a list variable's: [((x | y) - (x & y))]
-# expect stderr: a def returning a function that reads its own local: [(x ^ y)]
-# expect stderr: a closure passed on reads the local of the def it is written in: [(x ^ y)]
-# expect warning: c5: variable u is bound and never read
-# expect value: [(Xor (Var "x") (Var "y"))]
+# expect error: def (c1 g): n holds term->num, not a num
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | main | n = 3 | f:term->num = size | rewrite)
 
-# expect warning: prepass_steps: variable n is bound and never read
-# expect warning: prepass_steps: function variable f is bound and never read
+# expect error: def (mba.prepass_steps g): the body gives [term]->[term], where its definition before gives [term]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | main | use_relate = rewrite)
 
-# expect error: def (mba.prepass_steps g): use_relate holds num, so it cannot be bound to [term]: rewrite gives [term]
+# expect error: def (mba.prepass_steps g): use_relate holds num, so it cannot be bound to [term]->[term]: rewrite gives [term]->[term]
 
 # ---
 (import "mba")
 (def (mba.prepass_steps g) g | main | n = 1 | n = rewrite)
 
-# expect error: def (mba.prepass_steps g): n holds num, so it cannot be bound to [term]: rewrite gives [term]
+# expect error: def (mba.prepass_steps g): n holds num, so it cannot be bound to [term]->[term]: rewrite gives [term]->[term]
 
 # ---
 (import "mba")

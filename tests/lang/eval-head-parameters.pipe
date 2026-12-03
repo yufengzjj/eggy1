@@ -32,6 +32,7 @@
 
 # ---
 # A body that starts with a value reads no previous output: no parameter is added.
+(import "imports/flow.pipe")
 (def (q) "x + 1")
 (def (fv) (parse "i64" "x"))
 (print q fv)
@@ -44,12 +45,14 @@ fv | (parse "i64" q) | (union id)
 # ---
 # A function-typed position fills the last parameter of a step written there with the value
 # it is given; the step is taken when what it then gives fits.
+(import "imports/flow.pipe")
 (def (under k t) (size t) <= k)
 (parse "i64" "x + y") | (union id (parse "i64" "x")) | (filter under)
 
-# expect error: under got 1 of its 2 arguments, so it gives num->num; filter takes c:a->num
+# expect error: under takes (k:num, t:term); here it gets a term: (under k:num t:term) num
 
 # ---
+(import "imports/flow.pipe")
 (parse "i64" "x + y") | (union id (parse "i64" "x")) | (filter size)
 
 # expect value: [(Add (Var "x") (Var "y")), (Var "x")]
@@ -58,12 +61,13 @@ fv | (parse "i64" q) | (union id)
 (import "mba")
 (parse num_type "x") | (best 1 repeat)
 
-# expect error: repeat got 1 of its 3 arguments, so it gives num->([a]->[a])->[a]; best takes p:[term]->[term]...
+# expect error: repeat takes (n:num, p:[term]->[term], g:[term]); here it gets a list: (repeat n:num p:[term]->[term] g:[term]) [term]
 
 # ---
+(import "imports/flow.pipe")
 (parse "i64" "x") | (index 0) | (if same id id)
 
-# expect error: same got 1 of its 2 arguments, so it gives a?->num; if takes c:a->num
+# expect error: same takes (r:a?, x:a?); here it gets term?: (same r:a? x:a?) num where a: eq
 
 # ---
 # An @inline function is put in place: its body's first step reads the caller's previous output.
