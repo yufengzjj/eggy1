@@ -86,7 +86,7 @@ impl Program {
     }
 
     /// The program checked (`Compiled::check_uses`), and warnings about parts of it that do
-    /// nothing: a `def` defined after the program's libraries and never used, and
+    /// nothing: a `def` of the program's own text never used, and
     /// what `Compiled::warnings_of` finds.
     pub fn finish(self) -> Result<(Compiled, Vec<String>), Error> {
         let Program { mut passes, state: lets, .. } = self;
@@ -167,7 +167,7 @@ impl Compiled {
         let last = if inline { d.last.clone() } else { None };
         defs.insert(name, Named::of(Call::bare(&def), d.kind == DefKind::Run, d.params, def.clone(), last));
         // A @junction or @convert def is not called by name.
-        if !lets.in_library() && (declared || earlier.is_none()) && d.role.is_none() {
+        if lets.importing.is_empty() && (declared || earlier.is_none()) && d.role.is_none() {
             lets.defined.push((head, d.kind));
         }
         Ok(def)
@@ -415,9 +415,8 @@ impl Compiled {
             (*self, *defs) = (l.1.clone(), l.2.clone());
             lets.imported.extend(l.3.iter().cloned());
             lets.used.extend(l.4.iter().cloned());
-            lets.top = l.5.clone();
             super::names::forget_all();
-            PARSED.with(|g| *g.borrow_mut() = Some(l.6.clone()));
+            PARSED.with(|g| *g.borrow_mut() = Some(l.5.clone()));
             return Ok(());
         }
         lets.imported.push(key.clone());
@@ -427,8 +426,11 @@ impl Compiled {
             (std::mem::replace(&mut s.own, module.clone()), std::mem::replace(&mut s.opened, opened))
         });
         lets.importing.push(Importing { key: key.clone(), dir, library, registered });
+        self.seqs.push(module.clone());
+        let outer_top = std::mem::replace(&mut lets.top, TopNames::start(self.seqs.len()));
         let (steps, defs_from) = (self.program.len(), self.defs.len());
         let r = self.apply_source(&text, defs, lets, true).map_err(|e| format!("{path}: {e}"));
+        lets.top = outer_top;
         lets.importing.pop();
         super::names::with_mut(|s| (s.own, s.opened) = outer);
         r?;
@@ -439,7 +441,7 @@ impl Compiled {
             self.shown_from = self.program.len();
             self.default_defs = self.defs.len();
             self.default_globals = globals.vars.len();
-            LIBRARIES.lock().unwrap().push((cached, self.clone(), defs.clone(), lets.imported.clone(), lets.used.clone(), lets.top.clone(), globals));
+            LIBRARIES.lock().unwrap().push((cached, self.clone(), defs.clone(), lets.imported.clone(), lets.used.clone(), globals));
         } else {
             record(self, steps, defs_from);
         }
@@ -453,8 +455,8 @@ impl Compiled {
         let slot = t.defined_slot().expect("a definition");
         let same = |e: &Top| match (e.defined_slot(), slot) {
             (Some(Slot::Global(i)), Slot::Global(j)) => i == j,
-            (Some(Slot::Local(m, _)), Slot::Local(n, _)) => m == n,
-            (Some(Slot::Global(i)), Slot::Local(n, _)) | (Some(Slot::Local(n, _)), Slot::Global(i)) => super::vars::var(*i).name == n,
+            (Some(Slot::Local(m, _)), Slot::Local(n, _)) => m == n && e.seq == t.seq,
+            (Some(Slot::Global(i)), Slot::Local(n, _)) | (Some(Slot::Local(n, _)), Slot::Global(i)) => super::vars::var(*i).name == n && e.seq == t.seq,
             _ => false,
         };
         let Some(k) = self.program.iter().position(|e| e.run && same(e)) else {
@@ -491,20 +493,21 @@ impl Compiled {
         let pipe = parse_assign_on(name, val, defs, top, used)?;
         let Pipe::Bind(Slot::Global(i), e, _) = &pipe else { unreachable!("a definition of a global variable") };
         let previous = top.previous.as_ref().unwrap_or(&Ty::Nothing);
-        let check = || super::flow::defined_type(&top.types, previous, &pipe);
+        let module = (top.seq != 0).then(super::names::own);
+        let check = || super::flow::defined_type(&top.types, previous, &pipe, module);
         if let Some(t) = super::select::scope(defs.roles(), check)? {
             if t.has_vars() || !t.is_value() && !matches!(t, Ty::Tuple(_)) {
                 return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));
             }
             super::vars::set_type(*i, t);
         }
-        self.place(Top { pipe, gives: Gives::Nothing, defines: true, run: true })
+        self.place(Top { pipe, gives: Gives::Nothing, defines: true, run: true, seq: top.seq })
     }
 }
 
 /// What each library a program started with gave (`Compiled::import`): the file and its
-/// text, the passes, names, imports, names used, top-level locals and globals.
-type Library = ((String, String, String, bool), Compiled, Defs, Vec<String>, Vec<String>, TopNames, Parsed);
+/// text, the passes, names, imports, names used and globals.
+type Library = ((String, String, String, bool), Compiled, Defs, Vec<String>, Vec<String>, Parsed);
 static LIBRARIES: std::sync::Mutex<Vec<Library>> = std::sync::Mutex::new(Vec::new());
 
 /// What the prelude (the sources of the modules the installed libraries open, the language's
@@ -852,9 +855,9 @@ fn components(deps: &[Vec<usize>]) -> Vec<Vec<usize>> {
     out
 }
 
-/// What the parse of a program keeps between its items: the `def` names defined
-/// after the program's libraries and the names used, for the warnings; the local variables
-/// the statements bound; the files being imported and those imported.
+/// What the parse of a program keeps between its items: the `def` names its own text defines
+/// and the names used, for the warnings; the local variables the statements of the sequence
+/// read bound; the files being imported and those imported.
 #[derive(Clone, Default)]
 pub(crate) struct Lets {
     pub(crate) defined: Vec<(String, DefKind)>,

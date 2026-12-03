@@ -1,0 +1,10 @@
+# A module with statements: they run once where it is read in, as a sequence of their own.
+(def @junction (apply step x) (step x))
+(def (inc n:num) n + 1)
+(print "seq runs")
+seq_k = 40
+seq_unread = 1
+5
+inc
+(print "seq gives" id)
+(assert (seq_k == 40) "seq_k is 40")

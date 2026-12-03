@@ -61,14 +61,16 @@ impl Owner<'_> {
 /// The error where `g`, the function value of a call with no previous step's output to fill
 /// it, goes where `wanted` (`size takes t:term`, `+ needs a num`).
 fn no_output(cx: &Infer, g: &Ty, wanted: &str) -> String {
-    format!("{} gives {} here, where {wanted} {}", cx.unfilled_name(g).unwrap_or_default(), cx.zonk(g), no_output_note(!cx.own.is_empty()))
+    format!("{} gives {} here, where {wanted} {}", cx.unfilled_name(g).unwrap_or_default(), cx.zonk(g), no_output_note(cx))
 }
 
-/// Why a step has no previous output: it starts a function's body (`body`) or the program.
-pub(crate) fn no_output_note(body: bool) -> &'static str {
-    match body {
-        true => "(the body starts with no previous output)",
-        false => "(the program starts with no previous output)",
+/// Why a step has no previous output: it starts a function's body, a module's statements or the
+/// program.
+pub(crate) fn no_output_note(cx: &Infer) -> String {
+    match (&cx.module, cx.own.is_empty()) {
+        (_, false) => "(the body starts with no previous output)".into(),
+        (Some(m), true) => format!("(module {m} starts with no previous output)"),
+        (None, true) => "(the program starts with no previous output)".into(),
     }
 }
 
@@ -385,11 +387,11 @@ fn separate_steps<'a>(cx: &mut Infer<'a>, ps: &'a [Pipe], previous: &Ty) -> Resu
 pub(crate) fn fn_given(cx: &Infer, before: Option<&Pipe>, e: String) -> String {
     let Some((takes, _)) = e.split_once("; here it gets a function") else { return e };
     if let Some(Pipe::Var(Slot::Local(n, Holds::Fn(t, _)))) = before {
-        return format!("{n} gives {t} here, where {takes} {}", no_output_note(!cx.own.is_empty()));
+        return format!("{n} gives {t} here, where {takes} {}", no_output_note(cx));
     }
     let Some(p) = before.filter(|p| super::elab::gives_fn(p).is_some()) else { return e };
     match p {
-        Pipe::Apply(a) if a.unfilled() => format!("{}, where {takes} {}", super::elab::says_fn(p), no_output_note(!cx.own.is_empty())),
+        Pipe::Apply(a) if a.unfilled() => format!("{}, where {takes} {}", super::elab::says_fn(p), no_output_note(cx)),
         p => mismatch(&super::elab::says_fn(p), takes),
     }
 }
@@ -487,7 +489,7 @@ fn value_error(cx: &Infer, f: Fault, g: &Ty, w: &Ty, e: &Pipe, wanted: &str) -> 
         e if f == Fault::Default => opt_needed(cx, &show_expr(e, 1), g),
         _ if f == Fault::NoPrevious => no_output(cx, g, wanted),
         _ if let Some(m) = mapped(cx, e, g, w) => m,
-        Pipe::Apply(a) if a.unfilled() => format!("{} gives {} here, where {wanted} {}", a.name(), cx.zonk(g), no_output_note(!cx.own.is_empty())),
+        Pipe::Apply(a) if a.unfilled() => format!("{} gives {} here, where {wanted} {}", a.name(), cx.zonk(g), no_output_note(cx)),
         Pipe::Apply(_) if matches!(cx.resolve(g), Ty::Fn(..)) => mismatch(&super::elab::says_fn(e), wanted),
         Pipe::Var(Slot::Local(n, _)) => format!("{n} holds {}, not {}", cx.zonk(g), what(cx, w)),
         Pipe::Var(Slot::Global(i)) => format!("{} holds {}, not {}", super::vars::var(*i).shown(), cx.zonk(g), what(cx, w)),
@@ -1798,8 +1800,9 @@ pub(crate) fn top_types(locals: &mut Vec<(String, Ty)>, previous: &mut Ty, tops:
 /// The type the top-level definition `p` of a global variable gives it where none is recorded
 /// yet, `p` checked as `top_types` checks a statement; else `p` checked against the type
 /// recorded, and `None`.
-pub(crate) fn defined_type(locals: &[(String, Ty)], previous: &Ty, p: &Pipe) -> Result<Option<Ty>, String> {
+pub(crate) fn defined_type(locals: &[(String, Ty)], previous: &Ty, p: &Pipe, module: Option<String>) -> Result<Option<Ty>, String> {
     let cx = &mut Infer::none();
+    cx.module = module;
     for (n, t) in locals.iter() {
         let t = fresh_vars(cx, t);
         cx.bind_local(n, t);

@@ -11,15 +11,16 @@ impl Compiled {
     /// Rejects pipelines that cannot run, given what each function's body uses (`uses`): a
     /// read of a local variable that is not bound on every way there.
     pub(crate) fn check_uses(&self, all: &[(String, Uses)]) -> Result<(), String> {
+        let tops = self.seqs.len() + 1;
         for (name, uses) in all {
             if let Some((f, r)) = uses.lost_assignment() {
                 let who = if name.is_empty() { "the program" } else { name };
                 return Err(format!("{who} binds {f} to a function value that assigns {r}, a variable of the run where {f} is bound: {f} holds a copy of the variables it reads, so the assignment would not reach {r}; pass the pipeline as an argument instead"));
             }
         }
-        self.check_top(&all[0].1)?;
+        self.check_top(&all[..tops])?;
         super::select::scope(self.defs.iter(), || self.check_flow())?;
-        for (name, uses) in &all[1..] {
+        for (name, uses) in &all[tops..] {
             if let Some(r) = &uses.unsaved {
                 return Err(format!("{name} reads {} {r} where it may be unbound: {}", uses.kind(r), bind_before(uses, r)));
             }
@@ -27,10 +28,10 @@ impl Compiled {
         Ok(())
     }
 
-    /// The top-level steps of the program, whose uses are `top`: a local variable read before
-    /// a step binds it, and a variable read by a step that runs before the variable's
-    /// definition, or by that definition.
-    fn check_top(&self, top: &Uses) -> Result<(), String> {
+    /// The top-level steps of the program, whose uses are `tops`, by sequence: a local variable
+    /// read before a step binds it, and a variable read by a step that runs before the
+    /// variable's definition, or by that definition.
+    fn check_top(&self, tops: &[(String, Uses)]) -> Result<(), String> {
         let run: Vec<&super::run::Top> = self.program.iter().filter(|t| t.run).collect();
         let defined_at = |i: usize| run.iter().position(|t| matches!(t.pipe, Pipe::Bind(Slot::Global(j), _, _) if t.defines && j == i));
         for (k, t) in run.iter().enumerate() {
@@ -48,34 +49,57 @@ impl Compiled {
                 });
             }
         }
-        match &top.unsaved {
-            Some(r) => Err(format!("the program reads {} {r} where it may be unbound: {}", top.kind(r), bind_before(top, r))),
-            None => Ok(()),
+        for (name, top) in tops {
+            if let Some(r) = &top.unsaved {
+                let who = if name.is_empty() { "the program" } else { name };
+                return Err(format!("{who} reads {} {r} where it may be unbound: {}", top.kind(r), bind_before(top, r)));
+            }
         }
+        Ok(())
     }
 
-    /// What the top-level steps use, one sequence: the value of the steps before is dropped
-    /// where it is in any sequence.
-    fn top_uses(&self) -> Uses {
-        let mut uses = Uses::default();
-        let mut unread = false;
+    /// What the top-level steps use, by sequence (`Top::seq`), each named as `seq_name` gives:
+    /// the value of the steps before is dropped where it is in any sequence.
+    fn top_uses(&self) -> Vec<(String, Uses)> {
+        let mut all: Vec<(Uses, bool)> = (0..=self.seqs.len()).map(|_| (Uses::default(), false)).collect();
+        let mut last: Vec<Option<&Pipe>> = vec![None; all.len()];
         for t in &self.program {
+            let (uses, unread) = &mut all[t.seq];
+            if uses.unsaved.is_some() {
+                continue;
+            }
+            if t.run && (t.gives == Gives::Fn || super::eval::step_kind(&t.pipe) != super::eval::StepKind::Nothing) {
+                last[t.seq] = Some(&t.pipe);
+            }
             if t.run {
                 match t.gives {
-                    Gives::Fn => unread = true,
+                    Gives::Fn => *unread = true,
                     _ if t.pipe.call().is_some_and(|(c, _)| c.def.inline) => {
-                        dropped_whole(&t.pipe, &mut unread, &mut uses.dropping);
-                        flat_stages(&t.pipe).iter().for_each(|(p, read)| dropped(p, *read, &mut unread, &mut uses.dropping));
+                        dropped_whole(&t.pipe, unread, &mut uses.dropping);
+                        flat_stages(&t.pipe).iter().for_each(|(p, read)| dropped(p, *read, unread, &mut uses.dropping));
                     }
-                    _ => dropped(&t.pipe, false, &mut unread, &mut uses.dropping),
+                    _ => dropped(&t.pipe, false, unread, &mut uses.dropping),
                 }
             }
             uses.walk(&t.pipe);
-            if uses.unsaved.is_some() {
-                break;
-            }
         }
-        uses
+        let mut out: Vec<(String, Uses)> = Vec::new();
+        for (seq, (mut uses, unread)) in all.into_iter().enumerate() {
+            if seq > 0 && unread {
+                uses.idle_value = last[seq].map(show);
+            }
+            out.push((self.seq_name(seq), uses));
+        }
+        out
+    }
+
+    /// The name of the sequence `seq` in messages: empty for the program's own, else
+    /// `module NAME`.
+    pub(crate) fn seq_name(&self, seq: usize) -> String {
+        match seq {
+            0 => String::new(),
+            s => format!("module {}", self.seqs[s - 1]),
+        }
     }
 
     /// What each step gives against what the next takes (`flow`) in the top-level steps; each
@@ -83,20 +107,23 @@ impl Compiled {
     fn check_flow(&self) -> Result<(), String> {
         use super::types::Ty;
         let cx = &mut super::infer::Infer::none();
-        let mut t = Ty::Nothing;
-        let mut before = None;
+        let mut ts = vec![Ty::Nothing; self.seqs.len() + 1];
+        let mut before = vec![None; self.seqs.len() + 1];
         for top in &self.program {
+            let s = top.seq;
+            cx.module = (s != 0).then(|| self.seqs[s - 1].clone());
             match top.gives {
                 Gives::Fn => {}
-                _ => t = super::flow::step(cx, &top.pipe, &t).map_err(|e| super::flow::fn_given(cx, before, e))?,
+                _ => ts[s] = super::flow::step(cx, &top.pipe, &ts[s]).map_err(|e| super::flow::fn_given(cx, before[s], e))?,
             }
             if super::eval::step_kind(&top.pipe) != super::eval::StepKind::Nothing {
-                before = Some(&top.pipe);
+                before[s] = Some(&top.pipe);
             }
         }
-        let value = match self.program.iter().rfind(|t| t.run) {
+        cx.module = None;
+        let value = match self.program.iter().rfind(|t| t.run && t.seq == 0) {
             Some(Top { pipe: p @ Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), gives: Gives::Fn, .. }) => Some((show(p), f.clone())),
-            _ => before.map(|p| (show(p), t)),
+            _ => before[0].map(|p| (show(p), ts.swap_remove(0))),
         };
         if let Some((stage, t)) = value {
             cx.checked.push((self.value_ty, t.clone()));
@@ -126,7 +153,7 @@ impl Compiled {
             }
             uses
         };
-        let mut out: Vec<(String, Uses)> = std::iter::once((String::new(), self.top_uses())).chain(roots.iter().map(|(name, p, bound)| (name.clone(), of(p, bound.clone())))).collect();
+        let mut out: Vec<(String, Uses)> = self.top_uses().into_iter().chain(roots.iter().map(|(name, p, bound)| (name.clone(), of(p, bound.clone())))).collect();
         out.extend(called.iter().map(|(name, _, body, bound)| (name.clone(), of(body, bound.clone()))));
         out
     }
@@ -241,6 +268,8 @@ pub(crate) struct Uses {
     pub(crate) closures: Vec<(String, std::ops::Range<usize>)>,
     /// The `case`s whose `_` takes no tag.
     pub(crate) idle_cases: Vec<String>,
+    /// The step whose value ends a module's statements, where nothing reads it.
+    pub(crate) idle_value: Option<String>,
 }
 
 const VALUE: &str = "variable";

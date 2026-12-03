@@ -28,6 +28,9 @@ pub struct Top {
     /// False for a definition that replaced an earlier one: it runs in that one's place and
     /// stays here only as written.
     pub run: bool,
+    /// The sequence it is a step of: 0 the program's own, else that of the statements of the
+    /// module `Compiled::seqs[seq - 1]`.
+    pub seq: usize,
 }
 
 impl Top {
@@ -37,7 +40,7 @@ impl Top {
             Pipe::Bind(..) | Pipe::Unpack(..) => Gives::Nothing,
             _ => Gives::Value,
         };
-        Top { pipe, gives, defines: false, run: true }
+        Top { pipe, gives, defines: false, run: true, seq: 0 }
     }
 
     /// The name a whole top-level item `NAME = VALUE` defines, and what it holds.
@@ -126,31 +129,36 @@ fn run_program<R>(
     super::registry::start();
     clear_failed();
     super::eval::keeping(p, || scoped(|| {
-        let lex = Lex::new(None);
+        let lexes: Vec<std::rc::Rc<Lex>> = (0..=p.seqs.len()).map(|_| Lex::new(None)).collect();
         let mut set = Value::Nothing;
         for (name, val) in globals {
             let assign = parse_assign(name, val).map_err(Error::new)?;
-            set = apply_arg(&assign, set, &top_env(p, &lex))?;
+            set = apply_arg(&assign, set, &top_env(p, &lexes[0]))?;
         }
-        let env = top_env(p, &lex);
-        // The value the last step gave or passed on: none until a step gives one.
-        let mut value = None;
+        let env = top_env(p, &lexes[0]);
+        // The value the last step of each sequence gave or passed on: none until a step gives one.
+        let mut values: Vec<Option<Value>> = lexes.iter().map(|_| None).collect();
         for t in p.program.iter().filter(|t| t.run) {
+            let lex = &lexes[t.seq];
+            env.lex.replace(lex.clone());
+            let value = &mut values[t.seq];
             match t.gives {
                 Gives::Fn => {
                     let Pipe::Var(Slot::Local(n, Holds::Fn(..))) = &t.pipe else { unreachable!("a function value is a function variable") };
-                    value = lex.regs.borrow().get(n).cloned();
+                    *value = lex.regs.borrow().get(n).cloned();
                 }
                 _ => {
                     let had = value.is_some();
                     let v = step(&t.pipe, value.take().unwrap_or(Value::Nothing), &env)?;
-                    value = (had || step_kind(&t.pipe) != StepKind::Nothing).then_some(v);
+                    *value = (had || step_kind(&t.pipe) != StepKind::Nothing).then_some(v);
                 }
             }
             if let Some(e) = failed() {
                 return Err(e);
             }
         }
+        env.lex.replace(lexes[0].clone());
+        let value = values.swap_remove(0);
         let written = match (&value, env.call_dicts(&super::ast::Args::with_cell(Vec::new(), p.shows))) {
             (Some(v), Some(ds)) => Some(ds[0].show(&env, v)?),
             (Some(v), None) => Some(super::builtins::shown(v)),

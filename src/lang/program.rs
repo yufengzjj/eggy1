@@ -26,6 +26,8 @@ pub struct Compiled {
     pub(crate) defines: Vec<usize>,
     /// The imports of the program's own text, in order.
     pub(crate) imports: Vec<Import>,
+    /// The modules read, in order, each the sequence of its top-level statements (`Top::seq`).
+    pub(crate) seqs: Vec<String>,
     /// The dictionary of `show` by which its value is written, which the check gives.
     pub(crate) shows: super::ast::Cell,
     /// The type of its value, which the check gives.

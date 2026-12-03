@@ -49,6 +49,7 @@ fn source_defines_every_variable() {
     assert_eq!(only_pipelines, [&["keep", "extra", "printed", "rerun_input", "prove_minimal", "match_limit", "ban_length", "relate_parts"][..], &uses, &pre, &tail].concat());
     let mut all = p.compiled.clone();
     all.default_globals = 0;
+    all.globals.space.own = "mba".into();
     assert_eq!(all.unread_globals(), ["num_type"], "a pipeline reads each variable but num_type, which the programs that parse terms read");
 }
 

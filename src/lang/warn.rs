@@ -17,9 +17,14 @@ impl Compiled {
     fn warnings_here(&self, all: &[(String, super::check::Uses)]) -> Vec<String> {
         let mut out = Vec::new();
         let globals = var_names();
-        out.extend(all[0].1.dropping.iter().map(|v| format!("{v} does not read the previous step's output, which is dropped")));
-        out.extend(all[0].1.idle_cases.iter().map(|c| format!("the branch _ of case covers no tag: {c}")));
-        for (name, uses) in &all[1..] {
+        let tops = self.seqs.len() + 1;
+        for (name, top) in &all[..tops] {
+            let at = |w: String| if name.is_empty() { w } else { format!("{name}: {w}") };
+            out.extend(top.dropping.iter().map(|v| at(format!("{v} does not read the previous step's output, which is dropped"))));
+            out.extend(top.idle_cases.iter().map(|c| at(format!("the branch _ of case covers no tag: {c}"))));
+            out.extend(top.idle_value.iter().map(|v| at(format!("{v} gives a value nobody reads"))));
+        }
+        for (name, uses) in &all[tops..] {
             let mut unread: Vec<&String> = uses.bound.iter().filter(|r| !uses.reads.contains(r) && (!r.contains('#') || super::sums::branch_local(r))).collect();
             unread.dedup();
             out.extend(unread.into_iter().map(|r| format!("{name}: {} {} is bound and never read", uses.kind(r), super::ast::written(r))));
@@ -57,10 +62,11 @@ impl Compiled {
         out
     }
 
-    /// The variables the program defines past `mba` that no pipeline or top-level step reads,
-    /// as the program writes them.
+    /// The variables of the program's own module that no pipeline or top-level step reads, as
+    /// the program writes them.
     pub(crate) fn unread_globals(&self) -> Vec<String> {
-        let defined: Vec<usize> = self.globals.vars[self.default_globals..].to_vec();
+        let own = &self.globals.space.own;
+        let defined: Vec<usize> = self.globals.vars[self.default_globals..].iter().copied().filter(|i| var(*i).module == own).collect();
         if defined.is_empty() {
             return Vec::new();
         }

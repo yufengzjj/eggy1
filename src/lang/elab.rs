@@ -226,9 +226,16 @@ pub(crate) struct TopNames {
     fns: Vec<(String, Ty)>,
     /// A statement gave a value, which the later ones are given.
     pub(crate) value: bool,
+    /// The sequence the statements are steps of (`Top::seq`).
+    pub(crate) seq: usize,
 }
 
 impl TopNames {
+    /// The start of the sequence `seq`: no local variables and no previous output.
+    pub(crate) fn start(seq: usize) -> TopNames {
+        TopNames { seq, ..TopNames::default() }
+    }
+
     /// Whether `n` is a value variable of the statements so far.
     pub(crate) fn has_value(&self, n: &str) -> bool {
         self.values.iter().any(|v| v == n)
@@ -1050,7 +1057,7 @@ impl<'a> Elab<'a> {
         if let (Node::Name(n), 1, 1) = (&x.node, ss.len(), ss.at(0).len())
             && self.fn_var(n).is_some()
         {
-            return Ok(vec![Top { pipe: self.fn_read(n.to_string()), gives: Gives::Fn, defines: false, run: true }]);
+            return Ok(vec![Top { pipe: self.fn_read(n.to_string()), gives: Gives::Fn, defines: false, run: true, seq: 0 }]);
         }
         Ok(self.stages(ss, Vec::new())?.into_iter().map(Top::step).collect())
     }
@@ -1726,13 +1733,14 @@ pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok]>, defs: &Defs, top: &
         let tops = p.statement(&pl)?;
         Ok::<_, String>((tops, p.used, p.values, p.fns))
     };
-    let (tops, names, values, fns) = super::names::checked(go)?;
+    let (mut tops, names, values, fns) = super::names::checked(go)?;
+    tops.iter_mut().for_each(|t| t.seq = top.seq);
     used.extend(names);
     let value = top.value || tops.iter().any(|t| matches!(t.gives, Gives::Value) && starts_with_value(&t.pipe));
     let (mut types, mut previous) = (std::mem::take(&mut top.types), top.previous.take().unwrap_or(Ty::Nothing));
     super::select::scope(defs.roles(), || super::flow::top_types(&mut types, &mut previous, &tops));
     let previous = (previous != Ty::Nothing).then_some(previous);
-    *top = TopNames { values, types, previous, fns, value };
+    *top = TopNames { values, types, previous, fns, value, seq: top.seq };
     Ok(tops)
 }
 

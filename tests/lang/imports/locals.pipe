@@ -1,0 +1,3 @@
+# A module binding a top-level local variable of its own.
+x = 2 | (print "module binds x")
+(print "module x" x)

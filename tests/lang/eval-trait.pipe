@@ -81,7 +81,6 @@ f:num->num = size_of
 (import @qualified "imports/sized.pipe")
 (sized.size_of 5)
 
-# expect warning: (def (doubled x) ...) is never used: it runs only where a later item calls it
 # expect value: 50
 
 # ---
@@ -117,8 +116,4 @@ f:num->num = size_of
 (print (even 3 (cons (4, nil))) (sum_of 1 (cons (2, nil))))
 
 # expect stderr: 40 30
-# expect warning: (def (doubled x) ...) is never used: it runs only where a later item calls it
-# expect warning: (def (both x y) ...) is never used: it runs only where a later item calls it
-# expect warning: (def (wrapped x) ...) is never used: it runs only where a later item calls it
-# expect warning: (def (plus_twice x) ...) is never used: it runs only where a later item calls it
 # expect warning: pretty: variable t is bound and never read

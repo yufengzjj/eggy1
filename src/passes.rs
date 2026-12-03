@@ -344,7 +344,7 @@ times = extra + 1 # a new variable
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let bad = [
             ("(import \"mba\")\noff=relate\n", "a variable holds one where its type is written"),
-            ("(import \"mba\")\nlowbits | rewrite\n", "lowbits gives lowbits_lims->term->term here, where rewrite takes g:[term] (the program starts with no previous output)"),
+            ("(import \"mba\")\nlowbits | rewrite\n", "lowbits gives lowbits_lims->term->term here, where rewrite takes g:[term] (module a starts with no previous output)"),
             ("mba.prepass_steps = lowbits\n", "a source file defines it as (def (prepass_steps ...) ...)"),
             ("(def (mba.prepass_steps)\n  lowbits\n", "unclosed form"),
             ("(extern (x g:[term]) [term])\n", "only read from the sources the language and the host register"),
@@ -356,7 +356,7 @@ times = extra + 1 # a new variable
         }
         std::fs::write(&f, "unused_one = 3\nkep = 1\n").unwrap();
         let (_, notes) = Passes::parse_noting(&format!("file={}", f.display())).unwrap();
-        assert_eq!(notes, ["unused_one is defined and never read", "kep is defined and never read; did you mean keep?"]);
+        assert_eq!(notes, Vec::<String>::new(), "the variables of an imported file are its importers' to read");
         std::fs::remove_dir_all(&dir).unwrap();
         let mut prog = Program::new();
         prog.read("(import \"mba\")").unwrap();

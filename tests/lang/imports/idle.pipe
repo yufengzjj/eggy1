@@ -1,0 +1,4 @@
+# A module whose last value nobody reads.
+(print "idle runs")
+5
+(print "after 5")

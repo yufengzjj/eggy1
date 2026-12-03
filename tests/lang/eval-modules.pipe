@@ -16,7 +16,6 @@
 (parse "i64" "y") | modf.f | (index 0) | show
 
 # expect stderr: the program's g
-# expect warning: count is defined and never read
 # expect value: y
 
 # ---
@@ -27,7 +26,6 @@ modf.count = 5
 (print modf.count)
 
 # expect stderr: 5
-# expect warning: (def (f x) ...) is never used: it runs only where a later item calls it
 
 # ---
 # Imported @qualified, a module's names are written in full; an unqualified one says so.
@@ -36,7 +34,6 @@ modf.count = 5
 (parse "i64" "y") | modf.f | (index 0) | show
 
 # expect stderr: modf g
-# expect warning: modf.count is defined and never read
 # expect value: y
 
 # ---

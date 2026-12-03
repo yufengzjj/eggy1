@@ -329,6 +329,8 @@ pub(crate) struct Infer<'a> {
     /// The local variables that hold a value a step gives, and its type, the latest last.
     pub(crate) locals: Vec<(String, Ty)>,
     pub(crate) own: Vec<Own>,
+    /// The module whose top-level statements are checked, where they are not the program's.
+    pub(crate) module: Option<String>,
     /// The `@convert` of the result of each `def` checked (`At::Out`).
     pub(crate) out: Vec<Option<&'static RoleCall>>,
     /// The nodes whose types the run reads, and their types.
@@ -375,7 +377,7 @@ impl<'a> Infer<'a> {
         Infer {
             vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0,
             params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(),
-            locals: Vec::new(), own: Vec::new(), out: Vec::new(), checked: Vec::new(),
+            locals: Vec::new(), own: Vec::new(), module: None, out: Vec::new(), checked: Vec::new(),
             rebinds: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
             expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0,
             wanted: Vec::new(), infix: None, infix_args: None, next: None, exprs: Vec::new(),
