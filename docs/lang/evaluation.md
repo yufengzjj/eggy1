@@ -43,7 +43,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 (parse num_type "a + b") | (list.index (size - 2) r)    # y + z：size 读 a + b
 ```
 
-最后一个参数由上一步的输出填入、又经接点逐个调用时（`map`），别的参数里由上一步的输出填的调用读的是每个元素：`(def (g3 n:num t:term) (size t) + n)` 之后，`r | (g3 size)` 给出 `[2, 6, 2]`。函数类型的位置上没写最后一个参数的调用是函数值（第 0 节第 3 条），它读的是那个函数被给的值：`(filter (size > 1) r)` 里的 `size` 读每个元素，给出 `[(y + z)]`。一步里没有没写最后一个参数的调用时，它给出自己的值（`1 | 2` 给出 2，第 2 节）。
+最后一个参数由上一步的输出填入、又经接点逐个调用时（`map`），别的参数里由上一步的输出填的调用读的是每个元素：`(def (g3 n:num t:term) (size t) + n)` 之后，`r | (g3 size)` 给出 `[2, 6, 2]`。读值的调用读的都是接点交给这一步的那个值（`step` 收到的值）：填进去的参数经 `@convert` 时读转换前的值，类型合不上时各自再经至多一个 `@convert`（第 3.3 节）；缺几个参数的调用读它们的元组，函数值的调用（`k:num->[num]->num` 之后的 `3 | (k hd)`）也一样，表达式见第 3.4 节。没有接点接得上、这一步是函数值时，它以后被调用，读值的调用读它的最后一个参数（`5 | (g3 size)` 是 `term->num` 的函数值，调用时 `size` 读给它的项）。函数类型的位置上没写最后一个参数的调用是函数值（第 0 节第 3 条），它读的是那个函数被给的值：`(filter (size > 1) r)` 里的 `size` 读每个元素，给出 `[(y + z)]`。一步里没有没写最后一个参数的调用时，它给出自己的值（`1 | 2` 给出 2，第 2 节）。
 
 缺的参数由上一步的输出一起填，不填一部分：接不上时这一步是缺的参数的函数值（部分应用，第 8 节），参数照原来的顺序：
 
@@ -188,13 +188,13 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 
 ### 3.3 `@convert`
 
-值放进类型已知的位置时，类型合不上就可以经**至多一个** `@convert`：接点填进去的值、写出的参数（最后一个参数也是）、运算符的操作数、全局变量的赋值、函数类型的位置上一步给出的值、`def` 函数体的结果。只在类型合不上时才找转换，这是"要不要转换"的条件，不是先后。从 `G` 到 `P` 的转换按同样的单向匹配找，取最具体的；几个一样具体报 `@convert A, B all make G P: keep one`。转换不串：`num` 到 `[num?]` 不经两个。流过来的值本身不转换：管线开头要别的类型时写出转换（`(start 0 empty) | ...`）。
+值放进类型已知的位置时，类型合不上就可以经**至多一个** `@convert`：接点填进去的值、写出的参数（最后一个参数也是）、运算符的操作数、全局变量的赋值、函数类型的位置上一步给出的值（元组的位置也是；单独写的函数名原样给，不算，第 4 节）、`def` 函数体的结果。只在类型合不上时才找转换，这是"要不要转换"的条件，不是先后。从 `G` 到 `P` 的转换按同样的单向匹配找，取最具体的；几个一样具体报 `@convert A, B all make G P: keep one`。转换不串：`num` 到 `[num?]` 不经两个。流过来的值本身不转换：管线开头要别的类型时写出转换（`(start 0 empty) | ...`）。
 
 `X?` 给要 `X` 的地方没有转换，是检查错误；类型别名带 `@default F`（《[和类型、case 和类型别名](sums.md)》 第 2 节）时，作参数（写出的最后一个参数也是）、操作数、全局变量的右边时提示写出 `F`：`o gives num?, where a num is needed: write (else D o)`（`X?` 的别名写 `(type @postfix @default else (opt a) <none | some: a>)`）。要的是一个 `num` 时由 `(else D X)`（模块 `opt`，照 `(else d:a x:a?) a` 用，《[表达式](expressions.md)》 第 3 节）给出：`((else inf o) < 3)`。
 
 ### 3.4 读值的表达式
 
-管线里一步是表达式（`id * 2`、`size <= k`）而不是缺参数的调用时，表达式里没写最后一个参数、不在函数类型位置上的调用（`id`、`size`）读这一步的参数，各自不作接点处；整个表达式是一个参数的 `step`。这一步的参数类型 `p` 是唯一一个"每个读值的调用要的类型或是 `p`、或由 `p` 经一个 `@convert` 得到"的类型；每个读值的调用照第 3.3 节填入（合不上才转换）。没有这样的类型报 `in E: f takes X, g takes Y; no one type goes to all of them as it is or by one @convert`，有几个报 `in E: ...; A, B all go to them: write the type`。定下 `p` 后整个表达式是 `p->r` 的 `step`，照第 3.2 节选外层的接点。缺几个参数的调用要的是那几个参数的元组（第 3.1 节），所以几个读值的调用可以缺的个数不同，各自经转换。没有读值的调用时（`n + 1`）这一步不读上一步的输出，单独求值。
+管线里一步是表达式（`id * 2`、`size <= k`）而不是缺参数的调用时，表达式里没写最后一个参数、不在函数类型位置上的调用（`id`、`size`）读这一步的参数，各自不作接点处；整个表达式是一个参数的 `step`，括号里的运算符表达式也属于它（`(hd + 1) * 2` 里的 `hd` 读同一个值）。这一步的参数 `p` 就是接点交给它的值：外层的接点不经 `@convert`（第 3.2 节只看第 1 层），每个读值的调用照第 3.3 节各自填入（合不上才转换）。`p` 照先后取：读值的调用都原样要的那个类型，有接点交得出它时；否则"每个读值的调用要的类型或是 `p`、或由 `p` 经一个 `@convert` 得到"、又有接点交得出的那个类型，有几个报 `in E: ...; A, B all go to them: write the type`；都没有接点交得出时这一步是函数值（原则 3）。没有一个类型合得上所有读值的调用报 `in E: f takes X, g takes Y; no one type goes to all of them as it is or by one @convert`。流过来的值的类型还没定时等它（第 3.5 节）。`(def (hd l:[num]) (else 0 (list.index 0 l)))` 之后，`3 | (hd + 1)` 给出 4：`apply` 交给它 3，`hd` 经 `one` 读 `[3]`；`[5, 7] | (hd + 1)` 给出 6：`apply` 交给它整个列表。缺几个参数的调用要的是那几个参数的元组（第 3.1 节），所以几个读值的调用可以缺的个数不同，各自经转换。没有读值的调用时（`n + 1`）这一步不读上一步的输出，单独求值。
 
 ```
 (def (double n:num) n * 2)
@@ -216,7 +216,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 
 不带括号、不带参数写出的函数名（内置函数和 `def` 一样，也包括没有结果的 `print`、`assert`）照填入的规则读，运行前就定（所在位置的类型由同一组的检查推出时，由检查定，《[函数定义](functions.md)》 第 2 节）：
 
-1. 位置要只有一个参数的函数类型时（`filter` 的 `c:a->num`、`best` 的 `p:[term]->[term]`、`f:term->num = ...`），单独写的名字（也包括不写参数的 `(f)`）是它的函数值，原样给那个位置，不经接点，函数类型之间也没有转换：类型合得上就是这个函数（`(filter small)`、`(filter size)`），否则报类型错误，写出缺的参数：`(best 1 reprint)` 报 `reprint takes t:term; here it gets a list: (reprint t:term) [term]`，`(filter under)` 报 `under takes (k:num, t:term); here it gets a term: (under k:num t:term) num`（缺两个参数要一个元组，第 3.1 节），`(best 1 repeat)` 报 `repeat takes (n:num, p:[term]->[term], g:[term]); here it gets a list: (repeat n:num p:[term]->[term] g:[term]) [term]`。写了参数的调用和别的写法（`(filter (under 3))`、`(best 1 (lowbits lowbits_lims))`、`(filter (size > 1))`）是一步，读那个函数被给的值，经接点（第 5 节）。位置要别的函数类型（几个参数、结果是函数）时，单独写的名字是它的函数值（元组传给 `fs:(term->num, num)` 的参数也是），在程序顶层也是。
+1. 位置要只有一个参数的函数类型时（`filter` 的 `c:a->num`、`best` 的 `p:[term]->[term]`、`f:term->num = ...`），单独写的名字（也包括不写参数的 `(f)`）是它的函数值，原样给那个位置，不经接点，函数类型之间也没有转换：类型合得上就是这个函数（`(filter small)`、`(filter size)`），否则报类型错误，写出缺的参数：`(best 1 reprint)` 报 `reprint takes t:term; here it gets a list: (reprint t:term) [term]`，`(filter under)` 报 `under takes (k:num, t:term); here it gets a term: (under k:num t:term) num`（缺两个参数要一个元组，第 3.1 节），`(best 1 repeat)` 报 `repeat takes (n:num, p:[term]->[term], g:[term]); here it gets a list: (repeat n:num p:[term]->[term] g:[term]) [term]`。它的结果也不经 `@convert`：`(def (ap f:term->num?) ...)` 之后 `(ap size)` 报 `ap takes f:term->num?; size gives num`，元组里函数类型的位置也一样（`a position of the tuple takes term->num?; size gives num`）。写了参数的调用和别的写法（`(filter (under 3))`、`(best 1 (lowbits lowbits_lims))`、`(filter (size > 1))`、`(size + 0)`）是一步，读那个函数被给的值，经接点（第 5 节），它给出的值照第 3.3 节可以经一个 `@convert`（`(ap (size + 0))` 经 `some`）。没有参数的函数（常量）单独写时不是函数值，是给出它的值的一步，同样可以转换：`(def (two) 2)` 之后，要 `num->[num]` 的位置上的 `two` 经 `one` 给出 `[2]`。位置要别的函数类型（几个参数、结果是函数）时，单独写的名字是它的函数值（元组传给 `fs:(term->num, num)` 的参数也是），在程序顶层也是。
 2. 别的位置：有上一步的输出、又有接点接得上时由它填入缺的参数（第 3 节），求值；否则（没有上一步的输出，或者没有接点接得上）是缺的参数的函数值（第 8 节）。
 
 得到的结果或函数值照常交给所在的位置，类型接不上时检查报类型错误，同别的值。
