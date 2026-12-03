@@ -241,8 +241,9 @@ low = (newest = all_of | low | (best 1 id newest))
 
 ```
 (def (rebuild sub:[term]->[term] t:term)
-  t | (lowbits lowbits_lims) | unshift
-  | (first (tfunc_whole tfunc_lims) (sub | (if use_cluster_regions (cluster_top wide_lims use_clustered sub) id all_of) | (tfunc tfunc_lims))))
+  t | (if use_lowbits (lowbits lowbits_lims) id) | (if use_unshift unshift id)
+  | (first (if use_tfunc_whole (tfunc_whole tfunc_lims) id all_of)
+      (sub | (if use_cluster_top (cluster_top wide_lims use_clustered sub) id all_of) | (if use_tfunc (tfunc tfunc_lims) id all_of))))
 
 (def (finish sub:[term]->[term] t:term)
   t
@@ -252,7 +253,7 @@ low = (newest = all_of | low | (best 1 id newest))
   | (if use_simplify_rebuilt (old = id | (simplify_rebuilt lowbits_lims) | (if (size < (size old)) id old)) id))
 ```
 
-- `(rebuild sub)`：不带 `relate` 的一次重建，`over_*`、`split_bits`、`shift_cases` 用它重建抽象后的项。里面只有聚类查开关（`use_cluster_regions`）；`lowbits`、`unshift`、`tfunc_whole`、`tfunc` 不查，`gates` 关掉 `lowbits` 时这里照样做。
+- `(rebuild sub)`：不带 `relate` 的一次重建，`over_*`、`split_bits`、`shift_cases` 用它重建抽象后的项。每一步查自己的开关，和预处理里的同名步骤一样，所以 `gates` 关掉 `lowbits` 时这里也不做。
 - `(finish sub)`：预处理的重建结果的收尾，这几步更早做会拆散重建要关联的子项。有按一位选择的乘积时不做 `recombine`，留给下一轮的 `split_bits`（Hikari）；`simplify_rebuilt` 只在变小时采用。
 - 统计：每一步照常计在自己的 `pass/NAME` 下（`rebuild` 的聚类计在 `pass/cluster_top`），没有 `pass/rebuild`、`pass/finish`。
 
