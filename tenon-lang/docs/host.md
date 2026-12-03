@@ -1,6 +1,6 @@
 # 宿主怎样登记
 
-语言（crate `tenon-lang`，目录 `tenon-lang/`）不依赖任何宿主：它的内置函数、外部类型和每个程序都打开的模块，除了它自己的（`std`），都由**宿主**登记。eggy1 的宿主是化简库（`mba`，`builtin_passes::library()`），`tenon-lang` 的单元测试登记 `table`（`tenon-lang/src/tests/table.rs`）。本文的例子多取自化简库（eggy1 的仓库）。宿主把自己的源和 Rust 代码做成一个 `Library`，进程开头 `install` 一次；之后 `Program`、`run`、`execute` 读、查、跑的程序都看得见它们。`extern` 一侧的写法（声明、类型、`@pure`、运算符）见《[语言的模块](std.md#declarations)》 第 1 节，本文是 Rust 一侧。
+语言（crate `tenon-lang`，目录 `tenon-lang/`）不依赖任何宿主：它的内置函数、外部类型和每个程序都打开的模块，除了它自己的（`std`），都由**宿主**登记。`tenon-lang` 的测试有两个宿主：语言文件的测试和 `tests/host.rs` 登记玩具宿主 `toy`（`tenon-lang/tests/toy/`：`mod.rs` 和源 `sym.tn`、`toy.tn`），要用内部的单元测试登记 `table`（`tenon-lang/src/tests/table.rs`）。本文的例子取自玩具宿主。宿主把自己的源和 Rust 代码做成一个 `Library`，进程开头 `install` 一次；之后 `Program`、`run`、`execute` 读、查、跑的程序都看得见它们。`extern` 一侧的写法（声明、类型、`@pure`、运算符）见《[语言的模块](std.md#declarations)》 第 1 节，本文是 Rust 一侧。
 
 ## 1. 公开的名字
 
@@ -23,25 +23,25 @@
 
 ## 2. `Library`
 
-`Library::new(name)` 是一个名为 `name` 的空库；下面的方法都返回 `&mut Library`，可以连着写。化简库的（`src/builtin_passes.rs`，有删节）：
+`Library::new(name)` 是一个名为 `name` 的空库；下面的方法都返回 `&mut Library`，可以连着写。玩具宿主的（`tenon-lang/tests/toy/mod.rs`，有删节）：
 
 ```rust
 pub fn library() -> Library {
-    let mut l = Library::new("mba");
-    l.source("term", include_str!("term.tn"), "the host's element type");
-    l.source("mba", include_str!("mba.tn"), "the library of the simplification");
-    l.opens("term");
-    l.foreign::<Cand>("eggy1::cand::Cand").foreign::<Counter>("eggy1::counter::Counter");
-    crate::lims::register(&mut l);           // 14 个 NAME_lims：foreign 和构造函数 mba.new_NAME_lims
-    l.native("mba.scope", NativeFn::owned(scope));
-    l.func("mba.egglog", native!(egglog));
-    l.func("term.size", native!(Cand::size));
-    l.native("mba.selects", NativeFn::of_call(selects));
-    for (name, f) in linear_mba::TERM_PASSES {
-        l.define(&format!("mba.{name}"), move |sig| pass(sig, *f, ...));
-    }
-    l.native("term.(show term).show", show.clone());
-    l.around(|sig, f| match timed(sig) { true => timed_impl(sig, f), false => f });
+    let mut l = Library::new("toy");
+    l.source("sym", include_str!("sym.tn"), "the toy host's element type");
+    l.source("toy", include_str!("toy.tn"), "the toy host's library");
+    l.opens("sym");
+    l.foreign::<Sym>(tenon_lang::rust_path!(Sym)).foreign::<Tally>(tenon_lang::rust_path!(Tally));
+    l.func("sym.size", native!(size));
+    l.func("sym.(show sym).show", native!(show_sym));
+    l.func("toy.tally", native!(tally));
+    l.native("toy.scopes", NativeFn::of_call(scopes));
+    l.native("toy.scope", NativeFn::owned(scope));
+    l.native("toy.memo", NativeFn::owned(memo));
+    l.around(|sig, f| match TIMED.contains(&sig.name.as_str()) {
+        true => timed(sig, f),
+        false => f,
+    });
     l.on_start(start);
     l
 }
@@ -49,23 +49,23 @@ pub fn library() -> Library {
 
 ### 2.1 源、打开的模块、外部类型
 
-- `source(module, text, about)`：模块 `module` 的源文本 `text`（一般是 `include_str!`），按登记的顺序读；`about` 是几个字的说明，`--show-builtins` 写在节头（`# --- module term (the host's element type, which every program opens)`）。源里只读 `foreign`、`trait`、`type`、`extern`、`impl` 项和定义（也包括 `@junction`、`@convert` 的 `def`）（《[语言的模块](std.md#declarations)》 第 1、1.1 节）。
-- `opens(module)`：每个程序都打开 `module`，它必须是本库的一个源（mba 打开 `term`）。别的源由程序 `(import "NAME")` 读入（`(import "mba")`）；每个程序都打开的不能导入。
-- `foreign::<T>(path)`：外部类型 `T::NAME` 的值由 Rust 类型 `T` 存，载体 `obj`；`path` 是 `T` 的 Rust 路径，明确写出（`"eggy1::cand::Cand"`，或 `rust_path!(Cand)`），不用 `std::any::type_name`（它的写法不保证稳定），留给以后把程序编译成 Rust 的后端。登记的源里同时要有 `(foreign NAME obj)` 项。std 也经同一条路登记 `num`（`u64`，`word`）、`text`（`std::sync::Arc<str>`，`str`）、`array`（`std::vec::Vec<a>`，`seq`，参数的字母代表参数的 Rust 类型）。`Registry::rust_type(name)` 给出登记的 `TypeId`、路径和载体。
+- `source(module, text, about)`：模块 `module` 的源文本 `text`（一般是 `include_str!`），按登记的顺序读；`about` 是几个字的说明，列出模块时（`Module::about`，第 9 节）写在模块名旁边。源里只读 `foreign`、`trait`、`type`、`extern`、`impl` 项和定义（也包括 `@junction`、`@convert` 的 `def`）（《[语言的模块](std.md#declarations)》 第 1、1.1 节）。
+- `opens(module)`：每个程序都打开 `module`，它必须是本库的一个源（`toy` 打开 `sym`）。别的源由程序 `(import "NAME")` 读入（`(import "toy")`）；每个程序都打开的不能导入。
+- `foreign::<T>(path)`：外部类型 `T::NAME` 的值由 Rust 类型 `T` 存，载体 `obj`；`path` 是 `T` 的 Rust 路径，明确写出（`"lang_files::toy::Sym"`，或 `rust_path!(Sym)`），不用 `std::any::type_name`（它的写法不保证稳定），留给以后把程序编译成 Rust 的后端。登记的源里同时要有 `(foreign NAME obj)` 项。std 也经同一条路登记 `num`（`u64`，`word`）、`text`（`std::sync::Arc<str>`，`str`）、`array`（`std::vec::Vec<a>`，`seq`，参数的字母代表参数的 Rust 类型）。`Registry::rust_type(name)` 给出登记的 `TypeId`、路径和载体。
 
 ### 2.2 代码
 
-每个 `extern` 项（`impl` 的 `extern` 方法也是）的代码按**全名**登记：`"term.size"`、`"mba.egglog"`、方法写 `"term.(show term).show"`、`"mba.(show counter).show"`（模块、`.`、`(TRAIT 类型)`、`.`、方法名）。短名不认：登记 `"f"` 而源声明的是 `t1.f` 时报 `the code of f is registered, and its sources declare no extern f`。
+每个 `extern` 项（`impl` 的 `extern` 方法也是）的代码按**全名**登记：`"sym.size"`、`"toy.memo"`、方法写 `"sym.(show sym).show"`、`"toy.(show tally).show"`（模块、`.`、`(TRAIT 类型)`、`.`、方法名）。短名不认：登记 `"f"` 而源声明的是 `t1.f` 时报 `the code of f is registered, and its sources declare no extern f`。
 
-- `define(full, f)`：`f` 拿到声明（`&'static Sig`）给出 `NativeFn`；用在代码要看声明的地方（mba 的单项 pass 按结果是 `term` 还是 `term?` 给出不同的包装，polish pass 按参数的布局读函数参数）。
+- `define(full, f)`：`f` 拿到声明（`&'static Sig`）给出 `NativeFn`；用在代码要看声明的地方（比如按结果是 `X` 还是 `X?` 给出不同的包装，按参数的布局读函数参数）。
 - `native(full, f)`：代码 `f: NativeFn` 不看声明。
 - `func(full, native!(f))`：普通的 Rust 函数 `f`，即 `native(full, NativeFn::of(native!(f)))`（第 3 节）。
-- `around(f)`：本库的每个 `extern` 的代码做好后再经 `f(sig, code)` 包一层，一个库至多一个（再写替换前一个）。mba 用它给查时限的内置函数加时限（`TIMED` 表和单项 pass、polish pass，《[化简库的内置函数](../../docs/mba/builtins.md)》 第 2 节"时限"）；包装做出的 `NativeFn` 没有 `Typed`。
-- `on_start(f)`：每次程序开始运行（`execute`，第 6 节）、第一步之前调用 `f(&Start)`；一个库至多一个。mba 在这里把上一轮 egglog 的时间、跳过的步数清零，并找到 `mba.time_limit`（第 5 节）。
+- `around(f)`：本库的每个 `extern` 的代码做好后再经 `f(sig, code)` 包一层，一个库至多一个（再写替换前一个）。玩具宿主用它给表 `TIMED` 里的内置函数加时限：过了 `toy.time_limit` 就把最后一个参数的值作成结果类型的值给出（原样、它的 `some` 或只有它的列表），不再运行代码；包装做出的 `NativeFn` 没有 `Typed`。
+- `on_start(f)`：每次程序开始运行（`execute`，第 6 节）、第一步之前调用 `f(&Start)`；一个库至多一个。玩具宿主在这里找到 `toy.time_limit`（第 8 节）。
 
 宏：
 
-- `rust_path!(p)`：写在哪个模块里，就给出那个模块的路径接上 `p`（`concat!(module_path!(), "::", stringify!(p))`）。在 `src/lims.rs` 里写 `rust_path!(TfuncLims)` 得 `eggy1::lims::TfuncLims`。从别处引入的名字得到的是登记处的路径（在 `builtin_passes.rs` 里写 `native!(Cand::size)` 得 `eggy1::builtin_passes::Cand::size`），后端要用前得改成完整路径。
+- `rust_path!(p)`：写在哪个模块里，就给出那个模块的路径接上 `p`（`concat!(module_path!(), "::", stringify!(p))`）。在测试 `lang_files` 的模块 `toy` 里写 `rust_path!(Sym)` 得 `lang_files::toy::Sym`。从别处引入的名字得到的是登记处的路径（在 `toy` 里写 `native!(other::f)` 得 `lang_files::toy::other::f`，不是 `f` 定义处的路径），后端要用前得改成完整路径。
 - `native!(f)`：`Named { f, path: rust_path!(f) }`，函数和它的路径，交给 `func` 或 `NativeFn::of`。
 
 ## 3. `NativeFn`
@@ -76,25 +76,25 @@ pub fn library() -> Library {
 
 | 做法 | 写法 | 有 `Typed` |
 |---|---|---|
-| `NativeFn::new(f)` | `f: Fn(&Call, Last) -> Result<Value, Error>`：`(\|_, x\| { skipped(); Ok(x.value()) })` | 没有 |
+| `NativeFn::new(f)` | `f: Fn(&Call, Last) -> Result<Value, Error>`：`(move \|c, x\| match past() { true => Ok(give(x.value())), false => f.call(c, x) })`（玩具宿主的时限包装） | 没有 |
 | `NativeFn::owned(f)` | `f: Fn(&Call, Value) -> Result<Value, Error>`，最后一个参数的值取走：`NativeFn::owned(scope)` | 没有 |
 | `NativeFn::of(native!(f))` | 普通的 Rust 函数：前面的参数依次取值参数的值，最后一个取最后一个参数的值，结果转成值 | 有 |
-| `NativeFn::of_call(f)` | 同 `of`，`f` 的第一个参数另是 `&Call`：`fn selects(c: &Call, lim: &LowbitsLims, t: &Cand) -> bool` | 没有 |
+| `NativeFn::of_call(f)` | 同 `of`，`f` 的第一个参数另是 `&Call`：`fn scopes(c: &Call) -> u64` | 没有 |
 
 `of`、`of_call` 的函数最多六个参数（不算 `&Call`），按 `Arg` 读参数、按 `Ret` 做结果（第 7 节）：
 
 ```rust
-l.func("term.size", native!(Cand::size));         // (extern @pure (size t:term) num)，fn size(&self) -> usize
-l.func("mba.counter", native!(Counter::within));  // (extern (counter n:num from:counter) counter)
-l.func("list.index", crate::native!(index));      // (extern @pure (index i:num l:[a]) a?)，fn index(i: u64, l: &[Value]) -> Option<Value>
-l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter_limit: u64, ..., trace: bool, set: &[Value]) -> Result<Vec<Value>, Error>
+l.func("sym.size", native!(size));               // (extern @pure (size s:sym) num)，fn size(s: &Sym) -> usize
+l.func("toy.tally", native!(tally));             // (extern (tally n:num from:tally) tally)，fn tally(n: u64, from: &Tally) -> Tally
+l.func("list.index", crate::native!(index));     // (extern @pure (index i:num l:[a]) a?)，fn index(i: u64, l: &[Value]) -> Option<Value>
+l.func("toy.drop_first", native!(drop_first));   // (extern (drop_first s:sym) sym?)，fn drop_first(s: &Sym) -> Option<Sym>
 ```
 
-带函数参数的（`best`、`union`、`if`、`memo`、`relate`、单项 pass、polish pass）写成 `new`、`owned`，用 `Call` 和 `Fun` 调用函数参数；只要读调用的状态的写成 `of_call`；把收到的值原样传下的（`id`、`settle`、`label`）用 `owned` 拿走值而不复制。
+带函数参数的（`best`、`union`、`if`、`memo`、`scope`）写成 `new`、`owned`，用 `Call` 和 `Fun` 调用函数参数；只要读调用的状态的写成 `of_call`；把收到的值原样传下的（`id`、`skip`）用 `owned` 拿走值而不复制。
 
 **`Typed`**：`NativeFn::of` 做的代码还留着包装前的 Rust 函数，`NativeFn::typed()`、`Builtin::typed()` 给出：`f`（函数本身，`Arc<dyn Any + Send + Sync>`）、`path`（`native!` 写的路径）、`sig`（它作为 `fn` 类型的 `std::any::type_name`）、`params`（参数的形状，最后一个参数在最后）、`result`（结果的形状）。它给 `install` 核对载体和 Rust 类型（第 5 节），也留给以后的后端直接调用，不经 `Value`。`new`、`owned`、`of_call` 和 `around` 包过的代码没有 `Typed`，不核对。
 
-公开的接口做不出的两种代码只在 crate 里面写（`Library` 的 `pub(crate)` 方法 `imp`）：读 `where` 约束的字典的（`Call::dicts`，`table` 的 `put`、`get`），和不是结构化的 `eq`、`show` 方法（`Impl::Unstructural`，std 的 `(show num)`，《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。经 `native`、`define`、`func` 登记的方法都是结构化的：mba 的 `term.(show term).show` 就是 `Obj::show`。
+公开的接口做不出的两种代码只在 crate 里面写（`Library` 的 `pub(crate)` 方法 `imp`）：读 `where` 约束的字典的（`Call::dicts`，`table` 的 `put`、`get`），和不是结构化的 `eq`、`show` 方法（`Impl::Unstructural`，std 的 `(show num)`，《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。经 `native`、`define`、`func` 登记的方法都是结构化的：玩具宿主的 `sym.(show sym).show` 就是 `Foreign::show`。
 
 ## 4. `Call`、`Fun`、`NativeCall`
 
@@ -109,9 +109,9 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 | `run(i, v)` | 第 `i` 个（函数）参数用在 `v` 上，结果作成那个参数的结果类型的值 |
 | `holds(i, v)` | 第 `i` 个（条件）参数对 `v` 不是 0 |
 | `scoped(f)` | `f` 作为一个作用域：里面的赋值到它结束为止 |
-| `state::<T>()`、`with_state(v, f)` | 运行的状态栈：最里层的 `T`；`f` 期间把 `Rc<T>` 放在最里层，这次运行和它启动的运行都看得见（mba 的 `scope` 放 `linear_mba::Ctx`） |
+| `state::<T>()`、`with_state(v, f)` | 运行的状态栈：最里层的 `T`；`f` 期间把 `Rc<T>` 放在最里层，这次运行和它启动的运行都看得见（玩具宿主的 `scope` 放深一层的 `Depth`，`scopes` 读它） |
 | `failed()` | 当前运行里嵌套的运行记下、又没能返回的错误（第 6 节 `Error::fail`） |
-| `run_id()` | 区分同时进行的各个运行的一个数（mba 的 `regions` 按它分开各自的 `won`） |
+| `run_id()` | 区分同时进行的各个运行的一个数（按运行分开记录的代码用它作键） |
 
 值参数在代码运行之前由语言按声明求好（实参是全局变量时直接读它的值）；代码看不到实参写成什么样。`print` 的 `x:a...` 这样每个实参各有类型的参数不求值。
 
@@ -121,19 +121,39 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 - `id()`：在缓存键里区分函数：运行的定义或写出的那一项的地址；读所在运行的变量的函数是 `None`，结果不该缓存。
 - `name()`：函数名或写出的项，用于报错。
 - `failed()`：同 `Call::failed`。
-- `Compiled::function(full)`：程序里全名 `full`、除了最后一个参数没有参数的定义，作成 `Fun`（没有这个定义时 `None`），给程序外面的代码调用；在运行里调用（`execute_then`），借着 `Compiled`（eggy1 的单元测试由它拿 `mba.tn` 的 `rewrite`、`simba_steps`，像 pass 收到的那样）。
-- `native()`：**快路径**。函数体只是一个内置函数的调用、最后一个参数留给上一步的输出、值参数不读那个输出时（`rewrite` 的函数体 `(memo "rewrite" memo_key ...)`），给出 `NativeCall`：`builtin()` 是被调用的内置函数，`with_values(f)` 深一层、用这次调用的值参数的值和函数参数（`&[Fun]`）调用 `f`，值和 `Fun` 在第一次用时做好、之后重用。库按 `Builtin::id` 在自己的旁表里查这个内置函数，直接调用它的 Rust 代码，不经值：mba 的 `Sub` 用表 `FAST` 直接跑单项 pass 和 polish pass，不像一步那样计入统计（《[化简库的内置函数](../../docs/mba/builtins.md)》 第 1 节）。
+- `Compiled::function(full)`：程序里全名 `full`、除了最后一个参数没有参数的定义，作成 `Fun`（没有这个定义时 `None`），给程序外面的代码调用；在运行里调用（`execute_then`），借着 `Compiled`（宿主的测试由它拿库的源里的定义，像内置函数收到的函数参数那样调用）。
+- `native()`：**快路径**。函数体只是一个内置函数的调用、最后一个参数留给上一步的输出、值参数不读那个输出时（`toy.memo` 收到的 `(caps limit)`），给出 `NativeCall`：`builtin()` 是被调用的内置函数，`with_values(f)` 深一层、用这次调用的值参数的值和函数参数（`&[Fun]`）调用 `f`，值和 `Fun` 在第一次用时做好、之后重用。`junction()` 是检查给这个调用选的 `@junction` 定义。库按 `Builtin::id`（或模块和名字）认出这个内置函数，直接调用它的 Rust 代码，不经值：
+
+```rust
+fn run_fast(p: &Fun, g: Value) -> Result<Value, Error> {
+    let direct = p.native().filter(|n| {
+        let b = n.builtin();
+        b.module == "toy" && b.name == "caps" && n.junction().is_some_and(|d| d.is("toy.map"))
+    });
+    match direct {
+        Some(n) => n.with_values(|vals, _| {
+            FAST_CALLS.with(|f| f.set(f.get() + 1));
+            let k = match vals[0] {
+                Value::Word(k) => usize::try_from(k).unwrap_or(usize::MAX),
+                _ => unreachable!("a number"),
+            };
+            Value::Seq(g.elems().iter().map(|v| Value::Obj(Obj::new(caps(k, of_sym(v))))).collect())
+        }),
+        None => p.call(g),
+    }
+}
+```
 
 ## 5. `install`、`check` 和一致性检查
 
-`install(libs)` 每个进程一次：在 `libs` 前面放上语言自己的库 `std`（宿主不写它），检查名字（下面的前十二条），建好登记表（泄漏成 `&'static`），然后按依赖的顺序读各个源：外部类型、trait、类型、`extern` 声明连同代码（核对最后四条）、序言。eggy1 的入口都先调 `eggy1::install()`（`src/lib.rs`），它装 `[mba]`，失败时 panic；`tenon-lang` 的单元测试装 `[table]`。
+`install(libs)` 每个进程一次：在 `libs` 前面放上语言自己的库 `std`（宿主不写它），检查名字（下面的前十二条），建好登记表（泄漏成 `&'static`），然后按依赖的顺序读各个源：外部类型、trait、类型、`extern` 声明连同代码（核对最后四条）、序言。宿主的入口先调它，失败时 panic；`tenon-lang` 的语言文件的测试和 `tests/host.rs` 装 `[toy]`，单元测试装 `[table]`。
 
-- 同一组库（按库名的顺序比较）再 `install` 一次什么也不做，给出第一次的结果；另一组报 `the libraries std mba are installed; std cannot be installed too`（前面是已装的，后面是这次的，都含 `std`）。
+- 同一组库（按库名的顺序比较）再 `install` 一次什么也不做，给出第一次的结果；另一组报 `the libraries std toy are installed; std cannot be installed too`（前面是已装的，后面是这次的，都含 `std`）。
 - `installed()` 给出登记表 `Registry`；没装时 panic `no libraries are installed: call tenon_lang::install first`。
-- 源里的项读错（`extern` 的声明、`foreign` 项……）在 `install` 时 panic：`the source of term: line 8: ...`。
-- 登记表在核对代码之前就设好了，核对失败时表留着，`install` 返回错误（`eggy1::install` 于是 panic）。
+- 源里的项读错（`extern` 的声明、`foreign` 项……）在 `install` 时 panic：`the source of sym: line 8: ...`。
+- 登记表在核对代码之前就设好了，核对失败时表留着，`install` 返回错误。
 
-`check(libs)` 做同样的检查但不安装：名字的检查，再用**已装的**库的类型和 trait 读 `libs` 的 `extern` 声明、核对代码；声明读错报 `the source of t1: line 2: ...`。单元测试 `tenon-lang/src/tests/builtins.rs` 的 `install_reports_*` 用它查每种报错（外部类型 `counter` 的一条在 eggy1 的 `src/lang_tests/builtins.rs`）。
+`check(libs)` 做同样的检查但不安装：名字的检查，再用**已装的**库的类型和 trait 读 `libs` 的 `extern` 声明、核对代码；声明读错报 `the source of t1: line 2: ...`。单元测试 `tenon-lang/src/tests/builtins.rs` 的 `install_reports_*` 用它查每种报错（不是元素的外部类型 `tally` 的一条在 `tenon-lang/tests/host.rs`）。
 
 检查和报错（`NAME` 是库名，`t` 是测试的库名、`t1` 是它的模块）：
 
@@ -153,10 +173,10 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 | 每个 `foreign` 项都有 Rust 类型 | `library t: the foreign type thing has no Rust type: register it (Library::foreign)` |
 | 代码合声明：运算符的是在字上算的代码，个数对；别的是原生代码 | `(extern @pure (t1.! a:num) num): no code that fits its declaration` |
 | 有 `Typed` 的代码，参数个数 | `(extern ...): PATH (SIG) takes 2 parameters` |
-| 有 `Typed` 的代码，每个参数的形状 | `(extern @pure (t1.f x:num) num): tenon_lang::tests::builtins::text_of (fn(&str) -> u64) takes a text as parameter 1`、`... takes a counter as parameter 1` |
+| 有 `Typed` 的代码，每个参数的形状 | `(extern @pure (t1.f x:num) num): tenon_lang::tests::builtins::text_of (fn(&str) -> u64) takes a text as parameter 1`、`... takes a tally as parameter 1` |
 | 有 `Typed` 的代码，结果的形状 | `(extern @pure (t1.f x:num) num): ... gives a text` |
 
-形状和类型的对法：`Value`（任何值）配任何类型；`u64` 这样的配载体是 `word` 的类型，`&str`、`String` 配 `str` 的，`Vec<T>`、`&[Value]` 配 `seq` 的（元素再对 `T`），`&T`、`T`（`T: Foreign`）配 Rust 类型的 `TypeId` 是 `T` 的外部类型，`Option<A>` 配 `X?`，`(A, B)` 配元组。`word`、`str` 只看载体，不看 `TypeId`。形状写在报错里：`a word`、`a text`、`a sequence of ...`、`a counter`（外部类型的名字）、`none or ...`、`any value`。
+形状和类型的对法：`Value`（任何值）配任何类型；`u64` 这样的配载体是 `word` 的类型，`&str`、`String` 配 `str` 的，`Vec<T>`、`&[Value]` 配 `seq` 的（元素再对 `T`），`&T`、`T`（`T: Foreign`）配 Rust 类型的 `TypeId` 是 `T` 的外部类型，`Option<A>` 配 `X?`，`(A, B)` 配元组。`word`、`str` 只看载体，不看 `TypeId`。形状写在报错里：`a word`、`a text`、`a sequence of ...`、`a tally`（外部类型的名字）、`none or ...`、`any value`。
 
 ## 6. 运行
 
@@ -164,12 +184,12 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 - **`run(source, &options)`**：读、查、跑，给出 `Outcome { value, warnings }`。
 - **`execute(&compiled, &options)`**：跑读好的程序，给出 `Ran { value, written }`：`value` 是最后一个顶层语句的值（最后是定义或赋值时没有），`written` 是它照类型的 `show` 写出的文本。
 - **`execute_then(&compiled, &options, f)`**：同 `execute`，然后在程序最外层的作用域里调用 `f`（全局变量还是程序给的值），给出 `(Ran, f 的结果)`；测试用它在默认程序的变量下调用库的代码。
-- **`Options { globals, max_depth }`**：`globals` 是程序第一步之前执行的 `NAME = VALUE`（按程序读名字；程序和它导入的模块里这个变量的定义照《[变量与作用域](variables.md#top-level-definitions)》 第 7 节替换它们，《[eggy1 的程序](../../docs/mba/program.md#command-line)》 第 3 节），`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
-- **`Error`**：读、查、跑的错误都是它，`run`、`execute`、`install`、`check` 和原生代码都返回 `Result<_, tenon_lang::Error>`。消息是私有的：`Error::new(msg)` 做一个，`message()` 读，`Display` 写出它。`fail()` 把它记成当前运行的错误，给嵌套的运行用：在 `Fun::call` 里失败、又不能返回 `Result` 的代码（mba 的 `Sub::on` 给出 `Option<Term>`）调 `e.fail()`，之后这个运行的每一步都给出这个错误；外层用 `Call::failed()`、`Fun::failed()` 查。
+- **`Options { globals, max_depth }`**：`globals` 是程序第一步之前执行的 `NAME = VALUE`（按程序读名字；程序和它导入的模块里这个变量的定义照《[变量与作用域](variables.md#top-level-definitions)》 第 7 节替换它们），`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
+- **`Error`**：读、查、跑的错误都是它，`run`、`execute`、`install`、`check` 和原生代码都返回 `Result<_, tenon_lang::Error>`。消息是私有的：`Error::new(msg)` 做一个，`message()` 读，`Display` 写出它。`fail()` 把它记成当前运行的错误，给嵌套的运行用：在 `Fun::call` 里失败、又不能返回 `Result` 的代码（只给出 `Option` 的回调）调 `e.fail()`，之后这个运行的每一步都给出这个错误；外层用 `Call::failed()`、`Fun::failed()` 查。
 
-跑的程序只经 `Compiled`：宿主不碰语法树。eggy1 的 `Passes`（`src/passes.rs`）是一个 `Compiled` 加 egglog 的调度，`Deref` 到 `Compiled`，`execute` 在调度下调 `tenon_lang::execute`。
+跑的程序只经 `Compiled`：宿主不碰语法树。宿主要给程序配上自己的东西时（比如运行前要设好的外部状态），包一个 `Compiled`，`Deref` 到它，运行时调 `tenon_lang::execute`。
 
-- **`shell::main(libs, args)`**：命令行 `tenon` 的主体：装好 `libs`，按 `args`（不含程序名）运行 `FILE`、`-e SOURCE` 或 `-`（从 stdin 读）；`FILE` 是文件名去掉 `.tn` 的模块，`import` 按它所在的目录找，别的在模块 `program`，按当前目录找；警告和错误写到 stderr（出错时退出码 1，用法不对时 2），程序的值照它的 `show` 写到 stdout。`tenon-lang` 的 bin `tenon` 只装 std；eggy1 的 feature `tenon` 编出装 mba 的 `tenon-mba`（`src/bin/tenon-mba.rs`），用法相同；别的库的照此叫 `tenon-库名`，两个 bin 同在一个 target 目录里不会互相覆盖。
+- **`shell::main(libs, args)`**：命令行 `tenon` 的主体：装好 `libs`，按 `args`（不含程序名）运行 `FILE`、`-e SOURCE` 或 `-`（从 stdin 读）；`FILE` 是文件名去掉 `.tn` 的模块，`import` 按它所在的目录找，别的在模块 `program`，按当前目录找；警告和错误写到 stderr（出错时退出码 1，用法不对时 2），程序的值照它的 `show` 写到 stdout。`tenon-lang` 的 bin `tenon` 只装 std；宿主装自己的库的 bin 照此叫 `tenon-库名`，用法相同，同在一个 target 目录里不会互相覆盖。
 - **`testing`**（feature `testing`）：两个 crate 共用的测试运行器。`lang_files(&LangFiles { dir, libs, show_obj })` 是不用 libtest 的测试的 `main`：`dir` 下每个 `.tn` 的每段程序在一个子进程里读、查、跑，结果和 `# expect` 行比较（`UPDATE_GOLDEN=1` 重写）；`golden(&Golden { dir, root, name, command, cut })` 在 `root` 里跑 `dir/cases.txt` 的每个命令行，和 `dir/out/` 的快照比较。
 
 ## 7. 值和 Rust 类型
@@ -178,19 +198,19 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 
 一个宿主的外部类型 `T` 要：
 
-1. 实现 **`Foreign`**：`const NAME`（登记的名字，`"term"`）、`same(&self, o)`（相等，`distinct`、`first`、`same` 用）、`show(&self)`（写法）。
-2. 实现 `Clone`（值是共享的，克隆应当便宜：`Cand`、`Counter` 里是 `Rc`）。于是 `T` 有 **`Rep`**（载体 `obj`：`from_value`、`into_value`），能按值作参数和结果；**`RepRef`**（`&T` 借用读出）对每个 `Foreign` 都有。
+1. 实现 **`Foreign`**：`const NAME`（登记的名字，`"sym"`）、`same(&self, o)`（相等，`distinct`、`first`、`same` 用）、`show(&self)`（写法）。
+2. 实现 `Clone`（值是共享的，克隆应当便宜：`Sym`、`Tally` 里是 `Rc`）。于是 `T` 有 **`Rep`**（载体 `obj`：`from_value`、`into_value`），能按值作参数和结果；**`RepRef`**（`&T` 借用读出）对每个 `Foreign` 都有。
 3. 在源里写 `(foreign NAME obj)`，在 `Library` 里 `foreign::<T>(path)`；要比较、写出时在源里写 `(impl (eq NAME) (extern @pure (== x:NAME y:NAME) num))`、`(impl (show NAME) (extern @pure (show t:NAME) text))`，代码调用 `Obj::same`、`Obj::show`。
 
 `Obj` 是共享的外部值：`Obj::new(v)`、`get::<T>()`、`same(o)`、`show()`、`type_name()`。
 
 参数和结果的 Rust 类型（`NativeFn::of`、`of_call`、`Call::arg`）：
 
-- `Arg`（参数）：`u64`、`usize`、`u32`（`inf` 和更大的数是 `u32::MAX`）、`bool`（1 和 0）取 `word`；`Arc<str>`、`String` 取 `str`；`Vec<T: Rep>` 取 `seq`；`&T`（`T: RepRef`，借用，不复制：`&Cand`、`&str`、`&[Value]`、`&Value`）；`Option<A>`（`X?`）；`(A, B)`（元组）。`word`、`str`、`obj` 的参数不分配。
+- `Arg`（参数）：`u64`、`usize`、`u32`（`inf` 和更大的数是 `u32::MAX`）、`bool`（1 和 0）取 `word`；`Arc<str>`、`String` 取 `str`；`Vec<T: Rep>` 取 `seq`；`&T`（`T: RepRef`，借用，不复制：`&Sym`、`&str`、`&[Value]`、`&Value`）；`Option<A>`（`X?`）；`(A, B)`（元组）。`word`、`str`、`obj` 的参数不分配。
 - `Ret`（结果）：任何 `Rep` 的类型、`Value`、`Vec<Value>`、`Option<T>`（`None` 是 none，`Some(x)` 是 `x` 的 `some`）、`(A, B)`、`Result<T, Error>`（代码自己的失败）。
-- `Rep` 有实现的类型：`u64`、`usize`、`u32`、`bool`（`word`），`Arc<str>`、`String`（`str`），`Vec<T: Rep>`（`seq`），`Foreign + Clone`（`obj`）。`from_value` 不会失败：检查已经保证实参是参数的类型。限值的构造函数（字段多达十九个）由 `lims!` 生成，用 `Rep::from_value` 读各个字段。
+- `Rep` 有实现的类型：`u64`、`usize`、`u32`、`bool`（`word`），`Arc<str>`、`String`（`str`），`Vec<T: Rep>`（`seq`），`Foreign + Clone`（`obj`）。`from_value` 不会失败：检查已经保证实参是参数的类型。
 
-**值不跨线程**：`Value` 里有 `Rc`（`Obj`、元组、和类型），不是 `Send`；全局变量的值、状态栈和缓存都是每个线程各自的。登记表是整个进程的，所以 `NativeFn`、`around`、`on_start` 要 `Send + Sync`，代码要用线程的状态时放在 `thread_local!` 里（mba 的 `TIME_LIMIT_AT`、`SKIPS`）。每个线程各自跑自己的程序；bench、fuzz 的并行是多进程。
+**值不跨线程**：`Value` 里有 `Rc`（`Obj`、元组、和类型），不是 `Send`；全局变量的值、状态栈和缓存都是每个线程各自的。登记表是整个进程的，所以 `NativeFn`、`around`、`on_start` 要 `Send + Sync`，代码要用线程的状态时放在 `thread_local!` 里（玩具宿主的 `TIME_LIMIT`、`MEMO`、`FAST_CALLS`）。每个线程各自跑自己的程序；要并行时用多个进程。
 
 ## 8. 全局变量：`Global`
 
@@ -200,18 +220,16 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 - `value()`：当前绑定的值。
 - `with(v, f)`：`f` 期间变量是 `v`，同一个只有赋值的序列，之后恢复（测试用）。
 
-`Compiled::global(full)` 也给出 `Global`（cli、测试）。mba 读时限：
+`Compiled::global(full)` 也给出 `Global`（命令行、测试）。玩具宿主读时限：
 
 ```rust
-pub const TIME_LIMIT: &str = "mba.time_limit";
 fn start(s: &Start) {
-    TIME_LIMIT_AT.with(|t| t.set(s.global(TIME_LIMIT)));   // 还清零 LAST_ROUND、SKIPS
+    TIME_LIMIT.with(|t| t.set(s.global("toy.time_limit")));
 }
-fn past(secs: f64) -> bool {
-    let Some(g) = TIME_LIMIT_AT.with(|t| t.get()) else { return false };
+fn past() -> bool {
+    let Some(g) = TIME_LIMIT.with(Cell::get) else { return false };
     let at = g.word();
-    let end = clock_ns().saturating_add((secs * 1e9) as u64);
-    at != tenon_lang::INF && end >= at.saturating_mul(1_000_000)
+    at != INF && clock_ns() >= at.saturating_mul(1_000_000)
 }
 ```
 
@@ -221,7 +239,7 @@ fn past(secs: f64) -> bool {
 
 宿主打印程序或列出模块时只读视图，不碰语法树；名字照程序看得见的写法写出（《[名字和模块](modules.md#printing-names)》 第 6 节）。
 
-- **`Compiled::items()`**：程序库之后（或 `Program::show_from_here` 之后）的项，`Item`：`Assign { full, shown, defines, value }`（`NAME = VALUE`：全名、程序写的名字、是定义还是赋值、右边）、`Import { path, qualified }`、`Statement(文本)`、`TypeItem(文本)`、`Def { comment, pretty, one_line }`（签名注释、多行和一行的写法）。eggy1 的 `--show-passes` 和 `--passes` 的写回（`cli::passes`）由它写出。
-- **`Expr`**：程序的一部分（`Item::Assign` 的右边、`Compiled::def_body(full)` 给出的函数体）：`word()`（写的是数时给出它）、`call_of(full)`（是全名 `full` 的内置函数的调用时给出各个参数；cli 用它认 `time_limit = clock + MS`）、`text()`（一行）、`pretty()`（多行，每行约 100 列以内）。
-- `Compiled` 的查询：`full_names(n)`（不带模块的名字在程序里指哪些全名）、`global(full)`、`variables(m)`（程序定义的模块 `m` 的变量名，按首次定义的顺序；cli 由它列出开关 `use_*`、`pre_*`）、`did_you_mean(said, n, known)`（未知名字的报错加上建议）、`signature(name)`、`def_signatures(keep)`、`value_type()`。
-- **`Registry::modules()`**：登记的模块，`Module { name, about, opened }`，每个程序都打开的在前；**`Registry::module_listing(m, &compiled)`**：模块 `m` 的声明，各带说明，外部类型在前，然后是 `compiled` 在这个模块里的 `def` 的签名。`--show-builtins`（`cli::listing`）由这两个写出。`Registry::builtins()` 是全部内置函数，按 `Builtin::id` 排（`Builtin` 的 `name`、`module`、`sig`、`id`、`typed()`）。
+- **`Compiled::items()`**：程序库之后（或 `Program::show_from_here` 之后）的项，`Item`：`Assign { full, shown, defines, value }`（`NAME = VALUE`：全名、程序写的名字、是定义还是赋值、右边）、`Import { path, qualified }`、`Statement(文本)`、`TypeItem(文本)`、`Def { comment, pretty, one_line }`（签名注释、多行和一行的写法）。宿主把程序写回成文本（列出程序、改写后再读）时由它写出。
+- **`Expr`**：程序的一部分（`Item::Assign` 的右边、`Compiled::def_body(full)` 给出的函数体）：`word()`（写的是数时给出它）、`call_of(full)`（是全名 `full` 的内置函数的调用时给出各个参数，如认出 `time_limit = clock + MS` 这样的右边）、`text()`（一行）、`pretty()`（多行，每行约 100 列以内）。
+- `Compiled` 的查询：`full_names(n)`（不带模块的名字在程序里指哪些全名）、`global(full)`、`variables(m)`（程序定义的模块 `m` 的变量名，按首次定义的顺序，如 `toy` 的 `keep`、`limit`、`use_upper`……）、`did_you_mean(said, n, known)`（未知名字的报错加上建议）、`signature(name)`、`def_signatures(keep)`、`value_type()`。
+- **`Registry::modules()`**：登记的模块，`Module { name, about, opened }`，每个程序都打开的在前；**`Registry::module_listing(m, &compiled)`**：模块 `m` 的声明，各带说明，外部类型在前，然后是 `compiled` 在这个模块里的 `def` 的签名。宿主列出它的库时由这两个写出。`Registry::builtins()` 是全部内置函数，按 `Builtin::id` 排（`Builtin` 的 `name`、`module`、`sig`、`id`、`typed()`）。
