@@ -14,17 +14,29 @@ impl Compiled {
         parsing(&mut self.globals.clone(), || self.warnings_here(all))
     }
 
-    fn warnings_here(&self, all: &[(String, super::check::Uses)]) -> Vec<String> {
+    /// The warnings of the steps and functions a session read last (`Compiled::check_new`):
+    /// `tops` by sequence, `defs` by name; no variable is reported as never read.
+    pub(crate) fn warnings_new(&self, tops: &[(String, super::check::Uses)], defs: &[(String, super::check::Uses)]) -> Vec<String> {
         let mut out = Vec::new();
-        let globals = var_names();
-        let tops = self.seqs.len() + 1;
-        for (name, top) in &all[..tops] {
+        parsing(&mut self.globals.clone(), || {
+            let globals = var_names();
+            self.seq_warnings(tops, &mut out);
+            self.def_warnings(defs, &globals, &mut out);
+        });
+        out
+    }
+
+    fn seq_warnings(&self, tops: &[(String, super::check::Uses)], out: &mut Vec<String>) {
+        for (name, top) in tops {
             let at = |w: String| if name.is_empty() { w } else { format!("{name}: {w}") };
             out.extend(top.dropping.iter().map(|v| at(format!("{v} does not read the previous step's output, which is dropped"))));
             out.extend(top.idle_cases.iter().map(|c| at(format!("the branch _ of case covers no tag: {c}"))));
             out.extend(top.idle_value.iter().map(|v| at(format!("{v} gives a value nobody reads"))));
         }
-        for (name, uses) in &all[tops..] {
+    }
+
+    fn def_warnings(&self, defs: &[(String, super::check::Uses)], globals: &[&str], out: &mut Vec<String>) {
+        for (name, uses) in defs {
             let mut unread: Vec<&String> = uses.bound.iter().filter(|r| !uses.reads.contains(r) && (!r.contains('#') || super::sums::branch_local(r))).collect();
             unread.dedup();
             out.extend(unread.into_iter().map(|r| format!("{name}: {} {} is bound and never read", uses.kind(r), super::ast::written(r))));
@@ -56,6 +68,14 @@ impl Compiled {
                 }
             }
         }
+    }
+
+    fn warnings_here(&self, all: &[(String, super::check::Uses)]) -> Vec<String> {
+        let mut out = Vec::new();
+        let globals = var_names();
+        let tops = self.seqs.len() + 1;
+        self.seq_warnings(&all[..tops], &mut out);
+        self.def_warnings(&all[tops..], &globals, &mut out);
         let unread = self.unread_globals();
         let known = |n: &str| globals.iter().copied().filter(|g| *g != n && !unread.iter().any(|u| u == g)).collect::<Vec<_>>();
         out.extend(unread.iter().map(|n| unknown(format!("{n} is defined and never read"), n, known(n))));

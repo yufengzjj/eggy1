@@ -12,29 +12,20 @@ impl Compiled {
     /// read of a local variable that is not bound on every way there.
     pub(crate) fn check_uses(&self, all: &[(String, Uses)]) -> Result<(), String> {
         let tops = self.seqs.len() + 1;
-        for (name, uses) in all {
-            if let Some((f, r)) = uses.lost_assignment() {
-                let who = if name.is_empty() { "the program" } else { name };
-                return Err(format!("{who} binds {f} to a function value that assigns {r}, a variable of the run where {f} is bound: {f} holds a copy of the variables it reads, so the assignment would not reach {r}; pass the pipeline as an argument instead"));
-            }
-        }
-        self.check_top(&all[..tops])?;
+        lost_assignments(all)?;
+        self.check_top(&all[..tops], 0)?;
         super::select::scope(self.defs.iter(), || self.check_flow())?;
-        for (name, uses) in &all[tops..] {
-            if let Some(r) = &uses.unsaved {
-                return Err(format!("{name} reads {} {r} where it may be unbound: {}", uses.kind(r), bind_before(uses, r)));
-            }
-        }
-        Ok(())
+        unsaved_in_defs(&all[tops..])
     }
 
-    /// The top-level steps of the program, whose uses are `tops`, by sequence: a local variable
-    /// read before a step binds it, and a variable read by a step that runs before the
-    /// variable's definition, or by that definition.
-    fn check_top(&self, tops: &[(String, Uses)]) -> Result<(), String> {
+    /// The top-level steps of the program from `from` on, whose uses are `tops`, by sequence: a
+    /// local variable read before a step binds it, and a variable read by a step that runs
+    /// before the variable's definition, or by that definition.
+    fn check_top(&self, tops: &[(String, Uses)], from: usize) -> Result<(), String> {
         let run: Vec<&super::run::Top> = self.program.iter().filter(|t| t.run).collect();
         let defined_at = |i: usize| run.iter().position(|t| matches!(t.pipe, Pipe::Bind(Slot::Global(j), _, _) if t.defines && j == i));
-        for (k, t) in run.iter().enumerate() {
+        let first = self.program[..from].iter().filter(|t| t.run).count();
+        for (k, t) in run.iter().enumerate().skip(first) {
             let (mut read, mut bound, mut seen) = (Vec::new(), Vec::new(), Vec::new());
             match &t.pipe {
                 Pipe::Bind(Slot::Global(_), e, _) if t.defines => globals_read(e, &self.defs, &mut read, &mut bound, &mut seen),
@@ -61,17 +52,32 @@ impl Compiled {
     /// What the top-level steps use, by sequence (`Top::seq`), each named as `seq_name` gives:
     /// the value of the steps before is dropped where it is in any sequence.
     fn top_uses(&self) -> Vec<(String, Uses)> {
+        self.top_uses_from(0, None)
+    }
+
+    /// `top_uses` of the steps from `from` on; in a session (`top`, the program's own statements
+    /// before), each of them runs, after the local variables those bound.
+    fn top_uses_from(&self, from: usize, top: Option<&super::elab::TopNames>) -> Vec<(String, Uses)> {
         let mut all: Vec<(Uses, bool)> = (0..=self.seqs.len()).map(|_| (Uses::default(), false)).collect();
+        for (n, is_fn) in top.map(super::elab::TopNames::names).unwrap_or_default() {
+            let uses = &mut all[0].0;
+            uses.saved.push(n.clone());
+            uses.bound.push(n.clone());
+            if is_fn {
+                uses.kinds.push((n, FUNCTION));
+            }
+        }
         let mut last: Vec<Option<&Pipe>> = vec![None; all.len()];
-        for t in &self.program {
+        for t in &self.program[from..] {
             let (uses, unread) = &mut all[t.seq];
             if uses.unsaved.is_some() {
                 continue;
             }
-            if t.run && (t.gives == Gives::Fn || super::eval::step_kind(&t.pipe) != super::eval::StepKind::Nothing) {
+            let run = t.run || top.is_some();
+            if run && (t.gives == Gives::Fn || super::eval::step_kind(&t.pipe) != super::eval::StepKind::Nothing) {
                 last[t.seq] = Some(&t.pipe);
             }
-            if t.run {
+            if run {
                 match t.gives {
                     Gives::Fn => *unread = true,
                     _ if t.pipe.call().is_some_and(|(c, _)| c.def.inline) => {
@@ -107,6 +113,7 @@ impl Compiled {
     fn check_flow(&self) -> Result<(), String> {
         use super::types::Ty;
         let cx = &mut super::infer::Infer::none();
+        cx.record = true;
         let mut ts = vec![Ty::Nothing; self.seqs.len() + 1];
         let mut before = vec![None; self.seqs.len() + 1];
         for top in &self.program {
@@ -131,9 +138,77 @@ impl Compiled {
             cx.want(super::infer::Need::Trait(show), vec![t], self.shows, &format!("the program writes its value {stage}"));
         }
         cx.finish()?;
-        cx.write_checked();
         let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };
+        cx.write_checked();
         super::traits::solve(&[top], &[])
+    }
+
+    /// The check of the top-level steps from `from` on and of the functions at `changed` in
+    /// `defs`, which a session read last: the program's own steps continue the statements
+    /// before, whose local variables and value `top` gives; where `write`, the value they give
+    /// last is written by its type's `show`. Its warnings are those of
+    /// `Program::finish` but for variables defined and never read and steps that drop the value
+    /// of the program's own steps before.
+    pub(crate) fn check_new(&self, from: usize, changed: &[usize], top: &super::elab::TopNames, write: bool) -> Result<Checked, String> {
+        let tops = self.seqs.len() + 1;
+        let mut all = self.top_uses_from(from, Some(top));
+        all[0].1.dropping.clear();
+        let defs = changed.iter().map(|&k| &self.defs[k]).filter(|d| !d.has_names() && !d.inline);
+        all.extend(defs.map(|d| (d.name.clone(), body_uses(&d.body, d.bound()))));
+        lost_assignments(&all)?;
+        self.check_top(&all[..tops], from)?;
+        unsaved_in_defs(&all[tops..])?;
+        let (value, shows) = super::select::scope(self.defs.iter(), || self.check_flow_from(from, top, write))?;
+        let warnings = self.warnings_new(&all[..tops], &all[tops..]);
+        Ok(Checked { warnings, value, shows })
+    }
+
+    /// The flow of the top-level steps from `from` on (`check_new`): the type of the value the
+    /// program's own steps among them give last, and the cell of its dictionary of `show`,
+    /// where `write` and that value is no function and holds none.
+    fn check_flow_from(&self, from: usize, top: &super::elab::TopNames, write: bool) -> Result<(Option<super::types::Ty>, super::ast::Cell), String> {
+        use super::types::Ty;
+        let cx = &mut super::infer::Infer::none();
+        cx.record = true;
+        for (n, t) in &top.types {
+            let t = super::flow::fresh_vars(cx, t);
+            cx.bind_local(n, t);
+        }
+        let mut ts = vec![Ty::Nothing; self.seqs.len() + 1];
+        ts[0] = top.previous.as_ref().map_or(Ty::Nothing, |t| super::flow::fresh_vars(cx, t));
+        let mut before = vec![None; self.seqs.len() + 1];
+        let mut last = None;
+        for t in &self.program[from..] {
+            let s = t.seq;
+            cx.module = (s != 0).then(|| self.seqs[s - 1].clone());
+            if t.gives != Gives::Fn {
+                ts[s] = super::flow::step(cx, &t.pipe, &ts[s]).map_err(|e| super::flow::fn_given(cx, before[s], e))?;
+            }
+            if t.gives == Gives::Fn || super::eval::step_kind(&t.pipe) != super::eval::StepKind::Nothing {
+                before[s] = Some(&t.pipe);
+                if s == 0 {
+                    last = Some(t);
+                }
+            }
+        }
+        cx.module = None;
+        let value = match last {
+            Some(Top { pipe: Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), gives: Gives::Fn, .. }) => Some(f.clone()),
+            Some(_) => Some(ts.swap_remove(0)),
+            None => None,
+        };
+        cx.finish()?;
+        let value = value.map(|t| cx.zonk(&t));
+        let shows = super::ast::Cell::new();
+        if let Some(t) = value.as_ref().filter(|t| write && !holds_fn(t)) {
+            let show = super::traits::core(super::traits::Core::Show);
+            cx.want(super::infer::Need::Trait(show), vec![t.clone()], shows, "the session writes its value");
+            cx.finish()?;
+        }
+        let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };
+        cx.write_checked();
+        super::traits::solve(&[top], &[])?;
+        Ok((value, shows))
     }
 
     /// What the top-level steps use, named by the empty name, then each function's body by
@@ -142,20 +217,64 @@ impl Compiled {
         let roots: Vec<(String, &Pipe, Vec<String>)> = self.defs.iter().filter(|d| !d.has_names() && !d.inline).map(|d| (d.name.clone(), &*d.body, d.bound())).collect();
         let mut called = Vec::new();
         roots.iter().for_each(|(_, p, _)| instances(p, &self.defs, &mut called));
-        let of = |p: &Pipe, bound: Vec<String>| {
-            let mut uses = Uses::default();
-            uses.saved.extend(bound.iter().cloned());
-            uses.bound.extend(bound.iter().cloned());
-            uses.reads.extend(bound);
-            uses.walk(p);
-            if binds(p) {
-                uses.idle_assign.push(bound_name(p));
-            }
-            uses
-        };
-        let mut out: Vec<(String, Uses)> = self.top_uses().into_iter().chain(roots.iter().map(|(name, p, bound)| (name.clone(), of(p, bound.clone())))).collect();
-        out.extend(called.iter().map(|(name, _, body, bound)| (name.clone(), of(body, bound.clone()))));
+        let mut out: Vec<(String, Uses)> = self.top_uses().into_iter().chain(roots.iter().map(|(name, p, bound)| (name.clone(), body_uses(p, bound.clone())))).collect();
+        out.extend(called.iter().map(|(name, _, body, bound)| (name.clone(), body_uses(body, bound.clone()))));
         out
+    }
+}
+
+/// What the body `p` of a function whose parameters are `bound` uses.
+fn body_uses(p: &Pipe, bound: Vec<String>) -> Uses {
+    let mut uses = Uses::default();
+    uses.saved.extend(bound.iter().cloned());
+    uses.bound.extend(bound.iter().cloned());
+    uses.reads.extend(bound);
+    uses.walk(p);
+    if binds(p) {
+        uses.idle_assign.push(bound_name(p));
+    }
+    uses
+}
+
+/// A function variable of `all` bound to a closure that assigns a variable of the run where it
+/// is bound, which the assignment would not reach.
+fn lost_assignments(all: &[(String, Uses)]) -> Result<(), String> {
+    for (name, uses) in all {
+        if let Some((f, r)) = uses.lost_assignment() {
+            let who = if name.is_empty() { "the program" } else { name };
+            return Err(format!("{who} binds {f} to a function value that assigns {r}, a variable of the run where {f} is bound: {f} holds a copy of the variables it reads, so the assignment would not reach {r}; pass the pipeline as an argument instead"));
+        }
+    }
+    Ok(())
+}
+
+/// A local variable a function's body of `defs` reads where it may be unbound.
+fn unsaved_in_defs(defs: &[(String, Uses)]) -> Result<(), String> {
+    for (name, uses) in defs {
+        if let Some(r) = &uses.unsaved {
+            return Err(format!("{name} reads {} {r} where it may be unbound: {}", uses.kind(r), bind_before(uses, r)));
+        }
+    }
+    Ok(())
+}
+
+/// What the check of the items a session read last gives (`Compiled::check_new`): its warnings,
+/// the type of the value they give (none where they give none) and the cell of the dictionary
+/// of `show` that writes it.
+pub(crate) struct Checked {
+    pub(crate) warnings: Vec<String>,
+    pub(crate) value: Option<super::types::Ty>,
+    pub(crate) shows: super::ast::Cell,
+}
+
+/// Whether a value of type `t` is or holds a function value, which has no `show`.
+pub(crate) fn holds_fn(t: &super::types::Ty) -> bool {
+    use super::types::Ty;
+    match t {
+        Ty::Fn(..) | Ty::Returned(_) => true,
+        Ty::Foreign(_, ts) | Ty::Tuple(ts) => ts.iter().any(holds_fn),
+        Ty::Sum(s) | Ty::Rec(s) => s.tags.iter().any(|(_, t)| t.as_ref().is_some_and(holds_fn)),
+        Ty::Var(_) | Ty::Nothing | Ty::RecVar(_) => false,
     }
 }
 

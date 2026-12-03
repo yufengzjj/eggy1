@@ -8,10 +8,11 @@
 //! type of the global variable `NAME`. `UPDATE_GOLDEN=1` rewrites them, keeping the names of the
 //! signature lines.
 //!
-//! A snapshot file `cases.txt` holds command lines (arguments only, `#` comments; `[full]` and
-//! `[status]` start a group). Each case's exit code, stdout and stderr are kept in
-//! `out/NNN-slug.txt`; `[status]` cases keep only whether the run was cut. Times, panic thread
-//! ids and `.exe` are masked. `UPDATE_GOLDEN=1` rewrites them.
+//! A snapshot file `cases.txt` holds command lines (arguments only, `#` comments; `[full]`,
+//! `[status]` and `[repl]` start a group). Each case's exit code, stdout and stderr are kept in
+//! `out/NNN-slug.txt`; `[status]` cases keep only whether the run was cut; a `[repl]` case is a
+//! file of lines fed to `repl` on stdin. Times, panic thread ids and `.exe` are masked.
+//! `UPDATE_GOLDEN=1` rewrites them.
 
 use crate::{Library, Obj, Options, Program, Ty, Value, execute, install};
 use std::path::{Path, PathBuf};
@@ -267,6 +268,8 @@ pub struct Golden {
 enum Group {
     Full,
     Status,
+    /// The line names a file of lines, which `repl` reads from stdin.
+    Repl,
 }
 
 struct Case {
@@ -329,7 +332,8 @@ fn split_args(line: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The cases of `cases.txt`; `[full]` and `[status]` lines start a group, `[full]` first.
+/// The cases of `cases.txt`; `[full]`, `[status]` and `[repl]` lines start a group, `[full]`
+/// first.
 fn read_cases(text: &str) -> Vec<Case> {
     let mut group = Group::Full;
     let mut cases = Vec::new();
@@ -339,6 +343,7 @@ fn read_cases(text: &str) -> Vec<Case> {
             "" => continue,
             "[full]" => group = Group::Full,
             "[status]" => group = Group::Status,
+            "[repl]" => group = Group::Repl,
             l if l.starts_with('#') => continue,
             l => {
                 let args = split_args(l).unwrap_or_else(|e| panic!("cases.txt line {}: {e}", i + 1));
@@ -436,13 +441,26 @@ fn quote(arg: &str) -> String {
 }
 
 fn snapshot(g: &Golden, case: &Case) -> String {
-    let out = (g.command)().args(&case.args).current_dir(&g.root).output().unwrap_or_else(|e| panic!("cannot run {}: {e}", g.name));
-    let command: Vec<String> = case.args.iter().map(|a| quote(a)).collect();
+    let mut c = (g.command)();
+    c.current_dir(&g.root);
+    let command: Vec<String> = match case.group {
+        Group::Repl => {
+            let file = case.args.join(" ");
+            let input = std::fs::File::open(g.root.join(&file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+            c.arg("repl").stdin(input);
+            vec!["repl".into(), "<".into(), quote(&file)]
+        }
+        _ => {
+            c.args(&case.args);
+            case.args.iter().map(|a| quote(a)).collect()
+        }
+    };
+    let out = c.output().unwrap_or_else(|e| panic!("cannot run {}: {e}", g.name));
     let code = out.status.code().map_or("killed".to_string(), |c| c.to_string());
     let mut s = format!("==== command\n{} {}\n==== exit\n{code}\n", g.name, command.join(" "));
     let (stdout, stderr) = (normalize(&out.stdout, g.name), normalize(&out.stderr, g.name));
     match case.group {
-        Group::Full => {
+        Group::Full | Group::Repl => {
             s += &format!("==== stdout\n{stdout}");
             if !stdout.is_empty() && !stdout.ends_with('\n') {
                 s.push('\n');

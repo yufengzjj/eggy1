@@ -3,6 +3,7 @@
 mod builtins;
 mod eval;
 mod run;
+mod session;
 mod std_surface;
 mod syntax;
 pub(crate) mod table;

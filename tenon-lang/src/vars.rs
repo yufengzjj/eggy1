@@ -236,6 +236,21 @@ pub fn in_scope<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// `f` with `vals` as the values of the variables and no scope under way, so that its
+/// assignments outside scopes stay; `vals` holds the values it leaves.
+pub(crate) fn with_values<R>(vals: &mut Vec<Value>, f: impl FnOnce() -> R) -> R {
+    let swap = |vals: &mut Vec<Value>, frames: &mut Vec<Vec<(usize, Value)>>| {
+        VERSION.with(|n| n.set(n.get() + 1));
+        GLOBAL_VALS.with(|g| std::mem::swap(&mut *g.borrow_mut(), vals));
+        FRAMES.with(|fr| std::mem::swap(&mut *fr.borrow_mut(), frames));
+    };
+    let mut frames = Vec::new();
+    swap(vals, &mut frames);
+    let r = f();
+    swap(vals, &mut frames);
+    r
+}
+
 /// Nanoseconds since the first call in the process, which `clock` gives in ms.
 pub fn epoch_ns() -> u64 {
     static EPOCH: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);

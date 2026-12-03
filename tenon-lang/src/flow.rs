@@ -126,7 +126,7 @@ fn write_default(cx: &Infer, g: &Ty, e: &str) -> String {
 }
 
 /// `t` with fresh variables of `cx` for its type variables.
-fn fresh_vars(cx: &mut Infer, t: &Ty) -> Ty {
+pub(crate) fn fresh_vars(cx: &mut Infer, t: &Ty) -> Ty {
     match t.has_vars() {
         true => seed(cx, t),
         false => t.clone(),
@@ -210,7 +210,7 @@ fn def_sig<'c>(cx: &Infer, c: &'c Call) -> (std::borrow::Cow<'c, Sig>, bool) {
 /// What the step `p` gives on a value of type `previous` (`Ty::Nothing` where the step has no
 /// previous output: the top level of a program before a step gives a value).
 pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result<Ty, String> {
-    match p {
+    let t = match p {
         Pipe::Seq(ps) => {
             let mut t = previous.clone();
             let mut before = None;
@@ -254,10 +254,8 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
         },
         Pipe::Var(Slot::Param(i, _, cell)) => param_step(cx, *i, previous, *cell, p),
         Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) => {
-            if matches!(cx.resolve(previous), Ty::Nothing) {
-                return Ok(cx.unfilled(n, t));
-            }
             match t {
+                _ if matches!(cx.resolve(previous), Ty::Nothing) => Ok(cx.unfilled(n, t)),
                 Ty::Fn(a, r) if t.reads_given() => {
                     cx.site(Kind::Filled, None, || n.clone());
                     let why = move |cx: &Infer, _, g: &Ty, a: &Ty| {
@@ -352,7 +350,13 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
             },
             _ => Ok(cx.fresh()),
         },
+    }?;
+    if cx.record
+        && let Some(c) = p.cell()
+    {
+        cx.nodes.push((c, t.clone(), cx.body));
     }
+    Ok(t)
 }
 
 /// The expression `e`, a call written with an operator whose cell is `cell`, given a value of
@@ -1647,6 +1651,7 @@ pub(crate) struct DefCheck<'a> {
 pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
     let names: Vec<String> = group.iter().flat_map(|d| d.names.iter().cloned()).collect();
     let cx = &mut Infer::none();
+    cx.record = true;
     cx.reserve(64 * group.len());
     cx.names = names;
     let mut parts = Vec::with_capacity(group.len());
@@ -1705,7 +1710,6 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
             .map_err(|e| format!("{}: {e}", d.what))?;
     }
     cx.finish().map_err(what)?;
-    cx.write_checked();
     let general: Vec<(Vec<Ty>, Vec<u32>)> = parts
         .into_iter()
         .map(|(_, others, previous, result)| {
@@ -1717,6 +1721,7 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
         .collect();
     let orders: Vec<&[u32]> = general.iter().map(|g| &g.1[..]).collect();
     let obs: Vec<Vec<super::traits::Ob>> = (0..group.len()).map(|k| obligations(cx, k, &orders, group)).collect();
+    cx.write_checked_in(general.iter().map(|g| g.1.clone()).collect());
     Ok(general
         .into_iter()
         .zip(obs)

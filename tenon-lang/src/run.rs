@@ -138,34 +138,46 @@ fn run_program<R>(
         let env = top_env(p, &lexes[0]);
         // The value the last step of each sequence gave or passed on: none until a step gives one.
         let mut values: Vec<Option<Value>> = lexes.iter().map(|_| None).collect();
-        for t in p.program.iter().filter(|t| t.run) {
-            let lex = &lexes[t.seq];
-            env.lex.replace(lex.clone());
-            let value = &mut values[t.seq];
-            match t.gives {
-                Gives::Fn => {
-                    let Pipe::Var(Slot::Local(n, Holds::Fn(..))) = &t.pipe else { unreachable!("a function value is a function variable") };
-                    *value = lex.regs.borrow().get(n).cloned();
-                }
-                _ => {
-                    let had = value.is_some();
-                    let v = step(&t.pipe, value.take().unwrap_or(Value::Nothing), &env)?;
-                    *value = (had || step_kind(&t.pipe) != StepKind::Nothing).then_some(v);
-                }
-            }
-            if let Some(e) = failed() {
-                return Err(e);
-            }
-        }
+        run_tops(p.program.iter().filter(|t| t.run), &env, &lexes, &mut values)?;
         env.lex.replace(lexes[0].clone());
         let value = values.swap_remove(0);
-        let written = match (&value, env.call_dicts(&super::ast::Args::with_cell(Vec::new(), p.shows))) {
-            (Some(v), Some(ds)) => Some(ds[0].show(&env, v)?),
-            (Some(v), None) => Some(super::builtins::shown(v)),
-            (None, _) => None,
-        };
+        let written = written(&env, value.as_ref(), p.shows)?;
         Ok((Ran { value, written }, f()))
     }))
+}
+
+/// Runs the top-level steps `tops` in order, each in its sequence's run (`lexes`) on the value
+/// that sequence's steps before gave or passed on (`values`).
+pub(crate) fn run_tops<'t>(tops: impl Iterator<Item = &'t Top>, env: &Env, lexes: &[std::rc::Rc<Lex>], values: &mut [Option<Value>]) -> Result<(), Error> {
+    for t in tops {
+        let lex = &lexes[t.seq];
+        env.lex.replace(lex.clone());
+        let value = &mut values[t.seq];
+        match t.gives {
+            Gives::Fn => {
+                let Pipe::Var(Slot::Local(n, Holds::Fn(..))) = &t.pipe else { unreachable!("a function value is a function variable") };
+                *value = lex.regs.borrow().get(n).cloned();
+            }
+            _ => {
+                let had = value.is_some();
+                let v = step(&t.pipe, value.take().unwrap_or(Value::Nothing), env)?;
+                *value = (had || step_kind(&t.pipe) != StepKind::Nothing).then_some(v);
+            }
+        }
+        if let Some(e) = failed() {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+/// `value` as the dictionary of `show` the check wrote into `shows` writes it.
+pub(crate) fn written(env: &Env, value: Option<&Value>, shows: super::ast::Cell) -> Result<Option<String>, Error> {
+    Ok(match (value, env.call_dicts(&super::ast::Args::with_cell(Vec::new(), shows))) {
+        (Some(v), Some(ds)) => Some(ds[0].show(env, v)?),
+        (Some(v), None) => Some(super::builtins::shown(v)),
+        (None, _) => None,
+    })
 }
 
 /// The value the program `source` gives.
@@ -175,7 +187,7 @@ pub(crate) fn value(source: &str) -> Result<Option<Value>, Error> {
 }
 
 /// The run of the top-level steps, with the program's value variables.
-fn top_env<'a>(p: &'a Compiled, lex: &std::rc::Rc<Lex>) -> Env<'a> {
+pub(crate) fn top_env<'a>(p: &'a Compiled, lex: &std::rc::Rc<Lex>) -> Env<'a> {
     let env = Env::new(p);
     env.lex.replace(lex.clone());
     env

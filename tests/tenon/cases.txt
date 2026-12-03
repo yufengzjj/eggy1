@@ -6,3 +6,7 @@
 # Running a program file.
 tests/tenon/fixtures/run.tn
 tests/tenon/fixtures/modname.tn
+
+[repl]
+# A session of `tenon-mba repl` that imports mba: the lines of the file read from stdin.
+tests/tenon/fixtures/repl.txt

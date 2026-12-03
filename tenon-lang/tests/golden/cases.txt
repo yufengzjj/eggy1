@@ -9,3 +9,8 @@ tests/golden/fixtures/no-such.tn
 -e "1 +"
 -e
 tests/golden/fixtures/modname.tn
+
+[repl]
+# Sessions of `tenon repl`: the lines of each file read from stdin.
+tests/golden/fixtures/repl/basics.txt
+tests/golden/fixtures/repl/load.txt

@@ -1,0 +1,47 @@
+(def @junction (apply step x) (step x))
+(def (inc n:num) n + 1)
+20
+inc
+inc | inc
+k = 5
+k + 1
+k = "five"
+k
+(def (inc n:num) n + 10)
+1 | inc
+(def (inc n:text) n)
+1 | inc
+(assert 0 "fails at run time")
+id
+(def (pair x y) (x, y))
+:t pair
+:t inc
+:t k
+:t 3
+:t (pair 1)
+:t (pair 1 "a")
+:t "a"
+"a"
+(pair "a" 2)
+(list.concat
+  (list.one 1)
+  (list.one 2))
+id |
+  (list.map inc)
+:{
+# Applies f twice.
+(def (twice f:num->num x) (f (f x)))
+(twice inc 0)
+:}
+:i twice
+:i k
+:i filter
+:i nosuch
+(nosuch 1)
+:nosuch
+:set time on
+1
+:set time off
+:help
+:q
+2

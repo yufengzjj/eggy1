@@ -5,8 +5,11 @@ edition = "2024"
 
 [dependencies]
 stacker = "0.1.25"
+rustyline = { version = "18", optional = true, default-features = false, features = ["with-file-history"] }
 
 [features]
+default = ["repl"]
+repl = ["dep:rustyline"]
 testing = []
 
 [dev-dependencies]

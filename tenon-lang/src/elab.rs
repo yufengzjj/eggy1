@@ -247,6 +247,12 @@ impl TopNames {
         self.values.iter().any(|v| v == n)
     }
 
+    /// The local variables of the statements so far, each with whether it is a function variable.
+    pub(crate) fn names(&self) -> Vec<(String, bool)> {
+        let values = self.values.iter().map(|n| (n.clone(), false));
+        values.chain(self.fns.iter().map(|(n, _)| (n.clone(), true))).collect()
+    }
+
     /// The type of the function variable `n` of the statements so far.
     pub(crate) fn fn_type(&self, n: &str) -> Option<&Ty> {
         self.fns.iter().rev().find(|(f, _)| f == n).map(|(_, t)| t)

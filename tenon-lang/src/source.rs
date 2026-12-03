@@ -73,6 +73,33 @@ impl Program {
         r
     }
 
+    /// A copy to go back to (`Session`).
+    pub(crate) fn snapshot(&self) -> Program {
+        Program { passes: self.passes.clone(), defs: self.defs.clone(), state: self.state.clone() }
+    }
+
+    /// The local variables and the value of the program's own statements so far.
+    pub(crate) fn top(&self) -> &TopNames {
+        &self.state.top
+    }
+
+    /// The warnings of reading the definitions so far.
+    pub(crate) fn notes(&self) -> &[String] {
+        &self.state.notes
+    }
+
+    /// The program read as if no statement so far gave a value: the next one starts with no
+    /// previous output.
+    pub(crate) fn forget_previous(&mut self) {
+        (self.state.top.value, self.state.top.previous) = (false, None);
+    }
+
+    /// The file `path` taken as not imported yet, so that an import of it reads it again.
+    pub(crate) fn forget_file(&mut self, path: &std::path::Path) {
+        let key = std::fs::canonicalize(path).map_or_else(|_| path.display().to_string(), |f| f.display().to_string());
+        self.state.imported.retain(|k| *k != key);
+    }
+
     /// The names `def` defined so far.
     #[cfg(test)]
     pub(crate) fn defs(&self) -> &Defs {

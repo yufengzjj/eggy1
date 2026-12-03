@@ -192,6 +192,11 @@ impl Space {
         out
     }
 
+    /// The names of every module read, built in or defined, each as it is written here.
+    pub(crate) fn written_names(&self) -> Vec<String> {
+        self.modules().flat_map(|m| self.members(m).into_iter().map(move |n| self.shown(m, &n))).collect()
+    }
+
     /// The full name the written name `w` stands for: `M.n` for a module read that has `n`,
     /// else the one module seen here that has `n`; `None` where none does. An error for an
     /// unknown module, a name its module lacks, or a name in more than one module seen here.

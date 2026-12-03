@@ -4,4 +4,4 @@ tenon -e
 2
 ==== stdout
 ==== stderr
-usage: tenon FILE.tn | tenon -e SOURCE | tenon -
+usage: tenon FILE.tn | tenon -e SOURCE | tenon - | tenon repl

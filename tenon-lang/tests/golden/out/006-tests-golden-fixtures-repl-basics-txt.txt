@@ -1,0 +1,99 @@
+==== command
+tenon repl < tests/golden/fixtures/repl/basics.txt
+==== exit
+0
+==== stdout
+> (def @junction (apply step x) (step x))
+> (def (inc n:num) n + 1)
+> 20
+20
+> inc
+21
+> inc | inc
+23
+> k = 5
+> k + 1
+6
+> k = "five"
+> k
+5
+> (def (inc n:num) n + 10)
+> 1 | inc
+11
+> (def (inc n:text) n)
+> 1 | inc
+11
+> (assert 0 "fails at run time")
+> id
+11
+> (def (pair x y) (x, y))
+> :t pair
+a->b->(a, b)
+> :t inc
+num->num
+> :t k
+num
+> :t 3
+num
+> :t (pair 1)
+a->(num, a)
+> :t (pair 1 "a")
+(num, text)
+> :t "a"
+text
+> "a"
+"a"
+> (pair "a" 2)
+(a, 2)
+> (list.concat
+  ..   (list.one 1)
+  ..   (list.one 2))
+[1, 2]
+> id |
+  ..   (list.map inc)
+[11, 12]
+> :{
+  .. # Applies f twice.
+  .. (def (twice f:num->num x) (f (f x)))
+  .. (twice inc 0)
+  .. :}
+20
+> :i twice
+twice is a function of module program
+# Applies f twice.
+# (twice f:num->num x:num) num
+(def (twice f:num->num x:num) (f (f x)))
+> :i k
+k is a variable of module program
+k:num = 5
+> :i filter
+filter is a built-in function of module list
+# The elements c holds for, each taken alone.
+(extern @pure (list.filter c:a->num l:[a]) [a])
+> :i nosuch
+> (nosuch 1)
+> :nosuch
+> :set time on
+> 1
+1
+time: <t>s
+> :set time off
+> :help
+Each item entered is the next item of one program, its statements on the value the one before gave.
+An item continues on the next line while a parenthesis is open or the line ends in |.
+  :t EXPR        the type of EXPR on its own, not run
+  :i NAME        what NAME is: signature, module, comment and definition, or type and value
+  :browse [M]    the functions, types and variables of module M (the program's own by default)
+  :load FILE     read FILE as an import from its directory; :reload reads the files loaded again
+  :show          the program so far
+  :set time on   the time of each item (off: no times)
+  :{ ... :}      the lines between as one block of items
+  :q             end; :help this text
+> :q
+==== stderr
+error: k = "five": k holds num, so it cannot be bound to text: "five" gives text
+error: def (inc n): the body gives text, where its definition before gives num
+error: fails at run time
+error: unknown name nosuch
+error: unknown name nosuch
+error: unknown command or missing argument: :nosuch; :help lists the commands

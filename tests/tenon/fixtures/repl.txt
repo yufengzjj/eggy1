@@ -1,0 +1,12 @@
+(import "mba")
+mba.num_type = "u32"
+t = (parse num_type "(a ^ b) + 2*(a & b)")
+t | simplify | main
+(size t)
+:t (parse num_type "x")
+:t simplify
+:i max_leaves
+:i size
+mba.max_leaves = 5
+:i max_leaves
+:show

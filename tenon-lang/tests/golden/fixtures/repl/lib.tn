@@ -1,0 +1,9 @@
+# A module the sessions of the snapshots load.
+(def @junction (apply step x) (step x))
+
+# Doubles n.
+(def (dbl n:num) n * 2)
+
+# How many rounds a run makes.
+rounds = 3
+(print "lib runs")

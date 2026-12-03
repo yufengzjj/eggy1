@@ -1,0 +1,112 @@
+use crate::session::Session;
+use crate::source::Program;
+
+fn session() -> Session {
+    let mut s = Session::new(vec![super::table::library()]).unwrap_or_else(|e| panic!("{e}"));
+    s.feed("(def @junction (apply step x) (step x))\n(def (inc n:num) n + 1)").unwrap();
+    s
+}
+
+/// What `text` fed to `s` shows; the error's message where it fails.
+fn shown(s: &mut Session, text: &str) -> String {
+    match s.feed(text) {
+        Ok(r) => r.shown.unwrap_or_default(),
+        Err(e) => format!("error: {e}"),
+    }
+}
+
+#[test]
+fn each_item_continues_from_the_value_before() {
+    let mut s = session();
+    assert_eq!(shown(&mut s, "20"), "20");
+    assert_eq!(shown(&mut s, "inc"), "21");
+    assert_eq!(shown(&mut s, "inc | inc"), "23");
+    assert_eq!(shown(&mut s, "k = 5"), "", "an assignment gives no value");
+    assert_eq!(shown(&mut s, "inc"), "24", "an assignment passes the value on");
+    assert_eq!(shown(&mut s, "\"a\""), "\"a\"", "a text is quoted");
+    assert_eq!(shown(&mut s, "((inc 1), \"b\")"), "(2, b)");
+}
+
+#[test]
+fn a_definition_replaces_the_earlier_one_in_place() {
+    let mut s = session();
+    s.feed("(def (twice n:num) n | inc | inc)").unwrap();
+    assert_eq!(shown(&mut s, "(twice 1)"), "3");
+    s.feed("(def (inc n:num) n + 10)").unwrap();
+    assert_eq!(shown(&mut s, "(twice 1)"), "21", "twice calls the definition of inc in place");
+    s.feed("k = 1").unwrap();
+    s.feed("k = k + 1").unwrap();
+    assert_eq!(shown(&mut s, "k"), "2", "a definition of a variable defined before assigns it where it is read");
+    assert_eq!(s.show().lines().filter(|l| l.starts_with("k = ")).collect::<Vec<_>>(), ["k = 1", "k = k + 1"]);
+}
+
+#[test]
+fn an_item_that_fails_leaves_the_session_as_it_was() {
+    let mut s = session();
+    s.feed("k = 5\n7").unwrap();
+    assert!(shown(&mut s, "k = \"five\"").starts_with("error: "));
+    assert!(shown(&mut s, "(def (inc n:text) n)").starts_with("error: "));
+    assert_eq!(shown(&mut s, "k = 6\n(assert 0 \"no\")"), "error: no", "a failure at the run");
+    assert_eq!(shown(&mut s, "k"), "5", "the assignment before the failure is undone");
+    assert_eq!(shown(&mut s, "inc"), "6", "the value before stays: k gave 5");
+    assert!(s.show().lines().all(|l| l != "k = 6"));
+    assert_eq!(shown(&mut s, "y = y + 1"), "error: y = y + 1 reads y, the name it defines");
+    assert!(s.info("y").is_err(), "the variable the failed item defined is gone");
+}
+
+#[test]
+fn types_of_expressions_without_a_run() {
+    let mut s = session();
+    s.feed("(import \"table\")\n(def (pair x y) (x, y))\nn = 3").unwrap();
+    assert_eq!(s.type_of("n").unwrap(), "num");
+    assert_eq!(s.type_of("inc").unwrap(), "num->num");
+    assert_eq!(s.type_of("pair").unwrap(), "a->b->(a, b)");
+    assert_eq!(s.type_of("(pair 1)").unwrap(), "a->(num, a)");
+    assert_eq!(s.type_of("(pair 1 \"t\")").unwrap(), "(num, text)");
+    assert_eq!(s.type_of("(new_table)").unwrap(), "(table a b)");
+    assert!(s.type_of("(def (f) 1)").is_err());
+    assert!(s.type_of("(print 1)").is_err(), "a step that gives no value");
+    s.feed("(print \"no output\" | x = 1)").ok();
+}
+
+#[test]
+fn the_check_records_the_type_each_node_gives() {
+    super::install();
+    let mut p = Program::new();
+    p.read("(def (pair x y) (x, y))\n(def (first2 t:(num, text)) 1)\n(first2 (pair 1 \"t\"))").unwrap();
+    let (c, _) = p.finish().unwrap();
+    let ty = |p: &crate::ast::Pipe| p.cell().and_then(|c| c.ty()).map(|t| t.to_string());
+    let body = c.defs.iter().find(|d| d.name == "pair").unwrap().body.clone();
+    assert_eq!(ty(&body).as_deref(), Some("(a, b)"), "in the variables of the signature");
+    let last = &c.program.last().unwrap().pipe;
+    let crate::ast::Pipe::App(_, args) = last else { panic!("a call") };
+    assert_eq!(ty(last).as_deref(), Some("num"));
+    assert_eq!(ty(&args[0]).as_deref(), Some("(num, text)"), "concrete where the call is");
+}
+
+#[test]
+fn warnings_that_make_no_sense_in_a_session_are_off() {
+    let mut s = session();
+    assert!(s.feed("1").unwrap().warnings.is_empty());
+    assert!(s.feed("2").unwrap().warnings.is_empty(), "the value before is dropped");
+    assert!(s.feed("(def (unused n:num) n)\nnever = 1").unwrap().warnings.is_empty(), "defined and never used");
+    let w = s.feed("(def (g x:num) (y = 1 | x))").unwrap().warnings;
+    assert_eq!(w, ["g: variable y is bound and never read"]);
+}
+
+#[test]
+fn names_and_listings() {
+    let mut s = session();
+    s.feed("(import \"table\")").unwrap();
+    s.feed("# The answer.\nanswer = 42\n(def (tw n:num) n | inc | inc)").unwrap();
+    assert_eq!(s.complete("in"), ["inc", "index", "inf"]);
+    assert_eq!(s.complete("answ"), ["answer"]);
+    assert_eq!(s.info("answer").unwrap(), "answer is a variable of module program\n# The answer.\nanswer:num = 42\n");
+    assert!(s.info("tw").unwrap().ends_with("# (tw n:num) num\n(def (tw n:num) n | inc | inc)\n"));
+    assert!(s.info("put").unwrap().starts_with("put is a built-in function of module table\n# The table t"));
+    assert!(s.info("nosuch").is_err());
+    let own = s.browse(None).unwrap();
+    assert!(own.contains("(program.tw n:num) num\n") && own.ends_with("# variables:\nprogram.answer:num\n"), "{own}");
+    assert!(s.browse(Some("table")).unwrap().contains("(extern @pure (table.count t:(table a b)) num)"));
+    assert!(s.browse(Some("nosuch")).is_err());
+}

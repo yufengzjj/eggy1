@@ -10,12 +10,12 @@ members = [".", "tenon-lang"]
 lto = "thin"
 
 [dependencies]
-tenon-lang = { path = "tenon-lang" }
+tenon-lang = { path = "tenon-lang", default-features = false }
 clap = { version = "4.5.57", features = ["derive"] }
 egglog = { git = "https://github.com/egraphs-good/egglog-experimental.git", rev = "617437d2204edbf7a53013ca78006f742d07aa0d", package = "egglog-experimental" }
 
 [dev-dependencies]
-tenon-lang = { path = "tenon-lang", features = ["testing"] }
+tenon-lang = { path = "tenon-lang", default-features = false, features = ["testing"] }
 
 [[test]]
 name = "lang_files"
@@ -26,7 +26,7 @@ name = "tenon"
 harness = false
 
 [features]
-tenon = []
+tenon = ["tenon-lang/repl"]
 
 [[bin]]
 name = "tenon-mba"

@@ -335,6 +335,11 @@ pub(crate) struct Infer<'a> {
     pub(crate) out: Vec<Option<&'static RoleCall>>,
     /// The nodes whose types the run reads, and their types.
     pub(crate) checked: Vec<(super::ast::TyCell, Ty)>,
+    /// Whether the check records the type of each node (`nodes`): the checks of a program's
+    /// steps and of definitions, not the ones the reader makes on the way.
+    pub(crate) record: bool,
+    /// The cell of each node checked, what it gives and the body it is in (`body`).
+    pub(crate) nodes: Vec<(super::ast::Cell, Ty, usize)>,
     /// The local variables bound again while the type they hold is unknown: the name, the
     /// type held, the new one and the step that gives it. The new type must be the one held
     /// once that is known, by the binding before and the uses, as where it is known already.
@@ -377,7 +382,7 @@ impl<'a> Infer<'a> {
         Infer {
             vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0,
             params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(),
-            locals: Vec::new(), own: Vec::new(), module: None, out: Vec::new(), checked: Vec::new(),
+            locals: Vec::new(), own: Vec::new(), module: None, out: Vec::new(), checked: Vec::new(), record: false, nodes: Vec::new(),
             rebinds: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
             expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0,
             wanted: Vec::new(), infix: None, infix_args: None, next: None, exprs: Vec::new(),
@@ -413,23 +418,7 @@ impl<'a> Infer<'a> {
 
     /// `t` with every variable bound written out.
     pub(crate) fn zonk(&self, t: &Ty) -> Ty {
-        if !t.has_vars() {
-            return t.clone();
-        }
-        match t {
-            Ty::Var(k) => match &self.vars[*k as usize] {
-                Some(u) => self.zonk(u),
-                None => t.clone(),
-            },
-            Ty::Returned(t) => Ty::Returned(std::sync::Arc::new(self.zonk(t))),
-            Ty::Fn(a, b) => Ty::func(self.zonk(a), self.zonk(b)),
-            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.zonk(t)).collect()),
-            Ty::Foreign(_, ts) if ts.is_empty() => t.clone(),
-            Ty::Foreign(e, ts) => Ty::Foreign(*e, ts.iter().map(|t| self.zonk(t)).collect()),
-            Ty::Sum(s) => Ty::Sum(std::sync::Arc::new(s.map(&mut |t, _| self.zonk(t)))),
-            Ty::Rec(s) => Ty::Rec(std::sync::Arc::new(s.map(&mut |t, _| self.zonk(t)))),
-            t => t.clone(),
-        }
+        zonk_in(&self.vars, t)
     }
 
     fn occurs(&self, k: u32, t: &Ty) -> bool {
@@ -1452,9 +1441,27 @@ impl<'a> Infer<'a> {
     }
 
     /// Writes the types of the nodes the run reads (`checked`), as the check leaves them.
-    pub(crate) fn write_checked(&self) {
+    /// Writes the types the check gives into the cells of `checked` and `nodes`; the last use of
+    /// the check, whose variables the nodes' types keep (`Solved`).
+    pub(crate) fn write_checked(&mut self) {
+        self.write_checked_in(Vec::new());
+    }
+
+    /// `write_checked` for the bodies of a group of definitions, whose signatures' variables
+    /// are `orders` (`generalize`).
+    pub(crate) fn write_checked_in(&mut self, orders: Vec<Vec<u32>>) {
         for (c, t) in &self.checked {
             c.set(self.zonk(t));
+        }
+        if self.nodes.is_empty() {
+            return;
+        }
+        let (mut vars, mut nodes) = (std::mem::take(&mut self.vars), std::mem::take(&mut self.nodes));
+        vars.shrink_to_fit();
+        nodes.shrink_to_fit();
+        let (id, s) = Solved::keep(Solved { vars, orders, nodes });
+        for (i, (c, ..)) in s.nodes.iter().enumerate() {
+            c.set_ty(Solved::at(id, i));
         }
     }
 
@@ -1489,6 +1496,80 @@ impl<'a> Infer<'a> {
             Some(slot) => slot.1 = t,
             None => self.locals.push((n.to_string(), t)),
         }
+    }
+}
+
+/// `t` with every variable `vars` binds written out.
+fn zonk_in(vars: &[Option<Ty>], t: &Ty) -> Ty {
+    if !t.has_vars() {
+        return t.clone();
+    }
+    let zonk = |t: &Ty| zonk_in(vars, t);
+    match t {
+        Ty::Var(k) => match &vars[*k as usize] {
+            Some(u) => zonk(u),
+            None => t.clone(),
+        },
+        Ty::Returned(t) => Ty::Returned(std::sync::Arc::new(zonk(t))),
+        Ty::Fn(a, b) => Ty::func(zonk(a), zonk(b)),
+        Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(zonk).collect()),
+        Ty::Foreign(_, ts) if ts.is_empty() => t.clone(),
+        Ty::Foreign(e, ts) => Ty::Foreign(*e, ts.iter().map(zonk).collect()),
+        Ty::Sum(s) => Ty::Sum(std::sync::Arc::new(s.map(&mut |t, _| zonk(t)))),
+        Ty::Rec(s) => Ty::Rec(std::sync::Arc::new(s.map(&mut |t, _| zonk(t)))),
+        t => t.clone(),
+    }
+}
+
+/// The types a check recorded on nodes, each with the body it is in, in the variables of the
+/// check as it ended, written out only where one is read (`ast::Cell::ty`); and for the bodies
+/// of definitions, the variables of each body's signature (`Infer::generalize`).
+pub(crate) struct Solved {
+    vars: Vec<Option<Ty>>,
+    orders: Vec<Vec<u32>>,
+    nodes: Vec<(super::ast::Cell, Ty, usize)>,
+}
+
+/// Every `Solved` kept, by number.
+static SOLVED: std::sync::RwLock<Vec<&'static Solved>> = std::sync::RwLock::new(Vec::new());
+
+impl Solved {
+    /// Keeps `s` for the rest of the process; its number, from 1.
+    fn keep(s: Solved) -> (u32, &'static Solved) {
+        let s: &'static Solved = Box::leak(Box::new(s));
+        let mut all = SOLVED.write().unwrap_or_else(|e| e.into_inner());
+        all.push(s);
+        (all.len() as u32, s)
+    }
+
+    /// Where the type `i` of the `Solved` numbered `id` is, as a cell records it.
+    fn at(id: u32, i: usize) -> u64 {
+        (u64::from(id) << 32) | i as u64
+    }
+
+    /// The type a cell records at `at`, written out; `None` for 0, no type.
+    pub(crate) fn written_at(at: u64) -> Option<Ty> {
+        let id = (at >> 32).checked_sub(1)?;
+        let s: &Solved = SOLVED.read().unwrap_or_else(|e| e.into_inner())[id as usize];
+        let (_, t, body) = &s.nodes[at as u32 as usize];
+        Some(s.written(t, *body))
+    }
+
+    /// `t`, of the body at `body`, written out: the variables of its signature as the
+    /// signature names them, the others after them by first appearance.
+    fn written(&self, t: &Ty, body: usize) -> Ty {
+        let t = zonk_in(&self.vars, t);
+        let Some(order) = self.orders.get(body) else { return t };
+        let mut more: Vec<u32> = Vec::new();
+        t.map_vars(&mut |v| {
+            let i = order.iter().position(|o| *o == v).unwrap_or_else(|| {
+                order.len() + more.iter().position(|o| *o == v).unwrap_or_else(|| {
+                    more.push(v);
+                    more.len() - 1
+                })
+            });
+            Ty::Var(i as u32)
+        })
     }
 }
 

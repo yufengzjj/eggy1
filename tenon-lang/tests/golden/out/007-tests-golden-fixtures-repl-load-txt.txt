@@ -1,0 +1,57 @@
+==== command
+tenon repl < tests/golden/fixtures/repl/load.txt
+==== exit
+0
+==== stdout
+> :load tests/golden/fixtures/repl/lib.tn
+> 4 | dbl
+8
+> rounds
+3
+> :i dbl
+dbl is a function of module lib
+# Doubles n.
+# (dbl n:num) num
+(def (lib.dbl n:num) n * 2)
+> :i rounds
+rounds is a variable of module lib
+# How many rounds a run makes.
+rounds:num = 3
+> :i lib.rounds
+lib.rounds is a variable of module lib
+# How many rounds a run makes.
+lib.rounds:num = 3
+> :browse lib
+# defined by def:
+@junction (lib.apply step:a->b x:a) b
+(lib.dbl n:num) num
+# variables:
+lib.rounds:num
+> :browse
+> :browse nosuch
+> :t dbl
+num->num
+> (def (quad n:num) n | dbl | dbl)
+> x = 1
+> x = x + 1
+> (print "x is" x)
+> :show
+(import "tests/golden/fixtures/repl/lib.tn")
+4
+dbl
+rounds
+x = 1
+x = x + 1
+(print "x is" x)
+# (quad n:num) num
+(def (quad n:num) n | dbl | dbl)
+> :reload
+> 5 | dbl
+10
+> :load tests/golden/fixtures/repl/no-such.tn
+==== stderr
+lib runs
+error: no module nosuch
+x is 2
+lib runs
+error: import "tests/golden/fixtures/repl/no-such.tn": no file tests/golden/fixtures/repl/no-such.tn and no source named tests/golden/fixtures/repl/no-such.tn

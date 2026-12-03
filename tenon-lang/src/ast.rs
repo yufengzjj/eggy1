@@ -255,9 +255,10 @@ pub struct Joint {
     pub plain: bool,
 }
 
-/// Where the check writes how a node is fed (`Joint`) and the `@convert` the results of its
-/// arguments take, and for a call of a function with constraints the dictionaries it passes:
-/// shared by the copies of the node, which the copies of inline bodies hold.
+/// Where the check writes how a node is fed (`Joint`), the `@convert` the results of its
+/// arguments take and the type it gives, and for a call of a function with constraints the
+/// dictionaries it passes: shared by the copies of the node, which the copies of inline bodies
+/// hold.
 #[derive(Clone, Copy)]
 pub struct Cell(&'static CellData);
 
@@ -269,6 +270,8 @@ pub struct CellData {
     reads_handed: std::sync::atomic::AtomicBool,
     joint: std::sync::atomic::AtomicPtr<Joint>,
     wraps: std::sync::atomic::AtomicPtr<Wraps>,
+    /// Where the check recorded the type the node gives (`Solved::at`); 0 for none.
+    ty: std::sync::atomic::AtomicU64,
 }
 
 /// The `@convert` of each argument whose result takes one.
@@ -316,6 +319,7 @@ impl Cell {
                     reads_handed: AtomicBool::new(false),
                     joint: AtomicPtr::new(std::ptr::null_mut()),
                     wraps: AtomicPtr::new(std::ptr::null_mut()),
+                    ty: AtomicU64::new(0),
                 };
                 free = Box::leak((0..CHUNK).map(empty).collect::<Box<[_]>>());
             }
@@ -427,6 +431,20 @@ impl Cell {
         let p = self.0.dicts.load(std::sync::atomic::Ordering::Acquire);
         // SAFETY: a non-null pointer is one `set_dicts` leaked, never freed.
         unsafe { p.as_ref() }
+    }
+
+    /// The type the node gives by the check (`Infer::write_checked`): concrete at the top level
+    /// and where an `@inline` body is put in place, in the type variables of its signature in
+    /// the body of a generalized `def`.
+    pub fn ty(self) -> Option<Ty> {
+        super::infer::Solved::written_at(self.0.ty.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    /// Records where the type the node gives is (`Solved::at`), where no check recorded one:
+    /// the checks of a node give it one type.
+    pub(crate) fn set_ty(self, at: u64) {
+        use std::sync::atomic::Ordering;
+        let _ = self.0.ty.compare_exchange(0, at, Ordering::AcqRel, Ordering::Relaxed);
     }
 
     /// Whether `o` is this cell.
@@ -696,6 +714,20 @@ impl fmt::Display for Pipe {
 }
 
 impl Pipe {
+    /// The cell the check records the type of the node in (`Cell::ty`); `None` for the nodes
+    /// whose type is known without it: a literal, a read of a value variable or of a global
+    /// variable (the type of its binding), a sequence (that of its last step).
+    pub fn cell(&self) -> Option<Cell> {
+        match self {
+            Pipe::App(_, args) => Some(args.cell),
+            Pipe::FnValue(f) => f.cell(),
+            Pipe::Bind(_, _, c) | Pipe::Tuple(_, c) | Pipe::Var(Slot::Param(_, _, c) | Slot::Local(_, Holds::Fn(_, c))) => Some(*c),
+            Pipe::Apply(a) => Some(a.feed),
+            Pipe::Choice(c) => Some(c.picked),
+            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Seq(_) | Pipe::Unpack(..) | Pipe::Step(_) => None,
+        }
+    }
+
     /// `f` on each pipeline directly inside `self`, also inside its expressions: the
     /// pipeline arguments, the steps of a sequence and the last arguments written of calls, the
     /// pipeline arguments of a call (not the body it calls).
