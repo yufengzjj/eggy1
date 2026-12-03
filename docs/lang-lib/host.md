@@ -1,10 +1,10 @@
 # 宿主怎样登记
 
-语言（`src/lang/`，Rust 模块 `lang`）不读 crate 的别处：它的内置函数、外部类型和每个程序都打开的模块，除了它自己的（`std`），都由**宿主**登记。eggy1 的宿主是化简库（`mba`，`builtin_passes::library()`），单元测试另外登记 `table`（`src/lang_tests/table.rs`）。宿主把自己的源和 Rust 代码做成一个 `Library`，进程开头 `install` 一次；之后 `Program`、`run`、`execute` 读、查、跑的程序都看得见它们。`extern` 一侧的写法（声明、类型、`@pure`、运算符）见《[语言的模块](../lang/std.md#declarations)》 第 1 节，本文是 Rust 一侧。
+语言（crate `pipe_lang`，目录 `pipe_lang/`）不依赖任何宿主：它的内置函数、外部类型和每个程序都打开的模块，除了它自己的（`std`），都由**宿主**登记。eggy1 的宿主是化简库（`mba`，`builtin_passes::library()`），`pipe_lang` 的单元测试登记 `table`（`pipe_lang/src/tests/table.rs`）。宿主把自己的源和 Rust 代码做成一个 `Library`，进程开头 `install` 一次；之后 `Program`、`run`、`execute` 读、查、跑的程序都看得见它们。`extern` 一侧的写法（声明、类型、`@pure`、运算符）见《[语言的模块](../lang/std.md#declarations)》 第 1 节，本文是 Rust 一侧。
 
 ## 1. 公开的名字
 
-`lang` 的子模块都是 `pub(crate)`；`lang` 之外只用 `src/lang/mod.rs` 用 `pub use` 公开的名字，写成 `lang::NAME`（`lang::Library`、`lang::Value`），不写 `lang::eval::...` 这样的路径。扫描测试 `src/surface.rs`（`only_the_public_surface_is_used_outside_lang`）读 `mod.rs` 的 `pub use` 行，再查 `src/`、`examples/`、`tests/` 里 `lang::` 后面的名字（不查 `src/lang/`、`src/lang_tests/` 和它自己）：不在公开名字里的，或 `lang::` 后面是小写名字又跟着 `::` 的（子模块的路径），都报 `names outside the public surface of lang:` 再逐行列出。要用内部的测试放在 `src/lang_tests/`。
+`pipe_lang` 的子模块除了 `shell` 和 `testing`（feature `testing`）都是 `pub(crate)`；宿主只用 `pipe_lang/src/lib.rs` 用 `pub use` 公开的名字，写成 `pipe_lang::NAME`（`pipe_lang::Library`、`pipe_lang::Value`），crate 的边界由编译器保证。要用内部的测试放在 `pipe_lang/src/tests/`。std 的 Rust 代码（`pipe_lang/src/std/`）还用核心的一些不公开的接口：扫描测试 `pipe_lang/src/tests/std_surface.rs`（`std_uses_only_the_listed_internals`）列出它们（`INTERNAL`：经路径读的 `MODULE::NAME`，类型的项 `TYPE::NAME`；方法按名字找，接收者的类型写在 std 里时只算那个类型的），std 用到单子以外的、或单子上的不再用时失败。这张单子就是 std 拆成单独的 crate 时要公开的东西。
 
 公开的名字按用途分：
 
@@ -17,8 +17,9 @@
 | 视图 | `Item`、`Expr`、`Module` |
 | 签名 | `Sig`、`Param`、`Ty` |
 | 文本和数 | `code_part`、`depth_of`、`quoted`、`is_name`、`top_assignment`、`INF`、`clock_ns` |
+| 命令行和测试 | `shell::main`；`testing::{lang_files, LangFiles, golden, Golden}`（feature `testing`） |
 
-宏 `rust_path!`、`native!` 由 `#[macro_export]` 放在 crate 的根上（`crate::native!`）。
+宏 `rust_path!`、`native!` 由 `#[macro_export]` 放在 crate 的根上（宿主写 `pipe_lang::native!`）。
 
 ## 2. `Library`
 
@@ -120,18 +121,19 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 - `id()`：在缓存键里区分函数：运行的定义或写出的那一项的地址；读所在运行的变量的函数是 `None`，结果不该缓存。
 - `name()`：函数名或写出的项，用于报错。
 - `failed()`：同 `Call::failed`。
+- `Compiled::function(full)`：程序里全名 `full`、除了最后一个参数没有参数的定义，作成 `Fun`（没有这个定义时 `None`），给程序外面的代码调用；在运行里调用（`execute_then`），借着 `Compiled`（eggy1 的单元测试由它拿 `mba.pipe` 的 `rewrite`、`simba_steps`，像 pass 收到的那样）。
 - `native()`：**快路径**。函数体只是一个内置函数的调用、最后一个参数留给上一步的输出、值参数不读那个输出时（`rewrite` 的函数体 `(memo "rewrite" memo_key ...)`），给出 `NativeCall`：`builtin()` 是被调用的内置函数，`with_values(f)` 深一层、用这次调用的值参数的值和函数参数（`&[Fun]`）调用 `f`，值和 `Fun` 在第一次用时做好、之后重用。库按 `Builtin::id` 在自己的旁表里查这个内置函数，直接调用它的 Rust 代码，不经值：mba 的 `Sub` 用表 `FAST` 直接跑单项 pass 和 polish pass，不像一步那样计入统计（《[化简库的内置函数](builtins.md)》 第 1 节）。
 
 ## 5. `install`、`check` 和一致性检查
 
-`install(libs)` 每个进程一次：在 `libs` 前面放上语言自己的库 `std`（宿主不写它），检查名字（下面的前十二条），建好登记表（泄漏成 `&'static`），然后按依赖的顺序读各个源：外部类型、trait、类型、`extern` 声明连同代码（核对最后四条）、序言。eggy1 的入口都先调 `eggy1::install()`（`src/lib.rs`），它装 `[mba]`，单元测试里装 `[mba, table]`，失败时 panic。
+`install(libs)` 每个进程一次：在 `libs` 前面放上语言自己的库 `std`（宿主不写它），检查名字（下面的前十二条），建好登记表（泄漏成 `&'static`），然后按依赖的顺序读各个源：外部类型、trait、类型、`extern` 声明连同代码（核对最后四条）、序言。eggy1 的入口都先调 `eggy1::install()`（`src/lib.rs`），它装 `[mba]`，失败时 panic；`pipe_lang` 的单元测试装 `[table]`。
 
-- 同一组库（按库名的顺序比较）再 `install` 一次什么也不做，给出第一次的结果；另一组报 `the libraries std mba table are installed; std cannot be installed too`（前面是已装的，后面是这次的，都含 `std`）。
-- `installed()` 给出登记表 `Registry`；没装时 panic `no libraries are installed: call lang::install first`。
+- 同一组库（按库名的顺序比较）再 `install` 一次什么也不做，给出第一次的结果；另一组报 `the libraries std mba are installed; std cannot be installed too`（前面是已装的，后面是这次的，都含 `std`）。
+- `installed()` 给出登记表 `Registry`；没装时 panic `no libraries are installed: call pipe_lang::install first`。
 - 源里的项读错（`extern` 的声明、`foreign` 项……）在 `install` 时 panic：`the source of term: line 8: ...`。
 - 登记表在核对代码之前就设好了，核对失败时表留着，`install` 返回错误（`eggy1::install` 于是 panic）。
 
-`check(libs)` 做同样的检查但不安装：名字的检查，再用**已装的**库的类型和 trait 读 `libs` 的 `extern` 声明、核对代码；声明读错报 `the source of t1: line 2: ...`。单元测试 `src/lang_tests/builtins.rs` 的 `install_reports_*` 用它查每种报错。
+`check(libs)` 做同样的检查但不安装：名字的检查，再用**已装的**库的类型和 trait 读 `libs` 的 `extern` 声明、核对代码；声明读错报 `the source of t1: line 2: ...`。单元测试 `pipe_lang/src/tests/builtins.rs` 的 `install_reports_*` 用它查每种报错（外部类型 `counter` 的一条在 eggy1 的 `src/lang_tests/builtins.rs`）。
 
 检查和报错（`NAME` 是库名，`t` 是测试的库名、`t1` 是它的模块）：
 
@@ -140,7 +142,7 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 | 各库的源的模块互不相同 | `library t: module t1 has two sources` |
 | 源能读成项（括号配对） | `library t: the source of t1: unclosed declaration: ...` |
 | `foreign` 项的载体认得 | `library t: the source of t1: line 2: thing: unknown carrier words` |
-| `opens` 的是本库的源 | `library t opens module term, which is none of its sources` |
+| `opens` 的是本库的源 | `library t opens module list, which is none of its sources` |
 | 一个全名只声明一次 | `library t: t1.f is declared twice` |
 | 一个全名的代码只登记一次 | `library t: the code of t1.f is registered twice` |
 | 每份代码都有本库的 `extern` | `library t: the code of t1.g is registered, and its sources declare no extern t1.g` |
@@ -151,7 +153,7 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 | 每个 `foreign` 项都有 Rust 类型 | `library t: the foreign type thing has no Rust type: register it (Library::foreign)` |
 | 代码合声明：运算符的是在字上算的代码，个数对；别的是原生代码 | `(extern @pure (t1.! a:num) num): no code that fits its declaration` |
 | 有 `Typed` 的代码，参数个数 | `(extern ...): PATH (SIG) takes 2 parameters` |
-| 有 `Typed` 的代码，每个参数的形状 | `(extern @pure (t1.f x:num) num): eggy1::lang_tests::builtins::text_of (fn(&str) -> u64) takes a text as parameter 1`、`... takes a counter as parameter 1` |
+| 有 `Typed` 的代码，每个参数的形状 | `(extern @pure (t1.f x:num) num): pipe_lang::tests::builtins::text_of (fn(&str) -> u64) takes a text as parameter 1`、`... takes a counter as parameter 1` |
 | 有 `Typed` 的代码，结果的形状 | `(extern @pure (t1.f x:num) num): ... gives a text` |
 
 形状和类型的对法：`Value`（任何值）配任何类型；`u64` 这样的配载体是 `word` 的类型，`&str`、`String` 配 `str` 的，`Vec<T>`、`&[Value]` 配 `seq` 的（元素再对 `T`），`&T`、`T`（`T: Foreign`）配 Rust 类型的 `TypeId` 是 `T` 的外部类型，`Option<A>` 配 `X?`，`(A, B)` 配元组。`word`、`str` 只看载体，不看 `TypeId`。形状写在报错里：`a word`、`a text`、`a sequence of ...`、`a counter`（外部类型的名字）、`none or ...`、`any value`。
@@ -163,9 +165,12 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 - **`execute(&compiled, &options)`**：跑读好的程序，给出 `Ran { value, written }`：`value` 是最后一个顶层语句的值（最后是定义或赋值时没有），`written` 是它照类型的 `show` 写出的文本。
 - **`execute_then(&compiled, &options, f)`**：同 `execute`，然后在程序最外层的作用域里调用 `f`（全局变量还是程序给的值），给出 `(Ran, f 的结果)`；测试用它在默认程序的变量下调用库的代码。
 - **`Options { globals, max_depth }`**：`globals` 是程序第一步之前执行的 `NAME = VALUE`（按程序读名字；程序和它导入的模块里这个变量的定义照《[变量与作用域](../lang/variables.md#top-level-definitions)》 第 7 节替换它们，《[eggy1 的程序](program.md#command-line)》 第 3 节），`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](../lang/functions.md#redefinition-recursion)》 第 6 节）。
-- **`Error`**：读、查、跑的错误都是它，`run`、`execute`、`install`、`check` 和原生代码都返回 `Result<_, lang::Error>`。消息是私有的：`Error::new(msg)` 做一个，`message()` 读，`Display` 写出它。`fail()` 把它记成当前运行的错误，给嵌套的运行用：在 `Fun::call` 里失败、又不能返回 `Result` 的代码（mba 的 `Sub::on` 给出 `Option<Term>`）调 `e.fail()`，之后这个运行的每一步都给出这个错误；外层用 `Call::failed()`、`Fun::failed()` 查。
+- **`Error`**：读、查、跑的错误都是它，`run`、`execute`、`install`、`check` 和原生代码都返回 `Result<_, pipe_lang::Error>`。消息是私有的：`Error::new(msg)` 做一个，`message()` 读，`Display` 写出它。`fail()` 把它记成当前运行的错误，给嵌套的运行用：在 `Fun::call` 里失败、又不能返回 `Result` 的代码（mba 的 `Sub::on` 给出 `Option<Term>`）调 `e.fail()`，之后这个运行的每一步都给出这个错误；外层用 `Call::failed()`、`Fun::failed()` 查。
 
-跑的程序只经 `Compiled`：宿主不碰语法树。eggy1 的 `Passes`（`src/passes.rs`）是一个 `Compiled` 加 egglog 的调度，`Deref` 到 `Compiled`，`execute` 在调度下调 `lang::execute`。
+跑的程序只经 `Compiled`：宿主不碰语法树。eggy1 的 `Passes`（`src/passes.rs`）是一个 `Compiled` 加 egglog 的调度，`Deref` 到 `Compiled`，`execute` 在调度下调 `pipe_lang::execute`。
+
+- **`shell::main(libs, args)`**：命令行 `pipe` 的主体：装好 `libs`，按 `args`（不含程序名）运行 `FILE`、`-e SOURCE` 或 `-`（从 stdin 读）；`FILE` 是文件名去掉 `.pipe` 的模块，`import` 按它所在的目录找，别的在模块 `program`，按当前目录找；警告和错误写到 stderr（出错时退出码 1，用法不对时 2），程序的值照它的 `show` 写到 stdout。`pipe_lang` 的 bin `pipe` 只装 std；eggy1 的 feature `pipe` 编出装 mba 的 `pipe`（`src/bin/pipe.rs`），用法相同。
+- **`testing`**（feature `testing`）：两个 crate 共用的测试运行器。`lang_files(&LangFiles { dir, libs, show_obj })` 是不用 libtest 的测试的 `main`：`dir` 下每个 `.pipe` 的每段程序在一个子进程里读、查、跑，结果和 `# expect` 行比较（`UPDATE_GOLDEN=1` 重写）；`golden(&Golden { dir, root, name, command, cut })` 在 `root` 里跑 `dir/cases.txt` 的每个命令行，和 `dir/out/` 的快照比较。
 
 ## 7. 值和 Rust 类型
 
@@ -206,7 +211,7 @@ fn past(secs: f64) -> bool {
     let Some(g) = TIME_LIMIT_AT.with(|t| t.get()) else { return false };
     let at = g.word();
     let end = clock_ns().saturating_add((secs * 1e9) as u64);
-    at != crate::lang::INF && end >= at.saturating_mul(1_000_000)
+    at != pipe_lang::INF && end >= at.saturating_mul(1_000_000)
 }
 ```
 

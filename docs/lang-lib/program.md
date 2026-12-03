@@ -1,6 +1,6 @@
 # eggy1 的程序
 
-eggy1 是管线语言的一个宿主：它登记化简库（模块 `mba`、`term`），把命令行写成一段程序再运行它。语言本身见《[管线语言](../lang/README.md)》；本文是 eggy1 一侧：它的库、命令行写出的程序、`eggy1 run`、`--show-passes`、`--show-builtins`，以及读入、写出项的 `parse`、`show`。
+eggy1 是管线语言的一个宿主：它登记化简库（模块 `mba`、`term`），把命令行写成一段程序再运行它。语言本身见《[管线语言](../lang/README.md)》；本文是 eggy1 一侧：它的库、命令行写出的程序、带 mba 的 `pipe`、`--show-passes`、`--show-builtins`，以及读入、写出项的 `parse`、`show`。
 
 <a id="library"></a>
 ## 1. 化简库、序言和 mba.pipe
@@ -12,9 +12,9 @@ eggy1 是管线语言的一个宿主：它登记化简库（模块 `mba`、`term
 **`mba` 的接点**：`mba.pipe` 写的接点和转换就是《[求值](../lang/evaluation.md#choosing)》 第 3.2 节的那一组（`apply`、`map`、`each`、`keep_some`、`@convert some`、`one`；`tests/lang/imports/flow.pipe` 是同样一组），所以导入 `mba` 的程序不再写它们（再写 `@junction apply` 报 `@junction apply and apply both ...`，《[函数定义](../lang/functions.md#junction-defs)》 第 10 节）。`mba` 不给 `X?` 写接点：要第一个元素上的值写 `case` 或 `(on_main D f)`（第一个元素上的 `f`，列表为空时 `D`）。
 
 <a id="run"></a>
-## 2. eggy1 run
+## 2. pipe
 
-`eggy1 run FILE.pipe` 运行一个程序文件，`eggy1 run -e SOURCE` 运行一段源文本，`eggy1 run -` 从标准输入读（《[命令行和 --passes](../cli.md)》）。程序的值写到 stdout，`print`、警告（`warning: ...`）和错误写到 stderr；`bench` 的父进程同样打印警告，`bench --one` 子进程不打印。`eggy1 run FILE` 读的文件是文件名去掉 `.pipe` 的模块（`eggy1 run prog.pipe` 是 `prog`，不是名字时报 `the module name of ... is ..., not a name: rename the file`）；别的程序（`run -e`、`run -`、命令行写出的程序、`lang::run` 给的文本）是模块 `program`。
+`pipe FILE.pipe` 运行一个程序文件，`pipe -e SOURCE` 运行一段源文本，`pipe -` 从标准输入读（《[宿主怎样登记](host.md)》 第 6 节的 `shell::main`）。`pipe_lang` 的 bin `pipe` 只有 std；能 `(import "mba")` 的是 eggy1 的 feature `pipe` 编出的 `pipe`（`cargo run --features pipe --bin pipe -- FILE`）。程序的值写到 stdout，`print`、警告（`warning: ...`）和错误写到 stderr；`bench` 的父进程同样打印警告，`bench --one` 子进程不打印。`pipe FILE` 读的文件是文件名去掉 `.pipe` 的模块（`pipe prog.pipe` 是 `prog`，不是名字时报 `the module name of ... is ..., not a name: rename the file`）；别的程序（`pipe -e`、`pipe -`、命令行写出的程序、`pipe_lang::run` 给的文本）是模块 `program`。
 
 警告（《[检查与警告](../lang/errors.md#warnings)》 第 3 节）在这里的用处：定义了却没人读的全局变量的警告发现 `--passes kep=3` 这样写错的名字（Rust 代码读的变量算读过）；`--passes file=PATH` 导入的文件同导入的模块，不做"定义了却没用到"的两条。默认管线没有警告：`mba.pipe` 的 `def` 除了给程序调用的 `simplify` 都用到了，`mba.pipe` 定义的变量除了给程序写进 `parse` 的 `num_type` 都有管线读，执行完 `mba.pipe` 后为数 `inf` 的变量正好是 `time_limit`，没有命令行时还有 `restarts`、`iter_limit`（都有测试检查）。库函数自己的失败（《[检查与警告](../lang/errors.md#runtime)》 第 2 节）如 `(parse num_type "x +")` 读不了的文本。
 

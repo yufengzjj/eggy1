@@ -5,7 +5,7 @@
 | 文件 | 内容 |
 |---|---|
 | [宿主怎样登记](host.md) | Rust 一侧：`Library`、`install`、`NativeFn`、`Call`、`Fun`；运行（`Program`、`Compiled`、`run`、`execute`、`Options`、`Outcome`、`Ran`）；值和 Rust 类型；`Global`；视图 |
-| [eggy1 的程序](program.md) | 化简库、序言和 `mba.pipe`、`mba` 的接点；`eggy1 run`；命令行写出的程序、`--show-passes`、`--show-builtins`；`parse`、`show`、`num_type` |
+| [eggy1 的程序](program.md) | 化简库、序言和 `mba.pipe`、`mba` 的接点；带 mba 的 `pipe`；命令行写出的程序、`--show-passes`、`--show-builtins`；`parse`、`show`、`num_type` |
 | [化简库的内置函数](builtins.md) | 交给 pass 的函数；化简库的声明和外部类型；化简库的组合子和 pass（语言的模块见《[语言的模块](../lang/std.md)》） |
 | [化简库的变量](variables.md) | `mba` 的开关、运行的变量、预算与时限、限值 |
 | [命令行和 --passes](../cli.md) | `--passes` 的项和简写、源文件 |

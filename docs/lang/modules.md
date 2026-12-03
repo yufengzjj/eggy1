@@ -32,12 +32,12 @@
 
 | 模块 | 成员 | 由谁登记 |
 |---|---|---|
-| `opt` | 别名 `(type @postfix @default else (opt a) <none \| some: a>)`（`X?` 是它的写法，`@default` 见《[和类型、case 和类型别名](sums.md#default)》 第 7 节）和它的标签 `none`、`some`，`@inline` 定义 `else` | 语言（`src/lang/core/opt.pipe`，语言的源里第一个读） |
-| `list` | 外部类型 `array`（`[X]` 是它的写法），`filter`、`any`、`all`、`empty`、`index`、`distinct`、`map`、`flat_map`、`filter_map`、`one`、`concat` | 语言（`src/lang/core/list.pipe`） |
-| `pipe` | `id`、`union`、`first`、`if`、`same` | 语言（`src/lang/core/pipe.pipe`） |
-| `num` | 外部类型 `num`、`inf`，trait `eq`、`ord`、`arith` 和它们的方法 `==`、`<`、`+ - * /`，`@inline` 定义 `!= > <= >=`，`extern` `! && \|\|`（运算符只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`src/lang/core/num.pipe`） |
-| `io` | `print`、`assert`，trait `show` 和它的方法 `show` | 语言（`src/lang/core/io.pipe`） |
-| `time` | `clock` | 语言（`src/lang/core/time.pipe`） |
+| `opt` | 别名 `(type @postfix @default else (opt a) <none \| some: a>)`（`X?` 是它的写法，`@default` 见《[和类型、case 和类型别名](sums.md#default)》 第 7 节）和它的标签 `none`、`some`，`@inline` 定义 `else` | 语言（`pipe_lang/src/std/opt.pipe`，语言的源里第一个读） |
+| `list` | 外部类型 `array`（`[X]` 是它的写法），`filter`、`any`、`all`、`empty`、`index`、`distinct`、`map`、`flat_map`、`filter_map`、`one`、`concat` | 语言（`pipe_lang/src/std/list.pipe`） |
+| `pipe` | `id`、`union`、`first`、`if`、`same` | 语言（`pipe_lang/src/std/pipe.pipe`） |
+| `num` | 外部类型 `num`、`inf`，trait `eq`、`ord`、`arith` 和它们的方法 `==`、`<`、`+ - * /`，`@inline` 定义 `!= > <= >=`，`extern` `! && \|\|`（运算符只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`pipe_lang/src/std/num.pipe`） |
+| `io` | `print`、`assert`，trait `show` 和它的方法 `show` | 语言（`pipe_lang/src/std/io.pipe`） |
+| `time` | `clock` | 语言（`pipe_lang/src/std/time.pipe`） |
 | 宿主的模块 | 宿主登记的源声明、定义的 | 宿主（登记成每个程序都打开的，或由 `import` 读入，《[程序](program.md#library)》 第 2 节） |
 
 <a id="import"></a>

@@ -19,7 +19,7 @@
 (some 3) | pretty                         # 同上
 ```
 
-语言自己的 trait `eq`（`==` 是它的方法）、`ord`（`<`）、`arith`（`+ - * /`）和 `show`（`print` 照它写出值）见第 7 节，`@derive` 见第 8 节。这一节的例子在 `tests/lang/parse-trait.pipe`、`infer-trait.pipe`、`eval-trait.pipe`、`eval-eq.pipe`、`eval-ord-arith.pipe` 里运行。本文件的例子都先写《[求值](evaluation.md#choosing)》 第 3.2 节的那组接点定义，和 `(def (inc n:num) n + 1)`。
+语言自己的 trait `eq`（`==` 是它的方法）、`ord`（`<`）、`arith`（`+ - * /`）和 `show`（`print` 照它写出值）见第 7 节，`@derive` 见第 8 节。这一节的例子在 `tests/lang/parse-trait.pipe`、`infer-trait.pipe`、`eval-eq.pipe`、`eval-ord-arith.pipe` 和 `pipe_lang/tests/lang/eval-trait.pipe` 里运行。本文件的例子都先写《[求值](evaluation.md#choosing)》 第 3.2 节的那组接点定义，和 `(def (inc n:num) n + 1)`。
 
 <a id="trait"></a>
 ## 1. trait 的写法

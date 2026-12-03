@@ -2,7 +2,7 @@
 
 这里是管线语言怎样求值的唯一说明：求值的模型，缺的参数怎样填，值怎样在步骤之间传，一个值怎样经接点交给下一步（接点的规则），单独写的函数名是什么，运算符表达式读什么，顶层、元组和部分应用。别的文档讲各自的主题，用到这些规则时链到这里。
 
-一步的值交给下一步只经程序读入的 `@junction`、`@convert` 定义（第 3 节）。第 0–8 节的例子都先写第 3.2 节的那组接点定义（`tests/lang/imports/flow.pipe` 是同样一组）和下面几行，这里略去；第 9 节用它自己的一组定义。例子在 `tests/lang/evaluation.pipe`、`eval-partial.pipe`、`eval-sequence-examples.pipe` 里运行，列表照打印写成 `[1, 2]`。
+一步的值交给下一步只经程序读入的 `@junction`、`@convert` 定义（第 3 节）。第 0–8 节的例子都先写第 3.2 节的那组接点定义（`pipe_lang/tests/lang/imports/flow.pipe` 是同样一组）和下面几行，这里略去；第 9 节用它自己的一组定义。例子在 `pipe_lang/tests/lang/evaluation.pipe`、`eval-partial.pipe`、`eval-sequence-examples.pipe` 里运行，列表照打印写成 `[1, 2]`。
 
 ```
 (def (inc n:num) n + 1)
@@ -159,7 +159,7 @@ r = (list.concat (list.one 1) (list.concat (list.one 2) (list.one 3)))
 
 一个接点处只用一个定义，不自动串两个；`each` 之类的函数体里可以显式调用别的函数。
 
-本文的例子用下面这一组定义（`tests/lang/imports/flow.pipe` 是同样一组）：值原样交给这一步，列表逐个交给这一步、结果收成列表、接起来或去掉 none；要 `X?` 的地方把值作成 `some`，要 `[X]` 的地方作成只含它的列表。
+本文的例子用下面这一组定义（`pipe_lang/tests/lang/imports/flow.pipe` 是同样一组）：值原样交给这一步，列表逐个交给这一步、结果收成列表、接起来或去掉 none；要 `X?` 的地方把值作成 `some`，要 `[X]` 的地方作成只含它的列表。
 
 ```
 (def @junction (apply step x) (step x))                       # (apply step:a->b x:a) b
@@ -186,7 +186,7 @@ r = (list.concat (list.one 1) (list.concat (list.one 2) (list.one 3)))
 
 （`big` 是 `(def (big n:num) (list.index 0 (filter (id > 1) (list.one n))))`：大于 1 时是 `some n`。）
 
-`X?` 在这组定义里没有接点：要它带的值时写出 `case`（`o | (case some inc none 0)`）或 `(else D X)`（第 3.3 节）。写 `X?` 的接点的程序可以写 `(def @junction (when step o) (case (some v) (opt.some (step v)) none none o))` 和 `(def @junction (bind step o) (case (some v) (step v) none none o))`（`tests/lang/eval-junction-bodies.pipe`）。
+`X?` 在这组定义里没有接点：要它带的值时写出 `case`（`o | (case some inc none 0)`）或 `(else D X)`（第 3.3 节）。写 `X?` 的接点的程序可以写 `(def @junction (when step o) (case (some v) (opt.some (step v)) none none o))` 和 `(def @junction (bind step o) (case (some v) (step v) none none o))`（`pipe_lang/tests/lang/eval-junction-bodies.pipe`）。
 
 ```
 1 | (union id (list.one 1) (list.one 2)) | inc              # [2, 2, 3]
@@ -419,12 +419,12 @@ w:num->([num]->[num])->[num]->[num] = h   # w holds num->([num]->[num])->[num]->
 
 **运行时**：函数值是"一次调用加上已经填了的参数"（`eval::Closure`，填了的参数在它的 `Lex::given` 里）。参数都填上时，调用读 `Slot::Given(k)` 取第 `k` 个参数，直接传值，不经过任何变量。一个元组或函数值作为下一步调用的最后一个参数时也这样直接传。
 
-这一节的例子在 `tests/lang/eval-partial.pipe` 里运行。
+这一节的例子在 `pipe_lang/tests/lang/eval-partial.pipe` 里运行。
 
 <a id="examples"></a>
 ## 9. 完整例子
 
-这一节用一组定义把第 0–8 节的规则各走一遍，例子在 `tests/lang/eval-sequence-examples.pipe` 里运行：前面是这组定义，后面一行（或几行）是要看的程序，`#` 后是它的值或错误。
+这一节用一组定义把第 0–8 节的规则各走一遍，例子在 `pipe_lang/tests/lang/eval-sequence-examples.pipe` 里运行：前面是这组定义，后面一行（或几行）是要看的程序，`#` 后是它的值或错误。
 
 ```
 (type @derive show (res a) <err: text | ok: a>)
