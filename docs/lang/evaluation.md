@@ -518,6 +518,13 @@ l | (add (inc))          # [3, 5]：map 交出每个元素 x，算 (add (inc x) 
 l | (add inc 10)         # 错误：inc takes n:num and gives num; here it gets a list: write (inc X), X one element of it
 ```
 
+**元组的各位置各自求值**（第 7 节）：每个缺参数的调用各是一个接点处，各自选接点；值的位置不读上一步的输出。
+
+```
+5 | (1, inc, (add 10), inc * 2)    # (1, 6, 15, 12)
+l | (1, inc)                       # (1, [2, 3])：inc 这个位置自己选 map
+```
+
 **接点的函数体由库写**（第 3.6 节）：Result 的错误往下传，后面的步不调用。
 
 ```
