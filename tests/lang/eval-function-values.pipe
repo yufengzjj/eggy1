@@ -212,3 +212,11 @@ k:([term]->[term])->[term] = ((parse num_type "x + 0") | (union id) | (repeat 2)
 3 | (call2 (some inc)) + 1
 
 # expect error: call2 takes o:(num->num)?; here it gets num?: (call2 o:(num->num)?) num
+
+# ---
+# A function written alone is bound to a function variable as it is, without a junction.
+(def (inc n:num) n + 1)
+f:num->num = inc
+(f 1)
+
+# expect value: 2

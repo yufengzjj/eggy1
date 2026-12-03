@@ -207,3 +207,41 @@ f:num->num = sq
 (def (f) 3)
 
 # expect error: f is a function defined by def and cannot be assigned
+
+# ---
+# A later top-level item replaces a function variable only with a function value of its type.
+(def (inc n:num) n + 1)
+f:num->num = inc
+f = 3
+
+# expect error: f = 3: f is defined before as a function num->num; a later definition replaces it only with the same kind of value, not num
+
+# ---
+(def (inc n:num) n + 1)
+f:num->num = inc
+f:text->text = show
+
+# expect error: f is defined before as a function num->num; a later definition replaces it only with the same kind of value, not a function text->text
+
+# ---
+(def (inc n:num) n + 1)
+f = 3
+f:num->num = inc
+
+# expect error: f cannot be assigned
+
+# ---
+(import "imports/flow.pipe")
+(def (inc n:num) n + 1)
+(def (add k:num n:num) n + k)
+f:num->num = inc
+f:num->num = (add 5)
+(f 1)
+
+# expect value: 6
+
+# ---
+# The type a function variable takes is a function type.
+f:num = 3
+
+# expect error: f:num = ...: a function variable takes a function type, as in num->num or text->text

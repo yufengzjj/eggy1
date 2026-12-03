@@ -287,8 +287,14 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
         }
         Pipe::Bind(Slot::Local(_, Holds::Fn(t, _)), q, cell) if t.reads_given() => {
             let Ty::Fn(a, r) = t else { unreachable!("a function type") };
-            let gives = step(cx, q, a)?;
-            cx.site(Kind::Result, None, || super::ast::stage(q));
+            let as_is = bare(q);
+            if as_is {
+                cx.bare_next();
+            }
+            let gives = step(cx, q, a);
+            let as_is = as_is && cx.bare_done();
+            let gives = gives?;
+            cx.site(if as_is { Kind::FnValue } else { Kind::Result }, None, || super::ast::stage(q));
             cx.junction(Rule::Arg, &gives, r, r, At::Feed(*cell), Allow::Any, None, move |cx, _, g, _| Some(format!("{} gives {}; it is bound to {t}", super::ast::stage(q), cx.zonk(g))))?;
             Ok(previous.clone())
         }

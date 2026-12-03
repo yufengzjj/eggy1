@@ -193,7 +193,7 @@ impl<'a> Elab<'a> {
                 None => Holds::Value,
                 Some(t) => match Ty::parse(t) {
                     Ok(ty) if ty.is_function() => Holds::Fn(ty, Default::default()),
-                    _ => return Err(format!("{n}:{t} in {lhs} = ...: a name there takes a type where it holds a function value, as in (h:term->num, k) = ...")),
+                    _ => return Err(format!("{n}:{t} in {lhs} = ...: a name there takes a type where it holds a function value, as in (h:num->num, k) = ...")),
                 },
             };
             let kind = if matches!(holds, Holds::Fn(..)) { "function" } else { "value" };

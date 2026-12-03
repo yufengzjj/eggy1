@@ -119,3 +119,15 @@
 (def (mba.prepass_steps g) g | (h id))
 
 # expect error: def (mba.prepass_steps g): id gets [term] by @junction apply and @junction map alike: write the type it takes
+
+# ---
+# An expression whose operand is a pipeline in parentheses is a step on each element of a list,
+# with the operators an @inline def names (>, !=) and the methods (==) too.
+(import "imports/flow.pipe")
+(def (inc n:num) n + 1)
+l = (list.concat (list.one 1) (list.one 2))
+(print (l | ((inc | inc) > 3)) (l | ((inc | inc) != 3)) (l | ((inc | inc) == 3)) (l | (inc > 2)))
+3 | ((inc | inc) > 4)
+
+# expect stderr: [0, 1] [0, 1] [1, 0] [0, 1]
+# expect value: 1

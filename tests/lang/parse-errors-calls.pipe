@@ -253,3 +253,39 @@
 (split_runs 3)
 
 # expect error: split_runs is a global variable, which holds a value and takes no arguments: write split_runs alone
+
+# ---
+# More arguments than a function takes are reported by their count, for built-ins and defs alike.
+(id 1 2)
+
+# expect error: id takes 1 argument; | gives the last: (id x:a) a
+
+# ---
+l = (list.concat (list.one 1) (list.one 2))
+(list.distinct l l)
+
+# expect error: distinct takes 1 argument; | gives the last: (distinct l:[a]) [a] where a: eq
+
+# ---
+l = (list.concat (list.one 1) (list.one 2))
+(list.index 0 l 3)
+
+# expect error: index takes 2 arguments; | gives the last: (index i:num l:[a]) a?
+
+# ---
+(def (f n:num) n)
+(f 1 2)
+
+# expect error: f takes 1 argument; | gives the last: (f n:num) num
+
+# ---
+(def (g n:num) n | (list.one))
+(g 1 2)
+
+# expect error: g takes 1 argument; | gives the last: (g n:num) a->[a]
+
+# ---
+(def (two) 2)
+(two 1)
+
+# expect error: two takes 0 arguments: (two) num

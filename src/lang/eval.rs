@@ -730,6 +730,7 @@ impl<'a> Env<'a> {
                 }
             },
             Pipe::App(Fun::Def(c), args) if !c.def.sig.gives_nothing() => match written_at(&c.def, args) {
+                Some(k) if infix(&c.def) => fed(self, args.cell, Last::Ref(set), |x| self.def_written(c, args, k, x.get())),
                 Some(k) => self.def_written(c, args, k, set),
                 None => fed(self, args.cell, Last::Ref(set), |x| self.def_whole(c, args, x.value())),
             },
@@ -756,7 +757,10 @@ impl<'a> Env<'a> {
         let remade = (d.inline && lex.is_some()).then(|| c.with_args(&own));
         let remade = remade.transpose().map_err(Error::new)?.map(std::sync::Arc::new);
         let c = remade.as_ref().unwrap_or(c);
-        self.within_given(lex, || fed(self, cell, Last::Own(last), |x| self.def_whole(c, &own, x.value())))
+        match infix(d) {
+            true => self.within_given(lex, || self.def_whole(c, &own, last)),
+            false => self.within_given(lex, || fed(self, cell, Last::Own(last), |x| self.def_whole(c, &own, x.value()))),
+        }
     }
 
     /// `f` with the run's arguments given extended to `lex`'s, where there is one.
@@ -1145,7 +1149,10 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
         }
         Pipe::App(Fun::Def(c), args) => {
             if let Some(k) = written_at(&c.def, args) {
-                return env.def_written(c, args, k, &v);
+                return match infix(&c.def) {
+                    true => fed(env, args.cell, Last::Own(v), |x| env.def_written(c, args, k, x.get())),
+                    false => env.def_written(c, args, k, &v),
+                };
             }
             fed(env, args.cell, Last::Own(v), |x| env.def_whole(c, args, x.value()))
         }
@@ -1227,6 +1234,12 @@ fn builtin_step(b: &Builtin, args: &Args, v: Value, env: &Env) -> Steps {
     failed().map_or(Ok(out), Err)
 }
 
+/// Whether `d` is an `@inline` function named by an operator, whose call is an expression: the
+/// junction at its cell hands the value its operands read, not its last operand.
+fn infix(d: &super::defs::Def) -> bool {
+    d.inline && super::lexer::is_operator(&d.name)
+}
+
 /// The position of the last parameter written in the arguments `args` of a call of `d`; a
 /// function there is an argument the body applies.
 fn written_at(d: &super::defs::Def, args: &Args) -> Option<usize> {
@@ -1278,6 +1291,15 @@ fn read_here(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Arg
 /// now, and the call's arguments where it reads parameters (the caller only for those that
 /// are not numbers), so it holds no table it may be stored in.
 fn capture(body: &std::sync::Arc<Pipe>, lex: &Lex) -> Closure {
+    // A step the value it is given fills takes that value whole, not one parameter after another:
+    // `(f (1, 2))` with `add` for `f:(num, num)->num` is `(1, 2) | add`.
+    match &**body {
+        Pipe::Apply(a) if a.filled() => closure_over(&std::sync::Arc::new(Pipe::Seq(vec![(**body).clone()])), lex),
+        _ => closure_over(body, lex),
+    }
+}
+
+fn closure_over(body: &std::sync::Arc<Pipe>, lex: &Lex) -> Closure {
     let (mut names, mut params) = (Vec::new(), Vec::new());
     reads(body, &mut names, &mut params);
     let regs: HashMap<String, Value> = {
@@ -1296,7 +1318,7 @@ fn capture(body: &std::sync::Arc<Pipe>, lex: &Lex) -> Closure {
 /// The function value of the call `a` with its parameters left, written in the run `lex`:
 /// none of them given yet.
 pub(crate) fn partial_closure(a: &std::sync::Arc<Apply>, lex: &Lex) -> Closure {
-    capture(&std::sync::Arc::new(Pipe::Apply(a.clone())), lex)
+    closure_over(&std::sync::Arc::new(Pipe::Apply(a.clone())), lex)
 }
 
 /// The names `p` may read as variables, and the parameters it reads, by position; inside the
@@ -1353,6 +1375,13 @@ fn fast(b: &Builtin, args: &Args) -> Option<Fast> {
     if args.cell.joint().is_some_and(|j| !j.plain) {
         return None;
     }
+    in_place(b, args)
+}
+
+/// How the call `args` of `b` on the value a junction handed it runs in place on words, where
+/// it does.
+#[inline]
+fn in_place(b: &Builtin, args: &Args) -> Option<Fast> {
     match &b.imp {
         Impl::Operator(o) => Some(Fast::Op(*o)),
         Impl::Method(m) => match args.cell.fast() {
@@ -1386,8 +1415,8 @@ fn apply(b: &Builtin, args: &Args, last: Last, env: &Env) -> Result<Value, Error
 /// arguments evaluated first.
 #[inline]
 fn call(b: &Builtin, args: &Args, last: Last, env: &Env) -> Result<Value, Error> {
-    if let Impl::Operator(o) = &b.imp {
-        return Ok(Value::Word(o.apply(env, args, last.get())?));
+    if let Some(f) = in_place(b, args) {
+        return Ok(Value::Word(env.operate(f, args, last.get())?));
     }
     with_values(env, b, args, args.len(), None, last, |vs, last| call_on(b, args, vs, last, env))?
 }

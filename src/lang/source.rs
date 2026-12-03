@@ -465,7 +465,7 @@ impl Compiled {
         };
         let ((name, now), (_, was)) = (t.defined().unwrap(), self.program[k].defined().unwrap());
         if was != now {
-            return Err(format!("{name} is defined before as {was}; a later definition replaces it only with the same kind of value, not {now}"));
+            return Err(super::elab::replaced_kind(name, &was, &now));
         }
         self.program[k] = t.clone();
         self.program.push(Top { run: false, ..t });
@@ -498,6 +498,11 @@ impl Compiled {
         if let Some(t) = super::select::scope(defs.roles(), check)? {
             if t.has_vars() || !t.is_value() && !matches!(t, Ty::Tuple(_)) {
                 return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));
+            }
+            let (module, short) = split(name);
+            if let Some(f) = top.fn_type(short).filter(|_| module == super::names::own()) {
+                let was = super::ast::Holds::Fn(f.clone(), Default::default()).what();
+                return Err(super::elab::replaced_kind(short, &was, &t.to_string()));
             }
             super::vars::set_type(*i, t);
         }

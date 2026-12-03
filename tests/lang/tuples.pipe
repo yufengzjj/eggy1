@@ -551,3 +551,9 @@ t = (3, dbl)
 # expect stderr: a
 # expect signature f: (f step:(num, text)->a t:(num, text)) a
 # expect value: 1
+
+# ---
+# A name of a tuple bound apart takes a type only where it holds a function value.
+(h:num, k) = (1, 2)
+
+# expect error: h:num in (h:num, k) = ...: a name there takes a type where it holds a function value, as in (h:num->num, k) = ...

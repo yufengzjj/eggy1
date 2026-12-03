@@ -136,7 +136,7 @@ p = (some (inc, 2))
 # The type written in a pattern is a function type.
 (some 3) | (case (some n:num) n none 0)
 
-# expect error: n:num in (some n:num): a name there takes a type where it holds a function value, as in (some f:term->num)
+# expect error: n:num in (some n:num): a name there takes a type where it holds a function value, as in (some f:num->num)
 
 # ---
 # Where the call of else has a previous step's output, a function written alone as its default

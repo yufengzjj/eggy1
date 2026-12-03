@@ -193,8 +193,11 @@ pub(crate) struct Elab<'a> {
     /// The value variables bound so far in the text, which a name reads as its value; the
     /// check gives each its type.
     pub(crate) values: Vec<String>,
-    /// The function variables bound so far in the text (`f:term->num = size`) and their types.
+    /// The function variables bound so far in the text (`f:num->num = inc`) and their types.
     pub(crate) fns: Vec<(String, Ty)>,
+    /// How many of `fns` the top-level items before bound, which a later item replaces only
+    /// with a function value of the same type.
+    pub(crate) earlier_fns: usize,
     /// The parameters without a type written alone in a position of a tuple, whose type the
     /// tuple's takes once the parameter's other uses give it.
     pub(crate) holes: Vec<String>,
@@ -240,6 +243,11 @@ impl TopNames {
     pub(crate) fn has_value(&self, n: &str) -> bool {
         self.values.iter().any(|v| v == n)
     }
+
+    /// The type of the function variable `n` of the statements so far.
+    pub(crate) fn fn_type(&self, n: &str) -> Option<&Ty> {
+        self.fns.iter().rev().find(|(f, _)| f == n).map(|(_, t)| t)
+    }
 }
 
 impl<'a> Elab<'a> {
@@ -251,6 +259,7 @@ impl<'a> Elab<'a> {
             params: Vec::new(),
             values: Vec::new(),
             fns: Vec::new(),
+            earlier_fns: 0,
             holes: Vec::new(),
             has_previous: true,
             separate: false,
@@ -589,7 +598,10 @@ impl<'a> Elab<'a> {
                 let q = self.stage(x);
                 self.has_previous = outer;
                 let q = q?;
-                let t = written_ty(&q).unwrap_or_else(|| self.stage_ty(&q));
+                let t = match &q {
+                    Pipe::Apply(a) if a.takes_previous => some_fn(),
+                    q => written_ty(q).unwrap_or_else(|| self.stage_ty(q)),
+                };
                 (q, t)
             }
         })
@@ -710,6 +722,11 @@ impl<'a> Elab<'a> {
             return Err(format!("{n} is a {k} variable, so it cannot hold a function value"));
         }
         self.local_name(n)?;
+        if let Some((_, was)) = self.fns[..self.earlier_fns].iter().rev().find(|(f, _)| f == n)
+            && *was != ty
+        {
+            return Err(replaced_kind(n, &Holds::Fn(was.clone(), Cell::new()).what(), &Holds::Fn(ty, Cell::new()).what()));
+        }
         self.fns.push((n.to_string(), ty.clone()));
         Ok(Pipe::Bind(Slot::Local(n.to_string(), Holds::Fn(ty, Cell::new())), Arc::new(f), Cell::new()))
     }
@@ -1045,8 +1062,34 @@ impl<'a> Elab<'a> {
                 None => return self.paren_pipe(x.paren().unwrap()),
             },
         };
+        if !c.at_close()
+            && let Some(e) = self.too_many(n)
+        {
+            return Err(e);
+        }
         self.close(&c)?;
         Ok(p)
+    }
+
+    /// The error of a call of the function `n` with more arguments than it takes, by their count;
+    /// `None` where `n` is a parameter or a variable.
+    fn too_many(&self, n: &str) -> Option<String> {
+        if self.param(n).is_some() || self.fn_var(n).is_some() || self.value_var(n) {
+            return None;
+        }
+        if self.defs.contains_key(n) {
+            return Some(format!("{n} takes {}: {}", self.sig_named(n).arity(), self.shown_sig(n)));
+        }
+        get(n).map(|s| format!("{} takes {}: {s}", s.name, s.arity()))
+    }
+
+    /// The signature of the function `n` defined as errors write it, with its constraints.
+    fn shown_sig(&self, n: &str) -> std::borrow::Cow<'a, Sig> {
+        let sig = self.sig_named(n);
+        match self.defs[n].def.as_ref().map(|f| f.wheres.get()).filter(|w| !w.is_empty()) {
+            Some(wheres) => std::borrow::Cow::Owned(Sig { wheres, ..sig.clone() }),
+            None => std::borrow::Cow::Borrowed(sig),
+        }
     }
 
 
@@ -1160,7 +1203,7 @@ impl<'a> Elab<'a> {
 
     /// `n:t = f`: the variable `n` bound to the function `f` of that type.
     fn typed_bind(&mut self, n: &str, t: &str, rhs: &Syn) -> Result<Pipe, String> {
-        let ty = Ty::parse(t).ok().filter(Ty::is_function).ok_or_else(|| format!("{n}:{t} = ...: a function variable takes a function type, as in term->num or term->term"))?;
+        let ty = Ty::parse(t).ok().filter(Ty::is_function).ok_or_else(|| format!("{n}:{t} = ...: a function variable takes a function type, as in num->num or text->text"))?;
         self.no_macro_value(rhs, &format!("the function variable {n}"))?;
         let outer = std::mem::replace(&mut self.has_previous, true);
         let f = self.fn_rhs(n, &ty, rhs);
@@ -1195,7 +1238,7 @@ impl<'a> Elab<'a> {
             self.use_param(&m.clone(), ty.clone())?;
         }
         let have = match &q {
-            Pipe::Apply(a) if a.takes_previous => Some(Ty::function(&a.holes.iter().map(|p| p.ty.clone()).collect::<Vec<_>>(), a.result.clone())),
+            Pipe::Apply(a) if a.takes_previous => None,
             q => self.known_stage_ty(q),
         };
         if let Some(have) = have.filter(|have| !have.fits(ty)) {
@@ -1509,10 +1552,7 @@ impl<'a> Elab<'a> {
         let defs = self.defs;
         let d = &defs[n];
         let sig = self.sig_named(n);
-        let shown = match d.def.as_ref().map(|f| f.wheres.get()).filter(|w| !w.is_empty()) {
-            Some(wheres) => std::borrow::Cow::Owned(Sig { wheres, ..sig.clone() }),
-            None => std::borrow::Cow::Borrowed(sig),
-        };
+        let shown = self.shown_sig(n);
         if sig.gives_nothing() {
             let all: Vec<Param> = sig.params.iter().chain(&sig.last).cloned().collect();
             let mut view = def_sig(n, &all[..(c.items.len() - c.k).min(all.len())]);
@@ -1701,6 +1741,7 @@ pub(crate) fn parse_assign_on(name: &str, val: &str, defs: &Defs, top: &TopNames
         let mut p = Elab::new(&toks, defs);
         p.values = top.values.clone();
         p.fns = top.fns.clone();
+        p.earlier_fns = top.fns.len();
         p.has_previous = top.value;
         p.top = true;
         let a = p.assign(name, &rhs)?;
@@ -1728,6 +1769,7 @@ pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok]>, defs: &Defs, top: &
         let mut p = Elab::new(toks, defs);
         p.values = top.values.clone();
         p.fns = top.fns.clone();
+        p.earlier_fns = top.fns.len();
         p.has_previous = top.value;
         p.top = true;
         let tops = p.statement(&pl)?;
@@ -1742,6 +1784,11 @@ pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok]>, defs: &Defs, top: &
     let previous = (previous != Ty::Nothing).then_some(previous);
     *top = TopNames { values, types, previous, fns, value, seq: top.seq };
     Ok(tops)
+}
+
+/// The error where a top-level item defines `n`, which an earlier one defines as `was`, as `now`.
+pub(crate) fn replaced_kind(n: &str, was: &str, now: &str) -> String {
+    format!("{n} is defined before as {was}; a later definition replaces it only with the same kind of value, not {now}")
 }
 
 /// The error for the `@inline` function `n` taken as a function value by `place`.

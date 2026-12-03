@@ -55,7 +55,7 @@
 # ---
 (def (f) (f 1))
 
-# expect error: expected ), found 1
+# expect error: f takes 0 arguments: (f) a
 
 # ---
 (import "mba")

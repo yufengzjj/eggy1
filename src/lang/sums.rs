@@ -590,7 +590,7 @@ impl<'a> super::elab::Elab<'a> {
         };
         let ty = match Ty::parse(t) {
             Ok(ty) if ty.is_function() => ty,
-            _ => return Err(format!("{n}:{t} in {pat}: a name there takes a type where it holds a function value, as in (some f:term->num)")),
+            _ => return Err(format!("{n}:{t} in {pat}: a name there takes a type where it holds a function value, as in (some f:num->num)")),
         };
         if let Some(k) = self.local_kind(n).filter(|k| *k != "function") {
             return Err(format!("{n} is a {k} variable, so it cannot hold a function value"));

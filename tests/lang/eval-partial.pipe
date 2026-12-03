@@ -193,3 +193,68 @@ inc | (mix 1 (2, 3))
 x = ("x" | (times 2))
 
 # expect error: x = ("x" | (times 2)): ("x" | (times 2)) gives (num->num)->num->num: a variable holds a value of one type, which its definition decides
+
+# ---
+# A function written alone as an argument of a parameter called with arguments is a step, a
+# function of one parameter, whatever the body of the def starts with.
+(import "imports/flow.pipe")
+(def (inc n:num) n + 1)
+(def (add k:num n:num) n + k)
+(def (twice g:[num]) (list.concat g g))
+(def (k h) (h 3 inc))
+(def (k2 h) (h 3 twice))
+(def (k3 h) (h 3 add))
+
+# expect signature k: (k h:num->(num->num)->a) a
+# expect signature k2: (k2 h:num->([num]->[num])->a) a
+# expect signature k3: (k3 h:num->((num, num)->num)->a) a
+# expect warning: (def (k h) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (k2 h) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (k3 h) ...) is never used: it runs only where a later item calls it
+
+# ---
+(import "imports/flow.pipe")
+(def (add k:num n:num) n + k)
+(def (k h) (h 3 add))
+(k add)
+
+# expect error: k takes h:num->((num, num)->num)->a; add is num->num->num
+
+# ---
+(import "imports/flow.pipe")
+(def (add k:num n:num) n + k)
+(def (k h) (h 3 add))
+5 | (k add)
+
+# expect error: k takes h:num->((num, num)->num)->a; add is num->num->num
+
+# ---
+(import "imports/flow.pipe")
+(def (add k:num n:num) n + k)
+(def (twice g:[num]) (list.concat g g))
+(def (k h) (h 3 twice))
+(k add)
+
+# expect error: k takes h:num->([num]->[num])->a; add is num->num->num
+
+# ---
+(import "imports/flow.pipe")
+(def (inc n:num) n + 1)
+(def (k h) (h 3 inc))
+(def (t3 n:num p:num->num) (p n))
+(k t3)
+
+# expect value: 4
+
+# ---
+# A function that takes two parameters left, given where a function takes their tuple, is
+# called with the tuple as a step is: (f (1, 2)) is (1, 2) | f.
+(import "imports/flow.pipe")
+(def (add k:num n:num) n + k)
+(def (ap f:(num, num)->num) (f (1, 2)))
+(def (k h) (h 3 add))
+(def (t3 n:num p:(num, num)->num) (p (n, n)))
+f:(num, num)->num = add
+(print (ap add) (k t3) (f (1, 2)) ((3, 4) | f))
+
+# expect stderr: 3 6 3 7

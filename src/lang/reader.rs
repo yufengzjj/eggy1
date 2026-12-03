@@ -716,7 +716,7 @@ impl<'t> Reader<'t> {
                             continue;
                         }
                         match Ty::parse(&t) {
-                            Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes numbers, terms, lists, texts, tuples and functions, and gives one of those or term?")),
+                            Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes numbers, texts, lists, tuples and functions, and gives one of those")),
                             Ok(ty) => Some(ty),
                             Err(e) if t.contains('(') || !e.starts_with("unknown type") => return Err(format!("type {t} of parameter {n}: {e}")),
                             Err(_) => return Err(format!("unknown type {t} of parameter {n}; known: {}", super::types::known_types())),
