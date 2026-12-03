@@ -1,0 +1,89 @@
+# Warnings about assignments in pipelines and new local variables named near a global.
+(import "toy")
+(def (toy.steps g) g | rewrite | limit = 4)
+
+# expect warning: steps: variable limit is bound and never read
+
+# ---
+(import "toy")
+(def (toy.steps g) g | all_of | use_upper = 0)
+
+# expect warning: steps: variable use_upper is bound and never read
+
+# ---
+(import "toy")
+(def (toy.steps g) g | limit = 4 | limit = 8 | rewrite)
+
+# expect warning: steps: limit is assigned again before anything reads it
+
+# ---
+(import "toy")
+(def (toy.steps g) g | use_upper = 0 | use_upper = 1 | rewrite)
+
+# expect warning: steps: use_upper is assigned again before anything reads it
+
+# ---
+(import "toy")
+(def (toy.steps g) g | limit = 4 | rewrite | limit = 8 | rewrite)
+
+# ---
+(import "toy")
+(def (toy.steps g) g | limit = 4 | limit = limit * 2 | rewrite)
+
+# ---
+(import "toy")
+(def (toy.steps g) g | limit = 4 | (limit = 8 | rewrite) | rewrite)
+
+# ---
+(import "toy")
+(def (toy.steps g) g | use_upper = 0 | rewrite)
+
+# ---
+(import "toy")
+(def (toy.steps g) g | kep = 3 | rewrite)
+
+# expect warning: steps: variable kep is bound and never read
+# expect warning: steps: variable kep is a new local variable; did you mean keep?
+
+# ---
+(import "toy")
+(def (toy.steps g) g | (budgt = all_of) | rewrite | budgt)
+
+# expect warning: steps: budgt does not read the previous step's output, which is dropped
+# expect warning: steps: variable budgt is a new local variable; did you mean budget?
+
+# ---
+(import "toy")
+(def (toy.steps g) g | (r = all_of) | r)
+
+# ---
+(import "toy")
+(def (toy.steps g) g | (tt = all_of) | tt)
+
+# ---
+(import "toy")
+(def (toy.steps g) g | (lef = all_of) | lef)
+
+# ---
+(import "toy")
+(def (toy.steps g) g | (before = all_of) | before)
+
+# ---
+# An unused parameter is a warning, annotated or not, also without a body.
+(import "imports/flow.tn")
+(def (f p q:num) p + 1)
+(def (g x:sym))
+1 | (f 2) | (g (sym "x"))
+
+# expect warning: def (f p q): parameter q is never used in the body
+# expect warning: def (g x): parameter x is never used in the body
+# expect value: 3
+
+# ---
+# An assignment that ends its sequence binds a variable nothing reads.
+(import "toy")
+(def (toy.steps g) g | rewrite | t = all_of)
+(sym "x") | (union id) | steps
+
+# expect warning: steps: variable t is bound and never read
+# expect value: [X]

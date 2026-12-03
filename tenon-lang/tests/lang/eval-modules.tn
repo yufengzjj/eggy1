@@ -1,0 +1,65 @@
+# A file is a module named by its file name; its imports open it.
+(import "imports/modf.tn")
+(sym "y") | f | (index 0) | show
+(print modf.count count)
+
+# expect stderr: modf g
+# expect stderr: 1 1
+# expect value: y
+
+# ---
+# A definition of a name of another module, written in full, takes its place: every call runs
+# the latest, also those in that module (late binding).
+(import "imports/flow.tn")
+(import "imports/modf.tn")
+(def (modf.g g2) g2 | (print "the program's g") | id)
+(sym "y") | modf.f | (index 0) | show
+
+# expect stderr: the program's g
+# expect value: y
+
+# ---
+# The same with a variable: modf.f reads modf.count, which the program defines again.
+(import "imports/flow.tn")
+(import "imports/modf.tn")
+modf.count = 5
+(print modf.count)
+
+# expect stderr: 5
+
+# ---
+# Imported @qualified, a module's names are written in full; an unqualified one says so.
+(import "imports/flow.tn")
+(import @qualified "imports/modf.tn")
+(sym "y") | modf.f | (index 0) | show
+
+# expect stderr: modf g
+# expect value: y
+
+# ---
+(import @qualified "imports/modf.tn")
+(sym "y") | f
+
+# expect error: unknown name f; f is not opened: write modf.f
+
+# ---
+# A file whose name is not a name cannot be a module.
+(import "imports/bad-name.tn")
+
+# expect error: the module name of "bad-name.tn" is bad-name, not a name: rename the file
+
+# ---
+# Two files may not give one module name.
+(import "imports/modf.tn")
+(import "imports/sub/modf.tn")
+
+# expect error: module modf is read from imports/modf.tn and from imports/sub/modf.tn
+
+# ---
+# The program's own module is program; a program defines its names there.
+(import "imports/flow.tn")
+(def (h t) t | (print "h") | id)
+(sym "x") | program.h | (index 0) | show
+
+# expect stderr: h
+# expect value: x

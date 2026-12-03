@@ -1,35 +1,12 @@
-use super::{elems, value, written_list};
+use super::{elems, value};
 use crate::cand::Cand;
 use tenon_lang::RepRef;
-use crate::passes::{DEFAULT, Passes, after, mba_var, with_vars};
+use crate::passes::{Passes, after, mba_var};
 
 #[test]
 fn print_and_assert_read_back() {
     let p = Passes::parse("prepass=all_of | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")").unwrap();
-    assert_eq!(p.def_body("mba.prepass_steps").unwrap().text(), "all_of | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")");
     assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "strings are written back as read");
-    assert_eq!(written_list("n = (on_main 0 size) | (print n rewrite)").unwrap(), "n = (on_main 0 size) | (print n rewrite)");
-}
-
-#[test]
-fn time_limit_ends_with_its_sequence() {
-    let v = value("inner = (time_limit = 0 | x = (time_limit = inf | past) | (past, x, past))\n(inner, past)");
-    assert_eq!(v.unwrap().as_deref(), Some("((1, 0, 1), 0)"), "the innermost binding is in force, and ends with its sequence");
-}
-
-#[test]
-fn switches_reach_the_runs_started_inside() {
-    let is_off = |name: &str| mba_var(&format!("use_{name}")) == 0;
-    let v = value("inner = (use_tfunc = 0 | (use_tfunc, use_relate))\n(inner, use_tfunc)");
-    assert_eq!(v.unwrap().as_deref(), Some("((0, 1), 1)"), "an assignment binds for the steps after it, to the end of its sequence");
-    after(&DEFAULT, || {
-        with_vars(&[("use_relate", 0)], || {
-            assert!(is_off("relate"));
-            assert!(after(&DEFAULT, || !is_off("relate") && !is_off("tfunc")), "a program started here defines them as mba.tn does");
-            assert!(is_off("relate"));
-        });
-        assert!(!is_off("relate"));
-    });
 }
 
 /// The origins of the terms `(parse "u32" "x - y") | P` gives, `P` a pipeline on a list.
@@ -82,6 +59,7 @@ fn restarts_less_one_counts_the_later_rounds() {
 
 #[test]
 fn steps_past_the_limit_are_counted() {
+    crate::install();
     let skipped = |s: &str| tenon_lang::run(&format!("(import \"mba\")\n{s}"), &tenon_lang::Options::default()).map(|_| crate::builtin_passes::skips()).unwrap();
     assert_eq!(skipped("(parse num_type \"x\") | rewrite | (time_limit = 0 | all_of)"), 0, "a step past the limit that is no mba built-in runs");
     assert_eq!(skipped("(parse num_type \"x\") | time_limit = 0 | rewrite | rewrite"), 2, "each step skipped past the limit counts");
@@ -98,7 +76,6 @@ fn a_name_parameter_names_the_origin() {
 #[test]
 fn locals_and_function_values_read_back() {
     let p = Passes::parse("prepass=n = (on_main 0 size) * 2 | f:term->num = (size <= n) | (repeat n (filter f))").unwrap();
-    assert_eq!(p.def_body("mba.prepass_steps").unwrap().text(), "n = (on_main 0 size) * 2 | f:term->num = size <= n | (repeat n (filter f))");
     assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
     let spec = "(def (pick pred t) t | (if ((pred t) > 5) rewrite id)) (def (under k t) (size t) <= k) (def (each f:term->term g:[term]) g | f) (def (keep_if pred g:[term]) g | (filter pred)) prepass=f:term->num = (size <= 5) | g:term->term = (rewrite_top rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (on_main 0 size))";
     let p = Passes::parse(spec).unwrap();

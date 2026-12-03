@@ -1,46 +1,10 @@
-//! Tests of the language with mba: what programs read, print and do, through the public
-//! interface of `tenon_lang`.
+//! Tests of mba's library through the public interface of `tenon_lang`: its declarations, its
+//! variables, the command line's program and the passes' behaviour in programs.
 
 mod builtins;
-mod defs;
 mod elab;
 mod eval;
 mod passes;
-mod run;
-mod tuples;
-
-use crate::passes::Passes;
-
-/// The program of `(def (probe probe_in:IN) probe_in | s)` after `(import "mba")`.
-fn probe_on(input: &str, s: &str) -> Result<Passes, String> {
-    Passes::parse(&format!("(def (probe probe_in:{input}) probe_in |\n{s}\n)"))
-}
-
-/// The pipeline `s` on `input`, read with the names `mba.tn` defines and written back; the
-/// text read again gives the same program.
-fn written_on(input: &str, s: &str) -> Result<String, String> {
-    let p = probe_on(input, s)?;
-    let text = p.def_body("program.probe").expect("the def probe").text();
-    let again = probe_on(input, &text).unwrap_or_else(|e| panic!("{s} written {text}: {e}"));
-    assert_eq!(again.def_body("program.probe").unwrap().text(), text, "{s}");
-    assert!(again == p || text != s, "{s}: written as read, it reads back to the same program");
-    Ok(text)
-}
-
-/// `written_on` a term.
-fn written(s: &str) -> Result<String, String> {
-    written_on("term", s)
-}
-
-/// `written_on` a list of terms.
-fn written_list(s: &str) -> Result<String, String> {
-    written_on("[term]", s)
-}
-
-/// Asserts that `a` and `b`, pipelines on a term, are read alike: written back the same.
-fn same(a: &str, b: &str) {
-    assert_eq!(written(a).unwrap_or_else(|e| panic!("{a}: {e}")), written(b).unwrap_or_else(|e| panic!("{b}: {e}")), "{a}");
-}
 
 /// The value of the program `source` after `(import "mba")`, as its `show` writes it.
 fn value(source: &str) -> Result<Option<String>, String> {

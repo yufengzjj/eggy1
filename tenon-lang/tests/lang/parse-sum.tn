@@ -1,0 +1,319 @@
+# Sum types written in parameter types, with ?, functions and nested sums; written back in its signature.
+(def (f x:<b: num | a> y:<c | d: <e | f2: text>>? z:<p: [num]>->num) 1)
+
+# expect signature f: (f x:<a | b: num> y:<c | d: <e | f2: text>>? z:<p: [num]>->num) num
+# expect warning: (def (f x y z) ...) is never used: it runs only where a later item calls it
+# expect warning: def (f x y z): parameter x is never used in the body
+# expect warning: def (f x y z): parameter y is never used in the body
+# expect warning: def (f x y z): parameter z is never used in the body
+
+# ---
+# A sum has one tag or more.
+(def (f x:<>) 1)
+
+# expect error: a sum has one or more tags: <>
+
+# ---
+# A tag appears once in a sum.
+(def (f x:<a | a>) 1)
+
+# expect error: type <a | a> of parameter x: tag a appears twice in <a | a>
+
+# ---
+# > and = written together read as >=.
+x:(opt num)->num = (case (some v) v none 0)
+y:<a | b>= 3
+
+# expect error: write a space between > and =
+
+# ---
+# An alias names a sum.
+(type pair (num, num))
+
+# expect error: a type alias names a sum <...>; (num, num) is no sum
+
+# ---
+# The parameters of an alias are distinct letters.
+(type (t ab) <a: ab>)
+
+# expect error: t: the parameters of a type are distinct letters, as in (t a), not ab
+
+# ---
+(type (t a a) <x: a>)
+
+# expect error: t: the parameters of a type are distinct letters, as in (t a), not a
+
+# ---
+# A letter in the body is a parameter.
+(type (t a) <x: b>)
+
+# expect error: unknown type b in (type (t a) <x: b>)
+
+# ---
+# A type of no name.
+(type t <x: bogus>)
+
+# expect error: unknown type bogus in (type t <x: bogus>); known: num text sym tally, [X], X?, (A, B) and A->B
+
+# ---
+# Alias parameters by count.
+(def (f x:(opt num text)) 1)
+
+# expect error: type (opt num text) of parameter x: opt has 1 type parameter, as in (opt a); found (opt num text)
+
+# ---
+(def (f x:opt) 1)
+
+# expect error: type opt of parameter x: opt has 1 type parameter, as in (opt a); found opt
+
+# ---
+(type result <ok | err>)
+(def (f x:(result num)) 1)
+
+# expect error: type (result num) of parameter x: result has no type parameters; found (result num)
+
+# ---
+# Recursion through no sum.
+(type t t)
+
+# expect error: t refers to itself outside a sum: (type t t)
+
+# ---
+# Recursion with other parameters than the alias's own.
+(type (tree a) <leaf | node: (tree (a, a))>)
+
+# expect error: tree refers to itself as (tree (a, a)); a recursive type refers to itself with its parameters as written: (tree a)
+
+# ---
+# A recursive type with no finite value.
+(type s <a: s>)
+
+# expect error: s has no finite value: some tag must carry no s
+
+# ---
+(type (s a) <x: (a, (s a)) | y: ((s a), num)>)
+
+# expect error: s has no finite value: some tag must carry no s
+
+# ---
+# An alias refers only to aliases read before it.
+(type t <x: u>)
+(type u <y>)
+
+# expect error: unknown type u in (type t <x: u>)
+
+# ---
+# An alias is defined once in a module; it is not a foreign type or a word of the language.
+(type (maybe a) <nothing | just: a>)
+(type maybe <z>)
+
+# expect error: type maybe is defined twice in module program
+
+# ---
+(type sym <z>)
+
+# expect error: type sym is a foreign type
+
+# ---
+(type num <z>)
+
+# expect error: type num is a foreign type
+
+# ---
+# A tag is a name of its module: one module has it once.
+(type (maybe a) <nothing | just: a>)
+(type other <just: num>)
+
+# expect error: just is defined in module program as a tag of other and as a tag of maybe
+
+# ---
+(def (just x) x)
+(type (maybe a) <nothing | just: a>)
+
+# expect error: just is defined in module program as a tag of maybe and as a def
+
+# ---
+(type (maybe a) <nothing | just: a>)
+(def (just x) x)
+
+# expect error: def (just x): just is defined in module program as a tag of maybe and as a def
+
+# ---
+# A tag does not carry a function yet.
+(type handler <on: num->num | off>)
+
+# expect error: tag on carries a function, which a tag does not carry yet: (type handler <on: num->num | off>)
+
+# ---
+# A tag written wrong.
+(somee 3)
+
+# expect error: unknown name somee; did you mean some?
+
+# ---
+# A tag in two modules seen here is ambiguous.
+(import "imports/opt2.tn")
+(type (maybe a) <nothing | just: a>)
+(just 3)
+
+# expect error: just is ambiguous: program.just and opt2.just are both visible; write one of them
+
+# ---
+# case: the patterns.
+(some 3) | (case (some (some v)) 1 none 0)
+
+# expect error: expected a branch of case: TAG, (TAG NAME) or _; found (some (some v))
+
+# ---
+(some 3) | (case size 1 none 0)
+
+# expect error: size is no tag: expected a branch of case: TAG, (TAG NAME) or _
+
+# ---
+(some 3) | (case somee 1 none 0)
+
+# expect error: unknown name somee; did you mean some?
+
+# ---
+(some 3) | (case (none v) 1 (some v) v)
+
+# expect error: none carries no value: write none, not (none v)
+
+# ---
+(type result <ok: num | err: text>)
+(some 3) | (case (some v) v (ok n) n)
+
+# expect error: case takes a?; ok is not one of its tags: none some
+
+# ---
+(some 3) | (case (some v) v (some w) w none 0)
+
+# expect error: case has two branches for some
+
+# ---
+# Every tag has a branch, or _ takes the rest; _ comes last.
+(some 3) | (case (some v) v)
+
+# expect error: case on a? has no branch for none: write none BODY, or _ BODY
+
+# ---
+(some 3) | (case _ 0 (some v) v)
+
+# expect error: the branch _ of case comes last
+
+# ---
+(some 3) | (case _ 0)
+
+# expect error: case needs a branch for a tag, which tells the type it takes apart
+
+# ---
+(some 3) | (case)
+
+# expect error: case needs a branch for a tag, which tells the type it takes apart
+
+# ---
+# _ that takes no tag warns.
+(import "imports/flow.tn")
+(def (f x) x | (case (some v) v none 0 _ 1))
+(f (some 2))
+
+# expect warning: f: the branch _ of case covers no tag: (case (some v) v none 0 _ 1)
+# expect value: 2
+
+# ---
+# A name a branch binds is its own: another branch may bind it to another type, and it is
+# not read after the case.
+(import "imports/flow.tn")
+(type result <ok: num | err: text>)
+(def (f r) r | (case (ok v) v (err v) (v == "e")))
+(print (f (ok 2)) (f (err "e")))
+
+# expect stderr: 2 1
+
+# ---
+(def (f x) x | (case (some v) v none 0) | v)
+
+# expect error: unknown name v
+
+# ---
+# A name a branch binds is unused: a warning, as for any variable.
+(import "imports/flow.tn")
+(def (f x) x | (case (some v) 1 none 0))
+(f none)
+
+# expect warning: f: variable v is bound and never read
+# expect value: 0
+
+# ---
+# A branch binds no name of a function, variable or tag.
+(some 3) | (case (some size) 1 none 0)
+
+# expect error: size is a function and cannot be assigned: (size s:sym) num
+
+# ---
+# Types print in messages by the alias, short where it is seen.
+(type (maybe a) <nothing | just: a>)
+(def (f x:(maybe num)) x)
+(f 3)
+
+# expect error: f takes x:(maybe num); here it gets a num: (f x:(maybe num)) (maybe num)
+
+# ---
+# case and type are words of the language; _ names no tag.
+(def (case x) x)
+
+# expect error: def (case x): the name of a function or form
+
+# ---
+type = 3
+
+# expect error: type = 3: type names a function or a definition, not a variable
+
+# ---
+(type t <_ | a>)
+
+# expect error: _ is no tag, it is the branch of case for the tags not written: <_ | a>
+
+# ---
+# One alias of all modules read has @postfix, which X? writes: opt of the module opt.
+(type @postfix (maybe a) <nothing | just: a>)
+
+# expect error: @postfix is declared on opt and on maybe: one type has it
+
+# ---
+(type @postfix @postfix (maybe a) <nothing | just: a>)
+
+# expect error: a type has @postfix once
+
+# ---
+# A pattern names a tag: a @convert some of the program does not hide the tag some.
+(def @convert (some x) (opt.some x))
+(list.index 0 (list.one 5)) | (case (some v) v none 0)
+
+# expect error: the program writes its value (case (some v) v none 0): num?->num has no show: function values have no impls
+
+# ---
+# @default names a function of a default and a value of the alias.
+(type @default nope (maybe a) <nothing | just: a>)
+
+# expect error: maybe: @default nope names no function; @default names a function (nope D X) of a default and a value of maybe, giving what X holds, else D
+
+# ---
+(def (pick d:num x:num) d)
+(type @default pick (maybe a) <nothing | just: a>)
+
+# expect error: maybe: @default pick is (pick d:num x:num) num; @default names a function (pick D X) of a default and a value of maybe, giving what X holds, else D
+
+# ---
+(def @inline (pick d) d)
+(type @default pick (maybe a) <nothing | just: a>)
+
+# expect error: maybe: @default pick is (def @inline (pick d)); @default names a function (pick D X) of a default and a value of maybe, giving what X holds, else D
+
+# ---
+(type @default pick (maybe a) <nothing | just: a>)
+(def (pick d x) (case (just v) v nothing d x))
+(def (f n:num) n)
+(f (just 3))
+
+# expect error: (just 3) gives (maybe num), where a num is needed: write (pick D (just 3))

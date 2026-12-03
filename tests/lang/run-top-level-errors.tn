@@ -1,60 +1,6 @@
-# Top-level programs: a function alone with no list to work on is its function value, which
-# cannot be the program's value; the others are errors (no previous step's output, unbound list variables, wrong kinds).
-(import "mba")
-lowbits
-
-# expect error: the program writes its value lowbits: lowbits_lims->term->term has no show: function values have no impls
-
-# ---
-(import "mba")
-simplify
-
-# expect error: the program writes its value simplify: [term]->[term] has no show: function values have no impls
-
-# ---
-(import "mba")
-t = (parse num_type "x")
-simplify
-
-# expect error: the program writes its value simplify: [term]->[term] has no show: function values have no impls
-
-# ---
-(import "mba")
-t = ((lowbits lowbits_lims) | unshift)
-
-# expect error: t = ((lowbits lowbits_lims) | unshift): lowbits gives term->term here, where unshift takes t:term (the program starts with no previous output)
-
-# ---
-show
-
-# expect error: show needs show for a type nothing tells: write the type of a parameter, as in x:TYPE
-
-# ---
-(import "mba")
-(parse num_type "x") | show
-
-# expect value: x
-
-# ---
-(size (index 0 t))
-
-# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
-
-# ---
+# mba's parse fails on a numeric type it does not know: the run's error.
 (import "mba")
 mba.num_type = "u7"
 (parse num_type "x")
 
 # expect error: parse: no numeric type u7; the types are i64 u64 i32 u32 i16 u16 i8 u8
-
-# ---
-(import "mba")
-(parse num_type "x") | main | show | rewrite
-
-# expect error: the program writes its value rewrite: [term]->[term] has no show: function values have no impls
-
-# ---
-(import "mba")
-(parse num_type "x") | (repeat 2 show)
-
-# expect error: repeat takes p:[term]->[term]; show gives text

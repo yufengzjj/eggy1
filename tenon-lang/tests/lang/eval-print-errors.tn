@@ -1,0 +1,56 @@
+# A failing assert ends the run with its message, also past the time limit; malformed print and assert calls.
+(import "toy")
+x3 = (sym "x + 253")
+x3 | main | (assert ((else 0 size) > 3) "not \"big\" \\ (#)") | rewrite
+
+# expect error: (else 0 size) > 3 gives sym->num, not a num
+
+# ---
+(import "toy")
+x3 = (sym "x + 253")
+x3 | main | time_limit = 0 | (assert 0 "past the limit too")
+
+# expect error: past the limit too
+
+# ---
+(import "toy")
+(sym "x") | main | (assert 1)
+
+# expect error: the program writes its value (assert 1): a function without a result has no show: function values have no impls
+
+# ---
+(import "toy")
+(sym "x") | main | (assert 1 x)
+
+# expect error: the program reads variable x where it may be unbound: bind it (x = ...) before the read, not in an argument of a call
+
+# ---
+(import "toy")
+(sym "x") | main | (print)
+
+# expect stderr: x
+# expect value: x
+
+# ---
+(import "toy")
+(sym "x") | main | (print "a)
+
+# expect error: unclosed string: "a)
+
+# ---
+(import "toy")
+(sym "x") | main | (print "a\n")
+
+# expect error: unknown escape \n in a string: only \" and \\ are read
+
+# ---
+# A name print is given is read like any other: one that names nothing is unknown.
+(print zzz)
+
+# expect error: unknown name zzz in an expression
+
+# ---
+(import "toy")
+(sym "x") | (print "size" size keeep)
+
+# expect error: unknown name keeep in an expression; did you mean keep?

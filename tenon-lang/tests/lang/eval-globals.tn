@@ -1,0 +1,116 @@
+# A global variable holds a value of any type, the type of its definition; a function reads the binding of its caller.
+(import "toy")
+t = ((sym "x + 0") | (union id))
+(def (first_of) t | main)
+(print "a list:" t (first_of))
+s = "y"
+(print "a text:" s (s | sym))
+(sym "x") | (union id (sym "y")) | t = all_of | (print "bound in the sequence:" (first_of))
+(print "after it:" t)
+
+# expect stderr: a list: [x + 0] x + 0
+# expect stderr: a text: y y
+# expect stderr: bound in the sequence: x
+# expect stderr: after it: [x, y]
+# expect value: [x, y]
+
+# ---
+# A binding gives the type of the definition.
+(import "imports/flow.tn")
+t = (sym "x")
+(sym "y") | (index 0) | t = id
+
+# expect error: t holds sym, so it cannot be bound to sym?: id gives sym?; write (else D id)
+
+# ---
+# A later definition replaces the earlier in place, with the same type.
+t = (sym "x")
+t = 3
+
+# expect error: t = 3: t holds sym, so it cannot be bound to num: 3 gives num
+
+# ---
+# The definition decides the type.
+e = ((sym "x") | empty)
+
+# expect error: e = ((sym "x") | empty): ((sym "x") | empty) gives [a]: a variable holds a value of one type, which its definition decides
+
+# ---
+# A number function at the end of the right side maps over a list: the global holds [num].
+(import "imports/flow.tn")
+xs = ((sym "x") | (union id (sym "y")) | size)
+xs
+
+# expect value: [1, 1]
+
+# ---
+# A text function maps the same way.
+(import "imports/flow.tn")
+ts = ((sym "x") | (union id (sym "y")) | show)
+ts
+
+# expect error: ts = ((sym "x") | (union id (sym "y")) | show): show gets [sym] by @junction apply and @junction map alike: write the type it takes
+
+# ---
+# A number function on none gives none: the global holds num?.
+n = ((sym "x") | (filter 0) | (index 0) | size)
+n
+
+# expect error: n = ((sym "x") | (filter 0) | (index 0) | size): ((sym "x") | (filter 0) | (index 0) | size) gives sym->num: a variable holds a value of one type, which its definition decides
+
+# ---
+# A local of the same right side.
+(import "imports/flow.tn")
+(sym "x") | (union id (sym "y")) | xs = (size) | xs
+
+# expect value: [1, 1]
+
+# ---
+# A global bound again in a def body.
+(import "imports/flow.tn")
+xs = ((sym "x") | size | (filter 0))
+(def (f) xs = ((sym "x") | (union id (sym "y")) | size) | xs)
+f
+
+# expect value: [1, 1]
+
+# ---
+# A global that holds a number takes no list.
+(import "imports/flow.tn")
+k = 3
+k = ((sym "x") | (union id (sym "y")) | size)
+
+# expect error: k = ((sym "x") | (union id (sym "y")) | size): k holds num, so it cannot be bound to [num]: ((sym "x") | (union id (sym "y")) | size) gives [num]
+
+# ---
+# A redefined global of the library that holds a number takes no list.
+(import "toy")
+toy.limit = ((sym "x") | (union id (sym "y")) | size)
+
+# expect error: toy.limit = ((sym "x") | (union id (sym "y")) | size): limit holds num, so it cannot be bound to [num]: ((sym "x") | (union id (sym "y")) | size) gives [num]
+
+# ---
+# Bound in a pipeline, the same.
+(import "toy")
+(def (toy.steps g) g | limit = ((sym "x") | (union id (sym "y")) | size) | g)
+
+# expect error: def (toy.steps g): limit holds num, so it cannot be bound to [num]: ((sym "x") | (union id (sym "y")) | size) gives [num]
+
+# ---
+# A def body that assigns a name the source defines later as a global variable binds that global,
+# whatever else the body uses.
+(def (r) k)
+(def (f n:num) k = n | (r))
+(def (f2 n:num) k = n + 1 | k)
+k = 5
+(print (f 3) (f2 3) k)
+
+# expect stderr: 3 4 5
+
+# ---
+(import "imports/flow.tn")
+(def (f n:num) k = n | k + 1)
+(f 1)
+k = 5
+
+# expect error: this item uses the item at line 2, which uses it: only functions (def without @inline) may use each other

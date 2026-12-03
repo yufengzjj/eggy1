@@ -1,0 +1,144 @@
+# < is the method of ord: numbers in their order, inf last; texts byte by byte, a text before
+# the longer ones that start with it. > <= >= are the @inline defs of num written by <, which
+# evaluate their operands in the order written.
+(print (1 < 2) (2 < 1) (3 > 2) (2 <= 2) (3 >= 4) (5 < inf) (inf > inf))
+(print ("a" < "b") ("b" < "a") ("ab" < "b") ("a" < "ab") ("ab" > "a") ("Z" < "a") ("x" <= "x"))
+(print (1 + 2 * 3) (10 - 20) (7 / 2) (5 / 0) (inf - 1) (2 != 3))
+
+# expect stderr: 1 0 1 1 0 1 0
+# expect stderr: 1 0 1 1 1 1 1
+# expect stderr: 7 0 3 inf inf 1
+
+# ---
+# A tuple has ord where each position's type has it: by its first position, then by the next
+# where those are equal.
+(print ((1, "b") < (2, "a")) ((1, "b") < (1, "a")) ((1, "a") < (1, "b")) ((1, "a") < (1, "a")) ((2, (1, 2)) > (2, (1, 1))))
+
+# expect stderr: 1 0 1 0 1
+
+# ---
+# @derive ord orders the values of a sum by the name of the tag, then by what the tag carries.
+(type @derive ord @derive show (shape a) <dot | box: a | circle: (a, a)>)
+(print ((box 1) < (box 2)) ((box 2) < (box 1)) ((box 9) < (circle (1, 1))) (dot > (circle (5, 5))) ((circle (1, 2)) < (circle (1, 3))) (dot < (box 1)))
+
+# expect stderr: 1 0 1 1 1 0
+
+# ---
+# A sum of a program implements arith, so + - * / work on it, and ord, so > <= >= work too:
+# they are calls of the language's @inline defs, which call its <.
+(import "imports/flow.tn")
+(type @derive show money <cents: num>)
+(impl (arith money)
+  (def (+ x y) x | (case (cents a) (y | (case (cents b) (cents (a + b))))))
+  (def (- x y) x | (case (cents a) (y | (case (cents b) (cents (a - b))))))
+  (def (* x y) x | (case (cents a) (y | (case (cents b) (cents (a * b))))))
+  (def (/ x y) x | (case (cents a) (y | (case (cents b) (cents (a / b)))))))
+(impl (ord money) (def (< x y) x | (case (cents a) (y | (case (cents b) a < b)))))
+(print ((cents 3) + (cents 4)) ((cents 3) * (cents 4) - (cents 2)) ((cents 9) / (cents 2)))
+(print ((cents 3) > (cents 2)) ((cents 3) <= (cents 2)) ((cents 3) >= (cents 3)))
+
+# expect stderr: (cents 7) (cents 10) (cents 4)
+# expect stderr: 1 0 1
+
+# ---
+# Untyped parameters used only by comparisons or arithmetic are of a type the check leaves open,
+# with the constraint each needs; a literal fixes it.
+(def (lt m n) m < n)
+(def (add m n) m + n)
+(def (gt m n) m > n)
+(def (inc n) n + 1)
+(def (low m n) (m + n) < 10)
+(print (lt 1 2) (lt "b" "a") (add 2 3) (gt "b" "a") (inc 4) (low 2 3))
+
+# expect stderr: 1 0 5 1 5 1
+# expect signature lt: (lt m:a n:a) num where a: ord
+# expect signature add: (add m:a n:a) a where a: arith
+# expect signature gt: (gt m:a n:a) num where a: ord
+# expect signature inc: (inc n:num) num
+# expect signature low: (low m:num n:num) num
+
+# ---
+# A type without ord has no <, nor > written by it.
+(import "toy")
+x = (sym "x")
+(print (x < x))
+
+# expect error: x < x: sym has no ord: write (impl (ord sym) ...)
+
+# ---
+(import "toy")
+x = (sym "x")
+(print (x > x))
+
+# expect error: x > x: sym has no ord: write (impl (ord sym) ...)
+
+# ---
+# Texts have no arithmetic.
+("a" + "b")
+
+# expect error: "a" + "b": text has no arith: write (impl (arith text) ...)
+
+# ---
+# An X? where an X is needed, and a list where an element is, are written out.
+(import "toy")
+x = (sym "x + y")
+x | (if ((size main) < 3) id id)
+
+# expect error: main gives a?, where an a is needed: write (else D main)
+
+# ---
+(import "toy")
+x = (sym "x + y")
+(print ((size (main x)) > (size (main x))))
+
+# expect error: (main x) gives sym?, where a sym is needed: write (else D (main x))
+
+# ---
+(import "toy")
+x = (sym "x + y")
+x | (union id id) | (if (size < 3) id id)
+
+# expect value: [x + y, x + y]
+
+# ---
+# Operands of two types.
+(1 < "a")
+
+# expect error: 1 < "a" has operands of two types: num and text
+
+# ---
+(1 > "a")
+
+# expect error: 1 > "a" has operands of two types: num and text
+
+# ---
+# && and || evaluate a later operand only while the result is open: the operands after the
+# first are functions of the value of the step the call is in.
+(import "toy")
+x = (sym "x + y")
+(print (0 && ((print "b") | 1)) (1 || ((print "c") | 1)) (1 && ((print "d") | 0)))
+x | (if (1 && size > 2) (print "big") id) | size
+
+# expect stderr: d
+# expect stderr: 0 1 0
+# expect stderr: big
+# expect value: 5
+
+# ---
+# toy's time_limit is a time in ms of clock, inf for none; past it toy's built-ins give their
+# input. A program's definition of it replaces the one of toy.tn where that one stands,
+# before the program's steps.
+(import "toy")
+(print time_limit)
+toy.time_limit = 0
+(sym "x + 0") | rewrite | main | show
+
+# expect stderr: 0
+# expect value: x + 0
+
+# ---
+# A program names no function by an operator.
+(def (> x y) y < x)
+0
+
+# expect error: def (> x y): > is an operator; only the sources the language and the host register define one

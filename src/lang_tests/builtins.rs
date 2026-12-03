@@ -1,4 +1,4 @@
-use tenon_lang::{Builtin, Library, native};
+use tenon_lang::Builtin;
 
 /// The built-in `module.name`.
 fn builtin(full: &str) -> &'static Builtin {
@@ -39,20 +39,4 @@ fn the_installed_libraries_pass_the_checks_and_install_once() {
     tenon_lang::install(vec![crate::builtin_passes::library()]).unwrap();
     let e = tenon_lang::install(Vec::new()).unwrap_err().to_string();
     assert_eq!(e, "the libraries std mba are installed; std cannot be installed too");
-}
-
-fn counted(c: &crate::counter::Counter) -> u64 {
-    c.left()
-}
-
-#[test]
-fn install_reports_carriers_and_rust_types_that_do_not_fit() {
-    crate::install();
-    let mut l = Library::new("t");
-    l.source("t1", "# f.\n(extern (f t:term) num)", "a test");
-    l.func("t1.f", native!(counted));
-    let e = tenon_lang::check(&[l]).unwrap_err().to_string();
-    let path = "eggy1::lang_tests::builtins::counted";
-    assert!(e.starts_with(&format!("(extern (t1.f t:term) num): {path} (")), "{e}");
-    assert!(e.ends_with(") takes a counter as parameter 1"), "{e}");
 }

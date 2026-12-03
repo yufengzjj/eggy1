@@ -1,0 +1,62 @@
+# Malformed forms and conditions are errors.
+(import "toy")
+(sym "x") | main | nope
+
+# expect error: unknown name nope; did you mean none?
+
+# ---
+(import "toy")
+(sym "x") | main | (if (any vowels) a | b)
+
+# expect error: unknown name a
+
+# ---
+(import "toy")
+(sym "x") | main | (union rewrite | upper)
+
+# expect error: rewrite takes g:[sym]; here it gets [sym?]: (rewrite g:[sym]) [sym]
+
+# ---
+# A partial call of a function whose first parameter is a tuple.
+(import "toy")
+(def (p g:[sym]) g | main | (relate cap))
+
+# expect signature p: (p g:[sym]) (num, num)->([sym]->[sym])->sym->sym
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
+
+# ---
+(import "toy")
+(sym "x") | main | (repeat many id)
+
+# expect error: the program reads variable many where it may be unbound: bind it (many = ...) before the read, not in an argument of a call
+
+# ---
+(import "toy")
+(sym "x") | main | (if nope id id)
+
+# expect error: unknown name nope; did you mean none?
+
+# ---
+(import "toy")
+(sym "x") | main | seq
+
+# expect error: unknown name seq
+
+# ---
+(import "toy")
+(def (p g:[sym]) g | main | (retry (any (vowels > 0)) id))
+
+# expect signature p: (p g:[sym]) ([sym]->[sym])->[sym]->[sym]
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
+
+# ---
+(import "toy")
+(sym "x") | main | rewrite)
+
+# expect error: unexpected ) after the pipeline
+
+# ---
+(import "toy")
+(sym "x") | main | seq(rewrite,best)
+
+# expect error: unknown name seq

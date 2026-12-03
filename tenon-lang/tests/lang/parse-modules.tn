@@ -1,0 +1,126 @@
+# Names of modules written in full, MODULE.NAME: functions and variables.
+(import "toy")
+t = (sym "xy")
+(print (sym.size (list.index 0 t)) toy.keep)
+t | toy.rewrite | pipe.id | toy.main | io.show
+
+# expect error: (index 0 t) gives sym?, where a sym is needed: write (else D (index 0 t))
+
+# ---
+# A name has one '.' at most.
+(sym "x") | a.b.c
+
+# expect error: a name has one '.' at most: MODULE.NAME
+
+# ---
+# A part of a name starts with a letter or _.
+(sym "x") | x.2
+
+# expect error: a name part starts with a letter or _: x.2
+
+# ---
+# No white space around the '.'.
+(sym "x") | list. main
+
+# expect error: unexpected character '.' in pipeline
+
+# ---
+# index is a name of list and of the program, both visible: written alone it is an error.
+(def (index n:num g:[sym]) g)
+(sym "x") | (index 0)
+
+# expect error: index is ambiguous: program.index and list.index are both visible; write one of them
+
+# ---
+# A module not read.
+(sym "x") | (lst.index 0)
+
+# expect error: no module lst; did you mean list?
+
+# ---
+# A name the module does not have.
+(sym "x") | (list.indx 0)
+
+# expect error: list has no indx; did you mean list.index?
+
+# ---
+# A function of a module the program does not import.
+(sym "x") | upper
+
+# expect error: unknown name upper; upper is toy.upper, which this program does not import: (import "toy")
+
+# ---
+# @qualified reads a module without opening it: its names are written in full.
+(import @qualified "toy")
+(sym "x") | toy.upper | toy.main | show
+
+# expect value: X
+
+# ---
+(import @qualified "toy")
+(sym "x") | upper
+
+# expect error: unknown name upper; upper is not opened: write toy.upper
+
+# ---
+# An unknown attribute of import.
+(import @open "toy")
+
+# expect error: unknown attribute @open of import; known: @qualified
+
+# ---
+# A def without a module defines a name of the program's own module, which may share it with
+# another module; written alone it is then ambiguous.
+(import "toy")
+(def (rewrite t) t | upper)
+(sym "x") | rewrite
+
+# expect error: rewrite is ambiguous: program.rewrite and toy.rewrite are both visible; write one of them
+
+# ---
+# Written in full, each is the one named.
+(import "toy")
+(def (rewrite t) t | (print "mine") | id)
+(sym "x") | program.rewrite | toy.rewrite | main | show
+
+# expect stderr: mine
+# expect value: X
+
+# ---
+# A program defines new names only in its own module.
+(def (list.foo) id)
+
+# expect error: def (list.foo): list has no foo: a program defines new names only in its own module
+
+# ---
+(import "toy")
+toy.foo = 3
+
+# expect error: toy.foo = 3: toy has no foo: a program defines new names only in its own module
+
+# ---
+# A variable of the program's own module beside one of toy of the same name.
+(import "toy")
+keep = 3
+(print program.keep toy.keep)
+
+# expect stderr: 3 2
+
+# ---
+(import "toy")
+keep = 3
+(print keep)
+
+# expect error: keep is ambiguous: program.keep and toy.keep are both visible; write one of them
+
+# ---
+# A local name has no '.'.
+(def (f a.b) id)
+
+# expect error: def (f a.b): a local name has no '.': a.b
+
+# ---
+# A form cannot be defined again.
+(def (case) id)
+
+# expect error: def (case): the name of a function or form

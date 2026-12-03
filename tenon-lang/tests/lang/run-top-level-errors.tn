@@ -1,0 +1,53 @@
+# Top-level programs: a function alone with no list to work on is its function value, which
+# cannot be the program's value; the others are errors (no previous step's output, unbound list variables, wrong kinds).
+(import "toy")
+clip
+
+# expect error: the program writes its value clip: tally->sym->sym has no show: function values have no impls
+
+# ---
+(import "toy")
+rewrite
+
+# expect error: the program writes its value rewrite: [sym]->[sym] has no show: function values have no impls
+
+# ---
+(import "toy")
+t = (sym "x")
+rewrite
+
+# expect error: the program writes its value rewrite: [sym]->[sym] has no show: function values have no impls
+
+# ---
+(import "toy")
+t = ((clip cap) | upper)
+
+# expect error: t = ((clip cap) | upper): clip gives sym->sym here, where upper takes s:sym (the program starts with no previous output)
+
+# ---
+show
+
+# expect error: show needs show for a type nothing tells: write the type of a parameter, as in x:TYPE
+
+# ---
+(import "toy")
+(sym "x") | show
+
+# expect value: x
+
+# ---
+(size (index 0 t))
+
+# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+
+# ---
+(import "toy")
+(sym "x") | main | show | rewrite
+
+# expect error: the program writes its value rewrite: [sym]->[sym] has no show: function values have no impls
+
+# ---
+(import "toy")
+(sym "x") | (repeat 2 show)
+
+# expect error: repeat takes p:[sym]->[sym]; show gives text

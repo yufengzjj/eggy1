@@ -1,0 +1,54 @@
+# Assignments bind in their sequence: a list, scope or pipeline argument ends them, a branch that is no sequence does not.
+(import "toy")
+v = (sym "x")
+(v | main | (use_upper = 0 | id))
+(print "a list ends its assignment:" use_upper)
+(v | main | (budget = (tally 8 budget) | use_upper = 0))
+(print "a sequence ends its assignment:" use_upper)
+(v | main | (scope use_upper = 0))
+(print "scope ends its assignment:" use_upper)
+v | main | (if 1 use_upper = 0 id)
+(print "a branch that is no sequence does not:" use_upper)
+
+# expect stderr: a list ends its assignment: 1
+# expect stderr: a sequence ends its assignment: 1
+# expect stderr: scope ends its assignment: 1
+# expect stderr: a branch that is no sequence does not: 0
+# expect warning: v | main | (budget = (tally 8 budget) | use_upper = 0) does not read the previous step's output, which is dropped
+# expect warning: v | main | (scope (use_upper = 0)) does not read the previous step's output, which is dropped
+# expect warning: v does not read the previous step's output, which is dropped
+# expect value: x
+
+# ---
+(import "toy")
+v = (sym "x")
+v | use_upper = 0 | keep = 0
+(print "a switch is a variable:" use_upper keep)
+v | use_upper = 1
+(print "the later assignment counts:" use_upper keep)
+
+# expect stderr: a switch is a variable: 0 0
+# expect stderr: the later assignment counts: 1 0
+# expect warning: v does not read the previous step's output, which is dropped
+# expect value: x
+
+# ---
+(import "toy")
+d = (sym "x - y")
+d | main | limit = (else 0 vowels) * 3
+(print "the right side is evaluated on the list:" limit)
+d | main | (limit = 1 | id)
+(print "a list ends its assignment:" limit)
+(d | main | use_upper = 0 | limit = 2)
+(print "a sequence ends its assignments:" use_upper limit)
+d | main | use_upper = 2
+(print "a switch holds the number assigned:" use_upper)
+d | main | limit = 5
+d | main | limit = 9
+(print limit)
+d | main | limit = inf
+(print limit)
+d | main | (tag "x" (budget = (tally 3 budget) | rewrite))
+(print "a pipeline argument is a scope:" budget)
+
+# expect error: limit holds num, so it cannot be bound to sym->num: (else 0 vowels) * 3 gives sym->num

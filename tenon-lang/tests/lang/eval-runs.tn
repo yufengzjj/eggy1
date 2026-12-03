@@ -1,0 +1,24 @@
+# A def called by a built-in and a def are runs of their own: own list variables and assignments; @inline shares the caller's.
+(import "toy")
+(def (toy.steps g) g | rewrite | p = id | empty)
+sub = (sym "(x | y) - (x & y)")
+sub | main | p = id | (scope steps) | p | r1 = id | (print "a def has its own list variables:" r1)
+
+# expect error: def (toy.steps g): id gets [sym] by @junction apply and @junction map alike: write the type it takes
+
+# ---
+(import "toy")
+(def (f g2) g2 | rewrite | p = id | limit = 3 | (if (limit == 3) p empty))
+(def (h g2) g2 | rewrite | empty)
+(def (k g2) g2 | (if (limit == 5) id empty))
+(def @inline (g) rewrite | q = id | limit = 3)
+(def @inline (h2) rewrite | empty)
+sub = (sym "(x | y) - (x & y)")
+sub | f | r2 = id | (print "a def runs on the list, with its own assignments and list variables:" r2)
+sub | p = id | f | p | r3 = id | (print "a def has its own list variables:" r3)
+(sub | s1 = empty | f | (if (limit == 3) (s1 = id) id) | s1) | r4 = id | (print "an assignment in a def ends with its run:" r4)
+(sub | limit = 5 | k) | r5 = id | (print "a def reads the caller's bindings:" r5)
+sub | (union id) | q = id | g | q | r6 = id | (print "an @inline def binds its own list variables, not the caller's:" r6)
+(sub | s4 = empty | g | (if (limit == 3) (s4 = id) id) | s4) | r7 = id | (print "and its sequence: the assignment reaches the steps after it:" r7)
+
+# expect error: def (f g2): id gets [sym] by @junction apply and @junction map alike: write the type it takes

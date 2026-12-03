@@ -1,0 +1,41 @@
+# Number functions on a list: the errors name the element to write.
+(import "toy")
+(sym "x") | (if (((clip cap) | size) > 3) id id)
+
+# expect value: x
+
+# ---
+(import "toy")
+(sym "x") | rewrite | size | (clip cap)
+
+# expect error: the program writes its value (clip cap): sym->sym has no show: function values have no impls
+
+# ---
+(import "toy")
+(sym "x") | g = id | (if (g | vowels) id id)
+
+# expect value: x
+
+# ---
+(import "toy")
+(sym "x") | (if vowels id id)
+
+# expect value: x
+
+# ---
+(import "toy")
+(sym "x") | (repeat size id)
+
+# expect value: [x]
+
+# ---
+(import "toy")
+(sym "x") | (filter (any size))
+
+# expect value: [x]
+
+# ---
+(import "toy")
+(sym "x") | (if (size + 1) id id)
+
+# expect value: x

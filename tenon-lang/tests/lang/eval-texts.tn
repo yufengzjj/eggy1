@@ -1,0 +1,124 @@
+# A local variable holds a text like a number: a string literal, or what a pipeline that ends in
+# a text gives.
+(import "toy")
+s = "x + 1"
+t = (s | sym | main | show)
+(print s t)
+t | sym | main | show
+
+# expect stderr: x + 1 x + 1
+# expect value: x + 1
+
+# ---
+(import "toy")
+(sym "x + 0") | (s = (main | show | (else "")) | (print s) | (tag s id)) | main | show
+
+# expect stderr: x + 0
+# expect value: x + 0
+
+# ---
+# A text variable is one kind of value: it holds no number, list or tuple, and no number
+# variable holds a text.
+s = "a"
+s = 3
+
+# expect error: s = 3: s holds text, so it cannot be bound to num: 3 gives num
+
+# ---
+(import "toy")
+(sym "x") | (s = "a" | s = id)
+
+# expect error: s holds text, so it cannot be bound to sym: id gives sym
+
+# ---
+(import "toy")
+toy.keep = "a"
+
+# expect error: toy.keep = "a": keep holds num, so it cannot be bound to text: "a" gives text
+
+# ---
+# A text parameter is sym's last parameter, as an argument or as the value of the step before.
+(import "toy")
+(def (p1 s:text) s | sym)
+(def (p2 s:text) (sym s))
+(def (p3 s) (sym s))
+(p1 "x") | main | show | p2 | main | show | p3 | main | show
+
+# expect signature p1: (p1 s:text) sym
+# expect signature p2: (p2 s:text) sym
+# expect signature p3: (p3 s:text) sym
+# expect value: x
+
+# ---
+# A def that gives a text gives a value: an argument where a text is taken, a step whose text
+# goes to the next, a value of print.
+(import "toy")
+(def (q) "x + 2")
+(def (shown t:sym) (show t))
+(print q (sym q))
+q | sym | (shown main) | sym | (assert 1 q) | (tag q id) | main | show
+
+# expect signature shown: (none)
+# expect error: main gives sym?, where a sym is needed: write (else D main)
+
+# ---
+(import "toy")
+(def (q) "message")
+(sym "x") | (assert 0 q)
+
+# expect error: message
+
+# ---
+# A def that gives a text from its last parameter, and texts in tuples.
+(import "toy")
+(def (shown g) g | main | show | (else ""))
+(def (both s:text) (s, (sym s)))
+(a, b) = (both "y")
+(print a b)
+(def (snd t:(text, sym)) (s, g) = t | g)
+(sym "x + 0") | shown | both | snd | main | show
+
+# expect stderr: y y
+# expect warning: snd: variable s is bound and never read
+# expect value: x + 0
+
+# ---
+# A function variable or parameter that gives a text, applied.
+(import "toy")
+f:sym->text = show
+(def (ap h:sym->text t:sym) (h t))
+(sym "x") | (print (f main) (ap show main) (ap f main)) | main | f
+
+# expect error: main gives sym?, where a sym is needed: write (else D main)
+
+# ---
+(import "toy")
+(def @inline (i) "a")
+
+# expect warning: (def @inline (i) ...) is never used: it runs only where a later item calls it
+
+# ---
+# A string literal is a value argument wherever a value is taken: a parameter whose type is a
+# type variable, an untyped parameter of a def, a list parameter, a tuple, both sides of same.
+(import "imports/flow.tn")
+(def (f s) s)
+(print (id "x") (f "y") ("z" | id) (distinct "a") (list.index 0 "b") (id ("c", 1)) (same "a" "b") (same "a" "a"))
+
+# expect stderr: x y z [a] b (c, 1) 0 1
+
+# ---
+# A string literal where a function type is taken is a type error.
+(print (filter "x" (1 | (union id))))
+
+# expect error: filter takes c:a->num; "x" gives text, not a num
+
+# ---
+(def (g h) (h 1))
+(print (g "x"))
+
+# expect stderr: x
+
+# ---
+(print (1 + "x"))
+
+# expect error: 1 + "x" has operands of two types: num and text

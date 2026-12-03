@@ -1,0 +1,46 @@
+# Local variables hold a number or a function value, evaluated once where they are bound; a closure captures the values it reads.
+(import "toy")
+sub = (sym "x | y")
+(def (c1 g) g | main | n = ((else 0 size) - 5) | (repeat n rewrite))
+sub | c1 | r = id | (print "a number local read by repeat:" r)
+(def (c2 g) g | main | n = ((else 0 size) * 2) | (if (n > 20) rewrite (union id)))
+sub | c2 | r = id | (print "and by a condition, evaluated once where it is bound:" r)
+(def (c3 g) g | main | n = (else 0 size) | rewrite | (if (n > (else 0 (size main))) (on_chars rewrite) empty))
+sub | c3 | r = id | (print "n keeps the size of the input:" r)
+(def (c4 g) g | main | n = 5 | small:sym->num = (size <= n) | n = 0 | (union id rewrite) | (filter small))
+sub | c4 | r = id | (print "a closure captures the value the local has when it is bound:" r)
+(def (c5 g) g | main | t = id | small:sym->num = (same (main t)) | u = rewrite | (union id rewrite) | (filter small))
+sub | c5 | r = id | (print "and a list variable's:" r)
+(def (under2 k:num g) g | n = (k + 1) | (else 0 (size main)) <= n)
+(def (c6 g) g | main | (union id rewrite) | (filter (under2 4)))
+sub | c6 | r = id | (print "a def returning a function that reads its own local:" r)
+(def (keep_if pred g:[sym]) g | (filter pred))
+(def (mk k:num g) g | n = (k + 1) | f:sym->num = (size <= n) | (union id rewrite) | (keep_if f))
+(def (c7 g) g | main | (mk 4))
+sub | c7 | r = id | (print "a closure passed on reads the local of the def it is written in:" r)
+
+# expect error: def (c1 g): n holds sym->num, not a num
+
+# ---
+(import "toy")
+(def (toy.steps g) g | main | n = 3 | f:sym->num = size | rewrite)
+
+# expect error: def (toy.steps g): the body gives [sym]->[sym], where its definition before gives [sym]
+
+# ---
+(import "toy")
+(def (toy.steps g) g | main | use_upper = rewrite)
+
+# expect error: def (toy.steps g): use_upper holds num, so it cannot be bound to [sym]->[sym]: rewrite gives [sym]->[sym]
+
+# ---
+(import "toy")
+(def (toy.steps g) g | main | n = 1 | n = rewrite)
+
+# expect error: def (toy.steps g): n holds num, so it cannot be bound to [sym]->[sym]: rewrite gives [sym]->[sym]
+
+# ---
+(import "toy")
+(def (toy.steps g) g | main | size = 3)
+
+# expect error: size is a function and cannot be assigned: (size s:sym) num

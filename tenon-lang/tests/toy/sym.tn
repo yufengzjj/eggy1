@@ -1,0 +1,19 @@
+# The module sym: the toy host's element type, a symbol, which every program opens.
+
+# A symbol: a piece of text that is a value of its own type.
+(foreign sym obj)
+
+# The symbol of the text s.
+(extern @pure (sym s:text) sym)
+
+# The number of characters.
+(extern @pure (size s:sym) num)
+
+# The number of vowels.
+(extern @pure (vowels s:sym) num)
+
+# Symbols are equal when their texts are.
+(impl (eq sym) (extern @pure (== x:sym y:sym) num))
+
+# A symbol as its text.
+(impl (show sym) (extern @pure (show s:sym) text))

@@ -1,6 +1,0 @@
-# A trait and its implementation for numbers, which programs import.
-(trait (sized a) @pure (size_of x:a) num)
-(impl (sized num) (def (size_of x) x * 10))
-
-# Twice the size, which needs sized.
-(def (doubled x) (size_of x) * 2)

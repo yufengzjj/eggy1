@@ -1,0 +1,107 @@
+# Number functions of a sym are errors on no elements; conditions are numbers, inf is +infinity in arithmetic.
+(import "toy")
+e = ((sym "x") | (filter 0))
+(print "a variable is read without elements too:" limit)
+(print "any and all on no elements:" (any 1 e) (all 1 e))
+sub = (sym "(x | y) - (x & y)")
+sub | main | (print "a sym:" size (vowels main) !(else 0 (vowels main)))
+
+# expect error: vowels takes s:sym; here it gets sym??: (vowels s:sym) num
+
+# ---
+(import "toy")
+e = ((sym "x") | (filter 0))
+e | (print (size main))
+
+# expect error: main gives sym?, where a sym is needed: write (else D main)
+
+# ---
+(import "toy")
+e = ((sym "x") | (filter 0))
+(sym "x") | main | (print (same (main e) main) (size (main e)))
+
+# expect error: (main e) gives sym?, where a sym is needed: write (else D (main e))
+
+# ---
+(import "toy")
+(sym "x") | main | (print (size (main u)))
+
+# expect error: the program reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
+
+# ---
+(import "toy")
+x = (sym "x - y")
+m = (sym "a * e")
+m | (print (vowels + 0) ((vowels >= 1) + (vowels == 2) * 4))
+x | (print !3 !!3 (2 && 5) (0 || 7) (size * (vowels || 1)))
+m | (if vowels empty (union id)) | r = all_of | (print "a number holds where it is not 0:" r)
+x | (if vowels empty (union id)) | r = all_of | (print "(if vowels empty):" r)
+x | (repeat (vowels < 1) rewrite) | (filter (size == 5)) | r = all_of | (print "a comparison counts as 1:" r)
+
+# expect stderr: 2 5
+# expect stderr: 0 1 1 1 5
+# expect stderr: a number holds where it is not 0: []
+# expect stderr: (if vowels empty): [x - y]
+# expect stderr: a comparison counts as 1: [X - Y]
+# expect value: [X - Y]
+
+# ---
+(import "toy")
+(print (inf + 1) (1 + inf) (inf * 0) (inf - 1) (0 - inf) (inf - inf) (3 - 5) (7 / 2) (5 / 0) (5 / inf) (inf / 2))
+(print (18446744073709551614 + 1) (4294967296 * 4294967296) (inf > 18446744073709551614) (inf == inf) (!inf))
+(print (inf != limit) ((left budget) + 0) ((left budget) == inf))
+
+# expect stderr: inf inf inf inf 0 0 0 3 inf 0 inf
+# expect stderr: inf inf 1 1 0
+# expect stderr: 1 inf 1
+
+# ---
+# else gives the value of an X?, or d where it is none; d is evaluated at every call.
+(import "toy")
+t = ((sym "x + y") | (union id (sym "x")))
+e = ((sym "x") | (filter 0))
+(print (t | (else inf (size main))) (e | (else inf (size main))) (t | main | size | (else 0)) (e | main | size | (else 0)) (else 7 3))
+(print (t | ((else inf (size main)) < 4)) (e | ((else inf (size main)) < 4)))
+(print (e | (size main)) (e | main | show))
+n = (e | (else (1 + 2) (size main)))
+(print n)
+
+# expect error: n = (e | (else (1 + 2) (size main))): main gives sym?, where a sym is needed: write (else D main)
+
+# ---
+# An X? where an X is needed and no junction feeds it is a check error: an operand.
+(import "toy")
+(sym "x") | main | (print (size + 1))
+
+# expect error: print writes size + 1: sym->num has no show: function values have no impls
+
+# ---
+# A condition.
+(import "toy")
+(sym "x") | (union id) | (if (size main) id id)
+
+# expect error: main gives sym?, where a sym is needed: write (else D main)
+
+# ---
+# A number parameter that is not the last one.
+(import "toy")
+(sym "x") | (union id) | (repeat (size main) rewrite)
+
+# expect error: main gives sym?, where a sym is needed: write (else D main)
+
+# ---
+# A global variable that holds a number.
+(import "toy")
+toy.keep = 1
+(sym "x") | (union id) | keep = (size main)
+
+# expect error: main gives sym?, where a sym is needed: write (else D main)
+
+# ---
+# A global variable defined by an X? holds an X?.
+(import "toy")
+t = ((sym "x") | (union id))
+n = (t | (size main))
+(print n (else 0 n))
+
+# expect error: n = (t | (size main)): main gives sym?, where a sym is needed: write (else D main)

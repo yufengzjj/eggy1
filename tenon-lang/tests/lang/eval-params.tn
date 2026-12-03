@@ -1,0 +1,115 @@
+# A value parameter of any type takes any argument that gives its type, evaluated once at the call.
+(import "imports/flow.tn")
+(def (hold r:[sym] g:[sym]) g | (union id r))
+(sym "x") | (union id) | (hold ((sym "y") | (union id))) | (print "a list written as a step:" id)
+(sym "x") | (union id) | (hold empty) | (print "a constant:" id)
+(def (tg s:text n:num) n)
+s = (1, "q")
+(k, w) = s
+(print "a text from a position:" k (tg w 3) (tg (show (sym "x")) 4))
+(def (pair2 x g) (x, g))
+(sym "a") | (pair2 "s") | (print "a text where a type variable is:" id)
+
+# expect error: id gets [sym] by @junction apply and @junction map alike: write the type it takes
+
+# ---
+# A built-in reads its list as any value.
+(import "toy")
+r = ((sym "x") | (union id))
+(sym "y") | (union id) | (list.concat (r | all_of))
+
+# expect value: [x, y]
+
+# ---
+# A function parameter of one parameter of any type reads the value it is given.
+(import "imports/flow.tn")
+(def (ap f:num->num) (f 3))
+(def (add k n:num) n + k)
+(print (ap (add 1)) (ap 4))
+(def (at f:num->text) (f 3))
+(print (at "x"))
+(def (two f:sym->(num, num) t:sym) (f t))
+(def (sizes f:sym->[num] t:sym) (f t))
+(sym "x + 0") | (print (two (size, size)) (sizes (size | (union id))))
+
+# expect stderr: 4 4
+# expect stderr: x
+# expect stderr: (5, 5) [5]
+# expect value: x + 0
+
+# ---
+# A function parameter called in an expression takes the argument written.
+(import "imports/flow.tn")
+(def (ap f:sym->num t:sym) (f t) + 0)
+(def (ap2 f t:sym) (f t) > 1)
+(sym "x + 0") | (ap (size + 1))
+
+# expect signature ap2: (ap2 f:sym->num t:sym) num
+# expect warning: (def (ap2 f t) ...) is never used: it runs only where a later item calls it
+# expect value: 6
+
+# ---
+# A parameter without a type is a value where it is used as one; the check gives its type.
+(def (f n) n + 1)
+(def (g s) (sym s))
+(print (f 2) (show (g "x")))
+
+# expect stderr: 3 x
+# expect signature f: (f n:num) num
+# expect signature g: (g s:text) sym
+
+# ---
+# @inline functions take parameters of any type, and give any value.
+(def @inline (f t:sym? g:[sym]) g | (print (size t)))
+(def @inline (h t:(num, num) g:[sym]) g | (a, b) = t | (print a b))
+(def @inline (sq n:num) n * n)
+(def @inline (sz t:sym) (size t) + 1)
+(def @inline (mk n) (n + 1, n))
+(sym "a + b") | (union id) | (f (index 0)) | (h (1, 2))
+(c, d) = (mk 2)
+(print (sq 3) (mk 2) c d)
+(sym "a + b") | (print (sz (index 0))) | (index 0) | sz
+
+# expect error: in @inline (f (index 0)): t gives sym?, where a sym is needed: write (else D t)
+
+# ---
+# == and != compare values of any one type that holds no function.
+x = (sym "a")
+(print (x == x) (x != (sym "b")) ((size x) == 1) ("a" == "a") ((1, x) == (1, x)))
+(def (same2 a b) a == b)
+
+# expect stderr: 1 1 1 1 1
+# expect signature same2: (same2 a:a b:a) num where a: eq
+# expect warning: (def (same2 a b) ...) is never used: it runs only where a later item calls it
+
+# ---
+# == and != on X? compare as options: none equals none and no value.
+(import "imports/flow.tn")
+(def (is2 k:num?) (else 0 k) == 2)
+(sym "x") | (filter 0) | t = (index 0) | n = (size (index 0)) | u = ((sym "x") | (index 0)) | m = (size u)
+(print "sym?:" (t == t) (t == u) (u == u) (t != u) (t != t) ((else (sym "y") u) != (sym "x")))
+(print "num?:" (n == n) (n == m) (m == m) (n != m) ((else 0 m) != 1) ((else 0 n) != 2))
+(print "parameter:" (is2 n) (is2 2))
+
+# expect error: (index 0) gives sym?, where a sym is needed: write (else D (index 0))
+
+# ---
+# Other operators on an X? are a check error.
+(import "imports/flow.tn")
+(sym "x") | (filter 0) | n = (size (index 0)) | (n < 1)
+
+# expect error: (index 0) gives sym?, where a sym is needed: write (else D (index 0))
+
+# ---
+x = (sym "a")
+(print (x == 3))
+
+# expect error: x == 3 compares sym and num
+
+# ---
+# An X? given to a parameter other than the last is a check error; given to the last, the call is made where it has a value.
+(import "toy")
+(def (g2 t:sym n:num) (size t) + n)
+(sym "x + 0") | (print (g2 main 1))
+
+# expect error: main gives sym?, where a sym is needed: write (else D main)

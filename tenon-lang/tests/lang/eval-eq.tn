@@ -1,0 +1,193 @@
+# == compares by the impl of eq for the type of its sides: numbers, texts, terms, lists, X?
+# and tuples, a tuple position by position; != is its negation.
+(import "toy")
+x = (sym "x + y")
+l = (x | (union id (sym "y")))
+(print (1 == 1) (1 != 2) ("a" == "a") ("a" != "a") (x == x) (x != (sym "y")))
+(print (l == l) (l == (l | (filter (size > 1)))) ((1, "a", x) == (1, "a", x)) ((1, "a") != (1, "b")))
+
+# expect stderr: 1 1 1 0 1 1
+# expect stderr: 1 0 1 1
+
+# ---
+# Two sides X? compare as X?: none equals only none. A side X beside a side X? is a type error
+# (eval-opt.tn).
+(import "toy")
+x = (sym "x + y")
+(print ((size (main x)) == (size (main x))) ((size (main x)) == (x | (filter 0) | main | size)) ((x | (filter 0) | main) == (x | (filter 0) | main)))
+
+# expect error: (main x) gives sym?, where a sym is needed: write (else D (main x))
+
+# ---
+# distinct, same and first compare the elements by the impl of eq of their type.
+(import "toy")
+x = (sym "x")
+(print (1 | (union id 2 1 3 2) | distinct) ("a" | (union id "b" "a") | distinct) ((1, "a") | (union id (1, "a") (2, "a")) | distinct))
+(print (same (main x) (sym "x")) (same (main x) (sym "y")) (x | (first id (union id id)) | size))
+
+# expect stderr: [1, 2, 3] [a, b] [(1, a), (2, a)]
+# expect stderr: 1 0 [1, 1]
+
+# ---
+# show writes a value by the impl of show for its type: the one print writes by.
+(import "toy")
+x = (sym "x + 0")
+(print (show 3) (show "a") (show x) (show (x | (union id id))) (show (1, ("a", x))) (show (main x)) (show (x | (filter 0) | main)))
+(show (3, "b"))
+
+# expect stderr: 3 a x + 0 [x + 0, x + 0] (1, (a, x + 0)) x + 0 none
+# expect value: (3, b)
+
+# ---
+# @derive makes the impls of eq and show for an alias, also of a recursive one, from the
+# impls for the types its tags carry.
+(import "imports/flow.tn")
+(type @derive eq @derive show (maybe a) <nothing | just: a>)
+(type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
+(def (two x y) (cons (x, (cons (y, nil)))))
+(print (just (two 1 2)) ((two 1 2) == (two 1 2)) ((two 1 2) == (two 1 3)) ((just "a") != (just "b")))
+(two (just 1) (just 2)) | (union id (two (just 1) (just 2)) (two (just 2) (just 1))) | distinct
+
+# expect stderr: (just (cons (1, (cons (2, nil))))) 1 0 1
+# expect value: [(cons ((just 1), (cons ((just 2), nil)))), (cons ((just 2), (cons ((just 1), nil))))]
+
+# ---
+# A written impl of eq that compares otherwise than by structure: ==, distinct, same, first and
+# the impls of lists, X?, tuples and derived sums all compare by it.
+(import "imports/flow.tn")
+(type size <s: num>)
+(impl (eq size) (def (== x y) x | (case (s a) (y | (case (s b) (a < 10) == (b < 10))))))
+(impl (show size) (def (show x) "a size"))
+(type @derive eq @derive show (maybe a) <nothing | just: a>)
+(print ((s 1) == (s 2)) ((s 1) == (s 20)) ((s 1) | (union id (s 2) (s 30) (s 40)) | distinct))
+(print ((1, (s 3)) == (1, (s 4))) ((some (s 3)) == (some (s 4))) ((just (s 3)) == (just (s 40))))
+(print (same (index 0 ((s 1) | (union id id))) (s 5)) ((s 1) | (union id id) | (first (union (s 2) (s 3)))))
+(print (s 3) (just (s 30)) (1, (s 3)))
+
+# expect stderr: 1 0 [a size, a size]
+# expect stderr: 1 1 0
+# expect stderr: 1 [a size, a size]
+# expect stderr: a size (just a size) (1, a size)
+
+# ---
+# A def that compares or writes values of a type it does not fix needs those impls: its
+# signature has the constraints, and a call passes the impls for its types.
+(import "imports/flow.tn")
+(type @derive eq @derive show (maybe a) <nothing | just: a>)
+(def (has x l) l | (any (id == x)))
+(def (say x) (print "say" x))
+(def (both x l) l | (print x) | (has x))
+(print (has 2 (1 | (union id 2))) (has "c" ("a" | (union id "b"))))
+(print (both (just 3) ((just 3) | (union id id))))
+(say 4)
+
+# expect stderr: 1 0
+# expect stderr: (just 3)
+# expect stderr: 1
+# expect stderr: say 4
+# expect signature has: (has x:a l:[a]) num where a: eq
+# expect signature say: (say x:a) where a: show
+# expect signature both: (both x:a l:[a]) num where a: eq + show
+
+# ---
+# A function value reaching print through a type variable has no show.
+(def (f x) (print x))
+(f 3)
+(import "toy")
+(f size)
+
+# expect error: f: sym->num has no show: function values have no impls
+
+# ---
+# A type nothing tells is an error, where print, the program's value or a comparison needs
+# an impl for it.
+empty | distinct
+
+# expect error: distinct needs eq for a type nothing tells: write the type of a parameter, as in x:TYPE
+
+# ---
+(print none)
+
+# expect error: print writes none needs show for a type nothing tells: write the type of a parameter, as in x:TYPE
+
+# ---
+empty == empty
+
+# expect error: empty == empty needs eq for a type nothing tells: write the type of a parameter, as in x:TYPE
+
+# ---
+# A type without an impl: an alias without @derive, a foreign type, a function.
+(type t <a: num>)
+(a 1) == (a 1)
+
+# expect error: (a 1) == (a 1): t has no eq: write (impl (eq t) ...)
+
+# ---
+(type t <a: num>)
+(print (a 1))
+
+# expect error: print writes (a 1): t has no show: write (impl (show t) ...)
+
+# ---
+(import "toy")
+(new_tally 3) == (new_tally 3)
+
+# expect error: (new_tally 3) == (new_tally 3): tally has no eq: write (impl (eq tally) ...)
+
+# ---
+(import "toy")
+(new_tally 3) | (union id id) | distinct
+
+# expect error: distinct: tally has no eq: write (impl (eq tally) ...)
+
+# ---
+(import "toy")
+(print (new_tally 3) cap)
+(size, 1) == (size, 1)
+
+# expect error: (size, 1) == (size, 1): sym->num has no eq: function values have no impls
+
+# ---
+# @derive takes eq and show; the types the tags carry need the impls.
+(trait (pretty a) (pretty x:a) text)
+(type @derive pretty (maybe a) <nothing | just: a>)
+
+# expect error: @derive takes eq, ord or show; found pretty: write (impl (pretty (maybe a)) ...)
+
+# ---
+(import "toy")
+(type @derive eq budget <b: tally>)
+
+# expect error: cannot derive eq for budget: tally has no eq: write (impl (eq tally) ...)
+
+# ---
+(type @derive eq @derive eq (maybe a) <nothing | just: a>)
+
+# expect error: (maybe a) derives eq twice
+
+# ---
+(type @derived eq (maybe a) <nothing | just: a>)
+
+# expect error: unknown attribute @derived of a type; known: @derive @postfix @default
+
+# ---
+# Two modules' aliases of one structure that both derive eq have one impl; a written impl
+# for that type is a second one.
+(import @qualified "imports/optderived.tn")
+(type @derive eq @derive show (maybe a) <nothing | just: a>)
+(print ((optderived.just 1) == (just 1)) (just 2))
+
+# expect stderr: 1 (just 2)
+
+# ---
+(import @qualified "imports/optderived.tn")
+(type (maybe a) <nothing | just: a>)
+(impl (eq (maybe a)) (def (== x y) 1))
+
+# expect error: eq (maybe a) is implemented in optderived and in program: one impl for a type
+
+# ---
+# An alias of the structure of X? is X?, which has eq in num: @derive eq makes a second impl.
+(type @derive eq (maybe a) <none | some: a>)
+
+# expect error: eq (maybe a) is implemented in num and by @derive in program: one impl for a type

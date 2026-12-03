@@ -1,0 +1,159 @@
+# A def that calls a method on a type variable of its signature has the constraint; the
+# signature shows it where an error quotes it, once the source of the def is read.
+(import "imports/sized.tn")
+(sized.doubled 1 2)
+
+# expect error: sized.doubled takes 1 argument; | gives the last: (doubled x:a) num where a: sized
+
+# ---
+# Two variables, and one variable with two traits.
+(import "imports/traitdefs.tn")
+(both 1 2 3)
+
+# expect error: both takes 2 arguments; | gives the last: (both x:a y:b) (text, num, num) where a: pretty + sized.sized, b: sized.sized
+
+# ---
+# An implementation for a type with letters reduces to the constraints of its context, which
+# its method's body gives.
+(import "imports/traitdefs.tn")
+(wrapped 1 2)
+
+# expect error: wrapped takes 1 argument; | gives the last: (wrapped x:a) text where a: pretty
+
+# ---
+# An implementation whose context needs nothing: none of its letters' implementations.
+(import "imports/flow.tn")
+(trait (pretty a) (pretty x:a) text)
+(impl (pretty (opt a)) (def (pretty x) x | (case (some v) "some" none "none")))
+(def (some_text x) (pretty (some x)))
+(print (some_text size) (some_text 3))
+
+# expect stderr: some some
+# expect warning: pretty: variable v is bound and never read
+
+# ---
+# Functions that call each other share their constraints.
+(import "imports/traitdefs.tn")
+(print (even 3 (cons (4, nil))))
+(odd 1 2 3)
+
+# expect error: odd takes 2 arguments; | gives the last: (odd n:num x:a) num where a: sized.sized
+
+# ---
+# An impl's method may call a def defined later in the source that uses the impl itself.
+(import "imports/traitdefs.tn")
+(print (sized.size_of (cons (5, (cons (6, nil))))))
+(sum_of 1 2 3)
+
+# expect error: sum_of takes 2 arguments; | gives the last: (sum_of h:a t:b) num where a: sized.sized, b: sized.sized
+
+# ---
+# An @inline def is a macro: what its methods need is needed where it is put in place.
+(import "imports/traitdefs.tn")
+(print (twice 4) (plus_twice 5))
+(plus_twice 1 2)
+
+# expect error: plus_twice takes 1 argument; | gives the last: (plus_twice x:a) num where a: sized.sized
+
+# ---
+# No implementation where the type is known.
+(import "imports/flow.tn")
+(trait (pretty a) (pretty x:a) text)
+(impl (pretty num) (def (pretty x) "n"))
+(def (f x) (pretty x) | pretty)
+
+# expect error: def (f x): pretty: text has no pretty: write (impl (pretty text) ...)
+
+# ---
+(trait (pretty a) (pretty x:a) text)
+(pretty (some 3))
+
+# expect error: pretty: num? has no pretty: write (impl (pretty a?) ...)
+
+# ---
+(trait (pretty a) (pretty x:a) text)
+(def (g h) (pretty size))
+
+# expect error: def (g h): pretty: sym->num has no pretty: function values have no impls
+
+# ---
+(trait (pretty a) (pretty x:a) text)
+(pretty (1, 2))
+
+# expect error: pretty: (num, num) has no pretty: a tuple has no impls
+
+# ---
+# A list is a value of one type: the method's parameter is a type variable, so a list is given
+# as it is.
+(import "imports/flow.tn")
+(trait (pretty a) (pretty x:a) text)
+(impl (pretty num) (def (pretty x) "n"))
+(1 | (union id id)) | pretty
+
+# expect error: pretty gets [num] by @junction apply and @junction map alike: write the type it takes
+
+# ---
+# Ambiguity: what a constraint needs falls on a type nothing tells, in a def, at the top level,
+# in print and as the program's value.
+(import "imports/flow.tn")
+(trait (pretty a) (pretty x:a) text)
+(impl (pretty (opt a)) (def (pretty x) x | (case (some v) (pretty v) none "none")))
+(pretty none)
+
+# expect error: pretty needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE
+
+# ---
+(import "imports/flow.tn")
+(trait (pretty a) (pretty x:a) text)
+(impl (pretty (opt a)) (def (pretty x) x | (case (some v) (pretty v) none "none")))
+(def (f g) (pretty none))
+
+# expect error: def (f g): pretty needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE
+
+# ---
+(trait (pretty a) (pretty x:a) text)
+(def (show_it x) (pretty x))
+
+# expect signature show_it: (show_it x:a) text where a: pretty
+# expect warning: (def (show_it x) ...) is never used: it runs only where a later item calls it
+
+# ---
+(trait (pretty a) (pretty x:a) text)
+pretty
+
+# expect error: pretty needs pretty for a type nothing tells: write the type of a parameter, as in x:TYPE
+
+# ---
+# The body of a method may not make the impl's letters a known type.
+(import "imports/flow.tn")
+(trait (pretty a) (pretty x:a) text)
+(impl (pretty (opt a)) (def (pretty x) x | (case (some v) (v + 1) none 0) | (print) | "a"))
+
+# expect error: def (pretty x) in (impl (pretty (opt a))): the body of pretty takes num?, where pretty in (impl (pretty (opt a))) takes a?
+
+# ---
+# A @pure method's impls are pure.
+(trait (sized a) @pure (size_of x:a) num)
+(impl (sized num) (def (size_of x) x | (print "x") | 1))
+
+# expect error: (impl (sized num)): size_of is @pure in sized, and its body is not pure
+
+# ---
+# A definition again needs no more than the one before.
+(trait (pretty a) (pretty x:a) text)
+(impl (pretty num) (def (pretty x) "n"))
+(def (f x) "c")
+(def (f x) (pretty x))
+(f 1)
+
+# expect error: def (f x): f is defined before as (f x:a) text; a later definition replaces it only with the same signature, not (f x:a) text where a: pretty
+
+# ---
+(trait (pretty a) (pretty x:a) text)
+(impl (pretty num) (def (pretty x) "n"))
+(def (f x) (pretty x))
+(def (f x) "c")
+(print (f 1))
+
+# expect stderr: c
+# expect warning: def (f x): parameter x is never used in the body

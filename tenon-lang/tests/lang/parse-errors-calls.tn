@@ -1,0 +1,293 @@
+# Calls are checked against the signatures; the errors name them.
+(import "toy")
+(sym "x") | main | (filter (size vowels))
+
+# expect error: size takes s:sym; here it gets a function: (size s:sym) num
+
+# ---
+(import "toy")
+(sym "x") | main | (if (memo "round" budget rewrite) id id)
+
+# expect error: if takes c:a->num; (memo "round" budget rewrite) gives [sym]->[sym], not a num
+
+# ---
+(import "toy")
+(sym "x") | main | (if (best 1 id) id id)
+
+# expect error: if takes c:a->num; (best 1 id) gives [sym]->[sym], not a num
+
+# ---
+(import "toy")
+(def (p g:[sym]) g | main | (if (else 0 vowels)))
+
+# expect signature p: (p g:[sym]) (sym->a)->(sym->a)->sym->a
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
+
+# ---
+(import "toy")
+(sym "x") | main | (if (else 0 vowels) id id id)
+
+# expect error: in @inline (else 0 vowels): the branches of case give sym->num and num
+
+# ---
+# A function value given where a function of a list is taken.
+(import "toy")
+(sym "x") | main | (retry vowels id)
+
+# expect error: vowels takes s:sym; here it gets a list: (vowels s:sym) num
+
+# ---
+(import "toy")
+(def (p g:[sym]) g | main | (repeat 3))
+
+# expect signature p: (p g:[sym]) ([sym]->[sym])->[sym]->[sym]
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
+
+# ---
+(import "toy")
+(def (p g:[sym]) g | main | (repeat))
+
+# expect signature p: (p g:[sym]) num->([sym]->[sym])->[sym]->[sym]
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
+
+# ---
+(import "toy")
+(sym "x") | main | (seq)
+
+# expect error: unknown name seq
+
+# ---
+(import "toy")
+(sym "x") | main | (best 1)
+
+# expect error: the program writes its value (best 1): [sym]->[sym] has no show: function values have no impls
+
+# ---
+(import "toy")
+(sym "x") | main | (memo "k" t id 1)
+
+# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+
+# ---
+(import "toy")
+(sym "x") | main | (trim)
+
+# expect error: the program writes its value trim: num->sym->sym has no show: function values have no impls
+
+# ---
+(import "toy")
+(def (p g:[sym]) g | main | (tag))
+
+# expect signature p: (p g:[sym]) text->([sym]->[sym])->[sym]->[sym]
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
+
+# ---
+(import "toy")
+(sym "x") | main | (upper x)
+
+# expect error: upper takes 1 argument; | gives the last: (upper s:sym) sym
+
+# ---
+(import "toy")
+(sym "x") | main | (id 1)
+
+# expect warning: (id 1) does not read the previous step's output, which is dropped
+# expect value: 1
+
+# ---
+(import "toy")
+(sym "x") | main | (print)
+
+# expect stderr: x
+# expect value: x
+
+# ---
+(import "toy")
+(sym "x") | main | rewrite | size | rewrite
+
+# expect error: the program writes its value rewrite: [sym]->[sym] has no show: function values have no impls
+
+# ---
+(import "toy")
+(sym "x") | main | (load t)
+
+# expect error: unknown name load
+
+# ---
+(import "toy")
+(def (p g:[sym]) g | main | repeat)
+
+# expect signature p: (p g:[sym]) num->([sym]->[sym])->[sym]->[sym]
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
+
+# ---
+(import "toy")
+(sym "x") | main | (if any id id)
+
+# expect error: any takes (c:a->num, l:[a]); here it gets sym?: (any c:a->num l:[a]) num
+
+# ---
+(import "toy")
+(sym "x") | main | (if (same) id id)
+
+# expect error: same takes (r:a?, x:a?); here it gets sym?: (same r:a? x:a?) num where a: eq
+
+# ---
+(import "toy")
+(sym "x") | main | (if (same t 1) id id)
+
+# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+
+# ---
+(import "toy")
+(sym "x") | main | (if (size t) id id)
+
+# expect error: size takes 1 argument; | gives the last: (size s:sym) num
+
+# ---
+(import "toy")
+(sym "x") | main | (if (size (rewrite)) id id)
+
+# expect error: size takes s:sym; here it gets a function: (size s:sym) num
+
+# ---
+(import "toy")
+(sym "x") | main | (if (any vowels (main t)) id id)
+
+# expect error: the program reads variable t where it may be unbound: bind it (t = ...) before the read, not in an argument of a call
+
+# ---
+(import "toy")
+(sym "x") | main | memo/x
+
+# expect error: unknown name x in an expression
+
+# ---
+(import "toy")
+(sym "x") | main | tag/b
+
+# expect error: unknown name b in an expression
+
+# ---
+(import "toy")
+(sym "x") | main | best/factor
+
+# expect error: unknown name factor in an expression
+
+# ---
+(import "toy")
+(sym "x") | main | (tag best/factor upper)
+
+# expect error: unknown name factor in an expression
+
+# ---
+(import "toy")
+(sym "x") | main | semi/bit_split = 0 | rewrite
+
+# expect error: an assignment is a step; compare with ==
+
+# ---
+(import "toy")
+(sym "x") | main | (if poly/masked id id)
+
+# expect error: unknown name poly in an expression
+
+# ---
+(import "toy")
+(sym "x") | main | extern
+
+# expect error: extern declarations are only read from the sources the language and the host register
+
+# ---
+(import "toy")
+(sym "x") | main | (extern (x g:[sym]) [sym])
+
+# expect error: extern declarations are only read from the sources the language and the host register
+
+# ---
+(import "toy")
+(sym "x") | main | rewrite = 1
+
+# expect error: rewrite is a function and cannot be assigned: (rewrite g:[sym]) [sym]
+
+# ---
+# A partial call of a function whose first parameter is a tuple.
+(import "toy")
+(def (p g:[sym]) g | main | (relate cap))
+
+# expect signature p: (p g:[sym]) (num, num)->([sym]->[sym])->sym->sym
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
+
+# ---
+(import "toy")
+(sym "x") | main | same = 1
+
+# expect error: same is a function and cannot be assigned: (same r:a? x:a?) num where a: eq
+
+# ---
+(import "toy")
+(sym "x") | main | nope
+
+# expect error: unknown name nope; did you mean none?
+
+# ---
+(import "toy")
+(sym "x") | main | (if nope id id)
+
+# expect error: unknown name nope; did you mean none?
+
+# ---
+# A value variable is read alone; written with arguments it is an error.
+(def (f g) w = 2 | (w g))
+
+# expect error: w is a value variable, which takes no arguments: write w alone; a variable holds a function where its type is written (w:TYPE)
+
+# ---
+# A name a branch of case binds without a type is a value variable too.
+(import "toy")
+(case (some w) (w 3) none 0 (some 1))
+
+# expect error: w is a value variable, which takes no arguments: write w alone; a variable holds a function where its type is written (w:TYPE)
+
+# ---
+# A global variable holds a value and takes no arguments.
+(import "toy")
+(limit 3)
+
+# expect error: limit is a global variable, which holds a value and takes no arguments: write limit alone
+
+# ---
+# More arguments than a function takes are reported by their count, for built-ins and defs alike.
+(id 1 2)
+
+# expect error: id takes 1 argument; | gives the last: (id x:a) a
+
+# ---
+l = (list.concat (list.one 1) (list.one 2))
+(list.distinct l l)
+
+# expect error: distinct takes 1 argument; | gives the last: (distinct l:[a]) [a] where a: eq
+
+# ---
+l = (list.concat (list.one 1) (list.one 2))
+(list.index 0 l 3)
+
+# expect error: index takes 2 arguments; | gives the last: (index i:num l:[a]) a?
+
+# ---
+(def (f n:num) n)
+(f 1 2)
+
+# expect error: f takes 1 argument; | gives the last: (f n:num) num
+
+# ---
+(def (g n:num) n | (list.one))
+(g 1 2)
+
+# expect error: g takes 1 argument; | gives the last: (g n:num) a->[a]
+
+# ---
+(def (two) 2)
+(two 1)
+
+# expect error: two takes 0 arguments: (two) num

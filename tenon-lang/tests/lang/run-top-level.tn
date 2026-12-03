@@ -1,0 +1,86 @@
+# A program runs once from the top: its value, a new global, text, the empty list, no value.
+1 + 2
+
+# expect value: 3
+
+# ---
+x_global = 4
+x_global * 2
+
+# expect value: 8
+
+# ---
+"a b"
+
+# expect value: a b
+
+# ---
+(print "hello world")
+
+# expect stderr: hello world
+
+# ---
+(def (f t) t | id)
+
+# expect warning: (def (f t) ...) is never used: it runs only where a later item calls it
+
+# ---
+keep = 3
+
+# expect warning: keep is defined and never read
+
+# ---
+(import "toy")
+f:sym->num = size
+f
+
+# expect error: the program writes its value f: sym->num has no show: function values have no impls
+
+# ---
+# The top-level statements are one sequence: one that does not read the previous step's output drops the value
+# of the statements before, as in any sequence.
+(sym "x")
+(sym "y") | (print "a")
+1
+(1, 2)
+(print "after print the value passes on")
+3
+
+# expect stderr: a
+# expect stderr: after print the value passes on
+# expect warning: (sym "y") does not read the previous step's output, which is dropped
+# expect warning: 1 does not read the previous step's output, which is dropped
+# expect warning: (1, 2) does not read the previous step's output, which is dropped
+# expect warning: 3 does not read the previous step's output, which is dropped
+# expect value: 3
+
+# ---
+# A def without parameters whose body is a call with every parameter written is a constant.
+(import "toy")
+(print cap)
+cap
+
+# expect stderr: tally(16)
+# expect value: tally(16)
+
+# ---
+# The program's value may be a foreign value other than a symbol.
+(import "toy")
+(new_tally 3)
+
+# expect value: tally(3)
+
+# ---
+# A definition of a global variable is not a statement: the value passes it.
+(sym "x")
+k = 5
+
+# expect warning: k is defined and never read
+# expect value: x
+
+# ---
+# The last step gives no value: the program's value is what it passes on.
+(sym "x") | k = 5 | (print k)
+
+# expect stderr: 5
+# expect value: x

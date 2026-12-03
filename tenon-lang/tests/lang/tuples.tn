@@ -1,0 +1,559 @@
+# Tuples: construction, nested tuples, destructuring, index on lists, print.
+(import "imports/flow.tn")
+t = (1, 2 + 3)
+(print t)
+u = ((sym "x + y"), (t, "text"), 7)
+(print u)
+(a, b, c) = u
+(d, e) = b
+(print a d e c)
+(f, k) = t
+(print f (k * 2))
+g = ((sym "x") | (union id (sym "y")))
+n = 1
+(print (size (index n g)) (size (index 0 g)))
+b
+
+# expect error: (index n g) gives sym?, where a sym is needed: write (else D (index n g))
+
+# ---
+# A tuple has no form that reads a position by its number.
+t = (1, 2)
+(print (tuple.index 0 t))
+
+# expect error: no module tuple
+
+# ---
+# Destructuring binds each name by the type of its position.
+(import "imports/flow.tn")
+f:sym->num = size
+(r, k) = ((sym "x + y"), 3)
+(h:sym->num, ab) = (f, (k + 1, 9))
+(a, b) = ab
+(print r k a b)
+(print (h (index 0 r)))
+(c, d) = (1, (2, 3))
+(e, w) = d
+e + w + c
+
+# expect error: (index 0 r) gives sym?, where a sym is needed: write (else D (index 0 r))
+
+# ---
+# Destructuring takes as many names as the tuple has positions.
+(a, b) = (1, 2, 3)
+
+# expect error: (a, b) = (1, 2, 3) binds 2 names, but (1, 2, 3) is (num, num, num), which has 3 positions
+
+# ---
+# A name already bound as another kind of variable cannot take a position of another type.
+g = (sym "x")
+(n, g) = (1, 2)
+
+# expect error: g is a global variable; (n, g) = ... binds local variables
+
+# ---
+# A position that holds a text binds a text variable.
+(a, b) = (1, "text")
+(print a b)
+
+# expect stderr: 1 text
+
+# ---
+# A tuple variable holds a tuple only.
+(def (f) t = (1, 2) | t = 3)
+
+# expect error: def (f): t holds (num, num), so it cannot be bound to num: 3 gives num
+
+# ---
+# Functions that take and give tuples, their parameter types inferred.
+(import "imports/flow.tn")
+(def (mk n) (n + 1, n))
+(def (swap t:(num, num)) (a, b) = t | (b, a))
+(def (sum t:(num, num)) (a, b) = t | a + b)
+(def (swap2 u) (swap u))
+(def (twice_sum u) (sum u) * 2)
+(print (mk 4) (swap (mk 4)) (swap2 (swap (mk 4))) (sum (mk 4)) (twice_sum (mk 1)))
+(print ((3, 4) | sum) ((mk 2) | swap | sum))
+s = (swap (5, 6))
+(sum s)
+
+# expect stderr: (5, 4) (4, 5) (5, 4) 9 6
+# expect stderr: 7 5
+# expect signature mk: (mk n:num) (num, num)
+# expect signature swap: (swap t:(num, num)) (num, num)
+# expect signature swap2: (swap2 u:(num, num)) (num, num)
+# expect value: 11
+
+# ---
+# A tuple goes from a step to the next one that takes it: a function whose last parameter
+# takes that tuple.
+(import "imports/flow.tn")
+(def (pair n:num g:[sym]) (g, n))
+(def (snd t:([sym], num)) (a, b) = t | b)
+(def (fst t:([sym], num)) (a, b) = t | a)
+p = (sym "x + y")
+(print (p | (pair 3) | snd))
+p | (pair 4) | fst | (index 0) | show
+
+# expect stderr: 3
+# expect signature pair: (pair n:num g:[sym]) ([sym], num)
+# expect warning: snd: variable a is bound and never read
+# expect warning: fst: variable b is bound and never read
+# expect value: x + y
+
+# ---
+# A position may hold a function value; a tuple parameter may hold one too.
+(import "imports/flow.tn")
+(def (score fs:(sym->num, num) g) g | (h:sym->num, k) = fs | (filter (h <= k)))
+f:sym->num = size
+fs = (f, 1)
+(sym "x + y") | (union id (sym "x")) | (score fs)
+
+# expect signature score: (score fs:(sym->num, num) g:[sym]) [sym]
+# expect signature fs: (sym->num, num)
+# expect value: [x]
+
+# ---
+# A tuple fits only a step that takes a tuple of its type.
+(def (pair n:num g:[sym]) (g, n))
+(def (fst t:(num, num)) (a, b) = t | a)
+(sym "x") | (pair 3) | fst
+
+# expect error: the program writes its value fst: (num, num)->num has no show: function values have no impls
+
+# ---
+(import "imports/flow.tn")
+(def (pair n:num g:[sym]) (g, n))
+(sym "x") | (pair 3) | (index 0)
+
+# expect value: ([x], 3)
+
+# ---
+(1, 2) | (print "a tuple goes to a step that takes it")
+
+# expect stderr: a tuple goes to a step that takes it
+# expect value: (1, 2)
+
+# ---
+# After a step, a tuple that reads nothing of the previous step is a value of its own: the value before is dropped.
+(import "imports/flow.tn")
+(def (f t) t | id | (1, 2))
+(sym "x") | f
+
+# expect warning: f: (1, 2) does not read the previous step's output, which is dropped
+# expect value: (1, 2)
+
+# ---
+# A function that gives a tuple is a run of its own.
+(def @inline (pair n:num) (n, n))
+
+# expect warning: (def @inline (pair n) ...) is never used: it runs only where a later item calls it
+
+# ---
+# A parameter written alone in a position gets its type from its other uses, also later ones.
+(def (twin n) (n, n + 1))
+(def (swap t:(num, num)) (a, b) = t | (b, a))
+(def (sw2 u) (u, (swap u)))
+(def (wrap r) (r, (else 0 (size (index 0 r)))))
+(def (lit u) (swap (u, 3)))
+(print (twin 4) (sw2 (1, 2)) (lit 7))
+(wrap (sym "x + y"))
+
+# expect signature twin: (none)
+# expect signature sw2: (none)
+# expect signature lit: (none)
+# expect error: def (wrap r): (index 0 r) gives a?, where an a is needed: write (else D (index 0 r))
+
+# ---
+# A parameter written alone in a position and nowhere else has a type variable for its type.
+(def (wrap u) (u, 1))
+
+# expect signature wrap: (wrap u:a) (a, num)
+# expect warning: (def (wrap u) ...) is never used: it runs only where a later item calls it
+
+# ---
+(def (wrap u) (a, b) = (u, 1) | a)
+
+# expect signature wrap: (wrap u:a) a
+# expect warning: (def (wrap u) ...) is never used: it runs only where a later item calls it
+# expect warning: wrap: variable b is bound and never read
+
+# ---
+# A step with no value passes a tuple on to the next step.
+(import "imports/flow.tn")
+(def (mk n) (n + 1, n))
+(def (swap t:(num, num)) (a, b) = t | (b, a))
+(def (sum t:(num, num)) (a, b) = t | a + b)
+(def (f a) (mk a) | (print "made" a) | k = a * 2 | (assert (k > 0) "positive") | swap)
+(print (f 3))
+(mk 2) | (print "a") | n = 5 | (print n) | sum
+
+# expect stderr: made 3
+# expect stderr: (3, 4)
+# expect stderr: a
+# expect stderr: 5
+# expect signature f: (f a:num) (num, num)
+# expect value: 5
+
+# ---
+# The steps between run after the tuple, in the scope of the sequence they are written in.
+(import "imports/flow.tn")
+(def (mk n) (n + 1, n))
+(def (swap t:(num, num)) (a, b) = t | (b, a))
+(def (fst t:(num, num)) (a, b) = t | a)
+keep = 2
+t = ((mk 1) | keep = 7 | (print "inside" keep) | swap)
+(print t keep)
+(c, d) = ((1, 2) | (print "unpack"))
+(e, f) = ((mk 8) | (print "again"))
+(print c d f)
+(mk 3) | keep = 5 | fst
+keep
+
+# expect stderr: inside 7
+# expect stderr: (1, 2) 2
+# expect stderr: unpack
+# expect stderr: again
+# expect stderr: 1 2 8
+# expect warning: keep does not read the previous step's output, which is dropped
+# expect warning: fst: variable b is bound and never read
+# expect value: 5
+
+# ---
+# A step that passes a tuple on gives it to the calls in its arguments that leave out their last parameter, which take a sym or a list.
+(def (pair n:num g:[sym]) (g, n))
+(sym "x") | (pair 2) | (print size)
+
+# expect error: print writes size: sym->num has no show: function values have no impls
+
+# ---
+(def (pair n:num g:[sym]) (g, n))
+(sym "x") | (pair 2) | n = (size * 2)
+
+# expect error: n holds sym->num, a function value: a variable holds one where its type is written, as in n:sym->num = ...
+
+# ---
+(import "imports/flow.tn")
+(def (pair n:num g:[sym]) (g, n))
+(sym "x") | (pair 3) | (print "x") | (index 0)
+
+# expect stderr: x
+# expect value: ([x], 3)
+
+# ---
+# A function written alone in a position is applied to the previous step's output, each position to the
+# same value; at the top level before any value it is the function value.
+(import "imports/flow.tn")
+q = (size, 1)
+t = (sym "x + y")
+(print (t | (size, vowels)))
+(print (t | ((else 0 (size (index 0))) + 1, (else 0 (vowels (index 0))), id, "a")))
+t | (size, (vowels, show))
+
+# expect signature q: (none)
+# expect error: (index 0) gives sym?, where a sym is needed: write (else D (index 0))
+
+# ---
+# Where a function type is taken, a function written alone is the function value.
+(import "imports/flow.tn")
+(def (score fs:(sym->num, num) g) g | (h:sym->num, k) = fs | (filter (h <= k)))
+(sym "x + y") | (union id (sym "x")) | (score (size, 1))
+
+# expect value: [x]
+
+# ---
+# A tuple step reads the previous step's output when a position does.
+(def (f g) g | (index 0) | ((else 0 size), 1))
+(sym "x") | (index 0) | f
+
+# expect signature f: (none)
+# expect error: def (f g): in @inline (else 0 size): case takes x:a?; here it gets a function: (case some:a->b none:b x:a?) b
+
+# ---
+# A variable holds the tuple a polymorphic function gives, of the type the check gives it:
+# (a, b) = t reads its positions, also through a step that passes it on.
+(import "imports/flow.tn")
+(def (wrap u) (u, 1))
+(def (sw t:(num, sym)) (a, b) = t | b)
+t = (wrap 3)
+v = ((wrap (sym "x")) | id)
+(a, b) = t
+(c, d) = v
+(print t a + 1 c (wrap 4))
+(sw (1, (sym "y")))
+
+# expect stderr: (3, 1) 4 x (4, 1)
+# expect signature sw: (sw t:(num, sym)) sym
+# expect warning: sw: variable a is bound and never read
+# expect value: y
+
+# ---
+# A parameter read with (a, b) = t takes its positions from its other uses, also later ones.
+(import "imports/flow.tn")
+(def (mk n) (n + 1, n))
+(def (sum t:(num, num)) (a, b) = t | a + b)
+(def (first2 t) (a, b) = t | a + (sum t))
+(def (snd t) (a, b) = t | b)
+s = ((mk 3) | id)
+(print (first2 s) (s | sum))
+s | snd
+
+# expect stderr: 11 7
+# expect signature first2: (first2 t:(num, num)) num
+# expect warning: first2: variable b is bound and never read
+# expect warning: snd: variable a is bound and never read
+# expect value: 3
+
+# ---
+# (a, b) = t reads the result of a function of its own group: the check of the whole group
+# tells the tuple's positions, whichever def is written first.
+(def (f2 n:num) (if (n > 0) (n, (g2 (n - 1))) (n, 0) n))
+(def (g2 n:num) (a, b) = (f2 n) | a)
+(g2 1)
+
+# expect signature f2: (f2 n:num) (num, num)
+# expect signature g2: (g2 n:num) num
+# expect warning: g2: variable b is bound and never read
+# expect value: 1
+
+# ---
+(def (g2 n:num) (a, b) = (f2 n) | a)
+(def (f2 n:num) (if (n > 0) (n, (g2 (n - 1))) (n, 0) n))
+(g2 1)
+
+# expect signature f2: (f2 n:num) (num, num)
+# expect signature g2: (g2 n:num) num
+# expect warning: g2: variable b is bound and never read
+# expect value: 1
+
+# ---
+# A tuple given on through two functions of the group is read by a third.
+(def (a1 n:num) (if (n > 0) (a2 (n - 1)) (n, (b1 n)) n))
+(def (a2 n:num) (a1 n))
+(def (b1 n:num) (if (n > 0) ((x, y) = (a2 (n - 1)) | x) 7 n))
+(x, y) = (a1 2)
+(b1 3) + y
+
+# expect signature a1: (a1 n:num) (num, num)
+# expect signature a2: (a2 n:num) (num, num)
+# expect signature b1: (b1 n:num) num
+# expect warning: b1: variable y is bound and never read
+# expect value: 7
+
+# ---
+# A body starting with a call that lacks its last parameter gives a function value, which
+# (a, b) = t does not read.
+(def (f2 n:num) (if (n > 0) (n, (g2 (n - 1))) (n, 0)))
+(def (g2 n:num) (a, b) = (f2 n) | a)
+(g2 1)
+
+# expect error: def (f2 n), def (g2 n): the body gives a->(num, num), where its calls in the functions it calls each other with take (num, a)
+
+# ---
+# (a, b) = t makes t a tuple of as many positions as names; the types written and the uses tell
+# the positions, and those nothing tells are type variables.
+(import "toy")
+(def (f fs t) (h:sym->num, k) = fs | (h t) + k)
+(def (g fs) (t, h:sym->num) = fs | (h t))
+(def (sw fs) (a, b) = fs | (b, a))
+(print (g ((sym "x"), size)) (sw (1, "a")))
+(f (size, 2) (sym "x + y"))
+
+# expect stderr: 1 (a, 1)
+# expect signature f: (f fs:(sym->num, num) t:sym) num
+# expect signature g: (g fs:(sym, sym->num)) num
+# expect signature sw: (sw fs:(a, b)) (b, a)
+# expect value: 7
+
+# ---
+(def (f fs) (h:sym->num, k) = fs | k)
+(f (size, 2))
+
+# expect signature f: (f fs:(sym->num, a)) a
+# expect warning: f: function variable h is bound and never read
+# expect value: 2
+
+# ---
+# The positions (a, b) = t binds are all t has.
+(def (f fs) (a, b) = fs | (c, d, e) = fs | e)
+
+# expect error: def (f fs): (c, d, e) = fs binds 3 names, but fs is (a, b), which has 2 positions
+
+# ---
+# The value a tuple's positions read is of the type the check gives it.
+(import "toy")
+(def (fs t) t | (size, 1))
+(sym "x + y") | fs
+
+# expect signature fs: (fs t:sym) (num, num)
+# expect value: (5, 1)
+
+# ---
+# A name of (a, b) = t holds a function where its type is written.
+(import "toy")
+f:sym->num = size
+fs = (f, 2)
+(h:sym->num, k) = fs
+(print (h (sym "x + y")) k (h (sym "x")))
+
+# expect stderr: 5 2 1
+# expect signature fs: (sym->num, num)
+
+# ---
+# A variable without a type written holds no function value.
+(import "toy")
+f:sym->num = size
+(h, k) = (f, 2)
+
+# expect error: position 0 of (f, 2) gives sym->num, a function value: a variable holds one where its type is written, as in (h:sym->num, k) = (f, 2)
+
+# ---
+# A variable holds one type: a tuple variable cannot hold a sym.
+t = (3, 4)
+(print t)
+t = (sym "x")
+
+# expect error: t = (sym "x"): t holds (num, num), so it cannot be bound to sym: (sym "x") gives sym
+
+# ---
+# A function written alone in a position is read the same whatever it gives, whether its type
+# is known when it is read (size) or given by the check of the group it is in (k): the check
+# gives the position its type.
+(import "imports/flow.tn")
+(def (w t:sym) (if 0 ((a, b) = (t | (k, 1)) | a) id (size t)))
+(def (k t:sym) (w t))
+(sym "x + y") | (w, k)
+
+# expect signature w: (w t:sym) num
+# expect signature k: (k t:sym) num
+# expect warning: w: variable b is bound and never read
+# expect value: (5, 5)
+
+# ---
+# On a list, a function written alone in a position runs on each element, as a step does.
+(import "imports/flow.tn")
+(print ((sym "x + y") | (union id (sym "x")) | (size, show)))
+(sym "x + y") | (index 0) | (size, 1)
+
+# expect error: show gets [sym] by @junction apply and @junction map alike: write the type it takes
+
+# ---
+# Where a position takes a function, the item there is read as an argument of that type is, for
+# a function defined before as for one of the group read together.
+(import "imports/flow.tn")
+(def (score fs:(sym->num, num) g) g | (h:sym->num, k) = fs | (filter (h <= k)))
+(sym "x + y") | (union id (sym "x")) | (score ((size * 2), 3))
+
+# expect value: [x]
+
+# ---
+(import "imports/flow.tn")
+(def (score fs n g) g | (h:sym->num, k) = fs | (filter (h <= k)) | (if (n > 0) (again (n - 1)) id))
+(def (again n g) g | (score (size, 2) n))
+(sym "x + y") | (union id (sym "x")) | (again 1)
+
+# expect signature score: (score fs:(sym->num, num) n:num g:[sym]) [sym]
+# expect value: [x]
+
+# ---
+(def (score fs n g) g | (h:sym->num, k) = fs | (filter (h <= k)) | (if (n > 0) (again (n - 1)) id))
+(def (again n g) g | (score (show, 2) n))
+(sym "x") | (again 1)
+
+# expect error: def (again n g): a position of the tuple takes sym->num; show gives text, not a num
+
+# ---
+# A tuple goes only to a parameter that takes a tuple of its type.
+(def (f t:(num, num) g:[sym]) g)
+(sym "x") | (f ("a", 1))
+
+# expect error: f takes t:(num, num); ("a", 1) gives (text, num)
+
+# ---
+# A def in a position that takes a function is its function value, applied after an unpack,
+# through a function variable and through another def.
+(import "imports/flow.tn")
+(def (dbl n:num) n * 2)
+(def (g fs:(num, num->num)) (a, h:num->num) = fs | a | h)
+(def (g2 fs:(num, num->num)) (a, h:num->num) = fs | (h a))
+(def (g3 fs:(num, num->num)) (a, h:num->num) = fs | k:num->num = h | a | k)
+(def (pass fs:(num, num->num)) (g fs))
+(print (g (3, dbl)) (g2 (4, dbl)) (g3 (5, dbl)) (pass (6, dbl)))
+h:num->num = dbl
+7 | h
+
+# expect stderr: 6 8 10 12
+# expect value: 14
+
+# ---
+# Partially applied defs and defs of several parameters in a tuple.
+(import "imports/flow.tn")
+(def (add k:num n:num) n + k)
+(def (g fs:(num, num->num)) (a, h:num->num) = fs | (h a))
+(def (g2 fs:(num, num->num->num)) (a, h:num->num->num) = fs | (h a 10))
+(def (g3 fs:(num, num->num->num)) (a, h:num->num->num) = fs | a | (h 10))
+(def (g4 n:num) x = n + 1 | t = (3, (add x)) | (b, h:num->num) = t | b | h)
+(print (g (3, (add 1))) (g2 (3, add)) (g3 (3, add)) (g4 1))
+u = (3, (add 2))
+(a, h:num->num) = u
+(h a)
+
+# expect stderr: 4 13 13 5
+# expect value: 5
+
+# ---
+(def @inline (dbl n:num) n * 2)
+(def (g fs:(num, num->num)) (a, h:num->num) = fs | a | h)
+(g (3, dbl))
+
+# expect error: dbl is @inline, a macro put in place where it is written, which is no function value: a position of the tuple takes num->num; write the steps it stands for, or define dbl without @inline
+
+# ---
+(def @inline (dbl n:num) n * 2)
+t = (3, dbl)
+
+# expect error: t = (3, dbl): dbl is @inline, a macro put in place where it is written, which is no function value: it is written alone with no previous step's output; write the steps it stands for, or define dbl without @inline
+
+# ---
+# A position of a tuple that holds a function gives the type it holds, as it is.
+(def (h p:(num->[num], num)) (f:num->[num], n) = p | 5 | f)
+(h (pipe.id, 1))
+
+# expect error: a position of the tuple takes num->[num]; id gives num
+
+# ---
+# The names an @inline body binds by destructuring a tuple are its own at each call.
+(import "imports/flow.tn")
+(def @inline (fst t) t | (a, b) = id | a)
+(print (fst (1, 2)))
+(print (fst ("x", 2)))
+
+# expect stderr: 1
+# expect stderr: x
+
+# ---
+# They do not clash with the caller's variables of the same names.
+(import "imports/flow.tn")
+(def @inline (fst t) t | (a, b) = id | a)
+(def (g n:num) (a, b) = (n, "s") | (fst (b, a)) | (print a b))
+(g 4)
+
+# expect stderr: 4 s
+# expect warning: g: variable b is bound and never read
+# expect value: s
+
+# ---
+# A parameter of a tuple type written as an argument of a function parameter is a value.
+(def (f step t:(num, text)) (step t))
+(def (fst_of p:(num, text)) (n, s) = p | (print s) | n)
+(f fst_of (1, "a"))
+
+# expect stderr: a
+# expect signature f: (f step:(num, text)->a t:(num, text)) a
+# expect value: 1
+
+# ---
+# A name of a tuple bound apart takes a type only where it holds a function value.
+(h:num, k) = (1, 2)
+
+# expect error: h:num in (h:num, k) = ...: a name there takes a type where it holds a function value, as in (h:num->num, k) = ...

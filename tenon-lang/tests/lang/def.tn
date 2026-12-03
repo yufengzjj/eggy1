@@ -1,0 +1,53 @@
+# A function with a written parameter type, run on a symbol.
+(import "toy")
+(def (under k:num t2) t2 | size <= k)
+t = (sym "x + 0")
+(assert (else 0 (under 5 (main t))) "x + 0 has at most 5 characters")
+t | pipeline | (show main)
+
+# expect error: (main t) gives sym?, where a sym is needed: write (else D (main t))
+
+# ---
+# A def whose body gives no value is a function without a result, also one without a body; a call passes on what it is given.
+(import "imports/flow.tn")
+(def (say x:num) (print "v" x))
+(def (check n:num) (assert (n > 0) "n is 0"))
+(def (nothing x))
+(def (f g) g | id | (print "a"))
+1 | say | (say) | (say 7) | (check 2) | check | nothing | (nothing 5) | f
+
+# expect stderr: v 1
+# expect stderr: v 1
+# expect stderr: v 7
+# expect stderr: a
+# expect signature say: (say x:num)
+# expect signature check: (check n:num)
+# expect signature nothing: (nothing x:a)
+# expect signature f: (f g:a) a
+# expect warning: def (nothing x): parameter x is never used in the body
+# expect value: 1
+
+# ---
+# A function without a result where a value is taken.
+(def (say x:num) (print "v" x))
+1 | (id (say 2))
+
+# expect error: say gives no value, where id takes x:a
+
+# ---
+# Without a previous step's output a function without a result is a function value, which
+# cannot be the program's value.
+(def (say x:num) (print "v" x))
+say
+
+# expect error: the program writes its value say: a function without a result has no show: function values have no impls
+
+# ---
+# A def never used is named in the warning with its whole head, its last parameter too.
+(def @inline (un3 d o) o | (case (some (a, b)) a none d))
+(def (k g) g | (print 1))
+1
+
+# expect warning: (def @inline (un3 d o) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (k g) ...) is never used: it runs only where a later item calls it
+# expect value: 1
