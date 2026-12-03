@@ -252,7 +252,7 @@ fn nested_assignments_parse_once() {
     assert!(matches!(parse(&number).unwrap(), Pipe::Bind(Slot::Global(_), _, _)));
     assert!(matches!(parse(&list).unwrap(), Pipe::Bind(Slot::Local(_, Holds::Value), _, _)));
     assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
-    for (s, msg) in [("keep = (((lowbits lowbits_lims) | size) + 1)", ""), ("t = (((lowbits lowbits_lims) | unshift) | (tfunc tfunc_lims))", ""), ("t = (((lowbits lowbits_lims) | size) | (tfunc tfunc_lims))", "t holds term->term, a function value"), ("t = (u)", "unknown name u")] {
+    for (s, msg) in [("keep = (((lowbits lowbits_lims) | size) + 1)", ""), ("t = (((lowbits lowbits_lims) | unshift) | (tfunc tfunc_lims))", ""), ("t = (((lowbits lowbits_lims) | size) | (tfunc tfunc_lims))", "t holds term->term, a function value"), ("t = (u)", "")] {
         match parse(s) {
             Ok(_) => assert!(msg.is_empty(), "{s}"),
             Err(e) => assert!(!msg.is_empty() && e.contains(msg), "{s}: {e}"),

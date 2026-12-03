@@ -521,6 +521,12 @@ impl<'t> Reader<'t> {
                 }
                 Node::Tuple(ps)
             }
+            // A name in parentheses is the same call as the name alone: parentheses only write
+            // arguments.
+            Some(Tok::Close) if matches!(&first.stages[..], [s] if matches!(&s.items[..], [Syn { node: Node::Name(n), .. }] if *n != "case")) => {
+                self.at += 1;
+                return Ok(first.stages.into_iter().next().unwrap().items.into_iter().next().unwrap());
+            }
             Some(Tok::Close) => Node::Paren(call_first(first, at)),
             t => return Err(format!("expected ), found {}", show_tok(t))),
         };

@@ -515,6 +515,19 @@ fn mapped(cx: &Infer, e: &Pipe, g: &Ty, w: &Ty) -> Option<String> {
             })
         }
         Pipe::Seq(ps) => ps.last().and_then(|q| mapped(cx, q, g, w)),
+        // A name written alone is the same call as the name in parentheses.
+        Pipe::Apply(a) if a.feed.joint().is_some_and(|j| j.junction.is_some() && !j.applies) => match &a.head {
+            Head::Call { written: Pipe::App(Fun::Builtin(b), args), .. } if b.sig.last.is_some() => Some(element(b, args)),
+            Head::Call { written: Pipe::App(Fun::Def(c), _), .. } => {
+                let d = &c.def;
+                let sig = def_sig(cx, c).0;
+                Some(match d.implicit().is_some() {
+                    true => format!("{} takes one element and here it gets a list: write ({} ... X), X one element of it", d.name, d.name),
+                    false => format!("{} takes {} and gives {}; here it gets a list: write ({} X), X one element of it", d.name, sig.last.as_ref()?, sig.result, d.name),
+                })
+            }
+            _ => None,
+        },
         _ => None,
     }
 }

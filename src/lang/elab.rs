@@ -92,6 +92,11 @@ impl<'s> Items<'s> {
         Items { items: &s.items, k: 1, end: s.end }
     }
 
+    /// No arguments: the call of a name written alone.
+    pub(crate) fn none() -> Items<'s> {
+        Items { items: &[], k: 0, end: usize::MAX }
+    }
+
     pub(crate) fn peek(&self) -> Option<&'s Syn<'s>> {
         self.items.get(self.k)
     }
@@ -923,10 +928,11 @@ impl<'a> Elab<'a> {
             return self.no_result(n, s, Vec::new());
         }
         if let Some(s) = get(n).filter(|s| !s.is_op()) {
-            if s.required()
-                && let Some(p) = self.bare_partial(n, s, true)?
-            {
-                return Ok(p);
+            if s.required() {
+                return match self.bare_partial(n, s, true)? {
+                    Some(p) => Ok(p),
+                    None => self.call(s, &mut Items::none()),
+                };
             }
             if !s.required() {
                 let p = bare(n)?;
@@ -988,7 +994,6 @@ impl<'a> Elab<'a> {
     fn paren_step(&mut self, x: &Syn) -> Result<Pipe, String> {
         let Some(st) = x.head_stage() else { return self.paren_pipe(x.paren().expect("no tuple")) };
         let head = &st.items[0];
-        let any_args = st.items.len() > 1;
         let mut c = Items::of(x);
         let n = match &head.node {
             Node::Assign(Lhs::Name(_), _) => return self.pipe(Stages::of(x.paren().unwrap())),
@@ -997,40 +1002,40 @@ impl<'a> Elab<'a> {
             _ => return self.paren_pipe(x.paren().unwrap()),
         };
         let p = match () {
-            _ if self.defs.get(n).is_some_and(|d| !d.params.is_empty() || (d.run || d.last.is_some()) && any_args) => self.def_call(n, &mut c)?,
-            _ if self.param(n).is_none() && self.fn_var(n).is_some_and(|t| !(t.on_step_value() && st.items.len() == 2 && self.explicit_next(&c, false))) && any_args => {
+            _ if self.defs.get(n).is_some_and(|d| !d.params.is_empty() || d.run || d.last.is_some()) => self.def_call(n, &mut c)?,
+            _ if self.param(n).is_none() && self.fn_var(n).is_some_and(|t| !(t.on_step_value() && st.items.len() == 2 && self.explicit_next(&c, false))) => {
                 let t = self.fn_var(n).unwrap();
                 self.value_call(self.fn_read(n.into()), Some(t), &mut c)?
             }
-            _ if self.param(n).is_some_and(|i| self.params[i].ty.as_ref().is_some_and(|t| matches!(t, Ty::Fn(..)) && !(t.on_step_value() && st.items.len() == 2 && self.explicit_next(&c, false)))) && any_args => {
+            _ if self.param(n).is_some_and(|i| self.params[i].ty.as_ref().is_some_and(|t| matches!(t, Ty::Fn(..)) && !(t.on_step_value() && st.items.len() == 2 && self.explicit_next(&c, false)))) => {
                 let i = self.param(n).unwrap();
                 let t = self.params[i].ty.clone().unwrap();
                 self.use_param(n, t.clone())?;
                 self.value_call(param_var(i, n.into()), Some(t), &mut c)?
             }
-            _ if self.param(n).is_some_and(|i| self.params[i].ty.is_none()) && any_args && !(st.items.len() == 2 && self.explicit_next(&c, false)) => {
+            _ if self.param(n).is_some_and(|i| self.params[i].ty.is_none()) && !(st.items.len() == 2 && self.explicit_next(&c, false)) => {
                 self.count_param(n);
                 self.called_param(n);
                 let i = self.param(n).unwrap();
                 self.value_call(param_var(i, n.into()), None, &mut c)?
             }
-            _ if self.param(n).is_none() && self.fn_var(n).is_some_and(|t| t.on_step_value()) && any_args => {
+            _ if self.param(n).is_none() && self.fn_var(n).is_some_and(|t| t.on_step_value()) => {
                 let Some(value) = self.explicit_arg(&mut c)? else { return Err(format!("{n} takes one value: ({n} x)")) };
                 applied(self.fn_read(n.into()), value)
             }
-            _ if self.param(n).is_some() && any_args => {
+            _ if self.param(n).is_some() => {
                 let Some(value) = self.explicit_arg(&mut c)? else { return Err(format!("parameter {n} takes one value: ({n} x)")) };
                 self.step_param(n)?;
                 applied(param_var(self.param(n).unwrap(), n.into()), value)
             }
             _ if n == "import" => return Err(NO_IMPORT.into()),
-            _ if any_args && var_index(n).is_some() => return Err(format!("{n} is a global variable, which holds a value and takes no arguments: write {n} alone")),
-            _ if any_args && self.param(n).is_none() && self.value_var(n) => {
+            _ if var_index(n).is_some() => return Err(format!("{n} is a global variable, which holds a value and takes no arguments: write {n} alone")),
+            _ if self.param(n).is_none() && self.value_var(n) => {
                 return Err(format!("{n} is a value variable, which takes no arguments: write {n} alone; a variable holds a function where its type is written ({n}:TYPE)"));
             }
             _ => match get(n) {
-                Some(s) if !s.params.is_empty() || any_args => self.call(s, &mut c)?,
-                _ => return self.paren_pipe(x.paren().unwrap()),
+                Some(s) => self.call(s, &mut c)?,
+                None => return self.paren_pipe(x.paren().unwrap()),
             },
         };
         self.close(&c)?;
@@ -1050,13 +1055,11 @@ impl<'a> Elab<'a> {
         Ok(self.stages(ss, Vec::new())?.into_iter().map(Top::step).collect())
     }
 
-    /// Whether the parentheses `x` are a call: their first item names a function, and
-    /// arguments follow it or it takes some.
+    /// Whether the parentheses `x` are a call: their first item names a function.
     fn is_call(&self, x: &Syn) -> bool {
         let Some(st) = x.head_stage() else { return false };
         let Some(n) = st.items[0].name() else { return false };
-        let named = self.param(n).is_some() || self.fn_var(n).is_some() || get(n).is_some_and(|s| !s.is_op()) || self.defs.contains_key(n);
-        named && (st.items.len() > 1 || get(n).is_some_and(|s| !s.params.is_empty()) || self.defs.get(n).is_some_and(|d| !d.params.is_empty()))
+        self.param(n).is_some() || self.fn_var(n).is_some() || get(n).is_some_and(|s| !s.is_op()) || self.defs.contains_key(n)
     }
 
     /// The right side of `n = ...`, read once: for a global variable a value argument of the

@@ -146,7 +146,7 @@
 (import "mba")
 (parse num_type "x") | main | t = (u)
 
-# expect error: unknown name u
+# expect error: the program reads variable u where it may be unbound: bind it (u = ...) before the read, not in an argument of a call
 
 # ---
 (import "mba")
