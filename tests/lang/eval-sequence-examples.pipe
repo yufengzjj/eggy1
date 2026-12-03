@@ -1060,3 +1060,75 @@ x
 # expect warning: (def (inc2 n) ...) is never used: it runs only where a later item calls it
 # expect warning: def (bad n): parameter n is never used in the body
 # expect value: 16
+
+# ---
+# Each position of a tuple is evaluated on its own.
+(type @derive show (res a) <err: text | ok: a>)
+(def @junction (apply step x) (step x))
+(def @junction (map step l) (list.map step l))
+(def @junction (each step l) (list.flat_map step l))
+(def @junction (then step r) (case (ok v) (step v) (err m) (err m) r))
+(def @junction (lift step r) (case (ok v) (ok (step v)) (err m) (err m) r))
+(def @convert (one x) (list.one x))
+(def @convert (second t) (a, b) = t | b)
+(def (inc n:num) n + 1)
+(def (add k:num n:num) n + k)
+(def (pair a:num b:num) a * 10 + b)
+(def (dup n:num) (list.concat (list.one n) (list.one n)))
+(def (twice l:[num]) (list.concat l l))
+(def (head l:[num]) (else 0 (list.index 0 l)))
+(def (okp n:num) (ok n))
+(def (bad n:num) (err "not positive"))
+(def (pos n:num) (if (id > 0) okp bad n))
+(def (ap f:num->[num]) (f 2))
+(def (two) 2)
+(def (inc2 n) n + 1)
+l = (list.concat (list.one 1) (list.one 2))
+5 | (1, inc, (add 10), inc * 2)
+
+# expect warning: (def (pair a b) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (dup n) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (twice l) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (head l) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (pos n) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (ap f) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (two) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (inc2 n) ...) is never used: it runs only where a later item calls it
+# expect warning: def (bad n): parameter n is never used in the body
+# expect value: (1, 6, 15, 12)
+
+# ---
+(type @derive show (res a) <err: text | ok: a>)
+(def @junction (apply step x) (step x))
+(def @junction (map step l) (list.map step l))
+(def @junction (each step l) (list.flat_map step l))
+(def @junction (then step r) (case (ok v) (step v) (err m) (err m) r))
+(def @junction (lift step r) (case (ok v) (ok (step v)) (err m) (err m) r))
+(def @convert (one x) (list.one x))
+(def @convert (second t) (a, b) = t | b)
+(def (inc n:num) n + 1)
+(def (add k:num n:num) n + k)
+(def (pair a:num b:num) a * 10 + b)
+(def (dup n:num) (list.concat (list.one n) (list.one n)))
+(def (twice l:[num]) (list.concat l l))
+(def (head l:[num]) (else 0 (list.index 0 l)))
+(def (okp n:num) (ok n))
+(def (bad n:num) (err "not positive"))
+(def (pos n:num) (if (id > 0) okp bad n))
+(def (ap f:num->[num]) (f 2))
+(def (two) 2)
+(def (inc2 n) n + 1)
+l = (list.concat (list.one 1) (list.one 2))
+l | (1, inc)
+
+# expect warning: (def (add k n) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (pair a b) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (dup n) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (twice l) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (head l) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (pos n) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (ap f) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (two) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (inc2 n) ...) is never used: it runs only where a later item calls it
+# expect warning: def (bad n): parameter n is never used in the body
+# expect value: (1, [2, 3])
