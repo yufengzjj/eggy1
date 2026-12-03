@@ -162,7 +162,7 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 - **`run(source, &options)`**：读、查、跑，给出 `Outcome { value, warnings }`。
 - **`execute(&compiled, &options)`**：跑读好的程序，给出 `Ran { value, written }`：`value` 是最后一个顶层语句的值（最后是定义或赋值时没有），`written` 是它照类型的 `show` 写出的文本。
 - **`execute_then(&compiled, &options, f)`**：同 `execute`，然后在程序最外层的作用域里调用 `f`（全局变量还是程序给的值），给出 `(Ran, f 的结果)`；测试用它在默认程序的变量下调用库的代码。
-- **`Options { globals, max_depth }`**：`globals` 是程序第一步之前执行的 `NAME = VALUE`（按程序读名字），`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](../lang/functions.md#redefinition-recursion)》 第 6 节）。
+- **`Options { globals, max_depth }`**：`globals` 是程序第一步之前执行的 `NAME = VALUE`（按程序读名字；程序和它导入的模块里这个变量的定义照《[变量与作用域](../lang/variables.md#top-level-definitions)》 第 7 节替换它们，《[eggy1 的程序](program.md#command-line)》 第 3 节），`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](../lang/functions.md#redefinition-recursion)》 第 6 节）。
 - **`Error`**：读、查、跑的错误都是它，`run`、`execute`、`install`、`check` 和原生代码都返回 `Result<_, lang::Error>`。消息是私有的：`Error::new(msg)` 做一个，`message()` 读，`Display` 写出它。`fail()` 把它记成当前运行的错误，给嵌套的运行用：在 `Fun::call` 里失败、又不能返回 `Result` 的代码（mba 的 `Sub::on` 给出 `Option<Term>`）调 `e.fail()`，之后这个运行的每一步都给出这个错误；外层用 `Call::failed()`、`Fun::failed()` 查。
 
 跑的程序只经 `Compiled`：宿主不碰语法树。eggy1 的 `Passes`（`src/passes.rs`）是一个 `Compiled` 加 egglog 的调度，`Deref` 到 `Compiled`，`execute` 在调度下调 `lang::execute`。

@@ -6,10 +6,10 @@
 ## 1. 词法：名字、数、字符串和记号
 
 - 空白只用来分隔；`#` 到行尾是注释。换行分开顶层的项（第 2 节）。
-- **名字**以字母或 `_` 开头，只含字母、数字和 `_`：`polish_factor`、`semi_bit_split`、`split_runs`。`-`、`/` 这些有含义的符号都不在名字里，所以 `size-mul` 是 `size - mul`，`x/2` 是 `x / 2`。名字可以带上它的模块，写成**全名** `MODULE.NAME`（《[名字和模块](modules.md#modules)》 第 2 节）：两段都照上面的规则，中间一个 `.`，两边不能有空白。只有一层模块：`a.b.c` 报 `a name has one '.' at most: MODULE.NAME`，`x.2` 报 `a name part starts with a letter or _: x.2`，`list. index` 报 `unexpected character '.' in pipeline`（数只有整数，`.` 别处没有用处）。
+- **名字**以字母或 `_` 开头，只含字母、数字和 `_`：`max_size`、`use_cache`、`x2`。`-`、`/` 这些有含义的符号都不在名字里，所以 `a-b` 是 `a - b`，`x/2` 是 `x / 2`。名字可以带上它的模块，写成**全名** `MODULE.NAME`（《[名字和模块](modules.md#modules)》 第 2 节）：两段都照上面的规则，中间一个 `.`，两边不能有空白。只有一层模块：`a.b.c` 报 `a name has one '.' at most: MODULE.NAME`，`x.2` 报 `a name part starts with a letter or _: x.2`，`list. index` 报 `unexpected character '.' in pipeline`（数只有整数，`.` 别处没有用处）。
 - **数**（整数字面量）是十进制非负整数，最大 18446744073709551614（2^64 - 2；再大报 `number too large`）。它的类型是登记的源声明为 `@integers` 的外部类型，即模块 `num` 的 `num`（《[值、类型和管线](pipeline.md#foreign)》 第 4 节）。
-- **字符串**写在双引号里：`"max_leaves is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值，类型是登记的源声明为 `@strings` 的外部类型，即模块 `io` 的 `text`（《[值、类型和管线](pipeline.md#foreign)》 第 4 节）；它和数一样是一项，凡是取一个值的地方都可以写，和参数的类型怎样写无关：要文本的参数（`assert` 的消息、`print` 的值、`(tag "rerun_printed" trace p)` 这样的统计名、`parse` 的参数）、类型是类型变量或没写类型的参数（`(id "x")`、`(same "a" "b")`、`(def (f s) s)` 之后的 `(f "y")`）、列表参数（照接点的规则作成只含它的列表：`(distinct "a")` 给出 `[a]`）、元组的位置、表达式的操作数，或一步、单独一条顶层语句（它的值是这段文本）。接不上所在的位置是检查时的类型错误：`(1 + "x")` 报 `"x" gives text, not a num`，函数类型的位置上 `(filter "x" l)` 报 `filter takes c:a->num; "x" gives text, not a num`。
-- `inf` 不是字面量，是模块 `num` 的没有参数的函数 `(extern @pure (inf) num)`，给出比所有整数都大的数（+∞，《[表达式](expressions.md#operators)》 第 1 节）；名字照一般的规则查找（《[名字和模块](modules.md#lookup)》 第 4 节）：可以写全名 `num.inf`，参数不能叫 `inf`（看得见的全局名字），程序在自己的模块里定义 `inf` 之后，不带模块写 `inf` 有歧义（`inf is ambiguous: program.inf and num.inf are both visible; write one of them`）。空列表同样是内置函数 `empty` 给出的值（《[化简库的内置函数](../lang-lib/builtins.md)》 第 4.1 节）。
+- **字符串**写在双引号里：`"n is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值，类型是登记的源声明为 `@strings` 的外部类型，即模块 `io` 的 `text`（《[值、类型和管线](pipeline.md#foreign)》 第 4 节）；它和数一样是一项，凡是取一个值的地方都可以写，和参数的类型怎样写无关：要文本的参数（`assert` 的消息、`print` 的值、`def` 的 `s:text`）、类型是类型变量或没写类型的参数（`(id "x")`、`(same "a" "b")`、`(def (f s) s)` 之后的 `(f "y")`）、列表参数（照接点的规则作成只含它的列表：`(distinct "a")` 给出 `[a]`）、元组的位置、表达式的操作数，或一步、单独一条顶层语句（它的值是这段文本）。接不上所在的位置是检查时的类型错误：`(1 + "x")` 报 `1 + "x" has operands of two types: num and text`，函数类型的位置上 `(filter "x" l)` 报 `filter takes c:a->num; "x" gives text, not a num`。
+- `inf` 不是字面量，是模块 `num` 的没有参数的函数 `(extern @pure (inf) num)`，给出比所有整数都大的数（+∞，《[表达式](expressions.md#operators)》 第 1 节）；名字照一般的规则查找（《[名字和模块](modules.md#lookup)》 第 4 节）：可以写全名 `num.inf`，参数不能叫 `inf`（看得见的全局名字），程序在自己的模块里定义 `inf` 之后，不带模块写 `inf` 有歧义（`inf is ambiguous: program.inf and num.inf are both visible; write one of them`）。空列表同样是模块 `list` 的没有参数的函数 `empty` 给出的值（《[值、类型和管线](pipeline.md#lists)》 第 2 节）。
 - 其他记号：`( ) [ ] ? | = || && ! + - * / < <= > >= == != @ : ,`。`=` 是定义和赋值，`==` 是比较；`@` 写 `def` 和 `extern` 的属性，`:` 写参数的类型（《[函数定义](functions.md#def)》 第 1、2 节），`[` `]` 和 `?` 只写在类型里（列表 `[X]`、`X?`；没有列表的字面量，空列表是 `empty`；`X?` 是带 `@postfix` 的别名的写法，《[值、类型和管线](pipeline.md#opt)》 第 3 节），`,` 隔开元组的位置（《[元组](tuples.md)》）。类型的位置上 `<` `>` 括起和类型，`|` 隔开它的选项，`:` 写选项带的值的类型（`<none | some: num>`，《[和类型、case 和类型别名](sums.md#sum-types)》 第 1 节）；别处 `<`、`>` 是比较。别的字符（如 `;`）报 `unexpected character ';' in pipeline`。
 
 <a id="lines"></a>
@@ -21,12 +21,12 @@
 - 用 `|` 接：行尾是 `|`，或下一行（它的代码，不算空行和注释）以 `|` 开头，都接着读下一行。
 
 ```
-(parse num_type "x + 0")
-  | main
+3
+  | (print "a")
   | show
 ```
 
-是一项。`;` 不分项（是错误）。`--show-passes` 开头的注释每项一行（《[程序](program.md#command-line)》 第 4 节），去掉 `# ` 就是这条规则读得回的程序。
+是一项（写 `a`，给出文本 `3`；用《[求值](evaluation.md#choosing)》 第 3.2 节的接点）。`;` 不分项（是错误）。
 
 <a id="grammar"></a>
 ## 3. 文法
@@ -45,7 +45,7 @@ step    := NAME                            # 不带参数的函数（包括 def 
          | expr                            # 写出的值：字面量或运算符表达式（《[表达式](expressions.md#operators)》 第 1 节）
          | NAME '=' item                   # 给全局变量赋值：右边是那个变量的类型的值参数的实参；绑定局部变量：右边是一步（《[变量与作用域](variables.md#assignment-rhs)》 第 6 节）
          | NAME ':' TYPE '=' item          # 绑定函数变量（《[函数定义](functions.md#function-values)》 第 8 节）
-         | '(' FUNC arg* last? ')'         # 函数调用（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节、《[函数定义](functions.md#calls-closures)》 第 3 节）
+         | '(' FUNC arg* last? ')'         # 函数调用（《[函数定义](functions.md#calls-closures)》 第 3 节）
          | '(' program ')'                 # 分组：一条嵌套的序列
          | '(' 'case' (PAT BODY)+ X? ')'   # 按标签拆一个和类型的值（《[和类型、case 和类型别名](sums.md#case)》 第 4 节）；PAT := TAG | '(' TAG BIND ')' | '(' TAG '(' BIND (',' BIND)+ ')' ')' | '_'，BIND := NAME | NAME ':' TYPE（函数变量），BODY 和 X 各是一项
 last    := NAME | '(' program ')'          # 写出的最后一个参数（《[函数定义](functions.md#calls-closures)》 第 3 节）
@@ -58,7 +58,7 @@ item    := NAME | NUM | STRING | TUPLE     # 一项：名字、字面量、元�
          | '(' FUNC arg* last? ')'         # 调用
          | '(' program ')'                 # 括号里的管线：一条序列，给出最后一步的值
 CMP     := '<' | '<=' | '>' | '>=' | '==' | '!='
-def     := '(' 'def' ATTR* '(' NAME param* ')' body? ')'    # 定义函数（《[函数定义](functions.md)》），是 --passes 的一项；没有 body 时没有结果
+def     := '(' 'def' ATTR* '(' NAME param* ')' body? ')'    # 定义函数（《[函数定义](functions.md)》）；没有 body 时没有结果
 ATTR    := '@inline' | '@junction' | '@convert'   # 三者只写一个（《[函数定义](functions.md#junction-defs)》 第 10 节）；extern 的属性是 @pure（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md#derive)》 第 8 节）、@postfix、@default F（《[和类型、case 和类型别名](sums.md#aliases)》 第 2、7 节）
 param   := NAME | NAME ':' TYPE            # TYPE 见下面的类型（《[函数定义](functions.md#function-values)》 第 8 节）
 body    := program                         # 函数体只有一种，结果类型由检查给
@@ -70,22 +70,22 @@ ATYPE   := TYPE                            # 外部类型的类型参数（《[�
 <a id="types"></a>
 ## 4. 类型的写法
 
-类型：`ALIAS` 是类型别名（`(type (maybe a) <nothing | just: a>)` 定义的 `maybe`），带参数的同外部类型写成 `(maybe num)`；`SUM` 是和类型。`FOREIGN` 是登记的外部类型（语言的 `num`、`text`，宿主的 `term`），带类型参数的写成 `(FOREIGN A ...)`（`(table term num)`，《[值、类型和管线](pipeline.md#foreign)》 第 4 节）；`[X]` 是列表（模块 `list` 的外部类型 `array` 的写法，`(array X)` 也能写，《[值、类型和管线](pipeline.md#foreign)》 第 4 节），`X?` 是 `X` 或 none（模块 `opt` 的别名 `(opt X)`，《[值、类型和管线](pipeline.md#opt)》 第 3 节），`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）、`@pure` 和 `where` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里的字母只写在别名的头、trait 的头和方法的签名、`impl` 的头里，只在那一项里有意义（《[和类型、case 和类型别名](sums.md#aliases)》 第 2 节、《[trait 和实现](traits.md)》）；别处不写类型变量，多态的签名和它的约束由推断给出（《[函数定义](functions.md#params)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:term?`、`k:num?`、`f:term->term?`）；写错的类型报 `unknown type bogus of parameter x; known: num text term counter ..., [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，带参数的写成 `(table k v)`）。
+类型：`ALIAS` 是类型别名（`(type (maybe a) <nothing | just: a>)` 定义的 `maybe`），带参数的同外部类型写成 `(maybe num)`；`SUM` 是和类型。`FOREIGN` 是登记的外部类型（语言的 `num`、`text`，和宿主登记的），带类型参数的写成 `(FOREIGN A ...)`（`(table num text)`，《[值、类型和管线](pipeline.md#foreign)》 第 4 节）；`[X]` 是列表（模块 `list` 的外部类型 `array` 的写法，`(array X)` 也能写，《[值、类型和管线](pipeline.md#foreign)》 第 4 节），`X?` 是 `X` 或 none（模块 `opt` 的别名 `(opt X)`，《[值、类型和管线](pipeline.md#opt)》 第 3 节），`A->B->C` 取两个参数，结果是函数时加括号 `A->(B->C)`。类型变量（一个小写字母，`a`、`b`）、`@pure` 和 `where` 只写在登记的源的 `extern` 声明里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；程序里的字母只写在别名的头、trait 的头和方法的签名、`impl` 的头里，只在那一项里有意义（《[和类型、case 和类型别名](sums.md#aliases)》 第 2 节、《[trait 和实现](traits.md)》）；别处不写类型变量，多态的签名和它的约束由推断给出（《[函数定义](functions.md#params)》 第 2 节）。参数的注解可以是任何程序能写的类型（`x:text?`、`k:num?`、`f:num->num?`）；写错的类型报 `unknown type bogus of parameter x; known: num text, [X], X?, (A, B) and A->B`（外部类型照登记的写法列出，`num text` 之后是宿主登记的，带参数的写成 `(table k v)`）。
 
 <a id="precedence"></a>
 ## 5. 优先级、步骤和表达式
 
 - 优先级从松到紧，只看字面：
   1. `|`：分开它所在括号里的步骤；
-  2. 并排写的项：一个函数和它的参数（`(repeat 3 a)`、`(best 1 a b)`）；
+  2. 并排写的项：一个函数和它的参数（`(index 0 l)`、`(union a b)`）；
   3. 表达式的运算符：`||`、`&&`、`!`、比较、`+ -`、`* /`（从松到紧）。同级左结合；比较不能连写（`a < b < c` 报错），`!a < b` 是 `!(a < b)`。
   
-  所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`，`(filter size > 2)` 是 `(filter (size > 2))`，`(repeat restarts - 1 later)` 是 `(repeat (restarts - 1) later)`。`=` 的右边是一项：`split_runs = n | p` 是 `(split_runs = n) | p`。和 Haskell 不同：Haskell 里函数应用比运算符紧（`any mul > 1` 是 `(any mul) > 1`）。
+  所以 `(union a b | c)` 是 `(union a b) | c`，`(filter id > 2)` 是 `(filter (id > 2))`，`(index n - 1 l)` 是 `(index (n - 1) l)`。`=` 的右边是一项：`keep = n | p` 是 `(keep = n) | p`。和 Haskell 不同：Haskell 里函数应用比运算符紧（`any f > 1` 是 `(any f) > 1`）。
 - 序列的每一步可以是任何 `step`：函数调用、赋值、分组都能接在一起。
 - 表达式只有一种：运算符表达式是写成中缀的调用，条件和数是同一种东西（《[表达式](expressions.md)》）。一项读成什么只看它要交给的位置的类型是不是函数类型（《[函数定义](functions.md#params)》 第 2 节），不看要不要数或文本。
-- 调用、参数和步骤怎么分只看字面，不看签名：`|` 总是分开它所在的括号里的步骤，括号里 `|` 前面并排写的几项是一个调用，所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`。作为参数的管线如果含 `|`，要加括号：`(best 1 (a | b) c)`、`(repeat 3 (a | b))`。参数个数就是写了几个，没有可以省略的参数（`(if c p)` 少了 `q`，是函数值）。
+- 调用、参数和步骤怎么分只看字面，不看签名：`|` 总是分开它所在的括号里的步骤，括号里 `|` 前面并排写的几项是一个调用，所以 `(union a b | c)` 是 `(union a b) | c`。作为参数的管线如果含 `|`，要加括号：`(union (a | b) c)`、`(filter (a | b))`。参数个数就是写了几个，没有可以省略的参数（`(if c p)` 少了 `q`，是函数值）。
 
 <a id="call-or-group"></a>
 ## 6. 调用还是分组、保留字和参数个数
 
-`(` 后面紧跟函数名时是调用，否则是分组：`(size t)`、`(minimal minimal_lims t)` 是调用，`(size + 1)` 是括号里的管线。括号里只有一个名字时就是这个名字（`(size)` 即 `size`，《[求值](evaluation.md#model)》 第 0 节）。内置函数名、`extern`、`def`、`case`、`type`、`trait`、`impl` 和 `where` 是保留字，不能用作 `def` 名、变量名和参数名；函数单独写在步骤位置、或少写了参数时，缺的参数由接点填入，没有接点接得上时是剩下参数的函数值（《[求值](evaluation.md#bare-names)》 第 4 节，第 8 节）；多写了参数时按个数报，最后一个参数可以由 `|` 给出：`(lowbits lowbits_lims x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；最后一个参数是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
+`(` 后面紧跟函数名时是调用，否则是分组：`(inc t)`、`(index 0 l)` 是调用，`(inc + 1)` 是括号里的管线。括号里只有一个名字时就是这个名字（`(inc)` 即 `inc`，《[求值](evaluation.md#model)》 第 0 节）。内置函数名、`extern`、`def`、`case`、`type`、`trait`、`impl` 和 `where` 是保留字，不能用作 `def` 名、变量名和参数名；函数单独写在步骤位置、或少写了参数时，缺的参数由接点填入，没有接点接得上时是剩下参数的函数值（《[求值](evaluation.md#bare-names)》 第 4 节，第 8 节）；多写了参数时按个数报，最后一个参数可以由 `|` 给出：`(def (inc n:num) n + 1)` 之后 `(inc 2 x)` 报 `inc takes 1 argument; | gives the last: (inc n:num) num`（个数写成 `N arguments`、`N or more arguments`；最后一个参数是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。

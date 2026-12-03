@@ -1,0 +1,11 @@
+# 库和宿主
+
+管线语言本身（语法、求值、类型、语言的模块）见《[管线语言](../lang/README.md)》。这里是宿主一侧：语言的 Rust 接口（登记库、运行程序），和宿主 eggy1 的化简库（模块 `mba`、`term`）与命令行。
+
+| 文件 | 内容 |
+|---|---|
+| [宿主怎样登记](host.md) | Rust 一侧：`Library`、`install`、`NativeFn`、`Call`、`Fun`；运行（`Program`、`Compiled`、`run`、`execute`、`Options`、`Outcome`、`Ran`）；值和 Rust 类型；`Global`；视图 |
+| [eggy1 的程序](program.md) | 化简库、序言和 `mba.pipe`、`mba` 的接点；`eggy1 run`；命令行写出的程序、`--show-passes`、`--show-builtins`；`parse`、`show`、`num_type` |
+| [化简库的内置函数](builtins.md) | 交给 pass 的函数；`extern` 的签名和外部类型的登记；语言的列表函数和组合子；化简库的 pass |
+| [化简库的变量](variables.md) | `mba` 的开关、运行的变量、预算与时限、限值 |
+| [命令行和 --passes](../cli.md) | `--passes` 的项和简写、源文件 |

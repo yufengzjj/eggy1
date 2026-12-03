@@ -14,9 +14,16 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 调用它们和调用别的 `def` 一样是一次**运行**（《[函数定义](../lang/functions.md#inline)》 第 4 节）；`prepass` 对一个项是一次单独的运行，`polish` 对每个元素也是。pass 在 Rust 里调用一个函数参数时，它也是一次单独的运行，里面的步骤照常计入统计（`(rebuild rewrite)` 的 `lowbits`、`unshift`……）；参数是单项内置函数的调用时（函数体只是 `(memo ...)` 的 `rewrite`），直接运行它，不像一个步骤那样计入统计。
 
+语言的规则在化简库里的几处用法（《[函数定义](../lang/functions.md)》）：
+
+- **先调用后定义、晚绑定**（第 6 节）：`mba.pipe` 里 `rewrite` 和 `simba_steps` 互相调用。后面的 `def`（`--passes` 的项、`file=PATH`）重新定义上表的函数时，替换它们的所有调用，也包括 `mba.pipe` 里的、传给 pass 的函数参数；`(def (mba.rewrite g) g)` 之后 `rewrite` 仍是 `(rewrite g:[term]) [term]`。`@inline` 没有晚绑定：重新定义 `gates` 不会改变已经读好的 `prepass_steps`。
+- **递归**（第 6 节）：`rewrite` 经过 `(again rewrite p)`、`(regions rewrite p)`、`(poly_mba poly_lims rewrite cofactor_steps)` 回到自己，`simba_steps` 经过 `peel` 回到自己；`mba.pipe` 的 `repeat_then`、`repeat_smaller` 是递归写的循环。eggy1 用默认的递归层数（2000），`prepass=lowbits | prepass_steps`、`rewrite=(again rewrite rewrite)` 在运行时报 `recursion deeper than 2000 calls in ..., the run's limit`。正常的程序嵌套的层数和它重建的项的深度相当（deep、Tigress、LLVM 数据上最多 128 层）。
+- **函数参数是闭包**（第 3 节）：局部变量的读写检查对函数参数在调用处做，它可能运行多次或不运行（同 `repeat` 的 `p`）。`mba.pipe` 的 `pipeline` 就这样把更新变量 `low` 的一步 `low = (newest = all_of | low | (best 1 id newest))` 作为参数 `seen` 传给 `first_round`、`later`，它们每做完一次预处理、一次提取就运行它。没有名字的运行状态只有 `scope` 的缓存，它跟着函数参数实际运行的位置走（同 `best` 拿到函数参数时）；在 `scope` 里调用的 `def` 里，单项 pass 仍共用那个 `scope` 的缓存。
+- **值参数**（第 2.1 节）不进缓存键（缓存键是 `memo_key` 的那几个全局变量，第 4.5 节）；赋给有上限的变量时不检查，要检查就在赋值后写 `check_limits`（`(def (f n g) g | max_leaves = n | check_limits | rewrite)` 调用成 `(f 8)` 时这次运行报 `max_leaves is at most 6`，《[化简库的变量](variables.md#limits-check)》 第 4 节）。文本不能拼成变量名：`(cand pre_unified "unified" p)` 把开关和来源名分开传。
+
 ## 2. 内置函数的签名
 
-内置函数的签名用 `extern` 声明在它所属模块登记的源里（《[名字和模块](../lang/modules.md#modules)》 第 2 节）：语言的 `src/lang/core/{opt,list,pipe,num,io,time}.pipe`，宿主的 `src/term.pipe`（外部类型 `term` 的函数）和 `src/mba.pipe`（化简库）；进程开头 `install` 时全部读入（《[宿主怎样登记](host.md)》）；宿主用 `Library::opens` 列出每个程序都打开的模块（`term`），这些模块不能导入，别的（`mba`）的函数要在程序 `(import "mba")` 后才看得见。函数体在 Rust 里实现；《[表达式](../lang/expressions.md#numeric-functions)》 第 3 节，第 3、4 节的表是它们的说明，完整的签名以这些源为准（`--show-builtins` 按模块列出，写全名）：
+内置函数的签名用 `extern` 声明在它所属模块登记的源里（《[名字和模块](../lang/modules.md#modules)》 第 2 节）：语言的 `src/lang/core/{opt,list,pipe,num,io,time}.pipe`，宿主的 `src/term.pipe`（外部类型 `term` 的函数）和 `src/mba.pipe`（化简库）；进程开头 `install` 时全部读入（《[宿主怎样登记](host.md)》）；宿主用 `Library::opens` 列出每个程序都打开的模块（`term`），这些模块不能导入，别的（`mba`）的函数要在程序 `(import "mba")` 后才看得见。函数体在 Rust 里实现；《[表达式](../lang/expressions.md#numeric-functions)》 第 3 节，本文第 3、4 节的表是它们的说明，完整的签名以这些源为准（`--show-builtins` 按模块列出，写全名）：
 
 ```
 (extern [@ATTR ...] (NAME PARAM:TYPE ... LAST:TYPE) [RESULT] [where a: TRAIT + ..., b: TRAIT])
@@ -52,7 +59,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 - 参数是各不相同的一个小写字母，个数就是写类型时要给的参数的个数（《[值、类型和管线](../lang/pipeline.md#foreign)》 第 4 节）；名字不能和别的外部类型重名（`type term is declared twice`）。声明里可以用参数写别的声明的类型：`(extern @pure (get k:a t:(table a b)) b? where a: eq)`。
 - `CARRIER` 是**载体**，核心按它存、传这个类型的值，不知道值的意思：`word`（一个机器字，`Value::Word`）、`str`（文本，`Value::Str`）、`seq`（值的序列，`Value::Seq`，元素是这个类型唯一的参数的值）、`obj`（宿主的不透明对象，`Value::Obj`）。`seq` 只给恰好一个参数的类型，别的报 `w: seq carries the values of the one parameter of a type, as in (array a)`；不认识的报 `unknown carrier words; carriers: word str seq obj`。
 - 属性 `@integers`、`@strings`、`@brackets` 标出类型的写法（《[词法和语法](../lang/syntax.md#lexical)》 第 1 节，《[值、类型和管线](../lang/pipeline.md#foreign)》 第 4 节）：整数字面量（`3`）是声明 `@integers` 的类型的值，字符串字面量（`"abc"`）是声明 `@strings` 的，`[X]` 是声明 `@brackets` 的类型给参数 `X`。每种属性至多一个类型有（`@integers is declared on num and on int: one type has it`），一个类型至多一种（`n: a type has one spelling; found @integers and @strings`）；`@integers`、`@strings` 的类型不带参数（`w: @integers is on a type without parameters`）；载体要对：`@integers` 要 `word`，`@strings` 要 `str`，`@brackets` 要 `seq`（`int: @integers needs the carrier word; found str`）；别的属性报 `unknown attribute @floats; known: @integers @strings @brackets`。这些都是读登记的源时的错误。
-- 宿主的 Rust 类型实现 `lang::Foreign`，用 `Library::foreign::<T>(path)` 登记（《[宿主怎样登记](host.md)》 第 2.1、7 节）：`NAME` 是登记的名字，`same` 是相等，`show` 是写法。语言只经 trait 比较、写出外部值（《[trait 和实现](../lang/traits.md#builtin-traits)》 第 7 节）：宿主在登记的源里给它写 `(impl (eq term) (extern @pure (== x:term y:term) num))`、`(impl (show term) (extern @pure (show t:term) text))`，Rust 的实现就是 `same`、`show`（`term` 两个都有，`counter` 和 14 个 `NAME_lims` 只有 `show`）；没有实现的外部类型的值不能比较、不能写出。带类型参数的类型，它存的元素是语言的值（`Value`），Rust 一侧不按参数区分（`(table term num)` 和 `(table num text)` 是同一个 Rust 类型）；类型参数只在检查里。
+- 宿主的 Rust 类型实现 `lang::Foreign`，用 `Library::foreign::<T>(path)` 登记（《[宿主怎样登记](host.md)》 第 2.1、7 节）：`NAME` 是登记的名字，`same` 是相等，`show` 是写法。语言只经 trait 比较、写出外部值（《[trait 和实现](../lang/traits.md#builtin-traits)》 第 7 节）：宿主在登记的源里给它写 `(impl (eq term) (extern @pure (== x:term y:term) num))`、`(impl (show term) (extern @pure (show t:term) text))`，Rust 的实现就是 `same`、`show`（`term` 两个都有：结构完全相同时相等（第 3.1 节），写成中缀；`counter` 和 14 个 `NAME_lims` 只有 `show`，写成 `counter(N)`、`NAME(...)`；都没有 `ord`、`arith`，实现写在 `src/term.pipe`、`src/mba.pipe`；`mba` 的 `repeat_then`、`repeat` 调用 `same`，取 `[term]`，用 `term` 的实现）；没有实现的外部类型的值不能比较、不能写出。带类型参数的类型，它存的元素是语言的值（`Value`），Rust 一侧不按参数区分（`(table term num)` 和 `(table num text)` 是同一个 Rust 类型）；类型参数只在检查里。
 - 语言的外部类型：`src/lang/core/num.pipe` 的 `(foreign @integers num word)`，`src/lang/core/io.pipe` 的 `(foreign @strings text str)`，`src/lang/core/list.pipe` 的 `(foreign @brackets (array a) seq)`；数、文本和列表的值就是这三个载体的值。语言的源不写接点：列表在接点上怎样交给下一步，由 `mba` 的 `@junction`、`@convert` 定义给出（《[求值](../lang/evaluation.md#choosing)》 第 3.2 节）。宿主的外部类型：`src/term.pipe` 的 `term`，`src/mba.pipe` 的 `counter` 和 14 个 `NAME_lims`，都是 `obj`。`--show-builtins` 在每个模块的开头写它的 `(foreign ...)` 项。单元测试另外登记模块 `table`（`src/lang_tests/table.pipe`，`(foreign (table k v) obj)`），只在 `cargo test --lib` 里有。
 
 ### 2.2 用 Rust 写内置函数
@@ -163,6 +170,37 @@ low = (newest = all_of | low | (best 1 id newest))
 - 化简库的外部类型 `term` 是一个项及其附带的信息。**大小**是项的树节点数：每个变量、常数、运算各算 1，共享的子项按出现次数重复计算。两个项**相等**指结构完全相同：不按交换律、结合律归一，常数按值比较，不看附带信息（`Cand::same`）；`distinct`、`first`、`same` 和 `best` 的去重都用它。
 - **来源**（origin）是附带的信息：产生它的 pass、`cand` 名等；`--stats` 和 `--trace` 按它计数。改它的是 alternative、`origin`（`cand`）、`tag`（`smaller`）、`pre_done`、`prepass`、`egglog`。单项 pass 的结果继承收到的项的来源，结果没变时给回收到的对象。`prepass`、`reprint`、`egglog`、`polish`、`take_minimal` 给出的项和收到的某个元素相等时，用那个元素（连同它的信息，`cand::kept`）；这是化简库的规则，语言对结果不做这种替换。来源不影响结果：没有条件和函数读它，比较元素也不看它。
 - **去重**：语言不隐式去重，`mba.pipe` 在列表可能有相等的元素、接着又会逐个计数或把每个元素交给 `egglog` 的地方写 `| distinct`：第一轮和带原来的项重跑的那一轮里 `egglog` 之前的 `(union id (main | (prepass prepass_steps) | seen))`、预处理里 `(finish rewrite)` 之前的那个 `union`、`(label b)` 之前的 `(union id a h)`、`pre_done` 之前的 `union`，以及预处理给回原来的项时的 `(union (t0 | main) id)`。`egglog` 自己也按文本去掉重复的根，`best` 排序前去重。
+
+<a id="shapes"></a>
+### 3.2 项的形状和性质、main 和 on_main
+
+**形状**（模块 `term` 的函数，一个项的数）：`size`（节点数）、`vars`、`depth`、`mul`（乘积数）、`bitconst`（与常数的位运算数）、`arith_in_bit`（位运算下的算术数）、`shift`、`div`。最后一个参数是 `term` 的数值函数在列表上经 `map`，得 `[num]`（`(parse num_type "x") | (union id (parse num_type "x + y")) | size` 是 `[1, 3]`）。`term?`（`main`、`list.index` 给出的）不交给要 `term` 的数值函数：第一个元素上的数写 `(on_main D f)`（列表为空时是 `D`），别的写 `case`（`(list.index i r) | (case some size none 0)`）。
+
+**性质**（模块 `mba` 的函数，1 或 0；除另有说明外看一个项，在列表上写 `(on_main 0 mixed)` 等）：
+
+| 名字 | 为 1 时 |
+|---|---|
+| `opaque` | 有移位、除法或 `mulhi` |
+| `(minimal lim)` | 列表里某个元素被证明最小：没有更小的项与它相等（证明的限值是 `minimal_lims`；默认管线只在 `prove_minimal` 开着时问它） |
+| `mixed` | 位运算下直接有算术或常数 |
+| `tiny` | 至多 `tiny_size` 个节点（`mba.pipe` 里的 `@inline` 函数） |
+| `fits_split` | 至多 `split_size` 个节点（同上） |
+| `(replaceable lim)` | 整体有更小的 T-函数形式（`tfunc_lims`） |
+| `no_leaves` | 是没有叶子的线性区域 |
+| `(wide lim)` | 是叶子多于 `lim`（`region_lims`）的 `max_leaves` 个的线性区域 |
+| `const_bitwise` | 有与常数的位运算 |
+
+性质只看项本身或它的附带信息。
+
+**`main` 和 `on_main`**：
+- `main` 是模块 `mba` 里的宏 `(def @inline (main l) l | (index 0))`，展开后给出 `a?`：`(main R)` 是 `R` 的第一个元素，单独作一步时是上一步输出的第一个元素；`R` 为空时是 none。`main | (else t0)` 同 `(else t0 main)`；`(same (main R) main)`，在 `filter` 里 `(same (main R))`，两个空列表的 `(same (main R) main)` 是 0。
+- `(on_main D f R)`：模块 `mba` 里的宏 `(def @inline (on_main d f g:[term]) g | main | (case some f none d))`，`R` 第一个元素上的 `f`（`(on_main 0 size R)` 是它的大小），`R` 为空时是 `D`；不写 `R` 时读上一步的输出。
+
+默认管线在可能为空的地方都显式处理：`repeat_then` 比较 `((any 1) && (same (index 0 old) (index 0)))`，`smaller`、`repeat_smaller` 比较 `((on_main inf size) < (on_main inf size old))`，`pipeline` 写 `(printed && (any 1) && !(same (main input) main))`。
+
+变量（《[化简库的变量](variables.md)》）作操作数时读当前绑定的值：`(if rerun_input ...)`、`(repeat (restarts - 1) later)`、`(filter (size <= split_size))`。值参数（`repeat`、`repeat_smaller` 的次数、`best` 的个数）在调用时、函数运行之前求值；`retry` 的条件读 `a` 的结果；最后一个参数是列表的数值函数 `minimal` 在空列表上得 0。
+
+`t` 的线性区域有 5 个叶子、`max_leaves` 是默认的 6 时，`(print "B" (t | (max_leaves = 3 | (wide region_lims main))))` 和 `n = (t | (max_leaves = 3 | (wide region_lims main))) | (print "B" n)` 都写 `B 1`：括号里的管线前面各步的赋值对最后给出数的一步也起作用。`--show-passes` 照写下的样子打印：`(minimal minimal_lims ((lowbits lowbits_lims) | unshift))` 打印成这样，`((lowbits lowbits_lims) | unshift | (minimal minimal_lims))` 也照写下的样子。
 
 ## 4. 列表函数（pass）
 
