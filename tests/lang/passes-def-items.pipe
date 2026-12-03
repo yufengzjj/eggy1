@@ -159,7 +159,7 @@
 (def (h t) t | (relate relate_lims memo_key rewrite))
 (def (mba.prepass_steps g2) g2 | h)
 
-# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f g2) ...) is never used: it runs only where a later item calls it
 # expect warning: (def @inline (g) ...) is never used: it runs only where a later item calls it
 
 # ---

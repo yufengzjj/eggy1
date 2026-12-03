@@ -201,3 +201,14 @@ k:([term]->[term])->[term] = ((parse num_type "x + 0") | (union id) | (repeat 2)
 (parse "i64" "x") | (t7) | show
 
 # expect error: def (t6 g2): id gets [term] by @junction apply and @junction map alike: write the type it takes
+
+# ---
+# A function written alone as a value argument inside an operator expression is a call that reads
+# the step's value (evaluation.md 3.4): with a number to read, inc gives a number, not itself.
+(import "mba")
+(def (inc n:num) n + 1)
+(def (call2 o) o | (case (some f:num->num) (f 1) none 0))
+(print ((call2 (some inc)) + 1))
+3 | (call2 (some inc)) + 1
+
+# expect error: call2 takes o:(num->num)?; here it gets num?: (call2 o:(num->num)?) num

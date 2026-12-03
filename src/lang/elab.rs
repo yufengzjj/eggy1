@@ -1024,6 +1024,10 @@ impl<'a> Elab<'a> {
                 applied(param_var(self.param(n).unwrap(), n.into()), value)
             }
             _ if n == "import" => return Err(NO_IMPORT.into()),
+            _ if any_args && var_index(n).is_some() => return Err(format!("{n} is a global variable, which holds a value and takes no arguments: write {n} alone")),
+            _ if any_args && self.param(n).is_none() && self.value_var(n) => {
+                return Err(format!("{n} is a value variable, which takes no arguments: write {n} alone; a variable holds a function where its type is written ({n}:TYPE)"));
+            }
             _ => match get(n) {
                 Some(s) if !s.params.is_empty() || any_args => self.call(s, &mut c)?,
                 _ => return self.paren_pipe(x.paren().unwrap()),

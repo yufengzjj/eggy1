@@ -30,7 +30,7 @@
 (import "mba")
 (def (f n g) g | (repeat n id) | n)
 
-# expect warning: (def (f n) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f n g) ...) is never used: it runs only where a later item calls it
 # expect warning: f: n does not read the previous step's output, which is dropped
 
 # ---
@@ -126,7 +126,7 @@
 (import "mba")
 (def (f p q t) t | p)
 
-# expect warning: (def (f p q) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p q t) ...) is never used: it runs only where a later item calls it
 # expect warning: def (f p q t): parameter q is never used in the body
 
 # ---
@@ -272,7 +272,7 @@
 (def @inline (g p:[term]->[term]) p)
 (def (mba.prepass_steps g2) g2 | all_of)
 
-# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p g2) ...) is never used: it runs only where a later item calls it
 # expect warning: (def @inline (g p) ...) is never used: it runs only where a later item calls it
 
 # ---
@@ -280,7 +280,7 @@
 (def (f p n g) g | (repeat n p))
 (def (mba.prepass_steps g) g | all_of)
 
-# expect warning: (def (f p n) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p n g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")

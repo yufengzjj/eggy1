@@ -6,4 +6,4 @@ eggy1 --passes "(def (unused g) g | id)" -n u32 "x + 0"
 
 x
 ==== stderr
---passes: warning: (def (unused) ...) is never used: it runs only where a later item calls it
+--passes: warning: (def (unused g) ...) is never used: it runs only where a later item calls it

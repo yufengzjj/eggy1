@@ -102,7 +102,7 @@ u:([term]->[term])->[term]->[term] = (w 6)
 (def (h x g) g | (f1 x))
 
 # expect signature h: (h x:num g:([term]->[term], [term])) [term]
-# expect warning: (def (h x) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (h x g) ...) is never used: it runs only where a later item calls it
 
 # ---
 # A function value passed to a function-typed parameter.

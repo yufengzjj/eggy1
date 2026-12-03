@@ -22,7 +22,7 @@ x_global * 2
 # ---
 (def (f t) t | id)
 
-# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f t) ...) is never used: it runs only where a later item calls it
 
 # ---
 keep = 3

@@ -29,7 +29,7 @@
 # expect signature f: (f p:[term]->[term] g:[term]) [term]
 # expect signature twice: (twice p:a->a g:a) a
 # expect signature big: (big k:num g:[term]) num
-# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p g) ...) is never used: it runs only where a later item calls it
 # expect warning: (def (twice p g) ...) is never used: it runs only where a later item calls it
 # expect warning: (def (big k g) ...) is never used: it runs only where a later item calls it
 
@@ -40,5 +40,5 @@
 
 # expect signature f: (f g:[term]) term->num
 # expect signature h: (h g:[term]) num?->num
-# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
-# expect warning: (def (h) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f g) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (h g) ...) is never used: it runs only where a later item calls it

@@ -131,8 +131,8 @@ impl Compiled {
         lets.notes.extend(d.notes.iter().cloned());
         let obs = std::mem::take(&mut d.obs);
         let before = d.before.take();
-        let owner = (!obs.is_empty() || before.is_some()).then(|| std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.last.as_deref()).collect::<Vec<_>>().join(" "));
-        let head = std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).collect::<Vec<_>>().join(" ");
+        let head = std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.last.as_deref()).collect::<Vec<_>>().join(" ");
+        let owner = (!obs.is_empty() || before.is_some()).then(|| head.clone());
         let inline = d.kind == DefKind::Inline;
         let name = full(&d.module, &d.name);
         let earlier = match d.role {

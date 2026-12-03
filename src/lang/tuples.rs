@@ -228,6 +228,14 @@ impl<'a> Elab<'a> {
 
     /// Whether the tuple or function value `p` gives reads the previous step's output: one of
     /// the tuple's positions does, or the call that gives it takes that output.
+    /// Whether `p` gives its value without reading the previous step's output.
+    fn gives_value(&self, p: &Pipe) -> bool {
+        match p {
+            Pipe::Tuple(..) => !self.tuple_reads(p),
+            p => starts_with_value(p),
+        }
+    }
+
     pub(crate) fn tuple_reads(&self, p: &Pipe) -> bool {
         match p {
             Pipe::Tuple(ps, _) => ps.iter().any(|(q, t)| match t {
@@ -244,7 +252,12 @@ impl<'a> Elab<'a> {
             Pipe::Name(n) => n == super::ast::GIVEN,
             Pipe::App(Fun::Def(c), args) => c.def.step() && args.len() <= c.def.params.len(),
             Pipe::Apply(a) => a.takes_previous,
-            Pipe::Seq(ps) => !ps.first().is_some_and(starts_with_value),
+            // Bindings of values pass on the previous step's output to the step after them.
+            Pipe::Seq(ps) => match ps.iter().find(|q| !matches!(q, Pipe::Bind(_, r, _) | Pipe::Unpack(_, r) if self.gives_value(r))) {
+                Some(q @ Pipe::Tuple(..)) => self.tuple_reads(q),
+                Some(q) => !starts_with_value(q),
+                None => false,
+            },
             _ => false,
         }
     }

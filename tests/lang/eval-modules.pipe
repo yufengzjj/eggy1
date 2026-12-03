@@ -27,7 +27,7 @@ modf.count = 5
 (print modf.count)
 
 # expect stderr: 5
-# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f x) ...) is never used: it runs only where a later item calls it
 
 # ---
 # Imported @qualified, a module's names are written in full; an unqualified one says so.

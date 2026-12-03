@@ -42,3 +42,13 @@ t | simplify | (show main)
 say
 
 # expect error: the program writes its value say: a function without a result has no show: function values have no impls
+
+# ---
+# A def never used is named in the warning with its whole head, its last parameter too.
+(def @inline (un3 d o) o | (case (some (a, b)) a none d))
+(def (k g) g | (print 1))
+1
+
+# expect warning: (def @inline (un3 d o) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (k g) ...) is never used: it runs only where a later item calls it
+# expect value: 1

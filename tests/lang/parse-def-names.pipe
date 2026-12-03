@@ -8,7 +8,7 @@
 (import "mba")
 (def (g t) t | (lowbits lowbits_lims) | unshift)
 
-# expect warning: (def (g) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (g t) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -254,4 +254,4 @@
 (import "mba")
 (def (sub_cluster t) t | id)
 
-# expect warning: (def (sub_cluster) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (sub_cluster t) ...) is never used: it runs only where a later item calls it

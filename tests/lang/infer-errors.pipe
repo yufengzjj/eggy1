@@ -10,28 +10,28 @@
 (def (k g) g)
 
 # expect signature k: (k g:a) a
-# expect warning: (def (k) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (k g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f p g) g | p | rewrite)
 
 # expect signature f: (f p:a->[term] g:a) [term]
-# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f p q t) t | p | q)
 
 # expect signature f: (f p:a->b q:b->c t:a) c
-# expect warning: (def (f p q) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p q t) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f n p t) t | rewrites = (counter n rewrites) | p)
 
 # expect signature f: (f n:num p:a->b t:a) b
-# expect warning: (def (f n p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f n p t) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")

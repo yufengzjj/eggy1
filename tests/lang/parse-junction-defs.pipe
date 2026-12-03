@@ -68,7 +68,7 @@
 (def (f x) x)
 (def @convert (f x) x)
 
-# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f x) ...) is never used: it runs only where a later item calls it
 
 # ---
 # Two definitions that match the same types.

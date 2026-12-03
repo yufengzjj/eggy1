@@ -117,7 +117,7 @@ ll | (union id id)
 (def (c14 g) g | (filter (big 9)))
 
 # expect signature c14: (c14 g:[[term]]) [[term]]
-# expect warning: (def (c14) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (c14 g) ...) is never used: it runs only where a later item calls it
 
 # ---
 # Where @convert one makes the element the list a call takes, its other arguments read the

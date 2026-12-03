@@ -93,5 +93,5 @@ n = (t | main | size | (else 0))
 (def (f g) g | r = all_of | r = rewrite | (r | main))
 
 # expect signature f: (f g:[term]) term?
-# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f g) ...) is never used: it runs only where a later item calls it
 # expect warning: f: variable r is bound again before its value is read

@@ -21,7 +21,7 @@
 (def (p g:[term]) g | main | (if (else 0 mixed)))
 
 # expect signature p: (p g:[term]) (term->a)->(term->a)->term->a
-# expect warning: (def (p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -40,14 +40,14 @@
 (def (p g:[term]) g | main | (repeat 3))
 
 # expect signature p: (p g:[term]) ([term]->[term])->[term]->[term]
-# expect warning: (def (p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (p g:[term]) g | main | (repeat))
 
 # expect signature p: (p g:[term]) num->([term]->[term])->[term]->[term]
-# expect warning: (def (p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -78,7 +78,7 @@
 (def (p g:[term]) g | main | (tag))
 
 # expect signature p: (p g:[term]) text->num->([term]->[term])->[term]->[term]
-# expect warning: (def (p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -117,7 +117,7 @@
 (def (p g:[term]) g | main | repeat)
 
 # expect signature p: (p g:[term]) num->([term]->[term])->[term]->[term]
-# expect warning: (def (p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -214,7 +214,7 @@
 (def (p g:[term]) g | main | (relate relate_lims))
 
 # expect signature p: (p g:[term]) (num, num, num, num, num)->([term]->[term])->term->term
-# expect warning: (def (p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -233,3 +233,23 @@
 (parse num_type "x") | main | (if nope id id)
 
 # expect error: unknown name nope; did you mean none?
+
+# ---
+# A value variable is read alone; written with arguments it is an error.
+(def (f g) w = 2 | (w g))
+
+# expect error: w is a value variable, which takes no arguments: write w alone; a variable holds a function where its type is written (w:TYPE)
+
+# ---
+# A name a branch of case binds without a type is a value variable too.
+(import "mba")
+(case (some w) (w 3) none 0 (some 1))
+
+# expect error: w is a value variable, which takes no arguments: write w alone; a variable holds a function where its type is written (w:TYPE)
+
+# ---
+# A global variable holds a value and takes no arguments.
+(import "mba")
+(split_runs 3)
+
+# expect error: split_runs is a global variable, which holds a value and takes no arguments: write split_runs alone

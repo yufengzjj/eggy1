@@ -3,14 +3,14 @@
 (def (f p:[term]->[term] g) g | p | (lowbits lowbits_lims))
 
 # expect signature f: (f p:[term]->[term] g:[term]) [term]
-# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f p:[term] -> [term] g) g | (best 1 p))
 
 # expect signature f: (f p:[term]->[term] g:[term]) [term]
-# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -31,14 +31,14 @@
 (def (f k:num t) t | (if ((on_main 0 size) <= k) (lowbits lowbits_lims) id))
 
 # expect signature f: (f k:num t:term) term
-# expect warning: (def (f k) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f k t) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f k:num t) t | (if (size <= k) (lowbits lowbits_lims) id))
 
 # expect signature f: (f k:num t:term) term
-# expect warning: (def (f k) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f k t) ...) is never used: it runs only where a later item calls it
 
 # ---
 # A list type is written [term]; group is no type.
@@ -49,7 +49,7 @@
 # ---
 (def (f g:[num]) g)
 
-# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (def (f g:[term) g)

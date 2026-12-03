@@ -3,21 +3,21 @@
 (def (f p:[term]->[term] g) g | p | rewrite)
 
 # expect signature f: (f p:[term]->[term] g:[term]) [term]
-# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f g) g | (lowbits lowbits_lims))
 
 # expect signature f: (f g:term) term
-# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f g) g | x = 3 | (print "a") | (lowbits lowbits_lims))
 
 # expect signature f: (f g:term) term
-# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f g) ...) is never used: it runs only where a later item calls it
 # expect warning: f: variable x is bound and never read
 
 # ---
@@ -32,21 +32,21 @@
 (def (f g:[term]) g | (lowbits lowbits_lims))
 
 # expect signature f: (f g:[term]) [term]
-# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f p:[term]->[term] g) g | p | rewrite)
 
 # expect signature f: (f p:[term]->[term] g:[term]) [term]
-# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (k g:term) g)
 
 # expect signature k: (k g:term) term
-# expect warning: (def (k) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (k g) ...) is never used: it runs only where a later item calls it
 
 # ---
 # best gives p its type, [term]->[term]; the term t is made the list of it by @convert one.
@@ -60,14 +60,14 @@
 (import "mba")
 (def (f p g) g | (lowbits lowbits_lims) | p | (best 1 p))
 
-# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 # best gives p its type; lowbits takes each element of what p gives.
 (import "mba")
 (def (f p g) g | p | (lowbits lowbits_lims) | (best 1 p))
 
-# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
@@ -81,7 +81,7 @@
 (def (f r t2) t2 | t = r | t)
 
 # expect signature f: (f r:a t2:b) a
-# expect warning: (def (f r) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f r t2) ...) is never used: it runs only where a later item calls it
 # expect warning: f: t does not read the previous step's output, which is dropped
 
 # ---
@@ -89,7 +89,7 @@
 (def (f p g) g | x = (p | size) | (lowbits lowbits_lims))
 
 # expect signature f: (f p:term->term g:term) term
-# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f p g) ...) is never used: it runs only where a later item calls it
 # expect warning: f: variable x is bound and never read
 
 # ---
@@ -97,4 +97,4 @@
 (def (h g) g | size)
 
 # expect signature h: (h g:term) num
-# expect warning: (def (h) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (h g) ...) is never used: it runs only where a later item calls it

@@ -2,7 +2,7 @@
 (import "mba")
 (def (f x t) t | id)
 
-# expect warning: (def (f x) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f x t) ...) is never used: it runs only where a later item calls it
 # expect warning: def (f x t): parameter x is never used in the body
 
 # ---
@@ -27,20 +27,20 @@
 (import "mba")
 (def (f c:term->num->num t) t | c)
 
-# expect warning: (def (f c) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f c t) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f c:num->term t) t | c)
 
 # expect signature f: (f c:num->term t:num) term
-# expect warning: (def (f c) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f c t) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")
 (def (f c:term->num g) g | c | (lowbits lowbits_lims))
 
-# expect warning: (def (f c) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (f c g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")

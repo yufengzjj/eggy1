@@ -208,3 +208,13 @@ f:[term]->[term] = h
 (second 3)
 
 # expect error: in @inline (second 3): (a, b) = ... takes a tuple, as in (a, b) = (1, t), a variable that holds one or a call of a function that gives one; t is num
+
+# ---
+# An @inline body that binds its parameters and then gives a tuple of the names it bound reads no
+# previous step's output: its call takes only the parameters its head writes.
+(import "mba")
+(def @inline (sw t) (a, b) = t | (b, a))
+(def @inline (two g) t = g | (t, t))
+(print (sw (3, 4)) ((1, 2) | sw) (two 5) (6 | two))
+
+# expect stderr: (4, 3) (2, 1) (5, 5) (6, 6)

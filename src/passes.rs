@@ -365,7 +365,7 @@ times = extra + 1 # a new variable
         let (defs, _externs) = include_str!("mba.pipe").split_once("# The built-in functions of the library").unwrap();
         prog.read(defs).unwrap();
         let unused: Vec<String> = prog.finish().unwrap().1.into_iter().filter(|w| w.contains("never used")).collect();
-        assert_eq!(unused, ["(def (simplify) ...) is never used: it runs only where a later item calls it"], "mba.pipe uses its definitions but the one a program calls");
+        assert_eq!(unused, ["(def (simplify g) ...) is never used: it runs only where a later item calls it"], "mba.pipe uses its definitions but the one a program calls");
         let p = Passes::parse("prepass=rewrite | time_limit = 500 | (relate relate_lims memo_key rewrite) | time_limit = (on_main 0 size)-1 * 2 | (tfunc tfunc_lims) | time_limit = inf | (lowbits lowbits_lims)").unwrap();
         assert_eq!(body(&p, "prepass"), "rewrite | time_limit = 500 | (relate relate_lims memo_key rewrite) | time_limit = (on_main 0 size) - 1 * 2 | (tfunc tfunc_lims) | time_limit = inf | (lowbits lowbits_lims)");
         assert_eq!(p, Passes::parse(&body(&p, "prepass").replace("rewrite |", "prepass=rewrite |")).unwrap());
