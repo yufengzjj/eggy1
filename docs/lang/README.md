@@ -11,7 +11,7 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 |---|---|
 | [程序](program.md) | 程序和顶层项；程序的库、序言和 `mba.pipe`；执行函数（`lang::run`）；命令行写出的程序、`--show-passes`、`--show-builtins`；`parse`、`show` 和 `num_type` |
 | [词法和语法](syntax.md) | 词法（名字、数、字符串、注释、记号）；一行一项；文法；类型的写法；优先级；调用还是分组、保留字、参数个数 |
-| [名字和模块](modules.md) | 名字的种类（变量和函数）；模块和全名；`import`、`@qualified` 和打开；名字解析和歧义；重新定义别的模块的名字；名字的打印；只有登记的源能写的项 |
+| [名字和模块](modules.md) | 名字的种类（变量和函数）；模块和全名；`import`、`@qualified` 和打开；导入的模块里的语句；名字解析和歧义；重新定义别的模块的名字；名字的打印；只有登记的源能写的项 |
 | [值、类型和管线](pipeline.md) | 值和类型；列表 `[X]`；`X?`；外部类型（`@integers`、`@strings`、`@brackets`、类型参数）；相等和打印；管线和赋值的语义 |
 | [求值](evaluation.md) | 求值的模型；缺的参数；步骤之间传值；接点的规则（`@junction`、`@convert` 的选法）；单独写的函数名；运算符表达式读什么；顶层；元组的传递；部分应用；完整例子 |
 | [变量与作用域](variables.md) | 全局变量的作用域（动态）、值、时间、开关；局部变量（值变量、函数变量、明确赋值）；赋值的右边；顶层定义全局变量 |
@@ -51,6 +51,7 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 | 名字的种类（变量、函数）、名字不重复 | [modules.md #names](modules.md#names) |
 | 模块、全名、各模块的成员 | [modules.md #modules](modules.md#modules) |
 | `import`、`@qualified`、打开、模块名 | [modules.md #import](modules.md#import) |
+| 导入的模块里的语句 | [modules.md #module-statements](modules.md#module-statements) |
 | 名字解析、歧义（`is ambiguous`） | [modules.md #lookup](modules.md#lookup) |
 | 重新定义别的模块的名字（`mba.NAME`） | [modules.md #define-in-module](modules.md#define-in-module) |
 | 名字的打印（最短写法） | [modules.md #printing-names](modules.md#printing-names) |

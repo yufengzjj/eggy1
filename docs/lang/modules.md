@@ -44,10 +44,21 @@
 <a id="import"></a>
 ## 3. import、源和模块，打开
 
-- `(import "PATH")`：只能写在顶层，解析时处理（不是运行时的函数）。先按导入它的文件所在的目录找（调用方给的文本按当前目录），再找宿主登记的源文件（化简部分把 `src/mba.pipe` 编进程序，登记为 `"mba"`），都没有时报错。被导入文件的各项在导入的位置展开：定义照常登记，顶层语句在那里执行。同一个程序里一个文件只导入一次（再写只是在这里也打开它），成环报错并列出环上的文件（`import cycle: a.pipe -> b.pipe -> a.pipe`）。一个文件是一个模块，`import` 读入并打开它，`(import @qualified "PATH")` 只读入（见下）。语言的模块和宿主的 `term` 不经 `import`，每个程序都打开。
+- `(import "PATH")`：只能写在顶层，解析时处理（不是运行时的函数）。先按导入它的文件所在的目录找（调用方给的文本按当前目录），再找宿主登记的源文件（化简部分把 `src/mba.pipe` 编进程序，登记为 `"mba"`），都没有时报错。被导入文件的各项在导入的位置读入：定义照常登记，顶层语句在那里执行一次，自成一条序列（第 3.1 节）。同一个程序里一个文件只导入一次（再写只是在这里也打开它），成环报错并列出环上的文件（`import cycle: a.pipe -> b.pipe -> a.pipe`）。一个文件是一个模块，`import` 读入并打开它，`(import @qualified "PATH")` 只读入（见下）。语言的模块和宿主的 `term` 不经 `import`，每个程序都打开。
 - **一个源就是一个模块**：`import` 的文件的模块名是文件名去掉 `.pipe`（`(import "lib/foo.pipe")` 是模块 `foo`），必须是一个名字（`my-lib.pipe` 报 `the module name of "my-lib.pipe" is my-lib, not a name: rename the file`）；登记的源的模块名是登记名（`"mba"`）。两个不同的文件给出同一个模块名时报 `module foo is read from a/foo.pipe and from b/foo.pipe`。文件里不写模块声明。
 - **调用方给的程序**也是一个模块：`eggy1 run FILE` 读的文件是文件名去掉 `.pipe` 的模块（`eggy1 run prog.pipe` 是 `prog`，不是名字时同样报错）；别的程序（`eggy1 run -e`、`eggy1 run -`、命令行写出的程序、`lang::run` 给的文本）是模块 `program`。
 - **打开**：每个程序打开 `opt`、`list`、`pipe`、`num`、`io`、`time` 和宿主声明每个程序都打开的模块（化简部分是 `term`）。所以 `none`、`some` 在每个程序里看得见：程序自己定义的 `none`（`(def (none) 3)`）是第二个，不带模块写 `none` 报 `none is ambiguous: program.none and opt.none are both visible; write one of them`。`(import "X")` 读入并打开 `X`，`(import @qualified "X")` 只读入不打开。打开只对写 `import` 的那个源有效：导入的文件打开的模块，导入它的程序看不到（要用就自己导入，同一个文件只读一次）。
+- **接点和转换不看打开**：一个模块里的 `@junction`、`@convert` 定义从它读入起就在整个程序里起作用，打开没打开（`@qualified`）都一样（《[求值](evaluation.md#junctions)》 第 3 节）。
+
+<a id="module-statements"></a>
+### 3.1 导入的模块里的语句
+
+被导入的模块的顶层语句是**它自己的一条序列**，不接进导入它的程序的序列：
+
+- 在导入的位置、按写下的顺序执行一次（同一个程序里再导入不再执行，`@qualified` 的导入也执行）：`print` 照常写出，`assert` 照常检查，全局变量照常定义和赋值，和别的语句一样在这时发生。嵌套的导入也一样：被导入的模块再导入的模块，在那个 `import` 的位置执行自己的序列。
+- 这条序列开头没有上一步的输出，同程序的开头（《[求值](evaluation.md#top-level)》 第 6 节），报错时提示的是这个模块：`add gives num->num->num here, where double takes n:num (module m starts with no previous output)`；它的语句给出的值只在这条序列里往下传，不交给导入它的程序的下一步，也不作程序的值。它的顶层局部变量（`x = 2 | (print "a")` 绑定的 `x`）也只在这条序列里，导入它的程序读不到。
+- 对导入它的程序，`(import ...)` 像赋值一样是没有值的一步：收到的值原样传下（《[求值](evaluation.md#passing)》 第 2 节）。所以 `7`、`(import "m.pipe")`、`inc` 三行里 `inc` 得到 7，不管 `m.pipe` 的语句给出什么；只有 `(import "m.pipe")` 的程序没有值。
+- 关于这条序列的警告是这个模块的，不看导入它的程序写了什么：丢掉值的一步报 `module m: 2 does not read the previous step's output, which is dropped`；序列最后给出、之后没有一步读的值也没人用，报 `module m: 5 gives a value nobody reads`（之后只有不读它的 `print`、`assert`、赋值时也报；这些没有值的步骤自己不报）（《[检查与警告](errors.md#pipeline-warnings)》 第 3.2 节）。导入的模块定义了却没人读的全局变量和没用到的 `def` 不警告：它们是给导入它的程序用的（《[检查与警告](errors.md#library-warnings)》 第 3.1 节）。
 
 <a id="lookup"></a>
 ## 4. 名字解析：不带模块的名字和全名

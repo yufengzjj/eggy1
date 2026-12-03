@@ -70,7 +70,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
   (parse num_type "x + y") | show | (parse num_type) | show      # (x + y)
   ```
 
-- **没有值的步骤**：`print`、`assert`、赋值（也包括 `(a, b) = ...`，《[值、类型和管线](pipeline.md#pipeline)》 第 6 节）、调用没有结果的函数（《[函数定义](functions.md#def)》 第 1 节）。它们照常执行，由核心把收到的值原样传给下一步，不经接点；它们自己缺的参数照常经接点由收到的值填入（`(def (say n:num) (print n))` 之后 `3 | say` 写 3，传下 3）。这只是管线的规则，函数并不因此多一个参数：
+- **没有值的步骤**：`print`、`assert`、赋值（也包括 `(a, b) = ...`，《[值、类型和管线](pipeline.md#pipeline)》 第 6 节）、调用没有结果的函数（《[函数定义](functions.md#def)》 第 1 节），以及顶层的 `(import ...)`（被导入的模块的语句自成一条序列，第 6 节）。它们照常执行，由核心把收到的值原样传给下一步，不经接点；它们自己缺的参数照常经接点由收到的值填入（`(def (say n:num) (print n))` 之后 `3 | say` 写 3，传下 3）。这只是管线的规则，函数并不因此多一个参数：
 
   ```
   (def (add k n:num) n + k)
@@ -306,9 +306,15 @@ t | (if (size > 1) empty id)    # > takes y:a and gives num; here it gets a list
 <a id="top-level"></a>
 ## 6. 顶层：一条序列和程序的值
 
-程序的顶层语句连成**一条序列**，依次是它的步骤。
+程序的顶层语句连成**一条序列**，依次是它的步骤。被导入的模块的顶层语句不接进来，是那个模块自己的一条序列，照下面同样的规则：在 `import` 的位置执行一次，开头没有上一步的输出，给出的值不出这条序列（《[名字和模块](modules.md#module-statements)》 第 3.1 节）。对导入它的程序，`(import ...)` 在序列里当作没有值的一步，收到的值原样传下（第 2 节）；它本身不是函数，是读入程序时处理的项（《[名字和模块](modules.md#import)》 第 3 节）：
 
-- **开头没有上一步的输出**（不是空列表）。这本身不是错误：没写最后一个参数的调用和单独写的函数名在这里是函数值（第 4 节），写在接它的地方（步骤位置、函数类型的位置）照常，`print` 不接它（第 4 节）；写在要别的类型的地方时，检查报类型错误，提示程序开头没有上一步的输出：`(print (size main))` 报 `main gives [a]->a? here, where size takes t:term (the program starts with no previous output)`。
+```
+7
+(import "m.pipe")     # m.pipe 的语句在这里执行，它们给出的值不往下传
+inc                   # 得到 7，给出 8
+```
+
+- **开头没有上一步的输出**（不是空列表）。这本身不是错误：没写最后一个参数的调用和单独写的函数名在这里是函数值（第 4 节），写在接它的地方（步骤位置、函数类型的位置）照常，`print` 不接它（第 4 节）；写在要别的类型的地方时，检查报类型错误，提示程序开头没有上一步的输出：`(print (size main))` 报 `main gives [a]->a? here, where size takes t:term (the program starts with no previous output)`；导入的模块的语句里提示那个模块（`(module m starts with no previous output)`）。
 
   ```
   (print "hello")                  # 写 hello，程序没有值
@@ -332,7 +338,7 @@ t | (if (size > 1) empty id)    # > takes y:a and gives num; here it gets a list
   show                # 程序的值：(x + y)
   ```
 
-- **程序的值**是最后一步给出或传下的值：最后一步是没有值的步骤（`print`、`assert`、赋值、没有结果的函数）时是它传下的值；从没有一步给出过值时，程序没有值。程序的值照它的类型的 `show` 写出（`eggy1 run` 写到 stdout），同 `print`，所以它的类型要有 `show`，不能是函数值，也不能含函数值：检查报 `the program writes its value rewrite: [term]->[term] has no show: function values have no impls`、`the program writes its value (size, 1): term->num has no show: function values have no impls`。函数的签名和类型由工具看：`--show-passes`、`--show-builtins`。
+- **程序的值**是最后一步给出或传下的值：最后一步是没有值的步骤（`print`、`assert`、赋值、没有结果的函数、`import`）时是它传下的值；从没有一步给出过值时，程序没有值（只有 `(import "m.pipe")` 的程序也没有值，不论 `m.pipe` 的语句给出什么）。程序的值照它的类型的 `show` 写出（`eggy1 run` 写到 stdout），同 `print`，所以它的类型要有 `show`，不能是函数值，也不能含函数值：检查报 `the program writes its value rewrite: [term]->[term] has no show: function values have no impls`、`the program writes its value (size, 1): term->num has no show: function values have no impls`。函数的签名和类型由工具看：`--show-passes`、`--show-builtins`。
 
   ```
   (parse num_type "x") | (print "a")     # 写 a，程序的值是 x

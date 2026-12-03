@@ -8,15 +8,15 @@
 一个**程序**是一段源文本，由顶层项组成，一行一项（《[词法和语法](syntax.md#lines)》 第 2 节），按顺序执行一次：
 
 - 定义：`(def ...)`（《[函数定义](functions.md)》）；`(type ...)`：类型别名和它的标签（《[和类型、case 和类型别名](sums.md#aliases)》 第 2 节），之后的项读在它后面；`(trait ...)`、`(impl ...)`：trait 和它的方法、实现（《[trait 和实现](traits.md)》），trait 之后的项读在它后面；`(def @junction ...)`、`(def @convert ...)`：一步的值怎样交给下一步，核心不带任何这样的定义（《[函数定义](functions.md#junction-defs)》 第 10 节，《[求值](evaluation.md#junctions)》 第 3 节）；`NAME = VALUE`：**定义**变量 `NAME`（《[变量与作用域](variables.md#top-level-definitions)》 第 7 节，《[化简库的变量](../lang-lib/variables.md)》）。
-- `(import "PATH")`：只能写在顶层，解析时处理（不是运行时的函数），读入并打开一个模块，见《[名字和模块](modules.md#import)》 第 3 节。
+- `(import "PATH")`：只能写在顶层，解析时处理（不是运行时的函数），读入并打开一个模块，见《[名字和模块](modules.md#import)》 第 3 节；对程序的序列它是没有值的一步，原样传下收到的值，模块自己的语句在那里执行，自成一条序列（《[名字和模块](modules.md#module-statements)》 第 3.1 节）。
 - **语句**：任何步骤或管线（`(parse num_type "x + y") | simplify | main | show`、`(print "hello world")`、`1 + 2`）；它的值不管是什么类型，照它的类型的 `show` 写出。
 
-顶层的语句连成一条序列，开头没有上一步的输出；每条语句怎样接着前一条给出的值走、程序的**结果**是什么，见《[求值](evaluation.md#top-level)》 第 6 节。
+顶层的语句连成一条序列，开头没有上一步的输出（导入的模块的语句不在这条序列里）；每条语句怎样接着前一条给出的值走、程序的**结果**是什么，见《[求值](evaluation.md#top-level)》 第 6 节。
 
 <a id="library"></a>
 ## 2. 程序的库、序言和 mba.pipe
 
-**程序的库**：程序开头的导入（在它之前什么也没读）是这个程序的库。读好的库按文件和文本缓存在进程里，之后的程序以同样的导入开头时从这份拷贝开始，不再读一遍；所有文件都一样，不只 `"mba"`。库里的定义不做"定义了却没用到"的警告，`--show-passes` 从库之后的项开始写出。
+**程序的库**：程序开头的导入（在它之前什么也没读）是这个程序的库。读好的库按文件和文本缓存在进程里，之后的程序以同样的导入开头时从这份拷贝开始，不再读一遍；所有文件都一样，不只 `"mba"`。库里的定义同别的导入的模块的定义一样不做"定义了却没用到"的警告（《[检查与警告](errors.md#library-warnings)》 第 3.1 节），`--show-passes` 从库之后的项开始写出。
 
 **序言**：每个程序先读入语言的模块 `src/lang/core/{opt,list,pipe,num,io,time}.pipe` 和宿主登记成每个程序都打开的模块（`Library::opens`；化简部分是 `src/term.pipe`）（`Program::new`，`source::prelude()`），各在自己的模块里，并打开它们（《[名字和模块](modules.md#import)》 第 3 节）。它们声明内置函数，另外定义 `else`（《[表达式](expressions.md#numeric-functions)》 第 3 节）；不定义接点和转换。`repeat`、`repeat_then`、`main` 和化简库用的接点在 `mba` 里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
 
