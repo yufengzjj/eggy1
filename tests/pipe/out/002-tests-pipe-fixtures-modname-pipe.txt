@@ -1,8 +1,0 @@
-==== command
-pipe tests/pipe/fixtures/modname.pipe
-==== exit
-0
-==== stdout
-x
-==== stderr
-f runs

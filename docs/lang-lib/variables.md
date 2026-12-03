@@ -1,22 +1,22 @@
 # 化简库的变量
 
-全局变量都在 `src/mba.pipe` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[名字和模块](../lang/modules.md#modules)》 第 2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码不读这些变量：管线用 `if` 测开关，或者把变量作参数传给内置函数（`(egglog "first" iter_limit match_limit ban_length trace)`、`(semi_linear ... semi_leaves ...)`）；限值由 `mba.pipe` 的函数按族放进化简库的外部类型的值里（第 4.1 节），作参数传给 pass；数值类型在项里（`num_type` 只是 `parse` 的参数）。时限 `time_limit` 也是这里的普通变量，由宿主的内置函数读（第 3 节）；语言自己不读任何变量。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.pipe` 的 `check_limits` 检查（第 4 节），下表的"上限"就是那里写的值。
+全局变量都在 `src/mba.tn` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[名字和模块](../lang/modules.md#modules)》 第 2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--passes max_leaves=5` 就写成这样，《[命令行和 --passes](../cli.md)》），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码不读这些变量：管线用 `if` 测开关，或者把变量作参数传给内置函数（`(egglog "first" iter_limit match_limit ban_length trace)`、`(semi_linear ... semi_leaves ...)`）；限值由 `mba.tn` 的函数按族放进化简库的外部类型的值里（第 4.1 节），作参数传给 pass；数值类型在项里（`num_type` 只是 `parse` 的参数）。时限 `time_limit` 也是这里的普通变量，由宿主的内置函数读（第 3 节）；语言自己不读任何变量。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.tn` 的 `check_limits` 检查（第 4 节），下表的"上限"就是那里写的值。
 
 ## 1. 开关
 
-每个内部 pass `NAME` 有一个开关变量 `use_NAME`，和其他全局变量一样在 `mba.pipe` 里定义（`use_relate = 1`），值为 0 时它被关掉：在一串步骤里返回它收到的值，作为 alternative 时不给出形式。开关和函数不同名，所以 `relate` 只是函数，`use_relate` 只是变量。开关是普通的变量，Rust 代码不按位置读它们，起作用的地方都写在 `mba.pipe` 里：
+每个内部 pass `NAME` 有一个开关变量 `use_NAME`，和其他全局变量一样在 `mba.tn` 里定义（`use_relate = 1`），值为 0 时它被关掉：在一串步骤里返回它收到的值，作为 alternative 时不给出形式。开关和函数不同名，所以 `relate` 只是函数，`use_relate` 只是变量。开关是普通的变量，Rust 代码不按位置读它们，起作用的地方都写在 `mba.tn` 里：
 
 - 一步就是这个 pass 的，写成 `(if use_NAME NAME id)`（一串步骤里）或 `(if use_NAME NAME empty)`（alternative）：`lowbits unshift tfunc_whole relate tfunc unify_operands recombine cut_products shifted_xor simplify_rebuilt cluster_regions simba small_blocks poly_mba rebuild_values common_multiple related_leaves one_wide_term semi_linear drop_unused peel peel_clustered`（`recombine` 到 `simplify_rebuilt` 在 `finish` 里）。`cluster_top` 也由 `use_cluster_regions` 管，`rebuild` 里的那次也是；`rebuild` 里的 `lowbits unshift tfunc_whole tfunc` 不查开关（《[化简库的内置函数](builtins.md)》 第 4.6 节）。
 - 开关管的是内置函数里面的步骤的，作参数传给那个函数：`semi_*` 9 个是 `semi_linear` 的元组参数 `semi_switches`，`poly_masked` 是 `poly_mba` 的参数 `use_poly_masked`。
 - `clustered`、`wide_blocks` 的开关在缓存键 `memo_key` 里（《[化简库的内置函数](builtins.md)》 第 4.5 节），作参数传：`(clustered wide_lims use_clustered rewrite)`、`(wide_blocks block_lims use_wide_blocks)`，为 0 时不给出形式；`cluster_regions`、`cluster_top` 也收 `use_clustered`。
 
-Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` 也写 pass 名。全部 pass（开关是前面加 `use_`，按 `mba.pipe` 定义的顺序）：
+Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` 也写 pass 名。全部 pass（开关是前面加 `use_`，按 `mba.tn` 定义的顺序）：
 
 `lowbits unshift tfunc_whole relate tfunc unify_operands recombine cut_products shifted_xor simplify_rebuilt cluster_regions simba small_blocks wide_blocks poly_mba poly_masked rebuild_values common_multiple related_leaves one_wide_term semi_linear drop_unused clustered peel peel_clustered semi_grouped semi_peel_grouped semi_shapes semi_pairs semi_peel_shapes semi_split semi_scaled semi_bit_split semi_short_consts`
 
-`mba.pipe` 关掉的是 `semi_peel_shapes`（定义成 `use_semi_peel_shapes = 0`），其余的开关定义成 1。预处理按要化简的项的形状关掉几个（`gates`：`use_poly_mba = use_poly_mba && (on_main 0 mul) > 0` 这样的赋值）。命令行的 `off=` 认的是模块 `mba` 里名字以 `use_` 开头的变量。
+`mba.tn` 关掉的是 `semi_peel_shapes`（定义成 `use_semi_peel_shapes = 0`），其余的开关定义成 1。预处理按要化简的项的形状关掉几个（`gates`：`use_poly_mba = use_poly_mba && (on_main 0 mul) > 0` 这样的赋值）。命令行的 `off=` 认的是模块 `mba` 里名字以 `use_` 开头的变量。
 
-**预处理各种重建的开关**（开的是 `cand` 造的一种项，不是一个 pass，所以前缀是 `pre_`，和 pass 的 `use_` 分开：`over_const_bitwise` 这样的名字既是 pass 又是一种重建）：`pre_unified pre_no_wide pre_split_bits pre_halve_first pre_over_products pre_over_const_bitwise pre_over_shared_bitwise pre_halve_input pre_unclustered`，在 `mba.pipe` 里定义成 1，只有默认 `prepass` 读：`(cand pre_unified "unified" p)` 在 `pre_unified` 为 0 时不造这种重建（《[化简库的内置函数](builtins.md)》 第 3 节）。`--passes` 的 `pre=`、`pre+=`、`pre-=` 是对它们赋值的简写（《[命令行和 --passes](../cli.md)》 第 2 节）。`first`、`no_wide_abstracted` 两种没有开关（写成 `(cand 1 ...)`）。
+**预处理各种重建的开关**（开的是 `cand` 造的一种项，不是一个 pass，所以前缀是 `pre_`，和 pass 的 `use_` 分开：`over_const_bitwise` 这样的名字既是 pass 又是一种重建）：`pre_unified pre_no_wide pre_split_bits pre_halve_first pre_over_products pre_over_const_bitwise pre_over_shared_bitwise pre_halve_input pre_unclustered`，在 `mba.tn` 里定义成 1，只有默认 `prepass` 读：`(cand pre_unified "unified" p)` 在 `pre_unified` 为 0 时不造这种重建（《[化简库的内置函数](builtins.md)》 第 3 节）。`--passes` 的 `pre=`、`pre+=`、`pre-=` 是对它们赋值的简写（《[命令行和 --passes](../cli.md)》 第 2 节）。`first`、`no_wide_abstracted` 两种没有开关（写成 `(cand 1 ...)`）。
 
 其他开关：
 
@@ -27,7 +27,7 @@ Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` �
 | `relate_parts` | 1 | `relate` 对叶子多于 `relate_leaves` 的区域也按部分处理；不带 `clustered` 的重建里设成 0。`relate` 从缓存键 `memo_key` 读它 |
 
 
-pass `NAME` 的开关是 `mba.pipe` 定义的 `use_NAME = 1`，读它们的是库的管线：`(if use_relate (relate relate_lims memo_key rewrite) id)`，或者作参数传给内置函数，`(wide_blocks block_lims use_wide_blocks)`。关掉一个 pass 就是给它的开关赋 0，绑定照《[变量与作用域](../lang/variables.md#global-scope)》 第 1 节到所在作用域结束：
+pass `NAME` 的开关是 `mba.tn` 定义的 `use_NAME = 1`，读它们的是库的管线：`(if use_relate (relate relate_lims memo_key rewrite) id)`，或者作参数传给内置函数，`(wide_blocks block_lims use_wide_blocks)`。关掉一个 pass 就是给它的开关赋 0，绑定照《[变量与作用域](../lang/variables.md#global-scope)》 第 1 节到所在作用域结束：
 
 ```
 (use_wide_blocks = 0 | rebuild_main)                       # 只在这条分组序列里关掉 wide_blocks
@@ -47,10 +47,10 @@ use_poly_mba = use_poly_mba && (on_main 0 mul) > 0        # 按上一步输出�
 | `printed` | 2 | 从打印结果再跑几轮（0 不跑）；默认 `pipeline` 写 `(repeat (printed - 1) later)` |
 | `match_limit` | 64 | back-off 调度：一条规则每次运行最多匹配几次，超过就被禁用；作参数传给 `egglog`，下一轮 egglog 起生效 |
 | `ban_length` | 3 | back-off 调度：被禁用的规则先停几次运行；作参数传给 `egglog`，下一轮 egglog 起生效 |
-| `num_type` | 来自 `-n`（`mba.pipe` 定义成 `"i64"`） | 数值类型的名字（文本），`parse` 的参数：`(parse num_type "EXPR")`；读入的项带着类型（《[eggy1 的程序](program.md#parse-show)》 第 4 节） |
-| `trace` | 来自 `--trace`（`mba.pipe` 定义成 0，关） | 不为 0 时把预处理的各个重建和每轮的大小写到 stderr；作参数传给打印它们的 `tag`、`label`、`pre_done`、`egglog` |
+| `num_type` | 来自 `-n`（`mba.tn` 定义成 `"i64"`） | 数值类型的名字（文本），`parse` 的参数：`(parse num_type "EXPR")`；读入的项带着类型（《[eggy1 的程序](program.md#parse-show)》 第 4 节） |
+| `trace` | 来自 `--trace`（`mba.tn` 定义成 0，关） | 不为 0 时把预处理的各个重建和每轮的大小写到 stderr；作参数传给打印它们的 `tag`、`label`、`pre_done`、`egglog` |
 
-`mba.pipe` 先定义 `iter_limit` 后定义 `max_leaves`，所以替换它们的 `mba.max_leaves = 5`、`mba.iter_limit = max_leaves * 2` 报 `iter_limit = max_leaves * 2 reads max_leaves before it is defined`；替换 `mba.pipe` 里 `iter_limit = inf` 的 `mba.iter_limit = iter_limit * 2` 报 `iter_limit = iter_limit * 2 reads iter_limit, the name it defines`（《[变量与作用域](../lang/variables.md#top-level-definitions)》 第 7 节）。
+`mba.tn` 先定义 `iter_limit` 后定义 `max_leaves`，所以替换它们的 `mba.max_leaves = 5`、`mba.iter_limit = max_leaves * 2` 报 `iter_limit = max_leaves * 2 reads max_leaves before it is defined`；替换 `mba.tn` 里 `iter_limit = inf` 的 `mba.iter_limit = iter_limit * 2` 报 `iter_limit = iter_limit * 2 reads iter_limit, the name it defines`（《[变量与作用域](../lang/variables.md#top-level-definitions)》 第 7 节）。
 
 ## 3. 预算与时限
 
@@ -73,14 +73,14 @@ a | time_limit = clock + 1000 | b | c                       # b、c 共用 1000 
 a | time_limit = clock + 1000 | (time_limit = inf | b) | c  # b 不限，c 限 1000 ms
 ```
 
-- 查时限的是 `mba` 的内置函数（《[化简库的内置函数](builtins.md)》 第 2 节）和 `mba.pipe` 的 `timed`：过了截止时刻它们不运行，给回最后一个参数的值，计一次跳过。别的步骤（序列、赋值、`print`、`assert`、std 的 `if`、`first`、`union`、`filter`，`mba.pipe` 的 `pipeline`、`simplify`、`smallest_first`、`within`）照常执行：`if` 照常算条件、运行一支，里面 `mba` 的函数各自给回最后一个参数的值。所以任何时候停下来结果都正确，`time_limit = 0` 之后 `simplify` 照常给出 `g` 并记下截断，`smallest_first` 照常把记下的最小的项放到前面。
+- 查时限的是 `mba` 的内置函数（《[化简库的内置函数](builtins.md)》 第 2 节）和 `mba.tn` 的 `timed`：过了截止时刻它们不运行，给回最后一个参数的值，计一次跳过。别的步骤（序列、赋值、`print`、`assert`、std 的 `if`、`first`、`union`、`filter`，`mba.tn` 的 `pipeline`、`simplify`、`smallest_first`、`within`）照常执行：`if` 照常算条件、运行一支，里面 `mba` 的函数各自给回最后一个参数的值。所以任何时候停下来结果都正确，`time_limit = 0` 之后 `simplify` 照常给出 `g` 并记下截断，`smallest_first` 照常把记下的最小的项放到前面。
 - 时限只在调用这些函数时检查，打断不了正在运行的单个调用（一轮 egglog、一次大的 `poly_mba` 展开）。一轮 egglog 开始前按上一轮用的时间估计：估计会超过截止时刻就给回最后一个参数的值。
 - 跳过的次数由宿主计数（`builtin_passes::skips`，也计入统计 `time_limit/skipped`），不是语言里能读的值；算不算截断由调用方定：`eggy1` 有跳过时在 stderr 写 `time limit reached`，bench 把有跳过、没解出的用例记作 `cut`。截断时得到的结果不进缓存。
 
 ## 4. 限值
 
 <a id="limits-check"></a>
-**上限的检查**：有上限的变量（`max_leaves` 最多 6）的上限不在 Rust 里，而是 `mba.pipe` 的检查 `(def @inline (check_limits) ...)`：一串 `(assert (NAME <= CAP) "NAME is at most CAP")`。`simplify` 开始时执行它一次（`simplify` 读到的是读它时的定义，之后重新定义 `check_limits` 不影响 `simplify`）。赋值本身不检查；程序给的值超过上限（`inf` 也算超过）时 `simplify` 停下，返回这个错误（`max_leaves is at most 6`），所以 `--passes max_leaves=7` 在化简开始时报。管线里的赋值（`(max_leaves = 7 | rewrite)`）不检查，超限的值交给 Rust，后果自负；需要时在赋值后面自己写 `check_limits` 或 `assert`。不经 `simplify` 直接调用 pass 的程序（`(parse num_type s) | (prepass prepass_steps)`）也不检查。上限类变量（`split_runs`……）是 `inf` 就是不限；开关写 1 或 0（`use_relate = 0`、`prove_minimal = 1`）。
+**上限的检查**：有上限的变量（`max_leaves` 最多 6）的上限不在 Rust 里，而是 `mba.tn` 的检查 `(def @inline (check_limits) ...)`：一串 `(assert (NAME <= CAP) "NAME is at most CAP")`。`simplify` 开始时执行它一次（`simplify` 读到的是读它时的定义，之后重新定义 `check_limits` 不影响 `simplify`）。赋值本身不检查；程序给的值超过上限（`inf` 也算超过）时 `simplify` 停下，返回这个错误（`max_leaves is at most 6`），所以 `--passes max_leaves=7` 在化简开始时报。管线里的赋值（`(max_leaves = 7 | rewrite)`）不检查，超限的值交给 Rust，后果自负；需要时在赋值后面自己写 `check_limits` 或 `assert`。不经 `simplify` 直接调用 pass 的程序（`(parse num_type s) | (prepass prepass_steps)`）也不检查。上限类变量（`split_runs`……）是 `inf` 就是不限；开关写 1 或 0（`use_relate = 0`、`prove_minimal = 1`）。
 
 
 限值都是存数的普通全局变量，下表是它们的默认值和意思。`semi_leaves`（作参数传给 `semi_linear`，也在缓存键 `memo_key` 里）、`relate_leaves`（在缓存键 `memo_key` 里传给 `relate`）、`tiny_size`、`split_size`、`unclustered_*`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 由管线直接读；其余的经第 4.1 节的外部类型的值交给 pass。
@@ -112,7 +112,7 @@ a | time_limit = clock + 1000 | (time_limit = inf | b) | c  # b 不限，c 限 1
 | `poly_branch_monos` | 128 | 展开的单项式多于此时，从一开始就每层只取第一种 |
 | `polish_rewrites` | 2000 | 一次 `polish` 最多几次未缓存的 `rewrite` |
 | `polish_wins` | 8 | 默认 `polish`（和 `polish=a,b,...`）的 `repeat_smaller` 至多重复几轮：一轮让元素变小才再来一轮 |
-| `tiny_size` | 3 | 不大于此的重建不再细找：`mba.pipe` 的 `@inline` 函数 `tiny`；第一轮带上输入的，重建要大于它 |
+| `tiny_size` | 3 | 不大于此的重建不再细找：`mba.tn` 的 `@inline` 函数 `tiny`；第一轮带上输入的，重建要大于它 |
 | `max_leaves` | 6，上限 6 | 线性区域最多几个叶子才按 {0,1}^n 上的值重建（真值表是 `u64`） |
 | `max_wide_leaves` | 16，上限 64 | 宽区域最多几个叶子才整体求值（`drop_unused`、`relate`、`peel`；用到的叶子是 `u64` 掩码） |
 | `lowbits_max_bits` | 18，上限 63 | `lowbits`：一个子项最多枚举几个叶子位 |
@@ -213,7 +213,7 @@ a | time_limit = clock + 1000 | (time_limit = inf | b) | c  # b 不限，c 限 1
 
 ### 4.1 传给 pass
 
-读限值的 pass 按族收一个化简库的外部类型的值，它存几个数（`tfunc_lims`、`lowbits_lims`……，类型、字段和用它们的 pass 见《[化简库的内置函数](builtins.md)》 第 4.7 节）。`mba.pipe` 为每种定义一个同名、不带参数的函数，用上表的变量调用它的构造函数：
+读限值的 pass 按族收一个化简库的外部类型的值，它存几个数（`tfunc_lims`、`lowbits_lims`……，类型、字段和用它们的 pass 见《[化简库的内置函数](builtins.md)》 第 4.7 节）。`mba.tn` 为每种定义一个同名、不带参数的函数，用上表的变量调用它的构造函数：
 
 ```
 (def @inline (proof_lims) (new_proof_lims tfunc_max_carries tfunc_max_states tfunc_max_factor))

@@ -1,5 +1,5 @@
 //! Tests of the language with mba: what programs read, print and do, through the public
-//! interface of `pipe_lang`.
+//! interface of `tenon_lang`.
 
 mod builtins;
 mod defs;
@@ -16,7 +16,7 @@ fn probe_on(input: &str, s: &str) -> Result<Passes, String> {
     Passes::parse(&format!("(def (probe probe_in:{input}) probe_in |\n{s}\n)"))
 }
 
-/// The pipeline `s` on `input`, read with the names `mba.pipe` defines and written back; the
+/// The pipeline `s` on `input`, read with the names `mba.tn` defines and written back; the
 /// text read again gives the same program.
 fn written_on(input: &str, s: &str) -> Result<String, String> {
     let p = probe_on(input, s)?;
@@ -45,20 +45,20 @@ fn same(a: &str, b: &str) {
 /// The value of the program `source` after `(import "mba")`, as its `show` writes it.
 fn value(source: &str) -> Result<Option<String>, String> {
     crate::install();
-    let ran = pipe_lang::execute(&read(source)?, &pipe_lang::Options::default());
+    let ran = tenon_lang::execute(&read(source)?, &tenon_lang::Options::default());
     ran.map(|r| r.written).map_err(|e| e.to_string())
 }
 
 /// The program `source` after `(import "mba")`, read and checked.
-fn read(source: &str) -> Result<pipe_lang::Compiled, String> {
+fn read(source: &str) -> Result<tenon_lang::Compiled, String> {
     crate::install();
-    let mut prog = pipe_lang::Program::new();
+    let mut prog = tenon_lang::Program::new();
     prog.read(&format!("(import \"mba\")\n{source}")).map_err(|e| e.to_string())?;
     prog.finish().map(|(c, _)| c).map_err(|e| e.to_string())
 }
 
 /// The elements of the list the program `source` gives after `(import "mba")`.
-fn elems(source: &str) -> Vec<pipe_lang::Value> {
-    let ran = pipe_lang::execute(&read(source).unwrap(), &pipe_lang::Options::default()).unwrap_or_else(|e| panic!("{source}: {e}"));
+fn elems(source: &str) -> Vec<tenon_lang::Value> {
+    let ran = tenon_lang::execute(&read(source).unwrap(), &tenon_lang::Options::default()).unwrap_or_else(|e| panic!("{source}: {e}"));
     ran.value.expect("a value").into_elems()
 }

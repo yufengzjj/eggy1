@@ -1,7 +1,0 @@
-==== command
-pipe -e "1 +"
-==== exit
-1
-==== stdout
-==== stderr
-error: expected an expression, found the end

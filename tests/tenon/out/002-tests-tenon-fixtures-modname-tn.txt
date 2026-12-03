@@ -1,0 +1,8 @@
+==== command
+tenon-mba tests/tenon/fixtures/modname.tn
+==== exit
+0
+==== stdout
+x
+==== stderr
+f runs

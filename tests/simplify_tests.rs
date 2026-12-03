@@ -1566,14 +1566,14 @@ fn extract_restart() {
     // The final answer must be a fixpoint: one more round on a fresh
     // e-graph seeded with it extracts the same term again.
     let seed = infix_to_egglog(&result, true);
-    let egg = pipe_lang::quoted(&seed);
+    let egg = tenon_lang::quoted(&seed);
     let round = format!("(import \"mba\")
 mba.iter_limit = 2
 (parse num_type {egg}) | (union id (prepass prepass_steps)) | (egglog \"round\" iter_limit match_limit ban_length trace)");
     eggy1::install();
-    let again = match pipe_lang::run(&round, &pipe_lang::Options::default()).unwrap().value {
-        Some(pipe_lang::Value::Seq(g)) => {
-            <eggy1::cand::Cand as pipe_lang::RepRef>::from_ref(&g[0]).term().to_string()
+    let again = match tenon_lang::run(&round, &tenon_lang::Options::default()).unwrap().value {
+        Some(tenon_lang::Value::Seq(g)) => {
+            <eggy1::cand::Cand as tenon_lang::RepRef>::from_ref(&g[0]).term().to_string()
         }
         _ => panic!("{round} gives no candidates"),
     };

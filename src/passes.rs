@@ -1,8 +1,8 @@
-//! The program a simplification runs: a program read (`pipe_lang::Compiled`) and the egglog
-//! schedule of its rounds. `Passes::default()` is the library `mba.pipe`; `--passes` changes
+//! The program a simplification runs: a program read (`tenon_lang::Compiled`) and the egglog
+//! schedule of its rounds. `Passes::default()` is the library `mba.tn`; `--passes` changes
 //! it with a spec such as `pre-=halve_input polish=push_not,factor extra=0`.
 
-use pipe_lang::{Compiled, Program, Ran};
+use tenon_lang::{Compiled, Program, Ran};
 use crate::schedule::Schedule;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -24,7 +24,7 @@ pub(crate) static DEFAULT: std::sync::LazyLock<Passes> = std::sync::LazyLock::ne
     crate::install();
     let mut prog = Program::new();
     prog.read("(import \"mba\")").unwrap_or_else(|e| panic!("src/{e}"));
-    let (compiled, _) = prog.finish().unwrap_or_else(|e| panic!("src/mba.pipe: {e}"));
+    let (compiled, _) = prog.finish().unwrap_or_else(|e| panic!("src/mba.tn: {e}"));
     Passes::new(compiled)
 });
 
@@ -40,16 +40,16 @@ impl Passes {
         Passes { schedule: crate::schedule::DEFAULT.to_vec(), compiled }
     }
 
-    /// Runs the program, its egglog rounds with its schedule (`pipe_lang::execute`).
-    pub fn execute(&self, options: &pipe_lang::Options) -> Result<Ran, pipe_lang::Error> {
-        crate::schedule::with(&self.schedule, || pipe_lang::execute(&self.compiled, options))
+    /// Runs the program, its egglog rounds with its schedule (`tenon_lang::execute`).
+    pub fn execute(&self, options: &tenon_lang::Options) -> Result<Ran, tenon_lang::Error> {
+        crate::schedule::with(&self.schedule, || tenon_lang::execute(&self.compiled, options))
     }
 }
 
 /// `f` after the program `p`, in its outermost scope.
 #[cfg(test)]
 pub(crate) fn after<R>(p: &Compiled, f: impl FnOnce() -> R) -> R {
-    let ran = pipe_lang::execute_then(p, &pipe_lang::Options::default(), f);
+    let ran = tenon_lang::execute_then(p, &tenon_lang::Options::default(), f);
     ran.unwrap_or_else(|e| panic!("{e}")).1
 }
 
@@ -61,7 +61,7 @@ pub(crate) fn in_default_run<R>(f: impl FnOnce() -> R) -> R {
 
 /// The variable `mba.NAME`.
 #[cfg(test)]
-fn mba_global(name: &str) -> pipe_lang::Global {
+fn mba_global(name: &str) -> tenon_lang::Global {
     DEFAULT.global(&format!("mba.{name}")).expect("a variable of mba")
 }
 
@@ -73,7 +73,7 @@ pub(crate) fn mba_var(name: &str) -> u64 {
 
 /// `f` with the variable `mba.NAME` holding `v`, as `(NAME = V | f)` would run it.
 #[cfg(test)]
-pub(crate) fn with_value<R>(name: &str, v: pipe_lang::Value, f: impl FnOnce() -> R) -> R {
+pub(crate) fn with_value<R>(name: &str, v: tenon_lang::Value, f: impl FnOnce() -> R) -> R {
     mba_global(name).with(v, f)
 }
 
@@ -82,7 +82,7 @@ pub(crate) fn with_value<R>(name: &str, v: pipe_lang::Value, f: impl FnOnce() ->
 pub(crate) fn with_vars<R>(vars: &[(&str, u64)], f: impl FnOnce() -> R) -> R {
     match vars.split_first() {
         None => f(),
-        Some(((n, v), rest)) => with_value(n, pipe_lang::Value::Word(*v), || with_vars(rest, f)),
+        Some(((n, v), rest)) => with_value(n, tenon_lang::Value::Word(*v), || with_vars(rest, f)),
     }
 }
 
@@ -90,26 +90,26 @@ pub(crate) fn with_vars<R>(vars: &[(&str, u64)], f: impl FnOnce() -> R) -> R {
 mod tests {
     use super::*;
     use crate::cli::passes::{PIPELINES, polish};
-    use pipe_lang::{INF, Item, RepRef, Value, quoted};
+    use tenon_lang::{INF, Item, RepRef, Value, quoted};
     use crate::schedule::Step;
 
     fn x() -> Value {
         crate::cand::Cand::new("(Sub (Var \"x\") (Var \"y\"))", "input", crate::cand::TermType::new(64, None))
     }
 
-    /// The body of the function `mba.pipe` defines by the `--passes` item `item` in `p`, as
+    /// The body of the function `mba.tn` defines by the `--passes` item `item` in `p`, as
     /// `p` writes it.
     fn body(p: &Compiled, item: &str) -> String {
         let (_, def) = PIPELINES.iter().find(|(n, _)| *n == item).unwrap();
         p.def_body(def).unwrap_or_else(|| panic!("no {def}")).text()
     }
 
-    /// The pipeline `s` read with the names `mba.pipe` defines and written back.
+    /// The pipeline `s` read with the names `mba.tn` defines and written back.
     fn reread(s: &str) -> String {
         body(&Passes::parse(&format!("prepass={s}")).unwrap(), "prepass")
     }
 
-    /// The variables the items of `p` past `mba.pipe` assign, and the numbers written.
+    /// The variables the items of `p` past `mba.tn` assign, and the numbers written.
     fn assigned(p: &Compiled) -> Vec<(String, Option<u64>)> {
         let items = p.items().into_iter().filter_map(|i| match i {
             Item::Assign { full, value, .. } => Some((full, value.word())),
@@ -206,11 +206,11 @@ mod tests {
         ];
         let prepass = |spec: &str| {
             let (source, _) = crate::cli::passes::translate(spec).unwrap();
-            pipe_lang::run(&format!("(import \"mba\")\n{source}(parse num_type \"x - y\") | check_limits"), &pipe_lang::Options::default()).err()
+            tenon_lang::run(&format!("(import \"mba\")\n{source}(parse num_type \"x - y\") | check_limits"), &tenon_lang::Options::default()).err()
         };
         for (name, cap) in caps {
             let msg = format!("{name} is at most {cap}");
-            assert!(include_str!("mba.pipe").contains(&format!("(assert ({name} <= {cap}) \"{msg}\")")), "{name}");
+            assert!(include_str!("mba.tn").contains(&format!("(assert ({name} <= {cap}) \"{msg}\")")), "{name}");
             assert_eq!(prepass(&format!("{name}={cap}")), None, "{name}");
             for bad in [(cap + 1).to_string(), "inf".into()] {
                 let e = prepass(&format!("{name}={bad}"));
@@ -223,7 +223,7 @@ mod tests {
     fn any_number_of_globals() {
         let dir = std::env::temp_dir().join(format!("eggy1-globals-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("many.pipe");
+        let f = dir.join("many.tn");
         let mut text: String = (0..300).map(|i| format!("many_g{i} = {i}\n")).collect();
         text.push_str("(import \"mba\")\n(def (mba.prepass_steps g) g | (repeat (many_g299 - many_g298) rewrite) | (if many_g150 (lowbits lowbits_lims) id))\n");
         std::fs::write(&f, text).unwrap();
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn time_limit_zero_is_a_deadline() {
-        let at = |spec: &str| after(&Passes::parse(spec).unwrap(), || (mba_var("time_limit"), pipe_lang::clock_ns()));
+        let at = |spec: &str| after(&Passes::parse(spec).unwrap(), || (mba_var("time_limit"), tenon_lang::clock_ns()));
         assert_eq!(at("time_limit=inf").0, INF);
         let (deadline, now) = at("time_limit=0");
         assert!(deadline * 1_000_000 <= now, "0 is a deadline now");
@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
         let dir = std::env::temp_dir().join(format!("eggy1-passes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("a.pipe");
+        let f = dir.join("a.tn");
         std::fs::write(&f, "# a file
 (import \"mba\")
 (def @inline (r2) rewrite | rewrite)
@@ -360,12 +360,12 @@ times = extra + 1 # a new variable
         std::fs::remove_dir_all(&dir).unwrap();
         let mut prog = Program::new();
         prog.read("(import \"mba\")").unwrap();
-        assert_eq!(prog.finish().unwrap().1, Vec::<String>::new(), "mba.pipe gives no warnings");
+        assert_eq!(prog.finish().unwrap().1, Vec::<String>::new(), "mba.tn gives no warnings");
         let mut prog = Program::named("mba");
-        let (defs, _externs) = include_str!("mba.pipe").split_once("# The built-in functions of the library").unwrap();
+        let (defs, _externs) = include_str!("mba.tn").split_once("# The built-in functions of the library").unwrap();
         prog.read(defs).unwrap();
         let unused: Vec<String> = prog.finish().unwrap().1.into_iter().filter(|w| w.contains("never used")).collect();
-        assert_eq!(unused, ["(def (simplify g) ...) is never used: it runs only where a later item calls it"], "mba.pipe uses its definitions but the one a program calls");
+        assert_eq!(unused, ["(def (simplify g) ...) is never used: it runs only where a later item calls it"], "mba.tn uses its definitions but the one a program calls");
         let p = Passes::parse("prepass=rewrite | time_limit = 500 | (relate relate_lims memo_key rewrite) | time_limit = (on_main 0 size)-1 * 2 | (tfunc tfunc_lims) | time_limit = inf | (lowbits lowbits_lims)").unwrap();
         assert_eq!(body(&p, "prepass"), "rewrite | time_limit = 500 | (relate relate_lims memo_key rewrite) | time_limit = (on_main 0 size) - 1 * 2 | (tfunc tfunc_lims) | time_limit = inf | (lowbits lowbits_lims)");
         assert_eq!(p, Passes::parse(&body(&p, "prepass").replace("rewrite |", "prepass=rewrite |")).unwrap());

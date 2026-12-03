@@ -1,0 +1,133 @@
+# Pipelines that end in a number: where they are read and where they are errors.
+(import "mba")
+(def (mba.prepass_steps g) g | (repeat (else 0 (rewrite | main | size)) id))
+
+# expect error: def (mba.prepass_steps g): in @inline (else 0 (rewrite | main | size)): the branches of case give term->num and num
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | main | (if ((else 0 (rewrite | main | size)) < (else 0 size)) id id))
+
+# expect error: def (mba.prepass_steps g): in @inline (else 0 (rewrite | main | size)): the branches of case give term->num and num
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | (if (any (else 0 (rewrite | main | size)) < 3) id id))
+
+# expect error: def (mba.prepass_steps g): in @inline (else 0 (rewrite | main | size)): the branches of case give term->num and num
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | (if ((else 0 (size (main (rewrite)))) < (else 0 (mixed (main ((lowbits lowbits_lims) | unshift))))) id id))
+
+# expect error: def (mba.prepass_steps g): (main rewrite) gives term?, where a term is needed: write (else D (main rewrite))
+
+# ---
+(import "mba")
+(def (mba.polish_steps g) g | keep = ((prepass prepass_steps) | main | size | (else 0)) | id)
+
+# expect error: def (mba.polish_steps g): in @inline (else 0): the branches of case give term->num and num
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | (repeat 3 (rewrite | size)))
+
+# expect error: def (mba.prepass_steps g): repeat takes p:[term]->[term]; (rewrite | size) gives [num]
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | rewrite | size | rewrite)
+
+# expect error: def (mba.prepass_steps g): the body gives [term]->[term], where its definition before gives [term]
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | (if ((rewrite | id) < 3) id id))
+
+# expect error: def (mba.prepass_steps g): id gets [term] by @junction apply and @junction map alike: write the type it takes
+
+# ---
+(import "mba")
+(def (f g:[term]) (on_main 0 size g) > (g | rewrite | size))
+
+# expect error: def (f g): size takes t:term and gives num; here it gets a list: write (size X), X one element of it
+
+# ---
+(import "mba")
+(def @inline (f) rewrite | size)
+(print ((parse num_type "x") | f))
+
+# expect stderr: [1]
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | id | t = (rewrite | size) | t = id)
+
+# expect error: def (mba.prepass_steps g): id gets [term] by @junction apply and @junction map alike: write the type it takes
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | (t = all_of) | t = 1 | t)
+
+# expect error: def (mba.prepass_steps g): t holds [term], so it cannot be bound to num: 1 gives num
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | all_of | keep = ((lowbits lowbits_lims) | unshift))
+
+# expect error: def (mba.prepass_steps g): keep holds num, so it cannot be bound to [term]: ((lowbits lowbits_lims) | unshift) gives [term]
+
+# ---
+(import "mba")
+(def (f p:[term]->[term] g:[term]) g | p)
+(def (mba.prepass_steps g) g | (f id rewrite))
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | (unshift x))
+
+# expect error: unshift takes 1 argument; | gives the last: (unshift t:term) term
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | (t = all_of) | rewrite | t)
+
+# expect warning: prepass_steps: t does not read the previous step's output, which is dropped
+
+# ---
+(import "mba")
+(def (mba.prepass_steps g) g | (t = all_of) | rewrite | t)
+
+# expect warning: prepass_steps: t does not read the previous step's output, which is dropped
+
+# ---
+(import "mba")
+(def @inline (k g:[term]) g | rewrite)
+(def (mba.prepass_steps g) g | rewrite | k)
+
+# ---
+(import "mba")
+(def (f r t2) t2 | t = r | t)
+(def (h r g) g | (repeat 2 r))
+(def (mba.prepass_steps g) g | (f rewrite) | (h id))
+
+# expect error: def (mba.prepass_steps g): f gets [term] by @junction apply and @junction map alike: write the type it takes
+
+# ---
+(import "mba")
+(def (h r) r)
+(def (mba.prepass_steps g) g | (h id))
+
+# expect error: def (mba.prepass_steps g): id gets [term] by @junction apply and @junction map alike: write the type it takes
+
+# ---
+# An expression whose operand is a pipeline in parentheses is a step on each element of a list,
+# with the operators an @inline def names (>, !=) and the methods (==) too.
+(import "imports/flow.tn")
+(def (inc n:num) n + 1)
+l = (list.concat (list.one 1) (list.one 2))
+(print (l | ((inc | inc) > 3)) (l | ((inc | inc) != 3)) (l | ((inc | inc) == 3)) (l | (inc > 2)))
+3 | ((inc | inc) > 4)
+
+# expect stderr: [0, 1] [0, 1] [1, 0] [0, 1]
+# expect value: 1

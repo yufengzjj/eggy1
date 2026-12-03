@@ -1,0 +1,234 @@
+# The order of definitions does not change the types: a function called before its definition
+# gets the signature it has when defined first.
+(import "mba")
+(def (f t) (h t))
+(def (h t) (size t) + 1)
+(f (parse num_type "x + y"))
+
+# expect signature f: (f t:term) num
+# expect signature h: (h t:term) num
+# expect value: 4
+
+# ---
+(import "mba")
+(def (h t) (size t) + 1)
+(def (f t) (h t))
+(f (parse num_type "x + y"))
+
+# expect signature f: (f t:term) num
+# expect signature h: (h t:term) num
+# expect value: 4
+
+# ---
+# A polymorphic function called before its definition is polymorphic at the call too.
+(import "imports/flow.tn")
+(def (a x) x | b)
+(def (b y) y)
+(print ((parse "i64" "x") | a | (index 0) | show) (3 | a))
+
+# expect stderr: x 3
+# expect signature a: (a x:a) a
+# expect signature b: (b y:a) a
+
+# ---
+# Functions that call each other are inferred together: an untyped parameter takes the type
+# its uses in the whole group give.
+(import "mba")
+(def (even n:num g) g | (if (n > 0) (odd (n - 1)) (union id)))
+(def (odd n:num g) g | (if (n > 0) (even (n - 1)) (union id)))
+(parse num_type "x") | (even 3) | main | show
+
+# expect signature even: (even n:num g:[a]) [a]
+# expect signature odd: (odd n:num g:[a]) [a]
+# expect value: x
+
+# ---
+# Inside the group a call takes the types the callee has there, not generalized: a function of
+# the group is used at one type.
+(def (f x) (g x))
+(def (g y) y | (print (f 1) (f "a")))
+
+# expect error: def (g y): f takes x:num; here it gets a text: (f x:num) a
+
+# ---
+# The calls of a group through an @inline function defined between them.
+(import "mba")
+(def (r g:[term]) g | (if 0 s id))
+(def @inline (h g:[term]) g | (if 0 r id))
+(def (s g:[term]) g | h)
+(parse num_type "x") | r | main | show
+
+# expect signature r: (r g:[term]) [term]
+# expect signature s: (s g:[term]) [term]
+# expect value: x
+
+# ---
+# A function's body reads a global variable defined later; its type is the one its definition gives.
+(import "imports/flow.tn")
+(def (f t) t | (filter (size <= lim)))
+lim = 2
+(parse "i64" "x + y") | (union id (parse "i64" "x")) | f
+
+# expect signature f: (f t:[term]) [term]
+# expect value: [(Var "x")]
+
+# ---
+(def (f n:num) n + k)
+k = 5
+(f 1)
+
+# expect value: 6
+
+# ---
+# A global variable defined by a call of a function that reads it: the two use each other.
+(import "imports/flow.tn")
+(def (f n:num) n + x)
+x = (f 1)
+
+# expect error: this item uses the item at line 3, which uses it: only functions (def without @inline) may use each other
+
+# ---
+# A function that calls itself with a parameter it was given keeps the parameter's type open.
+(import "imports/flow.tn")
+(def (keep n:num x g) g | (if (n > 0) (keep (n - 1) x) id))
+(parse "i64" "y") | (keep 3 "unused") | (index 0) | show
+
+# expect signature keep: (keep n:num x:a g:b) b
+# expect value: y
+
+# ---
+# A later definition is still checked against the first one's signature.
+(import "mba")
+(def (f g) g | (k 1))
+(def (k n:num g) g | (repeat n rewrite))
+(def (k s:text g) g | (tag s trace rewrite))
+
+# expect error: k is defined before as (k n:num g:[term]) [term]; a later definition replaces it only with the same signature, not (k s:text g:[term]) [term]
+
+# ---
+# What a function of a group gives (a list, a number, a text or no value) is decided by the
+# check of the group's bodies: f gives what g gives, a number, which a later item reads as one.
+(def (f n:num) (g n))
+(def (g n:num) (n == 0) || (f (n - 1)))
+(print (f 3) ((f 2) + 1))
+
+# expect stderr: 1 2
+# expect signature f: (f n:num) num
+# expect signature g: (g n:num) num
+
+# ---
+# Where the bodies give only what each other give, that is a type of its own: a type variable.
+(def (f n:num) (g n))
+(def (g n:num) (f n))
+
+# expect signature f: (f n:num) a
+# expect signature g: (g n:num) a
+
+# ---
+# A body that gives only what a call of itself gives gives what it takes.
+(import "imports/flow.tn")
+(def (f t) t | f)
+
+# expect signature f: (f t:a) a
+
+# ---
+# Whether an argument is a value or a function is what the type of the parameter there says,
+# which the check of the group gives: p is a function by b's body, in either order.
+(import "mba")
+(def (a n g) g | (if (n > 0) (b rewrite (n - 1)) id))
+(def (b p n g) g | p | (a n))
+(parse num_type "x + 0") | (a 2) | main | show
+
+# expect signature a: (a n:num g:[term]) [term]
+# expect signature b: (b p:[term]->[term] n:num g:[term]) [term]
+# expect value: x
+
+# ---
+(import "mba")
+(def (b p n g) g | p | (a n))
+(def (a n g) g | (if (n > 0) (b rewrite (n - 1)) id))
+(parse num_type "x + 0") | (a 2) | main | show
+
+# expect signature a: (a n:num g:[term]) [term]
+# expect signature b: (b p:[term]->[term] n:num g:[term]) [term]
+# expect value: x
+
+# ---
+# A parameter that the functions of a group only give on to each other is a value, of a type
+# variable: rewrite there runs on the previous step's output.
+(import "mba")
+(def (keep2 x n g) g | (if (n > 0) (keep3 x (n - 1)) id))
+(def (keep3 x n g) g | (keep2 x n))
+(parse num_type "x + 0") | (keep2 rewrite 2) | main | show
+
+# expect signature keep2: (keep2 x:a n:num g:b) b
+# expect signature keep3: (keep3 x:a n:num g:b) b
+# expect value: (x + 0)
+
+# ---
+# A function value of several parameters goes where the group's check says the parameter
+# takes one.
+(import "mba")
+(def (f2 x:num p:[term]->[term]) (parse num_type "y + 0") | p | (print x))
+(def (call2 h n g:[term]) g | (if (n > 0) (use2 h (n - 1)) id))
+(def (use2 h n g:[term]) g | (h 3 rewrite) | (call2 h n))
+(parse num_type "x + 0") | (call2 f2 1) | main | show
+
+# expect stderr: 3
+# expect signature call2: (call2 h:num->([term]->[term])->[term] n:num g:[term]) [term]
+# expect signature use2: (use2 h:num->([term]->[term])->[term] n:num g:[term]) [term]
+# expect value: y
+
+# ---
+# A step after a call of a function of the group has the previous step's output where the
+# call gives a value, which the check of the group tells; f gives a text, which a later item
+# reads as one.
+(import "mba")
+(def (f n:num) (g n) | show)
+(def (g n:num) (if (n > 0) (parse num_type (f (n - 1))) id (parse num_type "x + y")))
+(print (f 1) ((parse num_type (f 1)) | size))
+
+# expect stderr: (x + y) 3
+# expect signature f: (f n:num) text
+# expect signature g: (g n:num) term
+
+# ---
+# Where the call gives no value the step after it has no previous step's output: size there is
+# a function value, in either order.
+(import "mba")
+(def (f n:num) (g n) | size)
+(def (g n:num) h:term->num = (f n) | (print "g" ((parse num_type "x") | (filter h))))
+
+# expect signature f: (none)
+# expect signature g: (none)
+# expect error: def (f n): the body gives term->num, where its calls in the functions it calls each other with take num
+
+# ---
+(import "mba")
+(def (g n:num) h:term->num = (f n) | (print "g" ((parse num_type "x") | (filter h))))
+(def (f n:num) (g n) | size)
+
+# expect signature f: (none)
+# expect signature g: (none)
+# expect error: def (f n): the body gives term->num, where its calls in the functions it calls each other with take num
+
+# ---
+# A call of a function of the group that gives no value, where a value is taken.
+(import "mba")
+(def (f n:num) (id (g n)))
+(def (g n:num) (print "g" (f n)))
+
+# expect error: def (f n): g gives no value, where id takes x:a
+
+# ---
+# An @inline function in a group is put in place in the bodies that call it, which are
+# inferred with the group.
+(import "mba")
+(def (r g) g | (if 0 s id))
+(def @inline (h p) p | (if 0 r id))
+(def (s g) g | (h rewrite))
+(parse num_type "x + 0") | r | main | show
+
+# expect signature r: (r g:[term]) [term]
+# expect signature s: (s g:[term]) [term]
+# expect value: (x + 0)

@@ -8,7 +8,7 @@
 use clap::Parser;
 use eggy1::eval::{self, NumType, Op, Term};
 use eggy1::expr_convert::{egglog_to_infix, infix_to_egglog};
-use pipe_lang::quoted;
+use tenon_lang::quoted;
 use eggy1::{Cli, simplify};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read, Write};
@@ -945,11 +945,11 @@ fn run_one() {
 /// The egglog terms of the list the program `code` gives after `(import "mba")` and
 /// `num_type = ty`.
 fn run_default(ty: &str, code: &str) -> Vec<String> {
-    match pipe_lang::run(&format!("(import \"mba\")
+    match tenon_lang::run(&format!("(import \"mba\")
 mba.num_type = \"{ty}\"
-{code}"), &pipe_lang::Options::default()) {
-        Ok(pipe_lang::Outcome { value: Some(pipe_lang::Value::Seq(g)), .. }) => {
-            use pipe_lang::RepRef;
+{code}"), &tenon_lang::Options::default()) {
+        Ok(tenon_lang::Outcome { value: Some(tenon_lang::Value::Seq(g)), .. }) => {
+            use tenon_lang::RepRef;
             g.iter().map(|c| eggy1::cand::Cand::from_ref(c).term().to_string()).collect()
         }
         Ok(_) => panic!("{code} gives no list"),

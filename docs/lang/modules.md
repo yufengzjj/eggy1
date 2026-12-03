@@ -32,20 +32,20 @@
 
 | 模块 | 成员 | 由谁登记 |
 |---|---|---|
-| `opt` | 别名 `(type @postfix @default else (opt a) <none \| some: a>)`（`X?` 是它的写法，`@default` 见《[和类型、case 和类型别名](sums.md#default)》 第 7 节）和它的标签 `none`、`some`，`@inline` 定义 `else` | 语言（`pipe_lang/src/std/opt.pipe`，语言的源里第一个读） |
-| `list` | 外部类型 `array`（`[X]` 是它的写法），`filter`、`any`、`all`、`empty`、`index`、`distinct`、`map`、`flat_map`、`filter_map`、`one`、`concat` | 语言（`pipe_lang/src/std/list.pipe`） |
-| `pipe` | `id`、`union`、`first`、`if`、`same` | 语言（`pipe_lang/src/std/pipe.pipe`） |
-| `num` | 外部类型 `num`、`inf`，trait `eq`、`ord`、`arith` 和它们的方法 `==`、`<`、`+ - * /`，`@inline` 定义 `!= > <= >=`，`extern` `! && \|\|`（运算符只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`pipe_lang/src/std/num.pipe`） |
-| `io` | `print`、`assert`，trait `show` 和它的方法 `show` | 语言（`pipe_lang/src/std/io.pipe`） |
-| `time` | `clock` | 语言（`pipe_lang/src/std/time.pipe`） |
+| `opt` | 别名 `(type @postfix @default else (opt a) <none \| some: a>)`（`X?` 是它的写法，`@default` 见《[和类型、case 和类型别名](sums.md#default)》 第 7 节）和它的标签 `none`、`some`，`@inline` 定义 `else` | 语言（`tenon-lang/src/std/opt.tn`，语言的源里第一个读） |
+| `list` | 外部类型 `array`（`[X]` 是它的写法），`filter`、`any`、`all`、`empty`、`index`、`distinct`、`map`、`flat_map`、`filter_map`、`one`、`concat` | 语言（`tenon-lang/src/std/list.tn`） |
+| `pipe` | `id`、`union`、`first`、`if`、`same` | 语言（`tenon-lang/src/std/pipe.tn`） |
+| `num` | 外部类型 `num`、`inf`，trait `eq`、`ord`、`arith` 和它们的方法 `==`、`<`、`+ - * /`，`@inline` 定义 `!= > <= >=`，`extern` `! && \|\|`（运算符只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`tenon-lang/src/std/num.tn`） |
+| `io` | `print`、`assert`，trait `show` 和它的方法 `show` | 语言（`tenon-lang/src/std/io.tn`） |
+| `time` | `clock` | 语言（`tenon-lang/src/std/time.tn`） |
 | 宿主的模块 | 宿主登记的源声明、定义的 | 宿主（登记成每个程序都打开的，或由 `import` 读入，《[程序](program.md#library)》 第 2 节） |
 
 <a id="import"></a>
 ## 3. import、源和模块，打开
 
-- `(import "PATH")`：只能写在顶层，解析时处理（不是运行时的函数）。先按导入它的文件所在的目录找（调用方给的文本按当前目录），再找宿主登记的源（按登记名），都没有时报错。被导入文件的各项在导入的位置读入：定义照常登记，顶层语句在那里执行一次，自成一条序列（第 3.1 节）。同一个程序里一个文件只导入一次（再写只是在这里也打开它），成环报错并列出环上的文件（`import cycle: a.pipe -> b.pipe -> a.pipe`）。一个文件是一个模块，`import` 读入并打开它，`(import @qualified "PATH")` 只读入（见下）。语言的模块和宿主登记成每个程序都打开的模块不经 `import`，每个程序都打开。
-- **一个源就是一个模块**：`import` 的文件的模块名是文件名去掉 `.pipe`（`(import "lib/foo.pipe")` 是模块 `foo`），必须是一个名字（`my-lib.pipe` 报 `the module name of "my-lib.pipe" is my-lib, not a name: rename the file`）；登记的源的模块名是登记名。两个不同的文件给出同一个模块名时报 `module foo is read from a/foo.pipe and from b/foo.pipe`。文件里不写模块声明。
-- **运行的程序**也是一个模块：从文件读的程序是文件名去掉 `.pipe` 的模块（`prog.pipe` 是 `prog`，不是名字时同样报错）；调用方直接给的源文本是模块 `program`。
+- `(import "PATH")`：只能写在顶层，解析时处理（不是运行时的函数）。先按导入它的文件所在的目录找（调用方给的文本按当前目录），再找宿主登记的源（按登记名），都没有时报错。被导入文件的各项在导入的位置读入：定义照常登记，顶层语句在那里执行一次，自成一条序列（第 3.1 节）。同一个程序里一个文件只导入一次（再写只是在这里也打开它），成环报错并列出环上的文件（`import cycle: a.tn -> b.tn -> a.tn`）。一个文件是一个模块，`import` 读入并打开它，`(import @qualified "PATH")` 只读入（见下）。语言的模块和宿主登记成每个程序都打开的模块不经 `import`，每个程序都打开。
+- **一个源就是一个模块**：`import` 的文件的模块名是文件名去掉 `.tn`（`(import "lib/foo.tn")` 是模块 `foo`），必须是一个名字（`my-lib.tn` 报 `the module name of "my-lib.tn" is my-lib, not a name: rename the file`）；登记的源的模块名是登记名。两个不同的文件给出同一个模块名时报 `module foo is read from a/foo.tn and from b/foo.tn`。文件里不写模块声明。
+- **运行的程序**也是一个模块：从文件读的程序是文件名去掉 `.tn` 的模块（`prog.tn` 是 `prog`，不是名字时同样报错）；调用方直接给的源文本是模块 `program`。
 - **打开**：每个程序打开 `opt`、`list`、`pipe`、`num`、`io`、`time` 和宿主声明每个程序都打开的模块。所以 `none`、`some` 在每个程序里看得见：程序自己定义的 `none`（`(def (none) 3)`）是第二个，不带模块写 `none` 报 `none is ambiguous: program.none and opt.none are both visible; write one of them`。`(import "X")` 读入并打开 `X`，`(import @qualified "X")` 只读入不打开。打开只对写 `import` 的那个源有效：导入的文件打开的模块，导入它的程序看不到（要用就自己导入，同一个文件只读一次）。
 - **接点和转换不看打开**：一个模块里的 `@junction`、`@convert` 定义从它读入起就在整个程序里起作用，打开没打开（`@qualified`）都一样（《[求值](evaluation.md#junctions)》 第 3 节）。
 
@@ -56,7 +56,7 @@
 
 - 在导入的位置、按写下的顺序执行一次（同一个程序里再导入不再执行，`@qualified` 的导入也执行）：`print` 照常写出，`assert` 照常检查，全局变量照常定义和赋值，和别的语句一样在这时发生。嵌套的导入也一样：被导入的模块再导入的模块，在那个 `import` 的位置执行自己的序列。
 - 这条序列开头没有上一步的输出，同程序的开头（《[求值](evaluation.md#top-level)》 第 6 节），报错时提示的是这个模块：`add gives num->num->num here, where double takes n:num (module m starts with no previous output)`；它的语句给出的值只在这条序列里往下传，不交给导入它的程序的下一步，也不作程序的值。它的顶层局部变量（`x = 2 | (print "a")` 绑定的 `x`）也只在这条序列里，导入它的程序读不到。
-- 对导入它的程序，`(import ...)` 像赋值一样是没有值的一步：收到的值原样传下（《[求值](evaluation.md#passing)》 第 2 节）。所以 `7`、`(import "m.pipe")`、`inc` 三行里 `inc` 得到 7，不管 `m.pipe` 的语句给出什么；只有 `(import "m.pipe")` 的程序没有值。
+- 对导入它的程序，`(import ...)` 像赋值一样是没有值的一步：收到的值原样传下（《[求值](evaluation.md#passing)》 第 2 节）。所以 `7`、`(import "m.tn")`、`inc` 三行里 `inc` 得到 7，不管 `m.tn` 的语句给出什么；只有 `(import "m.tn")` 的程序没有值。
 - 关于这条序列的警告是这个模块的，不看导入它的程序写了什么：丢掉值的一步报 `module m: 2 does not read the previous step's output, which is dropped`；序列最后给出、之后没有一步读的值也没人用，报 `module m: 5 gives a value nobody reads`（之后只有不读它的 `print`、`assert`、赋值时也报；这些没有值的步骤自己不报）（《[检查与警告](errors.md#pipeline-warnings)》 第 3.2 节）。导入的模块定义了却没人读的全局变量和没用到的 `def` 不警告：它们是给导入它的程序用的（《[检查与警告](errors.md#library-warnings)》 第 3.1 节）。
 
 <a id="lookup"></a>
@@ -69,7 +69,7 @@
 <a id="define-in-module"></a>
 ## 5. 定义和重新定义别的模块的名字
 
-**定义**：不带模块的 `(def (n) ...)`、`n = VALUE` 总是定义**本模块**的 `n`，即使打开的模块里也有 `n`（那样两个都在，之后不带模块写 `n` 有歧义）。本模块已有 `n` 时是重新定义它（《[函数定义](functions.md#redefinition-recursion)》 第 6 节、《[变量与作用域](variables.md#top-level-definitions)》 第 7 节）。要重新定义别的模块的名字，写全名：导入 `m.pipe`（定义了 `keep` 和 `(def (step n:num) ...)`）的程序写 `(def (m.step n:num) n * m.keep)`、`m.keep = 5`，规则相同（签名或值的种类不变，原位替换，晚绑定：那个模块里的调用也取新的定义）。别的模块里没有的名字不能这样新建：`list has no foo: a program defines new names only in its own module`。内置函数和形式不能重新定义（`the name of a function or form`）。
+**定义**：不带模块的 `(def (n) ...)`、`n = VALUE` 总是定义**本模块**的 `n`，即使打开的模块里也有 `n`（那样两个都在，之后不带模块写 `n` 有歧义）。本模块已有 `n` 时是重新定义它（《[函数定义](functions.md#redefinition-recursion)》 第 6 节、《[变量与作用域](variables.md#top-level-definitions)》 第 7 节）。要重新定义别的模块的名字，写全名：导入 `m.tn`（定义了 `keep` 和 `(def (step n:num) ...)`）的程序写 `(def (m.step n:num) n * m.keep)`、`m.keep = 5`，规则相同（签名或值的种类不变，原位替换，晚绑定：那个模块里的调用也取新的定义）。别的模块里没有的名字不能这样新建：`list has no foo: a program defines new names only in its own module`。内置函数和形式不能重新定义（`the name of a function or form`）。
 
 <a id="printing-names"></a>
 ## 6. 打印名字

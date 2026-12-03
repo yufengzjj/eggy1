@@ -1,0 +1,7 @@
+==== command
+tenon tests/golden/fixtures/no-such.tn
+==== exit
+1
+==== stdout
+==== stderr
+error: cannot read tests/golden/fixtures/no-such.tn: entity not found

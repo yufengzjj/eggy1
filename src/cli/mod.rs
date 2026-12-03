@@ -4,8 +4,8 @@
 //! `--show-builtins`.
 
 use crate::Cli;
-use pipe_lang::Program;
-use pipe_lang::quoted;
+use tenon_lang::Program;
+use tenon_lang::quoted;
 use crate::passes::Passes;
 
 pub mod passes;
@@ -17,7 +17,7 @@ pub fn listing(passes: &Passes) -> String {
         "# The foreign types and built-in functions by module, in each in the order of its \
          source, the functions written with their full names.\n",
     );
-    let registry = pipe_lang::installed();
+    let registry = tenon_lang::installed();
     let modules = registry.modules();
     for m in &modules {
         let (name, about) = (m.name, m.about);
@@ -76,12 +76,12 @@ pub fn parse(cli: &Cli, statement: Option<&str>) -> Result<(Passes, Vec<String>,
 pub fn comment_lines(text: &str) -> String {
     let mut items: Vec<String> = Vec::new();
     let mut depth = 0;
-    for line in text.lines().map(|l| pipe_lang::code_part(l).trim()).filter(|l| !l.is_empty()) {
+    for line in text.lines().map(|l| tenon_lang::code_part(l).trim()).filter(|l| !l.is_empty()) {
         match items.last_mut() {
             Some(last) if depth > 0 || last.ends_with('|') || line.starts_with('|') => *last = format!("{last} {line}"),
             _ => items.push(line.to_string()),
         }
-        depth += pipe_lang::depth_of(line);
+        depth += tenon_lang::depth_of(line);
     }
     items.iter().map(|i| format!("# {i}
 ")).collect()

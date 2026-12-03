@@ -21,7 +21,7 @@ fn source_defines_every_variable() {
     let lims_fields: Vec<String> = crate::lims::NAMES
         .iter()
         .flat_map(|n| {
-            let b = pipe_lang::installed().builtins().iter().find(|b| b.module == "mba" && b.name == format!("new_{n}")).unwrap();
+            let b = tenon_lang::installed().builtins().iter().find(|b| b.module == "mba" && b.name == format!("new_{n}")).unwrap();
             b.sig.params.iter().chain(&b.sig.last).map(|p| p.name.clone()).collect::<Vec<_>>()
         })
         .collect();

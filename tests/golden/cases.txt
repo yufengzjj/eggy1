@@ -43,8 +43,8 @@
 --passes "prepass=(lowbits lowbits_lims) | rewrite" -n u32 "(x ^ y) + 2*(x & y)"
 --passes "rewrite=(best 1 simba small_blocks)" -n u32 "(x ^ y) + 2*(x & y)"
 --passes "simba=(best 1 clustered semi_linear)" -n u32 "(x ^ y) + 2*(x & y)"
---passes file=tests/golden/fixtures/settings.pipe -n u32 "(x ^ y) + 2*(x & y)"
---passes "file=tests/golden/fixtures/settings.pipe prepass=lean_prepass" -n u32 "(x ^ y) + 2*(x & y)"
+--passes file=tests/golden/fixtures/settings.tn -n u32 "(x ^ y) + 2*(x & y)"
+--passes "file=tests/golden/fixtures/settings.tn prepass=lean_prepass" -n u32 "(x ^ y) + 2*(x & y)"
 --passes "(def (mypre g) g | (lowbits lowbits_lims) | rewrite) prepass=mypre" -n u32 "(x ^ y) + 2*(x & y)"
 
 # Reports.
@@ -97,7 +97,7 @@
 --passes sub_nope=rewrite x
 --passes schedule=run:nope x
 --passes schedule=go:simplify x
---passes file=no/such/file.pipe x
+--passes file=no/such/file.tn x
 --passes time-limit=500 x
 --passes "prepass=seq(lowbits,rewrite)" x
 --passes "(def @inline (x) id) extra" x

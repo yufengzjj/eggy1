@@ -505,7 +505,7 @@ version = "0.1.1"
 dependencies = [
  "clap",
  "egglog-experimental",
- "pipe_lang",
+ "tenon-lang",
 ]
 
 [[package]]
@@ -1022,14 +1022,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pipe_lang"
-version = "0.1.0"
-dependencies = [
- "pipe_lang",
- "stacker",
-]
-
-[[package]]
 name = "portable-atomic"
 version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1370,6 +1362,14 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys",
+]
+
+[[package]]
+name = "tenon-lang"
+version = "0.1.0"
+dependencies = [
+ "stacker",
+ "tenon-lang",
 ]
 
 [[package]]

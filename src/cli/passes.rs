@@ -2,12 +2,12 @@
 //! `file=PATH`, definitions), written as the program source they stand for, and the
 //! `--passes` form of a program read back.
 
-use pipe_lang::{Compiled, Expr, Item, Program, code_part, is_name, quoted, top_assignment};
+use tenon_lang::{Compiled, Expr, Item, Program, code_part, is_name, quoted, top_assignment};
 use crate::passes::{DEFAULT, Passes};
 use crate::schedule::{RULESETS, STEPS, Step};
 use std::fmt;
 
-/// The items `NAME=P` that define a function of `mba.pipe` without parameters again, `(def
+/// The items `NAME=P` that define a function of `mba.tn` without parameters again, `(def
 /// (DEF) P)`, by `NAME` and the full name `DEF`.
 pub const PIPELINES: [(&str, &str); 5] = [("pipeline", "mba.pipeline"), ("prepass", "mba.prepass_steps"), ("polish", "mba.polish_steps"), ("rewrite", "mba.rewrite"), ("simba", "mba.simba_steps")];
 
@@ -31,7 +31,7 @@ fn mba() -> &'static Compiled {
     &DEFAULT
 }
 
-/// The switches `mba.use_NAME` of the passes in `c`, by `NAME`, in the order `mba.pipe` defines
+/// The switches `mba.use_NAME` of the passes in `c`, by `NAME`, in the order `mba.tn` defines
 /// them.
 pub(crate) fn switches(c: &Compiled) -> Vec<&'static str> {
     c.variables("mba").into_iter().filter_map(|n| n.strip_prefix("use_")).collect()
@@ -244,7 +244,7 @@ fn last_name(named: &[String], item: &str) -> String {
 }
 
 /// The polish `polish=a,b,...` writes: the polish passes `names` in turn, each kept when
-/// smaller, repeated while a round makes it smaller, at most `polish_wins` rounds, as the default in `mba.pipe`,
+/// smaller, repeated while a round makes it smaller, at most `polish_wins` rounds, as the default in `mba.tn`,
 /// with the functions it gives them.
 pub fn polish(names: &[&str]) -> String {
     let step = |n: &&str| {

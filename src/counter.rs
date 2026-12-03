@@ -2,7 +2,7 @@
 //! of the library, made by `new_counter` and `counter`, read by `left`, and taken from by the
 //! passes given one.
 
-use pipe_lang::Foreign;
+use tenon_lang::Foreign;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -59,7 +59,7 @@ impl Foreign for Counter {
 
     fn show(&self) -> String {
         match self.left() {
-            pipe_lang::INF => "counter(inf)".into(),
+            tenon_lang::INF => "counter(inf)".into(),
             n => format!("counter({n})"),
         }
     }

@@ -1,0 +1,130 @@
+# A function written alone: where it lacks only its last parameter and the step has one, applied to it; where it cannot be evaluated, a function value, which print does not take.
+(import "mba")
+(def (under k t) t | (size <= k))
+(def (big k g:[term]) (else 0 (size (main g))) > k)
+(def (f g) g | rewrite | main | size)
+(def (h t) t | size + 1)
+(parse num_type "(x | y) - (x & y)") | main | (print size f h (f) (h) (under 9) (big 3))
+
+# expect signature under: (none)
+# expect signature big: (none)
+# expect signature f: (none)
+# expect signature h: (none)
+# expect error: def (big k g): (main g) gives term?, where a term is needed: write (else D (main g))
+
+# ---
+# After a statement that gives a value, the next one has a previous step's output.
+(import "mba")
+(def (h t) t | size + 1)
+(parse num_type "x + y") | main
+(print size h)
+
+# expect error: print writes size: term->num has no show: function values have no impls
+
+# ---
+# In a def body the step has a previous step's output.
+(import "mba")
+(def (h t) t | size + 1)
+(def (p g) g | main | (print size h))
+(parse num_type "x + y") | p
+
+# expect error: def (p g): print writes size: term->num has no show: function values have no impls
+
+# ---
+# Where a function type is wanted, a function value: at the top level too.
+(import "mba")
+(def (small t) t | size <= 3)
+f:term->num = size
+s:term->num = small
+(parse num_type "(x | y) - (x & y)") | main | (union id rewrite) | (filter small) | a = id | (filter size) | b = id | (print a b)
+
+# expect signature f: (none)
+# expect signature s: (none)
+# expect error: rewrite takes g:[term]; here it gets [term?]: (rewrite g:[term]) [term]
+
+# ---
+(import "mba")
+(def (under k t) t | (size <= k))
+(parse num_type "x") | main | (if under id id)
+
+# expect error: under takes (k:num, t:term); here it gets term?: (under k:num t:term) num
+
+# ---
+# Where only a number fits and there is no previous step's output: an error.
+(import "mba")
+size + 1
+
+# expect error: size gives term->num here, where + needs a num (the program starts with no previous output)
+
+# ---
+(import "mba")
+(def (h t) t | size + 1)
+h * 2
+
+# expect error: h gives term->num here, where * needs a num (the program starts with no previous output)
+
+# ---
+# A binding passes the value it gets on: the steps after it have none either.
+(import "mba")
+(def (h t) t | size + 1)
+u = (parse num_type "x") | (print size h)
+
+# expect error: print writes size: term->num has no show: function values have no impls
+
+# ---
+(import "mba")
+(def (h t) t | size + 1)
+(print "a") | (print (h + 1))
+
+# expect error: h gives term->num here, where + needs a num (the program starts with no previous output)
+
+# ---
+(import "mba")
+(print (size + 1))
+
+# expect error: size gives term->num here, where + needs a num (the program starts with no previous output)
+
+# ---
+# A function partly applied has the type the check gives it.
+(import "mba")
+(def (h n g:[term]) g | (repeat n rewrite))
+(def (p1) (repeat 2 rewrite))
+(def (p2) (h 4))
+(def (p3) (if mixed))
+(def (p4) (parse num_type "x") | (repeat 2))
+
+# expect signature p1: (p1) [term]->[term]
+# expect signature p2: (p2) [term]->[term]
+# expect signature p3: (p3) (term->a)->(term->a)->term->a
+# expect signature p4: (p4) ([term]->[term])->[term]->[term]
+# expect warning: (def (p1) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p2) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p3) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (p4) ...) is never used: it runs only where a later item calls it
+
+# ---
+# A value that holds a function is not printed either: a tuple with a function position.
+(print (size, 1))
+
+# expect error: print writes (size, 1): term->num has no show: function values have no impls
+
+# ---
+# A function variable is a function value.
+(import "imports/flow.tn")
+f:term->num = size
+(print f)
+
+# expect error: print writes f: term->num has no show: function values have no impls
+
+# ---
+# The previous step's output print writes may not be a function.
+(import "mba")
+(parse num_type "x") | (repeat 2) | print
+
+# expect error: print writes the previous step's output: ([term]->[term])->[term]->[term] has no show: function values have no impls
+
+# ---
+# The program's value may not hold a function: a sum that carries one.
+(some size)
+
+# expect error: the program writes its value (some size): term->num has no show: function values have no impls

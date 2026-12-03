@@ -67,8 +67,8 @@ for the chosen width; rules that hold only for some types are applied only there
 3. **Polish.** Local rewrites on the result (pushing `~` inward, joining constants,
    factoring), each kept only when it makes the term smaller.
 
-The order of these steps is a pipeline written in a small language and read from
-`src/default.pipe`; `--show-passes` prints it.
+The order of these steps is a pipeline written in Tenon, a small language, and read from
+`src/default.tn`; `--show-passes` prints it.
 
 ## Changing the pipeline
 
@@ -78,13 +78,13 @@ The order of these steps is a pipeline written in a small language and read from
 eggy1 --passes "extra=0 keep=1" -n u32 "expr"            # settings
 eggy1 --passes "off=relate,poly_mba" -n u32 "expr"        # turn inner passes off
 eggy1 --passes "prepass=lowbits | (if mixed rewrite)" "expr"
-eggy1 --passes "file=my.pipe" "expr"                      # a source file of definitions and assignments
+eggy1 --passes "file=my.tn" "expr"                      # a source file of definitions and assignments
 ```
 
 A pipeline maps a group (an ordered set of equivalent terms) to another: `a | b` runs in sequence,
 `(union a b)`, `(best K a b)`, `(first a b)`, `(fix N p)`, `(if COND a b)`, assignments `NAME = VALUE` (`(split_runs = 4 | p)`), `(on NAME)`/`(off NAME)`,
 group variables (`t = (lowbits | rewrite)`, `(save R)`, `(R | rewrite)`), conditions such as
-`((mul main) >= 4 && !(mixed main))`, `(let NAME p)` definitions (those of `src/default.pipe` can be reused) and
+`((mul main) >= 4 && !(mixed main))`, `(let NAME p)` definitions (those of `src/default.tn` can be reused) and
 functions with parameters, `(def (with_budget n p:pipe) rewrites = n | p)`, called like built-ins.
 Pipelines are checked when read (unknown names, wrong arguments or types, group variables read
 before they are bound, passes outside the pipeline that can run them, recursion), and parts that
@@ -119,8 +119,8 @@ cargo test --lib                            # unit tests
 | Path | Contents |
 |---|---|
 | `src/lib.rs` | egglog rules (`make_egg`), primitives, CLI, driver |
-| `src/sched.rs`, `src/pipe.rs`, `src/pipe_lang.rs`, `src/default.pipe` | pipeline settings, executor, language, defaults |
-| `src/builtins.pipe`, `src/builtins.rs` | signatures of the built-in pipeline functions |
+| `src/sched.rs`, `src/pipe.rs`, `tenon-lang/`, `src/default.tn` | pipeline settings, executor, the language Tenon, defaults |
+| `src/builtins.tn`, `src/builtins.rs` | signatures of the built-in pipeline functions |
 | `src/linear_mba/` | linear and semi-linear rebuilds, wide regions, `relate`, `halve`, `split_bits`, polish |
 | `src/poly_mba.rs` | polynomial MBA expansion and factoring |
 | `src/lowbits.rs`, `src/known_bits.rs` | known-bits reasoning |

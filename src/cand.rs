@@ -1,7 +1,7 @@
 //! The terms the pipelines run on, the element type of the language's lists.
 
 use crate::eval::{Term, parse, show, size};
-use pipe_lang::{Foreign, Rep, RepRef, Value};
+use tenon_lang::{Foreign, Rep, RepRef, Value};
 use std::cell::OnceCell;
 use std::rc::Rc;
 

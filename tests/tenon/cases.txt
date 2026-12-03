@@ -1,0 +1,8 @@
+# Command lines of `tenon` with mba installed (the arguments only), one per line, run from the
+# crate root. Snapshots are in tests/tenon/out/ (NNN-slug.txt, NNN the case's place in this file);
+# UPDATE_GOLDEN=1 cargo test --test tenon rewrites them.
+
+[full]
+# Running a program file.
+tests/tenon/fixtures/run.tn
+tests/tenon/fixtures/modname.tn

@@ -1,0 +1,124 @@
+# A local variable holds a text like a number: a string literal, or what a pipeline that ends in
+# a text gives.
+(import "mba")
+s = "x + 1"
+t = (s | (parse num_type) | main | show)
+(print s t)
+t | (parse num_type) | main | show
+
+# expect stderr: x + 1 (x + 1)
+# expect value: (x + 1)
+
+# ---
+(import "mba")
+(parse num_type "x + 0") | (s = (main | show | (else "")) | (print s) | (tag s trace id)) | main | show
+
+# expect stderr: (x + 0)
+# expect value: (x + 0)
+
+# ---
+# A text variable is one kind of value: it holds no number, list or tuple, and no number
+# variable holds a text.
+s = "a"
+s = 3
+
+# expect error: s = 3: s holds text, so it cannot be bound to num: 3 gives num
+
+# ---
+(import "mba")
+(parse num_type "x") | (s = "a" | s = id)
+
+# expect error: s holds text, so it cannot be bound to term: id gives term
+
+# ---
+(import "mba")
+mba.keep = "a"
+
+# expect error: mba.keep = "a": keep holds num, so it cannot be bound to text: "a" gives text
+
+# ---
+# A text parameter is parse's last parameter, as an argument or as the value of the step before.
+(import "mba")
+(def (p1 s:text) s | (parse num_type))
+(def (p2 s:text) (parse num_type s))
+(def (p3 s) (parse num_type s))
+(p1 "x") | main | show | p2 | main | show | p3 | main | show
+
+# expect signature p1: (p1 s:text) term
+# expect signature p2: (p2 s:text) term
+# expect signature p3: (p3 s:text) term
+# expect value: x
+
+# ---
+# A def that gives a text gives a value: an argument where a text is taken, a step whose text
+# goes to the next, a value of print.
+(import "mba")
+(def (q) "x + 2")
+(def (shown t:term) (show t))
+(print q (parse num_type q))
+q | (parse num_type) | (shown main) | (parse num_type) | (assert 1 q) | (tag q trace id) | main | show
+
+# expect signature shown: (none)
+# expect error: main gives term?, where a term is needed: write (else D main)
+
+# ---
+(import "mba")
+(def (q) "message")
+(parse num_type "x") | (assert 0 q)
+
+# expect error: message
+
+# ---
+# A def that gives a text from its last parameter, and texts in tuples.
+(import "mba")
+(def (shown g) g | main | show | (else ""))
+(def (both s:text) (s, (parse num_type s)))
+(a, b) = (both "y")
+(print a b)
+(def (snd t:(text, term)) (s, g) = t | g)
+(parse num_type "x + 0") | shown | both | snd | main | show
+
+# expect stderr: y y
+# expect warning: snd: variable s is bound and never read
+# expect value: (x + 0)
+
+# ---
+# A function variable or parameter that gives a text, applied.
+(import "mba")
+f:term->text = show
+(def (ap h:term->text t:term) (h t))
+(parse num_type "x") | (print (f main) (ap show main) (ap f main)) | main | f
+
+# expect error: main gives term?, where a term is needed: write (else D main)
+
+# ---
+(import "mba")
+(def @inline (i) "a")
+
+# expect warning: (def @inline (i) ...) is never used: it runs only where a later item calls it
+
+# ---
+# A string literal is a value argument wherever a value is taken: a parameter whose type is a
+# type variable, an untyped parameter of a def, a list parameter, a tuple, both sides of same.
+(import "imports/flow.tn")
+(def (f s) s)
+(print (id "x") (f "y") ("z" | id) (distinct "a") (list.index 0 "b") (id ("c", 1)) (same "a" "b") (same "a" "a"))
+
+# expect stderr: x y z [a] b (c, 1) 0 1
+
+# ---
+# A string literal where a function type is taken is a type error.
+(print (filter "x" (1 | (union id))))
+
+# expect error: filter takes c:a->num; "x" gives text, not a num
+
+# ---
+(def (g h) (h 1))
+(print (g "x"))
+
+# expect stderr: x
+
+# ---
+(print (1 + "x"))
+
+# expect error: 1 + "x" has operands of two types: num and text

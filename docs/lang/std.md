@@ -1,6 +1,6 @@
 # 语言的模块（std）
 
-语言自己带六个模块：`opt`、`list`、`pipe`、`num`、`io`、`time`，合称 **std**。它们的声明写在 `pipe_lang/src/std/{opt,list,pipe,num,io,time}.pipe` 里，Rust 代码在 `pipe_lang/src/std/mod.rs`（`pipe_lang` 的模块 `std` 的库 `std`），`install` 把它放在宿主的库前面；每个程序都打开它们（《[名字和模块](modules.md#modules)》 第 2 节），所以程序写 `filter`、`index` 不用写模块。本文是这些模块的参考：内置函数怎样声明（第 1 节），各模块的外部类型、函数、trait 和实现（第 2–7 节）。签名照 `--show-builtins` 的写法写（全名；它还在每个声明前写一行说明，这里略去）；它们怎样接到管线里（缺的参数、接点、单独写的函数名）是语言的一般规则，见《[求值](evaluation.md)》，本文只写各函数做什么。宿主登记的库（eggy1 的化简库 `term`、`mba`）见《[化简库的内置函数](../lang-lib/builtins.md)》。
+语言自己带六个模块：`opt`、`list`、`pipe`、`num`、`io`、`time`，合称 **std**。它们的声明写在 `tenon-lang/src/std/{opt,list,pipe,num,io,time}.tn` 里，Rust 代码在 `tenon-lang/src/std/mod.rs`（`tenon-lang` 的模块 `std` 的库 `std`），`install` 把它放在宿主的库前面；每个程序都打开它们（《[名字和模块](modules.md#modules)》 第 2 节），所以程序写 `filter`、`index` 不用写模块。本文是这些模块的参考：内置函数怎样声明（第 1 节），各模块的外部类型、函数、trait 和实现（第 2–7 节）。签名照 `--show-builtins` 的写法写（全名；它还在每个声明前写一行说明，这里略去）；它们怎样接到管线里（缺的参数、接点、单独写的函数名）是语言的一般规则，见《[求值](evaluation.md)》，本文只写各函数做什么。宿主登记的库（eggy1 的化简库 `term`、`mba`）见《[化简库的内置函数](../lang-lib/builtins.md)》。
 
 例子都先写《[求值](evaluation.md#choosing)》 第 3.2 节的那组接点定义，再写下面几行，`#` 后是程序的值或写到 stderr 的：
 
@@ -31,9 +31,9 @@ l = (list.concat (list.one 1) (list.one 2))     # [1, 2]
 
 解析照签名读参数：值参数是一项，读法同赋值的右边（数、字符串、名字、元组、括号里的调用或管线；运算符表达式也是一项，`l | (filter inc > 2)` 是 `l | (filter (inc > 2))`，给出 `[2]`），函数参数 `p:A->B...` 是零个或多个步骤，其他函数参数各是一项（含 `|` 的管线写在括号里，《[词法和语法](syntax.md#precedence)》 第 5 节）。位置、参数个数和类型的检查都照签名做（《[检查与警告](errors.md)》），报错时附上签名。
 
-解析后，每个内置函数的调用（包括 `if` 这些带函数参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时照检查时定下的接点（`ast::Joint`：选中的 `@junction` 和 `@convert` 的调用，`ast::RoleCall`）把值交给它缺的参数，再经 Rust 里的一张分派表（`pipe_lang` 的 `builtins::BUILTINS`，每个声明一项）调用它的实现。实现的形状是 `NativeFn`（和只标出不是结构化的 `Impl::Unstructural`）：拿到调用（`Call`：函数参数的实参、值参数求好的值）和声明的最后一个参数的类型的一个值（没有最后一个参数时是 `Value::Nothing`），给出声明的结果类型的值；没有函数参数的内置函数写成普通的 Rust 函数，由 `NativeFn::of` 做成这种形状（《[宿主怎样登记](../lang-lib/host.md)》）。运算符的 `Impl::Operator` 由求值直接算（不经函数指针，没有分配）；求值只有一条路，一步给出一个值，数和文本也一样。`install` 检查每个声明都有实现，每个实现都有声明。
+解析后，每个内置函数的调用（包括 `if` 这些带函数参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时照检查时定下的接点（`ast::Joint`：选中的 `@junction` 和 `@convert` 的调用，`ast::RoleCall`）把值交给它缺的参数，再经 Rust 里的一张分派表（`tenon-lang` 的 `builtins::BUILTINS`，每个声明一项）调用它的实现。实现的形状是 `NativeFn`（和只标出不是结构化的 `Impl::Unstructural`）：拿到调用（`Call`：函数参数的实参、值参数求好的值）和声明的最后一个参数的类型的一个值（没有最后一个参数时是 `Value::Nothing`），给出声明的结果类型的值；没有函数参数的内置函数写成普通的 Rust 函数，由 `NativeFn::of` 做成这种形状（《[宿主怎样登记](../lang-lib/host.md)》）。运算符的 `Impl::Operator` 由求值直接算（不经函数指针，没有分配）；求值只有一条路，一步给出一个值，数和文本也一样。`install` 检查每个声明都有实现，每个实现都有声明。
 
-解析结果（`pipe_lang` 的 `ast::Pipe`）只有这几种节点：应用（内置函数或 `def`；写出的最后一个参数跟在别的参数后面，`(index 0 l)`；参数填不满时是函数值）、字面量（数、名字、字符串）、变量的读（全局变量按下标，局部变量按名字并记下它是值变量还是函数变量，参数按位置）、管线字面量（序列，给出最后一步给出的值，不管是什么类型，`l | ((filter (id > 1)) | distinct)`：前面的步骤作为一个作用域在当前运行里跑完，再在它们的结果上求最后一步）、一种绑定 `x = e`（全局变量和局部的值变量、函数变量都是它；值变量的类型由检查定，《[变量与作用域](variables.md#locals)》 第 5、6 节）和单独写成值的函数（`Pipe::FnValue`，《[函数定义](functions.md#function-values)》 第 8 节）。
+解析结果（`tenon-lang` 的 `ast::Pipe`）只有这几种节点：应用（内置函数或 `def`；写出的最后一个参数跟在别的参数后面，`(index 0 l)`；参数填不满时是函数值）、字面量（数、名字、字符串）、变量的读（全局变量按下标，局部变量按名字并记下它是值变量还是函数变量，参数按位置）、管线字面量（序列，给出最后一步给出的值，不管是什么类型，`l | ((filter (id > 1)) | distinct)`：前面的步骤作为一个作用域在当前运行里跑完，再在它们的结果上求最后一步）、一种绑定 `x = e`（全局变量和局部的值变量、函数变量都是它；值变量的类型由检查定，《[变量与作用域](variables.md#locals)》 第 5、6 节）和单独写成值的函数（`Pipe::FnValue`，《[函数定义](functions.md#function-values)》 第 8 节）。
 
 <a id="foreign-declarations"></a>
 ### 1.1 外部类型的声明

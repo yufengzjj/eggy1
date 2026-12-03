@@ -18,7 +18,7 @@
 
 **程序的库**：程序开头的导入（在它之前什么也没读）是这个程序的库。读好的库按文件和文本缓存在进程里，之后的程序以同样的导入开头时从这份拷贝开始，不再读一遍。库里的定义同别的导入的模块的定义一样不做"定义了却没用到"的警告（《[检查与警告](errors.md#library-warnings)》 第 3.1 节）。
 
-**序言**：每个程序先读入语言的模块 `pipe_lang/src/std/{opt,list,pipe,num,io,time}.pipe` 和宿主登记成每个程序都打开的模块，各在自己的模块里，并打开它们（《[名字和模块](modules.md#import)》 第 3 节）。语言的模块声明内置函数，另外定义 `else` 和 `!= > <= >=`（《[表达式](expressions.md#numeric-functions)》 第 3 节、第 1 节）；不定义接点和转换（《[求值](evaluation.md#junctions)》 第 3 节）。
+**序言**：每个程序先读入语言的模块 `tenon-lang/src/std/{opt,list,pipe,num,io,time}.tn` 和宿主登记成每个程序都打开的模块，各在自己的模块里，并打开它们（《[名字和模块](modules.md#import)》 第 3 节）。语言的模块声明内置函数，另外定义 `else` 和 `!= > <= >=`（《[表达式](expressions.md#numeric-functions)》 第 3 节、第 1 节）；不定义接点和转换（《[求值](evaluation.md#junctions)》 第 3 节）。
 
 **宿主**是用这门语言的程序：它登记自己的**库**（源文本里的模块、`extern` 声明、外部类型，和实现它们的 Rust 代码），可以让其中一些模块每个程序都打开，别的由程序 `import`；它给出程序的源文本，运行它，读它的值。语言自己的内置函数、外部类型和模块（`std`）在任何宿主的库之前登记。Rust 一侧见《[宿主怎样登记](../lang-lib/host.md)》。
 
@@ -32,4 +32,4 @@
 - 在程序之前执行的 `NAME = VALUE`（默认没有；名字照程序读），程序里这个变量的定义照《[变量与作用域](variables.md#top-level-definitions)》 第 7 节替换它们；
 - 运行时嵌套调用的最多层数（默认 2000；《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
 
-调用方给的程序在模块 `program` 里读，从文件读的程序在文件名去掉 `.pipe` 的模块里（《[名字和模块](modules.md#import)》 第 3 节）。
+调用方给的程序在模块 `program` 里读，从文件读的程序在文件名去掉 `.tn` 的模块里（《[名字和模块](modules.md#import)》 第 3 节）。

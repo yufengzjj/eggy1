@@ -1,0 +1,8 @@
+==== command
+tenon-mba tests/tenon/fixtures/run.tn
+==== exit
+0
+==== stdout
+[(a + b)]
+==== stderr
+start

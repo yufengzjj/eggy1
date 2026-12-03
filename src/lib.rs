@@ -1022,7 +1022,7 @@ pub(crate) fn egg_program(num_type: &'static str) -> std::rc::Rc<str> {
 pub fn install() {
     static DONE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     DONE.get_or_init(|| {
-        pipe_lang::install(vec![builtin_passes::library()]).unwrap_or_else(|e| panic!("{e}"));
+        tenon_lang::install(vec![builtin_passes::library()]).unwrap_or_else(|e| panic!("{e}"));
     });
 }
 
@@ -1036,8 +1036,8 @@ pub fn simplify(expr: &str, cli: &Cli) -> Result<String, String> {
 /// (`--passes time_limit=MS`).
 pub fn simplify_cut(expr: &str, cli: &Cli) -> Result<(String, bool), String> {
     let (passes, _, _) = cli::parse(cli, Some(&cli::statement(expr)))?;
-    match passes.execute(&pipe_lang::Options::default()).map_err(|e| e.to_string())? {
-        pipe_lang::Ran { value: Some(pipe_lang::Value::Str(t)), .. } => Ok((t.to_string(), builtin_passes::skips() > 0)),
+    match passes.execute(&tenon_lang::Options::default()).map_err(|e| e.to_string())? {
+        tenon_lang::Ran { value: Some(tenon_lang::Value::Str(t)), .. } => Ok((t.to_string(), builtin_passes::skips() > 0)),
         _ => Err("the program gave no text".into()),
     }
 }

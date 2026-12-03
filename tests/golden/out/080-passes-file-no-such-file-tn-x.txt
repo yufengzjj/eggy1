@@ -1,0 +1,9 @@
+==== command
+eggy1 --passes file=no/such/file.tn x
+==== exit
+2
+==== stdout
+==== stderr
+error: invalid value 'file=no/such/file.tn' for '--passes <PASSES>': import "no/such/file.tn": no file no/such/file.tn and no source named no/such/file.tn
+
+For more information, try '--help'.

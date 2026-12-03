@@ -278,7 +278,7 @@ xs | t = grow | (if ((head t) < first_after) (k grow t) id) | (filter (h (sq | g
 | `machine` | 流过来的是状态和一串事件，逐个事件调用下一步得新状态（循环在普通的递归 `def` `fold_from` 里） | 流过来的是 `(状态, [事件])`，下一步收 `(状态, 事件)`、给出状态 |
 | `wrap`（`@convert`） | 把值包成 `X?` | 要 `X?` 的地方给的是 `X` |
 
-在接点处怎样选（流过来的值和下一步的类型套进签名，取最具体的，填进去的值合不上时至多一个 `@convert`）见《[求值](evaluation.md#choosing)》 第 3.2、3.3 节。Result、状态机、解析器的例子在 `pipe_lang/tests/lang/eval-junction-bodies.pipe`。
+在接点处怎样选（流过来的值和下一步的类型套进签名，取最具体的，填进去的值合不上时至多一个 `@convert`）见《[求值](evaluation.md#choosing)》 第 3.2、3.3 节。Result、状态机、解析器的例子在 `tenon-lang/tests/lang/eval-junction-bodies.tn`。
 
 - **写法**：`@junction` 和 `@convert` 本身就是 `@inline`，不再写 `@inline`（`def @junction: a @junction def is @inline already; write @junction alone, without @inline`），两个也不同时写（`a def is @junction or @convert, not both`）。`@junction` 恰好两个参数，先是下一步、后是流过来的值；`@convert` 恰好一个参数；个数不对报 `a @junction def takes two parameters, the step, a function, and then the value that flows to it: (NAME step x)`、`a @convert def takes one parameter, the value it converts: (NAME x)`。都要有函数体（`a @junction def has a body, the value it gives`）。之后再定义同一个名字要带同样的属性（第 6 节，`j is already defined as a function @junction; a later definition replaces it only with the same attributes`），后面的替换前面的。
 - **名字不在普通的名字空间里**：只在选接点和打印时用，不能按名字调用（`(apply inc 4)`、在函数体里调用自己都报 `unknown name apply`），也不和别的 `def`、标签撞名：`@convert some` 和标签 `some` 并存，`(def (apply n) ...)` 和 `@junction apply` 并存。它们仍属于所在的模块：别的模块的接点按全名重新定义（模块 `m` 的：`(def @junction (m.apply step x) (step x))`），不带模块的同名定义是本模块的新定义，和原来的一起参加重叠的检查。

@@ -38,7 +38,7 @@ keep = 2
 | `!a` | `a` 为 0 时得 1，否则得 0 |
 | `a && b`、`a \|\| b` | 得 1 或 0；从左到右，结果确定后不再求后面的操作数 |
 
-上面 `+ - * /` 的规则是 `num` 的 `arith` 的实现；`! && ||` 只收 `num`。这些函数声明、定义在模块 `num`（`pipe_lang/src/std/num.pipe`）。操作数是值参数，不经接点：`[num]` 没有 `ord`、`arith`，给它报错（`l < l` 报 `l holds [num], not a num`，《[求值](evaluation.md#convert)》 第 3.3 节）；两个操作数的类型不同报 `1 + "x" has operands of two types: num and text`。
+上面 `+ - * /` 的规则是 `num` 的 `arith` 的实现；`! && ||` 只收 `num`。这些函数声明、定义在模块 `num`（`tenon-lang/src/std/num.tn`）。操作数是值参数，不经接点：`[num]` 没有 `ord`、`arith`，给它报错（`l < l` 报 `l holds [num], not a num`，《[求值](evaluation.md#convert)》 第 3.3 节）；两个操作数的类型不同报 `1 + "x" has operands of two types: num and text`。
 
 <a id="numeric-functions"></a>
 ## 3. 数值函数、else、same、any 和 all

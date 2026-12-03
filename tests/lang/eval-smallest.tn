@@ -1,0 +1,22 @@
+# The smallest element seen, kept in a list variable after each step (as mba.tn's pipeline does), and smallest_first.
+(import "mba")
+mba.num_type = "u32"
+sub = (parse num_type "(x | y) - (x & y)")
+xor = (parse num_type "x ^ y")
+(def (seen_low g) g | s = all_of | low = empty | rewrite | low = (newest = all_of | low | (best 1 id newest)) | s | (smallest_first low))
+sub | seen_low | r1 = all_of | (print "the smallest seen comes first:" r1)
+(def (equal_low t) t | low = ((parse num_type "x ^ y") | (union id)) | (parse num_type "y ^ x") | low = (newest = all_of | low | (best 1 id newest)) | (smallest_first low))
+sub | equal_low | r2 = all_of | (print "a strictly smaller one is needed:" r2)
+(def (first_low g) g | s = all_of | low = empty | (union (parse num_type "y ^ x") (parse num_type "x ^ y") s) | low = (newest = all_of | low | (best 1 id newest)) | s | (smallest_first low))
+sub | first_low | r3 = all_of | (print "the first smallest of a list is kept:" r3)
+(def (late_low g) g | s = all_of | low = empty | time_limit = 0 | (parse num_type "x ^ y") | low = (newest = all_of | low | (best 1 id newest)) | s | (smallest_first low))
+sub | late_low | r4 = all_of | (print "past the time limit nothing is kept:" r4)
+sub | (smallest_first xor) | r5 = all_of | (print "smallest_first:" r5)
+
+# expect stderr: the smallest seen comes first: [(x ^ y), ((x | y) - (x & y))]
+# expect stderr: a strictly smaller one is needed: [(y ^ x)]
+# expect stderr: the first smallest of a list is kept: [(y ^ x), ((x | y) - (x & y))]
+# expect stderr: past the time limit nothing is kept: [((x | y) - (x & y))]
+# expect stderr: smallest_first: [(x ^ y), ((x | y) - (x & y))]
+# expect warning: equal_low: (parse num_type "y ^ x") does not read the previous step's output, which is dropped
+# expect value: [(Xor (Var "x") (Var "y")), (Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]

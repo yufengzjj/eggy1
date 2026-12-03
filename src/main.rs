@@ -36,7 +36,7 @@ fn main() {
     if cli.stats {
         eggy1::stats::enable();
     }
-    let result = passes.execute(&pipe_lang::Options::default());
+    let result = passes.execute(&tenon_lang::Options::default());
     if result.is_ok() && eggy1::builtin_passes::skips() > 0 {
         eprintln!("time limit reached: the result is the smallest form found by then");
     }
@@ -44,7 +44,7 @@ fn main() {
         eprint!("{}", eggy1::stats::report(&eggy1::stats::take()));
     }
     match result {
-        Ok(pipe_lang::Ran { value: Some(pipe_lang::Value::Str(v)), .. }) => println!("\n{v}"),
+        Ok(tenon_lang::Ran { value: Some(tenon_lang::Value::Str(v)), .. }) => println!("\n{v}"),
         Ok(_) => {
             eprintln!("error: the program gave no text");
             std::process::exit(1)

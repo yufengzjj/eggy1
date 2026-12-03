@@ -16,7 +16,7 @@
 3 | some | (case some inc none 0)                          # 4
 ```
 
-`X?` 是模块 `opt` 的别名 `(type @postfix @default else (opt a) <none | some: a>)` 的写法（第 2 节的 `@postfix`），每个程序打开 `opt`，所以上面的 `some`、`none` 是它的标签：`(opt num)` 和 `num?` 是同一个类型，`case` 拆 `(list.index 0 l)` 给出的值，`(some 3)` 能给要 `num?` 的地方。结构相同的别的别名（`(type (maybe a) <none | some: a>)`）也是这个类型：`eq` 和 `show` 的实现（`3`、`none`）都按结构对它成立，只是打印照它的名字写 `(maybe num)`。这一节的例子在 `tests/lang/eval-sum.pipe`、`infer-sum.pipe`、`parse-sum.pipe`、`eval-opt.pipe` 里运行。
+`X?` 是模块 `opt` 的别名 `(type @postfix @default else (opt a) <none | some: a>)` 的写法（第 2 节的 `@postfix`），每个程序打开 `opt`，所以上面的 `some`、`none` 是它的标签：`(opt num)` 和 `num?` 是同一个类型，`case` 拆 `(list.index 0 l)` 给出的值，`(some 3)` 能给要 `num?` 的地方。结构相同的别的别名（`(type (maybe a) <none | some: a>)`）也是这个类型：`eq` 和 `show` 的实现（`3`、`none`）都按结构对它成立，只是打印照它的名字写 `(maybe num)`。这一节的例子在 `tests/lang/eval-sum.tn`、`infer-sum.tn`、`parse-sum.tn`、`eval-opt.tn` 里运行。
 
 <a id="sum-types"></a>
 ## 1. 和类型的写法和比较

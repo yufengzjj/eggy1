@@ -1,0 +1,58 @@
+# one makes the list of a value; concat gives the elements of one list, then those of another.
+(import "imports/flow.tn")
+a = (1 | one)
+b = (concat a (2 | one))
+(print a b (concat b b) (b | (concat a)) (b | one))
+
+# expect signature a: (none)
+# expect error: one gets [num] by @junction apply and @junction each and @junction map alike: write the type it takes
+
+# ---
+# map calls its function on each element; a list it gives stays one element.
+(import "imports/flow.tn")
+b = (concat (1 | one) (2 | one))
+(print (b | (map (id * 10))) (map (id + 1) b) (b | (map (union id id))) (b | (map show)))
+(def (twice l) (map (id * 2) l))
+(print (twice b))
+
+# expect stderr: [10, 20] [2, 3] [[1, 1], [2, 2]] [1, 2]
+# expect stderr: [2, 4]
+# expect signature twice: (twice l:[num]) [num]
+
+# ---
+# flat_map joins the lists its function gives, in order.
+(import "imports/flow.tn")
+b = (concat (1 | one) (2 | one))
+(print (b | (flat_map (union id id))) (b | (flat_map (filter (id > 1)))) (flat_map one b))
+
+# expect stderr: [1, 1, 2, 2] [2] [1, 2]
+
+# ---
+# filter_map keeps the values its function gives and drops its nones.
+(import "imports/flow.tn")
+b = (concat (1 | one) (2 | one))
+c = (b | (map (union id id)) | (concat (3 | one | one)))
+(print c (c | (filter_map (index 1))) (c | (filter_map (index 2))) (c | (map (index 1))))
+
+# expect error: c = (b | (map (union id id)) | (concat (3 | one | one))): concat gets [[num]] by @junction apply and @junction each and @junction map alike: write the type it takes
+
+# ---
+# The function of map runs once per element, in order.
+(import "imports/flow.tn")
+b = (concat (1 | one) (2 | one))
+b | (map (print "element" id)) | (print "done")
+
+# expect stderr: element 1
+# expect stderr: element 2
+# expect stderr: done
+# expect value: [1, 2]
+
+# ---
+# Empty lists give empty lists.
+(import "imports/flow.tn")
+e = ((1 | one) | (filter 0))
+(print (e | (map (id + 1))) (e | (flat_map (union id id))) (concat e e))
+(print (e | (filter_map (index 0 (one id)))))
+
+# expect stderr: [] [] []
+# expect stderr: []

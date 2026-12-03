@@ -19,7 +19,7 @@
 (some 3) | pretty                         # 同上
 ```
 
-语言自己的 trait `eq`（`==` 是它的方法）、`ord`（`<`）、`arith`（`+ - * /`）和 `show`（`print` 照它写出值）见第 7 节，`@derive` 见第 8 节。这一节的例子在 `tests/lang/parse-trait.pipe`、`infer-trait.pipe`、`eval-eq.pipe`、`eval-ord-arith.pipe` 和 `pipe_lang/tests/lang/eval-trait.pipe` 里运行。本文件的例子都先写《[求值](evaluation.md#choosing)》 第 3.2 节的那组接点定义，和 `(def (inc n:num) n + 1)`。
+语言自己的 trait `eq`（`==` 是它的方法）、`ord`（`<`）、`arith`（`+ - * /`）和 `show`（`print` 照它写出值）见第 7 节，`@derive` 见第 8 节。这一节的例子在 `tests/lang/parse-trait.tn`、`infer-trait.tn`、`eval-eq.tn`、`eval-ord-arith.tn` 和 `tenon-lang/tests/lang/eval-trait.tn` 里运行。本文件的例子都先写《[求值](evaluation.md#choosing)》 第 3.2 节的那组接点定义，和 `(def (inc n:num) n + 1)`。
 
 <a id="trait"></a>
 ## 1. trait 的写法
@@ -151,7 +151,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 
   | 类型 | `eq` | `ord` | `arith` | `show` | 写在 |
   |---|---|---|---|---|---|
-  | `num` | 同一个数 | 从小到大，`inf` 最后 | 《[表达式](expressions.md#arithmetic)》 第 2 节的饱和算术 | 十进制，最大的数（`inf` 给出的）写 `inf` | `core/num.pipe`、`core/io.pipe` |
+  | `num` | 同一个数 | 从小到大，`inf` 最后 | 《[表达式](expressions.md#arithmetic)》 第 2 节的饱和算术 | 十进制，最大的数（`inf` 给出的）写 `inf` | `core/num.tn`、`core/io.tn` |
   | `text` | 同一段文本 | 逐个字节的字典序，前缀在前 | 没有 | 原样 | 同上 |
   | `[a]` | 长度相同、逐个位置按 `a` 的相等，要 `a: eq` | 没有 | 没有 | `[x, y, ...]`，要 `a: show` | 同上 |
   | `a?`（`opt` 的别名，结构相同的别名也是） | 都是 none 为相等，一个是 none 不等，否则按 `a` 的，要 `a: eq` | 没有 | 没有 | 值照 `a` 的写，none 写 `none`，要 `a: show` | 同上 |
@@ -160,7 +160,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
   | 别名 | `@derive eq` 或写出的 `impl` | `@derive ord` 或写出的 `impl` | 写出的 `impl` | `@derive show` 或写出的 `impl` | 别名所在的模块 |
   | 函数类型 | 没有，也写不出 | 没有 | 没有 | 没有 | — |
 
-  元组的位置个数不定，写不成有限个 `impl` 项，所以是语言的一条规则；只对 `eq`、`ord`、`show`，程序的 trait 照旧没有元组的实现（`a tuple has no impls`）。`core/num.pipe`、`core/io.pipe` 各写一行注释说明它。列表、`X?` 先没有 `ord`；`arith` 只有 `num` 的，程序可以给自己的类型写（`(impl (arith money) (def (+ x y) ...) ...)`）。
+  元组的位置个数不定，写不成有限个 `impl` 项，所以是语言的一条规则；只对 `eq`、`ord`、`show`，程序的 trait 照旧没有元组的实现（`a tuple has no impls`）。`core/num.tn`、`core/io.tn` 各写一行注释说明它。列表、`X?` 先没有 `ord`；`arith` 只有 `num` 的，程序可以给自己的类型写（`(impl (arith money) (def (+ x y) ...) ...)`）。
 - **没有实现**：`(type t <a: num>)` 之后 `(a 1) < (a 1)` 报 `(a 1) < (a 1): t has no ord: write (impl (ord t) ...)`，`>` 同样（`>` 调用 `<`）；`"a" + "b"` 报 `"a" + "b": text has no arith: write (impl (arith text) ...)`。一个操作数是 `X?` 或列表、而另一个是 `X` 或要的实现在 `X` 上有时，提示写出 `X`：`(o < 3)` 报 `o gives num?, where a num is needed: write (else D o)`，在列表上 map 出 `[num]` 的调用报 `inc takes n:num and gives num; here it gets a list: write (inc X), X one element of it`（`((l | inc) < 3)`）。
 - **约束**：只用比较、算术的没写类型的参数，类型由检查给，签名带约束：`(def (lt m n) m < n)` 是 `(lt m:a n:a) num where a: ord`，`(def (add m n) m + n)` 是 `(add m:a n:a) a where a: arith`；字面量定下类型：`(def (inc n) n + 1)` 是 `(inc n:num) num`。
 - **用到它们的内置函数**带约束：`(extern @pure (distinct l:[a]) [a] where a: eq)`、`(extern (first p:[a]->[a]... l:[a]) [a] where a: eq)`（"和收到的值不同"逐个元素按 `eq` 比）、`(extern @pure (same r:a? x:a?) num where a: eq)`、`(extern (print x:a...) where a: show)`。它们照约束收实现，写出的实现（不按结构比较的 `eq`）对 `==`、`distinct`、`same`、`first`、列表、`X?`、元组、derive 的和都给出同一个答案。

@@ -1,8 +1,0 @@
-==== command
-pipe tests/pipe/fixtures/run.pipe
-==== exit
-0
-==== stdout
-[(a + b)]
-==== stderr
-start

@@ -1,7 +1,0 @@
-==== command
-pipe tests/golden/fixtures/no-such.pipe
-==== exit
-1
-==== stdout
-==== stderr
-error: cannot read tests/golden/fixtures/no-such.pipe: entity not found

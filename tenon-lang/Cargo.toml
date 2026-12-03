@@ -1,0 +1,17 @@
+[package]
+name = "tenon-lang"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+stacker = "0.1.25"
+
+[features]
+testing = []
+
+[dev-dependencies]
+tenon-lang = { path = ".", features = ["testing"] }
+
+[[test]]
+name = "lang_files"
+harness = false

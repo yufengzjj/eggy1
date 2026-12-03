@@ -50,7 +50,7 @@ Usage: eggy1 [OPTIONS] [EXPR]
 2. **等式饱和。** 把候选合并到一个 e-graph 里，运行各规则集（规范化、常量折叠、分析、恒等式、有向 MBA 规则、魔数除法识别）。提取最小的项，下一轮在新的 e-graph 上从它开始，直到不再变化。枚举证明为最小的重建结果跳过饱和。
 3. **收尾（polish）。** 对结果做局部改写（把 `~` 往里推、合并常数、提公因式），只保留让项变小的改写。
 
-这些步骤的顺序是用一门小语言写的管线，从 `src/default.pipe` 读入；`--show-passes` 打印它。
+这些步骤的顺序是用一门小语言 Tenon 写的管线，从 `src/default.tn` 读入；`--show-passes` 打印它。
 
 ## 修改管线
 
@@ -60,10 +60,10 @@ Usage: eggy1 [OPTIONS] [EXPR]
 eggy1 --passes "extra=0 keep=1" -n u32 "expr"            # 设置
 eggy1 --passes "off=relate,poly_mba" -n u32 "expr"        # 关掉内部 pass
 eggy1 --passes "prepass=lowbits | (if mixed rewrite)" "expr"
-eggy1 --passes "file=my.pipe" "expr"                      # 读入一个源文件（定义和赋值）
+eggy1 --passes "file=my.tn" "expr"                      # 读入一个源文件（定义和赋值）
 ```
 
-管线把一个组（等价的项组成的有序集合）映射为另一个：`a | b` 依次执行，还有 `(union a b)`、`(best K a b)`、`(first a b)`、`(fix N p)`、`(if COND a b)`、赋值 `NAME = VALUE`（`(split_runs = 4 | p)`）、`(on NAME)`/`(off NAME)`、组变量（`t = (lowbits | rewrite)`、`(save R)`、`(R | rewrite)`）、`((mul main) >= 4 && !(mixed main))` 这样的条件、`(let NAME p)` 定义（`src/default.pipe` 里定义的名字可以直接用），以及带参数的函数 `(def (with_budget n p:pipe) rewrites = n | p)`，调用起来和内置函数一样。读入时会检查管线（未知名字、参数或类型不对、组变量先读后绑定、pass 出现在不能运行它的管线里），不起作用的部分给出警告。完整的参考（所有形式、pass、条件、设置和限值）见 [docs/lang/](docs/lang/README.md)。
+管线把一个组（等价的项组成的有序集合）映射为另一个：`a | b` 依次执行，还有 `(union a b)`、`(best K a b)`、`(first a b)`、`(fix N p)`、`(if COND a b)`、赋值 `NAME = VALUE`（`(split_runs = 4 | p)`）、`(on NAME)`/`(off NAME)`、组变量（`t = (lowbits | rewrite)`、`(save R)`、`(R | rewrite)`）、`((mul main) >= 4 && !(mixed main))` 这样的条件、`(let NAME p)` 定义（`src/default.tn` 里定义的名字可以直接用），以及带参数的函数 `(def (with_budget n p:pipe) rewrites = n | p)`，调用起来和内置函数一样。读入时会检查管线（未知名字、参数或类型不对、组变量先读后绑定、pass 出现在不能运行它的管线里），不起作用的部分给出警告。完整的参考（所有形式、pass、条件、设置和限值）见 [docs/lang/](docs/lang/README.md)。
 
 ## Benchmark 与 fuzz
 
@@ -89,8 +89,8 @@ cargo test --lib                            # 单元测试
 | 路径 | 内容 |
 |---|---|
 | `src/lib.rs` | egglog 规则（`make_egg`）、原语、命令行、驱动 |
-| `src/sched.rs`、`src/pipe.rs`、`src/pipe_lang.rs`、`src/default.pipe` | 管线设置、执行器、语言、默认管线 |
-| `src/builtins.pipe`、`src/builtins.rs` | 管线内置函数的签名 |
+| `src/sched.rs`、`src/pipe.rs`、`tenon-lang/`、`src/default.tn` | 管线设置、执行器、Tenon 语言、默认管线 |
+| `src/builtins.tn`、`src/builtins.rs` | 管线内置函数的签名 |
 | `src/linear_mba/` | 线性与半线性重建、宽区域、`relate`、`halve`、`split_bits`、polish |
 | `src/poly_mba.rs` | 多项式 MBA 的展开与因式分解 |
 | `src/lowbits.rs`、`src/known_bits.rs` | 已知位推理 |

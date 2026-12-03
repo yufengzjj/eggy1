@@ -1,5 +1,5 @@
 ==== command
-eggy1 --passes file=tests/golden/fixtures/settings.pipe -n u32 "(x ^ y) + 2*(x & y)"
+eggy1 --passes file=tests/golden/fixtures/settings.tn -n u32 "(x ^ y) + 2*(x & y)"
 ==== exit
 0
 ==== stdout

@@ -1,4 +1,4 @@
-//! The built-in functions of the pipeline language that run the passes of the simplification:
+//! The built-in functions of Tenon that run the passes of the simplification:
 //! the passes over one term, the pre-pass, egglog rounds, polish, the conditions on terms,
 //! and the combinators that count stats or need a `linear_mba::Ctx`.
 
@@ -6,23 +6,23 @@ use crate::counter::Counter;
 use crate::{linear_mba, minimal, stats};
 use crate::cand::{self, Cand, TermType, intern};
 use crate::eval::{Op, Term, parse, show, size};
-use pipe_lang::{Builtin, Call, Error, Foreign, Fun, Global, Library, NativeFn, Start};
-use pipe_lang::{Rep, RepRef, Ret, Sig, Value, clock_ns};
-use pipe_lang::native;
+use tenon_lang::{Builtin, Call, Error, Foreign, Fun, Global, Library, NativeFn, Start};
+use tenon_lang::{Rep, RepRef, Ret, Sig, Value, clock_ns};
+use tenon_lang::native;
 use crate::lims::{LowbitsLims, MinimalLims, RegionLims, TfuncLims};
 use crate::linear_mba::{Ctx, GIVEN, Key, TermPass};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-/// The sources `term.pipe` and `mba.pipe`, the Rust code of their built-in functions, the Rust
+/// The sources `term.tn` and `mba.tn`, the Rust code of their built-in functions, the Rust
 /// types of their foreign types and what a program start means to them; those that check the
 /// time limit themselves (`TIMED`, the passes over one term, the polish passes) wrapped by
 /// `timed_impl`. Every program opens `term`; `(import "mba")` reads `mba`.
 pub fn library() -> Library {
     let mut l = Library::new("mba");
-    l.source("term", include_str!("term.pipe"), "the host's element type");
-    l.source("mba", include_str!("mba.pipe"), "the library of the simplification");
+    l.source("term", include_str!("term.tn"), "the host's element type");
+    l.source("mba", include_str!("mba.tn"), "the library of the simplification");
     l.opens("term");
     l.foreign::<Cand>("eggy1::cand::Cand").foreign::<Counter>("eggy1::counter::Counter");
     crate::lims::register(&mut l);
@@ -248,7 +248,7 @@ static FAST: LazyLock<Vec<Option<(Fast, Layout)>>> = LazyLock::new(|| {
             None => linear_mba::POLISH.iter().find(|(n, _)| b.name.strip_prefix("polish_") == Some(n)).map(|(_, f)| Fast::Polish(*f)),
         }
     };
-    let all = pipe_lang::installed().builtins();
+    let all = tenon_lang::installed().builtins();
     all.iter().map(|b| fast(b).map(|f| (f, Layout::of(b.sig)))).collect()
 });
 
@@ -311,7 +311,7 @@ fn past(secs: f64) -> bool {
     let Some(g) = TIME_LIMIT_AT.with(|t| t.get()) else { return false };
     let at = g.word();
     let end = clock_ns().saturating_add((secs * 1e9) as u64);
-    at != pipe_lang::INF && end >= at.saturating_mul(1_000_000)
+    at != tenon_lang::INF && end >= at.saturating_mul(1_000_000)
 }
 
 /// `past`, the step then skipped (`skipped`).
@@ -518,7 +518,7 @@ impl<'f, 'a> Sub<'f, 'a> {
     pub(crate) fn new(fun: &'f Fun<'a>) -> Sub<'f, 'a> {
         // A pass over one term called by itself on each term is what mba's junctions `map` and
         // `keep_some` make of a call in a place that takes [term]->[term].
-        let each = |n: &pipe_lang::NativeCall| {
+        let each = |n: &tenon_lang::NativeCall| {
             n.junction().is_some_and(|d| d.is("mba.map") || d.is("mba.keep_some"))
         };
         let fast = fun.native().filter(each).and_then(|n| FAST.get(n.builtin().id)?.as_ref());
@@ -694,7 +694,7 @@ impl<'f, 'a> Fns<'f, 'a> {
     }
 }
 
-/// `f` given the functions `mba.pipe` defines by `names`, as a pass is given them, in a run of
+/// `f` given the functions `mba.tn` defines by `names`, as a pass is given them, in a run of
 /// the default passes.
 #[cfg(test)]
 pub(crate) fn with_fns<R>(names: [&str; 2], f: impl FnOnce(&[Sub; 2]) -> R) -> R {
@@ -704,7 +704,7 @@ pub(crate) fn with_fns<R>(names: [&str; 2], f: impl FnOnce(&[Sub; 2]) -> R) -> R
 
 /// `f` given the functions `names` of the program `p`, in a run of it.
 #[cfg(test)]
-pub(crate) fn with_fns_in<R>(p: &pipe_lang::Compiled, names: [&str; 2], f: impl FnOnce(&[Fun; 2]) -> R) -> R {
+pub(crate) fn with_fns_in<R>(p: &tenon_lang::Compiled, names: [&str; 2], f: impl FnOnce(&[Fun; 2]) -> R) -> R {
     let funs = names.map(|n| p.function(n).unwrap_or_else(|| panic!("a function {n}")));
     crate::passes::after(p, || f(&funs))
 }
