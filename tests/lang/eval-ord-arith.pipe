@@ -98,7 +98,7 @@ x = (parse num_type "x + y")
 x = (parse num_type "x + y")
 x | (union id id) | (if (size < 3) id id)
 
-# expect error: if takes c:a->num; size < 3 gives [num], not a num
+# expect value: [(Add (Var "x") (Var "y")), (Add (Var "x") (Var "y"))]
 
 # ---
 # Operands of two types.

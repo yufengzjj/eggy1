@@ -90,7 +90,7 @@ n = (t | main | size | (else 0))
 
 # ---
 (import "mba")
-(def (f g) g | r = id | r = rewrite | (r | main))
+(def (f g) g | r = all_of | r = rewrite | (r | main))
 
 # expect signature f: (f g:[term]) term?
 # expect warning: (def (f) ...) is never used: it runs only where a later item calls it

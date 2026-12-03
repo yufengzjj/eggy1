@@ -32,8 +32,8 @@ pub enum Pipe {
     /// scope to the value the right side gives, a value variable to the value the right side gives
     /// as a scope of its own, in the run's table, a function variable to the right side as a
     /// closure over the values of the variables it reads (`crate::lang::eval::Closure`). The cell
-    /// holds how the value bound is made the one the variable holds (`Feed::Whole`,
-    /// `Feed::WholePure`); for a function variable, how its result is made the one its type gives.
+    /// holds the `@convert` the value bound takes, for a function variable the one its result
+    /// takes.
     Bind(Slot, std::sync::Arc<Pipe>, Cell),
     /// A function, built-in or `def`, written alone where it is not applied: in an argument
     /// of a type of its own (`Sig::each`, `print`) where it lacks other arguments or the step
@@ -51,6 +51,9 @@ pub enum Pipe {
     /// argument of a function of the group read together, or the steps after a call of one
     /// (`Choice`). Only the check sees it: the reading it picks takes its place before the run.
     Choice(std::sync::Arc<Choice>),
+    /// The step a junction's run is given, by its number (`eval::Env::run_junction`): the site
+    /// it was chosen at, filled with the value it is applied to.
+    Step(u64),
 }
 
 /// A literal: an integer, carried as a word, or a string, carried as a text.
@@ -210,152 +213,43 @@ impl Apply {
     }
 }
 
-/// How a value given to a function is fed to its last parameter, as the check decides it from the
-/// types (`docs/lang/evaluation.md` 3): one of the 15 ways the junction rule applies with one
-/// declared seq (lists) and one declared sum (`X?`), which converts to the seq (`junctions`).
-/// Each is three parts (`Parts`): what it takes apart, how each result is made, and what it
-/// does to a value before handing it on; the names say them in that order, `Pure` last for a
-/// value handed on made the pure of the sum. The ways that take nothing apart also make a
-/// result or an argument the value its parameter takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Feed {
-    Whole,
-    SeqMap,
-    SeqConv,
-    SeqJoin,
-    SumJoin,
-    SumMap,
-    SumSeqJoin,
-    ToSeq,
-    SumToSeq,
-    WholePure,
-    SeqMapPure,
-    SeqConvPure,
-    SeqJoinPure,
-    ToSeqPure,
-    SumToSeqPure,
-    /// No junction fits: the step is the function value of the call, no value filling it.
-    NoFlow,
+/// A `@junction` or `@convert` definition chosen at a site, as a run calls it: the call of its
+/// body checked on its own (`defs::RoleSig::run`), its arguments (the step, as the first value
+/// the run is given) with the cell of the dictionaries of its constraints there, and the
+/// built-in its body is one call of, its parameters its arguments in order, which then runs
+/// without a call of the body.
+pub struct RoleCall {
+    pub def: std::sync::Arc<super::defs::Def>,
+    pub call: std::sync::Arc<Call>,
+    pub args: Args,
+    pub direct: Option<&'static super::builtins::Builtin>,
 }
 
-/// What a feed takes apart: nothing, a seq (each element), the sum (the value its bind tag
-/// carries), or the sum converted to the seq first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Split {
-    None,
-    Seq,
-    Sum,
-    SumToSeq,
-}
-
-/// How a feed that takes a value apart makes each result: kept, being of what it took apart
-/// already; made its pure; or converted to it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Each {
-    Kept,
-    Pure,
-    Conv,
-}
-
-/// What a feed does to a value before handing it on: nothing, makes the seq of it alone, or
-/// converts the sum to the seq.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Hand {
-    AsIs,
-    ToSeq,
-    SumToSeq,
-}
-
-/// The parts of a feed; `pure`: each value handed on is first made the pure of the sum.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Parts {
-    pub split: Split,
-    pub each: Each,
-    pub hand: Hand,
-    pub pure: bool,
-}
-
-impl Parts {
-    /// Any feed.
-    pub fn any(self) -> bool {
-        true
-    }
-
-    /// The value handed on as it is.
-    pub fn as_is(self) -> bool {
-        self.split == Split::None && self.hand == Hand::AsIs && !self.pure
-    }
-
-    /// The value handed on as it is or as the pure of the sum.
-    pub fn whole(self) -> bool {
-        self.split == Split::None && self.hand == Hand::AsIs
+impl PartialEq for RoleCall {
+    fn eq(&self, o: &RoleCall) -> bool {
+        std::ptr::eq(self, o)
     }
 }
 
-const fn parts(split: Split, each: Each, hand: Hand, pure: bool) -> Parts {
-    Parts { split, each, hand, pure }
-}
-
-impl Feed {
-    pub const ALL: [Feed; 16] = [
-        Feed::Whole, Feed::SeqMap, Feed::SeqConv, Feed::SeqJoin, Feed::SumJoin, Feed::SumMap,
-        Feed::SumSeqJoin, Feed::ToSeq, Feed::SumToSeq, Feed::WholePure, Feed::SeqMapPure,
-        Feed::SeqConvPure, Feed::SeqJoinPure, Feed::ToSeqPure, Feed::SumToSeqPure, Feed::NoFlow,
-    ];
-
-    /// The parts of each feed, in the order of `ALL`.
-    const PARTS: [Parts; 16] = [
-        parts(Split::None, Each::Kept, Hand::AsIs, false),
-        parts(Split::Seq, Each::Pure, Hand::AsIs, false),
-        parts(Split::Seq, Each::Conv, Hand::AsIs, false),
-        parts(Split::Seq, Each::Kept, Hand::AsIs, false),
-        parts(Split::Sum, Each::Kept, Hand::AsIs, false),
-        parts(Split::Sum, Each::Pure, Hand::AsIs, false),
-        parts(Split::SumToSeq, Each::Kept, Hand::AsIs, false),
-        parts(Split::None, Each::Kept, Hand::ToSeq, false),
-        parts(Split::None, Each::Kept, Hand::SumToSeq, false),
-        parts(Split::None, Each::Kept, Hand::AsIs, true),
-        parts(Split::Seq, Each::Pure, Hand::AsIs, true),
-        parts(Split::Seq, Each::Conv, Hand::AsIs, true),
-        parts(Split::Seq, Each::Kept, Hand::AsIs, true),
-        parts(Split::None, Each::Kept, Hand::ToSeq, true),
-        parts(Split::None, Each::Kept, Hand::SumToSeq, true),
-        parts(Split::None, Each::Pure, Hand::AsIs, false),
-    ];
-
-    fn of(bits: u64) -> Feed {
-        Feed::ALL[(bits & 15) as usize]
-    }
-
-    pub fn parts(self) -> Parts {
-        Feed::PARTS[self as usize]
-    }
-
-    /// The feed of the parts `p`; the sum never takes its own pure, so the feeds that take it
-    /// apart have no `pure`.
-    pub fn with(p: Parts) -> Feed {
-        let i = Feed::PARTS.iter().position(|q| *q == p).unwrap_or_else(|| unreachable!("no feed has the parts {p:?}"));
-        Feed::ALL[i]
-    }
-
-    /// This feed with each value it hands on made the pure of the declared sum.
-    pub fn pure(self) -> Feed {
-        Feed::with(Parts { pure: true, ..self.parts() })
-    }
-
-    /// Whether it feeds each element of a seq.
-    pub fn maps(self) -> bool {
-        self.parts().split == Split::Seq
-    }
-
-    /// Whether it makes the seq of the value.
-    pub fn lists(self) -> bool {
-        self.parts().hand != Hand::AsIs
+impl fmt::Debug for RoleCall {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", self.def.full())
     }
 }
 
-/// Where the check writes how a node is fed (`Feed`) and how the results of its arguments are
-/// made lists, and for a call of a function with constraints the dictionaries it passes:
+/// What a site does with the value that flows to it: the `@junction` chosen (none: the value
+/// fills the step as it is), whether its body is its step applied to the value, and the
+/// `@convert` each value it fills takes.
+pub struct Joint {
+    pub junction: Option<&'static RoleCall>,
+    pub applies: bool,
+    pub convert: Option<&'static RoleCall>,
+    /// The value fills the step as it is: no `@convert`, and no junction or one that applies.
+    pub plain: bool,
+}
+
+/// Where the check writes how a node is fed (`Joint`) and the `@convert` the results of its
+/// arguments take, and for a call of a function with constraints the dictionaries it passes:
 /// shared by the copies of the node, which the copies of inline bodies hold.
 #[derive(Clone, Copy)]
 pub struct Cell(&'static CellData);
@@ -364,8 +258,13 @@ pub struct CellData {
     bits: std::sync::atomic::AtomicU64,
     dicts: std::sync::atomic::AtomicPtr<CallDicts>,
     fast: std::sync::atomic::AtomicU8,
-    junction: std::sync::atomic::AtomicPtr<super::defs::Def>,
+    unfilled: std::sync::atomic::AtomicBool,
+    joint: std::sync::atomic::AtomicPtr<Joint>,
+    wraps: std::sync::atomic::AtomicPtr<Wraps>,
 }
+
+/// The `@convert` of each argument whose result takes one.
+type Wraps = [std::sync::atomic::AtomicPtr<RoleCall>; WRAPPED];
 
 /// How a call of a method runs where the implementation the check found for it needs no steps of
 /// a call: in place on words (`Impl::Operator`), or, for a comparison `==` whose dictionary is
@@ -387,9 +286,9 @@ pub struct CallDicts {
     pub built: Option<std::sync::Arc<[super::traits::Dict]>>,
 }
 
-/// The arguments whose result conversion a cell holds, 4 bits each after the feed's 4; the
-/// check reports a conversion past them (`Cell::set_wrap`).
-pub const WRAPPED: usize = 15;
+/// The arguments whose `@convert` a cell holds; the check reports a conversion past them
+/// (`Cell::set_wrap`).
+pub const WRAPPED: usize = 16;
 
 impl Cell {
     pub fn new() -> Cell {
@@ -400,12 +299,14 @@ impl Cell {
         FREE.with(|f| {
             let mut free = f.get();
             if free.is_empty() {
-                use std::sync::atomic::{AtomicPtr, AtomicU8, AtomicU64};
+                use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64};
                 let empty = |_| CellData {
                     bits: AtomicU64::new(0),
                     dicts: AtomicPtr::new(std::ptr::null_mut()),
                     fast: AtomicU8::new(0),
-                    junction: AtomicPtr::new(std::ptr::null_mut()),
+                    unfilled: AtomicBool::new(false),
+                    joint: AtomicPtr::new(std::ptr::null_mut()),
+                    wraps: AtomicPtr::new(std::ptr::null_mut()),
                 };
                 free = Box::leak((0..CHUNK).map(empty).collect::<Box<[_]>>());
             }
@@ -415,27 +316,48 @@ impl Cell {
         })
     }
 
+    /// How the node is fed the value that flows to it; `None`: as it is.
     #[inline]
-    pub fn feed(self) -> Feed {
-        Feed::of(self.0.bits.load(std::sync::atomic::Ordering::Relaxed))
+    pub fn joint(self) -> Option<&'static Joint> {
+        let p = self.0.joint.load(std::sync::atomic::Ordering::Acquire);
+        // SAFETY: a non-null pointer is one `set_joint` took from a leaked `Joint`.
+        unsafe { p.as_ref() }
     }
 
-    /// Takes what `o` holds, its feed as it is (`Feed::Whole`).
+    pub fn set_joint(self, j: Option<&'static Joint>) {
+        let p = j.map_or(std::ptr::null_mut(), |j| std::ptr::from_ref(j).cast_mut());
+        self.0.joint.store(p, std::sync::atomic::Ordering::Release);
+        self.0.unfilled.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether no junction fills the step, which is then the function value of its call.
+    #[inline]
+    pub fn unfilled(self) -> bool {
+        self.0.unfilled.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn set_unfilled(self) {
+        self.0.joint.store(std::ptr::null_mut(), std::sync::atomic::Ordering::Release);
+        self.0.unfilled.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Takes the conversions of the arguments, the dictionaries and the way of running a method
+    /// `o` holds; the node is fed as it is.
     pub fn copy_whole(self, o: Cell) {
-        let v = o.0.bits.load(std::sync::atomic::Ordering::Relaxed);
-        self.0.bits.store(v & !15, std::sync::atomic::Ordering::Relaxed);
+        self.copy_wraps(o);
         if let Some(ds) = o.dicts() {
             self.set_dicts(ds.srcs.clone());
         }
         self.set_fast(o.fast());
     }
 
-    pub fn set_feed(self, f: Feed) {
-        let v = self.0.bits.load(std::sync::atomic::Ordering::Relaxed);
-        self.0.bits.store(v & !15 | f as u64, std::sync::atomic::Ordering::Relaxed);
+    /// Takes the conversions of the arguments `o` holds.
+    pub fn copy_wraps(self, o: Cell) {
+        let p = o.0.wraps.load(std::sync::atomic::Ordering::Acquire);
+        self.0.wraps.store(p, std::sync::atomic::Ordering::Release);
     }
 
-    /// The reading of a `Choice` the check picked; its cell holds no feed.
+    /// The reading of a `Choice` the check picked.
     pub fn pick(self) -> Option<usize> {
         (self.0.bits.load(std::sync::atomic::Ordering::Relaxed) as usize).checked_sub(1)
     }
@@ -444,39 +366,39 @@ impl Cell {
         self.0.bits.store(k as u64 + 1, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// How the result of argument `i` is made the value its parameter takes.
+    /// The `@convert` the result of argument `i` takes.
     #[inline]
-    pub fn wrap(self, i: usize) -> Feed {
-        match i < WRAPPED {
-            true => Feed::of(self.0.bits.load(std::sync::atomic::Ordering::Relaxed) >> (4 + 4 * i)),
-            false => Feed::Whole,
-        }
+    pub fn wrap(self, i: usize) -> Option<&'static RoleCall> {
+        let ws = self.0.wraps.load(std::sync::atomic::Ordering::Acquire);
+        // SAFETY: a non-null pointer is a table `set_wrap` leaked, and so are its entries.
+        let ws = unsafe { ws.as_ref()? };
+        unsafe { ws.get(i)?.load(std::sync::atomic::Ordering::Acquire).as_ref() }
     }
 
-    /// Writes the conversion of argument `i`; false where it is past those a cell holds and is
-    /// not `Whole`.
-    pub fn set_wrap(self, i: usize, f: Feed) -> bool {
+    /// Writes the `@convert` of argument `i`; false where it is past those a cell holds.
+    pub fn set_wrap(self, i: usize, r: Option<&'static RoleCall>) -> bool {
+        use std::sync::atomic::{AtomicPtr, Ordering};
         if i >= WRAPPED {
-            return f == Feed::Whole;
+            return r.is_none();
         }
-        let v = self.0.bits.load(std::sync::atomic::Ordering::Relaxed);
-        self.0.bits.store(v & !(15 << (4 + 4 * i)) | (f as u64) << (4 + 4 * i), std::sync::atomic::Ordering::Relaxed);
+        let mut ws = self.0.wraps.load(Ordering::Acquire);
+        if ws.is_null() {
+            if r.is_none() {
+                return true;
+            }
+            let made: &'static Wraps = Box::leak(Box::new(std::array::from_fn(|_| AtomicPtr::new(std::ptr::null_mut()))));
+            ws = std::ptr::from_ref(made).cast_mut();
+            self.0.wraps.store(ws, Ordering::Release);
+        }
+        let p = r.map_or(std::ptr::null_mut(), |r| std::ptr::from_ref(r).cast_mut());
+        // SAFETY: as in `wrap`.
+        unsafe { (*ws)[i].store(p, Ordering::Release) };
         true
     }
 
     /// The `@junction` definition the check chose for the node, where it chose one.
     pub fn junction(self) -> Option<&'static super::defs::Def> {
-        let p = self.0.junction.load(std::sync::atomic::Ordering::Acquire);
-        // SAFETY: a non-null pointer is one `set_junction` took from an `Arc` it never drops.
-        unsafe { p.as_ref() }
-    }
-
-    /// Writes the `@junction` definition chosen for the node.
-    pub fn set_junction(self, d: std::sync::Arc<super::defs::Def>) {
-        if self.junction().is_none_or(|e| !std::ptr::eq(e, &*d)) {
-            let p = std::sync::Arc::into_raw(d).cast_mut();
-            self.0.junction.store(p, std::sync::atomic::Ordering::Release);
-        }
+        Some(&self.joint()?.junction?.def)
     }
 
     /// The dictionaries a call passes, one for each constraint of the function it calls.
@@ -537,7 +459,7 @@ impl PartialEq for Cell {
 
 impl fmt::Debug for Cell {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{:?}", self.feed())
+        write!(f, "Cell")
     }
 }
 
@@ -692,8 +614,8 @@ impl Pipe {
         Pipe::App(Fun::Builtin(b), args.into())
     }
 
-    /// The same node fed its value as it is where the check found no junction for it
-    /// (`Feed::NoFlow`): the call its function value makes.
+    /// The same node fed its value as it is: the call the function value of a step no junction
+    /// fills makes, and the step a junction is given.
     pub fn fed_whole(&self) -> Pipe {
         let p = self.with_fresh_cell();
         match (self, &p) {
@@ -729,14 +651,13 @@ impl Pipe {
         matches!(self, Pipe::Var(Slot::Local(_, Holds::Fn(..))) | Pipe::FnValue(_))
     }
 
-    /// Whether this gives a term? (`(main r)`, `(index i r)`, `main`): steps whose last takes a
-    /// value of a junction declaration and gives one of a declaration that converts to it, one
-    /// element or none.
+    /// Whether this gives one element of a list or none (`(main r)`, `(index i r)`, `main`):
+    /// steps whose last takes `[X]` and gives `X?`.
     pub fn picks(&self) -> bool {
         match self {
             Pipe::App(Fun::Builtin(b), _) => {
-                let outer = super::junctions::outer;
-                b.sig.last.as_ref().and_then(|i| outer(&i.ty)).zip(outer(&b.sig.result)).is_some_and(|((n, _), (m, _))| m.converts(n))
+                let x = b.sig.last.as_ref().and_then(|i| i.ty.elem());
+                x.is_some_and(|x| b.sig.result.opt_of() == Some(x))
             }
             Pipe::Seq(ps) => ps.last().is_some_and(Pipe::picks),
             Pipe::App(Fun::Def(c), _) => c.def.picks(),
@@ -787,7 +708,7 @@ impl Pipe {
                 }
             },
             Pipe::Choice(c) => c.readings.iter().flatten().for_each(f),
-            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::FnValue(_) => {}
+            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::FnValue(_) | Pipe::Step(_) => {}
         }
     }
 

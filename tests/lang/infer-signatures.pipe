@@ -49,25 +49,25 @@
 # expect warning: (def (k) ...) is never used: it runs only where a later item calls it
 
 # ---
-# A parameter takes what it is given as it is: p takes a term, then a list.
+# best gives p its type, [term]->[term]; the term t is made the list of it by @convert one.
 (import "mba")
 (def (f t:term p) t | p | (best 1 p))
 
-# expect error: def (f t p): parameter p is used as term->a and as a step on a list
+# expect warning: (def (f t p) ...) is never used: it runs only where a later item calls it
 
 # ---
-# p takes the term lowbits gives, then the list best gives it.
+# best gives p its type; the term lowbits gives is made the list of it by @convert one.
 (import "mba")
 (def (f p g) g | (lowbits lowbits_lims) | p | (best 1 p))
 
-# expect error: def (f p g): lowbits gives term here, where [term] is taken
+# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
 
 # ---
-# p's result fits both as a list (best) and as an element (lowbits): its type is left open.
+# best gives p its type; lowbits takes each element of what p gives.
 (import "mba")
 (def (f p g) g | p | (lowbits lowbits_lims) | (best 1 p))
 
-# expect error: def (f p g): a value goes where best takes p:[term]->[term]... and where lowbits takes t:term; the types written do not tell which it is: write the type
+# expect warning: (def (f p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "mba")

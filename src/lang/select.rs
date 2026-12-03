@@ -1,10 +1,10 @@
 //! The junction a site takes, chosen from the `@junction` and `@convert` definitions of the
 //! program (`docs/core-design.md` 16): the definitions whose patterns the value that flows and
 //! the step match one way, the most specific of them, and for the value it fills at most one
-//! `@convert` where its type is not the one the step takes. A definition of a shape the run
-//! knows is run in place (`ast::Feed`).
+//! `@convert` where its type is not the one the step takes; and how a run calls them
+//! (`ast::Joint`).
 
-use super::ast::Feed;
+use super::ast::{Joint, RoleCall};
 use super::defs::{Def, Role};
 use super::types::Ty;
 use std::cell::RefCell;
@@ -300,84 +300,17 @@ fn choose(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty) -> Pick<Chosen> {
     many.map_or(Pick::Zero, Pick::Many)
 }
 
-/// How the run feeds a value at a site where the junction `j` (none: the value as it is) and
-/// the `@convert` `c` were chosen, where their bodies are of a shape it runs in place; `None`
-/// for any other.
-pub(crate) fn feed(j: Option<&Def>, c: Option<&Def>) -> Option<Feed> {
-    let made = match c {
-        None => Made::AsIs,
-        Some(c) => match called(c)? {
-            "opt.some" => Made::Some,
-            "list.one" => Made::One,
-            _ => return None,
-        },
-    };
-    let each = match j {
-        None => "",
-        Some(j) => match called(j) {
-            Some("list.map") => "list.map",
-            Some("list.flat_map") => "list.flat_map",
-            Some("list.filter_map") => "list.filter_map",
-            Some(_) => return None,
-            None if applies(j) => "",
-            None => return None,
-        },
-    };
-    Some(match (each, made) {
-        ("", Made::AsIs) => Feed::Whole,
-        ("", Made::Some) => Feed::WholePure,
-        ("", Made::One) => Feed::ToSeq,
-        ("list.map", Made::AsIs) => Feed::SeqMap,
-        ("list.map", Made::Some) => Feed::SeqMapPure,
-        ("list.flat_map", Made::AsIs) => Feed::SeqJoin,
-        ("list.flat_map", Made::Some) => Feed::SeqJoinPure,
-        ("list.filter_map", Made::AsIs) => Feed::SeqConv,
-        ("list.filter_map", Made::Some) => Feed::SeqConvPure,
-        _ => return None,
-    })
-}
-
-enum Made {
-    AsIs,
-    Some,
-    One,
-}
-
-/// The full name of the built-in the body of the role definition `d` is a call of, its
-/// arguments its parameters in order.
-fn called(d: &Def) -> Option<&'static str> {
-    use super::ast::{Fun, Pipe, Slot};
-    let params: Vec<&str> = d.params.iter().map(|p| p.name.as_str()).chain(d.last.as_deref()).collect();
-    let reads = |args: &[Pipe]| {
-        args.len() == params.len()
-            && args.iter().zip(&params).all(|(a, n)| match a {
-                Pipe::Var(Slot::Param(_, m, _)) | Pipe::Var(Slot::Local(m, _)) => m == n,
-                _ => false,
-            })
-    };
-    match &*d.body {
-        Pipe::App(Fun::Builtin(b), args) if reads(args) => Some(full_of(b)),
-        _ => None,
-    }
-}
-
-fn full_of(b: &super::builtins::Builtin) -> &'static str {
-    static NAMES: std::sync::Mutex<Vec<(usize, &'static str)>> = std::sync::Mutex::new(Vec::new());
-    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, n)) = names.iter().find(|(i, _)| *i == b.id) {
-        return n;
-    }
-    let n: &'static str = Box::leak(format!("{}.{}", b.module, b.name).into_boxed_str());
-    names.push((b.id, n));
-    n
-}
-
-/// Whether the body of the junction `d` is its step applied to the value that flows.
+/// Whether the body of the junction `d` is its step applied to the value that flows: a run
+/// applies the step itself.
 fn applies(d: &Def) -> bool {
     use super::ast::{Pipe, Slot};
     let (Some(step), Some(x)) = (d.params.first(), d.params.get(1)) else { return false };
     let named = |p: &Pipe, n: &str| matches!(p, Pipe::Var(Slot::Param(_, m, _) | Slot::Local(m, _)) if m == n);
-    match &*d.body {
+    let body = match &*d.body {
+        Pipe::Seq(ps) if ps.len() == 1 => &ps[0],
+        body => body,
+    };
+    match body {
         Pipe::Apply(a) => match &a.head {
             super::ast::Head::Value(f, args) => {
                 let one = matches!(&args[..], [(v, _)] if named(v, &x.name));
@@ -387,4 +320,62 @@ fn applies(d: &Def) -> bool {
         },
         _ => false,
     }
+}
+
+/// The built-in the body of `run`, a role definition's function, is one call of, its arguments
+/// its parameters in order and none of them converted; a run calls it in place of the body.
+fn direct(run: &Def) -> Option<&'static super::builtins::Builtin> {
+    use super::ast::{Fun, Pipe, Slot};
+    let names: Vec<&str> = run.params.iter().map(|p| p.name.as_str()).chain(run.last.as_deref()).collect();
+    let body = match &*run.body {
+        Pipe::Seq(ps) if ps.len() == 1 => &ps[0],
+        body => body,
+    };
+    let Pipe::App(Fun::Builtin(b), args) = body else { return None };
+    let reads = args.len() == names.len()
+        && args.iter().zip(&names).all(|(a, n)| matches!(a, Pipe::Var(Slot::Param(_, m, _) | Slot::Local(m, _)) if m == n));
+    let plain = (0..args.len()).all(|i| args.cell.wrap(i).is_none()) && args.cell.joint().is_none_or(|j| j.plain) && !args.cell.unfilled();
+    let shape = b.sig.last.is_some() && b.sig.params.len() + 1 == args.len();
+    (reads && plain && shape && !b.constrained && args.cell.dicts().is_none()).then_some(*b)
+}
+
+/// How a run calls the role definition `d` where its constraints need no dictionaries, made once.
+pub(crate) fn shared(d: &Arc<Def>) -> &'static RoleCall {
+    let r = d.role.as_ref().expect("a role definition");
+    r.shared.0.get_or_init(|| made(d, super::ast::Cell::new()))
+}
+
+/// How a run calls the role definition `d`, the dictionaries of its constraints in `cell`.
+pub(crate) fn made(d: &Arc<Def>, cell: super::ast::Cell) -> &'static RoleCall {
+    use super::ast::{Args, Pipe, Slot};
+    let r = d.role.as_ref().expect("a role definition");
+    let list = match r.role {
+        Role::Junction => vec![Pipe::Var(Slot::Given(0))],
+        Role::Convert => Vec::new(),
+    };
+    let args = Args::with_cell(list, cell);
+    let call = super::defs::Call::new(&r.run, &args).unwrap_or_else(|e| unreachable!("a call of a role definition's function puts no name in place: {e}"));
+    let role = super::ast::RoleCall { def: d.clone(), call: Arc::new(call), args, direct: direct(&r.run) };
+    Box::leak(Box::new(role))
+}
+
+/// The joint of the junction `j` and the `@convert` `c`; none where both are none. Those of roles
+/// shared are made once.
+pub(crate) fn joint(j: Option<&'static RoleCall>, c: Option<&'static RoleCall>) -> Option<&'static Joint> {
+    thread_local! {
+        static MADE: RefCell<Vec<(usize, usize, &'static Joint)>> = const { RefCell::new(Vec::new()) };
+    }
+    if j.is_none() && c.is_none() {
+        return None;
+    }
+    let key = |r: Option<&'static RoleCall>| r.map_or(0, |r| std::ptr::from_ref(r) as usize);
+    let (kj, kc) = (key(j), key(c));
+    if let Some(m) = MADE.with(|m| m.borrow().iter().find(|e| e.0 == kj && e.1 == kc).map(|e| e.2)) {
+        return Some(m);
+    }
+    let applies = j.is_some_and(|r| applies(&r.def));
+    let plain = (j.is_none() || applies) && c.is_none();
+    let made: &'static Joint = Box::leak(Box::new(Joint { junction: j, applies, convert: c, plain }));
+    MADE.with(|m| m.borrow_mut().push((kj, kc, made)));
+    Some(made)
 }

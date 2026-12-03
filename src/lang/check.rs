@@ -186,7 +186,7 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
             }
         },
         Pipe::Choice(c) => c.readings.iter().flatten().for_each(|q| globals_read(q, defs, read, bound, seen)),
-        Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => {}
+        Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Step(_) => {}
     }
 }
 
@@ -639,6 +639,7 @@ fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*
     let all = |ps: &[Pipe], seen: &mut Vec<_>| ps.iter().all(|q| pure_in(q, defs, seen, run));
     match e {
         Pipe::Lit(_) | Pipe::Name(_) => true,
+        Pipe::Step(_) => false,
         Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Value) | Slot::Param(..)) => true,
         Pipe::Var(_) => false,
         Pipe::Tuple(ps) => ps.iter().all(|(q, _)| pure_in(q, defs, seen, run)),
@@ -684,7 +685,7 @@ fn reads_run(e: &Pipe, params: bool) -> bool {
     match e {
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_)) => false,
         Pipe::Var(Slot::Param(..)) => !params,
-        Pipe::Var(_) | Pipe::Name(_) => true,
+        Pipe::Var(_) | Pipe::Name(_) | Pipe::Step(_) => true,
         Pipe::Tuple(ps) => ps.iter().any(|(q, _)| reads_run(q, params)),
         Pipe::FnValue(q) | Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads_run(q, params),
         Pipe::Seq(ps) => any(ps),

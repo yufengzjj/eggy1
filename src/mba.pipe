@@ -333,7 +333,7 @@ minimal_max_size_8bit = 5
 # A pre-pass term with origin n, built when `enabled` (a `pre_NAME` switch, or 1) is not
 # 0, on its own budget of bit_split pairs; past time_limit its input. The switch is an
 # argument: a text does not name a variable.
-(def @inline (cand enabled:num n p)
+(def @inline (cand enabled:num n p:[term]->[term])
   (timed
     (if enabled
       (origin n (bit_split_budget = (counter cand_bit_splits bit_split_budget) | p))

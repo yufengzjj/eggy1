@@ -196,14 +196,16 @@ pub(crate) fn type_item(toks: &[Tok]) -> Result<TypeItem, String> {
     if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "type") {
         return Err(bad(&r));
     }
-    let (mut derives, mut postfix) = (Vec::new(), false);
+    let (mut derives, mut postfix, mut default) = (Vec::new(), false, None);
     while r.peek() == Some(&Tok::At) {
         r.at += 1;
         match r.name("an attribute after @")?.as_str() {
             "derive" => derives.push(r.name("a trait after @derive")?),
             "postfix" if postfix => return Err("a type has @postfix once".into()),
             "postfix" => postfix = true,
-            a => return Err(format!("unknown attribute @{a} of a type; known: @derive @postfix")),
+            "default" if default.is_some() => return Err("a type has @default once".into()),
+            "default" => default = Some(r.name("the function after @default")?),
+            a => return Err(format!("unknown attribute @{a} of a type; known: @derive @postfix @default")),
         }
     }
     let (name, params) = match r.peek() {
@@ -226,74 +228,17 @@ pub(crate) fn type_item(toks: &[Tok]) -> Result<TypeItem, String> {
     let body = r.type_text()?;
     r.expect(Tok::Close, &format!(") after the type {name} names"))?;
     r.end()?;
-    Ok(TypeItem { name, params, body, derives, postfix })
+    Ok(TypeItem { name, params, body, derives, postfix, default })
 }
 
-/// An item `(type ...)` as read: its name, parameters, body, the traits of its `@derive`s and
-/// whether it has `@postfix`.
+/// An item `(type ...)` as read: its name, parameters, body, the traits of its `@derive`s,
+/// whether it has `@postfix`, and the function its `@default` names.
 pub(crate) struct TypeItem {
     pub name: String,
     pub params: Vec<String>,
     pub body: String,
     pub derives: Vec<String>,
     pub postfix: bool,
-}
-
-/// The `junction` item `toks` hold, `(junction (NAME PARAM ...) (bind TAG) (to TYPE) (default F))`
-/// with its clauses each at most once and in any order.
-pub(crate) fn junction_item(toks: &[Tok]) -> Result<JunctionItem, String> {
-    let mut r = Reader { toks, at: 0 };
-    let bad = |r: &Reader| format!("expected (junction (NAME PARAM ...) (bind TAG) (to [PARAM]) (default F)), found {}", r.found());
-    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "junction") {
-        return Err(bad(&r));
-    }
-    let (name, params) = match r.peek() {
-        Some(Tok::Open) => {
-            r.at += 1;
-            let name = r.name("a type name after (junction (")?;
-            let mut params = Vec::new();
-            while r.peek() != Some(&Tok::Close) {
-                params.push(r.name(&format!("a type parameter or ) in (junction ({name} ...)"))?);
-            }
-            r.at += 1;
-            (name, params)
-        }
-        Some(Tok::Name(_)) => (r.name("a type name")?, Vec::new()),
-        _ => return Err(bad(&r)),
-    };
-    let head = match params.is_empty() {
-        true => name.clone(),
-        false => format!("({name} {})", params.join(" ")),
-    };
-    let mut item = JunctionItem { name, params, head, bind: None, to: None, default: None };
-    while r.peek() == Some(&Tok::Open) {
-        r.at += 1;
-        let clause = r.name("bind, to or default")?;
-        let (slot, value) = match clause.as_str() {
-            "bind" => (&mut item.bind, r.name("a tag after bind")?),
-            "default" => (&mut item.default, r.name("a function after default")?),
-            "to" => (&mut item.to, r.type_text()?),
-            c => return Err(format!("junction {}: unknown clause ({c} ...); known: bind to default", item.head)),
-        };
-        if slot.is_some() {
-            return Err(format!("junction {}: ({clause} ...) is written twice", item.head));
-        }
-        *slot = Some(value);
-        r.expect(Tok::Close, &format!(") after ({clause} ...)"))?;
-    }
-    r.expect(Tok::Close, &format!(") after the clauses of junction {}", item.head))?;
-    r.end()?;
-    Ok(item)
-}
-
-/// An item `(junction ...)` as read: the type's name and parameters, its head as written, and
-/// its clauses.
-pub(crate) struct JunctionItem {
-    pub name: String,
-    pub params: Vec<String>,
-    pub head: String,
-    pub bind: Option<String>,
-    pub to: Option<String>,
     pub default: Option<String>,
 }
 
@@ -876,6 +821,7 @@ mod tests {
             Pipe::Lit(Lit::Word(_)) => leaf("N"),
             Pipe::Lit(Lit::Str(_)) => leaf("S"),
             Pipe::Name(n) => leaf(n),
+            Pipe::Step(_) => leaf("step"),
             Pipe::Var(s) => leaf(&slot(s)),
             p if crate::lang::ast::op_of(p).is_some() => leaf("E"),
             Pipe::App(Fun::Builtin(b), _) if crate::lang::sums::cases(b).is_some() => leaf("case"),
@@ -918,7 +864,7 @@ mod tests {
         let mut last = std::collections::BTreeMap::new();
         let mut tops = Vec::new();
         for (_, it) in items_of(text).unwrap() {
-            if it.starts_with("(extern") || it.starts_with("(foreign") || it.starts_with("(type") || it.starts_with("(trait") || it.starts_with("(impl") || it.starts_with("(junction") {
+            if it.starts_with("(extern") || it.starts_with("(foreign") || it.starts_with("(type") || it.starts_with("(trait") || it.starts_with("(impl") {
                 continue;
             }
             let toks = lex(&it).unwrap();

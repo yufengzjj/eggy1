@@ -261,7 +261,7 @@
 
 # ---
 (import "mba")
-(def (f p:[term]->[term] g) g | (t = id) | p)
+(def (f p:[term]->[term] g) g | (t = all_of) | p)
 (def (mba.prepass_steps g) g | (f id))
 
 # expect warning: f: variable t is bound and never read

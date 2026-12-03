@@ -6,8 +6,7 @@ eggy1 --show-builtins
 # The foreign types and built-in functions by module, in each in the order of its source, the functions written with their full names.
 
 # --- module opt (the language, which every program opens)
-(type @postfix (opt a) <none | some: a>)
-(junction (opt a) (bind some) (to [a]) (default else))
+(type @postfix @default else (opt a) <none | some: a>)
 # defined by def:
 @inline (opt.else d x)
 
@@ -36,7 +35,6 @@ eggy1 --show-builtins
 (extern @pure (list.one x:a) [a])
 # The elements of x, then those of y.
 (extern @pure (list.concat x:[a] y:[a]) [a])
-(junction (array a) (bind seq))
 
 # --- module pipe (the language, which every program opens)
 # The value unchanged.
@@ -375,7 +373,7 @@ eggy1 --show-builtins
 (mba.wide_bit u:num) num
 (mba.past) num
 @inline (mba.timed p)
-@inline (mba.cand enabled:num n p)
+@inline (mba.cand enabled:num n p:[term]->[term])
 (mba.within g:[term]) [term]
 (mba.later rebuilt:[term]->[term] seen:[term]->[term] g:[term]) [term]
 (mba.first_round rebuilt:[term]->[term] seen:[term]->[term] g:[term]) [term]

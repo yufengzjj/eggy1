@@ -4,10 +4,6 @@
 # Lists of values of a, the first first, repeats kept; [a] is written for (array a) and printed so.
 (foreign @brackets (array a) seq)
 
-# A list is fed where a is taken by calling on each element, the results joined; a value is made
-# the list of it.
-(junction (array a) (bind seq))
-
 # The elements c holds for, each taken alone.
 (extern @pure (filter c:a->num l:[a]) [a])
 

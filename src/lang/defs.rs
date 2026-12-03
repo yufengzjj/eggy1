@@ -37,8 +37,9 @@ pub struct Def {
     pub last: Option<String>,
     /// The body is a value written out (`n + 1`, `size <= k`), read where its call is.
     pub expr: bool,
-    /// How what the body gives is made the result an earlier definition of the name gives.
-    pub out: super::ast::Feed,
+    /// The `@convert` what the body gives takes to be the result an earlier definition of the
+    /// name gives.
+    pub out: Option<&'static super::ast::RoleCall>,
     /// The signature, which the rest of what a call needs follows from.
     pub sig: Sig,
     /// The position in `Compiled::defs`, which a later definition of the name takes over; a call
@@ -101,6 +102,22 @@ pub struct RoleSig {
     /// The item as written, on one line: the body read prints `(step x)` as `x | step`, which
     /// a junction body cannot have.
     pub text: Arc<str>,
+    /// The function its body is, checked on its own, which a run calls where it is chosen.
+    pub run: Arc<Def>,
+    /// Its calls need implementations, which its constraints may then hold.
+    pub needs: bool,
+    /// How a run calls it where its constraints need no dictionaries, made once.
+    pub shared: Shared,
+}
+
+/// A `RoleSig::shared`, which comparisons and copies of the definition do not look at.
+#[derive(Clone, Debug, Default)]
+pub struct Shared(pub std::sync::OnceLock<&'static super::ast::RoleCall>);
+
+impl PartialEq for Shared {
+    fn eq(&self, _: &Shared) -> bool {
+        true
+    }
 }
 
 impl RoleSig {
@@ -140,7 +157,7 @@ impl Def {
         Def {
             name: name.into(), module: module.into(), params: Vec::new(), body: body.clone(),
             pipeline: body, inline: false, flat: false, last: None, expr: false,
-            out: super::ast::Feed::Whole, sig, slot: None, written: Vec::new(), open: false,
+            out: None, sig, slot: None, written: Vec::new(), open: false,
             wheres: Default::default(), method: false, role: None,
         }
     }
@@ -478,8 +495,8 @@ pub struct Definition {
     /// The types of its last parameter and result.
     pub in_ty: Ty,
     pub result: Ty,
-    /// How what the body gives is made the result an earlier definition gives.
-    pub out: super::ast::Feed,
+    /// The `@convert` what the body gives takes to be the result an earlier definition gives.
+    pub out: Option<&'static super::ast::RoleCall>,
     /// Warnings of reading it.
     pub notes: Vec<String>,
     /// Its constraints, which the source it is in settles from `obs`, the needs of its calls,
@@ -637,7 +654,7 @@ pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
     let d = Definition {
         name: name.to_string(), module, kind: DefKind::Run, params, pipe: super::ast::given_value(),
         step: last.is_some(), last: last.map(|p| p.name), expr: false, implicit: None,
-        in_ty: if silent { Ty::Nothing } else { in_ty }, result, out: super::ast::Feed::Whole,
+        in_ty: if silent { Ty::Nothing } else { in_ty }, result, out: None,
         notes: Vec::new(), written: h.types.clone(), wheres: Default::default(), obs: Vec::new(),
         before: None, role: None, role_obs: Vec::new(),
     };
@@ -706,7 +723,12 @@ fn role_sig(
     }
     let lines: Vec<&str> = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let text = lines.join(" ").into();
-    Ok((RoleSig { role, sig, wheres: d.wheres, text }, d.obs))
+    let mut d = d;
+    let obs = std::mem::take(&mut d.obs);
+    let body = Arc::new(std::mem::replace(&mut d.pipe, super::ast::given_value()));
+    let run = Arc::new(Def::of(&d, body, None));
+    let needs = !obs.is_empty();
+    Ok((RoleSig { role, sig, wheres: d.wheres, text, run, needs, shared: Shared::default() }, obs))
 }
 
 /// The `def` item `s` of the method `sig` (its types those of the implementation's type) of the
@@ -832,19 +854,21 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         true => super::names::full(&super::names::own(), &name),
         false => role_defined(&name, role.is_some(), defs).map_err(|e| format!("{what}: {e}"))?,
     };
-    let function = super::builtins::get(&full).filter(|_| !method);
-    if let Some(b) = super::traits::method(&full).filter(|_| !method) {
+    // A @junction or @convert def is under no name a program writes, so no other name is taken.
+    let named = !method && role.is_none();
+    let function = super::builtins::get(&full).filter(|_| named);
+    if let Some(b) = super::traits::method(&full).filter(|_| named) {
         let tr = b.sig.wheres.first().map(|(_, t)| t.name.clone()).unwrap_or_default();
         return Err(format!("{what}: {} is a method of {tr}; impls give it, not a definition", b.name));
     }
-    if let Some(b) = super::sums::ctor(&full).filter(|_| !method) {
+    if let Some(b) = super::sums::ctor(&full).filter(|_| named) {
         let alias = super::names::with(|s| s.tags.get(&full).map(|(a, _)| a.name.clone())).unwrap_or_default();
         return Err(format!("{what}: {} is defined in module {} as a tag of {alias} and as a def", b.name, b.module));
     }
     if !method && super::lexer::is_operator(&name) && !super::source::registered(super::names::split(&full).0) {
         return Err(format!("{what}: {name} is an operator; only the sources the language and the host register define one"));
     }
-    if function.is_some() || ["extern", "def", "case", "type", "trait", "impl", "where", "junction"].contains(&name.as_str()) {
+    if function.is_some() || ["extern", "def", "case", "type", "trait", "impl", "where"].contains(&name.as_str()) {
         return Err(format!("{what}: the name of a function or form"));
     }
     if super::vars::position(&full).is_some_and(super::vars::is_defined) {
@@ -876,7 +900,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
             return Err(format!("{what}: a local name has no '.': {n}"));
         }
         let taken = var_index(n).is_some() || get(n).is_some() || resolve(n).is_some() || defs.contains_key(n) || *n == name;
-        if taken || ["def", "extern", "case", "type", "trait", "impl", "where", "junction"].contains(&n.as_str()) {
+        if taken || ["def", "extern", "case", "type", "trait", "impl", "where"].contains(&n.as_str()) {
             return Err(format!("{what}: parameter {n} is the name of a variable, function or definition"));
         }
         if *n == name || params[..i].contains(n) {
@@ -1018,7 +1042,7 @@ impl<'a> Read<'a> {
             Some(Ty::Nothing) => Ty::Nothing,
             _ => own(&written.or_else(tuple).unwrap_or(Ty::Var(0))),
         };
-        Ok(super::flow::DefTypes { params, last, result, out: super::ast::Feed::Whole, obs: Vec::new() })
+        Ok(super::flow::DefTypes { params, last, result, out: None, obs: Vec::new() })
     }
 
     /// What the check of the types takes.
@@ -1289,7 +1313,7 @@ impl<'s> Subst<'s> {
                 super::ast::Head::Value(h, args) => one(h) || args.iter().any(|(q, _)| one(q)),
             },
             Pipe::Choice(c) => c.readings.iter().flatten().any(one),
-            Pipe::Lit(_) | Pipe::Var(_) => false,
+            Pipe::Lit(_) | Pipe::Var(_) | Pipe::Step(_) => false,
         }
     }
 
@@ -1354,7 +1378,7 @@ impl<'s> Subst<'s> {
                 }
                 Pipe::Apply(Arc::new(b))
             }
-            Pipe::Lit(_) | Pipe::Var(_) => p.clone(),
+            Pipe::Lit(_) | Pipe::Var(_) | Pipe::Step(_) => p.clone(),
         })
     }
 
@@ -1438,7 +1462,7 @@ impl Settled<'_> {
             Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?), *c),
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
             Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| self.pipe(q))?)),
-            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => p.clone(),
+            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Step(_) => p.clone(),
         })
     }
 
@@ -1506,7 +1530,7 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
         }
     }
     // A parameter put in place would lose how it is fed where that is not as it is.
-    if any(own, false, &mut |q| matches!(q, Pipe::Var(Slot::Param(i, _, cell)) if s.pipes[*i].is_none() || cell.feed() != super::ast::Feed::Whole)) {
+    if any(own, false, &mut |q| matches!(q, Pipe::Var(Slot::Param(i, _, cell)) if s.pipes[*i].is_none() || cell.joint().is_some_and(|j| !j.plain) || cell.unfilled())) {
         return None;
     }
     let body = match &def.last {
@@ -1613,7 +1637,7 @@ pub(crate) fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> b
             super::ast::Head::Value(h, args) => any_of(std::iter::once(h).chain(args.iter().map(|(q, _)| q)), bodies, f),
         },
         Pipe::Choice(c) => any_of(c.readings.iter().flatten(), bodies, f),
-        Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => false,
+        Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Step(_) => false,
     }
 }
 

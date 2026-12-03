@@ -167,7 +167,6 @@ pub(crate) struct Items {
     pub(crate) foreign: Vec<Item>,
     pub(crate) traits: Vec<Item>,
     pub(crate) types: Vec<Item>,
-    pub(crate) junctions: Vec<Item>,
     pub(crate) externs: Vec<Item>,
     pub(crate) impls: Vec<Item>,
 }
@@ -226,7 +225,6 @@ impl Items {
             "foreign" => |i| &mut i.foreign,
             "trait" => |i| &mut i.traits,
             "type" => |i| &mut i.types,
-            "junction" => |i| &mut i.junctions,
             "extern" => |i| &mut i.externs,
             "impl" => |i| &mut i.impls,
             _ => return None,
@@ -358,13 +356,12 @@ fn registry(libs: Vec<Library>, sources: Vec<Items>) -> Registry {
 }
 
 /// The language's tables of the installed sources, each read once, the ones a table reads
-/// before it: the foreign types, the traits, the types and junctions, the `extern` items with
+/// before it: the foreign types, the traits, the types, the `extern` items with
 /// their code, which is then checked, and the prelude.
 fn build() -> Result<(), String> {
     super::types::foreign_types();
     super::traits::registered();
     super::sums::postfix();
-    super::junctions::table();
     for b in super::builtins::BUILTINS.iter() {
         check_code(b.sig, &b.imp)?;
     }

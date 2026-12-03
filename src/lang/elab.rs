@@ -373,7 +373,7 @@ impl<'a> Elab<'a> {
 
     /// Whether `n` names no variable, function, definition or word of the language.
     pub(crate) fn unknown(&self, n: &str) -> bool {
-        !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type", "junction"].contains(&n))
+        !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type"].contains(&n))
     }
 
     /// The type of the function variable `n` bound before in the text.
@@ -597,7 +597,7 @@ impl<'a> Elab<'a> {
                 Some(k) if matches!(&args[k], Pipe::Seq(_)) => steps(&args[k]),
                 Some(k) => self.previous_ty(&args[k]),
                 None => {
-                    let own = b.sig.last.as_ref().map(|i| super::junctions::unwrapped(&i.ty).unwrap_or(&i.ty).clone());
+                    let own = b.sig.last.as_ref().map(|i| i.ty.clone());
                     args.iter().fold(own, |acc, a| acc.or_else(|| self.previous_ty(a)))
                 }
             },
@@ -672,7 +672,7 @@ impl<'a> Elab<'a> {
         if self.defs.contains_key(n) {
             return Err(format!("{n} is a function defined by def and cannot be assigned"));
         }
-        if known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type", "junction"].contains(&n) {
+        if known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type"].contains(&n) {
             return Err(assignable(n).err().unwrap_or_else(|| format!("{n} cannot be assigned")));
         }
         Ok(())
@@ -1139,7 +1139,7 @@ impl<'a> Elab<'a> {
     fn var_alone(&self, n: &str) -> bool {
         match self.param(n) {
             Some(i) => !self.params[i].function && !self.params[i].ty.as_ref().is_some_and(|t| matches!(t, Ty::Fn(..))),
-            None => self.fn_var(n).is_none() && !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type", "junction"].contains(&n)),
+            None => self.fn_var(n).is_none() && !(self.defs.contains_key(n) || known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type"].contains(&n)),
         }
     }
 

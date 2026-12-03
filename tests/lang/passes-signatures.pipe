@@ -38,6 +38,7 @@
 (def (f g) g | rewrite | main | size)
 (def (h g:[term]) g | (lowbits lowbits_lims) | main | size | (else 0) > 3)
 
-# expect signature f: (none)
-# expect signature h: (none)
-# expect error: def (h g): in @inline (else 0): case takes x:a?; here it gets a function: (case some:a->b none:b x:a?) b
+# expect signature f: (f g:[term]) term->num
+# expect signature h: (h g:[term]) num?->num
+# expect warning: (def (f) ...) is never used: it runs only where a later item calls it
+# expect warning: (def (h) ...) is never used: it runs only where a later item calls it

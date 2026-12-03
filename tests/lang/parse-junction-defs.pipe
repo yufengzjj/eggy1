@@ -56,7 +56,7 @@
 # ---
 (def @junction (j step x) (j step x))
 
-# expect error: j is @junction, a macro put in place where it is written, so it cannot call itself: it can call a def that does
+# expect error: unknown name j
 
 # ---
 (def @junction (j step x) (step x))

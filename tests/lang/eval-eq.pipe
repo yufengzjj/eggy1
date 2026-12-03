@@ -168,7 +168,7 @@ empty == empty
 # ---
 (type @derived eq (maybe a) <nothing | just: a>)
 
-# expect error: unknown attribute @derived of a type; known: @derive @postfix
+# expect error: unknown attribute @derived of a type; known: @derive @postfix @default
 
 # ---
 # Two modules' aliases of one structure that both derive eq have one impl; a written impl

@@ -171,7 +171,7 @@ x = (f 1)
 (import "mba")
 (def (f2 x:num p:[term]->[term]) (parse num_type "y + 0") | p | (print x))
 (def (call2 h n g:[term]) g | (if (n > 0) (use2 h (n - 1)) id))
-(def (use2 h n g) g | (h 3 rewrite) | (call2 h n))
+(def (use2 h n g:[term]) g | (h 3 rewrite) | (call2 h n))
 (parse num_type "x + 0") | (call2 f2 1) | main | show
 
 # expect stderr: 3

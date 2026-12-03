@@ -205,8 +205,7 @@ impl Registry {
             out += &format!("# {}\n{}\n", s.doc, s.decl_full());
         }
         let items = || {
-            let (sums, junctions) = (super::sums::items_of(m), super::junctions::items_of(m));
-            [sums, junctions, super::traits::items_of(m)].concat()
+            [super::sums::items_of(m), super::traits::items_of(m)].concat()
         };
         for item in c.in_names(items) {
             out += &format!("{item}\n");

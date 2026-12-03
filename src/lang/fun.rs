@@ -1,7 +1,7 @@
 //! A function argument of a native call, as a handle a library runs on values: as a run of its
 //! own, or at once where its body is a call of a built-in (`NativeCall`).
 
-use super::ast::{self, Args, Feed, Holds, Pipe, Slot};
+use super::ast::{self, Args, Cell, Holds, Pipe, Slot};
 use super::builtins::Builtin;
 use super::call::Call;
 use super::defs::Def;
@@ -21,8 +21,8 @@ pub struct Fun<'a> {
     /// The run it is written in; `None` for the body of a function without parameters, which
     /// is a run of its own.
     lex: Option<Rc<Lex>>,
-    /// How the call of a function without parameters is fed the list, which runs its body.
-    feed: Feed,
+    /// The cell of the call of a function without parameters, which says how its body is fed.
+    cell: Option<Cell>,
     /// The built-in its body calls where `native` gives one.
     native: Option<&'static Builtin>,
     /// The function arguments of that call, made on first use.
@@ -61,7 +61,7 @@ impl<'a> Fun<'a> {
         passes: &'a Compiled,
         body: Body<'a>,
         lex: Option<Rc<Lex>>,
-        feed: Feed,
+        cell: Option<Cell>,
     ) -> Fun<'a> {
         let native = match body.pipe() {
             Pipe::App(ast::Fun::Builtin(b), args)
@@ -73,7 +73,7 @@ impl<'a> Fun<'a> {
             _ => None,
         };
         let (funs, run, kept) = Default::default();
-        Fun { id, passes, body, lex, feed, native, funs, run, kept }
+        Fun { id, passes, body, lex, cell, native, funs, run, kept }
     }
 
     /// The function `arg` written in the run `lex`: a parameter's argument or a function
@@ -98,14 +98,14 @@ impl<'a> Fun<'a> {
                         unreachable!("{p:?} holds no function value")
                     };
                     if matches!(*c.body, Pipe::Apply(_)) {
-                        return Fun::of_body(None, passes, Body::Partial(c), None, Feed::Whole);
+                        return Fun::of_body(None, passes, Body::Partial(c), None, None);
                     }
                     (Arc::as_ptr(&c.body) as u64, (*c.body).clone(), Some(c.lex.clone()))
                 }
                 Pipe::Apply(a) => {
                     let l = lex.as_ref().expect("a call written in a run");
                     let c = super::eval::partial_closure(a, l);
-                    return Fun::of_body(None, passes, Body::Partial(c), None, Feed::Whole);
+                    return Fun::of_body(None, passes, Body::Partial(c), None, None);
                 }
                 Pipe::App(ast::Fun::Def(c), args) if c.def.late() => {
                     let d = c.latest_def(&passes.defs);
@@ -120,14 +120,15 @@ impl<'a> Fun<'a> {
                         Some(d) => Body::Def(d, &d.pipeline),
                         None => Body::Term((*d.pipeline).clone(), Some(d.clone())),
                     };
-                    return Fun::of_body(id, passes, body, None, args.cell.feed());
+                    return Fun::of_body(id, passes, body, None, Some(args.cell));
                 }
                 _ => break,
             };
         }
         let bare = lex.as_ref().is_none_or(|l| l.frame.is_none() && l.regs.borrow().is_empty());
-        let id = (bare || closed(&p)).then_some(at);
-        Fun::of_body(id, passes, Body::Term(p, None), lex, Feed::Whole)
+        // A junction's step is made for one run of the junction: its address is no lasting key.
+        let id = (!matches!(p, Pipe::Step(_)) && (bare || closed(&p))).then_some(at);
+        Fun::of_body(id, passes, Body::Term(p, None), lex, None)
     }
 
     /// The function argument `i` of the call `call`.
@@ -178,8 +179,8 @@ impl<'a> Fun<'a> {
         }
         let p = self.body.pipe();
         match &self.lex {
-            None if self.feed != Feed::Whole => {
-                fed(self.feed, Last::Own(x), |x| apply_arg(p, x.value(), env))
+            None if let Some(c) = self.cell.filter(|c| c.joint().is_some_and(|j| !j.plain)) => {
+                fed(env, c, Last::Own(x), |x| apply_arg(p, x.value(), env))
             }
             None => apply_arg(p, x, env),
             Some(l) => {

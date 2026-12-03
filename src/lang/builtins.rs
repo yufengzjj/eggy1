@@ -180,7 +180,7 @@ pub(crate) fn sample(s: &Sig) -> String {
             t if t.is_literal(super::types::Spelling::Integers) || matches!(t, Ty::Fn(_, b) if b.is_literal(super::types::Spelling::Integers)) => "1".into(),
             t if t.is_step() => "id".into(),
             t if t.is_literal(super::types::Spelling::Strings) => "\"m\"".into(),
-            t if super::junctions::unwrapped(t).is_some() => "(main x)".into(),
+            t if t.opt_of().is_some() => "(main x)".into(),
             Ty::Tuple(ts) => format!("({})", ts.iter().map(arg).collect::<Vec<_>>().join(", ")),
             _ => "x".into(),
         }
@@ -199,8 +199,7 @@ pub(crate) enum Impl {
     /// The Rust code, given the call (`Call`: its arguments, for its function parameters, and
     /// the values of the arguments of its value parameters) and the value of the declared last
     /// parameter's type (`Value::Nothing` without one), giving a value of the declared result
-    /// type; `apply` feeds it as the check decided (`ast::Feed`), on each element of a list
-    /// among others.
+    /// type; `apply` feeds it as the check decided (`ast::Joint`).
     Native(NativeFn),
     /// Like `Native`, for the method of a language trait (`eq`, `show`) that does not compare
     /// as `Value::same` or write as `shown` does, which a structural dictionary does instead.

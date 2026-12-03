@@ -28,7 +28,7 @@
 (import "mba")
 (def (n1 t:term) (size t) + (n2 0))
 (def (n2 k:num) (if (k > 0) (n1 (parse num_type "x")) id 0))
-(def (l1 t:term) t | (union id) | (if 0 (l2 t) id))
+(def (l1 t:term) t | (union id) | (if 0 (l2 t) (union id)))
 (def (l2 t:term) (l1 t))
 (print ((n1 (parse num_type "x + y")) + 1))
 (print ((l1 (parse num_type "x + y")) + 1))

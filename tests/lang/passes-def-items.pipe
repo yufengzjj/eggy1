@@ -94,7 +94,7 @@
 (def (f t) t | id)
 (def (mba.prepass_steps g) g | (if f id id))
 
-# expect error: def (mba.prepass_steps g): if takes c:a->num; f gives [term], not a num
+# expect error: def (mba.prepass_steps g): the body gives num->num, where its definition before gives [term]
 
 # ---
 (import "mba")
@@ -164,7 +164,7 @@
 
 # ---
 (import "mba")
-(def (f g) g | (t = id) | rewrite)
+(def (f g) g | (t = all_of) | rewrite)
 (def (mba.prepass_steps g) g | f)
 
 # expect warning: f: variable t is bound and never read

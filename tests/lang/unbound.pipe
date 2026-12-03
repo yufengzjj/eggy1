@@ -10,7 +10,7 @@
 (def (f g:[term]) g | (pipe.if 0 (r = id) id) | (mba.tag "x" 1 (r | id)))
 (parse "u8" "x") | f
 
-# expect error: def (f g): id gets [term] by @junction apply and @junction map alike: write the type it takes
+# expect error: def (f g): if gets [term] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # A binding in a branch of case counts in that branch only.

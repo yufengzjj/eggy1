@@ -273,7 +273,7 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
         Pipe::FnValue(q) => Pipe::FnValue(Arc::new(fill(q, params))),
         Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| Ok::<_, ()>(fill(q, params))).unwrap())),
         Pipe::Choice(c) => Pipe::Choice(Arc::new(super::ast::Choice { readings: c.readings.iter().map(|r| r.as_ref().map(|q| fill(q, params)).map_err(String::clone)).collect(), ..(**c).clone() })),
-        Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => p.clone(),
+        Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Step(_) => p.clone(),
     }
 }
 

@@ -10,7 +10,7 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 (parse num_type "a + b") | (print (plus (else 0 (size main)) (depth main)) (plus 1 (size main)) (sizes (else (parse num_type "0") main) (list.index 1 r)))
 (parse num_type "a + b") | (print (sizes (else (parse num_type "0") main) r) (r | (sizes (else (parse num_type "0") main))))
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: depth takes t:term; here it gets term?: (depth t:term) num
 
 # ---
 # The same inside def bodies, of a def run on its own and of an @inline one.

@@ -23,6 +23,9 @@ pub struct Alias {
     /// The item that defines it, and its place among the aliases of the process.
     pub item: String,
     pub seq: u64,
+    /// The full name of the function its `@default` names, which the hint for a value of it
+    /// where what it holds is needed writes: `(else D X)`.
+    pub default: Option<String>,
 }
 
 /// A tag of an alias: the type of the value it carries, unfolded (a `Rec` alias in place of
@@ -82,6 +85,55 @@ fn shift(t: &Ty, by: u32) -> Ty {
         Ty::RecVar(k) if *k >= d => Some(Ty::RecVar(k + by)),
         _ => None,
     })
+}
+
+/// The type `t` holds where it is a value of an alias with a `@default`, `X` of `X?`, and the
+/// full name of that function: the alias its hint names, else one of the same structure.
+pub fn defaulted(t: &Ty) -> Option<(Ty, String)> {
+    let Ty::Sum(s) = t else { return None };
+    let named = s.hint.0.as_ref().map(|h| h.0.clone());
+    super::names::with(|sp| {
+        let with_default = |a: &&Arc<Alias>| a.default.is_some() && a.params.len() == 1;
+        let hinted = named.and_then(|n| sp.aliases.get(&*n)).filter(with_default);
+        let mut all = hinted.into_iter().chain(sp.aliases.values().filter(with_default));
+        all.find_map(|a| {
+            let mut x = None;
+            match holds(&a.ty, t, &mut x) {
+                true => Some((x?, a.default.clone()?)),
+                false => None,
+            }
+        })
+    })
+}
+
+/// Whether `t` is the type `pat` of an alias of one parameter, `x` the type that parameter
+/// stands for.
+fn holds(pat: &Ty, t: &Ty, x: &mut Option<Ty>) -> bool {
+    match (pat, t) {
+        (Ty::Var(0), t) => match x {
+            Some(u) => u == t,
+            None => {
+                *x = Some(t.clone());
+                true
+            }
+        },
+        (Ty::Sum(a), Ty::Sum(b)) | (Ty::Rec(a), Ty::Rec(b)) => {
+            a.same_tags(b)
+                && a.tags.iter().zip(b.tags.iter()).all(|(p, q)| match (&p.1, &q.1) {
+                    (Some(p), Some(q)) => holds(p, q, x),
+                    _ => true,
+                })
+        }
+        (Ty::Tuple(ps), Ty::Tuple(qs)) | (Ty::Foreign(_, ps), Ty::Foreign(_, qs)) if ps.len() == qs.len() => {
+            let same = match (pat, t) {
+                (Ty::Foreign(e, _), Ty::Foreign(f, _)) => e == f,
+                _ => true,
+            };
+            same && ps.iter().zip(qs.iter()).all(|(p, q)| holds(p, q, x))
+        }
+        (Ty::Fn(a, b), Ty::Fn(c, d)) => holds(a, c, x) && holds(b, d, x),
+        (p, t) => p == t,
+    }
 }
 
 /// The items of the aliases the module `m` defines, in the order they were read.
@@ -224,7 +276,7 @@ fn inhabited(t: &Ty, depth: u32) -> bool {
 /// implementations its `@derive` attributes make.
 pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<super::traits::ImplDef>>, String> {
     let toks = super::lexer::lex(item)?;
-    let super::reader::TypeItem { name, params, body, derives, postfix: marked } = super::reader::type_item(&toks)?;
+    let super::reader::TypeItem { name, params, body, derives, postfix: marked, default } = super::reader::type_item(&toks)?;
     let own = super::names::own();
     if !super::names::is_part(&name) {
         return Err(format!("a type is defined in its own module: write (type {} ...)", super::names::split(&name).1));
@@ -240,6 +292,13 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
     if super::types::Elem::named(&name).is_some() {
         return Err(format!("type {name} is a foreign type"));
     }
+    if let Some(f) = default.as_ref().filter(|_| params.len() != 1) {
+        return Err(format!("{name}: @default {f} is on a type of one parameter, whose value the function gives with a default, as in (type @default {f} ({name} a) ...)"));
+    }
+    let default = default.map(|f| match f.contains('.') {
+        true => f,
+        false => super::names::full(&own, &f),
+    });
     if super::names::with(|s| s.aliases.contains_key(&super::names::full(&own, &name))) {
         return Err(format!("type {name} is defined twice in module {own}"));
     }
@@ -296,7 +355,7 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
     }
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let alias = Arc::new(Alias { name, module: own.clone(), params: letters.clone(), ty: ty.clone(), tags, item: item.trim().to_string(), seq });
+    let alias = Arc::new(Alias { name, module: own.clone(), params: letters.clone(), ty: ty.clone(), tags, item: item.trim().to_string(), seq, default });
     super::names::parsed_mut(|p| p.space.add_alias(&own, alias));
     let mut made = Vec::new();
     for (i, w) in derives.iter().enumerate() {
