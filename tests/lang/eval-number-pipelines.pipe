@@ -39,4 +39,4 @@ n = (t | (max_leaves = 3 | (wide region_lims main)))
 (print "B" n (t | (wide region_lims main)))
 t | k = ((u = (union id) | main | size | (else 0)) > 0) | (print k u max_leaves)
 
-# expect error: n = (t | (max_leaves = 3 | (wide region_lims main))): wide takes t:term; here it gets term?: (wide lim:region_lims t:term) num
+# expect error: n = (t | (max_leaves = 3 | (wide region_lims main))): main gives term?, where a term is needed: write (else D main)

@@ -36,7 +36,7 @@
 (def (named t:term) (show t))
 (parse num_type "x + 0") | (union id rewrite) | (filter (h < 3)) | (print (h main)) | main | (print h named) | h
 
-# expect error: h takes t:term; here it gets term?: (h t:term) num
+# expect error: main gives term?, where a term is needed: write (else D main)
 
 # ---
 (import "mba")
@@ -53,7 +53,7 @@
 (parse num_type "x + 0") | (union id rewrite) | (filter ((h 2) < 4)) | (print (h 2 main)) | main | (print (h 1)) | (h 3)
 
 # expect signature h: (none)
-# expect error: h takes t:term; here it gets term?: (h k:num t:term) num
+# expect error: main gives term?, where a term is needed: write (else D main)
 
 # ---
 (import "mba")
@@ -76,11 +76,11 @@
 (def (first_of t:term) (same t (main (parse num_type "x"))))
 (parse num_type "x") | (print (sz main) (first_of main))
 
-# expect error: sz takes t:term; here it gets term?: (sz t:term) num
+# expect error: main gives term?, where a term is needed: write (else D main)
 
 # ---
 (import "mba")
 (def (sz t:term) (size (main t)))
 (parse num_type "x") | (sz main)
 
-# expect error: def (sz t): size takes t:term; here it gets term?: (size t:term) num
+# expect error: def (sz t): (main t) gives term?, where a term is needed: write (else D (main t))

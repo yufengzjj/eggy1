@@ -96,6 +96,7 @@ impl Program {
         parsing(&mut passes.globals.clone(), || passes.check_uses(&uses)).map_err(Error::new)?;
         let overlaps = || super::overlap::check(&passes.defs);
         parsing(&mut passes.globals.clone(), overlaps).map_err(Error::new)?;
+        parsing(&mut passes.globals.clone(), || super::sums::check_defaults(&passes.defs)).map_err(Error::new)?;
         let unused = lets.defined.iter().filter(|(head, _)| !lets.used.iter().any(|n| head.split(' ').next().is_some_and(|h| h == n || h == split(n).1)));
         let mut notes: Vec<String> = unused
             .map(|(n, k)| match k {

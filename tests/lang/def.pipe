@@ -6,7 +6,7 @@ t = (parse num_type "x + 0")
 (assert (else 0 (under 5 (main t))) "x + 0 has at most 5 nodes")
 t | simplify | (show main)
 
-# expect error: under takes t2:term; here it gets term?: (under k:num t2:term) num
+# expect error: (main t) gives term?, where a term is needed: write (else D (main t))
 
 # ---
 # A def whose body gives no value is a function without a result, also one without a body; a call passes on what it is given.

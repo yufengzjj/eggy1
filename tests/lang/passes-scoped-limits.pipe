@@ -93,7 +93,7 @@ r2 = (t | (max_leaves = 3 | (filter (else 0 (wide region_lims main)))))
 r3 = (t | ((max_leaves = 3 | id) | (filter (else 0 (wide region_lims main)))))
 (print "the assignment ends with its sequence:" r3)
 
-# expect error: r1 = (t | (filter (else 0 (wide region_lims main)))): wide takes t:term; here it gets term?: (wide lim:region_lims t:term) num
+# expect error: r1 = (t | (filter (else 0 (wide region_lims main)))): main gives term?, where a term is needed: write (else D main)
 
 # ---
 # A memoized rewrite is reused only where the parts of the memo key it read are the same.

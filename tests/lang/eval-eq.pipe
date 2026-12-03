@@ -16,7 +16,7 @@ l = (x | (union id (parse num_type "y")))
 x = (parse num_type "x + y")
 (print ((size (main x)) == (size (main x))) ((size (main x)) == (x | (filter 0) | main | size)) ((x | (filter 0) | main) == (x | (filter 0) | main)))
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: (main x) gives term?, where a term is needed: write (else D (main x))
 
 # ---
 # distinct, same and first compare the elements by the impl of eq of their type.

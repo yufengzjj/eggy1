@@ -59,7 +59,7 @@ mba.keep = "a"
 q | (parse num_type) | (shown main) | (parse num_type) | (assert 1 q) | (tag q trace id) | main | show
 
 # expect signature shown: (none)
-# expect error: shown takes t:term; here it gets term?: (shown t:term) text
+# expect error: main gives term?, where a term is needed: write (else D main)
 
 # ---
 (import "mba")
@@ -89,7 +89,7 @@ f:term->text = show
 (def (ap h:term->text t:term) (h t))
 (parse num_type "x") | (print (f main) (ap show main) (ap f main)) | main | f
 
-# expect error: ap takes t:term; here it gets term?: (ap h:term->text t:term) text
+# expect error: main gives term?, where a term is needed: write (else D main)
 
 # ---
 (import "mba")

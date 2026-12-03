@@ -84,14 +84,14 @@ x = (parse num_type "x")
 x = (parse num_type "x + y")
 x | (if ((size main) < 3) id id)
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: main gives term?, where a term is needed: write (else D main)
 
 # ---
 (import "mba")
 x = (parse num_type "x + y")
 (print ((size (main x)) > (size (main x))))
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: (main x) gives term?, where a term is needed: write (else D (main x))
 
 # ---
 (import "mba")

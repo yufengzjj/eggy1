@@ -5,16 +5,16 @@
 (t | (print u (size (main t)) (size (list.index 0 u)) (size (list.index 1 u))))
 (t | main | (print (same (main t)) (same (main e)) (same (list.index 1 u)) (same (list.index 2 u)) (rewrite | main | (same (list.index 1 u)))))
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: (main t) gives term?, where a term is needed: write (else D (main t))
 
 # ---
 (import "mba")
 (parse num_type "x") | t = id | (print (size (list.index 1 t)))
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: (index 1 t) gives term?, where a term is needed: write (else D (index 1 t))
 
 # ---
 (import "mba")
 (parse num_type "x") | t = id | (print (size (list.index inf t)))
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: (index inf t) gives term?, where a term is needed: write (else D (index inf t))

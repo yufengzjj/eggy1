@@ -1,5 +1,5 @@
-# A parameter whose type is a type variable takes the value as it is: id, if and a def with
-# such a parameter given a list hand on the list, not each element.
+# A step whose parameter is a type variable its other arguments make a list takes the list by
+# @junction apply, not each element: distinct makes pass's x a list, any and filter make if's.
 (import "mba")
 mba.num_type = "u32"
 sub = (parse num_type "(x | y) - (x & y)")
@@ -11,19 +11,17 @@ l = (sub | (union id rewrite))
 # expect signature pass: (pass p:a->b x:a) b
 
 # ---
-# Where both sides' outer types are known, a list given to an element is mapped (the results
-# joined where they are lists), an element given to a list is made the list of it, and an X?
-# is given its value when there is one.
+# A list given to a step taking an element is mapped, the results joined where the step gives
+# a list; an element given to a step taking a list is made the list of it by @convert one.
 (import "mba")
 mba.num_type = "u32"
 sub = (parse num_type "(x | y) - (x & y)")
 l = (sub | (union id rewrite))
-(def (h t:term) t | (if (size > 3) rewrite (union id)))
 (def (k g:[term]) g | (filter (size < 9)))
 (def (low t:term) t | (lowbits lowbits_lims))
-(print (l | low) (l | h) (sub | k) (l | main | k) (l | main | low) (l | empty | main | low))
+(print (l | low) (l | reprint) (sub | k))
 
-# expect error: def (h t): rewrite takes g:[term]; here it gets a term: (rewrite g:[term]) [term]
+# expect stderr: [((x | y) - (x & y)), (x ^ y)] [((x | y) - (x & y)), (x ^ y)] [((x | y) - (x & y))]
 
 # ---
 # The type of a value fixed only by its uses does not depend on their order: g is a list in
@@ -31,74 +29,81 @@ l = (sub | (union id rewrite))
 (import "mba")
 mba.num_type = "u32"
 sub = (parse num_type "(x | y) - (x & y)")
-(def (o1 g) (else 0 (size (main g))) + (else 0 (size (main (rewrite g)))))
-(def (o2 g) (else 0 (size (main (rewrite g)))) + (else 0 (size (main g))))
+(def (o1 g) (on_main 0 size g) + (on_main 0 size (rewrite g)))
+(def (o2 g) (on_main 0 size (rewrite g)) + (on_main 0 size g))
 (print (sub | o1) (sub | o2))
 
-# expect signature o1: (none)
-# expect signature o2: (none)
-# expect error: def (o1 g): size takes t:term; here it gets term?: (size t:term) num
+# expect stderr: 10 10
+# expect signature o1: (o1 g:[term]) num
+# expect signature o2: (o2 g:[term]) num
 
 # ---
 # Uses that fit g as an element and as a list leave its type open: an error, which writing the
 # type removes.
 (import "mba")
-(def (a3 g) (size g) + (size (main (rewrite g))))
+(def (a3 g) (size g) + (on_main 0 size (rewrite g)))
 
 # expect error: def (a3 g): parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE
 
 # ---
 # The same uses in the other order: the same error.
 (import "mba")
-(def (a4 g) (size (main (rewrite g))) + (size g))
+(def (a4 g) (on_main 0 size (rewrite g)) + (size g))
 
-# expect error: def (a4 g): size takes t:term; here it gets a list: (size t:term) num
+# expect error: def (a4 g): parameter g goes where rewrite takes g:[term] and where size takes t:term; the types written do not tell which it is: write g:TYPE
 
 # ---
 # The type written decides: an element, which rewrite takes as the list of it.
 (import "mba")
 mba.num_type = "u32"
 sub = (parse num_type "(x | y) - (x & y)")
-(def (a3 g:term) (size g) + (else 0 (size (main (rewrite g)))))
-(def (a1 g:[term]) g | main | (filter ((rewrite | main | size | (else 0)) < size)))
+(def (a3 g:term) (size g) + (on_main 0 size (rewrite g)))
+(def (a1 g:[term]) g | (filter ((rewrite | (on_main 0 size)) < size)))
 (print (sub | a3) (sub | a1))
 
-# expect signature a3: (none)
-# expect signature a1: (none)
-# expect error: def (a3 g): size takes t:term; here it gets term?: (size t:term) num
+# expect stderr: 10 [((x | y) - (x & y))]
+# expect signature a3: (a3 g:term) num
+# expect signature a1: (a1 g:[term]) [term]
 
 # ---
-# The branches of an if give one type b, taken as it is: a list and an element are an error.
+# The branches of an if take its value as it is: rewrite takes no term.
 (import "mba")
-(parse num_type "x") | main | (if ((else 0 size) > 3) rewrite id)
+(parse num_type "x") | (if (size > 3) rewrite id)
 
-# expect error: if takes c:a->num; (else 0 size) > 3 gives term->num, not a num
+# expect error: rewrite takes g:[term]; here it gets a term: (rewrite g:[term]) [term]
 
 # ---
-# The condition of an if on an element that may be none gives num?, which a condition does not take.
+# An if on an X? gives its branches the X? as it is, which rewrite does not take.
 (import "mba")
 (parse num_type "x") | empty | main | (if (size > 3) rewrite (union id))
 
 # expect error: rewrite takes g:[term]; here it gets a?: (rewrite g:[term]) [term]
 
 # ---
-# The core's functions on a list of lists: their type variables take the list type. The list
+# The core's functions on a list of lists, given it as their written last parameter. The list
 # of lists comes from a map whose function gives a list as a type variable's value.
 (import "mba")
 mba.num_type = "u32"
 sub = (parse num_type "(x | y) - (x & y)")
 (def (ap p t:term) t | p)
 ll = (sub | (union id) | (ap (union id rewrite)))
-(print ll (ll | (union id id) | distinct) (ll | main | main) (ll | (filter (any (size > 4)))) (ll | (list.index 0) | (list.index 1)))
-(print (ll | (first id)) (ll | (filter (same (main ll)))) (ll | id | main | main | size))
-ll | (union id id) | (filter (all 1)) | distinct
+(print ll (distinct (list.concat ll ll)) (filter (any (size > 4)) ll) (list.index 0 ll))
 
-# expect signature ap: (none)
+# expect stderr: [[((x | y) - (x & y)), (x ^ y)]] [[((x | y) - (x & y)), (x ^ y)]] [[((x | y) - (x & y)), (x ^ y)]] [((x | y) - (x & y)), (x ^ y)]
+# expect signature ap: (ap p:term->a t:term) a
+
+# ---
+# A list of lists given to a step whose list parameter's element is a type variable: apply,
+# each and map fit alike, an error that asks for the type.
+(import "mba")
+(def (ap p t:term) t | p)
+ll = ((parse num_type "x") | (union id) | (ap (union id)))
+ll | (union id id)
+
 # expect error: union gets [[term]] by @junction apply and @junction each and @junction map alike: write the type it takes
 
 # ---
-# A list given to a list is taken as it is: [term] where [[term]] is taken is an error, not
-# the list of it.
+# A list given to a step taking a list of lists: @convert one makes it the list of it.
 (import "mba")
 (def (pairs l:[[term]]) l)
 (parse num_type "x") | (union id) | pairs
@@ -108,33 +113,104 @@ ll | (union id id) | (filter (all 1)) | distinct
 # ---
 # A list whose element type nothing else fixes takes the list a later step takes as it is.
 (import "mba")
-(def (big k g:[term]) (else 0 (size (main g))) > k)
-(def (c14 g) g | main | (filter (big 9)))
+(def (big k g:[term]) (on_main 0 size g) > k)
+(def (c14 g) g | (filter (big 9)))
 
-# expect signature c14: (none)
-# expect error: def (big k g): size takes t:term; here it gets term?: (size t:term) num
+# expect signature c14: (c14 g:[[term]]) [[term]]
+# expect warning: (def (c14) ...) is never used: it runs only where a later item calls it
 
 # ---
-# A call made on the list of the step's element (row 4) reads that element in its arguments,
-# a built-in as a def does.
+# Where @convert one makes the element the list a call takes, its other arguments read the
+# element, a built-in as a def does.
 (import "mba")
 (def (f n:num g:[term]) g | (filter (n == 3)))
 t = (parse num_type "x + y")
 (print (t | (list.index (size - 3))) (t | (best (size - 2) id)) (t | (f size)))
-t | main | (best (else 1 size) id)
 
-# expect error: the program writes its value (best (else 1 size) id): [term]->[term] has no show: function values have no impls
+# expect stderr: (x + y) [(x + y)] [(x + y)]
 
 # ---
-# A function variable written alone where a function is taken meets the value that function is
-# given at a junction as a function parameter does: made a list, mapped over a list, called
-# on the value of an X?.
-(def (on_term p:term->[num] t:term) t | p)
-(def (on_list p:[term]->[num] g:[term]) g | p)
-(def (on_opt p:term?->num? t:term?) t | p)
+# A function variable written alone where a function is taken is given as it is.
+(import "imports/flow.pipe")
+(def (on_term p:term->num t:term) t | p)
+s:term->num = size
+(parse "u8" "x + 1") | (on_term s)
+
+# expect value: 3
+
+# ---
+# Function types have no conversion.
 whole:[term]->[num] = size
-each:term->num = size
-t = (parse "u8" "x + 1")
-(print (t | (on_term whole)) (t | (union id (parse "u8" "y")) | (on_list each)) (t | (index 0) | (on_opt each)))
 
 # expect error: whole holds [term]->[num]; size is term->num
+
+# ---
+# A call without a result is a junction site for its own last parameter: map calls it on each
+# element, and the step passes on the value it was given.
+(import "imports/flow.pipe")
+(def (say n:num) (print "n" (n + 1)))
+(def (say_all n:num) (print n))
+l = (list.concat (list.one 1) (list.one 2))
+l | say | say_all | (assert 1) | (list.map (case (some v) (print "some" v) none (print "none")) (list.concat (list.one (list.index 0 l)) (list.one (list.index 5 l))))
+
+# expect stderr: n 2
+# expect stderr: n 3
+# expect stderr: 1
+# expect stderr: 2
+# expect stderr: some 1
+# expect stderr: none
+# expect value: [1, none]
+
+# ---
+# With no junction definitions a call without a result that lacks its last parameter is its
+# function value; the next step drops it.
+(def (say n:num) (print n))
+3 | say
+5
+
+# expect warning: 5 does not read the previous step's output, which is dropped
+# expect value: 5
+
+# ---
+(def (say n:num) (print n))
+3 | say
+
+# expect error: the program writes its value say: a function without a result has no show: function values have no impls
+
+# ---
+# An expression whose junction converts the value: its operands read the value converted.
+(import "imports/flow.pipe")
+(def (hd l:[num]) (else 0 (list.index 0 l)))
+3 | (hd + 1)
+
+# expect value: 4
+
+# ---
+(import "mba")
+mba.num_type = "u32"
+r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "u")))
+(print ((parse num_type "a + b") | ((on_main 0 size) - 2)))
+(parse num_type "a + b") | (list.index ((on_main 0 size) - 2) r)
+
+# expect stderr: 1
+# expect value: (Add (Var "y") (Var "z"))
+
+# ---
+# A function without a result written alone where a function is taken is its function value,
+# which no position takes.
+(import "imports/flow.pipe")
+(def (say n:num) (print n))
+(list.map say (list.one 4))
+
+# expect error: say has no result, and a function without a result is no value, where map takes f:a->b
+
+# ---
+# The arguments of a function value applied in a step read the value @convert one made, as
+# the check gives them.
+(import "imports/flow.pipe")
+(def (hd l:[num]) (else 0 (list.index 0 l)))
+(def (kk a:num b:[num]) a + (else 0 (list.index 0 b)))
+k:num->[num]->num = kk
+3 | (k hd)
+
+# expect value: 6

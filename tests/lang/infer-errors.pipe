@@ -55,7 +55,7 @@
 (import "mba")
 (def (f r) r | (tag r trace id))
 
-# expect error: def (f r): tag takes n:text; parameter r is [term]
+# expect error: def (f r): parameter r goes where tag takes g:[term] and where tag takes n:text; the types written do not tell which it is: write r:TYPE
 
 # ---
 (import "mba")

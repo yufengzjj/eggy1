@@ -16,7 +16,7 @@ x3 | main | time_limit = 0 | (assert 0 "past the limit too")
 (import "mba")
 (parse num_type "x") | main | (assert 1)
 
-# expect error: assert takes msg:text; here it gets term?: (assert c:num msg:text)
+# expect error: the program writes its value (assert 1): a function without a result has no show: function values have no impls
 
 # ---
 (import "mba")

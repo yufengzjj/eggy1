@@ -1598,7 +1598,7 @@ pub(crate) fn says_fn(p: &Pipe) -> String {
     match p {
         Pipe::Seq(ps) => ps.iter().rev().find(|q| !super::ast::passes_on(q)).map_or_else(String::new, says_fn),
         Pipe::Apply(a) if a.unfilled() => format!("{} gives {} here", a.name(), a.gives()),
-        Pipe::Apply(a) if a.holes.len() > usize::from(a.takes_previous) => format!("{} {}, so it gives {}", a.name(), a.got(), a.gives()),
+        Pipe::Apply(a) if a.holes.len() > usize::from(a.filled()) => format!("{} {}, so it gives {}", a.name(), a.got(), a.gives()),
         p => format!("{} gives {}", stage(p), gives_fn(p).map_or_else(String::new, |t| t.to_string())),
     }
 }

@@ -108,7 +108,9 @@ pub(crate) fn mismatch(given: &str, takes: &str) -> String {
 fn opt_needed(cx: &Infer, e: &str, g: &Ty) -> String {
     let g = cx.zonk(g);
     let x = super::sums::defaulted(&g).map_or_else(|| g.clone(), |(x, _)| x);
-    format!("{e} gives {g}, where a {x} is needed: {}", write_default(cx, &g, e))
+    let x = x.to_string();
+    let an = if matches!(x.as_str(), "a" | "e" | "i" | "o") { "an" } else { "a" };
+    format!("{e} gives {g}, where {an} {x} is needed: {}", write_default(cx, &g, e))
 }
 
 /// The hint that writes the `@default` of the type of `g` around `e`: `write (else D e)`.
@@ -348,6 +350,7 @@ fn expression<'a>(
     if matches!(cx.resolve(previous), Ty::Nothing) {
         return f(cx, previous);
     }
+    cell.set_reads_converted();
     let on = cx.start_expression();
     let t = f(cx, &on);
     let why = move |cx: &Infer, _, g: &Ty, p: &Ty| {
@@ -726,7 +729,7 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, pre
         if let Some(p) = b.sig.params.last().filter(|p| b.sig.gives_nothing() && p.rep == Rep::One && own.len() + 1 == b.sig.params.len()) {
             let want = inst.ty(&p.ty).into_owned();
             cx.site(Kind::NoResult, Some(&inst), || b.shown());
-            cx.junction(Rule::Last, previous, &want, &want, At::Nowhere, Allow::AsIs, None, move |cx, _, g, _| Some(format!("{} takes {p}; here it gets {}: {}", b.shown(), what(cx, g), b.sig)))?;
+            return cx.junction(Rule::Last, previous, &want, &Ty::Nothing, At::Feed(args.cell), Allow::Any, None, move |cx, _, g, _| Some(format!("{} takes {p}; here it gets {}: {}", b.shown(), what(cx, g), b.sig)));
         }
         return Ok(if b.sig.gives_nothing() { previous.clone() } else { result });
     };
@@ -744,6 +747,7 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, args: &'a Args, pre
         Some(match f {
             Fault::Feed => element(b, own),
             Fault::NoPrevious => no_output(cx, g, &format!("{} takes {}", b.shown(), b.sig.last.as_ref().unwrap())),
+            Fault::Default if let Some(a) = written.map(|k| &args[k]) => opt_needed(cx, &super::ast::stage(a), g),
             _ if let Some(a) = written.map(|k| &args[k]).filter(|a| matches!(a, Pipe::Apply(_))) => mismatch(&super::elab::says_fn(a), &format!("{} takes {}", b.shown(), b.sig.last.as_ref().unwrap())),
             Fault::NoRule | Fault::Default => takes_error(cx, &b.shown(), b.sig, g),
         })
@@ -779,10 +783,14 @@ fn case_call<'a>(cx: &mut Infer<'a>, b: &'static Builtin, c: &'a super::sums::Ca
     };
     let gives = match () {
         _ if matches!(cx.resolve(&given), Ty::Nothing) => cx.unfilled("case", &Ty::function(std::slice::from_ref(&sum), result.clone())),
+        _ if c.nothing && written.is_some() => {
+            cx.site(Kind::Written, Some(&inst), || "case".into());
+            cx.junction(Rule::Last, &given, &sum, &Ty::Nothing, At::Wrap(args.cell, n), Allow::Any, None, why)?;
+            previous.clone()
+        }
         _ if c.nothing => {
             cx.site(Kind::NoResult, Some(&inst), || "case".into());
-            cx.junction(Rule::Last, &given, &sum, &sum, At::Nowhere, Allow::AsIs, None, why)?;
-            previous.clone()
+            cx.junction(Rule::Last, &given, &sum, &Ty::Nothing, At::Feed(args.cell), Allow::Any, None, why)?
         }
         _ => {
             let kind = if written.is_some() { Kind::Written } else { Kind::Filled };
@@ -954,6 +962,9 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, previous: &Ty, callee: C
             let gives = gives?;
             if matches!(cx.resolve(&gives), Ty::Fn(..)) && super::elab::gives_fn(a).is_some() {
                 return Err(mismatch(&super::elab::says_fn(a), &whose(cx)));
+            }
+            if matches!(cx.resolve(&gives), Ty::Nothing) {
+                return Err(format!("{} has no result, and a function without a result is no value, where {}", super::ast::stage(a), whose(cx)));
             }
             cx.site(Kind::Result, None, || super::ast::stage(a));
             cx.junction(Rule::Arg, &gives, v, v, at, Allow::Any, None, move |cx, f, g, w| Some(match f {
@@ -1229,6 +1240,7 @@ fn def_call_on<'a>(cx: &mut Infer<'a>, c: &'a Call, inst: &Inst, result: &Ty, ar
             (Fault::Feed, true) => format!("{} takes one element and here it gets a list: write ({} ... X), X one element of it", d.name, d.name),
             (Fault::Feed, false) => format!("{} takes {} and gives {}; here it gets a list: write ({} X), X one element of it", d.name, sig.last.as_ref().unwrap(), sig.result, d.name),
             (Fault::NoPrevious, _) => no_output(cx, g, &format!("{} takes {}", d.shown(), sig.last.as_ref().unwrap())),
+            (Fault::Default, _) if let Some(a) = at_n => opt_needed(cx, &super::ast::stage(a), g),
             _ if let Some(a) = at_n.filter(|a| matches!(a, Pipe::Apply(_))) => mismatch(&super::elab::says_fn(a), &format!("{} takes {}", d.shown(), sig.last.as_ref().unwrap())),
             (Fault::NoRule | Fault::Default, _) => takes_error(cx, &d.shown(), &sig, g),
         })
@@ -1238,7 +1250,7 @@ fn def_call_on<'a>(cx: &mut Infer<'a>, c: &'a Call, inst: &Inst, result: &Ty, ar
         None if args.len() > n => call_args(cx, inst, Callee::Def(c), written, previous, args.cell, false)?,
         None => {}
     }
-    Ok((if d.sig.gives_nothing() { previous.clone() } else { gives }, want))
+    Ok((if d.sig.gives_nothing() && kind != Kind::NoResult { previous.clone() } else { gives }, want))
 }
 
 /// Checks the application `a` on `previous`: its arguments, and `previous` where it fills the
@@ -1291,6 +1303,7 @@ fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, previous: &Ty) -> Result<Ty, Stri
             _ => cx.site(Kind::Filled, inst.as_ref(), || a.name()),
         }
         cx.lacking(gives.clone());
+        a.feed.set_reads_converted();
         let allow = if whole { Allow::AsIs } else { Allow::Any };
         let (at, r) = (At::Feed(a.feed), &result);
         let t = cx.junction(Rule::Last, previous, &want, r, at, allow, None, move |cx, _, g, _| {

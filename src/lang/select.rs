@@ -145,7 +145,7 @@ impl M {
 }
 
 /// Whether the pattern `a` is an instance of `b`.
-fn instance_of(a: &Ty, b: &Ty) -> bool {
+pub(crate) fn instance_of(a: &Ty, b: &Ty) -> bool {
     let mut m = M::default();
     let a = m.renamed(a, &|_| true, &mut Vec::new());
     let b = m.renamed(b, &|_| false, &mut Vec::new());

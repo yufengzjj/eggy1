@@ -34,7 +34,7 @@
 (import "mba")
 (def (mba.polish_steps g) g | (if (else 0 (mixed main)) reprint id))
 
-# expect error: def (mba.polish_steps g): mixed takes t:term; here it gets term?: (mixed t:term) num
+# expect error: def (mba.polish_steps g): main gives term?, where a term is needed: write (else D main)
 
 # ---
 (import "mba")

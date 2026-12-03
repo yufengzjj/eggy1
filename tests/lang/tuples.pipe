@@ -14,7 +14,7 @@ n = 1
 (print (size (index n g)) (size (index 0 g)))
 b
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: (index n g) gives term?, where a term is needed: write (else D (index n g))
 
 # ---
 # A tuple has no form that reads a position by its number.
@@ -162,7 +162,7 @@ fs = (f, 1)
 # expect signature twin: (none)
 # expect signature sw2: (none)
 # expect signature lit: (none)
-# expect error: def (wrap r): size takes t:term; here it gets a?: (size t:term) num
+# expect error: def (wrap r): (index 0 r) gives a?, where an a is needed: write (else D (index 0 r))
 
 # ---
 # A parameter written alone in a position and nowhere else has a type variable for its type.
@@ -251,7 +251,7 @@ t = (parse "i64" "x + y")
 t | (size, (depth, show))
 
 # expect signature q: (none)
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: (index 0) gives term?, where a term is needed: write (else D (index 0))
 
 # ---
 # Where a function type is taken, a function written alone is the function value.

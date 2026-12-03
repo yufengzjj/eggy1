@@ -175,14 +175,14 @@
 (import "mba")
 (def (mba.prepass_steps g) g | (if (else 0 (mixed main)) (t = id) (t = id)) | t)
 
-# expect error: def (mba.prepass_steps g): mixed takes t:term; here it gets term?: (mixed t:term) num
+# expect error: def (mba.prepass_steps g): main gives term?, where a term is needed: write (else D main)
 
 # ---
 # A function argument may not run, so bindings in both branches of `if` do not make the next one dead.
 (import "mba")
 (def (mba.prepass_steps g) g | (if (else 0 (mixed main)) (t = rewrite) (t = id)) | t = id | t)
 
-# expect error: def (mba.prepass_steps g): mixed takes t:term; here it gets term?: (mixed t:term) num
+# expect error: def (mba.prepass_steps g): main gives term?, where a term is needed: write (else D main)
 
 # ---
 # A value argument runs once, so a binding in it is compared with the one after.

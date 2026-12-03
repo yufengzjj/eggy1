@@ -550,7 +550,8 @@ impl<'a> Infer<'a> {
             }
             Kind::Filled => self.choose_junction(s, forced),
             Kind::NoResult => {
-                let s = Site { r: self.fresh(), ..s.clone() };
+                let lacking = s.lacking.clone().or_else(|| Some(Ty::func(s.p.clone(), Ty::Nothing)));
+                let s = Site { r: self.fresh(), lacking, ..s.clone() };
                 self.choose_junction(&s, forced)
             }
         }
@@ -736,7 +737,7 @@ impl<'a> Infer<'a> {
             Outcome::Fail => fail(self),
             Outcome::Error(e) => Err(e),
             Outcome::NoFlow(t) => match j.at {
-                At::Feed(c) if j.kind == Kind::Filled => {
+                At::Feed(c) if matches!(j.kind, Kind::Filled | Kind::NoResult) => {
                     c.set_unfilled();
                     Ok(Some(t))
                 }
@@ -744,7 +745,7 @@ impl<'a> Infer<'a> {
             },
             Outcome::Fed(t, fills, joint) => {
                 self.fed(joint, j.at, j.allow, &j.g, &j.p, j.reads.as_ref(), &fills, &*j.why)?;
-                Ok(Some(t))
+                Ok(Some(if j.kind == Kind::NoResult { j.g.clone() } else { t }))
             }
         }
     }
@@ -1185,8 +1186,10 @@ impl<'a> Infer<'a> {
                 }
             }
             assumed.retain(|(a, _)| matches!(a, Ty::Var(_)));
+            let at = self.snapshot();
             for (a, b) in &assumed {
                 if !self.attempt(|cx| cx.unify(a, b)) {
+                    self.rollback(at);
                     return Err(self.conflict(a, &js, &assumed).unwrap_or_else(|| self.open_type(a, &js, &assumed)));
                 }
             }

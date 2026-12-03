@@ -168,8 +168,14 @@ impl Apply {
     /// The type of what the step gives: the function of the parameters left, or the result
     /// where the previous step's output fills them all.
     pub fn gives(&self) -> Ty {
-        let left = if self.takes_previous { 0 } else { self.holes.len() };
+        let left = if self.filled() { 0 } else { self.holes.len() };
         Ty::function(&self.holes[..left].iter().map(|p| p.ty.clone()).collect::<Vec<_>>(), self.result.clone())
+    }
+
+    /// Whether the previous step's output fills the parameters left, by a junction the check
+    /// found.
+    pub fn filled(&self) -> bool {
+        self.takes_previous && !self.feed.unfilled()
     }
 
     /// Whether it is a call with no argument written and no previous step's output to fill its
@@ -208,7 +214,7 @@ impl Apply {
             Head::Call { arity, .. } => *arity,
             Head::Value(_, args) => args.len() + self.holes.len(),
         };
-        let got = if self.takes_previous { all } else { all - self.holes.len() };
+        let got = if self.filled() { all } else { all - self.holes.len() };
         format!("got {got} of its {all} argument{}", if all == 1 { "" } else { "s" })
     }
 }
@@ -259,6 +265,7 @@ pub struct CellData {
     dicts: std::sync::atomic::AtomicPtr<CallDicts>,
     fast: std::sync::atomic::AtomicU8,
     unfilled: std::sync::atomic::AtomicBool,
+    reads_converted: std::sync::atomic::AtomicBool,
     joint: std::sync::atomic::AtomicPtr<Joint>,
     wraps: std::sync::atomic::AtomicPtr<Wraps>,
 }
@@ -305,6 +312,7 @@ impl Cell {
                     dicts: AtomicPtr::new(std::ptr::null_mut()),
                     fast: AtomicU8::new(0),
                     unfilled: AtomicBool::new(false),
+                    reads_converted: AtomicBool::new(false),
                     joint: AtomicPtr::new(std::ptr::null_mut()),
                     wraps: AtomicPtr::new(std::ptr::null_mut()),
                 };
@@ -339,6 +347,18 @@ impl Cell {
     pub fn set_unfilled(self) {
         self.0.joint.store(std::ptr::null_mut(), std::sync::atomic::Ordering::Release);
         self.0.unfilled.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether the arguments of the node read the value it is filled with after its `@convert`
+    /// (an expression read as a step, an application of a function value), not before as
+    /// those of a call do.
+    #[inline]
+    pub fn reads_converted(self) -> bool {
+        self.0.reads_converted.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn set_reads_converted(self) {
+        self.0.reads_converted.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Takes the conversions of the arguments, the dictionaries and the way of running a method
@@ -797,13 +817,20 @@ pub(crate) fn is_given(p: &Pipe) -> bool {
 }
 
 /// Whether the step `p` gives no value of its own, passing on the one it is given: an
-/// assignment, or a call of a function without a result (`print`, `assert`, such a `def`).
+/// assignment, or a call of a function without a result (`print`, `assert`, such a `def`) that
+/// the value fills, not its function value where no junction fits.
 pub(crate) fn passes_on(p: &Pipe) -> bool {
     match p {
         Pipe::Bind(..) | Pipe::Unpack(..) => true,
-        Pipe::App(Fun::Builtin(b), _) => b.sig.gives_nothing(),
-        Pipe::App(Fun::Def(c), _) => c.def.sig.gives_nothing(),
+        Pipe::App(f, args) => gives_nothing(f) && !args.cell.unfilled(),
         _ => false,
+    }
+}
+
+fn gives_nothing(f: &Fun) -> bool {
+    match f {
+        Fun::Builtin(b) => b.sig.gives_nothing(),
+        Fun::Def(c) => c.def.sig.gives_nothing(),
     }
 }
 
@@ -811,8 +838,8 @@ pub(crate) fn passes_on(p: &Pipe) -> bool {
 /// call of it, or steps that are all such), for errors; `None` where it gives one.
 pub(crate) fn no_value_of(p: &Pipe) -> Option<String> {
     match p {
-        Pipe::App(Fun::Builtin(b), _) if b.sig.gives_nothing() => Some(b.shown()),
-        Pipe::App(Fun::Def(c), _) if c.def.sig.gives_nothing() => Some(c.def.shown()),
+        Pipe::App(Fun::Builtin(b), args) if b.sig.gives_nothing() && !args.cell.unfilled() => Some(b.shown()),
+        Pipe::App(Fun::Def(c), args) if c.def.sig.gives_nothing() && !args.cell.unfilled() => Some(c.def.shown()),
         Pipe::Seq(ps) if !ps.is_empty() && ps.iter().all(passes_on) => ps.iter().rev().find_map(no_value_of),
         _ => None,
     }

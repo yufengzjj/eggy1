@@ -70,7 +70,7 @@ r = ((parse num_type "x") | (union id))
 (print (sq 3) (mk 2) c d)
 (parse "i64" "a + b") | (print (sz (index 0))) | (index 0) | sz
 
-# expect error: in @inline (f (index 0)): size takes t:term; here it gets term?: (size t:term) num
+# expect error: in @inline (f (index 0)): t gives term?, where a term is needed: write (else D t)
 
 # ---
 # == and != compare values of any one type that holds no function.
@@ -91,14 +91,14 @@ x = (parse "i64" "a")
 (print "num?:" (n == n) (n == m) (m == m) (n != m) ((else 0 m) != 1) ((else 0 n) != 2))
 (print "parameter:" (is2 n) (is2 2))
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: (index 0) gives term?, where a term is needed: write (else D (index 0))
 
 # ---
 # Other operators on an X? are a check error.
 (import "imports/flow.pipe")
 (parse "i64" "x") | (filter 0) | n = (size (index 0)) | (n < 1)
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: (index 0) gives term?, where a term is needed: write (else D (index 0))
 
 # ---
 x = (parse "i64" "a")

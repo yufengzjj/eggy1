@@ -291,3 +291,29 @@ type = 3
 (list.index 0 (list.one 5)) | (case (some v) v none 0)
 
 # expect error: the program writes its value (case (some v) v none 0): num?->num has no show: function values have no impls
+
+# ---
+# @default names a function of a default and a value of the alias.
+(type @default nope (maybe a) <nothing | just: a>)
+
+# expect error: maybe: @default nope names no function; @default names a function (nope D X) of a default and a value of maybe, giving what X holds, else D
+
+# ---
+(def (pick d:num x:num) d)
+(type @default pick (maybe a) <nothing | just: a>)
+
+# expect error: maybe: @default pick is (pick d:num x:num) num; @default names a function (pick D X) of a default and a value of maybe, giving what X holds, else D
+
+# ---
+(def @inline (pick d) d)
+(type @default pick (maybe a) <nothing | just: a>)
+
+# expect error: maybe: @default pick is (def @inline (pick d)); @default names a function (pick D X) of a default and a value of maybe, giving what X holds, else D
+
+# ---
+(type @default pick (maybe a) <nothing | just: a>)
+(def (pick d x) (case (just v) v nothing d x))
+(def (f n:num) n)
+(f (just 3))
+
+# expect error: (just 3) gives (maybe num), where a num is needed: write (pick D (just 3))

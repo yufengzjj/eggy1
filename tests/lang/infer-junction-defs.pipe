@@ -1,5 +1,5 @@
 # The signature of a @junction or @convert def is inferred from its body and generalized, as a
-# def's: the definitions of docs/core-design-16-examples.md. They are not used yet.
+# def's: the definitions of docs/core-design-16-examples.md.
 (def @junction (apply step x) (step x))
 1
 
@@ -73,7 +73,7 @@
 # expect value: 1
 
 # ---
-# Called by its name, a @junction def is an @inline call.
+# A @junction def has no name a program calls.
 (def @junction (apply step x) (step x))
 (def (inc n:num) n + 1)
 (apply inc 4)
@@ -81,8 +81,8 @@
 # expect error: unknown name apply
 
 # ---
-# The junctions of the core tests: their definitions do not overlap, and called by name each
-# is an @inline call.
+# The junctions of the core tests do not overlap, and none has a name a program calls, in its
+# module either.
 (import "imports/flow.pipe")
 (def (inc n:num) n + 1)
 (def (twice n:num) (list.concat (list.one n) (list.one n)))

@@ -106,6 +106,38 @@ pub fn defaulted(t: &Ty) -> Option<(Ty, String)> {
     })
 }
 
+/// An error where the `@default` of an alias names no function of a default and a value of
+/// the alias giving what it holds, `(F d:a x:(T a)) a`; an `@inline` one by its two parameters.
+pub(crate) fn check_defaults(defs: &[Arc<super::defs::Def>]) -> Result<(), String> {
+    let mut aliases: Vec<Arc<Alias>> = super::names::with(|s| s.aliases.values().filter(|a| a.default.is_some()).cloned().collect());
+    aliases.sort_by_key(|a| a.seq);
+    for a in aliases {
+        let f = a.default.as_deref().expect("an alias with a @default");
+        let (m, n) = super::names::split(f);
+        let shown = super::names::shown(m, n);
+        let want = Ty::function(&[Ty::Var(0), a.ty.clone()], Ty::Var(0));
+        let fits = |s: &super::types::Sig| {
+            let ps: Vec<Ty> = s.params.iter().chain(&s.last).map(|p| p.ty.clone()).collect();
+            ps.len() == 2 && super::select::instance_of(&want, &Ty::function(&ps, s.result.clone()))
+        };
+        let found = match defs.iter().rfind(|d| d.is(f) && d.role.is_none()) {
+            Some(d) if d.inline => {
+                let names: Vec<&str> = d.params.iter().map(|p| p.name.as_str()).chain(d.last.as_deref()).collect();
+                Some((names.len() == 2, format!("(def @inline ({shown} {}))", names.join(" "))))
+            }
+            Some(d) => Some((fits(&d.sig), d.sig.to_string())),
+            None => super::builtins::builtin(f).map(|b| (fits(b.sig), b.sig.to_string())),
+        };
+        let wanted = format!("@default names a function ({shown} D X) of a default and a value of {}, giving what X holds, else D", a.name);
+        match found {
+            Some((true, _)) => {}
+            Some((false, is)) => return Err(format!("{}: @default {shown} is {is}; {wanted}", a.name)),
+            None => return Err(format!("{}: @default {shown} names no function; {wanted}", a.name)),
+        }
+    }
+    Ok(())
+}
+
 /// Whether `t` is the type `pat` of an alias of one parameter, `x` the type that parameter
 /// stands for.
 fn holds(pat: &Ty, t: &Ty, x: &mut Option<Ty>) -> bool {
@@ -401,7 +433,7 @@ impl Cases {
     pub(crate) fn run(&self, args: &Args, last: Last, env: &Env) -> Steps {
         let n = self.branches.len();
         let x = match args.get(n).filter(|_| self.nothing) {
-            Some(a) => env.list_of(a, last.get()),
+            Some(a) => env.conv(args.cell.wrap(n), env.list_of(a, last.get()))?,
             None => last.value(),
         };
         let Value::Sum(t, carried) = &x else {

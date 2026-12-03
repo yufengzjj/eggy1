@@ -13,7 +13,7 @@
 (def (f g) g | x = main | s = (x | show) | p = ((else 0 (size x)), s) | (print (size x) s p) | (parse num_type s))
 (parse num_type "x + y") | (union id (parse num_type "x")) | f
 
-# expect error: def (f g): size takes t:term; here it gets a?: (size t:term) num
+# expect error: def (f g): x gives a?, where an a is needed: write (else D x)
 
 # ---
 # A number variable reads in an expression and as a step alike.
@@ -30,7 +30,7 @@
 (def (f g:[term]) g | n = (size main) | n = rewrite)
 (parse num_type "x + y") | f
 
-# expect error: def (f g): size takes t:term; here it gets term?: (size t:term) num
+# expect error: def (f g): main gives term?, where a term is needed: write (else D main)
 
 # ---
 # A [num] variable is no number.

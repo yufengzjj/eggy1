@@ -10,7 +10,7 @@
 # expect signature big: (none)
 # expect signature f: (none)
 # expect signature h: (none)
-# expect error: def (big k g): size takes t:term; here it gets term?: (size t:term) num
+# expect error: def (big k g): (main g) gives term?, where a term is needed: write (else D (main g))
 
 # ---
 # After a statement that gives a value, the next one has a previous step's output.

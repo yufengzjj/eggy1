@@ -20,7 +20,7 @@
 (import "mba")
 (def (mba.prepass_steps g) g | (if ((else 0 (size (main (rewrite)))) < (else 0 (mixed (main ((lowbits lowbits_lims) | unshift))))) id id))
 
-# expect error: def (mba.prepass_steps g): size takes t:term; here it gets term?: (size t:term) num
+# expect error: def (mba.prepass_steps g): (main rewrite) gives term?, where a term is needed: write (else D (main rewrite))
 
 # ---
 (import "mba")

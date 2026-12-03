@@ -25,7 +25,7 @@
 (def (big k g:[term]) (else 0 (size (main g))) > k)
 (def (mba.prepass_steps g) g | big | rewrite)
 
-# expect error: def (big k g): size takes t:term; here it gets term?: (size t:term) num
+# expect error: def (big k g): (main g) gives term?, where a term is needed: write (else D (main g))
 
 # ---
 (import "mba")
@@ -39,7 +39,7 @@
 (def (big k g:[term]) (else 0 (size (main g))) > k)
 (def (mba.prepass_steps g) g | id | t = (big 3 ((lowbits lowbits_lims) | unshift)) | t = id)
 
-# expect error: def (big k g): size takes t:term; here it gets term?: (size t:term) num
+# expect error: def (big k g): (main g) gives term?, where a term is needed: write (else D (main g))
 
 # ---
 (import "mba")
@@ -106,7 +106,7 @@
 (def (big k g:[term]) (else 0 (size (main g))) > k)
 (def (mba.prepass_steps g) g | id | t = (big 3) | t = id)
 
-# expect error: def (big k g): size takes t:term; here it gets term?: (size t:term) num
+# expect error: def (big k g): (main g) gives term?, where a term is needed: write (else D (main g))
 
 # ---
 (import "mba")

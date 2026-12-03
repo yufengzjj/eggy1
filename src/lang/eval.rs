@@ -349,6 +349,9 @@ impl<'a> Env<'a> {
         let mut fill = |x: Last| match j.convert {
             None => f(x),
             Some(c) => {
+                if cell.reads_converted() {
+                    return f(Last::Own(self.convert(c, x.value())?));
+                }
                 let x = x.value();
                 let made = self.convert(c, x.clone())?;
                 reading(cell, x, || f(Last::Own(made)))
@@ -1091,9 +1094,7 @@ pub(crate) enum StepKind {
 
 pub(crate) fn step_kind(p: &Pipe) -> StepKind {
     match p {
-        Pipe::Bind(..) | Pipe::Unpack(..) => StepKind::Nothing,
-        Pipe::App(Fun::Builtin(b), _) if b.sig.gives_nothing() => StepKind::Nothing,
-        Pipe::App(Fun::Def(c), _) if c.def.sig.gives_nothing() => StepKind::Nothing,
+        _ if super::ast::passes_on(p) => StepKind::Nothing,
         Pipe::Seq(ps) if ps.iter().all(|q| step_kind(q) == StepKind::Nothing) => StepKind::Nothing,
         _ => StepKind::Value,
     }
@@ -1123,12 +1124,11 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
         Pipe::App(Fun::Builtin(b), args) if let Some(f) = fast(b, args) => Ok(Value::Word(env.operate(f, args, &v)?)),
         Pipe::App(Fun::Builtin(b), args) => builtin_step(b, args, v, env),
         Pipe::App(Fun::Def(c), args) if c.def.sig.gives_nothing() => {
-            let kept = v.clone();
             match written_at(&c.def, args) {
                 Some(k) => env.def_written(c, args, k, &v)?,
-                None => env.def_whole(c, args, v)?,
+                None => fed(env, args.cell, Last::Ref(&v), |x| env.def_whole(c, args, x.value()))?,
             };
-            Ok(kept)
+            Ok(v)
         }
         Pipe::App(Fun::Def(c), args) => {
             if let Some(k) = written_at(&c.def, args) {
@@ -1198,7 +1198,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
 /// it does, `v` passing on; else `b` fed its last parameter (`v`, or the one written in `args`).
 fn builtin_step(b: &Builtin, args: &Args, v: Value, env: &Env) -> Steps {
     if b.sig.gives_nothing() {
-        call(b, args, Last::Ref(&v), env)?;
+        fed(env, args.cell, Last::Ref(&v), |x| call(b, args, x, env))?;
         return Ok(v);
     }
     let written = super::flow::written_last_at(b, args);

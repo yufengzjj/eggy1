@@ -14,14 +14,14 @@ sub | main | (print "a term:" size (mixed main) !(else 0 (tiny main)))
 e = ((parse num_type "x") | (filter 0))
 e | (print (size main))
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: main gives term?, where a term is needed: write (else D main)
 
 # ---
 (import "mba")
 e = ((parse num_type "x") | (filter 0))
 (parse num_type "x") | main | (print (same (main e) main) (size (main e)))
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: (main e) gives term?, where a term is needed: write (else D (main e))
 
 # ---
 (import "mba")
@@ -68,7 +68,7 @@ e = ((parse num_type "x") | (filter 0))
 n = (e | (else (1 + 2) (size main)))
 (print n)
 
-# expect error: n = (e | (else (1 + 2) (size main))): size takes t:term; here it gets term?: (size t:term) num
+# expect error: n = (e | (else (1 + 2) (size main))): main gives term?, where a term is needed: write (else D main)
 
 # ---
 # An X? where an X is needed and no junction feeds it is a check error: an operand.
@@ -82,14 +82,14 @@ n = (e | (else (1 + 2) (size main)))
 (import "mba")
 (parse num_type "x") | (union id) | (if (size main) id id)
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: main gives term?, where a term is needed: write (else D main)
 
 # ---
 # A number parameter that is not the last one.
 (import "mba")
 (parse num_type "x") | (union id) | (repeat (size main) rewrite)
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: main gives term?, where a term is needed: write (else D main)
 
 # ---
 # A global variable that holds a number.
@@ -97,7 +97,7 @@ n = (e | (else (1 + 2) (size main)))
 mba.keep = 1
 (parse num_type "x") | (union id) | keep = (size main)
 
-# expect error: size takes t:term; here it gets term?: (size t:term) num
+# expect error: main gives term?, where a term is needed: write (else D main)
 
 # ---
 # A global variable defined by an X? holds an X?.
@@ -106,4 +106,4 @@ t = ((parse num_type "x") | (union id))
 n = (t | (size main))
 (print n (else 0 n))
 
-# expect error: n = (t | (size main)): size takes t:term; here it gets term?: (size t:term) num
+# expect error: n = (t | (size main)): main gives term?, where a term is needed: write (else D main)
