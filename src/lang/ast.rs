@@ -40,7 +40,8 @@ pub enum Pipe {
     /// has no previous output, or a function without a result with no previous output.
     FnValue(std::sync::Arc<Pipe>),
     /// A tuple `(a, b, ...)`: each position and its type, evaluated on the value the step is given.
-    Tuple(std::sync::Arc<[(Pipe, Ty)]>),
+    /// The positions, and the cell of the `@convert`s of the results of those of function type.
+    Tuple(std::sync::Arc<[(Pipe, Ty)]>, Cell),
     /// `(a, b, ...) = t`: each local variable bound to its position of the tuple `t`, the value
     /// it is given passing on.
     Unpack(std::sync::Arc<[Slot]>, std::sync::Arc<Pipe>),
@@ -265,7 +266,7 @@ pub struct CellData {
     dicts: std::sync::atomic::AtomicPtr<CallDicts>,
     fast: std::sync::atomic::AtomicU8,
     unfilled: std::sync::atomic::AtomicBool,
-    reads_converted: std::sync::atomic::AtomicBool,
+    reads_handed: std::sync::atomic::AtomicBool,
     joint: std::sync::atomic::AtomicPtr<Joint>,
     wraps: std::sync::atomic::AtomicPtr<Wraps>,
 }
@@ -312,7 +313,7 @@ impl Cell {
                     dicts: AtomicPtr::new(std::ptr::null_mut()),
                     fast: AtomicU8::new(0),
                     unfilled: AtomicBool::new(false),
-                    reads_converted: AtomicBool::new(false),
+                    reads_handed: AtomicBool::new(false),
                     joint: AtomicPtr::new(std::ptr::null_mut()),
                     wraps: AtomicPtr::new(std::ptr::null_mut()),
                 };
@@ -349,16 +350,15 @@ impl Cell {
         self.0.unfilled.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Whether the arguments of the node read the value it is filled with after its `@convert`
-    /// (an expression read as a step, an application of a function value), not before as
-    /// those of a call do.
+    /// Whether the arguments of the call read a value the run records apart from the one it
+    /// takes (`eval::reading`): the call of an application whose step is handed a value.
     #[inline]
-    pub fn reads_converted(self) -> bool {
-        self.0.reads_converted.load(std::sync::atomic::Ordering::Relaxed)
+    pub fn reads_handed(self) -> bool {
+        self.0.reads_handed.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    pub fn set_reads_converted(self) {
-        self.0.reads_converted.store(true, std::sync::atomic::Ordering::Relaxed);
+    pub fn set_reads_handed(self) {
+        self.0.reads_handed.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Takes the conversions of the arguments, the dictionaries and the way of running a method
@@ -718,7 +718,7 @@ impl Pipe {
             }
             Pipe::Seq(ps) => ps.iter().for_each(f),
             Pipe::Bind(_, p, _) => f(p),
-            Pipe::Tuple(ps) => ps.iter().for_each(|(q, _)| f(q)),
+            Pipe::Tuple(ps, _) => ps.iter().for_each(|(q, _)| f(q)),
             Pipe::Unpack(_, q) => f(q),
             Pipe::Apply(a) => match &a.head {
                 Head::Call { call, .. } => call.each(f),
@@ -794,7 +794,7 @@ pub fn starts_with_value(p: &Pipe) -> bool {
 /// whose type the check gives.
 pub fn value_ty(p: &Pipe) -> Option<Ty> {
     match p {
-        Pipe::Tuple(ps) => Some(Ty::Tuple(ps.iter().map(|(_, t)| t.clone()).collect())),
+        Pipe::Tuple(ps, _) => Some(Ty::Tuple(ps.iter().map(|(_, t)| t.clone()).collect())),
         Pipe::App(Fun::Def(c), _) => c.def.gives().cloned(),
         Pipe::App(Fun::Builtin(b), _) => b.sig.result.positions().map(|_| b.sig.result.clone()),
         Pipe::Seq(ps) => ps.iter().rev().find(|q| !passes_on(q)).and_then(value_ty),
@@ -1001,7 +1001,7 @@ pub fn show(p: &Pipe) -> String {
             Head::Value(h, args) if args.is_empty() => show(h),
             Head::Value(h, args) => form(&show(h), &args.iter().map(|(q, t)| show_value_arg(q, t)).collect::<Vec<_>>()),
         },
-        Pipe::Tuple(ps) => format!("({})", ps.iter().map(|(q, _)| if written_value(q) { show_expr(q, 1) } else { stage(q) }).collect::<Vec<_>>().join(", ")),
+        Pipe::Tuple(ps, _) => format!("({})", ps.iter().map(|(q, _)| if written_value(q) { show_expr(q, 1) } else { stage(q) }).collect::<Vec<_>>().join(", ")),
         Pipe::Unpack(slots, q) => {
             let names: Vec<String> = slots
                 .iter()

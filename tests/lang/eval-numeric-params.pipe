@@ -52,7 +52,7 @@ sub | c15 | r = id | (print "and they are its own: the caller's s is unchanged:"
 (def (c16 g) g | main | (f16 (else 0 size)))
 sub | c16 | r = id | (print "an argument of an @inline call reads the frame it is written in:" r)
 
-# expect error: def (c5 g): in @inline (else 0 size): case takes x:a?; here it gets a function: (case some:a->b none:b x:a?) b
+# expect error: def (c4 g): in @inline (else 0 size): case takes x:a?; here it gets a list: (case some:a->b none:b x:a?) b
 
 # ---
 (import "mba")

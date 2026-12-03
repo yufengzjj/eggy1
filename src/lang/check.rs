@@ -177,7 +177,7 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
         }
         Pipe::Seq(ps) => all(ps, read, bound, seen),
         Pipe::Unpack(_, q) | Pipe::FnValue(q) => globals_read(q, defs, read, bound, seen),
-        Pipe::Tuple(ps) => ps.iter().for_each(|(q, _)| globals_read(q, defs, read, bound, seen)),
+        Pipe::Tuple(ps, _) => ps.iter().for_each(|(q, _)| globals_read(q, defs, read, bound, seen)),
         Pipe::Apply(a) => match &a.head {
             super::ast::Head::Call { call, .. } => globals_read(call, defs, read, bound, seen),
             super::ast::Head::Value(f, args) => {
@@ -268,7 +268,7 @@ impl Uses {
                 self.bound_as(r, FUNCTION);
             }
             Pipe::Bind(_, v, _) => self.walk(v),
-            Pipe::Tuple(ps) => self.positions(ps),
+            Pipe::Tuple(ps, _) => self.positions(ps),
             Pipe::Unpack(slots, e) => {
                 self.walk(e);
                 for x in slots.iter() {
@@ -588,7 +588,7 @@ fn uses_previous(p: &Pipe) -> bool {
         Pipe::Name(n) => n == super::ast::GIVEN,
         Pipe::Lit(_) | Pipe::FnValue(_) => false,
         Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Value)) => false,
-        Pipe::Tuple(ps) => ps.iter().any(|(q, t)| !t.is_function() && uses_previous(q)),
+        Pipe::Tuple(ps, _) => ps.iter().any(|(q, t)| !t.is_function() && uses_previous(q)),
         Pipe::Unpack(_, t) => uses_previous(t),
         Pipe::Seq(ps) => {
             for q in ps {
@@ -642,7 +642,7 @@ fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*
         Pipe::Step(_) => false,
         Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Value) | Slot::Param(..)) => true,
         Pipe::Var(_) => false,
-        Pipe::Tuple(ps) => ps.iter().all(|(q, _)| pure_in(q, defs, seen, run)),
+        Pipe::Tuple(ps, _) => ps.iter().all(|(q, _)| pure_in(q, defs, seen, run)),
         Pipe::FnValue(q) => pure_in(q, defs, seen, run),
         Pipe::Seq(ps) => all(ps, seen),
         Pipe::App(Fun::Builtin(b), args) => b.sig.pure && all(args, seen),
@@ -686,7 +686,7 @@ fn reads_run(e: &Pipe, params: bool) -> bool {
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_)) => false,
         Pipe::Var(Slot::Param(..)) => !params,
         Pipe::Var(_) | Pipe::Name(_) | Pipe::Step(_) => true,
-        Pipe::Tuple(ps) => ps.iter().any(|(q, _)| reads_run(q, params)),
+        Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| reads_run(q, params)),
         Pipe::FnValue(q) | Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads_run(q, params),
         Pipe::Seq(ps) => any(ps),
         Pipe::App(Fun::Def(c), args) => any(args) || c.def.inline && reads_run(&c.own, true),

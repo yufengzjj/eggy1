@@ -831,7 +831,7 @@ mod tests {
             Pipe::Bind(s, rhs, _) => Shape::Assign(slot(s), Box::new(built(rhs))),
             Pipe::FnValue(q) => built(q),
             Pipe::Choice(c) => c.shown().map_or_else(|| leaf("?"), built),
-            Pipe::Tuple(ps) => Shape::Tuple(ps.iter().map(|(q, _)| built(q)).collect()),
+            Pipe::Tuple(ps, _) => Shape::Tuple(ps.iter().map(|(q, _)| built(q)).collect()),
             Pipe::Unpack(ss, q) => Shape::Assign(ss.iter().map(slot).collect::<Vec<_>>().join(","), Box::new(built(q))),
             Pipe::Apply(a) => match &a.head {
                 Applied::Call { written, .. } => built(written),

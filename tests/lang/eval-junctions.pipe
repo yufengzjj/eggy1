@@ -178,11 +178,17 @@ l | say | say_all | (assert 1) | (list.map (case (some v) (print "some" v) none 
 # expect error: the program writes its value say: a function without a result has no show: function values have no impls
 
 # ---
-# An expression whose junction converts the value: its operands read the value converted.
+# An expression is handed the value as a junction hands it, with no @convert; each call in it
+# that reads the value converts it where it takes another type, in a parenthesized expression
+# inside it too.
 (import "imports/flow.pipe")
 (def (hd l:[num]) (else 0 (list.index 0 l)))
-3 | (hd + 1)
+(def (double n:num) n * 2)
+l = (list.concat (list.one 5) (list.one 7))
+(print (3 | (hd + 1)) (3 | ((hd + 1) * 2)) (3 | (hd + double)) (l | (hd + 1)) (l | (double + 1)))
+3 | ((else 0) + 1)
 
+# expect stderr: 4 8 9 6 [11, 15]
 # expect value: 4
 
 # ---
@@ -205,8 +211,8 @@ r = ((parse num_type "x") | (union id (parse num_type "y + z") (parse num_type "
 # expect error: say has no result, and a function without a result is no value, where map takes f:a->b
 
 # ---
-# The arguments of a function value applied in a step read the value @convert one made, as
-# the check gives them.
+# The arguments of a function value applied in a step read the value the junction hands it,
+# before the @convert of the parameter it fills, converting it themselves.
 (import "imports/flow.pipe")
 (def (hd l:[num]) (else 0 (list.index 0 l)))
 (def (kk a:num b:[num]) a + (else 0 (list.index 0 b)))
@@ -214,3 +220,80 @@ k:num->[num]->num = kk
 3 | (k hd)
 
 # expect value: 6
+
+# ---
+# A call that lacks several parameters is handed one tuple of them, which its other arguments
+# read.
+(import "imports/flow.pipe")
+(def (g4 n:num a:num b:num) n * 100 + a * 10 + b)
+(def (fst t:(num, num)) (a, b) = t | a)
+(print ((3, 4) | (g4 1)) ((3, 4) | (g4 fst)))
+(def (inc n:num) n + 1)
+(3, 4) | (g4 inc)
+
+# expect error: inc got 0 of its 1 argument, so it gives num->num; g4 takes n:num
+
+# ---
+# A call no junction fills is its function value; applied later, its arguments read its last
+# parameter.
+(import "mba")
+(def (g3 n:num t:term) (size t) + n)
+(def (ap f:term->num) (f (parse num_type "a + b")))
+5 | (g3 size) | ap
+
+# expect value: 6
+
+# ---
+# A position of a tuple that holds a function takes a step whose result a @convert makes the
+# type the position gives.
+(import "mba")
+(def (use t:(term->[term], num)) (f:term->[term], n) = t | (parse num_type "x + 0") | f | (print n))
+(def (sz t:(term->num?, num)) (f:term->num?, n) = t | (parse num_type "x + 0") | f)
+(print (use ((drop_identities | id), 1)) (sz ((size + 1), 1)))
+
+# expect stderr: 1
+# expect stderr: [x] 4
+# expect warning: sz: variable n is bound and never read
+
+# ---
+# A function written alone in a position of a tuple is given as it is: no @convert of its
+# result.
+(import "mba")
+(def (sz t:(term->num?, num)) (f:term->num?, n) = t | (parse num_type "x + 0") | f | (else n))
+(sz (size, 1))
+
+# expect error: a position of the tuple takes term->num?; size gives num
+
+# ---
+# A step's result where a function is taken is converted.
+(import "mba")
+(def (ap f:term->num?) (parse num_type "x + y") | f | (else 0))
+(print (ap (size + 0)) (ap (size | id)))
+
+# expect stderr: 3 3
+
+# ---
+# A function written alone as an argument is given as it is: no @convert of its result.
+(import "mba")
+(def (ap f:term->num?) (parse num_type "x + y") | f | (else 0))
+(ap size)
+
+# expect error: ap takes f:term->num?; size gives num
+
+# ---
+# A constant written alone where a function is taken is a step: its value is converted.
+(import "imports/flow.pipe")
+(def (two) 2)
+(def (ap f:num->[num]) 5 | f)
+(ap two)
+
+# expect value: [2]
+
+# ---
+# A call of an expression that takes X? reads the value a step gives made its some.
+(import "mba")
+(print ((parse num_type "x + y") | size | (else 0) > 3))
+(parse num_type "x + y") | size | (else 0) > 1
+
+# expect stderr: 0
+# expect value: 1

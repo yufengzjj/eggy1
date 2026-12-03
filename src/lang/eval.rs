@@ -349,9 +349,6 @@ impl<'a> Env<'a> {
         let mut fill = |x: Last| match j.convert {
             None => f(x),
             Some(c) => {
-                if cell.reads_converted() {
-                    return f(Last::Own(self.convert(c, x.value())?));
-                }
                 let x = x.value();
                 let made = self.convert(c, x.clone())?;
                 reading(cell, x, || f(Last::Own(made)))
@@ -571,6 +568,12 @@ impl<'a> Env<'a> {
     /// The closure `c` given `args` for its first parameters left and `last` for its last:
     /// the function of the parameters still left, or what it gives.
     pub(crate) fn apply_fn(&self, c: &Closure, args: Vec<Value>, last: Option<Value>) -> Result<Value, Error> {
+        self.apply_fn_reading(c, args, last, None)
+    }
+
+    /// `apply_fn`, the arguments of a call it applies reading `read`, the value a step is
+    /// handed, else its last parameter's.
+    fn apply_fn_reading(&self, c: &Closure, args: Vec<Value>, last: Option<Value>, read: Option<Value>) -> Result<Value, Error> {
         let head = match &*c.body {
             Pipe::Apply(a) => match &a.head {
                 Head::Call { call, on_set, .. } => Some((a, call, on_set)),
@@ -604,7 +607,15 @@ impl<'a> Env<'a> {
             (true, Some(Some(v))) => v.clone(),
             _ => Value::Nothing,
         };
-        let r = deeper(|| a.name(), || self.within(lex, || self.result_of(call, set, &a.result)))?;
+        let read = match call {
+            Pipe::App(_, args) if args.cell.reads_handed() => read.or_else(|| lex.given.last().cloned().flatten()).map(|x| (args.cell, x)),
+            _ => None,
+        };
+        let run = || self.within(lex, || self.result_of(call, set, &a.result));
+        let r = deeper(|| a.name(), || match read {
+            Some((cell, x)) => reading(cell, x, run),
+            None => run(),
+        })?;
         self.conv(c.out, r)
     }
 
@@ -632,8 +643,9 @@ impl<'a> Env<'a> {
                 let c = partial_closure(a, &self.lex.borrow());
                 match a.takes_previous {
                     true => {
+                        let read = read_by_args(a.feed, &v).into_owned();
                         let (more, last) = spread(a, v);
-                        self.apply_fn(&c, more, Some(last))
+                        self.apply_fn_reading(&c, more, Some(last), Some(read))
                     }
                     false => Ok(Value::Fn(c)),
                 }
@@ -738,7 +750,7 @@ impl<'a> Env<'a> {
         failed().map_or(Ok(()), Err)?;
         let d = &c.def;
         let cell = args.cell;
-        let (own, lex) = read_here(self, &d.sig.params, &args[..k], args, v)?;
+        let (own, lex) = read_here(self, &d.sig.params, &args[..k], args, &read_by_args(cell, v))?;
         // An `@inline` body has its arguments in place, so it is made again with those read here.
         let remade = (d.inline && lex.is_some()).then(|| c.with_args(&own));
         let remade = remade.transpose().map_err(Error::new)?.map(std::sync::Arc::new);
@@ -887,9 +899,9 @@ impl<'a> Env<'a> {
             return self.unfilled_value(p);
         }
         Ok(match p {
-            Pipe::Tuple(ps) => {
+            Pipe::Tuple(ps, cell) => {
                 let mut err = None;
-                let vs: Rc<[Value]> = ps.iter().map(|(q, t)| self.position(q, t, set).unwrap_or_else(|e| {
+                let vs: Rc<[Value]> = ps.iter().enumerate().map(|(i, (q, t))| self.position(q, t, set, cell.wrap(i)).unwrap_or_else(|e| {
                     err.get_or_insert(e);
                     Value::Nothing
                 })).collect();
@@ -928,9 +940,9 @@ impl<'a> Env<'a> {
     }
 
     /// The position `q` of type `t` of a tuple, on `set`.
-    fn position(&self, q: &Pipe, t: &Ty, set: &Value) -> Result<Value, Error> {
+    fn position(&self, q: &Pipe, t: &Ty, set: &Value, out: Option<&'static RoleCall>) -> Result<Value, Error> {
         Ok(match t {
-            Ty::Fn(..) => Value::Fn(capture(&std::sync::Arc::new(q.clone()), &self.lex.borrow())),
+            Ty::Fn(..) => Value::Fn(Closure { out, ..capture(&std::sync::Arc::new(q.clone()), &self.lex.borrow()) }),
             _ => self.tuple_value(q, set)?,
         })
     }
@@ -1157,7 +1169,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
             Some(Ok(q)) => step(q, v, env),
             _ => Err(Error::new("internal error: a reading the check did not pick")),
         },
-        Pipe::Tuple(_) => env.tuple_value(p, &v),
+        Pipe::Tuple(..) => env.tuple_value(p, &v),
         Pipe::Unpack(slots, e) => {
             let vs = env.tuple(e, &v)?;
             let lex = env.lex.borrow();
@@ -1309,7 +1321,7 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
         }
         Pipe::Seq(ps) => all(ps),
         Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads(q, names, params),
-        Pipe::Tuple(ps) => ps.iter().for_each(|(q, _)| reads(q, names, params)),
+        Pipe::Tuple(ps, _) => ps.iter().for_each(|(q, _)| reads(q, names, params)),
         Pipe::Apply(a) => match &a.head {
             Head::Call { call, .. } => reads(call, names, params),
             Head::Value(f, args) => {
@@ -1613,7 +1625,7 @@ impl Kept {
 /// before the `@convert` that made `x` (`reading`), else `x`.
 #[inline]
 fn read_by_args(cell: super::ast::Cell, x: &Value) -> std::borrow::Cow<'_, Value> {
-    if cell.joint().is_none_or(|j| j.convert.is_none()) {
+    if cell.joint().is_none_or(|j| j.convert.is_none()) && !cell.reads_handed() {
         return std::borrow::Cow::Borrowed(x);
     }
     let read = READS.with(|r| {

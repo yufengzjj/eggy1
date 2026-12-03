@@ -131,10 +131,12 @@ pub(crate) struct Own {
 /// it was given passing on), a function written alone where a function is taken (`FnValue`, as
 /// it is), an argument, an operand or the value of a global variable (`Value`), what a step
 /// where a function is taken gives or a `def`'s body (`Result`); the last four and `Inline` by a
-/// `@convert` where the type is not the one taken.
+/// `@convert` where the type is not the one taken. An expression read as a step (`Expression`)
+/// is handed its value by a `@junction` alone: its calls that read it convert it each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
     Filled,
+    Expression,
     Written,
     Inline,
     NoResult,
@@ -271,6 +273,9 @@ struct Junction<'a> {
     inside: Vec<String>,
     /// The innermost of them, by `Infer::expansions`, 0 for none.
     from: usize,
+    /// For an expression, the sites of its calls that read its value, fed once the type it is
+    /// handed is decided.
+    readers: std::cell::RefCell<Vec<Junction<'a>>>,
 }
 
 /// A reading the check picks once a type it depends on is known (`ast::Choice`, or whether a
@@ -361,6 +366,8 @@ pub(crate) struct Infer<'a> {
     exprs: Vec<(u32, Vec<Junction<'a>>)>,
     /// The next step checked is a function written alone where a function is taken.
     bare: bool,
+    /// The calls that read the value of the expression whose junction is made next.
+    readers: Vec<Junction<'a>>,
 }
 
 impl<'a> Infer<'a> {
@@ -372,7 +379,7 @@ impl<'a> Infer<'a> {
             rebinds: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
             expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0,
             wanted: Vec::new(), infix: None, infix_args: None, next: None, exprs: Vec::new(),
-            bare: false,
+            bare: false, readers: Vec::new(),
         }
     }
 
@@ -548,7 +555,7 @@ impl<'a> Infer<'a> {
             Kind::Value | Kind::Written | Kind::Inline | Kind::Result => {
                 self.convert_only(s, forced)
             }
-            Kind::Filled => self.choose_junction(s, forced),
+            Kind::Filled | Kind::Expression => self.choose_junction(s, forced),
             Kind::NoResult => {
                 let lacking = s.lacking.clone().or_else(|| Some(Ty::func(s.p.clone(), Ty::Nothing)));
                 let s = Site { r: self.fresh(), lacking, ..s.clone() };
@@ -593,7 +600,8 @@ impl<'a> Infer<'a> {
     /// given yet waits for one; at the end of a check the definitions decide it, or it is an
     /// error (`docs/core-design.md` 16-J).
     fn choose_junction(&mut self, s: &Site<'a>, forced: bool) -> Outcome {
-        if self.own_unknown(&s.p, &s.generic) {
+        // An expression's parameter is the type the junction hands it.
+        if s.kind != Kind::Expression && self.own_unknown(&s.p, &s.generic) {
             if !forced {
                 return Outcome::Wait;
             }
@@ -606,7 +614,7 @@ impl<'a> Infer<'a> {
         let roles = super::select::roles();
         let (g, p, r) = (self.zonk(&s.g), self.zonk(&s.p), self.zonk(&s.r));
         let open = !forced && (g.has_vars() || p.has_vars());
-        match super::select::junction(&roles, &g, &p, &r) {
+        match super::select::junction(&roles, &g, &p, &r, s.kind != Kind::Expression) {
             Pick::One(c) => {
                 let at = self.snapshot();
                 match self.joined(&c, s) {
@@ -694,6 +702,7 @@ impl<'a> Infer<'a> {
             reads: reads.cloned(), on: Vec::new(), why: Box::new(why), what: next.what,
             generic: next.generic, lacking: next.lacking, inside: self.expanding.clone(),
             from: self.expanding_at.last().copied().unwrap_or(0),
+            readers: std::cell::RefCell::new(std::mem::take(&mut self.readers)),
         };
         if matches!(j.kind, Kind::Filled | Kind::Inline)
             && let Some((v, _)) = self.exprs.last()
@@ -719,6 +728,9 @@ impl<'a> Infer<'a> {
             kind: j.kind, g: j.g.clone(), p: j.p.clone(), r: j.r.clone(),
             generic: j.generic.clone(), what: j.what.clone(), lacking: j.lacking.clone(),
         };
+        if let Some(o) = self.expression_outcome(j, &s, forced) {
+            return o;
+        }
         self.decide(&s, forced)
     }
 
@@ -737,8 +749,13 @@ impl<'a> Infer<'a> {
             Outcome::Fail => fail(self),
             Outcome::Error(e) => Err(e),
             Outcome::NoFlow(t) => match j.at {
-                At::Feed(c) if matches!(j.kind, Kind::Filled | Kind::NoResult) => {
+                At::Feed(c) if matches!(j.kind, Kind::Filled | Kind::Expression | Kind::NoResult) => {
                     c.set_unfilled();
+                    // Its function value, applied later, gives its arguments its last parameter.
+                    if let (Some(r), Some(last)) = (&j.reads, t.params_of().0.last()) {
+                        let last = (*last).clone();
+                        self.unify(r, &last);
+                    }
                     Ok(Some(t))
                 }
                 _ => fail(self),
@@ -776,26 +793,61 @@ impl<'a> Infer<'a> {
             return Ok(t);
         }
         let shown = what();
-        self.takes_one(&p, &reads, &shown)?;
-        for j in &reads {
-            let s = Site {
-                kind: Kind::Value, g: p.clone(), p: j.p.clone(), r: j.r.clone(), generic: 0..0,
-                what: j.what.clone(), lacking: None,
-            };
-            let o = self.convert_only(&s, true);
-            self.taken(j, o).map_err(|e| within(&j.inside, &self.expanding, e))?;
-        }
-        self.site(Kind::Filled, None, move || shown.clone());
+        self.readers = reads;
+        self.site(Kind::Expression, None, move || shown.clone());
         self.junction(Rule::Last, previous, &p, &t, at, Allow::Any, None, why)
     }
 
-    /// Makes `p` the one type the calls `reads` of the expression `shown` take as it is or
-    /// through one `@convert` each.
-    fn takes_one(&mut self, p: &Ty, reads: &[Junction<'a>], shown: &str) -> Result<(), String> {
-        let at = self.snapshot();
-        if reads.iter().all(|j| self.unify(p, &j.p)) {
-            return Ok(());
+    /// The way the value of type `j.g` goes to the expression `j`: its parameter made the type a
+    /// junction hands it, then the calls in it that read that value fed it, each through a
+    /// `@convert` where it takes another; `None` for no expression.
+    fn expression_outcome(&mut self, j: &Junction<'a>, s: &Site<'a>, forced: bool) -> Option<Outcome> {
+        if j.readers.borrow().is_empty() {
+            return None;
         }
+        let ps: Vec<Ty> = j.readers.borrow().iter().map(|r| r.p.clone()).collect();
+        // It waits for the type of the value, and for one of the calls that read it where they
+        // take any type yet.
+        if !forced && (matches!(self.resolve(&j.g), Ty::Var(_)) || matches!(self.direct(&ps), Some(Ty::Var(_)))) {
+            return Some(Outcome::Wait);
+        }
+        let at = self.snapshot();
+        if let Err(e) = self.takes_one(&j.p, &j.readers.borrow(), &(j.what)(), &j.g, &j.r) {
+            return Some(Outcome::Error(e));
+        }
+        let o = self.decide(s, forced);
+        if matches!(o, Outcome::Wait) {
+            self.rollback(at);
+            return Some(o);
+        }
+        let reads = std::mem::take(&mut *j.readers.borrow_mut());
+        for (r, rp) in reads.iter().zip(ps) {
+            let s = Site {
+                kind: Kind::Value, g: j.p.clone(), p: rp, r: r.r.clone(), generic: 0..0,
+                what: r.what.clone(), lacking: None,
+            };
+            let o = self.convert_only(&s, true);
+            if let Err(e) = self.taken(r, o) {
+                return Some(Outcome::Error(within(&r.inside, &self.expanding, e)));
+            }
+        }
+        Some(o)
+    }
+
+    /// Whether `t` is the value the expression under check is given: an expression in it reads
+    /// that value as its own calls do.
+    pub(crate) fn in_expression(&self, t: &Ty) -> bool {
+        self.exprs.last().is_some_and(|(k, _)| matches!(self.resolve(t), Ty::Var(v) if v == *k))
+    }
+
+    /// Makes `p`, the value the expression `shown` (giving `t`) is handed from one of type
+    /// `previous`, the one type the calls `reads` of it take as it is or through one `@convert`
+    /// each: of those a `@junction` hands, one all of them take as it is, else the one each takes
+    /// as it is or by a `@convert` (16-X); where no junction hands any or the value is not known
+    /// yet, the one they all take as it is or the only one they take.
+    fn takes_one(&mut self, p: &Ty, reads: &[Junction<'a>], shown: &str, previous: &Ty, t: &Ty) -> Result<(), String> {
+        let at = self.snapshot();
+        let direct = reads.iter().all(|j| self.unify(p, &j.p)).then(|| self.zonk(p));
         self.rollback(at);
         let roles = super::select::roles();
         let mut tried: Vec<Ty> = reads.iter().map(|j| self.zonk(&j.p)).collect();
@@ -827,6 +879,32 @@ impl<'a> Infer<'a> {
         }
         let wants = reads.iter().map(|j| format!("{} takes {}", (j.what)(), self.zonk(&j.p)));
         let wants = wants.collect::<Vec<_>>().join(", ");
+        let all_go = |ts: &[Ty]| {
+            let ts = ts.iter().map(Ty::to_string).collect::<Vec<_>>().join(", ");
+            Err(format!("in {shown}: {wants}; {ts} all go to them: write the type"))
+        };
+        let g = self.zonk(previous);
+        if !matches!(g, Ty::Var(_)) {
+            let r = self.zonk(t);
+            let handed = |c: &Ty| !matches!(super::select::junction(&roles, &g, c, &r, false), Pick::Zero);
+            if let Some(d) = direct.as_ref().filter(|d| handed(d)) {
+                self.unify(p, d);
+                return Ok(());
+            }
+            let hits: Vec<Ty> = found.iter().filter(|c| Some(*c) != direct.as_ref() && handed(c)).cloned().collect();
+            match &hits[..] {
+                [c] => {
+                    self.unify(p, c);
+                    return Ok(());
+                }
+                [] => {}
+                ts => return all_go(ts),
+            }
+        }
+        if let Some(d) = &direct {
+            self.unify(p, d);
+            return Ok(());
+        }
         match &found[..] {
             [t] => {
                 self.unify(p, t);
@@ -836,10 +914,7 @@ impl<'a> Infer<'a> {
                 let e = "no one type goes to all of them as it is or by one @convert";
                 Err(format!("in {shown}: {wants}; {e}"))
             }
-            ts => {
-                let ts = ts.iter().map(Ty::to_string).collect::<Vec<_>>().join(", ");
-                Err(format!("in {shown}: {wants}; {ts} all go to them: write the type"))
-            }
+            ts => all_go(ts),
         }
     }
 
@@ -863,9 +938,10 @@ impl<'a> Infer<'a> {
         self.bare = true;
     }
 
-    /// Ends what `bare_next` said, where the step met no site.
-    pub(crate) fn bare_done(&mut self) {
-        self.bare = false;
+    /// Ends what `bare_next` said; whether a site took the function value, which a constant,
+    /// meeting none, does not give: its value is a step's result.
+    pub(crate) fn bare_done(&mut self) -> bool {
+        !std::mem::take(&mut self.bare)
     }
 
     /// A variable of the function value `t` of the call of `name` there is no previous step's
@@ -893,7 +969,7 @@ impl<'a> Infer<'a> {
             return Fault::NoPrevious;
         }
         let want = p.clone();
-        let arg = !matches!(kind, Kind::Filled | Kind::NoResult);
+        let arg = !matches!(kind, Kind::Filled | Kind::Expression | Kind::NoResult);
         match self.resolve(g) {
             ref g if arg && let Some((x, _)) = super::sums::defaulted(g) => {
                 let at = self.snapshot();
@@ -1161,15 +1237,19 @@ impl<'a> Infer<'a> {
             }
             // A step whose parameter's type is still unknown is decided last (16-J): the sites
             // whose value is of that type, its own steps, decide it first.
-            let open: Vec<bool> = self.waiting.iter().map(|w| matches!(self.resolve(&w.p), Ty::Var(_))).collect();
+            // An expression takes, until a junction hands it another, the type all the calls
+            // that read its value take as they are.
+            let readers: Vec<(Vec<Ty>, Ty)> = self.waiting.iter().map(|w| (w.readers.borrow().iter().map(|r| r.p.clone()).collect(), w.p.clone())).collect();
+            let takes: Vec<Ty> = readers.into_iter().map(|(rs, p)| self.direct(&rs).unwrap_or(p)).collect();
+            let open: Vec<bool> = takes.iter().map(|p| matches!(self.resolve(p), Ty::Var(_))).collect();
             let mut given: Vec<(usize, u32)> = Vec::new();
             for (i, w) in self.waiting.iter().enumerate() {
-                let p = (!open[i]).then_some(&w.p);
+                let p = (!open[i]).then_some(&takes[i]);
                 for t in [Some(&w.gives), w.reads.as_ref(), p].into_iter().flatten() {
                     self.each_var(t, &mut |k| given.push((i, k)));
                 }
             }
-            let needs = self.waiting.iter().map(|j| (self.resolve(&j.g), j.p.clone()));
+            let needs = self.waiting.iter().zip(takes).map(|(j, p)| (self.resolve(&j.g), p));
             let needs: Vec<(Ty, Ty)> = needs.collect();
             let root = |i: usize, a: &Ty| !matches!(a, Ty::Var(k) if given.iter().any(|&(j, m)| j != i && m == *k));
             let all = !needs.iter().enumerate().any(|(i, (a, _))| root(i, a));
@@ -1197,6 +1277,19 @@ impl<'a> Infer<'a> {
                 self.take(j, true)?;
             }
         }
+    }
+
+    /// The one type the calls that read an expression's value, taking `readers`, all take as it
+    /// is, where there is one.
+    fn direct(&mut self, readers: &[Ty]) -> Option<Ty> {
+        if readers.is_empty() {
+            return None;
+        }
+        let at = self.snapshot();
+        let p = self.fresh();
+        let t = readers.iter().all(|r| self.unify(&p, r)).then(|| self.zonk(&p));
+        self.rollback(at);
+        t
     }
 
     /// The variables `t` holds, its bound variables written out.

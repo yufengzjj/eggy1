@@ -74,7 +74,7 @@ impl<'a> Elab<'a> {
             ps.push(self.inside(|e| e.position(pl, at))?);
         }
         let ts: Vec<Ty> = ps.iter().map(|(_, t)| t.clone()).collect();
-        Ok((Pipe::Tuple(ps.into()), Ty::tuple(ts)?))
+        Ok((Pipe::Tuple(ps.into(), Default::default()), Ty::tuple(ts)?))
     }
 
     /// A position of a tuple, one item, and how the run reads it (`some_value` where the check
@@ -221,7 +221,7 @@ impl<'a> Elab<'a> {
             (Ty::Var(ELEM), w, Pipe::Var(Slot::Param(_, n, _))) => {
                 let _ = self.use_param(n, w.clone());
             }
-            (Ty::Tuple(hs), Ty::Tuple(ws), Pipe::Tuple(ps)) if hs.len() == ws.len() => ps.iter().zip(ws.iter()).for_each(|((q, h), w)| self.fill_holes(q, h, w)),
+            (Ty::Tuple(hs), Ty::Tuple(ws), Pipe::Tuple(ps, _)) if hs.len() == ws.len() => ps.iter().zip(ws.iter()).for_each(|((q, h), w)| self.fill_holes(q, h, w)),
             _ => {}
         }
     }
@@ -230,9 +230,9 @@ impl<'a> Elab<'a> {
     /// the tuple's positions does, or the call that gives it takes that output.
     pub(crate) fn tuple_reads(&self, p: &Pipe) -> bool {
         match p {
-            Pipe::Tuple(ps) => ps.iter().any(|(q, t)| match t {
+            Pipe::Tuple(ps, _) => ps.iter().any(|(q, t)| match t {
                 Ty::Var(ELEM) => match q {
-                    Pipe::Tuple(_) => self.tuple_reads(q),
+                    Pipe::Tuple(..) => self.tuple_reads(q),
                     Pipe::Var(Slot::Param(..)) => false,
                     q if super::ast::written_value(q) => self.previous_ty(q).is_some(),
                     q => !starts_with_value(q),
@@ -255,7 +255,7 @@ impl<'a> Elab<'a> {
 pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
     let all = |ps: &[Pipe]| ps.iter().map(|q| fill(q, params)).collect::<Vec<_>>();
     match p {
-        Pipe::Tuple(ps) => Pipe::Tuple(
+        Pipe::Tuple(ps, cell) => Pipe::Tuple(
             ps.iter()
                 .map(|(q, t)| match (t, q) {
                     (Ty::Var(ELEM), Pipe::Var(Slot::Param(i, n, _))) => match params[*i].ty.clone().unwrap_or_else(some_value) {
@@ -265,6 +265,7 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
                     (t, q) => (fill(q, params), t.clone()),
                 })
                 .collect(),
+            *cell,
         ),
         Pipe::Seq(ps) => Pipe::Seq(all(ps)),
         Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args), args.cell)),

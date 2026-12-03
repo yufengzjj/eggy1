@@ -957,7 +957,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         None => implicit,
     };
     let starts = starts_past_binds(&pipe, |r| match r {
-        Pipe::Tuple(_) => !p.tuple_reads(r),
+        Pipe::Tuple(..) => !p.tuple_reads(r),
         r => starts_with_value(r),
     });
     let last = match (inline, p.params.last()) {
@@ -1300,7 +1300,7 @@ impl<'s> Subst<'s> {
             Pipe::Var(Slot::Param(i, _, _)) => self.pipes.get(*i).copied().flatten().is_some(),
             Pipe::App(_, ps) => ps.iter().any(one),
             Pipe::Seq(ps) => ps.iter().any(one),
-            Pipe::Tuple(ps) => ps.iter().any(|(q, _)| one(q)),
+            Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| one(q)),
             Pipe::Unpack(slots, q) => {
                 let local = |x: &Slot| matches!(x, Slot::Local(n, _) if self.renamed(n).is_some());
                 slots.iter().any(local) || one(q)
@@ -1348,7 +1348,7 @@ impl<'s> Subst<'s> {
             Pipe::App(f @ Fun::Builtin(_), args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, self.cell(args.cell))),
             Pipe::App(Fun::Def(c), args) => self.call(c, args)?,
             Pipe::Seq(ps) => Pipe::Seq(all(ps)?),
-            Pipe::Tuple(ps) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into()),
+            Pipe::Tuple(ps, cell) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into(), *cell),
             Pipe::Unpack(slots, q) => {
                 let q = Arc::new(self.pipe(q)?);
                 Pipe::Unpack(slots.iter().map(|x| self.bound(x)).collect(), q)
@@ -1457,7 +1457,7 @@ impl Settled<'_> {
                 Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, args_cell(p)))
             }
             Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, args.cell)),
-            Pipe::Tuple(ps) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into()),
+            Pipe::Tuple(ps, cell) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into(), *cell),
             Pipe::Unpack(slots, q) => Pipe::Unpack(slots.clone(), Arc::new(self.pipe(q)?)),
             Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?), *c),
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
@@ -1471,9 +1471,9 @@ impl Settled<'_> {
     /// tuple written out, each position's by the type of that position.
     fn arg(&self, a: &Pipe, t: &Ty) -> Result<Pipe, String> {
         let pick = |c: &super::ast::Choice, t: Option<&Ty>| c.pick().unwrap_or_else(|| t.map_or(c.default(), super::elab::reading_of));
-        let ps = match a {
+        let (ps, cell) = match a {
             Pipe::Choice(c) if c.on == super::ast::On::Arg => return self.arg(c.reading(pick(c, Some(t)))?, t),
-            Pipe::Tuple(ps) => ps,
+            Pipe::Tuple(ps, cell) => (ps, *cell),
             a => return self.pipe(a),
         };
         let ts = t.positions();
@@ -1486,11 +1486,11 @@ impl Settled<'_> {
                     (k, Some(w)) => (self.pipe(c.reading(k)?)?, w.clone()),
                     (_, None) => return Err(format!("internal error: position {i} of {} is read as a function of no type", super::ast::show(a))),
                 },
-                (Pipe::Tuple(_), Some(w)) => (self.arg(q, w)?, held.clone()),
+                (Pipe::Tuple(..), Some(w)) => (self.arg(q, w)?, held.clone()),
                 _ => (self.pipe(q)?, held.clone()),
             });
         }
-        Ok(Pipe::Tuple(out.into()))
+        Ok(Pipe::Tuple(out.into(), cell))
     }
 }
 
@@ -1630,7 +1630,7 @@ pub(crate) fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> b
                 }
         }
         Pipe::Seq(ps) => any_of(ps.iter(), bodies, f),
-        Pipe::Tuple(ps) => any_of(ps.iter().map(|(q, _)| q), bodies, f),
+        Pipe::Tuple(ps, _) => any_of(ps.iter().map(|(q, _)| q), bodies, f),
         Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) | Pipe::FnValue(q) => any(q, bodies, f),
         Pipe::Apply(a) => match &a.head {
             super::ast::Head::Call { call, .. } => any(call, bodies, f),

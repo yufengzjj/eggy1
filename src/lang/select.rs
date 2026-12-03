@@ -208,10 +208,11 @@ pub(crate) fn convert(roles: &[Arc<Def>], from: &Ty, to: &Ty) -> Pick<Arc<Def>> 
 /// The junction of `roles` for a value of type `g` and a step taking `param` and giving
 /// `result`, types of the check: the variables of the step's parameter not in `g` are chosen
 /// by the match, the others held (`docs/core-design-16-inventory.md` Q1). A junction that
-/// fills the step with no `@convert` is taken before one that needs one.
-pub(crate) fn junction(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty) -> Pick<Chosen> {
+/// fills the step with no `@convert` is taken before one that needs one, which `converts`
+/// false leaves out.
+pub(crate) fn junction(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty, converts: bool) -> Pick<Chosen> {
     // The choice depends on the types up to the names of their variables, which repeat often.
-    type Seen = Vec<(Vec<Arc<Def>>, Ty, Pick<Chosen>)>;
+    type Seen = Vec<(Vec<Arc<Def>>, (Ty, bool), Pick<Chosen>)>;
     thread_local! {
         static SEEN: RefCell<Seen> = const { RefCell::new(Vec::new()) };
     }
@@ -225,6 +226,7 @@ pub(crate) fn junction(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty) -> P
     };
     let key = [g.map_vars(&mut named), param.map_vars(&mut named), result.map_vars(&mut named)];
     let key = Ty::Tuple(Arc::from(key));
+    let key = (key, converts);
     let same = |r: &[Arc<Def>]| {
         r.len() == roles.len() && r.iter().zip(roles).all(|(a, b)| Arc::ptr_eq(a, b))
     };
@@ -234,7 +236,7 @@ pub(crate) fn junction(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty) -> P
     if let Some(p) = hit {
         return p;
     }
-    let p = choose(roles, g, param, result);
+    let p = choose(roles, g, param, result, converts);
     SEEN.with(|s| {
         let mut s = s.borrow_mut();
         if s.len() >= 512 {
@@ -245,7 +247,7 @@ pub(crate) fn junction(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty) -> P
     p
 }
 
-fn choose(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty) -> Pick<Chosen> {
+fn choose(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty, converts: bool) -> Pick<Chosen> {
     let mut in_g = Vec::new();
     g.map_vars(&mut |k| {
         in_g.push(k);
@@ -258,7 +260,8 @@ fn choose(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty) -> Pick<Chosen> {
     let result = base.renamed(result, &|_| true, &mut map);
     let site = base.binds.len();
     let mut many = None;
-    for converts in [false, true] {
+    let layers: &[bool] = if converts { &[false, true] } else { &[false] };
+    for &converts in layers {
         let mut found = Vec::new();
         for d in roles {
             let Some((flow, step)) = of_role(d, Role::Junction) else { continue };
