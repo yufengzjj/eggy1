@@ -48,7 +48,7 @@ pub fn library() -> Library {
 
 ### 2.1 源、打开的模块、外部类型
 
-- `source(module, text, about)`：模块 `module` 的源文本 `text`（一般是 `include_str!`），按登记的顺序读；`about` 是几个字的说明，`--show-builtins` 写在节头（`# --- module term (the host's element type, which every program opens)`）。源里只读 `foreign`、`trait`、`type`、`junction`、`extern`、`impl` 项和定义（《[化简库的内置函数](builtins.md)》 第 2、2.1 节）。
+- `source(module, text, about)`：模块 `module` 的源文本 `text`（一般是 `include_str!`），按登记的顺序读；`about` 是几个字的说明，`--show-builtins` 写在节头（`# --- module term (the host's element type, which every program opens)`）。源里只读 `foreign`、`trait`、`type`、`extern`、`impl` 项和定义（也包括 `@junction`、`@convert` 的 `def`）（《[化简库的内置函数](builtins.md)》 第 2、2.1 节）。
 - `opens(module)`：每个程序都打开 `module`，它必须是本库的一个源（mba 打开 `term`）。别的源由程序 `(import "NAME")` 读入（`(import "mba")`）；每个程序都打开的不能导入。
 - `foreign::<T>(path)`：外部类型 `T::NAME` 的值由 Rust 类型 `T` 存，载体 `obj`；`path` 是 `T` 的 Rust 路径，明确写出（`"eggy1::cand::Cand"`，或 `rust_path!(Cand)`），不用 `std::any::type_name`（它的写法不保证稳定），留给以后把程序编译成 Rust 的后端。登记的源里同时要有 `(foreign NAME obj)` 项。std 也经同一条路登记 `num`（`u64`，`word`）、`text`（`std::sync::Arc<str>`，`str`）、`array`（`std::vec::Vec<a>`，`seq`，参数的字母代表参数的 Rust 类型）。`Registry::rust_type(name)` 给出登记的 `TypeId`、路径和载体。
 
@@ -69,7 +69,7 @@ pub fn library() -> Library {
 
 ## 3. `NativeFn`
 
-一个内置函数的 Rust 代码：`Fn(&Call, Last) -> Result<Value, Error>`，`Send + Sync`。`Call` 是这次调用（第 4 节）；`Last` 是声明的最后一个参数的类型的一个值（`Last::Own(Value)` 或 `Last::Ref(&Value)`，`get()` 借用，`value()` 取走；没有最后一个参数的声明拿到 `Value::Nothing`）；结果是声明的结果类型的值。值怎样交给最后一个参数（原样、对每个元素、作成列表、有值才调用）检查时已经定好（《[求值](../lang/evaluation.md)》 第 3 节），代码只看到声明的类型的值；它不再判断类型，`Value` 的变体不对时是 `unreachable!`。
+一个内置函数的 Rust 代码：`Fn(&Call, Last) -> Result<Value, Error>`，`Send + Sync`。`Call` 是这次调用（第 4 节）；`Last` 是声明的最后一个参数的类型的一个值（`Last::Own(Value)` 或 `Last::Ref(&Value)`，`get()` 借用，`value()` 取走；没有最后一个参数的声明拿到 `Value::Nothing`）；结果是声明的结果类型的值。值怎样交给最后一个参数（经哪个 `@junction`、`@convert` 定义）检查时已经定好（《[求值](../lang/evaluation.md)》 第 3 节），代码只看到声明的类型的值；它不再判断类型，`Value` 的变体不对时是 `unreachable!`。
 
 做法有四种：
 
@@ -124,7 +124,7 @@ l.func("mba.egglog", native!(egglog));            // fn egglog(label: &str, iter
 
 ## 5. `install`、`check` 和一致性检查
 
-`install(libs)` 每个进程一次：在 `libs` 前面放上语言自己的库 `std`（宿主不写它），检查名字（下面的前十二条），建好登记表（泄漏成 `&'static`），然后按依赖的顺序读各个源：外部类型、trait、类型和接点、`extern` 声明连同代码（核对最后四条）、序言。eggy1 的入口都先调 `eggy1::install()`（`src/lib.rs`），它装 `[mba]`，单元测试里装 `[mba, table]`，失败时 panic。
+`install(libs)` 每个进程一次：在 `libs` 前面放上语言自己的库 `std`（宿主不写它），检查名字（下面的前十二条），建好登记表（泄漏成 `&'static`），然后按依赖的顺序读各个源：外部类型、trait、类型、`extern` 声明连同代码（核对最后四条）、序言。eggy1 的入口都先调 `eggy1::install()`（`src/lib.rs`），它装 `[mba]`，单元测试里装 `[mba, table]`，失败时 panic。
 
 - 同一组库（按库名的顺序比较）再 `install` 一次什么也不做，给出第一次的结果；另一组报 `the libraries std mba table are installed; std cannot be installed too`（前面是已装的，后面是这次的，都含 `std`）。
 - `installed()` 给出登记表 `Registry`；没装时 panic `no libraries are installed: call lang::install first`。

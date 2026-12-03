@@ -14,7 +14,7 @@ Rust 代码按 pass 名记统计（`pass/semi_shapes`），`--passes off=NAME` �
 
 `lowbits unshift tfunc_whole relate tfunc unify_operands recombine cut_products shifted_xor simplify_rebuilt cluster_regions simba small_blocks wide_blocks poly_mba poly_masked rebuild_values common_multiple related_leaves one_wide_term semi_linear drop_unused clustered peel peel_clustered semi_grouped semi_peel_grouped semi_shapes semi_pairs semi_peel_shapes semi_split semi_scaled semi_bit_split semi_short_consts`
 
-`mba.pipe` 关掉的是 `semi_peel_shapes`（定义成 `use_semi_peel_shapes = 0`），其余的开关定义成 1。预处理按要化简的项的形状关掉几个（`gates`：`use_poly_mba = use_poly_mba && (mul main) > 0` 这样的赋值）。命令行的 `off=` 认的是模块 `mba` 里名字以 `use_` 开头的变量。
+`mba.pipe` 关掉的是 `semi_peel_shapes`（定义成 `use_semi_peel_shapes = 0`），其余的开关定义成 1。预处理按要化简的项的形状关掉几个（`gates`：`use_poly_mba = use_poly_mba && (on_main 0 mul) > 0` 这样的赋值）。命令行的 `off=` 认的是模块 `mba` 里名字以 `use_` 开头的变量。
 
 **预处理各种重建的开关**（开的是 `cand` 造的一种项，不是一个 pass，所以前缀是 `pre_`，和 pass 的 `use_` 分开：`over_const_bitwise` 这样的名字既是 pass 又是一种重建）：`pre_unified pre_no_wide pre_split_bits pre_halve_first pre_over_products pre_over_const_bitwise pre_over_shared_bitwise pre_halve_input pre_unclustered`，在 `mba.pipe` 里定义成 1，只有默认 `prepass` 读：`(cand pre_unified "unified" p)` 在 `pre_unified` 为 0 时不造这种重建（《[化简库的内置函数](builtins.md)》 第 3 节）。`--passes` 的 `pre=`、`pre+=`、`pre-=` 是对它们赋值的简写（《[命令行和 --passes](../cli.md)》 第 2 节）。`first`、`no_wide_abstracted` 两种没有开关（写成 `(cand 1 ...)`）。
 

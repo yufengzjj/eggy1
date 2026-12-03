@@ -30,7 +30,7 @@
 
 ```
 (use_wide_blocks = 0 | rebuild_main)                       # 只在这条分组序列里关掉 wide_blocks
-use_poly_mba = use_poly_mba && (else 0 (mul main)) > 0        # 按上一步输出的形状关掉，已经关掉的仍然关着
+use_poly_mba = use_poly_mba && (on_main 0 mul) > 0        # 按上一步输出的形状关掉，已经关掉的仍然关着
 ```
 
 命令行的 `off=a,b`、`off+=`、`off-=` 只是写出这些赋值的简写（《[命令行和 --passes](../cli.md)》 第 3 节）。
@@ -39,16 +39,16 @@ use_poly_mba = use_poly_mba && (else 0 (mul main)) > 0        # 按上一步输�
 
 给一个不是全局变量（《[化简库的变量](../lang-lib/variables.md)》）的名字赋值，就在本次运行里新建一个**局部变量**。局部变量有两种，由左边写没写类型定（第 6 节），不由名字或右边的写法定：
 
-- **值变量**存右边给出的值，它的类型是检查时右边的类型，同一条规则对所有的类型：`n = (size main)` 是 `num?`，`n = ((else 0 (size main)) * 2)` 是 `num`，`ns = (t | size)`（`t` 是列表）是 `[num]`，`x = main` 是元素 `term?`，`s = (main | show)` 是 `text`，`u = (f 3)`（`f` 给出元组）是元组。
+- **值变量**存右边给出的值，它的类型是检查时右边的类型，同一条规则对所有的类型：`n = main` 是 `term?`，`n = ((on_main 0 size) * 2)` 是 `num`，`ns = (t | size)`（`t` 是列表）是 `[num]`，`x = main` 是元素 `term?`，`s = (main | show)` 是 `text`，`u = (f 3)`（`f` 给出元组）是元组。
 - **函数变量**存函数值，要写类型：`f:term->num = size`、`(h:term->num, k) = fs`（《[函数定义](functions.md)》 第 8 节，《[元组](tuples.md)》 第 3 节）。右边是函数值而左边没写类型时报错（`... gives term->num, a function value: a variable holds one where its type is written`），检查给出的类型是函数时也一样。
 
 **一个变量只有一种类型**，运行前就定下：再绑定时右边要给出同一类型的值，否则报 `n holds num?, so it cannot be bound to [term]: rewrite gives [term]`（`t = empty | ... | t = id` 可以：`[a]` 和 `[term]` 是同一类型）。前一个绑定的类型在再绑定处还不知道时，它由前一个绑定和别的用法定下（和先后无关），再绑定照样要给出这个类型，报的也是这条（`(def (f g) g | r = id | r = (size g) | r)` 报 `r holds term, so it cannot be bound to num: (size g) gives num`）；值变量和函数变量之间也不能互换（`f is a function variable, so it cannot hold the value 3 gives`）。不能和全局变量、函数、`def` 名或参数同名，所以遮不住全局变量。
 
-**读值变量**：单独写成一个名字时就是它的值，写在哪里都一样，不读上一步的输出：写在步骤位置时给出它的值（管线从它开始，`... | ns` 丢掉前一步的值，《[求值](evaluation.md)》 第 2 节），写在表达式里、任何值参数的位置（`(main R)`、`(list.index I R)`、`(label R)`、`(size T)`）也是这个值；它的类型对不上那个位置时报类型错误（`ns holds [num], not a num`、`main takes l:[a] ...`）。右边在执行到这一步时求一次值（`main | n = (else 0 size) | rewrite | (if (n > (else 0 (size main))) ...)` 比的是 `rewrite` 前后的大小）。
+**读值变量**：单独写成一个名字时就是它的值，写在哪里都一样，不读上一步的输出：写在步骤位置时给出它的值（管线从它开始，`... | ns` 丢掉前一步的值，《[求值](evaluation.md)》 第 2 节），写在表达式里、任何值参数的位置（`(main R)`、`(list.index I R)`、`(label R)`、`(size T)`）也是这个值；它的类型对不上那个位置时报类型错误（`ns holds [num], not a num`、`main takes l:[a] ...`）。右边在执行到这一步时求一次值（`n = (on_main 0 size) | rewrite | (if (n > (on_main 0 size)) ...)` 比的是 `rewrite` 前后的大小）。
 
 ```
-t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (else inf (size (main t)))))   # rewrite 的结果比 t 小才留下
-(t = id) | rewrite | t = (union t id)                            # t 是 rewrite 前后的元素
+t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (on_main inf size t)))   # rewrite 的结果比 t 小才留下
+(t = all_of) | rewrite | t = (union t id)                         # t 是 rewrite 前后的元素
 ns = (t | size) | (print ns) | ns | (list.index 0)               # ns 是 [num]
 ```
 
@@ -60,8 +60,8 @@ ns = (t | size) | (print ns) | ns | (list.index 0)               # ns 是 [num]
 
 赋值右边只读一次。读法由左边是全局变量还是局部变量定，不看变量存什么类型：
 
-- **左边是全局变量**（《[化简库的变量](../lang-lib/variables.md)》）：右边是那个变量的类型的值参数的实参（《[函数定义](functions.md)》 第 2.1 节），所有全局变量都一样（全局变量不存函数值，第 1 节）：一项，读到 `|`、`)` 或项尾为止（`split_runs = (else 0 (vars main)) * 2 | (split_bits split_lims (rebuild rewrite))`），可以是运算符表达式、括号里的管线（`(rewrite | main | size | (else 0))`）、调用、变量、字面量。单独写的没写类型的参数是值参数，类型由这个变量的类型定（`(def (put u) t = u)` 在 `t` 存 `term` 时是 `(put u:term)`）。给出的值要是变量的类型，接不上时报错，写出两边：`keep = rewrite` 报 `keep holds num, so it cannot be bound to [term]: rewrite gives [term]`，`keep = (t | size)`（`t` 是列表，`size` 对每个元素调用）报 `keep holds num, so it cannot be bound to [num]: (t | size) gives [num]`，`keep = (size main)` 报 `keep holds num, so it cannot be bound to num?: (size main) gives num?; write (else D (size main))`，`rewrites = 8` 报 `rewrites holds counter, so it cannot be bound to num: 8 gives num`。
-- **左边是局部变量**：右边是**一个步骤**，同写在 `... |` 后面的一步，读到 `|` 或 `)` 为止：`t = rewrite | (relate relate_lims)` 是 `(t = rewrite) | (relate relate_lims)`；含 `|` 的管线要加括号，`t = ((lowbits lowbits_lims) | unshift)`、`ns = (t | size)`。运算符表达式、字面量、元组、单独一个名字都是这样的一步：`n = (size main)`、`n = size + 1`、`s = (main | show)`、`t = u`（把 `u` 的值绑定到 `t`）、`x = main`。变量的类型就是这一步给出的值的类型（单独写的函数在列表上照《[求值](evaluation.md)》 第 3 节的接点规则逐个取：`ns = size` 在列表上是 `[num]`）。右边单独一个不是变量、函数或定义的名字是局部变量（读写检查判断它绑定过没有）。
+- **左边是全局变量**（《[化简库的变量](../lang-lib/variables.md)》）：右边是那个变量的类型的值参数的实参（《[函数定义](functions.md)》 第 2.1 节），所有全局变量都一样（全局变量不存函数值，第 1 节）：一项，读到 `|`、`)` 或项尾为止（`split_runs = (on_main 0 vars) * 2 | (split_bits split_lims (rebuild rewrite))`），可以是运算符表达式、括号里的管线（`(rewrite | (on_main 0 size))`）、调用、变量、字面量。单独写的没写类型的参数是值参数，类型由这个变量的类型定（`(def (put u) t = u)` 在 `t` 存 `term` 时是 `(put u:term)`）。给出的值要是变量的类型，接不上时报错，写出两边：`keep = rewrite` 报 `keep holds num, so it cannot be bound to [term]: rewrite gives [term]`，`keep = (t | size)`（`t` 是列表，`size` 对每个元素调用）报 `keep holds num, so it cannot be bound to [num]: (t | size) gives [num]`，`keep = o` 报 `keep holds num, so it cannot be bound to num?: o gives num?; write (else D o)`，`rewrites = 8` 报 `rewrites holds counter, so it cannot be bound to num: 8 gives num`。
+- **左边是局部变量**：右边是**一个步骤**，同写在 `... |` 后面的一步，读到 `|` 或 `)` 为止：`t = rewrite | (relate relate_lims)` 是 `(t = rewrite) | (relate relate_lims)`；含 `|` 的管线要加括号，`t = ((lowbits lowbits_lims) | unshift)`、`ns = (t | size)`。运算符表达式、字面量、元组、单独一个名字都是这样的一步：`n = main`、`n = size + 1`、`s = (main | show)`、`t = u`（把 `u` 的值绑定到 `t`）、`x = main`。变量的类型就是这一步给出的值的类型（单独写的函数在列表上经接点逐个取，《[求值](evaluation.md)》 第 3 节：用 `mba` 的定义时 `ns = size` 在列表上是 `[num]`）。右边单独一个不是变量、函数或定义的名字是局部变量（读写检查判断它绑定过没有）。
 - 右边单独一个没注解的参数两种都说得通时由左边定：`r` 在 `keep = r` 里是值参数（类型是 `keep` 的类型 `num`），在 `t = r` 里是这一步的函数（《[函数定义](functions.md)》 第 2 节）。
-- **顶层的 `NAME = VALUE`** 定义一个全局变量（第 1 节；`def` 里也读得到，管线里可以给它赋值），类型是检查给右边的类型：`n = 3` 是 `num`，`n = (size main)` 是 `num?`（要 `num` 写 `n = (else 0 (size main))`），`t = ((parse num_type "x") | (union id))` 是 `[term]`，`ns = ((parse num_type "x") | (union id (parse num_type "y")) | size)` 是 `[num]`（最后一步是数值函数也照接口规则对列表逐个调用），`s = "y"` 是 `text`，`rewrites = (new_counter inf)` 是 `counter`。右边同值参数的实参读（类型由右边定）。类型要由定义定下：`e = ((parse num_type "x") | empty)` 给出 `[a]`，报 `... gives [a]: a variable holds a value of one type, which its definition decides`（写 `((parse num_type "x") | (filter 0))`）；右边是函数值时报错，要存函数值就写类型（`f:term->num = size`，这是顶层的函数变量）。同一个名字再定义时类型要相同（`t = 3: t holds term, so it cannot be bound to num: 3 gives num`）。名字还没有定义时，`NAME = A | B` 是一条语句（`(NAME = A) | B`，`NAME` 是顶层的局部变量），已有定义时报 `unexpected | after the pipeline`。
+- **顶层的 `NAME = VALUE`** 定义一个全局变量（第 1 节；`def` 里也读得到，管线里可以给它赋值），类型是检查给右边的类型：`n = 3` 是 `num`，`n = main` 是 `term?`（要第一个元素的大小写 `n = (on_main 0 size)`），`t = ((parse num_type "x") | (union id))` 是 `[term]`，`ns = ((parse num_type "x") | (union id (parse num_type "y")) | size)` 是 `[num]`（最后一步是数值函数也照接口规则对列表逐个调用），`s = "y"` 是 `text`，`rewrites = (new_counter inf)` 是 `counter`。右边同值参数的实参读（类型由右边定）。类型要由定义定下：`e = ((parse num_type "x") | empty)` 给出 `[a]`，报 `... gives [a]: a variable holds a value of one type, which its definition decides`（写 `((parse num_type "x") | (filter 0))`）；右边是函数值时报错，要存函数值就写类型（`f:term->num = size`，这是顶层的函数变量）。同一个名字再定义时类型要相同（`t = 3: t holds term, so it cannot be bound to num: 3 gives num`）。名字还没有定义时，`NAME = A | B` 是一条语句（`(NAME = A) | B`，`NAME` 是顶层的局部变量），已有定义时报 `unexpected | after the pipeline`。
 - 右边像表达式却读不下去时报右边的错（`t = u + 1`，`u` 不是任何名字：`unknown name u in an expression`）。管线里全局变量写错了名字（`kep = 3`）会成为一个新的局部变量，由警告提示（`variable kep is bound and never read`、`variable kep is a new local variable; did you mean keep?`）；顶层写错的是一个新定义的变量（`kep is defined and never read; did you mean keep?`）。

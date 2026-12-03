@@ -28,9 +28,8 @@
 
 ```
 source  := item*                           # 程序（《[管线语言](README.md)》 第 1 节），每项到行尾为止（第 2 节）
-item    := def | NAME '=' VALUE | '(' 'import' '@qualified'? STRING ')' | alias | junction | trait | impl | statement   # NAME 可以是全名 M.n（第 3.2 节）
-alias   := '(' 'type' (NAME | '(' NAME LETTER+ ')') SUM ')'   # 类型别名（《[和类型、case 和类型别名](sums.md)》 第 2 节）
-junction := '(' 'junction' '(' NAME LETTER ')' ('(' 'bind' NAME ')' | '(' 'to' TYPE ')' | '(' 'default' NAME ')')* ')'   # 接点声明，只在登记的源里（《[和类型、case 和类型别名](sums.md)》 第 7 节）；每个子句至多一次；bind 的 NAME 是标签或 seq
+item    := def | NAME '=' VALUE | '(' 'import' '@qualified'? STRING ')' | alias | trait | impl | statement   # NAME 可以是全名 M.n（第 3.2 节）
+alias   := '(' 'type' ('@derive' NAME | '@postfix' | '@default' NAME)* (NAME | '(' NAME LETTER+ ')') SUM ')'   # 类型别名（《[和类型、case 和类型别名](sums.md)》 第 2 节）
 trait   := '(' 'trait' '(' NAME LETTER ')' method+ ')'          # trait（《[trait 和实现](traits.md)》 第 1 节）
 method  := '@pure'? '(' NAME (NAME ':' TYPE)* ')' TYPE        # 方法的签名，类型里可以写 trait 的字母
 impl    := '(' 'impl' '(' NAME HEAD ')' def+ ')'               # 实现（《[trait 和实现](traits.md)》 第 2 节）；登记的源里也可以写 extern
@@ -55,7 +54,7 @@ item    := NAME | NUM | STRING | TUPLE     # 一项：名字、字面量、元�
          | '(' program ')'                 # 括号里的管线：一条序列，给出最后一步的值
 CMP     := '<' | '<=' | '>' | '>=' | '==' | '!='
 def     := '(' 'def' ATTR* '(' NAME param* ')' body? ')'    # 定义函数（《[函数定义](functions.md)》），是 --passes 的一项；没有 body 时没有结果
-ATTR    := '@inline'                           # extern 的属性是 @pure（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md)》 第 8 节）
+ATTR    := '@inline' | '@junction' | '@convert'   # 三者只写一个（《[函数定义](functions.md)》 第 10 节）；extern 的属性是 @pure（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md)》 第 8 节）、@postfix、@default F（《[和类型、case 和类型别名](sums.md)》 第 2、7 节）
 param   := NAME | NAME ':' TYPE            # TYPE 见下面的类型（《[函数定义](functions.md)》 第 8 节）
 body    := program                         # 函数体只有一种，结果类型由检查给
 TYPE    := FOREIGN | '(' FOREIGN ATYPE+ ')' | ALIAS | '(' ALIAS ATYPE+ ')' | SUM | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
@@ -73,7 +72,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
   所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`，`(filter size > 2)` 是 `(filter (size > 2))`，`(repeat restarts - 1 later)` 是 `(repeat (restarts - 1) later)`。`=` 的右边是一项：`split_runs = n | p` 是 `(split_runs = n) | p`。和 Haskell 不同：Haskell 里函数应用比运算符紧（`any mul > 1` 是 `(any mul) > 1`）。
 - 序列的每一步可以是任何 `step`：函数调用、赋值、分组都能接在一起。
 - 表达式只有一种：运算符表达式是写成中缀的调用，条件和数是同一种东西（《[表达式](expressions.md)》）。一项读成什么只看它要交给的位置的类型是不是函数类型（《[函数定义](functions.md)》 第 2 节），不看要不要数或文本。
-- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）时是调用，否则是分组。只有最后一个参数的函数没写参数时也是分组：`(size)`、`(size + 1)` 是括号里的管线，`(size (main r))`、`(minimal minimal_lims t)` 是调用（后面是一个名字或 `(` 时）。内置函数名、`extern`、`def`、`case`、`type`、`junction`、`trait`、`impl` 和 `where` 是保留字，不能用作 `def` 名、变量名和参数名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数可以由 `|` 给出：`(lowbits lowbits_lims x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；最后一个参数是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
+- `(` 后面紧跟有参数的函数名（签名里写了参数，《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节；包括带参数的 `def`）时是调用，否则是分组。只有最后一个参数的函数没写参数时也是分组：`(size)`、`(size + 1)` 是括号里的管线，`(size t)`、`(minimal minimal_lims t)` 是调用（后面是一个名字或 `(` 时）。内置函数名、`extern`、`def`、`case`、`type`、`junction`、`trait`、`impl` 和 `where` 是保留字，不能用作 `def` 名、变量名和参数名；必须写参数的函数单独写在步骤位置、或少写了参数时，是剩下参数的函数值（《[求值](evaluation.md)》 第 8 节）；多写了参数时按个数报，最后一个参数可以由 `|` 给出：`(lowbits lowbits_lims x)` 报 `lowbits takes 1 argument; | gives the last: (lowbits t:term) term`（个数写成 `N arguments`、`N or more arguments`；最后一个参数是数、文本或元组时没有后半句）。内置函数和 `def` 的调用一样报；参数本身出错时只报那个参数的错误。
 - 调用、参数和步骤怎么分只看字面，不看签名：`|` 总是分开它所在的括号里的步骤，括号里 `|` 前面并排写的几项是一个调用，所以 `(repeat 3 a | b)` 是 `(repeat 3 a) | b`。作为参数的管线如果含 `|`，要加括号：`(best 1 (a | b) c)`、`(repeat 3 (a | b))`。参数个数就是写了几个，没有可以省略的参数（`(if c p)` 少了 `q`，是函数值）。
 
 ### 3.1 名字
@@ -104,14 +103,14 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 
 | 模块 | 成员 | 由谁登记 |
 |---|---|---|
-| `opt` | 别名 `(type @postfix (opt a) <none \| some: a>)`（`X?` 是它的写法）和它的标签 `none`、`some`，接点声明 `(junction (opt a) (bind some) (to [a]) (default else))`（《[和类型、case 和类型别名](sums.md)》 第 7 节），`@inline` 定义 `else` | 语言（`src/lang/core/opt.pipe`，语言的源里第一个读） |
-| `list` | 外部类型 `array`（`[X]` 是它的写法）和它的接点声明 `(junction (array a) (bind seq))`（《[和类型、case 和类型别名](sums.md)》 第 7 节），`filter`、`any`、`all`、`empty`、`index`、`distinct`、`map`、`flat_map`、`filter_map`、`one`、`concat` | 语言（`src/lang/core/list.pipe`） |
-| `pipe` | `id`、`union`、`first`、`if`、`same`，`def` `repeat_then`、`repeat` | 语言（`src/lang/core/pipe.pipe`） |
+| `opt` | 别名 `(type @postfix @default else (opt a) <none \| some: a>)`（`X?` 是它的写法，`@default` 见《[和类型、case 和类型别名](sums.md)》 第 7 节）和它的标签 `none`、`some`，`@inline` 定义 `else` | 语言（`src/lang/core/opt.pipe`，语言的源里第一个读） |
+| `list` | 外部类型 `array`（`[X]` 是它的写法），`filter`、`any`、`all`、`empty`、`index`、`distinct`、`map`、`flat_map`、`filter_map`、`one`、`concat` | 语言（`src/lang/core/list.pipe`） |
+| `pipe` | `id`、`union`、`first`、`if`、`same` | 语言（`src/lang/core/pipe.pipe`） |
 | `num` | 外部类型 `num`、`inf`，trait `eq`、`ord`、`arith` 和它们的方法 `==`、`<`、`+ - * /`，`@inline` 定义 `!= > <= >=`，`extern` `! && \|\|`（运算符只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`src/lang/core/num.pipe`） |
 | `io` | `print`、`assert`，trait `show` 和它的方法 `show` | 语言（`src/lang/core/io.pipe`） |
 | `time` | `clock` | 语言（`src/lang/core/time.pipe`） |
 | `term` | `size`、`vars`、`depth`、`mul`、`bitconst`、`arith_in_bit`、`shift`、`div`、`parse`，`term` 的 `eq`、`show` 的实现 | 宿主（`src/term.pipe`，外部类型 `term` 的函数） |
-| `mba` | 化简库的全部内置函数、`def`（包括取第一个元素的 `main`）和变量 | 宿主（`src/mba.pipe`，`(import "mba")` 读入） |
+| `mba` | 化简库的全部内置函数、`def`（包括取第一个元素的 `main`、`on_main`、`all_of`、`repeat`、`repeat_then`）、接点 `apply`、`map`、`each`、`keep_some` 和转换 `some`、`one`（《[求值](evaluation.md)》 第 3.2 节），和变量 | 宿主（`src/mba.pipe`，`(import "mba")` 读入） |
 
 - **一个源就是一个模块**：`import` 的文件的模块名是文件名去掉 `.pipe`（`(import "lib/foo.pipe")` 是模块 `foo`），必须是一个名字（`my-lib.pipe` 报 `the module name of "my-lib.pipe" is my-lib, not a name: rename the file`）；登记的源的模块名是登记名（`"mba"`）。两个不同的文件给出同一个模块名时报 `module foo is read from a/foo.pipe and from b/foo.pipe`。文件里不写模块声明。
 - **调用方给的程序**也是一个模块：`eggy1 run FILE` 读的文件是文件名去掉 `.pipe` 的模块（`eggy1 run prog.pipe` 是 `prog`，不是名字时同样报错）；别的程序（`eggy1 run -e`、`eggy1 run -`、命令行写出的程序、`lang::run` 给的文本）是模块 `program`。
@@ -121,7 +120,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 - 没找到的名字的报错指出它在哪：`lowbits is mba.lowbits, which this program does not import: (import "mba")`；`@qualified` 导入的模块里有的：`drop_identities is not opened: write mba.drop_identities`。
 - **定义**：不带模块的 `(def (n) ...)`、`n = VALUE` 总是定义**本模块**的 `n`，即使打开的模块里也有 `n`（那样两个都在，之后不带模块写 `n` 有歧义）。本模块已有 `n` 时是重新定义它（《[函数定义](functions.md)》 第 6 节、《[管线语言](README.md)》 第 1.1 节）。要重新定义别的模块的名字，写全名：`(def (mba.rewrite g) g | P)`、`mba.max_leaves = 5`，规则相同（签名或值的种类不变，原位替换，晚绑定：那个模块里的调用也取新的定义）。别的模块里没有的名字不能这样新建：`list has no foo: a program defines new names only in its own module`。内置函数和形式不能重新定义（`the name of a function or form`）。
 - **打印**用读得回同一个东西的最短写法：名字的模块看得见、别的看得见的模块又没有这个名字时写短名，否则写全名（`index`，程序定义了自己的 `index` 时 `list.index`、`program.index`）。定义的头部（`(def (mba.rewrite g) ...)`）照定义的规则：不是本模块的写全名。
-- `extern` 只能写在语言和宿主登记的源里，写在别处报 `extern declarations are only read from the sources the language and the host register`。`junction` 也是（`junction (box a): a junction is declared only in the sources the language and the host register`，《[和类型、case 和类型别名](sums.md)》 第 7 节）。
+- `extern` 只能写在语言和宿主登记的源里，写在别处报 `extern declarations are only read from the sources the language and the host register`。接点和转换是普通的 `def`（`@junction`、`@convert`），任何源都能写（《[函数定义](functions.md)》 第 10 节）。
 - **运算符的符号作名字**：只有登记的源能用 `+ - * / < <= > >= == != && || !` 作名字：`extern` 的名字、trait 的方法名、`def` 名（`(def @inline (> x y) y < x)`）。程序的 `def` 用它报 `def (> x y): > is an operator; only the sources the language and the host register define one`，程序的 trait 用它报 `== is an operator of the language; a trait of a program names its methods`。这些函数只写成中缀（第 3 节文法的 `expr`），按一般的名字查找；名字是运算符的函数没有最后一个参数，调用写出全部操作数。
 
 ### 3.3 外部类型
@@ -130,11 +129,11 @@ ATYPE   := TYPE                            # 外部类型的类型参数（第 3
 
 - **字面量的类型**由外部类型的声明标出：`@integers` 的类型是整数字面量的类型，`@strings` 的是字符串字面量的类型（语言的源写 `(foreign @integers num word)`、`(foreign @strings text str)`）。没有类型这样声明时写这种字面量是检查错误：`an integer literal has no type: no foreign type is declared @integers`（字符串同样）。
 - **`[X]` 的写法**由外部类型的声明的属性 `@brackets` 标出：`[X]` 读成带 `@brackets` 的类型给参数 `X` 的类型，这个类型打印成 `[X]`。语言的源写 `(foreign @brackets (array a) seq)`（模块 `list`），所以 `[X]` 就是 `(array X)`，两种写法都能读。带 `@brackets` 的类型载体是 `seq`，所以恰好一个参数；所有登记的源里至多一个类型带它，同 `@integers`（`@brackets is declared on array and on vec: one type has it`、`w: @brackets needs the carrier seq; found obj`）。一个类型至多带 `@integers`、`@strings`、`@brackets` 中的一个（`n: a type has one spelling; found @integers and @strings`）。
-- **`X?` 的写法**由别名的属性 `@postfix` 标出：`X?` 读成带 `@postfix` 的别名给参数 `X` 的类型，这个别名的类型（参数是 `X`）打印成 `X?`。语言的源写 `(type @postfix (opt a) <none | some: a>)`（模块 `opt`），所以 `X?` 就是 `(opt X)`。读入的所有模块里至多一个别名带 `@postfix`，同 `@integers`：它在登记的源里，读任何签名之前就读好（签名里写 `X?`）；别的别名再写报 `@postfix is declared on opt and on maybe: one type has it`，一个别名写两次报 `a type has @postfix once`。带它的别名只有一个参数，名字是两个标签的和，一个带这个参数、一个不带值。`@postfix` 只管写法：`X?` 在接点上怎样相接、哪个标签有值，核心从同一模块的 `junction` 声明知道（《[和类型、case 和类型别名](sums.md)》 第 7 节），不认名字。
+- **`X?` 的写法**由别名的属性 `@postfix` 标出：`X?` 读成带 `@postfix` 的别名给参数 `X` 的类型，这个别名的类型（参数是 `X`）打印成 `X?`。语言的源写 `(type @postfix (opt a) <none | some: a>)`（模块 `opt`），所以 `X?` 就是 `(opt X)`。读入的所有模块里至多一个别名带 `@postfix`，同 `@integers`：它在登记的源里，读任何签名之前就读好（签名里写 `X?`）；别的别名再写报 `@postfix is declared on opt and on maybe: one type has it`，一个别名写两次报 `a type has @postfix once`。带它的别名只有一个参数，名字是两个标签的和，一个带这个参数、一个不带值。`@postfix` 只管写法：`X?` 的值怎样交给下一步由 `@junction`、`@convert` 定义给出（《[求值](evaluation.md)》 第 3 节），核心不认名字。别名上的 `@default F`（只写在一个参数的别名上，语言的源写 `(type @postfix @default else (opt a) ...)`）只用于提示：这个别名的值用在要它带的类型的地方时报错写出 `write (F D X)`（《[和类型、case 和类型别名](sums.md)》 第 7 节）。
 
 - 外部类型可以带**类型参数**：登记成 `(foreign (table k v) obj)` 的 `table` 有两个参数，写类型时给出各个参数，写在括号里，参数之间用空白隔开：`(table term num)`、`[(table term num)]`、`(table term num)?`、`(table (table num text) [term])`。参数是任何类型，函数类型要加括号：`(table (term->num) num)`。不带参数的外部类型照旧写名字（`term`；`(term)` 是分组，同 `term`）。类型名不属于模块，哪个登记的源声明的，每个程序都看得见。
 - 参数的个数要和登记的一样，写错时报：`table has 2 type parameters, as in (table k v); found (table num)`；只写名字 `table` 也是这条（`found table`）；`term has no type parameters; found (term num)`。在参数的注解里报成 `type (table num) of parameter t: table has 2 type parameters, ...`。
 - **类型相同**要名字相同、各个参数都相同：`(table term num)` 和 `(table term text)` 是不同的类型，参数不变（没有协变、逆变）。推断按名字和各个参数合一（同元组按位置合一，《[元组](tuples.md)》），参数可以是类型变量：核心和宿主的声明可以写 `(extern (put k:a v:b t:(table a b)) (table a b))`，`def` 的签名照常由推断给出并泛化（`(def (twice k v t) t | (put k v) | (put k v))` 是 `(twice k:a v:b t:(table a b)) (table a b)`）。参数不同的类型接不上时报的是两边的类型（`... gives (table num num); f takes t:(table num text)`）。
-- 在接点上，外部类型的值（带不带参数）都是一个值，同 `term`（《[求值](evaluation.md)》 第 3 节）：给列表参数时成为只含它的列表，`[X]` 给它时对每个元素调用。
+- 在接点上，外部类型的值（带不带参数）同 `term`，由程序读入的接点定义接（《[求值](evaluation.md)》 第 3 节）：用 `mba` 的定义时给列表参数经 `@convert one` 成为只含它的列表，`[X]` 给它时经 `map` 对每个元素调用。
 - **打印**：类型照写法打印，带参数的写成 `(table term num)`，读回来是同一个类型（签名、报错、`--show-builtins` 都这样写）；报错里说一个值时，不带参数的写 `a term`，带参数的写类型 `(table term num)`。
 - `(foreign ...)` 只能写在语言和宿主登记的源里，写在别处报 `foreign types are only declared by the sources the language and the host register`。

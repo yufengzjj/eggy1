@@ -26,7 +26,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 - 类型（写法见《[词法和语法](../lang/syntax.md)》 第 3 节）：外部类型 `num`、`text`（语言的模块 `num`、`io` 声明；统计名、来源名、标签都是文本，`(tag "rerun_printed" trace p)`）、`term`、`counter`（预算，第 4.1 节）和存各族 pass 的限值的 `NAME_lims`（第 4.7 节）（外部类型由登记的源声明，第 2.1 节；带类型参数的写成 `(table a b)`）、列表 `[X]`（模块 `list` 的外部类型 `(array X)`，声明带 `@brackets`）、`X?`（`X` 或 none：`list.index`、`main` 的结果，`same` 的 `r`；模块 `opt` 带 `@postfix` 的别名 `(opt X)`，登记的源的 `type` 项在读 `extern` 声明之前读好，所以声明里可以写 `X?`）、元组 `(A, B, ...)`、函数类型 `A->B`。核心的声明用**类型变量**（一个小写字母，每个声明各自的一套）写多态的签名：`(extern (filter c:a->num l:[a]) [a])`、`(extern (union p:[a]->[b]... l:[a]) [b])`；每个调用处给它们新的推断变量，按参数定下。库的声明都是单态的。`TYPE...` 只写在函数参数上（任何函数类型，不看结果是什么）和没有结果的函数的最后一个参数上，别处报 `only function parameters take ...`。只有最后一个 `TYPE...` 参数用到、别的参数和结果都不用的类型变量（`(print x:a...) where a: show` 的 `a`）在每个实参处各是那个实参的类型，它的约束对每个实参各要一次（`(print 1 "a")` 要 `show num` 和 `show text`）；只有没有结果的函数能这样写，它的实参不在调用前求值，由实现按写法读出（`print`）。最后一个参数是 `TYPE...` 时，一个实参都没写算作最后一个参数没写，由上一步的输出填入一个值（《[求值](../lang/evaluation.md)》 第 8 节）；别的 `TYPE...` 可以一个实参都不写，得到自然的空的情形（`(union)`、`(best K)`、`(first)` 没有分支，给出空列表）；没有别的可以省略的参数。
 - 作参数时只分两种（《[函数定义](../lang/functions.md)》 第 2 节）：**值参数**（不是函数类型的任何类型：`num`、`text`、`term`、`counter`、`NAME_lims`、列表、`X?`、元组、类型变量）在调用时、函数运行之前求一次值（`best` 的个数、`tag` 的名字、`label` 的列表、`memo` 的计数器），实参是任何给出这个类型的值的一项；**函数参数**（`p:[term]->[term]`、`c:a->num`、`sub:[term]->[term]`）不求值，原样传进去，在函数里运行：只有一个参数、结果不是函数的函数类型，写在那里的一步是函数值，里面没写最后一个参数的调用读这个函数被给的值（《[求值](../lang/evaluation.md)》 第 0、5 节），给出数的（`filter`、`any`、`all`、`if` 的 `c:a->num`，`retry` 的 `c:[term]->num`）和给出列表的一样按一步读，运算符表达式也是一步。任何位置的参数都可以是任何类型（`same` 的 `r:a?` 不是最后一个）。每个内置函数都一样（有没有函数参数，`label`、`counter`、`egglog`、`memo`、`relate`、`best`、单项 pass）：值参数由语言在调用时、实现运行之前按写出的顺序求好，实参是全局变量时直接读它的值；实现拿到的是这些值（按参数的位置）和函数参数的实参（闭包：写下的样子和所在的运行，`memo` 的缓存键用到它的地址），不看值参数写成什么样。`print` 的 `x:a...` 不求值：它按写法读出各个值再写出，不收函数值（《[函数定义](../lang/functions.md)》 第 8 节）。
-- 调用少写最后一个参数时由上一步的输出填入；也可以写出（《[函数定义](../lang/functions.md)》 第 3 节）。一个值怎样交给它（原样、对每个元素、作成只含它的列表、有值才调用）由声明的最后一个参数的类型按接点的规则定（《[求值](../lang/evaluation.md)》 第 3 节），所以实现只看到它声明的类型的值：`(extern (lowbits lim:lowbits_lims t:term) term)` 在列表上是对每个元素调用，`(extern (small_blocks lim:block_lims t:term) term?)` 去掉 none，`(extern (prepass p:[term]->[term] t:term) [term])` 的结果接起来。返回类型写在最后；不写返回类型的声明（`(extern (print x:a...) where a: show)`、`(extern (assert c:num msg:text))`）没有返回值（同没有函数体的 `def`，《[函数定义](../lang/functions.md)》 第 1 节：头后面什么也没有，`extern` 在那里写结果类型，`def` 写函数体），作一步时原样传下收到的值；它们的最后一个参数同别的函数，没写时由上一步的输出填入（`1 | print` 写 `1`；`1 | assert` 把 `1` 填进 `msg:text`，检查报类型错误）。没有参数的声明（`(extern (empty) [a])`、`(extern (clock) num)`、`(extern @pure (inf) num)`）是一个值。没有参数、带 `@pure`、结果是字面量的类型（`num`、`text`）的声明在检查时就算好，读成那个值的字面量（`inf` 读成最大的数），打印时照它的类型的 `show` 写（`inf`）。
+- 调用少写最后一个参数时由上一步的输出填入；也可以写出（《[函数定义](../lang/functions.md)》 第 3 节）。一个值怎样交给它由 `mba` 的接点定义按声明的类型选（《[求值](../lang/evaluation.md)》 第 3.2 节），所以实现只看到它声明的类型的值：`(extern (lowbits lim:lowbits_lims t:term) term)` 在列表上经 `map` 对每个元素调用，`(extern (small_blocks lim:block_lims t:term) term?)` 经 `keep_some` 去掉 none，`(extern (prepass p:[term]->[term] t:term) [term])` 经 `each` 把结果接起来，一个项给 `g:[term]` 经 `@convert one` 成为只含它的列表。返回类型写在最后；不写返回类型的声明（`(extern (print x:a...) where a: show)`、`(extern (assert c:num msg:text))`）没有返回值（同没有函数体的 `def`，《[函数定义](../lang/functions.md)》 第 1 节：头后面什么也没有，`extern` 在那里写结果类型，`def` 写函数体），作一步时原样传下收到的值；它们的最后一个参数同别的函数，没写时由上一步的输出填入（`1 | print` 写 `1`；`1 | assert` 把 `1` 填进 `msg:text`，检查报类型错误）。没有参数的声明（`(extern (empty) [a])`、`(extern (clock) num)`、`(extern @pure (inf) num)`）是一个值。没有参数、带 `@pure`、结果是字面量的类型（`num`、`text`）的声明在检查时就算好，读成那个值的字面量（`inf` 读成最大的数），打印时照它的类型的 `show` 写（`inf`）。
 - 声明前紧挨着的一行注释是它的说明。
 - **时限**：`mba` 的单项 pass、alternative、polish pass，`prepass`、`polish`、`egglog`、`take_minimal`、`reprint` 和高阶函数 `best`、`retry`、`scope`、`regions`、`again`、`tag`、`origin` 在调用时先比较 `clock` 和 `mba.time_limit`（《[化简库的变量](variables.md)》 第 3 节）：已经过了就不运行，给回最后一个参数的值（结果是 `term?` 的给出它的 `some`，取 `term` 给出 `[term]` 的给出只含它的列表），计一次跳过。值参数照常求值，函数参数不运行。这是宿主的做法（`builtin_passes::library` 用 `Library::around` 按自己的表 `TIMED` 包一层，读时限经 `Global`，《[宿主怎样登记](host.md)》 第 2.2、8 节），声明上没有属性；这些函数都不带 `@pure`。`mba` 的别的函数（`used`、`label`、`settle`、`skip`、计数器、特征、条件）照常执行。
 - 属性只有 `@pure`：同样的参数和变量的值给出同样的值，此外什么也不做（不打印、不读时钟、不改状态、不用预算）。带它的有：`num` 的 `inf ! && ||` 和 `eq`、`ord`、`arith` 的方法、`list` 的 `filter any all empty index distinct map flat_map filter_map one concat`、`pipe` 的 `id union same`、`term` 的 `size vars depth mul bitconst arith_in_bit shift div parse`、`mba` 的 `opaque mixed` 和 14 个限值构造函数 `new_NAME_lims`（第 4.7 节）；`clock`、`print`、`assert`、`new_counter`、`counter`、`left`、读 `scope` 的上下文的（`selects`、`wide`……）和查时限的不带。检查由它推出一个参数是不是纯的（《[求值](../lang/evaluation.md)》 第 0 节）：字面量、变量的读（`time_limit` 也是：它只随赋值变，读时钟的是 `clock`）、元组、运算符、`@pure` 内置函数和函数体是纯的 `def` 的调用，参数也都是纯的；赋值、函数值的应用不算。单项 pass 和 alternative 的开关是 `mba.pipe` 定义的变量 `use_NAME`（《[化简库的变量](variables.md)》 第 1 节），不是声明的属性：管线用 `if` 测它（`(if use_relate (relate relate_lims memo_key rewrite) id)`），开关管的是内置函数里面的步骤时作参数传给那个函数（`(semi_linear semi_lims semi_switches semi_leaves bit_split_budget rewrite)`）。
@@ -36,9 +36,9 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 解析照签名读参数：值参数是一项，读法同赋值的右边（数、字符串、名字、元组、括号里的调用或管线；运算符表达式也是一项，`(filter size > 2)` 是 `(filter (size > 2))`），函数参数 `p:A->B...` 是零个或多个步骤，其他函数参数各是一项（含 `|` 的管线写在括号里，《[词法和语法](../lang/syntax.md)》 第 3 节）。位置、参数个数和类型的检查都照签名做（《[检查与警告](../lang/errors.md)》），报错时附上签名。
 
-解析后，每个内置函数的调用（包括 `best`、`if` 这些带函数参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时照检查时定下的接点的做法（`ast::Feed`）把值交给它的最后一个参数，再经 Rust 里的一张分派表（`lang::builtins::BUILTINS`，每个声明一项）调用它的实现。实现的形状是 `NativeFn`（和只标出不是结构化的 `Impl::Unstructural`）：拿到调用（`Call`：函数参数的实参、值参数求好的值）和声明的最后一个参数的类型的一个值（没有最后一个参数时是 `Value::Nothing`），给出声明的结果类型的值；没有函数参数的内置函数写成普通的 Rust 函数，由 `NativeFn::of` 做成这种形状（第 2.2 节）。运算符的 `Impl::Operator` 由求值直接算（不经函数指针，没有分配）；求值只有一条路，一步给出一个值，数和文本也一样。`install` 检查每个声明都有实现，每个实现都有声明。
+解析后，每个内置函数的调用（包括 `best`、`if` 这些带函数参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；运行时照检查时定下的接点（`ast::Joint`：选中的 `@junction` 和 `@convert` 的调用，`ast::RoleCall`）把值交给它缺的参数，再经 Rust 里的一张分派表（`lang::builtins::BUILTINS`，每个声明一项）调用它的实现。实现的形状是 `NativeFn`（和只标出不是结构化的 `Impl::Unstructural`）：拿到调用（`Call`：函数参数的实参、值参数求好的值）和声明的最后一个参数的类型的一个值（没有最后一个参数时是 `Value::Nothing`），给出声明的结果类型的值；没有函数参数的内置函数写成普通的 Rust 函数，由 `NativeFn::of` 做成这种形状（第 2.2 节）。运算符的 `Impl::Operator` 由求值直接算（不经函数指针，没有分配）；求值只有一条路，一步给出一个值，数和文本也一样。`install` 检查每个声明都有实现，每个实现都有声明。
 
-解析结果（`lang::ast::Pipe`）只有这几种节点：应用（内置函数或 `def`；写出的最后一个参数跟在别的参数后面，`(size (main r))`；参数填不满时是函数值）、字面量（数、名字、字符串）、变量的读（全局变量按下标，局部变量按名字并记下它是值变量还是函数变量，参数按位置）、管线字面量（序列，给出最后一步给出的值，不管是什么类型，`((lowbits lowbits_lims) | size)`：前面的步骤作为一个作用域在当前运行里跑完，再在它们的结果上求最后一步）、一种绑定 `x = e`（全局变量和局部的值变量、函数变量都是它；值变量的类型由检查定，《[变量与作用域](../lang/variables.md)》 第 5、6 节）和单独写成值的函数（`Pipe::FnValue`，《[函数定义](../lang/functions.md)》 第 8 节）。
+解析结果（`lang::ast::Pipe`）只有这几种节点：应用（内置函数或 `def`；写出的最后一个参数跟在别的参数后面，`(lowbits lowbits_lims t)`；参数填不满时是函数值）、字面量（数、名字、字符串）、变量的读（全局变量按下标，局部变量按名字并记下它是值变量还是函数变量，参数按位置）、管线字面量（序列，给出最后一步给出的值，不管是什么类型，`((lowbits lowbits_lims) | size)`：前面的步骤作为一个作用域在当前运行里跑完，再在它们的结果上求最后一步）、一种绑定 `x = e`（全局变量和局部的值变量、函数变量都是它；值变量的类型由检查定，《[变量与作用域](../lang/variables.md)》 第 5、6 节）和单独写成值的函数（`Pipe::FnValue`，《[函数定义](../lang/functions.md)》 第 8 节）。
 
 ### 2.1 外部类型的登记
 
@@ -53,7 +53,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 - `CARRIER` 是**载体**，核心按它存、传这个类型的值，不知道值的意思：`word`（一个机器字，`Value::Word`）、`str`（文本，`Value::Str`）、`seq`（值的序列，`Value::Seq`，元素是这个类型唯一的参数的值）、`obj`（宿主的不透明对象，`Value::Obj`）。`seq` 只给恰好一个参数的类型，别的报 `w: seq carries the values of the one parameter of a type, as in (array a)`；不认识的报 `unknown carrier words; carriers: word str seq obj`。
 - 属性 `@integers`、`@strings`、`@brackets` 标出类型的写法（《[词法和语法](../lang/syntax.md)》 第 1、3.3 节）：整数字面量（`3`）是声明 `@integers` 的类型的值，字符串字面量（`"abc"`）是声明 `@strings` 的，`[X]` 是声明 `@brackets` 的类型给参数 `X`。每种属性至多一个类型有（`@integers is declared on num and on int: one type has it`），一个类型至多一种（`n: a type has one spelling; found @integers and @strings`）；`@integers`、`@strings` 的类型不带参数（`w: @integers is on a type without parameters`）；载体要对：`@integers` 要 `word`，`@strings` 要 `str`，`@brackets` 要 `seq`（`int: @integers needs the carrier word; found str`）；别的属性报 `unknown attribute @floats; known: @integers @strings @brackets`。这些都是读登记的源时的错误。
 - 宿主的 Rust 类型实现 `lang::Foreign`，用 `Library::foreign::<T>(path)` 登记（《[宿主怎样登记](host.md)》 第 2.1、7 节）：`NAME` 是登记的名字，`same` 是相等，`show` 是写法。语言只经 trait 比较、写出外部值（《[trait 和实现](../lang/traits.md)》 第 7 节）：宿主在登记的源里给它写 `(impl (eq term) (extern @pure (== x:term y:term) num))`、`(impl (show term) (extern @pure (show t:term) text))`，Rust 的实现就是 `same`、`show`（`term` 两个都有，`counter` 和 14 个 `NAME_lims` 只有 `show`）；没有实现的外部类型的值不能比较、不能写出。带类型参数的类型，它存的元素是语言的值（`Value`），Rust 一侧不按参数区分（`(table term num)` 和 `(table num text)` 是同一个 Rust 类型）；类型参数只在检查里。
-- 语言的外部类型：`src/lang/core/num.pipe` 的 `(foreign @integers num word)`，`src/lang/core/io.pipe` 的 `(foreign @strings text str)`，`src/lang/core/list.pipe` 的 `(foreign @brackets (array a) seq)`；数、文本和列表的值就是这三个载体的值。`list.pipe` 还给 `array` 写接点声明 `(junction (array a) (bind seq))`（《[和类型、case 和类型别名](../lang/sums.md)》 第 7 节）：列表在接点上对每个元素调用、一个值作成只含它的列表，都从这个声明来。宿主的外部类型：`src/term.pipe` 的 `term`，`src/mba.pipe` 的 `counter` 和 14 个 `NAME_lims`，都是 `obj`。`--show-builtins` 在每个模块的开头写它的 `(foreign ...)` 项。单元测试另外登记模块 `table`（`src/lang_tests/table.pipe`，`(foreign (table k v) obj)`），只在 `cargo test --lib` 里有。
+- 语言的外部类型：`src/lang/core/num.pipe` 的 `(foreign @integers num word)`，`src/lang/core/io.pipe` 的 `(foreign @strings text str)`，`src/lang/core/list.pipe` 的 `(foreign @brackets (array a) seq)`；数、文本和列表的值就是这三个载体的值。语言的源不写接点：列表在接点上怎样交给下一步，由 `mba` 的 `@junction`、`@convert` 定义给出（《[求值](../lang/evaluation.md)》 第 3.2 节）。宿主的外部类型：`src/term.pipe` 的 `term`，`src/mba.pipe` 的 `counter` 和 14 个 `NAME_lims`，都是 `obj`。`--show-builtins` 在每个模块的开头写它的 `(foreign ...)` 项。单元测试另外登记模块 `table`（`src/lang_tests/table.pipe`，`(foreign (table k v) obj)`），只在 `cargo test --lib` 里有。
 
 ### 2.2 用 Rust 写内置函数
 
@@ -69,8 +69,8 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | `(union a b ...)` | 每个都在收到的同一个值上运行，输出按分支顺序接起来，不去重（`(union p:[a]->[b]... l:[a]) [b]`） | 某支给出空列表时只是不贡献；一支都不写的 `(union)` 给出空列表 |
 | `(best K a b ...)` | 同 `union`，再按大小排序（同样大小时保持原来的先后），保留最小的 `K` 个，至少 1 个。保留的第一个元素来自某个 alternative 时，记它一次 `won` | 一支都不写的 `(best K)` 给出空列表 |
 | `(first a b ...)` | 依次运行，返回第一个非空、且与收到的值不同的结果；都没有就返回收到的值。"不同"按元素的 `eq`（`where a: eq`） | 一支都不写的 `(first)` 给出空列表 |
-| `(same r)` | 数值函数 `(same r:a? x:a?) num`：`r`、`x` 都有值且相等时为 1，有一个是 none 时为 0（元素照接点的套一层 pure 当 `some`，《[表达式](../lang/expressions.md)》 第 3 节） | — |
-| `(else D X)` | 模块 `opt` 的 `@inline` 定义（`case` 拆 `X`，照 `(else d:a x:a?) a` 用；它是 `opt` 的接点声明的 `default`，《[和类型、case 和类型别名](../lang/sums.md)》 第 7 节）：`X` 有值时给出它，none 时给出 `D`（`D` 是值参数，每次调用都求值）；`X?` 用在要 `X` 的地方时这样给出 `X`（《[求值](../lang/evaluation.md)》 第 3 节规则 5） | — |
+| `(same r)` | 数值函数 `(same r:a? x:a?) num`：`r`、`x` 都有值且相等时为 1，有一个是 none 时为 0（元素经 `@convert some` 当 `some`，《[表达式](../lang/expressions.md)》 第 3 节） | — |
+| `(else D X)` | 模块 `opt` 的 `@inline` 定义 `(def @inline (else d x) (case (some v) v none d x))`（照 `(else d:a x:a?) a` 用；`opt` 的别名带 `@default else`，《[和类型、case 和类型别名](../lang/sums.md)》 第 7 节）：`X` 有值时给出它，none 时给出 `D`（`D` 是值参数，每次调用都求值）；`X?` 用在要 `X` 的地方时这样给出 `X`（《[求值](../lang/evaluation.md)》 第 3.3 节） | — |
 | `main` | 模块 `mba` 的 `@inline` 定义 `(def @inline (main l) l \| (index 0))`（照 `(main l:[a]) a?` 用）：列表的第一个元素，`(main R)` 是 `R` 的，单独写在要元素的地方是上一步输出的 | 空列表给出 none |
 | `(if C a b)` | 对 `x` 求 `C`，真时运行 `a`，否则运行 `b`（什么都不做就写 `id`）；`(if c:a->num p:a->b q:a->b x:a) b`，两个分支给同一个类型 | — |
 | `(retry C a b)` | 运行 `a`；`C` 对 `a` 的结果成立时，在收到的值上运行 `b`，`b` 的第一个元素不比 `a` 的大时取 `b` | `b` 给出空列表时取 `a`；`a` 给出空列表、`b` 不空时取 `b` |
@@ -100,26 +100,41 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 time_limit = inf
 (def (past) clock >= time_limit)
 (extern (skip x:a) a)
-(def @inline (timed p) (if past skip p))
-(def @inline (cand enabled:num n p) (timed (if enabled (origin n (bit_split_budget = (counter cand_bit_splits bit_split_budget) | p)) empty)))
+(def @inline (timed p) (if past skip p all_of))
+(def @inline (cand enabled:num n p:[term]->[term]) (timed (if enabled (origin n (bit_split_budget = (counter cand_bit_splits bit_split_budget) | p)) empty all_of)))
 ```
 
 `past` 在 `clock` 到了 `time_limit` 时给出 1；`skip` 原样给出收到的值并计一次跳过（同内置函数的跳过）；`timed` 是 `(timed p:a->a) a`，给出别的类型的步骤要自己写转换（`(if past some p)`）。
 
 `(cand pre_unified "unified" p)` 是预处理的一种重建：开关 `pre_unified` 为 0 时给出空列表，否则在最多 `cand_bit_splits` 对的 `bit_split_budget` 下运行 `p`（括号里的序列是作用域，这个计数器到此为止），来源都改为 `unified`，记 `pre/unified/made`。开关作为值参数显式写出，因为语言里不能由文本 `n` 拼出变量名 `pre_n`；没有开关的写 `(cand 1 "first" p)`。
 
-**循环**也不是内置函数，是递归的 `def`（没有循环的语法）：`repeat`、`repeat_then` 在语言的模块 `pipe` 里（`src/lang/core/pipe.pipe`，只用 `if`、`same`、`index`，每个程序都能用；签名由函数体推出，对元素类型多态：`(repeat_then n:num p:[a]->[a] rest:[a]->[a] g:[a]) [a]`），按大小比较的 `smaller`、`repeat_smaller` 在 `mba` 里。`repeat` 的意思同 Stratego、Ltac 的 `repeat`：重复到第一个元素不再变化，`(repeat 0 p)` 和 `(repeat n id)` 都是 `id`。
+**循环**也不是内置函数，是递归的 `def`（没有循环的语法）：`repeat`、`repeat_then` 和按大小比较的 `smaller`、`repeat_smaller` 都在 `mba` 里，写成 `[term]` 的（`(repeat_then n:num p:[term]->[term] rest:[term]->[term] g:[term]) [term]`）。`all_of` 是原样给出列表 `g:[term]` 的 `@inline` 定义，在 `id` 会在 `apply` 和 `map` 之间分不出的地方写它；`(on_main D f)` 是第一个元素上的 `f`，列表为空时 `D`。`repeat` 的意思同 Stratego、Ltac 的 `repeat`：重复到第一个元素不再变化，`(repeat 0 p)` 和 `(repeat n id)` 都是 `id`。
 
 ```
-(def (repeat_then n:num p rest g)
+(def @inline (main l) l | (index 0))
+(def @inline (all_of g:[term]) g)
+(def @inline (on_main d f g:[term]) g | main | (case some f none d))
+(def (smaller n:text p:[term]->[term] g)
+  g | (tag n trace
+    (old = all_of | p | (if ((on_main inf size) < (on_main inf size old)) id old all_of))))
+(def (repeat_smaller n:num p:[term]->[term] g)
   g | (if (n > 0)
-    (old = id | p | (if ((any 1) && (same (index 0 old) (index 0)))
-      id
-      (if (n > 1) (repeat_then (n - 1) p rest) rest)))
-    rest))
-(def (repeat n:num p g) g | (repeat_then n p id))
-(def (smaller n:text p:[term]->[term] g) g | (tag n trace (old = id | p | (if ((else inf (size main)) < (else inf (size (main old)))) id old))))
-(def (repeat_smaller n:num p:[term]->[term] g) g | (if (n > 0) (old = id | p | (if ((else inf (size main)) < (else inf (size (main old)))) (repeat_smaller (n - 1) p) id)) id))
+    (old = all_of
+     | p
+     | (if ((on_main inf size) < (on_main inf size old)) (repeat_smaller (n - 1) p) id all_of))
+    id
+    all_of))
+(def (repeat_then n:num p:[term]->[term] rest:[term]->[term] g:[term])
+  g | (if (n > 0)
+    (old = all_of
+     | p
+     | (if ((any 1) && (same (index 0 old) (index 0)))
+         id
+         (if (n > 1) (repeat_then (n - 1) p rest) rest all_of)
+         all_of))
+    rest
+    all_of))
+(def (repeat n:num p:[term]->[term] g:[term]) g | (repeat_then n p id))
 ```
 
 - `(repeat_then N p rest)` 重复 `p` 至多 `N` 次，第一个元素不再变化时停；第 `N` 次还在变时接着运行 `rest`（`N` 为 0 时直接运行 `rest`）。"不再变化"用 `same` 比较（结果为空时不算不变）。默认 `pipeline` 用它把各轮接起来：`(repeat_then 1 (first_round ...) (repeat_then (restarts - 1) (later ...) (repeat extra ...)))`，后面的轮只在前面的轮次数用完、结果还在变时运行。
@@ -132,13 +147,13 @@ time_limit = inf
 **留下见过的最小的项**：默认 `pipeline` 把至今见过的最小的项存在变量 `low`（`[term]`）里。开头 `low = empty`；每次预处理、每次提取之后（还有 polish 之后、各轮之后），一步
 
 ```
-low = (newest = id | low | (best 1 id newest))
+low = (newest = all_of | low | (best 1 id newest))
 ```
 
 把这一步的列表和 `low` 合起来取最小的一个（同样大小时 `low` 里的在前，所以留下的是最先见到的那个），收到的值原样传下。这一步作为参数 `seen` 传给 `@inline` 函数 `(first_round seen)`、`(later seen)`（它们在各自的预处理和提取后面写 `| seen`），它在调用处的运行里读写 `low`。最后
 
 ```
-(def (smallest_first low:[term] g:[term]) g | (union (low | (filter (size < (else 0 (size (main g)))))) id))
+(def (smallest_first low:[term] g:[term]) g | (union (low | (filter (size < (on_main 0 size g)))) id))
 ```
 
 在 `low` 的项比结果的第一个元素严格更小时把它放到最前面，否则原样返回。`best` 过了时限给回最后一个参数的值，`union`、`filter` 和 `smallest_first` 照常执行，所以过了截止时刻 `low` 不再更新，`smallest_first` 照常把截止前记下的项放到前面。
@@ -230,7 +245,7 @@ low = (newest = id | low | (best 1 id newest))
 ```
 (def (rebuild sub:[term]->[term] t:term)
   t | (lowbits lowbits_lims) | unshift
-  | (first (tfunc_whole tfunc_lims) (sub | (if use_cluster_regions (cluster_top wide_lims use_clustered sub) id) | (tfunc tfunc_lims))))
+  | (first (tfunc_whole tfunc_lims) (sub | (if use_cluster_regions (cluster_top wide_lims use_clustered sub) id all_of) | (tfunc tfunc_lims))))
 
 (def (finish sub:[term]->[term] t:term)
   t
@@ -283,25 +298,25 @@ pass 重建子项（或由子项得到的形式）时运行它的 `sub` 参数�
 
 ```
 # 只在没有乘积时关掉 poly_mba（按项的形状选 pass）
-use_poly_mba = use_poly_mba && (else 0 (mul main)) > 0
+use_poly_mba = use_poly_mba && (on_main 0 mul) > 0
 
 # 从同一个起点做两种重建，取小的
-t = id | (best 1 rewrite (t | use_clustered = 0 | rewrite))
+t = all_of | (best 1 rewrite (t | use_clustered = 0 | rewrite))
 
 # 另一种重建，只在它确实不同且更小时加进列表里
-t = id | (union id (cand pre_halve_input "halve_input" (t | (halve rewrite) | (filter (!(same (main t)) && size < (size (main t)))) | (rebuild rewrite))))
+t = all_of | (union id (cand pre_halve_input "halve_input" (t | (halve rewrite) | (filter (!(same (main t)) && size < (on_main inf size t))) | (rebuild rewrite))))
 
 # 先存默认值，条件满足时覆盖
-b = id | (if (mixed main) (rewrite | b = id) id) | (b | id)
+b = all_of | (if (on_main 0 mixed) (rewrite | b = all_of) id all_of) | (b | all_of)
 
 # 变量存另一条管线的结果，收到的值原样传下去
-t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (else inf (size (main t)))))
+t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (on_main inf size t)))
 
 # 给一段步骤限时，到期后其中 mba 的函数给回最后一个参数的值，接着运行后面的
 (lowbits lowbits_lims) | time_limit = clock + 500 | (relate relate_lims memo_key rewrite) | (tfunc tfunc_lims) | time_limit = inf | (finish rewrite)
 
 # 只在这一段里改限值，值按上一步的输出算
-(split_lims = (new_split_lims splits split_depth ((else 0 (vars main)) * 2) split_max_unknown_bits lowbits_lims) | (split_bits split_lims (rebuild rewrite))) | rewrite
+(split_lims = (new_split_lims splits split_depth ((on_main 0 vars) * 2) split_max_unknown_bits lowbits_lims) | (split_bits split_lims (rebuild rewrite))) | rewrite
 
 # 局部改写：每步只在变小时采用，一轮变小了就再来一轮，至多 8 轮
 (scope (rewrites = polish_rewrites
@@ -315,7 +330,7 @@ t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (else inf (si
 ```bash
 eggy1 --show-passes                                         # 命令行写的程序（注释行）和当前的全部设置
 eggy1 --passes "extra=0 off=relate" -n u32 "expr"
-eggy1 --passes "prepass=lowbits | (if (mixed main) rewrite id)" -n u32 "expr"
+eggy1 --passes "prepass=(lowbits lowbits_lims) | (if (on_main 0 mixed) rewrite id all_of)" -n u32 "expr"
 eggy1 --passes "prepass=lowbits | use_relate=0 | rewrite time_limit=2000" -n u32 "expr"   # 前一项里的赋值，后一项是时限
 eggy1 --passes "file=my.pipe" -n u32 "expr"
 cargo run --release --example bench -- --passes "pre-=halve_input" bench-data/a.txt

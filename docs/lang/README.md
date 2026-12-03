@@ -23,7 +23,7 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 
 一个**程序**是一段源文本，由顶层项组成，一行一项（《[词法和语法](syntax.md)》 第 2 节），按顺序执行一次：
 
-- 定义：`(def ...)`（《[函数定义](functions.md)》）；`(type ...)`：类型别名和它的标签（《[和类型、case 和类型别名](sums.md)》 第 2 节），之后的项读在它后面；`(trait ...)`、`(impl ...)`：trait 和它的方法、实现（《[trait 和实现](traits.md)》），trait 之后的项读在它后面；`(junction ...)`：外层构造子的接点声明，只在语言和宿主登记的源里（《[和类型、case 和类型别名](sums.md)》 第 7 节）；`NAME = VALUE`：**定义**变量 `NAME`（《[化简库的变量](../lang-lib/variables.md)》，第 1.1 节）。
+- 定义：`(def ...)`（《[函数定义](functions.md)》）；`(type ...)`：类型别名和它的标签（《[和类型、case 和类型别名](sums.md)》 第 2 节），之后的项读在它后面；`(trait ...)`、`(impl ...)`：trait 和它的方法、实现（《[trait 和实现](traits.md)》），trait 之后的项读在它后面；`(def @junction ...)`、`(def @convert ...)`：一步的值怎样交给下一步，核心不带任何这样的定义（《[函数定义](functions.md)》 第 10 节，《[求值](evaluation.md)》 第 3 节）；`NAME = VALUE`：**定义**变量 `NAME`（《[化简库的变量](../lang-lib/variables.md)》，第 1.1 节）。
 - `(import "PATH")`：只能写在顶层，解析时处理（不是运行时的函数）。先按导入它的文件所在的目录找（调用方给的文本按当前目录），再找宿主登记的源文件（化简部分把 `src/mba.pipe` 编进程序，登记为 `"mba"`），都没有时报错。被导入文件的各项在导入的位置展开：定义照常登记，顶层语句在那里执行。同一个程序里一个文件只导入一次（再写只是在这里也打开它），成环报错并列出环上的文件（`import cycle: a.pipe -> b.pipe -> a.pipe`）。一个文件是一个模块，`import` 读入并打开它，`(import @qualified "PATH")` 只读入（《[词法和语法](syntax.md)》 第 3.2 节）。语言的模块和宿主的 `term` 不经 `import`，每个程序都打开。
 - **语句**：任何步骤或管线（`(parse num_type "x + y") | simplify | main | show`、`(print "hello world")`、`1 + 2`）；它的值不管是什么类型，照它的类型的 `show` 写出。
 
@@ -35,7 +35,7 @@ eggy1 执行的是语言写的程序：调用方给出一段源文本，从上�
 
 **`mba.pipe` 是库**（模块 `mba`）：只有定义（全局变量和它们的默认值、`def`、化简库内置函数的 `extern` 声明），没有要执行的语句。它定义的 `(def (simplify g:[term]) g | check_limits | pipeline | (if !(any 1) g id) | settle)` 是一次化简：先 `check_limits`，再 `pipeline`，`pipeline` 给出空列表时用 `g`，最后 `settle` 记下统计。
 
-**序言**：每个程序先读入语言的模块 `src/lang/core/{list,pipe,num,io,time}.pipe` 和宿主登记成每个程序都打开的模块（`Library::opens`；化简部分是 `src/term.pipe`）（`Program::new`，`source::prelude()`），各在自己的模块里，并打开它们（《[词法和语法](syntax.md)》 第 3.2 节）。它们声明内置函数，另外定义 `else`（《[表达式](expressions.md)》 第 3 节）、`repeat`、`repeat_then`（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
+**序言**：每个程序先读入语言的模块 `src/lang/core/{list,pipe,num,io,time}.pipe` 和宿主登记成每个程序都打开的模块（`Library::opens`；化简部分是 `src/term.pipe`）（`Program::new`，`source::prelude()`），各在自己的模块里，并打开它们（《[词法和语法](syntax.md)》 第 3.2 节）。它们声明内置函数，另外定义 `else`（《[表达式](expressions.md)》 第 3 节）；不定义接点和转换。`repeat`、`repeat_then`、`main` 和化简库用的接点在 `mba` 里（《[化简库的内置函数](../lang-lib/builtins.md)》 第 3 节）。
 
 **命令行**写出的程序（`--show-passes` 开头的注释照这个样子每项一行写出）：
 

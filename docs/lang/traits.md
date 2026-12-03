@@ -65,7 +65,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 ## 3. 约束和签名
 
 - 调用一个方法要它的 trait 对那个类型的实现：`(pretty 3)` 要 `pretty num`。类型在检查时定下，所以实现也在检查时定下；没有实现是检查错误（第 6 节）。
-- 方法的参数是 trait 的参数时，它是类型变量，值照接点的规则 1 原样交给它（《[求值](evaluation.md)》 第 3 节）：`[num] | pretty` 要的是 `pretty [num]`，不对每个元素调用（同 `id`）。别的参数、调用的各种写法（写出最后一个参数、由上一步的输出填入、单独写的名字、部分应用、函数类型的位置）都同别的函数。
+- 方法的参数是 trait 的参数时，它是类型变量（《[求值](evaluation.md)》 第 3.2 节）：`[num] | pretty` 同 `[num] | id`，有 `apply` 和 `map` 时两个一样具体，要写出类型（`(pretty l)`）。别的参数、调用的各种写法（写出最后一个参数、由上一步的输出填入、单独写的名字、部分应用、函数类型的位置）都同别的函数。
 - **约束**：一个 `def` 在自己签名的类型变量上调用方法（直接，或经过别的带约束的函数），推出的签名带上这个约束，写在结果后面：
 
   ```
@@ -137,7 +137,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 - **角色的属性**：`@equality`、`@order`、`@display` 告诉核心这个 trait 担任的角色：`@equality` 的方法是比较（`distinct`、`==` 的元组规则、结构化的比较），`@order` 的是先后，`@display` 的是 `print` 和程序的值的写出；元组的规则和 `@derive` 只对这三个。核心按属性找它们，不按名字。属性写在 `trait` 之后、头之前，每个 trait 至多一个（`trait eq has one role; found @equality and @order`），每个属性至多一个 trait 有（`@equality is declared on eq and on eq2: one trait has it`），方法要合这个角色：`@equality`、`@order` 的 trait 只有一个方法、是两个参数类型的值给出 `num` 的运算符，`@display` 的只有一个方法、取一个参数类型的值给出 `text`；别的属性报 `unknown attribute @hash; known: @equality @order @display`。这些是读登记的源时的错误；程序的 trait 不能写属性（`trait same2: @equality is written only in the sources the language and the host register`）。
 
 - **运算符是方法**：`==`、`<`、`+ - * /` 是这些 trait 的方法，只写成中缀（`a == b`、`a < b`），`num.<` 读不出来；运算符的符号作方法名、`def` 名只在登记的源里，程序的 trait 给方法起名字（`== is an operator of the language; a trait of a program names its methods`）。`a OP b` 是看得见的名字为 `OP` 的函数的调用（《[表达式](expressions.md)》 第 1 节），两个操作数是同一类型的值，类型不同报 `x < 3 has operands of two types: term and num`。`!= > <= >=` 不是方法，是模块 `num` 的 `@inline` 定义：`(def @inline (!= x y) !(x == y))`、`(def @inline (> x y) y < x)`、`(def @inline (<= x y) !(y < x))`、`(def @inline (>= x y) !(x < y))`，所以一个类型有 `ord` 就有 `> <= >=`，有 `eq` 就有 `!=`；操作数照写下的先后求值，照写下的样子打印，报错说写下的调用和操作数，不带 `in @inline` 的前缀。`ord` 没有超类：有 `ord` 不要求有 `eq`。
-- **`eq`**：两边要是同一类型（`x == 3 compares term and num`），同其他 trait 的方法，没有例外：一边是 `X?`、另一边是 `X` 也是类型不同（`(size main) == 3 compares num? and num: write (else D (size main))`），和类型的值也一样（`(some (some 1)) == (some 1)` 报两边的类型不同）。
+- **`eq`**：两边要是同一类型（`x == 3 compares term and num`），同其他 trait 的方法，没有例外：一边是 `X?`、另一边是 `X` 也是类型不同（`o == 3 compares num? and num: write (else D o)`），和类型的值也一样（`(some (some 1)) == (some 1)` 报两边的类型不同）。
 - **`show`** 的方法 `show` 是普通的函数：`(show x)`、`x | show`。它的参数是类型变量，所以列表原样交给它（规则 1），`[term] | show` 给出整个列表的文本 `[x, (x + y)]`，不对每个元素调用；要每个元素的文本时给元素类型的参数写函数（`(def (txt t:term) (show t))`，`g | txt`）。`main | show` 给出 `text`（none 写成 `none`）。
 - **实现**：
 
@@ -154,9 +154,9 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
   | 函数类型 | 没有，也写不出 | 没有 | 没有 | 没有 | — |
 
   元组的位置个数不定，写不成有限个 `impl` 项，所以是语言的一条规则；只对 `eq`、`ord`、`show`，程序的 trait 照旧没有元组的实现（`a tuple has no impls`）。`--show-builtins` 在 `num`、`io` 两节各写一行注释说明它。列表、`X?` 先没有 `ord`；`arith` 只有 `num` 的，程序可以给自己的类型写（`(impl (arith money) (def (+ x y) ...) ...)`）。
-- **没有实现**：`x < x` 在 `term` 上报 `x < x: term has no ord: write (impl (ord term) ...)`，`x > x` 同样（`>` 调用 `<`）；`"a" + "b"` 报 `"a" + "b": text has no arith: write (impl (arith text) ...)`。一个操作数是 `X?` 或列表、而另一个是 `X` 或要的实现在 `X` 上有时，提示写出 `X`：`((size main) < 3)` 报 `(size main) gives num?, where a num is needed: write (else D (size main))`，在列表上 map 出 `[num]` 的调用报 `size takes t:term and gives num; here it gets a list: write (size X), X one element of it`。
+- **没有实现**：`x < x` 在 `term` 上报 `x < x: term has no ord: write (impl (ord term) ...)`，`x > x` 同样（`>` 调用 `<`）；`"a" + "b"` 报 `"a" + "b": text has no arith: write (impl (arith text) ...)`。一个操作数是 `X?` 或列表、而另一个是 `X` 或要的实现在 `X` 上有时，提示写出 `X`：`(o < 3)` 报 `o gives num?, where a num is needed: write (else D o)`，在列表上 map 出 `[num]` 的调用报 `size takes t:term and gives num; here it gets a list: write (size X), X one element of it`。
 - **约束**：只用比较、算术的没写类型的参数，类型由检查给，签名带约束：`(def (lt m n) m < n)` 是 `(lt m:a n:a) num where a: ord`，`(def (add m n) m + n)` 是 `(add m:a n:a) a where a: arith`；字面量定下类型：`(def (inc n) n + 1)` 是 `(inc n:num) num`。
-- **用到它们的内置函数**带约束：`(extern @pure (distinct l:[a]) [a] where a: eq)`、`(extern (first p:[a]->[a]... l:[a]) [a] where a: eq)`（"和收到的值不同"逐个元素按 `eq` 比）、`(extern @pure (same r:a? x:a?) num where a: eq)`、`(extern (print x:a...) where a: show)`。它们照约束收实现，写出的实现（不按结构比较的 `eq`）对 `==`、`distinct`、`same`、`first`、列表、`X?`、元组、derive 的和都给出同一个答案。`repeat_then`、`repeat` 调用 `same`，推出的签名带 `where a: eq`。
+- **用到它们的内置函数**带约束：`(extern @pure (distinct l:[a]) [a] where a: eq)`、`(extern (first p:[a]->[a]... l:[a]) [a] where a: eq)`（"和收到的值不同"逐个元素按 `eq` 比）、`(extern @pure (same r:a? x:a?) num where a: eq)`、`(extern (print x:a...) where a: show)`。它们照约束收实现，写出的实现（不按结构比较的 `eq`）对 `==`、`distinct`、`same`、`first`、列表、`X?`、元组、derive 的和都给出同一个答案。`mba` 的 `repeat_then`、`repeat` 调用 `same`，取 `[term]`，用 `term` 的实现。
 - **`print`** 的每个实参各有自己的类型：声明里只有最后一个 `TYPE...` 参数用到的类型变量（`print` 的 `a`）在每个实参处各是那个实参的类型（《[化简库的内置函数](../lang-lib/builtins.md)》 第 2 节），所以 `(print 1 "a" (1, x))` 对 `num`、`text`、`(num, term)` 各要一个 `show`；没写实参、写上一步的输出时要那个值的类型的 `show`。每个值照它的类型的 `show` 写出，用空格隔开。
 - **程序的值**同样照它的类型的 `show` 写出（`eggy1 run` 写到 stdout），所以检查整个程序时要它的类型有 `show`。
 - 所以**函数值不能写出**：函数类型没有 `show`，经过类型变量传过去的也在检查时报出：`(def (f x) (print x))` 推出 `(f x:a) where a: show`，之后的 `(f size)` 报 `f: term->num has no show: function values have no impls`；`(print (size, 1))` 报 `print writes (size, 1): term->num has no show: function values have no impls`；最后一步给出 `rewrite` 的程序报 `the program writes its value rewrite: [term]->[term] has no show: function values have no impls`。
