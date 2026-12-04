@@ -270,7 +270,7 @@ fn with_step<R>(f: &mut dyn FnMut(Last) -> Steps, run: impl FnOnce(u64) -> R) ->
 }
 
 /// `f` with the arguments of the call whose cell is `cell` reading `x`.
-fn reading<R>(cell: &super::ast::Cell, x: Value, f: impl FnOnce() -> R) -> R {
+pub(crate) fn reading<R>(cell: &super::ast::Cell, x: Value, f: impl FnOnce() -> R) -> R {
     struct Pop;
     impl Drop for Pop {
         fn drop(&mut self) {
@@ -364,6 +364,7 @@ impl<'a> Env<'a> {
     pub(crate) fn convert(&self, c: &RoleCall, v: Value) -> Steps {
         match &c.direct {
             Some(b) => call(b, &c.args, Last::Own(v), self),
+            None if c.call.def.inline && !super::compile::interprets() => c.args.inline_call(&c.call).whole(self, &c.args, v),
             None => self.def_whole(&c.call, &c.args, v),
         }
     }
@@ -396,6 +397,7 @@ impl<'a> Env<'a> {
             let run = Env { passes: self.passes, lex: RefCell::new(lex), states: self.states.clone() };
             match &r.direct {
                 Some(b) => call(b, &r.args, v, &run),
+                None if r.call.def.inline && !super::compile::interprets() => deeper(|| r.def.name.clone(), || r.args.inline_call(&r.call).whole(&run, &r.args, v.value())),
                 None => deeper(|| r.def.name.clone(), || run.def_whole(&r.call, &r.args, v.value())),
             }
         })
@@ -729,6 +731,7 @@ impl<'a> Env<'a> {
                     with_values(self, b, args, k, Some(set), Last::Own(last), |vs, last| fed(self, &args.cell, last, |x| call_on(b, args, vs, x, self)))?
                 }
             },
+            Pipe::App(Fun::Def(c), args) if c.def.inline && !super::compile::interprets() && !c.def.sig.gives_nothing() => args.inline_call(c).call(self, args, Last::Ref(set)),
             Pipe::App(Fun::Def(c), args) if !c.def.sig.gives_nothing() => match written_at(&c.def, args) {
                 Some(k) if infix(&c.def) => fed(self, &args.cell, Last::Ref(set), |x| self.def_written(c, args, k, x.get())),
                 Some(k) => self.def_written(c, args, k, set),
@@ -794,15 +797,19 @@ impl<'a> Env<'a> {
                 body => step(body, x, self),
             };
         }
-        deeper(|| c.def.name.clone(), || {
-            let caller = self.lex.borrow().clone();
-            let frame = Frame { def: c.def.clone(), args: args.clone(), caller: caller.clone() };
-            let lex = Lex { regs: caller.regs.clone(), frame: Some(frame), given: caller.given.clone(), dicts: caller.dicts.clone() };
-            let outer = self.lex.replace(Rc::new(lex));
-            let out = c.code.get(|| super::compile::inline_body(c.body.clone()))(self, x);
-            self.lex.replace(outer);
-            out
+        self.in_frame(&c.def, args, || match &*c.body {
+            Pipe::Seq(ps) => ps.iter().try_fold(x, |s, p| step(p, s, self)),
+            body => step(body, x, self),
         })
+    }
+
+    /// `f` in the caller's run with the frame of a call of the `@inline` function `d` with
+    /// `args`, whose parameters its body reads.
+    pub(crate) fn in_frame<R>(&self, d: &std::sync::Arc<super::defs::Def>, args: &Args, f: impl FnOnce() -> R) -> R {
+        let caller = self.lex.borrow().clone();
+        let frame = Frame { def: d.clone(), args: args.clone(), caller: caller.clone() };
+        let lex = Lex { regs: caller.regs.clone(), frame: Some(frame), given: caller.given.clone(), dicts: caller.dicts.clone() };
+        self.within(Rc::new(lex), f)
     }
 
     /// The definition a call of `d` runs: for a late one (`Def::late`), the one at its place in
@@ -842,7 +849,7 @@ impl<'a> Env<'a> {
 
     /// `run` on `args` with `x` as its last argument: in place where it is a literal, else
     /// given to the run.
-    fn last_given(&self, args: &Args, x: Value, run: impl FnOnce(&Args) -> Steps) -> Steps {
+    pub(crate) fn last_given(&self, args: &Args, x: Value, run: impl FnOnce(&Args) -> Steps) -> Steps {
         let base = self.lex.borrow().given.len();
         let (last, given) = match Lit::of(x) {
             Ok(l) => (Pipe::Lit(l), None),
@@ -887,15 +894,7 @@ impl<'a> Env<'a> {
         };
         let out = match direct.is_some() {
             true => scoped(run),
-            false => {
-                let caller = self.lex.borrow().clone();
-                let frame = Frame { def: c.def.clone(), args: args.clone(), caller: caller.clone() };
-                let lex = Lex { regs: caller.regs.clone(), frame: Some(frame), given: caller.given.clone(), dicts: caller.dicts.clone() };
-                let outer = self.lex.replace(Rc::new(lex));
-                let out = scoped(run);
-                self.lex.replace(outer);
-                out
-            }
+            false => self.in_frame(&c.def, args, || scoped(run)),
         };
         failed().map_or(out, Err)
     }
@@ -934,6 +933,7 @@ impl<'a> Env<'a> {
             Pipe::Var(Slot::Local(n, _)) => self.lex.borrow().regs.borrow().get(n).cloned().ok_or_else(|| unbound(n))?,
             Pipe::Var(Slot::Given(k)) => self.given(*k),
             Pipe::Apply(a) => self.apply_step(a, set.clone())?,
+            Pipe::App(Fun::Def(c), args) if c.def.inline && !super::compile::interprets() => args.inline_call(c).call(self, args, Last::Ref(set))?,
             Pipe::App(Fun::Def(c), args) if let Some(k) = written_at(&c.def, args) => self.def_written(c, args, k, set)?,
             Pipe::App(Fun::Def(c), args) if c.def.inline => fed(self, &args.cell, Last::Ref(set), |x| self.def_whole(c, args, x.value()))?,
             Pipe::App(Fun::Def(c), args) => {
@@ -1185,6 +1185,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
     match p {
         Pipe::App(Fun::Builtin(b), args) if let Some(f) = fast(b, args) => Ok(Value::Word(env.operate(f, args, &v)?)),
         Pipe::App(Fun::Builtin(b), args) => builtin_step(b, args, v, env),
+        Pipe::App(Fun::Def(c), args) if c.def.inline && !super::compile::interprets() => args.inline_call(c).step(env, args, v),
         Pipe::App(Fun::Def(c), args) if c.def.sig.gives_nothing() => {
             match written_at(&c.def, args) {
                 Some(k) => env.def_written(c, args, k, &v)?,
@@ -1281,7 +1282,7 @@ fn builtin_step(b: &Builtin, args: &Args, v: Value, env: &Env) -> Steps {
 
 /// Whether `d` is an `@inline` function named by an operator, whose call is an expression: the
 /// junction at its cell hands the value its operands read, not its last operand.
-fn infix(d: &super::defs::Def) -> bool {
+pub(crate) fn infix(d: &super::defs::Def) -> bool {
     d.inline && super::lexer::is_operator(&d.name)
 }
 
@@ -1297,11 +1298,11 @@ pub(crate) fn written_at(d: &super::defs::Def, args: &Args) -> Option<usize> {
 /// in its place (`Pipe::Lit`), another value given (`Slot::Given`) by the run's variables returned; `None`
 /// where every one is a value already.
 fn evaluated(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Args, v: &Value) -> Result<Option<(Args, Option<Rc<Lex>>)>, Error> {
-    let ty = |i: usize| params.get(i).or_else(|| params.last().filter(|p| p.rep == super::types::Rep::Many)).map(|p| &p.ty).filter(|t| !matches!(t, Ty::Fn(..)));
-    let done = |a: &Pipe| matches!(a, Pipe::Lit(_) | Pipe::Var(Slot::Given(_)));
-    if args.iter().enumerate().all(|(i, a)| done(a) || ty(i).is_none()) {
+    if values_done(params, args) {
         return Ok(None);
     }
+    let ty = |i: usize| value_param(params, i);
+    let done = |a: &Pipe| matches!(a, Pipe::Lit(_) | Pipe::Var(Slot::Given(_)));
     let base = env.lex.borrow().given.len();
     let mut given = Vec::new();
     let mut out = Vec::with_capacity(args.len());
@@ -1325,6 +1326,18 @@ fn evaluated(env: &Env, params: &[super::types::Param], args: &[Pipe], all: &Arg
         lex.giving(all_given)
     });
     Ok(Some((Args::with_cell(out, all.cell.clone()), lex)))
+}
+
+/// The type of the value parameter of `params` argument `i` is for; `None` for a function.
+fn value_param(params: &[super::types::Param], i: usize) -> Option<&Ty> {
+    params.get(i).or_else(|| params.last().filter(|p| p.rep == super::types::Rep::Many)).map(|p| &p.ty).filter(|t| !matches!(t, Ty::Fn(..)))
+}
+
+/// Whether each argument of `args` for a value parameter of `params` is a value already, which
+/// `evaluated` leaves as it is.
+pub(crate) fn values_done(params: &[super::types::Param], args: &[Pipe]) -> bool {
+    let done = |a: &Pipe| matches!(a, Pipe::Lit(_) | Pipe::Var(Slot::Given(_)));
+    args.iter().enumerate().all(|(i, a)| done(a) || value_param(params, i).is_none())
 }
 
 /// `evaluated`, the arguments as they are where none needs it.

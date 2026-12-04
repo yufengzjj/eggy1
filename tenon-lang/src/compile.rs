@@ -42,18 +42,6 @@ pub(crate) fn step(p: &Pipe) -> Code {
     node(p)
 }
 
-/// The code of the body `p` of an `@inline` call, whose steps run in the caller's sequence.
-pub(crate) fn inline_body(p: Arc<Pipe>) -> Code {
-    let count = Counted::new(Kind::Code);
-    Arc::new(move |env, v| {
-        let _ = &count;
-        match &*p {
-            Pipe::Seq(ps) => ps.iter().try_fold(v, |v, q| super::eval::step(q, v, env)),
-            q => super::eval::step(q, v, env),
-        }
-    })
-}
-
 macro_rules! code {
     (|$env:ident, $v:ident| $body:expr) => {{
         let count = Counted::new(Kind::Code);
@@ -99,6 +87,10 @@ fn node(p: &Pipe) -> Code {
                 }),
                 false => code!(|env, v| c.fed(env, Last::Own(v))),
             }
+        }
+        Pipe::App(Fun::Def(c), args) if c.def.inline => {
+            let (call, args) = (args.inline_call(c).clone(), args.clone());
+            code!(|env, v| call.step(env, &args, v))
         }
         Pipe::App(Fun::Def(c), args) if let Some(call) = DefCall::new(&c.def, args) => match c.def.sig.gives_nothing() {
             true => code!(|env, v| {
@@ -152,6 +144,13 @@ fn expr(e: &Pipe) -> Expr {
             Arc::new(move |env, set| {
                 let _ = &count;
                 c.fed(env, Last::Ref(set))
+            })
+        }
+        Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.sig.gives_nothing() => {
+            let (call, args) = (args.inline_call(c).clone(), args.clone());
+            Arc::new(move |env, set| {
+                let _ = &count;
+                call.call(env, &args, Last::Ref(set))
             })
         }
         Pipe::App(Fun::Def(c), args) if !c.def.sig.gives_nothing() && let Some(call) = DefCall::new(&c.def, args) => Arc::new(move |env, set| {
@@ -457,6 +456,190 @@ impl DefCall {
     }
 }
 
+/// A call of an `@inline` function as code, made once for the arguments it is written with: its
+/// copy of the body (`defs::Call::body`) runs in the caller's run, its parameters read from a
+/// frame of those arguments (`Env::in_frame`), or put in place where that is the same
+/// (`defs::Call::direct`).
+pub(crate) struct InlineCall {
+    c: Arc<super::defs::Call>,
+    /// It gives nothing: a step of it passes on the value it is given.
+    nothing: bool,
+    plain: bool,
+    written: Option<Written>,
+    /// The number of arguments the body runs with.
+    given: usize,
+    /// Made where it first runs.
+    whole: OnceLock<Whole>,
+}
+
+/// The last parameter of an `@inline` call written.
+struct Written {
+    at: usize,
+    code: Expr,
+    /// The call is fed before it is evaluated (an operator's, `eval::infix`).
+    infix: bool,
+    /// The arguments before it where they are values already (`eval::values_done`), else the
+    /// parameters they are evaluated for.
+    own: Result<Args, Vec<super::types::Param>>,
+}
+
+/// How an `@inline` call runs on the value it is fed, its arguments given (`Env::def_whole`).
+enum Whole {
+    /// The last parameter, written among the others, left to the value it is fed
+    /// (`Env::last_given`).
+    LastGiven(Box<Whole>),
+    /// Steps in the caller's sequence, in a frame of the function's call where it has one.
+    Steps(Option<Arc<Def>>, Vec<Code>),
+    /// A body that gives a value: its first steps, then the value of its last.
+    Value(Option<Arc<Def>>, Vec<Code>, Given),
+    Failed(String),
+}
+
+/// The code of what an `@inline` body that gives a value gives.
+enum Given {
+    Expr(Expr),
+    /// A tuple or a function value, which the evaluator still makes.
+    Tuple(Pipe),
+}
+
+impl InlineCall {
+    pub(crate) fn new(c: &Arc<super::defs::Call>, args: &Args) -> InlineCall {
+        let d = &c.def;
+        let written = written_at(d, args).map(|k| Written {
+            at: k,
+            code: expr(&args[k]),
+            infix: super::eval::infix(d),
+            own: match super::eval::values_done(&d.sig.params, &args[..k]) {
+                true => Ok(Args::with_cell(args[..k].to_vec(), args.cell.clone())),
+                false => Err(d.sig.params.clone()),
+            },
+        });
+        let given = written.as_ref().map_or(args.len(), |w| w.at);
+        let plain = args.cell.joint().is_none_or(|j| j.plain);
+        InlineCall { c: c.clone(), nothing: d.sig.gives_nothing(), plain, written, given, whole: OnceLock::new() }
+    }
+
+    /// How it runs given its arguments, `direct` those it may put in place.
+    #[inline]
+    fn body(&self, direct: Option<&[Pipe]>) -> &Whole {
+        self.whole.get_or_init(|| whole(&self.c, self.given, direct))
+    }
+
+    /// The step of the call with `args` on `v`.
+    #[inline]
+    pub(crate) fn step(&self, env: &Env, args: &Args, v: Value) -> Result<Value, Error> {
+        match self.nothing {
+            true => {
+                self.call(env, args, Last::Ref(&v))?;
+                Ok(v)
+            }
+            false => self.call(env, args, Last::Own(v)),
+        }
+    }
+
+    /// What the call with `args` gives fed `v` (`Env::def_written`, `Env::def_whole`).
+    pub(crate) fn call(&self, env: &Env, args: &Args, v: Last) -> Result<Value, Error> {
+        let Some(w) = &self.written else {
+            return self.feed(env, args, v, |read, x| match read {
+                Some(r) => super::eval::reading(&args.cell, r.clone(), || self.body(Some(args)).run(env, args, x.value())),
+                None => self.body(Some(args)).run(env, args, x.value()),
+            });
+        };
+        // An operator's operands read the value before the `@convert` that made the one it is fed.
+        let written = |v: &Value, read: &Value, fed: bool| -> Result<Value, Error> {
+            let l = (w.code)(env, v)?;
+            let body = self.body(w.own.as_ref().ok().map(|a| &a[..]));
+            let run = |own: &Args| match fed {
+                true => self.feed(env, args, Last::Own(l), |_, x| body.run(env, own, x.value())),
+                false => body.run(env, own, l),
+            };
+            match &w.own {
+                Ok(own) => run(own),
+                Err(params) => {
+                    let (own, lex) = read_here(env, params, &args[..w.at], args, read)?;
+                    env.within_given(lex, || run(&own))
+                }
+            }
+        };
+        match w.infix && !self.nothing {
+            true => self.feed(env, args, v, |read, x| written(x.get(), read.unwrap_or(x.get()), false)),
+            false => written(v.get(), v.get(), !w.infix),
+        }
+    }
+
+    /// The call run on `x` with `args` given (`Env::def_whole`): the run of a `@junction` or
+    /// `@convert` the check chose.
+    pub(crate) fn whole(&self, env: &Env, args: &Args, x: Value) -> Result<Value, Error> {
+        self.body(Some(args)).run(env, args, x)
+    }
+
+    #[inline]
+    fn feed(&self, env: &Env, args: &Args, x: Last, f: impl Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
+        match self.plain {
+            true => f(None, x),
+            false => joined(env, args.cell.joint().expect("the joint of a site fed through one"), x, &f),
+        }
+    }
+}
+
+/// How the call `c` runs given `n` arguments, those in `direct` where it may put them in place.
+fn whole(c: &Arc<super::defs::Call>, n: usize, direct: Option<&[Pipe]>) -> Whole {
+    let d = &c.def;
+    if n + 1 == d.params.len() && !d.step() {
+        let all = vec![super::ast::given_value(); n + 1];
+        return match c.with_args(&all) {
+            Ok(c) => Whole::LastGiven(Box::new(whole(&Arc::new(c), n + 1, None))),
+            Err(e) => Whole::Failed(e),
+        };
+    }
+    let direct = direct.and_then(|a| c.direct(a));
+    let frame = direct.is_none().then(|| d.clone());
+    let body = direct.unwrap_or(&c.body);
+    if d.expr || d.gives().is_some() {
+        let (binds, last) = match &**body {
+            Pipe::Seq(ps) if direct.is_none() && d.has_names() => ps.split_last().map(|(l, b)| (b, l)).expect("a body"),
+            b => (&[][..], b),
+        };
+        let given = match d.expr {
+            true => Given::Expr(expr(last)),
+            false => Given::Tuple(last.clone()),
+        };
+        return Whole::Value(frame, binds.iter().map(node).collect(), given);
+    }
+    let steps = match &**body {
+        Pipe::Seq(ps) => ps.iter().map(node).collect(),
+        b => vec![node(b)],
+    };
+    Whole::Steps(frame, steps)
+}
+
+impl Whole {
+    fn run(&self, env: &Env, args: &Args, x: Value) -> Result<Value, Error> {
+        match self {
+            Whole::LastGiven(w) => env.last_given(args, x, |all| w.run(env, all, Value::Nothing)),
+            Whole::Steps(None, codes) => codes.iter().try_fold(x, |v, c| c(env, v)),
+            Whole::Steps(Some(d), codes) => env.in_frame(d, args, || codes.iter().try_fold(x, |v, c| c(env, v))),
+            Whole::Value(frame, binds, given) => {
+                let run = || -> Result<Value, Error> {
+                    for b in binds {
+                        b(env, x.clone())?;
+                    }
+                    match given {
+                        Given::Expr(e) => e(env, &x),
+                        Given::Tuple(p) => env.tuple_value(p, &x),
+                    }
+                };
+                let out = match frame {
+                    None => scoped(run),
+                    Some(d) => env.in_frame(d, args, || scoped(run)),
+                };
+                failed().map_or(out, Err)
+            }
+            Whole::Failed(e) => Err(Error::new(e.clone())),
+        }
+    }
+}
+
 /// `f` on `x` through the junction and the `@convert` of `j` (`Env::joined`): on each value the
 /// junction fills, made by the `@convert`, with the value before it, which the site's arguments
 /// read.
@@ -601,6 +784,15 @@ impl std::fmt::Debug for CodeSlot {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("CodeSlot")
     }
+}
+
+/// Whether every term runs by the evaluator (`set_old`).
+#[inline]
+pub(crate) fn interprets() -> bool {
+    #[cfg(feature = "testing")]
+    return old();
+    #[cfg(not(feature = "testing"))]
+    false
 }
 
 #[cfg(feature = "testing")]

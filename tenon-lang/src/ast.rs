@@ -793,12 +793,14 @@ pub struct Args {
 struct Site {
     pipes: Vec<Pipe>,
     codes: std::sync::OnceLock<Box<[super::compile::ArgCode]>>,
+    /// For the arguments of a call of an `@inline` function, the call's code.
+    inline: std::sync::OnceLock<std::sync::Arc<super::compile::InlineCall>>,
 }
 
 impl Args {
     /// `list` with the cell `cell`, as a copy of an application keeps it.
     pub fn with_cell(list: Vec<Pipe>, cell: Cell) -> Args {
-        Args { list: std::sync::Arc::new(Site { pipes: list, codes: Default::default() }), cell }
+        Args { list: std::sync::Arc::new(Site { pipes: list, codes: Default::default(), inline: Default::default() }), cell }
     }
 
     #[inline]
@@ -816,6 +818,12 @@ impl Args {
     #[inline]
     pub(crate) fn value_code(&self, i: usize, t: &Ty) -> &super::compile::Expr {
         self.arg_code(i).value.get_or_init(|| super::compile::value_arg(&self.list.pipes[i], t))
+    }
+
+    /// The code of the call of the `@inline` function `c` these are the arguments of.
+    #[inline]
+    pub(crate) fn inline_call(&self, c: &std::sync::Arc<Call>) -> &std::sync::Arc<super::compile::InlineCall> {
+        self.list.inline.get_or_init(|| std::sync::Arc::new(super::compile::InlineCall::new(c, self)))
     }
 
     /// The code of argument `i` as a condition.
