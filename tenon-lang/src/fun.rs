@@ -45,16 +45,19 @@ enum Body<'a> {
     /// A call with parameters left, the previous step's output the last (`ast::Apply`), and the
     /// arguments it was given so far.
     Partial(Closure),
+    /// The step a junction's call is given.
+    Step(super::call::Step<'a>),
 }
 
 impl Body<'_> {
-    fn pipe(&self) -> &Pipe {
-        match self {
+    fn pipe(&self) -> Option<&Pipe> {
+        Some(match self {
             Body::Def(_, p) => p,
             Body::Term(p, _) => p,
             Body::Arg(args, i) => &args[*i],
             Body::Partial(c) => &c.body,
-        }
+            Body::Step(_) => return None,
+        })
     }
 }
 
@@ -67,7 +70,7 @@ impl<'a> Fun<'a> {
         cell: Option<Cell>,
     ) -> Fun<'a> {
         let native = match body.pipe() {
-            Pipe::App(ast::Fun::Builtin(b), args)
+            Some(Pipe::App(ast::Fun::Builtin(b), args))
                 if super::flow::written_last_at(b, args).is_none()
                     && !super::check::reads_beside(args, &b.sig.params) =>
             {
@@ -144,6 +147,9 @@ impl<'a> Fun<'a> {
     /// The function argument `i` of the call `call`.
     pub fn of(call: &Call<'a>, i: usize) -> Fun<'a> {
         let env = call.env();
+        if let Some(s) = call.step(i) {
+            return Fun::of_body(None, env.passes, Body::Step(s), None, None);
+        }
         let args = call.args();
         Fun::new(&args[i], Some(&env.lex.borrow()), env.passes, Some((args.clone(), i)))
     }
@@ -164,6 +170,7 @@ impl<'a> Fun<'a> {
             Body::Term(p, None) => ast::show(p),
             Body::Arg(args, i) => ast::show(&args[*i]),
             Body::Partial(c) => ast::show(&c.body),
+            Body::Step(_) => "step".into(),
         }
     }
 
@@ -186,16 +193,15 @@ impl<'a> Fun<'a> {
     }
 
     fn body_on(&self, x: Value, env: &Env) -> Result<Value, Error> {
-        if let Body::Partial(c) = &self.body {
-            return env.run_closure(c, Last::Own(x));
-        }
         let code = match &self.body {
+            Body::Partial(c) => return env.run_closure(c, Last::Own(x)),
+            Body::Step(s) => return s(Last::Own(x)),
             Body::Def(d, _) => Some(d.pipeline_code()),
             Body::Term(_, Some(d)) => Some(d.pipeline_code()),
             Body::Arg(args, i) => Some(args.code(*i)),
-            Body::Term(_, None) | Body::Partial(_) => None,
+            Body::Term(_, None) => None,
         };
-        let p = self.body.pipe();
+        let p = self.body.pipe().expect("a term");
         let run = |x: Value| match code {
             Some(c) => c(env, x),
             None => apply_arg(p, x, env),
@@ -381,9 +387,9 @@ impl<'f, 'a> NativeCall<'f, 'a> {
     }
 }
 
-fn call_args(p: &Pipe) -> &Args {
+fn call_args(p: Option<&Pipe>) -> &Args {
     match p {
-        Pipe::App(_, args) => args,
+        Some(Pipe::App(_, args)) => args,
         _ => unreachable!("a call"),
     }
 }

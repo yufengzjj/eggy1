@@ -4,11 +4,11 @@
 //! nodes not compiled yet run by the evaluator. An error a nested run recorded (`eval::fail`)
 //! is looked for after each call of a built-in and where a native call runs code again.
 
-use super::ast::{Args, Fast, Fun, Holds, Lit, Pipe, Slot};
+use super::ast::{Args, Fast, Fun, Holds, Joint, Lit, Pipe, RoleCall, Slot};
 use super::builtins::{BuiltinRef, Impl, NativeFn};
 use super::call::Call;
 use super::error::Error;
-use super::eval::{Env, Last, Value, failed, fed, flows_not, no_word, scoped};
+use super::eval::{Env, Last, Value, failed, flows_not, no_word, scoped};
 use super::live::{Counted, Kind};
 use super::std::Operator;
 use super::sums::{Cases, Form};
@@ -318,39 +318,37 @@ impl Built {
     #[inline]
     fn fed(&self, env: &Env, x: Last) -> Result<Value, Error> {
         let Some(last) = &self.last else {
-            return after(self.feed(env, x, |y| self.call(env, y)));
+            return after(self.feed(env, x, |read, y| self.call(env, read, y)));
         };
         let x = x.get();
         let l = Last::Own(last(env, x)?);
         if self.values == 0 {
-            return after(self.feed(env, l, |y| self.on(env, &[], y)));
+            return after(self.feed(env, l, |_, y| self.on(env, &[], y)));
         }
-        let r = self.with_values(env, Some(x), l, |vs, l| self.feed(env, l, |y| self.on(env, vs, y)));
+        let r = self.with_values(env, Some(x), l, |vs, l| self.feed(env, l, |_, y| self.on(env, vs, y)));
         after(r.and_then(|r| r))
     }
 
     /// `f` on `x`, through the junction and the `@convert` the call's cell holds where it is not
     /// `plain`.
     #[inline]
-    fn feed(&self, env: &Env, x: Last, f: impl FnMut(Last) -> Result<Value, Error>) -> Result<Value, Error> {
+    fn feed(&self, env: &Env, x: Last, f: impl Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
         match self.plain {
-            true => {
-                let mut f = f;
-                f(x)
-            }
-            false => fed(env, &self.args.cell, x, f),
+            true => f(None, x),
+            false => joined(env, self.args.cell.joint().expect("the joint of a site fed through one"), x, &f),
         }
     }
 
-    /// The call on the value `x` of its last parameter (`eval::call`).
+    /// The call on the value `x` of its last parameter (`eval::call`), its arguments reading
+    /// `read`, else `x`.
     #[inline]
-    fn call(&self, env: &Env, x: Last) -> Result<Value, Error> {
+    fn call(&self, env: &Env, read: Option<&Value>, x: Last) -> Result<Value, Error> {
         if let Some(w) = &self.in_place {
             return Ok(Value::Word(w(env, x.get())?));
         }
         match self.values {
             0 => self.on(env, &[], x),
-            _ => self.with_values(env, None, x, |vs, x| self.on(env, vs, x))?,
+            _ => self.with_values(env, read, x, |vs, x| self.on(env, vs, x))?,
         }
     }
 
@@ -402,6 +400,49 @@ impl Built {
             Run::Operator(name) => unreachable!("{name} is evaluated in place (Env::operate)"),
             Run::Missing(name) => unreachable!("{name} is not implemented"),
         }
+    }
+}
+
+/// `f` on `x` through the junction and the `@convert` of `j` (`Env::joined`): on each value the
+/// junction fills, made by the `@convert`, with the value before it, which the site's arguments
+/// read.
+fn joined(env: &Env, j: &Joint, x: Last, f: &dyn Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
+    let fill = |x: Last| match &j.convert {
+        None => f(None, x),
+        Some(c) => {
+            let x = x.value();
+            let made = convert(env, c, x.clone())?;
+            f(Some(&x), Last::Own(made))
+        }
+    };
+    match &j.junction {
+        Some(r) if !j.applies => junction(env, r, x, &fill),
+        _ => fill(x),
+    }
+}
+
+/// The run of the `@junction` `r` on `x`, its step `step`: the built-in its body is one call of
+/// given `step` as its first argument, else its body by the evaluator.
+fn junction(env: &Env, r: &RoleCall, x: Last, step: &dyn Fn(Last) -> Result<Value, Error>) -> Result<Value, Error> {
+    match r.direct.as_ref().and_then(|b| native(b, &r.args)) {
+        Some(f) => f.call(&Call::of_step(&r.args, env, step), x),
+        None => env.run_junction(r, x, &mut |x| step(x)),
+    }
+}
+
+/// The value the `@convert` `c` makes of `v` (`Env::convert`).
+fn convert(env: &Env, c: &RoleCall, v: Value) -> Result<Value, Error> {
+    match c.direct.as_ref().and_then(|b| native(b, &c.args)) {
+        Some(f) => f.call(&Call::new(&c.args, &[], env), Last::Own(v)),
+        None => env.convert(c, v),
+    }
+}
+
+/// The native code of `b` where its call `args` evaluates no argument first.
+fn native<'b>(b: &'b BuiltinRef, args: &Args) -> Option<&'b NativeFn> {
+    match &b.imp {
+        Impl::Native(f) if b.values_end(args.len()) == 0 => Some(f),
+        _ => None,
     }
 }
 

@@ -388,7 +388,7 @@ impl<'a> Env<'a> {
 
     /// The run of the `@junction` `r` on `v`, its step `step`: the function value its first
     /// parameter takes, a `Pipe::Step` that calls `step`, which reads this run as it is.
-    fn run_junction(&self, r: &RoleCall, v: Last, step: &mut dyn FnMut(Last) -> Steps) -> Steps {
+    pub(crate) fn run_junction(&self, r: &RoleCall, v: Last, step: &mut dyn FnMut(Last) -> Steps) -> Steps {
         let dicts = self.lex.borrow().dicts.clone();
         with_step(step, |id| {
             let hook = Closure { body: std::sync::Arc::new(Pipe::Step(id)), lex: Lex::new(None), out: None };
@@ -1001,7 +1001,12 @@ impl<'a> Env<'a> {
 
 /// The error where the expression `e` gives a value that is no word, which the check rules out.
 pub(crate) fn no_word(e: &Pipe, v: &Value) -> Error {
-    let (e, k) = (super::ast::show_expr(e, 1), kind_of(v));
+    no_word_of(&super::ast::show_expr(e, 1), v)
+}
+
+/// `no_word` for the expression written `e`.
+pub(crate) fn no_word_of(e: &str, v: &Value) -> Error {
+    let k = kind_of(v);
     Error::new(format!("internal error: {e} gives {k}, no word, which the check should have \
         reported"))
 }

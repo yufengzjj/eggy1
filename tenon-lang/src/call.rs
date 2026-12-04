@@ -3,24 +3,41 @@
 
 use super::ast::Args;
 use super::error::Error;
-use super::eval::{Env, Value, run_arg};
+use super::eval::{Env, Last, Value, run_arg};
 use super::rep::Arg;
 use super::traits::{Dict, WhereDicts};
 use std::any::Any;
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// The step a junction's call is given as its first argument: the code of the site, fed
+/// each value the junction fills.
+pub(crate) type Step<'c> = &'c (dyn Fn(Last) -> Result<Value, Error> + 'c);
+
 /// A call of a native function, made on the stack for each call.
 pub struct Call<'c> {
     args: &'c Args,
     values: &'c [Value],
     env: &'c Env<'c>,
+    step: Option<Step<'c>>,
 }
 
 impl<'c> Call<'c> {
     #[inline]
     pub(crate) fn new(args: &'c Args, values: &'c [Value], env: &'c Env<'c>) -> Call<'c> {
-        Call { args, values, env }
+        Call { args, values, env, step: None }
+    }
+
+    /// The call `args` of a junction's built-in, `step` its first argument.
+    #[inline]
+    pub(crate) fn of_step(args: &'c Args, env: &'c Env<'c>, step: Step<'c>) -> Call<'c> {
+        Call { args, values: &[], env, step: Some(step) }
+    }
+
+    /// The step argument `i` is, where it is the step of a junction.
+    #[inline]
+    pub(crate) fn step(&self, i: usize) -> Option<Step<'c>> {
+        self.step.filter(|_| i == 0)
     }
 
     /// The arguments as written, function arguments among them.
@@ -69,14 +86,24 @@ impl<'c> Call<'c> {
         if let Some(e) = super::eval::failed() {
             return Err(e);
         }
-        run_arg(self.args, i, v, self.env)
+        match self.step(i) {
+            Some(s) => s(Last::Own(v)),
+            None => run_arg(self.args, i, v, self.env),
+        }
     }
 
     /// Whether the condition argument `i` is not 0 for `v`; false where it fails, which the
     /// run then gives.
     #[inline]
     pub fn holds(&self, i: usize, v: &Value) -> bool {
-        self.args.cond_code(i)(self.env, v).unwrap_or_else(|e| {
+        let n = match self.step(i) {
+            Some(s) => s(Last::Ref(v)).and_then(|w| match w {
+                Value::Word(n) => Ok(n),
+                w => Err(super::eval::no_word_of("step", &w)),
+            }),
+            None => self.args.cond_code(i)(self.env, v),
+        };
+        n.unwrap_or_else(|e| {
             super::eval::fail(&e);
             0
         }) != 0
