@@ -146,3 +146,21 @@ fn libraries_of_other_texts_are_kept_a_few_at_a_time() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_library_keeps_its_own_junctions_whatever_the_programs_reading_it_define() {
+    super::install();
+    let dir = std::env::temp_dir().join(format!("tenon-junctions-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let lib = dir.join("lib.tn");
+    std::fs::write(&lib, "(def @junction (apply step x) (step x))\n(def (lib_inc n:num) n + 1)\n(def (lib_bump n:num) n | lib_inc)\nlib_seen = (3 | lib_inc)\n").unwrap();
+    let path = lib.display().to_string().replace('\\', "/");
+    let run = |own: &str| compile_and_run(&format!("(import \"{path}\")\n{own}\nmine = (3 | lib_inc)\n((lib_bump 3), lib.lib_seen, mine)"));
+    let twice = "(def @junction (twice step x) (step (step x)))";
+    let thrice = "(def @junction (thrice step x) (step (step (step x))))";
+    for _ in 0..2 {
+        assert_eq!(run(twice), "(4, 4, 5)");
+        assert_eq!(run(thrice), "(4, 4, 6)");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

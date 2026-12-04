@@ -58,6 +58,8 @@ pub struct Def {
     pub role: Option<RoleSig>,
     /// The types the check records on its body.
     pub(crate) recorded: super::infer::Recorded,
+    /// What a function argument that is a call of it alone tells itself apart by (`fun::serial`).
+    pub(crate) serial: super::fun::Serial,
     pub(crate) count: super::live::Counted,
 }
 
@@ -156,7 +158,7 @@ impl Def {
             pipeline, inline, flat: inline, last: d.last.clone(), expr: d.expr, out: d.out.clone(),
             sig: Sig { settles: super::types::Settles(Some(d.wheres.clone())), ..make_sig(d) }, slot, written: if inline { d.written.clone() } else { Vec::new() },
             open: false, wheres: d.wheres.clone(), method: false, role: d.role.clone(), recorded: d.recorded.clone(),
-            count: super::live::Counted::new(super::live::Kind::Def),
+            serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
         }
     }
 
@@ -170,7 +172,7 @@ impl Def {
             pipeline: body, inline: false, flat: false, last: None, expr: false,
             out: None, sig, slot: None, written: Vec::new(), open: false,
             wheres: Default::default(), method: false, role: None, recorded: Default::default(),
-            count: super::live::Counted::new(super::live::Kind::Def),
+            serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
         }
     }
 
@@ -184,7 +186,7 @@ impl Def {
             expr: self.expr, out: self.out.clone(), sig: self.sig.clone(), slot: self.slot,
             written: self.written.clone(), open: false, wheres: self.wheres.clone(),
             method: self.method, role: self.role.clone(), recorded: self.recorded.clone(),
-            count: super::live::Counted::new(super::live::Kind::Def),
+            serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
         })
     }
 

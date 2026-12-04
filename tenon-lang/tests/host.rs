@@ -379,3 +379,23 @@ fn install_reports_carriers_and_rust_types_that_do_not_fit() {
     assert!(e.starts_with("(extern (t1.f t:sym) num): host::counted ("), "{e}");
     assert!(e.ends_with(") takes a tally as parameter 1"), "{e}");
 }
+
+#[test]
+fn a_shared_node_is_another_memo_key_where_a_program_redefines_what_it_calls() {
+    install();
+    let dir = std::env::temp_dir().join(format!("tenon-ids-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let lib = dir.join("ml.tn");
+    std::fs::write(&lib, "(import \"toy\")\n(def (step g:[sym]) g | upper)\n(def (run g:[sym]) g | (memo \"ml\" budget (best 1 step)))\n").unwrap();
+    let path = lib.display().to_string().replace('\\', "/");
+    let run = |own: &str| {
+        let mut p = Program::new();
+        p.read(&format!("(import \"{path}\")\n{own}\n(sym \"ab\") | list.one | run")).unwrap_or_else(|e| panic!("{e}"));
+        let (c, _) = p.finish().unwrap_or_else(|e| panic!("{e}"));
+        execute(&c, &Options::default()).unwrap_or_else(|e| panic!("{e}")).written.unwrap()
+    };
+    assert_eq!(run(""), "[AB]");
+    assert_eq!(run("(def (ml.step g:[sym]) g | (toy.trim 1))"), "[a]");
+    assert_eq!(run(""), "[AB]");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

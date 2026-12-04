@@ -83,13 +83,14 @@ impl Session {
     fn advance(&mut self, before: &Program, from: usize) -> Result<Reply, Error> {
         self.prog.passes.program[..from].clone_from_slice(&before.passes.program[..from]);
         self.prog.passes.program[from..].iter_mut().for_each(|t| t.run = true);
+        self.prog.passes.ids.born = crate::fun::serial_now();
         let p = &self.prog.passes;
         let changed: Vec<usize> = (0..p.defs.len()).filter(|&k| before.passes.defs.get(k).is_none_or(|d| !std::sync::Arc::ptr_eq(d, &p.defs[k]))).collect();
         let names = || p.globals.clone();
         let checked = parsing(&mut names(), || p.check_new(from, &changed, before.top(), true)).map_err(Error::new)?;
         parsing(&mut names(), || crate::overlap::check(&p.defs)).map_err(Error::new)?;
         parsing(&mut names(), || crate::sums::check_defaults(&p.defs)).map_err(Error::new)?;
-        self.prog.passes.program[from..].iter_mut().for_each(|t| t.recorded = checked.recorded.clone());
+        self.prog.passes.program[from..].iter_mut().filter(|t| t.seq == 0).for_each(|t| t.recorded = checked.recorded.clone());
         let mut warnings = self.prog.notes()[before.notes().len()..].to_vec();
         warnings.extend(checked.warnings);
         warnings.dedup();

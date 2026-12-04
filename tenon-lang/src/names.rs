@@ -24,6 +24,8 @@ pub struct Space {
     /// Each module read, the key of its source (a file, or a source the host registers) and
     /// how the import wrote it.
     pub loaded: Vec<(String, String, String)>,
+    /// Each import: the module whose text writes it, then the module it reads.
+    pub reads: Vec<(String, String)>,
     /// For each name a `def`, `let` or variable defines, the modules it is defined in; shared
     /// by the copies of a parse until one defines more.
     defined: std::sync::Arc<FastMap<String, Vec<String>>>,
@@ -45,6 +47,23 @@ impl Space {
     /// Whether the module `m` has been read.
     pub fn is_loaded(&self, m: &str) -> bool {
         self.loaded.iter().any(|(n, ..)| n == m)
+    }
+
+    /// The modules whose `@junction` and `@convert` definitions apply at the sites of `m`:
+    /// `m`, those every program opens, and those `m` reads, directly or through others.
+    pub(crate) fn read_by(&self, m: &str) -> Vec<String> {
+        let mut out: Vec<String> = std::iter::once(m.to_string()).chain(core().iter().map(|c| c.to_string())).collect();
+        let mut i = 0;
+        while i < out.len() {
+            let by = out[i].clone();
+            for (_, r) in self.reads.iter().filter(|(b, _)| *b == by) {
+                if !out.contains(r) {
+                    out.push(r.clone());
+                }
+            }
+            i += 1;
+        }
+        out
     }
 
     /// The modules a name written without one is looked up in: its own first, then those it

@@ -1,5 +1,5 @@
-//! The junction a site takes, chosen from the `@junction` and `@convert` definitions of the
-//! program (`docs/core-design.md` 16): the definitions whose patterns the value that flows and
+//! The junction a site takes, chosen from the `@junction` and `@convert` definitions that apply
+//! in the module the site is in (`docs/modules.md` 3): the definitions whose patterns the value that flows and
 //! the step match one way, the most specific of them, and for the value it fills at most one
 //! `@convert` where its type is not the one the step takes; and how a run calls them
 //! (`ast::Joint`).
@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, Weak};
 
 thread_local! {
-    /// The `@junction` and `@convert` definitions of the program whose check is under way.
+    /// The `@junction` and `@convert` definitions the check under way chooses from (`scope`).
     static ROLES: RefCell<Arc<[Arc<Def>]>> = RefCell::new(Arc::from([]));
     /// The choices `junction` made, by the definitions chosen from, held weakly: the address of
     /// one held so is not given to another.
@@ -20,10 +20,12 @@ thread_local! {
 
 type Seen = Vec<(Vec<Weak<Def>>, (Ty, bool), Pick<(Weak<Def>, Option<Weak<Def>>)>)>;
 
-/// `f` with the definitions of `defs` those its checks choose from.
+/// `f` with the definitions of `defs` that apply in the module of the text read
+/// (`Space::read_by`) those its checks choose from.
 pub(crate) fn scope<'d, R>(defs: impl Iterator<Item = &'d Arc<Def>>, f: impl FnOnce() -> R) -> R {
+    let read = super::names::with(|s| s.read_by(&s.own));
     let mut roles: Vec<Arc<Def>> = Vec::new();
-    for d in defs.filter(|d| d.role.is_some()) {
+    for d in defs.filter(|d| d.role.is_some() && read.contains(&d.module)) {
         roles.retain(|e| e.module != d.module || e.name != d.name);
         roles.push(d.clone());
     }

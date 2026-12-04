@@ -32,6 +32,8 @@ pub struct Compiled {
     pub(crate) shows: super::ast::Cell,
     /// The type of its value, which the check gives.
     pub(crate) value_ty: super::ast::TyCell,
+    /// How its function arguments are told apart (`Fun::id`).
+    pub(crate) ids: super::fun::Ids,
 }
 
 /// An import of the program's own text: the path as written, `@qualified`, the positions in

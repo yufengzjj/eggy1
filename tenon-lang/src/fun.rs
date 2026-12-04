@@ -76,17 +76,18 @@ impl<'a> Fun<'a> {
         Fun { id, passes, body, lex, cell, native, funs, run, kept }
     }
 
-    /// The function `arg` written in the run `lex`: a parameter's argument or a function
-    /// variable's closure, as written where they come from, and a function without
-    /// parameters by the definition a call runs.
-    fn new(arg: &Pipe, lex: Option<&Rc<Lex>>, passes: &'a Compiled) -> Fun<'a> {
-        let (mut at, mut p, mut lex) = (arg as *const Pipe as u64, arg.clone(), lex.cloned());
+    /// The function `arg` written in the run `lex`, the argument at `place` (the serial of the
+    /// call's cell, the position): a parameter's argument or a function variable's closure, as
+    /// written where they come from, and a function without parameters by the definition a
+    /// call runs.
+    fn new(arg: &Pipe, lex: Option<&Rc<Lex>>, passes: &'a Compiled, place: Option<(u64, usize)>) -> Fun<'a> {
+        let (mut p, mut lex, mut place) = (arg.clone(), lex.cloned(), place);
         loop {
-            (at, p, lex) = match &p {
+            (p, lex, place) = match &p {
                 Pipe::Var(Slot::Param(i, _, _)) => {
                     let f = lex.as_ref().and_then(|l| l.frame.clone());
                     let f = f.expect("a parameter outside the body of its function");
-                    (&f.args[*i] as *const Pipe as u64, f.args[*i].clone(), Some(f.caller.clone()))
+                    (f.args[*i].clone(), Some(f.caller.clone()), Some((f.args.cell.serial(), *i)))
                 }
                 Pipe::Var(x @ (Slot::Local(_, Holds::Fn(..)) | Slot::Given(_))) => {
                     let c = match (x, lex.as_ref()) {
@@ -100,7 +101,7 @@ impl<'a> Fun<'a> {
                     if matches!(*c.body, Pipe::Apply(_)) {
                         return Fun::of_body(None, passes, Body::Partial(c), None, None);
                     }
-                    (Arc::as_ptr(&c.body) as u64, (*c.body).clone(), Some(c.lex.clone()))
+                    ((*c.body).clone(), Some(c.lex.clone()), None)
                 }
                 Pipe::Apply(a) => {
                     let l = lex.as_ref().expect("a call written in a run");
@@ -110,35 +111,38 @@ impl<'a> Fun<'a> {
                 Pipe::App(ast::Fun::Def(c), args) if c.def.late() => {
                     let d = c.latest_def(&passes.defs);
                     if !d.bare() {
-                        at ^= (Arc::as_ptr(d) as u64).rotate_left(32);
                         break;
                     }
-                    let id = Some(Arc::as_ptr(d) as u64);
+                    // Fed as it is, it is the definition wherever it is written.
+                    let plain = args.cell.joint().is_none_or(|j| j.plain);
+                    let id = passes.ids.of(if plain { d.serial.0 } else { args.cell.serial() });
                     let own = passes.defs.get(d.slot.unwrap_or(usize::MAX));
                     let own = own.filter(|e| Arc::ptr_eq(e, d));
                     let body = match own {
                         Some(d) => Body::Def(d, &d.pipeline),
                         None => Body::Term((*d.pipeline).clone(), Some(d.clone())),
                     };
-                    return Fun::of_body(id, passes, body, None, Some(args.cell.clone()));
+                    return Fun::of_body(Some(id), passes, body, None, Some(args.cell.clone()));
                 }
                 _ => break,
             };
         }
         let bare = lex.as_ref().is_none_or(|l| l.frame.is_none() && l.regs.borrow().is_empty());
-        // A junction's step is made for one run of the junction: its address is no lasting key.
-        let id = (!matches!(p, Pipe::Step(_)) && (bare || closed(&p))).then_some(at);
-        Fun::of_body(id, passes, Body::Term(p, None), lex, None)
+        // A junction's step is made for one run of the junction.
+        let id = (!matches!(p, Pipe::Step(_)) && (bare || closed(&p))).then(|| node(&p, place)).flatten();
+        Fun::of_body(id.map(|n| passes.ids.of(n)), passes, Body::Term(p, None), lex, None)
     }
 
     /// The function argument `i` of the call `call`.
     pub fn of(call: &Call<'a>, i: usize) -> Fun<'a> {
         let env = call.env();
-        Fun::new(&call.args()[i], Some(&env.lex.borrow()), env.passes)
+        let args = call.args();
+        Fun::new(&args[i], Some(&env.lex.borrow()), env.passes, Some((args.cell.serial(), i)))
     }
 
-    /// Tells functions apart in memo keys: the definition run, or the term written; `None` for
-    /// one that reads variables of the run it is written in, whose results are not memoized.
+    /// Tells functions apart in memo keys: no two functions that may give different results
+    /// have the same one in a process, and a node unchanged keeps its own; `None` for one that
+    /// reads variables of the run it is written in, whose results are not memoized.
     #[inline]
     pub fn id(&self) -> Option<u64> {
         self.id
@@ -203,7 +207,91 @@ impl Compiled {
     /// last, as a function argument handle; `None` where it defines none.
     pub fn function(&self, full: &str) -> Option<Fun<'_>> {
         let d = self.defs.iter().find(|d| d.full() == full && d.params.is_empty())?;
-        Some(Fun::new(&super::defs::Call::bare(d), None, self))
+        Some(Fun::new(&super::defs::Call::bare(d), None, self, None))
+    }
+}
+
+/// The numbers `Fun::id` gives are multiples of this, the bits below it telling apart the
+/// functions of one node.
+const STEP: u64 = 64;
+/// The bit of the copy of a node fed whole (`Pipe::fed_whole`).
+pub(crate) const FED: u64 = 1;
+/// The bits below `STEP` past those of the node itself: an argument with no cell of its own is
+/// told apart by its position in its call, the first `STEP - FIRST_PLACE` positions.
+const FIRST_PLACE: u64 = 2;
+
+static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(STEP);
+
+/// A number no other call of it in the process gives.
+pub(crate) fn serial() -> u64 {
+    NEXT.fetch_add(STEP, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The next `serial`: those of the nodes and definitions made since are past it.
+pub(crate) fn serial_now() -> u64 {
+    NEXT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A `serial`, which equality does not look at.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Serial(pub(crate) u64);
+
+impl Serial {
+    pub(crate) fn new() -> Serial {
+        Serial(serial())
+    }
+}
+
+impl PartialEq for Serial {
+    fn eq(&self, _: &Serial) -> bool {
+        true
+    }
+}
+
+/// The number the function the node `p` is takes: its cell's, or its position in its call
+/// (`place`) where it has none.
+fn node(p: &Pipe, place: Option<(u64, usize)>) -> Option<u64> {
+    match p {
+        Pipe::App(_, args) => Some(args.cell.serial()),
+        Pipe::Tuple(_, c) | Pipe::Bind(_, _, c) => Some(c.serial()),
+        _ => place.filter(|(_, i)| (*i as u64) < STEP - FIRST_PLACE).map(|(s, i)| (s & !(STEP - 1)) + FIRST_PLACE + i as u64),
+    }
+}
+
+/// How a program tells its function arguments apart (`Fun::id`).
+#[derive(Debug, Default)]
+pub(crate) struct Ids {
+    /// `serial_now` when the program was last read: the nodes numbered past it were made by
+    /// its runs, for them alone.
+    pub(crate) born: u64,
+    /// It replaced a function of the library or prelude it starts with, so the nodes it shares
+    /// with other programs may be other functions here.
+    pub(crate) redefines: bool,
+    /// For such a program, the number of its own each shared node's stands for.
+    own: std::sync::Mutex<super::hash::FastMap<u64, u64>>,
+}
+
+impl Ids {
+    /// The number of the function numbered `n` as a node of `serial` and its low bits.
+    fn of(&self, n: u64) -> u64 {
+        let (node, low) = (n & !(STEP - 1), n & (STEP - 1));
+        if !self.redefines || node >= self.born {
+            return n;
+        }
+        let mut own = self.own.lock().unwrap_or_else(|e| e.into_inner());
+        *own.entry(node).or_insert_with(serial) | low
+    }
+}
+
+impl Clone for Ids {
+    fn clone(&self) -> Ids {
+        Ids { born: self.born, redefines: self.redefines, own: Default::default() }
+    }
+}
+
+impl PartialEq for Ids {
+    fn eq(&self, _: &Ids) -> bool {
+        true
     }
 }
 
@@ -255,7 +343,7 @@ impl<'f, 'a> NativeCall<'f, 'a> {
                     let lex = fun.lex.as_ref();
                     let step = |i: usize| b.sig.param(i).is_some_and(|p| p.ty.is_step());
                     let funs = args.iter().enumerate().filter(|(i, _)| step(*i));
-                    funs.map(|(_, a)| Fun::new(a, lex, fun.passes)).collect()
+                    funs.map(|(i, a)| Fun::new(a, lex, fun.passes, Some((args.cell.serial(), i)))).collect()
                 });
                 let kept = fun.kept.get_or_init(|| Kept::new(run, b, args, args.len()));
                 let nothing = &Value::Nothing;

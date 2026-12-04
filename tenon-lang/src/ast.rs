@@ -7,7 +7,7 @@ use super::types::{Param, Ty};
 use super::vars::var;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, Ordering};
 
 /// A term of Tenon (`crate`): a step, which maps the value it is given
 /// to another (`lowbits | rewrite | (repeat 3 egglog)`, `size + 1`). Every function, built-in
@@ -286,8 +286,8 @@ pub struct CellData {
     wraps: Owned<Wraps>,
     /// Where the check recorded the type the node gives (`Solved::at`); 0 for none.
     ty: AtomicU64,
-    /// The check that wrote how the node is fed (`Infer::claim`); 0 for none.
-    claim: AtomicU32,
+    /// What the functions this node is tell themselves apart by (`fun::serial`).
+    serial: AtomicU64,
     /// What a later write took the place of, kept while the cell is, since a reader may hold it.
     replaced: Replaced,
 }
@@ -435,9 +435,16 @@ impl Cell {
             joint: Owned::none(),
             wraps: Owned::none(),
             ty: AtomicU64::new(0),
-            claim: AtomicU32::new(0),
+            serial: AtomicU64::new(super::fun::serial()),
             replaced: Replaced::new(),
         }))
+    }
+
+    /// The number no other node made in the process has (`fun::serial`); a copy fed whole
+    /// (`Pipe::fed_whole`) has its node's, marked.
+    #[inline]
+    pub(crate) fn serial(&self) -> u64 {
+        self.0.serial.load(Ordering::Relaxed)
     }
 
     /// How the node is fed the value that flows to it; `None`: as it is.
@@ -446,27 +453,10 @@ impl Cell {
         self.0.joint.get()
     }
 
-    /// Writes how the node is fed as the check `by` decided (`Infer::claim`): where no other
-    /// check wrote it, since the nodes of a library a program starts with are checked again with
-    /// each program.
-    pub fn set_joint(&self, j: Option<Arc<Joint>>, by: u32) {
-        if !self.claim(by) {
-            return;
-        }
+    /// Writes how the node is fed.
+    pub fn set_joint(&self, j: Option<Arc<Joint>>) {
         self.0.joint.set(j, &self.0.replaced);
         self.0.unfilled.store(false, Ordering::Relaxed);
-    }
-
-    /// Whether the check `by` (0: one that records nothing) may write how the node is fed: no
-    /// other check wrote it; a check that records takes it.
-    fn claim(&self, by: u32) -> bool {
-        match self.0.claim.load(Ordering::Acquire) {
-            0 if by != 0 => match self.0.claim.compare_exchange(0, by, Ordering::AcqRel, Ordering::Acquire) {
-                Ok(_) => true,
-                Err(c) => c == by,
-            },
-            c => c == 0 || c == by,
-        }
     }
 
     /// Whether no junction fills the step, which is then the function value of its call.
@@ -475,10 +465,7 @@ impl Cell {
         self.0.unfilled.load(Ordering::Relaxed)
     }
 
-    pub fn set_unfilled(&self, by: u32) {
-        if !self.claim(by) {
-            return;
-        }
+    pub fn set_unfilled(&self) {
         self.0.joint.set(None, &self.0.replaced);
         self.0.unfilled.store(true, Ordering::Relaxed);
     }
@@ -530,12 +517,9 @@ impl Cell {
     }
 
     /// Writes the `@convert` of argument `i`; false where it is past those a cell holds.
-    pub fn set_wrap(&self, i: usize, r: Option<Arc<RoleCall>>, by: u32) -> bool {
+    pub fn set_wrap(&self, i: usize, r: Option<Arc<RoleCall>>) -> bool {
         if i >= WRAPPED {
             return r.is_none();
-        }
-        if !self.claim(by) {
-            return true;
         }
         if self.0.wraps.get().is_none() {
             if r.is_none() {
@@ -805,7 +789,10 @@ impl Pipe {
     pub fn fed_whole(&self) -> Pipe {
         let p = self.with_fresh_cell();
         match (self, &p) {
-            (Pipe::App(_, a), Pipe::App(_, b)) => b.cell.copy_whole(&a.cell),
+            (Pipe::App(_, a), Pipe::App(_, b)) => {
+                b.cell.copy_whole(&a.cell);
+                b.cell.0.serial.store(a.cell.serial() | super::fun::FED, Ordering::Relaxed);
+            }
             _ => {}
         }
         p

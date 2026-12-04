@@ -103,4 +103,33 @@ x = 1 | (print "program binds x")
 # A module's statements start with no previous output; the error names the module.
 (import "imports/nostart.tn")
 
-# expect error: add gives num->num->num here, where double takes n:num (module nostart starts with no previous output)
+# expect error: imports/nostart.tn: add gives num->num->num here, where double takes n:num (module nostart starts with no previous output)
+
+# ---
+# The sites of a module take the junctions of that module and of those it reads, never those
+# of the program reading it: twice applies in the program's own steps only.
+(import "imports/own_junction.tn")
+(def @junction (twice step x) (step (step x)))
+mine = (3 | oj_inc)
+((oj_bump 3), own_junction.oj_seen, mine)
+
+# expect value: (4, 4, 5)
+
+# ---
+# The same where the program defines its junction before the import.
+(def @junction (twice step x) (step (step x)))
+(import "imports/own_junction.tn")
+mine = (3 | oj_inc)
+((oj_bump 3), own_junction.oj_seen, mine)
+
+# expect value: (4, 4, 5)
+
+# ---
+# A junction of a module redefined by its full name replaces it in the program's sites; the
+# module's own sites keep the one chosen when it was read.
+(import "imports/own_junction.tn")
+(def @junction (own_junction.apply step x) (step (step x)))
+mine = (3 | oj_inc)
+((oj_bump 3), own_junction.oj_seen, mine)
+
+# expect value: (4, 4, 5)

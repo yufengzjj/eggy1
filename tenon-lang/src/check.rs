@@ -110,29 +110,25 @@ impl Compiled {
         }
     }
 
-    /// What each step gives against what the next takes (`flow`) in the top-level steps; each
-    /// function's body is checked where it is defined.
+    /// What each step gives against what the next takes (`flow`) in the program's own top-level
+    /// steps; each module's are checked where it is read (`check_module`), each function's body
+    /// where it is defined.
     fn check_flow(&self) -> Result<super::infer::Recorded, String> {
         use super::types::Ty;
         let cx = &mut super::infer::Infer::none();
         cx.record = true;
-        let mut ts = vec![Ty::Nothing; self.seqs.len() + 1];
-        let mut before = vec![None; self.seqs.len() + 1];
-        for top in &self.program {
-            let s = top.seq;
-            cx.module = (s != 0).then(|| self.seqs[s - 1].clone());
-            match top.gives {
-                Gives::Fn => {}
-                _ => ts[s] = super::flow::step(cx, &top.pipe, &ts[s]).map_err(|e| super::flow::fn_given(cx, before[s], e))?,
+        let (mut t, mut before) = (Ty::Nothing, None);
+        for top in self.program.iter().filter(|t| t.seq == 0) {
+            if top.gives != Gives::Fn {
+                t = super::flow::step(cx, &top.pipe, &t).map_err(|e| super::flow::fn_given(cx, before, e))?;
             }
             if super::eval::step_kind(&top.pipe) != super::eval::StepKind::Nothing {
-                before[s] = Some(&top.pipe);
+                before = Some(&top.pipe);
             }
         }
-        cx.module = None;
         let value = match self.program.iter().rfind(|t| t.run && t.seq == 0) {
             Some(Top { pipe: p @ Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), gives: Gives::Fn, .. }) => Some((show(p), f.clone())),
-            _ => before[0].map(|p| (show(p), ts.swap_remove(0))),
+            _ => before.map(|p| (show(p), t)),
         };
         if let Some((stage, t)) = value {
             cx.checked.push((self.value_ty.clone(), t.clone()));
@@ -144,6 +140,33 @@ impl Compiled {
         let recorded = cx.write_checked();
         super::traits::solve(&[top], &[])?;
         Ok(recorded)
+    }
+
+    /// The flow of the top-level steps of the module read as the sequence `seq`, checked once as
+    /// it is read, with the junctions that apply in it (`select::scope`).
+    pub(crate) fn check_module(&mut self, seq: usize, defs: &super::defs::Defs) -> Result<(), String> {
+        use super::types::Ty;
+        let recorded = super::select::scope(defs.roles(), || {
+            let cx = &mut super::infer::Infer::none();
+            cx.record = true;
+            cx.module = Some(self.seqs[seq - 1].clone());
+            let (mut t, mut before) = (Ty::Nothing, None);
+            for top in self.program.iter().filter(|t| t.seq == seq) {
+                if top.gives != Gives::Fn {
+                    t = super::flow::step(cx, &top.pipe, &t).map_err(|e| super::flow::fn_given(cx, before, e))?;
+                }
+                if super::eval::step_kind(&top.pipe) != super::eval::StepKind::Nothing {
+                    before = Some(&top.pipe);
+                }
+            }
+            cx.finish()?;
+            let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };
+            let recorded = cx.write_checked();
+            super::traits::solve(&[top], &[])?;
+            Ok::<_, String>(recorded)
+        })?;
+        self.program.iter_mut().filter(|t| t.seq == seq).for_each(|t| t.recorded = recorded.clone());
+        Ok(())
     }
 
     /// The check of the top-level steps from `from` on and of the functions at `changed` in
@@ -177,27 +200,21 @@ impl Compiled {
             let t = super::flow::fresh_vars(cx, t);
             cx.bind_local(n, t);
         }
-        let mut ts = vec![Ty::Nothing; self.seqs.len() + 1];
-        ts[0] = top.previous.as_ref().map_or(Ty::Nothing, |t| super::flow::fresh_vars(cx, t));
-        let mut before = vec![None; self.seqs.len() + 1];
+        let mut ty = top.previous.as_ref().map_or(Ty::Nothing, |t| super::flow::fresh_vars(cx, t));
+        let mut before = None;
         let mut last = None;
-        for t in &self.program[from..] {
-            let s = t.seq;
-            cx.module = (s != 0).then(|| self.seqs[s - 1].clone());
+        for t in self.program[from..].iter().filter(|t| t.seq == 0) {
             if t.gives != Gives::Fn {
-                ts[s] = super::flow::step(cx, &t.pipe, &ts[s]).map_err(|e| super::flow::fn_given(cx, before[s], e))?;
+                ty = super::flow::step(cx, &t.pipe, &ty).map_err(|e| super::flow::fn_given(cx, before, e))?;
             }
             if t.gives == Gives::Fn || super::eval::step_kind(&t.pipe) != super::eval::StepKind::Nothing {
-                before[s] = Some(&t.pipe);
-                if s == 0 {
-                    last = Some(t);
-                }
+                before = Some(&t.pipe);
+                last = Some(t);
             }
         }
-        cx.module = None;
         let value = match last {
             Some(Top { pipe: Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), gives: Gives::Fn, .. }) => Some(f.clone()),
-            Some(_) => Some(ts.swap_remove(0)),
+            Some(_) => Some(ty),
             None => None,
         };
         cx.finish()?;

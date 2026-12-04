@@ -113,9 +113,10 @@ impl Program {
         let Program { mut passes, state: lets, .. } = self;
         passes.shows = Default::default();
         passes.value_ty = Default::default();
+        passes.ids.born = super::fun::serial_now();
         let uses = parsing(&mut passes.globals.clone(), || passes.uses());
         let recorded = parsing(&mut passes.globals.clone(), || passes.check_uses(&uses)).map_err(Error::new)?;
-        passes.program.iter_mut().for_each(|t| t.recorded = recorded.clone());
+        passes.program.iter_mut().filter(|t| t.seq == 0).for_each(|t| t.recorded = recorded.clone());
         let overlaps = || super::overlap::check(&passes.defs);
         parsing(&mut passes.globals.clone(), overlaps).map_err(Error::new)?;
         parsing(&mut passes.globals.clone(), || super::sums::check_defaults(&passes.defs)).map_err(Error::new)?;
@@ -183,7 +184,7 @@ impl Compiled {
             }
         }
         match slot {
-            Some(i) => self.defs[i] = def.clone(),
+            Some(i) => self.replace_def(i, def.clone()),
             None => self.defs.push(def.clone()),
         }
         let last = if inline { d.last.clone() } else { None };
@@ -221,7 +222,7 @@ impl Compiled {
             let def = std::sync::Arc::new(super::defs::declared(item, slot));
             match slot == self.defs.len() {
                 true => self.defs.push(def.clone()),
-                false => self.defs[slot] = def.clone(),
+                false => self.replace_def(slot, def.clone()),
             }
             defs.insert(name.clone(), Named::of(true, def.params.clone(), def, None));
             slots.push(slot);
@@ -254,7 +255,7 @@ impl Compiled {
             let settled = super::defs::Settled { real: &real, inline: &[] };
             let def = std::sync::Arc::new(d.settled(&settled).map_err(|e| (*k, e))?);
             if let Some(i) = def.slot {
-                self.defs[i] = def.clone();
+                self.replace_def(i, def.clone());
             }
             let last = named.last.clone();
             defs.insert(name.clone(), Named::of(false, def.params.clone(), def.clone(), last));
@@ -436,6 +437,12 @@ impl Compiled {
         if let Some(other) = super::names::with(|s| s.loaded.iter().find(|(m, k, _)| *m == module && *k != key).map(|(_, _, w)| w.clone())) {
             return Err(format!("module {module} is read from {other} and from {path}"));
         }
+        super::names::with_mut(|s| {
+            let edge = (s.own.clone(), module.clone());
+            if !s.reads.contains(&edge) {
+                s.reads.push(edge);
+            }
+        });
         let open = |s: &mut super::names::Space| {
             let opens = !qualified && !s.opened.contains(&module);
             if opens {
@@ -482,8 +489,8 @@ impl Compiled {
         lets.importing.push(Importing { key: key.clone(), dir, library, registered });
         self.seqs.push(module.clone());
         let outer_top = std::mem::replace(&mut lets.top, TopNames::start(self.seqs.len()));
-        let (steps, defs_from) = (self.program.len(), self.defs.len());
-        let r = self.apply_source(&text, defs, lets, true).map_err(|e| format!("{path}: {e}"));
+        let (steps, defs_from, seq) = (self.program.len(), self.defs.len(), self.seqs.len());
+        let r = self.apply_source(&text, defs, lets, true).and_then(|_| self.check_module(seq, defs)).map_err(|e| format!("{path}: {e}"));
         lets.top = outer_top;
         lets.importing.pop();
         super::names::with_mut(|s| (s.own, s.opened) = outer);
@@ -504,6 +511,15 @@ impl Compiled {
             record(self, steps, defs_from);
         }
         Ok(())
+    }
+
+    /// `def` in the place `i` of `defs`; one of the library or prelude the program starts
+    /// with, whose nodes other programs share, makes those nodes other functions here.
+    fn replace_def(&mut self, i: usize, def: std::sync::Arc<Def>) {
+        if i < self.default_defs {
+            self.ids.redefines = true;
+        }
+        self.defs[i] = def;
     }
 
     /// `t`, a whole top-level item `NAME = VALUE`, in the program: where an earlier one defines
@@ -595,7 +611,11 @@ static PRELUDE: std::sync::LazyLock<(Compiled, Defs)> = std::sync::LazyLock::new
         for (m, text) in opened.map(|s| (s.module, s.text)) {
             super::names::with_mut(|s| s.own = m.to_string());
             lets.importing.push(Importing { key: m.to_string(), dir: None, library: true, registered: true });
-            passes.apply_source(text, &mut defs, &mut lets, true).unwrap_or_else(|e| panic!("the source of {m}: {e}"));
+            passes.seqs.push(m.to_string());
+            lets.top = TopNames::start(passes.seqs.len());
+            let seq = passes.seqs.len();
+            let r = passes.apply_source(text, &mut defs, &mut lets, true).and_then(|_| passes.check_module(seq, &defs));
+            r.unwrap_or_else(|e| panic!("the source of {m}: {e}"));
             lets.importing.pop();
         }
     });
@@ -603,7 +623,7 @@ static PRELUDE: std::sync::LazyLock<(Compiled, Defs)> = std::sync::LazyLock::new
     let mut p = Compiled::default();
     (p.defaults, p.shown_from) = (passes.program.len(), passes.program.len());
     (p.default_globals, p.default_defs) = (globals.vars.len(), passes.defs.len());
-    (p.program, p.globals, p.defs) = (passes.program, globals, passes.defs);
+    (p.program, p.globals, p.defs, p.seqs) = (passes.program, globals, passes.defs, passes.seqs);
     (p, defs)
 });
 

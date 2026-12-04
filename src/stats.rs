@@ -8,7 +8,8 @@
 //! results kept among alternatives, and `pass/NAME/gain` sums the nodes a pass saved: for
 //! a pass in a chain its input's size less its result's, for one of several alternatives
 //! the next best alternative's size (or the input's) less the kept one's. `KEY/survived`
-//! sums the gain of the forms the final result still contains (`settle`).
+//! sums the gain of the forms the final result still contains (`settle`). `memo/look/NAME`
+//! and `memo/hit/NAME` count the lookups and hits of the memo `NAME` (`linear_mba::memo_get`).
 
 use crate::eval::{Term, size};
 use std::cell::RefCell;

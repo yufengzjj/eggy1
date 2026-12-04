@@ -376,9 +376,6 @@ pub(crate) struct Infer<'a> {
     bare: bool,
     /// The calls that read the value of the expression whose junction is made next.
     readers: Vec<Junction<'a>>,
-    /// The number by which this check writes how nodes are fed (`ast::Cell::set_joint`), once
-    /// it writes one where it records.
-    claim: u32,
 }
 
 impl<'a> Infer<'a> {
@@ -390,17 +387,8 @@ impl<'a> Infer<'a> {
             rebinds: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
             expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0,
             wanted: Vec::new(), infix: None, infix_args: None, next: None, exprs: Vec::new(),
-            bare: false, readers: Vec::new(), claim: 0,
+            bare: false, readers: Vec::new(),
         }
-    }
-
-    /// The number this check writes how nodes are fed by: one of its own where it records, else 0.
-    fn claim(&mut self) -> u32 {
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
-        if self.record && self.claim == 0 {
-            self.claim = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
-        if self.record { self.claim } else { 0 }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -754,8 +742,7 @@ impl<'a> Infer<'a> {
             Outcome::Error(e) => Err(e),
             Outcome::NoFlow(t) => match &j.at {
                 At::Feed(c) if matches!(j.kind, Kind::Filled | Kind::Expression | Kind::NoResult) => {
-                    let by = self.claim();
-                    c.set_unfilled(by);
+                    c.set_unfilled();
                     // Its function value, applied later, gives its arguments its last parameter.
                     if let (Some(r), Some(last)) = (&j.reads, t.params_of().0.last()) {
                         let last = (*last).clone();
@@ -1001,9 +988,9 @@ impl<'a> Infer<'a> {
         }
         let convert = joint.as_ref().and_then(|j| j.convert.clone());
         match at {
-            At::Feed(c) => c.set_joint(joint, self.claim()),
+            At::Feed(c) => c.set_joint(joint),
             At::Wrap(c, i) => {
-                if !c.set_wrap(i, convert.clone(), self.claim()) {
+                if !c.set_wrap(i, convert.clone()) {
                     return Err(format!("an argument past the {}th is converted (@convert {}), which a call does not record", super::ast::WRAPPED, convert.as_ref().map_or(String::new(), |r| r.def.shown())));
                 }
             }

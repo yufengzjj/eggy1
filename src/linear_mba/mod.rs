@@ -841,10 +841,16 @@ thread_local! {
 /// what it read then counts for the running computation too. `f` computes it again for
 /// `check_memo`.
 fn memo_get<K: std::hash::Hash + Eq, V: Clone + PartialEq>(memo: &Memo<K, V>, key: &K, k: &Key, w: &Ctx, name: &str, f: impl FnOnce() -> V) -> Option<V> {
+    if stats::on() {
+        stats::add(&format!("memo/look/{name}"), 0.0);
+    }
     let e = {
         let m = memo.lock().unwrap();
         m.get(key)?.iter().find(|e| holds(e, k, w)).cloned()?
     };
+    if stats::on() {
+        stats::add(&format!("memo/hit/{name}"), 0.0);
+    }
     w.st.used.fetch_or(e.used, Relaxed);
     LOOKED.with(|l| l.set(l.get() | e.looked));
     let at = w.clustering_depth();
