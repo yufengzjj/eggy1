@@ -85,6 +85,32 @@ fn save_writes_the_items_read_and_replays_alike() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn replay_reads_a_file_into_the_session_and_goes_on() {
+    let dir = std::env::temp_dir().join(format!("tenon-replay-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (saved, again) = (dir.join("saved.txt"), dir.join("again.txt"));
+    let (saved, again) = (saved.to_str().unwrap(), again.to_str().unwrap());
+    let (out, err, _) = drive(["(def (dbl n:num) n * 2)", "k = (dbl 5)", ":{", "3", "| dbl", ":}", &format!(":save {saved}")].iter().map(|l| line(l)).collect());
+    assert_eq!((out.as_str(), err.as_str()), ("6\n", ""));
+    std::fs::write(again, format!("(dbl 1)\n:replay {again}\nnosuch\n:q\n(dbl 2)\n")).unwrap();
+    let inputs = ["(def (tri n:num) n * 3)", &format!(":replay {saved}"), "inc", "(tri k)", &format!(":replay {again}"), "inc"];
+    let mut s = Session::new(vec![super::table::library()]).unwrap();
+    let mut given = Given { inputs: inputs.iter().map(|l| line(l)).collect::<Vec<_>>().into_iter(), prompts: Vec::new(), names: Vec::new() };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    session_loop(&mut s, &mut given, &mut out, &mut err);
+    let (out, err) = (String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap());
+    let echoed = "> :{\n  .. (def @junction (apply step x) (step x))\n  .. (def (inc n:num) n + 1)\n  .. :}\n> (def (dbl n:num) n * 2)\n> k = (dbl 5)\n> :{\n  .. 3\n  .. | dbl\n  .. :}\n6\n";
+    let want = format!("{echoed}7\n30\n> (dbl 1)\n2\n> :replay {again}\n> nosuch\n> :q\n3\n");
+    assert_eq!(err, format!("error: {again} is being replayed already\nerror: unknown name nosuch\n"));
+    assert_eq!(out, want, "the lines replayed are written after their prompts; :q ends the replay only");
+    assert!(given.names.last().unwrap().contains(&"dbl".to_string()), "Tab completes a name the replay defined");
+    let history = s.history();
+    assert!(history.starts_with("(def (tri n:num) n * 3)\n:{\n(def @junction") && history.ends_with("inc\n(tri k)\n(dbl 1)\ninc\n"), "{history}");
+    assert!(!history.contains(":replay"), "{history}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[cfg(feature = "repl")]
 mod editor {
     use crate::shell::Input;
@@ -103,7 +129,7 @@ mod editor {
         assert_eq!(complete(&names, "(union (in"), (8, vec!["inc".to_string(), "index".to_string()]));
         assert_eq!(complete(&names, "x | mba.m"), (4, vec!["mba.max_leaves".to_string()]));
         assert_eq!(complete(&names, ":sh"), (0, vec![":show".to_string()]));
-        assert_eq!(complete(&names, ":re").1, [":reload"]);
+        assert_eq!(complete(&names, ":re").1, [":reload", ":replay"]);
         assert_eq!(complete(&names, "(zz").1, Vec::<String>::new());
     }
 

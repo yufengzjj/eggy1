@@ -94,7 +94,8 @@ An item continues on the next line while a parenthesis is open or the line ends 
   :browse [M]    the functions, types and variables of module M (the program's own by default)
   :load FILE     read FILE as an import from its directory; :reload reads the files loaded again
   :show          the program so far, each name once with its latest definition
-  :save FILE     write the items read so far to FILE; tenon repl < FILE replays them
+  :save FILE     write the items read so far to FILE
+  :replay FILE   read the lines of FILE as if typed, then go on
   :set time on   the time of each item (off: no times)
   :{ ... :}      the lines between as one block of items
   :q             end; :help this text
@@ -109,27 +110,46 @@ pub(crate) enum Input {
     End,
 }
 
-/// Where the lines come from: an editor on a terminal, else stdin read plainly, each line written
-/// after its prompt so that the output reads as the session typed.
+/// Where the lines come from: an editor on a terminal, else stdin read plainly or a file
+/// replayed, each line written after its prompt so that the output reads as the session typed.
 pub(crate) trait Lines {
     fn read(&mut self, prompt: &str) -> Input;
     /// The names `Tab` completes, after the session read an item.
     fn names(&mut self, _names: Vec<String>) {}
+    /// Whether each line read is written after its prompt.
+    fn echo(&self) -> bool {
+        false
+    }
+}
+
+/// The lines of a file `:replay` reads.
+struct Replayed(std::vec::IntoIter<String>);
+
+impl Lines for Replayed {
+    fn read(&mut self, _: &str) -> Input {
+        self.0.next().map_or(Input::End, Input::Line)
+    }
+
+    fn echo(&self) -> bool {
+        true
+    }
 }
 
 struct Plain(std::io::StdinLock<'static>);
 
 impl Lines for Plain {
-    fn read(&mut self, prompt: &str) -> Input {
+    fn read(&mut self, _: &str) -> Input {
         let mut line = String::new();
         match std::io::BufRead::read_line(&mut self.0, &mut line) {
             Ok(0) | Err(_) => Input::End,
             Ok(_) => {
-                let line = line.trim_end_matches(['\n', '\r']).to_string();
-                println!("{prompt}{line}");
-                Input::Line(line)
+                Input::Line(line.trim_end_matches(['\n', '\r']).to_string())
             }
         }
+    }
+
+    fn echo(&self) -> bool {
+        true
     }
 }
 
@@ -172,7 +192,7 @@ pub(crate) mod editor {
         history: Option<std::path::PathBuf>,
     }
 
-    const COMMANDS: [&str; 12] = [":t", ":i", ":browse", ":load", ":reload", ":show", ":save", ":set", ":{", ":}", ":q", ":help"];
+    const COMMANDS: [&str; 13] = [":t", ":i", ":browse", ":load", ":reload", ":show", ":save", ":replay", ":set", ":{", ":}", ":q", ":help"];
 
     impl Editor {
         pub(super) fn new() -> Option<Editor> {
@@ -255,8 +275,20 @@ fn repl(libs: Vec<Library>) -> ExitCode {
 /// output of commands written to `out`, warnings and errors to `err`.
 pub(crate) fn session_loop(session: &mut Session, input: &mut dyn Lines, out: &mut dyn Write, err: &mut dyn Write) {
     input.names(session.complete(""));
-    let (mut text, mut block, mut time) = (String::new(), false, false);
-    let mut loaded: Vec<String> = Vec::new();
+    run_lines(session, input, out, err, &mut State::default());
+}
+
+/// What the loop keeps across the files `:replay` reads: the files `:load` read, whether times
+/// are written, and the files being replayed.
+#[derive(Default)]
+struct State {
+    loaded: Vec<String>,
+    time: bool,
+    replaying: Vec<std::path::PathBuf>,
+}
+
+fn run_lines(session: &mut Session, input: &mut dyn Lines, out: &mut dyn Write, err: &mut dyn Write, st: &mut State) {
+    let (mut text, mut block) = (String::new(), false);
     loop {
         let prompt = if block || !text.is_empty() { MORE } else { PROMPT };
         let line = match input.read(prompt) {
@@ -268,6 +300,9 @@ pub(crate) fn session_loop(session: &mut Session, input: &mut dyn Lines, out: &m
             }
             Input::End => break,
         };
+        if input.echo() {
+            let _ = writeln!(out, "{prompt}{line}");
+        }
         let command = line.trim();
         if block {
             match command == ":}" {
@@ -293,21 +328,26 @@ pub(crate) fn session_loop(session: &mut Session, input: &mut dyn Lines, out: &m
                 (":show", "") => Ok(session.show()),
                 (":save", f) if !f.is_empty() => std::fs::write(f, session.history()).map(|_| String::new()).map_err(|e| crate::Error::new(format!("cannot write {f}: {}", e.kind()))),
                 (":set", "time on") | (":set", "time off") => {
-                    time = arg.ends_with("on");
+                    st.time = arg.ends_with("on");
                     Ok(String::new())
                 }
                 (":load", f) if !f.is_empty() => {
-                    let r = timed(time, out, err, || session.load(f));
-                    if r && !loaded.iter().any(|l| l == f) {
-                        loaded.push(f.to_string());
+                    let r = timed(st.time, out, err, || session.load(f));
+                    if r && !st.loaded.iter().any(|l| l == f) {
+                        st.loaded.push(f.to_string());
                     }
                     input.names(session.complete(""));
                     continue;
                 }
                 (":reload", "") => {
-                    for f in &loaded {
-                        timed(time, out, err, || session.load(f));
+                    for f in &st.loaded {
+                        timed(st.time, out, err, || session.load(f));
                     }
+                    input.names(session.complete(""));
+                    continue;
+                }
+                (":replay", f) if !f.is_empty() => {
+                    replay(session, f, out, err, st);
                     input.names(session.complete(""));
                     continue;
                 }
@@ -328,10 +368,31 @@ pub(crate) fn session_loop(session: &mut Session, input: &mut dyn Lines, out: &m
         }
         let items = std::mem::take(&mut text);
         if !items.trim().is_empty() {
-            timed(time, out, err, || session.feed(&items));
+            timed(st.time, out, err, || session.feed(&items));
             input.names(session.complete(""));
         }
     }
+}
+
+/// The lines of the file `f` read by the loop as if typed, until they end or `:q`; a file that
+/// is being replayed is not read again.
+fn replay(session: &mut Session, f: &str, out: &mut dyn Write, err: &mut dyn Write, st: &mut State) {
+    let text = match std::fs::read_to_string(f) {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = writeln!(err, "error: cannot read {f}: {}", e.kind());
+            return;
+        }
+    };
+    let key = std::fs::canonicalize(f).unwrap_or_else(|_| f.into());
+    if st.replaying.contains(&key) {
+        let _ = writeln!(err, "error: {f} is being replayed already");
+        return;
+    }
+    st.replaying.push(key);
+    let lines: Vec<String> = text.lines().map(String::from).collect();
+    run_lines(session, &mut Replayed(lines.into_iter()), out, err, st);
+    st.replaying.pop();
 }
 
 /// Runs `f`, an item fed to the session, and writes what it gave, and its time where `time`;

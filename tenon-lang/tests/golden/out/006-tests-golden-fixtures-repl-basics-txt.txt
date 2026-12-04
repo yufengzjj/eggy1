@@ -86,7 +86,8 @@ An item continues on the next line while a parenthesis is open or the line ends 
   :browse [M]    the functions, types and variables of module M (the program's own by default)
   :load FILE     read FILE as an import from its directory; :reload reads the files loaded again
   :show          the program so far, each name once with its latest definition
-  :save FILE     write the items read so far to FILE; tenon repl < FILE replays them
+  :save FILE     write the items read so far to FILE
+  :replay FILE   read the lines of FILE as if typed, then go on
   :set time on   the time of each item (off: no times)
   :{ ... :}      the lines between as one block of items
   :q             end; :help this text
