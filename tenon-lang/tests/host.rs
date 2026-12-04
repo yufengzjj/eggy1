@@ -318,15 +318,6 @@ fn a_run_ends_the_bindings_made_in_it() {
 }
 
 #[test]
-fn caller_globals_come_first() {
-    let p = read("toy.keep = 0\ntoy.mode = \"u16\"").unwrap();
-    let options = Options { globals: &[("mode", "\"u8\""), ("time_limit", "5")], ..Options::default() };
-    let (mode, time_limit) = (p.global("toy.mode").unwrap(), p.global("toy.time_limit").unwrap());
-    let r = execute_then(&p, &options, || (mode.value(), time_limit.word())).unwrap().1;
-    assert!(matches!(&r, (Value::Str(t), tenon_lang::INF) if &**t == "u16"), "the caller's globals come first; the program's definitions replace them");
-}
-
-#[test]
 fn a_call_before_its_definition_reads_its_arguments_as_written() {
     assert!(value("(def (f n g) g | (repeat n (f n)))").is_ok());
 }

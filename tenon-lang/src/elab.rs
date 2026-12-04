@@ -1761,12 +1761,7 @@ fn bare(n: &str) -> Result<Pipe, String> {
     })
 }
 
-/// The assignment `name = val`, a `--passes` item `name=val`.
-pub fn parse_assign(name: &str, val: &str) -> Result<Pipe, String> {
-    parse_assign_on(name, val, &super::source::prelude(), &TopNames { value: true, ..Default::default() }, &mut Vec::new())
-}
-
-/// `parse_assign` as a top-level item of a program: the names of `defs` and the local
+/// The assignment `name = val` as a top-level item of a program: the names of `defs` and the local
 /// variables of the statements before (`top`) are known, and the step has a previous output
 /// only where one of them gave a value. The names of the functions it calls are added to `used`.
 pub(crate) fn parse_assign_on(name: &str, val: &str, defs: &Defs, top: &TopNames, used: &mut Vec<String>) -> Result<Pipe, String> {

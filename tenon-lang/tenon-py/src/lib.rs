@@ -1,0 +1,264 @@
+//! Python bindings of Tenon (`tenon-lang/docs/python.md`): the module `tenon` with std alone, and
+//! `module`, which fills a host's own Python module with its libraries installed.
+
+use pyo3::exceptions::{PyException, PyImportError};
+use pyo3::prelude::*;
+use pyo3::types::{PyFloat, PyList, PyString, PyTuple};
+use std::sync::OnceLock;
+use tenon_lang::{Compiled, INF, Library, Obj, Options, Value};
+
+pyo3::create_exception!(tenon, Error, PyException, "An error of reading, checking or running a program.");
+
+static LIBS: OnceLock<fn() -> Vec<Library>> = OnceLock::new();
+
+fn libs() -> Vec<Library> {
+    LIBS.get().map_or_else(Vec::new, |f| f())
+}
+
+fn error(e: tenon_lang::Error) -> PyErr {
+    Error::new_err(e.to_string())
+}
+
+/// Adds the classes and functions of the binding to `m`, with the libraries `libs` gives installed
+/// beside std (`tenon_lang::install`); a process holds one set of libraries.
+pub fn module(m: &Bound<'_, PyModule>, libs: fn() -> Vec<Library>) -> PyResult<()> {
+    let libs = *LIBS.get_or_init(|| libs);
+    tenon_lang::install(libs()).map_err(|e| PyImportError::new_err(e.to_string()))?;
+    m.add("Error", m.py().get_type::<Error>())?;
+    m.add_class::<Program>()?;
+    m.add_class::<Session>()?;
+    m.add_class::<Foreign>()?;
+    m.add_class::<Function>()?;
+    m.add_class::<Tagged>()?;
+    m.add_function(wrap_pyfunction!(run, m)?)?;
+    m.add_function(wrap_pyfunction!(check, m)?)?;
+    Ok(())
+}
+
+#[pymodule]
+#[pyo3(name = "tenon")]
+fn tenon_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    module(m, Vec::new)
+}
+
+/// `v` as a Python value.
+fn to_py(py: Python<'_>, v: &Value) -> PyResult<Py<PyAny>> {
+    Ok(match v {
+        Value::Word(n) if *n == INF => PyFloat::new(py, f64::INFINITY).into_any().unbind(),
+        Value::Word(n) => n.into_pyobject(py)?.into_any().unbind(),
+        Value::Str(s) => PyString::new(py, s).into_any().unbind(),
+        Value::Seq(vs) => PyList::new(py, vs.iter().map(|x| to_py(py, x)).collect::<PyResult<Vec<_>>>()?)?.into_any().unbind(),
+        Value::Tuple(vs) => PyTuple::new(py, vs.iter().map(|x| to_py(py, x)).collect::<PyResult<Vec<_>>>()?)?.into_any().unbind(),
+        Value::Sum(_, carried) => {
+            let tag = v.tag_name().expect("a value of a sum has a tag");
+            match carried {
+                None if Some(&tag) == Value::none().tag_name().as_ref() => py.None(),
+                Some(x) if Some(&tag) == Value::some(Value::Nothing).tag_name().as_ref() => to_py(py, x)?,
+                _ => {
+                    let value = carried.as_deref().map(|x| to_py(py, x)).transpose()?;
+                    Py::new(py, Tagged { tag: tag.to_string(), value })?.into_any()
+                }
+            }
+        }
+        Value::Obj(o) => Py::new(py, Foreign { obj: o.clone() })?.into_any(),
+        Value::Fn(_) => Py::new(py, Function {})?.into_any(),
+        Value::Nothing => py.None(),
+    })
+}
+
+fn compile(module: &str, source: &str) -> Result<(Compiled, Vec<String>), tenon_lang::Error> {
+    let mut p = tenon_lang::Program::named(module);
+    p.read(source)?;
+    p.finish()
+}
+
+fn options(max_depth: Option<u32>) -> Options {
+    let d = Options::default();
+    Options { max_depth: max_depth.unwrap_or(d.max_depth), ..d }
+}
+
+/// A program read and checked once, run as often as wanted.
+#[pyclass(unsendable, module = "tenon")]
+struct Program {
+    compiled: Compiled,
+    #[pyo3(get)]
+    warnings: Vec<String>,
+}
+
+#[pymethods]
+impl Program {
+    #[new]
+    #[pyo3(signature = (source, module = "program"))]
+    fn new(source: &str, module: &str) -> PyResult<Program> {
+        let (compiled, warnings) = compile(module, source).map_err(error)?;
+        Ok(Program { compiled, warnings })
+    }
+
+    /// Runs the program; gives its value, `None` where it gives none.
+    #[pyo3(signature = (max_depth = None))]
+    fn run(&self, py: Python<'_>, max_depth: Option<u32>) -> PyResult<Py<PyAny>> {
+        let ran = tenon_lang::execute(&self.compiled, &options(max_depth)).map_err(error)?;
+        ran.value.map_or_else(|| Ok(py.None()), |v| to_py(py, &v))
+    }
+
+    /// The type of the program's value, as the language writes it.
+    #[getter]
+    fn value_type(&self) -> Option<String> {
+        self.compiled.value_type().map(|t| t.to_string())
+    }
+}
+
+/// Reads, checks and runs `source`; gives its value.
+#[pyfunction]
+#[pyo3(signature = (source, max_depth = None))]
+fn run(py: Python<'_>, source: &str, max_depth: Option<u32>) -> PyResult<Py<PyAny>> {
+    Program::new(source, "program")?.run(py, max_depth)
+}
+
+/// Reads and checks `source`; gives its warnings.
+#[pyfunction]
+#[pyo3(signature = (source, module = "program"))]
+fn check(source: &str, module: &str) -> PyResult<Vec<String>> {
+    compile(module, source).map(|(_, w)| w).map_err(error)
+}
+
+/// An interactive session: a program that grows an item at a time (`tenon repl`).
+#[pyclass(unsendable, module = "tenon")]
+struct Session {
+    session: tenon_lang::Session,
+    #[pyo3(get)]
+    warnings: Vec<String>,
+    #[pyo3(get)]
+    shown: Option<String>,
+}
+
+impl Session {
+    fn reply(&mut self, py: Python<'_>, r: Result<tenon_lang::Reply, tenon_lang::Error>) -> PyResult<Py<PyAny>> {
+        self.warnings.clear();
+        self.shown = None;
+        let r = r.map_err(error)?;
+        self.warnings = r.warnings;
+        self.shown = r.shown;
+        r.value.map_or_else(|| Ok(py.None()), |v| to_py(py, &v))
+    }
+}
+
+#[pymethods]
+impl Session {
+    #[new]
+    fn new() -> PyResult<Session> {
+        let session = tenon_lang::Session::new(libs()).map_err(error)?;
+        Ok(Session { session, warnings: Vec::new(), shown: None })
+    }
+
+    /// Reads, checks and runs the items of `text`; gives the value its statements gave.
+    fn feed(&mut self, py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
+        let r = self.session.feed(text);
+        self.reply(py, r)
+    }
+
+    /// Reads the file `path` as `(import "PATH")`, again where it was read before.
+    fn load(&mut self, py: Python<'_>, path: &str) -> PyResult<Py<PyAny>> {
+        let r = self.session.load(path);
+        self.reply(py, r)
+    }
+
+    fn type_of(&self, expr: &str) -> PyResult<String> {
+        self.session.type_of(expr).map_err(error)
+    }
+
+    fn info(&self, name: &str) -> PyResult<String> {
+        self.session.info(name).map_err(error)
+    }
+
+    #[pyo3(signature = (module = None))]
+    fn browse(&self, module: Option<&str>) -> PyResult<String> {
+        self.session.browse(module).map_err(error)
+    }
+
+    fn show(&self) -> String {
+        self.session.show()
+    }
+
+    #[getter]
+    fn history(&self) -> String {
+        self.session.history().into()
+    }
+
+    fn complete(&self, prefix: &str) -> Vec<String> {
+        self.session.complete(prefix)
+    }
+}
+
+/// A value of a foreign type a library registers, printed by its `show`, compared by its `eq`.
+#[pyclass(unsendable, module = "tenon")]
+struct Foreign {
+    obj: Obj,
+}
+
+#[pymethods]
+impl Foreign {
+    #[getter]
+    fn type_name(&self) -> &'static str {
+        self.obj.type_name()
+    }
+
+    fn __str__(&self) -> String {
+        self.obj.show()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<{} {}>", self.obj.type_name(), self.obj.show())
+    }
+
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other.cast::<Foreign>().is_ok_and(|o| self.obj.same(&o.borrow().obj))
+    }
+}
+
+/// A function value, which Python cannot call.
+#[pyclass(module = "tenon", frozen)]
+struct Function {}
+
+#[pymethods]
+impl Function {
+    fn __repr__(&self) -> &'static str {
+        "<tenon function>"
+    }
+}
+
+/// A value of a sum other than `X?`: its tag and the value it carries.
+#[pyclass(module = "tenon", frozen)]
+struct Tagged {
+    #[pyo3(get)]
+    tag: String,
+    #[pyo3(get)]
+    value: Option<Py<PyAny>>,
+}
+
+#[pymethods]
+impl Tagged {
+    #[new]
+    #[pyo3(signature = (tag, value = None))]
+    fn new(tag: String, value: Option<Py<PyAny>>) -> Tagged {
+        Tagged { tag, value }
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        Ok(match &self.value {
+            None => format!("Tagged({:?})", self.tag),
+            Some(v) => format!("Tagged({:?}, {})", self.tag, v.bind(py).repr()?),
+        })
+    }
+
+    fn __eq__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let Ok(o) = other.cast::<Tagged>() else { return Ok(false) };
+        let o = o.get();
+        Ok(self.tag == o.tag
+            && match (&self.value, &o.value) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.bind(py).eq(b.bind(py))?,
+                _ => false,
+            })
+    }
+}

@@ -1,3 +1,4 @@
 /target
 /bench-data
 /fuzz-fails.txt
+__pycache__/

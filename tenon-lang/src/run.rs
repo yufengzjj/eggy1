@@ -2,9 +2,8 @@
 //! its top-level steps run once, in order, as one sequence that starts with no previous output.
 
 use super::ast::{Holds, Pipe, Slot};
-use super::eval::{Env, Lex, StepKind, Value, apply_arg, clear_failed, failed, scoped, step, step_kind};
+use super::eval::{Env, Lex, StepKind, Value, clear_failed, failed, scoped, step, step_kind};
 use super::program::Compiled;
-use super::elab::parse_assign;
 use super::error::Error;
 use super::source::Program;
 use super::vars::parsing;
@@ -84,18 +83,16 @@ pub struct Ran {
 /// data).
 pub const DEFAULT_MAX_DEPTH: u32 = 2000;
 
-/// How a program runs: `globals`, `NAME = VALUE` assignments made before its first step, and
-/// `max_depth`, the deepest nesting of calls (of `def`s, function values and the functions a
+/// How a program runs: `max_depth`, the deepest nesting of calls (of `def`s, function values and the functions a
 /// pass runs) it may reach, past which the run ends with an error.
 #[derive(Clone, Copy, Debug)]
-pub struct Options<'a> {
-    pub globals: &'a [(&'a str, &'a str)],
+pub struct Options {
     pub max_depth: u32,
 }
 
-impl Default for Options<'_> {
+impl Default for Options {
     fn default() -> Self {
-        Options { globals: &[], max_depth: DEFAULT_MAX_DEPTH }
+        Options { max_depth: DEFAULT_MAX_DEPTH }
     }
 }
 
@@ -120,25 +117,19 @@ pub fn execute_then<R>(
     options: &Options,
     f: impl FnOnce() -> R,
 ) -> Result<(Ran, R), Error> {
-    parsing(&mut p.globals.clone(), || super::eval::with_max_depth(options.max_depth, || run_program(p, options.globals, f)))
+    parsing(&mut p.globals.clone(), || super::eval::with_max_depth(options.max_depth, || run_program(p, f)))
 }
 
 /// `execute_then` with the names of `p` the ones the parse under way defines, as the program
 /// writes them.
 fn run_program<R>(
     p: &Compiled,
-    globals: &[(&str, &str)],
     f: impl FnOnce() -> R,
 ) -> Result<(Ran, R), Error> {
     super::registry::start();
     clear_failed();
     super::eval::keeping(p, || scoped(|| {
         let lexes: Vec<std::rc::Rc<Lex>> = (0..=p.seqs.len()).map(|_| Lex::new(None)).collect();
-        let mut set = Value::Nothing;
-        for (name, val) in globals {
-            let assign = parse_assign(name, val).map_err(Error::new)?;
-            set = apply_arg(&assign, set, &top_env(p, &lexes[0]))?;
-        }
         let env = top_env(p, &lexes[0]);
         // The value the last step of each sequence gave or passed on: none until a step gives one.
         let mut values: Vec<Option<Value>> = lexes.iter().map(|_| None).collect();

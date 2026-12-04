@@ -1,0 +1,79 @@
+import math
+
+import pytest
+import tenon
+
+
+def test_values():
+    assert tenon.run("1 + 2") == 3
+    assert tenon.run('"a"') == "a"
+    assert tenon.run("(concat (one 1) (one 2))") == [1, 2]
+    assert tenon.run("(1, \"x\")") == (1, "x")
+    assert tenon.run("(index 5 (one 1))") is None
+    assert tenon.run("(index 0 (one 1))") == 1
+    assert tenon.run("inf") == math.inf
+    assert tenon.run("x = 3") is None
+
+
+def test_sums():
+    p = tenon.Program("(type @derive eq @derive show color <red | green: num>)\nc = red\n(c, (green 3))")
+    assert p.value_type == "(color, color)"
+    assert p.run() == (tenon.Tagged("red"), tenon.Tagged("green", 3))
+    assert repr(tenon.Tagged("green", 5)) == "Tagged(\"green\", 5)"
+
+
+def test_assignments_in_source():
+    p = tenon.Program("x = 3\ny = (some 4)\nx = 5\n(x, y)")
+    assert p.value_type == "(num, num?)"
+    assert p.run() == (5, 4)
+    with pytest.raises(tenon.Error, match="x holds num, so it cannot be bound to text"):
+        tenon.Program('x = 3\nx\nx = "s"')
+
+
+def test_errors_and_warnings():
+    with pytest.raises(tenon.Error, match="has operands of two types"):
+        tenon.run('1 + "x"')
+    with pytest.raises(tenon.Error, match="assertion"):
+        tenon.run('(assert 0 "assertion")')
+    assert tenon.check("2") == []
+    assert any("never used" in w for w in tenon.check("(def (f x) 1)\n2"))
+    p = tenon.Program("(def (f x) 1)\n2")
+    assert p.warnings and p.run() == 2
+
+
+def test_max_depth():
+    p = tenon.Program("(def (f n:num) (f (n + 1)) + 1)\n(f 0)")
+    with pytest.raises(tenon.Error, match="deeper than 2000 calls"):
+        p.run()
+    with pytest.raises(tenon.Error, match="deeper than 10 calls"):
+        p.run(max_depth=10)
+
+
+def test_session():
+    s = tenon.Session()
+    assert s.feed("20") == 20
+    assert s.feed("(def (inc x) x + 1)") is None
+    assert s.feed("(inc 1)") == 2 and s.shown == "2"
+    f = s.feed("inc")
+    assert isinstance(f, tenon.Function) and s.shown == "num->num"
+    assert s.type_of("inc") == "num->num"
+    assert s.feed('"t"') == "t" and s.shown == '"t"'
+    assert "(def (inc x) x + 1)" in s.history
+    assert "inc" in s.complete("in")
+    assert "inc" in s.show()
+    assert "inc" in s.info("inc")
+    assert "filter" in s.browse("list")
+    with pytest.raises(tenon.Error):
+        s.feed("(inc")
+    assert s.feed("n = 3") is None
+    assert s.feed("n = 4") is None and s.feed("n") == 4
+    s.feed("(def (g x) x)")
+    assert s.warnings == []
+
+
+def test_session_load(tmp_path):
+    f = tmp_path / "m.tn"
+    f.write_text("(def (twice x) x * 2)\n")
+    s = tenon.Session()
+    assert s.load(str(f)) is None
+    assert s.feed("(m.twice 4)") == 8

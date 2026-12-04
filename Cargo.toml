@@ -4,7 +4,7 @@ version = "0.1.1"
 edition = "2024"
 
 [workspace]
-members = [".", "tenon-lang"]
+members = [".", "tenon-lang", "tenon-lang/tenon-py", "py"]
 
 [profile.release]
 lto = "thin"

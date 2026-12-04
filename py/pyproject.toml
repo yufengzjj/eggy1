@@ -1,0 +1,12 @@
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "eggy1"
+version = "0.1.1"
+requires-python = ">=3.8"
+
+[tool.maturin]
+module-name = "eggy1"
+features = ["extension-module"]
