@@ -1441,23 +1441,42 @@ impl Settled<'_> {
     }
 
     pub(crate) fn pipe(&self, p: &Pipe) -> Result<Pipe, String> {
-        let all = |ps: &[Pipe]| ps.iter().map(|q| self.pipe(q)).collect::<Result<Vec<_>, String>>();
-        Ok(match p {
-            Pipe::Choice(c) => self.pipe(c.reading(c.pick().unwrap_or(c.default()))?)?,
-            Pipe::Seq(ps) => {
-                let mut out = Vec::with_capacity(ps.len());
-                for (i, q) in ps.iter().enumerate() {
-                    out.push(match (q, i.checked_sub(1).map(|j| &ps[j])) {
-                        (Pipe::Choice(c), Some(Pipe::App(Fun::Def(f), _))) if c.pick().is_none() && f.def.open => {
-                            let gives = self.def(&f.def).is_none_or(|d| !d.sig.gives_nothing());
-                            c.picked.set_pick(if gives { super::ast::Choice::PREVIOUS } else { super::ast::Choice::NO_PREVIOUS });
-                            self.pipe(q)?
-                        }
-                        _ => self.pipe(q)?,
-                    });
-                }
-                Pipe::Seq(out)
+        Ok(self.changed(p)?.unwrap_or_else(|| p.clone()))
+    }
+
+    /// `pipe` of each of `ps`, the steps of a sequence where `seq`; `None` where each is as it is.
+    fn list(&self, ps: &[Pipe], seq: bool) -> Result<Option<Vec<Pipe>>, String> {
+        let mut out: Option<Vec<Pipe>> = None;
+        for (i, q) in ps.iter().enumerate() {
+            if seq
+                && let (Pipe::Choice(c), Some(Pipe::App(Fun::Def(f), _))) = (q, i.checked_sub(1).map(|j| &ps[j]))
+                && c.pick().is_none()
+                && f.def.open
+            {
+                let gives = self.def(&f.def).is_none_or(|d| !d.sig.gives_nothing());
+                c.picked.set_pick(if gives { super::ast::Choice::PREVIOUS } else { super::ast::Choice::NO_PREVIOUS });
             }
+            match (self.changed(q)?, &mut out) {
+                (Some(n), Some(o)) => o.push(n),
+                (Some(n), None) => {
+                    let mut o = Vec::with_capacity(ps.len());
+                    o.extend_from_slice(&ps[..i]);
+                    o.push(n);
+                    out = Some(o);
+                }
+                (None, Some(o)) => o.push(q.clone()),
+                (None, None) => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// `pipe` of `p`; `None` where it is `p` as it is, which then keeps its nodes.
+    fn changed(&self, p: &Pipe) -> Result<Option<Pipe>, String> {
+        let all = |ps: &[Pipe]| ps.iter().map(|q| self.pipe(q)).collect::<Result<Vec<_>, String>>();
+        Ok(Some(match p {
+            Pipe::Choice(c) => self.pipe(c.reading(c.pick().unwrap_or(c.default()))?)?,
+            Pipe::Seq(ps) => return Ok(self.list(ps, true)?.map(Pipe::Seq)),
             Pipe::App(Fun::Def(c), args) => {
                 let real = self.def(&c.def);
                 let args = match real.filter(|_| c.def.open) {
@@ -1477,14 +1496,21 @@ impl Settled<'_> {
                 };
                 Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, args_cell(p)))
             }
-            Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, args.cell.clone())),
-            Pipe::Tuple(ps, cell) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into(), cell.clone()),
-            Pipe::Unpack(slots, q) => Pipe::Unpack(slots.clone(), Arc::new(self.pipe(q)?)),
-            Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?), c.clone()),
-            Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
+            Pipe::App(f, args) => return Ok(self.list(args, false)?.map(|v| Pipe::App(f.clone(), super::ast::Args::with_cell(v, args.cell.clone())))),
+            Pipe::Tuple(ps, cell) => {
+                let new = ps.iter().map(|(q, _)| self.changed(q)).collect::<Result<Vec<_>, String>>()?;
+                if new.iter().all(Option::is_none) {
+                    return Ok(None);
+                }
+                let out: Vec<(Pipe, Ty)> = ps.iter().zip(new).map(|((q, t), n)| (n.unwrap_or_else(|| q.clone()), t.clone())).collect();
+                Pipe::Tuple(out.into(), cell.clone())
+            }
+            Pipe::Unpack(slots, q) => return Ok(self.changed(q)?.map(|n| Pipe::Unpack(slots.clone(), Arc::new(n)))),
+            Pipe::Bind(x, q, c) => return Ok(self.changed(q)?.map(|n| Pipe::Bind(x.clone(), Arc::new(n), c.clone()))),
+            Pipe::FnValue(q) => return Ok(self.changed(q)?.map(|n| Pipe::FnValue(Arc::new(n)))),
             Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| self.pipe(q))?)),
-            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Step(_) => p.clone(),
-        })
+            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Step(_) => return Ok(None),
+        }))
     }
 
     /// The argument `a` of a call of a function of the group for its parameter of type `t`,

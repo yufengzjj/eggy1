@@ -753,7 +753,7 @@ impl<'a> Infer<'a> {
                 _ => fail(self),
             },
             Outcome::Fed(t, fills, joint) => {
-                self.fed(joint, j.at.clone(), j.allow, &j.g, &j.p, j.reads.as_ref(), &fills, &*j.why)?;
+                self.fed(joint, &j.at, j.allow, &j.g, &j.p, j.reads.as_ref(), &fills, &*j.why)?;
                 Ok(Some(if j.kind == Kind::NoResult { j.g.clone() } else { t }))
             }
         }
@@ -978,7 +978,7 @@ impl<'a> Infer<'a> {
     /// where `allow` does not take it.
     #[allow(clippy::too_many_arguments)]
     fn fed(
-        &mut self, joint: Option<std::sync::Arc<Joint>>, at: At, allow: Allow, g: &Ty, p: &Ty, reads: Option<&Ty>, fills: &Ty,
+        &mut self, joint: Option<std::sync::Arc<Joint>>, at: &At, allow: Allow, g: &Ty, p: &Ty, reads: Option<&Ty>, fills: &Ty,
         why: &dyn Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String>,
     ) -> Result<(), String> {
         if !allow.takes(joint.as_deref())
@@ -990,11 +990,11 @@ impl<'a> Infer<'a> {
         match at {
             At::Feed(c) => c.set_joint(joint),
             At::Wrap(c, i) => {
-                if !c.set_wrap(i, convert.clone()) {
+                if !c.set_wrap(*i, convert.clone()) {
                     return Err(format!("an argument past the {}th is converted (@convert {}), which a call does not record", super::ast::WRAPPED, convert.as_ref().map_or(String::new(), |r| r.def.shown())));
                 }
             }
-            At::Out(i) => self.out[i] = convert,
+            At::Out(i) => self.out[*i] = convert,
             At::Nowhere => {}
         }
         if let Some(a) = reads {

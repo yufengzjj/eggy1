@@ -16,6 +16,8 @@ thread_local! {
     /// The choices `junction` made, by the definitions chosen from, held weakly: the address of
     /// one held so is not given to another.
     static SEEN: RefCell<Seen> = const { RefCell::new(Vec::new()) };
+    /// The joints `joint` made, by the calls they hold, held weakly as `SEEN`'s.
+    static JOINTS: RefCell<Vec<(Option<Weak<RoleCall>>, Option<Weak<RoleCall>>, Weak<Joint>)>> = const { RefCell::new(Vec::new()) };
 }
 
 type Seen = Vec<(Vec<Weak<Def>>, (Ty, bool), Pick<(Weak<Def>, Option<Weak<Def>>)>)>;
@@ -23,12 +25,14 @@ type Seen = Vec<(Vec<Weak<Def>>, (Ty, bool), Pick<(Weak<Def>, Option<Weak<Def>>)
 /// `f` with the definitions of `defs` that apply in the module of the text read
 /// (`Space::read_by`) those its checks choose from.
 pub(crate) fn scope<'d, R>(defs: impl Iterator<Item = &'d Arc<Def>>, f: impl FnOnce() -> R) -> R {
-    let read = super::names::with(|s| s.read_by(&s.own));
     let mut roles: Vec<Arc<Def>> = Vec::new();
-    for d in defs.filter(|d| d.role.is_some() && read.contains(&d.module)) {
-        roles.retain(|e| e.module != d.module || e.name != d.name);
-        roles.push(d.clone());
-    }
+    super::names::with(|s| {
+        let read = s.read_by(&s.own);
+        for d in defs.filter(|d| d.role.is_some() && read.contains(&d.module.as_str())) {
+            roles.retain(|e| e.module != d.module || e.name != d.name);
+            roles.push(d.clone());
+        }
+    });
     roles.sort_by(|a, b| (&a.module, &a.name).cmp(&(&b.module, &b.name)));
     let outer = ROLES.with(|r| std::mem::replace(&mut *r.borrow_mut(), Arc::from(roles)));
     let out = f();
@@ -389,8 +393,27 @@ pub(crate) fn joint(j: Option<Arc<RoleCall>>, c: Option<Arc<RoleCall>>) -> Optio
     if j.is_none() && c.is_none() {
         return None;
     }
+    let at = |r: &Option<Arc<RoleCall>>| r.as_ref().map_or(std::ptr::null(), Arc::as_ptr);
+    let (jp, cp) = (at(&j), at(&c));
+    let held = |w: &Option<Weak<RoleCall>>| w.as_ref().map_or(std::ptr::null(), Weak::as_ptr);
+    let hit = JOINTS.with(|s| s.borrow().iter().find_map(|(wj, wc, k)| (held(wj) == jp && held(wc) == cp).then(|| k.upgrade()).flatten()));
+    if hit.is_some() {
+        return hit;
+    }
     let applies = j.as_ref().is_some_and(|r| applies(&r.def));
     let plain = (j.is_none() || applies) && c.is_none();
     super::live::made(super::live::Kind::Joint);
-    Some(Arc::new(Joint { junction: j, applies, convert: c, plain }))
+    let (wj, wc) = (j.as_ref().map(Arc::downgrade), c.as_ref().map(Arc::downgrade));
+    let k = Arc::new(Joint { junction: j, applies, convert: c, plain });
+    JOINTS.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.len() >= 512 {
+            s.retain(|(.., k)| k.strong_count() > 0);
+        }
+        if s.len() >= 512 {
+            s.clear();
+        }
+        s.push((wj, wc, Arc::downgrade(&k)));
+    });
+    Some(k)
 }

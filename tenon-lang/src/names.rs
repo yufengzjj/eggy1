@@ -51,14 +51,14 @@ impl Space {
 
     /// The modules whose `@junction` and `@convert` definitions apply at the sites of `m`:
     /// `m`, those every program opens, and those `m` reads, directly or through others.
-    pub(crate) fn read_by(&self, m: &str) -> Vec<String> {
-        let mut out: Vec<String> = std::iter::once(m.to_string()).chain(core().iter().map(|c| c.to_string())).collect();
+    pub(crate) fn read_by<'a>(&'a self, m: &'a str) -> Vec<&'a str> {
+        let mut out: Vec<&str> = std::iter::once(m).chain(core().iter().copied()).collect();
         let mut i = 0;
         while i < out.len() {
-            let by = out[i].clone();
-            for (_, r) in self.reads.iter().filter(|(b, _)| *b == by) {
-                if !out.contains(r) {
-                    out.push(r.clone());
+            let by = out[i];
+            for (_, r) in self.reads.iter().filter(|(b, _)| b == by) {
+                if !out.contains(&r.as_str()) {
+                    out.push(r);
                 }
             }
             i += 1;

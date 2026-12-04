@@ -274,7 +274,146 @@ pub struct Joint {
 /// dictionaries it passes: shared by the copies of the node, which the copies of inline bodies
 /// hold.
 #[derive(Clone)]
-pub struct Cell(Arc<CellData>);
+pub struct Cell(Held);
+
+/// A `CellData` counted like an `Arc`, in a slot of the process's `slots`, which takes the slot
+/// back with the last copy.
+struct Held(std::ptr::NonNull<CellSlot>);
+
+struct CellSlot {
+    count: std::sync::atomic::AtomicUsize,
+    data: std::mem::MaybeUninit<CellData>,
+}
+
+// SAFETY: `CellData` is all atomics; the count is shared as an `Arc`'s.
+unsafe impl Send for Held {}
+unsafe impl Sync for Held {}
+
+impl Held {
+    fn new(data: CellData) -> Held {
+        let p = slots::take();
+        // SAFETY: a slot `take` gives is not in use: its count is 0 and its data dropped.
+        unsafe {
+            let s = p.as_ptr();
+            (*s).count.store(1, Ordering::Relaxed);
+            (*s).data.write(data);
+        }
+        Held(p)
+    }
+}
+
+impl std::ops::Deref for Held {
+    type Target = CellData;
+
+    #[inline]
+    fn deref(&self) -> &CellData {
+        // SAFETY: the slot holds its data while a copy counts it.
+        unsafe { self.0.as_ref().data.assume_init_ref() }
+    }
+}
+
+impl Clone for Held {
+    #[inline]
+    fn clone(&self) -> Held {
+        // SAFETY: as in `deref`.
+        unsafe { self.0.as_ref() }.count.fetch_add(1, Ordering::Relaxed);
+        Held(self.0)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // SAFETY: as in `deref`; the last copy drops the data and gives the slot back.
+        unsafe {
+            if self.0.as_ref().count.fetch_sub(1, Ordering::Release) != 1 {
+                return;
+            }
+            std::sync::atomic::fence(Ordering::Acquire);
+            (*self.0.as_ptr()).data.assume_init_drop();
+        }
+        slots::give(self.0);
+    }
+}
+
+/// The slots of cells: each thread takes from and gives to its own list, which trades with the
+/// process's in batches, so the slots made never outnumber the cells live at once by more than
+/// the lists hold.
+mod slots {
+    use super::CellSlot;
+    use std::cell::RefCell;
+    use std::ptr::NonNull;
+    use std::sync::Mutex;
+
+    const BATCH: usize = 256;
+
+    struct Free(Vec<NonNull<CellSlot>>);
+
+    // SAFETY: a free slot is owned by the list that holds it.
+    unsafe impl Send for Free {}
+
+    static SPARE: Mutex<Free> = Mutex::new(Free(Vec::new()));
+
+    impl Drop for Free {
+        fn drop(&mut self) {
+            if !self.0.is_empty() {
+                spare().0.append(&mut self.0);
+            }
+        }
+    }
+
+    thread_local! {
+        static OWN: RefCell<Free> = const { RefCell::new(Free(Vec::new())) };
+    }
+
+    fn spare() -> std::sync::MutexGuard<'static, Free> {
+        SPARE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn refill(own: &mut Vec<NonNull<CellSlot>>) {
+        let mut s = spare();
+        let n = s.0.len().min(BATCH);
+        let at = s.0.len() - n;
+        own.extend(s.0.drain(at..));
+        drop(s);
+        if own.is_empty() {
+            let empty = |_| CellSlot { count: std::sync::atomic::AtomicUsize::new(0), data: std::mem::MaybeUninit::uninit() };
+            let made: &'static mut [CellSlot] = Box::leak((0..BATCH).map(empty).collect());
+            own.extend(made.iter_mut().map(NonNull::from));
+        }
+    }
+
+    pub(super) fn take() -> NonNull<CellSlot> {
+        let own = |f: &RefCell<Free>| {
+            let mut f = f.borrow_mut();
+            if f.0.is_empty() {
+                refill(&mut f.0);
+            }
+            f.0.pop().expect("a free slot")
+        };
+        OWN.try_with(own).unwrap_or_else(|_| {
+            let mut one = Vec::new();
+            refill(&mut one);
+            let p = one.pop().expect("a free slot");
+            spare().0.append(&mut one);
+            p
+        })
+    }
+
+    pub(super) fn give(p: NonNull<CellSlot>) {
+        let kept = OWN.try_with(|f| {
+            let mut f = f.borrow_mut();
+            f.0.push(p);
+            if f.0.len() >= 4 * BATCH {
+                let at = f.0.len() - 2 * BATCH;
+                let back: Vec<_> = f.0.drain(at..).collect();
+                spare().0.extend(back);
+            }
+        });
+        if kept.is_err() {
+            spare().0.push(p);
+        }
+    }
+}
 
 pub struct CellData {
     bits: AtomicU64,
@@ -426,7 +565,7 @@ pub const WRAPPED: usize = 16;
 impl Cell {
     pub fn new() -> Cell {
         super::live::made(super::live::Kind::Cell);
-        Cell(Arc::new(CellData {
+        Cell(Held::new(CellData {
             bits: AtomicU64::new(0),
             dicts: Owned::none(),
             fast: AtomicU8::new(0),
@@ -561,7 +700,7 @@ impl Cell {
 
     /// Whether `o` is this cell.
     pub fn same(&self, o: &Cell) -> bool {
-        Arc::ptr_eq(&self.0, &o.0)
+        self.0.0 == o.0.0
     }
 
     /// Writes the dictionaries the check gives the call, once.
