@@ -121,7 +121,7 @@ r = (list.concat (list.one 1) (list.concat (list.one 2) (list.one 3)))
 
   管线开头、读了这个值的赋值（`R = id`）或 `print` 之后（`g | (print inc) | (inc 4)`）不警告。程序顶层的语句是一条序列（第 6 节），同样检查：`(inc 1)` 下一行的 `(inc 2)` 警告 `(inc 2) does not read the previous step's output, which is dropped`。
 
-- **没有接点接得上时**，下一步不取这个值：缺参数的调用是它的函数值（第 3 节原则 3），之后照普通的类型错误报，如作程序的值：`"x" | (add 1)` 报 `the program writes its value (add 1): num->num has no show: function values have no impls`。写出的参数接不上时报类型错误，写出两边（第 1 节）。
+- **没有接点接得上时**，下一步不取这个值：缺参数的调用是它的函数值（第 3 节原则 3），之后照普通的类型错误报，如作程序的值：`"x" | (add 1)` 报 `the program writes its value (add 1) (no @junction here hands it the value it reads): num->num has no show: function values have no impls`。写出的参数接不上时报类型错误，写出两边（第 1 节）。
 
   管线最后一步的值是整条管线的值。
 
@@ -262,13 +262,13 @@ xs | (filter (sq < 3))    # 规则 2：条件里用在每个元素上，给出 [
 ```
 
 ```
-inc              # 程序开头：inc 是函数值 num->num，是程序的值：the program writes its value inc: num->num has no show: function values have no impls
+inc              # 程序开头：inc 是函数值 num->num，是程序的值：the program writes its value inc (the program starts with no previous output): num->num has no show: function values have no impls
 inc + 1          # inc gives num->num here, where + needs a num (the program starts with no previous output)
 ```
 
 ```
 1 | print         # 同 1 | (print)：写 1，传下 1
-1 | assert        # assert 缺 c、msg，要 (num, text)，1 接不上：函数值，作程序的值报 the program writes its value assert: num->text-> has no show: ...
+1 | assert        # assert 缺 c、msg，要 (num, text)，1 接不上：函数值，作程序的值报 the program writes its value assert (no @junction here hands it the value it reads): num->text-> has no show: ...
 1 | (id print)    # print 由 1 填入、求值，没有结果：print gives no value, where id takes x:a
 ```
 
@@ -342,7 +342,7 @@ inc                   # 得到 7，给出 8
   show                # 程序的值：3
   ```
 
-- **程序的值**是最后一步给出或传下的值：最后一步是没有值的步骤（`print`、`assert`、赋值、没有结果的函数、`import`）时是它传下的值；从没有一步给出过值时，程序没有值（只有 `(import "m.tn")` 的程序也没有值，不论 `m.tn` 的语句给出什么）。程序的值照它的类型的 `show` 写出（运行程序时写到 stdout），同 `print`，所以它的类型要有 `show`，不能是函数值，也不能含函数值：检查报 `the program writes its value dup: num->[num] has no show: function values have no impls`、`the program writes its value (inc, 1): num->num has no show: function values have no impls`。函数的签名和类型由宿主打印程序、列出声明的工具看。
+- **程序的值**是最后一步给出或传下的值：最后一步是没有值的步骤（`print`、`assert`、赋值、没有结果的函数、`import`）时是它传下的值；从没有一步给出过值时，程序没有值（只有 `(import "m.tn")` 的程序也没有值，不论 `m.tn` 的语句给出什么）。程序的值照它的类型的 `show` 写出（运行程序时写到 stdout），同 `print`，所以它的类型要有 `show`，不能是函数值，也不能含函数值：检查报 `the program writes its value dup (the program starts with no previous output): num->[num] has no show: function values have no impls`、`the program writes its value (inc, 1): num->num has no show: function values have no impls`。函数的签名和类型由宿主打印程序、列出声明的工具看。
 
   ```
   7 | (print "a")     # 写 a，程序的值是 7
@@ -409,7 +409,7 @@ inc                   # 得到 7，给出 8
 
 ```
 (def (f2 g:[num]) g)
-(list.one 1) | (f1 3) | f2     # f2 的函数值：the program writes its value f2: [num]->[num] has no show: function values have no impls
+(list.one 1) | (f1 3) | f2     # f2 的函数值：the program writes its value f2 (no @junction here hands it the value it reads): [num]->[num] has no show: function values have no impls
 w:num->([num]->[num])->[num]->[num] = h   # w holds num->([num]->[num])->[num]->[num]; h is num->(([num]->[num])->[num]->[num])
 ```
 
@@ -455,7 +455,7 @@ l = (list.concat (list.one 1) (list.one 2))
 ```
 5 | (inc 1) | (inc 2)    # 3，两条警告：(inc 1)、(inc 2) 不读上一步的输出
 (inc (inc 5))            # 7
-5 | inc                  # inc 的函数值：the program writes its value inc: num->num has no show: ...
+5 | inc                  # inc 的函数值：the program writes its value inc (no @junction here hands it the value it reads): num->num has no show: ...
 ```
 
 **名字就是调用**（第 0 节）：`f` 和 `(f)` 是同一个调用。
