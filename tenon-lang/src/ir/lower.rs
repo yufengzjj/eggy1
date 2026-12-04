@@ -1,0 +1,1977 @@
+//! A checked program made into the IR: each case of `compile.rs` (`node`, `expr`, `tuple`,
+//! `closure`, `Built`, `DefCall`, `InlineCall`, `ApplyCode`, `joined`, `body`'s tail positions)
+//! decided here once, its result statements on atoms instead of closures.
+
+use super::*;
+use crate::ast::{self, Cell, Fun, Head, Holds, Pipe, RoleCall, Slot};
+use crate::builtins::{BuiltinRef, Impl};
+use crate::traits::Method;
+use crate::compile::{self, ArgKind};
+use crate::defs::Def;
+use crate::error::Error;
+use crate::hash::FastMap;
+use crate::program::Compiled;
+use crate::run::Gives;
+use crate::types::{Rep, Spelling};
+use std::sync::Arc;
+
+type R<T> = Result<T, String>;
+
+/// The variables past this one are free: a type nothing tells, which `mono` makes `Nothing`.
+pub(super) const FREE: u32 = 1 << 20;
+
+/// Lowers the checked program `c`: its top level and every function it may call.
+pub fn lower(c: &Compiled) -> Result<Program, Error> {
+    lower_with(c, &[])
+}
+
+/// `lower`, with the functions of the full names `exports` and what they call too.
+pub fn lower_with(c: &Compiled, exports: &[&str]) -> Result<Program, Error> {
+    c.in_names(|| Lowering::new(c).run(exports)).map_err(Error::new)
+}
+
+struct Lowering<'c> {
+    c: &'c Compiled,
+    fns: Vec<Option<FnDef>>,
+    ids: FastMap<usize, FnId>,
+    pending: Vec<(FnId, Arc<Def>, String)>,
+    impls: Vec<ImplInfo>,
+    impl_ids: FastMap<usize, ImplId>,
+    globals: Vec<Global>,
+    global_ids: FastMap<usize, GlobalId>,
+    keys: FastMap<u64, u32>,
+}
+
+impl<'c> Lowering<'c> {
+    fn new(c: &'c Compiled) -> Lowering<'c> {
+        Lowering {
+            c,
+            fns: Vec::new(),
+            ids: FastMap::default(),
+            pending: Vec::new(),
+            impls: Vec::new(),
+            impl_ids: FastMap::default(),
+            globals: Vec::new(),
+            global_ids: FastMap::default(),
+            keys: FastMap::default(),
+        }
+    }
+
+    fn run(mut self, exports: &[&str]) -> R<Program> {
+        for &i in &self.c.globals.vars {
+            self.global(i);
+        }
+        let main = self.main()?;
+        for e in exports {
+            let d = self.c.defs.iter().find(|d| !d.inline && !d.method && d.is(e)).cloned().ok_or_else(|| format!("the program defines no function {e}"))?;
+            self.fn_of(&d);
+        }
+        while let Some((id, d, name)) = self.pending.pop() {
+            let f = Fb::def(&mut self, &d, name)?;
+            self.fns[id as usize] = Some(f);
+        }
+        let value = self.c.value_ty.get().filter(|t| *t != Ty::Nothing).map(|_| self.c.shows.dicts().map(|ds| self.dict_src(&ds.srcs[0])));
+        Ok(Program {
+            stage: Stage::Poly,
+            globals: self.globals,
+            impls: self.impls,
+            fns: self.fns.into_iter().map(|f| f.expect("every function lowered")).collect(),
+            main,
+            value,
+        })
+    }
+
+    fn main(&mut self) -> R<FnDef> {
+        let mut fb = Fb::new(self, "main".into(), 0, Span::default());
+        let seqs = fb.lw.c.seqs.len() + 1;
+        fb.frames.extend((1..seqs).map(|_| Level::default()));
+        let mut values: Vec<Option<Atom>> = vec![None; seqs];
+        let tops: Vec<_> = fb.lw.c.program.iter().filter(|t| t.run).cloned().collect();
+        for t in &tops {
+            fb.top_seq = t.seq;
+            fb.module = fb.module_of_seq(t.seq);
+            let x = values[t.seq].clone().unwrap_or(Atom::Nothing);
+            let had = values[t.seq].is_some();
+            let v = match t.gives {
+                Gives::Fn => {
+                    let Pipe::Var(Slot::Local(n, Holds::Fn(..))) = &t.pipe else { unreachable!("a function value is a function variable") };
+                    Some(fb.read_var(n)?)
+                }
+                _ => {
+                    let v = fb.step(&t.pipe, x, false)?;
+                    (had || crate::eval::step_kind(&t.pipe) != crate::eval::StepKind::Nothing).then_some(v)
+                }
+            };
+            values[t.seq] = v;
+        }
+        fb.top_seq = 0;
+        let ret = values.swap_remove(0).unwrap_or(Atom::Nothing);
+        let result = fb.ty(&ret);
+        let body = fb.finish_block(ret);
+        Ok(fb.finish(Vec::new(), None, result, true, body))
+    }
+
+    fn global(&mut self, i: usize) -> GlobalId {
+        if let Some(g) = self.global_ids.get(&i) {
+            return *g;
+        }
+        let id = self.globals.len() as GlobalId;
+        let ty = crate::vars::type_of(i).unwrap_or(Ty::Nothing);
+        self.globals.push(Global { name: crate::vars::var(i).full(), ty });
+        self.global_ids.insert(i, id);
+        id
+    }
+
+    /// The definition a call of `d` runs: the one at its place where it is late bound.
+    fn target(&self, d: &Arc<Def>) -> Arc<Def> {
+        match d.slot.filter(|_| d.late()).and_then(|i| self.c.defs.get(i)) {
+            Some(l) if l.name == d.name && l.module == d.module => l.clone(),
+            _ => d.clone(),
+        }
+    }
+
+    fn fn_of(&mut self, d: &Arc<Def>) -> FnId {
+        let name = match d.slot {
+            Some(_) => d.full(),
+            None => format!("{} (role)", d.full()),
+        };
+        self.fn_named(d, name)
+    }
+
+    /// `fn_of`, the function named `name` where it is new.
+    fn fn_named(&mut self, d: &Arc<Def>, name: String) -> FnId {
+        let key = Arc::as_ptr(d) as usize;
+        if let Some(f) = self.ids.get(&key) {
+            return *f;
+        }
+        let id = self.fns.len() as FnId;
+        self.fns.push(None);
+        self.ids.insert(key, id);
+        self.pending.push((id, d.clone(), name));
+        id
+    }
+
+    fn key(&mut self, serial: u64) -> u32 {
+        let n = self.keys.len() as u32;
+        *self.keys.entry(serial).or_insert(n)
+    }
+
+    fn impl_id(&mut self, imp: &Arc<crate::traits::ImplDef>) -> ImplId {
+        let k = Arc::as_ptr(imp) as usize;
+        if let Some(i) = self.impl_ids.get(&k) {
+            return *i;
+        }
+        let id = self.impls.len() as ImplId;
+        let tr = full(&imp.tr.module, &imp.tr.name);
+        self.impls.push(ImplInfo { tr: tr.clone(), head: imp.head.clone(), module: imp.module.clone(), methods: Vec::new() });
+        self.impl_ids.insert(k, id);
+        let mut methods = Vec::with_capacity(imp.methods.len());
+        for m in &imp.methods {
+            methods.push(match m {
+                Method::Def { def, call, .. } => {
+                    let Pipe::App(_, args) = call else { unreachable!("a method's call") };
+                    let name = format!("({tr} {}).{}", super::dump::ty_text(&imp.head), def.name);
+                    let f = self.fn_named(def, name);
+                    MethodImpl::Def { f, dicts: self.dicts(&args.cell) }
+                }
+                Method::Extern { sig, .. } => MethodImpl::Extern(sig.full()),
+                Method::Derived { .. } => MethodImpl::Derived,
+            });
+        }
+        self.impls[id as usize].methods = methods;
+        id
+    }
+
+    fn dict(&mut self, d: &crate::traits::Dict) -> DictExpr {
+        let (tr, imp, subs) = d.parts();
+        let tr = full(&tr.module, &tr.name);
+        let subs = subs.iter().map(|s| self.dict(s)).collect();
+        match imp {
+            Some(i) => DictExpr::Impl { tr, imp: self.impl_id(&i), subs },
+            None => DictExpr::Tuple { tr, subs },
+        }
+    }
+
+    fn dict_src(&mut self, s: &crate::traits::DictSrc) -> DictExpr {
+        use crate::traits::DictSrc;
+        match s {
+            DictSrc::Built(d) => self.dict(d),
+            DictSrc::Slot(k) => DictExpr::Param(*k),
+            DictSrc::Impl(tr, imp, subs) => {
+                let tr = full(&tr.module, &tr.name);
+                let subs = subs.iter().map(|s| self.dict_src(s)).collect();
+                match imp.imp() {
+                    Some(i) => DictExpr::Impl { tr, imp: self.impl_id(&i), subs },
+                    None => DictExpr::Tuple { tr, subs },
+                }
+            }
+        }
+    }
+
+    fn dicts(&mut self, cell: &Cell) -> Vec<DictExpr> {
+        match cell.dicts() {
+            Some(ds) => ds.srcs.iter().map(|s| self.dict_src(s)).collect(),
+            None => Vec::new(),
+        }
+    }
+}
+
+fn full(m: &str, n: &str) -> String {
+    crate::names::full(m, n)
+}
+
+/// The variables of one function value's run: a level of copies, the names bound there and,
+/// past the top level, the variables of the levels out it copies.
+#[derive(Default)]
+struct Level {
+    names: FastMap<String, LocalId>,
+    captures: Vec<(LocalId, LocalId)>,
+}
+
+/// What `Slot::Param(i)` reads in the code being lowered.
+#[derive(Clone)]
+enum PFrame {
+    None,
+    /// The body of a function: its parameters' locals.
+    Def(Vec<LocalId>),
+    /// The body of an `@inline` call run in a frame: its arguments, written in the caller's run
+    /// with the parameter frame `caller` active, the closures made of its function arguments, the
+    /// values of its value arguments where evaluated first, the value given for the parameter
+    /// after its arguments, and the value its arguments read.
+    Inline {
+        def: Arc<Def>,
+        args: crate::ast::Args,
+        caller: usize,
+        closures: Vec<Option<LocalId>>,
+        vals: Option<Vec<Atom>>,
+        extra: Option<Atom>,
+        read: Option<Atom>,
+        /// In tail position of the body of the function being lowered (`Tail::inline`).
+        tail: bool,
+    },
+}
+
+/// The function whose body is lowered in tail position (`compile::Tail`).
+struct TailCx {
+    def: Arc<Def>,
+    made: bool,
+}
+
+/// The arguments of the function value whose body is lowered (`Slot::Given`).
+struct GFrame {
+    params: Vec<LocalId>,
+}
+
+/// One function being lowered.
+struct Fb<'a, 'c> {
+    lw: &'a mut Lowering<'c>,
+    name: String,
+    span: Span,
+    module: Arc<str>,
+    vars: u32,
+    free: u32,
+    locals: Vec<Local>,
+    /// The level each local is of, and how many by-reference closures deep it was defined.
+    level: Vec<usize>,
+    byref: Vec<u32>,
+    byref_depth: u32,
+    blocks: Vec<Vec<Stmt>>,
+    frames: Vec<Level>,
+    /// The sequence of top-level statements being lowered, whose names `frames[top_seq]` holds.
+    top_seq: usize,
+    /// The levels of copies, innermost last; `frames[0..]` are the sequences' at the top.
+    copies: Vec<Level>,
+    params: Vec<PFrame>,
+    active: usize,
+    givens: Vec<GFrame>,
+    tail: Option<TailCx>,
+    /// The type a function argument's call is to give, where its cell does not tell it.
+    want: Option<(Cell, Ty)>,
+    /// The run of the code has a frame or bound variables when it starts (`Run::bind_own`), so a
+    /// function argument written there is never bare (`IdRule::IfBare`).
+    framed: bool,
+}
+
+impl<'a, 'c> Fb<'a, 'c> {
+    fn new(lw: &'a mut Lowering<'c>, name: String, vars: u32, span: Span) -> Fb<'a, 'c> {
+        let module = span.module.clone();
+        Fb {
+            lw,
+            name,
+            span,
+            module,
+            vars,
+            free: FREE,
+            locals: Vec::new(),
+            level: Vec::new(),
+            byref: Vec::new(),
+            byref_depth: 0,
+            blocks: vec![Vec::new()],
+            frames: vec![Level::default()],
+            top_seq: 0,
+            copies: Vec::new(),
+            params: vec![PFrame::None],
+            active: 0,
+            givens: Vec::new(),
+            tail: None,
+            want: None,
+            framed: false,
+        }
+    }
+
+    fn module_of_seq(&self, seq: usize) -> Arc<str> {
+        match seq {
+            0 => self.lw.c.globals.space.own.as_str().into(),
+            k => self.lw.c.seqs[k - 1].as_str().into(),
+        }
+    }
+
+    /// The function `name` of the definition `d`.
+    fn def(lw: &'a mut Lowering<'c>, d: &Arc<Def>, name: String) -> R<FnDef> {
+        let span = Span { module: d.module.as_str().into(), text: format!("(def ({}))", d.full()).into() };
+        let mut fb = Fb::new(lw, name, d.sig.vars(), span);
+        let frame = d.frame();
+        let mut params = Vec::new();
+        let mut plocals = Vec::new();
+        for p in &d.params {
+            let kind = if matches!(p.ty, Ty::Fn(..)) { ParamKind::Fn } else { ParamKind::Value };
+            let l = fb.local(p.name.clone(), p.ty.clone(), LocalKind::Param);
+            fb.bind_name(&p.name, l);
+            params.push(Param { local: l, kind, own: Own::Unknown });
+            plocals.push(l);
+        }
+        let input = match d.in_ty() {
+            Ty::Nothing => None,
+            t => {
+                let l = fb.local(d.last.clone().unwrap_or_else(|| "#input".into()), t.clone(), LocalKind::Input);
+                if let Some(n) = &d.last {
+                    fb.bind_name(n, l);
+                }
+                Some(l)
+            }
+        };
+        fb.framed = frame.fns || !d.params.is_empty() || d.last.is_some();
+        fb.params.push(PFrame::Def(plocals));
+        fb.active = 1;
+        let x = input.map_or(Atom::Nothing, Atom::Local);
+        let tail = !d.inline && compile::calls_itself(&d.body, d);
+        if tail {
+            fb.tail = Some(TailCx { def: d.clone(), made: false });
+        }
+        let ret = match d.gives().is_some() {
+            true => fb.tuple(&d.body, x, tail)?,
+            false => {
+                let r = fb.step(&d.body, x, tail)?;
+                match &d.out {
+                    Some(o) => fb.convert(o, r)?,
+                    None => r,
+                }
+            }
+        };
+        let loops = fb.tail.as_ref().is_some_and(|t| t.made);
+        let result = match d.sig.gives_nothing() {
+            true => Ty::Nothing,
+            false => fb.ty(&ret),
+        };
+        let ret = if d.sig.gives_nothing() { Atom::Nothing } else { ret };
+        let body = fb.finish_block(ret);
+        let dicts = d.wheres.get().iter().map(|(v, t)| DictParam { tr: full(&t.module, &t.name), var: *v }).collect();
+        let scope = frame.binds();
+        let mut f = fb.finish(params, input, result, scope, body);
+        f.dicts = dicts;
+        f.loops = loops;
+        Ok(f)
+    }
+
+    fn finish(self, params: Vec<Param>, input: Option<LocalId>, result: Ty, scope: bool, body: Block) -> FnDef {
+        FnDef { name: self.name, span: self.span, vars: self.vars, inst: Vec::new(), dicts: Vec::new(), params, input, result, scope, loops: false, locals: self.locals, body }
+    }
+
+    fn finish_block(&mut self, ret: Atom) -> Block {
+        let stmts = std::mem::take(self.blocks.last_mut().expect("a block"));
+        Block { stmts, ret }
+    }
+
+    fn local(&mut self, name: String, ty: Ty, kind: LocalKind) -> LocalId {
+        let id = self.locals.len() as LocalId;
+        self.locals.push(Local { name, ty, kind, shared: false });
+        self.level.push(self.copies.len());
+        self.byref.push(self.byref_depth);
+        id
+    }
+
+    fn temp(&mut self, ty: Ty) -> LocalId {
+        self.local(String::new(), ty, LocalKind::Temp)
+    }
+
+    fn fresh_var(&mut self) -> Ty {
+        self.free += 1;
+        Ty::Var(self.free)
+    }
+
+    fn emit(&mut self, kind: StmtKind, span: Option<Span>) {
+        self.blocks.last_mut().expect("a block").push(Stmt { kind, span, moves: Vec::new() });
+    }
+
+    /// `rhs` in a new temporary of type `ty`.
+    fn let_(&mut self, ty: Ty, rhs: Rhs, span: Option<Span>) -> Atom {
+        let t = self.temp(ty);
+        self.emit(StmtKind::Let(t, rhs), span);
+        Atom::Local(t)
+    }
+
+    fn span(&self, p: &Pipe) -> Option<Span> {
+        Some(Span { module: self.module.clone(), text: ast::show(p).into() })
+    }
+
+    fn ty(&self, a: &Atom) -> Ty {
+        match a {
+            Atom::Num(_) => num(),
+            Atom::Text(_) => text(),
+            Atom::Local(l) => self.locals[*l as usize].ty.clone(),
+            Atom::Nothing => Ty::Nothing,
+        }
+    }
+
+    /// The block `f` lowers, its statements apart.
+    fn block(&mut self, f: impl FnOnce(&mut Self) -> R<Atom>) -> R<Block> {
+        self.blocks.push(Vec::new());
+        let r = f(self);
+        let stmts = self.blocks.pop().expect("a block");
+        Ok(Block { stmts, ret: r? })
+    }
+
+    // Names.
+
+    fn level_names(&mut self) -> &mut Level {
+        match self.copies.last_mut() {
+            Some(l) => l,
+            None => &mut self.frames[self.top_seq],
+        }
+    }
+
+    fn bind_name(&mut self, n: &str, l: LocalId) {
+        self.level_names().names.insert(n.to_string(), l);
+    }
+
+    /// The local `id` as the code at the current level reads it: a copy where it is of a level
+    /// out.
+    fn access(&mut self, id: LocalId) -> LocalId {
+        let have = self.level[id as usize];
+        let now = self.copies.len();
+        if have >= now {
+            return id;
+        }
+        let mut id = id;
+        for k in have..now {
+            let lv = &self.copies[k];
+            if let Some((_, inner)) = lv.captures.iter().find(|(o, _)| *o == id) {
+                id = *inner;
+                continue;
+            }
+            let (name, ty) = (self.locals[id as usize].name.clone(), self.locals[id as usize].ty.clone());
+            let inner = self.locals.len() as LocalId;
+            self.locals.push(Local { name, ty, kind: LocalKind::Capture, shared: false });
+            self.level.push(k + 1);
+            self.byref.push(self.byref_depth);
+            self.copies[k].captures.push((id, inner));
+            id = inner;
+        }
+        id
+    }
+
+    /// The local the name `n` is, at the current level.
+    fn name(&mut self, n: &str) -> Option<LocalId> {
+        for k in (0..self.copies.len()).rev() {
+            if let Some(l) = self.copies[k].names.get(n) {
+                let l = *l;
+                return Some(self.access(l));
+            }
+        }
+        let l = *self.frames[self.top_seq].names.get(n)?;
+        Some(self.access(l))
+    }
+
+    /// The local a binding of `n` binds: the one of this level, else a new one.
+    fn assign(&mut self, n: &str, ty: Ty) -> LocalId {
+        let found = self.level_names().names.get(n).copied();
+        let l = match found {
+            Some(l) => l,
+            None => {
+                let l = self.local(ast::written(n).to_string(), ty.clone(), LocalKind::Var);
+                self.bind_name(n, l);
+                l
+            }
+        };
+        if self.byref[l as usize] < self.byref_depth {
+            self.locals[l as usize].shared = true;
+        }
+        if matches!(self.locals[l as usize].ty, Ty::Nothing) {
+            self.locals[l as usize].ty = ty;
+        }
+        l
+    }
+
+    /// The value of the local variable `n` read now.
+    fn read_var(&mut self, n: &str) -> R<Atom> {
+        let l = self.name(n).ok_or_else(|| format!("{n} is read before it is bound"))?;
+        let ty = self.locals[l as usize].ty.clone();
+        Ok(self.let_(ty, Rhs::Atom(Atom::Local(l)), None))
+    }
+
+    fn global_read(&mut self, i: usize) -> Atom {
+        let g = self.lw.global(i);
+        let ty = self.lw.globals[g as usize].ty.clone();
+        self.let_(ty, Rhs::Global(g), None)
+    }
+
+    // Steps (`compile::node`, `tail_node`).
+
+    fn step(&mut self, p: &Pipe, x: Atom, tail: bool) -> R<Atom> {
+        let tail = tail && self.tail.is_some();
+        if crate::eval::flows_not(p) {
+            return self.unfilled(p);
+        }
+        match p {
+            Pipe::Lit(l) => Ok(lit(l)),
+            Pipe::Var(Slot::Global(i)) => Ok(self.global_read(*i)),
+            Pipe::Var(Slot::Local(n, Holds::Value)) => self.read_var(n),
+            Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) if t.reads_given() => {
+                let n = n.clone();
+                self.feed(cell, x, None, &mut |fb, _, x| {
+                    let f = fb.read_var(&n)?;
+                    fb.call_value(f, x, None, None)
+                })
+            }
+            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.read_var(n),
+            Pipe::Var(Slot::Param(i, _, cell)) => self.param_step(*i, cell, x, tail),
+            Pipe::Var(Slot::Given(k)) => {
+                let g = self.given(*k)?;
+                match self.ty(&g) {
+                    Ty::Fn(..) => self.call_value(g, x, None, None),
+                    _ => Ok(g),
+                }
+            }
+            Pipe::App(Fun::Builtin(b), args) if let Some(f) = crate::eval::fast(b, args) => self.fast(b, f, args, &x),
+            Pipe::App(Fun::Builtin(b), args) => {
+                let r = self.builtin(b, args, x.clone(), None, tail)?;
+                Ok(if b.sig.gives_nothing() { x } else { r })
+            }
+            Pipe::App(Fun::Def(c), args) if c.def.inline => self.inline(c, args, x, None, tail, true),
+            Pipe::App(Fun::Def(c), args) => {
+                let r = self.def_call(c, args, x.clone(), None, tail)?;
+                Ok(if c.def.sig.gives_nothing() { x } else { r })
+            }
+            Pipe::Seq(ps) => self.seq(ps, x, tail),
+            Pipe::Choice(c) => match c.pick().map(|k| c.reading(k)) {
+                Some(Ok(q)) => self.step(q, x, tail),
+                _ => Err("a reading the check did not pick".into()),
+            },
+            Pipe::Apply(a) => self.apply(a, x),
+            Pipe::Tuple(..) => self.tuple(p, x, false),
+            Pipe::Unpack(slots, e) => {
+                let t = self.tuple(e, x.clone(), false)?;
+                let ts = match self.ty(&t) {
+                    Ty::Tuple(ts) => ts,
+                    t => return Err(format!("{} gives {t}, no tuple", ast::show(e))),
+                };
+                let mut at = Vec::new();
+                for (s, ty) in slots.iter().zip(ts.iter()) {
+                    at.push(match s {
+                        Slot::Local(n, _) => Some(self.assign(n, ty.clone())),
+                        _ => None,
+                    });
+                }
+                self.emit(StmtKind::Unpack(at, t), self.span(p));
+                Ok(x)
+            }
+            Pipe::Bind(Slot::Global(i), e, cell) => {
+                let v = self.scoped_if(e, |fb| fb.step(e, x.clone(), false))?;
+                let v = match cell.joint().and_then(|j| j.convert.as_deref()) {
+                    Some(c) => self.convert(c, v)?,
+                    None => v,
+                };
+                let g = self.lw.global(*i);
+                self.emit(StmtKind::SetGlobal(g, v), self.span(p));
+                Ok(x)
+            }
+            Pipe::Bind(Slot::Local(n, held), e, cell) => {
+                let v = match held {
+                    Holds::Fn(t, _) if t.reads_given() && !ast::is_given(e) => {
+                        let out = cell.joint().and_then(|j| j.convert.clone());
+                        self.captured(e, Some(t.clone()), out.as_deref())?
+                    }
+                    _ => self.scoped_if(e, |fb| fb.step(e, x.clone(), false))?,
+                };
+                let ty = match held {
+                    Holds::Fn(t, _) => t.clone(),
+                    Holds::Value => self.ty(&v),
+                };
+                let l = self.assign(n, ty);
+                self.emit(StmtKind::Let(l, Rhs::Atom(v)), self.span(p));
+                Ok(x)
+            }
+            Pipe::Bind(..) => Err("a parameter is not assigned".into()),
+            Pipe::Name(_) => Ok(x),
+            Pipe::FnValue(_) => self.closure(p, None),
+        }
+    }
+
+    /// The steps of a sequence on `x`, the last in tail position where the sequence is, as a
+    /// scope where a step may bind a global variable.
+    fn seq(&mut self, ps: &[Pipe], x: Atom, tail: bool) -> R<Atom> {
+        let run = |fb: &mut Self| -> R<Atom> {
+            let mut v = x;
+            for (i, q) in ps.iter().enumerate() {
+                v = fb.step(q, v, tail && i + 1 == ps.len())?;
+            }
+            Ok(v)
+        };
+        match ps.iter().any(compile::may_bind) {
+            true => {
+                let b = self.block(run)?;
+                let ty = self.ty(&b.ret);
+                Ok(self.let_(ty, Rhs::Scope(b), None))
+            }
+            false => run(self),
+        }
+    }
+
+    /// `f`, in a scope of its own where `p` may bind a global variable.
+    fn scoped_if(&mut self, p: &Pipe, f: impl FnOnce(&mut Self) -> R<Atom>) -> R<Atom> {
+        match compile::may_bind(p) {
+            true => {
+                let b = self.block(f)?;
+                let ty = self.ty(&b.ret);
+                Ok(self.let_(ty, Rhs::Scope(b), None))
+            }
+            false => f(self),
+        }
+    }
+
+    // Expressions (`compile::expr`, `tail_expr`).
+
+    fn expr(&mut self, e: &Pipe, x: Atom, tail: bool) -> R<Atom> {
+        let tail = tail && self.tail.is_some();
+        if crate::eval::flows_not(e) {
+            return self.unfilled(e);
+        }
+        match e {
+            Pipe::Lit(_) | Pipe::Var(Slot::Global(_) | Slot::Local(..) | Slot::Given(_)) | Pipe::Name(_) | Pipe::Apply(_) => self.step(e, x, false),
+            Pipe::Tuple(..) => self.tuple(e, x, false),
+            Pipe::FnValue(_) => self.closure(e, None),
+            Pipe::App(Fun::Builtin(b), args) if crate::eval::fast(b, args).is_some() => self.step(e, x, false),
+            Pipe::App(Fun::Builtin(b), args) if !b.sig.gives_nothing() => self.builtin(b, args, x, None, tail),
+            Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.sig.gives_nothing() => self.inline(c, args, x, None, tail, false),
+            Pipe::App(Fun::Def(c), args) if !c.def.inline && !c.def.sig.gives_nothing() => self.def_call(c, args, x, None, tail),
+            Pipe::Seq(ps) => self.seq(ps, x, tail),
+            Pipe::Choice(_) | Pipe::Var(Slot::Param(..)) if tail => self.scoped_if(e, |fb| fb.step(e, x, true)),
+            e => self.scoped_if(e, |fb| fb.step(e, x, false)),
+        }
+    }
+
+    // Tuples and function values given as values (`compile::tuple`, `tail_tuple`).
+
+    fn tuple(&mut self, p: &Pipe, x: Atom, tail: bool) -> R<Atom> {
+        let tail = tail && self.tail.is_some();
+        if crate::eval::flows_not(p) {
+            return self.unfilled(p);
+        }
+        match p {
+            Pipe::Tuple(ps, cell) => {
+                let mut vs = Vec::new();
+                let mut ts = Vec::new();
+                for (i, (q, t)) in ps.iter().enumerate() {
+                    let v = match t {
+                        Ty::Fn(..) => {
+                            let out = cell.wrap_arc(i);
+                            self.captured(q, Some(t.clone()), out.as_deref())?
+                        }
+                        _ => self.tuple(q, x.clone(), false)?,
+                    };
+                    ts.push(self.ty(&v));
+                    vs.push(v);
+                }
+                let ty = Ty::Tuple(ts.into());
+                Ok(self.let_(ty, Rhs::Tuple(vs), self.span(p)))
+            }
+            Pipe::Var(Slot::Local(n, _)) => self.read_var(n),
+            Pipe::Var(Slot::Given(k)) => self.given(*k),
+            Pipe::Apply(a) => self.apply(a, x),
+            Pipe::App(Fun::Def(c), args) if c.def.inline => self.inline(c, args, x, None, tail, false),
+            Pipe::App(Fun::Def(c), args) if crate::eval::written_at(&c.def, args).is_some() => self.def_call(c, args, x, None, tail),
+            Pipe::App(Fun::Def(c), args) => self.tuple_def(c, args, x, None, tail),
+            Pipe::Seq(_) => self.step(p, x, tail),
+            p => self.expr(p, x, tail),
+        }
+    }
+
+    /// The function value the term `p` stands for (`compile::closure`).
+    fn closure(&mut self, p: &Pipe, ty: Option<&Ty>) -> R<Atom> {
+        match p {
+            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.read_var(n),
+            Pipe::Var(Slot::Given(k)) => self.given(*k),
+            Pipe::Var(Slot::Param(i, ..)) => self.param_value(*i),
+            Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_previous => self.lambda(a, ty),
+            p if crate::elab::gives_fn(p).is_some() => self.tuple(p, Atom::Nothing, false),
+            Pipe::FnValue(q) => {
+                let t = ty.cloned().or_else(|| q.cell().and_then(|c| c.ty()));
+                self.captured(q, t, None)
+            }
+            p => self.captured(p, ty.cloned().or_else(|| p.cell().and_then(|c| c.ty())), None),
+        }
+    }
+
+    /// The function value of the step `p` no junction fills (`compile::unfilled`).
+    fn unfilled(&mut self, p: &Pipe) -> R<Atom> {
+        match p {
+            Pipe::App(..) => {
+                let ty = p.cell().and_then(|c| c.ty());
+                self.captured(&p.fed_whole(), ty, None)
+            }
+            Pipe::Apply(a) => self.lambda(a, None),
+            p => self.closure(p, None),
+        }
+    }
+
+    /// The argument `q` as the value of a parameter of type `t` (`compile::arg`).
+    fn arg(&mut self, q: &Pipe, t: &Ty, x: Atom) -> R<Atom> {
+        match (ArgKind::of(t), q) {
+            (_, Pipe::Var(Slot::Global(_))) => self.expr(q, x, false),
+            (ArgKind::Plain, Pipe::Var(Slot::Given(k))) => self.given(*k),
+            (ArgKind::Plain, q) => self.expr(q, x, false),
+            (ArgKind::Tuple, q) => self.tuple(q, x, false),
+            (ArgKind::Function, q) => self.closure(q, Some(t)),
+        }
+    }
+
+    fn given(&mut self, k: usize) -> R<Atom> {
+        let l = *self.givens.last().and_then(|g| g.params.get(k)).ok_or_else(|| format!("argument {k} given outside a function value"))?;
+        let l = self.access(l);
+        let ty = self.locals[l as usize].ty.clone();
+        Ok(self.let_(ty, Rhs::Atom(Atom::Local(l)), None))
+    }
+
+    // Junctions and conversions (`compile::joined`, `junction`, `role`).
+
+    /// `f` on `x` as the cell `cell` feeds it: through its junction, each value it fills made by
+    /// its conversion, `f` given the value before that, which the site's arguments read.
+    fn feed(&mut self, cell: &Cell, x: Atom, _read: Option<Atom>, f: &mut dyn FnMut(&mut Self, Option<Atom>, Atom) -> R<Atom>) -> R<Atom> {
+        let j = match cell.joint() {
+            Some(j) if !j.plain => j,
+            _ => return f(self, None, x),
+        };
+        let convert = j.convert.clone();
+        let mut fill = |fb: &mut Self, v: Atom| -> R<Atom> {
+            match &convert {
+                None => f(fb, None, v),
+                Some(c) => {
+                    let made = fb.convert(c, v.clone())?;
+                    f(fb, Some(v), made)
+                }
+            }
+        };
+        match &j.junction {
+            Some(r) if !j.applies => {
+                let r = r.clone();
+                self.junction(&r, x, &mut fill)
+            }
+            _ => fill(self, x),
+        }
+    }
+
+    /// The `@junction` `r` on `x`, its step `fill` (`compile::junction`).
+    fn junction(&mut self, r: &RoleCall, x: Atom, fill: &mut dyn FnMut(&mut Self, Atom) -> R<Atom>) -> R<Atom> {
+        let (sig, direct) = match &r.direct {
+            Some(b) if b.values_end(r.args.len()) == 0 && matches!(b.imp, Impl::Native(_) | Impl::Declared) => (b.sig.clone(), Some(b.clone())),
+            _ => (r.call.def.sig.clone(), None),
+        };
+        let mut s = vec![None; sig.vars() as usize];
+        let xt = self.ty(&x);
+        if let Some(l) = &sig.last {
+            match_ty(&l.ty, &xt, &mut s);
+        }
+        let step_ty = sig.params.first().map(|p| p.ty.clone()).ok_or("a junction takes its step first")?;
+        let (ins, _) = step_ty.params_of();
+        let yt = match ins.first() {
+            Some(t) => self.peek(t, &s),
+            None => Ty::Nothing,
+        };
+        let span = Some(Span { module: self.module.clone(), text: format!("@junction {}", r.def.full()).into() });
+        let y = self.local("#y".into(), yt.clone(), LocalKind::ClosureParam);
+        self.byref_depth += 1;
+        let body = self.block(|fb| fill(fb, Atom::Local(y)));
+        self.byref_depth -= 1;
+        let body = body?;
+        let out = self.ty(&body.ret);
+        match_ty(&step_ty, &Ty::func(yt.clone(), out.clone()), &mut s);
+        let c = Closure { kind: ClosureKind::ByRef, params: vec![y], handed: None, captures: Vec::new(), id: IdRule::None, name: "step".into(), body, out: None };
+        let step = self.let_(Ty::func(yt, out), Rhs::Closure(Box::new(c)), span.clone());
+        let types = self.types(&mut s);
+        let result = self.subst(&sig.result, &mut s);
+        let dicts = self.lw.dicts(&r.args.cell);
+        match direct {
+            Some(b) => {
+                let call = BuiltinCall { callee: callee(&b), types, dicts, args: vec![step], last: Some(x), tail: false };
+                Ok(self.let_(result, Rhs::Builtin(call), span))
+            }
+            None => {
+                let d = r.call.def.clone();
+                let f = self.lw.fn_of(&d);
+                let (args, input) = match d.params.len() {
+                    1 => (vec![step], x),
+                    _ => (vec![step, x], Atom::Nothing),
+                };
+                let input = if matches!(d.in_ty(), Ty::Nothing) { Atom::Nothing } else { input };
+                let call = Call { f, types, dicts, args, input, depth: 2, tail: Tail::No };
+                Ok(self.let_(result, Rhs::Call(call), span))
+            }
+        }
+    }
+
+    /// The `@convert` `r` applied to `v` (`Run::convert`).
+    fn convert(&mut self, r: &RoleCall, v: Atom) -> R<Atom> {
+        let (conv, result) = self.conv(r, &self.ty(&v))?;
+        let span = Some(Span { module: self.module.clone(), text: format!("@convert {}", r.def.full()).into() });
+        Ok(self.let_(result, Rhs::Convert(conv, v), span))
+    }
+
+    /// The conversion `r` of a value of type `t`, and the type it gives.
+    fn conv(&mut self, r: &RoleCall, t: &Ty) -> R<(Conv, Ty)> {
+        let dicts = self.lw.dicts(&r.args.cell);
+        let (sig, direct) = match &r.direct {
+            Some(b) => (b.sig.clone(), Some(b.clone())),
+            None => (r.call.def.sig.clone(), None),
+        };
+        let mut s = vec![None; sig.vars() as usize];
+        if let Some(l) = &sig.last {
+            match_ty(&l.ty, t, &mut s);
+        }
+        let result = self.subst(&sig.result, &mut s);
+        let types = self.types(&mut s);
+        let conv = match direct {
+            Some(b) => Conv::Builtin { callee: callee(&b), types, dicts },
+            None => Conv::Fn { f: self.lw.fn_of(&r.call.def), types, dicts },
+        };
+        Ok((conv, result))
+    }
+
+    // Built-ins (`compile::Built`).
+
+    /// A call of an operator or a method that runs in place (`compile::fast_word`).
+    fn fast(&mut self, b: &BuiltinRef, f: ast::Fast, args: &crate::ast::Args, x: &Atom) -> R<Atom> {
+        let span = self.span(&Pipe::App(Fun::Builtin(b.clone()), args.clone()));
+        match f {
+            ast::Fast::Op(o) => self.operator(op_name(o), args, x, span),
+            ast::Fast::Same => {
+                let a = self.expr(&args[0], x.clone(), false)?;
+                let c = self.expr(&args[1], x.clone(), false)?;
+                Ok(self.let_(num(), Rhs::Same(a, c), span))
+            }
+        }
+    }
+
+    fn operator(&mut self, o: &'static str, args: &[Pipe], x: &Atom, span: Option<Span>) -> R<Atom> {
+        match o {
+            "&&" | "||" => {
+                let mut bs = Vec::new();
+                for a in args {
+                    bs.push(self.block(|fb| fb.expr(a, x.clone(), false))?);
+                }
+                Ok(self.let_(num(), Rhs::Logic(o, bs), span))
+            }
+            _ => {
+                let mut vs = Vec::new();
+                for a in args {
+                    vs.push(self.expr(a, x.clone(), false)?);
+                }
+                Ok(self.let_(num(), Rhs::Op(o, vs), span))
+            }
+        }
+    }
+
+    /// A call of a built-in fed `x`, its arguments reading `handed` where given (`Built::fed`);
+    /// in tail position, as `Built::tail` makes it.
+    fn builtin(&mut self, b: &BuiltinRef, args: &crate::ast::Args, x: Atom, handed: Option<Atom>, tail: bool) -> R<Atom> {
+        let tail = tail && compile::tail_builtin(b, args);
+        let span = self.span(&Pipe::App(Fun::Builtin(b.clone()), args.clone()));
+        let written = crate::flow::written_last_at(b, args).filter(|_| !b.sig.gives_nothing());
+        let in_place = match written {
+            None => crate::eval::in_place(b, args),
+            Some(_) => None,
+        };
+        let cell = args.cell.clone();
+        let Some(k) = written else {
+            let b = b.clone();
+            return self.feed(&cell, x, None, &mut |fb, read, y| {
+                let read = read.or(handed.clone());
+                match in_place {
+                    Some(f) => fb.fast(&b, f, args, &y),
+                    None => fb.builtin_on(&b, args, args.len(), read.unwrap_or(y.clone()), y, tail, span.clone()),
+                }
+            });
+        };
+        let l = self.expr(&args[k], x.clone(), false)?;
+        let b = b.clone();
+        self.feed(&cell, l, None, &mut |fb, _, y| fb.builtin_on(&b, args, k, x.clone(), y, tail, span.clone()))
+    }
+
+    /// The built-in `b` run on `y`, the value of its last parameter, its first `n` arguments
+    /// evaluated on `read` (`Built::on`).
+    #[allow(clippy::too_many_arguments)]
+    fn builtin_on(&mut self, b: &BuiltinRef, args: &crate::ast::Args, n: usize, read: Atom, y: Atom, tail: bool, span: Option<Span>) -> R<Atom> {
+        let dicts = self.lw.dicts(&args.cell);
+        if let Impl::Case(c) = &b.imp {
+            return self.case(b, c, args, y, tail, span);
+        }
+        let sig = b.sig;
+        let each = sig.each();
+        let mut s = vec![None; sig.vars() as usize];
+        let mut vals: Vec<Option<Atom>> = Vec::new();
+        for i in 0..n {
+            let a = &args[i];
+            let p = sig.param(i).ok_or_else(|| format!("{} takes no argument {i}", b.name))?;
+            let v = if b.is_value(i) {
+                let v = self.arg(a, &p.ty, read.clone())?;
+                match args.cell.wrap(i) {
+                    Some(w) => Some(self.convert(w, v)?),
+                    None => Some(v),
+                }
+            } else if p.ty.is_step() {
+                None
+            } else if ast::gives_tuple(a) {
+                Some(self.tuple(a, read.clone(), false)?)
+            } else if matches!(a, Pipe::Lit(_)) {
+                Some(lit_of(a))
+            } else {
+                Some(self.step(a, read.clone(), false)?)
+            };
+            if let Some(v) = &v
+                && !(p.rep == Rep::Many && matches!(p.ty, Ty::Var(k) if Some(k) == each))
+            {
+                match_ty(&p.ty, &self.ty(v), &mut s);
+            }
+            vals.push(v);
+        }
+        let (args_of, last) = match (&sig.last, &b.imp) {
+            (Some(_), _) => (vals.len(), Some(y.clone())),
+            (None, Impl::Method(_)) if !vals.is_empty() => (vals.len() - 1, vals.last().cloned().flatten()),
+            (None, _) if args.is_empty() && sig.gives_nothing() => (0, Some(y.clone())),
+            (None, _) => (vals.len(), None),
+        };
+        if let (Some(p), Some(l)) = (&sig.last, &last) {
+            match_ty(&p.ty, &self.ty(l), &mut s);
+        }
+        if let Some(t) = self.wanted(&args.cell).filter(|_| !sig.gives_nothing()) {
+            match_ty(&sig.result, &t, &mut s);
+        }
+        for i in 0..n {
+            if vals[i].is_some() {
+                continue;
+            }
+            let p = sig.param(i).expect("a parameter");
+            let t = self.peek(&p.ty, &s);
+            let in_tail = tail && p.tail && args.cell.wrap(i).is_none();
+            let v = self.fn_arg(args, i, &t, in_tail)?;
+            match_ty(&p.ty, &self.ty(&v), &mut s);
+            vals[i] = Some(v);
+        }
+        let mut vals: Vec<Atom> = vals.into_iter().map(|v| v.expect("each argument")).collect();
+        vals.truncate(args_of);
+        let result = match sig.gives_nothing() {
+            true => Ty::Nothing,
+            false => self.subst(&sig.result, &mut s),
+        };
+        let types = self.types(&mut s);
+        if let Impl::Method(m) = &b.imp {
+            let dict = dicts.first().cloned().ok_or("a method's call passes its dictionary")?;
+            let tr = sig.wheres.first().map(|(_, t)| full(&t.module, &t.name)).unwrap_or_default();
+            let k = vals.len() + usize::from(last.is_some());
+            let params = (0..k).map(|i| sig.param(i).map(|p| p.ty.clone()).ok_or_else(|| format!("{} takes no argument {i}", b.name))).collect::<R<Vec<_>>>()?;
+            let call = MethodCall { tr, method: b.name.to_string(), index: *m, dict, types, params, result: sig.result.clone(), args: vals, last };
+            return Ok(self.let_(result, Rhs::Method(call), span));
+        }
+        if let Some((name, id)) = tag_of_ctor(b) {
+            let result = plain_ty(&args.cell).unwrap_or(result);
+            return Ok(self.let_(result, Rhs::Tag(TagMake { name, id, value: last }), span));
+        }
+        let call = BuiltinCall { callee: callee(b), types, dicts, args: vals, last, tail };
+        match sig.gives_nothing() {
+            true => {
+                self.emit(StmtKind::Do(Rhs::Builtin(call)), span);
+                Ok(y)
+            }
+            false => Ok(self.let_(result, Rhs::Builtin(call), span)),
+        }
+    }
+
+    /// The closure argument `i` of the call `args` is, for a function parameter of type `t`
+    /// (`fun::Fun::new`, `Call::run`).
+    fn fn_arg(&mut self, args: &crate::ast::Args, i: usize, t: &Ty, tail: bool) -> R<Atom> {
+        let q = &args[i];
+        let id = self.id_rule(q, args.cell.serial(), i);
+        let out = args.cell.wrap_arc(i);
+        self.by_ref(q, t, id, out.as_deref(), tail)
+    }
+
+    /// A closure of the step `q` run in the run it is written in, of type `t`.
+    fn by_ref(&mut self, q: &Pipe, t: &Ty, id: IdRule, out: Option<&RoleCall>, tail: bool) -> R<Atom> {
+        let (ins, _) = t.params_of();
+        let ins: Vec<Ty> = ins.into_iter().cloned().collect();
+        let params: Vec<LocalId> = ins.iter().map(|t| self.local("#x".into(), t.clone(), LocalKind::ClosureParam)).collect();
+        let x = params.last().map_or(Atom::Nothing, |p| Atom::Local(*p));
+        self.byref_depth += 1;
+        let body = self.block(|fb| {
+            if ins.len() == 1 && !crate::eval::flows_not(q) && !matches!(q, Pipe::Apply(a) if !a.takes_previous) {
+                let r = t.params_of().1.clone();
+                let cell = match q {
+                    Pipe::App(_, args) => Some(&args.cell),
+                    Pipe::Apply(a) => match &a.head {
+                        Head::Call { call: Pipe::App(_, args), .. } => Some(&args.cell),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(c) = cell
+                    && !free(&r)
+                {
+                    fb.want = Some((c.clone(), r));
+                }
+                return fb.step(q, x, tail);
+            }
+            let f = fb.closure(q, Some(t))?;
+            let mut given: Vec<Atom> = params.iter().map(|p| Atom::Local(*p)).collect();
+            let last = given.pop().unwrap_or(Atom::Nothing);
+            fb.call_value(f, last, Some(given), None)
+        });
+        self.byref_depth -= 1;
+        let body = body?;
+        let (out, ty) = self.closure_out(out, &body.ret)?;
+        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name: ast::stage(q), body, out };
+        let fty = Ty::function(&ins, ty);
+        Ok(self.let_(fty, Rhs::Closure(Box::new(c)), self.span(q)))
+    }
+
+    fn closure_out(&mut self, out: Option<&RoleCall>, ret: &Atom) -> R<(Option<Conv>, Ty)> {
+        let t = self.ty(ret);
+        match out {
+            None => Ok((None, t)),
+            Some(r) => {
+                let (c, t) = self.conv(r, &t)?;
+                Ok((Some(c), t))
+            }
+        }
+    }
+
+    /// The number the function argument `q`, argument `i` of the call numbered `serial`, tells
+    /// itself apart by (`fun::Fun::new`).
+    fn id_rule(&mut self, q: &Pipe, serial: u64, i: usize) -> IdRule {
+        let held = match q {
+            Pipe::Var(Slot::Param(i, ..)) => match self.params.get(self.active) {
+                Some(PFrame::Def(ls)) => ls.get(*i).copied(),
+                Some(PFrame::Inline { extra: Some(Atom::Local(l)), args, .. }) if *i == args.len() => Some(*l),
+                Some(PFrame::Inline { closures, .. }) => closures.get(*i).copied().flatten(),
+                _ => None,
+            },
+            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.name(n),
+            Pipe::Var(Slot::Given(k)) => self.givens.last().and_then(|g| g.params.get(*k).copied()),
+            _ => None,
+        };
+        if let Some(l) = held {
+            return IdRule::Same(self.access(l));
+        }
+        match q {
+            Pipe::Apply(_) => IdRule::None,
+            Pipe::App(Fun::Def(c), args) if c.def.late() => {
+                let d = self.lw.target(&c.def);
+                if d.bare() {
+                    let plain = args.cell.joint().is_none_or(|j| j.plain);
+                    let n = if plain { d.serial.0 } else { args.cell.serial() };
+                    return IdRule::Fixed(self.lw.key(n));
+                }
+                self.node_rule(q, serial, i)
+            }
+            _ => self.node_rule(q, serial, i),
+        }
+    }
+
+    fn node_rule(&mut self, q: &Pipe, serial: u64, i: usize) -> IdRule {
+        match crate::fun::node(q, Some((serial, i))) {
+            None => IdRule::None,
+            Some(n) if crate::fun::closed(q) => IdRule::Fixed(self.lw.key(n)),
+            Some(_) if self.framed => IdRule::None,
+            Some(n) => IdRule::IfBare(self.lw.key(n)),
+        }
+    }
+
+    /// The `case` `c` on `y` (`How::Case`).
+    fn case(&mut self, b: &BuiltinRef, c: &crate::sums::Cases, args: &crate::ast::Args, y: Atom, tail: bool, span: Option<Span>) -> R<Atom> {
+        let n = c.branches.len();
+        let on = match c.nothing && args.len() > n {
+            true => {
+                let v = self.expr(&args[n], y.clone(), false)?;
+                match args.cell.wrap(n) {
+                    Some(w) => self.convert(w, v)?,
+                    None => v,
+                }
+            }
+            false => y.clone(),
+        };
+        let st = self.ty(&on);
+        let sum = st.sum().cloned().ok_or_else(|| format!("case takes apart {st}, no sum"))?;
+        let mut arms = Vec::new();
+        let mut result: Option<Ty> = None;
+        for (i, br) in c.branches.iter().enumerate() {
+            let tag = br.tag.map(|t| (crate::sums::tag_name(t), t));
+            let (bind, x) = match br.form {
+                crate::sums::Form::Carried => {
+                    let name = tag.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+                    let ct = sum.tag(&name).flatten().map(|t| unfold(t, &st)).ok_or_else(|| format!("tag {name} carries no value"))?;
+                    let l = self.local(format!("#{name}"), ct, LocalKind::Temp);
+                    (Some(l), Atom::Local(l))
+                }
+                crate::sums::Form::Bare => (None, Atom::Nothing),
+                crate::sums::Form::Whole => {
+                    let l = self.local("#whole".into(), st.clone(), LocalKind::Temp);
+                    (Some(l), Atom::Local(l))
+                }
+            };
+            let body = self.block(|fb| fb.step(&args[i], x, tail))?;
+            if !c.nothing {
+                result.get_or_insert_with(|| self.ty(&body.ret));
+            }
+            let form = match br.form {
+                crate::sums::Form::Carried => Form::Carried,
+                crate::sums::Form::Bare => Form::Bare,
+                crate::sums::Form::Whole => Form::Whole,
+            };
+            arms.push(Arm { tag, bind, form, body });
+        }
+        let _ = b;
+        match c.nothing {
+            true => {
+                for a in &mut arms {
+                    a.body.ret = Atom::Nothing;
+                }
+                self.emit(StmtKind::Do(Rhs::Case(Case { on, arms })), span);
+                Ok(y)
+            }
+            false => {
+                let r = plain_ty(&args.cell).unwrap_or_else(|| result.unwrap_or(Ty::Nothing));
+                Ok(self.let_(r, Rhs::Case(Case { on, arms }), span))
+            }
+        }
+    }
+
+    /// `t` with the variables `s` binds put in place, each it does not bound to a free one.
+    fn subst(&mut self, t: &Ty, s: &mut [Option<Ty>]) -> Ty {
+        for k in 0..s.len() {
+            if s[k].is_none() && t.holds_var(k as u32) {
+                s[k] = Some(self.fresh_var());
+            }
+        }
+        t.map_vars(&mut |k| s.get(k as usize).cloned().flatten().unwrap_or(Ty::Var(k)))
+    }
+
+    /// `subst` leaving `s` as it is: the variables it does not bind free ones here.
+    fn peek(&mut self, t: &Ty, s: &[Option<Ty>]) -> Ty {
+        let mut s = s.to_vec();
+        self.subst(t, &mut s)
+    }
+
+    fn types(&mut self, s: &mut [Option<Ty>]) -> Vec<Ty> {
+        (0..s.len()).map(|k| match &s[k] {
+            Some(t) => t.clone(),
+            None => {
+                let t = self.fresh_var();
+                s[k] = Some(t.clone());
+                t
+            }
+        }).collect()
+    }
+
+    // Calls of functions that are not `@inline` (`compile::DefCall`, `TupleDef`).
+
+    /// A call of `c.def` fed `x`, its arguments reading `handed` where given; in tail position,
+    /// a call of the function being lowered is made in place of its body's run.
+    fn def_call(&mut self, c: &Arc<crate::defs::Call>, args: &crate::ast::Args, x: Atom, handed: Option<Atom>, tail: bool) -> R<Atom> {
+        let d = self.lw.target(&c.def);
+        let me = tail && args.cell.joint().is_none_or(|j| j.plain) && self.is_self(&c.def);
+        let span = self.span(&Pipe::App(Fun::Def(c.clone()), args.clone()));
+        let cell = args.cell.clone();
+        let Some(k) = crate::eval::written_at(&c.def, args) else {
+            return self.feed(&cell, x, None, &mut |fb, read, y| fb.run_def(&d, args, args.len(), None, y, read.or(handed.clone()), me, span.clone()));
+        };
+        let l = self.expr(&args[k], x.clone(), false)?;
+        let vals = self.arg_values(&d.sig.params, args, k, handed.clone().unwrap_or(x))?;
+        let plain = cell.joint().is_none_or(|j| j.plain);
+        match plain {
+            true => self.run_def(&d, args, k, Some(vals), l, handed, me, span),
+            false => self.feed(&cell, l, None, &mut |fb, read, y| fb.run_def(&d, args, k, Some(vals.clone()), y, read.or(handed.clone()), me, span.clone())),
+        }
+    }
+
+    /// The type the call of `cell` gives: the one the check gives, else the one its function
+    /// argument is to give (`want`).
+    fn wanted(&mut self, cell: &Cell) -> Option<Ty> {
+        let want = match &self.want {
+            Some((c, t)) if c.same(cell) => Some(t.clone()),
+            _ => None,
+        };
+        match plain_ty(cell) {
+            Some(t) if !free(&t) => Some(t),
+            t => want.or(t),
+        }
+    }
+
+    /// Whether `d` is the function being lowered, which a late call of its name runs.
+    fn is_me(&self, d: &Arc<Def>) -> bool {
+        self.tail.as_ref().is_some_and(|t| Arc::ptr_eq(&t.def, d))
+    }
+
+    /// Whether a call of `d` is one of the function being lowered by name (`Tail::is_self`).
+    fn is_self(&mut self, d: &Def) -> bool {
+        let Some(t) = &mut self.tail else { return false };
+        let is = compile::is_self_call(d, &t.def);
+        if is {
+            t.made = true;
+        }
+        is
+    }
+
+    /// The values of the first `k` arguments of `args` for the value parameters of `params`,
+    /// evaluated on `v` and made by their conversions; nothing in the places of the others
+    /// (`eval::arg_values`).
+    fn arg_values(&mut self, params: &[crate::types::Param], args: &crate::ast::Args, k: usize, v: Atom) -> R<Vec<Atom>> {
+        let mut out = Vec::new();
+        for i in 0..k {
+            out.push(match crate::eval::value_param(params, i) {
+                Some(t) => {
+                    let a = self.arg(&args[i], t, v.clone())?;
+                    match args.cell.wrap(i) {
+                        Some(w) => self.convert(w, a)?,
+                        None => a,
+                    }
+                }
+                None => Atom::Nothing,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The call of `d` with the first `n` arguments of `args` on `x` (`Run::run_def`).
+    #[allow(clippy::too_many_arguments)]
+    fn run_def(&mut self, d: &Arc<Def>, args: &crate::ast::Args, n: usize, vals: Option<Vec<Atom>>, x: Atom, read: Option<Atom>, me: bool, span: Option<Span>) -> R<Atom> {
+        let frame = d.frame();
+        let fills = n + 1 == d.params.len() && frame.fills;
+        let (x, fed, read) = match fills {
+            true if frame.fns_last => (Atom::Nothing, Some(x), None),
+            true => {
+                let v = match args.cell.wrap(n) {
+                    Some(w) => self.convert(w, x)?,
+                    None => x,
+                };
+                (Atom::Nothing, Some(v), None)
+            }
+            false => (x, None, read),
+        };
+        let through = me && self.through(d, args, n);
+        let given = read.unwrap_or(x.clone());
+        let mut out: Vec<Option<Atom>> = Vec::new();
+        for (i, p) in d.params.iter().enumerate() {
+            let v = if i < n {
+                match (&p.ty, &vals) {
+                    (Ty::Fn(..), _) if through => Some(self.param_value_plain(i)?),
+                    (Ty::Fn(..), _) => None,
+                    (_, Some(vs)) => Some(vs[i].clone()),
+                    (t, None) => {
+                        let a = self.arg(&args[i], t, given.clone())?;
+                        Some(match args.cell.wrap(i) {
+                            Some(w) => self.convert(w, a)?,
+                            None => a,
+                        })
+                    }
+                }
+            } else if i == n && let Some(v) = &fed {
+                Some(v.clone())
+            } else if i == n && !d.step() && !matches!(p.ty, Ty::Fn(..)) {
+                Some(x.clone())
+            } else {
+                return Err(format!("{} is called without its parameter {}", d.full(), p.name));
+            };
+            out.push(v);
+        }
+        let input = match d.in_ty() {
+            Ty::Nothing => Atom::Nothing,
+            _ => x.clone(),
+        };
+        let args_out = self.call_args(d, args, out, &input, None)?;
+        let (out, types, result) = args_out;
+        let f = self.lw.fn_of(d);
+        let dicts = self.lw.dicts(&args.cell);
+        let tail = match me && d.out.is_none() && self.is_me(d) {
+            true => Tail::Loop { through },
+            false => Tail::No,
+        };
+        let depth = if tail == Tail::No { 1 } else { 0 };
+        let call = Call { f, types, dicts, args: out, input, depth, tail };
+        match d.sig.gives_nothing() {
+            true => {
+                self.emit(StmtKind::Do(Rhs::Call(call)), span);
+                Ok(x)
+            }
+            false => Ok(self.let_(result, Rhs::Call(call), span)),
+        }
+    }
+
+    /// The arguments of a call of `d` with `args`: those given, the closures of the function
+    /// arguments made with the types the others tell; the types its variables stand for, and
+    /// what it gives.
+    fn call_args(&mut self, d: &Def, args: &crate::ast::Args, out: Vec<Option<Atom>>, input: &Atom, _hint: Option<Ty>) -> R<(Vec<Atom>, Vec<Ty>, Ty)> {
+        let mut s = vec![None; d.sig.vars() as usize];
+        for (p, v) in d.params.iter().zip(&out) {
+            if let Some(v) = v {
+                match_ty(&p.ty, &self.ty(v), &mut s);
+            }
+        }
+        match_ty(d.in_ty(), &self.ty(input), &mut s);
+        if let Some(t) = self.wanted(&args.cell).filter(|_| !d.sig.gives_nothing()) {
+            match_ty(&d.sig.result, &t, &mut s);
+        }
+        let mut done = Vec::with_capacity(out.len());
+        for (i, (p, v)) in d.params.iter().zip(out).enumerate() {
+            let v = match v {
+                Some(v) => v,
+                None => {
+                    let t = self.peek(&p.ty, &s);
+                    let v = self.fn_arg(args, i, &t, false)?;
+                    match_ty(&p.ty, &self.ty(&v), &mut s);
+                    v
+                }
+            };
+            done.push(v);
+        }
+        let result = if d.sig.gives_nothing() { Ty::Nothing } else { self.subst(&d.sig.result, &mut s) };
+        Ok((done, self.types(&mut s), result))
+    }
+
+    /// Whether a call of `d` with `args` passes each function parameter on as it is (`Tail::through`).
+    fn through(&self, d: &Def, args: &crate::ast::Args, n: usize) -> bool {
+        let in_inline = matches!(self.params.get(self.active), Some(PFrame::Inline { .. }));
+        !in_inline && compile::passes_through(d, args, n)
+    }
+
+    /// A call of a function that gives a tuple or a function value read as a value
+    /// (`compile::TupleDef`).
+    fn tuple_def(&mut self, c: &Arc<crate::defs::Call>, args: &crate::ast::Args, x: Atom, handed: Option<Atom>, tail: bool) -> R<Atom> {
+        let d = self.lw.target(&c.def);
+        let me = tail && self.is_self(&c.def);
+        let span = self.span(&Pipe::App(Fun::Def(c.clone()), args.clone()));
+        let read = handed.unwrap_or(x.clone());
+        let mut out: Vec<Option<Atom>> = Vec::new();
+        for (i, p) in d.params.iter().enumerate().take(args.len() + 1) {
+            if i == args.len() {
+                if !d.step() && !matches!(p.ty, Ty::Fn(..)) {
+                    out.push(Some(x.clone()));
+                }
+                break;
+            }
+            out.push(match &p.ty {
+                Ty::Fn(..) => None,
+                t => {
+                    let a = self.arg(&args[i], t, read.clone())?;
+                    Some(match args.cell.wrap(i) {
+                        Some(w) => self.convert(w, a)?,
+                        None => a,
+                    })
+                }
+            });
+        }
+        if out.len() != d.params.len() {
+            return Err(format!("{} is read as a value without all its parameters", d.full()));
+        }
+        let input = match d.in_ty() {
+            Ty::Nothing => Atom::Nothing,
+            _ => x,
+        };
+        let (out, types, result) = self.call_args(&d, args, out, &input, None)?;
+        let dicts = self.lw.dicts(&args.cell);
+        let f = self.lw.fn_of(&d);
+        let tail = match me && self.is_me(&d) {
+            true => Tail::Loop { through: false },
+            false => Tail::No,
+        };
+        let depth = if tail == Tail::No { 1 } else { 0 };
+        let call = Call { f, types, dicts, args: out, input, depth, tail };
+        Ok(self.let_(result, Rhs::Call(call), span))
+    }
+
+    // Parameters.
+
+    /// `Slot::Param(i)` as a step on `x`: a value parameter's value, else its argument run on
+    /// `x`, one call deeper, or in tail position its argument itself (`Tail::param_arg`).
+    fn param_step(&mut self, i: usize, cell: &Cell, x: Atom, tail: bool) -> R<Atom> {
+        let frame = self.params.get(self.active).cloned().unwrap_or(PFrame::None);
+        match frame {
+            PFrame::None => Err(format!("parameter {i} read outside the body of its function")),
+            PFrame::Def(ls) => {
+                let l = *ls.get(i).ok_or_else(|| format!("parameter {i} of no function"))?;
+                let l = self.access(l);
+                match self.locals[l as usize].ty.clone() {
+                    Ty::Fn(..) => {
+                        let f = Atom::Local(l);
+                        self.feed(cell, x, None, &mut |fb, _, y| fb.call_value(f.clone(), y, None, None))
+                    }
+                    t => Ok(self.let_(t, Rhs::Atom(Atom::Local(l)), None)),
+                }
+            }
+            PFrame::Inline { def, args, caller, closures, vals, extra, read, tail: frame_tail } => {
+                let fun = def.params.get(i).is_some_and(|p| matches!(p.ty, Ty::Fn(..)));
+                if !fun {
+                    return self.inline_value(i, &def, &args, caller, vals.as_deref(), extra.as_ref(), read.or(Some(x)).expect("a value"));
+                }
+                if let Some(e) = extra.filter(|_| i == args.len()) {
+                    return self.feed(cell, x, None, &mut |fb, _, y| fb.call_value(e.clone(), y, None, None));
+                }
+                let plain = cell.joint().is_none_or(|j| j.plain);
+                let in_tail = tail && frame_tail && plain && i < args.len() && args.cell.wrap(i).is_none() && self.tail.as_ref().is_some_and(|t| compile::calls_itself(&args[i], &t.def));
+                if in_tail {
+                    let active = self.active;
+                    self.active = caller;
+                    let r = self.step(&args[i], x, true);
+                    self.active = active;
+                    return r;
+                }
+                let l = closures.get(i).copied().flatten().ok_or_else(|| format!("function parameter {i} has no argument"))?;
+                let l = self.access(l);
+                self.feed(cell, x, None, &mut |fb, _, y| fb.call_value(Atom::Local(l), y, None, None))
+            }
+        }
+    }
+
+    /// The value of the value parameter `i` of an `@inline` call run in a frame (`Run::value_param`).
+    #[allow(clippy::too_many_arguments)]
+    fn inline_value(&mut self, i: usize, def: &Def, args: &crate::ast::Args, caller: usize, vals: Option<&[Atom]>, extra: Option<&Atom>, read: Atom) -> R<Atom> {
+        if let Some(v) = vals.and_then(|vs| vs.get(i)) {
+            return Ok(v.clone());
+        }
+        if let Some(v) = extra.filter(|_| i == args.len()) {
+            let v = v.clone();
+            return match args.cell.wrap(i) {
+                Some(w) => self.convert(w, v),
+                None => Ok(v),
+            };
+        }
+        if i >= args.len() {
+            return Err(format!("value parameter {i} of {} without an argument", def.full()));
+        }
+        let active = self.active;
+        self.active = caller;
+        let v = self.arg(&args[i], &def.params[i].ty, read);
+        self.active = active;
+        let v = v?;
+        match args.cell.wrap(i) {
+            Some(w) => self.convert(w, v),
+            None => Ok(v),
+        }
+    }
+
+    /// The function value of the function parameter `i` (`Run::param_closure`).
+    fn param_value(&mut self, i: usize) -> R<Atom> {
+        let frame = self.params.get(self.active).cloned().unwrap_or(PFrame::None);
+        let f = match &frame {
+            PFrame::Inline { extra: Some(e), args, .. } if i == args.len() => return Ok(e.clone()),
+            PFrame::Inline { closures, .. } => closures.get(i).copied().flatten(),
+            PFrame::Def(ls) => ls.get(i).copied(),
+            PFrame::None => None,
+        };
+        let l = f.ok_or_else(|| format!("function parameter {i} has no argument"))?;
+        let l = self.access(l);
+        let ty = self.locals[l as usize].ty.clone();
+        Ok(self.let_(ty, Rhs::Freeze(Atom::Local(l)), None))
+    }
+
+    /// The function parameter `i` as it is, passed on by a tail call.
+    fn param_value_plain(&mut self, i: usize) -> R<Atom> {
+        match self.params.get(self.active) {
+            Some(PFrame::Def(ls)) => Ok(Atom::Local(ls[i])),
+            _ => Err("a tail call passes on the parameters of a function".into()),
+        }
+    }
+
+    /// The function value `f` applied to `x`, one call deeper.
+    fn call_value(&mut self, f: Atom, x: Atom, more: Option<Vec<Atom>>, handed: Option<Atom>) -> R<Atom> {
+        let ft = self.ty(&f);
+        let (ps, r) = ft.params_of();
+        let (ps, r): (Vec<Ty>, Ty) = (ps.into_iter().cloned().collect(), r.clone());
+        let args = more.unwrap_or_default();
+        let given = args.len() + 1;
+        let result = match given >= ps.len() {
+            true => r,
+            false => Ty::function(&ps[args.len()..ps.len() - 1], r),
+        };
+        Ok(self.let_(result, Rhs::Apply(Apply { f, args, last: Some(x), handed }), None))
+    }
+
+    // `@inline` calls (`compile::InlineCall`, `whole`).
+
+    /// A call of the `@inline` function `c.def` fed `x`, its arguments reading `handed`; `step`:
+    /// a step of it passes on `x` where it gives nothing.
+    fn inline(&mut self, c: &Arc<crate::defs::Call>, args: &crate::ast::Args, x: Atom, handed: Option<Atom>, tail: bool, step: bool) -> R<Atom> {
+        let d = c.def.clone();
+        let nothing = d.sig.gives_nothing();
+        let plain = args.cell.joint().is_none_or(|j| j.plain);
+        let tail = tail && plain;
+        let cell = args.cell.clone();
+        let written = crate::eval::written_at(&d, args);
+        let r = match written {
+            None => self.feed(&cell, x.clone(), None, &mut |fb, read, y| fb.whole(c, args, args.len(), Some(&args[..]), y, read.or(handed.clone()), None, tail)),
+            Some(k) => {
+                let infix = crate::eval::infix(&d);
+                let done = crate::eval::values_done(&d.sig.params, &args[..k]);
+                let written = |fb: &mut Self, v: Atom, read: Atom, fed: bool| -> R<Atom> {
+                    let l = fb.expr(&args[k], v, false)?;
+                    let direct = done.then_some(&args[..k]);
+                    let vals = match done {
+                        true => None,
+                        false => Some(fb.arg_values(&d.sig.params, args, k, read)?),
+                    };
+                    match fed {
+                        true => fb.feed(&cell, l, None, &mut |fb, r, y| fb.whole(c, args, k, direct, y, r.or(handed.clone()), vals.clone(), tail)),
+                        false => fb.whole(c, args, k, direct, l, handed.clone(), vals.clone(), tail),
+                    }
+                };
+                match infix && !nothing {
+                    true => self.feed(&cell, x.clone(), None, &mut |fb, read, y| {
+                        let r = read.or(handed.clone()).unwrap_or(y.clone());
+                        written(fb, y, r, false)
+                    }),
+                    false => written(self, x.clone(), handed.clone().unwrap_or(x.clone()), !infix),
+                }
+            }
+        }?;
+        Ok(if nothing && step { x } else { r })
+    }
+
+    /// The body of the call `c` with its first `n` arguments of `args` on `x` (`compile::whole`,
+    /// `Whole::run`): with the arguments in place where `direct` gives them and that runs as the
+    /// call, else in a frame.
+    #[allow(clippy::too_many_arguments)]
+    fn whole(&mut self, c: &Arc<crate::defs::Call>, args: &crate::ast::Args, n: usize, direct: Option<&[Pipe]>, x: Atom, read: Option<Atom>, vals: Option<Vec<Atom>>, tail: bool) -> R<Atom> {
+        let d = c.def.clone();
+        if n + 1 == d.params.len() && !d.step() {
+            let all = vec![ast::given_value(); n + 1];
+            let c2 = Arc::new(c.with_args(&all)?);
+            return self.frame_body(&c2, args, n, None, Atom::Nothing, None, vals, Some(x), tail);
+        }
+        let body = direct.and_then(|a| c.direct(a)).cloned();
+        match body {
+            Some(b) => self.body_steps(&d, &b, x, true, tail),
+            None => self.frame_body(c, args, n, None, x, read, vals, None, tail),
+        }
+    }
+
+    /// The body of the call `c` run in a frame of its arguments.
+    #[allow(clippy::too_many_arguments)]
+    fn frame_body(&mut self, c: &Arc<crate::defs::Call>, args: &crate::ast::Args, n: usize, _direct: Option<&[Pipe]>, x: Atom, read: Option<Atom>, vals: Option<Vec<Atom>>, extra: Option<Atom>, tail: bool) -> R<Atom> {
+        let d = c.def.clone();
+        let caller = self.active;
+        let mut closures = Vec::new();
+        for (i, p) in d.params.iter().enumerate() {
+            closures.push(match &p.ty {
+                Ty::Fn(..) if i < n && i < args.len() => {
+                    let active = self.active;
+                    self.active = caller;
+                    let r = self.fn_arg(args, i, &c.params()[i].ty, false);
+                    self.active = active;
+                    Some(local_of(&r?))
+                }
+                _ => None,
+            });
+        }
+        let site_args = match n == args.len() {
+            true => args.clone(),
+            false => crate::ast::Args::with_cell(args[..n].to_vec(), args.cell.clone()),
+        };
+        let frame = PFrame::Inline { def: d.clone(), args: site_args, caller, closures, vals, extra, read, tail };
+        self.params.push(frame);
+        let (active, framed) = (self.active, self.framed);
+        self.active = self.params.len() - 1;
+        self.framed = true;
+        let r = self.body_steps(&d, &c.body.clone(), x, false, tail);
+        self.active = active;
+        self.framed = framed;
+        self.params.pop();
+        r
+    }
+
+    /// The steps of the body `body` of `d` on `x`, put in place where `direct`.
+    fn body_steps(&mut self, d: &Def, body: &Pipe, x: Atom, direct: bool, tail: bool) -> R<Atom> {
+        if d.expr || d.gives().is_some() {
+            let (binds, last) = match body {
+                Pipe::Seq(ps) if !direct && d.has_names() => ps.split_last().map(|(l, b)| (b, l)).expect("a body"),
+                b => (&[][..], b),
+            };
+            let run = |fb: &mut Self| -> R<Atom> {
+                for q in binds {
+                    fb.step(q, x.clone(), false)?;
+                }
+                match d.expr {
+                    true => fb.expr(last, x.clone(), tail),
+                    false => fb.tuple(last, x.clone(), tail),
+                }
+            };
+            return self.scoped_if(body, run);
+        }
+        let ps = match body {
+            Pipe::Seq(ps) => &ps[..],
+            b => std::slice::from_ref(b),
+        };
+        let mut v = x;
+        for (i, q) in ps.iter().enumerate() {
+            v = self.step(q, v, tail && i + 1 == ps.len())?;
+        }
+        Ok(v)
+    }
+
+    // Applications (`compile::ApplyCode`, `Lambda`, `handed`).
+
+    fn apply(&mut self, a: &Arc<ast::Apply>, x: Atom) -> R<Atom> {
+        match a.takes_previous {
+            true => {
+                let a2 = a.clone();
+                self.feed(&a.feed, x, None, &mut |fb, read, y| fb.apply_whole(&a2, y, read))
+            }
+            false => self.apply_whole(a, x, None),
+        }
+    }
+
+    /// The application `a` on `v`, its arguments reading `read`, else `v`.
+    fn apply_whole(&mut self, a: &Arc<ast::Apply>, v: Atom, read: Option<Atom>) -> R<Atom> {
+        let span = self.span(&Pipe::Apply(a.clone()));
+        match &a.head {
+            Head::Call { .. } => {
+                let given = match (a.holes.len(), self.ty(&v)) {
+                    (1, t) => vec![t],
+                    (k, Ty::Tuple(ts)) if ts.len() == k => ts.to_vec(),
+                    _ => Vec::new(),
+                };
+                let hint = (a.takes_previous && given.len() == a.holes.len()).then(|| Ty::function(&given, Ty::Nothing));
+                let f = self.lambda(a, hint.as_ref())?;
+                if !a.takes_previous {
+                    return Ok(f);
+                }
+                let read = read.unwrap_or(v.clone());
+                let (more, last) = self.spread(a.holes.len(), v)?;
+                let r = self.call_value(f, last, Some(more), Some(read))?;
+                if let Some(s) = span {
+                    self.set_span(s);
+                }
+                Ok(r)
+            }
+            Head::Value(f, args) => {
+                let fv = self.closure(f, None)?;
+                let read = read.unwrap_or(v.clone());
+                let fps: Vec<Ty> = self.ty(&fv).params_of().0.into_iter().cloned().collect();
+                let mut vals = Vec::new();
+                for (k, (q, t)) in args.iter().enumerate() {
+                    let t = match fps.get(k) {
+                        Some(p) if matches!(t, Ty::Nothing) || t.has_vars() && !p.has_vars() => p,
+                        _ => t,
+                    };
+                    let x = self.arg(q, t, read.clone())?;
+                    let x = match (self.ty(&x), a.feed.wrap(k)) {
+                        (_, None) => x,
+                        (Ty::Fn(..), Some(w)) => {
+                            let ft = self.ty(&x);
+                            let (ps, r) = ft.params_of();
+                            let (ps, r): (Vec<Ty>, Ty) = (ps.into_iter().cloned().collect(), r.clone());
+                            let (c, r) = self.conv(w, &r)?;
+                            self.let_(Ty::function(&ps, r), Rhs::Then(x, c), None)
+                        }
+                        (_, Some(w)) => self.convert(w, x)?,
+                    };
+                    vals.push(x);
+                }
+                let last = match a.takes_previous {
+                    true => {
+                        let (more, last) = self.spread(a.holes.len(), v)?;
+                        vals.extend(more);
+                        Some(last)
+                    }
+                    false => None,
+                };
+                let ft = self.ty(&fv);
+                let (ps, r) = ft.params_of();
+                let (ps, r): (Vec<Ty>, Ty) = (ps.into_iter().cloned().collect(), r.clone());
+                let given = vals.len() + usize::from(last.is_some());
+                let result = match given >= ps.len() {
+                    true => r,
+                    false => Ty::function(&ps[vals.len()..ps.len() - usize::from(last.is_some())], r),
+                };
+                Ok(self.let_(result, Rhs::Apply(Apply { f: fv, args: vals, last, handed: None }), span))
+            }
+        }
+    }
+
+    fn set_span(&mut self, s: Span) {
+        if let Some(st) = self.blocks.last_mut().and_then(|b| b.last_mut()) {
+            st.span = Some(s);
+        }
+    }
+
+    /// `v` spread over `holes` parameters: the positions of a tuple where there are several
+    /// (`eval::spread`).
+    fn spread(&mut self, holes: usize, v: Atom) -> R<(Vec<Atom>, Atom)> {
+        if holes <= 1 {
+            return Ok((Vec::new(), v));
+        }
+        let ts = match self.ty(&v) {
+            Ty::Tuple(ts) => ts,
+            _ => return Ok((Vec::new(), v)),
+        };
+        let ls: Vec<LocalId> = ts.iter().map(|t| self.temp(t.clone())).collect();
+        self.emit(StmtKind::Unpack(ls.iter().map(|l| Some(*l)).collect(), v), None);
+        let mut atoms: Vec<Atom> = ls.into_iter().map(Atom::Local).collect();
+        let last = atoms.pop().expect("a position");
+        Ok((atoms, last))
+    }
+
+    /// The function value of the call with parameters left `a` (`Lambda` of an `Apply`): its
+    /// parameters the holes, its body the call once each is given (`compile::handed`).
+    fn lambda(&mut self, a: &Arc<ast::Apply>, hint: Option<&Ty>) -> R<Atom> {
+        let Head::Call { call, on_set, .. } = &a.head else { return Err("a call with parameters left".into()) };
+        let span = self.span(&Pipe::Apply(a.clone()));
+        let known = hint.cloned().or_else(|| plain_ty(&a.feed)).filter(|t| matches!(t, Ty::Fn(..)) && t.params_of().0.len() == a.holes.len());
+        let tys: Vec<Ty> = match &known {
+            Some(t) => t.params_of().0.into_iter().cloned().collect(),
+            None => a.holes.iter().map(|p| p.ty.clone()).collect(),
+        };
+        self.copies.push(Level::default());
+        let framed = std::mem::replace(&mut self.framed, false);
+        let params: Vec<LocalId> = a.holes.iter().zip(&tys).map(|(p, t)| self.local(p.name.clone(), t.clone(), LocalKind::ClosureParam)).collect();
+        let reads = !crate::eval::flows_not(call) && matches!(call, Pipe::App(_, args) if args.cell.reads_handed());
+        let handed = reads.then(|| {
+            let t = tys.last().cloned().unwrap_or(Ty::Nothing);
+            self.local("#handed".into(), t, LocalKind::ClosureParam)
+        });
+        self.givens.push(GFrame { params: params.clone() });
+        let set = match (on_set, params.last()) {
+            (true, Some(l)) => Atom::Local(*l),
+            _ => Atom::Nothing,
+        };
+        let values = matches!(a.result, Ty::Tuple(_) | Ty::Fn(..));
+        let h = handed.map(Atom::Local);
+        let body = self.block(|fb| fb.handed(call, values, set, h));
+        self.givens.pop();
+        let level = self.copies.pop().expect("a level");
+        self.framed = framed;
+        let body = body?;
+        let id = IdRule::None;
+        let ty = Ty::function(&tys, self.ty(&body.ret));
+        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, name: ast::show(&Pipe::Apply(a.clone())), body, out: None };
+        Ok(self.let_(ty, Rhs::Closure(Box::new(c)), span))
+    }
+
+    /// The call `call` of a function value once each of its parameters is given, on `set`, its
+    /// arguments reading `handed` (`compile::handed`).
+    fn handed(&mut self, call: &Pipe, values: bool, set: Atom, handed: Option<Atom>) -> R<Atom> {
+        let reads = handed.is_some();
+        match call {
+            Pipe::App(Fun::Builtin(b), args) if reads && crate::eval::fast(b, args).is_none() => {
+                let r = self.builtin(b, args, set.clone(), handed, false)?;
+                Ok(if b.sig.gives_nothing() { set } else { r })
+            }
+            Pipe::App(Fun::Def(c), args) if reads && c.def.inline => self.inline(c, args, set, handed, false, !values),
+            Pipe::App(Fun::Def(c), args) if reads && (!values || crate::eval::written_at(&c.def, args).is_some()) => {
+                let r = self.def_call(c, args, set.clone(), handed, false)?;
+                Ok(if c.def.sig.gives_nothing() { set } else { r })
+            }
+            Pipe::App(Fun::Def(c), args) if reads => self.tuple_def(c, args, set, handed, false),
+            call if values => self.tuple(call, set, false),
+            call => self.step(call, set, false),
+        }
+    }
+
+    /// A function value over the term `p`, one parameter the value it is given (`compile::captured`):
+    /// it copies the variables it reads.
+    fn captured(&mut self, p: &Pipe, ty: Option<Ty>, out: Option<&RoleCall>) -> R<Atom> {
+        if let Pipe::Apply(a) = p
+            && !a.filled()
+            && matches!(a.head, Head::Call { .. })
+        {
+            return self.lambda(a, ty.as_ref());
+        }
+        let span = self.span(p);
+        let ins: Vec<Ty> = match &ty {
+            Some(t @ Ty::Fn(..)) => t.params_of().0.into_iter().cloned().collect(),
+            _ => vec![self.fresh_var()],
+        };
+        self.copies.push(Level::default());
+        let framed = std::mem::replace(&mut self.framed, false);
+        let params: Vec<LocalId> = ins.iter().map(|t| self.local("#x".into(), t.clone(), LocalKind::ClosureParam)).collect();
+        let x = match params.len() {
+            1 => Atom::Local(params[0]),
+            _ => Atom::Nothing,
+        };
+        let body = self.block(|fb| {
+            let x = match fb.locals.len() {
+                _ if params.len() > 1 => {
+                    let tt = Ty::Tuple(ins.iter().cloned().collect());
+                    fb.let_(tt, Rhs::Tuple(params.iter().map(|p| Atom::Local(*p)).collect()), None)
+                }
+                _ => x,
+            };
+            match p {
+                Pipe::Apply(a) if a.filled() => fb.seq(std::slice::from_ref(p), x, false),
+                p => fb.step(p, x, false),
+            }
+        });
+        let level = self.copies.pop().expect("a level");
+        self.framed = framed;
+        let body = body?;
+        let (out, rt) = self.closure_out(out, &body.ret)?;
+        let id = match crate::fun::node(p, None) {
+            None => IdRule::None,
+            Some(n) if crate::fun::closed(p) => IdRule::Fixed(self.lw.key(n)),
+            Some(n) => IdRule::IfBare(self.lw.key(n)),
+        };
+        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: ast::stage(p), body, out };
+        let fty = Ty::function(&ins, rt);
+        Ok(self.let_(fty, Rhs::Closure(Box::new(c)), span))
+    }
+}
+
+fn op_name(o: crate::std::Operator) -> &'static str {
+    use crate::std::Operator::*;
+    match o {
+        Add => "+",
+        Sub => "-",
+        Mul => "*",
+        Div => "/",
+        Less => "<",
+        Equal => "==",
+        Not => "!",
+        And => "&&",
+        Or => "||",
+    }
+}
+
+/// The full name of the built-in `b`; its name alone for one of no module (a `case`).
+fn full_name(b: &crate::builtins::Builtin) -> String {
+    match b.module.is_empty() {
+        true => b.name.to_string(),
+        false => full(b.module, b.name),
+    }
+}
+
+/// What a call of `b` runs (`Callee`).
+fn callee(b: &crate::builtins::Builtin) -> Callee {
+    let kind = match &b.imp {
+        Impl::Declared => ImplKind::Declared,
+        Impl::Native(f) | Impl::Unstructural(f) => ImplKind::Native { constrained: b.constrained, tail: f.choose().is_some() },
+        _ => ImplKind::Native { constrained: b.constrained, tail: false },
+    };
+    let host = b.typed().map(|t| HostFn {
+        path: t.path.to_string(),
+        params: t.params.iter().enumerate().map(|(i, s)| HostParam { shape: s.clone(), borrowed: i < 32 && t.borrowed >> i & 1 != 0 }).collect(),
+        result: t.result.clone(),
+        takes_cx: false,
+    });
+    Callee { name: full_name(b), id: (b.id != usize::MAX).then_some(b.id), sig: b.sig.decl_full(), kind, host }
+}
+
+/// The tag `b` makes a value of, where it is a tag's constructor.
+fn tag_of_ctor(b: &BuiltinRef) -> Option<(Arc<str>, u32)> {
+    let c = crate::sums::ctor(&full(b.module, b.name))?;
+    (c == *b).then(|| (Arc::from(b.name), crate::sums::tag_id(b.name)))
+}
+
+/// The type the check gives the node of `cell` where it is fed as it is: through a junction or
+/// a conversion that is the type of what those give, not of the call.
+fn plain_ty(cell: &Cell) -> Option<Ty> {
+    cell.joint().is_none_or(|j| j.plain).then(|| cell.ty()).flatten()
+}
+
+/// Whether `t` holds a variable no signature names.
+fn free(t: &Ty) -> bool {
+    let mut any = false;
+    t.map_vars(&mut |k| {
+        any |= k >= FREE;
+        Ty::Var(k)
+    });
+    any
+}
+
+fn local_of(a: &Atom) -> LocalId {
+    match a {
+        Atom::Local(l) => *l,
+        _ => unreachable!("a closure is a local"),
+    }
+}
+
+fn lit(l: &ast::Lit) -> Atom {
+    match l {
+        ast::Lit::Word(n) => Atom::Num(*n),
+        ast::Lit::Str(t) => Atom::Text(t.clone()),
+    }
+}
+
+fn lit_of(p: &Pipe) -> Atom {
+    match p {
+        Pipe::Lit(l) => lit(l),
+        _ => Atom::Nothing,
+    }
+}
+
+pub(super) fn num() -> Ty {
+    Spelling::Integers.ty().cloned().expect("a type of integer literals")
+}
+
+pub(super) fn text() -> Ty {
+    Spelling::Strings.ty().cloned().expect("a type of string literals")
+}
+
+/// The type a tag of the sum `whole` carries, a reference to the recursive sum made `whole`.
+pub(super) fn unfold(t: &Ty, whole: &Ty) -> Ty {
+    match whole {
+        Ty::Rec(_) => t.walk(0, &mut |u, d| matches!(u, Ty::RecVar(k) if *k == d).then(|| whole.clone())),
+        _ => t.clone(),
+    }
+}
+
+/// Matches the type `p` of a signature against `a`, writing into `s` what its variables stand
+/// for; a variable bound keeps its first type.
+pub(super) fn match_ty(p: &Ty, a: &Ty, s: &mut [Option<Ty>]) {
+    match (p, a) {
+        (Ty::Var(k), _) if (*k as usize) < s.len() => {
+            if s[*k as usize].is_none() && !matches!(a, Ty::Nothing) {
+                s[*k as usize] = Some(a.clone());
+            }
+        }
+        (Ty::Fn(p1, p2), Ty::Fn(a1, a2)) => {
+            match_ty(p1, a1, s);
+            match_ty(p2, a2, s);
+        }
+        (Ty::Returned(x), Ty::Returned(y)) => match_ty(x, y, s),
+        (Ty::Returned(x), y) => match_ty(x, y, s),
+        (x, Ty::Returned(y)) => match_ty(x, y, s),
+        (Ty::Tuple(ps), Ty::Tuple(xs)) if ps.len() == xs.len() => ps.iter().zip(xs.iter()).for_each(|(p, x)| match_ty(p, x, s)),
+        (Ty::Foreign(e, ps), Ty::Foreign(f, xs)) if e == f => ps.iter().zip(xs.iter()).for_each(|(p, x)| match_ty(p, x, s)),
+        (Ty::Sum(ps) | Ty::Rec(ps), Ty::Sum(xs) | Ty::Rec(xs)) => {
+            for ((pn, pt), (xn, xt)) in ps.tags.iter().zip(xs.tags.iter()) {
+                if pn == xn
+                    && let (Some(p), Some(x)) = (pt, xt)
+                {
+                    match_ty(p, x, s);
+                }
+            }
+            if let (Some(ph), Some(xh)) = (&ps.hint.0, &xs.hint.0)
+                && ph.0 == xh.0
+            {
+                ph.1.iter().zip(xh.1.iter()).for_each(|(p, x)| match_ty(p, x, s));
+            }
+        }
+        _ => {}
+    }
+}

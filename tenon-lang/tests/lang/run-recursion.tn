@@ -92,3 +92,20 @@
 (sym "x") | (f 0)
 
 # expect error: recursion deeper than 2000 calls in f, the run's limit
+
+# ---
+# A call's value arguments are evaluated before it counts a level: pred, called for the last deep, is as deep as that deep, at the limit.
+(def @junction (apply step x) (step x))
+(def (pred n:num) n - 1)
+(def (deep n:num x:num) x | (if (n == 0) id (deep (pred n))) | (id + 1))
+(deep 1999 0)
+
+# expect value: 2000
+
+# ---
+(def @junction (apply step x) (step x))
+(def (pred n:num) n - 1)
+(def (deep n:num x:num) x | (if (n == 0) id (deep (pred n))) | (id + 1))
+(deep 2000 0)
+
+# expect error: recursion deeper than 2000 calls in pred, the run's limit

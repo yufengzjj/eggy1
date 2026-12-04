@@ -16,6 +16,8 @@ pub(crate) mod eval;
 pub(crate) mod hash;
 pub(crate) mod flow;
 pub(crate) mod infer;
+#[cfg(feature = "ir")]
+pub mod ir;
 pub(crate) mod lexer;
 pub(crate) mod live;
 pub(crate) mod names;

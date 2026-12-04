@@ -214,6 +214,8 @@ pub(crate) enum Impl {
     /// The method at this place of its trait, run by the implementation the call's dictionary
     /// holds.
     Method(usize),
+    /// Declared by a library without code (`Library::declared`): read, checked and lowered, not run.
+    Declared,
 }
 
 /// The Rust code of a built-in: the call and its last parameter to the result.
@@ -297,6 +299,8 @@ pub struct Typed {
     pub sig: &'static str,
     /// What it takes, the last parameter last, and what it gives.
     pub params: Vec<super::rep::Shape>,
+    /// The parameters it borrows rather than takes, by bit, the last parameter last.
+    pub borrowed: u32,
     pub result: super::rep::Shape,
 }
 

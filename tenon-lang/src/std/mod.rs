@@ -326,21 +326,32 @@ fn assert(c: &Call, set: Value) -> Result<Value, Error> {
     }))
 }
 
-/// Writes each argument by its dictionary of `show`, in order; without arguments, the value
-/// it is given.
+/// Evaluates each argument in order, then writes each by its dictionary of `show`; without
+/// arguments, the value it is given.
 fn print(c: &Call, set: Value) -> Result<Value, Error> {
     let args: &Site = c.args();
     let (env, dicts) = (c.env(), c.dicts());
-    let show = |(i, (a, d)): (usize, (&Pipe, &super::traits::Dict))| -> Result<String, Error> {
-        match a {
-            Pipe::Lit(Lit::Str(t)) => Ok(t.to_string()),
-            a if super::ast::gives_tuple(a) => d.show(env, &args.tuple_code(i)(env, &set)?),
-            _ => d.show(env, &args.code(i)(env, set.clone())?),
-        }
-    };
     let shown = match args.is_empty() {
         true => vec![dicts[0].show(env, &set)?],
-        false => args.iter().zip(dicts.iter()).enumerate().map(show).collect::<Result<Vec<_>, _>>()?,
+        false => {
+            let mut vals = Vec::with_capacity(args.len());
+            for (i, a) in args.iter().enumerate() {
+                vals.push(match a {
+                    Pipe::Lit(Lit::Str(_)) => Value::Nothing,
+                    a if super::ast::gives_tuple(a) => args.tuple_code(i)(env, &set)?,
+                    _ => args.code(i)(env, set.clone())?,
+                });
+            }
+            c.failed().map_or(Ok(()), Err)?;
+            let mut shown = Vec::with_capacity(args.len());
+            for ((a, d), v) in args.iter().zip(dicts.iter()).zip(&vals) {
+                shown.push(match a {
+                    Pipe::Lit(Lit::Str(t)) => t.to_string(),
+                    _ => d.show(env, v)?,
+                });
+            }
+            shown
+        }
     };
     c.failed().map_or(Ok(()), Err)?;
     let line = shown.join(" ");

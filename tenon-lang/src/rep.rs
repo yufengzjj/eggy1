@@ -261,12 +261,15 @@ impl RepRef for Value {
 /// function takes, read from a value that lives for `'a`.
 pub trait Arg {
     type Of<'a>;
+    /// The function borrows the value rather than taking it.
+    const BORROWED: bool = false;
     fn arg(v: &Value) -> Self::Of<'_>;
     fn shape() -> Shape;
 }
 
 impl<T: RepRef + ?Sized + 'static> Arg for &T {
     type Of<'a> = &'a T;
+    const BORROWED: bool = true;
     fn shape() -> Shape {
         T::shape()
     }
@@ -306,6 +309,7 @@ impl<T: Rep> Arg for Vec<T> {
 /// `X?`: none or the value its `some` carries.
 impl<A: Arg> Arg for Option<A> {
     type Of<'a> = Option<A::Of<'a>>;
+    const BORROWED: bool = A::BORROWED;
     fn shape() -> Shape {
         Shape::Opt(Box::new(A::shape()))
     }
@@ -317,6 +321,7 @@ impl<A: Arg> Arg for Option<A> {
 
 impl<A: Arg, B: Arg> Arg for (A, B) {
     type Of<'a> = (A::Of<'a>, B::Of<'a>);
+    const BORROWED: bool = A::BORROWED || B::BORROWED;
     fn shape() -> Shape {
         Shape::Tuple(vec![A::shape(), B::shape()])
     }
@@ -425,6 +430,14 @@ macro_rules! natives {
                     path,
                     sig: std::any::type_name::<fn($($a,)* $($last)?) -> R>(),
                     params: vec![$($a::shape(),)* $($last::shape())?],
+                    borrowed: {
+                        let mut bits = 0u32;
+                        let mut k = 0;
+                        $(bits |= (<$a as Arg>::BORROWED as u32) << k;
+                        k += 1;)*
+                        $(bits |= (<$last as Arg>::BORROWED as u32) << k;)?
+                        bits
+                    },
                     result: R::shape(),
                 };
                 NativeFn::with_typed(move |c, last| {

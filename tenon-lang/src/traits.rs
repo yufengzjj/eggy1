@@ -273,6 +273,7 @@ impl Dict {
                         env.with_state(std::rc::Rc::new(WhereDicts(mine)), || f.call(&c, last))
                     }
                     Impl::Operator(o) => Ok(o.values(&vals[0], last.get())),
+                    Impl::Declared => Err(Error::new(format!("{} is declared without code, which a program read to be lowered does not run", sig.name))),
                     _ => unreachable!("an extern method is native"),
                 }
             }
@@ -411,6 +412,22 @@ impl ImplRef {
 
     fn is(&self, me: &Arc<ImplDef>) -> bool {
         self.0.as_ref().is_some_and(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(me)))
+    }
+}
+
+#[cfg(feature = "ir")]
+impl Dict {
+    /// Its trait, its implementation (none for a tuple's) and the dictionaries of its context.
+    pub(crate) fn parts(&self) -> (&Arc<Trait>, Option<Arc<ImplDef>>, &[Dict]) {
+        (&self.0.tr, self.0.imp.get(), &self.0.subs)
+    }
+}
+
+#[cfg(feature = "ir")]
+impl ImplRef {
+    /// The implementation; none for a tuple's.
+    pub(crate) fn imp(&self) -> Option<Arc<ImplDef>> {
+        self.get()
     }
 }
 

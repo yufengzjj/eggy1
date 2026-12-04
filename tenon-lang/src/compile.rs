@@ -683,6 +683,8 @@ enum How {
     Tail(Arc<Choose>, Option<Option<Arc<[Dict]>>>, Box<[Option<Code>]>),
     Operator(&'static str),
     Missing(&'static str),
+    /// Declared by a library without code (`Library::declared`).
+    Declared(&'static str),
 }
 
 impl Built {
@@ -699,6 +701,7 @@ impl Built {
             }
             Impl::Operator(_) => How::Operator(b.name),
             Impl::Missing => How::Missing(b.name),
+            Impl::Declared => How::Declared(b.name),
         };
         let written = super::flow::written_last_at(b, args).filter(|_| !b.sig.gives_nothing());
         let last = written.map(|k| expr(&args[k], lay));
@@ -723,14 +726,10 @@ impl Built {
     /// that calls one of its `@tail` parameters, fed as it is; its branches or those parameters'
     /// arguments made in tail position too.
     fn tail(b: &BuiltinRef, args: &Args, lay: &Lay, t: &Tail) -> Option<Built> {
-        let plain = args.cell.joint().is_none_or(|j| j.plain);
-        if !plain || b.sig.gives_nothing() || super::eval::fast(b, args).is_some() {
+        if !tail_builtin(b, args) {
             return None;
         }
         let mut c = Built::new(b, Site::new(args, lay));
-        if c.in_place.is_some() {
-            return None;
-        }
         let choose = match &b.imp {
             Impl::Native(f) | Impl::Unstructural(f) => f.choose(),
             _ => None,
@@ -841,8 +840,24 @@ impl Built {
             }
             How::Operator(name) => unreachable!("{name} is evaluated in place (fast_word)"),
             How::Missing(name) => unreachable!("{name} is not implemented"),
+            How::Declared(name) => Err(Error::new(format!("{name} is declared without code, which a program read to be lowered does not run"))),
         }
     }
+}
+
+/// Whether the call `args` of `b` in tail position makes its branches or the arguments of its
+/// `@tail` parameters in tail position too: a `case` or a built-in with `@tail` parameters, fed
+/// as it is, giving a value, not run in place.
+pub(crate) fn tail_builtin(b: &BuiltinRef, args: &Args) -> bool {
+    let plain = args.cell.joint().is_none_or(|j| j.plain);
+    if !plain || b.sig.gives_nothing() || super::eval::fast(b, args).is_some() {
+        return false;
+    }
+    let written = super::flow::written_last_at(b, args).is_some();
+    if !written && super::eval::in_place(b, args).is_some() {
+        return false;
+    }
+    matches!(b.imp, Impl::Case(_)) || b.sig.params.iter().any(|p| p.tail)
 }
 
 /// The call `args` of a built-in made by `NativeFn::tail` on the values `vs` and `x`, in tail
@@ -1002,12 +1017,10 @@ impl TupleDef {
         if self.tail.is_some_and(|me| Arc::as_ptr(d) as usize == me) {
             return env.tail_tuple_def(d, &self.site, set, handed);
         }
-        env.deeper(|| d.name.clone(), || {
-            let run = env.call_env(d, &self.site, set, handed);
-            // `bind_args` records the error of an argument; the body's code does not look for it.
-            failed().map_or(Ok(()), Err)?;
-            d.frame().scope(|| d.value_code()(&run, set))
-        })
+        let run = env.call_env(d, &self.site, set, handed);
+        // `bind_args` records the error of an argument; the body's code does not look for it.
+        failed().map_or(Ok(()), Err)?;
+        env.deeper(|| d.name.clone(), || d.frame().scope(|| d.value_code()(&run, set)))
     }
 }
 
@@ -1708,7 +1721,7 @@ fn in_tail<T>(d: &Def, make: impl FnOnce(&Tail) -> T) -> Option<T> {
 }
 
 /// Whether `p` may call `d` in tail position (`tail_node`).
-fn calls_itself(p: &Pipe, d: &Def) -> bool {
+pub(crate) fn calls_itself(p: &Pipe, d: &Def) -> bool {
     match p {
         Pipe::Seq(ps) => ps.last().is_some_and(|q| calls_itself(q, d)),
         Pipe::Choice(c) => matches!(c.pick().map(|k| c.reading(k)), Some(Ok(q)) if calls_itself(q, d)),
@@ -1750,7 +1763,7 @@ impl Tail<'_> {
     /// Whether a call of `d` is one of the def by name, and so may be of the def as it runs; a
     /// call of it is then made.
     fn is_self(&self, d: &Def) -> bool {
-        let is = !d.inline && d.name == self.def.name && d.module == self.def.module;
+        let is = is_self_call(d, self.def);
         if is {
             self.made.set(true);
         }
@@ -1760,10 +1773,7 @@ impl Tail<'_> {
     /// Whether the call `site` of `d` passes on each function parameter of the def as it is,
     /// the parameters of the def being those the code reads.
     fn through(&self, d: &Def, site: &Site) -> bool {
-        self.inline.is_none()
-            && d.params.iter().enumerate().filter(|(_, p)| matches!(p.ty, Ty::Fn(..))).all(|(i, _)| {
-                i < site.len() && site.cell.wrap(i).is_none() && matches!(&site[i], Pipe::Var(Slot::Param(j, _, cell)) if *j == i && cell.joint().is_none_or(|j| j.plain))
-            })
+        self.inline.is_none() && passes_through(d, &site.args, site.len())
     }
 
     /// Where the parameter `i` read with `cell` is a function parameter of the `@inline` call the
@@ -1776,6 +1786,20 @@ impl Tail<'_> {
         let tail = i < at.site.len() && at.site.cell.wrap(i).is_none() && calls_itself(&at.site[i], self.def);
         (fun && plain && tail).then_some(at)
     }
+}
+
+/// Whether a call of `d` is one of `me` by name, which a late call resolves to `me` itself
+/// where `me` is the definition its name has.
+pub(crate) fn is_self_call(d: &Def, me: &Def) -> bool {
+    !d.inline && d.name == me.name && d.module == me.module
+}
+
+/// Whether the call of `d` whose first `n` arguments are `args` passes each function parameter
+/// of the function it is written in on as it is, at its own place and fed as it is.
+pub(crate) fn passes_through(d: &Def, args: &Args, n: usize) -> bool {
+    d.params.iter().enumerate().filter(|(_, p)| matches!(p.ty, Ty::Fn(..))).all(|(i, _)| {
+        i < n && args.cell.wrap(i).is_none() && matches!(&args[i], Pipe::Var(Slot::Param(j, _, cell)) if *j == i && cell.joint().is_none_or(|j| j.plain))
+    })
 }
 
 /// `node` for the step `p` in tail position of the body of `t`'s def: a call of that def there
@@ -1899,7 +1923,7 @@ fn tail_tuple(p: &Pipe, lay: &Lay, t: &Tail) -> Expr {
 /// Whether running `p` as a step of a sequence may bind a global variable in that sequence's
 /// scope: an assignment there, in the body of an `@inline` call, or in a function, junction or
 /// conversion written elsewhere that it runs.
-fn may_bind(p: &Pipe) -> bool {
+pub(crate) fn may_bind(p: &Pipe) -> bool {
     super::defs::any(p, true, &mut |q| match q {
         Pipe::Bind(Slot::Global(_), ..) | Pipe::Apply(_) | Pipe::FnValue(_) => true,
         Pipe::Var(Slot::Param(..) | Slot::Given(_) | Slot::Local(_, Holds::Fn(..))) => true,
@@ -2036,6 +2060,12 @@ impl DefFrame {
         // A sequence scopes itself where it needs to (`node`).
         let binds = !matches!(*d.body, Pipe::Seq(_)) && may_bind(&d.body);
         DefFrame { lay, params, values, last, next, fns, fills, fns_last, binds }
+    }
+
+    /// The body may bind a global variable in the call's scope.
+    #[cfg(feature = "ir")]
+    pub(crate) fn binds(&self) -> bool {
+        self.binds
     }
 
     /// `f` as the scope of the call.

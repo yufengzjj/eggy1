@@ -320,7 +320,7 @@ impl PartialEq for Serial {
 
 /// The number the function the node `p` is takes: its cell's, or its position in its call
 /// (`place`) where it has none.
-fn node(p: &Pipe, place: Option<(u64, usize)>) -> Option<u64> {
+pub(crate) fn node(p: &Pipe, place: Option<(u64, usize)>) -> Option<u64> {
     match p {
         Pipe::App(_, args) => Some(args.cell.serial()),
         Pipe::Tuple(_, c) | Pipe::Bind(_, _, c) => Some(c.serial()),

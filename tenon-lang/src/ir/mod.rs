@@ -1,0 +1,459 @@
+//! The intermediate form of a checked program (`lower`): every rule of the language decided
+//! (junctions and conversions, `@inline` bodies, which arguments are values and which run as
+//! steps, captures, the scopes of global variables, the calls that count toward the depth, the
+//! numbers `Fun::id` gives, self tail calls), in A-normal form: each operation on atoms, each
+//! value named by a local with its type. `mono` makes one function per instance and resolves the
+//! dictionaries; `ownership` marks borrowed parameters and the last use of each local; `lint`
+//! checks the invariants of each stage; `dump` writes it as text.
+
+mod dump;
+mod lint;
+mod lower;
+mod mono;
+mod own;
+
+pub use crate::rep::Shape;
+pub use crate::types::Ty;
+pub use dump::{dump, dump_with};
+pub use lint::lint;
+pub use lower::{lower, lower_with};
+pub use mono::mono;
+pub use own::ownership;
+
+use std::sync::Arc;
+
+pub type LocalId = u32;
+pub type FnId = u32;
+pub type GlobalId = u32;
+pub type ImplId = u32;
+
+/// A program: its global variables, the implementations its dictionaries name, its functions
+/// and the code of its top level, which gives the program's value.
+#[derive(Clone, Debug)]
+pub struct Program {
+    pub stage: Stage,
+    pub globals: Vec<Global>,
+    pub impls: Vec<ImplInfo>,
+    pub fns: Vec<FnDef>,
+    /// The top-level statements in order, imports in place, as one function without parameters
+    /// whose result is the program's value.
+    pub main: FnDef,
+    /// The program has a value, written by this dictionary of `show` where the check gave one.
+    pub value: Option<Option<DictExpr>>,
+}
+
+/// What has been done to a program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Lowered: functions in the type variables of their signatures, dictionaries as parameters.
+    Poly,
+    /// One function per instance, no type variable, every dictionary concrete.
+    Mono,
+    /// `Mono` with ownership marked.
+    Owned,
+}
+
+/// A global variable: its full name and type.
+#[derive(Clone, Debug)]
+pub struct Global {
+    pub name: String,
+    pub ty: Ty,
+}
+
+/// An implementation of a trait, which a dictionary names, and its methods in the trait's order.
+#[derive(Clone, Debug)]
+pub struct ImplInfo {
+    pub tr: String,
+    pub head: Ty,
+    pub module: String,
+    pub methods: Vec<MethodImpl>,
+}
+
+/// How a method of an implementation runs.
+#[derive(Clone, Debug)]
+pub enum MethodImpl {
+    /// A `def`: its function and the dictionaries a call passes it, `DictExpr::Param(k)` the
+    /// implementation's dictionary `k` of its context; `Instances` after `mono`.
+    Def { f: FnId, dicts: Vec<DictExpr> },
+    /// The instances of a `def` that its calls call, each a `Rhs::Call` after `mono`.
+    Instances(Vec<FnId>),
+    /// An `extern`, by its full name.
+    Extern(String),
+    /// Made by `@derive`.
+    Derived,
+}
+
+/// Where a node comes from: the module and the step as written.
+#[derive(Clone, Debug, Default)]
+pub struct Span {
+    pub module: Arc<str>,
+    pub text: Arc<str>,
+}
+
+/// A function: a `def` that is not `@inline`, the function of a `@junction` or `@convert`
+/// definition, or (`Program::main`) the top level.
+#[derive(Clone, Debug)]
+pub struct FnDef {
+    pub name: String,
+    pub span: Span,
+    /// The type variables of its signature (`Ty::Var(k)`, `k < vars`); a larger one is a type
+    /// nothing tells. 0 after `mono`.
+    pub vars: u32,
+    /// After `mono`, the types its instance is of.
+    pub inst: Vec<Ty>,
+    /// Its constraints, each a dictionary a call passes; none after `mono`.
+    pub dicts: Vec<DictParam>,
+    pub params: Vec<Param>,
+    /// The value a call feeds the body (the last parameter it starts from); `None` where the body
+    /// reads none.
+    pub input: Option<LocalId>,
+    /// `Ty::Nothing` for a function without a result.
+    pub result: Ty,
+    /// A call is a scope of the global variables: the body may bind one outside a sequence.
+    pub scope: bool,
+    /// It calls itself in tail position (`Tail::Loop`).
+    pub loops: bool,
+    pub locals: Vec<Local>,
+    pub body: Block,
+}
+
+#[derive(Clone, Debug)]
+pub struct DictParam {
+    pub tr: String,
+    pub var: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Param {
+    pub local: LocalId,
+    pub kind: ParamKind,
+    pub own: Own,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParamKind {
+    Value,
+    /// A function parameter: its argument runs in the caller's run (`Closure::by_ref`).
+    Fn,
+}
+
+/// How a function takes a parameter, which `ownership` decides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Own {
+    Unknown,
+    /// Read only: the caller keeps it.
+    Borrow,
+    /// Kept or passed on: the caller gives it up.
+    Take,
+}
+
+#[derive(Clone, Debug)]
+pub struct Local {
+    pub name: String,
+    pub ty: Ty,
+    pub kind: LocalKind,
+    /// A function argument run in the caller's run assigns it: it is shared, not copied.
+    pub shared: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalKind {
+    Param,
+    Input,
+    /// A local variable of the language, which an assignment may bind again.
+    Var,
+    /// An intermediate value, defined once.
+    Temp,
+    /// A parameter of a closure.
+    ClosureParam,
+    /// A closure's copy of a variable of the run it is written in.
+    Capture,
+}
+
+/// Statements, then the value of the block.
+#[derive(Clone, Debug, Default)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub ret: Atom,
+}
+
+#[derive(Clone, Debug)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Option<Span>,
+    /// After `ownership`, the locals read here for the last time, which this statement may move.
+    pub moves: Vec<LocalId>,
+}
+
+#[derive(Clone, Debug)]
+pub enum StmtKind {
+    Let(LocalId, Rhs),
+    /// Run for what it does; it gives no value.
+    Do(Rhs),
+    /// Binds the global variable in the innermost scope.
+    SetGlobal(GlobalId, Atom),
+    /// Binds locals to the positions of a tuple.
+    Unpack(Vec<Option<LocalId>>, Atom),
+}
+
+/// An operand: a literal, a local, or no value.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Atom {
+    Num(u64),
+    Text(Arc<str>),
+    Local(LocalId),
+    #[default]
+    Nothing,
+}
+
+#[derive(Clone, Debug)]
+pub enum Rhs {
+    Atom(Atom),
+    /// The value a global variable holds in the scope under way.
+    Global(GlobalId),
+    Call(Call),
+    Builtin(BuiltinCall),
+    /// An operator evaluated in place on numbers.
+    Op(&'static str, Vec<Atom>),
+    /// `&&` or `||`: each operand evaluated only while the result is open.
+    Logic(&'static str, Vec<Block>),
+    /// `==` compared structurally.
+    Same(Atom, Atom),
+    Method(MethodCall),
+    Case(Case),
+    Tag(TagMake),
+    Tuple(Vec<Atom>),
+    Closure(Box<Closure>),
+    /// A function value applied: all parameters given, one call deeper, its result made by its
+    /// conversion; fewer, the function value of the rest.
+    Apply(Apply),
+    /// The function value of a function parameter: a closure copying what its argument reads now.
+    Freeze(Atom),
+    /// The function value with its result made by the conversion.
+    Then(Atom, Conv),
+    Convert(Conv, Atom),
+    /// A sequence that may bind global variables, in a scope of its own.
+    Scope(Block),
+}
+
+/// A call of a function of `Program::fns`.
+#[derive(Clone, Debug)]
+pub struct Call {
+    pub f: FnId,
+    pub types: Vec<Ty>,
+    pub dicts: Vec<DictExpr>,
+    /// One per parameter of the function.
+    pub args: Vec<Atom>,
+    pub input: Atom,
+    /// The levels of nesting it adds (`Shared::deeper`).
+    pub depth: u8,
+    pub tail: Tail,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tail {
+    No,
+    /// A call of the function it is in, in tail position: the body runs again in its place, no
+    /// deeper; `through`: it passes each function parameter on as it is.
+    Loop { through: bool },
+}
+
+/// A call of a built-in.
+#[derive(Clone, Debug)]
+pub struct BuiltinCall {
+    pub callee: Callee,
+    pub types: Vec<Ty>,
+    pub dicts: Vec<DictExpr>,
+    /// The arguments before the last parameter: values, closures for function parameters.
+    pub args: Vec<Atom>,
+    /// The last parameter's value, where it has one.
+    pub last: Option<Atom>,
+    /// In tail position of the function it is in, with its `@tail` parameters' closures made
+    /// there.
+    pub tail: bool,
+}
+
+/// A method of a trait through a dictionary: its declaration's parameter types (`last`'s last)
+/// and result in the declaration's type variables, and the types those stand for.
+#[derive(Clone, Debug)]
+pub struct MethodCall {
+    pub tr: String,
+    pub method: String,
+    pub index: usize,
+    pub dict: DictExpr,
+    pub types: Vec<Ty>,
+    pub params: Vec<Ty>,
+    pub result: Ty,
+    pub args: Vec<Atom>,
+    pub last: Option<Atom>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Case {
+    pub on: Atom,
+    pub arms: Vec<Arm>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Arm {
+    /// The tag's name and number; `None` for `_`.
+    pub tag: Option<(Arc<str>, u32)>,
+    /// The local the arm starts on: the value the tag carries, nothing, or the whole value.
+    pub bind: Option<LocalId>,
+    pub form: Form,
+    pub body: Block,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    Carried,
+    Bare,
+    Whole,
+}
+
+#[derive(Clone, Debug)]
+pub struct TagMake {
+    pub name: Arc<str>,
+    pub id: u32,
+    pub value: Option<Atom>,
+}
+
+/// A function value or a function argument.
+#[derive(Clone, Debug)]
+pub struct Closure {
+    pub kind: ClosureKind,
+    pub params: Vec<LocalId>,
+    /// For a call with parameters left whose arguments read the value it was handed: that value,
+    /// the last argument unless the application gives another.
+    pub handed: Option<LocalId>,
+    /// For `Copy`: each variable it reads of the run it is written in, and its own copy.
+    pub captures: Vec<(LocalId, LocalId)>,
+    pub id: IdRule,
+    /// What it is written as, for errors.
+    pub name: String,
+    pub body: Block,
+    /// The conversion its result takes after the call.
+    pub out: Option<Conv>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClosureKind {
+    /// A function argument: it runs in the run it is written in, reading and binding its
+    /// variables there, while the call it is given to lasts.
+    ByRef,
+    /// A function value: it holds copies of the variables it reads, taken where it is made.
+    Copy,
+}
+
+/// The number a function argument tells itself apart by (`Fun::id`): what makes `memo` keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdRule {
+    None,
+    Fixed(u32),
+    /// The number where the run it is written in has no frame and has bound no variable yet.
+    IfBare(u32),
+    /// The number of the function value the local holds.
+    Same(LocalId),
+}
+
+#[derive(Clone, Debug)]
+pub struct Apply {
+    pub f: Atom,
+    pub args: Vec<Atom>,
+    /// The value the last parameter left takes, after `args` take the first ones.
+    pub last: Option<Atom>,
+    pub handed: Option<Atom>,
+}
+
+/// A `@convert` applied to a value.
+#[derive(Clone, Debug)]
+pub enum Conv {
+    Fn { f: FnId, types: Vec<Ty>, dicts: Vec<DictExpr> },
+    Builtin { callee: Callee, types: Vec<Ty>, dicts: Vec<DictExpr> },
+}
+
+/// The built-in a call runs: its full name, its place in `Registry::builtins` (none for one made
+/// while the program is read), its declaration, how it runs, and the Rust function the host
+/// registered for it where it has one.
+#[derive(Clone, Debug)]
+pub struct Callee {
+    pub name: String,
+    pub id: Option<usize>,
+    pub sig: String,
+    pub kind: ImplKind,
+    pub host: Option<HostFn>,
+}
+
+/// How a built-in runs. A call of an operator, a method, a `case` or a tag's constructor is
+/// `Rhs::Op`, `Rhs::Method`, `Rhs::Case` or `Rhs::Tag`; a `BuiltinCall` is of the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImplKind {
+    /// Rust code of the language or the host; `constrained`: given the dictionaries of its
+    /// constraints; `tail`: it gives which `@tail` parameter to call.
+    Native { constrained: bool, tail: bool },
+    /// Declared by a library without code (`Library::declared`).
+    Declared,
+}
+
+/// A plain Rust function a built-in runs (`Typed`): its path, its parameters, the last one
+/// last, each borrowed or taken, and its result.
+#[derive(Clone, Debug)]
+pub struct HostFn {
+    pub path: String,
+    pub params: Vec<HostParam>,
+    pub result: Shape,
+    /// It takes the run's context first.
+    pub takes_cx: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct HostParam {
+    pub shape: Shape,
+    pub borrowed: bool,
+}
+
+/// A dictionary of a trait.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DictExpr {
+    /// An implementation, with the dictionaries of its context.
+    Impl { tr: String, imp: ImplId, subs: Vec<DictExpr> },
+    /// The language's own implementation for tuples, by position.
+    Tuple { tr: String, subs: Vec<DictExpr> },
+    /// The dictionary the function it is in is given for its constraint `k`.
+    Param(u32),
+}
+
+impl Program {
+    /// The function `f`.
+    pub fn function(&self, f: FnId) -> &FnDef {
+        &self.fns[f as usize]
+    }
+
+    /// Every function, the top level last.
+    pub fn all(&self) -> impl Iterator<Item = &FnDef> {
+        self.fns.iter().chain(std::iter::once(&self.main))
+    }
+}
+
+impl FnDef {
+    pub fn local(&self, id: LocalId) -> &Local {
+        &self.locals[id as usize]
+    }
+}
+
+/// Lowers `c`, then makes it monomorphic and marks ownership, checking the program after each
+/// pass.
+pub fn compile(c: &crate::Compiled) -> Result<Program, crate::Error> {
+    compile_with(c, &[])
+}
+
+/// `compile`, with the functions of the full names `exports` and what they call too.
+pub fn compile_with(c: &crate::Compiled, exports: &[&str]) -> Result<Program, crate::Error> {
+    let p = lower_with(c, exports)?;
+    lint(&p)?;
+    let p = mono(&p)?;
+    lint(&p)?;
+    let p = ownership(&p);
+    lint(&p)?;
+    Ok(p)
+}

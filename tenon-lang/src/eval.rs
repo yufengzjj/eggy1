@@ -822,12 +822,12 @@ impl<'a> Run<'a> {
             false => (x, None, read),
         };
         let (x, gives) = (&mut x, d.gives().is_some());
+        let mut run = self.run_own(Own { dicts: self.call_dicts(site), ..Own::default() });
+        // `bind_args` records the error of an argument; the body's code does not look for it.
+        if self.bind_own(&mut run.own, d, site, vals, fed, x, read, false) || gives || site.cell.dicts().is_some() {
+            failed().map_or(Ok(()), Err)?;
+        }
         self.deeper(|| d.name.clone(), || {
-            let mut run = self.run_own(Own { dicts: self.call_dicts(site), ..Own::default() });
-            // `bind_args` records the error of an argument; the body's code does not look for it.
-            if self.bind_own(&mut run.own, d, site, vals, fed, x, read, false) || gives || site.cell.dicts().is_some() {
-                failed().map_or(Ok(()), Err)?;
-            }
             if gives {
                 return f.scope(|| d.value_code()(&run, x));
             }

@@ -1,0 +1,578 @@
+//! The invariants of the IR, checked after each pass: every local read is defined before, in
+//! scope; each statement's types agree with the locals and the functions it uses; closures copy
+//! exactly what they read of the run they are written in; self tail calls are of the function
+//! they are in; after `mono` no type variable or dictionary parameter is left; after
+//! `ownership` each parameter is borrowed or taken and each local moved is read nowhere after.
+
+use super::lower::FREE;
+use super::*;
+use crate::error::Error;
+use std::collections::BTreeSet;
+
+/// Checks `p` as its stage requires: the first error, with the function it is in.
+pub fn lint(p: &Program) -> Result<(), Error> {
+    for (i, m) in p.impls.iter().enumerate() {
+        implementation(p, m).map_err(|e| Error::new(format!("ir lint: i{i} ({} {}): {e}", m.tr, super::dump::ty_text(&m.head))))?;
+    }
+    for (i, f) in p.fns.iter().enumerate() {
+        Lint { p, f, me: Some(i as FnId) }.function().map_err(|e| Error::new(format!("ir lint: f{i} {}: {e}", f.name)))?;
+    }
+    Lint { p, f: &p.main, me: None }.function().map_err(|e| Error::new(format!("ir lint: main: {e}")))?;
+    Ok(())
+}
+
+/// Checks that each method of `m` that is a `def` names functions of `p`: its own before `mono`,
+/// its instances after.
+fn implementation(p: &Program, m: &ImplInfo) -> Result<(), String> {
+    for x in &m.methods {
+        match x {
+            MethodImpl::Def { .. } if p.stage != Stage::Poly => return Err("a method's def after mono, not its instances".into()),
+            MethodImpl::Instances(_) if p.stage == Stage::Poly => return Err("instances of a method before mono".into()),
+            MethodImpl::Def { f, .. } if (*f as usize) >= p.fns.len() => return Err(format!("method of an unknown function f{f}")),
+            MethodImpl::Instances(fs) => {
+                if let Some(f) = fs.iter().find(|f| **f as usize >= p.fns.len()) {
+                    return Err(format!("method of an unknown function f{f}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+struct Lint<'p> {
+    p: &'p Program,
+    f: &'p FnDef,
+    me: Option<FnId>,
+}
+
+type R = Result<(), String>;
+
+impl Lint<'_> {
+    fn mono(&self) -> bool {
+        self.p.stage != Stage::Poly
+    }
+
+    fn function(&self) -> R {
+        let f = self.f;
+        let mut defined = BTreeSet::new();
+        for q in &f.params {
+            self.exists(q.local)?;
+            defined.insert(q.local);
+            let t = &f.local(q.local).ty;
+            match (q.kind, t) {
+                (ParamKind::Fn, Ty::Fn(..)) | (ParamKind::Value, _) => {}
+                (ParamKind::Fn, t) => return Err(format!("function parameter {} of type {}", q.local, super::dump::ty_text(t))),
+            }
+            if self.p.stage == Stage::Owned && q.own == Own::Unknown {
+                return Err(format!("parameter {} neither borrowed nor taken", q.local));
+            }
+        }
+        if let Some(l) = f.input {
+            self.exists(l)?;
+            defined.insert(l);
+        }
+        if self.mono() {
+            if f.vars != 0 || !f.dicts.is_empty() {
+                return Err("type variables or constraints left".into());
+            }
+            for (i, l) in f.locals.iter().enumerate() {
+                self.concrete(&l.ty).map_err(|e| format!("local {i}: {e}"))?;
+            }
+            self.concrete(&f.result)?;
+        }
+        let mut loops = false;
+        self.block(&f.body, &mut defined, &mut loops, Scope::Own)?;
+        if !self.f.result.eq(&Ty::Nothing) {
+            self.same(&self.atom_ty(&f.body.ret), &f.result).map_err(|e| format!("the result: {e}"))?;
+        }
+        if loops != f.loops {
+            return Err(format!("marked {} a loop, with {} self tail call", if f.loops { "" } else { "not" }, if loops { "a" } else { "no" }));
+        }
+        Ok(())
+    }
+
+    fn exists(&self, l: LocalId) -> R {
+        match (l as usize) < self.f.locals.len() {
+            true => Ok(()),
+            false => Err(format!("local {l} undeclared")),
+        }
+    }
+
+    fn concrete(&self, t: &Ty) -> R {
+        match t.has_vars() {
+            true => Err(format!("type variable in {}", super::dump::ty_text(t))),
+            false => Ok(()),
+        }
+    }
+
+    fn atom_ty(&self, a: &Atom) -> Ty {
+        match a {
+            Atom::Num(_) => super::lower::num(),
+            Atom::Text(_) => super::lower::text(),
+            Atom::Local(l) => self.f.locals.get(*l as usize).map_or(Ty::Nothing, |x| x.ty.clone()),
+            Atom::Nothing => Ty::Nothing,
+        }
+    }
+
+    fn use_atom(&self, a: &Atom, defined: &BTreeSet<LocalId>) -> R {
+        if let Atom::Local(l) = a {
+            self.exists(*l)?;
+            if !defined.contains(l) {
+                return Err(format!("{} read before it is defined", self.name(*l)));
+            }
+        }
+        Ok(())
+    }
+
+    fn name(&self, l: LocalId) -> String {
+        format!("{}%{l}", self.f.local(l).name)
+    }
+
+    /// Whether the types agree: a variable no code tells matches any type before `mono`; a sum
+    /// matches its recursive alias of the same tags.
+    fn same(&self, a: &Ty, b: &Ty) -> R {
+        match agree(a, b, self.mono()) {
+            true => Ok(()),
+            false => Err(format!("{} where {} is wanted", super::dump::ty_text(a), super::dump::ty_text(b))),
+        }
+    }
+
+    fn block(&self, b: &Block, defined: &mut BTreeSet<LocalId>, loops: &mut bool, scope: Scope) -> R {
+        let mut after: Vec<BTreeSet<LocalId>> = Vec::new();
+        if self.p.stage == Stage::Owned {
+            let mut later = BTreeSet::new();
+            super::own::block_uses(&Block { stmts: Vec::new(), ret: b.ret.clone() }, &mut later);
+            for s in b.stmts.iter().rev() {
+                after.push(later.clone());
+                super::own::stmt_uses(s, &mut later);
+            }
+            after.reverse();
+        }
+        for (i, s) in b.stmts.iter().enumerate() {
+            self.stmt(s, defined, loops, scope).map_err(|e| match &s.span {
+                Some(sp) => format!("{e} (at {})", sp.text),
+                None => e,
+            })?;
+            for m in &s.moves {
+                let mut here = BTreeSet::new();
+                super::own::stmt_uses(s, &mut here);
+                if !here.contains(m) {
+                    return Err(format!("{} moved where it is not read", self.name(*m)));
+                }
+                if after.get(i).is_some_and(|a| a.contains(m)) && !self.rebound_after(b, i, *m) {
+                    return Err(format!("{} moved and read after", self.name(*m)));
+                }
+            }
+        }
+        self.use_atom(&b.ret, defined)
+    }
+
+    /// Whether the local is bound again after statement `i` of `b`, before any later read.
+    fn rebound_after(&self, _b: &Block, _i: usize, _l: LocalId) -> bool {
+        false
+    }
+
+    fn stmt(&self, s: &Stmt, defined: &mut BTreeSet<LocalId>, loops: &mut bool, scope: Scope) -> R {
+        match &s.kind {
+            StmtKind::Let(l, r) => {
+                self.exists(*l)?;
+                if let Rhs::Tag(t) = r {
+                    self.tag(t, &self.f.local(*l).ty).map_err(|e| format!("let {}: {e}", self.name(*l)))?;
+                }
+                let t = self.rhs(r, defined, loops, scope)?;
+                if let Some(t) = t {
+                    self.same(&t, &self.f.local(*l).ty).map_err(|e| format!("let {}: {e}", self.name(*l)))?;
+                }
+                defined.insert(*l);
+            }
+            StmtKind::Do(r) => {
+                self.rhs(r, defined, loops, scope)?;
+            }
+            StmtKind::SetGlobal(g, a) => {
+                self.use_atom(a, defined)?;
+                let gt = &self.p.globals.get(*g as usize).ok_or("an unknown global")?.ty;
+                self.same(&self.atom_ty(a), gt).map_err(|e| format!("set {}: {e}", self.p.globals[*g as usize].name))?;
+            }
+            StmtKind::Unpack(ls, a) => {
+                self.use_atom(a, defined)?;
+                let Ty::Tuple(ts) = self.atom_ty(a) else { return Err("unpack of no tuple".into()) };
+                if ts.len() != ls.len() {
+                    return Err("unpack of a tuple of another size".into());
+                }
+                for (l, t) in ls.iter().zip(ts.iter()) {
+                    if let Some(l) = l {
+                        self.exists(*l)?;
+                        self.same(t, &self.f.local(*l).ty)?;
+                        defined.insert(*l);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks `r`; gives its type where it has one to compare.
+    fn rhs(&self, r: &Rhs, defined: &mut BTreeSet<LocalId>, loops: &mut bool, scope: Scope) -> Result<Option<Ty>, String> {
+        let mut err = Ok(());
+        super::own::rhs_atoms(r, &mut |a| {
+            if err.is_ok() {
+                err = self.use_atom(a, defined);
+            }
+        });
+        err?;
+        Ok(match r {
+            Rhs::Atom(a) => Some(self.atom_ty(a)),
+            Rhs::Global(g) => Some(self.p.globals.get(*g as usize).ok_or("an unknown global")?.ty.clone()),
+            Rhs::Call(c) => Some(self.call(c, loops, scope)?),
+            Rhs::Builtin(b) => {
+                if self.mono() {
+                    b.types.iter().try_for_each(|t| self.concrete(t))?;
+                    b.dicts.iter().try_for_each(concrete_dict)?;
+                }
+                self.builtin(b)?
+            }
+            Rhs::Op(_, xs) => {
+                for x in xs {
+                    self.same(&self.atom_ty(x), &super::lower::num())?;
+                }
+                Some(super::lower::num())
+            }
+            Rhs::Logic(_, bs) => {
+                for b in bs {
+                    self.block(b, &mut defined.clone(), loops, Scope::Inner)?;
+                    self.same(&self.atom_ty(&b.ret), &super::lower::num())?;
+                }
+                Some(super::lower::num())
+            }
+            Rhs::Same(..) => Some(super::lower::num()),
+            Rhs::Method(m) => self.method(m)?,
+            Rhs::Case(c) => {
+                if self.atom_ty(&c.on).sum().is_none() {
+                    return Err(format!("case on {}", super::dump::ty_text(&self.atom_ty(&c.on))));
+                }
+                let mut t: Option<Ty> = None;
+                for a in &c.arms {
+                    let mut inner = defined.clone();
+                    if let Some(l) = a.bind {
+                        self.exists(l)?;
+                        inner.insert(l);
+                    }
+                    self.block(&a.body, &mut inner, loops, scope)?;
+                    let at = self.atom_ty(&a.body.ret);
+                    match &t {
+                        Some(t) if !matches!(a.body.ret, Atom::Nothing) => self.same(&at, t).map_err(|e| format!("an arm of case: {e}"))?,
+                        Some(_) => {}
+                        None if !matches!(a.body.ret, Atom::Nothing) => t = Some(at),
+                        None => {}
+                    }
+                }
+                t
+            }
+            Rhs::Tag(_) => None,
+            Rhs::Tuple(xs) => Some(Ty::Tuple(xs.iter().map(|x| self.atom_ty(x)).collect())),
+            Rhs::Closure(c) => self.closure(c, defined, loops)?,
+            Rhs::Apply(a) => self.apply(a)?,
+            Rhs::Freeze(a) => Some(self.atom_ty(a)),
+            Rhs::Then(..) | Rhs::Convert(..) => {
+                if let Rhs::Convert(c, _) | Rhs::Then(_, c) = r {
+                    self.conv(c)?;
+                }
+                None
+            }
+            Rhs::Scope(b) => {
+                self.block(b, defined, loops, scope)?;
+                Some(self.atom_ty(&b.ret))
+            }
+        })
+    }
+
+    /// Checks the arguments of a call of a registered built-in against its declaration; gives
+    /// its result.
+    fn builtin(&self, b: &BuiltinCall) -> Result<Option<Ty>, String> {
+        let Some(id) = b.callee.id else { return Ok(None) };
+        let sig = crate::registry::installed().builtins()[id].sig;
+        if b.types.len() != sig.vars() as usize {
+            return Err(format!("{} takes {} types, given {}", b.callee.name, sig.vars(), b.types.len()));
+        }
+        let ty = |t: &Ty| t.map_vars(&mut |k| b.types.get(k as usize).cloned().unwrap_or(Ty::Var(k)));
+        let each = sig.each();
+        for (k, a) in b.args.iter().enumerate() {
+            let Some(p) = sig.param(k) else { return Err(format!("{} takes no argument {k}", b.callee.name)) };
+            if p.rep == crate::types::Rep::Many && matches!(p.ty, Ty::Var(v) if Some(v) == each) {
+                continue;
+            }
+            self.same(&self.atom_ty(a), &ty(&p.ty)).map_err(|e| format!("argument {k} of {}: {e}", b.callee.name))?;
+        }
+        match (&sig.last, &b.last) {
+            (Some(p), Some(l)) => self.same(&self.atom_ty(l), &ty(&p.ty)).map_err(|e| format!("the last argument of {}: {e}", b.callee.name))?,
+            (Some(_), None) => return Err(format!("{} without its last argument", b.callee.name)),
+            _ => {}
+        }
+        Ok((!sig.gives_nothing()).then(|| ty(&sig.result)))
+    }
+
+    /// Checks the arguments of a method's call against its declaration and its dictionary's
+    /// implementation; gives its result.
+    fn method(&self, m: &MethodCall) -> Result<Option<Ty>, String> {
+        if self.mono() {
+            concrete_dict(&m.dict)?;
+            m.types.iter().try_for_each(|t| self.concrete(t))?;
+        }
+        if let DictExpr::Impl { imp, .. } = &m.dict {
+            let i = self.p.impls.get(*imp as usize).ok_or("a dictionary of an unknown implementation")?;
+            match i.methods.get(m.index) {
+                None => return Err(format!("method {} #{} of an implementation of {} methods", m.method, m.index, i.methods.len())),
+                Some(MethodImpl::Def { .. } | MethodImpl::Instances(_)) if self.mono() => return Err(format!("method {} of a def by a concrete dictionary, not a call of its instance", m.method)),
+                _ => {}
+            }
+        }
+        let ty = |t: &Ty| t.map_vars(&mut |k| m.types.get(k as usize).cloned().unwrap_or(Ty::Var(k)));
+        let given: Vec<&Atom> = m.args.iter().chain(&m.last).collect();
+        if given.len() != m.params.len() {
+            return Err(format!("method {} takes {} arguments, given {}", m.method, m.params.len(), given.len()));
+        }
+        for (k, (a, p)) in given.iter().zip(&m.params).enumerate() {
+            self.same(&self.atom_ty(a), &ty(p)).map_err(|e| format!("argument {k} of method {}: {e}", m.method))?;
+        }
+        Ok((m.result != Ty::Nothing).then(|| ty(&m.result)))
+    }
+
+    /// Checks a function value's application against its type; gives the result: the function
+    /// of the parameters left where some are, `args` taking the first and `last` the last.
+    fn apply(&self, a: &Apply) -> Result<Option<Ty>, String> {
+        let ft = self.atom_ty(&a.f);
+        if self.free(&ft) {
+            return Ok(None);
+        }
+        if !matches!(ft, Ty::Fn(..)) {
+            return Err(format!("apply of {}", super::dump::ty_text(&ft)));
+        }
+        let (ps, r) = ft.params_of();
+        let n = usize::from(a.last.is_some());
+        if a.args.len() + n > ps.len() {
+            return Err(format!("apply of {} to {} arguments", super::dump::ty_text(&ft), a.args.len() + n));
+        }
+        for (k, (x, p)) in a.args.iter().zip(&ps).enumerate() {
+            self.same(&self.atom_ty(x), p).map_err(|e| format!("argument {k} of apply: {e}"))?;
+        }
+        if let Some(l) = &a.last {
+            self.same(&self.atom_ty(l), ps[ps.len() - 1]).map_err(|e| format!("the last argument of apply: {e}"))?;
+        }
+        let left: Vec<Ty> = ps[a.args.len()..ps.len() - n].iter().map(|t| (*t).clone()).collect();
+        Ok(Some(Ty::function(&left, r.clone())))
+    }
+
+    /// Checks that the sum `t` has the tag `m` makes, carrying what `m` gives it.
+    fn tag(&self, m: &TagMake, t: &Ty) -> R {
+        if self.free(t) {
+            return Ok(());
+        }
+        let s = t.sum().ok_or_else(|| format!("tag {} of {}", m.name, super::dump::ty_text(t)))?;
+        match (s.tag(&m.name), &m.value) {
+            (None, _) => Err(format!("tag {} of {}, which lacks it", m.name, super::dump::ty_text(t))),
+            (Some(Some(c)), Some(v)) => self.same(&self.atom_ty(v), &super::lower::unfold(c, t)).map_err(|e| format!("tag {}: {e}", m.name)),
+            (Some(None), None) => Ok(()),
+            (Some(_), v) => Err(format!("tag {} with{} a value", m.name, if v.is_some() { "" } else { "out" })),
+        }
+    }
+
+    fn free(&self, t: &Ty) -> bool {
+        !self.mono() && matches!(t, Ty::Var(k) if *k >= self.f.vars)
+    }
+
+    fn conv(&self, c: &Conv) -> R {
+        match c {
+            Conv::Fn { f, types, dicts } => {
+                let g = self.p.fns.get(*f as usize).ok_or("a conversion of an unknown function")?;
+                if self.mono() && (!types.is_empty() || !dicts.is_empty()) {
+                    return Err("a conversion with types after mono".into());
+                }
+                if !self.mono() && types.len() != g.vars as usize {
+                    return Err(format!("{} takes {} types, given {}", g.name, g.vars, types.len()));
+                }
+            }
+            Conv::Builtin { types, dicts, .. } => {
+                if self.mono() {
+                    types.iter().try_for_each(|t| self.concrete(t))?;
+                    dicts.iter().try_for_each(concrete_dict)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn call(&self, c: &Call, loops: &mut bool, scope: Scope) -> Result<Ty, String> {
+        let g = self.p.fns.get(c.f as usize).ok_or("a call of an unknown function")?;
+        if c.args.len() != g.params.len() {
+            return Err(format!("{} takes {} arguments, given {}", g.name, g.params.len(), c.args.len()));
+        }
+        let ty = |t: &Ty| -> Ty {
+            match self.mono() {
+                true => t.clone(),
+                false => t.map_vars(&mut |k| if k < g.vars { c.types.get(k as usize).cloned().unwrap_or(Ty::Var(k)) } else { Ty::Var(FREE - 1) }),
+            }
+        };
+        match self.mono() {
+            true if !c.types.is_empty() || !c.dicts.is_empty() => return Err("a call with types after mono".into()),
+            false if c.types.len() != g.vars as usize => return Err(format!("{} takes {} types, given {}", g.name, g.vars, c.types.len())),
+            false if c.dicts.len() != g.dicts.len() => return Err(format!("{} takes {} dictionaries, given {}", g.name, g.dicts.len(), c.dicts.len())),
+            _ => {}
+        }
+        for (k, (a, q)) in c.args.iter().zip(&g.params).enumerate() {
+            self.same(&self.atom_ty(a), &ty(&g.local(q.local).ty)).map_err(|e| format!("argument {k} of {}: {e}", g.name))?;
+        }
+        if let Some(l) = g.input {
+            self.same(&self.atom_ty(&c.input), &ty(&g.local(l).ty)).map_err(|e| format!("the input of {}: {e}", g.name))?;
+        }
+        if let Tail::Loop { .. } = c.tail {
+            if self.me != Some(c.f) && !(self.mono() && self.same_poly(c.f)) {
+                return Err(format!("a self tail call of {}, another function", g.name));
+            }
+            if c.depth != 0 {
+                return Err("a self tail call counted as a call deeper".into());
+            }
+            if scope == Scope::Copy {
+                return Err("a self tail call inside a function value".into());
+            }
+            *loops = true;
+        }
+        Ok(ty(&g.result))
+    }
+
+    /// After `mono`, whether `f` is an instance of the same function as the one checked.
+    fn same_poly(&self, f: FnId) -> bool {
+        self.me.is_some_and(|me| self.p.fns[me as usize].name == self.p.fns[f as usize].name)
+    }
+
+    fn closure(&self, c: &Closure, defined: &BTreeSet<LocalId>, loops: &mut bool) -> Result<Option<Ty>, String> {
+        let mut inner = match c.kind {
+            ClosureKind::ByRef => defined.clone(),
+            ClosureKind::Copy => BTreeSet::new(),
+        };
+        for (o, i) in &c.captures {
+            if c.kind == ClosureKind::ByRef {
+                return Err("a by-reference closure copies".into());
+            }
+            self.use_atom(&Atom::Local(*o), defined)?;
+            self.exists(*i)?;
+            self.same(&self.f.local(*o).ty, &self.f.local(*i).ty)?;
+            inner.insert(*i);
+        }
+        for p in c.params.iter().chain(&c.handed) {
+            self.exists(*p)?;
+            inner.insert(*p);
+        }
+        if let IdRule::Same(l) = c.id {
+            self.use_atom(&Atom::Local(l), &inner)?;
+        }
+        let scope = match c.kind {
+            ClosureKind::ByRef => Scope::Inner,
+            ClosureKind::Copy => Scope::Copy,
+        };
+        self.block(&c.body, &mut inner, loops, scope)?;
+        if c.kind == ClosureKind::Copy {
+            let mut used = BTreeSet::new();
+            super::own::block_uses(&c.body, &mut used);
+            let mut bound = BTreeSet::new();
+            bound_in(&c.body, &mut bound);
+            let caps: BTreeSet<LocalId> = c.captures.iter().map(|(_, i)| *i).collect();
+            for l in &used {
+                if !caps.contains(l) && !bound.contains(l) && !c.params.contains(l) && c.handed != Some(*l) {
+                    return Err(format!("a function value reads {} of the run it is written in without copying it", self.name(*l)));
+                }
+            }
+        }
+        if let Some(o) = &c.out {
+            self.conv(o)?;
+        }
+        let ps: Vec<Ty> = c.params.iter().map(|p| self.f.local(*p).ty.clone()).collect();
+        Ok(c.out.is_none().then(|| Ty::function(&ps, self.atom_ty(&c.body.ret))))
+    }
+}
+
+/// Where a block is: the body of the function, inside a block of it, or inside a function value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Own,
+    Inner,
+    Copy,
+}
+
+/// The locals the statements of `b` bind, inside its blocks too.
+fn bound_in(b: &Block, out: &mut BTreeSet<LocalId>) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let(l, r) => {
+                out.insert(*l);
+                bound_rhs(r, out);
+            }
+            StmtKind::Do(r) => bound_rhs(r, out),
+            StmtKind::Unpack(ls, _) => out.extend(ls.iter().flatten().copied()),
+            StmtKind::SetGlobal(..) => {}
+        }
+    }
+}
+
+fn bound_rhs(r: &Rhs, out: &mut BTreeSet<LocalId>) {
+    match r {
+        Rhs::Logic(_, bs) => bs.iter().for_each(|b| bound_in(b, out)),
+        Rhs::Case(c) => c.arms.iter().for_each(|a| {
+            out.extend(a.bind);
+            bound_in(&a.body, out);
+        }),
+        Rhs::Closure(c) => {
+            out.extend(c.params.iter().copied());
+            out.extend(c.handed);
+            out.extend(c.captures.iter().map(|(_, i)| *i));
+            bound_in(&c.body, out);
+        }
+        Rhs::Scope(b) => bound_in(b, out),
+        _ => {}
+    }
+}
+
+fn concrete_dict(d: &DictExpr) -> R {
+    match d {
+        DictExpr::Param(_) => Err("a dictionary parameter after mono".into()),
+        DictExpr::Impl { subs, .. } | DictExpr::Tuple { subs, .. } => subs.iter().try_for_each(concrete_dict),
+    }
+}
+
+/// Whether `a` and `b` agree; before `mono` a variable past the signature's agrees with any type.
+fn agree(a: &Ty, b: &Ty, mono: bool) -> bool {
+    match (a, b) {
+        (Ty::Var(k), _) | (_, Ty::Var(k)) if !mono && *k >= FREE - 64 => true,
+        (Ty::Var(x), Ty::Var(y)) => x == y,
+        (Ty::Var(_), _) | (_, Ty::Var(_)) => !mono,
+        (Ty::Returned(x), y) | (y, Ty::Returned(x)) => agree(x, y, mono),
+        (Ty::Fn(a1, a2), Ty::Fn(b1, b2)) => agree(a1, b1, mono) && agree(a2, b2, mono),
+        (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| agree(x, y, mono)),
+        (Ty::Foreign(e, xs), Ty::Foreign(f, ys)) => e == f && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| agree(x, y, mono)),
+        (Ty::Sum(x) | Ty::Rec(x), Ty::Sum(y) | Ty::Rec(y)) => {
+            x.tags.len() == y.tags.len()
+                && x.tags.iter().zip(y.tags.iter()).all(|((n, s), (m, t))| {
+                    n == m
+                        && match (s, t) {
+                            (Some(s), Some(t)) => matches!(s, Ty::RecVar(_)) || matches!(t, Ty::RecVar(_)) || agree(s, t, mono) || contains_rec(s) || contains_rec(t),
+                            (None, None) => true,
+                            _ => false,
+                        }
+                })
+        }
+        (Ty::RecVar(_), _) | (_, Ty::RecVar(_)) => true,
+        (Ty::Nothing, Ty::Nothing) => true,
+        _ => false,
+    }
+}
+
+fn contains_rec(t: &Ty) -> bool {
+    match t {
+        Ty::RecVar(_) | Ty::Rec(_) => true,
+        Ty::Fn(a, b) => contains_rec(a) || contains_rec(b),
+        Ty::Returned(t) => contains_rec(t),
+        Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(contains_rec),
+        Ty::Sum(s) => s.parts().any(contains_rec),
+        _ => false,
+    }
+}

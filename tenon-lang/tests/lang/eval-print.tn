@@ -89,3 +89,21 @@ h:sym->sym = g
 
 # expect stderr: 1 0
 # expect value: x
+
+# ---
+# print evaluates all its arguments, then writes each by its show: the failure evaluating the second comes before the one showing the first.
+(type box <b: num>)
+(def (spin n:num) t = (spin n) | t)
+(impl (show box) (def (show x) (case (b n) (spin n) x)))
+(def (checked n:num) (assert 0 "the second argument is evaluated first") | (b n))
+(print (b 1) (checked 2))
+
+# expect error: the second argument is evaluated first
+
+# ---
+(type box <b: num>)
+(def (spin n:num) t = (spin n) | t)
+(impl (show box) (def (show x) (case (b n) (spin n) x)))
+(print (b 1) 2)
+
+# expect error: recursion deeper than 2000 calls in spin, the run's limit

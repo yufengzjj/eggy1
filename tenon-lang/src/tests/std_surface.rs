@@ -34,7 +34,6 @@ const INTERNAL: &[&str] = &[
     "compile::Site",
     "eval::distinct",
     "eval::printed",
-    "traits::Dict",
     "types::Elem",
     "types::no_args",
     "vars::epoch_ns",

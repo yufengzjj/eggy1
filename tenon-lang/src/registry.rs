@@ -32,6 +32,8 @@ pub struct RustType {
 /// every program opens, a wrapper around its own code, and what it does when a program starts.
 pub struct Library {
     name: &'static str,
+    /// Its sources alone, without code (`declared`).
+    declared: bool,
     sources: Vec<(&'static str, &'static str, &'static str)>,
     opens: Vec<&'static str>,
     types: Vec<RustType>,
@@ -45,6 +47,7 @@ impl Library {
     pub fn new(name: &'static str) -> Library {
         Library {
             name,
+            declared: false,
             sources: Vec::new(),
             opens: Vec::new(),
             types: Vec::new(),
@@ -52,6 +55,13 @@ impl Library {
             around: None,
             on_start: None,
         }
+    }
+
+    /// A library named `name` of sources alone, for a process that reads, checks and lowers
+    /// programs without running them: its `extern` items have no code and its foreign types no
+    /// Rust types.
+    pub fn declared(name: &'static str) -> Library {
+        Library { declared: true, ..Library::new(name) }
     }
 
     /// The source `text` of the module `module`, read in the order sources are registered, and
@@ -258,6 +268,8 @@ pub struct Registry {
     sources: Vec<Source>,
     opened: Vec<&'static str>,
     defs: FastMap<String, (Factory, usize)>,
+    /// The modules of the sources of the libraries registered without code.
+    declared: Vec<&'static str>,
     arounds: Vec<Option<Around>>,
     starts: Vec<OnStart>,
     types: Vec<RustType>,
@@ -287,7 +299,9 @@ impl Registry {
 
     /// The code of the `extern` item declared `sig`, wrapped by its library's `around`.
     pub(crate) fn implementation(&self, sig: &'static Sig) -> Option<Impl> {
-        let (f, lib) = self.defs.get(&sig.full())?;
+        let Some((f, lib)) = self.defs.get(&sig.full()) else {
+            return self.declared.contains(&sig.module.as_str()).then_some(Impl::Declared);
+        };
         let imp = f(sig);
         Some(match &self.arounds[*lib] {
             Some(around) => around(sig, imp),
@@ -347,6 +361,7 @@ fn registry(libs: Vec<Library>, sources: Vec<Items>) -> Registry {
         sources: Vec::new(),
         opened: Vec::new(),
         defs: FastMap::default(),
+        declared: Vec::new(),
         arounds: Vec::new(),
         starts: Vec::new(),
         types: Vec::new(),
@@ -355,6 +370,9 @@ fn registry(libs: Vec<Library>, sources: Vec<Items>) -> Registry {
     let mut sources = sources.into_iter();
     for (k, lib) in libs.into_iter().enumerate() {
         for (module, text, about) in lib.sources {
+            if lib.declared {
+                r.declared.push(module);
+            }
             let items = sources.next().expect("the items of each source");
             r.sources.push(Source { module, text, about, items });
         }
@@ -390,6 +408,9 @@ pub fn check(libs: &[Library]) -> Result<(), Error> {
         for (module, ..) in &lib.sources {
             let sigs = super::builtins::sigs_of(items.next().expect("the items of each source"), module);
             for sig in sigs.map_err(|e| Error::new(format!("the source of {module}: {e}")))? {
+                if lib.declared {
+                    continue;
+                }
                 let sig: &'static Sig = Box::leak(Box::new(sig));
                 let full = sig.full();
                 let (_, f) = lib.defs.iter().find(|(n, _)| *n == full).expect("its code");
@@ -439,7 +460,13 @@ fn check_names(libs: &[Library]) -> Result<Vec<Items>, String> {
                 return Err(format!("library {name}: the code of {n} is registered, and {no}"));
             }
         }
-        if let Some(d) = declared.iter().find(|d| !lib.defs.iter().any(|(n, _)| n == *d)) {
+        if lib.declared && let Some((n, _)) = lib.defs.first() {
+            return Err(format!("library {name} is declared without code, and the code of {n} is registered"));
+        }
+        if lib.declared && let Some(t) = lib.types.first() {
+            return Err(format!("library {name} is declared without code, and a Rust type is registered for {}", t.name));
+        }
+        if let Some(d) = declared.iter().find(|d| !lib.declared && !lib.defs.iter().any(|(n, _)| n == *d)) {
             return Err(format!("library {name}: extern {d} has no code: register it"));
         }
         for (i, t) in lib.types.iter().enumerate() {
@@ -461,7 +488,7 @@ fn check_names(libs: &[Library]) -> Result<Vec<Items>, String> {
                 Some(_) => {}
             }
         }
-        if let Some((t, _)) = foreign.iter().find(|(n, _)| !lib.types.iter().any(|t| t.name == n)) {
+        if let Some((t, _)) = foreign.iter().find(|(n, _)| !lib.declared && !lib.types.iter().any(|t| t.name == n)) {
             let none = "has no Rust type: register it (Library::foreign)";
             return Err(format!("library {name}: the foreign type {t} {none}"));
         }
@@ -506,6 +533,7 @@ fn read_names(
 fn check_code(sig: &Sig, imp: &Impl) -> Result<(), String> {
     use super::types::Rep;
     let fits = match imp {
+        Impl::Declared => return Ok(()),
         Impl::Missing | Impl::Case(_) | Impl::Method(_) => false,
         Impl::Native(_) | Impl::Unstructural(_) => !sig.is_op(),
         Impl::Operator(o) => {
