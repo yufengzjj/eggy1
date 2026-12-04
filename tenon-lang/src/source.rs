@@ -162,8 +162,9 @@ impl Compiled {
             Some(_) => defs.get_role(&name),
             None => defs.get_full(&name),
         };
+        let late = earlier.is_some_and(|n| n.run);
         // An @inline one of the library stays as the library's own sites read it.
-        let replaced = earlier.and_then(|n| n.def.as_ref()).and_then(|e| e.slot).filter(|i| *i >= self.default_defs || earlier.is_some_and(|n| n.run));
+        let replaced = earlier.and_then(|n| n.def.as_ref()).and_then(|e| e.slot).filter(|i| *i >= self.default_defs || late);
         let earlier = earlier.filter(|n| n.run).and_then(|n| n.def.clone());
         let pipe = std::mem::replace(&mut d.pipe, super::ast::given_value());
         let body = std::sync::Arc::new(pipe);
@@ -186,8 +187,9 @@ impl Compiled {
             }
         }
         match slot {
+            Some(i) if replaced.is_some() && !late => self.replace_bound(i, def.clone()),
             Some(i) => self.replace_def(i, def.clone()),
-            None => self.defs.push(def.clone()),
+            None => self.push_def(def.clone()),
         }
         let last = if inline { d.last.clone() } else { None };
         defs.insert(name, Named::of(d.kind == DefKind::Run, d.params, def.clone(), last));
@@ -223,7 +225,7 @@ impl Compiled {
             let slot = defs.get_full(name).and_then(|n| n.def.as_ref()).and_then(|d| d.slot).or_else(|| lets.reserve(name)).unwrap_or(self.defs.len());
             let def = std::sync::Arc::new(super::defs::declared(item, slot));
             match slot == self.defs.len() {
-                true => self.defs.push(def.clone()),
+                true => self.push_def(def.clone()),
                 false => self.replace_def(slot, def.clone()),
             }
             defs.insert(name.clone(), Named::of(true, def.params.clone(), def, None));
@@ -317,7 +319,7 @@ impl Compiled {
                 for f in new {
                     let (module, name) = split(&f);
                     lets.reserved.push((f.clone(), self.defs.len()));
-                    self.defs.push(std::sync::Arc::new(Def::placeholder(name, module)));
+                    self.push_def(std::sync::Arc::new(Def::placeholder(name, module)));
                 }
             }
             let r = match together {
@@ -389,7 +391,7 @@ impl Compiled {
     fn impl_item(&mut self, item: &str, defs: &Defs, lets: &mut Lets) -> Result<(), String> {
         let r = super::traits::impl_item(item, defs, self.defs.len(), lets.registered(), &mut lets.used)?;
         for (d, o) in r.defs {
-            self.defs.push(d);
+            self.push_def(d);
             lets.owe(o);
         }
         lets.impls.push(r.imp);
@@ -515,6 +517,28 @@ impl Compiled {
         Ok(())
     }
 
+    /// `def` as the next of `defs`, listed after the steps read so far.
+    fn push_def(&mut self, def: std::sync::Arc<Def>) {
+        self.defs.push(def);
+        let at = self.next_place();
+        self.def_at.push(at);
+    }
+
+    fn next_place(&mut self) -> (usize, usize) {
+        self.placed += 1;
+        (self.program.len(), self.placed)
+    }
+
+    /// `def` in the place `i` of `defs`, of a function that is not late bound: listed after the
+    /// steps read so far, and the one before kept listed where it was while what was read
+    /// with it holds it.
+    fn replace_bound(&mut self, i: usize, def: std::sync::Arc<Def>) {
+        self.replaced.0.retain(|(_, d)| d.strong_count() > 0);
+        self.replaced.0.push((self.def_at[i], std::sync::Arc::downgrade(&self.defs[i])));
+        self.def_at[i] = self.next_place();
+        self.replace_def(i, def);
+    }
+
     /// `def` in the place `i` of `defs`; one of the library or prelude the program starts
     /// with, whose nodes other programs share, makes those nodes other functions here.
     fn replace_def(&mut self, i: usize, def: std::sync::Arc<Def>) {
@@ -625,7 +649,7 @@ static PRELUDE: std::sync::LazyLock<(Compiled, Defs)> = std::sync::LazyLock::new
     let mut p = Compiled::default();
     (p.defaults, p.shown_from) = (passes.program.len(), passes.program.len());
     (p.default_globals, p.default_defs) = (globals.vars.len(), passes.defs.len());
-    (p.program, p.globals, p.defs, p.seqs) = (passes.program, globals, passes.defs, passes.seqs);
+    (p.program, p.globals, p.defs, p.def_at, p.placed, p.seqs) = (passes.program, globals, passes.defs, passes.def_at, passes.placed, passes.seqs);
     (p, defs)
 });
 

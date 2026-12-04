@@ -1046,7 +1046,7 @@ impl<'a> Infer<'a> {
             && let Some(e) = (j.why)(self, Fault::NoRule, &j.g, &j.p)
         {
             return Err(match e.split_once(" takes ") {
-                Some((f, _)) if !f.contains(' ') => format!("{f} gives {} here, where {} is taken", self.zonk(&t), self.zonk(&j.gives)),
+                Some((f, _)) if f == (j.what)() => format!("{f} gives {} here, where {} is taken", self.zonk(&t), self.zonk(&j.gives)),
                 _ => e,
             });
         }

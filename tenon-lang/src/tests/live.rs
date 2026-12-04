@@ -214,6 +214,7 @@ fn redefinitions_fed_again_and_again_keep_one_of_each() {
         }
         assert_eq!(changed(&before), [], "kind, live before, live after");
         assert_eq!(s.prog.passes.defs.len(), defs);
+        assert!(s.prog.passes.replaced.0.len() <= 2, "the replaced definitions kept are those still read");
         assert_eq!(s.feed("(ruse 1)").unwrap().shown.as_deref(), Some("199"));
     });
 }

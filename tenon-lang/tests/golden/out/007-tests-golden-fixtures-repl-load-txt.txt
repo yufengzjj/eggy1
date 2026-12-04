@@ -39,11 +39,11 @@ num->num
 (import "tests/golden/fixtures/repl/lib.tn")
 4 | dbl
 rounds
+# (quad n:num) num
+(def (quad n:num) n | dbl | dbl)
 x = 1
 x = x + 1
 (print "x is" x)
-# (quad n:num) num
-(def (quad n:num) n | dbl | dbl)
 > :reload
 > 5 | dbl
 10

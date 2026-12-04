@@ -2,15 +2,15 @@
 //! declarations of the installed modules.
 
 use super::ast::{Fun, Lit, Pipe, Slot, pretty, show, show_assigned, stage};
-use super::defs::{pretty_def, show_def, sig_comment};
+use super::defs::{Def, pretty_def, show_def, sig_comment};
 use super::program::{Compiled, Import};
 use super::registry::{Registry, Source};
 use super::source::Program;
 use super::traits::Core;
 use super::vars::var;
 
-/// An item of a program past the steps of the library it starts with: the statements and
-/// imports in order, then the types and traits of its own module, then the functions it defines.
+/// An item of a program past the steps of the library it starts with: the types and traits of
+/// its own module, then the statements, imports and functions it defines in the order read.
 pub enum Item<'a> {
     /// `NAME = VALUE`: the variable's full name, its name as the program writes it there, and
     /// whether the item defines it rather than assigns it.
@@ -75,10 +75,25 @@ impl Compiled {
     fn items_here(&self) -> Vec<Item<'_>> {
         let from = self.shown_from;
         let steps = &self.program[from..];
+        let own = &self.globals.space.own;
+        let types = super::sums::items_of(own).into_iter().chain(super::traits::items_of(own));
+        let mut out: Vec<Item> = types.map(Item::TypeItem).collect();
+        let gave = |m: &Import, j: usize| {
+            j >= m.defs_from && m.defs.get(j - m.defs_from) == Some(&self.defs[j])
+        };
+        let imported = |j: usize| self.imports.iter().any(|m| gave(m, j));
+        let current = self.defs.iter().enumerate().skip(self.default_defs).filter(|(j, d)| !imported(*j) && !d.method).map(|(j, d)| (self.def_at[j], d.clone()));
+        let earlier = self.replaced.0.iter().filter_map(|(at, d)| Some((*at, d.upgrade()?)));
+        let mut defs: Vec<_> = current.chain(earlier).collect();
+        defs.sort_by_key(|(at, _)| *at);
+        let mut defs = defs.into_iter().peekable();
+        let def_item = |d: &Def| Item::Def { comment: sig_comment(d, false), pretty: pretty_def(d), one_line: show_def(d) };
         let mut imports = self.imports.iter().filter(|m| m.steps.start >= from).peekable();
-        let mut out = Vec::new();
         let mut i = 0;
         while i < steps.len() {
+            while let Some((_, d)) = defs.next_if(|(at, _)| at.0 <= from + i) {
+                out.push(def_item(&d));
+            }
             if let Some(m) = imports.next_if(|m| m.steps.start <= from + i) {
                 out.push(import_item(m));
                 i = i.max(m.steps.end - from);
@@ -106,20 +121,7 @@ impl Compiled {
             i += 1;
         }
         out.extend(imports.map(import_item));
-        let own = &self.globals.space.own;
-        let types = super::sums::items_of(own).into_iter().chain(super::traits::items_of(own));
-        out.extend(types.map(Item::TypeItem));
-        let gave = |m: &Import, j: usize| {
-            j >= m.defs_from && m.defs.get(j - m.defs_from) == Some(&self.defs[j])
-        };
-        let imported = |j: usize| self.imports.iter().any(|m| gave(m, j));
-        for (j, d) in self.defs.iter().enumerate().skip(self.default_defs) {
-            if imported(j) || d.method {
-                continue;
-            }
-            let comment = sig_comment(d, false);
-            out.push(Item::Def { comment, pretty: pretty_def(d), one_line: show_def(d) });
-        }
+        out.extend(defs.map(|(_, d)| def_item(&d)));
         out
     }
 

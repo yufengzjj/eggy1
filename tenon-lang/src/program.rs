@@ -18,6 +18,13 @@ pub struct Compiled {
     /// `default_defs` come from the library it starts with.
     pub(crate) defs: Vec<std::sync::Arc<Def>>,
     pub(crate) default_defs: usize,
+    /// Where `items` lists each of `defs`: the number of top-level steps read before it, and
+    /// the number of definitions placed before it.
+    pub(crate) def_at: Vec<(usize, usize)>,
+    pub(crate) placed: usize,
+    /// The `@inline`, `@junction` and `@convert` definitions of the program's own that a later
+    /// one replaced, listed where they were read while steps or functions read before hold them.
+    pub(crate) replaced: Replaced,
     /// The variables the source files define (`NAME = VALUE` items), in order; the first
     /// `default_globals` in the library it starts with.
     pub(crate) globals: super::vars::Parsed,
@@ -34,6 +41,17 @@ pub struct Compiled {
     pub(crate) value_ty: super::ast::TyCell,
     /// How its function arguments are told apart (`Fun::id`).
     pub(crate) ids: super::fun::Ids,
+}
+
+/// Definitions a later one replaced, each with where it is listed; held weakly, so one goes
+/// once nothing read with it is left.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Replaced(pub(crate) Vec<((usize, usize), std::sync::Weak<Def>)>);
+
+impl PartialEq for Replaced {
+    fn eq(&self, o: &Replaced) -> bool {
+        self.0.len() == o.0.len() && self.0.iter().zip(&o.0).all(|(a, b)| a.0 == b.0 && std::sync::Weak::ptr_eq(&a.1, &b.1))
+    }
 }
 
 /// An import of the program's own text: the path as written, `@qualified`, the positions in
