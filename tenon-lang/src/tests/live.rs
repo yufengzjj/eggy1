@@ -189,3 +189,31 @@ fn failed_items_fed_again_and_again_leave_nothing() {
         assert_eq!(s.feed("k | inc").unwrap().shown.as_deref(), Some("2"));
     });
 }
+
+#[test]
+fn redefinitions_fed_again_and_again_keep_one_of_each() {
+    super::install();
+    on_own_thread(|| {
+        let mut s = Session::new(vec![super::table::library()]).unwrap();
+        let feed_all = |s: &mut Session, i: usize| {
+            for item in [
+                "(def @junction (apply step x) (step x))".to_string(),
+                "(def @convert (one x) (list.one x))".into(),
+                format!("(def @inline (rtw x) x + {i})"),
+                format!("(def (rinc n:num) n + {i})"),
+                "(def (ruse n:num) (rtw n) | rinc)".into(),
+            ] {
+                s.feed(&item).unwrap_or_else(|e| panic!("{item}: {e}"));
+            }
+        };
+        feed_all(&mut s, 0);
+        feed_all(&mut s, 1);
+        let (before, defs) = (counts(), s.prog.passes.defs.len());
+        for i in 2..100 {
+            feed_all(&mut s, i);
+        }
+        assert_eq!(changed(&before), [], "kind, live before, live after");
+        assert_eq!(s.prog.passes.defs.len(), defs);
+        assert_eq!(s.feed("(ruse 1)").unwrap().shown.as_deref(), Some("199"));
+    });
+}

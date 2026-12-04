@@ -305,9 +305,10 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
         }
         Pipe::Bind(Slot::Global(i), e, cell) => {
             let i = *i;
+            let bound = move |_: &Infer| format!("{} is bound", super::vars::var(i).shown());
             match super::vars::type_of(i) {
                 Some(had) => {
-                    let t = step(cx, e, previous)?;
+                    let t = value_step(cx, e, previous, bound)?;
                     let want = had.clone();
                     cx.site(Kind::Value, None, move || super::vars::var(i).shown());
                     cx.junction(Rule::Arg, &t, &had, &had, At::Feed(cell.clone()), Allow::Whole, None, move |cx, f, g, _| {
@@ -317,7 +318,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
                         Some(format!("{} holds {want}, so it cannot be bound to {g}: {e} gives {g}{write}", super::vars::var(i).shown()))
                     })?;
                 }
-                None => cx.defined = Some(step(cx, e, previous)?),
+                None => cx.defined = Some(value_step(cx, e, previous, bound)?),
             }
             Ok(previous.clone())
         }

@@ -240,3 +240,21 @@ fn a_statement_shows_as_one_line() {
     again.feed(&shown).unwrap();
     assert_eq!(again.show(), shown, "the program shown reads back to itself");
 }
+
+#[test]
+fn a_redefinition_leaves_one_definition() {
+    let mut s = session();
+    s.feed("(def @inline (tw x) x + x)\n(def (u n:num) (tw n))\n(def @convert (one x) (list.one x))").unwrap();
+    s.feed("(def @junction (apply step x) (step x))\n(def @inline (tw x) x + x + 1)\n(def @convert (one x) (list.one x))").unwrap();
+    s.feed("(def @inline (th x) x)\n(def @inline (th x) x + 3)").unwrap();
+    let shown = s.show();
+    for head in ["(def @junction (apply", "(def @inline (tw", "(def @convert (one", "(def @inline (th"] {
+        assert_eq!(shown.matches(head).count(), 1, "{head} in\n{shown}");
+    }
+    assert!(!shown.contains("(def (apply)") && !shown.contains("(def (tw)"), "no place kept for a definition: {shown}");
+    assert_eq!(shown_of(&mut s, "(tw 2)\n(u 2)\n(th 1)"), ["5", "4", "4"].concat(), "a call read before keeps the earlier body");
+}
+
+fn shown_of(s: &mut Session, items: &str) -> String {
+    items.lines().map(|i| shown(s, i)).collect()
+}

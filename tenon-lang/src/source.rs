@@ -162,10 +162,12 @@ impl Compiled {
             Some(_) => defs.get_role(&name),
             None => defs.get_full(&name),
         };
+        // An @inline one of the library stays as the library's own sites read it.
+        let replaced = earlier.and_then(|n| n.def.as_ref()).and_then(|e| e.slot).filter(|i| *i >= self.default_defs || earlier.is_some_and(|n| n.run));
         let earlier = earlier.filter(|n| n.run).and_then(|n| n.def.clone());
         let pipe = std::mem::replace(&mut d.pipe, super::ast::given_value());
         let body = std::sync::Arc::new(pipe);
-        let slot = earlier.as_ref().and_then(|e| e.slot).or_else(|| lets.reserve(&name));
+        let slot = replaced.or_else(|| lets.reserve(&name));
         let def = std::sync::Arc::new(Def::of(&d, body, Some(slot.unwrap_or(self.defs.len()))));
         if let Some(head) = owner {
             let before = before.map(|(w, s)| (w, s, def.sig.clone()));
@@ -875,7 +877,11 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
     }
     let new = kinds.iter().enumerate().filter_map(|(k, d)| match d {
         Defines::Function(f) if defs.get_full(f).is_none() && functions.get(f.as_str()) == Some(&k) => Some(f.clone()),
-        Defines::Inline(f) => Some(f.clone()),
+        Defines::Inline(f) => {
+            let earlier = if roles[k] { defs.get_role(f) } else { defs.get_full(f) };
+            let first = !(0..k).any(|j| roles[j] == roles[k] && kinds[j] == Defines::Inline(f.clone()));
+            (earlier.is_none() && first).then(|| f.clone())
+        }
         _ => None,
     });
     Ok((out, new.collect(), deps))

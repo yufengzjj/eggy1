@@ -245,3 +245,27 @@ f:num->num = (add 5)
 f:num = 3
 
 # expect error: f:num = ...: a function variable takes a function type, as in num->num or text->text
+
+# ---
+y = (assert 1 "no")
+
+# expect error: y = (assert 1 "no"): assert gives no value, where y is bound
+
+# ---
+(def (say x:num) (print x))
+y = (say 1)
+
+# expect error: y = (say 1): say gives no value, where y is bound
+
+# ---
+y = 1
+y = (print 1)
+
+# expect error: y = (print 1): print gives no value, where y is bound
+
+# ---
+y = 1
+(def (f) (y = (print 1)))
+(f)
+
+# expect error: def (f): print gives no value, where y is bound
