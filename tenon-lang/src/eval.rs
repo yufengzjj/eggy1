@@ -1063,6 +1063,35 @@ thread_local! {
     static MAX_DEPTH: Cell<u32> = const { Cell::new(super::run::DEFAULT_MAX_DEPTH) };
 }
 
+/// Where the text `print` writes goes: `None` is the process's stderr.
+pub(crate) type Sink = Option<Rc<dyn Fn(&str)>>;
+
+thread_local! {
+    static PRINT: RefCell<Sink> = const { RefCell::new(None) };
+}
+
+/// `f` with `print` writing to `sink`; `None` keeps the sink of the run under way.
+pub(crate) fn with_print<R>(sink: Sink, f: impl FnOnce() -> R) -> R {
+    struct Back(Option<Sink>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            if let Some(s) = self.0.take() {
+                PRINT.with(|p| *p.borrow_mut() = s);
+            }
+        }
+    }
+    let _back = Back(sink.map(|s| PRINT.with(|p| p.replace(Some(s)))));
+    f()
+}
+
+/// `text` written where the run under way prints.
+pub(crate) fn printed(text: &str) {
+    match PRINT.with(|p| p.borrow().clone()) {
+        Some(s) => s(text),
+        None => eprint!("{text}"),
+    }
+}
+
 /// `f` with `max` the deepest nesting of calls `deeper` allows.
 pub(crate) fn with_max_depth<R>(max: u32, f: impl FnOnce() -> R) -> R {
     struct Back(u32);

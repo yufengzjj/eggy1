@@ -4,6 +4,8 @@
 use pyo3::exceptions::{PyException, PyImportError};
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyList, PyString, PyTuple};
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::OnceLock;
 use tenon_lang::{Compiled, INF, Library, Obj, Options, Value};
 
@@ -72,9 +74,29 @@ fn compile(module: &str, source: &str) -> Result<(Compiled, Vec<String>), tenon_
     p.finish()
 }
 
-fn options(max_depth: Option<u32>) -> Options {
-    let d = Options::default();
-    Options { max_depth: max_depth.unwrap_or(d.max_depth), ..d }
+/// Where `print` writes: the callable `print` or `sys.stderr` as it is at each write. The first error
+/// the writing raises is kept in `failed`, since the run cannot stop for it.
+fn sink(print: Option<Py<PyAny>>, failed: &Rc<RefCell<Option<PyErr>>>) -> Rc<dyn Fn(&str)> {
+    let failed = failed.clone();
+    Rc::new(move |text: &str| {
+        Python::attach(|py| {
+            let r = match &print {
+                Some(f) => f.call1(py, (text,)).map(drop),
+                None => py.import("sys").and_then(|s| s.getattr("stderr")).and_then(|e| e.call_method1("write", (text,))).map(drop),
+            };
+            if let Err(e) = r {
+                failed.borrow_mut().get_or_insert(e);
+            }
+        })
+    })
+}
+
+/// `r`, or the error writing a printed text raised.
+fn after<T>(r: PyResult<T>, failed: &Rc<RefCell<Option<PyErr>>>) -> PyResult<T> {
+    match failed.borrow_mut().take() {
+        Some(e) => Err(e),
+        None => r,
+    }
 }
 
 /// A program read and checked once, run as often as wanted.
@@ -94,10 +116,14 @@ impl Program {
         Ok(Program { compiled, warnings })
     }
 
-    /// Runs the program; gives its value, `None` where it gives none.
-    #[pyo3(signature = (max_depth = None))]
-    fn run(&self, py: Python<'_>, max_depth: Option<u32>) -> PyResult<Py<PyAny>> {
-        let ran = tenon_lang::execute(&self.compiled, &options(max_depth)).map_err(error)?;
+    /// Runs the program, its `print` writing each line (with its newline) to the callable `print`,
+    /// else to `sys.stderr`; gives its value, `None` where it gives none.
+    #[pyo3(signature = (max_depth = None, print = None))]
+    fn run(&self, py: Python<'_>, max_depth: Option<u32>, print: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
+        let failed = Rc::default();
+        let d = Options::default();
+        let options = Options { max_depth: max_depth.unwrap_or(d.max_depth), print: Some(sink(print, &failed)) };
+        let ran = after(tenon_lang::execute(&self.compiled, &options).map_err(error), &failed)?;
         ran.value.map_or_else(|| Ok(py.None()), |v| to_py(py, &v))
     }
 
@@ -110,9 +136,9 @@ impl Program {
 
 /// Reads, checks and runs `source`; gives its value.
 #[pyfunction]
-#[pyo3(signature = (source, max_depth = None))]
-fn run(py: Python<'_>, source: &str, max_depth: Option<u32>) -> PyResult<Py<PyAny>> {
-    Program::new(source, "program")?.run(py, max_depth)
+#[pyo3(signature = (source, max_depth = None, print = None))]
+fn run(py: Python<'_>, source: &str, max_depth: Option<u32>, print: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
+    Program::new(source, "program")?.run(py, max_depth, print)
 }
 
 /// Reads and checks `source`; gives its warnings.
@@ -152,15 +178,21 @@ impl Session {
     }
 
     /// Reads, checks and runs the items of `text`; gives the value its statements gave.
-    fn feed(&mut self, py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
+    #[pyo3(signature = (text, print = None))]
+    fn feed(&mut self, py: Python<'_>, text: &str, print: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
+        let failed = Rc::default();
+        self.session.set_print(Some(sink(print, &failed)));
         let r = self.session.feed(text);
-        self.reply(py, r)
+        after(self.reply(py, r), &failed)
     }
 
     /// Reads the file `path` as `(import "PATH")`, again where it was read before.
-    fn load(&mut self, py: Python<'_>, path: &str) -> PyResult<Py<PyAny>> {
+    #[pyo3(signature = (path, print = None))]
+    fn load(&mut self, py: Python<'_>, path: &str, print: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
+        let failed = Rc::default();
+        self.session.set_print(Some(sink(print, &failed)));
         let r = self.session.load(path);
-        self.reply(py, r)
+        after(self.reply(py, r), &failed)
     }
 
     fn type_of(&self, expr: &str) -> PyResult<String> {

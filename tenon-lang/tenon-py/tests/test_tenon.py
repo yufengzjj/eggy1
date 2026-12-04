@@ -1,3 +1,5 @@
+import contextlib
+import io
 import math
 
 import pytest
@@ -77,3 +79,29 @@ def test_session_load(tmp_path):
     s = tenon.Session()
     assert s.load(str(f)) is None
     assert s.feed("(m.twice 4)") == 8
+
+
+def test_print_to_sys_stderr(capsys):
+    assert tenon.run('(print "a" 1)\n2') == 2
+    assert capsys.readouterr().err == "a 1\n"
+    out = io.StringIO()
+    with contextlib.redirect_stderr(out):
+        tenon.Program('(print "b")').run()
+    assert out.getvalue() == "b\n"
+
+
+def test_print_callback():
+    lines = []
+    assert tenon.run('(print "a")\n(print "b" 2)\n3', print=lines.append) == 3
+    assert lines == ["a\n", "b 2\n"]
+    s = tenon.Session()
+    s.feed("(def (f x:num) (print \"f\" x) | x)")
+    assert s.feed("(f 4)", print=lines.append) == 4
+    assert lines[-1] == "f 4\n"
+
+
+def test_print_callback_error():
+    def fail(text):
+        raise KeyError(text)
+    with pytest.raises(KeyError):
+        tenon.run('(print "a")\n1', print=fail)

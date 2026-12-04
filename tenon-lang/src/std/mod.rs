@@ -391,6 +391,7 @@ fn print(c: &Call, set: Value) -> Result<Value, Error> {
     let line = shown.join(" ");
     #[cfg(test)]
     super::builtins::PRINTED.with(|p| p.borrow_mut().push(line.clone()));
-    eprintln!("{line}");
+    super::eval::printed(&format!("{line}
+"));
     Ok(set)
 }

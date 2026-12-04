@@ -3,7 +3,7 @@
 
 use crate::ast::{Holds, Pipe, Slot};
 use crate::check::holds_fn;
-use crate::eval::{Lex, StepKind, Value, clear_failed, keeping, step_kind, with_max_depth};
+use crate::eval::{Lex, StepKind, Value, clear_failed, keeping, step_kind, with_max_depth, with_print};
 use crate::run::{DEFAULT_MAX_DEPTH, Gives, Top, run_tops, top_env, written};
 use crate::source::{Program, items_of, top_assignment};
 use crate::types::Ty;
@@ -24,6 +24,7 @@ pub struct Session {
     pub(crate) history: String,
     /// The import the program started with, which is its library and so not among its items.
     library: Option<String>,
+    print: Option<Rc<dyn Fn(&str)>>,
 }
 
 /// What an item fed to a session gave.
@@ -40,7 +41,7 @@ impl Session {
     /// Installs `libs` (`install`) and starts a program in the module `program`, its prelude run.
     pub fn new(libs: Vec<Library>) -> Result<Session, Error> {
         install(libs)?;
-        let mut s = Session { prog: Program::new(), globals: Vec::new(), lexes: Vec::new(), values: Vec::new(), history: String::new(), library: None };
+        let mut s = Session { prog: Program::new(), globals: Vec::new(), lexes: Vec::new(), values: Vec::new(), history: String::new(), library: None, print: None };
         let before = s.prog.snapshot();
         s.advance(&before, 0)?;
         Ok(s)
@@ -51,6 +52,11 @@ impl Session {
     pub fn feed(&mut self, text: &str) -> Result<Reply, Error> {
         let before = self.prog.snapshot();
         self.feed_after(before, text, text)
+    }
+
+    /// Where `print` writes in the items fed from now on, as `Options::print`.
+    pub fn set_print(&mut self, sink: Option<Rc<dyn Fn(&str)>>) {
+        self.print = sink;
     }
 
     /// `feed` of `(import "PATH")`, the file read again where it was read before.
@@ -117,10 +123,10 @@ impl Session {
         }
         let regs: Vec<_> = self.lexes.iter().map(|l| l.regs.borrow().clone()).collect();
         let (globals, values) = (self.globals.clone(), self.values.clone());
-        let (lexes, vals) = (&self.lexes, &mut self.values);
+        let (lexes, vals, print) = (&self.lexes, &mut self.values, self.print.clone());
         let r = with_values(&mut self.globals, || {
             parsing(&mut p.globals.clone(), || {
-                with_max_depth(DEFAULT_MAX_DEPTH, || {
+                with_print(print, || with_max_depth(DEFAULT_MAX_DEPTH, || {
                     crate::registry::start();
                     clear_failed();
                     keeping(p, || {
@@ -132,7 +138,7 @@ impl Session {
                             false => Ok(None),
                         }
                     })
-                })
+                }))
             })
         });
         match r {
@@ -214,7 +220,7 @@ impl Session {
             *copy.regs.borrow_mut() = l.regs.borrow().clone();
             copy
         });
-        let mut copy = Session { prog: self.prog.snapshot(), globals: self.globals.clone(), lexes: lexes.collect(), values: self.values.clone(), history: String::new(), library: None };
+        let mut copy = Session { prog: self.prog.snapshot(), globals: self.globals.clone(), lexes: lexes.collect(), values: self.values.clone(), history: String::new(), library: None, print: self.print.clone() };
         copy.prog.forget_previous();
         let t = copy.type_of(name)?;
         let shown = copy.feed(name)?.shown.unwrap_or_default();

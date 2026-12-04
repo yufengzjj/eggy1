@@ -40,6 +40,7 @@ const INTERNAL: &[&str] = &[
     "eval::Env",
     "eval::distinct",
     "eval::fail",
+    "eval::printed",
     "eval::step",
     "traits::Dict",
     "types::Elem",
