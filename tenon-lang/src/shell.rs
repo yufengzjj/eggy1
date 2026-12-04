@@ -93,7 +93,8 @@ An item continues on the next line while a parenthesis is open or the line ends 
   :i NAME        what NAME is: signature, module, comment and definition, or type and value
   :browse [M]    the functions, types and variables of module M (the program's own by default)
   :load FILE     read FILE as an import from its directory; :reload reads the files loaded again
-  :show          the program so far
+  :show          the program so far, each name once with its latest definition
+  :save FILE     write the items read so far to FILE; tenon repl < FILE replays them
   :set time on   the time of each item (off: no times)
   :{ ... :}      the lines between as one block of items
   :q             end; :help this text
@@ -171,7 +172,7 @@ pub(crate) mod editor {
         history: Option<std::path::PathBuf>,
     }
 
-    const COMMANDS: [&str; 11] = [":t", ":i", ":browse", ":load", ":reload", ":show", ":set", ":{", ":}", ":q", ":help"];
+    const COMMANDS: [&str; 12] = [":t", ":i", ":browse", ":load", ":reload", ":show", ":save", ":set", ":{", ":}", ":q", ":help"];
 
     impl Editor {
         pub(super) fn new() -> Option<Editor> {
@@ -229,7 +230,7 @@ fn lines() -> Box<dyn Lines> {
 
 /// Whether the items `text` continue on the next line: a parenthesis open, or a last line
 /// that ends in `|`.
-fn open(text: &str) -> bool {
+pub(crate) fn open(text: &str) -> bool {
     let depth: i32 = text.lines().map(|l| crate::depth_of(crate::code_part(l))).sum();
     let last = text.lines().map(|l| crate::code_part(l).trim()).rfind(|l| !l.is_empty());
     depth > 0 || last.is_some_and(|l| l.ends_with('|'))
@@ -290,6 +291,7 @@ pub(crate) fn session_loop(session: &mut Session, input: &mut dyn Lines, out: &m
                 (":i", n) if !n.is_empty() => session.info(n),
                 (":browse", m) => session.browse(Some(m).filter(|m| !m.is_empty())),
                 (":show", "") => Ok(session.show()),
+                (":save", f) if !f.is_empty() => std::fs::write(f, session.history()).map(|_| String::new()).map_err(|e| crate::Error::new(format!("cannot write {f}: {}", e.kind()))),
                 (":set", "time on") | (":set", "time off") => {
                     time = arg.ends_with("on");
                     Ok(String::new())

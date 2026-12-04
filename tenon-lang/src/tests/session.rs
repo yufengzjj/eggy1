@@ -233,112 +233,77 @@ fn a_failed_type_trait_or_impl_item_leaves_no_trace() {
 fn a_statement_shows_as_one_line() {
     let mut s = session();
     s.feed("(def (dbl n:num) n * 2)\n4 | dbl\n2\n| inc | (id + 1) | k = 3 | dbl\nj = 1").unwrap();
+    s.feed("(a = 3)").unwrap();
+    s.feed("(b = 4) | b + a").unwrap();
     let shown = s.show();
-    let statements: Vec<&str> = shown.lines().filter(|l| !l.starts_with('(') && !l.starts_with('#')).collect();
-    assert_eq!(statements, ["4 | dbl", "2 | inc | id + 1 | k = 3 | dbl", "j = 1"]);
+    let statements: Vec<&str> = shown.lines().filter(|l| !l.starts_with("(def") && !l.starts_with('#')).collect();
+    assert_eq!(statements, ["4 | dbl", "2 | inc | id + 1 | k = 3 | dbl", "j = 1", "(a = 3)", "(b = 4) | b + a"], "a local binding first in a statement keeps its parentheses");
     let mut again = Session::new(vec![super::table::library()]).unwrap();
     again.feed(&shown).unwrap();
     assert_eq!(again.show(), shown, "the program shown reads back to itself");
+    assert!(again.info("a").unwrap().contains("variable of the statements so far"), "a stays a local variable");
 }
 
 #[test]
-fn a_redefinition_not_late_bound_keeps_the_earlier_one_while_used() {
+fn a_redefinition_leaves_one_definition() {
     let mut s = session();
     s.feed("(def @inline (tw x) x + x)\n(def (u n:num) (tw n))\n(def @convert (one x) (list.one x))").unwrap();
     s.feed("(def @junction (apply step x) (step x))\n(def @inline (tw x) x + x + 1)\n(def @convert (one x) (list.one x))").unwrap();
     s.feed("(def @inline (th x) x)\n(def @inline (th x) x + 3)").unwrap();
-    let shown = s.show();
-    for (head, n) in [("(def @junction (apply", 1), ("(def @inline (tw", 2), ("(def @convert (one", 1), ("(def @inline (th", 1)] {
-        assert_eq!(shown.matches(head).count(), n, "{head} in\n{shown}");
+    let program = s.show();
+    for head in ["(def @junction (apply", "(def @inline (tw", "(def @convert (one", "(def @inline (th"] {
+        assert_eq!(program.matches(head).count(), 1, "{head} in\n{program}");
     }
-    assert!(!shown.contains("(def (apply)") && !shown.contains("(def (tw)"), "no place kept for a definition: {shown}");
-    assert_eq!(shown_of(&mut s, "(tw 2)\n(u 2)\n(th 1)"), ["5", "4", "4"].concat(), "a call read before keeps the earlier body");
-    s.feed("(def @inline (ta x) x)\n(def (ub n:num) (ta n))\n(def @inline (ta x) x + 1)").unwrap();
-    assert_eq!(s.show().matches("(def @inline (ta").count(), 2);
-    s.feed("(def (ub n:num) n)").unwrap();
-    assert_eq!(s.show().matches("(def @inline (ta").count(), 1, "ub no longer reads the earlier ta");
+    assert!(program.contains("(def @inline (tw x) x + x + 1)"), "the latest definition: {program}");
+    assert!(program.find("(def @inline (tw").unwrap() < program.find("(def (u").unwrap(), "in the place of the first: {program}");
+    assert_eq!(["(tw 2)", "(u 2)", "(th 1)"].map(|i| shown(&mut s, i)), ["5", "4", "4"], "a call read before keeps the earlier body");
 }
 
-fn shown_of(s: &mut Session, items: &str) -> String {
-    items.lines().map(|i| shown(s, i)).collect()
+/// The lines of a text, then the end.
+struct Replay<'a>(std::str::Lines<'a>);
+
+impl crate::shell::Lines for Replay<'_> {
+    fn read(&mut self, _: &str) -> crate::shell::Input {
+        self.0.next().map_or(crate::shell::Input::End, |l| crate::shell::Input::Line(l.to_string()))
+    }
 }
 
 #[test]
-fn the_program_shown_reads_back_to_a_session_that_goes_on_alike() {
+fn the_history_replayed_gives_the_same_session() {
     let fed = [
         "(def @inline (tw x) x + x)",
         "(tw 2)",
         "(def (u n:num) (tw n))",
         "(def @inline (tw x) x + x + 1)",
         "(u 2)",
-        "(def @junction (apply step x) (step x))",
-        "(def (inc n:num) n + 1)",
         "(def (w n:num) n | inc)",
-        "(def (spin n:num) n | (if (id < 2) id ((spin (id - 1)) + (spin (id - 2)))))",
-        "(def @junction (apply step x) (inc (step x)))",
         "k = (w 2)",
+        "(def (w n:num) n + 10)",
+        "(print \"k is\" k) | 7",
+        "inc",
+        "(def (ev n:num) n | (if (id == 0) 1 (od (id - 1))))\n(def (od n:num) n | (if (id == 0) 0 (ev (id - 1))))",
+        "(a = 3)\n| a + 1",
+        "(nosuch 1)",
+        "(def (w n:num) n + 20)",
         "(def @inline (tw x) x)",
-        "(def @convert (one x) (list.one x))",
-        "(def @inline (tw x) x + 7)",
-    ];
-    let later = ["(tw 1)", "(u 1)", "(w 1)", "(1 | inc)", "k", "(spin 6)", "(list.concat 1 (list.one 2))"];
-    let mut s = Session::new(vec![super::table::library()]).unwrap();
-    for f in fed {
-        s.feed(f).unwrap_or_else(|e| panic!("{f}: {e}"));
-    }
-    let shown = s.show();
-    assert_eq!(shown.matches("(def @inline (tw").count(), 2, "the body of tw an item read before uses, and the last: {shown}");
-    assert_eq!(shown.matches("(def @junction (apply").count(), 2, "{shown}");
-    let mut whole = Session::new(vec![super::table::library()]).unwrap();
-    whole.feed(&shown).unwrap_or_else(|e| panic!("{e}\n{shown}"));
-    let mut by_item = Session::new(vec![super::table::library()]).unwrap();
-    for item in crate::source::items_of(&shown).unwrap() {
-        by_item.feed(&item.1).unwrap_or_else(|e| panic!("{}: {e}", item.1));
-    }
-    let values = |s: &mut Session| later.iter().map(|i| shown_of(s, i)).collect::<Vec<_>>();
-    let want = values(&mut s);
-    assert_eq!(want, ["8", "2", "2", "3", "3", "8", "[1, 2]"]);
-    assert_eq!(values(&mut whole), want, "{shown}");
-    assert_eq!(values(&mut by_item), want, "{shown}");
-}
-
-#[test]
-fn a_global_whose_run_called_a_definition_replaced_since_shows_as_its_value() {
-    let fed = [
-        "(def @inline (ta x) x)",
-        "(def (f x:num) (ta x) + 1)",
-        "y = (f 1)",
-        "(def (g n:num) (f n))",
-        "(def @inline (ta x) x + 100)",
-        "(def (f x:num) x + 2)",
-        "z = (g 1)",
-        "t = (\"a\\\"\", (some (f 1)))",
-        "l = (list.one (f 1))",
-        "w = (y + 1)",
-        "(def (f x:num) x + 4)",
+        "k = k + 1",
     ];
     let mut s = Session::new(vec![super::table::library()]).unwrap();
-    for f in fed {
-        s.feed(f).unwrap_or_else(|e| panic!("{f}: {e}"));
-    }
-    let shown = s.show();
-    for line in ["y = 2\n", "z = 3\n", "t = (\"a\\\"\", (some 3))\n", "w = y + 1\n", "l = (one (f 1))\n"] {
-        assert!(shown.contains(line), "{line} in\n{shown}");
-    }
-    for (head, n) in [("(def (f", 1), ("(def @inline (ta", 1), ("(def (g", 1)] {
-        assert_eq!(shown.matches(head).count(), n, "{head} in\n{shown}");
-    }
-    let later = ["y", "z", "t", "w", "(f 1)", "(g 1)", "(ta 1)"];
-    let values = |s: &mut Session| later.iter().map(|i| shown_of(s, i)).collect::<Vec<_>>();
-    let want = values(&mut s);
-    assert_eq!(want, ["2", "3", "(a\", 3)", "3", "5", "5", "101"].map(String::from));
-    let mut whole = Session::new(vec![super::table::library()]).unwrap();
-    whole.feed(&shown).unwrap_or_else(|e| panic!("{e}\n{shown}"));
-    assert_eq!(values(&mut whole), want, "{shown}");
-    let mut by_item = Session::new(vec![super::table::library()]).unwrap();
-    for item in crate::source::items_of(&shown).unwrap() {
-        by_item.feed(&item.1).unwrap_or_else(|e| panic!("{}: {e}", item.1));
-    }
-    assert_eq!(values(&mut by_item), want, "{shown}");
-    assert_eq!(shown_of(&mut by_item, "l"), "[5]", "the expression of a value without a source form runs with the last definition");
+    s.feed("(def @junction (apply step x) (step x))\n(def (inc n:num) n + 1)").unwrap();
+    let gave: Vec<String> = fed.iter().map(|f| shown(&mut s, f)).collect();
+    assert_eq!(gave[12], "error: unknown name nosuch", "{gave:?}");
+    let history = s.history().to_string();
+    assert!(!history.contains("nosuch"), "a failed item leaves no trace: {history}");
+    assert!(history.contains(":{\n(def (ev") && history.contains(":{\n(a = 3)\n| a + 1\n:}\n"), "{history}");
+    let later = ["(tw 1)", "(u 1)", "(w 1)", "k", "a", "(ev 4)", "inc"];
+    let want: Vec<String> = later.iter().map(|i| shown(&mut s, i)).collect();
+    assert_eq!(want, ["1", "2", "21", "4", "3", "1", "2"]);
+    let mut again = Session::new(vec![super::table::library()]).unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    crate::shell::session_loop(&mut again, &mut Replay(history.lines()), &mut out, &mut err);
+    assert_eq!(String::from_utf8(err).unwrap(), "");
+    let values: Vec<String> = gave.iter().filter(|g| !g.is_empty() && !g.starts_with("error")).map(|g| format!("{g}\n")).collect();
+    assert_eq!(String::from_utf8(out).unwrap(), values.concat(), "the replay writes the values the items gave");
+    assert_eq!(later.iter().map(|i| shown(&mut again, i)).collect::<Vec<_>>(), want);
+    assert_eq!(again.history(), format!("{history}{}", later.map(|l| format!("{l}\n")).concat()));
 }

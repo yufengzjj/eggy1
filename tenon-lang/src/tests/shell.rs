@@ -61,6 +61,30 @@ fn the_end_of_input_or_q_ends_the_loop() {
     assert_eq!(given.inputs.len(), 1);
 }
 
+#[test]
+fn save_writes_the_items_read_and_replays_alike() {
+    let dir = std::env::temp_dir().join(format!("tenon-save-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (lib, saved) = (dir.join("lib.tn"), dir.join("saved.txt"));
+    std::fs::write(&lib, "(def (dbl n:num) n * 2)\n").unwrap();
+    let (lib, saved) = (lib.to_str().unwrap(), saved.to_str().unwrap());
+    let inputs = [&format!(":load {lib}"), "(dbl 3)", ":t dbl", "nosuch", ":show", "(def (q n:num)", "  n | dbl | dbl)", "q", ":{", "1", "| inc", ":}", &format!(":save {saved}")];
+    let (out, err, _) = drive(inputs.iter().map(|l| line(l)).collect());
+    assert_eq!(err, "error: unknown name nosuch\n");
+    let history = std::fs::read_to_string(saved).unwrap();
+    let block = ":{\n(def @junction (apply step x) (step x))\n(def (inc n:num) n + 1)\n:}\n";
+    assert_eq!(history, format!("{block}:load {lib}\n(dbl 3)\n(def (q n:num)\n  n | dbl | dbl)\nq\n:{{\n1\n| inc\n:}}\n"));
+    let mut s = Session::new(vec![super::table::library()]).unwrap();
+    let mut replay = Given { inputs: history.lines().map(line).collect::<Vec<_>>().into_iter(), prompts: Vec::new(), names: Vec::new() };
+    let (mut again, mut again_err) = (Vec::new(), Vec::new());
+    session_loop(&mut s, &mut replay, &mut again, &mut again_err);
+    assert_eq!(String::from_utf8(again_err).unwrap(), "");
+    let values: String = out.lines().filter(|l| ["6", "24", "2"].contains(l)).map(|l| format!("{l}\n")).collect();
+    assert_eq!(String::from_utf8(again).unwrap(), values);
+    assert_eq!(s.history(), history);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[cfg(feature = "repl")]
 mod editor {
     use crate::shell::Input;

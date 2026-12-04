@@ -179,7 +179,7 @@ fn failed_items_fed_again_and_again_leave_nothing() {
             }
         };
         fail_all(&mut s);
-        let held = |s: &Session| (s.globals.len(), s.lexes.len(), s.values.len(), s.texts.len(), s.prog.passes.program.len(), s.prog.passes.defs.len());
+        let held = |s: &Session| (s.globals.len(), s.lexes.len(), s.values.len(), s.history.len(), s.prog.passes.program.len(), s.prog.passes.defs.len());
         let (before, sizes) = (counts(), held(&s));
         for _ in 0..50 {
             fail_all(&mut s);
@@ -214,7 +214,6 @@ fn redefinitions_fed_again_and_again_keep_one_of_each() {
         }
         assert_eq!(changed(&before), [], "kind, live before, live after");
         assert_eq!(s.prog.passes.defs.len(), defs);
-        assert!(s.prog.passes.replaced.0.len() <= 2, "the replaced definitions kept are those still read");
         assert_eq!(s.feed("(ruse 1)").unwrap().shown.as_deref(), Some("199"));
     });
 }

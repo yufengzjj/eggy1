@@ -162,9 +162,8 @@ impl Compiled {
             Some(_) => defs.get_role(&name),
             None => defs.get_full(&name),
         };
-        let late = earlier.is_some_and(|n| n.run);
         // An @inline one of the library stays as the library's own sites read it.
-        let replaced = earlier.and_then(|n| n.def.as_ref()).and_then(|e| e.slot).filter(|i| *i >= self.default_defs || late);
+        let replaced = earlier.and_then(|n| n.def.as_ref()).and_then(|e| e.slot).filter(|i| *i >= self.default_defs || earlier.is_some_and(|n| n.run));
         let earlier = earlier.filter(|n| n.run).and_then(|n| n.def.clone());
         let pipe = std::mem::replace(&mut d.pipe, super::ast::given_value());
         let body = std::sync::Arc::new(pipe);
@@ -187,7 +186,6 @@ impl Compiled {
             }
         }
         match slot {
-            Some(i) if replaced.is_some() && !late => self.replace_bound(i, def.clone()),
             Some(i) => self.replace_def(i, def.clone()),
             None => self.push_def(def.clone()),
         }
@@ -520,34 +518,7 @@ impl Compiled {
     /// `def` as the next of `defs`, listed after the steps read so far.
     fn push_def(&mut self, def: std::sync::Arc<Def>) {
         self.defs.push(def);
-        let at = self.next_place();
-        self.def_at.push(at);
-    }
-
-    fn next_place(&mut self) -> (usize, usize) {
-        self.placed += 1;
-        (self.program.len(), self.placed)
-    }
-
-    /// `def` in the place `i` of `defs`, of a function that is not late bound: listed after the
-    /// steps read so far where it is the program's own, and the one before, where it is, kept
-    /// listed where it was while the items listed need it.
-    fn replace_bound(&mut self, i: usize, def: std::sync::Arc<Def>) {
-        let own = |c: &Compiled| i >= c.default_defs && !c.imported(i);
-        let old = own(self).then(|| self.defs[i].clone());
-        self.replace_def(i, def);
-        let new = own(self);
-        if old.is_none() && !new {
-            return;
-        }
-        let at = self.next_place();
-        if let Some(def) = old {
-            self.replaced.0.push(super::program::Old { at: self.def_at[i], def });
-        }
-        if new {
-            self.def_at[i] = at;
-        }
-        self.prune_replaced();
+        self.def_at.push(self.program.len());
     }
 
     /// `def` in the place `i` of `defs`; one of the library or prelude the program starts
@@ -660,7 +631,7 @@ static PRELUDE: std::sync::LazyLock<(Compiled, Defs)> = std::sync::LazyLock::new
     let mut p = Compiled::default();
     (p.defaults, p.shown_from) = (passes.program.len(), passes.program.len());
     (p.default_globals, p.default_defs) = (globals.vars.len(), passes.defs.len());
-    (p.program, p.globals, p.defs, p.def_at, p.placed, p.seqs) = (passes.program, globals, passes.defs, passes.def_at, passes.placed, passes.seqs);
+    (p.program, p.globals, p.defs, p.def_at, p.seqs) = (passes.program, globals, passes.defs, passes.def_at, passes.seqs);
     (p, defs)
 });
 
