@@ -276,7 +276,7 @@ inc + 1          # inc gives num->num here, where + needs a num (the program sta
 
 步骤位置上单独写的函数没法求值时（顶层开头没有上一步的输出，或者它还少别的参数）是它的函数值（第 8 节）：顶层开头单独写 `inc`、`show`、`dup` 是函数值，`"a" | times` 是 `times` 的函数值（缺三个参数，要 `(num, num->num, num)`，文本接不上）。参数都写了、只差最后一个参数的调用也一样：顶层开头的 `(add 1)`、`(times 2 inc)` 是 `num->num` 的函数值。函数值不能存进没写类型的变量：`t = inc` 在顶层开头报 `inc gives num->num, a function value: a variable holds one where its type is written, as in t:num->num = ...`。没有结果的函数也一样：只有一行 `print` 的程序以它的函数值结束，是检查错误（第 6 节、第 8 节）。
 
-**`print` 的参数**（`x:a...`，每个实参各是自己的类型）接有 `show` 的值，不接函数值（《[函数定义](functions.md#function-values)》 第 8 节、《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。单独写的函数由规则 2 定：有上一步的输出时求值，写出结果（`id` 写出上一步的输出）；求不了值时是函数值，函数类型没有 `show`，检查报错（`print writes inc: num->num has no show: function values have no impls`）。括号里的写法按它给出的东西读：调用（也包括写了最后一个参数的调用）、括号里的管线给出它们的值，表达式给出数；给出函数值，或者给出的值含函数值（元组的位置、列表的元素、`X?`、和类型的值）时，同样报错（`print writes (inc, 1): num->num has no show: function values have no impls`）。函数变量是函数值，也报错。每个值照检查为它的类型定下的 `show` 的实现写出。
+**`print` 的参数**（`x:a...`，每个实参各是自己的类型）接有 `show` 的值，不接函数值（《[函数定义](functions.md#function-values)》 第 8 节、《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。单独写的函数由规则 2 定：有上一步的输出时求值，写出结果（`id` 写出上一步的输出）；求不了值时是函数值，函数类型没有 `show`，检查报错（`print writes inc: num->num has no show: function values have no impls`）。括号里的写法按它给出的东西读：调用（也包括写了最后一个参数的调用）、括号里的管线给出它们的值，表达式给出数；给出函数值，或者给出的值含函数值（元组的位置、列表的元素、`X?`、和类型的值）时，同样报错（`print writes (inc, 1): num->num has no show: function values have no impls`）。函数变量是函数值，也报错。实参按写出的顺序全部求值之后，每个值才照检查为它的类型定下的 `show` 的实现写出。
 
 ```
 t = (list.concat (list.one 1) (list.one 2))
@@ -288,7 +288,7 @@ t = (list.concat (list.one 1) (list.one 2))
 <a id="operator-reading"></a>
 ## 5. 运算符表达式和函数类型的参数读什么
 
-运算符表达式是写成中缀的调用（《[表达式](expressions.md#operators)》 第 1 节），和别的一步一样在执行到它的那一刻求值，操作数是值参数，里面没写最后一个参数的调用读这一步的值（第 3.4 节）。值参数（`add` 的 `k`、`times` 的 `n`，任何类型的值参数）在调用处求一次值（《[函数定义](functions.md#value-params)》 第 2.1 节）：`5 | (add (id * 2))` 的 `k` 是上一步输出的两倍，给出 15。
+运算符表达式是写成中缀的调用（《[表达式](expressions.md#operators)》 第 1 节），和别的一步一样在执行到它的那一刻求值，操作数是值参数，里面没写最后一个参数的调用读这一步的值（第 3.4 节）。值参数（`add` 的 `k`、`times` 的 `n`，任何类型的值参数）在调用处、进入调用之前求一次值（递归的层数从进入调用算起，《[函数定义](functions.md#redefinition-recursion)》 第 6 节）（《[函数定义](functions.md#value-params)》 第 2.1 节）：`5 | (add (id * 2))` 的 `k` 是上一步输出的两倍，给出 15。
 
 写在函数类型参数里的一步（运算符表达式、调用、括号里的管线）是一个函数值（第 0 节），不管它给出什么类型，里面没写最后一个参数的调用读的是接它的函数给它的值：
 

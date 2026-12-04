@@ -10,7 +10,7 @@
 
 | 用途 | 名字 |
 |---|---|
-| 登记 | `Library`、`Named`（`native!` 给出）、`install`、`check`、`installed`、`Registry`、`Start`、`Global` |
+| 登记 | `Library`（`Library::declared` 见第 2.3 节）、`Named`（`native!` 给出）、`install`、`check`、`installed`、`Registry`、`Start`、`Global` |
 | 原生代码 | `NativeFn`、`Typed`、`Call`、`Fun`、`NativeCall`、`Builtin`、`Last`、`Value`、`Error` |
 | 值和 Rust 类型 | `Foreign`、`Obj`、`Carrier`、`Rep`、`RepRef`、`Arg`、`Ret` |
 | 运行 | `Program`、`Compiled`、`run`、`execute`、`execute_then`、`Options`、`Outcome`、`Ran`；交互式会话 `Session`、`Reply` |
@@ -63,6 +63,10 @@ pub fn library() -> Library {
 - `around(f)`：本库的每个 `extern` 的代码做好后再经 `f(sig, code)` 包一层，一个库至多一个（再写替换前一个）。玩具宿主用它给表 `TIMED` 里的内置函数加时限：过了 `toy.time_limit` 就把最后一个参数的值作成结果类型的值给出（原样、它的 `some` 或只有它的列表），不再运行代码；包装做出的 `NativeFn` 没有 `Typed`。
 - `on_start(f)`：每次程序开始运行（`execute`，第 6 节）、第一步之前调用 `f(&Start)`；一个库至多一个。玩具宿主在这里找到 `toy.time_limit`（第 8 节）。
 
+### 2.3 只有声明的库
+
+`Library::declared(name)` 是一个只登记源和 `opens` 的库，没有代码、没有外部类型的 Rust 类型：装了它的进程能读入、检查、降低（feature `ir`，`tenon_lang::ir`）程序，不能运行。用处是构建时的工具（`build.rs`）在没有宿主代码的进程里读宿主的源。它的每个 `extern`（`impl` 的方法也是）的代码是"只有声明"（运行到时报 `NAME is declared without code, which a program read to be lowered does not run`）；给它登记代码或 Rust 类型是错误（`library mba is declared without code, and the code of mba.f is registered`、`... and a Rust type is registered for term`）。下一节表里依赖代码的检查对它不做：每个 `extern` 都有代码、每个 `foreign` 项都有 Rust 类型、代码合声明（运算符的代码、`@tail` 和 `NativeFn::tail`、`Typed` 的参数和结果的形状）；`around` 对它没有作用。读入时依赖代码的还有一处：`@pure`、没有参数、给出字面量类型的 `extern` 的值在运行前算好（`inf`），只有声明的库的这种调用留在程序里。
+
 宏：
 
 - `rust_path!(p)`：写在哪个模块里，就给出那个模块的路径接上 `p`（`concat!(module_path!(), "::", stringify!(p))`）。在测试 `lang_files` 的模块 `toy` 里写 `rust_path!(Sym)` 得 `lang_files::toy::Sym`。从别处引入的名字得到的是登记处的路径（在 `toy` 里写 `native!(other::f)` 得 `lang_files::toy::other::f`，不是 `f` 定义处的路径），后端要用前得改成完整路径。
@@ -93,7 +97,7 @@ l.func("toy.drop_first", native!(drop_first));   // (extern (drop_first s:sym) s
 
 带函数参数的（`best`、`union`、`memo`、`scope`）写成 `new`、`owned`，用 `Call` 和 `Fun` 调用函数参数；只要读调用的状态的写成 `of_call`；把收到的值原样传下的（`id`、`skip`）用 `owned` 拿走值而不复制。
 
-**`Typed`**：`NativeFn::of` 做的代码还留着包装前的 Rust 函数，`NativeFn::typed()`、`Builtin::typed()` 给出：`f`（函数本身，`Arc<dyn Any + Send + Sync>`）、`path`（`native!` 写的路径）、`sig`（它作为 `fn` 类型的 `std::any::type_name`）、`params`（参数的形状，最后一个参数在最后）、`result`（结果的形状）。它给 `install` 核对载体和 Rust 类型（第 5 节），也留给以后的后端直接调用，不经 `Value`。`new`、`owned`、`of_call` 和 `around` 包过的代码没有 `Typed`，不核对。
+**`Typed`**：`NativeFn::of` 做的代码还留着包装前的 Rust 函数，`NativeFn::typed()`、`Builtin::typed()` 给出：`f`（函数本身，`Arc<dyn Any + Send + Sync>`）、`path`（`native!` 写的路径）、`sig`（它作为 `fn` 类型的 `std::any::type_name`）、`params`（参数的形状，最后一个参数在最后）、`borrowed`（按位：参数 `i` 借用（`&T`、`&[T]`、`&str`，及其 `Option`、元组）时第 `i` 位是 1，取得时是 0）、`result`（结果的形状）。它给 `install` 核对载体和 Rust 类型（第 5 节），也留给以后的后端直接调用，不经 `Value`。`new`、`owned`、`of_call` 和 `around` 包过的代码没有 `Typed`，不核对。
 
 公开的接口做不出的两种代码只在 crate 里面写（`Library` 的 `pub(crate)` 方法 `imp`）：读 `where` 约束的字典的（`Call::dicts`，`table` 的 `put`、`get`），和不是结构化的 `eq`、`show` 方法（`Impl::Unstructural`，std 的 `(show num)`，《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。经 `native`、`define`、`func` 登记的方法都是结构化的：玩具宿主的 `sym.(show sym).show` 就是 `Foreign::show`。
 
