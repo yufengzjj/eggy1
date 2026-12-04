@@ -276,8 +276,7 @@ pub struct Joint {
 #[derive(Clone)]
 pub struct Cell(Held);
 
-/// A `CellData` counted like an `Arc`, in a slot of the process's `slots`, which takes the slot
-/// back with the last copy.
+/// A `CellData` counted like an `Arc`, in a slot `slots` gives and takes back with the last copy.
 struct Held(std::ptr::NonNull<CellSlot>);
 
 struct CellSlot {
@@ -335,29 +334,21 @@ impl Drop for Held {
     }
 }
 
-/// The slots of cells: each thread takes from and gives to its own list, which trades with the
-/// process's in batches, so the slots made never outnumber the cells live at once by more than
-/// the lists hold.
+/// The slots of freed cells each thread keeps for the next it makes, up to `KEPT`; the others
+/// are freed. A slot is allocated alone, where the cell is first made, since slots allocated
+/// together moved the heap's other blocks enough to slow down the passes run later.
 mod slots {
     use super::CellSlot;
     use std::cell::RefCell;
     use std::ptr::NonNull;
-    use std::sync::Mutex;
 
-    const BATCH: usize = 256;
+    const KEPT: usize = 1024;
 
     struct Free(Vec<NonNull<CellSlot>>);
 
-    // SAFETY: a free slot is owned by the list that holds it.
-    unsafe impl Send for Free {}
-
-    static SPARE: Mutex<Free> = Mutex::new(Free(Vec::new()));
-
     impl Drop for Free {
         fn drop(&mut self) {
-            if !self.0.is_empty() {
-                spare().0.append(&mut self.0);
-            }
+            self.0.drain(..).for_each(free);
         }
     }
 
@@ -365,52 +356,30 @@ mod slots {
         static OWN: RefCell<Free> = const { RefCell::new(Free(Vec::new())) };
     }
 
-    fn spare() -> std::sync::MutexGuard<'static, Free> {
-        SPARE.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn refill(own: &mut Vec<NonNull<CellSlot>>) {
-        let mut s = spare();
-        let n = s.0.len().min(BATCH);
-        let at = s.0.len() - n;
-        own.extend(s.0.drain(at..));
-        drop(s);
-        if own.is_empty() {
-            let empty = |_| CellSlot { count: std::sync::atomic::AtomicUsize::new(0), data: std::mem::MaybeUninit::uninit() };
-            let made: &'static mut [CellSlot] = Box::leak((0..BATCH).map(empty).collect());
-            own.extend(made.iter_mut().map(NonNull::from));
-        }
+    fn free(p: NonNull<CellSlot>) {
+        // SAFETY: a slot no cell uses, made by `take` as a `Box`.
+        drop(unsafe { Box::from_raw(p.as_ptr()) });
     }
 
     pub(super) fn take() -> NonNull<CellSlot> {
-        let own = |f: &RefCell<Free>| {
-            let mut f = f.borrow_mut();
-            if f.0.is_empty() {
-                refill(&mut f.0);
-            }
-            f.0.pop().expect("a free slot")
-        };
-        OWN.try_with(own).unwrap_or_else(|_| {
-            let mut one = Vec::new();
-            refill(&mut one);
-            let p = one.pop().expect("a free slot");
-            spare().0.append(&mut one);
-            p
+        let kept = OWN.try_with(|f| f.borrow_mut().0.pop()).ok().flatten();
+        kept.unwrap_or_else(|| {
+            let empty = CellSlot { count: std::sync::atomic::AtomicUsize::new(0), data: std::mem::MaybeUninit::uninit() };
+            NonNull::from(Box::leak(Box::new(empty)))
         })
     }
 
     pub(super) fn give(p: NonNull<CellSlot>) {
         let kept = OWN.try_with(|f| {
             let mut f = f.borrow_mut();
-            f.0.push(p);
-            if f.0.len() >= 4 * BATCH {
-                let at = f.0.len() - 2 * BATCH;
-                let back: Vec<_> = f.0.drain(at..).collect();
-                spare().0.extend(back);
+            let room = f.0.len() < KEPT;
+            if room {
+                f.0.push(p);
             }
+            room
         });
-        if kept.is_err() {
-            spare().0.push(p);
+        if kept != Ok(true) {
+            free(p);
         }
     }
 }
@@ -1320,7 +1289,7 @@ pub fn show(p: &Pipe) -> String {
             format!("({}) = {}", names.join(", "), show_tuple_taken(q))
         }
         Pipe::App(Fun::Def(c), args) => {
-            let all: Vec<String> = args.iter().zip(c.params().iter()).map(|(a, p)| show_call_arg(a, p)).chain(args.get(c.def.params.len()).map(stage)).collect();
+            let all: Vec<String> = args.iter().zip(c.params().iter()).map(|(a, p)| show_call_arg(a, p)).chain(args.get(c.def.params.len()).map(arg_stage)).collect();
             if all.is_empty() { c.def.shown() } else { form(&c.def.shown(), &all) }
         }
         Pipe::Var(Slot::Param(_, n, _) | Slot::Local(n, _)) | Pipe::Name(n) => written(n).into(),
