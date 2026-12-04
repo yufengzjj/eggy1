@@ -1,13 +1,20 @@
 //! Checked terms made into code: a step's code takes the value it is given and gives its value,
 //! an expression's reads a value and gives one, a word expression's gives a word. The object
-//! that holds a term holds its code (`CodeSlot`), compiled where it first runs; the nodes not
-//! compiled yet run by the evaluator.
+//! that holds a term holds its code (`CodeSlot`, `ArgCode`), compiled where it first runs; the
+//! nodes not compiled yet run by the evaluator. An error a nested run recorded (`eval::fail`)
+//! is looked for after each call of a built-in and where a native call runs code again.
 
 use super::ast::{Args, Fast, Fun, Holds, Lit, Pipe, Slot};
+use super::builtins::{BuiltinRef, Impl, NativeFn};
+use super::call::Call;
 use super::error::Error;
-use super::eval::{Env, Value, failed, flows_not, no_word, scoped};
+use super::eval::{Env, Last, Value, failed, fed, flows_not, no_word, scoped};
 use super::live::{Counted, Kind};
 use super::std::Operator;
+use super::sums::{Cases, Form};
+use super::traits::{Dict, WhereDicts};
+use super::types::Ty;
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 /// The code of a step: what it gives on the value it is given, in the run `Env`.
@@ -16,6 +23,14 @@ pub(crate) type Code = Arc<dyn Fn(&Env, Value) -> Result<Value, Error> + Send + 
 pub(crate) type Expr = Arc<dyn Fn(&Env, &Value) -> Result<Value, Error> + Send + Sync>;
 /// The code of an expression of a type carried as a word.
 pub(crate) type Word = Arc<dyn Fn(&Env, &Value) -> Result<u64, Error> + Send + Sync>;
+
+/// The code of an argument of a call: as a step, as the value of its parameter, as a condition.
+#[derive(Default)]
+pub(crate) struct ArgCode {
+    pub(crate) step: CodeSlot,
+    pub(crate) value: OnceLock<Expr>,
+    pub(crate) cond: OnceLock<Word>,
+}
 
 /// The code of the step `p`.
 pub(crate) fn step(p: &Pipe) -> Code {
@@ -38,19 +53,23 @@ pub(crate) fn inline_body(p: Arc<Pipe>) -> Code {
     })
 }
 
-/// Code that gives an error first where a nested run recorded one (`eval::fail`), as every step
-/// does.
 macro_rules! code {
     (|$env:ident, $v:ident| $body:expr) => {{
         let count = Counted::new(Kind::Code);
         Arc::new(move |$env: &Env, $v: Value| {
             let _ = &count;
-            if let Some(e) = failed() {
-                return Err(e);
-            }
             $body
         }) as Code
     }};
+}
+
+/// `r`, or the error a nested run recorded, which comes first.
+#[inline]
+fn after(r: Result<Value, Error>) -> Result<Value, Error> {
+    match failed() {
+        Some(e) => Err(e),
+        None => r,
+    }
 }
 
 fn node(p: &Pipe) -> Code {
@@ -69,6 +88,16 @@ fn node(p: &Pipe) -> Code {
         Pipe::App(Fun::Builtin(b), args) if let Some(f) = super::eval::fast(b, args) => {
             let w = fast_word(f, args);
             code!(|env, v| Ok(Value::Word(w(env, &v)?)))
+        }
+        Pipe::App(Fun::Builtin(b), args) => {
+            let c = Built::new(b, args);
+            match b.sig.gives_nothing() {
+                true => code!(|env, v| {
+                    c.fed(env, Last::Ref(&v))?;
+                    Ok(v)
+                }),
+                false => code!(|env, v| c.fed(env, Last::Own(v))),
+            }
         }
         Pipe::Seq(ps) => {
             let codes: Vec<Code> = ps.iter().map(node).collect();
@@ -109,6 +138,13 @@ fn expr(e: &Pipe) -> Expr {
         Pipe::App(Fun::Builtin(b), args) if let Some(f) = super::eval::fast(b, args) => {
             let w = fast_word(f, args);
             Arc::new(move |env, set| Ok(Value::Word(w(env, set)?)))
+        }
+        Pipe::App(Fun::Builtin(b), args) if !b.sig.gives_nothing() => {
+            let c = Built::new(b, args);
+            Arc::new(move |env, set| {
+                let _ = &count;
+                c.fed(env, Last::Ref(set))
+            })
         }
         Pipe::Seq(ps) => {
             let codes: Vec<Code> = ps.iter().map(node).collect();
@@ -154,6 +190,217 @@ fn word(e: &Pipe) -> Word {
                     v => Err(no_word(&e, &v)),
                 }
             })
+        }
+    }
+}
+
+/// The code of the argument `q` as the value of a parameter of type `t`, as `Env::arg_value`
+/// evaluates it.
+pub(crate) fn value_arg(q: &Pipe, t: &Ty) -> Expr {
+    let count = Counted::new(Kind::Code);
+    #[cfg(feature = "testing")]
+    if old() {
+        let (q, t) = (q.clone(), t.clone());
+        return Arc::new(move |env, set| {
+            let _ = &count;
+            match &q {
+                Pipe::Var(Slot::Global(g)) => Ok(super::vars::value(*g)),
+                q => env.arg_value(q, &t, set),
+            }
+        });
+    }
+    match (t, q) {
+        (_, Pipe::Var(Slot::Global(_))) => expr(q),
+        (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_), Pipe::Var(Slot::Given(k))) => {
+            let k = *k;
+            Arc::new(move |env, _| {
+                let _ = &count;
+                Ok(env.given(k))
+            })
+        }
+        (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_), q) => expr(q),
+        (Ty::Tuple(_), q) => {
+            let q = q.clone();
+            Arc::new(move |env, set| {
+                let _ = &count;
+                env.tuple_value(&q, set)
+            })
+        }
+        (_, q) => {
+            let q = q.clone();
+            Arc::new(move |env, _| {
+                let _ = &count;
+                Ok(Value::Fn(env.closure_of(&q)?))
+            })
+        }
+    }
+}
+
+/// The code of the argument `q` as a condition, as `Env::word` evaluates it.
+pub(crate) fn cond(q: &Pipe) -> Word {
+    #[cfg(feature = "testing")]
+    if old() {
+        let (count, q) = (Counted::new(Kind::Code), q.clone());
+        return Arc::new(move |env, set| {
+            let _ = &count;
+            env.word(&q, set)
+        });
+    }
+    word(q)
+}
+
+/// A call of a built-in as code: fed the value of its last parameter as the check decided
+/// (`eval::builtin_step`, `Env::value_of`), its last parameter where written evaluated on that
+/// value first.
+struct Built {
+    b: BuiltinRef,
+    args: Args,
+    run: Run,
+    /// Fed as it is, without a junction or a `@convert`.
+    plain: bool,
+    /// The arguments it evaluates, up to the last (`Builtin::values_end`).
+    values: usize,
+    keeps: bool,
+    last: Option<Expr>,
+    in_place: Option<Word>,
+}
+
+/// How a built-in runs on the values of its value arguments and of its last parameter
+/// (`eval::call_on`).
+enum Run {
+    Native(NativeFn),
+    /// A native function with constraints, and the dictionaries its call passes where the check
+    /// made them once.
+    Where(NativeFn, Option<Arc<[Dict]>>),
+    /// A method by its place in its trait, whether its call writes every operand, and the
+    /// dictionaries.
+    Method(usize, bool, Option<Arc<[Dict]>>),
+    /// A `case`, and the code of the value it takes apart where written.
+    Case(Arc<Cases>, Option<Expr>),
+    Operator(&'static str),
+    Missing(&'static str),
+}
+
+impl Built {
+    fn new(b: &BuiltinRef, args: &Args) -> Built {
+        let built = || args.cell.dicts().and_then(|d| d.built.clone());
+        let run = match &b.imp {
+            Impl::Native(f) | Impl::Unstructural(f) if b.constrained => Run::Where(f.clone(), built()),
+            Impl::Native(f) | Impl::Unstructural(f) => Run::Native(f.clone()),
+            Impl::Method(m) => Run::Method(*m, b.sig.last.is_none(), built()),
+            Impl::Case(c) => {
+                let n = c.branches.len();
+                Run::Case(c.clone(), (c.nothing && args.len() > n).then(|| expr(&args[n])))
+            }
+            Impl::Operator(_) => Run::Operator(b.name),
+            Impl::Missing => Run::Missing(b.name),
+        };
+        let written = super::flow::written_last_at(b, args).filter(|_| !b.sig.gives_nothing());
+        let last = written.map(|k| expr(&args[k]));
+        let in_place = match written {
+            None => super::eval::in_place(b, args).map(|f| fast_word(f, args)),
+            Some(_) => None,
+        };
+        let values = b.values_end(written.unwrap_or(args.len()));
+        Built {
+            b: b.clone(),
+            args: args.clone(),
+            run,
+            plain: args.cell.joint().is_none_or(|j| j.plain),
+            values,
+            keeps: values > 0 && super::eval::may_keep(b, args, values),
+            last,
+            in_place,
+        }
+    }
+
+    /// What the call gives fed `x`.
+    #[inline]
+    fn fed(&self, env: &Env, x: Last) -> Result<Value, Error> {
+        let Some(last) = &self.last else {
+            return after(self.feed(env, x, |y| self.call(env, y)));
+        };
+        let x = x.get();
+        let l = Last::Own(last(env, x)?);
+        if self.values == 0 {
+            return after(self.feed(env, l, |y| self.on(env, &[], y)));
+        }
+        let r = self.with_values(env, Some(x), l, |vs, l| self.feed(env, l, |y| self.on(env, vs, y)));
+        after(r.and_then(|r| r))
+    }
+
+    /// `f` on `x`, through the junction and the `@convert` the call's cell holds where it is not
+    /// `plain`.
+    #[inline]
+    fn feed(&self, env: &Env, x: Last, f: impl FnMut(Last) -> Result<Value, Error>) -> Result<Value, Error> {
+        match self.plain {
+            true => {
+                let mut f = f;
+                f(x)
+            }
+            false => fed(env, &self.args.cell, x, f),
+        }
+    }
+
+    /// The call on the value `x` of its last parameter (`eval::call`).
+    #[inline]
+    fn call(&self, env: &Env, x: Last) -> Result<Value, Error> {
+        if let Some(w) = &self.in_place {
+            return Ok(Value::Word(w(env, x.get())?));
+        }
+        match self.values {
+            0 => self.on(env, &[], x),
+            _ => self.with_values(env, None, x, |vs, x| self.on(env, vs, x))?,
+        }
+    }
+
+    #[inline]
+    fn with_values<'i, R>(&self, env: &Env, x: Option<&Value>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
+        super::eval::values_at(env, &self.b, &self.args, self.values, self.keeps, x, last, f)
+    }
+
+    /// The built-in run on the values `vs` and `x`.
+    fn on(&self, env: &Env, vs: &[Value], x: Last) -> Result<Value, Error> {
+        let args = &self.args;
+        let dicts = |built: &Option<Arc<[Dict]>>| match built {
+            Some(ds) => ds.clone(),
+            None => env.call_dicts(args).expect("the dictionaries of a call the check wrote"),
+        };
+        match &self.run {
+            Run::Native(f) => f.call(&Call::new(args, vs, env), x),
+            Run::Where(f, built) => {
+                let c = Call::new(args, vs, env);
+                env.with_state(Rc::new(WhereDicts(dicts(built))), || f.call(&c, x))
+            }
+            Run::Method(m, operands, built) => {
+                let d: &Dict = &dicts(built)[0];
+                // A call of an operator writes every operand; a dictionary takes the last as its
+                // last parameter.
+                match (operands, vs.split_last()) {
+                    (true, Some((y, xs))) => d.run(*m, args, xs, Last::Ref(y), env),
+                    _ => d.run(*m, args, vs, x, env),
+                }
+            }
+            Run::Case(c, taken) => {
+                let n = c.branches.len();
+                let x = match taken {
+                    Some(e) => env.conv(args.cell.wrap(n), e(env, x.get())?)?,
+                    None => x.value(),
+                };
+                let Value::Sum(t, carried) = &x else {
+                    return Err(Error::new("internal error: case takes apart a value of no sum"));
+                };
+                let bs = &c.branches;
+                let i = bs.iter().position(|b| b.tag == Some(*t)).or_else(|| bs.iter().position(|b| b.tag.is_none())).expect("a branch for each tag");
+                let run = args.code(i);
+                match bs[i].form {
+                    Form::Carried => run(env, carried.as_deref().cloned().expect("a tag that carries a value")),
+                    Form::Bare => run(env, Value::Nothing),
+                    Form::Whole => run(env, x.clone()),
+                }
+            }
+            Run::Operator(name) => unreachable!("{name} is evaluated in place (Env::operate)"),
+            Run::Missing(name) => unreachable!("{name} is not implemented"),
         }
     }
 }

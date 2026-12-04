@@ -169,12 +169,18 @@ impl<'a> Fun<'a> {
 
     /// What it gives for `x`, as a run of its own, one call deeper.
     pub fn call(&self, x: Value) -> Result<Value, Error> {
+        if let Some(e) = super::eval::failed() {
+            return Err(e);
+        }
         let env = Env::new(self.passes);
         scoped(|| deeper(|| self.name(), || self.body_on(x, &env)))
     }
 
     /// `call` with `state` the innermost state of its type in that run.
     pub fn call_with<T: Any>(&self, x: Value, state: Rc<T>) -> Result<Value, Error> {
+        if let Some(e) = super::eval::failed() {
+            return Err(e);
+        }
         let env = Env::new(self.passes);
         env.with_state(state, || scoped(|| deeper(|| self.name(), || self.body_on(x, &env))))
     }

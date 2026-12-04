@@ -66,13 +66,20 @@ impl<'c> Call<'c> {
     /// The function argument `i` applied to `v`, its result made the value its parameter takes.
     #[inline]
     pub fn run(&self, i: usize, v: Value) -> Result<Value, Error> {
+        if let Some(e) = super::eval::failed() {
+            return Err(e);
+        }
         run_arg(self.args, i, v, self.env)
     }
 
-    /// Whether the condition argument `i` is not 0 for `v`.
+    /// Whether the condition argument `i` is not 0 for `v`; false where it fails, which the
+    /// run then gives.
     #[inline]
     pub fn holds(&self, i: usize, v: &Value) -> bool {
-        self.env.holds(&self.args[i], v)
+        self.args.cond_code(i)(self.env, v).unwrap_or_else(|e| {
+            super::eval::fail(&e);
+            0
+        }) != 0
     }
 
     /// The innermost state of type `T` (`Env::with_state`).

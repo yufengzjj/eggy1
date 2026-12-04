@@ -785,26 +785,43 @@ impl fmt::Debug for TyCell {
 /// The arguments of an application, and the cell of how it is fed.
 #[derive(Clone)]
 pub struct Args {
-    list: std::sync::Arc<List>,
+    list: std::sync::Arc<Site>,
     pub cell: Cell,
 }
 
-/// The arguments and the code of each, made where it first runs as a step.
-struct List {
+/// The arguments of a call and the code of each, made where it first runs.
+struct Site {
     pipes: Vec<Pipe>,
-    codes: std::sync::OnceLock<Box<[super::compile::CodeSlot]>>,
+    codes: std::sync::OnceLock<Box<[super::compile::ArgCode]>>,
 }
 
 impl Args {
     /// `list` with the cell `cell`, as a copy of an application keeps it.
     pub fn with_cell(list: Vec<Pipe>, cell: Cell) -> Args {
-        Args { list: std::sync::Arc::new(List { pipes: list, codes: Default::default() }), cell }
+        Args { list: std::sync::Arc::new(Site { pipes: list, codes: Default::default() }), cell }
+    }
+
+    #[inline]
+    fn arg_code(&self, i: usize) -> &super::compile::ArgCode {
+        &self.list.codes.get_or_init(|| self.list.pipes.iter().map(|_| Default::default()).collect())[i]
     }
 
     /// The code of argument `i` as a step.
+    #[inline]
     pub(crate) fn code(&self, i: usize) -> &super::compile::Code {
-        let codes = self.list.codes.get_or_init(|| self.list.pipes.iter().map(|_| Default::default()).collect());
-        codes[i].get(|| super::compile::step(&self.list.pipes[i]))
+        self.arg_code(i).step.get(|| super::compile::step(&self.list.pipes[i]))
+    }
+
+    /// The code of argument `i` as the value of a parameter of type `t`.
+    #[inline]
+    pub(crate) fn value_code(&self, i: usize, t: &Ty) -> &super::compile::Expr {
+        self.arg_code(i).value.get_or_init(|| super::compile::value_arg(&self.list.pipes[i], t))
+    }
+
+    /// The code of argument `i` as a condition.
+    #[inline]
+    pub(crate) fn cond_code(&self, i: usize) -> &super::compile::Word {
+        self.arg_code(i).cond.get_or_init(|| super::compile::cond(&self.list.pipes[i]))
     }
 }
 

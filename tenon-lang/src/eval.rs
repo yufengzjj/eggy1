@@ -508,7 +508,7 @@ impl<'a> Env<'a> {
     }
 
     /// The argument `k` the function value whose call runs was given.
-    fn given(&self, k: usize) -> Value {
+    pub(crate) fn given(&self, k: usize) -> Value {
         self.lex.borrow().given.get(k).cloned().flatten().expect("an argument given")
     }
 
@@ -672,7 +672,7 @@ impl<'a> Env<'a> {
     }
 
     /// The argument `q` for a parameter of type `t`, on `set`.
-    fn arg_value(&self, q: &Pipe, t: &Ty, set: &Value) -> Result<Value, Error> {
+    pub(crate) fn arg_value(&self, q: &Pipe, t: &Ty, set: &Value) -> Result<Value, Error> {
         Ok(match (t, q) {
             (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_), Pipe::Var(Slot::Given(k))) => self.given(*k),
             (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_), _) => self.list_of(q, set),
@@ -843,6 +843,8 @@ impl<'a> Env<'a> {
             }
             let c = c.latest(args, &self.passes.defs);
             let run = self.call_env(&c, args, &x);
+            // `bind_args` records the error of an argument; the body's code does not look for it.
+            failed().map_or(Ok(()), Err)?;
             let r = scoped(|| c.def.body_code()(&run, x))?;
             self.conv(out.as_deref(), r)
         })
@@ -1420,7 +1422,7 @@ pub(crate) fn fast(b: &Builtin, args: &Args) -> Option<Fast> {
 /// How the call `args` of `b` on the value a junction handed it runs in place on words, where
 /// it does.
 #[inline]
-fn in_place(b: &Builtin, args: &Args) -> Option<Fast> {
+pub(crate) fn in_place(b: &Builtin, args: &Args) -> Option<Fast> {
     match &b.imp {
         Impl::Operator(o) => Some(Fast::Op(*o)),
         Impl::Method(m) => match args.cell.fast() {
@@ -1492,10 +1494,24 @@ fn call_on(b: &Builtin, args: &Args, vals: &[Value], last: Last, env: &Env) -> R
 pub(crate) fn with_values<'i, R>(env: &Env, b: &Builtin, args: &Args, n: usize, x: Option<&Value>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
     match b.values_end(n) {
         0 => Ok(f(&[], last)),
-        m => match Kept::of(env, b, args, m) {
-            Some(k) => k.with(env, b, args, m, x, last, f),
-            None => values_of(env, b, args, m, x, None, last, f),
-        },
+        m => values_at(env, b, args, m, may_keep(b, args, m), x, last, f),
+    }
+}
+
+/// Whether a call of `b` with `args` whose first `m` arguments it evaluates may keep some of
+/// their values (`Kept`): not where every one is quick to evaluate.
+pub(crate) fn may_keep(b: &Builtin, args: &Args, m: usize) -> bool {
+    let quick = |a: &Pipe| matches!(a, Pipe::Lit(_) | Pipe::Var(_));
+    !args.iter().take(m).enumerate().all(|(i, a)| !b.is_value(i) || quick(a))
+}
+
+/// `with_values` for the first `m > 0` arguments, keeping their values where `keeps`.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn values_at<'i, R>(env: &Env, b: &Builtin, args: &Args, m: usize, keeps: bool, x: Option<&Value>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
+    match keeps.then(|| Kept::of(env, b, args, m)).flatten() {
+        Some(k) => k.with(env, b, args, m, x, last, f),
+        None => values_of(env, b, args, m, x, None, last, f),
     }
 }
 
@@ -1549,7 +1565,7 @@ fn fill(env: &Env, b: &Builtin, args: &Args, x: Option<&Value>, kept: Option<&Ke
         Some(x) => std::borrow::Cow::Borrowed(x),
         None => read_by_args(&args.cell, last.get()),
     };
-    for (i, (v, a)) in vs.iter_mut().zip(args.iter()).enumerate() {
+    for (i, v) in vs.iter_mut().enumerate() {
         if !b.is_value(i) {
             continue;
         }
@@ -1559,10 +1575,7 @@ fn fill(env: &Env, b: &Builtin, args: &Args, x: Option<&Value>, kept: Option<&Ke
             continue;
         }
         let at = super::vars::version();
-        let got = match a {
-            Pipe::Var(Slot::Global(g)) => super::vars::value(*g),
-            a => env.arg_value(a, &b.sig.param(i).expect("a parameter").ty, &x)?,
-        };
+        let got = args.value_code(i, &b.sig.param(i).expect("a parameter").ty)(env, &x)?;
         *v = env.conv(args.cell.wrap(i), got)?;
         if let Some(k) = keep.filter(|_| failed().is_none()) {
             k.put(i, at, v);
@@ -1631,12 +1644,8 @@ impl Kept {
     }
 
     /// The values kept for the call `args` of `b` in the run of the program under way; none
-    /// outside one, in a run it starts, or where every argument is quick to evaluate.
+    /// outside one or in a run it starts.
     fn of(env: &Env, b: &Builtin, args: &Args, m: usize) -> Option<Rc<Kept>> {
-        let quick = |a: &Pipe| matches!(a, Pipe::Lit(_) | Pipe::Var(_));
-        if args.iter().take(m).enumerate().all(|(i, a)| !b.is_value(i) || quick(a)) {
-            return None;
-        }
         STORE.with_borrow_mut(|s| {
             let s = s.as_mut().filter(|s| std::ptr::eq(s.passes, env.passes))?;
             if let Some((_, k)) = s.calls.get(&args.as_ptr()) {

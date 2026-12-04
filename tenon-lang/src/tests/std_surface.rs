@@ -39,7 +39,6 @@ const INTERNAL: &[&str] = &[
     "builtins::word_of",
     "eval::Env",
     "eval::distinct",
-    "eval::fail",
     "eval::printed",
     "eval::step",
     "traits::Dict",
