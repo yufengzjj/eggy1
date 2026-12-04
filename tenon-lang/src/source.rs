@@ -530,13 +530,24 @@ impl Compiled {
     }
 
     /// `def` in the place `i` of `defs`, of a function that is not late bound: listed after the
-    /// steps read so far, and the one before kept listed where it was while what was read
-    /// with it holds it.
+    /// steps read so far where it is the program's own, and the one before, where it is, kept
+    /// listed where it was while the items listed need it.
     fn replace_bound(&mut self, i: usize, def: std::sync::Arc<Def>) {
-        self.replaced.0.retain(|(_, d)| d.strong_count() > 0);
-        self.replaced.0.push((self.def_at[i], std::sync::Arc::downgrade(&self.defs[i])));
-        self.def_at[i] = self.next_place();
+        let own = |c: &Compiled| i >= c.default_defs && !c.imported(i);
+        let old = own(self).then(|| self.defs[i].clone());
         self.replace_def(i, def);
+        let new = own(self);
+        if old.is_none() && !new {
+            return;
+        }
+        let at = self.next_place();
+        if let Some(def) = old {
+            self.replaced.0.push(super::program::Old { at: self.def_at[i], def });
+        }
+        if new {
+            self.def_at[i] = at;
+        }
+        self.prune_replaced();
     }
 
     /// `def` in the place `i` of `defs`; one of the library or prelude the program starts

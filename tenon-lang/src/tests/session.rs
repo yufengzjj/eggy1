@@ -301,3 +301,44 @@ fn the_program_shown_reads_back_to_a_session_that_goes_on_alike() {
     assert_eq!(values(&mut whole), want, "{shown}");
     assert_eq!(values(&mut by_item), want, "{shown}");
 }
+
+#[test]
+fn a_global_whose_run_called_a_definition_replaced_since_shows_as_its_value() {
+    let fed = [
+        "(def @inline (ta x) x)",
+        "(def (f x:num) (ta x) + 1)",
+        "y = (f 1)",
+        "(def (g n:num) (f n))",
+        "(def @inline (ta x) x + 100)",
+        "(def (f x:num) x + 2)",
+        "z = (g 1)",
+        "t = (\"a\\\"\", (some (f 1)))",
+        "l = (list.one (f 1))",
+        "w = (y + 1)",
+        "(def (f x:num) x + 4)",
+    ];
+    let mut s = Session::new(vec![super::table::library()]).unwrap();
+    for f in fed {
+        s.feed(f).unwrap_or_else(|e| panic!("{f}: {e}"));
+    }
+    let shown = s.show();
+    for line in ["y = 2\n", "z = 3\n", "t = (\"a\\\"\", (some 3))\n", "w = y + 1\n", "l = (one (f 1))\n"] {
+        assert!(shown.contains(line), "{line} in\n{shown}");
+    }
+    for (head, n) in [("(def (f", 1), ("(def @inline (ta", 1), ("(def (g", 1)] {
+        assert_eq!(shown.matches(head).count(), n, "{head} in\n{shown}");
+    }
+    let later = ["y", "z", "t", "w", "(f 1)", "(g 1)", "(ta 1)"];
+    let values = |s: &mut Session| later.iter().map(|i| shown_of(s, i)).collect::<Vec<_>>();
+    let want = values(&mut s);
+    assert_eq!(want, ["2", "3", "(a\", 3)", "3", "5", "5", "101"].map(String::from));
+    let mut whole = Session::new(vec![super::table::library()]).unwrap();
+    whole.feed(&shown).unwrap_or_else(|e| panic!("{e}\n{shown}"));
+    assert_eq!(values(&mut whole), want, "{shown}");
+    let mut by_item = Session::new(vec![super::table::library()]).unwrap();
+    for item in crate::source::items_of(&shown).unwrap() {
+        by_item.feed(&item.1).unwrap_or_else(|e| panic!("{}: {e}", item.1));
+    }
+    assert_eq!(values(&mut by_item), want, "{shown}");
+    assert_eq!(shown_of(&mut by_item, "l"), "[5]", "the expression of a value without a source form runs with the last definition");
+}

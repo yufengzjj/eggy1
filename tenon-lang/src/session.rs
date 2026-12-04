@@ -23,6 +23,11 @@ pub struct Session {
     pub(crate) texts: String,
     /// The import the program started with, which is its library and so not among its items.
     library: Option<String>,
+    /// The value each top-level `NAME = VALUE` gave the global variable, by its position in
+    /// the program's steps.
+    assigned: Vec<(usize, Value)>,
+    /// The positions of those whose run may have called a definition replaced since.
+    stale: Vec<usize>,
 }
 
 /// What an item fed to a session gave.
@@ -39,7 +44,7 @@ impl Session {
     /// Installs `libs` (`install`) and starts a program in the module `program`, its prelude run.
     pub fn new(libs: Vec<Library>) -> Result<Session, Error> {
         install(libs)?;
-        let mut s = Session { prog: Program::new(), globals: Vec::new(), lexes: Vec::new(), values: Vec::new(), texts: String::new(), library: None };
+        let mut s = Session { prog: Program::new(), globals: Vec::new(), lexes: Vec::new(), values: Vec::new(), texts: String::new(), library: None, assigned: Vec::new(), stale: Vec::new() };
         let before = s.prog.snapshot();
         s.advance(&before, 0)?;
         Ok(s)
@@ -96,6 +101,12 @@ impl Session {
         warnings.dedup();
         let fns = checked.value.as_ref().is_some_and(holds_fn);
         let (value, text) = self.run(from, checked.value.is_some() && !fns, checked.shows)?;
+        let p = &before.passes;
+        let replaced: Vec<usize> = changed.iter().copied().filter(|&k| p.defs.get(k).is_some_and(|d| d.late() && d.role.is_none())).collect();
+        if !replaced.is_empty() {
+            let stale: Vec<usize> = self.assigned.iter().map(|(k, _)| *k).filter(|k| *k < from && !self.stale.contains(k) && p.reaches(*k, &replaced)).collect();
+            self.stale.extend(stale);
+        }
         let shown = match (&checked.value, text) {
             (Some(t), _) if fns => Some(self.prog.passes.in_names(|| t.to_string())),
             (Some(t), Some(w)) if is_text(t) => Some(crate::quoted(&w)),
@@ -117,6 +128,7 @@ impl Session {
         let regs: Vec<_> = self.lexes.iter().map(|l| l.regs.borrow().clone()).collect();
         let (globals, values) = (self.globals.clone(), self.values.clone());
         let (lexes, vals) = (&self.lexes, &mut self.values);
+        let mut gave = Vec::new();
         let r = with_values(&mut self.globals, || {
             parsing(&mut p.globals.clone(), || {
                 with_max_depth(DEFAULT_MAX_DEPTH, || {
@@ -124,7 +136,12 @@ impl Session {
                     clear_failed();
                     keeping(p, || {
                         let env = top_env(p, &lexes[0]);
-                        run_tops(p.program[from..].iter(), &env, lexes, vals)?;
+                        for (k, t) in p.program.iter().enumerate().skip(from) {
+                            run_tops(std::iter::once(t), &env, lexes, vals)?;
+                            if let Pipe::Bind(Slot::Global(g), ..) = &t.pipe {
+                                gave.push((k, crate::vars::value(*g)));
+                            }
+                        }
                         env.lex.replace(lexes[0].clone());
                         match write {
                             true => written(&env, vals[0].as_ref(), shows),
@@ -135,7 +152,10 @@ impl Session {
             })
         });
         match r {
-            Ok(w) => Ok((self.values[0].clone(), w)),
+            Ok(w) => {
+                self.assigned.extend(gave);
+                Ok((self.values[0].clone(), w))
+            }
             Err(e) => {
                 (self.globals, self.values) = (globals, values);
                 for (l, r) in self.lexes.iter().zip(regs) {
@@ -213,7 +233,7 @@ impl Session {
             *copy.regs.borrow_mut() = l.regs.borrow().clone();
             copy
         });
-        let mut copy = Session { prog: self.prog.snapshot(), globals: self.globals.clone(), lexes: lexes.collect(), values: self.values.clone(), texts: String::new(), library: None };
+        let mut copy = Session { prog: self.prog.snapshot(), globals: self.globals.clone(), lexes: lexes.collect(), values: self.values.clone(), texts: String::new(), library: None, assigned: Vec::new(), stale: Vec::new() };
         copy.prog.forget_previous();
         let t = copy.type_of(name)?;
         let shown = copy.feed(name)?.shown.unwrap_or_default();
@@ -275,15 +295,30 @@ impl Session {
     pub fn show(&self) -> String {
         use crate::view::Item;
         let mut out: String = self.library.iter().map(|l| format!("{l}\n")).collect();
-        for item in self.prog.passes.items() {
+        let p = &self.prog.passes;
+        let values: Vec<(usize, String)> = self.stale.iter().filter_map(|k| Some((*k, self.source_form(*k)?))).collect();
+        let value_of = |k: usize| values.iter().find(|(j, _)| *j == k).map(|(_, v)| v.clone());
+        for (k, item) in p.in_names(|| p.items_here(&|k| value_of(k).is_some())) {
             out += &match item {
-                Item::Assign { shown, value, .. } => format!("{shown} = {}\n", value.text()),
+                Item::Assign { shown, value, .. } => format!("{shown} = {}\n", k.and_then(value_of).unwrap_or_else(|| value.text())),
                 Item::Import { path, qualified } => format!("(import {}{})\n", if qualified { "@qualified " } else { "" }, crate::quoted(path)),
                 Item::Statement(s) | Item::TypeItem(s) => format!("{s}\n"),
                 Item::Def { comment, pretty, .. } => format!("# {comment}\n{pretty}\n"),
             };
         }
         out
+    }
+
+    /// The value the item `NAME = VALUE` at `k` of the program's steps gave, written as source
+    /// that reads back to it: a number, a text, a tag and a tuple of those, where read alone it
+    /// has the variable's type.
+    fn source_form(&self, k: usize) -> Option<String> {
+        let (_, v) = self.assigned.iter().find(|(j, _)| *j == k)?;
+        let Pipe::Bind(Slot::Global(g), ..) = &self.prog.passes.program[k].pipe else { return None };
+        let text = source_form(v)?;
+        let p = &self.prog.passes;
+        let ty = p.in_names(|| crate::vars::type_of(*g).map(|t| t.to_string()))?;
+        (self.type_of(&text).ok()? == ty).then_some(text)
     }
 
     /// The names the program sees that start with `prefix`, sorted: functions and variables as
@@ -296,6 +331,18 @@ impl Session {
         out.sort();
         out.dedup();
         out
+    }
+}
+
+fn source_form(v: &Value) -> Option<String> {
+    let all = |vs: &[Value]| vs.iter().map(source_form).collect::<Option<Vec<_>>>().map(|f| f.join(", "));
+    match v {
+        Value::Word(n) => Some(n.to_string()),
+        Value::Str(t) => Some(crate::quoted(t)),
+        Value::Tuple(vs) => Some(format!("({})", all(vs)?)),
+        Value::Sum(t, None) => Some(crate::sums::tag_name(*t).to_string()),
+        Value::Sum(t, Some(v)) => Some(format!("({} {})", crate::sums::tag_name(*t), source_form(v)?)),
+        Value::Seq(_) | Value::Obj(_) | Value::Fn(_) | Value::Nothing => None,
     }
 }
 

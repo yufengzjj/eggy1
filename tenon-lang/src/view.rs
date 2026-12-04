@@ -69,21 +69,20 @@ impl Compiled {
 
     /// The items past the library it starts with, or past `Program::show_from_here`.
     pub fn items(&self) -> Vec<Item<'_>> {
-        self.in_names(|| self.items_here())
+        self.in_names(|| self.items_here(&|_| false)).into_iter().map(|(_, i)| i).collect()
     }
 
-    fn items_here(&self) -> Vec<Item<'_>> {
+    /// `items`, each `Assign` with its position in `program`; the steps for which `apart`
+    /// holds are written otherwise, so the earlier definitions only they read are left out.
+    pub(crate) fn items_here(&self, apart: &dyn Fn(usize) -> bool) -> Vec<(Option<usize>, Item<'_>)> {
         let from = self.shown_from;
         let steps = &self.program[from..];
         let own = &self.globals.space.own;
         let types = super::sums::items_of(own).into_iter().chain(super::traits::items_of(own));
-        let mut out: Vec<Item> = types.map(Item::TypeItem).collect();
-        let gave = |m: &Import, j: usize| {
-            j >= m.defs_from && m.defs.get(j - m.defs_from) == Some(&self.defs[j])
-        };
-        let imported = |j: usize| self.imports.iter().any(|m| gave(m, j));
-        let current = self.defs.iter().enumerate().skip(self.default_defs).filter(|(j, d)| !imported(*j) && !d.method).map(|(j, d)| (self.def_at[j], d.clone()));
-        let earlier = self.replaced.0.iter().filter_map(|(at, d)| Some((*at, d.upgrade()?)));
+        let mut out: Vec<(Option<usize>, Item)> = types.map(|t| (None, Item::TypeItem(t))).collect();
+        let current = self.defs.iter().enumerate().skip(self.default_defs).filter(|(j, d)| !self.imported(*j) && !d.method).map(|(j, d)| (self.def_at[j], d.clone()));
+        let need = self.needed(apart);
+        let earlier = self.replaced.0.iter().zip(need).filter(|(_, n)| *n).map(|(o, _)| (o.at, o.def.clone()));
         let mut defs: Vec<_> = current.chain(earlier).collect();
         defs.sort_by_key(|(at, _)| *at);
         let mut defs = defs.into_iter().peekable();
@@ -92,17 +91,17 @@ impl Compiled {
         let mut i = 0;
         while i < steps.len() {
             while let Some((_, d)) = defs.next_if(|(at, _)| at.0 <= from + i) {
-                out.push(def_item(&d));
+                out.push((None, def_item(&d)));
             }
             if let Some(m) = imports.next_if(|m| m.steps.start <= from + i) {
-                out.push(import_item(m));
+                out.push((None, import_item(m)));
                 i = i.max(m.steps.end - from);
                 continue;
             }
             let n = 1 + steps[i + 1..].iter().take_while(|t| t.joins).count();
             if n > 1 {
                 let shown: Vec<String> = steps[i..i + n].iter().map(|t| stage(&t.pipe)).collect();
-                out.push(Item::Statement(shown.join(" | ")));
+                out.push((None, Item::Statement(shown.join(" | "))));
                 i += n;
                 continue;
             }
@@ -114,14 +113,14 @@ impl Compiled {
                         false => v.shown(),
                     };
                     let value = Expr { pipe: val, assigned: true, names: self };
-                    Item::Assign { full: v.full(), shown, defines, value }
+                    (Some(from + i), Item::Assign { full: v.full(), shown, defines, value })
                 }
-                p => Item::Statement(show(p)),
+                p => (None, Item::Statement(show(p))),
             });
             i += 1;
         }
-        out.extend(imports.map(import_item));
-        out.extend(defs.map(|(_, d)| def_item(&d)));
+        out.extend(imports.map(|m| (None, import_item(m))));
+        out.extend(defs.map(|(_, d)| (None, def_item(&d))));
         out
     }
 
