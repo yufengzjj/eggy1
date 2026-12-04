@@ -198,14 +198,14 @@ impl Def {
 
     /// The code of `body`.
     pub(crate) fn body_code(&self) -> &super::compile::Code {
-        self.code.get(|| super::compile::step(self.body.clone()))
+        self.code.get(|| super::compile::step(&self.body))
     }
 
     /// The code of `pipeline`.
     pub(crate) fn pipeline_code(&self) -> &super::compile::Code {
         match Arc::ptr_eq(&self.pipeline, &self.body) {
             true => self.body_code(),
-            false => self.pipeline_code.get(|| super::compile::step(self.pipeline.clone())),
+            false => self.pipeline_code.get(|| super::compile::step(&self.pipeline)),
         }
     }
 

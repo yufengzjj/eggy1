@@ -114,7 +114,7 @@ impl Operator {
         Value::Word(self.words(word_of(x), word_of(y)))
     }
 
-    fn words(self, a: u64, b: u64) -> u64 {
+    pub(crate) fn words(self, a: u64, b: u64) -> u64 {
         match self {
             Operator::Less => (a < b) as u64,
             Operator::Equal => (a == b) as u64,

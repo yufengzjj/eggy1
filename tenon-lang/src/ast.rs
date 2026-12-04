@@ -804,7 +804,7 @@ impl Args {
     /// The code of argument `i` as a step.
     pub(crate) fn code(&self, i: usize) -> &super::compile::Code {
         let codes = self.list.codes.get_or_init(|| self.list.pipes.iter().map(|_| Default::default()).collect());
-        codes[i].get(|| super::compile::step(self.list.pipes[i].clone()))
+        codes[i].get(|| super::compile::step(&self.list.pipes[i]))
     }
 }
 

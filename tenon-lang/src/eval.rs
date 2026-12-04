@@ -225,7 +225,7 @@ pub(crate) fn fed(env: &Env, cell: &super::ast::Cell, v: Last, mut f: impl FnMut
 /// Whether the check found no junction for the step `p`, which is then the function value of
 /// its call.
 #[inline]
-fn flows_not(p: &Pipe) -> bool {
+pub(crate) fn flows_not(p: &Pipe) -> bool {
     let c = match p {
         Pipe::App(_, args) => &args.cell,
         Pipe::Apply(a) => &a.feed,
@@ -998,7 +998,7 @@ impl<'a> Env<'a> {
 }
 
 /// The error where the expression `e` gives a value that is no word, which the check rules out.
-fn no_word(e: &Pipe, v: &Value) -> Error {
+pub(crate) fn no_word(e: &Pipe, v: &Value) -> Error {
     let (e, k) = (super::ast::show_expr(e, 1), kind_of(v));
     Error::new(format!("internal error: {e} gives {k}, no word, which the check should have \
         reported"))
@@ -1410,7 +1410,7 @@ fn binds(p: &Pipe, n: &str) -> bool {
 /// or a method whose implementation the check found is one, or `==` whose dictionary is
 /// structural (`ast::Fast`).
 #[inline]
-fn fast(b: &Builtin, args: &Args) -> Option<Fast> {
+pub(crate) fn fast(b: &Builtin, args: &Args) -> Option<Fast> {
     if args.cell.joint().is_some_and(|j| !j.plain) {
         return None;
     }

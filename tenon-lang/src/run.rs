@@ -159,7 +159,7 @@ pub(crate) fn run_tops<'t>(tops: impl Iterator<Item = &'t Top>, env: &Env, lexes
             }
             _ => {
                 let had = value.is_some();
-                let v = t.code.get(|| super::compile::step(t.pipe.clone()))(env, value.take().unwrap_or(Value::Nothing))?;
+                let v = t.code.get(|| super::compile::step(&t.pipe))(env, value.take().unwrap_or(Value::Nothing))?;
                 *value = (had || step_kind(&t.pipe) != StepKind::Nothing).then_some(v);
             }
         }
