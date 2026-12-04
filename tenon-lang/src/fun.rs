@@ -40,6 +40,8 @@ enum Body<'a> {
     Def(&'a Def, &'a Pipe),
     /// A term as written, and the function without parameters it is the body of, if any.
     Term(Pipe, Option<Arc<Def>>),
+    /// The argument at a position of a call.
+    Arg(Args, usize),
     /// A call with parameters left, the previous step's output the last (`ast::Apply`), and the
     /// arguments it was given so far.
     Partial(Closure),
@@ -50,6 +52,7 @@ impl Body<'_> {
         match self {
             Body::Def(_, p) => p,
             Body::Term(p, _) => p,
+            Body::Arg(args, i) => &args[*i],
             Body::Partial(c) => &c.body,
         }
     }
@@ -76,18 +79,18 @@ impl<'a> Fun<'a> {
         Fun { id, passes, body, lex, cell, native, funs, run, kept }
     }
 
-    /// The function `arg` written in the run `lex`, the argument at `place` (the serial of the
-    /// call's cell, the position): a parameter's argument or a function variable's closure, as
+    /// The function `arg` written in the run `lex`, the argument at `site` (the call's
+    /// arguments, the position): a parameter's argument or a function variable's closure, as
     /// written where they come from, and a function without parameters by the definition a
     /// call runs.
-    fn new(arg: &Pipe, lex: Option<&Rc<Lex>>, passes: &'a Compiled, place: Option<(u64, usize)>) -> Fun<'a> {
-        let (mut p, mut lex, mut place) = (arg.clone(), lex.cloned(), place);
+    fn new(arg: &Pipe, lex: Option<&Rc<Lex>>, passes: &'a Compiled, site: Option<(Args, usize)>) -> Fun<'a> {
+        let (mut p, mut lex, mut site) = (arg.clone(), lex.cloned(), site);
         loop {
-            (p, lex, place) = match &p {
+            (p, lex, site) = match &p {
                 Pipe::Var(Slot::Param(i, _, _)) => {
                     let f = lex.as_ref().and_then(|l| l.frame.clone());
                     let f = f.expect("a parameter outside the body of its function");
-                    (f.args[*i].clone(), Some(f.caller.clone()), Some((f.args.cell.serial(), *i)))
+                    (f.args[*i].clone(), Some(f.caller.clone()), Some((f.args.clone(), *i)))
                 }
                 Pipe::Var(x @ (Slot::Local(_, Holds::Fn(..)) | Slot::Given(_))) => {
                     let c = match (x, lex.as_ref()) {
@@ -129,15 +132,20 @@ impl<'a> Fun<'a> {
         }
         let bare = lex.as_ref().is_none_or(|l| l.frame.is_none() && l.regs.borrow().is_empty());
         // A junction's step is made for one run of the junction.
+        let place = site.as_ref().map(|(a, i)| (a.cell.serial(), *i));
         let id = (!matches!(p, Pipe::Step(_)) && (bare || closed(&p))).then(|| node(&p, place)).flatten();
-        Fun::of_body(id.map(|n| passes.ids.of(n)), passes, Body::Term(p, None), lex, None)
+        let body = match site {
+            Some((args, i)) => Body::Arg(args, i),
+            None => Body::Term(p, None),
+        };
+        Fun::of_body(id.map(|n| passes.ids.of(n)), passes, body, lex, None)
     }
 
     /// The function argument `i` of the call `call`.
     pub fn of(call: &Call<'a>, i: usize) -> Fun<'a> {
         let env = call.env();
         let args = call.args();
-        Fun::new(&args[i], Some(&env.lex.borrow()), env.passes, Some((args.cell.serial(), i)))
+        Fun::new(&args[i], Some(&env.lex.borrow()), env.passes, Some((args.clone(), i)))
     }
 
     /// Tells functions apart in memo keys: no two functions that may give different results
@@ -154,6 +162,7 @@ impl<'a> Fun<'a> {
             Body::Def(d, _) => d.name.clone(),
             Body::Term(_, Some(d)) => d.name.clone(),
             Body::Term(p, None) => ast::show(p),
+            Body::Arg(args, i) => ast::show(&args[*i]),
             Body::Partial(c) => ast::show(&c.body),
         }
     }
@@ -174,15 +183,25 @@ impl<'a> Fun<'a> {
         if let Body::Partial(c) = &self.body {
             return env.run_closure(c, Last::Own(x));
         }
+        let code = match &self.body {
+            Body::Def(d, _) => Some(d.pipeline_code()),
+            Body::Term(_, Some(d)) => Some(d.pipeline_code()),
+            Body::Arg(args, i) => Some(args.code(*i)),
+            Body::Term(_, None) | Body::Partial(_) => None,
+        };
         let p = self.body.pipe();
+        let run = |x: Value| match code {
+            Some(c) => c(env, x),
+            None => apply_arg(p, x, env),
+        };
         match &self.lex {
             None if let Some(c) = self.cell.as_ref().filter(|c| c.joint().is_some_and(|j| !j.plain)) => {
-                fed(env, c, Last::Own(x), |x| apply_arg(p, x.value(), env))
+                fed(env, c, Last::Own(x), |x| run(x.value()))
             }
-            None => apply_arg(p, x, env),
+            None => run(x),
             Some(l) => {
                 let outer = env.lex.replace(l.clone());
-                let out = apply_arg(p, x, env);
+                let out = run(x);
                 env.lex.replace(outer);
                 out
             }
@@ -343,7 +362,7 @@ impl<'f, 'a> NativeCall<'f, 'a> {
                     let lex = fun.lex.as_ref();
                     let step = |i: usize| b.sig.param(i).is_some_and(|p| p.ty.is_step());
                     let funs = args.iter().enumerate().filter(|(i, _)| step(*i));
-                    funs.map(|(i, a)| Fun::new(a, lex, fun.passes, Some((args.cell.serial(), i)))).collect()
+                    funs.map(|(i, a)| Fun::new(a, lex, fun.passes, Some((args.clone(), i)))).collect()
                 });
                 let kept = fun.kept.get_or_init(|| Kept::new(run, b, args, args.len()));
                 let nothing = &Value::Nothing;

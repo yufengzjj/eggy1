@@ -785,14 +785,26 @@ impl fmt::Debug for TyCell {
 /// The arguments of an application, and the cell of how it is fed.
 #[derive(Clone)]
 pub struct Args {
-    list: std::sync::Arc<[Pipe]>,
+    list: std::sync::Arc<List>,
     pub cell: Cell,
+}
+
+/// The arguments and the code of each, made where it first runs as a step.
+struct List {
+    pipes: Vec<Pipe>,
+    codes: std::sync::OnceLock<Box<[super::compile::CodeSlot]>>,
 }
 
 impl Args {
     /// `list` with the cell `cell`, as a copy of an application keeps it.
     pub fn with_cell(list: Vec<Pipe>, cell: Cell) -> Args {
-        Args { list: list.into(), cell }
+        Args { list: std::sync::Arc::new(List { pipes: list, codes: Default::default() }), cell }
+    }
+
+    /// The code of argument `i` as a step.
+    pub(crate) fn code(&self, i: usize) -> &super::compile::Code {
+        let codes = self.list.codes.get_or_init(|| self.list.pipes.iter().map(|_| Default::default()).collect());
+        codes[i].get(|| super::compile::step(self.list.pipes[i].clone()))
     }
 }
 
@@ -801,19 +813,19 @@ impl std::ops::Deref for Args {
 
     #[inline]
     fn deref(&self) -> &[Pipe] {
-        &self.list
+        &self.list.pipes
     }
 }
 
 impl From<Vec<Pipe>> for Args {
     fn from(v: Vec<Pipe>) -> Args {
-        Args { list: v.into(), cell: Cell::new() }
+        Args::with_cell(v, Cell::new())
     }
 }
 
 impl From<&[Pipe]> for Args {
     fn from(v: &[Pipe]) -> Args {
-        Args { list: v.into(), cell: Cell::new() }
+        Args::with_cell(v.to_vec(), Cell::new())
     }
 }
 
@@ -825,13 +837,13 @@ impl FromIterator<Pipe> for Args {
 
 impl PartialEq for Args {
     fn eq(&self, o: &Args) -> bool {
-        self.list == o.list
+        self.list.pipes == o.list.pipes
     }
 }
 
 impl fmt::Debug for Args {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        self.list.fmt(f)
+        self.list.pipes.fmt(f)
     }
 }
 

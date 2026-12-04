@@ -2,7 +2,7 @@
 //! its top-level steps run once, in order, as one sequence that starts with no previous output.
 
 use super::ast::{Holds, Pipe, Slot};
-use super::eval::{Env, Lex, StepKind, Value, clear_failed, failed, scoped, step, step_kind};
+use super::eval::{Env, Lex, StepKind, Value, clear_failed, failed, scoped, step_kind};
 use super::program::Compiled;
 use super::error::Error;
 use super::source::Program;
@@ -34,6 +34,7 @@ pub struct Top {
     pub joins: bool,
     /// The types the check of the top-level steps records on its nodes.
     pub(crate) recorded: super::infer::Recorded,
+    pub(crate) code: super::compile::CodeSlot,
 }
 
 impl Top {
@@ -43,7 +44,7 @@ impl Top {
             Pipe::Bind(..) | Pipe::Unpack(..) => Gives::Nothing,
             _ => Gives::Value,
         };
-        Top { pipe, gives, defines: false, run: true, seq: 0, joins: false, recorded: Default::default() }
+        Top { pipe, gives, defines: false, run: true, seq: 0, joins: false, recorded: Default::default(), code: Default::default() }
     }
 
     /// The name a whole top-level item `NAME = VALUE` defines, and what it holds.
@@ -158,7 +159,7 @@ pub(crate) fn run_tops<'t>(tops: impl Iterator<Item = &'t Top>, env: &Env, lexes
             }
             _ => {
                 let had = value.is_some();
-                let v = step(&t.pipe, value.take().unwrap_or(Value::Nothing), env)?;
+                let v = t.code.get(|| super::compile::step(t.pipe.clone()))(env, value.take().unwrap_or(Value::Nothing))?;
                 *value = (had || step_kind(&t.pipe) != StepKind::Nothing).then_some(v);
             }
         }

@@ -1,0 +1,7 @@
+# Recursive calls of a def with a value parameter and an operator body.
+# bench: scale = 27
+scale = 15
+(def (fib n:num) (if (n < 2) id ((fib (n - 1)) + (fib (n - 2))) n))
+(fib scale)
+
+# expect value: 610

@@ -8,6 +8,7 @@ pub(crate) mod builtins;
 pub(crate) mod call;
 pub(crate) mod fun;
 pub(crate) mod check;
+pub(crate) mod compile;
 pub(crate) mod defs;
 pub(crate) mod elab;
 pub(crate) mod error;

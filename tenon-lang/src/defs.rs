@@ -61,6 +61,9 @@ pub struct Def {
     /// What a function argument that is a call of it alone tells itself apart by (`fun::serial`).
     pub(crate) serial: super::fun::Serial,
     pub(crate) count: super::live::Counted,
+    /// The code of `body` and of `pipeline`.
+    pub(crate) code: super::compile::CodeSlot,
+    pub(crate) pipeline_code: super::compile::CodeSlot,
 }
 
 /// The role of an `@inline` def written `@junction` or `@convert`.
@@ -159,6 +162,7 @@ impl Def {
             sig: Sig { settles: super::types::Settles(Some(d.wheres.clone())), ..make_sig(d) }, slot, written: if inline { d.written.clone() } else { Vec::new() },
             open: false, wheres: d.wheres.clone(), method: false, role: d.role.clone(), recorded: d.recorded.clone(),
             serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
+            code: Default::default(), pipeline_code: Default::default(),
         }
     }
 
@@ -173,6 +177,7 @@ impl Def {
             out: None, sig, slot: None, written: Vec::new(), open: false,
             wheres: Default::default(), method: false, role: None, recorded: Default::default(),
             serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
+            code: Default::default(), pipeline_code: Default::default(),
         }
     }
 
@@ -187,7 +192,21 @@ impl Def {
             written: self.written.clone(), open: false, wheres: self.wheres.clone(),
             method: self.method, role: self.role.clone(), recorded: self.recorded.clone(),
             serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
+            code: Default::default(), pipeline_code: Default::default(),
         })
+    }
+
+    /// The code of `body`.
+    pub(crate) fn body_code(&self) -> &super::compile::Code {
+        self.code.get(|| super::compile::step(self.body.clone()))
+    }
+
+    /// The code of `pipeline`.
+    pub(crate) fn pipeline_code(&self) -> &super::compile::Code {
+        match Arc::ptr_eq(&self.pipeline, &self.body) {
+            true => self.body_code(),
+            false => self.pipeline_code.get(|| super::compile::step(self.pipeline.clone())),
+        }
     }
 
     /// `MODULE.NAME`.
@@ -292,6 +311,8 @@ pub struct Call {
     /// For an `@inline` call with a last parameter, whether it was written as its last
     /// argument, `(main r)`, not as the step before it, `r | main`; only how it prints.
     pub last_written: bool,
+    /// For an `@inline` call, the code of `body`.
+    pub(crate) code: super::compile::CodeSlot,
 }
 
 /// The body is made from the function and the arguments (an `@inline` one with a last
@@ -322,17 +343,17 @@ impl Call {
             true => Arc::new(Subst::fresh().pipe(&def.body)?),
             false => def.body.clone(),
         };
-        Ok(Call { def: def.clone(), body: instance(def, &own, args)?, own, types: Default::default(), direct: Default::default(), operands: Default::default(), last_written: false })
+        Ok(Call { def: def.clone(), body: instance(def, &own, args)?, own, types: Default::default(), direct: Default::default(), operands: Default::default(), last_written: false, code: Default::default() })
     }
 
     /// The same call, its last parameter written as its last argument.
     pub fn last_written(&self) -> Call {
-        Call { def: self.def.clone(), own: self.own.clone(), body: self.body.clone(), types: self.types.clone(), direct: Default::default(), operands: Default::default(), last_written: true }
+        Call { def: self.def.clone(), own: self.own.clone(), body: self.body.clone(), types: self.types.clone(), direct: Default::default(), operands: Default::default(), last_written: true, code: Default::default() }
     }
 
     /// The same call, checked, with the arguments `args` read at the run.
     pub fn with_args(&self, args: &[Pipe]) -> Result<Call, String> {
-        Ok(Call { def: self.def.clone(), own: self.own.clone(), body: instance(&self.def, &self.own, args)?, types: self.types.clone(), direct: Default::default(), operands: Default::default(), last_written: self.last_written })
+        Ok(Call { def: self.def.clone(), own: self.own.clone(), body: instance(&self.def, &self.own, args)?, types: self.types.clone(), direct: Default::default(), operands: Default::default(), last_written: self.last_written, code: Default::default() })
     }
 
     /// The definition the call runs: the one at its place in `defs`.
@@ -1408,7 +1429,7 @@ impl<'s> Subst<'s> {
         let call = match self.fresh {
             true => Call { last_written: c.last_written, ..Call::new(&c.def, &args)? },
             false if c.def.inline => c.with_args(&args)?,
-            false => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types.clone(), direct: Default::default(), operands: Default::default(), last_written: c.last_written },
+            false => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types.clone(), direct: Default::default(), operands: Default::default(), last_written: c.last_written, code: Default::default() },
         };
         Ok(Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, self.cell(&given.cell))))
     }
@@ -1491,8 +1512,8 @@ impl Settled<'_> {
                 };
                 let call = match real {
                     Some(d) if !d.inline => Call::new(d, &args)?,
-                    d if c.def.inline => Call { def: d.unwrap_or(&c.def).clone(), own: Arc::new(self.pipe(&c.own)?), body: Arc::new(self.pipe(&c.body)?), types: c.types.clone(), direct: Default::default(), operands: Default::default(), last_written: c.last_written },
-                    _ => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types.clone(), direct: Default::default(), operands: Default::default(), last_written: c.last_written },
+                    d if c.def.inline => Call { def: d.unwrap_or(&c.def).clone(), own: Arc::new(self.pipe(&c.own)?), body: Arc::new(self.pipe(&c.body)?), types: c.types.clone(), direct: Default::default(), operands: Default::default(), last_written: c.last_written, code: Default::default() },
+                    _ => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types.clone(), direct: Default::default(), operands: Default::default(), last_written: c.last_written, code: Default::default() },
                 };
                 Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, args_cell(p)))
             }

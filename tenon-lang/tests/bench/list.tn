@@ -1,0 +1,13 @@
+# List functions on 4000 numbers with plain defs and closures made per element.
+# bench: scale = 100
+scale = 3
+(def @junction (apply step x) (step x))
+(def (range lo:num hi:num) (if (hi - lo < 2) (list.one lo) (list.concat (range lo ((lo + hi) / 2)) (range ((lo + hi) / 2) hi)) 0))
+xs = (range 0 4000)
+(def (even x:num) (x / 2) * 2 == x)
+(def (pos x:num) 0 < x)
+(def (round k:num) xs | (list.map (id * 3 + k)) | (list.filter even) | (list.map (id + 1)) | (list.all pos))
+(def (rounds n:num) (if (n < 1) id ((round n) + (rounds (n - 1))) 0))
+(rounds scale)
+
+# expect value: 3

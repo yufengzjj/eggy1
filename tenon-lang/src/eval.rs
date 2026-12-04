@@ -297,7 +297,7 @@ fn spread(a: &Apply, v: Value) -> (Vec<Value>, Value) {
 /// The pipeline argument `args[i]` applied to `v`, its result made the value its parameter
 /// takes.
 pub(crate) fn run_arg(args: &Args, i: usize, v: Value, env: &Env) -> Steps {
-    let r = step(&args[i], v, env)?;
+    let r = args.code(i)(env, v)?;
     env.conv(args.cell.wrap(i), r)
 }
 
@@ -827,10 +827,7 @@ impl<'a> Env<'a> {
                 let frame = Frame { call: c.clone(), args: args.clone(), caller: caller.clone() };
                 let lex = Lex { regs: caller.regs.clone(), frame: Some(frame), given: caller.given.clone(), dicts: caller.dicts.clone() };
                 let outer = self.lex.replace(Rc::new(lex));
-                let out = match &*c.body {
-                    Pipe::Seq(ps) => ps.iter().try_fold(x, |s, p| step(p, s, self)),
-                    body => step(body, x, self),
-                };
+                let out = c.code.get(|| super::compile::inline_body(c.body.clone()))(self, x);
                 self.lex.replace(outer);
                 out
             });
@@ -841,12 +838,12 @@ impl<'a> Env<'a> {
             // definition's.
             if args.is_empty() && d.last.is_none() && d.params.is_empty() && args.cell.dicts().is_none() {
                 let run = self.run_env();
-                let r = scoped(|| step(&d.body, x, &run))?;
+                let r = scoped(|| d.body_code()(&run, x))?;
                 return self.conv(out.as_deref(), r);
             }
             let c = c.latest(args, &self.passes.defs);
             let run = self.call_env(&c, args, &x);
-            let r = scoped(|| step(&c.body, x, &run))?;
+            let r = scoped(|| c.def.body_code()(&run, x))?;
             self.conv(out.as_deref(), r)
         })
     }

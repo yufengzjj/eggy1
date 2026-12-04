@@ -2,8 +2,9 @@
 //! expectations (`lang_files`), and snapshots of command lines (`golden`).
 //!
 //! A language file holds programs separated by `# ---` lines, each read, checked and run in a
-//! child process of the test, so that what `print` writes to stderr is captured. What a program
-//! gives is compared with the `# expect ...` lines that end it, and each
+//! child process of the test, so that what `print` writes to stderr is captured; once by the
+//! code compiled from it and once by the evaluator alone, which must give the same. What a
+//! program gives is compared with the `# expect ...` lines that end it, and each
 //! `# expect signature NAME: SIGNATURE` line with the signature the check gave the `def` or the
 //! type of the global variable `NAME`. `UPDATE_GOLDEN=1` rewrites them, keeping the names of the
 //! signature lines.
@@ -22,6 +23,7 @@ use std::sync::Mutex;
 const EXPECT: &str = "# expect ";
 const SEPARATOR: &str = "# ---";
 const SIGNATURE: &str = "signature ";
+const OLD: &str = "--old";
 
 /// The language files of a test: every `*.tn` in `dir`, run with the libraries `libs` gives
 /// installed, a foreign value written by `show_obj`.
@@ -109,12 +111,13 @@ fn shown(files: &LangFiles, v: &Value, t: Option<&Ty>) -> String {
 }
 
 /// The expectation block of program `section` of the file `path`, from a run of it in a child
-/// process.
-fn expectations(path: &Path, section: usize) -> String {
+/// process, by the evaluator alone where `old`.
+fn expectations(path: &Path, section: usize, old: bool) -> String {
     let out = Command::new(std::env::current_exe().unwrap())
         .arg("--run-file")
         .arg(path)
         .arg(section.to_string())
+        .args(old.then_some(OLD))
         .current_dir(path.parent().unwrap())
         .output()
         .unwrap_or_else(|e| panic!("cannot run the child: {e}"));
@@ -188,6 +191,7 @@ fn run_all<T: Send>(n: usize, threads: usize, f: impl Fn(usize) -> T + Sync) -> 
 pub fn lang_files(files: &LangFiles) -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(i) = args.iter().position(|a| a == "--run-file") {
+        crate::compile::set_old(args.iter().any(|a| a == OLD));
         run_child(files, Path::new(&args[i + 1]), args[i + 2].parse().unwrap());
         return ExitCode::SUCCESS;
     }
@@ -204,7 +208,11 @@ pub fn lang_files(files: &LangFiles) -> ExitCode {
     let jobs: Vec<(usize, usize)> = texts.iter().enumerate().flat_map(|(f, t)| (0..sections(t).len()).map(move |s| (f, s))).collect();
     let update = updating();
     println!("\nrunning {} programs in {} language files", jobs.len(), paths.len());
-    let mut results = run_all(jobs.len(), threads(&args), |i| expectations(&paths[jobs[i].0], jobs[i].1)).into_iter();
+    let mut results = run_all(jobs.len(), threads(&args), |i| {
+        let (path, section) = (&paths[jobs[i].0], jobs[i].1);
+        (expectations(path, section, false), expectations(path, section, true))
+    })
+    .into_iter();
     let (mut failed, mut count) = (Vec::new(), 0);
     for (path, text) in paths.iter().zip(&texts) {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
@@ -212,13 +220,19 @@ pub fn lang_files(files: &LangFiles) -> ExitCode {
         let mut new = Vec::new();
         for (i, part) in parts.iter().enumerate() {
             count += 1;
-            let got = results.next().unwrap();
+            let (got, old) = results.next().unwrap();
             let (body, want) = split_block(part);
             let name = match parts.len() {
                 1 => name.clone(),
                 _ => format!("{name} [{}]", i + 1),
             };
-            if update {
+            if got != old {
+                println!("test {name} ... FAILED");
+                failed.push(format!("{name}: the code and the evaluator differ:
+  code:
+{}  evaluator:
+{}", indent(&got), indent(&old)));
+            } else if update {
                 new.push(if got.is_empty() { body.to_string() } else { format!("{body}\n\n{}", got.trim_end()) });
             } else if want == got {
                 println!("test {name} ... ok");

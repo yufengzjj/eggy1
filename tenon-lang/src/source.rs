@@ -588,7 +588,7 @@ impl Compiled {
             }
             super::vars::set_type(*i, t);
         }
-        self.place(Top { pipe, gives: Gives::Nothing, defines: true, run: true, seq: top.seq, joins: false, recorded: Default::default() })
+        self.place(Top { pipe, gives: Gives::Nothing, defines: true, run: true, seq: top.seq, joins: false, recorded: Default::default(), code: Default::default() })
     }
 }
 

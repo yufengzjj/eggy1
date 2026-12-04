@@ -1,0 +1,14 @@
+# Steps fed each element of a list through a junction the program writes.
+# bench: scale = 100
+scale = 3
+(def @junction (apply step x) (step x))
+(def @junction (map step l) (list.map step l))
+(def (range lo:num hi:num) (if (hi - lo < 2) (list.one lo) (list.concat (range lo ((lo + hi) / 2)) (range ((lo + hi) / 2) hi)) 0))
+xs = (range 0 4000)
+(def (inc x:num) x + 1)
+(def (dbl x:num) x * 2)
+(def (round k:num) xs | inc | dbl | (id + k) | inc | (list.any (id == 0)))
+(def (rounds n:num) (if (n < 1) id ((round n) + (rounds (n - 1))) 0))
+(rounds scale)
+
+# expect value: 0
