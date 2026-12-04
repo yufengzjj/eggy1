@@ -4,7 +4,7 @@
 use crate::Value;
 use crate::builtins::{Impl, shown};
 use crate::error::Error;
-use crate::eval::Env;
+use crate::eval::Run;
 use crate::traits::Dict;
 use crate::run::{Options, run};
 use crate::types::Ty;
@@ -35,7 +35,7 @@ fn new_table() -> Table {
 }
 
 /// The place of the key `k` in `t`, keys compared by `eq`, the dictionary of their type.
-fn place(eq: &Dict, k: &Value, t: &Table, env: &Env) -> Result<Option<usize>, Error> {
+fn place(eq: &Dict, k: &Value, t: &Table, env: &Run) -> Result<Option<usize>, Error> {
     for (i, (l, _)) in t.0.iter().enumerate() {
         if eq.eq(env, l, k)? {
             return Ok(Some(i));

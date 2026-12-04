@@ -7,7 +7,7 @@ use super::call::Call;
 use super::compile::Lambda;
 use super::defs::Def;
 use super::error::Error;
-use super::eval::{Closure, Env, FnBody, Kept, Last, Lex, StepLink, Value, deeper, scoped};
+use super::eval::{Closure, FnBody, Kept, Last, Lex, Run, Shared, StepLink, Value, scoped};
 use super::program::Compiled;
 use std::any::Any;
 use std::cell::OnceCell;
@@ -26,12 +26,14 @@ pub struct Fun<'a> {
     cell: Option<Cell>,
     /// The steps of the junctions whose runs it is made in, which its runs are in too.
     steps: Option<&'a StepLink<'a>>,
+    /// What its runs share with the run it is made in.
+    shared: Rc<Shared>,
     /// The built-in its body calls where `native` gives one.
     native: Option<&'static Builtin>,
     /// The function arguments of that call, made on first use.
     funs: OnceCell<Box<[Fun<'a>]>>,
     /// The run its value arguments are evaluated in, made on first use.
-    run: OnceCell<Env<'a>>,
+    run: OnceCell<Run<'a>>,
     /// Their values, kept from one call at once to the next (`Kept`), made on first use.
     kept: OnceCell<Kept>,
 }
@@ -87,6 +89,7 @@ impl<'a> Fun<'a> {
         lex: Option<Rc<Lex>>,
         cell: Option<Cell>,
         steps: Option<&'a StepLink<'a>>,
+        shared: &Rc<Shared>,
     ) -> Fun<'a> {
         let native = match body.pipe() {
             Some(Pipe::App(ast::Fun::Builtin(b), args))
@@ -98,13 +101,13 @@ impl<'a> Fun<'a> {
             _ => None,
         };
         let (funs, run, kept) = Default::default();
-        Fun { id, passes, body, lex, cell, steps, native, funs, run, kept }
+        Fun { id, passes, body, lex, cell, steps, shared: shared.clone(), native, funs, run, kept }
     }
 
     /// The function written at `at` in the run `lex`: a parameter's argument or a function
     /// variable's closure, as written where they come from, and a function without parameters
     /// by the definition a call runs.
-    fn new(at: At, lex: Option<Rc<Lex>>, passes: &'a Compiled, steps: Option<&'a StepLink<'a>>) -> Fun<'a> {
+    fn new(at: At, lex: Option<Rc<Lex>>, passes: &'a Compiled, steps: Option<&'a StepLink<'a>>, shared: &Rc<Shared>) -> Fun<'a> {
         let (mut at, mut lex) = (at, lex);
         loop {
             (at, lex) = match at.pipe() {
@@ -124,14 +127,14 @@ impl<'a> Fun<'a> {
                     };
                     match &c.body {
                         FnBody::Term(l) if !matches!(l.pipe, Pipe::Apply(_)) => (At::Lambda(l.clone()), Some(c.lex.clone())),
-                        _ => return Fun::of_body(None, passes, Body::Partial(c), None, None, steps),
+                        _ => return Fun::of_body(None, passes, Body::Partial(c), None, None, steps, shared),
                     }
                 }
                 Pipe::Apply(_) => {
                     let At::Arg(args, i) = &at else { unreachable!("a function value's call with parameters left is applied whole") };
                     let l = args.fun_arg(*i).lambda.clone().expect("the function value of a call with parameters left");
                     let c = Closure::over(&l, lex.as_ref().expect("a call written in a run"));
-                    return Fun::of_body(None, passes, Body::Partial(c), None, None, steps);
+                    return Fun::of_body(None, passes, Body::Partial(c), None, None, steps, shared);
                 }
                 Pipe::App(ast::Fun::Def(c), args) if let Some(i) = c.def.slot.filter(|_| c.def.late()) => {
                     let d = passes.def_at(i, &c.def.name, &c.def.module);
@@ -141,7 +144,7 @@ impl<'a> Fun<'a> {
                     // Fed as it is, it is the definition wherever it is written.
                     let plain = args.cell.joint().is_none_or(|j| j.plain);
                     let id = passes.ids.of(if plain { d.serial.0 } else { args.cell.serial() });
-                    return Fun::of_body(Some(id), passes, Body::Def(d, &d.pipeline), None, Some(args.cell.clone()), steps);
+                    return Fun::of_body(Some(id), passes, Body::Def(d, &d.pipeline), None, Some(args.cell.clone()), steps, shared);
                 }
                 _ => break,
             };
@@ -154,17 +157,17 @@ impl<'a> Fun<'a> {
             }
             At::Lambda(l) => ((bare || l.closed()).then(|| node(&l.pipe, None)).flatten(), Body::Lambda(l)),
         };
-        Fun::of_body(id.map(|n| passes.ids.of(n)), passes, body, lex, None, steps)
+        Fun::of_body(id.map(|n| passes.ids.of(n)), passes, body, lex, None, steps, shared)
     }
 
     /// The function argument `i` of the call `call`.
     pub fn of(call: &Call<'a>, i: usize) -> Fun<'a> {
         let env = call.env();
         if let Some(s) = call.step(i) {
-            return Fun::of_body(None, env.passes, Body::Step(s), None, None, env.steps);
+            return Fun::of_body(None, env.passes, Body::Step(s), None, None, env.steps, &env.shared);
         }
         let lex = env.lex.borrow().clone();
-        Fun::new(At::Arg(call.args().clone(), i), Some(lex), env.passes, env.steps)
+        Fun::new(At::Arg(call.args().clone(), i), Some(lex), env.passes, env.steps, &env.shared)
     }
 
     /// Tells functions apart in memo keys: no two functions that may give different results
@@ -191,8 +194,8 @@ impl<'a> Fun<'a> {
         if let Some(e) = super::eval::failed() {
             return Err(e);
         }
-        let env = Env::in_steps(self.passes, self.steps);
-        scoped(|| deeper(|| self.name(), || self.body_on(x, &env)))
+        let env = self.own_run();
+        scoped(|| env.deeper(|| self.name(), || self.body_on(x, &env)))
     }
 
     /// `call` with `state` the innermost state of its type in that run.
@@ -200,11 +203,16 @@ impl<'a> Fun<'a> {
         if let Some(e) = super::eval::failed() {
             return Err(e);
         }
-        let env = Env::in_steps(self.passes, self.steps);
-        env.with_state(state, || scoped(|| deeper(|| self.name(), || self.body_on(x, &env))))
+        let env = self.own_run();
+        env.with_state(state, || scoped(|| env.deeper(|| self.name(), || self.body_on(x, &env))))
     }
 
-    fn body_on(&self, x: Value, env: &Env) -> Result<Value, Error> {
+    /// A run of its own, with no states.
+    fn own_run(&self) -> Run<'a> {
+        Run::nested(self.passes, self.steps, self.shared.clone())
+    }
+
+    fn body_on(&self, x: Value, env: &Run) -> Result<Value, Error> {
         let code = match &self.body {
             Body::Partial(c) => return super::compile::run_closure(env, c, Last::Own(x)),
             Body::Step(s) => return s(Last::Own(x)),
@@ -239,7 +247,8 @@ impl Compiled {
     /// last, as a function argument handle; `None` where it defines none.
     pub fn function(&self, full: &str) -> Option<Fun<'_>> {
         let d = self.defs.iter().find(|d| d.full() == full && d.params.is_empty())?;
-        Some(Fun::new(At::Lambda(Arc::new(Lambda::new(super::defs::Call::bare(d)))), None, self, None))
+        let shared = Shared::new(super::run::DEFAULT_MAX_DEPTH);
+        Some(Fun::new(At::Lambda(Arc::new(Lambda::new(super::defs::Call::bare(d)))), None, self, None, &shared))
     }
 }
 
@@ -361,11 +370,11 @@ impl<'f, 'a> NativeCall<'f, 'a> {
     ) -> Result<R, Error> {
         let (fun, b) = (self.fun, self.builtin);
         let args = call_args(fun.body.pipe());
-        deeper(
+        fun.shared.deeper(
             || fun.name(),
             || {
                 let run = fun.run.get_or_init(|| {
-                    let run = Env::in_steps(fun.passes, fun.steps);
+                    let run = fun.own_run();
                     if let Some(l) = &fun.lex {
                         run.lex.replace(l.clone());
                     }
@@ -374,7 +383,7 @@ impl<'f, 'a> NativeCall<'f, 'a> {
                 let funs = fun.funs.get_or_init(|| {
                     let step = |i: usize| b.sig.param(i).is_some_and(|p| p.ty.is_step());
                     let funs = (0..args.len()).filter(|i| step(*i));
-                    funs.map(|i| Fun::new(At::Arg(args.clone(), i), fun.lex.clone(), fun.passes, fun.steps)).collect()
+                    funs.map(|i| Fun::new(At::Arg(args.clone(), i), fun.lex.clone(), fun.passes, fun.steps, &fun.shared)).collect()
                 });
                 let kept = fun.kept.get_or_init(|| Kept::new(run, b, args, args.len()));
                 let nothing = &Value::Nothing;

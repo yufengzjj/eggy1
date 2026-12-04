@@ -7,7 +7,7 @@ use super::types::{Param, Ty};
 use super::vars::var;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
 /// A term of Tenon (`crate`): a step, which maps the value it is given
 /// to another (`lowbits | rewrite | (repeat 3 egglog)`, `size + 1`). Every function, built-in
@@ -393,7 +393,7 @@ mod slots {
 pub struct CellData {
     bits: AtomicU64,
     dicts: Owned<CallDicts>,
-    fast: AtomicU8,
+    structural: AtomicBool,
     unfilled: AtomicBool,
     reads_handed: AtomicBool,
     joint: Owned<Joint>,
@@ -518,10 +518,6 @@ impl Drop for Replaced {
 /// structural, by `Value::same`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fast {
-    /// Not looked at yet.
-    Unknown,
-    /// As a call, by its dictionary.
-    Call,
     Same,
     Op(super::std::Operator),
 }
@@ -543,7 +539,7 @@ impl Cell {
         Cell(Held::new(CellData {
             bits: AtomicU64::new(0),
             dicts: Owned::none(),
-            fast: AtomicU8::new(0),
+            structural: AtomicBool::new(false),
             unfilled: AtomicBool::new(false),
             reads_handed: AtomicBool::new(false),
             joint: Owned::none(),
@@ -602,7 +598,9 @@ impl Cell {
         if let Some(ds) = o.dicts() {
             self.set_dicts(ds.srcs.clone());
         }
-        self.set_fast(o.fast());
+        if o.compares_structurally() {
+            self.set_compares_structurally();
+        }
     }
 
     /// Takes the conversions of the arguments `o` holds.
@@ -687,25 +685,14 @@ impl Cell {
         }
     }
 
-    /// How the call of a method runs (`Fast`).
+    /// The call is a comparison `==` whose dictionary is structural (`Fast::Same`).
     #[inline]
-    pub fn fast(&self) -> Fast {
-        match self.0.fast.load(Ordering::Relaxed) {
-            0 => Fast::Unknown,
-            1 => Fast::Call,
-            2 => Fast::Same,
-            c => Fast::Op(super::std::Operator::of_code(c - 3)),
-        }
+    pub fn compares_structurally(&self) -> bool {
+        self.0.structural.load(Ordering::Relaxed)
     }
 
-    pub fn set_fast(&self, f: Fast) {
-        let c = match f {
-            Fast::Unknown => 0,
-            Fast::Call => 1,
-            Fast::Same => 2,
-            Fast::Op(o) => 3 + o.code(),
-        };
-        self.0.fast.store(c, Ordering::Relaxed);
+    pub fn set_compares_structurally(&self) {
+        self.0.structural.store(true, Ordering::Relaxed);
     }
 }
 
@@ -817,7 +804,7 @@ impl Args {
     /// The code of argument `i` as a step.
     #[inline]
     pub(crate) fn code(&self, i: usize) -> &super::compile::Code {
-        self.arg_code(i).step.get(|| super::compile::step(&self.list.pipes[i]))
+        self.arg_code(i).step.get(|| super::compile::node(&self.list.pipes[i]))
     }
 
     /// The code of argument `i` as the value of a parameter of type `t`.
@@ -841,13 +828,13 @@ impl Args {
     /// An argument is evaluated one way for its parameter, which the first code made fixes.
     #[inline]
     fn value_as(&self, i: usize, kind: super::compile::ArgKind) -> &super::compile::Expr {
-        self.arg_code(i).value.get_or_init(|| super::compile::value_arg(&self.list.pipes[i], kind))
+        self.arg_code(i).value.get_or_init(|| super::compile::arg(&self.list.pipes[i], kind))
     }
 
     /// The code of argument `i` as an expression on the value it reads.
     #[inline]
     pub(crate) fn expr_code(&self, i: usize) -> &super::compile::Expr {
-        self.arg_code(i).expr.get_or_init(|| super::compile::value(&self.list.pipes[i]))
+        self.arg_code(i).expr.get_or_init(|| super::compile::expr(&self.list.pipes[i]))
     }
 
     /// What a function argument made of argument `i` needs.
@@ -865,7 +852,7 @@ impl Args {
     /// The code of argument `i` as a condition.
     #[inline]
     pub(crate) fn cond_code(&self, i: usize) -> &super::compile::Word {
-        self.arg_code(i).cond.get_or_init(|| super::compile::cond(&self.list.pipes[i]))
+        self.arg_code(i).cond.get_or_init(|| super::compile::word(&self.list.pipes[i]))
     }
 }
 

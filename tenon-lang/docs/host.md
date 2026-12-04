@@ -121,7 +121,7 @@ l.func("toy.drop_first", native!(drop_first));   // (extern (drop_first s:sym) s
 - `id()`：在缓存键里区分函数：一个进程里可能给出不同结果的两个函数从不同号，没变的同一项一直同号（原样交过去的定义在哪里写都是它的号，别的是写出的那一项的号，运行时做的项各有新号；改写了它开头的库或序言里的函数的程序，共有的项在它里面另有号）；读所在运行的变量的函数是 `None`，结果不该缓存；它自己先绑定再读的变量不算（序列里前面的赋值、`case` 的分支绑定的名字），展开的 `@inline` 函数体里的也不算，包括调用留给上一步的输出的参数（`(index 0) | (else 0) | list.one` 有 `id`）。
 - `name()`：函数名或写出的项，用于报错。
 - `failed()`：同 `Call::failed`。
-- `Compiled::function(full)`：程序里全名 `full`、除了最后一个参数没有参数的定义，作成 `Fun`（没有这个定义时 `None`），给程序外面的代码调用；在运行里调用（`execute_then`），借着 `Compiled`（宿主的测试由它拿库的源里的定义，像内置函数收到的函数参数那样调用）。
+- `Compiled::function(full)`：程序里全名 `full`、除了最后一个参数没有参数的定义，作成 `Fun`（没有这个定义时 `None`），给程序外面的代码调用，它的调用是自己的运行（层数默认 2000）；在运行里调用（`execute_then`），借着 `Compiled`（宿主的测试由它拿库的源里的定义，像内置函数收到的函数参数那样调用）。
 - `native()`：**快路径**。函数体只是一个内置函数的调用、最后一个参数留给上一步的输出、值参数不读那个输出时（`toy.memo` 收到的 `(caps limit)`），给出 `NativeCall`：`builtin()` 是被调用的内置函数（登记的 `extern`；读程序时做的标签构造函数、`case` 和方法没有快路径），`with_values(f)` 深一层、用这次调用的值参数的值和函数参数（`&[Fun]`）调用 `f`，值和 `Fun` 在第一次用时做好、之后重用。`junction()` 是检查给这个调用选的 `@junction` 定义。库按 `Builtin::id`（或模块和名字）认出这个内置函数，直接调用它的 Rust 代码，不经值：
 
 ```rust
@@ -184,7 +184,7 @@ fn run_fast(p: &Fun, g: Value) -> Result<Value, Error> {
 - **`run(source, &options)`**：读、查、跑，给出 `Outcome { value, warnings }`。
 - **`execute(&compiled, &options)`**：跑读好的程序，给出 `Ran { value, written }`：`value` 是最后一个顶层语句的值（最后是定义或赋值时没有），`written` 是它照类型的 `show` 写出的文本。
 - **`execute_then(&compiled, &options, f)`**：同 `execute`，然后在程序最外层的作用域里调用 `f`（全局变量还是程序给的值），给出 `(Ran, f 的结果)`；测试用它在默认程序的变量下调用库的代码。
-- **`Options { max_depth, print }`**：`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。`print`（`Option<Rc<dyn Fn(&str)>>`）是 `print` 写出的去处：每次 `print` 调用它一次，给出写的一行连同换行（`"a 1
+- **`Options { max_depth, print }`**：`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）；层数按这次运行数，原生代码里再 `execute` 的运行从 0 数起，`Fun::call` 和它所在的运行合起来数。`print`（`Option<Rc<dyn Fn(&str)>>`）是 `print` 写出的去处：每次 `print` 调用它一次，给出写的一行连同换行（`"a 1
 "`）；`None`（默认）是启动这次运行的运行的去处——原生代码在运行里再 `execute` 的运行写到外面的运行的去处，最外层是进程的 stderr。去处是线程的状态，运行结束时恢复。语言写出的只有 `print`：`assert` 的失败是错误，警告是返回的。宿主要给全局变量设值时把 `NAME = VALUE` 写进程序的源（《[程序](program.md#run-api)》 第 3 节），eggy1 的命令行就是这样写 `mba.num_type = "u8"` 的。
 - **`Error`**：读、查、跑的错误都是它，`run`、`execute`、`install`、`check` 和原生代码都返回 `Result<_, tenon_lang::Error>`。消息是私有的：`Error::new(msg)` 做一个，`message()` 读，`Display` 写出它。`fail()` 把它记成当前运行的错误，给嵌套的运行用：在 `Fun::call` 里失败、又不能返回 `Result` 的代码（只给出 `Option` 的回调）调 `e.fail()`，之后这个运行的每一步都给出这个错误；外层用 `Call::failed()`、`Fun::failed()` 查。
 

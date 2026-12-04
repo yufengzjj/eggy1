@@ -3,7 +3,7 @@
 
 use super::ast::Args;
 use super::error::Error;
-use super::eval::{Env, Last, Value, run_arg};
+use super::eval::{Run, Last, Value, run_arg};
 use super::rep::Arg;
 use super::traits::{Dict, WhereDicts};
 use std::any::Any;
@@ -18,19 +18,19 @@ pub(crate) type Step<'c> = &'c (dyn Fn(Last) -> Result<Value, Error> + 'c);
 pub struct Call<'c> {
     args: &'c Args,
     values: &'c [Value],
-    env: &'c Env<'c>,
+    env: &'c Run<'c>,
     step: Option<Step<'c>>,
 }
 
 impl<'c> Call<'c> {
     #[inline]
-    pub(crate) fn new(args: &'c Args, values: &'c [Value], env: &'c Env<'c>) -> Call<'c> {
+    pub(crate) fn new(args: &'c Args, values: &'c [Value], env: &'c Run<'c>) -> Call<'c> {
         Call { args, values, env, step: None }
     }
 
     /// The call `args` of a junction's built-in, `step` its first argument.
     #[inline]
-    pub(crate) fn of_step(args: &'c Args, env: &'c Env<'c>, step: Step<'c>) -> Call<'c> {
+    pub(crate) fn of_step(args: &'c Args, env: &'c Run<'c>, step: Step<'c>) -> Call<'c> {
         Call { args, values: &[], env, step: Some(step) }
     }
 
@@ -65,7 +65,7 @@ impl<'c> Call<'c> {
     }
 
     #[inline]
-    pub(crate) fn env(&self) -> &'c Env<'c> {
+    pub(crate) fn env(&self) -> &'c Run<'c> {
         self.env
     }
 
@@ -109,7 +109,7 @@ impl<'c> Call<'c> {
         }) != 0
     }
 
-    /// The innermost state of type `T` (`Env::with_state`).
+    /// The innermost state of type `T` (`Run::with_state`).
     #[inline]
     pub fn state<T: Any>(&self) -> Option<Rc<T>> {
         self.env.state::<T>()
@@ -135,6 +135,6 @@ impl<'c> Call<'c> {
     /// A number that tells the run the call is in from the other runs under way.
     #[inline]
     pub fn run_id(&self) -> usize {
-        self.env as *const Env as usize
+        self.env as *const Run as usize
     }
 }

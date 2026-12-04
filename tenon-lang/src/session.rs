@@ -3,7 +3,7 @@
 
 use crate::ast::{Holds, Pipe, Slot};
 use crate::check::holds_fn;
-use crate::eval::{Lex, StepKind, Value, clear_failed, keeping, step_kind, with_max_depth, with_print};
+use crate::eval::{Lex, StepKind, Value, clear_failed, step_kind, with_print};
 use crate::run::{DEFAULT_MAX_DEPTH, Gives, Top, run_tops, top_env, written};
 use crate::source::{Program, items_of, top_assignment};
 use crate::types::Ty;
@@ -126,19 +126,17 @@ impl Session {
         let (lexes, vals, print) = (&self.lexes, &mut self.values, self.print.clone());
         let r = with_values(&mut self.globals, || {
             parsing(&mut p.globals.clone(), || {
-                with_print(print, || with_max_depth(DEFAULT_MAX_DEPTH, || {
+                with_print(print, || {
                     crate::registry::start();
                     clear_failed();
-                    keeping(p, || {
-                        let env = top_env(p, &lexes[0]);
-                        run_tops(p.program[from..].iter(), &env, lexes, vals)?;
-                        env.lex.replace(lexes[0].clone());
-                        match write {
-                            true => written(&env, vals[0].as_ref(), shows),
-                            false => Ok(None),
-                        }
-                    })
-                }))
+                    let env = top_env(p, &lexes[0], DEFAULT_MAX_DEPTH);
+                    run_tops(p.program[from..].iter(), &env, lexes, vals)?;
+                    env.lex.replace(lexes[0].clone());
+                    match write {
+                        true => written(&env, vals[0].as_ref(), shows),
+                        false => Ok(None),
+                    }
+                })
             })
         });
         match r {

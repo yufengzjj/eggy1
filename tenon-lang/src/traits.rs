@@ -5,7 +5,7 @@
 use super::ast::{Args, Cell, Pipe};
 use super::builtins::Impl;
 use super::error::Error;
-use super::eval::{Env, Last, Steps, Value};
+use super::eval::{Run, Last, Steps, Value};
 use super::types::{Param, Rep, Sig, Ty};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -246,7 +246,7 @@ impl Dict {
 
     /// The method `m` of its trait on the values `vals` (`Value::None` for function arguments,
     /// which `args` holds) and `last`, in the run of `env`.
-    pub(crate) fn run(&self, m: usize, args: &Args, vals: &[Value], last: Last, env: &Env) -> Steps {
+    pub(crate) fn run(&self, m: usize, args: &Args, vals: &[Value], last: Last, env: &Run) -> Steps {
         let Some(imp) = &self.0.imp.get() else {
             return match self.0.tr.core {
                 Some(Core::Eq) => Ok(Value::Word(self.tuple_eq(env, &vals[0], last.get())? as u64)),
@@ -263,7 +263,7 @@ impl Dict {
                         false => vals.get(i).cloned().unwrap_or_else(|| last.get().clone()),
                     }));
                 }
-                let code = code.get(|| super::compile::step(call));
+                let code = code.get(|| super::compile::node(call));
                 env.in_method(given, self.0.subs.clone(), || code(env, last.value()))
             }
             Method::Extern { sig, imp: run } => {
@@ -308,7 +308,7 @@ impl Dict {
         }
     }
 
-    fn tuple_eq(&self, env: &Env, x: &Value, y: &Value) -> Result<bool, Error> {
+    fn tuple_eq(&self, env: &Run, x: &Value, y: &Value) -> Result<bool, Error> {
         match (x, y) {
             (Value::Tuple(a), Value::Tuple(b)) => {
                 for ((d, a), b) in self.0.subs.iter().zip(a.iter()).zip(b.iter()) {
@@ -324,7 +324,7 @@ impl Dict {
 
     /// Whether the tuple `x` comes before `y`: by its first position, then by the next where
     /// those are equal, each by the dictionary of `ord` of its position.
-    fn tuple_lt(&self, env: &Env, x: &Value, y: &Value) -> Result<bool, Error> {
+    fn tuple_lt(&self, env: &Run, x: &Value, y: &Value) -> Result<bool, Error> {
         if let (Value::Tuple(a), Value::Tuple(b)) = (x, y) {
             for ((d, a), b) in self.0.subs.iter().zip(a.iter()).zip(b.iter()) {
                 if d.lt(env, a, b)? {
@@ -338,7 +338,7 @@ impl Dict {
         Ok(false)
     }
 
-    fn tuple_show(&self, env: &Env, x: &Value) -> Result<String, Error> {
+    fn tuple_show(&self, env: &Run, x: &Value) -> Result<String, Error> {
         match x {
             Value::Tuple(vs) => Ok(format!("({})", self.0.subs.iter().zip(vs.iter()).map(|(d, v)| d.show(env, v)).collect::<Result<Vec<_>, _>>()?.join(", "))),
             v => unreachable!("a tuple, not {}", super::builtins::shown(v)),
@@ -347,12 +347,12 @@ impl Dict {
 
     /// The method `m` of its trait on the values `vals` and `last`, called from Rust.
     #[cfg(test)]
-    pub fn call(&self, m: usize, vals: Vec<Value>, last: Value, env: &Env) -> Steps {
+    pub fn call(&self, m: usize, vals: Vec<Value>, last: Value, env: &Run) -> Steps {
         self.run(m, &NO_ARGS, &vals, Last::Own(last), env)
     }
 
     /// `x == y` by this dictionary of `eq`.
-    pub fn eq(&self, env: &Env, x: &Value, y: &Value) -> Result<bool, Error> {
+    pub fn eq(&self, env: &Run, x: &Value, y: &Value) -> Result<bool, Error> {
         if self.structural() {
             return Ok(x.same(y));
         }
@@ -360,7 +360,7 @@ impl Dict {
     }
 
     /// `x < y` by this dictionary of `ord`.
-    pub fn lt(&self, env: &Env, x: &Value, y: &Value) -> Result<bool, Error> {
+    pub fn lt(&self, env: &Run, x: &Value, y: &Value) -> Result<bool, Error> {
         Ok(super::builtins::word_of(&self.run(0, &NO_ARGS, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
     }
 
@@ -374,7 +374,7 @@ impl Dict {
     }
 
     /// `x` as this dictionary of `show` writes it.
-    pub fn show(&self, env: &Env, x: &Value) -> Result<String, Error> {
+    pub fn show(&self, env: &Run, x: &Value) -> Result<String, Error> {
         if self.structural() {
             return Ok(super::builtins::shown(x));
         }
@@ -596,7 +596,7 @@ fn write(obs: &[Ob], wheres: &Wheres) -> Result<(), String> {
             Want::Trait(t) => vec![src(t, &ob.args[0], wheres, &ob.who)?],
             Want::Compare => match src(&core(Core::Eq), &ob.args[0], wheres, &ob.who)? {
                 DictSrc::Built(d) if d.structural() => {
-                    ob.cell.set_fast(super::ast::Fast::Same);
+                    ob.cell.set_compares_structurally();
                     Vec::new()
                 }
                 s => vec![s],

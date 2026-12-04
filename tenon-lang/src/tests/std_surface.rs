@@ -16,7 +16,6 @@ const INTERNAL: &[&str] = &[
     "Dict::eq",
     "Dict::structural",
     "Elem::named",
-    "Env::reg",
     "Holds::Value",
     "Impl::Operator",
     "Impl::native",
@@ -27,6 +26,7 @@ const INTERNAL: &[&str] = &[
     "Lit::Str",
     "Pipe::Lit",
     "Pipe::Var",
+    "Run::reg",
     "Slot::Local",
     "ast::Args",
     "ast::Holds",
@@ -38,7 +38,6 @@ const INTERNAL: &[&str] = &[
     "builtins::PRINTED",
     "builtins::shown",
     "builtins::word_of",
-    "eval::Env",
     "eval::distinct",
     "eval::printed",
     "traits::Dict",
@@ -246,7 +245,7 @@ fn the_scan_finds_internal_items() {
     let mut d = Defined::default();
     let defs = "pub enum Impl {}\npub struct Call;\npub enum Value {}\nimpl Impl {\n    pub fn native(f: F) -> Impl {}\n}\nimpl Call {\n    pub(crate) fn dicts(&self) {}\n    pub fn new(c: C) {}\n    pub fn run(&self) {}\n    pub(crate) fn len(&self) {}\n}\nimpl Value {\n    pub(crate) fn opt(x: X) {}\n}\n";
     d.read(defs, &public);
-    let text = "use super::eval::{Env, Value};\nuse crate::call::Call;\nlet v = Value::opt(x) + Impl::native(f) + Call::new(c) + Vec::new();\nc.dicts()[0].len() + c.run() // super::vars::x";
+    let text = "use super::eval::{Run, Value};\nuse crate::call::Call;\nlet v = Value::opt(x) + Impl::native(f) + Call::new(c) + Vec::new();\nc.dicts()[0].len() + c.run() // super::vars::x";
     let found = internal(&code(text), &public, &d);
-    assert_eq!(found.iter().map(String::as_str).collect::<Vec<_>>(), ["Call::dicts", "Impl::native", "Value::opt", "eval::Env"]);
+    assert_eq!(found.iter().map(String::as_str).collect::<Vec<_>>(), ["Call::dicts", "Impl::native", "Value::opt", "eval::Run"]);
 }

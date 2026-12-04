@@ -199,19 +199,19 @@ impl Def {
 
     /// The code of `body`.
     pub(crate) fn body_code(&self) -> &super::compile::Code {
-        self.code.get(|| super::compile::step(&self.body))
+        self.code.get(|| super::compile::node(&self.body))
     }
 
     /// The code of the tuple or function value `body` gives.
     pub(crate) fn value_code(&self) -> &super::compile::Expr {
-        self.value_code.get(|| super::compile::tuple_value(&self.body))
+        self.value_code.get(|| super::compile::tuple(&self.body))
     }
 
     /// The code of `pipeline`.
     pub(crate) fn pipeline_code(&self) -> &super::compile::Code {
         match Arc::ptr_eq(&self.pipeline, &self.body) {
             true => self.body_code(),
-            false => self.pipeline_code.get(|| super::compile::step(&self.pipeline)),
+            false => self.pipeline_code.get(|| super::compile::node(&self.pipeline)),
         }
     }
 

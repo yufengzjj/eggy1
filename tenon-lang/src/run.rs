@@ -2,7 +2,7 @@
 //! its top-level steps run once, in order, as one sequence that starts with no previous output.
 
 use super::ast::{Holds, Pipe, Slot};
-use super::eval::{Env, Lex, StepKind, Value, clear_failed, failed, scoped, step_kind};
+use super::eval::{Run, Lex, StepKind, Value, clear_failed, failed, scoped, step_kind};
 use super::program::Compiled;
 use super::error::Error;
 use super::source::Program;
@@ -121,20 +121,21 @@ pub fn execute_then<R>(
     options: &Options,
     f: impl FnOnce() -> R,
 ) -> Result<(Ran, R), Error> {
-    parsing(&mut p.globals.clone(), || super::eval::with_print(options.print.clone(), || super::eval::with_max_depth(options.max_depth, || run_program(p, f))))
+    parsing(&mut p.globals.clone(), || super::eval::with_print(options.print.clone(), || run_program(p, options.max_depth, f)))
 }
 
 /// `execute_then` with the names of `p` the ones the parse under way defines, as the program
 /// writes them.
 fn run_program<R>(
     p: &Compiled,
+    max_depth: u32,
     f: impl FnOnce() -> R,
 ) -> Result<(Ran, R), Error> {
     super::registry::start();
     clear_failed();
-    super::eval::keeping(p, || scoped(|| {
+    scoped(|| {
         let lexes: Vec<std::rc::Rc<Lex>> = (0..=p.seqs.len()).map(|_| Lex::new(None)).collect();
-        let env = top_env(p, &lexes[0]);
+        let env = top_env(p, &lexes[0], max_depth);
         // The value the last step of each sequence gave or passed on: none until a step gives one.
         let mut values: Vec<Option<Value>> = lexes.iter().map(|_| None).collect();
         run_tops(p.program.iter().filter(|t| t.run), &env, &lexes, &mut values)?;
@@ -142,12 +143,12 @@ fn run_program<R>(
         let value = values.swap_remove(0);
         let written = written(&env, value.as_ref(), p.shows.clone())?;
         Ok((Ran { value, written }, f()))
-    }))
+    })
 }
 
 /// Runs the top-level steps `tops` in order, each in its sequence's run (`lexes`) on the value
 /// that sequence's steps before gave or passed on (`values`).
-pub(crate) fn run_tops<'t>(tops: impl Iterator<Item = &'t Top>, env: &Env, lexes: &[std::rc::Rc<Lex>], values: &mut [Option<Value>]) -> Result<(), Error> {
+pub(crate) fn run_tops<'t>(tops: impl Iterator<Item = &'t Top>, env: &Run, lexes: &[std::rc::Rc<Lex>], values: &mut [Option<Value>]) -> Result<(), Error> {
     for t in tops {
         let lex = &lexes[t.seq];
         env.lex.replace(lex.clone());
@@ -159,7 +160,7 @@ pub(crate) fn run_tops<'t>(tops: impl Iterator<Item = &'t Top>, env: &Env, lexes
             }
             _ => {
                 let had = value.is_some();
-                let v = t.code.get(|| super::compile::step(&t.pipe))(env, value.take().unwrap_or(Value::Nothing))?;
+                let v = t.code.get(|| super::compile::node(&t.pipe))(env, value.take().unwrap_or(Value::Nothing))?;
                 *value = (had || step_kind(&t.pipe) != StepKind::Nothing).then_some(v);
             }
         }
@@ -171,7 +172,7 @@ pub(crate) fn run_tops<'t>(tops: impl Iterator<Item = &'t Top>, env: &Env, lexes
 }
 
 /// `value` as the dictionary of `show` the check wrote into `shows` writes it.
-pub(crate) fn written(env: &Env, value: Option<&Value>, shows: super::ast::Cell) -> Result<Option<String>, Error> {
+pub(crate) fn written(env: &Run, value: Option<&Value>, shows: super::ast::Cell) -> Result<Option<String>, Error> {
     Ok(match (value, env.call_dicts(&super::ast::Args::with_cell(Vec::new(), shows))) {
         (Some(v), Some(ds)) => Some(ds[0].show(env, v)?),
         (Some(v), None) => Some(super::builtins::shown(v)),
@@ -186,8 +187,8 @@ pub(crate) fn value(source: &str) -> Result<Option<Value>, Error> {
 }
 
 /// The run of the top-level steps, with the program's value variables.
-pub(crate) fn top_env<'a>(p: &'a Compiled, lex: &std::rc::Rc<Lex>) -> Env<'a> {
-    let env = Env::new(p);
+pub(crate) fn top_env<'a>(p: &'a Compiled, lex: &std::rc::Rc<Lex>, max_depth: u32) -> Run<'a> {
+    let env = Run::new(p, max_depth);
     env.lex.replace(lex.clone());
     env
 }

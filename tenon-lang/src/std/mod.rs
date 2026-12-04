@@ -71,45 +71,6 @@ pub enum Operator {
 }
 
 impl Operator {
-    const ALL: [Operator; 9] = [Operator::Add, Operator::Sub, Operator::Mul, Operator::Div, Operator::Less, Operator::Equal, Operator::Not, Operator::And, Operator::Or];
-
-    /// Its place among the operators, which a cell holds (`ast::Cell::fast`).
-    pub(crate) fn code(self) -> u8 {
-        Operator::ALL.iter().position(|o| *o == self).expect("an operator") as u8
-    }
-
-    pub(crate) fn of_code(c: u8) -> Operator {
-        Operator::ALL[c as usize]
-    }
-
-    /// The value of a call with the operands `args`, evaluated on `set` in the run of `env`:
-    /// `&&` and `||` evaluate each only while the result is open.
-    #[cfg(feature = "testing")]
-    #[inline]
-    pub(crate) fn apply(self, env: &super::eval::Env, args: &[Pipe], set: &Value) -> Result<u64, Error> {
-        Ok(match (self, args) {
-            (Operator::Not, [x]) => (env.word(x, set)? == 0) as u64,
-            (Operator::And, xs) => {
-                for c in xs {
-                    if env.word(c, set)? == 0 {
-                        return Ok(0);
-                    }
-                }
-                1
-            }
-            (Operator::Or, xs) => {
-                for c in xs {
-                    if env.word(c, set)? != 0 {
-                        return Ok(1);
-                    }
-                }
-                0
-            }
-            (o, [x, y]) => o.words(env.word(x, set)?, env.word(y, set)?),
-            _ => unreachable!("{self:?} applied to {} operands", args.len()),
-        })
-    }
-
     /// The method on the values `x` and `y`, as a dictionary runs it.
     pub(crate) fn values(self, x: &Value, y: &Value) -> Value {
         Value::Word(self.words(word_of(x), word_of(y)))

@@ -6,8 +6,6 @@ use super::ast::{Fun, Holds, Pipe, Slot};
 use super::builtins::{Builtin, Impl};
 use super::defs::Defs;
 use super::eval::{Last, Value};
-#[cfg(feature = "testing")]
-use super::{ast::Args, eval::{Env, Steps, step}};
 use super::hash::FastMap;
 use super::syntax::{Node, Syn};
 use super::types::{Hint, Param, Rep, Sig, Sum, Ty};
@@ -430,26 +428,6 @@ pub struct Cases {
 }
 
 impl Cases {
-    /// The branch for `x`, run on what it takes; the branches are `args`, the value taken apart
-    /// after them where written and the branches give no value.
-    #[cfg(feature = "testing")]
-    pub(crate) fn run(&self, args: &Args, last: Last, env: &Env) -> Steps {
-        let n = self.branches.len();
-        let x = match args.get(n).filter(|_| self.nothing) {
-            Some(a) => env.conv(args.cell.wrap(n), env.list_of(a, last.get()))?,
-            None => last.value(),
-        };
-        let Value::Sum(t, carried) = &x else {
-            let msg = "internal error: case takes apart a value of no sum";
-            return Err(super::error::Error::new(msg));
-        };
-        let i = self.branches.iter().position(|b| b.tag == Some(*t)).or_else(|| self.branches.iter().position(|b| b.tag.is_none())).expect("a branch for each tag");
-        match self.branches[i].form {
-            Form::Carried => step(&args[i], carried.as_deref().cloned().expect("a tag that carries a value"), env),
-            Form::Bare => step(&args[i], Value::Nothing, env),
-            Form::Whole => step(&args[i], x.clone(), env),
-        }
-    }
 }
 
 /// The `Cases` of the built-in `b`, where it is a `case`.

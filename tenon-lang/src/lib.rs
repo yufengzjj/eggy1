@@ -1,5 +1,5 @@
 //! Tenon (`tenon-lang/docs/`): its tree, types, syntax tree and reader,
-//! elaboration, definitions, checks, warnings, global variables and evaluator, and the
+//! elaboration, definitions, checks, warnings, global variables and compiled code, and the
 //! language's own library `std`. It knows no host: hosts register their libraries (`install`)
 //! and use only the names below.
 

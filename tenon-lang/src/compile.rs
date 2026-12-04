@@ -9,7 +9,7 @@ use super::builtins::{BuiltinRef, Impl, NativeFn};
 use super::call::Call;
 use super::defs::{Def, Role};
 use super::error::Error;
-use super::eval::{Closure, Env, FnBody, Last, Lex, StepLink, Value, deeper, failed, flows_not, no_word, read_here, scoped, written_at};
+use super::eval::{Closure, Run, FnBody, Last, Lex, StepLink, Value, failed, flows_not, no_word, read_here, scoped, written_at};
 use super::live::{Counted, Kind};
 use super::std::Operator;
 use super::sums::{Cases, Form};
@@ -18,18 +18,18 @@ use super::types::Ty;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
-/// The code of a step: what it gives on the value it is given, in the run `Env`.
-pub(crate) type Code = Arc<dyn Fn(&Env, Value) -> Result<Value, Error> + Send + Sync>;
+/// The code of a step: what it gives on the value it is given, in the run `Run`.
+pub(crate) type Code = Arc<dyn Fn(&Run, Value) -> Result<Value, Error> + Send + Sync>;
 /// The code of an expression: what it gives reading a value in place.
-pub(crate) type Expr = Arc<dyn Fn(&Env, &Value) -> Result<Value, Error> + Send + Sync>;
+pub(crate) type Expr = Arc<dyn Fn(&Run, &Value) -> Result<Value, Error> + Send + Sync>;
 /// The code of an expression of a type carried as a word.
-pub(crate) type Word = Arc<dyn Fn(&Env, &Value) -> Result<u64, Error> + Send + Sync>;
+pub(crate) type Word = Arc<dyn Fn(&Run, &Value) -> Result<u64, Error> + Send + Sync>;
 /// The code of the call a function value with parameters left makes once each is given: what
 /// it gives on its last parameter's value, its arguments reading the value the application was
 /// handed where its cell says they read one (`Cell::reads_handed`).
-pub(crate) type Handed = Arc<dyn Fn(&Env, Option<&Value>, Value) -> Result<Value, Error> + Send + Sync>;
+pub(crate) type Handed = Arc<dyn Fn(&Run, Option<&Value>, Value) -> Result<Value, Error> + Send + Sync>;
 /// The code of a `@junction` or `@convert` chosen at a site, run on a value.
-pub(crate) type RoleCode = Arc<dyn Fn(&Env, &RoleCall, Value) -> Result<Value, Error> + Send + Sync>;
+pub(crate) type RoleCode = Arc<dyn Fn(&Run, &RoleCall, Value) -> Result<Value, Error> + Send + Sync>;
 
 /// The code of an argument of a call: as a step, as the value of its parameter, as an
 /// expression, as a condition; and what a function argument made of it needs.
@@ -75,38 +75,10 @@ impl ArgKind {
     }
 }
 
-/// The code of the step `p`.
-pub(crate) fn step(p: &Pipe) -> Code {
-    #[cfg(feature = "testing")]
-    if old() {
-        return interpreted(p.clone());
-    }
-    node(p)
-}
-
-/// The code of the expression `p`, as `Env::value_of` evaluates it.
-pub(crate) fn value(p: &Pipe) -> Expr {
-    #[cfg(feature = "testing")]
-    if old() {
-        return evaluated(p.clone());
-    }
-    expr(p)
-}
-
-/// The code of the tuple or function value `p` gives, as `Env::tuple_value` evaluates it.
-pub(crate) fn tuple_value(p: &Pipe) -> Expr {
-    #[cfg(feature = "testing")]
-    if old() {
-        let p = p.clone();
-        return Arc::new(move |env, set| env.tuple_value(&p, set));
-    }
-    tuple(p)
-}
-
 macro_rules! code {
     (|$env:ident, $v:ident| $body:expr) => {{
         let count = Counted::new(Kind::Code);
-        Arc::new(move |$env: &Env, $v: Value| {
+        Arc::new(move |$env: &Run, $v: Value| {
             let _ = &count;
             $body
         }) as Code
@@ -116,7 +88,7 @@ macro_rules! code {
 macro_rules! expr_code {
     (|$env:ident, $v:ident| $body:expr) => {{
         let count = Counted::new(Kind::Code);
-        Arc::new(move |$env: &Env, $v: &Value| {
+        Arc::new(move |$env: &Run, $v: &Value| {
             let _ = &count;
             $body
         }) as Expr
@@ -126,7 +98,7 @@ macro_rules! expr_code {
 macro_rules! handed_code {
     (|$env:ident, $h:ident, $v:ident| $body:expr) => {{
         let count = Counted::new(Kind::Code);
-        Arc::new(move |$env: &Env, $h: Option<&Value>, $v: Value| {
+        Arc::new(move |$env: &Run, $h: Option<&Value>, $v: Value| {
             let _ = &count;
             $body
         }) as Handed
@@ -142,7 +114,8 @@ fn after(r: Result<Value, Error>) -> Result<Value, Error> {
     }
 }
 
-fn node(p: &Pipe) -> Code {
+/// The code of the step `p`.
+pub(crate) fn node(p: &Pipe) -> Code {
     if flows_not(p) {
         let f = unfilled(p);
         return code!(|env, v| f(env, &v));
@@ -283,8 +256,8 @@ fn node(p: &Pipe) -> Code {
     }
 }
 
-/// The code of the expression `e`, as `Env::value_of` evaluates it.
-fn expr(e: &Pipe) -> Expr {
+/// The code of the expression `e`: what it gives reading a value in place.
+pub(crate) fn expr(e: &Pipe) -> Expr {
     if flows_not(e) {
         return unfilled(e);
     }
@@ -347,10 +320,9 @@ fn expr(e: &Pipe) -> Expr {
     }
 }
 
-/// The code of the tuple or function value `p` gives, as `Env::tuple_value` evaluates it: a
-/// tuple, a variable that holds one, a call of a function that gives one, or steps that end in
-/// one.
-fn tuple(p: &Pipe) -> Expr {
+/// The code of the tuple or function value `p` gives: a tuple, a variable that holds one, a
+/// call of a function that gives one, or steps that end in one.
+pub(crate) fn tuple(p: &Pipe) -> Expr {
     if flows_not(p) {
         return unfilled(p);
     }
@@ -412,8 +384,7 @@ fn tuple(p: &Pipe) -> Expr {
     }
 }
 
-/// The code of the function value the term `p` stands for, as `Env::closure_of` makes it: a
-/// function variable's, an argument given's or a parameter's, a call with parameters left, the
+/// The code of the function value the term `p` stands for: a function variable's, an argument given's or a parameter's, a call with parameters left, the
 /// one a step gives, or `p` on the value it is given.
 fn closure(p: &Pipe) -> Expr {
     match p {
@@ -470,8 +441,8 @@ fn captured(p: &Pipe) -> Arc<Lambda> {
     }
 }
 
-/// The code of the expression `e` of a type carried as a word, as `Env::word` evaluates it.
-fn word(e: &Pipe) -> Word {
+/// The code of the expression `e` of a type carried as a word, a condition too.
+pub(crate) fn word(e: &Pipe) -> Word {
     let count = Counted::new(Kind::Code);
     match e {
         Pipe::Lit(Lit::Word(n)) => {
@@ -505,27 +476,8 @@ fn word(e: &Pipe) -> Word {
     }
 }
 
-/// The code of the argument `q` as the value of a parameter evaluated as `kind` says, as
-/// `Env::arg_value` evaluates it.
-pub(crate) fn value_arg(q: &Pipe, kind: ArgKind) -> Expr {
-    #[cfg(feature = "testing")]
-    if old() {
-        let (count, q) = (Counted::new(Kind::Code), q.clone());
-        return Arc::new(move |env, set| {
-            let _ = &count;
-            match (kind, &q) {
-                (_, Pipe::Var(Slot::Global(g))) => Ok(super::vars::value(*g)),
-                (ArgKind::Plain, Pipe::Var(Slot::Given(k))) => Ok(env.given(*k)),
-                (ArgKind::Plain, q) => Ok(env.list_of(q, set)),
-                (ArgKind::Tuple, q) => env.tuple_value(q, set),
-                (ArgKind::Function, q) => Ok(Value::Fn(env.closure_of(q)?)),
-            }
-        });
-    }
-    arg(q, kind)
-}
-
-fn arg(q: &Pipe, kind: ArgKind) -> Expr {
+/// The code of the argument `q` as the value of a parameter evaluated as `kind` says.
+pub(crate) fn arg(q: &Pipe, kind: ArgKind) -> Expr {
     match (kind, q) {
         (_, Pipe::Var(Slot::Global(_))) => expr(q),
         (ArgKind::Plain, Pipe::Var(Slot::Given(k))) => {
@@ -536,19 +488,6 @@ fn arg(q: &Pipe, kind: ArgKind) -> Expr {
         (ArgKind::Tuple, q) => tuple(q),
         (ArgKind::Function, q) => closure(q),
     }
-}
-
-/// The code of the argument `q` as a condition, as `Env::word` evaluates it.
-pub(crate) fn cond(q: &Pipe) -> Word {
-    #[cfg(feature = "testing")]
-    if old() {
-        let (count, q) = (Counted::new(Kind::Code), q.clone());
-        return Arc::new(move |env, set| {
-            let _ = &count;
-            env.word(&q, set)
-        });
-    }
-    word(q)
 }
 
 /// How a node is fed the value that flows to it: as it is where its cell's joint is plain,
@@ -564,7 +503,7 @@ impl Feed {
     }
 
     #[inline]
-    fn run(&self, env: &Env, x: Last, f: &dyn Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
+    fn run(&self, env: &Run, x: Last, f: &dyn Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
         match self.plain {
             true => f(None, x),
             false => joined(env, self.cell.joint().expect("the joint of a site fed through one"), x, f),
@@ -572,25 +511,26 @@ impl Feed {
     }
 }
 
-/// A call of a built-in as code: fed the value of its last parameter as the check decided
-/// (`eval::builtin_step`, `Env::value_of`), its last parameter where written evaluated on that
-/// value first.
+/// A call of a built-in as code: fed the value of its last parameter as the check decided,
+/// its last parameter where written evaluated on that value first.
 struct Built {
     b: BuiltinRef,
     args: Args,
-    run: Run,
+    how: How,
     /// Fed as it is, without a junction or a `@convert`.
     plain: bool,
     /// The arguments it evaluates, up to the last (`Builtin::values_end`).
     values: usize,
-    keeps: bool,
+    /// Its number among the calls whose values a run may keep (`eval::Kept`).
+    site: Option<u64>,
     last: Option<Expr>,
     in_place: Option<Word>,
 }
 
-/// How a built-in runs on the values of its value arguments and of its last parameter
-/// (`eval::call_on`).
-enum Run {
+static SITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How a built-in runs on the values of its value arguments and of its last parameter.
+enum How {
     Native(NativeFn),
     /// A native function with constraints, and the dictionaries its call passes where the check
     /// made them once.
@@ -607,16 +547,16 @@ enum Run {
 impl Built {
     fn new(b: &BuiltinRef, args: &Args) -> Built {
         let built = || args.cell.dicts().and_then(|d| d.built.clone());
-        let run = match &b.imp {
-            Impl::Native(f) | Impl::Unstructural(f) if b.constrained => Run::Where(f.clone(), built()),
-            Impl::Native(f) | Impl::Unstructural(f) => Run::Native(f.clone()),
-            Impl::Method(m) => Run::Method(*m, b.sig.last.is_none(), built()),
+        let how = match &b.imp {
+            Impl::Native(f) | Impl::Unstructural(f) if b.constrained => How::Where(f.clone(), built()),
+            Impl::Native(f) | Impl::Unstructural(f) => How::Native(f.clone()),
+            Impl::Method(m) => How::Method(*m, b.sig.last.is_none(), built()),
             Impl::Case(c) => {
                 let n = c.branches.len();
-                Run::Case(c.clone(), (c.nothing && args.len() > n).then(|| expr(&args[n])))
+                How::Case(c.clone(), (c.nothing && args.len() > n).then(|| expr(&args[n])))
             }
-            Impl::Operator(_) => Run::Operator(b.name),
-            Impl::Missing => Run::Missing(b.name),
+            Impl::Operator(_) => How::Operator(b.name),
+            Impl::Missing => How::Missing(b.name),
         };
         let written = super::flow::written_last_at(b, args).filter(|_| !b.sig.gives_nothing());
         let last = written.map(|k| expr(&args[k]));
@@ -628,10 +568,10 @@ impl Built {
         Built {
             b: b.clone(),
             args: args.clone(),
-            run,
+            how,
             plain: args.cell.joint().is_none_or(|j| j.plain),
             values,
-            keeps: values > 0 && super::eval::may_keep(b, args, values),
+            site: (values > 0 && super::eval::may_keep(b, args, values)).then(|| SITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
             last,
             in_place,
         }
@@ -640,7 +580,7 @@ impl Built {
     /// What the call gives fed `x`, its arguments reading `handed` where the value an
     /// application was handed is theirs.
     #[inline]
-    fn fed(&self, env: &Env, x: Last, handed: Option<&Value>) -> Result<Value, Error> {
+    fn fed(&self, env: &Run, x: Last, handed: Option<&Value>) -> Result<Value, Error> {
         let Some(last) = &self.last else {
             return after(self.feed(env, x, |read, y| self.call(env, read.or(handed), y)));
         };
@@ -656,17 +596,17 @@ impl Built {
     /// `f` on `x`, through the junction and the `@convert` the call's cell holds where it is not
     /// `plain`.
     #[inline]
-    fn feed(&self, env: &Env, x: Last, f: impl Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
+    fn feed(&self, env: &Run, x: Last, f: impl Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
         match self.plain {
             true => f(None, x),
             false => joined(env, self.args.cell.joint().expect("the joint of a site fed through one"), x, &f),
         }
     }
 
-    /// The call on the value `x` of its last parameter (`eval::call`), its arguments reading
+    /// The call on the value `x` of its last parameter, its arguments reading
     /// `read`, else `x`.
     #[inline]
-    fn call(&self, env: &Env, read: Option<&Value>, x: Last) -> Result<Value, Error> {
+    fn call(&self, env: &Run, read: Option<&Value>, x: Last) -> Result<Value, Error> {
         if let Some(w) = &self.in_place {
             return Ok(Value::Word(w(env, x.get())?));
         }
@@ -677,24 +617,24 @@ impl Built {
     }
 
     #[inline]
-    fn with_values<'i, R>(&self, env: &Env, x: Option<&Value>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
-        super::eval::values_at(env, &self.b, &self.args, self.values, self.keeps, x, last, f)
+    fn with_values<'i, R>(&self, env: &Run, x: Option<&Value>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
+        super::eval::values_at(env, &self.b, &self.args, self.values, self.site, x, last, f)
     }
 
     /// The built-in run on the values `vs` and `x`.
-    fn on(&self, env: &Env, vs: &[Value], x: Last) -> Result<Value, Error> {
+    fn on(&self, env: &Run, vs: &[Value], x: Last) -> Result<Value, Error> {
         let args = &self.args;
         let dicts = |built: &Option<Arc<[Dict]>>| match built {
             Some(ds) => ds.clone(),
             None => env.call_dicts(args).expect("the dictionaries of a call the check wrote"),
         };
-        match &self.run {
-            Run::Native(f) => f.call(&Call::new(args, vs, env), x),
-            Run::Where(f, built) => {
+        match &self.how {
+            How::Native(f) => f.call(&Call::new(args, vs, env), x),
+            How::Where(f, built) => {
                 let c = Call::new(args, vs, env);
                 env.with_state(Rc::new(WhereDicts(dicts(built))), || f.call(&c, x))
             }
-            Run::Method(m, operands, built) => {
+            How::Method(m, operands, built) => {
                 let d: &Dict = &dicts(built)[0];
                 // A call of an operator writes every operand; a dictionary takes the last as its
                 // last parameter.
@@ -703,7 +643,7 @@ impl Built {
                     _ => d.run(*m, args, vs, x, env),
                 }
             }
-            Run::Case(c, taken) => {
+            How::Case(c, taken) => {
                 let n = c.branches.len();
                 let x = match taken {
                     Some(e) => env.conv(args.cell.wrap(n), e(env, x.get())?)?,
@@ -721,8 +661,8 @@ impl Built {
                     Form::Whole => run(env, x.clone()),
                 }
             }
-            Run::Operator(name) => unreachable!("{name} is evaluated in place (Env::operate)"),
-            Run::Missing(name) => unreachable!("{name} is not implemented"),
+            How::Operator(name) => unreachable!("{name} is evaluated in place (fast_word)"),
+            How::Missing(name) => unreachable!("{name} is not implemented"),
         }
     }
 }
@@ -743,7 +683,7 @@ impl Target {
     }
 
     #[inline]
-    fn def<'e>(&'e self, env: &'e Env) -> &'e Arc<Def> {
+    fn def<'e>(&'e self, env: &'e Run) -> &'e Arc<Def> {
         match self {
             Target::Slot(i, name, module) => env.passes.def_at(*i, name, module),
             Target::Def(d) => d,
@@ -752,7 +692,7 @@ impl Target {
 }
 
 /// A call of a function that is not `@inline` as code: fed as the check decided, its last
-/// parameter where written and then its value arguments evaluated first (`Env::def_written`).
+/// parameter where written and then its value arguments evaluated first.
 struct DefCall {
     target: Target,
     args: Args,
@@ -770,7 +710,7 @@ impl DefCall {
 
     /// What the call gives fed `v`, its arguments reading `handed` where the value an
     /// application was handed is theirs.
-    fn run(&self, env: &Env, v: Last, handed: Option<&Value>) -> Result<Value, Error> {
+    fn run(&self, env: &Run, v: Last, handed: Option<&Value>) -> Result<Value, Error> {
         let d = self.target.def(env);
         let Some((k, last)) = &self.last else {
             return self.feed(env, v, |read, x| env.run_def(d, &self.args, x.value(), read.or(handed)));
@@ -782,7 +722,7 @@ impl DefCall {
     }
 
     #[inline]
-    fn feed(&self, env: &Env, x: Last, f: impl Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
+    fn feed(&self, env: &Run, x: Last, f: impl Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
         match self.plain {
             true => f(None, x),
             false => joined(env, self.args.cell.joint().expect("the joint of a site fed through one"), x, &f),
@@ -791,16 +731,16 @@ impl DefCall {
 }
 
 /// A call of a function that is not `@inline` and gives a tuple or a function value, read as
-/// a value (`Env::tuple_value`): its body's value in a run of its own, fed what it reads.
+/// a value: its body's value in a run of its own, fed what it reads.
 struct TupleDef {
     target: Target,
     args: Args,
 }
 
 impl TupleDef {
-    fn run(&self, env: &Env, set: &Value, handed: Option<&Value>) -> Result<Value, Error> {
+    fn run(&self, env: &Run, set: &Value, handed: Option<&Value>) -> Result<Value, Error> {
         let d = self.target.def(env);
-        deeper(|| d.name.clone(), || {
+        env.deeper(|| d.name.clone(), || {
             let run = env.call_env(d, &self.args, set, handed);
             // `bind_args` records the error of an argument; the body's code does not look for it.
             failed().map_or(Ok(()), Err)?;
@@ -811,7 +751,7 @@ impl TupleDef {
 
 /// A call of an `@inline` function as code, made once for the arguments it is written with: its
 /// copy of the body (`defs::Call::body`) runs in the caller's run, its parameters read from a
-/// frame of those arguments (`Env::in_frame`), or put in place where that is the same
+/// frame of those arguments (`Run::in_frame`), or put in place where that is the same
 /// (`defs::Call::direct`).
 pub(crate) struct InlineCall {
     c: Arc<super::defs::Call>,
@@ -836,10 +776,10 @@ struct Written {
     own: Result<Args, Vec<super::types::Param>>,
 }
 
-/// How an `@inline` call runs on the value it is fed, its arguments given (`Env::def_whole`).
+/// How an `@inline` call runs on the value it is fed, its arguments given.
 enum Whole {
     /// The last parameter, written among the others, left to the value it is fed
-    /// (`Env::last_given`).
+    /// (`Run::last_given`).
     LastGiven(Box<Whole>),
     /// Steps in the caller's sequence, in a frame of the function's call where it has one.
     Steps(Option<Arc<Def>>, Vec<Code>),
@@ -873,7 +813,7 @@ impl InlineCall {
 
     /// The step of the call with `args` on `v`.
     #[inline]
-    pub(crate) fn step(&self, env: &Env, args: &Args, v: Value, handed: Option<&Value>) -> Result<Value, Error> {
+    pub(crate) fn step(&self, env: &Run, args: &Args, v: Value, handed: Option<&Value>) -> Result<Value, Error> {
         match self.nothing {
             true => {
                 self.call(env, args, Last::Ref(&v), handed)?;
@@ -883,9 +823,9 @@ impl InlineCall {
         }
     }
 
-    /// What the call with `args` gives fed `v` (`Env::def_written`, `Env::def_whole`), its
+    /// What the call with `args` gives fed `v`, its
     /// arguments reading `handed` where the value an application was handed is theirs.
-    pub(crate) fn call(&self, env: &Env, args: &Args, v: Last, handed: Option<&Value>) -> Result<Value, Error> {
+    pub(crate) fn call(&self, env: &Run, args: &Args, v: Last, handed: Option<&Value>) -> Result<Value, Error> {
         let Some(w) = &self.written else {
             return self.feed(env, args, v, |read, x| self.body(Some(args)).run(env, args, x.value(), read.or(handed)));
         };
@@ -911,14 +851,14 @@ impl InlineCall {
         }
     }
 
-    /// The call run on `x` with `args` given (`Env::def_whole`): the run of a `@junction` or
+    /// The call run on `x` with `args` given: the run of a `@junction` or
     /// `@convert` the check chose.
-    pub(crate) fn whole(&self, env: &Env, args: &Args, x: Value) -> Result<Value, Error> {
+    pub(crate) fn whole(&self, env: &Run, args: &Args, x: Value) -> Result<Value, Error> {
         self.body(Some(args)).run(env, args, x, None)
     }
 
     #[inline]
-    fn feed(&self, env: &Env, args: &Args, x: Last, f: impl Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
+    fn feed(&self, env: &Run, args: &Args, x: Last, f: impl Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
         match self.plain {
             true => f(None, x),
             false => joined(env, args.cell.joint().expect("the joint of a site fed through one"), x, &f),
@@ -959,7 +899,7 @@ fn whole(c: &Arc<super::defs::Call>, n: usize, direct: Option<&[Pipe]>) -> Whole
 
 impl Whole {
     /// The run on `x` with `args` given, its parameters reading `read` where it was handed one.
-    fn run(&self, env: &Env, args: &Args, x: Value, read: Option<&Value>) -> Result<Value, Error> {
+    fn run(&self, env: &Run, args: &Args, x: Value, read: Option<&Value>) -> Result<Value, Error> {
         match self {
             Whole::LastGiven(w) => env.last_given(args, x, |all| w.run(env, all, Value::Nothing, None)),
             Whole::Steps(None, codes) => codes.iter().try_fold(x, |v, c| c(env, v)),
@@ -982,7 +922,7 @@ impl Whole {
     }
 }
 
-/// An application as code (`Env::apply_step`): a call with parameters left, the previous step's
+/// An application as code: a call with parameters left, the previous step's
 /// output given for them where it takes it, or a function value given arguments.
 struct ApplyCode {
     a: Arc<Apply>,
@@ -1006,7 +946,7 @@ impl ApplyCode {
         ApplyCode { a: a.clone(), feed: Feed::new(&a.feed), head }
     }
 
-    fn step(&self, env: &Env, v: Value) -> Result<Value, Error> {
+    fn step(&self, env: &Run, v: Value) -> Result<Value, Error> {
         match self.a.takes_previous {
             true => self.feed.run(env, Last::Own(v), &|read, x| self.whole(env, x.value(), read)),
             false => self.whole(env, v, None),
@@ -1015,7 +955,7 @@ impl ApplyCode {
 
     /// The application on `v`, its arguments reading `read`, the value before the `@convert`
     /// that made `v`, else `v`.
-    fn whole(&self, env: &Env, v: Value, read: Option<&Value>) -> Result<Value, Error> {
+    fn whole(&self, env: &Run, v: Value, read: Option<&Value>) -> Result<Value, Error> {
         let a = &self.a;
         match &self.head {
             ApplyHead::Call(l) => {
@@ -1043,7 +983,7 @@ impl ApplyCode {
                     false => None,
                 };
                 let Head::Value(f, _) = &a.head else { unreachable!("an application of a function value") };
-                deeper(|| super::ast::show(f), || apply_fn(env, &c, vals, last, None))
+                env.deeper(|| super::ast::show(f), || apply_fn(env, &c, vals, last, None))
             }
         }
     }
@@ -1101,12 +1041,12 @@ impl Lambda {
 
     #[inline]
     pub(crate) fn step(&self) -> &Code {
-        self.step.get(|| step(&self.pipe))
+        self.step.get(|| node(&self.pipe))
     }
 
     #[inline]
     fn expr(&self) -> &Expr {
-        self.expr.get_or_init(|| value(&self.pipe))
+        self.expr.get_or_init(|| expr(&self.pipe))
     }
 
     /// For a call with parameters left, the code of the call once each is given.
@@ -1138,23 +1078,9 @@ impl Captures {
 }
 
 /// The code of the call `call` of a function value of result type `result` once each of its
-/// parameters is given (`Env::result_of`).
+/// parameters is given.
 fn handed(call: &Pipe, result: &Ty) -> Handed {
     let values = matches!(result, Ty::Tuple(_) | Ty::Fn(..));
-    #[cfg(feature = "testing")]
-    if old() {
-        let (call, result) = (call.clone(), result.clone());
-        return handed_code!(|env, h, set| {
-            let read = match &call {
-                Pipe::App(_, args) if args.cell.reads_handed() => h.map(|x| (args.cell.clone(), x.clone())),
-                _ => None,
-            };
-            match read {
-                Some((cell, x)) => super::eval::reading(&cell, x, || env.result_of(&call, set, &result)),
-                None => env.result_of(&call, set, &result),
-            }
-        });
-    }
     let reads = !flows_not(call) && matches!(call, Pipe::App(_, args) if args.cell.reads_handed());
     match call {
         Pipe::App(Fun::Builtin(b), args) if reads && super::eval::fast(b, args).is_none() => {
@@ -1207,7 +1133,7 @@ fn handed(call: &Pipe, result: &Ty) -> Handed {
 
 /// The closure `c` applied to `last`, its last parameter: what it gives, or the function of
 /// the parameters still left.
-pub(crate) fn run_closure(env: &Env, c: &Closure, last: Last) -> Result<Value, Error> {
+pub(crate) fn run_closure(env: &Run, c: &Closure, last: Last) -> Result<Value, Error> {
     match &c.body {
         FnBody::Step(id) if c.out.is_none() => env.junction_step(*id, last),
         FnBody::Term(l) if l.holes.is_some() => apply_fn(env, c, Vec::new(), Some(last.value()), None),
@@ -1217,8 +1143,8 @@ pub(crate) fn run_closure(env: &Env, c: &Closure, last: Last) -> Result<Value, E
 
 /// The closure `c`, which is not a call with parameters left, applied to `last` in its run,
 /// one call deeper, its result made by its `@convert`.
-fn run_term(env: &Env, c: &Closure, last: Last) -> Result<Value, Error> {
-    let r = deeper(|| c.name(), || match &c.body {
+fn run_term(env: &Run, c: &Closure, last: Last) -> Result<Value, Error> {
+    let r = env.deeper(|| c.name(), || match &c.body {
         FnBody::Step(id) => env.junction_step(*id, last),
         FnBody::Term(l) => env.within(c.lex.clone(), || match last {
             Last::Ref(v) => l.expr()(env, v),
@@ -1231,7 +1157,7 @@ fn run_term(env: &Env, c: &Closure, last: Last) -> Result<Value, Error> {
 /// The closure `c` given `args` for its first parameters left and `last` for its last: the
 /// function of the parameters still left, or what it gives, the arguments of a call it applies
 /// reading `read`, the value an application was handed, else its last parameter's.
-pub(crate) fn apply_fn(env: &Env, c: &Closure, args: Vec<Value>, last: Option<Value>, read: Option<Value>) -> Result<Value, Error> {
+pub(crate) fn apply_fn(env: &Run, c: &Closure, args: Vec<Value>, last: Option<Value>, read: Option<Value>) -> Result<Value, Error> {
     let l = match &c.body {
         FnBody::Term(l) if l.holes.is_some() => l,
         _ => {
@@ -1265,14 +1191,14 @@ pub(crate) fn apply_fn(env: &Env, c: &Closure, args: Vec<Value>, last: Option<Va
         Pipe::App(_, args) if args.cell.reads_handed() => read.or_else(|| lex.given.last().cloned().flatten()),
         _ => None,
     };
-    let r = deeper(|| a.name(), || env.within(lex, || code(env, handed.as_ref(), set)))?;
+    let r = env.deeper(|| a.name(), || env.within(lex, || code(env, handed.as_ref(), set)))?;
     env.conv(c.out.as_deref(), r)
 }
 
-/// `f` on `x` through the junction and the `@convert` of `j` (`Env::joined`): on each value the
+/// `f` on `x` through the junction and the `@convert` of `j`: on each value the
 /// junction fills, made by the `@convert`, with the value before it, which the site's arguments
 /// read.
-pub(crate) fn joined(env: &Env, j: &Joint, x: Last, f: &dyn Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
+pub(crate) fn joined(env: &Run, j: &Joint, x: Last, f: &dyn Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
     let fill = |x: Last| match &j.convert {
         None => f(None, x),
         Some(c) => {
@@ -1290,7 +1216,7 @@ pub(crate) fn joined(env: &Env, j: &Joint, x: Last, f: &dyn Fn(Option<&Value>, L
 /// The run of the `@junction` `r` on `x`, its step `step`: the built-in its body is one call of
 /// given `step` as its first argument; else its call in a run whose first argument given is the
 /// function value of `step`, which calls it by its number while the run lasts.
-pub(crate) fn junction(env: &Env, r: &RoleCall, x: Last, step: &dyn Fn(Last) -> Result<Value, Error>) -> Result<Value, Error> {
+pub(crate) fn junction(env: &Run, r: &RoleCall, x: Last, step: &dyn Fn(Last) -> Result<Value, Error>) -> Result<Value, Error> {
     if let Some(f) = r.direct.as_ref().and_then(|b| native(b, &r.args)) {
         return f.call(&Call::of_step(&r.args, env, step), x);
     }
@@ -1307,17 +1233,6 @@ pub(crate) fn junction(env: &Env, r: &RoleCall, x: Last, step: &dyn Fn(Last) -> 
 pub(crate) fn role(r: &RoleCall) -> RoleCode {
     let count = Counted::new(Kind::Code);
     let junction = r.def.role.as_ref().is_some_and(|s| s.role == Role::Junction);
-    #[cfg(feature = "testing")]
-    if old() {
-        return Arc::new(move |env, r, v| {
-            let _ = &count;
-            match (&r.direct, junction) {
-                (Some(b), _) => super::eval::call(b, &r.args, Last::Own(v), env),
-                (None, true) => deeper(|| r.def.name.clone(), || env.def_whole(&r.call, &r.args, v)),
-                (None, false) => env.def_whole(&r.call, &r.args, v),
-            }
-        });
-    }
     match &r.direct {
         Some(b) => {
             let c = Built::new(b, &r.args);
@@ -1331,7 +1246,7 @@ pub(crate) fn role(r: &RoleCall) -> RoleCode {
             Arc::new(move |env, r, v| {
                 let _ = &count;
                 match junction {
-                    true => deeper(|| r.def.name.clone(), || call.whole(env, &r.args, v)),
+                    true => env.deeper(|| r.def.name.clone(), || call.whole(env, &r.args, v)),
                     false => call.whole(env, &r.args, v),
                 }
             })
@@ -1341,7 +1256,7 @@ pub(crate) fn role(r: &RoleCall) -> RoleCode {
             Arc::new(move |env, r, v| {
                 let _ = &count;
                 match junction {
-                    true => deeper(|| r.def.name.clone(), || env.run_def(t.def(env), &r.args, v, None)),
+                    true => env.deeper(|| r.def.name.clone(), || env.run_def(t.def(env), &r.args, v, None)),
                     false => env.run_def(t.def(env), &r.args, v, None),
                 }
             })
@@ -1412,26 +1327,6 @@ fn may_bind(p: &Pipe) -> bool {
     })
 }
 
-/// The code that has the evaluator run the step `p`.
-#[cfg(feature = "testing")]
-fn interpreted(p: Pipe) -> Code {
-    let count = Counted::new(Kind::Code);
-    Arc::new(move |env, v| {
-        let _ = &count;
-        super::eval::step(&p, v, env)
-    })
-}
-
-/// The code that has the evaluator evaluate the expression `e`.
-#[cfg(feature = "testing")]
-fn evaluated(e: Pipe) -> Expr {
-    let count = Counted::new(Kind::Code);
-    Arc::new(move |env, set| {
-        let _ = &count;
-        env.value_of(&e, set)
-    })
-}
-
 /// The code of the term an object holds, made the first time it runs; copies and comparisons
 /// of the object do not look at it.
 pub(crate) struct Made<T>(OnceLock<T>);
@@ -1470,19 +1365,4 @@ impl<T> std::fmt::Debug for Made<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("Made")
     }
-}
-
-#[cfg(feature = "testing")]
-static OLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Whether the code made runs every term by the evaluator: the other way the language files
-/// run, to be compared (`testing::lang_files`).
-#[cfg(feature = "testing")]
-fn old() -> bool {
-    OLD.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-#[cfg(feature = "testing")]
-pub(crate) fn set_old(on: bool) {
-    OLD.store(on, std::sync::atomic::Ordering::Relaxed);
 }
