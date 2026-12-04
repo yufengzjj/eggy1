@@ -135,9 +135,9 @@ impl Compiled {
             _ => before[0].map(|p| (show(p), ts.swap_remove(0))),
         };
         if let Some((stage, t)) = value {
-            cx.checked.push((self.value_ty, t.clone()));
+            cx.checked.push((self.value_ty.clone(), t.clone()));
             let show = super::traits::core(super::traits::Core::Show);
-            cx.want(super::infer::Need::Trait(show), vec![t], self.shows, &format!("the program writes its value {stage}"));
+            cx.want(super::infer::Need::Trait(show), vec![t], self.shows.clone(), &format!("the program writes its value {stage}"));
         }
         cx.finish()?;
         let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };
@@ -205,7 +205,7 @@ impl Compiled {
         let shows = super::ast::Cell::new();
         if let Some(t) = value.as_ref().filter(|t| write && !holds_fn(t)) {
             let show = super::traits::core(super::traits::Core::Show);
-            cx.want(super::infer::Need::Trait(show), vec![t.clone()], shows, "the session writes its value");
+            cx.want(super::infer::Need::Trait(show), vec![t.clone()], shows.clone(), "the session writes its value");
             cx.finish()?;
         }
         let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };
@@ -544,10 +544,10 @@ impl Uses {
 
     /// A call of `b`, by its signature alone: a function argument may run any number of times
     /// or not at all, a value argument runs once.
-    fn app(&mut self, b: &'static super::builtins::Builtin, args: &[Pipe]) {
+    fn app(&mut self, b: &super::builtins::BuiltinRef, args: &[Pipe]) {
         if let Some(c) = super::sums::cases(b) {
             if c.idle && args.len() >= c.branches.len() {
-                self.idle_cases.push(super::ast::show(&Pipe::App(Fun::Builtin(b), args.into())));
+                self.idle_cases.push(super::ast::show(&Pipe::App(Fun::Builtin(b.clone()), args.into())));
             }
             if let Some(x) = args.get(c.branches.len()) {
                 self.arg(|u| u.walk(x));

@@ -2,6 +2,7 @@
 
 mod builtins;
 mod eval;
+mod live;
 mod run;
 mod session;
 mod std_surface;

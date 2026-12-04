@@ -39,7 +39,7 @@ pub struct Def {
     pub expr: bool,
     /// The `@convert` what the body gives takes to be the result an earlier definition of the
     /// name gives.
-    pub out: Option<&'static super::ast::RoleCall>,
+    pub out: Option<Arc<super::ast::RoleCall>>,
     /// The signature, which the rest of what a call needs follows from.
     pub sig: Sig,
     /// The position in `Compiled::defs`, which a later definition of the name takes over; a call
@@ -58,6 +58,7 @@ pub struct Def {
     pub role: Option<RoleSig>,
     /// The types the check records on its body.
     pub(crate) recorded: super::infer::Recorded,
+    pub(crate) count: super::live::Counted,
 }
 
 /// The role of an `@inline` def written `@junction` or `@convert`.
@@ -112,9 +113,16 @@ pub struct RoleSig {
     pub shared: Shared,
 }
 
-/// A `RoleSig::shared`, which comparisons and copies of the definition do not look at.
-#[derive(Clone, Debug, Default)]
-pub struct Shared(pub std::sync::OnceLock<&'static super::ast::RoleCall>);
+/// A `RoleSig::shared`, which comparisons and copies of the definition do not look at; weak,
+/// since the call holds the definition.
+#[derive(Debug, Default)]
+pub struct Shared(pub std::sync::Mutex<std::sync::Weak<super::ast::RoleCall>>);
+
+impl Clone for Shared {
+    fn clone(&self) -> Shared {
+        Shared(std::sync::Mutex::new(self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()))
+    }
+}
 
 impl PartialEq for Shared {
     fn eq(&self, _: &Shared) -> bool {
@@ -145,9 +153,10 @@ impl Def {
         let pipeline = without_last(d.last.as_deref(), &body).unwrap_or_else(|| body.clone());
         Def {
             name: d.name.clone(), module: d.module.clone(), params: d.params.clone(), body,
-            pipeline, inline, flat: inline, last: d.last.clone(), expr: d.expr, out: d.out,
+            pipeline, inline, flat: inline, last: d.last.clone(), expr: d.expr, out: d.out.clone(),
             sig: Sig { settles: super::types::Settles(Some(d.wheres.clone())), ..make_sig(d) }, slot, written: if inline { d.written.clone() } else { Vec::new() },
             open: false, wheres: d.wheres.clone(), method: false, role: d.role.clone(), recorded: d.recorded.clone(),
+            count: super::live::Counted::new(super::live::Kind::Def),
         }
     }
 
@@ -161,6 +170,7 @@ impl Def {
             pipeline: body, inline: false, flat: false, last: None, expr: false,
             out: None, sig, slot: None, written: Vec::new(), open: false,
             wheres: Default::default(), method: false, role: None, recorded: Default::default(),
+            count: super::live::Counted::new(super::live::Kind::Def),
         }
     }
 
@@ -171,9 +181,10 @@ impl Def {
         Ok(Def {
             name: self.name.clone(), module: self.module.clone(), params: self.params.clone(), body,
             pipeline, inline: self.inline, flat: self.flat, last: self.last.clone(),
-            expr: self.expr, out: self.out, sig: self.sig.clone(), slot: self.slot,
+            expr: self.expr, out: self.out.clone(), sig: self.sig.clone(), slot: self.slot,
             written: self.written.clone(), open: false, wheres: self.wheres.clone(),
             method: self.method, role: self.role.clone(), recorded: self.recorded.clone(),
+            count: super::live::Counted::new(super::live::Kind::Def),
         })
     }
 
@@ -314,12 +325,12 @@ impl Call {
 
     /// The same call, its last parameter written as its last argument.
     pub fn last_written(&self) -> Call {
-        Call { def: self.def.clone(), own: self.own.clone(), body: self.body.clone(), types: self.types, direct: Default::default(), operands: Default::default(), last_written: true }
+        Call { def: self.def.clone(), own: self.own.clone(), body: self.body.clone(), types: self.types.clone(), direct: Default::default(), operands: Default::default(), last_written: true }
     }
 
     /// The same call, checked, with the arguments `args` read at the run.
     pub fn with_args(&self, args: &[Pipe]) -> Result<Call, String> {
-        Ok(Call { def: self.def.clone(), own: self.own.clone(), body: instance(&self.def, &self.own, args)?, types: self.types, direct: Default::default(), operands: Default::default(), last_written: self.last_written })
+        Ok(Call { def: self.def.clone(), own: self.own.clone(), body: instance(&self.def, &self.own, args)?, types: self.types.clone(), direct: Default::default(), operands: Default::default(), last_written: self.last_written })
     }
 
     /// The definition the call runs: the one at its place in `defs`.
@@ -501,7 +512,7 @@ pub struct Definition {
     pub in_ty: Ty,
     pub result: Ty,
     /// The `@convert` what the body gives takes to be the result an earlier definition gives.
-    pub out: Option<&'static super::ast::RoleCall>,
+    pub out: Option<Arc<super::ast::RoleCall>>,
     /// Warnings of reading it.
     pub notes: Vec<String>,
     /// Its constraints, which the source it is in settles from `obs`, the needs of its calls,
@@ -1288,7 +1299,7 @@ impl<'s> Subst<'s> {
     fn holds(&self, h: &Holds) -> Holds {
         match h {
             Holds::Value => Holds::Value,
-            Holds::Fn(t, c) => Holds::Fn(t.clone(), self.cell(*c)),
+            Holds::Fn(t, c) => Holds::Fn(t.clone(), self.cell(c)),
         }
     }
 
@@ -1334,8 +1345,8 @@ impl<'s> Subst<'s> {
         })
     }
 
-    fn cell(&self, c: super::ast::Cell) -> super::ast::Cell {
-        if self.fresh { super::ast::Cell::new() } else { c }
+    fn cell(&self, c: &super::ast::Cell) -> super::ast::Cell {
+        if self.fresh { super::ast::Cell::new() } else { c.clone() }
     }
 
     pub(crate) fn pipe(&self, p: &Pipe) -> Result<Pipe, String> {
@@ -1351,19 +1362,19 @@ impl<'s> Subst<'s> {
             },
             Pipe::Var(Slot::Param(i, n, c)) => match self.pipes.get(*i).copied().flatten() {
                 Some(a) => a.clone(),
-                None => Pipe::Var(Slot::Param(*i, n.clone(), self.cell(*c))),
+                None => Pipe::Var(Slot::Param(*i, n.clone(), self.cell(c))),
             },
-            Pipe::App(f @ Fun::Builtin(_), args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, self.cell(args.cell))),
+            Pipe::App(f @ Fun::Builtin(_), args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, self.cell(&args.cell))),
             Pipe::App(Fun::Def(c), args) => self.call(c, args)?,
             Pipe::Seq(ps) => Pipe::Seq(all(ps)?),
-            Pipe::Tuple(ps, cell) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into(), *cell),
+            Pipe::Tuple(ps, cell) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into(), cell.clone()),
             Pipe::Unpack(slots, q) => {
                 let q = Arc::new(self.pipe(q)?);
                 Pipe::Unpack(slots.iter().map(|x| self.bound(x)).collect(), q)
             }
             Pipe::Bind(x, q, c) => {
                 let q = Arc::new(self.pipe(q)?);
-                Pipe::Bind(self.bound(x), q, *c)
+                Pipe::Bind(self.bound(x), q, c.clone())
             }
             Pipe::Var(Slot::Local(n, h @ Holds::Fn(..))) => {
                 Pipe::Var(Slot::Local(self.name(n), self.holds(h)))
@@ -1376,7 +1387,7 @@ impl<'s> Subst<'s> {
                         Ok(q) => self.pipe(q).map(Ok),
                         Err(e) => Ok(Err(e.clone())),
                     });
-                    Pipe::Choice(Arc::new(super::ast::Choice { on: c.on, readings: readings.collect::<Result<_, String>>()?, picked: self.cell(c.picked) }))
+                    Pipe::Choice(Arc::new(super::ast::Choice { on: c.on, readings: readings.collect::<Result<_, String>>()?, picked: self.cell(&c.picked) }))
                 }
             },
             Pipe::Apply(a) => {
@@ -1395,9 +1406,9 @@ impl<'s> Subst<'s> {
         let call = match self.fresh {
             true => Call { last_written: c.last_written, ..Call::new(&c.def, &args)? },
             false if c.def.inline => c.with_args(&args)?,
-            false => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types, direct: Default::default(), operands: Default::default(), last_written: c.last_written },
+            false => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types.clone(), direct: Default::default(), operands: Default::default(), last_written: c.last_written },
         };
-        Ok(Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, self.cell(given.cell))))
+        Ok(Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, self.cell(&given.cell))))
     }
 }
 
@@ -1459,15 +1470,15 @@ impl Settled<'_> {
                 };
                 let call = match real {
                     Some(d) if !d.inline => Call::new(d, &args)?,
-                    d if c.def.inline => Call { def: d.unwrap_or(&c.def).clone(), own: Arc::new(self.pipe(&c.own)?), body: Arc::new(self.pipe(&c.body)?), types: c.types, direct: Default::default(), operands: Default::default(), last_written: c.last_written },
-                    _ => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types, direct: Default::default(), operands: Default::default(), last_written: c.last_written },
+                    d if c.def.inline => Call { def: d.unwrap_or(&c.def).clone(), own: Arc::new(self.pipe(&c.own)?), body: Arc::new(self.pipe(&c.body)?), types: c.types.clone(), direct: Default::default(), operands: Default::default(), last_written: c.last_written },
+                    _ => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types.clone(), direct: Default::default(), operands: Default::default(), last_written: c.last_written },
                 };
                 Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, args_cell(p)))
             }
-            Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, args.cell)),
-            Pipe::Tuple(ps, cell) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into(), *cell),
+            Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, args.cell.clone())),
+            Pipe::Tuple(ps, cell) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into(), cell.clone()),
             Pipe::Unpack(slots, q) => Pipe::Unpack(slots.clone(), Arc::new(self.pipe(q)?)),
-            Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?), *c),
+            Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(self.pipe(q)?), c.clone()),
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
             Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| self.pipe(q))?)),
             Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Step(_) => p.clone(),
@@ -1481,7 +1492,7 @@ impl Settled<'_> {
         let pick = |c: &super::ast::Choice, t: Option<&Ty>| c.pick().unwrap_or_else(|| t.map_or(c.default(), super::elab::reading_of));
         let (ps, cell) = match a {
             Pipe::Choice(c) if c.on == super::ast::On::Arg => return self.arg(c.reading(pick(c, Some(t)))?, t),
-            Pipe::Tuple(ps, cell) => (ps, *cell),
+            Pipe::Tuple(ps, cell) => (ps, cell.clone()),
             a => return self.pipe(a),
         };
         let ts = t.positions();
@@ -1504,7 +1515,7 @@ impl Settled<'_> {
 
 fn args_cell(p: &Pipe) -> super::ast::Cell {
     match p {
-        Pipe::App(_, args) => args.cell,
+        Pipe::App(_, args) => args.cell.clone(),
         _ => unreachable!("an application"),
     }
 }
@@ -1551,7 +1562,7 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
                 && !xs[..k].iter().any(|q| names(q, g, true))
                 && !super::check::reads_beside(&xs[..k], &b.sig.params)
             {
-                return s.pipe(&Pipe::App(f.clone(), super::ast::Args::with_cell(xs[..k].to_vec(), xs.cell))).ok().map(Arc::new);
+                return s.pipe(&Pipe::App(f.clone(), super::ast::Args::with_cell(xs[..k].to_vec(), xs.cell.clone()))).ok().map(Arc::new);
             }
             let ps = match &**own {
                 Pipe::Seq(ps) => &ps[..],

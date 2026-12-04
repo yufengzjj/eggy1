@@ -36,7 +36,7 @@ pub struct Space {
     /// The traits by full name.
     pub(crate) traits: std::sync::Arc<FastMap<String, std::sync::Arc<super::traits::Trait>>>,
     /// The methods of the traits by full name.
-    pub(crate) methods: std::sync::Arc<FastMap<String, &'static super::builtins::Builtin>>,
+    pub(crate) methods: std::sync::Arc<FastMap<String, super::builtins::BuiltinRef>>,
     /// The implementations of every module read, in the order read.
     pub(crate) impls: std::sync::Arc<Vec<std::sync::Arc<super::traits::ImplDef>>>,
 }
@@ -81,7 +81,7 @@ impl Space {
         std::sync::Arc::make_mut(&mut self.types).entry(t.name.clone()).or_default().push(m.to_string());
         for b in &t.methods {
             self.define(m, b.name);
-            std::sync::Arc::make_mut(&mut self.methods).insert(full(m, b.name), b);
+            std::sync::Arc::make_mut(&mut self.methods).insert(full(m, b.name), b.clone());
         }
         std::sync::Arc::make_mut(&mut self.traits).insert(t.full(), t);
     }
@@ -407,18 +407,18 @@ pub fn defined(w: &str) -> Result<String, String> {
 }
 
 /// The built-in function `w` names.
-pub fn builtin(w: &str) -> Option<&'static super::builtins::Builtin> {
+pub fn builtin(w: &str) -> Option<super::builtins::BuiltinRef> {
     super::builtins::builtin(&resolve(w)?)
 }
 
 /// The declaration of the built-in function `w` names.
-pub fn get(w: &str) -> Option<&'static super::types::Sig> {
+pub fn get(w: &str) -> Option<super::builtins::SigOf> {
     super::builtins::get(&resolve(w)?)
 }
 
 /// The literal a call of the built-in function `w` names is folded to (`builtins::constant`).
 pub fn constant(w: &str) -> Option<super::ast::Lit> {
-    super::builtins::constant(super::builtins::builtin(&resolve(w)?)?)
+    super::builtins::constant(&*super::builtins::builtin(&resolve(w)?)?)
 }
 
 /// The step a built-in function `w` names called without arguments is.

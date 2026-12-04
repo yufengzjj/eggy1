@@ -16,6 +16,7 @@ pub(crate) mod hash;
 pub(crate) mod flow;
 pub(crate) mod infer;
 pub(crate) mod lexer;
+pub(crate) mod live;
 pub(crate) mod names;
 pub(crate) mod overlap;
 pub(crate) mod program;

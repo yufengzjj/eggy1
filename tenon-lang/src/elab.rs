@@ -678,18 +678,18 @@ impl<'a> Elab<'a> {
     /// The signature of the function `n` names when it lacks at most its last parameter written
     /// alone: a built-in or a `def` (one that gives a number without parameters); `None` for
     /// another name.
-    pub(crate) fn bare_fn(&self, n: &str) -> Option<&'a Sig> {
+    pub(crate) fn bare_fn(&self, n: &str) -> Option<bool> {
         if self.param(n).is_some() || self.value_var(n) || self.fn_var(n).is_some() {
             return None;
         }
         if let Some(s) = get(n) {
-            return (!s.is_op() && !s.required()).then_some(s);
+            return (!s.is_op() && !s.required()).then_some(s.last.is_none());
         }
         if !self.defs.contains_key(n) {
             return None;
         }
         let s = self.sig_named(n);
-        (!s.required()).then_some(s)
+        (!s.required()).then_some(s.last.is_none())
     }
 
     /// Whether the function `n` defined is an operator expression that takes only its last
@@ -871,7 +871,7 @@ impl<'a> Elab<'a> {
     /// Whether the step `x` gives no value: an assignment, or a call of a function without a
     /// result (`print`, `assert`, a `def` whose body gives none).
     pub(crate) fn no_value(&self, x: &Syn) -> bool {
-        let silent = |n: &str| self.param(n).is_none() && !self.value_var(n) && self.fn_var(n).is_none() && get(n).or_else(|| self.defs.get(n).map(|d| &d.sig)).is_some_and(|s| s.gives_nothing());
+        let silent = |n: &str| self.param(n).is_none() && !self.value_var(n) && self.fn_var(n).is_none() && get(n).map(|s| s.gives_nothing()).or_else(|| self.defs.get(n).map(|d| d.sig.gives_nothing())).unwrap_or(false);
         match &x.node {
             Node::Assign(Lhs::Name(n) | Lhs::Typed(n, _), _) => self.param(n).is_none(),
             Node::Assign(Lhs::Names(_), _) => true,
@@ -982,18 +982,18 @@ impl<'a> Elab<'a> {
             return Ok(Pipe::Lit(l));
         }
         if let Some(s) = get(n).filter(|s| s.gives_nothing()) {
-            return self.no_result(n, s, Vec::new());
+            return self.no_result(n, &s, Vec::new());
         }
         if let Some(s) = get(n).filter(|s| !s.is_op()) {
             if s.required() {
-                return match self.bare_partial(n, s, true)? {
+                return match self.bare_partial(n, &s, true)? {
                     Some(p) => Ok(p),
-                    None => self.call(s, &mut Items::none()),
+                    None => self.call(&s, &mut Items::none()),
                 };
             }
             if !s.required() {
                 let p = bare(n)?;
-                return Ok(self.lone(p, s));
+                return Ok(self.lone(p, &s));
             }
         }
         bare(n)
@@ -1005,8 +1005,8 @@ impl<'a> Elab<'a> {
     /// still lacks others, its function value.
     fn no_result(&mut self, n: &str, s: &Sig, args: Vec<Pipe>) -> Result<Pipe, String> {
         let builtin = super::names::builtin(n);
-        let call = |e: &mut Self, args: Vec<Pipe>| match builtin {
-            Some(b) => Ok(Pipe::App(Fun::Builtin(b), args.into())),
+        let call = |e: &mut Self, args: Vec<Pipe>| match &builtin {
+            Some(b) => Ok(Pipe::App(Fun::Builtin(b.clone()), args.into())),
             None => {
                 e.used.push(n.to_string());
                 e.call_of(n, args.into_iter().map(Arg::Pipe).collect(), None)
@@ -1091,7 +1091,7 @@ impl<'a> Elab<'a> {
                 return Err(format!("{n} is a value variable, which takes no arguments: write {n} alone; a variable holds a function where its type is written ({n}:TYPE)"));
             }
             _ => match get(n) {
-                Some(s) => self.call(s, &mut c)?,
+                Some(s) => self.call(&s, &mut c)?,
                 None => return self.paren_pipe(x.paren().unwrap()),
             },
         };
@@ -1283,7 +1283,7 @@ impl<'a> Elab<'a> {
 
     /// The arguments of a call of the built-in `s` after its name, as its parameters
     /// read them.
-    fn call(&mut self, s: &'static Sig, c: &mut Items) -> Result<Pipe, String> {
+    fn call(&mut self, s: &Sig, c: &mut Items) -> Result<Pipe, String> {
         if s.gives_nothing() {
             let mut view = s.clone();
             let written = c.items.len() - c.k;
@@ -1516,7 +1516,7 @@ impl<'a> Elab<'a> {
             return Ok(name_read(n.into()));
         }
         if self.param(n).is_none() && !self.value_var(n) && super::names::constant(n).is_none() {
-            if self.bare_fn(n).is_some_and(|s| self.has_previous || s.last.is_none()) {
+            if self.bare_fn(n).is_some_and(|no_last| self.has_previous || no_last) {
                 return self.name_step(n);
             }
             if let Some(f) = self.function_value(n) {
@@ -1747,7 +1747,7 @@ fn bare(n: &str) -> Result<Pipe, String> {
     if let Some(s) = get(n) {
         return match s {
             _ if s.required() => Err(format!("{n} needs parentheses: ({n} ...); {s}")),
-            _ => construct(n, Vec::new()).ok_or_else(|| unimplemented(s)),
+            _ => construct(n, Vec::new()).ok_or_else(|| unimplemented(&s)),
         };
     }
     Err(match n {

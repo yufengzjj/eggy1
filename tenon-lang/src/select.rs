@@ -8,12 +8,17 @@ use super::ast::{Joint, RoleCall};
 use super::defs::{Def, Role};
 use super::types::Ty;
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 thread_local! {
     /// The `@junction` and `@convert` definitions of the program whose check is under way.
     static ROLES: RefCell<Arc<[Arc<Def>]>> = RefCell::new(Arc::from([]));
+    /// The choices `junction` made, by the definitions chosen from, held weakly: the address of
+    /// one held so is not given to another.
+    static SEEN: RefCell<Seen> = const { RefCell::new(Vec::new()) };
 }
+
+type Seen = Vec<(Vec<Weak<Def>>, (Ty, bool), Pick<(Weak<Def>, Option<Weak<Def>>)>)>;
 
 /// `f` with the definitions of `defs` those its checks choose from.
 pub(crate) fn scope<'d, R>(defs: impl Iterator<Item = &'d Arc<Def>>, f: impl FnOnce() -> R) -> R {
@@ -212,10 +217,6 @@ pub(crate) fn convert(roles: &[Arc<Def>], from: &Ty, to: &Ty) -> Pick<Arc<Def>> 
 /// false leaves out.
 pub(crate) fn junction(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty, converts: bool) -> Pick<Chosen> {
     // The choice depends on the types up to the names of their variables, which repeat often.
-    type Seen = Vec<(Vec<Arc<Def>>, (Ty, bool), Pick<Chosen>)>;
-    thread_local! {
-        static SEEN: RefCell<Seen> = const { RefCell::new(Vec::new()) };
-    }
     let mut order: Vec<u32> = Vec::new();
     let mut named = |k: u32| {
         let i = order.iter().position(|o| *o == k).unwrap_or_else(|| {
@@ -227,11 +228,18 @@ pub(crate) fn junction(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty, conv
     let key = [g.map_vars(&mut named), param.map_vars(&mut named), result.map_vars(&mut named)];
     let key = Ty::Tuple(Arc::from(key));
     let key = (key, converts);
-    let same = |r: &[Arc<Def>]| {
-        r.len() == roles.len() && r.iter().zip(roles).all(|(a, b)| Arc::ptr_eq(a, b))
+    let same = |r: &[Weak<Def>]| {
+        r.len() == roles.len() && r.iter().zip(roles).all(|(a, b)| std::ptr::eq(a.as_ptr(), Arc::as_ptr(b)))
+    };
+    let held = |p: &Pick<(Weak<Def>, Option<Weak<Def>>)>| -> Option<Pick<Chosen>> {
+        Some(match p {
+            Pick::One((j, c)) => Pick::One(Chosen { junction: j.upgrade()?, convert: c.as_ref().map(Weak::upgrade).map_or(Some(None), |c| c.map(Some))? }),
+            Pick::Zero => Pick::Zero,
+            Pick::Many(ns) => Pick::Many(ns.clone()),
+        })
     };
     let hit = SEEN.with(|s| {
-        s.borrow().iter().find(|(r, k, _)| *k == key && same(r)).map(|(_, _, p)| p.clone())
+        s.borrow().iter().find(|(r, k, _)| *k == key && same(r)).and_then(|(_, _, p)| held(p))
     });
     if let Some(p) = hit {
         return p;
@@ -242,7 +250,12 @@ pub(crate) fn junction(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty, conv
         if s.len() >= 512 {
             s.clear();
         }
-        s.push((roles.to_vec(), key, p.clone()));
+        let weak = match &p {
+            Pick::One(c) => Pick::One((Arc::downgrade(&c.junction), c.convert.as_ref().map(Arc::downgrade))),
+            Pick::Zero => Pick::Zero,
+            Pick::Many(ns) => Pick::Many(ns.clone()),
+        };
+        s.push((roles.iter().map(Arc::downgrade).collect(), key, weak));
     });
     p
 }
@@ -327,7 +340,7 @@ fn applies(d: &Def) -> bool {
 
 /// The built-in the body of `run`, a role definition's function, is one call of, its arguments
 /// its parameters in order and none of them converted; a run calls it in place of the body.
-fn direct(run: &Def) -> Option<&'static super::builtins::Builtin> {
+fn direct(run: &Def) -> Option<super::builtins::BuiltinRef> {
     use super::ast::{Fun, Pipe, Slot};
     let names: Vec<&str> = run.params.iter().map(|p| p.name.as_str()).chain(run.last.as_deref()).collect();
     let body = match &*run.body {
@@ -339,17 +352,24 @@ fn direct(run: &Def) -> Option<&'static super::builtins::Builtin> {
         && args.iter().zip(&names).all(|(a, n)| matches!(a, Pipe::Var(Slot::Param(_, m, _) | Slot::Local(m, _)) if m == n));
     let plain = (0..args.len()).all(|i| args.cell.wrap(i).is_none()) && args.cell.joint().is_none_or(|j| j.plain) && !args.cell.unfilled();
     let shape = b.sig.last.is_some() && b.sig.params.len() + 1 == args.len();
-    (reads && plain && shape && !b.constrained && args.cell.dicts().is_none()).then_some(*b)
+    (reads && plain && shape && !b.constrained && args.cell.dicts().is_none()).then(|| b.clone())
 }
 
-/// How a run calls the role definition `d` where its constraints need no dictionaries, made once.
-pub(crate) fn shared(d: &Arc<Def>) -> &'static RoleCall {
+/// How a run calls the role definition `d` where its constraints need no dictionaries: one
+/// while any cell holds it.
+pub(crate) fn shared(d: &Arc<Def>) -> Arc<RoleCall> {
     let r = d.role.as_ref().expect("a role definition");
-    r.shared.0.get_or_init(|| made(d, super::ast::Cell::new()))
+    let mut held = r.shared.0.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(c) = held.upgrade() {
+        return c;
+    }
+    let c = made(d, super::ast::Cell::new());
+    *held = Arc::downgrade(&c);
+    c
 }
 
 /// How a run calls the role definition `d`, the dictionaries of its constraints in `cell`.
-pub(crate) fn made(d: &Arc<Def>, cell: super::ast::Cell) -> &'static RoleCall {
+pub(crate) fn made(d: &Arc<Def>, cell: super::ast::Cell) -> Arc<RoleCall> {
     use super::ast::{Args, Pipe, Slot};
     let r = d.role.as_ref().expect("a role definition");
     let list = match r.role {
@@ -358,27 +378,17 @@ pub(crate) fn made(d: &Arc<Def>, cell: super::ast::Cell) -> &'static RoleCall {
     };
     let args = Args::with_cell(list, cell);
     let call = super::defs::Call::new(&r.run, &args).unwrap_or_else(|e| unreachable!("a call of a role definition's function puts no name in place: {e}"));
-    let role = super::ast::RoleCall { def: d.clone(), call: Arc::new(call), args, direct: direct(&r.run) };
-    Box::leak(Box::new(role))
+    super::live::made(super::live::Kind::RoleCall);
+    Arc::new(super::ast::RoleCall { def: d.clone(), call: Arc::new(call), args, direct: direct(&r.run) })
 }
 
-/// The joint of the junction `j` and the `@convert` `c`; none where both are none. Those of roles
-/// shared are made once.
-pub(crate) fn joint(j: Option<&'static RoleCall>, c: Option<&'static RoleCall>) -> Option<&'static Joint> {
-    thread_local! {
-        static MADE: RefCell<Vec<(usize, usize, &'static Joint)>> = const { RefCell::new(Vec::new()) };
-    }
+/// The joint of the junction `j` and the `@convert` `c`; none where both are none.
+pub(crate) fn joint(j: Option<Arc<RoleCall>>, c: Option<Arc<RoleCall>>) -> Option<Arc<Joint>> {
     if j.is_none() && c.is_none() {
         return None;
     }
-    let key = |r: Option<&'static RoleCall>| r.map_or(0, |r| std::ptr::from_ref(r) as usize);
-    let (kj, kc) = (key(j), key(c));
-    if let Some(m) = MADE.with(|m| m.borrow().iter().find(|e| e.0 == kj && e.1 == kc).map(|e| e.2)) {
-        return Some(m);
-    }
-    let applies = j.is_some_and(|r| applies(&r.def));
+    let applies = j.as_ref().is_some_and(|r| applies(&r.def));
     let plain = (j.is_none() || applies) && c.is_none();
-    let made: &'static Joint = Box::leak(Box::new(Joint { junction: j, applies, convert: c, plain }));
-    MADE.with(|m| m.borrow_mut().push((kj, kc, made)));
-    Some(made)
+    super::live::made(super::live::Kind::Joint);
+    Some(Arc::new(Joint { junction: j, applies, convert: c, plain }))
 }

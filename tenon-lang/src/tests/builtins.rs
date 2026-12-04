@@ -237,9 +237,9 @@ fn foreign_declarations_and_literals() {
     assert_eq!(read("(foreign (set a) seq)", foreign_types()).unwrap().spelling, None);
     assert_eq!((Ty::parse("[num]").unwrap(), Ty::parse("[num]").unwrap().to_string()), (Ty::parse("(array num)").unwrap(), "[num]".to_string()));
     assert_eq!(get("inf").unwrap().decl(), "(extern @pure (inf) num)");
-    assert_eq!(constant(builtin("num.inf").unwrap()), Some(crate::ast::Lit::Word(u64::MAX)));
-    assert_eq!(constant(builtin("time.clock").unwrap()), None, "clock is not @pure");
-    assert_eq!(constant(builtin("list.empty").unwrap()), None, "[a] is no literal type");
+    assert_eq!(constant(&builtin("num.inf").unwrap()), Some(crate::ast::Lit::Word(u64::MAX)));
+    assert_eq!(constant(&builtin("time.clock").unwrap()), None, "clock is not @pure");
+    assert_eq!(constant(&builtin("list.empty").unwrap()), None, "[a] is no literal type");
 }
 
 /// A def that calls `s` on its parameters `a0`, `a1`, ..., each of its declared type with `num`
@@ -276,7 +276,7 @@ fn every_builtin_parses_to_its_application() {
         let d = c.defs.iter().rev().find(|d| d.full() == "program.probe").unwrap();
         match &*d.pipeline {
             crate::ast::Pipe::App(crate::ast::Fun::Builtin(b), _) => assert_eq!(b.sig.full(), s.full(), "{def}"),
-            crate::ast::Pipe::Lit(l) => assert_eq!(Some(l), crate::builtins::constant(crate::builtins::builtin(&s.full()).unwrap()).as_ref(), "{def} is folded"),
+            crate::ast::Pipe::Lit(l) => assert_eq!(Some(l), crate::builtins::constant(&crate::builtins::builtin(&s.full()).unwrap()).as_ref(), "{def} is folded"),
             p => panic!("{def}: {p:?}"),
         }
     }

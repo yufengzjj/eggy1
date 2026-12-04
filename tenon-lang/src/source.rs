@@ -459,13 +459,19 @@ impl Compiled {
         let own = super::names::own();
         let library = lets.importing.is_empty() && self.program.len() == PRELUDE.0.program.len() && self.defs.len() == PRELUDE.0.defs.len() && defs.len() == PRELUDE.1.len() && PARSED.with(|g| g.borrow().as_ref().is_none_or(|g| g.vars.len() == PRELUDE.0.globals.vars.len()));
         let cached = (key.clone(), text.to_string(), own.clone(), qualified);
-        if library && let Some(l) = LIBRARIES.lock().unwrap().iter().find(|l| l.0 == cached) {
-            (*self, *defs) = (l.1.clone(), l.2.clone());
-            lets.imported.extend(l.3.iter().cloned());
-            lets.used.extend(l.4.iter().cloned());
-            super::names::forget_all();
-            PARSED.with(|g| *g.borrow_mut() = Some(l.5.clone()));
-            return Ok(());
+        if library {
+            let mut all = LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = all.iter().position(|l| l.0 == cached) {
+                let l = all.remove(i);
+                all.push(l);
+                let l = all.last().expect("the library just kept");
+                (*self, *defs) = (l.1.clone(), l.2.clone());
+                lets.imported.extend(l.3.iter().cloned());
+                lets.used.extend(l.4.iter().cloned());
+                super::names::forget_all();
+                PARSED.with(|g| *g.borrow_mut() = Some(l.5.clone()));
+                return Ok(());
+            }
         }
         lets.imported.push(key.clone());
         let outer = super::names::with_mut(|s| {
@@ -489,7 +495,11 @@ impl Compiled {
             self.shown_from = self.program.len();
             self.default_defs = self.defs.len();
             self.default_globals = globals.vars.len();
-            LIBRARIES.lock().unwrap().push((cached, self.clone(), defs.clone(), lets.imported.clone(), lets.used.clone(), globals));
+            let mut all = LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
+            if all.len() == LIBRARIES_KEPT {
+                all.remove(0);
+            }
+            all.push((cached, self.clone(), defs.clone(), lets.imported.clone(), lets.used.clone(), globals));
         } else {
             record(self, steps, defs_from);
         }
@@ -561,7 +571,14 @@ impl Compiled {
 /// What each library a program started with gave (`Compiled::import`): the file and its
 /// text, the passes, names, imports, names used and globals.
 type Library = ((String, String, String, bool), Compiled, Defs, Vec<String>, Vec<String>, Parsed);
+/// The ones used last, the last last.
 static LIBRARIES: std::sync::Mutex<Vec<Library>> = std::sync::Mutex::new(Vec::new());
+pub(crate) const LIBRARIES_KEPT: usize = 8;
+
+#[cfg(test)]
+pub(crate) fn libraries_kept() -> usize {
+    LIBRARIES.lock().unwrap_or_else(|e| e.into_inner()).len()
+}
 
 /// What the prelude (the sources of the modules the installed libraries open, the language's
 /// `std/` first) defines, which every program starts with: its variables, and the

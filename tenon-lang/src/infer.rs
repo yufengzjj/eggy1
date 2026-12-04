@@ -166,7 +166,7 @@ pub(crate) enum Rule {
 }
 
 /// Where the junction and the `@convert` a site is decided with are written.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum At {
     Feed(Cell),
     Wrap(Cell, usize),
@@ -305,7 +305,7 @@ enum Outcome {
     Fail,
     /// What the step gives, what the junction fills its step with, and the junction and the
     /// `@convert` chosen.
-    Fed(Ty, Ty, Option<&'static Joint>),
+    Fed(Ty, Ty, Option<std::sync::Arc<Joint>>),
     /// No junction fits: the step is a function value of this type.
     NoFlow(Ty),
     Error(String),
@@ -333,7 +333,7 @@ pub(crate) struct Infer<'a> {
     /// The module whose top-level statements are checked, where they are not the program's.
     pub(crate) module: Option<String>,
     /// The `@convert` of the result of each `def` checked (`At::Out`).
-    pub(crate) out: Vec<Option<&'static RoleCall>>,
+    pub(crate) out: Vec<Option<std::sync::Arc<RoleCall>>>,
     /// The nodes whose types the run reads, and their types.
     pub(crate) checked: Vec<(super::ast::TyCell, Ty)>,
     /// Whether the check records the type of each node (`nodes`): the checks of a program's
@@ -376,6 +376,9 @@ pub(crate) struct Infer<'a> {
     bare: bool,
     /// The calls that read the value of the expression whose junction is made next.
     readers: Vec<Junction<'a>>,
+    /// The number by which this check writes how nodes are fed (`ast::Cell::set_joint`), once
+    /// it writes one where it records.
+    claim: u32,
 }
 
 impl<'a> Infer<'a> {
@@ -387,8 +390,17 @@ impl<'a> Infer<'a> {
             rebinds: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
             expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0,
             wanted: Vec::new(), infix: None, infix_args: None, next: None, exprs: Vec::new(),
-            bare: false, readers: Vec::new(),
+            bare: false, readers: Vec::new(), claim: 0,
         }
+    }
+
+    /// The number this check writes how nodes are fed by: one of its own where it records, else 0.
+    fn claim(&mut self) -> u32 {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        if self.record && self.claim == 0 {
+            self.claim = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if self.record { self.claim } else { 0 }
     }
 
     /// Room for `n` variables, so that a check of a body grows its tables once.
@@ -511,7 +523,7 @@ impl<'a> Infer<'a> {
 
     /// Makes `g` the type the `@convert` `c` takes and `p` the one it gives: how a run calls it
     /// there.
-    fn converted(&mut self, c: &std::sync::Arc<super::defs::Def>, g: &Ty, p: &Ty) -> Option<&'static RoleCall> {
+    fn converted(&mut self, c: &std::sync::Arc<super::defs::Def>, g: &Ty, p: &Ty) -> Option<std::sync::Arc<RoleCall>> {
         let r = c.role.as_ref()?;
         let inst = self.instance(&r.sig);
         let (from, to) = (inst.last().map(Cow::into_owned), inst.result().into_owned());
@@ -521,7 +533,7 @@ impl<'a> Infer<'a> {
 
     /// How a run calls the role definition `d` at a call of the signature `inst`: with the
     /// dictionaries its constraints need there, where its calls need any.
-    fn role_at(&mut self, d: &std::sync::Arc<super::defs::Def>, inst: &Inst) -> &'static RoleCall {
+    fn role_at(&mut self, d: &std::sync::Arc<super::defs::Def>, inst: &Inst) -> std::sync::Arc<RoleCall> {
         let r = d.role.as_ref().expect("a role definition");
         if !r.needs {
             return super::select::shared(d);
@@ -529,7 +541,7 @@ impl<'a> Infer<'a> {
         let role = super::select::made(d, Cell::new());
         let n = inst.sig.vars();
         let args = (0..n).map(|k| inst.ty(&Ty::Var(k)).into_owned()).collect();
-        self.want(Need::Def(r.wheres.clone()), args, role.args.cell, &d.shown());
+        self.want(Need::Def(r.wheres.clone()), args, role.args.cell.clone(), &d.shown());
         role
     }
 
@@ -648,7 +660,7 @@ impl<'a> Infer<'a> {
     /// The junction `c` made at the site `s`: the value its pattern's, the step's parameter
     /// what it fills (through its `@convert`), its result the step's; what it gives, what it
     /// fills the step with, and how a run calls them.
-    fn joined(&mut self, c: &super::select::Chosen, s: &Site<'a>) -> Option<(Ty, Ty, Option<&'static Joint>)> {
+    fn joined(&mut self, c: &super::select::Chosen, s: &Site<'a>) -> Option<(Ty, Ty, Option<std::sync::Arc<Joint>>)> {
         let r = c.junction.role.as_ref()?;
         let inst = self.instance(&r.sig);
         let flow = inst.last()?.into_owned();
@@ -740,9 +752,10 @@ impl<'a> Infer<'a> {
             Outcome::Wait => unreachable!("a junction decided"),
             Outcome::Fail => fail(self),
             Outcome::Error(e) => Err(e),
-            Outcome::NoFlow(t) => match j.at {
+            Outcome::NoFlow(t) => match &j.at {
                 At::Feed(c) if matches!(j.kind, Kind::Filled | Kind::Expression | Kind::NoResult) => {
-                    c.set_unfilled();
+                    let by = self.claim();
+                    c.set_unfilled(by);
                     // Its function value, applied later, gives its arguments its last parameter.
                     if let (Some(r), Some(last)) = (&j.reads, t.params_of().0.last()) {
                         let last = (*last).clone();
@@ -753,7 +766,7 @@ impl<'a> Infer<'a> {
                 _ => fail(self),
             },
             Outcome::Fed(t, fills, joint) => {
-                self.fed(joint, j.at, j.allow, &j.g, &j.p, j.reads.as_ref(), &fills, &*j.why)?;
+                self.fed(joint, j.at.clone(), j.allow, &j.g, &j.p, j.reads.as_ref(), &fills, &*j.why)?;
                 Ok(Some(if j.kind == Kind::NoResult { j.g.clone() } else { t }))
             }
         }
@@ -978,20 +991,20 @@ impl<'a> Infer<'a> {
     /// where `allow` does not take it.
     #[allow(clippy::too_many_arguments)]
     fn fed(
-        &mut self, joint: Option<&'static Joint>, at: At, allow: Allow, g: &Ty, p: &Ty, reads: Option<&Ty>, fills: &Ty,
+        &mut self, joint: Option<std::sync::Arc<Joint>>, at: At, allow: Allow, g: &Ty, p: &Ty, reads: Option<&Ty>, fills: &Ty,
         why: &dyn Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String>,
     ) -> Result<(), String> {
-        if !allow.takes(joint)
+        if !allow.takes(joint.as_deref())
             && let Some(e) = why(self, Fault::Feed, g, p)
         {
             return Err(e);
         }
-        let convert = joint.and_then(|j| j.convert);
+        let convert = joint.as_ref().and_then(|j| j.convert.clone());
         match at {
-            At::Feed(c) => c.set_joint(joint),
+            At::Feed(c) => c.set_joint(joint, self.claim()),
             At::Wrap(c, i) => {
-                if !c.set_wrap(i, convert) {
-                    return Err(format!("an argument past the {}th is converted (@convert {}), which a call does not record", super::ast::WRAPPED, convert.map_or(String::new(), |r| r.def.shown())));
+                if !c.set_wrap(i, convert.clone(), self.claim()) {
+                    return Err(format!("an argument past the {}th is converted (@convert {}), which a call does not record", super::ast::WRAPPED, convert.as_ref().map_or(String::new(), |r| r.def.shown())));
                 }
             }
             At::Out(i) => self.out[i] = convert,
@@ -1385,7 +1398,7 @@ impl<'a> Infer<'a> {
         let f = f();
         for (k, t) in wheres {
             let ty = inst.ty(&Ty::Var(*k)).into_owned();
-            self.want(Need::Trait(t.clone()), vec![ty], cell, &f);
+            self.want(Need::Trait(t.clone()), vec![ty], cell.clone(), &f);
         }
     }
 
@@ -1400,7 +1413,7 @@ impl<'a> Infer<'a> {
         }
         let who = who();
         for (_, tr) in wheres {
-            self.want(Need::Trait(tr.clone()), vec![t.clone()], cell, &who);
+            self.want(Need::Trait(tr.clone()), vec![t.clone()], cell.clone(), &who);
         }
     }
 
@@ -1433,9 +1446,9 @@ impl<'a> Infer<'a> {
         self.wanted
             .iter()
             .filter_map(|w| match &w.need {
-                Need::Trait(t) => Some(super::traits::Ob { want: super::traits::Want::Trait(t.clone()), args: w.args.iter().map(free).collect(), cell: w.cell, who: w.who.clone() }),
-                Need::Compare => Some(super::traits::Ob { want: super::traits::Want::Compare, args: w.args.iter().map(free).collect(), cell: w.cell, who: w.who.clone() }),
-                Need::Def(c) => Some(super::traits::Ob { want: super::traits::Want::Def(c.clone()), args: w.args.iter().map(free).collect(), cell: w.cell, who: w.who.clone() }),
+                Need::Trait(t) => Some(super::traits::Ob { want: super::traits::Want::Trait(t.clone()), args: w.args.iter().map(free).collect(), cell: w.cell.clone(), who: w.who.clone() }),
+                Need::Compare => Some(super::traits::Ob { want: super::traits::Want::Compare, args: w.args.iter().map(free).collect(), cell: w.cell.clone(), who: w.who.clone() }),
+                Need::Def(c) => Some(super::traits::Ob { want: super::traits::Want::Def(c.clone()), args: w.args.iter().map(free).collect(), cell: w.cell.clone(), who: w.who.clone() }),
                 Need::Own(_) => None,
             })
             .collect()
@@ -1578,6 +1591,7 @@ fn live() -> std::sync::MutexGuard<'static, Live> {
 
 impl Drop for Solved {
     fn drop(&mut self) {
+        super::live::freed(super::live::Kind::Solved);
         let mut live = live();
         if let Ok(i) = live.all.binary_search_by_key(&self.id, |e| e.0) {
             live.all.remove(i);
@@ -1594,6 +1608,7 @@ impl Solved {
         let mut live = live();
         live.last += 1;
         let id = live.last;
+        super::live::made(super::live::Kind::Solved);
         let mut deps: Vec<Arc<Solved>> = Vec::new();
         for (i, (c, ..)) in nodes.iter().enumerate() {
             let mut was = 0;

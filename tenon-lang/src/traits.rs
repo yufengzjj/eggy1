@@ -3,7 +3,7 @@
 //! is read (`solve`), and the dictionaries a run passes to the functions with constraints.
 
 use super::ast::{Args, Cell, Pipe};
-use super::builtins::{Builtin, Impl};
+use super::builtins::Impl;
 use super::error::Error;
 use super::eval::{Env, Last, Steps, Value};
 use super::types::{Param, Rep, Sig, Ty};
@@ -15,7 +15,7 @@ pub struct Trait {
     pub name: String,
     pub module: String,
     pub letter: char,
-    pub methods: Vec<&'static Builtin>,
+    pub methods: Vec<super::builtins::BuiltinRef>,
     pub item: String,
     pub seq: u64,
     /// The role its attribute gives it (`Core::of`).
@@ -155,6 +155,7 @@ pub struct ImplDef {
     /// Made by `@derive` on the alias of its type.
     pub derived: bool,
     structural: OnceLock<bool>,
+    _count: super::live::Counted,
 }
 
 /// How a method of an implementation runs.
@@ -225,7 +226,7 @@ pub struct Dict(Arc<DictBody>);
 
 struct DictBody {
     tr: Arc<Trait>,
-    imp: Option<Arc<ImplDef>>,
+    imp: ImplRef,
     subs: Arc<[Dict]>,
     structural: OnceLock<bool>,
 }
@@ -233,20 +234,20 @@ struct DictBody {
 pub(crate) static NO_ARGS: std::sync::LazyLock<Args> = std::sync::LazyLock::new(|| Vec::new().into());
 
 impl Dict {
-    fn of(tr: Arc<Trait>, imp: Option<Arc<ImplDef>>, subs: Arc<[Dict]>) -> Dict {
+    fn of(tr: Arc<Trait>, imp: ImplRef, subs: Arc<[Dict]>) -> Dict {
         Dict(Arc::new(DictBody { tr, imp, subs, structural: OnceLock::new() }))
     }
 
     /// Whether `Value::same` compares as its `==` does, or `builtins::shown` writes as its `show`
     /// does.
     pub fn structural(&self) -> bool {
-        *self.0.structural.get_or_init(|| self.0.imp.as_ref().is_none_or(ImplDef::structural) && self.0.subs.iter().all(Dict::structural))
+        *self.0.structural.get_or_init(|| self.0.imp.get().as_ref().is_none_or(ImplDef::structural) && self.0.subs.iter().all(Dict::structural))
     }
 
     /// The method `m` of its trait on the values `vals` (`Value::None` for function arguments,
     /// which `args` holds) and `last`, in the run of `env`.
     pub(crate) fn run(&self, m: usize, args: &Args, vals: &[Value], last: Last, env: &Env) -> Steps {
-        let Some(imp) = &self.0.imp else {
+        let Some(imp) = &self.0.imp.get() else {
             return match self.0.tr.core {
                 Some(Core::Eq) => Ok(Value::Word(self.tuple_eq(env, &vals[0], last.get())? as u64)),
                 Some(Core::Ord) => Ok(Value::Word(self.tuple_lt(env, &vals[0], last.get())? as u64)),
@@ -365,7 +366,7 @@ impl Dict {
     /// The operator the method `m` of its implementation is (`Impl::Operator`), which a call
     /// evaluates in place.
     pub(crate) fn operator(&self, m: usize) -> Option<super::std::Operator> {
-        match self.0.imp.as_ref()?.methods.get(m)? {
+        match self.0.imp.get()?.methods.get(m)? {
             Method::Extern { imp: Impl::Operator(o), .. } => Some(*o),
             _ => None,
         }
@@ -392,7 +393,26 @@ pub(crate) struct WhereDicts(pub(crate) Arc<[Dict]>);
 pub enum DictSrc {
     Built(Dict),
     Slot(u32),
-    Impl(Arc<Trait>, Option<Arc<ImplDef>>, Box<[DictSrc]>),
+    Impl(Arc<Trait>, ImplRef, Box<[DictSrc]>),
+}
+
+/// The implementation a dictionary runs (none for a tuple's), held by the program that has it:
+/// one held here would hold itself through the cells of its methods' bodies.
+#[derive(Clone)]
+pub struct ImplRef(Option<std::sync::Weak<ImplDef>>);
+
+impl ImplRef {
+    fn of(i: Option<&Arc<ImplDef>>) -> ImplRef {
+        ImplRef(i.map(Arc::downgrade))
+    }
+
+    fn get(&self) -> Option<Arc<ImplDef>> {
+        self.0.as_ref().map(|w| w.upgrade().expect("an implementation of a program that is held"))
+    }
+
+    fn is(&self, me: &Arc<ImplDef>) -> bool {
+        self.0.as_ref().is_some_and(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(me)))
+    }
 }
 
 impl DictSrc {
@@ -417,12 +437,12 @@ impl DictSrc {
     /// Whether the dictionary it gives in the derived implementation `me` is structural where
     /// those of `me`'s letters are, `me` itself taken as structural.
     fn structural_in(&self, me: &Arc<ImplDef>) -> bool {
-        let mine = |i: &Option<Arc<ImplDef>>| i.as_ref().is_some_and(|i| Arc::ptr_eq(i, me));
+        let mine = |i: &ImplRef| i.is(me);
         match self {
             DictSrc::Slot(_) => true,
             DictSrc::Built(d) if mine(&d.0.imp) => d.0.subs.iter().all(Dict::structural),
             DictSrc::Built(d) => d.structural(),
-            DictSrc::Impl(_, i, subs) => (mine(i) || i.as_ref().is_none_or(ImplDef::structural)) && subs.iter().all(|s| s.structural_in(me)),
+            DictSrc::Impl(_, i, subs) => (mine(i) || i.get().as_ref().is_none_or(ImplDef::structural)) && subs.iter().all(|s| s.structural_in(me)),
         }
     }
 }
@@ -585,9 +605,9 @@ fn write(obs: &[Ob], wheres: &Wheres) -> Result<(), String> {
         if srcs.is_empty() {
             continue;
         }
-        match cells.iter_mut().find(|(c, _)| c.same(ob.cell)) {
+        match cells.iter_mut().find(|(c, _)| c.same(&ob.cell)) {
             Some((_, v)) => v.extend(srcs),
-            None => cells.push((ob.cell, srcs)),
+            None => cells.push((ob.cell.clone(), srcs)),
         }
     }
     for (c, srcs) in cells {
@@ -609,7 +629,7 @@ fn src(t: &Arc<Trait>, ty: &Ty, wheres: &Wheres, who: &str) -> Result<DictSrc, S
             (Some(imp), subs)
         }
     };
-    let made = DictSrc::Impl(t.clone(), imp, subs.into());
+    let made = DictSrc::Impl(t.clone(), ImplRef::of(imp.as_ref()), subs.into());
     Ok(match made.reads_run() {
         true => made,
         false => DictSrc::Built(made.get(None)),
@@ -715,11 +735,11 @@ fn pattern(t: &Ty) -> String {
 }
 
 /// The method of full name `f`.
-pub fn method(f: &str) -> Option<&'static Builtin> {
+pub fn method(f: &str) -> Option<super::builtins::BuiltinRef> {
     if !f.contains('.') {
         return None;
     }
-    super::names::with(|s| s.methods.get(f).copied())
+    super::names::with(|s| s.methods.get(f).cloned())
 }
 
 /// The trait the written name `w` names where this parse sees it.
@@ -840,7 +860,7 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
 fn made(name: String, module: String, letter: char, sigs: Vec<Sig>, item: &str, core: Option<Core>) -> Arc<Trait> {
     let seq = next_seq();
     let light = Arc::new(Trait { name: name.clone(), module: module.clone(), letter, methods: Vec::new(), item: item.trim().to_string(), seq, core });
-    let methods: Vec<&'static Builtin> = sigs
+    let methods: Vec<super::builtins::BuiltinRef> = sigs
         .into_iter()
         .enumerate()
         .map(|(k, mut sig)| {
@@ -1061,7 +1081,7 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
         out.push((def.clone(), Owner { what, wheres: def.wheres.clone(), obs: d.obs, before: None }));
         methods.push(Method::Def { def, vars, call, functions });
     }
-    let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods, item: item.trim().to_string(), seq, context: WhereCell::default(), derived: false, structural: OnceLock::new() });
+    let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods, item: item.trim().to_string(), seq, context: WhereCell::default(), derived: false, structural: OnceLock::new(), _count: super::live::Counted::new(super::live::Kind::ImplDef) });
     super::names::parsed_mut(|p| p.space.add_impl(imp.clone()));
     Ok(Read { imp, defs: out })
 }
@@ -1096,10 +1116,23 @@ fn extern_method(sub: &str, sig: &Sig, letters: &[char], tr: &Trait, head: &str)
     if sig.pure && !got.pure {
         return Err(format!("(impl ({} {head})): {} is @pure in {}, and its extern is not", tr.name, e.name, tr.name));
     }
-    let sig: &'static Sig = Box::leak(Box::new(got));
+    let sig = registered_sig(got);
     let imp = super::builtins::implementation(sig).ok_or_else(|| format!("{}: no implementation", sig.full()))?;
     super::registry::check_rust(sig, &imp)?;
     Ok(Method::Extern { sig, imp })
+}
+
+/// The declaration `s` of a method `extern` in a registered source, for the rest of the process:
+/// the code registered for it takes one so; the same source read again gives the same.
+fn registered_sig(s: Sig) -> &'static Sig {
+    static SIGS: std::sync::Mutex<Vec<&'static Sig>> = std::sync::Mutex::new(Vec::new());
+    let mut sigs = SIGS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&k) = sigs.iter().find(|k| k.name == s.name && k.module == s.module && **k == &s) {
+        return k;
+    }
+    let k = Box::leak(Box::new(s));
+    sigs.push(k);
+    k
 }
 
 /// The implementation of the trait the alias item `alias` names `w` after `@derive`, for its
@@ -1134,6 +1167,7 @@ pub(crate) fn derive(w: &str, alias: &str, head: &Ty, letters: &[char], tags: Ve
         context: WhereCell::default(),
         derived: true,
         structural: OnceLock::new(),
+        _count: super::live::Counted::new(super::live::Kind::ImplDef),
     });
     super::names::parsed_mut(|p| p.space.add_impl(imp.clone()));
     Ok(Some(imp))

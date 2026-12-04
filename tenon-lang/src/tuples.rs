@@ -279,15 +279,15 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
                     (t, q) => (fill(q, params), t.clone()),
                 })
                 .collect(),
-            *cell,
+            cell.clone(),
         ),
         Pipe::Seq(ps) => Pipe::Seq(all(ps)),
-        Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args), args.cell)),
-        Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(fill(q, params)), *c),
+        Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args), args.cell.clone())),
+        Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(fill(q, params)), c.clone()),
         Pipe::Unpack(x, q) => Pipe::Unpack(x.clone(), Arc::new(fill(q, params))),
         Pipe::FnValue(q) => Pipe::FnValue(Arc::new(fill(q, params))),
         Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| Ok::<_, ()>(fill(q, params))).unwrap())),
-        Pipe::Choice(c) => Pipe::Choice(Arc::new(super::ast::Choice { readings: c.readings.iter().map(|r| r.as_ref().map(|q| fill(q, params)).map_err(String::clone)).collect(), ..(**c).clone() })),
+        Pipe::Choice(c) => Pipe::Choice(Arc::new(super::ast::Choice { readings: c.readings.iter().map(|r| r.as_ref().map(|q| fill(q, params)).map_err(String::clone)).collect(), ..(*c.clone()).clone() })),
         Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Step(_) => p.clone(),
     }
 }

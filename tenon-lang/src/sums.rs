@@ -33,7 +33,7 @@ pub struct Alias {
 pub struct TagDef {
     pub name: Arc<str>,
     pub carries: Option<Ty>,
-    pub ctor: &'static Builtin,
+    pub ctor: super::builtins::BuiltinRef,
 }
 
 impl std::fmt::Debug for Alias {
@@ -186,11 +186,11 @@ pub fn shown_alias(f: &str) -> String {
 }
 
 /// The constructor of the tag of full name `f`.
-pub fn ctor(f: &str) -> Option<&'static Builtin> {
+pub fn ctor(f: &str) -> Option<super::builtins::BuiltinRef> {
     if !f.contains('.') {
         return None;
     }
-    super::names::with(|s| s.tags.get(f).map(|(a, i)| a.tags[*i].ctor))
+    super::names::with(|s| s.tags.get(f).map(|(a, i)| a.tags[*i].ctor.clone()))
 }
 
 /// The tag of full name `f`: its alias and its place there.
@@ -715,7 +715,7 @@ impl<'a> super::elab::Elab<'a> {
             out.push(self.value_item(v, &alias.ty)?);
             return Ok(Pipe::App(Fun::Builtin(b), out.into()));
         }
-        let call = Pipe::App(Fun::Builtin(b), out.into());
+        let call = Pipe::App(Fun::Builtin(b.clone()), out.into());
         if self.has_previous {
             return Ok(call);
         }

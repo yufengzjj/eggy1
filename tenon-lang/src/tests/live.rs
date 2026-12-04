@@ -1,0 +1,148 @@
+//! Reading, checking and running programs, and feeding a session, keep nothing of a program
+//! once what holds it is dropped. Each test runs on a thread of its own, whose counts
+//! (`crate::live`) no other test changes.
+
+use crate::live::{Kind, counts};
+use crate::run::{Options, execute};
+use crate::session::Session;
+use crate::source::Program;
+
+const PROGRAM: &str = r#"
+(def @junction (apply step x) (step x))
+(def @junction (map step l) (list.map step l))
+(def @convert (one x) (list.one x))
+(type @derive eq @derive show (tree a) <leaf | node: ((tree a), a, (tree a))>)
+(type @derive eq @derive show shape <dot | box: (num, num)>)
+(trait (sized a) (size_of x:a) num)
+(impl (sized num) (def (size_of x) x + 100))
+(impl (sized text) (def (size_of x) 2))
+(impl (sized (tree a)) (def (size_of t) t | (case leaf 0 (node (l, v, r)) (size_of l) + 1 + (size_of r))))
+(def @inline (twice f x) x | f | f)
+(def (inc n) n + 1)
+(def (total l) l | (list.map size_of) | (list.filter (id > 0)))
+(def (area s) s | (case dot 0 (box (w, h)) w * h))
+(def (pair_up n) (n, n + 1))
+tr = (node ((node (leaf, 1, leaf)), 2, leaf))
+g:num->num = (id + 2)
+(a, b) = (pair_up 3)
+k = (a | (union id 2 (id + b)))
+p = (k | inc | g)
+q = (twice inc 5) + (size_of tr) + (size_of "ab") + (area (box (2, 3)))
+(tr == tr, (total k), p, q, (shape_eq (box (1, 2))), ((box (1, 2)) == dot))
+"#;
+
+const HELPERS: &str = "(def (shape_eq s) s == s)\n";
+
+/// `PROGRAM` with its types, tags and trait named apart by `p`: the built-ins reading a program
+/// makes are shared with the programs that make equal ones, on other threads too.
+fn program(p: &str) -> String {
+    let mut text = format!("{HELPERS}{PROGRAM}");
+    for n in ["tree", "leaf", "node", "shape", "dot", "box", "sized", "size_of"] {
+        text = text.replace(n, &format!("{p}{n}"));
+    }
+    text
+}
+
+fn on_own_thread(f: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(f).join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+}
+
+fn compile_and_run(text: &str) -> String {
+    let mut p = Program::new();
+    p.read(text).unwrap_or_else(|e| panic!("{e}"));
+    let (c, _) = p.finish().unwrap_or_else(|e| panic!("{e}"));
+    let r = execute(&c, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    r.written.unwrap_or_default()
+}
+
+fn changed(before: &[(Kind, i64)]) -> Vec<(Kind, i64, i64)> {
+    counts().iter().zip(before).filter(|(a, b)| a.1 != b.1).map(|(a, b)| (a.0, b.1, a.1)).collect()
+}
+
+#[test]
+fn programs_read_checked_run_and_dropped_leave_nothing() {
+    super::install();
+    on_own_thread(|| {
+        let text = program("r");
+        let first = compile_and_run(&text);
+        assert_eq!(first, "(1, [103, 102, 107], [6, 5, 10], 17, 1, 0)");
+        compile_and_run(&text);
+        let before = counts();
+        for i in 0..1000 {
+            let text = format!("(def (extra{i} x) x + {i})\n{text}");
+            assert_eq!(compile_and_run(&text), first);
+        }
+        assert_eq!(changed(&before), [], "kind, live before, live after");
+    });
+}
+
+#[test]
+fn a_session_with_redefinitions_leaves_nothing_once_dropped() {
+    super::install();
+    on_own_thread(|| {
+        let feed_all = |s: &mut Session, i: usize| {
+            for item in [
+                format!("(def (inc n) n + {i})"),
+                format!("(def @inline (twice f x) x | f | f | (id + {i}))"),
+                "(def @junction (apply step x) (step x))".into(),
+                "(def @junction (map step l) (list.map step l))".into(),
+                "(def @convert (one x) (list.one x))".into(),
+                format!("(type @derive eq @derive show sshape{i} <sdot{i} | sbox{i}: (num, num)>)"),
+                format!("(trait (sized{i} a) (size_of{i} x:a) num)"),
+                format!("(impl (sized{i} num) (def (size_of{i} x) x + {i}))"),
+                format!("(def (area{i} s) s | (case sdot{i} 0 (sbox{i} (w, h)) w * h))"),
+                format!("(def (scale n:num) n * {i})"),
+                format!("v = (area{i} (sbox{i} (2, {i})))"),
+                "(a, b) = (v, v + 1)".into(),
+                "a | (union id (id + 1)) | inc | (twice inc)".into(),
+                format!("(size_of{i} a) + (area{i} sdot{i}) + (scale 1)"),
+            ] {
+                s.feed(&item).unwrap_or_else(|e| panic!("{item}: {e}"));
+            }
+        };
+        let mut warm = Session::new(vec![super::table::library()]).unwrap();
+        feed_all(&mut warm, 0);
+        drop(warm);
+        let before = counts();
+        let mut s = Session::new(vec![super::table::library()]).unwrap();
+        for i in 1..=100 {
+            feed_all(&mut s, i);
+        }
+        assert_eq!(s.feed("(size_of100 a)").unwrap().shown.as_deref(), Some("300"));
+        drop(s);
+        assert_eq!(changed(&before), [], "kind, live before, live after");
+    });
+}
+
+#[test]
+fn the_definitions_and_implementations_of_a_program_go_with_it() {
+    super::install();
+    on_own_thread(|| {
+        let mut p = Program::new();
+        p.read(&program("d")).unwrap();
+        let (c, _) = p.finish().unwrap();
+        execute(&c, &Options::default()).unwrap();
+        let own = |d: &&std::sync::Arc<crate::defs::Def>| d.module == "program";
+        let defs: Vec<_> = c.defs.iter().filter(own).map(std::sync::Arc::downgrade).collect();
+        let impls: Vec<_> = c.globals.space.impls.iter().filter(|i| i.module == "program").map(std::sync::Arc::downgrade).collect();
+        assert!(defs.len() >= 8 && impls.len() >= 5, "{} defs, {} impls", defs.len(), impls.len());
+        drop(c);
+        assert!(defs.iter().all(|d| d.strong_count() == 0));
+        assert!(impls.iter().all(|i| i.strong_count() == 0));
+    });
+}
+
+#[test]
+fn libraries_of_other_texts_are_kept_a_few_at_a_time() {
+    super::install();
+    let dir = std::env::temp_dir().join(format!("tenon-live-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let lib = dir.join("lib.tn");
+    let path = lib.display().to_string().replace('\\', "/");
+    for i in 0..3 * crate::source::LIBRARIES_KEPT {
+        std::fs::write(&lib, format!("(def (plus x) x + {i})\n")).unwrap();
+        assert_eq!(compile_and_run(&format!("(import \"{path}\")\n(plus 1)")), (i + 1).to_string());
+        assert!(crate::source::libraries_kept() <= crate::source::LIBRARIES_KEPT);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

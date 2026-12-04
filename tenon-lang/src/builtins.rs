@@ -154,8 +154,25 @@ pub fn all() -> &'static [Sig] {
 
 /// The built-in function of the full name `name`, or of the name where only one module
 /// declares it.
-pub fn get(name: &str) -> Option<&'static Sig> {
-    builtin(name).map(|b| b.sig)
+pub fn get(name: &str) -> Option<SigOf> {
+    builtin(name).map(SigOf)
+}
+
+/// The declaration of a built-in function, held with it.
+pub struct SigOf(BuiltinRef);
+
+impl std::fmt::Display for SigOf {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.0.sig.fmt(f)
+    }
+}
+
+impl std::ops::Deref for SigOf {
+    type Target = Sig;
+
+    fn deref(&self) -> &Sig {
+        self.0.sig
+    }
 }
 
 /// The position of the built-in function `name` (`get`) in `all`.
@@ -365,39 +382,140 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
 });
 
 /// The built-in function `name` (`get`).
-pub fn builtin(name: &str) -> Option<&'static Builtin> {
+pub fn builtin(name: &str) -> Option<BuiltinRef> {
     match index(name) {
-        Some(i) => Some(&BUILTINS[i]),
+        Some(i) => Some(BuiltinRef::of(&BUILTINS[i])),
         None => super::sums::ctor(name).or_else(|| super::traits::method(name)),
     }
 }
 
-/// The built-in function of the signature `sig` that `imp` runs, made while a program is read
-/// (a tag's constructor, a `case`); one made before for an equal signature and implementation
-/// `key` is given again.
-pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bool) -> &'static Builtin {
-    type Made = FastMap<String, &'static Builtin>;
-    static MADE: std::sync::Mutex<Option<Made>> = std::sync::Mutex::new(None);
-    let mut made = MADE.lock().unwrap();
-    let made = made.get_or_insert_with(Default::default);
-    if let Some(b) = made.get(&key) {
-        return b;
+/// A built-in function as a node holds it: one of `BUILTINS`, or one made while a program is
+/// read (`made`), which lives while something holds it.
+pub struct BuiltinRef(std::ptr::NonNull<Builtin>);
+
+// SAFETY: it is a `&'static Builtin` or an `Arc<Made>`, both `Send` and `Sync`.
+unsafe impl Send for BuiltinRef {}
+unsafe impl Sync for BuiltinRef {}
+
+/// A built-in made while a program is read, with the declaration its `sig`, `name` and `module`
+/// borrow, which never moves or changes while it lives.
+#[repr(C)]
+struct Made {
+    b: Builtin,
+    _sig: Box<Sig>,
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        super::live::freed(super::live::Kind::Builtin);
     }
-    let sig: &'static Sig = Box::leak(Box::new(sig));
-    let value = |i: usize| values && sig.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..)));
-    let b: &'static Builtin = Box::leak(Box::new(Builtin {
-        name: sig.name.as_str(),
-        module: sig.module.as_str(),
-        sig,
+}
+
+impl BuiltinRef {
+    const MADE: usize = 1;
+
+    pub(crate) fn of(b: &'static Builtin) -> BuiltinRef {
+        BuiltinRef(std::ptr::NonNull::from(b))
+    }
+
+    fn made(m: Arc<Made>) -> BuiltinRef {
+        let p = Arc::into_raw(m).cast_mut().cast::<Builtin>();
+        BuiltinRef(std::ptr::NonNull::new(p.map_addr(|a| a | BuiltinRef::MADE)).expect("a pointer"))
+    }
+
+    fn is_made(&self) -> bool {
+        self.0.addr().get() & BuiltinRef::MADE != 0
+    }
+
+    fn ptr(&self) -> *const Builtin {
+        self.0.as_ptr().map_addr(|a| a & !BuiltinRef::MADE)
+    }
+
+    /// The built-in where it is one of `BUILTINS`.
+    pub(crate) fn as_static(&self) -> Option<&'static Builtin> {
+        // SAFETY: one not made is a `&'static Builtin`.
+        (!self.is_made()).then(|| unsafe { &*self.ptr() })
+    }
+}
+
+impl std::ops::Deref for BuiltinRef {
+    type Target = Builtin;
+
+    #[inline]
+    fn deref(&self) -> &Builtin {
+        // SAFETY: a `&'static Builtin`, or the first field of an `Arc<Made>` this holds a count of.
+        unsafe { &*self.ptr() }
+    }
+}
+
+impl Clone for BuiltinRef {
+    #[inline]
+    fn clone(&self) -> BuiltinRef {
+        if self.is_made() {
+            // SAFETY: as in `deref`.
+            unsafe { Arc::increment_strong_count(self.ptr().cast::<Made>()) };
+        }
+        BuiltinRef(self.0)
+    }
+}
+
+impl Drop for BuiltinRef {
+    #[inline]
+    fn drop(&mut self) {
+        if self.is_made() {
+            // SAFETY: as in `deref`; this count is given back.
+            unsafe { Arc::decrement_strong_count(self.ptr().cast::<Made>()) };
+        }
+    }
+}
+
+impl PartialEq for BuiltinRef {
+    fn eq(&self, o: &BuiltinRef) -> bool {
+        std::ptr::eq(self.ptr(), o.ptr())
+    }
+}
+
+impl std::fmt::Debug for BuiltinRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+/// The built-in function of the signature `sig` that `imp` runs, made while a program is read
+/// (a tag's constructor, a `case`, a method of a trait); one made before for an equal signature
+/// and implementation `key` that is still held is given again.
+pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bool) -> BuiltinRef {
+    type Made_ = FastMap<String, std::sync::Weak<Made>>;
+    static MADE: std::sync::Mutex<Option<(Made_, usize)>> = std::sync::Mutex::new(None);
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    let (made, sweep) = made.get_or_insert_with(|| (Default::default(), 64));
+    if let Some(m) = made.get(&key).and_then(std::sync::Weak::upgrade) {
+        return BuiltinRef::made(m);
+    }
+    if made.len() >= *sweep {
+        made.retain(|_, m| m.strong_count() > 0);
+        *sweep = (made.len() * 2).max(64);
+    }
+    let sig = Box::new(sig);
+    // SAFETY: the box is `Made::_sig`, which lives as long as the `Builtin` that borrows it and
+    // is never changed.
+    let s: &'static Sig = unsafe { &*std::ptr::from_ref::<Sig>(&*sig) };
+    let value = |i: usize| values && s.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..)));
+    let b = Builtin {
+        name: s.name.as_str(),
+        module: s.module.as_str(),
+        sig: s,
         id: usize::MAX,
         imp: imp(),
-        constrained: !sig.wheres.is_empty(),
-        last_at: sig.last.as_ref().map(|_| sig.params.len()),
+        constrained: !s.wheres.is_empty(),
+        last_at: s.last.as_ref().map(|_| s.params.len()),
         values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),
         folded: Default::default(),
-    }));
-    made.insert(key, b);
-    b
+    };
+    super::live::made(super::live::Kind::Builtin);
+    let m = Arc::new(Made { b, _sig: sig });
+    made.insert(key, Arc::downgrade(&m));
+    BuiltinRef::made(m)
 }
 
 /// The Rust code of the built-in function `sig`, registered by its full name.
@@ -408,7 +526,7 @@ pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
 /// The value of a call of `b` where it is computed before the run: `b` is `@pure`, has no
 /// parameters and gives the type of the literals of its result's carrier, which the literal
 /// then has too.
-pub(crate) fn constant(b: &'static Builtin) -> Option<Lit> {
+pub(crate) fn constant(b: &Builtin) -> Option<Lit> {
     let s = b.sig;
     if !s.pure || !s.params.is_empty() || s.last.is_some() {
         return None;
@@ -427,7 +545,7 @@ pub(crate) fn constant(b: &'static Builtin) -> Option<Lit> {
 /// The native function `f` run on `x` without arguments, outside a program.
 pub(crate) fn alone(f: &NativeFn, x: Value) -> Result<Value, Error> {
     thread_local! {
-        static NONE: &'static super::program::Compiled = Box::leak(Box::default());
+        static NONE: super::program::Compiled = super::program::Compiled::default();
     }
     NONE.with(|p| f.call(&Call::new(&super::traits::NO_ARGS, &[], &Env::new(p)), Last::Own(x)))
 }

@@ -68,7 +68,7 @@ impl<'a> Fun<'a> {
                 if super::flow::written_last_at(b, args).is_none()
                     && !super::check::reads_beside(args, &b.sig.params) =>
             {
-                Some(*b)
+                b.as_static()
             }
             _ => None,
         };
@@ -120,7 +120,7 @@ impl<'a> Fun<'a> {
                         Some(d) => Body::Def(d, &d.pipeline),
                         None => Body::Term((*d.pipeline).clone(), Some(d.clone())),
                     };
-                    return Fun::of_body(id, passes, body, None, Some(args.cell));
+                    return Fun::of_body(id, passes, body, None, Some(args.cell.clone()));
                 }
                 _ => break,
             };
@@ -172,7 +172,7 @@ impl<'a> Fun<'a> {
         }
         let p = self.body.pipe();
         match &self.lex {
-            None if let Some(c) = self.cell.filter(|c| c.joint().is_some_and(|j| !j.plain)) => {
+            None if let Some(c) = self.cell.as_ref().filter(|c| c.joint().is_some_and(|j| !j.plain)) => {
                 fed(env, c, Last::Own(x), |x| apply_arg(p, x.value(), env))
             }
             None => apply_arg(p, x, env),
@@ -228,7 +228,7 @@ impl<'f, 'a> NativeCall<'f, 'a> {
     }
 
     /// The `@junction` definition the check chose for the call, where it chose one.
-    pub fn junction(&self) -> Option<&'static Def> {
+    pub fn junction(&self) -> Option<&Def> {
         call_args(self.fun.body.pipe()).cell.junction()
     }
 

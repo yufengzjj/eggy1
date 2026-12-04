@@ -6,6 +6,8 @@ use super::lexer::quoted;
 use super::types::{Param, Ty};
 use super::vars::var;
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 /// A term of Tenon (`crate`): a step, which maps the value it is given
 /// to another (`lowbits | rewrite | (repeat 3 egglog)`, `size + 1`). Every function, built-in
@@ -229,12 +231,24 @@ pub struct RoleCall {
     pub def: std::sync::Arc<super::defs::Def>,
     pub call: std::sync::Arc<Call>,
     pub args: Args,
-    pub direct: Option<&'static super::builtins::Builtin>,
+    pub direct: Option<super::builtins::BuiltinRef>,
 }
 
 impl PartialEq for RoleCall {
     fn eq(&self, o: &RoleCall) -> bool {
         std::ptr::eq(self, o)
+    }
+}
+
+impl Drop for RoleCall {
+    fn drop(&mut self) {
+        super::live::freed(super::live::Kind::RoleCall);
+    }
+}
+
+impl Drop for Joint {
+    fn drop(&mut self) {
+        super::live::freed(super::live::Kind::Joint);
     }
 }
 
@@ -248,9 +262,9 @@ impl fmt::Debug for RoleCall {
 /// fills the step as it is), whether its body is its step applied to the value, and the
 /// `@convert` each value it fills takes.
 pub struct Joint {
-    pub junction: Option<&'static RoleCall>,
+    pub junction: Option<Arc<RoleCall>>,
     pub applies: bool,
-    pub convert: Option<&'static RoleCall>,
+    pub convert: Option<Arc<RoleCall>>,
     /// The value fills the step as it is: no `@convert`, and no junction or one that applies.
     pub plain: bool,
 }
@@ -259,23 +273,131 @@ pub struct Joint {
 /// arguments take and the type it gives, and for a call of a function with constraints the
 /// dictionaries it passes: shared by the copies of the node, which the copies of inline bodies
 /// hold.
-#[derive(Clone, Copy)]
-pub struct Cell(&'static CellData);
+#[derive(Clone)]
+pub struct Cell(Arc<CellData>);
 
 pub struct CellData {
-    bits: std::sync::atomic::AtomicU64,
-    dicts: std::sync::atomic::AtomicPtr<CallDicts>,
-    fast: std::sync::atomic::AtomicU8,
-    unfilled: std::sync::atomic::AtomicBool,
-    reads_handed: std::sync::atomic::AtomicBool,
-    joint: std::sync::atomic::AtomicPtr<Joint>,
-    wraps: std::sync::atomic::AtomicPtr<Wraps>,
+    bits: AtomicU64,
+    dicts: Owned<CallDicts>,
+    fast: AtomicU8,
+    unfilled: AtomicBool,
+    reads_handed: AtomicBool,
+    joint: Owned<Joint>,
+    wraps: Owned<Wraps>,
     /// Where the check recorded the type the node gives (`Solved::at`); 0 for none.
-    ty: std::sync::atomic::AtomicU64,
+    ty: AtomicU64,
+    /// The check that wrote how the node is fed (`Infer::claim`); 0 for none.
+    claim: AtomicU32,
+    /// What a later write took the place of, kept while the cell is, since a reader may hold it.
+    replaced: Replaced,
 }
 
-/// The `@convert` of each argument whose result takes one.
-type Wraps = [std::sync::atomic::AtomicPtr<RoleCall>; WRAPPED];
+/// The `@convert` of each argument whose result takes one, shared by the cells that copy it.
+pub(crate) struct Wraps {
+    each: [Owned<RoleCall>; WRAPPED],
+    replaced: Replaced,
+}
+
+/// A value held through an `Arc` and read in place without a count; one replaced goes to a
+/// `Replaced`.
+struct Owned<T>(AtomicPtr<T>);
+
+impl<T> Owned<T> {
+    const fn none() -> Owned<T> {
+        Owned(AtomicPtr::new(std::ptr::null_mut()))
+    }
+
+    #[inline]
+    fn get(&self) -> Option<&T> {
+        // SAFETY: a non-null pointer is from `Arc::into_raw`, its count held by this or by the
+        // `Replaced` beside it, which lives as long.
+        unsafe { self.0.load(Ordering::Acquire).as_ref() }
+    }
+
+    fn arc(&self) -> Option<Arc<T>> {
+        let p = self.0.load(Ordering::Acquire);
+        (!p.is_null()).then(|| {
+            // SAFETY: as in `get`.
+            unsafe {
+                Arc::increment_strong_count(p);
+                Arc::from_raw(p)
+            }
+        })
+    }
+
+    fn raw(v: Option<Arc<T>>) -> *mut T {
+        v.map_or(std::ptr::null_mut(), |v| Arc::into_raw(v).cast_mut())
+    }
+
+    fn set(&self, v: Option<Arc<T>>, replaced: &Replaced)
+    where
+        T: Send + Sync + 'static,
+    {
+        let old = self.0.swap(Owned::raw(v), Ordering::AcqRel);
+        if !old.is_null() {
+            // SAFETY: `old` was this one's.
+            replaced.keep(Box::new(unsafe { Arc::from_raw(old) }));
+        }
+    }
+
+    /// Sets `v` where none is set; else `v` is dropped.
+    fn set_once(&self, v: Arc<T>) {
+        let p = Owned::raw(Some(v));
+        if self.0.compare_exchange(std::ptr::null_mut(), p, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            // SAFETY: `p` was not stored.
+            drop(unsafe { Arc::from_raw(p) });
+        }
+    }
+}
+
+impl<T> Drop for Owned<T> {
+    fn drop(&mut self) {
+        let p = *self.0.get_mut();
+        if !p.is_null() {
+            // SAFETY: as in `get`; nothing reads it any more.
+            drop(unsafe { Arc::from_raw(p) });
+        }
+    }
+}
+
+/// Values a cell or a table held and replaced, freed with it.
+struct Replaced(AtomicPtr<Kept>);
+
+struct Kept {
+    value: Box<dyn Send + Sync>,
+    next: *mut Kept,
+}
+
+impl Replaced {
+    const fn new() -> Replaced {
+        Replaced(AtomicPtr::new(std::ptr::null_mut()))
+    }
+
+    fn keep(&self, value: Box<dyn Send + Sync>) {
+        let k = Box::into_raw(Box::new(Kept { value, next: std::ptr::null_mut() }));
+        let mut head = self.0.load(Ordering::Acquire);
+        loop {
+            // SAFETY: `k` is not shared until the exchange succeeds.
+            unsafe { (*k).next = head };
+            match self.0.compare_exchange_weak(head, k, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return,
+                Err(h) => head = h,
+            }
+        }
+    }
+}
+
+impl Drop for Replaced {
+    fn drop(&mut self) {
+        let mut p = *self.0.get_mut();
+        while !p.is_null() {
+            // SAFETY: each node is one `keep` made, owned by the list.
+            let k = unsafe { Box::from_raw(p) };
+            p = k.next;
+            drop(k.value);
+        }
+    }
+}
 
 /// How a call of a method runs where the implementation the check found for it needs no steps of
 /// a call: in place on words (`Impl::Operator`), or, for a comparison `==` whose dictionary is
@@ -293,8 +415,8 @@ pub enum Fast {
 /// The dictionaries a call passes: how each is got, and all of them where none reads the run's
 /// own, made once.
 pub struct CallDicts {
-    pub srcs: std::sync::Arc<[super::traits::DictSrc]>,
-    pub built: Option<std::sync::Arc<[super::traits::Dict]>>,
+    pub srcs: Arc<[super::traits::DictSrc]>,
+    pub built: Option<Arc<[super::traits::Dict]>>,
 }
 
 /// The arguments whose `@convert` a cell holds; the check reports a conversion past them
@@ -303,71 +425,78 @@ pub const WRAPPED: usize = 16;
 
 impl Cell {
     pub fn new() -> Cell {
-        const CHUNK: usize = 1024;
-        thread_local! {
-            static FREE: std::cell::Cell<&'static [CellData]> = const { std::cell::Cell::new(&[]) };
-        }
-        FREE.with(|f| {
-            let mut free = f.get();
-            if free.is_empty() {
-                use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64};
-                let empty = |_| CellData {
-                    bits: AtomicU64::new(0),
-                    dicts: AtomicPtr::new(std::ptr::null_mut()),
-                    fast: AtomicU8::new(0),
-                    unfilled: AtomicBool::new(false),
-                    reads_handed: AtomicBool::new(false),
-                    joint: AtomicPtr::new(std::ptr::null_mut()),
-                    wraps: AtomicPtr::new(std::ptr::null_mut()),
-                    ty: AtomicU64::new(0),
-                };
-                free = Box::leak((0..CHUNK).map(empty).collect::<Box<[_]>>());
-            }
-            let (c, rest) = free.split_first().unwrap();
-            f.set(rest);
-            Cell(c)
-        })
+        super::live::made(super::live::Kind::Cell);
+        Cell(Arc::new(CellData {
+            bits: AtomicU64::new(0),
+            dicts: Owned::none(),
+            fast: AtomicU8::new(0),
+            unfilled: AtomicBool::new(false),
+            reads_handed: AtomicBool::new(false),
+            joint: Owned::none(),
+            wraps: Owned::none(),
+            ty: AtomicU64::new(0),
+            claim: AtomicU32::new(0),
+            replaced: Replaced::new(),
+        }))
     }
 
     /// How the node is fed the value that flows to it; `None`: as it is.
     #[inline]
-    pub fn joint(self) -> Option<&'static Joint> {
-        let p = self.0.joint.load(std::sync::atomic::Ordering::Acquire);
-        // SAFETY: a non-null pointer is one `set_joint` took from a leaked `Joint`.
-        unsafe { p.as_ref() }
+    pub fn joint(&self) -> Option<&Joint> {
+        self.0.joint.get()
     }
 
-    pub fn set_joint(self, j: Option<&'static Joint>) {
-        let p = j.map_or(std::ptr::null_mut(), |j| std::ptr::from_ref(j).cast_mut());
-        self.0.joint.store(p, std::sync::atomic::Ordering::Release);
-        self.0.unfilled.store(false, std::sync::atomic::Ordering::Relaxed);
+    /// Writes how the node is fed as the check `by` decided (`Infer::claim`): where no other
+    /// check wrote it, since the nodes of a library a program starts with are checked again with
+    /// each program.
+    pub fn set_joint(&self, j: Option<Arc<Joint>>, by: u32) {
+        if !self.claim(by) {
+            return;
+        }
+        self.0.joint.set(j, &self.0.replaced);
+        self.0.unfilled.store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the check `by` (0: one that records nothing) may write how the node is fed: no
+    /// other check wrote it; a check that records takes it.
+    fn claim(&self, by: u32) -> bool {
+        match self.0.claim.load(Ordering::Acquire) {
+            0 if by != 0 => match self.0.claim.compare_exchange(0, by, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => true,
+                Err(c) => c == by,
+            },
+            c => c == 0 || c == by,
+        }
     }
 
     /// Whether no junction fills the step, which is then the function value of its call.
     #[inline]
-    pub fn unfilled(self) -> bool {
-        self.0.unfilled.load(std::sync::atomic::Ordering::Relaxed)
+    pub fn unfilled(&self) -> bool {
+        self.0.unfilled.load(Ordering::Relaxed)
     }
 
-    pub fn set_unfilled(self) {
-        self.0.joint.store(std::ptr::null_mut(), std::sync::atomic::Ordering::Release);
-        self.0.unfilled.store(true, std::sync::atomic::Ordering::Relaxed);
+    pub fn set_unfilled(&self, by: u32) {
+        if !self.claim(by) {
+            return;
+        }
+        self.0.joint.set(None, &self.0.replaced);
+        self.0.unfilled.store(true, Ordering::Relaxed);
     }
 
     /// Whether the arguments of the call read a value the run records apart from the one it
     /// takes (`eval::reading`): the call of an application whose step is handed a value.
     #[inline]
-    pub fn reads_handed(self) -> bool {
-        self.0.reads_handed.load(std::sync::atomic::Ordering::Relaxed)
+    pub fn reads_handed(&self) -> bool {
+        self.0.reads_handed.load(Ordering::Relaxed)
     }
 
-    pub fn set_reads_handed(self) {
-        self.0.reads_handed.store(true, std::sync::atomic::Ordering::Relaxed);
+    pub fn set_reads_handed(&self) {
+        self.0.reads_handed.store(true, Ordering::Relaxed);
     }
 
     /// Takes the conversions of the arguments, the dictionaries and the way of running a method
     /// `o` holds; the node is fed as it is.
-    pub fn copy_whole(self, o: Cell) {
+    pub fn copy_whole(&self, o: &Cell) {
         self.copy_wraps(o);
         if let Some(ds) = o.dicts() {
             self.set_dicts(ds.srcs.clone());
@@ -376,96 +505,94 @@ impl Cell {
     }
 
     /// Takes the conversions of the arguments `o` holds.
-    pub fn copy_wraps(self, o: Cell) {
-        let p = o.0.wraps.load(std::sync::atomic::Ordering::Acquire);
-        self.0.wraps.store(p, std::sync::atomic::Ordering::Release);
+    pub fn copy_wraps(&self, o: &Cell) {
+        self.0.wraps.set(o.0.wraps.arc(), &self.0.replaced);
     }
 
     /// The reading of a `Choice` the check picked.
-    pub fn pick(self) -> Option<usize> {
-        (self.0.bits.load(std::sync::atomic::Ordering::Relaxed) as usize).checked_sub(1)
+    pub fn pick(&self) -> Option<usize> {
+        (self.0.bits.load(Ordering::Relaxed) as usize).checked_sub(1)
     }
 
-    pub fn set_pick(self, k: usize) {
-        self.0.bits.store(k as u64 + 1, std::sync::atomic::Ordering::Relaxed);
+    pub fn set_pick(&self, k: usize) {
+        self.0.bits.store(k as u64 + 1, Ordering::Relaxed);
     }
 
     /// The `@convert` the result of argument `i` takes.
     #[inline]
-    pub fn wrap(self, i: usize) -> Option<&'static RoleCall> {
-        let ws = self.0.wraps.load(std::sync::atomic::Ordering::Acquire);
-        // SAFETY: a non-null pointer is a table `set_wrap` leaked, and so are its entries.
-        let ws = unsafe { ws.as_ref()? };
-        unsafe { ws.get(i)?.load(std::sync::atomic::Ordering::Acquire).as_ref() }
+    pub fn wrap(&self, i: usize) -> Option<&RoleCall> {
+        self.0.wraps.get()?.each.get(i)?.get()
+    }
+
+    /// `wrap`, held apart from the cell.
+    pub fn wrap_arc(&self, i: usize) -> Option<Arc<RoleCall>> {
+        self.0.wraps.get()?.each.get(i)?.arc()
     }
 
     /// Writes the `@convert` of argument `i`; false where it is past those a cell holds.
-    pub fn set_wrap(self, i: usize, r: Option<&'static RoleCall>) -> bool {
-        use std::sync::atomic::{AtomicPtr, Ordering};
+    pub fn set_wrap(&self, i: usize, r: Option<Arc<RoleCall>>, by: u32) -> bool {
         if i >= WRAPPED {
             return r.is_none();
         }
-        let mut ws = self.0.wraps.load(Ordering::Acquire);
-        if ws.is_null() {
+        if !self.claim(by) {
+            return true;
+        }
+        if self.0.wraps.get().is_none() {
             if r.is_none() {
                 return true;
             }
-            let made: &'static Wraps = Box::leak(Box::new(std::array::from_fn(|_| AtomicPtr::new(std::ptr::null_mut()))));
-            ws = std::ptr::from_ref(made).cast_mut();
-            self.0.wraps.store(ws, Ordering::Release);
+            super::live::made(super::live::Kind::Wraps);
+            let made = Arc::new(Wraps { each: std::array::from_fn(|_| Owned::none()), replaced: Replaced::new() });
+            self.0.wraps.set_once(made);
         }
-        let p = r.map_or(std::ptr::null_mut(), |r| std::ptr::from_ref(r).cast_mut());
-        // SAFETY: as in `wrap`.
-        unsafe { (*ws)[i].store(p, Ordering::Release) };
+        let ws = self.0.wraps.get().expect("a table of conversions");
+        ws.each[i].set(r, &ws.replaced);
         true
     }
 
     /// The `@junction` definition the check chose for the node, where it chose one.
-    pub fn junction(self) -> Option<&'static super::defs::Def> {
-        Some(&self.joint()?.junction?.def)
+    pub fn junction(&self) -> Option<&super::defs::Def> {
+        Some(&self.joint()?.junction.as_ref()?.def)
     }
 
     /// The dictionaries a call passes, one for each constraint of the function it calls.
     #[inline]
-    pub fn dicts(self) -> Option<&'static CallDicts> {
-        let p = self.0.dicts.load(std::sync::atomic::Ordering::Acquire);
-        // SAFETY: a non-null pointer is one `set_dicts` leaked, never freed.
-        unsafe { p.as_ref() }
+    pub fn dicts(&self) -> Option<&CallDicts> {
+        self.0.dicts.get()
     }
 
     /// The type the node gives by the check (`Infer::write_checked`): concrete at the top level
     /// and where an `@inline` body is put in place, in the type variables of its signature in
     /// the body of a generalized `def`. None where nothing keeps the check's types any more
     /// (`infer::Recorded`).
-    pub fn ty(self) -> Option<Ty> {
-        super::infer::Solved::written_at(self.0.ty.load(std::sync::atomic::Ordering::Acquire))
+    pub fn ty(&self) -> Option<Ty> {
+        super::infer::Solved::written_at(self.0.ty.load(Ordering::Acquire))
     }
 
     /// Records where the type the node gives is (`Solved::at`) where it records `was`; else
     /// what it records.
-    pub(crate) fn set_ty(self, was: u64, at: u64) -> Result<u64, u64> {
-        use std::sync::atomic::Ordering;
+    pub(crate) fn set_ty(&self, was: u64, at: u64) -> Result<u64, u64> {
         self.0.ty.compare_exchange(was, at, Ordering::AcqRel, Ordering::Acquire)
     }
 
     /// Whether `o` is this cell.
-    pub fn same(self, o: Cell) -> bool {
-        std::ptr::eq(self.0, o.0)
+    pub fn same(&self, o: &Cell) -> bool {
+        Arc::ptr_eq(&self.0, &o.0)
     }
 
     /// Writes the dictionaries the check gives the call, once.
-    pub fn set_dicts(self, srcs: std::sync::Arc<[super::traits::DictSrc]>) {
+    pub fn set_dicts(&self, srcs: Arc<[super::traits::DictSrc]>) {
         if self.dicts().is_none() {
             let built = (!srcs.iter().any(super::traits::DictSrc::reads_run)).then(|| srcs.iter().map(|s| s.get(None)).collect());
-            let p = Box::leak(Box::new(CallDicts { srcs, built }));
-            let _ = self.0.dicts.compare_exchange(std::ptr::null_mut(), p, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire);
+            super::live::made(super::live::Kind::CallDicts);
+            self.0.dicts.set_once(Arc::new(CallDicts { srcs, built }));
         }
     }
 
     /// How the call of a method runs (`Fast`).
     #[inline]
-    pub fn fast(self) -> Fast {
-        match self.0.fast.load(std::sync::atomic::Ordering::Relaxed) {
+    pub fn fast(&self) -> Fast {
+        match self.0.fast.load(Ordering::Relaxed) {
             0 => Fast::Unknown,
             1 => Fast::Call,
             2 => Fast::Same,
@@ -473,14 +600,32 @@ impl Cell {
         }
     }
 
-    pub fn set_fast(self, f: Fast) {
+    pub fn set_fast(&self, f: Fast) {
         let c = match f {
             Fast::Unknown => 0,
             Fast::Call => 1,
             Fast::Same => 2,
             Fast::Op(o) => 3 + o.code(),
         };
-        self.0.fast.store(c, std::sync::atomic::Ordering::Relaxed);
+        self.0.fast.store(c, Ordering::Relaxed);
+    }
+}
+
+impl Drop for CellData {
+    fn drop(&mut self) {
+        super::live::freed(super::live::Kind::Cell);
+    }
+}
+
+impl Drop for CallDicts {
+    fn drop(&mut self) {
+        super::live::freed(super::live::Kind::CallDicts);
+    }
+}
+
+impl Drop for Wraps {
+    fn drop(&mut self) {
+        super::live::freed(super::live::Kind::Wraps);
     }
 }
 
@@ -503,16 +648,18 @@ impl fmt::Debug for Cell {
 }
 
 /// Where the check writes the type of a node: shared by the copies of the node.
-#[derive(Clone, Copy)]
-pub struct TyCell(&'static std::sync::RwLock<Option<Ty>>);
+#[derive(Clone)]
+pub struct TyCell(Arc<TyData>);
+
+struct TyData(std::sync::RwLock<Option<Ty>>);
 
 impl TyCell {
-    pub fn get(self) -> Option<Ty> {
-        self.0.read().ok().and_then(|t| t.clone())
+    pub fn get(&self) -> Option<Ty> {
+        self.0.0.read().ok().and_then(|t| t.clone())
     }
 
-    pub fn set(self, t: Ty) {
-        if let Ok(mut s) = self.0.write() {
+    pub fn set(&self, t: Ty) {
+        if let Ok(mut s) = self.0.0.write() {
             *s = Some(t);
         }
     }
@@ -520,7 +667,14 @@ impl TyCell {
 
 impl Default for TyCell {
     fn default() -> TyCell {
-        TyCell(Box::leak(Box::new(std::sync::RwLock::new(None))))
+        super::live::made(super::live::Kind::TyCell);
+        TyCell(Arc::new(TyData(std::sync::RwLock::new(None))))
+    }
+}
+
+impl Drop for TyData {
+    fn drop(&mut self) {
+        super::live::freed(super::live::Kind::TyCell);
     }
 }
 
@@ -629,7 +783,7 @@ impl Holds {
 /// The function an `App` applies: a built-in or a `def`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fun {
-    Builtin(&'static super::builtins::Builtin),
+    Builtin(super::builtins::BuiltinRef),
     Def(std::sync::Arc<Call>),
 }
 
@@ -651,7 +805,7 @@ impl Pipe {
     pub fn fed_whole(&self) -> Pipe {
         let p = self.with_fresh_cell();
         match (self, &p) {
-            (Pipe::App(_, a), Pipe::App(_, b)) => b.cell.copy_whole(a.cell),
+            (Pipe::App(_, a), Pipe::App(_, b)) => b.cell.copy_whole(&a.cell),
             _ => {}
         }
         p
@@ -720,11 +874,11 @@ impl Pipe {
     /// variable (the type of its binding), a sequence (that of its last step).
     pub fn cell(&self) -> Option<Cell> {
         match self {
-            Pipe::App(_, args) => Some(args.cell),
+            Pipe::App(_, args) => Some(args.cell.clone()),
             Pipe::FnValue(f) => f.cell(),
-            Pipe::Bind(_, _, c) | Pipe::Tuple(_, c) | Pipe::Var(Slot::Param(_, _, c) | Slot::Local(_, Holds::Fn(_, c))) => Some(*c),
-            Pipe::Apply(a) => Some(a.feed),
-            Pipe::Choice(c) => Some(c.picked),
+            Pipe::Bind(_, _, c) | Pipe::Tuple(_, c) | Pipe::Var(Slot::Param(_, _, c) | Slot::Local(_, Holds::Fn(_, c))) => Some(c.clone()),
+            Pipe::Apply(a) => Some(a.feed.clone()),
+            Pipe::Choice(c) => Some(c.picked.clone()),
             Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Seq(_) | Pipe::Unpack(..) | Pipe::Step(_) => None,
         }
     }

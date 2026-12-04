@@ -143,7 +143,7 @@ fn run_program<R>(
         run_tops(p.program.iter().filter(|t| t.run), &env, &lexes, &mut values)?;
         env.lex.replace(lexes[0].clone());
         let value = values.swap_remove(0);
-        let written = written(&env, value.as_ref(), p.shows)?;
+        let written = written(&env, value.as_ref(), p.shows.clone())?;
         Ok((Ran { value, written }, f()))
     }))
 }
