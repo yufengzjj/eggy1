@@ -81,7 +81,7 @@ o = (list.index 5 l)                            # num?，none
 
 检查通过的程序求值不出错（《[求值](evaluation.md#model)》 第 0 节）。运行时结束一次运行的只有语言之外的失败：`assert` 不成立（错误是它的 `msg`）；递归超过运行设定的层数（默认 2000，`recursion deeper than 2000 calls in f, the run's limit`）；库函数自己失败（如读不了的文本）。
 
-- 递归不检查：运行时嵌套的调用多于这次运行设定的层数（默认 2000）时报 `recursion deeper than 2000 calls in f, the run's limit`（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
+- 递归不检查：运行时嵌套的调用多于这次运行设定的层数（默认 2000）时报 `recursion deeper than 2000 calls in f, the run's limit`；`def` 在尾位置调用自己不算层（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
 
 <a id="warnings"></a>
 ## 3. 警告

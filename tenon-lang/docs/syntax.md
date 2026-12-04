@@ -59,7 +59,7 @@ item    := NAME | NUM | STRING | TUPLE     # 一项：名字、字面量、元�
          | '(' program ')'                 # 括号里的管线：一条序列，给出最后一步的值
 CMP     := '<' | '<=' | '>' | '>=' | '==' | '!='
 def     := '(' 'def' ATTR* '(' NAME param* ')' body? ')'    # 定义函数（《[函数定义](functions.md)》）；没有 body 时没有结果
-ATTR    := '@inline' | '@junction' | '@convert'   # 三者只写一个（《[函数定义](functions.md#junction-defs)》 第 10 节）；extern 的属性是 @pure（《[语言的模块](std.md#declarations)》 第 1 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md#derive)》 第 8 节）、@postfix、@default F（《[和类型、case 和类型别名](sums.md#aliases)》 第 2、7 节）
+ATTR    := '@inline' | '@junction' | '@convert'   # 三者只写一个（《[函数定义](functions.md#junction-defs)》 第 10 节）；extern 的属性是 @pure，参数前可以写 @tail（《[语言的模块](std.md#declarations)》 第 1 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md#derive)》 第 8 节）、@postfix、@default F（《[和类型、case 和类型别名](sums.md#aliases)》 第 2、7 节）
 param   := NAME | NAME ':' TYPE            # TYPE 见下面的类型（《[函数定义](functions.md#function-values)》 第 8 节）
 body    := program                         # 函数体只有一种，结果类型由检查给
 TYPE    := FOREIGN | '(' FOREIGN ATYPE+ ')' | ALIAS | '(' ALIAS ATYPE+ ')' | SUM | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'

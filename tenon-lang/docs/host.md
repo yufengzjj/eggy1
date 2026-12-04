@@ -72,7 +72,7 @@ pub fn library() -> Library {
 
 一个内置函数的 Rust 代码：`Fn(&Call, Last) -> Result<Value, Error>`，`Send + Sync`。`Call` 是这次调用（第 4 节）；`Last` 是声明的最后一个参数的类型的一个值（`Last::Own(Value)` 或 `Last::Ref(&Value)`，`get()` 借用，`value()` 取走；没有最后一个参数的声明拿到 `Value::Nothing`）；结果是声明的结果类型的值。值怎样交给最后一个参数（经哪个 `@junction`、`@convert` 定义）检查时已经定好（《[求值](evaluation.md#junctions)》 第 3 节），代码只看到声明的类型的值；它不再判断类型，`Value` 的变体不对时是 `unreachable!`。
 
-做法有四种：
+做法有五种：
 
 | 做法 | 写法 | 有 `Typed` |
 |---|---|---|
@@ -80,6 +80,7 @@ pub fn library() -> Library {
 | `NativeFn::owned(f)` | `f: Fn(&Call, Value) -> Result<Value, Error>`，最后一个参数的值取走：`NativeFn::owned(scope)` | 没有 |
 | `NativeFn::of(native!(f))` | 普通的 Rust 函数：前面的参数依次取值参数的值，最后一个取最后一个参数的值，结果转成值 | 有 |
 | `NativeFn::of_call(f)` | 同 `of`，`f` 的第一个参数另是 `&Call`：`fn scopes(c: &Call) -> u64` | 没有 |
+| `NativeFn::tail(f)` | `f: Fn(&Call, Last) -> Result<(usize, Value), Error>`：声明带 `@tail` 参数的内置函数，`f` 给出要调用的参数的位置和交给它的值，由调用内置函数的代码去调用（std 的 `if`：`Ok((if c.holds(0, x.get()) { 1 } else { 2 }, x.value()))`），所以调用在尾位置时那一个参数也在尾位置（《[语言的模块](std.md#declarations)》 第 1 节）；别的代码用 `call` 运行它时，它自己经 `Call::run` 调用 | 没有 |
 
 `of`、`of_call` 的函数最多六个参数（不算 `&Call`），按 `Arg` 读参数、按 `Ret` 做结果（第 7 节）：
 
@@ -90,7 +91,7 @@ l.func("list.index", crate::native!(index));     // (extern @pure (index i:num l
 l.func("toy.drop_first", native!(drop_first));   // (extern (drop_first s:sym) sym?)，fn drop_first(s: &Sym) -> Option<Sym>
 ```
 
-带函数参数的（`best`、`union`、`if`、`memo`、`scope`）写成 `new`、`owned`，用 `Call` 和 `Fun` 调用函数参数；只要读调用的状态的写成 `of_call`；把收到的值原样传下的（`id`、`skip`）用 `owned` 拿走值而不复制。
+带函数参数的（`best`、`union`、`memo`、`scope`）写成 `new`、`owned`，用 `Call` 和 `Fun` 调用函数参数；只要读调用的状态的写成 `of_call`；把收到的值原样传下的（`id`、`skip`）用 `owned` 拿走值而不复制。
 
 **`Typed`**：`NativeFn::of` 做的代码还留着包装前的 Rust 函数，`NativeFn::typed()`、`Builtin::typed()` 给出：`f`（函数本身，`Arc<dyn Any + Send + Sync>`）、`path`（`native!` 写的路径）、`sig`（它作为 `fn` 类型的 `std::any::type_name`）、`params`（参数的形状，最后一个参数在最后）、`result`（结果的形状）。它给 `install` 核对载体和 Rust 类型（第 5 节），也留给以后的后端直接调用，不经 `Value`。`new`、`owned`、`of_call` 和 `around` 包过的代码没有 `Typed`，不核对。
 
@@ -172,6 +173,7 @@ fn run_fast(p: &Fun, g: Value) -> Result<Value, Error> {
 | 载体一致 | `library t: the foreign type table is carried as word; its Rust type Table is carried as obj` |
 | 每个 `foreign` 项都有 Rust 类型 | `library t: the foreign type thing has no Rust type: register it (Library::foreign)` |
 | 代码合声明：运算符的是在字上算的代码，个数对；别的是原生代码 | `(extern @pure (t1.! a:num) num): no code that fits its declaration` |
+| 声明带 `@tail` 参数的代码由 `NativeFn::tail` 做，`tail` 做的代码的声明带 `@tail` 参数（`around` 包过的不再是） | `(extern (t1.f @tail p:a->a x:a) a): a parameter is @tail, so its code is made by NativeFn::tail`、`(extern (t1.f p:a->a x:a) a): its code is made by NativeFn::tail, so a function parameter is @tail` |
 | 有 `Typed` 的代码，参数个数 | `(extern ...): PATH (SIG) takes 2 parameters` |
 | 有 `Typed` 的代码，每个参数的形状 | `(extern @pure (t1.f x:num) num): tenon_lang::tests::builtins::text_of (fn(&str) -> u64) takes a text as parameter 1`、`... takes a tally as parameter 1` |
 | 有 `Typed` 的代码，结果的形状 | `(extern @pure (t1.f x:num) num): ... gives a text` |

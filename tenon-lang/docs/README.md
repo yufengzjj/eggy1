@@ -15,7 +15,7 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | [值、类型和管线](pipeline.md) | 值和类型；列表 `[X]`；`X?`；外部类型（`@integers`、`@strings`、`@brackets`、类型参数）；相等和打印；管线和赋值的语义 |
 | [求值](evaluation.md) | 求值的模型；缺的参数；步骤之间传值；接点的规则（`@junction`、`@convert` 的选法）；单独写的函数名；运算符表达式读什么；顶层；元组的传递；部分应用；完整例子 |
 | [变量与作用域](variables.md) | 全局变量的作用域（动态）、值、时间、开关；局部变量（值变量、函数变量、明确赋值）；赋值的右边；顶层定义全局变量 |
-| [函数定义](functions.md) | `def`；值参数和函数参数、推断和推广；调用和闭包；一次运行和 `@inline`；返回类型；重新定义、先调用后定义、递归；函数类型和函数值；`@junction`、`@convert` 的定义 |
+| [函数定义](functions.md) | `def`；值参数和函数参数、推断和推广；调用和闭包；一次运行和 `@inline`；返回类型；重新定义、先调用后定义、递归、自尾调用；函数类型和函数值；`@junction`、`@convert` 的定义 |
 | [元组](tuples.md) | 元组的写法和类型、读取、拆开绑定、作参数和结果、打印 |
 | [和类型、case 和类型别名](sums.md) | 和类型；类型别名（`@derive`、`@postfix`、递归类型）；标签和构造子；`case`；类型检查；值；`@default` |
 | [trait 和实现](traits.md) | `trait`、`impl`、约束 `where`、歧义、`@pure` 方法、检查时的错误、语言的 `eq`、`ord`、`arith`、`show`、`@derive` |
@@ -92,7 +92,7 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | 调用、闭包 | [functions.md #calls-closures](functions.md#calls-closures) |
 | `@inline`、宏 | [functions.md #inline](functions.md#inline) |
 | 返回类型 | [functions.md #result-type](functions.md#result-type) |
-| 重新定义 `def`、先调用后定义、递归、递归层数 | [functions.md #redefinition-recursion](functions.md#redefinition-recursion) |
+| 重新定义 `def`、先调用后定义、递归、递归层数、自尾调用 | [functions.md #redefinition-recursion](functions.md#redefinition-recursion) |
 | 函数类型、函数值、函数变量 | [functions.md #function-values](functions.md#function-values) |
 | `@junction`、`@convert` 的定义和重叠 | [functions.md #junction-defs](functions.md#junction-defs) |
 | 元组的写法和类型 | [tuples.md #syntax](tuples.md#syntax) |
