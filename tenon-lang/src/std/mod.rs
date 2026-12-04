@@ -4,9 +4,10 @@
 //! a call of an `Impl::Operator` evaluates in place on words; what a condition is; the types
 //! `num` and `text` by name, for the host.
 
-use super::ast::{Args, Lit, Pipe};
+use super::ast::{Lit, Pipe};
 use super::builtins::{Impl, shown, word_of};
 use super::call::Call;
+use super::compile::Site;
 use super::error::Error;
 use super::eval::{Value, distinct};
 use super::registry::Library;
@@ -327,7 +328,7 @@ fn assert(c: &Call, set: Value) -> Result<Value, Error> {
 /// Writes each argument by its dictionary of `show`, in order; without arguments, the value
 /// it is given.
 fn print(c: &Call, set: Value) -> Result<Value, Error> {
-    let args: &Args = c.args();
+    let args: &Site = c.args();
     let (env, dicts) = (c.env(), c.dicts());
     let show = |(i, (a, d)): (usize, (&Pipe, &super::traits::Dict))| -> Result<String, Error> {
         match a {

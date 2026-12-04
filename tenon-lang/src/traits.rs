@@ -2,7 +2,7 @@
 //! functions of their module, the constraints of signatures, how they are settled once a source
 //! is read (`solve`), and the dictionaries a run passes to the functions with constraints.
 
-use super::ast::{Args, Cell, Pipe};
+use super::ast::{Cell, Pipe};
 use super::builtins::Impl;
 use super::error::Error;
 use super::eval::{Run, Last, Steps, Value};
@@ -231,8 +231,6 @@ struct DictBody {
     structural: OnceLock<bool>,
 }
 
-pub(crate) static NO_ARGS: std::sync::LazyLock<Args> = std::sync::LazyLock::new(|| Vec::new().into());
-
 impl Dict {
     fn of(tr: Arc<Trait>, imp: ImplRef, subs: Arc<[Dict]>) -> Dict {
         Dict(Arc::new(DictBody { tr, imp, subs, structural: OnceLock::new() }))
@@ -246,7 +244,7 @@ impl Dict {
 
     /// The method `m` of its trait on the values `vals` (`Value::None` for function arguments,
     /// which `args` holds) and `last`, in the run of `env`.
-    pub(crate) fn run(&self, m: usize, args: &Args, vals: &[Value], last: Last, env: &Run) -> Steps {
+    pub(crate) fn run(&self, m: usize, args: &Arc<super::compile::Site>, vals: &[Value], last: Last, env: &Run) -> Steps {
         let Some(imp) = &self.0.imp.get() else {
             return match self.0.tr.core {
                 Some(Core::Eq) => Ok(Value::Word(self.tuple_eq(env, &vals[0], last.get())? as u64)),
@@ -348,7 +346,7 @@ impl Dict {
     /// The method `m` of its trait on the values `vals` and `last`, called from Rust.
     #[cfg(test)]
     pub fn call(&self, m: usize, vals: Vec<Value>, last: Value, env: &Run) -> Steps {
-        self.run(m, &NO_ARGS, &vals, Last::Own(last), env)
+        self.run(m, &super::compile::NO_SITE, &vals, Last::Own(last), env)
     }
 
     /// `x == y` by this dictionary of `eq`.
@@ -356,12 +354,12 @@ impl Dict {
         if self.structural() {
             return Ok(x.same(y));
         }
-        Ok(super::builtins::word_of(&self.run(0, &NO_ARGS, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
+        Ok(super::builtins::word_of(&self.run(0, &super::compile::NO_SITE, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
     }
 
     /// `x < y` by this dictionary of `ord`.
     pub fn lt(&self, env: &Run, x: &Value, y: &Value) -> Result<bool, Error> {
-        Ok(super::builtins::word_of(&self.run(0, &NO_ARGS, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
+        Ok(super::builtins::word_of(&self.run(0, &super::compile::NO_SITE, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
     }
 
     /// The operator the method `m` of its implementation is (`Impl::Operator`), which a call
@@ -378,7 +376,7 @@ impl Dict {
         if self.structural() {
             return Ok(super::builtins::shown(x));
         }
-        match self.run(0, &NO_ARGS, &[], Last::Ref(x), env)? {
+        match self.run(0, &super::compile::NO_SITE, &[], Last::Ref(x), env)? {
             Value::Str(t) => Ok(t.to_string()),
             v => unreachable!("show gives a text, not {}", super::builtins::shown(&v)),
         }

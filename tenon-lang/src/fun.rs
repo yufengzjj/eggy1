@@ -1,10 +1,10 @@
 //! A function argument of a native call, as a handle a library runs on values: as a run of its
 //! own, or at once where its body is a call of a built-in (`NativeCall`).
 
-use super::ast::{self, Args, Cell, Holds, Pipe, Slot};
+use super::ast::{self, Cell, Holds, Pipe, Slot};
 use super::builtins::Builtin;
 use super::call::Call;
-use super::compile::Lambda;
+use super::compile::{Lambda, Site};
 use super::defs::Def;
 use super::error::Error;
 use super::eval::{Closure, FnBody, Held, Kept, Last, Lex, Run, Shared, StepLink, Value, scoped};
@@ -28,8 +28,8 @@ pub struct Fun<'a> {
     steps: Option<&'a StepLink<'a>>,
     /// What its runs share with the run it is made in.
     shared: Held<'a, Shared>,
-    /// The built-in its body calls where `native` gives one.
-    native: Option<&'static Builtin>,
+    /// The built-in its body calls where `native` gives one, and that call as code runs it.
+    native: Option<(&'static Builtin, Arc<Site>)>,
     /// The function arguments of that call, made on first use.
     funs: OnceCell<Box<[Fun<'a>]>>,
     /// The run its value arguments are evaluated in, made on first use.
@@ -46,7 +46,7 @@ enum Body<'a> {
     /// The term of a function value.
     Lambda(Arc<Lambda>),
     /// The argument at a position of a call.
-    Arg(Args, usize),
+    Arg(Arc<Site>, usize),
     /// A function value applied whole: a call with parameters left, the previous step's output
     /// the last (`ast::Apply`), and the arguments it was given so far; or a junction's step.
     Partial(Closure),
@@ -55,15 +55,15 @@ enum Body<'a> {
 }
 
 impl Body<'_> {
-    /// The layout of the frame it runs in.
-    fn lay(&self) -> Option<&super::compile::Lay> {
-        Some(match self {
-            Body::Def(d, _) => &d.frame().lay,
-            Body::Lambda(l) => &l.lay,
-            Body::Arg(args, _) => args.lay(),
-            Body::Partial(Closure { body: FnBody::Term(l), .. }) => &l.lay,
-            Body::Partial(_) | Body::Step(_) => return None,
-        })
+    /// The call its body is, as code runs it.
+    fn inner(&self) -> Option<&Arc<Site>> {
+        match self {
+            Body::Def(d, _) => d.pipeline_site(),
+            Body::Lambda(l) => l.inner(),
+            Body::Arg(site, i) => site.inner(*i),
+            Body::Partial(Closure { body: FnBody::Term(l), .. }) => l.inner(),
+            Body::Partial(_) | Body::Step(_) => None,
+        }
     }
 
     fn pipe(&self) -> Option<&Pipe> {
@@ -79,7 +79,7 @@ impl Body<'_> {
 
 /// Where a function argument's term is written: an argument of a call, or a function value's.
 enum At {
-    Arg(Args, usize),
+    Arg(Arc<Site>, usize),
     Lambda(Arc<Lambda>),
 }
 
@@ -118,10 +118,7 @@ impl<'a> Fun<'a> {
                 if super::flow::written_last_at(b, args).is_none()
                     && !super::check::reads_beside(args, &b.sig.params) =>
             {
-                if let Some(l) = body.lay() {
-                    args.laid(l);
-                }
-                b.as_static()
+                b.as_static().zip(body.inner().cloned())
             }
             _ => None,
         };
@@ -139,11 +136,17 @@ impl<'a> Fun<'a> {
                 Pipe::Var(Slot::Param(i, _, _)) => {
                     let f = lex.as_ref().and_then(|l| l.frame.clone());
                     let f = f.expect("a parameter outside the body of its function");
-                    (At::Arg(f.args.clone(), *i), Some(f.caller.clone()))
+                    match f.extra.clone().filter(|_| *i == f.site.len()) {
+                        Some(Value::Fn(c)) => match &c.body {
+                            FnBody::Term(l) if !matches!(l.pipe, Pipe::Apply(_)) => (At::Lambda(l.clone()), Some(c.lex.clone())),
+                            _ => return Fun::of_body(None, passes, Body::Partial(c), None, None, steps, shared),
+                        },
+                        _ => (At::Arg(f.site.clone(), *i), Some(f.caller.clone())),
+                    }
                 }
                 p @ Pipe::Var(x @ (Slot::Local(_, Holds::Fn(..)) | Slot::Given(_))) => {
                     let c = match (x, lex.as_ref()) {
-                        (Slot::Local(..), Some(l)) => at.var().and_then(|s| l.regs.borrow().get(s).cloned()),
+                        (Slot::Local(..), Some(l)) => at.var().and_then(|s| l.regs().borrow().get(s).cloned()),
                         (Slot::Given(k), Some(l)) => l.given.get(*k).cloned().flatten(),
                         _ => None,
                     };
@@ -174,7 +177,7 @@ impl<'a> Fun<'a> {
                 _ => break,
             };
         }
-        let bare = lex.as_ref().is_none_or(|l| l.frame.is_none() && l.regs.borrow().is_empty());
+        let bare = lex.as_ref().is_none_or(|l| l.frame.is_none() && l.regs().borrow().is_empty());
         let (id, body) = match at {
             At::Arg(args, i) => {
                 let closed = bare || args.fun_arg(i).closed;
@@ -258,7 +261,7 @@ impl<'a> Fun<'a> {
     /// output and whose value arguments do not read that output.
     #[inline]
     pub fn native(&self) -> Option<NativeCall<'_, 'a>> {
-        self.native.map(|builtin| NativeCall { builtin, fun: self })
+        self.native.as_ref().map(|(builtin, site)| NativeCall { builtin, site, fun: self })
     }
 
     /// The error a nested run of the run under way recorded and could not return.
@@ -372,6 +375,7 @@ pub(crate) fn closed(p: &Pipe) -> bool {
 /// The body of a `Fun` that is a call of a built-in (`Fun::native`).
 pub struct NativeCall<'f, 'a> {
     builtin: &'static Builtin,
+    site: &'f Arc<Site>,
     fun: &'f Fun<'a>,
 }
 
@@ -384,7 +388,7 @@ impl<'f, 'a> NativeCall<'f, 'a> {
 
     /// The `@junction` definition the check chose for the call, where it chose one.
     pub fn junction(&self) -> Option<&Def> {
-        call_args(self.fun.body.pipe()).cell.junction()
+        self.site.cell.junction()
     }
 
     /// `f` on the values of the call's value arguments and its function arguments, one call
@@ -394,8 +398,7 @@ impl<'f, 'a> NativeCall<'f, 'a> {
         &self,
         f: impl FnOnce(&[Value], &'f [Fun<'a>]) -> R,
     ) -> Result<R, Error> {
-        let (fun, b) = (self.fun, self.builtin);
-        let args = call_args(fun.body.pipe());
+        let (fun, b, args) = (self.fun, self.builtin, self.site);
         fun.shared.deeper(
             || fun.name(),
             || {
@@ -422,9 +425,4 @@ impl<'f, 'a> NativeCall<'f, 'a> {
     }
 }
 
-fn call_args(p: Option<&Pipe>) -> &Args {
-    match p {
-        Some(Pipe::App(_, args)) => args,
-        _ => unreachable!("a call"),
-    }
-}
+

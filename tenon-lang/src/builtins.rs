@@ -547,7 +547,7 @@ pub(crate) fn alone(f: &NativeFn, x: Value) -> Result<Value, Error> {
     thread_local! {
         static NONE: super::program::Compiled = super::program::Compiled::default();
     }
-    NONE.with(|p| f.call(&Call::new(&super::traits::NO_ARGS, &[], &Run::new(p, super::run::DEFAULT_MAX_DEPTH)), Last::Own(x)))
+    NONE.with(|p| f.call(&Call::new(&super::compile::NO_SITE, &[], &Run::new(p, super::run::DEFAULT_MAX_DEPTH)), Last::Own(x)))
 }
 
 /// The text of the literal `l` in source: a string quoted; an integer as the `show` of the type

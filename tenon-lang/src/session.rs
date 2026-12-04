@@ -121,7 +121,7 @@ impl Session {
             self.lexes.push(Lex::new(None));
             self.values.push(None);
         }
-        let regs: Vec<_> = self.lexes.iter().map(|l| l.regs.borrow().clone()).collect();
+        let regs: Vec<_> = self.lexes.iter().map(|l| l.regs().borrow().clone()).collect();
         let (globals, values) = (self.globals.clone(), self.values.clone());
         let (lexes, vals, print) = (&self.lexes, &mut self.values, self.print.clone());
         let r = with_values(&mut self.globals, || {
@@ -144,7 +144,7 @@ impl Session {
             Err(e) => {
                 (self.globals, self.values) = (globals, values);
                 for (l, r) in self.lexes.iter().zip(regs) {
-                    *l.regs.borrow_mut() = r;
+                    *l.regs().borrow_mut() = r;
                 }
                 Err(e)
             }
@@ -215,7 +215,7 @@ impl Session {
     fn peek(&self, name: &str) -> Result<(String, String), Error> {
         let lexes = self.lexes.iter().map(|l| {
             let copy = Lex::new(None);
-            *copy.regs.borrow_mut() = l.regs.borrow().clone();
+            *copy.regs().borrow_mut() = l.regs().borrow().clone();
             copy
         });
         let mut copy = Session { prog: self.prog.snapshot(), globals: self.globals.clone(), lexes: lexes.collect(), values: self.values.clone(), history: String::new(), library: None, print: self.print.clone() };

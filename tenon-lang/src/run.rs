@@ -156,7 +156,7 @@ pub(crate) fn run_tops<'t>(tops: impl Iterator<Item = &'t Top>, env: &Run, lexes
         match t.gives {
             Gives::Fn => {
                 let Pipe::Var(Slot::Local(n, Holds::Fn(..))) = &t.pipe else { unreachable!("a function value is a function variable") };
-                *value = env.passes.frames.at(t.seq).find(n).and_then(|s| lex.regs.borrow().get(s).cloned());
+                *value = env.passes.frames.at(t.seq).find(n).and_then(|s| lex.regs().borrow().get(s).cloned());
             }
             _ => {
                 let had = value.is_some();

@@ -1,7 +1,7 @@
 //! What a native function is given besides its last parameter: the call's arguments, the values
 //! of its value arguments and the run it is in.
 
-use super::ast::Args;
+use super::compile::Site;
 use super::error::Error;
 use super::eval::{Run, Last, Value, run_arg};
 use super::rep::Arg;
@@ -16,7 +16,7 @@ pub(crate) type Step<'c> = &'c (dyn Fn(Last) -> Result<Value, Error> + 'c);
 
 /// A call of a native function, made on the stack for each call.
 pub struct Call<'c> {
-    args: &'c Args,
+    args: &'c Arc<Site>,
     values: &'c [Value],
     env: &'c Run<'c>,
     step: Option<Step<'c>>,
@@ -24,13 +24,13 @@ pub struct Call<'c> {
 
 impl<'c> Call<'c> {
     #[inline]
-    pub(crate) fn new(args: &'c Args, values: &'c [Value], env: &'c Run<'c>) -> Call<'c> {
+    pub(crate) fn new(args: &'c Arc<Site>, values: &'c [Value], env: &'c Run<'c>) -> Call<'c> {
         Call { args, values, env, step: None }
     }
 
     /// The call `args` of a junction's built-in, `step` its first argument.
     #[inline]
-    pub(crate) fn of_step(args: &'c Args, env: &'c Run<'c>, step: Step<'c>) -> Call<'c> {
+    pub(crate) fn of_step(args: &'c Arc<Site>, env: &'c Run<'c>, step: Step<'c>) -> Call<'c> {
         Call { args, values: &[], env, step: Some(step) }
     }
 
@@ -40,9 +40,9 @@ impl<'c> Call<'c> {
         self.step.filter(|_| i == 0)
     }
 
-    /// The arguments as written, function arguments among them.
+    /// The arguments as written, function arguments among them, as code runs them.
     #[inline]
-    pub(crate) fn args(&self) -> &'c Args {
+    pub(crate) fn args(&self) -> &'c Arc<Site> {
         self.args
     }
 

@@ -170,11 +170,14 @@ pub(crate) fn defined_vars() -> Vec<Var> {
 
 thread_local! {
     /// The current values of the variables, by position; `inf` past the end. Shallow binding:
-    /// `bind` keeps the outer value in the innermost scope of `FRAMES`, which puts it back when
+    /// `bind` keeps the outer value in `SAVED` for the innermost scope, which puts it back when
     /// it ends.
     static GLOBAL_VALS: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// The scopes under way, innermost last: each variable bound there and its value outside.
-    static FRAMES: std::cell::RefCell<Vec<Vec<(usize, Value)>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The variables bound in the scopes under way and their values outside, innermost last, each
+    /// with the depth of its scope.
+    static SAVED: std::cell::RefCell<Vec<(u32, usize, Value)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// How many scopes are under way.
+    static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// How many times a global variable was given a value (`version`).
     static VERSION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -214,23 +217,31 @@ pub fn set_value(i: usize, v: Value) {
 
 /// Binds variable `i` to `v` in the innermost scope (`in_scope`) until it ends.
 pub fn bind(i: usize, v: Value) {
-    FRAMES.with(|f| {
-        let mut f = f.borrow_mut();
-        if let Some(frame) = f.last_mut()
-            && !frame.iter().any(|e| e.0 == i)
-        {
-            frame.push((i, value(i)));
-        }
-    });
+    let d = DEPTH.with(|d| d.get());
+    if d > 0 {
+        SAVED.with(|s| {
+            let mut s = s.borrow_mut();
+            if !s.iter().rev().take_while(|e| e.0 == d).any(|e| e.1 == i) {
+                s.push((d, i, value(i)));
+            }
+        });
+    }
     set_value(i, v);
 }
 
 /// `f` as a scope: the variables bound inside it are back after.
+#[inline]
 pub fn in_scope<R>(f: impl FnOnce() -> R) -> R {
-    FRAMES.with(|fr| fr.borrow_mut().push(Vec::new()));
+    let d = DEPTH.with(|d| {
+        d.set(d.get() + 1);
+        d.get()
+    });
     let r = f();
-    let frame = FRAMES.with(|fr| fr.borrow_mut().pop()).unwrap_or_default();
-    for (i, old) in frame {
+    DEPTH.with(|x| x.set(d - 1));
+    while let Some((_, i, old)) = SAVED.with(|s| {
+        let mut s = s.borrow_mut();
+        s.pop_if(|e| e.0 >= d)
+    }) {
         set_value(i, old);
     }
     r
@@ -239,15 +250,16 @@ pub fn in_scope<R>(f: impl FnOnce() -> R) -> R {
 /// `f` with `vals` as the values of the variables and no scope under way, so that its
 /// assignments outside scopes stay; `vals` holds the values it leaves.
 pub(crate) fn with_values<R>(vals: &mut Vec<Value>, f: impl FnOnce() -> R) -> R {
-    let swap = |vals: &mut Vec<Value>, frames: &mut Vec<Vec<(usize, Value)>>| {
+    let swap = |vals: &mut Vec<Value>, saved: &mut Vec<(u32, usize, Value)>, depth: &mut u32| {
         VERSION.with(|n| n.set(n.get() + 1));
         GLOBAL_VALS.with(|g| std::mem::swap(&mut *g.borrow_mut(), vals));
-        FRAMES.with(|fr| std::mem::swap(&mut *fr.borrow_mut(), frames));
+        SAVED.with(|s| std::mem::swap(&mut *s.borrow_mut(), saved));
+        DEPTH.with(|d| *depth = d.replace(*depth));
     };
-    let mut frames = Vec::new();
-    swap(vals, &mut frames);
+    let (mut saved, mut depth) = (Vec::new(), 0);
+    swap(vals, &mut saved, &mut depth);
     let r = f();
-    swap(vals, &mut frames);
+    swap(vals, &mut saved, &mut depth);
     r
 }
 

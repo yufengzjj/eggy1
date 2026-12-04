@@ -230,6 +230,8 @@ pub struct RoleCall {
     pub args: Args,
     pub direct: Option<super::builtins::BuiltinRef>,
     pub(crate) code: std::sync::OnceLock<super::compile::RoleCode>,
+    /// The call `args` as code runs it, in a frame of its own.
+    pub(crate) site: std::sync::OnceLock<std::sync::Arc<super::compile::Site>>,
 }
 
 impl RoleCall {
@@ -237,6 +239,11 @@ impl RoleCall {
     #[inline]
     pub(crate) fn code(&self) -> &super::compile::RoleCode {
         self.code.get_or_init(|| super::compile::role(self))
+    }
+
+    #[inline]
+    pub(crate) fn site(&self) -> &std::sync::Arc<super::compile::Site> {
+        self.site.get_or_init(|| super::compile::Site::new(&self.args, &super::compile::Layout::new()))
     }
 }
 
@@ -778,105 +785,14 @@ impl fmt::Debug for TyCell {
 /// The arguments of an application, and the cell of how it is fed.
 #[derive(Clone)]
 pub struct Args {
-    list: std::sync::Arc<Site>,
+    list: std::sync::Arc<[Pipe]>,
     pub cell: Cell,
-}
-
-/// The arguments of a call and the code of each, made where it first runs.
-struct Site {
-    pipes: Vec<Pipe>,
-    codes: std::sync::OnceLock<Box<[super::compile::ArgCode]>>,
-    /// For the arguments of a call of an `@inline` function, the call's code.
-    inline: std::sync::OnceLock<std::sync::Arc<super::compile::InlineCall>>,
-    /// The layout of the frame the call runs in, which its arguments' code reads its local
-    /// variables by; set where the call is compiled.
-    lay: std::sync::OnceLock<super::compile::Lay>,
 }
 
 impl Args {
     /// `list` with the cell `cell`, as a copy of an application keeps it.
     pub fn with_cell(list: Vec<Pipe>, cell: Cell) -> Args {
-        Args { list: std::sync::Arc::new(Site { pipes: list, codes: Default::default(), inline: Default::default(), lay: Default::default() }), cell }
-    }
-
-    /// `list` as arguments of the call `of`, in its cell and its frame.
-    pub(crate) fn part(list: Vec<Pipe>, of: &Args) -> Args {
-        let a = Args::with_cell(list, of.cell.clone());
-        a.laid(of.lay());
-        a
-    }
-
-    /// Takes `lay` as the layout of the frame the call runs in.
-    #[inline]
-    pub(crate) fn laid(&self, lay: &super::compile::Lay) -> &Args {
-        let set = self.list.lay.get_or_init(|| lay.clone());
-        debug_assert!(std::sync::Arc::ptr_eq(set, lay), "a call compiled in two frames: {self:?}");
-        self
-    }
-
-    /// The layout of the frame the call runs in.
-    #[inline]
-    pub(crate) fn lay(&self) -> &super::compile::Lay {
-        self.list.lay.get().expect("the frame of a call compiled")
-    }
-
-    #[inline]
-    fn arg_code(&self, i: usize) -> &super::compile::ArgCode {
-        &self.list.codes.get_or_init(|| self.list.pipes.iter().map(|_| Default::default()).collect())[i]
-    }
-
-    /// The code of argument `i` as a step.
-    #[inline]
-    pub(crate) fn code(&self, i: usize) -> &super::compile::Code {
-        self.arg_code(i).step.get(|| super::compile::node(&self.list.pipes[i], self.lay()))
-    }
-
-    /// The code of argument `i` as the value of a parameter of type `t`.
-    #[inline]
-    pub(crate) fn value_code(&self, i: usize, t: &Ty) -> &super::compile::Expr {
-        self.value_as(i, super::compile::ArgKind::of(t))
-    }
-
-    /// The code of argument `i` as the value of a parameter of a tuple type.
-    #[inline]
-    pub(crate) fn tuple_code(&self, i: usize) -> &super::compile::Expr {
-        self.value_as(i, super::compile::ArgKind::Tuple)
-    }
-
-    /// The code of argument `i` as the value of a function parameter: its closure.
-    #[inline]
-    pub(crate) fn fn_code(&self, i: usize) -> &super::compile::Expr {
-        self.value_as(i, super::compile::ArgKind::Function)
-    }
-
-    /// An argument is evaluated one way for its parameter, which the first code made fixes.
-    #[inline]
-    fn value_as(&self, i: usize, kind: super::compile::ArgKind) -> &super::compile::Expr {
-        self.arg_code(i).value.get_or_init(|| super::compile::arg(&self.list.pipes[i], kind, self.lay()))
-    }
-
-    /// The code of argument `i` as an expression on the value it reads.
-    #[inline]
-    pub(crate) fn expr_code(&self, i: usize) -> &super::compile::Expr {
-        self.arg_code(i).expr.get_or_init(|| super::compile::expr(&self.list.pipes[i], self.lay()))
-    }
-
-    /// What a function argument made of argument `i` needs.
-    #[inline]
-    pub(crate) fn fun_arg(&self, i: usize) -> &super::compile::FunArg {
-        self.arg_code(i).fun.get_or_init(|| super::compile::FunArg::of(&self.list.pipes[i], self.lay()))
-    }
-
-    /// The code of the call of the `@inline` function `c` these are the arguments of.
-    #[inline]
-    pub(crate) fn inline_call(&self, c: &std::sync::Arc<Call>) -> &std::sync::Arc<super::compile::InlineCall> {
-        self.list.inline.get_or_init(|| std::sync::Arc::new(super::compile::InlineCall::new(c, self)))
-    }
-
-    /// The code of argument `i` as a condition.
-    #[inline]
-    pub(crate) fn cond_code(&self, i: usize) -> &super::compile::Word {
-        self.arg_code(i).cond.get_or_init(|| super::compile::word(&self.list.pipes[i], self.lay()))
+        Args { list: list.into(), cell }
     }
 }
 
@@ -885,7 +801,7 @@ impl std::ops::Deref for Args {
 
     #[inline]
     fn deref(&self) -> &[Pipe] {
-        &self.list.pipes
+        &self.list
     }
 }
 
@@ -909,13 +825,13 @@ impl FromIterator<Pipe> for Args {
 
 impl PartialEq for Args {
     fn eq(&self, o: &Args) -> bool {
-        self.list.pipes == o.list.pipes
+        self.list == o.list
     }
 }
 
 impl fmt::Debug for Args {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        self.list.pipes.fmt(f)
+        self.list.fmt(f)
     }
 }
 
