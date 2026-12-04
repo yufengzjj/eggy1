@@ -325,13 +325,14 @@ pub(crate) fn node(p: &Pipe, lay: &Lay) -> Code {
             let (t, e) = (tuple(e, lay), e.clone());
             code!(|env, v| {
                 let vs = super::eval::as_tuple(&e, t(env, &v)?)?;
-                let lex = env.lex.borrow();
-                let mut regs = lex.regs().borrow_mut();
-                for (s, val) in at.iter().zip(vs.iter()) {
-                    if let Some(s) = s {
-                        regs.set(*s, val.clone());
+                env.regs(|regs| {
+                    let mut regs = regs.borrow_mut();
+                    for (s, val) in at.iter().zip(vs.iter()) {
+                        if let Some(s) = s {
+                            regs.set(*s, val.clone());
+                        }
                     }
-                }
+                });
                 Ok(v)
             })
         }
@@ -349,7 +350,7 @@ pub(crate) fn node(p: &Pipe, lay: &Lay) -> Code {
                 Holds::Fn(t, _) if t.reads_given() && !super::ast::is_given(e) => {
                     let (l, cell) = (captured(e, lay), cell.clone());
                     code!(|env, v| {
-                        let c = Closure::over(&l, &env.lex.borrow());
+                        let c = env.scope(|s| Closure::over(&l, s));
                         let val = Value::Fn(Closure { out: cell.joint().and_then(|j| j.convert.clone()), ..c });
                         env.bind(s, val);
                         after(Ok(v))
@@ -468,7 +469,7 @@ pub(crate) fn tuple(p: &Pipe, lay: &Lay) -> Expr {
             expr_code!(|env, set| {
                 let mut err = None;
                 let vs: Rc<[Value]> = at.iter().enumerate().map(|(i, x)| match x {
-                    Position::Function(l) => Value::Fn(Closure { out: cell.wrap_arc(i), ..Closure::over(l, &env.lex.borrow()) }),
+                    Position::Function(l) => Value::Fn(Closure { out: cell.wrap_arc(i), ..env.scope(|s| Closure::over(l, s)) }),
                     Position::Value(c) => c(env, set).unwrap_or_else(|e| {
                         err.get_or_insert(e);
                         Value::Nothing
@@ -533,7 +534,7 @@ fn closure(p: &Pipe, lay: &Lay) -> Expr {
         }
         Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_previous => {
             let l = Arc::new(Lambda::new(p.clone(), lay));
-            expr_code!(|env, _set| Ok(Value::Fn(Closure::over(&l, &env.lex.borrow()))))
+            expr_code!(|env, _set| Ok(Value::Fn(env.scope(|s| Closure::over(&l, s)))))
         }
         p if super::elab::gives_fn(p).is_some() => {
             let (t, p) = (tuple(p, lay), p.clone());
@@ -544,7 +545,7 @@ fn closure(p: &Pipe, lay: &Lay) -> Expr {
         }
         p => {
             let l = captured(p, lay);
-            expr_code!(|env, _set| Ok(Value::Fn(Closure::over(&l, &env.lex.borrow()))))
+            expr_code!(|env, _set| Ok(Value::Fn(env.scope(|s| Closure::over(&l, s)))))
         }
     }
 }
@@ -556,7 +557,7 @@ fn unfilled(p: &Pipe, lay: &Lay) -> Expr {
         Pipe::Apply(_) => Arc::new(Lambda::new(p.clone(), lay)),
         p => return closure(p, lay),
     };
-    expr_code!(|env, _set| Ok(Value::Fn(Closure::over(&l, &env.lex.borrow()))))
+    expr_code!(|env, _set| Ok(Value::Fn(env.scope(|s| Closure::over(&l, s)))))
 }
 
 /// The function value's term a closure over `p` runs: a step the value it is given fills
@@ -715,7 +716,7 @@ impl Built {
 
     /// What the call gives fed `x`, its arguments reading `handed` where the value an
     /// application was handed is theirs.
-    #[inline]
+    #[inline(always)]
     fn fed(&self, env: &Run, x: Last, handed: Option<&Value>) -> Result<Value, Error> {
         let Some(last) = &self.last else {
             return after(self.feed(env, x, |read, y| self.call(env, read.or(handed), y)));
@@ -846,15 +847,17 @@ impl DefCall {
 
     /// What the call gives fed `v`, its arguments reading `handed` where the value an
     /// application was handed is theirs.
+    #[inline(always)]
     fn run(&self, env: &Run, v: Last, handed: Option<&Value>) -> Result<Value, Error> {
         let d = self.target.def(env);
         let Some((k, last, own)) = &self.last else {
             return self.feed(env, v, |read, x| env.run_def(d, &self.site, None, x.value(), read.or(handed)));
         };
         let v = v.get();
-        let l = Last::Own(last(env, v)?);
-        super::eval::arg_values(env, &d.sig.params, &self.site, *k, handed.unwrap_or(v), |vals| {
-            self.feed(env, l, |read, x| env.run_def(d, own, Some(vals), x.value(), read.or(handed)))
+        let l = last(env, v)?;
+        super::eval::arg_values(env, &d.sig.params, &self.site, *k, handed.unwrap_or(v), |vals| match self.plain {
+            true => env.run_def(d, own, Some(vals), l, handed),
+            false => self.feed(env, Last::Own(l), |read, x| env.run_def(d, own, Some(vals), x.value(), read.or(handed))),
         })?
     }
 
@@ -896,7 +899,7 @@ impl TupleDef {
     fn run(&self, env: &Run, set: &Value, handed: Option<&Value>) -> Result<Value, Error> {
         let d = self.target.def(env);
         env.deeper(|| d.name.clone(), || {
-            let run = env.call_env(d, &self.site, None, None, set, handed);
+            let run = env.call_env(d, &self.site, set, handed);
             // `bind_args` records the error of an argument; the body's code does not look for it.
             failed().map_or(Ok(()), Err)?;
             d.frame().scope(|| d.value_code()(&run, set))
@@ -1142,19 +1145,19 @@ impl ApplyCode {
         match &self.head {
             ApplyHead::Call(l) => {
                 if !a.takes_previous {
-                    return Ok(Value::Fn(Closure::over(l, &env.lex.borrow())));
+                    return Ok(Value::Fn(env.scope(|s| Closure::over(l, s))));
                 }
                 let read = read.cloned().unwrap_or_else(|| v.clone());
                 let (more, last) = super::eval::spread(a.holes.len(), v);
                 if more.len() + 1 < a.holes.len() {
-                    return apply_fn(env, &Closure::over(l, &env.lex.borrow()), more, Some(last), Some(read));
+                    return apply_fn(env, &env.scope(|s| Closure::over(l, s)), more, Some(last), Some(read));
                 }
                 if let Some((call, reads)) = &self.direct {
                     let handed = reads.then_some(&read);
                     return env.deeper(|| a.name(), || after(call.run_given(env, more, last, handed)));
                 }
                 let given = more.into_iter().chain([last]).map(Some).collect();
-                let lex = Closure::lex_over(l, &env.lex.borrow(), given);
+                let lex = env.scope(|s| Closure::lex_over(l, s, given));
                 complete(env, l, lex, Some(read), None)
             }
             ApplyHead::Value(f, args) => {
@@ -1431,7 +1434,7 @@ pub(crate) fn junction(env: &Run, r: &RoleCall, x: Last, step: &dyn Fn(Last) -> 
     }
     let link = StepLink::new(step, env.steps);
     let hook = Closure { body: FnBody::Step(link.id), lex: Lex::new(None), out: None };
-    let dicts = env.lex.borrow().dicts.clone();
+    let dicts = env.dicts();
     let lex = Lex::with(Default::default(), None, vec![Some(Value::Fn(hook))], dicts);
     let run = env.junction_run(lex, &link);
     r.code()(&run, r, x.value())
@@ -1634,7 +1637,12 @@ impl std::fmt::Debug for Layout {
 pub(crate) struct DefFrame {
     pub(crate) lay: Lay,
     pub(crate) params: Box<[usize]>,
+    /// The slots of the value parameters, `None` for function parameters.
+    pub(crate) values: Box<[Option<usize>]>,
     pub(crate) last: Option<usize>,
+    /// The slot of the last parameter where a call that leaves it out is given its value: it
+    /// takes no step's value and is a value parameter.
+    pub(crate) next: Option<usize>,
     /// A call has a frame: it has a function parameter, or the body reads a parameter by its
     /// argument (`Slot::Param`).
     pub(crate) fns: bool,
@@ -1650,14 +1658,16 @@ pub(crate) struct DefFrame {
 impl DefFrame {
     pub(crate) fn of(d: &Def) -> DefFrame {
         let lay = Layout::new();
-        let params = d.params.iter().map(|p| lay.slot(&p.name)).collect();
+        let params: Box<[usize]> = d.params.iter().map(|p| lay.slot(&p.name)).collect();
+        let values = d.params.iter().zip(&params).map(|(p, s)| (!matches!(p.ty, Ty::Fn(..))).then_some(*s)).collect();
         let last = d.last.as_ref().map(|g| lay.slot(g));
+        let next = params.last().copied().filter(|_| !d.step() && d.params.last().is_some_and(|p| !matches!(p.ty, Ty::Fn(..))));
         let fns = d.params.iter().any(|p| matches!(p.ty, Ty::Fn(..))) || super::defs::any(&d.body, false, &mut |q| matches!(q, Pipe::Var(Slot::Param(..))));
         let fills = !d.step() && d.params.last().is_some_and(|p| !p.ty.is_value());
         let fns_last = d.params.last().is_some_and(|p| matches!(p.ty, Ty::Fn(..)));
         // A sequence scopes itself where it needs to (`node`).
         let binds = !matches!(*d.body, Pipe::Seq(_)) && may_bind(&d.body);
-        DefFrame { lay, params, last, fns, fills, fns_last, binds }
+        DefFrame { lay, params, values, last, next, fns, fills, fns_last, binds }
     }
 
     /// `f` as the scope of the call.

@@ -139,7 +139,7 @@ fn run_program<R>(
         // The value the last step of each sequence gave or passed on: none until a step gives one.
         let mut values: Vec<Option<Value>> = lexes.iter().map(|_| None).collect();
         run_tops(p.program.iter().filter(|t| t.run), &env, &lexes, &mut values)?;
-        env.lex.replace(lexes[0].clone());
+        env.lex.replace(Some(lexes[0].clone()));
         let value = values.swap_remove(0);
         let written = written(&env, value.as_ref(), p.shows.clone())?;
         Ok((Ran { value, written }, f()))
@@ -151,7 +151,7 @@ fn run_program<R>(
 pub(crate) fn run_tops<'t>(tops: impl Iterator<Item = &'t Top>, env: &Run, lexes: &[std::rc::Rc<Lex>], values: &mut [Option<Value>]) -> Result<(), Error> {
     for t in tops {
         let lex = &lexes[t.seq];
-        env.lex.replace(lex.clone());
+        env.lex.replace(Some(lex.clone()));
         let value = &mut values[t.seq];
         match t.gives {
             Gives::Fn => {
@@ -189,6 +189,6 @@ pub(crate) fn value(source: &str) -> Result<Option<Value>, Error> {
 /// The run of the top-level steps, with the program's value variables.
 pub(crate) fn top_env<'a>(p: &'a Compiled, lex: &std::rc::Rc<Lex>, max_depth: u32) -> Run<'a> {
     let env = Run::new(p, max_depth);
-    env.lex.replace(lex.clone());
+    env.lex.replace(Some(lex.clone()));
     env
 }

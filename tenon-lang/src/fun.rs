@@ -161,7 +161,7 @@ impl<'a> Fun<'a> {
                 Pipe::Apply(_) => {
                     let At::Arg(args, i) = &at else { unreachable!("a function value's call with parameters left is applied whole") };
                     let l = args.fun_arg(*i).lambda.clone().expect("the function value of a call with parameters left");
-                    let c = Closure::over(&l, lex.as_ref().expect("a call written in a run"));
+                    let c = Closure::over(&l, &lex.as_ref().expect("a call written in a run").scope());
                     return Fun::of_body(None, passes, Body::Partial(c), None, None, steps, shared);
                 }
                 Pipe::App(ast::Fun::Def(c), args) if let Some(i) = c.def.slot.filter(|_| c.def.late()) => {
@@ -194,7 +194,7 @@ impl<'a> Fun<'a> {
         if let Some(s) = call.step(i) {
             return Fun::of_body(None, env.passes, Body::Step(s), None, None, env.steps, &env.shared.lend());
         }
-        let lex = env.lex.borrow().clone();
+        let lex = env.lex_rc();
         Fun::new(At::Arg(call.args().clone(), i), Some(lex), env.passes, env.steps, &env.shared.lend())
     }
 
@@ -405,7 +405,7 @@ impl<'f, 'a> NativeCall<'f, 'a> {
                 let run = fun.run.get_or_init(|| {
                     let run = Run::nested(fun.passes, fun.steps, fun.shared.clone());
                     if let Some(l) = &fun.lex {
-                        run.lex.replace(l.clone());
+                        run.lex.replace(Some(l.clone()));
                     }
                     run
                 });

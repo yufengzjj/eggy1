@@ -21,14 +21,32 @@ pub(crate) type Steps = Result<Value, Error>;
 /// A run of code of the program `passes`.
 pub struct Run<'a> {
     pub(crate) passes: &'a Compiled,
-    /// The run's value variables and arguments; those of the call where a pipeline argument
-    /// is written while it runs.
-    pub(crate) lex: RefCell<Rc<Lex>>,
+    /// The variables and frame of the call the run is, in place while nothing holds them.
+    own: Own,
+    /// The variables and arguments read instead of `own`: a closure's, those of the call where a
+    /// pipeline argument is written while it runs, or `own` moved to the heap (`Run::lex_rc`).
+    pub(crate) lex: RefCell<Option<Rc<Lex>>>,
     /// The libraries' states (`with_state`), innermost last; shared by the runs it starts.
     states: Held<'a, RefCell<Vec<(TypeId, Rc<dyn Any>)>>>,
     /// The steps of the junctions whose runs this is in, innermost first.
     pub(crate) steps: Option<&'a StepLink<'a>>,
     pub(crate) shared: Held<'a, Shared>,
+}
+
+/// The variables, frame and dictionaries of the call a run is, kept in the run.
+#[derive(Default)]
+struct Own {
+    regs: RefCell<Regs>,
+    frame: Option<Rc<Frame>>,
+    dicts: Option<std::sync::Arc<[super::traits::Dict]>>,
+}
+
+/// What a run reads its variables and arguments from: its own, or a `Lex`.
+pub(crate) struct Scope<'x> {
+    pub(crate) regs: &'x RefCell<Regs>,
+    pub(crate) frame: Option<&'x Rc<Frame>>,
+    pub(crate) given: &'x [Option<Value>],
+    pub(crate) dicts: Option<&'x std::sync::Arc<[super::traits::Dict]>>,
 }
 
 /// A value a run owns, or borrows from the run that started it.
@@ -103,7 +121,10 @@ impl Shared {
         }
         self.depth.set(depth + 1);
         let _up = Up(&self.depth);
-        stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, f)
+        match stacker::remaining_stack().is_some_and(|left| left >= RED_ZONE) {
+            true => f(),
+            false => stacker::grow(STACK_SEGMENT, f),
+        }
     }
 }
 
@@ -126,7 +147,6 @@ impl<'a> StepLink<'a> {
 /// What a term of the language gives: a value of a foreign type by its carrier (a machine
 /// word, a text, a sequence of values, an object of the host), a function value, a tuple of
 /// those or a value of a sum, which a value of `X?` is (`Value::none`, `Value::some`).
-#[derive(Clone)]
 pub enum Value {
     Word(u64),
     Str(std::sync::Arc<str>),
@@ -141,7 +161,31 @@ pub enum Value {
     Nothing,
 }
 
+impl Clone for Value {
+    #[inline]
+    fn clone(&self) -> Value {
+        match self {
+            Value::Word(n) => Value::Word(*n),
+            v => v.clone_held(),
+        }
+    }
+}
+
 impl Value {
+    #[inline(never)]
+    fn clone_held(&self) -> Value {
+        match self {
+            Value::Word(n) => Value::Word(*n),
+            Value::Str(s) => Value::Str(s.clone()),
+            Value::Seq(g) => Value::Seq(g.clone()),
+            Value::Obj(o) => Value::Obj(o.clone()),
+            Value::Fn(c) => Value::Fn(c.clone()),
+            Value::Tuple(t) => Value::Tuple(t.clone()),
+            Value::Sum(t, v) => Value::Sum(*t, v.clone()),
+            Value::Nothing => Value::Nothing,
+        }
+    }
+
     /// The name of its tag, where it is a value of a sum.
     pub fn tag_name(&self) -> Option<std::sync::Arc<str>> {
         match self {
@@ -250,19 +294,19 @@ impl Closure {
     /// The closure of `l` written in the run `lex`: the values of the local variables it reads
     /// now, in their slots, and the call's arguments where it reads parameters, so it holds no
     /// table it may be stored in.
-    pub(crate) fn over(l: &std::sync::Arc<super::compile::Lambda>, lex: &Lex) -> Closure {
+    pub(crate) fn over(l: &std::sync::Arc<super::compile::Lambda>, lex: &Scope) -> Closure {
         let given = match l.holes() {
             Some(k) => vec![None; k],
-            None => lex.given.clone(),
+            None => lex.given.to_vec(),
         };
         Closure { body: FnBody::Term(l.clone()), lex: Closure::lex_over(l, lex, given), out: None }
     }
 
     /// The run a closure of `l` written in the run `lex` runs in (`over`), the arguments given
     /// `given`.
-    pub(crate) fn lex_over(l: &super::compile::Lambda, lex: &Lex, given: Vec<Option<Value>>) -> Rc<Lex> {
+    pub(crate) fn lex_over(l: &super::compile::Lambda, lex: &Scope, given: Vec<Option<Value>>) -> Rc<Lex> {
         let regs = {
-            let all = lex.regs().borrow();
+            let all = lex.regs.borrow();
             let mut own = Regs::default();
             for &s in l.captured().iter().rev() {
                 if let Some(v) = all.get(s) {
@@ -271,8 +315,8 @@ impl Closure {
             }
             own
         };
-        let frame = lex.frame.as_ref().filter(|_| l.reads_params()).cloned();
-        Lex::with(regs, frame, given, lex.dicts.clone())
+        let frame = lex.frame.filter(|_| l.reads_params()).cloned();
+        Lex::with(regs, frame, given, lex.dicts.cloned())
     }
 
     /// The term it runs, for errors.
@@ -353,14 +397,12 @@ pub(crate) struct Regs {
 const INLINE: usize = 4;
 
 impl Regs {
-    /// Room for `n` slots, none bound.
+    /// Room for `n` slots.
     #[inline]
-    pub(crate) fn with_width(n: usize) -> Regs {
-        let more = match n > INLINE {
-            true => vec![None; n - INLINE],
-            false => Vec::new(),
-        };
-        Regs { first: Default::default(), more, bound: false }
+    pub(crate) fn widen(&mut self, n: usize) {
+        if n > INLINE + self.more.len() {
+            self.more.resize(n - INLINE, None);
+        }
     }
 
     #[inline]
@@ -374,11 +416,14 @@ impl Regs {
     #[inline]
     pub(crate) fn set(&mut self, s: usize, v: Value) {
         self.bound = true;
-        if s < INLINE {
-            self.first[s] = Some(v);
-            return;
+        match s < INLINE {
+            true => self.first[s] = Some(v),
+            false => self.set_more(s - INLINE, v),
         }
-        let s = s - INLINE;
+    }
+
+    #[inline(never)]
+    fn set_more(&mut self, s: usize, v: Value) {
         if s >= self.more.len() {
             self.more.resize(s + 1, None);
         }
@@ -407,6 +452,10 @@ impl Lex {
     #[inline]
     pub(crate) fn with(regs: Regs, frame: Option<Rc<Frame>>, given: Vec<Option<Value>>, dicts: Option<std::sync::Arc<[super::traits::Dict]>>) -> Rc<Lex> {
         Rc::new(Lex { regs: RegsAt::Own(RefCell::new(regs)), frame, given, dicts })
+    }
+
+    pub(crate) fn scope(&self) -> Scope<'_> {
+        Scope { regs: self.regs(), frame: self.frame.as_ref(), given: &self.given, dicts: self.dicts.as_ref() }
     }
 
     /// The run's local variables.
@@ -507,13 +556,57 @@ impl<'a> Run<'a> {
     /// A run of its own with no states, in the runs of the junctions whose steps are `steps`,
     /// sharing `shared`.
     pub(crate) fn nested(passes: &'a Compiled, steps: Option<&'a StepLink<'a>>, shared: Held<'a, Shared>) -> Run<'a> {
-        let lex = RefCell::new(Lex::new(None));
-        Run { passes, lex, states: Default::default(), steps, shared }
+        Run { passes, own: Own::default(), lex: RefCell::new(None), states: Default::default(), steps, shared }
     }
 
     /// The run of a junction in this one: its variables `lex`, its step `link`.
     pub(crate) fn junction_run<'s>(&'s self, lex: Rc<Lex>, link: &'s StepLink<'s>) -> Run<'s> {
-        Run { passes: self.passes, lex: RefCell::new(lex), states: self.states.lend(), steps: Some(link), shared: self.shared.lend() }
+        Run { passes: self.passes, own: Own::default(), lex: RefCell::new(Some(lex)), states: self.states.lend(), steps: Some(link), shared: self.shared.lend() }
+    }
+
+    /// `f` on what the run reads its variables and arguments from now.
+    #[inline]
+    pub(crate) fn scope<R>(&self, f: impl FnOnce(&Scope) -> R) -> R {
+        match &*self.lex.borrow() {
+            Some(l) => f(&l.scope()),
+            None => f(&Scope { regs: &self.own.regs, frame: self.own.frame.as_ref(), given: &[], dicts: self.own.dicts.as_ref() }),
+        }
+    }
+
+    /// `f` on the local variables the run reads now.
+    #[inline]
+    pub(crate) fn regs<R>(&self, f: impl FnOnce(&RefCell<Regs>) -> R) -> R {
+        match &*self.lex.borrow() {
+            Some(l) => f(l.regs()),
+            None => f(&self.own.regs),
+        }
+    }
+
+    /// `f` on the frame of the call whose body runs.
+    #[inline]
+    fn frame<R>(&self, f: impl FnOnce(Option<&Rc<Frame>>) -> R) -> R {
+        match &*self.lex.borrow() {
+            Some(l) => f(l.frame.as_ref()),
+            None => f(self.own.frame.as_ref()),
+        }
+    }
+
+    /// The dictionaries of the constraints of the function whose call the run is.
+    pub(crate) fn dicts(&self) -> Option<std::sync::Arc<[super::traits::Dict]>> {
+        self.scope(|s| s.dicts.cloned())
+    }
+
+    /// What the run reads its variables and arguments from now, as a `Lex` that may outlive the
+    /// run: its own are moved to one the first time.
+    pub(crate) fn lex_rc(&self) -> Rc<Lex> {
+        let cur = self.lex.borrow().clone();
+        if let Some(l) = cur {
+            return l;
+        }
+        // `lex` is `None` only outside every `within` of the run, so `own` is not read again.
+        let l = Lex::with(self.own.regs.take(), self.own.frame.clone(), Vec::new(), self.own.dicts.clone());
+        *self.lex.borrow_mut() = Some(l.clone());
+        l
     }
 
     #[inline]
@@ -578,9 +671,10 @@ impl<'a> Run<'a> {
     }
 
     /// The value of the value variable `r` in slot `s`.
+    #[inline]
     pub(crate) fn reg(&self, s: usize, r: &str) -> Value {
-        match self.lex.borrow().regs().borrow().get(s) {
-            Some(v) => v.clone(),
+        match self.regs(|regs| regs.borrow().get(s).cloned()) {
+            Some(v) => v,
             _ => {
                 fail(&unbound(r));
                 Value::Nothing
@@ -591,66 +685,66 @@ impl<'a> Run<'a> {
     /// The word the value variable `r` in slot `s` holds.
     #[inline]
     pub(crate) fn reg_word(&self, s: usize, r: &str) -> Result<u64, Error> {
-        match self.lex.borrow().regs().borrow().get(s) {
+        self.regs(|regs| match regs.borrow().get(s) {
             Some(Value::Word(n)) => Ok(*n),
             Some(v) => Err(no_word_of(r, v)),
             None => Err(unbound(r)),
-        }
+        })
     }
 
     /// The value of the local variable `n` in slot `s`, a function variable's closure too.
     pub(crate) fn local(&self, s: usize, n: &str) -> Steps {
-        self.lex.borrow().regs().borrow().get(s).cloned().ok_or_else(|| unbound(n))
+        self.regs(|regs| regs.borrow().get(s).cloned()).ok_or_else(|| unbound(n))
     }
 
     /// The closure the function variable `n` in slot `s` holds.
     pub(crate) fn local_closure(&self, s: usize, n: &str) -> Closure {
-        match self.lex.borrow().regs().borrow().get(s) {
+        self.regs(|regs| match regs.borrow().get(s) {
             Some(Value::Fn(c)) => c.clone(),
             _ => unreachable!("{n} holds no function value"),
-        }
+        })
     }
 
     /// Binds the local variable in slot `s` to `v`.
     #[inline]
     pub(crate) fn bind(&self, s: usize, v: Value) {
-        self.lex.borrow().regs().borrow_mut().set(s, v);
+        self.regs(|regs| regs.borrow_mut().set(s, v));
     }
 
     /// Whether the parameter `i` of the call whose body runs is a value parameter.
     #[inline]
     pub(crate) fn takes_value(&self, i: usize) -> bool {
-        self.lex.borrow().frame.as_ref().is_some_and(|f| !matches!(f.def.params[i].ty, Ty::Fn(..)))
+        self.frame(|f| f.is_some_and(|f| !matches!(f.def.params[i].ty, Ty::Fn(..))))
+    }
+
+    /// The frame of the call whose body runs.
+    fn own_frame(&self) -> Rc<Frame> {
+        self.frame(|f| f.cloned()).expect("a parameter outside the body of its function")
     }
 
     /// The value of the argument of the value parameter `i` of the call whose body runs on `x`,
     /// evaluated in the run where the call is written on the value it reads, else `x`.
     pub(crate) fn value_param(&self, i: usize, x: &Value) -> Steps {
-        let (call, caller, d, read) = {
-            let lex = self.lex.borrow();
-            let f = lex.frame.as_ref().expect("a parameter outside the body of its function");
-            if let Some(v) = f.vals.as_ref().and_then(|vs| vs.get(i)) {
-                return Ok(v.clone());
-            }
-            if let Some(v) = f.extra.as_ref().filter(|_| i == f.site.len()) {
-                return self.conv(f.site.cell.wrap(i), v.clone());
-            }
-            // The call of a function that is not `@inline` binds its value parameters (`bind_args`).
-            if i >= f.site.len() || !f.def.inline {
-                return Ok(self.reg(f.def.frame().params[i], &f.def.params[i].name));
-            }
-            (f.site.clone(), f.caller.clone(), f.def.clone(), f.read.clone())
-        };
-        let v = self.within(caller, || call.value_code(i, &d.params[i].ty)(self, read.as_ref().unwrap_or(x)))?;
-        self.conv(call.cell.wrap(i), v)
+        let f = self.own_frame();
+        if let Some(v) = f.vals.as_ref().and_then(|vs| vs.get(i)) {
+            return Ok(v.clone());
+        }
+        if let Some(v) = f.extra.as_ref().filter(|_| i == f.site.len()) {
+            return self.conv(f.site.cell.wrap(i), v.clone());
+        }
+        // The call of a function that is not `@inline` binds its value parameters (`bind_args`).
+        if i >= f.site.len() || !f.def.inline {
+            return Ok(self.reg(f.def.frame().params[i], &f.def.params[i].name));
+        }
+        let v = self.within(f.caller.clone(), || f.site.value_code(i, &f.def.params[i].ty)(self, f.read.as_ref().unwrap_or(x)))?;
+        self.conv(f.site.cell.wrap(i), v)
     }
 
     /// The argument of the function parameter `i` of the call whose body runs, applied to
     /// `last` in the run where the call is written, one call deeper, its result made the value
     /// the parameter takes.
     pub(crate) fn run_param(&self, i: usize, last: Last) -> Steps {
-        let lex = self.lex.borrow().clone();
-        let f = lex.frame.as_ref().expect("a parameter outside the body of its function");
+        let f = self.own_frame();
         let call = &f.site;
         if let Some(Value::Fn(c)) = f.extra.as_ref().filter(|_| i == call.len()) {
             let out = self.deeper(|| format!("#{}", f.caller.given.len()), || super::compile::run_closure(self, c, last))?;
@@ -666,17 +760,13 @@ impl<'a> Run<'a> {
     /// The closure the argument of the function parameter `i` of the call whose body runs
     /// makes in the run where the call is written, its result taking the parameter's `@convert`.
     pub(crate) fn param_closure(&self, i: usize) -> Result<Closure, Error> {
-        let (site, caller, extra) = {
-            let lex = self.lex.borrow();
-            let f = lex.frame.as_ref().expect("a parameter outside the body of its function");
-            (f.site.clone(), f.caller.clone(), f.extra.clone().filter(|_| i == f.site.len()))
-        };
-        let v = match extra {
+        let f = self.own_frame();
+        let v = match f.extra.clone().filter(|_| i == f.site.len()) {
             Some(v) => v,
-            None => self.within(caller, || site.fn_code(i)(self, &Value::Nothing))?,
+            None => self.within(f.caller.clone(), || f.site.fn_code(i)(self, &Value::Nothing))?,
         };
         match v {
-            Value::Fn(c) => Ok(c.then(site.cell.wrap_arc(i))),
+            Value::Fn(c) => Ok(c.then(f.site.cell.wrap_arc(i))),
             _ => unreachable!("argument {i} is no function value"),
         }
     }
@@ -688,12 +778,12 @@ impl<'a> Run<'a> {
 
     /// The argument `k` the function value whose call runs was given.
     pub(crate) fn given(&self, k: usize) -> Value {
-        self.lex.borrow().given.get(k).cloned().flatten().expect("an argument given")
+        self.scope(|s| s.given.get(k).cloned().flatten()).expect("an argument given")
     }
 
     /// `f` with `lex` as the run's variables.
     pub(crate) fn within<R>(&self, lex: Rc<Lex>, f: impl FnOnce() -> R) -> R {
-        let outer = self.lex.replace(lex);
+        let outer = self.lex.replace(Some(lex));
         let r = f();
         self.lex.replace(outer);
         r
@@ -703,7 +793,7 @@ impl<'a> Run<'a> {
     /// whose parameters its body reads, on `read` where it is given one, taking what `given`
     /// holds.
     pub(crate) fn in_frame<R>(&self, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, read: Option<&Value>, given: FrameValues, f: impl FnOnce() -> R) -> R {
-        let caller = self.lex.borrow().clone();
+        let caller = self.lex_rc();
         let vals = given.vals.map(Rc::from);
         let frame = Frame { def: d.clone(), site: site.clone(), caller: caller.clone(), read: read.cloned(), vals, extra: given.extra.cloned() };
         let lex = Lex { regs: Lex::shared(&caller), frame: Some(Rc::new(frame)), given: caller.given.clone(), dicts: caller.dicts.clone() };
@@ -716,44 +806,41 @@ impl<'a> Run<'a> {
     pub(crate) fn run_def(&self, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, vals: Option<&[Value]>, x: Value, read: Option<&Value>) -> Steps {
         let f = d.frame();
         // A call that leaves out its last parameter, which takes no step's value, is given `x` for it.
-        let (x, fed, read) = match site.len() + 1 == d.params.len() && f.fills {
+        let (mut x, fed, read) = match site.len() + 1 == d.params.len() && f.fills {
             true if f.fns_last => (Value::Nothing, Some(x), None),
             true => (Value::Nothing, Some(self.conv(site.cell.wrap(site.len()), x)?), None),
             false => (x, None, read),
         };
+        let (x, gives) = (&mut x, d.gives().is_some());
         self.deeper(|| d.name.clone(), || {
-            if d.gives().is_some() {
-                let run = self.call_env(d, site, vals, fed, &x, read);
-                // `bind_args` records the error of an argument; the body's code does not look for it.
-                failed().map_or(Ok(()), Err)?;
-                return f.scope(|| d.value_code()(&run, &x));
-            }
-            // Without arguments or a last parameter a call has no frame.
-            if site.is_empty() && d.last.is_none() && d.params.is_empty() && site.cell.dicts().is_none() {
-                let run = self.run_env(Lex::new(None));
-                let r = f.scope(|| d.body_code()(&run, x))?;
-                return self.conv(d.out.as_deref(), r);
-            }
-            let run = self.call_env(d, site, vals, fed, &x, read);
+            let mut run = self.run_own(Own { dicts: self.call_dicts(site), ..Own::default() });
             // `bind_args` records the error of an argument; the body's code does not look for it.
-            failed().map_or(Ok(()), Err)?;
-            let r = f.scope(|| d.body_code()(&run, x))?;
+            if self.bind_call(&mut run, d, site, vals, fed, x, read) || gives || site.cell.dicts().is_some() {
+                failed().map_or(Ok(()), Err)?;
+            }
+            if gives {
+                return f.scope(|| d.value_code()(&run, x));
+            }
+            let r = f.scope(|| d.body_code()(&run, std::mem::replace(x, Value::Nothing)))?;
             self.conv(d.out.as_deref(), r)
         })
     }
 
-    /// The run of a call of `d` on `set`, with its own value variables and the call's
-    /// arguments, which read `read`, else `set`.
-    pub(crate) fn call_env(&self, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, vals: Option<&[Value]>, fed: Option<Value>, set: &Value, read: Option<&Value>) -> Run<'_> {
-        self.run_env(self.call_lex(d, site, vals, fed, set, read).unwrap_or_else(|| Lex::new(None)))
+    /// The run of a call of `d` with `site` on `set`, its variables bound (`bind_call`).
+    pub(crate) fn call_env(&self, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, set: &Value, read: Option<&Value>) -> Run<'_> {
+        let mut run = self.run_own(Own { dicts: self.call_dicts(site), ..Own::default() });
+        self.bind_call(&mut run, d, site, None, None, set, read);
+        run
     }
 
-    /// The value variables and frame of a call of `d` on `set`; `None` for one without
-    /// arguments or a last parameter, whose body reads neither.
-    fn call_lex(&self, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, vals: Option<&[Value]>, fed: Option<Value>, set: &Value, read: Option<&Value>) -> Option<Rc<Lex>> {
-        let dicts = self.call_dicts(site);
+    /// Binds in `run` the variables and frame of a call of `d` with `site` on `set`, whose
+    /// arguments read `read`, else `set`; false for a call without arguments or a last
+    /// parameter, whose body reads neither.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn bind_call(&self, run: &mut Run, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, vals: Option<&[Value]>, fed: Option<Value>, set: &Value, read: Option<&Value>) -> bool {
         if site.is_empty() && d.last.is_none() && d.params.is_empty() {
-            return dicts.map(|d| Lex::with(Regs::default(), None, Vec::new(), Some(d)));
+            return false;
         }
         let slots = d.frame();
         // A function parameter's argument the call leaves out is the value it is fed.
@@ -761,10 +848,11 @@ impl<'a> Run<'a> {
             true => (None, fed),
             false => (fed, None),
         };
-        let frame = slots.fns.then(|| Rc::new(Frame { def: d.clone(), site: site.clone(), caller: self.lex.borrow().clone(), read: None, vals: None, extra }));
-        let lex = Lex::with(Regs::with_width(slots.lay.width()), frame, Vec::new(), dicts);
-        bind_args(d, site, vals, fed, &lex, set, read, self);
-        Some(lex)
+        run.own.frame = slots.fns.then(|| Rc::new(Frame { def: d.clone(), site: site.clone(), caller: self.lex_rc(), read: None, vals: None, extra }));
+        let regs = run.own.regs.get_mut();
+        regs.widen(slots.lay.width());
+        bind_args(d, site, vals, fed, regs, set, read, self);
+        true
     }
 
     /// The dictionaries the call `args` passes, made in this run; none for a call of a function
@@ -775,8 +863,7 @@ impl<'a> Run<'a> {
         if let Some(b) = &ds.built {
             return Some(b.clone());
         }
-        let lex = self.lex.borrow();
-        Some(ds.srcs.iter().map(|s| s.get(lex.dicts.as_deref())).collect())
+        self.scope(|lex| Some(ds.srcs.iter().map(|s| s.get(lex.dicts.map(|d| &**d))).collect()))
     }
 
     /// `f` in a run of its own whose arguments given are `given` and whose dictionaries are
@@ -785,9 +872,10 @@ impl<'a> Run<'a> {
         self.within(Lex::with(Regs::default(), None, given, Some(dicts)), f)
     }
 
-    /// The run of a call in this one, with the variables `lex`.
-    fn run_env(&self, lex: Rc<Lex>) -> Run<'_> {
-        Run { passes: self.passes, lex: RefCell::new(lex), states: self.states.lend(), steps: self.steps, shared: self.shared.lend() }
+    /// The run of a call in this one, its variables, frame and dictionaries `own`.
+    #[inline]
+    fn run_own(&self, own: Own) -> Run<'_> {
+        Run { passes: self.passes, own, lex: RefCell::new(None), states: self.states.lend(), steps: self.steps, shared: self.shared.lend() }
     }
 }
 
@@ -943,7 +1031,15 @@ pub(crate) fn written_at(d: &super::defs::Def, args: &Args) -> Option<usize> {
 /// `f` on the values of the first `k` arguments of `args` for the value parameters of
 /// `params`, evaluated on `v` and made by their `@convert`s; `Value::Nothing` in the places of
 /// the others.
+#[inline]
 pub(crate) fn arg_values<R>(env: &Run, params: &[super::types::Param], args: &Site, k: usize, v: &Value, f: impl FnOnce(&[Value]) -> R) -> Result<R, Error> {
+    match k {
+        0 => Ok(f(&[])),
+        k => some_arg_values(env, params, args, k, v, f),
+    }
+}
+
+fn some_arg_values<R>(env: &Run, params: &[super::types::Param], args: &Site, k: usize, v: &Value, f: impl FnOnce(&[Value]) -> R) -> Result<R, Error> {
     let eval = |vs: &mut [Value]| -> Result<(), Error> {
         for (i, slot) in vs.iter_mut().enumerate() {
             if let Some(t) = value_param(params, i) {
@@ -953,8 +1049,7 @@ pub(crate) fn arg_values<R>(env: &Run, params: &[super::types::Param], args: &Si
         failed().map_or(Ok(()), Err)
     };
     match k {
-        0 => Ok(f(&[])),
-        1..=4 => {
+        ..=4 => {
             let mut vs: [Value; 4] = std::array::from_fn(|_| Value::Nothing);
             eval(&mut vs[..k])?;
             Ok(f(&vs[..k]))
@@ -1229,29 +1324,29 @@ impl Kept {
     }
 }
 
-/// Binds in the run `lex` of the call of `d` its value parameters to `vals` where given, else
-/// to the values their arguments give on `read`, else `set`, in the caller's run `env`, its
+/// Binds in the variables `regs` of the call of `d` its value parameters to `vals` where given,
+/// else to the values their arguments give on `read`, else `set`, in the caller's run `env`, its
 /// last parameter to `set` (a last value parameter not written too), and the parameter after
 /// the arguments to `fed` where given.
 #[allow(clippy::too_many_arguments)]
-fn bind_args(d: &super::defs::Def, args: &Site, vals: Option<&[Value]>, fed: Option<Value>, lex: &Lex, set: &Value, read: Option<&Value>, env: &Run) {
+fn bind_args(d: &super::defs::Def, args: &Site, vals: Option<&[Value]>, fed: Option<Value>, regs: &mut Regs, set: &Value, read: Option<&Value>, env: &Run) {
     let given = read.unwrap_or(set);
     let slots = d.frame();
-    for (i, p) in d.params.iter().take(args.len()).enumerate().filter(|(_, p)| !matches!(p.ty, Ty::Fn(..))) {
+    for (i, s) in slots.values.iter().take(args.len()).enumerate() {
+        let Some(s) = *s else { continue };
         let v = match vals.and_then(|vs| vs.get(i)) {
             Some(v) => v.clone(),
-            None => args.value_code(i, &p.ty)(env, given).and_then(|v| env.conv(args.cell.wrap(i), v)).unwrap_or_else(|e| {
+            None => args.value_code(i, &d.params[i].ty)(env, given).and_then(|v| env.conv(args.cell.wrap(i), v)).unwrap_or_else(|e| {
                 fail(&e);
                 Value::Nothing
             }),
         };
-        lex.regs().borrow_mut().set(slots.params[i], v);
+        regs.set(s, v);
     }
-    let mut regs = lex.regs().borrow_mut();
     if let Some(s) = slots.last {
         regs.set(s, set.clone());
     }
-    if d.params.get(args.len()).is_some_and(|p| args.len() + 1 == d.params.len() && !d.step() && !matches!(p.ty, Ty::Fn(..))) {
-        regs.set(slots.params[args.len()], fed.unwrap_or_else(|| set.clone()));
+    if let Some(s) = slots.next.filter(|_| args.len() + 1 == d.params.len()) {
+        regs.set(s, fed.unwrap_or_else(|| set.clone()));
     }
 }

@@ -131,7 +131,7 @@ impl Session {
                     clear_failed();
                     let env = top_env(p, &lexes[0], DEFAULT_MAX_DEPTH);
                     run_tops(p.program[from..].iter(), &env, lexes, vals)?;
-                    env.lex.replace(lexes[0].clone());
+                    env.lex.replace(Some(lexes[0].clone()));
                     match write {
                         true => written(&env, vals[0].as_ref(), shows),
                         false => Ok(None),
