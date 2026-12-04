@@ -33,7 +33,7 @@ mba.trace = 1           # 只在 --trace 时
 (parse num_type "EXPR") | simplify | main | show
 ```
 
-这些定义写全名（程序在模块 `program` 里，不带模块写会定义 `program` 自己的变量），照《[变量与作用域](../../tenon-lang/docs/variables.md#top-level-definitions)》 第 7 节在 `mba.tn` 里的定义的位置替换它们，所以 `mba.tn` 里排在后面、读它们的定义（`semi_leaves = max_leaves`）读到的是命令行给的值。运行入口的 `Options::globals` 也这样替换：`("num_type", "\"u8\"")` 是 `mba.num_type = "u8"`（《[宿主怎样登记](../../tenon-lang/docs/host.md)》 第 6 节）；eggy1 用默认的递归层数。
+这些定义写全名（程序在模块 `program` 里，不带模块写会定义 `program` 自己的变量），照《[变量与作用域](../../tenon-lang/docs/variables.md#top-level-definitions)》 第 7 节在 `mba.tn` 里的定义的位置替换它们，所以 `mba.tn` 里排在后面、读它们的定义（`semi_leaves = max_leaves`）读到的是命令行给的值。调用方设变量都这样写进源里（运行入口不另给变量的值，《[程序](../../tenon-lang/docs/program.md#run-api)》 第 3 节）；eggy1 用默认的递归层数。
 
 `eggy1` 打印程序给出的文本。时限是 `mba` 的事：`mba` 的函数过了 `mba.time_limit` 给回最后一个参数的值并计数（`builtin_passes::skips`，不是语言里能读的值），`eggy1` 读这个计数，有跳过时在 stderr 写 `time limit reached: ...`，bench 据此记 `cut`。bench 的子进程、测试写同样的程序；`fuzz --prepass` 写 `(parse num_type "EXPR") | (prepass prepass_steps)`。程序的检查错误由命令行报成 `--passes` 的错误。
 

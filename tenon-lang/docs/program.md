@@ -27,10 +27,7 @@
 
 运行一个程序：读入、检查，检查通过后从上到下执行一次；检查的错误和运行时的失败都结束这次运行（《[检查与警告](errors.md)》），警告不结束。程序的值照它的类型的 `show` 写出，`print` 照常写出。
 
-运行的设定由运行入口给（Rust 的 `Options`，《[宿主怎样登记](host.md)》 第 6 节）：
-
-- 在程序之前执行的 `NAME = VALUE`（默认没有；名字照程序读），程序里这个变量的定义照《[变量与作用域](variables.md#top-level-definitions)》 第 7 节替换它们；
-- 运行时嵌套调用的最多层数（默认 2000；《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
+运行的设定由运行入口给（Rust 的 `Options`，《[宿主怎样登记](host.md)》 第 6 节）：运行时嵌套调用的最多层数（默认 2000；《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。全局变量的值不由运行入口给：调用方要设一个变量时，在程序的源里写 `NAME = VALUE`（别的模块的写全名），它照《[变量与作用域](variables.md#top-level-definitions)》 第 7 节在原来的定义的位置替换它，类型要相同。
 
 调用方给的程序在模块 `program` 里读，从文件读的程序在文件名去掉 `.tn` 的模块里（《[名字和模块](modules.md#import)》 第 3 节）。
 

@@ -69,3 +69,17 @@ rewrites = (new_counter inf)
 | `pre+=a`、`pre-=a` | `mba.pre_a = 1`、`mba.pre_a = 0` |
 
 `schedule=` 没有对应的语言形式，只能写在 `--passes` 里。`--passes` 也可以直接写 `(def ...)` 和带空格的 `NAME = VALUE`。
+
+## 4. Python 模块 `eggy1`
+
+crate `eggy1-py`（目录 `py/`）编出 Python 模块 `eggy1`：Tenon 的 Python 绑定装上 mba（《[Python 绑定](../tenon-lang/docs/python.md)》，`run`、`check`、`Program`、`Session`、`Error` 等都有，程序 `(import "mba")` 用化简库），加上命令行的化简：
+
+| 函数 | 给出 |
+|---|---|
+| `simplify(expr, num_type="i64", iter_limit=10, restarts=2, time_limit=None, passes="")` | 同 `eggy1 -n NUM_TYPE -i ITER_LIMIT -m RESTARTS --passes "time_limit=MS PASSES" EXPR` 打印的化简结果（文本）；`time_limit` 是毫秒，`None` 是不限 |
+| `simplify_cut(...)` | 参数同上，给出 `(结果, 是否因时限跳过了一步)` |
+
+- 出错（表达式读不了、`num_type` 不认得、`passes` 的项错）是 `eggy1.Error`。
+- 每次调用读、查、跑一个程序，同命令行；库的源每个进程只读一次，所以一个进程里连着调用比每次起一个 `eggy1` 进程省下进程启动和读库的时间（一个小表达式约 1 ms 对 18 ms）。
+- 调用期间释放 GIL：几个 Python 线程可以同时化简，各在自己的线程上跑。
+- 编译、测试：`maturin develop --release -m py/Cargo.toml`；`python -I scripts/py-tests.py` 跑两个模块的测试（《[Python 绑定](../tenon-lang/docs/python.md#build)》 第 1 节）。

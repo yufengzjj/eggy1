@@ -2,7 +2,7 @@
 
 Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到一个值，给出一个值，`|` 把它交给下一步；函数只有参数，少写的最后一个参数由上一步的输出填入。列表、`X?`、数、文本、比较和算术、打印由语言的模块 `opt`、`list`、`pipe`、`num`、`io`、`time`（std）给出，一步的值怎样交给下一步由程序或库写的接点定义给出。用这门语言的宿主登记自己的库（内置函数、外部类型、模块）。本文是这门语言的参考：程序、名字和模块、数据模型、语法、求值、变量与作用域、函数定义、元组、和类型、trait、表达式、静态检查、语言的模块（std）的函数。
 
-这些文档按主题分文件，每条规则只写在一处：主题索引（第 3 节）给出每个主题所在的文件和节，别处用到它时写一行并链过去。宿主一侧（Rust 的登记和运行接口）的文档在《[宿主怎样登记](host.md)》。
+这些文档按主题分文件，每条规则只写在一处：主题索引（第 3 节）给出每个主题所在的文件和节，别处用到它时写一行并链过去。宿主一侧（Rust 的登记和运行接口）的文档在《[宿主怎样登记](host.md)》，Python 一侧在《[Python 绑定](python.md)》。
 
 <a id="files"></a>
 ## 1. 文件
@@ -24,6 +24,7 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | [语言的模块](std.md) | 内置函数的声明和实现、外部类型的声明；std 的模块 `opt`、`list`、`pipe`、`num`、`io`、`time` 的函数、trait 和实现 |
 | [交互式会话](repl.md) | `tenon repl`：逐项增长的程序、只检查新的项、重新定义、出错回退、警告、值的写法；命令；续行、行编辑、Ctrl-C |
 | [宿主怎样登记](host.md) | Rust 一侧：`Library` 的登记、`install`、原生代码（`NativeFn`、`Call`、`Fun`）、外部值、运行入口、命令 `tenon` 的 `shell::main` |
+| [Python 绑定](python.md) | crate `tenon-py`：模块 `tenon`、宿主的模块；`run`、`check`、`Program`、`Session`；值和 Python 的值的转换；警告、`print` |
 
 <a id="overview"></a>
 ## 2. 名字、值和函数
@@ -41,6 +42,8 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | 交互式会话 `tenon repl`、逐项增长、出错回退 | [repl.md #session](repl.md#session) |
 | 会话的命令 `:t :i :browse :load :reload :show :set :{ :} :q :help` | [repl.md #commands](repl.md#commands) |
 | 会话的输入、续行、行编辑、Ctrl-C | [repl.md #input](repl.md#input) |
+| Python 绑定：模块 `tenon`、`run`、`Program`、`Session` | [python.md #api](python.md#api) |
+| 值和 Python 的值的转换 | [python.md #values](python.md#values) |
 | 程序的值、顶层的序列、开头没有上一步的输出 | [evaluation.md #top-level](evaluation.md#top-level) |
 | 词法：名字、全名的写法、数、字符串、注释、记号 | [syntax.md #lexical](syntax.md#lexical) |
 | 一行一项、跨行、`;` | [syntax.md #lines](syntax.md#lines) |
