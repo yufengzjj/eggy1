@@ -7,7 +7,7 @@ use super::call::Call;
 use super::compile::Lambda;
 use super::defs::Def;
 use super::error::Error;
-use super::eval::{Closure, FnBody, Kept, Last, Lex, Run, Shared, StepLink, Value, scoped};
+use super::eval::{Closure, FnBody, Held, Kept, Last, Lex, Run, Shared, StepLink, Value, scoped};
 use super::program::Compiled;
 use std::any::Any;
 use std::cell::OnceCell;
@@ -27,7 +27,7 @@ pub struct Fun<'a> {
     /// The steps of the junctions whose runs it is made in, which its runs are in too.
     steps: Option<&'a StepLink<'a>>,
     /// What its runs share with the run it is made in.
-    shared: Rc<Shared>,
+    shared: Held<'a, Shared>,
     /// The built-in its body calls where `native` gives one.
     native: Option<&'static Builtin>,
     /// The function arguments of that call, made on first use.
@@ -55,6 +55,17 @@ enum Body<'a> {
 }
 
 impl Body<'_> {
+    /// The layout of the frame it runs in.
+    fn lay(&self) -> Option<&super::compile::Lay> {
+        Some(match self {
+            Body::Def(d, _) => &d.frame().lay,
+            Body::Lambda(l) => &l.lay,
+            Body::Arg(args, _) => args.lay(),
+            Body::Partial(Closure { body: FnBody::Term(l), .. }) => &l.lay,
+            Body::Partial(_) | Body::Step(_) => return None,
+        })
+    }
+
     fn pipe(&self) -> Option<&Pipe> {
         Some(match self {
             Body::Def(_, p) => p,
@@ -79,6 +90,17 @@ impl At {
             At::Lambda(l) => &l.pipe,
         }
     }
+
+    /// The slot of the local variable it is.
+    fn var(&self) -> Option<usize> {
+        match self {
+            At::Arg(args, i) => args.fun_arg(*i).var,
+            At::Lambda(l) => match &l.pipe {
+                Pipe::Var(Slot::Local(n, _)) => Some(l.lay.slot(n)),
+                _ => None,
+            },
+        }
+    }
 }
 
 impl<'a> Fun<'a> {
@@ -89,13 +111,16 @@ impl<'a> Fun<'a> {
         lex: Option<Rc<Lex>>,
         cell: Option<Cell>,
         steps: Option<&'a StepLink<'a>>,
-        shared: &Rc<Shared>,
+        shared: &Held<'a, Shared>,
     ) -> Fun<'a> {
         let native = match body.pipe() {
             Some(Pipe::App(ast::Fun::Builtin(b), args))
                 if super::flow::written_last_at(b, args).is_none()
                     && !super::check::reads_beside(args, &b.sig.params) =>
             {
+                if let Some(l) = body.lay() {
+                    args.laid(l);
+                }
                 b.as_static()
             }
             _ => None,
@@ -107,7 +132,7 @@ impl<'a> Fun<'a> {
     /// The function written at `at` in the run `lex`: a parameter's argument or a function
     /// variable's closure, as written where they come from, and a function without parameters
     /// by the definition a call runs.
-    fn new(at: At, lex: Option<Rc<Lex>>, passes: &'a Compiled, steps: Option<&'a StepLink<'a>>, shared: &Rc<Shared>) -> Fun<'a> {
+    fn new(at: At, lex: Option<Rc<Lex>>, passes: &'a Compiled, steps: Option<&'a StepLink<'a>>, shared: &Held<'a, Shared>) -> Fun<'a> {
         let (mut at, mut lex) = (at, lex);
         loop {
             (at, lex) = match at.pipe() {
@@ -118,7 +143,7 @@ impl<'a> Fun<'a> {
                 }
                 p @ Pipe::Var(x @ (Slot::Local(_, Holds::Fn(..)) | Slot::Given(_))) => {
                     let c = match (x, lex.as_ref()) {
-                        (Slot::Local(n, _), Some(l)) => l.regs.borrow().get(n).cloned(),
+                        (Slot::Local(..), Some(l)) => at.var().and_then(|s| l.regs.borrow().get(s).cloned()),
                         (Slot::Given(k), Some(l)) => l.given.get(*k).cloned().flatten(),
                         _ => None,
                     };
@@ -164,10 +189,10 @@ impl<'a> Fun<'a> {
     pub fn of(call: &Call<'a>, i: usize) -> Fun<'a> {
         let env = call.env();
         if let Some(s) = call.step(i) {
-            return Fun::of_body(None, env.passes, Body::Step(s), None, None, env.steps, &env.shared);
+            return Fun::of_body(None, env.passes, Body::Step(s), None, None, env.steps, &env.shared.lend());
         }
         let lex = env.lex.borrow().clone();
-        Fun::new(At::Arg(call.args().clone(), i), Some(lex), env.passes, env.steps, &env.shared)
+        Fun::new(At::Arg(call.args().clone(), i), Some(lex), env.passes, env.steps, &env.shared.lend())
     }
 
     /// Tells functions apart in memo keys: no two functions that may give different results
@@ -208,8 +233,8 @@ impl<'a> Fun<'a> {
     }
 
     /// A run of its own, with no states.
-    fn own_run(&self) -> Run<'a> {
-        Run::nested(self.passes, self.steps, self.shared.clone())
+    fn own_run(&self) -> Run<'_> {
+        Run::nested(self.passes, self.steps, self.shared.lend())
     }
 
     fn body_on(&self, x: Value, env: &Run) -> Result<Value, Error> {
@@ -247,8 +272,9 @@ impl Compiled {
     /// last, as a function argument handle; `None` where it defines none.
     pub fn function(&self, full: &str) -> Option<Fun<'_>> {
         let d = self.defs.iter().find(|d| d.full() == full && d.params.is_empty())?;
-        let shared = Shared::new(super::run::DEFAULT_MAX_DEPTH);
-        Some(Fun::new(At::Lambda(Arc::new(Lambda::new(super::defs::Call::bare(d)))), None, self, None, &shared))
+        let shared = Held::Own(Shared::new(super::run::DEFAULT_MAX_DEPTH));
+        let l = Lambda::new(super::defs::Call::bare(d), &super::compile::Layout::new());
+        Some(Fun::new(At::Lambda(Arc::new(l)), None, self, None, &shared))
     }
 }
 
@@ -374,7 +400,7 @@ impl<'f, 'a> NativeCall<'f, 'a> {
             || fun.name(),
             || {
                 let run = fun.run.get_or_init(|| {
-                    let run = fun.own_run();
+                    let run = Run::nested(fun.passes, fun.steps, fun.shared.clone());
                     if let Some(l) = &fun.lex {
                         run.lex.replace(l.clone());
                     }

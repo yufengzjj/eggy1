@@ -65,6 +65,8 @@ pub struct Def {
     pub(crate) code: super::compile::CodeSlot,
     pub(crate) pipeline_code: super::compile::CodeSlot,
     pub(crate) value_code: super::compile::ExprSlot,
+    /// The frame of a call, made where it is first needed.
+    pub(crate) frame: super::compile::Made<super::compile::DefFrame>,
 }
 
 /// The role of an `@inline` def written `@junction` or `@convert`.
@@ -163,7 +165,7 @@ impl Def {
             sig: Sig { settles: super::types::Settles(Some(d.wheres.clone())), ..make_sig(d) }, slot, written: if inline { d.written.clone() } else { Vec::new() },
             open: false, wheres: d.wheres.clone(), method: false, role: d.role.clone(), recorded: d.recorded.clone(),
             serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
-            code: Default::default(), pipeline_code: Default::default(), value_code: Default::default(),
+            code: Default::default(), pipeline_code: Default::default(), value_code: Default::default(), frame: Default::default(),
         }
     }
 
@@ -178,7 +180,7 @@ impl Def {
             out: None, sig, slot: None, written: Vec::new(), open: false,
             wheres: Default::default(), method: false, role: None, recorded: Default::default(),
             serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
-            code: Default::default(), pipeline_code: Default::default(), value_code: Default::default(),
+            code: Default::default(), pipeline_code: Default::default(), value_code: Default::default(), frame: Default::default(),
         }
     }
 
@@ -193,25 +195,31 @@ impl Def {
             written: self.written.clone(), open: false, wheres: self.wheres.clone(),
             method: self.method, role: self.role.clone(), recorded: self.recorded.clone(),
             serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
-            code: Default::default(), pipeline_code: Default::default(), value_code: Default::default(),
+            code: Default::default(), pipeline_code: Default::default(), value_code: Default::default(), frame: Default::default(),
         })
+    }
+
+    /// The layout of the frame of a call and the slots of its parameters there.
+    #[inline]
+    pub(crate) fn frame(&self) -> &super::compile::DefFrame {
+        self.frame.get(|| super::compile::DefFrame::of(self))
     }
 
     /// The code of `body`.
     pub(crate) fn body_code(&self) -> &super::compile::Code {
-        self.code.get(|| super::compile::node(&self.body))
+        self.code.get(|| super::compile::node(&self.body, &self.frame().lay))
     }
 
     /// The code of the tuple or function value `body` gives.
     pub(crate) fn value_code(&self) -> &super::compile::Expr {
-        self.value_code.get(|| super::compile::tuple(&self.body))
+        self.value_code.get(|| super::compile::tuple(&self.body, &self.frame().lay))
     }
 
     /// The code of `pipeline`.
     pub(crate) fn pipeline_code(&self) -> &super::compile::Code {
         match Arc::ptr_eq(&self.pipeline, &self.body) {
             true => self.body_code(),
-            false => self.pipeline_code.get(|| super::compile::node(&self.pipeline)),
+            false => self.pipeline_code.get(|| super::compile::node(&self.pipeline, &self.frame().lay)),
         }
     }
 

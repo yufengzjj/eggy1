@@ -48,12 +48,18 @@ pub(crate) struct ArgCode {
 pub(crate) struct FunArg {
     pub(crate) closed: bool,
     pub(crate) lambda: Option<Arc<Lambda>>,
+    /// For a local variable, its slot.
+    pub(crate) var: Option<usize>,
 }
 
 impl FunArg {
-    pub(crate) fn of(q: &Pipe) -> FunArg {
-        let lambda = matches!(q, Pipe::Apply(_)).then(|| Arc::new(Lambda::new(q.clone())));
-        FunArg { closed: super::fun::closed(q), lambda }
+    pub(crate) fn of(q: &Pipe, lay: &Lay) -> FunArg {
+        let lambda = matches!(q, Pipe::Apply(_)).then(|| Arc::new(Lambda::new(q.clone(), lay)));
+        let var = match q {
+            Pipe::Var(Slot::Local(n, _)) => Some(lay.slot(n)),
+            _ => None,
+        };
+        FunArg { closed: super::fun::closed(q), lambda, var }
     }
 }
 
@@ -114,10 +120,10 @@ fn after(r: Result<Value, Error>) -> Result<Value, Error> {
     }
 }
 
-/// The code of the step `p`.
-pub(crate) fn node(p: &Pipe) -> Code {
+/// The code of the step `p`, its local variables in the slots of `lay`.
+pub(crate) fn node(p: &Pipe, lay: &Lay) -> Code {
     if flows_not(p) {
-        let f = unfilled(p);
+        let f = unfilled(p, lay);
         return code!(|env, v| f(env, &v));
     }
     match p {
@@ -130,16 +136,16 @@ pub(crate) fn node(p: &Pipe) -> Code {
             code!(|_env, _v| Ok(super::vars::value(i)))
         }
         Pipe::Var(Slot::Local(r, Holds::Value)) => {
-            let r = r.clone();
-            code!(|env, _v| Ok(env.reg(&r)))
+            let (s, r) = (lay.slot(r), r.clone());
+            code!(|env, _v| Ok(env.reg(s, &r)))
         }
         Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) if t.reads_given() => {
-            let (n, f) = (n.clone(), Feed::new(cell));
-            code!(|env, v| f.run(env, Last::Own(v), &|_, x| env.apply_var(&n, x)))
+            let (s, n, f) = (lay.slot(n), n.clone(), Feed::new(cell));
+            code!(|env, v| f.run(env, Last::Own(v), &|_, x| env.apply_var(s, &n, x)))
         }
         Pipe::Var(Slot::Local(n, Holds::Fn(..))) => {
-            let n = n.clone();
-            code!(|env, _v| env.local(&n))
+            let (s, n) = (lay.slot(n), n.clone());
+            code!(|env, _v| env.local(s, &n))
         }
         Pipe::Var(Slot::Param(i, _, cell)) => {
             let (i, f) = (*i, Feed::new(cell));
@@ -156,11 +162,11 @@ pub(crate) fn node(p: &Pipe) -> Code {
             })
         }
         Pipe::App(Fun::Builtin(b), args) if let Some(f) = super::eval::fast(b, args) => {
-            let w = fast_word(f, args);
+            let w = fast_word(f, args, lay);
             code!(|env, v| Ok(Value::Word(w(env, &v)?)))
         }
         Pipe::App(Fun::Builtin(b), args) => {
-            let c = Built::new(b, args);
+            let c = Built::new(b, args, lay);
             match b.sig.gives_nothing() {
                 true => code!(|env, v| {
                     c.fed(env, Last::Ref(&v), None)?;
@@ -170,11 +176,11 @@ pub(crate) fn node(p: &Pipe) -> Code {
             }
         }
         Pipe::App(Fun::Def(c), args) if c.def.inline => {
-            let (call, args) = (args.inline_call(c).clone(), args.clone());
+            let (call, args) = (args.laid(lay).inline_call(c).clone(), args.clone());
             code!(|env, v| call.step(env, &args, v, None))
         }
         Pipe::App(Fun::Def(c), args) => {
-            let call = DefCall::new(&c.def, args);
+            let call = DefCall::new(&c.def, args, lay);
             match c.def.sig.gives_nothing() {
                 true => code!(|env, v| {
                     call.run(env, Last::Ref(&v), None)?;
@@ -184,41 +190,41 @@ pub(crate) fn node(p: &Pipe) -> Code {
             }
         }
         Pipe::Seq(ps) => {
-            let codes: Vec<Code> = ps.iter().map(node).collect();
+            let codes: Vec<Code> = ps.iter().map(|q| node(q, lay)).collect();
             match ps.iter().any(may_bind) {
                 true => code!(|env, v| scoped(|| codes.iter().try_fold(v, |v, c| c(env, v)))),
                 false => code!(|env, v| codes.iter().try_fold(v, |v, c| c(env, v))),
             }
         }
         Pipe::Choice(c) => match c.pick().map(|k| c.reading(k)) {
-            Some(Ok(q)) => node(q),
+            Some(Ok(q)) => node(q, lay),
             _ => code!(|_env, _v| Err(Error::new("internal error: a reading the check did not pick"))),
         },
         Pipe::Apply(a) => {
-            let a = ApplyCode::new(a);
+            let a = ApplyCode::new(a, lay);
             code!(|env, v| a.step(env, v))
         }
         Pipe::Tuple(..) => {
-            let t = tuple(p);
+            let t = tuple(p, lay);
             code!(|env, v| t(env, &v))
         }
         Pipe::Unpack(slots, e) => {
-            let names: Vec<Option<String>> = slots.iter().map(|x| if let Slot::Local(n, _) = x { Some(n.clone()) } else { None }).collect();
-            let (t, e) = (tuple(e), e.clone());
+            let at: Vec<Option<usize>> = slots.iter().map(|x| if let Slot::Local(n, _) = x { Some(lay.slot(n)) } else { None }).collect();
+            let (t, e) = (tuple(e, lay), e.clone());
             code!(|env, v| {
                 let vs = super::eval::as_tuple(&e, t(env, &v)?)?;
                 let lex = env.lex.borrow();
                 let mut regs = lex.regs.borrow_mut();
-                for (n, val) in names.iter().zip(vs.iter()) {
-                    if let Some(n) = n {
-                        regs.insert(n.clone(), val.clone());
+                for (s, val) in at.iter().zip(vs.iter()) {
+                    if let Some(s) = s {
+                        regs.set(*s, val.clone());
                     }
                 }
                 Ok(v)
             })
         }
         Pipe::Bind(Slot::Global(i), e, cell) => {
-            let (i, c, cell) = (*i, node(e), cell.clone());
+            let (i, c, cell) = (*i, node(e, lay), cell.clone());
             code!(|env, v| {
                 let val = scoped(|| c(env, v.clone()))?;
                 super::vars::bind(i, env.conv(cell.joint().and_then(|j| j.convert.as_deref()), val)?);
@@ -226,22 +232,22 @@ pub(crate) fn node(p: &Pipe) -> Code {
             })
         }
         Pipe::Bind(Slot::Local(r, held), e, cell) => {
-            let r = r.clone();
+            let s = lay.slot(r);
             match held {
                 Holds::Fn(t, _) if t.reads_given() && !super::ast::is_given(e) => {
-                    let (l, cell) = (captured(e), cell.clone());
+                    let (l, cell) = (captured(e, lay), cell.clone());
                     code!(|env, v| {
                         let c = Closure::over(&l, &env.lex.borrow());
                         let val = Value::Fn(Closure { out: cell.joint().and_then(|j| j.convert.clone()), ..c });
-                        env.lex.borrow().regs.borrow_mut().insert(r.clone(), val);
+                        env.bind(s, val);
                         after(Ok(v))
                     })
                 }
                 _ => {
-                    let c = node(e);
+                    let c = node(e, lay);
                     code!(|env, v| {
                         let val = scoped(|| c(env, v.clone()))?;
-                        env.lex.borrow().regs.borrow_mut().insert(r.clone(), val);
+                        env.bind(s, val);
                         after(Ok(v))
                     })
                 }
@@ -250,16 +256,16 @@ pub(crate) fn node(p: &Pipe) -> Code {
         Pipe::Bind(Slot::Param(..) | Slot::Given(_), ..) => unreachable!("a parameter is not assigned"),
         Pipe::Name(_) => code!(|_env, v| Ok(v)),
         Pipe::FnValue(_) => {
-            let c = closure(p);
+            let c = closure(p, lay);
             code!(|env, v| c(env, &v))
         }
     }
 }
 
 /// The code of the expression `e`: what it gives reading a value in place.
-pub(crate) fn expr(e: &Pipe) -> Expr {
+pub(crate) fn expr(e: &Pipe, lay: &Lay) -> Expr {
     if flows_not(e) {
-        return unfilled(e);
+        return unfilled(e, lay);
     }
     match e {
         Pipe::Lit(l) => {
@@ -271,31 +277,31 @@ pub(crate) fn expr(e: &Pipe) -> Expr {
             expr_code!(|_env, _set| Ok(super::vars::value(i)))
         }
         Pipe::Var(Slot::Local(r, Holds::Value)) => {
-            let r = r.clone();
-            expr_code!(|env, _set| Ok(env.reg(&r)))
+            let (s, r) = (lay.slot(r), r.clone());
+            expr_code!(|env, _set| Ok(env.reg(s, &r)))
         }
         Pipe::App(Fun::Builtin(b), args) if let Some(f) = super::eval::fast(b, args) => {
-            let w = fast_word(f, args);
+            let w = fast_word(f, args, lay);
             expr_code!(|env, set| Ok(Value::Word(w(env, set)?)))
         }
         Pipe::App(Fun::Builtin(b), args) if !b.sig.gives_nothing() => {
-            let c = Built::new(b, args);
+            let c = Built::new(b, args, lay);
             expr_code!(|env, set| c.fed(env, Last::Ref(set), None))
         }
         Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.sig.gives_nothing() => {
-            let (call, args) = (args.inline_call(c).clone(), args.clone());
+            let (call, args) = (args.laid(lay).inline_call(c).clone(), args.clone());
             expr_code!(|env, set| call.call(env, &args, Last::Ref(set), None))
         }
         Pipe::App(Fun::Def(c), args) if !c.def.inline && !c.def.sig.gives_nothing() => {
-            let call = DefCall::new(&c.def, args);
+            let call = DefCall::new(&c.def, args, lay);
             expr_code!(|env, set| call.run(env, Last::Ref(set), None))
         }
         Pipe::Apply(a) => {
-            let a = ApplyCode::new(a);
+            let a = ApplyCode::new(a, lay);
             expr_code!(|env, set| a.step(env, set.clone()))
         }
         Pipe::Seq(ps) => {
-            let codes: Vec<Code> = ps.iter().map(node).collect();
+            let codes: Vec<Code> = ps.iter().map(|q| node(q, lay)).collect();
             let scope = ps.iter().any(may_bind);
             expr_code!(|env, set| {
                 let run = || codes.iter().try_fold(set.clone(), |v, c| c(env, v));
@@ -303,8 +309,8 @@ pub(crate) fn expr(e: &Pipe) -> Expr {
             })
         }
         Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) if t.reads_given() => {
-            let (n, f) = (n.clone(), Feed::new(cell));
-            expr_code!(|env, set| f.run(env, Last::Ref(set), &|_, x| env.apply_var(&n, x)))
+            let (s, n, f) = (lay.slot(n), n.clone(), Feed::new(cell));
+            expr_code!(|env, set| f.run(env, Last::Ref(set), &|_, x| env.apply_var(s, &n, x)))
         }
         Pipe::Var(Slot::Given(k)) => {
             let k = *k;
@@ -314,7 +320,7 @@ pub(crate) fn expr(e: &Pipe) -> Expr {
             })
         }
         e => {
-            let c = node(e);
+            let c = node(e, lay);
             expr_code!(|env, set| scoped(|| c(env, set.clone())))
         }
     }
@@ -322,9 +328,9 @@ pub(crate) fn expr(e: &Pipe) -> Expr {
 
 /// The code of the tuple or function value `p` gives: a tuple, a variable that holds one, a
 /// call of a function that gives one, or steps that end in one.
-pub(crate) fn tuple(p: &Pipe) -> Expr {
+pub(crate) fn tuple(p: &Pipe, lay: &Lay) -> Expr {
     if flows_not(p) {
-        return unfilled(p);
+        return unfilled(p, lay);
     }
     match p {
         Pipe::Tuple(ps, cell) => {
@@ -333,8 +339,8 @@ pub(crate) fn tuple(p: &Pipe) -> Expr {
                 Value(Expr),
             }
             let at: Vec<Position> = ps.iter().map(|(q, t)| match t {
-                Ty::Fn(..) => Position::Function(captured(q)),
-                _ => Position::Value(tuple(q)),
+                Ty::Fn(..) => Position::Function(captured(q, lay)),
+                _ => Position::Value(tuple(q, lay)),
             }).collect();
             let cell = cell.clone();
             expr_code!(|env, set| {
@@ -353,44 +359,44 @@ pub(crate) fn tuple(p: &Pipe) -> Expr {
             })
         }
         Pipe::Var(Slot::Local(n, _)) => {
-            let n = n.clone();
-            expr_code!(|env, _set| env.local(&n))
+            let (s, n) = (lay.slot(n), n.clone());
+            expr_code!(|env, _set| env.local(s, &n))
         }
         Pipe::Var(Slot::Given(k)) => {
             let k = *k;
             expr_code!(|env, _set| Ok(env.given(k)))
         }
         Pipe::Apply(a) => {
-            let a = ApplyCode::new(a);
+            let a = ApplyCode::new(a, lay);
             expr_code!(|env, set| a.step(env, set.clone()))
         }
         Pipe::App(Fun::Def(c), args) if c.def.inline => {
-            let (call, args) = (args.inline_call(c).clone(), args.clone());
+            let (call, args) = (args.laid(lay).inline_call(c).clone(), args.clone());
             expr_code!(|env, set| call.call(env, &args, Last::Ref(set), None))
         }
         Pipe::App(Fun::Def(c), args) if written_at(&c.def, args).is_some() => {
-            let call = DefCall::new(&c.def, args);
+            let call = DefCall::new(&c.def, args, lay);
             expr_code!(|env, set| call.run(env, Last::Ref(set), None))
         }
         Pipe::App(Fun::Def(c), args) => {
-            let call = TupleDef { target: Target::new(&c.def), args: args.clone() };
+            let call = TupleDef::new(&c.def, args, lay);
             expr_code!(|env, set| call.run(env, set, None))
         }
         Pipe::Seq(_) => {
-            let c = node(p);
+            let c = node(p, lay);
             expr_code!(|env, set| c(env, set.clone()))
         }
-        p => expr(p),
+        p => expr(p, lay),
     }
 }
 
 /// The code of the function value the term `p` stands for: a function variable's, an argument given's or a parameter's, a call with parameters left, the
 /// one a step gives, or `p` on the value it is given.
-fn closure(p: &Pipe) -> Expr {
+fn closure(p: &Pipe, lay: &Lay) -> Expr {
     match p {
         Pipe::Var(Slot::Local(n, Holds::Fn(..))) => {
-            let n = n.clone();
-            expr_code!(|env, _set| Ok(Value::Fn(env.local_closure(&n))))
+            let (s, n) = (lay.slot(n), n.clone());
+            expr_code!(|env, _set| Ok(Value::Fn(env.local_closure(s, &n))))
         }
         Pipe::Var(Slot::Given(k)) => {
             let k = *k;
@@ -404,29 +410,29 @@ fn closure(p: &Pipe) -> Expr {
             expr_code!(|env, _set| Ok(Value::Fn(env.param_closure(i)?)))
         }
         Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_previous => {
-            let l = Arc::new(Lambda::new(p.clone()));
+            let l = Arc::new(Lambda::new(p.clone(), lay));
             expr_code!(|env, _set| Ok(Value::Fn(Closure::over(&l, &env.lex.borrow()))))
         }
         p if super::elab::gives_fn(p).is_some() => {
-            let (t, p) = (tuple(p), p.clone());
+            let (t, p) = (tuple(p, lay), p.clone());
             expr_code!(|env, _set| match t(env, &Value::Nothing)? {
                 Value::Fn(c) => Ok(Value::Fn(c)),
                 v => Err(super::eval::no_function(&p, &v)),
             })
         }
         p => {
-            let l = captured(p);
+            let l = captured(p, lay);
             expr_code!(|env, _set| Ok(Value::Fn(Closure::over(&l, &env.lex.borrow()))))
         }
     }
 }
 
 /// The code of the function value of the step `p` no junction fills (`flows_not`).
-fn unfilled(p: &Pipe) -> Expr {
+fn unfilled(p: &Pipe, lay: &Lay) -> Expr {
     let l = match p {
-        Pipe::App(..) => captured(&p.fed_whole()),
-        Pipe::Apply(_) => Arc::new(Lambda::new(p.clone())),
-        p => return closure(p),
+        Pipe::App(..) => captured(&p.fed_whole(), lay),
+        Pipe::Apply(_) => Arc::new(Lambda::new(p.clone(), lay)),
+        p => return closure(p, lay),
     };
     expr_code!(|env, _set| Ok(Value::Fn(Closure::over(&l, &env.lex.borrow()))))
 }
@@ -434,15 +440,15 @@ fn unfilled(p: &Pipe) -> Expr {
 /// The function value's term a closure over `p` runs: a step the value it is given fills
 /// takes that value whole, not one parameter after another (`(f (1, 2))` with `add` for
 /// `f:(num, num)->num` is `(1, 2) | add`).
-fn captured(p: &Pipe) -> Arc<Lambda> {
+fn captured(p: &Pipe, lay: &Lay) -> Arc<Lambda> {
     match p {
-        Pipe::Apply(a) if a.filled() => Arc::new(Lambda::new(Pipe::Seq(vec![p.clone()]))),
-        p => Arc::new(Lambda::new(p.clone())),
+        Pipe::Apply(a) if a.filled() => Arc::new(Lambda::new(Pipe::Seq(vec![p.clone()]), lay)),
+        p => Arc::new(Lambda::new(p.clone(), lay)),
     }
 }
 
 /// The code of the expression `e` of a type carried as a word, a condition too.
-pub(crate) fn word(e: &Pipe) -> Word {
+pub(crate) fn word(e: &Pipe, lay: &Lay) -> Word {
     let count = Counted::new(Kind::Code);
     match e {
         Pipe::Lit(Lit::Word(n)) => {
@@ -452,7 +458,7 @@ pub(crate) fn word(e: &Pipe) -> Word {
                 Ok(n)
             })
         }
-        Pipe::App(Fun::Builtin(b), args) if let Some(f) = super::eval::fast(b, args) => fast_word(f, args),
+        Pipe::App(Fun::Builtin(b), args) if let Some(f) = super::eval::fast(b, args) => fast_word(f, args, lay),
         Pipe::Var(Slot::Global(i)) => {
             let (i, e) = (*i, e.clone());
             Arc::new(move |_, _| {
@@ -464,7 +470,7 @@ pub(crate) fn word(e: &Pipe) -> Word {
             })
         }
         e => {
-            let (x, e) = (expr(e), e.clone());
+            let (x, e) = (expr(e, lay), e.clone());
             Arc::new(move |env, set| {
                 let _ = &count;
                 match x(env, set)? {
@@ -477,16 +483,16 @@ pub(crate) fn word(e: &Pipe) -> Word {
 }
 
 /// The code of the argument `q` as the value of a parameter evaluated as `kind` says.
-pub(crate) fn arg(q: &Pipe, kind: ArgKind) -> Expr {
+pub(crate) fn arg(q: &Pipe, kind: ArgKind, lay: &Lay) -> Expr {
     match (kind, q) {
-        (_, Pipe::Var(Slot::Global(_))) => expr(q),
+        (_, Pipe::Var(Slot::Global(_))) => expr(q, lay),
         (ArgKind::Plain, Pipe::Var(Slot::Given(k))) => {
             let k = *k;
             expr_code!(|env, _set| Ok(env.given(k)))
         }
-        (ArgKind::Plain, q) => expr(q),
-        (ArgKind::Tuple, q) => tuple(q),
-        (ArgKind::Function, q) => closure(q),
+        (ArgKind::Plain, q) => expr(q, lay),
+        (ArgKind::Tuple, q) => tuple(q, lay),
+        (ArgKind::Function, q) => closure(q, lay),
     }
 }
 
@@ -545,7 +551,8 @@ enum How {
 }
 
 impl Built {
-    fn new(b: &BuiltinRef, args: &Args) -> Built {
+    fn new(b: &BuiltinRef, args: &Args, lay: &Lay) -> Built {
+        args.laid(lay);
         let built = || args.cell.dicts().and_then(|d| d.built.clone());
         let how = match &b.imp {
             Impl::Native(f) | Impl::Unstructural(f) if b.constrained => How::Where(f.clone(), built()),
@@ -553,15 +560,15 @@ impl Built {
             Impl::Method(m) => How::Method(*m, b.sig.last.is_none(), built()),
             Impl::Case(c) => {
                 let n = c.branches.len();
-                How::Case(c.clone(), (c.nothing && args.len() > n).then(|| expr(&args[n])))
+                How::Case(c.clone(), (c.nothing && args.len() > n).then(|| expr(&args[n], lay)))
             }
             Impl::Operator(_) => How::Operator(b.name),
             Impl::Missing => How::Missing(b.name),
         };
         let written = super::flow::written_last_at(b, args).filter(|_| !b.sig.gives_nothing());
-        let last = written.map(|k| expr(&args[k]));
+        let last = written.map(|k| expr(&args[k], lay));
         let in_place = match written {
-            None => super::eval::in_place(b, args).map(|f| fast_word(f, args)),
+            None => super::eval::in_place(b, args).map(|f| fast_word(f, args, lay)),
             Some(_) => None,
         };
         let values = b.values_end(written.unwrap_or(args.len()));
@@ -702,8 +709,9 @@ struct DefCall {
 }
 
 impl DefCall {
-    fn new(d: &Arc<Def>, args: &Args) -> DefCall {
-        let last = written_at(d, args).map(|k| (k, expr(&args[k])));
+    fn new(d: &Arc<Def>, args: &Args, lay: &Lay) -> DefCall {
+        args.laid(lay);
+        let last = written_at(d, args).map(|k| (k, expr(&args[k], lay)));
         let plain = args.cell.joint().is_none_or(|j| j.plain);
         DefCall { target: Target::new(d), args: args.clone(), plain, last }
     }
@@ -738,6 +746,10 @@ struct TupleDef {
 }
 
 impl TupleDef {
+    fn new(d: &Arc<Def>, args: &Args, lay: &Lay) -> TupleDef {
+        TupleDef { target: Target::new(d), args: args.laid(lay).clone() }
+    }
+
     fn run(&self, env: &Run, set: &Value, handed: Option<&Value>) -> Result<Value, Error> {
         let d = self.target.def(env);
         env.deeper(|| d.name.clone(), || {
@@ -755,6 +767,8 @@ impl TupleDef {
 /// (`defs::Call::direct`).
 pub(crate) struct InlineCall {
     c: Arc<super::defs::Call>,
+    /// The layout of the frame its body runs in, the caller's.
+    lay: Lay,
     /// It gives nothing: a step of it passes on the value it is given.
     nothing: bool,
     plain: bool,
@@ -790,25 +804,25 @@ enum Whole {
 
 impl InlineCall {
     pub(crate) fn new(c: &Arc<super::defs::Call>, args: &Args) -> InlineCall {
-        let d = &c.def;
+        let (d, lay) = (&c.def, args.lay());
         let written = written_at(d, args).map(|k| Written {
             at: k,
-            code: expr(&args[k]),
+            code: expr(&args[k], lay),
             infix: super::eval::infix(d),
             own: match super::eval::values_done(&d.sig.params, &args[..k]) {
-                true => Ok(Args::with_cell(args[..k].to_vec(), args.cell.clone())),
+                true => Ok(Args::part(args[..k].to_vec(), args)),
                 false => Err(d.sig.params.clone()),
             },
         });
         let given = written.as_ref().map_or(args.len(), |w| w.at);
         let plain = args.cell.joint().is_none_or(|j| j.plain);
-        InlineCall { c: c.clone(), nothing: d.sig.gives_nothing(), plain, written, given, whole: OnceLock::new() }
+        InlineCall { c: c.clone(), lay: lay.clone(), nothing: d.sig.gives_nothing(), plain, written, given, whole: OnceLock::new() }
     }
 
     /// How it runs given its arguments, `direct` those it may put in place.
     #[inline]
     fn body(&self, direct: Option<&[Pipe]>) -> &Whole {
-        self.whole.get_or_init(|| whole(&self.c, self.given, direct))
+        self.whole.get_or_init(|| whole(&self.c, self.given, direct, &self.lay))
     }
 
     /// The step of the call with `args` on `v`.
@@ -867,12 +881,12 @@ impl InlineCall {
 }
 
 /// How the call `c` runs given `n` arguments, those in `direct` where it may put them in place.
-fn whole(c: &Arc<super::defs::Call>, n: usize, direct: Option<&[Pipe]>) -> Whole {
+fn whole(c: &Arc<super::defs::Call>, n: usize, direct: Option<&[Pipe]>, lay: &Lay) -> Whole {
     let d = &c.def;
     if n + 1 == d.params.len() && !d.step() {
         let all = vec![super::ast::given_value(); n + 1];
         return match c.with_args(&all) {
-            Ok(c) => Whole::LastGiven(Box::new(whole(&Arc::new(c), n + 1, None))),
+            Ok(c) => Whole::LastGiven(Box::new(whole(&Arc::new(c), n + 1, None, lay))),
             Err(e) => Whole::Failed(e),
         };
     }
@@ -885,14 +899,14 @@ fn whole(c: &Arc<super::defs::Call>, n: usize, direct: Option<&[Pipe]>) -> Whole
             b => (&[][..], b),
         };
         let given = match d.expr {
-            true => expr(last),
-            false => tuple(last),
+            true => expr(last, lay),
+            false => tuple(last, lay),
         };
-        return Whole::Value(frame, binds.iter().map(node).collect(), given);
+        return Whole::Value(frame, binds.iter().map(|q| node(q, lay)).collect(), given);
     }
     let steps = match &**body {
-        Pipe::Seq(ps) => ps.iter().map(node).collect(),
-        b => vec![node(b)],
+        Pipe::Seq(ps) => ps.iter().map(|q| node(q, lay)).collect(),
+        b => vec![node(b, lay)],
     };
     Whole::Steps(frame, steps)
 }
@@ -938,10 +952,10 @@ enum ApplyHead {
 }
 
 impl ApplyCode {
-    fn new(a: &Arc<Apply>) -> ApplyCode {
+    fn new(a: &Arc<Apply>, lay: &Lay) -> ApplyCode {
         let head = match &a.head {
-            Head::Call { .. } => ApplyHead::Call(Arc::new(Lambda::new(Pipe::Apply(a.clone())))),
-            Head::Value(f, args) => ApplyHead::Value(closure(f), args.iter().map(|(q, t)| arg(q, ArgKind::of(t))).collect()),
+            Head::Call { .. } => ApplyHead::Call(Arc::new(Lambda::new(Pipe::Apply(a.clone()), lay))),
+            Head::Value(f, args) => ApplyHead::Value(closure(f, lay), args.iter().map(|(q, t)| arg(q, ArgKind::of(t), lay)).collect()),
         };
         ApplyCode { a: a.clone(), feed: Feed::new(&a.feed), head }
     }
@@ -993,6 +1007,8 @@ impl ApplyCode {
 /// in, and its code, compiled where it first runs.
 pub(crate) struct Lambda {
     pub(crate) pipe: Pipe,
+    /// The layout of the frame of the run it is written in, which its closures' frames keep.
+    pub(crate) lay: Lay,
     /// What it reads of the run it is written in, found once (`Captures`).
     captures: OnceLock<Captures>,
     /// For a call with parameters left (`Head::Call`), how many.
@@ -1003,23 +1019,23 @@ pub(crate) struct Lambda {
 }
 
 impl Lambda {
-    pub(crate) fn new(pipe: Pipe) -> Lambda {
+    pub(crate) fn new(pipe: Pipe, lay: &Lay) -> Lambda {
         let holes = match &pipe {
             Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) => Some(a.holes.len()),
             _ => None,
         };
-        Lambda { pipe, captures: OnceLock::new(), holes, step: CodeSlot::default(), expr: OnceLock::new(), result: OnceLock::new() }
+        Lambda { pipe, lay: lay.clone(), captures: OnceLock::new(), holes, step: CodeSlot::default(), expr: OnceLock::new(), result: OnceLock::new() }
     }
 
     #[inline]
     fn captures(&self) -> &Captures {
-        self.captures.get_or_init(|| Captures::of(&self.pipe))
+        self.captures.get_or_init(|| Captures::of(&self.pipe, &self.lay))
     }
 
-    /// The local variables of the run it is written in that it reads.
+    /// The slots of the local variables of the run it is written in that it reads, in order.
     #[inline]
-    pub(crate) fn names(&self) -> &[String] {
-        &self.captures().names
+    pub(crate) fn captured(&self) -> &[usize] {
+        &self.captures().slots
     }
 
     /// It reads parameters of the call that run is.
@@ -1036,17 +1052,17 @@ impl Lambda {
     /// It reads no local variable or parameter of the run it is written in (`fun::closed`).
     #[inline]
     pub(crate) fn closed(&self) -> bool {
-        self.names().is_empty() && !self.reads_params()
+        self.captured().is_empty() && !self.reads_params()
     }
 
     #[inline]
     pub(crate) fn step(&self) -> &Code {
-        self.step.get(|| node(&self.pipe))
+        self.step.get(|| node(&self.pipe, &self.lay))
     }
 
     #[inline]
     fn expr(&self) -> &Expr {
-        self.expr.get_or_init(|| expr(&self.pipe))
+        self.expr.get_or_init(|| expr(&self.pipe, &self.lay))
     }
 
     /// For a call with parameters left, the code of the call once each is given.
@@ -1055,7 +1071,7 @@ impl Lambda {
         self.result.get_or_init(|| {
             let Pipe::Apply(a) = &self.pipe else { unreachable!("a call with parameters left") };
             let Head::Call { call, .. } = &a.head else { unreachable!("a call with parameters left") };
-            handed(call, &a.result)
+            handed(call, &a.result, &self.lay)
         })
     }
 }
@@ -1063,28 +1079,29 @@ impl Lambda {
 /// What a function value's term reads of the run it is written in, which a closure of it copies:
 /// the local variables it reads and does not bind itself, and whether it reads parameters.
 struct Captures {
-    names: Box<[String]>,
+    slots: Box<[usize]>,
     params: bool,
 }
 
 impl Captures {
-    fn of(p: &Pipe) -> Captures {
+    fn of(p: &Pipe, lay: &Lay) -> Captures {
         let (mut names, mut params) = (Vec::new(), Vec::new());
         super::eval::reads(p, &mut names, &mut params);
-        names.sort_unstable();
-        names.dedup();
-        Captures { names: names.into(), params: !params.is_empty() }
+        let mut slots: Vec<usize> = names.iter().map(|n| lay.slot(n)).collect();
+        slots.sort_unstable();
+        slots.dedup();
+        Captures { slots: slots.into(), params: !params.is_empty() }
     }
 }
 
 /// The code of the call `call` of a function value of result type `result` once each of its
 /// parameters is given.
-fn handed(call: &Pipe, result: &Ty) -> Handed {
+fn handed(call: &Pipe, result: &Ty, lay: &Lay) -> Handed {
     let values = matches!(result, Ty::Tuple(_) | Ty::Fn(..));
     let reads = !flows_not(call) && matches!(call, Pipe::App(_, args) if args.cell.reads_handed());
     match call {
         Pipe::App(Fun::Builtin(b), args) if reads && super::eval::fast(b, args).is_none() => {
-            let c = Built::new(b, args);
+            let c = Built::new(b, args, lay);
             match (values, b.sig.gives_nothing()) {
                 (false, true) => handed_code!(|env, h, set| {
                     c.fed(env, Last::Ref(&set), h)?;
@@ -1099,14 +1116,14 @@ fn handed(call: &Pipe, result: &Ty) -> Handed {
             }
         }
         Pipe::App(Fun::Def(c), args) if reads && c.def.inline => {
-            let (call, args) = (args.inline_call(c).clone(), args.clone());
+            let (call, args) = (args.laid(lay).inline_call(c).clone(), args.clone());
             match values {
                 false => handed_code!(|env, h, set| after(call.step(env, &args, set, h))),
                 true => handed_code!(|env, h, set| after(call.call(env, &args, Last::Ref(&set), h))),
             }
         }
         Pipe::App(Fun::Def(c), args) if reads && (!values || written_at(&c.def, args).is_some()) => {
-            let (call, nothing) = (DefCall::new(&c.def, args), c.def.sig.gives_nothing());
+            let (call, nothing) = (DefCall::new(&c.def, args, lay), c.def.sig.gives_nothing());
             match (values, nothing) {
                 (false, true) => handed_code!(|env, h, set| {
                     call.run(env, Last::Ref(&set), h)?;
@@ -1117,15 +1134,15 @@ fn handed(call: &Pipe, result: &Ty) -> Handed {
             }
         }
         Pipe::App(Fun::Def(c), args) if reads => {
-            let call = TupleDef { target: Target::new(&c.def), args: args.clone() };
+            let call = TupleDef::new(&c.def, args, lay);
             handed_code!(|env, h, set| after(call.run(env, &set, h)))
         }
         call if values => {
-            let t = tuple(call);
+            let t = tuple(call, lay);
             handed_code!(|env, _h, set| after(t(env, &set)))
         }
         call => {
-            let c = node(call);
+            let c = node(call, lay);
             handed_code!(|env, _h, set| after(c(env, set)))
         }
     }
@@ -1233,9 +1250,11 @@ pub(crate) fn junction(env: &Run, r: &RoleCall, x: Last, step: &dyn Fn(Last) -> 
 pub(crate) fn role(r: &RoleCall) -> RoleCode {
     let count = Counted::new(Kind::Code);
     let junction = r.def.role.as_ref().is_some_and(|s| s.role == Role::Junction);
+    let lay = Layout::new();
+    r.args.laid(&lay);
     match &r.direct {
         Some(b) => {
-            let c = Built::new(b, &r.args);
+            let c = Built::new(b, &r.args, &lay);
             Arc::new(move |env, _r, v| {
                 let _ = &count;
                 c.fed(env, Last::Own(v), None)
@@ -1273,11 +1292,11 @@ fn native<'b>(b: &'b BuiltinRef, args: &Args) -> Option<&'b NativeFn> {
 }
 
 /// The word code of the call `args` that runs in place as `f` says.
-fn fast_word(f: Fast, args: &Args) -> Word {
+fn fast_word(f: Fast, args: &Args, lay: &Lay) -> Word {
     match f {
-        Fast::Op(o) => operator(o, args.iter().map(word).collect()),
+        Fast::Op(o) => operator(o, args.iter().map(|a| word(a, lay)).collect()),
         _ => {
-            let (x, y) = (expr(&args[0]), expr(&args[1]));
+            let (x, y) = (expr(&args[0], lay), expr(&args[1], lay));
             Arc::new(move |env, set| Ok(x(env, set)?.same(&y(env, set)?) as u64))
         }
     }
@@ -1364,5 +1383,74 @@ impl<T> PartialEq for Made<T> {
 impl<T> std::fmt::Debug for Made<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("Made")
+    }
+}
+
+/// The local variables of the code that runs in one frame, by the slot each takes there: a
+/// `def`'s body, a sequence of top-level statements, a junction's or a method's run. The bodies
+/// of `@inline` calls and the function values written in that code number theirs here too, so a
+/// closure's copy of the slots it reads keeps them where its code reads them.
+pub(crate) struct Layout {
+    slots: std::sync::Mutex<super::hash::FastMap<String, usize>>,
+    width: std::sync::atomic::AtomicUsize,
+}
+
+pub(crate) type Lay = Arc<Layout>;
+
+impl Layout {
+    pub(crate) fn new() -> Lay {
+        Arc::new(Layout { slots: Default::default(), width: Default::default() })
+    }
+
+    /// The slot of the local variable `n`, a new one where it has none yet.
+    pub(crate) fn slot(&self, n: &str) -> usize {
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = slots.get(n) {
+            return *s;
+        }
+        let s = slots.len();
+        slots.insert(n.to_string(), s);
+        self.width.store(s + 1, std::sync::atomic::Ordering::Relaxed);
+        s
+    }
+
+    /// The slot of the local variable `n`, where it has one.
+    pub(crate) fn find(&self, n: &str) -> Option<usize> {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).get(n).copied()
+    }
+
+    /// How many slots it has given.
+    #[inline]
+    pub(crate) fn width(&self) -> usize {
+        self.width.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl PartialEq for Layout {
+    fn eq(&self, _: &Layout) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Layout {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Layout")
+    }
+}
+
+/// The layout of the frame of a call of a `def` that is not `@inline`, and the slots its
+/// parameters and its last parameter take there.
+pub(crate) struct DefFrame {
+    pub(crate) lay: Lay,
+    pub(crate) params: Box<[usize]>,
+    pub(crate) last: Option<usize>,
+}
+
+impl DefFrame {
+    pub(crate) fn of(d: &Def) -> DefFrame {
+        let lay = Layout::new();
+        let params = d.params.iter().map(|p| lay.slot(&p.name)).collect();
+        let last = d.last.as_ref().map(|g| lay.slot(g));
+        DefFrame { lay, params, last }
     }
 }

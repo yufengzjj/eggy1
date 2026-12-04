@@ -4,7 +4,7 @@
 //! a call of an `Impl::Operator` evaluates in place on words; what a condition is; the types
 //! `num` and `text` by name, for the host.
 
-use super::ast::{Args, Holds, Lit, Pipe, Slot};
+use super::ast::{Args, Lit, Pipe};
 use super::builtins::{Impl, shown, word_of};
 use super::call::Call;
 use super::error::Error;
@@ -332,7 +332,6 @@ fn print(c: &Call, set: Value) -> Result<Value, Error> {
     let show = |(i, (a, d)): (usize, (&Pipe, &super::traits::Dict))| -> Result<String, Error> {
         match a {
             Pipe::Lit(Lit::Str(t)) => Ok(t.to_string()),
-            Pipe::Var(Slot::Local(g, Holds::Value)) => d.show(env, &env.reg(g)),
             a if super::ast::gives_tuple(a) => d.show(env, &args.tuple_code(i)(env, &set)?),
             _ => d.show(env, &args.code(i)(env, set.clone())?),
         }

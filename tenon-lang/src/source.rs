@@ -49,6 +49,7 @@ impl Program {
     /// A program with no items yet but those of the prelude, whose own module is `module`.
     pub fn named(module: &str) -> Program {
         let mut passes = PRELUDE.0.clone();
+        passes.frames.own();
         passes.globals.space.own = module.to_string();
         passes.globals.space.loaded.push((module.to_string(), String::new(), "the program".into()));
         Program { passes, defs: prelude(), state: Lets::default() }
@@ -475,6 +476,7 @@ impl Compiled {
                 all.push(l);
                 let l = all.last().expect("the library just kept");
                 (*self, *defs) = (l.1.clone(), l.2.clone());
+                self.frames.own();
                 lets.imported.extend(l.3.iter().cloned());
                 lets.used.extend(l.4.iter().cloned());
                 super::names::forget_all();
@@ -490,6 +492,7 @@ impl Compiled {
         });
         lets.importing.push(Importing { key: key.clone(), dir, library, registered });
         self.seqs.push(module.clone());
+        self.frames.module();
         let outer_top = std::mem::replace(&mut lets.top, TopNames::start(self.seqs.len()));
         let (steps, defs_from, seq) = (self.program.len(), self.defs.len(), self.seqs.len());
         let r = self.apply_source(&text, defs, lets, true).and_then(|_| self.check_module(seq, defs)).map_err(|e| format!("{path}: {e}"));
@@ -620,6 +623,7 @@ static PRELUDE: std::sync::LazyLock<(Compiled, Defs)> = std::sync::LazyLock::new
             super::names::with_mut(|s| s.own = m.to_string());
             lets.importing.push(Importing { key: m.to_string(), dir: None, library: true, registered: true });
             passes.seqs.push(m.to_string());
+            passes.frames.module();
             lets.top = TopNames::start(passes.seqs.len());
             let seq = passes.seqs.len();
             let r = passes.apply_source(text, &mut defs, &mut lets, true).and_then(|_| passes.check_module(seq, &defs));
@@ -631,7 +635,7 @@ static PRELUDE: std::sync::LazyLock<(Compiled, Defs)> = std::sync::LazyLock::new
     let mut p = Compiled::default();
     (p.defaults, p.shown_from) = (passes.program.len(), passes.program.len());
     (p.default_globals, p.default_defs) = (globals.vars.len(), passes.defs.len());
-    (p.program, p.globals, p.defs, p.def_at, p.seqs) = (passes.program, globals, passes.defs, passes.def_at, passes.seqs);
+    (p.program, p.globals, p.defs, p.def_at, p.seqs, p.frames) = (passes.program, globals, passes.defs, passes.def_at, passes.seqs, passes.frames);
     (p, defs)
 });
 

@@ -37,6 +37,37 @@ pub struct Compiled {
     pub(crate) value_ty: super::ast::TyCell,
     /// How its function arguments are told apart (`Fun::id`).
     pub(crate) ids: super::fun::Ids,
+    /// The layouts of the frames of its sequences of top-level steps (`Top::seq`).
+    pub(crate) frames: Frames,
+}
+
+/// The layout of the frame of each sequence of top-level steps, by `Top::seq`; the copies of a
+/// program share them, so a step copied from one compiles as it did there.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Frames(Vec<super::compile::Lay>);
+
+impl Default for Frames {
+    fn default() -> Frames {
+        Frames(vec![super::compile::Layout::new()])
+    }
+}
+
+impl Frames {
+    #[inline]
+    pub(crate) fn at(&self, seq: usize) -> &super::compile::Lay {
+        &self.0[seq]
+    }
+
+    /// A layout for the next module's statements.
+    pub(crate) fn module(&mut self) {
+        self.0.push(super::compile::Layout::new());
+    }
+
+    /// A layout of its own for the program's own statements, for a program that starts from a
+    /// copy of another.
+    pub(crate) fn own(&mut self) {
+        self.0[0] = super::compile::Layout::new();
+    }
 }
 
 /// An import of the program's own text: the path as written, `@qualified`, the positions in

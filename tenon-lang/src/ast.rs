@@ -788,12 +788,36 @@ struct Site {
     codes: std::sync::OnceLock<Box<[super::compile::ArgCode]>>,
     /// For the arguments of a call of an `@inline` function, the call's code.
     inline: std::sync::OnceLock<std::sync::Arc<super::compile::InlineCall>>,
+    /// The layout of the frame the call runs in, which its arguments' code reads its local
+    /// variables by; set where the call is compiled.
+    lay: std::sync::OnceLock<super::compile::Lay>,
 }
 
 impl Args {
     /// `list` with the cell `cell`, as a copy of an application keeps it.
     pub fn with_cell(list: Vec<Pipe>, cell: Cell) -> Args {
-        Args { list: std::sync::Arc::new(Site { pipes: list, codes: Default::default(), inline: Default::default() }), cell }
+        Args { list: std::sync::Arc::new(Site { pipes: list, codes: Default::default(), inline: Default::default(), lay: Default::default() }), cell }
+    }
+
+    /// `list` as arguments of the call `of`, in its cell and its frame.
+    pub(crate) fn part(list: Vec<Pipe>, of: &Args) -> Args {
+        let a = Args::with_cell(list, of.cell.clone());
+        a.laid(of.lay());
+        a
+    }
+
+    /// Takes `lay` as the layout of the frame the call runs in.
+    #[inline]
+    pub(crate) fn laid(&self, lay: &super::compile::Lay) -> &Args {
+        let set = self.list.lay.get_or_init(|| lay.clone());
+        debug_assert!(std::sync::Arc::ptr_eq(set, lay), "a call compiled in two frames: {self:?}");
+        self
+    }
+
+    /// The layout of the frame the call runs in.
+    #[inline]
+    pub(crate) fn lay(&self) -> &super::compile::Lay {
+        self.list.lay.get().expect("the frame of a call compiled")
     }
 
     #[inline]
@@ -804,7 +828,7 @@ impl Args {
     /// The code of argument `i` as a step.
     #[inline]
     pub(crate) fn code(&self, i: usize) -> &super::compile::Code {
-        self.arg_code(i).step.get(|| super::compile::node(&self.list.pipes[i]))
+        self.arg_code(i).step.get(|| super::compile::node(&self.list.pipes[i], self.lay()))
     }
 
     /// The code of argument `i` as the value of a parameter of type `t`.
@@ -828,19 +852,19 @@ impl Args {
     /// An argument is evaluated one way for its parameter, which the first code made fixes.
     #[inline]
     fn value_as(&self, i: usize, kind: super::compile::ArgKind) -> &super::compile::Expr {
-        self.arg_code(i).value.get_or_init(|| super::compile::arg(&self.list.pipes[i], kind))
+        self.arg_code(i).value.get_or_init(|| super::compile::arg(&self.list.pipes[i], kind, self.lay()))
     }
 
     /// The code of argument `i` as an expression on the value it reads.
     #[inline]
     pub(crate) fn expr_code(&self, i: usize) -> &super::compile::Expr {
-        self.arg_code(i).expr.get_or_init(|| super::compile::expr(&self.list.pipes[i]))
+        self.arg_code(i).expr.get_or_init(|| super::compile::expr(&self.list.pipes[i], self.lay()))
     }
 
     /// What a function argument made of argument `i` needs.
     #[inline]
     pub(crate) fn fun_arg(&self, i: usize) -> &super::compile::FunArg {
-        self.arg_code(i).fun.get_or_init(|| super::compile::FunArg::of(&self.list.pipes[i]))
+        self.arg_code(i).fun.get_or_init(|| super::compile::FunArg::of(&self.list.pipes[i], self.lay()))
     }
 
     /// The code of the call of the `@inline` function `c` these are the arguments of.
@@ -852,7 +876,7 @@ impl Args {
     /// The code of argument `i` as a condition.
     #[inline]
     pub(crate) fn cond_code(&self, i: usize) -> &super::compile::Word {
-        self.arg_code(i).cond.get_or_init(|| super::compile::word(&self.list.pipes[i]))
+        self.arg_code(i).cond.get_or_init(|| super::compile::word(&self.list.pipes[i], self.lay()))
     }
 }
 

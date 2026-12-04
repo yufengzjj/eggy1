@@ -263,7 +263,7 @@ impl Dict {
                         false => vals.get(i).cloned().unwrap_or_else(|| last.get().clone()),
                     }));
                 }
-                let code = code.get(|| super::compile::node(call));
+                let code = code.get(|| super::compile::node(call, &super::compile::Layout::new()));
                 env.in_method(given, self.0.subs.clone(), || code(env, last.value()))
             }
             Method::Extern { sig, imp: run } => {
