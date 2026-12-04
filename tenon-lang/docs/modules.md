@@ -47,7 +47,7 @@
 - **一个源就是一个模块**：`import` 的文件的模块名是文件名去掉 `.tn`（`(import "lib/foo.tn")` 是模块 `foo`），必须是一个名字（`my-lib.tn` 报 `the module name of "my-lib.tn" is my-lib, not a name: rename the file`）；登记的源的模块名是登记名。两个不同的文件给出同一个模块名时报 `module foo is read from a/foo.tn and from b/foo.tn`。文件里不写模块声明。
 - **运行的程序**也是一个模块：从文件读的程序是文件名去掉 `.tn` 的模块（`prog.tn` 是 `prog`，不是名字时同样报错）；调用方直接给的源文本是模块 `program`。
 - **打开**：每个程序打开 `opt`、`list`、`pipe`、`num`、`io`、`time` 和宿主声明每个程序都打开的模块。所以 `none`、`some` 在每个程序里看得见：程序自己定义的 `none`（`(def (none) 3)`）是第二个，不带模块写 `none` 报 `none is ambiguous: program.none and opt.none are both visible; write one of them`。`(import "X")` 读入并打开 `X`，`(import @qualified "X")` 只读入不打开。打开只对写 `import` 的那个源有效：导入的文件打开的模块，导入它的程序看不到（要用就自己导入，同一个文件只读一次）。
-- **接点和转换不看打开**：一个模块里的 `@junction`、`@convert` 定义从它读入起就在整个程序里起作用，打开没打开（`@qualified`）都一样（《[求值](evaluation.md#junctions)》 第 3 节）。
+- **接点和转换看读入，不看打开**：模块 `M` 里的接点处只用 `M` 自己的、每个程序都打开的模块的和 `M` 读入的模块（`import` 的，`@qualified` 的也算，连同它们再读入的）的 `@junction`、`@convert` 定义，不用读入 `M` 的模块的。所以一个模块的接点在读入它时就选定，读入它的程序再写什么接点都不变；程序的接点定义只在程序自己的语句和函数体里起作用。`@inline` 的函数体展开在调用处，接点照调用所在的模块选；按全名重新定义别的模块的函数时（第 5 节），新的函数体照写它的模块选（《[求值](evaluation.md#junctions)》 第 3 节）。
 
 <a id="module-statements"></a>
 ### 3.1 导入的模块里的语句
@@ -55,7 +55,7 @@
 被导入的模块的顶层语句是**它自己的一条序列**，不接进导入它的程序的序列：
 
 - 在导入的位置、按写下的顺序执行一次（同一个程序里再导入不再执行，`@qualified` 的导入也执行）：`print` 照常写出，`assert` 照常检查，全局变量照常定义和赋值，和别的语句一样在这时发生。嵌套的导入也一样：被导入的模块再导入的模块，在那个 `import` 的位置执行自己的序列。
-- 这条序列开头没有上一步的输出，同程序的开头（《[求值](evaluation.md#top-level)》 第 6 节），报错时提示的是这个模块：`add gives num->num->num here, where double takes n:num (module m starts with no previous output)`；它的语句给出的值只在这条序列里往下传，不交给导入它的程序的下一步，也不作程序的值。它的顶层局部变量（`x = 2 | (print "a")` 绑定的 `x`）也只在这条序列里，导入它的程序读不到。
+- 这条序列开头没有上一步的输出，同程序的开头（《[求值](evaluation.md#top-level)》 第 6 节），它在读入这个模块时检查，报错时写出导入的文件和这个模块：`m.tn: add gives num->num->num here, where double takes n:num (module m starts with no previous output)`；它的语句给出的值只在这条序列里往下传，不交给导入它的程序的下一步，也不作程序的值。它的顶层局部变量（`x = 2 | (print "a")` 绑定的 `x`）也只在这条序列里，导入它的程序读不到。
 - 对导入它的程序，`(import ...)` 像赋值一样是没有值的一步：收到的值原样传下（《[求值](evaluation.md#passing)》 第 2 节）。所以 `7`、`(import "m.tn")`、`inc` 三行里 `inc` 得到 7，不管 `m.tn` 的语句给出什么；只有 `(import "m.tn")` 的程序没有值。
 - 关于这条序列的警告是这个模块的，不看导入它的程序写了什么：丢掉值的一步报 `module m: 2 does not read the previous step's output, which is dropped`；序列最后给出、之后没有一步读的值也没人用，报 `module m: 5 gives a value nobody reads`（之后只有不读它的 `print`、`assert`、赋值时也报；这些没有值的步骤自己不报）（《[检查与警告](errors.md#pipeline-warnings)》 第 3.2 节）。导入的模块定义了却没人读的全局变量和没用到的 `def` 不警告：它们是给导入它的程序用的（《[检查与警告](errors.md#library-warnings)》 第 3.1 节）。
 
