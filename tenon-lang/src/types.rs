@@ -867,6 +867,9 @@ pub struct Param {
     pub name: String,
     pub ty: Ty,
     pub rep: Rep,
+    /// `@tail` on a function parameter of an `extern`: the built-in's result is what a call of
+    /// it gives (`NativeFn::tail`).
+    pub tail: bool,
 }
 
 impl Param {
@@ -1060,12 +1063,17 @@ impl Sig {
 
     fn decl_as(&self, name: &str) -> String {
         let attrs = if self.pure { "@pure " } else { "" };
-        format!("(extern {attrs}{})", self.written(name))
+        format!("(extern {attrs}{})", self.written_as(name, true))
     }
 
     /// `(NAME PARAM:TYPE ... LAST:TYPE) RESULT` with the name `name`, the type variables
     /// named by first appearance.
     fn written(&self, name: &str) -> String {
+        self.written_as(name, false)
+    }
+
+    /// `written`, with `@tail` before the parameters that have it where `tails`.
+    fn written_as(&self, name: &str, tails: bool) -> String {
         if self.wheres.is_empty() && self.settles.0.as_ref().is_some_and(|c| c.pending()) {
             let mark = WAITING.with(|w| {
                 let mut w = w.borrow_mut();
@@ -1081,6 +1089,9 @@ impl Sig {
         let names = &mut Vec::new();
         let mut s = format!("({name}");
         for p in self.params.iter().chain(&self.last) {
+            if tails && p.tail {
+                s += " @tail";
+            }
             s += &format!(" {}", p.shown(names));
         }
         let s = match self.result {

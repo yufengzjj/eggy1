@@ -569,7 +569,7 @@ impl<'a> Elab<'a> {
     /// previous step's output where there is one.
     fn value_alone(&self, f: Pipe, ty: &Ty) -> Pipe {
         let (ps, r) = ty.params_of();
-        let holes = ps.iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One }).collect();
+        let holes = ps.iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One, tail: false }).collect();
         Pipe::Apply(Arc::new(Apply { head: Head::Value(f, Vec::new()), holes, takes_previous: self.has_previous, result: r.clone(), feed: Default::default() }))
     }
 
@@ -602,7 +602,7 @@ impl<'a> Elab<'a> {
         if !c.at_close() {
             return Err(format!("{shown} takes {} argument{}: it is {ty}", ps.len(), if ps.len() == 1 { "" } else { "s" }));
         }
-        let holes: Vec<Param> = ps[i..].iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One }).collect();
+        let holes: Vec<Param> = ps[i..].iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One, tail: false }).collect();
         let takes_previous = self.has_previous && !holes.is_empty();
         Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes, takes_previous, result: r.clone(), feed: Default::default() })))
     }

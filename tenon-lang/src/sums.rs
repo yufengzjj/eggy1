@@ -374,7 +374,7 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
             true => c.walk(0, &mut |u, d| matches!(u, Ty::RecVar(k) if *k == d).then(|| ty.clone())),
             false => c.clone(),
         });
-        let sig = Sig { name: t.to_string(), module: own.clone(), params: Vec::new(), last: carries.clone().map(|ty| Param { name: "v".into(), ty, rep: Rep::One }), result: ty.clone(), pure: true, doc: format!("The tag {t} of {written}."), wheres: Vec::new(), settles: Default::default() };
+        let sig = Sig { name: t.to_string(), module: own.clone(), params: Vec::new(), last: carries.clone().map(|ty| Param { name: "v".into(), ty, rep: Rep::One, tail: false }), result: ty.clone(), pure: true, doc: format!("The tag {t} of {written}."), wheres: Vec::new(), settles: Default::default() };
         let id = tag_id(t);
         let some = carries.is_some();
         let key = format!("tag {t} {sig:?}");
@@ -670,7 +670,7 @@ impl<'a> super::elab::Elab<'a> {
             self.values.truncate(values);
             self.fns.truncate(fns);
             let name = p.tag.as_ref().map_or("_".into(), |(_, a, i)| a.tags[*i].name.to_string());
-            params.push(Param { name, ty: on.map_or(r.clone(), |t| Ty::func(t, r.clone())), rep: Rep::One });
+            params.push(Param { name, ty: on.map_or(r.clone(), |t| Ty::func(t, r.clone())), rep: Rep::One, tail: false });
             shape.push((p.tag.as_ref().map(|(_, a, i)| super::sums::tag_id(&a.tags[*i].name)), form, p.text.clone(), binds));
             out.push(body);
         }
@@ -680,7 +680,7 @@ impl<'a> super::elab::Elab<'a> {
             return Err(format!("the branch {} of case gives no value, where the others give one", shape[k].2));
         }
         let idle = default && missing.is_empty();
-        let x = Param { name: "x".into(), ty: alias.ty.clone(), rep: Rep::One };
+        let x = Param { name: "x".into(), ty: alias.ty.clone(), rep: Rep::One, tail: false };
         let (last, result) = match nothing {
             true => {
                 params.push(x);

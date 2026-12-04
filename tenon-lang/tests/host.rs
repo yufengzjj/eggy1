@@ -372,6 +372,34 @@ fn install_reports_carriers_and_rust_types_that_do_not_fit() {
 }
 
 #[test]
+fn install_reports_tail_parameters_that_do_not_fit() {
+    install();
+    let check = |decl: &'static str, f: tenon_lang::NativeFn| {
+        let mut l = Library::new("t");
+        l.source("t1", decl, "a test");
+        l.native("t1.f", f);
+        tenon_lang::check(&[l]).unwrap_err().to_string()
+    };
+    let choose = || tenon_lang::NativeFn::tail(|_, x| Ok((0, x.value())));
+    let plain = || tenon_lang::NativeFn::owned(|_, x| Ok(x));
+    let cases = [
+        ("# f.
+(extern (f @tail n:num x:num) num)", choose(), "the source of t1: line 2: f: @tail n: only a function parameter is @tail, and n is a value"),
+        ("# f.
+(extern (f @tail p:a->num x:a) a)", choose(), "the source of t1: line 2: f: @tail p: a @tail parameter gives what the function gives, and p gives another type"),
+        ("# f.
+(extern (f @tails p:a->a x:a) a)", choose(), "library t: the source of t1: line 2: f: unknown attribute @tails of a parameter; known: @tail"),
+        ("# f.
+(extern (f @tail p:a->a x:a) a)", plain(), "(extern (t1.f @tail p:a->a x:a) a): a parameter is @tail, so its code is made by NativeFn::tail"),
+        ("# f.
+(extern (f p:a->a x:a) a)", choose(), "(extern (t1.f p:a->a x:a) a): its code is made by NativeFn::tail, so a function parameter is @tail"),
+    ];
+    for (decl, f, msg) in cases {
+        assert_eq!(check(decl, f), msg, "{decl}");
+    }
+}
+
+#[test]
 fn a_shared_node_is_another_memo_key_where_a_program_redefines_what_it_calls() {
     install();
     let dir = std::env::temp_dir().join(format!("tenon-ids-{}", std::process::id()));

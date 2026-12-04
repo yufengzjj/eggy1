@@ -55,9 +55,9 @@ fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
     }
     let mut vars = Vec::new();
     let mut params = Vec::new();
-    for (n, t, many) in &e.params {
+    for (i, (n, t, many)) in e.params.iter().enumerate() {
         let ty = Ty::parse_in(t, Some(&mut vars)).map_err(|e| format!("{name}: {e}, in {n}:{t}"))?;
-        params.push(Param { name: n.clone(), ty, rep: if *many { Rep::Many } else { Rep::One } });
+        params.push(Param { name: n.clone(), ty, rep: if *many { Rep::Many } else { Rep::One }, tail: e.tails.contains(&i) });
     }
     let result = match &e.result {
         Some(r) => Some(Ty::parse_in(r, Some(&mut vars)).map_err(|e| format!("{name}: {e}"))?),
@@ -72,6 +72,14 @@ fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
         }
     }
     let wheres = super::traits::sorted(wheres);
+    for p in params.iter().filter(|p| p.tail) {
+        let n = &p.name;
+        match (&p.ty, &result) {
+            (Ty::Fn(_, r), Some(t)) if **r == *t => {}
+            (Ty::Fn(..), _) => return Err(format!("{name}: @tail {n}: a @tail parameter gives what the function gives, and {n} gives another type")),
+            _ => return Err(format!("{name}: @tail {n}: only a function parameter is @tail, and {n} is a value")),
+        }
+    }
     let sig = |params, last, result| Sig { name: name.clone(), params, last, result, pure, doc: String::new(), module: String::new(), wheres: wheres.clone(), settles: Default::default() };
     let Some(result) = result else {
         let s = sig(params, None, Ty::Nothing);
@@ -213,7 +221,12 @@ pub(crate) enum Impl {
 pub struct NativeFn {
     run: Arc<dyn Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync>,
     typed: Option<Arc<Typed>>,
+    tail: Option<Arc<Choose>>,
 }
+
+/// The code of a built-in whose result is the value of one of its `@tail` parameters
+/// (`NativeFn::tail`): the parameter's position and the value to call it on.
+pub(crate) type Choose = dyn Fn(&Call, Last<'_>) -> Result<(usize, Value), Error> + Send + Sync;
 
 impl NativeFn {
     /// The code `f`, given the call and the value of the declared last parameter's type
@@ -221,7 +234,22 @@ impl NativeFn {
     pub fn new(
         f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
     ) -> NativeFn {
-        NativeFn { run: Arc::new(f), typed: None }
+        NativeFn { run: Arc::new(f), typed: None, tail: None }
+    }
+
+    /// The code of a built-in whose result is what one of its `@tail` function parameters gives:
+    /// `f` gives that parameter's position and the value to call it on, and the code that called
+    /// the built-in makes the call, so it can be a tail call.
+    pub fn tail(
+        f: impl Fn(&Call, Last<'_>) -> Result<(usize, Value), Error> + Send + Sync + 'static,
+    ) -> NativeFn {
+        let f = Arc::new(f);
+        let c = f.clone();
+        let run = move |call: &Call, last: Last<'_>| {
+            let (i, v) = c(call, last)?;
+            call.run(i, v)
+        };
+        NativeFn { run: Arc::new(run), typed: None, tail: Some(f) }
     }
 
     /// `new` for code that takes the value of its last parameter owned.
@@ -236,7 +264,7 @@ impl NativeFn {
         f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
         typed: Typed,
     ) -> NativeFn {
-        NativeFn { run: Arc::new(f), typed: Some(Arc::new(typed)) }
+        NativeFn { run: Arc::new(f), typed: Some(Arc::new(typed)), tail: None }
     }
 
     /// Runs the code on the call `c` and the value of its last parameter.
@@ -249,6 +277,12 @@ impl NativeFn {
     /// that calls it without making values.
     pub fn typed(&self) -> Option<&Typed> {
         self.typed.as_deref()
+    }
+
+    /// Where it was made by `tail`, the code that chooses the parameter to call.
+    #[inline]
+    pub(crate) fn choose(&self) -> Option<&Arc<Choose>> {
+        self.tail.as_ref()
     }
 }
 
@@ -277,7 +311,7 @@ impl Impl {
     pub(crate) fn unstructural(
         f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
     ) -> Impl {
-        Impl::Unstructural(NativeFn { run: Arc::new(f), typed: None })
+        Impl::Unstructural(NativeFn { run: Arc::new(f), typed: None, tail: None })
     }
 
     /// `native` for code that takes the value of its last parameter owned.

@@ -98,11 +98,14 @@ pub(crate) struct Shared {
     max_depth: u32,
     /// By the number of the call (`compile::Built`); past `KEPT_CALLS` it starts again.
     kept: RefCell<super::hash::FastMap<u64, Rc<Kept>>>,
+    /// The call a `def` makes of itself in tail position, its variables and frame bound, and the
+    /// value it is fed, which the code of its body runs next (`Run::next_round`).
+    next: RefCell<Option<(Own, Value)>>,
 }
 
 impl Shared {
     pub(crate) fn new(max_depth: u32) -> Rc<Shared> {
-        Rc::new(Shared { depth: Cell::new(0), max_depth, kept: Default::default() })
+        Rc::new(Shared { depth: Cell::new(0), max_depth, kept: Default::default(), next: RefCell::new(None) })
     }
 
     /// `f` one call deeper, the call one of `name`; past `max_depth` the error that ends the run.
@@ -722,6 +725,12 @@ impl<'a> Run<'a> {
         self.frame(|f| f.cloned()).expect("a parameter outside the body of its function")
     }
 
+    /// `f` in the run where the call whose body runs is written, which its function arguments
+    /// run in.
+    pub(crate) fn in_caller<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.within(self.own_frame().caller.clone(), f)
+    }
+
     /// The value of the argument of the value parameter `i` of the call whose body runs on `x`,
     /// evaluated in the run where the call is written on the value it reads, else `x`.
     pub(crate) fn value_param(&self, i: usize, x: &Value) -> Steps {
@@ -803,6 +812,7 @@ impl<'a> Run<'a> {
     /// The call of the function `d`, which is not `@inline`, with `args` on the value `x` it is
     /// fed, in a run of its own; its value arguments are `vals` where given, else evaluated on
     /// `read`, else on `x`.
+    #[inline]
     pub(crate) fn run_def(&self, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, vals: Option<&[Value]>, x: Value, read: Option<&Value>) -> Steps {
         let f = d.frame();
         // A call that leaves out its last parameter, which takes no step's value, is given `x` for it.
@@ -815,7 +825,7 @@ impl<'a> Run<'a> {
         self.deeper(|| d.name.clone(), || {
             let mut run = self.run_own(Own { dicts: self.call_dicts(site), ..Own::default() });
             // `bind_args` records the error of an argument; the body's code does not look for it.
-            if self.bind_call(&mut run, d, site, vals, fed, x, read) || gives || site.cell.dicts().is_some() {
+            if self.bind_own(&mut run.own, d, site, vals, fed, x, read, false) || gives || site.cell.dicts().is_some() {
                 failed().map_or(Ok(()), Err)?;
             }
             if gives {
@@ -826,19 +836,62 @@ impl<'a> Run<'a> {
         })
     }
 
+    /// The call of `d` that `run_def` makes, made in tail position of the body of `d`: its
+    /// variables bound and its frame made (the frame of the call under way where `through`: it
+    /// passes on each function parameter as it is), kept for the body's code to run in place of
+    /// this one (`compile::body`); `Value::Nothing` meanwhile.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn tail_def(&self, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, vals: Option<&[Value]>, x: Value, read: Option<&Value>, through: bool) -> Steps {
+        let f = d.frame();
+        let (x, fed, read) = match site.len() + 1 == d.params.len() && f.fills {
+            true if f.fns_last => (Value::Nothing, Some(x), None),
+            true => (Value::Nothing, Some(self.conv(site.cell.wrap(site.len()), x)?), None),
+            false => (x, None, read),
+        };
+        let always = d.gives().is_some() || site.cell.dicts().is_some();
+        self.next(d, site, vals, fed, x, read, through, always)
+    }
+
+    /// `tail_def` for the call `TupleDef` makes, on `set`.
+    pub(crate) fn tail_tuple_def(&self, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, set: &Value, read: Option<&Value>) -> Steps {
+        self.next(d, site, None, None, set.clone(), read, false, true)
+    }
+
+    /// Binds the call of `d` (`bind_own`) and keeps it with `x` for `next_round`; the error an
+    /// argument recorded where the call looks for one (`always`, or arguments bound).
+    #[allow(clippy::too_many_arguments)]
+    fn next(&self, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, vals: Option<&[Value]>, fed: Option<Value>, x: Value, read: Option<&Value>, through: bool, always: bool) -> Steps {
+        let mut own = Own { dicts: self.call_dicts(site), ..Own::default() };
+        if self.bind_own(&mut own, d, site, vals, fed, &x, read, through) || always {
+            failed().map_or(Ok(()), Err)?;
+        }
+        *self.shared.next.borrow_mut() = Some((own, x));
+        super::vars::leaving_for_tail_call();
+        Ok(Value::Nothing)
+    }
+
+    /// The run of the call of the `def` whose body this run is in, which that body made of
+    /// itself in tail position (`tail_def`), and the value it is fed; `None` where it made none.
+    /// Either way the scopes end as usual again.
+    pub(crate) fn next_round(&self) -> Option<(Run<'_>, Value)> {
+        let next = self.shared.next.borrow_mut().take();
+        super::vars::left_for_tail_call();
+        next.map(|(own, x)| (self.run_own(own), x))
+    }
+
     /// The run of a call of `d` with `site` on `set`, its variables bound (`bind_call`).
     pub(crate) fn call_env(&self, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, set: &Value, read: Option<&Value>) -> Run<'_> {
         let mut run = self.run_own(Own { dicts: self.call_dicts(site), ..Own::default() });
-        self.bind_call(&mut run, d, site, None, None, set, read);
+        self.bind_own(&mut run.own, d, site, None, None, set, read, false);
         run
     }
 
-    /// Binds in `run` the variables and frame of a call of `d` with `site` on `set`, whose
-    /// arguments read `read`, else `set`; false for a call without arguments or a last
-    /// parameter, whose body reads neither.
+    /// Binds in `own` the variables and frame of a call of `d` with `site` on `set`, whose
+    /// arguments read `read`, else `set`; the frame of this run where `through`; false for a
+    /// call without arguments or a last parameter, whose body reads neither.
     #[allow(clippy::too_many_arguments)]
     #[inline]
-    fn bind_call(&self, run: &mut Run, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, vals: Option<&[Value]>, fed: Option<Value>, set: &Value, read: Option<&Value>) -> bool {
+    fn bind_own(&self, own: &mut Own, d: &std::sync::Arc<super::defs::Def>, site: &Arc<Site>, vals: Option<&[Value]>, fed: Option<Value>, set: &Value, read: Option<&Value>, through: bool) -> bool {
         if site.is_empty() && d.last.is_none() && d.params.is_empty() {
             return false;
         }
@@ -848,8 +901,12 @@ impl<'a> Run<'a> {
             true => (None, fed),
             false => (fed, None),
         };
-        run.own.frame = slots.fns.then(|| Rc::new(Frame { def: d.clone(), site: site.clone(), caller: self.lex_rc(), read: None, vals: None, extra }));
-        let regs = run.own.regs.get_mut();
+        own.frame = match slots.fns {
+            false => None,
+            true if through => self.own.frame.clone(),
+            true => Some(Rc::new(Frame { def: d.clone(), site: site.clone(), caller: self.lex_rc(), read: None, vals: None, extra })),
+        };
+        let regs = own.regs.get_mut();
         regs.widen(slots.lay.width());
         bind_args(d, site, vals, fed, regs, set, read, self);
         true

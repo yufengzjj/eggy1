@@ -840,7 +840,7 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
                 return Err(format!("{}: a method's parameter is written once, not {n}:{t}...", m.name));
             }
             let ty = Ty::parse_in(t, Some(&mut vars)).map_err(|e| known_in(e, item))?;
-            params.push(Param { name: n.clone(), ty, rep: Rep::One });
+            params.push(Param { name: n.clone(), ty, rep: Rep::One, tail: false });
         }
         let result = match &m.result {
             Some(r) => Ty::parse_in(r, Some(&mut vars)).map_err(|e| known_in(e, item))?,
@@ -1089,10 +1089,13 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
 /// `sig`, its letters `letters`.
 fn extern_method(sub: &str, sig: &Sig, letters: &[char], tr: &Trait, head: &str) -> Result<Method, String> {
     let e = super::reader::extern_item(&super::lexer::lex(sub)?)?;
+    if !e.tails.is_empty() {
+        return Err(format!("{}: @tail: the parameters of a method take no attributes", e.name));
+    }
     let mut vars = letters.to_vec();
     let mut params = Vec::new();
     for (n, t, many) in &e.params {
-        params.push(Param { name: n.clone(), ty: Ty::parse_in(t, Some(&mut vars))?, rep: if *many { Rep::Many } else { Rep::One } });
+        params.push(Param { name: n.clone(), ty: Ty::parse_in(t, Some(&mut vars))?, rep: if *many { Rep::Many } else { Rep::One }, tail: false });
     }
     let result = match &e.result {
         Some(r) => Ty::parse_in(r, Some(&mut vars))?,

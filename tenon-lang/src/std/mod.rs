@@ -5,7 +5,7 @@
 //! `num` and `text` by name, for the host.
 
 use super::ast::{Lit, Pipe};
-use super::builtins::{Impl, shown, word_of};
+use super::builtins::{Impl, NativeFn, shown, word_of};
 use super::call::Call;
 use super::compile::Site;
 use super::error::Error;
@@ -49,6 +49,11 @@ pub fn library() -> Library {
     for (full, imp) in own() {
         l.imp(full, imp);
     }
+    l.native("pipe.if", NativeFn::tail(|c, x| {
+        let x = x.value();
+        let i = if c.holds(0, &x) { 1 } else { 2 };
+        Ok((i, x))
+    }));
     l.func("num.inf", crate::native!(inf));
     l.func("list.empty", crate::native!(empty));
     l.func("list.index", crate::native!(index));
@@ -194,10 +199,6 @@ fn own() -> Vec<(&'static str, Impl)> {
         })))),
         ("io.assert", Impl::owned(assert)),
         ("io.print", Impl::owned(print)),
-        ("pipe.if", Impl::owned(|c, x| {
-            let i = if c.holds(0, &x) { 1 } else { 2 };
-            c.run(i, x)
-        })),
         ("pipe.id", Impl::owned(|_, x| Ok(x))),
         ("pipe.same", Impl::native(|c, x| {
             Ok(Value::Word(match (c.value(0).as_some(), x.get().as_some()) {

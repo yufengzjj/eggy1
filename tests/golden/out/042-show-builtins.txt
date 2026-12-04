@@ -44,7 +44,7 @@ eggy1 --show-builtins
 # The first result that is not empty and differs from l, else l.
 (extern (pipe.first p:[a]->[a]... l:[a]) [a] where a: eq)
 # p where c holds for x, else q.
-(extern (pipe.if c:a->num p:a->b q:a->b x:a) b)
+(extern (pipe.if c:a->num @tail p:a->b @tail q:a->b x:a) b)
 # 1 when r and x are values that are equal, as in (same (index 0 r) (index 0)); else 0.
 (extern @pure (pipe.same r:a? x:a?) num where a: eq)
 

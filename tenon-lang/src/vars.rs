@@ -180,6 +180,8 @@ thread_local! {
     static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// How many times a global variable was given a value (`version`).
     static VERSION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The scopes ending now end for a call in tail position (`leaving_for_tail_call`).
+    static TAIL_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A number that changes whenever a global variable is given a value (an assignment, a binding,
@@ -238,13 +240,46 @@ pub fn in_scope<R>(f: impl FnOnce() -> R) -> R {
     });
     let r = f();
     DEPTH.with(|x| x.set(d - 1));
-    while let Some((_, i, old)) = SAVED.with(|s| {
-        let mut s = s.borrow_mut();
-        s.pop_if(|e| e.0 >= d)
-    }) {
-        set_value(i, old);
+    if SAVED.with(|s| s.borrow().last().is_some_and(|e| e.0 >= d)) {
+        end_scope(d);
     }
     r
+}
+
+/// Ends the scope at depth `d`, which has bindings: puts back the values they hid, or, where it
+/// ends for a call in tail position, hands them to the scope around it, which keeps the oldest
+/// value of each variable, so the rounds of a body keep one per variable however often they bind.
+#[inline(never)]
+fn end_scope(d: u32) {
+    if !TAIL_CALL.with(|t| t.get()) {
+        while let Some((_, i, old)) = SAVED.with(|s| s.borrow_mut().pop_if(|e| e.0 >= d)) {
+            set_value(i, old);
+        }
+        return;
+    }
+    SAVED.with(|s| {
+        let mut s = s.borrow_mut();
+        let start = s.iter().rposition(|e| e.0 < d).map_or(0, |k| k + 1);
+        let outer = s[..start].iter().rposition(|e| e.0 < d - 1).map_or(0, |k| k + 1);
+        let inner: Vec<(u32, usize, Value)> = s.drain(start..).collect();
+        for (_, i, old) in inner {
+            if !s[outer..].iter().any(|e| e.1 == i) {
+                s.push((d - 1, i, old));
+            }
+        }
+    });
+}
+
+/// The scopes that end from now until `left_for_tail_call` end for a call in tail position,
+/// which runs in place of the body they are in (`compile::body`): their bindings stay with the
+/// scope of that body's rounds.
+pub(crate) fn leaving_for_tail_call() {
+    TAIL_CALL.with(|t| t.set(true));
+}
+
+/// The scopes end as usual again.
+pub(crate) fn left_for_tail_call() {
+    TAIL_CALL.with(|t| t.set(false));
 }
 
 /// `f` with `vals` as the values of the variables and no scope under way, so that its

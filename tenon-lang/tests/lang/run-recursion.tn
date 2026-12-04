@@ -59,7 +59,7 @@
 
 # ---
 (import "toy")
-(def (f t) t | f)
+(def (f t) t | f | id)
 (sym "x") | f
 
 # expect error: recursion deeper than 2000 calls in f, the run's limit

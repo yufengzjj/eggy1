@@ -29,9 +29,9 @@ fn imports() {
 #[test]
 fn the_run_sets_the_recursion_limit() {
     super::install();
-    let p = passes("(def (down n:num) (if n (down (n - 1)) 0 n))\n(down 50)");
+    let p = passes("(def (down n:num) (if n ((down (n - 1)) + 1) 0 n))\n(down 50)");
     let deep = |max_depth| execute(&p, &Options { max_depth, ..Options::default() }).map(|r| r.written);
-    assert_eq!(deep(DEFAULT_MAX_DEPTH), Ok(Some("0".into())));
+    assert_eq!(deep(DEFAULT_MAX_DEPTH), Ok(Some("50".into())));
     let deeper = deep(20).err();
     let msg = "recursion deeper than 20 calls in down, the run's limit";
     assert_eq!(deeper.as_ref().map(|e| e.message()), Some(msg));

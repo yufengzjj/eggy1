@@ -521,6 +521,18 @@ fn check_code(sig: &Sig, imp: &Impl) -> Result<(), String> {
     if !fits {
         return Err(format!("{}: no code that fits its declaration", sig.decl_full()));
     }
+    let tails = sig.params.iter().any(|p| p.tail);
+    match imp {
+        Impl::Native(f) | Impl::Unstructural(f) if tails && f.choose().is_none() => {
+            let how = "a parameter is @tail, so its code is made by NativeFn::tail";
+            return Err(format!("{}: {how}", sig.decl_full()));
+        }
+        Impl::Native(f) | Impl::Unstructural(f) if !tails && f.choose().is_some() => {
+            let how = "its code is made by NativeFn::tail, so a function parameter is @tail";
+            return Err(format!("{}: {how}", sig.decl_full()));
+        }
+        _ => {}
+    }
     check_rust(sig, imp)
 }
 

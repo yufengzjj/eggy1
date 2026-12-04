@@ -1,0 +1,117 @@
+# A def that calls itself in tail position through if loops in place: no limit on the rounds.
+(def (count n:num acc:num) (if (n == 0) id (count (n - 1) (acc + 1)) acc))
+(count 1000000 0)
+
+# expect value: 1000000
+
+# ---
+# The step of a branch of if, fed the value if is given, is in tail position too.
+(import "toy")
+(def (down n:num x:num) x | (if (n == 0) id (down (n - 1))))
+(down 1000000 7)
+
+# expect value: 7
+
+# ---
+# Through the branches of case.
+(type nat <z | s: num>)
+(def (go n:num acc:num) (case (s k) (go k (acc + 2)) z acc (if (n == 0) z (s (n - 1)) n)))
+(go 1000000 0)
+
+# expect value: 2000000
+
+# ---
+# Through an @inline def: its body after expansion, the argument of its function parameter there.
+(def @inline (when c:num p:num->num x:num) (if c p id x))
+(def (go n:num) n | (when (n > 0) (go (n - 1))))
+(go 1000000)
+
+# expect value: 0
+
+# ---
+# An @inline body run in a frame of its call (its condition read twice).
+(def @inline (when c:num p:num->num x:num) (if (c * c) p id x))
+(def (go n:num) n | (when (n > 0) (go (n - 1))))
+(go 1000000)
+
+# expect value: 0
+
+# ---
+# A def that gives a tuple.
+(def (pair n:num) (if (n == 0) (n, 1) (pair (n - 1)) n))
+(pair 1000000)
+
+# expect value: (0, 1)
+
+# ---
+# The call is of the definition that runs, the last of its name.
+(def (down n:num) (if (n == 0) 0 (down (n - 1)) n))
+(def (down n:num) (if (n == 0) 1 (down (n - 1)) n))
+(down 1000000)
+
+# expect value: 1
+
+# ---
+# A function parameter passed on as it is, called in each round.
+(def (inc n:num) n + 1)
+(def (rep n:num p:num->num x:num) (if (n == 0) id (rep (n - 1) p (p x)) x))
+(rep 1000000 inc 0)
+
+# expect value: 1000000
+
+# ---
+# Lists, as the loops of a library are written: a step of a sequence in a branch.
+(import "toy")
+(def (grow n:num g:[sym]) g | (if (n > 0) ((list.map upper) | (grow (n - 1))) id all_of))
+(sym "ab") | list.one | (grow 100000)
+
+# expect value: [AB]
+
+# ---
+# A built-in of the host whose parameters are @tail.
+(import "toy")
+(def (go n:num g:[sym]) g | (alt n (go (n - 1)) (if (n == 0) id (go (n - 1)) all_of) all_of))
+(sym "x") | list.one | (go 1000000)
+
+# expect value: [x]
+
+# ---
+# A call of itself not in tail position counts toward the limit.
+(def (down n:num) (if n ((down (n - 1)) + 1) 0 n))
+(down 5000)
+
+# expect error: recursion deeper than 2000 calls in down, the run's limit
+
+# ---
+# So does one whose value another step reads.
+(import "toy")
+(def (down n:num x:num) x | (if (n == 0) id ((down (n - 1)) | id)))
+(down 5000 7)
+
+# expect error: recursion deeper than 2000 calls in down, the run's limit
+
+# ---
+# Calls of each other in tail position count, one for each.
+(def (ev n:num) (if (n == 0) 1 (od (n - 1)) n))
+(def (od n:num) (if (n == 0) 0 (ev (n - 1)) n))
+(print (ev 1999))
+(ev 2000)
+
+# expect stderr: 0
+# expect error: recursion deeper than 2000 calls in ev, the run's limit
+
+# ---
+# The assignments of each round are seen in the next, and all end with the first call.
+k = 0
+(def (go n:num) k = k + 1 | (if (n == 0) k (go (n - 1)) n))
+(print (go 100000) k)
+
+# expect stderr: 100001 0
+
+# ---
+# As in recursion: a binding in a scope inside the body is seen by the call in it.
+k = 0
+(def (go n:num) (if (n == 0) k (k = k + n | (go (n - 1))) n))
+(print (go 3) k)
+
+# expect stderr: 6 0

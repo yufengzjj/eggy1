@@ -8,6 +8,7 @@ fn declarations() {
     super::install();
     let s = get("if").unwrap();
     assert_eq!(s.to_string(), "(if c:a->num p:a->b q:a->b x:a) b");
+    assert_eq!(s.decl(), "(extern (if c:a->num @tail p:a->b @tail q:a->b x:a) b)");
     assert_eq!(get("same").unwrap().decl(), "(extern @pure (same r:a? x:a?) num where a: eq)");
     assert_eq!(get("first").unwrap().decl(), "(extern (first p:[a]->[a]... l:[a]) [a] where a: eq)");
     assert_eq!(get("union").unwrap().decl(), "(extern @pure (union p:[a]->[b]... l:[a]) [b])");

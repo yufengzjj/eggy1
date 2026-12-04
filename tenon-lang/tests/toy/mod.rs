@@ -303,6 +303,7 @@ pub fn library() -> Library {
     l.native("toy.counted", NativeFn::owned(counted));
     l.native("toy.memo", NativeFn::owned(memo));
     l.native("toy.skip", NativeFn::owned(|_, x| Ok(x)));
+    l.native("toy.alt", NativeFn::tail(|c, x| Ok((if c.arg::<u64>(0) % 2 == 1 { 1 } else { 2 }, x.value()))));
     l.around(|sig, f| match TIMED.contains(&sig.name.as_str()) {
         true => timed(sig, f),
         false => f,

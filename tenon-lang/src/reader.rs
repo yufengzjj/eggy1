@@ -62,11 +62,13 @@ fn inline_role(role: Role) -> String {
 }
 
 /// An `extern` declaration as written: its attributes, its name, each parameter's name, type
-/// and whether it is written one or more times (`...`), and its result.
+/// and whether it is written one or more times (`...`), the positions of the parameters written
+/// `@tail`, and its result.
 pub(crate) struct Extern {
     pub(crate) attrs: Vec<String>,
     pub(crate) name: String,
     pub(crate) params: Vec<(String, String, bool)>,
+    pub(crate) tails: Vec<usize>,
     pub(crate) result: Option<String>,
     /// The constraints after `where`: each letter and the trait names it needs.
     pub(crate) wheres: Vec<(String, Vec<String>)>,
@@ -109,7 +111,10 @@ pub(crate) fn trait_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<Strin
             r.at += 1;
             attrs.push(r.name("an attribute after @")?);
         }
-        let (name, params) = r.signature("(trait")?;
+        let (name, params, param_attrs) = r.signature("(trait")?;
+        if let Some((_, a)) = param_attrs.first() {
+            return Err(format!("{name}: @{a}: the parameters of a method take no attributes"));
+        }
         let result = match r.peek() {
             Some(Tok::Close | Tok::At) | None => None,
             _ => Some(r.type_text()?),
@@ -614,7 +619,14 @@ impl<'t> Reader<'t> {
         if self.peek() != Some(&Tok::Open) {
             return Err(bad(self));
         }
-        let (name, params) = self.signature("(extern")?;
+        let (name, params, param_attrs) = self.signature("(extern")?;
+        let mut tails = Vec::new();
+        for (i, a) in param_attrs {
+            match a.as_str() {
+                "tail" => tails.push(i),
+                a => return Err(format!("{name}: unknown attribute @{a} of a parameter; known: @tail")),
+            }
+        }
         let result = match self.peek() {
             Some(Tok::Close) => None,
             Some(Tok::Name(w)) if w == "where" => None,
@@ -640,19 +652,25 @@ impl<'t> Reader<'t> {
         }
         self.expect(Tok::Close, || format!(") after the declaration of {name}"))?;
         self.end()?;
-        Ok(Extern { attrs, name, params, result, wheres })
+        Ok(Extern { attrs, name, params, tails, result, wheres })
     }
 
-    /// `( NAME PARAM:TYPE[...] ... )`, the name an operator's symbol where it is one.
-    fn signature(&mut self, after: &str) -> Result<(String, Vec<(String, String, bool)>), String> {
+    /// `( NAME [@ATTR ...] PARAM:TYPE[...] ... )`, the name an operator's symbol where it is one,
+    /// and the attributes written before the parameters, each with its parameter's position.
+    #[allow(clippy::type_complexity)]
+    fn signature(&mut self, after: &str) -> Result<(String, Vec<(String, String, bool)>, Vec<(usize, String)>), String> {
         self.expect(Tok::Open, || format!("( of a signature after {after}"))?;
         let name = match self.next() {
             Some(Tok::Name(n)) => n,
             Some(t @ (Tok::Arith(_) | Tok::Cmp(_) | Tok::And | Tok::Or | Tok::Not)) => show_tok(Some(&t)),
             t => return Err(format!("expected a name after {after} (, found {}", show_tok(t.as_ref()))),
         };
-        let mut params = Vec::new();
+        let (mut params, mut attrs) = (Vec::new(), Vec::new());
         while self.peek() != Some(&Tok::Close) {
+            while self.peek() == Some(&Tok::At) {
+                self.at += 1;
+                attrs.push((params.len(), self.name("an attribute after @")?));
+            }
             let n = self.name(|| format!("a parameter NAME:TYPE or ) in ({name} ...)"))?;
             self.expect(Tok::Colon, || format!(": after {n}"))?;
             let t = self.type_text()?;
@@ -661,7 +679,7 @@ impl<'t> Reader<'t> {
             params.push((n, t, many));
         }
         self.at += 1;
-        Ok((name, params))
+        Ok((name, params, attrs))
     }
 
     fn head(&mut self, s: &str, typed: bool) -> Result<Head, String> {

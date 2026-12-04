@@ -109,6 +109,9 @@ time_limit = inf
 # x as it is.
 (extern (skip x:a) a)
 
+# p on x where k is odd, else q.
+(extern (alt k:num @tail p:a->b @tail q:a->b x:a) b)
+
 # A budget, which new_tally and tally make and memo takes from.
 (foreign tally obj)
 

@@ -5,7 +5,7 @@
 //! built-in and where a native call runs code again.
 
 use super::ast::{Apply, Args, Cell, Fast, Fun, Head, Holds, Joint, Lit, Pipe, RoleCall, Slot};
-use super::builtins::{BuiltinRef, Impl, NativeFn};
+use super::builtins::{BuiltinRef, Choose, Impl, NativeFn};
 use super::call::Call;
 use super::defs::{Def, Role};
 use super::error::Error;
@@ -674,8 +674,13 @@ enum How {
     /// A method by its place in its trait, whether its call writes every operand, and the
     /// dictionaries.
     Method(usize, bool, Option<Arc<[Dict]>>),
-    /// A `case`, and the code of the value it takes apart where written.
-    Case(Arc<Cases>, Option<Expr>),
+    /// A `case`, the code of the value it takes apart where written, and in tail position the
+    /// code of its branches there.
+    Case(Arc<Cases>, Option<Expr>, Option<Box<[Code]>>),
+    /// In tail position, a native function that gives which `@tail` parameter to call on what
+    /// (`NativeFn::tail`), the dictionaries where it has constraints, and the code there of the
+    /// arguments of those parameters.
+    Tail(Arc<Choose>, Option<Option<Arc<[Dict]>>>, Box<[Option<Code>]>),
     Operator(&'static str),
     Missing(&'static str),
 }
@@ -690,7 +695,7 @@ impl Built {
             Impl::Method(m) => How::Method(*m, b.sig.last.is_none(), built()),
             Impl::Case(c) => {
                 let n = c.branches.len();
-                How::Case(c.clone(), (c.nothing && args.len() > n).then(|| expr(&args[n], lay)))
+                How::Case(c.clone(), (c.nothing && args.len() > n).then(|| expr(&args[n], lay)), None)
             }
             Impl::Operator(_) => How::Operator(b.name),
             Impl::Missing => How::Missing(b.name),
@@ -712,6 +717,35 @@ impl Built {
             in_place,
             site,
         }
+    }
+
+    /// The call `site` of `b` in tail position of the body of `t`'s def: a `case`, or a built-in
+    /// that calls one of its `@tail` parameters, fed as it is; its branches or those parameters'
+    /// arguments made in tail position too.
+    fn tail(b: &BuiltinRef, args: &Args, lay: &Lay, t: &Tail) -> Option<Built> {
+        let plain = args.cell.joint().is_none_or(|j| j.plain);
+        if !plain || b.sig.gives_nothing() || super::eval::fast(b, args).is_some() {
+            return None;
+        }
+        let mut c = Built::new(b, Site::new(args, lay));
+        if c.in_place.is_some() {
+            return None;
+        }
+        let choose = match &b.imp {
+            Impl::Native(f) | Impl::Unstructural(f) => f.choose(),
+            _ => None,
+        };
+        match (&mut c.how, choose) {
+            (How::Case(cases, _, tails), _) => *tails = Some((0..cases.branches.len()).map(|i| tail_node(&args[i], lay, t)).collect()),
+            (_, Some(choose)) => {
+                let tail = |i: usize| b.sig.param(i).is_some_and(|p| p.tail) && args.cell.wrap(i).is_none();
+                let codes = (0..args.len()).map(|i| tail(i).then(|| tail_node(&args[i], lay, t))).collect();
+                let built = b.constrained.then(|| args.cell.dicts().and_then(|d| d.built.clone()));
+                c.how = How::Tail(choose.clone(), built, codes);
+            }
+            _ => return None,
+        }
+        Some(c)
     }
 
     /// What the call gives fed `x`, its arguments reading `handed` where the value an
@@ -780,7 +814,11 @@ impl Built {
                     _ => d.run(*m, args, vs, x, env),
                 }
             }
-            How::Case(c, taken) => {
+            How::Tail(choose, built, codes) => {
+                let built = built.as_ref().map(|b| dicts(b));
+                tail_on(env, args, vs, x, &**choose, built, codes)
+            }
+            How::Case(c, taken, tails) => {
                 let n = c.branches.len();
                 let x = match taken {
                     Some(e) => env.conv(args.cell.wrap(n), e(env, x.get())?)?,
@@ -791,7 +829,10 @@ impl Built {
                 };
                 let bs = &c.branches;
                 let i = bs.iter().position(|b| b.tag == Some(*t)).or_else(|| bs.iter().position(|b| b.tag.is_none())).expect("a branch for each tag");
-                let run = args.code(i);
+                let run = match tails {
+                    Some(t) => &t[i],
+                    None => args.code(i),
+                };
                 match bs[i].form {
                     Form::Carried => run(env, carried.as_deref().cloned().expect("a tag that carries a value")),
                     Form::Bare => run(env, Value::Nothing),
@@ -801,6 +842,25 @@ impl Built {
             How::Operator(name) => unreachable!("{name} is evaluated in place (fast_word)"),
             How::Missing(name) => unreachable!("{name} is not implemented"),
         }
+    }
+}
+
+/// The call `args` of a built-in made by `NativeFn::tail` on the values `vs` and `x`, in tail
+/// position: the parameter it chooses run by its code there (`codes`), else as `Call::run` runs
+/// it.
+#[inline(never)]
+fn tail_on(env: &Run, args: &Arc<Site>, vs: &[Value], x: Last, choose: &Choose, dicts: Option<Arc<[Dict]>>, codes: &[Option<Code>]) -> Result<Value, Error> {
+    let c = Call::new(args, vs, env);
+    let (i, v) = match dicts {
+        None => choose(&c, x)?,
+        Some(ds) => env.with_state(Rc::new(WhereDicts(ds)), || choose(&c, x))?,
+    };
+    if let Some(e) = failed() {
+        return Err(e);
+    }
+    match codes.get(i) {
+        Some(Some(code)) => code(env, v),
+        _ => super::eval::run_arg(args, i, v, env),
     }
 }
 
@@ -836,13 +896,27 @@ struct DefCall {
     plain: bool,
     /// The last parameter written: its position, its code, and the call of the arguments before it.
     last: Option<(usize, Expr, Arc<Site>)>,
+    /// In tail position of the body of a def: that def (`Tail::me`), and whether the call passes
+    /// on each function parameter as it is (`Tail::through`).
+    tail: Option<(usize, bool)>,
 }
+
+/// How a call of a def is made once its arguments are evaluated: `Run::run_def`, or
+/// `Run::tail_def`.
+trait MakeCall: Fn(&Arc<Def>, &Arc<Site>, Option<&[Value]>, Value, Option<&Value>) -> Result<Value, Error> {}
+impl<F: Fn(&Arc<Def>, &Arc<Site>, Option<&[Value]>, Value, Option<&Value>) -> Result<Value, Error>> MakeCall for F {}
 
 impl DefCall {
     fn new(d: &Arc<Def>, site: Arc<Site>) -> DefCall {
         let last = written_at(d, &site).map(|k| (k, expr(&site[k], &site.lay), site.part(k)));
         let plain = site.cell.joint().is_none_or(|j| j.plain);
-        DefCall { target: Target::new(d), site, plain, last }
+        DefCall { target: Target::new(d), site, plain, last, tail: None }
+    }
+
+    /// The call `site` of `d`, the def whose body `t` is in, in tail position there.
+    fn tail_of(d: &Arc<Def>, site: Arc<Site>, t: &Tail) -> DefCall {
+        let through = t.through(d, &site);
+        DefCall { tail: Some((t.me(), through)), ..DefCall::new(d, site) }
     }
 
     /// What the call gives fed `v`, its arguments reading `handed` where the value an
@@ -858,6 +932,31 @@ impl DefCall {
         super::eval::arg_values(env, &d.sig.params, &self.site, *k, handed.unwrap_or(v), |vals| match self.plain {
             true => env.run_def(d, own, Some(vals), l, handed),
             false => self.feed(env, Last::Own(l), |read, x| env.run_def(d, own, Some(vals), x.value(), read.or(handed))),
+        })?
+    }
+
+    /// `run` in tail position: where the call is of the def whose body runs, that body's run
+    /// makes it in place (`Run::tail_def`).
+    fn tail(&self, env: &Run, v: Last, handed: Option<&Value>) -> Result<Value, Error> {
+        let d = self.target.def(env);
+        match self.tail {
+            Some((me, through)) if Arc::as_ptr(d) as usize == me && d.out.is_none() => {
+                self.make(env, d, v, handed, |d, site, vals, x, read| env.tail_def(d, site, vals, x, read, through))
+            }
+            _ => self.make(env, d, v, handed, |d, site, vals, x, read| env.run_def(d, site, vals, x, read)),
+        }
+    }
+
+    /// `run`, the call made by `call`.
+    fn make(&self, env: &Run, d: &Arc<Def>, v: Last, handed: Option<&Value>, call: impl MakeCall) -> Result<Value, Error> {
+        let Some((k, last, own)) = &self.last else {
+            return self.feed(env, v, |read, x| call(d, &self.site, None, x.value(), read.or(handed)));
+        };
+        let v = v.get();
+        let l = last(env, v)?;
+        super::eval::arg_values(env, &d.sig.params, &self.site, *k, handed.unwrap_or(v), |vals| match self.plain {
+            true => call(d, own, Some(vals), l, handed),
+            false => self.feed(env, Last::Own(l), |read, x| call(d, own, Some(vals), x.value(), read.or(handed))),
         })?
     }
 
@@ -889,15 +988,20 @@ impl DefCall {
 struct TupleDef {
     target: Target,
     site: Arc<Site>,
+    /// In tail position of the body of a def, that def (`Tail::me`).
+    tail: Option<usize>,
 }
 
 impl TupleDef {
     fn new(d: &Arc<Def>, site: Arc<Site>) -> TupleDef {
-        TupleDef { target: Target::new(d), site }
+        TupleDef { target: Target::new(d), site, tail: None }
     }
 
     fn run(&self, env: &Run, set: &Value, handed: Option<&Value>) -> Result<Value, Error> {
         let d = self.target.def(env);
+        if self.tail.is_some_and(|me| Arc::as_ptr(d) as usize == me) {
+            return env.tail_tuple_def(d, &self.site, set, handed);
+        }
         env.deeper(|| d.name.clone(), || {
             let run = env.call_env(d, &self.site, set, handed);
             // `bind_args` records the error of an argument; the body's code does not look for it.
@@ -972,10 +1076,26 @@ impl InlineCall {
         InlineCall { c: c.clone(), nothing: d.sig.gives_nothing(), plain, written, given, whole: OnceLock::new(), site }
     }
 
+    /// The call `site` of `c` in tail position of the body of `t`'s def, fed as it is: its body
+    /// made there, in tail position too.
+    fn tail(c: &Arc<super::defs::Call>, site: Arc<Site>, t: &Tail) -> Option<InlineCall> {
+        let call = InlineCall::new(c, site);
+        if !call.plain {
+            return None;
+        }
+        let (direct, at) = match &call.written {
+            None => (Some(&call.site[..]), &call.site),
+            Some(w) => (w.done.then_some(&call.site[..w.at]), &w.own),
+        };
+        let w = whole(&call.c, call.given, direct, &call.site.lay, Some((t, at)));
+        let _ = call.whole.set(w);
+        Some(call)
+    }
+
     /// How it runs given its arguments, `direct` those it may put in place.
     #[inline]
     fn body(&self, direct: Option<&[Pipe]>) -> &Whole {
-        self.whole.get_or_init(|| whole(&self.c, self.given, direct, &self.site.lay))
+        self.whole.get_or_init(|| whole(&self.c, self.given, direct, &self.site.lay, None))
     }
 
     /// The step of the call on `v`.
@@ -1030,35 +1150,51 @@ impl InlineCall {
     }
 }
 
-/// How the call `c` runs given `n` arguments, those in `direct` where it may put them in place.
-fn whole(c: &Arc<super::defs::Call>, n: usize, direct: Option<&[Pipe]>, lay: &Lay) -> Whole {
+/// How the call `c` runs given `n` arguments, those in `direct` where it may put them in place;
+/// in tail position of the body of a def where `tail` gives it, with the call as it runs (`site`).
+fn whole(c: &Arc<super::defs::Call>, n: usize, direct: Option<&[Pipe]>, lay: &Lay, tail: Option<(&Tail, &Arc<Site>)>) -> Whole {
     let d = &c.def;
     if n + 1 == d.params.len() && !d.step() {
         let all = vec![super::ast::given_value(); n + 1];
         return match c.with_args(&all) {
-            Ok(c) => Whole::LastGiven(Box::new(whole(&Arc::new(c), n + 1, None, lay))),
+            Ok(c) => Whole::LastGiven(Box::new(whole(&Arc::new(c), n + 1, None, lay, tail))),
             Err(e) => Whole::Failed(e),
         };
     }
     let direct = direct.and_then(|a| c.direct(a));
     let frame = direct.is_none().then(|| d.clone());
     let body = direct.unwrap_or(&c.body);
+    // In a frame, the parameters the body reads are the call's.
+    let inner;
+    let tail = match tail {
+        Some((t, site)) if direct.is_none() => {
+            inner = Tail { inline: Some(InlineAt { def: d.clone(), site: site.clone(), outer: t }), ..t.clone() };
+            Some(&inner)
+        }
+        t => t.map(|(t, _)| t),
+    };
     if d.expr || d.gives().is_some() {
         let (binds, last) = match &**body {
             Pipe::Seq(ps) if direct.is_none() && d.has_names() => ps.split_last().map(|(l, b)| (b, l)).expect("a body"),
             b => (&[][..], b),
         };
-        let given = match d.expr {
-            true => expr(last, lay),
-            false => tuple(last, lay),
+        let given = match (d.expr, tail) {
+            (true, None) => expr(last, lay),
+            (false, None) => tuple(last, lay),
+            (true, Some(t)) => tail_expr(last, lay, t),
+            (false, Some(t)) => tail_tuple(last, lay, t),
         };
         return Whole::Value(frame, binds.iter().map(|q| node(q, lay)).collect(), given);
     }
-    let steps = match &**body {
-        Pipe::Seq(ps) => ps.iter().map(|q| node(q, lay)).collect(),
-        b => vec![node(b, lay)],
+    let ps = match &**body {
+        Pipe::Seq(ps) => &ps[..],
+        b => std::slice::from_ref(b),
     };
-    Whole::Steps(frame, steps)
+    let steps = ps.iter().enumerate().map(|(i, q)| match tail {
+        Some(t) if i + 1 == ps.len() => tail_node(q, lay, t),
+        _ => node(q, lay),
+    });
+    Whole::Steps(frame, steps.collect())
 }
 
 impl Whole {
@@ -1525,6 +1661,238 @@ fn operator(o: Operator, ws: Vec<Word>) -> Word {
             Arc::new(move |env, set| Ok(o.words(x(env, set)?, y(env, set)?)))
         }
         _ => unreachable!("{o:?} applied to {} operands", ws.len()),
+    }
+}
+
+/// The code of the body of `d` (`Def::body_code`): where it calls `d` in tail position, that
+/// call is made in place of the run of the body, which runs again in the run of that call
+/// (`Run::next_round`), all of it one scope, so that the assignments of each round stay for the
+/// next and all end with it (`vars::leaving_for_tail_call`).
+pub(crate) fn body(d: &Def) -> Code {
+    let lay = &d.frame().lay;
+    let Some(c) = in_tail(d, |t| tail_node(&d.body, lay, t)) else { return node(&d.body, lay) };
+    code!(|env, v| scoped(|| {
+        let mut r = c(env, v);
+        loop {
+            match (r.is_ok(), env.next_round()) {
+                (true, Some((run, x))) => r = c(&run, x),
+                _ => return r,
+            }
+        }
+    }))
+}
+
+/// `body` for the tuple or function value the body of `d` gives (`Def::value_code`).
+pub(crate) fn value(d: &Def) -> Expr {
+    let lay = &d.frame().lay;
+    let Some(c) = in_tail(d, |t| tail_tuple(&d.body, lay, t)) else { return tuple(&d.body, lay) };
+    expr_code!(|env, set| scoped(|| {
+        let mut r = c(env, set);
+        loop {
+            match (r.is_ok(), env.next_round()) {
+                (true, Some((run, x))) => r = c(&run, &x),
+                _ => return r,
+            }
+        }
+    }))
+}
+
+/// What `make` gives for the body of `d` in tail position, where it calls `d` there.
+fn in_tail<T>(d: &Def, make: impl FnOnce(&Tail) -> T) -> Option<T> {
+    if d.inline || !calls_itself(&d.body, d) {
+        return None;
+    }
+    let made = std::cell::Cell::new(false);
+    let c = make(&Tail { def: d, made: &made, inline: None });
+    made.get().then_some(c)
+}
+
+/// Whether `p` may call `d` in tail position (`tail_node`).
+fn calls_itself(p: &Pipe, d: &Def) -> bool {
+    match p {
+        Pipe::Seq(ps) => ps.last().is_some_and(|q| calls_itself(q, d)),
+        Pipe::Choice(c) => matches!(c.pick().map(|k| c.reading(k)), Some(Ok(q)) if calls_itself(q, d)),
+        Pipe::App(Fun::Def(c), args) if c.def.inline => calls_itself(&c.body, d) || args.iter().any(|a| calls_itself(a, d)),
+        Pipe::App(Fun::Def(c), _) => c.def.name == d.name && c.def.module == d.module,
+        Pipe::App(Fun::Builtin(b), args) => {
+            let tail = matches!(b.imp, Impl::Case(_)) || b.sig.params.iter().any(|p| p.tail);
+            tail && args.iter().any(|a| calls_itself(a, d))
+        }
+        _ => false,
+    }
+}
+
+/// Where code in tail position of the body of a `def` is: the `def`, whether a call of itself
+/// there was made (`made`), and where the parameters the code reads are those of an `@inline`
+/// call it is in the body of, that call.
+#[derive(Clone)]
+pub(crate) struct Tail<'t> {
+    def: &'t Def,
+    made: &'t std::cell::Cell<bool>,
+    inline: Option<InlineAt<'t>>,
+}
+
+/// An `@inline` call run in a frame (`whole`), whose body is in tail position: its function, the
+/// call as it runs, and where the call is written.
+#[derive(Clone)]
+struct InlineAt<'t> {
+    def: Arc<Def>,
+    site: Arc<Site>,
+    outer: &'t Tail<'t>,
+}
+
+impl Tail<'_> {
+    /// The def, by its address, which a call's target is compared with as it runs.
+    fn me(&self) -> usize {
+        std::ptr::from_ref(self.def) as usize
+    }
+
+    /// Whether a call of `d` is one of the def by name, and so may be of the def as it runs; a
+    /// call of it is then made.
+    fn is_self(&self, d: &Def) -> bool {
+        let is = !d.inline && d.name == self.def.name && d.module == self.def.module;
+        if is {
+            self.made.set(true);
+        }
+        is
+    }
+
+    /// Whether the call `site` of `d` passes on each function parameter of the def as it is,
+    /// the parameters of the def being those the code reads.
+    fn through(&self, d: &Def, site: &Site) -> bool {
+        self.inline.is_none()
+            && d.params.iter().enumerate().filter(|(_, p)| matches!(p.ty, Ty::Fn(..))).all(|(i, _)| {
+                i < site.len() && site.cell.wrap(i).is_none() && matches!(&site[i], Pipe::Var(Slot::Param(j, _, cell)) if *j == i && cell.joint().is_none_or(|j| j.plain))
+            })
+    }
+
+    /// Where the parameter `i` read with `cell` is a function parameter of the `@inline` call the
+    /// code is in, written there, fed as it is and with a call of the def, that call: its
+    /// argument is in tail position.
+    fn param_arg(&self, i: usize, cell: &Cell) -> Option<&InlineAt<'_>> {
+        let at = self.inline.as_ref()?;
+        let fun = at.def.params.get(i).is_some_and(|p| matches!(p.ty, Ty::Fn(..)));
+        let plain = cell.joint().is_none_or(|j| j.plain);
+        let tail = i < at.site.len() && at.site.cell.wrap(i).is_none() && calls_itself(&at.site[i], self.def);
+        (fun && plain && tail).then_some(at)
+    }
+}
+
+/// `node` for the step `p` in tail position of the body of `t`'s def: a call of that def there
+/// is made in place of the body's run (`DefCall::tail`); so are the steps in tail position of
+/// a sequence, of the branches of a `case`, of the arguments of the `@tail` parameters of a
+/// built-in, of the body of an `@inline` call and of the arguments of its function parameters.
+fn tail_node(p: &Pipe, lay: &Lay, t: &Tail) -> Code {
+    if flows_not(p) {
+        return node(p, lay);
+    }
+    match p {
+        Pipe::Seq(ps) if let Some((last, first)) = ps.split_last() => {
+            let mut codes: Vec<Code> = first.iter().map(|q| node(q, lay)).collect();
+            codes.push(tail_node(last, lay, t));
+            match ps.iter().any(may_bind) {
+                true => code!(|env, v| scoped(|| codes.iter().try_fold(v, |v, c| c(env, v)))),
+                false => code!(|env, v| codes.iter().try_fold(v, |v, c| c(env, v))),
+            }
+        }
+        Pipe::Choice(c) => match c.pick().map(|k| c.reading(k)) {
+            Some(Ok(q)) => tail_node(q, lay, t),
+            _ => node(p, lay),
+        },
+        Pipe::App(Fun::Builtin(b), args) => match Built::tail(b, args, lay, t) {
+            Some(c) => code!(|env, v| c.fed(env, Last::Own(v), None)),
+            None => node(p, lay),
+        },
+        Pipe::App(Fun::Def(c), args) if c.def.inline => match InlineCall::tail(c, Site::new(args, lay), t) {
+            Some(call) => code!(|env, v| call.step(env, v, None)),
+            None => node(p, lay),
+        },
+        Pipe::App(Fun::Def(c), args) if args.cell.joint().is_none_or(|j| j.plain) && t.is_self(&c.def) => {
+            let call = DefCall::tail_of(&c.def, Site::new(args, lay), t);
+            match c.def.sig.gives_nothing() {
+                true => code!(|env, v| {
+                    call.tail(env, Last::Ref(&v), None)?;
+                    Ok(v)
+                }),
+                false => code!(|env, v| call.tail(env, Last::Own(v), None)),
+            }
+        }
+        Pipe::Var(Slot::Param(i, _, cell)) if let Some(at) = t.param_arg(*i, cell) => {
+            let c = tail_node(&at.site[*i], &at.site.lay, at.outer);
+            code!(|env, v| env.in_caller(|| c(env, v)))
+        }
+        p => node(p, lay),
+    }
+}
+
+/// `expr` for the expression `e` in tail position of the body of `t`'s def (`tail_node`).
+fn tail_expr(e: &Pipe, lay: &Lay, t: &Tail) -> Expr {
+    if flows_not(e) {
+        return expr(e, lay);
+    }
+    match e {
+        Pipe::App(Fun::Builtin(b), args) => match Built::tail(b, args, lay, t) {
+            Some(c) => expr_code!(|env, set| c.fed(env, Last::Ref(set), None)),
+            None => expr(e, lay),
+        },
+        Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.sig.gives_nothing() => match InlineCall::tail(c, Site::new(args, lay), t) {
+            Some(call) => expr_code!(|env, set| call.call(env, Last::Ref(set), None)),
+            None => expr(e, lay),
+        },
+        Pipe::App(Fun::Def(c), args) if !c.def.sig.gives_nothing() && args.cell.joint().is_none_or(|j| j.plain) && t.is_self(&c.def) => {
+            let call = DefCall::tail_of(&c.def, Site::new(args, lay), t);
+            expr_code!(|env, set| call.tail(env, Last::Ref(set), None))
+        }
+        Pipe::Seq(ps) if let Some((last, first)) = ps.split_last() => {
+            let mut codes: Vec<Code> = first.iter().map(|q| node(q, lay)).collect();
+            codes.push(tail_node(last, lay, t));
+            let scope = ps.iter().any(may_bind);
+            expr_code!(|env, set| {
+                let run = || codes.iter().try_fold(set.clone(), |v, c| c(env, v));
+                if scope { scoped(run) } else { run() }
+            })
+        }
+        Pipe::Choice(_) | Pipe::Var(Slot::Param(..)) => {
+            let c = tail_node(e, lay, t);
+            match may_bind(e) {
+                true => expr_code!(|env, set| scoped(|| c(env, set.clone()))),
+                false => expr_code!(|env, set| c(env, set.clone())),
+            }
+        }
+        e => expr(e, lay),
+    }
+}
+
+/// `tuple` for `p` in tail position of the body of `t`'s def (`tail_node`).
+fn tail_tuple(p: &Pipe, lay: &Lay, t: &Tail) -> Expr {
+    if flows_not(p) {
+        return tuple(p, lay);
+    }
+    match p {
+        Pipe::App(Fun::Def(c), args) if c.def.inline => match InlineCall::tail(c, Site::new(args, lay), t) {
+            Some(call) => expr_code!(|env, set| call.call(env, Last::Ref(set), None)),
+            None => tuple(p, lay),
+        },
+        Pipe::App(Fun::Def(c), args) if written_at(&c.def, args).is_some() => match args.cell.joint().is_none_or(|j| j.plain) && t.is_self(&c.def) {
+            true => {
+                let call = DefCall::tail_of(&c.def, Site::new(args, lay), t);
+                expr_code!(|env, set| call.tail(env, Last::Ref(set), None))
+            }
+            false => tuple(p, lay),
+        },
+        Pipe::App(Fun::Def(c), args) => match t.is_self(&c.def) {
+            true => {
+                let call = TupleDef { tail: Some(t.me()), ..TupleDef::new(&c.def, Site::new(args, lay)) };
+                expr_code!(|env, set| call.run(env, set, None))
+            }
+            false => tuple(p, lay),
+        },
+        Pipe::Seq(_) => {
+            let c = tail_node(p, lay, t);
+            expr_code!(|env, set| c(env, set.clone()))
+        }
+        Pipe::Tuple(..) | Pipe::Var(Slot::Local(..) | Slot::Given(_)) => tuple(p, lay),
+        p => tail_expr(p, lay, t),
     }
 }
 
