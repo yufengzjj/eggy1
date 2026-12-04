@@ -68,7 +68,7 @@
 # expect signature f: (none)
 # expect signature f2: (none)
 # expect signature f3: (none)
-# expect error: def (f x): if takes c:a->num; (else 0 size) > 1 gives sym->num, not a num
+# expect error: def (f x): if takes c:a->num; (else 0 size) > 1 gives sym->num, not a num (no @junction here hands it the value it reads)
 
 # ---
 (def (f x:any) x)

@@ -8,13 +8,13 @@
 (import "toy")
 (sym "x") | main | (if (memo "round" budget rewrite) id id)
 
-# expect error: if takes c:a->num; (memo "round" budget rewrite) gives [sym]->[sym], not a num
+# expect error: if takes c:a->num; (memo "round" budget rewrite) gives [sym]->[sym], not a num (no @junction here hands it the value it reads)
 
 # ---
 (import "toy")
 (sym "x") | main | (if (best 1 id) id id)
 
-# expect error: if takes c:a->num; (best 1 id) gives [sym]->[sym], not a num
+# expect error: if takes c:a->num; (best 1 id) gives [sym]->[sym], not a num (no @junction here hands it the value it reads)
 
 # ---
 (import "toy")

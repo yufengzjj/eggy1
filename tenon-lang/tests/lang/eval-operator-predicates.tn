@@ -1,0 +1,30 @@
+# A predicate written as an operator expression reads each element: map, filter, all and any
+# with ==, !=, <, >, <=, >=, && and ||, on a list made by concat and on one a recursive def makes.
+(def @junction (apply step x) (step x))
+xs = (list.concat (list.one 1) (list.concat (list.one 2) (list.one 3)))
+(def (upto n:num) (if (n < 1) list.empty (list.concat (upto (n - 1)) (list.one n)) 0))
+(print (xs | (list.map (id * 3 + 1))) (xs | (list.filter (id == 2))) (xs | (list.filter (id != 2))) (xs | (list.filter ((id / 2) * 2 == id))))
+(print (xs | (list.all (id > 0))) (xs | (list.all (id < 3))) (xs | (list.any (id >= 3))) (xs | (list.any (id <= 0))))
+(print (xs | (list.filter (id > 1 && id < 3))) (xs | (list.filter (id == 1 || id == 3))) (list.all (id > 0) xs))
+(def (round k:num) (upto 4) | (list.map (id * 3 + k)) | (list.filter ((id / 2) * 2 == id)) | (list.all (id > k)))
+(print (round 1) (round 2))
+
+# expect stderr: [4, 7, 10] [2] [1, 3] [2]
+# expect stderr: 1 0 1 0
+# expect stderr: [2] [1, 3] 1
+# expect stderr: 1 1
+
+# ---
+# Where no junction is visible, no step reads the value a function gives it: the predicate is the
+# function value of the expression, which filter does not take.
+xs = (list.concat (list.one 1) (list.one 2))
+(list.filter (id == 2) xs)
+
+# expect error: filter takes c:a->num; id == 2 gives num->num, not a num (no @junction here hands it the value it reads)
+
+# ---
+# The same with an operator defined @inline (> is (< y x)), for all.
+xs = (list.concat (list.one 1) (list.one 2))
+(list.all (id > 0) xs)
+
+# expect error: all takes c:a->num; id > 0 gives num->num, not a num (no @junction here hands it the value it reads)

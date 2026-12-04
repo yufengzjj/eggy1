@@ -20,7 +20,7 @@ sub | c6 | r = id | (print "(f size / 2 rewrite):" r)
 sub | c7 | r = id | (print "(f size / 3 rewrite):" r)
 
 # expect signature f: (none)
-# expect error: def (c1 g): filter takes c:a->num; size < 5 gives sym->num, not a num
+# expect error: def (c1 g): filter takes c:a->num; size < 5 gives sym->num, not a num (no @junction here hands it the value it reads)
 
 # ---
 # Printed back with the expression arguments in parentheses.
@@ -29,4 +29,4 @@ sub | c7 | r = id | (print "(f size / 3 rewrite):" r)
 toy.keep = 2
 (sym "x") | k
 
-# expect error: def (k g): filter takes c:a->num; size > 0 && !vowels gives sym->num, not a num
+# expect error: def (k g): filter takes c:a->num; size > 0 && !vowels gives sym->num, not a num (no @junction here hands it the value it reads)

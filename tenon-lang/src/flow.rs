@@ -88,6 +88,16 @@ fn not_what(cx: &Infer, t: &Ty) -> String {
     }
 }
 
+/// `a gives g` where `w` is taken, and why where `a` is the function value of a step no junction
+/// fills.
+fn step_gives(cx: &Infer, a: &Pipe, g: &Ty, w: &Ty) -> String {
+    let unfed = match a.cell().is_some_and(|c| c.unfilled()) {
+        true => " (no @junction here hands it the value it reads)",
+        false => "",
+    };
+    format!("{} gives {}{}{unfed}", super::ast::stage(a), cx.zonk(g), not_what(cx, w))
+}
+
 /// A value of type `t`, for messages: `a num`, `a list`, ...
 fn what(cx: &Infer, t: &Ty) -> String {
     match cx.resolve(t) {
@@ -1004,7 +1014,7 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, previous: &Ty, callee: C
             cx.junction(Rule::Arg, &gives, v, v, at, Allow::Any, None, move |cx, f, g, w| Some(match f {
                 Fault::Default => opt_needed(cx, &super::ast::stage(a), g),
                 _ if let Some(m) = mapped(cx, a, g, w) => m,
-                _ => format!("{}; {} gives {}{}", whose(cx), super::ast::stage(a), cx.zonk(g), not_what(cx, w)),
+                _ => format!("{}; {}", whose(cx), step_gives(cx, a, g, w)),
             }))?;
         }
         t => arg(cx, t, a, previous, Owner::Param(callee, i), at)?,
@@ -1528,7 +1538,7 @@ fn fn_position<'a>(cx: &mut Infer<'a>, q: &'a Pipe, t: &Ty, at: At) -> Result<()
             cx.site(if as_is { Kind::FnValue } else { Kind::Result }, None, || super::ast::stage(q));
             cx.junction(Rule::Arg, &gives, r, r, at, Allow::Any, None, move |cx, f, g, w| Some(match f {
                 Fault::Default => opt_needed(cx, &super::ast::stage(q), g),
-                _ => format!("{takes}; {} gives {}{}", super::ast::stage(q), cx.zonk(g), not_what(cx, w)),
+                _ => format!("{takes}; {}", step_gives(cx, q, g, w)),
             }))?;
             Ok(())
         }
@@ -1563,7 +1573,7 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, previous: &Ty, owner: Owner<
             cx.junction(Rule::Arg, &gives, v, v, at, Allow::Any, None, move |cx, f, g, w| Some(match f {
                 Fault::Default => opt_needed(cx, &super::ast::stage(a), g),
                 _ if let Some(m) = mapped(cx, a, g, w) => m,
-                _ => format!("{}; {} gives {}{}", owner.show(cx), super::ast::stage(a), cx.zonk(g), not_what(cx, w)),
+                _ => format!("{}; {}", owner.show(cx), step_gives(cx, a, g, w)),
             }))?;
             return Ok(());
         }
@@ -1603,7 +1613,7 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, previous: &Ty, owner: Owner<
             a if noun(cx, w) => value_error(cx, f, g, w, a, &owner.show(cx)),
             _ if let Some(m) = mapped(cx, a, g, w) => m,
             Pipe::Var(Slot::Param(i, ..)) => format!("{}; parameter {} is {}", owner.show(cx), cx.names[base + *i], cx.zonk(g)),
-            a => format!("{}; {} gives {}{}", owner.show(cx), super::ast::stage(a), cx.zonk(g), not_what(cx, w)),
+            a => format!("{}; {}", owner.show(cx), step_gives(cx, a, g, w)),
         })
     })?;
     Ok(())

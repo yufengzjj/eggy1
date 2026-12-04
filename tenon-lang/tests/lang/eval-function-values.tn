@@ -47,7 +47,7 @@ sub | c16 | r16 = id | (print "(pick (else 0 (vowels main))):" r16)
 # expect signature under: (none)
 # expect signature each: (none)
 # expect signature keep_if: (none)
-# expect error: def (c3 g): filter takes c:a->num; f < 5 gives sym->num, not a num
+# expect error: def (c3 g): filter takes c:a->num; f < 5 gives sym->num, not a num (no @junction here hands it the value it reads)
 
 # ---
 (import "toy")
