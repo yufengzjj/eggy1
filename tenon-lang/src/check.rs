@@ -117,23 +117,27 @@ impl Compiled {
         use super::types::Ty;
         let cx = &mut super::infer::Infer::none();
         cx.record = true;
-        let (mut t, mut before) = (Ty::Nothing, None);
+        let (mut t, mut before, mut started) = (Ty::Nothing, None, false);
         for top in self.program.iter().filter(|t| t.seq == 0) {
+            let at_start = matches!(cx.resolve(&t), Ty::Nothing);
             if top.gives != Gives::Fn {
                 t = super::flow::step(cx, &top.pipe, &t).map_err(|e| super::flow::fn_given(cx, before, e))?;
             }
             if super::eval::step_kind(&top.pipe) != super::eval::StepKind::Nothing {
-                before = Some(&top.pipe);
+                (before, started) = (Some(&top.pipe), at_start);
             }
         }
         let value = match self.program.iter().rfind(|t| t.run && t.seq == 0) {
-            Some(Top { pipe: p @ Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), gives: Gives::Fn, .. }) => Some((show(p), f.clone())),
-            _ => before.map(|p| (show(p), t)),
+            Some(Top { pipe: p @ Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), gives: Gives::Fn, .. }) => Some((p, f.clone())),
+            _ => before.map(|p| (p, t)),
         };
         if let Some((stage, t)) = value {
+            cx.finish()?;
+            let start = started.then(|| super::flow::no_output_note(cx));
+            let who = format!("the program writes its value {}{}", show(stage), super::flow::unfed(cx, stage, &t, start.as_deref()));
             cx.checked.push((self.value_ty.clone(), t.clone()));
             let show = super::traits::core(super::traits::Core::Show);
-            cx.want(super::infer::Need::Trait(show), vec![t], self.shows.clone(), &format!("the program writes its value {stage}"));
+            cx.want(super::infer::Need::Trait(show), vec![t], self.shows.clone(), &who);
         }
         cx.finish()?;
         let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };

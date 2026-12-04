@@ -404,7 +404,7 @@ fn print_writes_to_the_sink_of_the_run_and_of_the_runs_it_starts() {
     assert_eq!(nested.unwrap().as_deref(), Some("3"));
     assert_eq!(lines.borrow().as_str(), "outer 1\ninner\n", "a run started inside a run prints where that run prints");
     let own = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
-    execute_then(&outer, &options, || execute(&inner, &Options { print: sink(&own), ..Options::default() })).unwrap();
+    execute_then(&outer, &options, || execute(&inner, &Options { print: sink(&own), ..Options::default() })).unwrap().1.unwrap();
     assert_eq!((lines.borrow().as_str(), own.borrow().as_str()), ("outer 1\ninner\nouter 1\n", "inner\n"), "a run with a sink of its own prints there");
 }
 

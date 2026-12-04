@@ -60,7 +60,7 @@
 (import "toy")
 (sym "x") | main | (best 1)
 
-# expect error: the program writes its value (best 1): [sym]->[sym] has no show: function values have no impls
+# expect error: the program writes its value (best 1) (no @junction here hands it the value it reads): [sym]->[sym] has no show: function values have no impls
 
 # ---
 (import "toy")
@@ -72,7 +72,7 @@
 (import "toy")
 (sym "x") | main | (trim)
 
-# expect error: the program writes its value trim: num->sym->sym has no show: function values have no impls
+# expect error: the program writes its value trim (no @junction here hands it the value it reads): num->sym->sym has no show: function values have no impls
 
 # ---
 (import "toy")
@@ -105,7 +105,7 @@
 (import "toy")
 (sym "x") | main | rewrite | size | rewrite
 
-# expect error: the program writes its value rewrite: [sym]->[sym] has no show: function values have no impls
+# expect error: the program writes its value rewrite (no @junction here hands it the value it reads): [sym]->[sym] has no show: function values have no impls
 
 # ---
 (import "toy")

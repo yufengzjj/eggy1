@@ -94,7 +94,7 @@
 (def (f t) t | id)
 (def (toy.steps g) g | (if f id id))
 
-# expect error: def (toy.steps g): the body gives num->num, where its definition before gives [sym]
+# expect error: def (toy.steps g): the body gives num->num (no @junction here hands it the value it reads), where its definition before gives [sym]
 
 # ---
 (import "toy")

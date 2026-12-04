@@ -89,7 +89,7 @@ f3:text->result = err
 (type result <ok: num | err: text>)
 3 | (case (ok v) v (err e) 0)
 
-# expect error: the program writes its value (case (ok v) v (err e) 0): result->num has no show: function values have no impls
+# expect error: the program writes its value (case (ok v) v (err e) 0) (no @junction here hands it the value it reads): result->num has no show: function values have no impls
 
 # ---
 # The branches give one type.
@@ -143,7 +143,7 @@ f3:text->result = err
 # expect signature f: (none)
 # expect signature g: (none)
 # expect signature k: (none)
-# expect error: the program writes its value size: sym->num has no show: function values have no impls
+# expect error: the program writes its value size (no @junction here hands it the value it reads): sym->num has no show: function values have no impls
 
 # ---
 # none and some of the module opt are seen in every program, and the program's own are a

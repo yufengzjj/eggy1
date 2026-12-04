@@ -38,7 +38,7 @@
 (import "toy")
 (def (toy.steps g) g | rewrite | size | rewrite)
 
-# expect error: def (toy.steps g): the body gives [sym]->[sym], where its definition before gives [sym]
+# expect error: def (toy.steps g): the body gives [sym]->[sym] (no @junction here hands it the value it reads), where its definition before gives [sym]
 
 # ---
 (import "toy")

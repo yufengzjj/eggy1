@@ -67,7 +67,7 @@
 (def (h k t:sym) (size t) + k)
 (h 2)
 
-# expect error: the program writes its value (h 2): sym->num has no show: function values have no impls
+# expect error: the program writes its value (h 2) (the program starts with no previous output): sym->num has no show: function values have no impls
 
 # ---
 # A sym parameter is a sym in the body: it goes where a sym is taken.

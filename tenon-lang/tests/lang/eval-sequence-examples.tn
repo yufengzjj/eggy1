@@ -23,7 +23,7 @@
 (def (add k:num n:num) n + k)
 5 | inc
 
-# expect error: the program writes its value inc: num->num has no show: function values have no impls
+# expect error: the program writes its value inc (no @junction here hands it the value it reads): num->num has no show: function values have no impls
 
 # ---
 # A name is a call: f and (f) are the same.
@@ -403,7 +403,7 @@ l = (list.concat (list.one 1) (list.one 2))
 l = (list.concat (list.one 1) (list.one 2))
 3 | pair
 
-# expect error: the program writes its value pair: num->num->num has no show: function values have no impls
+# expect error: the program writes its value pair (no @junction here hands it the value it reads): num->num->num has no show: function values have no impls
 
 # ---
 # Steps without a value pass on what they received.

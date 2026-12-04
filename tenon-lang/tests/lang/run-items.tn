@@ -26,7 +26,7 @@
 (import "toy")
 (sym "x") | empty | main | size
 
-# expect error: the program writes its value size: sym->num has no show: function values have no impls
+# expect error: the program writes its value size (no @junction here hands it the value it reads): sym->num has no show: function values have no impls
 
 # ---
 # A call with all its arguments and only its last parameter left gives a function value where there is no previous step's output.

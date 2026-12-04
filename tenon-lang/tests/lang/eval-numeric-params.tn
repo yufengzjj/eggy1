@@ -59,4 +59,4 @@ sub = (sym "(x | y) - (x & y)")
 (def (f n g) g | limit = n | rewrite)
 sub | main | (f 8)
 
-# expect error: the program writes its value (f 8): [sym]->[sym] has no show: function values have no impls
+# expect error: the program writes its value (f 8) (no @junction here hands it the value it reads): [sym]->[sym] has no show: function values have no impls

@@ -75,7 +75,7 @@
 (def (ap f) (f size))
 (ap list.any)
 
-# expect error: the program writes its value (ap any): [sym]->num has no show: function values have no impls
+# expect error: the program writes its value (ap any) (the program starts with no previous output): [sym]->num has no show: function values have no impls
 
 # ---
 # A function of the right type is taken.

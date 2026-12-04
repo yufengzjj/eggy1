@@ -519,6 +519,7 @@ impl<'a> super::elab::Elab<'a> {
         let (tag, binds, tuple) = match &x.node {
             Node::Name("_") => return Ok(Pat { tag: None, binds: Vec::new(), tuple: false, text: "_".into() }),
             Node::Name(t) => (*t, Vec::new(), false),
+            Node::Tuple(_) => return Err(format!("{} is no branch of case: a case reads a sum; read a tuple by (a, b) = X", self.item_text(x.at))),
             Node::Paren(_) => match x.head_stage().map(|s| &s.items[..]) {
                 Some([t, v]) => match (&t.node, &v.node) {
                     (Node::Name(t), Node::Name(v)) => (*t, vec![(*v, None)], false),

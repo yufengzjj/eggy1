@@ -3,20 +3,20 @@
 (import "toy")
 clip
 
-# expect error: the program writes its value clip: tally->sym->sym has no show: function values have no impls
+# expect error: the program writes its value clip (the program starts with no previous output): tally->sym->sym has no show: function values have no impls
 
 # ---
 (import "toy")
 rewrite
 
-# expect error: the program writes its value rewrite: [sym]->[sym] has no show: function values have no impls
+# expect error: the program writes its value rewrite (the program starts with no previous output): [sym]->[sym] has no show: function values have no impls
 
 # ---
 (import "toy")
 t = (sym "x")
 rewrite
 
-# expect error: the program writes its value rewrite: [sym]->[sym] has no show: function values have no impls
+# expect error: the program writes its value rewrite (the program starts with no previous output): [sym]->[sym] has no show: function values have no impls
 
 # ---
 (import "toy")
@@ -44,7 +44,7 @@ show
 (import "toy")
 (sym "x") | main | show | rewrite
 
-# expect error: the program writes its value rewrite: [sym]->[sym] has no show: function values have no impls
+# expect error: the program writes its value rewrite (no @junction here hands it the value it reads): [sym]->[sym] has no show: function values have no impls
 
 # ---
 (import "toy")

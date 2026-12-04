@@ -17,7 +17,7 @@
 (def (add k n:num) n + k)
 3 | add
 
-# expect error: the program writes its value add: num->num->num has no show: function values have no impls
+# expect error: the program writes its value add (no @junction here hands it the value it reads): num->num->num has no show: function values have no impls
 
 # ---
 (import "imports/flow.tn")
@@ -65,7 +65,7 @@ r = (list.concat (list.one 1) (list.concat (list.one 2) (list.one 3)))
 (def (g3 n:num m:num) m * 10 + n)
 "a" | (g3 inc)
 
-# expect error: the program writes its value (g3 inc): num->num has no show: function values have no impls
+# expect error: the program writes its value (g3 inc) (no @junction here hands it the value it reads): num->num has no show: function values have no impls
 
 # ---
 # 1. A step with no call that takes the previous step's output gives its own value.
@@ -80,7 +80,7 @@ r = (list.concat (list.one 1) (list.concat (list.one 2) (list.one 3)))
 (def (times n:num p:num->num x:num) (p x) * n)
 "a" | (times 3)
 
-# expect error: the program writes its value (times 3): (num->num)->num->num has no show: function values have no impls
+# expect error: the program writes its value (times 3) (no @junction here hands it the value it reads): (num->num)->num->num has no show: function values have no impls
 
 # ---
 # 2. A step that gives a value passes it on, whether or not it reads the previous step's output.
@@ -210,7 +210,7 @@ t | show
 (def (add k n:num) n + k)
 "x" | (add 1)
 
-# expect error: the program writes its value (add 1): num->num has no show: function values have no impls
+# expect error: the program writes its value (add 1) (no @junction here hands it the value it reads): num->num has no show: function values have no impls
 
 # ---
 # 3.2 The junction table of the definitions the examples use.
@@ -242,7 +242,7 @@ xs = (list.concat (list.one 1) (list.one 2))
 (print ((list.index 0 xs) | (case some inc none 0)))
 (list.index 0 xs) | inc
 
-# expect error: the program writes its value inc: num->num has no show: function values have no impls
+# expect error: the program writes its value inc (no @junction here hands it the value it reads): num->num has no show: function values have no impls
 
 # ---
 (import "imports/flow.tn")
@@ -416,7 +416,7 @@ xs | (filter (sq < 3))
 (def (inc n:num) n + 1)
 inc
 
-# expect error: the program writes its value inc: num->num has no show: function values have no impls
+# expect error: the program writes its value inc (the program starts with no previous output): num->num has no show: function values have no impls
 
 # ---
 (import "imports/flow.tn")
@@ -435,7 +435,7 @@ inc + 1
 # ---
 1 | assert
 
-# expect error: the program writes its value assert: num->text-> has no show: function values have no impls
+# expect error: the program writes its value assert (no @junction here hands it the value it reads): num->text-> has no show: function values have no impls
 
 # ---
 1 | (id print)
@@ -467,7 +467,7 @@ xs | (print inc)
 (def (times n:num p:num->num x:num) (p x) * n)
 "a" | times
 
-# expect error: the program writes its value times: num->(num->num)->num->num has no show: function values have no impls
+# expect error: the program writes its value times (no @junction here hands it the value it reads): num->(num->num)->num->num has no show: function values have no impls
 
 # ---
 # 4. print writes each argument by the show its type has.
@@ -537,7 +537,7 @@ xs | (if (inc > 1) empty id)
 (def (add k n:num) n + k)
 (add 1)
 
-# expect error: the program writes its value (add 1): num->num has no show: function values have no impls
+# expect error: the program writes its value (add 1) (the program starts with no previous output): num->num has no show: function values have no impls
 
 # ---
 (import "imports/flow.tn")
@@ -588,7 +588,7 @@ show
 (def (dup n:num) (list.concat (list.one n) (list.one n)))
 dup
 
-# expect error: the program writes its value dup: num->[num] has no show: function values have no impls
+# expect error: the program writes its value dup (the program starts with no previous output): num->[num] has no show: function values have no impls
 
 # ---
 (import "imports/flow.tn")
@@ -635,7 +635,7 @@ dup
 (def (pair n:num g:[num]) (g, n))
 (list.one 5) | (pair 3) | inc
 
-# expect error: the program writes its value inc: num->num has no show: function values have no impls
+# expect error: the program writes its value inc (no @junction here hands it the value it reads): num->num has no show: function values have no impls
 
 # ---
 # 7. index takes a list: the tuple by @convert one.

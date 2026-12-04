@@ -25,7 +25,7 @@ sub | c7 | r = id | (print "a closure passed on reads the local of the def it is
 (import "toy")
 (def (toy.steps g) g | main | n = 3 | f:sym->num = size | rewrite)
 
-# expect error: def (toy.steps g): the body gives [sym]->[sym], where its definition before gives [sym]
+# expect error: def (toy.steps g): the body gives [sym]->[sym] (no @junction here hands it the value it reads), where its definition before gives [sym]
 
 # ---
 (import "toy")

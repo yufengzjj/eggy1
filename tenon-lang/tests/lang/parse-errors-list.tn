@@ -8,7 +8,7 @@
 (import "toy")
 (sym "x") | rewrite | size | (clip cap)
 
-# expect error: the program writes its value (clip cap): sym->sym has no show: function values have no impls
+# expect error: the program writes its value (clip cap) (no @junction here hands it the value it reads): sym->sym has no show: function values have no impls
 
 # ---
 (import "toy")

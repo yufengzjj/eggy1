@@ -170,6 +170,11 @@ y:<a | b>= 3
 # expect error: size is no tag: expected a branch of case: TAG, (TAG NAME) or _
 
 # ---
+(1, 2) | (case (a, b) a + b)
+
+# expect error: (a, b) is no branch of case: a case reads a sum; read a tuple by (a, b) = X
+
+# ---
 (some 3) | (case somee 1 none 0)
 
 # expect error: unknown name somee; did you mean some?
@@ -290,7 +295,7 @@ type = 3
 (def @convert (some x) (opt.some x))
 (list.index 0 (list.one 5)) | (case (some v) v none 0)
 
-# expect error: the program writes its value (case (some v) v none 0): num?->num has no show: function values have no impls
+# expect error: the program writes its value (case (some v) v none 0) (no @junction here hands it the value it reads): num?->num has no show: function values have no impls
 
 # ---
 # @default names a function of a default and a value of the alias.

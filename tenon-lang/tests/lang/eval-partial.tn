@@ -6,7 +6,7 @@
 a = (list.one 1)
 a | (f1 3)
 
-# expect error: the program writes its value (f1 3): ([num]->[num])->[num]->[num] has no show: function values have no impls
+# expect error: the program writes its value (f1 3) (no @junction here hands it the value it reads): ([num]->[num])->[num]->[num] has no show: function values have no impls
 
 # ---
 (import "imports/flow.tn")
@@ -14,7 +14,7 @@ a | (f1 3)
 a = (list.one 1)
 a | f1
 
-# expect error: the program writes its value f1: num->([num]->[num])->[num]->[num] has no show: function values have no impls
+# expect error: the program writes its value f1 (no @junction here hands it the value it reads): num->([num]->[num])->[num]->[num] has no show: function values have no impls
 
 # ---
 # Built-ins alike: (times 2) leaves p and x, (if (id > 1)) p, q and x.
@@ -22,13 +22,13 @@ a | f1
 (def (times n:num p:num->num x:num) (p x) * n)
 "x" | (times 2)
 
-# expect error: the program writes its value (times 2): (num->num)->num->num has no show: function values have no impls
+# expect error: the program writes its value (times 2) (no @junction here hands it the value it reads): (num->num)->num->num has no show: function values have no impls
 
 # ---
 (import "imports/flow.tn")
 (if (id > 1))
 
-# expect error: the program writes its value (if (id > 1)): (num->a)->(num->a)->num->a has no show: function values have no impls
+# expect error: the program writes its value (if (id > 1)) (the program starts with no previous output): (num->a)->(num->a)->num->a has no show: function values have no impls
 
 # ---
 # A last parameter TYPE... with no argument written is filled with one value.
@@ -139,7 +139,7 @@ k:([num]->[num])->[num]->[num] = (3 | h)
 (def (f2 g:[num]) g)
 (list.one 1) | (f1 3) | f2
 
-# expect error: the program writes its value f2: [num]->[num] has no show: function values have no impls
+# expect error: the program writes its value f2 (no @junction here hands it the value it reads): [num]->[num] has no show: function values have no impls
 
 # ---
 (import "imports/flow.tn")

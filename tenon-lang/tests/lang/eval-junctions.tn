@@ -170,7 +170,7 @@ l | say | say_all | (assert 1) | (list.map (case (some v) (print "some" v) none 
 (def (say n:num) (print n))
 3 | say
 
-# expect error: the program writes its value say: a function without a result has no show: function values have no impls
+# expect error: the program writes its value say (no @junction here hands it the value it reads): a function without a result has no show: function values have no impls
 
 # ---
 # An expression is handed the value as a junction hands it, with no @convert; each call in it

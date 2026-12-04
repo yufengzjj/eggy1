@@ -91,11 +91,23 @@ fn not_what(cx: &Infer, t: &Ty) -> String {
 /// `a gives g` where `w` is taken, and why where `a` is the function value of a step no junction
 /// fills.
 fn step_gives(cx: &Infer, a: &Pipe, g: &Ty, w: &Ty) -> String {
-    let unfed = match a.cell().is_some_and(|c| c.unfilled()) {
-        true => " (no @junction here hands it the value it reads)",
-        false => "",
+    format!("{} gives {}{}{}", super::ast::stage(a), cx.zonk(g), not_what(cx, w), unfed(cx, a, g, None))
+}
+
+/// Why `a`, or the last step of `a`, gives the function value `g`: no junction fills it, or it is
+/// a call with no previous output, which `start` (`no_output_note`) then says.
+pub(crate) fn unfed(cx: &Infer, a: &Pipe, g: &Ty, start: Option<&str>) -> String {
+    let last = match a {
+        Pipe::Seq(ps) => ps.last(),
+        a => Some(a),
     };
-    format!("{} gives {}{}{unfed}", super::ast::stage(a), cx.zonk(g), not_what(cx, w))
+    if last.and_then(|a| a.cell()).is_some_and(|c| c.unfilled()) {
+        return " (no @junction here hands it the value it reads)".into();
+    }
+    match (start, a, cx.resolve(g)) {
+        (Some(s), Pipe::App(..) | Pipe::Apply(_), Ty::Fn(..)) => format!(" {s}"),
+        _ => String::new(),
+    }
 }
 
 /// A value of type `t`, for messages: `a num`, `a list`, ...
@@ -1715,9 +1727,10 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
         }
         let before = d.result.is_some();
         cx.site(Kind::Result, None, || d.what.to_string());
+        let (body, start) = (d.body, d.lead.is_none().then(|| "(the body starts with no previous output)"));
         cx.junction(Rule::Arg, &gives[k], result, result, At::Out(k), Allow::Any, None, move |cx, _, g, r| match before {
-            true => Some(format!("the body gives {}, where its definition before gives {}", cx.zonk(g), cx.zonk(r))),
-            false => Some(format!("the body gives {}, where its calls in the functions it calls each other with take {}", cx.zonk(g), cx.zonk(r))),
+            true => Some(format!("the body gives {}{}, where its definition before gives {}", cx.zonk(g), unfed(cx, body, g, start), cx.zonk(r))),
+            false => Some(format!("the body gives {}{}, where its calls in the functions it calls each other with take {}", cx.zonk(g), unfed(cx, body, g, start), cx.zonk(r))),
         })
             .map_err(|e| format!("{}: {e}", d.what))?;
     }

@@ -119,7 +119,7 @@ fs = (f, 1)
 (def (fst t:(num, num)) (a, b) = t | a)
 (sym "x") | (pair 3) | fst
 
-# expect error: the program writes its value fst: (num, num)->num has no show: function values have no impls
+# expect error: the program writes its value fst (no @junction here hands it the value it reads): (num, num)->num has no show: function values have no impls
 
 # ---
 (import "imports/flow.tn")
@@ -347,7 +347,7 @@ s | snd
 (def (g2 n:num) (a, b) = (f2 n) | a)
 (g2 1)
 
-# expect error: def (f2 n), def (g2 n): the body gives a->(num, num), where its calls in the functions it calls each other with take (num, a)
+# expect error: def (f2 n), def (g2 n): the body gives a->(num, num) (the body starts with no previous output), where its calls in the functions it calls each other with take (num, a)
 
 # ---
 # (a, b) = t makes t a tuple of as many positions as names; the types written and the uses tell

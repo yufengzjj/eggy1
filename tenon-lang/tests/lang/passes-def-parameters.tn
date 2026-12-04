@@ -65,7 +65,7 @@
 (def (f n p g) g | (repeat n p))
 (def (toy.steps g) g | (f 3))
 
-# expect error: def (toy.steps g): the body gives ([sym]->[sym])->[sym]->[sym], where its definition before gives [sym]
+# expect error: def (toy.steps g): the body gives ([sym]->[sym])->[sym]->[sym] (no @junction here hands it the value it reads), where its definition before gives [sym]
 
 # ---
 (import "toy")
@@ -182,14 +182,14 @@
 (def (f p:[sym]->[sym] g) g | p)
 (def (toy.steps g) g | f)
 
-# expect error: def (toy.steps g): the body gives ([sym]->[sym])->[sym]->[sym], where its definition before gives [sym]
+# expect error: def (toy.steps g): the body gives ([sym]->[sym])->[sym]->[sym] (no @junction here hands it the value it reads), where its definition before gives [sym]
 
 # ---
 (import "toy")
 (def (f p:[sym]->[sym] g) g | p)
 (def (toy.steps g) g | (f))
 
-# expect error: def (toy.steps g): the body gives ([sym]->[sym])->[sym]->[sym], where its definition before gives [sym]
+# expect error: def (toy.steps g): the body gives ([sym]->[sym])->[sym]->[sym] (no @junction here hands it the value it reads), where its definition before gives [sym]
 
 # ---
 (import "toy")
