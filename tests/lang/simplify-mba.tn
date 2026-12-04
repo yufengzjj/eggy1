@@ -1,0 +1,386 @@
+# Unsigned pow2 div mod.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "u8" 10 "(x / 8) ^ (x >> 3)"))
+(print (simplified "u8" 10 "(x % 8) ^ (x & 7)"))
+(print (simplified "u8" 10 "x / 4 * 4 + x % 4"))
+
+# expect stderr: 0
+# expect stderr: 0
+# expect stderr: x
+
+# ---
+# Soundness regressions (unsigned): these must not collapse to the wrong form (`a`, `-x`).
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "u8" 10 "(a * 4) / 4"))
+(print (simplified "u8" 10 "x / 255"))
+(print (simplified "u8" 10 "(a >> 255) >> 1"))
+(print (simplified "u8" 10 "(a << 255) << 1"))
+(print (simplified "u8" 10 "(a >> 2) >> 3"))
+(print (simplified "u8" 10 "5 / 256"))
+(print (simplified "u8" 10 "5 % 256"))
+
+# expect stderr: (a & 0x3f)
+# expect stderr: (x / 0xff)
+# expect stderr: ((a >> 0xff) >> 1)
+# expect stderr: 0
+# expect stderr: (a >> 5)
+# expect stderr: (5 / 0)
+# expect stderr: (5 % 0)
+
+# ---
+# Known bits.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "u32" 10 "((x << 8) + (y & 0xff)) ^ ((x << 8) | (y & 0xff))"))
+(print (simplified "u32" 10 "((x << 8) + (y & 0xff)) - ((x << 8) ^ (y & 0xff))"))
+(print (simplified "u32" 10 "((x & 0xff) << 8) & 0xff00"))
+(print (simplified "u32" 10 "(x & 0xff) >> 8"))
+(print (simplified "u32" 10 "((x & 0xf0) * 16) & 0xf"))
+(print (simplified "u32" 10 "(x * 4 + y * 8) & 3"))
+(print (simplified "i32" 10 "(x & 0xff) >> 8"))
+(print (simplified "i32" 10 "(x & -0x100) >> 8"))
+(print (simplified "i8" 10 "(x << 4) & 15"))
+
+# expect stderr: 0
+# expect stderr: 0
+# expect stderr: (0x100 * (x & 0xff))
+# expect stderr: 0
+# expect stderr: 0
+# expect stderr: 0
+# expect stderr: 0
+# expect stderr: (x >> 8)
+# expect stderr: 0
+
+# ---
+# Linear MBA rebuilt from its values on {0,1}^n (src/linear_mba.rs); none of these match a
+# hand-written rule.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "(x ^ y) + 3*(x & y) + (~x & y)"))
+(print (simplified "i64" 10 "7*(x & y) - 5*(x | y) + 3*(x ^ y) + 2*(~x | y) - 2*~x + 2*x"))
+(print (simplified "i64" 10 "(x | y) + (z & u) - (x & ~y) + 2*((z ^ u) & x) - 2*(x & (z | u)) + 2*(x & z & u)"))
+(print (simplified "i64" 10 "u + v + ((x ^ y) & (z | u | v)) + ((x ^ y) & ~(z | u | v)) - (x ^ y)"))
+(print (simplified "i64" 10 "w + ((x ^ y) & (z | u | v)) + ((x ^ y) & ~(z | u | v)) - (x & ~y) - (~x & y)"))
+(print (simplified "i64" 10 "7*(x|y)-5*~(x&~y)+5*(x|~y)+1*~y+1*y-3*~(x^y)+1*~x+1*~(x|y)+7*~(x|~y)-3*(x&~y)-6*(x&y)"))
+(print (simplified "i64" 10 "-7*~(x&y)+1*~(x&~x)-2*~x+1*y-1*~(x^y)-7*~(x&~y)-2*x-7*~y-1*(x|y)+20*~(x|~y)+21*(x&~y)+9*(x&y)"))
+(print (simplified "i64" 10 "2*(~y|z)-(~x&y|~z)-3*(x&y^~z)-(x&~y&~z)+3*(y|~z)-2*(x&y|z)-(~x)-(x&y^z)-(a&~t)+a"))
+(print (simplified "i64" 10 "(((((g & e) * 3) + ((((5 * ~(b | a)) + (-3 * ~a)) + (((((c | ~e) + (((b | a) * 5) + (-3 * a))) + (-2 * (f ^ ~d))) + (-3 * (g & e))) - c)) - h)) - (c | ~e)) - (b | e))"))
+(print (simplified "i32" 10 "5*(x | y) - 3*(x ^ y) - 2*(x & ~y) + 7"))
+(print (simplified "i32" 10 "((a*b) ^ c) + 3*((a*b) & c) + (~(a*b) & c)"))
+
+# expect stderr: (x + (2 * y))
+# expect stderr: ((8 * (x & y)) - (2 * y))
+# expect stderr: (y + (z & u))
+# expect stderr: (u + v)
+# expect stderr: w
+# expect stderr: ((0xb * (x ^ y)) - x)
+# expect stderr: ((0x1c * (x ^ y)) - (0x17 * ~(x & y)))
+# expect stderr: ((a & t) - (((y ^ z) & ~x) + (y ^ z)))
+# expect stderr: ((((2 * (f ^ d)) - c) - h) - (e | b))
+# expect stderr: (((2 * y) + (3 * (x & y))) + 7)
+# expect stderr: ((a * b) + (2 * c))
+
+# ---
+# Polynomial MBA expanded in the conjunction basis and rebuilt (src/poly_mba.rs). The first two are
+# from the MBA-Obfuscator poly samples.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "-8*~y*(x&y)-8*~y*(x&~y)+10*~y*x+3*~y*~(x|y)+8*(x^y)*(x&y)+8*(x^y)*(x&~y)-10*(x^y)*x-3*(x^y)*~(x|y)-3*~y*(x|~y)-1*~y*~x+3*(x^y)*(x|~y)+1*(x^y)*~x"))
+(print (simplified "i64" 10 "-6*(x^y)*(x&y)-7*(x^y)*(x&~y)+5*(x^y)*(x|~y)-2*(x^y)*~(x|~y)+12*(x&~y)*(x&y)+14*(x&~y)*(x&~y)-10*(x&~y)*(x|~y)+4*(x&~y)*~(x|~y)+1*(x^y)*~(x&y)-7*(x^y)*~(x|y)-2*(x&~y)*~(x&y)+14*(x&~y)*~(x|y)"))
+(print (simplified "i64" 10 "(x|y)*(x^y) + (x&y)*(x^y) - y*(x^y) + 2*(x|y)*(x&y) + 2*(x&y)*(x&y) - 2*y*(x&y)"))
+(print (simplified "i64" 10 "((x ^ y) + 2*(x & y)) * ((x | z) + (x & z)) - x*z"))
+(print (simplified "i64" 10 "(x&y)*(x|y) + (x&~y)*(~x&y) - x*y + (x ^ z) + 2*(x & z)"))
+(print (simplified "u8" 10 "-8*~y*(x&y)-8*~y*(x&~y)+10*~y*x+3*~y*~(x|y)+8*(x^y)*(x&y)+8*(x^y)*(x&~y)-10*(x^y)*x-3*(x^y)*~(x|y)-3*~y*(x|~y)-1*~y*~x+3*(x^y)*(x|~y)+1*(x^y)*~x"))
+(print (simplified "u8" 10 "-6*(x^y)*(x&y)-7*(x^y)*(x&~y)+5*(x^y)*(x|~y)-2*(x^y)*~(x|~y)+12*(x&~y)*(x&y)+14*(x&~y)*(x&~y)-10*(x&~y)*(x|~y)+4*(x&~y)*~(x|~y)+1*(x^y)*~(x&y)-7*(x^y)*~(x|y)-2*(x&~y)*~(x&y)+14*(x&~y)*~(x|y)"))
+(print (simplified "u8" 10 "(x|y)*(x^y) + (x&y)*(x^y) - y*(x^y) + 2*(x|y)*(x&y) + 2*(x&y)*(x&y) - 2*y*(x&y)"))
+(print (simplified "u8" 10 "((x ^ y) + 2*(x & y)) * ((x | z) + (x & z)) - x*z"))
+(print (simplified "u8" 10 "(x&y)*(x|y) + (x&~y)*(~x&y) - x*y + (x ^ z) + 2*(x & z)"))
+
+# expect stderr: ((~x ^ y) - y)
+# expect stderr: (y - x)
+# expect stderr: (x * (x + y))
+# expect stderr: ((x * (x + y)) + (y * z))
+# expect stderr: (x + z)
+# expect stderr: ((~x ^ y) - y)
+# expect stderr: (y - x)
+# expect stderr: (x * (x + y))
+# expect stderr: ((x * (x + y)) + (y * z))
+# expect stderr: (x + z)
+
+# ---
+# Semi-linear MBA: bitwise operations with constant operands, rebuilt per bit position
+# (src/linear_mba.rs, `semi_linear`). The last two are from scripts/gen-semi-linear.py.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "3*(x | 0x5c) - 2*(x & 0x5c) - (x ^ 0x5c) - 2*(x & ~0x5c)"))
+(print (simplified "i64" 10 "3*(x | y) - 2*(((z ^ 0xf0) + 0xf) - ((z ^ 0xf0) | 0xf)) - 3*(((y | 0x5e) | ~(x)) - ((y | 0x5e) & ~(x))) + 3*((y | 0x5e) ^ ~(x)) + 2*((z ^ 0xf0) & 0xf)"))
+(print (simplified "i64" 10 "-((z & 0xff00) | 0x71) - 3*~((y ^ x)) + 2*((x + y) - (x & y)) + ((((z + 0xff00) - (z | 0xff00)) + 0x71) - ((z & 0xff00) & 0x71)) + 3*(-((y ^ x)) - 0x1)"))
+(print (simplified "u8" 10 "3*(x | 0x5c) - 2*(x & 0x5c) - (x ^ 0x5c) - 2*(x & ~0x5c)"))
+(print (simplified "u8" 10 "3*(x | y) - 2*(((z ^ 0xf0) + 0xf) - ((z ^ 0xf0) | 0xf)) - 3*(((y | 0x5e) | ~(x)) - ((y | 0x5e) & ~(x))) + 3*((y | 0x5e) ^ ~(x)) + 2*((z ^ 0xf0) & 0xf)"))
+(print (simplified "u8" 10 "-((z & 0xff00) | 0x71) - 3*~((y ^ x)) + 2*((x + y) - (x & y)) + ((((z + 0xff00) - (z | 0xff00)) + 0x71) - ((z & 0xff00) & 0x71)) + 3*(-((y ^ x)) - 0x1)"))
+
+# expect stderr: (0x5b - (x | -0x5d))
+# expect stderr: (3 * (x | y))
+# expect stderr: (2 * (y | x))
+# expect stderr: (0xb8 - (x & 0x5c))
+# expect stderr: (3 * (x | y))
+# expect stderr: (2 * (y | x))
+
+# ---
+# Semi-linear regions whose shortest form is one bitwise term with several constants.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "((((((((x | y) & (z ^ z)) + (((x ^ 0x4d) | 0xf) | ((y & 0xf592) & 0x1253))) + (0x2 * (((y ^ z) | (x & 0xe65d)) - ((y ^ z) & (x & 0xe65d))))) - (0x3 * ((((x + 0xe1) - (x & 0xe1)) + ((y | y) - (y & y))) - ((x | 0xe1) & (y ^ y))))) - (0x2 * ((y ^ z) ^ (x & 0xe65d)))) - (((x | y) + (z ^ z)) - ((x | y) | (z ^ z)))) + (0x3 * ((x | 0xe1) | (y ^ y))))"))
+(print (simplified "i64" 10 "((((((-((0x2 * ~((z ^ z)))) + (0x2 * ((((z | 0xf0) ^ (y & x)) + (-((z ^ x)) - 0x1)) - (((z | 0xf0) ^ (y & x)) | ~((z ^ x)))))) - ((((y + 0x2156) - (y | 0x2156)) + 0x5c) - ((y & 0x2156) & 0x5c))) - (0x5 * ((((x + 0xbf) - (x & 0xbf)) + 0xff00) - ((x | 0xbf) & 0xff00)))) + ((y & 0x2156) | 0x5c)) + (0x5 * ((x | 0xbf) | 0xff00))) + (0x2 * (-(((z | z) - (z & z))) - 0x1)))"))
+
+# expect stderr: (((x | y) & 0x101f) | (x ^ 0x4f))
+# expect stderr: (2 * ((~x ^ z) & ((z & y) ^ (z | 0xf0))))
+
+# ---
+# Linear MBA whose values share a factor `2^k` is rebuilt as `2^k·L`.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "2*x - 4*(x & y)"))
+(print (simplified "i64" 10 "(x - (x & y)) * 8 - 8 * (y & ~x)"))
+
+# expect stderr: (2 * ((x ^ y) - y))
+# expect stderr: (8 * (x - y))
+
+# ---
+# Shapes of size 15, leaves that cancel out, 4-variable bitwise functions split as `g(A) & h(B)`,
+# blocks that must change together, leaf sets rebuilt apart, and constants cut to the bits that
+# matter.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "((((((-(((((y | y) - (y & y)) + ((y + 0xe3) - (y & 0xe3))) - ((y ^ y) | (y | 0xe3)))) - (0x2 * (((y & 0xff00) | (x & 0xcc)) | ((y & x) ^ (z ^ 0x7f))))) + (0x2 * ((y | y) & (y | x)))) + ((y | 0x82) | ~(x))) - ((y | 0x82) | ~(x))) + ((y ^ y) & (y | 0xe3))) - (0x2 * ((((y + y) - (y & y)) + ((y + x) - (y & x))) - ((y | y) | (y | x)))))"))
+(print (simplified "i64" 10 "((((((((0x2 * (((y & x) | 0xf0) - ((y & x) & 0xf0))) - (0x5 * ((((y | 0x2b09) - (y & 0x2b09)) + 0x1946) - ((y ^ 0x2b09) | 0x1946)))) - (0x2 * ((((y + 0xbf0f) - (y & 0xbf0f)) + ((z | 0xbae0) - (z & 0xbae0))) - ((y | 0xbf0f) | (z ^ 0xbae0))))) - (0x2 * ((y & x) ^ 0xf0))) + (0x3 * ((((w ^ 0x7660) & (y ^ w)) + (((x ^ 0xff00) | (w & y)) - ((x ^ 0xff00) & (w & y)))) - (((w ^ 0x7660) & (y ^ w)) & ((x ^ 0xff00) ^ (w & y)))))) + (0x5 * ((y ^ 0x2b09) & 0x1946))) + (0x2 * w)) + (0x2 * ((y | 0xbf0f) & (z ^ 0xbae0))))"))
+(print (simplified "i64" 10 "(((((((0x3 * ((((w + 0x4856) - (w | 0x4856)) + 0x28) - ((w & 0x4856) | 0x28))) + (0x2 * ((z | 0xff00) ^ 0xf6))) - ((((w ^ x) | (x & y)) + ~((y ^ z))) - (((w ^ x) | (x & y)) | ~((y ^ z))))) + (0x3 * ((((w + w) - (w & w)) + ((y | w) - (y & w))) - ((w | w) | (y ^ w))))) - (0x2 * (((z | 0xff00) | 0xf6) - ((z | 0xff00) & 0xf6)))) - (0x3 * ((w & 0x4856) & 0x28))) - (0x3 * ((w | w) & (y ^ w))))"))
+(print (simplified "i64" 10 "(((((((((0x2 * (-(((a + c) - (a & c))) - 0x1)) + (0x2 * ((((e + e) - (e | e)) + ((c + d) - (c & d))) - ((e & e) | (c | d))))) + (0x2 * (-(((e + g) - (e | g))) - 0x1))) + (0x2 * (((b | c) | (g | b)) - ((b | c) & (g | b))))) - (0x2 * ((b | c) ^ (g | b)))) + (0x2 * ((((d | d) - (d & d)) + ((f + f) - (f & f))) - ((d ^ d) & (f | f))))) - (0x2 * ((d ^ d) | (f | f)))) - ((((a | f) - (a & f)) + ((a + d) - (a & d))) - ((a ^ f) & (a | d)))) + ((a ^ f) | (a | d)))"))
+(print (simplified "i64" 10 "(((((((-((0x3 * (~(x) & 0xdcab))) + (0x3 * ((((y + 0xe45c) - (y | 0xe45c)) + 0x1c5f) - ((y & 0xe45c) | 0x1c5f)))) + (0x3 * (~(z) & 0x3b))) - (0x3 * (((-(z) - 0x1) + 0x3b) - (~(z) | 0x3b)))) - (0x3 * ((y & 0xe45c) & 0x1c5f))) + (0x3 * ((((v + 0xbb) - (v & 0xbb)) + ((v + v) - (v | v))) - ((v | 0xbb) & (v & v))))) - ((((z + 0xf0) - (z | 0xf0)) + ((w + 0xe734) - (w | 0xe734))) - ((z & 0xf0) & (w & 0xe734)))) + (0x3 * (((-(x) - 0x1) + 0xdcab) - (~(x) | 0xdcab))))"))
+(print (simplified "i64" 10 "((((((((((w ^ x) | 0x5c) - ((w ^ x) & 0x5c)) - ((w ^ x) ^ 0x5c)) - ((((z | 0xcc) - (z & 0xcc)) + 0x5e) - ((z ^ 0xcc) | 0x5e))) + ((~(v) | (v ^ 0x70)) - (~(v) & (v ^ 0x70)))) - (0x3 * ((((w + 0x85) - (w | 0x85)) + 0x72) - ((w & 0x85) & 0x72)))) - (~(v) ^ (v ^ 0x70))) + ((w ^ 0xa1) ^ 0x33)) + (0x3 * ((w & 0x85) | 0x72)))"))
+
+# expect stderr: (-2 * (((y & 0xff00) + (x & 0xcc)) | ((y & x) ^ (z ^ 0x7f))))
+# expect stderr: ((2 * w) + (3 * (((w ^ 0x7660) & (y ^ w)) | ((x ^ 0xff00) ^ (w & y)))))
+# expect stderr: -(((w ^ x) | (w & z)) & (~y ^ z))
+# expect stderr: ((2 * (((e & (c | d)) - (a | c)) - (e & g))) - 4)
+# expect stderr: ((3 * (v | 0xbb)) - ((z & 0xf0) | (w & 0xe734)))
+# expect stderr: ((0x92 ^ w) - (0x5e & (z ^ 0xcc)))
+
+# ---
+# Carry and lowest-set-bit identities (`x & -(x & -(x & y)) = x & y`), proved bit by bit, also with
+# bitwise subterms as operands.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "(x & (- (x & ((- (x + (- (((x | (x | y)) | (((x | ((~ (x & (- (~ y)))) & y)) + (x | y)) + (- (x | y)))) + (- y))))) ^ (~ (y | (y | (~ y))))))))"))
+(print (simplified "i64" 10 "((((x & (- x)) | ((x & (- x)) & (~ ((~ (x | y)) | ((~ (- (~ (x | y)))) & ((~ (x | y)) + (~ (x | y)))))))) | (~ ((~ (x | y)) | ((~ (- (~ (x | y)))) & ((~ (x | y)) + (~ (x | y))))))) | (~ ((~ (x | y)) | ((~ (- (~ (x | y)))) & ((~ (x | y)) + (~ (x | y)))))))"))
+(print (simplified "i64" 10 "(~ ((((~ x) + (- y)) + y) + (- ((((~ x) + (- y)) + y) + (- ((((~ x) + (- y)) + y) ^ (~ (~ (y | (- ((- y) | (y + y))))))))))))"))
+(print (simplified "i64" 10 "(((((-((0x2 * ((z & z) | (z | y)))) + ((x ^ z) & -(((x ^ z) & -(((x ^ z) & (y ^ z))))))) + (0x2 * (-(((z + z) - (z & -((z & -((z & z))))))) - 0x1))) + (0x2 * ((((z + z) - (z | z)) + ((z + y) - (z & y))) - ((z & z) & (z | y))))) - (0x2 * (~(z) | (x | x)))) + (0x2 * (((-(z) - 0x1) + ((x + x) - (x & x))) - (~(z) & (x | x)))))"))
+
+# expect stderr: (x & y)
+# expect stderr: (x | y)
+# expect stderr: (x ^ y)
+# expect stderr: (((z ^ x) & (z ^ y)) + (2 * ~z))
+
+# ---
+# Arithmetic leaves that are linear in the other leaves (`a - d`, `(b ^ d) - b`).
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "((b*b) & ~b) - ((((b ^ d) - b) & (b | (b * b))) - (b ^ d))"))
+(print (simplified "i64" 10 "(3*a - (d | a) - ((a - d) & (a + (d & a))))"))
+
+# expect stderr: ((b * b) | (b | ((b ^ d) - b)))
+# expect stderr: ((a - d) | (a + (d & a)))
+
+# ---
+# Related arithmetic leaves in regions of more than 6 leaves, where cancelling a leaf of `L` needs `μ`
+# other than ±1, ±2 (here -3), or the region has constant masks.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "(((y + ((~(z ^ x) - u) - (u | w))) * 3) + (((((((z ^ x) + u) + v) - y) & ((u | w) + v)) - v) * 6))"))
+(print (simplified "i64" 10 "((((v + 1) * y) + (((t & w) - (v | u)) + (-2 * ((y | z) & (((t & w) - (v | u)) + ((y & z) + (y | 0xdeadbeef))))))) + ((y | 0xdeadbeef) + z))"))
+
+# expect stderr: (3 * (((u | w) + v) ^ (~u + ((y - v) - (z ^ x)))))
+# expect stderr: ((y * v) + ((y | z) ^ (((t & w) - (v | u)) + ((y & z) + (y | 0xdeadbeef)))))
+
+# ---
+# Arithmetic leaves that are complements of a linear MBA written out in the region (`c + ~b` = `~(b -
+# c)`, `~h - e` = `~(h + e)`).
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "u8" 10 "((f | a) & (c + ~b)) + b - c"))
+(print (simplified "u8" 10 "(a & e) + (a & ~c) + ((f | a) & (c + ~b)) + b"))
+(print (simplified "i64" 10 "p - ((~h - e) & (c ^ j)) - h"))
+(print (simplified "i64" 10 "((((((c | f) * (b * a)) - (d & a)) - d) - a) - ((~d + c) & (d | e))) + ((~c ^ e) & (a + c))"))
+(print (simplified "u32" 10 "((h + l) ^ ((i | (l ^ e)) ^ (b & (i ^ c)))) + b + (2 * (b | ((h + l) & i))) - (((b | i) + (2 * b)) & ~g)"))
+
+# expect stderr: ((f | a) | (b - c))
+# expect stderr: (((a & e) + (a | c)) + ((f | a) | (b - c)))
+# expect stderr: ((p - ((c ^ j) | (h + e))) + e)
+# expect stderr: (((((c | f) * (b * a)) - (d & a)) - (d | ((d - c) | e))) - ((e ^ c) & (a + c)))
+# expect stderr: ((((b | i) + (2 * b)) & g) + ((h + l) ^ ((~i & (l ^ e)) ^ (b & c))))
+
+# ---
+# Related arithmetic leaves in regions of more than 16 leaves, on the terms around them.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "u32" 10 "(p1^q1)+(p2^q2)+(p3^q3)+(p4^q4)+(p5^q5)+(p6^q6)+(p7^q7)+(p8^q8) - b - (~(e + b) & y) - e"))
+(print (simplified "i64" 10 "(a+b+c+d+e+f+g+h+i) + (((p ^ q) | (r & (s ^ (t | (u & v))))) & (-1 - a - b - c - d - e - f - g - h - i))"))
+(print (simplified "i64" 10 "(a|b) - (c&d) + (e^f) - (g*h) + k + (m|n) - (o&p) + q + ((~(a|b) + (c&d) - (e^f) + (g*h) - k - (m|n) + (o&p) - q) & (((a - r) | (s ^ t)) ^ (b & u)))"))
+
+# expect stderr: (((((((((p1 ^ q1) + (p2 ^ q2)) + (p3 ^ q3)) + (p4 ^ q4)) + (p5 ^ q5)) + (p6 ^ q6)) + (p7 ^ q7)) + (p8 ^ q8)) - ((e + b) | y))
+# expect stderr: (((((((((a + b) + c) + d) + e) + f) + g) + h) + i) | ((p ^ q) | (r & (s ^ (t | (u & v))))))
+# expect stderr: (((q - (o & p)) + (((k - (g * h)) + (((a | b) - (c & d)) + (e ^ f))) + (m | n))) | (((a - r) | (s ^ t)) ^ (b & u)))
+
+# ---
+# The last extraction still holds a region the linear pre-pass rebuilds.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "(x & (- ((x | y) & (~ (~ (((x | y) & (- y)) | (- y)))))))"))
+
+# expect stderr: (x & y)
+
+# ---
+# Semi-linear rebuilds whose constant term is absorbed into a bitwise term.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "-2*(x & ~0xe5) - 0x1ca"))
+(print (simplified "i64" 10 "-3*(x & 0xa3) + 0x1e9"))
+(print (simplified "i64" 10 "x + 2*(x & 0x95) - 0x95"))
+(print (simplified "i64" 10 "((y & ~0x36) ^ 0x627e) - 0x34"))
+(print (simplified "i64" 10 "3*z + (y & ~0xff3a) - (0xff00 & y) + 0xff3a"))
+(print (simplified "i64" 10 "(0x7fffffffffff004f & x) + 0xffb0 + (x & 0x7fffffffffffc6ff)"))
+(print (simplified "i64" 10 "x + (-0x7ffffffffffffff8 & z) - ((0x7fffffffffffff47 & z) + 0xb8)"))
+(print (simplified "i64" 10 "(~x | 0x5c00) - (0xa300 & x) + 0xfb72"))
+(print (simplified "u8" 10 "7*((((x | 0x61) - (x & 0x61)) + 0xd9f) - ((x ^ 0x61) | 0xd9f)) + ((x ^ 0xe6) & ~(x)) - ((((x | 0xe6) - (x & 0xe6)) + (-(x) - 0x1)) - ((x ^ 0xe6) | ~(x))) + 3*((y | 0x61) - (y & 0x61)) - 7*((x ^ 0x61) & 0xd9f)"))
+(print (simplified "u8" 10 "-7*(~(y) ^ ~(y)) + 7*((~(y) | ~(y)) - (~(y) & ~(y))) + ~((y | x)) - (-(((y + x) - (y & x))) - 0x1) + y + ((y | 0xbf) - (y & 0xbf)) - 3*(-((-(x) - 0x1)) - 0x1) + 3*~(~(x))"))
+(print (simplified "u8" 10 "5*((y ^ 0xf) & 0xb768) - (x ^ 0xa1) - 5*(((y ^ 0x1c) | 0x4b) - ((y ^ 0x1c) & 0x4b)) + 5*((y ^ 0x1c) ^ 0x4b) - 5*((((y | 0xf) - (y & 0xf)) + 0xb768) - ((y ^ 0xf) | 0xb768))"))
+
+# expect stderr: (-2 * (x | 0xe5))
+# expect stderr: (3 * (~x & 0xa3))
+# expect stderr: ((2 * x) - (x ^ 0x95))
+# expect stderr: ((y & -0x37) ^ 0x624a)
+# expect stderr: (((y & -0x3b) ^ 0xff3a) + (3 * z))
+# expect stderr: ((0x3900 ^ (x | 0xc6b0)) + x)
+# expect stderr: (x - ((z | 0xb0) ^ 8))
+# expect stderr: ((0x5871 - x) + ((x & 0xff00) ^ 0xa300))
+# expect stderr: (3 * (y ^ 0x61))
+# expect stderr: (y + (y ^ 0xbf))
+# expect stderr: -(x ^ 0xa1)
+
+# ---
+# `c·b + c = -c·~b` drops the constant term.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "4*((x^z) & (y^z)) + 4"))
+(print (simplified "i64" 10 "2 + x*2"))
+
+# expect stderr: (-4 * ~((z ^ y) & (x ^ z)))
+# expect stderr: (-2 * ~x)
+
+# ---
+# Non-polynomial MBA: a linear MBA identity over A, B with arithmetic expressions substituted for A
+# and B (MBA-Obfuscator nonpoly samples). The arithmetic operands of bitwise operations are leaves of
+# the outer region.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "9*((-1*(x^y))&(-1*(x|y)))+19*((-1*(x^y))&~(-1*(x|y)))-11*((-1*(x^y))^(-1*(x|y)))-7*((-1*(x^y))|~(-1*(x|y)))+7*~((-1*(x^y))|(-1*(x|y)))+12*~((-1*(x^y))|~(-1*(x|y)))-3*(x&~y)-4*(x&y)"))
+(print (simplified "i64" 10 "-9*((5*y)&(1*~(x&~y)))-10*((5*y)&~(1*~(x&~y)))+11*~((5*y)&(1*~(x&~y)))+11*~((5*y)^(1*~(x&~y)))-22*~((5*y)|(1*~(x&~y)))-10*~((5*y)|~(1*~(x&~y)))-1*~(x|y)-17*~(x|~y)-17*(x&y)"))
+(print (simplified "i64" 10 "-3*((3*(x|y))&(1*x))+5*~((3*(x|y))&~(1*x))-6*~((3*(x|y))|(1*x))-4*~((3*(x|y))|~(1*x))+1*~(1*x)-1*~(x&y)-4*(x&~y)-5*(x&y)"))
+
+# expect stderr: ((-3 * x) - (2 * (x | y)))
+# expect stderr: (-0xb * y)
+# expect stderr: ((3 * (~x & y)) + 1)
+
+# ---
+# Lowest set bit mask.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "y + (x & -(x & -x))"))
+(print (simplified "u64" 10 "(x & -(x & -x)) ^ x"))
+(print (simplified "i64" 10 "(-y & ~(y & (2*y))) + y"))
+(print (simplified "i64" 10 "x ^ ((2*y) & (y & -y))"))
+(print (simplified "i64" 10 "((x - 1) | (x & (2*x))) - x"))
+(print (simplified "i64" 10 "(((-2*x) & (x - 1)) | x) - x"))
+(print (simplified "i64" 10 "-(y | -(x|y)) | y"))
+(print (simplified "u8" 10 "(-y & ~(y & (2*y))) + y"))
+(print (simplified "u8" 10 "x ^ ((2*y) & (y & -y))"))
+(print (simplified "u8" 10 "((x - 1) | (x & (2*x))) - x"))
+(print (simplified "u8" 10 "(((-2*x) & (x - 1)) | x) - x"))
+(print (simplified "u8" 10 "-(y | -(x|y)) | y"))
+
+# expect stderr: (y + x)
+# expect stderr: 0
+# expect stderr: 0
+# expect stderr: x
+# expect stderr: -1
+# expect stderr: 0
+# expect stderr: (y | x)
+# expect stderr: 0
+# expect stderr: x
+# expect stderr: 0xff
+# expect stderr: 0
+# expect stderr: (y | x)
+
+# ---
+# Trailing zeros of multiple.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "(x * y) & (-y | y)"))
+(print (simplified "i64" 10 "2 - ((((2 - y*x) & ~k) & 1) | (((y | -y) & (-x*y)) + 2))"))
+(print (simplified "i64" 10 "((x << z) * y + (y & k) * 3) & (y | ~(y - 1))"))
+(print (simplified "i64" 10 "(x * y) & -(y & -y)"))
+(print (simplified "i64" 10 "(x + y) & (y | -y)"))
+(print (simplified "u8" 10 "(x * y) & (-y | y)"))
+(print (simplified "u8" 10 "2 - ((((2 - y*x) & ~k) & 1) | (((y | -y) & (-x*y)) + 2))"))
+(print (simplified "u8" 10 "((x << z) * y + (y & k) * 3) & (y | ~(y - 1))"))
+(print (simplified "u8" 10 "(x * y) & -(y & -y)"))
+(print (simplified "u8" 10 "(x + y) & (y | -y)"))
+
+# expect stderr: (x * y)
+# expect stderr: (x * y)
+# expect stderr: (((x << z) * y) + (3 * (y & k)))
+# expect stderr: (x * y)
+# expect stderr: ((x + y) & (y | -y))
+# expect stderr: (x * y)
+# expect stderr: (x * y)
+# expect stderr: (((x << z) * y) + (3 * (y & k)))
+# expect stderr: (x * y)
+# expect stderr: ((x + y) & (y | -y))
+
+# ---
+# Square parity.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(x*x) & 1"))
+(print (simplified "i8" 10 "(x*x) & 2"))
+(print (simplified "i8" 10 "(x*(x+1)) & 1"))
+(print (simplified "i8" 10 "(x*~x) & 1"))
+
+# expect stderr: (x & 1)
+# expect stderr: 0
+# expect stderr: 0
+# expect stderr: 0
+
+# ---
+# Shift then mask.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i32" 10 "(x >> 4) << 4"))
+(print (simplified "i32" 10 "(x << 4) >> 4"))
+(print (simplified "u32" 10 "(x << 4) >> 4"))
+
+# expect stderr: (x & -0x10)
+# expect stderr: ((0x10 * x) >> 4)
+# expect stderr: (x & 0xfffffff)
+
+# ---
+# Disjoint masks two vars.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "u32" 10 "((hi & 0xff00) + (lo & 0xff)) ^ ((hi & 0xff00) | (lo & 0xff))"))
+(print (simplified "u32" 10 "((hi & 0xff00) ^ (lo & 0xff)) - ((hi & 0xff00) | (lo & 0xff))"))
+
+# expect stderr: 0
+# expect stderr: 0

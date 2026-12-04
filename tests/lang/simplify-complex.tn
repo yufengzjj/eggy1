@@ -1,0 +1,444 @@
+# Complex to sub.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "x + (~y + 1)"))
+(print (simplified "i8" 10 "(x ^ y) - 2*(~x & y)"))
+(print (simplified "i8" 10 "(x & ~y) - (~x & y)"))
+(print (simplified "i8" 10 "2*(x & ~y) - (x ^ y)"))
+(print (simplified "i8" 10 "~x - ~y"))
+
+# expect stderr: (x - y)
+# expect stderr: (x - y)
+# expect stderr: (x - y)
+# expect stderr: (x - y)
+# expect stderr: (y - x)
+
+# ---
+# Complex to add.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "x - (~y + 1)"))
+(print (simplified "i8" 10 "(x ^ y) + 2*(x & y)"))
+(print (simplified "i8" 10 "(x | y) + (x & y)"))
+(print (simplified "i8" 10 "2*(x | y) - (x ^ y)"))
+(print (simplified "i8" 10 "2*(x | y | z) - (x ^ (y | z))"))
+(print (simplified "i8" 10 "(a ^ 5) + 2*(a & 5)"))
+(print (simplified "i8" 10 "((a & 0xff) ^ 0x12) + 2*(a & 0x12)"))
+(print (simplified "i8" 10 "(a ^ 0xfe) + 2*(a | 0x01)"))
+
+# expect stderr: (x + y)
+# expect stderr: (x + y)
+# expect stderr: (x + y)
+# expect stderr: (x + y)
+# expect stderr: (x + (y | z))
+# expect stderr: (a + 5)
+# expect stderr: (a + 0x12)
+# expect stderr: a
+
+# ---
+# Complex off by one.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "2*(x | y) + (x ^ ~y)"))
+(print (simplified "i8" 10 "(x | ~y) + y"))
+(print (simplified "i8" 10 "(x + y) + ~(x & y)"))
+(print (simplified "i8" 10 "~(x ^ y) + 2*(x | y)"))
+(print (simplified "i8" 10 "~(x ^ y) - (-2 * (x | y))"))
+
+# expect stderr: ((x + y) - 1)
+# expect stderr: ((x & y) - 1)
+# expect stderr: ((x | y) - 1)
+# expect stderr: ((x + y) - 1)
+# expect stderr: ((x + y) - 1)
+
+# ---
+# Complex decrement.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(-x - 1) - (-2 * x)"))
+(print (simplified "i8" 10 "2*x + ~x"))
+(print (simplified "i8" 10 "(~x | 1) + x"))
+
+# expect stderr: (x - 1)
+# expect stderr: (x - 1)
+# expect stderr: ((x & 1) - 1)
+
+# ---
+# Complex to and.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(~x | y) - ~x"))
+(print (simplified "i8" 10 "(x + y) - (x | y)"))
+(print (simplified "i8" 10 "(x | y) - (x ^ y)"))
+(print (simplified "i8" 10 "(x | y) & ~(x ^ y)"))
+(print (simplified "i8" 10 "(x & y) & ~(x ^ y)"))
+(print (simplified "i8" 10 "x & ~(x ^ y)"))
+(print (simplified "i8" 10 "(~x | y) + (x + 1)"))
+(print (simplified "i8" 10 "(x | y) & (x ^ ~y)"))
+(print (simplified "i8" 10 " (x ^ ~y) & y"))
+(print (simplified "i8" 10 "a & ~(a ^ b)"))
+
+# expect stderr: (x & y)
+# expect stderr: (x & y)
+# expect stderr: (x & y)
+# expect stderr: (x & y)
+# expect stderr: (x & y)
+# expect stderr: (x & y)
+# expect stderr: (x & y)
+# expect stderr: (x & y)
+# expect stderr: (x & y)
+# expect stderr: (a & b)
+
+# ---
+# Complex to andnot.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(x | y) - y"))
+(print (simplified "i8" 10 "x - (x & y)"))
+(print (simplified "i8" 10 "x ^ (x & y)"))
+(print (simplified "i8" 10 "x & (x ^ y)"))
+(print (simplified "i8" 10 "(x | y) ^ y"))
+(print (simplified "i8" 10 "(x | y) - x"))
+
+# expect stderr: (x & ~y)
+# expect stderr: (x & ~y)
+# expect stderr: (x & ~y)
+# expect stderr: (x & ~y)
+# expect stderr: (x & ~y)
+# expect stderr: (y & ~x)
+
+# ---
+# Complex to or.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(x + y) - (x & y)"))
+(print (simplified "i8" 10 "(x - y) - (x & -y)"))
+(print (simplified "i8" 10 "(x & y) + (x ^ y)"))
+(print (simplified "i8" 10 "(x ^ y) + (x & y)"))
+(print (simplified "i8" 10 "((x + y) + 1) + ~(x & y)"))
+(print (simplified "i8" 10 "(x + (x ^ y)) - (x & ~y)"))
+(print (simplified "i8" 10 "(x & y) | (x ^ y)"))
+(print (simplified "i8" 10 "(x & (y ^ z)) | ((x ^ y) ^ z)"))
+(print (simplified "i8" 10 "(x ^ y) | y"))
+(print (simplified "i8" 10 "(x & y) ^ (x ^ y)"))
+(print (simplified "i8" 10 "x ^ (~x & y)"))
+(print (simplified "i8" 10 "(x & ~y) + y"))
+(print (simplified "i8" 10 "(x | y) | (~x ^ ~y)"))
+(print (simplified "i8" 10 "(x & y) | ~(~x ^ y)"))
+(print (simplified "i8" 10 "(~x & y) | x"))
+(print (simplified "i8" 10 "~(~x | ~y) | (x ^ y)"))
+(print (simplified "i8" 10 "a + (~a & b)"))
+(print (simplified "i8" 10 "a ^ (~a & b)"))
+
+# expect stderr: (x | y)
+# expect stderr: (x | -y)
+# expect stderr: (x | y)
+# expect stderr: (x | y)
+# expect stderr: (x | y)
+# expect stderr: (x | y)
+# expect stderr: (x | y)
+# expect stderr: (x | (y ^ z))
+# expect stderr: (x | y)
+# expect stderr: (x | y)
+# expect stderr: (x | y)
+# expect stderr: (x | y)
+# expect stderr: (x | y)
+# expect stderr: (x | y)
+# expect stderr: (x | y)
+# expect stderr: (x | y)
+# expect stderr: (a | b)
+# expect stderr: (a | b)
+
+# ---
+# Complex to or not.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "~x ^ (x & y)"))
+(print (simplified "i8" 10 "(x - y) + (~x | y)"))
+(print (simplified "i8" 10 "(~x | y) ^ (x ^ y)"))
+
+# expect stderr: (y | ~x)
+# expect stderr: (x | ~y)
+# expect stderr: (x | ~y)
+
+# ---
+# Complex to xor.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "~x ^ ~y"))
+(print (simplified "i8" 10 "(x | y) - (x & y)"))
+(print (simplified "i8" 10 "2*(x | y) - (x + y)"))
+(print (simplified "i8" 10 "(x + y) - 2*(x & y)"))
+(print (simplified "i8" 10 "((x - y) - 2*(x | ~y)) - 2"))
+(print (simplified "i8" 10 "x - (2*(x & y) - y)"))
+(print (simplified "i8" 10 "x - (2*(y & ~(x ^ y)) - y)"))
+(print (simplified "i8" 10 "x - (2*(x & y) - y)"))
+(print (simplified "i8" 10 "(x & ~y) | (~x & y)"))
+(print (simplified "i8" 15 "(~x & y) ^ (x & ~y)"))
+(print (simplified "i8" 10 "(x & y) ^ (x | y)"))
+(print (simplified "i8" 10 "(x - y) + 2*(~x & y)"))
+(print (simplified "i8" 20 "~x + (2*x | 2)"))
+(print (simplified "i8" 10 "((y ^ z) ^ (x ^ z))"))
+(print (simplified "i8" 10 "((x ^ z) & (y ^ ~z)) | ((x ^ ~z) & (y ^ z))"))
+
+# expect stderr: (x ^ y)
+# expect stderr: (x ^ y)
+# expect stderr: (x ^ y)
+# expect stderr: (x ^ y)
+# expect stderr: (x ^ y)
+# expect stderr: (x ^ y)
+# expect stderr: (x ^ y)
+# expect stderr: (x ^ y)
+# expect stderr: (x ^ y)
+# expect stderr: (x ^ y)
+# expect stderr: (x ^ y)
+# expect stderr: (x ^ y)
+# expect stderr: (x ^ 1)
+# expect stderr: (y ^ x)
+# expect stderr: (x ^ y)
+
+# ---
+# Complex to xor variants.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 20 "(x & ~y) - (x & y)"))
+(print (simplified "i8" 10 "x - 2*(x & y)"))
+(print (simplified "i8" 10 "(x - y) - 2*(x | ~y)"))
+(print (simplified "i8" 10 "(x - y) - 2*(~(~x & y))"))
+(print (simplified "i8" 10 "(x + y) - (x ^ y)"))
+(print (simplified "i8" 10 "2 + 2*(y + (x | ~y))"))
+(print (simplified "i8" 10 "-(x & y) - (x & y)"))
+
+# expect stderr: ((x ^ y) - y)
+# expect stderr: ((x ^ y) - y)
+# expect stderr: (2 + (x ^ y))
+# expect stderr: (2 + (x ^ y))
+# expect stderr: (2 * (x & y))
+# expect stderr: (2 * (y & x))
+# expect stderr: (-2 * (x & y))
+
+# ---
+# Complex to not.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "-x - 1"))
+(print (simplified "i8" 10 "~(x | y) | ~y"))
+(print (simplified "i8" 10 "(x - 1) - 2*x"))
+(print (simplified "i8" 10 "~(x ^ y) ^ y"))
+(print (simplified "i8" 10 "~(x - 1)"))
+(print (simplified "i8" 10 "(x & y) ^ (x | ~y)"))
+(print (simplified "i8" 10 "(x & ~y) | ~(x | y)"))
+
+# expect stderr: ~x
+# expect stderr: ~y
+# expect stderr: ~x
+# expect stderr: ~x
+# expect stderr: -x
+# expect stderr: ~y
+# expect stderr: ~y
+
+# ---
+# Complex to nand nor xnor.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(x ^ y) | ~(x | y)"))
+(print (simplified "i8" 10 "~x | ~y"))
+(print (simplified "i8" 10 "~x & ~y"))
+(print (simplified "i8" 10 "(~x | ~y) | (x ^ y)"))
+(print (simplified "i8" 10 "~x | (x ^ y)"))
+(print (simplified "i8" 10 "(x & y) | ~(x | y)"))
+(print (simplified "i8" 10 "(x & y) | (~x & ~y)"))
+(print (simplified "i8" 10 "(x | y) ^ (~x | ~y)"))
+(print (simplified "i8" 10 "(x | ~y) & (~x | y)"))
+(print (simplified "i8" 10 "(x ^ ~y) - 2*(x & y)"))
+(print (simplified "i8" 10 "((x ^ z) & (y ^ z)) | ((x ^ ~z) & (y ^ ~z))"))
+(print (simplified "i8" 10 "((y ^ z) ^ (x ^ ~z))"))
+
+# expect stderr: ~(x & y)
+# expect stderr: ~(x & y)
+# expect stderr: ~(x | y)
+# expect stderr: ~(x & y)
+# expect stderr: ~(x & y)
+# expect stderr: ~(x ^ y)
+# expect stderr: ~(x ^ y)
+# expect stderr: ~(x ^ y)
+# expect stderr: ~(x ^ y)
+# expect stderr: ~(x + y)
+# expect stderr: ~(x ^ y)
+# expect stderr: ~(y ^ x)
+
+# ---
+# Complex to neg.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(x ^ y) - 2*(x | y)"))
+(print (simplified "i8" 10 "(-2 * (x | y)) + (x ^ y)"))
+(print (simplified "i8" 10 "(x ^ (y | z)) - 2*((x | y) | z)"))
+(print (simplified "i8" 10 "(x & y) - (x + y)"))
+(print (simplified "i8" 10 "(x & y) - (x | y)"))
+(print (simplified "i8" 10 "(x + y) - 2*(x | y)"))
+
+# expect stderr: -(x + y)
+# expect stderr: -(x + y)
+# expect stderr: -(x + (y | z))
+# expect stderr: -(x | y)
+# expect stderr: -(x ^ y)
+# expect stderr: -(x ^ y)
+
+# ---
+# Complex to x.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(x & y) + (x & ~y)"))
+(print (simplified "i8" 10 "(x & y) ^ (x & ~y)"))
+(print (simplified "i8" 10 "x & (x | y)"))
+(print (simplified "i8" 10 "(x | y) - (~x & y)"))
+
+# expect stderr: x
+# expect stderr: x
+# expect stderr: x
+# expect stderr: x
+
+# ---
+# Complex multiply.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(x | y)*(x & y) + (x & ~y)*(y & ~x)"))
+(print (simplified "i8" 10 "(x | y)*(x & y) + ~(x | ~y)*(x & ~y)"))
+
+# expect stderr: (x * y)
+# expect stderr: (x * y)
+
+# ---
+# Complex distributivity.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(x & z) | (y & z)"))
+(print (simplified "i8" 10 "(x & z) ^ (y & z)"))
+(print (simplified "i8" 10 "(x | y) + (x & ~y)"))
+
+# expect stderr: (z & (x | y))
+# expect stderr: (z & (x ^ y))
+# expect stderr: (x + (x ^ y))
+
+# ---
+# Complex three variable or.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(~x | (~y & z)) + (x + (y & z)) - z"))
+(print (simplified "i8" 10 "((((~y & z) & x) + -1) + -(~y & z))"))
+
+# expect stderr: (x | (y | ~z))
+# expect stderr: (y | (x | ~z))
+
+# ---
+# Complex full adder.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(x^y^z) + 2*((x&y)|(x&z)|(y&z))"))
+(print (simplified "i8" 10 "(x^y^z) + 2*((x&y)|((x^y)&z))"))
+
+# expect stderr: (x + (y + z))
+# expect stderr: (x + (y + z))
+
+# ---
+# Complex annihilation.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(a - 1) & (-a)"))
+(print (simplified "i8" 10 "(a - 1) | (-a)"))
+(print (simplified "i8" 10 "(a - 1) ^ (-a)"))
+
+# expect stderr: 0
+# expect stderr: -1
+# expect stderr: -1
+
+# ---
+# Complex shift distribution.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(x >> z) & (y >> z)"))
+(print (simplified "i8" 10 "(x >> 3) ^ (y >> 3)"))
+(print (simplified "i8" 10 "(x << 3) | (y << 3)"))
+(print (simplified "i8" 10 "(x << 2) + (y << 2)"))
+(print (simplified "i8" 10 "(a - a) << b"))
+
+# expect stderr: ((x & y) >> z)
+# expect stderr: ((x ^ y) >> 3)
+# expect stderr: (8 * (x | y))
+# expect stderr: (4 * (x + y))
+# expect stderr: 0
+
+# ---
+# Complex constant masks.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "a & 0xff"))
+(print (simplified "i8" 10 "a ^ 0xff"))
+(print (simplified "i8" 10 "a * 0x100"))
+(print (simplified "i8" 10 "a | 0xff"))
+(print (simplified "i8" 10 "(x * x) & 3"))
+
+# expect stderr: a
+# expect stderr: ~a
+# expect stderr: 0
+# expect stderr: -1
+# expect stderr: (x & 1)
+
+# ---
+# Constant-gated identities (sign-bit / disjoint / Mersenne mask).
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(x & 0xf0) + (x & 0x0f)"))
+(print (simplified "i8" 10 "(x & 0xf0) | (x & 0x0f)"))
+(print (simplified "i8" 10 "(x & 0xf0) ^ (x & 0x0f)"))
+(print (simplified "i8" 10 "(x + 0x80) ^ 0x80"))
+(print (simplified "i8" 10 "(x ^ 0x80) - 0x80"))
+(print (simplified "i8" 10 "(x & 0x0f) + (x & 0x30)"))
+(print (simplified "i8" 10 "((x & 7) * (y & 7)) & 7"))
+
+# expect stderr: x
+# expect stderr: x
+# expect stderr: x
+# expect stderr: x
+# expect stderr: x
+# expect stderr: (x & 0x3f)
+# expect stderr: ((x * y) & 7)
+
+# ---
+# Complex demorgan add to zero.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(~x - y) ^ ~(x + y)"))
+(print (simplified "i8" 10 "(~x + y) ^ ~(x - y)"))
+(print (simplified "i8" 10 "(0 - ~x) ^ (x + 1)"))
+
+# expect stderr: 0
+# expect stderr: 0
+# expect stderr: 0
+
+# ---
+# Complex masked merge.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 15 "((x ^ 0x12) & 1) | ((x ^ 8) & 0xfe)"))
+(print (simplified "i8" 15 "((x ^ 8) | (1 & x))"))
+
+# expect stderr: (x ^ 8)
+# expect stderr: (x ^ 8)
+
+# ---
+# Complex misc.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i8" 10 "(x - 7) + 11*(x - 8)"))
+(print (simplified "i8" 10 "2*x - (x & ~y)"))
+(print (simplified "i8" 10 "(x & ~y) - 2*x"))
+(print (simplified "i8" 10 "~x & (~x ^ c)"))
+(print (simplified "i8" 10 "(x + y) - 2*(x | (y - 1))"))
+
+# expect stderr: ((0xc * x) - 0x5f)
+# expect stderr: (x + (x & y))
+# expect stderr: -(x + (x & y))
+# expect stderr: ~(x | c)
+# expect stderr: (2 + (x ^ -y))

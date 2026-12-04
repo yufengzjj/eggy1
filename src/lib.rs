@@ -1113,3 +1113,33 @@ impl Default for Cli {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{magic_div_s, magic_div_u, magic_s, magic_u, pow2_div};
+
+    /// Magic pairs of Hacker's Delight ch. 10 (W = 32) and the divisors recovered from them.
+    #[test]
+    fn magic_numbers() {
+        assert_eq!(magic_s(3, 32), Some((0x55555556, 0, false)));
+        assert_eq!(magic_s(5, 32), Some((0x66666667, 1, false)));
+        assert_eq!(magic_s(7, 32), Some((0x92492493, 2, true)));
+        let (mu3, s3, a3) = magic_u(3, 32).unwrap();
+        assert_eq!((mu3 & 0xffffffff, s3, a3), (0xAAAAAAAB, 1, false));
+        let (mu7, s7, a7) = magic_u(7, 32).unwrap();
+        assert_eq!((mu7 & 0xffffffff, s7, a7), (0x24924925, 3, true));
+        assert_eq!(magic_div_s(0x55555556, 0, 32, false), Some(3));
+        assert_eq!(magic_div_s(0x66666667, 1, 32, false), Some(5));
+        assert_eq!(magic_div_s(0x92492493u32 as i32 as i64, 2, 32, true), Some(7));
+        assert_eq!(magic_div_u(0xAAAAAAABu32 as i32 as i64, 1, 32, false), Some(3));
+        assert_eq!(magic_div_u(0x24924925, 3, 32, true), Some(7));
+        assert_eq!(magic_div_s(0x12345678, 1, 32, false), None);
+        assert_eq!(magic_div_u(0x12345678, 3, 32, true), None);
+        assert_eq!(magic_div_s(5, 100, 64, false), None);
+        assert_eq!(magic_div_u(5, 64, 64, false), None);
+        assert_eq!(magic_div_u(5, i64::MAX, 64, true), None);
+        assert_eq!(pow2_div(7, 3, 32), Some(8));
+        assert_eq!(pow2_div(6, 3, 32), None);
+        assert_eq!(pow2_div(0x7fffffff, 31, 32), None);
+    }
+}

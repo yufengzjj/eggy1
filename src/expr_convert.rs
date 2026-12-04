@@ -226,46 +226,6 @@ pub fn parse_infix(expr: &str) -> Result<String, String> {
     Ok(prefix_to_egglog(&ast_to_prefix(&ast), true))
 }
 
-/// Canonical form modulo associativity/commutativity of + * & | ^ :
-/// same-operator chains are flattened and operands sorted, so two
-/// AC-equivalent expressions produce identical strings.
-pub fn ac_canon_infix(expr: &str) -> String {
-    let tokens = tokenize(expr);
-    let (ast, rest) = parse_infix_expr(&tokens, 0).unwrap_or_else(|e| panic!("{e}: {expr}"));
-    assert!(rest.is_empty(), "Unconsumed tokens: {:?}", rest);
-    ac_canon(&ast)
-}
-
-fn ac_canon(ast: &Ast) -> String {
-    match ast {
-        Ast::Num(n) => format!("#{}", *n as i64),
-        Ast::Operand(s) => s.clone(),
-        Ast::UnaryOp(op, a) => format!("({} {})", op, ac_canon(a)),
-        Ast::BinaryOp(op, l, r) => {
-            if matches!(op.as_str(), "+" | "*" | "&" | "|" | "^") {
-                let mut parts = Vec::new();
-                ac_flatten(op, l, &mut parts);
-                ac_flatten(op, r, &mut parts);
-                parts.sort();
-                format!("({} {})", op, parts.join(" "))
-            } else {
-                format!("({} {} {})", op, ac_canon(l), ac_canon(r))
-            }
-        }
-    }
-}
-
-fn ac_flatten(op: &str, ast: &Ast, out: &mut Vec<String>) {
-    if let Ast::BinaryOp(o, l, r) = ast {
-        if o == op {
-            ac_flatten(op, l, out);
-            ac_flatten(op, r, out);
-            return;
-        }
-    }
-    out.push(ac_canon(ast));
-}
-
 pub fn infix_to_prefix(expr: &str) -> String {
     let tokens = tokenize(expr);
     let (ast, rest) = parse_infix_expr(&tokens, 0).unwrap_or_else(|e| panic!("{e}: {expr}"));
@@ -572,4 +532,45 @@ pub fn is_egglog(s: &str) -> bool {
     let head: String = rest.chars().take_while(char::is_ascii_alphanumeric).collect();
     let after = rest[head.len()..].trim_start();
     HEADS.contains(&head.as_str()) && after.starts_with(|c: char| c == '(' || c == '"' || c == '-' || c.is_ascii_digit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prefix_to_infix;
+
+    #[test]
+    fn prefix_to_infix_forms() {
+        for (prefix, infix) in [
+            ("(+ a b)", "(a + b)"),
+            ("(- a b)", "(a - b)"),
+            ("(* a b)", "(a * b)"),
+            ("(/ a b)", "(a / b)"),
+            ("(% a b)", "(a % b)"),
+            ("(& a b)", "(a & b)"),
+            ("(| a b)", "(a | b)"),
+            ("(^ a b)", "(a ^ b)"),
+            ("(<< a b)", "(a << b)"),
+            ("(>> a b)", "(a >> b)"),
+            ("(+ (+ a b) c)", "((a + b) + c)"),
+            ("(+ a (* b c))", "(a + (b * c))"),
+            ("(* (* a b) c)", "((a * b) * c)"),
+            ("(* (+ a b) (- c d))", "((a + b) * (c - d))"),
+            ("(| (& a b) c)", "((a & b) | c)"),
+            ("(^ a (& b c))", "(a ^ (b & c))"),
+            ("(& a (% b c))", "(a & (b % c))"),
+            ("(/ (* (+ a b) (- c d)) e)", "(((a + b) * (c - d)) / e)"),
+            ("(+ a (* b (- c (/ d (+ e f)))))", "(a + (b * (c - (d / (e + f)))))"),
+            ("(| (& a b) (% (* (+ c d) (^ e f)) g))", "((a & b) | (((c + d) * (e ^ f)) % g))"),
+            ("-a", "-a"),
+            ("~a", "~a"),
+            ("-(+ a b)", "-(a + b)"),
+            ("~(& a b)", "~(a & b)"),
+            ("(+ -a b)", "(-a + b)"),
+            ("(& a ~b)", "(a & ~b)"),
+            ("(+ -(& a b) ~(* c d))", "(-(a & b) + ~(c * d))"),
+            ("(+ ~-a -~b)", "(~-a + -~b)"),
+        ] {
+            assert_eq!(prefix_to_infix(prefix), infix, "{prefix}");
+        }
+    }
 }

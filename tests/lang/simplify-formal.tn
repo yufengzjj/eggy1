@@ -1,0 +1,246 @@
+# Formal identity and absorption.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "a + 0"))
+(print (simplified "i64" 10 "0 + a"))
+(print (simplified "i64" 10 "a + 0 + b"))
+(print (simplified "i64" 10 "a * 1"))
+(print (simplified "i64" 10 "1 * a"))
+(print (simplified "i64" 10 "a * 0"))
+(print (simplified "i64" 10 "0 * a"))
+(print (simplified "i64" 10 "a - 0"))
+(print (simplified "i64" 10 "0 - a"))
+(print (simplified "i64" 10 "a & a"))
+(print (simplified "i64" 10 "a | a"))
+(print (simplified "i64" 10 "a ^ a"))
+(print (simplified "i64" 10 "a & 0"))
+(print (simplified "i64" 10 "a | 0"))
+(print (simplified "i64" 10 "a ^ 0"))
+(print (simplified "i64" 10 "a & -1"))
+(print (simplified "i64" 10 "a | -1"))
+(print (simplified "i64" 10 "a ^ -1"))
+(print (simplified "i64" 10 "~(~a)"))
+(print (simplified "i64" 10 "a & ~a"))
+(print (simplified "i64" 10 "a | ~a"))
+(print (simplified "i64" 10 "a & (a | b)"))
+(print (simplified "i64" 10 "a | (a & b)"))
+(print (simplified "i64" 10 "x & (x | y)"))
+(print (simplified "i64" 10 "(x | y) & x"))
+(print (simplified "i64" 10 "a + b * 0"))
+(print (simplified "i64" 10 "a * (1 + 0)"))
+(print (simplified "i64" 10 "a * (b - b)"))
+(print (simplified "i64" 10 "0 * (a + b + c)"))
+(print (simplified "i64" 10 "1 * (a + b + c)"))
+(print (simplified "i64" 10 "(a + b) - (a + b)"))
+
+# expect stderr: a
+# expect stderr: a
+# expect stderr: (a + b)
+# expect stderr: a
+# expect stderr: a
+# expect stderr: 0
+# expect stderr: 0
+# expect stderr: a
+# expect stderr: -a
+# expect stderr: a
+# expect stderr: a
+# expect stderr: 0
+# expect stderr: 0
+# expect stderr: a
+# expect stderr: a
+# expect stderr: a
+# expect stderr: -1
+# expect stderr: ~a
+# expect stderr: a
+# expect stderr: 0
+# expect stderr: -1
+# expect stderr: a
+# expect stderr: a
+# expect stderr: x
+# expect stderr: x
+# expect stderr: a
+# expect stderr: a
+# expect stderr: 0
+# expect stderr: 0
+# expect stderr: (a + (b + c))
+# expect stderr: 0
+
+# ---
+# Formal cancellation.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "a - a"))
+(print (simplified "i64" 10 "a - a + b"))
+(print (simplified "i64" 10 "a + b - a"))
+(print (simplified "i64" 10 "a + b - b - a"))
+(print (simplified "i64" 10 "a + 5 - 5"))
+(print (simplified "i64" 10 "a - b + c - a + b - c"))
+(print (simplified "i64" 10 "a + (~a + 1)"))
+(print (simplified "i64" 10 "a + -a"))
+
+# expect stderr: 0
+# expect stderr: b
+# expect stderr: b
+# expect stderr: 0
+# expect stderr: a
+# expect stderr: 0
+# expect stderr: 0
+# expect stderr: 0
+
+# ---
+# Formal constant folding.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "5 + 3"))
+(print (simplified "i64" 10 "17 - 8"))
+(print (simplified "i64" 10 "4 * 6"))
+(print (simplified "i64" 10 "6 / 2"))
+(print (simplified "i64" 10 "10 % 3"))
+(print (simplified "i64" 10 "~0"))
+(print (simplified "i64" 10 "~-1"))
+(print (simplified "i64" 10 "a + 1 + 3"))
+(print (simplified "i64" 10 "a + b + 0 + c + 0"))
+
+# expect stderr: 8
+# expect stderr: 9
+# expect stderr: 0x18
+# expect stderr: 3
+# expect stderr: 1
+# expect stderr: -1
+# expect stderr: 0
+# expect stderr: (a + 4)
+# expect stderr: (a + (b + c))
+
+# ---
+# Formal term collection.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "a + a"))
+(print (simplified "i64" 10 "a + a + a"))
+(print (simplified "i64" 10 "2 * a + 3 * a"))
+(print (simplified "i64" 10 "3 * a + 5 * a + 2 * a"))
+(print (simplified "i64" 10 "(2 * a) + (3 * a) + a"))
+(print (simplified "i64" 10 "(x << 2) + x"))
+(print (simplified "i64" 10 "12 + a + 8 + b - 20"))
+
+# expect stderr: (2 * a)
+# expect stderr: (3 * a)
+# expect stderr: (5 * a)
+# expect stderr: (0xa * a)
+# expect stderr: (6 * a)
+# expect stderr: (5 * x)
+# expect stderr: (a + b)
+
+# ---
+# Formal polynomial.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "((a + b) * c - d) + (d - a * c)"))
+(print (simplified "i64" 10 "a * b + a * c + b * a + b * c"))
+(print (simplified "i64" 10 "(a + b + c) * (a + b + c)"))
+
+# expect stderr: (b * c)
+# expect stderr: (((b + a) * c) + ((2 * b) * a))
+# expect stderr: (((a + b) + c) * ((a + b) + c))
+
+# ---
+# Formal negation and xor.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "-(a - b)"))
+(print (simplified "i64" 10 "a * -1"))
+(print (simplified "i64" 10 "-1 * a"))
+(print (simplified "i64" 10 "a ^ b ^ a"))
+(print (simplified "i64" 10 "a ^ a ^ b ^ b"))
+(print (simplified "i64" 10 "a ^ a ^ a"))
+(print (simplified "i64" 10 "(a ^ b) ^ b"))
+(print (simplified "i64" 10 "a ^ (b ^ a)"))
+(print (simplified "i64" 10 "a ^ (a ^ b ^ c) ^ b ^ c"))
+(print (simplified "i64" 10 "(a & b) ^ (a & ~b)"))
+
+# expect stderr: (b - a)
+# expect stderr: -a
+# expect stderr: -a
+# expect stderr: b
+# expect stderr: 0
+# expect stderr: a
+# expect stderr: a
+# expect stderr: b
+# expect stderr: 0
+# expect stderr: a
+
+# ---
+# Formal shift.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "(x << 2) ^ (4 * x)"))
+(print (simplified "i64" 10 "(x & 0xffff) << 8"))
+(print (simplified "i64" 10 "x >> 3 << 3"))
+(print (simplified "i64" 10 "(a + 1) & ~1"))
+(print (simplified "i64" 10 "(a * 2) >> 1"))
+(print (simplified "i64" 10 "a + (b & 1)"))
+(print (simplified "i64" 10 "(a << 3) + (b & 7)"))
+
+# expect stderr: 0
+# expect stderr: (0x100 * (x & 0xffff))
+# expect stderr: (x & -8)
+# expect stderr: ((a + 1) & -2)
+# expect stderr: ((2 * a) >> 1)
+# expect stderr: (a + (b & 1))
+# expect stderr: ((8 * a) + (b & 7))
+
+# ---
+# Formal division.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "6 / 2"))
+(print (simplified "i64" 10 "a / 2 + (b - b)"))
+(print (simplified "i64" 10 "(x / y) * y + x % y"))
+(print (simplified "i64" 10 "x - (x / y) * y"))
+(print (simplified "i64" 10 "x % 1"))
+(print (simplified "i64" 10 "a / a"))
+(print (simplified "i64" 10 "1 + (b - b) / (b - b)"))
+(print (simplified "i64" 10 "(a | 4) / (a | 4)"))
+(print (simplified "i64" 10 "(3 * (b | 1)) / (3 * (b | 1))"))
+(print (simplified "i64" 10 "(x | 2) % (x | 2)"))
+
+# expect stderr: 3
+# expect stderr: (a / 2)
+# expect stderr: x
+# expect stderr: (x % y)
+# expect stderr: 0
+# expect stderr: (a / a)
+# expect stderr: 1
+# expect stderr: 1
+# expect stderr: 1
+# expect stderr: 0
+
+# ---
+# Soundness regressions (signed i64): rules that were removed/gated during the wrapping-arithmetic
+# audit must fold correctly and not over-simplify.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 10 "a * 8 / 8"))
+(print (simplified "i64" 10 "(a << 3) / 8"))
+(print (simplified "i64" 10 "b * (a | 1) / (a | 1)"))
+(print (simplified "i64" 10 "0 - (0 - 128) / 3"))
+(print (simplified "i64" 10 "x / -1"))
+
+# expect stderr: ((8 * a) / 8)
+# expect stderr: ((8 * a) / 8)
+# expect stderr: ((b * (a | 1)) / (a | 1))
+# expect stderr: 0x2a
+# expect stderr: -x
+
+# ---
+# XNOR identities (secret.club eqsat article appendix). Low iter_limit checks the direct rules fire
+# without the long indirect route through the or-decomposition birewrites.
+(import "mba")
+(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(print (simplified "i64" 3 "(a & b) | ~(a | b)"))
+(print (simplified "i64" 3 "(a & b) | (~a & ~b)"))
+(print (simplified "i64" 5 "((a & b) | ~(a | b)) ^ ~(a ^ b)"))
+
+# expect stderr: ~(a ^ b)
+# expect stderr: ~(a ^ b)
+# expect stderr: 0
