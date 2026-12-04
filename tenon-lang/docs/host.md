@@ -242,7 +242,7 @@ fn past() -> bool {
 
 宿主打印程序或列出模块时只读视图，不碰语法树；名字照程序看得见的写法写出（《[名字和模块](modules.md#printing-names)》 第 6 节）。
 
-- **`Compiled::items()`**：程序库之后（或 `Program::show_from_here` 之后）的项，`Item`：`Assign { full, shown, defines, value }`（`NAME = VALUE`：全名、程序写的名字、是定义还是赋值、右边）、`Import { path, qualified }`、`Statement(文本)`（一条语句，各步用 ` | ` 连成一行）、`TypeItem(文本)`、`Def { comment, pretty, one_line }`（签名注释、多行和一行的写法）。宿主把程序写回成文本（列出程序、改写后再读）时由它写出。
+- **`Compiled::items()`**：程序库之后（或 `Program::show_from_here` 之后）的项，`Item`：`Assign { full, shown, defines, value }`（`NAME = VALUE`：全名、程序写的名字、是定义还是赋值、右边）、`Import { path, qualified }`、`Statement(文本)`（一条语句，各步用 ` | ` 连成一行）、`TypeItem(文本)`、`Def { comment, pretty, one_line }`（签名注释、多行和一行的写法）。顺序：先是本模块的类型和 trait，再是语句、赋值、导入和 `def` 按读入的先后；不带 `@inline` 的 `def` 重新定义时在原来的位置，`@inline`、`@junction`、`@convert` 的重新定义在读入的位置，被替换的那个只要之前读入的项还用着它（展开了它或选了它作接点）就仍在它原来的位置列出。宿主把程序写回成文本（列出程序、改写后再读）时由它写出。
 - **`Expr`**：程序的一部分（`Item::Assign` 的右边、`Compiled::def_body(full)` 给出的函数体）：`word()`（写的是数时给出它）、`call_of(full)`（是全名 `full` 的内置函数的调用时给出各个参数，如认出 `time_limit = clock + MS` 这样的右边）、`text()`（一行）、`pretty()`（多行，每行约 100 列以内）。
 - `Compiled` 的查询：`full_names(n)`（不带模块的名字在程序里指哪些全名）、`global(full)`、`variables(m)`（程序定义的模块 `m` 的变量名，按首次定义的顺序，如 `toy` 的 `keep`、`limit`、`use_upper`……）、`did_you_mean(said, n, known)`（未知名字的报错加上建议）、`signature(name)`、`def_signatures(keep)`、`value_type()`。
 - **`Registry::modules()`**：登记的模块，`Module { name, about, opened }`，每个程序都打开的在前；**`Registry::module_listing(m, &compiled)`**：模块 `m` 的声明，各带说明，外部类型在前，然后是 `compiled` 在这个模块里的 `def` 的签名。宿主列出它的库时由这两个写出。`Registry::builtins()` 是全部内置函数，按 `Builtin::id` 排（`Builtin` 的 `name`、`module`、`sig`、`id`、`typed()`）。
