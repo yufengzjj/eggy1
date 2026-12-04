@@ -11,7 +11,6 @@ use super::program::Compiled;
 use std::any::Any;
 use std::cell::OnceCell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 /// A function argument, resolved where the call that gives it runs.
 pub struct Fun<'a> {
@@ -38,8 +37,8 @@ enum Body<'a> {
     /// A function without parameters of `Fun::passes`, and its body as a pipeline on the value
     /// it is given.
     Def(&'a Def, &'a Pipe),
-    /// A term as written, and the function without parameters it is the body of, if any.
-    Term(Pipe, Option<Arc<Def>>),
+    /// A term as written.
+    Term(Pipe),
     /// The argument at a position of a call.
     Arg(Args, usize),
     /// A call with parameters left, the previous step's output the last (`ast::Apply`), and the
@@ -53,7 +52,7 @@ impl Body<'_> {
     fn pipe(&self) -> Option<&Pipe> {
         Some(match self {
             Body::Def(_, p) => p,
-            Body::Term(p, _) => p,
+            Body::Term(p) => p,
             Body::Arg(args, i) => &args[*i],
             Body::Partial(c) => &c.body,
             Body::Step(_) => return None,
@@ -114,21 +113,15 @@ impl<'a> Fun<'a> {
                     let c = super::eval::partial_closure(a, l);
                     return Fun::of_body(None, passes, Body::Partial(c), None, None);
                 }
-                Pipe::App(ast::Fun::Def(c), args) if c.def.late() => {
-                    let d = c.latest_def(&passes.defs);
+                Pipe::App(ast::Fun::Def(c), args) if let Some(i) = c.def.slot.filter(|_| c.def.late()) => {
+                    let d = passes.def_at(i, &c.def.name, &c.def.module);
                     if !d.bare() {
                         break;
                     }
                     // Fed as it is, it is the definition wherever it is written.
                     let plain = args.cell.joint().is_none_or(|j| j.plain);
                     let id = passes.ids.of(if plain { d.serial.0 } else { args.cell.serial() });
-                    let own = passes.defs.get(d.slot.unwrap_or(usize::MAX));
-                    let own = own.filter(|e| Arc::ptr_eq(e, d));
-                    let body = match own {
-                        Some(d) => Body::Def(d, &d.pipeline),
-                        None => Body::Term((*d.pipeline).clone(), Some(d.clone())),
-                    };
-                    return Fun::of_body(Some(id), passes, body, None, Some(args.cell.clone()));
+                    return Fun::of_body(Some(id), passes, Body::Def(d, &d.pipeline), None, Some(args.cell.clone()));
                 }
                 _ => break,
             };
@@ -139,7 +132,7 @@ impl<'a> Fun<'a> {
         let id = (!matches!(p, Pipe::Step(_)) && (bare || closed(&p))).then(|| node(&p, place)).flatten();
         let body = match site {
             Some((args, i)) => Body::Arg(args, i),
-            None => Body::Term(p, None),
+            None => Body::Term(p),
         };
         Fun::of_body(id.map(|n| passes.ids.of(n)), passes, body, lex, None)
     }
@@ -166,8 +159,7 @@ impl<'a> Fun<'a> {
     pub fn name(&self) -> String {
         match &self.body {
             Body::Def(d, _) => d.name.clone(),
-            Body::Term(_, Some(d)) => d.name.clone(),
-            Body::Term(p, None) => ast::show(p),
+            Body::Term(p) => ast::show(p),
             Body::Arg(args, i) => ast::show(&args[*i]),
             Body::Partial(c) => ast::show(&c.body),
             Body::Step(_) => "step".into(),
@@ -197,9 +189,8 @@ impl<'a> Fun<'a> {
             Body::Partial(c) => return env.run_closure(c, Last::Own(x)),
             Body::Step(s) => return s(Last::Own(x)),
             Body::Def(d, _) => Some(d.pipeline_code()),
-            Body::Term(_, Some(d)) => Some(d.pipeline_code()),
             Body::Arg(args, i) => Some(args.code(*i)),
-            Body::Term(_, None) => None,
+            Body::Term(_) => None,
         };
         let p = self.body.pipe().expect("a term");
         let run = |x: Value| match code {

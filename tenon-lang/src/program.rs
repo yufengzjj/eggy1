@@ -52,6 +52,15 @@ pub struct Import {
 }
 
 impl Compiled {
+    /// The definition at place `i` of `defs`, which a late call (`Def::late`) of the function
+    /// `module.name` runs.
+    #[inline]
+    pub(crate) fn def_at(&self, i: usize, name: &str, module: &str) -> &std::sync::Arc<Def> {
+        let d = &self.defs[i];
+        debug_assert!(d.name == name && d.module == module, "place {i} holds {}, not {module}.{name}", d.full());
+        d
+    }
+
     /// The body of the function of the full name `name`, without the last parameter it starts from.
     pub(crate) fn body(&self, name: &str) -> Option<&super::ast::Pipe> {
         self.defs.iter().find(|d| d.is(name)).map(|d| &*d.pipeline)

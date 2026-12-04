@@ -8,7 +8,8 @@ use super::ast::{Args, Fast, Fun, Holds, Joint, Lit, Pipe, RoleCall, Slot};
 use super::builtins::{BuiltinRef, Impl, NativeFn};
 use super::call::Call;
 use super::error::Error;
-use super::eval::{Env, Last, Value, failed, flows_not, no_word, scoped};
+use super::defs::Def;
+use super::eval::{Env, Last, Value, failed, flows_not, no_word, read_here, scoped, written_at};
 use super::live::{Counted, Kind};
 use super::std::Operator;
 use super::sums::{Cases, Form};
@@ -99,6 +100,13 @@ fn node(p: &Pipe) -> Code {
                 false => code!(|env, v| c.fed(env, Last::Own(v))),
             }
         }
+        Pipe::App(Fun::Def(c), args) if let Some(call) = DefCall::new(&c.def, args) => match c.def.sig.gives_nothing() {
+            true => code!(|env, v| {
+                call.run(env, Last::Ref(&v))?;
+                Ok(v)
+            }),
+            false => code!(|env, v| call.run(env, Last::Own(v))),
+        },
         Pipe::Seq(ps) => {
             let codes: Vec<Code> = ps.iter().map(node).collect();
             match ps.iter().any(may_bind) {
@@ -146,6 +154,10 @@ fn expr(e: &Pipe) -> Expr {
                 c.fed(env, Last::Ref(set))
             })
         }
+        Pipe::App(Fun::Def(c), args) if !c.def.sig.gives_nothing() && let Some(call) = DefCall::new(&c.def, args) => Arc::new(move |env, set| {
+            let _ = &count;
+            call.run(env, Last::Ref(set))
+        }),
         Pipe::Seq(ps) => {
             let codes: Vec<Code> = ps.iter().map(node).collect();
             let scope = ps.iter().any(may_bind);
@@ -399,6 +411,48 @@ impl Built {
             }
             Run::Operator(name) => unreachable!("{name} is evaluated in place (Env::operate)"),
             Run::Missing(name) => unreachable!("{name} is not implemented"),
+        }
+    }
+}
+
+/// A call of a function that is not `@inline` as code: the definition at its place in the
+/// program run (`Def::late`) fed as the check decided, its last parameter where written and
+/// then its value arguments evaluated first (`Env::def_written`).
+struct DefCall {
+    slot: usize,
+    name: String,
+    module: String,
+    args: Args,
+    plain: bool,
+    /// The position of the last parameter written and its code.
+    last: Option<(usize, Expr)>,
+}
+
+impl DefCall {
+    fn new(d: &Def, args: &Args) -> Option<DefCall> {
+        let slot = d.slot.filter(|_| d.late())?;
+        let last = written_at(d, args).map(|k| (k, expr(&args[k])));
+        let plain = args.cell.joint().is_none_or(|j| j.plain);
+        Some(DefCall { slot, name: d.name.clone(), module: d.module.clone(), args: args.clone(), plain, last })
+    }
+
+    /// What the call gives fed `v`.
+    fn run(&self, env: &Env, v: Last) -> Result<Value, Error> {
+        let d = env.passes.def_at(self.slot, &self.name, &self.module);
+        let Some((k, last)) = &self.last else {
+            return self.feed(env, v, |read, x| env.run_def(d, &self.args, x.value(), read));
+        };
+        let v = v.get();
+        let l = Last::Own(last(env, v)?);
+        let (own, lex) = read_here(env, &d.sig.params, &self.args[..*k], &self.args, v)?;
+        env.within_given(lex, || self.feed(env, l, |read, x| env.run_def(d, &own, x.value(), read)))
+    }
+
+    #[inline]
+    fn feed(&self, env: &Env, x: Last, f: impl Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
+        match self.plain {
+            true => f(None, x),
+            false => joined(env, self.args.cell.joint().expect("the joint of a site fed through one"), x, &f),
         }
     }
 }

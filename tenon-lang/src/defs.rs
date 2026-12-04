@@ -328,15 +328,6 @@ impl PartialEq for Call {
 }
 
 impl Call {
-    /// The call as the definition at its place in `defs` makes it, `args` its arguments.
-    pub fn latest(self: &Arc<Call>, args: &[Pipe], defs: &[Arc<Def>]) -> Arc<Call> {
-        let d = self.latest_def(defs);
-        if Arc::ptr_eq(d, &self.def) {
-            return self.clone();
-        }
-        Arc::new(Call::new(d, args).unwrap_or_else(|e| unreachable!("a definition with the same signature takes the same names: {e}")))
-    }
-
     /// The call of `def` with `args`; an `@inline` one with a copy of the body of its own.
     pub fn new(def: &Arc<Def>, args: &[Pipe]) -> Result<Call, String> {
         let own = match def.inline {

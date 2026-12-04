@@ -236,7 +236,7 @@ impl Compiled {
     pub(crate) fn uses(&self) -> Vec<(String, Uses)> {
         let roots: Vec<(String, &Pipe, Vec<String>)> = self.defs.iter().filter(|d| !d.has_names() && !d.inline).map(|d| (d.name.clone(), &*d.body, d.bound())).collect();
         let mut called = Vec::new();
-        roots.iter().for_each(|(_, p, _)| instances(p, &self.defs, &mut called));
+        roots.iter().for_each(|(_, p, _)| instances(p, &mut called));
         let mut out: Vec<(String, Uses)> = self.top_uses().into_iter().chain(roots.iter().map(|(name, p, bound)| (name.clone(), body_uses(p, bound.clone())))).collect();
         out.extend(called.iter().map(|(name, _, body, bound)| (name.clone(), body_uses(body, bound.clone()))));
         out
@@ -301,20 +301,19 @@ pub(crate) fn holds_fn(t: &super::types::Ty) -> bool {
 
 /// The calls in `p` of functions with name parameters, and those in the bodies they run, each
 /// once per function and name arguments: the function's name, the name arguments, the body.
-fn instances(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], out: &mut Vec<(String, Vec<String>, std::sync::Arc<Pipe>, Vec<String>)>) {
-    p.each(&mut |q| instances(q, defs, out));
+fn instances(p: &Pipe, out: &mut Vec<(String, Vec<String>, std::sync::Arc<Pipe>, Vec<String>)>) {
+    p.each(&mut |q| instances(q, out));
     if let Some((c, _)) = p.call()
         && c.def.inline
     {
-        instances(&c.body, defs, out);
+        instances(&c.body, out);
     } else if let Pipe::App(super::ast::Fun::Def(c), args) = p
         && c.def.has_names()
     {
-        let c = c.latest(args, defs);
         let names: Vec<String> = args.iter().filter_map(|a| if let Pipe::Name(n) = a { Some(n.clone()) } else { None }).collect();
         if !out.iter().any(|(n, ns, ..)| *n == c.def.name && *ns == names) {
             out.push((c.def.name.clone(), names, c.body.clone(), c.def.bound()));
-            instances(&c.body, defs, out);
+            instances(&c.body, out);
         }
     }
 }
