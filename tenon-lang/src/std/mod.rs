@@ -4,11 +4,11 @@
 //! a call of an `Impl::Operator` evaluates in place on words; what a condition is; the types
 //! `num` and `text` by name, for the host.
 
-use super::ast::{Holds, Lit, Pipe, Slot};
+use super::ast::{Args, Holds, Lit, Pipe, Slot};
 use super::builtins::{Impl, shown, word_of};
 use super::call::Call;
 use super::error::Error;
-use super::eval::{Env, Value, distinct, step};
+use super::eval::{Value, distinct};
 use super::registry::Library;
 use super::rep::Carrier;
 use super::types::{Elem, Ty, no_args};
@@ -84,8 +84,9 @@ impl Operator {
 
     /// The value of a call with the operands `args`, evaluated on `set` in the run of `env`:
     /// `&&` and `||` evaluate each only while the result is open.
+    #[cfg(feature = "testing")]
     #[inline]
-    pub(crate) fn apply(self, env: &Env, args: &[Pipe], set: &Value) -> Result<u64, Error> {
+    pub(crate) fn apply(self, env: &super::eval::Env, args: &[Pipe], set: &Value) -> Result<u64, Error> {
         Ok(match (self, args) {
             (Operator::Not, [x]) => (env.word(x, set)? == 0) as u64,
             (Operator::And, xs) => {
@@ -365,18 +366,19 @@ fn assert(c: &Call, set: Value) -> Result<Value, Error> {
 /// Writes each argument by its dictionary of `show`, in order; without arguments, the value
 /// it is given.
 fn print(c: &Call, set: Value) -> Result<Value, Error> {
-    let (args, env, dicts) = (c.args(), c.env(), c.dicts());
-    let show = |(a, d): (&Pipe, &super::traits::Dict)| -> Result<String, Error> {
+    let args: &Args = c.args();
+    let (env, dicts) = (c.env(), c.dicts());
+    let show = |(i, (a, d)): (usize, (&Pipe, &super::traits::Dict))| -> Result<String, Error> {
         match a {
             Pipe::Lit(Lit::Str(t)) => Ok(t.to_string()),
             Pipe::Var(Slot::Local(g, Holds::Value)) => d.show(env, &env.reg(g)),
-            a if super::ast::gives_tuple(a) => d.show(env, &env.tuple_value(a, &set)?),
-            s => d.show(env, &step(s, set.clone(), env)?),
+            a if super::ast::gives_tuple(a) => d.show(env, &args.tuple_code(i)(env, &set)?),
+            _ => d.show(env, &args.code(i)(env, set.clone())?),
         }
     };
     let shown = match args.is_empty() {
         true => vec![dicts[0].show(env, &set)?],
-        false => args.iter().zip(dicts.iter()).map(show).collect::<Result<Vec<_>, _>>()?,
+        false => args.iter().zip(dicts.iter()).enumerate().map(show).collect::<Result<Vec<_>, _>>()?,
     };
     c.failed().map_or(Ok(()), Err)?;
     let line = shown.join(" ");

@@ -2,10 +2,12 @@
 //! constructors of their tags, `case`, which takes their values apart, and the tags of the
 //! values at run time.
 
-use super::ast::{Args, Fun, Holds, Pipe, Slot};
+use super::ast::{Fun, Holds, Pipe, Slot};
 use super::builtins::{Builtin, Impl};
 use super::defs::Defs;
-use super::eval::{Env, Last, Steps, Value, step};
+use super::eval::{Last, Value};
+#[cfg(feature = "testing")]
+use super::{ast::Args, eval::{Env, Steps, step}};
 use super::hash::FastMap;
 use super::syntax::{Node, Syn};
 use super::types::{Hint, Param, Rep, Sig, Sum, Ty};
@@ -430,6 +432,7 @@ pub struct Cases {
 impl Cases {
     /// The branch for `x`, run on what it takes; the branches are `args`, the value taken apart
     /// after them where written and the branches give no value.
+    #[cfg(feature = "testing")]
     pub(crate) fn run(&self, args: &Args, last: Last, env: &Env) -> Steps {
         let n = self.branches.len();
         let x = match args.get(n).filter(|_| self.nothing) {

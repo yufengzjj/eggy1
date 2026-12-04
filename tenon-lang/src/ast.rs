@@ -54,9 +54,6 @@ pub enum Pipe {
     /// argument of a function of the group read together, or the steps after a call of one
     /// (`Choice`). Only the check sees it: the reading it picks takes its place before the run.
     Choice(std::sync::Arc<Choice>),
-    /// The step a junction's run is given, by its number (`eval::Env::run_junction`): the site
-    /// it was chosen at, filled with the value it is applied to.
-    Step(u64),
 }
 
 /// A literal: an integer, carried as a word, or a string, carried as a text.
@@ -232,6 +229,15 @@ pub struct RoleCall {
     pub call: std::sync::Arc<Call>,
     pub args: Args,
     pub direct: Option<super::builtins::BuiltinRef>,
+    pub(crate) code: std::sync::OnceLock<super::compile::RoleCode>,
+}
+
+impl RoleCall {
+    /// Its code, made where it first runs.
+    #[inline]
+    pub(crate) fn code(&self) -> &super::compile::RoleCode {
+        self.code.get_or_init(|| super::compile::role(self))
+    }
 }
 
 impl PartialEq for RoleCall {
@@ -817,7 +823,37 @@ impl Args {
     /// The code of argument `i` as the value of a parameter of type `t`.
     #[inline]
     pub(crate) fn value_code(&self, i: usize, t: &Ty) -> &super::compile::Expr {
-        self.arg_code(i).value.get_or_init(|| super::compile::value_arg(&self.list.pipes[i], t))
+        self.value_as(i, super::compile::ArgKind::of(t))
+    }
+
+    /// The code of argument `i` as the value of a parameter of a tuple type.
+    #[inline]
+    pub(crate) fn tuple_code(&self, i: usize) -> &super::compile::Expr {
+        self.value_as(i, super::compile::ArgKind::Tuple)
+    }
+
+    /// The code of argument `i` as the value of a function parameter: its closure.
+    #[inline]
+    pub(crate) fn fn_code(&self, i: usize) -> &super::compile::Expr {
+        self.value_as(i, super::compile::ArgKind::Function)
+    }
+
+    /// An argument is evaluated one way for its parameter, which the first code made fixes.
+    #[inline]
+    fn value_as(&self, i: usize, kind: super::compile::ArgKind) -> &super::compile::Expr {
+        self.arg_code(i).value.get_or_init(|| super::compile::value_arg(&self.list.pipes[i], kind))
+    }
+
+    /// The code of argument `i` as an expression on the value it reads.
+    #[inline]
+    pub(crate) fn expr_code(&self, i: usize) -> &super::compile::Expr {
+        self.arg_code(i).expr.get_or_init(|| super::compile::value(&self.list.pipes[i]))
+    }
+
+    /// What a function argument made of argument `i` needs.
+    #[inline]
+    pub(crate) fn fun_arg(&self, i: usize) -> &super::compile::FunArg {
+        self.arg_code(i).fun.get_or_init(|| super::compile::FunArg::of(&self.list.pipes[i]))
     }
 
     /// The code of the call of the `@inline` function `c` these are the arguments of.
@@ -1011,7 +1047,7 @@ impl Pipe {
             Pipe::Bind(_, _, c) | Pipe::Tuple(_, c) | Pipe::Var(Slot::Param(_, _, c) | Slot::Local(_, Holds::Fn(_, c))) => Some(c.clone()),
             Pipe::Apply(a) => Some(a.feed.clone()),
             Pipe::Choice(c) => Some(c.picked.clone()),
-            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Seq(_) | Pipe::Unpack(..) | Pipe::Step(_) => None,
+            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Seq(_) | Pipe::Unpack(..) => None,
         }
     }
 
@@ -1040,7 +1076,7 @@ impl Pipe {
                 }
             },
             Pipe::Choice(c) => c.readings.iter().flatten().for_each(f),
-            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::FnValue(_) | Pipe::Step(_) => {}
+            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::FnValue(_) => {}
         }
     }
 

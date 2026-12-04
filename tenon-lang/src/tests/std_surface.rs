@@ -8,6 +8,8 @@ use std::path::Path;
 /// The items std uses that are not public: `MODULE::NAME` reached by a path, `TYPE::NAME` an
 /// item of a type.
 const INTERNAL: &[&str] = &[
+    "Args::code",
+    "Args::tuple_code",
     "Call::args",
     "Call::dicts",
     "Call::env",
@@ -15,8 +17,6 @@ const INTERNAL: &[&str] = &[
     "Dict::structural",
     "Elem::named",
     "Env::reg",
-    "Env::tuple_value",
-    "Env::word",
     "Holds::Value",
     "Impl::Operator",
     "Impl::native",
@@ -28,6 +28,7 @@ const INTERNAL: &[&str] = &[
     "Pipe::Lit",
     "Pipe::Var",
     "Slot::Local",
+    "ast::Args",
     "ast::Holds",
     "ast::Lit",
     "ast::Pipe",
@@ -40,7 +41,6 @@ const INTERNAL: &[&str] = &[
     "eval::Env",
     "eval::distinct",
     "eval::printed",
-    "eval::step",
     "traits::Dict",
     "types::Elem",
     "types::no_args",

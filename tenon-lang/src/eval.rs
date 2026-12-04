@@ -5,8 +5,11 @@
 //! cell): as it is or through the `@junction` and `@convert` definitions chosen there; a
 //! built-in function then runs through its entry of `builtins::BUILTINS`.
 
-use super::ast::{Apply, Args, Fast, Fun, Head, Holds, Joint, Lit, Pipe, RoleCall, Slot};
+use super::ast::{Args, Fast, Fun, Head, Holds, Lit, Pipe, RoleCall, Slot};
+#[cfg(feature = "testing")]
+use super::ast::{Apply, Joint};
 use super::builtins::{Builtin, Impl};
+#[cfg(feature = "testing")]
 use super::call::Call;
 use super::error::Error;
 use super::program::Compiled;
@@ -27,6 +30,24 @@ pub struct Env<'a> {
     pub(crate) lex: RefCell<Rc<Lex>>,
     /// The libraries' states (`with_state`), innermost last; shared by the runs it starts.
     states: Rc<RefCell<Vec<(TypeId, Rc<dyn Any>)>>>,
+    /// The steps of the junctions whose runs this is in, innermost first.
+    pub(crate) steps: Option<&'a StepLink<'a>>,
+}
+
+/// The step a junction's run is given, which the function value of it that run's first
+/// argument holds (`FnBody::Step`) calls by its number, and the steps of the runs it is in.
+pub(crate) struct StepLink<'a> {
+    pub(crate) id: u64,
+    step: super::call::Step<'a>,
+    outer: Option<&'a StepLink<'a>>,
+}
+
+static STEP_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+impl<'a> StepLink<'a> {
+    pub(crate) fn new(step: super::call::Step<'a>, outer: Option<&'a StepLink<'a>>) -> StepLink<'a> {
+        StepLink { id: STEP_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed), step, outer }
+    }
 }
 
 /// What a term of the language gives: a value of a foreign type by its carrier (a machine
@@ -133,17 +154,59 @@ impl Value {
 /// A function value: a term that takes the value it is given implicitly (`size`, `(under 20)`,
 /// `(with_budget 8 rewrite)`), or a call with parameters left (`ast::Apply`), and what it
 /// reads of the run it is written in: the values its local variables had then, the call's
-/// arguments, and for a call the arguments given so far (`Lex::given`), wherever it is applied.
+/// arguments, and for a call the arguments given so far (`Lex::given`), wherever it is applied;
+/// or the step of a junction's run.
 #[derive(Clone)]
 pub struct Closure {
-    pub(crate) body: std::sync::Arc<Pipe>,
+    pub(crate) body: FnBody,
     pub(crate) lex: Rc<Lex>,
     /// The `@convert` its result takes, as the binding of a function variable or the argument
     /// of a function parameter records it.
     pub(crate) out: Option<std::sync::Arc<RoleCall>>,
 }
 
+/// What a function value runs.
+#[derive(Clone)]
+pub(crate) enum FnBody {
+    Term(std::sync::Arc<super::compile::Lambda>),
+    /// The step of the junction's run of the number (`StepLink`).
+    Step(u64),
+}
+
 impl Closure {
+    /// The closure of `l` written in the run `lex`: the values of the local variables it reads
+    /// now, and the call's arguments where it reads parameters, so it holds no table it may be
+    /// stored in.
+    pub(crate) fn over(l: &std::sync::Arc<super::compile::Lambda>, lex: &Lex) -> Closure {
+        let regs: HashMap<String, Value> = {
+            let all = lex.regs.borrow();
+            l.names().iter().filter_map(|n| all.get(n).cloned().map(|v| (n.clone(), v))).collect()
+        };
+        let frame = lex.frame.as_ref().filter(|_| l.reads_params()).cloned();
+        let given = match l.holes() {
+            Some(k) => vec![None; k],
+            None => lex.given.clone(),
+        };
+        let lex = Lex { regs: Rc::new(RefCell::new(regs)), frame, given, dicts: lex.dicts.clone() };
+        Closure { body: FnBody::Term(l.clone()), lex: Rc::new(lex), out: None }
+    }
+
+    /// The term it runs, for errors.
+    pub(crate) fn name(&self) -> String {
+        match &self.body {
+            FnBody::Term(l) => super::ast::show(&l.pipe),
+            FnBody::Step(_) => "step".into(),
+        }
+    }
+
+    /// The term it runs, where it runs one.
+    pub(crate) fn pipe(&self) -> Option<&Pipe> {
+        match &self.body {
+            FnBody::Term(l) => Some(&l.pipe),
+            FnBody::Step(_) => None,
+        }
+    }
+
     /// It with its result then taking the `@convert` `w`.
     fn then(self, w: Option<std::sync::Arc<RoleCall>>) -> Closure {
         match (&self.out, w) {
@@ -210,14 +273,19 @@ pub(crate) struct Frame {
     pub(crate) args: Args,
     /// The run where the call is written, which its function arguments run with.
     pub(crate) caller: Rc<Lex>,
+    /// The value the arguments of an `@inline` call read where it is not the one its parameters
+    /// are read on: the value before the `@convert` that made the one the call was fed, or the
+    /// value an application was handed.
+    pub(crate) read: Option<Value>,
 }
 
 /// `f` on `v` as the cell `cell` of the step says: as it is, or through the `@junction` and the
 /// `@convert` the check chose there (`Env::joined`).
+#[cfg(feature = "testing")]
 #[inline]
-pub(crate) fn fed(env: &Env, cell: &super::ast::Cell, v: Last, mut f: impl FnMut(Last) -> Steps) -> Steps {
+fn fed(env: &Env, cell: &super::ast::Cell, v: Last, f: impl Fn(Last) -> Steps) -> Steps {
     match cell.joint() {
-        Some(j) if !j.plain => env.joined(cell, j, v, &mut f),
+        Some(j) if !j.plain => env.joined(cell, j, v, &f),
         _ => f(v),
     }
 }
@@ -235,41 +303,15 @@ pub(crate) fn flows_not(p: &Pipe) -> bool {
     c.unfilled()
 }
 
-/// A step a junction's run is given (`Pipe::Step`): the code of the site that fills it, in the
-/// run of the site, and whether it runs.
-struct StepEntry {
-    id: u64,
-    f: *mut (dyn FnMut(Last) -> Steps + 'static),
-    busy: bool,
-}
-
+#[cfg(feature = "testing")]
 thread_local! {
-    static STEPS: RefCell<Vec<StepEntry>> = const { RefCell::new(Vec::new()) };
-    static NEXT_STEP: Cell<u64> = const { Cell::new(0) };
     /// The values the arguments of a call read where a `@convert` made the value it takes
     /// another, by the cell of the call, innermost last (`read_by_args`).
     static READS: RefCell<Vec<(super::ast::Cell, Value)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// `run` given the number of the step `f`, which `Pipe::Step` of that number calls while `run`
-/// runs.
-fn with_step<R>(f: &mut dyn FnMut(Last) -> Steps, run: impl FnOnce(u64) -> R) -> R {
-    struct Pop;
-    impl Drop for Pop {
-        fn drop(&mut self) {
-            STEPS.with(|s| s.borrow_mut().pop());
-        }
-    }
-    let id = NEXT_STEP.with(|n| n.replace(n.get() + 1));
-    // SAFETY: the entry is removed when this returns, before `f` ends; `call_step` calls it only
-    // while it is there and not running.
-    let f: *mut (dyn FnMut(Last) -> Steps + 'static) = unsafe { std::mem::transmute(f) };
-    STEPS.with(|s| s.borrow_mut().push(StepEntry { id, f, busy: false }));
-    let _pop = Pop;
-    run(id)
-}
-
 /// `f` with the arguments of the call whose cell is `cell` reading `x`.
+#[cfg(feature = "testing")]
 pub(crate) fn reading<R>(cell: &super::ast::Cell, x: Value, f: impl FnOnce() -> R) -> R {
     struct Pop;
     impl Drop for Pop {
@@ -282,10 +324,11 @@ pub(crate) fn reading<R>(cell: &super::ast::Cell, x: Value, f: impl FnOnce() -> 
     f()
 }
 
-/// The value `v` that fills the parameters left of `a`: the arguments of all but the last of
-/// them, the positions of a tuple where there are several, and the one of the last.
-fn spread(a: &Apply, v: Value) -> (Vec<Value>, Value) {
-    match (a.holes.len(), v) {
+/// The value `v` that fills the `holes` parameters left of an application: the arguments of all
+/// but the last of them, the positions of a tuple where there are several, and the one of the
+/// last.
+pub(crate) fn spread(holes: usize, v: Value) -> (Vec<Value>, Value) {
+    match (holes, v) {
         (k, Value::Tuple(vs)) if k > 1 => {
             let (last, more) = vs.split_last().expect("a position for each parameter left");
             (more.to_vec(), last.clone())
@@ -301,7 +344,7 @@ pub(crate) fn run_arg(args: &Args, i: usize, v: Value, env: &Env) -> Steps {
     env.conv(args.cell.wrap(i), r)
 }
 
-fn kind_of(v: &Value) -> String {
+pub(crate) fn kind_of(v: &Value) -> String {
     match v {
         Value::Word(_) => "a word".into(),
         Value::Str(_) => "a str".into(),
@@ -316,8 +359,30 @@ fn kind_of(v: &Value) -> String {
 
 impl<'a> Env<'a> {
     pub(crate) fn new(passes: &'a Compiled) -> Env<'a> {
+        Env::in_steps(passes, None)
+    }
+
+    /// A run of its own in the runs of the junctions whose steps are `steps`.
+    pub(crate) fn in_steps(passes: &'a Compiled, steps: Option<&'a StepLink<'a>>) -> Env<'a> {
         let lex = RefCell::new(Lex::new(None));
-        Env { passes, lex, states: Default::default() }
+        Env { passes, lex, states: Default::default(), steps }
+    }
+
+    /// The run of a junction in this one: its variables `lex`, its step `link`.
+    pub(crate) fn junction_run<'s>(&'s self, lex: Rc<Lex>, link: &'s StepLink<'s>) -> Env<'s> {
+        Env { passes: self.passes, lex: RefCell::new(lex), states: self.states.clone(), steps: Some(link) }
+    }
+
+    /// The step numbered `id` of a junction whose run this is in, applied to `x`.
+    pub(crate) fn junction_step(&self, id: u64, x: Last) -> Steps {
+        let mut at = self.steps;
+        while let Some(l) = at {
+            if l.id == id {
+                return (l.step)(x);
+            }
+            at = l.outer;
+        }
+        Err(Error::new("internal error: the step of a junction is called outside the junction's run"))
     }
 
     /// `f` with `v` as the innermost state of its type, for this run and the runs it starts.
@@ -344,9 +409,10 @@ impl<'a> Env<'a> {
     /// `f` on `v` through the junction and the `@convert` of `j`, chosen at the step whose cell
     /// is `cell`: the junction's run given the step `f`, `f` on each value it fills made by the
     /// `@convert`, the arguments of the step reading that value as it was.
+    #[cfg(feature = "testing")]
     #[inline(never)]
-    pub(crate) fn joined(&self, cell: &super::ast::Cell, j: &Joint, v: Last, f: &mut dyn FnMut(Last) -> Steps) -> Steps {
-        let mut fill = |x: Last| match &j.convert {
+    fn joined(&self, cell: &super::ast::Cell, j: &Joint, v: Last, f: &dyn Fn(Last) -> Steps) -> Steps {
+        let fill = |x: Last| match &j.convert {
             None => f(x),
             Some(c) => {
                 let x = x.value();
@@ -355,18 +421,14 @@ impl<'a> Env<'a> {
             }
         };
         match &j.junction {
-            Some(r) if !j.applies => self.run_junction(r, v, &mut fill),
+            Some(r) if !j.applies => super::compile::junction(self, r, v, &fill),
             _ => fill(v),
         }
     }
 
     /// The value the `@convert` `c` makes of `v`.
     pub(crate) fn convert(&self, c: &RoleCall, v: Value) -> Steps {
-        match &c.direct {
-            Some(b) => call(b, &c.args, Last::Own(v), self),
-            None if c.call.def.inline && !super::compile::interprets() => c.args.inline_call(&c.call).whole(self, &c.args, v),
-            None => self.def_whole(&c.call, &c.args, v),
-        }
+        c.code()(self, c, v)
     }
 
     /// `v`, or the value the `@convert` `w` makes of it.
@@ -380,54 +442,11 @@ impl<'a> Env<'a> {
 
     /// The argument `v` made by the `@convert` `w`: a function value's result, any other value
     /// itself.
-    fn made(&self, cell: &super::ast::Cell, i: usize, v: Value) -> Steps {
+    pub(crate) fn made(&self, cell: &super::ast::Cell, i: usize, v: Value) -> Steps {
         match v {
             Value::Fn(c) => Ok(Value::Fn(c.then(cell.wrap_arc(i)))),
             v => self.conv(cell.wrap(i), v),
         }
-    }
-
-    /// The run of the `@junction` `r` on `v`, its step `step`: the function value its first
-    /// parameter takes, a `Pipe::Step` that calls `step`, which reads this run as it is.
-    pub(crate) fn run_junction(&self, r: &RoleCall, v: Last, step: &mut dyn FnMut(Last) -> Steps) -> Steps {
-        let dicts = self.lex.borrow().dicts.clone();
-        with_step(step, |id| {
-            let hook = Closure { body: std::sync::Arc::new(Pipe::Step(id)), lex: Lex::new(None), out: None };
-            let lex = Rc::new(Lex { regs: Default::default(), frame: None, given: vec![Some(Value::Fn(hook))], dicts });
-            let run = Env { passes: self.passes, lex: RefCell::new(lex), states: self.states.clone() };
-            match &r.direct {
-                Some(b) => call(b, &r.args, v, &run),
-                None if r.call.def.inline && !super::compile::interprets() => deeper(|| r.def.name.clone(), || r.args.inline_call(&r.call).whole(&run, &r.args, v.value())),
-                None => deeper(|| r.def.name.clone(), || run.def_whole(&r.call, &r.args, v.value())),
-            }
-        })
-    }
-
-    /// The step numbered `id` a junction's run is given (`with_step`) applied to `x`.
-    fn call_step(&self, id: u64, x: Last) -> Steps {
-        let found = STEPS.with(|s| {
-            let mut s = s.borrow_mut();
-            let e = s.iter_mut().rev().find(|e| e.id == id).filter(|e| !e.busy)?;
-            e.busy = true;
-            Some(e.f)
-        });
-        let Some(f) = found else {
-            return Err(Error::new("internal error: the step of a junction is called outside the junction's run or inside itself"));
-        };
-        struct Free(u64);
-        impl Drop for Free {
-            fn drop(&mut self) {
-                STEPS.with(|s| {
-                    if let Some(e) = s.borrow_mut().iter_mut().rev().find(|e| e.id == self.0) {
-                        e.busy = false;
-                    }
-                });
-            }
-        }
-        let _free = Free(id);
-        // SAFETY: `with_step` keeps the entry, and so `f`, alive while its run runs, and it is
-        // marked running, so this is its only use.
-        unsafe { (*f)(x) }
     }
 
     /// The value of the value variable `r`.
@@ -441,9 +460,74 @@ impl<'a> Env<'a> {
         }
     }
 
+    /// The value of the local variable `n`, a function variable's closure too.
+    pub(crate) fn local(&self, n: &str) -> Steps {
+        self.lex.borrow().regs.borrow().get(n).cloned().ok_or_else(|| unbound(n))
+    }
+
+    /// The closure the function variable `n` holds.
+    pub(crate) fn local_closure(&self, n: &str) -> Closure {
+        match self.lex.borrow().regs.borrow().get(n) {
+            Some(Value::Fn(c)) => c.clone(),
+            _ => unreachable!("{n} holds no function value"),
+        }
+    }
+
+    /// Whether the parameter `i` of the call whose body runs is a value parameter.
+    #[inline]
+    pub(crate) fn takes_value(&self, i: usize) -> bool {
+        self.lex.borrow().frame.as_ref().is_some_and(|f| !matches!(f.def.params[i].ty, Ty::Fn(..)))
+    }
+
+    /// The value of the argument of the value parameter `i` of the call whose body runs on `x`,
+    /// evaluated in the run where the call is written on the value it reads, else `x`.
+    pub(crate) fn value_param(&self, i: usize, x: &Value) -> Steps {
+        let (call, caller, d, read) = {
+            let lex = self.lex.borrow();
+            let f = lex.frame.as_ref().expect("a parameter outside the body of its function");
+            (f.args.clone(), f.caller.clone(), f.def.clone(), f.read.clone())
+        };
+        // A last parameter the call leaves to the value it is made on is bound to it (`bind_args`).
+        if i >= call.len() {
+            return Ok(self.reg(&d.params[i].name));
+        }
+        let v = self.within(caller, || call.value_code(i, &d.params[i].ty)(self, read.as_ref().unwrap_or(x)))?;
+        self.conv(call.cell.wrap(i), v)
+    }
+
+    /// The argument of the function parameter `i` of the call whose body runs, applied to
+    /// `last` in the run where the call is written, one call deeper, its result made the value
+    /// the parameter takes.
+    pub(crate) fn run_param(&self, i: usize, last: Last) -> Steps {
+        let (call, caller) = {
+            let lex = self.lex.borrow();
+            let f = lex.frame.as_ref().expect("a parameter outside the body of its function");
+            (f.args.clone(), f.caller.clone())
+        };
+        let out = deeper(|| super::ast::show(&call[i]), || self.within(caller, || match last {
+            Last::Ref(v) => call.expr_code(i)(self, v),
+            Last::Own(v) => call.code(i)(self, v),
+        }))?;
+        self.conv(call.cell.wrap(i), out)
+    }
+
+    /// The closure the argument of the function parameter `i` of the call whose body runs
+    /// makes in the run where the call is written, its result taking the parameter's `@convert`.
+    pub(crate) fn param_closure(&self, i: usize) -> Result<Closure, Error> {
+        let (args, caller) = {
+            let lex = self.lex.borrow();
+            let f = lex.frame.as_ref().expect("a parameter outside the body of its function");
+            (f.args.clone(), f.caller.clone())
+        };
+        match self.within(caller, || args.fn_code(i)(self, &Value::Nothing))? {
+            Value::Fn(c) => Ok(c.then(args.cell.wrap_arc(i))),
+            _ => unreachable!("argument {i} is no function value"),
+        }
+    }
 
     /// The function `f` written in the run `lex` applied to `last`. Every function value and
     /// pipeline argument is applied through it.
+    #[cfg(feature = "testing")]
     fn apply_in(&self, f: &Pipe, lex: Rc<Lex>, last: Last) -> Result<Value, Error> {
         deeper(|| super::ast::show(f), || {
             let outer = self.lex.replace(lex);
@@ -458,6 +542,7 @@ impl<'a> Env<'a> {
 
     /// The argument of parameter `i` of the call whose body runs, applied to `last` in the
     /// run where the call is written, its result made the value the parameter takes.
+    #[cfg(feature = "testing")]
     fn apply_param(&self, i: usize, last: Last) -> Result<Value, Error> {
         let (call, caller) = {
             let lex = self.lex.borrow();
@@ -470,6 +555,7 @@ impl<'a> Env<'a> {
 
     /// The value of the argument of the value parameter `i` (of type `t`) of the call whose
     /// body runs on `x`, evaluated in the run where the call is written.
+    #[cfg(feature = "testing")]
     fn value_arg(&self, i: usize, t: Ty, x: &Value) -> Result<Value, Error> {
         let (call, caller, name) = {
             let lex = self.lex.borrow();
@@ -488,25 +574,8 @@ impl<'a> Env<'a> {
     }
 
     /// The function value the variable `name` of the run holds applied to `last`.
-    fn apply_var(&self, name: &str, last: Last) -> Result<Value, Error> {
-        let f = match self.lex.borrow().regs.borrow().get(name) {
-            Some(Value::Fn(c)) => c.clone(),
-            _ => unreachable!("{name} holds no function value"),
-        };
-        self.run_closure(&f, last)
-    }
-
-    /// The closure `c` applied to `last`, its last parameter: what it gives, or the
-    /// function of the parameters still left.
-    pub(crate) fn run_closure(&self, c: &Closure, last: Last) -> Result<Value, Error> {
-        match &*c.body {
-            Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) => self.apply_fn(c, Vec::new(), Some(last.value())),
-            Pipe::Step(id) if c.out.is_none() => self.call_step(*id, last),
-            body => {
-                let r = self.apply_in(body, c.lex.clone(), last)?;
-                self.conv(c.out.as_deref(), r)
-            }
-        }
+    pub(crate) fn apply_var(&self, name: &str, last: Last) -> Result<Value, Error> {
+        super::compile::run_closure(self, &self.local_closure(name), last)
     }
 
     /// The argument `k` the function value whose call runs was given.
@@ -515,7 +584,7 @@ impl<'a> Env<'a> {
     }
 
     /// `f` with `lex` as the run's variables.
-    fn within<R>(&self, lex: Rc<Lex>, f: impl FnOnce() -> R) -> R {
+    pub(crate) fn within<R>(&self, lex: Rc<Lex>, f: impl FnOnce() -> R) -> R {
         let outer = self.lex.replace(lex);
         let r = f();
         self.lex.replace(outer);
@@ -523,6 +592,7 @@ impl<'a> Env<'a> {
     }
 
     /// The function value of the step `p` no junction fills (`flows_not`).
+    #[cfg(feature = "testing")]
     fn unfilled_value(&self, p: &Pipe) -> Steps {
         let c = match p {
             Pipe::App(..) => capture(&std::sync::Arc::new(p.fed_whole()), &self.lex.borrow()),
@@ -535,12 +605,10 @@ impl<'a> Env<'a> {
     /// The function value the term `p` stands for in this run: a function variable's, a
     /// parameter's or an argument given, a call with parameters left, the one a step gives
     /// (a position of a tuple, a call of a `def` that gives one), or `p` on the value it is given.
+    #[cfg(feature = "testing")]
     pub(crate) fn closure_of(&self, p: &Pipe) -> Result<Closure, Error> {
         Ok(match p {
-            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => match self.lex.borrow().regs.borrow().get(n) {
-                Some(Value::Fn(c)) => c.clone(),
-                _ => unreachable!("{n} holds no function value"),
-            },
+            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.local_closure(n),
             Pipe::Var(Slot::Given(k)) => match self.given(*k) {
                 Value::Fn(c) => c,
                 _ => unreachable!("argument {k} is no function value"),
@@ -556,73 +624,15 @@ impl<'a> Env<'a> {
             Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_previous => partial_closure(a, &self.lex.borrow()),
             p if super::elab::gives_fn(p).is_some() => match self.tuple_value(p, &Value::Nothing)? {
                 Value::Fn(c) => c,
-                v => {
-                    let (p, k) = (super::ast::show(p), kind_of(&v));
-                    let msg = format!("internal error: {p} gives {k}, no function value, which \
-                        the check should have reported");
-                    return Err(Error::new(msg));
-                }
+                v => return Err(no_function(p, &v)),
             },
             p => capture(&std::sync::Arc::new(p.clone()), &self.lex.borrow()),
         })
     }
 
-    /// The closure `c` given `args` for its first parameters left and `last` for its last:
-    /// the function of the parameters still left, or what it gives.
-    pub(crate) fn apply_fn(&self, c: &Closure, args: Vec<Value>, last: Option<Value>) -> Result<Value, Error> {
-        self.apply_fn_reading(c, args, last, None)
-    }
-
-    /// `apply_fn`, the arguments of a call it applies reading `read`, the value a step is
-    /// handed, else its last parameter's.
-    fn apply_fn_reading(&self, c: &Closure, args: Vec<Value>, last: Option<Value>, read: Option<Value>) -> Result<Value, Error> {
-        let head = match &*c.body {
-            Pipe::Apply(a) => match &a.head {
-                Head::Call { call, on_set, .. } => Some((a, call, on_set)),
-                Head::Value(..) => None,
-            },
-            _ => None,
-        };
-        let Some((a, call, on_set)) = head else {
-            return match args.into_iter().chain(last).next() {
-                Some(v) => {
-                    let r = self.apply_in(&c.body, c.lex.clone(), Last::Own(v))?;
-                    self.conv(c.out.as_deref(), r)
-                }
-                None => Ok(Value::Fn(c.clone())),
-            };
-        };
-        let mut given = c.lex.given.clone();
-        for v in args {
-            let k = given.iter().position(Option::is_none).expect("a parameter left");
-            given[k] = Some(v);
-        }
-        if let Some(v) = last {
-            let k = given.iter().rposition(Option::is_none).expect("a parameter left");
-            given[k] = Some(v);
-        }
-        let lex = c.lex.giving(given);
-        if lex.given.iter().any(Option::is_none) {
-            return Ok(Value::Fn(Closure { body: c.body.clone(), lex, out: c.out.clone() }));
-        }
-        let set = match (on_set, lex.given.last()) {
-            (true, Some(Some(v))) => v.clone(),
-            _ => Value::Nothing,
-        };
-        let read = match call {
-            Pipe::App(_, args) if args.cell.reads_handed() => read.or_else(|| lex.given.last().cloned().flatten()).map(|x| (args.cell.clone(), x)),
-            _ => None,
-        };
-        let run = || self.within(lex, || self.result_of(call, set, &a.result));
-        let r = deeper(|| a.name(), || match read {
-            Some((cell, x)) => reading(&cell, x, run),
-            None => run(),
-        })?;
-        self.conv(c.out.as_deref(), r)
-    }
-
     /// What `p` gives on `set`, a value of type `ty`.
-    fn result_of(&self, p: &Pipe, set: Value, ty: &Ty) -> Result<Value, Error> {
+    #[cfg(feature = "testing")]
+    pub(crate) fn result_of(&self, p: &Pipe, set: Value, ty: &Ty) -> Result<Value, Error> {
         let v = match ty {
             Ty::Tuple(_) | Ty::Fn(..) => self.tuple_value(p, &set)?,
             _ => step(p, set, self)?,
@@ -631,7 +641,8 @@ impl<'a> Env<'a> {
     }
 
     /// The step `a` on the value `v` the step before gave, fed as the check decided.
-    pub(crate) fn apply_step(&self, a: &std::sync::Arc<Apply>, v: Value) -> Result<Value, Error> {
+    #[cfg(feature = "testing")]
+    fn apply_step(&self, a: &std::sync::Arc<Apply>, v: Value) -> Result<Value, Error> {
         failed().map_or(Ok(()), Err)?;
         match a.takes_previous {
             true => fed(self, &a.feed, Last::Own(v), |x| self.apply_whole(a, x.value())),
@@ -639,6 +650,7 @@ impl<'a> Env<'a> {
         }
     }
 
+    #[cfg(feature = "testing")]
     fn apply_whole(&self, a: &std::sync::Arc<Apply>, v: Value) -> Result<Value, Error> {
         match &a.head {
             Head::Call { .. } => {
@@ -646,8 +658,8 @@ impl<'a> Env<'a> {
                 match a.takes_previous {
                     true => {
                         let read = read_by_args(&a.feed, &v).into_owned();
-                        let (more, last) = spread(a, v);
-                        self.apply_fn_reading(&c, more, Some(last), Some(read))
+                        let (more, last) = spread(a.holes.len(), v);
+                        super::compile::apply_fn(self, &c, more, Some(last), Some(read))
                     }
                     false => Ok(Value::Fn(c)),
                 }
@@ -662,19 +674,20 @@ impl<'a> Env<'a> {
                 let mut vals = vals.collect::<Result<Vec<_>, Error>>()?;
                 let last = match a.takes_previous {
                     true => {
-                        let (more, last) = spread(a, v);
+                        let (more, last) = spread(a.holes.len(), v);
                         vals.extend(more);
                         Some(last)
                     }
                     false => None,
                 };
-                deeper(|| super::ast::show(f), || self.apply_fn(&c, vals, last))
+                deeper(|| super::ast::show(f), || super::compile::apply_fn(self, &c, vals, last, None))
             }
         }
     }
 
     /// The argument `q` for a parameter of type `t`, on `set`.
-    pub(crate) fn arg_value(&self, q: &Pipe, t: &Ty, set: &Value) -> Result<Value, Error> {
+    #[cfg(feature = "testing")]
+    fn arg_value(&self, q: &Pipe, t: &Ty, set: &Value) -> Result<Value, Error> {
         Ok(match (t, q) {
             (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_), Pipe::Var(Slot::Given(k))) => self.given(*k),
             (Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_), _) => self.list_of(q, set),
@@ -686,6 +699,7 @@ impl<'a> Env<'a> {
     /// The word `e` gives on `set`, where the check made it a value of a type carried as one: a
     /// call evaluated in place (`fast`), a literal or a global variable read without a call,
     /// else the value `value_of` gives.
+    #[cfg(feature = "testing")]
     #[inline]
     pub(crate) fn word(&self, e: &Pipe, set: &Value) -> Result<u64, Error> {
         match e {
@@ -704,6 +718,7 @@ impl<'a> Env<'a> {
 
     /// The call of `args` that runs as `f` says, on `set`: in place on words, or by
     /// `Value::same` on its two operands.
+    #[cfg(feature = "testing")]
     #[inline]
     fn operate(&self, f: Fast, args: &Args, set: &Value) -> Result<u64, Error> {
         match f {
@@ -714,6 +729,7 @@ impl<'a> Env<'a> {
 
     /// What `e` gives on `set`, as `step` gives it on a copy of `set`: literals, variables,
     /// operators and calls read `set` in place.
+    #[cfg(feature = "testing")]
     pub(crate) fn value_of(&self, e: &Pipe, set: &Value) -> Steps {
         if flows_not(e) {
             return self.unfilled_value(e);
@@ -731,7 +747,6 @@ impl<'a> Env<'a> {
                     with_values(self, b, args, k, Some(set), Last::Own(last), |vs, last| fed(self, &args.cell, last, |x| call_on(b, args, vs, x, self)))?
                 }
             },
-            Pipe::App(Fun::Def(c), args) if c.def.inline && !super::compile::interprets() && !c.def.sig.gives_nothing() => args.inline_call(c).call(self, args, Last::Ref(set)),
             Pipe::App(Fun::Def(c), args) if !c.def.sig.gives_nothing() => match written_at(&c.def, args) {
                 Some(k) if infix(&c.def) => fed(self, &args.cell, Last::Ref(set), |x| self.def_written(c, args, k, x.get())),
                 Some(k) => self.def_written(c, args, k, set),
@@ -741,7 +756,7 @@ impl<'a> Env<'a> {
             Pipe::Seq(ps) => scoped(|| run_seq(ps, set.clone(), self)),
             Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) if t.reads_given() => fed(self, cell, Last::Ref(set), |x| self.apply_var(n, x)),
             Pipe::Var(Slot::Given(k)) => match self.given(*k) {
-                Value::Fn(c) => self.run_closure(&c, Last::Ref(set)),
+                Value::Fn(c) => super::compile::run_closure(self, &c, Last::Ref(set)),
                 v => Ok(v),
             },
             e => scoped(|| step(e, set.clone(), self)),
@@ -750,6 +765,7 @@ impl<'a> Env<'a> {
 
     /// The call of the `def` `c` whose last parameter `args[k]` is written, after a step that
     /// gave `v`: it and the other arguments evaluated on `v`, the call made on its value.
+    #[cfg(feature = "testing")]
     fn def_written(&self, c: &std::sync::Arc<super::defs::Call>, args: &Args, k: usize, v: &Value) -> Steps {
         let last = self.list_of(&args[k], v);
         failed().map_or(Ok(()), Err)?;
@@ -776,10 +792,12 @@ impl<'a> Env<'a> {
 
     /// The call of the `def` `c` with `args` on the value `x` it is fed: its body in a run of
     /// its own, or in the caller's for an `@inline` one.
-    fn def_whole(&self, c: &std::sync::Arc<super::defs::Call>, args: &Args, x: Value) -> Steps {
+    #[cfg(feature = "testing")]
+    pub(crate) fn def_whole(&self, c: &std::sync::Arc<super::defs::Call>, args: &Args, x: Value) -> Steps {
         let d = &c.def;
         if !d.inline {
-            return self.run_def(self.runs(d), args, x, None);
+            let read = read_by_args(&args.cell, &x).into_owned();
+            return self.run_def(self.runs(d), args, x, Some(&read));
         }
         if args.len() + 1 == d.params.len() && !d.step() {
             return self.last_given(args, x, |all| {
@@ -797,25 +815,26 @@ impl<'a> Env<'a> {
                 body => step(body, x, self),
             };
         }
-        self.in_frame(&c.def, args, || match &*c.body {
+        self.in_frame(&c.def, args, None, || match &*c.body {
             Pipe::Seq(ps) => ps.iter().try_fold(x, |s, p| step(p, s, self)),
             body => step(body, x, self),
         })
     }
 
     /// `f` in the caller's run with the frame of a call of the `@inline` function `d` with
-    /// `args`, whose parameters its body reads.
-    pub(crate) fn in_frame<R>(&self, d: &std::sync::Arc<super::defs::Def>, args: &Args, f: impl FnOnce() -> R) -> R {
+    /// `args`, whose parameters its body reads, on `read` where it is given one.
+    pub(crate) fn in_frame<R>(&self, d: &std::sync::Arc<super::defs::Def>, args: &Args, read: Option<&Value>, f: impl FnOnce() -> R) -> R {
         let caller = self.lex.borrow().clone();
-        let frame = Frame { def: d.clone(), args: args.clone(), caller: caller.clone() };
+        let frame = Frame { def: d.clone(), args: args.clone(), caller: caller.clone(), read: read.cloned() };
         let lex = Lex { regs: caller.regs.clone(), frame: Some(frame), given: caller.given.clone(), dicts: caller.dicts.clone() };
         self.within(Rc::new(lex), f)
     }
 
     /// The definition a call of `d` runs: for a late one (`Def::late`), the one at its place in
     /// the program run.
+    #[cfg(feature = "testing")]
     #[inline]
-    pub(crate) fn runs<'s>(&'s self, d: &'s std::sync::Arc<super::defs::Def>) -> &'s std::sync::Arc<super::defs::Def> {
+    fn runs<'s>(&'s self, d: &'s std::sync::Arc<super::defs::Def>) -> &'s std::sync::Arc<super::defs::Def> {
         match d.slot.filter(|_| !d.inline) {
             Some(i) => self.passes.def_at(i, &d.name, &d.module),
             None => d,
@@ -823,7 +842,7 @@ impl<'a> Env<'a> {
     }
 
     /// The call of the function `d`, which is not `@inline`, with `args` on the value `x` it is
-    /// fed, in a run of its own; its arguments read `read`, else `x` (`read_by_args`).
+    /// fed, in a run of its own; its arguments read `read`, else `x`.
     pub(crate) fn run_def(&self, d: &std::sync::Arc<super::defs::Def>, args: &Args, x: Value, read: Option<&Value>) -> Steps {
         if args.len() + 1 == d.params.len() && !d.step() && !d.params.last().is_some_and(|p| p.ty.is_value()) {
             return self.last_given(args, x, |all| self.run_def(d, all, Value::Nothing, None));
@@ -831,7 +850,9 @@ impl<'a> Env<'a> {
         deeper(|| d.name.clone(), || {
             if d.gives().is_some() {
                 let run = self.call_env(d, args, &x, read);
-                return scoped(|| run.tuple_value(&d.body, &x));
+                // `bind_args` records the error of an argument; the body's code does not look for it.
+                failed().map_or(Ok(()), Err)?;
+                return scoped(|| d.value_code()(&run, &x));
             }
             // Without arguments or a last parameter a call has no frame.
             if args.is_empty() && d.last.is_none() && d.params.is_empty() && args.cell.dicts().is_none() {
@@ -876,6 +897,7 @@ impl<'a> Env<'a> {
 
     /// The call of the `@inline` function `c` that gives a number, a text, a tuple or a function
     /// value with `args` on `x`, in this run: its parameters bound, then its body's value.
+    #[cfg(feature = "testing")]
     fn inline_value(&self, c: &std::sync::Arc<super::defs::Call>, args: &Args, x: Value) -> Steps {
         let direct = c.direct(args);
         let body = direct.unwrap_or(&c.body);
@@ -894,13 +916,14 @@ impl<'a> Env<'a> {
         };
         let out = match direct.is_some() {
             true => scoped(run),
-            false => self.in_frame(&c.def, args, || scoped(run)),
+            false => self.in_frame(&c.def, args, None, || scoped(run)),
         };
         failed().map_or(out, Err)
     }
 
     /// What the list step `p` gives on `set`; no value after an error, which the run then
     /// gives.
+    #[cfg(feature = "testing")]
     pub(crate) fn list_of(&self, p: &Pipe, set: &Value) -> Value {
         match p {
             Pipe::Var(Slot::Local(r, Holds::Value)) => self.reg(r),
@@ -913,6 +936,7 @@ impl<'a> Env<'a> {
 
     /// The tuple or function value `p` gives on `set`: a tuple, a tuple variable, a call of a
     /// function that gives one, or steps that end in one.
+    #[cfg(feature = "testing")]
     pub(crate) fn tuple_value(&self, p: &Pipe, set: &Value) -> Result<Value, Error> {
         failed().map_or(Ok(()), Err)?;
         if flows_not(p) {
@@ -933,13 +957,12 @@ impl<'a> Env<'a> {
             Pipe::Var(Slot::Local(n, _)) => self.lex.borrow().regs.borrow().get(n).cloned().ok_or_else(|| unbound(n))?,
             Pipe::Var(Slot::Given(k)) => self.given(*k),
             Pipe::Apply(a) => self.apply_step(a, set.clone())?,
-            Pipe::App(Fun::Def(c), args) if c.def.inline && !super::compile::interprets() => args.inline_call(c).call(self, args, Last::Ref(set))?,
             Pipe::App(Fun::Def(c), args) if let Some(k) = written_at(&c.def, args) => self.def_written(c, args, k, set)?,
             Pipe::App(Fun::Def(c), args) if c.def.inline => fed(self, &args.cell, Last::Ref(set), |x| self.def_whole(c, args, x.value()))?,
             Pipe::App(Fun::Def(c), args) => {
                 let d = self.runs(&c.def);
                 return deeper(|| d.name.clone(), || {
-                    let run = self.call_env(d, args, set, None);
+                    let run = self.call_env(d, args, set, Some(&*read_by_args(&args.cell, set)));
                     scoped(|| run.tuple_value(&d.body, set))
                 });
             }
@@ -949,18 +972,13 @@ impl<'a> Env<'a> {
     }
 
     /// The tuple `p` gives on `set`.
-    pub(crate) fn tuple(&self, p: &Pipe, set: &Value) -> Result<Rc<[Value]>, Error> {
-        match self.tuple_value(p, set)? {
-            Value::Tuple(vs) => Ok(vs),
-            v => {
-                let (p, k) = (super::ast::show(p), kind_of(&v));
-                Err(Error::new(format!("internal error: {p} gives {k}, no tuple, which the check \
-                    should have reported")))
-            }
-        }
+    #[cfg(feature = "testing")]
+    fn tuple(&self, p: &Pipe, set: &Value) -> Result<Rc<[Value]>, Error> {
+        as_tuple(p, self.tuple_value(p, set)?)
     }
 
     /// The position `q` of type `t` of a tuple, on `set`.
+    #[cfg(feature = "testing")]
     fn position(&self, q: &Pipe, t: &Ty, set: &Value, cell: &super::ast::Cell, i: usize) -> Result<Value, Error> {
         Ok(match t {
             Ty::Fn(..) => Value::Fn(Closure { out: cell.wrap_arc(i), ..capture(&std::sync::Arc::new(q.clone()), &self.lex.borrow()) }),
@@ -970,7 +988,7 @@ impl<'a> Env<'a> {
 
     /// The run of a call of `d` on `set`, with its own value variables and the call's
     /// arguments, which read `read`, else `set`.
-    fn call_env(&self, d: &std::sync::Arc<super::defs::Def>, args: &Args, set: &Value, read: Option<&Value>) -> Env<'a> {
+    pub(crate) fn call_env(&self, d: &std::sync::Arc<super::defs::Def>, args: &Args, set: &Value, read: Option<&Value>) -> Env<'a> {
         let run = self.run_env();
         if let Some(lex) = self.call_lex(d, args, set, read) {
             run.lex.replace(lex);
@@ -986,7 +1004,7 @@ impl<'a> Env<'a> {
             return dicts.map(|d| Rc::new(Lex { regs: Default::default(), frame: None, given: Vec::new(), dicts: Some(d) }));
         }
         let caller = self.lex.borrow().clone();
-        let frame = Frame { def: d.clone(), args: args.clone(), caller: caller.clone() };
+        let frame = Frame { def: d.clone(), args: args.clone(), caller: caller.clone(), read: None };
         let lex = Rc::new(Lex { regs: Default::default(), frame: Some(frame), given: Vec::new(), dicts });
         bind_args(d, args, &lex, set, read, self);
         Some(lex)
@@ -1013,8 +1031,27 @@ impl<'a> Env<'a> {
     /// The run of a call without arguments.
     fn run_env(&self) -> Env<'a> {
         let lex = RefCell::new(Lex::new(None));
-        Env { passes: self.passes, lex, states: self.states.clone() }
+        Env { passes: self.passes, lex, states: self.states.clone(), steps: self.steps }
     }
+}
+
+/// The tuple `v`, which `p` gave.
+pub(crate) fn as_tuple(p: &Pipe, v: Value) -> Result<Rc<[Value]>, Error> {
+    match v {
+        Value::Tuple(vs) => Ok(vs),
+        v => {
+            let (p, k) = (super::ast::show(p), kind_of(&v));
+            Err(Error::new(format!("internal error: {p} gives {k}, no tuple, which the check \
+                should have reported")))
+        }
+    }
+}
+
+/// The error where `p` gives a value that is no function value, which the check rules out.
+pub(crate) fn no_function(p: &Pipe, v: &Value) -> Error {
+    let (p, k) = (super::ast::show(p), kind_of(v));
+    Error::new(format!("internal error: {p} gives {k}, no function value, which \
+        the check should have reported"))
 }
 
 /// The error where the expression `e` gives a value that is no word, which the check rules out.
@@ -1163,17 +1200,14 @@ pub(crate) fn step_kind(p: &Pipe) -> StepKind {
 }
 
 /// The steps `ps` in turn, each on the value the one before gives.
-pub(crate) fn run_seq(ps: &[Pipe], v: Value, env: &Env) -> Result<Value, Error> {
+#[cfg(feature = "testing")]
+fn run_seq(ps: &[Pipe], v: Value, env: &Env) -> Result<Value, Error> {
     ps.iter().try_fold(v, |v, p| step(p, v, env))
-}
-
-/// The pipeline argument `p` applied to `v`.
-pub(crate) fn apply_arg(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
-    step(p, v, env)
 }
 
 /// The step `p` on the value `v` the step before gave: a function fed `v` as the check
 /// decided, a value written, or `v` passed on by a step that gives nothing.
+#[cfg(feature = "testing")]
 pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
     // Every element equals the input, so stopping anywhere keeps the result right.
     if let Some(e) = failed() {
@@ -1185,7 +1219,6 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
     match p {
         Pipe::App(Fun::Builtin(b), args) if let Some(f) = fast(b, args) => Ok(Value::Word(env.operate(f, args, &v)?)),
         Pipe::App(Fun::Builtin(b), args) => builtin_step(b, args, v, env),
-        Pipe::App(Fun::Def(c), args) if c.def.inline && !super::compile::interprets() => args.inline_call(c).step(env, args, v),
         Pipe::App(Fun::Def(c), args) if c.def.sig.gives_nothing() => {
             match written_at(&c.def, args) {
                 Some(k) => env.def_written(c, args, k, &v)?,
@@ -1215,7 +1248,7 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
         Pipe::Var(Slot::Local(r, Holds::Value)) => Ok(env.reg(r)),
         Pipe::Var(Slot::Global(i)) => Ok(super::vars::value(*i)),
         Pipe::Var(Slot::Given(k)) => match env.given(*k) {
-            Value::Fn(c) => env.run_closure(&c, Last::Own(v)),
+            Value::Fn(c) => super::compile::run_closure(env, &c, Last::Own(v)),
             x => Ok(x),
         },
         Pipe::Apply(a) => env.apply_step(a, v),
@@ -1256,12 +1289,12 @@ pub(crate) fn step(p: &Pipe, v: Value, env: &Env) -> Result<Value, Error> {
         Pipe::Lit(l) => Ok(l.value()),
         Pipe::Name(_) => Ok(v),
         Pipe::FnValue(_) => Ok(Value::Fn(env.closure_of(p)?)),
-        Pipe::Step(id) => env.call_step(*id, Last::Own(v)),
     }
 }
 
 /// The step of the built-in `b` with `args` on `v`: a function without a result run for what
 /// it does, `v` passing on; else `b` fed its last parameter (`v`, or the one written in `args`).
+#[cfg(feature = "testing")]
 fn builtin_step(b: &Builtin, args: &Args, v: Value, env: &Env) -> Steps {
     if b.sig.gives_nothing() {
         fed(env, &args.cell, Last::Ref(&v), |x| call(b, args, x, env))?;
@@ -1348,6 +1381,7 @@ pub(crate) fn read_here(env: &Env, params: &[super::types::Param], args: &[Pipe]
 /// The closure of `body` written in the run `lex`: the values of the local variables it reads
 /// now, and the call's arguments where it reads parameters (the caller only for those that
 /// are not numbers), so it holds no table it may be stored in.
+#[cfg(feature = "testing")]
 fn capture(body: &std::sync::Arc<Pipe>, lex: &Lex) -> Closure {
     // A step the value it is given fills takes that value whole, not one parameter after another:
     // `(f (1, 2))` with `add` for `f:(num, num)->num` is `(1, 2) | add`.
@@ -1357,25 +1391,15 @@ fn capture(body: &std::sync::Arc<Pipe>, lex: &Lex) -> Closure {
     }
 }
 
+#[cfg(feature = "testing")]
 fn closure_over(body: &std::sync::Arc<Pipe>, lex: &Lex) -> Closure {
-    let (mut names, mut params) = (Vec::new(), Vec::new());
-    reads(body, &mut names, &mut params);
-    let regs: HashMap<String, Value> = {
-        let all = lex.regs.borrow();
-        names.into_iter().filter_map(|n| all.get(&n).cloned().map(|v| (n, v))).collect()
-    };
-    let frame = lex.frame.as_ref().filter(|_| !params.is_empty()).cloned();
-    let given = match &**body {
-        Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) => vec![None; a.holes.len()],
-        _ => lex.given.clone(),
-    };
-    let lex = Lex { regs: Rc::new(RefCell::new(regs)), frame, given, dicts: lex.dicts.clone() };
-    Closure { body: body.clone(), lex: Rc::new(lex), out: None }
+    Closure::over(&std::sync::Arc::new(super::compile::Lambda::new((**body).clone())), lex)
 }
 
 /// The function value of the call `a` with its parameters left, written in the run `lex`:
 /// none of them given yet.
-pub(crate) fn partial_closure(a: &std::sync::Arc<Apply>, lex: &Lex) -> Closure {
+#[cfg(feature = "testing")]
+fn partial_closure(a: &std::sync::Arc<Apply>, lex: &Lex) -> Closure {
     closure_over(&std::sync::Arc::new(Pipe::Apply(a.clone())), lex)
 }
 
@@ -1422,7 +1446,6 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
         },
         Pipe::Choice(c) => c.readings.iter().flatten().for_each(|q| reads(q, names, params)),
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_) | Slot::Given(_)) | Pipe::FnValue(_) => {}
-        Pipe::Step(_) => params.push(usize::MAX),
     }
 }
 
@@ -1483,6 +1506,7 @@ fn found_fast(m: usize, args: &Args) -> Option<Fast> {
 }
 
 /// The built-in function `b` applied to `args` and `last`, fed as the check decided.
+#[cfg(feature = "testing")]
 #[inline]
 fn apply(b: &Builtin, args: &Args, last: Last, env: &Env) -> Result<Value, Error> {
     fed(env, &args.cell, last, |x| call(b, args, x, env))
@@ -1490,14 +1514,21 @@ fn apply(b: &Builtin, args: &Args, last: Last, env: &Env) -> Result<Value, Error
 
 /// The built-in function `b` applied to `args` and the value `last` it takes, its value
 /// arguments evaluated first.
+#[cfg(feature = "testing")]
 #[inline]
-fn call(b: &Builtin, args: &Args, last: Last, env: &Env) -> Result<Value, Error> {
+pub(crate) fn call(b: &Builtin, args: &Args, last: Last, env: &Env) -> Result<Value, Error> {
     if let Some(f) = in_place(b, args) {
         return Ok(Value::Word(env.operate(f, args, last.get())?));
     }
-    with_values(env, b, args, args.len(), None, last, |vs, last| call_on(b, args, vs, last, env))?
+    let run = |x: Option<&Value>, last| with_values(env, b, args, args.len(), x, last, |vs, last| call_on(b, args, vs, last, env));
+    let read = match read_by_args(&args.cell, last.get()) {
+        std::borrow::Cow::Owned(x) => Some(x),
+        std::borrow::Cow::Borrowed(_) => None,
+    };
+    run(read.as_ref(), last)?
 }
 
+#[cfg(feature = "testing")]
 #[inline]
 fn call_on(b: &Builtin, args: &Args, vals: &[Value], last: Last, env: &Env) -> Result<Value, Error> {
     match &b.imp {
@@ -1524,10 +1555,10 @@ fn call_on(b: &Builtin, args: &Args, vals: &[Value], last: Last, env: &Env) -> R
 
 /// `f` on the values of the arguments `args[..n]` of a call of `b`, each made the value its
 /// parameter takes, up to the last it evaluates (`Builtin::is_value`), none in the places of
-/// the others; and on `last`. The arguments read `x`, else the value `last` gives
-/// them (`read_by_args`).
+/// the others; and on `last`. The arguments read `x`, else the value `last` gives them.
+#[cfg(feature = "testing")]
 #[inline]
-pub(crate) fn with_values<'i, R>(env: &Env, b: &Builtin, args: &Args, n: usize, x: Option<&Value>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
+fn with_values<'i, R>(env: &Env, b: &Builtin, args: &Args, n: usize, x: Option<&Value>, last: Last<'i>, f: impl FnOnce(&[Value], Last<'i>) -> R) -> Result<R, Error> {
     match b.values_end(n) {
         0 => Ok(f(&[], last)),
         m => values_at(env, b, args, m, may_keep(b, args, m), x, last, f),
@@ -1597,10 +1628,7 @@ fn values_in<'i, const N: usize, R>(env: &Env, b: &Builtin, args: &Args, m: usiz
 /// else on what `last` gives them; those `kept` keeps for the values the global variables
 /// have now are taken from it, and it keeps those it may.
 fn fill(env: &Env, b: &Builtin, args: &Args, x: Option<&Value>, kept: Option<&Kept>, last: &Last, vs: &mut [Value]) -> Result<(), Error> {
-    let x = match x {
-        Some(x) => std::borrow::Cow::Borrowed(x),
-        None => read_by_args(&args.cell, last.get()),
-    };
+    let x = x.unwrap_or(last.get());
     for (i, v) in vs.iter_mut().enumerate() {
         if !b.is_value(i) {
             continue;
@@ -1611,7 +1639,7 @@ fn fill(env: &Env, b: &Builtin, args: &Args, x: Option<&Value>, kept: Option<&Ke
             continue;
         }
         let at = super::vars::version();
-        let got = args.value_code(i, &b.sig.param(i).expect("a parameter").ty)(env, &x)?;
+        let got = args.value_code(i, &b.sig.param(i).expect("a parameter").ty)(env, x)?;
         *v = env.conv(args.cell.wrap(i), got)?;
         if let Some(k) = keep.filter(|_| failed().is_none()) {
             k.put(i, at, v);
@@ -1737,6 +1765,7 @@ impl Kept {
 
 /// The value the arguments of the call whose cell is `cell` read where it takes `x`: the value
 /// before the `@convert` that made `x` (`reading`), else `x`.
+#[cfg(feature = "testing")]
 #[inline]
 fn read_by_args<'x>(cell: &super::ast::Cell, x: &'x Value) -> std::borrow::Cow<'x, Value> {
     if cell.joint().is_none_or(|j| j.convert.is_none()) && !cell.reads_handed() {
@@ -1759,12 +1788,9 @@ fn read_by_args<'x>(cell: &super::ast::Cell, x: &'x Value) -> std::borrow::Cow<'
 /// arguments give on `read`, else `set`, in the caller's run `env`, and its last parameter to
 /// `set` (a last value parameter not written too).
 fn bind_args(d: &super::defs::Def, args: &Args, lex: &Lex, set: &Value, read: Option<&Value>, env: &Env) {
-    let given = match read {
-        Some(r) => std::borrow::Cow::Borrowed(r),
-        None => read_by_args(&args.cell, set),
-    };
+    let given = read.unwrap_or(set);
     let values: Vec<(String, Value)> = d.params.iter().zip(args.iter()).enumerate().filter(|(_, (p, _))| !matches!(p.ty, Ty::Fn(..))).map(|(i, (p, _))| {
-        let v = args.value_code(i, &p.ty)(env, &given).and_then(|v| env.conv(args.cell.wrap(i), v)).unwrap_or_else(|e| {
+        let v = args.value_code(i, &p.ty)(env, given).and_then(|v| env.conv(args.cell.wrap(i), v)).unwrap_or_else(|e| {
             fail(&e);
             Value::Nothing
         });

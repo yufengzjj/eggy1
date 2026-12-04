@@ -163,7 +163,7 @@ pub(crate) enum Method {
     /// A `def`: `call` calls it with its arguments given (`Slot::Given(i)`) and passes it the
     /// dictionaries of the implementation's context its constraints are (`vars` maps the
     /// variables of its signature to the letters).
-    Def { def: Arc<super::defs::Def>, vars: Vec<u32>, call: Pipe, functions: Vec<bool> },
+    Def { def: Arc<super::defs::Def>, vars: Vec<u32>, call: Pipe, functions: Vec<bool>, code: super::compile::CodeSlot },
     /// An `extern`: its declaration, its constraints on the letters.
     Extern { sig: &'static Sig, imp: Impl },
     /// The method of `eq` or `show` that `@derive` makes, by each tag and the type it carries:
@@ -255,15 +255,16 @@ impl Dict {
             };
         };
         match &imp.methods[m] {
-            Method::Def { call, functions, .. } => {
+            Method::Def { call, functions, code, .. } => {
                 let mut given = Vec::with_capacity(functions.len());
                 for (i, f) in functions.iter().enumerate() {
                     given.push(Some(match f {
-                        true => Value::Fn(env.closure_of(&args[i])?),
+                        true => args.fn_code(i)(env, &Value::Nothing)?,
                         false => vals.get(i).cloned().unwrap_or_else(|| last.get().clone()),
                     }));
                 }
-                env.in_method(given, self.0.subs.clone(), || super::eval::step(call, last.value(), env))
+                let code = code.get(|| super::compile::step(call));
+                env.in_method(given, self.0.subs.clone(), || code(env, last.value()))
             }
             Method::Extern { sig, imp: run } => {
                 let ctx = imp.context();
@@ -1079,7 +1080,7 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
         let functions = sig.params.iter().map(|p| matches!(p.ty, Ty::Fn(..))).collect();
         let call = Pipe::App(super::ast::Fun::Def(Arc::new(super::defs::Call::new(&def, &args)?)), args.into());
         out.push((def.clone(), Owner { what, wheres: def.wheres.clone(), obs: d.obs, before: None }));
-        methods.push(Method::Def { def, vars, call, functions });
+        methods.push(Method::Def { def, vars, call, functions, code: Default::default() });
     }
     let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods, item: item.trim().to_string(), seq, context: WhereCell::default(), derived: false, structural: OnceLock::new(), _count: super::live::Counted::new(super::live::Kind::ImplDef) });
     super::names::parsed_mut(|p| p.space.add_impl(imp.clone()));

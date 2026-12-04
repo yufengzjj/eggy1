@@ -61,9 +61,10 @@ pub struct Def {
     /// What a function argument that is a call of it alone tells itself apart by (`fun::serial`).
     pub(crate) serial: super::fun::Serial,
     pub(crate) count: super::live::Counted,
-    /// The code of `body` and of `pipeline`.
+    /// The code of `body` and of `pipeline`, and of the tuple or function value `body` gives.
     pub(crate) code: super::compile::CodeSlot,
     pub(crate) pipeline_code: super::compile::CodeSlot,
+    pub(crate) value_code: super::compile::ExprSlot,
 }
 
 /// The role of an `@inline` def written `@junction` or `@convert`.
@@ -162,7 +163,7 @@ impl Def {
             sig: Sig { settles: super::types::Settles(Some(d.wheres.clone())), ..make_sig(d) }, slot, written: if inline { d.written.clone() } else { Vec::new() },
             open: false, wheres: d.wheres.clone(), method: false, role: d.role.clone(), recorded: d.recorded.clone(),
             serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
-            code: Default::default(), pipeline_code: Default::default(),
+            code: Default::default(), pipeline_code: Default::default(), value_code: Default::default(),
         }
     }
 
@@ -177,7 +178,7 @@ impl Def {
             out: None, sig, slot: None, written: Vec::new(), open: false,
             wheres: Default::default(), method: false, role: None, recorded: Default::default(),
             serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
-            code: Default::default(), pipeline_code: Default::default(),
+            code: Default::default(), pipeline_code: Default::default(), value_code: Default::default(),
         }
     }
 
@@ -192,13 +193,18 @@ impl Def {
             written: self.written.clone(), open: false, wheres: self.wheres.clone(),
             method: self.method, role: self.role.clone(), recorded: self.recorded.clone(),
             serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
-            code: Default::default(), pipeline_code: Default::default(),
+            code: Default::default(), pipeline_code: Default::default(), value_code: Default::default(),
         })
     }
 
     /// The code of `body`.
     pub(crate) fn body_code(&self) -> &super::compile::Code {
         self.code.get(|| super::compile::step(&self.body))
+    }
+
+    /// The code of the tuple or function value `body` gives.
+    pub(crate) fn value_code(&self) -> &super::compile::Expr {
+        self.value_code.get(|| super::compile::tuple_value(&self.body))
     }
 
     /// The code of `pipeline`.
@@ -1344,7 +1350,7 @@ impl<'s> Subst<'s> {
                 super::ast::Head::Value(h, args) => one(h) || args.iter().any(|(q, _)| one(q)),
             },
             Pipe::Choice(c) => c.readings.iter().flatten().any(one),
-            Pipe::Lit(_) | Pipe::Var(_) | Pipe::Step(_) => false,
+            Pipe::Lit(_) | Pipe::Var(_) => false,
         }
     }
 
@@ -1409,7 +1415,7 @@ impl<'s> Subst<'s> {
                 }
                 Pipe::Apply(Arc::new(b))
             }
-            Pipe::Lit(_) | Pipe::Var(_) | Pipe::Step(_) => p.clone(),
+            Pipe::Lit(_) | Pipe::Var(_) => p.clone(),
         })
     }
 
@@ -1519,7 +1525,7 @@ impl Settled<'_> {
             Pipe::Bind(x, q, c) => return Ok(self.changed(q)?.map(|n| Pipe::Bind(x.clone(), Arc::new(n), c.clone()))),
             Pipe::FnValue(q) => return Ok(self.changed(q)?.map(|n| Pipe::FnValue(Arc::new(n)))),
             Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| self.pipe(q))?)),
-            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Step(_) => return Ok(None),
+            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => return Ok(None),
         }))
     }
 
@@ -1694,7 +1700,7 @@ pub(crate) fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> b
             super::ast::Head::Value(h, args) => any_of(std::iter::once(h).chain(args.iter().map(|(q, _)| q)), bodies, f),
         },
         Pipe::Choice(c) => any_of(c.readings.iter().flatten(), bodies, f),
-        Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::Step(_) => false,
+        Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => false,
     }
 }
 

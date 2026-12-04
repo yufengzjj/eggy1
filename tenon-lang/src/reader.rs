@@ -856,7 +856,6 @@ mod tests {
             Pipe::Lit(Lit::Word(_)) => leaf("N"),
             Pipe::Lit(Lit::Str(_)) => leaf("S"),
             Pipe::Name(n) => leaf(n),
-            Pipe::Step(_) => leaf("step"),
             Pipe::Var(s) => leaf(&slot(s)),
             p if crate::ast::op_of(p).is_some() => leaf("E"),
             Pipe::App(Fun::Builtin(b), _) if crate::sums::cases(b).is_some() => leaf("case"),

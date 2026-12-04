@@ -337,7 +337,6 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
         Pipe::Choice(c) => previous_choice(cx, c, previous),
         Pipe::Lit(l) => literal(l),
         Pipe::Name(_) => Ok(previous.clone()),
-        Pipe::Step(_) => unreachable!("a junction's step is made by a run, after the check"),
         Pipe::FnValue(f) => match &**f {
             Pipe::App(Fun::Builtin(b), args) => {
                 let inst = cx.instance(b.sig);
