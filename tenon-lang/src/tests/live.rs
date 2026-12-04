@@ -164,3 +164,28 @@ fn a_library_keeps_its_own_junctions_whatever_the_programs_reading_it_define() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn failed_items_fed_again_and_again_leave_nothing() {
+    super::install();
+    on_own_thread(|| {
+        let mut s = Session::new(vec![super::table::library()]).unwrap();
+        s.feed("(def @junction (apply step x) (step x))\n(def (inc n:num) n + 1)\nk = 1\n2").unwrap();
+        let named_apart = |f: &str| ["shape", "dot", "box", "sized", "size_of"].iter().fold(f.to_string(), |f, n| f.replace(n, &format!("lf{n}")));
+        let failing: Vec<String> = super::session::FAILING.iter().map(|f| named_apart(f)).collect();
+        let fail_all = |s: &mut Session| {
+            for f in &failing {
+                assert!(s.feed(f).is_err(), "{f}");
+            }
+        };
+        fail_all(&mut s);
+        let held = |s: &Session| (s.globals.len(), s.lexes.len(), s.values.len(), s.texts.len(), s.prog.passes.program.len(), s.prog.passes.defs.len());
+        let (before, sizes) = (counts(), held(&s));
+        for _ in 0..50 {
+            fail_all(&mut s);
+        }
+        assert_eq!(changed(&before), [], "kind, live before, live after");
+        assert_eq!(held(&s), sizes);
+        assert_eq!(s.feed("k | inc").unwrap().shown.as_deref(), Some("2"));
+    });
+}

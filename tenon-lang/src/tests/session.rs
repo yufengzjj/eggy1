@@ -143,3 +143,100 @@ fn names_and_listings() {
     assert!(s.browse(Some("table")).unwrap().contains("(extern @pure (table.count t:(table a b)) num)"));
     assert!(s.browse(Some("nosuch")).is_err());
 }
+
+/// What `s` gives for each of `items`, its program, its own module's listing and the names it
+/// sees.
+fn transcript(s: &mut Session, items: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = items
+        .iter()
+        .map(|i| match s.feed(i) {
+            Ok(r) => format!("{i} => {:?} {:?}", r.shown, r.warnings),
+            Err(e) => format!("{i} => error: {e}"),
+        })
+        .collect();
+    out.push(s.show());
+    out.push(s.browse(None).unwrap());
+    out.push(s.complete("").join(" "));
+    out
+}
+
+pub(super) const FAILING: &[&str] = &[
+    "(type shape <dot | box: (num, num)>",
+    "(type (shape A) <dot | box: A>)",
+    "(type num <dot>)",
+    "(type @derive eq @derive eq shape <dot | box: (num, num)>)",
+    "(type @derive nosuch shape <dot | box: (num, num)>)",
+    "(type @derive sized shape <dot | box: (num, num)>)",
+    "(type @default nosuch (shape a) <dot | box: a>)",
+    "(type @default inc (shape a) <dot | box: a>)",
+    "(type @derive eq shape <dot | box: (num, num)>)\n(def (bad) (box 1))",
+    "(type @derive eq shape <dot | box: (num, num)>)\ny = (box (1, 2))\n(assert 0 \"no\")",
+    "(trait (sized a) (size_of x:a) num (size_of x:a) num)",
+    "(trait (sized a) (size_of x:b) num)",
+    "(trait (sized a) (size_of x:a) num)\n(impl (sized num) (def (size_of x) \"t\"))",
+    "(trait (sized a) (size_of x:a) num)\n(impl (sized num))",
+    "(trait (sized a) (size_of x:a) num)\n(impl (sized num) (def (size_of x) x) (def (other x) x))",
+    "(trait (sized a) (size_of x:a) num)\n(impl (sized num) (def (size_of x) x))\n(impl (sized num) (def (size_of x) 1))",
+    "(trait (sized a) (size_of x:a) num)\n(impl (sized num) (def (size_of x) x))\n(size_of \"a\")",
+    "(type @derive eq shape <dot | box: (num, num)>)\n(trait (sized a) (size_of x:a) num)\n(impl (sized shape) (def (size_of s) 1))\n(assert 0 \"no\")",
+    "(impl (nosuch num) (def (size_of x) x))",
+    "(impl (sized num) (def (size_of x) x))",
+    "(impl (eq inc) (def (== x y) 1))",
+    "y = y + 1",
+    "y = (assert 0 \"no\")",
+];
+
+const GOOD: &[&str] = &[
+    "(type @derive eq @derive show shape <dot | box: (num, num)>)",
+    "(trait (sized a) (size_of x:a) num)",
+    "(impl (sized num) (def (size_of x) x + 100))",
+    "(impl (sized shape) (def (size_of s) s | (case dot 0 (box (w, h)) w * h)))",
+    "(box (2, 3))",
+    "(size_of (box (2, 3)))",
+    "(size_of 1)",
+    "(box (1, 2)) == dot",
+    "dot",
+    "(type @derive show other <a | b: shape>)",
+    "(b dot)",
+    "y = 3",
+    "y + (size_of 2)",
+    "(size_of \"t\")",
+    "(type shape <dot>)",
+];
+
+#[test]
+fn a_failed_type_trait_or_impl_item_leaves_no_trace() {
+    let fresh = transcript(&mut session(), GOOD);
+    let alone: Vec<String> = FAILING.iter().map(|f| shown(&mut session(), f)).collect();
+    for (f, first) in FAILING.iter().zip(&alone) {
+        assert!(first.starts_with("error: "), "{f} fails: {first}");
+        let mut s = session();
+        let before = transcript(&mut s, &[]);
+        assert_eq!(shown(&mut s, f), *first);
+        assert_eq!(shown(&mut s, f), *first, "{f} again");
+        assert_eq!(transcript(&mut s, &[]), before, "after {f}");
+        assert_eq!(transcript(&mut s, GOOD), fresh, "after {f}");
+    }
+    let mut s = session();
+    transcript(&mut s, GOOD);
+    for f in FAILING {
+        s.feed(f).ok();
+    }
+    let mut again = transcript(&mut s, &GOOD[4..]);
+    let mut fresh_again = transcript(&mut { let mut t = session(); transcript(&mut t, GOOD); t }, &GOOD[4..]);
+    again.truncate(GOOD.len() - 4);
+    fresh_again.truncate(GOOD.len() - 4);
+    assert_eq!(again, fresh_again, "failed items after good ones");
+}
+
+#[test]
+fn a_statement_shows_as_one_line() {
+    let mut s = session();
+    s.feed("(def (dbl n:num) n * 2)\n4 | dbl\n2\n| inc | (id + 1) | k = 3 | dbl\nj = 1").unwrap();
+    let shown = s.show();
+    let statements: Vec<&str> = shown.lines().filter(|l| !l.starts_with('(') && !l.starts_with('#')).collect();
+    assert_eq!(statements, ["4 | dbl", "2 | inc | id + 1 | k = 3 | dbl", "j = 1"]);
+    let mut again = Session::new(vec![super::table::library()]).unwrap();
+    again.feed(&shown).unwrap();
+    assert_eq!(again.show(), shown, "the program shown reads back to itself");
+}

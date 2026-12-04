@@ -100,17 +100,17 @@ An item continues on the next line while a parenthesis is open or the line ends 
 ";
 
 /// A line read, or why none was.
-enum Input {
+pub(crate) enum Input {
     Line(String),
     /// Ctrl-C at the prompt: the input under way is dropped.
-    #[cfg(feature = "repl")]
+    #[cfg(any(feature = "repl", test))]
     Cancel,
     End,
 }
 
 /// Where the lines come from: an editor on a terminal, else stdin read plainly, each line written
 /// after its prompt so that the output reads as the session typed.
-trait Lines {
+pub(crate) trait Lines {
     fn read(&mut self, prompt: &str) -> Input;
     /// The names `Tab` completes, after the session read an item.
     fn names(&mut self, _names: Vec<String>) {}
@@ -133,14 +133,21 @@ impl Lines for Plain {
 }
 
 #[cfg(feature = "repl")]
-mod editor {
+pub(crate) mod editor {
     use super::{Input, Lines};
     use rustyline::completion::Completer;
     use rustyline::error::ReadlineError;
     use rustyline::history::DefaultHistory;
 
     /// Completes the word before the cursor from the names the session sees and the commands.
-    pub(super) struct Names(Vec<String>);
+    pub(crate) struct Names(Vec<String>);
+
+    impl Names {
+        pub(crate) fn new(mut names: Vec<String>) -> Names {
+            names.extend(COMMANDS.iter().map(|c| c.to_string()));
+            Names(names)
+        }
+    }
 
     impl Completer for Names {
         type Candidate = String;
@@ -169,7 +176,7 @@ mod editor {
     impl Editor {
         pub(super) fn new() -> Option<Editor> {
             let mut ed = rustyline::Editor::<Names, DefaultHistory>::new().ok()?;
-            ed.set_helper(Some(Names(Vec::new())));
+            ed.set_helper(Some(Names::new(Vec::new())));
             let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
             let history = home.map(|h| std::path::PathBuf::from(h).join(".tenon_history"));
             if let Some(h) = &history {
@@ -181,26 +188,31 @@ mod editor {
 
     impl Lines for Editor {
         fn read(&mut self, prompt: &str) -> Input {
-            match self.ed.readline(prompt) {
-                Ok(line) => {
-                    if !line.trim().is_empty() {
-                        let _ = self.ed.add_history_entry(line.as_str());
-                        if let Some(h) = &self.history {
-                            let _ = self.ed.save_history(h);
-                        }
-                    }
-                    Input::Line(line)
+            let r = self.ed.readline(prompt);
+            if let Ok(line) = &r
+                && !line.trim().is_empty()
+            {
+                let _ = self.ed.add_history_entry(line.as_str());
+                if let Some(h) = &self.history {
+                    let _ = self.ed.save_history(h);
                 }
-                Err(ReadlineError::Interrupted) => Input::Cancel,
-                Err(_) => Input::End,
             }
+            input_of(r)
         }
 
-        fn names(&mut self, mut names: Vec<String>) {
-            names.extend(COMMANDS.iter().map(|c| c.to_string()));
+        fn names(&mut self, names: Vec<String>) {
             if let Some(h) = self.ed.helper_mut() {
-                h.0 = names;
+                *h = Names::new(names);
             }
+        }
+    }
+
+    /// What the editor read: Ctrl-C at the prompt cancels, any other error ends.
+    pub(crate) fn input_of(r: Result<String, ReadlineError>) -> Input {
+        match r {
+            Ok(line) => Input::Line(line),
+            Err(ReadlineError::Interrupted) => Input::Cancel,
+            Err(_) => Input::End,
         }
     }
 }
@@ -234,6 +246,13 @@ fn repl(libs: Vec<Library>) -> ExitCode {
         }
     };
     let mut input = lines();
+    session_loop(&mut session, &mut *input, &mut std::io::stdout(), &mut std::io::stderr());
+    ExitCode::SUCCESS
+}
+
+/// The items and commands `input` reads until it ends or `:q`, fed to `session`: values and the
+/// output of commands written to `out`, warnings and errors to `err`.
+pub(crate) fn session_loop(session: &mut Session, input: &mut dyn Lines, out: &mut dyn Write, err: &mut dyn Write) {
     input.names(session.complete(""));
     let (mut text, mut block, mut time) = (String::new(), false, false);
     let mut loaded: Vec<String> = Vec::new();
@@ -241,7 +260,7 @@ fn repl(libs: Vec<Library>) -> ExitCode {
         let prompt = if block || !text.is_empty() { MORE } else { PROMPT };
         let line = match input.read(prompt) {
             Input::Line(l) => l,
-            #[cfg(feature = "repl")]
+            #[cfg(any(feature = "repl", test))]
             Input::Cancel => {
                 (text, block) = (String::new(), false);
                 continue;
@@ -276,7 +295,7 @@ fn repl(libs: Vec<Library>) -> ExitCode {
                     Ok(String::new())
                 }
                 (":load", f) if !f.is_empty() => {
-                    let r = timed(time, || session.load(f));
+                    let r = timed(time, out, err, || session.load(f));
                     if r && !loaded.iter().any(|l| l == f) {
                         loaded.push(f.to_string());
                     }
@@ -285,18 +304,18 @@ fn repl(libs: Vec<Library>) -> ExitCode {
                 }
                 (":reload", "") => {
                     for f in &loaded {
-                        timed(time, || session.load(f));
+                        timed(time, out, err, || session.load(f));
                     }
                     input.names(session.complete(""));
                     continue;
                 }
                 _ => Err(crate::Error::new(format!("unknown command or missing argument: {command}; :help lists the commands"))),
             };
-            match r {
-                Ok(out) => print!("{out}"),
-                Err(e) => eprintln!("error: {e}"),
-            }
-            let _ = std::io::stdout().flush();
+            let _ = match r {
+                Ok(o) => write!(out, "{o}"),
+                Err(e) => writeln!(err, "error: {e}"),
+            };
+            let _ = out.flush();
             continue;
         } else {
             text += &line;
@@ -307,35 +326,36 @@ fn repl(libs: Vec<Library>) -> ExitCode {
         }
         let items = std::mem::take(&mut text);
         if !items.trim().is_empty() {
-            timed(time, || session.feed(&items));
+            timed(time, out, err, || session.feed(&items));
             input.names(session.complete(""));
         }
     }
-    ExitCode::SUCCESS
 }
 
 /// Runs `f`, an item fed to the session, and writes what it gave, and its time where `time`;
 /// whether it was read.
-fn timed(time: bool, f: impl FnOnce() -> Result<crate::Reply, crate::Error>) -> bool {
+fn timed(time: bool, out: &mut dyn Write, err: &mut dyn Write, f: impl FnOnce() -> Result<crate::Reply, crate::Error>) -> bool {
     let start = std::time::Instant::now();
     let r = f();
     let took = start.elapsed();
     let ok = match r {
         Ok(reply) => {
-            reply.warnings.iter().for_each(|w| eprintln!("warning: {w}"));
+            for w in &reply.warnings {
+                let _ = writeln!(err, "warning: {w}");
+            }
             if let Some(s) = reply.shown {
-                println!("{s}");
+                let _ = writeln!(out, "{s}");
             }
             true
         }
         Err(e) => {
-            eprintln!("error: {e}");
+            let _ = writeln!(err, "error: {e}");
             false
         }
     };
     if time {
-        println!("time: {:.4}s", took.as_secs_f64());
+        let _ = writeln!(out, "time: {:.4}s", took.as_secs_f64());
     }
-    let _ = std::io::stdout().flush();
+    let _ = out.flush();
     ok
 }

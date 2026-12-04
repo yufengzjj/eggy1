@@ -37,8 +37,7 @@ num->num
 > (print "x is" x)
 > :show
 (import "tests/golden/fixtures/repl/lib.tn")
-4
-dbl
+4 | dbl
 rounds
 x = 1
 x = x + 1

@@ -5,6 +5,7 @@ mod eval;
 mod live;
 mod run;
 mod session;
+mod shell;
 mod std_surface;
 mod syntax;
 pub(crate) mod table;

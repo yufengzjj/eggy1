@@ -1133,7 +1133,7 @@ impl<'a> Elab<'a> {
         if let (Node::Name(n), 1, 1) = (&x.node, ss.len(), ss.at(0).len())
             && self.fn_var(n).is_some()
         {
-            return Ok(vec![Top { pipe: self.fn_read(n.to_string()), gives: Gives::Fn, defines: false, run: true, seq: 0, recorded: Default::default() }]);
+            return Ok(vec![Top { pipe: self.fn_read(n.to_string()), gives: Gives::Fn, defines: false, run: true, seq: 0, joins: false, recorded: Default::default() }]);
         }
         Ok(self.stages(ss, Vec::new())?.into_iter().map(Top::step).collect())
     }

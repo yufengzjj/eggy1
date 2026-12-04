@@ -15,12 +15,12 @@ use std::rc::Rc;
 pub struct Session {
     pub(crate) prog: Program,
     /// The values of the global variables.
-    globals: Vec<Value>,
+    pub(crate) globals: Vec<Value>,
     /// The run of each sequence (`Top::seq`) and the value its steps gave or passed on last.
-    lexes: Vec<Rc<Lex>>,
-    values: Vec<Option<Value>>,
+    pub(crate) lexes: Vec<Rc<Lex>>,
+    pub(crate) values: Vec<Option<Value>>,
     /// The items read, where `info` finds the comments above the definitions of the program.
-    texts: String,
+    pub(crate) texts: String,
     /// The import the program started with, which is its library and so not among its items.
     library: Option<String>,
 }

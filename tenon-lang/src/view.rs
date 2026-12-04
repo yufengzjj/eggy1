@@ -1,7 +1,7 @@
 //! Read-only views for printing: the items of a program read, the names it sees, and the
 //! declarations of the installed modules.
 
-use super::ast::{Fun, Lit, Pipe, Slot, pretty, show, show_assigned};
+use super::ast::{Fun, Lit, Pipe, Slot, pretty, show, show_assigned, stage};
 use super::defs::{pretty_def, show_def, sig_comment};
 use super::program::{Compiled, Import};
 use super::registry::{Registry, Source};
@@ -9,8 +9,8 @@ use super::source::Program;
 use super::traits::Core;
 use super::vars::var;
 
-/// An item of a program past the steps of the library it starts with: the steps and imports in
-/// order, then the types and traits of its own module, then the functions it defines.
+/// An item of a program past the steps of the library it starts with: the statements and
+/// imports in order, then the types and traits of its own module, then the functions it defines.
 pub enum Item<'a> {
     /// `NAME = VALUE`: the variable's full name, its name as the program writes it there, and
     /// whether the item defines it rather than assigns it.
@@ -82,6 +82,13 @@ impl Compiled {
             if let Some(m) = imports.next_if(|m| m.steps.start <= from + i) {
                 out.push(import_item(m));
                 i = i.max(m.steps.end - from);
+                continue;
+            }
+            let n = 1 + steps[i + 1..].iter().take_while(|t| t.joins).count();
+            if n > 1 {
+                let shown: Vec<String> = steps[i..i + n].iter().map(|t| stage(&t.pipe)).collect();
+                out.push(Item::Statement(shown.join(" | ")));
+                i += n;
                 continue;
             }
             out.push(match &steps[i].pipe {

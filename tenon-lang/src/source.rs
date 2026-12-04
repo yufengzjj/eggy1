@@ -397,7 +397,7 @@ impl Compiled {
     /// A statement: its steps join the program's.
     fn statement(&mut self, item: &str, toks: Option<&[Tok]>, defs: &Defs, lets: &mut Lets) -> Result<(), String> {
         let tops = parse_statement(item, toks, defs, &mut lets.top, &mut lets.used)?;
-        self.program.extend(tops);
+        self.program.extend(tops.into_iter().enumerate().map(|(k, t)| Top { joins: k > 0, ..t }));
         Ok(())
     }
 
@@ -580,7 +580,7 @@ impl Compiled {
             }
             super::vars::set_type(*i, t);
         }
-        self.place(Top { pipe, gives: Gives::Nothing, defines: true, run: true, seq: top.seq, recorded: Default::default() })
+        self.place(Top { pipe, gives: Gives::Nothing, defines: true, run: true, seq: top.seq, joins: false, recorded: Default::default() })
     }
 }
 
