@@ -95,7 +95,7 @@ pub fn library() -> Library {
 | `@tail p:X->Y` | `TailParam<X>` | 参数的位置；`p.on(x)` 给出 `Tail<X>` |
 | 运行的上下文 | `cx: &Cx`，只写在第一个 | 调用所在的运行的 `Cx`（第 4 节） |
 
-最后一个参数取值的方式同值参数，`Value`、`Vec<Value>` 把最后一个参数的值拿走而不复制（`typed!(skip::<Value>)`、std 的 `id`）。一个函数至多二十个参数（不算 `cx`）。`Step` 的 `A`、`B` 和 `Cond`、`TailParam`、`Tail` 的 `A` 是 `Data` 的类型：有 `Rep` 的类型、`Value`、`Vec<Value>`。玩具宿主的几个：
+最后一个参数取值的方式同值参数，`Value`、`Vec<Value>` 把最后一个参数的值拿走而不复制（`typed!(skip::<Value>)`、std 的 `id`）。一个函数至多二十个参数（不算 `cx`）。编译成 Rust 的代码（`tenon-rust`）按项声明的 Rust 路径直接调用同一个函数（`crate::` 是代码所在的 crate，生成到登记它的 crate 里），只读声明、不读 `Typed`，所以只有源码、没有宿主代码的进程（`Library::declared`、`build.rs`）也生成得出：带不带 `&Cx`、给不给 `Result` 由 `rt::host` 和 `rt::Wrap` 按 Rust 签名定，值参数和结果由 `rt::Pass`、`rt::Back` 换成函数的 Rust 类型；函数参数按声明的类型交：`@tail` 的是 `TailParam<A>`，结果是 `num` 的是 `&dyn Cond<A>`，别的是 `&dyn Step<A, B>`，`A`、`B` 是编译后的类型（`num` 是 `u64`、`text` 是 `Arc<str>`、列表 `Vec`）；`Step::id` 给的号在两条路上不必相同，有没有号、哪些相等相同。`Step` 的 `A`、`B` 和 `Cond`、`TailParam`、`Tail` 的 `A` 是 `Data` 的类型：有 `Rep` 的类型、`Value`、`Vec<Value>`。玩具宿主的几个：
 
 ```rust
 l.typed("sym.size", typed!(size));     // (extern @pure (size s:sym) num)，fn size(s: &Sym) -> usize
@@ -207,7 +207,7 @@ fn run_fast(cx: &Cx, p: &dyn Step<Vec<Sym>, Vec<Sym>>, g: Vec<Sym>) -> Result<Ve
 | 每个登记了 Rust 类型的 `foreign` 项声明 Rust 路径，和登记的相同 | `library t: the foreign type thing declares no Rust path: write (foreign @rust host::Thing ...)`、`library t: the foreign type thing is declared @rust crate::Other, and its Rust type is host::Thing` |
 | 源至多一项 `(rust MODULE)`，一项至多一个 `@rust`，路径用 `::` | `library t: the source of t1: line 2: a source has one (rust MODULE)`、`... @rust is written once`、`... a Rust path is written with ::, not .: host.f` |
 
-形状和类型的对法：`Value`（任何值）配任何类型；`&dyn Step<A, B>` 配函数类型 `X->Y`（`A` 对 `X`、`B` 对 `Y`），`&dyn Cond<A>` 配 `X->num`，`&[&dyn Step<A, B>]` 配写 `...` 的函数参数，`TailParam<A>` 配 `@tail` 的函数参数 `X->Y`（`A` 对 `X`）；`u64` 这样的配载体是 `word` 的类型，`&str`、`String` 配 `str` 的，`Vec<T>`、`&[Value]` 配 `seq` 的（元素再对 `T`），`&T`、`T`（`T: Foreign`）配 Rust 类型的 `TypeId` 是 `T` 的外部类型，`Option<A>` 配 `X?`，`(A, B)` 配元组。`word`、`str` 只看载体，不看 `TypeId`。形状写在报错里：`a word`、`a text`、`a sequence of ...`、`a tally`（外部类型的名字）、`none or ...`、`any value`、`a function from ... to ...`、`a condition on ...`、`several of ...`、`the context`、`a @tail parameter on ...`、`a @tail parameter's call on ...`。
+形状和类型的对法：`Value`（任何值）配任何类型；`&dyn Step<A, B>` 配结果不是 `num` 的函数类型 `X->Y`（`A` 对 `X`、`B` 对 `Y`），`&dyn Cond<A>` 配 `X->num`（编译成 Rust 的代码只按声明交函数参数，所以两者按结果类型分开），`&[&dyn Step<A, B>]` 配写 `...` 的函数参数，`TailParam<A>` 配 `@tail` 的函数参数 `X->Y`（`A` 对 `X`）；`u64` 这样的配载体是 `word` 的类型，`&str`、`String` 配 `str` 的，`Vec<T>`、`&[Value]` 配 `seq` 的（元素再对 `T`），`&T`、`T`（`T: Foreign`）配 Rust 类型的 `TypeId` 是 `T` 的外部类型，`Option<A>` 配 `X?`，`(A, B)` 配元组。`word`、`str` 只看载体，不看 `TypeId`。形状写在报错里：`a word`、`a text`、`a sequence of ...`、`a tally`（外部类型的名字）、`none or ...`、`any value`、`a function from ... to ...`、`a condition on ...`、`several of ...`、`the context`、`a @tail parameter on ...`、`a @tail parameter's call on ...`。
 
 ## 6. 运行
 
@@ -256,7 +256,7 @@ fn run_fast(cx: &Cx, p: &dyn Step<Vec<Sym>, Vec<Sym>>, g: Vec<Sym>) -> Result<Ve
 - `value()`：当前绑定的值。
 - `with(v, f)`：`f` 期间变量是 `v`，同一个只有赋值的序列，之后恢复（测试用）。
 
-`Compiled::global(full)` 也给出 `Global`（命令行、测试）。玩具宿主读时限：
+`Compiled::global(full)` 也给出 `Global`（命令行、测试）。编译成 Rust 的程序开始时（生成的 `run`）同样调用已登记的库的 `on_start`，`Start::global` 给出它存数的全局变量（`word()` 读生成代码里的格子，`with` 在 `rt::scope` 里绑定），别的类型的全局变量给 `None`；进程没有 `install` 时不调用 `on_start`。玩具宿主读时限：
 
 ```rust
 fn start(s: &Start) {
