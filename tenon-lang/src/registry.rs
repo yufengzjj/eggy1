@@ -101,7 +101,7 @@ impl Library {
     }
 
     /// The code of the `extern` item of full name `full`, made from its declaration.
-    pub fn define(
+    pub(crate) fn define(
         &mut self,
         full: &str,
         f: impl Fn(&'static Sig) -> NativeFn + Send + Sync + 'static,
@@ -111,7 +111,7 @@ impl Library {
     }
 
     /// `define` with code that does not depend on the declaration.
-    pub fn native(&mut self, full: &str, f: NativeFn) -> &mut Library {
+    pub(crate) fn native(&mut self, full: &str, f: NativeFn) -> &mut Library {
         self.define(full, move |_| f.clone())
     }
 
@@ -535,6 +535,9 @@ fn check_names(libs: &[Library]) -> Result<(Vec<Items>, Paths), String> {
 /// spaces: equal, a declared `crate::` standing for the crate it is registered from, the type
 /// arguments of a generic function registered at them left out.
 fn same_path(declared: &str, registered: &str) -> bool {
+    if declared == registered {
+        return true;
+    }
     let (declared, mut registered) = match declared.strip_prefix("crate::") {
         Some(rest) => match registered.split_once("::") {
             Some((_, r)) => (rest, r),
@@ -816,7 +819,7 @@ pub struct Start(Option<&'static [(&'static str, Global)]>);
 
 impl Start {
     /// The global variable of full name `full` where the program defines it; of a compiled
-    /// program, one that holds a number.
+    /// program, one whose type holds no function value.
     pub fn global(&self, full: &str) -> Option<Global> {
         match self.0 {
             None => super::vars::position(full).filter(|i| super::vars::is_defined(*i)).map(|i| Global(GlobalAt::Var(i))),
@@ -835,6 +838,8 @@ pub(crate) enum GlobalAt {
     Var(usize),
     /// The variable of that number of compiled code, a number in the cell.
     Word(usize, &'static std::thread::LocalKey<std::cell::Cell<u64>>),
+    /// The variable of that number of compiled code of another type, read and bound as a value.
+    Value(usize, fn() -> super::eval::Value, fn(super::eval::Value)),
 }
 
 impl std::fmt::Debug for GlobalAt {
@@ -842,6 +847,7 @@ impl std::fmt::Debug for GlobalAt {
         match self {
             GlobalAt::Var(i) => write!(f, "Var({i})"),
             GlobalAt::Word(i, _) => write!(f, "Word({i})"),
+            GlobalAt::Value(i, ..) => write!(f, "Value({i})"),
         }
     }
 }
@@ -851,12 +857,17 @@ impl Global {
         Global(GlobalAt::Word(i, cell))
     }
 
+    pub(crate) const fn compiled_value(i: usize, read: fn() -> super::eval::Value, bind: fn(super::eval::Value)) -> Global {
+        Global(GlobalAt::Value(i, read, bind))
+    }
+
     /// The number it holds in the scope under way, `INF` outside any run.
     #[inline]
     pub fn word(self) -> u64 {
         match self.0 {
             GlobalAt::Var(i) => super::vars::get(i),
             GlobalAt::Word(_, c) => c.with(std::cell::Cell::get),
+            GlobalAt::Value(_, read, _) => super::builtins::word_of(&read()),
         }
     }
 
@@ -865,6 +876,7 @@ impl Global {
         match self.0 {
             GlobalAt::Var(i) => super::vars::value(i),
             GlobalAt::Word(..) => super::eval::Value::Word(self.word()),
+            GlobalAt::Value(_, read, _) => read(),
         }
     }
 
@@ -879,6 +891,11 @@ impl Global {
             GlobalAt::Word(i, c) => {
                 let _scope = super::rt::scope::Scope::open();
                 super::rt::scope::set_word(i, c, super::builtins::word_of(&v));
+                f()
+            }
+            GlobalAt::Value(_, _, bind) => {
+                let _scope = super::rt::scope::Scope::open();
+                bind(v);
                 f()
             }
         }

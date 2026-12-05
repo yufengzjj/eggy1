@@ -94,7 +94,7 @@ mod tests {
     use crate::schedule::Step;
 
     fn x() -> Value {
-        crate::cand::Cand::new("(Sub (Var \"x\") (Var \"y\"))", "input", crate::cand::TermType::new(64, None))
+        tenon_lang::Rep::into_value(crate::cand::Cand::new("(Sub (Var \"x\") (Var \"y\"))", "input", crate::cand::TermType::new(64, None)))
     }
 
     /// The body of the function `mba.tn` defines by the `--passes` item `item` in `p`, as
@@ -312,7 +312,7 @@ mod tests {
         let p = Passes::parse("prepass=(scope (t = all_of | (rewrites = (counter unified_rewrites rewrites) | semi_leaves = 2 | rewrite) | (filter (size < (on_main 0 size t) || size <= (on_main 0 size t) * 3 / 4 && !tiny)) | (cand pre_halve_input \"halve_input\" t)))").unwrap();
         assert_eq!(body(&p, "prepass"), "(scope (t = all_of | (rewrites = (counter unified_rewrites rewrites) | semi_leaves = 2 | rewrite) | (filter (size < (on_main 0 size t) || size <= (on_main 0 size t) * 3 / 4 && !tiny)) | (cand pre_halve_input \"halve_input\" t)))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-        assert_eq!(body(&d, "polish"), reread(&polish(&crate::linear_mba::POLISH.map(|(n, _)| n))));
+        assert_eq!(body(&d, "polish"), reread(&polish(crate::builtin_passes::POLISH)));
         let p = Passes::parse("(def @inline (twice) (repeat 2 rewrite)) prepass=twice | (best 1 (twice | rewrite) (simba simba_steps)) pipeline=(repeat 1 (first_round (on_main empty (prepass prepass_steps)) id)) | (polish polish_steps)").unwrap();
         assert_eq!(body(&p, "prepass"), "twice | (best 1 (twice | rewrite) (simba simba_steps))");
         assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);

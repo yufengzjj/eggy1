@@ -851,6 +851,123 @@ mod compiled {
         super::super::registry::Global::compiled(i, cell)
     }
 
+    /// The global variable `i` of compiled code of any type without function values, read as a
+    /// value by `read` and bound to one by `bind` (`Start::global`).
+    pub const fn global_value(i: usize, read: fn() -> super::super::eval::Value, bind: fn(super::super::eval::Value)) -> super::super::registry::Global {
+        super::super::registry::Global::compiled_value(i, read, bind)
+    }
+
+    /// A compiled value as the closure compilation holds it, and back: what `Global` reads and
+    /// binds of a global variable of compiled code.
+    pub trait Conv: Sized {
+        fn value(&self) -> super::super::eval::Value;
+        fn of(v: &super::super::eval::Value) -> Self;
+    }
+
+    impl Conv for u64 {
+        fn value(&self) -> super::super::eval::Value {
+            super::super::eval::Value::Word(*self)
+        }
+        fn of(v: &super::super::eval::Value) -> u64 {
+            super::super::builtins::word_of(v)
+        }
+    }
+
+    impl Conv for Arc<str> {
+        fn value(&self) -> super::super::eval::Value {
+            super::super::eval::Value::Str(self.clone())
+        }
+        fn of(v: &super::super::eval::Value) -> Arc<str> {
+            <Arc<str> as super::super::rep::Rep>::from_value(v)
+        }
+    }
+
+    impl Conv for () {
+        fn value(&self) -> super::super::eval::Value {
+            super::super::eval::Value::Nothing
+        }
+        fn of(_: &super::super::eval::Value) {}
+    }
+
+    impl<T: super::super::value::Foreign + Clone> Conv for T {
+        fn value(&self) -> super::super::eval::Value {
+            super::super::rep::Rep::into_value(self.clone())
+        }
+        fn of(v: &super::super::eval::Value) -> T {
+            super::super::rep::Rep::from_value(v)
+        }
+    }
+
+    impl<T: Conv> Conv for Vec<T> {
+        fn value(&self) -> super::super::eval::Value {
+            super::super::eval::Value::Seq(self.iter().map(Conv::value).collect())
+        }
+        fn of(v: &super::super::eval::Value) -> Vec<T> {
+            v.elems().iter().map(T::of).collect()
+        }
+    }
+
+    impl<T: Conv> Conv for Option<T> {
+        fn value(&self) -> super::super::eval::Value {
+            super::super::eval::Value::opt(self.as_ref().map(Conv::value))
+        }
+        fn of(v: &super::super::eval::Value) -> Option<T> {
+            v.as_some().map(T::of)
+        }
+    }
+
+    impl<T: Conv> Conv for Rc<T> {
+        fn value(&self) -> super::super::eval::Value {
+            (**self).value()
+        }
+        fn of(v: &super::super::eval::Value) -> Rc<T> {
+            Rc::new(T::of(v))
+        }
+    }
+
+    macro_rules! conv_tuples {
+        ($(($($a:ident $k:tt),*)),*) => {$(
+            impl<$($a: Conv),*> Conv for ($($a,)*) {
+                fn value(&self) -> super::super::eval::Value {
+                    super::super::eval::Value::Tuple(Rc::from([$(self.$k.value()),*]))
+                }
+                fn of(v: &super::super::eval::Value) -> Self {
+                    match v {
+                        super::super::eval::Value::Tuple(vs) => ($($a::of(&vs[$k]),)*),
+                        _ => unreachable!("a tuple, which the check gives"),
+                    }
+                }
+            }
+        )*};
+    }
+
+    conv_tuples!(
+        (A0 0, A1 1),
+        (A0 0, A1 1, A2 2),
+        (A0 0, A1 1, A2 2, A3 3),
+        (A0 0, A1 1, A2 2, A3 3, A4 4),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11)
+    );
+
+    /// The value of a sum's tag `name` carrying `carried` (`Conv` of a compiled sum).
+    pub fn sum_value(name: &str, carried: Option<super::super::eval::Value>) -> super::super::eval::Value {
+        super::super::eval::Value::Sum(super::super::sums::tag_id(name), carried.map(Rc::new))
+    }
+
+    /// The tag of the value of a sum `v` and the value it carries.
+    pub fn sum_parts(v: &super::super::eval::Value) -> (Arc<str>, Option<&super::super::eval::Value>) {
+        match v {
+            super::super::eval::Value::Sum(t, c) => (super::super::sums::tag_name(*t), c.as_deref()),
+            _ => unreachable!("a value of a sum, which the check gives"),
+        }
+    }
+
     /// Runs the `on_start` of each library installed, the global variables hosts read being
     /// `globals`, by full name.
     pub fn start(globals: &'static [(&'static str, super::super::registry::Global)]) {

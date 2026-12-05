@@ -49,16 +49,15 @@ pub(crate) mod view;
 pub(crate) mod warn;
 
 pub use builtins::{Builtin, NativeFn, Typed};
-pub use call::Call;
 pub use error::Error;
-pub use eval::{Cx, Last, Value};
+pub use eval::{Cx, Value};
 pub use fun::{Fun, NativeCall};
 pub use lexer::{code_part, depth_of, quoted};
 pub use names::is_name;
 pub use program::Compiled;
 pub use registry::{Global, Library, Named, Registry, Start, check, clock_ns, install, installed};
 pub use rep::{Arg, Carrier, Data, HostArg, HostRet, Native, Rep, RepRef, Ret, Shape};
-pub use step::{ArgCond, ArgStep, Cond, Step, Tail, TailParam};
+pub use step::{Cond, Step, Tail, TailParam};
 pub use run::{Options, Outcome, Ran, execute, execute_then, run};
 pub use session::{Reply, Session};
 pub use source::{Program, top_assignment};

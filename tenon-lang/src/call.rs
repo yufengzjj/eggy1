@@ -4,7 +4,6 @@
 use super::compile::Site;
 use super::error::Error;
 use super::eval::{Run, Last, Value, run_arg};
-use super::rep::Arg;
 use super::traits::{Dict, WhereDicts};
 use std::sync::Arc;
 
@@ -46,20 +45,14 @@ impl<'c> Call<'c> {
 
     /// The values of the value arguments, `Value::Nothing` in the places of the others.
     #[inline]
-    pub fn values(&self) -> &'c [Value] {
+    pub(crate) fn values(&self) -> &'c [Value] {
         self.values
     }
 
     /// The value of the value argument `i`.
     #[inline]
-    pub fn value(&self, i: usize) -> &'c Value {
+    pub(crate) fn value(&self, i: usize) -> &'c Value {
         &self.values[i]
-    }
-
-    /// The value argument `i` read as the type of its parameter.
-    #[inline]
-    pub fn arg<A: Arg>(&self, i: usize) -> A::Of<'c> {
-        A::arg(&self.values[i])
     }
 
     #[inline]
@@ -69,19 +62,19 @@ impl<'c> Call<'c> {
 
     /// How many arguments the call writes.
     #[inline]
-    pub fn arg_count(&self) -> usize {
+    pub(crate) fn arg_count(&self) -> usize {
         self.args.len()
     }
 
     /// The context of the run the call is in.
     #[inline]
-    pub fn cx(&self) -> &'c super::eval::Cx<'c> {
+    pub(crate) fn cx(&self) -> &'c super::eval::Cx<'c> {
         &self.env.cx
     }
 
     /// The function argument `i` applied to `v`, its result made the value its parameter takes.
     #[inline]
-    pub fn run(&self, i: usize, v: Value) -> Result<Value, Error> {
+    pub(crate) fn run(&self, i: usize, v: Value) -> Result<Value, Error> {
         if let Some(e) = super::eval::failed() {
             return Err(e);
         }
@@ -94,7 +87,7 @@ impl<'c> Call<'c> {
     /// Whether the condition argument `i` is not 0 for `v`; false where it fails, which the
     /// run then gives.
     #[inline(always)]
-    pub fn holds(&self, i: usize, v: &Value) -> bool {
+    pub(crate) fn holds(&self, i: usize, v: &Value) -> bool {
         self.test(i, v).unwrap_or_else(|e| {
             super::eval::fail(&e);
             false
@@ -121,7 +114,7 @@ impl<'c> Call<'c> {
     }
 
     /// The error a nested run of the run under way recorded and could not return.
-    pub fn failed(&self) -> Option<Error> {
+    pub(crate) fn failed(&self) -> Option<Error> {
         super::eval::failed()
     }
 }

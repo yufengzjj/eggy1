@@ -84,6 +84,11 @@ impl std::fmt::Display for Shape {
 pub trait Rep: Sized {
     const CARRIER: Carrier;
     fn from_value(v: &Value) -> Self;
+    /// `from_value` of a value it may take apart.
+    #[inline]
+    fn from_owned(v: Value) -> Self {
+        Self::from_value(&v)
+    }
     fn into_value(self) -> Value;
     fn shape() -> Shape;
 }
@@ -198,6 +203,10 @@ impl<T: Rep> Rep for Vec<T> {
     fn from_value(v: &Value) -> Vec<T> {
         v.elems().iter().map(T::from_value).collect()
     }
+    #[inline]
+    fn from_owned(v: Value) -> Vec<T> {
+        v.into_elems().into_iter().map(T::from_owned).collect()
+    }
     fn into_value(self) -> Value {
         Value::Seq(self.into_iter().map(T::into_value).collect())
     }
@@ -211,6 +220,13 @@ impl<T: Foreign + Clone> Rep for T {
     #[inline]
     fn from_value(v: &Value) -> T {
         T::from_ref(v).clone()
+    }
+    #[inline]
+    fn from_owned(v: Value) -> T {
+        match v {
+            Value::Obj(o) => o.take::<T>(),
+            v => T::from_value(&v),
+        }
     }
     #[inline]
     fn into_value(self) -> Value {
@@ -333,6 +349,13 @@ impl<T: Rep> Arg for Vec<T> {
     fn arg(v: &Value) -> Vec<T> {
         Vec::from_value(v)
     }
+    #[inline]
+    fn last<'x, 's: 'x>(l: Last<'s>, _: &'x mut Option<Value>) -> Vec<T> {
+        match l {
+            Last::Own(v) => Vec::from_owned(v),
+            Last::Ref(v) => Vec::from_value(v),
+        }
+    }
 }
 
 /// Any value, which a generic host function takes at `Value` (`typed!(id::<Value>)`).
@@ -379,19 +402,46 @@ impl<A: Arg> Arg for Option<A> {
     }
 }
 
-impl<A: Arg, B: Arg> Arg for (A, B) {
-    type Of<'a> = (A::Of<'a>, B::Of<'a>);
-    const BORROWED: bool = A::BORROWED || B::BORROWED;
-    fn shape() -> Shape {
-        Shape::Tuple(vec![A::shape(), B::shape()])
-    }
-    fn arg(v: &Value) -> (A::Of<'_>, B::Of<'_>) {
-        match v {
-            Value::Tuple(vs) => (A::arg(&vs[0]), B::arg(&vs[1])),
-            _ => unreachable!("a tuple, which the check gives"),
+macro_rules! tuple_args {
+    ($(($($a:ident $k:tt),*)),*) => {$(
+        impl<$($a: Arg),*> Arg for ($($a,)*) {
+            type Of<'a> = ($($a::Of<'a>,)*);
+            const BORROWED: bool = false $(|| $a::BORROWED)*;
+            fn shape() -> Shape {
+                Shape::Tuple(vec![$($a::shape()),*])
+            }
+            fn arg(v: &Value) -> ($($a::Of<'_>,)*) {
+                match v {
+                    Value::Tuple(vs) => ($($a::arg(&vs[$k]),)*),
+                    _ => unreachable!("a tuple, which the check gives"),
+                }
+            }
         }
-    }
+
+        impl<$($a: Ret),*> Ret for ($($a,)*) {
+            fn shape() -> Shape {
+                Shape::Tuple(vec![$($a::shape()),*])
+            }
+            fn ret(self) -> Result<Value, Error> {
+                Ok(Value::Tuple(Rc::from([$(self.$k.ret()?),*])))
+            }
+        }
+    )*};
 }
+
+tuple_args!(
+    (A0 0, A1 1),
+    (A0 0, A1 1, A2 2),
+    (A0 0, A1 1, A2 2, A3 3),
+    (A0 0, A1 1, A2 2, A3 3, A4 4),
+    (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5),
+    (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6),
+    (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7),
+    (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8),
+    (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9),
+    (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10),
+    (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11)
+);
 
 /// The result of a built-in written as a Rust function.
 pub trait Ret {
@@ -445,15 +495,6 @@ impl<T: Ret> Ret for Option<T> {
     }
 }
 
-impl<A: Ret, B: Ret> Ret for (A, B) {
-    fn shape() -> Shape {
-        Shape::Tuple(vec![A::shape(), B::shape()])
-    }
-    fn ret(self) -> Result<Value, Error> {
-        Ok(Value::Tuple(Rc::from([self.0.ret()?, self.1.ret()?])))
-    }
-}
-
 impl<T: Ret> Ret for Result<T, Error> {
     const FALLIBLE: bool = true;
     fn shape() -> Shape {
@@ -485,7 +526,7 @@ impl<T: Rep + Clone> Data for T {
     }
     #[inline]
     fn read(v: Value) -> T {
-        Rep::from_value(&v)
+        Rep::from_owned(v)
     }
     fn shape() -> Shape {
         <T as Rep>::shape()

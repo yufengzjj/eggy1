@@ -4,13 +4,13 @@
 //! parameter. The key, a hash of the fields made once, tells values apart and keys the memos of
 //! the passes that read them.
 
-use tenon_lang::{Foreign, Library, NativeFn, Rep, Value};
-use std::cell::RefCell;
+use tenon_lang::{Foreign, Library, typed};
+use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 
 /// A field of a limits type: a number (`inf` is the type's largest value) or a nested one,
 /// whose key is the hash of its fields, made once.
-pub(crate) trait Field: Copy + Rep {
+pub(crate) trait Field: Copy {
     fn key(&self) -> u64;
     fn same(&self, o: &Self) -> bool {
         self.key() == o.key()
@@ -50,23 +50,45 @@ impl Field for u64 {
 }
 
 macro_rules! lims {
-    ($($(#[doc = $doc:literal])* $ty:ident $name:literal { $($field:ident: $ft:ty),* $(,)? })*) => {
+    ($($(#[doc = $doc:literal])* $ty:ident $name:literal $new:ident {
+        $($field:ident: $ft:ty),* $(,)? ; $($nested:ident: $nt:ty),* $(,)?
+    })*) => {
         $(
             $(#[doc = $doc])*
             #[derive(Clone, Copy, Debug)]
             pub(crate) struct $ty {
                 $(pub(crate) $field: $ft,)*
+                $(pub(crate) $nested: $nt,)*
                 key: u64,
             }
 
             impl $ty {
                 #[allow(clippy::too_many_arguments)]
-                fn new($($field: $ft),*) -> $ty {
+                fn new($($field: $ft,)* $($nested: $nt),*) -> $ty {
                     let mut h = std::collections::hash_map::DefaultHasher::new();
                     $name.hash(&mut h);
                     $(Field::key(&$field).hash(&mut h);)*
-                    $ty { $($field,)* key: h.finish() }
+                    $(Field::key(&$nested).hash(&mut h);)*
+                    $ty { $($field,)* $($nested,)* key: h.finish() }
                 }
+            }
+
+            /// The limits of these fields; a call with the fields of the thread's last call gives
+            /// back its value.
+            #[allow(clippy::too_many_arguments)]
+            pub(crate) fn $new($($field: $ft,)* $($nested: &$nt),*) -> $ty {
+                thread_local! {
+                    static LAST: Cell<Option<$ty>> = const { Cell::new(None) };
+                }
+                $(let $nested = *$nested;)*
+                LAST.with(|l| match l.get() {
+                    Some(o) if true $(&& Field::same(&o.$field, &$field))* $(&& Field::same(&o.$nested, &$nested))* => o,
+                    _ => {
+                        let o = $ty::new($($field,)* $($nested),*);
+                        l.set(Some(o));
+                        o
+                    }
+                })
             }
 
             impl Field for $ty {
@@ -100,58 +122,37 @@ macro_rules! lims {
                 }
 
                 fn show(&self) -> String {
-                    let fields: Vec<String> = vec![$(Field::show(&self.$field)),*];
+                    let fields: Vec<String> = vec![$(Field::show(&self.$field),)* $(Field::show(&self.$nested)),*];
                     format!("{}({})", $name, fields.join(", "))
                 }
             }
         )*
 
         /// The names of the limits types, in the order of their constructors.
+        #[cfg(test)]
         pub(crate) const NAMES: [&str; [$($name),*].len()] = [$($name),*];
 
-        /// Registers the limits types and their constructors `mba.new_NAME`, each a function of
-        /// its fields, in order. A call with the fields of the thread's last call gives back its
-        /// value.
+        /// Registers the limits types, their constructors `mba.new_NAME` and their `show`.
         pub(crate) fn register(l: &mut Library) {
-            $({
-                fn make(vs: &mut dyn Iterator<Item = &Value>) -> Value {
-                    thread_local! {
-                        static LAST: RefCell<Option<($ty, Value)>> = const { RefCell::new(None) };
-                    }
-                    $(let $field = <$ft as Rep>::from_value(vs.next().expect(stringify!($field)));)*
-                    LAST.with_borrow_mut(|l| match l {
-                        Some((o, v)) if true $(&& Field::same(&o.$field, &$field))* => v.clone(),
-                        _ => {
-                            let o = $ty::new($($field),*);
-                            let v = o.into_value();
-                            *l = Some((o, v.clone()));
-                            v
-                        }
-                    })
-                }
+            $(
                 l.foreign::<$ty>(tenon_lang::rust_path!($ty));
-                l.native(concat!("mba.new_", $name), constructor(make));
-            })*
+                l.typed(concat!("mba.", stringify!($new)), typed!($new));
+                l.typed(concat!("mba.(show ", $name, ").show"), typed!(crate::builtin_passes::show::<$ty>));
+            )*
         }
     };
-}
-
-/// The constructor of a limits type that `make` makes from its fields: the values of its
-/// arguments, then of its last parameter.
-fn constructor(make: fn(&mut dyn Iterator<Item = &Value>) -> Value) -> NativeFn {
-    NativeFn::new(move |c, last| Ok(make(&mut c.values().iter().chain([last.get()]))))
 }
 
 lims! {
     /// The limits of the T-function proofs (`tfunc`, `lowbits`): most carries, most reachable
     /// carry states per bit, the largest constant multiplier (or its negation) expanded into
     /// adders.
-    ProofLims "proof_lims" { max_carries: usize, max_states: usize, max_factor: u64 }
+    ProofLims "proof_lims" new_proof_lims { max_carries: usize, max_states: usize, max_factor: u64; }
     /// `tfunc`, `tfunc_whole`, `replaceable`: the lookup of subterms over few variables.
-    TfuncLims "tfunc_lims" { max_vars: usize, max_size: usize, points: usize, max_try: usize, proof: ProofLims }
+    TfuncLims "tfunc_lims" new_tfunc_lims { max_vars: usize, max_size: usize, points: usize, max_try: usize; proof: ProofLims }
     /// `lowbits` and the passes that follow known bits (`cut_products`, `simplify_rebuilt`,
     /// `over_products`, `selects`, `polish_recombine`).
-    LowbitsLims "lowbits_lims" {
+    LowbitsLims "lowbits_lims" new_lowbits_lims {
         max_bits: u32,
         max_context_bits: u32,
         narrow_context_bits: u32,
@@ -164,31 +165,31 @@ lims! {
         refine_bits: u32,
         max_refine_bits: u32,
         refine_budget: u64,
-        max_factor_terms: usize,
+        max_factor_terms: usize;
         proof: ProofLims,
     }
     /// `split_bits`, which finds the factors to split on by known bits.
-    SplitLims "split_lims" { splits: usize, depth: usize, runs: usize, max_unknown_bits: u32, lowbits: LowbitsLims }
+    SplitLims "split_lims" new_split_lims { splits: usize, depth: usize, runs: usize, max_unknown_bits: u32; lowbits: LowbitsLims }
     /// The search of the shortest bitwise expressions over 4 to 6 variables (`decompose`).
-    DecLims "dec_lims" { max_vars: usize, min_free_size: usize, max_free_classes: usize, fill_max_vars: u32, xor_max_shared: u32 }
+    DecLims "dec_lims" new_dec_lims { max_vars: usize, min_free_size: usize, max_free_classes: usize, fill_max_vars: u32, xor_max_shared: u32; }
     /// The sizes of the linear regions rebuilt and evaluated whole, and how many results the
     /// memos of the regions keep.
-    RegionLims "region_lims" { max_leaves: usize, max_wide_leaves: usize, used_leaves_budget: usize, memo_contexts: usize }
+    RegionLims "region_lims" new_region_lims { max_leaves: usize, max_wide_leaves: usize, used_leaves_budget: usize, memo_contexts: usize; }
     /// The rebuilds of a linear region from its values (`rebuild_values`, `common_multiple`,
     /// `related_leaves`, `one_wide_term`, and those of `semi_linear`).
-    LinearLims "linear_lims" {
+    LinearLims "linear_lims" new_linear_lims {
         common_multiple_min: u64,
         common_multiple_tries: usize,
         overlap_max_values: usize,
         overlap_max_choices: usize,
         overlap_max_terms: usize,
         related_rebuilds: usize,
-        related_leaves_max_arith: usize,
+        related_leaves_max_arith: usize;
         region: RegionLims,
         dec: DecLims,
     }
     /// `semi_linear`, with the bitwise expressions with free constants it searches.
-    SemiLims "semi_lims" {
+    SemiLims "semi_lims" new_semi_lims {
         bit_splits: usize,
         split_max_combos: usize,
         half_flips: usize,
@@ -199,11 +200,11 @@ lims! {
         pairs_budget: usize,
         pairs_max_size: usize,
         pairs_max_scales: usize,
-        pairs_max_carries: usize,
+        pairs_max_carries: usize;
         linear: LinearLims,
     }
     /// The block rebuilds of the conjunction basis, `small_blocks` and `wide_blocks`.
-    BlockLims "block_lims" {
+    BlockLims "block_lims" new_block_lims {
         leaves: usize,
         combos: usize,
         max_block: u32,
@@ -217,14 +218,14 @@ lims! {
         wide_max_functions: usize,
         wide_cache_size: usize,
         wide_descent_rounds: usize,
-        wide_min_ratio: usize,
+        wide_min_ratio: usize;
         region: RegionLims,
         dec: DecLims,
     }
     /// The passes over wide regions in parts: `clustered`, `cluster_regions`, `peel`.
-    WideLims "wide_lims" { cluster_depth: usize, peel_min_size: usize, peel_spread_points: usize, region: RegionLims }
+    WideLims "wide_lims" new_wide_lims { cluster_depth: usize, peel_min_size: usize, peel_spread_points: usize; region: RegionLims }
     /// `poly_mba`.
-    PolyLims "poly_lims" {
+    PolyLims "poly_lims" new_poly_lims {
         max_monos: usize,
         monos_per_node: usize,
         factor_tries: usize,
@@ -242,22 +243,22 @@ lims! {
         masked_monos_ratio: usize,
         max_masked_size: usize,
         builds: usize,
-        branch_monos: usize,
+        branch_monos: usize;
         region: RegionLims,
     }
     /// `relate` and `unify_operands`; `relate` compares forms by their `poly_mba` monomials.
-    RelateLims "relate_lims" {
+    RelateLims "relate_lims" new_relate_lims {
         related: usize,
         max_written_out: usize,
         max_free_product: usize,
         max_parts: usize,
         wide_max_percent: usize,
-        unify_operands_max_leaves: usize,
+        unify_operands_max_leaves: usize;
         region: RegionLims,
         poly: PolyLims,
     }
     /// The polish passes `join_constants`, `join_linear` and `shift_cases`.
-    PolishLims "polish_lims" {
+    PolishLims "polish_lims" new_polish_lims {
         join_constants_max_leaves: usize,
         join_constants_max_sets: usize,
         join_linear_max_groups: usize,
@@ -266,11 +267,11 @@ lims! {
         join_linear_max_near_groups: usize,
         shift_cases_depth: usize,
         shift_cases_max_size: usize,
-        shift_cases_amounts: usize,
+        shift_cases_amounts: usize;
         region: RegionLims,
     }
     /// The minimality proofs (`minimal`, `take_minimal`).
-    MinimalLims "minimal_lims" { points: usize, lanes: usize, budget: usize, max_vars: usize, max_size_4bit: usize, max_size_8bit: usize }
+    MinimalLims "minimal_lims" new_minimal_lims { points: usize, lanes: usize, budget: usize, max_vars: usize, max_size_4bit: usize, max_size_8bit: usize; }
 }
 
 /// The value the function `mba.T::NAME` makes after `(import "mba")` and the `--passes`
@@ -284,7 +285,7 @@ pub(crate) fn of_spec<T: Foreign + Copy>(spec: &str) -> T {
     let (p, _) = prog.finish().unwrap();
     let lims = p.global("program.lims").expect("the variable lims");
     let got = tenon_lang::execute_then(&p, &tenon_lang::Options::default(), || lims.value());
-    T::from_value(&got.unwrap().1)
+    <T as tenon_lang::Rep>::from_value(&got.unwrap().1)
 }
 
 /// `of_spec` of the default program.

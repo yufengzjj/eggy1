@@ -6,7 +6,7 @@ fn main() {
         library: "toy",
         sources: &[("sym", "../../tests/toy/sym.tn"), ("toy", "../../tests/toy/toy.tn")],
         opens: &["sym"],
-        programs: &[("memo", "programs/memo.tn"), ("steps", "programs/steps.tn"), ("limit", "programs/limit.tn"), ("loops", "programs/loops.tn")],
+        programs: &[("memo", "programs/memo.tn"), ("steps", "programs/steps.tn"), ("limit", "programs/limit.tn"), ("loops", "programs/loops.tn"), ("globals", "programs/globals.tn")],
         out: "programs.rs",
     })
     .unwrap_or_else(|e| panic!("{e}"));

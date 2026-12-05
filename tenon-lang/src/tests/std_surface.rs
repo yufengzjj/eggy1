@@ -11,6 +11,11 @@ const INTERNAL: &[&str] = &[
     "Call::args",
     "Call::dicts",
     "Call::env",
+    "Call::failed",
+    "Call::holds",
+    "Call::run",
+    "Call::value",
+    "Call::values",
     "Dict::eq",
     "Dict::structural",
     "Elem::named",
@@ -33,6 +38,7 @@ const INTERNAL: &[&str] = &[
     "builtins::Shaped",
     "builtins::shown",
     "builtins::word_of",
+    "call::Call",
     "compile::Site",
     "eval::distinct",
     "types::Elem",
@@ -214,7 +220,7 @@ fn sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 fn std_uses_only_the_listed_internals() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let public = surface(&std::fs::read_to_string(src.join("lib.rs")).unwrap());
-    assert!(public.contains("Value") && public.contains("Call"), "{public:?}");
+    assert!(public.contains("Value") && public.contains("Cx"), "{public:?}");
     let (mut files, mut defined) = (Vec::new(), Defined::default());
     sources(&src, &mut files);
     let std_dir = src.join("std");

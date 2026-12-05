@@ -1,7 +1,7 @@
 //! The terms the pipelines run on, the element type of the language's lists.
 
 use crate::eval::{Term, parse, show, size};
-use tenon_lang::{Foreign, Rep, RepRef, Value};
+use tenon_lang::Foreign;
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -93,23 +93,22 @@ impl Foreign for Cand {
 }
 
 impl Cand {
-    pub fn new(text: &str, origin: &'static str, ty: TermType) -> Value {
-        Cand { forms: Rc::new(Forms { text: OnceCell::from(text.to_string()), ..Default::default() }), origin, ty }.into_value()
+    pub fn new(text: &str, origin: &'static str, ty: TermType) -> Cand {
+        Cand { forms: Rc::new(Forms { text: OnceCell::from(text.to_string()), ..Default::default() }), origin, ty }
     }
 
-    pub(crate) fn named(tree: Term, origin: &'static str, ty: TermType) -> Value {
-        Cand { forms: Rc::new(Forms { tree: OnceCell::from(tree), ..Default::default() }), origin, ty }.into_value()
+    pub(crate) fn named(tree: Term, origin: &'static str, ty: TermType) -> Cand {
+        Cand { forms: Rc::new(Forms { tree: OnceCell::from(tree), ..Default::default() }), origin, ty }
     }
 
     /// `tree` made from `from` by a pass.
-    pub(crate) fn of(tree: Term, from: &Value) -> Value {
-        let from = Cand::from_ref(from);
+    pub(crate) fn of(tree: Term, from: &Cand) -> Cand {
         Cand::named(tree, from.origin, from.ty)
     }
 
     /// The same term with the origin `origin`.
-    pub(crate) fn with_origin(&self, origin: &'static str) -> Value {
-        Cand { forms: self.forms.clone(), origin, ty: self.ty }.into_value()
+    pub(crate) fn with_origin(&self, origin: &'static str) -> Cand {
+        Cand { forms: self.forms.clone(), origin, ty: self.ty }
     }
 
     /// The egglog text.
@@ -125,19 +124,13 @@ impl Cand {
         *self.forms.size.get_or_init(|| size(self.tree()))
     }
 
-    fn into_tree(self) -> Term {
+    /// The tree, taken without a copy where nothing else holds it.
+    pub(crate) fn into_tree(self) -> Term {
         match Rc::try_unwrap(self.forms) {
             Ok(f) => f.tree.into_inner().unwrap_or_else(|| parse(f.text.get().unwrap())),
             Err(f) => f.tree.get_or_init(|| parse(f.text.get().unwrap())).clone(),
         }
     }
-}
-
-/// The tree of the element `v`, taken without a copy where nothing else holds it.
-pub(crate) fn into_tree(v: Value) -> Term {
-    let c = Cand::from_ref(&v).clone();
-    drop(v);
-    c.into_tree()
 }
 
 /// `s` for as long as the process runs: origins are pass names and the texts of `tag` and
@@ -154,8 +147,8 @@ pub(crate) fn intern(s: &str) -> &'static str {
 }
 
 /// `out` without repeats, the first of each kept.
-pub(crate) fn distinct(out: Vec<Value>) -> Vec<Value> {
-    let mut r: Vec<Value> = Vec::with_capacity(out.len());
+pub(crate) fn distinct(out: Vec<Cand>) -> Vec<Cand> {
+    let mut r: Vec<Cand> = Vec::with_capacity(out.len());
     for c in out {
         if !r.iter().any(|o| o.same(&c)) {
             r.push(c);
@@ -166,6 +159,6 @@ pub(crate) fn distinct(out: Vec<Value>) -> Vec<Value> {
 
 /// `out` without repeats, an element equal to one of `set` given as that one, so it keeps
 /// that one's origin.
-pub(crate) fn kept(out: Vec<Value>, set: &[Value]) -> Vec<Value> {
+pub(crate) fn kept(out: Vec<Cand>, set: &[Cand]) -> Vec<Cand> {
     distinct(out).into_iter().map(|c| set.iter().find(|s| s.same(&c)).cloned().unwrap_or(c)).collect()
 }

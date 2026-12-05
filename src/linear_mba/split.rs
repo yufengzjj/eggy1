@@ -7,7 +7,7 @@ use super::*;
 /// rebuild sees `a`: `7·(x & 0xffffffff) + 0x700000000·(x >> 32)` is `7·x`. Only for
 /// `a` built of T-function operations, so `(mulhi(x, M) >> 1)·12` keeps the shape the
 /// magic-number division rules match.
-pub(super) fn unshift(t: &T, w: &Ctx) -> T {
+pub(crate) fn unshift(t: &T, w: &Ctx) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let a: Vec<T> = a.iter().map(|x| unshift(x, w)).collect();
     // `(a >> s) << s` for both shifts: the bits filled in by `>>` are shifted out.
@@ -134,7 +134,7 @@ pub(crate) fn low_consts(t: &T, r: u32) -> T {
 /// operation only sees the bits of `a` that `2^k·a` keeps, so the rebuild can
 /// treat `x - ((2·x) | ~(2·K)) - K - 1` as the semi-linear `x - 2·(x | ~K) - K - 2`,
 /// which is `x ^ K`. The operands are rebuilt by `sub`.
-pub(super) fn halve(t: &T, w: &Ctx, sub: &Sub) -> T {
+pub(crate) fn halve(t: &T, w: &Ctx, sub: &Sub) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let a: Vec<T> = a.iter().map(|x| halve(x, w, sub)).collect();
     let node = T::Op(*op, a);
@@ -205,7 +205,7 @@ fn split_points(t: &T, w: &Ctx, lim: &SplitLims) -> Vec<(T, u32)> {
 }
 
 /// `(v, k)` for each variable `v` of a product factor that is 0 or `2^k` by known bits.
-pub(super) fn selectors(t: &T, w: &Ctx, lim: &LowbitsLims) -> Vec<(String, u32)> {
+pub(crate) fn selectors(t: &T, w: &Ctx, lim: &LowbitsLims) -> Vec<(String, u32)> {
     fn go(t: &T, w: &Ctx, lim: &LowbitsLims, out: &mut Vec<(String, u32)>) {
         let T::Op(op, a) = t else { return };
         if *op == Op::Mul && !a.iter().any(|x| matches!(x, T::Num(_))) {
@@ -289,7 +289,7 @@ pub(super) fn split_bits(t: T, depth: usize, budget: &std::cell::Cell<usize>, w:
 /// 0xdeadbeef`) first replaced by a fresh variable: a region whose constants all sit in such
 /// subterms becomes linear, `(z & (u ^ ((K & p) ^ ~w))) + 2·(z & p & ~(u ^ w) & K)` is
 /// `(z & ~(u ^ w)) + (z & p & K)`.
-pub(super) fn over_const_bitwise(t: &T, w: &Ctx, sub: &Sub) -> T {
+pub(crate) fn over_const_bitwise(t: &T, w: &Ctx, sub: &Sub) -> T {
     over_subterms(t, w, sub, &|x| match x {
         T::Op(Op::And | Op::Or | Op::Xor, a) => a.iter().any(|y| matches!(y, T::Num(_))) && !a.iter().all(|y| matches!(y, T::Num(_))),
         _ => false,
@@ -300,7 +300,7 @@ pub(super) fn over_const_bitwise(t: &T, w: &Ctx, sub: &Sub) -> T {
 /// than once first replaced by a fresh variable: the region then has fewer leaves, and a
 /// table over few leaves rebuilds exactly, `6·(t & u & A & B) - 3·(A ^ (t & ~(B & u)))` is
 /// `3·((t & u & B) - (t ^ A))` with `A = y ^ (u + w)`, `B = y ^ w`.
-pub(super) fn over_shared_bitwise(t: &T, w: &Ctx, sub: &Sub) -> T {
+pub(crate) fn over_shared_bitwise(t: &T, w: &Ctx, sub: &Sub) -> T {
     fn count(t: &T, seen: &mut crate::eval::FastMap<T, usize>) {
         let T::Op(op, a) = t else { return };
         if matches!(op, Op::And | Op::Or | Op::Xor) && size(t) >= 3 {
@@ -348,7 +348,7 @@ fn over_subterms(t: &T, w: &Ctx, sub: &Sub, pick: &dyn Fn(&T) -> bool) -> T {
 
 /// `split_bits` on `t`, then on the operands of `t` when it is a bitwise operation, since
 /// a case split rarely gives a constant difference through one; each with its own budget.
-pub(super) fn split_in(t: &T, w: &Ctx, lim: &SplitLims, run: &dyn Fn(&T) -> T) -> T {
+pub(crate) fn split_in(t: &T, w: &Ctx, lim: &SplitLims, run: &dyn Fn(&T) -> T) -> T {
     let s = split_bits(t.clone(), lim.depth, &std::cell::Cell::new(lim.runs), w, lim, run);
     if s != *t {
         return s;

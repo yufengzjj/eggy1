@@ -7,7 +7,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use tenon_lang::{Cond, Cx, Error, Foreign, Global, INF, Library, Start, Step, Tail, TailParam, Value, clock_ns, typed};
+use tenon_lang::{Cond, Cx, Error, Foreign, Global, INF, Library, RepRef, Start, Step, Tail, TailParam, Value, clock_ns, typed};
 
 /// A symbol: text that is a value of its own type.
 #[derive(Clone)]
@@ -74,6 +74,8 @@ struct Depth(u64);
 
 thread_local! {
     static TIME_LIMIT: Cell<Option<Global>> = const { Cell::new(None) };
+    static MODE: Cell<Option<Global>> = const { Cell::new(None) };
+    static BUDGET: Cell<Option<Global>> = const { Cell::new(None) };
     static MEMO: RefCell<HashMap<(String, u64, String), Vec<Sym>>> = RefCell::new(HashMap::new());
     static FAST_CALLS: Cell<u64> = const { Cell::new(0) };
     static MEMO_HITS: Cell<u64> = const { Cell::new(0) };
@@ -179,6 +181,17 @@ pub fn fast_calls() -> u64 {
 
 pub fn memo_hits() -> u64 {
     MEMO_HITS.with(Cell::get)
+}
+
+pub fn mode_seen() -> String {
+    match MODE.with(Cell::get).map(Global::value) {
+        Some(Value::Str(s)) => s.to_string(),
+        _ => String::new(),
+    }
+}
+
+pub fn budget_seen() -> u64 {
+    BUDGET.with(Cell::get).map_or(0, |g| Tally::from_ref(&g.value()).left())
 }
 
 fn joined(g: &[Sym]) -> Sym {
@@ -316,6 +329,8 @@ fn past() -> bool {
 
 fn start(s: &Start) {
     TIME_LIMIT.with(|t| t.set(s.global("toy.time_limit")));
+    MODE.with(|m| m.set(s.global("toy.mode")));
+    BUDGET.with(|b| b.set(s.global("toy.budget")));
     MEMO.with(|m| m.borrow_mut().clear());
     FAST_CALLS.with(|f| f.set(0));
     MEMO_HITS.with(|h| h.set(0));
@@ -345,6 +360,8 @@ pub fn library() -> Library {
     l.typed("toy.left", typed!(left));
     l.typed("toy.fast_calls", typed!(fast_calls));
     l.typed("toy.memo_hits", typed!(memo_hits));
+    l.typed("toy.mode_seen", typed!(mode_seen));
+    l.typed("toy.budget_seen", typed!(budget_seen));
     l.typed("toy.scopes", typed!(scopes));
     l.typed("toy.on_chars", typed!(on_chars));
     l.typed("toy.best", typed!(best));

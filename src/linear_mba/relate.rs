@@ -95,7 +95,7 @@ fn conj_measure(vals: &[u64], n: usize, w: &Ctx) -> (u32, usize) {
 /// `related_leaves`: with `L = y*z - (z ^ y)`, `(z ^ y) - B + 2*(L | B) - y*z` is
 /// `L ^ B`. Other leaves equal to `L` or `~L` (`sub` gives 0 for the difference) become `v`
 /// or `~v`.
-pub(super) fn relate(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub, k: &Key) -> T {
+pub(crate) fn relate(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub, k: &Key) -> T {
     if !matches!(t, T::Op(..)) {
         return t.clone();
     }
@@ -708,7 +708,7 @@ impl Unifier<'_> {
 /// of each other as linear MBAs (equal values on {0,1}^n over the same leaves, which
 /// proves it) written as the smallest of them or its `~`, so that the regions around
 /// them share the leaf: `(a & (~x - z)) + ((~y - w) & (x + z))` with `a = y + w`.
-pub(super) fn unify_operands(t: &T, w: &Ctx, lim: &RelateLims) -> T {
+pub(crate) fn unify_operands(t: &T, w: &Ctx, lim: &RelateLims) -> T {
     let mut u = Unifier { w, max_leaves: lim.unify_operands_max_leaves, classes: Default::default(), best: Vec::new(), of: Default::default(), built: Vec::new(), first: Default::default(), regions: 0, shared: false };
     u.classify(t, false, 0);
     if !u.shared {

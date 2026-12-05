@@ -60,24 +60,24 @@ fn region_values(t: &T, w: &Ctx) -> (std::rc::Rc<Vec<T>>, std::rc::Rc<Vec<u64>>)
 }
 
 /// The methods of `simba` on the region `t`, as passes (`TERM_PASSES`).
-pub(super) fn drop_unused_pass(t: &T, w: &Ctx, lim: &RegionLims, sub: &Sub) -> Option<T> {
+pub(crate) fn drop_unused_pass(t: &T, w: &Ctx, lim: &RegionLims, sub: &Sub) -> Option<T> {
     drop_unused(t, &region_leaves(t, w), w, lim, sub)
 }
-pub(super) fn semi_linear_pass(t: &T, w: &Ctx, lim: &SemiLims, sub: &Sub, on: &[u64; 9], max_leaves: u64, budget: &crate::counter::Counter) -> Option<T> {
+pub(crate) fn semi_linear_pass(t: &T, w: &Ctx, lim: &SemiLims, sub: &Sub, on: &[u64; 9], max_leaves: u64, budget: &crate::counter::Counter) -> Option<T> {
     semi_linear(t, &region_leaves(t, w), w, lim, sub, on, max_leaves, budget)
 }
-pub(super) fn rebuild_values_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
+pub(crate) fn rebuild_values_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
     let (lv, vals) = region_values(t, w);
     Some(rebuild_values(&vals, &lv, w, lim))
 }
-pub(super) fn common_multiple_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
+pub(crate) fn common_multiple_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
     let (lv, vals) = region_values(t, w);
     common_multiple(&vals, &lv, w, lim)
 }
-pub(super) fn related_leaves_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
+pub(crate) fn related_leaves_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
     related_leaves(t, &region_leaves(t, w), w, lim)
 }
-pub(super) fn one_wide_term_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
+pub(crate) fn one_wide_term_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
     let (lv, vals) = region_values(t, w);
     one_wide_term(&vals, &lv, w, &lim.dec)
 }

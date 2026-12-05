@@ -233,7 +233,7 @@ pub(crate) type Choose = dyn Fn(&Call, Last<'_>) -> Result<(usize, Value), Error
 impl NativeFn {
     /// The code `f`, given the call and the value of the declared last parameter's type
     /// (`Value::Nothing` without one), giving a value of the declared result type.
-    pub fn new(
+    pub(crate) fn new(
         f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
     ) -> NativeFn {
         NativeFn { run: Arc::new(f), typed: None, tail: None }
@@ -256,7 +256,7 @@ impl NativeFn {
     }
 
     /// `new` for code that takes the value of its last parameter owned.
-    pub fn owned(
+    pub(crate) fn owned(
         f: impl Fn(&Call, Value) -> Result<Value, Error> + Send + Sync + 'static,
     ) -> NativeFn {
         NativeFn::new(move |c, last| f(c, last.value()))
@@ -272,7 +272,7 @@ impl NativeFn {
 
     /// Runs the code on the call `c` and the value of its last parameter.
     #[inline]
-    pub fn call(&self, c: &Call, last: Last) -> Result<Value, Error> {
+    pub(crate) fn call(&self, c: &Call, last: Last) -> Result<Value, Error> {
         (self.run)(c, last)
     }
 

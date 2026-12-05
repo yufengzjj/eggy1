@@ -121,7 +121,7 @@ pub fn translate(spec: &str) -> Result<(String, Vec<ScheduleEdit>), String> {
         }
         if let Some(val) = item.strip_prefix("polish=") {
             let names: Vec<&str> = val.split(',').filter(|s| !s.is_empty()).collect();
-            let all_polish = names.iter().all(|n| crate::linear_mba::POLISH.iter().any(|(m, _)| m == n));
+            let all_polish = names.iter().all(|n| crate::builtin_passes::POLISH.contains(n));
             match all_polish {
                 true => line(&format!("(def (mba.polish_steps {g}) {g} | {})", polish(&names))),
                 false => line(&format!("(def (mba.polish_steps {g}) {g} | {val})")),

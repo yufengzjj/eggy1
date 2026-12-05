@@ -8,7 +8,7 @@ use super::*;
 /// whole region (or of its groups, `clustered`) keeps the constant apart, but
 /// `3·((r | 0x7fffffff) ^ u)` is `-3·u + (r & 2^31) + 0x7ffffffd`, one term only when
 /// rebuilt with its constant (by `sub`).
-fn join_constants(t: &T, w: &Ctx, in_lin: bool, lim: &PolishLims, sub: &Sub) -> T {
+pub(crate) fn join_constants(t: &T, w: &Ctx, in_lin: bool, lim: &PolishLims, sub: &Sub) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let lin = kind(t, w) == Kind::Lin;
     let node = T::Op(*op, a.iter().map(|x| join_constants(x, w, lin, lim, sub)).collect());
@@ -61,7 +61,7 @@ fn join_constant(t: &T, w: &Ctx, lim: &PolishLims, sub: &Sub) -> Option<T> {
 /// (`decompose`), where that is smaller; `bool_expr` only splits up to `decompose_max_vars`
 /// variables, since over 6 it takes milliseconds per table:
 /// `(((y·s) | (2·v)) ^ ((s ^ w) & (v + t))) | (u & w)`.
-pub(super) fn decompose_regions(t: &T, w: &Ctx, in_bit: bool, dec: &Dec) -> T {
+pub(crate) fn decompose_regions(t: &T, w: &Ctx, in_bit: bool, dec: &Dec) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let bit = matches!(op, Op::And | Op::Or | Op::Xor | Op::Not) && kind(t, w) == Kind::Bit;
     let node = T::Op(*op, a.iter().map(|x| decompose_regions(x, w, bit, dec)).collect());
@@ -87,7 +87,7 @@ pub(super) fn decompose_regions(t: &T, w: &Ctx, in_bit: bool, dec: &Dec) -> T {
 
 /// `t` with each linear region written as `factored_sum` of its terms where that is smaller:
 /// the rules do not always gather `c·a + c·b` or absorb a constant `c` into a `c·~a`.
-fn factor_regions(t: &T, w: &Ctx, in_lin: bool) -> T {
+pub(crate) fn factor_regions(t: &T, w: &Ctx, in_lin: bool) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let lin = kind(t, w) == Kind::Lin;
     let node = T::Op(*op, a.iter().map(|x| factor_regions(x, w, lin)).collect());
@@ -109,7 +109,7 @@ const MOVED_MULTIPLES: [i64; 7] = [0, 1, -1, 2, -2, 3, -3];
 /// the groups are rebuilt apart, and which group takes a shared leaf's linear part is not
 /// known (each ordered pair of groups is rebuilt for every shared leaf and multiple);
 /// `(s - (z & (y | s))) + z + (u ^ x ^ z)` is `((z & ~y) | s) + (u ^ x ^ z)`.
-fn join_linear(t: &T, w: &Ctx, in_lin: bool, lim: &PolishLims, sub: &Sub) -> T {
+pub(crate) fn join_linear(t: &T, w: &Ctx, in_lin: bool, lim: &PolishLims, sub: &Sub) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let lin = kind(t, w) == Kind::Lin;
     let node = T::Op(*op, a.iter().map(|x| join_linear(x, w, lin, lim, sub)).collect());
@@ -210,7 +210,7 @@ fn move_groups(groups: &[Vec<(u64, T)>], konst: u64, size0: usize, w: &Ctx, lim:
 /// `s = (b & (w-1))` or `~b`, also the rebuild of case `s = k` with `b` put back, checked
 /// for every `k`. Case `k` sets the low bits of each `b` there, so other uses of `b` see
 /// them: `(A | (~c & ((A << (c & 63)) & 1))) + y` is `A + y`.
-fn shift_cases(t: &T, w: &Ctx, lim: &PolishLims, sub: &Sub) -> T {
+pub(crate) fn shift_cases(t: &T, w: &Ctx, lim: &PolishLims, sub: &Sub) -> T {
     if size(t) > lim.shift_cases_max_size {
         return t.clone();
     }
@@ -356,7 +356,7 @@ pub(super) fn complement(t: &T, w: &Ctx) -> T {
 
 /// `t` with `~x` written by `complement`, and `x + 1`, `x - -1` as `-~x`, wherever that is
 /// smaller (`((a - 1) | b) + 1` is `-(-a & ~b)`).
-fn push_not(t: &T, w: &Ctx) -> T {
+pub(crate) fn push_not(t: &T, w: &Ctx) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let t = T::Op(*op, a.iter().map(|x| push_not(x, w)).collect());
     let is = |k: i64, v: i64| (k as u64 ^ v as u64) & w.mask == 0;
@@ -375,20 +375,3 @@ fn push_not(t: &T, w: &Ctx) -> T {
     if size(&r) < size(&t) { r } else { t }
 }
 
-
-type Pass = (&'static str, fn(&T, &Ctx, &Fns<'_, '_>) -> Option<T>);
-
-/// The polish passes by name, in their default order, given the function arguments of the
-/// call; `None` where a limits argument could not be evaluated.
-pub(crate) const POLISH: [Pass; 10] = [
-    ("push_not", |t, w, _| Some(push_not(t, w))),
-    ("join_constants", |t, w, f| Some(join_constants(t, w, false, &f.lims(), f.sub(0)))),
-    ("join_linear", |t, w, f| Some(join_linear(t, w, false, &f.lims(), f.sub(0)))),
-    ("over_const_bitwise", |t, w, f| Some(over_const_bitwise(t, w, f.sub(0)))),
-    ("over_shared_bitwise", |t, w, f| Some(over_shared_bitwise(t, w, f.sub(0)))),
-    ("over_products", |t, w, f| Some(crate::lowbits::over_products(t, w, &f.lims(), |a| f.sub(0).term(a, w)))),
-    ("recombine", |t, w, f| Some(if selectors(t, w, &f.lims()).is_empty() { recombine_regions(t, w, false, f.sub(0)) } else { t.clone() })),
-    ("shift_cases", |t, w, f| Some(shift_cases(t, w, &f.lims(), f.sub(0)))),
-    ("decompose", |t, w, f| Some(decompose_regions(t, w, false, &f.lims()))),
-    ("factor", |t, w, _| Some(factor_regions(t, w, false))),
-];

@@ -16,6 +16,7 @@ pub trait Foreign: Any {
 /// The object-safe form of `Foreign`.
 trait Object: Any {
     fn as_any(&self) -> &dyn Any;
+    fn into_any(self: Rc<Self>) -> Rc<dyn Any>;
     fn same_as(&self, o: &dyn Object) -> bool;
     fn show(&self) -> String;
     fn type_name(&self) -> &'static str;
@@ -24,6 +25,11 @@ trait Object: Any {
 impl<T: Foreign> Object for T {
     #[inline]
     fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    #[inline]
+    fn into_any(self: Rc<Self>) -> Rc<dyn Any> {
         self
     }
 
@@ -53,6 +59,15 @@ impl Obj {
     #[inline]
     pub fn get<T: Foreign>(&self) -> Option<&T> {
         self.0.as_any().downcast_ref::<T>()
+    }
+
+    /// Its value of type `T`, moved out where nothing else holds it.
+    #[inline]
+    pub(crate) fn take<T: Foreign + Clone>(self) -> T {
+        match self.0.into_any().downcast::<T>() {
+            Ok(rc) => Rc::try_unwrap(rc).unwrap_or_else(|rc| (*rc).clone()),
+            Err(_) => unreachable!("a value of type {}, which the check gives", T::NAME),
+        }
     }
 
     /// The same object, or values of one type its `same` takes for equal.

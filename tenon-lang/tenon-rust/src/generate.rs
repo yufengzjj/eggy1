@@ -140,8 +140,26 @@ impl<'p> Gen<'p> {
                 (false, false) => writeln!(reset, "    G{i}.with(|g| *g.borrow_mut() = None);").unwrap(),
             }
         }
-        let words: Vec<String> = self.p.globals.iter().enumerate().filter(|(_, g)| g.ty.is_num()).map(|(i, g)| format!("({:?}, rt::global({i}, &G{i}))", g.name)).collect();
-        writeln!(globals, "static GLOBALS: [(&str, tenon_lang::Global); {}] = [{}];", words.len(), words.join(", ")).unwrap();
+        let mut read = Vec::new();
+        for (i, g) in self.p.globals.iter().enumerate() {
+            if g.ty == Ty::Nothing {
+                continue;
+            }
+            if g.ty.is_num() {
+                read.push(format!("({:?}, rt::global({i}, &G{i}))", g.name));
+                continue;
+            }
+            let mut s = Shapes::default();
+            let root = s.build(&g.ty, &mut Vec::new())?;
+            if s.has_fn(root) {
+                continue;
+            }
+            let t = self.rty(&g.ty)?;
+            writeln!(globals, "fn value_g{i}() -> tenon_lang::Value {{ rt::Conv::value(&g{i}()) }}").unwrap();
+            writeln!(globals, "fn bind_g{i}(v: tenon_lang::Value) {{ set_g{i}(<{t} as rt::Conv>::of(&v)) }}").unwrap();
+            read.push(format!("({:?}, rt::global_value({i}, value_g{i}, bind_g{i}))", g.name));
+        }
+        writeln!(globals, "static GLOBALS: [(&str, tenon_lang::Global); {}] = [{}];", read.len(), read.join(", ")).unwrap();
         let mut out = String::new();
         out.push_str("use tenon_lang::rt::{self, Func, Plain};\nuse tenon_lang::{Cx, Error};\nuse std::cell::{Cell, RefCell};\nuse std::rc::Rc;\nuse std::sync::Arc;\n\n");
         for e in &self.enums {
@@ -269,6 +287,26 @@ impl<'p> Gen<'p> {
                 }
                 def += "}\n\n";
                 write!(def, "impl rt::Same for {name} {{\n    fn same(&self, o: &{name}) -> bool {{\n        match (self, o) {{\n{same}            _ => false,\n        }}\n    }}\n}}\n\n").unwrap();
+                if !g.has_fn(n) {
+                    let (mut value, mut of) = (String::new(), String::new());
+                    for (k, (tag, c)) in tags.iter().enumerate() {
+                        match c {
+                            None => {
+                                writeln!(value, "            {name}::V{k} => rt::sum_value({tag:?}, None),").unwrap();
+                                writeln!(of, "            ({tag:?}, None) => {name}::V{k},").unwrap();
+                            }
+                            Some(_) => {
+                                writeln!(value, "            {name}::V{k}(x) => rt::sum_value({tag:?}, Some(rt::Conv::value(x))),").unwrap();
+                                writeln!(of, "            ({tag:?}, Some(x)) => {name}::V{k}(rt::Conv::of(x)),").unwrap();
+                            }
+                        }
+                    }
+                    write!(
+                        def,
+                        "impl rt::Conv for {name} {{\n    fn value(&self) -> tenon_lang::Value {{\n        match self {{\n{value}        }}\n    }}\n    fn of(v: &tenon_lang::Value) -> {name} {{\n        let (t, c) = rt::sum_parts(v);\n        match (&*t, c) {{\n{of}            _ => unreachable!(\"a value of the sum, which the check gives\"),\n        }}\n    }}\n}}\n\n"
+                    )
+                    .unwrap();
+                }
                 self.enums[i] = def;
                 name
             }
@@ -2196,6 +2234,22 @@ impl Shapes {
             Node::Sum(tags) => format!("sum<{}>", tags.iter().map(|(n, c)| format!("{n}{}", if c.is_some() { ":" } else { "" })).collect::<Vec<_>>().join("|")),
             Node::Pending => "pending".into(),
         }
+    }
+
+    /// Whether a value of node `n` can hold a function value.
+    fn has_fn(&self, n: usize) -> bool {
+        let mut seen = vec![false; self.nodes.len()];
+        let mut todo = vec![n];
+        while let Some(n) = todo.pop() {
+            if std::mem::replace(&mut seen[n], true) {
+                continue;
+            }
+            if matches!(self.nodes[n], Node::Fn(..)) {
+                return true;
+            }
+            todo.extend(self.kids(n));
+        }
+        false
     }
 
     fn kids(&self, n: usize) -> Vec<usize> {

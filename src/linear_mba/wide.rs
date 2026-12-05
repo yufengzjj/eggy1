@@ -108,7 +108,7 @@ fn bit_tables(t: &T, lv: &[T], w: &Ctx, lim: &RegionLims) -> Option<(u64, Vec<us
 /// with `r` the region at `v = 0`, or `v & r`, `~v | r` with `r` at `v = -1`; `r` is
 /// rebuilt by `region` (the rebuild of `simba`), which peels again until few enough leaves
 /// are left.
-pub(super) fn peel(t: &T, w: &Ctx, lim: &WideLims, region: &Sub) -> Option<T> {
+pub(crate) fn peel(t: &T, w: &Ctx, lim: &WideLims, region: &Sub) -> Option<T> {
     let mut lv = Vec::new();
     leaves(t, w, &mut lv);
     let n = lv.len();
@@ -212,7 +212,7 @@ fn bit_degree(t: &T, w: &Ctx) -> usize {
 /// over. The choice per block that gives the smallest sum wins, so `c·(x & y)` may
 /// come back as `x + y - (x | y)` or `-(x ^ y)` when the single terms absorb the rest.
 /// Not limited to `max_leaves`.
-pub(super) fn small_blocks(t: &T, w: &Ctx, lim: &BlockLims) -> Option<T> {
+pub(crate) fn small_blocks(t: &T, w: &Ctx, lim: &BlockLims) -> Option<T> {
     let mut lv = Vec::new();
     leaves(t, w, &mut lv);
     let n = lv.len();
@@ -405,7 +405,7 @@ struct BlockTerm {
 /// conjunctions. The choice per block that gives the smallest sum wins, so blocks that
 /// overlap (`-2·(((h ^ g) & a) ^ f) - 2·((g | j) & (a ^ h))`) split their shared part as
 /// the smallest terms need. Memoized per thread, across runs: later rounds see the same regions.
-pub(super) fn wide_blocks(t: &T, w: &Ctx, lim: &BlockLims) -> Option<T> {
+pub(crate) fn wide_blocks(t: &T, w: &Ctx, lim: &BlockLims) -> Option<T> {
     look_both();
     if has_const_bitwise(t, w) {
         return None;
@@ -863,7 +863,7 @@ fn fill_placeholders(t: &T, ph: &[T], lv: &[T]) -> T {
 /// exact since the parts add up to the region. Splits such as `7·(a & 0xffff) +
 /// 7·(a & -0x10000)` and constants spread over the region then come together. None where
 /// its switch `on` is 0.
-pub(super) fn clustered(t: &T, w: &Ctx, lim: &WideLims, sub: &Sub, on: u64) -> Option<T> {
+pub(crate) fn clustered(t: &T, w: &Ctx, lim: &WideLims, sub: &Sub, on: u64) -> Option<T> {
     look_both();
     if on == 0 {
         return None;

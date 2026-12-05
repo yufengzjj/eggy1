@@ -189,7 +189,7 @@ impl<'a> Fun<'a> {
     }
 
     /// The function argument `i` of the call `call`.
-    pub fn of(call: &Call<'a>, i: usize) -> Fun<'a> {
+    pub(crate) fn of(call: &Call<'a>, i: usize) -> Fun<'a> {
         let env = call.env();
         if let Some(s) = call.step(i) {
             return Fun::of_body(None, env.passes, Body::Step(s), None, None, env.steps, &env.cx.shared.lend());
