@@ -33,8 +33,8 @@ pub(crate) trait IrArgs {
     fn len(&self) -> usize;
     /// The function argument `i` applied to `v`.
     fn run(&self, i: usize, v: Value) -> Result<Value, Error>;
-    /// What the function argument `i` is written as, for errors.
-    fn name(&self, i: usize) -> String;
+    /// The function argument `i` as a handle.
+    fn fun(&self, i: usize) -> super::fun::Fun<'_>;
 }
 
 impl<'c> Call<'c> {
@@ -71,12 +71,12 @@ impl<'c> Call<'c> {
         }
     }
 
-    /// What the function argument `i` of a call the code of the IR makes is written as.
+    /// The function argument `i` of a call the code of the IR makes, as a handle.
     #[inline]
-    pub(crate) fn ir_name(&self, i: usize) -> Option<String> {
+    pub(crate) fn ir_fun(&self, i: usize) -> Option<super::fun::Fun<'c>> {
         match self.args {
             Args::Site(_) => None,
-            Args::Ir(a) => Some(a.name(i)),
+            Args::Ir(a) => Some(a.fun(i)),
         }
     }
 

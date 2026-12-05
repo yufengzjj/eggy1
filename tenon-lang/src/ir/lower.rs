@@ -49,6 +49,8 @@ pub(crate) struct State {
     globals: Vec<Global>,
     global_ids: FastMap<usize, GlobalId>,
     keys: FastMap<u64, u32>,
+    /// The number `Fun::id` takes for each key, by key.
+    serials: Vec<u64>,
     callees: FastMap<usize, Callee>,
     /// Whether each call, by its serial and its arguments, reads no variable of its run.
     closed: FastMap<(u64, usize), bool>,
@@ -75,6 +77,7 @@ impl State {
             globals: Vec::new(),
             global_ids: FastMap::default(),
             keys: FastMap::default(),
+            serials: Vec::new(),
             callees: FastMap::default(),
             closed: FastMap::default(),
             closed_args: FastMap::default(),
@@ -114,6 +117,11 @@ impl State {
     /// The implementation `i` stands for.
     pub(crate) fn impl_def(&self, i: ImplId) -> &Arc<crate::traits::ImplDef> {
         &self.impl_defs[i as usize]
+    }
+
+    /// The number `Fun::id` gives for the key `k` of an `IdRule`, before `fun::Ids::of`.
+    pub(crate) fn serial(&self, k: u32) -> u64 {
+        self.serials[k as usize]
     }
 
     /// The trait of the full name `tr` a dictionary names.
@@ -384,7 +392,11 @@ impl<'c> Lowering<'c> {
 
     fn key(&mut self, serial: u64) -> u32 {
         let n = self.st.keys.len() as u32;
-        *self.st.keys.entry(serial).or_insert(n)
+        let k = *self.st.keys.entry(serial).or_insert(n);
+        if k == n {
+            self.st.serials.push(serial);
+        }
+        k
     }
 
     fn impl_id(&mut self, imp: &Arc<crate::traits::ImplDef>) -> ImplId {
@@ -645,7 +657,17 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     fn emit(&mut self, kind: StmtKind, span: Option<Span>) {
-        self.blocks.last_mut().expect("a block").push(Stmt { kind, span, moves: Vec::new() });
+        self.blocks.last_mut().expect("a block").push(Stmt { kind, span, moves: Vec::new(), keep: None });
+    }
+
+    /// Marks the statements of the block under way from `start` on as the evaluation of the pure
+    /// argument `v` (`Stmt::keep`), where the last of them binds it.
+    fn keep_from(&mut self, start: usize, v: &Atom) {
+        let b = self.blocks.last_mut().expect("a block");
+        let binds = matches!(b.last(), Some(Stmt { kind: StmtKind::Let(l, _), .. }) if *v == Atom::Local(*l));
+        if binds && b.len() > start {
+            b[start].keep = Some((b.len() - start) as u32);
+        }
     }
 
     /// `rhs` in a new temporary of type `ty`.
@@ -1062,7 +1084,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let body = body?;
         let out = self.ty(&body.ret);
         match_ty(&step_ty, &Ty::func(yt.clone(), out.clone()), &mut s);
-        let c = Closure { kind: ClosureKind::ByRef, params: vec![y], handed: None, captures: Vec::new(), id: IdRule::None, name: Text::plain("step"), value_name: Text::plain("step"), body, out: None };
+        let c = Closure { kind: ClosureKind::ByRef, params: vec![y], handed: None, captures: Vec::new(), id: IdRule::None, name: Text::plain("step"), value_name: Text::plain("step"), body, out: None, native: None };
         let step = self.let_(Ty::func(yt, out), Rhs::Closure(Box::new(c)), span.clone());
         let types = self.types(&mut s);
         let result = self.subst(&sig.result, &mut s);
@@ -1185,15 +1207,21 @@ impl<'a, 'c> Fb<'a, 'c> {
         let each = sig.each();
         let mut s = vec![None; sig.vars() as usize];
         let mut vals: Vec<Option<Atom>> = Vec::new();
+        let keeps = crate::eval::may_keep(b, args, b.values_end(n));
         for i in 0..n {
             let a = &args[i];
             let p = sig.param(i).ok_or_else(|| format!("{} takes no argument {i}", b.name))?;
             let v = if b.is_value(i) {
+                let start = self.blocks.last().map_or(0, Vec::len);
                 let v = self.arg(a, &p.ty, read.clone())?;
-                match args.cell.wrap(i) {
-                    Some(w) => Some(self.convert(w, v)?),
-                    None => Some(v),
+                let v = match args.cell.wrap(i) {
+                    Some(w) => self.convert(w, v)?,
+                    None => v,
+                };
+                if keeps && i < 32 && crate::check::reusable(a, &self.lw.c.defs) {
+                    self.keep_from(start, &v);
                 }
+                Some(v)
             } else if p.ty.is_step() {
                 None
             } else if ast::gives_tuple(a) {
@@ -1305,7 +1333,8 @@ impl<'a, 'c> Fb<'a, 'c> {
         self.byref_depth -= 1;
         let body = body?;
         let (out, ty) = self.closure_out(out, &body.ret)?;
-        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name: self.text(text::Src::Step(q.clone())), value_name: self.text(text::Src::Value(q.clone())), body, out };
+        let native = self.native(q);
+        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name: self.text(text::Src::Step(q.clone())), value_name: self.text(text::Src::Value(q.clone())), body, out, native };
         let fty = Ty::function(&ins, ty);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), self.span(q)))
     }
@@ -1351,6 +1380,24 @@ impl<'a, 'c> Fb<'a, 'c> {
             }
             _ => self.node_rule(q, serial, i),
         }
+    }
+
+    /// The call of a built-in the function of the step `q` is, where a host may make it itself
+    /// (`fun::Fun::native`): `q` such a call, or a call of a late bound function without
+    /// parameters whose body after its last parameter is.
+    fn native(&mut self, q: &Pipe) -> Option<Native> {
+        let def = match q {
+            Pipe::App(Fun::Def(c), _) if c.def.late() => Some(self.lw.target(&c.def)),
+            _ => None,
+        };
+        let p = match &def {
+            Some(d) if !d.bare() => return None,
+            Some(d) => &*d.pipeline,
+            None => q,
+        };
+        let Pipe::App(Fun::Builtin(b), args) = p else { return None };
+        let fits = crate::flow::written_last_at(b, args).is_none() && !crate::check::reads_beside(args, &b.sig.params) && b.as_static().is_some();
+        fits.then(|| Native { callee: self.lw.callee(b), junction: args.cell.joint().and_then(|j| j.junction.as_ref()).map(|r| r.def.clone()) })
     }
 
     fn node_rule(&mut self, q: &Pipe, serial: u64, i: usize) -> IdRule {
@@ -2054,7 +2101,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let body = body?;
         let id = IdRule::None;
         let ty = Ty::function(&tys, self.ty(&body.ret));
-        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, name: self.text(text::Src::Step(Pipe::Apply(a.clone()))), value_name: self.text(text::Src::Step(Pipe::Apply(a.clone()))), body, out: None };
+        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, name: self.text(text::Src::Step(Pipe::Apply(a.clone()))), value_name: self.text(text::Src::Step(Pipe::Apply(a.clone()))), body, out: None, native: None };
         Ok(self.let_(ty, Rhs::Closure(Box::new(c)), span))
     }
 
@@ -2121,7 +2168,8 @@ impl<'a, 'c> Fb<'a, 'c> {
             Some(n) if self.lw.closed(p) => IdRule::Fixed(self.lw.key(n)),
             Some(n) => IdRule::IfBare(self.lw.key(n)),
         };
-        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: self.text(text::Src::Value(p.clone())), value_name: self.text(text::Src::Value(p.clone())), body, out };
+        let native = self.native(p);
+        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: self.text(text::Src::Value(p.clone())), value_name: self.text(text::Src::Value(p.clone())), body, out, native };
         let fty = Ty::function(&ins, rt);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), span))
     }

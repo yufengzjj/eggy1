@@ -8,6 +8,7 @@ use super::compile::{Lambda, Site};
 use super::defs::Def;
 use super::error::Error;
 use super::eval::{Closure, FnBody, Held, Kept, Last, Lex, Run, Shared, StepLink, Value, scoped};
+use super::exec::{FnRef, IrFun};
 use super::program::Compiled;
 use std::any::Any;
 use std::cell::OnceCell;
@@ -52,6 +53,8 @@ enum Body<'a> {
     Partial(Closure),
     /// The step a junction's call is given.
     Step(super::call::Step<'a>),
+    /// A function the code of the IR runs (`exec`).
+    Ir(IrFun<'a>),
 }
 
 impl Body<'_> {
@@ -62,7 +65,7 @@ impl Body<'_> {
             Body::Lambda(l) => l.inner(),
             Body::Arg(site, i) => site.inner(*i),
             Body::Partial(Closure { body: FnBody::Term(l), .. }) => l.inner(),
-            Body::Partial(_) | Body::Step(_) => None,
+            Body::Partial(_) | Body::Step(_) | Body::Ir(..) => None,
         }
     }
 
@@ -72,7 +75,7 @@ impl Body<'_> {
             Body::Lambda(l) => &l.pipe,
             Body::Arg(args, i) => &args[*i],
             Body::Partial(c) => return c.pipe(),
-            Body::Step(_) => return None,
+            Body::Step(_) | Body::Ir(..) => return None,
         })
     }
 }
@@ -188,8 +191,18 @@ impl<'a> Fun<'a> {
         Fun::of_body(id.map(|n| passes.ids.of(n)), passes, body, lex, None, steps, shared)
     }
 
+    /// The function `f` the code of the IR runs, in the run `env`.
+    pub(crate) fn ir(f: FnRef<'a>, env: &'a Run<'a>) -> Fun<'a> {
+        let (funs, run, kept) = Default::default();
+        let shared = env.cx.shared.lend();
+        Fun { id: f.id(), passes: env.passes, body: Body::Ir(IrFun::new(f)), lex: None, cell: None, steps: None, shared, native: None, funs, run, kept }
+    }
+
     /// The function argument `i` of the call `call`.
     pub(crate) fn of(call: &Call<'a>, i: usize) -> Fun<'a> {
+        if let Some(f) = call.ir_fun(i) {
+            return f;
+        }
         let env = call.env();
         if let Some(s) = call.step(i) {
             return Fun::of_body(None, env.passes, Body::Step(s), None, None, env.steps, &env.cx.shared.lend());
@@ -214,6 +227,7 @@ impl<'a> Fun<'a> {
             Body::Arg(args, i) => ast::show(&args[*i]),
             Body::Partial(c) => c.name(),
             Body::Step(_) => "step".into(),
+            Body::Ir(f) => f.name(),
         }
     }
 
@@ -244,6 +258,7 @@ impl<'a> Fun<'a> {
         let code = match &self.body {
             Body::Partial(c) => return super::compile::run_closure(env, c, Last::Own(x)),
             Body::Step(s) => return s(Last::Own(x)),
+            Body::Ir(f) => return f.call(env, x),
             Body::Def(d, _) => d.pipeline_code(),
             Body::Lambda(l) => l.step(),
             Body::Arg(args, i) => args.code(*i),
@@ -264,7 +279,10 @@ impl<'a> Fun<'a> {
     /// output and whose value arguments do not read that output.
     #[inline]
     pub fn native(&self) -> Option<NativeCall<'_>> {
-        self.native.as_ref().map(|(builtin, site)| NativeCall { builtin, site, fun: self })
+        if let Body::Ir(f) = &self.body {
+            return f.native(self.passes).map(|(builtin, junction)| NativeCall { builtin, junction, fun: self });
+        }
+        self.native.as_ref().map(|(builtin, site)| NativeCall { builtin, junction: site.cell.junction(), fun: self })
     }
 
     /// The error a nested run of the run under way recorded and could not return.
@@ -346,7 +364,7 @@ pub(crate) struct Ids {
 
 impl Ids {
     /// The number of the function numbered `n` as a node of `serial` and its low bits.
-    fn of(&self, n: u64) -> u64 {
+    pub(crate) fn of(&self, n: u64) -> u64 {
         let (node, low) = (n & !(STEP - 1), n & (STEP - 1));
         if !self.redefines || node >= self.born {
             return n;
@@ -378,7 +396,7 @@ pub(crate) fn closed(p: &Pipe) -> bool {
 /// The body of a `Fun` that is a call of a built-in (`Fun::native`).
 pub struct NativeCall<'f> {
     builtin: &'static Builtin,
-    site: &'f Arc<Site>,
+    junction: Option<&'f Def>,
     fun: &'f (dyn Values + 'f),
 }
 
@@ -396,7 +414,7 @@ impl<'f> NativeCall<'f> {
 
     /// The `@junction` definition the check chose for the call, where it chose one.
     pub fn junction(&self) -> Option<&Def> {
-        self.site.cell.junction()
+        self.junction
     }
 
     /// `f` on the values of the call's value arguments and its function arguments, one call
@@ -412,6 +430,15 @@ impl<'f> NativeCall<'f> {
 impl<'a> Values for Fun<'a> {
     fn values(&self, f: &mut dyn FnMut(&[Value], &[Fun<'_>])) -> Result<(), Error> {
         let fun = self;
+        if let Body::Ir(i) = &fun.body {
+            return fun.shared.deeper(
+                || fun.name(),
+                || {
+                    let run = fun.run.get_or_init(|| Run::nested(fun.passes, None, fun.shared.clone()));
+                    i.with_native(run, f)
+                },
+            );
+        }
         let Some((b, args)) = fun.native.as_ref() else { unreachable!("a call of a built-in") };
         fun.shared.deeper(
             || fun.name(),

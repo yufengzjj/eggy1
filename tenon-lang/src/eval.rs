@@ -42,7 +42,7 @@ pub struct Cx<'a> {
 impl Cx<'static> {
     /// The context of a run of code compiled to Rust, no deeper than `max_depth` calls.
     pub fn new(max_depth: u32) -> Cx<'static> {
-        let shared = Shared { depth: Cell::new(0), max_depth, kept: Default::default(), next: RefCell::new(None), compiled: true };
+        let shared = Shared { depth: Cell::new(0), max_depth, kept: Default::default(), values: Default::default(), next: RefCell::new(None), compiled: true };
         Cx::of(Held::Own(Rc::new(shared)))
     }
 }
@@ -162,6 +162,10 @@ pub(crate) struct Shared {
     max_depth: u32,
     /// By the number of the call (`compile::Built`); past `KEPT_CALLS` it starts again.
     kept: RefCell<super::hash::FastMap<u64, Rc<Kept>>>,
+    /// The values of the pure arguments the code of the IR keeps (`ir::Stmt::keep`), by the
+    /// number of the group of statements (`kept_key`), with the `vars::version` they were
+    /// evaluated at; past `KEPT_CALLS` it starts again.
+    values: RefCell<super::hash::FastMap<u64, (u64, Value)>>,
     /// The call a `def` makes of itself in tail position, its variables and frame bound, and the
     /// value it is fed, which the code of its body runs next (`Run::next_round`).
     next: RefCell<Option<(Own, Value)>>,
@@ -171,7 +175,26 @@ pub(crate) struct Shared {
 
 impl Shared {
     pub(crate) fn new(max_depth: u32) -> Rc<Shared> {
-        Rc::new(Shared { depth: Cell::new(0), max_depth, kept: Default::default(), next: RefCell::new(None), compiled: false })
+        Rc::new(Shared { depth: Cell::new(0), max_depth, kept: Default::default(), values: Default::default(), next: RefCell::new(None), compiled: false })
+    }
+
+    /// The value kept for the group of statements numbered `key`, if evaluated at the values the
+    /// global variables have now.
+    #[inline]
+    pub(crate) fn kept_value(&self, key: u64) -> Option<Value> {
+        match self.values.borrow().get(&key) {
+            Some((at, v)) if *at == super::vars::version() => Some(v.clone()),
+            _ => None,
+        }
+    }
+
+    /// Keeps `v` for the group numbered `key`, evaluated at the version `at`.
+    pub(crate) fn keep_value(&self, key: u64, at: u64, v: &Value) {
+        let mut values = self.values.borrow_mut();
+        if values.len() >= KEPT_CALLS && !values.contains_key(&key) {
+            values.clear();
+        }
+        values.insert(key, (at, v.clone()));
     }
 
     /// `f` one call deeper, the call one of `name`; past `max_depth` the error that ends the run.
@@ -396,6 +419,14 @@ impl Closure {
             FnBody::Term(l) => super::ast::show(&l.pipe),
             FnBody::Step(_) => "step".into(),
             FnBody::Ir(f) => f.name(),
+        }
+    }
+
+    /// The number `Fun::id` gives a function value the code of the IR made (`exec`).
+    pub(crate) fn id(&self) -> Option<u64> {
+        match &self.body {
+            FnBody::Ir(f) => f.id(),
+            FnBody::Term(_) | FnBody::Step(_) => None,
         }
     }
 
@@ -1393,6 +1424,13 @@ pub(crate) struct Kept {
 
 /// The calls whose values a run keeps at most (`Shared::kept`).
 const KEPT_CALLS: usize = 4096;
+
+static KEPT_KEYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A number for a group of statements whose value a run may keep, no other in the process.
+pub(crate) fn kept_key() -> u64 {
+    KEPT_KEYS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 
 impl Kept {
     /// The values kept for the call `args` of `b` whose first `m` arguments it evaluates.

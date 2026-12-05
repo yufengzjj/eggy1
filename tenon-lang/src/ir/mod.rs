@@ -188,6 +188,10 @@ pub struct Stmt {
     pub span: Option<Span>,
     /// After `ownership`, the locals read here for the last time, which this statement may move.
     pub moves: Vec<LocalId>,
+    /// The number of statements, this one first, that evaluate a pure argument of a call of a
+    /// built-in, the last binding its value: a run may keep that value and take it again while no
+    /// global variable changed (`eval::Kept`). The Rust backend does not keep them.
+    pub keep: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -344,6 +348,18 @@ pub struct Closure {
     pub body: Block,
     /// The conversion its result takes after the call.
     pub out: Option<Conv>,
+    /// Its body as one call of a built-in, where a host may call that built-in itself
+    /// (`Fun::native`); the Rust backend gives none.
+    pub native: Option<Native>,
+}
+
+/// A closure whose body is one call of the built-in `callee` fed the value the closure is given,
+/// directly or through a function without parameters, its value arguments not reading that
+/// value; `junction` the `@junction` definition that feeds the call.
+#[derive(Clone, Debug)]
+pub struct Native {
+    pub callee: Callee,
+    pub junction: Option<Arc<crate::defs::Def>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

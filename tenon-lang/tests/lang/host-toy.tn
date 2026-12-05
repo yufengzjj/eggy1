@@ -30,3 +30,23 @@ s = (sym "abc")
 (sym "abc") | pipeline
 
 # expect value: [bc]
+
+# ---
+# A function argument passed on by a parameter is the call written where it comes from: memo
+# calls caps itself through it and remembers it by that call's number.
+(import "toy")
+(def (via p:[sym]->[sym] g:[sym]) g | (memo "v" budget p))
+(def (go g) g | (via (caps 2)))
+s = (sym "hello")
+(print (s | go) (s | go) fast_calls memo_hits)
+
+# expect stderr: [HEllo] [HEllo] 1 1
+
+# ---
+# So is a function without parameters whose body after its last parameter is such a call.
+(import "toy")
+(def (cap2 g:[sym]) g | (caps 2))
+s = (sym "hello")
+(print (s | (memo "c" budget cap2)) fast_calls)
+
+# expect stderr: [HEllo] 1

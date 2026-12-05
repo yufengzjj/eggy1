@@ -55,19 +55,14 @@ impl<A: Data, B: Data> Step<A, B> for ArgStep<'_> {
     }
 
     fn id(&self) -> Option<u64> {
-        self.call.site()?;
         self.fun().id()
     }
 
     fn name(&self) -> String {
-        match self.call.ir_name(self.i) {
-            Some(n) => n,
-            None => self.fun().name(),
-        }
+        self.fun().name()
     }
 
     fn native(&self) -> Option<NativeCall<'_>> {
-        self.call.site()?;
         self.fun().native()
     }
 }
@@ -92,15 +87,11 @@ impl<A: Data> Cond<A> for ArgCond<'_> {
     }
 
     fn id(&self) -> Option<u64> {
-        self.call.site()?;
         Fun::of(self.call, self.i).id()
     }
 
     fn name(&self) -> String {
-        match self.call.ir_name(self.i) {
-            Some(n) => n,
-            None => Fun::of(self.call, self.i).name(),
-        }
+        Fun::of(self.call, self.i).name()
     }
 }
 
