@@ -4,7 +4,7 @@
 
 ## 1. 公开的名字
 
-`tenon-lang` 的子模块除了 `shell`、`rt`（std 的源声明的 Rust 函数，《[语言的模块](std.md#rt)》 第 1.2 节）、`ir`（feature `ir`）和 `testing`（feature `testing`）都是 `pub(crate)`；宿主只用 `tenon-lang/src/lib.rs` 用 `pub use` 公开的名字，写成 `tenon_lang::NAME`（`tenon_lang::Library`、`tenon_lang::Value`），crate 的边界由编译器保证。要用内部的测试放在 `tenon-lang/src/tests/`。std 的 Rust 代码（`tenon-lang/src/std/`）还用核心的一些不公开的接口：扫描测试 `tenon-lang/src/tests/std_surface.rs`（`std_uses_only_the_listed_internals`）列出它们（`INTERNAL`：经路径读的 `MODULE::NAME`，类型的项 `TYPE::NAME`；方法按名字找，接收者的类型写在 std 里时只算那个类型的），std 用到单子以外的、或单子上的不再用时失败；公开的模块（`rt`）里的名字不算。这张单子就是 std 拆成单独的 crate 时要公开的东西。
+`tenon-lang` 的子模块除了 `shell`、`rt`（std 的源声明的 Rust 函数，《[语言的模块](std.md#rt)》 第 1.2 节）、`ir`（检查后的程序的中间形式）和 `testing`（feature `testing`）都是 `pub(crate)`；宿主只用 `tenon-lang/src/lib.rs` 用 `pub use` 公开的名字，写成 `tenon_lang::NAME`（`tenon_lang::Library`、`tenon_lang::Value`），crate 的边界由编译器保证。要用内部的测试放在 `tenon-lang/src/tests/`。std 的 Rust 代码（`tenon-lang/src/std/`）还用核心的一些不公开的接口：扫描测试 `tenon-lang/src/tests/std_surface.rs`（`std_uses_only_the_listed_internals`）列出它们（`INTERNAL`：经路径读的 `MODULE::NAME`，类型的项 `TYPE::NAME`；方法按名字找，接收者的类型写在 std 里时只算那个类型的），std 用到单子以外的、或单子上的不再用时失败；公开的模块（`rt`）里的名字不算。这张单子就是 std 拆成单独的 crate 时要公开的东西。
 
 公开的名字按用途分：
 
@@ -63,7 +63,7 @@ pub fn library() -> Library {
 
 ### 2.3 只有声明的库
 
-`Library::declared(name)` 是一个只登记源和 `opens` 的库，没有代码、没有外部类型的 Rust 类型：装了它的进程能读入、检查、降低（feature `ir`，`tenon_lang::ir`）程序，不能运行。用处是构建时的工具（`build.rs`）在没有宿主代码的进程里读宿主的源。它的每个 `extern`（`impl` 的方法也是）的代码是"只有声明"（运行到时报 `NAME is declared without code, which a program read to be lowered does not run`）；给它登记代码或 Rust 类型是错误（`library mba is declared without code, and the code of mba.f is registered`、`... and a Rust type is registered for term`）。下一节表里依赖代码的检查对它不做：每个 `extern` 都有代码、每个 `foreign` 项都有 Rust 类型、代码合声明（运算符的代码、`@tail` 和给出 `Tail` 的代码、`Typed` 的参数和结果的形状、Rust 路径）。读入时依赖代码的还有一处：`@pure`、没有参数、给出字面量类型的 `extern` 的值在运行前算好（`inf`），只有声明的库的这种调用留在程序里。IR 的内置函数调用（`ir::Callee::host`，`ir::callee(builtin)` 给出一个内置函数的）在这里也有 Rust 路径，取自它的项声明的（`@rust PATH` 或 `(rust MODULE)` 的 `MODULE::NAME`），`build.rs` 不用宿主的代码就知道每个 `extern` 调用哪个函数；参数的形状、借用还是拿走、要不要 `cx` 只有代码才知道，这时 `HostFn::sig` 是 `None`。
+`Library::declared(name)` 是一个只登记源和 `opens` 的库，没有代码、没有外部类型的 Rust 类型：装了它的进程能读入、检查、降低（`tenon_lang::ir`）程序，不能运行。用处是构建时的工具（`build.rs`）在没有宿主代码的进程里读宿主的源。它的每个 `extern`（`impl` 的方法也是）的代码是"只有声明"（运行到时报 `NAME is declared without code, which a program read to be lowered does not run`）；给它登记代码或 Rust 类型是错误（`library mba is declared without code, and the code of mba.f is registered`、`... and a Rust type is registered for term`）。下一节表里依赖代码的检查对它不做：每个 `extern` 都有代码、每个 `foreign` 项都有 Rust 类型、代码合声明（运算符的代码、`@tail` 和给出 `Tail` 的代码、`Typed` 的参数和结果的形状、Rust 路径）。读入时依赖代码的还有一处：`@pure`、没有参数、给出字面量类型的 `extern` 的值在运行前算好（`inf`），只有声明的库的这种调用留在程序里。IR 的内置函数调用（`ir::Callee::host`，`ir::callee(builtin)` 给出一个内置函数的）在这里也有 Rust 路径，取自它的项声明的（`@rust PATH` 或 `(rust MODULE)` 的 `MODULE::NAME`），`build.rs` 不用宿主的代码就知道每个 `extern` 调用哪个函数；参数的形状、借用还是拿走、要不要 `cx` 只有代码才知道，这时 `HostFn::sig` 是 `None`。
 
 宏：
 
