@@ -78,8 +78,12 @@ fn f2 program.next(p%0: (num, num)) -> (num, num)
   ret %10
 
 fn main main() -> num [scope]
-  set g0 program.scale = 100  # scale = 100
-  set g1 program.bump = 3  # bump = 3
+  do define g0 program.scale
+    ret 100
+  end  # scale = 100
+  do define g1 program.bump
+    ret 3
+  end  # bump = 3
   let %0: num = global g0 program.scale
   let %1: num = call f0 program.sum(0, %0) on nothing depth 1  # (sum 0 scale)
   ret %1
@@ -165,8 +169,12 @@ fn f2 program.next(p%0: (num, num) take) -> (num, num)
   ret %10
 
 fn main main() -> num [scope]
-  set g0 program.scale = 100  # scale = 100
-  set g1 program.bump = 3  # bump = 3
+  do define g0 program.scale
+    ret 100
+  end  # scale = 100
+  do define g1 program.bump
+    ret 3
+  end  # bump = 3
   let %0: num = global g0 program.scale
   let %1: num = call f0 program.sum(0, %0) on nothing depth 1  # (sum 0 scale)
   ret %1

@@ -118,9 +118,13 @@ fn f4 program.dbl(x%0: num) -> num
   ret %2
 
 fn main main() -> num [scope]
-  set g0 program.scale = 3  # scale = 3
-  let %0: [num] = call f0 program.range(0, 4000) on nothing depth 1  # (range 0 4000)
-  set g1 program.xs = %0  # xs = (range 0 4000)
+  do define g0 program.scale
+    ret 3
+  end  # scale = 3
+  do define g1 program.xs
+    let %0: [num] = call f0 program.range(0, 4000) on nothing depth 1  # (range 0 4000)
+    ret %0
+  end  # xs = (range 0 4000)
   let %1: num = global g0 program.scale
   let %2: num = call f1 program.rounds(%1) on nothing depth 1  # (rounds scale)
   ret %2
@@ -246,9 +250,13 @@ fn f4 program.dbl(x%0: num borrow) -> num
   ret %2
 
 fn main main() -> num [scope]
-  set g0 program.scale = 3  # scale = 3
-  let %0: [num] = call f0 program.range(0, 4000) on nothing depth 1  # (range 0 4000)
-  set g1 program.xs = %0  ; moves %0  # xs = (range 0 4000)
+  do define g0 program.scale
+    ret 3
+  end  # scale = 3
+  do define g1 program.xs
+    let %0: [num] = call f0 program.range(0, 4000) on nothing depth 1  # (range 0 4000)
+    ret %0
+  end  # xs = (range 0 4000)
   let %1: num = global g0 program.scale
   let %2: num = call f1 program.rounds(%1) on nothing depth 1  # (rounds scale)
   ret %2

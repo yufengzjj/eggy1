@@ -235,6 +235,9 @@ pub enum Rhs {
     Convert(Conv, Atom),
     /// A sequence that may bind global variables, in a scope of its own.
     Scope(Block),
+    /// A top-level definition of a global variable: the value of the block (its right side),
+    /// bound in the program's outermost scope. Only a statement of `Program::main`'s body.
+    Define(GlobalId, Block),
 }
 
 /// A call of a function of `Program::fns`.

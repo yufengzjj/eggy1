@@ -82,14 +82,6 @@ struct Outcome {
 
 fn main() {
     let args = Args::parse();
-    match eggy1::passes::Passes::parse_noting(&args.passes) {
-        Err(e) => {
-            eprintln!("--passes: {e}");
-            std::process::exit(2);
-        }
-        Ok((_, warnings)) if !args.one => warnings.iter().for_each(|w| eprintln!("--passes: warning: {w}")),
-        Ok(_) => {}
-    }
     if args.one {
         run_one(&args);
     } else {
@@ -145,6 +137,13 @@ fn load(args: &Args) -> Vec<Case> {
 }
 
 fn run_all(args: &Args) {
+    match eggy1::passes::Passes::parse_noting(&args.passes) {
+        Err(e) => {
+            eprintln!("--passes: {e}");
+            std::process::exit(2);
+        }
+        Ok((_, warnings)) => warnings.iter().for_each(|w| eprintln!("--passes: warning: {w}")),
+    }
     let cases = Arc::new(load(args));
     let jobs = args.jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
     let next = Arc::new(AtomicUsize::new(0));

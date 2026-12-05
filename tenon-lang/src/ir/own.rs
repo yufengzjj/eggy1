@@ -92,7 +92,7 @@ fn taken_in(b: &Block, takes: &[Vec<bool>], out: &mut BTreeSet<LocalId>, top: bo
                 }
                 Rhs::Logic(_, bs) => bs.iter().for_each(|b| taken_in(b, takes, out, false)),
                 Rhs::Case(c) => c.arms.iter().for_each(|a| taken_in(&a.body, takes, out, false)),
-                Rhs::Scope(b) => taken_in(b, takes, out, top),
+                Rhs::Scope(b) | Rhs::Define(_, b) => taken_in(b, takes, out, top),
                 r => consumed(r, takes, &mut |a| take(a, out)),
             },
         }
@@ -125,7 +125,7 @@ fn consumed(r: &Rhs, takes: &[Vec<bool>], f: &mut dyn FnMut(&Atom)) {
         Rhs::Tuple(xs) => xs.iter().for_each(f),
         Rhs::Tag(t) => t.value.iter().for_each(f),
         Rhs::Apply(a) => a.args.iter().chain(&a.last).chain(&a.handed).for_each(f),
-        Rhs::Global(_) | Rhs::Op(..) | Rhs::Same(..) | Rhs::Case(_) | Rhs::Logic(..) | Rhs::Closure(_) | Rhs::Scope(_) => {}
+        Rhs::Global(_) | Rhs::Op(..) | Rhs::Same(..) | Rhs::Case(_) | Rhs::Logic(..) | Rhs::Closure(_) | Rhs::Scope(_) | Rhs::Define(..) => {}
     }
 }
 
@@ -206,7 +206,7 @@ fn inner_blocks(r: &Rhs) -> Vec<&Block> {
         Rhs::Logic(_, bs) => bs.iter().collect(),
         Rhs::Case(c) => c.arms.iter().map(|a| &a.body).collect(),
         Rhs::Closure(c) => vec![&c.body],
-        Rhs::Scope(b) => vec![b],
+        Rhs::Scope(b) | Rhs::Define(_, b) => vec![b],
         _ => Vec::new(),
     }
 }
@@ -258,7 +258,7 @@ pub(super) fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
         Rhs::Case(c) => f(&c.on),
         Rhs::Tag(t) => t.value.iter().for_each(f),
         Rhs::Apply(a) => std::iter::once(&a.f).chain(&a.args).chain(&a.last).chain(&a.handed).for_each(f),
-        Rhs::Global(_) | Rhs::Logic(..) | Rhs::Closure(_) | Rhs::Scope(_) => {}
+        Rhs::Global(_) | Rhs::Logic(..) | Rhs::Closure(_) | Rhs::Scope(_) | Rhs::Define(..) => {}
     }
 }
 
@@ -302,7 +302,7 @@ fn block_moves(b: &mut Block, after: &BTreeSet<LocalId>, movable: &[bool], refs:
                         inner.extend(block_moves(&mut a.body, &live, movable, refs, takes));
                     }
                 }
-                Rhs::Scope(b) => inner.extend(block_moves(b, &live, movable, refs, takes)),
+                Rhs::Scope(b) | Rhs::Define(_, b) => inner.extend(block_moves(b, &live, movable, refs, takes)),
                 Rhs::Closure(c) => {
                     let mut outer = BTreeSet::new();
                     block_uses(&c.body, &mut outer);

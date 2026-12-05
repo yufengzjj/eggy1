@@ -242,6 +242,11 @@ fn rhs_text(out: &mut String, r: &Rhs, f: &FnDef, p: &Program, depth: usize) {
             block(out, b, f, p, depth + 1);
             let _ = write!(out, "{}end", pad(depth));
         }
+        Rhs::Define(g, b) => {
+            let _ = writeln!(out, "define g{g} {}", p.globals[*g as usize].name);
+            block(out, b, f, p, depth + 1);
+            let _ = write!(out, "{}end", pad(depth));
+        }
     }
 }
 

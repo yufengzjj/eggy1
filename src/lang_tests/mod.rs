@@ -2,6 +2,7 @@
 //! variables, the command line's program and the passes' behaviour in programs.
 
 mod builtins;
+mod compiled;
 mod elab;
 mod eval;
 mod passes;

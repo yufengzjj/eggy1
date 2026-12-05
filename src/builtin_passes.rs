@@ -193,11 +193,17 @@ thread_local! {
 /// The full name of the variable that holds the time limit, in ms of `clock`.
 pub const TIME_LIMIT: &str = "mba.time_limit";
 
-/// Starts a program on this thread: no egglog round timed yet, no step skipped.
+/// Starts a program on this thread (`on_start`).
 fn start(s: &Start) {
+    begin(s.global(TIME_LIMIT));
+}
+
+/// Starts a program on this thread whose time limit `time_limit` holds: no egglog round timed
+/// yet, no step skipped.
+pub(crate) fn begin(time_limit: Option<Global>) {
     LAST_ROUND.with(|r| r.set(0.0));
     SKIPS.with(|s| s.set(0));
-    TIME_LIMIT_AT.with(|t| t.set(s.global(TIME_LIMIT)));
+    TIME_LIMIT_AT.with(|t| t.set(time_limit));
 }
 
 /// Whether work taking `secs` more would end past the `time_limit` in force.
@@ -471,7 +477,7 @@ impl<'f, 'a> Sub<'f, 'a> {
     }
 
     /// Its main result on the term `t` of the run `w`: a pass over one term runs at once,
-    /// without the counts of a step; anything else on a context narrowed to `w`'s width.
+    /// counted as the pass it is; anything else on a context narrowed to `w`'s width.
     fn on(&self, t: &Term, w: &Ctx) -> Option<Term> {
         let fast = *self.fast.get_or_init(|| fast_of(self.native()));
         let out = match (fast, self.native()) {
@@ -783,14 +789,14 @@ macro_rules! passes {
                 let (mut vs, mut fs) = (vals.iter(), funs.iter());
                 $(let $ev = <$et as Arg>::arg(vs.next().expect("a value argument"));)*
                 $(let $es = &Sub::of_fun(fs.next().expect("a function argument"));)*
-                $body
+                stats::pass(passes!(@label $e $($label)?), $t, $w.mask, || $body)
             }),)*
             $((stringify!($p), |$pt_: &Term, $pw: &Ctx, vals: &[Value], funs: &[Fun<'_>]| {
                 #[allow(unused_mut, unused_variables)]
                 let (mut vs, mut fs) = (vals.iter(), funs.iter());
                 $(let $pv = <$pt as Arg>::arg(vs.next().expect("a value argument"));)*
                 $(let $ps = &Sub::of_fun(fs.next().expect("a function argument"));)*
-                $pbody
+                stats::pass(stringify!($p), $pt_, $pw.mask, || $pbody)
             }),)*
         ];
 

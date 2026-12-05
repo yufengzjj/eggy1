@@ -47,6 +47,8 @@ pass:
   pass/recombine/self                                     2     <t>s
   pass/relate                                             1     <t>s
   pass/relate/self                                        1     <t>s
+  pass/rewrite                                            1     <t>s
+  pass/rewrite/self                                       1     <t>s
   pass/rewrite_top                                        1     <t>s
   pass/rewrite_top/self                                   1     <t>s
   pass/shifted_xor                                        2     <t>s

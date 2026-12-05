@@ -1,6 +1,7 @@
 pub mod builtin_passes;
 pub mod cand;
 pub mod cli;
+pub mod compiled;
 pub mod counter;
 pub mod dag;
 pub mod eval;
@@ -18,6 +19,8 @@ mod minimal;
 mod tfunc;
 #[cfg(test)]
 mod lang_tests;
+
+extern crate self as eggy1;
 
 pub use crate::known_bits::{kz_add, kz_low, kz_mul, kz_shl, kz_shr};
 use crate::expr_convert::{egglog_to_infix, infix_to_egglog};
@@ -1035,6 +1038,9 @@ pub fn simplify(expr: &str, cli: &Cli) -> Result<String, String> {
 /// `simplify`, and whether the run was cut short: a step skipped past the `time_limit`
 /// (`--passes time_limit=MS`).
 pub fn simplify_cut(expr: &str, cli: &Cli) -> Result<(String, bool), String> {
+    if let Some(s) = compiled::settings(cli, expr) {
+        return compiled::run(&s);
+    }
     let (passes, _, _) = cli::parse(cli, Some(&cli::statement(expr)))?;
     match passes.execute(&tenon_lang::Options::default()).map_err(|e| e.to_string())? {
         tenon_lang::Ran { value: Some(tenon_lang::Value::Str(t)), .. } => Ok((t.to_string(), builtin_passes::skips() > 0)),

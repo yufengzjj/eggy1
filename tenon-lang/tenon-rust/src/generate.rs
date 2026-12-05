@@ -159,7 +159,9 @@ impl<'p> Gen<'p> {
             writeln!(globals, "fn bind_g{i}(v: tenon_lang::Value) {{ set_g{i}(<{t} as rt::Conv>::of(&v)) }}").unwrap();
             read.push(format!("({:?}, rt::global_value({i}, value_g{i}, bind_g{i}))", g.name));
         }
-        writeln!(globals, "static GLOBALS: [(&str, tenon_lang::Global); {}] = [{}];", read.len(), read.join(", ")).unwrap();
+        writeln!(globals, "/// The global variables hosts read, by full name.\npub static GLOBALS: [(&str, tenon_lang::Global); {}] = [{}];", read.len(), read.join(", ")).unwrap();
+        writeln!(globals, "/// The global variable of full name `name` that hosts read, as `Start::global` gives it.\npub fn global(name: &str) -> Option<tenon_lang::Global> {{\n    GLOBALS.iter().find(|(n, _)| *n == name).map(|(_, g)| *g)\n}}\n").unwrap();
+        globals.push_str(&self.settings());
         let mut out = String::new();
         out.push_str("use tenon_lang::rt::{self, Func, Plain};\nuse tenon_lang::{Cx, Error};\nuse std::cell::{Cell, RefCell};\nuse std::rc::Rc;\nuse std::sync::Arc;\n\n");
         for e in &self.enums {
@@ -171,9 +173,33 @@ impl<'p> Gen<'p> {
             out.push_str(&b);
         }
         out.push_str(&main);
-        let main_arg = if main_cx { "cx" } else { "" };
-        writeln!(out, "pub fn run(cx: &Cx) -> Result<Option<String>, Error> {{\n{reset}    let _scope = rt::scope::Scope::open();\n    rt::start(&GLOBALS);\n    let v = top({main_arg})?;\n    {value}\n}}").unwrap();
+        let main_arg = if main_cx { "cx, " } else { "" };
+        writeln!(out, "pub fn run(cx: &Cx) -> Result<Option<String>, Error> {{\n    run_with(cx, &Settings::default())\n}}\n").unwrap();
+        writeln!(out, "/// `run` with the values of `settings` in place of the right sides of their variables' definitions.\npub fn run_with(cx: &Cx, settings: &Settings) -> Result<Option<String>, Error> {{\n{reset}    let _scope = rt::scope::Scope::open();\n    rt::start(&GLOBALS);\n    let v = top({main_arg}settings)?;\n    {value}\n}}").unwrap();
         Ok(self.settle(out))
+    }
+
+    /// `Settings`: a value of its own for each global variable of type `num` or `text`, which
+    /// its definition binds in place of its right side's.
+    fn settings(&self) -> String {
+        let (mut fields, mut nums, mut texts) = (String::new(), String::new(), String::new());
+        for (i, g) in self.p.globals.iter().enumerate() {
+            let (t, arms) = match (g.ty.is_num(), g.ty.is_text()) {
+                (true, _) => ("u64", &mut nums),
+                (_, true) => ("Arc<str>", &mut texts),
+                _ => continue,
+            };
+            writeln!(fields, "    g{i}: Option<{t}>,").unwrap();
+            writeln!(arms, "            {:?} => self.g{i} = Some(v.into()),", g.name).unwrap();
+        }
+        let set = |kind: &str, t: &str, arms: &str| {
+            format!("    /// Gives the variable of full name `name` and type {kind} the value `v`; false where the program has none.\n    pub fn set_{kind}(&mut self, name: &str, v: {t}) -> bool {{\n        match name {{\n{arms}            _ => return false,\n        }}\n        true\n    }}\n")
+        };
+        format!(
+            "/// Values that the definitions of global variables bind in place of their right sides.\n#[derive(Clone, Default)]\npub struct Settings {{\n{fields}}}\n\nimpl Settings {{\n{}{}}}\n\n",
+            set("num", "u64", &nums),
+            set("text", "&str", &texts)
+        )
     }
 
     /// `text` with the context parameters and arguments put where the functions read it.
@@ -559,8 +585,8 @@ impl<'p> Gen<'p> {
         };
         let cx_param = match me {
             Some(i) => format!("{CX_PARAM}{i}{CX_PARAM}"),
-            None if fc.used_cx => "cx: &Cx, ".into(),
-            None => String::new(),
+            None if fc.used_cx => "cx: &Cx, settings: &Settings, ".into(),
+            None => "settings: &Settings, ".into(),
         };
         let text = format!("fn {name}({cx_param}{sig}) -> Result<{result}, Error> {{\n{body}}}\n\n");
         Ok((text, fc.used_cx))
@@ -891,6 +917,15 @@ impl<'f> Fc<'f> {
                 let e = self.rhs(g, r, &ty)?;
                 self.bind(g, *l, &e, out)
             }
+            StmtKind::Do(Rhs::Define(gl, b)) => {
+                let v = self.block_expr(g, b)?;
+                let t = &g.p.globals[*gl as usize].ty;
+                match t.is_num() || t.is_text() {
+                    true => writeln!(out, "set_g{gl}(match &settings.g{gl} {{\nSome(v) => v.clone(),\nNone => {v}\n}});").unwrap(),
+                    false => writeln!(out, "set_g{gl}({v});").unwrap(),
+                }
+                Ok(())
+            }
             StmtKind::Do(r) => {
                 let e = self.rhs(g, r, &Ty::Nothing)?;
                 writeln!(out, "let _ = {e};").unwrap();
@@ -1030,6 +1065,7 @@ impl<'f> Fc<'f> {
                 format!("{{ let {tmp} = {v}; {e} }}")
             }
             Rhs::Scope(_) => return Err("a scope outside a binding".into()),
+            Rhs::Define(..) => return Err("a definition inside an expression".into()),
         })
     }
 
@@ -1537,7 +1573,9 @@ impl<'f> Fc<'f> {
             };
         }
         let bound = std::mem::replace(&mut self.bound_var, !free.is_empty());
+        let hidden = self.hide_own(c);
         let fbody = self.closure_body(g, c, ty, &prelude);
+        self.unhide(hidden);
         self.bound_var = bound;
         self.repr = saved;
         Ok((pre, fbody?))
@@ -1610,7 +1648,9 @@ impl<'f> Fc<'f> {
         }
         let params = self.closure_params(c);
         let bound = std::mem::replace(&mut self.bound_var, !c.captures.is_empty());
+        let hidden = self.hide_own(c);
         let body = self.closure_body(g, c, ty, &prelude);
+        self.unhide(hidden);
         self.bound_var = bound;
         let body = body?;
         Ok(format!("{{\n{pre}rt::FnVal::new({:?}, {id}, move |cx: &Cx, {params}: {pa}| -> Result<{pr}, Error> {body})\n}}", c.name))
@@ -1743,6 +1783,7 @@ impl<'f> Fc<'f> {
             };
             writeln!(pre, "let {} = {v};", self.name(h)).unwrap();
         }
+        let hidden = self.hide_own(c);
         self.declared.push(c.params.iter().copied().chain(c.handed).chain(c.captures.iter().map(|(_, i)| *i)).collect());
         let guards = std::mem::take(&mut self.guards);
         let r = self.block_parts(g, &c.body);
@@ -1752,6 +1793,7 @@ impl<'f> Fc<'f> {
         };
         self.guards = guards;
         self.declared.pop();
+        self.unhide(hidden);
         let (stmts, ret) = r?;
         let ret = match conv {
             Some(e) => e?,
@@ -1759,6 +1801,29 @@ impl<'f> Fc<'f> {
         };
         let cx = self.cx();
         Ok(format!("rt::deeper({cx}, {:?}, || {{\n{pre}{stmts}Ok({ret})\n}})", c.name))
+    }
+
+    /// Takes out of the declared locals those the body of the function value `c` binds before
+    /// reading them: each call binds its own, never a variable of the run that made it.
+    fn hide_own(&mut self, c: &Closure) -> Vec<(usize, LocalId)> {
+        let free = free_locals(&c.body, &c.params);
+        let mut own = Vec::new();
+        bound_in(&c.body, &mut own);
+        let mut hidden = Vec::new();
+        for l in own.into_iter().filter(|l| !free.contains(l)) {
+            for (k, d) in self.declared.iter_mut().enumerate() {
+                if d.remove(&l) {
+                    hidden.push((k, l));
+                }
+            }
+        }
+        hidden
+    }
+
+    fn unhide(&mut self, hidden: Vec<(usize, LocalId)>) {
+        for (k, l) in hidden {
+            self.declared[k].insert(l);
+        }
     }
 
     /// A copy of the local `o` for a function value.
@@ -1924,7 +1989,7 @@ fn walk_closures<'f>(b: &'f Block, out: &mut Vec<(LocalId, &'f Closure)>) {
 fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
     match r {
         Rhs::Atom(a) | Rhs::Freeze(a) | Rhs::Then(a, _) | Rhs::Convert(_, a) => f(a),
-        Rhs::Global(_) | Rhs::Logic(..) | Rhs::Scope(_) => {}
+        Rhs::Global(_) | Rhs::Logic(..) | Rhs::Scope(_) | Rhs::Define(..) => {}
         Rhs::Call(c) => {
             c.args.iter().for_each(&mut *f);
             f(&c.input);
@@ -1951,7 +2016,7 @@ fn rhs_blocks(r: &Rhs) -> Vec<&Block> {
         Rhs::Logic(_, bs) => bs.iter().collect(),
         Rhs::Case(c) => c.arms.iter().map(|a| &a.body).collect(),
         Rhs::Closure(c) => vec![&c.body],
-        Rhs::Scope(b) => vec![b],
+        Rhs::Scope(b) | Rhs::Define(_, b) => vec![b],
         _ => Vec::new(),
     }
 }
@@ -1994,6 +2059,30 @@ fn binds(b: &Block, l: LocalId) -> bool {
         StmtKind::Unpack(ls, _) => ls.contains(&Some(l)),
         StmtKind::SetGlobal(..) => false,
     })
+}
+
+/// The locals `b` binds, inside its blocks too.
+fn bound_in(b: &Block, out: &mut Vec<LocalId>) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let(x, r) => {
+                out.push(*x);
+                rhs_bound(r, out);
+            }
+            StmtKind::Do(r) => rhs_bound(r, out),
+            StmtKind::Unpack(ls, _) => out.extend(ls.iter().flatten().copied()),
+            StmtKind::SetGlobal(..) => {}
+        }
+    }
+}
+
+fn rhs_bound(r: &Rhs, out: &mut Vec<LocalId>) {
+    if let Rhs::Case(c) = r {
+        out.extend(c.arms.iter().filter_map(|a| a.bind));
+    }
+    for b in rhs_blocks(r) {
+        bound_in(b, out);
+    }
 }
 
 fn rhs_binds(r: &Rhs, l: LocalId) -> bool {
@@ -2044,7 +2133,7 @@ fn free_in(b: &Block, bound: &mut HashSet<LocalId>, used: &mut Vec<LocalId>) {
                             free_in(blk, &mut bound.clone(), used);
                         }
                     }
-                    Rhs::Scope(blk) => free_in(blk, bound, used),
+                    Rhs::Scope(blk) | Rhs::Define(_, blk) => free_in(blk, bound, used),
                     _ => {}
                 }
                 if let StmtKind::Let(l, _) = &s.kind {

@@ -284,6 +284,15 @@ impl Lint<'_> {
                 self.block(b, defined, loops, scope)?;
                 Some(self.atom_ty(&b.ret))
             }
+            Rhs::Define(g, b) => {
+                if !std::ptr::eq(self.f, &self.p.main) {
+                    return Err("a definition outside the top level".into());
+                }
+                self.block(b, defined, loops, scope)?;
+                let gt = &self.p.globals.get(*g as usize).ok_or("an unknown global")?.ty;
+                self.same(&self.atom_ty(&b.ret), gt).map_err(|e| format!("define {}: {e}", self.p.globals[*g as usize].name))?;
+                None
+            }
         })
     }
 

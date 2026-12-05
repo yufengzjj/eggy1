@@ -98,7 +98,16 @@ impl<'c> Lowering<'c> {
                     Some(fb.read_var(n)?)
                 }
                 _ => {
-                    let v = fb.step(&t.pipe, x, false)?;
+                    let v = match &t.pipe {
+                        Pipe::Bind(Slot::Global(i), e, cell) => {
+                            let b = fb.block(|fb| fb.global_value(e, cell, x.clone()))?;
+                            let g = fb.lw.global(*i);
+                            let span = fb.span(&t.pipe);
+                            fb.emit(StmtKind::Do(Rhs::Define(g, b)), span);
+                            x
+                        }
+                        p => fb.step(p, x, false)?,
+                    };
                     (had || crate::eval::step_kind(&t.pipe) != crate::eval::StepKind::Nothing).then_some(v)
                 }
             };
@@ -586,11 +595,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                 Ok(x)
             }
             Pipe::Bind(Slot::Global(i), e, cell) => {
-                let v = self.scoped_if(e, |fb| fb.step(e, x.clone(), false))?;
-                let v = match cell.joint().and_then(|j| j.convert.as_deref()) {
-                    Some(c) => self.convert(c, v)?,
-                    None => v,
-                };
+                let v = self.global_value(e, cell, x.clone())?;
                 let g = self.lw.global(*i);
                 self.emit(StmtKind::SetGlobal(g, v), self.span(p));
                 Ok(x)
@@ -651,6 +656,15 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     /// `f`, in a scope of its own where `p` may bind a global variable.
+    /// The value the right side `e` of an assignment to a global variable gives, `cell` its site.
+    fn global_value(&mut self, e: &Pipe, cell: &ast::Cell, x: Atom) -> R<Atom> {
+        let v = self.scoped_if(e, |fb| fb.step(e, x, false))?;
+        match cell.joint().and_then(|j| j.convert.as_deref()) {
+            Some(c) => self.convert(c, v),
+            None => Ok(v),
+        }
+    }
+
     fn scoped_if(&mut self, p: &Pipe, f: impl FnOnce(&mut Self) -> R<Atom>) -> R<Atom> {
         match compile::may_bind(p) {
             true => {

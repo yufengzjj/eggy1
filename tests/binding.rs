@@ -4,11 +4,12 @@
 use std::path::{Path, PathBuf};
 
 /// The files of `src/` that name `tenon_lang`, a directory ending in `/`.
-const BINDING: [&str; 11] = [
+const BINDING: [&str; 12] = [
     "bin/tenon-mba.rs",
     "builtin_passes.rs",
     "cand.rs",
     "cli/",
+    "compiled.rs",
     "counter.rs",
     "lang_tests/",
     "lib.rs",

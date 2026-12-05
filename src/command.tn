@@ -1,0 +1,6 @@
+# The program the command line runs, compiled to Rust by build.rs: the text `expression`
+# simplified and written as infix. The command line gives `expression` and the variables of mba
+# their values in place of the right sides of their definitions (`compiled::Settings`).
+(import "mba")
+expression = ""
+(parse num_type expression) | simplify | main | show

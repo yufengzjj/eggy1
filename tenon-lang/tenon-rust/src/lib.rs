@@ -2,8 +2,10 @@
 //! owned, monomorphic IR (`tenon_lang::ir::compile`) and written as Rust source (`generate`),
 //! which calls the language's run-time support `tenon_lang::rt` and the hosts' Rust functions.
 //! The generated module has `pub fn run(cx: &Cx) -> Result<Option<String>, Error>`: the
-//! program's value as its `show` writes it, none where it has none. A host's `build.rs` makes
-//! the modules of its programs with `build`.
+//! program's value as its `show` writes it, none where it has none; `run_with(cx, &settings)`,
+//! the `Settings` giving global variables of type `num` or `text` values their definitions bind
+//! in place of their right sides; and `global(full)`, a global variable hosts read. A host's
+//! `build.rs` makes the modules of its programs with `build`.
 
 mod generate;
 

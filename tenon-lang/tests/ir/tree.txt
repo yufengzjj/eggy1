@@ -69,7 +69,9 @@ fn f2 program.total() on t%0: (program.tree num) -> num
   ret %13
 
 fn main main() -> num [scope]
-  set g0 program.scale = 8  # scale = 8
+  do define g0 program.scale
+    ret 8
+  end  # scale = 8
   let %0: num = global g0 program.scale
   let %1: (program.tree num) = call f0 program.build(%0) on nothing depth 1  # (build scale)
   let %2: num = call f1 program.rounds(10, %1) on nothing depth 1  # (rounds 10 (build scale))
@@ -147,7 +149,9 @@ fn f2 program.total() on t%0: (program.tree num) -> num
   ret %13
 
 fn main main() -> num [scope]
-  set g0 program.scale = 8  # scale = 8
+  do define g0 program.scale
+    ret 8
+  end  # scale = 8
   let %0: num = global g0 program.scale
   let %1: (program.tree num) = call f0 program.build(%0) on nothing depth 1  # (build scale)
   let %2: num = call f1 program.rounds(10, %1) on nothing depth 1  ; moves %1  # (rounds 10 (build scale))

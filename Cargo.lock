@@ -521,6 +521,7 @@ dependencies = [
  "clap",
  "egglog-experimental",
  "tenon-lang",
+ "tenon-rust",
 ]
 
 [[package]]

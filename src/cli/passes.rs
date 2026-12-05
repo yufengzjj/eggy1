@@ -43,7 +43,7 @@ pub type ScheduleEdit = Box<dyn Fn(&mut Vec<(Step, &'static str)>)>;
 /// The items of `spec`: separated by `;`, or by white space before a `key=`, `NAME =`
 /// or `(def`, `(extern` or `(import` outside parentheses that does not follow a `|` (so `prepass=a | split_runs=4 | b`
 /// is one item); `#` starts a comment to the end of the line.
-fn items(spec: &str) -> Vec<String> {
+pub(crate) fn items(spec: &str) -> Vec<String> {
     let spec: String = spec.lines().map(code_part).collect::<Vec<_>>().join("\n");
     let mut items: Vec<String> = Vec::new();
     let (mut depth, mut cur, mut fresh, mut after_bar) = (0i32, String::new(), true, false);
