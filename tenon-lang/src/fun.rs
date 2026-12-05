@@ -133,6 +133,7 @@ impl<'a> Fun<'a> {
     /// variable's closure, as written where they come from, and a function without parameters
     /// by the definition a call runs.
     fn new(at: At, lex: Option<Rc<Lex>>, passes: &'a Compiled, steps: Option<&'a StepLink<'a>>, shared: &Held<'a, Shared>) -> Fun<'a> {
+        super::exec::old_path("Fun::new");
         let (mut at, mut lex) = (at, lex);
         loop {
             (at, lex) = match at.pipe() {
@@ -196,6 +197,13 @@ impl<'a> Fun<'a> {
         let (funs, run, kept) = Default::default();
         let shared = env.cx.shared.lend();
         Fun { id: f.id(), passes: env.passes, body: Body::Ir(IrFun::new(f)), lex: None, cell: None, steps: None, shared, native: None, funs, run, kept }
+    }
+
+    /// The function `f` the code of the IR runs, in runs of its own.
+    pub(crate) fn ir_own(f: FnRef<'a>, passes: &'a Compiled) -> Fun<'a> {
+        let (funs, run, kept) = Default::default();
+        let shared = Held::Own(Shared::new(super::run::DEFAULT_MAX_DEPTH));
+        Fun { id: f.id(), passes, body: Body::Ir(IrFun::new(f)), lex: None, cell: None, steps: None, shared, native: None, funs, run, kept }
     }
 
     /// The function argument `i` of the call `call`.
@@ -296,6 +304,9 @@ impl Compiled {
     /// last, as a function argument handle; `None` where it defines none.
     pub fn function(&self, full: &str) -> Option<Fun<'_>> {
         let d = self.defs.iter().find(|d| d.full() == full && d.params.is_empty())?;
+        if super::exec::chosen(self) {
+            return super::exec::function_of(self, d).ok();
+        }
         let shared = Held::Own(Shared::new(super::run::DEFAULT_MAX_DEPTH));
         let l = Lambda::new(super::defs::Call::bare(d), &super::compile::Layout::new());
         Some(Fun::new(At::Lambda(Arc::new(l)), None, self, None, &shared))

@@ -41,6 +41,15 @@ fn a_definition_replaces_the_earlier_one_in_place() {
 }
 
 #[test]
+fn a_function_value_made_before_calls_the_definition_in_place() {
+    let mut s = session();
+    s.feed("f:num->num = inc").unwrap();
+    assert_eq!(shown(&mut s, "(f 1)"), "2");
+    s.feed("(def (inc n:num) n + 10)").unwrap();
+    assert_eq!(shown(&mut s, "(f 1)"), "11");
+}
+
+#[test]
 fn an_item_that_fails_leaves_the_session_as_it_was() {
     let mut s = session();
     s.feed("k = 5\n7").unwrap();

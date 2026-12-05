@@ -234,6 +234,7 @@ fn after(r: Result<Value, Error>) -> Result<Value, Error> {
 
 /// The code of the step `p`, its local variables in the slots of `lay`.
 pub(crate) fn node(p: &Pipe, lay: &Lay) -> Code {
+    super::exec::old_path("compile::node");
     if flows_not(p) {
         let f = unfilled(p, lay);
         return code!(|env, v| f(env, &v));
@@ -385,6 +386,7 @@ pub(crate) fn node(p: &Pipe, lay: &Lay) -> Code {
 
 /// The code of the expression `e`: what it gives reading a value in place.
 pub(crate) fn expr(e: &Pipe, lay: &Lay) -> Expr {
+    super::exec::old_path("compile::expr");
     if flows_not(e) {
         return unfilled(e, lay);
     }
@@ -460,6 +462,7 @@ pub(crate) fn expr(e: &Pipe, lay: &Lay) -> Expr {
 /// The code of the tuple or function value `p` gives: a tuple, a variable that holds one, a
 /// call of a function that gives one, or steps that end in one.
 pub(crate) fn tuple(p: &Pipe, lay: &Lay) -> Expr {
+    super::exec::old_path("compile::tuple");
     if flows_not(p) {
         return unfilled(p, lay);
     }
@@ -580,6 +583,7 @@ fn captured(p: &Pipe, lay: &Lay) -> Arc<Lambda> {
 
 /// The code of the expression `e` of a type carried as a word, a condition too.
 pub(crate) fn word(e: &Pipe, lay: &Lay) -> Word {
+    super::exec::old_path("compile::word");
     let count = Counted::new(Kind::Code);
     match e {
         Pipe::Lit(Lit::Word(n)) => {
@@ -622,6 +626,7 @@ pub(crate) fn word(e: &Pipe, lay: &Lay) -> Word {
 
 /// The code of the argument `q` as the value of a parameter evaluated as `kind` says.
 pub(crate) fn arg(q: &Pipe, kind: ArgKind, lay: &Lay) -> Expr {
+    super::exec::old_path("compile::arg");
     match (kind, q) {
         (_, Pipe::Var(Slot::Global(_))) => expr(q, lay),
         (ArgKind::Plain, Pipe::Var(Slot::Given(k))) => {
@@ -1518,6 +1523,7 @@ fn handed(call: &Pipe, result: &Ty, lay: &Lay) -> Handed {
 /// The closure `c` applied to `last`, its last parameter: what it gives, or the function of
 /// the parameters still left.
 pub(crate) fn run_closure(env: &Run, c: &Closure, last: Last) -> Result<Value, Error> {
+    super::exec::old_path("compile::run_closure");
     match &c.body {
         FnBody::Step(id) if c.out.is_none() => env.junction_step(*id, last),
         FnBody::Term(l) if l.holes.is_some() => apply_fn(env, c, Vec::new(), Some(last.value()), None),
@@ -1590,6 +1596,7 @@ fn complete(env: &Run, l: &Lambda, lex: Rc<Lex>, read: Option<Value>, out: Optio
 /// junction fills, made by the `@convert`, with the value before it, which the site's arguments
 /// read.
 pub(crate) fn joined(env: &Run, j: &Joint, x: Last, f: &dyn Fn(Option<&Value>, Last) -> Result<Value, Error>) -> Result<Value, Error> {
+    super::exec::old_path("compile::joined");
     let fill = |x: Last| match &j.convert {
         None => f(None, x),
         Some(c) => {
@@ -1622,6 +1629,7 @@ pub(crate) fn junction(env: &Run, r: &RoleCall, x: Last, step: &dyn Fn(Last) -> 
 /// The code of the call of the `@junction` or `@convert` `r` on a value: the built-in its body
 /// is one call of, else its body's function; a junction's one call deeper.
 pub(crate) fn role(r: &RoleCall) -> RoleCode {
+    super::exec::old_path("compile::role");
     let count = Counted::new(Kind::Code);
     let junction = r.def.role.as_ref().is_some_and(|s| s.role == Role::Junction);
     let site = r.site().clone();
@@ -1712,6 +1720,7 @@ fn operator(o: Operator, ws: Vec<Word>) -> Word {
 /// (`Run::next_round`), all of it one scope, so that the assignments of each round stay for the
 /// next and all end with it (`vars::leaving_for_tail_call`).
 pub(crate) fn body(d: &Def) -> Code {
+    super::exec::old_path("compile::body");
     let lay = &d.frame().lay;
     let Some(c) = in_tail(d, |t| tail_node(&d.body, lay, t)) else { return node(&d.body, lay) };
     code!(|env, v| scoped(|| {
@@ -1727,6 +1736,7 @@ pub(crate) fn body(d: &Def) -> Code {
 
 /// `body` for the tuple or function value the body of `d` gives (`Def::value_code`).
 pub(crate) fn value(d: &Def) -> Expr {
+    super::exec::old_path("compile::value");
     let lay = &d.frame().lay;
     let Some(c) = in_tail(d, |t| tail_tuple(&d.body, lay, t)) else { return tuple(&d.body, lay) };
     expr_code!(|env, set| scoped(|| {

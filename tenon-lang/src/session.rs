@@ -19,6 +19,10 @@ pub struct Session {
     /// The run of each sequence (`Top::seq`) and the value its steps gave or passed on last.
     pub(crate) lexes: Vec<Rc<Lex>>,
     pub(crate) values: Vec<Option<Value>>,
+    /// Where the code made from the IR runs it (`exec::every`), what the steps so far left in
+    /// each sequence and its values (`exec::run_items`).
+    left: Vec<crate::ir::Left>,
+    left_values: Vec<Vec<Value>>,
     /// The items fed that were read, in order, as `history` writes them; `info` finds the
     /// comments above the definitions of the program in it.
     pub(crate) history: String,
@@ -41,7 +45,7 @@ impl Session {
     /// Installs `libs` (`install`) and starts a program in the module `program`, its prelude run.
     pub fn new(libs: Vec<Library>) -> Result<Session, Error> {
         install(libs)?;
-        let mut s = Session { prog: Program::new(), globals: Vec::new(), lexes: Vec::new(), values: Vec::new(), history: String::new(), library: None, print: None };
+        let mut s = Session { prog: Program::new(), globals: Vec::new(), lexes: Vec::new(), values: Vec::new(), left: Vec::new(), left_values: Vec::new(), history: String::new(), library: None, print: None };
         let before = s.prog.snapshot();
         s.advance(&before, 0)?;
         Ok(s)
@@ -93,6 +97,9 @@ impl Session {
         self.prog.passes.ids.born = crate::fun::serial_now();
         let p = &self.prog.passes;
         let changed: Vec<usize> = (0..p.defs.len()).filter(|&k| before.passes.defs.get(k).is_none_or(|d| !std::sync::Arc::ptr_eq(d, &p.defs[k]))).collect();
+        if changed.iter().any(|&k| k < before.passes.defs.len()) {
+            crate::exec::redefined();
+        }
         let names = || p.globals.clone();
         let checked = parsing(&mut names(), || p.check_new(from, &changed, before.top(), true)).map_err(Error::new)?;
         parsing(&mut names(), || crate::overlap::check(&p.defs)).map_err(Error::new)?;
@@ -116,6 +123,9 @@ impl Session {
     /// Runs the top-level steps from `from` on; the value of the program's own steps, and as
     /// `shows` writes it where `write`. An error puts the values back as they were.
     fn run(&mut self, from: usize, write: bool, shows: crate::ast::Cell) -> Result<(Option<Value>, Option<String>), Error> {
+        if crate::exec::every() {
+            return self.run_items(from, write, shows);
+        }
         let p = &self.prog.passes;
         while self.lexes.len() <= p.seqs.len() {
             self.lexes.push(Lex::new(None));
@@ -146,6 +156,42 @@ impl Session {
                 for (l, r) in self.lexes.iter().zip(regs) {
                     *l.regs().borrow_mut() = r;
                 }
+                Err(e)
+            }
+        }
+    }
+
+    /// `run` by the code made from the IR, lowered afresh, so that the functions it calls are
+    /// those defined now.
+    fn run_items(&mut self, from: usize, write: bool, shows: crate::ast::Cell) -> Result<(Option<Value>, Option<String>), Error> {
+        self.prog.passes.lowered = Default::default();
+        self.prog.passes.made = Default::default();
+        let p = &self.prog.passes;
+        let globals = self.globals.clone();
+        let (left, values, print) = (&self.left, &self.left_values, self.print.clone());
+        let r = with_values(&mut self.globals, || {
+            parsing(&mut p.globals.clone(), || {
+                with_print(print, || {
+                    crate::registry::start();
+                    clear_failed();
+                    let (left, values) = crate::exec::run_items(p, from, left, values)?;
+                    let value = left.first().and_then(|l| l.value.as_ref()).and_then(|_| values.first()?.first().cloned());
+                    let env = crate::eval::Run::new(p, DEFAULT_MAX_DEPTH);
+                    let w = match write {
+                        true => written(&env, value.as_ref(), shows)?,
+                        false => None,
+                    };
+                    Ok((left, values, value, w))
+                })
+            })
+        });
+        match r {
+            Ok((left, values, value, w)) => {
+                (self.left, self.left_values) = (left, values);
+                Ok((value, w))
+            }
+            Err(e) => {
+                self.globals = globals;
                 Err(e)
             }
         }
@@ -218,7 +264,7 @@ impl Session {
             *copy.regs().borrow_mut() = l.regs().borrow().clone();
             copy
         });
-        let mut copy = Session { prog: self.prog.snapshot(), globals: self.globals.clone(), lexes: lexes.collect(), values: self.values.clone(), history: String::new(), library: None, print: self.print.clone() };
+        let mut copy = Session { prog: self.prog.snapshot(), globals: self.globals.clone(), lexes: lexes.collect(), values: self.values.clone(), left: self.left.clone(), left_values: self.left_values.clone(), history: String::new(), library: None, print: self.print.clone() };
         copy.prog.forget_previous();
         let t = copy.type_of(name)?;
         let shown = copy.feed(name)?.shown.unwrap_or_default();

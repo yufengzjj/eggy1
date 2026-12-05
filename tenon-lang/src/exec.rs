@@ -11,6 +11,7 @@ use super::error::Error;
 use super::eval::{Closure, FnBody, Last, Lex, Run, Value, failed, no_word_of, scoped};
 use super::hash::FastMap;
 use super::ir::{self, Atom, Block, ClosureKind, Conv, DictExpr, FnDef, FnId, Form, IdRule, LocalId, LocalKind, ParamKind, Rhs, StmtKind, Tail, Ty};
+use super::defs::Def;
 use super::program::Compiled;
 use super::traits::{Dict, ImplDef, Trait, WhereDicts};
 use std::cell::{RefCell, UnsafeCell};
@@ -22,18 +23,35 @@ type W = Box<dyn Fn(&Ctx) -> Result<u64, Error> + Send + Sync>;
 type S = Box<dyn Fn(&Ctx) -> Result<(), Error> + Send + Sync>;
 type R<T> = Result<T, String>;
 
-/// Whether `execute` runs `p` by this code: `TENON_IR=1` for programs that call no host's
-/// built-in, `TENON_IR=all` for every program.
-pub(crate) fn chosen(p: &Compiled) -> bool {
+/// `TENON_IR`: 2 for `all`, 1 for `1`, else 0.
+fn mode() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
-    match MODE.get_or_init(|| match std::env::var("TENON_IR").as_deref() {
+    *MODE.get_or_init(|| match std::env::var("TENON_IR").as_deref() {
         Ok("all") => 2,
         Ok("1") => 1,
         _ => 0,
-    }) {
+    })
+}
+
+/// Whether `execute` runs `p` by this code: `TENON_IR=1` for programs that call no host's
+/// built-in, `TENON_IR=all` for every program.
+pub(crate) fn chosen(p: &Compiled) -> bool {
+    match mode() {
         2 => true,
-        1 => !calls_host(p),
+        1 => *p.made.chosen.get_or_init(|| !calls_host(p)),
         _ => false,
+    }
+}
+
+/// Whether every program and session runs by this code (`TENON_IR=all`).
+pub(crate) fn every() -> bool {
+    mode() == 2
+}
+
+/// Stops the process where code of the checked tree is made or run under `TENON_IR=all`.
+pub(crate) fn old_path(what: &str) {
+    if every() {
+        panic!("{what} runs on the closure compilation under TENON_IR=all");
     }
 }
 
@@ -45,10 +63,16 @@ fn calls_host(p: &Compiled) -> bool {
     p.program.iter().any(|t| super::defs::any(&t.pipe, true, &mut host)) || p.defs.iter().any(|d| super::defs::any(&d.body, true, &mut host))
 }
 
-/// The functions made so far for a program, by number, and the code of the arguments of the call
-/// of a built-in a function without parameters is (`NativeCode::Def`), by number and built-in.
+/// The functions made so far for a program, by number; the code of the arguments of the call of
+/// a built-in a function without parameters is (`NativeCode::Def`), by its definition and the
+/// built-in; the methods that are `def`s, by implementation and place; and `chosen` for it.
 #[derive(Default)]
-pub(crate) struct Made(Mutex<FastMap<FnId, Arc<FnCode>>>, Mutex<FastMap<(FnId, usize), Option<Arc<NativeVals>>>>);
+pub(crate) struct Made {
+    fns: Mutex<FastMap<FnId, Arc<FnCode>>>,
+    vals: Mutex<FastMap<(usize, usize), Option<Arc<NativeVals>>>>,
+    methods: Mutex<FastMap<(usize, usize), Arc<MethodCode>>>,
+    chosen: OnceLock<bool>,
+}
 
 impl Clone for Made {
     fn clone(&self) -> Made {
@@ -72,13 +96,13 @@ impl std::fmt::Debug for Made {
 /// yet.
 fn function(p: &Compiled, f: Option<FnId>) -> Result<Arc<FnCode>, Error> {
     if let Some(f) = f
-        && let Some(c) = p.made.0.lock().unwrap_or_else(|e| e.into_inner()).get(&f)
+        && let Some(c) = p.made.fns.lock().unwrap_or_else(|e| e.into_inner()).get(&f)
     {
         return Ok(c.clone());
     }
     let code = Arc::new(p.with_lowered(f, |fd, st| Cc::new(fd, st).function())?.map_err(Error::new)?);
     if let Some(f) = f {
-        p.made.0.lock().unwrap_or_else(|e| e.into_inner()).entry(f).or_insert_with(|| code.clone());
+        p.made.fns.lock().unwrap_or_else(|e| e.into_inner()).entry(f).or_insert_with(|| code.clone());
     }
     Ok(code)
 }
@@ -96,6 +120,119 @@ pub(crate) fn run_program<T>(p: &Compiled, max_depth: u32, f: impl FnOnce() -> T
         let written = super::run::written(&env, value.as_ref(), p.shows.clone())?;
         Ok((super::run::Ran { value, written }, f()))
     })
+}
+
+/// The method `m` of the implementation `imp`, a `def`, on the values `vals` (function values
+/// for its function parameters) and `last`, `subs` the dictionaries of the implementation's
+/// context: a call one level deeper.
+pub(crate) fn run_method(env: &Run, imp: &Arc<ImplDef>, m: usize, subs: &Arc<[Dict]>, vals: &[Value], last: Value) -> Result<Value, Error> {
+    let mc = method_code(env.passes, imp, m)?;
+    let later;
+    let code: &FnCode = match mc.target.later(env) {
+        Some(c) => {
+            later = c?;
+            &later
+        }
+        None => mc.target.get(env)?,
+    };
+    let dicts = mc.dicts.eval(Some(subs));
+    with_slots(code.size, |slots| {
+        let mut fns = Vec::new();
+        for (k, p) in code.params.iter().enumerate() {
+            let v = || vals.get(k).cloned().unwrap_or_else(|| last.clone());
+            match p {
+                ParamAt::Value(Some(s)) => slots[*s as usize].set(v()),
+                ParamAt::Value(None) => {}
+                ParamAt::Fn(_) => fns.push(FnRef::Val(fn_of(v())?)),
+            }
+        }
+        if let Some(s) = code.input {
+            slots[s as usize].set(last);
+        }
+        after(env.deeper(|| code.name.clone(), || code.run(env, slots, fns, dicts)))
+    })
+}
+
+/// The code of the method `m` of `imp`, a `def`: the function and the dictionaries a call
+/// passes it, made once for the program.
+struct MethodCode {
+    target: Target,
+    dicts: Dicts,
+}
+
+fn method_code(p: &Compiled, imp: &Arc<ImplDef>, m: usize) -> Result<Arc<MethodCode>, Error> {
+    let key = (Arc::as_ptr(imp) as usize, m);
+    if let Some(c) = p.made.methods.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return Ok(c.clone());
+    }
+    let made = p.with_method(imp, m, |f, ds, st| -> R<MethodCode> { Ok(MethodCode { target: Target::new(st, f), dicts: dicts_code(st, ds)? }) })?;
+    let c = Arc::new(made.map_err(Error::new)?);
+    Ok(p.made.methods.lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_insert(c).clone())
+}
+
+/// The native code `f` of a method that is an `extern`, on the values `vals` (function values
+/// for its function parameters) and `last`.
+pub(crate) fn call_native(f: &NativeFn, env: &Run, vals: &[Value], last: Last) -> Result<Value, Error> {
+    let fns = ValFns { vals, env };
+    f.call(&Call::of_ir(&fns, vals, env), last)
+}
+
+/// The function arguments of a call that are function values among its values.
+struct ValFns<'a> {
+    vals: &'a [Value],
+    env: &'a Run<'a>,
+}
+
+impl IrArgs for ValFns<'_> {
+    fn len(&self) -> usize {
+        self.vals.len()
+    }
+
+    fn run(&self, i: usize, v: Value) -> Result<Value, Error> {
+        match &self.vals[i] {
+            Value::Fn(c) => call_closure(self.env, c, v, None),
+            _ => Err(Error::new(format!("internal error: argument {i} is no function"))),
+        }
+    }
+
+    fn fun(&self, i: usize) -> super::fun::Fun<'_> {
+        let f = match &self.vals[i] {
+            Value::Fn(c) => FnRef::Val(c.clone()),
+            _ => FnRef::Gone,
+        };
+        super::fun::Fun::ir(f, self.env)
+    }
+}
+
+/// The function `d` of `p` without parameters, as a function argument naming it is
+/// (`Compiled::function`).
+pub(crate) fn function_of<'p>(p: &'p Compiled, d: &Arc<Def>) -> Result<super::fun::Fun<'p>, Error> {
+    let code = p.with_value_of(d, |fd, st| Cc::new(fd, st).function())?.map_err(Error::new)?;
+    let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH);
+    let v = with_slots(code.size, |slots| code.body.run(&Ctx { env: &env, slots, fns: &[], dicts: None, next: None, frozen: 0 }))?;
+    Ok(super::fun::Fun::ir_own(FnRef::Val(fn_of(v)?), p))
+}
+
+/// Runs the top-level steps of `p` from `from` on, after steps that left in their sequences
+/// what `before` says, with the values `values` (`ir::Lowering::items`): what they leave, and
+/// its values, sequence by sequence.
+pub(crate) fn run_items(p: &Compiled, from: usize, before: &[ir::Left], values: &[Vec<Value>]) -> Result<(Vec<ir::Left>, Vec<Vec<Value>>), Error> {
+    let (code, left) = p.with_items(from, before, |fd, st| Cc::new(fd, st).function())?;
+    let code = code.map_err(Error::new)?;
+    let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH);
+    let v = with_slots(code.size, |slots| {
+        for (p, v) in code.params.iter().zip(values.iter().flatten()) {
+            if let ParamAt::Value(Some(s)) = p {
+                slots[*s as usize].set(v.clone());
+            }
+        }
+        code.body.run(&Ctx { env: &env, slots, fns: &[], dicts: None, next: None, frozen: 0 })
+    })?;
+    failed().map_or(Ok(()), Err)?;
+    let Value::Tuple(vs) = v else { return Err(Error::new("internal error: the steps of a session give no tuple")) };
+    let mut vs = vs.iter().cloned();
+    let values = left.iter().map(|l| vs.by_ref().take(usize::from(l.value.is_some()) + l.vars.len()).collect()).collect();
+    Ok((left, values))
 }
 
 // Frames.
@@ -578,22 +715,24 @@ impl NativeAt {
     fn vals(&self, p: &Compiled) -> Option<&NativeVals> {
         match &self.code {
             NativeCode::Here(v) => Some(v),
-            NativeCode::Def(t, v) => v.get_or_init(|| def_vals(p, t.f, self.builtin.id)).as_deref(),
+            NativeCode::Def(t, v) => v.get_or_init(|| def_vals(p, &t.def, self.builtin.id)).as_deref(),
         }
     }
 }
 
-/// The code of the arguments of the call of the built-in `id` the body of the function `f`
+/// The code of the arguments of the call of the built-in `id` the body of the function `d`
 /// without parameters is, in a frame of its own, made once for the program.
-fn def_vals(p: &Compiled, f: FnId, id: usize) -> Option<Arc<NativeVals>> {
-    if let Some(v) = p.made.1.lock().unwrap_or_else(|e| e.into_inner()).get(&(f, id)) {
+fn def_vals(p: &Compiled, d: &Arc<Def>, id: usize) -> Option<Arc<NativeVals>> {
+    let key = (Arc::as_ptr(d) as usize, id);
+    if let Some(v) = p.made.vals.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return v.clone();
     }
-    let v = made_def_vals(p, f, id).ok().flatten().map(Arc::new);
-    p.made.1.lock().unwrap_or_else(|e| e.into_inner()).entry((f, id)).or_insert(v).clone()
+    let v = made_def_vals(p, d, id).ok().flatten().map(Arc::new);
+    p.made.vals.lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_insert(v).clone()
 }
 
-fn made_def_vals(p: &Compiled, f: FnId, id: usize) -> Result<Option<NativeVals>, Error> {
+fn made_def_vals(p: &Compiled, d: &Arc<Def>, id: usize) -> Result<Option<NativeVals>, Error> {
+    let f = p.lower_def(d)?;
     let r = p.with_lowered(Some(f), |fd, st| -> R<Option<NativeVals>> {
         if !fd.params.is_empty() || !fd.dicts.is_empty() {
             return Ok(None);
@@ -808,7 +947,14 @@ impl ConvCode {
     fn apply(&self, cx: &Ctx, v: Value) -> Result<Value, Error> {
         match self {
             ConvCode::Fn(t, ds) => {
-                let code = t.get(cx.env)?;
+                let later;
+                let code: &FnCode = match t.later(cx.env) {
+                    Some(c) => {
+                        later = c?;
+                        &later
+                    }
+                    None => t.get(cx.env)?,
+                };
                 let dicts = ds.eval(cx.dicts);
                 with_slots(code.size, |slots| {
                     for p in code.params.iter() {
@@ -835,15 +981,20 @@ impl ConvCode {
     }
 }
 
-/// The function a call runs, made on its first call.
+/// The function a call runs: the definition it was lowered with, the place in `Compiled::defs`
+/// a later definition of the same name takes over where it is late bound (`Def::late`), and its
+/// code, made on its first call.
 pub(crate) struct Target {
-    f: FnId,
+    def: Arc<Def>,
+    late: Option<usize>,
     code: OnceLock<Arc<FnCode>>,
 }
 
 impl Target {
-    fn new(f: FnId) -> Target {
-        Target { f, code: OnceLock::new() }
+    fn new(st: &ir::State, f: FnId) -> Target {
+        let def = st.def_of(f).clone();
+        let late = def.slot.filter(|_| def.late());
+        Target { def, late, code: OnceLock::new() }
     }
 
     #[inline]
@@ -851,9 +1002,40 @@ impl Target {
         if let Some(c) = self.code.get() {
             return Ok(c);
         }
-        let c = function(env.passes, Some(self.f))?;
+        let c = code_of(env.passes, &self.def)?;
         Ok(self.code.get_or_init(|| c))
     }
+
+    /// The code of the definition that took the place of its own, where one did.
+    #[inline]
+    fn later(&self, env: &Run) -> Option<Result<Arc<FnCode>, Error>> {
+        match REDEFINED.load(std::sync::atomic::Ordering::Relaxed) {
+            false => None,
+            true => self.later_slow(env),
+        }
+    }
+
+    #[cold]
+    fn later_slow(&self, env: &Run) -> Option<Result<Arc<FnCode>, Error>> {
+        let d = env.passes.defs.get(self.late?)?;
+        let taken = !Arc::ptr_eq(d, &self.def) && d.name == self.def.name && d.module == self.def.module;
+        taken.then(|| code_of(env.passes, d))
+    }
+}
+
+/// Whether a session put a definition in the place of one whose code may have been made: until
+/// then every `Target` runs the definition it was lowered with.
+static REDEFINED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Notes that a session put a definition in the place of an earlier one.
+pub(crate) fn redefined() {
+    REDEFINED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The code of the function a call of `d` runs, lowered and made where it is not yet.
+fn code_of(p: &Compiled, d: &Arc<Def>) -> Result<Arc<FnCode>, Error> {
+    let f = p.lower_def(d)?;
+    function(p, Some(f))
 }
 
 /// The dictionaries a call passes: made once where they name none of the caller's.
@@ -1559,7 +1741,7 @@ impl<'f> Cc<'f> {
             ref a => Some(self.operand(a, fused, here)?),
         };
         let dicts = self.dicts(&c.dicts)?;
-        let code = CallCode { target: Target::new(c.f), args: args.into(), input, dicts, depth: c.depth };
+        let code = CallCode { target: Target::new(self.st, c.f), args: args.into(), input, dicts, depth: c.depth };
         Ok(Ex::V(match c.tail {
             Tail::No => Box::new(move |cx| code.run(cx)),
             Tail::Loop { through } => {
@@ -1861,7 +2043,7 @@ impl<'f> Cc<'f> {
             && call.args.is_empty()
             && call.dicts.is_empty()
         {
-            let code = NativeCode::Def(Target::new(call.f), OnceLock::new());
+            let code = NativeCode::Def(Target::new(self.st, call.f), OnceLock::new());
             return Ok(Some(Arc::new(NativeAt { builtin, junction, code })));
         }
         let saved = self.bound.clone();
@@ -1936,7 +2118,7 @@ impl<'f> Cc<'f> {
 
     fn conv(&mut self, c: &Conv) -> R<ConvCode> {
         Ok(match c {
-            Conv::Fn { f, dicts, .. } => ConvCode::Fn(Target::new(*f), self.dicts(dicts)?),
+            Conv::Fn { f, dicts, .. } => ConvCode::Fn(Target::new(self.st, *f), self.dicts(dicts)?),
             Conv::Builtin { callee, dicts, .. } => match callee.id.map(|id| &BUILTINS[id]) {
                 Some(b) => match &b.imp {
                     Impl::Native(f) | Impl::Unstructural(f) => ConvCode::Native(f.clone(), b.constrained, self.dicts(dicts)?),
@@ -1948,22 +2130,31 @@ impl<'f> Cc<'f> {
     }
 
     fn dict(&self, d: &DictExpr) -> R<DictCode> {
-        Ok(match d {
-            DictExpr::Param(k) => DictCode::Param(*k),
-            DictExpr::Impl { imp, subs, .. } => {
-                let def = self.st.impl_def(*imp).clone();
-                DictCode::Make(def.tr.clone(), Some(def), subs.iter().map(|s| self.dict(s)).collect::<R<_>>()?)
-            }
-            DictExpr::Tuple { tr, subs } => {
-                let t = self.st.trait_named(tr).ok_or_else(|| format!("the trait {tr}"))?.clone();
-                DictCode::Make(t, None, subs.iter().map(|s| self.dict(s)).collect::<R<_>>()?)
-            }
-        })
+        dict_code(self.st, d)
     }
 
     fn dicts(&self, ds: &[DictExpr]) -> R<Dicts> {
-        Ok(Dicts::new(ds.iter().map(|d| self.dict(d)).collect::<R<_>>()?))
+        dicts_code(self.st, ds)
     }
+}
+
+/// The code that makes the dictionary `d`.
+fn dict_code(st: &ir::State, d: &DictExpr) -> R<DictCode> {
+    Ok(match d {
+        DictExpr::Param(k) => DictCode::Param(*k),
+        DictExpr::Impl { imp, subs, .. } => {
+            let def = st.impl_def(*imp).clone();
+            DictCode::Make(def.tr.clone(), Some(def), subs.iter().map(|s| dict_code(st, s)).collect::<R<_>>()?)
+        }
+        DictExpr::Tuple { tr, subs } => {
+            let t = st.trait_named(tr).ok_or_else(|| format!("the trait {tr}"))?.clone();
+            DictCode::Make(t, None, subs.iter().map(|s| dict_code(st, s)).collect::<R<_>>()?)
+        }
+    })
+}
+
+fn dicts_code(st: &ir::State, ds: &[DictExpr]) -> R<Dicts> {
+    Ok(Dicts::new(ds.iter().map(|d| dict_code(st, d)).collect::<R<_>>()?))
 }
 
 /// A call of a function.
@@ -1978,7 +2169,14 @@ struct CallCode {
 impl CallCode {
     #[inline]
     fn run(&self, cx: &Ctx) -> Result<Value, Error> {
-        let code = self.target.get(cx.env)?;
+        let later;
+        let code: &FnCode = match self.target.later(cx.env) {
+            Some(c) => {
+                later = c?;
+                &later
+            }
+            None => self.target.get(cx.env)?,
+        };
         let dicts = self.dicts.eval(cx.dicts);
         with_slots(code.size, |slots| {
             let mut fns = Vec::new();

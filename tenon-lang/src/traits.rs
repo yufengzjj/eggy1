@@ -253,6 +253,7 @@ impl Dict {
             };
         };
         match &imp.methods[m] {
+            Method::Def { .. } if super::exec::chosen(env.passes) => super::exec::run_method(env, &imp, m, &self.0.subs, vals, last.value()),
             Method::Def { call, functions, code, .. } => {
                 let mut given = Vec::with_capacity(functions.len());
                 for (i, f) in functions.iter().enumerate() {
@@ -268,6 +269,7 @@ impl Dict {
                 let ctx = imp.context();
                 let mine: Arc<[Dict]> = sig.wheres.iter().map(|w| self.0.subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
                 match run {
+                    Impl::Native(f) | Impl::Unstructural(f) if super::exec::chosen(env.passes) => env.with_state(std::rc::Rc::new(WhereDicts(mine)), || super::exec::call_native(f, env, vals, last)),
                     Impl::Native(f) | Impl::Unstructural(f) => {
                         let c = super::call::Call::new(args, vals, env);
                         env.with_state(std::rc::Rc::new(WhereDicts(mine)), || f.call(&c, last))

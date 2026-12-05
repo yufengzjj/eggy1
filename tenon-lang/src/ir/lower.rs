@@ -143,7 +143,6 @@ fn lower_main(c: &Compiled, st: State) -> (State, R<()>) {
 
 /// Lowers into `st` the function a call of `d` runs where it is not lowered yet, and gives its
 /// number.
-#[cfg_attr(not(test), expect(dead_code, reason = "the closure compilation lowers through it from 15b-7c"))]
 fn lower_def(c: &Compiled, st: State, d: &Arc<Def>) -> (State, R<FnId>) {
     if let Some(&f) = st.ids.get(&(Arc::as_ptr(d) as usize))
         && st.fns[f as usize].is_some()
@@ -186,9 +185,9 @@ impl std::fmt::Debug for Lowered {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the closure compilation lowers through it from 15b-7c"))]
 impl Compiled {
     /// Lowers its top level where it is not lowered yet.
+    #[cfg(test)]
     pub(crate) fn lower_main(&self) -> Result<(), Error> {
         self.lowering(|c, st| lower_main(c, st))
     }
@@ -250,6 +249,55 @@ impl Compiled {
         *held = Some(lw.st);
         out.map_err(Error::new)
     }
+
+    /// `f` on the lowering of the program as far as it has gone.
+    fn with_lowering<T>(&self, f: impl FnOnce(&mut Lowering) -> R<T>) -> Result<T, Error> {
+        let mut held = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner());
+        let st = held.take().unwrap_or_else(|| State::new(self));
+        let names = st.names.clone();
+        let mut lw = Lowering { c: self, st };
+        let r = names.enter(|| f(&mut lw));
+        *held = Some(lw.st);
+        r.map_err(Error::new)
+    }
+
+    /// `k` on the function of the top-level steps from `from` on, after steps that left
+    /// `before` (`Lowering::items`), and what lowering has made so far; with what those steps
+    /// leave.
+    pub(crate) fn with_items<T>(&self, from: usize, before: &[Left], k: impl FnOnce(&FnDef, &State) -> T) -> Result<(T, Vec<Left>), Error> {
+        self.with_lowering(|lw| {
+            let (fd, after) = lw.items(from, before)?;
+            Ok((k(&fd, &lw.st), after))
+        })
+    }
+
+    /// `k` on a function without parameters whose value is the function value of the function
+    /// `d` without parameters, as an argument naming it is, and what lowering has made so far.
+    pub(crate) fn with_value_of<T>(&self, d: &Arc<Def>, k: impl FnOnce(&FnDef, &State) -> T) -> Result<T, Error> {
+        self.with_lowering(|lw| {
+            let fd = lw.value_of(d)?;
+            Ok(k(&fd, &lw.st))
+        })
+    }
+
+    /// `k` on the function of the method `m` of `imp`, a `def`, the dictionaries a call passes
+    /// it (`MethodImpl::Def`) and what lowering has made so far.
+    pub(crate) fn with_method<T>(&self, imp: &Arc<crate::traits::ImplDef>, m: usize, k: impl FnOnce(FnId, &[DictExpr], &State) -> T) -> Result<T, Error> {
+        self.with_lowering(|lw| {
+            let i = lw.impl_id(imp);
+            match &lw.st.impls[i as usize].methods[m] {
+                MethodImpl::Def { f, dicts } => Ok(k(*f, dicts, &lw.st)),
+                _ => Err(format!("the method {m} of {imp:?} is no def")),
+            }
+        })
+    }
+}
+
+impl State {
+    /// The definition the function `f` is made of.
+    pub(crate) fn def_of(&self, f: FnId) -> &Arc<Def> {
+        &self.named[f as usize].0
+    }
 }
 
 impl<'c> Lowering<'c> {
@@ -298,7 +346,86 @@ impl<'c> Lowering<'c> {
         fb.frames.extend((1..seqs).map(|_| Level::default()));
         let mut values: Vec<Option<Atom>> = vec![None; seqs];
         let tops: Vec<_> = fb.lw.c.program.iter().filter(|t| t.run).cloned().collect();
-        for t in &tops {
+        fb.tops(&tops, &mut values)?;
+        let ret = values.swap_remove(0).unwrap_or(Atom::Nothing);
+        let result = fb.ty(&ret);
+        let body = fb.finish_block(ret);
+        Ok(fb.finish(Vec::new(), None, result, true, body))
+    }
+
+    /// The top-level steps from `from` on, after steps that left `before` in their sequences: a
+    /// function whose parameters are, sequence by sequence, the value the steps before gave and
+    /// their local variables, as `before` lists them, and whose value is the tuple of the same
+    /// after its steps, as the `Left` it gives lists them.
+    fn items(&mut self, from: usize, before: &[Left]) -> R<(FnDef, Vec<Left>)> {
+        let mut fb = Fb::new(self, "main".into(), 0, Span::default());
+        let seqs = fb.lw.c.seqs.len() + 1;
+        fb.frames.extend((1..seqs).map(|_| Level::default()));
+        let mut values: Vec<Option<Atom>> = vec![None; seqs];
+        let mut params = Vec::new();
+        for (k, left) in before.iter().enumerate().take(seqs) {
+            if let Some(t) = &left.value {
+                let l = fb.local("#value".into(), t.clone(), LocalKind::Var);
+                params.push(Param { local: l, kind: ParamKind::Value, own: Own::Unknown });
+                values[k] = Some(Atom::Local(l));
+            }
+            for (n, t) in &left.vars {
+                let l = fb.local(ast::written(n).to_string(), t.clone(), LocalKind::Var);
+                fb.frames[k].names.insert(n.clone(), l);
+                params.push(Param { local: l, kind: ParamKind::Value, own: Own::Unknown });
+            }
+        }
+        fb.framed = before.iter().any(|l| !l.vars.is_empty());
+        let tops: Vec<_> = fb.lw.c.program[from..].to_vec();
+        fb.tops(&tops, &mut values)?;
+        let mut out = Vec::new();
+        let mut after = Vec::with_capacity(seqs);
+        for (k, v) in values.iter().enumerate() {
+            let value = v.as_ref().map(|v| fb.ty(v));
+            out.extend(v.clone());
+            let mut vars: Vec<(&String, &LocalId)> = fb.frames[k].names.iter().collect();
+            vars.sort_by_key(|(_, l)| **l);
+            out.extend(vars.iter().map(|(_, l)| Atom::Local(**l)));
+            let vars = vars.iter().map(|(n, l)| ((*n).clone(), fb.locals[**l as usize].ty.clone())).collect();
+            after.push(Left { vars, value });
+        }
+        let ty = Ty::Tuple(out.iter().map(|a| fb.ty(a)).collect());
+        let ret = fb.let_(ty.clone(), Rhs::Tuple(out), None);
+        let body = fb.finish_block(ret);
+        Ok((fb.finish(params, None, ty, false, body), after))
+    }
+
+    /// The function value of the function `d` without parameters, as an argument naming it is.
+    fn value_of(&mut self, d: &Arc<Def>) -> R<FnDef> {
+        let mut fb = Fb::new(self, "main".into(), 0, Span::default());
+        let p = crate::defs::Call::bare(d);
+        let ty = Ty::function(&[d.in_ty().clone()], d.sig.result.clone());
+        let v = fb.captured(&p, Some(ty.clone()), None)?;
+        let id = fb.id_rule(&p, 0, 0);
+        if let Some(Stmt { kind: StmtKind::Let(_, Rhs::Closure(c)), .. }) = fb.blocks.last_mut().and_then(|b| b.last_mut()) {
+            c.id = id;
+        }
+        let ty = fb.ty(&v);
+        let body = fb.finish_block(v);
+        Ok(fb.finish(Vec::new(), None, ty, false, body))
+    }
+}
+
+/// What the top-level steps of a session left in one sequence (`Lowering::items`): its local
+/// variables, by name, and their types, and the type of the value its steps gave last, none
+/// before one gave one.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Left {
+    pub(crate) vars: Vec<(String, Ty)>,
+    pub(crate) value: Option<Ty>,
+}
+
+impl<'a, 'c> Fb<'a, 'c> {
+    /// The top-level steps `tops`, each fed the value its sequence's steps before gave
+    /// (`values`), which it updates.
+    fn tops(&mut self, tops: &[crate::run::Top], values: &mut [Option<Atom>]) -> R<()> {
+        let fb = self;
+        for t in tops {
             fb.top_seq = t.seq;
             fb.module = fb.module_of_seq(t.seq);
             let x = values[t.seq].clone().unwrap_or(Atom::Nothing);
@@ -325,12 +452,11 @@ impl<'c> Lowering<'c> {
             values[t.seq] = v;
         }
         fb.top_seq = 0;
-        let ret = values.swap_remove(0).unwrap_or(Atom::Nothing);
-        let result = fb.ty(&ret);
-        let body = fb.finish_block(ret);
-        Ok(fb.finish(Vec::new(), None, result, true, body))
+        Ok(())
     }
+}
 
+impl<'c> Lowering<'c> {
     fn global(&mut self, i: usize) -> GlobalId {
         self.st.global(i)
     }
