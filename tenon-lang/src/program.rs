@@ -37,41 +37,10 @@ pub struct Compiled {
     pub(crate) value_ty: super::ast::TyCell,
     /// How its function arguments are told apart (`Fun::id`).
     pub(crate) ids: super::fun::Ids,
-    /// The layouts of the frames of its sequences of top-level steps (`Top::seq`).
-    pub(crate) frames: Frames,
     /// Its IR as far as it is lowered.
     pub(crate) lowered: super::ir::Lowered,
     /// The code of its functions made from the IR so far (`exec`).
     pub(crate) made: super::exec::Made,
-}
-
-/// The layout of the frame of each sequence of top-level steps, by `Top::seq`; the copies of a
-/// program share them, so a step copied from one compiles as it did there.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Frames(Vec<super::compile::Lay>);
-
-impl Default for Frames {
-    fn default() -> Frames {
-        Frames(vec![super::compile::Layout::new()])
-    }
-}
-
-impl Frames {
-    #[inline]
-    pub(crate) fn at(&self, seq: usize) -> &super::compile::Lay {
-        &self.0[seq]
-    }
-
-    /// A layout for the next module's statements.
-    pub(crate) fn module(&mut self) {
-        self.0.push(super::compile::Layout::new());
-    }
-
-    /// A layout of its own for the program's own statements, for a program that starts from a
-    /// copy of another.
-    pub(crate) fn own(&mut self) {
-        self.0[0] = super::compile::Layout::new();
-    }
 }
 
 /// An import of the program's own text: the path as written, `@qualified`, the positions in
@@ -87,15 +56,6 @@ pub struct Import {
 }
 
 impl Compiled {
-    /// The definition at place `i` of `defs`, which a late call (`Def::late`) of the function
-    /// `module.name` runs.
-    #[inline]
-    pub(crate) fn def_at(&self, i: usize, name: &str, module: &str) -> &std::sync::Arc<Def> {
-        let d = &self.defs[i];
-        debug_assert!(d.name == name && d.module == module, "place {i} holds {}, not {module}.{name}", d.full());
-        d
-    }
-
     /// The body of the function of the full name `name`, without the last parameter it starts from.
     pub(crate) fn body(&self, name: &str) -> Option<&super::ast::Pipe> {
         self.defs.iter().find(|d| d.is(name)).map(|d| &*d.pipeline)

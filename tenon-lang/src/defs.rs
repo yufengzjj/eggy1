@@ -61,14 +61,8 @@ pub struct Def {
     /// What a function argument that is a call of it alone tells itself apart by (`fun::serial`).
     pub(crate) serial: super::fun::Serial,
     pub(crate) count: super::live::Counted,
-    /// The code of `body` and of `pipeline`, and of the tuple or function value `body` gives.
-    pub(crate) code: super::compile::CodeSlot,
-    pub(crate) pipeline_code: super::compile::CodeSlot,
-    pub(crate) value_code: super::compile::ExprSlot,
-    /// The frame of a call, made where it is first needed.
-    pub(crate) frame: super::compile::Made<super::compile::DefFrame>,
-    /// Where `pipeline` is a call, that call as code runs it in the frame of a call.
-    pub(crate) site: super::compile::Made<Option<Arc<super::compile::Site>>>,
+    /// What a call is given, found where it is first needed.
+    pub(crate) frame: Lazy<super::ir::rules::DefFrame>,
 }
 
 /// The role of an `@inline` def written `@junction` or `@convert`.
@@ -167,7 +161,7 @@ impl Def {
             sig: Sig { settles: super::types::Settles(Some(d.wheres.clone())), ..make_sig(d) }, slot, written: if inline { d.written.clone() } else { Vec::new() },
             open: false, wheres: d.wheres.clone(), method: false, role: d.role.clone(), recorded: d.recorded.clone(),
             serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
-            code: Default::default(), pipeline_code: Default::default(), value_code: Default::default(), frame: Default::default(), site: Default::default(),
+            frame: Default::default(),
         }
     }
 
@@ -182,7 +176,7 @@ impl Def {
             out: None, sig, slot: None, written: Vec::new(), open: false,
             wheres: Default::default(), method: false, role: None, recorded: Default::default(),
             serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
-            code: Default::default(), pipeline_code: Default::default(), value_code: Default::default(), frame: Default::default(), site: Default::default(),
+            frame: Default::default(),
         }
     }
 
@@ -197,40 +191,14 @@ impl Def {
             written: self.written.clone(), open: false, wheres: self.wheres.clone(),
             method: self.method, role: self.role.clone(), recorded: self.recorded.clone(),
             serial: super::fun::Serial::new(), count: super::live::Counted::new(super::live::Kind::Def),
-            code: Default::default(), pipeline_code: Default::default(), value_code: Default::default(), frame: Default::default(), site: Default::default(),
+            frame: Default::default(),
         })
     }
 
-    /// The layout of the frame of a call and the slots of its parameters there.
+    /// What a call is given.
     #[inline]
-    pub(crate) fn frame(&self) -> &super::compile::DefFrame {
-        self.frame.get(|| super::compile::DefFrame::of(self))
-    }
-
-    /// The call `pipeline` is, as code runs it.
-    pub(crate) fn pipeline_site(&self) -> Option<&Arc<super::compile::Site>> {
-        self.site.get(|| match &*self.pipeline {
-            Pipe::App(_, args) => Some(super::compile::Site::new(args, &self.frame().lay)),
-            _ => None,
-        }).as_ref()
-    }
-
-    /// The code of `body`.
-    pub(crate) fn body_code(&self) -> &super::compile::Code {
-        self.code.get(|| super::compile::body(self))
-    }
-
-    /// The code of the tuple or function value `body` gives.
-    pub(crate) fn value_code(&self) -> &super::compile::Expr {
-        self.value_code.get(|| super::compile::value(self))
-    }
-
-    /// The code of `pipeline`.
-    pub(crate) fn pipeline_code(&self) -> &super::compile::Code {
-        match Arc::ptr_eq(&self.pipeline, &self.body) {
-            true => self.body_code(),
-            false => self.pipeline_code.get(|| super::compile::node(&self.pipeline, &self.frame().lay)),
-        }
+    pub(crate) fn frame(&self) -> &super::ir::rules::DefFrame {
+        self.frame.0.get_or_init(|| super::ir::rules::DefFrame::of(self))
     }
 
     /// `MODULE.NAME`.
@@ -1737,5 +1705,33 @@ pub fn has_steps(e: &Pipe) -> bool {
             _ => !list(a),
         }),
         _ => false,
+    }
+}
+
+/// A value an object finds once, where it is first needed; copies and comparisons of the object
+/// do not look at it.
+pub(crate) struct Lazy<T>(std::sync::OnceLock<T>);
+
+impl<T> Default for Lazy<T> {
+    fn default() -> Lazy<T> {
+        Lazy(std::sync::OnceLock::new())
+    }
+}
+
+impl<T> Clone for Lazy<T> {
+    fn clone(&self) -> Lazy<T> {
+        Lazy::default()
+    }
+}
+
+impl<T> PartialEq for Lazy<T> {
+    fn eq(&self, _: &Lazy<T>) -> bool {
+        true
+    }
+}
+
+impl<T> std::fmt::Debug for Lazy<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Lazy")
     }
 }

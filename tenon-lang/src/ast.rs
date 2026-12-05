@@ -228,7 +228,7 @@ impl Apply {
     }
 }
 
-/// A `@junction` or `@convert` definition chosen at a site, as a run calls it: the call of its
+/// A `@junction` or `@convert` definition chosen at a site, as lowering calls it: the call of its
 /// body checked on its own (`defs::RoleSig::run`), its arguments (the step, as the first value
 /// the run is given) with the cell of the dictionaries of its constraints there, and the
 /// built-in its body is one call of, its parameters its arguments in order, which then runs
@@ -238,22 +238,6 @@ pub struct RoleCall {
     pub call: std::sync::Arc<Call>,
     pub args: Args,
     pub direct: Option<super::builtins::BuiltinRef>,
-    pub(crate) code: std::sync::OnceLock<super::compile::RoleCode>,
-    /// The call `args` as code runs it, in a frame of its own.
-    pub(crate) site: std::sync::OnceLock<std::sync::Arc<super::compile::Site>>,
-}
-
-impl RoleCall {
-    /// Its code, made where it first runs.
-    #[inline]
-    pub(crate) fn code(&self) -> &super::compile::RoleCode {
-        self.code.get_or_init(|| super::compile::role(self))
-    }
-
-    #[inline]
-    pub(crate) fn site(&self) -> &std::sync::Arc<super::compile::Site> {
-        self.site.get_or_init(|| super::compile::Site::new(&self.args, &super::compile::Layout::new()))
-    }
 }
 
 impl PartialEq for RoleCall {

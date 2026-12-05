@@ -206,7 +206,7 @@ pub(crate) enum Impl {
     /// Like `Native`, for the method of a language trait (`eq`, `show`) that does not compare
     /// as `Value::same` or write as `shown` does, which a structural dictionary does instead.
     Unstructural(NativeFn),
-    /// Code that evaluates a call in place on words (`compile::fast_word`), without the steps of a
+    /// Code that evaluates a call in place on words (`Rhs::Op`), without the steps of a
     /// call: it evaluates the operands itself, a later one only where it needs it.
     Operator(super::std::Operator),
     /// A `case`: its arguments are its branches, then the value it takes apart where written.
@@ -600,7 +600,7 @@ pub(crate) fn alone(f: &NativeFn, x: Value) -> Result<Value, Error> {
     thread_local! {
         static NONE: super::program::Compiled = super::program::Compiled::default();
     }
-    NONE.with(|p| f.call(&Call::new(&super::compile::NO_SITE, &[], &Run::new(p, super::run::DEFAULT_MAX_DEPTH)), Last::Own(x)))
+    NONE.with(|p| f.call(&Call::of_ir(&super::exec::NoFns, &[], &Run::new(p, super::run::DEFAULT_MAX_DEPTH)), Last::Own(x)))
 }
 
 /// The text of the literal `l` in source: a string quoted; an integer as the `show` of the type

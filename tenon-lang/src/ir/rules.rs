@@ -1,0 +1,111 @@
+//! The rules lowering decides on terms as written: what a parameter's argument is read as,
+//! what a call of a `def` that is not `@inline` is given, tail calls and the scopes of global
+//! variables.
+
+use crate::ast::{Args, Fun, Holds, Pipe, Slot};
+use crate::builtins::{BuiltinRef, Impl};
+use crate::defs::Def;
+use crate::types::Ty;
+
+/// How an argument of a parameter of a type is read: as a value, a tuple or a function.
+pub(crate) enum ArgKind {
+    Plain,
+    Tuple,
+    Function,
+}
+
+impl ArgKind {
+    pub(crate) fn of(t: &Ty) -> ArgKind {
+        match t {
+            Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_) | Ty::Var(_) => ArgKind::Plain,
+            Ty::Tuple(_) => ArgKind::Tuple,
+            _ => ArgKind::Function,
+        }
+    }
+}
+
+/// What a call of a `def` that is not `@inline` is given.
+pub(crate) struct DefFrame {
+    /// A call has a frame: it has a function parameter, or the body reads a parameter by its
+    /// argument (`Slot::Param`).
+    pub(crate) fns: bool,
+    /// A call that leaves out its last parameter is given the value it is fed for it: the body
+    /// takes no step's value, and that parameter takes no value of a type a step passes on.
+    pub(crate) fills: bool,
+    /// That parameter is a function parameter.
+    pub(crate) fns_last: bool,
+    /// The body may bind a global variable in the call's scope (`may_bind`).
+    binds: bool,
+}
+
+impl DefFrame {
+    pub(crate) fn of(d: &Def) -> DefFrame {
+        let fns = d.params.iter().any(|p| matches!(p.ty, Ty::Fn(..))) || crate::defs::any(&d.body, false, &mut |q| matches!(q, Pipe::Var(Slot::Param(..))));
+        let fills = !d.step() && d.params.last().is_some_and(|p| !p.ty.is_value());
+        let fns_last = d.params.last().is_some_and(|p| matches!(p.ty, Ty::Fn(..)));
+        // A sequence scopes itself where it needs to (`Fb::seq`).
+        let binds = !matches!(*d.body, Pipe::Seq(_)) && may_bind(&d.body);
+        DefFrame { fns, fills, fns_last, binds }
+    }
+
+    /// The body may bind a global variable in the call's scope.
+    pub(crate) fn binds(&self) -> bool {
+        self.binds
+    }
+}
+
+/// Whether the call `args` of `b` in tail position makes its branches or the arguments of its
+/// `@tail` parameters in tail position too: a `case` or a built-in with `@tail` parameters, fed
+/// as it is, giving a value, not run in place.
+pub(crate) fn tail_builtin(b: &BuiltinRef, args: &Args) -> bool {
+    let plain = args.cell.joint().is_none_or(|j| j.plain);
+    if !plain || b.sig.gives_nothing() || crate::eval::fast(b, args).is_some() {
+        return false;
+    }
+    let written = crate::flow::written_last_at(b, args).is_some();
+    if !written && crate::eval::in_place(b, args).is_some() {
+        return false;
+    }
+    matches!(b.imp, Impl::Case(_)) || b.sig.params.iter().any(|p| p.tail)
+}
+
+/// Whether `p` may call `d` in tail position.
+pub(crate) fn calls_itself(p: &Pipe, d: &Def) -> bool {
+    match p {
+        Pipe::Seq(ps) => ps.last().is_some_and(|q| calls_itself(q, d)),
+        Pipe::Choice(c) => matches!(c.pick().map(|k| c.reading(k)), Some(Ok(q)) if calls_itself(q, d)),
+        Pipe::App(Fun::Def(c), args) if c.def.inline => calls_itself(&c.body, d) || args.iter().any(|a| calls_itself(a, d)),
+        Pipe::App(Fun::Def(c), _) => c.def.name == d.name && c.def.module == d.module,
+        Pipe::App(Fun::Builtin(b), args) => {
+            let tail = matches!(b.imp, Impl::Case(_)) || b.sig.params.iter().any(|p| p.tail);
+            tail && args.iter().any(|a| calls_itself(a, d))
+        }
+        _ => false,
+    }
+}
+
+/// Whether a call of `d` is one of `me` by name, which a late call resolves to `me` itself
+/// where `me` is the definition its name has.
+pub(crate) fn is_self_call(d: &Def, me: &Def) -> bool {
+    !d.inline && d.name == me.name && d.module == me.module
+}
+
+/// Whether the call of `d` whose first `n` arguments are `args` passes each function parameter
+/// of the function it is written in on as it is, at its own place and fed as it is.
+pub(crate) fn passes_through(d: &Def, args: &Args, n: usize) -> bool {
+    d.params.iter().enumerate().filter(|(_, p)| matches!(p.ty, Ty::Fn(..))).all(|(i, _)| {
+        i < n && args.cell.wrap(i).is_none() && matches!(&args[i], Pipe::Var(Slot::Param(j, _, cell)) if *j == i && cell.joint().is_none_or(|j| j.plain))
+    })
+}
+
+/// Whether running `p` as a step of a sequence may bind a global variable in that sequence's
+/// scope: an assignment there, in the body of an `@inline` call, or in a function, junction or
+/// conversion written elsewhere that it runs.
+pub(crate) fn may_bind(p: &Pipe) -> bool {
+    crate::defs::any(p, true, &mut |q| match q {
+        Pipe::Bind(Slot::Global(_), ..) | Pipe::Apply(_) | Pipe::FnValue(_) => true,
+        Pipe::Var(Slot::Param(..) | Slot::Given(_) | Slot::Local(_, Holds::Fn(..))) => true,
+        Pipe::App(_, args) => args.cell.joint().is_some_and(|j| !j.plain),
+        _ => false,
+    })
+}

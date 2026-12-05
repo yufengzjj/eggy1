@@ -796,7 +796,7 @@ impl Start {
 }
 
 /// A global variable a program defines (`Start::global`, `Compiled::global`): one of the
-/// closure compilation's table, or of code compiled to Rust.
+/// in-process run's table, or of code compiled to Rust.
 #[derive(Clone, Copy, Debug)]
 pub struct Global(pub(crate) GlobalAt);
 

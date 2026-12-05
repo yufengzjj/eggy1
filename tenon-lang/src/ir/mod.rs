@@ -11,6 +11,7 @@ mod lint;
 mod lower;
 mod mono;
 mod own;
+pub(crate) mod rules;
 mod text;
 
 pub use crate::rep::Shape;
@@ -190,7 +191,7 @@ pub struct Stmt {
     pub moves: Vec<LocalId>,
     /// The number of statements, this one first, that evaluate a pure argument of a call of a
     /// built-in, the last binding its value: a run may keep that value and take it again while no
-    /// global variable changed (`eval::Kept`). The Rust backend does not keep them.
+    /// global variable changed (`eval::Shared`). The Rust backend does not keep them.
     pub keep: Option<u32>,
 }
 
@@ -343,7 +344,7 @@ pub struct Closure {
     pub id: IdRule,
     /// What it is written as, for errors.
     pub name: Text,
-    /// What the function value made of it is written as, for errors (`compile::captured`).
+    /// What the function value made of it is written as, for errors.
     pub value_name: Text,
     pub body: Block,
     /// The conversion its result takes after the call.

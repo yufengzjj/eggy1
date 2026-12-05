@@ -2,13 +2,12 @@
 //! its statements nested closures over a frame of slots, each local of the IR that is stored at a
 //! slot of its own. A temporary read once by the next statements that read it is made part of
 //! their code instead of stored. The closures of function arguments run in the frame they are
-//! written in; function values copy what they read. Selected by `TENON_IR` (`run_program`) until
-//! it replaces `compile`.
+//! written in; function values copy what they read.
 
 use super::builtins::{BUILTINS, Builtin, Impl, NativeFn};
 use super::call::{Call, IrArgs};
 use super::error::Error;
-use super::eval::{Closure, FnBody, Last, Lex, Run, Value, failed, no_word_of, scoped};
+use super::eval::{Closure, Last, Run, Value, failed, no_word_of, scoped};
 use super::hash::FastMap;
 use super::ir::{self, Atom, Block, ClosureKind, Conv, DictExpr, FnDef, FnId, Form, IdRule, LocalId, LocalKind, ParamKind, Rhs, StmtKind, Tail, Ty};
 use super::defs::Def;
@@ -23,55 +22,80 @@ type W = Box<dyn Fn(&Ctx) -> Result<u64, Error> + Send + Sync>;
 type S = Box<dyn Fn(&Ctx) -> Result<(), Error> + Send + Sync>;
 type R<T> = Result<T, String>;
 
-/// `TENON_IR`: 2 for `all`, 1 for `1`, else 0.
-fn mode() -> u8 {
-    static MODE: OnceLock<u8> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("TENON_IR").as_deref() {
-        Ok("all") => 2,
-        Ok("1") => 1,
-        _ => 0,
-    })
-}
-
-/// Whether `execute` runs `p` by this code: `TENON_IR=1` for programs that call no host's
-/// built-in, `TENON_IR=all` for every program.
-pub(crate) fn chosen(p: &Compiled) -> bool {
-    match mode() {
-        2 => true,
-        1 => *p.made.chosen.get_or_init(|| !calls_host(p)),
-        _ => false,
-    }
-}
-
-/// Whether every program and session runs by this code (`TENON_IR=all`).
-pub(crate) fn every() -> bool {
-    mode() == 2
-}
-
-/// Stops the process where code of the checked tree is made or run under `TENON_IR=all`.
-pub(crate) fn old_path(what: &str) {
-    if every() {
-        panic!("{what} runs on the closure compilation under TENON_IR=all");
-    }
-}
-
-/// Whether `p` calls a built-in of a library other than the language's own.
-fn calls_host(p: &Compiled) -> bool {
-    use super::ast::{Fun, Pipe};
-    let std = |m: &str| super::std::SOURCES.iter().any(|(s, _)| *s == m);
-    let mut host = |q: &Pipe| matches!(q, Pipe::App(Fun::Builtin(b), _) if b.as_static().is_some() && !std(b.module));
-    p.program.iter().any(|t| super::defs::any(&t.pipe, true, &mut host)) || p.defs.iter().any(|d| super::defs::any(&d.body, true, &mut host))
-}
-
-/// The functions made so far for a program, by number; the code of the arguments of the call of
-/// a built-in a function without parameters is (`NativeCode::Def`), by its definition and the
-/// built-in; the methods that are `def`s, by implementation and place; and `chosen` for it.
+/// The code made so far for a program (`Arena`).
 #[derive(Default)]
-pub(crate) struct Made {
+pub(crate) struct Made(Arc<Arena>);
+
+/// The code made for a program: its functions, by number; the code of the arguments of the call
+/// of a built-in a function without parameters is (`NativeCode::Def`), by its definition and the
+/// built-in; and the methods that are `def`s, by implementation and place. Code made for it
+/// refers to these by `Owned`, never holding them, so that recursion makes no cycle; a function
+/// value holds the arena its code was made for.
+#[derive(Default)]
+pub(crate) struct Arena {
     fns: Mutex<FastMap<FnId, Arc<FnCode>>>,
     vals: Mutex<FastMap<(usize, usize), Option<Arc<NativeVals>>>>,
     methods: Mutex<FastMap<(usize, usize), Arc<MethodCode>>>,
-    chosen: OnceLock<bool>,
+}
+
+/// The arena code was made for; it lives while that code does.
+#[derive(Clone, Copy, PartialEq)]
+struct Owner(*const Arena);
+
+// SAFETY: an arena is shared by its `Arc`s across threads; `Owner` only names it.
+unsafe impl Send for Owner {}
+unsafe impl Sync for Owner {}
+
+impl Owner {
+    fn of(p: &Compiled) -> Owner {
+        Owner(Arc::as_ptr(&p.made.0))
+    }
+
+    /// The arena, held once more.
+    fn hold(self) -> Arc<Arena> {
+        // SAFETY: the code that names the arena is alive, so the arena is (`Arena`).
+        unsafe {
+            Arc::increment_strong_count(self.0);
+            Arc::from_raw(self.0)
+        }
+    }
+}
+
+/// Code an arena holds, which code made for that arena refers to.
+struct Owned<T>(*const T);
+
+// SAFETY: the code it points to is `Send + Sync`, held by an arena while the reference lives.
+unsafe impl<T: Send + Sync> Send for Owned<T> {}
+unsafe impl<T: Send + Sync> Sync for Owned<T> {}
+
+impl<T> Owned<T> {
+    /// `c`, which the arena of the code that keeps this reference holds.
+    fn of(c: &Arc<T>) -> Owned<T> {
+        Owned(Arc::as_ptr(c))
+    }
+
+    #[inline]
+    fn get(&self) -> &T {
+        // SAFETY: the arena that holds it outlives the code that refers to it.
+        unsafe { &*self.0 }
+    }
+}
+
+/// Code borrowed from an arena, or held where it was made for another program's arena.
+enum Got<'a, T> {
+    Ref(&'a T),
+    Own(Arc<T>),
+}
+
+impl<T> std::ops::Deref for Got<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        match self {
+            Got::Ref(c) => c,
+            Got::Own(c) => c,
+        }
+    }
 }
 
 impl Clone for Made {
@@ -96,15 +120,15 @@ impl std::fmt::Debug for Made {
 /// yet.
 fn function(p: &Compiled, f: Option<FnId>) -> Result<Arc<FnCode>, Error> {
     if let Some(f) = f
-        && let Some(c) = p.made.fns.lock().unwrap_or_else(|e| e.into_inner()).get(&f)
+        && let Some(c) = p.made.0.fns.lock().unwrap_or_else(|e| e.into_inner()).get(&f)
     {
         return Ok(c.clone());
     }
-    let code = Arc::new(p.with_lowered(f, |fd, st| Cc::new(fd, st).function())?.map_err(Error::new)?);
-    if let Some(f) = f {
-        p.made.fns.lock().unwrap_or_else(|e| e.into_inner()).entry(f).or_insert_with(|| code.clone());
-    }
-    Ok(code)
+    let code = Arc::new(p.with_lowered(f, |fd, st| Cc::new(fd, st, Owner::of(p)).function())?.map_err(Error::new)?);
+    Ok(match f {
+        Some(f) => p.made.0.fns.lock().unwrap_or_else(|e| e.into_inner()).entry(f).or_insert(code).clone(),
+        None => code,
+    })
 }
 
 /// Runs the top level of `p` (`run::execute_then`).
@@ -114,7 +138,7 @@ pub(crate) fn run_program<T>(p: &Compiled, max_depth: u32, f: impl FnOnce() -> T
     scoped(|| {
         let main = function(p, None)?;
         let env = Run::new(p, max_depth);
-        let v = with_slots(main.size, |slots| main.body.run(&Ctx { env: &env, slots, fns: &[], dicts: None, next: None, frozen: 0 }))?;
+        let v = with_slots(main.size, |slots| main.body.run(&Ctx { env: &env, slots, fns: &[], dicts: None, next: None }))?;
         failed().map_or(Ok(()), Err)?;
         let value = main.gives.then_some(v);
         let written = super::run::written(&env, value.as_ref(), p.shows.clone())?;
@@ -126,14 +150,18 @@ pub(crate) fn run_program<T>(p: &Compiled, max_depth: u32, f: impl FnOnce() -> T
 /// for its function parameters) and `last`, `subs` the dictionaries of the implementation's
 /// context: a call one level deeper.
 pub(crate) fn run_method(env: &Run, imp: &Arc<ImplDef>, m: usize, subs: &Arc<[Dict]>, vals: &[Value], last: Value) -> Result<Value, Error> {
-    let mc = method_code(env.passes, imp, m)?;
-    let later;
-    let code: &FnCode = match mc.target.later(env) {
-        Some(c) => {
-            later = c?;
-            &later
+    call_method(env, &*method_code(env.passes, imp, m)?, subs, vals, last)
+}
+
+/// `run_method` of the code `mc`.
+fn call_method(env: &Run, mc: &MethodCode, subs: &Arc<[Dict]>, vals: &[Value], last: Value) -> Result<Value, Error> {
+    let found;
+    let code: &FnCode = match mc.target.known() {
+        Some(c) => c,
+        None => {
+            found = mc.target.find(env)?;
+            &found
         }
-        None => mc.target.get(env)?,
     };
     let dicts = mc.dicts.eval(Some(subs));
     with_slots(code.size, |slots| {
@@ -162,12 +190,12 @@ struct MethodCode {
 
 fn method_code(p: &Compiled, imp: &Arc<ImplDef>, m: usize) -> Result<Arc<MethodCode>, Error> {
     let key = (Arc::as_ptr(imp) as usize, m);
-    if let Some(c) = p.made.methods.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+    if let Some(c) = p.made.0.methods.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return Ok(c.clone());
     }
-    let made = p.with_method(imp, m, |f, ds, st| -> R<MethodCode> { Ok(MethodCode { target: Target::new(st, f), dicts: dicts_code(st, ds)? }) })?;
+    let made = p.with_method(imp, m, |f, ds, st| -> R<MethodCode> { Ok(MethodCode { target: Target::new(st, Owner::of(p), f), dicts: dicts_code(st, ds)? }) })?;
     let c = Arc::new(made.map_err(Error::new)?);
-    Ok(p.made.methods.lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_insert(c).clone())
+    Ok(p.made.0.methods.lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_insert(c).clone())
 }
 
 /// The native code `f` of a method that is an `extern`, on the values `vals` (function values
@@ -207,9 +235,9 @@ impl IrArgs for ValFns<'_> {
 /// The function `d` of `p` without parameters, as a function argument naming it is
 /// (`Compiled::function`).
 pub(crate) fn function_of<'p>(p: &'p Compiled, d: &Arc<Def>) -> Result<super::fun::Fun<'p>, Error> {
-    let code = p.with_value_of(d, |fd, st| Cc::new(fd, st).function())?.map_err(Error::new)?;
+    let code = p.with_value_of(d, |fd, st| Cc::new(fd, st, Owner::of(p)).function())?.map_err(Error::new)?;
     let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH);
-    let v = with_slots(code.size, |slots| code.body.run(&Ctx { env: &env, slots, fns: &[], dicts: None, next: None, frozen: 0 }))?;
+    let v = with_slots(code.size, |slots| code.body.run(&Ctx { env: &env, slots, fns: &[], dicts: None, next: None }))?;
     Ok(super::fun::Fun::ir_own(FnRef::Val(fn_of(v)?), p))
 }
 
@@ -217,7 +245,7 @@ pub(crate) fn function_of<'p>(p: &'p Compiled, d: &Arc<Def>) -> Result<super::fu
 /// what `before` says, with the values `values` (`ir::Lowering::items`): what they leave, and
 /// its values, sequence by sequence.
 pub(crate) fn run_items(p: &Compiled, from: usize, before: &[ir::Left], values: &[Vec<Value>]) -> Result<(Vec<ir::Left>, Vec<Vec<Value>>), Error> {
-    let (code, left) = p.with_items(from, before, |fd, st| Cc::new(fd, st).function())?;
+    let (code, left) = p.with_items(from, before, |fd, st| Cc::new(fd, st, Owner::of(p)).function())?;
     let code = code.map_err(Error::new)?;
     let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH);
     let v = with_slots(code.size, |slots| {
@@ -226,7 +254,7 @@ pub(crate) fn run_items(p: &Compiled, from: usize, before: &[ir::Left], values: 
                 slots[*s as usize].set(v.clone());
             }
         }
-        code.body.run(&Ctx { env: &env, slots, fns: &[], dicts: None, next: None, frozen: 0 })
+        code.body.run(&Ctx { env: &env, slots, fns: &[], dicts: None, next: None })
     })?;
     failed().map_or(Ok(()), Err)?;
     let Value::Tuple(vs) = v else { return Err(Error::new("internal error: the steps of a session give no tuple")) };
@@ -324,33 +352,29 @@ fn with_kept_frame<T>(n: usize, f: impl FnOnce(&[Slot]) -> T) -> T {
 }
 
 /// What code runs in: the run, the frame, the function arguments and dictionaries of the call
-/// whose frame it is, where that call loops, the call of itself its body made, and the closure
-/// of a step whose function value runs it (`ByRef::depth`, 0 for none), which decides the
-/// numbers of `IdRule::IfBare`.
+/// whose frame it is, and where that call loops, the call of itself its body made.
 pub(crate) struct Ctx<'a> {
     env: &'a Run<'a>,
     slots: &'a [Slot],
     fns: &'a [FnRef<'a>],
     dicts: Option<&'a Arc<[Dict]>>,
     next: Option<&'a RefCell<Option<Next>>>,
-    frozen: u8,
 }
 
 impl<'a> Ctx<'a> {
     /// The same frame in the run `env`.
     fn in_run<'b>(&'b self, env: &'b Run<'b>) -> Ctx<'b> {
-        Ctx { env, slots: self.slots, fns: self.fns, dicts: self.dicts, next: None, frozen: self.frozen }
+        Ctx { env, slots: self.slots, fns: self.fns, dicts: self.dicts, next: None }
     }
 }
 
-/// How a function argument or value finds the number `Fun::id` gives (`ir::IdRule`): `Fixed` and
-/// `IfBare` hold it before `fun::Ids::of`, `IfBare` giving it where the bit of `Ctx::frozen` is
-/// clear; `Param` and `Slot` take a function argument's or the function value's a slot holds.
+/// How a function argument or value finds the number `Fun::id` gives (`ir::IdRule`): `Fixed`
+/// holds it before `fun::Ids::of`; `Param` and `Slot` take a function argument's or the function
+/// value's a slot holds.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum IdCode {
     None,
     Fixed(u64),
-    IfBare(u64, u32),
     Param(u32),
     Slot(u32),
 }
@@ -360,7 +384,6 @@ impl IdCode {
         match self {
             IdCode::None => None,
             IdCode::Fixed(n) => Some(cx.env.passes.ids.of(n)),
-            IdCode::IfBare(n, bound) => (bound >> cx.frozen.min(31) & 1 == 0).then(|| cx.env.passes.ids.of(n)),
             IdCode::Param(k) => cx.fns[k as usize].id(),
             IdCode::Slot(s) => match cx.slots[s as usize].get() {
                 Value::Fn(c) => c.id(),
@@ -444,29 +467,23 @@ impl<'a> FnRef<'a> {
     }
 }
 
-thread_local! {
-    static NO_LEX: Rc<Lex> = Lex::new(None);
-}
-
 fn closure_of(v: FnValue) -> Closure {
-    Closure { body: FnBody::Ir(Rc::new(v)), lex: NO_LEX.with(Rc::clone), out: None }
+    Closure(Rc::new(v))
 }
 
 /// The closure `c` applied to `v` (`handed`: the value an application hands it).
+#[inline]
 pub(crate) fn call_closure(env: &Run, c: &Closure, v: Value, handed: Option<Value>) -> Result<Value, Error> {
-    match &c.body {
-        FnBody::Ir(f) => f.call(env, v, handed),
-        _ => super::compile::run_closure(env, c, Last::Own(v)),
-    }
+    c.0.call(env, v, handed)
 }
 
-/// A function value the code of the IR makes.
+/// A function value the code of the IR makes; a closure holds the arena of its code.
 pub(crate) enum FnValue {
     /// A closure of its own frame, holding copies of what it reads.
-    Copy { code: Arc<CopyCode>, captured: Box<[Value]>, dicts: Option<Arc<[Dict]>>, id: Option<u64> },
+    Copy { code: Arc<CopyCode>, captured: Box<[Value]>, dicts: Option<Arc<[Dict]>>, id: Option<u64>, _arena: Arc<Arena> },
     /// The closure of a step, with copies of the slots and function arguments of its frame it
     /// reads (`FnRef::freeze`).
-    Frozen { code: Arc<ByRef>, frame: Rc<[Slot]>, fns: Box<[Option<Closure>]>, dicts: Option<Arc<[Dict]>>, shared: bool, id: Option<u64> },
+    Frozen { code: Arc<ByRef>, frame: Rc<[Slot]>, fns: Box<[Option<Closure>]>, dicts: Option<Arc<[Dict]>>, shared: bool, id: Option<u64>, _arena: Arc<Arena> },
     /// A function value given its first arguments and its last.
     Partial { f: Closure, given: Box<[Option<Value>]> },
     /// A function value whose result the conversion makes.
@@ -503,11 +520,11 @@ impl FnValue {
                     slots[s as usize].set(handed.unwrap_or_else(|| last_of(code.params.len(), &v)));
                 }
                 bind(&code.params, slots, v);
-                run_out(&code.body, &code.out, &Ctx { env, slots, fns: &[], dicts: dicts.as_ref(), next: None, frozen: 0 })
+                run_out(&code.body, &code.out, &Ctx { env, slots, fns: &[], dicts: dicts.as_ref(), next: None })
             }),
             FnValue::Frozen { code, frame, fns, dicts, shared, .. } => {
                 let fns: Vec<FnRef> = fns.iter().map(|c| c.clone().map_or(FnRef::Gone, FnRef::Val)).collect();
-                let run = |slots: &[Slot]| code.call(&Ctx { env, slots, fns: &fns, dicts: dicts.as_ref(), next: None, frozen: code.depth }, v);
+                let run = |slots: &[Slot]| code.call(&Ctx { env, slots, fns: &fns, dicts: dicts.as_ref(), next: None }, v);
                 match shared {
                     true => run(frame),
                     false => run(&frame.iter().map(|s| Slot::of(s.get())).collect::<Vec<_>>()),
@@ -528,7 +545,7 @@ impl FnValue {
             }
             FnValue::Then { f, conv, dicts } => {
                 let r = call_closure(env, f, v, handed)?;
-                conv.apply(&Ctx { env, slots: &[], fns: &[], dicts: dicts.as_ref(), next: None, frozen: 0 }, r)
+                conv.apply(&Ctx { env, slots: &[], fns: &[], dicts: dicts.as_ref(), next: None }, r)
             }
         }
     }
@@ -565,7 +582,7 @@ fn bind(ps: &[Option<u32>], slots: &[Slot], v: Value) {
 }
 
 /// What `body` gives, made by `out` where it has one.
-#[inline]
+#[inline(always)]
 fn run_out(body: &BlockCode, out: &Option<Arc<ConvCode>>, cx: &Ctx) -> Result<Value, Error> {
     match out {
         None => body.run(cx),
@@ -627,11 +644,11 @@ impl FnCode {
     fn run<'a>(&self, env: &'a Run<'a>, slots: &'a [Slot], mut fns: Vec<FnRef<'a>>, dicts: Option<Arc<[Dict]>>) -> Result<Value, Error> {
         let mut go = || -> Result<Value, Error> {
             if !self.loops {
-                return self.body.run(&Ctx { env, slots, fns: &fns, dicts: dicts.as_ref(), next: None, frozen: 0 });
+                return self.body.run(&Ctx { env, slots, fns: &fns, dicts: dicts.as_ref(), next: None });
             }
             let next = RefCell::new(None);
             loop {
-                let r = self.body.run(&Ctx { env, slots, fns: &fns, dicts: dicts.as_ref(), next: Some(&next), frozen: 0 });
+                let r = self.body.run(&Ctx { env, slots, fns: &fns, dicts: dicts.as_ref(), next: Some(&next) });
                 super::vars::left_for_tail_call();
                 let n = next.borrow_mut().take();
                 let (Ok(_), Some(n)) = (&r, n) else { return r };
@@ -673,12 +690,11 @@ pub(crate) struct ByRef {
     free_fns: Box<[u32]>,
     /// How it finds the number `Fun::id` gives, as the code made before it left it.
     id: IdCode,
-    /// Its place among the closures of steps it is written in, counted from 1 (`Ctx::frozen`).
-    depth: u8,
     /// The function it passes on (`FnRef::resolved`).
     through: Option<Through>,
     /// Its body as a call of a built-in (`ir::Native`).
     native: Option<Arc<NativeAt>>,
+    owner: Owner,
 }
 
 /// The call of a built-in a closure is (`ir::Native`) as a host makes it itself
@@ -693,7 +709,7 @@ pub(crate) struct NativeAt {
 /// own where the closure calls a function without parameters, made when first asked for.
 enum NativeCode {
     Here(NativeVals),
-    Def(Target, OnceLock<Option<Arc<NativeVals>>>),
+    Def(Target, OnceLock<Option<Owned<NativeVals>>>),
 }
 
 /// The code that evaluates the arguments of the call: its frame's size where it has one of its
@@ -712,10 +728,19 @@ pub(crate) struct NativeVals {
 
 impl NativeAt {
     /// The code of its arguments, made where it is not yet; none where it cannot be.
-    fn vals(&self, p: &Compiled) -> Option<&NativeVals> {
+    fn vals(&self, p: &Compiled) -> Option<Got<'_, NativeVals>> {
         match &self.code {
-            NativeCode::Here(v) => Some(v),
-            NativeCode::Def(t, v) => v.get_or_init(|| def_vals(p, &t.def, self.builtin.id)).as_deref(),
+            NativeCode::Here(v) => Some(Got::Ref(v)),
+            NativeCode::Def(t, v) => match v.get() {
+                Some(c) => c.as_ref().map(|c| Got::Ref(c.get())),
+                None => {
+                    let c = def_vals(p, &t.def, self.builtin.id);
+                    match Owner::of(p) == t.owner {
+                        true => v.get_or_init(|| c.as_ref().map(Owned::of)).as_ref().map(|c| Got::Ref(c.get())),
+                        false => c.map(Got::Own),
+                    }
+                }
+            },
         }
     }
 }
@@ -724,11 +749,11 @@ impl NativeAt {
 /// without parameters is, in a frame of its own, made once for the program.
 fn def_vals(p: &Compiled, d: &Arc<Def>, id: usize) -> Option<Arc<NativeVals>> {
     let key = (Arc::as_ptr(d) as usize, id);
-    if let Some(v) = p.made.vals.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+    if let Some(v) = p.made.0.vals.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return v.clone();
     }
     let v = made_def_vals(p, d, id).ok().flatten().map(Arc::new);
-    p.made.vals.lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_insert(v).clone()
+    p.made.0.vals.lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_insert(v).clone()
 }
 
 fn made_def_vals(p: &Compiled, d: &Arc<Def>, id: usize) -> Result<Option<NativeVals>, Error> {
@@ -737,7 +762,7 @@ fn made_def_vals(p: &Compiled, d: &Arc<Def>, id: usize) -> Result<Option<NativeV
         if !fd.params.is_empty() || !fd.dicts.is_empty() {
             return Ok(None);
         }
-        let mut cc = Cc::new(fd, st);
+        let mut cc = Cc::new(fd, st, Owner::of(p));
         cc.sizes.push(0);
         let v = cc.native_vals(&fd.body, id, fd.input.into_iter().collect())?;
         let size = cc.sizes.pop().expect("a frame") as usize;
@@ -836,12 +861,9 @@ impl<'a> IrFun<'a> {
     fn native_at(&self) -> Option<&NativeAt> {
         match &self.r {
             FnRef::ByRef(c, _) => c.native.as_deref(),
-            FnRef::Val(c) => match &c.body {
-                FnBody::Ir(f) => match &**f {
-                    FnValue::Frozen { code, .. } => code.native.as_deref(),
-                    FnValue::Copy { code, .. } => code.native.as_deref(),
-                    _ => None,
-                },
+            FnRef::Val(c) => match &*c.0 {
+                FnValue::Frozen { code, .. } => code.native.as_deref(),
+                FnValue::Copy { code, .. } => code.native.as_deref(),
                 _ => None,
             },
             FnRef::Gone => None,
@@ -858,34 +880,31 @@ impl<'a> IrFun<'a> {
             if frame.len() < v.size {
                 frame.resize_with(v.size, Slot::new);
             }
-            let r = v.run(&Ctx { env, slots: &frame, fns: &[], dicts: None, next: None, frozen: 0 }, f);
+            let r = v.run(&Ctx { env, slots: &frame, fns: &[], dicts: None, next: None }, f);
             *self.frame.borrow_mut() = Some(frame);
             return r;
         }
         match &self.r {
             FnRef::ByRef(_, cx) => v.run(&cx.in_run(env), f),
-            FnRef::Val(c) => match &c.body {
-                FnBody::Ir(fv) => match &**fv {
-                    FnValue::Frozen { code, frame, fns, dicts, shared, .. } => {
-                        let fns: Vec<FnRef> = fns.iter().map(|c| c.clone().map_or(FnRef::Gone, FnRef::Val)).collect();
-                        let run = |slots: &[Slot], f: &mut dyn FnMut(&[Value], &[super::fun::Fun<'_>])| {
-                            v.run(&Ctx { env, slots, fns: &fns, dicts: dicts.as_ref(), next: None, frozen: code.depth }, f)
-                        };
-                        match shared {
-                            true => run(frame, f),
-                            false => run(&frame.iter().map(|s| Slot::of(s.get())).collect::<Vec<_>>(), f),
+            FnRef::Val(c) => match &*c.0 {
+                FnValue::Frozen { frame, fns, dicts, shared, .. } => {
+                    let fns: Vec<FnRef> = fns.iter().map(|c| c.clone().map_or(FnRef::Gone, FnRef::Val)).collect();
+                    let run = |slots: &[Slot], f: &mut dyn FnMut(&[Value], &[super::fun::Fun<'_>])| {
+                        v.run(&Ctx { env, slots, fns: &fns, dicts: dicts.as_ref(), next: None }, f)
+                    };
+                    match shared {
+                        true => run(frame, f),
+                        false => run(&frame.iter().map(|s| Slot::of(s.get())).collect::<Vec<_>>(), f),
+                    }
+                }
+                FnValue::Copy { code, captured, dicts, .. } => with_slots(code.size, |slots| {
+                    for (s, x) in code.captures.iter().zip(captured.iter()) {
+                        if let Some(s) = s {
+                            slots[*s as usize].set(x.clone());
                         }
                     }
-                    FnValue::Copy { code, captured, dicts, .. } => with_slots(code.size, |slots| {
-                        for (s, x) in code.captures.iter().zip(captured.iter()) {
-                            if let Some(s) = s {
-                                slots[*s as usize].set(x.clone());
-                            }
-                        }
-                        v.run(&Ctx { env, slots, fns: &[], dicts: dicts.as_ref(), next: None, frozen: 0 }, f)
-                    }),
-                    _ => unreachable!("a native call"),
-                },
+                    v.run(&Ctx { env, slots, fns: &[], dicts: dicts.as_ref(), next: None }, f)
+                }),
                 _ => unreachable!("a native call"),
             },
             FnRef::Gone => unreachable!("a native call"),
@@ -918,7 +937,7 @@ impl ByRef {
         for &k in self.free_fns.iter() {
             fns[k as usize] = Some(cx.fns[k as usize].freeze(false));
         }
-        closure_of(FnValue::Frozen { code: self.clone(), frame, fns: fns.into(), dicts: cx.dicts.cloned(), shared, id })
+        closure_of(FnValue::Frozen { code: self.clone(), frame, fns: fns.into(), dicts: cx.dicts.cloned(), shared, id, _arena: self.owner.hold() })
     }
 }
 
@@ -934,6 +953,7 @@ pub(crate) struct CopyCode {
     name: ir::Text,
     id: IdCode,
     native: Option<Arc<NativeAt>>,
+    owner: Owner,
 }
 
 /// A conversion of a value.
@@ -947,13 +967,13 @@ impl ConvCode {
     fn apply(&self, cx: &Ctx, v: Value) -> Result<Value, Error> {
         match self {
             ConvCode::Fn(t, ds) => {
-                let later;
-                let code: &FnCode = match t.later(cx.env) {
-                    Some(c) => {
-                        later = c?;
-                        &later
+                let found;
+                let code: &FnCode = match t.known() {
+                    Some(c) => c,
+                    None => {
+                        found = t.find(cx.env)?;
+                        &found
                     }
-                    None => t.get(cx.env)?,
                 };
                 let dicts = ds.eval(cx.dicts);
                 with_slots(code.size, |slots| {
@@ -987,39 +1007,53 @@ impl ConvCode {
 pub(crate) struct Target {
     def: Arc<Def>,
     late: Option<usize>,
-    code: OnceLock<Arc<FnCode>>,
+    owner: Owner,
+    /// Its code (`Owned`) once found where it runs in the program it was made for; null before.
+    code: std::sync::atomic::AtomicPtr<FnCode>,
 }
 
 impl Target {
-    fn new(st: &ir::State, f: FnId) -> Target {
+    fn new(st: &ir::State, owner: Owner, f: FnId) -> Target {
         let def = st.def_of(f).clone();
         let late = def.slot.filter(|_| def.late());
-        Target { def, late, code: OnceLock::new() }
+        Target { def, late, owner, code: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) }
     }
 
+    /// Its code, where it was found before and no session put a definition in an earlier one's
+    /// place.
     #[inline]
-    fn get(&self, env: &Run) -> Result<&Arc<FnCode>, Error> {
-        if let Some(c) = self.code.get() {
-            return Ok(c);
-        }
-        let c = code_of(env.passes, &self.def)?;
-        Ok(self.code.get_or_init(|| c))
-    }
-
-    /// The code of the definition that took the place of its own, where one did.
-    #[inline]
-    fn later(&self, env: &Run) -> Option<Result<Arc<FnCode>, Error>> {
-        match REDEFINED.load(std::sync::atomic::Ordering::Relaxed) {
-            false => None,
-            true => self.later_slow(env),
+    fn known(&self) -> Option<&FnCode> {
+        let c = self.code.load(std::sync::atomic::Ordering::Acquire);
+        match c.is_null() || REDEFINED.load(std::sync::atomic::Ordering::Relaxed) {
+            true => None,
+            // SAFETY: `c` is held by the arena of the code this target is part of (`Owned`).
+            false => Some(unsafe { &*c }),
         }
     }
 
+    /// Its code: that of the definition that took the place of its own where one did, found and
+    /// kept where it runs in the program it was made for.
     #[cold]
-    fn later_slow(&self, env: &Run) -> Option<Result<Arc<FnCode>, Error>> {
-        let d = env.passes.defs.get(self.late?)?;
-        let taken = !Arc::ptr_eq(d, &self.def) && d.name == self.def.name && d.module == self.def.module;
-        taken.then(|| code_of(env.passes, d))
+    fn find(&self, env: &Run) -> Result<Got<'_, FnCode>, Error> {
+        if let Some(d) = self.late.and_then(|i| env.passes.defs.get(i))
+            && !Arc::ptr_eq(d, &self.def)
+            && d.name == self.def.name
+            && d.module == self.def.module
+        {
+            return code_of(env.passes, d).map(Got::Own);
+        }
+        let c = self.code.load(std::sync::atomic::Ordering::Acquire);
+        if !c.is_null() {
+            // SAFETY: as in `known`.
+            return Ok(Got::Ref(unsafe { &*c }));
+        }
+        let made = code_of(env.passes, &self.def)?;
+        if Owner::of(env.passes) != self.owner {
+            return Ok(Got::Own(made));
+        }
+        self.code.store(Arc::as_ptr(&made).cast_mut(), std::sync::atomic::Ordering::Release);
+        // SAFETY: the arena holds `made` (`function`) and outlives this target.
+        Ok(Got::Ref(unsafe { &*Arc::as_ptr(&made) }))
     }
 }
 
@@ -1082,7 +1116,7 @@ impl Dicts {
 }
 
 /// The function arguments of a call without arguments.
-struct NoFns;
+pub(crate) struct NoFns;
 
 impl IrArgs for NoFns {
     fn len(&self) -> usize {
@@ -1220,18 +1254,17 @@ struct Cc<'f> {
     statics: Vec<Option<Arc<ByRef>>>,
     /// The function values applied where they are made, their bodies run in place.
     inline: Vec<Option<&'f ir::Closure>>,
-    /// Whether the code made so far has bound a local variable, as it runs for itself and, past
-    /// the first, as each closure of a step it is in runs as a function value (`IdRule::IfBare`,
-    /// `Ctx::frozen`).
-    bound: Vec<bool>,
+    /// Whether the code of the run made so far has bound a local variable (`IdRule::IfBare`).
+    bound: bool,
+    owner: Owner,
 }
 
 impl<'f> Cc<'f> {
-    fn new(f: &'f FnDef, st: &'f ir::State) -> Cc<'f> {
+    fn new(f: &'f FnDef, st: &'f ir::State, owner: Owner) -> Cc<'f> {
         let n = f.locals.len();
         let mut uses = vec![0; n];
         count(&f.body, &mut uses);
-        Cc { f, st, uses, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], inline: vec![None; n], bound: vec![false] }
+        Cc { f, st, uses, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], inline: vec![None; n], bound: false, owner }
     }
 
     fn function(mut self) -> R<FnCode> {
@@ -1438,13 +1471,8 @@ impl<'f> Cc<'f> {
     /// Marks `l` bound, where it is a local variable (`bound`).
     fn binds(&mut self, l: LocalId) {
         if self.local(l).kind == LocalKind::Var {
-            self.bound.iter_mut().for_each(|b| *b = true);
+            self.bound = true;
         }
-    }
-
-    /// `bound` as bits, the first the lowest.
-    fn bound_bits(&self) -> u32 {
-        self.bound.iter().take(32).enumerate().fold(0, |m, (i, b)| m | u32::from(*b) << i)
     }
 
     /// How the closure of the rule `id` made here finds its number.
@@ -1452,7 +1480,8 @@ impl<'f> Cc<'f> {
         match id {
             IdRule::None => IdCode::None,
             IdRule::Fixed(k) => IdCode::Fixed(self.st.serial(k)),
-            IdRule::IfBare(k) => IdCode::IfBare(self.st.serial(k), self.bound_bits()),
+            IdRule::IfBare(k) if !self.bound => IdCode::Fixed(self.st.serial(k)),
+            IdRule::IfBare(_) => IdCode::None,
             IdRule::Same(l) => {
                 if let Some(k) = self.fnp[l as usize] {
                     return IdCode::Param(k);
@@ -1741,7 +1770,7 @@ impl<'f> Cc<'f> {
             ref a => Some(self.operand(a, fused, here)?),
         };
         let dicts = self.dicts(&c.dicts)?;
-        let code = CallCode { target: Target::new(self.st, c.f), args: args.into(), input, dicts, depth: c.depth };
+        let code = CallCode { target: Target::new(self.st, self.owner, c.f), args: args.into(), input, dicts, depth: c.depth };
         Ok(Ex::V(match c.tail {
             Tail::No => Box::new(move |cx| code.run(cx)),
             Tail::Loop { through } => {
@@ -1793,8 +1822,11 @@ impl<'f> Cc<'f> {
             Some(a) => Some(self.operand(a, fused, here)?.e()),
             None => None,
         };
-        let fixed = (!dict.reads_run()).then(|| dict.eval(None));
         let index = m.index;
+        let call = match (!dict.reads_run()).then(|| dict.eval(None)) {
+            Some(d) => MethodAt::of(d, index, self.owner),
+            None => MethodAt::Dict(dict),
+        };
         Ok(Ex::V(Box::new(move |cx| {
             let mut vals = Vec::with_capacity(args.len());
             for e in &args {
@@ -1804,24 +1836,20 @@ impl<'f> Cc<'f> {
                 Some(e) => e(cx)?,
                 None => Value::Nothing,
             };
-            let d = match &fixed {
-                Some(d) => d.clone(),
-                None => dict.eval(cx.dicts),
-            };
-            after(d.run(index, &super::compile::NO_SITE, &vals, Last::Own(last), cx.env))
+            after(call.run(cx, index, &vals, last))
         })))
     }
 
     fn case(&mut self, c: &'f ir::Case, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<Ex> {
         let on = self.operand(&c.on, fused, here)?.e();
         let mut arms: Vec<(Option<u32>, Form, Option<u32>, BlockCode)> = Vec::new();
-        let before = self.bound.clone();
-        let mut after = before.clone();
+        let before = self.bound;
+        let mut after = before;
         for a in &c.arms {
-            self.bound.clone_from(&before);
+            self.bound = before;
             let bind = a.bind.and_then(|l| self.slot_if_read(l));
             let body = self.block(&a.body)?;
-            after.iter_mut().zip(&self.bound).for_each(|(x, b)| *x |= *b);
+            after |= self.bound;
             arms.push((a.tag.as_ref().map(|t| t.1), a.form, bind, body));
         }
         self.bound = after;
@@ -1966,7 +1994,7 @@ impl<'f> Cc<'f> {
             caps.push(self.capture(*o, fused, here)?);
         }
         self.sizes.push(0);
-        let saved = std::mem::replace(&mut self.bound, vec![!c.captures.is_empty()]);
+        let saved = std::mem::replace(&mut self.bound, !c.captures.is_empty());
         let code = self.copy_code(c);
         self.bound = saved;
         let size = self.sizes.pop().expect("a frame") as usize;
@@ -1977,7 +2005,7 @@ impl<'f> Cc<'f> {
                 captured.push(e(cx)?);
             }
             let id = code.id.eval(cx);
-            Ok(Value::Fn(closure_of(FnValue::Copy { code: code.clone(), captured: captured.into(), dicts: cx.dicts.cloned(), id })))
+            Ok(Value::Fn(closure_of(FnValue::Copy { code: code.clone(), captured: captured.into(), dicts: cx.dicts.cloned(), id, _arena: code.owner.hold() })))
         })))
     }
 
@@ -1985,15 +2013,17 @@ impl<'f> Cc<'f> {
         let captures = c.captures.iter().map(|(_, i)| self.slot_if_read(*i)).collect();
         let params = c.params.iter().map(|p| self.slot_if_read(*p)).collect();
         let handed = c.handed.and_then(|h| self.slot_if_read(h));
+        let at = self.bound;
         let body = self.block(&c.body)?;
         let out = self.conv_opt(&c.out)?;
+        self.bound = at;
         let id = match c.id {
             IdRule::Fixed(k) => IdCode::Fixed(self.st.serial(k)),
             IdRule::IfBare(k) if c.captures.is_empty() => IdCode::Fixed(self.st.serial(k)),
             _ => IdCode::None,
         };
         let native = self.native_at(c)?;
-        Ok(CopyCode { size: 0, params, handed, captures, body, out, name: c.name.clone(), id, native })
+        Ok(CopyCode { size: 0, params, handed, captures, body, out, name: c.name.clone(), id, native, owner: self.owner })
     }
 
     fn by_ref(&mut self, c: &'f ir::Closure) -> R<ByRef> {
@@ -2001,11 +2031,13 @@ impl<'f> Cc<'f> {
         let id = self.id_code(c.id);
         let mut used = Vec::new();
         free_in(&c.body, &mut c.params.clone(), &mut used);
-        self.bound.push(!used.is_empty());
-        let depth = u8::try_from(self.bound.len() - 1).unwrap_or(u8::MAX);
-        let made = self.block(&c.body).and_then(|body| Ok((body, self.conv_opt(&c.out)?, self.native_at(c)?)));
-        self.bound.pop();
-        let (body, out, native) = made?;
+        let at = self.bound;
+        let body = self.block(&c.body)?;
+        let out = self.conv_opt(&c.out)?;
+        let after = std::mem::replace(&mut self.bound, at);
+        let native = self.native_at(c);
+        self.bound = after;
+        let native = native?;
         let through = match c.id {
             IdRule::Same(l) => Some(match (self.fnp[l as usize], &self.statics[l as usize]) {
                 (Some(k), _) => Through::Param(k),
@@ -2029,7 +2061,7 @@ impl<'f> Cc<'f> {
         free.dedup();
         free_fns.sort_unstable();
         free_fns.dedup();
-        Ok(ByRef { params, body, out, name: c.name.clone(), value_name: c.value_name.clone(), free: free.into(), free_fns: free_fns.into(), id, depth, through, native })
+        Ok(ByRef { params, body, out, name: c.name.clone(), value_name: c.value_name.clone(), free: free.into(), free_fns: free_fns.into(), id, through, native, owner: self.owner })
     }
 
     /// The call of a built-in the closure `c` is, as a host makes it itself (`ir::Native`).
@@ -2043,10 +2075,10 @@ impl<'f> Cc<'f> {
             && call.args.is_empty()
             && call.dicts.is_empty()
         {
-            let code = NativeCode::Def(Target::new(self.st, call.f), OnceLock::new());
+            let code = NativeCode::Def(Target::new(self.st, self.owner, call.f), OnceLock::new());
             return Ok(Some(Arc::new(NativeAt { builtin, junction, code })));
         }
-        let saved = self.bound.clone();
+        let saved = self.bound;
         let vals = self.native_vals(&c.body, id, c.params.clone());
         self.bound = saved;
         Ok(vals?.map(|v| Arc::new(NativeAt { builtin, junction, code: NativeCode::Here(v) })))
@@ -2118,7 +2150,7 @@ impl<'f> Cc<'f> {
 
     fn conv(&mut self, c: &Conv) -> R<ConvCode> {
         Ok(match c {
-            Conv::Fn { f, dicts, .. } => ConvCode::Fn(Target::new(self.st, *f), self.dicts(dicts)?),
+            Conv::Fn { f, dicts, .. } => ConvCode::Fn(Target::new(self.st, self.owner, *f), self.dicts(dicts)?),
             Conv::Builtin { callee, dicts, .. } => match callee.id.map(|id| &BUILTINS[id]) {
                 Some(b) => match &b.imp {
                     Impl::Native(f) | Impl::Unstructural(f) => ConvCode::Native(f.clone(), b.constrained, self.dicts(dicts)?),
@@ -2157,6 +2189,50 @@ fn dicts_code(st: &ir::State, ds: &[DictExpr]) -> R<Dicts> {
     Ok(Dicts::new(ds.iter().map(|d| dict_code(st, d)).collect::<R<_>>()?))
 }
 
+/// What a call of a method runs: its implementation's `def`, the dictionaries of the
+/// implementation's context and its code once found; its `extern`'s native code and the
+/// dictionaries its constraints are; else the method of the dictionary the run makes.
+enum MethodAt {
+    Def(Arc<ImplDef>, Arc<[Dict]>, Owner, OnceLock<Owned<MethodCode>>),
+    Native(NativeFn, Arc<[Dict]>),
+    Fixed(Dict),
+    Dict(DictCode),
+}
+
+impl MethodAt {
+    fn of(d: Dict, m: usize, owner: Owner) -> MethodAt {
+        let (_, imp, subs) = d.parts();
+        let Some(imp) = imp else { return MethodAt::Fixed(d) };
+        match &imp.methods[m] {
+            super::traits::Method::Def { .. } => MethodAt::Def(imp.clone(), subs.into(), owner, OnceLock::new()),
+            super::traits::Method::Extern { sig, imp: Impl::Native(f) | Impl::Unstructural(f) } => {
+                let ctx = imp.context();
+                let mine = sig.wheres.iter().map(|w| subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
+                MethodAt::Native(f.clone(), mine)
+            }
+            _ => MethodAt::Fixed(d),
+        }
+    }
+
+    fn run(&self, cx: &Ctx, m: usize, vals: &[Value], last: Value) -> Result<Value, Error> {
+        match self {
+            MethodAt::Def(imp, subs, owner, code) => match code.get() {
+                Some(c) => call_method(cx.env, c.get(), subs, vals, last),
+                None => {
+                    let c = method_code(cx.env.passes, imp, m)?;
+                    if Owner::of(cx.env.passes) == *owner {
+                        code.get_or_init(|| Owned::of(&c));
+                    }
+                    call_method(cx.env, &c, subs, vals, last)
+                }
+            },
+            MethodAt::Native(f, mine) => cx.env.with_state(Rc::new(WhereDicts(mine.clone())), || call_native(f, cx.env, vals, Last::Own(last))),
+            MethodAt::Fixed(d) => d.run(m, vals, Last::Own(last), cx.env),
+            MethodAt::Dict(code) => code.eval(cx.dicts).run(m, vals, Last::Own(last), cx.env),
+        }
+    }
+}
+
 /// A call of a function.
 struct CallCode {
     target: Target,
@@ -2169,13 +2245,13 @@ struct CallCode {
 impl CallCode {
     #[inline]
     fn run(&self, cx: &Ctx) -> Result<Value, Error> {
-        let later;
-        let code: &FnCode = match self.target.later(cx.env) {
-            Some(c) => {
-                later = c?;
-                &later
+        let found;
+        let code: &FnCode = match self.target.known() {
+            Some(c) => c,
+            None => {
+                found = self.target.find(cx.env)?;
+                &found
             }
-            None => self.target.get(cx.env)?,
         };
         let dicts = self.dicts.eval(cx.dicts);
         with_slots(code.size, |slots| {

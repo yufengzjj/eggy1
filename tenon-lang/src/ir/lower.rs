@@ -1,12 +1,11 @@
-//! A checked program made into the IR: each case of `compile.rs` (`node`, `expr`, `tuple`,
-//! `closure`, `Built`, `DefCall`, `InlineCall`, `ApplyCode`, `joined`, `body`'s tail positions)
-//! decided here once, its result statements on atoms instead of closures.
+//! A checked program made into the IR: every rule of how a step, an expression, a call, a
+//! junction, a conversion and a function value run decided here once, as statements on atoms.
 
 use super::*;
 use crate::ast::{self, Cell, Fun, Head, Holds, Pipe, RoleCall, Slot};
 use crate::builtins::{BuiltinRef, Impl};
 use crate::traits::Method;
-use crate::compile::{self, ArgKind};
+use super::rules::{self, ArgKind};
 use crate::defs::Def;
 use crate::error::Error;
 use crate::hash::FastMap;
@@ -624,7 +623,7 @@ enum PFrame {
     },
 }
 
-/// The function whose body is lowered in tail position (`compile::Tail`).
+/// The function whose body is lowered in tail position.
 struct TailCx {
     def: Arc<Def>,
     made: bool,
@@ -727,7 +726,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         fb.params.push(PFrame::Def(plocals));
         fb.active = 1;
         let x = input.map_or(Atom::Nothing, Atom::Local);
-        let tail = !d.inline && compile::calls_itself(&d.body, d);
+        let tail = !d.inline && rules::calls_itself(&d.body, d);
         if tail {
             fb.tail = Some(TailCx { def: d.clone(), made: false });
         }
@@ -912,7 +911,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         self.let_(ty, Rhs::Global(g), None)
     }
 
-    // Steps (`compile::node`, `tail_node`).
+    // Steps.
 
     fn step(&mut self, p: &Pipe, x: Atom, tail: bool) -> R<Atom> {
         let tail = tail && self.tail.is_some();
@@ -1023,7 +1022,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             }
             Ok(v)
         };
-        match ps.iter().any(compile::may_bind) {
+        match ps.iter().any(rules::may_bind) {
             true => {
                 let b = self.block(run)?;
                 let ty = self.ty(&b.ret);
@@ -1044,7 +1043,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     fn scoped_if(&mut self, p: &Pipe, f: impl FnOnce(&mut Self) -> R<Atom>) -> R<Atom> {
-        match compile::may_bind(p) {
+        match rules::may_bind(p) {
             true => {
                 let b = self.block(f)?;
                 let ty = self.ty(&b.ret);
@@ -1054,7 +1053,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         }
     }
 
-    // Expressions (`compile::expr`, `tail_expr`).
+    // Expressions.
 
     fn expr(&mut self, e: &Pipe, x: Atom, tail: bool) -> R<Atom> {
         let tail = tail && self.tail.is_some();
@@ -1075,7 +1074,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         }
     }
 
-    // Tuples and function values given as values (`compile::tuple`, `tail_tuple`).
+    // Tuples and function values given as values.
 
     fn tuple(&mut self, p: &Pipe, x: Atom, tail: bool) -> R<Atom> {
         let tail = tail && self.tail.is_some();
@@ -1111,7 +1110,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         }
     }
 
-    /// The function value the term `p` stands for (`compile::closure`).
+    /// The function value the term `p` stands for.
     fn closure(&mut self, p: &Pipe, ty: Option<&Ty>) -> R<Atom> {
         match p {
             Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.read_var(n),
@@ -1127,7 +1126,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         }
     }
 
-    /// The function value of the step `p` no junction fills (`compile::unfilled`).
+    /// The function value of the step `p` no junction fills.
     fn unfilled(&mut self, p: &Pipe) -> R<Atom> {
         match p {
             Pipe::App(..) => {
@@ -1139,7 +1138,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         }
     }
 
-    /// The argument `q` as the value of a parameter of type `t` (`compile::arg`).
+    /// The argument `q` as the value of a parameter of type `t`.
     fn arg(&mut self, q: &Pipe, t: &Ty, x: Atom) -> R<Atom> {
         match (ArgKind::of(t), q) {
             (_, Pipe::Var(Slot::Global(_))) => self.expr(q, x, false),
@@ -1157,7 +1156,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         Ok(self.let_(ty, Rhs::Atom(Atom::Local(l)), None))
     }
 
-    // Junctions and conversions (`compile::joined`, `junction`, `role`).
+    // Junctions and conversions.
 
     /// `f` on `x` as the cell `cell` feeds it: through its junction, each value it fills made by
     /// its conversion, `f` given the value before that, which the site's arguments read.
@@ -1185,7 +1184,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         }
     }
 
-    /// The `@junction` `r` on `x`, its step `fill` (`compile::junction`).
+    /// The `@junction` `r` on `x`, its step `fill`.
     fn junction(&mut self, r: &RoleCall, x: Atom, fill: &mut dyn FnMut(&mut Self, Atom) -> R<Atom>) -> R<Atom> {
         let (sig, direct) = match &r.direct {
             Some(b) if b.values_end(r.args.len()) == 0 && matches!(b.imp, Impl::Native(_) | Impl::Declared) => (b.sig.clone(), Some(b.clone())),
@@ -1261,9 +1260,9 @@ impl<'a, 'c> Fb<'a, 'c> {
         Ok((conv, result))
     }
 
-    // Built-ins (`compile::Built`).
+    // Built-ins.
 
-    /// A call of an operator or a method that runs in place (`compile::fast_word`).
+    /// A call of an operator or a method that runs in place.
     fn fast(&mut self, b: &BuiltinRef, f: ast::Fast, args: &crate::ast::Args, x: &Atom) -> R<Atom> {
         let span = self.span(&Pipe::App(Fun::Builtin(b.clone()), args.clone()));
         match f {
@@ -1298,7 +1297,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     /// A call of a built-in fed `x`, its arguments reading `handed` where given (`Built::fed`);
     /// in tail position, as `Built::tail` makes it.
     fn builtin(&mut self, b: &BuiltinRef, args: &crate::ast::Args, x: Atom, handed: Option<Atom>, tail: bool) -> R<Atom> {
-        let tail = tail && compile::tail_builtin(b, args);
+        let tail = tail && rules::tail_builtin(b, args);
         let span = self.span(&Pipe::App(Fun::Builtin(b.clone()), args.clone()));
         let written = crate::flow::written_last_at(b, args).filter(|_| !b.sig.gives_nothing());
         let in_place = match written {
@@ -1621,7 +1620,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         }).collect()
     }
 
-    // Calls of functions that are not `@inline` (`compile::DefCall`, `TupleDef`).
+    // Calls of functions that are not `@inline`.
 
     /// A call of `c.def` fed `x`, its arguments reading `handed` where given; in tail position,
     /// a call of the function being lowered is made in place of its body's run.
@@ -1663,7 +1662,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     /// Whether a call of `d` is one of the function being lowered by name (`Tail::is_self`).
     fn is_self(&mut self, d: &Def) -> bool {
         let Some(t) = &mut self.tail else { return false };
-        let is = compile::is_self_call(d, &t.def);
+        let is = rules::is_self_call(d, &t.def);
         if is {
             t.made = true;
         }
@@ -1690,7 +1689,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         Ok(out)
     }
 
-    /// The call of `d` with the first `n` arguments of `args` on `x` (`Run::run_def`).
+    /// The call of `d` with the first `n` arguments of `args` on `x`.
     #[allow(clippy::too_many_arguments)]
     fn run_def(&mut self, d: &Arc<Def>, args: &crate::ast::Args, n: usize, vals: Option<Vec<Atom>>, x: Atom, read: Option<Atom>, me: bool, span: Option<Span>) -> R<Atom> {
         let frame = d.frame();
@@ -1789,11 +1788,11 @@ impl<'a, 'c> Fb<'a, 'c> {
     /// Whether a call of `d` with `args` passes each function parameter on as it is (`Tail::through`).
     fn through(&self, d: &Def, args: &crate::ast::Args, n: usize) -> bool {
         let in_inline = matches!(self.params.get(self.active), Some(PFrame::Inline { .. }));
-        !in_inline && compile::passes_through(d, args, n)
+        !in_inline && rules::passes_through(d, args, n)
     }
 
     /// A call of a function that gives a tuple or a function value read as a value
-    /// (`compile::TupleDef`).
+    ///.
     fn tuple_def(&mut self, c: &Arc<crate::defs::Call>, args: &crate::ast::Args, x: Atom, handed: Option<Atom>, tail: bool) -> R<Atom> {
         let d = self.lw.target(&c.def);
         let me = tail && self.is_self(&c.def);
@@ -1865,7 +1864,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                     return self.feed(cell, x, None, &mut |fb, _, y| fb.call_value(e.clone(), y, None, None));
                 }
                 let plain = cell.joint().is_none_or(|j| j.plain);
-                let in_tail = tail && frame_tail && plain && i < args.len() && args.cell.wrap(i).is_none() && self.tail.as_ref().is_some_and(|t| compile::calls_itself(&args[i], &t.def));
+                let in_tail = tail && frame_tail && plain && i < args.len() && args.cell.wrap(i).is_none() && self.tail.as_ref().is_some_and(|t| rules::calls_itself(&args[i], &t.def));
                 if in_tail {
                     let active = self.active;
                     self.active = caller;
@@ -1962,7 +1961,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         Ok(self.let_(result, Rhs::Apply(Apply { f, args, last: Some(x), handed, written: None }), None))
     }
 
-    // `@inline` calls (`compile::InlineCall`, `whole`).
+    // `@inline` calls.
 
     /// A call of the `@inline` function `c.def` fed `x`, its arguments reading `handed`; `step`:
     /// a step of it passes on `x` where it gives nothing.
@@ -2002,8 +2001,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         Ok(if nothing && step { x } else { r })
     }
 
-    /// The body of the call `c` with its first `n` arguments of `args` on `x` (`compile::whole`,
-    /// `Whole::run`): with the arguments in place where `direct` gives them and that runs as the
+    /// The body of the call `c` with its first `n` arguments of `args` on `x`: with the arguments in place where `direct` gives them and that runs as the
     /// call, else in a frame.
     #[allow(clippy::too_many_arguments)]
     fn whole(&mut self, c: &Arc<crate::defs::Call>, args: &crate::ast::Args, n: usize, direct: Option<&[Pipe]>, x: Atom, read: Option<Atom>, vals: Option<Vec<Atom>>, tail: bool) -> R<Atom> {
@@ -2083,7 +2081,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         Ok(v)
     }
 
-    // Applications (`compile::ApplyCode`, `Lambda`, `handed`).
+    // Applications.
 
     fn apply(&mut self, a: &Arc<ast::Apply>, x: Atom) -> R<Atom> {
         match a.takes_previous {
@@ -2193,8 +2191,8 @@ impl<'a, 'c> Fb<'a, 'c> {
         Ok((atoms, last))
     }
 
-    /// The function value of the call with parameters left `a` (`Lambda` of an `Apply`): its
-    /// parameters the holes, its body the call once each is given (`compile::handed`), the value
+    /// The function value of the call with parameters left `a` (of an `Apply`): its
+    /// parameters the holes, its body the call once each is given, the value
     /// its arguments read of type `handed` where the application gives one, else its last
     /// parameter's.
     fn lambda(&mut self, a: &Arc<ast::Apply>, hint: Option<&Ty>, handed: Option<Ty>) -> R<Atom> {
@@ -2232,7 +2230,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     /// The call `call` of a function value once each of its parameters is given, on `set`, its
-    /// arguments reading `handed` (`compile::handed`).
+    /// arguments reading `handed`.
     fn handed(&mut self, call: &Pipe, values: bool, set: Atom, handed: Option<Atom>) -> R<Atom> {
         let reads = handed.is_some();
         match call {
@@ -2251,7 +2249,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         }
     }
 
-    /// A function value over the term `p`, one parameter the value it is given (`compile::captured`):
+    /// A function value over the term `p`, one parameter the value it is given:
     /// it copies the variables it reads.
     fn captured(&mut self, p: &Pipe, ty: Option<Ty>, out: Option<&RoleCall>) -> R<Atom> {
         if let Pipe::Apply(a) = p

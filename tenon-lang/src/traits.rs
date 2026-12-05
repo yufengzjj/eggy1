@@ -160,10 +160,9 @@ pub struct ImplDef {
 
 /// How a method of an implementation runs.
 pub(crate) enum Method {
-    /// A `def`: `call` calls it with its arguments given (`Slot::Given(i)`) and passes it the
-    /// dictionaries of the implementation's context its constraints are (`vars` maps the
-    /// variables of its signature to the letters).
-    Def { def: Arc<super::defs::Def>, vars: Vec<u32>, call: Pipe, functions: Vec<bool>, code: super::compile::CodeSlot },
+    /// A `def`: `call` is a call of it whose cell holds the dictionaries of the implementation's
+    /// context its constraints are (`vars` maps the variables of its signature to the letters).
+    Def { def: Arc<super::defs::Def>, vars: Vec<u32>, call: Pipe },
     /// An `extern`: its declaration, its constraints on the letters.
     Extern { sig: &'static Sig, imp: Impl },
     /// The method of `eq` or `show` that `@derive` makes, by each tag and the type it carries:
@@ -242,9 +241,9 @@ impl Dict {
         *self.0.structural.get_or_init(|| self.0.imp.get().as_ref().is_none_or(ImplDef::structural) && self.0.subs.iter().all(Dict::structural))
     }
 
-    /// The method `m` of its trait on the values `vals` (`Value::Nothing` for the function
-    /// arguments `args` holds, a function value for one past them) and `last`, in the run of `env`.
-    pub(crate) fn run(&self, m: usize, args: &Arc<super::compile::Site>, vals: &[Value], last: Last, env: &Run) -> Steps {
+    /// The method `m` of its trait on the values `vals` (function values for its function
+    /// parameters) and `last`, in the run of `env`.
+    pub(crate) fn run(&self, m: usize, vals: &[Value], last: Last, env: &Run) -> Steps {
         let Some(imp) = &self.0.imp.get() else {
             return match self.0.tr.core {
                 Some(Core::Eq) => Ok(Value::Word(self.tuple_eq(env, &vals[0], last.get())? as u64)),
@@ -253,27 +252,12 @@ impl Dict {
             };
         };
         match &imp.methods[m] {
-            Method::Def { .. } if super::exec::chosen(env.passes) => super::exec::run_method(env, &imp, m, &self.0.subs, vals, last.value()),
-            Method::Def { call, functions, code, .. } => {
-                let mut given = Vec::with_capacity(functions.len());
-                for (i, f) in functions.iter().enumerate() {
-                    given.push(Some(match f {
-                        true if i < args.len() => args.fn_code(i)(env, &Value::Nothing)?,
-                        _ => vals.get(i).cloned().unwrap_or_else(|| last.get().clone()),
-                    }));
-                }
-                let code = code.get(|| super::compile::node(call, &super::compile::Layout::new()));
-                env.in_method(given, self.0.subs.clone(), || code(env, last.value()))
-            }
+            Method::Def { .. } => super::exec::run_method(env, imp, m, &self.0.subs, vals, last.value()),
             Method::Extern { sig, imp: run } => {
                 let ctx = imp.context();
                 let mine: Arc<[Dict]> = sig.wheres.iter().map(|w| self.0.subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
                 match run {
-                    Impl::Native(f) | Impl::Unstructural(f) if super::exec::chosen(env.passes) => env.with_state(std::rc::Rc::new(WhereDicts(mine)), || super::exec::call_native(f, env, vals, last)),
-                    Impl::Native(f) | Impl::Unstructural(f) => {
-                        let c = super::call::Call::new(args, vals, env);
-                        env.with_state(std::rc::Rc::new(WhereDicts(mine)), || f.call(&c, last))
-                    }
+                    Impl::Native(f) | Impl::Unstructural(f) => env.with_state(std::rc::Rc::new(WhereDicts(mine)), || super::exec::call_native(f, env, vals, last)),
                     Impl::Operator(o) => Ok(o.values(&vals[0], last.get())),
                     Impl::Declared => Err(Error::new(format!("{} is declared without code, which a program read to be lowered does not run", sig.name))),
                     _ => unreachable!("an extern method is native"),
@@ -349,7 +333,7 @@ impl Dict {
     /// The method `m` of its trait on the values `vals` and `last`, called from Rust.
     #[cfg(test)]
     pub fn call(&self, m: usize, vals: Vec<Value>, last: Value, env: &Run) -> Steps {
-        self.run(m, &super::compile::NO_SITE, &vals, Last::Own(last), env)
+        self.run(m, &vals, Last::Own(last), env)
     }
 
     /// `x == y` by this dictionary of `eq`.
@@ -357,12 +341,12 @@ impl Dict {
         if self.structural() {
             return Ok(x.same(y));
         }
-        Ok(super::builtins::word_of(&self.run(0, &super::compile::NO_SITE, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
+        Ok(super::builtins::word_of(&self.run(0, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
     }
 
     /// `x < y` by this dictionary of `ord`.
     pub fn lt(&self, env: &Run, x: &Value, y: &Value) -> Result<bool, Error> {
-        Ok(super::builtins::word_of(&self.run(0, &super::compile::NO_SITE, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
+        Ok(super::builtins::word_of(&self.run(0, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
     }
 
     /// The operator the method `m` of its implementation is (`Impl::Operator`), which a call
@@ -379,7 +363,7 @@ impl Dict {
         if self.structural() {
             return Ok(super::builtins::shown(x));
         }
-        match self.run(0, &super::compile::NO_SITE, &[], Last::Ref(x), env)? {
+        match self.run(0, &[], Last::Ref(x), env)? {
             Value::Str(t) => Ok(t.to_string()),
             v => unreachable!("show gives a text, not {}", super::builtins::shown(&v)),
         }
@@ -1130,10 +1114,9 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
             return Err(format!("{shown}: {} is @pure in {}, and its body is not pure", b.name, tr.shown()));
         }
         let args: Vec<Pipe> = (0..sig.params.len()).map(|i| Pipe::Var(super::ast::Slot::Given(i))).collect();
-        let functions = sig.params.iter().map(|p| matches!(p.ty, Ty::Fn(..))).collect();
         let call = Pipe::App(super::ast::Fun::Def(Arc::new(super::defs::Call::new(&def, &args)?)), args.into());
         out.push((def.clone(), Owner { what, wheres: def.wheres.clone(), obs: d.obs, before: None }));
-        methods.push(Method::Def { def, vars, call, functions, code: Default::default() });
+        methods.push(Method::Def { def, vars, call });
     }
     let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods, item: item.trim().to_string(), seq, context: WhereCell::default(), derived: false, structural: OnceLock::new(), _count: super::live::Counted::new(super::live::Kind::ImplDef) });
     super::names::parsed_mut(|p| p.space.add_impl(imp.clone()));

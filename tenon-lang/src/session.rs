@@ -3,8 +3,8 @@
 
 use crate::ast::{Holds, Pipe, Slot};
 use crate::check::holds_fn;
-use crate::eval::{Lex, StepKind, Value, clear_failed, step_kind, with_print};
-use crate::run::{DEFAULT_MAX_DEPTH, Gives, Top, run_tops, top_env, written};
+use crate::eval::{StepKind, Value, clear_failed, step_kind, with_print};
+use crate::run::{DEFAULT_MAX_DEPTH, Gives, Top, written};
 use crate::source::{Program, items_of, top_assignment};
 use crate::types::Ty;
 use crate::vars::{parsing, with_values};
@@ -16,13 +16,10 @@ pub struct Session {
     pub(crate) prog: Program,
     /// The values of the global variables.
     pub(crate) globals: Vec<Value>,
-    /// The run of each sequence (`Top::seq`) and the value its steps gave or passed on last.
-    pub(crate) lexes: Vec<Rc<Lex>>,
-    pub(crate) values: Vec<Option<Value>>,
-    /// Where the code made from the IR runs it (`exec::every`), what the steps so far left in
-    /// each sequence and its values (`exec::run_items`).
-    left: Vec<crate::ir::Left>,
-    left_values: Vec<Vec<Value>>,
+    /// What the steps so far left in each sequence (`Top::seq`), and its values
+    /// (`exec::run_items`).
+    pub(crate) left: Vec<crate::ir::Left>,
+    pub(crate) left_values: Vec<Vec<Value>>,
     /// The items fed that were read, in order, as `history` writes them; `info` finds the
     /// comments above the definitions of the program in it.
     pub(crate) history: String,
@@ -45,7 +42,7 @@ impl Session {
     /// Installs `libs` (`install`) and starts a program in the module `program`, its prelude run.
     pub fn new(libs: Vec<Library>) -> Result<Session, Error> {
         install(libs)?;
-        let mut s = Session { prog: Program::new(), globals: Vec::new(), lexes: Vec::new(), values: Vec::new(), left: Vec::new(), left_values: Vec::new(), history: String::new(), library: None, print: None };
+        let mut s = Session { prog: Program::new(), globals: Vec::new(), left: Vec::new(), left_values: Vec::new(), history: String::new(), library: None, print: None };
         let before = s.prog.snapshot();
         s.advance(&before, 0)?;
         Ok(s)
@@ -120,50 +117,10 @@ impl Session {
         Ok(Reply { value, shown, warnings })
     }
 
-    /// Runs the top-level steps from `from` on; the value of the program's own steps, and as
-    /// `shows` writes it where `write`. An error puts the values back as they were.
+    /// Runs the top-level steps from `from` on, lowered afresh, so that the functions they call
+    /// are those defined now; the value of the program's own steps, and as `shows` writes it
+    /// where `write`. An error puts the values back as they were.
     fn run(&mut self, from: usize, write: bool, shows: crate::ast::Cell) -> Result<(Option<Value>, Option<String>), Error> {
-        if crate::exec::every() {
-            return self.run_items(from, write, shows);
-        }
-        let p = &self.prog.passes;
-        while self.lexes.len() <= p.seqs.len() {
-            self.lexes.push(Lex::new(None));
-            self.values.push(None);
-        }
-        let regs: Vec<_> = self.lexes.iter().map(|l| l.regs().borrow().clone()).collect();
-        let (globals, values) = (self.globals.clone(), self.values.clone());
-        let (lexes, vals, print) = (&self.lexes, &mut self.values, self.print.clone());
-        let r = with_values(&mut self.globals, || {
-            parsing(&mut p.globals.clone(), || {
-                with_print(print, || {
-                    crate::registry::start();
-                    clear_failed();
-                    let env = top_env(p, &lexes[0], DEFAULT_MAX_DEPTH);
-                    run_tops(p.program[from..].iter(), &env, lexes, vals)?;
-                    env.lex.replace(Some(lexes[0].clone()));
-                    match write {
-                        true => written(&env, vals[0].as_ref(), shows),
-                        false => Ok(None),
-                    }
-                })
-            })
-        });
-        match r {
-            Ok(w) => Ok((self.values[0].clone(), w)),
-            Err(e) => {
-                (self.globals, self.values) = (globals, values);
-                for (l, r) in self.lexes.iter().zip(regs) {
-                    *l.regs().borrow_mut() = r;
-                }
-                Err(e)
-            }
-        }
-    }
-
-    /// `run` by the code made from the IR, lowered afresh, so that the functions it calls are
-    /// those defined now.
-    fn run_items(&mut self, from: usize, write: bool, shows: crate::ast::Cell) -> Result<(Option<Value>, Option<String>), Error> {
         self.prog.passes.lowered = Default::default();
         self.prog.passes.made = Default::default();
         let p = &self.prog.passes;
@@ -259,12 +216,7 @@ impl Session {
 
     /// The type and value of the variable `name`, read by a copy of the session.
     fn peek(&self, name: &str) -> Result<(String, String), Error> {
-        let lexes = self.lexes.iter().map(|l| {
-            let copy = Lex::new(None);
-            *copy.regs().borrow_mut() = l.regs().borrow().clone();
-            copy
-        });
-        let mut copy = Session { prog: self.prog.snapshot(), globals: self.globals.clone(), lexes: lexes.collect(), values: self.values.clone(), left: self.left.clone(), left_values: self.left_values.clone(), history: String::new(), library: None, print: self.print.clone() };
+        let mut copy = Session { prog: self.prog.snapshot(), globals: self.globals.clone(), left: self.left.clone(), left_values: self.left_values.clone(), history: String::new(), library: None, print: self.print.clone() };
         copy.prog.forget_previous();
         let t = copy.type_of(name)?;
         let shown = copy.feed(name)?.shown.unwrap_or_default();

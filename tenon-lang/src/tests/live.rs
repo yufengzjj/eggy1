@@ -179,7 +179,7 @@ fn failed_items_fed_again_and_again_leave_nothing() {
             }
         };
         fail_all(&mut s);
-        let held = |s: &Session| (s.globals.len(), s.lexes.len(), s.values.len(), s.history.len(), s.prog.passes.program.len(), s.prog.passes.defs.len());
+        let held = |s: &Session| (s.globals.len(), s.left.len(), s.left_values.len(), s.history.len(), s.prog.passes.program.len(), s.prog.passes.defs.len());
         let (before, sizes) = (counts(), held(&s));
         for _ in 0..50 {
             fail_all(&mut s);

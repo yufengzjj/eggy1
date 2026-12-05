@@ -28,7 +28,7 @@ struct Lazy {
 pub(crate) enum Src {
     /// A step as written.
     Step(Pipe),
-    /// The function value of a term (`compile::captured`): a call written whole takes the value
+    /// The function value of a term: a call written whole takes the value
     /// it is given whole.
     Value(Pipe),
     Def(Arc<Def>),

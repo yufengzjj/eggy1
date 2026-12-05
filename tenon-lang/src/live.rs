@@ -13,14 +13,13 @@ pub(crate) enum Kind {
     Def,
     ImplDef,
     Solved,
-    Code,
 }
 
 impl Kind {
     #[cfg(test)]
-    pub(crate) const ALL: [Kind; 11] = [
+    pub(crate) const ALL: [Kind; 10] = [
         Kind::Cell, Kind::CallDicts, Kind::Wraps, Kind::TyCell, Kind::Joint, Kind::RoleCall,
-        Kind::Builtin, Kind::Def, Kind::ImplDef, Kind::Solved, Kind::Code,
+        Kind::Builtin, Kind::Def, Kind::ImplDef, Kind::Solved,
     ];
 }
 

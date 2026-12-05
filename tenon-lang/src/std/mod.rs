@@ -4,11 +4,9 @@
 //! a call of an `Impl::Operator` evaluates in place on words; what a condition is; the types
 //! `num` and `text` by name, for the host.
 
-use super::ast::{Lit, Pipe};
 use super::builtins::Shaped;
 use super::builtins::{Impl, NativeFn, shown, word_of};
 use super::call::Call;
-use super::compile::Site;
 use super::error::Error;
 use super::eval::Value;
 use super::registry::Library;
@@ -249,29 +247,9 @@ fn assert_value(c: &Call, set: Value) -> Result<Value, Error> {
 /// arguments, the value it is given.
 fn print_values(c: &Call, set: Value) -> Result<Value, Error> {
     let (env, dicts) = (c.env(), c.dicts());
-    let shown = match c.site() {
-        _ if c.arg_count() == 0 => vec![dicts[0].show(env, &set)?],
-        None => c.values().iter().zip(dicts.iter()).map(|(v, d)| d.show(env, v)).collect::<Result<Vec<_>, _>>()?,
-        Some(args) => {
-            let args: &Site = args;
-            let mut vals = Vec::with_capacity(args.len());
-            for (i, a) in args.iter().enumerate() {
-                vals.push(match a {
-                    Pipe::Lit(Lit::Str(_)) => Value::Nothing,
-                    a if super::ast::gives_tuple(a) => args.tuple_code(i)(env, &set)?,
-                    _ => args.code(i)(env, set.clone())?,
-                });
-            }
-            c.failed().map_or(Ok(()), Err)?;
-            let mut shown = Vec::with_capacity(args.len());
-            for ((a, d), v) in args.iter().zip(dicts.iter()).zip(&vals) {
-                shown.push(match a {
-                    Pipe::Lit(Lit::Str(t)) => t.to_string(),
-                    _ => d.show(env, v)?,
-                });
-            }
-            shown
-        }
+    let shown = match c.arg_count() {
+        0 => vec![dicts[0].show(env, &set)?],
+        _ => c.values().iter().zip(dicts.iter()).map(|(v, d)| d.show(env, v)).collect::<Result<Vec<_>, _>>()?,
     };
     c.failed().map_or(Ok(()), Err)?;
     super::rt::io::print(&shown.join(" "));

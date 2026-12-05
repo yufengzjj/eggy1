@@ -613,6 +613,8 @@ struct Fc<'f> {
     /// The code written so far in the run under way has bound a local variable, so a function
     /// argument written there is not bare (`IdRule::IfBare`).
     bound_var: bool,
+    /// `bound_var` where each closure of a step was made, by its address.
+    made_at: HashMap<usize, bool>,
 }
 
 impl<'f> Fc<'f> {
@@ -647,6 +649,7 @@ impl<'f> Fc<'f> {
             uses: HashMap::new(),
             all: HashMap::new(),
             bound_var: false,
+            made_at: HashMap::new(),
         };
         let mut lets = Vec::new();
         walk_closures(&f.body, &mut lets);
@@ -719,13 +722,18 @@ impl<'f> Fc<'f> {
         }
     }
 
+    /// `bound_var` where the closure of a step `c` was made.
+    fn bound_at(&self, c: &Closure) -> bool {
+        self.made_at.get(&(std::ptr::from_ref(c) as usize)).copied().unwrap_or(self.bound_var)
+    }
+
     /// The number of the closure `c` made here (`IdRule`).
     fn rule_id(&self, c: &Closure) -> R<String> {
         Ok(match c.id {
             IdRule::None => "None".into(),
             IdRule::Fixed(n) => format!("Some({n})"),
             IdRule::IfBare(n) => match c.kind {
-                ClosureKind::ByRef if !self.bound_var => format!("Some({n})"),
+                ClosureKind::ByRef if !self.bound_at(c) => format!("Some({n})"),
                 ClosureKind::Copy if c.captures.is_empty() => format!("Some({n})"),
                 _ => "None".into(),
             },
@@ -1525,6 +1533,8 @@ impl<'f> Fc<'f> {
     /// A closure of a function argument: a Rust closure borrowing the locals of this run, with
     /// the maker of its function value where it is `Frozen`.
     fn by_ref(&mut self, g: &mut Gen, l: LocalId, c: &'f Closure) -> R<String> {
+        self.made_at.insert(std::ptr::from_ref(c) as usize, self.bound_var);
+        let id = self.rule_id(c)?;
         let ty = self.f.local(l).ty.clone();
         let (pa, pr) = g.fn_parts(&ty)?;
         let params = self.closure_params(c);
@@ -1533,7 +1543,6 @@ impl<'f> Fc<'f> {
         if self.repr[l as usize] != Repr::Frozen {
             return Ok(call);
         }
-        let id = self.rule_id(c)?;
         let (pre, fbody) = self.kept(g, c, &ty, false)?;
         Ok(format!("rt::Frozen({:?}, {id}, {call}, || {{\n{pre}rt::FnVal::new({:?}, {id}, move |cx: &Cx, {params}: {pa}| -> Result<{pr}, Error> {fbody})\n}})", c.name, c.value_name))
     }
@@ -1572,7 +1581,8 @@ impl<'f> Fc<'f> {
                 _ => Repr::Plain,
             };
         }
-        let bound = std::mem::replace(&mut self.bound_var, !free.is_empty());
+        let at = self.bound_at(c);
+        let bound = std::mem::replace(&mut self.bound_var, at);
         let hidden = self.hide_own(c);
         let fbody = self.closure_body(g, c, ty, &prelude);
         self.unhide(hidden);

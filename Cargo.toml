@@ -25,10 +25,6 @@ name = "lang_files"
 harness = false
 
 [[test]]
-name = "lang_files_ir"
-harness = false
-
-[[test]]
 name = "tenon"
 harness = false
 

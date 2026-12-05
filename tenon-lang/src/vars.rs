@@ -271,7 +271,7 @@ fn end_scope(d: u32) {
 }
 
 /// The scopes that end from now until `left_for_tail_call` end for a call in tail position,
-/// which runs in place of the body they are in (`compile::body`): their bindings stay with the
+/// which runs in place of the body they are in (`Tail::Loop`): their bindings stay with the
 /// scope of that body's rounds.
 pub(crate) fn leaving_for_tail_call() {
     TAIL_CALL.with(|t| t.set(true));

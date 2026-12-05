@@ -849,7 +849,7 @@ fn own_local(x: &Slot) -> bool {
 }
 
 /// Whether the value of the argument `e` of a call may be kept for later evaluations of the
-/// call (`eval::Kept`): pure, reading neither the previous step's output nor any variable but
+/// call (`ir::Stmt::keep`): pure, reading neither the previous step's output nor any variable but
 /// global ones.
 pub(crate) fn reusable(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
     !uses_previous(e) && !reads_run(e, false, &mut Vec::new()) && pure(e, defs)

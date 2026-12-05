@@ -857,7 +857,7 @@ mod compiled {
         super::super::registry::Global::compiled_value(i, read, bind)
     }
 
-    /// A compiled value as the closure compilation holds it, and back: what `Global` reads and
+    /// A compiled value as a run in process holds it, and back: what `Global` reads and
     /// binds of a global variable of compiled code.
     pub trait Conv: Sized {
         fn value(&self) -> super::super::eval::Value;

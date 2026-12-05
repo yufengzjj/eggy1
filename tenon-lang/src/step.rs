@@ -44,7 +44,7 @@ impl<'c> ArgStep<'c> {
     }
 
     fn fun(&self) -> &Fun<'c> {
-        self.fun.get_or_init(|| Fun::of(self.call, self.i))
+        self.fun.get_or_init(|| self.call.fun(self.i))
     }
 }
 
@@ -87,11 +87,11 @@ impl<A: Data> Cond<A> for ArgCond<'_> {
     }
 
     fn id(&self) -> Option<u64> {
-        Fun::of(self.call, self.i).id()
+        self.call.fun(self.i).id()
     }
 
     fn name(&self) -> String {
-        Fun::of(self.call, self.i).name()
+        self.call.fun(self.i).name()
     }
 }
 
