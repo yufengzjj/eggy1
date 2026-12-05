@@ -1,7 +1,7 @@
 //! The IR of mba's programs, read with mba registered by its sources alone
 //! (`Library::declared`): each program of `tests/lang/` the check passes, the default program
-//! with `mba.simplify` and all it calls, and a snapshot of a small program on mba
-//! (`tests/ir/laps.txt`, its own part; `UPDATE_GOLDEN=1` writes it).
+//! with `mba.simplify` and all it calls, the Rust path of each `extern` of mba, and a snapshot
+//! of a small program on mba (`tests/ir/laps.txt`, its own part; `UPDATE_GOLDEN=1` writes it).
 
 use std::path::PathBuf;
 use tenon_lang::{Library, Program, ir};
@@ -66,6 +66,18 @@ fn the_default_program_lowers() {
     let c = read("(import \"mba\")");
     let p = ir::compile_with(&c, &["mba.simplify"]).unwrap_or_else(|e| panic!("{e}"));
     assert!(p.fns.len() > 10, "{} functions", p.fns.len());
+}
+
+#[test]
+fn every_extern_of_mba_has_its_rust_path() {
+    install();
+    let mine: Vec<_> = tenon_lang::installed().builtins().iter().filter(|b| b.module == "mba" || b.module == "term").collect();
+    assert!(mine.len() > 50, "{} externs", mine.len());
+    for b in mine {
+        let host = ir::callee(b).host.unwrap_or_else(|| panic!("{}.{} has no Rust path", b.module, b.name));
+        assert!(host.path.starts_with("eggy1::"), "{}.{}: {}", b.module, b.name, host.path);
+        assert!(host.sig.is_none(), "{}.{}: declared without code, so its parameters are unknown", b.module, b.name);
+    }
 }
 
 /// A program on mba of its own def, which calls itself in tail position passing its function

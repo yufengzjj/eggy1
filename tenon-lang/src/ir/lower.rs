@@ -1865,19 +1865,24 @@ fn full_name(b: &crate::builtins::Builtin) -> String {
     }
 }
 
-/// What a call of `b` runs (`Callee`).
-fn callee(b: &crate::builtins::Builtin) -> Callee {
+/// What a call of the built-in `b` runs.
+pub fn callee(b: &crate::builtins::Builtin) -> Callee {
     let kind = match &b.imp {
         Impl::Declared => ImplKind::Declared,
         Impl::Native(f) | Impl::Unstructural(f) => ImplKind::Native { constrained: b.constrained, tail: f.choose().is_some() },
         _ => ImplKind::Native { constrained: b.constrained, tail: false },
     };
-    let host = b.typed().map(|t| HostFn {
-        path: t.path.to_string(),
-        params: t.params.iter().enumerate().map(|(i, s)| HostParam { shape: s.clone(), borrowed: i < 32 && t.borrowed >> i & 1 != 0 }).collect(),
-        result: t.result.clone(),
-        takes_cx: false,
-    });
+    let host = match b.typed() {
+        Some(t) => Some(HostFn {
+            path: crate::registry::plain_path(t.path),
+            sig: Some(HostSig {
+                params: t.params.iter().enumerate().map(|(i, s)| HostParam { shape: s.clone(), borrowed: i < 32 && t.borrowed >> i & 1 != 0 }).collect(),
+                result: t.result.clone(),
+                takes_cx: t.takes_cx,
+            }),
+        }),
+        None => crate::registry::installed().paths().of(b.sig).map(|path| HostFn { path, sig: None }),
+    };
     Callee { name: full_name(b), id: (b.id != usize::MAX).then_some(b.id), sig: b.sig.decl_full(), kind, host }
 }
 

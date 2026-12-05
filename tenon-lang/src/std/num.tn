@@ -5,20 +5,22 @@
 # stops at 0 (n - inf is 0), / gives inf for a 0 divisor and 0 for an inf one. A comparison or
 # !, &&, || gives 1 or 0. Every program opens it.
 
+(rust tenon_lang::rt::num)
+
 # Non-negative integers and inf, greater than all of them; the type of integer literals.
-(foreign @integers num word)
+(foreign @integers @rust u64 num word)
 
 # The number greater than every other, which arithmetic takes as +infinity.
 (extern @pure (inf) num)
 
 # 1 when a is 0.
-(extern @pure (! a:num) num)
+(extern @rust tenon_lang::rt::num::not @pure (! a:num) num)
 
 # 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
-(extern @pure (&& a:num b:a->num...) num)
+(extern @rust tenon_lang::rt::num::and @pure (&& a:num b:a->num...) num)
 
 # 1 when a or some b is not 0; each b is evaluated only while all before are 0.
-(extern @pure (|| a:num b:a->num...) num)
+(extern @rust tenon_lang::rt::num::or @pure (|| a:num b:a->num...) num)
 
 # Values that compare: a == b is 1 when a equals b, a != b is !(a == b). A tuple has it where
 # the type of each position has it, compared position by position.
@@ -27,16 +29,16 @@
   @pure (== x:a y:a) num)
 
 # Numbers are equal when they are the same number.
-(impl (eq num) (extern @pure (== x:num y:num) num))
+(impl (eq num) (extern @rust tenon_lang::rt::num::eq_num @pure (== x:num y:num) num))
 
 # Texts are equal when they are the same text.
-(impl (eq text) (extern @pure (== x:text y:text) num))
+(impl (eq text) (extern @rust tenon_lang::rt::num::eq_text @pure (== x:text y:text) num))
 
 # Lists are equal when they have the same length and equal elements, position by position.
-(impl (eq [a]) (extern @pure (== x:[a] y:[a]) num where a: eq))
+(impl (eq [a]) (extern @rust tenon_lang::rt::num::eq_list @pure (== x:[a] y:[a]) num where a: eq))
 
 # Two nones are equal, a none and a value are not, and two values are as a compares them.
-(impl (eq a?) (extern @pure (== x:a? y:a?) num where a: eq))
+(impl (eq a?) (extern @rust tenon_lang::rt::num::eq_opt @pure (== x:a? y:a?) num where a: eq))
 
 # 1 when x does not equal y.
 (def @inline (!= x y) !(x == y))
@@ -49,10 +51,10 @@
   @pure (< x:a y:a) num)
 
 # Numbers from the least, inf last.
-(impl (ord num) (extern @pure (< x:num y:num) num))
+(impl (ord num) (extern @rust tenon_lang::rt::num::less_num @pure (< x:num y:num) num))
 
 # Texts byte by byte, a text before the longer ones that start with it.
-(impl (ord text) (extern @pure (< x:text y:text) num))
+(impl (ord text) (extern @rust tenon_lang::rt::num::less_text @pure (< x:text y:text) num))
 
 # 1 when x comes after y.
 (def @inline (> x y) y < x)
@@ -76,7 +78,7 @@
 
 # Numbers, inf as +infinity: - stops at 0 and / rounds down.
 (impl (arith num)
-  (extern @pure (+ x:num y:num) num)
-  (extern @pure (- x:num y:num) num)
-  (extern @pure (* x:num y:num) num)
-  (extern @pure (/ x:num y:num) num))
+  (extern @rust tenon_lang::rt::num::add @pure (+ x:num y:num) num)
+  (extern @rust tenon_lang::rt::num::sub @pure (- x:num y:num) num)
+  (extern @rust tenon_lang::rt::num::mul @pure (* x:num y:num) num)
+  (extern @rust tenon_lang::rt::num::div @pure (/ x:num y:num) num))

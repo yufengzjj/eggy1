@@ -1,8 +1,10 @@
 # The module table, which the unit tests register: a foreign type with parameters and its
 # functions.
 
+(rust crate::tests::table)
+
 # A table from keys of type k to values of type v.
-(foreign (table k v) obj)
+(foreign @rust crate::tests::table::Table (table k v) obj)
 
 # A table without entries.
 (extern @pure (new_table) (table a b))

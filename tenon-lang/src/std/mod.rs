@@ -9,7 +9,7 @@ use super::builtins::{Impl, NativeFn, shown, word_of};
 use super::call::Call;
 use super::compile::Site;
 use super::error::Error;
-use super::eval::{Value, distinct};
+use super::eval::Value;
 use super::registry::Library;
 use super::rep::Carrier;
 use super::types::{Elem, Ty, no_args};
@@ -28,11 +28,15 @@ pub(crate) const SOURCES: [(&str, &str); 6] = [
     ("time", include_str!("time.tn")),
 ];
 
+/// The function `rt::$f` with its Rust path, for `Library::typed`.
+macro_rules! rt {
+    ($($f:tt)*) => {
+        super::registry::Named { f: super::rt::$($f)*, path: concat!("tenon_lang::rt::", stringify!($($f)*)) }
+    };
+}
+
 /// The language's modules every program opens.
 const OPENED: [&str; 6] = ["opt", "list", "pipe", "num", "io", "time"];
-
-/// The `num` that `inf` gives: greater than every other, +infinity to arithmetic.
-const INF: u64 = u64::MAX;
 
 /// The language's modules, the first library every host installs.
 pub fn library() -> Library {
@@ -49,15 +53,18 @@ pub fn library() -> Library {
     for (full, imp) in own() {
         l.imp(full, imp);
     }
-    l.native("pipe.if", NativeFn::tail(|c, x| {
-        let x = x.value();
-        let i = if c.holds(0, &x) { 1 } else { 2 };
-        Ok((i, x))
-    }));
-    l.func("num.inf", crate::native!(inf));
-    l.func("list.empty", crate::native!(empty));
-    l.func("list.index", crate::native!(index));
-    l.func("time.clock", crate::native!(clock));
+    l.typed("pipe.if", rt!(pipe::if_then::<Value>));
+    l.typed("num.inf", rt!(num::inf));
+    l.typed("num.(eq text).==", rt!(num::eq_text));
+    l.typed("num.(ord text).<", rt!(num::less_text));
+    l.imp("io.(show num).show", Impl::Unstructural(NativeFn::of(rt!(io::show_num))));
+    l.typed("io.(show text).show", rt!(io::show_text));
+    l.typed("list.empty", rt!(list::empty::<Value>));
+    l.typed("list.index", rt!(list::index::<Value>));
+    l.typed("list.one", rt!(list::one::<Value>));
+    l.typed("list.concat", rt!(list::concat::<Value>));
+    l.typed("pipe.id", rt!(pipe::id::<Value>));
+    l.typed("time.clock", rt!(time::clock));
     l
 }
 
@@ -83,29 +90,15 @@ impl Operator {
     }
 
     pub(crate) fn words(self, a: u64, b: u64) -> u64 {
+        use super::rt::num;
         match self {
-            Operator::Less => (a < b) as u64,
-            Operator::Equal => (a == b) as u64,
-            o => arith(o, a, b),
+            Operator::Less => num::less_num(a, b) as u64,
+            Operator::Equal => num::eq_num(a, b) as u64,
+            Operator::Add => num::add(a, b),
+            Operator::Sub => num::sub(a, b),
+            Operator::Mul => num::mul(a, b),
+            _ => num::div(a, b),
         }
-    }
-}
-
-/// `a op b` for `+ - * /`, `inf` as +infinity: `+` and `*` give `inf` on overflow or an `inf`
-/// operand, `-` stops at 0 (`n - inf` is 0), `/` gives `inf` for a 0 divisor and 0 for an
-/// `inf` one.
-fn arith(op: Operator, a: u64, b: u64) -> u64 {
-    match op {
-        Operator::Add if a != INF && b != INF => a.checked_add(b).unwrap_or(INF),
-        Operator::Mul if a != INF && b != INF => a.checked_mul(b).unwrap_or(INF),
-        Operator::Add | Operator::Mul => INF,
-        Operator::Sub if b == INF => 0,
-        Operator::Sub if a == INF => INF,
-        Operator::Sub => a.saturating_sub(b),
-        _ if b == 0 => INF,
-        _ if b == INF => 0,
-        _ if a == INF => INF,
-        _ => a / b,
     }
 }
 
@@ -139,42 +132,39 @@ impl Ty {
 
 
 
-/// The built-in functions and methods the language's modules declare, by full name, but those
-/// that are plain Rust functions.
+/// The built-in functions and methods of the language's modules that take functions or
+/// dictionaries, by full name, and the operators: Rust code on values, which calls the generic
+/// function its item declares where it has one (`std::list::map` for `list.map`).
 fn own() -> Vec<(&'static str, Impl)> {
     let op = Impl::Operator;
     vec![
-        ("pipe.union", Impl::owned(union)),
-        ("pipe.first", Impl::owned(first)),
+        ("pipe.union", Impl::owned(|c, l| {
+            let n = c.args().len();
+            let ps: Vec<_> = (0..n).map(|i| move |x: Vec<Value>| c.run(i, Value::Seq(x)).map(Value::into_elems)).collect();
+            super::rt::pipe::union(&ps, l.into_elems()).map(Value::Seq)
+        })),
+        ("pipe.first", Impl::owned(|c, l| {
+            let n = c.args().len();
+            if n == 0 {
+                return Ok(Value::Seq(Vec::new()));
+            }
+            let d = c.dicts()[0].clone();
+            let ps: Vec<_> = (0..n).map(|i| move |x: Vec<Value>| c.run(i, Value::Seq(x)).map(Value::into_elems)).collect();
+            super::rt::pipe::first(|a, b| d.eq(c.env(), a, b), &ps, l.into_elems()).map(Value::Seq)
+        })),
         ("num.(eq num).==", op(Operator::Equal)),
-        ("num.(eq text).==", Impl::native(|c, y| Ok(Value::Word(c.value(0).same(y.get()) as u64)))),
         ("num.(eq [a]).==", Impl::native(|c, y| {
             let (d, env) = (&c.dicts()[0], c.env());
             let (Value::Seq(a), Value::Seq(b)) = (c.value(0), y.get()) else {
                 return Ok(Value::Word(0));
             };
-            if a.len() != b.len() {
-                return Ok(Value::Word(0));
-            }
-            for (x, y) in a.iter().zip(b) {
-                if !d.eq(env, x, y)? {
-                    return Ok(Value::Word(0));
-                }
-            }
-            Ok(Value::Word(1))
+            Ok(Value::Word(super::rt::num::eq_list(|x, y| d.eq(env, x, y), a, b)? as u64))
         })),
         ("num.(eq a?).==", Impl::native(|c, y| {
-            Ok(Value::Word(match (c.value(0).as_some(), y.get().as_some()) {
-                (None, None) => true,
-                (Some(x), Some(y)) => c.dicts()[0].eq(c.env(), x, y)?,
-                _ => false,
-            } as u64))
+            let d = &c.dicts()[0];
+            Ok(Value::Word(super::rt::num::eq_opt(|x, y| d.eq(c.env(), x, y), c.value(0).as_some(), y.get().as_some())? as u64))
         })),
         ("num.(ord num).<", op(Operator::Less)),
-        ("num.(ord text).<", Impl::native(|c, y| Ok(Value::Word(match (c.value(0), y.get()) {
-            (Value::Str(a), Value::Str(b)) => a.as_bytes() < b.as_bytes(),
-            (a, b) => unreachable!("texts, not {} and {}", shown(a), shown(b)),
-        } as u64)))),
         ("num.(arith num).+", op(Operator::Add)),
         ("num.(arith num).-", op(Operator::Sub)),
         ("num.(arith num).*", op(Operator::Mul)),
@@ -182,153 +172,51 @@ fn own() -> Vec<(&'static str, Impl)> {
         ("num.!", op(Operator::Not)),
         ("num.&&", op(Operator::And)),
         ("num.||", op(Operator::Or)),
-        ("io.(show num).show", Impl::unstructural(|_, x| Ok(Value::Str(match x.get() {
-            Value::Word(INF) => "inf".into(),
-            v => shown(v).into(),
-        })))),
-        ("io.(show text).show", Impl::native(|_, x| Ok(x.value()))),
         ("io.(show [a]).show", Impl::native(|c, x| {
             let d = &c.dicts()[0];
-            let shown = x.get().elems().iter().map(|v| d.show(c.env(), v));
-            let shown = shown.collect::<Result<Vec<_>, _>>()?;
-            Ok(Value::Str(format!("[{}]", shown.join(", ")).into()))
+            Ok(Value::Str(super::rt::io::show_list(|v| d.show(c.env(), v), x.get().elems())?.into()))
         })),
-        ("io.(show a?).show", Impl::unstructural(|c, x| Ok(Value::Str(match x.get().as_some() {
-            None => "none".into(),
-            Some(v) => c.dicts()[0].show(c.env(), v)?.into(),
-        })))),
-        ("io.assert", Impl::owned(assert)),
-        ("io.print", Impl::owned(print)),
-        ("pipe.id", Impl::owned(|_, x| Ok(x))),
+        ("io.(show a?).show", Impl::unstructural(|c, x| {
+            let d = &c.dicts()[0];
+            Ok(Value::Str(super::rt::io::show_opt(|v| d.show(c.env(), v), x.get().as_some())?.into()))
+        })),
+        ("io.assert", Impl::owned(assert_value)),
+        ("io.print", Impl::owned(print_values)),
         ("pipe.same", Impl::native(|c, x| {
-            Ok(Value::Word(match (c.value(0).as_some(), x.get().as_some()) {
-                (Some(r), Some(x)) => c.dicts()[0].eq(c.env(), r, x)?,
-                _ => false,
-            } as u64))
+            let d = &c.dicts()[0];
+            Ok(Value::Word(super::rt::pipe::same(|a, b| d.eq(c.env(), a, b), c.value(0).as_some(), x.get().as_some())? as u64))
         })),
-        ("list.filter", Impl::owned(|c, l| {
-            Ok(Value::Seq(l.into_elems().into_iter().filter(|x| c.holds(0, x)).collect()))
-        })),
+        ("list.filter", Impl::owned(|c, l| super::rt::list::filter(|x| Ok(c.holds(0, x)), l.into_elems()).map(Value::Seq))),
         ("list.distinct", Impl::owned(|c, l| {
             let (d, env) = (&c.dicts()[0], c.env());
             if d.structural() {
-                return Ok(Value::Seq(distinct(l.into_elems())));
+                return Ok(Value::Seq(super::eval::distinct(l.into_elems())));
             }
-            let mut out: Vec<Value> = Vec::new();
-            for c in l.into_elems() {
-                let mut seen = false;
-                for o in &out {
-                    if d.eq(env, o, &c)? {
-                        seen = true;
-                        break;
-                    }
-                }
-                if !seen {
-                    out.push(c);
-                }
-            }
-            Ok(Value::Seq(out))
+            super::rt::list::distinct(|a, b| d.eq(env, a, b), l.into_elems()).map(Value::Seq)
         })),
-        ("list.map", Impl::owned(|c, l| {
-            let out = l.into_elems().into_iter().map(|x| c.run(0, x));
-            Ok(Value::Seq(out.collect::<Result<_, _>>()?))
-        })),
-        ("list.flat_map", Impl::owned(|c, l| {
-            let mut out = Vec::new();
-            for x in l.into_elems() {
-                out.extend(c.run(0, x)?.into_elems());
-            }
-            Ok(Value::Seq(out))
-        })),
-        ("list.filter_map", Impl::owned(|c, l| {
-            let mut out = Vec::new();
-            for x in l.into_elems() {
-                out.extend(c.run(0, x)?.into_some());
-            }
-            Ok(Value::Seq(out))
-        })),
-        ("list.one", Impl::owned(|_, x| Ok(Value::Seq(vec![x])))),
-        ("list.concat", Impl::owned(|c, y| {
-            let mut out = c.value(0).elems().to_vec();
-            out.extend(y.into_elems());
-            Ok(Value::Seq(out))
-        })),
-        ("list.any", Impl::native(|c, l| {
-            Ok(Value::Word(l.get().elems().iter().any(|x| c.holds(0, x)) as u64))
-        })),
-        ("list.all", Impl::native(|c, l| {
-            let l = l.get().elems();
-            Ok(Value::Word((!l.is_empty() && l.iter().all(|x| c.holds(0, x))) as u64))
-        })),
+        ("list.map", Impl::owned(|c, l| super::rt::list::map(|x| c.run(0, x), l.into_elems()).map(Value::Seq))),
+        ("list.flat_map", Impl::owned(|c, l| super::rt::list::flat_map(|x| c.run(0, x).map(Value::into_elems), l.into_elems()).map(Value::Seq))),
+        ("list.filter_map", Impl::owned(|c, l| super::rt::list::filter_map(|x| c.run(0, x).map(Value::into_some), l.into_elems()).map(Value::Seq))),
+        ("list.any", Impl::native(|c, l| super::rt::list::any(|x| Ok(c.holds(0, x)), l.get().elems()).map(|b| Value::Word(b as u64)))),
+        ("list.all", Impl::native(|c, l| super::rt::list::all(|x| Ok(c.holds(0, x)), l.get().elems()).map(|b| Value::Word(b as u64)))),
     ]
 }
 
-fn inf() -> u64 {
-    INF
-}
-
-fn empty() -> Vec<Value> {
-    Vec::new()
-}
-
-fn index(i: u64, l: &[Value]) -> Option<Value> {
-    usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get(i).cloned())
-}
-
-fn clock() -> u64 {
-    super::vars::epoch_ns() / 1_000_000
-}
-
-fn union(c: &Call, set: Value) -> Result<Value, Error> {
-    let mut out = Vec::new();
-    for i in 0..c.args().len() {
-        match c.run(i, set.clone())? {
-            Value::Seq(l) => out.extend(l),
-            v => unreachable!("a pipeline of union gives a list, not {}", shown(&v)),
-        }
-    }
-    Ok(Value::Seq(out))
-}
-
-fn first(c: &Call, set: Value) -> Result<Value, Error> {
-    if c.args().is_empty() {
-        return Ok(Value::Seq(Vec::new()));
-    }
-    let (d, env) = (c.dicts()[0].clone(), c.env());
-    for i in 0..c.args().len() {
-        let out = c.run(i, set.clone())?;
-        let (o, s) = (out.elems(), set.elems());
-        if o.is_empty() {
-            continue;
-        }
-        if o.len() != s.len() {
-            return Ok(out);
-        }
-        for (a, b) in o.iter().zip(s) {
-            if !d.eq(env, a, b)? {
-                return Ok(out);
-            }
-        }
-    }
-    Ok(set)
-}
-
-fn assert(c: &Call, set: Value) -> Result<Value, Error> {
-    if word_of(c.value(0)) != 0 {
-        return Ok(set);
-    }
-    Err(Error::new(match c.values().get(1) {
+/// `assert` on values: the message is `msg` where written, else the value it is given.
+fn assert_value(c: &Call, set: Value) -> Result<Value, Error> {
+    let msg = match c.values().get(1) {
         Some(Value::Str(m)) => m.to_string(),
         _ => match &set {
             Value::Str(t) => t.to_string(),
             v => shown(v),
         },
-    }))
+    };
+    super::rt::io::assert(word_of(c.value(0)) != 0, &msg).map(|()| set)
 }
 
 /// Evaluates each argument in order, then writes each by its dictionary of `show`; without
 /// arguments, the value it is given.
-fn print(c: &Call, set: Value) -> Result<Value, Error> {
+fn print_values(c: &Call, set: Value) -> Result<Value, Error> {
     let args: &Site = c.args();
     let (env, dicts) = (c.env(), c.dicts());
     let shown = match args.is_empty() {
@@ -354,10 +242,6 @@ fn print(c: &Call, set: Value) -> Result<Value, Error> {
         }
     };
     c.failed().map_or(Ok(()), Err)?;
-    let line = shown.join(" ");
-    #[cfg(test)]
-    super::builtins::PRINTED.with(|p| p.borrow_mut().push(line.clone()));
-    super::eval::printed(&format!("{line}
-"));
+    super::rt::io::print(&shown.join(" "));
     Ok(set)
 }

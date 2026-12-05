@@ -22,8 +22,9 @@ pub fn ownership(p: &Program) -> Program {
         let mut changed = false;
         for i in 0..p.fns.len() {
             let taken = taken(&p.fns[i], &takes);
-            for q in &mut p.fns[i].params {
-                if q.kind == ParamKind::Value && q.own == Own::Borrow && taken.contains(&q.local) {
+            let f = &mut p.fns[i];
+            for q in &mut f.params {
+                if q.kind == ParamKind::Value && q.own == Own::Borrow && taken.contains(&q.local) && !is_word(&f.locals[q.local as usize].ty) {
                     q.own = Own::Take;
                     changed = true;
                 }
@@ -103,7 +104,7 @@ fn taken_in(b: &Block, takes: &[Vec<bool>], out: &mut BTreeSet<LocalId>, top: bo
 /// `f` on each atom `r` keeps or passes on: given to a parameter the callee takes (a host
 /// function's as its `Typed` says, borrowed where it says nothing), put in a value, returned.
 fn consumed(r: &Rhs, takes: &[Vec<bool>], f: &mut dyn FnMut(&Atom)) {
-    let host = |c: &Callee, k: usize| c.host.as_ref().and_then(|h| h.params.get(k)).is_some_and(|p| !p.borrowed);
+    let host = |c: &Callee, k: usize| c.host.as_ref().and_then(|h| h.sig.as_ref()?.params.get(k)).is_some_and(|p| !p.borrowed);
     match r {
         Rhs::Atom(a) | Rhs::Freeze(a) | Rhs::Then(a, _) => f(a),
         Rhs::Convert(c, a) => match c {

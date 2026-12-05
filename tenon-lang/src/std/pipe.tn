@@ -1,6 +1,8 @@
 # The module pipe: the language's combinators of pipelines (tenon-lang/docs/std.md).
 # Every program opens it.
 
+(rust tenon_lang::rt::pipe)
+
 # The value unchanged.
 (extern @pure (id x:a) a)
 
@@ -11,7 +13,7 @@
 (extern (first p:[a]->[a]... l:[a]) [a] where a: eq)
 
 # p where c holds for x, else q.
-(extern (if c:a->num @tail p:a->b @tail q:a->b x:a) b)
+(extern @rust tenon_lang::rt::pipe::if_then (if c:a->num @tail p:a->b @tail q:a->b x:a) b)
 
 # 1 when r and x are values that are equal, as in (same (index 0 r) (index 0)); else 0.
 (extern @pure (same r:a? x:a?) num where a: eq)

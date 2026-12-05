@@ -10,7 +10,7 @@ fn f0 program.fib(n%0: num) -> num
     ret %4
   end  # n < 2
   let %8: fn(num) -> num = closure by_ref id #0(x%6) "id"
-    let %7: num = builtin pipe.id[num]() on x%6  # id
+    let %7: num = builtin pipe.id <id(any) -> any>[num]() on x%6  # id
     ret %7
   end  # id
   let %17: fn(num) -> num = closure by_ref id none(x%9) "(fib (n - 1)) + (fib (n - 2))"
@@ -23,7 +23,7 @@ fn f0 program.fib(n%0: num) -> num
     let %16: num = op +(%12, %15)  # (fib (n - 1)) + (fib (n - 2))
     ret %16
   end  # (fib (n - 1)) + (fib (n - 2))
-  let %18: num = builtin pipe.if @tail[num, num](%5, %8, %17) on %1  # (if (n < 2) id ((fib (n - 1)) + (fib (n - 2))) n)
+  let %18: num = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[num, num](%5, %8, %17) on %1  # (if (n < 2) id ((fib (n - 1)) + (fib (n - 2))) n)
   ret %18
 
 fn main main() -> num [scope]
@@ -45,7 +45,7 @@ fn f0 program.fib(n%0: num borrow) -> num
     ret %4
   end  # n < 2
   let %8: fn(num) -> num = closure by_ref id #0(x%6) "id"
-    let %7: num = builtin pipe.id[num]() on x%6  # id
+    let %7: num = builtin pipe.id <id(any) -> any>[num]() on x%6  # id
     ret %7
   end  # id
   let %17: fn(num) -> num = closure by_ref id none(x%9) "(fib (n - 1)) + (fib (n - 2))"
@@ -58,7 +58,7 @@ fn f0 program.fib(n%0: num borrow) -> num
     let %16: num = op +(%12, %15)  # (fib (n - 1)) + (fib (n - 2))
     ret %16
   end  # (fib (n - 1)) + (fib (n - 2))
-  let %18: num = builtin pipe.if @tail[num, num](%5, %8, %17) on %1  # (if (n < 2) id ((fib (n - 1)) + (fib (n - 2))) n)
+  let %18: num = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[num, num](%5, %8, %17) on %1  # (if (n < 2) id ((fib (n - 1)) + (fib (n - 2))) n)
   ret %18
 
 fn main main() -> num [scope]

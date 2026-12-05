@@ -1,11 +1,12 @@
 //! How the core holds values and how Rust code reads and makes them: the carriers, `Rep` for
-//! the Rust types of a carrier, and the adapters that make a plain Rust function a built-in
-//! (`NativeFn::of`, `NativeFn::of_call`), reading each argument as the type of its parameter.
+//! the Rust types of a carrier, and the adapters that make a typed host function a built-in
+//! (`NativeFn::of`), reading each argument as the type of its parameter.
 
 use super::builtins::{NativeFn, Typed};
 use super::call::Call;
 use super::error::Error;
-use super::eval::Value;
+use super::eval::{Cx, Last, Value};
+use super::step::{ArgCond, ArgStep, Cond, Step, Tail, TailParam};
 use super::value::{Foreign, Obj};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -34,7 +35,10 @@ impl Carrier {
 
 /// The values a Rust type stands for, which `install` checks against declared types: those of
 /// any type, of a type carried as a word, a text or a sequence of the values of its parameter,
-/// of the foreign type the Rust type of this id holds, of `X?`, of a tuple.
+/// of the foreign type the Rust type of this id holds, of `X?`, of a tuple; a function from
+/// the first to the second (`Step`), a condition on the first (`Cond`), the functions of a
+/// parameter written `...` (`Many`), the run's context (`Cx`), a `@tail` parameter called on
+/// the first (`TailParam`), and a result that has one called on the first (`Tail`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shape {
     Any,
@@ -44,6 +48,12 @@ pub enum Shape {
     Obj(std::any::TypeId, &'static str),
     Opt(Box<Shape>),
     Tuple(Vec<Shape>),
+    Step(Box<Shape>, Box<Shape>),
+    Cond(Box<Shape>),
+    Many(Box<Shape>),
+    Cx,
+    TailParam(Box<Shape>),
+    Tail(Box<Shape>),
 }
 
 impl std::fmt::Display for Shape {
@@ -59,6 +69,12 @@ impl std::fmt::Display for Shape {
                 let ss: Vec<String> = ss.iter().map(Shape::to_string).collect();
                 write!(f, "({})", ss.join(", "))
             }
+            Shape::Step(a, b) => write!(f, "a function from {a} to {b}"),
+            Shape::Cond(a) => write!(f, "a condition on {a}"),
+            Shape::Many(s) => write!(f, "several of {s}"),
+            Shape::Cx => f.write_str("the context"),
+            Shape::TailParam(a) => write!(f, "a @tail parameter on {a}"),
+            Shape::Tail(a) => write!(f, "a @tail parameter's call on {a}"),
         }
     }
 }
@@ -257,13 +273,22 @@ impl RepRef for Value {
     }
 }
 
-/// The type of a parameter of a built-in written as a Rust function: `Of<'a>` is what the
-/// function takes, read from a value that lives for `'a`.
+/// The type of a value parameter of a built-in written as a Rust function: `Of<'a>` is what
+/// the function takes, read from a value that lives for `'a`.
 pub trait Arg {
     type Of<'a>;
     /// The function borrows the value rather than taking it.
     const BORROWED: bool = false;
     fn arg(v: &Value) -> Self::Of<'_>;
+    /// The value of the last parameter `l`, taken where the function takes it whole; an owned
+    /// value it borrows is kept in `keep`.
+    #[inline]
+    fn last<'x, 's: 'x>(l: Last<'s>, keep: &'x mut Option<Value>) -> Self::Of<'x> {
+        match l {
+            Last::Ref(v) => Self::arg(v),
+            Last::Own(v) => Self::arg(keep.insert(v)),
+        }
+    }
     fn shape() -> Shape;
 }
 
@@ -290,6 +315,10 @@ macro_rules! owned_args {
             fn arg(v: &Value) -> $t {
                 <$t as Rep>::from_value(v)
             }
+            #[inline]
+            fn last<'x, 's: 'x>(l: Last<'s>, _: &'x mut Option<Value>) -> $t {
+                <$t as Rep>::from_value(l.get())
+            }
         })*
     };
 }
@@ -303,6 +332,37 @@ impl<T: Rep> Arg for Vec<T> {
     }
     fn arg(v: &Value) -> Vec<T> {
         Vec::from_value(v)
+    }
+}
+
+/// Any value, which a generic host function takes at `Value` (`typed!(id::<Value>)`).
+impl Arg for Value {
+    type Of<'a> = Value;
+    fn shape() -> Shape {
+        Shape::Any
+    }
+    #[inline]
+    fn arg(v: &Value) -> Value {
+        v.clone()
+    }
+    #[inline]
+    fn last<'x, 's: 'x>(l: Last<'s>, _: &'x mut Option<Value>) -> Value {
+        l.value()
+    }
+}
+
+/// A list of any values.
+impl Arg for Vec<Value> {
+    type Of<'a> = Vec<Value>;
+    fn shape() -> Shape {
+        Shape::Seq(Box::new(Shape::Any))
+    }
+    fn arg(v: &Value) -> Vec<Value> {
+        v.elems().to_vec()
+    }
+    #[inline]
+    fn last<'x, 's: 'x>(l: Last<'s>, _: &'x mut Option<Value>) -> Vec<Value> {
+        l.value().into_elems()
     }
 }
 
@@ -402,22 +462,284 @@ impl<T: Ret> Ret for Result<T, Error> {
     }
 }
 
-/// A Rust function that is a built-in without function parameters: its parameters in order,
-/// the last the declared last parameter. `M` is its signature, which tells the impls apart.
+/// A value a function argument takes or gives: one of a carrier's Rust types, or any value.
+pub trait Data: Sized {
+    fn make(self) -> Value;
+    fn read(v: Value) -> Self;
+    /// `f` on the value it is.
+    fn with_value<R>(&self, f: impl FnOnce(&Value) -> R) -> R;
+    fn shape() -> Shape;
+}
+
+impl<T: Rep + Clone> Data for T {
+    #[inline]
+    fn make(self) -> Value {
+        Rep::into_value(self)
+    }
+    #[inline]
+    fn with_value<R>(&self, f: impl FnOnce(&Value) -> R) -> R {
+        f(&self.clone().into_value())
+    }
+    #[inline]
+    fn read(v: Value) -> T {
+        Rep::from_value(&v)
+    }
+    fn shape() -> Shape {
+        <T as Rep>::shape()
+    }
+}
+
+impl Data for Value {
+    #[inline]
+    fn make(self) -> Value {
+        self
+    }
+    #[inline]
+    fn with_value<R>(&self, f: impl FnOnce(&Value) -> R) -> R {
+        f(self)
+    }
+    #[inline]
+    fn read(v: Value) -> Value {
+        v
+    }
+    fn shape() -> Shape {
+        Shape::Any
+    }
+}
+
+impl Data for Vec<Value> {
+    #[inline]
+    fn make(self) -> Value {
+        Value::Seq(self)
+    }
+    #[inline]
+    fn with_value<R>(&self, f: impl FnOnce(&Value) -> R) -> R {
+        f(&Value::Seq(self.clone()))
+    }
+    #[inline]
+    fn read(v: Value) -> Vec<Value> {
+        v.into_elems()
+    }
+    fn shape() -> Shape {
+        Shape::Seq(Box::new(Shape::Any))
+    }
+}
+
+/// A parameter of a typed host function before its last: a value (`Arg`), a function
+/// (`&dyn Step`), a condition (`&dyn Cond`), the functions of a parameter written `...`
+/// (`&[&dyn Step]`), a `@tail` parameter (`TailParam`) or the run's context (`&Cx`, first). The derived code holds what the
+/// call gives for it (`Hold`), views it (`View`) and passes the view on (`Of`).
+pub trait HostArg {
+    type Hold<'c>;
+    type View<'h>;
+    type Of<'v>;
+    /// The arguments of the call it takes: 0 for the context.
+    const TAKES: usize = 1;
+    const BORROWED: bool = false;
+    fn hold<'c>(c: &'c Call<'c>, i: usize) -> Self::Hold<'c>;
+    fn view<'h>(h: &'h Self::Hold<'_>) -> Self::View<'h>;
+    fn of<'v>(v: &'v Self::View<'_>) -> Self::Of<'v>;
+    fn shape() -> Shape;
+}
+
+impl<A: Arg> HostArg for A {
+    type Hold<'c> = &'c Value;
+    type View<'h> = &'h Value;
+    type Of<'v> = A::Of<'v>;
+    const BORROWED: bool = A::BORROWED;
+    #[inline]
+    fn hold<'c>(c: &'c Call<'c>, i: usize) -> &'c Value {
+        c.value(i)
+    }
+    #[inline]
+    fn view<'h>(h: &'h &Value) -> &'h Value {
+        h
+    }
+    #[inline]
+    fn of<'v>(v: &'v &Value) -> A::Of<'v> {
+        A::arg(v)
+    }
+    fn shape() -> Shape {
+        A::shape()
+    }
+}
+
+impl<'s, X: Data + 'static, Y: Data + 'static> HostArg for &'s (dyn Step<X, Y> + 's) {
+    type Hold<'c> = ArgStep<'c>;
+    type View<'h> = &'h (dyn Step<X, Y> + 'h);
+    type Of<'v> = &'v (dyn Step<X, Y> + 'v);
+    const BORROWED: bool = true;
+    #[inline]
+    fn hold<'c>(c: &'c Call<'c>, i: usize) -> ArgStep<'c> {
+        ArgStep::new(c, i)
+    }
+    #[inline]
+    fn view<'h>(h: &'h ArgStep<'_>) -> &'h (dyn Step<X, Y> + 'h) {
+        h
+    }
+    #[inline]
+    fn of<'v>(v: &'v &(dyn Step<X, Y> + '_)) -> &'v (dyn Step<X, Y> + 'v) {
+        *v
+    }
+    fn shape() -> Shape {
+        Shape::Step(Box::new(X::shape()), Box::new(Y::shape()))
+    }
+}
+
+impl<'s, X: Data + 'static> HostArg for &'s (dyn Cond<X> + 's) {
+    type Hold<'c> = ArgCond<'c>;
+    type View<'h> = &'h (dyn Cond<X> + 'h);
+    type Of<'v> = &'v (dyn Cond<X> + 'v);
+    const BORROWED: bool = true;
+    #[inline]
+    fn hold<'c>(c: &'c Call<'c>, i: usize) -> ArgCond<'c> {
+        ArgCond::new(c, i)
+    }
+    #[inline]
+    fn view<'h>(h: &'h ArgCond<'_>) -> &'h (dyn Cond<X> + 'h) {
+        h
+    }
+    #[inline]
+    fn of<'v>(v: &'v &(dyn Cond<X> + '_)) -> &'v (dyn Cond<X> + 'v) {
+        *v
+    }
+    fn shape() -> Shape {
+        Shape::Cond(Box::new(X::shape()))
+    }
+}
+
+/// The functions of a parameter written `...`: the arguments from its position to the last
+/// written.
+impl<'s, X: Data + 'static, Y: Data + 'static> HostArg for &'s [&'s (dyn Step<X, Y> + 's)] {
+    type Hold<'c> = Vec<ArgStep<'c>>;
+    type View<'h> = Vec<&'h (dyn Step<X, Y> + 'h)>;
+    type Of<'v> = &'v [&'v (dyn Step<X, Y> + 'v)];
+    const BORROWED: bool = true;
+    fn hold<'c>(c: &'c Call<'c>, i: usize) -> Vec<ArgStep<'c>> {
+        (i..c.arg_count()).map(|k| ArgStep::new(c, k)).collect()
+    }
+    fn view<'h>(h: &'h Vec<ArgStep<'_>>) -> Vec<&'h (dyn Step<X, Y> + 'h)> {
+        h.iter().map(|s| s as &dyn Step<X, Y>).collect()
+    }
+    #[inline]
+    fn of<'v>(v: &'v Vec<&(dyn Step<X, Y> + '_)>) -> &'v [&'v (dyn Step<X, Y> + 'v)] {
+        v
+    }
+    fn shape() -> Shape {
+        Shape::Many(Box::new(Shape::Step(Box::new(X::shape()), Box::new(Y::shape()))))
+    }
+}
+
+impl<X: Data + 'static> HostArg for TailParam<X> {
+    type Hold<'c> = usize;
+    type View<'h> = usize;
+    type Of<'v> = TailParam<X>;
+    const BORROWED: bool = true;
+    #[inline]
+    fn hold<'c>(_: &'c Call<'c>, i: usize) -> usize {
+        i
+    }
+    #[inline]
+    fn view<'h>(h: &'h usize) -> usize {
+        *h
+    }
+    #[inline]
+    fn of<'v>(v: &'v usize) -> TailParam<X> {
+        TailParam::new(*v)
+    }
+    fn shape() -> Shape {
+        Shape::TailParam(Box::new(X::shape()))
+    }
+}
+
+impl<'s, 't> HostArg for &'s Cx<'t> {
+    type Hold<'c> = &'c Cx<'c>;
+    type View<'h> = &'h Cx<'h>;
+    type Of<'v> = &'v Cx<'v>;
+    const TAKES: usize = 0;
+    const BORROWED: bool = true;
+    #[inline]
+    fn hold<'c>(c: &'c Call<'c>, _: usize) -> &'c Cx<'c> {
+        c.cx()
+    }
+    #[inline]
+    fn view<'h>(h: &'h &Cx<'_>) -> &'h Cx<'h> {
+        h
+    }
+    #[inline]
+    fn of<'v>(v: &'v &Cx<'_>) -> &'v Cx<'v> {
+        v
+    }
+    fn shape() -> Shape {
+        Shape::Cx
+    }
+}
+
+/// What a typed host function gives: a value (`Ret`), or a `@tail` parameter's call (`Tail`),
+/// which the code that called it makes. `Out` is what the code of its built-in makes of it
+/// (`out`), and `native` makes that code from `f`, the call and the value of its last parameter
+/// to `Out`.
+pub trait HostRet: Sized {
+    type Out;
+    fn out(self) -> Result<Self::Out, Error>;
+    fn native(f: impl Fn(&Call, Last<'_>) -> Result<Self::Out, Error> + Send + Sync + 'static, typed: Typed) -> NativeFn;
+    fn shape() -> Shape;
+}
+
+impl<T: Ret> HostRet for T {
+    type Out = Value;
+    #[inline(always)]
+    fn out(self) -> Result<Value, Error> {
+        self.ret()
+    }
+    fn native(f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static, typed: Typed) -> NativeFn {
+        NativeFn::with_typed(f, typed)
+    }
+    fn shape() -> Shape {
+        <T as Ret>::shape()
+    }
+}
+
+impl<A: Data + 'static> HostRet for Tail<A> {
+    type Out = (usize, Value);
+    #[inline(always)]
+    fn out(self) -> Result<(usize, Value), Error> {
+        Ok((self.param, self.x.make()))
+    }
+    fn native(f: impl Fn(&Call, Last<'_>) -> Result<(usize, Value), Error> + Send + Sync + 'static, typed: Typed) -> NativeFn {
+        NativeFn::with_tail(f, typed)
+    }
+    fn shape() -> Shape {
+        Shape::Tail(Box::new(A::shape()))
+    }
+}
+
+impl<A: Data + 'static> HostRet for Result<Tail<A>, Error> {
+    type Out = (usize, Value);
+    #[inline(always)]
+    fn out(self) -> Result<(usize, Value), Error> {
+        self?.out()
+    }
+    fn native(f: impl Fn(&Call, Last<'_>) -> Result<(usize, Value), Error> + Send + Sync + 'static, typed: Typed) -> NativeFn {
+        NativeFn::with_tail(f, typed)
+    }
+    fn shape() -> Shape {
+        Shape::Tail(Box::new(A::shape()))
+    }
+}
+
+/// A typed host function: its parameters in order (the run's context first where it takes it),
+/// the last the declared last parameter, and its result. `M` is its signature, which tells the
+/// impls apart.
 pub trait Native<M> {
     /// The built-in, `path` the function's Rust path.
     fn native(self, path: &'static str) -> NativeFn;
 }
 
-/// `Native` for a function that also reads the call, its first parameter.
-pub trait NativeOfCall<M> {
-    fn native(self) -> NativeFn;
-}
-
 macro_rules! natives {
     ($($a:ident)* ; $($last:ident)?) => {
-        impl<F, $($a: Arg + 'static,)* $($last: Arg + 'static,)? R: Ret + 'static>
-            Native<fn($($a,)* $($last)?) -> R> for F
+        impl<F, $($a: HostArg + 'static,)* $($last: Arg + 'static,)? R: HostRet + 'static>
+            Native<fn($($a,)*) -> ($($last,)? R,)> for F
         where
             F: Fn($($a,)* $($last)?) -> R
                 + for<'x> Fn($($a::Of<'x>,)* $($last::Of<'x>)?) -> R
@@ -425,45 +747,36 @@ macro_rules! natives {
         {
             #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
             fn native(self, path: &'static str) -> NativeFn {
+                let mut params = vec![$(<$a as HostArg>::shape(),)* $(<$last as Arg>::shape())?];
+                let takes_cx = params.first() == Some(&Shape::Cx);
+                if takes_cx {
+                    params.remove(0);
+                }
+                let mut borrowed = 0u32;
+                let mut k = 0;
+                $(if <$a as HostArg>::TAKES > 0 {
+                    borrowed |= (<$a as HostArg>::BORROWED as u32) << k;
+                    k += 1;
+                })*
+                $(borrowed |= (<$last as Arg>::BORROWED as u32) << k;)?
                 let typed = Typed {
                     f: Arc::new(self),
                     path,
                     sig: std::any::type_name::<fn($($a,)* $($last)?) -> R>(),
-                    params: vec![$($a::shape(),)* $($last::shape())?],
-                    borrowed: {
-                        let mut bits = 0u32;
-                        let mut k = 0;
-                        $(bits |= (<$a as Arg>::BORROWED as u32) << k;
-                        k += 1;)*
-                        $(bits |= (<$last as Arg>::BORROWED as u32) << k;)?
-                        bits
-                    },
-                    result: R::shape(),
+                    params,
+                    borrowed,
+                    result: <R as HostRet>::shape(),
+                    takes_cx,
                 };
-                NativeFn::with_typed(move |c, last| {
+                R::native(#[inline(always)] move |c, last| {
+                    let mut keep: Option<Value> = None;
                     let mut k = 0;
-                    $(let $a = c.arg::<$a>(k);
-                    k += 1;)*
-                    self($($a,)* $($last::arg(last.get()))?).ret()
+                    $(let $a = <$a as HostArg>::hold(c, k);
+                    k += <$a as HostArg>::TAKES;)*
+                    $(let $a = <$a as HostArg>::view(&$a);)*
+                    $(let $a = <$a as HostArg>::of(&$a);)*
+                    self($($a,)* $(<$last as Arg>::last(last, &mut keep))?).out()
                 }, typed)
-            }
-        }
-
-        impl<F, $($a: Arg + 'static,)* $($last: Arg + 'static,)? R: Ret + 'static>
-            NativeOfCall<fn($($a,)* $($last)?) -> R> for F
-        where
-            F: for<'e, 'p> Fn(&'e Call<'p>, $($a,)* $($last)?) -> R
-                + for<'x, 'e, 'p> Fn(&'e Call<'p>, $($a::Of<'x>,)* $($last::Of<'x>)?) -> R
-                + Send + Sync + 'static,
-        {
-            #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
-            fn native(self) -> NativeFn {
-                NativeFn::new(move |c, last| {
-                    let mut k = 0;
-                    $(let $a = c.arg::<$a>(k);
-                    k += 1;)*
-                    self(c, $($a,)* $($last::arg(last.get()))?).ret()
-                })
             }
         }
     };
@@ -476,16 +789,45 @@ natives!(A B; L);
 natives!(A B C; L);
 natives!(A B C D; L);
 natives!(A B C D E; L);
+natives!(A B C D E G; L);
+natives!(A B C D E G H; L);
+natives!(A B C D E G H I; L);
+natives!(A B C D E G H I J; L);
+natives!(A B C D E G H I J K; L);
+natives!(A B C D E G H I J K M; L);
+natives!(A B C D E G H I J K M N; L);
+natives!(A B C D E G H I J K M N O; L);
+natives!(A B C D E G H I J K M N O P; L);
+natives!(A B C D E G H I J K M N O P Q; L);
+natives!(A B C D E G H I J K M N O P Q S; L);
+natives!(A B C D E G H I J K M N O P Q S T; L);
+natives!(A B C D E G H I J K M N O P Q S T U; L);
+natives!(A B C D E G H I J K M N O P Q S T U V; L);
+
+/// A function of the run's context alone.
+impl<F, R: Ret + 'static> Native<fn(&'static Cx<'static>) -> (R,)> for F
+where
+    F: for<'x> Fn(&'x Cx<'x>) -> R + Copy + Send + Sync + 'static,
+{
+    fn native(self, path: &'static str) -> NativeFn {
+        let typed = Typed {
+            f: Arc::new(self),
+            path,
+            sig: std::any::type_name::<fn(&Cx) -> R>(),
+            params: Vec::new(),
+            borrowed: 0,
+            result: R::shape(),
+            takes_cx: true,
+        };
+        NativeFn::with_typed(move |c, _| self(c.cx()).ret(), typed)
+    }
+}
 
 impl NativeFn {
-    /// The plain Rust function `f` (`native!`) as a built-in: each argument read as its
-    /// parameter's type, the last from the value the call is given, the result made a value.
+    /// The typed host function `f` (`typed!`) as a built-in: each argument read as its
+    /// parameter's type, a function argument as a `Step` or `Cond`, the last from the value the
+    /// call is given, the result made a value.
     pub fn of<M>(f: super::registry::Named<impl Native<M>>) -> NativeFn {
         f.f.native(f.path)
-    }
-
-    /// `of` for a function that also reads the call, its first parameter.
-    pub fn of_call<M>(f: impl NativeOfCall<M>) -> NativeFn {
-        f.native()
     }
 }

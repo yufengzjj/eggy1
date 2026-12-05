@@ -24,7 +24,7 @@ fn f0 program.build(d%0: num) -> (program.tree num)
     let %17: (program.tree num) = tag node(%16)  # (node ((build (d - 1)), d, (build (d - 1))))
     ret %17
   end  # (node ((build (d - 1)), d, (build (d - 1))))
-  let %19: (program.tree num) = builtin pipe.if @tail[num, (program.tree num)](%4, %7, %18) on 0  # (if (d < 1) leaf (node ((build (d - 1)), d, (build (d - 1)))) 0)
+  let %19: (program.tree num) = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[num, (program.tree num)](%4, %7, %18) on 0  # (if (d < 1) leaf (node ((build (d - 1)), d, (build (d - 1)))) 0)
   ret %19
 
 fn f1 program.rounds(n%0: num, t%1: (program.tree num)) -> num
@@ -34,7 +34,7 @@ fn f1 program.rounds(n%0: num, t%1: (program.tree num)) -> num
     ret %4
   end  # n < 1
   let %8: fn(num) -> num = closure by_ref id #0(x%6) "id"
-    let %7: num = builtin pipe.id[num]() on x%6  # id
+    let %7: num = builtin pipe.id <id(any) -> any>[num]() on x%6  # id
     ret %7
   end  # id
   let %17: fn(num) -> num = closure by_ref id none(x%9) "(total t) + (rounds (n - 1) t)"
@@ -47,7 +47,7 @@ fn f1 program.rounds(n%0: num, t%1: (program.tree num)) -> num
     let %16: num = op +(%11, %15)  # (total t) + (rounds (n - 1) t)
     ret %16
   end  # (total t) + (rounds (n - 1) t)
-  let %18: num = builtin pipe.if @tail[num, num](%5, %8, %17) on 0  # (if (n < 1) id ((total t) + (rounds (n - 1) t)) 0)
+  let %18: num = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[num, num](%5, %8, %17) on 0  # (if (n < 1) id ((total t) + (rounds (n - 1) t)) 0)
   ret %18
 
 fn f2 program.total() on t%0: (program.tree num) -> num
@@ -80,7 +80,7 @@ program owned
 global g0 program.scale: num
 impl i0 (io.show num) in io: io.(show num).show
 
-fn f0 program.build(d%0: num take) -> (program.tree num)
+fn f0 program.build(d%0: num borrow) -> (program.tree num)
   let %4: fn(num) -> num = closure by_ref id none(x%1) "d < 1"
     let %2: num = d%0
     let %3: num = op <(%2, 1)  # d < 1
@@ -102,7 +102,7 @@ fn f0 program.build(d%0: num take) -> (program.tree num)
     let %17: (program.tree num) = tag node(%16)  ; moves %16  # (node ((build (d - 1)), d, (build (d - 1))))
     ret %17
   end  # (node ((build (d - 1)), d, (build (d - 1))))
-  let %19: (program.tree num) = builtin pipe.if @tail[num, (program.tree num)](%4, %7, %18) on 0  # (if (d < 1) leaf (node ((build (d - 1)), d, (build (d - 1)))) 0)
+  let %19: (program.tree num) = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[num, (program.tree num)](%4, %7, %18) on 0  # (if (d < 1) leaf (node ((build (d - 1)), d, (build (d - 1)))) 0)
   ret %19
 
 fn f1 program.rounds(n%0: num borrow, t%1: (program.tree num) take) -> num
@@ -112,7 +112,7 @@ fn f1 program.rounds(n%0: num borrow, t%1: (program.tree num) take) -> num
     ret %4
   end  # n < 1
   let %8: fn(num) -> num = closure by_ref id #0(x%6) "id"
-    let %7: num = builtin pipe.id[num]() on x%6  # id
+    let %7: num = builtin pipe.id <id(any) -> any>[num]() on x%6  # id
     ret %7
   end  # id
   let %17: fn(num) -> num = closure by_ref id none(x%9) "(total t) + (rounds (n - 1) t)"
@@ -125,7 +125,7 @@ fn f1 program.rounds(n%0: num borrow, t%1: (program.tree num) take) -> num
     let %16: num = op +(%11, %15)  # (total t) + (rounds (n - 1) t)
     ret %16
   end  # (total t) + (rounds (n - 1) t)
-  let %18: num = builtin pipe.if @tail[num, num](%5, %8, %17) on 0  # (if (n < 1) id ((total t) + (rounds (n - 1) t)) 0)
+  let %18: num = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[num, num](%5, %8, %17) on 0  # (if (n < 1) id ((total t) + (rounds (n - 1) t)) 0)
   ret %18
 
 fn f2 program.total() on t%0: (program.tree num) -> num

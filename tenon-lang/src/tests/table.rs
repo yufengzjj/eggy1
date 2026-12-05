@@ -10,7 +10,7 @@ use crate::run::{Options, run};
 use crate::types::Ty;
 use crate::value::Foreign;
 use crate::Library;
-use crate::native;
+use crate::typed;
 use std::rc::Rc;
 
 /// Entries in the order their keys were first put; its elements are values of the language.
@@ -64,7 +64,7 @@ pub(crate) fn library() -> Library {
     let mut l = Library::new("table");
     l.source("table", include_str!("table.tn"), "a table for tests");
     l.foreign::<Table>(crate::rust_path!(Table));
-    l.func("table.new_table", native!(new_table));
+    l.typed("table.new_table", typed!(new_table));
     l.imp("table.put", Impl::native(|c, t| {
         let t = table(t.get());
         let mut out = (*t.0).clone();
@@ -100,8 +100,8 @@ pub(crate) fn library() -> Library {
         }
         Ok(Value::Word(1))
     }));
-    l.func("table.count", native!(count));
-    l.func("table.keys", native!(keys));
+    l.typed("table.count", typed!(count));
+    l.typed("table.keys", typed!(keys));
     l.imp("table.(weighted (table k v)).weight", Impl::native(|c, t| {
         let (key, env) = (c.dicts()[0].clone(), c.env());
         let t = t.get();

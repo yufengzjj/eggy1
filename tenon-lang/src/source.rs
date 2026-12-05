@@ -6,7 +6,7 @@ use super::ast::{Pipe, Slot};
 use super::defs::{Def, DefKind, Definition, Defs, Named, sig_of};
 use super::hash::FastMap;
 use super::program::Compiled;
-use super::lexer::{NO_EXTERN, NO_FOREIGN, Tok, code_part, depth_of, lex};
+use super::lexer::{NO_EXTERN, NO_FOREIGN, NO_RUST, Tok, code_part, depth_of, lex};
 use super::elab::{TopNames, parse_assign_on, parse_statement};
 use super::error::Error;
 use super::types::Ty;
@@ -299,7 +299,8 @@ impl Compiled {
 
     fn apply_items(&mut self, text: &str, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
         let items = items_of(text)?;
-        let lexed: Vec<Lexed> = items.iter().map(|(_, s)| lex(s)).collect();
+        let registered = lets.registered();
+        let lexed: Vec<Lexed> = items.iter().map(|(_, s)| if registered && declared_only(s) { Ok(Vec::new()) } else { lex(s) }).collect();
         let at = |k: usize, e: String| if lines { format!("line {}: {e}", items[k].0) } else { e };
         let (groups, new, deps) = order(&items, &lexed, defs).map_err(|(k, e)| at(k, e))?;
         // After the imports the text starts with, which may be libraries (`import`).
@@ -343,11 +344,11 @@ impl Compiled {
     }
 
     fn item_read(&mut self, item: &str, toks: Option<&[Tok]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
-        let head = item.strip_prefix('(').map(|r| r.split(|c: char| c.is_whitespace() || c == '(' || c == ')').next().unwrap_or(""));
-        match head {
+        match head(item) {
             Some("import") => return self.import_item(item, defs, lets),
-            Some("extern" | "foreign") if lets.registered() => return Ok(()),
+            _ if lets.registered() && declared_only(item) => return Ok(()),
             Some("foreign") => return Err(NO_FOREIGN.into()),
+            Some("rust") => return Err(NO_RUST.into()),
             Some("def" | "extern") => return self.form(item, toks, defs, lets),
             Some("type") => {
                 let derived = super::sums::item(item, defs, lets.registered())?;
@@ -702,6 +703,18 @@ pub fn top_assignment(item: &str) -> Option<(&str, &str)> {
     let (name, val) = item.split_once('=')?;
     let name = name.trim_end();
     (super::names::is_name(name) && !val.starts_with('=')).then_some((name, val.trim()))
+}
+
+/// The word after the `(` an item starts with.
+fn head(item: &str) -> Option<&str> {
+    item.strip_prefix('(').map(|r| r.split(|c: char| c.is_whitespace() || c == '(' || c == ')').next().unwrap_or(""))
+}
+
+/// Whether the item `item` of a registered source is one the registry reads alone, which a
+/// program skips.
+fn declared_only(item: &str) -> bool {
+    let after = |h: &str| item.strip_prefix(h).is_some_and(|r| r.starts_with(|c: char| c.is_whitespace() || c == '(' || c == ')'));
+    after("(extern") || after("(foreign") || after("(rust")
 }
 
 /// An item lexed.

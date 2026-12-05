@@ -18,6 +18,8 @@ pub(crate) enum Tok {
     Arith(char),
     Num(u64),
     Name(String),
+    /// Names joined by `::`, a Rust path, which only a registered source writes.
+    Path(String),
     /// A string literal, its escapes read.
     Str(String),
     Assign,
@@ -111,7 +113,10 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
             }
             c if name_start(c as char) => {
                 let len = name_len(&s[i..])?;
-                (Tok::Name(s[i..i + len].to_string()), len)
+                match path_len(&s[i..], len) {
+                    p if p > len => (Tok::Path(s[i..i + p].to_string()), p),
+                    _ => (Tok::Name(s[i..i + len].to_string()), len),
+                }
             }
             _ if s.contains("(extern") => return Err(NO_EXTERN.into()),
             _ => return Err(format!("unexpected character {:?} in pipeline", s[i..].chars().next().unwrap())),
@@ -120,6 +125,20 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
         i += len;
     }
     Ok(out)
+}
+
+/// The length of the Rust path at the start of `s`, a name of length `name` followed by
+/// `::NAME ...`; `name` where none follows.
+fn path_len(s: &str, name: usize) -> usize {
+    let cs = s.as_bytes();
+    let mut at = name;
+    if cs[..name].contains(&b'.') {
+        return name;
+    }
+    while cs[at..].starts_with(b"::") && cs.get(at + 2).is_some_and(|c| name_start(*c as char)) {
+        at += 2 + cs[at + 2..].iter().take_while(|c| name_char(**c as char)).count();
+    }
+    at
 }
 
 /// The length of the name at the start of `s`: a part, or `MODULE.NAME`, two parts joined by
@@ -199,6 +218,8 @@ pub(crate) const NO_EXTERN: &str = "extern declarations are only read from the s
 
 pub(crate) const NO_FOREIGN: &str = "foreign types are only declared by the sources the language and the host register";
 
+pub(crate) const NO_RUST: &str = "Rust paths are only declared by the sources the language and the host register";
+
 pub(crate) fn show_tok(t: Option<&Tok>) -> String {
     match t {
         None => "the end".into(),
@@ -214,7 +235,7 @@ pub(crate) fn show_tok(t: Option<&Tok>) -> String {
             Tok::Cmp(c) => c.to_string(),
             Tok::Arith(c) => c.to_string(),
             Tok::Num(n) => n.to_string(),
-            Tok::Name(n) => n.clone(),
+            Tok::Name(n) | Tok::Path(n) => n.clone(),
             Tok::Str(t) => quoted(t),
             Tok::Assign => "=".into(),
             Tok::At => "@".into(),

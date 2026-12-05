@@ -1,6 +1,6 @@
 use crate::Library;
 use crate::builtins::*;
-use crate::native;
+use crate::typed;
 use crate::types::Ty;
 
 #[test]
@@ -130,12 +130,12 @@ fn install_reports_an_extern_without_code() {
 #[test]
 fn install_reports_code_without_an_extern() {
     let e = error(&[lib(F, |l| {
-        l.func("t1.f", native!(word)).func("t1.g", native!(word));
+        l.typed("t1.f", typed!(word)).typed("t1.g", typed!(word));
     })]);
     let no = "its sources declare no extern t1.g";
     assert_eq!(e, format!("library t: the code of t1.g is registered, and {no}"));
     let e = error(&[lib(F, |l| {
-        l.func("f", native!(word));
+        l.typed("f", typed!(word));
     })]);
     assert_eq!(e, "library t: the code of f is registered, and its sources declare no extern f");
 }
@@ -143,17 +143,17 @@ fn install_reports_code_without_an_extern() {
 #[test]
 fn install_reports_a_name_given_twice() {
     let e = error(&[lib(F, |l| {
-        l.func("t1.f", native!(word)).func("t1.f", native!(word));
+        l.typed("t1.f", typed!(word)).typed("t1.f", typed!(word));
     })]);
     assert_eq!(e, "library t: the code of t1.f is registered twice");
     let e = error(&[lib("# f.\n(extern (f x:num) num)\n# f.\n(extern (f y:num) num)", |l| {
-        l.func("t1.f", native!(word));
+        l.typed("t1.f", typed!(word));
     })]);
     assert_eq!(e, "library t: t1.f is declared twice");
     let two = [lib(F, |l| {
-        l.func("t1.f", native!(word));
+        l.typed("t1.f", typed!(word));
     }), lib(F, |l| {
-        l.func("t1.f", native!(word));
+        l.typed("t1.f", typed!(word));
     })];
     assert_eq!(error(&two), "library t: module t1 has two sources");
 }
@@ -161,7 +161,7 @@ fn install_reports_a_name_given_twice() {
 #[test]
 fn install_reports_an_operator_of_the_wrong_shape() {
     let e = error(&[lib("# not.\n(extern @pure (! a:num) num)", |l| {
-        l.func("t1.!", native!(word));
+        l.typed("t1.!", typed!(word));
     })]);
     assert_eq!(e, "(extern @pure (t1.! a:num) num): no code that fits its declaration");
 }
@@ -169,11 +169,11 @@ fn install_reports_an_operator_of_the_wrong_shape() {
 #[test]
 fn install_reports_carriers_and_rust_types_that_do_not_fit() {
     let e = error(&[lib(F, |l| {
-        l.func("t1.f", native!(text_of));
+        l.typed("t1.f", typed!(text_of));
     })]);
     assert!(e.ends_with("text_of (fn(&str) -> u64) takes a text as parameter 1"), "{e}");
     let e = error(&[lib(F, |l| {
-        l.func("t1.f", native!(word_text));
+        l.typed("t1.f", typed!(word_text));
     })]);
     assert!(e.ends_with("gives a text"), "{e}");
 }
@@ -199,7 +199,7 @@ fn install_reports_foreign_types_without_their_rust_types() {
 #[test]
 fn install_reports_a_module_opened_by_another_library() {
     let e = error(&[lib(F, |l| {
-        l.func("t1.f", native!(word)).opens("list");
+        l.typed("t1.f", typed!(word)).opens("list");
     })]);
     assert_eq!(e, "library t opens module list, which is none of its sources");
 }

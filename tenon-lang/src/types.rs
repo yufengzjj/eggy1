@@ -114,7 +114,7 @@ pub fn foreign_types() -> &'static [ForeignType] {
 /// The foreign type the item `item` of the source of `module` declares, after the types
 /// `before`.
 pub(crate) fn foreign_type(item: &str, module: &'static str, doc: Option<String>, before: &[ForeignType]) -> Result<ForeignType, String> {
-    let (attrs, name, params, carrier) = super::reader::foreign_item(&super::lexer::lex(item)?)?;
+    let super::reader::ForeignItem { attrs, name, params, carrier, .. } = super::reader::foreign_item(&super::lexer::lex(item)?)?;
     let doc = doc.ok_or_else(|| format!("{name} has no description: write one comment line right before it"))?;
     if before.iter().any(|t| t.name == name) {
         return Err(format!("type {name} is declared twice"));
@@ -868,7 +868,7 @@ pub struct Param {
     pub ty: Ty,
     pub rep: Rep,
     /// `@tail` on a function parameter of an `extern`: the built-in's result is what a call of
-    /// it gives (`NativeFn::tail`).
+    /// it gives (`Tail`).
     pub tail: bool,
 }
 

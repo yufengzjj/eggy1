@@ -1,11 +1,13 @@
 # The module term: the functions of the host's element type, a term, which the host
 # registers and every program opens.
 
+(rust eggy1::builtin_passes)
+
 # A term: an expression in the numeric type it is read in.
-(foreign term obj)
+(foreign @rust eggy1::cand::Cand term obj)
 
 # The node count; (size (main r)) of the first element of the list variable r.
-(extern @pure (size t:term) num)
+(extern @rust eggy1::cand::Cand::size @pure (size t:term) num)
 
 # The number of variables.
 (extern @pure (vars t:term) num)
@@ -29,7 +31,7 @@
 (extern @pure (div t:term) num)
 
 # The expression s, infix or an egglog term, read in the numeric type named ty: i64 u64 i32 u32 i16 u16 i8 u8.
-(extern @pure (parse ty:text s:text) term)
+(extern @rust eggy1::builtin_passes::parse_text @pure (parse ty:text s:text) term)
 
 # Terms are equal when they are the same expression in the same numeric type.
 (impl (eq term) (extern @pure (== x:term y:term) num))

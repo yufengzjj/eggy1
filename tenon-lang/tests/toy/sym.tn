@@ -1,7 +1,9 @@
 # The module sym: the toy host's element type, a symbol, which every program opens.
 
+(rust crate::toy)
+
 # A symbol: a piece of text that is a value of its own type.
-(foreign sym obj)
+(foreign @rust crate::toy::Sym sym obj)
 
 # The symbol of the text s.
 (extern @pure (sym s:text) sym)
@@ -13,7 +15,7 @@
 (extern @pure (vowels s:sym) num)
 
 # Symbols are equal when their texts are.
-(impl (eq sym) (extern @pure (== x:sym y:sym) num))
+(impl (eq sym) (extern @rust crate::toy::eq @pure (== x:sym y:sym) num))
 
 # A symbol as its text.
-(impl (show sym) (extern @pure (show s:sym) text))
+(impl (show sym) (extern @rust crate::toy::show_sym @pure (show s:sym) text))

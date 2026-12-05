@@ -15,6 +15,7 @@ const INTERNAL: &[&str] = &[
     "Dict::structural",
     "Elem::named",
     "Impl::Operator",
+    "Impl::Unstructural",
     "Impl::native",
     "Impl::owned",
     "Impl::unstructural",
@@ -28,20 +29,17 @@ const INTERNAL: &[&str] = &[
     "ast::Pipe",
     "ast::gives_tuple",
     "builtins::Impl",
-    "builtins::PRINTED",
     "builtins::shown",
     "builtins::word_of",
     "compile::Site",
     "eval::distinct",
-    "eval::printed",
     "types::Elem",
     "types::no_args",
-    "vars::epoch_ns",
 ];
 
 /// The names `pub use` lines of `text` re-export.
 fn surface(text: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
+    let mut out: BTreeSet<String> = text.lines().filter_map(|l| l.strip_prefix("pub mod ")).map(|m| m.trim_end_matches(';').to_string()).collect();
     for line in text.lines().filter_map(|l| l.strip_prefix("pub use ")) {
         let path = line.trim_end_matches(';');
         let names: Vec<&str> = match path.find('{') {
@@ -148,7 +146,8 @@ impl Defined {
 /// has by the names `code` calls: of the receiver's type where `code` writes it for the
 /// receiver's name, else of every type that has one by the name unless a public type has one.
 fn internal(code: &str, public: &BTreeSet<String>, d: &Defined) -> BTreeSet<String> {
-    let mut out: BTreeSet<String> = paths(code).into_iter().filter(|p| !public.contains(p.rsplit("::").next().unwrap())).collect();
+    let public_path = |p: &String| public.contains(p.rsplit("::").next().unwrap()) || public.contains(p.split("::").next().unwrap());
+    let mut out: BTreeSet<String> = paths(code).into_iter().filter(|p| !public_path(p)).collect();
     for (at, _) in code.match_indices("::") {
         let ty = &code[..at];
         let ty = &ty[ty.rfind(|c| !word(c)).map_or(0, |i| i + 1)..];

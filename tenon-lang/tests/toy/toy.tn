@@ -2,6 +2,8 @@
 # global variables, the junctions, definitions a program may redefine, and built-in functions
 # over symbols, some taking functions, a budget or the library's state.
 
+(rust crate::toy)
+
 # The value as it is, each element of a list with the results kept, joined or with their nones
 # dropped; a value made the some of it where a step takes X?, or the list of it where it takes [X].
 (def @junction (apply step x) (step x))
@@ -53,7 +55,7 @@ time_limit = inf
 (def (pipeline g:[sym]) g | (scope steps))
 
 # The built-in functions that make or choose symbols give their last parameter back, as their
-# result type, once the clock is past time_limit.
+# result type, once the clock is past time_limit: each checks it itself.
 
 # The symbol in capitals.
 (extern (upper s:sym) sym)
@@ -113,10 +115,10 @@ time_limit = inf
 (extern (alt k:num @tail p:a->b @tail q:a->b x:a) b)
 
 # A budget, which new_tally and tally make and memo takes from.
-(foreign tally obj)
+(foreign @rust crate::toy::Tally tally obj)
 
 # A budget as tally(N), N the count it has left.
-(impl (show tally) (extern @pure (show t:tally) text))
+(impl (show tally) (extern @rust crate::toy::show_tally @pure (show t:tally) text))
 
 # A tally of n.
 (extern (new_tally n:num) tally)

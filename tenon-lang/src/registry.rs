@@ -13,7 +13,6 @@ use std::any::{Any, TypeId};
 use std::sync::{Arc, Mutex, OnceLock};
 
 type Factory = Arc<dyn Fn(&'static Sig) -> Impl + Send + Sync>;
-type Around = Arc<dyn Fn(&'static Sig, Impl) -> Impl + Send + Sync>;
 type OnStart = Arc<dyn Fn(&Start) + Send + Sync>;
 
 /// The Rust type that holds the values of a foreign type.
@@ -29,7 +28,7 @@ pub struct RustType {
 
 /// What a host registers with the language: its sources, the Rust code of each `extern` item
 /// they declare, by full name, the Rust types of the foreign types they declare, the modules
-/// every program opens, a wrapper around its own code, and what it does when a program starts.
+/// every program opens, and what it does when a program starts.
 pub struct Library {
     name: &'static str,
     /// Its sources alone, without code (`declared`).
@@ -38,7 +37,6 @@ pub struct Library {
     opens: Vec<&'static str>,
     types: Vec<RustType>,
     defs: Vec<(String, Factory)>,
-    around: Option<Around>,
     on_start: Option<OnStart>,
 }
 
@@ -52,7 +50,6 @@ impl Library {
             opens: Vec::new(),
             types: Vec::new(),
             defs: Vec::new(),
-            around: None,
             on_start: None,
         }
     }
@@ -83,7 +80,7 @@ impl Library {
     }
 
     /// `T` holds the values of the foreign type `T::NAME`, carried as `obj`; `path` is its Rust
-    /// path (`rust_path!`).
+    /// path (`rust_path!`), which the type's `foreign` item declares.
     pub fn foreign<T: Foreign>(&mut self, path: &'static str) -> &mut Library {
         self.rust_type::<T>(T::NAME, path, Carrier::Obj)
     }
@@ -120,22 +117,10 @@ impl Library {
         self
     }
 
-    /// `define` with the plain Rust function `f` (`native!`).
-    pub fn func<M>(&mut self, full: &str, f: Named<impl Native<M>>) -> &mut Library {
+    /// The code of the `extern` item of full name `full`: the typed host function `f`
+    /// (`typed!`), whose path the item declares.
+    pub fn typed<M>(&mut self, full: &str, f: Named<impl Native<M>>) -> &mut Library {
         self.native(full, NativeFn::of(f))
-    }
-
-    /// `f` makes the native code of each `extern` item of this library from its declaration
-    /// and the code registered for it.
-    pub fn around(
-        &mut self,
-        f: impl Fn(&'static Sig, NativeFn) -> NativeFn + Send + Sync + 'static,
-    ) -> &mut Library {
-        self.around = Some(Arc::new(move |sig, imp| match imp {
-            Impl::Native(n) => Impl::Native(f(sig, n)),
-            imp => imp,
-        }));
-        self
     }
 
     /// `f` runs when a program starts, before its first step.
@@ -145,25 +130,30 @@ impl Library {
     }
 }
 
-/// A plain Rust function and its Rust path, which `native!` writes.
+/// A typed host function and its Rust path, which `typed!` writes.
 pub struct Named<F> {
     pub f: F,
     pub path: &'static str,
 }
 
-/// The Rust path of the item `p` written in the module the macro is used in.
+/// The Rust path of the item `p` written in the module the macro is used in; a path from
+/// `crate::` is from the root of the crate it is used in.
 #[macro_export]
 macro_rules! rust_path {
-    ($p:path) => {
-        concat!(module_path!(), "::", stringify!($p))
+    (crate :: $($p:tt)+) => {
+        concat!(env!("CARGO_CRATE_NAME"), "::", stringify!($($p)+))
+    };
+    ($($p:tt)+) => {
+        concat!(module_path!(), "::", stringify!($($p)+))
     };
 }
 
-/// The plain Rust function `f` with its Rust path, for `Library::func`.
+/// The typed host function `f` with its Rust path, for `Library::typed`; a generic one is
+/// written at the types it is registered at (`typed!(id::<Value>)`).
 #[macro_export]
-macro_rules! native {
-    ($f:path) => {
-        $crate::Named { f: $f, path: $crate::rust_path!($f) }
+macro_rules! typed {
+    ($($f:tt)+) => {
+        $crate::Named { f: $($f)+, path: $crate::rust_path!($($f)+) }
     };
 }
 
@@ -179,6 +169,8 @@ pub(crate) struct Items {
     pub(crate) types: Vec<Item>,
     pub(crate) externs: Vec<Item>,
     pub(crate) impls: Vec<Item>,
+    /// The source's `(rust MODULE)`, one at most.
+    pub(crate) rust: Vec<Item>,
     /// The `extern` items read (`read_externs`), in order.
     pub(crate) read: Vec<super::reader::Extern>,
 }
@@ -249,6 +241,7 @@ impl Items {
             "type" => |i| &mut i.types,
             "extern" => |i| &mut i.externs,
             "impl" => |i| &mut i.impls,
+            "rust" => |i| &mut i.rust,
             _ => return None,
         })
     }
@@ -267,10 +260,10 @@ pub struct Registry {
     names: Vec<&'static str>,
     sources: Vec<Source>,
     opened: Vec<&'static str>,
-    defs: FastMap<String, (Factory, usize)>,
+    defs: FastMap<String, Factory>,
     /// The modules of the sources of the libraries registered without code.
     declared: Vec<&'static str>,
-    arounds: Vec<Option<Around>>,
+    paths: Paths,
     starts: Vec<OnStart>,
     types: Vec<RustType>,
     outcome: OnceLock<Result<(), Error>>,
@@ -297,16 +290,21 @@ impl Registry {
         self.sources.iter().find(|s| s.module == module)
     }
 
-    /// The code of the `extern` item declared `sig`, wrapped by its library's `around`.
+    /// The code of the `extern` item declared `sig`.
     pub(crate) fn implementation(&self, sig: &'static Sig) -> Option<Impl> {
-        let Some((f, lib)) = self.defs.get(&sig.full()) else {
+        let Some(f) = self.defs.get(&sig.full()) else {
             return self.declared.contains(&sig.module.as_str()).then_some(Impl::Declared);
         };
-        let imp = f(sig);
-        Some(match &self.arounds[*lib] {
-            Some(around) => around(sig, imp),
-            None => imp,
-        })
+        Some(f(sig))
+    }
+
+    /// The Rust path the `extern` item declared `sig` declares.
+    pub fn rust_path(&self, sig: &Sig) -> Option<String> {
+        self.paths.of(sig)
+    }
+
+    pub(crate) fn paths(&self) -> &Paths {
+        &self.paths
     }
 
     /// The Rust type registered for the foreign type `name`.
@@ -346,8 +344,8 @@ pub fn install(libs: Vec<Library>) -> Result<(), Error> {
         }
         return r.outcome.get().cloned().unwrap_or(Ok(()));
     }
-    let sources = check_names(&libs).map_err(Error::new)?;
-    let r: &'static Registry = Box::leak(Box::new(registry(libs, sources)));
+    let (sources, paths) = check_names(&libs).map_err(Error::new)?;
+    let r: &'static Registry = Box::leak(Box::new(registry(libs, sources, paths)));
     INSTALLED.set(r).unwrap_or_else(|_| unreachable!("installed under the lock"));
     let outcome = build().map_err(Error::new);
     r.outcome.set(outcome.clone()).unwrap_or_else(|_| unreachable!("installed under the lock"));
@@ -355,20 +353,20 @@ pub fn install(libs: Vec<Library>) -> Result<(), Error> {
 }
 
 /// The registry of `libs`, whose sources' items are `sources`.
-fn registry(libs: Vec<Library>, sources: Vec<Items>) -> Registry {
+fn registry(libs: Vec<Library>, sources: Vec<Items>, paths: Paths) -> Registry {
     let mut r = Registry {
         names: libs.iter().map(|l| l.name).collect(),
         sources: Vec::new(),
         opened: Vec::new(),
         defs: FastMap::default(),
         declared: Vec::new(),
-        arounds: Vec::new(),
+        paths,
         starts: Vec::new(),
         types: Vec::new(),
         outcome: OnceLock::new(),
     };
     let mut sources = sources.into_iter();
-    for (k, lib) in libs.into_iter().enumerate() {
+    for lib in libs {
         for (module, text, about) in lib.sources {
             if lib.declared {
                 r.declared.push(module);
@@ -377,8 +375,7 @@ fn registry(libs: Vec<Library>, sources: Vec<Items>) -> Registry {
             r.sources.push(Source { module, text, about, items });
         }
         r.opened.extend(lib.opens);
-        r.defs.extend(lib.defs.into_iter().map(|(n, f)| (n, (f, k))));
-        r.arounds.push(lib.around);
+        r.defs.extend(lib.defs);
         r.starts.extend(lib.on_start);
         r.types.extend(lib.types);
     }
@@ -393,7 +390,7 @@ fn build() -> Result<(), String> {
     super::traits::registered();
     super::sums::postfix();
     for b in super::builtins::BUILTINS.iter() {
-        check_code(b.sig, &b.imp)?;
+        check_code(b.sig, &b.imp, &installed().paths)?;
     }
     super::source::prelude_names();
     Ok(())
@@ -402,7 +399,7 @@ fn build() -> Result<(), String> {
 /// Checks the libraries `libs` as `install` does without installing them, the declarations of
 /// their `extern` items read with the types and traits of the libraries installed.
 pub fn check(libs: &[Library]) -> Result<(), Error> {
-    let sources = check_names(libs).map_err(Error::new)?;
+    let (sources, paths) = check_names(libs).map_err(Error::new)?;
     let mut items = sources.iter();
     for lib in libs {
         for (module, ..) in &lib.sources {
@@ -414,9 +411,7 @@ pub fn check(libs: &[Library]) -> Result<(), Error> {
                 let sig: &'static Sig = Box::leak(Box::new(sig));
                 let full = sig.full();
                 let (_, f) = lib.defs.iter().find(|(n, _)| *n == full).expect("its code");
-                let imp = f(sig);
-                let imp = lib.around.as_ref().map_or(imp.clone(), |a| a(sig, imp));
-                check_code(sig, &imp).map_err(Error::new)?;
+                check_code(sig, &f(sig), &paths).map_err(Error::new)?;
             }
         }
     }
@@ -426,14 +421,16 @@ pub fn check(libs: &[Library]) -> Result<(), Error> {
 /// Checks that the modules of the sources of `libs` are distinct, that each library opens only
 /// its own, that every `extern` item, an `impl`'s too, has its code in its library and every
 /// code an `extern` item, each once, and that the Rust types are those of the `foreign` items
-/// of their library, each once and with its carrier; gives the items of each source.
-fn check_names(libs: &[Library]) -> Result<Vec<Items>, String> {
+/// of their library, each once, with its carrier and the path its item declares; gives the
+/// items of each source and the Rust path each `extern` item declares.
+fn check_names(libs: &[Library]) -> Result<(Vec<Items>, Paths), String> {
     let mut out = Vec::new();
+    let mut paths = Paths::default();
     let mut modules: Vec<&str> = Vec::new();
     for lib in libs {
         let name = lib.name;
         let mut declared: Vec<String> = Vec::new();
-        let mut foreign: Vec<(String, Carrier)> = Vec::new();
+        let mut foreign: Vec<(String, Carrier, Option<String>)> = Vec::new();
         for (module, text, _) in &lib.sources {
             if modules.contains(module) {
                 return Err(format!("library {name}: module {module} has two sources"));
@@ -441,21 +438,22 @@ fn check_names(libs: &[Library]) -> Result<Vec<Items>, String> {
             modules.push(module);
             let at = |e: String| format!("library {name}: the source of {module}: {e}");
             let mut items = Items::of(text).map_err(at)?;
-            read_names(module, &mut items, &mut declared, &mut foreign).map_err(at)?;
+            read_names(module, &mut items, &mut declared, &mut foreign, &mut paths).map_err(at)?;
             out.push(items);
         }
         if let Some(m) = lib.opens.iter().find(|m| !lib.sources.iter().any(|(s, ..)| s == *m)) {
             return Err(format!("library {name} opens module {m}, which is none of its sources"));
         }
-        let twice = declared.iter().enumerate().find(|(i, d)| declared[..*i].contains(d));
-        if let Some((_, d)) = twice {
+        let mut seen: FastMap<&str, ()> = FastMap::with_capacity_and_hasher(declared.len(), Default::default());
+        if let Some(d) = declared.iter().find(|d| seen.insert(d, ()).is_some()) {
             return Err(format!("library {name}: {d} is declared twice"));
         }
-        for (i, (n, _)) in lib.defs.iter().enumerate() {
-            if lib.defs[..i].iter().any(|(m, _)| m == n) {
+        let mut coded: FastMap<&str, ()> = FastMap::with_capacity_and_hasher(lib.defs.len(), Default::default());
+        for (n, _) in &lib.defs {
+            if coded.insert(n, ()).is_some() {
                 return Err(format!("library {name}: the code of {n} is registered twice"));
             }
-            if !declared.contains(n) {
+            if !seen.contains_key(n.as_str()) {
                 let no = format!("its sources declare no extern {n}");
                 return Err(format!("library {name}: the code of {n} is registered, and {no}"));
             }
@@ -466,7 +464,7 @@ fn check_names(libs: &[Library]) -> Result<Vec<Items>, String> {
         if lib.declared && let Some(t) = lib.types.first() {
             return Err(format!("library {name} is declared without code, and a Rust type is registered for {}", t.name));
         }
-        if let Some(d) = declared.iter().find(|d| !lib.declared && !lib.defs.iter().any(|(n, _)| n == *d)) {
+        if let Some(d) = declared.iter().find(|d| !lib.declared && !coded.contains_key(d.as_str())) {
             return Err(format!("library {name}: extern {d} has no code: register it"));
         }
         for (i, t) in lib.types.iter().enumerate() {
@@ -474,63 +472,183 @@ fn check_names(libs: &[Library]) -> Result<Vec<Items>, String> {
             if lib.types[..i].iter().any(|u| u.name == n) {
                 return Err(format!("library {name}: the Rust type of {n} is registered twice"));
             }
-            match foreign.iter().find(|(f, _)| f == n) {
+            match foreign.iter().find(|(f, ..)| f == n) {
                 None => {
                     let what = format!("the foreign type {n}, which its sources do not declare");
                     return Err(format!("library {name}: {path} ({n}) is registered for {what}"));
                 }
-                Some((_, c)) if *c != t.carrier => {
+                Some((_, c, _)) if *c != t.carrier => {
                     let (c, rc) = (c.name(), t.carrier.name());
                     let rust = format!("{c}; its Rust type {path} is carried as {rc}");
                     let msg = format!("the foreign type {n} is carried as {rust}");
                     return Err(format!("library {name}: {msg}"));
                 }
+                Some((_, _, None)) => {
+                    return Err(format!("library {name}: the foreign type {n} declares no Rust path: write (foreign @rust {path} ...)"));
+                }
+                Some((_, _, Some(d))) if !same_path(d, path) => {
+                    return Err(format!("library {name}: the foreign type {n} is declared @rust {d}, and its Rust type is {path}"));
+                }
                 Some(_) => {}
             }
         }
-        if let Some((t, _)) = foreign.iter().find(|(n, _)| !lib.declared && !lib.types.iter().any(|t| t.name == n)) {
+        if let Some((t, ..)) = foreign.iter().find(|(n, ..)| !lib.declared && !lib.types.iter().any(|t| t.name == n)) {
             let none = "has no Rust type: register it (Library::foreign)";
             return Err(format!("library {name}: the foreign type {t} {none}"));
         }
     }
-    Ok(out)
+    Ok((out, paths))
+}
+
+/// Whether the Rust path `registered` (`rust_path!`) is the path `declared`, written without
+/// spaces: equal, a declared `crate::` standing for the crate it is registered from, the type
+/// arguments of a generic function registered at them left out.
+fn same_path(declared: &str, registered: &str) -> bool {
+    let (declared, mut registered) = match declared.strip_prefix("crate::") {
+        Some(rest) => match registered.split_once("::") {
+            Some((_, r)) => (rest, r),
+            None => return false,
+        },
+        None => (declared, registered),
+    };
+    for d in declared.bytes() {
+        registered = registered.trim_start_matches(' ');
+        match registered.as_bytes().first() {
+            Some(r) if *r == d => registered = &registered[1..],
+            _ => return false,
+        }
+    }
+    let rest = registered.trim();
+    rest.is_empty() || rest.strip_prefix("::").is_some_and(|r| r.trim_start().starts_with('<') && r.ends_with('>'))
+}
+
+/// The Rust path `p` (`rust_path!`) without spaces and without the type arguments a generic
+/// function is registered at.
+#[cfg(feature = "ir")]
+pub(crate) fn plain_path(p: &str) -> String {
+    let p: String = p.chars().filter(|c| !c.is_whitespace()).collect();
+    match p.find("::<") {
+        Some(at) if p.ends_with('>') => p[..at].to_string(),
+        _ => p,
+    }
+}
+
+/// The Rust paths the registered sources declare, by module: those `@rust` writes, by name, and
+/// the source's `(rust MODULE)`.
+#[derive(Default)]
+pub(crate) struct Paths(FastMap<String, ModulePaths>);
+
+#[derive(Default)]
+struct ModulePaths {
+    module: Option<String>,
+    written: FastMap<String, String>,
+}
+
+impl Paths {
+    /// The Rust path of the `extern` item declared `sig`: its `@rust PATH`, else `MODULE::NAME`
+    /// of its source's `(rust MODULE)` for a name, a method's without its impl, that is a Rust
+    /// identifier.
+    pub(crate) fn of(&self, sig: &Sig) -> Option<String> {
+        let m = self.0.get(sig.module.as_str())?;
+        if let Some(p) = m.written.get(sig.name.as_str()) {
+            return Some(p.clone());
+        }
+        let name = method_name(&sig.name);
+        m.module.as_deref().filter(|_| is_ident(name)).map(|m| format!("{m}::{name}"))
+    }
+
+    /// Whether the Rust path the `extern` item declared `sig` declares (`of`) is `registered`:
+    /// else the path it declares, `None` where it declares none.
+    fn check(&self, sig: &Sig, registered: &str) -> Result<(), Option<String>> {
+        let m = self.0.get(sig.module.as_str()).ok_or(None)?;
+        if let Some(p) = m.written.get(sig.name.as_str()) {
+            return if same_path(p, registered) { Ok(()) } else { Err(Some(p.clone())) };
+        }
+        let name = method_name(&sig.name);
+        let module = m.module.as_deref().filter(|_| is_ident(name)).ok_or(None)?;
+        let r = without_args(registered).strip_suffix(name).and_then(|r| r.trim_end().strip_suffix("::"));
+        match r.is_some_and(|r| same_path(module, r)) {
+            true => Ok(()),
+            false => Err(Some(format!("{module}::{name}"))),
+        }
+    }
+}
+
+/// The Rust path `r` (`rust_path!`) without the type arguments a generic function is
+/// registered at.
+fn without_args(r: &str) -> &str {
+    let r = r.trim_end();
+    match r.find('<') {
+        Some(i) if r.ends_with('>') => r[..i].trim_end().strip_suffix("::").map_or(r, str::trim_end),
+        _ => r,
+    }
+}
+
+/// The name of a method `(TRAIT TYPE).NAME` without its impl, any other name as it is.
+fn method_name(name: &str) -> &str {
+    name.rsplit_once(").").map_or(name, |(_, n)| n)
+}
+
+fn is_ident(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
 /// Reads the `extern` items of `items`, the source of `module`, and adds to `declared` their
-/// full names and those of the `extern` methods of its `impl` items, and to `foreign` its
-/// foreign types.
+/// full names and those of the `extern` methods of its `impl` items, to `paths` the Rust paths
+/// it writes, and to `foreign` its foreign types with their Rust paths.
 fn read_names(
     module: &str,
     items: &mut Items,
     declared: &mut Vec<String>,
-    foreign: &mut Vec<(String, Carrier)>,
+    foreign: &mut Vec<(String, Carrier, Option<String>)>,
+    paths: &mut Paths,
 ) -> Result<(), String> {
     use super::lexer::lex;
-    use super::reader::{extern_item, foreign_item, impl_head};
+    use super::reader::{extern_item, foreign_item, impl_head, rust_item};
     let at = |n: usize| move |e: String| format!("line {n}: {e}");
+    if let Some((n, ..)) = items.rust.get(1) {
+        return Err(at(*n)("a source has one (rust MODULE)".into()));
+    }
+    let module_path = match items.rust.first() {
+        Some((n, _, item)) => Some(rust_item(&lex(item).map_err(at(*n))?).map_err(at(*n))?),
+        None => None,
+    };
+    let mut own = ModulePaths { module: module_path, written: FastMap::default() };
     items.read_externs()?;
-    declared.extend(items.read.iter().map(|e| super::names::full(module, &e.name)));
+    for e in &mut items.read {
+        declared.push(super::names::full(module, &e.name));
+        if let Some(p) = e.path.take() {
+            own.written.insert(e.name.clone(), p);
+        }
+    }
     for (n, _, item) in &items.impls {
-        let (tr, head) = impl_head(&lex(item).map_err(at(*n))?).map_err(at(*n))?;
+        let (tr, head) = impl_head(&lex(super::traits::impl_head_part(item)).map_err(at(*n))?).map_err(at(*n))?;
         let tr = super::names::split(&tr).1;
         let subs = super::traits::inner_items(item, 1);
         for sub in subs.iter().filter(|s| s.starts_with("(extern")) {
             let e = extern_item(&lex(sub).map_err(at(*n))?).map_err(at(*n))?;
-            declared.push(super::names::full(module, &format!("({tr} {head}).{}", e.name)));
+            let name = format!("({tr} {head}).{}", e.name);
+            declared.push(super::names::full(module, &name));
+            if let Some(p) = e.path {
+                own.written.insert(name, p);
+            }
         }
     }
     for (n, _, item) in &items.foreign {
-        let (_, t, _, carrier) = foreign_item(&lex(item).map_err(at(*n))?).map_err(at(*n))?;
-        let unknown = || at(*n)(format!("{t}: unknown carrier {carrier}"));
-        foreign.push((t.clone(), Carrier::named(&carrier).ok_or_else(unknown)?));
+        let f = foreign_item(&lex(item).map_err(at(*n))?).map_err(at(*n))?;
+        let unknown = || at(*n)(format!("{}: unknown carrier {}", f.name, f.carrier));
+        let carrier = Carrier::named(&f.carrier).ok_or_else(unknown)?;
+        let path = f.path.or_else(|| own.module.as_ref().filter(|_| is_ident(&f.name)).map(|m| format!("{m}::{}", f.name)));
+        foreign.push((f.name, carrier, path));
     }
+    paths.0.insert(module.to_string(), own);
     Ok(())
 }
 
 /// Checks that the code of the `extern` item declared `sig` fits it: an operator's runs in
 /// place (`Impl::Operator`) on as many operands as it declares, any other's is native
-/// (`check_rust`).
-fn check_code(sig: &Sig, imp: &Impl) -> Result<(), String> {
+/// (`check_rust`) at the Rust path it declares (`paths`).
+fn check_code(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), String> {
     use super::types::Rep;
     let fits = match imp {
         Impl::Declared => return Ok(()),
@@ -552,37 +670,61 @@ fn check_code(sig: &Sig, imp: &Impl) -> Result<(), String> {
     let tails = sig.params.iter().any(|p| p.tail);
     match imp {
         Impl::Native(f) | Impl::Unstructural(f) if tails && f.choose().is_none() => {
-            let how = "a parameter is @tail, so its code is made by NativeFn::tail";
+            let how = "a parameter is @tail, so its code is a typed host function that gives a Tail";
             return Err(format!("{}: {how}", sig.decl_full()));
         }
         Impl::Native(f) | Impl::Unstructural(f) if !tails && f.choose().is_some() => {
-            let how = "its code is made by NativeFn::tail, so a function parameter is @tail";
+            let how = "its code gives a Tail, so a function parameter is @tail";
             return Err(format!("{}: {how}", sig.decl_full()));
         }
         _ => {}
     }
-    check_rust(sig, imp)
+    check_rust(sig, imp, paths)
 }
 
-/// Checks that the plain Rust function `imp` runs, where it runs one, takes and gives the
-/// carriers, and the Rust types of foreign types, that `sig` declares.
-pub(crate) fn check_rust(sig: &Sig, imp: &Impl) -> Result<(), String> {
-    let Impl::Native(f) = imp else { return Ok(()) };
+/// Checks that the typed host function `imp` runs, where it runs one, is the one at the Rust
+/// path its item declares (`paths`) and takes and gives the carriers, functions, and Rust types of
+/// foreign types, that `sig` declares.
+pub(crate) fn check_rust(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), String> {
+    let (Impl::Native(f) | Impl::Unstructural(f)) = imp else { return Ok(()) };
     let Some(typed) = f.typed() else { return Ok(()) };
-    let declared: Vec<&Ty> = sig.params.iter().chain(&sig.last).map(|p| &p.ty).collect();
-    let rust = format!("{} ({})", typed.path, typed.sig);
-    let bad = |what: String| Err(format!("{}: {rust} {what}", sig.decl_full()));
+    let bad = |what: String| Err(format!("{}: {} ({}) {what}", sig.decl_full(), typed.path, typed.sig));
+    if let Some(i) = typed.params.iter().position(|s| *s == Shape::Cx) {
+        return bad(format!("takes the context as parameter {}: a host function takes it first", i + 1));
+    }
+    let declared: Vec<&super::types::Param> = sig.params.iter().chain(&sig.last).collect();
     if declared.len() != typed.params.len() {
         return bad(format!("takes {} parameters", typed.params.len()));
     }
     let mut params = typed.params.iter().zip(&declared).enumerate();
-    if let Some((i, (s, _))) = params.find(|(_, (s, t))| !fits(s, t)) {
+    if let Some((i, (s, _))) = params.find(|(_, (s, p))| !fits_param(s, p)) {
         return bad(format!("takes {s} as parameter {}", i + 1));
     }
-    if !fits(&typed.result, &sig.result) {
+    let gives = match &typed.result {
+        Shape::Tail(a) => sig.params.iter().filter(|p| p.tail).all(|p| matches!(&p.ty, Ty::Fn(x, _) if fits(a, x))),
+        r => fits(r, &sig.result),
+    };
+    if !gives {
         return bad(format!("gives {}", typed.result));
     }
-    Ok(())
+    match paths.check(sig, typed.path) {
+        Ok(()) => Ok(()),
+        Err(None) => bad("is registered, and its item declares no Rust path: write (rust MODULE) in its source or @rust PATH on it".into()),
+        Err(Some(p)) => bad(format!("is registered, and its item declares the Rust path {p}")),
+    }
+}
+
+/// Whether a host function's parameter of the shape `s` takes the arguments of `p`: a
+/// parameter written `...` takes them as a slice, a `@tail` one as a `TailParam`.
+fn fits_param(s: &Shape, p: &super::types::Param) -> bool {
+    match (s, p.rep, &p.ty) {
+        (Shape::TailParam(a), _, Ty::Fn(x, _)) => p.tail && fits(a, x),
+        (Shape::TailParam(_), ..) => false,
+        _ if p.tail => false,
+        (Shape::Many(s), super::types::Rep::Many, t) => fits(s, t),
+        (Shape::Many(_), ..) | (_, super::types::Rep::Many, _) => false,
+        (s, _, t) => fits(s, t),
+    }
 }
 
 /// Whether Rust values of the shape `s` are the values of the type `t`.
@@ -603,6 +745,8 @@ fn fits(s: &Shape, t: &Ty) -> bool {
             let rust = installed().rust_type(e.name());
             carried(Carrier::Obj) && rust.is_some_and(|r| r.id == *id)
         }
+        (Shape::Step(a, b), Ty::Fn(x, y)) => fits(a, x) && fits(b, y),
+        (Shape::Cond(a), Ty::Fn(x, y)) => fits(a, x) && y.is_num(),
         _ => false,
     }
 }

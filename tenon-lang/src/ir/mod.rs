@@ -16,7 +16,7 @@ pub use crate::rep::Shape;
 pub use crate::types::Ty;
 pub use dump::{dump, dump_with};
 pub use lint::lint;
-pub use lower::{lower, lower_with};
+pub use lower::{callee, lower, lower_with};
 pub use mono::mono;
 pub use own::ownership;
 
@@ -395,11 +395,20 @@ pub enum ImplKind {
     Declared,
 }
 
-/// A plain Rust function a built-in runs (`Typed`): its path, its parameters, the last one
-/// last, each borrowed or taken, and its result.
+/// The Rust function a built-in runs: its path, as its item declares it (a registered one's
+/// with its crate), and its parameters and result where the process has them.
 #[derive(Clone, Debug)]
 pub struct HostFn {
     pub path: String,
+    /// `None` where the process has no typed host function for it: a library declared without
+    /// code (`Library::declared`), or code that is not one (`NativeFn::new`).
+    pub sig: Option<HostSig>,
+}
+
+/// The parameters of a typed host function (`Typed`), the last one last, each borrowed or
+/// taken, and its result.
+#[derive(Clone, Debug)]
+pub struct HostSig {
     pub params: Vec<HostParam>,
     pub result: Shape,
     /// It takes the run's context first.

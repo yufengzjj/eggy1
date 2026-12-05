@@ -4,7 +4,7 @@
 
 mod toy;
 
-use tenon_lang::{Compiled, Item, Library, Options, Program, Value, execute, execute_then, native};
+use tenon_lang::{Compiled, Item, Library, Options, Program, Value, execute, execute_then, typed};
 
 fn install() {
     tenon_lang::install(vec![toy::library()]).unwrap_or_else(|e| panic!("{e}"));
@@ -365,37 +365,168 @@ fn install_reports_carriers_and_rust_types_that_do_not_fit() {
     install();
     let mut l = Library::new("t");
     l.source("t1", "# f.\n(extern (f t:sym) num)", "a test");
-    l.func("t1.f", native!(counted));
+    l.typed("t1.f", typed!(counted));
     let e = tenon_lang::check(&[l]).unwrap_err().to_string();
     assert!(e.starts_with("(extern (t1.f t:sym) num): host::counted ("), "{e}");
     assert!(e.ends_with(") takes a tally as parameter 1"), "{e}");
 }
 
+fn sized(t: &toy::Sym) -> u64 {
+    toy::size(t) as u64
+}
+
+fn mapped(cx: &tenon_lang::Cx, p: &dyn tenon_lang::Step<Vec<toy::Sym>, Vec<toy::Sym>>, g: Vec<toy::Sym>) -> Result<Vec<toy::Sym>, tenon_lang::Error> {
+    p.call(cx, g)
+}
+
+fn context_second(_: u64, _: &tenon_lang::Cx, t: &toy::Sym) -> u64 {
+    toy::size(t) as u64
+}
+
+/// What `check` reports on a library whose source `t1` is `source` and whose code is `code`.
+fn checked(source: &'static str, code: impl FnOnce(&mut Library)) -> String {
+    install();
+    let mut l = Library::new("t");
+    l.source("t1", source, "a test");
+    code(&mut l);
+    tenon_lang::check(&[l]).err().map_or_else(|| "fits".into(), |e| e.to_string())
+}
+
+#[test]
+fn install_checks_the_rust_paths_the_sources_declare() {
+    let f = "# f.
+(extern (f t:sym) num)";
+    let e = checked(f, |l| {
+        l.typed("t1.f", typed!(sized));
+    });
+    assert!(e.ends_with("is registered, and its item declares no Rust path: write (rust MODULE) in its source or @rust PATH on it"), "{e}");
+    let e = checked("(rust crate::other)
+# f.
+(extern (f t:sym) num)", |l| {
+        l.typed("t1.f", typed!(sized));
+    });
+    assert!(e.ends_with("is registered, and its item declares the Rust path crate::other::f"), "{e}");
+    let at = "(rust host)
+# f.
+(extern @rust crate::sized (f t:sym) num)";
+    assert_eq!(checked(at, |l| { l.typed("t1.f", typed!(sized)); }), "fits", "@rust overrides (rust MODULE); crate:: is the crate registering it");
+    assert_eq!(checked("(rust host)
+# f.
+(extern (sized t:sym) num)", |l| { l.typed("t1.sized", typed!(sized)); }), "fits");
+    let twice = "(rust host)
+(rust host)
+# f.
+(extern (f t:sym) num)";
+    assert_eq!(checked(twice, |_| {}), "library t: the source of t1: line 2: a source has one (rust MODULE)");
+    let bad = checked("(rust host.f)
+# f.
+(extern (f t:sym) num)", |_| {});
+    assert_eq!(bad, "library t: the source of t1: line 1: a Rust path is written with ::, not .: host.f");
+}
+
+#[test]
+fn install_checks_the_rust_paths_of_foreign_types() {
+    struct Thing;
+    impl tenon_lang::Foreign for Thing {
+        const NAME: &'static str = "thing";
+        fn same(&self, _: &Thing) -> bool {
+            true
+        }
+        fn show(&self) -> String {
+            "thing".into()
+        }
+    }
+    let e = checked("# A thing.
+(foreign thing obj)", |l| {
+        l.foreign::<Thing>(tenon_lang::rust_path!(Thing));
+    });
+    assert_eq!(e, "library t: the foreign type thing declares no Rust path: write (foreign @rust host::Thing ...)");
+    let e = checked("# A thing.
+(foreign @rust crate::Other thing obj)", |l| {
+        l.foreign::<Thing>(tenon_lang::rust_path!(Thing));
+    });
+    assert_eq!(e, "library t: the foreign type thing is declared @rust crate::Other, and its Rust type is host::Thing");
+    assert_eq!(checked("(rust crate)
+# A thing.
+(foreign @rust crate::Thing thing obj)", |l| { l.foreign::<Thing>(tenon_lang::rust_path!(Thing)); }), "fits");
+}
+
+#[test]
+fn install_checks_the_function_parameters_and_context_of_typed_code() {
+    let f = "(rust host)
+# f.
+(extern (mapped p:[sym]->[sym] g:[sym]) [sym])";
+    assert_eq!(checked(f, |l| { l.typed("t1.mapped", typed!(mapped)); }), "fits");
+    let e = checked("(rust host)
+# f.
+(extern (mapped p:[sym]->num g:[sym]) [sym])", |l| {
+        l.typed("t1.mapped", typed!(mapped));
+    });
+    assert!(e.ends_with("takes a function from a sequence of a sym to a sequence of a sym as parameter 1"), "{e}");
+    let e = checked("(rust host)
+# f.
+(extern (context_second n:num t:sym) num)", |l| {
+        l.typed("t1.context_second", typed!(context_second));
+    });
+    assert!(e.ends_with("takes the context as parameter 2: a host function takes it first"), "{e}");
+}
+
+#[test]
+fn a_program_declares_no_rust_paths() {
+    assert_eq!(read_raw("(rust host)").unwrap_err(), "Rust paths are only declared by the sources the language and the host register");
+}
+
+fn tail_first(p: tenon_lang::TailParam<Value>, x: Value) -> tenon_lang::Tail<Value> {
+    p.on(x)
+}
+
+fn tail_both(p: tenon_lang::TailParam<Value>, _: tenon_lang::TailParam<Value>, x: Value) -> tenon_lang::Tail<Value> {
+    p.on(x)
+}
+
+fn plain(x: Value) -> Value {
+    x
+}
+
 #[test]
 fn install_reports_tail_parameters_that_do_not_fit() {
-    install();
-    let check = |decl: &'static str, f: tenon_lang::NativeFn| {
-        let mut l = Library::new("t");
-        l.source("t1", decl, "a test");
-        l.native("t1.f", f);
-        tenon_lang::check(&[l]).unwrap_err().to_string()
+    let tail = |l: &mut Library| {
+        l.typed("t1.f", typed!(tail_first));
     };
-    let choose = || tenon_lang::NativeFn::tail(|_, x| Ok((0, x.value())));
-    let plain = || tenon_lang::NativeFn::owned(|_, x| Ok(x));
-    let cases = [
-        ("# f.
-(extern (f @tail n:num x:num) num)", choose(), "the source of t1: line 2: f: @tail n: only a function parameter is @tail, and n is a value"),
-        ("# f.
-(extern (f @tail p:a->num x:a) a)", choose(), "the source of t1: line 2: f: @tail p: a @tail parameter gives what the function gives, and p gives another type"),
-        ("# f.
-(extern (f @tails p:a->a x:a) a)", choose(), "library t: the source of t1: line 2: f: unknown attribute @tails of a parameter; known: @tail"),
-        ("# f.
-(extern (f @tail p:a->a x:a) a)", plain(), "(extern (t1.f @tail p:a->a x:a) a): a parameter is @tail, so its code is made by NativeFn::tail"),
-        ("# f.
-(extern (f p:a->a x:a) a)", choose(), "(extern (t1.f p:a->a x:a) a): its code is made by NativeFn::tail, so a function parameter is @tail"),
+    let cases: [(&str, fn(&mut Library), &str); 7] = [
+        ("(rust host)
+# f.
+(extern (tail_first @tail p:a->a x:a) a)", |l| {
+            l.typed("t1.tail_first", typed!(tail_first));
+        }, "fits"),
+        ("(rust host)
+# f.
+(extern (f @tail n:num x:num) num)", tail, "the source of t1: line 3: f: @tail n: only a function parameter is @tail, and n is a value"),
+        ("(rust host)
+# f.
+(extern (f @tail p:a->num x:a) a)", tail, "the source of t1: line 3: f: @tail p: a @tail parameter gives what the function gives, and p gives another type"),
+        ("(rust host)
+# f.
+(extern (f @tails p:a->a x:a) a)", tail, "the source of t1: line 3: f: unknown attribute @tails of a parameter; known: @tail"),
+        ("(rust host)
+# f.
+(extern (plain @tail p:a->a x:a) a)", |l| {
+            l.typed("t1.plain", typed!(plain));
+        }, "(extern (t1.plain @tail p:a->a x:a) a): a parameter is @tail, so its code is a typed host function that gives a Tail"),
+        ("(rust host)
+# f.
+(extern (tail_first p:a->a x:a) a)", |l| {
+            l.typed("t1.tail_first", typed!(tail_first));
+        }, "(extern (t1.tail_first p:a->a x:a) a): its code gives a Tail, so a function parameter is @tail"),
+        ("(rust host)
+# f.
+(extern (tail_both @tail p:a->a q:a->a x:a) a)", |l| {
+            l.typed("t1.tail_both", typed!(tail_both));
+        }, "takes a @tail parameter on any value as parameter 2"),
     ];
-    for (decl, f, msg) in cases {
-        assert_eq!(check(decl, f), msg, "{decl}");
+    for (decl, code, msg) in cases {
+        let e = checked(decl, code);
+        assert!(e.ends_with(msg), "{decl}: {e}");
     }
 }
 

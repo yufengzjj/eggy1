@@ -31,27 +31,27 @@ fn f0 program.laps(n%0: num, p%1: fn([term]) -> [term] fn) on g%2: [term] -> [te
       ret %19
     end  # (laps (n - 1) p)
     let %23: fn([term]) -> [term] = closure by_ref id #3(x%21) "id"
-      let %22: [term] = builtin pipe.id[[term]]() on x%21  # id
+      let %22: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%21  # id
       ret %22
     end  # id
-    let %24: [term] = builtin pipe.if @tail[[term], [term]](%15, %20, %23) on %4 tail  # (if (n > 1) (laps (n - 1) p) id all_of)
+    let %24: [term] = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[[term], [term]](%15, %20, %23) on %4 tail  # (if (n > 1) (laps (n - 1) p) id all_of)
     ret %24
   end
   ret %25
 
 fn main main() -> [term] [scope]
-  let %4: term = builtin term.parse declared("u8") on "x + 0"  # (parse "u8" "x + 0")
-  let %5: [term] = convert builtin list.one[term] %4  # @convert mba.one
+  let %4: term = builtin term.parse declared <parse_text>("u8") on "x + 0"  # (parse "u8" "x + 0")
+  let %5: [term] = convert builtin list.one <one(any) -> [any]>[term] %4  # @convert mba.one
   let %14: fn([term]) -> [term] = closure by_ref id #0(x%6) "(union id id)"
     let %9: fn([term]) -> [term] = closure by_ref id #1(x%7) "id"
-      let %8: [term] = builtin pipe.id[[term]]() on x%7  # id
+      let %8: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%7  # id
       ret %8
     end  # id
     let %12: fn([term]) -> [term] = closure by_ref id #2(x%10) "id"
-      let %11: [term] = builtin pipe.id[[term]]() on x%10  # id
+      let %11: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%10  # id
       ret %11
     end  # id
-    let %13: [term] = builtin pipe.union[term, term](%9, %12) on x%6  # (union id id)
+    let %13: [term] = builtin pipe.union <union>[term, term](%9, %12) on x%6  # (union id id)
     ret %13
   end  # (union id id)
   let %15: [term] = call f0 program.laps(2, %14) on %5 depth 1  # (laps 2 (union id id))
@@ -62,7 +62,7 @@ program owned
 impl i0 (io.show term) in term: term.(show term).show
 impl i1 (io.show [a]) in io: io.(show [a]).show
 
-fn f0 program.laps(n%0: num take, p%1: fn([term]) -> [term] fn borrow) on g%2: [term] -> [term] [loops]
+fn f0 program.laps(n%0: num borrow, p%1: fn([term]) -> [term] fn borrow) on g%2: [term] -> [term] [loops]
   let %25: [term] = scope
     let %3: [term] = g%2  ; moves g%2
     let %4: [term] = apply p%1() on %3  ; moves %3
@@ -91,27 +91,27 @@ fn f0 program.laps(n%0: num take, p%1: fn([term]) -> [term] fn borrow) on g%2: [
       ret %19
     end  # (laps (n - 1) p)
     let %23: fn([term]) -> [term] = closure by_ref id #3(x%21) "id"
-      let %22: [term] = builtin pipe.id[[term]]() on x%21  # id
+      let %22: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%21  ; moves x%21  # id
       ret %22
     end  # id
-    let %24: [term] = builtin pipe.if @tail[[term], [term]](%15, %20, %23) on %4 tail  # (if (n > 1) (laps (n - 1) p) id all_of)
+    let %24: [term] = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[[term], [term]](%15, %20, %23) on %4 tail  ; moves %4  # (if (n > 1) (laps (n - 1) p) id all_of)
     ret %24
   end
   ret %25
 
 fn main main() -> [term] [scope]
-  let %4: term = builtin term.parse declared("u8") on "x + 0"  # (parse "u8" "x + 0")
-  let %5: [term] = convert builtin list.one[term] %4  # @convert mba.one
+  let %4: term = builtin term.parse declared <parse_text>("u8") on "x + 0"  # (parse "u8" "x + 0")
+  let %5: [term] = convert builtin list.one <one(any) -> [any]>[term] %4  ; moves %4  # @convert mba.one
   let %14: fn([term]) -> [term] = closure by_ref id #0(x%6) "(union id id)"
     let %9: fn([term]) -> [term] = closure by_ref id #1(x%7) "id"
-      let %8: [term] = builtin pipe.id[[term]]() on x%7  # id
+      let %8: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%7  ; moves x%7  # id
       ret %8
     end  # id
     let %12: fn([term]) -> [term] = closure by_ref id #2(x%10) "id"
-      let %11: [term] = builtin pipe.id[[term]]() on x%10  # id
+      let %11: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%10  ; moves x%10  # id
       ret %11
     end  # id
-    let %13: [term] = builtin pipe.union[term, term](%9, %12) on x%6  # (union id id)
+    let %13: [term] = builtin pipe.union <union>[term, term](%9, %12) on x%6  # (union id id)
     ret %13
   end  # (union id id)
   let %15: [term] = call f0 program.laps(2, %14) on %5 depth 1  ; moves %5  # (laps 2 (union id id))

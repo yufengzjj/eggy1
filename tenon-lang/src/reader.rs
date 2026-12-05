@@ -66,6 +66,8 @@ fn inline_role(role: Role) -> String {
 /// `@tail`, and its result.
 pub(crate) struct Extern {
     pub(crate) attrs: Vec<String>,
+    /// The Rust path written after `@rust`.
+    pub(crate) path: Option<String>,
     pub(crate) name: String,
     pub(crate) params: Vec<(String, String, bool)>,
     pub(crate) tails: Vec<usize>,
@@ -151,20 +153,25 @@ pub(crate) fn extern_item(toks: &[Tok]) -> Result<Extern, String> {
     Reader { toks, at: 0, pattern: false }.extern_item()
 }
 
-/// The `foreign` item `toks` hold, `(foreign [@ATTR ...] NAME CARRIER)` or
-/// `(foreign [@ATTR ...] (NAME PARAM ...) CARRIER)`: its attributes, the type's name, its
+/// A `foreign` item as read: its attributes, the Rust path after `@rust`, the type's name, its
 /// parameters and its carrier.
-pub(crate) fn foreign_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<String>, String), String> {
+pub(crate) struct ForeignItem {
+    pub(crate) attrs: Vec<String>,
+    pub(crate) path: Option<String>,
+    pub(crate) name: String,
+    pub(crate) params: Vec<String>,
+    pub(crate) carrier: String,
+}
+
+/// The `foreign` item `toks` hold, `(foreign [@ATTR ...] NAME CARRIER)` or
+/// `(foreign [@ATTR ...] (NAME PARAM ...) CARRIER)`.
+pub(crate) fn foreign_item(toks: &[Tok]) -> Result<ForeignItem, String> {
     let mut r = Reader { toks, at: 0, pattern: false };
     let bad = |r: &Reader| format!("expected (foreign [@ATTR ...] NAME CARRIER) or (foreign [@ATTR ...] (NAME PARAM ...) CARRIER), found {}", r.found());
     if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "foreign") {
         return Err(bad(&r));
     }
-    let mut attrs = Vec::new();
-    while r.peek() == Some(&Tok::At) {
-        r.at += 1;
-        attrs.push(r.name("an attribute after @")?);
-    }
+    let (attrs, path) = r.attrs()?;
     let (name, params) = match r.peek() {
         Some(Tok::Open) => {
             r.at += 1;
@@ -185,7 +192,34 @@ pub(crate) fn foreign_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<Str
     let carrier = r.name(|| format!("a carrier after (foreign {name} ...)"))?;
     r.expect(Tok::Close, || format!(") after the carrier of {name}"))?;
     r.end()?;
-    Ok((attrs, name, params, carrier))
+    Ok(ForeignItem { attrs, path, name, params, carrier })
+}
+
+/// The position of the token after the attributes `@ATTR ...` of an item from `at`, a
+/// `@rust PATH` with its path.
+pub(crate) fn after_attrs(toks: &[Tok], at: usize) -> usize {
+    let mut r = Reader { toks, at, pattern: false };
+    while r.peek() == Some(&Tok::At) {
+        r.at += 1;
+        if let Some(Tok::Name(n)) = r.next()
+            && n == "rust"
+        {
+            let _ = r.rust_path();
+        }
+    }
+    r.at
+}
+
+/// The Rust path of the item `(rust PATH)` `toks` hold.
+pub(crate) fn rust_item(toks: &[Tok]) -> Result<String, String> {
+    let mut r = Reader { toks, at: 0, pattern: false };
+    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "rust") {
+        return Err(format!("expected (rust PATH), found {}", r.found()));
+    }
+    let path = r.rust_path()?;
+    r.expect(Tok::Close, "the ) of (rust PATH)")?;
+    r.end()?;
+    Ok(path)
 }
 
 /// The head of the definition item `item` lexed as `toks`, and the position of the token after it.
@@ -611,11 +645,7 @@ impl<'t> Reader<'t> {
             self.at = self.at.saturating_sub(1);
             return Err(bad(self));
         }
-        let mut attrs = Vec::new();
-        while self.peek() == Some(&Tok::At) {
-            self.at += 1;
-            attrs.push(self.name("an attribute after @")?);
-        }
+        let (attrs, path) = self.attrs()?;
         if self.peek() != Some(&Tok::Open) {
             return Err(bad(self));
         }
@@ -652,7 +682,51 @@ impl<'t> Reader<'t> {
         }
         self.expect(Tok::Close, || format!(") after the declaration of {name}"))?;
         self.end()?;
-        Ok(Extern { attrs, name, params, tails, result, wheres })
+        Ok(Extern { attrs, path, name, params, tails, result, wheres })
+    }
+
+    /// The attributes `@ATTR ...` of an `extern` or `foreign` item, and the Rust path of its
+    /// `@rust PATH`.
+    fn attrs(&mut self) -> Result<(Vec<String>, Option<String>), String> {
+        let (mut attrs, mut path) = (Vec::new(), None);
+        while matches!(self.peek(), Some(Tok::At)) {
+            self.at += 1;
+            match self.name("an attribute after @")? {
+                a if a == "rust" && path.is_some() => return Err("@rust is written once".into()),
+                a if a == "rust" => path = Some(self.rust_path()?),
+                a => attrs.push(a),
+            }
+        }
+        Ok((attrs, path))
+    }
+
+    /// A Rust path, `NAME::NAME...` with type arguments in `<...>`, as written without spaces.
+    fn rust_path(&mut self) -> Result<String, String> {
+        let mut out = String::new();
+        self.rust_path_into(&mut out)?;
+        Ok(out)
+    }
+
+    fn rust_path_into(&mut self, out: &mut String) -> Result<(), String> {
+        match self.next() {
+            Some(Tok::Name(n)) if n.contains('.') => return Err(format!("a Rust path is written with ::, not .: {n}")),
+            Some(Tok::Name(n) | Tok::Path(n)) => out.push_str(&n),
+            x => return Err(format!("expected a Rust path, found {}", show_tok(x.as_ref()))),
+        }
+        if matches!(self.peek(), Some(Tok::Cmp("<"))) {
+            self.at += 1;
+            out.push('<');
+            loop {
+                self.rust_path_into(out)?;
+                match self.next() {
+                    Some(Tok::Comma) => out.push(','),
+                    Some(Tok::Cmp(">")) => break,
+                    x => return Err(format!("expected , or > in the type arguments of a Rust path, found {}", show_tok(x.as_ref()))),
+                }
+            }
+            out.push('>');
+        }
+        Ok(())
     }
 
     /// `( NAME [@ATTR ...] PARAM:TYPE[...] ... )`, the name an operator's symbol where it is one,
@@ -913,7 +987,7 @@ mod tests {
         let mut last = std::collections::BTreeMap::new();
         let mut tops = Vec::new();
         for (_, it) in items_of(text).unwrap() {
-            if it.starts_with("(extern") || it.starts_with("(foreign") || it.starts_with("(type") || it.starts_with("(trait") || it.starts_with("(impl") {
+            if it.starts_with("(extern") || it.starts_with("(rust") || it.starts_with("(foreign") || it.starts_with("(type") || it.starts_with("(trait") || it.starts_with("(impl") {
                 continue;
             }
             let toks = lex(&it).unwrap();

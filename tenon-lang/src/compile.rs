@@ -678,7 +678,7 @@ enum How {
     /// code of its branches there.
     Case(Arc<Cases>, Option<Expr>, Option<Box<[Code]>>),
     /// In tail position, a native function that gives which `@tail` parameter to call on what
-    /// (`NativeFn::tail`), the dictionaries where it has constraints, and the code there of the
+    /// (`NativeFn::with_tail`), the dictionaries where it has constraints, and the code there of the
     /// arguments of those parameters.
     Tail(Arc<Choose>, Option<Option<Arc<[Dict]>>>, Box<[Option<Code>]>),
     Operator(&'static str),
@@ -860,7 +860,7 @@ pub(crate) fn tail_builtin(b: &BuiltinRef, args: &Args) -> bool {
     matches!(b.imp, Impl::Case(_)) || b.sig.params.iter().any(|p| p.tail)
 }
 
-/// The call `args` of a built-in made by `NativeFn::tail` on the values `vs` and `x`, in tail
+/// The call `args` of a built-in made by `NativeFn::with_tail` on the values `vs` and `x`, in tail
 /// position: the parameter it chooses run by its code there (`codes`), else as `Call::run` runs
 /// it.
 #[inline(never)]

@@ -26,11 +26,61 @@ pub struct Run<'a> {
     /// The variables and arguments read instead of `own`: a closure's, those of the call where a
     /// pipeline argument is written while it runs, or `own` moved to the heap (`Run::lex_rc`).
     pub(crate) lex: RefCell<Option<Rc<Lex>>>,
-    /// The libraries' states (`with_state`), innermost last; shared by the runs it starts.
-    states: Held<'a, RefCell<Vec<(TypeId, Rc<dyn Any>)>>>,
     /// The steps of the junctions whose runs this is in, innermost first.
     pub(crate) steps: Option<&'a StepLink<'a>>,
+    pub(crate) cx: Cx<'a>,
+}
+
+/// What host code sees of the run a call is in: the libraries' states, and the nesting of
+/// calls and its limit.
+pub struct Cx<'a> {
+    /// The libraries' states (`with_state`), innermost last; shared by the runs it starts.
+    states: Held<'a, RefCell<Vec<(TypeId, Rc<dyn Any>)>>>,
     pub(crate) shared: Held<'a, Shared>,
+}
+
+impl<'a> Cx<'a> {
+    /// The context of a run of its own with no states, sharing `shared`.
+    fn of(shared: Held<'a, Shared>) -> Cx<'a> {
+        Cx { states: Default::default(), shared }
+    }
+
+    /// The context of a run this one starts: its states and nesting borrowed.
+    #[inline]
+    fn lend(&self) -> Cx<'_> {
+        Cx { states: self.states.lend(), shared: self.shared.lend() }
+    }
+
+    /// `f` with `v` as the innermost state of its type, for this run and the runs it starts.
+    pub fn with_state<T: Any, R>(&self, v: Rc<T>, f: impl FnOnce() -> R) -> R {
+        struct Pop<'s>(&'s RefCell<Vec<(TypeId, Rc<dyn Any>)>>);
+        impl Drop for Pop<'_> {
+            fn drop(&mut self) {
+                self.0.borrow_mut().pop();
+            }
+        }
+        self.states.borrow_mut().push((TypeId::of::<T>(), v));
+        let _pop = Pop(&self.states);
+        f()
+    }
+
+    /// The innermost state of type `T` (`with_state`).
+    #[inline]
+    pub fn state<T: Any>(&self) -> Option<Rc<T>> {
+        let states = self.states.borrow();
+        let (_, v) = states.iter().rev().find(|(t, _)| *t == TypeId::of::<T>())?;
+        v.clone().downcast().ok()
+    }
+
+    /// `f` as a scope: the assignments it makes end with it.
+    pub fn scoped<R>(&self, f: impl FnOnce() -> R) -> R {
+        scoped(f)
+    }
+
+    /// The error a nested run of the run under way recorded and could not return.
+    pub fn failed(&self) -> Option<Error> {
+        failed()
+    }
 }
 
 /// The variables, frame and dictionaries of the call a run is, kept in the run.
@@ -364,6 +414,7 @@ impl Last<'_> {
         }
     }
 
+    #[inline]
     pub fn value(self) -> Value {
         match self {
             Last::Own(v) => v,
@@ -559,12 +610,12 @@ impl<'a> Run<'a> {
     /// A run of its own with no states, in the runs of the junctions whose steps are `steps`,
     /// sharing `shared`.
     pub(crate) fn nested(passes: &'a Compiled, steps: Option<&'a StepLink<'a>>, shared: Held<'a, Shared>) -> Run<'a> {
-        Run { passes, own: Own::default(), lex: RefCell::new(None), states: Default::default(), steps, shared }
+        Run { passes, own: Own::default(), lex: RefCell::new(None), steps, cx: Cx::of(shared) }
     }
 
     /// The run of a junction in this one: its variables `lex`, its step `link`.
     pub(crate) fn junction_run<'s>(&'s self, lex: Rc<Lex>, link: &'s StepLink<'s>) -> Run<'s> {
-        Run { passes: self.passes, own: Own::default(), lex: RefCell::new(Some(lex)), states: self.states.lend(), steps: Some(link), shared: self.shared.lend() }
+        Run { passes: self.passes, own: Own::default(), lex: RefCell::new(Some(lex)), steps: Some(link), cx: self.cx.lend() }
     }
 
     /// `f` on what the run reads its variables and arguments from now.
@@ -614,7 +665,7 @@ impl<'a> Run<'a> {
 
     #[inline]
     pub(crate) fn deeper<R>(&self, name: impl FnOnce() -> String, f: impl FnOnce() -> Result<R, Error>) -> Result<R, Error> {
-        self.shared.deeper(name, f)
+        self.cx.shared.deeper(name, f)
     }
 
     /// The step numbered `id` of a junction whose run this is in, applied to `x`.
@@ -630,24 +681,15 @@ impl<'a> Run<'a> {
     }
 
     /// `f` with `v` as the innermost state of its type, for this run and the runs it starts.
+    #[inline]
     pub fn with_state<T: Any, R>(&self, v: Rc<T>, f: impl FnOnce() -> R) -> R {
-        struct Pop<'s>(&'s RefCell<Vec<(TypeId, Rc<dyn Any>)>>);
-        impl Drop for Pop<'_> {
-            fn drop(&mut self) {
-                self.0.borrow_mut().pop();
-            }
-        }
-        self.states.borrow_mut().push((TypeId::of::<T>(), v));
-        let _pop = Pop(&self.states);
-        f()
+        self.cx.with_state(v, f)
     }
 
     /// The innermost state of type `T` (`with_state`).
     #[inline]
     pub fn state<T: Any>(&self) -> Option<Rc<T>> {
-        let states = self.states.borrow();
-        let (_, v) = states.iter().rev().find(|(t, _)| *t == TypeId::of::<T>())?;
-        v.clone().downcast().ok()
+        self.cx.state()
     }
 
     /// The value the `@convert` `c` makes of `v`.
@@ -865,7 +907,7 @@ impl<'a> Run<'a> {
         if self.bind_own(&mut own, d, site, vals, fed, &x, read, through) || always {
             failed().map_or(Ok(()), Err)?;
         }
-        *self.shared.next.borrow_mut() = Some((own, x));
+        *self.cx.shared.next.borrow_mut() = Some((own, x));
         super::vars::leaving_for_tail_call();
         Ok(Value::Nothing)
     }
@@ -874,7 +916,7 @@ impl<'a> Run<'a> {
     /// itself in tail position (`tail_def`), and the value it is fed; `None` where it made none.
     /// Either way the scopes end as usual again.
     pub(crate) fn next_round(&self) -> Option<(Run<'_>, Value)> {
-        let next = self.shared.next.borrow_mut().take();
+        let next = self.cx.shared.next.borrow_mut().take();
         super::vars::left_for_tail_call();
         next.map(|(own, x)| (self.run_own(own), x))
     }
@@ -932,7 +974,7 @@ impl<'a> Run<'a> {
     /// The run of a call in this one, its variables, frame and dictionaries `own`.
     #[inline]
     fn run_own(&self, own: Own) -> Run<'_> {
-        Run { passes: self.passes, own, lex: RefCell::new(None), states: self.states.lend(), steps: self.steps, shared: self.shared.lend() }
+        Run { passes: self.passes, own, lex: RefCell::new(None), steps: self.steps, cx: self.cx.lend() }
     }
 }
 
@@ -1330,7 +1372,7 @@ impl Kept {
 
     /// The values the run keeps for the call numbered `site`, of `b` with `args`.
     fn of(env: &Run, site: u64, b: &Builtin, args: &Args, m: usize) -> Rc<Kept> {
-        let mut calls = env.shared.kept.borrow_mut();
+        let mut calls = env.cx.shared.kept.borrow_mut();
         if let Some(k) = calls.get(&site) {
             return k.clone();
         }

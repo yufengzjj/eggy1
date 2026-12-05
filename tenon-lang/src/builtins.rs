@@ -227,7 +227,7 @@ pub struct NativeFn {
 }
 
 /// The code of a built-in whose result is the value of one of its `@tail` parameters
-/// (`NativeFn::tail`): the parameter's position and the value to call it on.
+/// (`NativeFn::with_tail`): the parameter's position and the value to call it on.
 pub(crate) type Choose = dyn Fn(&Call, Last<'_>) -> Result<(usize, Value), Error> + Send + Sync;
 
 impl NativeFn {
@@ -240,18 +240,19 @@ impl NativeFn {
     }
 
     /// The code of a built-in whose result is what one of its `@tail` function parameters gives:
-    /// `f` gives that parameter's position and the value to call it on, and the code that called
-    /// the built-in makes the call, so it can be a tail call.
-    pub fn tail(
-        f: impl Fn(&Call, Last<'_>) -> Result<(usize, Value), Error> + Send + Sync + 'static,
+    /// `choose` gives that parameter's position and the value to call it on, and the code that
+    /// called the built-in makes the call, so it can be a tail call.
+    pub(crate) fn with_tail(
+        choose: impl Fn(&Call, Last<'_>) -> Result<(usize, Value), Error> + Send + Sync + 'static,
+        typed: Typed,
     ) -> NativeFn {
-        let f = Arc::new(f);
+        let f = Arc::new(choose);
         let c = f.clone();
         let run = move |call: &Call, last: Last<'_>| {
             let (i, v) = c(call, last)?;
             call.run(i, v)
         };
-        NativeFn { run: Arc::new(run), typed: None, tail: Some(f) }
+        NativeFn { run: Arc::new(run), typed: Some(Arc::new(typed)), tail: Some(f) }
     }
 
     /// `new` for code that takes the value of its last parameter owned.
@@ -281,7 +282,7 @@ impl NativeFn {
         self.typed.as_deref()
     }
 
-    /// Where it was made by `tail`, the code that chooses the parameter to call.
+    /// Where its host function gives a `Tail`, the code that chooses the parameter to call.
     #[inline]
     pub(crate) fn choose(&self) -> Option<&Arc<Choose>> {
         self.tail.as_ref()
@@ -302,6 +303,8 @@ pub struct Typed {
     /// The parameters it borrows rather than takes, by bit, the last parameter last.
     pub borrowed: u32,
     pub result: super::rep::Shape,
+    /// It takes the run's context first, which `params` leaves out.
+    pub takes_cx: bool,
 }
 
 impl Impl {
@@ -353,7 +356,7 @@ impl Builtin {
     /// that calls it without making values.
     pub fn typed(&self) -> Option<&Typed> {
         match &self.imp {
-            Impl::Native(f) => f.typed(),
+            Impl::Native(f) | Impl::Unstructural(f) => f.typed(),
             _ => None,
         }
     }

@@ -1,7 +1,9 @@
 # The module io: what a program writes and checks. Every program opens it.
 
+(rust tenon_lang::rt::io)
+
 # Texts; the type of the string literals.
-(foreign @strings text str)
+(foreign @strings @rust std::sync::Arc<str> text str)
 
 # Values that print writes: show x is the text of x. A tuple has it where the type of each
 # position has it, written (a, b, ...).
@@ -10,16 +12,16 @@
   @pure (show x:a) text)
 
 # A number in decimal, inf as inf.
-(impl (show num) (extern @pure (show x:num) text))
+(impl (show num) (extern @rust tenon_lang::rt::io::show_num @pure (show x:num) text))
 
 # A text as it is.
-(impl (show text) (extern @pure (show x:text) text))
+(impl (show text) (extern @rust tenon_lang::rt::io::show_text @pure (show x:text) text))
 
 # A list as [x, y, ...].
-(impl (show [a]) (extern @pure (show x:[a]) text where a: show))
+(impl (show [a]) (extern @rust tenon_lang::rt::io::show_list @pure (show x:[a]) text where a: show))
 
 # A value as itself, a none as none.
-(impl (show a?) (extern @pure (show x:a?) text where a: show))
+(impl (show a?) (extern @rust tenon_lang::rt::io::show_opt @pure (show x:a?) text where a: show))
 
 # The values x written to stderr, each by its show, separated by spaces.
 (extern (print x:a...) where a: show)

@@ -6,8 +6,6 @@ use super::error::Error;
 use super::eval::{Run, Last, Value, run_arg};
 use super::rep::Arg;
 use super::traits::{Dict, WhereDicts};
-use std::any::Any;
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// The step a junction's call is given as its first argument: the code of the site, fed
@@ -75,9 +73,10 @@ impl<'c> Call<'c> {
         self.args.len()
     }
 
-    /// `f` as a scope: the assignments it makes end with it.
-    pub fn scoped<R>(&self, f: impl FnOnce() -> R) -> R {
-        super::eval::scoped(f)
+    /// The context of the run the call is in.
+    #[inline]
+    pub fn cx(&self) -> &'c super::eval::Cx<'c> {
+        &self.env.cx
     }
 
     /// The function argument `i` applied to `v`, its result made the value its parameter takes.
@@ -94,8 +93,17 @@ impl<'c> Call<'c> {
 
     /// Whether the condition argument `i` is not 0 for `v`; false where it fails, which the
     /// run then gives.
-    #[inline]
+    #[inline(always)]
     pub fn holds(&self, i: usize, v: &Value) -> bool {
+        self.test(i, v).unwrap_or_else(|e| {
+            super::eval::fail(&e);
+            false
+        })
+    }
+
+    /// Whether the condition argument `i` is not 0 for `v`.
+    #[inline(always)]
+    pub(crate) fn test(&self, i: usize, v: &Value) -> Result<bool, Error> {
         let n = match self.step(i) {
             Some(s) => s(Last::Ref(v)).and_then(|w| match w {
                 Value::Word(n) => Ok(n),
@@ -103,22 +111,7 @@ impl<'c> Call<'c> {
             }),
             None => self.args.cond_code(i)(self.env, v),
         };
-        n.unwrap_or_else(|e| {
-            super::eval::fail(&e);
-            0
-        }) != 0
-    }
-
-    /// The innermost state of type `T` (`Run::with_state`).
-    #[inline]
-    pub fn state<T: Any>(&self) -> Option<Rc<T>> {
-        self.env.state::<T>()
-    }
-
-    /// `f` with `v` as the innermost state of its type, for this run and the runs it starts.
-    #[inline]
-    pub fn with_state<T: Any, R>(&self, v: Rc<T>, f: impl FnOnce() -> R) -> R {
-        self.env.with_state(v, f)
+        n.map(|n| n != 0)
     }
 
     /// The dictionaries of the constraints of the function called, in the order of its
@@ -130,11 +123,5 @@ impl<'c> Call<'c> {
     /// The error a nested run of the run under way recorded and could not return.
     pub fn failed(&self) -> Option<Error> {
         super::eval::failed()
-    }
-
-    /// A number that tells the run the call is in from the other runs under way.
-    #[inline]
-    pub fn run_id(&self) -> usize {
-        self.env as *const Run as usize
     }
 }

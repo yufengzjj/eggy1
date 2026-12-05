@@ -192,10 +192,10 @@ impl<'a> Fun<'a> {
     pub fn of(call: &Call<'a>, i: usize) -> Fun<'a> {
         let env = call.env();
         if let Some(s) = call.step(i) {
-            return Fun::of_body(None, env.passes, Body::Step(s), None, None, env.steps, &env.shared.lend());
+            return Fun::of_body(None, env.passes, Body::Step(s), None, None, env.steps, &env.cx.shared.lend());
         }
         let lex = env.lex_rc();
-        Fun::new(At::Arg(call.args().clone(), i), Some(lex), env.passes, env.steps, &env.shared.lend())
+        Fun::new(At::Arg(call.args().clone(), i), Some(lex), env.passes, env.steps, &env.cx.shared.lend())
     }
 
     /// Tells functions apart in memo keys: no two functions that may give different results
@@ -260,7 +260,7 @@ impl<'a> Fun<'a> {
     /// Its body as a call of a built-in that leaves the last parameter to the previous step's
     /// output and whose value arguments do not read that output.
     #[inline]
-    pub fn native(&self) -> Option<NativeCall<'_, 'a>> {
+    pub fn native(&self) -> Option<NativeCall<'_>> {
         self.native.as_ref().map(|(builtin, site)| NativeCall { builtin, site, fun: self })
     }
 
@@ -373,13 +373,18 @@ pub(crate) fn closed(p: &Pipe) -> bool {
 }
 
 /// The body of a `Fun` that is a call of a built-in (`Fun::native`).
-pub struct NativeCall<'f, 'a> {
+pub struct NativeCall<'f> {
     builtin: &'static Builtin,
     site: &'f Arc<Site>,
-    fun: &'f Fun<'a>,
+    fun: &'f (dyn Values + 'f),
 }
 
-impl<'f, 'a> NativeCall<'f, 'a> {
+/// The values of a `Fun`'s call of a built-in, whatever the lifetime of the run it is made in.
+trait Values {
+    fn values(&self, f: &mut dyn FnMut(&[Value], &[Fun<'_>])) -> Result<(), Error>;
+}
+
+impl<'f> NativeCall<'f> {
     /// The built-in called.
     #[inline]
     pub fn builtin(&self) -> &'static Builtin {
@@ -394,11 +399,17 @@ impl<'f, 'a> NativeCall<'f, 'a> {
     /// `f` on the values of the call's value arguments and its function arguments, one call
     /// deeper.
     #[inline]
-    pub fn with_values<R>(
-        &self,
-        f: impl FnOnce(&[Value], &'f [Fun<'a>]) -> R,
-    ) -> Result<R, Error> {
-        let (fun, b, args) = (self.fun, self.builtin, self.site);
+    pub fn with_values<R>(&self, f: impl FnOnce(&[Value], &[Fun<'_>]) -> R) -> Result<R, Error> {
+        let (mut f, mut out) = (Some(f), None);
+        self.fun.values(&mut |vs, funs| out = f.take().map(|f| f(vs, funs)))?;
+        Ok(out.expect("the values of the call"))
+    }
+}
+
+impl<'a> Values for Fun<'a> {
+    fn values(&self, f: &mut dyn FnMut(&[Value], &[Fun<'_>])) -> Result<(), Error> {
+        let fun = self;
+        let Some((b, args)) = fun.native.as_ref() else { unreachable!("a call of a built-in") };
         fun.shared.deeper(
             || fun.name(),
             || {
@@ -417,12 +428,8 @@ impl<'f, 'a> NativeCall<'f, 'a> {
                 let kept = fun.kept.get_or_init(|| Kept::new(run, b, args, args.len()));
                 let nothing = &Value::Nothing;
                 let last = Last::Ref(nothing);
-                super::eval::with_kept_values(run, b, args, kept, Some(nothing), last, |vs, _| {
-                    f(vs, funs)
-                })
+                super::eval::with_kept_values(run, b, args, kept, Some(nothing), last, |vs, _| f(vs, funs))
             },
         )
     }
 }
-
-

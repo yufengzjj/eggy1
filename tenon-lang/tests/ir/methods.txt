@@ -74,12 +74,12 @@ fn main main() -> nothing [scope]
   let %9: text = method program.pretty.pretty#0[(program.chain num)] by i4(i5)() on %8  # (pretty (link (1, (link (2, stop)))))
   let %10: program.box = tag b(3)  # (b 3)
   let %14: fn(num) -> num = closure by_ref id #0(x%11) "id * 2"
-    let %12: num = builtin pipe.id[num]() on x%11  # id
+    let %12: num = builtin pipe.id <id(any) -> any>[num]() on x%11  # id
     let %13: num = op *(%12, 2)  # id * 2
     ret %13
   end  # id * 2
   let %15: num = method program.mapper.apply_to#0[num] by i6(%14, 1) on 5  # (apply_to (id * 2) 1 5)
-  do builtin io.print where[?1]{i0, i0, i1, i2}(%3, %9, %10, %15)  # (print (pretty (link ("s", stop))) (pretty (link (1, (link (2, stop))))) (b 3) (apply_to id * 2 1 5))
+  do builtin io.print where <print>[?1]{i0, i0, i1, i2}(%3, %9, %10, %15)  # (print (pretty (link ("s", stop))) (pretty (link (1, (link (2, stop))))) (b 3) (apply_to id * 2 1 5))
   ret nothing
 
 program owned
@@ -119,7 +119,7 @@ fn f1 (program.pretty (program.chain a)).pretty() on l%0: (program.chain num) ->
   end  # (case stop "." (link (h, t)) (joined h t))
   ret %8
 
-fn f2 (program.mapper num).apply_to(f%0: fn(num) -> num fn borrow, k%1: num borrow, x%2: num take) -> num [scope]
+fn f2 (program.mapper num).apply_to(f%0: fn(num) -> num fn borrow, k%1: num borrow, x%2: num borrow) -> num [scope]
   let %3: fn(num) -> num = freeze f%0
   let %4: num = x%2
   let %5: num = apply %3(%4)  # (f x)
@@ -186,10 +186,10 @@ fn main main() -> nothing [scope]
   let %9: text = call f1 (program.pretty (program.chain a)).pretty() on %8 depth 1  ; moves %8  # (pretty (link (1, (link (2, stop)))))
   let %10: program.box = tag b(3)  # (b 3)
   let %14: fn(num) -> num = closure by_ref id #0(x%11) "id * 2"
-    let %12: num = builtin pipe.id[num]() on x%11  # id
+    let %12: num = builtin pipe.id <id(any) -> any>[num]() on x%11  # id
     let %13: num = op *(%12, 2)  # id * 2
     ret %13
   end  # id * 2
   let %15: num = call f2 (program.mapper num).apply_to(%14, 1, 5) on nothing depth 1  # (apply_to (id * 2) 1 5)
-  do builtin io.print where[nothing]{i0, i0, i1, i2}(%3, %9, %10, %15)  # (print (pretty (link ("s", stop))) (pretty (link (1, (link (2, stop))))) (b 3) (apply_to id * 2 1 5))
+  do builtin io.print where <print>[nothing]{i0, i0, i1, i2}(%3, %9, %10, %15)  # (print (pretty (link ("s", stop))) (pretty (link (1, (link (2, stop))))) (b 3) (apply_to id * 2 1 5))
   ret nothing

@@ -768,10 +768,31 @@ pub fn lookup(w: &str) -> Result<Option<Arc<Trait>>, String> {
 pub fn items_of(m: &str) -> Vec<String> {
     let mut all: Vec<(u64, String)> = super::names::with(|s| {
         let traits = s.traits.values().filter(|t| t.module == m).map(|t| (t.seq, t.item.clone()));
-        traits.chain(s.impls.iter().filter(|i| i.module == m && !i.derived).map(|i| (i.seq, i.item.clone()))).collect()
+        traits.chain(s.impls.iter().filter(|i| i.module == m && !i.derived).map(|i| (i.seq, without_rust(&i.item)))).collect()
     });
     all.sort();
     all.into_iter().map(|(_, i)| i).collect()
+}
+
+/// The item `item` without its attributes `@rust PATH`, which only the registry reads.
+fn without_rust(item: &str) -> String {
+    let mut out = String::with_capacity(item.len());
+    let mut rest = item;
+    while let Some(at) = rest.find("@rust ") {
+        out += &rest[..at];
+        let path = rest[at + "@rust ".len()..].trim_start();
+        let mut depth = 0;
+        let end = path.find(|c: char| {
+            match c {
+                '<' => depth += 1,
+                '>' => depth -= 1,
+                _ => return depth == 0 && !(c.is_ascii_alphanumeric() || c == '_' || c == ':'),
+            }
+            false
+        });
+        rest = path[end.unwrap_or(path.len())..].trim_start();
+    }
+    out + rest
 }
 
 fn next_seq() -> u64 {
@@ -960,6 +981,21 @@ fn known_in(e: String, item: &str) -> String {
 }
 
 /// The items inside the parentheses of `item` after its first `skip` items, as written.
+/// The item `(impl (TRAIT TYPE) ...)` up to the end of its head `(TRAIT TYPE)`, which
+/// `reader::impl_head` reads.
+pub(crate) fn impl_head_part(item: &str) -> &str {
+    let mut depth = 0;
+    for (i, c) in item.bytes().enumerate() {
+        match c {
+            b'(' => depth += 1,
+            b')' if depth == 2 => return &item[..=i],
+            b')' => depth -= 1,
+            _ => {}
+        }
+    }
+    item
+}
+
 pub(crate) fn inner_items(item: &str, skip: usize) -> Vec<String> {
     let (mut out, mut depth, mut start, mut seen) = (Vec::new(), 0i32, 0, 0);
     let (mut in_str, mut esc) = (false, false);
@@ -1007,8 +1043,7 @@ pub(crate) struct Read {
 /// held from the place `slot` of the program; `registered` where the source may write
 /// `extern` methods; the names of the functions its methods use are added to `used`.
 pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, registered: bool, used: &mut Vec<String>) -> Result<Read, String> {
-    let toks = super::lexer::lex(item)?;
-    let (tname, head_text) = super::reader::impl_head(&toks)?;
+    let (tname, head_text) = super::reader::impl_head(&super::lexer::lex(impl_head_part(item))?)?;
     let own = super::names::own();
     let tr = match lookup(&tname)? {
         Some(t) => t,
@@ -1038,16 +1073,13 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
     }
     let seq = next_seq();
     let names: Vec<&str> = tr.methods.iter().map(|b| b.name).collect();
-    let mut written: Vec<Option<String>> = vec![None; tr.methods.len()];
+    let mut written: Vec<Option<(String, Vec<super::lexer::Tok>)>> = vec![None; tr.methods.len()];
     for sub in inner_items(item, 1) {
         let stoks = super::lexer::lex(&sub)?;
         let found = || format!("expected (def (METHOD PARAM ...) BODY) in {shown}, found {sub}");
         let name = match stoks.get(1) {
             Some(super::lexer::Tok::Name(k)) if k == "def" || k == "extern" => {
-                let mut i = 2;
-                while stoks.get(i) == Some(&super::lexer::Tok::At) {
-                    i += 2;
-                }
+                let i = super::reader::after_attrs(&stoks, 2);
                 match (stoks.get(i), stoks.get(i + 1)) {
                     (Some(super::lexer::Tok::Open), Some(super::lexer::Tok::Name(n))) => n.clone(),
                     (Some(super::lexer::Tok::Open), Some(t @ (super::lexer::Tok::Cmp(_) | super::lexer::Tok::Arith(_) | super::lexer::Tok::And | super::lexer::Tok::Or | super::lexer::Tok::Not))) => super::lexer::show_tok(Some(t)),
@@ -1062,12 +1094,12 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
         if written[k].is_some() {
             return Err(format!("{shown} writes {name} twice"));
         }
-        written[k] = Some(sub);
+        written[k] = Some((sub, stoks));
     }
     let mut methods = Vec::with_capacity(names.len());
     let mut out = Vec::new();
     for (b, sub) in tr.methods.iter().zip(written) {
-        let Some(sub) = sub else {
+        let Some((sub, stoks)) = sub else {
             let ps: Vec<&str> = b.sig.params.iter().chain(&b.sig.last).map(|p| p.name.as_str()).collect();
             return Err(format!("{shown} has no {}: write (def ({} {}) ...)", b.name, b.name, ps.join(" ")));
         };
@@ -1081,7 +1113,7 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
             if !registered {
                 return Err(super::lexer::NO_EXTERN.into());
             }
-            methods.push(extern_method(&sub, &sig, &letters, &tr, &head_text)?);
+            methods.push(extern_method(&sub, &stoks, &sig, &letters, &tr, &head_text)?);
             continue;
         }
         let (d, vars) = super::defs::method_definition(&sub, defs, &sig, &shown, used)?;
@@ -1102,10 +1134,10 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
     Ok(Read { imp, defs: out })
 }
 
-/// The `extern` method `sub` of the implementation of `tr` for `head`, whose signature is to be
+/// The `extern` method `sub`, lexed `toks`, of the implementation of `tr` for `head`, whose signature is to be
 /// `sig`, its letters `letters`.
-fn extern_method(sub: &str, sig: &Sig, letters: &[char], tr: &Trait, head: &str) -> Result<Method, String> {
-    let e = super::reader::extern_item(&super::lexer::lex(sub)?)?;
+fn extern_method(sub: &str, toks: &[super::lexer::Tok], sig: &Sig, letters: &[char], tr: &Trait, head: &str) -> Result<Method, String> {
+    let e = super::reader::extern_item(toks)?;
     if !e.tails.is_empty() {
         return Err(format!("{}: @tail: the parameters of a method take no attributes", e.name));
     }
@@ -1137,7 +1169,7 @@ fn extern_method(sub: &str, sig: &Sig, letters: &[char], tr: &Trait, head: &str)
     }
     let sig = registered_sig(got);
     let imp = super::builtins::implementation(sig).ok_or_else(|| format!("{}: no implementation", sig.full()))?;
-    super::registry::check_rust(sig, &imp)?;
+    super::registry::check_rust(sig, &imp, super::registry::installed().paths())?;
     Ok(Method::Extern { sig, imp })
 }
 

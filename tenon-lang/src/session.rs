@@ -156,7 +156,7 @@ impl Session {
     pub fn type_of(&self, expr: &str) -> Result<String, Error> {
         let items = items_of(expr).map_err(Error::new)?;
         let [(_, item)] = &items[..] else { return Err(Error::new(format!("expected one expression: {expr}"))) };
-        let form = ["(def", "(import", "(type", "(trait", "(impl", "(extern", "(foreign"].iter().any(|f| item.starts_with(f));
+        let form = ["(def", "(import", "(type", "(trait", "(impl", "(extern", "(foreign", "(rust"].iter().any(|f| item.starts_with(f));
         if form || top_assignment(item).is_some() {
             return Err(Error::new(format!("{item} is an item, not an expression")));
         }

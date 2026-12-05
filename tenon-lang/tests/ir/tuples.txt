@@ -32,7 +32,7 @@ fn f0 program.sum(lo%0: num, hi%1: num) -> num
     let %25: num = op +(%18, %24)  # (sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)
     ret %25
   end  # (sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)
-  let %27: num = builtin pipe.if @tail[num, num](%7, %11, %26) on 0  # (if (hi - lo < 2) (mix lo) ((sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)) 0)
+  let %27: num = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[num, num](%7, %11, %26) on 0  # (if (hi - lo < 2) (mix lo) ((sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)) 0)
   ret %27
 
 fn f1 program.mix(k%0: num) -> num
@@ -90,7 +90,7 @@ global g0 program.scale: num
 global g1 program.bump: num
 impl i0 (io.show num) in io: io.(show num).show
 
-fn f0 program.sum(lo%0: num take, hi%1: num borrow) -> num
+fn f0 program.sum(lo%0: num borrow, hi%1: num borrow) -> num
   let %7: fn(num) -> num = closure by_ref id none(x%2) "hi - lo < 2"
     let %3: num = hi%1
     let %4: num = lo%0
@@ -119,10 +119,10 @@ fn f0 program.sum(lo%0: num take, hi%1: num borrow) -> num
     let %25: num = op +(%18, %24)  # (sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)
     ret %25
   end  # (sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)
-  let %27: num = builtin pipe.if @tail[num, num](%7, %11, %26) on 0  # (if (hi - lo < 2) (mix lo) ((sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)) 0)
+  let %27: num = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[num, num](%7, %11, %26) on 0  # (if (hi - lo < 2) (mix lo) ((sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)) 0)
   ret %27
 
-fn f1 program.mix(k%0: num take) -> num
+fn f1 program.mix(k%0: num borrow) -> num
   let %23: num = scope
     let %15: (num, num) = scope
       let %1: num = k%0

@@ -257,8 +257,11 @@ fn callee(c: &Callee) -> String {
         ImplKind::Native { constrained, tail } => format!("{}{}", if constrained { " where" } else { "" }, if tail { " @tail" } else { "" }),
     };
     let host = c.host.as_ref().map_or_else(String::new, |h| {
-        let ps: Vec<String> = h.params.iter().map(|p| format!("{}{}", if p.borrowed { "&" } else { "" }, shape(&p.shape))).collect();
-        format!(" <{}({}) -> {}>", h.path.rsplit("::").next().unwrap_or(&h.path), ps.join(", "), shape(&h.result))
+        let name = h.path.rsplit("::").next().unwrap_or(&h.path);
+        let Some(s) = &h.sig else { return format!(" <{name}>") };
+        let ps: Vec<String> = s.params.iter().map(|p| format!("{}{}", if p.borrowed { "&" } else { "" }, shape(&p.shape))).collect();
+        let cx = if s.takes_cx { "cx; " } else { "" };
+        format!(" <{name}({cx}{}) -> {}>", ps.join(", "), shape(&s.result))
     });
     format!("{}{kind}{host}", c.name)
 }
@@ -272,6 +275,12 @@ fn shape(s: &Shape) -> String {
         Shape::Obj(_, n) => n.to_string(),
         Shape::Opt(s) => format!("{}?", shape(s)),
         Shape::Tuple(ss) => format!("({})", ss.iter().map(shape).collect::<Vec<_>>().join(", ")),
+        Shape::Step(a, b) => format!("{}->{}", shape(a), shape(b)),
+        Shape::Cond(a) => format!("{}->bool", shape(a)),
+        Shape::Many(s) => format!("{}...", shape(s)),
+        Shape::Cx => "cx".into(),
+        Shape::TailParam(a) => format!("@tail {}", shape(a)),
+        Shape::Tail(a) => format!("tail {}", shape(a)),
     }
 }
 
