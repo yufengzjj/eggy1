@@ -28,7 +28,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 - 类型：外部类型 `term`（第 3.1 节）、`counter`（预算，第 4.1 节）和存各族 pass 的限值的 `NAME_lims`（第 4.7 节）；统计名、来源名、标签都是文本（`(tag "rerun_printed" trace p)`）。库的声明都是单态的。`TYPE...` 的函数参数可以一个实参都不写：`(best K)` 没有分支，给出空列表。
 - 值参数（`term`、`counter`、`NAME_lims` 也是）在调用时、函数运行之前求一次值（`best` 的个数、`tag` 的名字、`label` 的列表、`memo` 的计数器）；函数参数（`p:[term]->[term]`、`sub:[term]->[term]`，`retry` 的 `c:[term]->num`）原样传进去，在函数里运行，`memo` 的缓存键用到它的地址。每个内置函数都一样（`label`、`counter`、`egglog`、`memo`、`relate`、`best`、单项 pass）。
 - 一个值怎样交给它由 `mba` 的接点定义按声明的类型选（《[求值](../../tenon-lang/docs/evaluation.md#choosing)》 第 3.2 节），所以实现只看到它声明的类型的值：`(extern (lowbits lim:lowbits_lims t:term) term)` 在列表上经 `map` 对每个元素调用，`(extern (small_blocks lim:block_lims t:term) term?)` 经 `keep_some` 去掉 none，`(extern (prepass p:[term]->[term] t:term) [term])` 经 `each` 把结果接起来，一个项给 `g:[term]` 经 `@convert one` 成为只含它的列表。
-- **时限**：`mba` 的单项 pass、alternative、polish pass，`prepass`、`polish`、`egglog`、`take_minimal`、`reprint` 和高阶函数 `best`、`retry`、`scope`、`regions`、`again`、`tag`、`origin` 在调用时先比较 `clock` 和 `mba.time_limit`（《[化简库的变量](variables.md)》 第 3 节）：已经过了就不运行，给回最后一个参数的值（结果是 `term?` 的给出它的 `some`，取 `term` 给出 `[term]` 的给出只含它的列表），计一次跳过。值参数照常求值，函数参数不运行。这是宿主的做法（`builtin_passes::library` 用 `Library::around` 按自己的表 `TIMED` 包一层，读时限经 `Global`，《[宿主怎样登记](../../tenon-lang/docs/host.md)》 第 2.2、8 节），声明上没有属性；这些函数都不带 `@pure`。`mba` 的别的函数（`used`、`label`、`settle`、`skip`、计数器、特征、条件）照常执行。
+- **时限**：`mba` 的单项 pass、alternative、polish pass，`prepass`、`polish`、`egglog`、`take_minimal`、`reprint` 和高阶函数 `best`、`retry`、`scope`、`regions`、`again`、`tag`、`origin` 在调用时先比较 `clock` 和 `mba.time_limit`（《[化简库的变量](variables.md)》 第 3 节）：已经过了就不运行，给回最后一个参数的值（结果是 `term?` 的给出它的 `some`，取 `term` 给出 `[term]` 的给出只含它的列表），计一次跳过。值参数照常求值，函数参数不运行。这是宿主的做法（`builtin_passes` 里这些有类型的宿主函数各自在开头查 `past_deadline`，读时限经 `Global`，《[宿主怎样登记](../../tenon-lang/docs/host.md)》 第 2.2、8 节），声明上没有属性；这些函数都不带 `@pure`。`mba` 的别的函数（`used`、`label`、`settle`、`skip`、计数器、特征、条件）照常执行。
 - **`@pure`**：`term` 的 `size vars depth mul bitconst arith_in_bit shift div parse`、`mba` 的 `opaque mixed` 和 14 个限值构造函数 `new_NAME_lims`（第 4.7 节）带它；`new_counter`、`counter`、`left`、读 `scope` 的上下文的（`selects`、`wide`……）和查时限的不带。单项 pass 和 alternative 的开关是 `mba.tn` 定义的变量 `use_NAME`（《[化简库的变量](variables.md)》 第 1 节），不是声明的属性：管线用 `if` 测它（`(if use_relate (relate relate_lims memo_key rewrite) id)`），开关管的是内置函数里面的步骤时作参数传给那个函数（`(semi_linear semi_lims semi_switches semi_leaves bit_split_budget rewrite)`）。
 - 实现按全名对上声明：化简库的由 `builtin_passes::library` 登记（《[宿主怎样登记](../../tenon-lang/docs/host.md)》）。
 
@@ -38,7 +38,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 ### 2.2 用 Rust 写内置函数
 
-`extern` 项的 Rust 代码由宿主按全名登记（`Library::func("term.size", native!(Cand::size))`），`install` 时核对每个声明恰有一份代码、载体和 Rust 类型合声明；做法（`NativeFn::new`、`owned`、`of`、`of_call`）、调用给代码的 `Call`、函数参数的 `Fun`、参数和结果的 Rust 类型（`Rep`、`RepRef`、`Arg`、`Ret`）和各种报错见《[宿主怎样登记](../../tenon-lang/docs/host.md)》。
+`extern` 项的 Rust 代码是有类型的宿主函数，由宿主按全名登记（`l.typed("term.size", typed!(crate::cand::Cand::size))`），它的 Rust 路径就是源里声明的（`src/mba.tn`、`src/term.tn` 的 `(rust eggy1::builtin_passes)`，个别的 `@rust PATH`：`eggy1::lims::new_NAME`、`eggy1::counter::Counter::new`……）；`install` 时核对每个声明恰有一份代码、路径、载体和 Rust 类型合声明。单项 pass 和 polish pass 由 `builtin_passes` 的宏 `passes!` 各生成一个具名函数（值参数、函数参数 `&dyn Step<Vec<Cand>, Vec<Cand>>`、最后是 `&Cand`），和一个给快路径用的、按 `NativeCall` 的值运行的形式（`FAST`）。函数参数的 `Step`、上下文 `Cx`、参数和结果的 Rust 类型（`Rep`、`RepRef`、`Arg`、`Ret`）和各种报错见《[宿主怎样登记](../../tenon-lang/docs/host.md)》。
 
 ## 3. 带参数的列表函数
 
