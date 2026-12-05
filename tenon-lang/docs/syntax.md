@@ -6,7 +6,7 @@
 ## 1. 词法：名字、数、字符串和记号
 
 - 空白只用来分隔；`#` 到行尾是注释。换行分开顶层的项（第 2 节）。
-- **名字**以字母或 `_` 开头，只含字母、数字和 `_`：`max_size`、`use_cache`、`x2`。`-`、`/` 这些有含义的符号都不在名字里，所以 `a-b` 是 `a - b`，`x/2` 是 `x / 2`。名字可以带上它的模块，写成**全名** `MODULE.NAME`（《[名字和模块](modules.md#modules)》 第 2 节）：两段都照上面的规则，中间一个 `.`，两边不能有空白。只有一层模块：`a.b.c` 报 `a name has one '.' at most: MODULE.NAME`，`x.2` 报 `a name part starts with a letter or _: x.2`，`list. index` 报 `unexpected character '.' in pipeline`（数只有整数，`.` 别处没有用处）。
+- **名字**以字母或 `_` 开头，只含字母、数字和 `_`：`max_size`、`use_cache`、`x2`。`-`、`/` 这些有含义的符号都不在名字里，所以 `a-b` 是 `a - b`，`x/2` 是 `x / 2`。名字可以带上它的模块，写成**全名** `MODULE.NAME`（《[名字和模块](modules.md#modules)》 第 2 节）：两段都照上面的规则，中间一个 `.`，两边不能有空白。只有一层模块：`a.b.c` 报 `a name has one '.' at most: MODULE.NAME`，`x.2` 报 `a name part starts with a letter or _: x.2`，`list. index` 报 `unexpected character '.' in pipeline`（数只有整数，`.` 别处没有用处）。名字后面紧接 `::NAME ...` 是一个 **Rust 路径**（`tenon_lang::rt::num::add`），一个记号，只写在登记的源的 `@rust PATH` 和 `(rust MODULE)` 里（《[语言的模块](std.md#rust-paths)》）。
 - **数**（整数字面量）是十进制非负整数，最大 18446744073709551614（2^64 - 2；再大报 `number too large`）。它的类型是登记的源声明为 `@integers` 的外部类型，即模块 `num` 的 `num`（《[值、类型和管线](pipeline.md#foreign)》 第 4 节）。
 - **字符串**写在双引号里：`"n is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白和 `;` 都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值，类型是登记的源声明为 `@strings` 的外部类型，即模块 `io` 的 `text`（《[值、类型和管线](pipeline.md#foreign)》 第 4 节）；它和数一样是一项，凡是取一个值的地方都可以写，和参数的类型怎样写无关：要文本的参数（`assert` 的消息、`print` 的值、`def` 的 `s:text`）、类型是类型变量或没写类型的参数（`(id "x")`、`(same "a" "b")`、`(def (f s) s)` 之后的 `(f "y")`）、列表参数（照接点的规则作成只含它的列表：`(distinct "a")` 给出 `[a]`）、元组的位置、表达式的操作数，或一步、单独一条顶层语句（它的值是这段文本）。接不上所在的位置是检查时的类型错误：`(1 + "x")` 报 `1 + "x" has operands of two types: num and text`，函数类型的位置上 `(filter "x" l)` 报 `filter takes c:a->num; "x" gives text, not a num`。
 - `inf` 不是字面量，是模块 `num` 的没有参数的函数 `(extern @pure (inf) num)`，给出比所有整数都大的数（+∞，《[表达式](expressions.md#operators)》 第 1 节）；名字照一般的规则查找（《[名字和模块](modules.md#lookup)》 第 4 节）：可以写全名 `num.inf`，参数不能叫 `inf`（看得见的全局名字），程序在自己的模块里定义 `inf` 之后，不带模块写 `inf` 有歧义（`inf is ambiguous: program.inf and num.inf are both visible; write one of them`）。空列表同样是模块 `list` 的没有参数的函数 `empty` 给出的值（《[值、类型和管线](pipeline.md#lists)》 第 2 节）。
@@ -59,7 +59,7 @@ item    := NAME | NUM | STRING | TUPLE     # 一项：名字、字面量、元�
          | '(' program ')'                 # 括号里的管线：一条序列，给出最后一步的值
 CMP     := '<' | '<=' | '>' | '>=' | '==' | '!='
 def     := '(' 'def' ATTR* '(' NAME param* ')' body? ')'    # 定义函数（《[函数定义](functions.md)》）；没有 body 时没有结果
-ATTR    := '@inline' | '@junction' | '@convert'   # 三者只写一个（《[函数定义](functions.md#junction-defs)》 第 10 节）；extern 的属性是 @pure，参数前可以写 @tail（《[语言的模块](std.md#declarations)》 第 1 节）；type 的是 @derive TRAIT（《[trait 和实现](traits.md#derive)》 第 8 节）、@postfix、@default F（《[和类型、case 和类型别名](sums.md#aliases)》 第 2、7 节）
+ATTR    := '@inline' | '@junction' | '@convert'   # 三者只写一个（《[函数定义](functions.md#junction-defs)》 第 10 节）；extern 的属性是 @pure 和 @rust PATH（foreign 也可以写 @rust PATH），参数前可以写 @tail，登记的源还可以写一项 (rust MODULE)（《[语言的模块](std.md#declarations)》 第 1 节，《[语言的模块](std.md#rust-paths)》）；type 的是 @derive TRAIT（《[trait 和实现](traits.md#derive)》 第 8 节）、@postfix、@default F（《[和类型、case 和类型别名](sums.md#aliases)》 第 2、7 节）
 param   := NAME | NAME ':' TYPE            # TYPE 见下面的类型（《[函数定义](functions.md#function-values)》 第 8 节）
 body    := program                         # 函数体只有一种，结果类型由检查给
 TYPE    := FOREIGN | '(' FOREIGN ATYPE+ ')' | ALIAS | '(' ALIAS ATYPE+ ')' | SUM | '[' TYPE ']' | TYPE '?' | '(' TYPE (',' TYPE)+ ')' | TYPE '->' TYPE | '(' TYPE ')'
