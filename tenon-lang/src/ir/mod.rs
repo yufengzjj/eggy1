@@ -11,14 +11,17 @@ mod lint;
 mod lower;
 mod mono;
 mod own;
+mod text;
 
 pub use crate::rep::Shape;
 pub use crate::types::{Hint, Rep as ParamRep, Sum, Ty};
 pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
+pub(crate) use lower::Lowered;
 pub use lower::{callee, extern_path, foreign_path, lower, lower_with, num, text};
 pub use mono::mono;
 pub use own::ownership;
+pub use text::Text;
 
 use std::sync::Arc;
 
@@ -40,6 +43,7 @@ pub struct Program {
     pub main: FnDef,
     /// The program has a value, written by this dictionary of `show` where the check gave one.
     pub value: Option<Option<DictExpr>>,
+    pub(crate) names: Arc<text::Names>,
 }
 
 /// What has been done to a program.
@@ -87,7 +91,7 @@ pub enum MethodImpl {
 #[derive(Clone, Debug, Default)]
 pub struct Span {
     pub module: Arc<str>,
-    pub text: Arc<str>,
+    pub text: Text,
 }
 
 /// A function: a `def` that is not `@inline`, the function of a `@junction` or `@convert`
@@ -334,9 +338,9 @@ pub struct Closure {
     pub captures: Vec<(LocalId, LocalId)>,
     pub id: IdRule,
     /// What it is written as, for errors.
-    pub name: String,
+    pub name: Text,
     /// What the function value made of it is written as, for errors (`compile::captured`).
-    pub value_name: String,
+    pub value_name: Text,
     pub body: Block,
     /// The conversion its result takes after the call.
     pub out: Option<Conv>,
@@ -371,7 +375,7 @@ pub struct Apply {
     pub handed: Option<Atom>,
     /// An application written `(f x)`: `f` as written, a call of its own before the function
     /// value's (`Run::deeper`).
-    pub written: Option<Arc<str>>,
+    pub written: Option<Text>,
 }
 
 /// A `@convert` applied to a value.
@@ -382,13 +386,15 @@ pub enum Conv {
 }
 
 /// The built-in a call runs: its full name, its place in `Registry::builtins` (none for one made
-/// while the program is read), its declaration, how it runs, and the Rust function the host
-/// registered for it where it has one.
+/// while the program is read), how it runs, and the Rust function the host registered for it
+/// where it has one; shared by the calls of one built-in.
 #[derive(Clone, Debug)]
-pub struct Callee {
+pub struct Callee(Arc<CalleeInfo>);
+
+#[derive(Debug)]
+pub struct CalleeInfo {
     pub name: String,
     pub id: Option<usize>,
-    pub sig: String,
     pub kind: ImplKind,
     pub host: Option<HostFn>,
 }
@@ -443,7 +449,20 @@ pub enum DictExpr {
     Param(u32),
 }
 
+impl std::ops::Deref for Callee {
+    type Target = CalleeInfo;
+
+    fn deref(&self) -> &CalleeInfo {
+        &self.0
+    }
+}
+
 impl Program {
+    /// `f` with the names of the program it was lowered from, which its texts are written with.
+    pub fn with_names<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.names.enter(f)
+    }
+
     /// The function `f`.
     pub fn function(&self, f: FnId) -> &FnDef {
         &self.fns[f as usize]

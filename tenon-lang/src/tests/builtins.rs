@@ -282,3 +282,15 @@ fn every_builtin_parses_to_its_application() {
         }
     }
 }
+
+#[test]
+fn std_shapes_fit_their_declarations() {
+    super::install();
+    let shapes = crate::std::shapes();
+    assert!(!shapes.is_empty());
+    for (full, ..) in shapes {
+        let b = builtin(full).unwrap_or_else(|| panic!("{full} is not declared"));
+        let s = crate::std::shaped(b.sig).unwrap_or_else(|| panic!("{full} has no shapes"));
+        crate::registry::check_shaped(b.sig, s).unwrap();
+    }
+}

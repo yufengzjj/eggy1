@@ -27,26 +27,42 @@ pub fn lower(c: &Compiled) -> Result<Program, Error> {
 
 /// `lower`, with the functions of the full names `exports` and what they call too.
 pub fn lower_with(c: &Compiled, exports: &[&str]) -> Result<Program, Error> {
-    c.in_names(|| Lowering::new(c).run(exports)).map_err(Error::new)
+    let mut st = State::new(c);
+    st.all_globals(c);
+    let (st, r) = lower_main(c, st);
+    r.map_err(Error::new)?;
+    let names = st.names.clone();
+    names.enter(|| Lowering { c, st }.all(exports)).map_err(Error::new)
 }
 
-struct Lowering<'c> {
-    c: &'c Compiled,
+/// What lowering a program has made so far: the functions lowered, those named and not lowered
+/// yet, and the numbers given to implementations, globals and function arguments, which later
+/// lowering of the program keeps (`Compiled::lower_def`).
+pub(crate) struct State {
     fns: Vec<Option<FnDef>>,
+    /// The definition and name of each function, by `FnId`.
+    named: Vec<(Arc<Def>, String)>,
     ids: FastMap<usize, FnId>,
-    pending: Vec<(FnId, Arc<Def>, String)>,
+    pending: Vec<FnId>,
     impls: Vec<ImplInfo>,
     impl_ids: FastMap<usize, ImplId>,
     globals: Vec<Global>,
     global_ids: FastMap<usize, GlobalId>,
     keys: FastMap<u64, u32>,
+    callees: FastMap<usize, Callee>,
+    /// Whether each call, by its serial and its arguments, reads no variable of its run.
+    closed: FastMap<(u64, usize), bool>,
+    /// The same for each argument of a call, by the call's serial and the argument's place.
+    closed_args: FastMap<(u64, usize, usize), bool>,
+    names: Arc<text::Names>,
+    main: Option<FnDef>,
 }
 
-impl<'c> Lowering<'c> {
-    fn new(c: &'c Compiled) -> Lowering<'c> {
-        Lowering {
-            c,
+impl State {
+    pub(crate) fn new(c: &Compiled) -> State {
+        State {
             fns: Vec::new(),
+            named: Vec::new(),
             ids: FastMap::default(),
             pending: Vec::new(),
             impls: Vec::new(),
@@ -54,31 +70,170 @@ impl<'c> Lowering<'c> {
             globals: Vec::new(),
             global_ids: FastMap::default(),
             keys: FastMap::default(),
+            callees: FastMap::default(),
+            closed: FastMap::default(),
+            closed_args: FastMap::default(),
+            names: text::Names::new(c.globals.clone()),
+            main: None,
         }
     }
 
-    fn run(mut self, exports: &[&str]) -> R<Program> {
-        for &i in &self.c.globals.vars {
+    /// Numbers every global variable of `c` in order, as a program lowered whole has them.
+    fn all_globals(&mut self, c: &Compiled) {
+        let names = self.names.clone();
+        names.enter(|| c.globals.vars.iter().for_each(|&i| {
             self.global(i);
+        }));
+    }
+
+    fn global(&mut self, i: usize) -> GlobalId {
+        if let Some(g) = self.global_ids.get(&i) {
+            return *g;
         }
-        let main = self.main()?;
+        let id = self.globals.len() as GlobalId;
+        let ty = crate::vars::type_of(i).unwrap_or(Ty::Nothing);
+        self.globals.push(Global { name: crate::vars::var(i).full(), ty });
+        self.global_ids.insert(i, id);
+        id
+    }
+}
+
+/// Lowers the top level of `c` into `st` where it is not lowered yet.
+fn lower_main(c: &Compiled, st: State) -> (State, R<()>) {
+    let names = st.names.clone();
+    let mut lw = Lowering { c, st };
+    let r = names.enter(|| match lw.st.main {
+        Some(_) => Ok(()),
+        None => lw.main().map(|m| lw.st.main = Some(m)),
+    });
+    (lw.st, r)
+}
+
+/// Lowers into `st` the function a call of `d` runs where it is not lowered yet, and gives its
+/// number.
+#[cfg_attr(not(test), expect(dead_code, reason = "the closure compilation lowers through it from 15b-7c"))]
+fn lower_def(c: &Compiled, st: State, d: &Arc<Def>) -> (State, R<FnId>) {
+    if let Some(&f) = st.ids.get(&(Arc::as_ptr(d) as usize))
+        && st.fns[f as usize].is_some()
+    {
+        return (st, Ok(f));
+    }
+    let names = st.names.clone();
+    let mut lw = Lowering { c, st };
+    let r = names.enter(|| {
+        let f = lw.fn_of(d);
+        lw.function(f).map(|()| f)
+    });
+    (lw.st, r)
+}
+
+struct Lowering<'c> {
+    c: &'c Compiled,
+    st: State,
+}
+
+/// What lowering a program has made so far, kept with it; a copy of the program starts afresh.
+#[cfg_attr(not(test), expect(dead_code, reason = "the closure compilation lowers through it from 15b-7c"))]
+#[derive(Default)]
+pub(crate) struct Lowered(std::sync::Mutex<Option<State>>);
+
+impl Clone for Lowered {
+    fn clone(&self) -> Lowered {
+        Lowered::default()
+    }
+}
+
+impl PartialEq for Lowered {
+    fn eq(&self, _: &Lowered) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Lowered {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Lowered")
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "the closure compilation lowers through it from 15b-7c"))]
+impl Compiled {
+    /// Lowers its top level where it is not lowered yet.
+    pub(crate) fn lower_main(&self) -> Result<(), Error> {
+        self.lowering(|c, st| lower_main(c, st))
+    }
+
+    /// Lowers the function a call of `d` runs where it is not lowered yet, and gives its number.
+    pub(crate) fn lower_def(&self, d: &Arc<Def>) -> Result<FnId, Error> {
+        self.lowering(|c, st| lower_def(c, st, d))
+    }
+
+    fn lowering<T>(&self, f: impl FnOnce(&Compiled, State) -> (State, R<T>)) -> Result<T, Error> {
+        let mut held = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner());
+        let st = held.take().unwrap_or_else(|| State::new(self));
+        let (st, r) = f(self, st);
+        *held = Some(st);
+        r.map_err(Error::new)
+    }
+
+    /// The program lowered one function at a time, each in a lowering of its own, in the order
+    /// `lower` takes them.
+    #[cfg(test)]
+    pub(crate) fn lowered_lazily(&self) -> Result<Program, Error> {
+        self.lowering(|c, mut st| {
+            st.all_globals(c);
+            (st, Ok(()))
+        })?;
+        self.lower_main()?;
+        while let Some(d) = self.lowering(|_, mut st| {
+            let d = st.pending.pop().map(|f| st.named[f as usize].0.clone());
+            (st, Ok(d))
+        })? {
+            self.lower_def(&d)?;
+        }
+        let st = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or_else(|| Error::new("nothing lowered"))?;
+        let names = st.names.clone();
+        names.enter(|| Lowering { c: self, st }.program()).map_err(Error::new)
+    }
+}
+
+impl<'c> Lowering<'c> {
+    /// The program of the top level, the functions of `exports` and every function they may
+    /// call.
+    fn all(mut self, exports: &[&str]) -> R<Program> {
         for e in exports {
             let d = self.c.defs.iter().find(|d| !d.inline && !d.method && d.is(e)).cloned().ok_or_else(|| format!("the program defines no function {e}"))?;
             self.fn_of(&d);
         }
-        while let Some((id, d, name)) = self.pending.pop() {
-            let f = Fb::def(&mut self, &d, name)?;
-            self.fns[id as usize] = Some(f);
+        while let Some(id) = self.st.pending.pop() {
+            self.function(id)?;
         }
+        self.program()
+    }
+
+    /// The program of what is lowered, each function it names lowered.
+    fn program(mut self) -> R<Program> {
+        let main = self.st.main.take().ok_or("the top level is not lowered")?;
         let value = self.c.value_ty.get().filter(|t| *t != Ty::Nothing).map(|_| self.c.shows.dicts().map(|ds| self.dict_src(&ds.srcs[0])));
         Ok(Program {
             stage: Stage::Poly,
-            globals: self.globals,
-            impls: self.impls,
-            fns: self.fns.into_iter().map(|f| f.expect("every function lowered")).collect(),
+            globals: self.st.globals,
+            impls: self.st.impls,
+            fns: self.st.fns.into_iter().map(|f| f.expect("every function lowered")).collect(),
             main,
             value,
+            names: self.st.names,
         })
+    }
+
+    /// Lowers the function `f` where it is not lowered yet.
+    fn function(&mut self, f: FnId) -> R<()> {
+        if self.st.fns[f as usize].is_some() {
+            return Ok(());
+        }
+        let (d, name) = self.st.named[f as usize].clone();
+        let made = Fb::def(self, &d, name)?;
+        self.st.fns[f as usize] = Some(made);
+        Ok(())
     }
 
     fn main(&mut self) -> R<FnDef> {
@@ -121,14 +276,7 @@ impl<'c> Lowering<'c> {
     }
 
     fn global(&mut self, i: usize) -> GlobalId {
-        if let Some(g) = self.global_ids.get(&i) {
-            return *g;
-        }
-        let id = self.globals.len() as GlobalId;
-        let ty = crate::vars::type_of(i).unwrap_or(Ty::Nothing);
-        self.globals.push(Global { name: crate::vars::var(i).full(), ty });
-        self.global_ids.insert(i, id);
-        id
+        self.st.global(i)
     }
 
     /// The definition a call of `d` runs: the one at its place where it is late bound.
@@ -140,6 +288,10 @@ impl<'c> Lowering<'c> {
     }
 
     fn fn_of(&mut self, d: &Arc<Def>) -> FnId {
+        let key = Arc::as_ptr(d) as usize;
+        if let Some(f) = self.st.ids.get(&key) {
+            return *f;
+        }
         let name = match d.slot {
             Some(_) => d.full(),
             None => format!("{} (role)", d.full()),
@@ -150,30 +302,52 @@ impl<'c> Lowering<'c> {
     /// `fn_of`, the function named `name` where it is new.
     fn fn_named(&mut self, d: &Arc<Def>, name: String) -> FnId {
         let key = Arc::as_ptr(d) as usize;
-        if let Some(f) = self.ids.get(&key) {
+        if let Some(f) = self.st.ids.get(&key) {
             return *f;
         }
-        let id = self.fns.len() as FnId;
-        self.fns.push(None);
-        self.ids.insert(key, id);
-        self.pending.push((id, d.clone(), name));
+        let id = self.st.fns.len() as FnId;
+        self.st.fns.push(None);
+        self.st.named.push((d.clone(), name));
+        self.st.ids.insert(key, id);
+        self.st.pending.push(id);
         id
     }
 
+    /// `fun::closed`, found once for each call.
+    fn closed(&mut self, q: &Pipe) -> bool {
+        match q {
+            Pipe::App(_, args) => *self.st.closed.entry((args.cell.serial(), args.as_ptr() as usize)).or_insert_with(|| crate::fun::closed(q)),
+            q => crate::fun::closed(q),
+        }
+    }
+
+    /// `closed` for the argument `q` at place `i` of the call numbered `serial`.
+    fn closed_arg(&mut self, q: &Pipe, serial: u64, i: usize) -> bool {
+        match q {
+            Pipe::App(..) => self.closed(q),
+            q => *self.st.closed_args.entry((serial, i, std::ptr::from_ref(q) as usize)).or_insert_with(|| crate::fun::closed(q)),
+        }
+    }
+
+    /// What a call of the built-in `b` runs, made once per built-in.
+    fn callee(&mut self, b: &crate::builtins::Builtin) -> Callee {
+        self.st.callees.entry(std::ptr::from_ref(b) as usize).or_insert_with(|| callee(b)).clone()
+    }
+
     fn key(&mut self, serial: u64) -> u32 {
-        let n = self.keys.len() as u32;
-        *self.keys.entry(serial).or_insert(n)
+        let n = self.st.keys.len() as u32;
+        *self.st.keys.entry(serial).or_insert(n)
     }
 
     fn impl_id(&mut self, imp: &Arc<crate::traits::ImplDef>) -> ImplId {
         let k = Arc::as_ptr(imp) as usize;
-        if let Some(i) = self.impl_ids.get(&k) {
+        if let Some(i) = self.st.impl_ids.get(&k) {
             return *i;
         }
-        let id = self.impls.len() as ImplId;
+        let id = self.st.impls.len() as ImplId;
         let tr = full(&imp.tr.module, &imp.tr.name);
-        self.impls.push(ImplInfo { tr: tr.clone(), head: imp.head.clone(), module: imp.module.clone(), methods: Vec::new() });
-        self.impl_ids.insert(k, id);
+        self.st.impls.push(ImplInfo { tr: tr.clone(), head: imp.head.clone(), module: imp.module.clone(), methods: Vec::new() });
+        self.st.impl_ids.insert(k, id);
         let mut methods = Vec::with_capacity(imp.methods.len());
         for m in &imp.methods {
             methods.push(match m {
@@ -187,7 +361,7 @@ impl<'c> Lowering<'c> {
                 Method::Derived { .. } => MethodImpl::Derived,
             });
         }
-        self.impls[id as usize].methods = methods;
+        self.st.impls[id as usize].methods = methods;
         id
     }
 
@@ -337,7 +511,7 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     /// The function `name` of the definition `d`.
     fn def(lw: &'a mut Lowering<'c>, d: &Arc<Def>, name: String) -> R<FnDef> {
-        let span = Span { module: d.module.as_str().into(), text: format!("(def ({}))", d.full()).into() };
+        let span = Span { module: d.module.as_str().into(), text: Text::new(text::Src::Def(d.clone()), &lw.st.names) };
         let mut fb = Fb::new(lw, name, d.sig.vars(), span);
         let frame = d.frame();
         let mut params = Vec::new();
@@ -429,8 +603,12 @@ impl<'a, 'c> Fb<'a, 'c> {
         Atom::Local(t)
     }
 
+    fn text(&self, src: text::Src) -> Text {
+        Text::new(src, &self.lw.st.names)
+    }
+
     fn span(&self, p: &Pipe) -> Option<Span> {
-        Some(Span { module: self.module.clone(), text: ast::show(p).into() })
+        Some(Span { module: self.module.clone(), text: Text::new(text::Src::Step(p.clone()), &self.lw.st.names) })
     }
 
     fn ty(&self, a: &Atom) -> Ty {
@@ -530,7 +708,7 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     fn global_read(&mut self, i: usize) -> Atom {
         let g = self.lw.global(i);
-        let ty = self.lw.globals[g as usize].ty.clone();
+        let ty = self.lw.st.globals[g as usize].ty.clone();
         self.let_(ty, Rhs::Global(g), None)
     }
 
@@ -824,7 +1002,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             Some(t) => self.peek(t, &s),
             None => Ty::Nothing,
         };
-        let span = Some(Span { module: self.module.clone(), text: format!("@junction {}", r.def.full()).into() });
+        let span = Some(Span { module: self.module.clone(), text: self.text(text::Src::Role("@junction", r.def.clone())) });
         let y = self.local("#y".into(), yt.clone(), LocalKind::ClosureParam);
         self.byref_depth += 1;
         let body = self.block(|fb| fill(fb, Atom::Local(y)));
@@ -832,14 +1010,14 @@ impl<'a, 'c> Fb<'a, 'c> {
         let body = body?;
         let out = self.ty(&body.ret);
         match_ty(&step_ty, &Ty::func(yt.clone(), out.clone()), &mut s);
-        let c = Closure { kind: ClosureKind::ByRef, params: vec![y], handed: None, captures: Vec::new(), id: IdRule::None, name: "step".into(), value_name: "step".into(), body, out: None };
+        let c = Closure { kind: ClosureKind::ByRef, params: vec![y], handed: None, captures: Vec::new(), id: IdRule::None, name: Text::plain("step"), value_name: Text::plain("step"), body, out: None };
         let step = self.let_(Ty::func(yt, out), Rhs::Closure(Box::new(c)), span.clone());
         let types = self.types(&mut s);
         let result = self.subst(&sig.result, &mut s);
         let dicts = self.lw.dicts(&r.args.cell);
         match direct {
             Some(b) => {
-                let call = BuiltinCall { callee: callee(&b), types, dicts, args: vec![step], last: Some(x), tail: false };
+                let call = BuiltinCall { callee: self.lw.callee(&b), types, dicts, args: vec![step], last: Some(x), tail: false };
                 Ok(self.let_(result, Rhs::Builtin(call), span))
             }
             None => {
@@ -859,7 +1037,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     /// The `@convert` `r` applied to `v` (`Run::convert`).
     fn convert(&mut self, r: &RoleCall, v: Atom) -> R<Atom> {
         let (conv, result) = self.conv(r, &self.ty(&v))?;
-        let span = Some(Span { module: self.module.clone(), text: format!("@convert {}", r.def.full()).into() });
+        let span = Some(Span { module: self.module.clone(), text: self.text(text::Src::Role("@convert", r.def.clone())) });
         Ok(self.let_(result, Rhs::Convert(conv, v), span))
     }
 
@@ -877,7 +1055,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let result = self.subst(&sig.result, &mut s);
         let types = self.types(&mut s);
         let conv = match direct {
-            Some(b) => Conv::Builtin { callee: callee(&b), types, dicts },
+            Some(b) => Conv::Builtin { callee: self.lw.callee(&b), types, dicts },
             None => Conv::Fn { f: self.lw.fn_of(&r.call.def), types, dicts },
         };
         Ok((conv, result))
@@ -1023,7 +1201,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             let result = plain_ty(&args.cell).unwrap_or(result);
             return Ok(self.let_(result, Rhs::Tag(TagMake { name, id, value: last }), span));
         }
-        let call = BuiltinCall { callee: callee(b), types, dicts, args: vals, last, tail };
+        let call = BuiltinCall { callee: self.lw.callee(b), types, dicts, args: vals, last, tail };
         match sig.gives_nothing() {
             true => {
                 self.emit(StmtKind::Do(Rhs::Builtin(call)), span);
@@ -1075,7 +1253,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         self.byref_depth -= 1;
         let body = body?;
         let (out, ty) = self.closure_out(out, &body.ret)?;
-        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name: ast::show(q), value_name: value_name(q), body, out };
+        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name: self.text(text::Src::Step(q.clone())), value_name: self.text(text::Src::Value(q.clone())), body, out };
         let fty = Ty::function(&ins, ty);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), self.span(q)))
     }
@@ -1126,7 +1304,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     fn node_rule(&mut self, q: &Pipe, serial: u64, i: usize) -> IdRule {
         match crate::fun::node(q, Some((serial, i))) {
             None => IdRule::None,
-            Some(n) if crate::fun::closed(q) => IdRule::Fixed(self.lw.key(n)),
+            Some(n) if self.lw.closed_arg(q, serial, i) => IdRule::Fixed(self.lw.key(n)),
             Some(_) if self.framed => IdRule::None,
             Some(n) => IdRule::IfBare(self.lw.key(n)),
         }
@@ -1761,7 +1939,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                     false => Ty::function(&ps[vals.len()..ps.len() - usize::from(last.is_some())], r),
                 };
                 let Head::Value(written, _) = &a.head else { unreachable!("an application of a function value") };
-                let written = Some(ast::show(written).into());
+                let written = Some(self.text(text::Src::Step(written.clone())));
                 Ok(self.let_(result, Rhs::Apply(Apply { f: fv, args: vals, last, handed: None, written }), span))
             }
         }
@@ -1824,7 +2002,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let body = body?;
         let id = IdRule::None;
         let ty = Ty::function(&tys, self.ty(&body.ret));
-        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, name: ast::show(&Pipe::Apply(a.clone())), value_name: ast::show(&Pipe::Apply(a.clone())), body, out: None };
+        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, name: self.text(text::Src::Step(Pipe::Apply(a.clone()))), value_name: self.text(text::Src::Step(Pipe::Apply(a.clone()))), body, out: None };
         Ok(self.let_(ty, Rhs::Closure(Box::new(c)), span))
     }
 
@@ -1888,10 +2066,10 @@ impl<'a, 'c> Fb<'a, 'c> {
         let (out, rt) = self.closure_out(out, &body.ret)?;
         let id = match crate::fun::node(p, None) {
             None => IdRule::None,
-            Some(n) if crate::fun::closed(p) => IdRule::Fixed(self.lw.key(n)),
+            Some(n) if self.lw.closed(p) => IdRule::Fixed(self.lw.key(n)),
             Some(n) => IdRule::IfBare(self.lw.key(n)),
         };
-        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: value_name(p), value_name: value_name(p), body, out };
+        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: self.text(text::Src::Value(p.clone())), value_name: self.text(text::Src::Value(p.clone())), body, out };
         let fty = Ty::function(&ins, rt);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), span))
     }
@@ -1929,14 +2107,6 @@ pub fn foreign_path(t: &Ty) -> Option<String> {
     }
 }
 
-/// What the function value of the term `p` is written as (`compile::captured`).
-fn value_name(p: &Pipe) -> String {
-    match p {
-        Pipe::Apply(a) if a.filled() => ast::show(&Pipe::Seq(vec![p.clone()])),
-        p => ast::show(p),
-    }
-}
-
 /// The Rust path the `extern` item of full name `full` declares, a method of an implementation
 /// too.
 pub fn extern_path(full: &str) -> Option<String> {
@@ -1963,7 +2133,7 @@ pub fn callee(b: &crate::builtins::Builtin) -> Callee {
         }),
         None => crate::registry::installed().paths().of(b.sig).map(|path| HostFn {
             path,
-            sig: crate::registry::installed().shaped(b.sig).map(|s| HostSig {
+            sig: crate::std::shaped(b.sig).map(|s| HostSig {
                 params: s.params.iter().enumerate().map(|(i, p)| HostParam { shape: p.clone(), borrowed: i < 32 && s.borrowed >> i & 1 != 0 }).collect(),
                 result: s.result.clone(),
                 fallible: true,
@@ -1971,7 +2141,7 @@ pub fn callee(b: &crate::builtins::Builtin) -> Callee {
             }),
         }),
     };
-    Callee { name: full_name(b), id: (b.id != usize::MAX).then_some(b.id), sig: b.sig.decl_full(), kind, host }
+    Callee(Arc::new(CalleeInfo { name: full_name(b), id: (b.id != usize::MAX).then_some(b.id), kind, host }))
 }
 
 /// The tag `b` makes a value of, where it is a tag's constructor.

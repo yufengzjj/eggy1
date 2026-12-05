@@ -18,7 +18,7 @@ egglog = { git = "https://github.com/egraphs-good/egglog-experimental.git", rev 
 tenon-rust = { path = "tenon-lang/tenon-rust" }
 
 [dev-dependencies]
-tenon-lang = { path = "tenon-lang", default-features = false, features = ["testing", "ir"] }
+tenon-lang = { path = "tenon-lang", default-features = false, features = ["testing"] }
 
 [[test]]
 name = "lang_files"

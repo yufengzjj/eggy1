@@ -312,7 +312,6 @@ pub struct Typed {
 /// What the Rust function a built-in's code on values calls takes and gives (std's list and
 /// pipe functions, whose code is not a typed host function), the last parameter last; what the
 /// IR marks ownership by.
-#[cfg(feature = "ir")]
 pub(crate) struct Shaped {
     pub(crate) params: Vec<super::rep::Shape>,
     /// The parameters it borrows rather than takes, by bit.

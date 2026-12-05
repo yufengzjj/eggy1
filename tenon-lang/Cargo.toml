@@ -11,10 +11,9 @@ rustyline = { version = "18", optional = true, default-features = false, feature
 default = ["repl"]
 repl = ["dep:rustyline"]
 testing = []
-ir = []
 
 [dev-dependencies]
-tenon-lang = { path = ".", features = ["testing", "ir"] }
+tenon-lang = { path = ".", features = ["testing"] }
 
 [[test]]
 name = "lang_files"

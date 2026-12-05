@@ -21,7 +21,7 @@ pub fn generate(p: &Program) -> R<String> {
     if p.stage != Stage::Owned {
         return Err("the program is not compiled to its owned form".into());
     }
-    Gen::new(p).run()
+    p.with_names(|| Gen::new(p).run())
 }
 
 /// Marks the place of a function's context parameter and of the context its calls pass, settled
@@ -1842,7 +1842,7 @@ impl<'f> Fc<'f> {
         let mut lets = Vec::new();
         walk_closures(&self.f.body, &mut lets);
         match lets.iter().find(|(x, _)| *x == l) {
-            Some((_, c)) => c.name.clone(),
+            Some((_, c)) => c.name.to_string(),
             None => "function value".into(),
         }
     }

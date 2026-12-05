@@ -37,8 +37,6 @@ pub struct Library {
     opens: Vec<&'static str>,
     types: Vec<RustType>,
     defs: Vec<(String, Factory)>,
-    #[cfg(feature = "ir")]
-    shapes: Vec<(String, Arc<super::builtins::Shaped>)>,
     on_start: Option<OnStart>,
 }
 
@@ -52,8 +50,6 @@ impl Library {
             opens: Vec::new(),
             types: Vec::new(),
             defs: Vec::new(),
-            #[cfg(feature = "ir")]
-            shapes: Vec::new(),
             on_start: None,
         }
     }
@@ -118,13 +114,6 @@ impl Library {
     /// `native` with code of any kind the language has.
     pub(crate) fn imp(&mut self, full: &str, imp: Impl) -> &mut Library {
         self.defs.push((full.to_string(), Arc::new(move |_| imp.clone())));
-        self
-    }
-
-    /// What the Rust function the code on values of `full` calls takes and gives.
-    #[cfg(feature = "ir")]
-    pub(crate) fn shaped(&mut self, full: &str, s: super::builtins::Shaped) -> &mut Library {
-        self.shapes.push((full.to_string(), Arc::new(s)));
         self
     }
 
@@ -272,9 +261,6 @@ pub struct Registry {
     sources: Vec<Source>,
     opened: Vec<&'static str>,
     defs: FastMap<String, Factory>,
-    /// By module and name.
-    #[cfg(feature = "ir")]
-    shapes: Vec<(String, String, Arc<super::builtins::Shaped>)>,
     /// The modules of the sources of the libraries registered without code.
     declared: Vec<&'static str>,
     paths: Paths,
@@ -302,12 +288,6 @@ impl Registry {
     /// The registered source of `module`.
     pub(crate) fn source(&self, module: &str) -> Option<&Source> {
         self.sources.iter().find(|s| s.module == module)
-    }
-
-    /// What the Rust function the code on values of `sig` calls takes and gives.
-    #[cfg(feature = "ir")]
-    pub(crate) fn shaped(&self, sig: &Sig) -> Option<Arc<super::builtins::Shaped>> {
-        self.shapes.iter().find(|(m, n, _)| *m == sig.module && *n == sig.name).map(|(_, _, s)| s.clone())
     }
 
     /// The code of the `extern` item declared `sig`.
@@ -379,8 +359,6 @@ fn registry(libs: Vec<Library>, sources: Vec<Items>, paths: Paths) -> Registry {
         sources: Vec::new(),
         opened: Vec::new(),
         defs: FastMap::default(),
-        #[cfg(feature = "ir")]
-        shapes: Vec::new(),
         declared: Vec::new(),
         paths,
         starts: Vec::new(),
@@ -398,11 +376,6 @@ fn registry(libs: Vec<Library>, sources: Vec<Items>, paths: Paths) -> Registry {
         }
         r.opened.extend(lib.opens);
         r.defs.extend(lib.defs);
-        #[cfg(feature = "ir")]
-        r.shapes.extend(lib.shapes.into_iter().map(|(full, s)| {
-            let (m, n) = full.split_once('.').expect("a full name");
-            (m.to_string(), n.to_string(), s)
-        }));
         r.starts.extend(lib.on_start);
         r.types.extend(lib.types);
     }
@@ -418,10 +391,6 @@ fn build() -> Result<(), String> {
     super::sums::postfix();
     for b in super::builtins::BUILTINS.iter() {
         check_code(b.sig, &b.imp, &installed().paths)?;
-        #[cfg(feature = "ir")]
-        if let Some(s) = installed().shaped(b.sig) {
-            check_shaped(b.sig, &s)?;
-        }
     }
     super::source::prelude_names();
     Ok(())
@@ -558,7 +527,6 @@ fn same_path(declared: &str, registered: &str) -> bool {
 
 /// The Rust path `p` (`rust_path!`) without spaces and without the type arguments a generic
 /// function is registered at.
-#[cfg(feature = "ir")]
 pub(crate) fn plain_path(p: &str) -> String {
     let p: String = p.chars().filter(|c| !c.is_whitespace()).collect();
     match p.find("::<") {
@@ -599,7 +567,6 @@ impl Paths {
     }
 
     /// The Rust path the `foreign` item of the type `name` declares.
-    #[cfg(feature = "ir")]
     pub(crate) fn foreign(&self, name: &str) -> Option<&str> {
         self.0.values().find_map(|m| m.foreign.get(name)).map(String::as_str)
     }
@@ -697,8 +664,8 @@ fn read_names(
 
 /// Checks that what the Rust function a built-in's code on values calls takes and gives fits its
 /// declaration `sig`.
-#[cfg(feature = "ir")]
-fn check_shaped(sig: &Sig, s: &super::builtins::Shaped) -> Result<(), String> {
+#[cfg(test)]
+pub(crate) fn check_shaped(sig: &Sig, s: &super::builtins::Shaped) -> Result<(), String> {
     let params: Vec<&super::types::Param> = sig.params.iter().chain(&sig.last).collect();
     let fit = params.len() == s.params.len() && s.borrowed >> s.params.len() == 0 && params.iter().zip(&s.params).all(|(p, s)| fits_param(s, p)) && fits(&s.result, &sig.result);
     match fit {

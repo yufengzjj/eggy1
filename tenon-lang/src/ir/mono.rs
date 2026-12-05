@@ -44,6 +44,7 @@ pub fn mono(p: &Program) -> Result<Program, Error> {
         fns: m.out.into_iter().map(|f| f.expect("each instance made")).collect(),
         main,
         value: p.value.clone(),
+        names: p.names.clone(),
     })
 }
 

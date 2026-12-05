@@ -5,7 +5,6 @@
 //! `num` and `text` by name, for the host.
 
 use super::ast::{Lit, Pipe};
-#[cfg(feature = "ir")]
 use super::builtins::Shaped;
 use super::builtins::{Impl, NativeFn, shown, word_of};
 use super::call::Call;
@@ -14,7 +13,6 @@ use super::error::Error;
 use super::eval::Value;
 use super::registry::Library;
 use super::rep::Carrier;
-#[cfg(feature = "ir")]
 use super::rep::Shape;
 use super::types::{Elem, Ty, no_args};
 use std::sync::{Arc, LazyLock};
@@ -56,10 +54,6 @@ pub fn library() -> Library {
     l.rust_type::<Vec<Value>>("array", "std::vec::Vec<a>", Carrier::Seq);
     for (full, imp) in own() {
         l.imp(full, imp);
-    }
-    #[cfg(feature = "ir")]
-    for (full, params, borrowed, result) in shapes() {
-        l.shaped(full, Shaped { params, borrowed, result });
     }
     l.typed("pipe.if", rt!(pipe::if_then::<Value>));
     l.typed("num.inf", rt!(num::inf));
@@ -207,10 +201,21 @@ fn own() -> Vec<(&'static str, Impl)> {
     ]
 }
 
+/// What the generic function of `rt` that std's code on values of `sig` calls takes, borrows
+/// and gives.
+pub(crate) fn shaped(sig: &super::types::Sig) -> Option<&'static Shaped> {
+    static SHAPES: LazyLock<Vec<(&'static str, Shaped)>> = LazyLock::new(|| shapes().into_iter().map(|(full, params, borrowed, result)| (full, Shaped { params, borrowed, result })).collect());
+    for (full, s) in SHAPES.iter() {
+        if full.split_once('.') == Some((&*sig.module, &*sig.name)) {
+            return Some(s);
+        }
+    }
+    None
+}
+
 /// What the generic functions of `rt` that std's code on values calls take, borrow (by bit)
 /// and give.
-#[cfg(feature = "ir")]
-fn shapes() -> Vec<(&'static str, Vec<Shape>, u32, Shape)> {
+pub(crate) fn shapes() -> Vec<(&'static str, Vec<Shape>, u32, Shape)> {
     let any = || Box::new(Shape::Any);
     let list = || Shape::Seq(any());
     let step = || Shape::Step(any(), any());

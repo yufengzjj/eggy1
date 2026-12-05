@@ -14,4 +14,4 @@ path = "src/bin/tenonc.rs"
 test = false
 
 [dependencies]
-tenon-lang = { path = "..", default-features = false, features = ["ir"] }
+tenon-lang = { path = "..", default-features = false }

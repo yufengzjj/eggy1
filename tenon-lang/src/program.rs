@@ -39,6 +39,8 @@ pub struct Compiled {
     pub(crate) ids: super::fun::Ids,
     /// The layouts of the frames of its sequences of top-level steps (`Top::seq`).
     pub(crate) frames: Frames,
+    /// Its IR as far as it is lowered.
+    pub(crate) lowered: super::ir::Lowered,
 }
 
 /// The layout of the frame of each sequence of top-level steps, by `Top::seq`; the copies of a

@@ -74,7 +74,7 @@ fn every_extern_of_mba_has_its_rust_path() {
     let mine: Vec<_> = tenon_lang::installed().builtins().iter().filter(|b| b.module == "mba" || b.module == "term").collect();
     assert!(mine.len() > 50, "{} externs", mine.len());
     for b in mine {
-        let host = ir::callee(b).host.unwrap_or_else(|| panic!("{}.{} has no Rust path", b.module, b.name));
+        let host = ir::callee(b).host.clone().unwrap_or_else(|| panic!("{}.{} has no Rust path", b.module, b.name));
         assert!(host.path.starts_with("eggy1::"), "{}.{}: {}", b.module, b.name, host.path);
         assert!(host.sig.is_none(), "{}.{}: declared without code, so its parameters are unknown", b.module, b.name);
     }

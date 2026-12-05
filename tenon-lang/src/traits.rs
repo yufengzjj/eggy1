@@ -415,7 +415,6 @@ impl ImplRef {
     }
 }
 
-#[cfg(feature = "ir")]
 impl Dict {
     /// Its trait, its implementation (none for a tuple's) and the dictionaries of its context.
     pub(crate) fn parts(&self) -> (&Arc<Trait>, Option<Arc<ImplDef>>, &[Dict]) {
@@ -423,7 +422,6 @@ impl Dict {
     }
 }
 
-#[cfg(feature = "ir")]
 impl ImplRef {
     /// The implementation; none for a tuple's.
     pub(crate) fn imp(&self) -> Option<Arc<ImplDef>> {

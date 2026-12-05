@@ -26,7 +26,6 @@ const INTERNAL: &[&str] = &[
     "Impl::unstructural",
     "ImplDef::structural",
     "Library::imp",
-    "Library::shaped",
     "Lit::Str",
     "Pipe::Lit",
     "Site::code",

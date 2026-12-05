@@ -12,6 +12,10 @@ pub fn dump(p: &Program) -> String {
 /// `own`, the program's own, those of the modules it imports left out (a statement without a
 /// span goes with the next that has one).
 pub fn dump_with(p: &Program, own: Option<&str>) -> String {
+    p.with_names(|| written(p, own))
+}
+
+fn written(p: &Program, own: Option<&str>) -> String {
     let mut out = String::new();
     let stage = match p.stage {
         Stage::Poly => "poly",

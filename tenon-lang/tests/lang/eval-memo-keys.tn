@@ -26,3 +26,26 @@ t = (new_tally 1)
 (print ((sym "ab") | (r (sym "z"))) ((sym "ab") | (r (sym "z"))))
 
 # expect stderr: [AB] [ab]
+
+# ---
+# In the run of a def without parameters, the function argument of an @inline call that reads
+# a variable bound before it is no memo key: the second call finds the tally empty and gives its
+# input.
+(import "toy")
+t = (new_tally 1)
+(def @inline (remember f:[sym]->[sym] g:[sym]) g | (memo "k" t f))
+(def (go) (list.one (sym "ab")) | (y = (sym "z")) | (remember ((index 0) | (else y) | list.one | (list.map upper))))
+(print (go) (go) (memo_hits))
+
+# expect stderr: [AB] [ab] 0
+
+# ---
+# One bound before that the argument does not read leaves it a memo key.
+(import "toy")
+t = (new_tally 1)
+(def @inline (remember f:[sym]->[sym] g:[sym]) g | (memo "k" t f))
+(def (go) (list.one (sym "ab")) | (y = (sym "z")) | (remember ((index 0) | (else (sym "z")) | list.one | (list.map upper))))
+(print (go) (go) (memo_hits))
+
+# expect stderr: [AB] [AB] 1
+# expect warning: go: variable y is bound and never read

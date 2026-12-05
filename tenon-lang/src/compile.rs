@@ -2092,7 +2092,6 @@ impl DefFrame {
     }
 
     /// The body may bind a global variable in the call's scope.
-    #[cfg(feature = "ir")]
     pub(crate) fn binds(&self) -> bool {
         self.binds
     }

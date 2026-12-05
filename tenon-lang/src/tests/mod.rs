@@ -3,6 +3,7 @@
 mod builtins;
 mod eval;
 mod live;
+mod lower;
 mod run;
 mod session;
 mod shell;
