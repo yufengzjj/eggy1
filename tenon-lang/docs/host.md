@@ -82,7 +82,7 @@ pub fn library() -> Library {
 | `NativeFn::new(f)`（crate 里面，std 用） | `f: Fn(&Call, Last) -> Result<Value, Error>` | 没有 |
 | `NativeFn::owned(f)`（crate 里面，std 用） | `f: Fn(&Call, Value) -> Result<Value, Error>`，最后一个参数的值取走 | 没有 |
 
-宿主的函数写成**有类型的 Rust 函数**，同一份给闭包编译和以后编译成 Rust 的代码用；`NativeFn::of` 在登记时由它做出闭包编译要的代码。参数依次是：要用时第一个是运行的上下文 `cx: &Cx`（不占声明的参数），然后是声明的参数，最后一个是声明的最后一个参数；结果按 `Ret` 转成值（第 7 节），声明带 `@tail` 参数的给出 `Tail`（下面）。声明的参数的种类和 Rust 参数：
+宿主的函数写成**有类型的 Rust 函数**，同一份给进程里运行的代码和编译成 Rust 的代码用；`NativeFn::of` 在登记时由它做出进程里运行要的代码。参数依次是：要用时第一个是运行的上下文 `cx: &Cx`（不占声明的参数），然后是声明的参数，最后一个是声明的最后一个参数；结果按 `Ret` 转成值（第 7 节），声明带 `@tail` 参数的给出 `Tail`（下面）。声明的参数的种类和 Rust 参数：
 
 | 声明的参数 | Rust 参数 | 派生的代码怎样给 |
 |---|---|---|
@@ -124,16 +124,16 @@ l.typed("toy.alt", typed!(alt::<Value>)); // (extern (alt k:num @tail p:a->b @ta
 
 运行号不在语言里：要按运行分开记录的宿主自己记号（mba 的 `regions` 记下它在等哪一个 `best`）。
 
-**`Step`、`Cond`**：有类型的宿主函数收到的函数参数和条件。`Step<A, B>`：`call(cx, x) -> Result<B, Error>`、`id()`（同 `Fun::id`）、`name()`、`native()`（同 `Fun::native`，只有闭包编译的有，默认 `None`）。`Cond<A>`：`holds(cx, &x) -> Result<bool, Error>`、`id()`、`name()`。派生的代码给的是 crate 里面的 `ArgStep`、`ArgCond`：调用的第 `i` 个参数，经 `Call::run` 在调用所在的运行里运行，`id`、`name`、`native` 第一次用时做一个 `Fun`。
+**`Step`、`Cond`**：有类型的宿主函数收到的函数参数和条件。`Step<A, B>`：`call(cx, x) -> Result<B, Error>`、`id()`（同 `Fun::id`）、`name()`、`native()`（同 `Fun::native`，只有进程里运行的代码有，编译成 Rust 的代码没有，默认 `None`）。`Cond<A>`：`holds(cx, &x) -> Result<bool, Error>`、`id()`、`name()`。派生的代码给的是 crate 里面的 `ArgStep`、`ArgCond`：调用的第 `i` 个参数，经 `Call::run` 在调用所在的运行里运行，`id`、`name`、`native` 第一次用时做一个 `Fun`。
 
-**`Fun`**：一个函数参数，作成可以反复调用的句柄；宿主从 `NativeCall::with_values`（下面）和 `Compiled::function` 拿到它（crate 里面由 `Fun::of(call, i)` 做）：
+**`Fun`**：一个函数参数，作成可以反复调用的句柄；宿主从 `NativeCall::with_values`（下面）和 `Compiled::function` 拿到它（crate 里面由调用的 `Call::fun(i)` 做）：
 
 - `call(x)`：在 `x` 上运行它，作为一次单独的运行，深一层；`call_with(x, state)` 运行时把 `state` 放在状态栈的最里层。
-- `id()`：在缓存键里区分函数：一个进程里可能给出不同结果的两个函数从不同号，没变的同一项一直同号（原样交过去的定义在哪里写都是它的号，别的是写出的那一项的号，运行时做的项各有新号；改写了它开头的库或序言里的函数的程序，共有的项在它里面另有号）；读所在运行的变量的函数是 `None`，结果不该缓存；它自己先绑定再读的变量不算（序列里前面的赋值、`case` 的分支绑定的名字），展开的 `@inline` 函数体里的也不算，包括调用留给上一步的输出的参数（`(index 0) | (else 0) | list.one` 有 `id`）。
+- `id()`：在缓存键里区分函数：一个进程里可能给出不同结果的两个函数从不同号，没变的同一项一直同号（原样交过去的定义在哪里写都是它的号，别的是写出的那一项的号，运行时做的项各有新号；改写了它开头的库或序言里的函数的程序，共有的项在它里面另有号）；读所在运行的变量的函数是 `None`，结果不该缓存；写出的一项读所在运行的变量，而这次运行在代码里它前面还没绑定过局部变量（也没有参数和最后一个参数）时，仍是写出的那一项的号；它前面绑定过的，是 `None`（会话里一次喂入的各项是一次运行，前面喂入的留下的变量算绑定过）；函数值不复制所在运行的变量时有号，复制的是 `None`；它自己先绑定再读的变量不算（序列里前面的赋值、`case` 的分支绑定的名字），展开的 `@inline` 函数体里的也不算，包括调用留给上一步的输出的参数（`(index 0) | (else 0) | list.one` 有 `id`）。
 - `name()`：函数名或写出的项，用于报错。
 - `failed()`：同 `Cx::failed`。
 - `Compiled::function(full)`：程序里全名 `full`、除了最后一个参数没有参数的定义，作成 `Fun`（没有这个定义时 `None`），给程序外面的代码调用，它的调用是自己的运行（层数默认 2000）；在运行里调用（`execute_then`），借着 `Compiled`（宿主的测试由它拿库的源里的定义，像内置函数收到的函数参数那样调用）。
-- `native()`：**快路径**。函数体只是一个内置函数的调用、最后一个参数留给上一步的输出、值参数不读那个输出时（`toy.memo` 收到的 `(caps limit)`），给出 `NativeCall`：`builtin()` 是被调用的内置函数（登记的 `extern`；读程序时做的标签构造函数、`case` 和方法没有快路径），`with_values(f)` 深一层、用这次调用的值参数的值和函数参数（`&[Fun<'_>]`）调用 `f`：`Fun` 在第一次用时做好、之后重用，值参数每次求值，纯的照《[求值](evaluation.md#model)》 第 0 节可以用上次的值。`junction()` 是检查给这个调用选的 `@junction` 定义。库按 `Builtin::id`（或模块和名字）认出这个内置函数，直接调用它的 Rust 代码，不经值：
+- `native()`：**快路径**。函数体只是一个内置函数的调用、最后一个参数留给上一步的输出、值参数不读那个输出时（`toy.memo` 收到的 `(caps limit)`），给出 `NativeCall`：`builtin()` 是被调用的内置函数（登记的 `extern`；读程序时做的标签构造函数、`case` 和方法没有快路径），`with_values(f)` 深一层、用这次调用的值参数的值和函数参数（`&[Fun<'_>]`）调用 `f`：值参数和函数参数每次调用 `with_values` 时求出、做出，只在 `f` 里有效；纯的值参数照《[求值](evaluation.md#model)》 第 0 节可以用上次的值，同一处写出的调用的各次求值共用保存的值。`junction()` 是检查给这个调用选的 `@junction` 定义。库按 `Builtin::id`（或模块和名字）认出这个内置函数，直接调用它的 Rust 代码，不经值：
 
 ```rust
 fn run_fast(cx: &Cx, p: &dyn Step<Vec<Sym>, Vec<Sym>>, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
