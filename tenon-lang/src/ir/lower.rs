@@ -376,7 +376,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let ret = if d.sig.gives_nothing() { Atom::Nothing } else { ret };
         let body = fb.finish_block(ret);
         let dicts = d.wheres.get().iter().map(|(v, t)| DictParam { tr: full(&t.module, &t.name), var: *v }).collect();
-        let scope = frame.binds();
+        let scope = frame.binds() || loops;
         let mut f = fb.finish(params, input, result, scope, body);
         f.dicts = dicts;
         f.loops = loops;
@@ -956,6 +956,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let (args_of, last) = match (&sig.last, &b.imp) {
             (Some(_), _) => (vals.len(), Some(y.clone())),
             (None, Impl::Method(_)) if !vals.is_empty() => (vals.len() - 1, vals.last().cloned().flatten()),
+            (None, _) if sig.gives_nothing() && vals.len() < sig.params.len() => (vals.len(), Some(y.clone())),
             (None, _) if args.is_empty() && sig.gives_nothing() => (0, Some(y.clone())),
             (None, _) => (vals.len(), None),
         };
@@ -1047,7 +1048,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         self.byref_depth -= 1;
         let body = body?;
         let (out, ty) = self.closure_out(out, &body.ret)?;
-        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name: ast::stage(q), body, out };
+        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name: ast::show(q), body, out };
         let fty = Ty::function(&ins, ty);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), self.span(q)))
     }
@@ -1510,7 +1511,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             true => r,
             false => Ty::function(&ps[args.len()..ps.len() - 1], r),
         };
-        Ok(self.let_(result, Rhs::Apply(Apply { f, args, last: Some(x), handed }), None))
+        Ok(self.let_(result, Rhs::Apply(Apply { f, args, last: Some(x), handed, written: None }), None))
     }
 
     // `@inline` calls (`compile::InlineCall`, `whole`).
@@ -1709,7 +1710,9 @@ impl<'a, 'c> Fb<'a, 'c> {
                     true => r,
                     false => Ty::function(&ps[vals.len()..ps.len() - usize::from(last.is_some())], r),
                 };
-                Ok(self.let_(result, Rhs::Apply(Apply { f: fv, args: vals, last, handed: None }), span))
+                let Head::Value(written, _) = &a.head else { unreachable!("an application of a function value") };
+                let written = Some(ast::show(written).into());
+                Ok(self.let_(result, Rhs::Apply(Apply { f: fv, args: vals, last, handed: None, written }), span))
             }
         }
     }
@@ -1836,7 +1839,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             Some(n) if crate::fun::closed(p) => IdRule::Fixed(self.lw.key(n)),
             Some(n) => IdRule::IfBare(self.lw.key(n)),
         };
-        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: ast::stage(p), body, out };
+        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: ast::show(p), body, out };
         let fty = Ty::function(&ins, rt);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), span))
     }
@@ -1878,6 +1881,7 @@ pub fn callee(b: &crate::builtins::Builtin) -> Callee {
             sig: Some(HostSig {
                 params: t.params.iter().enumerate().map(|(i, s)| HostParam { shape: s.clone(), borrowed: i < 32 && t.borrowed >> i & 1 != 0 }).collect(),
                 result: t.result.clone(),
+                fallible: t.fallible,
                 takes_cx: t.takes_cx,
             }),
         }),
@@ -1929,11 +1933,11 @@ fn lit_of(p: &Pipe) -> Atom {
     }
 }
 
-pub(super) fn num() -> Ty {
+pub fn num() -> Ty {
     Spelling::Integers.ty().cloned().expect("a type of integer literals")
 }
 
-pub(super) fn text() -> Ty {
+pub fn text() -> Ty {
     Spelling::Strings.ty().cloned().expect("a type of string literals")
 }
 

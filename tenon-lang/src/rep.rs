@@ -395,6 +395,8 @@ impl<A: Arg, B: Arg> Arg for (A, B) {
 
 /// The result of a built-in written as a Rust function.
 pub trait Ret {
+    /// It is a `Result`, whose error ends the run.
+    const FALLIBLE: bool = false;
     fn ret(self) -> Result<Value, Error>;
     fn shape() -> Shape;
 }
@@ -453,6 +455,7 @@ impl<A: Ret, B: Ret> Ret for (A, B) {
 }
 
 impl<T: Ret> Ret for Result<T, Error> {
+    const FALLIBLE: bool = true;
     fn shape() -> Shape {
         T::shape()
     }
@@ -681,6 +684,7 @@ impl<'s, 't> HostArg for &'s Cx<'t> {
 /// to `Out`.
 pub trait HostRet: Sized {
     type Out;
+    const FALLIBLE: bool;
     fn out(self) -> Result<Self::Out, Error>;
     fn native(f: impl Fn(&Call, Last<'_>) -> Result<Self::Out, Error> + Send + Sync + 'static, typed: Typed) -> NativeFn;
     fn shape() -> Shape;
@@ -688,6 +692,7 @@ pub trait HostRet: Sized {
 
 impl<T: Ret> HostRet for T {
     type Out = Value;
+    const FALLIBLE: bool = T::FALLIBLE;
     #[inline(always)]
     fn out(self) -> Result<Value, Error> {
         self.ret()
@@ -702,6 +707,7 @@ impl<T: Ret> HostRet for T {
 
 impl<A: Data + 'static> HostRet for Tail<A> {
     type Out = (usize, Value);
+    const FALLIBLE: bool = false;
     #[inline(always)]
     fn out(self) -> Result<(usize, Value), Error> {
         Ok((self.param, self.x.make()))
@@ -716,6 +722,7 @@ impl<A: Data + 'static> HostRet for Tail<A> {
 
 impl<A: Data + 'static> HostRet for Result<Tail<A>, Error> {
     type Out = (usize, Value);
+    const FALLIBLE: bool = true;
     #[inline(always)]
     fn out(self) -> Result<(usize, Value), Error> {
         self?.out()
@@ -766,6 +773,7 @@ macro_rules! natives {
                     params,
                     borrowed,
                     result: <R as HostRet>::shape(),
+                    fallible: <R as HostRet>::FALLIBLE,
                     takes_cx,
                 };
                 R::native(#[inline(always)] move |c, last| {
@@ -817,6 +825,7 @@ where
             params: Vec::new(),
             borrowed: 0,
             result: R::shape(),
+            fallible: R::FALLIBLE,
             takes_cx: true,
         };
         NativeFn::with_typed(move |c, _| self(c.cx()).ret(), typed)

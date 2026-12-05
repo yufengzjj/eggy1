@@ -118,7 +118,7 @@ fn f1 program.rounds(n%0: num borrow, t%1: (program.tree num) take) -> num
   let %17: fn(num) -> num = closure by_ref id none(x%9) "(total t) + (rounds (n - 1) t)"
     let %10: (program.tree num) = t%1
     let %11: num = call f2 program.total() on %10 depth 1  ; moves %10  # (total t)
-    let %12: (program.tree num) = t%1  ; moves t%1
+    let %12: (program.tree num) = t%1
     let %13: num = n%0
     let %14: num = op -(%13, 1)  # n - 1
     let %15: num = call f1 program.rounds(%14, %12) on nothing depth 1  ; moves %12  # (rounds (n - 1) t)

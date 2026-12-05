@@ -145,9 +145,6 @@ fn own() -> Vec<(&'static str, Impl)> {
         })),
         ("pipe.first", Impl::owned(|c, l| {
             let n = c.args().len();
-            if n == 0 {
-                return Ok(Value::Seq(Vec::new()));
-            }
             let d = c.dicts()[0].clone();
             let ps: Vec<_> = (0..n).map(|i| move |x: Vec<Value>| c.run(i, Value::Seq(x)).map(Value::into_elems)).collect();
             super::rt::pipe::first(|a, b| d.eq(c.env(), a, b), &ps, l.into_elems()).map(Value::Seq)

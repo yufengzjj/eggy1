@@ -2,7 +2,7 @@ program poly
 impl i0 (io.show term) in term: term.(show term).show
 impl i1 (io.show [a]) in io: io.(show [a]).show
 
-fn f0 program.laps(n%0: num, p%1: fn([term]) -> [term] fn) on g%2: [term] -> [term] [loops]
+fn f0 program.laps(n%0: num, p%1: fn([term]) -> [term] fn) on g%2: [term] -> [term] [scope; loops]
   let %25: [term] = scope
     let %3: [term] = g%2
     let %4: [term] = apply p%1() on %3
@@ -62,7 +62,7 @@ program owned
 impl i0 (io.show term) in term: term.(show term).show
 impl i1 (io.show [a]) in io: io.(show [a]).show
 
-fn f0 program.laps(n%0: num borrow, p%1: fn([term]) -> [term] fn borrow) on g%2: [term] -> [term] [loops]
+fn f0 program.laps(n%0: num borrow, p%1: fn([term]) -> [term] fn borrow) on g%2: [term] -> [term] [scope; loops]
   let %25: [term] = scope
     let %3: [term] = g%2  ; moves g%2
     let %4: [term] = apply p%1() on %3  ; moves %3

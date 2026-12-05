@@ -225,7 +225,8 @@ fn rhs_text(out: &mut String, r: &Rhs, f: &FnDef, p: &Program, depth: usize) {
         Rhs::Apply(a) => {
             let last = a.last.as_ref().map_or_else(String::new, |l| format!(" on {}", atom(f, l)));
             let handed = a.handed.as_ref().map_or_else(String::new, |h| format!(" handed {}", atom(f, h)));
-            let _ = write!(out, "apply {}({}){last}{handed}", atom(f, &a.f), atoms(f, &a.args));
+            let written = a.written.as_ref().map_or_else(String::new, |w| format!(" written {w:?}"));
+            let _ = write!(out, "apply {}({}){last}{handed}{written}", atom(f, &a.f), atoms(f, &a.args));
         }
         Rhs::Freeze(a) => {
             let _ = write!(out, "freeze {}", atom(f, a));
@@ -342,7 +343,7 @@ fn var_text(k: u32) -> String {
 }
 
 /// `t` written out with full names, the same in any process.
-pub(super) fn ty_text(t: &Ty) -> String {
+pub fn ty_text(t: &Ty) -> String {
     match t {
         Ty::Foreign(_, args) if t.is_list() => format!("[{}]", args.first().map_or_else(String::new, ty_text)),
         Ty::Foreign(e, args) if args.is_empty() => e.name().to_string(),

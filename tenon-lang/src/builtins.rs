@@ -303,6 +303,8 @@ pub struct Typed {
     /// The parameters it borrows rather than takes, by bit, the last parameter last.
     pub borrowed: u32,
     pub result: super::rep::Shape,
+    /// It gives a `Result`.
+    pub fallible: bool,
     /// It takes the run's context first, which `params` leaves out.
     pub takes_cx: bool,
 }

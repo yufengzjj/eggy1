@@ -1,0 +1,233 @@
+# The depth's limit reached through each kind of call, the error naming the call it stops at:
+# a function value applied as written, a function parameter run as a step, an @inline one, a
+# call with parameters left, a list function's step, a junction's step, a function parameter
+# copied and applied, one applied as written; w1 and w2 start one and two calls deeper.
+(def @junction (apply step x) (step x))
+(def (go n:num) (g:num->num = (go (id + 1)) | (g n)))
+(go 1)
+
+# expect error: recursion deeper than 2000 calls in (go (id + 1)), the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (go n:num) (g:num->num = (go (id + 1)) | (g n)))
+(def (w1 n:num) (go n))
+(w1 1)
+
+# expect error: recursion deeper than 2000 calls in g, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (go n:num) (g:num->num = (go (id + 1)) | (g n)))
+(def (w1 n:num) (go n))
+(def (w2 n:num) (w1 n))
+(w2 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (ap g:num->num n:num) n | g)
+(def (go n:num) (ap go n))
+(go 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (ap g:num->num n:num) n | g)
+(def (go n:num) (ap go n))
+(def (w1 n:num) (go n))
+(w1 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (ap g:num->num n:num) n | g)
+(def (go n:num) (ap go n))
+(def (w1 n:num) (go n))
+(def (w2 n:num) (w1 n))
+(w2 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def @inline (twice f x) x | f | f)
+(def (go n:num) n | (twice go))
+(go 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def @inline (twice f x) x | f | f)
+(def (go n:num) n | (twice go))
+(def (w1 n:num) (go n))
+(w1 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def @inline (twice f x) x | f | f)
+(def (go n:num) n | (twice go))
+(def (w1 n:num) (go n))
+(def (w2 n:num) (w1 n))
+(w2 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (go k:num n:num) (h:num->num = (go k) | (h n)))
+(go 1 1)
+
+# expect error: recursion deeper than 2000 calls in (go k), the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (go k:num n:num) (h:num->num = (go k) | (h n)))
+(def (w1 n:num) (go 1 n))
+(w1 1)
+
+# expect error: recursion deeper than 2000 calls in h, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (go k:num n:num) (h:num->num = (go k) | (h n)))
+(def (w1 n:num) (go 1 n))
+(def (w2 n:num) (w1 n))
+(w2 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (go n:num) (else 0 (list.index 0 (list.map go (list.one n)))))
+(go 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (go n:num) (else 0 (list.index 0 (list.map go (list.one n)))))
+(def (w1 n:num) (go n))
+(w1 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (go n:num) (else 0 (list.index 0 (list.map go (list.one n)))))
+(def (w1 n:num) (go n))
+(def (w2 n:num) (w1 n))
+(w2 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def @junction (map step l) (list.map step l))
+(def (go n:num) (else 0 (list.index 0 ((list.one n) | go))))
+(go 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def @junction (map step l) (list.map step l))
+(def (go n:num) (else 0 (list.index 0 ((list.one n) | go))))
+(def (w1 n:num) (go n))
+(w1 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def @junction (map step l) (list.map step l))
+(def (go n:num) (else 0 (list.index 0 ((list.one n) | go))))
+(def (w1 n:num) (go n))
+(def (w2 n:num) (w1 n))
+(w2 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (ap g:num->num n:num) h:num->num = g | (h n))
+(def (go n:num) (ap go n))
+(go 1)
+
+# expect error: recursion deeper than 2000 calls in h, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (ap g:num->num n:num) h:num->num = g | (h n))
+(def (go n:num) (ap go n))
+(def (w1 n:num) (go n))
+(w1 1)
+
+# expect error: recursion deeper than 2000 calls in ap, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (ap g:num->num n:num) h:num->num = g | (h n))
+(def (go n:num) (ap go n))
+(def (w1 n:num) (go n))
+(def (w2 n:num) (w1 n))
+(w2 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (go n:num) n | (list.one) | (list.map (go)) | (list.index 0) | (else 0))
+(go 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (go n:num) n | (list.one) | (list.map (go)) | (list.index 0) | (else 0))
+(def (w1 n:num) (go n))
+(w1 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (go n:num) n | (list.one) | (list.map (go)) | (list.index 0) | (else 0))
+(def (w1 n:num) (go n))
+(def (w2 n:num) (w1 n))
+(w2 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (ap g:num->num n:num) (g n))
+(def (go n:num) (ap (id + 0 | go) n))
+(go 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (ap g:num->num n:num) (g n))
+(def (go n:num) (ap (id + 0 | go) n))
+(def (w1 n:num) (go n))
+(w1 1)
+
+# expect error: recursion deeper than 2000 calls in go, the run's limit
+
+# ---
+(def @junction (apply step x) (step x))
+(def (ap g:num->num n:num) (g n))
+(def (go n:num) (ap (id + 0 | go) n))
+(def (w1 n:num) (go n))
+(def (w2 n:num) (w1 n))
+(w2 1)
+
+# expect error: recursion deeper than 2000 calls in id + 0 | go, the run's limit

@@ -1,0 +1,17 @@
+[package]
+name = "tenon-rust"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "tenon_rust"
+test = false
+doctest = false
+
+[[bin]]
+name = "tenonc"
+path = "src/bin/tenonc.rs"
+test = false
+
+[dependencies]
+tenon-lang = { path = "..", default-features = false, features = ["ir"] }

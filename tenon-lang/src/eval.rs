@@ -39,6 +39,13 @@ pub struct Cx<'a> {
     pub(crate) shared: Held<'a, Shared>,
 }
 
+impl Cx<'static> {
+    /// The context of a run of code compiled to Rust, no deeper than `max_depth` calls.
+    pub fn new(max_depth: u32) -> Cx<'static> {
+        Cx::of(Held::Own(Shared::new(max_depth)))
+    }
+}
+
 impl<'a> Cx<'a> {
     /// The context of a run of its own with no states, sharing `shared`.
     fn of(shared: Held<'a, Shared>) -> Cx<'a> {

@@ -173,6 +173,33 @@ fn by_ref_reads(b: &Block) -> Vec<(LocalId, BTreeSet<LocalId>)> {
     out
 }
 
+/// The locals the statements of `b` bind, inside its blocks too.
+pub(super) fn bound_in(b: &Block, out: &mut BTreeSet<LocalId>) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let(l, r) => {
+                out.insert(*l);
+                bound_rhs(r, out);
+            }
+            StmtKind::Do(r) => bound_rhs(r, out),
+            StmtKind::Unpack(ls, _) => out.extend(ls.iter().flatten().copied()),
+            StmtKind::SetGlobal(..) => {}
+        }
+    }
+}
+
+fn bound_rhs(r: &Rhs, out: &mut BTreeSet<LocalId>) {
+    if let Rhs::Case(c) = r {
+        c.arms.iter().for_each(|a| out.extend(a.bind));
+    }
+    if let Rhs::Closure(c) = r {
+        out.extend(c.params.iter().copied().chain(c.handed).chain(c.captures.iter().map(|(_, i)| *i)));
+    }
+    for b in inner_blocks(r) {
+        bound_in(b, out);
+    }
+}
+
 fn inner_blocks(r: &Rhs) -> Vec<&Block> {
     match r {
         Rhs::Logic(_, bs) => bs.iter().collect(),
@@ -263,8 +290,10 @@ fn block_moves(b: &mut Block, after: &BTreeSet<LocalId>, movable: &[bool], refs:
         if let StmtKind::Let(_, r) | StmtKind::Do(r) = &mut s.kind {
             match r {
                 Rhs::Logic(_, bs) => {
-                    for b in bs.iter_mut() {
-                        inner.extend(block_moves(b, &live, movable, refs, takes));
+                    let mut later = live.clone();
+                    for b in bs.iter_mut().rev() {
+                        later = block_moves(b, &later, movable, refs, takes);
+                        inner.extend(later.iter().copied());
                     }
                 }
                 Rhs::Case(c) => {
@@ -274,7 +303,12 @@ fn block_moves(b: &mut Block, after: &BTreeSet<LocalId>, movable: &[bool], refs:
                 }
                 Rhs::Scope(b) => inner.extend(block_moves(b, &live, movable, refs, takes)),
                 Rhs::Closure(c) => {
-                    block_moves(&mut c.body, &BTreeSet::new(), movable, refs, takes);
+                    let mut outer = BTreeSet::new();
+                    block_uses(&c.body, &mut outer);
+                    let mut bound = BTreeSet::new();
+                    bound_in(&c.body, &mut bound);
+                    outer.retain(|l| !bound.contains(l) && !c.params.contains(l) && c.handed != Some(*l));
+                    block_moves(&mut c.body, &outer, movable, refs, takes);
                     let mut used = BTreeSet::new();
                     block_uses(&c.body, &mut used);
                     through.extend(used);

@@ -13,10 +13,10 @@ mod mono;
 mod own;
 
 pub use crate::rep::Shape;
-pub use crate::types::Ty;
-pub use dump::{dump, dump_with};
+pub use crate::types::{Hint, Sum, Ty};
+pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
-pub use lower::{callee, lower, lower_with};
+pub use lower::{callee, lower, lower_with, num, text};
 pub use mono::mono;
 pub use own::ownership;
 
@@ -109,7 +109,8 @@ pub struct FnDef {
     pub input: Option<LocalId>,
     /// `Ty::Nothing` for a function without a result.
     pub result: Ty,
-    /// A call is a scope of the global variables: the body may bind one outside a sequence.
+    /// A call is a scope of the global variables: the body may bind one outside a sequence, or
+    /// it loops (the scope of its rounds).
     pub scope: bool,
     /// It calls itself in tail position (`Tail::Loop`).
     pub loops: bool,
@@ -363,6 +364,9 @@ pub struct Apply {
     /// The value the last parameter left takes, after `args` take the first ones.
     pub last: Option<Atom>,
     pub handed: Option<Atom>,
+    /// An application written `(f x)`: `f` as written, a call of its own before the function
+    /// value's (`Run::deeper`).
+    pub written: Option<Arc<str>>,
 }
 
 /// A `@convert` applied to a value.
@@ -411,6 +415,8 @@ pub struct HostFn {
 pub struct HostSig {
     pub params: Vec<HostParam>,
     pub result: Shape,
+    /// It gives a `Result`.
+    pub fallible: bool,
     /// It takes the run's context first.
     pub takes_cx: bool,
 }

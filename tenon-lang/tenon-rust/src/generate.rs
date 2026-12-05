@@ -1,0 +1,2105 @@
+//! The IR of a program written as Rust: `num` is `u64`, `text` `Arc<str>`, a list `Vec`, `X?`
+//! `Option`, another sum an `enum` of its own (carried values in `Rc`), a tuple a tuple, a
+//! function value `rt::FnVal`; each function an `fn` returning `Result<_, Error>`, its function
+//! parameters `&dyn rt::Func`, its parameters borrowed or taken as ownership marks them; a
+//! function argument a Rust closure borrowing the locals of the run it is written in; global
+//! variables thread-local cells bound in `rt::scope`s; a function calling itself in tail
+//! position a `loop`.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
+use tenon_lang::ir::*;
+
+type R<T> = Result<T, String>;
+
+/// The Rust module of the owned program `p`.
+pub fn generate(p: &Program) -> R<String> {
+    if p.stage != Stage::Owned {
+        return Err("the program is not compiled to its owned form".into());
+    }
+    Gen::new(p).run()
+}
+
+/// The start of the error for a program that uses a library other than the language's.
+pub const HOST: &str = "a host's library: ";
+
+/// Marks the place of a function's context parameter and of the context its calls pass, settled
+/// once it is known which functions read it.
+const CX_PARAM: char = '\u{1}';
+const CX_ARG: char = '\u{2}';
+
+struct Gen<'p> {
+    p: &'p Program,
+    enums: Vec<String>,
+    enum_keys: HashMap<String, usize>,
+    dicts: HashMap<(Method, String), String>,
+    dict_queue: Vec<(Method, Ty, String)>,
+    dict_out: String,
+    takes_cx: Vec<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Method {
+    Eq,
+    Lt,
+    Show,
+}
+
+/// How the Rust code holds a local.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Repr {
+    /// A value of its own.
+    Plain,
+    /// A reference to the caller's value (a borrowed parameter).
+    Borrowed,
+    /// A `Cell` or `RefCell`: function arguments bind it.
+    Cell,
+    RefCell,
+    /// `&dyn rt::Func`.
+    FnRef,
+    /// A Rust closure, called directly.
+    ByRef,
+    /// `rt::Frozen`: a closure and the maker of its function value.
+    Frozen,
+    /// `rt::FnVal`.
+    FnVal,
+}
+
+/// How a function takes a parameter in Rust.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    Value,
+    Ref,
+    Fn,
+}
+
+impl<'p> Gen<'p> {
+    fn new(p: &'p Program) -> Gen<'p> {
+        Gen {
+            p,
+            enums: Vec::new(),
+            enum_keys: HashMap::new(),
+            dicts: HashMap::new(),
+            dict_queue: Vec::new(),
+            dict_out: String::new(),
+            takes_cx: vec![false; p.fns.len()],
+        }
+    }
+
+    fn run(mut self) -> R<String> {
+        let mut globals = String::new();
+        for (i, g) in self.p.globals.iter().enumerate() {
+            if g.ty == Ty::Nothing {
+                continue;
+            }
+            let t = self.rty(&g.ty)?;
+            let word = g.ty.is_num();
+            let (cell, init, read) = match word {
+                true => (format!("Cell<{t}>"), "Cell::new(u64::MAX)".to_string(), "g.get()".to_string()),
+                false => (format!("RefCell<Option<{t}>>"), "RefCell::new(None)".to_string(), format!("g.borrow().clone().expect(\"{} is read before it is bound\")", g.name)),
+            };
+            let (take, put) = match word {
+                true => ("g.get()", "g.set(old)"),
+                false => ("g.borrow_mut().take()", "*g.borrow_mut() = old"),
+            };
+            let set = match word {
+                true => "g.set(v)",
+                false => "*g.borrow_mut() = Some(v)",
+            };
+            writeln!(globals, "thread_local! {{ static G{i}: {cell} = const {{ {init} }}; }}").unwrap();
+            writeln!(globals, "fn g{i}() -> {t} {{ G{i}.with(|g| {read}) }}").unwrap();
+            writeln!(
+                globals,
+                "fn set_g{i}(v: {t}) {{ if rt::scope::keeps({i}) {{ let old = G{i}.with(|g| {take}); rt::scope::keep({i}, Box::new(move || G{i}.with(|g| {put}))); }} G{i}.with(|g| {set}); }}"
+            )
+            .unwrap();
+        }
+        let mut bodies = Vec::new();
+        for (i, f) in self.p.fns.iter().enumerate() {
+            let (text, cx) = self.function(f, Some(i as FnId))?;
+            self.takes_cx[i] = cx;
+            bodies.push(text);
+        }
+        let (main, main_cx) = self.function(&self.p.main, None)?;
+        let value = match &self.p.value {
+            None => "Ok(None)".to_string(),
+            Some(_) => {
+                let show = self.dict_fn(Method::Show, &self.p.main.result)?;
+                format!("Ok(Some({show}(cx, &v)?))")
+            }
+        };
+        self.drain_dicts()?;
+        let mut reset = String::new();
+        for (i, g) in self.p.globals.iter().enumerate() {
+            match (g.ty == Ty::Nothing, g.ty.is_num()) {
+                (true, _) => {}
+                (false, true) => writeln!(reset, "    G{i}.with(|g| g.set(u64::MAX));").unwrap(),
+                (false, false) => writeln!(reset, "    G{i}.with(|g| *g.borrow_mut() = None);").unwrap(),
+            }
+        }
+        let mut out = String::new();
+        out.push_str("use tenon_lang::rt::{self, Func};\nuse tenon_lang::{Cx, Error};\nuse std::cell::{Cell, RefCell};\nuse std::rc::Rc;\nuse std::sync::Arc;\n\n");
+        for e in &self.enums {
+            out.push_str(e);
+        }
+        out.push_str(&globals);
+        out.push_str(&self.dict_out);
+        for b in bodies {
+            out.push_str(&b);
+        }
+        out.push_str(&main);
+        let main_arg = if main_cx { "cx" } else { "" };
+        writeln!(out, "pub fn run(cx: &Cx) -> Result<Option<String>, Error> {{\n{reset}    let _scope = rt::scope::Scope::open();\n    let v = top({main_arg})?;\n    {value}\n}}").unwrap();
+        Ok(self.settle(out))
+    }
+
+    /// `text` with the context parameters and arguments put where the functions read it.
+    fn settle(&self, text: String) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(k) = rest.find([CX_PARAM, CX_ARG]) {
+            out.push_str(&rest[..k]);
+            let mark = rest[k..].chars().next().unwrap();
+            let tail = &rest[k + mark.len_utf8()..];
+            let end = tail.find(mark).expect("a closed mark");
+            let f: usize = tail[..end].parse().expect("a function number");
+            if self.takes_cx[f] {
+                out.push_str(if mark == CX_PARAM { "cx: &Cx, " } else { "cx, " });
+            }
+            rest = &tail[end + mark.len_utf8()..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    // Types.
+
+    /// The Rust type of `t`: a sum is the `enum` of its shape, the same for every way the type
+    /// is written (a recursive sum unfolded or not).
+    fn rty(&mut self, t: &Ty) -> R<String> {
+        let mut g = Shapes::default();
+        let root = g.build(t, &mut Vec::new())?;
+        g.minimize();
+        self.render(&g, root)
+    }
+
+    /// The parameter and result types of a function type: one parameter as it is, several as a tuple.
+    fn fn_parts(&mut self, t: &Ty) -> R<(String, String)> {
+        let mut g = Shapes::default();
+        let root = g.build(t, &mut Vec::new())?;
+        g.minimize();
+        match &g.nodes[root] {
+            Node::Fn(ps, r) => {
+                let (ps, r) = (ps.clone(), *r);
+                Ok((self.params(&g, &ps)?, self.render(&g, r)?))
+            }
+            _ => Err(format!("{} is no function type", ty_text(t))),
+        }
+    }
+
+    fn params(&mut self, g: &Shapes, ps: &[usize]) -> R<String> {
+        match ps.len() {
+            1 => self.render(g, ps[0]),
+            _ => {
+                let mut s = String::from("(");
+                for p in ps {
+                    s += &self.render(g, *p)?;
+                    s += ", ";
+                }
+                Ok(s + ")")
+            }
+        }
+    }
+
+    fn render(&mut self, g: &Shapes, n: usize) -> R<String> {
+        Ok(match &g.nodes[n] {
+            Node::Leaf(Leaf::Num) => "u64".into(),
+            Node::Leaf(Leaf::Text) => "Arc<str>".into(),
+            Node::Leaf(Leaf::Nothing) => "()".into(),
+            Node::List(e) => format!("Vec<{}>", self.render(g, *e)?),
+            Node::Tuple(ts) => {
+                if ts.len() > 12 {
+                    return Err(format!("a tuple of {} positions", ts.len()));
+                }
+                let mut s = String::from("(");
+                for x in ts {
+                    s += &self.render(g, *x)?;
+                    s += ", ";
+                }
+                s + ")"
+            }
+            Node::Fn(ps, r) => {
+                let (ps, r) = (ps.clone(), *r);
+                format!("rt::FnVal<{}, {}>", self.params(g, &ps)?, self.render(g, r)?)
+            }
+            Node::Sum(tags) if is_opt(tags) => {
+                let v = tags.iter().find_map(|(_, c)| *c).expect("a carried value");
+                format!("Option<{}>", self.render(g, v)?)
+            }
+            Node::Sum(tags) => {
+                let key = g.key(n);
+                if let Some(i) = self.enum_keys.get(&key) {
+                    return Ok(format!("S{i}"));
+                }
+                let i = self.enums.len();
+                let name = format!("S{i}");
+                self.enums.push(String::new());
+                self.enum_keys.insert(key, i);
+                let tags = tags.clone();
+                let mut def = format!("#[derive(Clone, PartialEq)]\npub enum {name} {{\n");
+                for (k, (_, c)) in tags.iter().enumerate() {
+                    match c {
+                        None => writeln!(def, "    V{k},").unwrap(),
+                        Some(c) => {
+                            let ct = self.render(g, *c)?;
+                            writeln!(def, "    V{k}(Rc<{ct}>),").unwrap()
+                        }
+                    }
+                }
+                def += "}\n\n";
+                self.enums[i] = def;
+                name
+            }
+            Node::Pending => return Err("a recursive sum without its tags".into()),
+        })
+    }
+
+    // Dictionaries: eq, ord and show of a type, each a function.
+
+    fn dict_fn(&mut self, m: Method, t: &Ty) -> R<String> {
+        let t = t.clone();
+        let rt = self.rty(&t)?;
+        if let Some(n) = self.dicts.get(&(m, rt.clone())) {
+            return Ok(n.clone());
+        }
+        let n = format!("{}_{}", match m {
+            Method::Eq => "eq",
+            Method::Lt => "lt",
+            Method::Show => "show",
+        }, self.dicts.len());
+        self.dicts.insert((m, rt), n.clone());
+        self.dict_queue.push((m, t, n.clone()));
+        Ok(n)
+    }
+
+    fn drain_dicts(&mut self) -> R<()> {
+        while let Some((m, t, n)) = self.dict_queue.pop() {
+            let rt = self.rty(&t)?;
+            let body = self.dict_body(m, &t)?;
+            let text = match m {
+                Method::Eq | Method::Lt => format!("fn {n}(cx: &Cx, a: &{rt}, b: &{rt}) -> Result<bool, Error> {{\n{body}\n}}\n\n"),
+                Method::Show => format!("fn {n}(cx: &Cx, x: &{rt}) -> Result<String, Error> {{\n{body}\n}}\n\n"),
+            };
+            self.dict_out.push_str(&text);
+        }
+        Ok(())
+    }
+
+    fn dict_body(&mut self, m: Method, t: &Ty) -> R<String> {
+        if t.is_num() {
+            return Ok(match m {
+                Method::Eq => "    Ok(rt::num::eq_num(*a, *b))".into(),
+                Method::Lt => "    Ok(rt::num::less_num(*a, *b))".into(),
+                Method::Show => "    Ok(rt::io::show_num(*x).to_string())".into(),
+            });
+        }
+        if t.is_text() {
+            return Ok(match m {
+                Method::Eq => "    Ok(rt::num::eq_text(a, b))".into(),
+                Method::Lt => "    Ok(rt::num::less_text(a, b))".into(),
+                Method::Show => "    Ok(rt::io::show_text(x.clone()).to_string())".into(),
+            });
+        }
+        if let Some(e) = t.elem().filter(|_| t.is_list()) {
+            let d = self.dict_fn(m, e)?;
+            return match m {
+                Method::Eq => Ok(format!("    rt::num::eq_list(|a, b| {d}(cx, a, b), a, b)")),
+                Method::Show => Ok(format!("    rt::io::show_list(|v| {d}(cx, v), x)")),
+                Method::Lt => Err("ord of a list".into()),
+            };
+        }
+        if let Some(e) = t.opt_of() {
+            let d = self.dict_fn(m, e)?;
+            return match m {
+                Method::Eq => Ok(format!("    rt::num::eq_opt(|a, b| {d}(cx, a, b), a.as_ref(), b.as_ref())")),
+                Method::Show => Ok(format!("    rt::io::show_opt(|v| {d}(cx, v), x.as_ref())")),
+                Method::Lt => Err("ord of an option".into()),
+            };
+        }
+        if let Ty::Tuple(ts) = t {
+            let mut ds = Vec::new();
+            for x in ts.iter() {
+                ds.push(self.dict_fn(m, x)?);
+            }
+            let mut s = String::new();
+            match m {
+                Method::Eq => {
+                    for (k, d) in ds.iter().enumerate() {
+                        writeln!(s, "    if !{d}(cx, &a.{k}, &b.{k})? {{ return Ok(false); }}").unwrap();
+                    }
+                    s += "    Ok(true)";
+                }
+                Method::Lt => {
+                    for (k, d) in ds.iter().enumerate() {
+                        writeln!(s, "    if {d}(cx, &a.{k}, &b.{k})? {{ return Ok(true); }}\n    if {d}(cx, &b.{k}, &a.{k})? {{ return Ok(false); }}").unwrap();
+                    }
+                    s += "    Ok(false)";
+                }
+                Method::Show => {
+                    let parts: Vec<String> = ds.iter().enumerate().map(|(k, d)| format!("{d}(cx, &x.{k})?")).collect();
+                    write!(s, "    Ok(format!(\"({})\", {}))", vec!["{}"; parts.len()].join(", "), parts.join(", ")).unwrap();
+                }
+            }
+            return Ok(s);
+        }
+        let Some(s) = sum_of(t) else { return Err(format!("{} of {}", method_name(m), ty_text(t))) };
+        let tr = match m {
+            Method::Eq => "num.eq",
+            Method::Lt => "num.ord",
+            Method::Show => "io.show",
+        };
+        let imp = self.p.impls.iter().find(|i| i.tr == tr && head_matches(&i.head, t)).ok_or_else(|| format!("no implementation of {tr} for {}", ty_text(t)))?;
+        let name = self.rty(t)?;
+        match imp.methods.first() {
+            Some(MethodImpl::Derived) => {
+                let mut arms = String::new();
+                for (k, (tag, c)) in s.tags.iter().enumerate() {
+                    let ct = c.as_ref().map(|c| unfold(c, t));
+                    match (m, ct) {
+                        (Method::Eq, Some(ct)) => {
+                            let d = self.dict_fn(m, &ct)?;
+                            writeln!(arms, "        ({name}::V{k}(x), {name}::V{k}(y)) => {d}(cx, x, y),").unwrap();
+                        }
+                        (Method::Eq, None) => writeln!(arms, "        ({name}::V{k}, {name}::V{k}) => Ok(true),").unwrap(),
+                        (Method::Lt, Some(ct)) => {
+                            let d = self.dict_fn(m, &ct)?;
+                            writeln!(arms, "        ({name}::V{k}(x), {name}::V{k}(y)) => {d}(cx, x, y),").unwrap();
+                        }
+                        (Method::Lt, None) => {}
+                        (Method::Show, Some(ct)) => {
+                            let d = self.dict_fn(m, &ct)?;
+                            writeln!(arms, "        {name}::V{k}(v) => Ok(format!(\"({} {{}})\", {d}(cx, v)?)),", tag).unwrap();
+                        }
+                        (Method::Show, None) => writeln!(arms, "        {name}::V{k} => Ok({:?}.to_string()),", tag.to_string()).unwrap(),
+                    }
+                }
+                Ok(match m {
+                    Method::Eq => format!("    match (a, b) {{\n{arms}        _ => Ok(false),\n    }}"),
+                    Method::Lt => {
+                        let names: Vec<String> = s.tags.iter().enumerate().map(|(k, (tag, c))| match c {
+                            Some(_) => format!("            {name}::V{k}(_) => {:?},", tag.to_string()),
+                            None => format!("            {name}::V{k} => {:?},", tag.to_string()),
+                        }).collect();
+                        format!("    let tag = |v: &{name}| match v {{\n{}\n        }};\n    match (a, b) {{\n{arms}        _ => Ok(tag(a) < tag(b)),\n    }}", names.join("\n"))
+                    }
+                    Method::Show => format!("    match x {{\n{arms}    }}"),
+                })
+            }
+            Some(MethodImpl::Instances(fs)) => {
+                let fs = fs.clone();
+                let mut f = None;
+                for k in fs.iter().copied() {
+                    let g = self.p.function(k);
+                    let first = g.params.iter().map(|q| &g.local(q.local).ty).chain(g.input.map(|l| &g.local(l).ty)).next().cloned();
+                    if let Some(x) = first
+                        && self.rty(&x)? == name
+                    {
+                        f = Some(k);
+                        break;
+                    }
+                }
+                let f = f.ok_or_else(|| format!("no instance of {tr} for {}", ty_text(t)))?;
+                let g = self.p.function(f);
+                let short = short_name(&g.name);
+                let args: Vec<&str> = match m {
+                    Method::Show => vec!["x"],
+                    _ => vec!["a", "b"],
+                };
+                let mut given = Vec::new();
+                let mut k = 0;
+                for q in &g.params {
+                    let pass = self.pass_of(g, q);
+                    given.push(match pass {
+                        Pass::Ref if !g.local(q.local).ty.is_num() => args[k].to_string(),
+                        _ => format!("{}.clone()", args[k]),
+                    });
+                    k += 1;
+                }
+                if g.input.is_some() {
+                    given.push(format!("{}.clone()", args[k]));
+                }
+                let call = format!("rt::deeper(cx, {short:?}, || f{f}({CX_ARG}{f}{CX_ARG}{}))?", given.join(", "));
+                Ok(match m {
+                    Method::Show => format!("    Ok({call}.to_string())"),
+                    _ => format!("    Ok({call} != 0)"),
+                })
+            }
+            _ => Err(format!("{HOST}the implementation of {tr} for {}", ty_text(t))),
+        }
+    }
+
+    // Functions.
+
+    fn pass_of(&self, g: &FnDef, q: &Param) -> Pass {
+        let t = &g.local(q.local).ty;
+        match q.kind {
+            ParamKind::Fn => Pass::Fn,
+            ParamKind::Value if t.is_num() || q.own == Own::Take || g.loops => Pass::Value,
+            ParamKind::Value => Pass::Ref,
+        }
+    }
+
+    /// The Rust function of `f`, `me` its number (none for the top level), and whether it reads
+    /// the run's context.
+    fn function(&mut self, f: &'p FnDef, me: Option<FnId>) -> R<(String, bool)> {
+        let mut fc = Fc::new(self, f)?;
+        let mut sig = String::new();
+        for q in &f.params {
+            let t = &f.local(q.local).ty;
+            let ty = match self.pass_of(f, q) {
+                Pass::Fn => {
+                    let (a, b) = self.fn_parts(t)?;
+                    format!("&dyn rt::Func<{a}, {b}>")
+                }
+                Pass::Value => self.rty(t)?,
+                Pass::Ref => format!("&{}", self.rty(t)?),
+            };
+            let m = if f.loops { "mut " } else { "" };
+            write!(sig, "{m}l{}: {ty}, ", q.local).unwrap();
+        }
+        if let Some(l) = f.input {
+            let m = if f.loops { "mut " } else { "" };
+            write!(sig, "{m}l{l}: {}, ", self.rty(&f.local(l).ty)?).unwrap();
+        }
+        let result = self.rty(&f.result)?;
+        let mut body = String::new();
+        if f.scope && me.is_some() {
+            body += "let _scope = rt::scope::Scope::open();\n";
+        }
+        for q in &f.params {
+            fc.declared.last_mut().unwrap().insert(q.local);
+        }
+        if let Some(l) = f.input {
+            fc.declared.last_mut().unwrap().insert(l);
+        }
+        let (stmts, ret) = fc.block_parts(self, &f.body)?;
+        match f.loops {
+            true => write!(body, "'top: loop {{\n{stmts}break 'top Ok({ret});\n}}\n").unwrap(),
+            false => write!(body, "{stmts}Ok({ret})\n").unwrap(),
+        }
+        let name = match me {
+            Some(i) => format!("f{i}"),
+            None => "top".into(),
+        };
+        let cx_param = match me {
+            Some(i) => format!("{CX_PARAM}{i}{CX_PARAM}"),
+            None if fc.used_cx => "cx: &Cx, ".into(),
+            None => String::new(),
+        };
+        let text = format!("fn {name}({cx_param}{sig}) -> Result<{result}, Error> {{\n{body}}}\n\n");
+        Ok((text, fc.used_cx))
+    }
+}
+
+/// What the code of one function needs while it is written.
+struct Fc<'f> {
+    f: &'f FnDef,
+    repr: Vec<Repr>,
+    used_cx: bool,
+    closure_depth: u32,
+    declared: Vec<HashSet<LocalId>>,
+    inline_tail: HashMap<LocalId, &'f Closure>,
+    /// The function values applied where they are made, written in place.
+    inline_apply: HashMap<LocalId, &'f Closure>,
+    /// The scope guards opened in the body of the function since its loop started.
+    guards: Vec<String>,
+    fresh: u32,
+    moves: Vec<LocalId>,
+    uses: HashMap<LocalId, u32>,
+}
+
+impl<'f> Fc<'f> {
+    fn new(g: &mut Gen, f: &'f FnDef) -> R<Fc<'f>> {
+        let mut repr = vec![Repr::Plain; f.locals.len()];
+        for (i, l) in f.locals.iter().enumerate() {
+            repr[i] = match (&l.ty, l.shared) {
+                (Ty::Fn(..), _) => Repr::FnVal,
+                (t, true) if t.is_num() => Repr::Cell,
+                (_, true) => Repr::RefCell,
+                _ => Repr::Plain,
+            };
+        }
+        for q in &f.params {
+            repr[q.local as usize] = match g.pass_of(f, q) {
+                Pass::Fn => Repr::FnRef,
+                Pass::Ref => Repr::Borrowed,
+                Pass::Value => Repr::Plain,
+            };
+        }
+        let mut fc = Fc {
+            f,
+            repr,
+            used_cx: false,
+            closure_depth: 0,
+            declared: vec![HashSet::new()],
+            inline_tail: HashMap::new(),
+            inline_apply: HashMap::new(),
+            guards: Vec::new(),
+            fresh: 0,
+            moves: Vec::new(),
+            uses: HashMap::new(),
+        };
+        fc.closures(&f.body);
+        Ok(fc)
+    }
+
+    /// Decides how each closure of `b` is held: called by the code (`ByRef`), inlined where a
+    /// `@tail` parameter takes it, or `Frozen` where a function takes it or a function value
+    /// copies it.
+    fn closures(&mut self, b: &'f Block) {
+        let mut uses: HashMap<LocalId, Vec<Use>> = HashMap::new();
+        collect_uses(b, &mut uses, false);
+        let mut lets: Vec<(LocalId, &'f Closure)> = Vec::new();
+        walk_closures(b, &mut lets);
+        for (l, c) in lets {
+            if c.kind != ClosureKind::ByRef {
+                continue;
+            }
+            let us = uses.get(&l).cloned().unwrap_or_default();
+            if us.len() == 1 && us[0] == Use::Tail {
+                self.inline_tail.insert(l, c);
+                continue;
+            }
+            self.repr[l as usize] = match us.iter().all(|u| matches!(u, Use::Builtin | Use::Apply)) {
+                true => Repr::ByRef,
+                false => Repr::Frozen,
+            };
+        }
+        let mut blocks = Vec::new();
+        all_blocks(b, &mut blocks);
+        for blk in blocks {
+            for w in blk.stmts.windows(2) {
+                let (StmtKind::Let(l, Rhs::Closure(c)), StmtKind::Let(_, Rhs::Apply(a))) = (&w[0].kind, &w[1].kind) else { continue };
+                let full = a.args.len() + usize::from(a.last.is_some()) >= c.params.len();
+                if c.kind == ClosureKind::Copy && a.f == Atom::Local(*l) && full && uses.get(l).is_some_and(|u| u.len() == 1) {
+                    self.inline_apply.insert(*l, c);
+                }
+            }
+        }
+    }
+
+    fn name(&self, l: LocalId) -> String {
+        format!("l{l}")
+    }
+
+    fn cx(&mut self) -> &'static str {
+        if self.closure_depth == 0 {
+            self.used_cx = true;
+        }
+        "cx"
+    }
+
+    fn fresh(&mut self, base: &str) -> String {
+        self.fresh += 1;
+        format!("{base}{}", self.fresh)
+    }
+
+    fn is_declared(&self, l: LocalId) -> bool {
+        self.declared.iter().any(|s| s.contains(&l))
+    }
+
+    // Atoms.
+
+    /// The value of `a`, moved where this statement reads it for the last time and once.
+    fn read(&mut self, _g: &mut Gen, a: &Atom) -> R<String> {
+        Ok(match a {
+            Atom::Num(n) => format!("{n}u64"),
+            Atom::Text(t) => format!("rt::text({:?})", t.to_string()),
+            Atom::Nothing => "()".into(),
+            Atom::Local(l) => {
+                let n = self.name(*l);
+                let ty = &self.f.local(*l).ty;
+                match self.repr[*l as usize] {
+                    Repr::Plain if ty.is_num() || *ty == Ty::Nothing => n,
+                    Repr::Plain if self.moves.contains(l) && self.uses.get(l).copied().unwrap_or(0) <= 1 => n,
+                    Repr::Plain | Repr::Borrowed => format!("{n}.clone()"),
+                    Repr::Cell => format!("{n}.get()"),
+                    Repr::RefCell => format!("{n}.borrow().clone()"),
+                    Repr::FnVal => format!("{n}.clone()"),
+                    Repr::FnRef | Repr::Frozen => format!("{n}.freeze()"),
+                    Repr::ByRef => return Err(format!("the closure {n} read as a value")),
+                }
+            }
+        })
+    }
+
+    /// A reference to the value of `a`.
+    fn refer(&mut self, g: &mut Gen, a: &Atom) -> R<String> {
+        Ok(match a {
+            Atom::Local(l) => {
+                let n = self.name(*l);
+                match self.repr[*l as usize] {
+                    Repr::Plain | Repr::FnVal | Repr::Frozen => format!("&{n}"),
+                    Repr::Borrowed | Repr::FnRef => n,
+                    Repr::Cell => format!("&{n}.get()"),
+                    Repr::RefCell => format!("&{n}.borrow().clone()"),
+                    Repr::ByRef => return Err(format!("the closure {n} read as a value")),
+                }
+            }
+            a => format!("&{}", self.read(g, a)?),
+        })
+    }
+
+    /// The call of the function `a` on `x`.
+    fn call_fn(&mut self, a: &Atom, x: &str) -> R<String> {
+        let Atom::Local(l) = a else { return Err("a call of no function".into()) };
+        let n = self.name(*l);
+        let cx = self.cx();
+        Ok(match self.repr[*l as usize] {
+            Repr::ByRef => format!("{n}({cx}, {x})"),
+            Repr::FnRef | Repr::Frozen | Repr::FnVal => format!("{n}.call({cx}, {x})"),
+            r => return Err(format!("a call of {n} held as {r:?}")),
+        })
+    }
+
+    /// `a` as a `&dyn rt::Func` argument.
+    fn fn_arg(&mut self, a: &Atom) -> R<String> {
+        let Atom::Local(l) = a else { return Err("a function argument that is no local".into()) };
+        let n = self.name(*l);
+        Ok(match self.repr[*l as usize] {
+            Repr::FnRef => n,
+            Repr::Frozen | Repr::FnVal => format!("&{n}"),
+            r => return Err(format!("the function argument {n} held as {r:?}")),
+        })
+    }
+
+    /// Binds `l` to the value `v` in the current Rust scope: a `let` where it is new, else an
+    /// assignment.
+    fn bind(&mut self, g: &mut Gen, l: LocalId, v: &str, out: &mut String) -> R<()> {
+        let n = self.name(l);
+        let ty = self.f.local(l).ty.clone();
+        if self.is_declared(l) {
+            match self.repr[l as usize] {
+                Repr::Cell => writeln!(out, "{n}.set({v});").unwrap(),
+                Repr::RefCell => writeln!(out, "*{n}.borrow_mut() = {v};").unwrap(),
+                _ => writeln!(out, "{n} = {v};").unwrap(),
+            }
+            return Ok(());
+        }
+        self.declared.last_mut().unwrap().insert(l);
+        let rt = self.local_ty(g, l, &ty)?;
+        match self.repr[l as usize] {
+            Repr::Cell => writeln!(out, "let {n}: Cell<{rt}> = Cell::new({v});").unwrap(),
+            Repr::RefCell => writeln!(out, "let {n}: RefCell<{rt}> = RefCell::new({v});").unwrap(),
+            Repr::FnRef => writeln!(out, "let {n}: {rt} = {v};").unwrap(),
+            _ => writeln!(out, "let mut {n}: {rt} = {v};").unwrap(),
+        }
+        Ok(())
+    }
+
+    fn local_ty(&mut self, g: &mut Gen, l: LocalId, ty: &Ty) -> R<String> {
+        match self.repr[l as usize] {
+            Repr::FnRef => {
+                let (a, b) = g.fn_parts(ty)?;
+                Ok(format!("&dyn rt::Func<{a}, {b}>"))
+            }
+            _ => g.rty(ty),
+        }
+    }
+
+    // Blocks and statements.
+
+    /// The statements of `b` and the expression of its value.
+    fn block_parts(&mut self, g: &mut Gen, b: &'f Block) -> R<(String, String)> {
+        let mut out = String::new();
+        for s in &b.stmts {
+            self.stmt(g, s, &mut out)?;
+        }
+        self.moves.clear();
+        self.uses.clear();
+        if let Atom::Local(l) = b.ret
+            && self.repr[l as usize] == Repr::Plain
+            && self.declared.last().is_some_and(|d| d.contains(&l))
+        {
+            self.moves.push(l);
+        }
+        let ret = self.read(g, &b.ret)?;
+        Ok((out, ret))
+    }
+
+    /// `b` as a Rust block expression, its locals its own.
+    fn block_expr(&mut self, g: &mut Gen, b: &'f Block) -> R<String> {
+        self.declared.push(HashSet::new());
+        let r = self.block_parts(g, b);
+        self.declared.pop();
+        let (stmts, ret) = r?;
+        Ok(format!("{{\n{stmts}{ret}\n}}"))
+    }
+
+    fn stmt(&mut self, g: &mut Gen, s: &'f Stmt, out: &mut String) -> R<()> {
+        self.moves = s.moves.clone();
+        self.uses.clear();
+        count_atoms(s, &mut self.uses);
+        match &s.kind {
+            StmtKind::Let(l, r) => {
+                if self.inline_tail.contains_key(l) || self.inline_apply.contains_key(l) {
+                    return Ok(());
+                }
+                if let Rhs::Scope(b) = r {
+                    let guard = self.fresh("scope");
+                    writeln!(out, "let {guard} = rt::scope::Scope::open();").unwrap();
+                    self.guards.push(guard.clone());
+                    for st in &b.stmts {
+                        self.stmt(g, st, out)?;
+                    }
+                    self.moves.clear();
+                    self.uses.clear();
+                    let v = self.read(g, &b.ret)?;
+                    let tmp = self.fresh("v");
+                    writeln!(out, "let {tmp} = {v};\ndrop({guard});").unwrap();
+                    self.guards.pop();
+                    return self.bind(g, *l, &tmp, out);
+                }
+                if let Rhs::Closure(c) = r
+                    && c.kind == ClosureKind::ByRef
+                {
+                    let e = self.by_ref(g, *l, c)?;
+                    let n = self.name(*l);
+                    self.declared.last_mut().unwrap().insert(*l);
+                    writeln!(out, "let {n} = {e};").unwrap();
+                    return Ok(());
+                }
+                let ty = self.f.local(*l).ty.clone();
+                let e = self.rhs(g, r, &ty)?;
+                self.bind(g, *l, &e, out)
+            }
+            StmtKind::Do(r) => {
+                let e = self.rhs(g, r, &Ty::Nothing)?;
+                writeln!(out, "let _ = {e};").unwrap();
+                Ok(())
+            }
+            StmtKind::SetGlobal(gl, a) => {
+                let v = self.read(g, a)?;
+                writeln!(out, "set_g{gl}({v});").unwrap();
+                Ok(())
+            }
+            StmtKind::Unpack(ls, a) => {
+                let v = self.read(g, a)?;
+                let tmp = self.fresh("t");
+                writeln!(out, "let {tmp} = {v};").unwrap();
+                for (k, l) in ls.iter().enumerate() {
+                    if let Some(l) = l {
+                        self.bind(g, *l, &format!("{tmp}.{k}"), out)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The expression of `r`, a value of type `ty`.
+    fn rhs(&mut self, g: &mut Gen, r: &'f Rhs, ty: &Ty) -> R<String> {
+        Ok(match r {
+            Rhs::Atom(a) => match a {
+                Atom::Local(l) if matches!(self.f.local(*l).ty, Ty::Fn(..)) => match self.repr[*l as usize] {
+                    Repr::FnVal => format!("{}.clone()", self.name(*l)),
+                    _ => format!("{}.freeze()", self.name(*l)),
+                },
+                a => self.read(g, a)?,
+            },
+            Rhs::Global(i) => format!("g{i}()"),
+            Rhs::Call(c) => self.call(g, c)?,
+            Rhs::Builtin(b) => self.builtin(g, b, ty)?,
+            Rhs::Op(o, xs) => {
+                let a = self.read(g, &xs[0])?;
+                match *o {
+                    "!" => format!("(rt::num::not({a}) as u64)"),
+                    o => {
+                        let b = self.read(g, &xs[1])?;
+                        match o {
+                            "+" => format!("rt::num::add({a}, {b})"),
+                            "-" => format!("rt::num::sub({a}, {b})"),
+                            "*" => format!("rt::num::mul({a}, {b})"),
+                            "/" => format!("rt::num::div({a}, {b})"),
+                            "<" => format!("(rt::num::less_num({a}, {b}) as u64)"),
+                            "==" => format!("(rt::num::eq_num({a}, {b}) as u64)"),
+                            o => return Err(format!("the operator {o}")),
+                        }
+                    }
+                }
+            }
+            Rhs::Logic(o, bs) => {
+                let mut parts = Vec::new();
+                for b in bs {
+                    parts.push(self.block_expr(g, b)?);
+                }
+                let mut e = String::new();
+                for (k, p) in parts.iter().enumerate() {
+                    match (*o, k + 1 == parts.len()) {
+                        ("&&", false) => write!(e, "if {p} != 0 {{ ").unwrap(),
+                        ("&&", true) => write!(e, "if {p} != 0 {{ 1u64 }} else {{ 0u64 }}").unwrap(),
+                        (_, false) => write!(e, "if {p} != 0 {{ 1u64 }} else {{ ").unwrap(),
+                        (_, true) => write!(e, "if {p} != 0 {{ 1u64 }} else {{ 0u64 }}").unwrap(),
+                    }
+                }
+                for _ in 1..parts.len() {
+                    match *o {
+                        "&&" => e += " } else { 0u64 }",
+                        _ => e += " }",
+                    }
+                }
+                format!("({e})")
+            }
+            Rhs::Same(a, b) => {
+                let a = self.refer(g, a)?;
+                let b = self.refer(g, b)?;
+                format!("((*{a} == *{b}) as u64)")
+            }
+            Rhs::Method(m) => self.method(g, m)?,
+            Rhs::Case(c) => self.case(g, c)?,
+            Rhs::Tag(t) => {
+                let tt = ty.clone();
+                match tt.opt_of() {
+                    Some(_) => match &t.value {
+                        Some(v) => format!("Some({})", self.read(g, v)?),
+                        None => "None".into(),
+                    },
+                    None => {
+                        let name = g.rty(&tt)?;
+                        let s = sum_of(&tt).ok_or("a tag of no sum")?;
+                        let k = s.tags.iter().position(|(n, _)| **n == *t.name).ok_or("a tag the sum lacks")?;
+                        match &t.value {
+                            Some(v) => format!("{name}::V{k}(Rc::new({}))", self.read(g, v)?),
+                            None => format!("{name}::V{k}"),
+                        }
+                    }
+                }
+            }
+            Rhs::Tuple(xs) => {
+                let mut s = String::from("(");
+                for x in xs {
+                    s += &self.read(g, x)?;
+                    s += ", ";
+                }
+                s + ")"
+            }
+            Rhs::Closure(c) => self.copy_closure(g, c, ty)?,
+            Rhs::Apply(a) => self.apply(g, a, ty)?,
+            Rhs::Freeze(a) => match a {
+                Atom::Local(l) if self.repr[*l as usize] == Repr::FnVal => format!("{}.clone()", self.name(*l)),
+                Atom::Local(l) => format!("{}.freeze()", self.name(*l)),
+                _ => return Err("a freeze of no local".into()),
+            },
+            Rhs::Then(a, c) => {
+                let f = match a {
+                    Atom::Local(l) if self.repr[*l as usize] == Repr::FnVal => format!("{}.clone()", self.name(*l)),
+                    Atom::Local(l) => format!("{}.freeze()", self.name(*l)),
+                    _ => return Err("a conversion of no function".into()),
+                };
+                let (pa, _) = g.fn_parts(&self.f.local(local(a)?).ty)?;
+                let (_, pr) = g.fn_parts(ty)?;
+                self.closure_depth += 1;
+                let conv = self.conv_expr(g, c, "r", params_of(ty).1);
+                self.closure_depth -= 1;
+                let conv = conv?;
+                format!("{{ let f = {f}; rt::FnVal::new(f.name(), move |cx: &Cx, x: {pa}| -> Result<{pr}, Error> {{ let r = f.call(cx, x)?; Ok({conv}) }}) }}")
+            }
+            Rhs::Convert(c, a) => {
+                let v = self.read(g, a)?;
+                let tmp = self.fresh("c");
+                let e = self.conv_expr(g, c, &tmp, ty)?;
+                format!("{{ let {tmp} = {v}; {e} }}")
+            }
+            Rhs::Scope(_) => return Err("a scope outside a binding".into()),
+        })
+    }
+
+    /// The conversion `c` of the value the Rust expression `v` gives, to a value of `out`.
+    fn conv_expr(&mut self, g: &mut Gen, c: &Conv, v: &str, out: &Ty) -> R<String> {
+        match c {
+            Conv::Fn { f, .. } => {
+                let h = g.p.function(*f);
+                let short = short_name(&h.name);
+                let mut args = Vec::new();
+                for q in &h.params {
+                    args.push(match g.pass_of(h, q) {
+                        Pass::Ref => format!("&{v}"),
+                        Pass::Value => v.to_string(),
+                        Pass::Fn => return Err("a conversion of a function".into()),
+                    });
+                }
+                if h.input.is_some() {
+                    args.push(v.to_string());
+                }
+                let cx = self.cx();
+                Ok(format!("rt::deeper({cx}, {short:?}, || f{f}({CX_ARG}{f}{CX_ARG}{}))?", args.join(", ")))
+            }
+            Conv::Builtin { callee, .. } if callee.host.is_none() => {
+                let tag = short_name(&callee.name);
+                match out.opt_of() {
+                    Some(_) if tag == "some" => Ok(format!("Some({v})")),
+                    _ => {
+                        let name = g.rty(out)?;
+                        let s = sum_of(out).ok_or_else(|| format!("the built-in {} without a Rust function", callee.name))?;
+                        let k = s.tags.iter().position(|(n, c)| **n == *tag && c.is_some()).ok_or_else(|| format!("the built-in {} without a Rust function", callee.name))?;
+                        Ok(format!("{name}::V{k}(Rc::new({v}))"))
+                    }
+                }
+            }
+            Conv::Builtin { callee, .. } => {
+                let b = BuiltinCall { callee: callee.clone(), types: Vec::new(), dicts: Vec::new(), args: Vec::new(), last: None, tail: false };
+                self.host_call(g, &b, &[], Some(v.to_string()))
+            }
+        }
+    }
+
+    fn call(&mut self, g: &mut Gen, c: &Call) -> R<String> {
+        let h = g.p.function(c.f);
+        if let Tail::Loop { through } = c.tail {
+            if self.closure_depth > 0 {
+                return Err("a self tail call inside a closure".into());
+            }
+            let mut sets = String::new();
+            let mut tmps = Vec::new();
+            for (q, a) in h.params.iter().zip(&c.args) {
+                if q.kind == ParamKind::Fn {
+                    if through {
+                        continue;
+                    }
+                    return Err("a self tail call giving its function parameters new arguments".into());
+                }
+                let v = self.read(g, a)?;
+                let t = self.fresh("a");
+                writeln!(sets, "let {t} = {v};").unwrap();
+                tmps.push((q.local, t));
+            }
+            if let Some(l) = h.input {
+                let v = self.read(g, &c.input)?;
+                let t = self.fresh("a");
+                writeln!(sets, "let {t} = {v};").unwrap();
+                tmps.push((l, t));
+            }
+            for (l, t) in tmps {
+                writeln!(sets, "{} = {t};", self.name(l)).unwrap();
+            }
+            for guard in self.guards.iter().rev() {
+                writeln!(sets, "{guard}.hand_over();").unwrap();
+            }
+            return Ok(format!("{{\n{sets}continue 'top\n}}"));
+        }
+        let mut args = Vec::new();
+        for (q, a) in h.params.iter().zip(&c.args) {
+            args.push(match g.pass_of(h, q) {
+                Pass::Fn => self.fn_arg(a)?,
+                Pass::Value => self.read(g, a)?,
+                Pass::Ref => self.refer(g, a)?,
+            });
+        }
+        if h.input.is_some() {
+            args.push(self.read(g, &c.input)?);
+        }
+        let mut e = format!("f{}({CX_ARG}{}{CX_ARG}{})", c.f, c.f, args.join(", "));
+        let short = short_name(&h.name);
+        for _ in 0..c.depth {
+            let cx = self.cx();
+            e = format!("rt::deeper({cx}, {short:?}, || {e})");
+        }
+        Ok(format!("{e}?"))
+    }
+
+    // Built-ins.
+
+    fn builtin(&mut self, g: &mut Gen, b: &BuiltinCall, ty: &Ty) -> R<String> {
+        let name = b.callee.name.as_str();
+        let last = match &b.last {
+            Some(a) => Some(a.clone()),
+            None => None,
+        };
+        match name {
+            "io.print" => {
+                let cx = self.cx();
+                let mut parts = Vec::new();
+                let shown: Vec<Atom> = match b.args.is_empty() {
+                    true => last.clone().into_iter().collect(),
+                    false => b.args.clone(),
+                };
+                for a in &shown {
+                    let t = atom_ty(self.f, a);
+                    let d = g.dict_fn(Method::Show, &t)?;
+                    let r = self.refer(g, a)?;
+                    parts.push(format!("{d}({cx}, {r})?"));
+                }
+                let pass = match &last {
+                    Some(a) if *ty != Ty::Nothing => self.read(g, a)?,
+                    _ => "()".into(),
+                };
+                Ok(format!("{{ rt::io::print(&[{}].join(\" \")); {pass} }}", parts.iter().map(|p| format!("{p}")).collect::<Vec<_>>().join(", ")))
+            }
+            "io.assert" => {
+                let c = self.read(g, &b.args[0])?;
+                let msg = match b.args.get(1) {
+                    Some(m) => {
+                        let m = self.refer(g, m)?;
+                        format!("&{m}")
+                    }
+                    None => {
+                        let a = last.clone().ok_or("assert without a message or a value")?;
+                        let t = atom_ty(self.f, &a);
+                        let r = self.refer(g, &a)?;
+                        format!("&{}", shown_expr(g, &t, &r)?)
+                    }
+                };
+                let pass = match &last {
+                    Some(a) if *ty != Ty::Nothing => self.read(g, a)?,
+                    _ => "()".into(),
+                };
+                Ok(format!("{{ rt::io::assert({c} != 0, {msg})?; {pass} }}"))
+            }
+            "pipe.union" | "pipe.first" => {
+                let cx = self.cx();
+                let la = last.as_ref().ok_or("union without a list")?;
+                let pa = g.rty(&atom_ty(self.f, la))?;
+                let pr = match name {
+                    "pipe.union" => g.rty(ty)?,
+                    _ => pa.clone(),
+                };
+                let ft = format!("&dyn Fn({pa}) -> Result<{pr}, Error>");
+                let mut fs = Vec::new();
+                for a in &b.args {
+                    let call = self.call_fn(a, "x")?;
+                    fs.push(format!("(&|x| {call}) as {ft}"));
+                }
+                let l = self.read(g, la)?;
+                let fs = format!("&[{}] as &[{ft}]", fs.join(", "));
+                match name {
+                    "pipe.union" => Ok(format!("rt::pipe::union({fs}, {l})?")),
+                    _ => {
+                        let t = atom_ty(self.f, la);
+                        let d = g.dict_fn(Method::Eq, t.elem().ok_or("first of no list")?)?;
+                        Ok(format!("rt::pipe::first(|a, b| {d}({cx}, a, b), {fs}, {l})?"))
+                    }
+                }
+            }
+            "pipe.same" => {
+                let cx = self.cx();
+                let r = self.refer(g, &b.args[0])?;
+                let x = self.refer(g, last.as_ref().ok_or("same without a value")?)?;
+                let t = atom_ty(self.f, &b.args[0]);
+                let d = g.dict_fn(Method::Eq, t.opt_of().ok_or("same of no option")?)?;
+                Ok(format!("(rt::pipe::same(|a, b| {d}({cx}, a, b), ({r}).as_ref(), ({x}).as_ref())? as u64)"))
+            }
+            "list.filter" | "list.any" | "list.all" => {
+                let l = last.as_ref().ok_or("a list function without its list")?;
+                let lt = atom_ty(self.f, l);
+                let et = g.rty(lt.elem().ok_or("a list function on no list")?)?;
+                let call = self.call_fn(&b.args[0], "x.clone()")?;
+                let c = format!("|x: &{et}| Ok({call}? != 0)");
+                Ok(match name {
+                    "list.filter" => format!("rt::list::filter({c}, {})?", self.read(g, l)?),
+                    "list.any" => format!("(rt::list::any({c}, {})? as u64)", self.refer(g, l)?),
+                    _ => format!("(rt::list::all({c}, {})? as u64)", self.refer(g, l)?),
+                })
+            }
+            "list.distinct" => {
+                let cx = self.cx();
+                let l = last.as_ref().ok_or("distinct without its list")?;
+                let lt = atom_ty(self.f, l);
+                let d = g.dict_fn(Method::Eq, lt.elem().ok_or("distinct of no list")?)?;
+                Ok(format!("rt::list::distinct(|a, b| {d}({cx}, a, b), {})?", self.read(g, l)?))
+            }
+            "list.map" | "list.flat_map" | "list.filter_map" => {
+                let l = last.as_ref().ok_or("a list function without its list")?;
+                let call = self.call_fn(&b.args[0], "x")?;
+                let f = name.trim_start_matches("list.");
+                Ok(format!("rt::list::{f}(|x| {call}, {})?", self.read(g, l)?))
+            }
+            _ => {
+                let mut extra = Vec::new();
+                if b.callee.host.as_ref().and_then(|h| h.sig.as_ref()).is_none() {
+                    return Err(format!("the built-in {name} without a typed host function"));
+                }
+                for a in b.args.iter() {
+                    extra.push(a.clone());
+                }
+                let l = match &last {
+                    Some(a) => Some(self.host_arg_last(g, b, a)?),
+                    None => None,
+                };
+                self.host_call(g, b, &extra, l)
+            }
+        }
+    }
+
+    fn host_arg_last(&mut self, g: &mut Gen, b: &BuiltinCall, a: &Atom) -> R<String> {
+        let sig = b.callee.host.as_ref().and_then(|h| h.sig.as_ref()).ok_or("no typed host function")?;
+        let p = sig.params.last().ok_or("a host function without parameters")?;
+        self.host_value(g, &p.shape, p.borrowed, a)
+    }
+
+    fn host_value(&mut self, g: &mut Gen, shape: &Shape, borrowed: bool, a: &Atom) -> R<String> {
+        Ok(match shape {
+            Shape::Word => format!("rt::Word::from_word({})", self.read(g, a)?),
+            Shape::Opt(_) if borrowed => format!("({}).as_ref()", self.refer(g, a)?),
+            _ if borrowed => self.refer(g, a)?,
+            _ => self.read(g, a)?,
+        })
+    }
+
+    /// A call of a typed host function: `args` its arguments before the last, `last` the Rust
+    /// expression of the last.
+    fn host_call(&mut self, g: &mut Gen, b: &BuiltinCall, args: &[Atom], last: Option<String>) -> R<String> {
+        let host = b.callee.host.as_ref().ok_or_else(|| format!("the built-in {} without a Rust function", b.callee.name))?;
+        let sig = host.sig.as_ref().ok_or_else(|| format!("the built-in {} without a typed host function", b.callee.name))?;
+        let mut given = Vec::new();
+        if sig.takes_cx {
+            given.push(self.cx().to_string());
+        }
+        let n_params = sig.params.len() - usize::from(last.is_some());
+        let mut tails: Vec<(usize, Atom)> = Vec::new();
+        let mut k = 0;
+        for p in sig.params.iter().take(n_params) {
+            let many = matches!(p.shape, Shape::Many(_));
+            let take = if many { args.len() - (n_params - 1) } else { 1 };
+            let mut parts = Vec::new();
+            for _ in 0..take {
+                let a = args.get(k).ok_or("fewer arguments than the host function's parameters")?;
+                parts.push(match &p.shape {
+                    Shape::Cond(_) => {
+                        let t = atom_ty(self.f, a);
+                        let (pa, _) = g.fn_parts(&t)?;
+                        self.closure_depth += 1;
+                        let call = self.call_fn(a, "x.clone()");
+                        self.closure_depth -= 1;
+                        format!("&rt::CondFn(|cx: &Cx, x: &{pa}| Ok({}? != 0))", call?)
+                    }
+                    Shape::Step(..) | Shape::Many(_) => {
+                        let t = atom_ty(self.f, a);
+                        let (pa, _) = g.fn_parts(&t)?;
+                        self.closure_depth += 1;
+                        let call = self.call_fn(a, "x");
+                        self.closure_depth -= 1;
+                        format!("&rt::StepFn(|cx: &Cx, x: {pa}| {})", call?)
+                    }
+                    Shape::TailParam(_) => {
+                        tails.push((k, a.clone()));
+                        format!("rt::tail_param({k})")
+                    }
+                    s => self.host_value(g, s, p.borrowed, a)?,
+                });
+                k += 1;
+            }
+            given.push(match many {
+                true => format!("&[{}]", parts.join(", ")),
+                false => parts.pop().unwrap_or_default(),
+            });
+        }
+        if let Some(l) = last {
+            given.push(l);
+        }
+        if !host.path.starts_with("tenon_lang::") {
+            return Err(format!("{HOST}{}", b.callee.name));
+        }
+        let path = &host.path;
+        let mut e = format!("{path}({})", given.join(", "));
+        if sig.fallible {
+            e += "?";
+        }
+        if let Shape::Tail(_) = sig.result {
+            let mut arms = String::new();
+            for (k, a) in tails {
+                let body = match a {
+                    Atom::Local(l) if self.inline_tail.contains_key(&l) => {
+                        let c = self.inline_tail[&l];
+                        self.inline_body(g, c, "x")?
+                    }
+                    a => self.call_fn(&a, "x")?,
+                };
+                writeln!(arms, "{k} => {body},").unwrap();
+            }
+            return Ok(format!("{{ let (k, x) = rt::tail_parts({e}); match k {{\n{arms}_ => unreachable!(\"a @tail parameter\"),\n}} }}"));
+        }
+        Ok(match sig.result {
+            Shape::Word => format!("rt::Word::word({e})"),
+            _ => e,
+        })
+    }
+
+    /// The body of the closure `c` in place, its parameter the value of the Rust expression `x`.
+    fn inline_body(&mut self, g: &mut Gen, c: &'f Closure, x: &str) -> R<String> {
+        self.declared.push(HashSet::new());
+        let mut pre = String::new();
+        if let [p] = c.params[..] {
+            self.bind(g, p, x, &mut pre)?;
+        }
+        let r = self.block_parts(g, &c.body);
+        self.declared.pop();
+        let (stmts, ret) = r?;
+        if c.out.is_some() {
+            return Err("a @tail argument with a conversion".into());
+        }
+        Ok(format!("{{\n{pre}{stmts}{ret}\n}}"))
+    }
+
+    // Methods, case.
+
+    fn method(&mut self, g: &mut Gen, m: &MethodCall) -> R<String> {
+        let given: Vec<&Atom> = m.args.iter().chain(&m.last).collect();
+        let t = atom_ty(self.f, given[0]);
+        let cx = self.cx();
+        Ok(match m.method.as_str() {
+            "==" => {
+                let d = g.dict_fn(Method::Eq, &t)?;
+                format!("({d}({cx}, {}, {})? as u64)", self.refer(g, given[0])?, self.refer(g, given[1])?)
+            }
+            "<" => {
+                let d = g.dict_fn(Method::Lt, &t)?;
+                format!("({d}({cx}, {}, {})? as u64)", self.refer(g, given[0])?, self.refer(g, given[1])?)
+            }
+            "show" => {
+                let d = g.dict_fn(Method::Show, &t)?;
+                format!("Arc::<str>::from({d}({cx}, {})?)", self.refer(g, given[0])?)
+            }
+            o @ ("+" | "-" | "*" | "/") if t.is_num() => {
+                let f = match o {
+                    "+" => "add",
+                    "-" => "sub",
+                    "*" => "mul",
+                    _ => "div",
+                };
+                format!("rt::num::{f}({}, {})", self.read(g, given[0])?, self.read(g, given[1])?)
+            }
+            o => return Err(format!("the method {} {o} of {}", m.tr, ty_text(&t))),
+        })
+    }
+
+    fn case(&mut self, g: &mut Gen, c: &'f Case) -> R<String> {
+        let t = atom_ty(self.f, &c.on);
+        let moved = matches!(&c.on, Atom::Local(l) if self.moves.contains(l) && self.repr[*l as usize] == Repr::Plain);
+        let on = match moved {
+            true => self.read(g, &c.on)?,
+            false => self.refer(g, &c.on)?,
+        };
+        let opt = t.opt_of().is_some();
+        let s = sum_of(&t).ok_or("case on no sum")?.clone();
+        let name = if opt { String::new() } else { g.rty(&t)? };
+        let mut arms = String::new();
+        for a in &c.arms {
+            let k = match &a.tag {
+                Some((n, _)) => Some(s.tags.iter().position(|(m, _)| **m == **n).ok_or("a tag the sum lacks")?),
+                None => None,
+            };
+            let carries = k.is_some_and(|k| s.tags[k].1.is_some());
+            let pat = |inner: &str| -> String {
+                match (k, opt) {
+                    (None, _) => "_".into(),
+                    (Some(_), true) if carries => format!("Some({inner})"),
+                    (Some(_), true) => "None".into(),
+                    (Some(k), false) if carries => format!("{name}::V{k}({inner})"),
+                    (Some(k), false) => format!("{name}::V{k}"),
+                }
+            };
+            self.declared.push(HashSet::new());
+            let mut pre = String::new();
+            let pattern = match (a.form, a.bind) {
+                (Form::Carried, Some(l)) => {
+                    let v = match (moved, opt) {
+                        (true, true) => "p".to_string(),
+                        (true, false) => "Rc::unwrap_or_clone(p)".to_string(),
+                        (false, true) => "p.clone()".to_string(),
+                        (false, false) => "(**p).clone()".to_string(),
+                    };
+                    self.bind(g, l, &v, &mut pre)?;
+                    pat("p")
+                }
+                (Form::Whole, Some(l)) => {
+                    let v = if moved { "w" } else { "w.clone()" };
+                    self.bind(g, l, v, &mut pre)?;
+                    format!("w @ {}", pat("_"))
+                }
+                _ => pat("_"),
+            };
+            let r = self.block_parts(g, &a.body);
+            self.declared.pop();
+            let (stmts, ret) = r?;
+            writeln!(arms, "{pattern} => {{\n{pre}{stmts}{ret}\n}}").unwrap();
+        }
+        Ok(format!("match {on} {{\n{arms}#[allow(unreachable_patterns)]\n_ => unreachable!(\"a case without the branch\"),\n}}"))
+    }
+
+    // Closures and applications.
+
+    /// A closure of a function argument: a Rust closure borrowing the locals of this run, with
+    /// the maker of its function value where it is `Frozen`.
+    fn by_ref(&mut self, g: &mut Gen, l: LocalId, c: &'f Closure) -> R<String> {
+        let ty = self.f.local(l).ty.clone();
+        let (pa, pr) = g.fn_parts(&ty)?;
+        let params = self.closure_params(c);
+        let body = self.closure_body(g, c, &ty)?;
+        let call = format!("|cx: &Cx, {params}: {pa}| -> Result<{pr}, Error> {body}");
+        if self.repr[l as usize] != Repr::Frozen {
+            return Ok(call);
+        }
+        let free = free_locals(&c.body, &c.params);
+        let saved = self.repr.clone();
+        let mut pre = String::new();
+        for x in &free {
+            let n = self.name(*x);
+            let lt = self.f.local(*x).ty.clone();
+            match (&lt, self.repr[*x as usize]) {
+                (Ty::Fn(..), Repr::FnVal) => writeln!(pre, "let {n} = {n}.clone();").unwrap(),
+                (Ty::Fn(..), Repr::FnRef | Repr::Frozen) => writeln!(pre, "let {n} = {n}.freeze();").unwrap(),
+                (Ty::Fn(..), r) => return Err(format!("a function value of {n} held as {r:?}")),
+                (_, Repr::Cell) => writeln!(pre, "let {n} = Cell::new({n}.get());").unwrap(),
+                (_, Repr::RefCell) => writeln!(pre, "let {n} = RefCell::new({n}.borrow().clone());").unwrap(),
+                _ => writeln!(pre, "let {n} = {n}.clone();").unwrap(),
+            }
+            self.repr[*x as usize] = match (&lt, self.repr[*x as usize]) {
+                (Ty::Fn(..), _) => Repr::FnVal,
+                (_, r @ (Repr::Cell | Repr::RefCell)) => r,
+                _ => Repr::Plain,
+            };
+        }
+        let fbody = self.closure_body(g, c, &ty);
+        self.repr = saved;
+        let fbody = fbody?;
+        Ok(format!("rt::Frozen({:?}, {call}, || {{\n{pre}rt::FnVal::new({:?}, move |cx: &Cx, {params}: {pa}| -> Result<{pr}, Error> {fbody})\n}})", c.name, c.name))
+    }
+
+    fn closure_params(&self, c: &Closure) -> String {
+        match c.params.len() {
+            1 => self.name(c.params[0]),
+            _ => format!("({})", c.params.iter().map(|p| format!("mut {}", self.name(*p))).collect::<Vec<_>>().join(", ")),
+        }
+    }
+
+    /// The body of a closure as a Rust block giving `Result`, its result taking its conversion.
+    fn closure_body(&mut self, g: &mut Gen, c: &'f Closure, out: &Ty) -> R<String> {
+        self.closure_depth += 1;
+        self.declared.push(c.params.iter().copied().chain(c.handed).chain(c.captures.iter().map(|(_, i)| *i)).collect());
+        let guards = std::mem::take(&mut self.guards);
+        let r = self.block_parts(g, &c.body);
+        let conv = match (&c.out, &r) {
+            (Some(conv), Ok((_, ret))) => Some(self.conv_expr(g, conv, &format!("{{ {ret} }}"), params_of(out).1)),
+            _ => None,
+        };
+        self.guards = guards;
+        self.declared.pop();
+        self.closure_depth -= 1;
+        let (stmts, ret) = r?;
+        let handed = match (c.handed.filter(|h| free_locals(&c.body, &[]).contains(h)), c.params.last()) {
+            (Some(h), Some(p)) => format!("let {} = {}.clone();\n", self.name(h), self.name(*p)),
+            _ => String::new(),
+        };
+        let ret = match conv {
+            Some(e) => e?,
+            None => ret,
+        };
+        Ok(format!("{{\n{handed}{stmts}Ok({ret})\n}}"))
+    }
+
+    /// A function value: a closure over copies of what it reads.
+    fn copy_closure(&mut self, g: &mut Gen, c: &'f Closure, ty: &Ty) -> R<String> {
+        let (pa, pr) = g.fn_parts(ty)?;
+        let mut pre = String::new();
+        for (o, i) in &c.captures {
+            let src = self.copy_of(*o)?;
+            writeln!(pre, "let {} = {src};", self.name(*i)).unwrap();
+            self.repr[*i as usize] = match self.f.local(*i).ty {
+                Ty::Fn(..) => Repr::FnVal,
+                _ => Repr::Plain,
+            };
+        }
+        for p in c.params.iter().chain(&c.handed) {
+            if !matches!(self.f.local(*p).ty, Ty::Fn(..)) {
+                self.repr[*p as usize] = Repr::Plain;
+            }
+        }
+        let params = self.closure_params(c);
+        let body = self.closure_body(g, c, ty)?;
+        Ok(format!("{{\n{pre}rt::FnVal::new({:?}, move |cx: &Cx, {params}: {pa}| -> Result<{pr}, Error> {body})\n}}", c.name))
+    }
+
+    fn apply(&mut self, g: &mut Gen, a: &Apply, ty: &Ty) -> R<String> {
+        let fl = local(&a.f)?;
+        let ft = self.f.local(fl).ty.clone();
+        let (ps, _) = params_of(&ft);
+        let n = ps.len();
+        let given = a.args.len() + usize::from(a.last.is_some());
+        if let (Some(h), Some(l)) = (&a.handed, &a.last)
+            && h != l
+            && self.reads_handed(fl)
+        {
+            return Err("an application handing its function another value than its last argument".into());
+        }
+        let inner = self.application(g, a, fl, &ft, n, given, ty)?;
+        Ok(match &a.written {
+            Some(w) => {
+                let cx = self.cx();
+                format!("rt::deeper({cx}, {w:?}, || {inner})?")
+            }
+            None => format!("{inner}?"),
+        })
+    }
+
+    /// The application `a` of the function `fl` of type `ft`, of `n` parameters and `given`
+    /// arguments, as a Rust expression giving a `Result`: one call deeper where all are given.
+    #[allow(clippy::too_many_arguments)]
+    fn application(&mut self, g: &mut Gen, a: &Apply, fl: LocalId, ft: &Ty, n: usize, given: usize, ty: &Ty) -> R<String> {
+        if let Some(c) = self.inline_apply.get(&fl).copied() {
+            return self.applied(g, a, c, ft);
+        }
+        if given >= n {
+            let mut xs = Vec::new();
+            for x in a.args.iter().chain(&a.last) {
+                xs.push(self.read(g, x)?);
+            }
+            let arg = match xs.len() {
+                1 => xs.pop().unwrap(),
+                _ => format!("({},)", xs.join(", ")),
+            };
+            let call = self.call_fn(&a.f, &arg)?;
+            let cx = self.cx();
+            let name = match self.repr[fl as usize] {
+                Repr::ByRef => format!("{:?}", self.closure_name(fl)),
+                _ => format!("{}.name()", self.name(fl)),
+            };
+            return Ok(format!("rt::deeper({cx}, {name}, || {call})"));
+        }
+        let f = match self.repr[fl as usize] {
+            Repr::FnVal => format!("{}.clone()", self.name(fl)),
+            Repr::FnRef | Repr::Frozen => format!("{}.freeze()", self.name(fl)),
+            r => return Err(format!("a partial application of a function held as {r:?}")),
+        };
+        let mut pre = format!("let f = {f};\n");
+        let mut slots: Vec<Option<String>> = vec![None; n];
+        for (k, x) in a.args.iter().enumerate() {
+            let v = self.read(g, x)?;
+            writeln!(pre, "let a{k} = {v};").unwrap();
+            slots[k] = Some(format!("a{k}.clone()"));
+        }
+        if let Some(x) = &a.last {
+            let v = self.read(g, x)?;
+            writeln!(pre, "let z = {v};").unwrap();
+            slots[n - 1] = Some("z.clone()".into());
+        }
+        let left: Vec<usize> = (0..n).filter(|k| slots[*k].is_none()).collect();
+        let (pa, pr) = g.fn_parts(ty)?;
+        let pat = match left.len() {
+            1 => format!("r{}", left[0]),
+            _ => format!("({})", left.iter().map(|k| format!("r{k}")).collect::<Vec<_>>().join(", ")),
+        };
+        let all: Vec<String> = (0..n).map(|k| slots[k].clone().unwrap_or_else(|| format!("r{k}"))).collect();
+        let arg = format!("({},)", all.join(", "));
+        Ok(format!("Ok({{\n{pre}rt::FnVal::new(f.name(), move |cx: &Cx, {pat}: {pa}| -> Result<{pr}, Error> {{ f.call(cx, {arg}) }})\n}})"))
+    }
+
+    /// Whether the function value of `l` may read the value an application hands it: it is not
+    /// a closure of this function whose body leaves that value unread.
+    fn reads_handed(&self, l: LocalId) -> bool {
+        let mut lets = Vec::new();
+        walk_closures(&self.f.body, &mut lets);
+        match lets.iter().find(|(x, _)| *x == l) {
+            Some((_, c)) => c.handed.is_some_and(|h| free_locals(&c.body, &[]).contains(&h)),
+            None => true,
+        }
+    }
+
+    /// The function value `c` applied by `a` where it is made: its body in place, one call deeper.
+    fn applied(&mut self, g: &mut Gen, a: &Apply, c: &'f Closure, ft: &Ty) -> R<String> {
+        let mut pre = String::new();
+        let given: Vec<&Atom> = a.args.iter().chain(&a.last).collect();
+        let mut vals = Vec::new();
+        for x in &given {
+            vals.push(self.read(g, x)?);
+        }
+        let handed = match (c.handed, &a.handed) {
+            (Some(_), Some(h)) => Some(self.read(g, h)?),
+            _ => None,
+        };
+        for (o, i) in &c.captures {
+            let src = self.copy_of(*o)?;
+            writeln!(pre, "let {} = {src};", self.name(*i)).unwrap();
+            self.repr[*i as usize] = match self.f.local(*i).ty {
+                Ty::Fn(..) => Repr::FnVal,
+                _ => Repr::Plain,
+            };
+        }
+        for (p, v) in c.params.iter().zip(&vals) {
+            writeln!(pre, "let mut {} = {v};", self.name(*p)).unwrap();
+            if !matches!(self.f.local(*p).ty, Ty::Fn(..)) {
+                self.repr[*p as usize] = Repr::Plain;
+            }
+        }
+        if let Some(h) = c.handed.filter(|h| free_locals(&c.body, &[]).contains(h)) {
+            let v = match handed {
+                Some(v) => v,
+                None => format!("{}.clone()", self.name(*c.params.last().ok_or("a function value without parameters")?)),
+            };
+            writeln!(pre, "let {} = {v};", self.name(h)).unwrap();
+        }
+        self.declared.push(c.params.iter().copied().chain(c.handed).chain(c.captures.iter().map(|(_, i)| *i)).collect());
+        let guards = std::mem::take(&mut self.guards);
+        let r = self.block_parts(g, &c.body);
+        let conv = match (&c.out, &r) {
+            (Some(conv), Ok((_, ret))) => Some(self.conv_expr(g, conv, &format!("{{ {ret} }}"), params_of(ft).1)),
+            _ => None,
+        };
+        self.guards = guards;
+        self.declared.pop();
+        let (stmts, ret) = r?;
+        let ret = match conv {
+            Some(e) => e?,
+            None => ret,
+        };
+        let cx = self.cx();
+        Ok(format!("rt::deeper({cx}, {:?}, || {{\n{pre}{stmts}Ok({ret})\n}})", c.name))
+    }
+
+    /// A copy of the local `o` for a function value.
+    fn copy_of(&self, o: LocalId) -> R<String> {
+        let n = self.name(o);
+        Ok(match self.repr[o as usize] {
+            Repr::FnVal | Repr::Plain | Repr::Borrowed => format!("{n}.clone()"),
+            Repr::FnRef | Repr::Frozen => format!("{n}.freeze()"),
+            Repr::Cell => format!("{n}.get()"),
+            Repr::RefCell => format!("{n}.borrow().clone()"),
+            Repr::ByRef => return Err("a function value copying a closure".into()),
+        })
+    }
+
+    fn closure_name(&self, l: LocalId) -> String {
+        let mut lets = Vec::new();
+        walk_closures(&self.f.body, &mut lets);
+        match lets.iter().find(|(x, _)| *x == l) {
+            Some((_, c)) => c.name.clone(),
+            None => "function value".into(),
+        }
+    }
+}
+
+// The structure of the IR.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Use {
+    /// A function argument of a built-in, which calls it.
+    Builtin,
+    /// The function of an application.
+    Apply,
+    /// A `@tail` argument of a built-in.
+    Tail,
+    Other,
+}
+
+fn collect_uses(b: &Block, out: &mut HashMap<LocalId, Vec<Use>>, inner: bool) {
+    let add = |a: &Atom, u: Use, out: &mut HashMap<LocalId, Vec<Use>>| {
+        if let Atom::Local(l) = a {
+            out.entry(*l).or_default().push(if inner { Use::Other } else { u });
+        }
+    };
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let(_, r) | StmtKind::Do(r) => match r {
+                Rhs::Builtin(c) => {
+                    let sig = c.callee.host.as_ref().and_then(|h| h.sig.as_ref());
+                    for (k, a) in c.args.iter().enumerate() {
+                        let u = match sig.and_then(|s| s.params.get(k)).map(|p| &p.shape) {
+                            Some(Shape::TailParam(_)) => Use::Tail,
+                            _ => Use::Builtin,
+                        };
+                        add(a, u, out);
+                    }
+                    if let Some(a) = &c.last {
+                        add(a, Use::Other, out);
+                    }
+                }
+                Rhs::Apply(a) => {
+                    add(&a.f, Use::Apply, out);
+                    for x in a.args.iter().chain(&a.last).chain(&a.handed) {
+                        add(x, Use::Other, out);
+                    }
+                }
+                Rhs::Closure(c) => {
+                    for (o, _) in &c.captures {
+                        add(&Atom::Local(*o), Use::Other, out);
+                    }
+                    let mut more = HashMap::new();
+                    collect_uses(&c.body, &mut more, true);
+                    for (l, us) in more {
+                        out.entry(l).or_default().extend(us.into_iter().map(|_| Use::Other));
+                    }
+                }
+                r => {
+                    rhs_atoms(r, &mut |a| add(a, Use::Other, out));
+                    for blk in rhs_blocks(r) {
+                        collect_uses(blk, out, inner);
+                    }
+                }
+            },
+            StmtKind::SetGlobal(_, a) | StmtKind::Unpack(_, a) => add(a, Use::Other, out),
+        }
+    }
+    add(&b.ret, Use::Other, out);
+}
+
+/// `b` and the blocks inside it.
+fn all_blocks<'f>(b: &'f Block, out: &mut Vec<&'f Block>) {
+    out.push(b);
+    for s in &b.stmts {
+        if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
+            for blk in rhs_blocks(r) {
+                all_blocks(blk, out);
+            }
+        }
+    }
+}
+
+/// The closures `b` binds, inside its blocks too.
+fn walk_closures<'f>(b: &'f Block, out: &mut Vec<(LocalId, &'f Closure)>) {
+    for s in &b.stmts {
+        if let StmtKind::Let(l, Rhs::Closure(c)) = &s.kind {
+            out.push((*l, c));
+        }
+        if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
+            for blk in rhs_blocks(r) {
+                walk_closures(blk, out);
+            }
+        }
+    }
+}
+
+/// The atoms `r` reads itself, not those of its blocks.
+fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
+    match r {
+        Rhs::Atom(a) | Rhs::Freeze(a) | Rhs::Then(a, _) | Rhs::Convert(_, a) => f(a),
+        Rhs::Global(_) | Rhs::Logic(..) | Rhs::Scope(_) => {}
+        Rhs::Call(c) => {
+            c.args.iter().for_each(&mut *f);
+            f(&c.input);
+        }
+        Rhs::Builtin(c) => c.args.iter().chain(&c.last).for_each(f),
+        Rhs::Op(_, xs) | Rhs::Tuple(xs) => xs.iter().for_each(f),
+        Rhs::Same(a, b) => {
+            f(a);
+            f(b);
+        }
+        Rhs::Method(m) => m.args.iter().chain(&m.last).for_each(f),
+        Rhs::Case(c) => f(&c.on),
+        Rhs::Tag(t) => t.value.iter().for_each(f),
+        Rhs::Closure(c) => c.captures.iter().for_each(|(o, _)| f(&Atom::Local(*o))),
+        Rhs::Apply(a) => {
+            f(&a.f);
+            a.args.iter().chain(&a.last).chain(&a.handed).for_each(f);
+        }
+    }
+}
+
+fn rhs_blocks(r: &Rhs) -> Vec<&Block> {
+    match r {
+        Rhs::Logic(_, bs) => bs.iter().collect(),
+        Rhs::Case(c) => c.arms.iter().map(|a| &a.body).collect(),
+        Rhs::Closure(c) => vec![&c.body],
+        Rhs::Scope(b) => vec![b],
+        _ => Vec::new(),
+    }
+}
+
+/// How many times statement `s` reads each local itself.
+fn count_atoms(s: &Stmt, out: &mut HashMap<LocalId, u32>) {
+    let mut add = |a: &Atom| {
+        if let Atom::Local(l) = a {
+            *out.entry(*l).or_default() += 1;
+        }
+    };
+    match &s.kind {
+        StmtKind::Let(_, r) | StmtKind::Do(r) => rhs_atoms(r, &mut add),
+        StmtKind::SetGlobal(_, a) | StmtKind::Unpack(_, a) => add(a),
+    }
+}
+
+/// The locals `b` reads that it does not bind, `params` bound.
+fn free_locals(b: &Block, params: &[LocalId]) -> Vec<LocalId> {
+    let mut bound: HashSet<LocalId> = params.iter().copied().collect();
+    let mut used = Vec::new();
+    free_in(b, &mut bound, &mut used);
+    let mut seen = HashSet::new();
+    used.retain(|l| seen.insert(*l));
+    used
+}
+
+fn free_in(b: &Block, bound: &mut HashSet<LocalId>, used: &mut Vec<LocalId>) {
+    let read = |a: &Atom, bound: &HashSet<LocalId>, used: &mut Vec<LocalId>| {
+        if let Atom::Local(l) = a
+            && !bound.contains(l)
+        {
+            used.push(*l);
+        }
+    };
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let(_, r) | StmtKind::Do(r) => {
+                rhs_atoms(r, &mut |a| read(a, bound, used));
+                match r {
+                    Rhs::Closure(c) => {
+                        let mut inner = bound.clone();
+                        inner.extend(c.params.iter().copied().chain(c.handed).chain(c.captures.iter().map(|(_, i)| *i)));
+                        free_in(&c.body, &mut inner, used);
+                    }
+                    Rhs::Case(c) => {
+                        for a in &c.arms {
+                            let mut inner = bound.clone();
+                            inner.extend(a.bind);
+                            free_in(&a.body, &mut inner, used);
+                        }
+                    }
+                    Rhs::Logic(_, bs) => {
+                        for blk in bs {
+                            free_in(blk, &mut bound.clone(), used);
+                        }
+                    }
+                    Rhs::Scope(blk) => free_in(blk, bound, used),
+                    _ => {}
+                }
+                if let StmtKind::Let(l, _) = &s.kind {
+                    bound.insert(*l);
+                }
+            }
+            StmtKind::SetGlobal(_, a) => read(a, bound, used),
+            StmtKind::Unpack(ls, a) => {
+                read(a, bound, used);
+                bound.extend(ls.iter().flatten().copied());
+            }
+        }
+    }
+    read(&b.ret, bound, used);
+}
+
+fn local(a: &Atom) -> R<LocalId> {
+    match a {
+        Atom::Local(l) => Ok(*l),
+        _ => Err("an atom that is no local".into()),
+    }
+}
+
+fn atom_ty(f: &FnDef, a: &Atom) -> Ty {
+    match a {
+        Atom::Local(l) => f.local(*l).ty.clone(),
+        Atom::Num(_) => num_ty(),
+        Atom::Text(_) => text_ty(),
+        Atom::Nothing => Ty::Nothing,
+    }
+}
+
+fn num_ty() -> Ty {
+    tenon_lang::ir::num()
+}
+
+fn text_ty() -> Ty {
+    tenon_lang::ir::text()
+}
+
+/// The parameters of a function type and its result.
+fn params_of(t: &Ty) -> (Vec<&Ty>, &Ty) {
+    let (mut ps, mut t) = (Vec::new(), t);
+    while let Ty::Fn(a, b) = t {
+        ps.push(&**a);
+        t = b;
+    }
+    match t {
+        Ty::Returned(f) => (ps, f),
+        t => (ps, t),
+    }
+}
+
+fn sum_of(t: &Ty) -> Option<&Sum> {
+    match t {
+        Ty::Sum(s) | Ty::Rec(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// The type a tag of `whole` carries, `whole` put for its references to itself.
+fn unfold(c: &Ty, whole: &Ty) -> Ty {
+    match whole {
+        Ty::Rec(_) => put_rec(c, 0, whole),
+        _ => c.clone(),
+    }
+}
+
+fn put_rec(t: &Ty, depth: u32, whole: &Ty) -> Ty {
+    match t {
+        Ty::RecVar(k) if *k == depth => whole.clone(),
+        Ty::Rec(s) => Ty::Rec(std::sync::Arc::new(Sum { tags: s.tags.iter().map(|(n, c)| (n.clone(), c.as_ref().map(|c| put_rec(c, depth + 1, whole)))).collect(), hint: s.hint.clone() })),
+        Ty::Sum(s) => Ty::Sum(std::sync::Arc::new(Sum { tags: s.tags.iter().map(|(n, c)| (n.clone(), c.as_ref().map(|c| put_rec(c, depth, whole)))).collect(), hint: s.hint.clone() })),
+        Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| put_rec(x, depth, whole)).collect()),
+        Ty::Foreign(e, ts) => Ty::Foreign(*e, ts.iter().map(|x| put_rec(x, depth, whole)).collect()),
+        Ty::Fn(a, b) => Ty::Fn(std::sync::Arc::new(put_rec(a, depth, whole)), std::sync::Arc::new(put_rec(b, depth, whole))),
+        Ty::Returned(x) => Ty::Returned(std::sync::Arc::new(put_rec(x, depth, whole))),
+        t => t.clone(),
+    }
+}
+
+/// The shapes of types as a graph, a recursive sum a cycle: each type, however written, is
+/// one node once `minimize` has merged the nodes no unfolding tells apart.
+#[derive(Default)]
+struct Shapes {
+    nodes: Vec<Node>,
+    class: Vec<usize>,
+}
+
+#[derive(Clone, PartialEq)]
+enum Node {
+    Leaf(Leaf),
+    List(usize),
+    Tuple(Vec<usize>),
+    Fn(Vec<usize>, usize),
+    Sum(Vec<(std::sync::Arc<str>, Option<usize>)>),
+    Pending,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Leaf {
+    Num,
+    Text,
+    Nothing,
+}
+
+impl Shapes {
+    fn add(&mut self, n: Node) -> usize {
+        self.nodes.push(n);
+        self.nodes.len() - 1
+    }
+
+    fn build(&mut self, t: &Ty, recs: &mut Vec<usize>) -> R<usize> {
+        Ok(match t {
+            Ty::Returned(x) => self.build(x, recs)?,
+            Ty::Nothing => self.add(Node::Leaf(Leaf::Nothing)),
+            Ty::Foreign(..) if t.is_num() => self.add(Node::Leaf(Leaf::Num)),
+            Ty::Foreign(..) if t.is_text() => self.add(Node::Leaf(Leaf::Text)),
+            Ty::Foreign(_, args) if t.is_list() => {
+                let e = self.build(&args[0], recs)?;
+                self.add(Node::List(e))
+            }
+            Ty::Foreign(..) => return Err(format!("{HOST}the foreign type {}", ty_text(t))),
+            Ty::Tuple(ts) => {
+                let mut ks = Vec::new();
+                for x in ts.iter() {
+                    ks.push(self.build(x, recs)?);
+                }
+                self.add(Node::Tuple(ks))
+            }
+            Ty::Fn(..) => {
+                let (ps, r) = params_of(t);
+                let mut ks = Vec::new();
+                for x in ps {
+                    ks.push(self.build(x, recs)?);
+                }
+                let r = self.build(r, recs)?;
+                self.add(Node::Fn(ks, r))
+            }
+            Ty::Sum(s) => {
+                let mut tags = Vec::new();
+                for (n, c) in s.tags.iter() {
+                    tags.push((n.clone(), match c {
+                        Some(c) => Some(self.build(c, recs)?),
+                        None => None,
+                    }));
+                }
+                self.add(Node::Sum(tags))
+            }
+            Ty::Rec(s) => {
+                let me = self.add(Node::Pending);
+                recs.push(me);
+                let mut tags = Vec::new();
+                for (n, c) in s.tags.iter() {
+                    let c = match c {
+                        Some(c) => Some(self.build(c, recs)),
+                        None => None,
+                    };
+                    tags.push((n.clone(), c.transpose().map_err(|e| {
+                        e
+                    })?));
+                }
+                recs.pop();
+                self.nodes[me] = Node::Sum(tags);
+                me
+            }
+            Ty::RecVar(k) => *recs.iter().rev().nth(*k as usize).ok_or("a recursive reference outside its sum")?,
+            Ty::Var(_) => return Err("a type variable after mono".into()),
+        })
+    }
+
+    fn label(&self, n: usize) -> String {
+        match &self.nodes[n] {
+            Node::Leaf(Leaf::Num) => "num".into(),
+            Node::Leaf(Leaf::Text) => "text".into(),
+            Node::Leaf(Leaf::Nothing) => "nothing".into(),
+            Node::List(_) => "list".into(),
+            Node::Tuple(ts) => format!("tuple{}", ts.len()),
+            Node::Fn(ps, _) => format!("fn{}", ps.len()),
+            Node::Sum(tags) => format!("sum<{}>", tags.iter().map(|(n, c)| format!("{n}{}", if c.is_some() { ":" } else { "" })).collect::<Vec<_>>().join("|")),
+            Node::Pending => "pending".into(),
+        }
+    }
+
+    fn kids(&self, n: usize) -> Vec<usize> {
+        match &self.nodes[n] {
+            Node::List(e) => vec![*e],
+            Node::Tuple(ts) => ts.clone(),
+            Node::Fn(ps, r) => ps.iter().copied().chain([*r]).collect(),
+            Node::Sum(tags) => tags.iter().filter_map(|(_, c)| *c).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Merges the nodes that no unfolding tells apart.
+    fn minimize(&mut self) {
+        let mut ids: HashMap<String, usize> = HashMap::new();
+        self.class = (0..self.nodes.len()).map(|n| {
+            let l = self.label(n);
+            let k = ids.len();
+            *ids.entry(l).or_insert(k)
+        }).collect();
+        loop {
+            let mut ids: HashMap<(usize, Vec<usize>), usize> = HashMap::new();
+            let next: Vec<usize> = (0..self.nodes.len()).map(|n| {
+                let sig = (self.class[n], self.kids(n).iter().map(|k| self.class[*k]).collect());
+                let k = ids.len();
+                *ids.entry(sig).or_insert(k)
+            }).collect();
+            let done = ids.len() == self.class.iter().collect::<HashSet<_>>().len();
+            self.class = next;
+            if done {
+                return;
+            }
+        }
+    }
+
+    /// A text that names the type of node `n`: the same for nodes of the same type.
+    fn key(&self, n: usize) -> String {
+        let mut seen: HashMap<usize, usize> = HashMap::new();
+        let mut out = String::new();
+        self.key_into(n, &mut seen, &mut out);
+        out
+    }
+
+    fn key_into(&self, n: usize, seen: &mut HashMap<usize, usize>, out: &mut String) {
+        let c = self.class[n];
+        if let Some(k) = seen.get(&c) {
+            write!(out, "@{k}").unwrap();
+            return;
+        }
+        let k = seen.len();
+        seen.insert(c, k);
+        write!(out, "#{k}{}(", self.label(n)).unwrap();
+        for x in self.kids(n) {
+            self.key_into(x, seen, out);
+            out.push(',');
+        }
+        out.push(')');
+    }
+}
+
+/// Whether a sum is `X?`.
+fn is_opt(tags: &[(std::sync::Arc<str>, Option<usize>)]) -> bool {
+    matches!(tags, [(a, None), (b, Some(_))] if &**a == "none" && &**b == "some")
+}
+
+/// Whether the head of an implementation, in its letters, matches `t`.
+fn head_matches(head: &Ty, t: &Ty) -> bool {
+    let mut vars: HashMap<u32, Ty> = HashMap::new();
+    matches_ty(head, t, &mut vars)
+}
+
+fn matches_ty(p: &Ty, t: &Ty, vars: &mut HashMap<u32, Ty>) -> bool {
+    match (p, t) {
+        (Ty::Var(k), _) => match vars.get(k) {
+            Some(x) => x == t,
+            None => {
+                vars.insert(*k, t.clone());
+                true
+            }
+        },
+        (Ty::Returned(x), y) | (y, Ty::Returned(x)) => matches_ty(y, x, vars),
+        (Ty::Foreign(e, ps), Ty::Foreign(f, ts)) => e == f && ps.len() == ts.len() && ps.iter().zip(ts.iter()).all(|(p, t)| matches_ty(p, t, vars)),
+        (Ty::Tuple(ps), Ty::Tuple(ts)) => ps.len() == ts.len() && ps.iter().zip(ts.iter()).all(|(p, t)| matches_ty(p, t, vars)),
+        (Ty::Sum(a) | Ty::Rec(a), Ty::Sum(b) | Ty::Rec(b)) => {
+            a.tags.len() == b.tags.len()
+                && a.tags.iter().zip(b.tags.iter()).all(|((n, x), (m, y))| {
+                    n == m
+                        && match (x, y) {
+                            (Some(x), Some(y)) => matches!(x, Ty::RecVar(_)) || matches!(y, Ty::RecVar(_)) || matches_ty(x, y, vars),
+                            (None, None) => true,
+                            _ => false,
+                        }
+                })
+        }
+        (Ty::Fn(a1, b1), Ty::Fn(a2, b2)) => matches_ty(a1, a2, vars) && matches_ty(b1, b2, vars),
+        (a, b) => a == b,
+    }
+}
+
+fn method_name(m: Method) -> &'static str {
+    match m {
+        Method::Eq => "eq",
+        Method::Lt => "ord",
+        Method::Show => "show",
+    }
+}
+
+/// The name of a function as the depth error writes it: its definition's own name.
+fn short_name(full: &str) -> String {
+    let full = full.trim_end_matches(" (role)");
+    full.rsplit('.').next().unwrap_or(full).to_string()
+}
+
+/// The structural text of the value `r` (a reference) of type `t`, as `assert` writes a value
+/// without a message.
+fn shown_expr(g: &mut Gen, t: &Ty, r: &str) -> R<String> {
+    let f = shown_fn(g, t)?;
+    Ok(format!("{f}({r})"))
+}
+
+fn shown_fn(g: &mut Gen, t: &Ty) -> R<String> {
+    let t = t.clone();
+    let rt = g.rty(&t)?;
+    let key = (Method::Show, format!("shown {rt}"));
+    if let Some(n) = g.dicts.get(&key) {
+        return Ok(n.clone());
+    }
+    let n = format!("shown_{}", g.dicts.len());
+    g.dicts.insert(key, n.clone());
+    let body = if t.is_num() {
+        "x.to_string()".to_string()
+    } else if t.is_text() {
+        "x.to_string()".to_string()
+    } else if let Some(e) = t.elem().filter(|_| t.is_list()) {
+        let d = shown_fn(g, e)?;
+        format!("format!(\"[{{}}]\", x.iter().map(|v| {d}(v)).collect::<Vec<_>>().join(\", \"))")
+    } else if let Ty::Tuple(ts) = &t {
+        let mut parts = Vec::new();
+        for (k, x) in ts.iter().enumerate() {
+            parts.push(format!("{}(&x.{k})", shown_fn(g, x)?));
+        }
+        format!("format!(\"({})\", {})", vec!["{}"; parts.len()].join(", "), parts.join(", "))
+    } else if let Some(s) = sum_of(&t) {
+        let s = s.clone();
+        let opt = t.opt_of().is_some();
+        let mut arms = String::new();
+        for (k, (tag, c)) in s.tags.iter().enumerate() {
+            let pat_some = |inner: &str| if opt { format!("Some({inner})") } else { format!("{rt}::V{k}({inner})") };
+            match c {
+                Some(c) => {
+                    let d = shown_fn(g, &unfold(c, &t))?;
+                    writeln!(arms, "{} => format!(\"({} {{}})\", {d}(v)),", pat_some("v"), tag).unwrap();
+                }
+                None if opt => writeln!(arms, "None => {:?}.to_string(),", tag.to_string()).unwrap(),
+                None => writeln!(arms, "{rt}::V{k} => {:?}.to_string(),", tag.to_string()).unwrap(),
+            }
+        }
+        format!("match x {{\n{arms}}}")
+    } else {
+        return Err(format!("the text of a value of {}", ty_text(&t)));
+    };
+    write!(g.dict_out, "fn {n}(x: &{rt}) -> String {{\n{body}\n}}\n\n").unwrap();
+    Ok(n)
+}

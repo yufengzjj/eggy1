@@ -475,7 +475,7 @@ impl Lint<'_> {
             let mut used = BTreeSet::new();
             super::own::block_uses(&c.body, &mut used);
             let mut bound = BTreeSet::new();
-            bound_in(&c.body, &mut bound);
+            super::own::bound_in(&c.body, &mut bound);
             let caps: BTreeSet<LocalId> = c.captures.iter().map(|(_, i)| *i).collect();
             for l in &used {
                 if !caps.contains(l) && !bound.contains(l) && !c.params.contains(l) && c.handed != Some(*l) {
@@ -497,39 +497,6 @@ enum Scope {
     Own,
     Inner,
     Copy,
-}
-
-/// The locals the statements of `b` bind, inside its blocks too.
-fn bound_in(b: &Block, out: &mut BTreeSet<LocalId>) {
-    for s in &b.stmts {
-        match &s.kind {
-            StmtKind::Let(l, r) => {
-                out.insert(*l);
-                bound_rhs(r, out);
-            }
-            StmtKind::Do(r) => bound_rhs(r, out),
-            StmtKind::Unpack(ls, _) => out.extend(ls.iter().flatten().copied()),
-            StmtKind::SetGlobal(..) => {}
-        }
-    }
-}
-
-fn bound_rhs(r: &Rhs, out: &mut BTreeSet<LocalId>) {
-    match r {
-        Rhs::Logic(_, bs) => bs.iter().for_each(|b| bound_in(b, out)),
-        Rhs::Case(c) => c.arms.iter().for_each(|a| {
-            out.extend(a.bind);
-            bound_in(&a.body, out);
-        }),
-        Rhs::Closure(c) => {
-            out.extend(c.params.iter().copied());
-            out.extend(c.handed);
-            out.extend(c.captures.iter().map(|(_, i)| *i));
-            bound_in(&c.body, out);
-        }
-        Rhs::Scope(b) => bound_in(b, out),
-        _ => {}
-    }
 }
 
 fn concrete_dict(d: &DictExpr) -> R {
