@@ -242,8 +242,8 @@ impl Dict {
         *self.0.structural.get_or_init(|| self.0.imp.get().as_ref().is_none_or(ImplDef::structural) && self.0.subs.iter().all(Dict::structural))
     }
 
-    /// The method `m` of its trait on the values `vals` (`Value::None` for function arguments,
-    /// which `args` holds) and `last`, in the run of `env`.
+    /// The method `m` of its trait on the values `vals` (`Value::Nothing` for the function
+    /// arguments `args` holds, a function value for one past them) and `last`, in the run of `env`.
     pub(crate) fn run(&self, m: usize, args: &Arc<super::compile::Site>, vals: &[Value], last: Last, env: &Run) -> Steps {
         let Some(imp) = &self.0.imp.get() else {
             return match self.0.tr.core {
@@ -257,8 +257,8 @@ impl Dict {
                 let mut given = Vec::with_capacity(functions.len());
                 for (i, f) in functions.iter().enumerate() {
                     given.push(Some(match f {
-                        true => args.fn_code(i)(env, &Value::Nothing)?,
-                        false => vals.get(i).cloned().unwrap_or_else(|| last.get().clone()),
+                        true if i < args.len() => args.fn_code(i)(env, &Value::Nothing)?,
+                        _ => vals.get(i).cloned().unwrap_or_else(|| last.get().clone()),
                     }));
                 }
                 let code = code.get(|| super::compile::node(call, &super::compile::Layout::new()));
@@ -416,6 +416,12 @@ impl ImplRef {
 }
 
 impl Dict {
+    /// The dictionary of `tr` by the implementation `imp` (none for a tuple's), the dictionaries
+    /// of its context `subs`.
+    pub(crate) fn make(tr: Arc<Trait>, imp: Option<&Arc<ImplDef>>, subs: Arc<[Dict]>) -> Dict {
+        Dict::of(tr, ImplRef::of(imp), subs)
+    }
+
     /// Its trait, its implementation (none for a tuple's) and the dictionaries of its context.
     pub(crate) fn parts(&self) -> (&Arc<Trait>, Option<Arc<ImplDef>>, &[Dict]) {
         (&self.0.tr, self.0.imp.get(), &self.0.subs)

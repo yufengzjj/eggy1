@@ -1,0 +1,1783 @@
+//! The IR (`ir::lower`) made into closures: each function lowered and made on its first call,
+//! its statements nested closures over a frame of slots, each local of the IR that is stored at a
+//! slot of its own. A temporary read once by the next statements that read it is made part of
+//! their code instead of stored. The closures of function arguments run in the frame they are
+//! written in; function values copy what they read. Selected by `TENON_IR` (`run_program`) until
+//! it replaces `compile`.
+
+use super::builtins::{BUILTINS, Builtin, Impl, NativeFn};
+use super::call::{Call, IrArgs};
+use super::error::Error;
+use super::eval::{Closure, FnBody, Last, Lex, Run, Value, failed, no_word_of, scoped};
+use super::hash::FastMap;
+use super::ir::{self, Atom, Block, ClosureKind, Conv, DictExpr, FnDef, FnId, Form, LocalId, LocalKind, ParamKind, Rhs, StmtKind, Tail, Ty};
+use super::program::Compiled;
+use super::traits::{Dict, ImplDef, Trait, WhereDicts};
+use std::cell::{RefCell, UnsafeCell};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
+
+type E = Box<dyn Fn(&Ctx) -> Result<Value, Error> + Send + Sync>;
+type W = Box<dyn Fn(&Ctx) -> Result<u64, Error> + Send + Sync>;
+type S = Box<dyn Fn(&Ctx) -> Result<(), Error> + Send + Sync>;
+type R<T> = Result<T, String>;
+
+/// Whether `execute` runs `p` by this code: `TENON_IR=1` for programs that call no host's
+/// built-in, `TENON_IR=all` for every program.
+pub(crate) fn chosen(p: &Compiled) -> bool {
+    static MODE: OnceLock<u8> = OnceLock::new();
+    match MODE.get_or_init(|| match std::env::var("TENON_IR").as_deref() {
+        Ok("all") => 2,
+        Ok("1") => 1,
+        _ => 0,
+    }) {
+        2 => true,
+        1 => !calls_host(p),
+        _ => false,
+    }
+}
+
+/// Whether `p` calls a built-in of a library other than the language's own.
+fn calls_host(p: &Compiled) -> bool {
+    use super::ast::{Fun, Pipe};
+    let std = |m: &str| super::std::SOURCES.iter().any(|(s, _)| *s == m);
+    let mut host = |q: &Pipe| matches!(q, Pipe::App(Fun::Builtin(b), _) if b.as_static().is_some() && !std(b.module));
+    p.program.iter().any(|t| super::defs::any(&t.pipe, true, &mut host)) || p.defs.iter().any(|d| super::defs::any(&d.body, true, &mut host))
+}
+
+/// The functions made so far for a program, by number.
+#[derive(Default)]
+pub(crate) struct Made(Mutex<FastMap<FnId, Arc<FnCode>>>);
+
+impl Clone for Made {
+    fn clone(&self) -> Made {
+        Made::default()
+    }
+}
+
+impl PartialEq for Made {
+    fn eq(&self, _: &Made) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Made {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Made")
+    }
+}
+
+/// The code of the function `f` of `p` (`None` its top level), lowered and made where it is not
+/// yet.
+fn function(p: &Compiled, f: Option<FnId>) -> Result<Arc<FnCode>, Error> {
+    if let Some(f) = f
+        && let Some(c) = p.made.0.lock().unwrap_or_else(|e| e.into_inner()).get(&f)
+    {
+        return Ok(c.clone());
+    }
+    let code = Arc::new(p.with_lowered(f, |fd, st| Cc::new(fd, st).function())?.map_err(Error::new)?);
+    if let Some(f) = f {
+        p.made.0.lock().unwrap_or_else(|e| e.into_inner()).entry(f).or_insert_with(|| code.clone());
+    }
+    Ok(code)
+}
+
+/// Runs the top level of `p` (`run::execute_then`).
+pub(crate) fn run_program<T>(p: &Compiled, max_depth: u32, f: impl FnOnce() -> T) -> Result<(super::run::Ran, T), Error> {
+    super::registry::start();
+    super::eval::clear_failed();
+    scoped(|| {
+        let main = function(p, None)?;
+        let env = Run::new(p, max_depth);
+        let v = with_slots(main.size, |slots| main.body.run(&Ctx { env: &env, slots, fns: &[], dicts: None, next: None }))?;
+        failed().map_or(Ok(()), Err)?;
+        let value = main.gives.then_some(v);
+        let written = super::run::written(&env, value.as_ref(), p.shows.clone())?;
+        Ok((super::run::Ran { value, written }, f()))
+    })
+}
+
+// Frames.
+
+/// A place of a frame. Code reads a value out by a copy and puts one in whole, holding no
+/// reference into it across other code.
+pub(crate) struct Slot(UnsafeCell<Value>);
+
+impl Slot {
+    fn new() -> Slot {
+        Slot(UnsafeCell::new(Value::Nothing))
+    }
+
+    fn of(v: Value) -> Slot {
+        Slot(UnsafeCell::new(v))
+    }
+
+    // SAFETY (all four): a frame is used by one thread, and no reference into a slot outlives
+    // the method that makes it; cloning or dropping a value runs no code of the program.
+    #[inline]
+    fn get(&self) -> Value {
+        unsafe { (*self.0.get()).clone() }
+    }
+
+    #[inline]
+    fn take(&self) -> Value {
+        unsafe { std::mem::replace(&mut *self.0.get(), Value::Nothing) }
+    }
+
+    #[inline]
+    fn set(&self, v: Value) {
+        drop(unsafe { std::mem::replace(&mut *self.0.get(), v) });
+    }
+
+    #[inline]
+    fn set_word(&self, n: u64) {
+        unsafe { *self.0.get() = Value::Word(n) };
+    }
+
+    #[inline]
+    fn word(&self) -> Option<u64> {
+        match unsafe { &*self.0.get() } {
+            Value::Word(n) => Some(*n),
+            _ => None,
+        }
+    }
+}
+
+/// `f` on a frame of at least `n` slots, on the stack where it is small.
+#[inline(always)]
+fn with_slots<T>(n: usize, f: impl FnOnce(&[Slot]) -> T) -> T {
+    fn new<const N: usize>() -> [Slot; N] {
+        std::array::from_fn(|_| Slot::new())
+    }
+    match n {
+        0 => f(&[]),
+        1..=2 => f(&new::<2>()),
+        3..=4 => f(&new::<4>()),
+        5..=8 => f(&new::<8>()),
+        9..=16 => f(&new::<16>()),
+        _ => f(&(0..n).map(|_| Slot::new()).collect::<Vec<_>>()),
+    }
+}
+
+/// What code runs in: the run, the frame, the function arguments and dictionaries of the call
+/// whose frame it is, and where that call loops, the call of itself its body made.
+pub(crate) struct Ctx<'a> {
+    env: &'a Run<'a>,
+    slots: &'a [Slot],
+    fns: &'a [FnRef<'a>],
+    dicts: Option<&'a Arc<[Dict]>>,
+    next: Option<&'a RefCell<Option<Next>>>,
+}
+
+/// A self tail call made: the values of the parameters (none for a function parameter), the
+/// function arguments it gives anew, and the value it is fed.
+struct Next {
+    vals: Vec<Option<Value>>,
+    fns: Vec<Option<Closure>>,
+    input: Value,
+}
+
+/// A function argument: the closure of a step written in a frame, run there, or a function value.
+#[derive(Clone)]
+pub(crate) enum FnRef<'a> {
+    ByRef(&'a Arc<ByRef>, &'a Ctx<'a>),
+    Val(Closure),
+    /// One a function value made of a closure does not read.
+    Gone,
+}
+
+impl FnRef<'_> {
+    fn name(&self) -> String {
+        match self {
+            FnRef::ByRef(c, _) => c.name.to_string(),
+            FnRef::Val(c) => c.name(),
+            FnRef::Gone => String::new(),
+        }
+    }
+
+    /// It applied to `v`, `handed` the value an application hands it.
+    #[inline]
+    fn call(&self, env: &Run, v: Value, handed: Option<Value>) -> Result<Value, Error> {
+        match self {
+            FnRef::ByRef(c, cx) => c.call(cx, v),
+            FnRef::Val(c) => call_closure(env, c, v, handed),
+            FnRef::Gone => Err(Error::new("internal error: a function argument a function value does not hold")),
+        }
+    }
+
+    /// Its function value: the closure of a step copies what it reads of its frame now; each
+    /// call of it starts from those copies, or where `shared`, keeps what the last one bound.
+    fn freeze(&self, shared: bool) -> Closure {
+        match self {
+            FnRef::ByRef(c, cx) => c.freeze(cx, shared),
+            FnRef::Val(c) => c.clone(),
+            FnRef::Gone => unreachable!("a function argument a function value does not hold"),
+        }
+    }
+}
+
+thread_local! {
+    static NO_LEX: Rc<Lex> = Lex::new(None);
+}
+
+fn closure_of(v: FnValue) -> Closure {
+    Closure { body: FnBody::Ir(Rc::new(v)), lex: NO_LEX.with(Rc::clone), out: None }
+}
+
+/// The closure `c` applied to `v` (`handed`: the value an application hands it).
+pub(crate) fn call_closure(env: &Run, c: &Closure, v: Value, handed: Option<Value>) -> Result<Value, Error> {
+    match &c.body {
+        FnBody::Ir(f) => f.call(env, v, handed),
+        _ => super::compile::run_closure(env, c, Last::Own(v)),
+    }
+}
+
+/// A function value the code of the IR makes.
+pub(crate) enum FnValue {
+    /// A closure of its own frame, holding copies of what it reads.
+    Copy { code: Arc<CopyCode>, captured: Box<[Value]>, dicts: Option<Arc<[Dict]>> },
+    /// The closure of a step, with copies of the slots and function arguments of its frame it
+    /// reads (`FnRef::freeze`).
+    Frozen { code: Arc<ByRef>, frame: Rc<[Slot]>, fns: Box<[Option<Closure>]>, dicts: Option<Arc<[Dict]>>, shared: bool },
+    /// A function value given its first arguments and its last.
+    Partial { f: Closure, given: Box<[Option<Value>]> },
+    /// A function value whose result the conversion makes.
+    Then { f: Closure, conv: Arc<ConvCode>, dicts: Option<Arc<[Dict]>> },
+}
+
+impl FnValue {
+    pub(crate) fn name(&self) -> String {
+        match self {
+            FnValue::Copy { code, .. } => code.name.to_string(),
+            FnValue::Frozen { code, .. } => code.value_name.to_string(),
+            FnValue::Partial { f, .. } | FnValue::Then { f, .. } => f.name(),
+        }
+    }
+
+    pub(crate) fn call(&self, env: &Run, v: Value, handed: Option<Value>) -> Result<Value, Error> {
+        match self {
+            FnValue::Copy { code, captured, dicts } => with_slots(code.size, |slots| {
+                for (s, v) in code.captures.iter().zip(captured.iter()) {
+                    if let Some(s) = s {
+                        slots[*s as usize].set(v.clone());
+                    }
+                }
+                if let Some(s) = code.handed {
+                    slots[s as usize].set(handed.unwrap_or_else(|| last_of(code.params.len(), &v)));
+                }
+                bind(&code.params, slots, v);
+                run_out(&code.body, &code.out, &Ctx { env, slots, fns: &[], dicts: dicts.as_ref(), next: None })
+            }),
+            FnValue::Frozen { code, frame, fns, dicts, shared } => {
+                let fns: Vec<FnRef> = fns.iter().map(|c| c.clone().map_or(FnRef::Gone, FnRef::Val)).collect();
+                let run = |slots: &[Slot]| code.call(&Ctx { env, slots, fns: &fns, dicts: dicts.as_ref(), next: None }, v);
+                match shared {
+                    true => run(frame),
+                    false => run(&frame.iter().map(|s| Slot::of(s.get())).collect::<Vec<_>>()),
+                }
+            }
+            FnValue::Partial { f, given } => {
+                let left = given.iter().filter(|g| g.is_none()).count();
+                let mut more = match left {
+                    1 => vec![v],
+                    _ => match v {
+                        Value::Tuple(vs) => vs.to_vec(),
+                        v => vec![v],
+                    },
+                }
+                .into_iter();
+                let all: Rc<[Value]> = given.iter().map(|g| g.clone().or_else(|| more.next()).unwrap_or(Value::Nothing)).collect();
+                call_closure(env, f, Value::Tuple(all), None)
+            }
+            FnValue::Then { f, conv, dicts } => {
+                let r = call_closure(env, f, v, handed)?;
+                conv.apply(&Ctx { env, slots: &[], fns: &[], dicts: dicts.as_ref(), next: None }, r)
+            }
+        }
+    }
+}
+
+/// The value of the last of `n` parameters `v` gives.
+fn last_of(n: usize, v: &Value) -> Value {
+    match (n, v) {
+        (k, Value::Tuple(vs)) if k > 1 => vs.last().cloned().unwrap_or(Value::Nothing),
+        (_, v) => v.clone(),
+    }
+}
+
+/// Binds the parameters at `ps` to `v`, the positions of a tuple where there are several.
+#[inline]
+fn bind(ps: &[Option<u32>], slots: &[Slot], v: Value) {
+    match ps {
+        [] => {}
+        [p] => {
+            if let Some(s) = p {
+                slots[*s as usize].set(v);
+            }
+        }
+        ps => {
+            if let Value::Tuple(vs) = v {
+                for (p, x) in ps.iter().zip(vs.iter()) {
+                    if let Some(s) = p {
+                        slots[*s as usize].set(x.clone());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What `body` gives, made by `out` where it has one.
+#[inline]
+fn run_out(body: &BlockCode, out: &Option<Arc<ConvCode>>, cx: &Ctx) -> Result<Value, Error> {
+    match out {
+        None => body.run(cx),
+        Some(c) => {
+            let r = body.run(cx)?;
+            c.apply(cx, r)
+        }
+    }
+}
+
+/// `r`, or the error a nested run recorded, which comes first.
+#[inline]
+fn after(r: Result<Value, Error>) -> Result<Value, Error> {
+    match failed() {
+        Some(e) => Err(e),
+        None => r,
+    }
+}
+
+// Code.
+
+/// Statements, then the value of the block.
+struct BlockCode {
+    stmts: Box<[S]>,
+    ret: Ex,
+}
+
+impl BlockCode {
+    #[inline]
+    fn run(&self, cx: &Ctx) -> Result<Value, Error> {
+        for s in self.stmts.iter() {
+            s(cx)?;
+        }
+        self.ret.eval(cx)
+    }
+}
+
+/// A function: its frame's size, where its parameters go (a slot, none where unread, or a
+/// function argument's place), its body.
+pub(crate) struct FnCode {
+    name: String,
+    size: usize,
+    params: Box<[ParamAt]>,
+    input: Option<u32>,
+    scope: bool,
+    loops: bool,
+    /// For the top level: it has a value.
+    gives: bool,
+    body: BlockCode,
+}
+
+enum ParamAt {
+    Value(Option<u32>),
+    Fn(u32),
+}
+
+impl FnCode {
+    /// The call on the frame `slots` its arguments are bound in, its function arguments `fns`.
+    fn run<'a>(&self, env: &'a Run<'a>, slots: &'a [Slot], mut fns: Vec<FnRef<'a>>, dicts: Option<Arc<[Dict]>>) -> Result<Value, Error> {
+        let mut go = || -> Result<Value, Error> {
+            if !self.loops {
+                return self.body.run(&Ctx { env, slots, fns: &fns, dicts: dicts.as_ref(), next: None });
+            }
+            let next = RefCell::new(None);
+            loop {
+                let r = self.body.run(&Ctx { env, slots, fns: &fns, dicts: dicts.as_ref(), next: Some(&next) });
+                super::vars::left_for_tail_call();
+                let n = next.borrow_mut().take();
+                let (Ok(_), Some(n)) = (&r, n) else { return r };
+                for (k, p) in self.params.iter().enumerate() {
+                    match p {
+                        ParamAt::Value(s) => {
+                            if let (Some(s), Some(v)) = (s, n.vals[k].clone()) {
+                                slots[*s as usize].set(v);
+                            }
+                        }
+                        ParamAt::Fn(j) => {
+                            if let Some(c) = n.fns[k].clone() {
+                                fns[*j as usize] = FnRef::Val(c);
+                            }
+                        }
+                    }
+                }
+                if let Some(s) = self.input {
+                    slots[s as usize].set(n.input);
+                }
+            }
+        };
+        match self.scope {
+            true => scoped(go),
+            false => go(),
+        }
+    }
+}
+
+/// The closure of a step run in the frame it is written in.
+pub(crate) struct ByRef {
+    params: Box<[Option<u32>]>,
+    body: BlockCode,
+    out: Option<Arc<ConvCode>>,
+    name: ir::Text,
+    value_name: ir::Text,
+    /// The slots and function arguments of its frame it reads, which its function value copies.
+    free: Box<[u32]>,
+    free_fns: Box<[u32]>,
+}
+
+impl ByRef {
+    #[inline]
+    fn call(&self, cx: &Ctx, v: Value) -> Result<Value, Error> {
+        bind(&self.params, cx.slots, v);
+        run_out(&self.body, &self.out, cx)
+    }
+
+    fn freeze(self: &Arc<ByRef>, cx: &Ctx, shared: bool) -> Closure {
+        let frame: Rc<[Slot]> = (0..cx.slots.len()).map(|_| Slot::new()).collect();
+        for &s in self.free.iter() {
+            frame[s as usize].set(cx.slots[s as usize].get());
+        }
+        let mut fns: Vec<Option<Closure>> = vec![None; cx.fns.len()];
+        for &k in self.free_fns.iter() {
+            fns[k as usize] = Some(cx.fns[k as usize].freeze(false));
+        }
+        closure_of(FnValue::Frozen { code: self.clone(), frame, fns: fns.into(), dicts: cx.dicts.cloned(), shared })
+    }
+}
+
+/// The closure of a function value: its frame's size, where its parameters, the value it is
+/// handed and its copies go, its body and the conversion of its result.
+pub(crate) struct CopyCode {
+    size: usize,
+    params: Box<[Option<u32>]>,
+    handed: Option<u32>,
+    captures: Box<[Option<u32>]>,
+    body: BlockCode,
+    out: Option<Arc<ConvCode>>,
+    name: ir::Text,
+}
+
+/// A conversion of a value.
+pub(crate) enum ConvCode {
+    Fn(Target, Dicts),
+    Tag(u32),
+    Native(NativeFn, bool, Dicts),
+}
+
+impl ConvCode {
+    fn apply(&self, cx: &Ctx, v: Value) -> Result<Value, Error> {
+        match self {
+            ConvCode::Fn(t, ds) => {
+                let code = t.get(cx.env)?;
+                let dicts = ds.eval(cx.dicts);
+                with_slots(code.size, |slots| {
+                    for p in code.params.iter() {
+                        if let ParamAt::Value(Some(s)) = p {
+                            slots[*s as usize].set(v.clone());
+                        }
+                    }
+                    if let Some(s) = code.input {
+                        slots[s as usize].set(v);
+                    }
+                    cx.env.deeper(|| code.name.clone(), || code.run(cx.env, slots, Vec::new(), dicts))
+                })
+            }
+            ConvCode::Tag(t) => Ok(Value::Sum(*t, Some(Rc::new(v)))),
+            ConvCode::Native(f, constrained, ds) => {
+                let call = Call::of_ir(&NoFns, &[], cx.env);
+                let r = match constrained {
+                    false => f.call(&call, Last::Own(v)),
+                    true => cx.env.with_state(Rc::new(WhereDicts(ds.eval(cx.dicts).unwrap_or_else(|| Arc::from([])))), || f.call(&call, Last::Own(v))),
+                };
+                after(r)
+            }
+        }
+    }
+}
+
+/// The function a call runs, made on its first call.
+pub(crate) struct Target {
+    f: FnId,
+    code: OnceLock<Arc<FnCode>>,
+}
+
+impl Target {
+    fn new(f: FnId) -> Target {
+        Target { f, code: OnceLock::new() }
+    }
+
+    #[inline]
+    fn get(&self, env: &Run) -> Result<&Arc<FnCode>, Error> {
+        if let Some(c) = self.code.get() {
+            return Ok(c);
+        }
+        let c = function(env.passes, Some(self.f))?;
+        Ok(self.code.get_or_init(|| c))
+    }
+}
+
+/// The dictionaries a call passes: made once where they name none of the caller's.
+pub(crate) struct Dicts {
+    fixed: Option<Arc<[Dict]>>,
+    codes: Box<[DictCode]>,
+}
+
+enum DictCode {
+    Param(u32),
+    Make(Arc<Trait>, Option<Arc<ImplDef>>, Box<[DictCode]>),
+}
+
+impl DictCode {
+    fn eval(&self, run: Option<&Arc<[Dict]>>) -> Dict {
+        match self {
+            DictCode::Param(k) => run.expect("the dictionaries of the call")[*k as usize].clone(),
+            DictCode::Make(tr, imp, subs) => Dict::make(tr.clone(), imp.as_ref(), subs.iter().map(|s| s.eval(run)).collect()),
+        }
+    }
+
+    fn reads_run(&self) -> bool {
+        match self {
+            DictCode::Param(_) => true,
+            DictCode::Make(_, _, subs) => subs.iter().any(DictCode::reads_run),
+        }
+    }
+}
+
+impl Dicts {
+    fn new(codes: Vec<DictCode>) -> Dicts {
+        let fixed = (!codes.is_empty() && !codes.iter().any(DictCode::reads_run)).then(|| codes.iter().map(|c| c.eval(None)).collect());
+        Dicts { fixed, codes: codes.into() }
+    }
+
+    #[inline]
+    fn eval(&self, run: Option<&Arc<[Dict]>>) -> Option<Arc<[Dict]>> {
+        match (&self.fixed, self.codes.is_empty()) {
+            (Some(f), _) => Some(f.clone()),
+            (None, true) => None,
+            (None, false) => Some(self.codes.iter().map(|c| c.eval(run)).collect()),
+        }
+    }
+}
+
+/// The function arguments of a call without arguments.
+struct NoFns;
+
+impl IrArgs for NoFns {
+    fn len(&self) -> usize {
+        0
+    }
+
+    fn run(&self, i: usize, _: Value) -> Result<Value, Error> {
+        Err(Error::new(format!("internal error: argument {i} is no function")))
+    }
+
+    fn name(&self, _: usize) -> String {
+        String::new()
+    }
+}
+
+/// Where a function argument comes from: a closure of a step of the frame, a function argument
+/// of the call whose frame it is, or a function value.
+enum FnSrc {
+    Static(Arc<ByRef>),
+    Param(u32),
+    Val(E),
+}
+
+impl FnSrc {
+    #[inline]
+    fn get<'a>(&'a self, cx: &'a Ctx<'a>) -> Result<FnRef<'a>, Error> {
+        Ok(match self {
+            FnSrc::Static(c) => FnRef::ByRef(c, cx),
+            FnSrc::Param(k) => cx.fns[*k as usize].clone(),
+            FnSrc::Val(e) => FnRef::Val(fn_of(e(cx)?)?),
+        })
+    }
+
+    /// Its function value.
+    fn value(&self, cx: &Ctx, shared: bool) -> Result<Closure, Error> {
+        match self {
+            FnSrc::Static(c) => Ok(c.freeze(cx, shared)),
+            FnSrc::Param(k) => Ok(cx.fns[*k as usize].freeze(false)),
+            FnSrc::Val(e) => fn_of(e(cx)?),
+        }
+    }
+}
+
+fn fn_of(v: Value) -> Result<Closure, Error> {
+    match v {
+        Value::Fn(c) => Ok(c),
+        v => Err(Error::new(format!("internal error: {} where a function value is read", super::eval::kind_of(&v)))),
+    }
+}
+
+/// A call's argument: a value, or a function.
+enum Arg {
+    Val(Ex),
+    Fn(FnSrc),
+}
+
+/// What a statement makes of a value: one code read as a value or as a word.
+enum Ex {
+    V(E),
+    W(W),
+}
+
+impl Ex {
+    #[inline]
+    fn eval(&self, cx: &Ctx) -> Result<Value, Error> {
+        match self {
+            Ex::V(e) => e(cx),
+            Ex::W(w) => w(cx).map(Value::Word),
+        }
+    }
+
+    /// Puts what it gives at `slot`.
+    #[inline]
+    fn put(&self, cx: &Ctx, slot: &Slot) -> Result<(), Error> {
+        match self {
+            Ex::V(e) => slot.set(e(cx)?),
+            Ex::W(w) => slot.set_word(w(cx)?),
+        }
+        Ok(())
+    }
+
+    fn e(self) -> E {
+        match self {
+            Ex::V(e) => e,
+            Ex::W(w) => Box::new(move |cx| w(cx).map(Value::Word)),
+        }
+    }
+
+    fn w(self) -> W {
+        match self {
+            Ex::W(w) => w,
+            Ex::V(e) => Box::new(move |cx| match e(cx)? {
+                Value::Word(n) => Ok(n),
+                v => Err(no_word_of("an operand", &v)),
+            }),
+        }
+    }
+}
+
+/// The statement that stores what `ex` gives at slot `s`.
+fn store(s: u32, ex: Ex) -> S {
+    match ex {
+        Ex::W(w) => Box::new(move |cx| {
+            let n = w(cx)?;
+            cx.slots[s as usize].set_word(n);
+            Ok(())
+        }),
+        Ex::V(e) => Box::new(move |cx| {
+            let v = e(cx)?;
+            cx.slots[s as usize].set(v);
+            Ok(())
+        }),
+    }
+}
+
+fn short_name(full: &str) -> String {
+    let full = full.trim_end_matches(" (role)");
+    full.rsplit('.').next().unwrap_or(full).to_string()
+}
+
+// Making the code of a function.
+
+/// The code of one function being made.
+struct Cc<'f> {
+    f: &'f FnDef,
+    st: &'f ir::State,
+    /// How many times each local is read.
+    uses: Vec<u32>,
+    /// The slot of each local in the frame of the code it belongs to.
+    slot: Vec<Option<u32>>,
+    /// The sizes of the frames being made, innermost last.
+    sizes: Vec<u32>,
+    /// The place among the function arguments of each function parameter.
+    fnp: Vec<Option<u32>>,
+    statics: Vec<Option<Arc<ByRef>>>,
+    /// The function values applied where they are made, their bodies run in place.
+    inline: Vec<Option<&'f ir::Closure>>,
+}
+
+impl<'f> Cc<'f> {
+    fn new(f: &'f FnDef, st: &'f ir::State) -> Cc<'f> {
+        let n = f.locals.len();
+        let mut uses = vec![0; n];
+        count(&f.body, &mut uses);
+        Cc { f, st, uses, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], inline: vec![None; n] }
+    }
+
+    fn function(mut self) -> R<FnCode> {
+        let f = self.f;
+        self.sizes.push(0);
+        let mut nfns = 0;
+        let mut params = Vec::new();
+        for p in &f.params {
+            params.push(match p.kind {
+                ParamKind::Fn => {
+                    self.fnp[p.local as usize] = Some(nfns);
+                    nfns += 1;
+                    ParamAt::Fn(nfns - 1)
+                }
+                ParamKind::Value => ParamAt::Value(self.slot_if_read(p.local)),
+            });
+        }
+        let input = f.input.and_then(|l| self.slot_if_read(l));
+        let body = self.block(&f.body)?;
+        let size = self.sizes.pop().expect("a frame") as usize;
+        Ok(FnCode { name: short_name(&f.name), size, params: params.into(), input, scope: f.scope, loops: f.loops, gives: f.body.ret != Atom::Nothing, body })
+    }
+
+    fn slot(&mut self, l: LocalId) -> u32 {
+        if let Some(s) = self.slot[l as usize] {
+            return s;
+        }
+        let size = self.sizes.last_mut().expect("a frame");
+        let s = *size;
+        *size += 1;
+        self.slot[l as usize] = Some(s);
+        s
+    }
+
+    fn slot_if_read(&mut self, l: LocalId) -> Option<u32> {
+        (self.uses[l as usize] > 0).then(|| self.slot(l))
+    }
+
+    fn local(&self, l: LocalId) -> &'f ir::Local {
+        self.f.local(l)
+    }
+
+    fn is_fn(&self, l: LocalId) -> bool {
+        matches!(self.local(l).ty, Ty::Fn(..))
+    }
+
+    /// A local the code may bind again while a value read of it waits.
+    fn mutable(&self, l: LocalId) -> bool {
+        matches!(self.local(l).kind, LocalKind::Var | LocalKind::Capture) || self.local(l).shared
+    }
+
+    // Blocks.
+
+    fn block(&mut self, b: &'f Block) -> R<BlockCode> {
+        self.find_inline(b);
+        let mut direct = Vec::new();
+        for st in &b.stmts {
+            direct.extend(self.operands(st).into_iter().flatten());
+        }
+        if let Atom::Local(l) = b.ret {
+            direct.push(l);
+        }
+        direct.sort_unstable();
+        let mut out: Vec<S> = Vec::new();
+        let mut pending: Vec<(LocalId, Ex)> = Vec::new();
+        let mut here: Vec<LocalId> = Vec::new();
+        for st in &b.stmts {
+            match &st.kind {
+                StmtKind::Let(l, Rhs::Closure(c)) if c.kind == ClosureKind::ByRef => {
+                    let code = self.by_ref(c)?;
+                    self.statics[*l as usize] = Some(Arc::new(code));
+                    continue;
+                }
+                StmtKind::Let(l, Rhs::Closure(_)) if self.inline[*l as usize].is_some() => continue,
+                _ => {}
+            }
+            let ops = self.operands(st);
+            let k = self.consumable(&pending, &ops);
+            let mut fused = pending.split_off(pending.len() - k);
+            let deferred = match &st.kind {
+                StmtKind::Let(l, _) => self.local(*l).kind == LocalKind::Temp && self.uses[*l as usize] == 1 && direct.binary_search(l).is_ok() && !self.is_static(*l),
+                _ => false,
+            };
+            let code: Option<S> = match &st.kind {
+                StmtKind::Let(l, r) if deferred => {
+                    let ex = self.rhs(r, &mut fused, &here)?;
+                    pending.push((*l, ex));
+                    None
+                }
+                StmtKind::Let(l, r) => {
+                    let ex = self.rhs(r, &mut fused, &here)?;
+                    Some(match self.slot_if_read(*l) {
+                        Some(s) => store(s, ex),
+                        None => {
+                            let e = ex.e();
+                            Box::new(move |cx| e(cx).map(drop))
+                        }
+                    })
+                }
+                StmtKind::Do(r) => {
+                    let e = self.rhs(r, &mut fused, &here)?.e();
+                    Some(Box::new(move |cx| e(cx).map(drop)))
+                }
+                StmtKind::SetGlobal(g, a) => {
+                    let e = self.operand(a, &mut fused, &here)?.e();
+                    let i = self.st.global_var(*g);
+                    Some(Box::new(move |cx| {
+                        let v = e(cx)?;
+                        super::vars::bind(i, v);
+                        Ok(())
+                    }))
+                }
+                StmtKind::Unpack(ls, a) => {
+                    let e = self.operand(a, &mut fused, &here)?.e();
+                    let at: Vec<Option<u32>> = ls.iter().map(|l| l.and_then(|l| self.slot_if_read(l))).collect();
+                    Some(Box::new(move |cx| {
+                        let Value::Tuple(vs) = e(cx)? else { return Err(Error::new("internal error: a tuple taken apart is no tuple")) };
+                        for (s, v) in at.iter().zip(vs.iter()) {
+                            if let Some(s) = s {
+                                cx.slots[*s as usize].set(v.clone());
+                            }
+                        }
+                        Ok(())
+                    }))
+                }
+            };
+            if !fused.is_empty() {
+                return Err("an operand made part of a statement that does not read it".into());
+            }
+            if let Some(code) = code {
+                self.store(&mut pending, &mut out);
+                out.push(code);
+            }
+            if let StmtKind::Let(l, _) = &st.kind {
+                here.push(*l);
+            }
+        }
+        let ops = vec![match b.ret {
+            Atom::Local(l) => Some(l),
+            _ => None,
+        }];
+        let k = self.consumable(&pending, &ops);
+        let mut fused = pending.split_off(pending.len() - k);
+        self.store(&mut pending, &mut out);
+        let ret = self.operand(&b.ret, &mut fused, &here)?;
+        Ok(BlockCode { stmts: out.into(), ret })
+    }
+
+    /// The statements that store the values `pending` waits with, in order.
+    fn store(&mut self, pending: &mut Vec<(LocalId, Ex)>, out: &mut Vec<S>) {
+        for (l, ex) in pending.drain(..) {
+            let s = self.slot(l);
+            out.push(store(s, ex));
+        }
+    }
+
+    /// How many of the last values `pending` waits with the statement reading `ops` in order may
+    /// compute itself, in their order and before any variable it reads.
+    fn consumable(&self, pending: &[(LocalId, Ex)], ops: &[Option<LocalId>]) -> usize {
+        let first_var = ops.iter().position(|o| o.is_some_and(|l| self.mutable(l)));
+        let mut k = 0;
+        let mut before = usize::MAX;
+        for (l, _) in pending.iter().rev() {
+            match ops.iter().position(|o| *o == Some(*l)) {
+                Some(p) if p < before && first_var.is_none_or(|v| p < v) => {
+                    k += 1;
+                    before = p;
+                }
+                _ => break,
+            }
+        }
+        k
+    }
+
+    fn is_static(&self, l: LocalId) -> bool {
+        self.statics[l as usize].is_some() || self.fnp[l as usize].is_some() || self.inline[l as usize].is_some()
+    }
+
+    /// Marks the function values of `b` applied once in place, where they are made, as the
+    /// next statements apply them (`generate`'s `inline_apply`).
+    fn find_inline(&mut self, b: &'f Block) {
+        for (i, st) in b.stmts.iter().enumerate() {
+            let StmtKind::Let(l, Rhs::Closure(c)) = &st.kind else { continue };
+            if c.kind != ClosureKind::Copy || self.uses[*l as usize] != 1 {
+                continue;
+            }
+            for later in &b.stmts[i + 1..] {
+                if let StmtKind::Let(_, Rhs::Apply(a)) = &later.kind
+                    && a.f == Atom::Local(*l)
+                {
+                    if a.args.len() + usize::from(a.last.is_some()) >= c.params.len() {
+                        self.inline[*l as usize] = Some(c);
+                    }
+                    break;
+                }
+                if c.captures.iter().any(|(o, _)| stmt_binds(later, *o)) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The locals a statement reads itself, in the order it reads them; `None` for a literal.
+    fn operands(&self, st: &'f ir::Stmt) -> Vec<Option<LocalId>> {
+        let mut out = Vec::new();
+        let mut add = |a: &Atom| out.push(match a {
+            Atom::Local(l) => Some(*l),
+            _ => None,
+        });
+        match &st.kind {
+            StmtKind::Let(_, r) | StmtKind::Do(r) => match r {
+                Rhs::Apply(a) => match a.f {
+                    Atom::Local(f) if let Some(c) = self.inline[f as usize] => {
+                        a.args.iter().chain(&a.last).for_each(&mut add);
+                        if c.handed.is_some()
+                            && let Some(h) = &a.handed
+                        {
+                            add(h);
+                        }
+                        c.captures.iter().for_each(|(o, _)| add(&Atom::Local(*o)));
+                    }
+                    _ => {
+                        add(&a.f);
+                        a.args.iter().chain(&a.last).chain(&a.handed).for_each(&mut add);
+                    }
+                },
+                Rhs::Closure(c) if c.kind == ClosureKind::ByRef => {}
+                r => rhs_atoms(r, &mut add),
+            },
+            StmtKind::SetGlobal(_, a) | StmtKind::Unpack(_, a) => add(a),
+        }
+        out
+    }
+
+    // Values.
+
+    /// The code of `a` read by a statement: the value waiting for it in `fused`, else its slot's,
+    /// taken where `here` binds it and nothing else reads it.
+    fn operand(&mut self, a: &Atom, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<Ex> {
+        let l = match a {
+            Atom::Num(n) => {
+                let n = *n;
+                return Ok(Ex::W(Box::new(move |_| Ok(n))));
+            }
+            Atom::Text(t) => {
+                let t = t.clone();
+                return Ok(Ex::V(Box::new(move |_| Ok(Value::Str(t.clone())))));
+            }
+            Atom::Nothing => return Ok(Ex::V(Box::new(|_| Ok(Value::Nothing)))),
+            Atom::Local(l) => *l,
+        };
+        if let Some(i) = fused.iter().position(|(x, _)| *x == l) {
+            return Ok(fused.remove(i).1);
+        }
+        if self.is_fn(l) && (self.statics[l as usize].is_some() || self.fnp[l as usize].is_some()) {
+            let src = self.fn_src(a, fused, here)?;
+            return Ok(Ex::V(Box::new(move |cx| src.value(cx, false).map(Value::Fn))));
+        }
+        if self.inline[l as usize].is_some() {
+            return Err("a function value applied in place read as a value".into());
+        }
+        let s = self.slot(l);
+        let take = self.uses[l as usize] == 1 && here.contains(&l) && self.local(l).kind == LocalKind::Temp;
+        Ok(match (take, self.local(l).ty.is_num()) {
+            (_, true) => Ex::W(Box::new(move |cx| cx.slots[s as usize].word().ok_or_else(|| Error::new("internal error: a number read is no word")))),
+            (true, false) => Ex::V(Box::new(move |cx| Ok(cx.slots[s as usize].take()))),
+            (false, false) => Ex::V(Box::new(move |cx| Ok(cx.slots[s as usize].get()))),
+        })
+    }
+
+    fn fn_src(&mut self, a: &Atom, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<FnSrc> {
+        if let Atom::Local(l) = a
+            && !fused.iter().any(|(x, _)| x == l)
+        {
+            if let Some(c) = &self.statics[*l as usize] {
+                return Ok(FnSrc::Static(c.clone()));
+            }
+            if let Some(k) = self.fnp[*l as usize] {
+                return Ok(FnSrc::Param(k));
+            }
+        }
+        Ok(FnSrc::Val(self.operand(a, fused, here)?.e()))
+    }
+
+    fn word(&mut self, a: &Atom, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<W> {
+        Ok(self.operand(a, fused, here)?.w())
+    }
+
+    fn rhs(&mut self, r: &'f Rhs, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<Ex> {
+        Ok(match r {
+            Rhs::Atom(a) => self.operand(a, fused, here)?,
+            Rhs::Global(g) => {
+                let i = self.st.global_var(*g);
+                Ex::V(Box::new(move |_| Ok(super::vars::value(i))))
+            }
+            Rhs::Call(c) => self.call(c, fused, here)?,
+            Rhs::Builtin(b) => self.builtin(b, fused, here)?,
+            Rhs::Op(o, xs) => self.op(o, xs, fused, here)?,
+            Rhs::Logic(o, bs) => {
+                let bs: Vec<BlockCode> = bs.iter().map(|b| self.block(b)).collect::<R<_>>()?;
+                let and = *o == "&&";
+                Ex::W(Box::new(move |cx| {
+                    for b in &bs {
+                        let held = match b.run(cx)? {
+                            Value::Word(n) => n != 0,
+                            v => return Err(no_word_of(if and { "an operand of &&" } else { "an operand of ||" }, &v)),
+                        };
+                        if held != and {
+                            return Ok(u64::from(held));
+                        }
+                    }
+                    Ok(u64::from(and))
+                }))
+            }
+            Rhs::Same(a, b) => {
+                let (a, b) = (self.operand(a, fused, here)?.e(), self.operand(b, fused, here)?.e());
+                Ex::W(Box::new(move |cx| Ok(u64::from(a(cx)?.same(&b(cx)?)))))
+            }
+            Rhs::Method(m) => self.method(m, fused, here)?,
+            Rhs::Case(c) => self.case(c, fused, here)?,
+            Rhs::Tag(t) => {
+                let id = t.id;
+                match &t.value {
+                    None => Ex::V(Box::new(move |_| Ok(Value::Sum(id, None)))),
+                    Some(a) => {
+                        let e = self.operand(a, fused, here)?.e();
+                        Ex::V(Box::new(move |cx| Ok(Value::Sum(id, Some(Rc::new(e(cx)?))))))
+                    }
+                }
+            }
+            Rhs::Tuple(xs) => {
+                let es: Vec<E> = xs.iter().map(|a| self.operand(a, fused, here).map(Ex::e)).collect::<R<_>>()?;
+                Ex::V(Box::new(move |cx| {
+                    let mut vs = Vec::with_capacity(es.len());
+                    for e in &es {
+                        vs.push(e(cx)?);
+                    }
+                    Ok(Value::Tuple(vs.into()))
+                }))
+            }
+            Rhs::Closure(c) => self.copy_value(c, fused, here)?,
+            Rhs::Apply(a) => self.apply(a, fused, here)?,
+            Rhs::Freeze(a) => {
+                let src = self.fn_src(a, fused, here)?;
+                Ex::V(Box::new(move |cx| src.value(cx, false).map(Value::Fn)))
+            }
+            Rhs::Then(a, c) => {
+                let src = self.fn_src(a, fused, here)?;
+                let conv = Arc::new(self.conv(c)?);
+                Ex::V(Box::new(move |cx| {
+                    let f = src.value(cx, false)?;
+                    Ok(Value::Fn(closure_of(FnValue::Then { f, conv: conv.clone(), dicts: cx.dicts.cloned() })))
+                }))
+            }
+            Rhs::Convert(c, a) => {
+                let e = self.operand(a, fused, here)?.e();
+                let conv = self.conv(c)?;
+                Ex::V(Box::new(move |cx| {
+                    let v = e(cx)?;
+                    conv.apply(cx, v)
+                }))
+            }
+            Rhs::Scope(b) => {
+                let b = self.block(b)?;
+                Ex::V(Box::new(move |cx| scoped(|| b.run(cx))))
+            }
+            Rhs::Define(g, b) => {
+                let b = self.block(b)?;
+                let i = self.st.global_var(*g);
+                Ex::V(Box::new(move |cx| {
+                    let v = b.run(cx)?;
+                    super::vars::bind(i, v);
+                    Ok(Value::Nothing)
+                }))
+            }
+        })
+    }
+
+    fn op(&mut self, o: &str, xs: &[Atom], fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<Ex> {
+        use super::std::Operator;
+        let ws: Vec<W> = xs.iter().map(|a| self.word(a, fused, here)).collect::<R<_>>()?;
+        let mut ws = ws.into_iter();
+        let x = ws.next().ok_or("an operator without operands")?;
+        if o == "!" {
+            return Ok(Ex::W(Box::new(move |cx| Ok(u64::from(x(cx)? == 0)))));
+        }
+        let y = ws.next().ok_or("an operator without its second operand")?;
+        let op = match o {
+            "+" => Operator::Add,
+            "-" => Operator::Sub,
+            "*" => Operator::Mul,
+            "/" => Operator::Div,
+            "<" => Operator::Less,
+            "==" => Operator::Equal,
+            o => return Err(format!("the operator {o}")),
+        };
+        Ok(Ex::W(match op {
+            Operator::Add => Box::new(move |cx| Ok(super::rt::num::add(x(cx)?, y(cx)?))),
+            Operator::Sub => Box::new(move |cx| Ok(super::rt::num::sub(x(cx)?, y(cx)?))),
+            Operator::Less => Box::new(move |cx| Ok(u64::from(super::rt::num::less_num(x(cx)?, y(cx)?)))),
+            op => Box::new(move |cx| Ok(op.words(x(cx)?, y(cx)?))),
+        }))
+    }
+
+    // Calls.
+
+    fn arg(&mut self, a: &Atom, function: bool, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<Arg> {
+        Ok(match function {
+            true => Arg::Fn(self.fn_src(a, fused, here)?),
+            false => Arg::Val(self.operand(a, fused, here)?),
+        })
+    }
+
+    fn call(&mut self, c: &'f ir::Call, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<Ex> {
+        let mut args = Vec::new();
+        for a in &c.args {
+            let function = matches!(a, Atom::Local(l) if self.is_fn(*l));
+            args.push(self.arg(a, function, fused, here)?);
+        }
+        let input = match c.input {
+            Atom::Nothing => None,
+            ref a => Some(self.operand(a, fused, here)?),
+        };
+        let dicts = self.dicts(&c.dicts)?;
+        let code = CallCode { target: Target::new(c.f), args: args.into(), input, dicts, depth: c.depth };
+        Ok(Ex::V(match c.tail {
+            Tail::No => Box::new(move |cx| code.run(cx)),
+            Tail::Loop { through } => {
+                let params: Vec<Option<bool>> = self.f.params.iter().zip(&c.args).map(|(p, a)| match p.kind {
+                    ParamKind::Value => None,
+                    ParamKind::Fn => Some(through || *a == Atom::Local(p.local)),
+                }).collect();
+                Box::new(move |cx| code.tail(cx, &params))
+            }
+        }))
+    }
+
+    fn builtin(&mut self, bc: &'f ir::BuiltinCall, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<Ex> {
+        let id = bc.callee.id.ok_or_else(|| format!("the built-in {} made while the program was read", bc.callee.name))?;
+        let b: &'static Builtin = &BUILTINS[id];
+        let mut args = Vec::new();
+        for (k, a) in bc.args.iter().enumerate() {
+            let function = b.sig.param(k).is_some_and(|p| matches!(p.ty, Ty::Fn(..)));
+            args.push(self.arg(a, function, fused, here)?);
+        }
+        let last = match &bc.last {
+            Some(a) => Some(self.operand(a, fused, here)?),
+            None => None,
+        };
+        let dicts = self.dicts(&bc.dicts)?;
+        let f = match &b.imp {
+            Impl::Native(f) | Impl::Unstructural(f) => f.clone(),
+            Impl::Declared => {
+                let msg = format!("{} is declared without code, which a program read to be lowered does not run", b.name);
+                return Ok(Ex::V(Box::new(move |_| Err(Error::new(msg.clone())))));
+            }
+            _ => return Err(format!("the built-in {} runs in place", bc.callee.name)),
+        };
+        let evaluates = args.iter().any(|a| matches!(a, Arg::Val(_) | Arg::Fn(FnSrc::Val(_))));
+        let code = BuiltinCode { choose: f.choose().cloned(), f, constrained: b.constrained, args: args.into(), evaluates, last, dicts };
+        Ok(Ex::V(Box::new(move |cx| code.run(cx))))
+    }
+
+    fn method(&mut self, m: &'f ir::MethodCall, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<Ex> {
+        let dict = self.dict(&m.dict)?;
+        let mut args = Vec::new();
+        for a in &m.args {
+            args.push(match a {
+                Atom::Local(l) if self.is_fn(*l) => self.capture(*l, fused, here)?,
+                a => self.operand(a, fused, here)?.e(),
+            });
+        }
+        let last = match &m.last {
+            Some(a) => Some(self.operand(a, fused, here)?.e()),
+            None => None,
+        };
+        let fixed = (!dict.reads_run()).then(|| dict.eval(None));
+        let index = m.index;
+        Ok(Ex::V(Box::new(move |cx| {
+            let mut vals = Vec::with_capacity(args.len());
+            for e in &args {
+                vals.push(e(cx)?);
+            }
+            let last = match &last {
+                Some(e) => e(cx)?,
+                None => Value::Nothing,
+            };
+            let d = match &fixed {
+                Some(d) => d.clone(),
+                None => dict.eval(cx.dicts),
+            };
+            after(d.run(index, &super::compile::NO_SITE, &vals, Last::Own(last), cx.env))
+        })))
+    }
+
+    fn case(&mut self, c: &'f ir::Case, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<Ex> {
+        let on = self.operand(&c.on, fused, here)?.e();
+        let mut arms: Vec<(Option<u32>, Form, Option<u32>, BlockCode)> = Vec::new();
+        for a in &c.arms {
+            let bind = a.bind.and_then(|l| self.slot_if_read(l));
+            let body = self.block(&a.body)?;
+            arms.push((a.tag.as_ref().map(|t| t.1), a.form, bind, body));
+        }
+        Ok(Ex::V(Box::new(move |cx| {
+            let v = on(cx)?;
+            let Value::Sum(t, _) = &v else { return Err(Error::new("internal error: case takes apart a value of no sum")) };
+            let t = *t;
+            let k = arms.iter().position(|a| a.0 == Some(t)).or_else(|| arms.iter().position(|a| a.0.is_none()));
+            let Some((_, form, bind, body)) = k.map(|k| &arms[k]) else { return Err(Error::new("internal error: a case without the branch")) };
+            if let Some(s) = bind {
+                match (form, v) {
+                    (Form::Carried, Value::Sum(_, Some(c))) => cx.slots[*s as usize].set(Rc::try_unwrap(c).unwrap_or_else(|c| (*c).clone())),
+                    (Form::Whole, v) => cx.slots[*s as usize].set(v),
+                    _ => {}
+                }
+            }
+            body.run(cx)
+        })))
+    }
+
+    fn apply(&mut self, a: &'f ir::Apply, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<Ex> {
+        let Atom::Local(fl) = a.f else { return Err("an application of no function".into()) };
+        let n = self.local(fl).ty.params_of().0.len();
+        let given = a.args.len() + usize::from(a.last.is_some());
+        let inner: E = match self.inline[fl as usize] {
+            Some(c) => self.applied(a, c, fused, here)?,
+            None => {
+                let f = self.fn_src(&a.f, fused, here)?;
+                let args: Vec<E> = a.args.iter().chain(&a.last).map(|x| self.operand(x, fused, here).map(Ex::e)).collect::<R<_>>()?;
+                let handed = match &a.handed {
+                    Some(h) => Some(self.operand(h, fused, here)?.e()),
+                    None => None,
+                };
+                match given >= n {
+                    true => Box::new(move |cx| {
+                        let fr = f.get(cx)?;
+                        let x = pack(cx, &args)?;
+                        let h = match &handed {
+                            Some(e) => Some(e(cx)?),
+                            None => None,
+                        };
+                        cx.env.deeper(|| fr.name(), || fr.call(cx.env, x, h))
+                    }),
+                    false => {
+                        let (before, last) = (a.args.len(), a.last.is_some());
+                        Box::new(move |cx| {
+                            let f = f.value(cx, false)?;
+                            let mut given: Vec<Option<Value>> = vec![None; n];
+                            for (k, e) in args.iter().enumerate() {
+                                let v = e(cx)?;
+                                match k < before {
+                                    true => given[k] = Some(v),
+                                    false if last => given[n - 1] = Some(v),
+                                    false => {}
+                                }
+                            }
+                            if let Some(e) = &handed {
+                                e(cx)?;
+                            }
+                            Ok(Value::Fn(closure_of(FnValue::Partial { f, given: given.into() })))
+                        })
+                    }
+                }
+            }
+        };
+        Ok(Ex::V(match a.written.clone() {
+            None => inner,
+            Some(w) => Box::new(move |cx| cx.env.deeper(|| w.to_string(), || inner(cx))),
+        }))
+    }
+
+    /// The function value `c`, made where `a` applies it, run in place: one call deeper, its
+    /// parameters and copies bound in this frame.
+    fn applied(&mut self, a: &'f ir::Apply, c: &'f ir::Closure, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<E> {
+        let params: Vec<Option<u32>> = c.params.iter().map(|p| self.slot_if_read(*p)).collect();
+        let mut vals = Vec::new();
+        for (k, x) in a.args.iter().chain(&a.last).enumerate() {
+            vals.push((self.operand(x, fused, here)?, params.get(k).copied().flatten()));
+        }
+        let handed = match (c.handed, &a.handed) {
+            (Some(_), Some(h)) => Some(self.operand(h, fused, here)?),
+            _ => None,
+        };
+        let hslot = c.handed.and_then(|h| self.slot_if_read(h));
+        let last = (hslot.is_some() && handed.is_none()).then(|| params.len().checked_sub(1)).flatten();
+        let mut caps = Vec::new();
+        for (o, i) in &c.captures {
+            let e = self.capture(*o, fused, here)?;
+            caps.push((e, self.slot_if_read(*i)));
+        }
+        let body = self.block(&c.body)?;
+        let out = self.conv_opt(&c.out)?;
+        let name = c.name.clone();
+        Ok(Box::new(move |cx| {
+            let mut kept = None;
+            for (k, (e, s)) in vals.iter().enumerate() {
+                match (s, last == Some(k)) {
+                    (Some(s), false) => e.put(cx, &cx.slots[*s as usize])?,
+                    (s, _) => {
+                        let v = e.eval(cx)?;
+                        if last == Some(k) {
+                            kept = Some(v.clone());
+                        }
+                        if let Some(s) = s {
+                            cx.slots[*s as usize].set(v);
+                        }
+                    }
+                }
+            }
+            if let Some(hs) = hslot {
+                let h = match &handed {
+                    Some(e) => e.eval(cx)?,
+                    None => kept.unwrap_or(Value::Nothing),
+                };
+                cx.slots[hs as usize].set(h);
+            }
+            for (e, s) in &caps {
+                let v = e(cx)?;
+                if let Some(s) = s {
+                    cx.slots[*s as usize].set(v);
+                }
+            }
+            cx.env.deeper(|| name.to_string(), || run_out(&body, &out, cx))
+        }))
+    }
+
+    /// The copy a function value takes of the local `o`: a function's value, frozen.
+    fn capture(&mut self, o: LocalId, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<E> {
+        let a = Atom::Local(o);
+        match self.is_fn(o) {
+            true => {
+                let src = self.fn_src(&a, fused, here)?;
+                Ok(Box::new(move |cx| src.value(cx, false).map(Value::Fn)))
+            }
+            false => Ok(self.operand(&a, fused, here)?.e()),
+        }
+    }
+
+    fn copy_value(&mut self, c: &'f ir::Closure, fused: &mut Vec<(LocalId, Ex)>, here: &[LocalId]) -> R<Ex> {
+        let mut caps = Vec::new();
+        for (o, _) in &c.captures {
+            caps.push(self.capture(*o, fused, here)?);
+        }
+        self.sizes.push(0);
+        let code = self.copy_code(c);
+        let size = self.sizes.pop().expect("a frame") as usize;
+        let code = Arc::new(CopyCode { size, ..code? });
+        Ok(Ex::V(Box::new(move |cx| {
+            let mut captured = Vec::with_capacity(caps.len());
+            for e in &caps {
+                captured.push(e(cx)?);
+            }
+            Ok(Value::Fn(closure_of(FnValue::Copy { code: code.clone(), captured: captured.into(), dicts: cx.dicts.cloned() })))
+        })))
+    }
+
+    fn copy_code(&mut self, c: &'f ir::Closure) -> R<CopyCode> {
+        let captures = c.captures.iter().map(|(_, i)| self.slot_if_read(*i)).collect();
+        let params = c.params.iter().map(|p| self.slot_if_read(*p)).collect();
+        let handed = c.handed.and_then(|h| self.slot_if_read(h));
+        let body = self.block(&c.body)?;
+        let out = self.conv_opt(&c.out)?;
+        Ok(CopyCode { size: 0, params, handed, captures, body, out, name: c.name.clone() })
+    }
+
+    fn by_ref(&mut self, c: &'f ir::Closure) -> R<ByRef> {
+        let params = c.params.iter().map(|p| self.slot_if_read(*p)).collect();
+        let body = self.block(&c.body)?;
+        let out = self.conv_opt(&c.out)?;
+        let mut used = Vec::new();
+        free_in(&c.body, &mut c.params.clone(), &mut used);
+        let (mut free, mut free_fns) = (Vec::new(), Vec::new());
+        for l in used {
+            if let Some(s) = &self.statics[l as usize] {
+                free.extend_from_slice(&s.free);
+                free_fns.extend_from_slice(&s.free_fns);
+            } else if let Some(k) = self.fnp[l as usize] {
+                free_fns.push(k);
+            } else if let Some(s) = self.slot[l as usize] {
+                free.push(s);
+            }
+        }
+        free.sort_unstable();
+        free.dedup();
+        free_fns.sort_unstable();
+        free_fns.dedup();
+        Ok(ByRef { params, body, out, name: c.name.clone(), value_name: c.value_name.clone(), free: free.into(), free_fns: free_fns.into() })
+    }
+
+    fn conv_opt(&mut self, c: &Option<Conv>) -> R<Option<Arc<ConvCode>>> {
+        Ok(match c {
+            Some(c) => Some(Arc::new(self.conv(c)?)),
+            None => None,
+        })
+    }
+
+    fn conv(&mut self, c: &Conv) -> R<ConvCode> {
+        Ok(match c {
+            Conv::Fn { f, dicts, .. } => ConvCode::Fn(Target::new(*f), self.dicts(dicts)?),
+            Conv::Builtin { callee, dicts, .. } => match callee.id.map(|id| &BUILTINS[id]) {
+                Some(b) => match &b.imp {
+                    Impl::Native(f) | Impl::Unstructural(f) => ConvCode::Native(f.clone(), b.constrained, self.dicts(dicts)?),
+                    _ => return Err(format!("the conversion {} runs in place", callee.name)),
+                },
+                None => ConvCode::Tag(super::sums::tag_id(callee.name.rsplit('.').next().unwrap_or(&callee.name))),
+            },
+        })
+    }
+
+    fn dict(&self, d: &DictExpr) -> R<DictCode> {
+        Ok(match d {
+            DictExpr::Param(k) => DictCode::Param(*k),
+            DictExpr::Impl { imp, subs, .. } => {
+                let def = self.st.impl_def(*imp).clone();
+                DictCode::Make(def.tr.clone(), Some(def), subs.iter().map(|s| self.dict(s)).collect::<R<_>>()?)
+            }
+            DictExpr::Tuple { tr, subs } => {
+                let t = self.st.trait_named(tr).ok_or_else(|| format!("the trait {tr}"))?.clone();
+                DictCode::Make(t, None, subs.iter().map(|s| self.dict(s)).collect::<R<_>>()?)
+            }
+        })
+    }
+
+    fn dicts(&self, ds: &[DictExpr]) -> R<Dicts> {
+        Ok(Dicts::new(ds.iter().map(|d| self.dict(d)).collect::<R<_>>()?))
+    }
+}
+
+/// A call of a function.
+struct CallCode {
+    target: Target,
+    args: Box<[Arg]>,
+    input: Option<Ex>,
+    dicts: Dicts,
+    depth: u8,
+}
+
+impl CallCode {
+    #[inline]
+    fn run(&self, cx: &Ctx) -> Result<Value, Error> {
+        let code = self.target.get(cx.env)?;
+        let dicts = self.dicts.eval(cx.dicts);
+        with_slots(code.size, |slots| {
+            let mut fns = Vec::new();
+            for (a, p) in self.args.iter().zip(code.params.iter()) {
+                match (a, p) {
+                    (Arg::Val(e), ParamAt::Value(Some(s))) => e.put(cx, &slots[*s as usize])?,
+                    (Arg::Val(e), ParamAt::Value(None)) => drop(e.eval(cx)?),
+                    (Arg::Fn(f), ParamAt::Fn(_)) => fns.push(f.get(cx)?),
+                    (Arg::Val(e), ParamAt::Fn(_)) => fns.push(FnRef::Val(fn_of(e.eval(cx)?)?)),
+                    (Arg::Fn(f), ParamAt::Value(s)) => {
+                        let v = Value::Fn(f.value(cx, false)?);
+                        if let Some(s) = s {
+                            slots[*s as usize].set(v);
+                        }
+                    }
+                }
+            }
+            match (&self.input, code.input) {
+                (Some(e), Some(s)) => e.put(cx, &slots[s as usize])?,
+                (Some(e), None) => drop(e.eval(cx)?),
+                (None, _) => {}
+            }
+            match self.depth {
+                0 => code.run(cx.env, slots, fns, dicts),
+                1 => cx.env.deeper(|| code.name.clone(), || code.run(cx.env, slots, fns, dicts)),
+                k => {
+                    let mut once = Some(move || code.run(cx.env, slots, fns, dicts));
+                    deeper_by(cx.env, &code.name, k, &mut || once.take().expect("one call")())
+                }
+            }
+        })
+    }
+
+    /// The call of the function whose body runs, made in tail position: kept for that body's
+    /// next round. `params` says which parameters are function parameters, and of those which
+    /// it passes on as they are.
+    fn tail(&self, cx: &Ctx, params: &[Option<bool>]) -> Result<Value, Error> {
+        let mut vals = Vec::with_capacity(self.args.len());
+        let mut fns = Vec::with_capacity(self.args.len());
+        for (a, p) in self.args.iter().zip(params) {
+            match (a, p) {
+                (Arg::Val(e), None) => {
+                    vals.push(Some(e.eval(cx)?));
+                    fns.push(None);
+                }
+                (Arg::Fn(f), None) => {
+                    vals.push(Some(Value::Fn(f.value(cx, false)?)));
+                    fns.push(None);
+                }
+                (_, Some(true)) => {
+                    vals.push(None);
+                    fns.push(None);
+                }
+                (Arg::Fn(f), Some(false)) => {
+                    vals.push(None);
+                    fns.push(Some(f.value(cx, matches!(f, FnSrc::Static(_)))?));
+                }
+                (Arg::Val(e), Some(false)) => {
+                    vals.push(None);
+                    fns.push(Some(fn_of(e.eval(cx)?)?));
+                }
+            }
+        }
+        let input = match &self.input {
+            Some(e) => e.eval(cx)?,
+            None => Value::Nothing,
+        };
+        let next = cx.next.ok_or_else(|| Error::new("internal error: a self tail call outside its function's body"))?;
+        *next.borrow_mut() = Some(Next { vals, fns, input });
+        super::vars::leaving_for_tail_call();
+        Ok(Value::Nothing)
+    }
+}
+
+fn deeper_by(env: &Run, name: &str, k: u8, f: &mut dyn FnMut() -> Result<Value, Error>) -> Result<Value, Error> {
+    match k {
+        0 => f(),
+        k => env.deeper(|| name.to_string(), || deeper_by(env, name, k - 1, f)),
+    }
+}
+
+/// The value of the arguments `args`: the one, or a tuple of several.
+fn pack(cx: &Ctx, args: &[E]) -> Result<Value, Error> {
+    match args {
+        [e] => e(cx),
+        es => {
+            let mut vs = Vec::with_capacity(es.len());
+            for e in es {
+                vs.push(e(cx)?);
+            }
+            Ok(Value::Tuple(vs.into()))
+        }
+    }
+}
+
+/// A call of a built-in.
+struct BuiltinCode {
+    f: NativeFn,
+    choose: Option<Arc<super::builtins::Choose>>,
+    constrained: bool,
+    args: Box<[Arg]>,
+    /// Some argument is evaluated: a value, or a function value.
+    evaluates: bool,
+    last: Option<Ex>,
+    dicts: Dicts,
+}
+
+impl BuiltinCode {
+    #[inline]
+    fn run(&self, cx: &Ctx) -> Result<Value, Error> {
+        match (self.evaluates, self.args.len()) {
+            (false, _) => self.go(cx, &[]),
+            (true, n @ 1..=4) => {
+                let mut vals: [Value; 4] = std::array::from_fn(|_| Value::Nothing);
+                self.fill(cx, &mut vals[..n])?;
+                self.go(cx, &vals[..n])
+            }
+            (true, n) => {
+                let mut vals = vec![Value::Nothing; n];
+                self.fill(cx, &mut vals)?;
+                self.go(cx, &vals)
+            }
+        }
+    }
+
+    #[inline]
+    fn fill(&self, cx: &Ctx, vals: &mut [Value]) -> Result<(), Error> {
+        for (k, a) in self.args.iter().enumerate() {
+            match a {
+                Arg::Val(e) => vals[k] = e.eval(cx)?,
+                Arg::Fn(FnSrc::Val(e)) => vals[k] = e(cx)?,
+                Arg::Fn(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn go(&self, cx: &Ctx, vals: &[Value]) -> Result<Value, Error> {
+        let last = match &self.last {
+            Some(e) => e.eval(cx)?,
+            None => Value::Nothing,
+        };
+        let args = ArgFns { args: &self.args, cx, vals };
+        let call = Call::of_ir(&args, vals, cx.env);
+        let run = || -> Result<Value, Error> {
+            match &self.choose {
+                Some(choose) => {
+                    let (i, v) = choose(&call, Last::Own(last))?;
+                    failed().map_or(Ok(()), Err)?;
+                    args.run(i, v)
+                }
+                None => self.f.call(&call, Last::Own(last)),
+            }
+        };
+        let r = match self.constrained {
+            false => run(),
+            true => cx.env.with_state(Rc::new(WhereDicts(self.dicts.eval(cx.dicts).unwrap_or_else(|| Arc::from([])))), run),
+        };
+        after(r)
+    }
+}
+
+/// The function arguments of a call of a built-in, a function value's in `vals`.
+struct ArgFns<'a> {
+    args: &'a [Arg],
+    cx: &'a Ctx<'a>,
+    vals: &'a [Value],
+}
+
+impl IrArgs for ArgFns<'_> {
+    fn len(&self) -> usize {
+        self.args.len()
+    }
+
+    #[inline]
+    fn run(&self, i: usize, v: Value) -> Result<Value, Error> {
+        match &self.args[i] {
+            Arg::Fn(FnSrc::Static(c)) => c.call(self.cx, v),
+            Arg::Fn(FnSrc::Param(k)) => self.cx.fns[*k as usize].call(self.cx.env, v, None),
+            Arg::Fn(FnSrc::Val(_)) => match &self.vals[i] {
+                Value::Fn(c) => call_closure(self.cx.env, c, v, None),
+                _ => Err(Error::new(format!("internal error: argument {i} is no function"))),
+            },
+            Arg::Val(_) => Err(Error::new(format!("internal error: argument {i} is no function"))),
+        }
+    }
+
+    fn name(&self, i: usize) -> String {
+        match &self.args[i] {
+            Arg::Fn(FnSrc::Static(c)) => c.name.to_string(),
+            Arg::Fn(FnSrc::Param(k)) => self.cx.fns[*k as usize].name(),
+            Arg::Fn(FnSrc::Val(_)) => match &self.vals[i] {
+                Value::Fn(c) => c.name(),
+                _ => String::new(),
+            },
+            Arg::Val(_) => String::new(),
+        }
+    }
+}
+
+// The IR read.
+
+/// How many times each local of `b` is read, inside its blocks too.
+fn count(b: &Block, uses: &mut [u32]) {
+    let add = |a: &Atom, uses: &mut [u32]| {
+        if let Atom::Local(l) = a {
+            uses[*l as usize] += 1;
+        }
+    };
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let(_, r) | StmtKind::Do(r) => {
+                rhs_atoms(r, &mut |a| add(a, uses));
+                for blk in rhs_blocks(r) {
+                    count(blk, uses);
+                }
+            }
+            StmtKind::SetGlobal(_, a) | StmtKind::Unpack(_, a) => add(a, uses),
+        }
+    }
+    add(&b.ret, uses);
+}
+
+/// The atoms `r` reads itself, not those of its blocks, in the order it reads them.
+fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
+    match r {
+        Rhs::Atom(a) | Rhs::Freeze(a) | Rhs::Then(a, _) | Rhs::Convert(_, a) => f(a),
+        Rhs::Global(_) | Rhs::Logic(..) | Rhs::Scope(_) | Rhs::Define(..) => {}
+        Rhs::Call(c) => {
+            c.args.iter().for_each(&mut *f);
+            f(&c.input);
+        }
+        Rhs::Builtin(c) => c.args.iter().chain(&c.last).for_each(f),
+        Rhs::Op(_, xs) | Rhs::Tuple(xs) => xs.iter().for_each(f),
+        Rhs::Same(a, b) => {
+            f(a);
+            f(b);
+        }
+        Rhs::Method(m) => m.args.iter().chain(&m.last).for_each(f),
+        Rhs::Case(c) => f(&c.on),
+        Rhs::Tag(t) => t.value.iter().for_each(f),
+        Rhs::Closure(c) => c.captures.iter().for_each(|(o, _)| f(&Atom::Local(*o))),
+        Rhs::Apply(a) => {
+            f(&a.f);
+            a.args.iter().chain(&a.last).chain(&a.handed).for_each(f);
+        }
+    }
+}
+
+fn rhs_blocks(r: &Rhs) -> Vec<&Block> {
+    match r {
+        Rhs::Logic(_, bs) => bs.iter().collect(),
+        Rhs::Case(c) => c.arms.iter().map(|a| &a.body).collect(),
+        Rhs::Closure(c) => vec![&c.body],
+        Rhs::Scope(b) | Rhs::Define(_, b) => vec![b],
+        _ => Vec::new(),
+    }
+}
+
+/// Whether the statement `s` binds the local `l`, inside its blocks too.
+fn stmt_binds(s: &ir::Stmt, l: LocalId) -> bool {
+    match &s.kind {
+        StmtKind::Let(x, r) => *x == l || rhs_binds(r, l),
+        StmtKind::Do(r) => rhs_binds(r, l),
+        StmtKind::Unpack(ls, _) => ls.contains(&Some(l)),
+        StmtKind::SetGlobal(..) => false,
+    }
+}
+
+fn rhs_binds(r: &Rhs, l: LocalId) -> bool {
+    let arms = matches!(r, Rhs::Case(c) if c.arms.iter().any(|a| a.bind == Some(l)));
+    arms || rhs_blocks(r).into_iter().any(|b| b.stmts.iter().any(|s| stmt_binds(s, l)))
+}
+
+/// The locals `b` reads that it does not bind, `bound` bound (`generate`'s `free_locals`).
+fn free_in(b: &Block, bound: &mut Vec<LocalId>, used: &mut Vec<LocalId>) {
+    let read = |a: &Atom, bound: &[LocalId], used: &mut Vec<LocalId>| {
+        if let Atom::Local(l) = a
+            && !bound.contains(l)
+            && !used.contains(l)
+        {
+            used.push(*l);
+        }
+    };
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let(_, r) | StmtKind::Do(r) => {
+                rhs_atoms(r, &mut |a| read(a, bound, used));
+                match r {
+                    Rhs::Closure(c) => {
+                        let mut inner = bound.clone();
+                        inner.extend(c.params.iter().copied().chain(c.handed).chain(c.captures.iter().map(|(_, i)| *i)));
+                        free_in(&c.body, &mut inner, used);
+                    }
+                    Rhs::Case(c) => {
+                        for a in &c.arms {
+                            let mut inner = bound.clone();
+                            inner.extend(a.bind);
+                            free_in(&a.body, &mut inner, used);
+                        }
+                    }
+                    Rhs::Logic(_, bs) => {
+                        for blk in bs {
+                            free_in(blk, &mut bound.clone(), used);
+                        }
+                    }
+                    Rhs::Scope(blk) | Rhs::Define(_, blk) => free_in(blk, bound, used),
+                    _ => {}
+                }
+                if let StmtKind::Let(l, _) = &s.kind {
+                    bound.push(*l);
+                }
+            }
+            StmtKind::SetGlobal(_, a) => read(a, bound, used),
+            StmtKind::Unpack(ls, a) => {
+                read(a, bound, used);
+                bound.extend(ls.iter().flatten().copied());
+            }
+        }
+    }
+    read(&b.ret, bound, used);
+}

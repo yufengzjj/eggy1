@@ -13,6 +13,7 @@ pub(crate) mod defs;
 pub(crate) mod elab;
 pub(crate) mod error;
 pub(crate) mod eval;
+pub(crate) mod exec;
 pub(crate) mod hash;
 pub(crate) mod flow;
 pub(crate) mod infer;

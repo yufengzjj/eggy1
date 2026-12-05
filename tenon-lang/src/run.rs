@@ -121,7 +121,10 @@ pub fn execute_then<R>(
     options: &Options,
     f: impl FnOnce() -> R,
 ) -> Result<(Ran, R), Error> {
-    parsing(&mut p.globals.clone(), || super::eval::with_print(options.print.clone(), || run_program(p, options.max_depth, f)))
+    parsing(&mut p.globals.clone(), || super::eval::with_print(options.print.clone(), || match super::exec::chosen(p) {
+        true => super::exec::run_program(p, options.max_depth, f),
+        false => run_program(p, options.max_depth, f),
+    }))
 }
 
 /// `execute_then` with the names of `p` the ones the parse under way defines, as the program

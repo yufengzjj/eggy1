@@ -357,6 +357,8 @@ pub(crate) enum FnBody {
     Term(std::sync::Arc<super::compile::Lambda>),
     /// The step of the junction's run of the number (`StepLink`).
     Step(u64),
+    /// A function value the code of the IR made (`exec`).
+    Ir(Rc<super::exec::FnValue>),
 }
 
 impl Closure {
@@ -393,6 +395,7 @@ impl Closure {
         match &self.body {
             FnBody::Term(l) => super::ast::show(&l.pipe),
             FnBody::Step(_) => "step".into(),
+            FnBody::Ir(f) => f.name(),
         }
     }
 
@@ -400,7 +403,7 @@ impl Closure {
     pub(crate) fn pipe(&self) -> Option<&Pipe> {
         match &self.body {
             FnBody::Term(l) => Some(&l.pipe),
-            FnBody::Step(_) => None,
+            FnBody::Step(_) | FnBody::Ir(_) => None,
         }
     }
 

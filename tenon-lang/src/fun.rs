@@ -195,7 +195,7 @@ impl<'a> Fun<'a> {
             return Fun::of_body(None, env.passes, Body::Step(s), None, None, env.steps, &env.cx.shared.lend());
         }
         let lex = env.lex_rc();
-        Fun::new(At::Arg(call.args().clone(), i), Some(lex), env.passes, env.steps, &env.cx.shared.lend())
+        Fun::new(At::Arg(call.site().expect("a call of written arguments").clone(), i), Some(lex), env.passes, env.steps, &env.cx.shared.lend())
     }
 
     /// Tells functions apart in memo keys: no two functions that may give different results

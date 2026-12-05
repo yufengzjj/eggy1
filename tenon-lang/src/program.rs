@@ -41,6 +41,8 @@ pub struct Compiled {
     pub(crate) frames: Frames,
     /// Its IR as far as it is lowered.
     pub(crate) lowered: super::ir::Lowered,
+    /// The code of its functions made from the IR so far (`exec`).
+    pub(crate) made: super::exec::Made,
 }
 
 /// The layout of the frame of each sequence of top-level steps, by `Top::seq`; the copies of a

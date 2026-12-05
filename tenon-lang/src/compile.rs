@@ -1534,6 +1534,7 @@ fn run_term(env: &Run, c: &Closure, last: Last) -> Result<Value, Error> {
             Last::Ref(v) => l.expr()(env, v),
             Last::Own(v) => l.step()(env, v),
         }),
+        FnBody::Ir(f) => f.call(env, last.value(), None),
     })?;
     env.conv(c.out.as_deref(), r)
 }

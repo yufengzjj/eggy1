@@ -56,6 +56,11 @@ pub(crate) struct State {
     closed_args: FastMap<(u64, usize, usize), bool>,
     names: Arc<text::Names>,
     main: Option<FnDef>,
+    /// The position in `vars` of each global, by `GlobalId`.
+    global_vars: Vec<usize>,
+    /// The implementation of each `ImplId`, and the traits dictionaries name, by full name.
+    impl_defs: Vec<Arc<crate::traits::ImplDef>>,
+    traits: FastMap<String, Arc<crate::traits::Trait>>,
 }
 
 impl State {
@@ -75,6 +80,9 @@ impl State {
             closed_args: FastMap::default(),
             names: text::Names::new(c.globals.clone()),
             main: None,
+            global_vars: Vec::new(),
+            impl_defs: Vec::new(),
+            traits: FastMap::default(),
         }
     }
 
@@ -94,7 +102,23 @@ impl State {
         let ty = crate::vars::type_of(i).unwrap_or(Ty::Nothing);
         self.globals.push(Global { name: crate::vars::var(i).full(), ty });
         self.global_ids.insert(i, id);
+        self.global_vars.push(i);
         id
+    }
+
+    /// The position in `vars` of the global `g`.
+    pub(crate) fn global_var(&self, g: GlobalId) -> usize {
+        self.global_vars[g as usize]
+    }
+
+    /// The implementation `i` stands for.
+    pub(crate) fn impl_def(&self, i: ImplId) -> &Arc<crate::traits::ImplDef> {
+        &self.impl_defs[i as usize]
+    }
+
+    /// The trait of the full name `tr` a dictionary names.
+    pub(crate) fn trait_named(&self, tr: &str) -> Option<&Arc<crate::traits::Trait>> {
+        self.traits.get(tr)
     }
 }
 
@@ -133,7 +157,6 @@ struct Lowering<'c> {
 }
 
 /// What lowering a program has made so far, kept with it; a copy of the program starts afresh.
-#[cfg_attr(not(test), expect(dead_code, reason = "the closure compilation lowers through it from 15b-7c"))]
 #[derive(Default)]
 pub(crate) struct Lowered(std::sync::Mutex<Option<State>>);
 
@@ -193,6 +216,31 @@ impl Compiled {
         let st = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or_else(|| Error::new("nothing lowered"))?;
         let names = st.names.clone();
         names.enter(|| Lowering { c: self, st }.program()).map_err(Error::new)
+    }
+}
+
+impl Compiled {
+    /// `k` on the function `f` (the top level for `None`), lowered where it is not yet, and what
+    /// lowering has made so far; `k` lowers nothing itself.
+    pub(crate) fn with_lowered<T>(&self, f: Option<FnId>, k: impl FnOnce(&FnDef, &State) -> T) -> Result<T, Error> {
+        let mut held = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner());
+        let st = held.take().unwrap_or_else(|| State::new(self));
+        let names = st.names.clone();
+        let mut lw = Lowering { c: self, st };
+        let r = names.enter(|| match f {
+            None if lw.st.main.is_none() => lw.main().map(|m| lw.st.main = Some(m)),
+            None => Ok(()),
+            Some(f) => lw.function(f),
+        });
+        let out = r.map(|()| {
+            let fd = match f {
+                None => lw.st.main.as_ref(),
+                Some(f) => lw.st.fns[f as usize].as_ref(),
+            };
+            k(fd.expect("a function lowered"), &lw.st)
+        });
+        *held = Some(lw.st);
+        out.map_err(Error::new)
     }
 }
 
@@ -347,6 +395,8 @@ impl<'c> Lowering<'c> {
         let id = self.st.impls.len() as ImplId;
         let tr = full(&imp.tr.module, &imp.tr.name);
         self.st.impls.push(ImplInfo { tr: tr.clone(), head: imp.head.clone(), module: imp.module.clone(), methods: Vec::new() });
+        self.st.impl_defs.push(imp.clone());
+        self.st.traits.entry(tr.clone()).or_insert_with(|| imp.tr.clone());
         self.st.impl_ids.insert(k, id);
         let mut methods = Vec::with_capacity(imp.methods.len());
         for m in &imp.methods {
@@ -366,8 +416,9 @@ impl<'c> Lowering<'c> {
     }
 
     fn dict(&mut self, d: &crate::traits::Dict) -> DictExpr {
-        let (tr, imp, subs) = d.parts();
-        let tr = full(&tr.module, &tr.name);
+        let (t, imp, subs) = d.parts();
+        let tr = full(&t.module, &t.name);
+        self.st.traits.entry(tr.clone()).or_insert_with(|| t.clone());
         let subs = subs.iter().map(|s| self.dict(s)).collect();
         match imp {
             Some(i) => DictExpr::Impl { tr, imp: self.impl_id(&i), subs },
@@ -380,8 +431,9 @@ impl<'c> Lowering<'c> {
         match s {
             DictSrc::Built(d) => self.dict(d),
             DictSrc::Slot(k) => DictExpr::Param(*k),
-            DictSrc::Impl(tr, imp, subs) => {
-                let tr = full(&tr.module, &tr.name);
+            DictSrc::Impl(t, imp, subs) => {
+                let tr = full(&t.module, &t.name);
+                self.st.traits.entry(tr.clone()).or_insert_with(|| t.clone());
                 let subs = subs.iter().map(|s| self.dict_src(s)).collect();
                 match imp.imp() {
                     Some(i) => DictExpr::Impl { tr, imp: self.impl_id(&i), subs },

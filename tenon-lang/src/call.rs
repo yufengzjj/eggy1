@@ -13,22 +13,46 @@ pub(crate) type Step<'c> = &'c (dyn Fn(Last) -> Result<Value, Error> + 'c);
 
 /// A call of a native function, made on the stack for each call.
 pub struct Call<'c> {
-    args: &'c Arc<Site>,
+    args: Args<'c>,
     values: &'c [Value],
     env: &'c Run<'c>,
     step: Option<Step<'c>>,
 }
 
+/// Where a call's function arguments come from: the arguments as written, which code runs, or
+/// the closures the IR's code made of them (`exec`).
+#[derive(Clone, Copy)]
+enum Args<'c> {
+    Site(&'c Arc<Site>),
+    Ir(&'c dyn IrArgs),
+}
+
+/// The function arguments of a call the code of the IR makes, by their place among the
+/// arguments.
+pub(crate) trait IrArgs {
+    fn len(&self) -> usize;
+    /// The function argument `i` applied to `v`.
+    fn run(&self, i: usize, v: Value) -> Result<Value, Error>;
+    /// What the function argument `i` is written as, for errors.
+    fn name(&self, i: usize) -> String;
+}
+
 impl<'c> Call<'c> {
     #[inline]
     pub(crate) fn new(args: &'c Arc<Site>, values: &'c [Value], env: &'c Run<'c>) -> Call<'c> {
-        Call { args, values, env, step: None }
+        Call { args: Args::Site(args), values, env, step: None }
+    }
+
+    /// The call whose function arguments `args` gives, the values of the others `values`.
+    #[inline]
+    pub(crate) fn of_ir(args: &'c dyn IrArgs, values: &'c [Value], env: &'c Run<'c>) -> Call<'c> {
+        Call { args: Args::Ir(args), values, env, step: None }
     }
 
     /// The call `args` of a junction's built-in, `step` its first argument.
     #[inline]
     pub(crate) fn of_step(args: &'c Arc<Site>, env: &'c Run<'c>, step: Step<'c>) -> Call<'c> {
-        Call { args, values: &[], env, step: Some(step) }
+        Call { args: Args::Site(args), values: &[], env, step: Some(step) }
     }
 
     /// The step argument `i` is, where it is the step of a junction.
@@ -37,10 +61,23 @@ impl<'c> Call<'c> {
         self.step.filter(|_| i == 0)
     }
 
-    /// The arguments as written, function arguments among them, as code runs them.
+    /// The arguments as written, function arguments among them, as code runs them; none for a
+    /// call the code of the IR makes.
     #[inline]
-    pub(crate) fn args(&self) -> &'c Arc<Site> {
-        self.args
+    pub(crate) fn site(&self) -> Option<&'c Arc<Site>> {
+        match self.args {
+            Args::Site(s) => Some(s),
+            Args::Ir(_) => None,
+        }
+    }
+
+    /// What the function argument `i` of a call the code of the IR makes is written as.
+    #[inline]
+    pub(crate) fn ir_name(&self, i: usize) -> Option<String> {
+        match self.args {
+            Args::Site(_) => None,
+            Args::Ir(a) => Some(a.name(i)),
+        }
     }
 
     /// The values of the value arguments, `Value::Nothing` in the places of the others.
@@ -63,7 +100,10 @@ impl<'c> Call<'c> {
     /// How many arguments the call writes.
     #[inline]
     pub(crate) fn arg_count(&self) -> usize {
-        self.args.len()
+        match self.args {
+            Args::Site(s) => s.len(),
+            Args::Ir(a) => a.len(),
+        }
     }
 
     /// The context of the run the call is in.
@@ -78,9 +118,10 @@ impl<'c> Call<'c> {
         if let Some(e) = super::eval::failed() {
             return Err(e);
         }
-        match self.step(i) {
-            Some(s) => s(Last::Own(v)),
-            None => run_arg(self.args, i, v, self.env),
+        match (self.step(i), self.args) {
+            (Some(s), _) => s(Last::Own(v)),
+            (None, Args::Site(s)) => run_arg(s, i, v, self.env),
+            (None, Args::Ir(a)) => a.run(i, v),
         }
     }
 
@@ -97,12 +138,14 @@ impl<'c> Call<'c> {
     /// Whether the condition argument `i` is not 0 for `v`.
     #[inline(always)]
     pub(crate) fn test(&self, i: usize, v: &Value) -> Result<bool, Error> {
-        let n = match self.step(i) {
-            Some(s) => s(Last::Ref(v)).and_then(|w| match w {
-                Value::Word(n) => Ok(n),
-                w => Err(super::eval::no_word_of("step", &w)),
-            }),
-            None => self.args.cond_code(i)(self.env, v),
+        let word = |w: Value| match w {
+            Value::Word(n) => Ok(n),
+            w => Err(super::eval::no_word_of("step", &w)),
+        };
+        let n = match (self.step(i), self.args) {
+            (Some(s), _) => s(Last::Ref(v)).and_then(word),
+            (None, Args::Site(s)) => s.cond_code(i)(self.env, v),
+            (None, Args::Ir(a)) => a.run(i, v.clone()).and_then(word),
         };
         n.map(|n| n != 0)
     }

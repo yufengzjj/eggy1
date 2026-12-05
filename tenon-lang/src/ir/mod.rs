@@ -17,7 +17,7 @@ pub use crate::rep::Shape;
 pub use crate::types::{Hint, Rep as ParamRep, Sum, Ty};
 pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
-pub(crate) use lower::Lowered;
+pub(crate) use lower::{Lowered, State};
 pub use lower::{callee, extern_path, foreign_path, lower, lower_with, num, text};
 pub use mono::mono;
 pub use own::ownership;

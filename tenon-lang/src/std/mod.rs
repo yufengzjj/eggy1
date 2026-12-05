@@ -141,12 +141,12 @@ fn own() -> Vec<(&'static str, Impl)> {
     let op = Impl::Operator;
     vec![
         ("pipe.union", Impl::owned(|c, l| {
-            let n = c.args().len();
+            let n = c.arg_count();
             let ps: Vec<_> = (0..n).map(|i| move |x: Vec<Value>| c.run(i, Value::Seq(x)).map(Value::into_elems)).collect();
             super::rt::pipe::union(&ps, l.into_elems()).map(Value::Seq)
         })),
         ("pipe.first", Impl::owned(|c, l| {
-            let n = c.args().len();
+            let n = c.arg_count();
             let d = c.dicts()[0].clone();
             let ps: Vec<_> = (0..n).map(|i| move |x: Vec<Value>| c.run(i, Value::Seq(x)).map(Value::into_elems)).collect();
             super::rt::pipe::first(|a, b| d.eq(c.env(), a, b), &ps, l.into_elems()).map(Value::Seq)
@@ -248,11 +248,12 @@ fn assert_value(c: &Call, set: Value) -> Result<Value, Error> {
 /// Evaluates each argument in order, then writes each by its dictionary of `show`; without
 /// arguments, the value it is given.
 fn print_values(c: &Call, set: Value) -> Result<Value, Error> {
-    let args: &Site = c.args();
     let (env, dicts) = (c.env(), c.dicts());
-    let shown = match args.is_empty() {
-        true => vec![dicts[0].show(env, &set)?],
-        false => {
+    let shown = match c.site() {
+        _ if c.arg_count() == 0 => vec![dicts[0].show(env, &set)?],
+        None => c.values().iter().zip(dicts.iter()).map(|(v, d)| d.show(env, v)).collect::<Result<Vec<_>, _>>()?,
+        Some(args) => {
+            let args: &Site = args;
             let mut vals = Vec::with_capacity(args.len());
             for (i, a) in args.iter().enumerate() {
                 vals.push(match a {

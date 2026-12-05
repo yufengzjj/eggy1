@@ -8,12 +8,13 @@ use std::path::Path;
 /// The items std uses that are not public: `MODULE::NAME` reached by a path, `TYPE::NAME` an
 /// item of a type.
 const INTERNAL: &[&str] = &[
-    "Call::args",
+    "Call::arg_count",
     "Call::dicts",
     "Call::env",
     "Call::failed",
     "Call::holds",
     "Call::run",
+    "Call::site",
     "Call::value",
     "Call::values",
     "Dict::eq",
