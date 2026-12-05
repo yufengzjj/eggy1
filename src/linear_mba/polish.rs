@@ -49,7 +49,7 @@ fn join_constant(t: &T, w: &Ctx, lim: &PolishLims, sub: &Sub) -> Option<T> {
     for set in sets {
         let g: Vec<(u64, T)> = set.iter().flat_map(|&i| groups[i].1.clone()).collect();
         let others: Vec<(u64, T)> = (0..n).filter(|j| !set.contains(j)).flat_map(|j| groups[j].1.clone()).collect();
-        let alt = T::Op(Op::Add, vec![build_sum(&others, 0, w), sub.term(&build_sum(&g, konst, w), w)]);
+        let alt = T::Op(Op::Add, vec![build_sum(&others, 0, w), sub.term_of(build_sum(&g, konst, w), w)]);
         if size(&alt) < size(&best) {
             best = alt;
         }
@@ -176,11 +176,11 @@ fn move_groups(groups: &[Vec<(u64, T)>], konst: u64, size0: usize, w: &Ctx, lim:
                         gi.push((a, v.clone()));
                         gj.push((a.wrapping_neg() & w.mask, v.clone()));
                     }
-                    let rj = sub.term(&build_sum(&gj, 0, w), w);
+                    let rj = sub.term_of(build_sum(&gj, 0, w), w);
                     let others: Vec<(u64, T)> = (0..n).filter(|&k| k != i && k != j).flat_map(|k| groups[k].clone()).collect();
                     for with_konst in [false, true] {
                         let (k_in, k_out) = if with_konst { (konst, 0) } else { (0, konst) };
-                        let ri = sub.term(&build_sum(&gi, k_in, w), w);
+                        let ri = sub.term_of(build_sum(&gi, k_in, w), w);
                         let mut all = others.clone();
                         all.extend([(1, ri.clone()), (1, rj.clone())]);
                         // A negative first term costs a `Neg`; later ones become `Sub`.

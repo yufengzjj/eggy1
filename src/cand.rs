@@ -75,7 +75,7 @@ impl Foreign for Cand {
         if self.ty != o.ty {
             return false;
         }
-        if Rc::ptr_eq(&self.forms, &o.forms) {
+        if self.shares(o) {
             return true;
         }
         if let (Some(a), Some(b)) = (self.forms.text.get(), o.forms.text.get())
@@ -109,6 +109,11 @@ impl Cand {
     /// The same term with the origin `origin`.
     pub(crate) fn with_origin(&self, origin: &'static str) -> Cand {
         Cand { forms: self.forms.clone(), origin, ty: self.ty }
+    }
+
+    /// Whether `o` holds the same forms: a copy of this term, not only an equal one.
+    pub(crate) fn shares(&self, o: &Cand) -> bool {
+        Rc::ptr_eq(&self.forms, &o.forms)
     }
 
     /// The egglog text.

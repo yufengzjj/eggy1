@@ -37,7 +37,7 @@ pub(super) fn drop_leaves(t: &T, lv: &[T], w: &Ctx, lim: &RegionLims, sub: &Sub)
     if z == *t {
         return None;
     }
-    Some(sub.term(&z, w)).filter(|r| size(r) < size(t))
+    Some(sub.term_of(z, w)).filter(|r| size(r) < size(t))
 }
 
 /// `e(0)` and the leaves the region's value depends on, from its values on {0,1}^n,

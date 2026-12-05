@@ -324,7 +324,7 @@ fn bit_split(groups: &[(Vec<u64>, u64)], lv: &[T], arith: bool, e0: u64, w: &Ctx
             if low as usize + 1 >= limit || !w.take_budget(budget) {
                 return out;
             }
-            let t = T::Op(op, vec![sub.term(&side(&ps, a), w), sub.term(&side(&qs, b), w)]);
+            let t = T::Op(op, vec![sub.term_of(side(&ps, a), w), sub.term_of(side(&qs, b), w)]);
             limit = limit.min(size(&t));
             out.push(t);
         }

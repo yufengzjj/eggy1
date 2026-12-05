@@ -210,8 +210,7 @@ pub(crate) fn begin(time_limit: Option<Global>) {
 fn past(secs: f64) -> bool {
     let Some(g) = TIME_LIMIT_AT.with(|t| t.get()) else { return false };
     let at = g.word();
-    let end = clock_ns().saturating_add((secs * 1e9) as u64);
-    at != tenon_lang::INF && end >= at.saturating_mul(1_000_000)
+    at != tenon_lang::INF && clock_ns().saturating_add((secs * 1e9) as u64) >= at.saturating_mul(1_000_000)
 }
 
 /// `past`, the step then skipped (`skipped`): a function that builds or chooses terms gives its
@@ -478,34 +477,104 @@ impl<'f, 'a> Sub<'f, 'a> {
 
     /// Its main result on the term `t` of the run `w`: a pass over one term runs at once,
     /// counted as the pass it is; anything else on a context narrowed to `w`'s width.
-    fn on(&self, t: &Term, w: &Ctx) -> Option<Term> {
+    fn on<'t>(&self, t: In<'t>, w: &Ctx) -> Got<'t> {
         let fast = *self.fast.get_or_init(|| fast_of(self.native()));
-        let out = match (fast, self.native()) {
-            (Some(fast), Some(n)) => n.with_values(|vals, funs| Some(fast(t, w, vals, funs).unwrap_or_else(|| t.clone()))),
-            _ => {
-                let input = vec![Cand::named(t.clone(), "input", w.ty())];
-                let ctx = Rc::new(w.narrow(w.w));
-                let out = match self.via {
-                    Via::Step(cx, s) => cx.with_state(ctx, || cx.scoped(|| s.call(cx, input))),
-                    Via::Fun(f) => f.call_with(input.make(), ctx).map(Data::read),
-                };
-                out.map(|o: Vec<Cand>| o.into_iter().next().map(Cand::into_tree))
+        if let Some(fast) = fast
+            && let Some(n) = self.native()
+        {
+            return match n.with_values(|vals, funs| fast(t.get(), w, vals, funs)).inspect_err(Error::fail) {
+                Ok(Some(r)) => Got::New(r),
+                Ok(None) => Got::Same(t),
+                Err(_) => Got::Gone(t),
+            };
+        }
+        let input = Cand::named(t.into_term(), "input", w.ty());
+        let out = match self.via {
+            Via::Step(cx, s) => {
+                let run = || cx.scoped(|| s.call(cx, vec![input.clone()]));
+                match cx.state::<Ctx>().is_some_and(|c| c.same_run(w)) {
+                    true => run(),
+                    false => cx.with_state(Rc::new(w.narrow(w.w)), run),
+                }
             }
+            Via::Fun(f) => f.call_with(vec![input.clone()].make(), Rc::new(w.narrow(w.w))).map(Data::read),
         };
-        out.unwrap_or_else(|e| {
-            e.fail();
-            None
-        })
+        let first = out.inspect_err(Error::fail).ok().and_then(|o: Vec<Cand>| o.into_iter().next());
+        match first {
+            Some(r) if !r.shares(&input) => Got::New(r.into_tree()),
+            r => {
+                let same = r.is_some();
+                drop(r);
+                let back = In::Own(input.into_tree());
+                if same { Got::Same(back) } else { Got::Gone(back) }
+            }
+        }
     }
 
     /// Its main result on `t`, or `t` when it gives none.
     pub(crate) fn term(&self, t: &Term, w: &Ctx) -> Term {
-        self.on(t, w).unwrap_or_else(|| t.clone())
+        self.on(In::Ref(t), w).term()
+    }
+
+    /// `term` on a term the caller gives up.
+    pub(crate) fn term_of(&self, t: Term, w: &Ctx) -> Term {
+        self.on(In::Own(t), w).term()
     }
 
     /// Its main result on `t`, `None` when it gives none.
     pub(crate) fn alt(&self, t: &Term, w: &Ctx) -> Option<Term> {
-        self.on(t, w)
+        match self.on(In::Ref(t), w) {
+            Got::Gone(_) => None,
+            Got::Same(t) => Some(t.into_term()),
+            Got::New(r) => Some(r),
+        }
+    }
+
+    /// Its main result on `t` where it is a new term; `None` where it gives none or gives `t`
+    /// back.
+    pub(crate) fn changed(&self, t: &Term, w: &Ctx) -> Option<Term> {
+        match self.on(In::Ref(t), w) {
+            Got::New(r) => Some(r),
+            _ => None,
+        }
+    }
+}
+
+/// A term given to a `Sub`, borrowed or given up.
+enum In<'t> {
+    Ref(&'t Term),
+    Own(Term),
+}
+
+impl In<'_> {
+    fn get(&self) -> &Term {
+        match self {
+            In::Ref(t) => t,
+            In::Own(t) => t,
+        }
+    }
+
+    fn into_term(self) -> Term {
+        match self {
+            In::Ref(t) => t.clone(),
+            In::Own(t) => t,
+        }
+    }
+}
+
+/// What a `Sub` gave: no result, its input back, or a term made anew.
+enum Got<'t> {
+    Gone(In<'t>),
+    Same(In<'t>),
+    New(Term),
+}
+
+impl Got<'_> {
+    fn term(self) -> Term {
+        match self {
+            Got::Gone(t) | Got::Same(t) => t.into_term(),
+            Got::New(r) => r,
+        }
     }
 }
 
@@ -815,7 +884,7 @@ passes! {
         lowbits (lim: &LowbitsLims) () |t, w| Some(crate::lowbits::simplify(t, w, lim));
         unshift () () |t, w| Some(linear_mba::unshift(t, w));
         tfunc_whole (lim: &TfuncLims) () |t, w| crate::tfunc::replacement(t, w, lim);
-        memo as n (n: &str, k: MemoKey, budget: &Counter, lim: &RegionLims) (p) |t, w| Some(linear_mba::memo(t, w, n, &key(k), budget, lim, p));
+        memo as n (n: &str, k: MemoKey, budget: &Counter, lim: &RegionLims) (p) |t, w| linear_mba::memo(t, w, n, &key(k), budget, lim, p);
         rewrite_top () (p) |t, w| Some(p.term(t, w));
         cluster_regions (lim: &WideLims, on: u64) (sub) |t, w| Some(linear_mba::cluster_regions(t, w, false, sub, on, lim));
         cluster_top (lim: &WideLims, on: u64) (sub) |t, w| Some(linear_mba::cluster_regions(t, w, false, sub, on, lim));

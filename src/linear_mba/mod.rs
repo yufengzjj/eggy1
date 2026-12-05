@@ -80,6 +80,10 @@ impl Ctx {
     pub(crate) fn narrow(&self, w: u32) -> Ctx {
         Ctx { st: self.st.clone(), ..Ctx::typed(w, self.signed.filter(|_| w == self.w)) }
     }
+    /// Whether `o` is this run at this width and signedness.
+    pub(crate) fn same_run(&self, o: &Ctx) -> bool {
+        self.w == o.w && self.signed == o.signed && std::sync::Arc::ptr_eq(&self.st, &o.st)
+    }
     /// `State::used` since the last call, which sets it to `v`.
     pub(crate) fn swap_used(&self, v: u8) -> u8 {
         self.st.used.swap(v, Relaxed)
@@ -120,8 +124,21 @@ impl Ctx {
     }
 }
 
-/// Memoized results with what each depends on; a key can hold results for a few contexts.
-type Memo<K, V> = std::sync::Mutex<crate::eval::FastMap<K, Vec<Entry<V>>>>;
+/// Memoized results with what each depends on, by width, function id and term (found by its
+/// hash, `At`); a term can hold results for a few contexts.
+type Memo<V> = std::sync::Mutex<crate::eval::FastMap<(u32, u64, u64), Vec<(T, Vec<Entry<V>>)>>>;
+
+/// Where a memo keeps the results for the term `t`.
+pub(super) struct At<'t> {
+    key: (u32, u64, u64),
+    t: &'t T,
+}
+
+impl At<'_> {
+    pub(super) fn new<'t>(w: &Ctx, id: u64, t: &'t T) -> At<'t> {
+        At { key: (w.w, id, fast_hash(t)), t }
+    }
+}
 
 /// What a computation read besides its key, collected while it runs (`tracked`).
 #[derive(Clone)]
@@ -242,9 +259,10 @@ type PairKey = (u32, Vec<(Vec<u64>, u64)>, u64, Vec<T>, usize, u64);
 
 /// The memos of results of functions given to a pass key them by `Sub::id` too.
 struct State {
-    simba_memo: Memo<(u32, u64, T), Option<T>>,
-    rewritten: Memo<(u32, u64, T), T>,
-    related: Memo<(u32, u64, T), T>,
+    simba_memo: Memo<Option<T>>,
+    /// `None` where the result is the term itself.
+    rewritten: Memo<Option<T>>,
+    related: Memo<T>,
     rebuilt: std::sync::Mutex<crate::eval::FastMap<RebuiltKey, (Vec<(u64, T)>, u64)>>,
     grouped: std::sync::Mutex<crate::eval::FastMap<GroupedKey, T>>,
     low_values: crate::lowbits::ValuesMemo,
@@ -322,8 +340,14 @@ fn bit_operand(t: &T, w: &Ctx) -> Kind {
 /// Leaves of the linear region rooted at `t`: variables, atom subterms, and
 /// arithmetic operands of bitwise operations.
 pub(crate) fn leaves(t: &T, w: &Ctx, out: &mut Vec<T>) {
-    let mut seen = out.iter().map(term_hash).collect();
+    let mut seen = out.iter().map(fast_hash).collect();
     leaves_in(t, w, out, &mut seen, false);
+}
+
+/// A hash of `t` for tables whose results do not depend on its value.
+fn fast_hash(t: &T) -> u64 {
+    use std::hash::BuildHasher;
+    std::hash::BuildHasherDefault::<crate::eval::FastHasher>::default().hash_one(t)
 }
 
 fn term_hash(t: &T) -> u64 {
@@ -334,9 +358,9 @@ fn term_hash(t: &T) -> u64 {
 }
 
 /// `seen` holds the hashes of `out`, so that only a hash match is compared in full.
-fn leaves_in(t: &T, w: &Ctx, out: &mut Vec<T>, seen: &mut std::collections::HashSet<u64>, in_bitwise: bool) {
+fn leaves_in(t: &T, w: &Ctx, out: &mut Vec<T>, seen: &mut crate::eval::FastSet<u64>, in_bitwise: bool) {
     let mut add = |t: &T| {
-        if seen.insert(term_hash(t)) || !out.contains(t) {
+        if seen.insert(fast_hash(t)) || !out.contains(t) {
             out.push(t.clone());
         }
     };
@@ -596,22 +620,22 @@ fn has_const_bitwise(t: &T, w: &Ctx) -> bool {
 /// key `k` it read, at most `memo_contexts` results per term; counted as the pass `name`, each
 /// result computed taking one from `budget` (`memo` in a call
 /// `(memo "rewrite" memo_key rewrites region_lims p)`).
-pub(crate) fn memo(t: &T, w: &Ctx, name: &str, k: &Key, budget: &crate::counter::Counter, lim: &RegionLims, p: &Sub) -> T {
+pub(crate) fn memo(t: &T, w: &Ctx, name: &str, k: &Key, budget: &crate::counter::Counter, lim: &RegionLims, p: &Sub) -> Option<T> {
     if !matches!(t, T::Op(..)) {
-        return t.clone();
+        return None;
     }
-    let run = || stats::try_pass(name, t, || p.term(t, w));
+    let run = || stats::try_pass(name, t, || p.changed(t, w).filter(|r| r != t));
     let Some(id) = p.id() else {
-        return if w.take_budget(budget) { run() } else { t.clone() };
+        return if w.take_budget(budget) { run() } else { None };
     };
-    let key = (w.w, id, t.clone());
-    if let Some(r) = memo_get(&w.st.rewritten, &key, k, w, name, run) {
+    let at = At::new(w, id, t);
+    if let Some(r) = memo_get(&w.st.rewritten, &at, k, w, name, run) {
         return r;
     }
     if !w.take_budget(budget) {
-        return t.clone();
+        return None;
     }
-    memo_compute(&w.st.rewritten, key, k, w, lim.memo_contexts, p, run)
+    memo_compute(&w.st.rewritten, at, k, w, lim.memo_contexts, p, run)
 }
 
 /// `t` with its linear region rebuilt by `rebuild` and the atom leaves of that form
@@ -706,11 +730,11 @@ fn recombine_products(t: &T, w: &Ctx, rebuild: &Sub) -> Option<T> {
                 let ways = [(&a, &b, &c, &d), (&b, &a, &c, &d), (&c, &d, &a, &b), (&d, &c, &a, &b)];
                 for (p1, q1, p2, q2) in ways {
                     let diff = sub(sub(sub(p1.clone(), q1.clone()), p2.clone()), q2.clone());
-                    if !maybe_zero(&diff, w) || rebuild.term(&diff, w) != T::Num(0) {
+                    if !maybe_zero(&diff, w) || rebuild.term_of(diff, w) != T::Num(0) {
                         continue;
                     }
-                    let f1 = rebuild.term(&add(q1.clone(), p2.clone()), w);
-                    let f2 = rebuild.term(&add(q1.clone(), q2.clone()), w);
+                    let f1 = rebuild.term_of(add(q1.clone(), p2.clone()), w);
+                    let f2 = rebuild.term_of(add(q1.clone(), q2.clone()), w);
                     let coef = terms[i].0;
                     terms.remove(j);
                     terms[i] = match (f1, f2) {
@@ -840,13 +864,14 @@ thread_local! {
 /// The result memoized for `key` that holds for the memo key `k` in the current run state;
 /// what it read then counts for the running computation too. `f` computes it again for
 /// `check_memo`.
-fn memo_get<K: std::hash::Hash + Eq, V: Clone + PartialEq>(memo: &Memo<K, V>, key: &K, k: &Key, w: &Ctx, name: &str, f: impl FnOnce() -> V) -> Option<V> {
+fn memo_get<V: Clone + PartialEq>(memo: &Memo<V>, at: &At, k: &Key, w: &Ctx, name: &str, f: impl FnOnce() -> V) -> Option<V> {
     if stats::on() {
         stats::add(&format!("memo/look/{name}"), 0.0);
     }
     let e = {
         let m = memo.lock().unwrap();
-        m.get(key)?.iter().find(|e| holds(e, k, w)).cloned()?
+        let (_, list) = m.get(&at.key)?.iter().find(|(t, _)| t == at.t)?;
+        list.iter().find(|e| holds(e, k, w)).cloned()?
     };
     if stats::on() {
         stats::add(&format!("memo/hit/{name}"), 0.0);
@@ -877,9 +902,9 @@ fn holds<V>(e: &Entry<V>, k: &Key, w: &Ctx) -> bool {
 
 /// `f()`, memoized for `key` and the memo key `k`, at most `most` results per key, unless a
 /// budget, a cycle check or the time limit cut it short or the run failed.
-fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(
-    memo: &Memo<K, V>,
-    key: K,
+fn memo_compute<V: Clone>(
+    memo: &Memo<V>,
+    at: At,
     k: &Key,
     w: &Ctx,
     most: usize,
@@ -913,7 +938,16 @@ fn memo_compute<K: std::hash::Hash + Eq, V: Clone>(
         absent,
     };
     let mut m = memo.lock().unwrap();
-    let list = m.entry(key).or_default();
+    let terms = m.entry(at.key).or_default();
+    let i = match terms.iter().position(|(t, _)| t == at.t) {
+        Some(i) => i,
+        None if most == 0 => return v,
+        None => {
+            terms.push((at.t.clone(), Vec::new()));
+            terms.len() - 1
+        }
+    };
+    let list = &mut terms[i].1;
     list.retain(|o| !holds(o, k, w));
     if most == 0 {
         return v;

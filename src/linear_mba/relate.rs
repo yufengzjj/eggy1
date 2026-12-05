@@ -101,11 +101,11 @@ pub(crate) fn relate(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub, k: &Key) -> T 
     }
     let f = || relate_uncached(t, w, lim, sub, k);
     let Some(id) = sub.id() else { return f() };
-    let key = (w.w, id, t.clone());
-    if let Some(r) = memo_get(&w.st.related, &key, k, w, "relate", f) {
+    let at = At::new(w, id, t);
+    if let Some(r) = memo_get(&w.st.related, &at, k, w, "relate", f) {
         return r;
     }
-    memo_compute(&w.st.related, key, k, w, lim.region.memo_contexts, sub, f)
+    memo_compute(&w.st.related, at, k, w, lim.region.memo_contexts, sub, f)
 }
 
 fn relate_uncached(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub, k: &Key) -> T {
@@ -304,7 +304,7 @@ fn complemented(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
         if own.len() < 2 || Prog::new(l, &own, w).at(0, w) != w.mask {
             continue;
         }
-        let c = sub.term(&T::Op(Op::Sub, vec![T::Op(Op::Neg, vec![l.clone()]), T::Num(1)]), w);
+        let c = sub.term_of(T::Op(Op::Sub, vec![T::Op(Op::Neg, vec![l.clone()]), T::Num(1)]), w);
         if size(&c) < size(l) {
             from.push(l.clone());
             to.push(T::Op(Op::Not, vec![c]));
@@ -337,7 +337,7 @@ fn relate_in(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub) -> Option<T> {
         return None;
     }
     let op = |o: Op, a: Vec<T>| T::Op(o, a);
-    let zero = |e: T| maybe_zero(&e, w) && sub.term(&e, w) == T::Num(0);
+    let zero = |e: T| maybe_zero(&e, w) && sub.term_of(e, w) == T::Num(0);
     // `same[k]`: the other leaves equal to `lv[arith[k]]` (false) or to its complement (true).
     let same: Vec<Vec<(usize, bool)>> = arith
         .iter()

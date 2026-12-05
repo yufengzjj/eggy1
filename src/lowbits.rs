@@ -599,7 +599,7 @@ fn shorter_low(q: &T, r: u32, w: &Ctx, lim: &Lims, sub: &crate::builtin_passes::
     if size(q) > lim.max_low_rebuild {
         return None;
     }
-    let rebuilt = sub.term(&folded, w);
+    let rebuilt = sub.term_of(folded, w);
     (size(&rebuilt) < size(q) && size(&rebuilt) < size(&sub.term(q, w))).then_some(rebuilt)
 }
 
