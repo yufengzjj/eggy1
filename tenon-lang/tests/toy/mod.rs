@@ -76,6 +76,7 @@ thread_local! {
     static TIME_LIMIT: Cell<Option<Global>> = const { Cell::new(None) };
     static MEMO: RefCell<HashMap<(String, u64, String), Vec<Sym>>> = RefCell::new(HashMap::new());
     static FAST_CALLS: Cell<u64> = const { Cell::new(0) };
+    static MEMO_HITS: Cell<u64> = const { Cell::new(0) };
 }
 
 type Syms<'s> = &'s dyn Step<Vec<Sym>, Vec<Sym>>;
@@ -174,6 +175,10 @@ pub fn left(t: &Tally) -> u64 {
 
 pub fn fast_calls() -> u64 {
     FAST_CALLS.with(Cell::get)
+}
+
+pub fn memo_hits() -> u64 {
+    MEMO_HITS.with(Cell::get)
 }
 
 fn joined(g: &[Sym]) -> Sym {
@@ -279,6 +284,7 @@ pub fn memo(cx: &Cx, k: &str, t: &Tally, p: Syms, g: Vec<Sym>) -> Result<Vec<Sym
     }
     let key = p.id().map(|id| (k.to_string(), id, format!("{:?}", g.iter().map(Sym::show).collect::<Vec<_>>())));
     if let Some(v) = key.as_ref().and_then(|k| MEMO.with(|m| m.borrow().get(k).cloned())) {
+        MEMO_HITS.with(|h| h.set(h.get() + 1));
         return Ok(v);
     }
     if !t.take() {
@@ -310,6 +316,9 @@ fn past() -> bool {
 
 fn start(s: &Start) {
     TIME_LIMIT.with(|t| t.set(s.global("toy.time_limit")));
+    MEMO.with(|m| m.borrow_mut().clear());
+    FAST_CALLS.with(|f| f.set(0));
+    MEMO_HITS.with(|h| h.set(0));
 }
 
 /// The library `toy`: the sources `sym`, which every program opens, and `toy`.
@@ -335,6 +344,7 @@ pub fn library() -> Library {
     l.typed("toy.tally", typed!(tally));
     l.typed("toy.left", typed!(left));
     l.typed("toy.fast_calls", typed!(fast_calls));
+    l.typed("toy.memo_hits", typed!(memo_hits));
     l.typed("toy.scopes", typed!(scopes));
     l.typed("toy.on_chars", typed!(on_chars));
     l.typed("toy.best", typed!(best));

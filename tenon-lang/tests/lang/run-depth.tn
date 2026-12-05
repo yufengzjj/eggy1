@@ -160,7 +160,7 @@
 (def (go n:num) (ap go n))
 (go 1)
 
-# expect error: recursion deeper than 2000 calls in h, the run's limit
+# expect error: recursion deeper than 2000 calls in go, the run's limit
 
 # ---
 (def @junction (apply step x) (step x))
@@ -169,7 +169,7 @@
 (def (w1 n:num) (go n))
 (w1 1)
 
-# expect error: recursion deeper than 2000 calls in ap, the run's limit
+# expect error: recursion deeper than 2000 calls in go, the run's limit
 
 # ---
 (def @junction (apply step x) (step x))
@@ -179,7 +179,7 @@
 (def (w2 n:num) (w1 n))
 (w2 1)
 
-# expect error: recursion deeper than 2000 calls in go, the run's limit
+# expect error: recursion deeper than 2000 calls in (go), the run's limit
 
 # ---
 (def @junction (apply step x) (step x))

@@ -253,7 +253,10 @@ impl<'a> Fun<'a> {
                 super::compile::joined(env, j, Last::Own(x), &|_, x| code(env, x.value()))
             }
             None => code(env, x),
-            Some(l) => env.within(l.clone(), || code(env, x)),
+            Some(l) => {
+                let binds = matches!(&self.body, Body::Lambda(f) if f.binds());
+                env.within(l.fresh(binds), || code(env, x))
+            }
         }
     }
 

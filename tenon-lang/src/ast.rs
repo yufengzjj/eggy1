@@ -172,6 +172,15 @@ impl Apply {
         Ty::function(&self.holes[..left].iter().map(|p| p.ty.clone()).collect::<Vec<_>>(), self.result.clone())
     }
 
+    /// The function parameter it applies to the one value its type takes, no function value:
+    /// its argument then runs as a step does, in the run it is written in.
+    pub fn applied_param(&self) -> Option<usize> {
+        let Head::Value(Pipe::Var(Slot::Param(i, ..)), written) = &self.head else { return None };
+        let ts: Vec<&Ty> = written.iter().map(|(_, t)| t).chain(self.holes.iter().map(|p| &p.ty)).collect();
+        let given = written.len() == 1 || self.takes_previous;
+        (given && ts.len() == 1 && !matches!(ts[0], Ty::Fn(..))).then_some(*i)
+    }
+
     /// Whether the previous step's output fills the parameters left, by a junction the check
     /// found.
     pub fn filled(&self) -> bool {

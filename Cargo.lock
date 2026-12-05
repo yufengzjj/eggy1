@@ -1513,6 +1513,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tenon-rust-toy"
+version = "0.1.0"
+dependencies = [
+ "tenon-lang",
+ "tenon-rust",
+]
+
+[[package]]
 name = "thiserror"
 version = "2.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,14 @@
+[package]
+name = "tenon-rust-toy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+tenon-lang = { path = "../..", default-features = false }
+
+[build-dependencies]
+tenon-rust = { path = ".." }

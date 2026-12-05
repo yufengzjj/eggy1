@@ -597,6 +597,19 @@ impl<'a, 'c> Fb<'a, 'c> {
             }
             Pipe::Bind(Slot::Local(n, held), e, cell) => {
                 let v = match held {
+                    Holds::Fn(..) if matches!(&**e, Pipe::Var(Slot::Param(..))) => {
+                        let v = self.closure(e, None)?;
+                        match cell.joint().and_then(|j| j.convert.clone()) {
+                            None => v,
+                            Some(w) => {
+                                let ft = self.ty(&v);
+                                let (ps, r) = ft.params_of();
+                                let (ps, r): (Vec<Ty>, Ty) = (ps.into_iter().cloned().collect(), r.clone());
+                                let (c, r) = self.conv(&w, &r)?;
+                                self.let_(Ty::function(&ps, r), Rhs::Then(v, c), None)
+                            }
+                        }
+                    }
                     Holds::Fn(t, _) if t.reads_given() && !ast::is_given(e) => {
                         let out = cell.joint().and_then(|j| j.convert.clone());
                         self.captured(e, Some(t.clone()), out.as_deref())?
@@ -712,7 +725,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.read_var(n),
             Pipe::Var(Slot::Given(k)) => self.given(*k),
             Pipe::Var(Slot::Param(i, ..)) => self.param_value(*i),
-            Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_previous => self.lambda(a, ty),
+            Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_previous => self.lambda(a, ty, None),
             p if crate::elab::gives_fn(p).is_some() => self.tuple(p, Atom::Nothing, false),
             Pipe::FnValue(q) => {
                 let t = ty.cloned().or_else(|| q.cell().and_then(|c| c.ty()));
@@ -729,7 +742,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                 let ty = p.cell().and_then(|c| c.ty());
                 self.captured(&p.fed_whole(), ty, None)
             }
-            Pipe::Apply(a) => self.lambda(a, None),
+            Pipe::Apply(a) => self.lambda(a, None, None),
             p => self.closure(p, None),
         }
     }
@@ -805,7 +818,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let body = body?;
         let out = self.ty(&body.ret);
         match_ty(&step_ty, &Ty::func(yt.clone(), out.clone()), &mut s);
-        let c = Closure { kind: ClosureKind::ByRef, params: vec![y], handed: None, captures: Vec::new(), id: IdRule::None, name: "step".into(), body, out: None };
+        let c = Closure { kind: ClosureKind::ByRef, params: vec![y], handed: None, captures: Vec::new(), id: IdRule::None, name: "step".into(), value_name: "step".into(), body, out: None };
         let step = self.let_(Ty::func(yt, out), Rhs::Closure(Box::new(c)), span.clone());
         let types = self.types(&mut s);
         let result = self.subst(&sig.result, &mut s);
@@ -1048,7 +1061,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         self.byref_depth -= 1;
         let body = body?;
         let (out, ty) = self.closure_out(out, &body.ret)?;
-        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name: ast::show(q), body, out };
+        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name: ast::show(q), value_name: value_name(q), body, out };
         let fty = Ty::function(&ins, ty);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), self.span(q)))
     }
@@ -1450,6 +1463,24 @@ impl<'a, 'c> Fb<'a, 'c> {
         }
     }
 
+    /// The function parameter `i` of the function under way, as the closure its argument is.
+    fn param_fn(&mut self, i: usize) -> Option<Atom> {
+        match self.params.get(self.active).cloned()? {
+            PFrame::Def(ls) => {
+                let l = *ls.get(i)?;
+                Some(Atom::Local(self.access(l)))
+            }
+            PFrame::Inline { args, closures, extra, .. } => {
+                if let Some(e) = extra.filter(|_| i == args.len()) {
+                    return Some(e);
+                }
+                let l = closures.get(i).copied().flatten()?;
+                Some(Atom::Local(self.access(l)))
+            }
+            PFrame::None => None,
+        }
+    }
+
     /// The value of the value parameter `i` of an `@inline` call run in a frame (`Run::value_param`).
     #[allow(clippy::too_many_arguments)]
     fn inline_value(&mut self, i: usize, def: &Def, args: &crate::ast::Args, caller: usize, vals: Option<&[Atom]>, extra: Option<&Atom>, read: Atom) -> R<Atom> {
@@ -1658,11 +1689,12 @@ impl<'a, 'c> Fb<'a, 'c> {
                     _ => Vec::new(),
                 };
                 let hint = (a.takes_previous && given.len() == a.holes.len()).then(|| Ty::function(&given, Ty::Nothing));
-                let f = self.lambda(a, hint.as_ref())?;
+                let read = read.unwrap_or(v.clone());
+                let handed = a.takes_previous.then(|| self.ty(&read));
+                let f = self.lambda(a, hint.as_ref(), handed)?;
                 if !a.takes_previous {
                     return Ok(f);
                 }
-                let read = read.unwrap_or(v.clone());
                 let (more, last) = self.spread(a.holes.len(), v)?;
                 let r = self.call_value(f, last, Some(more), Some(read))?;
                 if let Some(s) = span {
@@ -1671,7 +1703,11 @@ impl<'a, 'c> Fb<'a, 'c> {
                 Ok(r)
             }
             Head::Value(f, args) => {
-                let fv = self.closure(f, None)?;
+                let by_ref = a.applied_param().and_then(|i| self.param_fn(i));
+                let fv = match by_ref {
+                    Some(f) => f,
+                    None => self.closure(f, None)?,
+                };
                 let read = read.unwrap_or(v.clone());
                 let fps: Vec<Ty> = self.ty(&fv).params_of().0.into_iter().cloned().collect();
                 let mut vals = Vec::new();
@@ -1741,8 +1777,10 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     /// The function value of the call with parameters left `a` (`Lambda` of an `Apply`): its
-    /// parameters the holes, its body the call once each is given (`compile::handed`).
-    fn lambda(&mut self, a: &Arc<ast::Apply>, hint: Option<&Ty>) -> R<Atom> {
+    /// parameters the holes, its body the call once each is given (`compile::handed`), the value
+    /// its arguments read of type `handed` where the application gives one, else its last
+    /// parameter's.
+    fn lambda(&mut self, a: &Arc<ast::Apply>, hint: Option<&Ty>, handed: Option<Ty>) -> R<Atom> {
         let Head::Call { call, on_set, .. } = &a.head else { return Err("a call with parameters left".into()) };
         let span = self.span(&Pipe::Apply(a.clone()));
         let known = hint.cloned().or_else(|| plain_ty(&a.feed)).filter(|t| matches!(t, Ty::Fn(..)) && t.params_of().0.len() == a.holes.len());
@@ -1755,7 +1793,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let params: Vec<LocalId> = a.holes.iter().zip(&tys).map(|(p, t)| self.local(p.name.clone(), t.clone(), LocalKind::ClosureParam)).collect();
         let reads = !crate::eval::flows_not(call) && matches!(call, Pipe::App(_, args) if args.cell.reads_handed());
         let handed = reads.then(|| {
-            let t = tys.last().cloned().unwrap_or(Ty::Nothing);
+            let t = handed.unwrap_or_else(|| tys.last().cloned().unwrap_or(Ty::Nothing));
             self.local("#handed".into(), t, LocalKind::ClosureParam)
         });
         self.givens.push(GFrame { params: params.clone() });
@@ -1772,7 +1810,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let body = body?;
         let id = IdRule::None;
         let ty = Ty::function(&tys, self.ty(&body.ret));
-        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, name: ast::show(&Pipe::Apply(a.clone())), body, out: None };
+        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, name: ast::show(&Pipe::Apply(a.clone())), value_name: ast::show(&Pipe::Apply(a.clone())), body, out: None };
         Ok(self.let_(ty, Rhs::Closure(Box::new(c)), span))
     }
 
@@ -1803,7 +1841,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             && !a.filled()
             && matches!(a.head, Head::Call { .. })
         {
-            return self.lambda(a, ty.as_ref());
+            return self.lambda(a, ty.as_ref(), None);
         }
         let span = self.span(p);
         let ins: Vec<Ty> = match &ty {
@@ -1839,7 +1877,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             Some(n) if crate::fun::closed(p) => IdRule::Fixed(self.lw.key(n)),
             Some(n) => IdRule::IfBare(self.lw.key(n)),
         };
-        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: ast::show(p), body, out };
+        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: value_name(p), value_name: value_name(p), body, out };
         let fty = Ty::function(&ins, rt);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), span))
     }
@@ -1868,6 +1906,30 @@ fn full_name(b: &crate::builtins::Builtin) -> String {
     }
 }
 
+/// The Rust path the `foreign` item of the foreign type of `t` declares (`crate::` the crate that
+/// registers it), for a type of a host's.
+pub fn foreign_path(t: &Ty) -> Option<String> {
+    match t {
+        Ty::Foreign(e, _) => crate::registry::installed().paths().foreign(e.name()).map(str::to_string),
+        _ => None,
+    }
+}
+
+/// What the function value of the term `p` is written as (`compile::captured`).
+fn value_name(p: &Pipe) -> String {
+    match p {
+        Pipe::Apply(a) if a.filled() => ast::show(&Pipe::Seq(vec![p.clone()])),
+        p => ast::show(p),
+    }
+}
+
+/// The Rust path the `extern` item of full name `full` declares, a method of an implementation
+/// too.
+pub fn extern_path(full: &str) -> Option<String> {
+    let (module, name) = full.split_once('.')?;
+    crate::registry::installed().paths().named(module, name)
+}
+
 /// What a call of the built-in `b` runs.
 pub fn callee(b: &crate::builtins::Builtin) -> Callee {
     let kind = match &b.imp {
@@ -1877,7 +1939,7 @@ pub fn callee(b: &crate::builtins::Builtin) -> Callee {
     };
     let host = match b.typed() {
         Some(t) => Some(HostFn {
-            path: crate::registry::plain_path(t.path),
+            path: crate::registry::installed().paths().of(b.sig).unwrap_or_else(|| crate::registry::plain_path(t.path)),
             sig: Some(HostSig {
                 params: t.params.iter().enumerate().map(|(i, s)| HostParam { shape: s.clone(), borrowed: i < 32 && t.borrowed >> i & 1 != 0 }).collect(),
                 result: t.result.clone(),
@@ -1885,7 +1947,15 @@ pub fn callee(b: &crate::builtins::Builtin) -> Callee {
                 takes_cx: t.takes_cx,
             }),
         }),
-        None => crate::registry::installed().paths().of(b.sig).map(|path| HostFn { path, sig: None }),
+        None => crate::registry::installed().paths().of(b.sig).map(|path| HostFn {
+            path,
+            sig: crate::registry::installed().shaped(b.sig).map(|s| HostSig {
+                params: s.params.iter().enumerate().map(|(i, p)| HostParam { shape: p.clone(), borrowed: i < 32 && s.borrowed >> i & 1 != 0 }).collect(),
+                result: s.result.clone(),
+                fallible: true,
+                takes_cx: false,
+            }),
+        }),
     };
     Callee { name: full_name(b), id: (b.id != usize::MAX).then_some(b.id), sig: b.sig.decl_full(), kind, host }
 }

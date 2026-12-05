@@ -105,6 +105,7 @@ fn taken_in(b: &Block, takes: &[Vec<bool>], out: &mut BTreeSet<LocalId>, top: bo
 /// function's as its `Typed` says, borrowed where it says nothing), put in a value, returned.
 fn consumed(r: &Rhs, takes: &[Vec<bool>], f: &mut dyn FnMut(&Atom)) {
     let host = |c: &Callee, k: usize| c.host.as_ref().and_then(|h| h.sig.as_ref()?.params.get(k)).is_some_and(|p| !p.borrowed);
+    let host_arg = |c: &BuiltinCall, k: usize| c.host_param(k).is_some_and(|p| !p.borrowed);
     match r {
         Rhs::Atom(a) | Rhs::Freeze(a) | Rhs::Then(a, _) => f(a),
         Rhs::Convert(c, a) => match c {
@@ -119,7 +120,7 @@ fn consumed(r: &Rhs, takes: &[Vec<bool>], f: &mut dyn FnMut(&Atom)) {
             }
             f(&c.input);
         }
-        Rhs::Builtin(c) => c.args.iter().chain(&c.last).enumerate().filter(|(k, _)| host(&c.callee, *k)).for_each(|(_, a)| f(a)),
+        Rhs::Builtin(c) => c.args.iter().chain(&c.last).enumerate().filter(|(k, _)| host_arg(c, *k)).for_each(|(_, a)| f(a)),
         Rhs::Method(m) => m.args.iter().chain(&m.last).for_each(f),
         Rhs::Tuple(xs) => xs.iter().for_each(f),
         Rhs::Tag(t) => t.value.iter().for_each(f),

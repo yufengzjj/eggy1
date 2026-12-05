@@ -108,6 +108,9 @@ time_limit = inf
 # The number of calls memo made of a built-in directly.
 (extern (fast_calls) num)
 
+# The number of calls memo found remembered.
+(extern (memo_hits) num)
+
 # x as it is.
 (extern (skip x:a) a)
 

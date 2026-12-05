@@ -40,12 +40,11 @@ fn f3 (program.pretty num).pretty(x%0: num) -> text
   ret "n"
 
 fn f4 (program.mapper num).apply_to(f%0: fn(num) -> num fn, k%1: num, x%2: num) -> num [scope]
-  let %3: fn(num) -> num = freeze f%0
-  let %4: num = x%2
-  let %5: num = apply %3(%4) written "f"  # (f x)
-  let %6: num = k%1
-  let %7: num = op +(%5, %6)  # (f x) + k
-  ret %7
+  let %3: num = x%2
+  let %4: num = apply f%0(%3) written "f"  # (f x)
+  let %5: num = k%1
+  let %6: num = op +(%4, %5)  # (f x) + k
+  ret %6
 
 fn f5 program.joined(h%0: a) on t%1: (program.chain b) -> text [vars 2; where a: program.pretty, b: program.pretty]
   let %2: (program.chain b) = t%1
@@ -120,12 +119,11 @@ fn f1 (program.pretty (program.chain a)).pretty() on l%0: (program.chain num) ->
   ret %8
 
 fn f2 (program.mapper num).apply_to(f%0: fn(num) -> num fn borrow, k%1: num borrow, x%2: num borrow) -> num [scope]
-  let %3: fn(num) -> num = freeze f%0
-  let %4: num = x%2
-  let %5: num = apply %3(%4) written "f"  # (f x)
-  let %6: num = k%1
-  let %7: num = op +(%5, %6)  # (f x) + k
-  ret %7
+  let %3: num = x%2
+  let %4: num = apply f%0(%3) written "f"  # (f x)
+  let %5: num = k%1
+  let %6: num = op +(%4, %5)  # (f x) + k
+  ret %6
 
 fn f3 (io.show program.box).show(x%0: program.box borrow) -> text
   let %1: program.box = x%0

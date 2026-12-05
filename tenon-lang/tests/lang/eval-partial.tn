@@ -258,3 +258,13 @@ f:(num, num)->num = add
 (print (ap add) (k t3) (f (1, 2)) ((3, 4) | f))
 
 # expect stderr: 3 6 3 7
+
+# ---
+# A call left two parameters takes their tuple, which its written argument reads whole.
+(def @junction (apply step x) (step x))
+(def (f a:num b:num c:num) a * 100 + b * 10 + c)
+(def (fst p:(num, num)) (a, b) = p | a * 10 + b)
+(def (g p:(num, num)) p | (f (fst + 5)))
+(print (g (1, 2)) ((3, 4) | (f (fst + 5))))
+
+# expect stderr: 1712 3934

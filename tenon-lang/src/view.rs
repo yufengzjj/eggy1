@@ -140,7 +140,7 @@ impl Compiled {
     /// The variable of full name `full` where this program defines it.
     pub fn global(&self, full: &str) -> Option<super::registry::Global> {
         let at = || super::vars::position(full).filter(|i| super::vars::is_defined(*i));
-        self.in_names(at).map(super::registry::Global)
+        self.in_names(at).map(|i| super::registry::Global(super::registry::GlobalAt::Var(i)))
     }
 
     /// The names of the variables of the module `m` this program defines, in the order they

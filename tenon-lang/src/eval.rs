@@ -42,7 +42,8 @@ pub struct Cx<'a> {
 impl Cx<'static> {
     /// The context of a run of code compiled to Rust, no deeper than `max_depth` calls.
     pub fn new(max_depth: u32) -> Cx<'static> {
-        Cx::of(Held::Own(Shared::new(max_depth)))
+        let shared = Shared { depth: Cell::new(0), max_depth, kept: Default::default(), next: RefCell::new(None), compiled: true };
+        Cx::of(Held::Own(Rc::new(shared)))
     }
 }
 
@@ -81,7 +82,13 @@ impl<'a> Cx<'a> {
 
     /// `f` as a scope: the assignments it makes end with it.
     pub fn scoped<R>(&self, f: impl FnOnce() -> R) -> R {
-        scoped(f)
+        match self.shared.compiled {
+            true => {
+                let _scope = super::rt::scope::Scope::open();
+                scoped(f)
+            }
+            false => scoped(f),
+        }
     }
 
     /// The error a nested run of the run under way recorded and could not return.
@@ -158,11 +165,13 @@ pub(crate) struct Shared {
     /// The call a `def` makes of itself in tail position, its variables and frame bound, and the
     /// value it is fed, which the code of its body runs next (`Run::next_round`).
     next: RefCell<Option<(Own, Value)>>,
+    /// It is the run of code compiled to Rust, whose global variables `rt::scope` keeps.
+    compiled: bool,
 }
 
 impl Shared {
     pub(crate) fn new(max_depth: u32) -> Rc<Shared> {
-        Rc::new(Shared { depth: Cell::new(0), max_depth, kept: Default::default(), next: RefCell::new(None) })
+        Rc::new(Shared { depth: Cell::new(0), max_depth, kept: Default::default(), next: RefCell::new(None), compiled: false })
     }
 
     /// `f` one call deeper, the call one of `name`; past `max_depth` the error that ends the run.
@@ -396,7 +405,7 @@ impl Closure {
     }
 
     /// It with its result then taking the `@convert` `w`.
-    fn then(self, w: Option<std::sync::Arc<RoleCall>>) -> Closure {
+    pub(crate) fn then(self, w: Option<std::sync::Arc<RoleCall>>) -> Closure {
         match (&self.out, w) {
             (_, None) => self,
             (None, w) => Closure { out: w, ..self },
@@ -539,9 +548,23 @@ impl Lex {
         }
     }
 
-    /// This run with `given` as the arguments of the function value it calls.
-    pub(crate) fn giving(self: &Rc<Lex>, given: Vec<Option<Value>>) -> Rc<Lex> {
-        Rc::new(Lex { regs: Lex::shared(self), frame: self.frame.clone(), given, dicts: self.dicts.clone() })
+    /// This run with `given` as the arguments of the function value it calls; its variables
+    /// copied where `own`, else shared.
+    pub(crate) fn giving(self: &Rc<Lex>, given: Vec<Option<Value>>, own: bool) -> Rc<Lex> {
+        let regs = match own {
+            true => RegsAt::Own(RefCell::new(self.regs().borrow().clone())),
+            false => Lex::shared(self),
+        };
+        Rc::new(Lex { regs, frame: self.frame.clone(), given, dicts: self.dicts.clone() })
+    }
+
+    /// The run a call of a function value whose body binds variables runs in: a copy of the
+    /// variables it holds, so each call starts from the values copied when it was made.
+    pub(crate) fn fresh(self: &Rc<Lex>, binds: bool) -> Rc<Lex> {
+        match binds {
+            true => self.giving(self.given.clone(), true),
+            false => self.clone(),
+        }
     }
 }
 

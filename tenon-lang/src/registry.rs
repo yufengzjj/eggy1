@@ -37,6 +37,8 @@ pub struct Library {
     opens: Vec<&'static str>,
     types: Vec<RustType>,
     defs: Vec<(String, Factory)>,
+    #[cfg(feature = "ir")]
+    shapes: Vec<(String, Arc<super::builtins::Shaped>)>,
     on_start: Option<OnStart>,
 }
 
@@ -50,6 +52,8 @@ impl Library {
             opens: Vec::new(),
             types: Vec::new(),
             defs: Vec::new(),
+            #[cfg(feature = "ir")]
+            shapes: Vec::new(),
             on_start: None,
         }
     }
@@ -114,6 +118,13 @@ impl Library {
     /// `native` with code of any kind the language has.
     pub(crate) fn imp(&mut self, full: &str, imp: Impl) -> &mut Library {
         self.defs.push((full.to_string(), Arc::new(move |_| imp.clone())));
+        self
+    }
+
+    /// What the Rust function the code on values of `full` calls takes and gives.
+    #[cfg(feature = "ir")]
+    pub(crate) fn shaped(&mut self, full: &str, s: super::builtins::Shaped) -> &mut Library {
+        self.shapes.push((full.to_string(), Arc::new(s)));
         self
     }
 
@@ -261,6 +272,9 @@ pub struct Registry {
     sources: Vec<Source>,
     opened: Vec<&'static str>,
     defs: FastMap<String, Factory>,
+    /// By module and name.
+    #[cfg(feature = "ir")]
+    shapes: Vec<(String, String, Arc<super::builtins::Shaped>)>,
     /// The modules of the sources of the libraries registered without code.
     declared: Vec<&'static str>,
     paths: Paths,
@@ -288,6 +302,12 @@ impl Registry {
     /// The registered source of `module`.
     pub(crate) fn source(&self, module: &str) -> Option<&Source> {
         self.sources.iter().find(|s| s.module == module)
+    }
+
+    /// What the Rust function the code on values of `sig` calls takes and gives.
+    #[cfg(feature = "ir")]
+    pub(crate) fn shaped(&self, sig: &Sig) -> Option<Arc<super::builtins::Shaped>> {
+        self.shapes.iter().find(|(m, n, _)| *m == sig.module && *n == sig.name).map(|(_, _, s)| s.clone())
     }
 
     /// The code of the `extern` item declared `sig`.
@@ -359,6 +379,8 @@ fn registry(libs: Vec<Library>, sources: Vec<Items>, paths: Paths) -> Registry {
         sources: Vec::new(),
         opened: Vec::new(),
         defs: FastMap::default(),
+        #[cfg(feature = "ir")]
+        shapes: Vec::new(),
         declared: Vec::new(),
         paths,
         starts: Vec::new(),
@@ -376,6 +398,11 @@ fn registry(libs: Vec<Library>, sources: Vec<Items>, paths: Paths) -> Registry {
         }
         r.opened.extend(lib.opens);
         r.defs.extend(lib.defs);
+        #[cfg(feature = "ir")]
+        r.shapes.extend(lib.shapes.into_iter().map(|(full, s)| {
+            let (m, n) = full.split_once('.').expect("a full name");
+            (m.to_string(), n.to_string(), s)
+        }));
         r.starts.extend(lib.on_start);
         r.types.extend(lib.types);
     }
@@ -391,6 +418,10 @@ fn build() -> Result<(), String> {
     super::sums::postfix();
     for b in super::builtins::BUILTINS.iter() {
         check_code(b.sig, &b.imp, &installed().paths)?;
+        #[cfg(feature = "ir")]
+        if let Some(s) = installed().shaped(b.sig) {
+            check_shaped(b.sig, &s)?;
+        }
     }
     super::source::prelude_names();
     Ok(())
@@ -542,6 +573,8 @@ pub(crate) struct Paths(FastMap<String, ModulePaths>);
 struct ModulePaths {
     module: Option<String>,
     written: FastMap<String, String>,
+    /// The Rust paths of the foreign types it declares, by name.
+    foreign: FastMap<String, String>,
 }
 
 impl Paths {
@@ -549,12 +582,23 @@ impl Paths {
     /// of its source's `(rust MODULE)` for a name, a method's without its impl, that is a Rust
     /// identifier.
     pub(crate) fn of(&self, sig: &Sig) -> Option<String> {
-        let m = self.0.get(sig.module.as_str())?;
-        if let Some(p) = m.written.get(sig.name.as_str()) {
+        self.named(&sig.module, &sig.name)
+    }
+
+    /// `of` for the item `name` of the module `module`.
+    pub(crate) fn named(&self, module: &str, name: &str) -> Option<String> {
+        let m = self.0.get(module)?;
+        if let Some(p) = m.written.get(name) {
             return Some(p.clone());
         }
-        let name = method_name(&sig.name);
+        let name = method_name(name);
         m.module.as_deref().filter(|_| is_ident(name)).map(|m| format!("{m}::{name}"))
+    }
+
+    /// The Rust path the `foreign` item of the type `name` declares.
+    #[cfg(feature = "ir")]
+    pub(crate) fn foreign(&self, name: &str) -> Option<&str> {
+        self.0.values().find_map(|m| m.foreign.get(name)).map(String::as_str)
     }
 
     /// Whether the Rust path the `extern` item declared `sig` declares (`of`) is `registered`:
@@ -613,7 +657,7 @@ fn read_names(
         Some((n, _, item)) => Some(rust_item(&lex(item).map_err(at(*n))?).map_err(at(*n))?),
         None => None,
     };
-    let mut own = ModulePaths { module: module_path, written: FastMap::default() };
+    let mut own = ModulePaths { module: module_path, written: FastMap::default(), foreign: FastMap::default() };
     items.read_externs()?;
     for e in &mut items.read {
         declared.push(super::names::full(module, &e.name));
@@ -639,10 +683,25 @@ fn read_names(
         let unknown = || at(*n)(format!("{}: unknown carrier {}", f.name, f.carrier));
         let carrier = Carrier::named(&f.carrier).ok_or_else(unknown)?;
         let path = f.path.or_else(|| own.module.as_ref().filter(|_| is_ident(&f.name)).map(|m| format!("{m}::{}", f.name)));
+        if let Some(p) = &path {
+            own.foreign.insert(f.name.clone(), p.clone());
+        }
         foreign.push((f.name, carrier, path));
     }
     paths.0.insert(module.to_string(), own);
     Ok(())
+}
+
+/// Checks that what the Rust function a built-in's code on values calls takes and gives fits its
+/// declaration `sig`.
+#[cfg(feature = "ir")]
+fn check_shaped(sig: &Sig, s: &super::builtins::Shaped) -> Result<(), String> {
+    let params: Vec<&super::types::Param> = sig.params.iter().chain(&sig.last).collect();
+    let fit = params.len() == s.params.len() && s.borrowed >> s.params.len() == 0 && params.iter().zip(&s.params).all(|(p, s)| fits_param(s, p)) && fits(&s.result, &sig.result);
+    match fit {
+        true => Ok(()),
+        false => Err(format!("{}: the shapes registered for its Rust function do not fit it", sig.decl_full())),
+    }
 }
 
 /// Checks that the code of the `extern` item declared `sig` fits it: an operator's runs in
@@ -745,52 +804,101 @@ fn fits(s: &Shape, t: &Ty) -> bool {
             let rust = installed().rust_type(e.name());
             carried(Carrier::Obj) && rust.is_some_and(|r| r.id == *id)
         }
-        (Shape::Step(a, b), Ty::Fn(x, y)) => fits(a, x) && fits(b, y),
+        (Shape::Step(a, b), Ty::Fn(x, y)) => fits(a, x) && fits(b, y) && !y.is_num(),
         (Shape::Cond(a), Ty::Fn(x, y)) => fits(a, x) && y.is_num(),
         _ => false,
     }
 }
 
-/// What a library's `on_start` is given: the global variables of the program starting.
-pub struct Start(());
+/// What a library's `on_start` is given: the global variables of the program starting, those
+/// of code compiled to Rust where it is that program.
+pub struct Start(Option<&'static [(&'static str, Global)]>);
 
 impl Start {
-    /// The global variable of full name `full` where the program defines it.
+    /// The global variable of full name `full` where the program defines it; of a compiled
+    /// program, one that holds a number.
     pub fn global(&self, full: &str) -> Option<Global> {
-        super::vars::position(full).filter(|i| super::vars::is_defined(*i)).map(Global)
+        match self.0 {
+            None => super::vars::position(full).filter(|i| super::vars::is_defined(*i)).map(|i| Global(GlobalAt::Var(i))),
+            Some(gs) => gs.iter().find(|(n, _)| *n == full).map(|(_, g)| *g),
+        }
     }
 }
 
-/// A global variable a program defines (`Start::global`, `Compiled::global`).
+/// A global variable a program defines (`Start::global`, `Compiled::global`): one of the
+/// closure compilation's table, or of code compiled to Rust.
 #[derive(Clone, Copy, Debug)]
-pub struct Global(pub(crate) usize);
+pub struct Global(pub(crate) GlobalAt);
+
+#[derive(Clone, Copy)]
+pub(crate) enum GlobalAt {
+    Var(usize),
+    /// The variable of that number of compiled code, a number in the cell.
+    Word(usize, &'static std::thread::LocalKey<std::cell::Cell<u64>>),
+}
+
+impl std::fmt::Debug for GlobalAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            GlobalAt::Var(i) => write!(f, "Var({i})"),
+            GlobalAt::Word(i, _) => write!(f, "Word({i})"),
+        }
+    }
+}
 
 impl Global {
+    pub(crate) const fn compiled(i: usize, cell: &'static std::thread::LocalKey<std::cell::Cell<u64>>) -> Global {
+        Global(GlobalAt::Word(i, cell))
+    }
+
     /// The number it holds in the scope under way, `INF` outside any run.
     #[inline]
     pub fn word(self) -> u64 {
-        super::vars::get(self.0)
+        match self.0 {
+            GlobalAt::Var(i) => super::vars::get(i),
+            GlobalAt::Word(_, c) => c.with(std::cell::Cell::get),
+        }
     }
 
     /// The value it holds in the scope under way.
     pub fn value(self) -> super::eval::Value {
-        super::vars::value(self.0)
+        match self.0 {
+            GlobalAt::Var(i) => super::vars::value(i),
+            GlobalAt::Word(..) => super::eval::Value::Word(self.word()),
+        }
     }
 
     /// `f` with the variable holding `v`, as an assignment in a sequence of its own would run
     /// it: the value it held comes back after `f`.
     pub fn with<R>(self, v: super::eval::Value, f: impl FnOnce() -> R) -> R {
-        super::vars::in_scope(|| {
-            super::vars::bind(self.0, v);
-            f()
-        })
+        match self.0 {
+            GlobalAt::Var(i) => super::vars::in_scope(|| {
+                super::vars::bind(i, v);
+                f()
+            }),
+            GlobalAt::Word(i, c) => {
+                let _scope = super::rt::scope::Scope::open();
+                super::rt::scope::set_word(i, c, super::builtins::word_of(&v));
+                f()
+            }
+        }
     }
 }
 
 /// Runs the `on_start` of each library, as a program starts.
 pub(crate) fn start() {
     for f in &installed().starts {
-        f(&Start(()));
+        f(&Start(None));
+    }
+}
+
+/// Runs the `on_start` of each library installed, as a program compiled to Rust whose global
+/// variables hosts read are `globals` starts.
+pub(crate) fn start_compiled(globals: &'static [(&'static str, Global)]) {
+    if let Some(r) = INSTALLED.get() {
+        for f in &r.starts {
+            f(&Start(Some(globals)));
+        }
     }
 }
 

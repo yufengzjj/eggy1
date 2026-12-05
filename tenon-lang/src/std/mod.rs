@@ -5,6 +5,8 @@
 //! `num` and `text` by name, for the host.
 
 use super::ast::{Lit, Pipe};
+#[cfg(feature = "ir")]
+use super::builtins::Shaped;
 use super::builtins::{Impl, NativeFn, shown, word_of};
 use super::call::Call;
 use super::compile::Site;
@@ -12,6 +14,8 @@ use super::error::Error;
 use super::eval::Value;
 use super::registry::Library;
 use super::rep::Carrier;
+#[cfg(feature = "ir")]
+use super::rep::Shape;
 use super::types::{Elem, Ty, no_args};
 use std::sync::{Arc, LazyLock};
 
@@ -52,6 +56,10 @@ pub fn library() -> Library {
     l.rust_type::<Vec<Value>>("array", "std::vec::Vec<a>", Carrier::Seq);
     for (full, imp) in own() {
         l.imp(full, imp);
+    }
+    #[cfg(feature = "ir")]
+    for (full, params, borrowed, result) in shapes() {
+        l.shaped(full, Shaped { params, borrowed, result });
     }
     l.typed("pipe.if", rt!(pipe::if_then::<Value>));
     l.typed("num.inf", rt!(num::inf));
@@ -196,6 +204,27 @@ fn own() -> Vec<(&'static str, Impl)> {
         ("list.filter_map", Impl::owned(|c, l| super::rt::list::filter_map(|x| c.run(0, x).map(Value::into_some), l.into_elems()).map(Value::Seq))),
         ("list.any", Impl::native(|c, l| super::rt::list::any(|x| Ok(c.holds(0, x)), l.get().elems()).map(|b| Value::Word(b as u64)))),
         ("list.all", Impl::native(|c, l| super::rt::list::all(|x| Ok(c.holds(0, x)), l.get().elems()).map(|b| Value::Word(b as u64)))),
+    ]
+}
+
+/// What the generic functions of `rt` that std's code on values calls take, borrow (by bit)
+/// and give.
+#[cfg(feature = "ir")]
+fn shapes() -> Vec<(&'static str, Vec<Shape>, u32, Shape)> {
+    let any = || Box::new(Shape::Any);
+    let list = || Shape::Seq(any());
+    let step = || Shape::Step(any(), any());
+    vec![
+        ("pipe.union", vec![Shape::Many(Box::new(step())), list()], 0, list()),
+        ("pipe.first", vec![Shape::Many(Box::new(step())), list()], 0, list()),
+        ("pipe.same", vec![Shape::Opt(any()), Shape::Opt(any())], 0b11, Shape::Word),
+        ("list.filter", vec![Shape::Cond(any()), list()], 0, list()),
+        ("list.any", vec![Shape::Cond(any()), list()], 0b10, Shape::Word),
+        ("list.all", vec![Shape::Cond(any()), list()], 0b10, Shape::Word),
+        ("list.distinct", vec![list()], 0, list()),
+        ("list.map", vec![step(), list()], 0, list()),
+        ("list.flat_map", vec![step(), list()], 0, list()),
+        ("list.filter_map", vec![step(), list()], 0, list()),
     ]
 }
 

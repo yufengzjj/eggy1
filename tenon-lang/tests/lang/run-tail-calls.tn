@@ -115,3 +115,15 @@ k = 0
 (print (go 3) k)
 
 # expect stderr: 6 0
+
+# ---
+# A self tail call giving its function parameter a new argument: the argument reads the round
+# that made it, and runs there while the call lasts, so what it binds stays bound from one of
+# its calls to the next.
+(def @junction (apply step x) (step x))
+(def (loop n:num p:num->num x:num) (if (n == 0) p (loop (n - 1) (p | id + n)) x))
+(def (twice q:num->num x:num) (q x) + (q x))
+(def (count n:num p:num->num x:num) c = n * 100 | (if (n == 0) (twice p) (count (n - 1) (c = c + 1 | p | id + c)) x))
+(print (loop 3 (id * 10) 1) (count 2 (id + 0) 1))
+
+# expect stderr: 16 608

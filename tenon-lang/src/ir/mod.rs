@@ -13,10 +13,10 @@ mod mono;
 mod own;
 
 pub use crate::rep::Shape;
-pub use crate::types::{Hint, Sum, Ty};
+pub use crate::types::{Hint, Rep as ParamRep, Sum, Ty};
 pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
-pub use lower::{callee, lower, lower_with, num, text};
+pub use lower::{callee, extern_path, foreign_path, lower, lower_with, num, text};
 pub use mono::mono;
 pub use own::ownership;
 
@@ -332,6 +332,8 @@ pub struct Closure {
     pub id: IdRule,
     /// What it is written as, for errors.
     pub name: String,
+    /// What the function value made of it is written as, for errors (`compile::captured`).
+    pub value_name: String,
     pub body: Block,
     /// The conversion its result takes after the call.
     pub out: Option<Conv>,
@@ -399,8 +401,8 @@ pub enum ImplKind {
     Declared,
 }
 
-/// The Rust function a built-in runs: its path, as its item declares it (a registered one's
-/// with its crate), and its parameters and result where the process has them.
+/// The Rust function a built-in runs: its path, as its item declares it (`crate::` the crate
+/// that registers it), and its parameters and result where the process has them.
 #[derive(Clone, Debug)]
 pub struct HostFn {
     pub path: String,
@@ -447,6 +449,22 @@ impl Program {
     /// Every function, the top level last.
     pub fn all(&self) -> impl Iterator<Item = &FnDef> {
         self.fns.iter().chain(std::iter::once(&self.main))
+    }
+}
+
+impl BuiltinCall {
+    /// The parameter of the host function that argument `k` (the last parameter's value after
+    /// `args`) goes to: one written `...` takes the arguments past those before it.
+    pub fn host_param(&self, k: usize) -> Option<&HostParam> {
+        let ps = &self.callee.host.as_ref()?.sig.as_ref()?.params;
+        let given = self.args.len() + usize::from(self.last.is_some());
+        let Some(m) = ps.iter().position(|p| matches!(p.shape, Shape::Many(_))) else { return ps.get(k) };
+        let many = (given + 1).checked_sub(ps.len())?;
+        match k {
+            k if k < m => ps.get(k),
+            k if k < m + many => ps.get(m),
+            k => ps.get(k + 1 - many),
+        }
     }
 }
 

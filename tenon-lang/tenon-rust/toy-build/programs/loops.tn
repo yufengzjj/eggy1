@@ -1,0 +1,13 @@
+# A self tail call giving its function parameter new arguments, which keep the variables of the
+# round that made them; a function value made of a function parameter, each call starting from
+# its copies; a call with parameters left whose argument reads the tuple it is handed.
+(def @junction (apply step x) (step x))
+(def (loop n:num p:num->num x:num) (if (n == 0) p (loop (n - 1) (p | id + n)) x))
+(def (twice q:num->num x:num) (q x) + (q x))
+(def (count n:num p:num->num x:num) c = n * 100 | (if (n == 0) (twice p) (count (n - 1) (c = c + 1 | p | id + c)) x))
+(def (copies q:num->num) h:num->num = q | (h 0) + (h 0))
+(def (t n:num) c = n | (print (copies (c = c + 1 | c)) c) | c)
+(def (f a:num b:num c:num) a * 100 + b * 10 + c)
+(def (fst p:(num, num)) (a, b) = p | a * 10 + b)
+(def (g p:(num, num)) p | (f (fst + 5)))
+(print (loop 3 (id * 10) 1) (count 2 (id + 0) 1) (t 10) (g (1, 2)))

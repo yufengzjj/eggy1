@@ -347,6 +347,14 @@ pub(crate) fn node(p: &Pipe, lay: &Lay) -> Code {
         Pipe::Bind(Slot::Local(r, held), e, cell) => {
             let s = lay.slot(r);
             match held {
+                Holds::Fn(..) if matches!(&**e, Pipe::Var(Slot::Param(..))) => {
+                    let (f, cell) = (closure(e, lay), cell.clone());
+                    code!(|env, v| {
+                        let Value::Fn(c) = f(env, &Value::Nothing)? else { unreachable!("a function parameter's value") };
+                        env.bind(s, Value::Fn(c.then(cell.joint().and_then(|j| j.convert.clone()))));
+                        after(Ok(v))
+                    })
+                }
                 Holds::Fn(t, _) if t.reads_given() && !super::ast::is_given(e) => {
                     let (l, cell) = (captured(e, lay), cell.clone());
                     code!(|env, v| {
@@ -1246,6 +1254,8 @@ struct ApplyCode {
     /// written with its parameters in order, the last written: that call, run on the values
     /// that fill them, and whether its arguments read the value the application is handed.
     direct: Option<(DefCall, bool)>,
+    /// `Apply::applied_param`.
+    param: Option<usize>,
 }
 
 enum ApplyHead {
@@ -1277,7 +1287,7 @@ impl ApplyCode {
             }
             _ => None,
         };
-        ApplyCode { a: a.clone(), feed: Feed::new(&a.feed), head, direct }
+        ApplyCode { a: a.clone(), feed: Feed::new(&a.feed), head, direct, param: a.applied_param() }
     }
 
     fn step(&self, env: &Run, v: Value) -> Result<Value, Error> {
@@ -1310,7 +1320,15 @@ impl ApplyCode {
                 complete(env, l, lex, Some(read), None)
             }
             ApplyHead::Value(f, args) => {
-                let Value::Fn(c) = f(env, &Value::Nothing)? else { unreachable!("a function value applied") };
+                let Head::Value(head, _) = &a.head else { unreachable!("an application of a function value") };
+                let param = self.param;
+                let c = match param {
+                    Some(_) => None,
+                    None => match f(env, &Value::Nothing)? {
+                        Value::Fn(c) => Some(c),
+                        _ => unreachable!("a function value applied"),
+                    },
+                };
                 let read = read.unwrap_or(&v);
                 let mut vals = Vec::with_capacity(args.len() + a.holes.len());
                 for (k, x) in args.iter().enumerate() {
@@ -1324,8 +1342,11 @@ impl ApplyCode {
                     }
                     false => None,
                 };
-                let Head::Value(f, _) = &a.head else { unreachable!("an application of a function value") };
-                env.deeper(|| super::ast::show(f), || apply_fn(env, &c, vals, last, None))
+                let Some(c) = c else {
+                    let x = vals.pop().or(last).expect("an argument");
+                    return env.deeper(|| super::ast::show(head), || env.run_param(param.expect("a parameter"), Last::Own(x)));
+                };
+                env.deeper(|| super::ast::show(head), || apply_fn(env, &c, vals, last, None))
             }
         }
     }
@@ -1387,6 +1408,12 @@ impl Lambda {
         self.holes
     }
 
+    /// It binds a local variable, its own or one it copied.
+    #[inline]
+    pub(crate) fn binds(&self) -> bool {
+        self.captures().binds
+    }
+
     /// It reads no local variable or parameter of the run it is written in (`fun::closed`).
     #[inline]
     pub(crate) fn closed(&self) -> bool {
@@ -1419,6 +1446,7 @@ impl Lambda {
 struct Captures {
     slots: Box<[usize]>,
     params: bool,
+    binds: bool,
 }
 
 impl Captures {
@@ -1428,7 +1456,8 @@ impl Captures {
         let mut slots: Vec<usize> = names.iter().map(|n| lay.slot(n)).collect();
         slots.sort_unstable();
         slots.dedup();
-        Captures { slots: slots.into(), params: !params.is_empty() }
+        let binds = super::defs::any(p, true, &mut |q| matches!(q, Pipe::Bind(Slot::Local(..), ..) | Pipe::Unpack(..)));
+        Captures { slots: slots.into(), params: !params.is_empty(), binds }
     }
 }
 
@@ -1501,7 +1530,7 @@ pub(crate) fn run_closure(env: &Run, c: &Closure, last: Last) -> Result<Value, E
 fn run_term(env: &Run, c: &Closure, last: Last) -> Result<Value, Error> {
     let r = env.deeper(|| c.name(), || match &c.body {
         FnBody::Step(id) => env.junction_step(*id, last),
-        FnBody::Term(l) => env.within(c.lex.clone(), || match last {
+        FnBody::Term(l) => env.within(c.lex.fresh(l.binds()), || match last {
             Last::Ref(v) => l.expr()(env, v),
             Last::Own(v) => l.step()(env, v),
         }),
@@ -1531,7 +1560,7 @@ pub(crate) fn apply_fn(env: &Run, c: &Closure, args: Vec<Value>, last: Option<Va
         let k = given.iter().rposition(Option::is_none).expect("a parameter left");
         given[k] = Some(v);
     }
-    let lex = c.lex.giving(given);
+    let lex = c.lex.giving(given, l.binds());
     if lex.given.iter().any(Option::is_none) {
         return Ok(Value::Fn(Closure { body: c.body.clone(), lex, out: c.out.clone() }));
     }

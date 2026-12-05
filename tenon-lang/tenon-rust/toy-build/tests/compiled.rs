@@ -1,0 +1,45 @@
+//! Each program `build.rs` compiled gives what the closure compilation of its source gives: its
+//! prints, its value, its error and the toy's memo hits.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use tenon_lang::{Cx, Error, Options, Program, execute};
+use tenon_rust_toy::{limit, loops, memo, steps, toy};
+
+type Run = fn(&Cx) -> Result<Option<String>, Error>;
+
+fn outcome(printed: &[String], r: Result<Option<String>, Error>) -> String {
+    let mut s: String = printed.iter().map(|p| format!("print: {p}")).collect();
+    match r {
+        Ok(Some(v)) => s += &format!("value: {v}\n"),
+        Ok(None) => {}
+        Err(e) => s += &format!("error: {e}\n"),
+    }
+    s + &format!("memo hits: {}\n", toy::memo_hits())
+}
+
+fn run(f: impl FnOnce(&Options) -> Result<Option<String>, Error>) -> String {
+    let printed = Rc::new(RefCell::new(Vec::new()));
+    let sink = printed.clone();
+    let options = Options { print: Some(Rc::new(move |s: &str| sink.borrow_mut().push(s.to_string()))), ..Options::default() };
+    let r = f(&options);
+    outcome(&printed.borrow(), r)
+}
+
+#[test]
+fn compiled_programs_give_what_the_closure_compilation_gives() {
+    tenon_lang::install(vec![toy::library()]).unwrap_or_else(|e| panic!("{e}"));
+    let programs: [(&str, Run); 4] = [("programs/memo.tn", memo::run), ("programs/steps.tn", steps::run), ("programs/limit.tn", limit::run), ("programs/loops.tn", loops::run)];
+    for (path, compiled) in programs {
+        let text = std::fs::read_to_string(path).unwrap();
+        let closure = run(|o| {
+            let mut p = Program::new();
+            p.read(&text)?;
+            let (c, _) = p.finish()?;
+            execute(&c, o).map(|r| r.written)
+        });
+        let got = run(|o| tenon_lang::rt::run(o, compiled));
+        assert_eq!(closure, got, "{path}");
+        assert!(!closure.contains("error:"), "{path}: {closure}");
+    }
+}

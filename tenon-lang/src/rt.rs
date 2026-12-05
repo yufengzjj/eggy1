@@ -414,28 +414,30 @@ mod compiled {
 
     /// A function a compiled `def` takes or a function value is: called on `x` in the run of
     /// `cx`; `freeze` gives the function value of it, copying what it reads now; `name` is its
-    /// term as written, which the error past the depth's limit names.
+    /// term as written, which the error past the depth's limit names; `id` tells it apart in
+    /// memo keys (`Step::id`).
     pub trait Func<A, B> {
         fn call(&self, cx: &Cx, x: A) -> Result<B, Error>;
         fn freeze(&self) -> FnVal<A, B>;
         fn name(&self) -> &'static str;
+        fn id(&self) -> Option<u64>;
     }
 
     /// A function value: a function of the run's context and its parameters (a tuple where it
-    /// takes several), and its name.
-    pub struct FnVal<A, B>(Rc<dyn Fn(&Cx, A) -> Result<B, Error>>, &'static str);
+    /// takes several), its name and its number (`Func::id`).
+    pub struct FnVal<A, B>(Rc<dyn Fn(&Cx, A) -> Result<B, Error>>, &'static str, Option<u64>);
 
     impl<A, B> FnVal<A, B> {
         #[inline]
-        pub fn new(name: &'static str, f: impl Fn(&Cx, A) -> Result<B, Error> + 'static) -> FnVal<A, B> {
-            FnVal(Rc::new(f), name)
+        pub fn new(name: &'static str, id: Option<u64>, f: impl Fn(&Cx, A) -> Result<B, Error> + 'static) -> FnVal<A, B> {
+            FnVal(Rc::new(f), name, id)
         }
     }
 
     impl<A, B> Clone for FnVal<A, B> {
         #[inline]
         fn clone(&self) -> Self {
-            FnVal(self.0.clone(), self.1)
+            FnVal(self.0.clone(), self.1, self.2)
         }
     }
 
@@ -458,29 +460,72 @@ mod compiled {
         fn name(&self) -> &'static str {
             self.1
         }
+        #[inline]
+        fn id(&self) -> Option<u64> {
+            self.2
+        }
     }
 
-    /// A function argument run in the run it is written in: its name, its code (`call`) and the
-    /// maker of its function value (`freeze`).
-    pub struct Frozen<F, G>(pub &'static str, pub F, pub G);
+    /// A function argument run in the run it is written in: its name, its number, its code
+    /// (`call`) and the maker of its function value (`freeze`).
+    pub struct Frozen<F, G>(pub &'static str, pub Option<u64>, pub F, pub G);
 
     impl<A, B, F: Fn(&Cx, A) -> Result<B, Error>, G: Fn() -> FnVal<A, B>> Func<A, B> for Frozen<F, G> {
         #[inline]
         fn call(&self, cx: &Cx, x: A) -> Result<B, Error> {
-            (self.1)(cx, x)
+            (self.2)(cx, x)
         }
         #[inline]
         fn freeze(&self) -> FnVal<A, B> {
-            (self.2)()
+            (self.3)()
         }
         #[inline]
         fn name(&self) -> &'static str {
             self.0
         }
+        #[inline]
+        fn id(&self) -> Option<u64> {
+            self.1
+        }
     }
 
-    /// A function of the run's context as a `Step`.
-    pub struct StepFn<F>(pub F);
+    /// The function parameter of a `def` that calls itself in tail position giving it new
+    /// arguments: the caller's argument, or one such a call made, which keeps what it reads.
+    pub enum FnArg<'a, A, B> {
+        Given(&'a dyn Func<A, B>),
+        Made(FnVal<A, B>),
+    }
+
+    impl<A, B> Func<A, B> for FnArg<'_, A, B> {
+        #[inline]
+        fn call(&self, cx: &Cx, x: A) -> Result<B, Error> {
+            match self {
+                FnArg::Given(f) => f.call(cx, x),
+                FnArg::Made(f) => f.call(cx, x),
+            }
+        }
+        fn freeze(&self) -> FnVal<A, B> {
+            match self {
+                FnArg::Given(f) => f.freeze(),
+                FnArg::Made(f) => f.clone(),
+            }
+        }
+        fn name(&self) -> &'static str {
+            match self {
+                FnArg::Given(f) => f.name(),
+                FnArg::Made(f) => f.name(),
+            }
+        }
+        fn id(&self) -> Option<u64> {
+            match self {
+                FnArg::Given(f) => f.id(),
+                FnArg::Made(f) => f.id(),
+            }
+        }
+    }
+
+    /// A function of the run's context as a `Step`, and its number (`Step::id`).
+    pub struct StepFn<F>(pub F, pub Option<u64>);
 
     impl<A, B, F: Fn(&Cx, A) -> Result<B, Error>> Step<A, B> for StepFn<F> {
         #[inline]
@@ -488,15 +533,15 @@ mod compiled {
             (self.0)(cx, x)
         }
         fn id(&self) -> Option<u64> {
-            None
+            self.1
         }
         fn name(&self) -> String {
             "step".into()
         }
     }
 
-    /// A condition of the run's context as a `Cond`.
-    pub struct CondFn<F>(pub F);
+    /// A condition of the run's context as a `Cond`, and its number.
+    pub struct CondFn<F>(pub F, pub Option<u64>);
 
     impl<A, F: Fn(&Cx, &A) -> Result<bool, Error>> Cond<A> for CondFn<F> {
         #[inline]
@@ -504,11 +549,312 @@ mod compiled {
             (self.0)(cx, x)
         }
         fn id(&self) -> Option<u64> {
-            None
+            self.1
         }
         fn name(&self) -> String {
             "condition".into()
         }
+    }
+
+    /// The call of a host function `f` on `args` (a tuple), its context given first where it
+    /// takes one (`WithCx`), else left out (`NoCx`).
+    #[inline(always)]
+    pub fn host<M, Args, F: Host<M, Args>>(cx: &Cx, f: F, args: Args) -> F::Out {
+        f.host(cx, args)
+    }
+
+    /// A function of Rust callable on a tuple of arguments, with or without the context first.
+    pub trait Host<M, Args> {
+        type Out;
+        fn host(&self, cx: &Cx, args: Args) -> Self::Out;
+    }
+
+    pub struct WithCx;
+    pub struct NoCx;
+
+    macro_rules! hosts {
+        ($(($($a:ident $k:tt),*)),*) => {$(
+            impl<F, R, $($a),*> Host<WithCx, ($($a,)*)> for F where F: Fn(&Cx, $($a),*) -> R {
+                type Out = R;
+                #[inline(always)]
+                #[allow(unused_variables)]
+                fn host(&self, cx: &Cx, args: ($($a,)*)) -> R {
+                    self(cx, $(args.$k),*)
+                }
+            }
+            impl<F, R, $($a),*> Host<NoCx, ($($a,)*)> for F where F: Fn($($a),*) -> R {
+                type Out = R;
+                #[inline(always)]
+                #[allow(unused_variables)]
+                fn host(&self, _: &Cx, args: ($($a,)*)) -> R {
+                    self($(args.$k),*)
+                }
+            }
+        )*};
+    }
+
+    hosts!(
+        (),
+        (A0 0),
+        (A0 0, A1 1),
+        (A0 0, A1 1, A2 2),
+        (A0 0, A1 1, A2 2, A3 3),
+        (A0 0, A1 1, A2 2, A3 3, A4 4),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11, A12 12),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11, A12 12, A13 13),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11, A12 12, A13 13, A14 14),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11, A12 12, A13 13, A14 14, A15 15),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11, A12 12, A13 13, A14 14, A15 15, A16 16),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11, A12 12, A13 13, A14 14, A15 15, A16 16, A17 17),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11, A12 12, A13 13, A14 14, A15 15, A16 16, A17 17, A18 18),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11, A12 12, A13 13, A14 14, A15 15, A16 16, A17 17, A18 18, A19 19)
+    );
+
+    /// Structural equality of compiled values, as `==` compares where the check finds it
+    /// structural: a foreign value by `Foreign::same`, a function value never equal.
+    pub trait Same {
+        fn same(&self, o: &Self) -> bool;
+    }
+
+    impl<T: super::super::value::Foreign> Same for T {
+        #[inline]
+        fn same(&self, o: &T) -> bool {
+            super::super::value::Foreign::same(self, o)
+        }
+    }
+
+    impl Same for u64 {
+        #[inline]
+        fn same(&self, o: &u64) -> bool {
+            self == o
+        }
+    }
+
+    impl Same for Arc<str> {
+        #[inline]
+        fn same(&self, o: &Arc<str>) -> bool {
+            self == o
+        }
+    }
+
+    impl Same for () {
+        #[inline]
+        fn same(&self, _: &()) -> bool {
+            true
+        }
+    }
+
+    impl<T: Same> Same for Vec<T> {
+        fn same(&self, o: &Vec<T>) -> bool {
+            self.len() == o.len() && self.iter().zip(o).all(|(a, b)| a.same(b))
+        }
+    }
+
+    impl<T: Same> Same for Option<T> {
+        fn same(&self, o: &Option<T>) -> bool {
+            match (self, o) {
+                (Some(a), Some(b)) => a.same(b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
+        }
+    }
+
+    impl<T: Same> Same for Rc<T> {
+        #[inline]
+        fn same(&self, o: &Rc<T>) -> bool {
+            (**self).same(o)
+        }
+    }
+
+    impl<A, B> Same for FnVal<A, B> {
+        fn same(&self, _: &FnVal<A, B>) -> bool {
+            false
+        }
+    }
+
+    macro_rules! same_tuples {
+        ($(($($a:ident $k:tt),*)),*) => {$(
+            impl<$($a: Same),*> Same for ($($a,)*) {
+                fn same(&self, o: &Self) -> bool {
+                    $(self.$k.same(&o.$k))&&*
+                }
+            }
+        )*};
+    }
+
+    same_tuples!(
+        (A0 0, A1 1),
+        (A0 0, A1 1, A2 2),
+        (A0 0, A1 1, A2 2, A3 3),
+        (A0 0, A1 1, A2 2, A3 3, A4 4),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10),
+        (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11)
+    );
+
+    /// A host function's result: `ok` gives a `Result`'s as it is and makes any other value one.
+    pub struct Wrap<T>(pub T);
+
+    impl<T> Wrap<Result<T, Error>> {
+        #[inline(always)]
+        pub fn ok(self) -> Result<T, Error> {
+            self.0
+        }
+    }
+
+    /// `Wrap::ok` for a result that is no `Result`.
+    pub trait Plain {
+        type T;
+        fn ok(self) -> Result<Self::T, Error>;
+    }
+
+    impl<T> Plain for Wrap<T> {
+        type T = T;
+        #[inline(always)]
+        fn ok(self) -> Result<T, Error> {
+            Ok(self.0)
+        }
+    }
+
+    /// A value parameter of a host function made of the compiled value `x` of type `T`: the
+    /// value, a reference to it, a number as the Rust number type the function takes, a text as
+    /// `&str` or `String`, a list as a slice, an option of a reference.
+    pub trait Pass<'a, T>: Sized {
+        fn pass(x: &'a T) -> Self;
+    }
+
+    impl<'a, T: Clone> Pass<'a, T> for T {
+        #[inline(always)]
+        fn pass(x: &'a T) -> T {
+            x.clone()
+        }
+    }
+
+    impl<'a, T> Pass<'a, T> for &'a T {
+        #[inline(always)]
+        fn pass(x: &'a T) -> &'a T {
+            x
+        }
+    }
+
+    macro_rules! pass_words {
+        ($($t:ty),*) => {$(
+            impl<'a> Pass<'a, u64> for $t {
+                #[inline(always)]
+                fn pass(x: &'a u64) -> $t {
+                    <$t as Word>::from_word(*x)
+                }
+            }
+            impl<'a> Pass<'a, Option<u64>> for Option<$t> {
+                #[inline(always)]
+                fn pass(x: &'a Option<u64>) -> Option<$t> {
+                    x.map(<$t as Word>::from_word)
+                }
+            }
+            impl<'a> Pass<'a, Vec<u64>> for Vec<$t> {
+                #[inline(always)]
+                fn pass(x: &'a Vec<u64>) -> Vec<$t> {
+                    x.iter().map(|n| <$t as Word>::from_word(*n)).collect()
+                }
+            }
+        )*};
+    }
+
+    pass_words!(usize, u32, bool);
+
+    impl<'a> Pass<'a, Arc<str>> for &'a str {
+        #[inline(always)]
+        fn pass(x: &'a Arc<str>) -> &'a str {
+            x
+        }
+    }
+
+    impl<'a> Pass<'a, Arc<str>> for String {
+        #[inline(always)]
+        fn pass(x: &'a Arc<str>) -> String {
+            x.to_string()
+        }
+    }
+
+    impl<'a, T> Pass<'a, Vec<T>> for &'a [T] {
+        #[inline(always)]
+        fn pass(x: &'a Vec<T>) -> &'a [T] {
+            x
+        }
+    }
+
+    impl<'a, T> Pass<'a, Option<T>> for Option<&'a T> {
+        #[inline(always)]
+        fn pass(x: &'a Option<T>) -> Option<&'a T> {
+            x.as_ref()
+        }
+    }
+
+    /// The compiled value of type `T` a host function's result `self` stands for.
+    pub trait Back<T> {
+        fn back(self) -> T;
+    }
+
+    impl<T> Back<T> for T {
+        #[inline(always)]
+        fn back(self) -> T {
+            self
+        }
+    }
+
+    macro_rules! back_words {
+        ($($t:ty),*) => {$(
+            impl Back<u64> for $t {
+                #[inline(always)]
+                fn back(self) -> u64 {
+                    Word::word(self)
+                }
+            }
+            impl Back<Option<u64>> for Option<$t> {
+                #[inline(always)]
+                fn back(self) -> Option<u64> {
+                    self.map(Word::word)
+                }
+            }
+            impl Back<Vec<u64>> for Vec<$t> {
+                #[inline(always)]
+                fn back(self) -> Vec<u64> {
+                    self.into_iter().map(Word::word).collect()
+                }
+            }
+        )*};
+    }
+
+    back_words!(usize, u32, bool);
+
+    impl Back<Arc<str>> for String {
+        #[inline(always)]
+        fn back(self) -> Arc<str> {
+            self.into()
+        }
+    }
+
+    /// The global variable `i` of compiled code holding a number in the cell `cell`, as hosts
+    /// read it (`Start::global`).
+    pub const fn global(i: usize, cell: &'static std::thread::LocalKey<std::cell::Cell<u64>>) -> super::super::registry::Global {
+        super::super::registry::Global::compiled(i, cell)
+    }
+
+    /// Runs the `on_start` of each library installed, the global variables hosts read being
+    /// `globals`, by full name.
+    pub fn start(globals: &'static [(&'static str, super::super::registry::Global)]) {
+        super::super::registry::start_compiled(globals);
     }
 
     /// The scopes of the global variables of compiled code: a binding keeps the value it hides
@@ -578,6 +924,15 @@ mod compiled {
         pub fn keep(g: usize, back: Box<dyn FnOnce()>) {
             let d = DEPTH.with(Cell::get);
             SAVED.with(|s| s.borrow_mut().push((d, g, back)));
+        }
+
+        /// Binds the variable `g` holding a number in `cell` to `v` in the innermost scope.
+        pub fn set_word(g: usize, cell: &'static std::thread::LocalKey<Cell<u64>>, v: u64) {
+            if keeps(g) {
+                let old = cell.with(Cell::get);
+                keep(g, Box::new(move || cell.with(|c| c.set(old))));
+            }
+            cell.with(|c| c.set(v));
         }
     }
 }
