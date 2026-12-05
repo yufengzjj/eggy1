@@ -201,7 +201,8 @@ fn run_fast(cx: &Cx, p: &dyn Step<Vec<Sym>, Vec<Sym>>, g: Vec<Sym>) -> Result<Ve
 - **`execute(&compiled, &options)`**：跑读好的程序，给出 `Ran { value, written }`：`value` 是最后一个顶层语句的值（最后是定义或赋值时没有），`written` 是它照类型的 `show` 写出的文本。
 - **`execute_then(&compiled, &options, f)`**：同 `execute`，然后在程序最外层的作用域里调用 `f`（全局变量还是程序给的值），给出 `(Ran, f 的结果)`；测试用它在默认程序的变量下调用库的代码。
 - **`Options { max_depth, print }`**：`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）；层数按这次运行数，原生代码里再 `execute` 的运行从 0 数起，`Fun::call` 和它所在的运行合起来数。`print`（`Option<Rc<dyn Fn(&str)>>`）是 `print` 写出的去处：每次 `print` 调用它一次，给出写的一行连同换行（`"a 1
-"`）；`None`（默认）是启动这次运行的运行的去处——原生代码在运行里再 `execute` 的运行写到外面的运行的去处，最外层是进程的 stderr。去处是线程的状态，运行结束时恢复。语言写出的只有 `print`：`assert` 的失败是错误，警告是返回的。宿主要给全局变量设值时把 `NAME = VALUE` 写进程序的源（《[程序](program.md#run-api)》 第 3 节），eggy1 的命令行就是这样写 `mba.num_type = "u8"` 的。
+"`）；`None`（默认）是启动这次运行的运行的去处——原生代码在运行里再 `execute` 的运行写到外面的运行的去处，最外层是进程的 stderr。去处是线程的状态，运行结束时恢复。语言写出的只有 `print`：`assert` 的失败是错误，警告是返回的。宿主要给全局变量设值时把 `NAME = VALUE` 写进程序的源（《[程序](program.md#run-api)》 第 3 节），eggy1 的命令行走闭包编译时就是这样写 `mba.num_type = "u8"` 的；编译成 Rust 的程序用生成的 `Settings`（下一条）。
+- **编译成 Rust 的程序**：`tenon_rust::build`（宿主的 `build.rs`，`tenon-lang/tenon-rust/toy-build` 为例）把每个程序写成一个 Rust 模块，读入、检查在构建时做完，运行时进程不用 `install`（生成的代码按声明的 Rust 路径直接调宿主的函数）。模块给出 `run(cx)` 和 `run_with(cx, &settings)`，在 `rt::run(&options, |cx| m::run_with(cx, &settings))` 里跑，给出程序的值照它的 `show` 写出的文本（没有值时 `None`）。`Settings::default()` 什么都不改；`set_num(full, v)`、`set_text(full, v)` 给全名 `full`、类型是 `num` 或 `text` 的全局变量一个值，它的定义执行时用这个值代替右边（《[程序](program.md#run-api)》 第 3 节），程序没有这个名字和类型的变量时给出 `false`。`run(cx)` 就是 `run_with(cx, &Settings::default())`。eggy1 的命令行这样跑 `src/command.tn`（《[eggy1 的程序](../../docs/mba/program.md#command-line)》 第 3 节）。
 - **`Error`**：读、查、跑的错误都是它，`run`、`execute`、`install`、`check` 和原生代码都返回 `Result<_, tenon_lang::Error>`。消息是私有的：`Error::new(msg)` 做一个，`message()` 读，`Display` 写出它。`fail()` 把它记成当前运行的错误，给嵌套的运行用：在 `Fun::call` 里失败、又不能返回 `Result` 的代码（只给出 `Option` 的回调）调 `e.fail()`，之后这个运行的每一步都给出这个错误；外层用 `Cx::failed()`、`Fun::failed()` 查。
 
 跑的程序只经 `Compiled`：宿主不碰语法树。宿主要给程序配上自己的东西时（比如运行前要设好的外部状态），包一个 `Compiled`，`Deref` 到它，运行时调 `tenon_lang::execute`。
@@ -241,7 +242,7 @@ fn run_fast(cx: &Cx, p: &dyn Step<Vec<Sym>, Vec<Sym>>, g: Vec<Sym>) -> Result<Ve
 - `value()`：当前绑定的值。
 - `with(v, f)`：`f` 期间变量是 `v`，同一个只有赋值的序列，之后恢复（测试用）。
 
-`Compiled::global(full)` 也给出 `Global`（命令行、测试）。编译成 Rust 的程序开始时（生成的 `run`）同样调用已登记的库的 `on_start`，`Start::global` 给出它的每个类型里没有函数值的全局变量：存数的读生成代码里的格子，别的经 `rt::Conv` 和值互转（生成的 `value_gI`、`bind_gI`，生成的和类型的 `Conv` 按标签名转），`value()` 给出值，`with` 在 `rt::scope` 里绑定；类型里有函数值的全局变量不给（它的值作不成 `Value`）；进程没有 `install` 时不调用 `on_start`。玩具宿主读时限：
+`Compiled::global(full)` 也给出 `Global`（命令行、测试）。编译成 Rust 的程序开始时（生成的 `run`）同样调用已登记的库的 `on_start`，`Start::global` 给出它的每个类型里没有函数值的全局变量：存数的读生成代码里的格子，别的经 `rt::Conv` 和值互转（生成的 `value_gI`、`bind_gI`，生成的和类型的 `Conv` 按标签名转），`value()` 给出值，`with` 在 `rt::scope` 里绑定；类型里有函数值的全局变量不给（它的值作不成 `Value`）；进程没有 `install` 时不调用 `on_start`，宿主在运行前自己做它做的事：生成的模块的 `global(full)` 给出同样的 `Global`（`GLOBALS` 是全部，按全名），eggy1 的 `compiled::run` 这样找到 `mba.time_limit`。玩具宿主读时限：
 
 ```rust
 fn start(s: &Start) {
