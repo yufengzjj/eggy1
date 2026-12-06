@@ -1,6 +1,6 @@
 # 命令行和 --passes
 
-`--passes` 的值是若干**项**。命令行把每一项写成程序源文本里的一项（下表），排在 `(import "mba")`、`-n`、`-m`、`-i` 的定义之后、化简的语句之前（《[eggy1 的程序](mba/program.md#command-line)》 第 3 节）；`NAME=VALUE`、`pipeline=P`、`off=a,b` 这样的项只是命令行的简写。只给变量一个数或文本的项不必读入程序：命令行把它们交给编译好的程序（《[eggy1 的程序](mba/program.md#command-line)》 第 3 节），结果相同。
+`--passes` 的值是若干**项**。命令行把每一项写成程序源文本里的一项（下表），排在 `(import "mba")`、`-n`、`-m`、`-i` 的定义之后、化简的语句之前（《[eggy1 的程序](mba/program.md#command-line)》 第 3 节）；`NAME=VALUE`、`pipeline=P`、`off=a,b` 这样的项只是命令行的简写。只给变量一个数或文本的项不必读入程序：命令行把它们交给编译好的程序，结果相同（第 5 节）。
 
 程序文件不经 `eggy1` 运行，用 `tenon`（`tenon-lang` 的 `tenon` 只有 std；eggy1 的 feature `tenon` 编出装了 mba 的 `tenon-mba`，用法相同：`cargo run --features tenon --bin tenon-mba -- FILE`）：`tenon FILE.tn` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`tenon -e SOURCE` 执行一段源代码字符串，`tenon -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数、文本照写，`inf` 写成 `inf`，列表写成 `[a, b, ...]`，元素（单独的也一样，如以 `main` 结束的程序）按它自己的类型写成中缀，none 写成 `none`，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
 
@@ -80,6 +80,24 @@ crate `eggy1-py`（目录 `py/`）编出 Python 模块 `eggy1`：Tenon 的 Pytho
 | `simplify_cut(...)` | 参数同上，给出 `(结果, 是否因时限跳过了一步)` |
 
 - 出错（表达式读不了、`num_type` 不认得、`passes` 的项错）是 `eggy1.Error`。
-- 每次调用同命令行：`passes` 的项只给变量数或文本时跑编译好的程序，否则读、查、跑一个程序（库的源每个进程只读一次）。
+- 每次调用同命令行：`passes` 的项只给变量数或文本时跑编译好的程序，否则读、查、跑一个程序（库的源每个进程只读一次；第 5 节）。
 - 调用期间释放 GIL：几个 Python 线程可以同时化简，各在自己的线程上跑。
 - 编译、测试：`maturin develop --release -m py/Cargo.toml`；`python -I scripts/py-tests.py` 跑两个模块的测试（《[Python 绑定](../tenon-lang/docs/python.md#build)》 第 1 节）。
+
+<a id="compiled"></a>
+## 5. 编译好的程序和闭包编译
+
+`eggy1`（化简一个表达式时）、bench 的子进程、`eggy1::simplify`/`simplify_cut` 和 Python 的 `eggy1.simplify`/`simplify_cut` 默认跑**编译好的程序**：构建时由 `build.rs` 把 `src/command.tn` 编译成 Rust 的那一个（《[eggy1 的程序](mba/program.md#command-line)》 第 3 节），运行时不读入、不检查。命令行的值进它的 `Settings`，在对应的变量的定义处代替右边，和读入第 2 节写成的程序的结果相同（输出和 `--stats` 的计数都相同）。只有下面这些项能这样给：
+
+| 项 | 进 `Settings` 的 |
+|---|---|
+| 要化简的表达式 | `program.expression`（换行换成空格） |
+| `-n`、`-m`、`-i`、`--trace` | `mba.num_type`、`mba.restarts`、`mba.iter_limit`、`mba.trace` |
+| `NAME=VALUE` | `NAME` 是全名，或库的变量里唯一叫这个短名的那个（`max_leaves` 是 `mba.max_leaves`）；`VALUE` 是十进制的数、`inf` 或加引号、不含 `\` 和 `"` 的文本，类型要和变量的相同 |
+| `time_limit=MS` | `mba.time_limit` 是读到这一项时的 `clock` 加 `MS`（在 Rust 里算好）；`MS` 是十进制的数或 `inf` |
+| `M.NAME = VALUE`（带空格，全名） | 库的变量 `M.NAME`，`VALUE` 同上（`mba.time_limit = 5000` 是 5000，不加 `clock`） |
+| `off=`、`off+=`、`off-=`、`pre=`、`pre+=`、`pre-=` | 各个 `mba.use_NAME`、`mba.pre_NAME`，同第 2 节；写的名字都要有对应的变量 |
+
+别的项都由**闭包编译**跑：命令行照第 2 节写出整个程序，在进程里读入、检查，由 Tenon 的执行器运行（`tenon-lang` 把降低后的 IR 做成闭包），错误也由检查报：`(def ...)` 和别的以 `(` 开头的项、`pipeline=`、`prepass=`、`polish=`（两种写法）、`rewrite=`、`simba=`、`file=`、`schedule` 的各种写法、值是表达式（读别的变量、十六进制的数……）的、不带空格的项给程序自己的变量（名字认不出）、带空格的项不写全名或写 `program.NAME` 的、类型不合的值。`--show-passes`、`--show-builtins`、`tenon-mba` 和 Python 的 `run`、`Program`、`Session` 也总是读入程序。
+
+环境变量 `EGGY_CLOSURE=1` 让 `eggy1`、bench 和 `simplify` 不管写了什么项都走闭包编译，用来对比两条路。时限（`time_limit`）在两条路上相同：mba 的函数读同一个变量，过了时限跳过的步数同样记下（`time limit reached`、bench 的 `cut`）。
