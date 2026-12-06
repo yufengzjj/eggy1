@@ -41,8 +41,8 @@ Usage: eggy1 [OPTIONS] [EXPR]
   -m, --max-restarts <MAX_RESTARTS>  Extract-and-restart rounds [default: 2]
       --trace                        Print pre-pass candidates and round sizes to stderr
       --stats                        Print per-pass counts, times and wins to stderr
-      --passes <PASSES>              Change the pass pipeline (see below)
-      --show-passes                  Print the pass pipeline and exit
+      --time-limit <MS>              Stop starting passes after MS ms (0: at once, inf: no limit)
+      --program <FILE>               Read a file of program items before the simplification (see below)
       --show-builtins                Print the signatures of the built-in pipeline functions and exit
 ```
 
@@ -67,30 +67,25 @@ for the chosen width; rules that hold only for some types are applied only there
 3. **Polish.** Local rewrites on the result (pushing `~` inward, joining constants,
    factoring), each kept only when it makes the term smaller.
 
-The order of these steps is a pipeline written in Tenon, a small language, and read from
-`src/default.tn`; `--show-passes` prints it.
+The order of these steps is a pipeline written in Tenon, a small language, in `src/mba.tn`.
 
 ## Changing the pipeline
 
-`--passes` takes items applied on top of the defaults:
+`--program FILE` reads a file of Tenon program items before the simplification; its
+definitions replace those of `src/mba.tn` in place:
 
-```bash
-eggy1 --passes "extra=0 keep=1" -n u32 "expr"            # settings
-eggy1 --passes "off=relate,poly_mba" -n u32 "expr"        # turn inner passes off
-eggy1 --passes "prepass=lowbits | (if mixed rewrite)" "expr"
-eggy1 --passes "file=my.tn" "expr"                      # a source file of definitions and assignments
+```
+mba.max_leaves = 5                 # a limit
+mba.use_relate = 0                 # turn an inner pass off
+(def (mba.prepass_steps g) g | (lowbits lowbits_lims) | rewrite)   # another pre-pass
 ```
 
-A pipeline maps a group (an ordered set of equivalent terms) to another: `a | b` runs in sequence,
-`(union a b)`, `(best K a b)`, `(first a b)`, `(fix N p)`, `(if COND a b)`, assignments `NAME = VALUE` (`(split_runs = 4 | p)`), `(on NAME)`/`(off NAME)`,
-group variables (`t = (lowbits | rewrite)`, `(save R)`, `(R | rewrite)`), conditions such as
-`((mul main) >= 4 && !(mixed main))`, `(let NAME p)` definitions (those of `src/default.tn` can be reused) and
-functions with parameters, `(def (with_budget n p:pipe) rewrites = n | p)`, called like built-ins.
-Pipelines are checked when read (unknown names, wrong arguments or types, group variables read
-before they are bound, passes outside the pipeline that can run them, recursion), and parts that
-do nothing give warnings. The full
-reference, with every form, pass, condition, setting and limit, is
-[tenon-lang/docs/](tenon-lang/docs/README.md) (in Chinese).
+```bash
+eggy1 --program my.tn -n u32 "expr"
+```
+
+[docs/cli.md](docs/cli.md) lists the command line and the program items for common changes; the
+language is described in [tenon-lang/docs/](tenon-lang/docs/README.md) (in Chinese).
 
 ## Benchmarks and fuzzing
 
@@ -140,8 +135,8 @@ forms of equal size can be extracted.
 - Integers of 8 to 64 bits only.
 - Linear regions are rebuilt exactly up to 6 leaves; wider ones only by splitting into
   smaller groups, so wide MBA can stay partly simplified.
-- Large or deeply nested inputs can take seconds; `--passes time_limit=MS` bounds the run
-  (it stops starting passes after MS ms and prints the smallest form found by then).
+- Large or deeply nested inputs can take seconds; `--time-limit MS` bounds the run (it stops
+  starting passes after MS ms and prints the smallest form found by then).
 
 ## License
 

@@ -37,8 +37,8 @@ Usage: eggy1 [OPTIONS] [EXPR]
   -m, --max-restarts <MAX_RESTARTS>  提取再重启的轮数 [默认: 2]
       --trace                        把预处理候选和每轮大小打印到 stderr
       --stats                        把各 pass 的次数、耗时和胜出次数打印到 stderr
-      --passes <PASSES>              修改 pass 管线（见下文）
-      --show-passes                  打印 pass 管线后退出
+      --time-limit <MS>              MS 毫秒后不再开始新的 pass（0：立即，inf：不限）
+      --program <FILE>               化简之前读入一个程序项的文件（见下文）
       --show-builtins                打印管线内置函数的签名后退出
 ```
 
@@ -50,20 +50,23 @@ Usage: eggy1 [OPTIONS] [EXPR]
 2. **等式饱和。** 把候选合并到一个 e-graph 里，运行各规则集（规范化、常量折叠、分析、恒等式、有向 MBA 规则、魔数除法识别）。提取最小的项，下一轮在新的 e-graph 上从它开始，直到不再变化。枚举证明为最小的重建结果跳过饱和。
 3. **收尾（polish）。** 对结果做局部改写（把 `~` 往里推、合并常数、提公因式），只保留让项变小的改写。
 
-这些步骤的顺序是用一门小语言 Tenon 写的管线，从 `src/default.tn` 读入；`--show-passes` 打印它。
+这些步骤的顺序是用一门小语言 Tenon 写的管线，在 `src/mba.tn` 里。
 
 ## 修改管线
 
-`--passes` 接受若干项，依次作用在默认设置之上：
+`--program FILE` 在化简之前读入一个 Tenon 程序项的文件，它的定义在 `src/mba.tn` 里的定义的位置替换它们：
 
-```bash
-eggy1 --passes "extra=0 keep=1" -n u32 "expr"            # 设置
-eggy1 --passes "off=relate,poly_mba" -n u32 "expr"        # 关掉内部 pass
-eggy1 --passes "prepass=lowbits | (if mixed rewrite)" "expr"
-eggy1 --passes "file=my.tn" "expr"                      # 读入一个源文件（定义和赋值）
+```
+mba.max_leaves = 5                 # 限值
+mba.use_relate = 0                 # 关掉一个内部 pass
+(def (mba.prepass_steps g) g | (lowbits lowbits_lims) | rewrite)   # 换一种预处理
 ```
 
-管线把一个组（等价的项组成的有序集合）映射为另一个：`a | b` 依次执行，还有 `(union a b)`、`(best K a b)`、`(first a b)`、`(fix N p)`、`(if COND a b)`、赋值 `NAME = VALUE`（`(split_runs = 4 | p)`）、`(on NAME)`/`(off NAME)`、组变量（`t = (lowbits | rewrite)`、`(save R)`、`(R | rewrite)`）、`((mul main) >= 4 && !(mixed main))` 这样的条件、`(let NAME p)` 定义（`src/default.tn` 里定义的名字可以直接用），以及带参数的函数 `(def (with_budget n p:pipe) rewrites = n | p)`，调用起来和内置函数一样。读入时会检查管线（未知名字、参数或类型不对、组变量先读后绑定、pass 出现在不能运行它的管线里），不起作用的部分给出警告。完整的参考（所有形式、pass、条件、设置和限值）见 [tenon-lang/docs/](tenon-lang/docs/README.md)。
+```bash
+eggy1 --program my.tn -n u32 "expr"
+```
+
+命令行和常用改动的程序项见 [docs/cli.md](docs/cli.md)，语言见 [tenon-lang/docs/](tenon-lang/docs/README.md)。
 
 ## Benchmark 与 fuzz
 
@@ -105,7 +108,7 @@ cargo test --lib                            # 单元测试
 
 - 只支持 8 到 64 位整数。
 - 线性区域最多 6 个叶子时能精确重建；更宽的只能拆成小组重建，所以很宽的 MBA 可能只化简一部分。
-- 很大或嵌套很深的输入可能要几秒；`--passes time_limit=MS` 限制运行时间（MS 毫秒后不再开始新的 pass，输出到那时最小的形式）。
+- 很大或嵌套很深的输入可能要几秒；`--time-limit MS` 限制运行时间（MS 毫秒后不再开始新的 pass，输出到那时最小的形式）。
 
 ## 许可
 

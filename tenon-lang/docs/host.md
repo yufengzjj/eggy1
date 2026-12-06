@@ -15,9 +15,9 @@
 | 原生代码 | `NativeFn`、`Typed`、`Fun`、`NativeCall`、`Builtin`、`Value`、`Error` |
 | 值和 Rust 类型 | `Foreign`、`Obj`、`Carrier`、`Rep`、`RepRef`、`Arg`、`Ret` |
 | 运行 | `Program`、`Compiled`、`run`、`execute`、`execute_then`、`Options`、`Outcome`、`Ran`；交互式会话 `Session`、`Reply` |
-| 视图 | `Item`、`Expr`、`Module` |
+| 视图 | `Expr`、`Module` |
 | 签名 | `Sig`、`Param`、`Ty` |
-| 文本和数 | `code_part`、`depth_of`、`quoted`、`is_name`、`top_assignment`、`INF`、`clock_ns` |
+| 文本和数 | `quoted`、`INF`、`clock_ns` |
 | 命令行和测试 | `shell::main`；`testing::{lang_files, LangFiles, golden, Golden}`（feature `testing`） |
 
 宏 `rust_path!`、`typed!`、`run_dict!` 由 `#[macro_export]` 放在 crate 的根上（宿主写 `tenon_lang::typed!`）。
@@ -237,7 +237,7 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 
 ## 6. 运行
 
-- **`Program`**：读程序的状态。`Program::new()` 在模块 `program` 里，`Program::named(m)` 在模块 `m` 里，`Program::of_file(path)` 在文件名去掉 `.tn` 的模块里（不读文件）；`read(text)` 读一段源文本（可以分几次读，导入的文件按当前目录找）；`show_from_here()` 让 `Compiled::items` 从下一项开始；`finish()` 检查并给出 `(Compiled, 警告)`。字段 `passes` 是读到这里的 `Compiled`。
+- **`Program`**：读程序的状态。`Program::new()` 在模块 `program` 里，`Program::named(m)` 在模块 `m` 里，`Program::of_file(path)` 在文件名去掉 `.tn` 的模块里（不读文件）；`read(text)` 读一段源文本（可以分几次读，导入的文件按当前目录找；读入错误的行号从这一段数起）；`finish()` 检查并给出 `(Compiled, 警告)`。字段 `passes` 是读到这里的 `Compiled`。
 - **`run(source, &options)`**：读、查、跑，给出 `Outcome { value, warnings }`。
 - **`execute(&compiled, &options)`**：跑读好的程序，给出 `Ran { value, written }`：`value` 是最后一个顶层语句的值（最后是定义或赋值时没有），`written` 是它照类型的 `show` 写出的文本。
 - **`execute_then(&compiled, &options, f)`**：同 `execute`，然后在程序最外层的作用域里调用 `f`（全局变量还是程序给的值），给出 `(Ran, f 的结果)`；测试用它在默认程序的变量下调用库的代码。
@@ -303,10 +303,9 @@ fn past() -> bool {
 
 ## 9. 视图
 
-宿主打印程序或列出模块时只读视图，不碰语法树；名字照程序看得见的写法写出（《[名字和模块](modules.md#printing-names)》 第 6 节）。
+宿主看函数体、列出模块时只读视图，不碰语法树；名字照程序看得见的写法写出（《[名字和模块](modules.md#printing-names)》 第 6 节）。会话的 `show()`（第 6 节）一项一行写出到此为止的程序。
 
-- **`Compiled::items()`**：程序库之后（或 `Program::show_from_here` 之后）的项，`Item`：`Assign { full, shown, defines, value }`（`NAME = VALUE`：全名、程序写的名字、是定义还是赋值、右边）、`Import { path, qualified }`、`Statement(文本)`（一条语句，各步用 ` | ` 连成一行）、`TypeItem(文本)`、`Def { comment, pretty, one_line }`（签名注释、多行和一行的写法）。顺序：先是本模块的类型和 trait，再是语句、赋值、导入和 `def` 按读入的先后；每个函数只列一次，写最后的定义，在第一次定义的位置。宿主列出程序时由它写出。
-- **`Expr`**：程序的一部分（`Item::Assign` 的右边、`Compiled::def_body(full)` 给出的函数体）：`word()`（写的是数时给出它）、`call_of(full)`（是全名 `full` 的内置函数的调用时给出各个参数，如认出 `time_limit = clock + MS` 这样的右边）、`text()`（一行）、`pretty()`（多行，每行约 100 列以内）。
+- **`Expr`**：`Compiled::def_body(full)` 给出的函数体：`text()`（一行）。
 - `Compiled` 的查询：`full_names(n)`（不带模块的名字在程序里指哪些全名）、`global(full)`、`variables(m)`（程序定义的模块 `m` 的变量名，按首次定义的顺序，如 `toy` 的 `keep`、`limit`、`use_upper`……）、`did_you_mean(said, n, known)`（未知名字的报错加上建议）、`signature(name)`、`def_signatures(keep)`、`value_type()`。
 - **`Registry::modules()`**：登记的模块，`Module { name, about, opened }`，每个程序都打开的在前；**`Registry::module_listing(m, &compiled)`**：模块 `m` 的声明，各带说明，外部类型在前，然后是 `compiled` 在这个模块里的 `def` 的签名。宿主列出它的库时由这两个写出。`Registry::builtins()` 是全部内置函数，按 `Builtin::id` 排（`Builtin` 的 `name`、`module`、`sig`、`id`、`typed()`）。
 

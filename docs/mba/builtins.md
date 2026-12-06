@@ -2,7 +2,7 @@
 
 ## 1. 交给 pass 的函数
 
-Rust 代码不按名字调用语言里的管线：一个内置函数要运行的管线是它的**函数参数**（类型 `[term]->[term]`），调用处写出传哪个，例如 `(relate relate_lims memo_key rewrite)`、`(prepass prepass_steps)`、`(simba simba_steps)`。参数名以 `sub` 开头的（`sub`、`sub_region`）是 pass 用来重建它收到的项的**部分**（子项，或由子项重建出的形式）的函数；其余（`p`）作用在它收到的整个值上。`mba.tn` 定义了这几个不带参数的函数，`--passes` 的 `NAME=P` 项是重新定义它们的简写（《[命令行和 --passes](../cli.md)》）：
+Rust 代码不按名字调用语言里的管线：一个内置函数要运行的管线是它的**函数参数**（类型 `[term]->[term]`），调用处写出传哪个，例如 `(relate relate_lims memo_key rewrite)`、`(prepass prepass_steps)`、`(simba simba_steps)`。参数名以 `sub` 开头的（`sub`、`sub_region`）是 pass 用来重建它收到的项的**部分**（子项，或由子项重建出的形式）的函数；其余（`p`）作用在它收到的整个值上。`mba.tn` 定义了这几个不带参数的函数，程序写 `(def (mba.NAME g) g | P)` 重新定义它们（《[命令行](../cli.md#program)》 第 2 节）：
 
 | 函数 | 简写 | 谁用 | 说明 |
 |---|---|---|---|
@@ -16,7 +16,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 语言的规则在化简库里的几处用法（《[函数定义](../../tenon-lang/docs/functions.md)》）：
 
-- **先调用后定义、晚绑定**（第 6 节）：`mba.tn` 里 `rewrite` 和 `simba_steps` 互相调用。后面的 `def`（`--passes` 的项、`file=PATH`）重新定义上表的函数时，替换它们的所有调用，也包括 `mba.tn` 里的、传给 pass 的函数参数；`(def (mba.rewrite g) g)` 之后 `rewrite` 仍是 `(rewrite g:[term]) [term]`。`@inline` 没有晚绑定：重新定义 `gates` 不会改变已经读好的 `prepass_steps`。
+- **先调用后定义、晚绑定**（第 6 节）：`mba.tn` 里 `rewrite` 和 `simba_steps` 互相调用。后面的 `def`（程序里的、`--program` 的文件里的）重新定义上表的函数时，替换它们的所有调用，也包括 `mba.tn` 里的、传给 pass 的函数参数；`(def (mba.rewrite g) g)` 之后 `rewrite` 仍是 `(rewrite g:[term]) [term]`。`@inline` 没有晚绑定：重新定义 `gates` 不会改变已经读好的 `prepass_steps`。
 - **递归**（第 6 节）：`rewrite` 经过 `(again rewrite p)`、`(regions rewrite p)`、`(poly_mba poly_lims rewrite cofactor_steps)` 回到自己，`simba_steps` 经过 `peel` 回到自己；`mba.tn` 的 `repeat_then`、`repeat_smaller` 是递归写的循环。eggy1 用默认的递归层数（2000），`prepass=lowbits | prepass_steps`、`rewrite=(again rewrite rewrite)` 在运行时报 `recursion deeper than 2000 calls in ..., the run's limit`。正常的程序嵌套的层数和它重建的项的深度相当（deep、Tigress、LLVM 数据上最多 128 层）。
 - **函数参数是闭包**（第 3 节）：局部变量的读写检查对函数参数在调用处做，它可能运行多次或不运行（同 `repeat` 的 `p`）。`mba.tn` 的 `pipeline` 就这样把更新变量 `low` 的一步 `low = (newest = all_of | low | (best 1 id newest))` 作为参数 `seen` 传给 `first_round`、`later`，它们每做完一次预处理、一次提取就运行它。没有名字的运行状态只有 `scope` 的缓存，它跟着函数参数实际运行的位置走（同 `best` 拿到函数参数时）；在 `scope` 里调用的 `def` 里，单项 pass 仍共用那个 `scope` 的缓存。
 - **值参数**（第 2.1 节）不进缓存键（缓存键是 `memo_key` 的那几个全局变量，第 4.5 节）；赋给有上限的变量时不检查，要检查就在赋值后写 `check_limits`（`(def (f n g) g | max_leaves = n | check_limits | rewrite)` 调用成 `(f 8)` 时这次运行报 `max_leaves is at most 6`，《[化简库的变量](variables.md#limits-check)》 第 4 节）。文本不能拼成变量名：`(cand pre_unified "unified" p)` 把开关和来源名分开传。
@@ -159,7 +159,7 @@ low = (newest = all_of | low | (best 1 id newest))
 
 变量（《[化简库的变量](variables.md)》）作操作数时读当前绑定的值：`(if rerun_input ...)`、`(repeat (restarts - 1) later)`、`(filter (size <= split_size))`。值参数（`repeat`、`repeat_smaller` 的次数、`best` 的个数）在调用时、函数运行之前求值；`retry` 的条件读 `a` 的结果；最后一个参数是列表的数值函数 `minimal` 在空列表上得 0。
 
-`t` 的线性区域有 5 个叶子、`max_leaves` 是默认的 6 时，`(print "B" (t | (max_leaves = 3 | (wide region_lims main))))` 和 `n = (t | (max_leaves = 3 | (wide region_lims main))) | (print "B" n)` 都写 `B 1`：括号里的管线前面各步的赋值对最后给出数的一步也起作用。`--show-passes` 照写下的样子打印：`(minimal minimal_lims ((lowbits lowbits_lims) | unshift))` 打印成这样，`((lowbits lowbits_lims) | unshift | (minimal minimal_lims))` 也照写下的样子。
+`t` 的线性区域有 5 个叶子、`max_leaves` 是默认的 6 时，`(print "B" (t | (max_leaves = 3 | (wide region_lims main))))` 和 `n = (t | (max_leaves = 3 | (wide region_lims main))) | (print "B" n)` 都写 `B 1`：括号里的管线前面各步的赋值对最后给出数的一步也起作用。
 
 ## 4. 列表函数（pass）
 
@@ -229,7 +229,7 @@ low = (newest = all_of | low | (best 1 id newest))
 
 ### 4.4 Polish
 
-写作 `polish_NAME`，单项函数，用在 `polish_steps` 函数里：`push_not`、`join_constants`、`join_linear`、`over_const_bitwise`、`over_shared_bitwise`、`over_products`、`recombine`、`shift_cases`、`decompose`、`factor`。`join_constants`、`join_linear`、`recombine` 带 `sub`（默认 `rewrite`），`over_*`、`shift_cases` 带 `sub`（默认 `(rebuild rewrite)`，`shift_cases` 也用它证明各情况相等）。`join_constants`、`join_linear`、`shift_cases` 带 `polish_lims`，`over_products`、`recombine` 带 `lowbits_lims`，`decompose` 带 `dec_lims`，都写在 `sub` 前面：`(polish_join_linear polish_lims rewrite)`。`--passes` 的 `polish=a,b,...` 是这些名字的简写（《[命令行和 --passes](../cli.md)》）。
+写作 `polish_NAME`，单项函数，用在 `polish_steps` 函数里：`push_not`、`join_constants`、`join_linear`、`over_const_bitwise`、`over_shared_bitwise`、`over_products`、`recombine`、`shift_cases`、`decompose`、`factor`。`join_constants`、`join_linear`、`recombine` 带 `sub`（默认 `rewrite`），`over_*`、`shift_cases` 带 `sub`（默认 `(rebuild rewrite)`，`shift_cases` 也用它证明各情况相等）。`join_constants`、`join_linear`、`shift_cases` 带 `polish_lims`，`over_products`、`recombine` 带 `lowbits_lims`，`decompose` 带 `dec_lims`，都写在 `sub` 前面：`(polish_join_linear polish_lims rewrite)`。
 
 ### 4.5 缓存键
 
@@ -279,7 +279,7 @@ pass 的限值（《[化简库的变量](variables.md)》 第 4 节）是普通�
 | `minimal_lims` | 6 个 `minimal_*` | `minimal`、`take_minimal` |
 
 - 每种有一个构造函数 `(new_NAME_lims ...)`，按表里的顺序收字段：数（`inf` 照数读）和所含的值（`(new_tfunc_lims 3 7 24 256 proof_lims)`），声明在 `mba.tn` 末尾，参数名就是变量名。
-- `mba.tn` 为每种定义一个同名、不带参数的 `@inline` 函数，用变量调用构造函数（`(def @inline (tfunc_lims) (new_tfunc_lims tfunc_max_vars ... proof_lims))`），默认管线在 pass 的调用里写它（`(tfunc tfunc_lims)`）。所以 pass 看到调用时变量的值：程序里的定义（`mba.max_leaves = 5`、`--passes max_leaves=5`）和管线里的赋值（`(tfunc_max_size = 2 | (tfunc tfunc_lims))`）同别的全局变量一样生效。`check_limits` 查变量。
+- `mba.tn` 为每种定义一个同名、不带参数的 `@inline` 函数，用变量调用构造函数（`(def @inline (tfunc_lims) (new_tfunc_lims tfunc_max_vars ... proof_lims))`），默认管线在 pass 的调用里写它（`(tfunc tfunc_lims)`）。所以 pass 看到调用时变量的值：程序里的定义（`mba.max_leaves = 5`）和管线里的赋值（`(tfunc_max_size = 2 | (tfunc tfunc_lims))`）同别的全局变量一样生效。`check_limits` 查变量。
 - 值的相等（`same`）和缓存的键都用它的键：构造时算一次的、全部字段（含所含的值）的哈希。跨调用的缓存按它们读的值的键分开：`rebuild_table` 的结果按 `linear_lims`，`semi_linear` 的分组和成对的式子按 `semi_lims`，`lowbits` 的子项的值按 `lowbits_lims`，`wide_blocks` 的线程级缓存按 `block_lims`。`print` 写出各字段：`tfunc_lims(3, 7, 24, 256, proof_lims(64, 512, 255))`。
 
 ## 5. 重建子项的函数
@@ -323,14 +323,17 @@ t = ((lowbits lowbits_lims) | unshift) | rewrite | (filter (size < (on_main inf 
       | (smaller "polish_factor" (polish_factor | drop_identities))))))
 ```
 
-命令行上：
+命令行上，这样的管线写进 `--program` 的文件（《[命令行](../cli.md#program)》 第 2 节）：
+
+```
+# my.tn
+mba.extra = 0
+mba.use_relate = 0
+(def (mba.prepass_steps g) g | (lowbits lowbits_lims) | (if (on_main 0 mixed) rewrite id all_of))
+```
 
 ```bash
-eggy1 --show-passes                                         # 命令行写的程序（注释行）和当前的全部设置
-eggy1 --passes "extra=0 off=relate" -n u32 "expr"
-eggy1 --passes "prepass=(lowbits lowbits_lims) | (if (on_main 0 mixed) rewrite id all_of)" -n u32 "expr"
-eggy1 --passes "prepass=(lowbits lowbits_lims) | use_relate=0 | rewrite time_limit=2000" -n u32 "expr"   # 前一项里的赋值，后一项是时限
-eggy1 --passes "file=my.tn" -n u32 "expr"
-cargo run --release --example bench -- --passes "pre-=halve_input" bench-data/a.txt
-python -I scripts/bench-shards.py ... "--passes=off=relate;extra=0"   # 写成一个参数
+eggy1 --program my.tn --time-limit 2000 -n u32 "expr"
+cargo run --release --example bench -- --program my.tn bench-data/a.txt
+python -I scripts/bench-shards.py -j 26 -o out/my --program my.tn bench-data/a.txt
 ```
