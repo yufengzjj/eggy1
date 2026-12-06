@@ -2,7 +2,7 @@ use crate::session::Session;
 use crate::source::Program;
 
 fn session() -> Session {
-    let mut s = Session::new(vec![super::table::library()]).unwrap_or_else(|e| panic!("{e}"));
+    let mut s = Session::new(vec![crate::std::library(), super::table::library()]).unwrap_or_else(|e| panic!("{e}"));
     s.feed("(def @junction (apply step x) (step x))\n(def (inc n:num) n + 1)").unwrap();
     s
 }
@@ -247,7 +247,7 @@ fn a_statement_shows_as_one_line() {
     let shown = s.show();
     let statements: Vec<&str> = shown.lines().filter(|l| !l.starts_with("(def") && !l.starts_with('#')).collect();
     assert_eq!(statements, ["4 |> dbl", "2 |> inc |> id + 1 |> k = 3 |> dbl", "j = 1", "(a = 3)", "(b = 4) |> b + a"], "a local binding first in a statement keeps its parentheses");
-    let mut again = Session::new(vec![super::table::library()]).unwrap();
+    let mut again = Session::new(vec![crate::std::library(), super::table::library()]).unwrap();
     again.feed(&shown).unwrap();
     assert_eq!(again.show(), shown, "the program shown reads back to itself");
     assert!(again.info("a").unwrap().contains("variable of the statements so far"), "a stays a local variable");
@@ -297,7 +297,7 @@ fn the_history_replayed_gives_the_same_session() {
         "(def @inline (tw x) x)",
         "k = k + 1",
     ];
-    let mut s = Session::new(vec![super::table::library()]).unwrap();
+    let mut s = Session::new(vec![crate::std::library(), super::table::library()]).unwrap();
     s.feed("(def @junction (apply step x) (step x))\n(def (inc n:num) n + 1)").unwrap();
     let gave: Vec<String> = fed.iter().map(|f| shown(&mut s, f)).collect();
     assert_eq!(gave[12], "error: unknown name nosuch", "{gave:?}");
@@ -307,7 +307,7 @@ fn the_history_replayed_gives_the_same_session() {
     let later = ["(tw 1)", "(u 1)", "(w 1)", "k", "a", "(ev 4)", "inc"];
     let want: Vec<String> = later.iter().map(|i| shown(&mut s, i)).collect();
     assert_eq!(want, ["1", "2", "21", "4", "3", "1", "2"]);
-    let mut again = Session::new(vec![super::table::library()]).unwrap();
+    let mut again = Session::new(vec![crate::std::library(), super::table::library()]).unwrap();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     crate::shell::session_loop(&mut again, &mut Replay(history.lines()), &mut out, &mut err);
     assert_eq!(String::from_utf8(err).unwrap(), "");

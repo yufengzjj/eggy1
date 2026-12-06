@@ -23,7 +23,8 @@ fn error(e: tenon_lang::Error) -> PyErr {
 }
 
 /// Adds the classes and functions of the binding to `m`, with the libraries `libs` gives installed
-/// beside std (`tenon_lang::install`); a process holds one set of libraries.
+/// (`tenon_lang::install`), std among them where programs use it; a process holds one set of
+/// libraries.
 pub fn module(m: &Bound<'_, PyModule>, libs: fn() -> Vec<Library>) -> PyResult<()> {
     let libs = *LIBS.get_or_init(|| libs);
     tenon_lang::install(libs()).map_err(|e| PyImportError::new_err(e.to_string()))?;
@@ -41,7 +42,7 @@ pub fn module(m: &Bound<'_, PyModule>, libs: fn() -> Vec<Library>) -> PyResult<(
 #[pymodule]
 #[pyo3(name = "tenon")]
 fn tenon_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    module(m, Vec::new)
+    module(m, || vec![tenon_lang::std::library()])
 }
 
 /// `v`, a value of the type `t` where it is known, as a Python value: std's `inf` of `num` is

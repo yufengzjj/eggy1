@@ -11,7 +11,7 @@ mod generate;
 
 pub use generate::generate;
 
-use tenon_lang::{Compiled, Error, Program};
+use tenon_lang::{Compiled, Error, Library, Program};
 
 /// The lints the generated code does not keep to, for the module or crate that holds it.
 pub const ALLOW: &str = "unused, unreachable_code, unreachable_patterns, non_snake_case, non_camel_case_types, clippy::all";
@@ -37,41 +37,47 @@ pub fn main_source(module: &str) -> String {
     )
 }
 
-/// What a host's `build.rs` compiles to Rust (`build`): its library, declared by its sources
-/// alone (`Library::declared`: no host code runs in `build.rs`), and the programs on it.
+/// What a host's `build.rs` compiles to Rust (`build`): the libraries the programs are checked
+/// with, and the programs.
 pub struct Build<'a> {
-    /// The library's name.
-    pub library: &'static str,
-    /// Its sources: each module and the path of its file, relative to the package's root.
-    pub sources: &'a [(&'static str, &'a str)],
-    /// The modules of its sources every program opens.
-    pub opens: &'a [&'static str],
+    /// The libraries installed, in order: `tenon_lang::std::library()` where the programs use
+    /// std, a host's own declared by its sources alone (`declared`: no host code runs in
+    /// `build.rs`).
+    pub libraries: Vec<Library>,
     /// The programs: the name of the Rust module each becomes and the path of its file.
     pub programs: &'a [(&'a str, &'a str)],
     /// The file of `OUT_DIR` the modules are written to, which the crate `include!`s.
     pub out: &'a str,
 }
 
-/// Reads and checks each program of `b` with its library installed as declared, and writes its
-/// Rust module (`pub mod NAME`, with `run`) to `OUT_DIR/OUT`; the generated code calls the
-/// library's Rust functions by the paths its sources declare, `crate::` the crate built.
-pub fn build(b: &Build) -> Result<(), Error> {
-    let read = |path: &str| -> Result<&'static str, Error> {
-        println!("cargo:rerun-if-changed={path}");
-        let text = std::fs::read_to_string(path).map_err(|e| Error::new(format!("cannot read {path}: {}", e.kind())))?;
-        Ok(Box::leak(text.replace("\r\n", "\n").into_boxed_str()))
-    };
-    let mut lib = tenon_lang::Library::declared(b.library);
-    for (module, path) in b.sources {
-        lib.source(module, read(path)?, "");
+/// The library `name` declared by its sources alone (`Library::declared`): each module and the
+/// path of its file, relative to the package's root; `opens` the modules every program opens.
+pub fn declared(name: &'static str, sources: &[(&'static str, &str)], opens: &[&'static str]) -> Result<Library, Error> {
+    let mut lib = Library::declared(name);
+    for (module, path) in sources {
+        lib.source(module, read_file(path)?, "");
     }
-    for module in b.opens {
+    for module in opens {
         lib.opens(module);
     }
-    tenon_lang::install(vec![lib])?;
+    Ok(lib)
+}
+
+/// The text of the file `path`, which the build script is run again for when it changes.
+fn read_file(path: &str) -> Result<&'static str, Error> {
+    println!("cargo:rerun-if-changed={path}");
+    let text = std::fs::read_to_string(path).map_err(|e| Error::new(format!("cannot read {path}: {}", e.kind())))?;
+    Ok(Box::leak(text.replace("\r\n", "\n").into_boxed_str()))
+}
+
+/// Reads and checks each program of `b` with its libraries installed, and writes its Rust module
+/// (`pub mod NAME`, with `run`) to `OUT_DIR/OUT`; the generated code calls the libraries' Rust
+/// functions by the paths their sources declare, `crate::` the crate built.
+pub fn build(b: Build) -> Result<(), Error> {
+    tenon_lang::install(b.libraries)?;
     let mut out = String::new();
     for (name, path) in b.programs {
-        let c = self::read(read(path)?).map_err(|e| Error::new(format!("{path}: {e}")))?;
+        let c = self::read(read_file(path)?).map_err(|e| Error::new(format!("{path}: {e}")))?;
         let module = compile(&c).map_err(|e| Error::new(format!("{path}: {e}")))?;
         out += &format!("#[allow({ALLOW})]\npub mod {name} {{\n{module}\n}}\n\n");
     }

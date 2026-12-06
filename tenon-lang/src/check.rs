@@ -136,7 +136,7 @@ impl Compiled {
             let start = started.then(|| super::flow::no_output_note(cx));
             let who = format!("the program writes its value {}{}", show(stage), super::flow::unfed(cx, stage, &t, start.as_deref()));
             cx.checked.push((self.value_ty.clone(), t.clone()));
-            let show = super::traits::core(super::traits::Core::Show);
+            let show = super::traits::core_for(super::traits::Core::Show, &who)?;
             cx.want(super::infer::Need::Trait(show), vec![t], self.shows.clone(), &who);
         }
         cx.finish()?;
@@ -225,8 +225,9 @@ impl Compiled {
         let value = value.map(|t| cx.zonk(&t));
         let shows = super::ast::Cell::new();
         if let Some(t) = value.as_ref().filter(|t| write && !holds_fn(t)) {
-            let show = super::traits::core(super::traits::Core::Show);
-            cx.want(super::infer::Need::Trait(show), vec![t.clone()], shows.clone(), "the session writes its value");
+            let who = "the session writes its value";
+            let show = super::traits::core_for(super::traits::Core::Show, who)?;
+            cx.want(super::infer::Need::Trait(show), vec![t.clone()], shows.clone(), who);
             cx.finish()?;
         }
         let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };

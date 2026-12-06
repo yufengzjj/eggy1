@@ -2391,14 +2391,15 @@ pub fn extern_methods(full: &str) -> Vec<(String, Ty)> {
     crate::traits::extern_methods_of(&t.name).into_iter().filter_map(|s| Some((s.full(), s.params.first().or(s.last.as_ref())?.ty.clone()))).collect()
 }
 
-/// The tags of `X?`, the `@postfix` alias, in order, each with whether it carries a value.
-pub fn opt_tags() -> [(Arc<str>, bool); 2] {
-    let p = crate::sums::postfix();
+/// The tags of `X?`, the `@postfix` alias, in order, each with whether it carries a value;
+/// `None` where no installed source declares one.
+pub fn opt_tags() -> Option<[(Arc<str>, bool); 2]> {
+    let p = crate::sums::postfix()?;
     let (v, e) = ((p.value.clone(), true), (p.empty.clone(), false));
-    match p.value_at {
+    Some(match p.value_at {
         0 => [v, e],
         _ => [e, v],
-    }
+    })
 }
 
 /// The parameters and result of the typed host function the `extern` method of an implementation

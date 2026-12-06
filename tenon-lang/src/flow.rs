@@ -573,7 +573,7 @@ fn mapped(cx: &Infer, e: &Pipe, g: &Ty, w: &Ty) -> Option<String> {
 /// last parameter.
 fn infix_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previous: &Ty, e: &'a Pipe) -> Result<Ty, String> {
     let (shown, name) = cx.infix.clone().unwrap_or_else(|| (show_expr(e, 0), super::lexer::written_name(b.name).to_string()));
-    if *b == super::traits::core(super::traits::Core::Eq).methods[0] {
+    if super::traits::core(super::traits::Core::Eq).is_some_and(|t| *b == t.methods[0]) {
         let (x, y) = (step(cx, &args[0], previous)?, step(cx, &args[1], previous)?);
         // A side whose type is not known yet takes the other's, once the check tells it.
         let (g, w, first) = match cx.resolve(&x) {

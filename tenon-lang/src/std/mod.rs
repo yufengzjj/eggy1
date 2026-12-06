@@ -58,7 +58,7 @@ crate::run_dict! {
     }
 }
 
-/// The language's modules, the first library every host installs.
+/// The language's modules as a library, which a host installs first where its programs use them.
 pub fn library() -> Library {
     let mut l = Library::new("std");
     for (module, text) in SOURCES {

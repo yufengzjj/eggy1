@@ -27,7 +27,7 @@ fn line(l: &str) -> Input {
 
 /// Stdout and stderr of the loop over `inputs`, and the input it read.
 fn drive(inputs: Vec<Input>) -> (String, String, Given) {
-    let mut s = Session::new(vec![super::table::library()]).unwrap();
+    let mut s = Session::new(vec![crate::std::library(), super::table::library()]).unwrap();
     s.feed("(def @junction (apply step x) (step x))\n(def (inc n:num) n + 1)").unwrap();
     let mut given = Given { inputs: inputs.into_iter(), prompts: Vec::new(), names: Vec::new() };
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -74,7 +74,7 @@ fn save_writes_the_items_read_and_replays_alike() {
     let history = std::fs::read_to_string(saved).unwrap();
     let block = ":{\n(def @junction (apply step x) (step x))\n(def (inc n:num) n + 1)\n:}\n";
     assert_eq!(history, format!("{block}:load {lib}\n(dbl 3)\n(def (q n:num)\n  n |> dbl |> dbl)\nq\n:{{\n1\n|> inc\n:}}\n"));
-    let mut s = Session::new(vec![super::table::library()]).unwrap();
+    let mut s = Session::new(vec![crate::std::library(), super::table::library()]).unwrap();
     let mut replay = Given { inputs: history.lines().map(line).collect::<Vec<_>>().into_iter(), prompts: Vec::new(), names: Vec::new() };
     let (mut again, mut again_err) = (Vec::new(), Vec::new());
     session_loop(&mut s, &mut replay, &mut again, &mut again_err);
@@ -95,7 +95,7 @@ fn replay_reads_a_file_into_the_session_and_goes_on() {
     assert_eq!((out.as_str(), err.as_str()), ("6\n", ""));
     std::fs::write(again, format!("(dbl 1)\n:replay {again}\nnosuch\n:q\n(dbl 2)\n")).unwrap();
     let inputs = ["(def (tri n:num) n * 3)", &format!(":replay {saved}"), "inc", "(tri k)", &format!(":replay {again}"), "inc"];
-    let mut s = Session::new(vec![super::table::library()]).unwrap();
+    let mut s = Session::new(vec![crate::std::library(), super::table::library()]).unwrap();
     let mut given = Given { inputs: inputs.iter().map(|l| line(l)).collect::<Vec<_>>().into_iter(), prompts: Vec::new(), names: Vec::new() };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     session_loop(&mut s, &mut given, &mut out, &mut err);

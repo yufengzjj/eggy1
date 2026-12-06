@@ -42,7 +42,7 @@ fn simplify(
 #[pymodule]
 #[pyo3(name = "eggy1")]
 fn eggy1_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    tenon_py::module(m, || vec![eggy1::builtin_passes::library()])?;
+    tenon_py::module(m, || vec![tenon_lang::std::library(), eggy1::builtin_passes::library()])?;
     m.add_function(wrap_pyfunction!(simplify, m)?)?;
     m.add_function(wrap_pyfunction!(simplify_cut, m)?)?;
     Ok(())

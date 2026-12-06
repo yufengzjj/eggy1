@@ -36,7 +36,7 @@ fn every_pass_over_one_term_takes_a_term() {
 fn the_installed_libraries_pass_the_checks_and_install_once() {
     crate::install();
     tenon_lang::check(&[crate::builtin_passes::library()]).unwrap();
-    tenon_lang::install(vec![crate::builtin_passes::library()]).unwrap();
-    let e = tenon_lang::install(Vec::new()).unwrap_err().to_string();
+    tenon_lang::install(vec![tenon_lang::std::library(), crate::builtin_passes::library()]).unwrap();
+    let e = tenon_lang::install(vec![tenon_lang::std::library()]).unwrap_err().to_string();
     assert_eq!(e, "the libraries std mba are installed; std cannot be installed too");
 }

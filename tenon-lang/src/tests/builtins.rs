@@ -85,8 +85,8 @@ fn condition_signatures() {
 fn the_installed_libraries_pass_the_checks_and_install_once() {
     super::install();
     crate::check(&[super::table::library()]).unwrap();
-    crate::install(vec![super::table::library()]).unwrap();
-    let e = crate::install(Vec::new()).unwrap_err().to_string();
+    crate::install(vec![crate::std::library(), super::table::library()]).unwrap();
+    let e = crate::install(vec![crate::std::library()]).unwrap_err().to_string();
     assert_eq!(e, "the libraries std table are installed; std cannot be installed too");
 }
 

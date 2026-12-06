@@ -530,6 +530,7 @@ version = "0.1.1"
 dependencies = [
  "eggy1",
  "pyo3",
+ "tenon-lang",
  "tenon-py",
 ]
 

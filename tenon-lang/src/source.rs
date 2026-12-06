@@ -43,7 +43,7 @@ impl Program {
 
     /// A program with no items yet but those of the prelude, whose own module is `module`.
     pub fn named(module: &str) -> Program {
-        let mut passes = PRELUDE.0.clone();
+        let mut passes = prelude_read().0.clone();
         passes.globals.space.own = module.to_string();
         passes.globals.space.loaded.push((module.to_string(), String::new(), "the program".into()));
         Program { passes, defs: prelude(), state: Lets::default() }
@@ -502,7 +502,8 @@ impl Compiled {
             return Ok(());
         }
         let own = super::names::own();
-        let library = lets.importing.is_empty() && self.program.len() == PRELUDE.0.program.len() && self.defs.len() == PRELUDE.0.defs.len() && defs.len() == PRELUDE.1.len() && PARSED.with(|g| g.borrow().as_ref().is_none_or(|g| g.vars.len() == PRELUDE.0.globals.vars.len()));
+        let (pre, pre_defs) = prelude_read();
+        let library = lets.importing.is_empty() && self.program.len() == pre.program.len() && self.defs.len() == pre.defs.len() && defs.len() == pre_defs.len() && PARSED.with(|g| g.borrow().as_ref().is_none_or(|g| g.vars.len() == pre.globals.vars.len()));
         let cached = (key.clone(), text.to_string(), own.clone(), qualified);
         if library {
             let mut all = LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
@@ -641,10 +642,9 @@ pub(crate) fn libraries_kept() -> usize {
     LIBRARIES.lock().unwrap_or_else(|e| e.into_inner()).len()
 }
 
-/// What the prelude (the sources of the modules the installed libraries open, the language's
-/// `std/` first) defines, which every program starts with: its variables, and the
-/// names of its functions.
-static PRELUDE: std::sync::LazyLock<(Compiled, Defs)> = std::sync::LazyLock::new(|| {
+/// What the prelude (the sources of the modules the installed libraries open, in their order)
+/// defines, which every program starts with: its variables, and the names of its functions.
+static PRELUDE: std::sync::LazyLock<Result<(Compiled, Defs), String>> = std::sync::LazyLock::new(|| {
     let (mut passes, mut defs, mut lets) = (Compiled::default(), Defs::default(), Lets::default());
     let mut globals = Parsed::default();
     globals.space.opened = core().iter().map(|m| m.to_string()).collect();
@@ -660,17 +660,27 @@ static PRELUDE: std::sync::LazyLock<(Compiled, Defs)> = std::sync::LazyLock::new
             lets.top = TopNames::start(passes.seqs.len());
             let seq = passes.seqs.len();
             let r = passes.apply_source(text, &mut defs, &mut lets, true).and_then(|_| passes.check_module(seq, &defs));
-            r.unwrap_or_else(|e| panic!("the source of {m}: {e}"));
+            r.map_err(|e| format!("the source of {m}: {e}"))?;
             lets.importing.pop();
         }
-    });
+        Ok::<_, String>(())
+    })?;
     globals.space.own = String::new();
     let mut p = Compiled::default();
     p.defaults = passes.program.len();
     (p.default_globals, p.default_defs) = (globals.vars.len(), passes.defs.len());
     (p.program, p.globals, p.defs, p.def_at, p.seqs) = (passes.program, globals, passes.defs, passes.def_at, passes.seqs);
-    (p, defs)
+    Ok((p, defs))
 });
+
+/// The prelude, or the error of reading the sources the installed libraries open.
+pub(crate) fn read_prelude() -> Result<(), String> {
+    PRELUDE.as_ref().map(|_| ()).map_err(String::clone)
+}
+
+fn prelude_read() -> &'static (Compiled, Defs) {
+    PRELUDE.as_ref().expect("install reads the prelude")
+}
 
 /// The module a file `path` is read as: its name without `.tn`.
 fn module_of(path: &std::path::Path) -> Result<String, String> {
@@ -722,12 +732,12 @@ pub(crate) fn items_of(text: &str) -> Result<Vec<(usize, String)>, String> {
 
 /// The names the prelude defines.
 pub fn prelude() -> Defs {
-    PRELUDE.1.clone()
+    prelude_read().1.clone()
 }
 
 /// The variables and modules the prelude defines, which a lookup outside a parse sees.
 pub(crate) fn prelude_names() -> &'static Parsed {
-    &PRELUDE.0.globals
+    &prelude_read().0.globals
 }
 
 /// `NAME = VALUE` split into its name and value.

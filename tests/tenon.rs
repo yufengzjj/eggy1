@@ -7,7 +7,7 @@ use std::process::{Command, ExitCode};
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--tenon") {
-        return tenon_lang::shell::main(vec![eggy1::builtin_passes::library()], &args[1..]);
+        return tenon_lang::shell::main(vec![tenon_lang::std::library(), eggy1::builtin_passes::library()], &args[1..]);
     }
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let g = tenon_lang::testing::Golden {

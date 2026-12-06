@@ -238,7 +238,7 @@ impl Lint<'_> {
                 }
                 self.builtin(b)?
             }
-            Rhs::Same(..) => Some(crate::traits::core(crate::traits::Core::Eq).methods[0].sig.result.clone()),
+            Rhs::Same(..) => Some(crate::traits::core(crate::traits::Core::Eq).ok_or("== without a trait @equality")?.methods[0].sig.result.clone()),
             Rhs::Method(m) => self.method(m)?,
             Rhs::Case(c) => {
                 if self.atom_ty(&c.on).sum().is_none() {

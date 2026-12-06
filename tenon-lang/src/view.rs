@@ -184,7 +184,7 @@ impl Registry {
         for item in c.in_names(items) {
             out += &format!("{item}\n");
         }
-        let has = |role: Core| super::traits::core(role).module == m;
+        let has = |role: Core| super::traits::core(role).is_some_and(|t| t.module == m);
         if has(Core::Eq) {
             out += "# a rule: a tuple has eq and ord where the type of each position has them, \
                     compared position by position, ordered by the first position that differs\n";

@@ -1026,7 +1026,7 @@ pub(crate) fn egg_program(num_type: &'static str) -> std::rc::Rc<str> {
 pub fn install() {
     static DONE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     DONE.get_or_init(|| {
-        tenon_lang::install(vec![builtin_passes::library()]).unwrap_or_else(|e| panic!("{e}"));
+        tenon_lang::install(vec![tenon_lang::std::library(), builtin_passes::library()]).unwrap_or_else(|e| panic!("{e}"));
     });
 }
 

@@ -7,7 +7,7 @@ mod toy;
 use tenon_lang::{Compiled, Library, Options, Program, Value, execute, execute_then, typed};
 
 fn install() {
-    tenon_lang::install(vec![toy::library()]).unwrap_or_else(|e| panic!("{e}"));
+    tenon_lang::install(vec![tenon_lang::std::library(), toy::library()]).unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// The program `source`, read and checked.
@@ -542,7 +542,7 @@ fn print_writes_to_the_output_of_the_run_and_of_the_runs_it_starts() {
 
 #[test]
 fn a_session_writes_its_output_where_it_is_told() {
-    let mut s = tenon_lang::Session::new(vec![toy::library()]).unwrap();
+    let mut s = tenon_lang::Session::new(vec![tenon_lang::std::library(), toy::library()]).unwrap();
     let lines = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
     let l = lines.clone();
     s.set_output(Some(std::rc::Rc::new(move |t: &str| l.borrow_mut().push_str(t))));

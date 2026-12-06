@@ -312,12 +312,12 @@ fn not_installed() -> ! {
     panic!("no libraries are installed: call tenon_lang::install first")
 }
 
-/// Installs the language's own library and then `libs` for the rest of the process, after
-/// `check`ing them. Installing the same libraries again does nothing; others are an error.
+/// Installs `libs`, in their order, for the rest of the process, after `check`ing them; the
+/// language's own library (`std::library`) is one of them where programs use it. Installing the
+/// same libraries again does nothing; others are an error.
 pub fn install(libs: Vec<Library>) -> Result<(), Error> {
     static LOCK: Mutex<()> = Mutex::new(());
     let _held = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let libs: Vec<Library> = std::iter::once(super::std::library()).chain(libs).collect();
     let names: Vec<&'static str> = libs.iter().map(|l| l.name).collect();
     if let Some(r) = INSTALLED.get() {
         if r.names != names {
@@ -369,14 +369,14 @@ fn registry(libs: Vec<Library>, sources: Vec<Items>, paths: Paths) -> Registry {
 /// before it: the foreign types, the traits, the types, the `extern` items with
 /// their code, which is then checked, and the prelude.
 fn build() -> Result<(), String> {
-    super::types::foreign_types();
-    super::traits::registered();
-    super::sums::postfix();
+    super::types::read_foreign_types()?;
+    super::traits::read_registered()?;
+    super::sums::read_postfix().as_ref().map_err(String::clone)?;
+    super::builtins::read_table()?;
     for b in super::builtins::BUILTINS.iter() {
         check_code(b.sig, &b.imp, &installed().paths)?;
     }
-    super::source::prelude_names();
-    Ok(())
+    super::source::read_prelude()
 }
 
 /// Checks the libraries `libs` as `install` does without installing them, the declarations of
@@ -685,6 +685,9 @@ pub(crate) fn check_rust(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), Str
     let Impl::Native(f) = imp else { return Ok(()) };
     let Some(typed) = f.typed() else { return Ok(()) };
     let bad = |what: String| Err(format!("{}: {} ({}) {what}", sig.decl_full(), typed.path, typed.sig));
+    if super::sums::postfix().is_none() && typed.params.iter().chain([&typed.result]).any(has_opt) {
+        return bad(format!("takes or gives an Option, and {}", super::sums::no_postfix()));
+    }
     if let Some(i) = typed.params.iter().position(|s| *s == Shape::Cx) {
         return bad(format!("takes the context as parameter {}: a host function takes it first", i + 1));
     }
@@ -731,6 +734,17 @@ fn fits_param(s: &Shape, p: &super::types::Param, each: Option<u32>) -> bool {
         (Shape::Many(s), super::types::Rep::Many, t) => fits(s, t),
         (Shape::Many(_), ..) | (_, super::types::Rep::Many, _) => false,
         (s, _, t) => fits(s, t),
+    }
+}
+
+/// Whether values of the shape `s` hold an Option.
+fn has_opt(s: &Shape) -> bool {
+    match s {
+        Shape::Opt(_) => true,
+        Shape::Seq(a) | Shape::Cond(a) | Shape::Many(a) | Shape::TailParam(a) | Shape::Tail(a) | Shape::Apply(a) => has_opt(a),
+        Shape::Step(a, b) => has_opt(a) || has_opt(b),
+        Shape::Tuple(ss) => ss.iter().any(has_opt),
+        Shape::Any | Shape::Word | Shape::Str | Shape::Obj(..) | Shape::Cx | Shape::Dict | Shape::Nothing => false,
     }
 }
 

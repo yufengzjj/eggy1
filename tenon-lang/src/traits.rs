@@ -630,7 +630,7 @@ fn write(obs: &[Ob], wheres: &Wheres) -> Result<(), String> {
     for ob in obs {
         let srcs = match &ob.want {
             Want::Trait(t) => vec![src(t, &ob.args[0], wheres, &ob.who)?],
-            Want::Compare => match src(&core(Core::Eq), &ob.args[0], wheres, &ob.who)? {
+            Want::Compare => match src(&core_for(Core::Eq, &ob.who)?, &ob.args[0], wheres, &ob.who)? {
                 DictSrc::Built(d) if d.structural() => {
                     ob.cell.set_compares_structurally();
                     Vec::new()
@@ -677,7 +677,7 @@ fn src(t: &Arc<Trait>, ty: &Ty, wheres: &Wheres, who: &str) -> Result<DictSrc, S
 fn needs(ob: &Ob, set: &mut Wheres) -> Result<(), String> {
     match &ob.want {
         Want::Trait(t) => need(t, &ob.args[0], set, &ob.who),
-        Want::Compare => need(&core(Core::Eq), &ob.args[0], set, &ob.who),
+        Want::Compare => need(&core_for(Core::Eq, &ob.who)?, &ob.args[0], set, &ob.who),
         Want::Def(w) => w.get().iter().try_for_each(|(k, t)| need(t, &ob.args[*k as usize], set, &ob.who)),
     }
 }
@@ -762,7 +762,7 @@ fn pattern(t: &Ty) -> String {
         t if t.is_list() => "[a]".into(),
         Ty::Foreign(e, ts) if !ts.is_empty() => format!("({} {})", e.name(), letters(ts.len())),
         Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {
-            Some(h) if *h.0 == *super::sums::postfix().full => "a?".into(),
+            Some(h) if super::sums::is_postfix(&h.0) => "a?".into(),
             Some(h) if h.1.is_empty() => super::sums::shown_alias(&h.0),
             Some(h) => format!("({} {})", super::sums::shown_alias(&h.0), letters(h.1.len())),
             None => t.to_string(),
@@ -933,7 +933,7 @@ fn made(name: String, module: String, letter: char, sigs: Vec<Sig>, item: &str, 
 
 /// The traits the sources the language and the host register declare, made once, before their
 /// `extern` declarations are read, which name them in `where`.
-static REGISTERED: std::sync::LazyLock<Vec<Arc<Trait>>> = std::sync::LazyLock::new(|| {
+static REGISTERED: std::sync::LazyLock<Result<Vec<Arc<Trait>>, String>> = std::sync::LazyLock::new(|| {
     let mut out = Vec::new();
     for s in super::registry::installed().sources() {
         let module = s.module;
@@ -969,24 +969,29 @@ static REGISTERED: std::sync::LazyLock<Vec<Arc<Trait>>> = std::sync::LazyLock::n
                 }
                 Ok(made(name, module.to_string(), letter, sigs, &item.split_whitespace().collect::<Vec<_>>().join(" "), core, rust))
             };
-            out.push(read().unwrap_or_else(|e| panic!("the source of {module}, line {n}: {e}")));
+            out.push(read().map_err(|e| format!("the source of {module}, line {n}: {e}"))?);
         }
     }
-    out
+    Ok(out)
 });
 
 fn is_rust_name(n: &str) -> bool {
     n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
+/// The traits of the installed sources, or the error of reading them.
+pub(crate) fn read_registered() -> Result<(), String> {
+    REGISTERED.as_ref().map(|_| ()).map_err(String::clone)
+}
+
 /// The traits the registered sources declare.
 pub(crate) fn registered() -> &'static [Arc<Trait>] {
-    &REGISTERED
+    REGISTERED.as_ref().expect("install reads the traits")
 }
 
 /// The trait of full name `full` a registered source declares.
 fn registered_trait(full: &str) -> Option<Arc<Trait>> {
-    REGISTERED.iter().find(|t| t.full() == full).cloned()
+    registered().iter().find(|t| t.full() == full).cloned()
 }
 
 /// The trait a `where` of a declaration of the registered source of module `module` names
@@ -996,20 +1001,25 @@ pub(crate) fn registered_named(w: &str, module: &str) -> Option<Arc<Trait>> {
         true => registered_trait(w),
         false => {
             let visible = |m: &str| m == module || super::names::core().contains(&m);
-            REGISTERED.iter().find(|t| t.name == w && visible(&t.module)).cloned()
+            registered().iter().find(|t| t.name == w && visible(&t.module)).cloned()
         }
     }
 }
 
-/// The language's trait `core`.
-pub(crate) fn core(c: Core) -> Arc<Trait> {
-    REGISTERED.iter().find(|t| t.core == Some(c)).cloned().unwrap_or_else(|| panic!("no registered trait is declared @{}", c.name()))
+/// The trait of the role `c`, where an installed source declares one.
+pub(crate) fn core(c: Core) -> Option<Arc<Trait>> {
+    registered().iter().find(|t| t.core == Some(c)).cloned()
+}
+
+/// The trait of the role `c`, else the error that `what` needs one.
+pub(crate) fn core_for(c: Core, what: &str) -> Result<Arc<Trait>, String> {
+    core(c).ok_or_else(|| format!("{what}: no installed source declares a trait @{}", c.name()))
 }
 
 /// The Rust code of the `extern` implementation of `show` for the type `t`.
 #[cfg(feature = "testing")]
 pub(crate) fn show_native(t: &Ty) -> Option<super::builtins::NativeFn> {
-    let (imp, _) = find(&core(Core::Show), t)?;
+    let (imp, _) = find(&core(Core::Show)?, t)?;
     match imp.methods.first()? {
         Method::Extern { imp: Impl::Native(f), .. } => Some(f.clone()),
         _ => None,
@@ -1269,7 +1279,15 @@ pub(crate) fn derive(w: &str, alias: &str, head: &Ty, letters: &[char], tags: Ve
         }
     };
     if tr.core.is_none() {
-        return Err(format!("@derive takes eq, ord or show; found {w}: write (impl ({w} {alias}) ...)"));
+        let mut roles: Vec<String> = super::names::with(|s| s.traits.values().filter(|t| t.core.is_some()).map(|t| t.name.clone()).collect());
+        roles.sort();
+        roles.dedup();
+        let takes = match roles.split_last() {
+            None => "no trait: no installed source declares one of a role".to_string(),
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        };
+        return Err(format!("@derive takes {takes}; found {w}: write (impl ({w} {alias}) ...)"));
     }
     if let Some(o) = super::names::with(|s| s.impls.iter().find(|i| i.tr == tr && super::flow::unifiable(&i.head, head)).cloned()) {
         return match o.derived {

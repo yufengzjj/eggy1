@@ -100,11 +100,11 @@ fn a_session_with_redefinitions_leaves_nothing_once_dropped() {
                 s.feed(&item).unwrap_or_else(|e| panic!("{item}: {e}"));
             }
         };
-        let mut warm = Session::new(vec![super::table::library()]).unwrap();
+        let mut warm = Session::new(vec![crate::std::library(), super::table::library()]).unwrap();
         feed_all(&mut warm, 0);
         drop(warm);
         let before = counts();
-        let mut s = Session::new(vec![super::table::library()]).unwrap();
+        let mut s = Session::new(vec![crate::std::library(), super::table::library()]).unwrap();
         for i in 1..=100 {
             feed_all(&mut s, i);
         }
@@ -169,7 +169,7 @@ fn a_library_keeps_its_own_junctions_whatever_the_programs_reading_it_define() {
 fn failed_items_fed_again_and_again_leave_nothing() {
     super::install();
     on_own_thread(|| {
-        let mut s = Session::new(vec![super::table::library()]).unwrap();
+        let mut s = Session::new(vec![crate::std::library(), super::table::library()]).unwrap();
         s.feed("(def @junction (apply step x) (step x))\n(def (inc n:num) n + 1)\nk = 1\n2").unwrap();
         let named_apart = |f: &str| ["shape", "dot", "box", "sized", "size_of"].iter().fold(f.to_string(), |f, n| f.replace(n, &format!("lf{n}")));
         let failing: Vec<String> = super::session::FAILING.iter().map(|f| named_apart(f)).collect();
@@ -194,7 +194,7 @@ fn failed_items_fed_again_and_again_leave_nothing() {
 fn redefinitions_fed_again_and_again_keep_one_of_each() {
     super::install();
     on_own_thread(|| {
-        let mut s = Session::new(vec![super::table::library()]).unwrap();
+        let mut s = Session::new(vec![crate::std::library(), super::table::library()]).unwrap();
         let feed_all = |s: &mut Session, i: usize| {
             for item in [
                 "(def @junction (apply step x) (step x))".to_string(),

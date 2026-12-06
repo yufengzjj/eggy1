@@ -11,4 +11,5 @@ doctest = false
 tenon-lang = { path = "../..", default-features = false }
 
 [build-dependencies]
+tenon-lang = { path = "../..", default-features = false }
 tenon-rust = { path = ".." }

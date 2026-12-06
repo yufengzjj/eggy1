@@ -46,7 +46,7 @@ fn main() -> ExitCode {
 }
 
 fn run(file: &str, ir: bool, main: bool) -> Result<String, String> {
-    tenon_lang::install(Vec::new()).map_err(|e| e.to_string())?;
+    tenon_lang::install(vec![tenon_lang::std::library()]).map_err(|e| e.to_string())?;
     let path = std::path::Path::new(file);
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {file}: {}", e.kind()))?;
     let mut prog = tenon_lang::Program::of_file(path).map_err(|e| e.to_string())?;

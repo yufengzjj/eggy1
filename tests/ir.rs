@@ -13,7 +13,7 @@ fn install() {
     l.source("term", include_str!("../src/term.tn"), "the host's element type");
     l.source("mba", include_str!("../src/mba.tn"), "the library of the simplification");
     l.opens("term");
-    tenon_lang::install(vec![l]).unwrap_or_else(|e| panic!("{e}"));
+    tenon_lang::install(vec![tenon_lang::std::library(), l]).unwrap_or_else(|e| panic!("{e}"));
 }
 
 fn root() -> PathBuf {

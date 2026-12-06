@@ -142,12 +142,11 @@ pub(crate) fn operands(name: &str, n: usize) -> Result<(), String> {
 
 /// Every declaration, in the order of the sources, and the position of each by its full name,
 /// and by its name where no other module declares it.
-static TABLE: LazyLock<(Vec<Sig>, FastMap<String, usize>)> = LazyLock::new(|| {
+static TABLE: LazyLock<Result<(Vec<Sig>, FastMap<String, usize>), String>> = LazyLock::new(|| {
     let mut sigs = Vec::new();
     for s in super::registry::installed().sources() {
         let module = s.module;
-        let read = sigs_of(&s.items, module);
-        sigs.extend(read.unwrap_or_else(|e| panic!("the source of {module}: {e}")));
+        sigs.extend(sigs_of(&s.items, module).map_err(|e| format!("the source of {module}: {e}"))?);
     }
     let mut index: FastMap<String, usize> = FastMap::default();
     index.extend(sigs.iter().enumerate().map(|(i, s)| (s.full(), i)));
@@ -158,8 +157,17 @@ static TABLE: LazyLock<(Vec<Sig>, FastMap<String, usize>)> = LazyLock::new(|| {
             index.insert(s.name.clone(), i);
         }
     }
-    (sigs, index)
+    Ok((sigs, index))
 });
+
+/// The declarations of the installed sources, or the error of reading them.
+pub(crate) fn read_table() -> Result<(), String> {
+    TABLE.as_ref().map(|_| ()).map_err(String::clone)
+}
+
+fn table() -> &'static (Vec<Sig>, FastMap<String, usize>) {
+    TABLE.as_ref().expect("install reads the declarations")
+}
 
 /// The modules that declare a built-in function `n`.
 pub fn modules_of(n: &str) -> &'static [&'static str] {
@@ -173,7 +181,7 @@ pub fn modules_of(n: &str) -> &'static [&'static str] {
 
 /// Every built-in function, in the order of the sources.
 pub fn all() -> &'static [Sig] {
-    &TABLE.0
+    &table().0
 }
 
 /// The built-in function of the full name `name`, or of the name where only one module
@@ -201,7 +209,7 @@ impl std::ops::Deref for SigOf {
 
 /// The position of the built-in function `name` (`get`) in `all`.
 pub fn index(name: &str) -> Option<usize> {
-    TABLE.1.get(name).copied()
+    table().1.get(name).copied()
 }
 
 /// The names of the built-in functions a call writes by name, for error messages.

@@ -2372,7 +2372,7 @@ impl Shapes {
 
 /// Whether a sum is `X?`.
 fn is_opt(tags: &[(std::sync::Arc<str>, Option<usize>)]) -> bool {
-    tags.len() == 2 && tags.iter().zip(opt_tags()).all(|((n, c), (m, carries))| *n == m && c.is_some() == carries)
+    tags.len() == 2 && opt_tags().is_some_and(|o| tags.iter().zip(o).all(|((n, c), (m, carries))| *n == m && c.is_some() == carries))
 }
 
 /// Whether the head of an implementation, in its letters, matches `t`.

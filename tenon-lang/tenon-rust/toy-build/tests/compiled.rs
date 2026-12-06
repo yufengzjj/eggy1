@@ -28,7 +28,7 @@ fn run(f: impl FnOnce(&Options) -> Result<Option<String>, Error>) -> String {
 
 #[test]
 fn compiled_programs_give_what_the_closure_compilation_gives() {
-    tenon_lang::install(vec![toy::library()]).unwrap_or_else(|e| panic!("{e}"));
+    tenon_lang::install(vec![tenon_lang::std::library(), toy::library()]).unwrap_or_else(|e| panic!("{e}"));
     let programs: [(&str, Run); 6] = [("programs/memo.tn", memo::run), ("programs/steps.tn", steps::run), ("programs/limit.tn", limit::run), ("programs/loops.tn", loops::run), ("programs/globals.tn", globals::run), ("programs/binds.tn", binds::run)];
     for (path, compiled) in programs {
         let text = std::fs::read_to_string(path).unwrap();

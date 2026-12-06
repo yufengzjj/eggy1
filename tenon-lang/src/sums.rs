@@ -236,9 +236,14 @@ pub struct Postfix {
     pub value_at: usize,
 }
 
-/// The `@postfix` alias of the registered sources.
-pub fn postfix() -> &'static Postfix {
-    static P: std::sync::LazyLock<Postfix> = std::sync::LazyLock::new(|| {
+/// The `@postfix` alias of the registered sources, where one declares it.
+pub fn postfix() -> Option<&'static Postfix> {
+    read_postfix().as_ref().ok().and_then(Option::as_ref)
+}
+
+/// The `@postfix` alias of the registered sources, or the error of their `@postfix` items.
+pub(crate) fn read_postfix() -> &'static Result<Option<Postfix>, String> {
+    static P: std::sync::LazyLock<Result<Option<Postfix>, String>> = std::sync::LazyLock::new(|| {
         let mut found: Option<Postfix> = None;
         for s in super::registry::installed().sources() {
             let module = s.module;
@@ -253,14 +258,24 @@ pub fn postfix() -> &'static Postfix {
                     }
                     postfix_of(&t, module).map(Some)
                 };
-                if let Some(p) = read().unwrap_or_else(|e| panic!("the source of {module}, line {n}: {e}")) {
+                if let Some(p) = read().map_err(|e| format!("the source of {module}, line {n}: {e}"))? {
                     found = Some(p);
                 }
             }
         }
-        found.expect("a registered source declares a type @postfix, which X? writes")
+        Ok(found)
     });
     &P
+}
+
+/// Whether `full` is the full name of the `@postfix` alias.
+pub(crate) fn is_postfix(full: &str) -> bool {
+    postfix().is_some_and(|p| *p.full == *full)
+}
+
+/// The error of writing `X?` where no registered source declares a type `@postfix`.
+pub(crate) fn no_postfix() -> String {
+    "no installed source declares a type @postfix, which X? writes".into()
 }
 
 /// The `Postfix` of the item `t` of the module `module`: an alias of one parameter naming a sum
@@ -287,7 +302,10 @@ fn postfix_of(t: &super::reader::TypeItem, module: &str) -> Result<Postfix, Stri
 /// that carries the value.
 #[inline]
 pub fn opt_ids() -> (u32, u32) {
-    static IDS: std::sync::LazyLock<(u32, u32)> = std::sync::LazyLock::new(|| (tag_id(&postfix().empty), tag_id(&postfix().value)));
+    static IDS: std::sync::LazyLock<(u32, u32)> = std::sync::LazyLock::new(|| {
+        let p = postfix().expect("a value of X? is of a type @postfix");
+        (tag_id(&p.empty), tag_id(&p.value))
+    });
     *IDS
 }
 
@@ -345,8 +363,11 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
         t => return Err(format!("a type alias names a sum <...>; {t} is no sum")),
     };
     let full = super::names::full(&own, &name);
-    if marked && !(registered && *postfix().full == *full) {
-        return Err(format!("@postfix is declared on {} and on {name}: one type has it", postfix().name));
+    match postfix() {
+        _ if !marked => {}
+        Some(p) if registered && *p.full == *full => {}
+        Some(p) => return Err(format!("@postfix is declared on {} and on {name}: one type has it", p.name)),
+        None => return Err(format!("{name}: @postfix is declared by a registered source")),
     }
     let vars: Arc<[Ty]> = (0..letters.len() as u32).map(Ty::Var).collect();
     let sum = Sum { tags: sum.tags.clone(), hint: Hint(Some(Arc::new((full.as_str().into(), vars)))) };

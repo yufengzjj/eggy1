@@ -12,7 +12,7 @@ fn main() -> ExitCode {
     let results: Vec<ExitCode> = dirs.iter().map(|d| {
         tenon_lang::testing::lang_files(&tenon_lang::testing::LangFiles {
             dir: dir.join(d),
-            libs: || vec![toy::library()],
+            libs: || vec![tenon_lang::std::library(), toy::library()],
             show_obj: tenon_lang::Obj::show,
         })
     }).collect();

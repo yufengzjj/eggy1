@@ -116,7 +116,7 @@ fn crate_source(cases: &[Case], toy: &Path) -> String {
     s += r#"fn main() {
     use std::cell::RefCell;
     use std::rc::Rc;
-    tenon_lang::install(vec![toy::library()]).unwrap_or_else(|e| panic!("{e}"));
+    tenon_lang::install(vec![tenon_lang::std::library(), toy::library()]).unwrap_or_else(|e| panic!("{e}"));
     for (k, run) in RUNS.iter().enumerate() {
         let printed = Rc::new(RefCell::new(Vec::<String>::new()));
         let sink = printed.clone();
@@ -141,7 +141,7 @@ fn crate_source(cases: &[Case], toy: &Path) -> String {
 
 #[test]
 fn compiled_programs_give_what_the_closure_compilation_gives() {
-    tenon_lang::install(vec![toy::library()]).unwrap_or_else(|e| panic!("{e}"));
+    tenon_lang::install(vec![tenon_lang::std::library(), toy::library()]).unwrap_or_else(|e| panic!("{e}"));
     let root = root();
     let lang = root.join("tests/lang");
     std::env::set_current_dir(&lang).unwrap();

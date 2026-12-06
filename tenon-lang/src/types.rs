@@ -76,21 +76,27 @@ impl ForeignType {
 
 /// Every foreign type, in the order of the sources.
 pub fn foreign_types() -> &'static [ForeignType] {
-    static ALL: LazyLock<Vec<ForeignType>> = LazyLock::new(|| {
-        let mut out: Vec<ForeignType> = Vec::new();
-        for s in super::registry::installed().sources() {
-            let module = s.module;
-            for (n, doc, item) in &s.items.foreign {
-                let t = foreign_type(item, module, doc.clone(), &out);
-                let t = t.unwrap_or_else(|e| panic!("the source of {module}: line {n}: {e}"));
-                out.push(t);
-            }
-        }
-        assert!(out.len() <= u8::MAX as usize, "at most 255 foreign types");
-        out
-    });
-    &ALL
+    FOREIGN.as_ref().expect("install reads the foreign types")
 }
+
+/// The foreign types of the installed sources, or the error of reading them.
+pub(crate) fn read_foreign_types() -> Result<(), String> {
+    FOREIGN.as_ref().map(|_| ()).map_err(String::clone)
+}
+
+static FOREIGN: LazyLock<Result<Vec<ForeignType>, String>> = LazyLock::new(|| {
+    let mut out: Vec<ForeignType> = Vec::new();
+    for s in super::registry::installed().sources() {
+        let module = s.module;
+        for (n, doc, item) in &s.items.foreign {
+            out.push(foreign_type(item, module, doc.clone(), &out).map_err(|e| format!("the source of {module}: line {n}: {e}"))?);
+        }
+    }
+    if out.len() > u8::MAX as usize {
+        return Err("the installed sources declare more than 255 foreign types".into());
+    }
+    Ok(out)
+});
 
 /// The foreign type the item `item` of the source of `module` declares, after the types
 /// `before`.
@@ -213,7 +219,7 @@ impl Sum {
     /// The type of the value where the sum has the structure of the `@postfix` alias, as
     /// `X?` has: `X`.
     pub fn opt_of(&self) -> Option<&Ty> {
-        let p = super::sums::postfix();
+        let p = super::sums::postfix()?;
         match &self.tags[..] {
             [a, b] => {
                 let (v, e) = if p.value_at == 0 { (a, b) } else { (b, a) };
@@ -238,19 +244,20 @@ impl Ty {
         }
     }
 
-    /// `[t]`: the `@brackets` type of `t`.
-    pub(crate) fn list(t: Ty) -> Ty {
-        Ty::Foreign(Spelling::Brackets.elem().expect("the module list declares a type @brackets"), Arc::new([t]))
+    /// `[t]`: the `@brackets` type of `t`, where an installed source declares one.
+    pub(crate) fn list(t: Ty) -> Result<Ty, String> {
+        let e = Spelling::Brackets.elem().ok_or("no installed source declares a foreign type @brackets, which [X] writes")?;
+        Ok(Ty::Foreign(e, Arc::new([t])))
     }
 
-    /// `t?`: the `@postfix` alias of `t`.
-    pub(crate) fn opt(t: Ty) -> Ty {
-        let p = super::sums::postfix();
+    /// `t?`: the `@postfix` alias of `t`, where an installed source declares one.
+    pub(crate) fn opt(t: Ty) -> Result<Ty, String> {
+        let p = super::sums::postfix().ok_or_else(super::sums::no_postfix)?;
         let tags: Arc<[(Arc<str>, Option<Ty>)]> = match p.value_at {
             0 => Arc::new([(p.value.clone(), Some(t.clone())), (p.empty.clone(), None)]),
             _ => Arc::new([(p.empty.clone(), None), (p.value.clone(), Some(t.clone()))]),
         };
-        Ty::Sum(Arc::new(Sum { tags, hint: Hint(Some(Arc::new((p.full.clone(), Arc::new([t]))))) }))
+        Ok(Ty::Sum(Arc::new(Sum { tags, hint: Hint(Some(Arc::new((p.full.clone(), Arc::new([t]))))) })))
     }
 
     pub(crate) fn func(a: Ty, b: Ty) -> Ty {
@@ -530,8 +537,8 @@ impl Ty {
                 format!("({} {})", e.name(), args.join(" "))
             }
             Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {
-                Some(h) if *h.0 == *super::sums::postfix().full && matches!(h.1[0], Ty::Fn(..)) => format!("({})?", h.1[0].shown(names)),
-                Some(h) if *h.0 == *super::sums::postfix().full => format!("{}?", h.1[0].shown(names)),
+                Some(h) if super::sums::is_postfix(&h.0) && matches!(h.1[0], Ty::Fn(..)) => format!("({})?", h.1[0].shown(names)),
+                Some(h) if super::sums::is_postfix(&h.0) => format!("{}?", h.1[0].shown(names)),
                 Some(h) if h.1.is_empty() => super::sums::shown_alias(&h.0),
                 Some(h) => {
                     let args: Vec<String> = h.1.iter().map(|t| if matches!(t, Ty::Fn(..)) { format!("({})", t.shown(names)) } else { t.shown(names) }).collect();
@@ -618,7 +625,7 @@ impl<'s> TypeReader<'s, '_> {
         let (mut t, mut closed) = self.atom()?;
         while self.peek() == Some('?') {
             self.at += 1;
-            t = Ty::opt(t);
+            t = Ty::opt(t)?;
             closed = false;
         }
         Ok((t, closed))
@@ -657,7 +664,7 @@ impl<'s> TypeReader<'s, '_> {
                     return Err(self.unknown(self.s));
                 }
                 self.at += 1;
-                Ok((Ty::list(e), false))
+                Ok((Ty::list(e)?, false))
             }
             Some('<') => {
                 self.at += 1;
@@ -1182,7 +1189,7 @@ mod tests {
             let e = Ty::parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");
         }
-        assert_eq!(Ty::parse("text??").unwrap(), Ty::opt(Ty::parse("text?").unwrap()), "X?? is a type of its own");
+        assert_eq!(Ty::parse("text??").unwrap(), Ty::opt(Ty::parse("text?").unwrap()).unwrap(), "X?? is a type of its own");
         assert_eq!(Ty::parse("text?").unwrap(), Ty::parse("<none | some: text>").unwrap(), "X? is the sum of the @postfix alias");
         assert_eq!(Ty::parse("<none | some: text>").unwrap().to_string(), "<none | some: text>");
         assert_ne!(Ty::parse("text??").unwrap(), Ty::parse("text?").unwrap());
