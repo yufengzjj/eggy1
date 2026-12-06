@@ -9,10 +9,9 @@ use super::run::Top;
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Compiled {
     /// The top-level steps of the program, in order, imports in place: the first `defaults`
-    /// from the library it starts with; `items` gives those from `shown_from` on.
+    /// from the library it starts with, which `items` leaves out.
     pub(crate) program: Vec<Top>,
     pub(crate) defaults: usize,
-    pub(crate) shown_from: usize,
     /// The functions `(def ...)` defines, in order (`Def::slot`); a later definition of a
     /// function without parameters takes the place of the earlier one. The first
     /// `default_defs` come from the library it starts with.
@@ -61,8 +60,7 @@ impl Compiled {
         self.defs.iter().find(|d| d.is(name)).map(|d| &*d.pipeline)
     }
 
-    /// The signature of the latest `def` named `name` (short or full), as `--show-passes`
-    /// writes it, else the type of the global variable a top-level item of that name defines or of the
+    /// The signature of the latest `def` named `name` (short or full), else the type of the global variable a top-level item of that name defines or of the
     /// function variable a top-level step binds.
     pub fn signature(&self, name: &str) -> Option<String> {
         self.in_names(|| {

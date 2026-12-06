@@ -1,13 +1,7 @@
-use super::{elems, value};
+use super::{elems, read, value};
 use crate::cand::Cand;
 use tenon_lang::RepRef;
-use crate::passes::{Passes, after, mba_var};
-
-#[test]
-fn print_and_assert_read_back() {
-    let p = Passes::parse("prepass=all_of | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")").unwrap();
-    assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "strings are written back as read");
-}
+use crate::passes::{after, mba_var};
 
 /// The origins of the terms `(parse "u32" "x - y") | P` gives, `P` a pipeline on a list.
 fn origins(p: &str) -> Vec<String> {
@@ -23,22 +17,19 @@ fn cand_is_defined_in_the_language() {
     for off in ["1", "0"] {
         assert_eq!(origins(&format!("pre_unified = {off} | time_limit = 0 | (cand pre_unified \"unified\" empty)")), ["input"], "skipped past the time limit, as a step");
     }
-    let p = Passes::parse("pre=no_wide").unwrap();
-    let on = |n: &str| after(&p, || mba_var(n));
-    assert_eq!((on("pre_unified"), on("pre_no_wide"), on("pre_halve_input")), (0, 1, 0), "pre= is an assignment to the pre_ switches");
 }
 
 #[test]
 fn run_settings_come_from_the_command_line() {
     let extra = || mba_var("extra");
-    assert_eq!(after(&Passes::parse("extra=0").unwrap(), extra), 0);
+    assert_eq!(after(&read("mba.extra = 0").unwrap(), extra), 0);
     assert_eq!(extra(), tenon_lang::INF, "the bindings of the program end with it");
     let mut cli = crate::Cli { max_restarts: 4, iter_limit: 7, ..Default::default() };
     let counts = |cli: &crate::Cli| after(&crate::cli::parse(cli, None).unwrap().0, || (mba_var("restarts"), mba_var("iter_limit"), extra()));
     assert_eq!(counts(&cli), (4, 7, 2));
-    cli.passes = "extra=9 restarts=3".into();
-    assert_eq!(counts(&cli), (3, 7, 9), "--passes items replace the definitions of -m and mba.tn");
-    cli.passes = String::new();
+    cli.program = Some("mba.extra = 9\nmba.restarts = 3".into());
+    assert_eq!(counts(&cli), (3, 7, 9), "--program items replace the definitions of -m and mba.tn");
+    cli.program = None;
     assert_eq!(counts(&cli), (4, 7, 2), "nothing leaks between programs");
 }
 
@@ -46,8 +37,8 @@ fn run_settings_come_from_the_command_line() {
 fn restarts_less_one_counts_the_later_rounds() {
     let rounds = |m: usize| {
         let cli = crate::Cli { max_restarts: m, ..Default::default() };
-        let (p, _, _) = crate::cli::parse(&cli, Some("restarts - 1\n")).unwrap();
-        match p.execute(&tenon_lang::Options::default()).unwrap().value {
+        let (p, _) = crate::cli::parse(&cli, Some("restarts - 1\n")).unwrap();
+        match tenon_lang::execute(&p, &tenon_lang::Options::default()).unwrap().value {
             Some(tenon_lang::Value::Word(n)) => n,
             _ => panic!("not a number"),
         }
@@ -74,12 +65,10 @@ fn a_name_parameter_names_the_origin() {
 }
 
 #[test]
-fn locals_and_function_values_read_back() {
-    let p = Passes::parse("prepass=n = (on_main 0 size) * 2 | f:term->num = (size <= n) | (repeat n (filter f))").unwrap();
-    assert_eq!(Passes::parse(&p.to_string()).unwrap(), p);
-    let spec = "(def (pick pred t) t | (if ((pred t) > 5) rewrite id)) (def (under k t) (size t) <= k) (def (each f:term->term g:[term]) g | f) (def (keep_if pred g:[term]) g | (filter pred)) prepass=f:term->num = (size <= 5) | g:term->term = (rewrite_top rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (on_main 0 size))";
-    let p = Passes::parse(spec).unwrap();
-    assert_eq!(Passes::parse(&p.to_string()).unwrap(), p, "{p}");
+fn locals_and_function_values_check() {
+    read("(def (mba.prepass_steps g) g | n = (on_main 0 size) * 2 | f:term->num = (size <= n) | (repeat n (filter f)))").unwrap();
+    let source = "(def (pick pred t) t | (if ((pred t) > 5) rewrite id))\n(def (under k t) (size t) <= k)\n(def (each f:term->term g:[term]) g | f)\n(def (keep_if pred g:[term]) g | (filter pred))\n(def (mba.prepass_steps x) x | f:term->num = (size <= 5) | g:term->term = (rewrite_top rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (on_main 0 size)))";
+    read(source).unwrap_or_else(|e| panic!("{source}: {e}"));
 }
 
 #[test]

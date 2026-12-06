@@ -280,10 +280,10 @@ impl Session {
         let mut out: String = self.library.iter().map(|l| format!("{l}\n")).collect();
         for item in self.prog.passes.items() {
             out += &match item {
-                Item::Assign { shown, value, .. } => format!("{shown} = {}\n", value.text()),
+                Item::Assign { shown, value } => format!("{shown} = {value}\n"),
                 Item::Import { path, qualified } => format!("(import {}{})\n", if qualified { "@qualified " } else { "" }, crate::quoted(path)),
                 Item::Statement(s) | Item::TypeItem(s) => format!("{s}\n"),
-                Item::Def { comment, pretty, .. } => format!("# {comment}\n{pretty}\n"),
+                Item::Def { comment, pretty } => format!("# {comment}\n{pretty}\n"),
             };
         }
         out

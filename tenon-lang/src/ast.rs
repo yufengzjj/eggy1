@@ -1340,12 +1340,8 @@ fn bound(q: &Pipe, s: String) -> String {
 
 pub(crate) const WIDTH: usize = 100;
 
-/// `p` in Tenon over several lines, each at most about `WIDTH` wide, nested
-/// pipelines indented.
-pub fn pretty(p: &Pipe) -> String {
-    pretty_at(p, 0)
-}
-
+/// `p` in Tenon over several lines from the column `indent`, each at most about `WIDTH` wide,
+/// nested pipelines indented.
 pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
     let one = show(p);
     if indent + one.len() <= WIDTH {

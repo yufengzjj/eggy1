@@ -1,0 +1,8 @@
+==== command
+eggy1 --program tests/golden/fixtures/unclosed.tn x
+==== exit
+1
+==== stdout
+==== stderr
+error: line 1: unclosed form: (def (mba.prepass_steps g)
+  g | rewrite

@@ -527,14 +527,14 @@ mod tests {
     fn table_follows_its_variables() {
         let t = crate::eval::parse(&crate::expr_convert::infix_to_egglog("x & -(x & -(x & y))", true));
         let best = |spec: &str| {
-            replacement(&t, &Ctx::new(8), &crate::lims::of_spec(spec)).map(|r| crate::eval::show(&r))
+            replacement(&t, &Ctx::new(8), &crate::lims::of_program(spec)).map(|r| crate::eval::show(&r))
         };
         let plain = best("");
         assert_eq!(plain.as_deref(), Some("(And (Var \"x\") (Var \"y\"))"));
-        assert_eq!(best("tfunc_max_size=2"), None);
+        assert_eq!(best("mba.tfunc_max_size = 2"), None);
         assert_eq!(best(""), plain, "a smaller table leaves the default one");
-        assert_eq!(best("tfunc_points=1"), None, "one point finds a smaller term the proof rejects");
-        assert_eq!(best("tfunc_points=12 tfunc_max_vars=4"), plain);
-        assert_eq!(best("tfunc_max_size=2"), None);
+        assert_eq!(best("mba.tfunc_points = 1"), None, "one point finds a smaller term the proof rejects");
+        assert_eq!(best("mba.tfunc_points = 12\nmba.tfunc_max_vars = 4"), plain);
+        assert_eq!(best("mba.tfunc_max_size = 2"), None);
     }
 }

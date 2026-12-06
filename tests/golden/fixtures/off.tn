@@ -1,0 +1,3 @@
+# Two passes turned off.
+mba.use_relate = 0
+mba.use_lowbits = 0

@@ -1,9 +1,0 @@
-==== command
-eggy1 --passes "prepass=(lowbits lowbits_lims) | keep = 2" -n u32 "x + 0"
-==== exit
-0
-==== stdout
-
-x
-==== stderr
---passes: warning: prepass_steps: variable keep is bound and never read

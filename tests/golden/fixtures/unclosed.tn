@@ -1,0 +1,2 @@
+(def (mba.prepass_steps g)
+  g | rewrite

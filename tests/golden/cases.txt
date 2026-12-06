@@ -29,95 +29,30 @@
 -i 1 -n u32 "(x ^ y) + 2*(x & y)"
 -i 50 -n u8 "(x & y) + (x | y)"
 
-# --passes items of each kind.
---passes extra=0 -n u32 "(x ^ y) + 2*(x & y)"
---passes "mba.keep = 2" -n u32 "(x ^ y) + 2*(x & y)"
---passes off=relate -n u32 "(x ^ y) + 2*(x & y)"
---passes off+=lowbits -n u32 "(x ^ y) + 2*(x & y)"
---passes "off=relate off-=relate" -n u32 "(x ^ y) + 2*(x & y)"
---passes pre=unified,split_bits -n u32 "(x ^ y) + 2*(x & y)"
---passes pre-=halve_input -n u32 "(x ^ y) + 2*(x & y)"
---passes pre+=split_bits -n u32 "(x ^ y) + 2*(x & y)"
---passes polish=push_not,factor -n u32 "(x ^ y) + 2*(x & y)"
---passes "pipeline=prepass | (egglog \"first\" iter_limit match_limit ban_length trace)" -n u32 "(x ^ y) + 2*(x & y)"
---passes "prepass=(lowbits lowbits_lims) | rewrite" -n u32 "(x ^ y) + 2*(x & y)"
---passes "rewrite=(best 1 simba small_blocks)" -n u32 "(x ^ y) + 2*(x & y)"
---passes "simba=(best 1 clustered semi_linear)" -n u32 "(x ^ y) + 2*(x & y)"
---passes file=tests/golden/fixtures/settings.tn -n u32 "(x ^ y) + 2*(x & y)"
---passes "file=tests/golden/fixtures/settings.tn prepass=lean_prepass" -n u32 "(x ^ y) + 2*(x & y)"
---passes "(def (mypre g) g | (lowbits lowbits_lims) | rewrite) prepass=mypre" -n u32 "(x ^ y) + 2*(x & y)"
+# --program: definitions of variables and functions of mba before the simplification.
+--program tests/golden/fixtures/settings.tn -n u32 "(x ^ y) + 2*(x & y)"
+--program tests/golden/fixtures/pipeline.tn -n u32 "(x ^ y) + 2*(x & y)"
+--program tests/golden/fixtures/off.tn -n u32 "(x ^ y) + 2*(x & y)"
 
 # Reports.
 --stats -n u8 "(a + b) * 0"
 --trace -n u8 "x - (x & y)"
 --trace -n u32 "(x ^ y) + 2*(x & y) - (x | y)*3"
---show-passes
---show-passes --passes "pre-=halve_input polish=push_not,factor extra=0"
 --show-builtins
 
 # Warnings.
---passes "(def (unused g) g | id)" -n u32 "x + 0"
---passes "(def @inline (l) id)" -n u32 "x + 0"
---passes "prepass=(lowbits lowbits_lims) | keep = 2" -n u32 "x + 0"
---passes "prepass=keeq = 3 | (lowbits lowbits_lims)" -n u32 "x + 0"
+--program tests/golden/fixtures/typo.tn -n u32 "x + 0"
 
 # Errors.
 "(a + "
 ""
 -n u7 x
---passes off=nosuchpass x
---passes bogus=1 x
---passes "pipeline=(nosuch)" x
---passes max_leaves=7 x
---passes polish/factor x
---passes "pipeline=seq(a,b)" x
---passes "prepass=rewrite |" x
---passes "prepass=(max_leaves = (on_main 0 vars) * 4 | check_limits | rewrite)" "x - y"
-
-# Spec items that are errors.
---passes minimal=0 x
---passes relate=inf x
---passes nope=1 x
---passes kep=3 x
---passes "split_runs=4 | rewrite" x
---passes keep+=1 x
---passes size=3 x
---passes split_runs+=1 x
---passes split_runs=x x
---passes pre=done x
---passes pre+=nope x
---passes off=semi/bit_split x
---passes semi/peel_shapes=1 x
---passes "semi/peel_shapes = 1" x
---passes polish=polish/factor x
---passes polish+=factor x
---passes polish=nope x
---passes "sub_cluster=(regions simba)" x
---passes sub_split_bits=rewrite x
---passes sub_nope=rewrite x
---passes schedule=run:nope x
---passes schedule=go:simplify x
---passes file=no/such/file.tn x
---passes time-limit=500 x
---passes "prepass=seq(lowbits,rewrite)" x
---passes "(def @inline (x) id) extra" x
---passes "pipeline=(seq rewrite" x
-
-# Spaces around = make an item the source form, which gives no warning.
---passes "mba.keep = 3 extra=1" -n u32 "x + 0"
+--time-limit soon x
+--program tests/golden/fixtures/unclosed.tn x
+--program tests/golden/fixtures/unknown.tn x
+--program tests/golden/fixtures/caps.tn x
 
 [status]
---passes time_limit=0 -n u32 "(x ^ y) + 2*(x & y)"
---passes time_limit=60000 -n u32 "(x ^ y) + 2*(x & y)"
---passes time_limit=inf -n u32 "(x ^ y) + 2*(x & y)"
-
-[full]
-# An @inline def is a macro: its comment writes the head as written.
---show-passes --passes "(def @inline (lim n p:[term]->[term]) split_runs = n | p) prepass=(lim 3 rewrite)"
-# A trait and its impl are written after the aliases; a def's comment writes its constraints.
---show-passes --passes "(trait (eg a) (m x:a) num);(impl (eg num) (def (m x) x + 1));(def (g x) (m x))"
-# A @junction or @convert def, here mba's own defined again: its comment writes the signature its
-# body gives; it is written as read.
---show-passes --passes "(def @junction (mba.apply step x) (step x));(def @convert (mba.some x) (opt.some x))"
---show-passes --passes "(def (inc n:num) n + 1) (def @inline (call1 o) o | (case (some f:num->num) (f 1) none 0)) (def (k o) o | (case (some (f:num->num, n)) (f n) none 0)) prepass=split_runs = (call1 (some inc)) | split_depth = (k (some (inc, 2))) | rewrite"
---show-passes --passes "(def (r2 g) g | (rewrite) | (rewrite)) prepass=(union (id) (r2)) | (filter (mixed))"
+--time-limit 0 -n u32 "(x ^ y) + 2*(x & y)"
+--time-limit 60000 -n u32 "(x ^ y) + 2*(x & y)"
+--time-limit inf -n u32 "(x ^ y) + 2*(x & y)"

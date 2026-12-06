@@ -1,9 +1,0 @@
-==== command
-eggy1 --passes "sub_cluster=(regions simba)" x
-==== exit
-2
-==== stdout
-==== stderr
-error: invalid value 'sub_cluster=(regions simba)' for '--passes <PASSES>': sub_cluster = (regions simba): (regions simba) gives ([term]->[term])->[term]->[term], a function value: a variable holds one where its type is written, as in sub_cluster:([term]->[term])->[term]->[term] = ...
-
-For more information, try '--help'.

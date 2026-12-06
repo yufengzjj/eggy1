@@ -1,9 +1,0 @@
-==== command
-eggy1 --passes "pipeline=prepass | (egglog \"first\" iter_limit match_limit ban_length trace)" -n u32 "(x ^ y) + 2*(x & y)"
-==== exit
-2
-==== stdout
-==== stderr
-error: invalid value 'pipeline=prepass | (egglog "first" iter_limit match_limit ban_length trace)' for '--passes <PASSES>': def (mba.pipeline g): the body gives [term]->[term] (no @junction here hands it the value it reads), where its definition before gives [term]
-
-For more information, try '--help'.

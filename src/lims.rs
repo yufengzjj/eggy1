@@ -274,22 +274,18 @@ lims! {
     MinimalLims "minimal_lims" new_minimal_lims { points: usize, lanes: usize, budget: usize, max_vars: usize, max_size_4bit: usize, max_size_8bit: usize; }
 }
 
-/// The value the function `mba.T::NAME` makes after `(import "mba")` and the `--passes`
-/// items `spec`, for tests that call the passes directly.
+/// The value the function `mba.T::NAME` makes after the program `source` (after `(import
+/// "mba")`), for tests that call the passes directly.
 #[cfg(test)]
-pub(crate) fn of_spec<T: Foreign + Copy>(spec: &str) -> T {
-    crate::install();
-    let (source, _) = crate::cli::passes::translate(spec).unwrap();
-    let mut prog = tenon_lang::Program::new();
-    prog.read(&format!("(import \"mba\")\n{source}lims = mba.{}", T::NAME)).unwrap();
-    let (p, _) = prog.finish().unwrap();
+pub(crate) fn of_program<T: Foreign + Copy>(source: &str) -> T {
+    let p = crate::passes::read(&format!("{source}\nlims = mba.{}", T::NAME)).unwrap();
     let lims = p.global("program.lims").expect("the variable lims");
     let got = tenon_lang::execute_then(&p, &tenon_lang::Options::default(), || lims.value());
     <T as tenon_lang::Rep>::from_value(&got.unwrap().1)
 }
 
-/// `of_spec` of the default program.
+/// `of_program` of the default program.
 #[cfg(test)]
 pub(crate) fn default<T: Foreign + Copy>() -> T {
-    of_spec("")
+    of_program("")
 }

@@ -1,0 +1,9 @@
+==== command
+eggy1 --time-limit soon x
+==== exit
+2
+==== stdout
+==== stderr
+error: invalid value 'soon' for '--time-limit <MS>': a number of milliseconds or inf
+
+For more information, try '--help'.

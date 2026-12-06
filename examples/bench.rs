@@ -31,8 +31,8 @@ struct Args {
     #[arg(short, long, default_value_t = 10.0)]
     timeout: f64,
     /// Fraction of `--timeout` after which a case stops starting passes and gives the smallest
-    /// form so far (`time_limit` in `--passes`, which can override it); such a result not
-    /// solved is `cut`. 0: no limit.
+    /// form so far (eggy1's `--time-limit`; a `--program` file can define `mba.time_limit`
+    /// again); such a result not solved is `cut`. 0: no limit.
     #[arg(long, default_value_t = 0.8)]
     time_limit: f64,
     /// Parallel cases (default: number of CPUs).
@@ -50,9 +50,9 @@ struct Args {
     /// Print pre-pass statistics to stderr (child mode).
     #[arg(long)]
     trace: bool,
-    /// Pass pipeline changes, as `eggy1 --passes`.
-    #[arg(long, default_value = "")]
-    passes: String,
+    /// A file of program items run before each simplification, as `eggy1 --program`.
+    #[arg(long, value_name = "FILE")]
+    program: Option<String>,
     /// Append each case's per-pass counts and times to this file (`scripts/stats.py`
     /// summarizes it); the `EGGY_STATS` environment variable does the same.
     #[arg(long)]
@@ -137,12 +137,14 @@ fn load(args: &Args) -> Vec<Case> {
 }
 
 fn run_all(args: &Args) {
-    match eggy1::passes::Passes::parse_noting(&args.passes) {
-        Err(e) => {
-            eprintln!("--passes: {e}");
-            std::process::exit(2);
+    if let Some(text) = program(args) {
+        match eggy1::cli::parse(&Cli { program: Some(text), ..Default::default() }, None) {
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(2);
+            }
+            Ok((_, warnings)) => warnings.iter().for_each(|w| eprintln!("warning: {w}")),
         }
-        Ok((_, warnings)) => warnings.iter().for_each(|w| eprintln!("--passes: warning: {w}")),
     }
     let cases = Arc::new(load(args));
     let jobs = args.jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
@@ -252,8 +254,9 @@ fn run_child(args: &Args, case: &Case) -> Outcome {
     let start = Instant::now();
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args(["--one", "-n", &args.num_type, "-i", &args.iter_limit.to_string(), "-m", &args.max_restarts.to_string(), "--passes", &args.passes])
+        .args(["--one", "-n", &args.num_type, "-i", &args.iter_limit.to_string(), "-m", &args.max_restarts.to_string()])
         .args(["-t", &args.timeout.to_string(), "--time-limit", &args.time_limit.to_string()])
+        .args(args.program.iter().flat_map(|p| ["--program", p]))
         .env("EGGY_CASE", format!("{}\t{}\t{}\t{}", args.num_type, case.file, case.section, case.index));
     if let Some(path) = &args.stats {
         command.env("EGGY_STATS", path);
@@ -303,12 +306,18 @@ fn run_child(args: &Args, case: &Case) -> Outcome {
     }
 }
 
-/// The `time_limit` of a case: `--time-limit` of `--timeout` in ms, `inf` when it is 0.
-fn time_limit_ms(args: &Args) -> String {
-    match args.time_limit > 0.0 {
-        true => ((args.time_limit * args.timeout * 1000.0) as u64).to_string(),
-        false => "inf".into(),
-    }
+/// The time limit of a case: `--time-limit` of `--timeout` in ms, none when it is 0.
+fn time_limit_ms(args: &Args) -> Option<u64> {
+    (args.time_limit > 0.0).then(|| (args.time_limit * args.timeout * 1000.0) as u64)
+}
+
+/// The text of the file of `--program`.
+fn program(args: &Args) -> Option<String> {
+    let path = args.program.as_ref()?;
+    Some(std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("error: {path}: {e}");
+        std::process::exit(2)
+    }))
 }
 
 /// Child mode. Prints `status<TAB>detail`.
@@ -328,7 +337,8 @@ fn run_one(args: &Args) {
         iter_limit: args.iter_limit,
         max_restarts: args.max_restarts,
         trace: args.trace,
-        passes: format!("time_limit={} {}", time_limit_ms(args), args.passes),
+        time_limit: time_limit_ms(args),
+        program: program(args),
         expr: input.clone(),
         ..Default::default()
     };

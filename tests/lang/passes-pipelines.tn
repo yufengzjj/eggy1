@@ -1,4 +1,4 @@
-# Pipelines of the --passes functions, written with mba's own functions, that read.
+# Pipelines of the functions a program defines again, written with mba's own functions, that read.
 (import "mba")
 (def (mba.prepass_steps g) g | (repeat (restarts - 1) rewrite))
 

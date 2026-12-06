@@ -1,9 +1,0 @@
-==== command
-eggy1 --passes split_runs=x x
-==== exit
-2
-==== stdout
-==== stderr
-error: invalid value 'split_runs=x' for '--passes <PASSES>': mba.split_runs = x: unknown name x
-
-For more information, try '--help'.

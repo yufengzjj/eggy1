@@ -412,16 +412,16 @@ fn bool_expr_cache_keeps_decompose_values_apart() {
     // `((w ^ x) | (x & y)) & ~(y ^ z)` over variables 0..4, which `decompose` splits.
     let tt = (0..16usize).filter(|&p| ((p ^ p >> 1) | (p >> 1 & p >> 2)) & !(p >> 2 ^ p >> 3) & 1 == 1).fold(0u64, |t, p| t | 1 << p);
     let cost = |spec: &str| {
-        let dec = crate::lims::of_spec::<Dec>(spec);
+        let dec = crate::lims::of_program::<Dec>(spec);
         let BE::E(c, _) = bool_expr_with(tt, 4, dec) else { panic!("not constant") };
         (c, bool_expr_cached_now(tt, 4, dec))
     };
     let (split, _) = cost("");
     assert_eq!(split, 12);
-    let (plain, _) = cost("decompose_max_vars=3");
+    let (plain, _) = cost("mba.decompose_max_vars = 3");
     assert!(plain > split, "{plain} without decompose");
     assert_eq!(cost(""), (split, true), "the entry under the default values is still there");
-    assert_eq!(cost("decompose_max_vars=3"), (plain, true));
+    assert_eq!(cost("mba.decompose_max_vars = 3"), (plain, true));
 }
 
 #[test]
@@ -441,7 +441,7 @@ fn shape_candidates_follow_shapes_max_size() {
     let t = T::Op(Op::Or, vec![T::Op(Op::Xor, vec![x.clone(), T::Num(0x5a)]), T::Op(Op::And, vec![y.clone(), T::Num(0x33)])]);
     let lv = [x, y];
     let best = |spec: &str| {
-        let lim = crate::lims::of_spec::<SemiLims>(spec);
+        let lim = crate::lims::of_program::<SemiLims>(spec);
         let w = Ctx::new(8);
         let prog = Prog::new(&t, &lv, &w);
         let base: Vec<u64> = (0..w.w).flat_map(|j| prog.run_many(4, |i, q| ((q >> i & 1) as u64) << j, &w)).collect();
@@ -451,9 +451,9 @@ fn shape_candidates_follow_shapes_max_size() {
         cands.iter().map(size).min()
     };
     assert_eq!(best(""), Some(7));
-    assert_eq!(best("shapes_max_size=6"), None);
+    assert_eq!(best("mba.shapes_max_size = 6"), None);
     assert_eq!(best(""), Some(7), "a smaller max leaves the table usable");
-    assert_eq!(best("shapes_max_size=6"), None);
+    assert_eq!(best("mba.shapes_max_size = 6"), None);
 }
 
 #[test]

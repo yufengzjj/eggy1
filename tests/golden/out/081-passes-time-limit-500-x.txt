@@ -1,9 +1,0 @@
-==== command
-eggy1 --passes time-limit=500 x
-==== exit
-2
-==== stdout
-==== stderr
-error: invalid value 'time-limit=500' for '--passes <PASSES>': an assignment is a step; compare with ==
-
-For more information, try '--help'.

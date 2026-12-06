@@ -16,10 +16,11 @@ def test_simplify_cut():
     assert cut and text == "((x ^ y) + (2 * (x & y)))"
 
 
-def test_passes():
-    assert eggy1.simplify("(x | y) - (x & y)", num_type="u32", passes="max_leaves=3") == "(x ^ y)"
+def test_program():
+    assert eggy1.simplify("(x | y) - (x & y)", num_type="u32", program="mba.max_leaves = 3") == "(x ^ y)"
+    assert eggy1.simplify("(x | y) - (x & y)", num_type="u32", program="(def (mba.pipeline g) g)") == "((x | y) - (x & y))"
     with pytest.raises(eggy1.Error):
-        eggy1.simplify("x", passes="max_leaves=((")
+        eggy1.simplify("x", program="mba.max_leaves = ((")
 
 
 def test_errors():

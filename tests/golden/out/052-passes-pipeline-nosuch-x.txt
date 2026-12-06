@@ -1,9 +1,0 @@
-==== command
-eggy1 --passes "pipeline=(nosuch)" x
-==== exit
-2
-==== stdout
-==== stderr
-error: invalid value 'pipeline=(nosuch)' for '--passes <PASSES>': unknown name nosuch
-
-For more information, try '--help'.

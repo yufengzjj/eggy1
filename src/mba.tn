@@ -5,8 +5,8 @@
 # ...)`, `(rust ...)`, and lines `NAME = VALUE`, each defining a variable with the value it has from the
 # import on; a later definition of the full name in the program takes its place
 # (`mba.max_leaves = 5`). A `def` that is not `@inline` can be called before its definition in
-# this file, and a later item of a program may define it again (`(def (mba.prepass_steps g) g | P)`,
-# `--passes prepass=P`), which every call then runs. A pass takes the limits it reads as one
+# this file, and a later item of a program may define it again (`(def (mba.prepass_steps g) g | P)`),
+# which every call then runs. A pass takes the limits it reads as one
 # value of a foreign type `NAME_lims`, which the function of that name makes from the variables
 # below when it is called.
 
@@ -31,7 +31,7 @@ ban_length = 3
 relate_parts = 1
 
 # The switches `use_NAME` of the passes over one term and of steps inside them (the sources of
-# `semi_linear`'s forms, `poly_mba`'s masked expansion), which `--passes off=NAME` sets to 0:
+# `semi_linear`'s forms, `poly_mba`'s masked expansion); `mba.use_NAME = 0` turns one off:
 # a pass turned off gives its input in a chain and no form among alternatives. The pipelines
 # below test them, `(if use_NAME NAME id)` and `(if use_NAME NAME empty)`, or give them to the
 # built-ins that run the steps they switch.
@@ -71,7 +71,7 @@ use_semi_scaled = 1
 use_semi_bit_split = 1
 use_semi_short_consts = 1
 
-# The pre-pass terms `cand` builds, by origin name (`--passes pre=a,b` sets these).
+# The pre-pass terms `cand` builds, by origin name.
 pre_unified = 1
 pre_no_wide = 1
 pre_split_bits = 1
@@ -96,7 +96,7 @@ num_type = "i64"
 trace = 0
 
 # The time in ms of `clock` past which the built-ins and `timed` give their input, inf for
-# none (`--passes time_limit=MS` sets it to `clock + (MS)`).
+# none (`--time-limit MS` sets it to `clock + MS`).
 time_limit = inf
 
 # Limits of the passes.
@@ -422,7 +422,7 @@ minimal_max_size_8bit = 5
 
 # The pipeline `simplify` runs: `rounds`, the pre-pass of the last term it ran on kept in
 # `pre` (`pre_of` that term), since a round often asks for it again. With
-# `--passes time_limit=MS` the run stops starting passes MS ms after it starts and keeps the
+# `--time-limit MS` the run stops starting passes MS ms after it starts and keeps the
 # smallest form so far.
 (def (pipeline g)
   g | pre_of = empty | pre = empty
@@ -614,8 +614,7 @@ minimal_max_size_8bit = 5
 # The final polish (`polish`), on one term: the polish passes in turn, each kept when
 # smaller, repeated while a round makes it smaller, at most `polish_wins` rounds; on one run whose `rewrite` calls are
 # limited. `join_linear` rewrites every pair of leaf groups many times, and semi-linear groups
-# of many leaves take seconds there. `polish=a,b,...` in --passes writes the same for other
-# passes.
+# of many leaves take seconds there.
 (def (polish_steps g)
   g | (scope
     (rewrites = (counter polish_rewrites rewrites)

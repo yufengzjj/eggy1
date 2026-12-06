@@ -502,7 +502,6 @@ impl Compiled {
         if library {
             let globals = PARSED.with(|g| g.borrow().clone().unwrap_or_default());
             self.defaults = self.program.len();
-            self.shown_from = self.program.len();
             self.default_defs = self.defs.len();
             self.default_globals = globals.vars.len();
             let mut all = LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
@@ -630,7 +629,7 @@ static PRELUDE: std::sync::LazyLock<(Compiled, Defs)> = std::sync::LazyLock::new
     });
     globals.space.own = String::new();
     let mut p = Compiled::default();
-    (p.defaults, p.shown_from) = (passes.program.len(), passes.program.len());
+    p.defaults = passes.program.len();
     (p.default_globals, p.default_defs) = (globals.vars.len(), passes.defs.len());
     (p.program, p.globals, p.defs, p.def_at, p.seqs) = (passes.program, globals, passes.defs, passes.def_at, passes.seqs);
     (p, defs)

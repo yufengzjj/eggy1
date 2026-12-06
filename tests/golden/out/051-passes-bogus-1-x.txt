@@ -1,9 +1,0 @@
-==== command
-eggy1 --passes bogus=1 x
-==== exit
-0
-==== stdout
-
-x
-==== stderr
---passes: warning: bogus is defined and never read

@@ -1,6 +1,8 @@
 """What a pass is worth to the final results: compare a run with the default pipeline to
-runs with one pass (or a group) turned off by `--passes`.
+runs with one pass (or a group) turned off by a `--program` file, such as one holding
+`mba.use_relate = 0` or `mba.rerun_input = 0`:
 
+    python -I scripts/bench-shards.py -j 26 -o out/no_rerun --cases scripts/quick-deep.tsv --program no_rerun.tn
     python -I scripts/pass-value.py out/base rerun_input=out/no_rerun printed=out/no_printed \
         [--features stats.tsv --by mul] [--min-cases 20]
 

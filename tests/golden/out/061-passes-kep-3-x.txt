@@ -1,9 +1,0 @@
-==== command
-eggy1 --passes kep=3 x
-==== exit
-0
-==== stdout
-
-x
-==== stderr
---passes: warning: kep is defined and never read; did you mean keep?

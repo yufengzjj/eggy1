@@ -175,7 +175,7 @@
 # expect error: def (f where): parameter where is the name of a variable, function or definition
 
 # ---
-# --show-passes writes the program's traits and impls after its aliases.
+# A program's trait and impl.
 (trait (eg a) (m x:a) num)
 (impl (eg num) (def (m x) x + 1))
 (m 4)

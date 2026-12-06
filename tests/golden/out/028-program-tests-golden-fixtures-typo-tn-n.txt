@@ -1,0 +1,9 @@
+==== command
+eggy1 --program tests/golden/fixtures/typo.tn -n u32 "x + 0"
+==== exit
+0
+==== stdout
+
+x
+==== stderr
+warning: kep is defined and never read; did you mean keep?

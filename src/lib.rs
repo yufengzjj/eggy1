@@ -10,7 +10,6 @@ mod hash;
 pub mod known_bits;
 pub mod linear_mba;
 mod lims;
-pub mod passes;
 pub mod schedule;
 pub mod stats;
 mod poly_mba;
@@ -19,6 +18,8 @@ mod minimal;
 mod tfunc;
 #[cfg(test)]
 mod lang_tests;
+#[cfg(test)]
+mod passes;
 
 extern crate self as eggy1;
 
@@ -1035,14 +1036,14 @@ pub fn simplify(expr: &str, cli: &Cli) -> Result<String, String> {
     simplify_cut(expr, cli).map(|(t, _)| t)
 }
 
-/// `simplify`, and whether the run was cut short: a step skipped past the `time_limit`
-/// (`--passes time_limit=MS`).
+/// `simplify`, and whether the run was cut short: a step skipped past the time limit
+/// (`--time-limit`).
 pub fn simplify_cut(expr: &str, cli: &Cli) -> Result<(String, bool), String> {
     if let Some(s) = compiled::settings(cli, expr) {
         return compiled::run(&s);
     }
-    let (passes, _, _) = cli::parse(cli, Some(&cli::statement(expr)))?;
-    match passes.execute(&tenon_lang::Options::default()).map_err(|e| e.to_string())? {
+    let (program, _) = cli::parse(cli, Some(&cli::statement(expr)))?;
+    match tenon_lang::execute(&program, &tenon_lang::Options::default()).map_err(|e| e.to_string())? {
         tenon_lang::Ran { value: Some(tenon_lang::Value::Str(t)), .. } => Ok((t.to_string(), builtin_passes::skips() > 0)),
         _ => Err("the program gave no text".into()),
     }
@@ -1058,6 +1059,18 @@ pub(crate) fn mixed(t: &eval::Term) -> bool {
         eval::Term::Var(_) => true,
     };
     bit(op) && !a.iter().all(plain) || a.iter().any(mixed)
+}
+
+/// `MS` of `--time-limit`: a number of milliseconds, or `inf`.
+fn milliseconds(s: &str) -> Result<u64, String> {
+    match s {
+        "inf" => Ok(tenon_lang::INF),
+        _ => s.parse().map_err(|_| "a number of milliseconds or inf".to_string()),
+    }
+}
+
+fn read_program(path: &str) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
 }
 
 #[derive(Parser)]
@@ -1089,13 +1102,19 @@ pub struct Cli {
     pub trace: bool,
     #[arg(
         long,
-        default_value = "",
-        hide_default_value = true,
-        help = "Change the pass pipeline, e.g. \"extra=0 off=relate\" (see docs/cli.md)"
+        value_name = "MS",
+        value_parser = milliseconds,
+        help = "Stop starting passes MS milliseconds after the start and print the smallest form found by then (0: at once, inf: no limit)"
     )]
-    pub passes: String,
-    #[arg(long, help = "Print the pass pipeline in --passes form and exit")]
-    pub show_passes: bool,
+    pub time_limit: Option<u64>,
+    /// The text of the program file of `--program`.
+    #[arg(
+        long,
+        value_name = "FILE",
+        value_parser = read_program,
+        help = "Read a file of program items (such as mba.max_leaves = 7) before the simplification (see docs/cli.md)"
+    )]
+    pub program: Option<String>,
     #[arg(long, help = "Print the declarations of the built-in functions by module and exit")]
     pub show_builtins: bool,
     #[arg(long, help = "Print per-pass counts, times and wins to stderr")]
@@ -1111,8 +1130,8 @@ impl Default for Cli {
             iter_limit: 10,
             max_restarts: 2,
             trace: false,
-            passes: String::new(),
-            show_passes: false,
+            time_limit: None,
+            program: None,
             show_builtins: false,
             stats: false,
             expr: String::new(),

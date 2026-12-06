@@ -764,7 +764,7 @@ pub(crate) fn egglog(label: &str, iter_limit: u64, match_limit: u64, ban_length:
         }
     }
     let clock = std::time::Instant::now();
-    let e = crate::egglog_round(&crate::egg_program(ty), &roots, &crate::schedule::current_command(iter_limit, match_limit, ban_length)).map_err(|e| Error::new(e.to_string()))?;
+    let e = crate::egglog_round(&crate::egg_program(ty), &roots, &crate::schedule::command(iter_limit, match_limit, ban_length)).map_err(|e| Error::new(e.to_string()))?;
     LAST_ROUND.with(|r| r.set(clock.elapsed().as_secs_f64()));
     stats::add(&name, stats::since(clock));
     if trace {
@@ -810,7 +810,7 @@ macro_rules! passes {
     (
         each { $($e:ident $(as $label:ident)? ($($ev:ident: $et:ty),*) ($($es:ident: $esty:ident),*) |$t:ident, $w:ident| $body:expr;)* }
         alternatives { $($a:ident [$bit:expr $(, $gate:ident)?] ($($av:ident: $at:ty),*) ($($as_:ident: $asty:ident),*) |$at_:ident, $aw:ident| $abody:expr;)* }
-        polish { $($p:ident $short:literal ($($pv:ident: $pt:ty),*) ($($ps:ident: $psty:ident),*) |$pt_:ident, $pw:ident| $pbody:expr;)* }
+        polish { $($p:ident ($($pv:ident: $pt:ty),*) ($($ps:ident: $psty:ident),*) |$pt_:ident, $pw:ident| $pbody:expr;)* }
     ) => {
         $(
             pub(crate) fn $e<$($esty: Step<Vec<Cand>, Vec<Cand>>),*>(cx: &Cx, $($ev: $et,)* $($es: &$esty,)* c: &Cand) -> Cand {
@@ -847,8 +847,6 @@ macro_rules! passes {
         /// The passes over one term, by name.
         #[cfg(test)]
         pub(crate) const PASSES: &[&str] = &[$(stringify!($e),)* $(stringify!($a),)*];
-        /// The polish passes, by the name `polish=` writes, in their default order.
-        pub(crate) const POLISH: &[&str] = &[$($short,)*];
 
         static FAST_PASSES: &[(&str, FastPass)] = &[
             $((stringify!($e), |$t: &Term, $w: &Ctx, vals: &[Value], funs: &[Fun<'_>]| {
@@ -917,18 +915,18 @@ passes! {
         one_wide_term [0] (lim: &LinearLims) () |t, w| linear_mba::one_wide_term_pass(t, w, lim);
     }
     polish {
-        polish_push_not "push_not" () () |t, w| Some(linear_mba::push_not(t, w));
-        polish_join_constants "join_constants" (lim: &PolishLims) (sub: S) |t, w| Some(linear_mba::join_constants(t, w, false, lim, sub));
-        polish_join_linear "join_linear" (lim: &PolishLims) (sub: S) |t, w| Some(linear_mba::join_linear(t, w, false, lim, sub));
-        polish_over_const_bitwise "over_const_bitwise" () (sub: S) |t, w| Some(linear_mba::over_const_bitwise(t, w, sub));
-        polish_over_shared_bitwise "over_shared_bitwise" () (sub: S) |t, w| Some(linear_mba::over_shared_bitwise(t, w, sub));
-        polish_over_products "over_products" (lim: &LowbitsLims) (sub: S) |t, w| Some(crate::lowbits::over_products(t, w, lim, |a| sub.term(a, w)));
-        polish_recombine "recombine" (lim: &LowbitsLims) (sub: S) |t, w| Some(match linear_mba::selectors(t, w, lim).is_empty() {
+        polish_push_not () () |t, w| Some(linear_mba::push_not(t, w));
+        polish_join_constants (lim: &PolishLims) (sub: S) |t, w| Some(linear_mba::join_constants(t, w, false, lim, sub));
+        polish_join_linear (lim: &PolishLims) (sub: S) |t, w| Some(linear_mba::join_linear(t, w, false, lim, sub));
+        polish_over_const_bitwise () (sub: S) |t, w| Some(linear_mba::over_const_bitwise(t, w, sub));
+        polish_over_shared_bitwise () (sub: S) |t, w| Some(linear_mba::over_shared_bitwise(t, w, sub));
+        polish_over_products (lim: &LowbitsLims) (sub: S) |t, w| Some(crate::lowbits::over_products(t, w, lim, |a| sub.term(a, w)));
+        polish_recombine (lim: &LowbitsLims) (sub: S) |t, w| Some(match linear_mba::selectors(t, w, lim).is_empty() {
             true => linear_mba::recombine_regions(t, w, false, sub),
             false => t.clone(),
         });
-        polish_shift_cases "shift_cases" (lim: &PolishLims) (sub: S) |t, w| Some(linear_mba::shift_cases(t, w, lim, sub));
-        polish_decompose "decompose" (lim: &DecLims) () |t, w| Some(linear_mba::decompose_regions(t, w, false, lim));
-        polish_factor "factor" () () |t, w| Some(linear_mba::factor_regions(t, w, false));
+        polish_shift_cases (lim: &PolishLims) (sub: S) |t, w| Some(linear_mba::shift_cases(t, w, lim, sub));
+        polish_decompose (lim: &DecLims) () |t, w| Some(linear_mba::decompose_regions(t, w, false, lim));
+        polish_factor () () |t, w| Some(linear_mba::factor_regions(t, w, false));
     }
 }

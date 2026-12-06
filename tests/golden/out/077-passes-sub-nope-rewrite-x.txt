@@ -1,9 +1,0 @@
-==== command
-eggy1 --passes sub_nope=rewrite x
-==== exit
-2
-==== stdout
-==== stderr
-error: invalid value 'sub_nope=rewrite' for '--passes <PASSES>': sub_nope = rewrite: rewrite gives [term]->[term], a function value: a variable holds one where its type is written, as in sub_nope:[term]->[term] = ...
-
-For more information, try '--help'.

@@ -556,7 +556,7 @@ pub fn sig_of(d: &Def) -> Sig {
     s
 }
 
-/// The comment `--show-passes` and `--show-builtins` write before a `def`: its signature, or
+/// The comment written before a `def` (`--show-builtins`, a session's `show`): its signature, or
 /// for an `@inline` one, which is a macro without a signature of its own, its head as written
 /// (`@inline (lim n p:[term]->[term])`), for a `@junction` or `@convert` one the signature its
 /// body gives after the attribute; `full`: the name with its module.

@@ -1,6 +1,6 @@
 """Where the time goes when a pass is turned off: compare the per-pass counts of a run with
-the default pipeline to a run with `--passes off=NAME` (or any other change), both with
-`--stats`.
+the default pipeline to a run with a `--program` file turning it off (`mba.use_NAME = 0`, or
+any other change), both with `--stats`.
 
     python -I scripts/pass-diff.py out/base-stats.tsv out/no_lowbits-stats.tsv [--top 25]
         [--by mul] [--min-cases 20] [--all]

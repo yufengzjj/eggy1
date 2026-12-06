@@ -1,63 +1,37 @@
-//! Read-only views for printing: the items of a program read, the names it sees, and the
-//! declarations of the installed modules.
+//! Read-only views for printing: the items of a program read (a session's `show`), the bodies
+//! of its functions, the names it sees, and the declarations of the installed modules.
 
-use super::ast::{Fun, Lit, Pipe, Slot, pretty, show, show_assigned, stage};
-use super::defs::{Def, pretty_def, show_def, sig_comment};
+use super::ast::{Pipe, Slot, show, show_assigned, stage};
+use super::defs::{Def, pretty_def, sig_comment};
 use super::program::{Compiled, Import};
 use super::registry::{Registry, Source};
-use super::source::{Program, top_assignment};
+use super::source::top_assignment;
 use super::traits::Core;
 use super::vars::var;
 
 /// An item of a program past the steps of the library it starts with: the types and traits of
 /// its own module, then the statements, imports and functions it defines in the order read.
-pub enum Item<'a> {
-    /// `NAME = VALUE`: the variable's full name, its name as the program writes it there, and
-    /// whether the item defines it rather than assigns it.
-    Assign { full: String, shown: String, defines: bool, value: Expr<'a> },
+pub(crate) enum Item<'a> {
+    /// `NAME = VALUE`: the variable's name as the program writes it there, and the value.
+    Assign { shown: String, value: String },
     Import { path: &'a str, qualified: bool },
     Statement(String),
     TypeItem(String),
-    /// A `def`: its signature comment, the item over several lines and on one line.
-    Def { comment: String, pretty: String, one_line: String },
+    /// A `def`: its signature comment and the item over several lines.
+    Def { comment: String, pretty: String },
 }
 
 /// A part of a program, written with the names the program sees.
 #[derive(Clone, Copy)]
 pub struct Expr<'a> {
     pipe: &'a Pipe,
-    assigned: bool,
     names: &'a Compiled,
 }
 
-impl<'a> Expr<'a> {
-    /// The number it is where it is a number written.
-    pub fn word(&self) -> Option<u64> {
-        match self.pipe {
-            Pipe::Lit(Lit::Word(n)) => Some(*n),
-            _ => None,
-        }
-    }
-
-    /// The arguments where it is a call of the built-in function of full name `full`.
-    pub fn call_of(&self, full: &str) -> Option<Vec<Expr<'a>>> {
-        match self.pipe {
-            Pipe::App(Fun::Builtin(b), args) if super::names::is_full(full, b.module, b.name) => {
-                Some(args.iter().map(|pipe| Expr { pipe, ..*self }).collect())
-            }
-            _ => None,
-        }
-    }
-
+impl Expr<'_> {
     /// On one line.
     pub fn text(&self) -> String {
-        let shown = if self.assigned { show_assigned } else { show };
-        self.names.in_names(|| shown(self.pipe))
-    }
-
-    /// Over several lines, each about 100 columns at most.
-    pub fn pretty(&self) -> String {
-        self.names.in_names(|| pretty(self.pipe))
+        self.names.in_names(|| show(self.pipe))
     }
 }
 
@@ -67,13 +41,13 @@ impl Compiled {
         super::vars::parsing(&mut self.globals.clone(), f)
     }
 
-    /// The items past the library it starts with, or past `Program::show_from_here`.
-    pub fn items(&self) -> Vec<Item<'_>> {
+    /// The items past the library it starts with.
+    pub(crate) fn items(&self) -> Vec<Item<'_>> {
         self.in_names(|| self.items_here())
     }
 
     fn items_here(&self) -> Vec<Item<'_>> {
-        let from = self.shown_from;
+        let from = self.defaults;
         let steps = &self.program[from..];
         let own = &self.globals.space.own;
         let types = super::sums::items_of(own).into_iter().chain(super::traits::items_of(own));
@@ -83,7 +57,7 @@ impl Compiled {
         };
         let imported = |j: usize| self.imports.iter().any(|m| gave(m, j));
         let mut defs = self.defs.iter().zip(&self.def_at).enumerate().skip(self.default_defs).filter(|(j, (d, _))| !imported(*j) && !d.method).map(|(_, (d, at))| (*at, d)).peekable();
-        let def_item = |d: &Def| Item::Def { comment: sig_comment(d, false), pretty: pretty_def(d), one_line: show_def(d) };
+        let def_item = |d: &Def| Item::Def { comment: sig_comment(d, false), pretty: pretty_def(d) };
         let mut imports = self.imports.iter().filter(|m| m.steps.start >= from).peekable();
         let mut i = 0;
         while i < steps.len() {
@@ -109,8 +83,7 @@ impl Compiled {
                         true => super::names::shown_defined(v.module, v.name),
                         false => v.shown(),
                     };
-                    let value = Expr { pipe: val, assigned: true, names: self };
-                    Item::Assign { full: v.full(), shown, defines, value }
+                    Item::Assign { shown, value: show_assigned(val) }
                 }
                 p => Item::Statement(lead(p, true)),
             });
@@ -129,7 +102,7 @@ impl Compiled {
     /// The body of the function of full name `full`, without the last parameter it starts from.
     pub fn def_body(&self, full: &str) -> Option<Expr<'_>> {
         let pipe = self.body(full)?;
-        Some(Expr { pipe, assigned: false, names: self })
+        Some(Expr { pipe, names: self })
     }
 
     /// The full names the name `n`, written without a module, stands for in this program.
@@ -171,13 +144,6 @@ impl Compiled {
 
 fn import_item(m: &Import) -> Item<'_> {
     Item::Import { path: &m.path, qualified: m.qualified }
-}
-
-impl Program {
-    /// The items `Compiled::items` gives start at the next one read.
-    pub fn show_from_here(&mut self) {
-        self.passes.shown_from = self.passes.program.len();
-    }
 }
 
 /// A registered module: its name, the line its library describes it by, and whether every

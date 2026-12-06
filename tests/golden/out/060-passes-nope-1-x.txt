@@ -1,9 +1,0 @@
-==== command
-eggy1 --passes nope=1 x
-==== exit
-0
-==== stdout
-
-x
-==== stderr
---passes: warning: nope is defined and never read

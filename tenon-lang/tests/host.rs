@@ -4,7 +4,7 @@
 
 mod toy;
 
-use tenon_lang::{Compiled, Item, Library, Options, Program, Value, execute, execute_then, typed};
+use tenon_lang::{Compiled, Library, Options, Program, Value, execute, execute_then, typed};
 
 fn install() {
     tenon_lang::install(vec![toy::library()]).unwrap_or_else(|e| panic!("{e}"));
@@ -54,24 +54,6 @@ fn written_list(s: &str) -> Result<String, String> {
 /// Asserts that `a` and `b`, pipelines on a symbol, are written back the same.
 fn same(a: &str, b: &str) {
     assert_eq!(written(a).unwrap_or_else(|e| panic!("{a}: {e}")), written(b).unwrap_or_else(|e| panic!("{b}: {e}")), "{a}");
-}
-
-/// The program's own items written back one per line, with toy's `steps` as it defines it
-/// again on its parameter `param`, read again after `(import "toy")`: the same program.
-fn reads_back(c: &Compiled, param: &str) {
-    let mut lines: Vec<String> = c
-        .items()
-        .into_iter()
-        .map(|i| match i {
-            Item::Def { one_line, .. } => one_line,
-            Item::Statement(s) | Item::TypeItem(s) => s,
-            Item::Assign { shown, value, .. } => format!("{shown} = {}", value.text()),
-            Item::Import { .. } => unreachable!("no import after the library"),
-        })
-        .collect();
-    lines.push(format!("(def (toy.steps {param}) {param} | {})", c.def_body("toy.steps").unwrap().text()));
-    let text = lines.join("\n");
-    assert_eq!(&read(&text).unwrap_or_else(|e| panic!("{text}: {e}")), c, "{text}");
 }
 
 /// The signature and the text of the def `name` of `p`.
@@ -161,9 +143,7 @@ fn assignments() {
         "limit = use_upper + keep | rewrite",
     ] {
         let s = ok.replace("(on_main 0 size t)", "(on_main 0 size u)").replace("budget = (", "u = all_of | budget = (");
-        let p = probe_on("sym", &s).unwrap_or_else(|e| panic!("{s}: {e}"));
-        let pretty = p.def_body("program.probe").unwrap().pretty();
-        assert_eq!(probe_on("sym", &pretty).unwrap().def_body("program.probe").unwrap().text(), written(&s).unwrap(), "{s}: {pretty}");
+        written(&s).unwrap_or_else(|e| panic!("{s}: {e}"));
     }
     assert_eq!(written("limit=size*2|rewrite").unwrap(), "limit = size * 2 | rewrite");
 }
@@ -241,10 +221,7 @@ fn every_variable_binds_with_one_node() {
 #[test]
 fn a_def_call_is_an_application() {
     let p = read("(def (f n:num) n + 1)\n(def (g p:[sym]->[sym] x) x | p | rewrite)\n(def (toy.steps l) l | (if (f 2) (g (clip cap)) id))").unwrap();
-    let body = p.def_body("toy.steps").unwrap();
-    let args = body.call_of("pipe.if").unwrap_or_else(|| panic!("{}", body.text()));
-    assert_eq!([args[0].text(), args[1].text()], ["(f 2)", "(g (clip cap))"]);
-    assert_eq!(body.text(), "(if (f 2) (g (clip cap)) id)");
+    assert_eq!(p.def_body("toy.steps").unwrap().text(), "(if (f 2) (g (clip cap)) id)");
 }
 
 #[test]
@@ -270,10 +247,9 @@ fn a_definition_read_alone_takes_what_its_steps_take() {
 }
 
 #[test]
-fn print_and_assert_read_back() {
+fn print_and_assert_print_as_written() {
     let p = read("(def (toy.steps g) g | all_of | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\"))").unwrap();
     assert_eq!(p.def_body("toy.steps").unwrap().text(), "all_of | (print \"a \\\"b\\\" c\" 1) | (assert 1 \"x;y z\")");
-    reads_back(&p, "g");
     assert_eq!(written_list("n = (on_main 0 size) | (print n rewrite)").unwrap(), "n = (on_main 0 size) | (print n rewrite)");
 }
 
@@ -297,12 +273,10 @@ fn switches_reach_the_runs_started_inside() {
 }
 
 #[test]
-fn locals_and_function_values_read_back() {
+fn locals_and_function_values_print_as_written() {
     let p = read("(def (toy.steps g) g | n = (on_main 0 size) * 2 | f:sym->num = (size <= n) | (repeat n (filter f)))").unwrap();
     assert_eq!(p.def_body("toy.steps").unwrap().text(), "n = (on_main 0 size) * 2 | f:sym->num = size <= n | (repeat n (filter f))");
-    reads_back(&p, "g");
-    let spec = "(def (pick pred t) t | (if ((pred t) > 5) rewrite id))\n(def (under k t) (size t) <= k)\n(def (each f:sym->sym g:[sym]) g | f)\n(def (keep_if pred g:[sym]) g | (filter pred))\n(def (toy.steps x) x | f:sym->num = (size <= 5) | g:sym->sym = (on_chars rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (on_main 0 size)))";
-    reads_back(&read(spec).unwrap(), "x");
+    read("(def (pick pred t) t | (if ((pred t) > 5) rewrite id))\n(def (under k t) (size t) <= k)\n(def (each f:sym->sym g:[sym]) g | f)\n(def (keep_if pred g:[sym]) g | (filter pred))\n(def (toy.steps x) x | f:sym->num = (size <= 5) | g:sym->sym = (on_chars rewrite) | (each g) | (keep_if f) | (filter (under 5)) | (pick (on_main 0 size)))").unwrap();
 }
 
 #[test]
@@ -339,7 +313,6 @@ fn tuples_print_back_as_written() {
             "(f g:sym) sym u = (swap (2, 3)) | (a, b) = u | (if (a > b) ((c, d, e) = (mk a) | d) id)",
         ]
     );
-    reads_back(&p, "g");
 }
 
 #[test]
@@ -353,7 +326,6 @@ fn steps_that_pass_a_tuple_on_print_back_as_written() {
             "(h) (y, z) = ((mk 1) | (print 1)) | x = y + z | (u, w) = ((2, 3) | (print x)) | (print u w)",
         ]
     );
-    reads_back(&p, "g");
 }
 
 fn counted(_: &toy::Tally) -> u64 {
