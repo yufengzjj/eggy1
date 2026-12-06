@@ -3,7 +3,8 @@
 //! (`NativeFn::of`), reading each argument as the type of its parameter, and the dictionaries a
 //! run in process gives such a function (`RunDict`, `RunApply`).
 
-use super::builtins::{NativeFn, Typed};
+use super::builtins::{NativeFn, Typed, Words};
+use super::exec::W;
 use super::call::Call;
 use super::error::Error;
 use super::eval::{Cx, Last, Value};
@@ -101,11 +102,21 @@ pub trait Rep: Sized {
     }
     fn into_value(self) -> Value;
     fn shape() -> Shape;
+    /// The value of the word `n`, for a type carried as `word`.
+    #[inline]
+    fn from_word(n: u64) -> Self {
+        Self::from_value(&Value::Word(n))
+    }
+    /// The word that holds it, for a type carried as `word`.
+    #[inline]
+    fn into_word(self) -> u64 {
+        word(&self.into_value())
+    }
 }
 
 /// The word a value carried as `word` holds.
 #[inline]
-fn word(v: &Value) -> u64 {
+pub(crate) fn word(v: &Value) -> u64 {
     match v {
         Value::Word(n) => *n,
         _ => unreachable!("a word, which the check gives"),
@@ -116,6 +127,14 @@ impl Rep for u64 {
     const CARRIER: Carrier = Carrier::Word;
     fn shape() -> Shape {
         Shape::Word
+    }
+    #[inline(always)]
+    fn from_word(n: u64) -> u64 {
+        n
+    }
+    #[inline(always)]
+    fn into_word(self) -> u64 {
+        self
     }
     #[inline]
     fn from_value(v: &Value) -> u64 {
@@ -131,6 +150,14 @@ impl Rep for usize {
     const CARRIER: Carrier = Carrier::Word;
     fn shape() -> Shape {
         Shape::Word
+    }
+    #[inline(always)]
+    fn from_word(n: u64) -> usize {
+        usize::try_from(n).unwrap_or(usize::MAX)
+    }
+    #[inline(always)]
+    fn into_word(self) -> u64 {
+        self as u64
     }
     #[inline]
     fn from_value(v: &Value) -> usize {
@@ -148,6 +175,14 @@ impl Rep for u32 {
     fn shape() -> Shape {
         Shape::Word
     }
+    #[inline(always)]
+    fn from_word(n: u64) -> u32 {
+        u32::try_from(n).unwrap_or(u32::MAX)
+    }
+    #[inline(always)]
+    fn into_word(self) -> u64 {
+        self as u64
+    }
     #[inline]
     fn from_value(v: &Value) -> u32 {
         u32::try_from(word(v)).unwrap_or(u32::MAX)
@@ -163,6 +198,14 @@ impl Rep for bool {
     const CARRIER: Carrier = Carrier::Word;
     fn shape() -> Shape {
         Shape::Word
+    }
+    #[inline(always)]
+    fn from_word(n: u64) -> bool {
+        n != 0
+    }
+    #[inline(always)]
+    fn into_word(self) -> u64 {
+        self as u64
     }
     #[inline]
     fn from_value(v: &Value) -> bool {
@@ -306,6 +349,10 @@ pub trait Arg {
     /// The function borrows the value rather than taking it.
     const BORROWED: bool = false;
     fn arg(v: &Value) -> Self::Of<'_>;
+    /// The argument of the word `n`, for a parameter whose shape is a word.
+    fn of_word<'a>(_: u64) -> Self::Of<'a> {
+        unreachable!("a parameter that is no word")
+    }
     /// The value of the last parameter `l`, taken where the function takes it whole; an owned
     /// value it borrows is kept in `keep`.
     #[inline]
@@ -340,6 +387,10 @@ macro_rules! owned_args {
             #[inline]
             fn arg(v: &Value) -> $t {
                 <$t as Rep>::from_value(v)
+            }
+            #[inline(always)]
+            fn of_word<'a>(n: u64) -> Self::Of<'a> {
+                <$t as Rep>::from_word(n)
             }
             #[inline]
             fn last<'x, 's: 'x>(l: Last<'s>, _: &'x mut Option<Value>) -> $t {
@@ -459,6 +510,14 @@ pub trait Ret {
     const FALLIBLE: bool = false;
     fn ret(self) -> Result<Value, Error>;
     fn shape() -> Shape;
+    /// The word that holds it, for a result carried as `word`.
+    #[inline]
+    fn word(self) -> Result<u64, Error>
+    where
+        Self: Sized,
+    {
+        self.ret().map(|v| word(&v))
+    }
 }
 
 impl<T: Rep> Ret for T {
@@ -468,6 +527,10 @@ impl<T: Rep> Ret for T {
     #[inline]
     fn ret(self) -> Result<Value, Error> {
         Ok(self.into_value())
+    }
+    #[inline(always)]
+    fn word(self) -> Result<u64, Error> {
+        Ok(self.into_word())
     }
 }
 
@@ -524,6 +587,10 @@ impl<T: Ret> Ret for Result<T, Error> {
     #[inline]
     fn ret(self) -> Result<Value, Error> {
         self?.ret()
+    }
+    #[inline(always)]
+    fn word(self) -> Result<u64, Error> {
+        self?.word()
     }
 }
 
@@ -629,6 +696,10 @@ pub trait HostArg {
     fn view<'h>(h: &'h Self::Hold<'_>) -> Self::View<'h>;
     fn of<'v>(v: &'v Self::View<'_>) -> Self::Of<'v>;
     fn shape() -> Shape;
+    /// The argument of the word `n`, for a parameter whose shape is a word.
+    fn of_word<'v>(_: u64) -> Self::Of<'v> {
+        unreachable!("a parameter that is no word")
+    }
 }
 
 impl<A: Arg> HostArg for A {
@@ -650,6 +721,10 @@ impl<A: Arg> HostArg for A {
     }
     fn shape() -> Shape {
         A::shape()
+    }
+    #[inline(always)]
+    fn of_word<'v>(n: u64) -> A::Of<'v> {
+        A::of_word(n)
     }
 }
 
@@ -919,6 +994,10 @@ pub trait HostRet: Sized {
     fn out(self) -> Result<Self::Out, Error>;
     fn native(f: impl Fn(&Call, Last<'_>) -> Result<Self::Out, Error> + Send + Sync + 'static, typed: Typed) -> NativeFn;
     fn shape() -> Shape;
+    /// The word that holds it, for a result whose shape is a word.
+    fn word_out(self) -> Result<u64, Error> {
+        unreachable!("a result that is no word")
+    }
 }
 
 impl<T: Ret> HostRet for T {
@@ -927,6 +1006,10 @@ impl<T: Ret> HostRet for T {
     #[inline(always)]
     fn out(self) -> Result<Value, Error> {
         self.ret()
+    }
+    #[inline(always)]
+    fn word_out(self) -> Result<u64, Error> {
+        self.word()
     }
     fn native(f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static, typed: Typed) -> NativeFn {
         NativeFn::with_typed(f, typed)
@@ -987,6 +1070,25 @@ macro_rules! natives {
             fn native(self, path: &'static str) -> NativeFn {
                 let shapes = vec![$((<$a as HostArg>::shape(), <$a as HostArg>::BORROWED),)* $((<$last as Arg>::shape(), <$last as Arg>::BORROWED))?];
                 let typed = typed(Arc::new(self), path, std::any::type_name::<fn($($a,)* $($last)?) -> R>(), shapes, <R as HostRet>::shape(), <R as HostRet>::FALLIBLE);
+                let words = (!typed.takes_cx && typed.params.iter().all(|p| *p == Shape::Word) && typed.result == Shape::Word).then(|| Words {
+                    call: Box::new(move |ws: &[u64]| {
+                        let mut k = 0;
+                        $(let $a = <$a as HostArg>::of_word(ws[k]);
+                        k += 1;)*
+                        $(let $last = <$last as Arg>::of_word(ws[k]);)?
+                        self($($a,)* $($last)?).word_out()
+                    }),
+                    code: Box::new(move |ws: Vec<W>| {
+                        let mut ws = ws.into_iter();
+                        $(let $a = ws.next().expect("an operand");)*
+                        $(let $last = ws.next().expect("an operand");)?
+                        Box::new(move |cx| {
+                            $(let $a = <$a as HostArg>::of_word($a(cx)?);)*
+                            $(let $last = <$last as Arg>::of_word($last(cx)?);)?
+                            self($($a,)* $($last)?).word_out()
+                        })
+                    }),
+                });
                 R::native(#[inline(always)] move |c, last| {
                     let mut keep: Option<Value> = None;
                     let mut k = 0;
@@ -997,7 +1099,7 @@ macro_rules! natives {
                     $(let $a = <$a as HostArg>::view(&$a);)*
                     $(let $a = <$a as HostArg>::of(&$a);)*
                     self($($a,)* $(<$last as Arg>::last(last, &mut keep))?).out()
-                }, typed)
+                }, typed).with_words(words)
             }
         }
     };

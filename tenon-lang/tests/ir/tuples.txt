@@ -1,14 +1,16 @@
 program poly
 global g0 program.scale: num
 global g1 program.bump: num
-impl i0 (io.show num) in io: io.(show num).show
+impl i0 (num.ord num) in num: num.(ord num).<
+impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./
+impl i2 (io.show num) in io: io.(show num).show
 
 fn f0 program.sum(lo%0: num, hi%1: num) -> num
   let %7: fn(num) -> num = closure by_ref id none(x%2) "hi - lo < 2"
     let %3: num = hi%1
     let %4: num = lo%0
-    let %5: num = op -(%3, %4)  # hi - lo
-    let %6: num = op <(%5, 2)  # hi - lo < 2
+    let %5: num = method num.arith.-#1[num] by i1(%3) on %4  # hi - lo
+    let %6: num = method num.ord.<#0[num] by i0(%5) on 2  # hi - lo < 2
     ret %6
   end  # hi - lo < 2
   let %11: fn(num) -> num = closure by_ref id none(x%8) "(mix lo)"
@@ -19,17 +21,17 @@ fn f0 program.sum(lo%0: num, hi%1: num) -> num
   let %26: fn(num) -> num = closure by_ref id none(x%12) "(sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)"
     let %13: num = lo%0
     let %14: num = hi%1
-    let %15: num = op +(%13, %14)  # lo + hi
-    let %16: num = op /(%15, 2)  # (lo + hi) / 2
+    let %15: num = method num.arith.+#0[num] by i1(%13) on %14  # lo + hi
+    let %16: num = method num.arith./#3[num] by i1(%15) on 2  # (lo + hi) / 2
     let %17: num = lo%0
     let %18: num = call f0 program.sum(%17, %16) on nothing depth 1  # (sum lo ((lo + hi) / 2))
     let %19: num = hi%1
     let %20: num = lo%0
     let %21: num = hi%1
-    let %22: num = op +(%20, %21)  # lo + hi
-    let %23: num = op /(%22, 2)  # (lo + hi) / 2
+    let %22: num = method num.arith.+#0[num] by i1(%20) on %21  # lo + hi
+    let %23: num = method num.arith./#3[num] by i1(%22) on 2  # (lo + hi) / 2
     let %24: num = call f0 program.sum(%23, %19) on nothing depth 1  # (sum ((lo + hi) / 2) hi)
-    let %25: num = op +(%18, %24)  # (sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)
+    let %25: num = method num.arith.+#0[num] by i1(%18) on %24  # (sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)
     ret %25
   end  # (sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)
   let %27: num = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[num, num](%7, %11, %26) on 0  # (if (hi - lo < 2) (mix lo) ((sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)) 0)
@@ -58,9 +60,9 @@ fn f1 program.mix(k%0: num) -> num
     unpack (a%16, b%17) = %15  # (a, b) = ((k, 1) | (twice next))
     let %18: num = a%16
     let %19: num = b%17
-    let %20: num = op *(%18, %19)  # a * b
+    let %20: num = method num.arith.*#2[num] by i1(%18) on %19  # a * b
     let %21: num = global g1 program.bump
-    let %22: num = op +(%20, %21)  # a * b + bump
+    let %22: num = method num.arith.+#0[num] by i1(%20) on %21  # a * b + bump
     ret %22
   end
   ret %23
@@ -71,9 +73,9 @@ fn f2 program.next(p%0: (num, num)) -> (num, num)
   let %4: num = b%3
   let %5: num = a%2
   let %6: num = b%3
-  let %7: num = op +(%5, %6)  # a + b
+  let %7: num = method num.arith.+#0[num] by i1(%5) on %6  # a + b
   let %8: num = global g1 program.bump
-  let %9: num = op +(%7, %8)  # a + b + bump
+  let %9: num = method num.arith.+#0[num] by i1(%7) on %8  # a + b + bump
   let %10: (num, num) = tuple(%4, %9)  # (b, a + b + bump)
   ret %10
 
@@ -87,19 +89,21 @@ fn main main() -> num [scope]
   let %0: num = global g0 program.scale
   let %1: num = call f0 program.sum(0, %0) on nothing depth 1  # (sum 0 scale)
   ret %1
-value shown by i0
+value shown by i2
 
 program owned
 global g0 program.scale: num
 global g1 program.bump: num
-impl i0 (io.show num) in io: io.(show num).show
+impl i0 (num.ord num) in num: num.(ord num).<
+impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./
+impl i2 (io.show num) in io: io.(show num).show
 
 fn f0 program.sum(lo%0: num borrow, hi%1: num borrow) -> num
   let %7: fn(num) -> num = closure by_ref id none(x%2) "hi - lo < 2"
     let %3: num = hi%1
     let %4: num = lo%0
-    let %5: num = op -(%3, %4)  # hi - lo
-    let %6: num = op <(%5, 2)  # hi - lo < 2
+    let %5: num = method num.arith.-#1[num] by i1(%3) on %4  # hi - lo
+    let %6: num = method num.ord.<#0[num] by i0(%5) on 2  # hi - lo < 2
     ret %6
   end  # hi - lo < 2
   let %11: fn(num) -> num = closure by_ref id none(x%8) "(mix lo)"
@@ -110,17 +114,17 @@ fn f0 program.sum(lo%0: num borrow, hi%1: num borrow) -> num
   let %26: fn(num) -> num = closure by_ref id none(x%12) "(sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)"
     let %13: num = lo%0
     let %14: num = hi%1
-    let %15: num = op +(%13, %14)  # lo + hi
-    let %16: num = op /(%15, 2)  # (lo + hi) / 2
+    let %15: num = method num.arith.+#0[num] by i1(%13) on %14  # lo + hi
+    let %16: num = method num.arith./#3[num] by i1(%15) on 2  # (lo + hi) / 2
     let %17: num = lo%0
     let %18: num = call f0 program.sum(%17, %16) on nothing depth 1  # (sum lo ((lo + hi) / 2))
     let %19: num = hi%1
     let %20: num = lo%0
     let %21: num = hi%1
-    let %22: num = op +(%20, %21)  # lo + hi
-    let %23: num = op /(%22, 2)  # (lo + hi) / 2
+    let %22: num = method num.arith.+#0[num] by i1(%20) on %21  # lo + hi
+    let %23: num = method num.arith./#3[num] by i1(%22) on 2  # (lo + hi) / 2
     let %24: num = call f0 program.sum(%23, %19) on nothing depth 1  # (sum ((lo + hi) / 2) hi)
-    let %25: num = op +(%18, %24)  # (sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)
+    let %25: num = method num.arith.+#0[num] by i1(%18) on %24  # (sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)
     ret %25
   end  # (sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)
   let %27: num = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[num, num](%7, %11, %26) on 0  # (if (hi - lo < 2) (mix lo) ((sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi)) 0)
@@ -149,9 +153,9 @@ fn f1 program.mix(k%0: num borrow) -> num
     unpack (a%16, b%17) = %15  ; moves %15  # (a, b) = ((k, 1) | (twice next))
     let %18: num = a%16
     let %19: num = b%17
-    let %20: num = op *(%18, %19)  # a * b
+    let %20: num = method num.arith.*#2[num] by i1(%18) on %19  # a * b
     let %21: num = global g1 program.bump
-    let %22: num = op +(%20, %21)  # a * b + bump
+    let %22: num = method num.arith.+#0[num] by i1(%20) on %21  # a * b + bump
     ret %22
   end
   ret %23
@@ -162,9 +166,9 @@ fn f2 program.next(p%0: (num, num) take) -> (num, num)
   let %4: num = b%3
   let %5: num = a%2
   let %6: num = b%3
-  let %7: num = op +(%5, %6)  # a + b
+  let %7: num = method num.arith.+#0[num] by i1(%5) on %6  # a + b
   let %8: num = global g1 program.bump
-  let %9: num = op +(%7, %8)  # a + b + bump
+  let %9: num = method num.arith.+#0[num] by i1(%7) on %8  # a + b + bump
   let %10: (num, num) = tuple(%4, %9)  # (b, a + b + bump)
   ret %10
 
@@ -178,4 +182,4 @@ fn main main() -> num [scope]
   let %0: num = global g0 program.scale
   let %1: num = call f0 program.sum(0, %0) on nothing depth 1  # (sum 0 scale)
   ret %1
-value shown by i0
+value shown by i2

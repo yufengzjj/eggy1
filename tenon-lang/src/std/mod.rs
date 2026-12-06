@@ -2,10 +2,8 @@
 //! Rust code of the built-in functions they declare and of the implementations of their traits,
 //! by full name, typed host functions generic in their dictionaries (`RunDict` in process, which
 //! the Rust traits of `eq`, `ord`, `show` and `arith` are implemented for), and the Rust types of
-//! their foreign types; the operators a call of an `Impl::Operator` evaluates in place on words;
-//! the types `num` and `text` by name, for the host.
+//! their foreign types; the types `num` and `text` by name, for the host.
 
-use super::builtins::word_of;
 use super::eval::Value;
 use super::registry::Library;
 use super::rep::Carrier;
@@ -67,19 +65,13 @@ pub fn library() -> Library {
     l.carried::<u64>("num", "u64", Carrier::Word);
     l.carried::<Arc<str>>("text", "std::sync::Arc<str>", Carrier::Str);
     l.carried::<Vec<Value>>("array", "std::vec::Vec<a>", Carrier::Seq);
-    for (full, op) in [
-        ("num.(eq num).==", Operator::Equal),
-        ("num.(ord num).<", Operator::Less),
-        ("num.(arith num).+", Operator::Add),
-        ("num.(arith num).-", Operator::Sub),
-        ("num.(arith num).*", Operator::Mul),
-        ("num.(arith num)./", Operator::Div),
-        ("num.!", Operator::Not),
-        ("num.&&", Operator::And),
-        ("num.||", Operator::Or),
-    ] {
-        l.operator(full, op);
-    }
+    l.typed("num.(eq num).==", rt!(num::eq_num));
+    l.typed("num.(ord num).<", rt!(num::less_num));
+    l.typed("num.(arith num).+", rt!(num::add));
+    l.typed("num.(arith num).-", rt!(num::sub));
+    l.typed("num.(arith num).*", rt!(num::mul));
+    l.typed("num.(arith num)./", rt!(num::div));
+    l.typed("num.!", rt!(num::not));
     l.typed("pipe.if", rt!(pipe::if_then::<Value, RunCond<Value>>));
     l.typed("num.inf", rt!(num::inf));
     l.typed("num.(eq text).==", rt!(num::eq_text));
@@ -109,40 +101,6 @@ pub fn library() -> Library {
     l.typed("pipe.same", rt!(pipe::same::<Value, RunDict>));
     l.typed("time.clock", rt!(time::clock));
     l
-}
-
-/// The code of the calls the check resolves to the methods of `eq`, `ord` and `arith` for
-/// `num`, and of `!`, `&&` and `||`: each evaluates its operands as words.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Operator {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Less,
-    Equal,
-    Not,
-    And,
-    Or,
-}
-
-impl Operator {
-    /// The method on the values `x` and `y`, as a dictionary runs it.
-    pub(crate) fn values(self, x: &Value, y: &Value) -> Value {
-        Value::Word(self.words(word_of(x), word_of(y)))
-    }
-
-    pub(crate) fn words(self, a: u64, b: u64) -> u64 {
-        use super::rt::num;
-        match self {
-            Operator::Less => num::less_num(a, b) as u64,
-            Operator::Equal => num::eq_num(a, b) as u64,
-            Operator::Add => num::add(a, b),
-            Operator::Sub => num::sub(a, b),
-            Operator::Mul => num::mul(a, b),
-            _ => num::div(a, b),
-        }
-    }
 }
 
 impl Ty {

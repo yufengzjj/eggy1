@@ -19,7 +19,7 @@ pub use crate::types::{Hint, Rep as ParamRep, Sum, Ty};
 pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
 pub(crate) use lower::{Left, Lowered, State};
-pub use lower::{callee, extern_path, foreign_path, lower, lower_with, num, rust_trait, text};
+pub use lower::{callee, extern_path, extern_sig, foreign_path, lower, lower_with, num, rust_trait, text};
 pub use mono::mono;
 pub use own::ownership;
 pub use text::Text;
@@ -223,10 +223,6 @@ pub enum Rhs {
     Global(GlobalId),
     Call(Call),
     Builtin(BuiltinCall),
-    /// An operator evaluated in place on numbers.
-    Op(&'static str, Vec<Atom>),
-    /// `&&` or `||`: each operand evaluated only while the result is open.
-    Logic(&'static str, Vec<Block>),
     /// `==` compared structurally.
     Same(Atom, Atom),
     Method(MethodCall),
@@ -416,8 +412,8 @@ pub struct CalleeInfo {
     pub host: Option<HostFn>,
 }
 
-/// How a built-in runs. A call of an operator, a method, a `case` or a tag's constructor is
-/// `Rhs::Op`, `Rhs::Method`, `Rhs::Case` or `Rhs::Tag`; a `BuiltinCall` is of the others.
+/// How a built-in runs. A call of a method, a `case` or a tag's constructor is `Rhs::Method`,
+/// `Rhs::Case` or `Rhs::Tag`; a `BuiltinCall` is of the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImplKind {
     /// Rust code of the language or the host; `constrained`: given the dictionaries of its

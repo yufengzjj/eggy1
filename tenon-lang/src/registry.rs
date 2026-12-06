@@ -106,13 +106,6 @@ impl Library {
         self
     }
 
-    /// The operator `o` as the code of the `extern` item of full name `full`, evaluated in place
-    /// on words (`Impl::Operator`).
-    pub(crate) fn operator(&mut self, full: &str, o: super::std::Operator) -> &mut Library {
-        self.defs.push((full.to_string(), Impl::Operator(o)));
-        self
-    }
-
     /// `f` runs when a program starts, before its first step.
     pub fn on_start(&mut self, f: impl Fn(&Start) + Send + Sync + 'static) -> &mut Library {
         self.on_start = Some(Arc::new(f));
@@ -281,6 +274,11 @@ impl Registry {
     }
 
     /// The code of the `extern` item declared `sig`.
+    /// The code registered for the `extern` item of full name `full`.
+    pub(crate) fn code(&self, full: &str) -> Option<&Impl> {
+        self.defs.get(full)
+    }
+
     pub(crate) fn implementation(&self, sig: &'static Sig) -> Option<Impl> {
         let Some(imp) = self.defs.get(&sig.full()) else {
             return self.declared.contains(&sig.module.as_str()).then_some(Impl::Declared);
@@ -652,28 +650,9 @@ fn read_names(
     Ok(())
 }
 
-/// Checks that the code of the `extern` item declared `sig` fits it: an operator's runs in
-/// place (`Impl::Operator`) on as many operands as it declares, any other's is native
-/// (`check_rust`) at the Rust path it declares (`paths`).
+/// Checks that the code of the `extern` item declared `sig` fits it: it gives a `Tail` where a
+/// parameter is `@tail`, and runs a typed host function as `check_rust` checks.
 fn check_code(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), String> {
-    use super::types::Rep;
-    let fits = match imp {
-        Impl::Declared => return check_rust(sig, imp, paths),
-        Impl::Missing | Impl::Case(_) | Impl::Method(_) => false,
-        Impl::Native(_) | Impl::Unstructural(_) => !sig.is_op(),
-        Impl::Operator(o) => {
-            let reps: Vec<Rep> = sig.params.iter().map(|p| p.rep).collect();
-            let arity: &[Rep] = match o {
-                super::std::Operator::Not => &[Rep::One],
-                super::std::Operator::And | super::std::Operator::Or => &[Rep::One, Rep::Many],
-                _ => &[Rep::One, Rep::One],
-            };
-            sig.is_op() && reps == arity
-        }
-    };
-    if !fits {
-        return Err(format!("{}: no code that fits its declaration", sig.decl_full()));
-    }
     let tails = sig.params.iter().any(|p| p.tail);
     match imp {
         Impl::Native(f) | Impl::Unstructural(f) if tails && f.choose().is_none() => {
@@ -829,7 +808,7 @@ impl Global {
         match self.0 {
             GlobalAt::Var(i) => super::vars::get(i),
             GlobalAt::Word(_, c) => c.with(std::cell::Cell::get),
-            GlobalAt::Value(_, read, _) => super::builtins::word_of(&read()),
+            GlobalAt::Value(_, read, _) => super::rep::word(&read()),
         }
     }
 
@@ -852,7 +831,7 @@ impl Global {
             }),
             GlobalAt::Word(i, c) => {
                 let _scope = super::rt::scope::Scope::open();
-                super::rt::scope::set_word(i, c, super::builtins::word_of(&v));
+                super::rt::scope::set_word(i, c, super::rep::word(&v));
                 f()
             }
             GlobalAt::Value(_, _, bind) => {

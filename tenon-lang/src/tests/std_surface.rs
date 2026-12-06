@@ -9,9 +9,7 @@ use std::path::Path;
 /// item of a type.
 const INTERNAL: &[&str] = &[
     "Elem::named",
-    "Library::operator",
     "Library::unstructural",
-    "builtins::word_of",
     "types::Elem",
     "types::no_args",
 ];

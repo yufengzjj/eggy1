@@ -513,15 +513,6 @@ impl Drop for Replaced {
     }
 }
 
-/// How a call of a method runs where the implementation the check found for it needs no steps of
-/// a call: in place on words (`Impl::Operator`), or, for a comparison `==` whose dictionary is
-/// structural, by `Value::same`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Fast {
-    Same,
-    Op(super::std::Operator),
-}
-
 /// The dictionaries a call passes: how each is got, and all of them where none reads the run's
 /// own, made once.
 pub struct CallDicts {
@@ -685,7 +676,7 @@ impl Cell {
         }
     }
 
-    /// The call is a comparison `==` whose dictionary is structural (`Fast::Same`).
+    /// The call is a comparison `==` whose dictionary is structural (`Rhs::Same`).
     #[inline]
     pub fn compares_structurally(&self) -> bool {
         self.0.structural.load(Ordering::Relaxed)
@@ -1133,7 +1124,7 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
             match args {
                 [x] => (format!("{o}{}", show_expr(x, 7)), p),
                 [x, y] if p == 4 => (format!("{} {o} {}", show_expr(x, 5), show_expr(y, 5)), p),
-                [x, y] if p > 4 => (format!("{} {o} {}", show_expr(x, p), show_expr(y, p + 1)), p),
+                [x, y] => (format!("{} {o} {}", show_expr(x, p), show_expr(y, p + 1)), p),
                 xs => (xs.iter().map(|c| show_expr(c, p + 1)).collect::<Vec<_>>().join(&format!(" {o} ")), p),
             }
         }

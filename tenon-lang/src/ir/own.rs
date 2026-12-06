@@ -90,7 +90,6 @@ fn taken_in(b: &Block, takes: &[Vec<bool>], out: &mut BTreeSet<LocalId>, top: bo
                     });
                     taken_in(&c.body, takes, out, false);
                 }
-                Rhs::Logic(_, bs) => bs.iter().for_each(|b| taken_in(b, takes, out, false)),
                 Rhs::Case(c) => c.arms.iter().for_each(|a| taken_in(&a.body, takes, out, false)),
                 Rhs::Scope(b) | Rhs::Define(_, b) => taken_in(b, takes, out, top),
                 r => consumed(r, takes, &mut |a| take(a, out)),
@@ -125,7 +124,7 @@ fn consumed(r: &Rhs, takes: &[Vec<bool>], f: &mut dyn FnMut(&Atom)) {
         Rhs::Tuple(xs) => xs.iter().for_each(f),
         Rhs::Tag(t) => t.value.iter().for_each(f),
         Rhs::Apply(a) => a.args.iter().chain(&a.last).chain(&a.handed).for_each(f),
-        Rhs::Global(_) | Rhs::Op(..) | Rhs::Same(..) | Rhs::Case(_) | Rhs::Logic(..) | Rhs::Closure(_) | Rhs::Scope(_) | Rhs::Define(..) => {}
+        Rhs::Global(_) | Rhs::Same(..) | Rhs::Case(_) | Rhs::Closure(_) | Rhs::Scope(_) | Rhs::Define(..) => {}
     }
 }
 
@@ -203,7 +202,6 @@ fn bound_rhs(r: &Rhs, out: &mut BTreeSet<LocalId>) {
 
 fn inner_blocks(r: &Rhs) -> Vec<&Block> {
     match r {
-        Rhs::Logic(_, bs) => bs.iter().collect(),
         Rhs::Case(c) => c.arms.iter().map(|a| &a.body).collect(),
         Rhs::Closure(c) => vec![&c.body],
         Rhs::Scope(b) | Rhs::Define(_, b) => vec![b],
@@ -250,7 +248,7 @@ pub(super) fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
         Rhs::Call(c) => c.args.iter().chain(std::iter::once(&c.input)).for_each(f),
         Rhs::Builtin(c) => c.args.iter().chain(&c.last).for_each(f),
         Rhs::Method(m) => m.args.iter().chain(&m.last).for_each(f),
-        Rhs::Op(_, xs) | Rhs::Tuple(xs) => xs.iter().for_each(f),
+        Rhs::Tuple(xs) => xs.iter().for_each(f),
         Rhs::Same(a, b) => {
             f(a);
             f(b);
@@ -258,12 +256,28 @@ pub(super) fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
         Rhs::Case(c) => f(&c.on),
         Rhs::Tag(t) => t.value.iter().for_each(f),
         Rhs::Apply(a) => std::iter::once(&a.f).chain(&a.args).chain(&a.last).chain(&a.handed).for_each(f),
-        Rhs::Global(_) | Rhs::Logic(..) | Rhs::Closure(_) | Rhs::Scope(_) | Rhs::Define(..) => {}
+        Rhs::Global(_) | Rhs::Closure(_) | Rhs::Scope(_) | Rhs::Define(..) => {}
     }
 }
 
 /// Marks the moves of the statements of `b`, `after` the locals read after it; gives those read
 /// in it or after.
+/// Adds to `out` the locals the by-reference closures among `ls` read, and those the closures
+/// they read read, and so on.
+fn reads_through(ls: &BTreeSet<LocalId>, refs: &[(LocalId, BTreeSet<LocalId>)], out: &mut BTreeSet<LocalId>) {
+    let mut todo: Vec<LocalId> = ls.iter().copied().collect();
+    let mut seen = BTreeSet::new();
+    while let Some(l) = todo.pop() {
+        if !seen.insert(l) {
+            continue;
+        }
+        if let Some((_, rs)) = refs.iter().find(|(c, _)| *c == l) {
+            out.extend(rs.iter().copied());
+            todo.extend(rs.iter().copied());
+        }
+    }
+}
+
 fn block_moves(b: &mut Block, after: &BTreeSet<LocalId>, movable: &[bool], refs: &[(LocalId, BTreeSet<LocalId>)], takes: &[Vec<bool>]) -> BTreeSet<LocalId> {
     let mut live = after.clone();
     if let Atom::Local(l) = b.ret {
@@ -282,21 +296,10 @@ fn block_moves(b: &mut Block, after: &BTreeSet<LocalId>, movable: &[bool], refs:
             direct.insert(*l);
         }
         let mut through = BTreeSet::new();
-        for l in &direct {
-            if let Some((_, rs)) = refs.iter().find(|(c, _)| c == l) {
-                through.extend(rs.iter().copied());
-            }
-        }
+        reads_through(&direct, refs, &mut through);
         let mut inner = BTreeSet::new();
         if let StmtKind::Let(_, r) | StmtKind::Do(r) = &mut s.kind {
             match r {
-                Rhs::Logic(_, bs) => {
-                    let mut later = live.clone();
-                    for b in bs.iter_mut().rev() {
-                        later = block_moves(b, &later, movable, refs, takes);
-                        inner.extend(later.iter().copied());
-                    }
-                }
                 Rhs::Case(c) => {
                     for a in c.arms.iter_mut() {
                         inner.extend(block_moves(&mut a.body, &live, movable, refs, takes));
@@ -312,6 +315,7 @@ fn block_moves(b: &mut Block, after: &BTreeSet<LocalId>, movable: &[bool], refs:
                     block_moves(&mut c.body, &outer, movable, refs, takes);
                     let mut used = BTreeSet::new();
                     block_uses(&c.body, &mut used);
+                    reads_through(&used, refs, &mut through);
                     through.extend(used);
                     through.extend(c.captures.iter().map(|(o, _)| *o));
                 }

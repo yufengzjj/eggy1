@@ -996,14 +996,6 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, previous: &Ty, callee: C
             }
         }
         Ty::Fn(w, v) if t.reads_given() => {
-            // A function a declared function without a last parameter takes reads the value
-            // of the step the call is in.
-            if let Callee::Builtin(b) = callee
-                && b.sig.last.is_none()
-                && !matches!(cx.resolve(previous), Ty::Nothing)
-            {
-                cx.unify(w, previous);
-            }
             let whose = move |cx: &Infer| format!("{} takes {}", callee.name(), callee.param(cx, i));
             if !matches!(**v, Ty::Fn(..)) && super::elab::gives_fn(a).is_some() {
                 return Err(mismatch(&super::elab::says_fn(a), &whose(cx)));
@@ -1068,12 +1060,16 @@ fn param_types(c: &Call, inst: &Inst, on: &Ty) -> Vec<Ty> {
 }
 
 /// What the call `at` of the `@inline` function `c` named by an operator gives on `previous`: each
-/// operand a value on `previous`, as those of a built-in written with an operator, then its body
-/// put in place with the operands' types.
+/// operand a value on `previous`, as those of a built-in written with an operator, or for a
+/// function parameter a step on `previous` whatever the body gives it; then its body put in place
+/// with the operands' types.
 fn infix_def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, previous: &Ty, at: &'a Pipe) -> Result<Ty, String> {
     let mut types = Vec::with_capacity(args.len());
-    for a in args.iter() {
-        types.push(value_step(cx, a, previous, |_| format!("{} takes a value", c.def.name))?);
+    for (a, p) in args.iter().zip(&c.def.params) {
+        types.push(match &p.ty {
+            Ty::Fn(..) => Ty::func(cx.fresh(), step(cx, a, previous)?),
+            _ => value_step(cx, a, previous, |_| format!("{} takes a value", c.def.name))?,
+        });
     }
     if let Some(g) = types.iter().find(|g| cx.unfilled_name(g).is_some()) {
         return Err(no_output(cx, g, &format!("{} needs a value", c.def.name)));

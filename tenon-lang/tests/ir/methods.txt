@@ -6,6 +6,7 @@ impl i3 (program.pretty text) in program: f1
 impl i4 (program.pretty (program.chain a)) in program: f2{d0}
 impl i5 (program.pretty num) in program: f3
 impl i6 (program.mapper num) in program: f4
+impl i7 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./
 
 fn f0 (io.show program.box).show(x%0: program.box) -> text
   let %1: program.box = x%0
@@ -43,7 +44,7 @@ fn f4 (program.mapper num).apply_to(f%0: fn(num) -> num fn, k%1: num, x%2: num) 
   let %3: num = x%2
   let %4: num = apply f%0(%3) written "f"  # (f x)
   let %5: num = k%1
-  let %6: num = op +(%4, %5)  # (f x) + k
+  let %6: num = method num.arith.+#0[num] by i7(%4) on %5  # (f x) + k
   ret %6
 
 fn f5 program.joined(h%0: a) on t%1: (program.chain b) -> text [vars 2; where a: program.pretty, b: program.pretty]
@@ -74,7 +75,7 @@ fn main main() -> nothing [scope]
   let %10: program.box = tag b(3)  # (b 3)
   let %14: fn(num) -> num = closure by_ref id #0(x%11) "id * 2"
     let %12: num = builtin pipe.id <id(any) -> any>[num]() on x%11  # id
-    let %13: num = op *(%12, 2)  # id * 2
+    let %13: num = method num.arith.*#2[num] by i7(%12) on 2  # id * 2
     ret %13
   end  # id * 2
   let %15: num = method program.mapper.apply_to#0[num] by i6(%14, 1) on 5  # (apply_to (id * 2) 1 5)
@@ -89,6 +90,7 @@ impl i3 (program.pretty text) in program: [f4]
 impl i4 (program.pretty (program.chain a)) in program: [f0 f1]
 impl i5 (program.pretty num) in program: [f5]
 impl i6 (program.mapper num) in program: [f2]
+impl i7 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./
 
 fn f0 (program.pretty (program.chain a)).pretty() on l%0: (program.chain text) -> text [of [text]]
   let %1: (program.chain text) = l%0  ; moves l%0
@@ -122,7 +124,7 @@ fn f2 (program.mapper num).apply_to(f%0: fn(num) -> num fn borrow, k%1: num borr
   let %3: num = x%2
   let %4: num = apply f%0(%3) written "f"  # (f x)
   let %5: num = k%1
-  let %6: num = op +(%4, %5)  # (f x) + k
+  let %6: num = method num.arith.+#0[num] by i7(%4) on %5  # (f x) + k
   ret %6
 
 fn f3 (io.show program.box).show(x%0: program.box borrow) -> text
@@ -185,7 +187,7 @@ fn main main() -> nothing [scope]
   let %10: program.box = tag b(3)  # (b 3)
   let %14: fn(num) -> num = closure by_ref id #0(x%11) "id * 2"
     let %12: num = builtin pipe.id <id(any) -> any>[num]() on x%11  # id
-    let %13: num = op *(%12, 2)  # id * 2
+    let %13: num = method num.arith.*#2[num] by i7(%12) on 2  # id * 2
     ret %13
   end  # id * 2
   let %15: num = call f2 (program.mapper num).apply_to(%14, 1, 5) on nothing depth 1  # (apply_to (id * 2) 1 5)

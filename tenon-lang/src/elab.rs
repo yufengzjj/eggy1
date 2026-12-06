@@ -865,7 +865,7 @@ impl<'a> Elab<'a> {
     /// Whether the item `x` is a value written out rather than a call or a name: a literal, or an
     /// operator applied (`n + 1`, `!c`).
     pub(crate) fn value_step(&self, x: &Syn) -> bool {
-        matches!(&x.node, Node::Num(_) | Node::Str(_) | Node::Not(_) | Node::Op(..) | Node::And(_) | Node::Or(_))
+        matches!(&x.node, Node::Num(_) | Node::Str(_) | Node::Not(_) | Node::Op(..))
     }
 
     /// Whether the step `x` gives no value: an assignment, or a call of a function without a
@@ -1530,8 +1530,6 @@ impl<'a> Elab<'a> {
     /// else the item read as a value of a type the check gives.
     pub(crate) fn expr(&mut self, x: &Syn) -> Result<Pipe, String> {
         Ok(match &x.node {
-            Node::Or(es) => self.infix("||", &es.iter().collect::<Vec<_>>())?,
-            Node::And(es) => self.infix("&&", &es.iter().collect::<Vec<_>>())?,
             Node::Not(e) => self.infix("!", &[e])?,
             Node::Op(o, a, b) => self.infix(o, &[a, b])?,
             Node::Num(n) => Pipe::Lit(Lit::Word(*n)),
@@ -1544,25 +1542,30 @@ impl<'a> Elab<'a> {
     /// The call of the function the operator `o` names, with the operands `xs`, each read as
     /// its parameter's type reads an argument.
     fn infix(&mut self, o: &str, xs: &[&Syn]) -> Result<Pipe, String> {
-        if self.defs.contains_key(o) {
+        let defs = self.defs;
+        if let Some(d) = defs.get(o) {
+            let s = &d.reading;
+            if xs.len() != d.params.len() {
+                return Err(format!("{o} takes {}: {s}", s.arity()));
+            }
+            let outer = self.has_previous;
             let mut args = Vec::with_capacity(xs.len());
-            for x in xs {
-                args.push(Arg::Pipe(self.operand(x, &Ty::Var(ELEM))?));
+            for (x, p) in xs.iter().zip(&d.params) {
+                let a = match reading_of(&p.ty) {
+                    Choice::VALUE => self.operand(x, &Ty::Var(ELEM)),
+                    k => self.arg_read(x, outer, &p.ty, k, &|| format!("{o} takes {p}: {s}")),
+                };
+                self.has_previous = outer;
+                args.push(Arg::Pipe(a?));
             }
             self.used.push(o.to_string());
             return self.call_of(o, args, None);
         }
         let b = super::names::builtin(o).ok_or_else(|| format!("unknown name {o}"))?;
-        let outer = self.has_previous;
         let mut args = Vec::with_capacity(xs.len());
         for (i, x) in xs.iter().enumerate() {
             let p = b.sig.param(i).ok_or_else(|| format!("{o} takes {}: {}", b.sig.arity(), b.sig))?;
-            let a = match reading_of(&p.ty) {
-                Choice::VALUE => self.operand(x, &p.ty),
-                k => self.arg_read(x, outer, &p.ty, k, &|| format!("{o} takes {p}: {}", b.sig)),
-            };
-            self.has_previous = outer;
-            args.push(a?);
+            args.push(self.operand(x, &p.ty)?);
         }
         Ok(Pipe::App(Fun::Builtin(b), args.into()))
     }

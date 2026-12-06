@@ -945,7 +945,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                     _ => Ok(g),
                 }
             }
-            Pipe::App(Fun::Builtin(b), args) if let Some(f) = crate::eval::fast(b, args) => self.fast(b, f, args, &x),
+            Pipe::App(Fun::Builtin(b), args) if crate::eval::same_call(b, args) => self.same(b, args, &x),
             Pipe::App(Fun::Builtin(b), args) => {
                 let r = self.builtin(b, args, x.clone(), None, tail)?;
                 Ok(if b.sig.gives_nothing() { x } else { r })
@@ -1050,7 +1050,11 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     fn scoped_if(&mut self, p: &Pipe, f: impl FnOnce(&mut Self) -> R<Atom>) -> R<Atom> {
-        match rules::may_bind(p) {
+        let binds = match self.params.get(self.active) {
+            Some(PFrame::Inline { args, .. }) => rules::may_bind_inside(p, args),
+            _ => rules::may_bind(p),
+        };
+        match binds {
             true => {
                 let b = self.block(f)?;
                 let ty = self.ty(&b.ret);
@@ -1071,7 +1075,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             Pipe::Lit(_) | Pipe::Var(Slot::Global(_) | Slot::Local(..) | Slot::Given(_)) | Pipe::Name(_) | Pipe::Apply(_) => self.step(e, x, false),
             Pipe::Tuple(..) => self.tuple(e, x, false),
             Pipe::FnValue(_) => self.closure(e, None),
-            Pipe::App(Fun::Builtin(b), args) if crate::eval::fast(b, args).is_some() => self.step(e, x, false),
+            Pipe::App(Fun::Builtin(b), args) if crate::eval::same_call(b, args) => self.step(e, x, false),
             Pipe::App(Fun::Builtin(b), args) if !b.sig.gives_nothing() => self.builtin(b, args, x, None, tail),
             Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.sig.gives_nothing() => self.inline(c, args, x, None, tail, false),
             Pipe::App(Fun::Def(c), args) if !c.def.inline && !c.def.sig.gives_nothing() => self.def_call(c, args, x, None, tail),
@@ -1269,36 +1273,12 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     // Built-ins.
 
-    /// A call of an operator or a method that runs in place.
-    fn fast(&mut self, b: &BuiltinRef, f: ast::Fast, args: &crate::ast::Args, x: &Atom) -> R<Atom> {
+    /// A comparison `==` the check made structural.
+    fn same(&mut self, b: &BuiltinRef, args: &crate::ast::Args, x: &Atom) -> R<Atom> {
         let span = self.span(&Pipe::App(Fun::Builtin(b.clone()), args.clone()));
-        match f {
-            ast::Fast::Op(o) => self.operator(op_name(o), args, x, span),
-            ast::Fast::Same => {
-                let a = self.expr(&args[0], x.clone(), false)?;
-                let c = self.expr(&args[1], x.clone(), false)?;
-                Ok(self.let_(num(), Rhs::Same(a, c), span))
-            }
-        }
-    }
-
-    fn operator(&mut self, o: &'static str, args: &[Pipe], x: &Atom, span: Option<Span>) -> R<Atom> {
-        match o {
-            "&&" | "||" => {
-                let mut bs = Vec::new();
-                for a in args {
-                    bs.push(self.block(|fb| fb.expr(a, x.clone(), false))?);
-                }
-                Ok(self.let_(num(), Rhs::Logic(o, bs), span))
-            }
-            _ => {
-                let mut vs = Vec::new();
-                for a in args {
-                    vs.push(self.expr(a, x.clone(), false)?);
-                }
-                Ok(self.let_(num(), Rhs::Op(o, vs), span))
-            }
-        }
+        let a = self.expr(&args[0], x.clone(), false)?;
+        let c = self.expr(&args[1], x.clone(), false)?;
+        Ok(self.let_(num(), Rhs::Same(a, c), span))
     }
 
     /// A call of a built-in fed `x`, its arguments reading `handed` where given (`Built::fed`);
@@ -1307,18 +1287,15 @@ impl<'a, 'c> Fb<'a, 'c> {
         let tail = tail && rules::tail_builtin(b, args);
         let span = self.span(&Pipe::App(Fun::Builtin(b.clone()), args.clone()));
         let written = crate::flow::written_last_at(b, args).filter(|_| !b.sig.gives_nothing());
-        let in_place = match written {
-            None => crate::eval::in_place(b, args),
-            Some(_) => None,
-        };
+        let same = written.is_none() && crate::eval::compares_structurally(b, args);
         let cell = args.cell.clone();
         let Some(k) = written else {
             let b = b.clone();
             return self.feed(&cell, x, None, &mut |fb, read, y| {
                 let read = read.or(handed.clone());
-                match in_place {
-                    Some(f) => fb.fast(&b, f, args, &y),
-                    None => fb.builtin_on(&b, args, args.len(), read.unwrap_or(y.clone()), y, tail, span.clone()),
+                match same {
+                    true => fb.same(&b, args, &y),
+                    false => fb.builtin_on(&b, args, args.len(), read.unwrap_or(y.clone()), y, tail, span.clone()),
                 }
             });
         };
@@ -1339,7 +1316,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let each = sig.each();
         let mut s = vec![None; sig.vars() as usize];
         let mut vals: Vec<Option<Atom>> = Vec::new();
-        let keeps = crate::eval::may_keep(b, args, b.values_end(n));
+        let kept = crate::eval::kept_args(b, args, b.values_end(n), &self.lw.c.defs);
         for i in 0..n {
             let a = &args[i];
             let p = sig.param(i).ok_or_else(|| format!("{} takes no argument {i}", b.name))?;
@@ -1350,7 +1327,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                     Some(w) => self.convert(w, v)?,
                     None => v,
                 };
-                if keeps && i < 32 && crate::check::reusable(a, &self.lw.c.defs) {
+                if i < 32 && kept >> i & 1 != 0 {
                     self.keep_from(start, &v);
                 }
                 Some(v)
@@ -1428,19 +1405,44 @@ impl<'a, 'c> Fb<'a, 'c> {
     /// (`fun::Fun::new`, `Call::run`).
     fn fn_arg(&mut self, args: &crate::ast::Args, i: usize, t: &Ty, tail: bool) -> R<Atom> {
         let q = &args[i];
+        // A function parameter of an `@inline` call passed on is its argument's closure, as the
+        // body with the argument put in place passes it; in a tail position the call is the
+        // closure's own, which loops.
+        if let Pipe::Var(Slot::Param(k, ..)) = q
+            && !tail
+            && args.cell.wrap(i).is_none()
+            && let Some(PFrame::Inline { closures, .. }) = self.params.get(self.active)
+            && let Some(l) = closures.get(*k).copied().flatten()
+        {
+            return Ok(Atom::Local(self.access(l)));
+        }
         let id = self.id_rule(q, args.cell.serial(), i);
         let out = args.cell.wrap_arc(i);
-        self.by_ref(q, t, id, out.as_deref(), tail)
+        self.by_ref(q, t, id, out.as_deref(), tail, None)
     }
 
-    /// A closure of the step `q` run in the run it is written in, of type `t`.
-    fn by_ref(&mut self, q: &Pipe, t: &Ty, id: IdRule, out: Option<&RoleCall>, tail: bool) -> R<Atom> {
+    /// The closure argument `i` of the call `args` of a function named by an operator, for a
+    /// function parameter: it reads the step's value `on` itself, whatever it is given
+    /// (`tenon-lang/docs/evaluation.md` 5).
+    fn reading(&mut self, args: &crate::ast::Args, i: usize, t: &Ty, on: Atom) -> R<Atom> {
+        let q = &args[i];
+        let id = self.id_rule(q, args.cell.serial(), i);
+        let out = args.cell.wrap_arc(i);
+        self.by_ref(q, t, id, out.as_deref(), false, Some(on))
+    }
+
+    /// A closure of the step `q` run in the run it is written in, of type `t`; given `on`, `q` is
+    /// an expression on it, which the closure's parameter does not give.
+    fn by_ref(&mut self, q: &Pipe, t: &Ty, id: IdRule, out: Option<&RoleCall>, tail: bool, on: Option<Atom>) -> R<Atom> {
         let (ins, _) = t.params_of();
         let ins: Vec<Ty> = ins.into_iter().cloned().collect();
         let params: Vec<LocalId> = ins.iter().map(|t| self.local("#x".into(), t.clone(), LocalKind::ClosureParam)).collect();
         let x = params.last().map_or(Atom::Nothing, |p| Atom::Local(*p));
         self.byref_depth += 1;
         let body = self.block(|fb| {
+            if let Some(on) = &on {
+                return fb.expr(q, on.clone(), false);
+            }
             if ins.len() == 1 && !crate::eval::flows_not(q) && !matches!(q, Pipe::Apply(a) if !a.takes_previous) {
                 let r = t.params_of().1.clone();
                 let cell = match q {
@@ -1466,7 +1468,10 @@ impl<'a, 'c> Fb<'a, 'c> {
         self.byref_depth -= 1;
         let body = body?;
         let (out, ty) = self.closure_out(out, &body.ret)?;
-        let native = self.native(q);
+        let native = match on {
+            Some(_) => None,
+            None => self.native(q),
+        };
         let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name: self.text(text::Src::Step(q.clone())), value_name: self.text(text::Src::Value(q.clone())), body, out, native };
         let fty = Ty::function(&ins, ty);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), self.span(q)))
@@ -2037,7 +2042,11 @@ impl<'a, 'c> Fb<'a, 'c> {
                 Ty::Fn(..) if i < n && i < args.len() => {
                     let active = self.active;
                     self.active = caller;
-                    let r = self.fn_arg(args, i, &c.params()[i].ty, false);
+                    let t = &c.params()[i].ty;
+                    let r = match crate::eval::infix(&d) {
+                        true => self.reading(args, i, t, x.clone()),
+                        false => self.fn_arg(args, i, t, false),
+                    };
                     self.active = active;
                     Some(local_of(&r?))
                 }
@@ -2242,7 +2251,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     fn handed(&mut self, call: &Pipe, values: bool, set: Atom, handed: Option<Atom>) -> R<Atom> {
         let reads = handed.is_some();
         match call {
-            Pipe::App(Fun::Builtin(b), args) if reads && crate::eval::fast(b, args).is_none() => {
+            Pipe::App(Fun::Builtin(b), args) if reads && !crate::eval::same_call(b, args) => {
                 let r = self.builtin(b, args, set.clone(), handed, false)?;
                 Ok(if b.sig.gives_nothing() { set } else { r })
             }
@@ -2307,21 +2316,6 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 }
 
-fn op_name(o: crate::std::Operator) -> &'static str {
-    use crate::std::Operator::*;
-    match o {
-        Add => "+",
-        Sub => "-",
-        Mul => "*",
-        Div => "/",
-        Less => "<",
-        Equal => "==",
-        Not => "!",
-        And => "&&",
-        Or => "||",
-    }
-}
-
 /// The full name of the built-in `b`; its name alone for one of no module (a `case`).
 fn full_name(b: &crate::builtins::Builtin) -> String {
     match b.module.is_empty() {
@@ -2355,6 +2349,24 @@ pub fn rust_trait(full: &str) -> Option<RustTrait> {
     Some(RustTrait { path: r.path.clone(), methods: methods.collect() })
 }
 
+/// The parameters and result of the typed host function the `extern` method of an implementation
+/// of full name `full` runs, where the process has one.
+pub fn extern_sig(full: &str) -> Option<HostSig> {
+    match crate::registry::installed().code(full)? {
+        Impl::Native(f) | Impl::Unstructural(f) => f.typed().map(host_sig),
+        _ => None,
+    }
+}
+
+fn host_sig(t: &crate::builtins::Typed) -> HostSig {
+    HostSig {
+        params: t.params.iter().enumerate().map(|(i, s)| HostParam { shape: s.clone(), borrowed: i < 32 && t.borrowed >> i & 1 != 0 }).collect(),
+        result: t.result.clone(),
+        fallible: t.fallible,
+        takes_cx: t.takes_cx,
+    }
+}
+
 /// What a call of the built-in `b` runs.
 pub fn callee(b: &crate::builtins::Builtin) -> Callee {
     let kind = match &b.imp {
@@ -2365,12 +2377,7 @@ pub fn callee(b: &crate::builtins::Builtin) -> Callee {
     let host = match b.typed() {
         Some(t) => Some(HostFn {
             path: crate::registry::installed().paths().of(b.sig).unwrap_or_else(|| crate::registry::plain_path(t.path)),
-            sig: Some(HostSig {
-                params: t.params.iter().enumerate().map(|(i, s)| HostParam { shape: s.clone(), borrowed: i < 32 && t.borrowed >> i & 1 != 0 }).collect(),
-                result: t.result.clone(),
-                fallible: t.fallible,
-                takes_cx: t.takes_cx,
-            }),
+            sig: Some(host_sig(t)),
         }),
         None => crate::registry::installed().paths().of(b.sig).map(|path| HostFn { path, sig: None }),
     };

@@ -113,13 +113,10 @@ fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
 }
 
 /// The declaration of a function named by an operator's symbol: a call writes all its operands,
-/// so it has no last parameter; each operand is a value, written once, but the last may be a
-/// function `a->r...` of the value of the step the call is in (`&&`, `||`).
+/// so it has no last parameter; each operand is a value, written once.
 fn operator(sig: Sig) -> Result<Sig, String> {
-    let n = sig.params.len();
-    let operand = |(i, p): (usize, &Param)| p.ty.is_argument() && p.rep == Rep::One || i + 1 == n && p.rep == Rep::Many && p.ty.reads_given();
-    if n == 0 || !sig.params.iter().enumerate().all(operand) {
-        return Err(format!("{}: an operator takes values, each written once, and only its last operand may be a function of one value written ...", sig.name));
+    if sig.params.is_empty() || !sig.params.iter().all(|p| p.ty.is_argument() && p.rep == Rep::One) {
+        return Err(format!("{}: an operator declared extern takes values, each written once", sig.name));
     }
     Ok(sig)
 }
@@ -206,9 +203,6 @@ pub(crate) enum Impl {
     /// Like `Native`, for the method of a language trait (`eq`, `show`) that does not compare
     /// as `Value::same` or write as `shown` does, which a structural dictionary does instead.
     Unstructural(NativeFn),
-    /// Code that evaluates a call in place on words (`Rhs::Op`), without the steps of a
-    /// call: it evaluates the operands itself, a later one only where it needs it.
-    Operator(super::std::Operator),
     /// A `case`: its arguments are its branches, then the value it takes apart where written.
     Case(Arc<super::sums::Cases>),
     /// The method at this place of its trait, run by the implementation the call's dictionary
@@ -224,6 +218,15 @@ pub struct NativeFn {
     run: Arc<dyn Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync>,
     typed: Option<Arc<Typed>>,
     tail: Option<Arc<Choose>>,
+    words: Option<Arc<Words>>,
+}
+
+/// A typed host function whose parameters and result are all words and that takes no context,
+/// on words: called on them (`call`), or its call made one code with the code of its operands
+/// (`code`), the function inlined there.
+pub(crate) struct Words {
+    pub(crate) call: Box<dyn Fn(&[u64]) -> Result<u64, Error> + Send + Sync>,
+    pub(crate) code: Box<dyn Fn(Vec<super::exec::W>) -> super::exec::W + Send + Sync>,
 }
 
 /// The code of a built-in whose result is the value of one of its `@tail` parameters
@@ -236,7 +239,7 @@ impl NativeFn {
     pub(crate) fn new(
         f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
     ) -> NativeFn {
-        NativeFn { run: Arc::new(f), typed: None, tail: None }
+        NativeFn { run: Arc::new(f), typed: None, tail: None, words: None }
     }
 
     /// The code of a built-in whose result is what one of its `@tail` function parameters gives:
@@ -252,7 +255,7 @@ impl NativeFn {
             let (i, v) = c(call, last)?;
             call.run(i, v)
         };
-        NativeFn { run: Arc::new(run), typed: Some(Arc::new(typed)), tail: Some(f) }
+        NativeFn { run: Arc::new(run), typed: Some(Arc::new(typed)), tail: Some(f), words: None }
     }
 
     /// `new` for the plain Rust function `typed` that `f` runs.
@@ -260,7 +263,19 @@ impl NativeFn {
         f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
         typed: Typed,
     ) -> NativeFn {
-        NativeFn { run: Arc::new(f), typed: Some(Arc::new(typed)), tail: None }
+        NativeFn { run: Arc::new(f), typed: Some(Arc::new(typed)), tail: None, words: None }
+    }
+
+    /// It with its code on words.
+    pub(crate) fn with_words(mut self, words: Option<Words>) -> NativeFn {
+        self.words = words.map(Arc::new);
+        self
+    }
+
+    /// Its code on words, where it is a typed host function on words.
+    #[inline]
+    pub(crate) fn words(&self) -> Option<&Words> {
+        self.words.as_deref()
     }
 
     /// Runs the code on the call `c` and the value of its last parameter.
@@ -591,14 +606,6 @@ pub(crate) fn literal_text(l: &Lit) -> String {
 pub fn resolve(name: &str) -> Option<Pipe> {
     let b = builtin(name).filter(|b| !matches!(b.imp, Impl::Missing) && !b.sig.required())?;
     Some(Pipe::App(Fun::Builtin(b), Vec::new().into()))
-}
-
-/// The word `v` holds, where the check made it a value of a type carried as one.
-pub(crate) fn word_of(v: &Value) -> u64 {
-    match v {
-        Value::Word(n) => *n,
-        v => unreachable!("{} is no word, which the check rules out", shown(v)),
-    }
 }
 
 /// The value `v` as the implementations of `show` that are structural write it: a word in

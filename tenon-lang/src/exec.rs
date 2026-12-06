@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
 type E = Box<dyn Fn(&mut Ctx) -> Result<Value, Error> + Send + Sync>;
-type W = Box<dyn Fn(&mut Ctx) -> Result<u64, Error> + Send + Sync>;
+pub(crate) type W = Box<dyn Fn(&mut Ctx) -> Result<u64, Error> + Send + Sync>;
 type S = Box<dyn Fn(&mut Ctx) -> Result<(), Error> + Send + Sync>;
 type R<T> = Result<T, String>;
 
@@ -1493,7 +1493,7 @@ impl<'f> Cc<'f> {
         if let Some(at) = self.slot[l as usize] {
             return at;
         }
-        let num = self.local(l).ty.is_num();
+        let num = self.local(l).ty.carrier() == Some(super::rep::Carrier::Word);
         let fr = self.sizes.last_mut().expect("a frame");
         let at = match self.cells[l as usize] {
             true if num => {
@@ -1847,7 +1847,7 @@ impl<'f> Cc<'f> {
             Value::Word(n) => Ok(*n),
             _ => Err(Error::new("internal error: a number read is no word")),
         };
-        Ok(match (at, self.byref, take, self.local(l).ty.is_num()) {
+        Ok(match (at, self.byref, take, self.local(l).ty.carrier() == Some(super::rep::Carrier::Word)) {
             (At::Own(s), false, _, true) => Ex::W(Box::new(move |cx| word(&cx.own[s as usize]))),
             (At::Own(s), false, true, false) => Ex::V(Box::new(move |cx| Ok(std::mem::replace(&mut cx.own[s as usize], Value::Nothing)))),
             (At::Own(s), false, false, false) => Ex::V(Box::new(move |cx| Ok(cx.own[s as usize].clone()))),
@@ -1874,10 +1874,6 @@ impl<'f> Cc<'f> {
         Ok(FnSrc::Val(self.operand(a, fused, here)?.e()))
     }
 
-    fn word(&mut self, a: &Atom, fused: &mut Vec<(LocalId, Ex)>, here: Here) -> R<W> {
-        Ok(self.operand(a, fused, here)?.w())
-    }
-
     fn rhs(&mut self, r: &'f Rhs, fused: &mut Vec<(LocalId, Ex)>, here: Here) -> R<Ex> {
         Ok(match r {
             Rhs::Atom(a) => self.operand(a, fused, here)?,
@@ -1887,22 +1883,13 @@ impl<'f> Cc<'f> {
             }
             Rhs::Call(c) => self.call(c, fused, here)?,
             Rhs::Builtin(b) => self.builtin(b, fused, here)?,
-            Rhs::Op(o, xs) => self.op(o, xs, fused, here)?,
-            Rhs::Logic(o, bs) => {
-                let bs: Vec<BlockCode> = bs.iter().map(|b| self.block(b)).collect::<R<_>>()?;
-                let and = *o == "&&";
-                Ex::W(Box::new(move |cx| {
-                    for b in &bs {
-                        let held = match b.run(cx)? {
-                            Value::Word(n) => n != 0,
-                            v => return Err(no_word_of(if and { "an operand of &&" } else { "an operand of ||" }, &v)),
-                        };
-                        if held != and {
-                            return Ok(u64::from(held));
-                        }
-                    }
-                    Ok(u64::from(and))
-                }))
+            Rhs::Same(a, b) if [a, b].iter().all(|x| match x {
+                Atom::Num(_) => true,
+                Atom::Local(l) => self.local(*l).ty.carrier() == Some(super::rep::Carrier::Word),
+                _ => false,
+            }) => {
+                let (a, b) = (self.operand(a, fused, here)?.w(), self.operand(b, fused, here)?.w());
+                Ex::W(Box::new(move |cx| Ok(u64::from(a(cx)? == b(cx)?))))
             }
             Rhs::Same(a, b) => {
                 let (a, b) = (self.operand(a, fused, here)?.e(), self.operand(b, fused, here)?.e());
@@ -1968,32 +1955,6 @@ impl<'f> Cc<'f> {
         })
     }
 
-    fn op(&mut self, o: &str, xs: &[Atom], fused: &mut Vec<(LocalId, Ex)>, here: Here) -> R<Ex> {
-        use super::std::Operator;
-        let ws: Vec<W> = xs.iter().map(|a| self.word(a, fused, here)).collect::<R<_>>()?;
-        let mut ws = ws.into_iter();
-        let x = ws.next().ok_or("an operator without operands")?;
-        if o == "!" {
-            return Ok(Ex::W(Box::new(move |cx| Ok(u64::from(x(cx)? == 0)))));
-        }
-        let y = ws.next().ok_or("an operator without its second operand")?;
-        let op = match o {
-            "+" => Operator::Add,
-            "-" => Operator::Sub,
-            "*" => Operator::Mul,
-            "/" => Operator::Div,
-            "<" => Operator::Less,
-            "==" => Operator::Equal,
-            o => return Err(format!("the operator {o}")),
-        };
-        Ok(Ex::W(match op {
-            Operator::Add => Box::new(move |cx| Ok(super::rt::num::add(x(cx)?, y(cx)?))),
-            Operator::Sub => Box::new(move |cx| Ok(super::rt::num::sub(x(cx)?, y(cx)?))),
-            Operator::Less => Box::new(move |cx| Ok(u64::from(super::rt::num::less_num(x(cx)?, y(cx)?)))),
-            op => Box::new(move |cx| Ok(op.words(x(cx)?, y(cx)?))),
-        }))
-    }
-
     // Calls.
 
     fn arg(&mut self, a: &Atom, function: bool, fused: &mut Vec<(LocalId, Ex)>, here: Here) -> R<Arg> {
@@ -2052,15 +2013,30 @@ impl<'f> Cc<'f> {
                 let msg = format!("{} is declared without code, which a program read to be lowered does not run", b.name);
                 return Ok(Ex::V(Box::new(move |_| Err(Error::new(msg.clone())))));
             }
-            _ => return Err(format!("the built-in {} runs in place", bc.callee.name)),
+            _ => return Err(format!("the built-in {} has no code", bc.callee.name)),
         };
+        if !b.constrained && f.choose().is_none() && f.words().is_some() && args.iter().all(|a| matches!(a, Arg::Val(_))) {
+            let ws = args.into_iter().filter_map(|a| if let Arg::Val(e) = a { Some(e.w()) } else { None }).chain(last.map(Ex::w)).collect();
+            return Ok(Ex::W((f.words().expect("its code on words").code)(ws)));
+        }
         let evaluates = args.iter().any(|a| matches!(a, Arg::Val(_) | Arg::Fn(FnSrc::Val(_))));
         let code = BuiltinCode { choose: f.choose().cloned(), f, constrained: b.constrained, args: args.into(), evaluates, last, dicts };
         Ok(Ex::V(Box::new(move |cx| code.run(cx))))
     }
 
     fn method(&mut self, m: &'f ir::MethodCall, fused: &mut Vec<(LocalId, Ex)>, here: Here) -> R<Ex> {
+        if let DictExpr::Impl { imp, subs, .. } = &m.dict
+            && subs.is_empty()
+            && let Some(f) = on_words(self.st.impl_def(*imp), m.index)
+        {
+            let mut ws = Vec::new();
+            for a in m.args.iter().chain(&m.last) {
+                ws.push(self.operand(a, fused, here)?.w());
+            }
+            return Ok(Ex::W((f.words().expect("its code on words").code)(ws)));
+        }
         let dict = self.dict(&m.dict)?;
+        let fixed = (!dict.reads_run()).then(|| dict.eval(None));
         let mut args = Vec::new();
         for a in &m.args {
             args.push(match a {
@@ -2073,7 +2049,7 @@ impl<'f> Cc<'f> {
             None => None,
         };
         let index = m.index;
-        let call = match (!dict.reads_run()).then(|| dict.eval(None)) {
+        let call = match fixed {
             Some(d) => MethodAt::of(d, index),
             None => MethodAt::Dict(dict),
         };
@@ -2502,6 +2478,7 @@ impl MethodAt {
                 }
                 call_method(cx.env, home, c, subs, vals, last)
             }
+            MethodAt::Native(f, mine) if mine.is_empty() => call_native(f, cx.env, vals, Last::Own(last)),
             MethodAt::Native(f, mine) => cx.env.with_state(Rc::new(WhereDicts(mine.clone())), || call_native(f, cx.env, vals, Last::Own(last))),
             MethodAt::Fixed(d) => d.run(m, vals, Last::Own(last), cx.env),
             MethodAt::Dict(code) => code.eval(cx.dicts).run(m, vals, Last::Own(last), cx.env),
@@ -2712,6 +2689,15 @@ impl BuiltinCode {
     }
 }
 
+/// The code of the method `m` of `imp`, where it is a typed host function on words given no
+/// dictionary.
+fn on_words(imp: &ImplDef, m: usize) -> Option<NativeFn> {
+    match &imp.methods[m] {
+        super::traits::Method::Extern { sig, imp: Impl::Native(f) | Impl::Unstructural(f) } if sig.wheres.is_empty() && f.words().is_some() => Some(f.clone()),
+        _ => None,
+    }
+}
+
 /// The function arguments of a call of a built-in, a function value's in `vals`.
 struct ArgFns<'a> {
     args: &'a [Arg],
@@ -2778,13 +2764,13 @@ fn count(b: &Block, uses: &mut [u32]) {
 fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
     match r {
         Rhs::Atom(a) | Rhs::Freeze(a) | Rhs::Then(a, _) | Rhs::Convert(_, a) => f(a),
-        Rhs::Global(_) | Rhs::Logic(..) | Rhs::Scope(_) | Rhs::Define(..) => {}
+        Rhs::Global(_) | Rhs::Scope(_) | Rhs::Define(..) => {}
         Rhs::Call(c) => {
             c.args.iter().for_each(&mut *f);
             f(&c.input);
         }
         Rhs::Builtin(c) => c.args.iter().chain(&c.last).for_each(f),
-        Rhs::Op(_, xs) | Rhs::Tuple(xs) => xs.iter().for_each(f),
+        Rhs::Tuple(xs) => xs.iter().for_each(f),
         Rhs::Same(a, b) => {
             f(a);
             f(b);
@@ -2801,14 +2787,13 @@ fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
 }
 
 fn rhs_blocks(r: &Rhs) -> impl Iterator<Item = &Block> {
-    let (many, one, arms): (&[Block], Option<&Block>, &[ir::Arm]) = match r {
-        Rhs::Logic(_, bs) => (bs, None, &[]),
-        Rhs::Case(c) => (&[], None, &c.arms),
-        Rhs::Closure(c) => (&[], Some(&c.body), &[]),
-        Rhs::Scope(b) | Rhs::Define(_, b) => (&[], Some(b), &[]),
-        _ => (&[], None, &[]),
+    let (one, arms): (Option<&Block>, &[ir::Arm]) = match r {
+        Rhs::Case(c) => (None, &c.arms),
+        Rhs::Closure(c) => (Some(&c.body), &[]),
+        Rhs::Scope(b) | Rhs::Define(_, b) => (Some(b), &[]),
+        _ => (None, &[]),
     };
-    many.iter().chain(one).chain(arms.iter().map(|a| &a.body))
+    one.into_iter().chain(arms.iter().map(|a| &a.body))
 }
 
 /// Whether the statement `s` binds the local `l`, inside its blocks too.
@@ -2894,12 +2879,6 @@ impl Reads {
                         for a in &c.arms {
                             a.bind.into_iter().for_each(|l| self.bind(l));
                             self.block(&a.body);
-                            self.back(mark);
-                        }
-                    }
-                    Rhs::Logic(_, bs) => {
-                        for blk in bs {
-                            self.block(blk);
                             self.back(mark);
                         }
                     }

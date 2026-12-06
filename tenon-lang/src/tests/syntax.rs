@@ -154,7 +154,12 @@ fn operators_nest_by_precedence() {
     assert!(gt.def.inline && gt.def.full() == "num.>", "> is the @inline def of num");
     assert_eq!(&gt_args[..], &[op("+", vec![app("id", vec![]), Pipe::Lit(Lit::Word(1))]), Pipe::Lit(Lit::Word(2))]);
     assert_eq!(show(&p), "(filter (id + 1 > 2 && !id || id == 3))", "printed infix as written");
-    assert!(crate::builtins::get("&&").unwrap().params[1].ty == Ty::func(Ty::Var(0), Ty::num()), "&& and || declare their later operands as functions");
+    let Pipe::App(Fun::Def(and), _) = &ors[0] else { panic!("{p:?}") };
+    assert!(and.def.inline && and.def.full() == "num.&&" && matches!(and.def.params[1].ty, Ty::Fn(..)), "&& is the @inline def of num, its later operand a function");
+    let p = read("[num]", "(filter (id > 1 && id < 3 && id != 2))");
+    let Some(("&&", outer)) = op_of(&args(&p)[0]) else { panic!("{p:?}") };
+    assert!(matches!(op_of(&outer[0]), Some(("&&", _))), "a chain nests to the left");
+    assert_eq!(show(&p), "(filter (id > 1 && id < 3 && id != 2))");
     assert!(probe("", "num", "(+ 1 2)").is_err() && crate::builtins::resolve("+").is_none(), "an operator is written infix only");
 }
 

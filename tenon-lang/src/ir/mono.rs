@@ -219,7 +219,6 @@ pub(super) fn each_rhs_mut(b: &mut Block, f: &mut dyn FnMut(&mut Rhs)) {
         if let StmtKind::Let(_, r) | StmtKind::Do(r) = &mut s.kind {
             f(r);
             match r {
-                Rhs::Logic(_, bs) => bs.iter_mut().for_each(|b| each_rhs_mut(b, f)),
                 Rhs::Case(c) => c.arms.iter_mut().for_each(|a| each_rhs_mut(&mut a.body, f)),
                 Rhs::Closure(c) => each_rhs_mut(&mut c.body, f),
                 Rhs::Scope(b) | Rhs::Define(_, b) => each_rhs_mut(b, f),

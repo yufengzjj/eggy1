@@ -1,43 +1,36 @@
 program poly
-impl i0 (io.show term) in term: term.(show term).show
-impl i1 (io.show [a]) in io: io.(show [a]).show
+impl i0 (num.ord num) in num: num.(ord num).<
+impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./
+impl i2 (io.show term) in term: term.(show term).show
+impl i3 (io.show [a]) in io: io.(show [a]).show
 
 fn f0 program.laps(n%0: num, p%1: fn([term]) -> [term] fn) on g%2: [term] -> [term] [scope; loops]
-  let %25: [term] = scope
+  let %22: [term] = scope
     let %3: [term] = g%2
     let %4: [term] = apply p%1() on %3
-    let %15: fn([term]) -> num = closure by_ref id none(x%5) "n > 1"
+    let %12: fn([term]) -> num = closure by_ref id none(x%5) "n > 1"
       let %6: num = n%0
-      let %14: num = scope
-        let %7: num = scope
-          ret %6
-        end
-        let x%8: num = %7  # x = x
-        let %9: num = scope
-          ret 1
-        end
-        let y%10: num = %9  # y = y
-        let %11: num = y%10
-        let %12: num = x%8
-        let %13: num = op <(%11, %12)  # y < x
-        ret %13
-      end
-      ret %14
+      let x%7: num = %6  # x = x
+      let y%8: num = 1  # y = y
+      let %9: num = y%8
+      let %10: num = x%7
+      let %11: num = method num.ord.<#0[num] by i0(%9) on %10  # y < x
+      ret %11
     end  # n > 1
-    let %20: fn([term]) -> [term] = closure by_ref id none(x%16) "(laps (n - 1) p)"
-      let %17: num = n%0
-      let %18: num = op -(%17, 1)  # n - 1
-      let %19: [term] = call f0 program.laps(%18, p%1) on x%16 depth 0 loop through  # (laps (n - 1) p)
-      ret %19
+    let %17: fn([term]) -> [term] = closure by_ref id none(x%13) "(laps (n - 1) p)"
+      let %14: num = n%0
+      let %15: num = method num.arith.-#1[num] by i1(%14) on 1  # n - 1
+      let %16: [term] = call f0 program.laps(%15, p%1) on x%13 depth 0 loop through  # (laps (n - 1) p)
+      ret %16
     end  # (laps (n - 1) p)
-    let %23: fn([term]) -> [term] = closure by_ref id #3(x%21) "id"
-      let %22: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%21  # id
-      ret %22
+    let %20: fn([term]) -> [term] = closure by_ref id #3(x%18) "id"
+      let %19: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%18  # id
+      ret %19
     end  # id
-    let %24: [term] = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[[term], [term]](%15, %20, %23) on %4 tail  # (if (n > 1) (laps (n - 1) p) id all_of)
-    ret %24
+    let %21: [term] = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[[term], [term]](%12, %17, %20) on %4 tail  # (if (n > 1) (laps (n - 1) p) id all_of)
+    ret %21
   end
-  ret %25
+  ret %22
 
 fn main main() -> [term] [scope]
   let %4: term = builtin term.parse declared <parse_text>("u8") on "x + 0"  # (parse "u8" "x + 0")
@@ -56,48 +49,41 @@ fn main main() -> [term] [scope]
   end  # (union id id)
   let %15: [term] = call f0 program.laps(2, %14) on %5 depth 1  # (laps 2 (union id id))
   ret %15
-value shown by i1(i0)
+value shown by i3(i2)
 
 program owned
-impl i0 (io.show term) in term: term.(show term).show
-impl i1 (io.show [a]) in io: io.(show [a]).show
+impl i0 (num.ord num) in num: num.(ord num).<
+impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./
+impl i2 (io.show term) in term: term.(show term).show
+impl i3 (io.show [a]) in io: io.(show [a]).show
 
 fn f0 program.laps(n%0: num borrow, p%1: fn([term]) -> [term] fn borrow) on g%2: [term] -> [term] [scope; loops]
-  let %25: [term] = scope
+  let %22: [term] = scope
     let %3: [term] = g%2  ; moves g%2
     let %4: [term] = apply p%1() on %3  ; moves %3
-    let %15: fn([term]) -> num = closure by_ref id none(x%5) "n > 1"
+    let %12: fn([term]) -> num = closure by_ref id none(x%5) "n > 1"
       let %6: num = n%0
-      let %14: num = scope
-        let %7: num = scope
-          ret %6
-        end
-        let x%8: num = %7  # x = x
-        let %9: num = scope
-          ret 1
-        end
-        let y%10: num = %9  # y = y
-        let %11: num = y%10
-        let %12: num = x%8
-        let %13: num = op <(%11, %12)  # y < x
-        ret %13
-      end
-      ret %14
+      let x%7: num = %6  # x = x
+      let y%8: num = 1  # y = y
+      let %9: num = y%8
+      let %10: num = x%7
+      let %11: num = method num.ord.<#0[num] by i0(%9) on %10  # y < x
+      ret %11
     end  # n > 1
-    let %20: fn([term]) -> [term] = closure by_ref id none(x%16) "(laps (n - 1) p)"
-      let %17: num = n%0
-      let %18: num = op -(%17, 1)  # n - 1
-      let %19: [term] = call f0 program.laps(%18, p%1) on x%16 depth 0 loop through  ; moves x%16  # (laps (n - 1) p)
-      ret %19
+    let %17: fn([term]) -> [term] = closure by_ref id none(x%13) "(laps (n - 1) p)"
+      let %14: num = n%0
+      let %15: num = method num.arith.-#1[num] by i1(%14) on 1  # n - 1
+      let %16: [term] = call f0 program.laps(%15, p%1) on x%13 depth 0 loop through  ; moves x%13  # (laps (n - 1) p)
+      ret %16
     end  # (laps (n - 1) p)
-    let %23: fn([term]) -> [term] = closure by_ref id #3(x%21) "id"
-      let %22: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%21  ; moves x%21  # id
-      ret %22
+    let %20: fn([term]) -> [term] = closure by_ref id #3(x%18) "id"
+      let %19: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%18  ; moves x%18  # id
+      ret %19
     end  # id
-    let %24: [term] = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[[term], [term]](%15, %20, %23) on %4 tail  ; moves %4  # (if (n > 1) (laps (n - 1) p) id all_of)
-    ret %24
+    let %21: [term] = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[[term], [term]](%12, %17, %20) on %4 tail  ; moves %4  # (if (n > 1) (laps (n - 1) p) id all_of)
+    ret %21
   end
-  ret %25
+  ret %22
 
 fn main main() -> [term] [scope]
   let %4: term = builtin term.parse declared <parse_text>("u8") on "x + 0"  # (parse "u8" "x + 0")
@@ -116,4 +102,4 @@ fn main main() -> [term] [scope]
   end  # (union id id)
   let %15: [term] = call f0 program.laps(2, %14) on %5 depth 1  ; moves %5  # (laps 2 (union id id))
   ret %15
-value shown by i1(i0)
+value shown by i3(i2)

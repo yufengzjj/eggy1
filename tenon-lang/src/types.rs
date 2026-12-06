@@ -252,6 +252,14 @@ impl Sum {
 }
 
 impl Ty {
+    /// The carrier of its values, for a foreign type.
+    pub(crate) fn carrier(&self) -> Option<Carrier> {
+        match self {
+            Ty::Foreign(e, _) => Some(e.ty().carrier),
+            _ => None,
+        }
+    }
+
     /// Whether it is the type a registered source declares for the literals `l`.
     pub(crate) fn is_literal(&self, l: Spelling) -> bool {
         matches!((self, l.ty()), (Ty::Foreign(e, _), Some(Ty::Foreign(n, _))) if e == n)

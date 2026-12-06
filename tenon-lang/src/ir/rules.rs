@@ -59,11 +59,11 @@ impl DefFrame {
 /// as it is, giving a value, not run in place.
 pub(crate) fn tail_builtin(b: &BuiltinRef, args: &Args) -> bool {
     let plain = args.cell.joint().is_none_or(|j| j.plain);
-    if !plain || b.sig.gives_nothing() || crate::eval::fast(b, args).is_some() {
+    if !plain || b.sig.gives_nothing() || crate::eval::same_call(b, args) {
         return false;
     }
     let written = crate::flow::written_last_at(b, args).is_some();
-    if !written && crate::eval::in_place(b, args).is_some() {
+    if !written && crate::eval::compares_structurally(b, args) {
         return false;
     }
     matches!(b.imp, Impl::Case(_)) || b.sig.params.iter().any(|p| p.tail)
@@ -99,13 +99,35 @@ pub(crate) fn passes_through(d: &Def, args: &Args, n: usize) -> bool {
 }
 
 /// Whether running `p` as a step of a sequence may bind a global variable in that sequence's
-/// scope: an assignment there, in the body of an `@inline` call, or in a function, junction or
-/// conversion written elsewhere that it runs.
+/// scope: an assignment there, in the body of an `@inline` call or in an argument it reads
+/// there, or in a function, junction or conversion written elsewhere that it runs.
 pub(crate) fn may_bind(p: &Pipe) -> bool {
-    crate::defs::any(p, true, &mut |q| match q {
+    binds_in(p, &Inside(None))
+}
+
+/// `may_bind` of `p` written in the body of an `@inline` call with the arguments `args`.
+pub(crate) fn may_bind_inside(p: &Pipe, args: &[Pipe]) -> bool {
+    binds_in(p, &Inside(Some((args, &Inside(None)))))
+}
+
+/// The arguments of the `@inline` call whose body is under way, and where they are written.
+struct Inside<'p>(Option<(&'p [Pipe], &'p Inside<'p>)>);
+
+fn binds_in(p: &Pipe, inside: &Inside) -> bool {
+    match p {
         Pipe::Bind(Slot::Global(_), ..) | Pipe::Apply(_) | Pipe::FnValue(_) => true,
-        Pipe::Var(Slot::Param(..) | Slot::Given(_) | Slot::Local(_, Holds::Fn(..))) => true,
-        Pipe::App(_, args) => args.cell.joint().is_some_and(|j| !j.plain),
-        _ => false,
-    })
+        Pipe::Var(Slot::Param(i, ..)) => match inside.0 {
+            Some((args, outer)) => args.get(*i).is_some_and(|a| binds_in(a, outer)),
+            None => true,
+        },
+        Pipe::Var(Slot::Given(_) | Slot::Local(_, Holds::Fn(..))) => true,
+        Pipe::App(_, args) if args.cell.joint().is_some_and(|j| !j.plain) => true,
+        Pipe::App(Fun::Def(c), args) if c.def.inline => args.iter().any(|a| binds_in(a, inside)) || binds_in(&c.body, &Inside(Some((&args[..], inside)))),
+        Pipe::App(_, args) => args.iter().any(|a| binds_in(a, inside)),
+        Pipe::Seq(ps) => ps.iter().any(|q| binds_in(q, inside)),
+        Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| binds_in(q, inside)),
+        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => binds_in(q, inside),
+        Pipe::Choice(c) => c.readings.iter().flatten().any(|q| binds_in(q, inside)),
+        Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => false,
+    }
 }

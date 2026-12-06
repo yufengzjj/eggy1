@@ -55,10 +55,6 @@ eggy1 --show-builtins
 (extern @pure (num.inf) num)
 # 1 when a is 0.
 (extern @pure (num.! a:num) num)
-# 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
-(extern @pure (num.&& a:num b:a->num...) num)
-# 1 when a or some b is not 0; each b is evaluated only while all before are 0.
-(extern @pure (num.|| a:num b:a->num...) num)
 (trait @equality (eq a) @pure (== x:a y:a) num)
 (trait @order (ord a) @pure (< x:a y:a) num)
 (trait (arith a) @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a)
@@ -76,6 +72,8 @@ eggy1 --show-builtins
 # a rule: a tuple has eq and ord where the type of each position has them, compared position by position, ordered by the first position that differs
 # defined by def:
 @inline (num.!= x y)
+@inline (num.&& a b)
+@inline (num.|| a b)
 @inline (num.> x y)
 @inline (num.<= x y)
 @inline (num.>= x y)

@@ -238,19 +238,6 @@ impl Lint<'_> {
                 }
                 self.builtin(b)?
             }
-            Rhs::Op(_, xs) => {
-                for x in xs {
-                    self.same(&self.atom_ty(x), &super::lower::num())?;
-                }
-                Some(super::lower::num())
-            }
-            Rhs::Logic(_, bs) => {
-                for b in bs {
-                    self.block(b, &mut defined.clone(), loops, Scope::Inner)?;
-                    self.same(&self.atom_ty(&b.ret), &super::lower::num())?;
-                }
-                Some(super::lower::num())
-            }
             Rhs::Same(..) => Some(super::lower::num()),
             Rhs::Method(m) => self.method(m)?,
             Rhs::Case(c) => {

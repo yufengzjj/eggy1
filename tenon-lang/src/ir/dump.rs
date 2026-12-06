@@ -168,19 +168,6 @@ fn rhs_text(out: &mut String, r: &Rhs, f: &FnDef, p: &Program, depth: usize) {
             let tail = if b.tail { " tail" } else { "" };
             let _ = write!(out, "builtin {}{}{}({}){last}{tail}", callee(&b.callee), types(&b.types), dicts(&b.dicts), atoms(f, &b.args));
         }
-        Rhs::Op(o, xs) => {
-            let _ = write!(out, "op {o}({})", atoms(f, xs));
-        }
-        Rhs::Logic(o, bs) => {
-            let _ = writeln!(out, "logic {o}");
-            for b in bs {
-                let _ = writeln!(out, "{}{{", pad(depth + 1));
-                block(out, b, f, p, depth + 2);
-                let _ = write!(out, "{}}}", pad(depth + 1));
-                out.push('\n');
-            }
-            let _ = write!(out, "{}end", pad(depth));
-        }
         Rhs::Same(a, b) => {
             let _ = write!(out, "same({}, {})", atom(f, a), atom(f, b));
         }

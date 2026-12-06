@@ -86,32 +86,6 @@ pub mod num {
         a == 0
     }
 
-    /// `a && b ...`: each `b` called only while all before are not 0.
-    pub fn and(a: u64, bs: &[&dyn Fn() -> Result<u64, Error>]) -> Result<bool, Error> {
-        if a == 0 {
-            return Ok(false);
-        }
-        for b in bs {
-            if b()? == 0 {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    /// `a || b ...`: each `b` called only while all before are 0.
-    pub fn or(a: u64, bs: &[&dyn Fn() -> Result<u64, Error>]) -> Result<bool, Error> {
-        if a != 0 {
-            return Ok(true);
-        }
-        for b in bs {
-            if b()? != 0 {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     pub fn eq_text(x: &str, y: &str) -> bool {
         x == y
     }
@@ -919,7 +893,7 @@ mod compiled {
             super::super::eval::Value::Word(*self)
         }
         fn of(v: &super::super::eval::Value) -> u64 {
-            super::super::builtins::word_of(v)
+            super::super::rep::word(v)
         }
     }
 
@@ -1033,6 +1007,8 @@ mod compiled {
 
         thread_local! {
             static DEPTH: Cell<u32> = const { Cell::new(0) };
+            /// The depth of the scope of the last value kept, 0 for none.
+            static TOP: Cell<u32> = const { Cell::new(0) };
             static SAVED: RefCell<Vec<Saved>> = const { RefCell::new(Vec::new()) };
         }
 
@@ -1050,12 +1026,26 @@ mod compiled {
         }
 
         impl Drop for Scope {
+            #[inline]
             fn drop(&mut self) {
                 DEPTH.with(|d| d.set(self.0 - 1));
-                while let Some((_, _, back)) = SAVED.with(|s| s.borrow_mut().pop_if(|e| e.0 >= self.0)) {
-                    back();
+                if TOP.with(Cell::get) >= self.0 {
+                    put_back(self.0);
                 }
             }
+        }
+
+        /// Puts back the values the scope at depth `d` and those inside it kept.
+        #[cold]
+        fn put_back(d: u32) {
+            while let Some((_, _, back)) = SAVED.with(|s| s.borrow_mut().pop_if(|e| e.0 >= d)) {
+                back();
+            }
+            settle_top();
+        }
+
+        fn settle_top() {
+            TOP.with(|t| t.set(SAVED.with(|s| s.borrow().last().map_or(0, |e| e.0))));
         }
 
         impl Scope {
@@ -1076,6 +1066,7 @@ mod compiled {
                         }
                     }
                 });
+                settle_top();
             }
         }
 
@@ -1084,13 +1075,14 @@ mod compiled {
         #[inline]
         pub fn keeps(g: usize) -> bool {
             let d = DEPTH.with(Cell::get);
-            d > 0 && !SAVED.with(|s| s.borrow().iter().rev().take_while(|e| e.0 == d).any(|e| e.1 == g))
+            d > 0 && (TOP.with(Cell::get) < d || !SAVED.with(|s| s.borrow().iter().rev().take_while(|e| e.0 == d).any(|e| e.1 == g)))
         }
 
         /// Keeps `back`, which puts back the value of the variable `g`, for the innermost scope.
         pub fn keep(g: usize, back: Box<dyn FnOnce()>) {
             let d = DEPTH.with(Cell::get);
             SAVED.with(|s| s.borrow_mut().push((d, g, back)));
+            TOP.with(|t| t.set(d));
         }
 
         /// Binds the variable `g` holding a number in `cell` to `v` in the innermost scope.

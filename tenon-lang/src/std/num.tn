@@ -1,6 +1,7 @@
 # The module num: the type num, inf, the traits eq, ord and arith, whose methods are the
-# operators == < + - * /, the operators != > <= >= written by them, and the conditions !, &&,
-# ||. An operator is a function written infix as in a + b (! before its operand), never by name.
+# operators == < + - * /, the operators != > <= >= written by them, the condition !, and the
+# conditions && and || written by if. An operator is a function written infix as in a + b (!
+# before its operand), never by name.
 # Arithmetic on num takes inf as +infinity: + and * give inf on overflow or an inf operand, -
 # stops at 0 (n - inf is 0), / gives inf for a 0 divisor and 0 for an inf one. A comparison or
 # !, &&, || gives 1 or 0. Every program opens it.
@@ -15,12 +16,6 @@
 
 # 1 when a is 0.
 (extern @rust tenon_lang::rt::num::not @pure (! a:num) num)
-
-# 1 when a and each b are not 0; each b is evaluated only while all before are not 0.
-(extern @rust tenon_lang::rt::num::and @pure (&& a:num b:a->num...) num)
-
-# 1 when a or some b is not 0; each b is evaluated only while all before are 0.
-(extern @rust tenon_lang::rt::num::or @pure (|| a:num b:a->num...) num)
 
 # Values that compare: a == b is 1 when a equals b, a != b is !(a == b). A tuple has it where
 # the type of each position has it, compared position by position.
@@ -42,6 +37,12 @@
 
 # 1 when x does not equal y.
 (def @inline (!= x y) !(x == y))
+
+# 1 when a and b are not 0; b, which reads the step's value, is evaluated only where a is not 0.
+(def @inline (&& a b) (if (a == 0) 0 (if b 1 0 a) a))
+
+# 1 when a or b is not 0; b, which reads the step's value, is evaluated only where a is 0.
+(def @inline (|| a b) (if (a == 0) (if b 1 0 a) 1 a))
 
 # Values in an order: a < b is 1 when a comes before b; a > b is b < a, a <= b is !(b < a),
 # a >= b is !(a < b). A tuple has it where the type of each position has it, ordered by its

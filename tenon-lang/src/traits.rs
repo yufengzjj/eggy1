@@ -9,6 +9,9 @@ use super::eval::{Run, Last, Steps, Value};
 use super::types::{Param, Rep, Sig, Ty};
 use std::sync::{Arc, OnceLock, RwLock};
 
+/// The operands of a method on words a dictionary calls it with on the stack, at most.
+const WORDS: usize = 8;
+
 /// A trait: its methods, each a function of its module whose signature has the constraint
 /// `a: NAME` on its variable 0, the trait's parameter.
 pub struct Trait {
@@ -267,8 +270,17 @@ impl Dict {
                 let ctx = imp.context();
                 let mine: Arc<[Dict]> = sig.wheres.iter().map(|w| self.0.subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
                 match run {
+                    Impl::Native(f) | Impl::Unstructural(f) if mine.is_empty() => match f.words() {
+                        Some(w) if vals.len() < WORDS => {
+                            let mut ws = [0; WORDS];
+                            for (k, v) in vals.iter().chain([last.get()]).enumerate() {
+                                ws[k] = super::rep::word(v);
+                            }
+                            (w.call)(&ws[..=vals.len()]).map(Value::Word)
+                        }
+                        _ => super::exec::call_native(f, env, vals, last),
+                    },
                     Impl::Native(f) | Impl::Unstructural(f) => env.with_state(std::rc::Rc::new(WhereDicts(mine)), || super::exec::call_native(f, env, vals, last)),
-                    Impl::Operator(o) => Ok(o.values(&vals[0], last.get())),
                     Impl::Declared => Err(Error::new(format!("{} is declared without code, which a program read to be lowered does not run", sig.name))),
                     _ => unreachable!("an extern method is native"),
                 }
@@ -351,21 +363,12 @@ impl Dict {
         if self.structural() {
             return Ok(x.same(y));
         }
-        Ok(super::builtins::word_of(&self.run(0, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
+        Ok(super::rep::word(&self.run(0, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
     }
 
     /// `x < y` by this dictionary of `ord`.
     pub fn lt(&self, env: &Run, x: &Value, y: &Value) -> Result<bool, Error> {
-        Ok(super::builtins::word_of(&self.run(0, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
-    }
-
-    /// The operator the method `m` of its implementation is (`Impl::Operator`), which a call
-    /// evaluates in place.
-    pub(crate) fn operator(&self, m: usize) -> Option<super::std::Operator> {
-        match self.0.imp.get()?.methods.get(m)? {
-            Method::Extern { imp: Impl::Operator(o), .. } => Some(*o),
-            _ => None,
-        }
+        Ok(super::rep::word(&self.run(0, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
     }
 
     /// `x` as this dictionary of `show` writes it.

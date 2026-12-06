@@ -1320,7 +1320,7 @@ impl<'s> Subst<'s> {
         match p {
             Pipe::Name(n) => self.renamed(n).is_some(),
             Pipe::Var(Slot::Local(n, Holds::Value)) => self.renamed(n).is_some() || self.value(n).is_some(),
-            Pipe::Var(Slot::Param(i, _, _)) => self.pipes.get(*i).copied().flatten().is_some(),
+            Pipe::Var(Slot::Param(i, n, _)) => self.pipes.get(*i).copied().flatten().is_some() || self.renamed(n).is_some(),
             Pipe::App(_, ps) => ps.iter().any(one),
             Pipe::Seq(ps) => ps.iter().any(one),
             Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| one(q)),
@@ -1366,7 +1366,7 @@ impl<'s> Subst<'s> {
             },
             Pipe::Var(Slot::Param(i, n, c)) => match self.pipes.get(*i).copied().flatten() {
                 Some(a) => a.clone(),
-                None => Pipe::Var(Slot::Param(*i, n.clone(), self.cell(c))),
+                None => Pipe::Var(Slot::Param(*i, self.renamed(n).unwrap_or(n).clone(), self.cell(c))),
             },
             Pipe::App(f @ Fun::Builtin(_), args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, self.cell(&args.cell))),
             Pipe::App(Fun::Def(c), args) => self.call(c, args)?,
@@ -1570,7 +1570,8 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
         match (ty(i), a) {
             (t, Pipe::Lit(_)) if !matches!(t, Ty::Fn(..)) => s.values.push((p.name.clone(), a)),
             (t, Pipe::Var(Slot::Global(j))) if !matches!(t, Ty::Fn(..)) && !assigned(*j) => s.values.push((p.name.clone(), a)),
-            (t, a) if matches!(t, Ty::Fn(..)) && !matches!(a, Pipe::Apply(_) | Pipe::FnValue(_)) && !any(a, true, &mut |q| matches!(q, Pipe::Var(Slot::Given(_)))) => s.pipes[i] = Some(a),
+            // An operator's function argument reads the step's value, not what the body gives it.
+            (t, a) if matches!(t, Ty::Fn(..)) && !super::eval::infix(def) && !matches!(a, Pipe::Apply(_) | Pipe::FnValue(_)) && !any(a, true, &mut |q| matches!(q, Pipe::Var(Slot::Given(_)))) => s.pipes[i] = Some(a),
             // A value the body reads once, where it is evaluated once, that does nothing but give
             // the same value wherever it is evaluated in the call: in place, the order of the reads
             // cannot be told.

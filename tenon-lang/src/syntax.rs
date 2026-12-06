@@ -19,10 +19,8 @@ pub(crate) enum Node<'t> {
     Str(&'t str),
     Name(&'t str),
     Not(Box<Syn<'t>>),
-    /// `a op b` for `+ - * /` and the comparisons.
+    /// `a op b` for `+ - * /`, the comparisons, `&&` and `||`.
     Op(&'static str, Box<Syn<'t>>, Box<Syn<'t>>),
-    And(Vec<Syn<'t>>),
-    Or(Vec<Syn<'t>>),
     /// `( ... )` holding a pipeline.
     Paren(Pipeline<'t>),
     /// `(a, b, ...)`: the positions of a tuple.
@@ -99,7 +97,6 @@ impl<'t> Syn<'t> {
                 a.assigned(out);
                 b.assigned(out);
             }
-            Node::And(xs) | Node::Or(xs) => xs.iter().for_each(|x| x.assigned(out)),
             Node::Paren(pl) => pl.assigned(out),
             Node::Tuple(ps) => ps.iter().for_each(|pl| pl.assigned(out)),
             Node::Num(_) | Node::Str(_) | Node::Name(_) | Node::Typed(..) => {}

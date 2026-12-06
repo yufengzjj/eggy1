@@ -3,7 +3,7 @@
 //! function value), and the run it is in (`Run`: the program, the libraries' states, the nesting
 //! of calls, the values of pure arguments kept).
 
-use super::ast::{Args, Fast, Fun, Head, Holds, Pipe, Slot};
+use super::ast::{Args, Fun, Head, Holds, Pipe, Slot};
 use super::builtins::{Builtin, Impl};
 use super::error::Error;
 use super::program::Compiled;
@@ -659,35 +659,31 @@ fn binds(p: &Pipe, n: &str) -> bool {
     })
 }
 
-/// How the call of `b` with `args` runs where it needs no steps of a call: an operator's code,
-/// or a method whose implementation the check found is one, or `==` whose dictionary is
-/// structural (`ast::Fast`).
+/// Whether the call of `b` with `args`, fed as it is, is a comparison `==` the check made
+/// structural, which needs no steps of a call (`Rhs::Same`).
 #[inline]
-pub(crate) fn fast(b: &Builtin, args: &Args) -> Option<Fast> {
-    if args.cell.joint().is_some_and(|j| !j.plain) {
-        return None;
-    }
-    in_place(b, args)
+pub(crate) fn same_call(b: &Builtin, args: &Args) -> bool {
+    args.cell.joint().is_none_or(|j| j.plain) && compares_structurally(b, args)
 }
 
-/// How the call `args` of `b` on the value a junction handed it runs in place on words, where
-/// it does: an operator, or a method whose call the check made structural or whose dictionary
-/// is of an implementation whose method is one.
+/// Whether the call `args` of `b`, on the value a junction handed it too, is a comparison `==`
+/// the check made structural.
 #[inline]
-pub(crate) fn in_place(b: &Builtin, args: &Args) -> Option<Fast> {
-    match &b.imp {
-        Impl::Operator(o) => Some(Fast::Op(*o)),
-        Impl::Method(_) if args.cell.compares_structurally() => Some(Fast::Same),
-        Impl::Method(m) => args.cell.dicts().and_then(|d| d.built.as_ref()).and_then(|ds| ds[0].operator(*m)).map(Fast::Op),
-        _ => None,
-    }
+pub(crate) fn compares_structurally(b: &Builtin, args: &Args) -> bool {
+    matches!(b.imp, Impl::Method(_)) && args.cell.compares_structurally()
 }
 
-/// Whether a call of `b` with `args` whose first `m` arguments it evaluates may keep some of
-/// their values (`ir::Stmt::keep`): not where every one is quick to evaluate.
-pub(crate) fn may_keep(b: &Builtin, args: &Args, m: usize) -> bool {
+/// The arguments, by bit, among the first `m` of a call of `b` with `args` that it evaluates,
+/// whose values it may keep (`ir::Stmt::keep`, `check::reusable`): none where no one that is
+/// not quick to evaluate may be kept.
+pub(crate) fn kept_args(b: &Builtin, args: &Args, m: usize, defs: &[std::sync::Arc<super::defs::Def>]) -> u32 {
     let quick = |a: &Pipe| matches!(a, Pipe::Lit(_) | Pipe::Var(_));
-    !args.iter().take(m).enumerate().all(|(i, a)| !b.is_value(i) || quick(a))
+    let values = || args.iter().take(m.min(32)).enumerate().filter(|(i, _)| b.is_value(*i));
+    let slow = values().filter(|(_, a)| !quick(a) && super::check::reusable(a, defs)).fold(0, |k, (i, _)| k | 1 << i);
+    match slow {
+        0 => 0,
+        _ => values().filter(|(_, a)| quick(a) && super::check::reusable(a, defs)).fold(slow, |k, (i, _)| k | 1 << i),
+    }
 }
 
 /// The calls whose values a run keeps at most (`Shared::values`).

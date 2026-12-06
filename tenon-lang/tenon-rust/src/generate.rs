@@ -717,7 +717,8 @@ impl<'f> Fc<'f> {
     /// copies it.
     fn closures(&mut self, b: &'f Block) {
         let mut uses: HashMap<LocalId, Vec<Use>> = HashMap::new();
-        collect_uses(b, &mut uses);
+        let mut inner: HashMap<LocalId, Vec<LocalId>> = HashMap::new();
+        collect_uses(b, &mut uses, &mut inner);
         let mut lets: Vec<(LocalId, &'f Closure)> = Vec::new();
         walk_closures(b, &mut lets);
         for (l, c) in lets {
@@ -733,6 +734,22 @@ impl<'f> Fc<'f> {
                 true => Repr::ByRef,
                 false => Repr::Frozen,
             };
+        }
+        // A closure a frozen one calls is frozen too: a function value copies what it reads.
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (c, ls) in &inner {
+                if self.repr[*c as usize] != Repr::Frozen {
+                    continue;
+                }
+                for l in ls {
+                    if self.repr[*l as usize] == Repr::ByRef && self.all.get(l).is_some_and(|k| k.kind == ClosureKind::ByRef) {
+                        self.repr[*l as usize] = Repr::Frozen;
+                        changed = true;
+                    }
+                }
+            }
         }
         let mut blocks = Vec::new();
         all_blocks(b, &mut blocks);
@@ -1025,52 +1042,12 @@ impl<'f> Fc<'f> {
             Rhs::Global(i) => format!("g{i}()"),
             Rhs::Call(c) => self.call(g, c)?,
             Rhs::Builtin(b) => self.builtin(g, b, ty)?,
-            Rhs::Op(o, xs) => {
-                let a = self.read(g, &xs[0])?;
-                match *o {
-                    "!" => format!("(rt::num::not({a}) as u64)"),
-                    o => {
-                        let b = self.read(g, &xs[1])?;
-                        match o {
-                            "+" => format!("rt::num::add({a}, {b})"),
-                            "-" => format!("rt::num::sub({a}, {b})"),
-                            "*" => format!("rt::num::mul({a}, {b})"),
-                            "/" => format!("rt::num::div({a}, {b})"),
-                            "<" => format!("(rt::num::less_num({a}, {b}) as u64)"),
-                            "==" => format!("(rt::num::eq_num({a}, {b}) as u64)"),
-                            o => return Err(format!("the operator {o}")),
-                        }
-                    }
-                }
-            }
-            Rhs::Logic(o, bs) => {
-                let mut parts = Vec::new();
-                for b in bs {
-                    parts.push(self.block_expr(g, b)?);
-                }
-                let mut e = String::new();
-                for (k, p) in parts.iter().enumerate() {
-                    match (*o, k + 1 == parts.len()) {
-                        ("&&", false) => write!(e, "if {p} != 0 {{ ").unwrap(),
-                        ("&&", true) => write!(e, "if {p} != 0 {{ 1u64 }} else {{ 0u64 }}").unwrap(),
-                        (_, false) => write!(e, "if {p} != 0 {{ 1u64 }} else {{ ").unwrap(),
-                        (_, true) => write!(e, "if {p} != 0 {{ 1u64 }} else {{ 0u64 }}").unwrap(),
-                    }
-                }
-                for _ in 1..parts.len() {
-                    match *o {
-                        "&&" => e += " } else { 0u64 }",
-                        _ => e += " }",
-                    }
-                }
-                format!("({e})")
-            }
             Rhs::Same(a, b) => {
                 let a = self.refer(g, a)?;
                 let b = self.refer(g, b)?;
                 format!("(rt::Same::same({a}, {b}) as u64)")
             }
-            Rhs::Method(m) => self.method(g, m)?,
+            Rhs::Method(m) => self.method(g, m, ty)?,
             Rhs::Case(c) => self.case(g, c)?,
             Rhs::Tag(t) => {
                 let tt = ty.clone();
@@ -1284,8 +1261,13 @@ impl<'f> Fc<'f> {
                         true => format!("dyn tenon_lang::Cond<{pa}>"),
                         false => format!("dyn tenon_lang::Step<{pa}, {pr}>"),
                     };
-                    let es: Vec<String> = es.iter().map(|e| format!("{e} as &{obj}")).collect();
-                    format!("&[{}] as &[&{obj}]", es.join(", "))
+                    match &es[..] {
+                        [e] => format!("std::slice::from_ref({e})"),
+                        _ => {
+                            let es: Vec<String> = es.iter().map(|e| format!("{e} as &{obj}")).collect();
+                            format!("&[{}] as &[&{obj}]", es.join(", "))
+                        }
+                    }
                 }
                 _ => format!("&[{}][..]", es.join(", ")),
             };
@@ -1311,12 +1293,7 @@ impl<'f> Fc<'f> {
             };
             given.push(e);
         }
-        let cx = self.cx();
-        let tuple = match given.len() {
-            1 => format!("({},)", given[0]),
-            _ => format!("({})", given.join(", ")),
-        };
-        let call = format!("rt::Wrap(rt::host({cx}, {path}, {tuple})).ok()?");
+        let call = self.host_expr(&path, host.sig.as_ref(), &given);
         if sig.params.iter().any(|p| p.tail) {
             let mut arms = String::new();
             for (k, a) in tails {
@@ -1336,6 +1313,20 @@ impl<'f> Fc<'f> {
             return Ok(call);
         }
         Ok(back_expr(ty, &call))
+    }
+
+    /// The call of the host function at `path` on the Rust expressions `args`: given the context
+    /// where it takes one or its signature is not known (`rt::host`), else called directly.
+    fn host_expr(&mut self, path: &str, sig: Option<&HostSig>, args: &[String]) -> String {
+        if sig.is_some_and(|s| !s.takes_cx) {
+            return format!("rt::Wrap({path}({})).ok()?", args.join(", "));
+        }
+        let cx = self.cx();
+        let tuple = match args.len() {
+            1 => format!("({},)", args[0]),
+            _ => format!("({})", args.join(", ")),
+        };
+        format!("rt::Wrap(rt::host({cx}, {path}, {tuple})).ok()?")
     }
 
     /// Argument `k` of the host function `b` declared `sig`, `a`, for its declared parameter `p`:
@@ -1430,8 +1421,23 @@ impl<'f> Fc<'f> {
 
     // Methods, case.
 
-    fn method(&mut self, g: &mut Gen, m: &MethodCall) -> R<String> {
+    fn method(&mut self, g: &mut Gen, m: &MethodCall, ty: &Ty) -> R<String> {
         let given: Vec<&Atom> = m.args.iter().chain(&m.last).collect();
+        if let DictExpr::Impl { imp, subs, .. } = &m.dict
+            && subs.is_empty()
+            && let Some(MethodImpl::Extern(full)) = g.p.impls.get(*imp as usize).and_then(|i| i.methods.get(m.index))
+        {
+            let path = tenon_lang::ir::extern_path(full).ok_or_else(|| format!("the method {full} without a Rust path"))?;
+            let mut args = Vec::new();
+            for a in &given {
+                args.push(pass_expr(&atom_ty(self.f, a), &self.refer(g, a)?));
+            }
+            let call = self.host_expr(&path, tenon_lang::ir::extern_sig(full).as_ref(), &args);
+            return Ok(match *ty == Ty::Nothing {
+                true => call,
+                false => back_expr(ty, &call),
+            });
+        }
         let t = atom_ty(self.f, given[0]);
         let cx = self.cx();
         Ok(match m.method.as_str() {
@@ -1446,15 +1452,6 @@ impl<'f> Fc<'f> {
             "show" => {
                 let d = g.dict_fn(Method::Show, &t)?;
                 format!("Arc::<str>::from({d}({cx}, {})?)", self.refer(g, given[0])?)
-            }
-            o @ ("+" | "-" | "*" | "/") if t.is_num() => {
-                let f = match o {
-                    "+" => "add",
-                    "-" => "sub",
-                    "*" => "mul",
-                    _ => "div",
-                };
-                format!("rt::num::{f}({}, {})", self.read(g, given[0])?, self.read(g, given[1])?)
             }
             o => return Err(format!("the method {} {o} of {}", m.tr, ty_text(&t))),
         })
@@ -1907,14 +1904,20 @@ enum Use {
     Other,
 }
 
-/// How `b` uses each local; in a closure's body, a local bound outside it is a value read there.
-fn collect_uses(b: &Block, out: &mut HashMap<LocalId, Vec<Use>>) {
+/// How `b` uses each local; in a closure's body, a local bound outside it is a value read there,
+/// but a by-reference closure's call of another stays a call, the closures it calls so recorded
+/// in `inner`.
+fn collect_uses(b: &Block, out: &mut HashMap<LocalId, Vec<Use>>, inner: &mut HashMap<LocalId, Vec<LocalId>>) {
     let add = |a: &Atom, u: Use, out: &mut HashMap<LocalId, Vec<Use>>| {
         if let Atom::Local(l) = a {
             out.entry(*l).or_default().push(u);
         }
     };
     for s in &b.stmts {
+        let at = match &s.kind {
+            StmtKind::Let(l, _) => Some(*l),
+            _ => None,
+        };
         match &s.kind {
             StmtKind::Let(_, r) | StmtKind::Do(r) => match r {
                 Rhs::Builtin(c) => {
@@ -1941,16 +1944,20 @@ fn collect_uses(b: &Block, out: &mut HashMap<LocalId, Vec<Use>>) {
                         add(&Atom::Local(*o), Use::Other, out);
                     }
                     let mut more = HashMap::new();
-                    collect_uses(&c.body, &mut more);
+                    collect_uses(&c.body, &mut more, inner);
                     for (l, us) in more {
                         let own = binds(&c.body, l);
-                        out.entry(l).or_default().extend(us.into_iter().map(|u| if own { u } else { Use::Other }));
+                        let calls = !own && c.kind == ClosureKind::ByRef && us.iter().all(|u| matches!(u, Use::Builtin | Use::Apply));
+                        if calls && let Some(at) = at {
+                            inner.entry(at).or_default().push(l);
+                        }
+                        out.entry(l).or_default().extend(us.into_iter().map(|u| if own || calls { u } else { Use::Other }));
                     }
                 }
                 r => {
                     rhs_atoms(r, &mut |a| add(a, Use::Other, out));
                     for blk in rhs_blocks(r) {
-                        collect_uses(blk, out);
+                        collect_uses(blk, out, inner);
                     }
                 }
             },
@@ -1990,13 +1997,13 @@ fn walk_closures<'f>(b: &'f Block, out: &mut Vec<(LocalId, &'f Closure)>) {
 fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
     match r {
         Rhs::Atom(a) | Rhs::Freeze(a) | Rhs::Then(a, _) | Rhs::Convert(_, a) => f(a),
-        Rhs::Global(_) | Rhs::Logic(..) | Rhs::Scope(_) | Rhs::Define(..) => {}
+        Rhs::Global(_) | Rhs::Scope(_) | Rhs::Define(..) => {}
         Rhs::Call(c) => {
             c.args.iter().for_each(&mut *f);
             f(&c.input);
         }
         Rhs::Builtin(c) => c.args.iter().chain(&c.last).for_each(f),
-        Rhs::Op(_, xs) | Rhs::Tuple(xs) => xs.iter().for_each(f),
+        Rhs::Tuple(xs) => xs.iter().for_each(f),
         Rhs::Same(a, b) => {
             f(a);
             f(b);
@@ -2014,7 +2021,6 @@ fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
 
 fn rhs_blocks(r: &Rhs) -> Vec<&Block> {
     match r {
-        Rhs::Logic(_, bs) => bs.iter().collect(),
         Rhs::Case(c) => c.arms.iter().map(|a| &a.body).collect(),
         Rhs::Closure(c) => vec![&c.body],
         Rhs::Scope(b) | Rhs::Define(_, b) => vec![b],
@@ -2127,11 +2133,6 @@ fn free_in(b: &Block, bound: &mut HashSet<LocalId>, used: &mut Vec<LocalId>) {
                             let mut inner = bound.clone();
                             inner.extend(a.bind);
                             free_in(&a.body, &mut inner, used);
-                        }
-                    }
-                    Rhs::Logic(_, bs) => {
-                        for blk in bs {
-                            free_in(blk, &mut bound.clone(), used);
                         }
                     }
                     Rhs::Scope(blk) | Rhs::Define(_, blk) => free_in(blk, bound, used),

@@ -467,30 +467,24 @@ impl<'t> Reader<'t> {
 
     fn or(&mut self) -> Result<Syn<'t>, String> {
         let at = self.at;
-        let first = self.and()?;
-        if self.peek() != Some(&Tok::Or) {
-            return Ok(first);
-        }
-        let mut es = vec![first];
+        let mut a = self.and()?;
         while self.peek() == Some(&Tok::Or) {
             self.at += 1;
-            es.push(self.and()?);
+            let b = self.and()?;
+            a = Syn { node: Node::Op("||", Box::new(a), Box::new(b)), at };
         }
-        Ok(Syn { node: Node::Or(es), at })
+        Ok(a)
     }
 
     fn and(&mut self) -> Result<Syn<'t>, String> {
         let at = self.at;
-        let first = self.not()?;
-        if self.peek() != Some(&Tok::And) {
-            return Ok(first);
-        }
-        let mut es = vec![first];
+        let mut a = self.not()?;
         while self.peek() == Some(&Tok::And) {
             self.at += 1;
-            es.push(self.not()?);
+            let b = self.not()?;
+            a = Syn { node: Node::Op("&&", Box::new(a), Box::new(b)), at };
         }
-        Ok(Syn { node: Node::And(es), at })
+        Ok(a)
     }
 
     fn not(&mut self) -> Result<Syn<'t>, String> {
@@ -906,7 +900,7 @@ mod tests {
             Node::Name(n) if crate::names::constant(n).is_some() => leaf("N"),
             Node::Str(_) => leaf("S"),
             Node::Name(n) | Node::Typed(n, _) => leaf(&full_name(n)),
-            Node::Not(_) | Node::Op(..) | Node::And(_) | Node::Or(_) => leaf("E"),
+            Node::Not(_) | Node::Op(..) => leaf("E"),
             Node::Paren(_) if x.head_name() == Some("case") => leaf("case"),
             Node::Paren(p) => written(p),
             Node::Tuple(ps) => Shape::Tuple(ps.iter().map(written).collect()),

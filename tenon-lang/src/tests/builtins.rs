@@ -20,9 +20,8 @@ fn declarations() {
     assert_eq!(get("union").unwrap().each(), None);
     assert!(get("assert").unwrap().gives_nothing());
     assert!(get("load").is_none() && get("main").is_none());
-    assert_eq!(get("&&").unwrap().decl(), "(extern @pure (&& a:num b:a->num...) num)");
-    assert!(get("!").unwrap().is_op());
-    assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.name.as_str()).collect::<Vec<_>>(), ["!", "&&", "||"]);
+    assert!(get("!").unwrap().is_op() && get("&&").is_none());
+    assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.name.as_str()).collect::<Vec<_>>(), ["!"]);
     assert_eq!(get("num.==").unwrap().to_string(), "(== x:a y:a) num where a: eq");
     assert!(all().iter().all(|s| !s.doc.is_empty()));
     let ok = "# The input.\n(extern (x g:[text]) [text])\n\n# Two lines\n# The second describes it.\n(extern (y n:text\n  t:text) text?)";
@@ -49,9 +48,9 @@ fn declarations() {
         ("# a\n(extern @pipe (x g:[text]) [text])", "unknown attribute"),
         ("# a\n(extern (x f:text->num))", "a function without a result takes values and a last x:a..."),
         ("# a
-(extern (+ a:num b:num...) num)", "an operator takes"),
+(extern (+ a:num b:num...) num)", "an operator declared extern takes values"),
         ("# a
-(extern (+ a:[text]->num... b:num) num)", "an operator takes"),
+(extern (&& a:num b:a->num) num)", "an operator declared extern takes values"),
     ] {
         let e = parse(bad, "").unwrap_err();
         assert!(e.contains(msg), "{bad}: {e}");
@@ -159,11 +158,17 @@ fn install_reports_a_name_given_twice() {
 }
 
 #[test]
-fn install_reports_an_operator_of_the_wrong_shape() {
-    let e = error(&[lib("# not.\n(extern @pure (! a:num) num)", |l| {
+fn install_checks_the_code_of_an_operator_as_any_other() {
+    const NOT: &str = "(rust crate::tests::builtins)\n# not.\n(extern @pure @rust crate::tests::builtins::word (! a:num) num)";
+    super::install();
+    crate::check(&[lib(NOT, |l| {
         l.typed("t1.!", typed!(word));
+    })])
+    .unwrap();
+    let e = error(&[lib(NOT, |l| {
+        l.typed("t1.!", typed!(text_of));
     })]);
-    assert_eq!(e, "(extern @pure (t1.! a:num) num): no code that fits its declaration");
+    assert!(e.ends_with("text_of (fn(&str) -> u64) takes a text as parameter 1"), "{e}");
 }
 
 #[test]
