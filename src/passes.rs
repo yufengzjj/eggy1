@@ -55,7 +55,7 @@ pub(crate) fn with_vars<R>(vars: &[(&str, u64)], f: impl FnOnce() -> R) -> R {
 
 mod tests {
     use super::*;
-    use tenon_lang::rt::num::INF;
+    use tenon_lang::std::num::INF;
     use tenon_lang::{RepRef, Value};
 
     fn x() -> Value {
@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn time_limit_zero_is_a_deadline() {
-        let at = |cli: crate::Cli| after(&command(&cli), || (mba_var("time_limit").expect("a number"), tenon_lang::rt::time::clock_ns()));
+        let at = |cli: crate::Cli| after(&command(&cli), || (mba_var("time_limit").expect("a number"), tenon_lang::std::time::clock_ns()));
         let limit = |ms: u64| crate::Cli { time_limit: Some(ms), ..Default::default() };
         assert_eq!(at(limit(INF)).0, INF);
         let (deadline, now) = at(limit(0));

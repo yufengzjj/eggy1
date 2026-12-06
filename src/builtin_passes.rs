@@ -14,7 +14,7 @@ use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::sync::LazyLock;
 use tenon_lang::{Arg, Cond, Cx, Data, Error, Foreign, Fun, Global, Library, NativeCall, RunCond, RunStep, Start, Step, Value, typed};
-use tenon_lang::rt::time::clock_ns;
+use tenon_lang::std::time::clock_ns;
 
 /// A function on lists of terms a built-in is given in a run in process.
 type Terms = RunStep<Vec<Cand>, Vec<Cand>>;
@@ -210,7 +210,7 @@ pub(crate) fn begin(time_limit: Option<Global>) {
 /// Whether work taking `secs` more would end past the `time_limit` in force.
 fn past(secs: f64) -> bool {
     let Some(g) = TIME_LIMIT_AT.with(|t| t.get()) else { return false };
-    let Some(at) = g.word().filter(|at| *at != tenon_lang::rt::num::INF) else { return false };
+    let Some(at) = g.word().filter(|at| *at != tenon_lang::std::num::INF) else { return false };
     clock_ns().saturating_add((secs * 1e9) as u64) >= at.saturating_mul(1_000_000)
 }
 

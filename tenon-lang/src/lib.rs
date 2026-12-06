@@ -31,7 +31,7 @@ pub(crate) mod select;
 pub(crate) mod session;
 pub mod shell;
 pub(crate) mod source;
-pub(crate) mod std;
+pub mod std;
 pub(crate) mod step;
 pub(crate) mod sums;
 pub(crate) mod syntax;

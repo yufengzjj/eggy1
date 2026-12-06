@@ -4,8 +4,8 @@
 use crate::Value;
 use crate::builtins::shown;
 use crate::error::Error;
-use crate::rt::io::Show;
-use crate::rt::num::Eq;
+use crate::std::io::Show;
+use crate::std::num::Eq;
 use crate::run::{Options, run};
 use crate::types::Ty;
 use crate::value::Foreign;

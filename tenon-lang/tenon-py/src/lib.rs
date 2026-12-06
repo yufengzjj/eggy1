@@ -7,7 +7,7 @@ use pyo3::types::{PyFloat, PyList, PyString, PyTuple};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::OnceLock;
-use tenon_lang::rt::num::INF;
+use tenon_lang::std::num::INF;
 use tenon_lang::{Compiled, Library, Obj, Options, Ty, Value};
 
 pyo3::create_exception!(tenon, Error, PyException, "An error of reading, checking or running a program.");

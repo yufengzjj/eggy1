@@ -1,7 +1,7 @@
 # The module list: the language's lists, ordered sequences of values of one type, and their
 # functions (tenon-lang/docs/std.md). Every program opens it.
 
-(rust tenon_lang::rt::list)
+(rust tenon_lang::std::list)
 
 # Lists of values of a, the first first, repeats kept; [a] is written for (array a) and printed so.
 (foreign @brackets @rust std::vec::Vec<a> (array a) seq)

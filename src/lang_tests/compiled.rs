@@ -19,7 +19,7 @@ fn settings_run_what_the_closure_compilation_runs() {
         u32(true),
         Cli { num_type: "u8".into(), ..Cli::default() },
         Cli { max_restarts: 1, iter_limit: 3, ..u32(false) },
-        Cli { time_limit: Some(tenon_lang::rt::num::INF), ..u32(false) },
+        Cli { time_limit: Some(tenon_lang::std::num::INF), ..u32(false) },
         Cli { time_limit: Some(0), ..u32(false) },
         Cli { time_limit: Some(60_000), ..u32(false) },
     ];

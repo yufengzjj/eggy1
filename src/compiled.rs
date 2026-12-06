@@ -22,7 +22,7 @@ pub fn settings(cli: &Cli, expr: &str) -> Option<Settings> {
         && s.set_word("mba.restarts", cli.max_restarts as u64)
         && s.set_word("mba.iter_limit", cli.iter_limit as u64)
         && (!cli.trace || s.set_word("mba.trace", 1))
-        && cli.time_limit.is_none_or(|ms| s.set_word(TIME_LIMIT, tenon_lang::rt::time::clock().saturating_add(ms)));
+        && cli.time_limit.is_none_or(|ms| s.set_word(TIME_LIMIT, tenon_lang::std::time::clock().saturating_add(ms)));
     given.then_some(s)
 }
 

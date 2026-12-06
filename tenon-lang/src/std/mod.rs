@@ -4,6 +4,12 @@
 //! the Rust traits of `eq`, `ord`, `show` and `arith` are implemented for), and the Rust types of
 //! their foreign types.
 
+pub mod io;
+pub mod list;
+pub mod num;
+pub mod pipe;
+pub mod time;
+
 use super::eval::Value;
 use super::registry::Library;
 use super::rep::Carrier;
@@ -24,10 +30,10 @@ pub(crate) const SOURCES: [(&str, &str); 6] = [
     ("time", include_str!("time.tn")),
 ];
 
-/// The function `rt::$f` with its Rust path, for `Library::typed`.
-macro_rules! rt {
+/// The function `$f` of std's Rust with its path, for `Library::typed`.
+macro_rules! named {
     ($($f:tt)*) => {
-        super::registry::Named { f: super::rt::$($f)*, path: concat!("tenon_lang::rt::", stringify!($($f)*)) }
+        super::registry::Named { f: $($f)*, path: concat!("tenon_lang::std::", stringify!($($f)*)) }
     };
 }
 
@@ -35,19 +41,19 @@ macro_rules! rt {
 const OPENED: [&str; 6] = ["opt", "list", "pipe", "num", "io", "time"];
 
 crate::run_dict! {
-    impl<A> super::rt::num::Eq<A> {
+    impl<A> num::Eq<A> {
         fn eq(x: &A, y: &A) -> u64;
     }
-    impl<A> super::rt::num::Ord<A> {
+    impl<A> num::Ord<A> {
         fn lt(x: &A, y: &A) -> u64;
     }
-    impl<A> super::rt::num::Arith<A> {
+    impl<A> num::Arith<A> {
         fn add(x: &A, y: &A) -> A;
         fn sub(x: &A, y: &A) -> A;
         fn mul(x: &A, y: &A) -> A;
         fn div(x: &A, y: &A) -> A;
     }
-    impl<A> super::rt::io::Show<A> {
+    impl<A> io::Show<A> {
         fn show(x: &A) -> Arc<str>;
     }
 }
@@ -64,40 +70,40 @@ pub fn library() -> Library {
     l.carried::<u64>("num", "u64", Carrier::Word);
     l.carried::<Arc<str>>("text", "std::sync::Arc<str>", Carrier::Str);
     l.carried::<Vec<Value>>("array", "std::vec::Vec<a>", Carrier::Seq);
-    l.typed("num.(eq num).==", rt!(num::eq_num));
-    l.typed("num.(ord num).<", rt!(num::less_num));
-    l.typed("num.(arith num).+", rt!(num::add));
-    l.typed("num.(arith num).-", rt!(num::sub));
-    l.typed("num.(arith num).*", rt!(num::mul));
-    l.typed("num.(arith num)./", rt!(num::div));
-    l.typed("@prefix num.!", rt!(num::not));
-    l.typed("pipe.if", rt!(pipe::if_then::<Value, RunCond<Value>>));
-    l.typed("num.(eq text).==", rt!(num::eq_text));
-    l.typed("num.(eq [a]).==", rt!(num::eq_list::<Value, RunDict>));
-    l.typed("num.(eq a?).==", rt!(num::eq_opt::<Value, RunDict>));
-    l.typed("num.(ord text).<", rt!(num::less_text));
-    l.typed("io.(show num).show", rt!(io::show_num));
-    l.typed("io.(show text).show", rt!(io::show_text));
-    l.typed("io.(show [a]).show", rt!(io::show_list::<Value, RunDict>));
-    l.typed("io.(show a?).show", rt!(io::show_opt::<Value, RunDict>));
-    l.typed("io.of_literal", rt!(io::of_literal));
-    l.typed("io.print", rt!(io::print));
-    l.typed("io.assert", rt!(io::assert));
-    l.typed("list.filter", rt!(list::filter::<Value, RunCond<Value>>));
-    l.typed("list.any", rt!(list::any::<Value, RunCond<Value>>));
-    l.typed("list.all", rt!(list::all::<Value, RunCond<Value>>));
-    l.typed("list.empty", rt!(list::empty::<Value>));
-    l.typed("list.index", rt!(list::index::<Value>));
-    l.typed("list.distinct", rt!(list::distinct::<Value, RunDict>));
-    l.typed("list.map", rt!(list::map::<Value, Value, RunStep<Value, Value>>));
-    l.typed("list.flat_map", rt!(list::flat_map::<Value, Value, RunStep<Value, Vec<Value>>>));
-    l.typed("list.filter_map", rt!(list::filter_map::<Value, Value, RunStep<Value, Option<Value>>>));
-    l.typed("list.one", rt!(list::one::<Value>));
-    l.typed("list.concat", rt!(list::concat::<Value>));
-    l.typed("pipe.id", rt!(pipe::id::<Value>));
-    l.typed("pipe.union", rt!(pipe::union::<Value, Value, RunStep<Vec<Value>, Vec<Value>>>));
-    l.typed("pipe.first", rt!(pipe::first::<Value, RunDict, RunStep<Vec<Value>, Vec<Value>>>));
-    l.typed("pipe.same", rt!(pipe::same::<Value, RunDict>));
-    l.typed("time.clock", rt!(time::clock));
+    l.typed("num.(eq num).==", named!(num::eq_num));
+    l.typed("num.(ord num).<", named!(num::less_num));
+    l.typed("num.(arith num).+", named!(num::add));
+    l.typed("num.(arith num).-", named!(num::sub));
+    l.typed("num.(arith num).*", named!(num::mul));
+    l.typed("num.(arith num)./", named!(num::div));
+    l.typed("@prefix num.!", named!(num::not));
+    l.typed("pipe.if", named!(pipe::if_then::<Value, RunCond<Value>>));
+    l.typed("num.(eq text).==", named!(num::eq_text));
+    l.typed("num.(eq [a]).==", named!(num::eq_list::<Value, RunDict>));
+    l.typed("num.(eq a?).==", named!(num::eq_opt::<Value, RunDict>));
+    l.typed("num.(ord text).<", named!(num::less_text));
+    l.typed("io.(show num).show", named!(io::show_num));
+    l.typed("io.(show text).show", named!(io::show_text));
+    l.typed("io.(show [a]).show", named!(io::show_list::<Value, RunDict>));
+    l.typed("io.(show a?).show", named!(io::show_opt::<Value, RunDict>));
+    l.typed("io.of_literal", named!(io::of_literal));
+    l.typed("io.print", named!(io::print));
+    l.typed("io.assert", named!(io::assert));
+    l.typed("list.filter", named!(list::filter::<Value, RunCond<Value>>));
+    l.typed("list.any", named!(list::any::<Value, RunCond<Value>>));
+    l.typed("list.all", named!(list::all::<Value, RunCond<Value>>));
+    l.typed("list.empty", named!(list::empty::<Value>));
+    l.typed("list.index", named!(list::index::<Value>));
+    l.typed("list.distinct", named!(list::distinct::<Value, RunDict>));
+    l.typed("list.map", named!(list::map::<Value, Value, RunStep<Value, Value>>));
+    l.typed("list.flat_map", named!(list::flat_map::<Value, Value, RunStep<Value, Vec<Value>>>));
+    l.typed("list.filter_map", named!(list::filter_map::<Value, Value, RunStep<Value, Option<Value>>>));
+    l.typed("list.one", named!(list::one::<Value>));
+    l.typed("list.concat", named!(list::concat::<Value>));
+    l.typed("pipe.id", named!(pipe::id::<Value>));
+    l.typed("pipe.union", named!(pipe::union::<Value, Value, RunStep<Vec<Value>, Vec<Value>>>));
+    l.typed("pipe.first", named!(pipe::first::<Value, RunDict, RunStep<Vec<Value>, Vec<Value>>>));
+    l.typed("pipe.same", named!(pipe::same::<Value, RunDict>));
+    l.typed("time.clock", named!(time::clock));
     l
 }
