@@ -294,7 +294,7 @@ impl NativeFn {
 pub struct Typed {
     /// The function, of the type `path` names.
     pub f: Arc<dyn std::any::Any + Send + Sync>,
-    /// Its Rust path, as registered (`native!`).
+    /// Its Rust path, as `typed!` gives it.
     pub path: &'static str,
     /// `std::any::type_name` of its signature as a `fn` type.
     pub sig: &'static str,
