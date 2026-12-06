@@ -42,6 +42,8 @@ fn main() {
         Ok(_) => Ok(None),
         Err(e) => Err(e.to_string()),
     });
+    // The process ends here: freeing the program, its IR and code would only cost time.
+    std::mem::forget(passes);
 }
 
 /// Runs the program `run` runs for `cli`, and writes its text or its error.

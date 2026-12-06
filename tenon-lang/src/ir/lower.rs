@@ -196,6 +196,13 @@ impl Compiled {
         self.lowering(|c, st| lower_def(c, st, d))
     }
 
+    /// What lowering has made so far, kept, writes the names of the program as they are now.
+    pub(crate) fn lowered_names_now(&self) {
+        if let Some(st) = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            st.names = text::Names::new(self.globals.clone());
+        }
+    }
+
     fn lowering<T>(&self, f: impl FnOnce(&Compiled, State) -> (State, R<T>)) -> Result<T, Error> {
         let mut held = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner());
         let st = held.take().unwrap_or_else(|| State::new(self));

@@ -590,6 +590,49 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
     }
 }
 
+/// Whether `p` reads no name `reads` gives that is not in `bound`, and no parameter.
+pub(crate) fn reads_none<'p>(p: &'p Pipe, bound: &mut Vec<&'p str>) -> bool {
+    match p {
+        Pipe::Name(n) if n == super::ast::GIVEN => true,
+        Pipe::Name(n) | Pipe::Var(Slot::Local(n, _)) => bound.contains(&n.as_str()),
+        Pipe::Var(Slot::Param(..)) => false,
+        Pipe::App(f, ps) => {
+            if !ps.iter().all(|q| reads_none(q, bound)) {
+                return false;
+            }
+            match f {
+                Fun::Def(c) if c.def.inline => {
+                    let mut own = Vec::new();
+                    reads(&c.body, &mut own, &mut Vec::new());
+                    own.iter().all(|n| bound.contains(&n.as_str()) || binds(&c.body, n) || c.def.params.iter().any(|q| q.name == *n))
+                }
+                _ => true,
+            }
+        }
+        Pipe::Seq(ps) => {
+            let mark = bound.len();
+            let mut none = true;
+            for q in ps {
+                if !reads_none(q, bound) {
+                    none = false;
+                    break;
+                }
+                bound.extend(bound_locals(q).into_iter().map(String::as_str));
+            }
+            bound.truncate(mark);
+            none
+        }
+        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads_none(q, bound),
+        Pipe::Tuple(ps, _) => ps.iter().all(|(q, _)| reads_none(q, bound)),
+        Pipe::Apply(a) => match &a.head {
+            Head::Call { call, .. } => reads_none(call, bound),
+            Head::Value(f, args) => reads_none(f, bound) && args.iter().all(|(q, _)| reads_none(q, bound)),
+        },
+        Pipe::Choice(c) => c.readings.iter().flatten().all(|q| reads_none(q, bound)),
+        Pipe::Lit(_) | Pipe::Var(Slot::Global(_) | Slot::Given(_)) | Pipe::FnValue(_) => true,
+    }
+}
+
 /// The local variables the step `q` of a sequence binds for the steps after it.
 pub(crate) fn bound_locals(q: &Pipe) -> Vec<&String> {
     match q {

@@ -95,7 +95,7 @@ impl Session {
         let p = &self.prog.passes;
         let changed: Vec<usize> = (0..p.defs.len()).filter(|&k| before.passes.defs.get(k).is_none_or(|d| !std::sync::Arc::ptr_eq(d, &p.defs[k]))).collect();
         if changed.iter().any(|&k| k < before.passes.defs.len()) {
-            crate::exec::redefined();
+            crate::exec::redefined(p);
         }
         let names = || p.globals.clone();
         let checked = parsing(&mut names(), || p.check_new(from, &changed, before.top(), true)).map_err(Error::new)?;
@@ -117,13 +117,13 @@ impl Session {
         Ok(Reply { value, shown, warnings })
     }
 
-    /// Runs the top-level steps from `from` on, lowered afresh, so that the functions they call
-    /// are those defined now; the value of the program's own steps, and as `shows` writes it
-    /// where `write`. An error puts the values back as they were.
+    /// Runs the top-level steps from `from` on; the functions lowered and made for the items
+    /// before are kept, and a call runs the definition now in the place of its own
+    /// (`exec::redefined`). The value of the program's own steps, and as `shows` writes it where
+    /// `write`. An error puts the values back as they were.
     fn run(&mut self, from: usize, write: bool, shows: crate::ast::Cell) -> Result<(Option<Value>, Option<String>), Error> {
-        self.prog.passes.lowered = Default::default();
-        self.prog.passes.made = Default::default();
         let p = &self.prog.passes;
+        p.lowered_names_now();
         let globals = self.globals.clone();
         let (left, values, print) = (&self.left, &self.left_values, self.print.clone());
         let r = with_values(&mut self.globals, || {
