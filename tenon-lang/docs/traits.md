@@ -34,7 +34,7 @@ METHOD := [@pure] [@rust RNAME] (MNAME PARAM:TYPE ...) RESULT
 - trait 是顶层的一项，任何源都可以写。头 `(NAME a)` 写 trait 的名字和它的**参数**：一个小写字母（`eg: the parameter of a trait is one letter, as in (eg a); found (eg a b)`）。
 - 后面是一个或多个**方法**，每个照 `extern` 的写法写出签名（《[语言的模块](std.md#declarations)》 第 1 节）：每个参数写类型，结果写在后面；方法都给出一个值，没写结果报 `m: a method gives a value: write its type after (m ...)`。类型里可以写 trait 的参数和任何程序能写的类型；别的字母报 `unknown type b in (trait (eg a) ...)`。`TYPE...` 不能写。参数和结果可以是函数类型，规则同 `extern`。
 - 头前的 `@ROLE` 只写在登记的源里（第 7 节）。方法的属性只有 `@pure`（写在签名前，见第 5 节）；别的报 `a method is @pure or has no attribute; found @inline`。
-- **`@rust`**：登记的源给 trait 写 `@rust PATH`，是这个 trait 在 Rust 里的 trait 的路径，约束了 `extern` 的宿主函数收它的实现的字典（《[宿主怎样登记](host.md#dictionaries)》 第 3 节）；方法名不是 Rust 的名字（运算符的符号）时，方法前写 `@rust RNAME` 给出它在 Rust trait 里的名字，别的方法就用自己的名字：`(trait @equality @rust tenon_lang::rt::num::Eq (eq a) @pure @rust eq (== x:a y:a) num)`。约束了某个 `extern` 的 trait 要写它（`install` 查）；写了 `@rust PATH` 时每个方法都要有 Rust 的名字（`trait eq: == is no Rust name: write @rust NAME before the method`），没写时方法不能写 `@rust`（`trait eq: == has a Rust name, and the trait no @rust PATH`）。程序的 trait 不写（`trait eg: @rust is written only in the sources the language and the host register`）。`--show-builtins` 和程序读到的 trait 项不写 `@rust`。
+- **`@rust`**：登记的源给 trait 写 `@rust PATH`，是这个 trait 在 Rust 里的 trait 的路径，约束了 `extern` 的宿主函数收它的实现的字典（《[宿主怎样登记](host.md#dictionaries)》 第 3 节）；方法名不是 Rust 的名字（运算符的符号）时，方法前写 `@rust RNAME` 给出它在 Rust trait 里的名字，别的方法就用自己的名字：`(trait @equality @rust tenon_lang::std::num::Eq (eq a) @pure @rust eq (== x:a y:a) num)`。约束了某个 `extern` 的 trait 要写它（`install` 查）；写了 `@rust PATH` 时每个方法都要有 Rust 的名字（`trait eq: == is no Rust name: write @rust NAME before the method`），没写时方法不能写 `@rust`（`trait eq: == has a Rust name, and the trait no @rust PATH`）。程序的 trait 不写（`trait eg: @rust is written only in the sources the language and the host register`）。`--show-builtins` 和程序读到的 trait 项不写 `@rust`。
 - 至少一个方法（`trait eg has no methods: write (trait (eg a) (METHOD PARAM:TYPE ...) RESULT)`）。方法名是名字（`pretty`、`size_of`），不能重复（`eg has two methods named m`）。
 - trait 的参数和程序别处写的字母无关：这一项之外没有类型变量（《[词法和语法](syntax.md#types)》 第 4 节）。
 
@@ -143,7 +143,7 @@ METHOD := [@pure] [@rust RNAME] (MNAME PARAM:TYPE ...) RESULT
 (trait @display (show a) @pure (show x:a) text)   # 模块 io：x 写成的文本
 ```
 
-源里还给每个写了 `@rust`（第 1 节）：Rust trait `tenon_lang::rt::num::Eq`（方法 `eq`）、`rt::num::Ord`（`lt`）、`rt::num::Arith`（`add sub mul div`）、`rt::io::Show`（`show`）。
+源里还给每个写了 `@rust`（第 1 节）：Rust trait `tenon_lang::std::num::Eq`（方法 `eq`）、`tenon_lang::std::num::Ord`（`lt`）、`tenon_lang::std::num::Arith`（`add sub mul div`）、`tenon_lang::std::io::Show`（`show`）。
 
 - **角色的属性**：`@equality`、`@order`、`@display` 告诉核心这个 trait 担任的角色：`@equality` 的方法是比较（`distinct`、`==` 的元组规则、结构化的比较），`@order` 的是先后，`@display` 的是 `print` 和程序的值的写出；元组的规则和 `@derive` 只对这三个。核心按属性找它们，不按名字。属性写在 `trait` 之后、头之前，每个 trait 至多一个（`trait eq has one role; found @equality and @order`），每个属性至多一个 trait 有（`@equality is declared on eq and on eq2: one trait has it`），方法要合这个角色：`@equality`、`@order` 的 trait 只有一个方法、是两个参数类型的值给出一个载体为 `word` 的类型（std 的是 `num`）的运算符，`@display` 的只有一个方法、取一个参数类型的值给出一个载体为 `str` 的类型（std 的是 `text`）；核心只看载体，不按名字认结果的类型，元组的规则和 `@derive` 的结果是 trait 声明的那个类型；别的属性报 `unknown attribute @hash; known: @equality @order @display`。这些是读登记的源时的错误；程序的 trait 不能写属性（`trait same2: @equality is written only in the sources the language and the host register`）。
 

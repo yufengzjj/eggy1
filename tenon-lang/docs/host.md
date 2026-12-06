@@ -4,7 +4,7 @@
 
 ## 1. 公开的名字
 
-`tenon-lang` 的子模块除了 `shell`、`rt`（std 的源声明的 Rust 函数，《[语言的模块](std.md#rt)》 第 1.2 节）、`ir`（检查后的程序的中间形式）和 `testing`（feature `testing`）都是 `pub(crate)`；宿主只用 `tenon-lang/src/lib.rs` 用 `pub use` 公开的名字，写成 `tenon_lang::NAME`（`tenon_lang::Library`、`tenon_lang::Value`），crate 的边界由编译器保证。要用内部的测试放在 `tenon-lang/src/tests/`。std 的 Rust 代码（`tenon-lang/src/std/`）同宿主一样只用公开的名字：扫描测试 `tenon-lang/src/tests/std_surface.rs`（`std_uses_only_the_public_surface`）找 std 用到的不公开的接口（经路径读的 `MODULE::NAME`，类型的项 `TYPE::NAME`；方法按名字找，接收者的类型写在 std 里时只算那个类型的），找到一个就失败；公开的模块（`rt`）里的名字不算。所以 std 拆成单独的 crate 时核心不用再公开什么。
+`tenon-lang` 的子模块除了 `shell`、`rt`（编译成 Rust 的代码用的运行时，第 10 节）、`std`（std 的登记 `std::library()` 和它的源声明的 Rust 函数，《[语言的模块](std.md#rt)》 第 1.2 节）、`ir`（检查后的程序的中间形式）和 `testing`（feature `testing`）都是 `pub(crate)`；宿主只用 `tenon-lang/src/lib.rs` 用 `pub use` 公开的名字，写成 `tenon_lang::NAME`（`tenon_lang::Library`、`tenon_lang::Value`），crate 的边界由编译器保证。要用内部的测试放在 `tenon-lang/src/tests/`。std 的 Rust 代码（`tenon-lang/src/std/`）同宿主一样只用公开的名字：扫描测试 `tenon-lang/src/tests/std_surface.rs`（`std_uses_only_the_public_surface`）找 std 用到的不公开的接口（经路径读的 `MODULE::NAME`，类型的项 `TYPE::NAME`；方法按名字找，接收者的类型写在 std 里时只算那个类型的），找到一个就失败；公开的模块 `rt` 里只算它的 `pub` 项（`pub(crate)` 的不算公开），`std` 用到别的就失败。所以 std 拆成单独的 crate 时核心不用再公开什么。
 
 公开的名字按用途分：
 
@@ -17,7 +17,7 @@
 | 运行 | `Program`、`Compiled`、`run`、`execute`、`execute_then`、`Options`、`Outcome`、`Ran`；交互式会话 `Session`、`Reply` |
 | 视图 | `Expr`、`Module` |
 | 签名 | `Sig`、`Param`、`Ty` |
-| 文本 | `quoted`；`inf` 的值是 std 的 Rust 常数 `tenon_lang::rt::num::INF`，时钟是 std 的 `tenon_lang::rt::time::clock_ns` |
+| 文本 | `quoted`；`inf` 的值是 std 的 Rust 常数 `tenon_lang::std::num::INF`，时钟是 std 的 `tenon_lang::std::time::clock_ns` |
 | 命令行和测试 | `shell::main`；`testing::{lang_files, LangFiles, golden, Golden}`（feature `testing`） |
 
 宏 `rust_path!`、`typed!`、`run_dict!` 由 `#[macro_export]` 放在 crate 的根上（宿主写 `tenon_lang::typed!`）。
@@ -119,17 +119,17 @@ l.typed("toy.alt", typed!(alt::<Value>)); // (extern (alt k:num @tail p:a->b @ta
 - **一个 Tenon trait 一个 Rust trait，由声明 trait 的库给出**：`trait` 项写 `@rust PATH`（Rust trait 的路径），方法名不是 Rust 的名字（`==`、`+`）的写 `@rust NAME`（《[trait 和实现](traits.md#trait)》 第 1 节）。Rust trait 有一个类型参数 `A`（trait 的参数的 Rust 类型），方法照核心的约定写：`fn NAME(&self, cx: &Cx, x0: &A0, ...) -> Result<R, Error>`，参数是方法的全部参数（最后一个参数在最后），一律借用，`Ai`、`R` 是方法声明的参数、结果的类型的 Rust 类型（trait 的参数是 `A`）。std 的：
 
   ```rust
-  // (trait @equality @rust tenon_lang::rt::num::Eq (eq a) @pure @rust eq (== x:a y:a) num)
+  // (trait @equality @rust tenon_lang::std::num::Eq (eq a) @pure @rust eq (== x:a y:a) num)
   pub trait Eq<A> { fn eq(&self, cx: &Cx, x: &A, y: &A) -> Result<u64, Error>; }
-  // (trait @display @rust tenon_lang::rt::io::Show (show a) @pure (show x:a) text)
+  // (trait @display @rust tenon_lang::std::io::Show (show a) @pure (show x:a) text)
   pub trait Show<A> { fn show(&self, cx: &Cx, x: &A) -> Result<Arc<str>, Error>; }
   ```
 
-  还有 `rt::num::Ord<A>`（`lt`）、`rt::num::Arith<A>`（`add sub mul div`，结果是 `A`）。只有约束了某个 `extern` 的 trait 才非要写 `@rust`：`install` 对每个 `extern`（`impl` 的方法也是）的每个约束查它的 trait 有没有（`(extern @pure (t1.f l:[a]) [a] where a: weighed): trait t1.weighed declares no Rust trait: write (trait @rust PATH (weighed a) ...) in its source`）。程序的 trait 不写，程序也写不了 `extern`。
+  还有 `tenon_lang::std::num::Ord<A>`（`lt`）、`tenon_lang::std::num::Arith<A>`（`add sub mul div`，结果是 `A`）。只有约束了某个 `extern` 的 trait 才非要写 `@rust`：`install` 对每个 `extern`（`impl` 的方法也是）的每个约束查它的 trait 有没有（`(extern @pure (t1.f l:[a]) [a] where a: weighed): trait t1.weighed declares no Rust trait: write (trait @rust PATH (weighed a) ...) in its source`）。程序的 trait 不写，程序也写不了 `extern`。
 - **宿主函数的形状**：`&Cx`（取它时）之后，签名的每个约束一个 `&E` 参数，按签名写约束的次序（变量按签名里第一次出现的先后，同一变量的按 trait 的全名，《[trait 和实现](traits.md#constraints)》 第 3 节），`E` 由 Rust 的 trait 约束：
 
   ```rust
-  pub fn distinct<A, E: Eq<A>>(cx: &Cx, eq: &E, l: Vec<A>) -> Result<Vec<A>, Error> { ... }   // rt::list
+  pub fn distinct<A, E: Eq<A>>(cx: &Cx, eq: &E, l: Vec<A>) -> Result<Vec<A>, Error> { ... }   // tenon_lang::std::list
   pub fn eq_list<A, E: Eq<A>>(cx: &Cx, eq: &E, x: &[A], y: &[A]) -> Result<u64, Error> { ... } // (impl (eq [a]) ... where a: eq)
   fn eq_table<K: Eq<Value>, V: Eq<Value>>(cx: &Cx, ks: &K, vs: &V, a: &Table, b: &Table) -> Result<u64, Error> // where k: eq, v: eq
   ```
@@ -147,7 +147,7 @@ l.typed("toy.alt", typed!(alt::<Value>)); // (extern (alt k:num @tail p:a->b @ta
   每个方法照它在 trait 里的位置调用 `RunDict::call(cx, k, (x, y))`：参数经 `Data` 换成值（`Value` 原样借用），在 `cx` 的运行里跑字典的第 `k` 个方法，结果经 `Data` 换回；`A` 要是 `Data`。字典是结构化的（《[trait 和实现](traits.md#builtin-traits)》 第 7 节）时，`eq` 的方法就是 `Value::same`、`show` 的就是按结构写，不运行方法，所以 `distinct` 在结构化的元素上不经实现。
 - **每个实参各有类型的 `x:a...`**（`(extern (print x:a...) where a: show)`）：一个泛型的类型参数只能是一个类型，所以这个参数是核心的 `Apply<R>` 对象的切片 `&[&dyn Apply<R>]`：`apply(cx, k)` 是这个实参的类型的约束的 trait 的第 `k` 个方法（只收这一个值的方法）用在这个实参上，`R` 是那个方法的结果的 Rust 类型。它作宿主函数的最后一个参数（`EachArg`，函数没有声明的最后一个参数），这个约束不另给字典：`print` 是 `fn print(cx: &Cx, xs: &[&dyn Apply<Arc<str>>]) -> Result<(), Error>`。进程里每个实参是一个 `RunApply`（值和它的 `RunDict`），没写实参时是收到的值；每个实参一次动态调用。
 
-**`@tail` 参数**：声明带 `@tail` 参数的内置函数的结果就是调用其中一个参数得到的值（《[语言的模块](std.md#declarations)》 第 1 节）。它的宿主函数不调用那个参数，给出 `Tail<A>`（或 `Result<Tail<A>, Error>`）：调用哪一个（`p.on(x)`）、交给它的值，由调用内置函数的代码去调用，所以调用在尾位置时那一个参数的实参也在尾位置；别的代码用 `NativeFn::call` 运行它时，它自己经 `Call::run` 调用。std 的 `if` 是 `rt::pipe::if_then`：`fn if_then<A, C: Cond<A>>(cx: &Cx, c: &C, p: TailParam<A>, q: TailParam<A>, x: A) -> Result<Tail<A>, Error>`，登记为 `if_then::<Value, RunCond<Value>>`。结果的种类由 `HostRet` 分：`Ret` 的类型转成值，`Tail` 交出调用。
+**`@tail` 参数**：声明带 `@tail` 参数的内置函数的结果就是调用其中一个参数得到的值（《[语言的模块](std.md#declarations)》 第 1 节）。它的宿主函数不调用那个参数，给出 `Tail<A>`（或 `Result<Tail<A>, Error>`）：调用哪一个（`p.on(x)`）、交给它的值，由调用内置函数的代码去调用，所以调用在尾位置时那一个参数的实参也在尾位置；别的代码用 `NativeFn::call` 运行它时，它自己经 `Call::run` 调用。std 的 `if` 是 `tenon_lang::std::pipe::if_then`：`fn if_then<A, C: Cond<A>>(cx: &Cx, c: &C, p: TailParam<A>, q: TailParam<A>, x: A) -> Result<Tail<A>, Error>`，登记为 `if_then::<Value, RunCond<Value>>`。结果的种类由 `HostRet` 分：`Ret` 的类型转成值，`Tail` 交出调用。
 
 **`Typed`**：`NativeFn::of` 做的代码还留着它的 Rust 函数，`NativeFn::typed()`、`Builtin::typed()` 给出：`f`（函数本身，`Arc<dyn Any + Send + Sync>`）、`path`（`typed!` 写的路径）、`sig`（它作为 `fn` 类型的 `std::any::type_name`）、`params`（参数的形状，不含 `cx`：先是每个字典一个 `Shape::Dict`，然后是声明的参数的，最后一个参数在最后）、`borrowed`（按 `params` 的位：参数 `i` 借用（`&T`、`&[T]`、`&str`、函数参数、字典，及其 `Option`、元组）时第 `i` 位是 1，取得时是 0）、`result`（结果的形状）、`fallible`（给出 `Result`）、`takes_cx`（第一个参数是 `&Cx`）。它给 `install` 核对路径、字典、载体和 Rust 类型（第 5 节），给 IR 的内置函数调用（`ir::HostFn`：它的项声明的路径；`ir::HostSig`：每个参数的形状（字典在前，`HostSig::args()` 是其余的）、借用还是拿走，结果、`fallible`、`takes_cx`）。登记了代码的内置函数都有 `Typed`，所以 IR 的 `HostSig` 都由它来；只有声明的库的 `HostSig` 都是 `None`（第 2.3 节）。
 
@@ -296,12 +296,12 @@ fn start(s: &Start) {
 }
 fn past() -> bool {
     let Some(g) = TIME_LIMIT.with(Cell::get) else { return false };
-    let Some(at) = g.word().filter(|at| *at != INF) else { return false };   // tenon_lang::rt::num::INF
+    let Some(at) = g.word().filter(|at| *at != INF) else { return false };   // tenon_lang::std::num::INF
     clock_ns() >= at.saturating_mul(1_000_000)
 }
 ```
 
-`clock_ns()`（std 的 Rust，`tenon_lang::rt::time::clock_ns`）是进程第一次读时钟以来的纳秒数，语言的 `clock` 给出的是它的毫秒。时间限制是库自己的事：核心没有截止时间，库从它的全局变量读限制、用 std 的时钟比。
+`clock_ns()`（std 的 Rust，`tenon_lang::std::time::clock_ns`）是进程第一次读时钟以来的纳秒数，语言的 `clock` 给出的是它的毫秒。时间限制是库自己的事：核心没有截止时间，库从它的全局变量读限制、用 std 的时钟比。
 
 ## 9. 视图
 
@@ -351,7 +351,7 @@ fn past() -> bool {
 | 别的和类型 | 每种形状一个生成的 `enum`：变体按标签的顺序，带的值放在 `Rc` 里，`#[derive(Clone)]`，生成的 `rt::Same`；同一个类型的各种写法（递归的和类型展开或不展开、互相递归的几个）是同一个 `enum` |
 | 函数类型 | `rt::FnVal<A, B>`（`Rc<dyn Fn(&Cx, A) -> Result<B, Error>>`，加上名字和号；几个参数时 `A` 是元组） |
 
-方法调用的字典已知、实现是不收字典的 `extern` 时，生成的代码按那个 `extern` 的路径调用它，同别的内置函数（第 10.6 节；`num` 的 `+` 是 `tenon_lang::rt::num::add(..)`）。别的 `show`、`==` 和 `<` 由生成的代码按类型写成字典函数（`eq_K`、`lt_K`、`show_K`）：`num`、`text` 按结构，列表、`X?` 调用它们的 `extern`（`rt::num::eq_list` 这样，内层的字典是生成的字典类型，第 10.6 节），元组按位置，`@derive` 的和类型照《[trait 和实现](traits.md#builtin-traits)》 第 7 节，`def` 写的方法调用它的实例，外部类型调它的 `extern` 方法；实现是结构化的 `==`（IR 的 `Same`）是 `rt::Same`。
+方法调用的字典已知、实现是不收字典的 `extern` 时，生成的代码按那个 `extern` 的路径调用它，同别的内置函数（第 10.6 节；`num` 的 `+` 是 `tenon_lang::std::num::add(..)`）。别的 `show`、`==` 和 `<` 由生成的代码按类型写成字典函数（`eq_K`、`lt_K`、`show_K`）：`num`、`text` 按结构，列表、`X?` 调用它们的 `extern`（`tenon_lang::std::num::eq_list` 这样，内层的字典是生成的字典类型，第 10.6 节），元组按位置，`@derive` 的和类型照《[trait 和实现](traits.md#builtin-traits)》 第 7 节，`def` 写的方法调用它的实例，外部类型调它的 `extern` 方法；实现是结构化的 `==`（IR 的 `Same`）是 `rt::Same`。
 
 ### 10.4 函数、函数值和号
 
@@ -378,25 +378,25 @@ fn past() -> bool {
 
   ```rust
   pub struct D3;
-  impl tenon_lang::rt::num::Eq<u64> for D3 {
+  impl tenon_lang::std::num::Eq<u64> for D3 {
       #[inline]
       fn eq(&self, cx: &Cx, x0: &u64, x1: &u64) -> Result<u64, Error> {
           Ok(rt::Back::back(eq_2(cx, x0, x1)?))
       }
   }
-  let l7: Vec<u64> = rt::Wrap(rt::host(cx, tenon_lang::rt::list::distinct, (&D3, l6))).ok()?;
+  let l7: Vec<u64> = rt::Wrap(rt::host(cx, tenon_lang::std::list::distinct, (&D3, l6))).ok()?;
   ```
 
-  嵌套的约束（`eq [a]` 要 `a: eq`）在字典函数里交内层的类型：`rt::num::eq_list(cx, &D4, a, b)`。生成器只要 `trait` 项的 `@rust` 路径、方法的 Rust 名字和签名的约定（`ir::rust_trait`），不按名字认 std 的函数。
+  嵌套的约束（`eq [a]` 要 `a: eq`）在字典函数里交内层的类型：`tenon_lang::std::num::eq_list(cx, &D4, a, b)`。生成器只要 `trait` 项的 `@rust` 路径、方法的 Rust 名字和签名的约定（`ir::rust_trait`），不按名字认 std 的函数。
 - **每个实参各有类型的 `x:a...`**（`print`）：每个实参一个 `&P1(&x) as &dyn tenon_lang::Apply<R>`，`P1` 是生成的类型（每个（trait，Rust 类型）一个），包着实参的引用，`apply(cx, k)` 调用 `D3` 的第 `k` 个方法；没写实参时是收到的值；
 - 结果经 `rt::Back::back` 换回（`u64` 从 `usize`、`u32`、`bool` 及其 `Option`、`Vec`，`Arc<str>` 从 `String`，元组按位置），结果的类型带类型变量或不读时不换。
 
-没有结果的内置函数（`print`、`assert`）没有声明的最后一个参数：少写参数时 IR 的 `last` 是上一步的输出，填下一个参数（`x |> print` 的 `x`）；写全时最后一个参数是写一次的，`last` 是它的实参（`(assert c m)` 的 `m`），是 `x:a...` 的没有 `last`。生成的代码把 `last` 和写出的实参一样交给它的参数。std 的函数是 `tenon_lang::rt` 的泛型函数（《[语言的模块](std.md#rt)》 第 1.2 节）。
+没有结果的内置函数（`print`、`assert`）没有声明的最后一个参数：少写参数时 IR 的 `last` 是上一步的输出，填下一个参数（`x |> print` 的 `x`）；写全时最后一个参数是写一次的，`last` 是它的实参（`(assert c m)` 的 `m`），是 `x:a...` 的没有 `last`。生成的代码把 `last` 和写出的实参一样交给它的参数。std 的函数是 `tenon_lang::std` 的泛型函数（《[语言的模块](std.md#rt)》 第 1.2 节）。
 
 **Rust 路径和生成的代码所在的 crate**：项声明的路径（`@rust PATH`、`(rust MODULE)` 的 `MODULE::NAME`，《[语言的模块](std.md#rust-paths)》 第 1 节）原样写进生成的代码，所以它要在**编进生成的代码的那个 crate** 里指得到那个函数或类型：
 
 - `crate::` 开头的路径指登记它的 crate：用这个库的程序只能编进那个 crate（由它自己的 `build.rs` 编）。玩具宿主写 `(rust crate::toy)`，编进每个把它的代码放在模块 `toy` 里的 crate（测试 `lang_files`、`host`、对比测试的 crate、`toy-build`）。
-- 以 crate 名开头的路径（`eggy1::builtin_passes`）在看得见那个名字的地方都指得到：依赖它的 crate 里（项要是 `pub` 的），和登记它的 crate 自己里，那时它的根要写 `extern crate self as NAME;`。mba 写 `eggy1::…`，eggy1 的 `lib.rs` 有 `extern crate self as eggy1;`。std 写 `tenon_lang::rt::…`，任何依赖 `tenon-lang` 的 crate 里都指得到。
+- 以 crate 名开头的路径（`eggy1::builtin_passes`）在看得见那个名字的地方都指得到：依赖它的 crate 里（项要是 `pub` 的），和登记它的 crate 自己里，那时它的根要写 `extern crate self as NAME;`。mba 写 `eggy1::…`，eggy1 的 `lib.rs` 有 `extern crate self as eggy1;`。std 写 `tenon_lang::std::…`，任何依赖 `tenon-lang` 的 crate 里都指得到。
 - `install` 核对路径时（第 5 节），`typed!`、`rust_path!` 给的路径里 `crate::` 已换成 crate 的名字（`CARGO_CRATE_NAME`），声明的 `crate::` 配任何 crate 名，别的要完全相同。
 
 ### 10.7 只在进程里的
