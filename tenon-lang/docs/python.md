@@ -36,7 +36,7 @@ crate `tenon-py`（目录 `tenon-lang/tenon-py/`，`tenon-lang` 的工作区成�
 
 | Tenon | Python |
 |---|---|
-| `num` | `int`；`inf`（2^64 - 1）是 `math.inf` |
+| `num` | `int`；`inf`（2^64 - 1）是 `math.inf`：按值的类型转换，只有 std 的 `num` 的最大值是 `math.inf`，别的字载体的类型的同一个值是 `int`（程序的值的类型由 `Compiled` 给，`Session` 的由 `Reply::ty` 给；`Tagged` 带的值不知道类型，是 `int`） |
 | `text` | `str` |
 | `[X]` | `list` |
 | 元组 | `tuple` |

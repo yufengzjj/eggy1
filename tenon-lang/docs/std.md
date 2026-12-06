@@ -25,7 +25,7 @@ l = (list.concat (list.one 1) (list.one 2))     # [1, 2]
 - `where` 写类型变量要的 trait 的实现（《[trait 和实现](traits.md#impl)》 第 2、3、7 节）：`(extern @pure (distinct l:[a]) [a] where a: eq)`、`impl` 的 `extern` 方法 `(extern @pure (== x:[a] y:[a]) num where a: eq)`。trait 是登记的源声明的（语言的 `eq`、`ord`、`arith`、`show`），这些源的 trait 在读 `extern` 声明之前读好；写本模块的、每个程序打开的模块的 trait 名，或全名；未知的报 `NAME: unknown trait eqq`，字母不是声明的类型变量报 `NAME: unknown type a in where`。调用照约束传实现，Rust 的实现把这些实现的字典作为泛型的类型参数收下（按签名写约束的次序，每个一个 `&E`；trait 的 `@rust` 给出 `E` 要实现的 Rust trait，《[宿主怎样登记](host.md#dictionaries)》 第 3 节），字典是结构化的时比较就是 `Value::same`、写出就是按结构写，不运行方法。
 - 类型（写法见《[词法和语法](syntax.md#types)》 第 4 节）：外部类型（语言的 `num`、`text`，宿主登记的，第 1.1 节；带类型参数的写成 `(table a b)`）、列表 `[X]`（模块 `list` 的外部类型 `(array X)`，声明带 `@brackets`）、`X?`（`X` 或 none：`list.index` 的结果，`same` 的 `r`；模块 `opt` 带 `@postfix` 的别名 `(opt X)`，登记的源的 `type` 项在读 `extern` 声明之前读好，所以声明里可以写 `X?`）、元组 `(A, B, ...)`、函数类型 `A->B`。声明用**类型变量**（一个小写字母，每个声明各自的一套）写多态的签名：`(extern (filter c:a->num l:[a]) [a])`、`(extern (union p:[a]->[b]... l:[a]) [b])`；每个调用处给它们新的推断变量，按参数定下。`TYPE...` 只写在函数参数上（任何函数类型，不看结果是什么）和没有结果的函数的最后一个参数上，别处报 `only function parameters take ...`。只有最后一个 `TYPE...` 参数用到、别的参数和结果都不用的类型变量（`(print x:a...) where a: show` 的 `a`）在每个实参处各是那个实参的类型，它的约束对每个实参各要一次（`(print 1 "a")` 要 `show num` 和 `show text`）；只有没有结果的函数能这样写，它的实参由实现按写法读出（`print`），同样在用到任何一个之前按写出的顺序全部求值。最后一个参数是 `TYPE...` 时，一个实参都没写算作最后一个参数没写，由上一步的输出填入一个值（《[求值](evaluation.md#partial)》 第 8 节）；别的 `TYPE...` 可以一个实参都不写，得到自然的空的情形（`(union)`、`(first)` 没有分支，给出空列表）；没有别的可以省略的参数。
 - 作参数时只分两种（《[函数定义](functions.md#params)》 第 2 节）：**值参数**（不是函数类型的任何类型：`num`、`text`、外部类型、列表、`X?`、元组、类型变量）在调用时、函数运行之前求一次值（`index` 的下标、`assert` 的 `msg`），实参是任何给出这个类型的值的一项；**函数参数**（`p:[a]->[b]`、`c:a->num`、`f:a->b`）不求值，原样传进去，在函数里运行：只有一个参数、结果不是函数的函数类型，写在那里的一步是函数值，里面没写最后一个参数的调用读这个函数被给的值（《[求值](evaluation.md#model)》 第 0、5 节），给出数的（`filter`、`any`、`all`、`if` 的 `c:a->num`）和给出列表的一样按一步读，运算符表达式也是一步。任何位置的参数都可以是任何类型（`same` 的 `r:a?` 不是最后一个）。每个内置函数都一样：值参数由语言在调用时、实现运行之前按写出的顺序求好，实参是全局变量时直接读它的值；实现拿到的是这些值（按参数的位置）和函数参数的实参（闭包：写下的样子和所在的运行），不看值参数写成什么样。`print` 的 `x:a...` 由它按写法读出：先按写出的顺序求出全部实参，再逐个写出，不收函数值（《[函数定义](functions.md#function-values)》 第 8 节）。
-- 调用少写最后一个参数时由上一步的输出填入；也可以写出（《[函数定义](functions.md#calls-closures)》 第 3 节）。一个值怎样交给它由程序或库的接点定义按声明的类型选（《[求值](evaluation.md#choosing)》 第 3.2 节），所以实现只看到它声明的类型的值：那组接点下 `(extern @pure (index i:num l:[a]) a?)` 在 `l |> (index 0)` 里收整个列表，给出 1，`(extern @pure (one x:a) [a])` 在 `3 |> one` 里收 3，给出 `[3]`。返回类型写在最后；不写返回类型的声明（`(extern (print x:a...) where a: show)`、`(extern (assert c:num msg:text))`）没有返回值（同没有函数体的 `def`，《[函数定义](functions.md#def)》 第 1 节：头后面什么也没有，`extern` 在那里写结果类型，`def` 写函数体），作一步时原样传下收到的值；它们的最后一个参数同别的函数，没写时由上一步的输出填入（`1 |> print` 写 `1`；`1 |> assert` 把 `1` 填进 `msg:text`，检查报类型错误）。没有参数的声明（`(extern (empty) [a])`、`(extern (clock) num)`、`(extern @pure (inf) num)`）是一个值。没有参数、带 `@pure`、结果是字面量的类型（`num`、`text`）的声明在检查时就算好，读成那个值的字面量（`inf` 读成最大的数），打印时照它的类型的 `show` 写（`inf`）。
+- 调用少写最后一个参数时由上一步的输出填入；也可以写出（《[函数定义](functions.md#calls-closures)》 第 3 节）。一个值怎样交给它由程序或库的接点定义按声明的类型选（《[求值](evaluation.md#choosing)》 第 3.2 节），所以实现只看到它声明的类型的值：那组接点下 `(extern @pure (index i:num l:[a]) a?)` 在 `l |> (index 0)` 里收整个列表，给出 1，`(extern @pure (one x:a) [a])` 在 `3 |> one` 里收 3，给出 `[3]`。返回类型写在最后；不写返回类型的声明（`(extern (print x:a...) where a: show)`、`(extern (assert c:num msg:text))`）没有返回值（同没有函数体的 `def`，《[函数定义](functions.md#def)》 第 1 节：头后面什么也没有，`extern` 在那里写结果类型，`def` 写函数体），作一步时原样传下收到的值；它们的最后一个参数同别的函数，没写时由上一步的输出填入（`1 |> print` 写 `1`；`1 |> assert` 把 `1` 填进 `msg:text`，检查报类型错误）。没有参数的声明（`(extern (empty) [a])`、`(extern (clock) num)`）是一个值，每次求值时调用它的代码；检查时不跑宿主的代码。
 - 声明前紧挨着的一行注释是它的说明。
 - 属性有 `@pure` 和 `@rust PATH`（上面）。`@pure`：同样的参数和变量的值给出同样的值，此外什么也不做（不打印、不读时钟、不改状态）。std 里带它的有：`num` 的 `inf !` 和 `eq`、`ord`、`arith` 的方法、`io` 的 `show` 的方法、`list` 的 `filter any all empty index distinct map flat_map filter_map one concat`、`pipe` 的 `id union same`；`first`、`if`、`clock`、`print`、`assert` 不带。检查由它推出一个参数是不是纯的（《[求值](evaluation.md#model)》 第 0 节）：字面量、变量的读、元组、运算符、`@pure` 内置函数和函数体是纯的 `def` 的调用，参数也都是纯的；赋值、函数值的应用不算，`case` 的分支和每次展开的 `@inline` 函数体绑定的名字除外：它们各有自己的名字，只在这个参数里读（`(else 0 (index 0 l))` 是纯的）。宿主的库给自己的函数照同样的意思写 `@pure`。
 - 参数前可以写属性 `@tail`：内置函数的结果就是调用这个函数参数得到的值，`(extern (if c:a->num @tail p:a->b @tail q:a->b x:a) b)`。实现只给出调用哪一个参数、交给它什么值（给出 `Tail` 的有类型的宿主函数，《[宿主怎样登记](host.md)》 第 3 节），由调用内置函数的代码去调用它，所以调用在尾位置时，选中的参数的实参也在尾位置，在那里调用自己的 `def` 不算层（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。只能写在结果类型就是内置函数的结果类型的函数参数上：写在值参数上报 `f: @tail n: only a function parameter is @tail, and n is a value`，函数参数的结果类型不同报 `f: @tail p: a @tail parameter gives what the function gives, and p gives another type`，别的参数属性报 `f: unknown attribute @tails of a parameter; known: @tail`，trait 的方法的参数不带属性。std 里带它的只有 `if` 的 `p`、`q`。
@@ -45,15 +45,15 @@ l = (list.concat (list.one 1) (list.one 2))     # [1, 2]
 外部类型由登记的源里的 `(foreign ...)` 项声明，项前紧挨着的一行注释是它的说明：
 
 ```
-(foreign [@ATTR] [@rust PATH] NAME CARRIER)       # 不带参数：(foreign @integers @rust u64 num word)
+(foreign [@ATTR] [@rust PATH] NAME CARRIER)       # 不带参数：(foreign @rust u64 num word)
 (foreign [@rust PATH] (NAME PARAM ...) CARRIER)   # 带类型参数：(foreign @brackets @rust std::vec::Vec<a> (array a) seq)
 ```
 
 - 参数是各不相同的一个小写字母，个数就是写类型时要给的参数的个数（《[值、类型和管线](pipeline.md#foreign)》 第 4 节）；名字不能和别的外部类型重名（`type num is declared twice`）。声明里可以用参数写别的声明的类型：`(extern @pure (get k:a t:(table a b)) b? where a: eq)`。
 - `CARRIER` 是**载体**，核心按它存、传这个类型的值，不知道值的意思：`word`（一个机器字，`Value::Word`）、`str`（文本，`Value::Str`）、`seq`（值的序列，`Value::Seq`，元素是这个类型唯一的参数的值）、`obj`（宿主的不透明对象，`Value::Obj`）。`seq` 只给恰好一个参数的类型，别的报 `w: seq carries the values of the one parameter of a type, as in (array a)`；不认识的报 `unknown carrier words; carriers: word str seq obj`。
-- 属性 `@integers`、`@strings`、`@brackets` 标出类型的写法（《[词法和语法](syntax.md#lexical)》 第 1 节，《[值、类型和管线](pipeline.md#foreign)》 第 4 节）：整数字面量（`3`）是声明 `@integers` 的类型的值，字符串字面量（`"abc"`）是声明 `@strings` 的，`[X]` 是声明 `@brackets` 的类型给参数 `X`。每种属性至多一个类型有（`@integers is declared on num and on int: one type has it`），一个类型至多一种（`n: a type has one spelling; found @integers and @strings`）；`@integers`、`@strings` 的类型不带参数（`w: @integers is on a type without parameters`）；载体要对：`@integers` 要 `word`，`@strings` 要 `str`，`@brackets` 要 `seq`（`int: @integers needs the carrier word; found str`）；别的属性报 `unknown attribute @floats; known: @integers @strings @brackets`。这些都是读登记的源时的错误。
+- 属性 `@brackets` 标出类型的写法 `[X]`（《[值、类型和管线](pipeline.md#foreign)》 第 4 节）：`[X]` 是声明 `@brackets` 的类型给参数 `X`。至多一个类型有它（`@brackets is declared on array and on vec: one type has it`），载体要是 `seq`（`w: @brackets needs the carrier seq; found obj`）；别的属性报 `unknown attribute @floats; known: @brackets`。这些都是读登记的源时的错误。字面量的类型不由外部类型的属性标出，由 `(literal ...)` 项给（《[词法和语法](syntax.md#literals)》 第 8 节）。
 - 外部值只经 trait 比较、写出（《[trait 和实现](traits.md#builtin-traits)》 第 7 节）：登记它的源给它写 `eq`、`show` 的 `extern` 实现，没有实现的外部类型的值不能比较、不能写出。宿主的 Rust 类型怎样登记见《[宿主怎样登记](host.md)》 第 2.1、7 节。带类型参数的类型，它存的元素是语言的值（`Value`），Rust 一侧不按参数区分；类型参数只在检查里。
-- std 的外部类型：`num` 的 `(foreign @integers @rust u64 num word)`，`io` 的 `(foreign @strings @rust std::sync::Arc<str> text str)`，`list` 的 `(foreign @brackets @rust std::vec::Vec<a> (array a) seq)`；数、文本和列表的值就是这三个载体的值。std 不写接点：列表在接点上怎样交给下一步，由程序或库的 `@junction`、`@convert` 定义给出（《[求值](evaluation.md#choosing)》 第 3.2 节）。`--show-builtins` 在每个模块的开头写它的 `(foreign ...)` 项。
+- std 的外部类型：`num` 的 `(foreign @rust u64 num word)`，`io` 的 `(foreign @rust std::sync::Arc<str> text str)`，`list` 的 `(foreign @brackets @rust std::vec::Vec<a> (array a) seq)`；数、文本和列表的值就是这三个载体的值。std 不写接点：列表在接点上怎样交给下一步，由程序或库的 `@junction`、`@convert` 定义给出（《[求值](evaluation.md#choosing)》 第 3.2 节）。`--show-builtins` 在每个模块的开头写它的 `(foreign ...)` 项。
 
 <a id="rt"></a>
 ### 1.2 std 的 Rust 函数
@@ -156,14 +156,14 @@ l |> (if (any (id > 1)) (map inc) id)            # [2, 3]
 数、比较和算术、条件。
 
 ```
-(foreign @integers num word)
+(foreign num word)
+(literal integer num)
 (infix left 1 ||)
 (infix left 2 &&)
 (prefix 3 !)
 (infix none 4 == != < <= > >=)
 (infix left 5 + -)
 (infix left 6 * /)
-(extern @pure (num.inf) num)
 (extern @prefix @pure (num.! a:num) num)
 (trait @equality (eq a) @pure (== x:a y:a) num)
 (trait @order (ord a) @pure (< x:a y:a) num)
@@ -179,6 +179,7 @@ l |> (if (any (id > 1)) (map inc) id)            # [2, 3]
   (extern @pure (- x:num y:num) num)
   (extern @pure (* x:num y:num) num)
   (extern @pure (/ x:num y:num) num))
+@inline (num.inf)
 @inline (num.!= x y)
 @inline (num.&& a b)
 @inline (num.|| a b)
@@ -187,8 +188,8 @@ l |> (if (any (id > 1)) (map inc) id)            # [2, 3]
 @inline (num.>= x y)
 ```
 
-- `num`：非负整数和比它们都大的 `inf`；整数字面量的类型。
-- 运算符的声明：`||` 1、`&&` 2、`!` 3（前缀）、比较 4（不结合，`a < b < c` 是错误）、`+ -` 5、`* /` 6，都左结合；`!a < b` 是 `!(a < b)`，`!a && b` 是 `(!a) && b`（《[词法和语法](syntax.md#fixity)》 第 7 节）。打开 `num` 的源（每个程序）从开头起看得见它们，另一个看得见的声明给同一个符号是错误。`inf` 是没有参数的函数，算术把它当作 +∞，作次数、上限时是不限（《[变量与作用域](variables.md#global-values)》 第 2 节）。
+- `num`：非负整数和比它们都大的 `inf`；`(literal integer num)` 让它是不带后缀的整数字面量的类型（《[词法和语法](syntax.md#literals)》 第 8 节），值是核心读出的 `u64`，直接用。
+- 运算符的声明：`||` 1、`&&` 2、`!` 3（前缀）、比较 4（不结合，`a < b < c` 是错误）、`+ -` 5、`* /` 6，都左结合；`!a < b` 是 `!(a < b)`，`!a && b` 是 `(!a) && b`（《[词法和语法](syntax.md#fixity)》 第 7 节）。打开 `num` 的源（每个程序）从开头起看得见它们，另一个看得见的声明给同一个符号是错误。`inf` 是没有参数的 `@inline` 定义 `(def @inline (inf) 0xffffffffffffffff)`，即最大的 `u64`，算术把它当作 +∞，作次数、上限时是不限（《[变量与作用域](variables.md#global-values)》 第 2 节）。宿主要这个值时用 std 的 Rust 常数 `tenon_lang::rt::num::INF`。
 - `! && ||`：条件，得 1 或 0；`&&`、`||` 从左到右短路（第 1 节）。`!` 和 `eq`、`ord`、`arith` 的 `num`、`text` 实现的代码是 `tenon_lang::rt::num` 的有类型宿主函数（第 1.2 节），同别的内置函数一样调用。
 - `&&`、`||` 是 `if` 上的 `@inline` 定义：`(def @inline (&& a b) (if (a == 0) 0 (if b 1 0 a) a))`、`(def @inline (|| a b) (if (a == 0) (if b 1 0 a) 1 a))`；`b` 读所在这一步的值，不读 `if` 交给它的 `a`（《[求值](evaluation.md#operator-reading)》 第 5 节）。
 - trait `eq`、`ord`、`arith` 和它们的实现，元组的 `eq`、`ord` 由语言的规则给出：《[trait 和实现](traits.md#builtin-traits)》 第 7 节。`@equality`、`@order` 标出核心用的那两个 trait（`==`、`distinct`、`same`、`first` 用 `eq`，`<` 用 `ord`）。
@@ -206,7 +207,9 @@ l |> (id != 1)                                         # [0, 1]
 文本，程序写出和检查的。
 
 ```
-(foreign @strings text str)
+(foreign text str)
+(literal string text io.of_literal)
+(extern @pure (io.of_literal @literal s) text)
 (extern (io.print x:a...) where a: show)
 (extern (io.assert c:num msg:text))
 (trait @display (show a) @pure (show x:a) text)
@@ -218,7 +221,8 @@ l |> (id != 1)                                         # [0, 1]
 
 | 函数 | 含义 |
 |---|---|
-| `text` | 文本；字符串字面量的类型 |
+| `text` | 文本；`(literal string text io.of_literal)` 让它是字符串字面量的类型 |
+| `of_literal` | 字符串字面量的转换：程序开始时把每个字符串字面量去掉转义后的内容变成文本（`tenon_lang::rt::io::of_literal`，收 `&str`）；参数标 `@literal`，程序不能调用（《[词法和语法](syntax.md#literals)》 第 8 节） |
 | `(print X ...)` | 没有返回值：先按写出的顺序求出各个值，再逐个照它的类型的 `show` 写出（《[trait 和实现](traits.md#builtin-traits)》 第 7 节），用空格隔开、换行结尾写到 stderr，收到的值原样传下。每个值：表达式照 `num` 参数求值，写成数（`inf` 写 `inf`）；文本原样；变量和步骤（调用、括号里的管线）按它的值写（《[值、类型和管线](pipeline.md#equality-printing)》 第 5 节）：列表写成 `[a, b, ...]`，一个元素只写那个元素，none 写 `none`，别名的值照它的 `show`；单独写的函数名照《[求值](evaluation.md#bare-names)》 第 4 节的规则：只少最后一个参数、又有上一步的输出时求值，写出结果（在列表上 `l \| (print inc)` 照接点的规则 map，写 `[2, 3]`）；否则（程序顶层开头没有上一步的输出、还少别的参数）是函数值，函数类型没有 `show`，检查报错（`print writes inc: num->num has no show: function values have no impls`；函数变量、给出函数值或含函数值的值的写法也一样）；别的名字照表达式读，不是变量、函数的名字是未知的名字（`unknown name zzz`） |
 | `(assert C "MSG")` | 没有返回值：求一次 `C`，不是 0 时收到的值原样传下；是 0 时这次运行以错误 `MSG` 结束（运行时错误，和其他错误一样返回，不 panic，《[检查与警告](errors.md#runtime)》） |
 | `show` | trait `show` 的方法：值的写法，`print` 和程序的值用它（《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。`num` 的实现把 `inf` 写成 `inf`；元组的由语言的规则给出，写成 `(a, b, ...)` |

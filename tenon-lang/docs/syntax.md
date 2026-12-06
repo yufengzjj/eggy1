@@ -1,18 +1,18 @@
 # 词法和语法
 
-源文本怎样分成记号和项：词法、一行一项、文法、类型的写法、三层和运算符表达式、调用还是分组、运算符的声明。名字怎样查找见《[名字和模块](modules.md)》，外部类型和字面量的类型见《[值、类型和管线](pipeline.md#foreign)》 第 4 节。
+源文本怎样分成记号和项：词法、一行一项、文法、类型的写法、三层和运算符表达式、调用还是分组、运算符的声明、字面量的绑定。名字怎样查找见《[名字和模块](modules.md)》，外部类型和字面量的类型见《[值、类型和管线](pipeline.md#foreign)》 第 4 节。
 
 <a id="lexical"></a>
 ## 1. 词法：名字、符号串、数、字符串和记号
 
 - 空白只用来分隔；`#` 到行尾是注释。换行分开顶层的项（第 2 节）。
 - **名字**以字母或 `_` 开头，只含字母、数字和 `_`：`max_size`、`use_cache`、`x2`。名字里没有符号字符，所以 `a-b` 是 `a`、`-`、`b` 三个词（`a - b`），`x/2` 是 `x / 2`。名字可以带上它的模块，写成**全名** `MODULE.NAME`（《[名字和模块](modules.md#modules)》 第 2 节）：两段都照上面的规则，中间一个 `.`，两边不能有空白。只有一层模块：`a.b.c` 报 `a name has one '.' at most: MODULE.NAME`，`x.2` 报 `a name part starts with a letter or _: x.2`。名字后面紧接 `::NAME ...` 是一个 **Rust 路径**（`tenon_lang::rt::num::add`），一个记号，只写在登记的源的 `@rust PATH` 和 `(rust MODULE)` 里（《[语言的模块](std.md#rust-paths)》）。
-- **符号字符**是 `! $ % & * + , - . / : < = > ? @ ^ | ~`。连续的符号字符按一整串读成一个记号，不拆开。一串恰好是 `|>` `=` `:` `,` `.` `@` `->` `...` 之一时是语法记号：`|>` 分开管线的步骤，`=` 是定义和赋值，`:` 写类型，`,` 隔开元组的位置，`@` 写属性，`->` 写函数类型，`...` 写取多个实参的参数；`.` 单独没有用处。别的串都是**运算符名**：`+`、`==`、`||`、`|>`、`+.`、`<=>`、`=-` 各是一个运算符名。所以 `a+b` 是三个词，`!!3` 是运算符名 `!!` 和 `3`（报 `!! is no prefix operator here: ...`，写 `!(!3)`），`x=-1` 是 `x`、`=-`、`1`（写 `x = -1`），`(a,-b)` 里的 `,-` 是一个运算符名（写 `(a, -b)`）。运算符名可以带模块，`num.+` 是一个记号（名字、`.`、紧接着的符号串），用法同短名（第 7 节）。名字和符号连写不是一个名字：`(def (add+ x) ...)` 报 `a name is letters, digits and _, an operator name only symbols: add+`。`(`、`)`、`[`、`]`、`"`、`#` 不是符号字符。
-- **类型位置**按类型文法读（第 4 节）：类型从符号串里按需要切出 `:`、`<`、`>`、`|>`、`?`、`->`、`,`、`...`，所以 `g:<none | some: a>` 的 `:<`、`X??` 的 `??`、`a?)`、`<a | b>= 3` 的 `>=` 都照类型读。表达式里不切。
-- **数**（整数字面量）是十进制非负整数，最大 18446744073709551614（2^64 - 2；再大报 `number too large`）。它的类型是登记的源声明为 `@integers` 的外部类型，即模块 `num` 的 `num`（《[值、类型和管线](pipeline.md#foreign)》 第 4 节）。
-- **字符串**写在双引号里：`"n is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白、`;` 和符号都是字符串的一部分。打印时照读入时的写法写回。字符串字面量是一个文本值，类型是登记的源声明为 `@strings` 的外部类型，即模块 `io` 的 `text`（《[值、类型和管线](pipeline.md#foreign)》 第 4 节）；它和数一样是一项，凡是取一个值的地方都可以写，和参数的类型怎样写无关：要文本的参数（`assert` 的消息、`print` 的值、`def` 的 `s:text`）、类型是类型变量或没写类型的参数（`(id "x")`、`(same "a" "b")`、`(def (f s) s)` 之后的 `(f "y")`）、列表参数（照接点的规则作成只含它的列表：`(distinct "a")` 给出 `[a]`）、元组的位置、表达式的操作数，或一步、单独一条顶层语句（它的值是这段文本）。接不上所在的位置是检查时的类型错误：`(1 + "x")` 报 `1 + "x" has operands of two types: num and text`，函数类型的位置上 `(filter "x" l)` 报 `filter takes c:a->num; "x" gives text, not a num`。
-- `inf` 不是字面量，是模块 `num` 的没有参数的函数 `(extern @pure (inf) num)`，给出比所有整数都大的数（+∞，《[表达式](expressions.md#operators)》 第 1 节）；名字照一般的规则查找（《[名字和模块](modules.md#lookup)》 第 4 节）：可以写全名 `num.inf`，参数不能叫 `inf`（看得见的全局名字），程序在自己的模块里定义 `inf` 之后，不带模块写 `inf` 有歧义（`inf is ambiguous: program.inf and num.inf are both visible; write one of them`）。空列表同样是模块 `list` 的没有参数的函数 `empty` 给出的值（《[值、类型和管线](pipeline.md#lists)》 第 2 节）。
-- 其他记号：`( ) [ ]`。`[` `]` 和 `?` 只写在类型里（列表 `[X]`、`X?`；没有列表的字面量，空列表是 `empty`；`X?` 是带 `@postfix` 的别名的写法，《[值、类型和管线](pipeline.md#opt)》 第 3 节）。类型的位置上 `<` `>` 括起和类型，`|>` 隔开它的选项，`:` 写选项带的值的类型（`<none | some: num>`，《[和类型、case 和类型别名](sums.md#sum-types)》 第 1 节）；别处它们是运算符名。别的字符（如 `;`）报 `unexpected character ';' in pipeline`。
+- **符号字符**是 `! $ % & * + , - . / : < = > ? @ ^ | ~`。连续的符号字符按一整串读成一个记号，不拆开。一串恰好是 `|>` `=` `:` `,` `.` `@` `->` `...` 之一时是语法记号：`|>` 分开管线的步骤，`=` 是定义和赋值，`:` 写类型，`,` 隔开元组的位置，`@` 写属性，`->` 写函数类型，`...` 写取多个实参的参数；`.` 单独没有用处。别的串都是**运算符名**：`+`、`==`、`||`、`|`、`+.`、`<=>`、`=-` 各是一个运算符名。所以 `a+b` 是三个词，`!!3` 是运算符名 `!!` 和 `3`（报 `!! is no prefix operator here: ...`，写 `!(!3)`），`x=-1` 是 `x`、`=-`、`1`（写 `x = -1`），`(a,-b)` 里的 `,-` 是一个运算符名（写 `(a, -b)`）。运算符名可以带模块，`num.+` 是一个记号（名字、`.`、紧接着的符号串），用法同短名（第 7 节）。名字和符号连写不是一个名字：`(def (add+ x) ...)` 报 `a name is letters, digits and _, an operator name only symbols: add+`。`(`、`)`、`[`、`]`、`"`、`#` 不是符号字符。
+- **类型位置**按类型文法读（第 4 节）：类型从符号串里按需要切出 `:`、`<`、`>`、`|`、`?`、`->`、`,`、`...`，所以 `g:<none | some: a>` 的 `:<`、`X??` 的 `??`、`a?)`、`<a | b>= 3` 的 `>=` 都照类型读。表达式里不切。
+- **数**（整数字面量）是十进制的数字，或 `0x` 之后的十六进制数字（`0x1f`、`0x1F`），按进制尽量多读。紧接着数字的字母或 `_` 开头的部分是**后缀**：`3u8`、`0xff_b8`（`0xff` 带后缀 `b8`）；`_` 可以把后缀隔开，去掉它之后后缀是一个不带模块的名字。后缀以 `a`–`f`（大小写）开头又没有 `_` 时报错：`12f32` 报 `write 12_f32: a suffix that starts with a-f is separated by _`，所以一个后缀在十进制和十六进制后面写法一样。数字之间不能用 `_` 分组：`1_000` 报 `1_000: a suffix is a name after the digits, and _ does not group digits`；`0x` 后面没有十六进制数字报 `0x: 0x is followed by hex digits`。不带后缀的数是 `u64` 里的值，`0` 到 `18446744073709551615`（`0xffffffffffffffff`）都能写，再大是读入错误：`number too large: 18446744073709551616; a number past 18446744073709551615 has the suffix of a wider type`。数的类型由看得见的 `(literal ...)` 项给（第 8 节）：不带后缀的是 `(literal integer TYPE)` 的类型（std 的 `num`），带后缀的是绑定这个后缀的项给的类型。打印时照写的样子写回（`0x1f`、`3u8`）。
+- **字符串**写在双引号里：`"n is at most 6"`。只认两种转义：`\"` 是引号，`\\` 是反斜杠；别的 `\` 报 `unknown escape`。字符串不跨行（行尾还没收尾报 `unclosed string`），里面的 `#`、括号、空白、`;` 和符号都是字符串的一部分。打印时照读入时的写法写回。字符串字面量的类型由看得见的 `(literal string TYPE MODULE.FN)` 给（第 8 节），std 的是模块 `io` 的 `text`；它和数一样是一项，凡是取一个值的地方都可以写，和参数的类型怎样写无关：要文本的参数（`assert` 的消息、`print` 的值、`def` 的 `s:text`）、类型是类型变量或没写类型的参数（`(id "x")`、`(same "a" "b")`、`(def (f s) s)` 之后的 `(f "y")`）、列表参数（照接点的规则作成只含它的列表：`(distinct "a")` 给出 `[a]`）、元组的位置、表达式的操作数，或一步、单独一条顶层语句（它的值是这段文本）。接不上所在的位置是检查时的类型错误：`(1 + "x")` 报 `1 + "x" has operands of two types: num and text`，函数类型的位置上 `(filter "x" l)` 报 `filter takes c:a->num; "x" gives text, not a num`。
+- `inf` 不是字面量，是模块 `num` 的没有参数的 `@inline` 定义 `(def @inline (inf) 0xffffffffffffffff)`，给出比所有别的数都大的数（+∞，《[表达式](expressions.md#operators)》 第 1 节）；名字照一般的规则查找（《[名字和模块](modules.md#lookup)》 第 4 节）：可以写全名 `num.inf`，参数不能叫 `inf`（看得见的全局名字），程序在自己的模块里定义 `inf` 之后，不带模块写 `inf` 有歧义（`inf is ambiguous: program.inf and num.inf are both visible; write one of them`）。打印照写的样子写 `inf`。空列表同样是模块 `list` 的没有参数的函数 `empty` 给出的值（《[值、类型和管线](pipeline.md#lists)》 第 2 节）。
+- 其他记号：`( ) [ ]`。`[` `]` 和 `?` 只写在类型里（列表 `[X]`、`X?`；没有列表的字面量，空列表是 `empty`；`X?` 是带 `@postfix` 的别名的写法，《[值、类型和管线](pipeline.md#opt)》 第 3 节）。类型的位置上 `<` `>` 括起和类型，`|` 隔开它的选项，`:` 写选项带的值的类型（`<none | some: num>`，《[和类型、case 和类型别名](sums.md#sum-types)》 第 1 节）；别处它们是运算符名。别的字符（如 `;`）报 `unexpected character ';' in pipeline`。
 
 <a id="lines"></a>
 ## 2. 一行一项
@@ -45,7 +45,7 @@ HEAD    := FOREIGN | ALIAS | '(' (FOREIGN | ALIAS) LETTER+ ')' | '[' LETTER ']' 
 statement := program
 program := step ('|>' step)*               # 一条序列，给出最后一步给出的值，不管是什么类型
 step    := NAME                            # 不带参数的函数（包括 def 定义的），或变量、参数的值（《[函数定义](functions.md#calls-closures)》 第 3 节）
-         |> expr                            # 写出的值：字面量或运算符表达式（《[表达式](expressions.md#operators)》 第 1 节）
+         | expr                            # 写出的值：字面量或运算符表达式（《[表达式](expressions.md#operators)》 第 1 节）
          | NAME '=' item                   # 给全局变量赋值：右边是那个变量的类型的值参数的实参；绑定局部变量：右边是一步（《[变量与作用域](variables.md#assignment-rhs)》 第 6 节）
          | NAME ':' TYPE '=' item          # 绑定函数变量（《[函数定义](functions.md#function-values)》 第 8 节）
          | '(' FUNC arg* last? ')'         # 函数调用（《[函数定义](functions.md#calls-closures)》 第 3 节）
@@ -54,9 +54,9 @@ step    := NAME                            # 不带参数的函数（包括 def 
 last    := NAME | '(' program ')'          # 写出的最后一个参数（《[函数定义](functions.md#calls-closures)》 第 3 节）
 expr    := operand (OP operand)*          # 运算符表达式：写成中缀和前缀的调用（《[表达式](expressions.md#operators)》 第 1 节）；先只按字面读成一串，结构由看得见的声明给（第 5、7 节）
 operand := OP* atom                        # 紧挨着操作数的运算符是前缀的
-atom    := NUM |> STRING                    # 字面量
-         |> item                            # 操作数：值参数的实参，类型由检查给
-item    := NAME |> NUM |> STRING |> TUPLE     # 一项：名字、字面量、元组（《[元组](tuples.md)》）
+atom    := NUM | STRING                    # 字面量
+         | item                            # 操作数：值参数的实参，类型由检查给
+item    := NAME | NUM | STRING | TUPLE     # 一项：名字、字面量、元组（《[元组](tuples.md)》）
          | '(' FUNC arg* last? ')'         # 调用
          | '(' program ')'                 # 括号里的管线：一条序列，给出最后一步的值
 OP      := 运算符名，可带模块 M.SYM          # 不是保留的符号串的符号串（第 1 节）
@@ -102,7 +102,7 @@ ATYPE   := TYPE                            # 外部类型的类型参数（《[�
 ## 7. 运算符的声明
 
 ```
-(infix left|>right|>none N SYM ...)    # N 是 0–9 的一个数字；SYM 是本模块的运算符名
+(infix left|right|none N SYM ...)    # N 是 0–9 的一个数字；SYM 是本模块的运算符名
 (prefix N SYM ...)
 ```
 
@@ -111,3 +111,21 @@ ATYPE   := TYPE                            # 外部类型的类型参数（《[�
 - `M.SYM` 写的运算符（`a toy.+. b`）按模块 `M` 的声明，`M` 读入就行，不必打开；声明项里的 `SYM` 不带模块（带了报 `num.!: a declaration names the operators of its own module, without one`）。
 - 一个源里同一个符号、同一种（中缀或前缀）看得见的声明多于一个是错误，在第二个变得看得见的项（声明项或 `import`）上报：`+ is declared infix twice here: num (infix left 5) and program (infix left 5)`；两个打开的模块各声明一次也算。一项里同一个符号写两次报 `~~ is written twice in one declaration`。
 - 打印照打印处看得见的声明加括号（找不到时用函数所在模块的声明），`--show-builtins` 按源的次序列出每个模块的声明项。
+
+<a id="literals"></a>
+## 8. 字面量的绑定
+
+```
+(literal integer TYPE)               # 不带后缀的整数的类型：TYPE 的载体是 word
+(literal integer SUFFIX MODULE.FN)   # 带后缀 SUFFIX 的整数：FN 转换，类型是 FN 的结果类型
+(literal string TYPE MODULE.FN)      # 字符串：FN 转换，FN 的结果类型是 TYPE
+```
+
+- 核心只认两种字面量：数（第 1 节）和字符串。它们的类型和值由库或程序的 `(literal ...)` 项给；std 写 `(literal integer num)`（模块 `num`）和 `(literal string text io.of_literal)`（模块 `io`）。`integer`、`string` 只在项里按位置认，不是保留字；`literal` 是保留字。
+- **不带后缀的整数**的值是核心读出的 `u64`，直接用，不转换（编译时的常数）；类型是 `(literal integer TYPE)` 的 `TYPE`，载体必须是 `word`：`(literal integer text)` 报 `(literal integer text): text is not carried by word, as integer literals without a suffix are`。
+- **带后缀的整数和字符串**经 `FN` 转换。`FN` 写全名 `MODULE.FN`（`(literal integer w of_literal)` 报 `of_literal: the function that converts literals is written MODULE.FN`），是登记的源里的 `@pure` 的 `extern`，恰好一个参数，参数标 `@literal`、不写类型：`(extern @pure (of_literal @literal s) text)`。宿主的函数收 `&str`（`Shape::Str`）：数是去掉后缀和 `_` 的数字，照写的样子（`"123"`、`"0xff"`，不带后缀的范围限制，`99999999999999999999s` 也读得进来），字符串是去掉转义后的内容。范围由 `FN` 自己查，它给出的错误是运行时错误。别的函数报 `(literal integer w io.print): io.print converts no literals: a function that does is a @pure extern with one @literal parameter`；字符串的 `FN` 给别的类型报 `(literal string num io.of_literal): io.of_literal gives text, not num`。
+- 带 `@literal` 参数的函数程序不能调用，名字查到它就报 `of_literal converts literals; a program does not call it`，所以字面量的文本在程序里写不出来。
+- **转换的时刻**：程序开始时，在任何一步之前，把程序（连同它读入的库）的所有带后缀的整数和字符串字面量按第一次读到的次序各转换一次（同样的文本和函数只转换一次），存起来，读字面量时取存下的值；一个转换失败，程序在开始时就以这个错误结束，即使那个字面量所在的代码不会运行。`tenon repl` 的每一项开始时同样转换。检查时只核对类型，不跑宿主的代码，所以只声明不带代码的库（`Library::declared`）照样能检查和编译成 Rust。
+- 绑定的**作用范围**同运算符的声明（第 7 节）：作用于写它的模块和打开那个模块的源，写到之后才生效（本模块按项在源文本里的位置；打开的模块从 `import` 项起）；`@inline` 的体按定义处。
+- 报错写在字面量处，同名字查找"用到时才报"：一个源里看得见的 `(literal integer TYPE)` 多于一个，`3` 报 `3: integer literals are bound twice here: num (literal integer num) and lits2 (literal integer num)`；同一后缀看得见两个绑定报 `12s: the literal suffix s is bound twice here: toy (literal integer s toy.sym_of) and lits (literal integer s toy.sym_of)`；字符串绑定多于一个同样（`string literals are bound twice here`）。后缀没有看得见的绑定报 `unknown literal suffix u7 in 3u7`；没有看得见的 `(literal integer TYPE)` 时写不带后缀的数报 `no (literal integer ...) is visible: 3 has no type`，字符串同样（`no (literal string ...) is visible: "abc" has no type`）。
+- `--show-builtins` 在每个模块的声明项里按源的次序列出它的 `(literal ...)` 项。

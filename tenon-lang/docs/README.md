@@ -12,7 +12,7 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | [程序](program.md) | 程序和顶层项；程序的库、序言和宿主；运行和运行的设定 |
 | [词法和语法](syntax.md) | 词法（名字、符号串、数、字符串、注释、记号）；一行一项；文法；类型的写法；三层和运算符表达式；调用还是分组、保留字、参数个数；运算符的声明 |
 | [名字和模块](modules.md) | 名字的种类（变量和函数）；模块和全名；`import`、`@qualified` 和打开；导入的模块里的语句；名字解析和歧义；重新定义别的模块的名字；名字的打印；只有登记的源能写的项，运算符名和声明 |
-| [值、类型和管线](pipeline.md) | 值和类型；列表 `[X]`；`X?`；外部类型（`@integers`、`@strings`、`@brackets`、类型参数）；相等和打印；管线和赋值的语义 |
+| [值、类型和管线](pipeline.md) | 值和类型；列表 `[X]`；`X?`；外部类型（`@brackets`、类型参数）；字面量的类型；相等和打印；管线和赋值的语义 |
 | [求值](evaluation.md) | 求值的模型；缺的参数；步骤之间传值；接点的规则（`@junction`、`@convert` 的选法）；单独写的函数名；运算符表达式读什么；顶层；元组的传递；部分应用；完整例子 |
 | [变量与作用域](variables.md) | 全局变量的作用域（动态）、值、时间、开关；局部变量（值变量、函数变量、明确赋值）；赋值的右边；顶层定义全局变量 |
 | [函数定义](functions.md) | `def`；值参数和函数参数、推断和推广；调用和闭包；一次运行和 `@inline`；返回类型；重新定义、先调用后定义、递归、自尾调用；函数类型和函数值；`@junction`、`@convert` 的定义 |
@@ -63,7 +63,8 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | 值和类型 | [pipeline.md #values](pipeline.md#values) |
 | 列表 `[X]`、`empty` | [pipeline.md #lists](pipeline.md#lists) |
 | `X?`、`none`、`some`、`X??` | [pipeline.md #opt](pipeline.md#opt) |
-| 外部类型、载体、`@integers`、`@strings`、`@brackets`、类型参数 | [pipeline.md #foreign](pipeline.md#foreign) |
+| 外部类型、载体、`@brackets`、类型参数 | [pipeline.md #foreign](pipeline.md#foreign) |
+| 数和字符串字面量、后缀、`(literal ...)` 的绑定、`@literal` 参数 | [syntax.md #literals](syntax.md#literals) |
 | 相等、打印 | [pipeline.md #equality-printing](pipeline.md#equality-printing) |
 | 管线、赋值的语义（`let`） | [pipeline.md #pipeline](pipeline.md#pipeline) |
 | 求值的模型、函数名就是调用、纯的参数 | [evaluation.md #model](evaluation.md#model) |
@@ -118,7 +119,7 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | 运行时失败 | [errors.md #runtime](errors.md#runtime) |
 | 警告 | [errors.md #warnings](errors.md#warnings) |
 | `extern` 的写法、`@pure`、运算符的声明、实现的分派 | [std.md #declarations](std.md#declarations) |
-| `foreign` 的写法、载体、`@integers`、`@strings`、`@brackets` | [std.md #foreign-declarations](std.md#foreign-declarations) |
+| `foreign` 的写法、载体、`@brackets` | [std.md #foreign-declarations](std.md#foreign-declarations) |
 | `opt`：`(opt a)`、`else` | [std.md #opt](std.md#opt) |
 | `list`：`filter`、`any`、`all`、`empty`、`index`、`distinct`、`map`、`flat_map`、`filter_map`、`one`、`concat` | [std.md #list](std.md#list) |
 | `pipe`：`id`、`union`、`first`、`if`、`same` | [std.md #pipe](std.md#pipe) |
