@@ -1,8 +1,8 @@
 # A variable holds the value its right side gives, of the type the check gives it: a pipeline
 # that maps size over a list makes a [num] variable, read as a value and as a step.
 (import "toy")
-(def (f g) g | t = (union id (sym "x")) | ns = (t | size) | (print ns) | ns | (list.index 1))
-(sym "x + y") | f
+(def (f g) g |> t = (union id (sym "x")) |> ns = (t |> size) |> (print ns) |> ns |> (list.index 1))
+(sym "x + y") |> f
 
 # expect stderr: [5, 1]
 # expect value: 1
@@ -10,16 +10,16 @@
 # ---
 # An element, a text and a tuple are values a variable holds alike.
 (import "toy")
-(def (f g) g | x = main | s = (x | show) | p = ((else 0 (size x)), s) | (print (size x) s p) | (sym s))
-(sym "x + y") | (union id (sym "x")) | f
+(def (f g) g |> x = main |> s = (x |> show) |> p = ((else 0 (size x)), s) |> (print (size x) s p) |> (sym s))
+(sym "x + y") |> (union id (sym "x")) |> f
 
 # expect error: def (f g): x gives a?, where an a is needed: write (else D x)
 
 # ---
 # A number variable reads in an expression and as a step alike.
 (import "toy")
-(def (f g) g | n = (on_main 0 size) | (print (n + 1)) | n)
-(sym "x + y") | f
+(def (f g) g |> n = (on_main 0 size) |> (print (n + 1)) |> n)
+(sym "x + y") |> f
 
 # expect stderr: 6
 # expect value: 5
@@ -27,16 +27,16 @@
 # ---
 # A variable has one type: a later binding of another type is an error.
 (import "toy")
-(def (f g:[sym]) g | n = (size main) | n = rewrite)
-(sym "x + y") | f
+(def (f g:[sym]) g |> n = (size main) |> n = rewrite)
+(sym "x + y") |> f
 
 # expect error: def (f g): main gives sym?, where a sym is needed: write (else D main)
 
 # ---
 # A [num] variable is no number.
 (import "toy")
-(def (f g:[sym]) g | ns = ((union id id) | size) | (if (ns > 1) id rewrite))
-(sym "x + y") | f
+(def (f g:[sym]) g |> ns = ((union id id) |> size) |> (if (ns > 1) id rewrite))
+(sym "x + y") |> f
 
 # expect error: def (f g): ns holds [num], not a num
 
@@ -44,8 +44,8 @@
 # A top-level item whose value is a list defines a variable of the top level, not a number:
 # reading it where a number is wanted is an error.
 (import "toy")
-t = ((sym "x + y") | (union id (sym "x")))
-ns = (t | size)
+t = ((sym "x + y") |> (union id (sym "x")))
+ns = (t |> size)
 (print ns)
 n = (ns + 1)
 
@@ -54,21 +54,21 @@ n = (ns + 1)
 # ---
 # A top-level item whose value is a number defines a global variable, which a def reads.
 (import "toy")
-t = ((sym "x + y") | (union id (sym "x")))
-n = (t | main | size | (else 0))
+t = ((sym "x + y") |> (union id (sym "x")))
+n = (t |> main |> size |> (else 0))
 (def (f) (n + 1))
 (print f)
-(sym "x") | f
+(sym "x") |> f
 
-# expect error: n = (t | main | size | (else 0)): in @inline (else 0): the branches of case give sym->num and num
+# expect error: n = (t |> main |> size |> (else 0)): in @inline (else 0): the branches of case give sym->num and num
 
 # ---
 # A step that does not read the previous step's output gives its own value, whatever the value before is.
 (import "toy")
 (def (add k n:num) n + k)
-(def (g g2) g2 | main | 1 | 2)
-(print (1 | 2) (1 | (1 + 1)) ("a" | (sym "x")) ((1, 2) | 3) (1 | (add 1)) ((sym "x") | g))
-1 | 2
+(def (g g2) g2 |> main |> 1 |> 2)
+(print (1 |> 2) (1 |> (1 + 1)) ("a" |> (sym "x")) ((1, 2) |> 3) (1 |> (add 1)) ((sym "x") |> g))
+1 |> 2
 
 # expect stderr: 2 2 x 3 2 2
 # expect warning: 2 does not read the previous step's output, which is dropped
@@ -84,13 +84,13 @@ n = (t | main | size | (else 0))
 # A variable bound again takes the type it holds by its first binding and its uses, also
 # where that is not known yet at the binding.
 (import "toy")
-(def (f g) g | r = id | r = (size g) | r)
+(def (f g) g |> r = id |> r = (size g) |> r)
 
 # expect error: def (f g): r holds sym, so it cannot be bound to num: (size g) gives num
 
 # ---
 (import "toy")
-(def (f g) g | r = all_of | r = rewrite | (r | main))
+(def (f g) g |> r = all_of |> r = rewrite |> (r |> main))
 
 # expect signature f: (f g:[sym]) sym?
 # expect warning: (def (f g) ...) is never used: it runs only where a later item calls it

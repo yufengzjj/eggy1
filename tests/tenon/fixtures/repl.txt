@@ -1,7 +1,7 @@
 (import "mba")
 mba.num_type = "u32"
 t = (parse num_type "(a ^ b) + 2*(a & b)")
-t | simplify | main
+t |> simplify |> main
 (size t)
 :t (parse num_type "x")
 :t simplify

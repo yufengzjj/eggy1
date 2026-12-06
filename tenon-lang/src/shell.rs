@@ -88,7 +88,7 @@ const MORE: &str = "  .. ";
 
 const HELP: &str = "\
 Each item entered is the next item of one program, its statements on the value the one before gave.
-An item continues on the next line while a parenthesis is open or the line ends in |.
+An item continues on the next line while a parenthesis is open or the line ends in |>.
   :t EXPR        the type of EXPR on its own, not run
   :i NAME        what NAME is: signature, module, comment and definition, or type and value
   :browse [M]    the functions, types and variables of module M (the program's own by default)
@@ -249,11 +249,11 @@ fn lines() -> Box<dyn Lines> {
 }
 
 /// Whether the items `text` continue on the next line: a parenthesis open, or a last line
-/// that ends in `|`.
+/// that ends in `|>`.
 pub(crate) fn open(text: &str) -> bool {
     let depth: i32 = text.lines().map(|l| crate::lexer::depth_of(crate::lexer::code_part(l))).sum();
     let last = text.lines().map(|l| crate::lexer::code_part(l).trim()).rfind(|l| !l.is_empty());
-    depth > 0 || last.is_some_and(|l| l.ends_with('|'))
+    depth > 0 || last.is_some_and(|l| l.ends_with("|>"))
 }
 
 /// `tenon repl`: a session (`Session`) fed the items read, values and the output of commands

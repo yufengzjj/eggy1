@@ -1,13 +1,13 @@
 # A pure argument evaluated again after a function argument gave a variable it reads another
 # value gets the new value: here at, read by list.index at each application of pick.
 (import "toy")
-xs = ((sym "x") | (union id (sym "xy") (sym "xyz")))
+xs = ((sym "x") |> (union id (sym "xy") (sym "xyz")))
 n = 0
 (def (at) n - 1)
-(def (pick t:sym) (n = (size t) | (else 0 (size (else t (list.index at xs))))))
-(print ((sym "x") | (union id (sym "xy") id (sym "xy")) | pick))
+(def (pick t:sym) (n = (size t) |> (else 0 (size (else t (list.index at xs))))))
+(print ((sym "x") |> (union id (sym "xy") id (sym "xy")) |> pick))
 (def (f) (list.index at xs))
-(print ((sym "q") | (union (n = 1 | f) (n = 3 | f) (n = 2 | f) (n = 3 | f))))
+(print ((sym "q") |> (union (n = 1 |> f) (n = 3 |> f) (n = 2 |> f) (n = 3 |> f))))
 
 # expect stderr: [1, 2, 1, 2]
 # expect stderr: [x, xyz, xy, xyz]
@@ -15,10 +15,10 @@ n = 0
 # ---
 # An argument that is not pure is evaluated at every application: count prints each time.
 (import "toy")
-xs = ((sym "x") | (union id (sym "x + y")))
-(def (count) (print "evaluated") | 0)
+xs = ((sym "x") |> (union id (sym "x + y")))
+(def (count) (print "evaluated") |> 0)
 (def (g) (list.index count xs))
-(print ((sym "q") | (union g g g)))
+(print ((sym "q") |> (union g g g)))
 
 # expect stderr: evaluated
 # expect stderr: evaluated

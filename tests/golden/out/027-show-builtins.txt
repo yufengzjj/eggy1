@@ -51,10 +51,16 @@ eggy1 --show-builtins
 # --- module num (the language, which every program opens)
 # Non-negative integers and inf, greater than all of them; the type of integer literals.
 (foreign @integers num word)
+(infix left 1 ||)
+(infix left 2 &&)
+(prefix 3 !)
+(infix none 4 == != < <= > >=)
+(infix left 5 + -)
+(infix left 6 * /)
 # The number greater than every other, which arithmetic takes as +infinity.
 (extern @pure (num.inf) num)
 # 1 when a is 0.
-(extern @pure (num.! a:num) num)
+(extern @prefix @pure (num.! a:num) num)
 (trait @equality (eq a) @pure (== x:a y:a) num)
 (trait @order (ord a) @pure (< x:a y:a) num)
 (trait (arith a) @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a)

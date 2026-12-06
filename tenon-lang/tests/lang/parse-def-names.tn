@@ -1,12 +1,12 @@
 # A def name may not be a variable, function or form; a def may take any other name.
 (import "toy")
-(def @inline (g) (clip cap) | upper)
+(def @inline (g) (clip cap) |> upper)
 
 # expect warning: (def @inline (g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def (g t) t | (clip cap) | upper)
+(def (g t) t |> (clip cap) |> upper)
 
 # expect warning: (def (g t) ...) is never used: it runs only where a later item calls it
 
@@ -96,13 +96,13 @@
 
 # ---
 (import "toy")
-(def (toy.limit g) g | id)
+(def (toy.limit g) g |> id)
 
 # expect error: def (toy.limit g): the name of a variable
 
 # ---
 (import "toy")
-(def (toy.skip g) g | id)
+(def (toy.skip g) g |> id)
 
 # expect error: def (toy.skip g): the name of a function or form
 
@@ -120,25 +120,25 @@
 
 # ---
 (import "toy")
-(def (toy.upper g) g | id)
+(def (toy.upper g) g |> id)
 
 # expect error: def (toy.upper g): the name of a function or form
 
 # ---
 (import "toy")
-(def (toy.best g) g | id)
+(def (toy.best g) g |> id)
 
 # expect error: def (toy.best g): the name of a function or form
 
 # ---
 (import "toy")
-(def (toy.drop_first g) g | id)
+(def (toy.drop_first g) g |> id)
 
 # expect error: def (toy.drop_first g): the name of a function or form
 
 # ---
 (import "toy")
-(def (toy.memo g) g | id)
+(def (toy.memo g) g |> id)
 
 # expect error: def (toy.memo g): the name of a function or form
 
@@ -156,18 +156,18 @@
 
 # ---
 (import "toy")
-(def (toy.pipeline g) g | all_of)
+(def (toy.pipeline g) g |> all_of)
 
 # ---
 (import "toy")
-(def (toy.rewrite g) g | all_of)
+(def (toy.rewrite g) g |> all_of)
 
 # ---
 (import "toy")
-(def (toy.steps g) g | all_of)
+(def (toy.steps g) g |> all_of)
 
 # ---
 (import "toy")
-(def (fast_path t) t | id)
+(def (fast_path t) t |> id)
 
 # expect warning: (def (fast_path t) ...) is never used: it runs only where a later item calls it

@@ -2,15 +2,15 @@
 (import "toy")
 v = (sym "x")
 (print "0 && b && c:")
-(v | (if (0 && ((print "b") | size) && ((print "c") | size)) id id))
+(v |> (if (0 && ((print "b") |> size) && ((print "c") |> size)) id id))
 (print "1 && b && c:")
-(v | (if (1 && ((print "b") | size) && ((print "c") | size)) id id))
+(v |> (if (1 && ((print "b") |> size) && ((print "c") |> size)) id id))
 (print "1 || b || c:")
-(v | (if (1 || ((print "b") | size) || ((print "c") | size)) id id))
+(v |> (if (1 || ((print "b") |> size) || ((print "c") |> size)) id id))
 (print "0 || b || c, size is 1, so c is not needed:")
-(v | (if (0 || ((print "b") | size) || ((print "c") | size)) id id))
+(v |> (if (0 || ((print "b") |> size) || ((print "c") |> size)) id id))
 (print "b + c > 0:")
-(v | (if (((print "b") | size) + ((print "c") | size) > 0) id id))
+(v |> (if (((print "b") |> size) + ((print "c") |> size) > 0) id id))
 
 # expect stderr: 0 && b && c:
 # expect stderr: 1 && b && c:
@@ -22,8 +22,8 @@ v = (sym "x")
 # expect stderr: b + c > 0:
 # expect stderr: b
 # expect stderr: c
-# expect warning: v | (if (1 && ((print "b") | size) && ((print "c") | size)) id id) does not read the previous step's output, which is dropped
-# expect warning: v | (if (1 || ((print "b") | size) || ((print "c") | size)) id id) does not read the previous step's output, which is dropped
-# expect warning: v | (if (0 || ((print "b") | size) || ((print "c") | size)) id id) does not read the previous step's output, which is dropped
-# expect warning: v | (if (((print "b") | size) + ((print "c") | size) > 0) id id) does not read the previous step's output, which is dropped
+# expect warning: v |> (if (1 && ((print "b") |> size) && ((print "c") |> size)) id id) does not read the previous step's output, which is dropped
+# expect warning: v |> (if (1 || ((print "b") |> size) || ((print "c") |> size)) id id) does not read the previous step's output, which is dropped
+# expect warning: v |> (if (0 || ((print "b") |> size) || ((print "c") |> size)) id id) does not read the previous step's output, which is dropped
+# expect warning: v |> (if (((print "b") |> size) + ((print "c") |> size) > 0) id id) does not read the previous step's output, which is dropped
 # expect value: x

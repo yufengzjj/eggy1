@@ -1,45 +1,45 @@
 # A failing assert ends the run with its message, also past the time limit; malformed print and assert calls.
 (import "toy")
 x3 = (sym "x + 253")
-x3 | main | (assert ((else 0 size) > 3) "not \"big\" \\ (#)") | rewrite
+x3 |> main |> (assert ((else 0 size) > 3) "not \"big\" \\ (#)") |> rewrite
 
 # expect error: (else 0 size) > 3 gives sym->num, not a num
 
 # ---
 (import "toy")
 x3 = (sym "x + 253")
-x3 | main | time_limit = 0 | (assert 0 "past the limit too")
+x3 |> main |> time_limit = 0 |> (assert 0 "past the limit too")
 
 # expect error: past the limit too
 
 # ---
 (import "toy")
-(sym "x") | main | (assert 1)
+(sym "x") |> main |> (assert 1)
 
 # expect error: the program writes its value (assert 1) (no @junction here hands it the value it reads): a function without a result has no show: function values have no impls
 
 # ---
 (import "toy")
-(sym "x") | main | (assert 1 x)
+(sym "x") |> main |> (assert 1 x)
 
 # expect error: unknown name x
 
 # ---
 (import "toy")
-(sym "x") | main | (print)
+(sym "x") |> main |> (print)
 
 # expect stderr: x
 # expect value: x
 
 # ---
 (import "toy")
-(sym "x") | main | (print "a)
+(sym "x") |> main |> (print "a)
 
 # expect error: unclosed string: "a)
 
 # ---
 (import "toy")
-(sym "x") | main | (print "a\n")
+(sym "x") |> main |> (print "a\n")
 
 # expect error: unknown escape \n in a string: only \" and \\ are read
 
@@ -51,6 +51,6 @@ x3 | main | time_limit = 0 | (assert 0 "past the limit too")
 
 # ---
 (import "toy")
-(sym "x") | (print "size" size keeep)
+(sym "x") |> (print "size" size keeep)
 
 # expect error: unknown name keeep; did you mean keep?

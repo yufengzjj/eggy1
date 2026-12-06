@@ -1008,7 +1008,7 @@ impl Sig {
     /// Whether it is named by an operator's symbol, so a call writes it infix (`a + b`) or
     /// prefix (`!a`), not by name.
     pub fn is_op(&self) -> bool {
-        super::lexer::is_operator(&self.name)
+        super::lexer::is_operator_name(&self.name)
     }
 
     /// Whether it gives no value, so a step of it passes on the value it is given.
@@ -1027,7 +1027,7 @@ impl Sig {
         !self.params.is_empty()
     }
 
-    /// How many arguments a call takes, the last parameter among them: `3 arguments; | gives the
+    /// How many arguments a call takes, the last parameter among them: `3 arguments; |> gives the
     /// last`.
     pub(crate) fn arity(&self) -> String {
         let last = usize::from(self.last.is_some());
@@ -1038,7 +1038,7 @@ impl Sig {
             false => format!("{least} arguments"),
         };
         match &self.last {
-            Some(i) if i.ty.is_value() => format!("{n}; | gives the last"),
+            Some(i) if i.ty.is_value() => format!("{n}; |> gives the last"),
             _ => n,
         }
     }
@@ -1066,7 +1066,11 @@ impl Sig {
 
     fn decl_as(&self, name: &str) -> String {
         let attrs = if self.pure { "@pure " } else { "" };
-        format!("(extern {attrs}{})", self.written_as(name, true))
+        let w = self.written_as(name, true);
+        match w.strip_prefix(PREFIX) {
+            Some(w) => format!("(extern {PREFIX}{attrs}{w})"),
+            None => format!("(extern {attrs}{w})"),
+        }
     }
 
     /// `(NAME PARAM:TYPE ... LAST:TYPE) RESULT` with the name `name`, the type variables
@@ -1090,7 +1094,8 @@ impl Sig {
             }
         }
         let names = &mut Vec::new();
-        let mut s = format!("({name}");
+        let at = if super::lexer::is_prefix(&self.name) { PREFIX } else { "" };
+        let mut s = format!("{at}({}", super::lexer::written_name(name));
         for p in self.params.iter().chain(&self.last) {
             if tails && p.tail {
                 s += " @tail";
@@ -1104,6 +1109,9 @@ impl Sig {
         s + &where_text(&self.wheres, names)
     }
 }
+
+/// What a declaration of a function written before its operand starts with.
+const PREFIX: &str = "@prefix ";
 
 /// ` where a: s + t, b: u` for the constraints `ws`, the variables named by `names`; nothing
 /// without constraints.

@@ -1,200 +1,200 @@
 # Wrong assignments and old forms are errors that name the form to write.
 (import "toy")
-(sym "x") | main | (if (size = 3) id id)
+(sym "x") |> main |> (if (size = 3) id id)
 
 # expect error: an assignment is a step; compare with ==
 
 # ---
 (import "toy")
-(sym "x") | main | (filter (vowels = 2 || size > 1))
+(sym "x") |> main |> (filter (vowels = 2 || size > 1))
 
 # expect error: an assignment is a step; compare with ==
 
 # ---
 (import "toy")
-(sym "x") | main | (if size = 3 id id)
+(sym "x") |> main |> (if size = 3 id id)
 
 # expect error: an assignment is a step; compare with ==
 
 # ---
 (import "toy")
-(sym "x") | main | (repeat n = 3 id)
+(sym "x") |> main |> (repeat n = 3 id)
 
 # expect error: an assignment is a step; compare with ==
 
 # ---
 (import "toy")
-(sym "x") | main | size = 1
+(sym "x") |> main |> size = 1
 
 # expect error: size is a function and cannot be assigned: (size s:sym) num
 
 # ---
 (import "toy")
-(sym "x") | main | vowels = 1
+(sym "x") |> main |> vowels = 1
 
 # expect error: vowels is a function and cannot be assigned: (vowels s:sym) num
 
 # ---
 (import "toy")
-(sym "x") | main | clip = 1
+(sym "x") |> main |> clip = 1
 
 # expect error: clip is a function and cannot be assigned: (clip t:tally s:sym) sym
 
 # ---
 (import "toy")
-(sym "x") | main | limit = on
+(sym "x") |> main |> limit = on
 
 # expect error: unknown name on
 
 # ---
 (import "toy")
-(sym "x") | main | (if nope id id)
+(sym "x") |> main |> (if nope id id)
 
 # expect error: unknown name nope; did you mean none?
 
 # ---
 (import "toy")
-(sym "x") | main | (if same id id)
+(sym "x") |> main |> (if same id id)
 
 # expect error: same takes (r:a?, x:a?); here it gets sym?: (same r:a? x:a?) num where a: eq
 
 # ---
 (import "toy")
-(sym "x") | main | limit = 18446744073709551615
+(sym "x") |> main |> limit = 18446744073709551615
 
 # expect error: number too large: 18446744073709551615
 
 # ---
 (import "toy")
-(sym "x") | main | limit =
+(sym "x") |> main |> limit =
 
 # expect error: expected an expression, found the end
 
 # ---
 (import "toy")
-(sym "x") | main | (with budget=8 limit=2 rewrite)
+(sym "x") |> main |> (with budget=8 limit=2 rewrite)
 
 # expect error: unknown name with
 
 # ---
 (import "toy")
-(sym "x") | main | rewrite | (with keep=2 rewrite)
+(sym "x") |> main |> rewrite |> (with keep=2 rewrite)
 
 # expect error: unknown name with
 
 # ---
 (import "toy")
-(sym "x") | main | with
+(sym "x") |> main |> with
 
 # expect error: unknown name with
 
 # ---
 (import "toy")
-(sym "x") | main | (time-limit 500) | rewrite
+(sym "x") |> main |> (time-limit 500) |> rewrite
 
 # expect error: unknown name time
 
 # ---
 (import "toy")
-(sym "x") | main | rewrite | time-limit
+(sym "x") |> main |> rewrite |> time-limit
 
 # expect error: unknown name time
 
 # ---
 (import "toy")
-(sym "x") | main | (if true id id)
+(sym "x") |> main |> (if true id id)
 
 # expect error: unknown name true
 
 # ---
 (import "toy")
-(sym "x") | main | (filter (true && vowels))
+(sym "x") |> main |> (filter (true && vowels))
 
 # expect error: unknown name true
 
 # ---
 (import "toy")
-(sym "x") | main | limit = size-vowels-x
+(sym "x") |> main |> limit = size-vowels-x
 
 # expect error: unknown name x
 
 # ---
 (import "toy")
-(sym "x") | main | upper-whole
+(sym "x") |> main |> upper-whole
 
 # expect error: unknown name whole
 
 # ---
 (import "toy")
-(sym "x") | main | limit = size-vowels | upper-whole
+(sym "x") |> main |> limit = size-vowels |> upper-whole
 
 # expect error: unknown name whole
 
 # ---
 (import "toy")
-(sym "x") | main | (if (fast-calls) id id)
+(sym "x") |> main |> (if (fast-calls) id id)
 
 # expect error: unknown name fast
 
 # ---
 (import "toy")
-(sym "x") | main | t = u + 1
+(sym "x") |> main |> t = u + 1
 
 # expect error: unknown name u
 
 # ---
 (import "toy")
-(sym "x") | main | t = (u)
+(sym "x") |> main |> t = (u)
 
 # expect error: unknown name u
 
 # ---
 (import "toy")
-(sym "x") | main | keep = rewrite
+(sym "x") |> main |> keep = rewrite
 
 # expect error: keep holds num, so it cannot be bound to [sym]->[sym]: rewrite gives [sym]->[sym]
 
 # ---
 (import "toy")
-(sym "x") | main | keep = id
+(sym "x") |> main |> keep = id
 
 # expect error: keep holds num, so it cannot be bound to sym?: id gives sym?
 
 # ---
 (import "toy")
-(sym "x") | main | (if (same (main use_upper)) id id)
+(sym "x") |> main |> (if (same (main use_upper)) id id)
 
 # expect error: same takes r:a?; (main use_upper) gives num?
 
 # ---
 (import "toy")
-(sym "x") | main | rewrite = id
+(sym "x") |> main |> rewrite = id
 
 # expect error: rewrite is a function and cannot be assigned: (rewrite g:[sym]) [sym]
 
 # ---
 (import "toy")
-(sym "x") | main | size = id
+(sym "x") |> main |> size = id
 
 # expect error: size is a function and cannot be assigned: (size s:sym) num
 
 # ---
 (import "toy")
-(sym "x") | main | t = rewrite = 1
+(sym "x") |> main |> t = rewrite = 1
 
 # expect error: rewrite is a function and cannot be assigned: (rewrite g:[sym]) [sym]
 
 # ---
 (import "toy")
 (def @inline (g) (clip cap))
-(sym "x") | main | g = id
+(sym "x") |> main |> g = id
 
 # expect error: g is a function defined by def and cannot be assigned
 
 # ---
 # A global variable holds a number: the step's type is written.
 (import "toy")
-(sym "x") | keep = (clip cap)
+(sym "x") |> keep = (clip cap)
 
 # expect error: keep holds num, so it cannot be bound to sym: (clip cap) gives sym
 

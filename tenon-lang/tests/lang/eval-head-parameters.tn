@@ -6,7 +6,7 @@
 
 # ---
 (import "toy")
-(def (twice) rewrite | rewrite)
+(def (twice) rewrite |> rewrite)
 
 # expect error: def (twice): rewrite gives [sym]->[sym] here, where rewrite takes g:[sym] (the body starts with no previous output)
 
@@ -14,9 +14,9 @@
 # A body that starts from its last parameter takes the previous output there.
 (import "toy")
 (def (under k t) (size t) <= k)
-(def (under2 k t) t | size <= k)
-(def (twice g) g | rewrite | rewrite)
-(sym "x + y") | (union id (sym "x")) | (filter (under 1)) | (filter (under2 1)) | twice
+(def (under2 k t) t |> size <= k)
+(def (twice g) g |> rewrite |> rewrite)
+(sym "x + y") |> (union id (sym "x")) |> (filter (under 1)) |> (filter (under2 1)) |> twice
 
 # expect signature under: (under k:num t:sym) num
 # expect signature under2: (under2 k:num t:sym) num
@@ -36,7 +36,7 @@
 (def (q) "x + 1")
 (def (fv) (sym "x"))
 (print q fv)
-fv | (sym q) | (union id)
+fv |> (sym q) |> (union id)
 
 # expect stderr: x + 1 x
 # expect warning: (sym q) does not read the previous step's output, which is dropped
@@ -47,32 +47,32 @@ fv | (sym q) | (union id)
 # it is given; the step is taken when what it then gives fits.
 (import "imports/flow.tn")
 (def (under k t) (size t) <= k)
-(sym "x + y") | (union id (sym "x")) | (filter under)
+(sym "x + y") |> (union id (sym "x")) |> (filter under)
 
 # expect error: under takes (k:num, t:sym); here it gets a sym: (under k:num t:sym) num
 
 # ---
 (import "imports/flow.tn")
-(sym "x + y") | (union id (sym "x")) | (filter size)
+(sym "x + y") |> (union id (sym "x")) |> (filter size)
 
 # expect value: [x + y, x]
 
 # ---
 (import "toy")
-(sym "x") | (best 1 repeat)
+(sym "x") |> (best 1 repeat)
 
 # expect error: repeat takes (n:num, p:[sym]->[sym], g:[sym]); here it gets a list: (repeat n:num p:[sym]->[sym] g:[sym]) [sym]
 
 # ---
 (import "imports/flow.tn")
-(sym "x") | (index 0) | (if same id id)
+(sym "x") |> (index 0) |> (if same id id)
 
 # expect error: same takes (r:a?, x:a?); here it gets sym?: (same r:a? x:a?) num where a: eq
 
 # ---
 # An @inline function is put in place: its body's first step reads the caller's previous output.
 (import "toy")
-(def @inline (lb) (trim 3) | rewrite)
-(sym "abcdef") | lb | main | show
+(def @inline (lb) (trim 3) |> rewrite)
+(sym "abcdef") |> lb |> main |> show
 
 # expect value: ABC

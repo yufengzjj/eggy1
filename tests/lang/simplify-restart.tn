@@ -4,9 +4,9 @@
 (import "mba")
 mba.iter_limit = 2
 mba.restarts = 2
-r = ((parse num_type "~(((x + y) + (~(((x + y) + x) + y))) + (-z))") | simplify | main | show)
+r = ((parse num_type "~(((x + y) + (~(((x + y) + x) + y))) + (-z))") |> simplify |> main |> show)
 seed = (parse num_type r)
-next = (seed | (union id (prepass prepass_steps)) | (egglog "round" iter_limit match_limit ban_length trace) | main)
+next = (seed |> (union id (prepass prepass_steps)) |> (egglog "round" iter_limit match_limit ban_length trace) |> main)
 (assert (next == (some seed)) "one more round extracts the result again")
 (print r)
 

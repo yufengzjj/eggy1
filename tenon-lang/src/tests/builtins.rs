@@ -12,16 +12,16 @@ fn declarations() {
     assert_eq!(get("same").unwrap().decl(), "(extern @pure (same r:a? x:a?) num where a: eq)");
     assert_eq!(get("first").unwrap().decl(), "(extern (first p:[a]->[a]... l:[a]) [a] where a: eq)");
     assert_eq!(get("union").unwrap().decl(), "(extern @pure (union p:[a]->[b]... l:[a]) [b])");
-    assert_eq!(s.arity(), "4 arguments; | gives the last");
-    assert_eq!(get("id").unwrap().arity(), "1 argument; | gives the last");
+    assert_eq!(s.arity(), "4 arguments; |> gives the last");
+    assert_eq!(get("id").unwrap().arity(), "1 argument; |> gives the last");
     assert_eq!(get("print").unwrap().arity(), "1 or more arguments");
     assert_eq!(get("print").unwrap().to_string(), "(print x:a...) where a: show");
     assert_eq!(get("print").unwrap().each(), Some(0));
     assert_eq!(get("union").unwrap().each(), None);
     assert!(get("assert").unwrap().gives_nothing());
     assert!(get("load").is_none() && get("main").is_none());
-    assert!(get("!").unwrap().is_op() && get("&&").is_none());
-    assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.name.as_str()).collect::<Vec<_>>(), ["!"]);
+    assert!(get(&crate::lexer::prefix_key("!")).unwrap().is_op() && get("!").is_none() && get("&&").is_none());
+    assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.to_string()).collect::<Vec<_>>(), ["@prefix (! a:num) num"]);
     assert_eq!(get("num.==").unwrap().to_string(), "(== x:a y:a) num where a: eq");
     assert!(all().iter().all(|s| !s.doc.is_empty()));
     let ok = "# The input.\n(extern (x g:[text]) [text])\n\n# Two lines\n# The second describes it.\n(extern (y n:text\n  t:text) text?)";
@@ -64,7 +64,7 @@ fn condition_signatures() {
     for f in ["filter", "any", "all", "if"] {
         assert_eq!(ty(f), Ty::func(Ty::Var(0), Ty::parse("num").unwrap()), "{f}");
     }
-    assert_eq!(get("filter").unwrap().arity(), "2 arguments; | gives the last");
+    assert_eq!(get("filter").unwrap().arity(), "2 arguments; |> gives the last");
     let sigs = parse("# a\n(extern (x c:text->num p:[text]->[text]... g:[text]) [text])", "").unwrap();
     assert_eq!(sigs[0].to_string(), "(x c:text->num p:[text]->[text]... g:[text]) [text]");
     assert_eq!(parse("# a\n(extern (x c:text->num... g:[text]) [text])", "").unwrap()[0].to_string(), "(x c:text->num... g:[text]) [text]");
@@ -159,16 +159,28 @@ fn install_reports_a_name_given_twice() {
 
 #[test]
 fn install_checks_the_code_of_an_operator_as_any_other() {
-    const NOT: &str = "(rust crate::tests::builtins)\n# not.\n(extern @pure @rust crate::tests::builtins::word (! a:num) num)";
+    const NOT: &str = "(rust crate::tests::builtins)\n# not.\n(extern @prefix @pure @rust crate::tests::builtins::word (! a:num) num)";
     super::install();
     crate::check(&[lib(NOT, |l| {
-        l.typed("t1.!", typed!(word));
+        l.typed("@prefix t1.!", typed!(word));
     })])
     .unwrap();
     let e = error(&[lib(NOT, |l| {
-        l.typed("t1.!", typed!(text_of));
+        l.typed("@prefix t1.!", typed!(text_of));
     })]);
     assert!(e.ends_with("text_of (fn(&str) -> u64) takes a text as parameter 1"), "{e}");
+    let e = error(&[lib(NOT, |l| {
+        l.typed("t1.!", typed!(word));
+    })]);
+    assert_eq!(e, "library t: the code of t1.! is registered, and its sources declare no extern t1.!");
+    let e = error(&[lib("(rust crate::tests::builtins)\n# not.\n(extern @prefix @pure (! a:num) num)", |l| {
+        l.typed("@prefix t1.!", typed!(word));
+    })]);
+    assert!(e.ends_with("extern !: an operator's extern writes @rust PATH, since its symbol is no Rust name"), "{e}");
+    let e = error(&[lib("(rust crate::tests::builtins)\n# not.\n(extern @pure @rust crate::tests::builtins::word (! a:num) num)", |l| {
+        l.typed("t1.!", typed!(word));
+    })]);
+    assert!(e.ends_with("!: an infix operator takes two operands; one written before its operand is @prefix"), "{e}");
 }
 
 #[test]
@@ -293,7 +305,7 @@ fn sample(s: &crate::types::Sig) -> String {
     let body = match &s.last {
         Some(l) => {
             params.push(format!("last:{}", ty(l)));
-            format!("last | {call}")
+            format!("last |> {call}")
         }
         None => call,
     };

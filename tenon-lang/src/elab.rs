@@ -16,6 +16,7 @@ use super::syntax::{Lhs, Node, Pipeline, Stage, Syn};
 use super::tuples::Wanted;
 use super::types::{Param, Rep, Sig, Ty};
 use super::vars::var_index;
+use std::rc::Rc;
 use std::sync::Arc;
 
 const NO_IMPORT: &str = "(import \"PATH\") is a top-level item of a program, not a step";
@@ -725,7 +726,7 @@ impl<'a> Elab<'a> {
         if self.defs.contains_key(n) {
             return Err(format!("{n} is a function defined by def and cannot be assigned"));
         }
-        if known_name(n) || resolve(n).is_some() || ["def", "extern", "case", "type"].contains(&n) {
+        if known_name(n) || resolve(n).is_some() || super::defs::RESERVED.contains(&n) {
             return Err(assignable(n).err().unwrap_or_else(|| format!("{n} cannot be assigned")));
         }
         Ok(())
@@ -865,7 +866,7 @@ impl<'a> Elab<'a> {
     /// Whether the item `x` is a value written out rather than a call or a name: a literal, or an
     /// operator applied (`n + 1`, `!c`).
     pub(crate) fn value_step(&self, x: &Syn) -> bool {
-        matches!(&x.node, Node::Num(_) | Node::Str(_) | Node::Not(_) | Node::Op(..))
+        matches!(&x.node, Node::Num(_) | Node::Str(_) | Node::Ops(_) | Node::Applied { .. })
     }
 
     /// Whether the step `x` gives no value: an assignment, or a call of a function without a
@@ -1530,8 +1531,9 @@ impl<'a> Elab<'a> {
     /// else the item read as a value of a type the check gives.
     pub(crate) fn expr(&mut self, x: &Syn) -> Result<Pipe, String> {
         Ok(match &x.node {
-            Node::Not(e) => self.infix("!", &[e])?,
-            Node::Op(o, a, b) => self.infix(o, &[a, b])?,
+            Node::Ops(parts) => return self.expr(&*arranged(parts)?),
+            Node::Applied { sym, prefix: false, operands } => self.infix(sym, operands)?,
+            Node::Applied { sym, prefix: true, operands } => self.infix(&super::lexer::prefix_key(sym), operands)?,
             Node::Num(n) => Pipe::Lit(Lit::Word(*n)),
             Node::Str(t) => Pipe::Lit(Lit::Str((*t).into())),
             Node::Assign(..) => return Err(NO_ASSIGN.into()),
@@ -1541,19 +1543,20 @@ impl<'a> Elab<'a> {
 
     /// The call of the function the operator `o` names, with the operands `xs`, each read as
     /// its parameter's type reads an argument.
-    fn infix(&mut self, o: &str, xs: &[&Syn]) -> Result<Pipe, String> {
+    fn infix(&mut self, o: &str, xs: &[Rc<Syn>]) -> Result<Pipe, String> {
         let defs = self.defs;
+        let w = super::lexer::written_name(o);
         if let Some(d) = defs.get(o) {
             let s = &d.reading;
             if xs.len() != d.params.len() {
-                return Err(format!("{o} takes {}: {s}", s.arity()));
+                return Err(format!("{w} takes {}: {s}", s.arity()));
             }
             let outer = self.has_previous;
             let mut args = Vec::with_capacity(xs.len());
             for (x, p) in xs.iter().zip(&d.params) {
                 let a = match reading_of(&p.ty) {
                     Choice::VALUE => self.operand(x, &Ty::Var(ELEM)),
-                    k => self.arg_read(x, outer, &p.ty, k, &|| format!("{o} takes {p}: {s}")),
+                    k => self.arg_read(x, outer, &p.ty, k, &|| format!("{w} takes {p}: {s}")),
                 };
                 self.has_previous = outer;
                 args.push(Arg::Pipe(a?));
@@ -1561,10 +1564,13 @@ impl<'a> Elab<'a> {
             self.used.push(o.to_string());
             return self.call_of(o, args, None);
         }
-        let b = super::names::builtin(o).ok_or_else(|| format!("unknown name {o}"))?;
+        let b = super::names::builtin(o).ok_or_else(|| format!("unknown name {w}"))?;
         let mut args = Vec::with_capacity(xs.len());
+        if xs.len() != b.sig.params.len() {
+            return Err(format!("{w} takes {}: {}", b.sig.arity(), b.sig));
+        }
         for (i, x) in xs.iter().enumerate() {
-            let p = b.sig.param(i).ok_or_else(|| format!("{o} takes {}: {}", b.sig.arity(), b.sig))?;
+            let p = b.sig.param(i).ok_or_else(|| format!("{w} takes {}: {}", b.sig.arity(), b.sig))?;
             args.push(self.operand(x, &p.ty)?);
         }
         Ok(Pipe::App(Fun::Builtin(b), args.into()))
@@ -1720,14 +1726,14 @@ fn applied(f: Pipe, value: Pipe) -> Pipe {
     Pipe::Apply(Arc::new(Apply { head, holes, takes_previous: false, result: some_value(), feed }))
 }
 
-/// `p` on `value` instead of the previous step's output (`(f g)`, `g | f`).
+/// `p` on `value` instead of the previous step's output (`(f g)`, `g |> f`).
 pub(crate) fn explicit(value: Pipe, p: Pipe) -> Pipe {
     Pipe::Seq(vec![value, p])
 }
 
 /// The call `p` with its last parameter written as `last`, as an argument after the others,
-/// which read the previous step's output, never `last`; `last | p` where the function takes
-/// no last parameter after a fixed number of others. An `@inline` call keeps `last | p` where
+/// which read the previous step's output, never `last`; `last |> p` where the function takes
+/// no last parameter after a fixed number of others. An `@inline` call keeps `last |> p` where
 /// no other argument reads the previous step's output, which its body is put in place on.
 pub(crate) fn written_last(last: Pipe, p: Pipe) -> Pipe {
     let Pipe::App(f, args) = &p else { return explicit(last, p) };
@@ -1830,4 +1836,73 @@ pub(crate) fn replaced_kind(n: &str, was: &str, now: &str) -> String {
 /// The error for the `@inline` function `n` taken as a function value by `place`.
 fn macro_value(n: &str, place: &str) -> String {
     format!("{n} is @inline, a macro put in place where it is written, which is no function value: {place}; write the steps it stands for, or define {n} without @inline")
+}
+
+/// The operands and operators `parts` arranged into calls by the `(infix ...)` and
+/// `(prefix ...)` declarations the item read sees: a higher level binds tighter, `left` and
+/// `right` group a row of one level from that side, `none` takes no row, and a prefix operator
+/// takes the infix ones above its level into its operand (`!a < b` is `!(a < b)` for `!` at 3
+/// and `<` at 4).
+fn arranged<'t>(parts: &[super::syntax::OpPart<'t>]) -> Result<Rc<Syn<'t>>, String> {
+    let mut at = 0;
+    let e = arrange(parts, &mut at, 0)?;
+    Ok(e)
+}
+
+/// The fixity of the operator written `sym` where the item read stands, an error where none is
+/// declared there.
+fn fixity_of(sym: &str, prefix: bool) -> Result<super::names::Fixity, String> {
+    let kind = if prefix { "prefix" } else { "infix" };
+    super::names::with(|s| s.fixity_here(sym, prefix))?.ok_or_else(|| format!("{sym} is no {kind} operator here: no visible ({kind} ...) declares it"))
+}
+
+fn arrange<'t>(parts: &[super::syntax::OpPart<'t>], at: &mut usize, min: u8) -> Result<Rc<Syn<'t>>, String> {
+    use super::names::Assoc;
+    use super::syntax::OpPart;
+    let mut lhs = match &parts[*at] {
+        OpPart::Operand(x) => {
+            *at += 1;
+            x.clone()
+        }
+        OpPart::Prefix { sym, at: t, loose } => {
+            if let Some(before) = loose
+                && super::names::with(|s| s.fixity_here(sym, false)).ok().flatten().is_some()
+            {
+                let operand = parts.get(*at + 1).map_or_else(String::new, |p| match p {
+                    OpPart::Operand(x) => x.text(),
+                    _ => "...".into(),
+                });
+                return Err(format!("{before} {sym}{operand}: write {before} {sym} {operand} or {before} ({sym}{operand})"));
+            }
+            let f = fixity_of(sym, true)?;
+            *at += 1;
+            let x = arrange(parts, at, f.level + 1)?;
+            Rc::new(Syn { node: Node::Applied { sym, prefix: true, operands: vec![x] }, at: *t })
+        }
+        OpPart::Infix { .. } => unreachable!("an infix operator after an operand"),
+    };
+    while let Some(OpPart::Infix { sym, at: t }) = parts.get(*at) {
+        let f = fixity_of(sym, false)?;
+        if f.level < min {
+            break;
+        }
+        *at += 1;
+        let next = match f.assoc {
+            Assoc::Right => f.level,
+            _ => f.level + 1,
+        };
+        let rhs = arrange(parts, at, next)?;
+        if f.assoc == Assoc::None
+            && let Some(OpPart::Infix { sym: o, .. }) = parts.get(*at)
+            && fixity_of(o, false)?.level == f.level
+        {
+            let third = match parts.get(*at + 1) {
+                Some(OpPart::Operand(x)) => x.text(),
+                _ => "...".into(),
+            };
+            return Err(format!("{} {sym} {} {o} {third}: {sym} does not chain; write parentheses", lhs.text(), rhs.text()));
+        }
+        lhs = Rc::new(Syn { node: Node::Applied { sym, prefix: false, operands: vec![lhs, rhs] }, at: *t });
+    }
+    Ok(lhs)
 }

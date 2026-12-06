@@ -10,42 +10,86 @@ pub(crate) enum Tok {
     /// `[` and `]`, only in a list type `[X]`.
     OpenList,
     CloseList,
-    Bar,
-    Or,
-    And,
-    Not,
-    Cmp(&'static str),
-    Arith(char),
+    /// `|>`, which separates the steps of a pipeline.
+    Pipe,
     Num(u64),
     Name(String),
     /// Names joined by `::`, a Rust path, which only a registered source writes.
     Path(String),
     /// A string literal, its escapes read.
     Str(String),
+    /// A run of symbol characters that is none of the reserved ones: an operator's name, with
+    /// its module where written `M.SYM`.
+    Sym(String, Spacing),
     Assign,
     At,
     Colon,
     Arrow,
     Comma,
-    /// `?` after a type, `X?`.
-    Question,
+    Dot,
     /// `...` after the type of a parameter written one or more times.
     Ellipsis,
 }
 
-/// The symbols a call is written with infix (`a + b`) or, `!`, before its one operand, each with
-/// its precedence: a call of a lower one is in parentheses where it is an operand of a higher.
-const OPERATORS: [(&str, u8); 13] = [("||", 1), ("&&", 2), ("!", 3), ("<", 4), ("<=", 4), (">", 4), (">=", 4), ("==", 4), ("!=", 4), ("+", 5), ("-", 5), ("*", 6), ("/", 6)];
-
-/// Whether `name` is one of the symbols a call is written with infix or prefix, not by name.
-pub fn is_operator(name: &str) -> bool {
-    OPERATORS.iter().any(|(o, _)| *o == name)
+/// Whether white space (or the start or end of the text) stands right before and right after a
+/// symbol run, which decides whether it is written infix or prefix.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Spacing {
+    pub(crate) before: bool,
+    pub(crate) after: bool,
 }
 
-/// The precedence of the operator `name`; a call of it is written in parentheses where a higher
-/// one takes it as an operand.
-pub(crate) fn precedence(name: &str) -> Option<u8> {
-    OPERATORS.iter().find(|(o, _)| *o == name).map(|(_, p)| *p)
+/// The characters a symbol run is made of.
+pub(crate) fn symbol_char(c: char) -> bool {
+    matches!(c, '!' | '$' | '%' | '&' | '*' | '+' | ',' | '-' | '.' | '/' | ':' | '<' | '=' | '>' | '?' | '@' | '^' | '|' | '~')
+}
+
+/// The token of the symbol run `s`: a reserved one, else an operator's name.
+pub(crate) fn sym_tok(s: &str, spacing: Spacing) -> Tok {
+    match s {
+        "|>" => Tok::Pipe,
+        "=" => Tok::Assign,
+        ":" => Tok::Colon,
+        "," => Tok::Comma,
+        "." => Tok::Dot,
+        "@" => Tok::At,
+        "->" => Tok::Arrow,
+        "..." => Tok::Ellipsis,
+        _ => Tok::Sym(s.to_string(), spacing),
+    }
+}
+
+/// What a prefix operator's function is keyed by beside the infix one of the same symbol.
+pub(crate) const PREFIX_MARK: char = '\'';
+
+/// The name of the function the symbol `s` (`M.SYM` too) names written before its operand.
+pub(crate) fn prefix_key(s: &str) -> String {
+    format!("{s}{PREFIX_MARK}")
+}
+
+/// Whether `name` is an operator's name: a run of symbol characters, or the key of a prefix
+/// one; `M.SYM` too.
+pub(crate) fn is_operator_name(name: &str) -> bool {
+    let n = super::names::split(name).1;
+    n.starts_with(|c: char| symbol_char(c))
+}
+
+/// Whether `name` is the key of a function written before its operand (`prefix_key`).
+pub(crate) fn is_prefix(name: &str) -> bool {
+    name.ends_with(PREFIX_MARK)
+}
+
+/// The name as written: a prefix operator's symbol without its key's mark.
+pub(crate) fn written_name(name: &str) -> &str {
+    name.strip_suffix(PREFIX_MARK).unwrap_or(name)
+}
+
+/// The full name `f` as a host writes it: `@prefix M.SYM` for a prefix operator's key.
+pub(crate) fn host_name(f: &str) -> String {
+    match is_prefix(f) {
+        true => format!("@prefix {}", written_name(f)),
+        false => f.to_string(),
+    }
 }
 
 pub(crate) fn name_start(c: char) -> bool {
@@ -60,10 +104,10 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
     let cs = s.as_bytes();
     let mut out = Vec::with_capacity(cs.len() / 4 + 4);
     let mut i = 0;
+    let space_at = |k: usize| k >= cs.len() || cs[k].is_ascii_whitespace() || cs[k] == b'#' || cs[k] >= 0x80 && s[k..].chars().next().is_some_and(char::is_whitespace);
+    let space_before = |k: usize| k == 0 || cs[k - 1].is_ascii_whitespace() || cs[k - 1] >= 0x80 && s[..k].chars().next_back().is_some_and(char::is_whitespace);
     while i < cs.len() {
         let c = cs[i];
-        let next = cs.get(i + 1).copied();
-        let two = |a: u8| next == Some(a);
         let (tok, len) = match c {
             b'#' => {
                 while i < cs.len() && cs[i] != b'\n' {
@@ -87,24 +131,11 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
             b')' => (Tok::Close, 1),
             b'[' => (Tok::OpenList, 1),
             b']' => (Tok::CloseList, 1),
-            b'|' if two(b'|') => (Tok::Or, 2),
-            b'|' => (Tok::Bar, 1),
-            b'&' if two(b'&') => (Tok::And, 2),
-            b'!' if two(b'=') => (Tok::Cmp("!="), 2),
-            b'!' => (Tok::Not, 1),
-            b'<' if two(b'=') => (Tok::Cmp("<="), 2),
-            b'<' => (Tok::Cmp("<"), 1),
-            b'>' if two(b'=') => (Tok::Cmp(">="), 2),
-            b'>' => (Tok::Cmp(">"), 1),
-            b'=' if two(b'=') => (Tok::Cmp("=="), 2),
-            b'=' => (Tok::Assign, 1),
-            b'@' => (Tok::At, 1),
-            b':' => (Tok::Colon, 1),
-            b',' => (Tok::Comma, 1),
-            b'?' => (Tok::Question, 1),
-            b'.' if two(b'.') && cs.get(i + 2) == Some(&b'.') => (Tok::Ellipsis, 3),
-            b'-' if two(b'>') => (Tok::Arrow, 2),
-            b'+' | b'-' | b'*' | b'/' => (Tok::Arith(c as char), 1),
+            c if symbol_char(c as char) => {
+                let len = symbol_len(&s[i..]);
+                let spacing = Spacing { before: space_before(i), after: space_at(i + len) };
+                (sym_tok(&s[i..i + len], spacing), len)
+            }
             c if c.is_ascii_digit() => {
                 let len = cs[i..].iter().take_while(|c| c.is_ascii_digit()).count();
                 let n = &s[i..i + len];
@@ -113,9 +144,16 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
             }
             c if name_start(c as char) => {
                 let len = name_len(&s[i..])?;
-                match path_len(&s[i..], len) {
-                    p if p > len => (Tok::Path(s[i..i + p].to_string()), p),
-                    _ => (Tok::Name(s[i..i + len].to_string()), len),
+                match &s[i + len..] {
+                    r if r.starts_with('.') && r[1..].starts_with(|c: char| symbol_char(c) && c != '.') => {
+                        let sym = 1 + symbol_len(&r[1..]);
+                        let spacing = Spacing { before: space_before(i), after: space_at(i + len + sym) };
+                        (Tok::Sym(s[i..i + len + sym].to_string(), spacing), len + sym)
+                    }
+                    _ => match path_len(&s[i..], len) {
+                        p if p > len => (Tok::Path(s[i..i + p].to_string()), p),
+                        _ => (Tok::Name(s[i..i + len].to_string()), len),
+                    },
                 }
             }
             _ if s.contains("(extern") => return Err(NO_EXTERN.into()),
@@ -125,6 +163,11 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
         i += len;
     }
     Ok(out)
+}
+
+/// The length of the run of symbol characters `s` starts with.
+fn symbol_len(s: &str) -> usize {
+    s.bytes().take_while(|c| symbol_char(*c as char)).count()
 }
 
 /// The length of the Rust path at the start of `s`, a name of length `name` followed by
@@ -228,21 +271,16 @@ pub(crate) fn show_tok(t: Option<&Tok>) -> String {
             Tok::Close => ")".into(),
             Tok::OpenList => "[".into(),
             Tok::CloseList => "]".into(),
-            Tok::Bar => "|".into(),
-            Tok::Or => "||".into(),
-            Tok::And => "&&".into(),
-            Tok::Not => "!".into(),
-            Tok::Cmp(c) => c.to_string(),
-            Tok::Arith(c) => c.to_string(),
+            Tok::Pipe => "|>".into(),
             Tok::Num(n) => n.to_string(),
-            Tok::Name(n) | Tok::Path(n) => n.clone(),
+            Tok::Name(n) | Tok::Path(n) | Tok::Sym(n, _) => n.clone(),
             Tok::Str(t) => quoted(t),
             Tok::Assign => "=".into(),
             Tok::At => "@".into(),
             Tok::Colon => ":".into(),
             Tok::Arrow => "->".into(),
             Tok::Comma => ",".into(),
-            Tok::Question => "?".into(),
+            Tok::Dot => ".".into(),
             Tok::Ellipsis => "...".into(),
         },
     }

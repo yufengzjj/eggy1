@@ -92,10 +92,12 @@ impl Library {
         self
     }
 
-    /// The code of the `extern` item of full name `full`: the typed host function `f`
-    /// (`typed!`), whose path the item declares.
+    /// The code of the `extern` item of full name `full` (`@prefix M.SYM` for an operator
+    /// written before its operand): the typed host function `f` (`typed!`), whose path the item
+    /// declares.
     pub fn typed<M>(&mut self, full: &str, f: Named<impl Native<M>>) -> &mut Library {
-        self.defs.push((full.to_string(), Impl::Native(NativeFn::of(f))));
+        let full = full.strip_prefix("@prefix ").map_or_else(|| full.to_string(), super::lexer::prefix_key);
+        self.defs.push((full, Impl::Native(NativeFn::of(f))));
         self
     }
 
@@ -427,26 +429,28 @@ fn check_names(libs: &[Library]) -> Result<(Vec<Items>, Paths), String> {
         }
         let mut seen: FastMap<&str, ()> = FastMap::with_capacity_and_hasher(declared.len(), Default::default());
         if let Some(d) = declared.iter().find(|d| seen.insert(d, ()).is_some()) {
-            return Err(format!("library {name}: {d} is declared twice"));
+            return Err(format!("library {name}: {} is declared twice", super::lexer::host_name(d)));
         }
         let mut coded: FastMap<&str, ()> = FastMap::with_capacity_and_hasher(lib.defs.len(), Default::default());
         for (n, _) in &lib.defs {
+            let shown = super::lexer::host_name(n);
             if coded.insert(n, ()).is_some() {
-                return Err(format!("library {name}: the code of {n} is registered twice"));
+                return Err(format!("library {name}: the code of {shown} is registered twice"));
             }
             if !seen.contains_key(n.as_str()) {
+                let n = &shown;
                 let no = format!("its sources declare no extern {n}");
                 return Err(format!("library {name}: the code of {n} is registered, and {no}"));
             }
         }
         if lib.declared && let Some((n, _)) = lib.defs.first() {
-            return Err(format!("library {name} is declared without code, and the code of {n} is registered"));
+            return Err(format!("library {name} is declared without code, and the code of {} is registered", super::lexer::host_name(n)));
         }
         if lib.declared && let Some(t) = lib.types.first() {
             return Err(format!("library {name} is declared without code, and a Rust type is registered for {}", t.name));
         }
         if let Some(d) = declared.iter().find(|d| !lib.declared && !coded.contains_key(d.as_str())) {
-            return Err(format!("library {name}: extern {d} has no code: register it"));
+            return Err(format!("library {name}: extern {} has no code: register it", super::lexer::host_name(d)));
         }
         for (i, t) in lib.types.iter().enumerate() {
             let (n, path) = (t.name, t.path);
@@ -610,8 +614,12 @@ fn read_names(
     };
     let mut own = ModulePaths { module: module_path, written: FastMap::default(), foreign: FastMap::default() };
     items.read_externs()?;
+    let symbol = |name: &str| format!("extern {}: an operator's extern writes @rust PATH, since its symbol is no Rust name", super::lexer::written_name(name));
     for e in &mut items.read {
         declared.push(super::names::full(module, &e.name));
+        if e.path.is_none() && super::lexer::is_operator_name(&e.name) {
+            return Err(symbol(&e.name));
+        }
         if let Some(p) = e.path.take() {
             own.written.insert(e.name.clone(), p);
         }
@@ -622,6 +630,9 @@ fn read_names(
         let subs = super::traits::inner_items(item, 1);
         for sub in subs.iter().filter(|s| s.starts_with("(extern")) {
             let e = extern_item(&lex(sub).map_err(at(*n))?).map_err(at(*n))?;
+            if e.path.is_none() && super::lexer::is_operator_name(&e.name) {
+                return Err(at(*n)(symbol(&e.name)));
+            }
             let name = format!("({tr} {head}).{}", e.name);
             declared.push(super::names::full(module, &name));
             if let Some(p) = e.path {

@@ -6,7 +6,7 @@ scale = 3
 xs = (range 0 4000)
 (def (even x:num) (x / 2) * 2 == x)
 (def (pos x:num) 0 < x)
-(def (round k:num) xs | (list.map (id * 3 + k)) | (list.filter even) | (list.map (id + 1)) | (list.all pos))
+(def (round k:num) xs |> (list.map (id * 3 + k)) |> (list.filter even) |> (list.map (id + 1)) |> (list.all pos))
 (def (rounds n:num) (if (n < 1) id ((round n) + (rounds (n - 1))) 0))
 (rounds scale)
 

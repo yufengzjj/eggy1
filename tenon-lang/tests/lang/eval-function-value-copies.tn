@@ -1,7 +1,7 @@
 # A function value made of a function parameter copies what the argument reads when it is made:
 # each call starts from the copies, and the caller's variable keeps its value.
-(def (twice q:num->num) h:num->num = q | (h 0) + (h 0))
-(def (t n:num) c = n | (print (twice (c = c + 1 | c))) | (print c) | c)
+(def (twice q:num->num) h:num->num = q |> (h 0) + (h 0))
+(def (t n:num) c = n |> (print (twice (c = c + 1 |> c))) |> (print c) |> c)
 (t 10)
 
 # expect stderr: 22
@@ -12,8 +12,8 @@
 # A function parameter applied runs its argument in the caller's run, which it assigns, as a
 # step does.
 (def @junction (apply step x) (step x))
-(def (twice q:num->num) a = (q 0) | b = (0 | q) | a + b)
-(def (t n:num) c = n | (print (twice (c = c + 1 | c))) | (print c) | c)
+(def (twice q:num->num) a = (q 0) |> b = (0 |> q) |> a + b)
+(def (t n:num) c = n |> (print (twice (c = c + 1 |> c))) |> (print c) |> c)
 (t 10)
 
 # expect stderr: 23
@@ -24,9 +24,9 @@
 # Each call of a function value mapped over a list starts from the copies; the parameter mapped
 # itself assigns the caller's variable each time.
 (def @junction (apply step x) (step x))
-(def (each q:num->num xs:[num]) h:num->num = q | (list.map h xs))
+(def (each q:num->num xs:[num]) h:num->num = q |> (list.map h xs))
 (def (each_ref q:num->num xs:[num]) (list.map q xs))
-(def (t n:num) c = n | xs = (list.concat (list.one 1) (list.one 2)) | (print (each (c = c + 1 | id + c) xs) c) | (print (each_ref (c = c + 1 | id + c) xs) c) | c)
+(def (t n:num) c = n |> xs = (list.concat (list.one 1) (list.one 2)) |> (print (each (c = c + 1 |> id + c) xs) c) |> (print (each_ref (c = c + 1 |> id + c) xs) c) |> c)
 (t 10)
 
 # expect stderr: [12, 13] 10

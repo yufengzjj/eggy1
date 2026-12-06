@@ -1,6 +1,6 @@
 # Pipelines of the redefinable functions that give errors or warnings.
 (import "toy")
-(def (toy.pipeline g) g | (if (else 0 (vowels main)) (list.flat_map chars) id))
+(def (toy.pipeline g) g |> (if (else 0 (vowels main)) (list.flat_map chars) id))
 
 # expect error: def (toy.pipeline g): main gives sym?, where a sym is needed: write (else D main)
 
@@ -19,49 +19,49 @@ toy.keep = 1
 
 # ---
 (import "toy")
-(def (toy.pipeline g) g | extern)
+(def (toy.pipeline g) g |> extern)
 
 # expect error: extern declarations are only read from the sources the language and the host register
 
 # ---
 (import "toy")
-(def (toy.steps g) g | (if (nope >= 1) id id))
+(def (toy.steps g) g |> (if (nope >= 1) id id))
 
 # expect error: unknown name nope
 
 # ---
 (import "toy")
-(def (toy.steps g) g | (if (vowels >= x) id id))
+(def (toy.steps g) g |> (if (vowels >= x) id id))
 
 # expect error: unknown name x
 
 # ---
 (import "toy")
-(def (toy.steps g) g | (filter lt))
+(def (toy.steps g) g |> (filter lt))
 
 # expect error: unknown name lt
 
 # ---
 (import "toy")
-(def (toy.steps g) g | (filter (size <=)))
+(def (toy.steps g) g |> (filter (size <=)))
 
 # expect error: expected an expression, found )
 
 # ---
 (import "toy")
-(def (toy.steps g) g | (budget = x | all_of))
+(def (toy.steps g) g |> (budget = x |> all_of))
 
 # expect error: unknown name x
 
 # ---
 (import "toy")
-(def (toy.steps g) g | (tag))
+(def (toy.steps g) g |> (tag))
 
 # expect error: def (toy.steps g): the body gives text->([sym]->[sym])->[sym]->[sym] (no @junction here hands it the value it reads), where its definition before gives [sym]
 
 # ---
 (import "toy")
-(def (toy.steps g) g | (scope id id))
+(def (toy.steps g) g |> (scope id id))
 
 # expect error: def (toy.steps g): id gets [sym] by @junction apply and @junction map alike: write the type it takes
 
@@ -80,37 +80,37 @@ toy.keep = 1
 
 # ---
 (import "toy")
-(def (toy.pipeline g) g | undefined_name)
+(def (toy.pipeline g) g |> undefined_name)
 
 # expect error: unknown name undefined_name
 
 # ---
 (import "toy")
-(def (toy.steps g) g | (time-limit 500) | rewrite)
+(def (toy.steps g) g |> (time-limit 500) |> rewrite)
 
 # expect error: unknown name time
 
 # ---
 (import "toy")
-(def (toy.steps g) g | time-limit)
+(def (toy.steps g) g |> time-limit)
 
 # expect error: unknown name time
 
 # ---
 (import "toy")
-(def (toy.steps g) g | (time-limit))
+(def (toy.steps g) g |> (time-limit))
 
 # expect error: unknown name time
 
 # ---
 (import "toy")
-(def (toy.steps g) g | main | (if (size-x > 1) id id))
+(def (toy.steps g) g |> main |> (if (size-x > 1) id id))
 
 # expect error: unknown name x
 
 # ---
 (import "toy")
-(def (toy.steps g) g | (with budget=8 rewrite))
+(def (toy.steps g) g |> (with budget=8 rewrite))
 
 # expect error: unknown name with
 
@@ -122,76 +122,76 @@ toy.keep = 1
 
 # ---
 (import "toy")
-(def (toy.pipeline g) g | (if true id id))
+(def (toy.pipeline g) g |> (if true id id))
 
 # expect error: unknown name true
 
 # ---
 (import "toy")
-(def (toy.steps g) g | rewrite | time_limit = 100)
+(def (toy.steps g) g |> rewrite |> time_limit = 100)
 
 # expect warning: steps: variable time_limit is bound and never read
 
 # ---
 (import "toy")
-(def (toy.steps g) g | rewrite | (if (on_main 0 vowels) time_limit = 100 id) | (on_chars rewrite))
+(def (toy.steps g) g |> rewrite |> (if (on_main 0 vowels) time_limit = 100 id) |> (on_chars rewrite))
 
 # ---
 (import "toy")
-(def (toy.steps g) g | rewrite | (scope (budget = (tally 8 budget) | use_upper = 0)) | limit = 0 | (clip cap))
+(def (toy.steps g) g |> rewrite |> (scope (budget = (tally 8 budget) |> use_upper = 0)) |> limit = 0 |> (clip cap))
 
 # expect warning: steps: variable use_upper is bound and never read
 
 # ---
 (import "toy")
-(def (toy.steps g) g | tag/t)
+(def (toy.steps g) g |> tag/t)
 
 # expect error: unknown name t
 
 # ---
 (import "toy")
-(def (toy.pipeline g) g | nope)
+(def (toy.pipeline g) g |> nope)
 
 # expect error: unknown name nope; did you mean none?
 
 # ---
 (import "toy")
-(def (toy.pipeline g) g | (best x rewrite))
+(def (toy.pipeline g) g |> (best x rewrite))
 
 # expect error: unknown name x
 
 # ---
 (import "toy")
-(def (toy.pipeline g) g | (repeat 2 a b))
+(def (toy.pipeline g) g |> (repeat 2 a b))
 
 # expect error: unknown name a
 
 # ---
 (import "toy")
-(def (toy.pipeline g) g | (loop rewrite))
+(def (toy.pipeline g) g |> (loop rewrite))
 
 # expect error: unknown name loop
 
 # ---
 (import "toy")
-(def (toy.pipeline g) g | (repeat many id))
+(def (toy.pipeline g) g |> (repeat many id))
 
 # expect error: unknown name many; did you mean any?
 
 # ---
 (import "toy")
-(def (toy.pipeline g) g | (if nope id id))
+(def (toy.pipeline g) g |> (if nope id id))
 
 # expect error: unknown name nope; did you mean none?
 
 # ---
 (import "toy")
-(def (toy.pipeline g) g | (if vowels id id id))
+(def (toy.pipeline g) g |> (if vowels id id id))
 
 # expect error: def (toy.pipeline g): id gets [sym] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "toy")
-(def (toy.pipeline g) g | (retry vowels id))
+(def (toy.pipeline g) g |> (retry vowels id))
 
 # expect error: def (toy.pipeline g): vowels takes s:sym; here it gets a list: (vowels s:sym) num

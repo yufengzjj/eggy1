@@ -20,7 +20,7 @@ x_global * 2
 # expect stderr: hello world
 
 # ---
-(def (f t) t | id)
+(def (f t) t |> id)
 
 # expect warning: (def (f t) ...) is never used: it runs only where a later item calls it
 
@@ -40,7 +40,7 @@ f
 # The top-level statements are one sequence: one that does not read the previous step's output drops the value
 # of the statements before, as in any sequence.
 (sym "x")
-(sym "y") | (print "a")
+(sym "y") |> (print "a")
 1
 (1, 2)
 (print "after print the value passes on")
@@ -80,7 +80,7 @@ k = 5
 
 # ---
 # The last step gives no value: the program's value is what it passes on.
-(sym "x") | k = 5 | (print k)
+(sym "x") |> k = 5 |> (print k)
 
 # expect stderr: 5
 # expect value: x

@@ -2,41 +2,41 @@
 (import "toy")
 t = (sym "hello")
 (print "before:" (size (main t)))
-r1 = (t | (scope (on_chars rewrite)))
+r1 = (t |> (scope (on_chars rewrite)))
 (print "a move makes it smaller:" (size (main r1)))
-r2 = (t | (scope (limit = 0 | (on_chars rewrite))))
+r2 = (t |> (scope (limit = 0 |> (on_chars rewrite))))
 (print "no region is moved in:" (size (main r2)))
-r3 = (t | (scope ((limit = 0 | id) | (on_chars rewrite))))
+r3 = (t |> (scope ((limit = 0 |> id) |> (on_chars rewrite))))
 (print "the assignment ends with its sequence:" (size (main r3)))
-r4 = (t | (scope ((limit = 0 | (on_chars rewrite)) | (on_chars rewrite))))
+r4 = (t |> (scope ((limit = 0 |> (on_chars rewrite)) |> (on_chars rewrite))))
 (print "the memo keeps the scopes apart:" (size (main r4)))
 
-# expect error: r3 = (t | (scope ((limit = 0 | id) | (on_chars rewrite)))): id gets [sym] by @junction apply and @junction map alike: write the type it takes
+# expect error: r3 = (t |> (scope ((limit = 0 |> id) |> (on_chars rewrite)))): id gets [sym] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "toy")
 t = (sym "hello")
 (print "input:" (size (main t)))
-r1 = (t | (scope (best 1 id (trim limit))))
+r1 = (t |> (scope (best 1 id (trim limit))))
 (print "a block form is smaller:" (size (main r1)) (same (main t) (main r1)))
-r2 = (t | (scope (limit = 2 | (best 1 id (trim limit)))))
+r2 = (t |> (scope (limit = 2 |> (best 1 id (trim limit)))))
 (print "no block is small enough:" (same (main t) (main r2)))
-u = (t | (scope (best 1 id (trim limit))))
-r3 = (t | (scope ((limit = 2 | id) | (best 1 id (trim limit)))))
+u = (t |> (scope (best 1 id (trim limit))))
+r3 = (t |> (scope ((limit = 2 |> id) |> (best 1 id (trim limit)))))
 (print "the assignment ends with its sequence:" (same (main u) (main r3)))
-r4 = (t | (scope ((limit = 2 | (best 1 id (trim limit))) | (best 1 id (trim limit)))))
+r4 = (t |> (scope ((limit = 2 |> (best 1 id (trim limit))) |> (best 1 id (trim limit)))))
 (print "the cache keeps the scopes apart:" (same (main u) (main r4)))
 
-# expect error: r3 = (t | (scope ((limit = 2 | id) | (best 1 id (trim limit))))): id gets [sym] by @junction apply and @junction map alike: write the type it takes
+# expect error: r3 = (t |> (scope ((limit = 2 |> id) |> (best 1 id (trim limit))))): id gets [sym] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "toy")
 t = (sym "hello")
-r1 = (t | (filter (else 0 (vowels main))))
+r1 = (t |> (filter (else 0 (vowels main))))
 (print "4 leaves are not wide:" r1)
-r2 = (t | (limit = 3 | (filter (else 0 (vowels main)))))
+r2 = (t |> (limit = 3 |> (filter (else 0 (vowels main)))))
 (print "with limit = 3 they are:" r2)
-r3 = (t | ((limit = 3 | id) | (filter (else 0 (vowels main)))))
+r3 = (t |> ((limit = 3 |> id) |> (filter (else 0 (vowels main)))))
 (print "the assignment ends with its sequence:" r3)
 
-# expect error: r1 = (t | (filter (else 0 (vowels main)))): main gives sym?, where a sym is needed: write (else D main)
+# expect error: r1 = (t |> (filter (else 0 (vowels main)))): main gives sym?, where a sym is needed: write (else D main)

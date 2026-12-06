@@ -5,4 +5,4 @@ eggy1 --program tests/golden/fixtures/unclosed.tn x
 ==== stdout
 ==== stderr
 error: line 1: unclosed form: (def (mba.prepass_steps g)
-  g | rewrite
+  g |> rewrite

@@ -2,10 +2,10 @@
 # small_blocks, term -> term?, gives the some of its input.
 (import "mba")
 mba.num_type = "u32"
-(def (value t:term?) t | (case (some v) (v | size) none 0))
+(def (value t:term?) t |> (case (some v) (v |> size) none 0))
 x = (parse num_type "x * y")
-x | (small_blocks block_lims) | (print value)
-x | time_limit = 0 | (small_blocks block_lims) | (print value)
+x |> (small_blocks block_lims) |> (print value)
+x |> time_limit = 0 |> (small_blocks block_lims) |> (print value)
 
 # expect stderr: 0
 # expect stderr: 3

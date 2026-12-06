@@ -2,14 +2,14 @@
 # reported where no step makes one with it.
 (import "toy")
 ty = "u32"
-(def (toy.steps g) g | rewrite)
+(def (toy.steps g) g |> rewrite)
 
 # expect warning: ty is defined and never read
 
 # ---
 (import "toy")
 ty = "u32"
-(def (toy.steps g) g | rewrite)
-(sym ty) | steps | main | show
+(def (toy.steps g) g |> rewrite)
+(sym ty) |> steps |> main |> show
 
 # expect value: U32

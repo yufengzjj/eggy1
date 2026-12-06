@@ -2,12 +2,12 @@
 # other steps run.
 (import "mba")
 mba.num_type = "u32"
-(def (f l:[term]) l | (print 1))
-(def (g l:[term]) l | (timed ((print 2) | empty)))
+(def (f l:[term]) l |> (print 1))
+(def (g l:[term]) l |> (timed ((print 2) |> empty)))
 v = (parse num_type "x")
-(print (v | f | g))
+(print (v |> f |> g))
 (print "past the time limit:")
-(print (v | time_limit = 0 | f | g))
+(print (v |> time_limit = 0 |> f |> g))
 
 # expect stderr: 1
 # expect stderr: 2

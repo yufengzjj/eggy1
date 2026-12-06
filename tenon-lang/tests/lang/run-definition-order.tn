@@ -63,7 +63,7 @@ wide_limit = limit * 2
 # ---
 # A step that binds the variable itself reads its own binding.
 (import "toy")
-(keep = 2 | (print keep))
+(keep = 2 |> (print keep))
 toy.keep = 3
 
 # expect stderr: 2
@@ -71,9 +71,9 @@ toy.keep = 3
 # ---
 # Inside a pipeline, a binding reads the value outside it.
 (import "toy")
-(def (twice g:[sym]) g | keep = keep * 2 | (print keep))
+(def (twice g:[sym]) g |> keep = keep * 2 |> (print keep))
 toy.keep = 3
-(sym "x") | twice | (print keep)
+(sym "x") |> twice |> (print keep)
 
 # expect stderr: 6
 # expect stderr: 3
@@ -82,6 +82,6 @@ toy.keep = 3
 # ---
 # A new local variable cannot read itself.
 (import "toy")
-(sym "x") | (n = n + 1) | main | show
+(sym "x") |> (n = n + 1) |> main |> show
 
 # expect error: the program reads variable n where it may be unbound: bind it (n = ...) before the read, not in an argument of a call

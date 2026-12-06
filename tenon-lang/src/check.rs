@@ -611,7 +611,7 @@ impl Uses {
     }
 
     /// A function argument `p`, which may run any number of times or not at all: a binding in
-    /// `p` does not make an earlier one dead (`t = id | (if c (t = id) id)` keeps a default),
+    /// `p` does not make an earlier one dead (`t = id |> (if c (t = id) id)` keeps a default),
     /// nor is it pending after the call.
     fn maybe(&mut self, p: &Pipe) {
         let (before, n) = (std::mem::take(&mut self.pending), self.reads.len());

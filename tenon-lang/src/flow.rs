@@ -335,7 +335,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
                     cx.site(Kind::Value, None, move || super::vars::var(i).shown());
                     cx.junction(Rule::Arg, &t, &had, &had, At::Feed(cell.clone()), Allow::Whole, None, move |cx, f, g, _| {
                         let g = cx.zonk(g);
-                        let e = show_expr(e, 1);
+                        let e = show_expr(e, 0);
                         let write = if f == Fault::Default { format!("; {}", write_default(cx, &g, &e)) } else { String::new() };
                         Some(format!("{} holds {want}, so it cannot be bound to {g}: {e} gives {g}{write}", super::vars::var(i).shown()))
                     })?;
@@ -393,9 +393,9 @@ fn expression<'a>(
     let on = cx.start_expression();
     let t = f(cx, &on);
     let why = move |cx: &Infer, _, g: &Ty, p: &Ty| {
-        Some(format!("{} takes {}; here it gets {}", show_expr(e, 1), cx.zonk(p), what(cx, g)))
+        Some(format!("{} takes {}; here it gets {}", show_expr(e, 0), cx.zonk(p), what(cx, g)))
     };
-    cx.end_expression(previous, t, At::Feed(cell.clone()), || show_expr(e, 1), why)
+    cx.end_expression(previous, t, At::Feed(cell.clone()), || show_expr(e, 0), why)
 }
 
 /// The steps `ps` of a `@junction` or `@convert` body on `previous`: each after a step that
@@ -518,14 +518,14 @@ fn bind_local(cx: &mut Infer, n: &str, t: &Ty, from: &dyn Fn() -> String) -> Res
 /// `X` goes, a list a call gave by mapping where its element goes, or a value of another type.
 fn value_error(cx: &Infer, f: Fault, g: &Ty, w: &Ty, e: &Pipe, wanted: &str) -> String {
     match e {
-        e if f == Fault::Default => opt_needed(cx, &show_expr(e, 1), g),
+        e if f == Fault::Default => opt_needed(cx, &show_expr(e, 0), g),
         _ if f == Fault::NoPrevious => no_output(cx, g, wanted),
         _ if let Some(m) = mapped(cx, e, g, w) => m,
         Pipe::Apply(a) if a.unfilled() => format!("{} gives {} here, where {wanted} {}", a.name(), cx.zonk(g), no_output_note(cx)),
         Pipe::Apply(_) if matches!(cx.resolve(g), Ty::Fn(..)) => mismatch(&super::elab::says_fn(e), wanted),
         Pipe::Var(Slot::Local(n, _)) => format!("{} holds {}, not {}", super::ast::written(n), cx.zonk(g), what(cx, w)),
         Pipe::Var(Slot::Global(i)) => format!("{} holds {}, not {}", super::vars::var(*i).shown(), cx.zonk(g), what(cx, w)),
-        e => format!("{} gives {}, not {}", show_expr(e, 1), cx.zonk(g), what(cx, w)),
+        e => format!("{} gives {}, not {}", show_expr(e, 0), cx.zonk(g), what(cx, w)),
     }
 }
 
@@ -572,7 +572,7 @@ fn mapped(cx: &Infer, e: &Pipe, g: &Ty, w: &Ty) -> Option<String> {
 /// their types compared first, so an error names an operand; any other as a call without a
 /// last parameter.
 fn infix_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previous: &Ty, e: &'a Pipe) -> Result<Ty, String> {
-    let (shown, name) = cx.infix.clone().unwrap_or_else(|| (show_expr(e, 1), b.name.to_string()));
+    let (shown, name) = cx.infix.clone().unwrap_or_else(|| (show_expr(e, 0), super::lexer::written_name(b.name).to_string()));
     if *b == super::traits::core(super::traits::Core::Eq).methods[0] {
         let (x, y) = (step(cx, &args[0], previous)?, step(cx, &args[1], previous)?);
         // A side whose type is not known yet takes the other's, once the check tells it.
@@ -636,7 +636,7 @@ fn compares(cx: &Infer, shown: &str, args: &[Pipe], x: &Ty, y: &Ty) -> String {
         if let Some((v, _)) = super::sums::defaulted(g)
             && unifiable(&v, other)
         {
-            return format!("{shown} compares {x} and {y}: {}", write_default(cx, g, &show_expr(written(cx, &args[i]), 1)));
+            return format!("{shown} compares {x} and {y}: {}", write_default(cx, g, &show_expr(written(cx, &args[i]), 0)));
         }
     }
     format!("{shown} compares {x} and {y}")
@@ -652,7 +652,7 @@ fn operands(cx: &Infer, name: &str, shown: &str, args: &[Pipe], g0: &Ty, g1: &Ty
     };
     for (a, g, other) in [(written(cx, &args[0]), g0, g1), (written(cx, &args[1]), g1, g0)] {
         match cx.resolve(g) {
-            t if super::sums::defaulted(&t).is_some_and(|(x, _)| unifiable(&cx.zonk(&x), &cx.zonk(other))) => return opt_needed(cx, &show_expr(a, 1), g),
+            t if super::sums::defaulted(&t).is_some_and(|(x, _)| unifiable(&cx.zonk(&x), &cx.zonk(other))) => return opt_needed(cx, &show_expr(a, 0), g),
             ref t if t.elem().is_some_and(|x| unifiable(&cx.zonk(x), &cx.zonk(other))) => return value_error(cx, Fault::NoRule, g, other, a, &needs(other)),
             _ if cx.unfilled_name(g).is_some() => return no_output(cx, g, &needs(other)),
             _ => {}
@@ -672,7 +672,7 @@ fn operands(cx: &Infer, name: &str, shown: &str, args: &[Pipe], g0: &Ty, g1: &Ty
 /// operand of its call its parameter is named after (`Infer::infix_args`).
 fn written<'s>(cx: &'s Infer<'_>, a: &'s Pipe) -> &'s Pipe {
     match (a, cx.infix_args) {
-        (Pipe::Var(Slot::Local(n, Holds::Value)), Some(ops)) => ops.iter().find(|o| show_expr(o, 7) == *n).unwrap_or(a),
+        (Pipe::Var(Slot::Local(n, Holds::Value)), Some(ops)) => ops.iter().find(|o| show_expr(o, super::ast::ATOM) == *n).unwrap_or(a),
         _ => a,
     }
 }
@@ -692,7 +692,7 @@ fn element_has(cx: &Infer, b: &Builtin, name: &str, args: &[Pipe], t: &Ty) -> Op
     }
     let a = written(cx, &args[0]);
     Some(match &t {
-        t if super::sums::defaulted(t).is_some() => opt_needed(cx, &show_expr(a, 1), t),
+        t if super::sums::defaulted(t).is_some() => opt_needed(cx, &show_expr(a, 0), t),
         _ => value_error(cx, Fault::NoRule, &t, &x, a, &format!("{name} needs a {x}")),
     })
 }
@@ -876,7 +876,7 @@ fn takes_error(cx: &Infer, n: &str, s: &Sig, given: &Ty) -> String {
 
 /// The error for `b` with `args` given a list where it takes one element.
 fn element(b: &BuiltinRef, args: &[Pipe]) -> String {
-    let call = show_expr(&Pipe::App(Fun::Builtin(b.clone()), args.into()), 7);
+    let call = show_expr(&Pipe::App(Fun::Builtin(b.clone()), args.into()), super::ast::ATOM);
     let with = |x: &str| match call.strip_suffix(')') {
         Some(c) => format!("{c} {x})"),
         None => format!("({call} {x})"),
@@ -1028,7 +1028,7 @@ fn one_arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, previous: &Ty, callee: C
 /// What a call of the `def` `c` with `args`, `at` as written, gives on `previous`; `value` where
 /// it is an expression.
 fn def_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, previous: &Ty, at: &'a Pipe) -> Result<Ty, String> {
-    if c.def.inline && super::lexer::is_operator(&c.def.name) {
+    if c.def.inline && super::lexer::is_operator_name(&c.def.name) {
         let f = |cx: &mut Infer<'a>, on: &Ty| infix_def_call(cx, c, args, on, at);
         return expression(cx, previous, at, &args.cell, f);
     }
@@ -1190,10 +1190,10 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &'a Pipe, mut types: Vec<T
         names.push(g.clone());
     }
     // A call written with an operator names its operands, not the parameters they are given to.
-    let infix = super::lexer::is_operator(&d.name);
+    let infix = super::lexer::is_operator_name(&d.name);
     let mut own: &'a Pipe = &c.own;
     if let (true, Pipe::App(_, args)) = (infix, at) {
-        let texts: Vec<(String, String)> = d.params.iter().zip(args.iter()).map(|(p, a)| (p.name.clone(), show_expr(a, 7))).collect();
+        let texts: Vec<(String, String)> = d.params.iter().zip(args.iter()).map(|(p, a)| (p.name.clone(), show_expr(a, super::ast::ATOM))).collect();
         let renamed = match c.operands.get() {
             Some(r) => r,
             None => {
@@ -1218,7 +1218,7 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &'a Pipe, mut types: Vec<T
     let outer = (cx.base, cx.span);
     (cx.base, cx.span) = (base, span);
     let k = cx.expand((!infix).then_some(at));
-    let outer_infix = std::mem::replace(&mut cx.infix, infix.then(|| (super::ast::show(at), d.name.clone())));
+    let outer_infix = std::mem::replace(&mut cx.infix, infix.then(|| (super::ast::show(at), super::lexer::written_name(&d.name).to_string())));
     let outer_args = std::mem::replace(&mut cx.infix_args, match (infix, at) {
         (true, Pipe::App(_, args)) => Some(&args[..]),
         _ => None,

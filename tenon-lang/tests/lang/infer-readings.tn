@@ -18,7 +18,7 @@
 # A call that gives a number in an expression, and one that gives a list there.
 (import "toy")
 (def (n1 t:sym) (size t))
-(def (l1 t:sym) t | (union id))
+(def (l1 t:sym) t |> (union id))
 (print ((n1 (sym "x + y")) + 1))
 (print ((l1 (sym "x + y")) + 1))
 
@@ -28,7 +28,7 @@
 (import "toy")
 (def (n1 t:sym) (size t) + (n2 0))
 (def (n2 k:num) (if (k > 0) (n1 (sym "x")) id 0))
-(def (l1 t:sym) t | (union id) | (if 0 (l2 t) (union id)))
+(def (l1 t:sym) t |> (union id) |> (if 0 (l2 t) (union id)))
 (def (l2 t:sym) (l1 t))
 (print ((n1 (sym "x + y")) + 1))
 (print ((l1 (sym "x + y")) + 1))
@@ -39,7 +39,7 @@
 # A call that gives a text where a text is taken.
 (import "toy")
 (def (t1 n:num) (if (n > 0) id id "x + y"))
-(t1 1) | sym | size
+(t1 1) |> sym |> size
 
 # expect value: 5
 
@@ -47,7 +47,7 @@
 (import "toy")
 (def (t1 n:num) (if (n > 0) (t2 n) id "x + y"))
 (def (t2 n:num) (t1 (n - 1)))
-(t1 1) | sym | size
+(t1 1) |> sym |> size
 
 # expect value: 5
 
@@ -55,8 +55,8 @@
 # A pipeline that ends in a function giving a number is a pipeline: given a list, the
 # function runs on each element, in a function's body as at the top level.
 (import "toy")
-(def (sizes g:[sym]) g | size)
-(sym "x + y") | (union id (sym "x")) | sizes
+(def (sizes g:[sym]) g |> size)
+(sym "x + y") |> (union id (sym "x")) |> sizes
 
 # expect value: [5, 1]
 
@@ -65,15 +65,15 @@
 # given; for one of another type, a value. The parameter's type says which, for a function
 # defined before as for one of the group.
 (import "toy")
-(def (ap p g) g | p)
-(sym "x + 0") | (ap upper) | main | show
+(def (ap p g) g |> p)
+(sym "x + 0") |> (ap upper) |> main |> show
 
 # expect value: X + 0
 
 # ---
 (import "toy")
-(def (ap p n g) g | (if (n > 0) (ap2 p (n - 1)) p))
-(def (ap2 p n g) g | (ap p n))
-(sym "x + 0") | (ap upper 1) | main | show
+(def (ap p n g) g |> (if (n > 0) (ap2 p (n - 1)) p))
+(def (ap2 p n g) g |> (ap p n))
+(sym "x + 0") |> (ap upper 1) |> main |> show
 
 # expect value: X + 0

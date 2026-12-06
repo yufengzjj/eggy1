@@ -183,7 +183,7 @@ impl Session {
     /// its signature and its definition; for a variable its type and value.
     pub fn info(&self, name: &str) -> Result<String, Error> {
         let top = self.prog.top();
-        if !name.contains('.') {
+        if super::names::qualified(name).is_none() {
             if let Some(t) = top.fn_type(name) {
                 return Ok(format!("{name} is a function variable of the statements so far\n{name}:{t}\n"));
             }

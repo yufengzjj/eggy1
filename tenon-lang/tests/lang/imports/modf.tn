@@ -1,5 +1,5 @@
 # A module of tests: f calls g, which a program may define again.
 (import "flow.tn")
-(def (g x) x | (print "modf g") | id)
-(def (f x) x | g)
+(def (g x) x |> (print "modf g") |> id)
+(def (f x) x |> g)
 count = 1

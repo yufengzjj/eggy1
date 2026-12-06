@@ -7,7 +7,7 @@
 # ---
 # The step of a branch of if, fed the value if is given, is in tail position too.
 (import "toy")
-(def (down n:num x:num) x | (if (n == 0) id (down (n - 1))))
+(def (down n:num x:num) x |> (if (n == 0) id (down (n - 1))))
 (down 1000000 7)
 
 # expect value: 7
@@ -23,7 +23,7 @@
 # ---
 # Through an @inline def: its body after expansion, the argument of its function parameter there.
 (def @inline (when c:num p:num->num x:num) (if c p id x))
-(def (go n:num) n | (when (n > 0) (go (n - 1))))
+(def (go n:num) n |> (when (n > 0) (go (n - 1))))
 (go 1000000)
 
 # expect value: 0
@@ -31,7 +31,7 @@
 # ---
 # An @inline body run in a frame of its call (its condition read twice).
 (def @inline (when c:num p:num->num x:num) (if (c * c) p id x))
-(def (go n:num) n | (when (n > 0) (go (n - 1))))
+(def (go n:num) n |> (when (n > 0) (go (n - 1))))
 (go 1000000)
 
 # expect value: 0
@@ -62,16 +62,16 @@
 # ---
 # Lists, as the loops of a library are written: a step of a sequence in a branch.
 (import "toy")
-(def (grow n:num g:[sym]) g | (if (n > 0) ((list.map upper) | (grow (n - 1))) id all_of))
-(sym "ab") | list.one | (grow 100000)
+(def (grow n:num g:[sym]) g |> (if (n > 0) ((list.map upper) |> (grow (n - 1))) id all_of))
+(sym "ab") |> list.one |> (grow 100000)
 
 # expect value: [AB]
 
 # ---
 # A built-in of the host whose parameters are @tail.
 (import "toy")
-(def (go n:num g:[sym]) g | (alt n (go (n - 1)) (if (n == 0) id (go (n - 1)) all_of) all_of))
-(sym "x") | list.one | (go 1000000)
+(def (go n:num g:[sym]) g |> (alt n (go (n - 1)) (if (n == 0) id (go (n - 1)) all_of) all_of))
+(sym "x") |> list.one |> (go 1000000)
 
 # expect value: [x]
 
@@ -85,7 +85,7 @@
 # ---
 # So does one whose value another step reads.
 (import "toy")
-(def (down n:num x:num) x | (if (n == 0) id ((down (n - 1)) | id)))
+(def (down n:num x:num) x |> (if (n == 0) id ((down (n - 1)) |> id)))
 (down 5000 7)
 
 # expect error: recursion deeper than 2000 calls in down, the run's limit
@@ -103,7 +103,7 @@
 # ---
 # The assignments of each round are seen in the next, and all end with the first call.
 k = 0
-(def (go n:num) k = k + 1 | (if (n == 0) k (go (n - 1)) n))
+(def (go n:num) k = k + 1 |> (if (n == 0) k (go (n - 1)) n))
 (print (go 100000) k)
 
 # expect stderr: 100001 0
@@ -111,7 +111,7 @@ k = 0
 # ---
 # As in recursion: a binding in a scope inside the body is seen by the call in it.
 k = 0
-(def (go n:num) (if (n == 0) k (k = k + n | (go (n - 1))) n))
+(def (go n:num) (if (n == 0) k (k = k + n |> (go (n - 1))) n))
 (print (go 3) k)
 
 # expect stderr: 6 0
@@ -121,9 +121,9 @@ k = 0
 # that made it, and runs there while the call lasts, so what it binds stays bound from one of
 # its calls to the next.
 (def @junction (apply step x) (step x))
-(def (loop n:num p:num->num x:num) (if (n == 0) p (loop (n - 1) (p | id + n)) x))
+(def (loop n:num p:num->num x:num) (if (n == 0) p (loop (n - 1) (p |> id + n)) x))
 (def (twice q:num->num x:num) (q x) + (q x))
-(def (count n:num p:num->num x:num) c = n * 100 | (if (n == 0) (twice p) (count (n - 1) (c = c + 1 | p | id + c)) x))
+(def (count n:num p:num->num x:num) c = n * 100 |> (if (n == 0) (twice p) (count (n - 1) (c = c + 1 |> p |> id + c)) x))
 (print (loop 3 (id * 10) 1) (count 2 (id + 0) 1))
 
 # expect stderr: 16 608

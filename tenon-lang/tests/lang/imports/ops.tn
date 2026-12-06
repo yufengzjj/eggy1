@@ -1,0 +1,3 @@
+# An operator and its declaration, which a program that opens this module sees.
+(infix left 6 <+>)
+(def (<+> a:num b:num) a * 10 + b)

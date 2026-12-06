@@ -4,7 +4,7 @@ tenon repl < tests/golden/fixtures/repl/load.txt
 0
 ==== stdout
 > :load tests/golden/fixtures/repl/lib.tn
-> 4 | dbl
+> 4 |> dbl
 8
 > rounds
 3
@@ -31,21 +31,21 @@ lib.rounds:num
 > :browse nosuch
 > :t dbl
 num->num
-> (def (quad n:num) n | dbl | dbl)
+> (def (quad n:num) n |> dbl |> dbl)
 > x = 1
 > x = x + 1
 > (print "x is" x)
 > :show
 (import "tests/golden/fixtures/repl/lib.tn")
-4 | dbl
+4 |> dbl
 rounds
 # (quad n:num) num
-(def (quad n:num) n | dbl | dbl)
+(def (quad n:num) n |> dbl |> dbl)
 x = 1
 x = x + 1
 (print "x is" x)
 > :reload
-> 5 | dbl
+> 5 |> dbl
 10
 > :load tests/golden/fixtures/repl/no-such.tn
 ==== stderr

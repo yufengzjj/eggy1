@@ -1,7 +1,7 @@
 # A scaled semi-linear region, split sets that each absorb part of the constant, two bitwise terms
 # over shared leaves, and a T-function identity of size 7.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "(-((z | y) | (x & 0xff00)) - z) << 5"))
 (print (simplified "i64" 10 "((((((((0x2 * (-(((u + y) - (u | y))) - 0x1)) - (0x3 * ((((v + v) - (v | v)) + 0xff00) - ((v & v) & 0xff00)))) + (0x3 * ((v & v) | 0xff00))) + (~(u) & 0xa95e)) - (((-(u) - 0x1) + 0xa95e) - (~(u) | 0xa95e))) - (0x2 * (((u ^ 0x5b34) + 0xf0) - ((u ^ 0x5b34) & 0xf0)))) - (0x2 * ~((u & y)))) + (0x3 * ((x | 0x30) ^ 0x438a)))"))
 (print (simplified "i64" 10 "(((((((-((0x7 * ((w | v) ^ 0x4114))) + (0x2 * ((w | 0x3c) | 0x16))) + ((z | y) & 0xb5)) + (0x7 * (((w | v) | 0x4114) - ((w | v) & 0x4114)))) + (((x & y) | 0x59) - ((x & y) & 0x59))) + (0x2 * (-(((x + 0x6) - (x | 0x6))) - 0x1))) - (0x2 * ((((w + 0x3c) - (w & 0x3c)) + 0x16) - ((w | 0x3c) & 0x16)))) - (0x2 * ~((x & 0x6))))"))
@@ -17,7 +17,7 @@
 # ---
 # Null polynomials.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u8" 10 "3*x + 0x80*x*x + 0x80*x"))
 (print (simplified "u8" 10 "y + 0x20*x*x*x*x + 0x40*x*x*x + 0x60*x*x + 0x40*x"))
 (print (simplified "i64" 10 "x*y + 0x8000000000000000*x*x*y - 0x8000000000000000*x*y"))
@@ -30,7 +30,7 @@
 # Variable left shifts whose low bits are fixed by the low bits of the operands: `(y << (y & 63)) & 1`
 # is 0, and `(1 << (x & 63)) & 1` is 1 only where `x` is even.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "-((x|~x)*(x+((y*y&2)+(y<<(y&63&63))&1))) + -y"))
 (print (simplified "i64" 10 "(x - ((2 << (y & 0x3f)) & 1)) + y"))
 (print (simplified "i64" 10 "x & (y | ((1 << (x & 0x3f)) & 1))"))
@@ -55,7 +55,7 @@
 # A leaf group of a wide region rebuilt on its own: `s - (z & (y | s)) + z` is `(~y & z) | s`, beside
 # a group that also uses `z`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "(((s - (z & (y | s))) - ~w) + ((((u ^ x) ^ z) - ((x | v) + (0xfffffff9 * ((v ^ (x | t)) + ((v ^ t) & 0x3f))))) + z))"))
 
 # expect stderr: (((((7 * ((v ^ (x | t)) + ((v ^ t) & 0x3f))) - ~w) - (x | v)) + ((~y & z) | s)) + ((u ^ x) ^ z))
@@ -64,7 +64,7 @@
 # Ensia's affine wrapper `A·(L ^ (y | M)) + D` with `L` linear in `y`: relating `L` with `μ = A`
 # cancels it, although `y` has another coefficient on the top bit.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "((0x7c58f033 * (((0xb5947505 * y) + 0x6274dc29) ^ (y | 0x7fffffff))) + 0xb21f3c5f)"))
 
 # expect stderr: ((y & 0x7fffffff) + 1)
@@ -72,7 +72,7 @@
 # ---
 # A bitwise function of 6 leaves split as `g(A) | h(B)`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "((y * s) | ((u & w) | (2 * v))) ^ ((v + t) & (w ^ (s | (u & w))))"))
 
 # expect stderr: ((u & w) | (((y * s) | (2 * v)) ^ ((v + t) & (w ^ s))))
@@ -81,7 +81,7 @@
 # In `g(A) & h(B)`, `h` is free where `g` is 0: `c ^ e ^ m`, not the projection `(e | c) & (c ^ e ^
 # m)`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "(~m & e) ^ (c & ((~m & f) | e))"))
 (print (simplified "i64" 10 "(~m & e) ^ (c & ((~m & f) | e))"))
 
@@ -91,7 +91,7 @@
 # ---
 # A sum over 6 leaves whose values are one bitwise function, split by `decompose`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u64" 10 "(a & (~f ^ c)) + (~a & ((b | g) & ((f ^ e) ^ c)))"))
 (print (simplified "u8" 10 "(a & (~f ^ c)) + (~a & ((b | g) & ((f ^ e) ^ c)))"))
 
@@ -102,7 +102,7 @@
 # Two moves between leaf groups, the first of which alone makes the sum larger: `3·(t & ~x) + x`
 # becomes `3·(t | x)` once `2·x` comes from the group of `x ^ y`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u64" 10 "((((((3 * (t & ~x)) + x) + (-2 * (y + (y & s)))) + (3 * ((v & -0xf0f0f0f0f0f0f10) | x))) + ((4 * (x & y)) + (-0xb * ((~x | u) ^ y)))) + (-2 * ((r ^ z) ^ x)))"))
 
 # expect stderr: ((((3 * (((v & -0xf0f0f0f0f0f0f10) | x) + (t | x))) - (2 * (((x + ((z ^ x) ^ r)) + y) + (y & s)))) - (0xb * ((~x | u) ^ y))) + (4 * (x & y)))
@@ -111,7 +111,7 @@
 # A second move into a group the first one grew: `-3·~y` from the group of `t ^ y`, then `-3·v` from
 # that of `v & (~z | u)`, rebuild the group of `v ^ (s & y)` as `3·(v ^ y) + 7·((v ^ s) & y)`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u64" 10 "((((((((v & (~z | u)) + ~y) * -3) + (t ^ y)) + (7 * (v ^ (s & y)))) - (~y & v)) + (-3 * (~w | (t | x)))) + w)"))
 
 # expect stderr: ((((3 * (((v ^ y) - (~w | (t | x))) - (~(v & z) | u))) + w) + (t ^ y)) + (7 * ((v ^ s) & y)))
@@ -120,7 +120,7 @@
 # Loki: proved by cases of the shift amount, whose low bits of `c` or `y` also fix the other uses of
 # it.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "((x - 2*y - 3) | (~c & (((x - 2*y - 3) << (c & 63)) & 1))) + y + 3"))
 (print (simplified "u32" 10 "x * ((((x + 1) << (~y & 31)) & 2) - (((x + 1) << (~y & 31)) ^ ((x + 1) << (~(((x + 1) << (~y & 31)) | y) & 31))) | y)"))
 
@@ -131,7 +131,7 @@
 # A split-off constant of a set that is a leaf keeps the leaf whole: `L + 0` with `L = x >> 32` is not
 # cut to `x >> 32` outside the leaf.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "((((x >> 32) + 0) ^ 5) + ((((x >> 32) + 0) & 5) * 2)) - x"))
 (print (simplified "i64" 10 "(((((((7 * (x >> 32)) << 32) + (7 * (x & 4294967295))) + 0) ^ 5) + ((((((7 * (x >> 32)) << 32) + (7 * (x & 4294967295))) + 0) & 5) * 2)) - x)"))
 
@@ -141,7 +141,7 @@
 # ---
 # Ensia noise: polynomials whose low bits are fixed, under a small mask.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "(x - y) + (-0x1f88d2cab8273600 * (1 & ((x * (x + 3)) + 2)))"))
 (print (simplified "i64" 10 "((z - 1) | (2 * x)) - x - 0x2ba6503ce8e84137 * (1 & ((x * ((-0x65c105c26804167 * x) + -0x4c6db1b60f12763)) + -0x5479651dde4c58b4))"))
 (print (simplified "i64" 10 "(~(6 * y) + (0x4d6ff48b4444e1b5 * ((y * ((0x56538a7d55b73729 * y) + -0x3cc405088511d04d)) & 1))) * (y + (2 * x))"))
@@ -156,7 +156,7 @@
 # A low-bits candidate `P` that also occurs inside another candidate `P | 0`: replacing `P` by a value
 # is proved only for the occurrences outside `P | 0`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "(((~x & 1) * (x & 4)) - ((~x | -5) * (x & 1))) + ((x & ((((~x & 1) * (x & 4)) - ((~x | -5) * (x & 1))) | 0)) ^ (((~x & 1) * (x & 4)) - ((~x | -5) * (x & 1))))"))
 
 # expect stderr: (x & 5)
@@ -164,7 +164,7 @@
 # ---
 # `c·(a >> s)` with `2^s | c` is `(c >> s)·(a & -2^s)`, which joins the semi-linear rebuild.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "(5 * (x & 0xffffffff)) + (0x500000000 * (x >> 0x20))"))
 (print (simplified "i64" 10 "(3 * (y | -0xfffffffe)) + (-0x300000000 * ~((y | 2) >> 0x20))"))
 (print (simplified "u32" 10 "(7 * ((z + x) & 0xffff)) + (0x70000 * ((z + x) >> 0x10))"))
@@ -179,7 +179,7 @@
 # Tigress EncodeData: bitwise operations of even operands are halved, so `x - ((2*x) | ~(2*K)) - K -
 # 1` becomes the semi-linear `x ^ K`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "(x - ((2 * x) | -0x1bd5b7ddf)) + -0xdeadbef0"))
 (print (simplified "i64" 10 "((y - x) - (((y - x) * 2) & 0x1fe)) + 0xff"))
 (print (simplified "i64" 10 "(0xb * x) + (2 * y) - ((4 * y) & (0x16 * x))"))
@@ -196,7 +196,7 @@
 # An arithmetic or product leaf of a bitwise operation that depends on other leaves is replaced by a
 # placeholder `v`, adding `μ·(v - L)`, so the rest cancels.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "(((z ^ y) - ((z & 0x80000000) ^ (y * 5))) + (2 * (((y * z) - (z ^ y)) | ((z & 0x80000000) ^ (y * 5))))) - (y * z)"))
 (print (simplified "i64" 10 "0xb * ((~(y & x) | (x + 0xff)) - ((y & x) | (-0x100 - x)))"))
 (print (simplified "i64" 10 "(y * (z + -1)) + (2 * (x - ((x - y) & (y * z))))"))
@@ -213,7 +213,7 @@
 # A region with more than six leaves is evaluated on {0,1}^n, and the leaves its values do not depend
 # on are set to 0, which removes opaque predicates.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "(((x + -0x4652fe91e34cde29) - y) + (-0x4652fe91e34cde29 * ((((y | ~aux1) | ((aux0 ^ x) & (aux0 ^ (~aux2 | aux3)))) | aux4) | (((aux1 ^ x) | (aux4 ^ (aux1 & (~(aux4 & aux3) | aux0)))) ^ (y & (~aux4 ^ (x | ((aux0 ^ aux3) & aux1))))))))"))
 (print (simplified "u32" 10 "(x * (y + (0xbd05a805 * (((aux2 & ((~y & aux1) ^ aux4)) & (aux0 & (aux1 & (x & (~(aux3 & aux4) & y))))) & (aux4 ^ aux1)))))"))
 
@@ -223,7 +223,7 @@
 # ---
 # A product with a factor that is 0 or `2^k` by bit `k` of a variable is rebuilt by cases on that bit.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "x + ((1 & ~y) * (-y & -2)) + ((-y | 1) * (y & 1))"))
 (print (simplified "i64" 10 "(((x | -x) - ((~x & 1) * ((x | -x) | 1))) - ~((~(x | -x) & -2) * (x & 1)))"))
 (print (simplified "i64" 10 "(((((y | 2) ^ 1) * (y & 2)) + (~(y | -3) * ((y & -3) ^ 1))) - (y ^ 1)) | 1"))
@@ -239,7 +239,7 @@
 # ---
 # Split on bits of subterm.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "((3 | ((z + x) + 5)) * (3 & ((z + x) + 5))) + (((0xfffffffa - (z + x)) & 3) * (((z + x) + 5) & 0xfffffffc))"))
 (print (simplified "u32" 10 "(2*x) | ((x + z) - ((2 | (x & z)) * (2 & (x & z))) - (((x & z) & 0xfffffffd) * ~((x & z) | 0xfffffffd)))"))
 (print (simplified "u32" 10 "(((((2 | ((x & y) & z)) * (((x & y) & z) & 2)) - ((((x & y) & z) & 0xfffffffd) * (0xfffffffd | ((x & y) & z)))) + (z ^ (x & y))) + (z & ~((x & y) & 0xfffffffd)))"))
@@ -254,7 +254,7 @@
 # A bitwise operation of an arithmetic term and a constant that only touches known bits is an
 # addition.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "(-0x6a79d978bdb719 * (((0xe646d4c5d6e4ad7 * (y | 3)) + 0x1a662449b3e750f5) ^ 1)) + 0x48dc610d0214c207"))
 (print (simplified "i64" 10 "((4 * x) + 8) | 3"))
 
@@ -264,7 +264,7 @@
 # ---
 # A degree-2 polynomial is factored into two linear ones, `(v + r)·(a·v + s)`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "x*x - y*y + 3*x + 3*y"))
 (print (simplified "i64" 10 "(x&y)*(x|y) + 3*(x&y) + 2*(x|y) + 6"))
 (print (simplified "u8" 10 "3*x*x + 7*x*y + 2*y*y + x + 2*y"))
@@ -276,7 +276,7 @@
 # ---
 # Squares have double roots `b/2a`; both factors may also be negated (`(x + 1)·…` as `~x·…`).
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "((y&x)*(0xfffffffc*(y|x))) + y*(y+2*x) + x*x"))
 (print (simplified "u32" 10 "(w^y)*y + (w^y)*w + (w&y)*(w&y)"))
 (print (simplified "u32" 10 "x*(0xfffffffe*(z^w) + x) + (z&w)*(0xfffffffc*(z|w)) + z*(z + 2*w) + w*w"))
@@ -292,7 +292,7 @@
 # ---
 # A bitwise region with constants over 4 to 6 leaves is split into `P op Q` over smaller leaf sets.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "((((a | (b | e)) & -0x2ff8) - (((b & (~e & (c & d))) & 0x807) - ((e | ((a | b) ^ (b & (c & d)))) & 0x2360))) + 0xc97)"))
 
 # expect stderr: (((a | (b | 0xc97)) ^ (c & (b & (d & 0x2b67)))) | e)
@@ -300,7 +300,7 @@
 # ---
 # `~x ^ (c - y)` is `x ^ (y + ~c)`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "~((y+x)*(y-x)) ^ (-0x80000001 - y)"))
 
 # expect stderr: (((y + x) * (y - x)) ^ (y + 0x80000000))
@@ -308,7 +308,7 @@
 # ---
 # A linear MBA whose values are all multiples of `2^k` is also rebuilt as `-2^k·L`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u8" 10 "(4 * (x & y)) + (0xf8 * x)"))
 
 # expect stderr: (0xfc * (x + (~y & x)))
@@ -316,7 +316,7 @@
 # ---
 # The low-bits context proof enumerates up to 18 leaf bits: 3 leaves of 6 bits here.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "(y ^ x) | (2 & ((2 * c) << ((~y ^ x) & 63)))"))
 
 # expect stderr: (y ^ x)
@@ -324,7 +324,7 @@
 # ---
 # Bit 1 of a square is 0, and carries are tracked through known bits of a sum.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u64" 10 "((((((x - y) * (x - y)) ^ 0x6d13500) + 2) & 0xfffffffffffffffd) ^ 0x6d13500)"))
 (print (simplified "i32" 10 "(((x * x) ^ 0x10) + 2) & -3"))
 (print (simplified "u8" 10 "((x + 3) * (x + 3)) & 0xfd"))
@@ -336,7 +336,7 @@
 # ---
 # A factor with `t` trailing zeros only sees the low `w - t` bits of the other factor.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "((((x & z) + 0x57c3382e1a728dbc) & -0x100000000) * ((x & z) + 0x1a728dbc)) + ((((x & z) + 0x57c3382e1a728dbc) & 0xffffffff) * ((x & z) + 0x57c3382e1a728dbc)) + (0x50798fa3cb1ae488 * (x & z)) - 0x5650a79cb9e8a210"))
 (print (simplified "i64" 10 "(((y & x) & 7) * ((y & x) | 7)) + (((y & x) & -8) * (-0x5ffffffffffffff9 ^ ((y & x) & 7)))"))
 
@@ -347,7 +347,7 @@
 # `2^k·(a ^ K) + c` with `0 < c < 2^k` is `(2^k·a) ^ (2^k·K + c)`, since the low `k` bits of `2^k·a`
 # are 0.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "2*(x ^ 0x2aaa) + 1"))
 (print (simplified "u8" 10 "(x ^ 0x2a)*2 + 1"))
 (print (simplified "i32" 10 "(x ^ 0x55)*8 + 7"))
@@ -364,7 +364,7 @@
 # `c·P1·Q1 + c·P2·Q2` with `P1 = Q1 + P2 + Q2` is `c·(Q1 + P2)·(Q1 + Q2)`: `a·b` split as `(a | b)·(a
 # & b) + (a & ~b)·(~a & b)`, also with a constant `a`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u64" 10 "(((x ^ y) | (y & 0xf)) * ((~x & y) & 0xf)) + ((y ^ ((y & 0xf) | x)) * ((x & y) & 0xf))"))
 (print (simplified "u32" 10 "(((~y & x) | 0xff) * (~(x | 0xff) & y)) + (((x & y) & 0xffffff00) * (x | (y | 0xff)))"))
 (print (simplified "u64" 10 "((0xb & ((s | t) ^ v)) * (0xb | ((s | t) ^ v))) + ((((s | t) ^ v) & -0xc) * ((~v ^ (s | t)) & 0xb)) - y"))
@@ -376,7 +376,7 @@
 # ---
 # Beside a factor with `k` trailing zeros, the constants of the other factor are cut to `w - k` bits.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "(y & 0xff00) * ((x + z) * 0x10000001)"))
 (print (simplified "u64" 10 "(y & 0xff00) * (0x3800000000000001 * (z ^ x))"))
 (print (simplified "u64" 10 "(y & 0xf0) * ((x & -0x1235) + -0x4fffffffffffedcc)"))
@@ -388,7 +388,7 @@
 # ---
 # Cubes and products of three affine factors are factored back, also beside a linear rest.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u64" 10 "((((z * 3) - y) * (y * y)) + ((z * (z + (-3 * y))) * z))"))
 (print (simplified "u32" 10 "~((3 + ((w + 3) * w)) * w)"))
 (print (simplified "u32" 10 "((y * (((z + y) * (3 * z)) + (y * y))) + ((z * (z * z)) + (~y | z)))"))
@@ -402,7 +402,7 @@
 # ---
 # `2^k·(a ^ K) + c` is `(2^k·a) ^ (2^k·K + c)` for small `K` too, by the pre-pass.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u64" 10 "2*(x ^ 3) + 1"))
 (print (simplified "u32" 10 "4*(x ^ 5) + 3"))
 (print (simplified "i64" 10 "8*(y ^ 0xa) + 7"))
@@ -415,7 +415,7 @@
 # A linear region over more than `MAX_LEAVES` leaves is rebuilt in groups of terms over the same
 # leaves (Tigress, Ensia).
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "(13*(r & x ^ z) - 3*(s & (q ^ 4294967295) | u) - 11*(r ^ 4294967295) - 11*(t | y) + 13*(x | r | s) - (13*r ^ 4294967295) ^ 1) + (((13*(r & x ^ z) - 3*(s & (q ^ 4294967295) | u) - 11*(r ^ 4294967295) - 11*(t | y) + 13*(x | r | s) - (13*r ^ 4294967295) ^ 4294967295) & 1) + ((13*(r & x ^ z) - 3*(s & (q ^ 4294967295) | u) - 11*(r ^ 4294967295) - 11*(t | y) + 13*(x | r | s) - (13*r ^ 4294967295) ^ 4294967295) & 1) ^ 4294967295) + 1"))
 (print (simplified "u64" 10 "(((y & (x ^ 18446744073709551615)) + 5*(y ^ x) + (u | s | x) + (r ^ q ^ s) + 5*(y & v ^ w) + (2*t ^ 18446744073709551615) - 18446744073709551614 ^ 1) + ((((y & (x ^ 18446744073709551615)) + 5*(y ^ x) + (u | s | x) + (r ^ q ^ s) + 5*(y & v ^ w) + (2*t ^ 18446744073709551615) - 18446744073709551614 ^ 18446744073709551615) & 1) + (((y & (x ^ 18446744073709551615)) + 5*(y ^ x) + (u | s | x) + (r ^ q ^ s) + 5*(y & v ^ w) + (2*t ^ 18446744073709551615) - 18446744073709551614 ^ 18446744073709551615) & 1) ^ 18446744073709551615) | 1) + (((y & (x ^ 18446744073709551615)) + 5*(y ^ x) + (u | s | x) + (r ^ q ^ s) + 5*(y & v ^ w) + (2*t ^ 18446744073709551615) - 18446744073709551614 ^ 1) + ((((y & (x ^ 18446744073709551615)) + 5*(y ^ x) + (u | s | x) + (r ^ q ^ s) + 5*(y & v ^ w) + (2*t ^ 18446744073709551615) - 18446744073709551614 ^ 18446744073709551615) & 1) + (((y & (x ^ 18446744073709551615)) + 5*(y ^ x) + (u | s | x) + (r ^ q ^ s) + 5*(y & v ^ w) + (2*t ^ 18446744073709551615) - 18446744073709551614 ^ 18446744073709551615) & 1) ^ 18446744073709551615) & 1)"))
 (print (simplified "u32" 10 "2449234233*((1899545865*(2966763221*((4244918909*((0 - (y + s - (y & s)*2 + 2714978978*((y ^ s)*((y ^ s) + 1) & 1 | 1917008638 ^ 1917008638 | (u*(u - 1) & 1 | 1917008638 ^ 1917008638)) + 967722390*(s*s - s & 1 | 1917008638 ^ 1917008638 | ((y + s - (y & s)*2)*(y + s - (y & s)*2) + (y + s - (y & s)*2) & 1 | 1917008638 ^ 1917008638)) & z) ^ 2775353207) - (1793198561*((2551708193*t + 1510895837 ^ 1814418326 ^ 1814418326) - 1510895837) ^ x ^ 2775353207) + (0 - (y + s - (y & s)*2 + 2714978978*((y ^ s)*((y ^ s) + 1) & 1 | 1917008638 ^ 1917008638 | (u*(u - 1) & 1 | 1917008638 ^ 1917008638)) + 967722390*(s*s - s & 1 | 1917008638 ^ 1917008638 | ((y + s - (y & s)*2)*(y + s - (y & s)*2) + (y + s - (y & s)*2) & 1 | 1917008638 ^ 1917008638)) & z) & 2775353207)*2 - ((1793198561*((2551708193*t + 1510895837 ^ 1814418326 ^ 1814418326) - 1510895837) ^ x) & 2775353207)*2 + 4036517887*((0 - (y + s - (y & s)*2 + 2714978978*((y ^ s)*((y ^ s) + 1) & 1 | 1917008638 ^ 1917008638 | (u*(u - 1) & 1 | 1917008638 ^ 1917008638)) + 967722390*(s*s - s & 1 | 1917008638 ^ 1917008638 | ((y + s - (y & s)*2)*(y + s - (y & s)*2) + (y + s - (y & s)*2) & 1 | 1917008638 ^ 1917008638)) & z))*(0 - (y + s - (y & s)*2 + 2714978978*((y ^ s)*((y ^ s) + 1) & 1 | 1917008638 ^ 1917008638 | (u*(u - 1) & 1 | 1917008638 ^ 1917008638)) + 967722390*(s*s - s & 1 | 1917008638 ^ 1917008638 | ((y + s - (y & s)*2)*(y + s - (y & s)*2) + (y + s - (y & s)*2) & 1 | 1917008638 ^ 1917008638)) & z) + 1) & 1 ^ (1917008638 ^ 1917008638) | (2551708193*t*(2551708193*t) + 2551708193*t & 1 | 1917008638 ^ 1917008638)) + (v + u + 2325249841 - (v & u) - 2325249841 - 1679021120*((v*v*v - v)*(1917008638 ^ 1917008638) | ((0 - (y + s - (y & s)*2 + 2714978978*((y ^ s)*((y ^ s) + 1) & 1 | 1917008638 ^ 1917008638 | (u*(u - 1) & 1 | 1917008638 ^ 1917008638)) + 967722390*(s*s - s & 1 | 1917008638 ^ 1917008638 | ((y + s - (y & s)*2)*(y + s - (y & s)*2) + (y + s - (y & s)*2) & 1 | 1917008638 ^ 1917008638)) & z) & 2775353207)*2*((0 - (y + s - (y & s)*2 + 2714978978*((y ^ s)*((y ^ s) + 1) & 1 | 1917008638 ^ 1917008638 | (u*(u - 1) & 1 | 1917008638 ^ 1917008638)) + 967722390*(s*s - s & 1 | 1917008638 ^ 1917008638 | ((y + s - (y & s)*2)*(y + s - (y & s)*2) + (y + s - (y & s)*2) & 1 | 1917008638 ^ 1917008638)) & z) & 2775353207)*2) + (0 - (y + s - (y & s)*2 + 2714978978*((y ^ s)*((y ^ s) + 1) & 1 | 1917008638 ^ 1917008638 | (u*(u - 1) & 1 | 1917008638 ^ 1917008638)) + 967722390*(s*s - s & 1 | 1917008638 ^ 1917008638 | ((y + s - (y & s)*2)*(y + s - (y & s)*2) + (y + s - (y & s)*2) & 1 | 1917008638 ^ 1917008638)) & z) & 2775353207)*2 & 1 | 1917008638 ^ 1917008638)) | z)) + 1385551065 ^ 716279712 ^ 716279712) - 1385551065) - (((s ^ 4294967295) & (w ^ 4294967295) ^ 4294967295) - 1737104981*((s*s + w*w + 257)*(1917008638 ^ 1917008638) | ((v & u)*(v & u) + (v & u) & 1 | 1917008638 ^ 1917008638)))) + 4047332889 ^ 2643333275 ^ 2643333275) - 4047332889) + 13*(s | y)"))
@@ -429,7 +429,7 @@
 # maximal leaf set; overlapping sets split their shared part as the smallest terms need, and one set
 # may be a read-once function of more than 6 leaves.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u64" 10 "((((((((((((-((0x2 * ((((h ^ g) & a) | f) - (((h ^ g) & a) & f)))) - (0x3 * (((-(f) - 0x1) + (-(b) - 0x1)) - (~(f) | ~(b))))) + (0x2 * ((((b | h) - (b & h)) + ((g + d) - (g | d))) - ((b ^ h) | (g & d))))) - (0x7 * (~(f) ^ (a | a)))) - (0x2 * ((((c + c) - (c & c)) + ((i | i) - (i & i))) - ((c | c) | (i ^ i))))) - (0x7 * ((d | h) & (d & d)))) + (0x2 * (~(i) ^ (i | c)))) - (0x2 * ((~(i) | (i | c)) - (~(i) & (i | c))))) + (0x7 * ((~(f) | (a | a)) - (~(f) & (a | a))))) + (0x7 * ((((d + h) - (d & h)) + ((d + d) - (d | d))) - ((d | h) | (d & d))))) + (0x3 * (~(f) & ~(b)))) - (0x2 * ((((g + j) - (g & j)) + ((a | h) - (a & h))) - ((g | j) | (a ^ h))))) + (0x2 * ((c | c) & (i ^ i))))"))
 (print (simplified "u64" 10 "(((((((((((((-((0x3 * (((i & i) | ~(i)) - ((i & i) & ~(i))))) + (0x2 * ((((i | c) - (i & c)) + e) - ((i ^ c) | e)))) + (((g & e) | a) - ((g & e) & a))) + (0x2 * ((a + (i ^ e)) - (a & (i ^ e))))) + (0x2 * (((h ^ h) | (i & h)) - ((h ^ h) & (i & h))))) - (0x2 * ((e | e) & (g | g)))) + (0x2 * (((-(f) - 0x1) + ((~(a) | i) - (~(a) & i))) - (~(f) & (~(a) ^ i))))) - (0x5 * ((((c + e) - (c & e)) + ((e + e) - (e & e))) - ((c | e) & (e | e))))) + (0x3 * ((i & i) ^ ~(i)))) - (0x2 * ((h ^ h) ^ (i & h)))) - (0x3 * (((c | e) | (e & e)) - ((c | e) & (e & e))))) + (0x3 * ((c | e) ^ (e & e)))) + (0x2 * ((((e + e) - (e & e)) + ((g + g) - (g & g))) - ((e | e) | (g | g))))) + (0x5 * ((c | e) | (e | e))))"))
 (print (simplified "u8" 10 "(((((((-(((g ^ g) & (g | g))) + ((((g | g) - (g & g)) + ((g + g) - (g & g))) - ((g ^ g) | (g | g)))) + (0x3 * (((-(a) - 0x1) + ((a + f) - (a | f))) - (~(a) | (a & f))))) + ((((((~((f ^ c)) + ((d | a) - (d & a))) - (~((f ^ c)) & (d ^ a))) + b) - ((~((f ^ c)) | (d ^ a)) & b)) + (((-(g) - 0x1) + e) - (~(g) & e))) - (((~((f ^ c)) | (d ^ a)) | b) | (~(g) | e)))) - ((d | b) | (b | d))) - g) - (0x3 * (~(a) & (a & f)))) + ((((d + b) - (d & b)) + ((b + d) - (b & d))) - ((d | b) & (b | d))))"))
@@ -442,7 +442,7 @@
 # Two blocks of 5 leaves sharing 4: the rebuild without `wide_blocks` keeps `(j | e)` and `i` in
 # several terms, where the abstracted rebuild joins them.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u64" 10 "(((((((((((((((-((((-(((h + a) - (h & a))) - 0x1) + j) - (~((h | a)) & j))) + (0x3 * (((k ^ d) | ((b | i) | c)) - ((k ^ d) & ((b | i) | c))))) + ((i ^ (l | e)) | (j ^ k))) + (((((j | e) | i) - ((j | e) & i)) + ((d | k) - (d & k))) - (((j | e) ^ i) & (d ^ k)))) - (0x3 * (((((-(f) - 0x1) + g) - (~(f) | g)) + e) - ((~(f) & g) | e)))) + ((c + ((k | h) - (k & h))) - (c & (k ^ h)))) + (i ^ (f ^ l))) + (0x7 * ((((k + b) - (k & b)) + l) - ((k | b) | l)))) + (0x3 * (((-(((b | (~(f) & j)) - (b & (~(f) & j)))) - 0x1) + ((a + h) - (a & h))) - (~((b ^ (~(f) & j))) | (a | h))))) - (0x3 * (((-(c) - 0x1) + (((-(j) - 0x1) + f) - (~(j) | f))) - (~(c) | (~(j) & f))))) + (0x3 * (~(c) & (~(j) & f)))) + (0x3 * ((~(f) & g) & e))) - (c | (k ^ h))) - (0x7 * ((k | b) & l))) + (~((h | a)) | j)) - ((i | (f ^ l)) - (i & (f ^ l))))"))
 
 # expect stderr: (((3 * ((k ^ (d ^ (b | (i | c)))) + (((~j | f) ^ b) & (a | h)))) + (((j | e) ^ i) | (d ^ k))) + ((i ^ (l | e)) | (j ^ k)))
@@ -451,7 +451,7 @@
 # The final result has the terms of one coefficient summed under it, and a constant `c` absorbed into
 # a term `c·a` as `-c·~a`, where the rules leave them apart.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "(~(v & t) | u) - 2*(u ^ x) - 3*(z ^ w) - (z | y) + ((~w & s) ^ y) - 2*s"))
 (print (simplified "u64" 10 "13*(z | w) + 13*x - 13*r - 13 + ((~t ^ y) | u) + ((x | t) & s) - 11*((r & x) ^ z)"))
 
@@ -461,7 +461,7 @@
 # ---
 # Under a bitwise operation, `(a & M) + K` with `M & K = 0` is `(a & M) | K`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "(((x & 0x80000000) + 0x7fffffff) ^ z) + (y | t)"))
 
 # expect stderr: (((x | 0x7fffffff) ^ z) + (y | t))
@@ -470,7 +470,7 @@
 # The rebuild without leaf clusters is unioned too: clusters can leave the rules a worse start (`11*(a
 # & -6) + 0x37` for `11*(a | 5)`).
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "1607393583*(4014867919*(0 + 1*(11*(489561285*(3953328653*(0 + 4294967294*(360995877*(757882797*(0 + 1*(133239947*(380089123*(0 + 1*(u ^ w)) + 2203993843) + 3733028367) + 4294967295*z) + 2381435286) + 895667538 & 4294967290) + 5 + 1*(360995877*(757882797*(0 + 1*(133239947*(380089123*(0 + 1*(u ^ w)) + 2203993843) + 3733028367) + 4294967295*z) + 2381435286) + 895667538 | 5) + 1*(360995877*(757882797*(0 + 1*(133239947*(380089123*(0 + 1*(u ^ w)) + 2203993843) + 3733028367) + 4294967295*z) + 2381435286) + 895667538 | 4294967290) + 4294967294*(360995877*(757882797*(0 + 1*(133239947*(380089123*(0 + 1*(u ^ w)) + 2203993843) + 3733028367) + 4294967295*z) + 2381435286) + 895667538 ^ 4294967295 | 5) + 1*(360995877*(757882797*(0 + 1*(133239947*(380089123*(0 + 1*(u ^ w)) + 2203993843) + 3733028367) + 4294967295*z) + 2381435286) + 895667538 & 5 ^ 4294967295)) + 3260401778) + 596920390)) + 4294967295*(3542032079*(2654414895*(0 + 1*(2221690517*(254741693*(0 + 1*(3537862899*(3114244155*(0 + 1*(y & u)) + 3628076277) + 1900950385) + 1*(4282639659*(3538792835*(0 + 1*(t & z)) + 361157139) + 3765876687)) + 2076426243) + 3310113857) + 4294967295*(1494561369*(704050665*(0 + 1*(496845885*(2606396181*(0 + 1*(z & (x ^ 4294967295)) + 1*z + 4294967295*(z | x)) + 2650300579) + 2804854057 & 2412070739*(2533397723*(0 + 1*(t & 4294967040) + 1*t + 1*((t ^ 4294967295) & 255) + 255 + 4294967295*(t ^ 255)) + 2701169845) + 424187473)) + 542178393) + 1312940815) + 4294967295*(2221690517*(254741693*(0 + 1*(3537862899*(3114244155*(0 + 1*(y & u)) + 3628076277) + 1900950385) + 1*(4282639659*(3538792835*(0 + 1*(t & z)) + 361157139) + 3765876687)) + 2076426243) + 3310113857 | 1494561369*(704050665*(0 + 1*(496845885*(2606396181*(0 + 1*(z & (x ^ 4294967295)) + 1*z + 4294967295*(z | x)) + 2650300579) + 2804854057 & 2412070739*(2533397723*(0 + 1*(t & 4294967040) + 1*t + 1*((t ^ 4294967295) & 255) + 255 + 4294967295*(t ^ 255)) + 2701169845) + 424187473)) + 542178393) + 1312940815) + 4294967295*((2221690517*(254741693*(0 + 1*(3537862899*(3114244155*(0 + 1*(y & u)) + 3628076277) + 1900950385) + 1*(4282639659*(3538792835*(0 + 1*(t & z)) + 361157139) + 3765876687)) + 2076426243) + 3310113857 | 1494561369*(704050665*(0 + 1*(496845885*(2606396181*(0 + 1*(z & (x ^ 4294967295)) + 1*z + 4294967295*(z | x)) + 2650300579) + 2804854057 & 2412070739*(2533397723*(0 + 1*(t & 4294967040) + 1*t + 1*((t ^ 4294967295) & 255) + 255 + 4294967295*(t ^ 255)) + 2701169845) + 424187473)) + 542178393) + 1312940815) ^ 4294967295) + 4294967295) + 1294413542) + 3321372678)) + 3153282652) + 3950459164"))
 (print (simplified "u32" 10 "(((((2382531045 * (s & 21845)) | r) + ((0 + (1 * (s & 21845))) + 338261024)) + (((0 + (1 * (x & t))) + (1 * t)) + (2 * ((x | t) ^ 4294967295)))) + ((1 * (r | (y ^ 4294967295))) | u))"))
 
@@ -482,7 +482,7 @@
 # and a multiplier `0x80000001` acts as 1; `-(a ^ K)` is `a ^ -K` for `a` with trailing zeros below
 # the lowest set bit of `K`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u64" 10 "-(-((x * w) & (x + w)) & -2)"))
 (print (simplified "u64" 10 "((((y - z) * ((x & z) * ~z)) + 1) ^ 1)"))
 (print (simplified "u32" 10 "(0x7fffffff * ((x * y) & (x + y))) + (2 * ((x * y) & (x + y)))"))
@@ -503,7 +503,7 @@
 # A product with a linear rest is also tried with its factors shifted by ±1 (`(z + 1)·(z + 1)` is
 # `~z·~z`), and a cubic without a cube term is divided by a factor of a coefficient.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "(z * (z + 3)) - (~x | z)"))
 (print (simplified "u32" 10 "(((y * (z + 1)) + z) * (z + x)) + (z & x)"))
 (print (simplified "u64" 10 "((y * (~w | z)) + (w & z)) + (-2 * (~y & w))"))
@@ -519,7 +519,7 @@
 # ---
 # Leaves whose coefficients are within 1 of a large `c` are rebuilt as `c·(x + y) + rest`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "(8 * y) + ((0xfffffffe * (z & x)) + (9 * z))"))
 (print (simplified "u32" 10 "((0x1fff * (y ^ x)) + (0x4000 * (y & x))) + ~z"))
 
@@ -529,7 +529,7 @@
 # ---
 # Products selecting bits by constant masks cancel when bitwise terms are expanded per mask.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "(((z & x) & 1) * (((1 & z) | x) | 0x1234)) + (((~x & z) & 1) * (0x1234 | (x & ~(z & 0x1235))))"))
 (print (simplified "u64" 10 "((x | (y | 0x80000000)) * ((0x80000000 & x) | y)) + (((x & ~y) & -0x80000001) * ~(x | (y | -0x80000001)))"))
 (print (simplified "u64" 10 "(((x & 0xff00) ^ (x | z)) - ((~z | -4) * (x & 0xff00)))"))
@@ -541,7 +541,7 @@
 # ---
 # Arithmetic leaves of a wide region equal up to complement cancel, and the region is rebuilt whole.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "(((0xd * s) - ((u ^ z) ^ y)) + ((0xfffffffe * ((3 * (t | x)) & (((3 * ~((t & y) ^ u)) + (0xfffffffe * (~(z & w) | y))) + ((s & t) ^ v)))) + ((3 * (t | x)) ^ (((3 * ((t & y) ^ u)) + (0xfffffffe * (~y & (z & w)))) - ((s & t) ^ v)))))"))
 
 # expect stderr: (((0xd * s) - ((s & t) ^ v)) + (((3 * (((t & y) ^ u) - (t | x))) - ((u ^ z) ^ y)) + (0xfffffffe * (~y & (z & w)))))
@@ -549,7 +549,7 @@
 # ---
 # Overlapping terms with a repeated coefficient: `-(y ^ z) - (x & (y ^ z))`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "-(y ^ z) - (x & ~y & z) - (x & y & ~z) + (a | b) + 2"))
 
 # expect stderr: (((a | b) - ((y ^ z) + ((y ^ z) & x))) + 2)
@@ -557,7 +557,7 @@
 # ---
 # A wide region whose value is a bitwise function of its leaves has single leaves peeled off.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u64" 10 "1*(x4) + 1*(x6) + 1*(x7) + 1*(x0 & x2) + 1*((x0 & x3) & 0x55) + 1*(x1 & x2) + 1*((x1 & x3) & 0x55) - 1*(x4 & x6) - 1*(x4 & x7) - 1*(x6 & x7) - 2*(x0 & x1 & x2) - 2*((x0 & x1 & x3) & 0x55) - 1*((x0 & x2 & x3) & 0x55) - 2*(x0 & x2 & x4) - 1*(x0 & x2 & x6) - 1*(x0 & x2 & x7) - 2*((x0 & x3 & x4) & 0x55) - 1*((x0 & x3 & x6) & 0x55) - 1*((x0 & x3 & x7) & 0x55) - 1*((x1 & x2 & x3) & 0x55) - 2*(x1 & x2 & x4) - 1*(x1 & x2 & x6) - 1*(x1 & x2 & x7) - 2*((x1 & x3 & x4) & 0x55) - 1*((x1 & x3 & x6) & 0x55) - 1*((x1 & x3 & x7) & 0x55) + 1*(x4 & x6 & x7) + 2*((x0 & x1 & x2 & x3) & 0x55) + 4*(x0 & x1 & x2 & x4) + 2*(x0 & x1 & x2 & x6) + 2*(x0 & x1 & x2 & x7) + 4*((x0 & x1 & x3 & x4) & 0x55) + 2*((x0 & x1 & x3 & x6) & 0x55) + 2*((x0 & x1 & x3 & x7) & 0x55) + 2*((x0 & x2 & x3 & x4) & 0x55) + 1*((x0 & x2 & x3 & x6) & 0x55) + 1*((x0 & x2 & x3 & x7) & 0x55) + 2*(x0 & x2 & x4 & x6) + 2*(x0 & x2 & x4 & x7) + 1*(x0 & x2 & x6 & x7) + 2*((x0 & x3 & x4 & x6) & 0x55) + 2*((x0 & x3 & x4 & x7) & 0x55) + 1*((x0 & x3 & x6 & x7) & 0x55) + 2*((x1 & x2 & x3 & x4) & 0x55) + 1*((x1 & x2 & x3 & x6) & 0x55) + 1*((x1 & x2 & x3 & x7) & 0x55) + 2*(x1 & x2 & x4 & x6) + 2*(x1 & x2 & x4 & x7) + 1*(x1 & x2 & x6 & x7) + 2*((x1 & x3 & x4 & x6) & 0x55) + 2*((x1 & x3 & x4 & x7) & 0x55) + 1*((x1 & x3 & x6 & x7) & 0x55) - 4*((x0 & x1 & x2 & x3 & x4) & 0x55) - 2*((x0 & x1 & x2 & x3 & x6) & 0x55) - 2*((x0 & x1 & x2 & x3 & x7) & 0x55) - 4*(x0 & x1 & x2 & x4 & x6) - 4*(x0 & x1 & x2 & x4 & x7) - 2*(x0 & x1 & x2 & x6 & x7) - 4*((x0 & x1 & x3 & x4 & x6) & 0x55) - 4*((x0 & x1 & x3 & x4 & x7) & 0x55) - 2*((x0 & x1 & x3 & x6 & x7) & 0x55) - 2*((x0 & x2 & x3 & x4 & x6) & 0x55) - 2*((x0 & x2 & x3 & x4 & x7) & 0x55) - 1*((x0 & x2 & x3 & x6 & x7) & 0x55) - 2*(x0 & x2 & x4 & x6 & x7) - 2*((x0 & x3 & x4 & x6 & x7) & 0x55) - 2*((x1 & x2 & x3 & x4 & x6) & 0x55) - 2*((x1 & x2 & x3 & x4 & x7) & 0x55) - 1*((x1 & x2 & x3 & x6 & x7) & 0x55) - 2*(x1 & x2 & x4 & x6 & x7) - 2*((x1 & x3 & x4 & x6 & x7) & 0x55) + 4*((x0 & x1 & x2 & x3 & x4 & x6) & 0x55) + 4*((x0 & x1 & x2 & x3 & x4 & x7) & 0x55) + 2*((x0 & x1 & x2 & x3 & x6 & x7) & 0x55) + 4*(x0 & x1 & x2 & x4 & x6 & x7) + 4*((x0 & x1 & x3 & x4 & x6 & x7) & 0x55) + 2*((x0 & x2 & x3 & x4 & x6 & x7) & 0x55) + 2*((x1 & x2 & x3 & x4 & x6 & x7) & 0x55) - 4*((x0 & x1 & x2 & x3 & x4 & x6 & x7) & 0x55)"))
 (print (simplified "u64" 10 "1*(x4 & x6) + 1*(x6 & x7) + 1*(x0 & x2 & x6) + 1*((x0 & x3 & x6) & 0x55) + 1*(x1 & x2 & x6) + 1*((x1 & x3 & x6) & 0x55) - 2*(x4 & x6 & x7) - 2*(x0 & x1 & x2 & x6) - 2*((x0 & x1 & x3 & x6) & 0x55) - 1*((x0 & x2 & x3 & x6) & 0x55) - 2*(x0 & x2 & x4 & x6) - 2*(x0 & x2 & x6 & x7) - 2*((x0 & x3 & x4 & x6) & 0x55) - 2*((x0 & x3 & x6 & x7) & 0x55) - 1*((x1 & x2 & x3 & x6) & 0x55) - 2*(x1 & x2 & x4 & x6) - 2*(x1 & x2 & x6 & x7) - 2*((x1 & x3 & x4 & x6) & 0x55) - 2*((x1 & x3 & x6 & x7) & 0x55) + 2*((x0 & x1 & x2 & x3 & x6) & 0x55) + 4*(x0 & x1 & x2 & x4 & x6) + 4*(x0 & x1 & x2 & x6 & x7) + 4*((x0 & x1 & x3 & x4 & x6) & 0x55) + 4*((x0 & x1 & x3 & x6 & x7) & 0x55) + 2*((x0 & x2 & x3 & x4 & x6) & 0x55) + 2*((x0 & x2 & x3 & x6 & x7) & 0x55) + 4*(x0 & x2 & x4 & x6 & x7) + 4*((x0 & x3 & x4 & x6 & x7) & 0x55) + 2*((x1 & x2 & x3 & x4 & x6) & 0x55) + 2*((x1 & x2 & x3 & x6 & x7) & 0x55) + 4*(x1 & x2 & x4 & x6 & x7) + 4*((x1 & x3 & x4 & x6 & x7) & 0x55) - 4*((x0 & x1 & x2 & x3 & x4 & x6) & 0x55) - 4*((x0 & x1 & x2 & x3 & x6 & x7) & 0x55) - 8*(x0 & x1 & x2 & x4 & x6 & x7) - 8*((x0 & x1 & x3 & x4 & x6 & x7) & 0x55) - 4*((x0 & x2 & x3 & x4 & x6 & x7) & 0x55) - 4*((x1 & x2 & x3 & x4 & x6 & x7) & 0x55) + 8*((x0 & x1 & x2 & x3 & x4 & x6 & x7) & 0x55)"))
 
@@ -567,7 +567,7 @@
 # ---
 # `~` moved inward through `x + 1 = -~x`: `((X - 1) | Y) + 1` is `-(-X & ~Y)`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "~ (~ ((((~ b | e) + b) + 1) - 1) - (~ ((((~ b | e) + b) + 1) - 1) & ((b ^ b) + ((b & b) + (b & b))))) + 1"))
 (print (simplified "u32" 10 "((x + 0xfffffffe) & ~y) + 1"))
 
@@ -578,7 +578,7 @@
 # A case split's constant difference is folded only when it has no signed operation: `-1 % 2` is -1 in
 # i32, not the unsigned remainder 1.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i32" 10 "(x & 1) * (-1 % 2)"))
 (print (simplified "i32" 10 "(z & 1) * (-0x7fffffff % 0x4000)"))
 
@@ -590,7 +590,7 @@
 # many times; with semi-linear groups of many leaves searched in full, this input took tens of seconds
 # there; it must stay under a minute in a debug build too.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 started = clock
 (print (simplified "i8" 10 "((((4 * ((z & z) ^ (~v & z))) - (-0x40 * (~y | ((u & ~x) | (u | u))))) - (2 * ~((~u ^ (~z & w)) & (~z & ~x)))) - (1 * (w | (~0x3f | ~~z))))"))
 (assert (clock - started < 60000) "the run took under a minute")
@@ -600,7 +600,7 @@ started = clock
 # ---
 # A polish pass that rebuilds a sum can leave an addition of 0 behind.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u8" 10 "(((((((0x5 * ((c & f) | (f & c))) - (0x2 * ((h ^ h) & (b & h)))) + (0x2 * (((-(d) - 0x1) + ((((((~((((j | b) ^ g) | h)) | f) - (~((((j | b) ^ g) | h)) & f)) + ((e | i) - (e & i))) - ((~((((j | b) ^ g) | h)) ^ f) & (e ^ i))) + ((a + c) - (a | c))) - (((~((((j | b) ^ g) | h)) ^ f) | (e ^ i)) | (a & c)))) - (~(d) & (((~((((j | b) ^ g) | h)) ^ f) | (e ^ i)) & (a & c)))))) - (0x2 * ((((h + f) - (h & f)) + ((f + f) - (f | f))) - ((h | f) | (f & f))))) + (0x2 * ((((h | h) - (h & h)) + ((b + h) - (b | h))) - ((h ^ h) | (b & h))))) - (0x5 * ((((c + f) - (c | f)) + ((f + c) - (f | c))) - ((c & f) & (f & c))))) + (0x2 * ((h | f) & (f & f))))"))
 
 # expect stderr: (2 * ((c & (((~f ^ (h | ((b | j) ^ g))) | (e ^ i)) & a)) | ~d))
@@ -609,7 +609,7 @@ started = clock
 # A `^` with an operand that has only the top bit is a `+`, so the obfuscated permutation polynomial
 # joins the linear region (u8).
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u8" 10 "0xd * (((0x45*x) + (0xcf*y)) ^ (0x80*((y*y) ^ (x*x))))"))
 
 # expect stderr: (x + (3 * y))
@@ -618,7 +618,7 @@ started = clock
 # Arithmetic operands of bitwise operations that are complements of each other written differently
 # share one leaf, so `(A & ~B) + (~A & B)` becomes `A ^ B`.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 10 "((y + x) & (~(x*w) - z)) + ((~y - x) & ((x*w) + z))"))
 (print (simplified "u32" 10 "((y - w) & (~x - z)) + ((w + ~y) & (x + z))"))
 (print (simplified "u32" 10 "(((z ^ x) + y) & (~x + (w & z))) + (((z ^ ~x) - y) & (x - (w & z)))"))

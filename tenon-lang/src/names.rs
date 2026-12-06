@@ -17,7 +17,7 @@ pub fn core() -> &'static [&'static str] {
 
 /// The modules of a parse: the module whose text is read, the modules that text opened, every
 /// module read and where from, and which modules define each name that is not built in.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Space {
     pub own: String,
     pub opened: Vec<String>,
@@ -41,9 +41,162 @@ pub struct Space {
     pub(crate) methods: std::sync::Arc<FastMap<String, super::builtins::BuiltinRef>>,
     /// The implementations of every module read, in the order read.
     pub(crate) impls: std::sync::Arc<Vec<std::sync::Arc<super::traits::ImplDef>>>,
+    /// Each `(infix ...)` and `(prefix ...)` item read, in the order read.
+    pub(crate) declared: std::sync::Arc<Vec<Declared>>,
+    /// Each import that opened a module: the module whose text writes it, the module, and the
+    /// place of the import item (`at`).
+    pub(crate) opened_at: Vec<(String, String, Place)>,
+    /// The place of the item read, which the declarations before it are seen from; past every
+    /// place outside a text read, which sees them all.
+    pub(crate) at: Place,
+    /// The number the next text read is given.
+    pub(crate) next_text: usize,
+}
+
+/// Where an item stands: the number of its text, in the order the texts started to be read,
+/// and its position among the items of that text.
+pub(crate) type Place = (usize, usize);
+
+/// How a declared operator groups and binds: `(infix left 5 +)` is `Left` at 5.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Assoc {
+    Left,
+    Right,
+    None,
+    Prefix,
+}
+
+/// The grouping and level `(infix ...)` or `(prefix ...)` gives an operator.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Fixity {
+    pub(crate) assoc: Assoc,
+    pub(crate) level: u8,
+}
+
+impl Fixity {
+    /// The declaration item that gives it to `sym`.
+    pub(crate) fn item(&self, syms: &str) -> String {
+        match self.assoc {
+            Assoc::Prefix => format!("(prefix {} {syms})", self.level),
+            a => format!("(infix {} {} {syms})", format!("{a:?}").to_lowercase(), self.level),
+        }
+    }
+}
+
+/// An operator's declaration: its module, its symbol, how it groups and binds, the place of its
+/// item and that item's position among the module's declaration items.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Declared {
+    pub(crate) module: String,
+    pub(crate) sym: String,
+    pub(crate) fixity: Fixity,
+    pub(crate) at: Place,
+    pub(crate) item: usize,
+}
+
+impl Default for Space {
+    fn default() -> Space {
+        Space {
+            own: String::new(),
+            opened: Vec::new(),
+            loaded: Vec::new(),
+            reads: Vec::new(),
+            defined: Default::default(),
+            types: Default::default(),
+            aliases: Default::default(),
+            tags: Default::default(),
+            traits: Default::default(),
+            methods: Default::default(),
+            impls: Default::default(),
+            declared: Default::default(),
+            opened_at: Vec::new(),
+            at: (usize::MAX, 0),
+            next_text: 0,
+        }
+    }
 }
 
 impl Space {
+    /// Whether the operator written `sym` (a prefix operator's where `prefix`) is declared in
+    /// the module `m` where the item at `at` reads it: its own declarations before that item,
+    /// another module's where an import before it opened that module.
+    fn declares_here(&self, d: &Declared, m: &str, at: Place) -> bool {
+        match d.module == self.own {
+            true => d.at < at,
+            false => d.module == m && self.opened_at.iter().filter(|(o, n, _)| *o == self.own && *n == m).all(|(_, _, p)| *p <= at),
+        }
+    }
+
+    /// The declarations of `sym` the item read sees, written prefix where `prefix`.
+    fn seen_decls<'a>(&'a self, sym: &'a str, prefix: bool, at: Place) -> impl Iterator<Item = &'a Declared> {
+        self.declared.iter().filter(move |d| d.sym == sym && (d.fixity.assoc == Assoc::Prefix) == prefix && self.visible().any(|m| self.declares_here(d, m, at)))
+    }
+
+    /// The grouping and level of the operator written `w` (`M.SYM`: its module's declaration)
+    /// where the item read stands; `None` where no declaration of it is seen there.
+    pub(crate) fn fixity_here(&self, w: &str, prefix: bool) -> Result<Option<Fixity>, String> {
+        if let Some((m, sym)) = qualified(w) {
+            if !self.is_loaded(m) && m != self.own {
+                return Err(super::warn::unknown(format!("no module {m}"), m, self.modules()));
+            }
+            return Ok(self.declared.iter().find(|d| d.module == m && d.sym == sym && (d.fixity.assoc == Assoc::Prefix) == prefix).map(|d| d.fixity));
+        }
+        let mut seen = self.seen_decls(w, prefix, self.at);
+        match (seen.next(), seen.next()) {
+            (Some(d), None) => Ok(Some(d.fixity)),
+            (None, _) => Ok(None),
+            (Some(a), Some(b)) => Err(twice(w, a, b)),
+        }
+    }
+
+    /// The grouping and level of the operator `n` of the module `m`, as printing writes its
+    /// calls: the declaration of its symbol seen here, else its module's.
+    pub(crate) fn fixity(&self, m: &str, n: &str, prefix: bool) -> Option<Fixity> {
+        let sym = super::lexer::written_name(n);
+        self.seen_decls(sym, prefix, (usize::MAX, 0)).next().or_else(|| self.declared.iter().find(|d| d.module == m && d.sym == sym && (d.fixity.assoc == Assoc::Prefix) == prefix)).map(|d| d.fixity)
+    }
+
+    /// Records the declaration item read, `fixity` for `syms`; an error where the item read sees
+    /// another declaration of one of them.
+    pub(crate) fn declare(&mut self, fixity: Fixity, syms: &[String]) -> Result<(), String> {
+        let prefix = fixity.assoc == Assoc::Prefix;
+        let item = self.declared.iter().filter(|d| d.module == self.own).map(|d| d.item + 1).max().unwrap_or(0);
+        for sym in syms {
+            let new = Declared { module: self.own.clone(), sym: sym.clone(), fixity, at: self.at, item };
+            if let Some(d) = self.seen_decls(sym, prefix, self.at).next() {
+                return Err(twice(sym, d, &new));
+            }
+            std::sync::Arc::make_mut(&mut self.declared).push(new);
+        }
+        Ok(())
+    }
+
+    /// Records that the import at the item read opens the module `m`; an error where that
+    /// makes two declarations of one operator seen.
+    pub(crate) fn open_here(&mut self, m: &str) -> Result<(), String> {
+        let at = self.at;
+        for d in self.declared.iter().filter(|d| d.module == m) {
+            let prefix = d.fixity.assoc == Assoc::Prefix;
+            if let Some(o) = self.seen_decls(&d.sym, prefix, at).find(|o| o.module != m) {
+                return Err(twice(&d.sym, o, d));
+            }
+        }
+        self.opened_at.push((self.own.clone(), m.to_string(), at));
+        Ok(())
+    }
+
+    /// The declaration items of the module `m`, in the order of its source.
+    pub(crate) fn declarations_of(&self, m: &str) -> Vec<String> {
+        let mut items: Vec<(usize, Fixity, Vec<&str>)> = Vec::new();
+        for d in self.declared.iter().filter(|d| d.module == m) {
+            match items.iter_mut().find(|(i, ..)| *i == d.item) {
+                Some((.., syms)) => syms.push(&d.sym),
+                None => items.push((d.item, d.fixity, vec![&d.sym])),
+            }
+        }
+        items.iter().map(|(_, f, syms)| f.item(&syms.join(" "))).collect()
+    }
+
     /// Whether the module `m` has been read.
     pub fn is_loaded(&self, m: &str) -> bool {
         self.loaded.iter().any(|(n, ..)| n == m)
@@ -123,7 +276,7 @@ impl Space {
     /// The full name of the alias the written name `w` stands for, as `resolve` for functions.
     pub fn resolve_type(&self, w: &str) -> Result<Option<String>, String> {
         let having = |n: &str| self.types.get(n).map_or(&[][..], Vec::as_slice);
-        let Some((m, n)) = w.split_once('.') else {
+        let Some((m, n)) = qualified(w) else {
             let found: Vec<&str> = self.visible().filter(|m| having(w).iter().any(|x| x == m)).collect();
             return match found[..] {
                 [] => Ok(None),
@@ -143,7 +296,7 @@ impl Space {
 
     /// The full name of the tag the written name `w` stands for, as `resolve` among tags alone.
     pub fn resolve_tag(&self, w: &str) -> Result<Option<String>, String> {
-        let Some((m, _)) = w.split_once('.') else {
+        let Some((m, _)) = qualified(w) else {
             let found: Vec<String> =
                 self.visible().map(|m| full(m, w)).filter(|f| self.tags.contains_key(f)).collect();
             return match &found[..] {
@@ -220,7 +373,7 @@ impl Space {
     /// else the one module seen here that has `n`; `None` where none does. An error for an
     /// unknown module, a name its module lacks, or a name in more than one module seen here.
     pub fn resolve(&self, w: &str) -> Result<Option<String>, String> {
-        let Some((m, n)) = w.split_once('.') else {
+        let Some((m, n)) = qualified(w) else {
             let mut found = self.having(w);
             return match (found.next(), found.next()) {
                 (None, _) => Ok(None),
@@ -249,15 +402,17 @@ impl Space {
     /// How the full name `M.n` is written here: `n` where `M` is seen here and no other module
     /// seen here has `n`, else in full.
     pub fn shown(&self, m: &str, n: &str) -> String {
+        let w = super::lexer::written_name(n);
         match m.is_empty() || self.visible().any(|v| v == m) && self.having(n).all(|c| c == m) {
-            true => n.to_string(),
-            false => full(m, n),
+            true => w.to_string(),
+            false => full(m, w),
         }
     }
 
     /// How the head of a definition of `M.n` is written here: `n` in the module of the text
     /// read, which a definition written without a module defines.
     pub fn shown_defined(&self, m: &str, n: &str) -> String {
+        let n = super::lexer::written_name(n);
         if m == self.own || m.is_empty() { n.to_string() } else { full(m, n) }
     }
 
@@ -265,7 +420,7 @@ impl Space {
     /// module read but not opened, or of a module the host registers that the program does
     /// not import.
     pub fn hint(&self, n: &str) -> Option<String> {
-        if n.contains('.') {
+        if qualified(n).is_some() {
             return None;
         }
         if let Some(m) = self.modules().find(|m| self.has(m, n) && !self.visible().any(|v| v == *m)) {
@@ -274,6 +429,23 @@ impl Space {
         let m = super::builtins::modules_of(n).iter().find(|m| !self.is_loaded(m))?;
         Some(format!("{n} is {m}.{n}, which this program does not import: (import \"{m}\")"))
     }
+}
+
+/// The error of two declarations `a` and `b` of the operator `sym` seen in one place.
+fn twice(sym: &str, a: &Declared, b: &Declared) -> String {
+    let kind = if a.fixity.assoc == Assoc::Prefix { "prefix" } else { "infix" };
+    let shown = |d: &Declared| {
+        let f = d.fixity.item("");
+        format!("{} {}", d.module, f.replace(" )", ")"))
+    };
+    format!("{sym} is declared {kind} twice here: {} and {}", shown(a), shown(b))
+}
+
+/// The module and name of `w` written `M.n`: `M` starts with a letter or `_`, so an operator's
+/// symbol that holds a `.` (`+.`) has no module.
+#[inline]
+pub fn qualified(w: &str) -> Option<(&str, &str)> {
+    w.split_once('.').filter(|(m, n)| m.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && !n.is_empty())
 }
 
 /// `m.n`.
@@ -288,7 +460,7 @@ pub fn is_full(f: &str, m: &str, n: &str) -> bool {
 
 /// The module and name of the full name `f`; no module for a name without one.
 pub fn split(f: &str) -> (&str, &str) {
-    f.split_once('.').unwrap_or(("", f))
+    qualified(f).unwrap_or(("", f))
 }
 
 /// `f` on the modules of the parse under way on this thread, else of the
@@ -307,6 +479,11 @@ pub fn with<R>(f: impl FnOnce(&Space) -> R) -> R {
 pub(crate) fn with_mut<R>(f: impl FnOnce(&mut Space) -> R) -> R {
     forget_all();
     PARSED.with(|p| f(&mut p.borrow_mut().get_or_insert_with(Parsed::default).space))
+}
+
+/// Sets the place of the item read (`Space::at`).
+pub(crate) fn read_at(at: Place) {
+    parsed_mut(|p| p.space.at = at);
 }
 
 /// Records that the module `m` of the parse under way defines `n`.
@@ -416,7 +593,7 @@ pub fn checked<R>(f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
 /// read where `M` has it or is the module of the text read, else `n` in the module of the
 /// text read.
 pub fn defined(w: &str) -> Result<String, String> {
-    with(|s| match w.split_once('.') {
+    with(|s| match qualified(w) {
         None => Ok(full(&s.own, w)),
         Some((m, _)) if m == s.own => Ok(w.to_string()),
         Some((m, _)) if !s.is_loaded(m) => Err(super::warn::unknown(format!("no module {m}"), m, s.modules())),
@@ -462,7 +639,7 @@ pub fn is_part(s: &str) -> bool {
 
 /// Whether `s` is a name: a part, or two parts joined by `.`.
 pub fn is_name(s: &str) -> bool {
-    match s.split_once('.') {
+    match qualified(s) {
         Some((m, n)) => is_part(m) && is_part(n),
         None => is_part(s),
     }

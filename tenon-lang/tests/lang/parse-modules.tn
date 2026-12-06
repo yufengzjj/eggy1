@@ -2,63 +2,63 @@
 (import "toy")
 t = (sym "xy")
 (print (sym.size (list.index 0 t)) toy.keep)
-t | toy.rewrite | pipe.id | toy.main | io.show
+t |> toy.rewrite |> pipe.id |> toy.main |> io.show
 
 # expect error: (index 0 t) gives sym?, where a sym is needed: write (else D (index 0 t))
 
 # ---
 # A name has one '.' at most.
-(sym "x") | a.b.c
+(sym "x") |> a.b.c
 
 # expect error: a name has one '.' at most: MODULE.NAME
 
 # ---
 # A part of a name starts with a letter or _.
-(sym "x") | x.2
+(sym "x") |> x.2
 
 # expect error: a name part starts with a letter or _: x.2
 
 # ---
 # No white space around the '.'.
-(sym "x") | list. main
+(sym "x") |> list. main
 
-# expect error: unexpected character '.' in pipeline
+# expect error: unexpected . after the pipeline
 
 # ---
 # index is a name of list and of the program, both visible: written alone it is an error.
 (def (index n:num g:[sym]) g)
-(sym "x") | (index 0)
+(sym "x") |> (index 0)
 
 # expect error: index is ambiguous: program.index and list.index are both visible; write one of them
 
 # ---
 # A module not read.
-(sym "x") | (lst.index 0)
+(sym "x") |> (lst.index 0)
 
 # expect error: no module lst; did you mean list?
 
 # ---
 # A name the module does not have.
-(sym "x") | (list.indx 0)
+(sym "x") |> (list.indx 0)
 
 # expect error: list has no indx; did you mean list.index?
 
 # ---
 # A function of a module the program does not import.
-(sym "x") | upper
+(sym "x") |> upper
 
 # expect error: unknown name upper; upper is toy.upper, which this program does not import: (import "toy")
 
 # ---
 # @qualified reads a module without opening it: its names are written in full.
 (import @qualified "toy")
-(sym "x") | toy.upper | toy.main | show
+(sym "x") |> toy.upper |> toy.main |> show
 
 # expect value: X
 
 # ---
 (import @qualified "toy")
-(sym "x") | upper
+(sym "x") |> upper
 
 # expect error: unknown name upper; upper is not opened: write toy.upper
 
@@ -72,16 +72,16 @@ t | toy.rewrite | pipe.id | toy.main | io.show
 # A def without a module defines a name of the program's own module, which may share it with
 # another module; written alone it is then ambiguous.
 (import "toy")
-(def (rewrite t) t | upper)
-(sym "x") | rewrite
+(def (rewrite t) t |> upper)
+(sym "x") |> rewrite
 
 # expect error: rewrite is ambiguous: program.rewrite and toy.rewrite are both visible; write one of them
 
 # ---
 # Written in full, each is the one named.
 (import "toy")
-(def (rewrite t) t | (print "mine") | id)
-(sym "x") | program.rewrite | toy.rewrite | main | show
+(def (rewrite t) t |> (print "mine") |> id)
+(sym "x") |> program.rewrite |> toy.rewrite |> main |> show
 
 # expect stderr: mine
 # expect value: X

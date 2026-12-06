@@ -5,7 +5,7 @@
 # ...)`, `(rust ...)`, and lines `NAME = VALUE`, each defining a variable with the value it has from the
 # import on; a later definition of the full name in the program takes its place
 # (`mba.max_leaves = 5`). A `def` that is not `@inline` can be called before its definition in
-# this file, and a later item of a program may define it again (`(def (mba.prepass_steps g) g | P)`),
+# this file, and a later item of a program may define it again (`(def (mba.prepass_steps g) g |> P)`),
 # which every call then runs. A pass takes the limits it reads as one
 # value of a foreign type `NAME_lims`, which the function of that name makes from the variables
 # below when it is called.
@@ -241,22 +241,22 @@ minimal_max_size_8bit = 5
 # checked.
 (def @inline (check_limits)
   (assert (block_max_block <= 5) "block_max_block is at most 5")
-  | (assert (max_leaves <= 6) "max_leaves is at most 6")
-  | (assert (max_wide_leaves <= 64) "max_wide_leaves is at most 64")
-  | (assert (lowbits_max_bits <= 63) "lowbits_max_bits is at most 63")
-  | (assert (lowbits_max_context_bits <= 63) "lowbits_max_context_bits is at most 63")
-  | (assert (lowbits_max_refine_bits <= 63) "lowbits_max_refine_bits is at most 63")
-  | (assert (overlap_max_terms <= 63) "overlap_max_terms is at most 63")
-  | (assert (unify_operands_max_leaves <= 63) "unify_operands_max_leaves is at most 63")
-  | (assert (decompose_max_free_classes <= 63) "decompose_max_free_classes is at most 63")
-  | (assert (wide_blocks_max_term_leaves <= 63) "wide_blocks_max_term_leaves is at most 63")
-  | (assert (wide_blocks_max_block <= 63) "wide_blocks_max_block is at most 63")
-  | (assert (shapes_max_size <= 15) "shapes_max_size is at most 15")
-  | (assert (tfunc_max_vars <= 4) "tfunc_max_vars is at most 4")
-  | (assert (tfunc_points <= 24) "tfunc_points is at most 24")
-  | (assert (tfunc_max_carries <= 128) "tfunc_max_carries is at most 128")
-  | (assert (minimal_lanes <= 16) "minimal_lanes is at most 16")
-  | (assert (minimal_max_vars <= 31) "minimal_max_vars is at most 31"))
+  |> (assert (max_leaves <= 6) "max_leaves is at most 6")
+  |> (assert (max_wide_leaves <= 64) "max_wide_leaves is at most 64")
+  |> (assert (lowbits_max_bits <= 63) "lowbits_max_bits is at most 63")
+  |> (assert (lowbits_max_context_bits <= 63) "lowbits_max_context_bits is at most 63")
+  |> (assert (lowbits_max_refine_bits <= 63) "lowbits_max_refine_bits is at most 63")
+  |> (assert (overlap_max_terms <= 63) "overlap_max_terms is at most 63")
+  |> (assert (unify_operands_max_leaves <= 63) "unify_operands_max_leaves is at most 63")
+  |> (assert (decompose_max_free_classes <= 63) "decompose_max_free_classes is at most 63")
+  |> (assert (wide_blocks_max_term_leaves <= 63) "wide_blocks_max_term_leaves is at most 63")
+  |> (assert (wide_blocks_max_block <= 63) "wide_blocks_max_block is at most 63")
+  |> (assert (shapes_max_size <= 15) "shapes_max_size is at most 15")
+  |> (assert (tfunc_max_vars <= 4) "tfunc_max_vars is at most 4")
+  |> (assert (tfunc_points <= 24) "tfunc_points is at most 24")
+  |> (assert (tfunc_max_carries <= 128) "tfunc_max_carries is at most 128")
+  |> (assert (minimal_lanes <= 16) "minimal_lanes is at most 16")
+  |> (assert (minimal_max_vars <= 31) "minimal_max_vars is at most 31"))
 
 # The limits of each family of passes, from the current values of the variables above. A
 # family whose passes run those of another holds its value.
@@ -276,13 +276,13 @@ minimal_max_size_8bit = 5
 (def @inline (minimal_lims) (new_minimal_lims minimal_points minimal_lanes minimal_budget minimal_max_vars minimal_max_size_4bit minimal_max_size_8bit))
 
 # The first element of the list l; none for an empty list.
-(def @inline (main l) l | (index 0))
+(def @inline (main l) l |> (index 0))
 
 # The list g as it is.
 (def @inline (all_of g:[term]) g)
 
 # f on the first element of the list g, d where g is empty.
-(def @inline (on_main d f g:[term]) g | main | (case some f none d))
+(def @inline (on_main d f g:[term]) g |> main |> (case some f none d))
 
 # Rebuilds of at most tiny_size nodes are not searched further.
 (def @inline (tiny t:term) (size t) <= tiny_size)
@@ -293,25 +293,25 @@ minimal_max_size_8bit = 5
 # p, timed as n/run, taken only when it makes the first element smaller, then with origin n
 # and counted in n/won and n/gain.
 (def (smaller n:text p:[term]->[term] g)
-  g | (tag n trace
-    (old = all_of | p | (if ((on_main inf size) < (on_main inf size old)) id old all_of))))
+  g |> (tag n trace
+    (old = all_of |> p |> (if ((on_main inf size) < (on_main inf size old)) id old all_of))))
 
 # p repeated while it makes the first element smaller, at most n times.
 (def (repeat_smaller n:num p:[term]->[term] g)
-  g | (if (n > 0)
+  g |> (if (n > 0)
     (old = all_of
-     | p
-     | (if ((on_main inf size) < (on_main inf size old)) (repeat_smaller (n - 1) p) id all_of))
+     |> p
+     |> (if ((on_main inf size) < (on_main inf size old)) (repeat_smaller (n - 1) p) id all_of))
     id
     all_of))
 
 # p repeated while it changes the first element, at most n times; rest after the n-th when
 # that one still changed it.
 (def (repeat_then n:num p:[term]->[term] rest:[term]->[term] g:[term])
-  g | (if (n > 0)
+  g |> (if (n > 0)
     (old = all_of
-     | p
-     | (if ((any 1) && (same (index 0 old) (index 0)))
+     |> p
+     |> (if ((any 1) && (same (index 0 old) (index 0)))
          id
          (if (n > 1) (repeat_then (n - 1) p rest) rest all_of)
          all_of))
@@ -319,7 +319,7 @@ minimal_max_size_8bit = 5
     all_of))
 
 # p repeated while it changes the first element, at most n times.
-(def (repeat n:num p:[term]->[term] g:[term]) g | (repeat_then n p id))
+(def (repeat n:num p:[term]->[term] g:[term]) g |> (repeat_then n p id))
 
 # The bits of the number `used` gives: `clustered`, `wide_blocks`.
 (def (clustered_bit u:num) u - u / 2 * 2)
@@ -337,86 +337,86 @@ minimal_max_size_8bit = 5
 (def @inline (cand enabled:num n p:[term]->[term])
   (timed
     (if enabled
-      (origin n (bit_split_budget = (counter cand_bit_splits bit_split_budget) | p))
+      (origin n (bit_split_budget = (counter cand_bit_splits bit_split_budget) |> p))
       empty
       all_of)))
 
 # The empty list once the rewrites budget is used up, else g.
-(def (within g:[term]) g | (filter ((left rewrites) > 0)))
+(def (within g:[term]) g |> (filter ((left rewrites) > 0)))
 
 
 # A later round: the pre-pass rebuilds (`rebuilt`), then their extraction, or the one proved
 # minimal; `seen` after each.
 (def (later rebuilt:[term]->[term] seen:[term]->[term] g)
-  g | rebuilt | seen
-  | (if (prove_minimal && (minimal minimal_lims))
+  g |> rebuilt |> seen
+  |> (if (prove_minimal && (minimal minimal_lims))
       (take_minimal minimal_lims)
       (egglog "later" iter_limit match_limit ban_length trace)
       all_of)
-  | seen)
+  |> seen)
 
 # The first round. Saturating a large input is most of the run time and rarely beats its
 # rebuild, so the input joins only inputs with shifts, division or mulhi whose rebuild
 # (`rebuilt`) is larger than tiny_size, or a rerun when the result still mixes arithmetic or
 # constants into bitwise operations; `seen` after each pre-pass and extraction.
 (def (first_round rebuilt:[term]->[term] seen:[term]->[term] g)
-  g | r = rebuilt
-  | (if ((on_main 0 opaque) && (on_main 0 size r) > tiny_size)
-      ((union id (r | seen))
-       | distinct
-       | (if (prove_minimal && (minimal minimal_lims))
+  g |> r = rebuilt
+  |> (if ((on_main 0 opaque) && (on_main 0 size r) > tiny_size)
+      ((union id (r |> seen))
+       |> distinct
+       |> (if (prove_minimal && (minimal minimal_lims))
            (take_minimal minimal_lims)
            (egglog "first" iter_limit match_limit ban_length trace)
            all_of)
-       | seen)
+       |> seen)
       (retry (rerun_input && (on_main 0 mixed) && !(prove_minimal && (minimal minimal_lims)))
         (r
-         | seen
-         | (if (prove_minimal && (minimal minimal_lims))
+         |> seen
+         |> (if (prove_minimal && (minimal minimal_lims))
              (take_minimal minimal_lims)
              (egglog "first" iter_limit match_limit ban_length trace)
              all_of)
-         | seen)
-        ((union id (r | seen))
-         | distinct
-         | (egglog "rerun_input" iter_limit match_limit ban_length trace)
-         | seen))
+         |> seen)
+        ((union id (r |> seen))
+         |> distinct
+         |> (egglog "rerun_input" iter_limit match_limit ban_length trace)
+         |> seen))
       all_of))
 
 # The list with the term of `low` put first where it is strictly smaller than the first.
 (def (smallest_first low:[term] g:[term])
-  g | (union (low | (filter (size < (on_main 0 size g)))) id))
+  g |> (union (low |> (filter (size < (on_main 0 size g)))) id))
 
 # The rounds of `pipeline`: the restart rounds while the extraction changes, extra ones
 # while the pre-pass (`rebuilt`) still rebuilds it, polish, all keeping the smallest form seen
 # in `low` (the extraction prefers fewer non-constant nodes, results are compared by node
 # count); then the same from the printed result, kept when smaller.
 (def (rounds rebuilt:[term]->[term] g)
-  g | input = all_of | low = empty
-  | (repeat_then 1 (first_round rebuilt (low = (newest = all_of | low | (best 1 id newest))))
+  g |> input = all_of |> low = empty
+  |> (repeat_then 1 (first_round rebuilt (low = (newest = all_of |> low |> (best 1 id newest))))
       (repeat_then (restarts - 1)
-        (later rebuilt (low = (newest = all_of | low | (best 1 id newest))))
+        (later rebuilt (low = (newest = all_of |> low |> (best 1 id newest))))
         (repeat extra
           (r = rebuilt
-           | (if (same (main r) main)
+           |> (if (same (main r) main)
                id
-               (later rebuilt (low = (newest = all_of | low | (best 1 id newest))))
+               (later rebuilt (low = (newest = all_of |> low |> (best 1 id newest))))
                all_of)))))
-  | low = (newest = all_of | low | (best 1 id newest))
-  | (polish polish_steps) | low = (newest = all_of | low | (best 1 id newest))
-  | (smallest_first low)
-  | (if (printed && (any 1) && !(same (main input) main))
+  |> low = (newest = all_of |> low |> (best 1 id newest))
+  |> (polish polish_steps) |> low = (newest = all_of |> low |> (best 1 id newest))
+  |> (smallest_first low)
+  |> (if (printed && (any 1) && !(same (main input) main))
       (tag "rerun_printed" trace
         (best 1 id
           ((on_main empty reprint)
-           | low = empty
-           | (repeat_then 1
-               (first_round rebuilt (low = (newest = all_of | low | (best 1 id newest))))
+           |> low = empty
+           |> (repeat_then 1
+               (first_round rebuilt (low = (newest = all_of |> low |> (best 1 id newest))))
                (repeat (printed - 1)
-                 (later rebuilt (low = (newest = all_of | low | (best 1 id newest))))))
-           | low = (newest = all_of | low | (best 1 id newest))
-           | (polish polish_steps) | low = (newest = all_of | low | (best 1 id newest))
-           | (smallest_first low))))
+                 (later rebuilt (low = (newest = all_of |> low |> (best 1 id newest))))))
+           |> low = (newest = all_of |> low |> (best 1 id newest))
+           |> (polish polish_steps) |> low = (newest = all_of |> low |> (best 1 id newest))
+           |> (smallest_first low))))
       id
       all_of))
 
@@ -425,16 +425,16 @@ minimal_max_size_8bit = 5
 # `--time-limit MS` the run stops starting passes MS ms after it starts and keeps the
 # smallest form so far.
 (def (pipeline g)
-  g | pre_of = empty | pre = empty
-  | (rounds
+  g |> pre_of = empty |> pre = empty
+  |> (rounds
       (if ((any 1) && (same (main pre_of) main))
         pre
-        (pre_of = all_of | pre = (on_main empty (prepass prepass_steps)) | pre)
+        (pre_of = all_of |> pre = (on_main empty (prepass prepass_steps)) |> pre)
         all_of)))
 
 # The simplification of a list: the limits checked, `pipeline`, the input itself where that
 # gives an empty list, and the stats of the result settled.
-(def (simplify g:[term]) g | check_limits | pipeline | (if !(any 1) g id all_of) | settle)
+(def (simplify g:[term]) g |> check_limits |> pipeline |> (if !(any 1) g id all_of) |> settle)
 
 # The variables the passes inside `rewrite` and `relate` read that a pipeline changes within a
 # scope: a memoized result is reused where those it read have the same values. The passes know
@@ -450,24 +450,24 @@ minimal_max_size_8bit = 5
 (def @inline (rebuild_main)
   (first (if use_tfunc_whole (tfunc_whole tfunc_lims) id all_of)
     ((rewrite_top rewrite)
-     | (if use_cluster_top (cluster_top wide_lims use_clustered rewrite) id all_of)
-     | (if use_relate (relate relate_lims memo_key rewrite) id all_of)
-     | (if use_tfunc (tfunc tfunc_lims) id all_of))))
+     |> (if use_cluster_top (cluster_top wide_lims use_clustered rewrite) id all_of)
+     |> (if use_relate (relate relate_lims memo_key rewrite) id all_of)
+     |> (if use_tfunc (tfunc tfunc_lims) id all_of))))
 (def @inline (rebuild_plain)
   (first (if use_tfunc_whole (tfunc_whole tfunc_lims) id all_of)
     ((rewrite_top rewrite)
-     | (if use_cluster_top (cluster_top wide_lims use_clustered rewrite) id all_of)
-     | (if use_tfunc (tfunc tfunc_lims) id all_of))))
+     |> (if use_cluster_top (cluster_top wide_lims use_clustered rewrite) id all_of)
+     |> (if use_tfunc (tfunc tfunc_lims) id all_of))))
 
 # One rebuild without relate, the function the passes over abstracted subterms rebuild them
 # with: low bits and shifts rewritten, then the whole term replaced by a T-function form, or
 # else rebuilt by sub, its regions clustered and its subterms replaced.
 (def (rebuild sub:[term]->[term] t:term)
-  t | (if use_lowbits (lowbits lowbits_lims) id) | (if use_unshift unshift id)
-  | (first (if use_tfunc_whole (tfunc_whole tfunc_lims) id all_of)
+  t |> (if use_lowbits (lowbits lowbits_lims) id) |> (if use_unshift unshift id)
+  |> (first (if use_tfunc_whole (tfunc_whole tfunc_lims) id all_of)
       (sub
-       | (if use_cluster_top (cluster_top wide_lims use_clustered sub) id all_of)
-       | (if use_tfunc (tfunc tfunc_lims) id all_of))))
+       |> (if use_cluster_top (cluster_top wide_lims use_clustered sub) id all_of)
+       |> (if use_tfunc (tfunc tfunc_lims) id all_of))))
 
 # The end of a pre-pass rebuild, steps that would break subterms the rebuild relates if done
 # earlier: products recombined (not where a product selects by one bit, which `split_bits`
@@ -475,10 +475,10 @@ minimal_max_size_8bit = 5
 # the `lowbits` steps for rebuilt terms, kept when smaller.
 (def (finish sub:[term]->[term] t:term)
   t
-  | (if (use_recombine && !(selects lowbits_lims)) (recombine sub) id)
-  | (if use_cut_products (cut_products lowbits_lims sub) id)
-  | (if use_shifted_xor shifted_xor id)
-  | (if use_simplify_rebuilt (old = id | (simplify_rebuilt lowbits_lims) | (if (size < (size old)) id old)) id))
+  |> (if (use_recombine && !(selects lowbits_lims)) (recombine sub) id)
+  |> (if use_cut_products (cut_products lowbits_lims sub) id)
+  |> (if use_shifted_xor shifted_xor id)
+  |> (if use_simplify_rebuilt (old = id |> (simplify_rebuilt lowbits_lims) |> (if (size < (size old)) id old)) id))
 
 # The passes the pre-pass turns off for inputs where paired `off=` runs without them lost
 # nothing: `poly_mba` without products of non-constant factors, `lowbits` without those,
@@ -486,10 +486,10 @@ minimal_max_size_8bit = 5
 # 3 products and no shift.
 (def @inline (gates g:[term])
   g
-  | use_poly_mba = use_poly_mba && (on_main 0 mul g) > 0
-  | use_lowbits = use_lowbits
+  |> use_poly_mba = use_poly_mba && (on_main 0 mul g) > 0
+  |> use_lowbits = use_lowbits
       && ((on_main 0 mul g) > 0 || (on_main 0 shift g) > 0 || (on_main 0 bitconst g) > 0)
-  | use_small_blocks = use_small_blocks && !((on_main 0 mul g) >= 4 && (on_main 0 shift g) < 1))
+  |> use_small_blocks = use_small_blocks && !((on_main 0 mul g) >= 4 && (on_main 0 shift g) < 1))
 
 # The pre-pass (`prepass`), on one run (`scope`). List variables: `t0` the input, `t` with
 # low bits and shifts rewritten, `r` the first rebuild, `n` the rebuild without `wide_blocks`
@@ -499,115 +499,115 @@ minimal_max_size_8bit = 5
 # each uncached call;
 # `used_r` and `used_b` the passes that gave kept forms for `r` and for the rest of `b`.
 (def (prepass_steps g)
-  g | (scope
+  g |> (scope
     (t0 = all_of
-    | gates
-    | (if use_lowbits (lowbits lowbits_lims) id all_of)
-    | (if use_unshift (list.map unshift) id all_of)
-    | t = all_of
-    | before = (left rewrites)
-    | after = before
+    |> gates
+    |> (if use_lowbits (lowbits lowbits_lims) id all_of)
+    |> (if use_unshift (list.map unshift) id all_of)
+    |> t = all_of
+    |> before = (left rewrites)
+    |> after = before
     # Unified operands let the regions around them share leaves, but the rebuild of the
     # input as written is sometimes smaller; dropped once it needs `unified_rewrites` rewrites.
-    | (r, used_r) = (used
+    |> (r, used_r) = (used
         (best 1
-          ((cand 1 "first" rebuild_main) | after = (left rewrites))
+          ((cand 1 "first" rebuild_main) |> after = (left rewrites))
           (cand pre_unified "unified"
             (t
-            | (if use_unify_operands (unify_operands relate_lims) id all_of)
-            | (filter !(same (main t)))
-            | (rewrites = (counter unified_rewrites rewrites)
-               | (first (if use_tfunc_whole (tfunc_whole tfunc_lims) id all_of)
-                   (rewrite | within
-                    | (if use_cluster_regions
+            |> (if use_unify_operands (unify_operands relate_lims) id all_of)
+            |> (filter !(same (main t)))
+            |> (rewrites = (counter unified_rewrites rewrites)
+               |> (first (if use_tfunc_whole (tfunc_whole tfunc_lims) id all_of)
+                   (rewrite |> within
+                    |> (if use_cluster_regions
                         (cluster_regions wide_lims use_clustered rewrite)
                         id
                         all_of)
-                    | (if use_relate (relate relate_lims memo_key rewrite) id all_of)
-                    | within | (if use_tfunc (tfunc tfunc_lims) id all_of))))))))
-    | n = empty
-    | (b, used_b) = (used
+                    |> (if use_relate (relate relate_lims memo_key rewrite) id all_of)
+                    |> within |> (if use_tfunc (tfunc tfunc_lims) id all_of))))))))
+    |> n = empty
+    |> (b, used_b) = (used
         (r
-        | (union id
+        |> (union id
             # A region rebuilt by `wide_blocks` is smaller there, but the other rebuilds can
             # leave subterms the abstracted rebuilds share across terms; a larger one unioned
             # beside the first rebuild made the rules finish worse as often as better.
             (cand pre_no_wide "no_wide"
               (if (wide_bit used_r)
                 (t
-                | (use_wide_blocks = 0 | rebuild_main)
-                | n = all_of
-                | (filter (size < (on_main 0 size r))))
+                |> (use_wide_blocks = 0 |> rebuild_main)
+                |> n = all_of
+                |> (filter (size < (on_main 0 size r))))
                 empty
                 all_of))
             (cand 1 "no_wide_abstracted"
               (n
-              | (use_wide_blocks = 0 | (union (over_const_bitwise (rebuild rewrite)) (over_shared_bitwise (rebuild rewrite))))
-              | (filter (size < (on_main 0 size r) && size <= (on_main 0 size n) * 3 / 4))))
+              |> (use_wide_blocks = 0 |> (union (over_const_bitwise (rebuild rewrite)) (over_shared_bitwise (rebuild rewrite))))
+              |> (filter (size < (on_main 0 size r) && size <= (on_main 0 size n) * 3 / 4))))
             (cand pre_split_bits "split_bits"
               (if (on_main 0 fits_split)
-                ((split_bits split_lims (rebuild rewrite)) | (filter !(same (main r))))
+                ((split_bits split_lims (rebuild rewrite)) |> (filter !(same (main r))))
                 empty
                 all_of))
-            (cand pre_halve_first "halve_first" ((halve rewrite) | (filter !(same (main r))) | rebuild_plain))
-            (cand pre_over_products "over_products" ((over_products lowbits_lims (rebuild rewrite)) | (filter !(same (main r))))))
-        | distinct | (finish rewrite) | f = all_of
+            (cand pre_halve_first "halve_first" ((halve rewrite) |> (filter !(same (main r))) |> rebuild_plain))
+            (cand pre_over_products "over_products" ((over_products lowbits_lims (rebuild rewrite)) |> (filter !(same (main r))))))
+        |> distinct |> (finish rewrite) |> f = all_of
         # A form from abstracted subterms only a little smaller than the first rebuild, or
         # larger, made the rules finish worse at least as often as better (Ensia, LLVM Pluto).
-        | a = (r
-            | (union
+        |> a = (r
+            |> (union
                 (cand pre_over_const_bitwise "over_const_bitwise"
                   ((over_const_bitwise (rebuild rewrite))
-                  | (filter !(same (main r)))
-                  | (finish rewrite)
-                  | (filter (size <= (on_main 0 size f) * 3 / 4))))
+                  |> (filter !(same (main r)))
+                  |> (finish rewrite)
+                  |> (filter (size <= (on_main 0 size f) * 3 / 4))))
                 (cand pre_over_shared_bitwise "over_shared_bitwise"
                   ((over_shared_bitwise (rebuild rewrite))
-                  | (filter !(same (main r)))
-                  | (finish rewrite)
-                  | (filter (size <= (on_main 0 size f) * 3 / 4))))))
+                  |> (filter !(same (main r)))
+                  |> (finish rewrite)
+                  |> (filter (size <= (on_main 0 size f) * 3 / 4))))))
         # Halving the whole input can give semi-linear regions that are slow to search.
-        | h = (r
-            | (cand pre_halve_input "halve_input"
+        |> h = (r
+            |> (cand pre_halve_input "halve_input"
                 (semi_leaves = 2
-                 | (if (on_main 1 tiny)
+                 |> (if (on_main 1 tiny)
                      empty
-                     (t | (halve rewrite) | (filter !(same (main t))) | rebuild_plain)
+                     (t |> (halve rewrite) |> (filter !(same (main t))) |> rebuild_plain)
                      all_of)))
-            | (finish rewrite))
-        | (union id a h) | distinct))
-    | b | (label trace b)
+            |> (finish rewrite))
+        |> (union id a h) |> distinct))
+    |> b |> (label trace b)
     # A region rebuilt in clusters is smaller there but can leave the rules a worse start
     # than rebuilding it whole. A budget of inf less the calls made is no longer inf, so
     # the count is compared as a sum.
-    | (cand pre_unclustered "unclustered"
+    |> (cand pre_unclustered "unclustered"
         (if (((clustered_bit used_r) || (clustered_bit used_b)) && after + unclustered_after >= before)
           (t
-           | (if !(on_main 0 (replaceable tfunc_lims))
+           |> (if !(on_main 0 (replaceable tfunc_lims))
                (relate_leaves = unclustered_relate_leaves
-                | relate_parts = 0
-                | rewrites = (counter unclustered_rewrites rewrites)
-                | use_clustered = 0
-                | rewrite
-                | within
-                | (if use_relate (relate relate_lims memo_key rewrite) id all_of)
-                | within
-                | (if use_tfunc (tfunc tfunc_lims) id all_of)
-                | (finish rewrite) | drop_identities)
+                |> relate_parts = 0
+                |> rewrites = (counter unclustered_rewrites rewrites)
+                |> use_clustered = 0
+                |> rewrite
+                |> within
+                |> (if use_relate (relate relate_lims memo_key rewrite) id all_of)
+                |> within
+                |> (if use_tfunc (tfunc tfunc_lims) id all_of)
+                |> (finish rewrite) |> drop_identities)
                empty
                all_of))
           empty
           all_of))
     # An equal-size one can take the extraction from the first rebuild with nothing gained.
-    | (label trace b) | u = all_of | (b | (best keep id)) | m = all_of
-    | (union
-        (u | (filter (size < (on_main 0 size m))))
+    |> (label trace b) |> u = all_of |> (b |> (best keep id)) |> m = all_of
+    |> (union
+        (u |> (filter (size < (on_main 0 size m))))
         m
-        (u | (filter (size > (on_main inf size m) && size < (on_main 0 size t0)))))
-    | distinct | (pre_done trace t0)
+        (u |> (filter (size > (on_main inf size m) && size < (on_main 0 size t0)))))
+    |> distinct |> (pre_done trace t0)
     # The input's form where the pre-pass gives it back.
-    | (if (same (main t0) main)
-        ((union (t0 | (on_main empty list.one)) id) | distinct)
+    |> (if (same (main t0) main)
+        ((union (t0 |> (on_main empty list.one)) id) |> distinct)
         id
         all_of))))
 
@@ -616,19 +616,19 @@ minimal_max_size_8bit = 5
 # limited. `join_linear` rewrites every pair of leaf groups many times, and semi-linear groups
 # of many leaves take seconds there.
 (def (polish_steps g)
-  g | (scope
+  g |> (scope
     (rewrites = (counter polish_rewrites rewrites)
-    | (repeat_smaller polish_wins
-        ((smaller "polish_push_not" (polish_push_not | drop_identities))
-        | (smaller "polish_join_constants" ((polish_join_constants polish_lims rewrite) | drop_identities))
-        | (smaller "polish_join_linear" (semi_leaves = 2 | (polish_join_linear polish_lims rewrite) | drop_identities))
-        | (smaller "polish_over_const_bitwise" ((polish_over_const_bitwise (rebuild rewrite)) | drop_identities))
-        | (smaller "polish_over_shared_bitwise" ((polish_over_shared_bitwise (rebuild rewrite)) | drop_identities))
-        | (smaller "polish_over_products" ((polish_over_products lowbits_lims (rebuild rewrite)) | drop_identities))
-        | (smaller "polish_recombine" ((polish_recombine lowbits_lims rewrite) | drop_identities))
-        | (smaller "polish_shift_cases" ((polish_shift_cases polish_lims (rebuild rewrite)) | drop_identities))
-        | (smaller "polish_decompose" ((polish_decompose dec_lims) | drop_identities))
-        | (smaller "polish_factor" (polish_factor | drop_identities)))))))
+    |> (repeat_smaller polish_wins
+        ((smaller "polish_push_not" (polish_push_not |> drop_identities))
+        |> (smaller "polish_join_constants" ((polish_join_constants polish_lims rewrite) |> drop_identities))
+        |> (smaller "polish_join_linear" (semi_leaves = 2 |> (polish_join_linear polish_lims rewrite) |> drop_identities))
+        |> (smaller "polish_over_const_bitwise" ((polish_over_const_bitwise (rebuild rewrite)) |> drop_identities))
+        |> (smaller "polish_over_shared_bitwise" ((polish_over_shared_bitwise (rebuild rewrite)) |> drop_identities))
+        |> (smaller "polish_over_products" ((polish_over_products lowbits_lims (rebuild rewrite)) |> drop_identities))
+        |> (smaller "polish_recombine" ((polish_recombine lowbits_lims rewrite) |> drop_identities))
+        |> (smaller "polish_shift_cases" ((polish_shift_cases polish_lims (rebuild rewrite)) |> drop_identities))
+        |> (smaller "polish_decompose" ((polish_decompose dec_lims) |> drop_identities))
+        |> (smaller "polish_factor" (polish_factor |> drop_identities)))))))
 
 # The rebuild of one term, memoized, which the passes inside it run on subterms: a linear
 # region rebuilt by the smallest of `simba`, `small_blocks` and `wide_blocks`, or else its
@@ -636,7 +636,7 @@ minimal_max_size_8bit = 5
 # rebuilt by `cofactor_steps`.
 (def (rewrite g:[term])
   g
-  | (memo "rewrite" memo_key rewrites region_lims
+  |> (memo "rewrite" memo_key rewrites region_lims
       (again rewrite
         (best 1
           (regions rewrite
@@ -657,22 +657,22 @@ minimal_max_size_8bit = 5
 # Otherwise the semi-linear rebuild, or the smallest rebuild from its values, kept when
 # smaller than the region.
 (def @inline (region_steps wide_term:[term]->[term] g:[term])
-  g | (if (on_main 1 no_leaves) empty
+  g |> (if (on_main 1 no_leaves) empty
     (if (on_main 0 (wide region_lims))
       (in = all_of
-       | d = (if use_drop_unused (drop_unused region_lims rewrite) empty all_of)
-       | c = (clustered wide_lims use_clustered rewrite)
-       | (best 1 d c
+       |> d = (if use_drop_unused (drop_unused region_lims rewrite) empty all_of)
+       |> c = (clustered wide_lims use_clustered rewrite)
+       |> (best 1 d c
            (d
-            | (if (any 1) empty
+            |> (if (any 1) empty
                 (in
-                 | (first (if use_peel (peel wide_lims simba_steps) empty all_of)
+                 |> (first (if use_peel (peel wide_lims simba_steps) empty all_of)
                      (c
-                     | (if use_peel_clustered (peel_clustered wide_lims simba_steps) empty all_of)))
-                 | (filter !(same (main in))))
+                     |> (if use_peel_clustered (peel_clustered wide_lims simba_steps) empty all_of)))
+                 |> (filter !(same (main in))))
                 all_of))))
       (in = all_of
-       | (if (on_main 0 const_bitwise)
+       |> (if (on_main 0 const_bitwise)
            (best 1
              (if use_semi_linear
                (semi_linear semi_lims semi_switches semi_leaves bit_split_budget rewrite)
@@ -684,18 +684,18 @@ minimal_max_size_8bit = 5
              (if use_related_leaves (related_leaves linear_lims) empty all_of)
              wide_term)
            all_of)
-       | (filter (size < (on_main 0 size in))))
+       |> (filter (size < (on_main 0 size in))))
       all_of)
     all_of))
 
 # The rebuild of one linear region, the `simba` pass, with `one_wide_term` among the
 # rebuilds from its values.
 (def (simba_steps g:[term])
-  g | (region_steps (if use_one_wide_term (one_wide_term linear_lims) empty all_of)))
+  g |> (region_steps (if use_one_wide_term (one_wide_term linear_lims) empty all_of)))
 
 # The rebuild of a linear cofactor of `poly_mba`: `simba_steps` without `one_wide_term`,
 # which costs more there than it gains.
-(def (cofactor_steps g:[term]) g | (region_steps empty))
+(def (cofactor_steps g:[term]) g |> (region_steps empty))
 
 # The built-in functions of the library, implemented in Rust. Those that build or choose
 # terms (all but used, label, settle, skip, the counters, the features and the tests) give

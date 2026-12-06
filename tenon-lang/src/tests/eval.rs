@@ -8,7 +8,7 @@ use crate::ast::{Fun, Pipe};
 fn pure_arguments() {
     let arg = |s: &str| {
         let (c, p) = probe("lim = 3
-tb = (new_table | (put 1 5))", "num", &format!("(put 1 {s} new_table)")).unwrap_or_else(|e| panic!("{s}: {e}"));
+tb = (new_table |> (put 1 5))", "num", &format!("(put 1 {s} new_table)")).unwrap_or_else(|e| panic!("{s}: {e}"));
         let call = match &p {
             Pipe::Seq(ps) => ps.last().expect("a step"),
             p => p,
@@ -20,7 +20,7 @@ tb = (new_table | (put 1 5))", "num", &format!("(put 1 {s} new_table)")).unwrap_
         let (c, a) = arg(s);
         assert_eq!(crate::check::pure(&a, &c.defs), pure, "{s}");
     }
-    for (s, reusable) in [("lim", true), ("(else 0 (get 1 tb))", true), ("((get 1 tb) | (else 0))", true), ("(case (some v) v none 0 (get 1 tb))", true), ("(else probe_in (get 1 tb))", false)] {
+    for (s, reusable) in [("lim", true), ("(else 0 (get 1 tb))", true), ("((get 1 tb) |> (else 0))", true), ("(case (some v) v none 0 (get 1 tb))", true), ("(else probe_in (get 1 tb))", false)] {
         let (c, a) = arg(s);
         assert_eq!(crate::check::reusable(&a, &c.defs), reusable, "{s}");
     }
@@ -28,8 +28,8 @@ tb = (new_table | (put 1 5))", "num", &format!("(put 1 {s} new_table)")).unwrap_
 
 #[test]
 fn an_inline_call_reads_the_names_it_binds_as_its_own() {
-    let on_first = "(def @inline (on_first d f g:[num]) g | (index 0) | (case some f none d))";
-    let (_, p) = probe(on_first, "[num]", "r = distinct | (union (on_first empty list.one) (on_first r list.one))").unwrap();
+    let on_first = "(def @inline (on_first d f g:[num]) g |> (index 0) |> (case some f none d))";
+    let (_, p) = probe(on_first, "[num]", "r = distinct |> (union (on_first empty list.one) (on_first r list.one))").unwrap();
     let mut args = Vec::new();
     crate::defs::any(&p, false, &mut |q| {
         if let Pipe::App(Fun::Builtin(b), a) = q

@@ -1,24 +1,24 @@
 # Parameters of definitions: their uses, arguments at calls, errors and warnings.
 (import "toy")
-(def (f a:[sym]->[sym] b:[sym]->[sym] g) g | a | b)
-(def (toy.steps g) g | (t = all_of) | (f t t))
+(def (f a:[sym]->[sym] b:[sym]->[sym] g) g |> a |> b)
+(def (toy.steps g) g |> (t = all_of) |> (f t t))
 
 # ---
 (import "toy")
-(def (f p:[sym]->[sym] g) g | (t = all_of) | p | t)
-(def (toy.steps g) g | (t = all_of) | (f (t | rewrite)))
+(def (f p:[sym]->[sym] g) g |> (t = all_of) |> p |> t)
+(def (toy.steps g) g |> (t = all_of) |> (f (t |> rewrite)))
 
 # expect warning: f: t does not read the previous step's output, which is dropped
 
 # ---
 (import "toy")
-(def (f r g) g | (tag r id) | (memo r budget id))
-(def (toy.pipeline g) g | (f "x"))
+(def (f r g) g |> (tag r id) |> (memo r budget id))
+(def (toy.pipeline g) g |> (f "x"))
 
 # ---
 (import "toy")
-(def (f r g) g | (if ((on_main 0 size r) > 1 && (same (main r) main)) id id) | (list.concat r))
-(def (toy.steps g) g | (t = all_of) | (f t))
+(def (f r g) g |> (if ((on_main 0 size r) > 1 && (same (main r) main)) id id) |> (list.concat r))
+(def (toy.steps g) g |> (t = all_of) |> (f t))
 
 # ---
 (import "toy")
@@ -28,14 +28,14 @@
 
 # ---
 (import "toy")
-(def (f n g) g | (repeat n id) | n)
+(def (f n g) g |> (repeat n id) |> n)
 
 # expect warning: (def (f n g) ...) is never used: it runs only where a later item calls it
 # expect warning: f: n does not read the previous step's output, which is dropped
 
 # ---
 (import "toy")
-(def (f n g) g | (repeat n id) | n = 1)
+(def (f n g) g |> (repeat n id) |> n = 1)
 
 # expect error: parameter n cannot be assigned
 
@@ -48,83 +48,83 @@
 
 # ---
 (import "toy")
-(def (f n p g) g | (repeat n p))
-(def (toy.steps g) g | (f id id))
+(def (f n p g) g |> (repeat n p))
+(def (toy.steps g) g |> (f id id))
 
 # expect error: def (toy.steps g): id gets [sym] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "toy")
-(def (f n p g) g | (repeat n p))
-(def (toy.steps g) g | (f 3 4))
+(def (f n p g) g |> (repeat n p))
+(def (toy.steps g) g |> (f 3 4))
 
 # expect error: def (toy.steps g): f takes p:[sym]->[sym]; 4 gives num
 
 # ---
 (import "toy")
-(def (f n p g) g | (repeat n p))
-(def (toy.steps g) g | (f 3))
+(def (f n p g) g |> (repeat n p))
+(def (toy.steps g) g |> (f 3))
 
 # expect error: def (toy.steps g): the body gives ([sym]->[sym])->[sym]->[sym] (no @junction here hands it the value it reads), where its definition before gives [sym]
 
 # ---
 (import "toy")
-(def (f r:[sym] n) r | (repeat n id))
-(def (toy.steps g) g | (f 3 3))
+(def (f r:[sym] n) r |> (repeat n id))
+(def (toy.steps g) g |> (f 3 3))
 
 # expect error: def (toy.steps g): f takes r:[sym]; 3 gives num
 
 # ---
 (import "toy")
-(def (f n g) g | (repeat n id))
-(def (toy.steps g) g | (f use_upper = 1))
+(def (f n g) g |> (repeat n id))
+(def (toy.steps g) g |> (f use_upper = 1))
 
 # expect error: an assignment is a step; compare with ==
 
 # ---
 (import "toy")
-(def (f n g) g | (repeat n id))
-(def (toy.steps g) g | (f t))
+(def (f n g) g |> (repeat n id))
+(def (toy.steps g) g |> (f t))
 
 # expect error: unknown name t
 
 # ---
 (import "toy")
-(def (f n g) g | (repeat n id))
-(def (toy.steps g) g | (f ((on_main 0 size t) + 1)))
+(def (f n g) g |> (repeat n id))
+(def (toy.steps g) g |> (f ((on_main 0 size t) + 1)))
 
 # expect error: unknown name t
 
 # ---
 (import "toy")
-(def @inline (f n) (filter (same (main t))) | (repeat n id))
-(def (toy.steps g) g | (f 1))
+(def @inline (f n) (filter (same (main t))) |> (repeat n id))
+(def (toy.steps g) g |> (f 1))
 
 # expect error: unknown name t
 
 # ---
 (import "toy")
 (def (k r:[sym]) r)
-(def @inline (i n) (k t) | (repeat n id))
-(def (toy.steps g) g | (i 1))
+(def @inline (i n) (k t) |> (repeat n id))
+(def (toy.steps g) g |> (i 1))
 
 # expect error: unknown name t
 
 # ---
 (import "toy")
-(def (f p g) g | id | p | (filter (same (main p))))
+(def (f p g) g |> id |> p |> (filter (same (main p))))
 
 # expect error: def (f p g): parameter p is used as a function, a->b, and as a value
 
 # ---
 (import "toy")
-(def (f r) r | (tag r id))
+(def (f r) r |> (tag r id))
 
 # expect error: def (f r): parameter r goes where tag takes g:[sym] and where tag takes n:text; the types written do not tell which it is: write r:TYPE
 
 # ---
 (import "toy")
-(def (f p q t) t | p)
+(def (f p q t) t |> p)
 
 # expect warning: (def (f p q t) ...) is never used: it runs only where a later item calls it
 # expect warning: def (f p q t): parameter q is never used in the body
@@ -167,7 +167,7 @@
 
 # ---
 (import "toy")
-(def (toy.steps p:[sym]->[sym] g) g | p)
+(def (toy.steps p:[sym]->[sym] g) g |> p)
 
 # expect error: steps is defined before as (steps g:[sym]) [sym]; a later definition replaces it only with the same signature, not (steps p:[sym]->[sym] g:[sym]) [sym]
 
@@ -179,64 +179,64 @@
 
 # ---
 (import "toy")
-(def (f p:[sym]->[sym] g) g | p)
-(def (toy.steps g) g | f)
+(def (f p:[sym]->[sym] g) g |> p)
+(def (toy.steps g) g |> f)
 
 # expect error: def (toy.steps g): the body gives ([sym]->[sym])->[sym]->[sym] (no @junction here hands it the value it reads), where its definition before gives [sym]
 
 # ---
 (import "toy")
-(def (f p:[sym]->[sym] g) g | p)
-(def (toy.steps g) g | (f))
+(def (f p:[sym]->[sym] g) g |> p)
+(def (toy.steps g) g |> (f))
 
 # expect error: def (toy.steps g): the body gives ([sym]->[sym])->[sym]->[sym] (no @junction here hands it the value it reads), where its definition before gives [sym]
 
 # ---
 (import "toy")
-(def (f p:[sym]->[sym] g) g | p)
-(def (toy.steps g) g | (f id id))
+(def (f p:[sym]->[sym] g) g |> p)
+(def (toy.steps g) g |> (f id id))
 
 # expect error: def (toy.steps g): id gets [sym] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "toy")
-(def (f r:[sym] p:[sym]->[sym]) r | p)
-(def (toy.steps g) g | (f (id) id))
+(def (f r:[sym] p:[sym]->[sym]) r |> p)
+(def (toy.steps g) g |> (f (id) id))
 
 # expect error: def (toy.steps g): id gets [sym] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "toy")
-(def (f r:[sym] p:[sym]->[sym]) r | p)
-(def (toy.steps g) g | (f t))
+(def (f r:[sym] p:[sym]->[sym]) r |> p)
+(def (toy.steps g) g |> (f t))
 
 # expect error: unknown name t
 
 # ---
 (import "toy")
-(def (f p:[sym]->[sym] g) g | p)
-(def (toy.steps g) g | (if f id id))
+(def (f p:[sym]->[sym] g) g |> p)
+(def (toy.steps g) g |> (if f id id))
 
 # expect error: def (toy.steps g): if takes c:a->num; f gives [sym], not a num
 
 # ---
 (import "toy")
-(def (f p:[sym]->[sym] g) g | p)
-(def (toy.steps g) g | f = 1)
+(def (f p:[sym]->[sym] g) g |> p)
+(def (toy.steps g) g |> f = 1)
 
 # expect error: f is a function and cannot be assigned: (f p:[sym]->[sym] g:[sym]) [sym]
 
 # ---
 (import "toy")
 (def (f r:[sym]) r)
-(def (toy.steps g) g | (f t))
+(def (toy.steps g) g |> (f t))
 
 # expect error: unknown name t
 
 # ---
 (import "toy")
-(def (f a:[sym] b:[sym]) a | b)
-(def (toy.steps g) g | (t = all_of) | (f t u))
+(def (f a:[sym] b:[sym]) a |> b)
+(def (toy.steps g) g |> (t = all_of) |> (f t u))
 
 # expect error: unknown name u
 
@@ -254,44 +254,44 @@
 
 # ---
 (import "toy")
-(def (f p:[sym]->[sym] g) g | id | p)
-(def (toy.steps g) g | (f (filter (same (main t)))))
+(def (f p:[sym]->[sym] g) g |> id |> p)
+(def (toy.steps g) g |> (f (filter (same (main t)))))
 
 # expect error: unknown name t
 
 # ---
 (import "toy")
-(def (f p:[sym]->[sym] g) g | (t = all_of) | p)
-(def (toy.steps g) g | (f id))
+(def (f p:[sym]->[sym] g) g |> (t = all_of) |> p)
+(def (toy.steps g) g |> (f id))
 
 # expect warning: f: variable t is bound and never read
 
 # ---
 (import "toy")
-(def (f p:[sym]->[sym] g2) g2 | p)
+(def (f p:[sym]->[sym] g2) g2 |> p)
 (def @inline (g p:[sym]->[sym]) p)
-(def (toy.steps g2) g2 | all_of)
+(def (toy.steps g2) g2 |> all_of)
 
 # expect warning: (def (f p g2) ...) is never used: it runs only where a later item calls it
 # expect warning: (def @inline (g p) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def (f p n g) g | (repeat n p))
-(def (toy.steps g) g | all_of)
+(def (f p n g) g |> (repeat n p))
+(def (toy.steps g) g |> all_of)
 
 # expect warning: (def (f p n g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def @inline (f n) (s = all_of) | (repeat n id))
-(def (toy.steps g) g | (f 2) | rewrite)
+(def @inline (f n) (s = all_of) |> (repeat n id))
+(def (toy.steps g) g |> (f 2) |> rewrite)
 
 # expect warning: steps: variable s is bound and never read
 
 # ---
 (import "toy")
 (def @inline (f n) limit = n)
-(def (toy.steps g) g | rewrite | (f 2))
+(def (toy.steps g) g |> rewrite |> (f 2))
 
 # expect warning: steps: variable limit is bound and never read

@@ -16,17 +16,17 @@ const PROGRAM: &str = r#"
 (trait (sized a) (size_of x:a) num)
 (impl (sized num) (def (size_of x) x + 100))
 (impl (sized text) (def (size_of x) 2))
-(impl (sized (tree a)) (def (size_of t) t | (case leaf 0 (node (l, v, r)) (size_of l) + 1 + (size_of r))))
-(def @inline (twice f x) x | f | f)
+(impl (sized (tree a)) (def (size_of t) t |> (case leaf 0 (node (l, v, r)) (size_of l) + 1 + (size_of r))))
+(def @inline (twice f x) x |> f |> f)
 (def (inc n) n + 1)
-(def (total l) l | (list.map size_of) | (list.filter (id > 0)))
-(def (area s) s | (case dot 0 (box (w, h)) w * h))
+(def (total l) l |> (list.map size_of) |> (list.filter (id > 0)))
+(def (area s) s |> (case dot 0 (box (w, h)) w * h))
 (def (pair_up n) (n, n + 1))
 tr = (node ((node (leaf, 1, leaf)), 2, leaf))
 g:num->num = (id + 2)
 (a, b) = (pair_up 3)
-k = (a | (union id 2 (id + b)))
-p = (k | inc | g)
+k = (a |> (union id 2 (id + b)))
+p = (k |> inc |> g)
 q = (twice inc 5) + (size_of tr) + (size_of "ab") + (area (box (2, 3)))
 (tr == tr, (total k), p, q, (shape_eq (box (1, 2))), ((box (1, 2)) == dot))
 "#;
@@ -83,18 +83,18 @@ fn a_session_with_redefinitions_leaves_nothing_once_dropped() {
         let feed_all = |s: &mut Session, i: usize| {
             for item in [
                 format!("(def (inc n) n + {i})"),
-                format!("(def @inline (twice f x) x | f | f | (id + {i}))"),
+                format!("(def @inline (twice f x) x |> f |> f |> (id + {i}))"),
                 "(def @junction (apply step x) (step x))".into(),
                 "(def @junction (map step l) (list.map step l))".into(),
                 "(def @convert (one x) (list.one x))".into(),
                 format!("(type @derive eq @derive show sshape{i} <sdot{i} | sbox{i}: (num, num)>)"),
                 format!("(trait (sized{i} a) (size_of{i} x:a) num)"),
                 format!("(impl (sized{i} num) (def (size_of{i} x) x + {i}))"),
-                format!("(def (area{i} s) s | (case sdot{i} 0 (sbox{i} (w, h)) w * h))"),
+                format!("(def (area{i} s) s |> (case sdot{i} 0 (sbox{i} (w, h)) w * h))"),
                 format!("(def (scale n:num) n * {i})"),
                 format!("v = (area{i} (sbox{i} (2, {i})))"),
                 "(a, b) = (v, v + 1)".into(),
-                "a | (union id (id + 1)) | inc | (twice inc)".into(),
+                "a |> (union id (id + 1)) |> inc |> (twice inc)".into(),
                 format!("(size_of{i} a) + (area{i} sdot{i}) + (scale 1)"),
             ] {
                 s.feed(&item).unwrap_or_else(|e| panic!("{item}: {e}"));
@@ -153,9 +153,9 @@ fn a_library_keeps_its_own_junctions_whatever_the_programs_reading_it_define() {
     let dir = std::env::temp_dir().join(format!("tenon-junctions-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let lib = dir.join("lib.tn");
-    std::fs::write(&lib, "(def @junction (apply step x) (step x))\n(def (lib_inc n:num) n + 1)\n(def (lib_bump n:num) n | lib_inc)\nlib_seen = (3 | lib_inc)\n").unwrap();
+    std::fs::write(&lib, "(def @junction (apply step x) (step x))\n(def (lib_inc n:num) n + 1)\n(def (lib_bump n:num) n |> lib_inc)\nlib_seen = (3 |> lib_inc)\n").unwrap();
     let path = lib.display().to_string().replace('\\', "/");
-    let run = |own: &str| compile_and_run(&format!("(import \"{path}\")\n{own}\nmine = (3 | lib_inc)\n((lib_bump 3), lib.lib_seen, mine)"));
+    let run = |own: &str| compile_and_run(&format!("(import \"{path}\")\n{own}\nmine = (3 |> lib_inc)\n((lib_bump 3), lib.lib_seen, mine)"));
     let twice = "(def @junction (twice step x) (step (step x)))";
     let thrice = "(def @junction (thrice step x) (step (step (step x))))";
     for _ in 0..2 {
@@ -186,7 +186,7 @@ fn failed_items_fed_again_and_again_leave_nothing() {
         }
         assert_eq!(changed(&before), [], "kind, live before, live after");
         assert_eq!(held(&s), sizes);
-        assert_eq!(s.feed("k | inc").unwrap().shown.as_deref(), Some("2"));
+        assert_eq!(s.feed("k |> inc").unwrap().shown.as_deref(), Some("2"));
     });
 }
 
@@ -201,7 +201,7 @@ fn redefinitions_fed_again_and_again_keep_one_of_each() {
                 "(def @convert (one x) (list.one x))".into(),
                 format!("(def @inline (rtw x) x + {i})"),
                 format!("(def (rinc n:num) n + {i})"),
-                "(def (ruse n:num) (rtw n) | rinc)".into(),
+                "(def (ruse n:num) (rtw n) |> rinc)".into(),
             ] {
                 s.feed(&item).unwrap_or_else(|e| panic!("{item}: {e}"));
             }

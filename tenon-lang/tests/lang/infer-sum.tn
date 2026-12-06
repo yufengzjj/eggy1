@@ -8,18 +8,18 @@ f2:(num, (list num))->(list num) = cons
 f3:text->result = err
 (def (o x:(maybe num)) x)
 (def (l x:(list num)) x)
-(print (3 | f1) (o nothing) ((1, nil) | f2) (l nil) ((sym "x") | (index 0) | ok) ("e" | f3))
+(print (3 |> f1) (o nothing) ((1, nil) |> f2) (l nil) ((sym "x") |> (index 0) |> ok) ("e" |> f3))
 
-# expect error: print writes ((1, nil) | f2): (num, (list num))->(list num) has no show: function values have no impls
+# expect error: print writes ((1, nil) |> f2): (num, (list num))->(list num) has no show: function values have no impls
 
 # ---
 # A def's signature is inferred from case and generalized.
 (import "imports/flow.tn")
 (type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
-(def (unwrap d x) x | (case (some v) v none d))
-(def (sum l) l | (case nil 0 (cons (h, t)) h + (sum t)))
-(def (len l) (case nil 0 (cons p) ((h, t) = p | (len t)) + 1 l))
-(def (head l) l | (case nil none (cons (h, t)) (some h)))
+(def (unwrap d x) x |> (case (some v) v none d))
+(def (sum l) l |> (case nil 0 (cons (h, t)) h + (sum t)))
+(def (len l) (case nil 0 (cons p) ((h, t) = p |> (len t)) + 1 l))
+(def (head l) l |> (case nil none (cons (h, t)) (some h)))
 (print (unwrap 0 (some 2)) (len (cons ("a", nil))) (head (cons (5, nil))))
 
 # expect stderr: 2 1 5
@@ -35,8 +35,8 @@ f3:text->result = err
 # alias of that structure.
 (import "imports/flow.tn")
 (type @derive eq @derive show result <ok: num | err: text>)
-(def (f r:<err: text | ok: num>) r | (case (ok n) n (err e) (e | (print "error") | 0)))
-(def (g x:(opt num)) x | (case (some v) v none 0))
+(def (f r:<err: text | ok: num>) r |> (case (ok n) n (err e) (e |> (print "error") |> 0)))
+(def (g x:(opt num)) x |> (case (some v) v none 0))
 (print (f (ok 3)) (f (err "e")) (g (some 4)))
 
 # expect stderr: error
@@ -49,7 +49,7 @@ f3:text->result = err
 # Tag order does not matter: two aliases that list the same tags are one type.
 (import "imports/flow.tn")
 (import @qualified "imports/back.tn")
-(def (g x:(opt num)) x | (case (some v) v none 0))
+(def (g x:(opt num)) x |> (case (some v) v none 0))
 (print (g (back.some 4)) (g back.none))
 
 # expect stderr: 4 0
@@ -87,20 +87,20 @@ f3:text->result = err
 # ---
 # case on a value of no sum, or of another sum.
 (type result <ok: num | err: text>)
-3 | (case (ok v) v (err e) 0)
+3 |> (case (ok v) v (err e) 0)
 
 # expect error: the program writes its value (case (ok v) v (err e) 0) (no @junction here hands it the value it reads): result->num has no show: function values have no impls
 
 # ---
 # The branches give one type.
 (import "imports/flow.tn")
-(some 3) | (case (some v) v none "a")
+(some 3) |> (case (some v) v none "a")
 
 # expect error: the branches of case give num and text
 
 # ---
 # Branches give values or none at all.
-(some 3) | (case (some v) v none (print "none"))
+(some 3) |> (case (some v) v none (print "none"))
 
 # expect error: the branch none of case gives no value, where the others give one
 
@@ -119,7 +119,7 @@ f3:text->result = err
 # ---
 # (opt num) is num?: the @postfix alias opt is written and printed X?.
 (import "imports/flow.tn")
-(def (f x:(opt num)) x | (case (some v) v none 0))
+(def (f x:(opt num)) x |> (case (some v) v none 0))
 (def (g x:num?) (f x))
 (def (h x:(opt (opt num))) x)
 (print (g (some 3)) (f 4) (g none) (h (some none)))
@@ -134,11 +134,11 @@ f3:text->result = err
 # them, junctions treat it as X?, and it prints as written.
 (import "imports/flow.tn")
 (type (maybe a) <none | some: a>)
-(def (f x:(maybe num)) x | (case (opt.some v) v opt.none 0))
+(def (f x:(maybe num)) x |> (case (opt.some v) v opt.none 0))
 (def (g x:num?) x)
 (def (k x:(maybe sym)) x)
-(print (f (g 3)) (f 4) (f (index 0 (5 | (union id)))) (k (sym "x")) (k opt.none))
-(sym "x + y") | k | size
+(print (f (g 3)) (f 4) (f (index 0 (5 |> (union id)))) (k (sym "x")) (k opt.none))
+(sym "x + y") |> k |> size
 
 # expect signature f: (none)
 # expect signature g: (none)
@@ -158,7 +158,7 @@ f3:text->result = err
 # the copy of an @inline body alike.
 (import "imports/flow.tn")
 (def (k n:text m:num) m)
-(def (p x:num?) x | (case (some v) (k v 1) none 0))
+(def (p x:num?) x |> (case (some v) (k v 1) none 0))
 (p (some 1))
 
 # expect error: def (p x): v holds num, not a text
@@ -166,7 +166,7 @@ f3:text->result = err
 # ---
 (import "imports/flow.tn")
 (def (k n:text m:num) m)
-(def @inline (p x:num?) x | (case (some v) (k v 1) none 0))
+(def @inline (p x:num?) x |> (case (some v) (k v 1) none 0))
 (p (some 1))
 
 # expect error: in @inline p: v holds num, not a text

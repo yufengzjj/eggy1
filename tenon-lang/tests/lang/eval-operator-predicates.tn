@@ -3,10 +3,10 @@
 (def @junction (apply step x) (step x))
 xs = (list.concat (list.one 1) (list.concat (list.one 2) (list.one 3)))
 (def (upto n:num) (if (n < 1) list.empty (list.concat (upto (n - 1)) (list.one n)) 0))
-(print (xs | (list.map (id * 3 + 1))) (xs | (list.filter (id == 2))) (xs | (list.filter (id != 2))) (xs | (list.filter ((id / 2) * 2 == id))))
-(print (xs | (list.all (id > 0))) (xs | (list.all (id < 3))) (xs | (list.any (id >= 3))) (xs | (list.any (id <= 0))))
-(print (xs | (list.filter (id > 1 && id < 3))) (xs | (list.filter (id == 1 || id == 3))) (list.all (id > 0) xs))
-(def (round k:num) (upto 4) | (list.map (id * 3 + k)) | (list.filter ((id / 2) * 2 == id)) | (list.all (id > k)))
+(print (xs |> (list.map (id * 3 + 1))) (xs |> (list.filter (id == 2))) (xs |> (list.filter (id != 2))) (xs |> (list.filter ((id / 2) * 2 == id))))
+(print (xs |> (list.all (id > 0))) (xs |> (list.all (id < 3))) (xs |> (list.any (id >= 3))) (xs |> (list.any (id <= 0))))
+(print (xs |> (list.filter (id > 1 && id < 3))) (xs |> (list.filter (id == 1 || id == 3))) (list.all (id > 0) xs))
+(def (round k:num) (upto 4) |> (list.map (id * 3 + k)) |> (list.filter ((id / 2) * 2 == id)) |> (list.all (id > k)))
 (print (round 1) (round 2))
 
 # expect stderr: [4, 7, 10] [2] [1, 3] [2]

@@ -9,7 +9,7 @@ tenon repl < tests/golden/fixtures/repl/basics.txt
 20
 > inc
 21
-> inc | inc
+> inc |> inc
 23
 > k = 5
 > k + 1
@@ -18,10 +18,10 @@ tenon repl < tests/golden/fixtures/repl/basics.txt
 > k
 5
 > (def (inc n:num) n + 10)
-> 1 | inc
+> 1 |> inc
 11
 > (def (inc n:text) n)
-> 1 | inc
+> 1 |> inc
 11
 > (assert 0 "fails at run time")
 > id
@@ -49,7 +49,7 @@ text
   ..   (list.one 1)
   ..   (list.one 2))
 [1, 2]
-> id |
+> id |>
   ..   (list.map inc)
 [11, 12]
 > :{
@@ -80,7 +80,7 @@ time: <t>s
 > :set time off
 > :help
 Each item entered is the next item of one program, its statements on the value the one before gave.
-An item continues on the next line while a parenthesis is open or the line ends in |.
+An item continues on the next line while a parenthesis is open or the line ends in |>.
   :t EXPR        the type of EXPR on its own, not run
   :i NAME        what NAME is: signature, module, comment and definition, or type and value
   :browse [M]    the functions, types and variables of module M (the program's own by default)

@@ -1,15 +1,15 @@
 # Definitions calling mba's own functions that redefine its pipelines and read.
 (import "mba")
-(def (f g) g | (egglog "round" iter_limit match_limit ban_length trace))
-(def (mba.pipeline g) g | f | (polish polish_steps))
+(def (f g) g |> (egglog "round" iter_limit match_limit ban_length trace))
+(def (mba.pipeline g) g |> f |> (polish polish_steps))
 
 # ---
 (import "mba")
-(def (f g2) g2 | (egglog "round" iter_limit match_limit ban_length trace))
-(def (g g2) g2 | f)
-(def (mba.prepass_steps g2) g2 | g)
+(def (f g2) g2 |> (egglog "round" iter_limit match_limit ban_length trace))
+(def (g g2) g2 |> f)
+(def (mba.prepass_steps g2) g2 |> g)
 
 # ---
 (import "mba")
-(def (f g) g | rewrite | (relate relate_lims memo_key rewrite))
-(def (mba.simba_steps g) g | (clustered wide_lims use_clustered f))
+(def (f g) g |> rewrite |> (relate relate_lims memo_key rewrite))
+(def (mba.simba_steps g) g |> (clustered wide_lims use_clustered f))

@@ -1,5 +1,5 @@
 # A module whose sites take its own @junction, whatever the modules reading it define.
 (def @junction (apply step x) (step x))
 (def (oj_inc n:num) n + 1)
-(def (oj_bump n:num) n | oj_inc)
-oj_seen = (3 | oj_inc)
+(def (oj_bump n:num) n |> oj_inc)
+oj_seen = (3 |> oj_inc)

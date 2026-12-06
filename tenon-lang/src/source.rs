@@ -14,11 +14,6 @@ use super::run::{Gives, Top};
 use super::names::{PROGRAM, core, full, split};
 use super::vars::{PARSED, Parsed, global_slot, parsed_defines, parsing};
 
-/// Whether the module `m` is one an installed library registers a source for.
-pub(crate) fn registered(m: &str) -> bool {
-    super::registry::installed().source(m).is_some()
-}
-
 /// The text of the source registered as `name` that `(import "name")` reads: one no library
 /// opens.
 fn importable(name: &str) -> Option<&'static str> {
@@ -154,7 +149,7 @@ impl Compiled {
         lets.notes.extend(d.notes.iter().cloned());
         let obs = std::mem::take(&mut d.obs);
         let before = d.before.take();
-        let head = std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.last.as_deref()).collect::<Vec<_>>().join(" ");
+        let head = std::iter::once(super::lexer::written_name(&d.name)).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.last.as_deref()).collect::<Vec<_>>().join(" ");
         let owner = (!obs.is_empty() || before.is_some()).then(|| head.clone());
         let inline = d.kind == DefKind::Inline;
         let name = full(&d.module, &d.name);
@@ -205,7 +200,7 @@ impl Compiled {
     /// (`flow::check_defs`), which picks how what depends on the types left open is read; then
     /// the bodies call the functions as defined (`defs::Settled`). An error gives the item it
     /// is for.
-    fn forms(&mut self, group: &[usize], items: &[(usize, String)], lexed: &[Lexed], defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
+    fn forms(&mut self, group: &[usize], items: &[(usize, String)], lexed: &[Lexed], text_at: usize, defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
         let toks = |k: usize| lexed[k].as_deref().map_err(|e| (k, e.clone()));
         let (mut read, mut inline) = (Vec::with_capacity(group.len()), Vec::new());
         for &k in group {
@@ -230,11 +225,13 @@ impl Compiled {
             slots.push(slot);
         }
         for (k, ..) in &inline {
+            super::names::read_at((text_at, *k));
             self.item(&items[*k].1, lexed[*k].as_deref().ok(), defs, lets).map_err(|e| (*k, e))?;
         }
         let mut used = Vec::new();
         let mut reads = Vec::with_capacity(read.len());
         for (k, item, _) in &read {
+            super::names::read_at((text_at, *k));
             reads.push(super::names::checked(|| super::defs::read(item, toks(*k).expect("lexed before"), defs, false)).map_err(|e| (*k, e))?);
         }
         let checks: Vec<_> = reads.iter().map(|r| r.check()).collect();
@@ -301,7 +298,17 @@ impl Compiled {
         let registered = lets.registered();
         let lexed: Vec<Lexed> = items.iter().map(|(_, s)| if registered && declared_only(s) { Ok(Vec::new()) } else { lex(s) }).collect();
         let at = |k: usize, e: String| if lines { format!("line {}: {e}", items[k].0) } else { e };
-        let (groups, new, deps) = order(&items, &lexed, defs).map_err(|(k, e)| at(k, e))?;
+        let (text_at, outer_at) = super::names::parsed_mut(|p| {
+            p.space.next_text += 1;
+            (p.space.next_text - 1, p.space.at)
+        });
+        let r = self.apply_ordered(&items, &lexed, text_at, defs, lets).map_err(|(k, e)| at(k, e));
+        super::names::parsed_mut(|p| p.space.at = outer_at);
+        r
+    }
+
+    fn apply_ordered(&mut self, items: &[(usize, String)], lexed: &[Lexed], text_at: usize, defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
+        let (groups, new, deps) = order(items, lexed, defs)?;
         // After the imports the text starts with, which may be libraries (`import`).
         let mut new = Some(new);
         let mut first = None;
@@ -324,9 +331,10 @@ impl Compiled {
             let r = match together {
                 false => {
                     let k = group[0];
-                    self.item(&items[k].1, lexed[k].as_deref().ok(), defs, lets).map_err(|e| at(k, e))
+                    super::names::read_at((text_at, k));
+                    self.item(&items[k].1, lexed[k].as_deref().ok(), defs, lets).map_err(|e| (k, e))
                 }
-                true => self.forms(&group, &items, &lexed, defs, lets).map_err(|(k, e)| at(k, e)),
+                true => self.forms(&group, items, lexed, text_at, defs, lets),
             };
             if let Err(e) = r {
                 failed.resize(items.len(), false);
@@ -355,6 +363,19 @@ impl Compiled {
                 return Ok(());
             }
             Some("trait") => return super::traits::trait_item(item, defs, lets.registered()),
+            Some("infix" | "prefix") => {
+                let lexed;
+                let toks = match toks {
+                    Some(t) => t,
+                    None => {
+                        lexed = lex(item)?;
+                        &lexed
+                    }
+                };
+                let (fixity, syms) = super::reader::fixity_item(toks)?;
+                return super::names::with_mut(|s| s.declare(fixity, &syms));
+            }
+            Some("literal") => return Err("(literal ...) binds literals to types, which this version does not read".into()),
             Some("impl") => return self.impl_item(item, defs, lets),
             _ => {}
         }
@@ -362,7 +383,7 @@ impl Compiled {
         let Some((name, val)) = top_assignment(item) else { return self.statement(item, toks, defs, lets) };
         let f = super::names::defined(name).map_err(|e| format!("{item}: {e}"))?;
         // A name another module seen here has is defined anew in this one, not assigned there.
-        let elsewhere = name.contains('.') || super::names::with(|s| s.sees(name));
+        let elsewhere = super::names::qualified(name).is_some() || super::names::with(|s| s.sees(name));
         if !(parsed_defines(&f) || elsewhere) {
             let lexed;
             let toks = match toks {
@@ -372,12 +393,12 @@ impl Compiled {
                     &lexed
                 }
             };
-            // `NAME = A | B` with a new name is a statement that binds a local variable.
+            // `NAME = A |> B` with a new name is a statement that binds a local variable.
             if super::reader::statement(toks).is_ok_and(|p| p.stages.len() > 1) {
                 return self.statement(item, Some(toks), defs, lets);
             }
         }
-        if lets.top.has_value(name) && !name.contains('.') {
+        if lets.top.has_value(name) && super::names::qualified(name).is_none() {
             return Err(format!("{item}: {name} is a local variable of the statements before; NAME = VALUE defines a global variable"));
         }
         let mut used = Vec::new();
@@ -449,9 +470,10 @@ impl Compiled {
         let open = |s: &mut super::names::Space| {
             let opens = !qualified && !s.opened.contains(&module);
             if opens {
+                s.open_here(&module)?;
                 s.opened.push(module.clone());
             }
-            opens
+            Ok::<bool, String>(opens)
         };
         let own_text = lets.importing.is_empty();
         let record = |p: &mut Compiled, steps: usize, defs_from: usize| {
@@ -461,7 +483,7 @@ impl Compiled {
             }
         };
         if lets.imported.contains(&key) {
-            if super::names::with_mut(open) {
+            if super::names::with_mut(open)? {
                 record(self, self.program.len(), self.defs.len());
             }
             return Ok(());
@@ -479,7 +501,9 @@ impl Compiled {
                 lets.imported.extend(l.3.iter().cloned());
                 lets.used.extend(l.4.iter().cloned());
                 super::names::forget_all();
+                let (at, next_text) = super::names::with(|s| (s.at, s.next_text));
                 PARSED.with(|g| *g.borrow_mut() = Some(l.5.clone()));
+                super::names::parsed_mut(|p| (p.space.at, p.space.next_text) = (at, next_text.max(p.space.next_text)));
                 return Ok(());
             }
         }
@@ -498,7 +522,7 @@ impl Compiled {
         lets.importing.pop();
         super::names::with_mut(|s| (s.own, s.opened) = outer);
         r?;
-        super::names::with_mut(open);
+        super::names::with_mut(open)?;
         if library {
             let globals = PARSED.with(|g| g.borrow().clone().unwrap_or_default());
             self.defaults = self.program.len();
@@ -564,7 +588,7 @@ impl Compiled {
             if defs.get_full(name).is_some_and(|d| d.run && d.params.is_empty()) {
                 return Err(format!("{short} is a function: a source file defines it as (def ({short} ...) ...)"));
             }
-            if ["def", "extern", "case", "type"].contains(&short) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
+            if super::defs::RESERVED.contains(&short) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
                 return Err(format!("{short} names a function or a definition, not a variable"));
             }
             global_slot(name);
@@ -647,13 +671,13 @@ fn module_of(path: &std::path::Path) -> Result<String, String> {
 
 /// The items of a program's text and the lines they start at: forms `(def ...)` and
 /// `(import "PATH")`, `NAME = VALUE` items and statements, each ending at the end of a line
-/// outside parentheses that does not end in `|` and is not followed by a line that starts with
-/// `|`; `#` starts a comment to the end of the line.
+/// outside parentheses that does not end in `|>` and is not followed by a line that starts with
+/// `|>`; `#` starts a comment to the end of the line.
 pub(crate) fn items_of(text: &str) -> Result<Vec<(usize, String)>, String> {
     let (mut form, mut depth, mut start) = (String::new(), 0i32, 0);
     let mut items: Vec<(usize, String)> = Vec::new();
     let all: Vec<&str> = text.lines().collect();
-    // The code of the next line with any, which continues an item when it starts with `|`.
+    // The code of the next line with any, which continues an item when it starts with `|>`.
     let next_code = |n: usize| all[n + 1..].iter().map(|l| code_part(l).trim()).find(|c| !c.is_empty());
     for (n, line) in all.iter().enumerate() {
         let code = code_part(line).trim_end();
@@ -670,7 +694,7 @@ pub(crate) fn items_of(text: &str) -> Result<Vec<(usize, String)>, String> {
             form.push('\n');
             form.push_str(code);
         }
-        if depth > 0 || form.ends_with('|') || next_code(n).is_some_and(|c| c.starts_with('|')) {
+        if depth > 0 || form.ends_with("|>") || next_code(n).is_some_and(|c| c.starts_with("|>")) {
             continue;
         }
         items.push((start, std::mem::take(&mut form)));
@@ -697,7 +721,7 @@ pub(crate) fn prelude_names() -> &'static Parsed {
 pub fn top_assignment(item: &str) -> Option<(&str, &str)> {
     let (name, val) = item.split_once('=')?;
     let name = name.trim_end();
-    (super::names::is_name(name) && !val.starts_with('=')).then_some((name, val.trim()))
+    (super::names::is_name(name) && !val.starts_with(super::lexer::symbol_char)).then_some((name, val.trim()))
 }
 
 /// The word after the `(` an item starts with.
@@ -759,7 +783,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
         let mut role = false;
         let (kind, start) = if item.starts_with("(import") {
             (Defines::Import, 0)
-        } else if item.starts_with("(type") || item.starts_with("(trait") {
+        } else if item.starts_with("(type") || item.starts_with("(trait") || matches!(head(item), Some("infix" | "prefix")) {
             (Defines::Type, 0)
         } else if item.starts_with("(impl") {
             (Defines::Impl, 0)
@@ -775,7 +799,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
                 None => (Defines::Other, 0),
             }
         } else if let Some(f) = top_assignment(item).and_then(|(name, _)| super::names::defined(name).ok().map(|f| (name, f))).filter(|(name, f)| {
-            let known = assigned.contains(f) || parsed_defines(f) || name.contains('.') || super::names::with(|s| s.sees(name));
+            let known = assigned.contains(f) || parsed_defines(f) || super::names::qualified(name).is_some() || super::names::with(|s| s.sees(name));
             known || !super::reader::statement(toks).is_ok_and(|p| p.stages.len() > 1)
         }) {
             assigned.push(f.1.clone());
@@ -807,7 +831,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
     let names: FastMap<&str, ()> = functions.keys().chain(globals.keys()).chain(inline.keys()).map(|k| (*k, ())).collect();
     let mut key = String::new();
     let mut defined = |w: &str| {
-        let w = match w.contains('.') {
+        let w = match super::names::qualified(w).is_some() {
             true => w,
             false => {
                 key.clear();
@@ -819,12 +843,27 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
         };
         names.get_key_value(w).map(|(k, _)| *k)
     };
+    let operators = names.keys().any(|k| super::lexer::is_operator_name(k));
     let mentions: Vec<Vec<&str>> = (0..n)
         .map(|k| {
             let toks = lexed[k].as_deref().unwrap_or(&[]);
             let body = &toks[starts[k].min(toks.len())..];
             let local = |m: &str| params[k].iter().any(|p| p == m);
-            let mut ns: Vec<&str> = body.iter().filter_map(|t| if let Tok::Name(m) = t { Some(m) } else { None }).filter(|m| !local(m)).filter_map(|m| defined(m)).collect();
+            let mut ns: Vec<&str> = Vec::new();
+            let mut prefixed = String::new();
+            for t in body {
+                match t {
+                    Tok::Name(m) if !local(m) => ns.extend(defined(m)),
+                    Tok::Sym(m, _) if operators => {
+                        ns.extend(defined(m));
+                        prefixed.clear();
+                        prefixed.push_str(m);
+                        prefixed.push(super::lexer::PREFIX_MARK);
+                        ns.extend(defined(&prefixed));
+                    }
+                    _ => {}
+                }
+            }
             ns.sort_unstable();
             ns.dedup();
             ns

@@ -49,8 +49,8 @@
 
 # ---
 # A state machine: the step takes two parameters, filled from the tuple that flows.
-(def (fold_events f st es) s = st | (case (some e) (f s e) none s (list.index 0 es)))
-(def @junction (machine step t) (st, es) = t | (fold_events step st es))
+(def (fold_events f st es) s = st |> (case (some e) (f s e) none s (list.index 0 es)))
+(def @junction (machine step t) (st, es) = t |> (fold_events step st es))
 1
 
 # expect signature machine: @junction (machine step:a->b->a t:(a, [b])) a
@@ -58,7 +58,7 @@
 
 # ---
 # A step that gives no value, then the value that flows.
-(def @junction (keep step x) (step x) | x)
+(def @junction (keep step x) (step x) |> x)
 1
 
 # expect signature keep: @junction (keep step:a->b x:a) a

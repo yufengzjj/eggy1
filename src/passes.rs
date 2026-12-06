@@ -40,7 +40,7 @@ pub(crate) fn mba_var(name: &str) -> u64 {
     mba_global(name).word()
 }
 
-/// `f` with the variable `mba.NAME` holding `v`, as `(NAME = V | f)` would run it.
+/// `f` with the variable `mba.NAME` holding `v`, as `(NAME = V |> f)` would run it.
 pub(crate) fn with_value<R>(name: &str, v: tenon_lang::Value, f: impl FnOnce() -> R) -> R {
     mba_global(name).with(v, f)
 }
@@ -131,7 +131,7 @@ mod tests {
             ("minimal_max_vars", 31),
         ];
         let checked = |name: &str, value: &str| {
-            tenon_lang::run(&format!("(import \"mba\")\nmba.{name} = {value}\n(parse num_type \"x - y\") | check_limits"), &tenon_lang::Options::default()).err()
+            tenon_lang::run(&format!("(import \"mba\")\nmba.{name} = {value}\n(parse num_type \"x - y\") |> check_limits"), &tenon_lang::Options::default()).err()
         };
         for (name, cap) in caps {
             let msg = format!("{name} is at most {cap}");
@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn any_number_of_globals() {
         let mut text: String = (0..300).map(|i| format!("many_g{i} = {i}\n")).collect();
-        text.push_str("(def (mba.prepass_steps g) g | (repeat (many_g299 - many_g298) rewrite) | (if many_g150 (lowbits lowbits_lims) id))\n");
+        text.push_str("(def (mba.prepass_steps g) g |> (repeat (many_g299 - many_g298) rewrite) |> (if many_g150 (lowbits lowbits_lims) id))\n");
         let p = read(&text).unwrap();
         assert_eq!([after_entry(&p, "many_g0"), after_entry(&p, "many_g150"), after_entry(&p, "many_g299")], [0, 150, 299]);
         let prepass = "mba.prepass_steps";
@@ -197,18 +197,18 @@ mod tests {
 
     #[test]
     fn definitions_check() {
-        let p = read("(def (twice g) g | rewrite | rewrite)\n(def (more g) g | twice | (relate relate_lims memo_key rewrite))\n(def (mba.prepass_steps g) g | (lowbits lowbits_lims) | more | twice)").unwrap();
+        let p = read("(def (twice g) g |> rewrite |> rewrite)\n(def (more g) g |> twice |> (relate relate_lims memo_key rewrite))\n(def (mba.prepass_steps g) g |> (lowbits lowbits_lims) |> more |> twice)").unwrap();
         assert_eq!(p.signature("more").as_deref(), Some("(more g:[term]) [term]"));
-        let p = read("(def (f p:[term]->[term] g:[term]) g | p)\n(def (twice p g:[term]) (p (p g)))\n(def (big k g:[term]) (on_main 0 size g) > k)\n(def (mba.prepass_steps g0) g0 | (f rewrite) | t = all_of | u = (twice (relate relate_lims memo_key rewrite) t) | (if (big 3) u id))").unwrap();
+        let p = read("(def (f p:[term]->[term] g:[term]) g |> p)\n(def (twice p g:[term]) (p (p g)))\n(def (big k g:[term]) (on_main 0 size g) > k)\n(def (mba.prepass_steps g0) g0 |> (f rewrite) |> t = all_of |> u = (twice (relate relate_lims memo_key rewrite) t) |> (if (big 3) u id))").unwrap();
         assert_eq!(p.signature("big").as_deref(), Some("(big k:num g:[term]) num"));
         assert_eq!(p.signature("twice").as_deref(), Some("(twice p:[term]->[term] g:[term]) [term]"));
         for source in [
-            "(def (f g) g | rewrite | (on_main 0 size))\n(def (h g:[term]) g | (lowbits lowbits_lims) | (on_main 0 size) > 3)\n(def @inline (k p:[term]->[term] g:[term]) g | p | (union id g))\n(def (mba.prepass_steps g0) g0 | split_runs = (rewrite | (on_main 0 size)) | n = (t = rewrite | (on_main 0 size)) | (if (n < f) (k (t | rewrite)) id) | (filter (h ((lowbits lowbits_lims) | unshift))))",
-            "(def (try_without p g) g | (best 1 p (use_relate = 0 | p)))\n(def (hold r:[term] p:[term]->[term] g) g | p | (union id r))\n(def (mba.prepass_steps g0) g0 | (try_without rewrite) | t = all_of | (hold t ((lowbits lowbits_lims) | rewrite)))",
-            "(def @inline (g r:[term] p:[term]->[term]) p | r)\n(def (mba.prepass_steps g0) g0 | (t = all_of) | (g t rewrite) | u = all_of | (g u (if ((on_main 0 size) > 1) id id)))",
-            "(def (with_budget n p:[term]->[term] x) x | rewrites = (counter n rewrites) | p)\n(def (if_small k p x) x | (if ((on_main 0 size) <= k) p id))\n(def (gq q:[term]->[term] x) x | q | rewrite)\n(def (f n x) x | (if_small (n * 2) (gq ((filter (size <= n)) | (with_budget (n + 1) rewrite)))))\n(def @inline (lim n p:[term]->[term]) split_runs = n | p)\n(def (mba.prepass_steps g0) g0 | (f 3) | (lim inf id) | (lim ((on_main 0 size) - 1) (with_budget 8 rewrite)))",
-            "(def (mba.pipeline g) g | (lowbits lowbits_lims) | (best 2 rewrite (use_relate = 0 | use_tfunc = 0 | (rebuild rewrite))) | (repeat 3 (egglog \"round\" iter_limit match_limit ban_length trace)) | polish_factor)",
-            "(def (mba.prepass_steps g) g | rewrite | time_limit = 500 | (relate relate_lims memo_key rewrite) | time_limit = (on_main 0 size) - 1 * 2 | (tfunc tfunc_lims) | time_limit = inf | (lowbits lowbits_lims))",
+            "(def (f g) g |> rewrite |> (on_main 0 size))\n(def (h g:[term]) g |> (lowbits lowbits_lims) |> (on_main 0 size) > 3)\n(def @inline (k p:[term]->[term] g:[term]) g |> p |> (union id g))\n(def (mba.prepass_steps g0) g0 |> split_runs = (rewrite |> (on_main 0 size)) |> n = (t = rewrite |> (on_main 0 size)) |> (if (n < f) (k (t |> rewrite)) id) |> (filter (h ((lowbits lowbits_lims) |> unshift))))",
+            "(def (try_without p g) g |> (best 1 p (use_relate = 0 |> p)))\n(def (hold r:[term] p:[term]->[term] g) g |> p |> (union id r))\n(def (mba.prepass_steps g0) g0 |> (try_without rewrite) |> t = all_of |> (hold t ((lowbits lowbits_lims) |> rewrite)))",
+            "(def @inline (g r:[term] p:[term]->[term]) p |> r)\n(def (mba.prepass_steps g0) g0 |> (t = all_of) |> (g t rewrite) |> u = all_of |> (g u (if ((on_main 0 size) > 1) id id)))",
+            "(def (with_budget n p:[term]->[term] x) x |> rewrites = (counter n rewrites) |> p)\n(def (if_small k p x) x |> (if ((on_main 0 size) <= k) p id))\n(def (gq q:[term]->[term] x) x |> q |> rewrite)\n(def (f n x) x |> (if_small (n * 2) (gq ((filter (size <= n)) |> (with_budget (n + 1) rewrite)))))\n(def @inline (lim n p:[term]->[term]) split_runs = n |> p)\n(def (mba.prepass_steps g0) g0 |> (f 3) |> (lim inf id) |> (lim ((on_main 0 size) - 1) (with_budget 8 rewrite)))",
+            "(def (mba.pipeline g) g |> (lowbits lowbits_lims) |> (best 2 rewrite (use_relate = 0 |> use_tfunc = 0 |> (rebuild rewrite))) |> (repeat 3 (egglog \"round\" iter_limit match_limit ban_length trace)) |> polish_factor)",
+            "(def (mba.prepass_steps g) g |> rewrite |> time_limit = 500 |> (relate relate_lims memo_key rewrite) |> time_limit = (on_main 0 size) - 1 * 2 |> (tfunc tfunc_lims) |> time_limit = inf |> (lowbits lowbits_lims))",
         ] {
             read(source).unwrap_or_else(|e| panic!("{source}: {e}"));
         }

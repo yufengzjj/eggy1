@@ -1,6 +1,6 @@
 # Past the toy's time limit, which the host reads as a global variable, its built-ins give their
 # input back.
 (import "toy")
-(print ((sym "abc") | upper) ((sym "abc") | (caps 2)))
+(print ((sym "abc") |> upper) ((sym "abc") |> (caps 2)))
 toy.time_limit = 0
-(print ((sym "abc") | upper) ((sym "abc") | (caps 2)) ((sym "abc") | chars))
+(print ((sym "abc") |> upper) ((sym "abc") |> (caps 2)) ((sym "abc") |> chars))

@@ -2,15 +2,15 @@
 (def (inc n:num) n + 1)
 20
 inc
-inc | inc
+inc |> inc
 k = 5
 k + 1
 k = "five"
 k
 (def (inc n:num) n + 10)
-1 | inc
+1 |> inc
 (def (inc n:text) n)
-1 | inc
+1 |> inc
 (assert 0 "fails at run time")
 id
 (def (pair x y) (x, y))
@@ -26,7 +26,7 @@ id
 (list.concat
   (list.one 1)
   (list.one 2))
-id |
+id |>
   (list.map inc)
 :{
 # Applies f twice.

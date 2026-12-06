@@ -531,7 +531,7 @@ pub(crate) fn step_kind(p: &Pipe) -> StepKind {
 /// Whether `d` is an `@inline` function named by an operator, whose call is an expression: the
 /// junction at its cell hands the value its operands read, not its last operand.
 pub(crate) fn infix(d: &super::defs::Def) -> bool {
-    d.inline && super::lexer::is_operator(&d.name)
+    d.inline && super::lexer::is_operator_name(&d.name)
 }
 
 /// The position of the last parameter written in the arguments `args` of a call of `d`; a

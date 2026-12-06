@@ -20,9 +20,9 @@ rewrite
 
 # ---
 (import "toy")
-t = ((clip cap) | upper)
+t = ((clip cap) |> upper)
 
-# expect error: t = ((clip cap) | upper): clip gives sym->sym here, where upper takes s:sym (the program starts with no previous output)
+# expect error: t = ((clip cap) |> upper): clip gives sym->sym here, where upper takes s:sym (the program starts with no previous output)
 
 # ---
 show
@@ -31,7 +31,7 @@ show
 
 # ---
 (import "toy")
-(sym "x") | show
+(sym "x") |> show
 
 # expect value: x
 
@@ -42,12 +42,12 @@ show
 
 # ---
 (import "toy")
-(sym "x") | main | show | rewrite
+(sym "x") |> main |> show |> rewrite
 
 # expect error: the program writes its value rewrite (no @junction here hands it the value it reads): [sym]->[sym] has no show: function values have no impls
 
 # ---
 (import "toy")
-(sym "x") | (repeat 2 show)
+(sym "x") |> (repeat 2 show)
 
 # expect error: repeat takes p:[sym]->[sym]; show gives text

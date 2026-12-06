@@ -5,7 +5,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const ITEMS: &str = "(def (spin n:num) (if (n < 2) 1 (spin (n - 1)) + (spin (n - 2)) n))\n(print \"started\") | (spin 60)\n";
+const ITEMS: &str = "(def (spin n:num) (if (n < 2) 1 (spin (n - 1)) + (spin (n - 2)) n))\n(print \"started\") |> (spin 60)\n";
 
 #[test]
 fn ctrl_c_during_a_run_ends_the_process() {

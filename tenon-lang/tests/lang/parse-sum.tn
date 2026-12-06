@@ -20,11 +20,11 @@
 # expect error: type <a | a> of parameter x: tag a appears twice in <a | a>
 
 # ---
-# > and = written together read as >=.
+# A type takes what it needs of a run of symbols: >= after a sum type is its > and an =.
 x:(opt num)->num = (case (some v) v none 0)
 y:<a | b>= 3
 
-# expect error: write a space between > and =
+# expect error: y:<a | b> = ...: a function variable takes a function type, as in num->num or text->text
 
 # ---
 # An alias names a sum.
@@ -160,66 +160,66 @@ y:<a | b>= 3
 
 # ---
 # case: the patterns.
-(some 3) | (case (some (some v)) 1 none 0)
+(some 3) |> (case (some (some v)) 1 none 0)
 
 # expect error: expected a branch of case: TAG, (TAG NAME) or _; found (some (some v))
 
 # ---
-(some 3) | (case size 1 none 0)
+(some 3) |> (case size 1 none 0)
 
 # expect error: size is no tag: expected a branch of case: TAG, (TAG NAME) or _
 
 # ---
-(1, 2) | (case (a, b) a + b)
+(1, 2) |> (case (a, b) a + b)
 
 # expect error: (a, b) is no branch of case: a case reads a sum; read a tuple by (a, b) = X
 
 # ---
-(some 3) | (case somee 1 none 0)
+(some 3) |> (case somee 1 none 0)
 
 # expect error: unknown name somee; did you mean some?
 
 # ---
-(some 3) | (case (none v) 1 (some v) v)
+(some 3) |> (case (none v) 1 (some v) v)
 
 # expect error: none carries no value: write none, not (none v)
 
 # ---
 (type result <ok: num | err: text>)
-(some 3) | (case (some v) v (ok n) n)
+(some 3) |> (case (some v) v (ok n) n)
 
 # expect error: case takes a?; ok is not one of its tags: none some
 
 # ---
-(some 3) | (case (some v) v (some w) w none 0)
+(some 3) |> (case (some v) v (some w) w none 0)
 
 # expect error: case has two branches for some
 
 # ---
 # Every tag has a branch, or _ takes the rest; _ comes last.
-(some 3) | (case (some v) v)
+(some 3) |> (case (some v) v)
 
 # expect error: case on a? has no branch for none: write none BODY, or _ BODY
 
 # ---
-(some 3) | (case _ 0 (some v) v)
+(some 3) |> (case _ 0 (some v) v)
 
 # expect error: the branch _ of case comes last
 
 # ---
-(some 3) | (case _ 0)
+(some 3) |> (case _ 0)
 
 # expect error: case needs a branch for a tag, which tells the type it takes apart
 
 # ---
-(some 3) | (case)
+(some 3) |> (case)
 
 # expect error: case needs a branch for a tag, which tells the type it takes apart
 
 # ---
 # _ that takes no tag warns.
 (import "imports/flow.tn")
-(def (f x) x | (case (some v) v none 0 _ 1))
+(def (f x) x |> (case (some v) v none 0 _ 1))
 (f (some 2))
 
 # expect warning: f: the branch _ of case covers no tag: (case (some v) v none 0 _ 1)
@@ -230,20 +230,20 @@ y:<a | b>= 3
 # not read after the case.
 (import "imports/flow.tn")
 (type result <ok: num | err: text>)
-(def (f r) r | (case (ok v) v (err v) (v == "e")))
+(def (f r) r |> (case (ok v) v (err v) (v == "e")))
 (print (f (ok 2)) (f (err "e")))
 
 # expect stderr: 2 1
 
 # ---
-(def (f x) x | (case (some v) v none 0) | v)
+(def (f x) x |> (case (some v) v none 0) |> v)
 
 # expect error: unknown name v
 
 # ---
 # A name a branch binds is unused: a warning, as for any variable.
 (import "imports/flow.tn")
-(def (f x) x | (case (some v) 1 none 0))
+(def (f x) x |> (case (some v) 1 none 0))
 (f none)
 
 # expect warning: f: variable v is bound and never read
@@ -251,7 +251,7 @@ y:<a | b>= 3
 
 # ---
 # A branch binds no name of a function, variable or tag.
-(some 3) | (case (some size) 1 none 0)
+(some 3) |> (case (some size) 1 none 0)
 
 # expect error: size is a function and cannot be assigned: (size s:sym) num
 
@@ -293,7 +293,7 @@ type = 3
 # ---
 # A pattern names a tag: a @convert some of the program does not hide the tag some.
 (def @convert (some x) (opt.some x))
-(list.index 0 (list.one 5)) | (case (some v) v none 0)
+(list.index 0 (list.one 5)) |> (case (some v) v none 0)
 
 # expect error: the program writes its value (case (some v) v none 0) (no @junction here hands it the value it reads): num?->num has no show: function values have no impls
 

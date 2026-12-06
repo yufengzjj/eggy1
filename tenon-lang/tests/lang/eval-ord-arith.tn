@@ -29,11 +29,11 @@
 (import "imports/flow.tn")
 (type @derive show money <cents: num>)
 (impl (arith money)
-  (def (+ x y) x | (case (cents a) (y | (case (cents b) (cents (a + b))))))
-  (def (- x y) x | (case (cents a) (y | (case (cents b) (cents (a - b))))))
-  (def (* x y) x | (case (cents a) (y | (case (cents b) (cents (a * b))))))
-  (def (/ x y) x | (case (cents a) (y | (case (cents b) (cents (a / b)))))))
-(impl (ord money) (def (< x y) x | (case (cents a) (y | (case (cents b) a < b)))))
+  (def (+ x y) x |> (case (cents a) (y |> (case (cents b) (cents (a + b))))))
+  (def (- x y) x |> (case (cents a) (y |> (case (cents b) (cents (a - b))))))
+  (def (* x y) x |> (case (cents a) (y |> (case (cents b) (cents (a * b))))))
+  (def (/ x y) x |> (case (cents a) (y |> (case (cents b) (cents (a / b)))))))
+(impl (ord money) (def (< x y) x |> (case (cents a) (y |> (case (cents b) a < b)))))
 (print ((cents 3) + (cents 4)) ((cents 3) * (cents 4) - (cents 2)) ((cents 9) / (cents 2)))
 (print ((cents 3) > (cents 2)) ((cents 3) <= (cents 2)) ((cents 3) >= (cents 3)))
 
@@ -82,7 +82,7 @@ x = (sym "x")
 # An X? where an X is needed, and a list where an element is, are written out.
 (import "toy")
 x = (sym "x + y")
-x | (if ((size main) < 3) id id)
+x |> (if ((size main) < 3) id id)
 
 # expect error: main gives a?, where an a is needed: write (else D main)
 
@@ -96,7 +96,7 @@ x = (sym "x + y")
 # ---
 (import "toy")
 x = (sym "x + y")
-x | (union id id) | (if (size < 3) id id)
+x |> (union id id) |> (if (size < 3) id id)
 
 # expect value: [x + y, x + y]
 
@@ -116,8 +116,8 @@ x | (union id id) | (if (size < 3) id id)
 # first are functions of the value of the step the call is in.
 (import "toy")
 x = (sym "x + y")
-(print (0 && ((print "b") | 1)) (1 || ((print "c") | 1)) (1 && ((print "d") | 0)))
-x | (if (1 && size > 2) (print "big") id) | size
+(print (0 && ((print "b") |> 1)) (1 || ((print "c") |> 1)) (1 && ((print "d") |> 0)))
+x |> (if (1 && size > 2) (print "big") id) |> size
 
 # expect stderr: d
 # expect stderr: 0 1 0
@@ -131,14 +131,15 @@ x | (if (1 && size > 2) (print "big") id) | size
 (import "toy")
 (print time_limit)
 toy.time_limit = 0
-(sym "x + 0") | rewrite | main | show
+(sym "x + 0") |> rewrite |> main |> show
 
 # expect stderr: 0
 # expect value: x + 0
 
 # ---
-# A program names no function by an operator.
+# A program defines a function named by an operator's symbol as any other: num's > and its own
+# are both visible, so a call of > is ambiguous.
 (def (> x y) y < x)
-0
+1 > 2
 
-# expect error: def (> x y): > is an operator; only the sources the language and the host register define one
+# expect error: > is ambiguous: program.> and num.> are both visible; write one of them

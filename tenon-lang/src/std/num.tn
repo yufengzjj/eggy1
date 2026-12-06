@@ -11,11 +11,20 @@
 # Non-negative integers and inf, greater than all of them; the type of integer literals.
 (foreign @integers @rust u64 num word)
 
+# How the operators group: a higher level binds tighter, so a + b * c is a + (b * c), and
+# !a < b is !(a < b); + - * / group from the left, a comparison takes no row.
+(infix left 1 ||)
+(infix left 2 &&)
+(prefix 3 !)
+(infix none 4 == != < <= > >=)
+(infix left 5 + -)
+(infix left 6 * /)
+
 # The number greater than every other, which arithmetic takes as +infinity.
 (extern @pure (inf) num)
 
 # 1 when a is 0.
-(extern @rust tenon_lang::rt::num::not @pure (! a:num) num)
+(extern @prefix @rust tenon_lang::rt::num::not @pure (! a:num) num)
 
 # Values that compare: a == b is 1 when a equals b, a != b is !(a == b). A tuple has it where
 # the type of each position has it, compared position by position.

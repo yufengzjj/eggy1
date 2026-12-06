@@ -1,22 +1,22 @@
 # A value parameter of any type takes any argument that gives its type, evaluated once at the call.
 (import "imports/flow.tn")
-(def (hold r:[sym] g:[sym]) g | (union id r))
-(sym "x") | (union id) | (hold ((sym "y") | (union id))) | (print "a list written as a step:" id)
-(sym "x") | (union id) | (hold empty) | (print "a constant:" id)
+(def (hold r:[sym] g:[sym]) g |> (union id r))
+(sym "x") |> (union id) |> (hold ((sym "y") |> (union id))) |> (print "a list written as a step:" id)
+(sym "x") |> (union id) |> (hold empty) |> (print "a constant:" id)
 (def (tg s:text n:num) n)
 s = (1, "q")
 (k, w) = s
 (print "a text from a position:" k (tg w 3) (tg (show (sym "x")) 4))
 (def (pair2 x g) (x, g))
-(sym "a") | (pair2 "s") | (print "a text where a type variable is:" id)
+(sym "a") |> (pair2 "s") |> (print "a text where a type variable is:" id)
 
 # expect error: id gets [sym] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 # A built-in reads its list as any value.
 (import "toy")
-r = ((sym "x") | (union id))
-(sym "y") | (union id) | (list.concat (r | all_of))
+r = ((sym "x") |> (union id))
+(sym "y") |> (union id) |> (list.concat (r |> all_of))
 
 # expect value: [x, y]
 
@@ -30,7 +30,7 @@ r = ((sym "x") | (union id))
 (print (at "x"))
 (def (two f:sym->(num, num) t:sym) (f t))
 (def (sizes f:sym->[num] t:sym) (f t))
-(sym "x + 0") | (print (two (size, size)) (sizes (size | (union id))))
+(sym "x + 0") |> (print (two (size, size)) (sizes (size |> (union id))))
 
 # expect stderr: 4 4
 # expect stderr: x
@@ -42,7 +42,7 @@ r = ((sym "x") | (union id))
 (import "imports/flow.tn")
 (def (ap f:sym->num t:sym) (f t) + 0)
 (def (ap2 f t:sym) (f t) > 1)
-(sym "x + 0") | (ap (size + 1))
+(sym "x + 0") |> (ap (size + 1))
 
 # expect signature ap2: (ap2 f:sym->num t:sym) num
 # expect warning: (def (ap2 f t) ...) is never used: it runs only where a later item calls it
@@ -60,15 +60,15 @@ r = ((sym "x") | (union id))
 
 # ---
 # @inline functions take parameters of any type, and give any value.
-(def @inline (f t:sym? g:[sym]) g | (print (size t)))
-(def @inline (h t:(num, num) g:[sym]) g | (a, b) = t | (print a b))
+(def @inline (f t:sym? g:[sym]) g |> (print (size t)))
+(def @inline (h t:(num, num) g:[sym]) g |> (a, b) = t |> (print a b))
 (def @inline (sq n:num) n * n)
 (def @inline (sz t:sym) (size t) + 1)
 (def @inline (mk n) (n + 1, n))
-(sym "a + b") | (union id) | (f (index 0)) | (h (1, 2))
+(sym "a + b") |> (union id) |> (f (index 0)) |> (h (1, 2))
 (c, d) = (mk 2)
 (print (sq 3) (mk 2) c d)
-(sym "a + b") | (print (sz (index 0))) | (index 0) | sz
+(sym "a + b") |> (print (sz (index 0))) |> (index 0) |> sz
 
 # expect error: in @inline (f (index 0)): t gives sym?, where a sym is needed: write (else D t)
 
@@ -86,7 +86,7 @@ x = (sym "a")
 # == and != on X? compare as options: none equals none and no value.
 (import "imports/flow.tn")
 (def (is2 k:num?) (else 0 k) == 2)
-(sym "x") | (filter 0) | t = (index 0) | n = (size (index 0)) | u = ((sym "x") | (index 0)) | m = (size u)
+(sym "x") |> (filter 0) |> t = (index 0) |> n = (size (index 0)) |> u = ((sym "x") |> (index 0)) |> m = (size u)
 (print "sym?:" (t == t) (t == u) (u == u) (t != u) (t != t) ((else (sym "y") u) != (sym "x")))
 (print "num?:" (n == n) (n == m) (m == m) (n != m) ((else 0 m) != 1) ((else 0 n) != 2))
 (print "parameter:" (is2 n) (is2 2))
@@ -96,7 +96,7 @@ x = (sym "a")
 # ---
 # Other operators on an X? are a check error.
 (import "imports/flow.tn")
-(sym "x") | (filter 0) | n = (size (index 0)) | (n < 1)
+(sym "x") |> (filter 0) |> n = (size (index 0)) |> (n < 1)
 
 # expect error: (index 0) gives sym?, where a sym is needed: write (else D (index 0))
 
@@ -110,6 +110,6 @@ x = (sym "a")
 # An X? given to a parameter other than the last is a check error; given to the last, the call is made where it has a value.
 (import "toy")
 (def (g2 t:sym n:num) (size t) + n)
-(sym "x + 0") | (print (g2 main 1))
+(sym "x + 0") |> (print (g2 main 1))
 
 # expect error: main gives sym?, where a sym is needed: write (else D main)

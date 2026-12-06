@@ -1,1 +1,1 @@
-(def (mba.pipeline g) g | (nosuch))
+(def (mba.pipeline g) g |> (nosuch))

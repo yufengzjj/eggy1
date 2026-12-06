@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
 /// A term of Tenon (`crate`): a step, which maps the value it is given
-/// to another (`lowbits | rewrite | (repeat 3 egglog)`, `size + 1`). Every function, built-in
+/// to another (`lowbits |> rewrite |> (repeat 3 egglog)`, `size + 1`). Every function, built-in
 /// (the operators too) or defined, is applied by an `App`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pipe {
@@ -27,8 +27,8 @@ pub enum Pipe {
     /// `builtins::Builtin::last_at`). Written without the arguments it is a function value
     /// (`print`).
     App(Fun, Args),
-    /// Each in turn on what the one before gives (`a | b`), as a scope; it gives what the last
-    /// gives (`(lowbits | size)`).
+    /// Each in turn on what the one before gives (`a |> b`), as a scope; it gives what the last
+    /// gives (`(lowbits |> size)`).
     Seq(Vec<Pipe>),
     /// `NAME = VALUE`, the value it is given passing on unchanged. A global binds in the enclosing
     /// scope to the value the right side gives, a value variable to the value the right side gives
@@ -1005,11 +1005,12 @@ impl Pipe {
     }
 }
 
-/// The operator `p` is a call of, written infix or prefix, and its operands.
-pub(crate) fn op_of(p: &Pipe) -> Option<(&str, &[Pipe])> {
+/// The module and name of the operator `p` is a call of, written infix or prefix, and its
+/// operands.
+pub(crate) fn op_of(p: &Pipe) -> Option<(&str, &str, &[Pipe])> {
     match p {
-        Pipe::App(Fun::Builtin(b), args) if b.sig.is_op() => Some((b.name, args)),
-        Pipe::App(Fun::Def(c), args) if super::lexer::is_operator(&c.def.name) => Some((c.def.name.as_str(), args)),
+        Pipe::App(Fun::Builtin(b), args) if b.sig.is_op() => Some((b.module, b.name, args)),
+        Pipe::App(Fun::Def(c), args) if super::lexer::is_operator_name(&c.def.name) => Some((c.def.module.as_str(), c.def.name.as_str(), args)),
         _ => None,
     }
 }
@@ -1111,46 +1112,54 @@ pub fn gives_tuple(p: &Pipe) -> bool {
 
 /// The right side of an assignment.
 pub fn show_assigned(e: &Pipe) -> String {
-    show_expr(e, 1)
+    show_expr(e, 0)
 }
 
-/// `e` where an operand of precedence `need` stands: `||` is 1, `&&` 2, `!` 3, a comparison
-/// 4, `+ -` 5, `* /` 6, the rest 7.
+/// Above every level an operator is declared at: what a name, a literal or a call in
+/// parentheses binds at.
+pub(crate) const ATOM: u8 = 10;
+
+/// `e` where an operand of level `need` stands: in parentheses where it is a call of an operator
+/// of a lower level, as the declarations seen here give them (`Space::fixity`).
 pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
+    use super::names::Assoc;
     let (s, prec) = match e {
-        Pipe::Lit(l @ Lit::Word(_)) => (super::builtins::literal_text(l), 7),
-        _ if let Some((o, args)) = op_of(e) => {
-            let p = super::lexer::precedence(o).expect("an operator");
-            match args {
-                [x] => (format!("{o}{}", show_expr(x, 7)), p),
-                [x, y] if p == 4 => (format!("{} {o} {}", show_expr(x, 5), show_expr(y, 5)), p),
-                [x, y] => (format!("{} {o} {}", show_expr(x, p), show_expr(y, p + 1)), p),
-                xs => (xs.iter().map(|c| show_expr(c, p + 1)).collect::<Vec<_>>().join(&format!(" {o} ")), p),
+        Pipe::Lit(l @ Lit::Word(_)) => (super::builtins::literal_text(l), ATOM),
+        _ if let Some((m, n, args)) = op_of(e) => {
+            let prefix = super::lexer::is_prefix(n);
+            let fixity = super::names::with(|s| s.fixity(m, n, prefix));
+            let o = super::names::shown(m, n);
+            let (assoc, p) = fixity.map_or((Assoc::None, 0), |f| (f.assoc, f.level));
+            match (args, assoc) {
+                ([x], _) => (format!("{o}{}", show_expr(x, ATOM)), p),
+                ([x, y], Assoc::Left) => (format!("{} {o} {}", show_expr(x, p), show_expr(y, p + 1)), p),
+                ([x, y], Assoc::Right) => (format!("{} {o} {}", show_expr(x, p + 1), show_expr(y, p)), p),
+                (xs, _) => (xs.iter().map(|c| show_expr(c, p + 1)).collect::<Vec<_>>().join(&format!(" {o} ")), p),
             }
         }
-        Pipe::App(Fun::Builtin(b), args) if let Some(c) = super::sums::cases(b) => (super::sums::shown(c, args, &stage), 7),
-        Pipe::App(Fun::Builtin(b), args) if args.is_empty() => (b.shown(), 7),
-        Pipe::App(Fun::Builtin(b), args) => (form(&b.shown(), &args.iter().map(|a| if let Pipe::Name(n) = a { n.clone() } else { show_expr(a, 1) }).collect::<Vec<_>>()), 7),
-        Pipe::Var(Slot::Global(i)) => (var(*i).shown(), 7),
-        Pipe::Var(Slot::Param(_, n, _)) => (n.clone(), 7),
-        p @ Pipe::Seq(_) if let Some(s) = inline_last_written(p) => (s, 7),
+        Pipe::App(Fun::Builtin(b), args) if let Some(c) = super::sums::cases(b) => (super::sums::shown(c, args, &stage), ATOM),
+        Pipe::App(Fun::Builtin(b), args) if args.is_empty() => (b.shown(), ATOM),
+        Pipe::App(Fun::Builtin(b), args) => (form(&b.shown(), &args.iter().map(|a| if let Pipe::Name(n) = a { n.clone() } else { show_expr(a, 0) }).collect::<Vec<_>>()), ATOM),
+        Pipe::Var(Slot::Global(i)) => (var(*i).shown(), ATOM),
+        Pipe::Var(Slot::Param(_, n, _)) => (n.clone(), ATOM),
+        p @ Pipe::Seq(_) if let Some(s) = inline_last_written(p) => (s, ATOM),
         Pipe::Seq(ps) => match &ps[..] {
             [g, f] if let Some(r) = value_name(g)
                 && (matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.last.as_ref().is_some_and(|i| i.ty.is_value())) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(..))))) =>
             {
-                let s = show_expr(f, 7);
+                let s = show_expr(f, ATOM);
                 let inner = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or(&s);
-                (format!("({inner} {r})"), 7)
+                (format!("({inner} {r})"), ATOM)
             }
-            _ => (format!("({})", piped(e).unwrap()), 7),
+            _ => (format!("({})", piped(e).unwrap()), ATOM),
         },
-        Pipe::App(Fun::Def(_), _) => (show(e), 7),
-        p => (show(p), 7),
+        Pipe::App(Fun::Def(_), _) => (show(e), ATOM),
+        p => (show(p), ATOM),
     };
     if prec < need { format!("({s})") } else { s }
 }
 
-/// The sequence `e` written as steps, `p | e`, its last step where an operand stands.
+/// The sequence `e` written as steps, `p |> e`, its last step where an operand stands.
 pub(crate) fn piped(e: &Pipe) -> Option<String> {
     match e {
         Pipe::Seq(ps) => {
@@ -1159,7 +1168,7 @@ pub(crate) fn piped(e: &Pipe) -> Option<String> {
                 [p] => show(p),
                 ps => show(&Pipe::Seq(ps.to_vec())),
             };
-            Some(format!("{steps} | {}", show_expr(last, 1)))
+            Some(format!("{steps} |> {}", show_expr(last, 0)))
         }
         _ => None,
     }
@@ -1168,8 +1177,8 @@ pub(crate) fn piped(e: &Pipe) -> Option<String> {
 /// `e` as an argument of a form.
 fn show_arg(e: &Pipe) -> String {
     match op_of(e) {
-        Some(("!", [x])) => format!("!{}", show_arg(x)),
-        _ => show_expr(e, 7),
+        Some((m, n, [x])) if super::lexer::is_prefix(n) => format!("{}{}", super::names::shown(m, n), show_arg(x)),
+        _ => show_expr(e, ATOM),
     }
 }
 
@@ -1243,16 +1252,16 @@ fn show_call_arg(a: &Pipe, p: &Param) -> String {
 pub fn show(p: &Pipe) -> String {
     let stages = |ps: &[Pipe]| ps.iter().map(stage).collect::<Vec<_>>();
     match p {
-        p if op_of(p).is_some() => show_expr(p, 1),
+        p if op_of(p).is_some() => show_expr(p, 0),
         Pipe::App(Fun::Builtin(b), args) if let Some(c) = super::sums::cases(b) => super::sums::shown(c, args, &stage),
-        Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(&b.shown(), &args.iter().map(|a| if let Pipe::Lit(Lit::Str(t)) = a { quoted(t) } else { show_expr(a, 7) }).collect::<Vec<_>>()),
+        Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(&b.shown(), &args.iter().map(|a| if let Pipe::Lit(Lit::Str(t)) = a { quoted(t) } else { show_expr(a, ATOM) }).collect::<Vec<_>>()),
         Pipe::App(Fun::Builtin(b), args) => {
             let shown: Vec<String> = args.iter().enumerate().map(|(i, a)| if b.sig.param(i).is_some_and(|p| p.ty.is_step()) { arg_stage(a) } else { show_fixed(a) }).collect();
             if shown.is_empty() { b.shown() } else { form(&b.shown(), &shown) }
         }
         p if let Some(s) = inline_last_written(p) => s,
-        Pipe::Seq(ps) if ps.len() > 1 => stages(ps).join(" | "),
-        Pipe::Seq(ps) => format!("({})", stages(ps).join(" | ")),
+        Pipe::Seq(ps) if ps.len() > 1 => stages(ps).join(" |> "),
+        Pipe::Seq(ps) => format!("({})", stages(ps).join(" |> ")),
         Pipe::FnValue(q) => show(q),
         Pipe::Choice(c) => c.shown().map_or_else(String::new, show),
         Pipe::Apply(a) => match &a.head {
@@ -1260,7 +1269,7 @@ pub fn show(p: &Pipe) -> String {
             Head::Value(h, args) if args.is_empty() => show(h),
             Head::Value(h, args) => form(&show(h), &args.iter().map(|(q, t)| show_value_arg(q, t)).collect::<Vec<_>>()),
         },
-        Pipe::Tuple(ps, _) => format!("({})", ps.iter().map(|(q, _)| if written_value(q) { show_expr(q, 1) } else { stage(q) }).collect::<Vec<_>>().join(", ")),
+        Pipe::Tuple(ps, _) => format!("({})", ps.iter().map(|(q, _)| if written_value(q) { show_expr(q, 0) } else { stage(q) }).collect::<Vec<_>>().join(", ")),
         Pipe::Unpack(slots, q) => {
             let names: Vec<String> = slots
                 .iter()
@@ -1284,7 +1293,7 @@ pub fn show(p: &Pipe) -> String {
         Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) => format!("{}:{t} = {}", written(n), show_assigned(q)),
         Pipe::Bind(Slot::Global(i), v, _) => format!("{} = {}", var(*i).shown(), show_assigned(v)),
         Pipe::Bind(Slot::Param(..), _, _) => unreachable!("a parameter is not assigned"),
-        e => show_expr(e, 1),
+        e => show_expr(e, 0),
     }
 }
 
@@ -1353,7 +1362,7 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
     match p {
         Pipe::Seq(ps) if ps.len() > 1 => {
             let lines: Vec<String> = ps.iter().enumerate().map(|(i, q)| pretty_stage(q, if i == 0 { indent } else { indent + 2 })).collect();
-            lines.join(&format!("\n{}| ", " ".repeat(indent)))
+            lines.join(&format!("\n{}|> ", " ".repeat(indent)))
         }
         Pipe::Seq(ps) => format!("({})", pretty_at(&ps[0], indent + 1)),
         Pipe::App(Fun::Builtin(b), _) if super::sums::cases(b).is_some() => one,

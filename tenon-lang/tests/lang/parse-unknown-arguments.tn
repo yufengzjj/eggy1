@@ -8,14 +8,14 @@
 # ---
 # The last argument after others.
 (import "toy")
-(print (sym "ab") | (trim 1 nope))
+(print (sym "ab") |> (trim 1 nope))
 
 # expect error: unknown name nope
 
 # ---
 # A middle argument.
 (import "toy")
-(print (sym "ab") | (memo "k" nope id))
+(print (sym "ab") |> (memo "k" nope id))
 
 # expect error: unknown name nope
 
@@ -28,14 +28,14 @@
 # ---
 # Inside a def body, with the nearest known name.
 (import "toy")
-(def (f g:[sym]) g | (list.map (trim limt)))
+(def (f g:[sym]) g |> (list.map (trim limt)))
 
 # expect error: unknown name limt; did you mean limit?
 
 # ---
 # A name an assignment binds later in the sequence is a local variable read before it is bound.
 (import "toy")
-(def (f g:[sym]) g | (list.map (trim n)) | n = 2)
+(def (f g:[sym]) g |> (list.map (trim n)) |> n = 2)
 
 # expect error: f reads variable n where it may be unbound: bind it (n = ...) before the read, not in an argument of a call
 
@@ -43,8 +43,8 @@
 # A global variable, a parameter and a local variable there are read as they are.
 (import "toy")
 (def (k t:tally) (left t))
-(def (w s:sym) n = s | (size n))
-(def (c m:num s:sym) s | (trim m) | (trim (m + limit)))
+(def (w s:sym) n = s |> (size n))
+(def (c m:num s:sym) s |> (trim m) |> (trim (m + limit)))
 (print (left budget) (k budget) (w (sym "ab")) (c 1 (sym "ab")))
 
 # expect stderr: inf inf 2 a

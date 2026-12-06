@@ -1,6 +1,6 @@
 # Malformed definitions and parameter types are errors.
 (import "toy")
-(def (f x t) t | id)
+(def (f x t) t |> id)
 
 # expect warning: (def (f x t) ...) is never used: it runs only where a later item calls it
 # expect warning: def (f x t): parameter x is never used in the body
@@ -9,7 +9,7 @@
 (import "toy")
 (def @pure (f) id)
 
-# expect error: unknown attribute @pure of def; known: @inline @junction @convert
+# expect error: unknown attribute @pure of def; known: @inline @prefix @junction @convert
 
 # ---
 (import "toy")
@@ -25,28 +25,28 @@
 
 # ---
 (import "toy")
-(def (f c:sym->num->num t) t | c)
+(def (f c:sym->num->num t) t |> c)
 
 # expect warning: (def (f c t) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def (f c:num->sym t) t | c)
+(def (f c:num->sym t) t |> c)
 
 # expect signature f: (f c:num->sym t:num) sym
 # expect warning: (def (f c t) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def (f c:sym->num g) g | c | (clip cap))
+(def (f c:sym->num g) g |> c |> (clip cap))
 
 # expect warning: (def (f c g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def @pipe (f g) g | (clip cap))
+(def @pipe (f g) g |> (clip cap))
 
-# expect error: unknown attribute @pipe of def; known: @inline @junction @convert
+# expect error: unknown attribute @pipe of def; known: @inline @prefix @junction @convert
 
 # ---
 (import "toy")
@@ -80,6 +80,6 @@
 
 # ---
 (import "toy")
-(def (f n g) g | (repeat n id) | n = id)
+(def (f n g) g |> (repeat n id) |> n = id)
 
 # expect error: parameter n cannot be assigned

@@ -1,4 +1,4 @@
 # The pre-pass of a function of the program, and a polish of two passes.
-(def (lean_prepass g) g | (lowbits lowbits_lims) | rewrite)
-(def (mba.prepass_steps g) g | lean_prepass)
-(def (mba.polish_steps g) g | polish_push_not | polish_factor)
+(def (lean_prepass g) g |> (lowbits lowbits_lims) |> rewrite)
+(def (mba.prepass_steps g) g |> lean_prepass)
+(def (mba.polish_steps g) g |> polish_push_not |> polish_factor)

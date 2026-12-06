@@ -95,7 +95,7 @@ def test_print_callback():
     assert tenon.run('(print "a")\n(print "b" 2)\n3', print=lines.append) == 3
     assert lines == ["a\n", "b 2\n"]
     s = tenon.Session()
-    s.feed("(def (f x:num) (print \"f\" x) | x)")
+    s.feed("(def (f x:num) (print \"f\" x) |> x)")
     assert s.feed("(f 4)", print=lines.append) == 4
     assert lines[-1] == "f 4\n"
 

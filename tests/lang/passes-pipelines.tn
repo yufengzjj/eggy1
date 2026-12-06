@@ -1,39 +1,39 @@
 # Pipelines of the functions a program defines again, written with mba's own functions, that read.
 (import "mba")
-(def (mba.prepass_steps g) g | (repeat (restarts - 1) rewrite))
+(def (mba.prepass_steps g) g |> (repeat (restarts - 1) rewrite))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (lowbits lowbits_lims) | prepass_steps)
+(def (mba.prepass_steps g) g |> (lowbits lowbits_lims) |> prepass_steps)
 
 # ---
 (import "mba")
-(def (mba.polish_steps g) g | (polish polish_steps))
+(def (mba.polish_steps g) g |> (polish polish_steps))
 
 # ---
 (import "mba")
-(def (mba.rewrite g) g | (again rewrite rewrite))
+(def (mba.rewrite g) g |> (again rewrite rewrite))
 
 # ---
 (import "mba")
-(def (mba.simba_steps g) g | (simba simba_steps))
+(def (mba.simba_steps g) g |> (simba simba_steps))
 
 # ---
 (import "mba")
-(def (mba.pipeline g) g | (repeat restarts ((prepass prepass_steps) | (egglog "round" iter_limit match_limit ban_length trace) | (polish polish_steps))))
+(def (mba.pipeline g) g |> (repeat restarts ((prepass prepass_steps) |> (egglog "round" iter_limit match_limit ban_length trace) |> (polish polish_steps))))
 
 # ---
 (import "mba")
-(def (mba.prepass_steps g) g | (egglog "x" iter_limit match_limit ban_length trace))
+(def (mba.prepass_steps g) g |> (egglog "x" iter_limit match_limit ban_length trace))
 
 # ---
 (import "mba")
-(def (mba.simba_steps g) g | reprint)
+(def (mba.simba_steps g) g |> reprint)
 
 # ---
 (import "mba")
-(def (mba.rewrite g) g | (memo "rewrite" memo_key rewrites region_lims (regions rewrite (relate relate_lims memo_key rewrite))))
+(def (mba.rewrite g) g |> (memo "rewrite" memo_key rewrites region_lims (regions rewrite (relate relate_lims memo_key rewrite))))
 
 # ---
 (import "mba")
-(def (mba.simba_steps g) g | (peel wide_lims simba_steps))
+(def (mba.simba_steps g) g |> (peel wide_lims simba_steps))

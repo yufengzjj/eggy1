@@ -1,13 +1,13 @@
 # mba's parse and printing of terms in the numeric type num_type names, and a simplification.
 (import "mba")
-(parse num_type "x + 0xff") | main | show
+(parse num_type "x + 0xff") |> main |> show
 
 # expect value: (x + 0xff)
 
 # ---
 (import "mba")
 mba.num_type = "i8"
-(parse num_type "x + 0xff") | main | show
+(parse num_type "x + 0xff") |> main |> show
 
 # expect value: (x - 1)
 

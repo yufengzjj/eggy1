@@ -2,17 +2,17 @@
 # and the previous step's output do not fill its parameters gives the function value of the ones left.
 # (f1 3) lacks p and g, a ([num]->[num], [num]); no junction takes the list a to it.
 (import "imports/flow.tn")
-(def (f1 x:num p:[num]->[num] g:[num]) g | p | (print x))
+(def (f1 x:num p:[num]->[num] g:[num]) g |> p |> (print x))
 a = (list.one 1)
-a | (f1 3)
+a |> (f1 3)
 
 # expect error: the program writes its value (f1 3) (no @junction here hands it the value it reads): ([num]->[num])->[num]->[num] has no show: function values have no impls
 
 # ---
 (import "imports/flow.tn")
-(def (f1 x:num p:[num]->[num] g:[num]) g | p | (print x))
+(def (f1 x:num p:[num]->[num] g:[num]) g |> p |> (print x))
 a = (list.one 1)
-a | f1
+a |> f1
 
 # expect error: the program writes its value f1 (no @junction here hands it the value it reads): num->([num]->[num])->[num]->[num] has no show: function values have no impls
 
@@ -20,7 +20,7 @@ a | f1
 # Built-ins alike: (times 2) leaves p and x, (if (id > 1)) p, q and x.
 (import "imports/flow.tn")
 (def (times n:num p:num->num x:num) (p x) * n)
-"x" | (times 2)
+"x" |> (times 2)
 
 # expect error: the program writes its value (times 2) (no @junction here hands it the value it reads): (num->num)->num->num has no show: function values have no impls
 
@@ -32,7 +32,7 @@ a | f1
 
 # ---
 # A last parameter TYPE... with no argument written is filled with one value.
-1 | (print) | print
+1 |> (print) |> print
 
 # expect stderr: 1
 # expect stderr: 1
@@ -50,7 +50,7 @@ a | f1
 # expect error: print writes print: a function without a result has no show: function values have no impls
 
 # ---
-1 | (id print)
+1 |> (id print)
 
 # expect error: print gives no value, where id takes x:a
 
@@ -64,17 +64,17 @@ a | f1
 # A TYPE... that is not the last parameter, with no argument written: its empty case.
 (import "imports/flow.tn")
 xs = (list.one 1)
-xs | (first)
+xs |> (first)
 
 # expect value: []
 
 # ---
 # A function value is held by a local variable with its type written.
 (import "imports/flow.tn")
-(def (f1 x:num p:[num]->[num] g:[num]) g | p | (print x))
-(def (twice g:[num]) g | (list.concat g))
+(def (f1 x:num p:[num]->[num] g:[num]) g |> p |> (print x))
+(def (twice g:[num]) g |> (list.concat g))
 k:([num]->[num])->[num]->[num] = (f1 2)
-(list.one 5) | (k twice)
+(list.one 5) |> (k twice)
 
 # expect stderr: 2
 # expect value: [5, 5]
@@ -82,14 +82,14 @@ k:([num]->[num])->[num]->[num] = (f1 2)
 # ---
 # A def whose body gives a function value gives it.
 (import "imports/flow.tn")
-(def (f1 x:num p:[num]->[num] g:[num]) g | p | (print x))
-(def (twice g:[num]) g | (list.concat g))
+(def (f1 x:num p:[num]->[num] g:[num]) g |> p |> (print x))
+(def (twice g:[num]) g |> (list.concat g))
 (def (h x) (f1 x))
 k:([num]->[num])->[num]->[num] = (h 5)
 w:num->(([num]->[num])->[num]->[num]) = h
 u:([num]->[num])->[num]->[num] = (w 6)
-(print ((list.one 1) | (k twice)))
-(list.one 2) | (u twice)
+(print ((list.one 1) |> (k twice)))
+(list.one 2) |> (u twice)
 
 # expect stderr: 5
 # expect stderr: [1, 1]
@@ -100,8 +100,8 @@ u:([num]->[num])->[num]->[num] = (w 6)
 # ---
 # A def whose body starts from its parameter: g takes the parameters (f1 x) lacks.
 (import "imports/flow.tn")
-(def (f1 x:num p:[num]->[num] g:[num]) g | p | (print x))
-(def (h x g) g | (f1 x))
+(def (f1 x:num p:[num]->[num] g:[num]) g |> p |> (print x))
+(def (h x g) g |> (f1 x))
 
 # expect signature h: (h x:num g:([num]->[num], [num])) [num]
 # expect warning: (def (h x g) ...) is never used: it runs only where a later item calls it
@@ -109,11 +109,11 @@ u:([num]->[num])->[num]->[num] = (w 6)
 # ---
 # A function value passed to a function-typed parameter.
 (import "imports/flow.tn")
-(def (f1 x:num p:[num]->[num] g:[num]) g | p | (print x))
-(def (twice g:[num]) g | (list.concat g))
-(def (call2 h:num->([num]->[num])->[num]->[num] g:[num]) g | (h 7 twice))
-(print ((list.one 1) | (call2 f1)))
-(list.one 2) | (call2 (f1))
+(def (f1 x:num p:[num]->[num] g:[num]) g |> p |> (print x))
+(def (twice g:[num]) g |> (list.concat g))
+(def (call2 h:num->([num]->[num])->[num]->[num] g:[num]) g |> (h 7 twice))
+(print ((list.one 1) |> (call2 f1)))
+(list.one 2) |> (call2 (f1))
 
 # expect stderr: 7
 # expect stderr: [1, 1]
@@ -123,11 +123,11 @@ u:([num]->[num])->[num]->[num] = (w 6)
 # ---
 # A function value alone in a step: the previous step's output fills what it lacks.
 (import "imports/flow.tn")
-(def (f1 x:num p:[num]->[num] g:[num]) g | p | (print x))
-(def (twice g:[num]) g | (list.concat g))
+(def (f1 x:num p:[num]->[num] g:[num]) g |> p |> (print x))
+(def (twice g:[num]) g |> (list.concat g))
 (def (h x) (f1 x))
-k:([num]->[num])->[num]->[num] = (3 | h)
-(list.one 1) | (k twice)
+k:([num]->[num])->[num]->[num] = (3 |> h)
+(list.one 1) |> (k twice)
 
 # expect stderr: 3
 # expect value: [1, 1]
@@ -135,15 +135,15 @@ k:([num]->[num])->[num]->[num] = (3 | h)
 # ---
 # No junction takes the function value to the next step: its function value too.
 (import "imports/flow.tn")
-(def (f1 x:num p:[num]->[num] g:[num]) g | p | (print x))
+(def (f1 x:num p:[num]->[num] g:[num]) g |> p |> (print x))
 (def (f2 g:[num]) g)
-(list.one 1) | (f1 3) | f2
+(list.one 1) |> (f1 3) |> f2
 
 # expect error: the program writes its value f2 (no @junction here hands it the value it reads): [num]->[num] has no show: function values have no impls
 
 # ---
 (import "imports/flow.tn")
-(def (f1 x:num p:[num]->[num] g:[num]) g | p | (print x))
+(def (f1 x:num p:[num]->[num] g:[num]) g |> p |> (print x))
 (def (h x) (f1 x))
 w:num->([num]->[num])->[num]->[num] = h
 
@@ -152,8 +152,8 @@ w:num->([num]->[num])->[num]->[num] = h
 # ---
 (import "imports/flow.tn")
 (def (inc n:num) n + 1)
-(def (mix n:num h:num->num t:(num, num)) (a, b) = t | (print n (h a) b))
-inc | (mix 1 (2, 3))
+(def (mix n:num h:num->num t:(num, num)) (a, b) = t |> (print n (h a) b))
+inc |> (mix 1 (2, 3))
 
 # expect error: inc gives num->num here, where mix takes t:(num, num) (the program starts with no previous output)
 
@@ -161,8 +161,8 @@ inc | (mix 1 (2, 3))
 # inc written as an argument is the function value mix takes.
 (import "imports/flow.tn")
 (def (inc n:num) n + 1)
-(def (mix n:num h:num->num t:(num, num)) (a, b) = t | (print n (h a) b))
-(3, 4) | (mix 1 inc)
+(def (mix n:num h:num->num t:(num, num)) (a, b) = t |> (print n (h a) b))
+(3, 4) |> (mix 1 inc)
 
 # expect stderr: 1 4 4
 # expect value: (3, 4)
@@ -170,7 +170,7 @@ inc | (mix 1 (2, 3))
 # ---
 # Inference: the arguments written are all a parameter called with them takes.
 (import "imports/flow.tn")
-(def (twice g:[num]) g | (list.concat g))
+(def (twice g:[num]) g |> (list.concat g))
 (def (k h) (h 3 twice))
 (def (ap f) (f 1))
 (def (f p n g) (p n g))
@@ -190,9 +190,9 @@ inc | (mix 1 (2, 3))
 # A local variable holds a function value only with its type written.
 (import "imports/flow.tn")
 (def (times n:num p:num->num x:num) (p x) * n)
-x = ("x" | (times 2))
+x = ("x" |> (times 2))
 
-# expect error: x = ("x" | (times 2)): ("x" | (times 2)) gives (num->num)->num->num: a variable holds a value of one type, which its definition decides
+# expect error: x = ("x" |> (times 2)): ("x" |> (times 2)) gives (num->num)->num->num: a variable holds a value of one type, which its definition decides
 
 # ---
 # A function written alone as an argument of a parameter called with arguments is a step, a
@@ -224,7 +224,7 @@ x = ("x" | (times 2))
 (import "imports/flow.tn")
 (def (add k:num n:num) n + k)
 (def (k h) (h 3 add))
-5 | (k add)
+5 |> (k add)
 
 # expect error: k takes h:num->((num, num)->num)->a; add is num->num->num
 
@@ -248,14 +248,14 @@ x = ("x" | (times 2))
 
 # ---
 # A function that takes two parameters left, given where a function takes their tuple, is
-# called with the tuple as a step is: (f (1, 2)) is (1, 2) | f.
+# called with the tuple as a step is: (f (1, 2)) is (1, 2) |> f.
 (import "imports/flow.tn")
 (def (add k:num n:num) n + k)
 (def (ap f:(num, num)->num) (f (1, 2)))
 (def (k h) (h 3 add))
 (def (t3 n:num p:(num, num)->num) (p (n, n)))
 f:(num, num)->num = add
-(print (ap add) (k t3) (f (1, 2)) ((3, 4) | f))
+(print (ap add) (k t3) (f (1, 2)) ((3, 4) |> f))
 
 # expect stderr: 3 6 3 7
 
@@ -263,8 +263,8 @@ f:(num, num)->num = add
 # A call left two parameters takes their tuple, which its written argument reads whole.
 (def @junction (apply step x) (step x))
 (def (f a:num b:num c:num) a * 100 + b * 10 + c)
-(def (fst p:(num, num)) (a, b) = p | a * 10 + b)
-(def (g p:(num, num)) p | (f (fst + 5)))
-(print (g (1, 2)) ((3, 4) | (f (fst + 5))))
+(def (fst p:(num, num)) (a, b) = p |> a * 10 + b)
+(def (g p:(num, num)) p |> (f (fst + 5)))
+(print (g (1, 2)) ((3, 4) |> (f (fst + 5))))
 
 # expect stderr: 1712 3934

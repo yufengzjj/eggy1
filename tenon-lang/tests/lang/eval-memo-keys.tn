@@ -3,8 +3,8 @@
 # compute once; the second call of r is remembered.
 (import "toy")
 t = (new_tally 1)
-(def (r k:num g:[sym]) g | (memo "k" t ((index 0) | (else (sym "z")) | list.one | (list.map upper))) | (list.map (trim k)))
-(print ((sym "ab") | (r 5)) ((sym "ab") | (r 5)))
+(def (r k:num g:[sym]) g |> (memo "k" t ((index 0) |> (else (sym "z")) |> list.one |> (list.map upper))) |> (list.map (trim k)))
+(print ((sym "ab") |> (r 5)) ((sym "ab") |> (r 5)))
 
 # expect stderr: [AB] [AB]
 
@@ -12,8 +12,8 @@ t = (new_tally 1)
 # The names a case binds are its own.
 (import "toy")
 t = (new_tally 1)
-(def (r k:num g:[sym]) g | (memo "k" t ((index 0) | (case (some v) (list.one v) none empty) | (list.map upper))) | (list.map (trim k)))
-(print ((sym "ab") | (r 5)) ((sym "ab") | (r 5)))
+(def (r k:num g:[sym]) g |> (memo "k" t ((index 0) |> (case (some v) (list.one v) none empty) |> (list.map upper))) |> (list.map (trim k)))
+(print ((sym "ab") |> (r 5)) ((sym "ab") |> (r 5)))
 
 # expect stderr: [AB] [AB]
 
@@ -22,8 +22,8 @@ t = (new_tally 1)
 # empty and gives its input.
 (import "toy")
 t = (new_tally 1)
-(def (r z:sym g:[sym]) g | (memo "k" t ((index 0) | (else z) | list.one | (list.map upper))))
-(print ((sym "ab") | (r (sym "z"))) ((sym "ab") | (r (sym "z"))))
+(def (r z:sym g:[sym]) g |> (memo "k" t ((index 0) |> (else z) |> list.one |> (list.map upper))))
+(print ((sym "ab") |> (r (sym "z"))) ((sym "ab") |> (r (sym "z"))))
 
 # expect stderr: [AB] [ab]
 
@@ -33,8 +33,8 @@ t = (new_tally 1)
 # input.
 (import "toy")
 t = (new_tally 1)
-(def @inline (remember f:[sym]->[sym] g:[sym]) g | (memo "k" t f))
-(def (go) (list.one (sym "ab")) | (y = (sym "z")) | (remember ((index 0) | (else y) | list.one | (list.map upper))))
+(def @inline (remember f:[sym]->[sym] g:[sym]) g |> (memo "k" t f))
+(def (go) (list.one (sym "ab")) |> (y = (sym "z")) |> (remember ((index 0) |> (else y) |> list.one |> (list.map upper))))
 (print (go) (go) (memo_hits))
 
 # expect stderr: [AB] [ab] 0
@@ -43,8 +43,8 @@ t = (new_tally 1)
 # One bound before that the argument does not read leaves it a memo key.
 (import "toy")
 t = (new_tally 1)
-(def @inline (remember f:[sym]->[sym] g:[sym]) g | (memo "k" t f))
-(def (go) (list.one (sym "ab")) | (y = (sym "z")) | (remember ((index 0) | (else (sym "z")) | list.one | (list.map upper))))
+(def @inline (remember f:[sym]->[sym] g:[sym]) g |> (memo "k" t f))
+(def (go) (list.one (sym "ab")) |> (y = (sym "z")) |> (remember ((index 0) |> (else (sym "z")) |> list.one |> (list.map upper))))
 (print (go) (go) (memo_hits))
 
 # expect stderr: [AB] [AB] 1

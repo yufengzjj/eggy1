@@ -2,4 +2,4 @@
 (import "flow.tn")
 (import "sized.tn")
 (type (maybe a) <nothing | just: a>)
-(impl (sized (maybe a)) (def (size_of x) x | (case (just v) (size_of v) + 1 nothing 0)))
+(impl (sized (maybe a)) (def (size_of x) x |> (case (just v) (size_of v) + 1 nothing 0)))

@@ -20,7 +20,7 @@ fn each_item_continues_from_the_value_before() {
     let mut s = session();
     assert_eq!(shown(&mut s, "20"), "20");
     assert_eq!(shown(&mut s, "inc"), "21");
-    assert_eq!(shown(&mut s, "inc | inc"), "23");
+    assert_eq!(shown(&mut s, "inc |> inc"), "23");
     assert_eq!(shown(&mut s, "k = 5"), "", "an assignment gives no value");
     assert_eq!(shown(&mut s, "inc"), "24", "an assignment passes the value on");
     assert_eq!(shown(&mut s, "\"a\""), "\"a\"", "a text is quoted");
@@ -30,7 +30,7 @@ fn each_item_continues_from_the_value_before() {
 #[test]
 fn a_definition_replaces_the_earlier_one_in_place() {
     let mut s = session();
-    s.feed("(def (twice n:num) n | inc | inc)").unwrap();
+    s.feed("(def (twice n:num) n |> inc |> inc)").unwrap();
     assert_eq!(shown(&mut s, "(twice 1)"), "3");
     s.feed("(def (inc n:num) n + 10)").unwrap();
     assert_eq!(shown(&mut s, "(twice 1)"), "21", "twice calls the definition of inc in place");
@@ -75,7 +75,7 @@ fn types_of_expressions_without_a_run() {
     assert_eq!(s.type_of("(new_table)").unwrap(), "(table a b)");
     assert!(s.type_of("(def (f) 1)").is_err());
     assert!(s.type_of("(print 1)").is_err(), "a step that gives no value");
-    s.feed("(print \"no output\" | x = 1)").ok();
+    s.feed("(print \"no output\" |> x = 1)").ok();
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn warnings_that_make_no_sense_in_a_session_are_off() {
     assert!(s.feed("1").unwrap().warnings.is_empty());
     assert!(s.feed("2").unwrap().warnings.is_empty(), "the value before is dropped");
     assert!(s.feed("(def (unused n:num) n)\nnever = 1").unwrap().warnings.is_empty(), "defined and never used");
-    let w = s.feed("(def (g x:num) (y = 1 | x))").unwrap().warnings;
+    let w = s.feed("(def (g x:num) (y = 1 |> x))").unwrap().warnings;
     assert_eq!(w, ["g: variable y is bound and never read"]);
 }
 
@@ -140,11 +140,11 @@ fn warnings_that_make_no_sense_in_a_session_are_off() {
 fn names_and_listings() {
     let mut s = session();
     s.feed("(import \"table\")").unwrap();
-    s.feed("# The answer.\nanswer = 42\n(def (tw n:num) n | inc | inc)").unwrap();
+    s.feed("# The answer.\nanswer = 42\n(def (tw n:num) n |> inc |> inc)").unwrap();
     assert_eq!(s.complete("in"), ["inc", "index", "inf"]);
     assert_eq!(s.complete("answ"), ["answer"]);
     assert_eq!(s.info("answer").unwrap(), "answer is a variable of module program\n# The answer.\nanswer:num = 42\n");
-    assert!(s.info("tw").unwrap().ends_with("# (tw n:num) num\n(def (tw n:num) n | inc | inc)\n"));
+    assert!(s.info("tw").unwrap().ends_with("# (tw n:num) num\n(def (tw n:num) n |> inc |> inc)\n"));
     assert!(s.info("put").unwrap().starts_with("put is a built-in function of module table\n# The table t"));
     assert!(s.info("nosuch").is_err());
     let own = s.browse(None).unwrap();
@@ -199,7 +199,7 @@ const GOOD: &[&str] = &[
     "(type @derive eq @derive show shape <dot | box: (num, num)>)",
     "(trait (sized a) (size_of x:a) num)",
     "(impl (sized num) (def (size_of x) x + 100))",
-    "(impl (sized shape) (def (size_of s) s | (case dot 0 (box (w, h)) w * h)))",
+    "(impl (sized shape) (def (size_of s) s |> (case dot 0 (box (w, h)) w * h)))",
     "(box (2, 3))",
     "(size_of (box (2, 3)))",
     "(size_of 1)",
@@ -241,12 +241,12 @@ fn a_failed_type_trait_or_impl_item_leaves_no_trace() {
 #[test]
 fn a_statement_shows_as_one_line() {
     let mut s = session();
-    s.feed("(def (dbl n:num) n * 2)\n4 | dbl\n2\n| inc | (id + 1) | k = 3 | dbl\nj = 1").unwrap();
+    s.feed("(def (dbl n:num) n * 2)\n4 |> dbl\n2\n|> inc |> (id + 1) |> k = 3 |> dbl\nj = 1").unwrap();
     s.feed("(a = 3)").unwrap();
-    s.feed("(b = 4) | b + a").unwrap();
+    s.feed("(b = 4) |> b + a").unwrap();
     let shown = s.show();
     let statements: Vec<&str> = shown.lines().filter(|l| !l.starts_with("(def") && !l.starts_with('#')).collect();
-    assert_eq!(statements, ["4 | dbl", "2 | inc | id + 1 | k = 3 | dbl", "j = 1", "(a = 3)", "(b = 4) | b + a"], "a local binding first in a statement keeps its parentheses");
+    assert_eq!(statements, ["4 |> dbl", "2 |> inc |> id + 1 |> k = 3 |> dbl", "j = 1", "(a = 3)", "(b = 4) |> b + a"], "a local binding first in a statement keeps its parentheses");
     let mut again = Session::new(vec![super::table::library()]).unwrap();
     again.feed(&shown).unwrap();
     assert_eq!(again.show(), shown, "the program shown reads back to itself");
@@ -285,13 +285,13 @@ fn the_history_replayed_gives_the_same_session() {
         "(def (u n:num) (tw n))",
         "(def @inline (tw x) x + x + 1)",
         "(u 2)",
-        "(def (w n:num) n | inc)",
+        "(def (w n:num) n |> inc)",
         "k = (w 2)",
         "(def (w n:num) n + 10)",
-        "(print \"k is\" k) | 7",
+        "(print \"k is\" k) |> 7",
         "inc",
-        "(def (ev n:num) n | (if (id == 0) 1 (od (id - 1))))\n(def (od n:num) n | (if (id == 0) 0 (ev (id - 1))))",
-        "(a = 3)\n| a + 1",
+        "(def (ev n:num) n |> (if (id == 0) 1 (od (id - 1))))\n(def (od n:num) n |> (if (id == 0) 0 (ev (id - 1))))",
+        "(a = 3)\n|> a + 1",
         "(nosuch 1)",
         "(def (w n:num) n + 20)",
         "(def @inline (tw x) x)",
@@ -303,7 +303,7 @@ fn the_history_replayed_gives_the_same_session() {
     assert_eq!(gave[12], "error: unknown name nosuch", "{gave:?}");
     let history = s.history().to_string();
     assert!(!history.contains("nosuch"), "a failed item leaves no trace: {history}");
-    assert!(history.contains(":{\n(def (ev") && history.contains(":{\n(a = 3)\n| a + 1\n:}\n"), "{history}");
+    assert!(history.contains(":{\n(def (ev") && history.contains(":{\n(a = 3)\n|> a + 1\n:}\n"), "{history}");
     let later = ["(tw 1)", "(u 1)", "(w 1)", "k", "a", "(ev 4)", "inc"];
     let want: Vec<String> = later.iter().map(|i| shown(&mut s, i)).collect();
     assert_eq!(want, ["1", "2", "21", "4", "3", "1", "2"]);

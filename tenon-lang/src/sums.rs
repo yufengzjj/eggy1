@@ -187,7 +187,7 @@ pub fn shown_alias(f: &str) -> String {
 
 /// The constructor of the tag of full name `f`.
 pub fn ctor(f: &str) -> Option<super::builtins::BuiltinRef> {
-    if !f.contains('.') {
+    if super::names::qualified(f).is_none() {
         return None;
     }
     super::names::with(|s| s.tags.get(f).map(|(a, i)| a.tags[*i].ctor.clone()))

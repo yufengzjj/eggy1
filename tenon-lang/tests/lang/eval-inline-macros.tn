@@ -1,15 +1,15 @@
 # An @inline def is a macro: its name is no function value, so it cannot be passed to a function
 # parameter of a function that runs on its own.
 (import "toy")
-(def @inline (h) rewrite | rewrite)
-(sym "x + 0") | (best 1 h rewrite) | main | show
+(def @inline (h) rewrite |> rewrite)
+(sym "x + 0") |> (best 1 h rewrite) |> main |> show
 
 # expect error: h is @inline, a macro put in place where it is written, which is no function value: best takes p:[sym]->[sym]...: (best k:num p:[sym]->[sym]... g:[sym]) [sym]; write the steps it stands for, or define h without @inline
 
 # ---
 # Nor stored in a function variable.
 (import "toy")
-(def @inline (h) rewrite | rewrite)
+(def @inline (h) rewrite |> rewrite)
 f:[sym]->[sym] = h
 
 # expect error: h is @inline, a macro put in place where it is written, which is no function value: the function variable f; write the steps it stands for, or define h without @inline
@@ -24,17 +24,17 @@ f:[sym]->[sym] = h
 # ---
 # Steps that call it are a pipeline like any other.
 (import "toy")
-(def @inline (h) rewrite | rewrite)
-(sym "x + 0") | (best 1 (h | all_of) rewrite) | main | show
+(def @inline (h) rewrite |> rewrite)
+(sym "x + 0") |> (best 1 (h |> all_of) rewrite) |> main |> show
 
 # expect value: X + 0
 
 # ---
 # An @inline function's function parameter takes one: the body puts it in place.
 (import "toy")
-(def @inline (h) rewrite | rewrite)
-(def @inline (twice p:[sym]->[sym]) p | p)
-(sym "x + 0") | (twice h) | main | show
+(def @inline (h) rewrite |> rewrite)
+(def @inline (twice p:[sym]->[sym]) p |> p)
+(sym "x + 0") |> (twice h) |> main |> show
 
 # expect value: X + 0
 
@@ -48,24 +48,24 @@ f:[sym]->[sym] = h
 
 # ---
 # It cannot call itself.
-(def @inline (h g) g | h)
-(sym "x") | h
+(def @inline (h g) g |> h)
+(sym "x") |> h
 
 # expect error: h is @inline, a macro put in place where it is written, so it cannot call itself: define it without @inline
 
 # ---
 # Nor another @inline function defined after it.
-(def @inline (h1 g) g | h2)
-(def @inline (h2 g) g | h1)
-(sym "x") | h1
+(def @inline (h1 g) g |> h2)
+(def @inline (h2 g) g |> h1)
+(sym "x") |> h1
 
 # expect error: h2 is @inline, a macro put in place where it is written, so it is used only after its definition: define it before this item, or without @inline
 
 # ---
 # A function that runs on its own uses one only after its definition.
-(def (f g) g | h)
-(def @inline (h g) g | id)
-(sym "x") | f
+(def (f g) g |> h)
+(def @inline (h g) g |> id)
+(sym "x") |> f
 
 # expect error: h is @inline, a macro put in place where it is written, so it is used only after its definition: define it before this item, or without @inline
 
@@ -73,9 +73,9 @@ f:[sym]->[sym] = h
 # Its body is checked where it is put in place, with the types of that call: the parameter
 # holds a tuple of a number at one call and of a list at another.
 (import "toy")
-(def (fst t) (a, b) = t | a)
-(def @inline (first_of x) x | fst)
-(print (first_of (1, "a")) ((first_of (((sym "x") | (union id id)), 2)) | (list.index 1) | (else (sym "y")) | show))
+(def (fst t) (a, b) = t |> a)
+(def @inline (first_of x) x |> fst)
+(print (first_of (1, "a")) ((first_of (((sym "x") |> (union id id)), 2)) |> (list.index 1) |> (else (sym "y")) |> show))
 
 # expect stderr: 1 x
 # expect warning: fst: variable b is bound and never read
@@ -85,7 +85,7 @@ f:[sym]->[sym] = h
 # call, on each element of a list at another.
 (import "imports/flow.tn")
 (def @inline (sz) size)
-(print ((sym "x + y") | sz) ((sym "x") | (union id id) | sz))
+(print ((sym "x + y") |> sz) ((sym "x") |> (union id id) |> sz))
 
 # expect stderr: 5 [1, 1]
 
@@ -106,23 +106,23 @@ f:[sym]->[sym] = h
 
 # ---
 # Its definition is read for names when defined, before any call.
-(def @inline (h g) g | nope)
+(def @inline (h g) g |> nope)
 
 # expect error: unknown name nope; did you mean none?
 
 # ---
 # The kinds of its parameters come from the uses in its body, so a conflict is an error where
 # it is defined: the body starts from p, a value, and runs it as a step.
-(def @inline (twice p) p | p)
+(def @inline (twice p) p |> p)
 
 # expect error: def @inline (twice p): parameter p is used as a value and as a function
 
 # ---
 # A function parameter's argument is read as a step, a value parameter's as it is written.
 (import "toy")
-(def @inline (keep_if c g) g | (filter c))
+(def @inline (keep_if c g) g |> (filter c))
 (def @inline (add k n) n + k)
-(print ((sym "x + y") | (union id (sym "x")) | (keep_if (size <= 1)) | show) (add 2 (3 * 4)))
+(print ((sym "x + y") |> (union id (sym "x")) |> (keep_if (size <= 1)) |> show) (add 2 (3 * 4)))
 
 # expect error: show gets [sym] by @junction apply and @junction map alike: write the type it takes
 
@@ -130,9 +130,9 @@ f:[sym]->[sym] = h
 # The local variables an @inline body binds are its own at each call: two calls in one
 # sequence may bind them to values of different types.
 (import "imports/flow.tn")
-(def @inline (f t) t | x = id | x)
-(f 1) | (print)
-(f "x") | (print)
+(def @inline (f t) t |> x = id |> x)
+(f 1) |> (print)
+(f "x") |> (print)
 
 # expect stderr: 1
 # expect stderr: x
@@ -141,8 +141,8 @@ f:[sym]->[sym] = h
 
 # ---
 # They are not readable after the call.
-(def @inline (f t) t | x = id | x)
-(def (g n:num) (f n) | x)
+(def @inline (f t) t |> x = id |> x)
+(def (g n:num) (f n) |> x)
 (g 1)
 
 # expect error: unknown name x
@@ -150,8 +150,8 @@ f:[sym]->[sym] = h
 # ---
 # Nor are its function variables.
 (def (add k:num n:num) n + k)
-(def @inline (k n:num) n | (h:num->num = (add 1)) | h)
-(def (g n:num) (k n) | (h 2))
+(def @inline (k n:num) n |> (h:num->num = (add 1)) |> h)
+(def (g n:num) (k n) |> (h 2))
 (g 1)
 
 # expect error: unknown name h
@@ -160,9 +160,9 @@ f:[sym]->[sym] = h
 # Each call binds a function variable of its own.
 (import "imports/flow.tn")
 (def (add k:num n:num) n + k)
-(def @inline (k n:num) n | (h:num->num = (add 1)) | h)
-(k 1) | (print)
-(k 10) | (print)
+(def @inline (k n:num) n |> (h:num->num = (add 1)) |> h)
+(k 1) |> (print)
+(k 10) |> (print)
 
 # expect stderr: 2
 # expect stderr: 11
@@ -172,8 +172,8 @@ f:[sym]->[sym] = h
 # ---
 # A body that starts by assigning a value reads nothing before the call: put in place where
 # no step comes before, it gives its value, as the same steps written there do.
-(def @inline (f t) x = t | x)
-(def @inline (h t) (a, b) = (t, 1) | a)
+(def @inline (f t) x = t |> x)
+(def @inline (h t) (a, b) = (t, 1) |> a)
 (def (g n:num) (f n))
 (print (g 1) (h 3))
 (f 2)
@@ -185,8 +185,8 @@ f:[sym]->[sym] = h
 # A value parameter read in a call that leaves its last parameter to the previous step's output.
 (import "imports/flow.tn")
 (def (add k:num n:num) n + k)
-(def @inline (k m:num) 5 | (add m))
-(def @inline (k2 n:num) n | (h:num->num = (add n)) | h)
+(def @inline (k m:num) 5 |> (add m))
+(def @inline (k2 n:num) n |> (h:num->num = (add n)) |> h)
 (print (k 1) (k2 1))
 
 # expect stderr: 6 2
@@ -195,8 +195,8 @@ f:[sym]->[sym] = h
 # Calls of a body that binds local variables, in the arguments of one call.
 (import "imports/flow.tn")
 (def (add k:num n:num) n + k)
-(def @inline (k n:num) n | (h:num->num = (add n)) | h)
-(def @inline (f t) t | x = id | x)
+(def @inline (k n:num) n |> (h:num->num = (add n)) |> h)
+(def @inline (f t) t |> x = id |> x)
 (print (k 1) (k 10) (f 1) (f "x"))
 
 # expect stderr: 2 20 1 x
@@ -204,7 +204,7 @@ f:[sym]->[sym] = h
 # ---
 # The names an @inline body binds are written as the body writes them, not as their copy for
 # the call is named.
-(def @inline (second t) (a, b) = t | b)
+(def @inline (second t) (a, b) = t |> b)
 (second 3)
 
 # expect error: in @inline (second 3): (a, b) = ... takes a tuple, as in (a, b) = (1, t), a variable that holds one or a call of a function that gives one; t is num
@@ -213,8 +213,8 @@ f:[sym]->[sym] = h
 # An @inline body that binds its parameters and then gives a tuple of the names it bound reads no
 # previous step's output: its call takes only the parameters its head writes.
 (import "toy")
-(def @inline (sw t) (a, b) = t | (b, a))
-(def @inline (two g) t = g | (t, t))
-(print (sw (3, 4)) ((1, 2) | sw) (two 5) (6 | two))
+(def @inline (sw t) (a, b) = t |> (b, a))
+(def @inline (two g) t = g |> (t, t))
+(print (sw (3, 4)) ((1, 2) |> sw) (two 5) (6 |> two))
 
 # expect stderr: (4, 3) (2, 1) (5, 5) (6, 6)

@@ -80,7 +80,7 @@ inc
 
 # ---
 # A module's top-level local variables are its own.
-x = 1 | (print "program binds x")
+x = 1 |> (print "program binds x")
 (import "imports/locals.tn")
 (print "program x" x)
 
@@ -110,7 +110,7 @@ x = 1 | (print "program binds x")
 # of the program reading it: twice applies in the program's own steps only.
 (import "imports/own_junction.tn")
 (def @junction (twice step x) (step (step x)))
-mine = (3 | oj_inc)
+mine = (3 |> oj_inc)
 ((oj_bump 3), own_junction.oj_seen, mine)
 
 # expect value: (4, 4, 5)
@@ -119,7 +119,7 @@ mine = (3 | oj_inc)
 # The same where the program defines its junction before the import.
 (def @junction (twice step x) (step (step x)))
 (import "imports/own_junction.tn")
-mine = (3 | oj_inc)
+mine = (3 |> oj_inc)
 ((oj_bump 3), own_junction.oj_seen, mine)
 
 # expect value: (4, 4, 5)
@@ -129,7 +129,7 @@ mine = (3 | oj_inc)
 # module's own sites keep the one chosen when it was read.
 (import "imports/own_junction.tn")
 (def @junction (own_junction.apply step x) (step (step x)))
-mine = (3 | oj_inc)
+mine = (3 |> oj_inc)
 ((oj_bump 3), own_junction.oj_seen, mine)
 
 # expect value: (4, 4, 5)

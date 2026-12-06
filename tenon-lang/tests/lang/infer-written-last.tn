@@ -1,27 +1,27 @@
 # A written last argument of a def keeps its parentheses where it is printed; with no junction
 # the steps that read a value are function values, an error where a number is taken.
-(def (spin n:num) n | (if (id < 2) id ((spin (id - 1)) + (spin (id - 2)))))
+(def (spin n:num) n |> (if (id < 2) id ((spin (id - 1)) + (spin (id - 2)))))
 (spin 5)
 
 # expect error: def (spin n): (spin (id - 1)) + (spin (id - 2)) gives num->a here, where num is taken
 
 # ---
 (def (inc n:num) n + 1)
-5 | (if (id < 2) id (inc id))
+5 |> (if (id < 2) id (inc id))
 
 # expect error: id < 2 gives num->num here, where num is taken
 
 # ---
 (import "imports/flow.tn")
-(def (spin n:num) n | (if (id < 2) id ((spin (id - 1)) + (spin (id - 2)))))
+(def (spin n:num) n |> (if (id < 2) id ((spin (id - 1)) + (spin (id - 2)))))
 (spin 10)
 
 # expect value: 55
 
 # ---
 (import "imports/flow.tn")
-(def (spin n:num) n | (if (id < 2) id ((spin (id - 1)) + (spin (id - 2)))))
-(def (f m:num) m | (spin (m + 1)) | (spin (2 + 1)))
+(def (spin n:num) n |> (if (id < 2) id ((spin (id - 1)) + (spin (id - 2)))))
+(def (f m:num) m |> (spin (m + 1)) |> (spin (2 + 1)))
 (f 3)
 
 # expect warning: f: (spin (m + 1)) does not read the previous step's output, which is dropped

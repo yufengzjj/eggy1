@@ -1,52 +1,52 @@
 # Recursion and late binding: calls before the definition, the last definition runs.
 (import "toy")
-(def (even n:num g) g | (if (n > 0) (odd (n - 1)) ((sym "e") | (union id))))
-(def (odd n:num g) g | (if (n > 0) (even (n - 1)) ((sym "o") | (union id))))
-(sym "x") | (even 3) | main | show
+(def (even n:num g) g |> (if (n > 0) (odd (n - 1)) ((sym "e") |> (union id))))
+(def (odd n:num g) g |> (if (n > 0) (even (n - 1)) ((sym "o") |> (union id))))
+(sym "x") |> (even 3) |> main |> show
 
 # expect value: o
 
 # ---
 (import "toy")
-(def (even n:num g) g | (if (n > 0) (odd (n - 1)) ((sym "e") | (union id))))
-(def (odd n:num g) g | (if (n > 0) (even (n - 1)) ((sym "o") | (union id))))
-(sym "x") | (even 400) | main | show
+(def (even n:num g) g |> (if (n > 0) (odd (n - 1)) ((sym "e") |> (union id))))
+(def (odd n:num g) g |> (if (n > 0) (even (n - 1)) ((sym "o") |> (union id))))
+(sym "x") |> (even 400) |> main |> show
 
 # expect value: e
 
 # ---
 (import "toy")
-(def (g g2) g2 | (h 1) | (filter (big 0)))
-(def (h n g2) g2 | (repeat n id))
-(def (big k t) t | size > k)
-(sym "x + y") | g | main | show
+(def (g g2) g2 |> (h 1) |> (filter (big 0)))
+(def (h n g2) g2 |> (repeat n id))
+(def (big k t) t |> size > k)
+(sym "x + y") |> g |> main |> show
 
 # expect value: x + y
 
 # ---
 (import "toy")
-(def (f n:num g2) g2 | (repeat n (sym "a")))
-(def (g g2) g2 | (f 1))
-(def (f k:num g2) g2 | (repeat k (sym "b")))
-(sym "x") | g | main | show
+(def (f n:num g2) g2 |> (repeat n (sym "a")))
+(def (g g2) g2 |> (f 1))
+(def (f k:num g2) g2 |> (repeat k (sym "b")))
+(sym "x") |> g |> main |> show
 
 # expect value: b
 
 # ---
 (import "toy")
-(def (f g2) g2 | (repeat 1 (sym "a")))
-(def (g g2) g2 | f)
-(sym "x") | g | main | show
-(def (f g2) g2 | (repeat 1 (sym "b")))
+(def (f g2) g2 |> (repeat 1 (sym "a")))
+(def (g g2) g2 |> f)
+(sym "x") |> g |> main |> show
+(def (f g2) g2 |> (repeat 1 (sym "b")))
 
 # expect value: b
 
 # ---
 (import "toy")
-(def (f s:text t) t | (print s) | ((sym "a")))
-(def (g t) t | (f "relate"))
-(def (f t:text t2) t2 | (print t) | ((sym "b")))
-(sym "x") | g | main | show
+(def (f s:text t) t |> (print s) |> ((sym "a")))
+(def (g t) t |> (f "relate"))
+(def (f t:text t2) t2 |> (print t) |> ((sym "b")))
+(sym "x") |> g |> main |> show
 
 # expect stderr: relate
 # expect warning: f: (sym "b") does not read the previous step's output, which is dropped
@@ -59,37 +59,37 @@
 
 # ---
 (import "toy")
-(def (f t) t | f | id)
-(sym "x") | f
+(def (f t) t |> f |> id)
+(sym "x") |> f
 
 # expect error: recursion deeper than 2000 calls in f, the run's limit
 
 # ---
 (import "toy")
-(def (app p:[sym]->[sym] g) g | p)
-(def (f g) g | (app f))
-(sym "x") | f
+(def (app p:[sym]->[sym] g) g |> p)
+(def (f g) g |> (app f))
+(sym "x") |> f
 
 # expect error: recursion deeper than 2000 calls in f, the run's limit
 
 # ---
 (import "toy")
-(def (f g) g | (memo "loop" budget f))
-(sym "x + y") | f
+(def (f g) g |> (memo "loop" budget f))
+(sym "x + y") |> f
 
 # expect error: recursion deeper than 2000 calls in f, the run's limit
 
 # ---
 (import "toy")
-(def (f g) g | (best 1 f f))
-(sym "x + y") | f
+(def (f g) g |> (best 1 f f))
+(sym "x + y") |> f
 
 # expect error: recursion deeper than 2000 calls in f, the run's limit
 
 # ---
 (import "toy")
-(def (f n:num t) t | (f (n + 1)) | id)
-(sym "x") | (f 0)
+(def (f n:num t) t |> (f (n + 1)) |> id)
+(sym "x") |> (f 0)
 
 # expect error: recursion deeper than 2000 calls in f, the run's limit
 
@@ -97,7 +97,7 @@
 # A call's value arguments are evaluated before it counts a level: pred, called for the last deep, is as deep as that deep, at the limit.
 (def @junction (apply step x) (step x))
 (def (pred n:num) n - 1)
-(def (deep n:num x:num) x | (if (n == 0) id (deep (pred n))) | (id + 1))
+(def (deep n:num x:num) x |> (if (n == 0) id (deep (pred n))) |> (id + 1))
 (deep 1999 0)
 
 # expect value: 2000
@@ -105,7 +105,7 @@
 # ---
 (def @junction (apply step x) (step x))
 (def (pred n:num) n - 1)
-(def (deep n:num x:num) x | (if (n == 0) id (deep (pred n))) | (id + 1))
+(def (deep n:num x:num) x |> (if (n == 0) id (deep (pred n))) |> (id + 1))
 (deep 2000 0)
 
 # expect error: recursion deeper than 2000 calls in pred, the run's limit

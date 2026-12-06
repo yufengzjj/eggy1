@@ -4,14 +4,14 @@
 toy.keep = 5
 more = keep + 1
 (print "a later item reads an earlier:" more)
-(sym "x - y") | limit = (else 0 (vowels main)) * 3
+(sym "x - y") |> limit = (else 0 (vowels main)) * 3
 (print "evaluated on the list a statement gives:" limit)
 
 # expect error: main gives a?, where an a is needed: write (else D main)
 
 # ---
 (import "toy")
-(def (toy.steps g) g | (limit = 7 | all_of))
-(sym "x - y") | steps | main | show
+(def (toy.steps g) g |> (limit = 7 |> all_of))
+(sym "x - y") |> steps |> main |> show
 
 # expect value: x - y

@@ -1,0 +1,3 @@
+# Another declaration of <+>, at another level.
+(infix left 4 <+>)
+(def (<+> a:num b:num) a + b)

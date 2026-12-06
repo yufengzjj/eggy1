@@ -2,7 +2,7 @@
 (def (f x) x == x)
 (print (f 1 2))
 
-# expect error: f takes 1 argument; | gives the last: (f x:a) num where a: eq
+# expect error: f takes 1 argument; |> gives the last: (f x:a) num where a: eq
 
 # ---
 # Also where an impl read after the error gives them: the items after the error are read for
@@ -12,7 +12,7 @@
 (print (f 1 2))
 (impl (eq (box a)) (def (== p q) (case (bx u) (case (bx v) u == v q) p)))
 
-# expect error: f takes 1 argument; | gives the last: (f x:a) num where a: eq
+# expect error: f takes 1 argument; |> gives the last: (f x:a) num where a: eq
 
 # ---
 # The error reported is still the first: those of the items after it are not.
@@ -21,7 +21,7 @@
 (def (h y) y + "a")
 (print (nope 3))
 
-# expect error: f takes 1 argument; | gives the last: (f x:a) num where a: eq
+# expect error: f takes 1 argument; |> gives the last: (f x:a) num where a: eq
 
 # ---
 (def (f y x:num) (y == y) + x)
@@ -33,4 +33,4 @@
 (def (f x) x == x)
 (def (g z) (f z z))
 
-# expect error: f takes 1 argument; | gives the last: (f x:a) num where a: eq
+# expect error: f takes 1 argument; |> gives the last: (f x:a) num where a: eq

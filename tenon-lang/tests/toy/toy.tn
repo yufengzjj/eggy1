@@ -20,12 +20,16 @@ mode = "plain"
 budget = (new_tally inf)
 time_limit = inf
 
+# a +. b: the characters of a and b, counted; it groups as + does.
+(infix left 5 +.)
+(def (+. a:sym b:sym) (size a) + (size b))
+
 # The first element of the list l; none for an empty list.
-(def @inline (main l) l | (index 0))
+(def @inline (main l) l |> (index 0))
 # The list g as it is.
 (def @inline (all_of g:[sym]) g)
 # f on the first element of the list g, d where g is empty.
-(def @inline (on_main d f g:[sym]) g | main | (case some f none d))
+(def @inline (on_main d f g:[sym]) g |> main |> (case some f none d))
 # A tally of limit, from its current value.
 (def @inline (cap) (new_tally limit))
 # 1 once the clock is past time_limit.
@@ -35,24 +39,24 @@ time_limit = inf
 # p repeated while it changes the first element, at most n times; rest after the n-th when
 # that one still changed it.
 (def (repeat_then n:num p:[sym]->[sym] rest:[sym]->[sym] g:[sym])
-  g | (if (n > 0)
+  g |> (if (n > 0)
     (old = all_of
-     | p
-     | (if ((any 1) && (same (index 0 old) (index 0)))
+     |> p
+     |> (if ((any 1) && (same (index 0 old) (index 0)))
          id
          (if (n > 1) (repeat_then (n - 1) p rest) rest all_of)
          all_of))
     rest
     all_of))
 # p repeated while it changes the first element, at most n times.
-(def (repeat n:num p:[sym]->[sym] g:[sym]) g | (repeat_then n p id))
+(def (repeat n:num p:[sym]->[sym] g:[sym]) g |> (repeat_then n p id))
 # Every element with its first limit characters in capitals, memoized, one from budget for
 # each call not remembered.
-(def (rewrite g:[sym]) g | (memo "rewrite" budget (caps limit)))
+(def (rewrite g:[sym]) g |> (memo "rewrite" budget (caps limit)))
 # The steps of pipeline, which a program may define again.
-(def (steps g:[sym]) g | (if use_upper rewrite id))
+(def (steps g:[sym]) g |> (if use_upper rewrite id))
 # steps in a scope of its own.
-(def (pipeline g:[sym]) g | (scope steps))
+(def (pipeline g:[sym]) g |> (scope steps))
 
 # The built-in functions that make or choose symbols give their last parameter back, as their
 # result type, once the clock is past time_limit: each checks it itself.

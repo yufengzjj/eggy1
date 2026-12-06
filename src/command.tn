@@ -3,4 +3,4 @@
 # their values in place of the right sides of their definitions (`compiled::Settings`).
 (import "mba")
 expression = ""
-(parse num_type expression) | simplify | main | show
+(parse num_type expression) |> simplify |> main |> show

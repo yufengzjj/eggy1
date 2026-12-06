@@ -1,0 +1,85 @@
+# A symbol between two operands with white space on both sides or neither is infix; one right
+# before its operand is prefix.
+(print 1+2 1 + 2 (3 - 1) !0)
+
+# expect stderr: 3 3 2 1
+
+# ---
+# White space on one side only is an error.
+(print 3- 1)
+
+# expect error: write 3 - 1: an infix operator has space on both sides or neither
+
+# ---
+(print 3 -1)
+
+# expect error: 3 -1: write 3 - 1 or 3 (-1)
+
+# ---
+# ! is declared prefix only, so 1 !0 is two items.
+(print 1 !0)
+
+# expect stderr: 1 1
+
+# ---
+# A prefix operator stands right before its operand.
+(print (! 1))
+
+# expect error: write !1: a prefix operator stands right before its operand
+
+# ---
+# A run of symbols is one operator: !! is no operator here.
+(print !!1)
+
+# expect error: !! is no prefix operator here: no visible (prefix ...) declares it
+
+# ---
+(print !(!1))
+
+# expect stderr: 1
+
+# ---
+# x=-1 is x, =- and 1.
+k = 1
+k=-1
+
+# expect error: =- is no infix operator here: no visible (infix ...) declares it
+
+# ---
+# A name is no operator and an operator no name.
+(def (add+ x:num) x)
+
+# expect error: a name is letters, digits and _, an operator name only symbols: add+
+
+# ---
+(def (^^ a:num) a)
+
+# expect error: def (^^ a): an infix operator takes two operands; one written before its operand is @prefix
+
+# ---
+(def @prefix (^^ a:num b:num) a)
+
+# expect error: def @prefix (^^ a b): a prefix operator takes one operand
+
+# ---
+(def @prefix (neg a:num) a)
+
+# expect error: def @prefix (neg ...): only an operator's name is written before its operand
+
+# ---
+(def @prefix @junction (^^ f x) (f x))
+
+# expect error: def @prefix: a @junction or @convert def is called by no name
+
+# ---
+# A program defines an operator without declaring it: it is no operator to write.
+(def (^^ a:num b:num) a)
+1 ^^ 2
+
+# expect error: ^^ is no infix operator here: no visible (infix ...) declares it
+
+# ---
+# infix, prefix and literal are words of the language.
+(def (prefix x:num) x)
+
+# expect error: def (prefix x): the name of a function or form

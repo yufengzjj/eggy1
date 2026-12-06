@@ -1,41 +1,41 @@
 # Written parameter types, function types and list parameters, printed as the signature.
 (import "toy")
-(def (f p:[sym]->[sym] g) g | p | (clip cap))
+(def (f p:[sym]->[sym] g) g |> p |> (clip cap))
 
 # expect signature f: (f p:[sym]->[sym] g:[sym]) [sym]
 # expect warning: (def (f p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def (f p:[sym] -> [sym] g) g | (best 1 p))
+(def (f p:[sym] -> [sym] g) g |> (best 1 p))
 
 # expect signature f: (f p:[sym]->[sym] g:[sym]) [sym]
 # expect warning: (def (f p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def (f r:[sym]) u = r | (u | all_of))
+(def (f r:[sym]) u = r |> (u |> all_of))
 
 # expect signature f: (f r:[sym]) [sym]
 # expect warning: (def (f r) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def (f a:[sym] p:[sym]->[sym] g) g | p | (a | id))
+(def (f a:[sym] p:[sym]->[sym] g) g |> p |> (a |> id))
 
 # expect signature f: (none)
 # expect error: def (f a p g): id gets [sym] by @junction apply and @junction map alike: write the type it takes
 
 # ---
 (import "toy")
-(def (f k:num t) t | (if ((on_main 0 size) <= k) (clip cap) id))
+(def (f k:num t) t |> (if ((on_main 0 size) <= k) (clip cap) id))
 
 # expect signature f: (f k:num t:sym) sym
 # expect warning: (def (f k t) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def (f k:num t) t | (if (size <= k) (clip cap) id))
+(def (f k:num t) t |> (if (size <= k) (clip cap) id))
 
 # expect signature f: (f k:num t:sym) sym
 # expect warning: (def (f k t) ...) is never used: it runs only where a later item calls it
@@ -59,11 +59,11 @@
 # ---
 # A parameter may be written X?.
 (import "toy")
-(def (f x:sym?) x | (if ((else 0 size) > 1) id id))
+(def (f x:sym?) x |> (if ((else 0 size) > 1) id id))
 (def (f2 x:num?) (else 0 x) + 1)
 (def (f3 n:num x:sym?) (same x (sym "y")) + n)
-(print (f2 3) ((sym "y") | main | (f3 1)) ((sym "y + z") | main | f))
-(sym "a + b") | main | (clip cap) | size | f2
+(print (f2 3) ((sym "y") |> main |> (f3 1)) ((sym "y + z") |> main |> f))
+(sym "a + b") |> main |> (clip cap) |> size |> f2
 
 # expect signature f: (none)
 # expect signature f2: (none)

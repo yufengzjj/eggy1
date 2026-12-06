@@ -31,7 +31,7 @@ pub struct Def {
     /// sequence.
     pub inline: bool,
     pub flat: bool,
-    /// The last parameter when it is the value the body starts from (`(def (f p g) g | ...)`),
+    /// The last parameter when it is the value the body starts from (`(def (f p g) g |> ...)`),
     /// bound to the step's value; `None` where the body runs on that value as it is (the last
     /// parameter left implicit) or reads none.
     pub last: Option<String>,
@@ -106,7 +106,7 @@ pub struct RoleSig {
     pub role: Role,
     pub sig: Sig,
     pub wheres: super::traits::WhereCell,
-    /// The item as written, on one line: the body read prints `(step x)` as `x | step`, which
+    /// The item as written, on one line: the body read prints `(step x)` as `x |> step`, which
     /// a junction body cannot have.
     pub text: Arc<str>,
     /// The function its body is, checked on its own, which a run calls where it is chosen.
@@ -301,7 +301,7 @@ pub struct Call {
     /// operands.
     pub operands: std::sync::OnceLock<std::sync::Arc<Pipe>>,
     /// For an `@inline` call with a last parameter, whether it was written as its last
-    /// argument, `(main r)`, not as the step before it, `r | main`; only how it prints.
+    /// argument, `(main r)`, not as the step before it, `r |> main`; only how it prints.
     pub last_written: bool,
 }
 
@@ -475,7 +475,7 @@ impl std::ops::Index<&str> for Defs {
 /// The full name a definition of `w` defines (`names::defined`); for a `@junction` or `@convert`
 /// one, which is no name of its module, also one of another module defined so before.
 pub(crate) fn role_defined(w: &str, role: bool, defs: &Defs) -> Result<String, String> {
-    match w.contains('.') && role && defs.get_role(w).is_some() {
+    match super::names::qualified(w).is_some() && role && defs.get_role(w).is_some() {
         true => Ok(w.to_string()),
         false => super::names::defined(w),
     }
@@ -678,6 +678,10 @@ pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
 /// are added to `used`. A `def` may define a function `defs` has again; the caller checks the
 /// signatures agree. `redefines`: a function of the name defined before is one whose types the
 /// body must give, not one its head declared for the calls read before it.
+/// The words a function, a parameter or a variable is never named by: the heads of the items
+/// and of `case`.
+pub(crate) const RESERVED: [&str; 10] = ["extern", "def", "case", "type", "trait", "impl", "where", "infix", "prefix", "literal"];
+
 pub(crate) fn definition(s: &str, toks: Option<&[Tok]>, defs: &Defs, used: &mut Vec<String>, redefines: bool) -> Result<Definition, String> {
     let go = || {
         let lexed;
@@ -856,12 +860,13 @@ pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefine
 fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool, method: bool) -> Result<Read<'a>, String> {
     let Head { kind, name, params, types, .. } = &item.head;
     let (kind, name) = (*kind, name.clone());
-    let head: String = std::iter::once(name.as_str()).chain(params.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
+    let head: String = std::iter::once(super::lexer::written_name(&name)).chain(params.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
     let role = item.head.role;
+    let prefix = if super::lexer::is_prefix(&name) { "@prefix " } else { "" };
     let what = match (role, kind) {
         (Some(r), _) => format!("def {} ({head})", r.attr()),
-        (None, DefKind::Inline) => format!("def @inline ({head})"),
-        (None, DefKind::Run) => format!("def ({head})"),
+        (None, DefKind::Inline) => format!("def @inline {prefix}({head})"),
+        (None, DefKind::Run) => format!("def {prefix}({head})"),
     };
     let full = match method {
         true => super::names::full(&super::names::own(), &name),
@@ -878,10 +883,10 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
         let alias = super::names::with(|s| s.tags.get(&full).map(|(a, _)| a.name.clone())).unwrap_or_default();
         return Err(format!("{what}: {} is defined in module {} as a tag of {alias} and as a def", b.name, b.module));
     }
-    if !method && super::lexer::is_operator(&name) && !super::source::registered(super::names::split(&full).0) {
-        return Err(format!("{what}: {name} is an operator; only the sources the language and the host register define one"));
+    if super::lexer::is_operator_name(&name) {
+        super::builtins::operands(&name, params.len()).map_err(|e| format!("{what}: {e}"))?;
     }
-    if function.is_some() || ["extern", "def", "case", "type", "trait", "impl", "where"].contains(&name.as_str()) {
+    if function.is_some() || RESERVED.contains(&name.as_str()) {
         return Err(format!("{what}: the name of a function or form"));
     }
     if super::vars::position(&full).is_some_and(super::vars::is_defined) {
@@ -913,7 +918,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool,
             return Err(format!("{what}: a local name has no '.': {n}"));
         }
         let taken = var_index(n).is_some() || get(n).is_some() || resolve(n).is_some() || defs.contains_key(n) || *n == name;
-        if taken || ["def", "extern", "case", "type", "trait", "impl", "where"].contains(&n.as_str()) {
+        if taken || RESERVED.contains(&n.as_str()) {
             return Err(format!("{what}: parameter {n} is the name of a variable, function or definition"));
         }
         if *n == name || params[..i].contains(n) {

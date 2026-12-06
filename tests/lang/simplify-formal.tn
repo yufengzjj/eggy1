@@ -1,6 +1,6 @@
 # Formal identity and absorption.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "a + 0"))
 (print (simplified "i64" 10 "0 + a"))
 (print (simplified "i64" 10 "a + 0 + b"))
@@ -68,7 +68,7 @@
 # ---
 # Formal cancellation.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "a - a"))
 (print (simplified "i64" 10 "a - a + b"))
 (print (simplified "i64" 10 "a + b - a"))
@@ -90,7 +90,7 @@
 # ---
 # Formal constant folding.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "5 + 3"))
 (print (simplified "i64" 10 "17 - 8"))
 (print (simplified "i64" 10 "4 * 6"))
@@ -114,7 +114,7 @@
 # ---
 # Formal term collection.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "a + a"))
 (print (simplified "i64" 10 "a + a + a"))
 (print (simplified "i64" 10 "2 * a + 3 * a"))
@@ -134,7 +134,7 @@
 # ---
 # Formal polynomial.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "((a + b) * c - d) + (d - a * c)"))
 (print (simplified "i64" 10 "a * b + a * c + b * a + b * c"))
 (print (simplified "i64" 10 "(a + b + c) * (a + b + c)"))
@@ -146,7 +146,7 @@
 # ---
 # Formal negation and xor.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "-(a - b)"))
 (print (simplified "i64" 10 "a * -1"))
 (print (simplified "i64" 10 "-1 * a"))
@@ -172,7 +172,7 @@
 # ---
 # Formal shift.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "(x << 2) ^ (4 * x)"))
 (print (simplified "i64" 10 "(x & 0xffff) << 8"))
 (print (simplified "i64" 10 "x >> 3 << 3"))
@@ -192,7 +192,7 @@
 # ---
 # Formal division.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "6 / 2"))
 (print (simplified "i64" 10 "a / 2 + (b - b)"))
 (print (simplified "i64" 10 "(x / y) * y + x % y"))
@@ -219,7 +219,7 @@
 # Soundness regressions (signed i64): rules that were removed/gated during the wrapping-arithmetic
 # audit must fold correctly and not over-simplify.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 10 "a * 8 / 8"))
 (print (simplified "i64" 10 "(a << 3) / 8"))
 (print (simplified "i64" 10 "b * (a | 1) / (a | 1)"))
@@ -236,7 +236,7 @@
 # XNOR identities (secret.club eqsat article appendix). Low iter_limit checks the direct rules fire
 # without the long indirect route through the or-decomposition birewrites.
 (import "mba")
-(def (simplified ty n e) mba.num_type = ty | mba.iter_limit = n | mba.restarts = 2 | (parse num_type e) | simplify | main | show)
+(def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i64" 3 "(a & b) | ~(a | b)"))
 (print (simplified "i64" 3 "(a & b) | (~a & ~b)"))
 (print (simplified "i64" 5 "((a & b) | ~(a | b)) ^ ~(a ^ b)"))

@@ -1,7 +1,7 @@
 # Two uses of a parameter that disagree on its type are an error; a type no use fixes is a
 # type variable of the signature.
 (import "toy")
-(def @inline (f t:sym p:[sym]->[sym]) t | p)
+(def @inline (f t:sym p:[sym]->[sym]) t |> p)
 
 # expect warning: (def @inline (f t p) ...) is never used: it runs only where a later item calls it
 
@@ -14,52 +14,52 @@
 
 # ---
 (import "toy")
-(def (f p g) g | p | rewrite)
+(def (f p g) g |> p |> rewrite)
 
 # expect signature f: (f p:a->[sym] g:a) [sym]
 # expect warning: (def (f p g) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def (f p q t) t | p | q)
+(def (f p q t) t |> p |> q)
 
 # expect signature f: (f p:a->b q:b->c t:a) c
 # expect warning: (def (f p q t) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def (f n p t) t | budget = (tally n budget) | p)
+(def (f n p t) t |> budget = (tally n budget) |> p)
 
 # expect signature f: (f n:num p:a->b t:a) b
 # expect warning: (def (f n p t) ...) is never used: it runs only where a later item calls it
 
 # ---
 (import "toy")
-(def (f g) g | (best 1 g))
+(def (f g) g |> (best 1 g))
 
 # expect error: def (f g): parameter g is used as a value and as a function, the step g
 
 # ---
 (import "toy")
-(def (f p g) g | (best 1 p) | (filter p))
+(def (f p g) g |> (best 1 p) |> (filter p))
 
 # expect error: def (f p g): filter takes c:a->num; p gives [sym], not a num
 
 # ---
 (import "toy")
-(def (f p g) g | id | p | (filter (same (main p))))
+(def (f p g) g |> id |> p |> (filter (same (main p))))
 
 # expect error: def (f p g): parameter p is used as a function, a->b, and as a value
 
 # ---
 (import "toy")
-(def (f r) r | (tag r id))
+(def (f r) r |> (tag r id))
 
 # expect error: def (f r): parameter r goes where tag takes g:[sym] and where tag takes n:text; the types written do not tell which it is: write r:TYPE
 
 # ---
 (import "toy")
-(def (f p q) q | (best 1 p) | p | (clip cap) | (filter p))
+(def (f p q) q |> (best 1 p) |> p |> (clip cap) |> (filter p))
 
 # expect error: def (f p q): filter takes c:a->num; p gives [sym], not a num
 

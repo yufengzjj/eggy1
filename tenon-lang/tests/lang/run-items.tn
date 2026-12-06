@@ -1,8 +1,8 @@
-# One item per line: a line that starts with | continues the item before it.
+# One item per line: a line that starts with |> continues the item before it.
 (import "toy")
 (sym "x + 0")
-  | main
-  | show
+  |> main
+  |> show
 
 # expect value: x + 0
 
@@ -14,9 +14,9 @@
 # ---
 # show is a sym -> text function: its text goes to the next step, a text parameter or print.
 (import "toy")
-(def (shown g:[sym]) g | main | show | (sym))
+(def (shown g:[sym]) g |> main |> show |> (sym))
 (def (said t:text) (print t))
-(sym "x + 0") | shown | main | (said (show main)) | (print (show main))
+(sym "x + 0") |> shown |> main |> (said (show main)) |> (print (show main))
 
 # expect stderr: x + 0
 # expect stderr: x + 0
@@ -24,14 +24,14 @@
 
 # ---
 (import "toy")
-(sym "x") | empty | main | size
+(sym "x") |> empty |> main |> size
 
 # expect error: the program writes its value size (no @junction here hands it the value it reads): sym->num has no show: function values have no impls
 
 # ---
 # A call with all its arguments and only its last parameter left gives a function value where there is no previous step's output.
 (import "toy")
-(def (h n g:[sym]) g | (filter (size < n)))
+(def (h n g:[sym]) g |> (filter (size < n)))
 (def (p1) (repeat 2 rewrite))
 (def (p2) (h 4))
 
@@ -67,9 +67,9 @@ toy.time_limit = clock + 60000
 # ---
 # An @inline call takes its list arguments by value, also passed on to another one.
 (import "toy")
-(def @inline (inner r:[sym]) r | main)
+(def @inline (inner r:[sym]) r |> main)
 (def @inline (outer s:[sym]) (inner s))
-(sym "x + 0") | q = id | empty | (outer q) | show
+(sym "x + 0") |> q = id |> empty |> (outer q) |> show
 
 # expect warning: (outer q) does not read the previous step's output, which is dropped
 # expect value: x + 0

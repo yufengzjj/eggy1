@@ -3,8 +3,8 @@
 (type @derive eq @derive show (maybe a) <nothing | just: a>)
 (def (unset x:(maybe num)) x)
 (print (just 3) (unset nothing))
-3 | just | (print id)
-4 | (just) | (print id)
+3 |> just |> (print id)
+4 |> (just) |> (print id)
 (print (unset nothing))
 (print (just (just "a")))
 (just 5)
@@ -23,9 +23,9 @@
 (type @derive eq @derive show (maybe a) <nothing | just: a>)
 (type @derive eq @derive show pair <two: (num, num)>)
 f:num->(maybe num) = just
-(print (3 | f))
+(print (3 |> f))
 g:(num, num)->pair = two
-(print ((1, 2) | g))
+(print ((1, 2) |> g))
 
 # expect stderr: (just 3)
 # expect stderr: (two (1, 2))
@@ -36,8 +36,8 @@ g:(num, num)->pair = two
 (import "imports/flow.tn")
 (type @derive eq @derive show (maybe a) <nothing | just: a>)
 (type @derive eq @derive show result <ok: num | err: text>)
-(print (1 | (union id 2 3) | just))
-(print (1 | (union id 2 3) | ok))
+(print (1 |> (union id 2 3) |> just))
+(print (1 |> (union id 2 3) |> ok))
 (print (err "no"))
 
 # expect error: just gets [num] by @junction apply and @junction map alike: write the type it takes
@@ -45,7 +45,7 @@ g:(num, num)->pair = two
 # ---
 # case takes apart the previous step's output or the value written last.
 (import "imports/flow.tn")
-(print ((some 3) | (case (some v) v + 1 none 0)))
+(print ((some 3) |> (case (some v) v + 1 none 0)))
 (print (case (some v) v + 1 none 0 (some 4)))
 (print (case (some v) v + 1 none 0 none))
 
@@ -57,9 +57,9 @@ g:(num, num)->pair = two
 # A branch reads the value its tag carries; (TAG NAME) also binds it; a tag without a value
 # starts with no previous output.
 (import "imports/flow.tn")
-(sym "x + y") | some | (case some size none 0)
+(sym "x + y") |> some |> (case some size none 0)
 (print id)
-(print ((some 2) | (case (some v) (v | (print "carried")) none 0)))
+(print ((some 2) |> (case (some v) (v |> (print "carried")) none 0)))
 
 # expect stderr: 5
 # expect stderr: carried
@@ -70,7 +70,7 @@ g:(num, num)->pair = two
 # A tuple pattern binds each position.
 (import "imports/flow.tn")
 (type @derive eq @derive show shape <circle: num | rect: (num, num) | dot>)
-(def (area s) s | (case (circle r) 3 * r * r (rect (w, h)) w * h dot 0))
+(def (area s) s |> (case (circle r) 3 * r * r (rect (w, h)) w * h dot 0))
 (print (area (rect (2, 5))) (area dot) (area (circle 2)))
 (print (rect (2, 5)))
 
@@ -81,8 +81,8 @@ g:(num, num)->pair = two
 # _ takes the tags not written and reads the whole value.
 (import "imports/flow.tn")
 (type @derive eq @derive show color <red | green | blue>)
-(def (warm c) c | (case red 1 _ 0))
-(def (name c) c | (case red "red" _ (case green "green" _ "blue")))
+(def (warm c) c |> (case red 1 _ 0))
+(def (name c) c |> (case red "red" _ (case green "green" _ "blue")))
 (print (warm red) (warm blue) (name green) (name red))
 
 # expect stderr: 1 0 green red
@@ -90,7 +90,7 @@ g:(num, num)->pair = two
 # ---
 # Only the branch taken runs.
 (import "imports/flow.tn")
-(def (pick x) x | (case (some v) (v | (print "some")) none (0 | (print "none"))))
+(def (pick x) x |> (case (some v) (v |> (print "some")) none (0 |> (print "none"))))
 (print (pick (some 1)) (pick none))
 
 # expect stderr: some
@@ -100,7 +100,7 @@ g:(num, num)->pair = two
 # ---
 # Branches that give no value: case passes on what it is given.
 (import "imports/flow.tn")
-(some 3) | (case (some v) (print "got" v) none (print "nothing")) | (case (some v) v none 0)
+(some 3) |> (case (some v) (print "got" v) none (print "nothing")) |> (case (some v) v none 0)
 
 # expect stderr: got 3
 # expect value: 3
@@ -108,15 +108,15 @@ g:(num, num)->pair = two
 # ---
 # A list of values is taken apart element by element, as a junction feeds a list.
 (type @derive eq @derive show (maybe a) <nothing | just: a>)
-(just 1) | (union id nothing (just 3)) | (case (just v) v nothing 0)
+(just 1) |> (union id nothing (just 3)) |> (case (just v) v nothing 0)
 
 # expect error: union takes p:[a]->[b]...; nothing gives (maybe a)
 
 # ---
 # case in an expression and in a function-typed position.
 (type @derive eq @derive show (maybe a) <nothing | just: a>)
-(print ((just 3) | (case (just v) v nothing 0) + 1))
-(just 1) | (union id nothing (just 7)) | (filter (case (just v) (v > 2) nothing 0))
+(print ((just 3) |> (case (just v) v nothing 0) + 1))
+(just 1) |> (union id nothing (just 7)) |> (filter (case (just v) (v > 2) nothing 0))
 
 # expect error: union takes p:[a]->[b]...; nothing gives (maybe a)
 
@@ -124,19 +124,19 @@ g:(num, num)->pair = two
 # Without a value to take apart and no previous output, case is a function value.
 (import "imports/flow.tn")
 f:(opt num)->num = (case (some v) v none 7)
-(print (none | f) ((some 2) | f))
+(print (none |> f) ((some 2) |> f))
 
-# expect error: print writes (none | f): num?->num has no show: function values have no impls
+# expect error: print writes (none |> f): num?->num has no show: function values have no impls
 
 # ---
 # Recursive types: a list, a fold over it, and functions that call each other.
 (import "imports/flow.tn")
 (type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
-(def (sum l) l | (case nil 0 (cons (h, t)) h + (sum t)))
-(def (fold f:num->num->num z:num l) l | (case nil z (cons (h, t)) (f h (fold f z t))))
+(def (sum l) l |> (case nil 0 (cons (h, t)) h + (sum t)))
+(def (fold f:num->num->num z:num l) l |> (case nil z (cons (h, t)) (f h (fold f z t))))
 (def (times a b) a * b)
-(def (even l) l | (case nil 1 (cons p) ((h, t) = p | (odd t))))
-(def (odd l) l | (case nil 0 (cons p) ((h, t) = p | (even t))))
+(def (even l) l |> (case nil 1 (cons p) ((h, t) = p |> (odd t))))
+(def (odd l) l |> (case nil 0 (cons p) ((h, t) = p |> (even t))))
 xs = (cons (1, (cons (2, (cons (3, nil))))))
 (print (sum xs) (fold times 1 xs) (even xs) (odd xs))
 xs
@@ -152,10 +152,10 @@ xs
 (type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)
 (type @derive eq @derive show (tree a) <leaf | node: ((tree a), a, (tree a))>)
 (type @derive eq @derive show (rose a) <rose: (a, (list (rose a)))>)
-(def (height t) t | (case leaf 0 (node (l, v, r)) (deeper (height l) (height r)) + 1 + v - v))
+(def (height t) t |> (case leaf 0 (node (l, v, r)) (deeper (height l) (height r)) + 1 + v - v))
 (def (deeper a b) a * (a > b) + b * (a <= b))
-(def (count r) r | (case (rose (v, kids)) 1 + (total kids) + v - v))
-(def (total l) l | (case nil 0 (cons (r, t)) (count r) + (total t)))
+(def (count r) r |> (case (rose (v, kids)) 1 + (total kids) + v - v))
+(def (total l) l |> (case nil 0 (cons (r, t)) (count r) + (total t)))
 (print (height (node ((node (leaf, 1, leaf)), 2, leaf))))
 (print (count (rose (1, (cons ((rose (2, nil)), (cons ((rose (3, nil)), nil))))))))
 
@@ -167,7 +167,7 @@ xs
 (type @derive eq @derive show (maybe a) <nothing | just: a>)
 (type @derive eq @derive show result <ok: num | err: text>)
 (print (just 3) == (just 3) (just 3) == nothing (ok 1) != (err "x") (just (just 1)) == (just (just 2)))
-(just 1) | (union id (just 2) (just 1) nothing nothing) | distinct
+(just 1) |> (union id (just 2) (just 1) nothing nothing) |> distinct
 
 # expect error: union takes p:[a]->[b]...; (just 2) gives (maybe num)
 
@@ -176,7 +176,7 @@ xs
 (import "imports/flow.tn")
 (import @qualified "imports/opt2.tn")
 (type @derive eq @derive show (maybe a) <nothing | just: a>)
-(def (get x:(maybe num)) x | (case (just v) v nothing 0))
+(def (get x:(maybe num)) x |> (case (just v) v nothing 0))
 (print (get (opt2.just 5)) (get (just 6)))
 (opt2.just 5) == (just 5)
 

@@ -89,7 +89,7 @@ fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
         }
         return Ok(s);
     };
-    if super::lexer::is_operator(&name) {
+    if super::lexer::is_operator_name(&name) {
         return operator(sig(params, None, result));
     }
     if params.is_empty() {
@@ -115,10 +115,22 @@ fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
 /// The declaration of a function named by an operator's symbol: a call writes all its operands,
 /// so it has no last parameter; each operand is a value, written once.
 fn operator(sig: Sig) -> Result<Sig, String> {
-    if sig.params.is_empty() || !sig.params.iter().all(|p| p.ty.is_argument() && p.rep == Rep::One) {
-        return Err(format!("{}: an operator declared extern takes values, each written once", sig.name));
+    let name = super::lexer::written_name(&sig.name);
+    if !sig.params.iter().all(|p| p.ty.is_argument() && p.rep == Rep::One) {
+        return Err(format!("{name}: an operator declared extern takes values, each written once"));
     }
+    operands(&sig.name, sig.params.len()).map_err(|e| format!("{name}: {e}"))?;
     Ok(sig)
+}
+
+/// Checks that the function the operator `name` names takes `n` operands: one written before
+/// it (`@prefix`), else two.
+pub(crate) fn operands(name: &str, n: usize) -> Result<(), String> {
+    match (super::lexer::is_prefix(name), n) {
+        (true, 1) | (false, 2) => Ok(()),
+        (true, _) => Err("a prefix operator takes one operand".into()),
+        (false, _) => Err("an infix operator takes two operands; one written before its operand is @prefix".into()),
+    }
 }
 
 /// Every declaration, in the order of the sources, and the position of each by its full name,

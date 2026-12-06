@@ -1,5 +1,5 @@
 :load tests/golden/fixtures/repl/lib.tn
-4 | dbl
+4 |> dbl
 rounds
 :i dbl
 :i rounds
@@ -8,11 +8,11 @@ rounds
 :browse
 :browse nosuch
 :t dbl
-(def (quad n:num) n | dbl | dbl)
+(def (quad n:num) n |> dbl |> dbl)
 x = 1
 x = x + 1
 (print "x is" x)
 :show
 :reload
-5 | dbl
+5 |> dbl
 :load tests/golden/fixtures/repl/no-such.tn

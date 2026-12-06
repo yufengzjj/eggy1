@@ -1,10 +1,10 @@
 # A function written alone: where it lacks only its last parameter and the step has one, applied to it; where it cannot be evaluated, a function value, which print does not take.
 (import "toy")
-(def (under k t) t | (size <= k))
+(def (under k t) t |> (size <= k))
 (def (big k g:[sym]) (else 0 (size (main g))) > k)
-(def (f g) g | rewrite | main | size)
-(def (h t) t | size + 1)
-(sym "(x | y) - (x & y)") | main | (print size f h (f) (h) (under 9) (big 3))
+(def (f g) g |> rewrite |> main |> size)
+(def (h t) t |> size + 1)
+(sym "(x | y) - (x & y)") |> main |> (print size f h (f) (h) (under 9) (big 3))
 
 # expect signature under: (none)
 # expect signature big: (none)
@@ -15,8 +15,8 @@
 # ---
 # After a statement that gives a value, the next one has a previous step's output.
 (import "toy")
-(def (h t) t | size + 1)
-(sym "x + y") | main
+(def (h t) t |> size + 1)
+(sym "x + y") |> main
 (print size h)
 
 # expect error: print writes size: sym->num has no show: function values have no impls
@@ -24,19 +24,19 @@
 # ---
 # In a def body the step has a previous step's output.
 (import "toy")
-(def (h t) t | size + 1)
-(def (p g) g | main | (print size h))
-(sym "x + y") | p
+(def (h t) t |> size + 1)
+(def (p g) g |> main |> (print size h))
+(sym "x + y") |> p
 
 # expect error: def (p g): print writes size: sym->num has no show: function values have no impls
 
 # ---
 # Where a function type is wanted, a function value: at the top level too.
 (import "toy")
-(def (small t) t | size <= 3)
+(def (small t) t |> size <= 3)
 f:sym->num = size
 s:sym->num = small
-(sym "(x | y) - (x & y)") | main | (union id rewrite) | (filter small) | a = id | (filter size) | b = id | (print a b)
+(sym "(x | y) - (x & y)") |> main |> (union id rewrite) |> (filter small) |> a = id |> (filter size) |> b = id |> (print a b)
 
 # expect signature f: (none)
 # expect signature s: (none)
@@ -44,8 +44,8 @@ s:sym->num = small
 
 # ---
 (import "toy")
-(def (under k t) t | (size <= k))
-(sym "x") | main | (if under id id)
+(def (under k t) t |> (size <= k))
+(sym "x") |> main |> (if under id id)
 
 # expect error: under takes (k:num, t:sym); here it gets sym?: (under k:num t:sym) num
 
@@ -58,7 +58,7 @@ size + 1
 
 # ---
 (import "toy")
-(def (h t) t | size + 1)
+(def (h t) t |> size + 1)
 h * 2
 
 # expect error: h gives sym->num here, where * needs a num (the program starts with no previous output)
@@ -66,15 +66,15 @@ h * 2
 # ---
 # A binding passes the value it gets on: the steps after it have none either.
 (import "toy")
-(def (h t) t | size + 1)
-u = (sym "x") | (print size h)
+(def (h t) t |> size + 1)
+u = (sym "x") |> (print size h)
 
 # expect error: print writes size: sym->num has no show: function values have no impls
 
 # ---
 (import "toy")
-(def (h t) t | size + 1)
-(print "a") | (print (h + 1))
+(def (h t) t |> size + 1)
+(print "a") |> (print (h + 1))
 
 # expect error: h gives sym->num here, where + needs a num (the program starts with no previous output)
 
@@ -87,11 +87,11 @@ u = (sym "x") | (print size h)
 # ---
 # A function partly applied has the type the check gives it.
 (import "toy")
-(def (h n g:[sym]) g | (repeat n rewrite))
+(def (h n g:[sym]) g |> (repeat n rewrite))
 (def (p1) (repeat 2 rewrite))
 (def (p2) (h 4))
 (def (p3) (if vowels))
-(def (p4) (sym "x") | (repeat 2))
+(def (p4) (sym "x") |> (repeat 2))
 
 # expect signature p1: (p1) [sym]->[sym]
 # expect signature p2: (p2) [sym]->[sym]
@@ -119,7 +119,7 @@ f:sym->num = size
 # ---
 # The previous step's output print writes may not be a function.
 (import "toy")
-(sym "x") | (repeat 2) | print
+(sym "x") |> (repeat 2) |> print
 
 # expect error: print writes the previous step's output: ([sym]->[sym])->[sym]->[sym] has no show: function values have no impls
 

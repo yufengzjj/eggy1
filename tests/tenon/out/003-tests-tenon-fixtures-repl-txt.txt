@@ -6,7 +6,7 @@ tenon-mba repl < tests/tenon/fixtures/repl.txt
 > (import "mba")
 > mba.num_type = "u32"
 > t = (parse num_type "(a ^ b) + 2*(a & b)")
-> t | simplify | main
+> t |> simplify |> main
 (a + b)
 > (size t)
 9
@@ -29,7 +29,7 @@ max_leaves:num = 5
 (import "mba")
 num_type = "u32"
 t = (parse num_type "(a ^ b) + 2*(a & b)")
-t | simplify | main
+t |> simplify |> main
 (size t)
 max_leaves = 5
 ==== stderr

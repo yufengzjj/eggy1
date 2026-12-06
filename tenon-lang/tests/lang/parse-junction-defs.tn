@@ -37,19 +37,19 @@
 
 # ---
 # The steps of a @junction or @convert body take no previous step's output.
-(def @junction (j step x) x | step)
+(def @junction (j step x) x |> step)
 
 # ---
-(def @junction (j step l) l | (list.map step))
+(def @junction (j step l) l |> (list.map step))
 
 # ---
-(def @convert (c x) x | list.one)
+(def @convert (c x) x |> list.one)
 
 # ---
-(def @junction (j step o) o | (case (some v) (step v) none none))
+(def @junction (j step o) o |> (case (some v) (step v) none none))
 
 # ---
-(def @junction (j step x) (step x) | id * 2)
+(def @junction (j step x) (step x) |> id * 2)
 
 # expect error: def @junction (j step x): id gives a->a here, where * needs a num (the body starts with no previous output)
 
@@ -85,8 +85,8 @@
 
 # ---
 # Two definitions that meet where neither is more specific and no third one is defined.
-(def @junction (left step t) (x, y) = t | z = x + 1 | (step (z, y)))
-(def @junction (right step t) (x, y) = t | z = (y == "s") | (step (x, y)))
+(def @junction (left step t) (x, y) = t |> z = x + 1 |> (step (z, y)))
+(def @junction (right step t) (x, y) = t |> z = (y == "s") |> (step (x, y)))
 
 # expect error: @junction left and right both take a step (num, text)->a on (num, text), and neither is more specific: define a @junction for that
 
@@ -113,9 +113,9 @@
 
 # ---
 # A third definition is exactly where the two meet.
-(def @junction (left step t) (x, y) = t | z = x + 1 | (step (z, y)))
-(def @junction (right step t) (x, y) = t | z = (y == "s") | (step (x, y)))
-(def @junction (both step t:(num, text)) (x, y) = t | (step (x, y)))
+(def @junction (left step t) (x, y) = t |> z = x + 1 |> (step (z, y)))
+(def @junction (right step t) (x, y) = t |> z = (y == "s") |> (step (x, y)))
+(def @junction (both step t:(num, text)) (x, y) = t |> (step (x, y)))
 (def @convert (front x) (x, 1))
 (def @convert (back x) (1, x))
 (def @convert (pair x:num) (x, x))

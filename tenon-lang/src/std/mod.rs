@@ -70,7 +70,7 @@ pub fn library() -> Library {
     l.typed("num.(arith num).-", rt!(num::sub));
     l.typed("num.(arith num).*", rt!(num::mul));
     l.typed("num.(arith num)./", rt!(num::div));
-    l.typed("num.!", rt!(num::not));
+    l.typed("@prefix num.!", rt!(num::not));
     l.typed("pipe.if", rt!(pipe::if_then::<Value, RunCond<Value>>));
     l.typed("num.inf", rt!(num::inf));
     l.typed("num.(eq text).==", rt!(num::eq_text));

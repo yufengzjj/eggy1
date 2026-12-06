@@ -773,7 +773,7 @@ fn pattern(t: &Ty) -> String {
 
 /// The method of full name `f`.
 pub fn method(f: &str) -> Option<super::builtins::BuiltinRef> {
-    if !f.contains('.') {
+    if super::names::qualified(f).is_none() {
         return None;
     }
     super::names::with(|s| s.methods.get(f).cloned())
@@ -844,7 +844,7 @@ pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs, registered: bool)
     if super::names::with(|s| s.traits.contains_key(&full)) {
         return Err(format!("trait {name} is defined twice in module {own}"));
     }
-    let sigs = method_sigs(&name, &own, letter, &methods, item, registered)?;
+    let sigs = method_sigs(&name, &own, letter, &methods, item)?;
     for m in &methods {
         let taken = super::names::with(|s| s.has(&own, &m.name)) || super::vars::position(&super::names::full(&own, &m.name)).is_some();
         if taken {
@@ -879,9 +879,8 @@ fn letter_of(name: &str, params: &[String]) -> Result<char, String> {
 }
 
 /// The signatures of the methods `methods` of the trait `name` of the module `module`, whose
-/// item is `item`; an operator's symbol names a method only in a registered source, where the
-/// method is the operator (`num.==`).
-fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader::MethodDecl], item: &str, registered: bool) -> Result<Vec<Sig>, String> {
+/// item is `item`; a method named by an operator's symbol is that operator (`num.==`).
+fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader::MethodDecl], item: &str) -> Result<Vec<Sig>, String> {
     let mut built = Vec::new();
     for (i, m) in methods.iter().enumerate() {
         if methods[..i].iter().any(|n| n.name == m.name) {
@@ -890,10 +889,7 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
         if let Some(a) = m.attrs.iter().find(|a| *a != "pure") {
             return Err(format!("a method is @pure or has no attribute; found @{a}"));
         }
-        let op = super::lexer::is_operator(&m.name);
-        if op && !registered {
-            return Err(format!("{} is an operator of the language; a trait of a program names its methods", m.name));
-        }
+        let op = super::lexer::is_operator_name(&m.name);
         let mut vars = vec![letter];
         let mut params = Vec::new();
         for (n, t, many) in &m.params {
@@ -909,6 +905,9 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
         };
         if let Some(c) = vars.get(1) {
             return Err(format!("unknown type {c} in {item}"));
+        }
+        if op {
+            super::builtins::operands(&m.name, params.len()).map_err(|e| format!("{}: {e}", super::lexer::written_name(&m.name)))?;
         }
         let last = if op { None } else { params.pop() };
         built.push(Sig { name: m.name.clone(), module: module.to_string(), params, last, result, pure: m.attrs.iter().any(|a| a == "pure"), doc: format!("A method of {name}."), wheres: Vec::new(), settles: Default::default() });
@@ -943,7 +942,7 @@ static REGISTERED: std::sync::LazyLock<Vec<Arc<Trait>>> = std::sync::LazyLock::n
                 let toks = super::lexer::lex(item)?;
                 let super::reader::TraitDecl { attrs, rust, name, params, methods } = super::reader::trait_item(&toks)?;
                 let letter = letter_of(&name, &params)?;
-                let sigs = method_sigs(&name, module, letter, &methods, item, true)?;
+                let sigs = method_sigs(&name, module, letter, &methods, item)?;
                 let rust = match rust {
                     Some(path) => {
                         let mut names = Vec::new();
@@ -1133,9 +1132,11 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
         let name = match stoks.get(1) {
             Some(super::lexer::Tok::Name(k)) if k == "def" || k == "extern" => {
                 let i = super::reader::after_attrs(&stoks, 2);
+                let prefix = stoks[2..i].windows(2).any(|w| w[0] == super::lexer::Tok::At && matches!(&w[1], super::lexer::Tok::Name(a) if a == "prefix"));
                 match (stoks.get(i), stoks.get(i + 1)) {
                     (Some(super::lexer::Tok::Open), Some(super::lexer::Tok::Name(n))) => n.clone(),
-                    (Some(super::lexer::Tok::Open), Some(t @ (super::lexer::Tok::Cmp(_) | super::lexer::Tok::Arith(_) | super::lexer::Tok::And | super::lexer::Tok::Or | super::lexer::Tok::Not))) => super::lexer::show_tok(Some(t)),
+                    (Some(super::lexer::Tok::Open), Some(super::lexer::Tok::Sym(n, _))) if prefix => super::lexer::prefix_key(n),
+                    (Some(super::lexer::Tok::Open), Some(super::lexer::Tok::Sym(n, _))) => n.clone(),
                     _ => return Err(found()),
                 }
             }
@@ -1205,7 +1206,7 @@ fn extern_method(sub: &str, toks: &[super::lexer::Tok], sig: &Sig, letters: &[ch
         Some(r) => Ty::parse_in(r, Some(&mut vars))?,
         None => Ty::Nothing,
     };
-    let last = if super::lexer::is_operator(&e.name) { None } else { params.pop() };
+    let last = if super::lexer::is_operator_name(&e.name) { None } else { params.pop() };
     let mut wheres = Vec::new();
     for (v, ts) in &e.wheres {
         let Some(k) = vars.iter().position(|c| v.len() == 1 && v.starts_with(*c)) else { return Err(format!("unknown type {v} in {sub}")) };

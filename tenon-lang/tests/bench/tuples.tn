@@ -3,9 +3,9 @@
 scale = 100
 bump = 3
 (def @junction (apply step x) (step x))
-(def @inline (twice f x) x | f | f)
-(def (next p:(num, num)) ((a, b) = p | (b, a + b + bump)))
-(def (mix k:num) ((a, b) = ((k, 1) | (twice next)) | a * b + bump))
+(def @inline (twice f x) x |> f |> f)
+(def (next p:(num, num)) ((a, b) = p |> (b, a + b + bump)))
+(def (mix k:num) ((a, b) = ((k, 1) |> (twice next)) |> a * b + bump))
 (def (sum lo:num hi:num) (if (hi - lo < 2) (mix lo) (sum lo ((lo + hi) / 2)) + (sum ((lo + hi) / 2) hi) 0))
 (sum 0 scale)
 

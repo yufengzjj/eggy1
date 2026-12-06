@@ -18,10 +18,10 @@ pub(super) fn compiled(source: &str) -> Result<Compiled, String> {
     p.finish().map(|(c, _)| c).map_err(|e| e.to_string())
 }
 
-/// The program of the items `before` and `(def (probe probe_in:IN) probe_in | s)`, and `s` as
+/// The program of the items `before` and `(def (probe probe_in:IN) probe_in |> s)`, and `s` as
 /// it reads there: the body of `probe` as a pipeline on its last parameter.
 pub(super) fn probe(before: &str, input: &str, s: &str) -> Result<(Compiled, Pipe), String> {
-    let c = compiled(&format!("{before}\n(def (probe probe_in:{input}) probe_in |\n{s}\n)"))?;
+    let c = compiled(&format!("{before}\n(def (probe probe_in:{input}) probe_in |>\n{s}\n)"))?;
     let d = c.defs.iter().rev().find(|d| d.full() == "program.probe").expect("the def probe");
     let p = (*d.pipeline).clone();
     Ok((c, p))
@@ -71,7 +71,7 @@ fn args(p: &Pipe) -> &[Pipe] {
 
 #[test]
 fn a_def_call_is_an_application() {
-    let defs = "(def (f n:num) n + 1)\n(def (g p:[num]->[num] x) x | p | distinct)";
+    let defs = "(def (f n:num) n + 1)\n(def (g p:[num]->[num] x) x |> p |> distinct)";
     let (c, p) = probe(defs, "[num]", "(if (f 2) (g (filter id)) id)").unwrap();
     let Pipe::App(Fun::Builtin(b), args) = &p else { panic!("{p:?}") };
     assert_eq!(b.name, "if");
@@ -84,8 +84,8 @@ fn a_def_call_is_an_application() {
 
 #[test]
 fn inline_calls_run_in_place_where_that_is_the_same() {
-    let defs = "lim = 3\n(def @inline (k n p:[num]->[num]) (if (n > 1) p id))\n(def @inline (two r:[num] p:[num]->[num]) p | (union id r))";
-    let s = "r = distinct | (filter (id < (else 0 (index 0 r)))) | (k 2 distinct) | (k lim distinct) | (two r distinct) | (two r (r = distinct))";
+    let defs = "lim = 3\n(def @inline (k n p:[num]->[num]) (if (n > 1) p id))\n(def @inline (two r:[num] p:[num]->[num]) p |> (union id r))";
+    let s = "r = distinct |> (filter (id < (else 0 (index 0 r)))) |> (k 2 distinct) |> (k lim distinct) |> (two r distinct) |> (two r (r = distinct))";
     let (c, p) = probe(defs, "[num]", s).unwrap();
     let mut shown = Vec::new();
     crate::defs::any(&p, false, &mut |q| {
@@ -101,19 +101,19 @@ fn inline_calls_run_in_place_where_that_is_the_same() {
 
 #[test]
 fn every_variable_binds_with_one_node() {
-    let s = "keep = 2 | n = (count * 2) | t = (put 1 2) | f:(table num num)->num = (count <= n) | (if f id id) | t";
+    let s = "keep = 2 |> n = (count * 2) |> t = (put 1 2) |> f:(table num num)->num = (count <= n) |> (if f id id) |> t";
     let (c, p) = probe("keep = 0", "(table num num)", s).unwrap();
     let steps = steps(&p);
     let slots: Vec<&Slot> = steps[..4].iter().map(|s| if let Pipe::Bind(x, _, _) = s { x } else { panic!("{s:?}") }).collect();
     let f = Slot::Local("f".into(), Holds::Fn(Ty::parse("(table num num)->num").unwrap(), Default::default()));
     assert_eq!(slots, [&Slot::Global(global(&c, "keep")), &Slot::Local("n".into(), Holds::Value), &Slot::Local("t".into(), Holds::Value), &f]);
     assert_eq!(args(&steps[4])[0], Pipe::Var(f), "a read has the slot its binding has");
-    assert_eq!(c.in_names(|| show(&p)), "keep = 2 | n = count * 2 | t = (put 1 2) | f:(table num num)->num = count <= n | (if f id id) | t");
+    assert_eq!(c.in_names(|| show(&p)), "keep = 2 |> n = count * 2 |> t = (put 1 2) |> f:(table num num)->num = count <= n |> (if f id id) |> t");
 }
 
 #[test]
 fn print_and_assert_name_what_they_read() {
-    let (_, p) = probe("(def (size t:(table num num)) t | count)", "(table num num)", "n = size + 1 | (print n size)").unwrap();
+    let (_, p) = probe("(def (size t:(table num num)) t |> count)", "(table num num)", "n = size + 1 |> (print n size)").unwrap();
     let print = args(&steps(&p)[1]);
     assert!(matches!(&print[0], Pipe::Var(Slot::Local(n, Holds::Value)) if n == "n"));
     assert!(matches!(&print[1], Pipe::App(Fun::Def(c), a) if c.def.name == "size" && a.is_empty()));
@@ -121,8 +121,9 @@ fn print_and_assert_name_what_they_read() {
 
 #[test]
 fn number_pipelines_and_written_last_parameters() {
-    let gt = args(&read("(table num num)", "(if (((put 1 2) | count) > 3) id id)"))[0].clone();
-    let Some((">", [Pipe::Seq(steps), three])) = op_of(&gt) else { panic!("{gt:?}") };
+    let gt = args(&read("(table num num)", "(if (((put 1 2) |> count) > 3) id id)"))[0].clone();
+    let Some((o, ops)) = op_written(&gt) else { panic!("{gt:?}") };
+    let (">", [Pipe::Seq(steps), three]) = (o.as_str(), &ops[..]) else { panic!("{gt:?}") };
     let put = app("put", vec![Pipe::Lit(Lit::Word(1)), Pipe::Lit(Lit::Word(2))]);
     assert_eq!((&steps[..], three), (&[put, app("count", vec![])][..], &Pipe::Lit(Lit::Word(3))), "a pipeline that ends in a number is a sequence");
     let distinct = || app("distinct", vec![]);
@@ -132,24 +133,32 @@ fn number_pipelines_and_written_last_parameters() {
     };
     let g = Pipe::Var(Slot::Local("g".into(), Holds::Value));
     let same = app("same", vec![index(vec![]), index(vec![g])]);
-    let p = read("[num]", "g = distinct | (if (same (index 0) (index 0 g)) distinct distinct)");
+    let p = read("[num]", "g = distinct |> (if (same (index 0) (index 0 g)) distinct distinct)");
     assert_eq!(p, Pipe::Seq(vec![bind("g", distinct()), app("if", vec![same, distinct(), distinct()])]), "the written last parameter follows the other arguments");
     assert_eq!(args(&read("(table num num)", "(if (count (id)) id id)"))[0], app("count", vec![app("id", vec![])]));
 }
 
+/// The operator `p` is a call of, as written, and its operands.
+fn op_written(p: &Pipe) -> Option<(String, Vec<Pipe>)> {
+    op_of(p).map(|(_, n, a)| (crate::lexer::written_name(n).to_string(), a.to_vec()))
+}
+
 #[test]
 fn operators_nest_by_precedence() {
-    let p = read("[num]", "n = 3 | (filter (id > n * 3/4 || id))");
+    let p = read("[num]", "n = 3 |> (filter (id > n * 3/4 || id))");
     let ors = args(&steps(&p)[1])[0].clone();
-    let Some(("||", cs)) = op_of(&ors) else { panic!("{p:?}") };
+    let Some((o, cs)) = op_written(&ors) else { panic!("{p:?}") };
+    assert_eq!(o, "||");
     let n = Pipe::Var(Slot::Local("n".into(), Holds::Value));
     let three_quarters = op("/", vec![op("*", vec![n, Pipe::Lit(Lit::Word(3))]), Pipe::Lit(Lit::Word(4))]);
-    assert_eq!(op_of(&cs[0]).map(|(o, a)| (o.to_string(), a.to_vec())), Some((">".to_string(), vec![app("id", vec![]), three_quarters])));
+    assert_eq!(op_written(&cs[0]), Some((">".to_string(), vec![app("id", vec![]), three_quarters])));
     assert_eq!(cs[1], app("id", vec![]));
     let p = read("[num]", "(filter (id + 1 > 2 && !id || id == 3))");
-    let Some(("||", ors)) = op_of(&args(&p)[0]) else { panic!("{p:?}") };
-    let Some(("&&", ands)) = op_of(&ors[0]) else { panic!("{p:?}") };
-    assert!(matches!(op_of(&ands[1]), Some(("!", [_]))));
+    let Some((o, ors)) = op_written(&args(&p)[0]) else { panic!("{p:?}") };
+    assert_eq!(o, "||");
+    let Some((o, ands)) = op_written(&ors[0]) else { panic!("{p:?}") };
+    assert_eq!(o, "&&");
+    assert!(matches!(op_written(&ands[1]), Some((o, a)) if o == "!" && a.len() == 1));
     let Pipe::App(Fun::Def(gt), gt_args) = &ands[0] else { panic!("{p:?}") };
     assert!(gt.def.inline && gt.def.full() == "num.>", "> is the @inline def of num");
     assert_eq!(&gt_args[..], &[op("+", vec![app("id", vec![]), Pipe::Lit(Lit::Word(1))]), Pipe::Lit(Lit::Word(2))]);
@@ -157,17 +166,18 @@ fn operators_nest_by_precedence() {
     let Pipe::App(Fun::Def(and), _) = &ors[0] else { panic!("{p:?}") };
     assert!(and.def.inline && and.def.full() == "num.&&" && matches!(and.def.params[1].ty, Ty::Fn(..)), "&& is the @inline def of num, its later operand a function");
     let p = read("[num]", "(filter (id > 1 && id < 3 && id != 2))");
-    let Some(("&&", outer)) = op_of(&args(&p)[0]) else { panic!("{p:?}") };
-    assert!(matches!(op_of(&outer[0]), Some(("&&", _))), "a chain nests to the left");
+    let Some((o, outer)) = op_written(&args(&p)[0]) else { panic!("{p:?}") };
+    assert_eq!(o, "&&");
+    assert!(matches!(op_written(&outer[0]), Some((o, _)) if o == "&&"), "a chain nests to the left");
     assert_eq!(show(&p), "(filter (id > 1 && id < 3 && id != 2))");
     assert!(probe("", "num", "(+ 1 2)").is_err() && crate::builtins::resolve("+").is_none(), "an operator is written infix only");
 }
 
 #[test]
 fn numbers_and_hyphens() {
-    let (c, p) = probe("k = 0", "(table num num)", "id | k = count-count").unwrap();
+    let (c, p) = probe("k = 0", "(table num num)", "id |> k = count-count").unwrap();
     assert_eq!(steps(&p)[1], Pipe::assign(global(&c, "k"), op("-", vec![app("count", vec![]), app("count", vec![])])));
-    assert_eq!(probe("k = 0", "(table num num)", "id | (if (k-1 > count-count) id id)").unwrap().1, probe("k = 0", "(table num num)", "id | (if (k - 1 > count - count) id id)").unwrap().1);
+    assert_eq!(probe("k = 0", "(table num num)", "id |> (if (k-1 > count-count) id id)").unwrap().1, probe("k = 0", "(table num num)", "id |> (if (k - 1 > count - count) id id)").unwrap().1);
     let p = read("[num]", "(if 1 empty distinct distinct)");
     let resolve = |n: &str| crate::builtins::resolve(n).unwrap();
     assert_eq!(p, app("if", vec![Pipe::Lit(Lit::Word(1)), resolve("empty"), resolve("distinct"), app("distinct", vec![])]));
@@ -176,6 +186,9 @@ fn numbers_and_hyphens() {
 #[test]
 fn a_slash_between_names_divides() {
     assert!(lex("semi_shapes").unwrap() == [Tok::Name("semi_shapes".into())] && lex("a/b").unwrap().len() == 3, "names have no /");
+    let spaced = |before, after| crate::lexer::Spacing { before, after };
+    assert_eq!(lex("a+-b").unwrap()[1], Tok::Sym("+-".into(), spaced(false, false)), "a run of symbols is one token");
+    assert_eq!(lex("x |> num.+. -y").unwrap()[1..], [Tok::Pipe, Tok::Sym("num.+.".into(), spaced(true, true)), Tok::Sym("-".into(), spaced(true, false)), Tok::Name("y".into())]);
 }
 
 #[test]
@@ -190,7 +203,7 @@ fn assignments() {
     assign("k = inf", Pipe::Lit(Lit::Word(INF)));
     assign("k = inf + 1", op("+", vec![Pipe::Lit(Lit::Word(INF)), Pipe::Lit(Lit::Word(1))]));
     assign("k = id", app("id", vec![]));
-    let (c, p) = at("k = id * 2 + 1 | id");
+    let (c, p) = at("k = id * 2 + 1 |> id");
     let rhs = op("+", vec![op("*", vec![app("id", vec![]), Pipe::Lit(Lit::Word(2))]), Pipe::Lit(Lit::Word(1))]);
     assert_eq!(p, Pipe::Seq(vec![Pipe::assign(global(&c, "k"), rhs), app("id", vec![])]));
     let e = probe(globals, "num", "t = inf").unwrap_err();
@@ -201,17 +214,17 @@ fn assignments() {
 fn list_assignments() {
     let list = |s: &str| read("[num]", s);
     let bound = |n: &str, s: &str| bind(n, list(s));
-    assert_eq!(list("t = ((filter id) | distinct)"), bound("t", "(filter id) | distinct"));
-    assert_eq!(list("t = (filter id) | distinct"), Pipe::Seq(vec![bound("t", "(filter id)"), list("distinct")]));
-    let p = list("u = distinct | t = u | distinct");
+    assert_eq!(list("t = ((filter id) |> distinct)"), bound("t", "(filter id) |> distinct"));
+    assert_eq!(list("t = (filter id) |> distinct"), Pipe::Seq(vec![bound("t", "(filter id)"), list("distinct")]));
+    let p = list("u = distinct |> t = u |> distinct");
     assert_eq!(steps(&p)[1], bind("t", crate::elab::list("u".into())), "t = u binds u's list");
     assert_eq!(list("t = distinct"), bound("t", "distinct"), "distinct after a list variable is the function");
-    assert_eq!(list("t = (distinct | (filter id))"), bound("t", "distinct | (filter id)"));
+    assert_eq!(list("t = (distinct |> (filter id))"), bound("t", "distinct |> (filter id)"));
     assert_eq!(list("t = (union id distinct)"), bound("t", "(union id distinct)"));
     let binds_global = |s: &str| matches!(probe("keep = 0", "[num]", s).unwrap().1, Pipe::Bind(Slot::Global(_), _, _));
     assert!(binds_global("keep = keep + 1"), "a variable that holds a number takes an expression");
     assert!(binds_global("keep = (any (id > 3))"));
-    let c = compiled("(def (f p:[num]->[num] g:[num]) g | p)").unwrap();
+    let c = compiled("(def (f p:[num]->[num] g:[num]) g |> p)").unwrap();
     let d = c.defs.iter().find(|d| d.full() == "program.f").unwrap();
     assert_eq!((d.last.as_deref(), d.in_ty().to_string().as_str()), (Some("g"), "[num]"), "a last list parameter the body starts with is kept as its last");
 }
@@ -220,8 +233,8 @@ fn list_assignments() {
 fn nested_assignments_bind_once() {
     let (mut list, mut number) = ("distinct".to_string(), "k = 1".to_string());
     for i in 0..24 {
-        list = format!("t{i} = ({list} | (filter id))");
-        number = format!("k = (s = 0 | ({number}) | (index 0) | (else 0)) + 1");
+        list = format!("t{i} = ({list} |> (filter id))");
+        number = format!("k = (s = 0 |> ({number}) |> (index 0) |> (else 0)) + 1");
     }
     assert!(matches!(read("[num]", &list), Pipe::Bind(Slot::Local(_, Holds::Value), _, _)));
     assert!(matches!(probe("k = 0\ns = 0", "[num]", &number).unwrap().1, Pipe::Bind(Slot::Global(_), _, _)));

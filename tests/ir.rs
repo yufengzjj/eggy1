@@ -83,8 +83,8 @@ fn every_extern_of_mba_has_its_rust_path() {
 /// A program on mba of its own def, which calls itself in tail position passing its function
 /// parameter on, and a short top level: the IR of the program's own part.
 const FRAGMENT: &str = "(import \"mba\")
-(def (laps n:num p:[term]->[term] g:[term]) g | p | (if (n > 1) (laps (n - 1) p) id all_of))
-(parse \"u8\" \"x + 0\") | all_of | (laps 2 (union id id))
+(def (laps n:num p:[term]->[term] g:[term]) g |> p |> (if (n > 1) (laps (n - 1) p) id all_of))
+(parse \"u8\" \"x + 0\") |> all_of |> (laps 2 (union id id))
 ";
 
 #[test]

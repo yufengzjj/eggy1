@@ -72,7 +72,7 @@ impl Compiled {
             let n = 1 + steps[i + 1..].iter().take_while(|t| t.joins).count();
             if n > 1 {
                 let shown: Vec<String> = steps[i..i + n].iter().enumerate().map(|(k, t)| if k == 0 { lead(&t.pipe, false) } else { stage(&t.pipe) }).collect();
-                out.push(Item::Statement(shown.join(" | ")));
+                out.push(Item::Statement(shown.join(" |> ")));
                 i += n;
                 continue;
             }
@@ -172,6 +172,9 @@ impl Registry {
         for t in super::types::foreign_types().iter().filter(|t| t.module == m) {
             out += &format!("# {}\n{}\n", t.doc, t.decl());
         }
+        for d in c.in_names(|| super::names::with(|s| s.declarations_of(m))) {
+            out += &format!("{d}\n");
+        }
         for s in super::builtins::all().iter().filter(|s| s.module == m) {
             out += &format!("# {}\n{}\n", s.doc, s.decl_full());
         }
@@ -205,7 +208,7 @@ fn lead(p: &Pipe, alone: bool) -> String {
     let s = if alone { show(p) } else { stage(p) };
     match p {
         _ if top_assignment(&s).is_none() => s,
-        Pipe::Seq(ps) => std::iter::once(lead(&ps[0], false)).chain(ps[1..].iter().map(stage)).collect::<Vec<_>>().join(" | "),
+        Pipe::Seq(ps) => std::iter::once(lead(&ps[0], false)).chain(ps[1..].iter().map(stage)).collect::<Vec<_>>().join(" |> "),
         _ => format!("({s})"),
     }
 }

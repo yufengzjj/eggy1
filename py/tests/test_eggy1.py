@@ -44,11 +44,11 @@ def test_terms():
     assert isinstance(t, eggy1.Foreign) and t.type_name == "term"
     assert str(t) == "(x + 0)" and repr(t) == "<term (x + 0)>"
     assert t == s.feed('(parse "u32" "x + 0")') and t != s.feed('(parse "u32" "y")')
-    assert [str(u) for u in s.feed('(parse "u32" "x + 0") | simplify')] == ["x"]
+    assert [str(u) for u in s.feed('(parse "u32" "x + 0") |> simplify')] == ["x"]
 
 
 def test_program():
-    p = eggy1.Program('(import "mba")\n(parse "u32" "x*1") | simplify | main')
+    p = eggy1.Program('(import "mba")\n(parse "u32" "x*1") |> simplify |> main')
     assert str(p.run()) == "x"
-    past = eggy1.Program('(import "mba")\nmba.time_limit = 0\n(parse "u32" "x*1") | simplify | main')
+    past = eggy1.Program('(import "mba")\nmba.time_limit = 0\n(parse "u32" "x*1") |> simplify |> main')
     assert str(past.run()) == "(1 * x)"
