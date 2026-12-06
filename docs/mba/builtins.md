@@ -47,7 +47,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 | 函数 | 含义 | 空列表、顺序 |
 |---|---|---|
 | `(best K a b ...)` | 同 `union`，再按大小排序（同样大小时保持原来的先后），保留最小的 `K` 个，至少 1 个。保留的第一个元素来自某个 alternative 时，记它一次 `won` | 一支都不写的 `(best K)` 给出空列表 |
-| `main` | 模块 `mba` 的 `@inline` 定义 `(def @inline (main l) l \| (index 0))`（照 `(main l:[a]) a?` 用）：列表的第一个元素，`(main R)` 是 `R` 的，单独写在要元素的地方是上一步输出的 | 空列表给出 none |
+| `main` | 模块 `mba` 的 `@inline` 定义 `(def @inline (main l) l \|> (index 0))`（照 `(main l:[a]) a?` 用）：列表的第一个元素，`(main R)` 是 `R` 的，单独写在要元素的地方是上一步输出的 | 空列表给出 none |
 | `(retry C a b)` | 运行 `a`；`C` 对 `a` 的结果成立时，在收到的值上运行 `b`，`b` 的第一个元素不比 `a` 的大时取 `b` | `b` 给出空列表时取 `a`；`a` 给出空列表、`b` 不空时取 `b` |
 | `(tag "NAME" trace p)` | 运行 `p`，记时间 `NAME/run`；第一个元素变了时记 `NAME/won` 和 `NAME/won/来源`，变小时把少掉的节点数记进 `NAME/gain`（数 `trace` 不为 0 时打印 `NAME: 原大小 -> 新大小`，`mba.tn` 传变量 `trace`），来源改为 `NAME`；名字是值参数 | — |
 | `(origin "NAME" p)` | 运行 `p`，结果的来源都改为 `NAME`，记时间 `pre/NAME/made` | — |
@@ -172,7 +172,7 @@ low = (newest = all_of |> low |> (best 1 id newest))
 | pass | 含义 |
 |---|---|
 | `id` | 原样返回 |
-| `empty` | 空列表：一个值，没有参数（写在 `\|` 后面时丢掉前一步的值） |
+| `empty` | 空列表：一个值，没有参数（写在 `\|>` 后面时丢掉前一步的值） |
 | `(prepass p)` | 对一个项运行预处理 `p`（一次单独的运行），给出它的结果：第一个是主重建，其后是要一起并入 e-graph 的，来源是 `pre/来源`。不缓存：`mba.tn` 的 `pipeline` 把最近一次的结果和它的项存在局部变量里，同一个项再问时直接用 |
 | `(polish p)` | `(polish p:[term]->[term] g:[term]) [term]`：对每个元素单独运行 `p`（每次是一次单独的运行），结果的第一个元素变小时替换 |
 | `(take_minimal lim)` | 第一个被证明最小的元素（`minimal`，证明的限值是 `minimal_lims`）；没有就原样返回 |
@@ -180,7 +180,7 @@ low = (newest = all_of |> low |> (best 1 id newest))
 | `(new_counter n)` | 有 `n` 次的计数器（`counter`，预算）；`inf` 不限 |
 | `(counter n from)` | 最多有 `from` 剩下的次数、至多 `n` 次的计数器；从它用掉一次时 `from` 也少一次 |
 | `(left c)` | 计数器 `c` 剩下的次数（数值函数） |
-| `(pre_done trace t0)` | 预处理的结尾：统计保留的元素，来源改为 `pre/来源`；`trace` 不为 0 时打印 `t0`（预处理开始时的项）的大小和保留的元素。第一个元素与开始时的项相同时换回 `t0` 里原来的写法，这一步写在 `mba.tn` 里：`(if (same (main t0) main) ((union (t0 \| main) id) \| distinct) id)` |
+| `(pre_done trace t0)` | 预处理的结尾：统计保留的元素，来源改为 `pre/来源`；`trace` 不为 0 时打印 `t0`（预处理开始时的项）的大小和保留的元素。第一个元素与开始时的项相同时换回 `t0` 里原来的写法，这一步写在 `mba.tn` 里：`(if (same (main t0) main) ((union (t0 \|> (on_main empty list.one)) id) \|> distinct) id all_of)` |
 
 ### 4.2 单项
 

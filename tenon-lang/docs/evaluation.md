@@ -41,7 +41,7 @@ xs = (list.concat (list.one 1) (list.one 2))
 
 ```
 t = 3
-(inc t) |> show    # 4，同 t | inc | show
+(inc t) |> show    # 4，同 t |> inc |> show
 ```
 
 写出的最后一个参数和别的值参数一样是一项，任何给出它的类型的写法都可以（《[函数定义](functions.md#value-params)》 第 2.1 节）：一个变量、参数、数、字符串、元组、表达式或括号里的一步（`(list.one 3)`、`(double 3)`、`(id 1)`）。它不经接点：值原样交给参数，类型合不上时至多经一个 `@convert`（第 3.3 节），所以列表 `xs` 写给 `n:num` 不逐个调用，`(inc xs)` 报 `inc takes n:num; here it gets a list: (inc n:num) num`。
@@ -267,7 +267,7 @@ inc + 1          # inc gives num->num here, where + needs a num (the program sta
 ```
 
 ```
-1 |> print         # 同 1 | (print)：写 1，传下 1
+1 |> print         # 同 1 |> (print)：写 1，传下 1
 1 |> assert        # assert 缺 c、msg，要 (num, text)，1 接不上：函数值，作程序的值报 the program writes its value assert (no @junction here hands it the value it reads): num->text-> has no show: ...
 1 |> (id print)    # print 由 1 填入、求值，没有结果：print gives no value, where id takes x:a
 ```

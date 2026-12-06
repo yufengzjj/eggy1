@@ -85,7 +85,7 @@ xs = (list.concat (list.one 3) (list.one 5))  # [3, 5]
   - 接点的选法取决于还没定的参数类型时，等别的用法定下它，最后由定义唯一定下，否则报错要写类型（《[求值](evaluation.md#pending-types)》 第 3.5 节）。
 - 可以写类型：`p:[num]->[num]`、`r:[num]`、`ns:[text]`、`n:num`、`s:text`、`x:text?`、`k:num?`、`u:(num, text)`、和类型 `x:(list num)`、`x:(opt num)`（即 `x:num?`）、`r:<ok: num | err: text>`（《[和类型、case 和类型别名](sums.md)》），以及别的函数类型（`pred:text->num`、`c:[num]->num`、`f:num->num?`、`f:num->num`、结果是函数的 `f:num->(([num]->[num])->[num])`，第 8 节）；类型的写法见《[词法和语法](syntax.md#types)》 第 4 节。写了的类型就是它的类型，用法照样要和它接得上。
 - 参数只在函数体里看得见（词法绑定），不参与全局变量的查找，不能赋值（`a = id`、`n = 3` 都报 `parameter a cannot be assigned`）；不能和变量、函数（包括 `inf`）、`def` 名、`def`、`extern` 或函数自己同名，也不能重复。
-- 参数个数的检查和内置函数一样：多写了参数时按个数报错附上签名：`(add 1 2 3)` 报 `add takes 2 arguments; | gives the last: (add k:num n:num) num`；参数本身出错时只报那个参数的错误（`(def (f n:num g:[num]) g)` 之后 `xs |> (f grow)` 的 `n:num` 处：`grow gives [num], not a num`），内置函数和 `def` 的调用一样。少写了参数的调用、单独写出的有参数的函数是剩下参数的函数值（《[求值](evaluation.md#partial)》 第 8 节）；没有参数的写了参数报 `clock takes 0 arguments: (clock) num`。
+- 参数个数的检查和内置函数一样：多写了参数时按个数报错附上签名：`(add 1 2 3)` 报 `add takes 2 arguments; |> gives the last: (add k:num n:num) num`；参数本身出错时只报那个参数的错误（`(def (f n:num g:[num]) g)` 之后 `xs |> (f grow)` 的 `n:num` 处：`grow gives [num], not a num`），内置函数和 `def` 的调用一样。少写了参数的调用、单独写出的有参数的函数是剩下参数的函数值（《[求值](evaluation.md#partial)》 第 8 节）；没有参数的写了参数报 `clock takes 0 arguments: (clock) num`。
 
 <a id="calls-closures"></a>
 ## 3. 值、调用和闭包
@@ -217,12 +217,12 @@ xs |> (small_only 20)                                  # small 在 keep_if 里�
 ```
 (def (twice g) g |> grow |> grow)
 (def @inline (lb) sq |> (add 1))
-xs |> lb |> twice                       # 即 xs | sq | (add 1) | twice：[10, 26, 10, 26, 10, 26, 10, 26]
+xs |> lb |> twice                       # 即 xs |> sq |> (add 1) |> twice：[10, 26, 10, 26, 10, 26, 10, 26]
 
 cap = 1
 (def (scaled g:[num]) g |> (add cap))
 (def (try_without p g) g |> (union p (cap = 0 |> p)))
-xs |> (try_without scaled)             # 即 (union scaled (cap = 0 | scaled))，在 try_without 的运行里：[4, 6, 3, 5]
+xs |> (try_without scaled)             # 即 (union scaled (cap = 0 |> scaled))，在 try_without 的运行里：[4, 6, 3, 5]
 
 (def (hold r:[num] p g) g |> p |> (union id r))   # (hold r:[num] p:a->[num] g:a) [num]
 xs |> t = (union id) |> (hold t grow)             # [3, 5, 3, 5, 3, 5]

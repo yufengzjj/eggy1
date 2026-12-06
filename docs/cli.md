@@ -42,8 +42,8 @@
 | `off=a,b` | `mba.use_a = 0`、`mba.use_b = 0`，其余每个 `mba.use_NAME = 1`；`mba.tn` 里 `use_semi_peel_shapes` 是 0，所以 `off=` 也打开它。只关 `a`、`b` 就只写前两项 |
 | `pre+=a`、`pre-=a` | `mba.pre_a = 1`、`mba.pre_a = 0` |
 | `pre=a,b` | `mba.pre_a = 1`、`mba.pre_b = 1`，其余每个 `mba.pre_NAME = 0`（`unified no_wide split_bits halve_first over_products over_const_bitwise over_shared_bitwise halve_input unclustered`） |
-| `pipeline=P`、`prepass=P`、`polish=P`、`rewrite=P`、`simba=P` | `(def (mba.pipeline g) g \| P)`、`(def (mba.prepass_steps g) g \| P)`、`(def (mba.polish_steps g) g \| P)`、`(def (mba.rewrite g) g \| P)`、`(def (mba.simba_steps g) g \| P)`；`mba.rewrite` 不带缓存，要缓存写 `(memo "rewrite" memo_key rewrites region_lims P)` |
-| `polish=a,b` | `mba.tn` 的 `(def (polish_steps g) ...)` 只留 `a`、`b` 两行、按这个顺序，名字写全名：`(def (mba.polish_steps g) g \| (scope (rewrites = (counter polish_rewrites rewrites) \| (repeat_smaller polish_wins ((smaller "polish_push_not" (polish_push_not \| drop_identities)) \| (smaller "polish_factor" (polish_factor \| drop_identities)))))))` 是 `polish=push_not,factor` |
+| `pipeline=P`、`prepass=P`、`polish=P`、`rewrite=P`、`simba=P` | `(def (mba.pipeline g) g \|> P)`、`(def (mba.prepass_steps g) g \|> P)`、`(def (mba.polish_steps g) g \|> P)`、`(def (mba.rewrite g) g \|> P)`、`(def (mba.simba_steps g) g \|> P)`；`mba.rewrite` 不带缓存，要缓存写 `(memo "rewrite" memo_key rewrites region_lims P)` |
+| `polish=a,b` | `mba.tn` 的 `(def (polish_steps g) ...)` 只留 `a`、`b` 两行、按这个顺序，名字写全名：`(def (mba.polish_steps g) g \|> (scope (rewrites = (counter polish_rewrites rewrites) \|> (repeat_smaller polish_wins ((smaller "polish_push_not" (polish_push_not \|> drop_identities)) \|> (smaller "polish_factor" (polish_factor \|> drop_identities)))))))` 是 `polish=push_not,factor` |
 | `(def ...)` | 原样 |
 | `file=PATH` | `(import "PATH")`，或把那个文件的项写进 `--program` 的文件 |
 | `schedule=...` | 没有：每轮 egglog 的步骤是固定的（`src/schedule.rs`） |

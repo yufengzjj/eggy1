@@ -85,15 +85,16 @@ benchmark 用求值检查每个输出与输入等价，并按节统计：达到�
 ```bash
 cargo build
 cargo test -- --test-threads=8              # 全部测试（几分钟）
-cargo test --test simplify_tests complex_   # 一组化简测试
+cargo test --test lang_files simplify-      # 化简的用例（tests/lang/simplify-*.tn）
 cargo test --lib                            # 单元测试
 ```
 
 | 路径 | 内容 |
 |---|---|
 | `src/lib.rs` | egglog 规则（`make_egg`）、原语、命令行、驱动 |
-| `src/sched.rs`、`src/pipe.rs`、`tenon-lang/`、`src/default.tn` | 管线设置、执行器、Tenon 语言、默认管线 |
-| `src/builtins.tn`、`src/builtins.rs` | 管线内置函数的签名 |
+| `src/mba.tn`、`src/term.tn` | 用 Tenon 写的驱动和各遍的管线 |
+| `src/builtin_passes.rs`、`src/lims.rs`、`src/schedule.rs` | 库 `mba` 的内置函数、上限、egglog 的调度 |
+| `tenon-lang/` | Tenon 语言：读入、检查、执行、Rust 生成器、Python 模块 |
 | `src/linear_mba/` | 线性与半线性重建、宽区域、`relate`、`halve`、`split_bits`、polish |
 | `src/poly_mba.rs` | 多项式 MBA 的展开与因式分解 |
 | `src/lowbits.rs`、`src/known_bits.rs` | 已知位推理 |
@@ -102,7 +103,7 @@ cargo test --lib                            # 单元测试
 | `src/expr_convert.rs`、`src/eval.rs`、`src/dag.rs` | 解析与输出、求值、共享子项 |
 | `examples/bench.rs`、`examples/fuzz.rs`、`scripts/` | benchmark、fuzzer、用例生成和运行工具 |
 
-新规则用 `rewrite!` 宏加在 `make_egg` 里，模式用中缀写法。规则必须在每种支持的位宽下对回绕算术成立，否则要按类型或守卫原语限定；新增数值类型需要补齐所有按类型区分的原语，并加进 `--num-type` 的取值列表。化简测试接受一组输出，因为可能提取出几个大小相同的形式。
+新规则用 `rewrite!` 宏加在 `make_egg` 里，模式用中缀写法。规则必须在每种支持的位宽下对回绕算术成立，否则要按类型或守卫原语限定；新增数值类型需要补齐所有按类型区分的原语，并加进 `--num-type` 的取值列表。化简测试记下运行给出的那一个形式；改动后用 `UPDATE_GOLDEN=1` 重写，逐个检查变了的形式。
 
 ## 局限
 

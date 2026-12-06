@@ -107,15 +107,16 @@ case sets (semi-linear, deeper, shifts and division).
 ```bash
 cargo build
 cargo test -- --test-threads=8              # all tests (a few minutes)
-cargo test --test simplify_tests complex_   # one group of simplification tests
+cargo test --test lang_files simplify-      # the simplification cases (tests/lang/simplify-*.tn)
 cargo test --lib                            # unit tests
 ```
 
 | Path | Contents |
 |---|---|
 | `src/lib.rs` | egglog rules (`make_egg`), primitives, CLI, driver |
-| `src/sched.rs`, `src/pipe.rs`, `tenon-lang/`, `src/default.tn` | pipeline settings, executor, the language Tenon, defaults |
-| `src/builtins.tn`, `src/builtins.rs` | signatures of the built-in pipeline functions |
+| `src/mba.tn`, `src/term.tn` | the driver and the passes' pipelines, written in Tenon |
+| `src/builtin_passes.rs`, `src/lims.rs`, `src/schedule.rs` | the built-in functions of the library `mba`, its limits, the egglog schedule |
+| `tenon-lang/` | the language Tenon: reader, checker, executor, Rust generator, Python module |
 | `src/linear_mba/` | linear and semi-linear rebuilds, wide regions, `relate`, `halve`, `split_bits`, polish |
 | `src/poly_mba.rs` | polynomial MBA expansion and factoring |
 | `src/lowbits.rs`, `src/known_bits.rs` | known-bits reasoning |
@@ -127,8 +128,8 @@ cargo test --lib                            # unit tests
 New rules go in `make_egg` with the `rewrite!` macro, which takes infix patterns. A rule
 must be sound under wrapping arithmetic for every supported width or be gated on the type
 or a guard primitive; adding a numeric type needs every per-type primitive and an entry in
-the `--num-type` value list. Simplification tests accept a set of outputs, since several
-forms of equal size can be extracted.
+the `--num-type` value list. Simplification tests hold the one form the run gives; after a
+change, rewrite them with `UPDATE_GOLDEN=1` and check each changed form.
 
 ## Limitations
 
