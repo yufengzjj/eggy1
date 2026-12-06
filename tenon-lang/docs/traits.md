@@ -25,15 +25,16 @@
 ## 1. trait 的写法
 
 ```
-(trait [@ROLE] (NAME a)
+(trait [@ROLE] [@rust PATH] (NAME a)
   METHOD
   ...)
-METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
+METHOD := [@pure] [@rust RNAME] (MNAME PARAM:TYPE ...) RESULT
 ```
 
 - trait 是顶层的一项，任何源都可以写。头 `(NAME a)` 写 trait 的名字和它的**参数**：一个小写字母（`eg: the parameter of a trait is one letter, as in (eg a); found (eg a b)`）。
 - 后面是一个或多个**方法**，每个照 `extern` 的写法写出签名（《[语言的模块](std.md#declarations)》 第 1 节）：每个参数写类型，结果写在后面；方法都给出一个值，没写结果报 `m: a method gives a value: write its type after (m ...)`。类型里可以写 trait 的参数和任何程序能写的类型；别的字母报 `unknown type b in (trait (eg a) ...)`。`TYPE...` 不能写。参数和结果可以是函数类型，规则同 `extern`。
 - 头前的 `@ROLE` 只写在登记的源里（第 7 节）。方法的属性只有 `@pure`（写在签名前，见第 5 节）；别的报 `a method is @pure or has no attribute; found @inline`。
+- **`@rust`**：登记的源给 trait 写 `@rust PATH`，是这个 trait 在 Rust 里的 trait 的路径，约束了 `extern` 的宿主函数收它的实现的字典（《[宿主怎样登记](host.md#dictionaries)》 第 3 节）；方法名不是 Rust 的名字（运算符的符号）时，方法前写 `@rust RNAME` 给出它在 Rust trait 里的名字，别的方法就用自己的名字：`(trait @equality @rust tenon_lang::rt::num::Eq (eq a) @pure @rust eq (== x:a y:a) num)`。约束了某个 `extern` 的 trait 要写它（`install` 查）；写了 `@rust PATH` 时每个方法都要有 Rust 的名字（`trait eq: == is no Rust name: write @rust NAME before the method`），没写时方法不能写 `@rust`（`trait eq: == has a Rust name, and the trait no @rust PATH`）。程序的 trait 不写（`trait eg: @rust is written only in the sources the language and the host register`）。`--show-builtins` 和程序读到的 trait 项不写 `@rust`。
 - 至少一个方法（`trait eg has no methods: write (trait (eg a) (METHOD PARAM:TYPE ...) RESULT)`）。方法名是名字（`pretty`、`size_of`），不能重复（`eg has two methods named m`）。
 - trait 的参数和程序别处写的字母无关：这一项之外没有类型变量（《[词法和语法](syntax.md#types)》 第 4 节）。
 
@@ -81,7 +82,7 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
 - 约束只在类型变量上：要的实现在具体的类型上时（`(pretty (some x))` 里 `a?` 的实现），换成那个实现的上下文代入后的约束（`a: pretty`）。
 - 互相调用的 `def`（同一组）一起推出约束：组里的调用者带上被调者在共有的变量上的约束。
 - `@inline` 的 `def` 是宏，在调用处检查，它用到的方法的约束算在调用处，宏没有约束。
-- **登记的源**里 `extern` 声明（`impl` 的方法和别的内置函数）可以在结果后写约束（`(extern @pure (weight t:(table k v)) num where k: weighted)`、`(extern @pure (distinct l:[a]) [a] where a: eq)`）。登记的源的 trait 在读它们的 `extern` 声明之前就读好，所以 `where` 可以写任何登记的源的 trait（本模块的、每个程序打开的模块的，或写全名）。实现在 Rust 里用 `Call::dicts` 读这些实现的字典（按 `where` 的先后；只在 crate 里面，《[宿主怎样登记](host.md)》 第 3 节），经 `Dict::eq`、`Dict::show`、`Dict::call` 调用它们的方法。程序不写约束，写了报 `a program writes no constraints: the check gives them`。
+- **登记的源**里 `extern` 声明（`impl` 的方法和别的内置函数）可以在结果后写约束（`(extern @pure (weight t:(table k v)) num where k: weighted)`、`(extern @pure (distinct l:[a]) [a] where a: eq)`）。登记的源的 trait 在读它们的 `extern` 声明之前就读好，所以 `where` 可以写任何登记的源的 trait（本模块的、每个程序打开的模块的，或写全名）。实现的宿主函数把这些实现的字典作为泛型的类型参数收下（每个约束一个 `&E`，`E` 是 trait 的 `@rust` 给出的 Rust trait，按签名写约束的次序；进程里是 `RunDict`，《[宿主怎样登记](host.md#dictionaries)》 第 3 节），照 Rust 调用它们的方法（`eq.eq(cx, a, b)`）。程序不写约束，写了报 `a program writes no constraints: the check gives them`。
 - **重新定义**一个带约束的 `def`（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）时，新的函数体只能要原来签名里有的约束（可以更少）：之前读好的调用按原来的约束传实现。多要的报 `f is defined before as (f x:a) text where a: pretty; a later definition replaces it only with the same signature, not (f x:a) text where a: pretty + size_of`。
 
 <a id="when"></a>
@@ -141,6 +142,8 @@ METHOD := [@pure] (MNAME PARAM:TYPE ...) RESULT
   @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a)
 (trait @display (show a) @pure (show x:a) text)   # 模块 io：x 写成的文本
 ```
+
+源里还给每个写了 `@rust`（第 1 节）：Rust trait `tenon_lang::rt::num::Eq`（方法 `eq`）、`rt::num::Ord`（`lt`）、`rt::num::Arith`（`add sub mul div`）、`rt::io::Show`（`show`）。
 
 - **角色的属性**：`@equality`、`@order`、`@display` 告诉核心这个 trait 担任的角色：`@equality` 的方法是比较（`distinct`、`==` 的元组规则、结构化的比较），`@order` 的是先后，`@display` 的是 `print` 和程序的值的写出；元组的规则和 `@derive` 只对这三个。核心按属性找它们，不按名字。属性写在 `trait` 之后、头之前，每个 trait 至多一个（`trait eq has one role; found @equality and @order`），每个属性至多一个 trait 有（`@equality is declared on eq and on eq2: one trait has it`），方法要合这个角色：`@equality`、`@order` 的 trait 只有一个方法、是两个参数类型的值给出 `num` 的运算符，`@display` 的只有一个方法、取一个参数类型的值给出 `text`；别的属性报 `unknown attribute @hash; known: @equality @order @display`。这些是读登记的源时的错误；程序的 trait 不能写属性（`trait same2: @equality is written only in the sources the language and the host register`）。
 
