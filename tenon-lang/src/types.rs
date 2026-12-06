@@ -421,7 +421,7 @@ impl Ty {
     }
 
     /// `f` on each variable, bottom up.
-    pub(crate) fn map_vars(&self, f: &mut dyn FnMut(u32) -> Ty) -> Ty {
+    pub fn map_vars(&self, f: &mut dyn FnMut(u32) -> Ty) -> Ty {
         if !self.has_vars() {
             return self.clone();
         }
@@ -990,7 +990,7 @@ impl Sig {
 
     /// The type variable of its last `TYPE...` parameter where no other parameter and not the
     /// result has it: each argument there gives it a type of its own (`print`).
-    pub(crate) fn each(&self) -> Option<u32> {
+    pub fn each(&self) -> Option<u32> {
         let (p, rest) = self.params.split_last()?;
         let Ty::Var(k) = p.ty else { return None };
         let mut others = rest.iter().chain(&self.last).map(|p| &p.ty).chain([&self.result]);

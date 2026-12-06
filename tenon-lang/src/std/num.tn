@@ -24,9 +24,9 @@
 
 # Values that compare: a == b is 1 when a equals b, a != b is !(a == b). A tuple has it where
 # the type of each position has it, compared position by position.
-(trait @equality (eq a)
+(trait @equality @rust tenon_lang::rt::num::Eq (eq a)
   # 1 when x equals y.
-  @pure (== x:a y:a) num)
+  @pure @rust eq (== x:a y:a) num)
 
 # Numbers are equal when they are the same number.
 (impl (eq num) (extern @rust tenon_lang::rt::num::eq_num @pure (== x:num y:num) num))
@@ -46,9 +46,9 @@
 # Values in an order: a < b is 1 when a comes before b; a > b is b < a, a <= b is !(b < a),
 # a >= b is !(a < b). A tuple has it where the type of each position has it, ordered by its
 # first position, then by the next where those are equal.
-(trait @order (ord a)
+(trait @order @rust tenon_lang::rt::num::Ord (ord a)
   # 1 when x comes before y.
-  @pure (< x:a y:a) num)
+  @pure @rust lt (< x:a y:a) num)
 
 # Numbers from the least, inf last.
 (impl (ord num) (extern @rust tenon_lang::rt::num::less_num @pure (< x:num y:num) num))
@@ -66,15 +66,15 @@
 (def @inline (>= x y) !(x < y))
 
 # Values with arithmetic: + - * /.
-(trait (arith a)
+(trait @rust tenon_lang::rt::num::Arith (arith a)
   # x plus y.
-  @pure (+ x:a y:a) a
+  @pure @rust add (+ x:a y:a) a
   # x minus y.
-  @pure (- x:a y:a) a
+  @pure @rust sub (- x:a y:a) a
   # x times y.
-  @pure (* x:a y:a) a
+  @pure @rust mul (* x:a y:a) a
   # x divided by y.
-  @pure (/ x:a y:a) a)
+  @pure @rust div (/ x:a y:a) a)
 
 # Numbers, inf as +infinity: - stops at 0 and / rounds down.
 (impl (arith num)

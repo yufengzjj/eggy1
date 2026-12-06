@@ -178,6 +178,20 @@ fn install_reports_carriers_and_rust_types_that_do_not_fit() {
     assert!(e.ends_with("gives a text"), "{e}");
 }
 
+fn no_dictionary(l: Vec<crate::Value>) -> Vec<crate::Value> {
+    l
+}
+
+#[test]
+fn install_reports_dictionaries_that_do_not_fit() {
+    let e = error(&[lib("(rust crate::tests::builtins)
+# f.
+(extern @pure (f l:[a]) [a] where a: eq)", |l| {
+        l.typed("t1.f", typed!(no_dictionary));
+    })]);
+    assert!(e.ends_with("takes 0 dictionaries right after the context; it takes one for each constraint of the declaration, 1"), "{e}");
+}
+
 #[test]
 fn install_reports_foreign_types_without_their_rust_types() {
     let thing = "# A thing.\n(foreign thing obj)";
@@ -280,17 +294,5 @@ fn every_builtin_parses_to_its_application() {
             crate::ast::Pipe::Lit(l) => assert_eq!(Some(l), crate::builtins::constant(&crate::builtins::builtin(&s.full()).unwrap()).as_ref(), "{def} is folded"),
             p => panic!("{def}: {p:?}"),
         }
-    }
-}
-
-#[test]
-fn std_shapes_fit_their_declarations() {
-    super::install();
-    let shapes = crate::std::shapes();
-    assert!(!shapes.is_empty());
-    for (full, ..) in shapes {
-        let b = builtin(full).unwrap_or_else(|| panic!("{full} is not declared"));
-        let s = crate::std::shaped(b.sig).unwrap_or_else(|| panic!("{full} has no shapes"));
-        crate::registry::check_shaped(b.sig, s).unwrap();
     }
 }

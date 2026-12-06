@@ -76,27 +76,33 @@ pub(crate) struct Extern {
     pub(crate) wheres: Vec<(String, Vec<String>)>,
 }
 
-/// A method of a `trait` item as written.
+/// A method of a `trait` item as written, with the Rust name its `@rust NAME` gives.
 pub(crate) struct MethodDecl {
     pub(crate) attrs: Vec<String>,
+    pub(crate) rust: Option<String>,
     pub(crate) name: String,
     pub(crate) params: Vec<(String, String, bool)>,
     pub(crate) result: Option<String>,
 }
 
-/// The `trait` item `toks` hold, `(trait [@ATTR] (NAME a) METHOD ...)`: its attributes, its
-/// name, its parameters as written and its methods.
-pub(crate) fn trait_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<String>, Vec<MethodDecl>), String> {
+/// A `trait` item as written: its attributes, the Rust path of its `@rust PATH`, its name, its
+/// parameters and its methods.
+pub(crate) struct TraitDecl {
+    pub(crate) attrs: Vec<String>,
+    pub(crate) rust: Option<String>,
+    pub(crate) name: String,
+    pub(crate) params: Vec<String>,
+    pub(crate) methods: Vec<MethodDecl>,
+}
+
+/// The `trait` item `toks` hold, `(trait [@ATTR] (NAME a) METHOD ...)`.
+pub(crate) fn trait_item(toks: &[Tok]) -> Result<TraitDecl, String> {
     let mut r = Reader { toks, at: 0, pattern: false };
     let bad = |r: &Reader| format!("expected (trait [@ATTR] (NAME a) (METHOD PARAM:TYPE ...) RESULT ...), found {}", r.found());
     if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "trait") {
         return Err(bad(&r));
     }
-    let mut attrs = Vec::new();
-    while r.peek() == Some(&Tok::At) {
-        r.at += 1;
-        attrs.push(r.name("an attribute after @")?);
-    }
+    let (attrs, rust) = r.attrs()?;
     if r.next() != Some(Tok::Open) {
         return Err(bad(&r));
     }
@@ -108,11 +114,7 @@ pub(crate) fn trait_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<Strin
     r.at += 1;
     let mut methods = Vec::new();
     while r.peek() != Some(&Tok::Close) {
-        let mut attrs = Vec::new();
-        while r.peek() == Some(&Tok::At) {
-            r.at += 1;
-            attrs.push(r.name("an attribute after @")?);
-        }
+        let (attrs, method_rust) = r.attrs()?;
         let (name, params, param_attrs) = r.signature("(trait")?;
         if let Some((_, a)) = param_attrs.first() {
             return Err(format!("{name}: @{a}: the parameters of a method take no attributes"));
@@ -121,14 +123,14 @@ pub(crate) fn trait_item(toks: &[Tok]) -> Result<(Vec<String>, String, Vec<Strin
             Some(Tok::Close | Tok::At) | None => None,
             _ => Some(r.type_text()?),
         };
-        methods.push(MethodDecl { attrs, name, params, result });
+        methods.push(MethodDecl { attrs, rust: method_rust, name, params, result });
     }
     r.at += 1;
     r.end()?;
     if methods.is_empty() {
         return Err(format!("trait {name} has no methods: write (trait ({name} a) (METHOD PARAM:TYPE ...) RESULT)"));
     }
-    Ok((attrs, name, params, methods))
+    Ok(TraitDecl { attrs, rust, name, params, methods })
 }
 
 /// The head of the `impl` item `toks` hold, `(impl (TRAIT TYPE) ...)`: the trait's name and the
@@ -685,8 +687,8 @@ impl<'t> Reader<'t> {
         Ok(Extern { attrs, path, name, params, tails, result, wheres })
     }
 
-    /// The attributes `@ATTR ...` of an `extern` or `foreign` item, and the Rust path of its
-    /// `@rust PATH`.
+    /// The attributes `@ATTR ...` of an `extern`, `foreign` or `trait` item or a method, and the
+    /// Rust path of its `@rust PATH`.
     fn attrs(&mut self) -> Result<(Vec<String>, Option<String>), String> {
         let (mut attrs, mut path) = (Vec::new(), None);
         while matches!(self.peek(), Some(Tok::At)) {

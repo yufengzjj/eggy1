@@ -22,16 +22,16 @@
 (extern @pure (keys t:(table a b)) [a])
 
 # A weight of the values of a type, for the tests of traits.
-(trait (weighted a) @pure (weight x:a) num)
+(trait @rust crate::tests::table::Weighted (weighted a) @pure (weight x:a) num)
 
 # The weight of a number is itself.
 (impl (weighted num) (def (weight x) x))
 
 # The weight of a table is the sum of the weights of its keys.
-(impl (weighted (table k v)) (extern @pure (weight t:(table k v)) num where k: weighted))
+(impl (weighted (table k v)) (extern @rust crate::tests::table::weigh @pure (weight t:(table k v)) num where k: weighted))
 
 # Tables are equal when they have equal keys in the same order with equal values.
-(impl (eq (table k v)) (extern @pure (== x:(table k v) y:(table k v)) num where k: eq, v: eq))
+(impl (eq (table k v)) (extern @rust crate::tests::table::eq_table @pure (== x:(table k v) y:(table k v)) num where k: eq, v: eq))
 
 # A table as table(k: v, ...).
-(impl (show (table k v)) (extern @pure (show t:(table k v)) text where k: show, v: show))
+(impl (show (table k v)) (extern @rust crate::tests::table::show_table @pure (show t:(table k v)) text where k: show, v: show))

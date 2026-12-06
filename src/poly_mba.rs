@@ -20,13 +20,13 @@ type Poly = BTreeMap<Mono, u64>;
 /// Constants `build` shifts the factors of a product by.
 const SHIFTS: [i64; 3] = [-1, 0, 1];
 
-struct Expansion<'a, 's, 'r> {
+struct Expansion<'a, 'sf, 's, 'rf, 'r> {
     w: &'a Ctx,
     /// Rebuilds the leaves and the factors with a constant bitwise operation.
-    sub: &'a Sub<'a, 's>,
+    sub: &'a Sub<'sf, 's>,
     /// Rebuilds the linear cofactors, memoized under the memo key; `None` where nothing is
     /// built.
-    region: Option<(&'a Sub<'a, 'r>, Key)>,
+    region: Option<(&'a Sub<'rf, 'r>, Key)>,
     leaves: Vec<T>,
     lim: Lims,
     built: std::cell::RefCell<crate::eval::FastMap<(Poly, bool), T>>,
@@ -39,13 +39,13 @@ struct Expansion<'a, 's, 'r> {
     base: Vec<Conj>,
 }
 
-impl<'a, 's, 'r> Expansion<'a, 's, 'r> {
+impl<'a, 'sf, 's, 'rf, 'r> Expansion<'a, 'sf, 's, 'rf, 'r> {
     fn new(
         w: &'a Ctx,
         lim: &Lims,
         atoms: Vec<u64>,
-        sub: &'a Sub<'a, 's>,
-        region: Option<(&'a Sub<'a, 'r>, Key)>,
+        sub: &'a Sub<'sf, 's>,
+        region: Option<(&'a Sub<'rf, 'r>, Key)>,
     ) -> Self {
         Expansion { w, sub, region, lim: *lim, leaves: Vec::new(), built: Default::default(), builds: Default::default(), linear: Default::default(), atoms, base: Vec::new() }
     }

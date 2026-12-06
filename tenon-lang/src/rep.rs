@@ -1,12 +1,14 @@
 //! How the core holds values and how Rust code reads and makes them: the carriers, `Rep` for
-//! the Rust types of a carrier, and the adapters that make a typed host function a built-in
-//! (`NativeFn::of`), reading each argument as the type of its parameter.
+//! the Rust types of a carrier, the adapters that make a typed host function a built-in
+//! (`NativeFn::of`), reading each argument as the type of its parameter, and the dictionaries a
+//! run in process gives such a function (`RunDict`, `RunApply`).
 
 use super::builtins::{NativeFn, Typed};
 use super::call::Call;
 use super::error::Error;
 use super::eval::{Cx, Last, Value};
-use super::step::{ArgCond, ArgStep, Cond, Step, Tail, TailParam};
+use super::step::{RunCond, RunStep, Tail, TailParam};
+use super::traits::Dict;
 use super::value::{Foreign, Obj};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -38,7 +40,9 @@ impl Carrier {
 /// of the foreign type the Rust type of this id holds, of `X?`, of a tuple; a function from
 /// the first to the second (`Step`), a condition on the first (`Cond`), the functions of a
 /// parameter written `...` (`Many`), the run's context (`Cx`), a `@tail` parameter called on
-/// the first (`TailParam`), and a result that has one called on the first (`Tail`).
+/// the first (`TailParam`), a result that has one called on the first (`Tail`), the dictionary
+/// of a constraint (`Dict`), a value with the dictionary of its own type whose method gives the
+/// first (`Apply`), and no value (`Nothing`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shape {
     Any,
@@ -54,6 +58,9 @@ pub enum Shape {
     Cx,
     TailParam(Box<Shape>),
     Tail(Box<Shape>),
+    Dict,
+    Apply(Box<Shape>),
+    Nothing,
 }
 
 impl std::fmt::Display for Shape {
@@ -75,6 +82,9 @@ impl std::fmt::Display for Shape {
             Shape::Cx => f.write_str("the context"),
             Shape::TailParam(a) => write!(f, "a @tail parameter on {a}"),
             Shape::Tail(a) => write!(f, "a @tail parameter's call on {a}"),
+            Shape::Dict => f.write_str("a dictionary"),
+            Shape::Apply(r) => write!(f, "a value with its dictionary giving {r}"),
+            Shape::Nothing => f.write_str("no value"),
         }
     }
 }
@@ -471,6 +481,17 @@ impl Ret for Value {
     }
 }
 
+/// No value: a function without a result.
+impl Ret for () {
+    fn shape() -> Shape {
+        Shape::Nothing
+    }
+    #[inline]
+    fn ret(self) -> Result<Value, Error> {
+        Ok(Value::Nothing)
+    }
+}
+
 impl Ret for Vec<Value> {
     fn shape() -> Shape {
         Shape::Seq(Box::new(Shape::Any))
@@ -551,6 +572,25 @@ impl Data for Value {
     }
 }
 
+/// `X?`: none or the `some` of a value.
+impl<T: Data + Clone> Data for Option<T> {
+    #[inline]
+    fn make(self) -> Value {
+        Value::opt(self.map(Data::make))
+    }
+    #[inline]
+    fn with_value<R>(&self, f: impl FnOnce(&Value) -> R) -> R {
+        f(&self.clone().make())
+    }
+    #[inline]
+    fn read(v: Value) -> Option<T> {
+        v.into_some().map(T::read)
+    }
+    fn shape() -> Shape {
+        Shape::Opt(Box::new(T::shape()))
+    }
+}
+
 impl Data for Vec<Value> {
     #[inline]
     fn make(self) -> Value {
@@ -570,17 +610,22 @@ impl Data for Vec<Value> {
 }
 
 /// A parameter of a typed host function before its last: a value (`Arg`), a function
-/// (`&dyn Step`), a condition (`&dyn Cond`), the functions of a parameter written `...`
-/// (`&[&dyn Step]`), a `@tail` parameter (`TailParam`) or the run's context (`&Cx`, first). The derived code holds what the
-/// call gives for it (`Hold`), views it (`View`) and passes the view on (`Of`).
+/// (`&RunStep`), a condition (`&RunCond`), the functions of a parameter written `...`
+/// (`&[RunStep]`), a `@tail` parameter (`TailParam`), the run's context (`&Cx`, first) or the
+/// dictionary of a constraint (`&RunDict`, after the context, one per `where` in order). The
+/// derived code holds what the call gives for it (`Hold`), views it (`View`) and passes the view
+/// on (`Of`).
 pub trait HostArg {
     type Hold<'c>;
     type View<'h>;
     type Of<'v>;
-    /// The arguments of the call it takes: 0 for the context.
+    /// The arguments of the call it takes: 0 for the context and a dictionary.
     const TAKES: usize = 1;
+    /// The dictionaries of the call it takes.
+    const DICTS: usize = 0;
     const BORROWED: bool = false;
-    fn hold<'c>(c: &'c Call<'c>, i: usize) -> Self::Hold<'c>;
+    /// What the call `c` gives for it: argument `i`, dictionary `d`.
+    fn hold<'c>(c: &'c Call<'c>, i: usize, d: usize) -> Self::Hold<'c>;
     fn view<'h>(h: &'h Self::Hold<'_>) -> Self::View<'h>;
     fn of<'v>(v: &'v Self::View<'_>) -> Self::Of<'v>;
     fn shape() -> Shape;
@@ -592,7 +637,7 @@ impl<A: Arg> HostArg for A {
     type Of<'v> = A::Of<'v>;
     const BORROWED: bool = A::BORROWED;
     #[inline]
-    fn hold<'c>(c: &'c Call<'c>, i: usize) -> &'c Value {
+    fn hold<'c>(c: &'c Call<'c>, i: usize, _: usize) -> &'c Value {
         c.value(i)
     }
     #[inline]
@@ -608,44 +653,44 @@ impl<A: Arg> HostArg for A {
     }
 }
 
-impl<'s, X: Data + 'static, Y: Data + 'static> HostArg for &'s (dyn Step<X, Y> + 's) {
-    type Hold<'c> = ArgStep<'c>;
-    type View<'h> = &'h (dyn Step<X, Y> + 'h);
-    type Of<'v> = &'v (dyn Step<X, Y> + 'v);
+impl<'s, X: Data + 'static, Y: Data + 'static> HostArg for &'s RunStep<X, Y> {
+    type Hold<'c> = RunStep<X, Y>;
+    type View<'h> = &'h RunStep<X, Y>;
+    type Of<'v> = &'v RunStep<X, Y>;
     const BORROWED: bool = true;
     #[inline]
-    fn hold<'c>(c: &'c Call<'c>, i: usize) -> ArgStep<'c> {
-        ArgStep::new(c, i)
+    fn hold<'c>(_: &'c Call<'c>, i: usize, _: usize) -> RunStep<X, Y> {
+        RunStep::new(i)
     }
     #[inline]
-    fn view<'h>(h: &'h ArgStep<'_>) -> &'h (dyn Step<X, Y> + 'h) {
+    fn view<'h>(h: &'h RunStep<X, Y>) -> &'h RunStep<X, Y> {
         h
     }
     #[inline]
-    fn of<'v>(v: &'v &(dyn Step<X, Y> + '_)) -> &'v (dyn Step<X, Y> + 'v) {
-        *v
+    fn of<'v>(v: &'v &RunStep<X, Y>) -> &'v RunStep<X, Y> {
+        v
     }
     fn shape() -> Shape {
         Shape::Step(Box::new(X::shape()), Box::new(Y::shape()))
     }
 }
 
-impl<'s, X: Data + 'static> HostArg for &'s (dyn Cond<X> + 's) {
-    type Hold<'c> = ArgCond<'c>;
-    type View<'h> = &'h (dyn Cond<X> + 'h);
-    type Of<'v> = &'v (dyn Cond<X> + 'v);
+impl<'s, X: Data + 'static> HostArg for &'s RunCond<X> {
+    type Hold<'c> = RunCond<X>;
+    type View<'h> = &'h RunCond<X>;
+    type Of<'v> = &'v RunCond<X>;
     const BORROWED: bool = true;
     #[inline]
-    fn hold<'c>(c: &'c Call<'c>, i: usize) -> ArgCond<'c> {
-        ArgCond::new(c, i)
+    fn hold<'c>(_: &'c Call<'c>, i: usize, _: usize) -> RunCond<X> {
+        RunCond::new(i)
     }
     #[inline]
-    fn view<'h>(h: &'h ArgCond<'_>) -> &'h (dyn Cond<X> + 'h) {
+    fn view<'h>(h: &'h RunCond<X>) -> &'h RunCond<X> {
         h
     }
     #[inline]
-    fn of<'v>(v: &'v &(dyn Cond<X> + '_)) -> &'v (dyn Cond<X> + 'v) {
-        *v
+    fn of<'v>(v: &'v &RunCond<X>) -> &'v RunCond<X> {
+        v
     }
     fn shape() -> Shape {
         Shape::Cond(Box::new(X::shape()))
@@ -654,19 +699,20 @@ impl<'s, X: Data + 'static> HostArg for &'s (dyn Cond<X> + 's) {
 
 /// The functions of a parameter written `...`: the arguments from its position to the last
 /// written.
-impl<'s, X: Data + 'static, Y: Data + 'static> HostArg for &'s [&'s (dyn Step<X, Y> + 's)] {
-    type Hold<'c> = Vec<ArgStep<'c>>;
-    type View<'h> = Vec<&'h (dyn Step<X, Y> + 'h)>;
-    type Of<'v> = &'v [&'v (dyn Step<X, Y> + 'v)];
+impl<'s, X: Data + 'static, Y: Data + 'static> HostArg for &'s [RunStep<X, Y>] {
+    type Hold<'c> = Vec<RunStep<X, Y>>;
+    type View<'h> = &'h [RunStep<X, Y>];
+    type Of<'v> = &'v [RunStep<X, Y>];
     const BORROWED: bool = true;
-    fn hold<'c>(c: &'c Call<'c>, i: usize) -> Vec<ArgStep<'c>> {
-        (i..c.arg_count()).map(|k| ArgStep::new(c, k)).collect()
-    }
-    fn view<'h>(h: &'h Vec<ArgStep<'_>>) -> Vec<&'h (dyn Step<X, Y> + 'h)> {
-        h.iter().map(|s| s as &dyn Step<X, Y>).collect()
+    fn hold<'c>(c: &'c Call<'c>, i: usize, _: usize) -> Vec<RunStep<X, Y>> {
+        (i..c.arg_count()).map(RunStep::new).collect()
     }
     #[inline]
-    fn of<'v>(v: &'v Vec<&(dyn Step<X, Y> + '_)>) -> &'v [&'v (dyn Step<X, Y> + 'v)] {
+    fn view<'h>(h: &'h Vec<RunStep<X, Y>>) -> &'h [RunStep<X, Y>] {
+        h
+    }
+    #[inline]
+    fn of<'v>(v: &'v &[RunStep<X, Y>]) -> &'v [RunStep<X, Y>] {
         v
     }
     fn shape() -> Shape {
@@ -680,7 +726,7 @@ impl<X: Data + 'static> HostArg for TailParam<X> {
     type Of<'v> = TailParam<X>;
     const BORROWED: bool = true;
     #[inline]
-    fn hold<'c>(_: &'c Call<'c>, i: usize) -> usize {
+    fn hold<'c>(_: &'c Call<'c>, i: usize, _: usize) -> usize {
         i
     }
     #[inline]
@@ -697,17 +743,17 @@ impl<X: Data + 'static> HostArg for TailParam<X> {
 }
 
 impl<'s, 't> HostArg for &'s Cx<'t> {
-    type Hold<'c> = &'c Cx<'c>;
+    type Hold<'c> = Cx<'c>;
     type View<'h> = &'h Cx<'h>;
     type Of<'v> = &'v Cx<'v>;
     const TAKES: usize = 0;
     const BORROWED: bool = true;
     #[inline]
-    fn hold<'c>(c: &'c Call<'c>, _: usize) -> &'c Cx<'c> {
-        c.cx()
+    fn hold<'c>(c: &'c Call<'c>, _: usize, _: usize) -> Cx<'c> {
+        Cx::of_call(c)
     }
     #[inline]
-    fn view<'h>(h: &'h &Cx<'_>) -> &'h Cx<'h> {
+    fn view<'h>(h: &'h Cx<'_>) -> &'h Cx<'h> {
         h
     }
     #[inline]
@@ -716,6 +762,150 @@ impl<'s, 't> HostArg for &'s Cx<'t> {
     }
     fn shape() -> Shape {
         Shape::Cx
+    }
+}
+
+/// The dictionary of a constraint a typed host function is given in a run in process: the
+/// type `E: TRAIT` of a function generic in its dictionaries is registered at it
+/// (`typed!(distinct::<Value, RunDict>)`), and a library implements its Rust trait of each
+/// Tenon trait for it with `run_dict!`. The method runs in the run of the context it is given.
+pub struct RunDict(Dict);
+
+impl RunDict {
+    /// The method at place `k` of its trait on `args`, the values of its parameters in order.
+    #[inline]
+    pub fn call<P: DictArgs, R: Data>(&self, cx: &Cx, k: usize, args: P) -> Result<R, Error> {
+        args.with(|vals, last| self.0.apply(k, vals, last, &super::eval::Run::of_cx(cx))).map(R::read)
+    }
+}
+
+impl<'s> HostArg for &'s RunDict {
+    type Hold<'c> = RunDict;
+    type View<'h> = &'h RunDict;
+    type Of<'v> = &'v RunDict;
+    const TAKES: usize = 0;
+    const DICTS: usize = 1;
+    const BORROWED: bool = true;
+    #[inline]
+    fn hold<'c>(c: &'c Call<'c>, _: usize, d: usize) -> RunDict {
+        RunDict(c.dicts()[d].clone())
+    }
+    #[inline]
+    fn view<'h>(h: &'h RunDict) -> &'h RunDict {
+        h
+    }
+    #[inline]
+    fn of<'v>(v: &'v &RunDict) -> &'v RunDict {
+        v
+    }
+    fn shape() -> Shape {
+        Shape::Dict
+    }
+}
+
+/// The values a method of a dictionary is called on (`RunDict::call`): a tuple of references.
+pub trait DictArgs {
+    /// `f` on the values of all but the last and the value of the last.
+    fn with<T>(self, f: impl FnOnce(&[Value], &Value) -> T) -> T;
+}
+
+impl<A: Data> DictArgs for (&A,) {
+    #[inline]
+    fn with<T>(self, f: impl FnOnce(&[Value], &Value) -> T) -> T {
+        self.0.with_value(|a| f(&[], a))
+    }
+}
+
+impl<A: Data, B: Data> DictArgs for (&A, &B) {
+    #[inline]
+    fn with<T>(self, f: impl FnOnce(&[Value], &Value) -> T) -> T {
+        self.0.with_value(|a| self.1.with_value(|b| f(std::slice::from_ref(a), b)))
+    }
+}
+
+impl<A: Data, B: Data, C: Data> DictArgs for (&A, &B, &C) {
+    #[inline]
+    fn with<T>(self, f: impl FnOnce(&[Value], &Value) -> T) -> T {
+        self.0.with_value(|a| self.1.with_value(|b| self.2.with_value(|c| f(&[a.clone(), b.clone()], c))))
+    }
+}
+
+/// The implementation of the Rust traits `TRAIT<A>` of a library for `RunDict`, each method
+/// the method at its place of the Tenon trait, its parameters references and its result a
+/// `Result` (`tenon-lang/docs/host.md` 3):
+/// `run_dict! { impl<A> Eq<A> { fn eq(x: &A, y: &A) -> u64; } }`.
+#[macro_export]
+macro_rules! run_dict {
+    ($(impl<$a:ident> $tr:path { $($m:tt)* })*) => {$(
+        impl<$a: $crate::Data> $tr for $crate::RunDict {
+            $crate::run_dict!(@methods 0usize; $($m)*);
+        }
+    )*};
+    (@methods $k:expr;) => {};
+    (@methods $k:expr; fn $m:ident($($x:ident: $t:ty),*) -> $r:ty; $($rest:tt)*) => {
+        #[inline]
+        fn $m(&self, cx: &$crate::Cx, $($x: $t),*) -> Result<$r, $crate::Error> {
+            self.call(cx, $k, ($($x,)*))
+        }
+        $crate::run_dict!(@methods $k + 1; $($rest)*);
+    };
+}
+
+/// An argument of a parameter `x:a...` whose arguments each have a type of their own (`print`),
+/// with the dictionary of the constraint on its type: `apply` is the method at place `k` of
+/// that trait, a method of one parameter, on it.
+pub trait Apply<R> {
+    fn apply(&self, cx: &Cx, k: usize) -> Result<R, Error>;
+}
+
+/// An argument and its dictionary in a run in process (`Apply`).
+pub struct RunApply {
+    v: Value,
+    dict: RunDict,
+}
+
+impl<R: Data> Apply<R> for RunApply {
+    #[inline]
+    fn apply(&self, cx: &Cx, k: usize) -> Result<R, Error> {
+        self.dict.call(cx, k, (&self.v,))
+    }
+}
+
+/// The last parameter of a typed host function for a parameter `x:a...` whose arguments each
+/// have a type of their own: what the call gives for it from argument `i` and dictionary `d`
+/// on (`hold`), the value it is given where it writes none, viewed and passed on as `HostArg`
+/// does.
+pub trait EachArg {
+    type Hold<'c>;
+    type View<'h>;
+    type Of<'v>;
+    fn hold<'c>(c: &'c Call<'c>, i: usize, d: usize, last: &Value) -> Self::Hold<'c>;
+    fn view<'h>(h: &'h Self::Hold<'_>) -> Self::View<'h>;
+    fn of<'v>(v: &'v Self::View<'_>) -> Self::Of<'v>;
+    fn shape() -> Shape;
+}
+
+impl<'s, R: Data + 'static> EachArg for &'s [&'s (dyn Apply<R> + 's)] {
+    type Hold<'c> = Vec<RunApply>;
+    type View<'h> = Vec<&'h (dyn Apply<R> + 'h)>;
+    type Of<'v> = &'v [&'v (dyn Apply<R> + 'v)];
+    fn hold<'c>(c: &'c Call<'c>, i: usize, d: usize, last: &Value) -> Vec<RunApply> {
+        let mut vals: Vec<Value> = c.values().get(i..).unwrap_or(&[]).to_vec();
+        if vals.is_empty() && !matches!(last, Value::Nothing) {
+            vals.push(last.clone());
+        }
+        let dicts = c.dicts();
+        vals.into_iter().zip(dicts.get(d..).unwrap_or(&[])).map(|(v, dict)| RunApply { v, dict: RunDict(dict.clone()) }).collect()
+    }
+    fn view<'h>(h: &'h Vec<RunApply>) -> Vec<&'h (dyn Apply<R> + 'h)> {
+        h.iter().map(|a| a as &dyn Apply<R>).collect()
+    }
+    #[inline]
+    fn of<'v>(v: &'v Vec<&(dyn Apply<R> + '_)>) -> &'v [&'v (dyn Apply<R> + 'v)] {
+        v
+    }
+    fn shape() -> Shape {
+        Shape::Many(Box::new(Shape::Apply(Box::new(R::shape()))))
     }
 }
 
@@ -795,33 +985,15 @@ macro_rules! natives {
         {
             #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
             fn native(self, path: &'static str) -> NativeFn {
-                let mut params = vec![$(<$a as HostArg>::shape(),)* $(<$last as Arg>::shape())?];
-                let takes_cx = params.first() == Some(&Shape::Cx);
-                if takes_cx {
-                    params.remove(0);
-                }
-                let mut borrowed = 0u32;
-                let mut k = 0;
-                $(if <$a as HostArg>::TAKES > 0 {
-                    borrowed |= (<$a as HostArg>::BORROWED as u32) << k;
-                    k += 1;
-                })*
-                $(borrowed |= (<$last as Arg>::BORROWED as u32) << k;)?
-                let typed = Typed {
-                    f: Arc::new(self),
-                    path,
-                    sig: std::any::type_name::<fn($($a,)* $($last)?) -> R>(),
-                    params,
-                    borrowed,
-                    result: <R as HostRet>::shape(),
-                    fallible: <R as HostRet>::FALLIBLE,
-                    takes_cx,
-                };
+                let shapes = vec![$((<$a as HostArg>::shape(), <$a as HostArg>::BORROWED),)* $((<$last as Arg>::shape(), <$last as Arg>::BORROWED))?];
+                let typed = typed(Arc::new(self), path, std::any::type_name::<fn($($a,)* $($last)?) -> R>(), shapes, <R as HostRet>::shape(), <R as HostRet>::FALLIBLE);
                 R::native(#[inline(always)] move |c, last| {
                     let mut keep: Option<Value> = None;
                     let mut k = 0;
-                    $(let $a = <$a as HostArg>::hold(c, k);
-                    k += <$a as HostArg>::TAKES;)*
+                    let mut d = 0;
+                    $(let $a = <$a as HostArg>::hold(c, k, d);
+                    k += <$a as HostArg>::TAKES;
+                    d += <$a as HostArg>::DICTS;)*
                     $(let $a = <$a as HostArg>::view(&$a);)*
                     $(let $a = <$a as HostArg>::of(&$a);)*
                     self($($a,)* $(<$last as Arg>::last(last, &mut keep))?).out()
@@ -852,6 +1024,53 @@ natives!(A B C D E G H I J K M N O P Q S; L);
 natives!(A B C D E G H I J K M N O P Q S T; L);
 natives!(A B C D E G H I J K M N O P Q S T U; L);
 natives!(A B C D E G H I J K M N O P Q S T U V; L);
+
+/// `Native` of a function whose last parameter is an `EachArg` (`print`).
+macro_rules! natives_each {
+    ($($a:ident)*) => {
+        impl<F, $($a: HostArg + 'static,)* X: EachArg + 'static, R: HostRet + 'static>
+            Native<fn($($a,)*) -> (R, X, ())> for F
+        where
+            F: Fn($($a,)* X) -> R
+                + for<'x> Fn($($a::Of<'x>,)* X::Of<'x>) -> R
+                + Copy + Send + Sync + 'static,
+        {
+            #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
+            fn native(self, path: &'static str) -> NativeFn {
+                let shapes = vec![$((<$a as HostArg>::shape(), <$a as HostArg>::BORROWED),)* (<X as EachArg>::shape(), true)];
+                let typed = typed(Arc::new(self), path, std::any::type_name::<fn($($a,)* X) -> R>(), shapes, <R as HostRet>::shape(), <R as HostRet>::FALLIBLE);
+                R::native(move |c, last| {
+                    let mut k = 0;
+                    let mut d = 0;
+                    $(let $a = <$a as HostArg>::hold(c, k, d);
+                    k += <$a as HostArg>::TAKES;
+                    d += <$a as HostArg>::DICTS;)*
+                    let x = <X as EachArg>::hold(c, k, d, last.get());
+                    $(let $a = <$a as HostArg>::view(&$a);)*
+                    let x = <X as EachArg>::view(&x);
+                    $(let $a = <$a as HostArg>::of(&$a);)*
+                    self($($a,)* <X as EachArg>::of(&x)).out()
+                }, typed)
+            }
+        }
+    };
+}
+
+natives_each!();
+natives_each!(A);
+natives_each!(A B);
+natives_each!(A B C);
+
+/// The `Typed` of the function `f` at `path` of the signature `sig`, its parameters' shapes and
+/// whether each is borrowed `shapes`, the context first where it takes it.
+fn typed(f: Arc<dyn std::any::Any + Send + Sync>, path: &'static str, sig: &'static str, mut shapes: Vec<(Shape, bool)>, result: Shape, fallible: bool) -> Typed {
+    let takes_cx = shapes.first().is_some_and(|(s, _)| *s == Shape::Cx);
+    if takes_cx {
+        shapes.remove(0);
+    }
+    let borrowed = shapes.iter().take(32).enumerate().fold(0u32, |m, (i, (_, b))| m | (*b as u32) << i);
+    Typed { f, path, sig, params: shapes.into_iter().map(|(s, _)| s).collect(), borrowed, result, fallible, takes_cx }
+}
 
 /// A function of the run's context alone.
 impl<F, R: Ret + 'static> Native<fn(&'static Cx<'static>) -> (R,)> for F

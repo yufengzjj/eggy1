@@ -7,7 +7,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use tenon_lang::{Cond, Cx, Error, Foreign, Global, INF, Library, RepRef, Start, Step, Tail, TailParam, Value, clock_ns, typed};
+use tenon_lang::{Cond, Cx, Error, Foreign, Global, INF, Library, RepRef, RunCond, RunStep, Start, Step, Tail, TailParam, Value, clock_ns, typed};
 
 /// A symbol: text that is a value of its own type.
 #[derive(Clone)]
@@ -81,7 +81,8 @@ thread_local! {
     static MEMO_HITS: Cell<u64> = const { Cell::new(0) };
 }
 
-type Syms<'s> = &'s dyn Step<Vec<Sym>, Vec<Sym>>;
+/// A function on lists of symbols, as a run in process gives it.
+type Syms = RunStep<Vec<Sym>, Vec<Sym>>;
 
 pub fn sym(s: &str) -> Sym {
     Sym(s.into())
@@ -198,7 +199,7 @@ fn joined(g: &[Sym]) -> Sym {
     Sym(g.iter().map(|s| s.0.to_string()).collect::<String>().into())
 }
 
-pub fn best(cx: &Cx, k: usize, ps: &[Syms], g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
+pub fn best<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, k: usize, ps: &[S], g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
     if past() {
         return Ok(g);
     }
@@ -215,14 +216,14 @@ pub fn best(cx: &Cx, k: usize, ps: &[Syms], g: Vec<Sym>) -> Result<Vec<Sym>, Err
     Ok(out)
 }
 
-pub fn on_chars(cx: &Cx, p: Syms, s: &Sym) -> Result<Sym, Error> {
+pub fn on_chars<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, s: &Sym) -> Result<Sym, Error> {
     if past() {
         return Ok(s.clone());
     }
     Ok(joined(&p.call(cx, each_char(s))?))
 }
 
-pub fn retry(cx: &Cx, c: &dyn Cond<Vec<Sym>>, a: Syms, b: Syms, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
+pub fn retry<C: Cond<Vec<Sym>>, P: Step<Vec<Sym>, Vec<Sym>>, Q: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, c: &C, a: &P, b: &Q, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
     if past() {
         return Ok(g);
     }
@@ -238,7 +239,7 @@ pub fn retry(cx: &Cx, c: &dyn Cond<Vec<Sym>>, a: Syms, b: Syms, g: Vec<Sym>) -> 
     Ok(if take { again } else { out })
 }
 
-pub fn relate(cx: &Cx, t: &Tally, k: (usize, usize), sub: Syms, s: &Sym) -> Result<Sym, Error> {
+pub fn relate<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, t: &Tally, k: (usize, usize), sub: &S, s: &Sym) -> Result<Sym, Error> {
     if past() {
         return Ok(s.clone());
     }
@@ -247,7 +248,7 @@ pub fn relate(cx: &Cx, t: &Tally, k: (usize, usize), sub: Syms, s: &Sym) -> Resu
     Ok(joined(&sub.call(cx, each_char(&s))?))
 }
 
-pub fn scope(cx: &Cx, p: Syms, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
+pub fn scope<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
     if past() {
         return Ok(g);
     }
@@ -259,22 +260,22 @@ pub fn scopes(cx: &Cx) -> u64 {
     cx.state::<Depth>().map_or(0, |d| d.0)
 }
 
-pub fn tag(cx: &Cx, _: &str, p: Syms, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
+pub fn tag<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, _: &str, p: &S, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
     if past() {
         return Ok(g);
     }
     p.call(cx, g)
 }
 
-pub fn counted(cx: &Cx, p: Syms, g: Vec<Sym>) -> Result<(Vec<Sym>, u64), Error> {
+pub fn counted<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<(Vec<Sym>, u64), Error> {
     let out = p.call(cx, g)?;
     let n = out.len() as u64;
     Ok((out, n))
 }
 
 /// `p` on `g`: where its body is `caps` mapped over the list, `caps` called here directly.
-fn run_fast(cx: &Cx, p: Syms, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
-    let direct = p.native().filter(|n| {
+fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
+    let direct = p.native(cx).filter(|n| {
         let b = n.builtin();
         b.module == "toy" && b.name == "caps" && n.junction().is_some_and(|d| d.is("toy.map"))
     });
@@ -291,11 +292,11 @@ fn run_fast(cx: &Cx, p: Syms, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
     }
 }
 
-pub fn memo(cx: &Cx, k: &str, t: &Tally, p: Syms, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
+pub fn memo<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, k: &str, t: &Tally, p: &S, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
     if past() {
         return Ok(g);
     }
-    let key = p.id().map(|id| (k.to_string(), id, format!("{:?}", g.iter().map(Sym::show).collect::<Vec<_>>())));
+    let key = p.id(cx).map(|id| (k.to_string(), id, format!("{:?}", g.iter().map(Sym::show).collect::<Vec<_>>())));
     if let Some(v) = key.as_ref().and_then(|k| MEMO.with(|m| m.borrow().get(k).cloned())) {
         MEMO_HITS.with(|h| h.set(h.get() + 1));
         return Ok(v);
@@ -363,14 +364,14 @@ pub fn library() -> Library {
     l.typed("toy.mode_seen", typed!(mode_seen));
     l.typed("toy.budget_seen", typed!(budget_seen));
     l.typed("toy.scopes", typed!(scopes));
-    l.typed("toy.on_chars", typed!(on_chars));
-    l.typed("toy.best", typed!(best));
-    l.typed("toy.retry", typed!(retry));
-    l.typed("toy.relate", typed!(relate));
-    l.typed("toy.scope", typed!(scope));
-    l.typed("toy.tag", typed!(tag));
-    l.typed("toy.counted", typed!(counted));
-    l.typed("toy.memo", typed!(memo));
+    l.typed("toy.on_chars", typed!(on_chars::<Syms>));
+    l.typed("toy.best", typed!(best::<Syms>));
+    l.typed("toy.retry", typed!(retry::<RunCond<Vec<Sym>>, Syms, Syms>));
+    l.typed("toy.relate", typed!(relate::<Syms>));
+    l.typed("toy.scope", typed!(scope::<Syms>));
+    l.typed("toy.tag", typed!(tag::<Syms>));
+    l.typed("toy.counted", typed!(counted::<Syms>));
+    l.typed("toy.memo", typed!(memo::<Syms>));
     l.typed("toy.skip", typed!(skip::<Value>));
     l.typed("toy.alt", typed!(alt::<Value>));
     l.on_start(start);

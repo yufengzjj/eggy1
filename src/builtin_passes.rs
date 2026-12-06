@@ -10,13 +10,13 @@ use crate::eval::{Op, Term, parse, size};
 use crate::lims::{BlockLims, DecLims, LinearLims, LowbitsLims, MinimalLims, PolishLims, PolyLims, RegionLims, RelateLims, SemiLims, SplitLims, TfuncLims, WideLims};
 use crate::linear_mba::{CLUSTERED, Ctx, GIVEN, Key, WIDE};
 use crate::{linear_mba, minimal, stats};
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::sync::LazyLock;
-use tenon_lang::{Arg, Cond, Cx, Data, Error, Foreign, Fun, Global, Library, NativeCall, Start, Step, Value, clock_ns, typed};
+use tenon_lang::{Arg, Cond, Cx, Data, Error, Foreign, Fun, Global, Library, NativeCall, RunCond, RunStep, Start, Step, Value, clock_ns, typed};
 
-/// A function on lists of terms a built-in is given.
-pub(crate) type Terms<'s> = &'s (dyn Step<Vec<Cand>, Vec<Cand>> + 's);
+/// A function on lists of terms a built-in is given in a run in process.
+type Terms = RunStep<Vec<Cand>, Vec<Cand>>;
 /// The memo key `mba.memo_key`.
 type MemoKey = (u64, u64, u64, u64, u64);
 /// The switches of `semi_linear`, `mba.semi_switches`.
@@ -33,19 +33,19 @@ pub fn library() -> Library {
     l.foreign::<Cand>(tenon_lang::rust_path!(crate::cand::Cand)).foreign::<Counter>(tenon_lang::rust_path!(crate::counter::Counter));
     crate::lims::register(&mut l);
     register_passes(&mut l);
-    l.typed("mba.scope", typed!(scope));
-    l.typed("mba.best", typed!(best));
-    l.typed("mba.retry", typed!(retry));
-    l.typed("mba.used", typed!(used));
-    l.typed("mba.regions", typed!(regions));
-    l.typed("mba.again", typed!(again));
-    l.typed("mba.tag", typed!(tag));
-    l.typed("mba.origin", typed!(origin));
+    l.typed("mba.scope", typed!(scope::<Terms>));
+    l.typed("mba.best", typed!(best::<Terms>));
+    l.typed("mba.retry", typed!(retry::<RunCond<Vec<Cand>>, Terms, Terms>));
+    l.typed("mba.used", typed!(used::<Terms>));
+    l.typed("mba.regions", typed!(regions::<Terms, Terms>));
+    l.typed("mba.again", typed!(again::<Terms, Terms>));
+    l.typed("mba.tag", typed!(tag::<Terms>));
+    l.typed("mba.origin", typed!(origin::<Terms>));
     l.typed("mba.label", typed!(label));
-    l.typed("mba.prepass", typed!(prepass));
+    l.typed("mba.prepass", typed!(prepass::<Terms>));
     l.typed("mba.egglog", typed!(egglog));
     l.typed("mba.take_minimal", typed!(take_minimal));
-    l.typed("mba.polish", typed!(polish));
+    l.typed("mba.polish", typed!(polish::<Terms>));
     l.typed("mba.reprint", typed!(reprint));
     l.typed("mba.settle", typed!(settle));
     l.typed("mba.skip", typed!(skip::<Value>));
@@ -235,7 +235,7 @@ pub fn skips() -> u64 {
 }
 
 /// `p` on a context of the type of the first element; on an empty list, `p` alone.
-pub(crate) fn scope(cx: &Cx, p: Terms, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn scope<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, p: &P, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -260,7 +260,7 @@ fn put_used(cx: &Cx, bits: u8) {
 }
 
 /// `(p's list, the bits of clustered (1) and wide_blocks (2) whose forms a pass kept while p ran)`.
-pub(crate) fn used(cx: &Cx, p: Terms, set: Vec<Cand>) -> Result<(Vec<Cand>, u64), Error> {
+pub(crate) fn used<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, p: &P, set: Vec<Cand>) -> Result<(Vec<Cand>, u64), Error> {
     let outer = take_used(cx);
     let out = p.call(cx, set);
     let bits = take_used(cx);
@@ -268,7 +268,7 @@ pub(crate) fn used(cx: &Cx, p: Terms, set: Vec<Cand>) -> Result<(Vec<Cand>, u64)
     Ok((out?, u64::from(bits & !GIVEN)))
 }
 
-pub(crate) fn tag(cx: &Cx, name: &str, trace: bool, p: Terms, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn tag<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, name: &str, trace: bool, p: &P, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -290,7 +290,7 @@ pub(crate) fn tag(cx: &Cx, name: &str, trace: bool, p: Terms, set: Vec<Cand>) ->
     Ok(out)
 }
 
-pub(crate) fn origin(cx: &Cx, name: &str, p: Terms, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn origin<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, name: &str, p: &P, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -301,7 +301,7 @@ pub(crate) fn origin(cx: &Cx, name: &str, p: Terms, set: Vec<Cand>) -> Result<Ve
     Ok(out.iter().map(|c| c.with_origin(name)).collect())
 }
 
-pub(crate) fn regions(cx: &Cx, sub: Terms, p: Terms, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn regions<S: Step<Vec<Cand>, Vec<Cand>>, P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, sub: &S, p: &P, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -336,7 +336,7 @@ pub(crate) fn regions(cx: &Cx, sub: Terms, p: Terms, set: Vec<Cand>) -> Result<V
     Ok(out)
 }
 
-pub(crate) fn again(cx: &Cx, sub: Terms, p: Terms, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn again<S: Step<Vec<Cand>, Vec<Cand>>, P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, sub: &S, p: &P, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -390,7 +390,7 @@ thread_local! {
     static WAITING: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(crate) fn best(cx: &Cx, k: usize, ps: &[Terms], set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn best<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, k: usize, ps: &[P], set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -410,7 +410,7 @@ pub(crate) fn best(cx: &Cx, k: usize, ps: &[Terms], set: Vec<Cand>) -> Result<Ve
     Ok(out)
 }
 
-pub(crate) fn retry(cx: &Cx, c: &dyn Cond<Vec<Cand>>, a: Terms, b: Terms, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn retry<C: Cond<Vec<Cand>>, P: Step<Vec<Cand>, Vec<Cand>>, Q: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, c: &C, a: &P, b: &Q, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -432,37 +432,38 @@ pub(crate) struct Sub<'f, 'a> {
     via: Via<'f, 'a>,
     /// How it runs at once (`FAST`): where its body is a call of a pass over one term or a
     /// polish pass (`Fun::native`); found on first use.
-    fast: std::cell::OnceCell<Option<FastPass>>,
+    fast: OnceCell<Option<(FastPass, NativeCall<'f>)>>,
+    id: OnceCell<Option<u64>>,
 }
 
 /// What a `Sub` runs: a function argument of a typed host function, which runs in the run of
 /// `cx`, or one of a call that `NativeCall::with_values` gives, which runs as a run of its own.
 enum Via<'f, 'a> {
-    Step(&'f Cx<'a>, Terms<'f>),
+    Step(&'f Cx<'a>, &'f dyn Step<Vec<Cand>, Vec<Cand>>),
     Fun(&'f Fun<'a>),
 }
 
 impl<'f, 'a> Sub<'f, 'a> {
-    pub(crate) fn new(cx: &'f Cx<'a>, step: Terms<'f>) -> Sub<'f, 'a> {
-        Sub { fast: std::cell::OnceCell::new(), via: Via::Step(cx, step) }
+    pub(crate) fn new<S: Step<Vec<Cand>, Vec<Cand>>>(cx: &'f Cx<'a>, step: &'f S) -> Sub<'f, 'a> {
+        Sub { fast: OnceCell::new(), id: OnceCell::new(), via: Via::Step(cx, step) }
     }
 
     pub(crate) fn of_fun(fun: &'f Fun<'a>) -> Sub<'f, 'a> {
-        Sub { fast: std::cell::OnceCell::new(), via: Via::Fun(fun) }
+        Sub { fast: OnceCell::new(), id: OnceCell::new(), via: Via::Fun(fun) }
     }
 
     /// Tells functions apart in memo keys (`Fun::id`).
     #[inline]
     pub(crate) fn id(&self) -> Option<u64> {
-        match self.via {
-            Via::Step(_, s) => s.id(),
+        *self.id.get_or_init(|| match self.via {
+            Via::Step(cx, s) => s.id(cx),
             Via::Fun(f) => f.id(),
-        }
+        })
     }
 
-    fn native(&self) -> Option<NativeCall<'_>> {
+    fn native(&self) -> Option<NativeCall<'f>> {
         match self.via {
-            Via::Step(_, s) => s.native(),
+            Via::Step(cx, s) => s.native(cx),
             Via::Fun(f) => f.native(),
         }
     }
@@ -478,10 +479,8 @@ impl<'f, 'a> Sub<'f, 'a> {
     /// Its main result on the term `t` of the run `w`: a pass over one term runs at once,
     /// counted as the pass it is; anything else on a context narrowed to `w`'s width.
     fn on<'t>(&self, t: In<'t>, w: &Ctx) -> Got<'t> {
-        let fast = *self.fast.get_or_init(|| fast_of(self.native()));
-        if let Some(fast) = fast
-            && let Some(n) = self.native()
-        {
+        let fast = self.fast.get_or_init(|| self.native().and_then(|n| Some((fast_of(&n)?, n))));
+        if let Some((fast, n)) = fast {
             return match n.with_values(|vals, funs| fast(t.get(), w, vals, funs)).inspect_err(Error::fail) {
                 Ok(Some(r)) => Got::New(r),
                 Ok(None) => Got::Same(t),
@@ -594,8 +593,7 @@ static FAST: LazyLock<Vec<Option<FastPass>>> = LazyLock::new(|| {
 /// The pass a function's body calls, where it is a pass over one term called by itself on each
 /// term: what mba's junctions `map` and `keep_some` make of a call in a place that takes
 /// [term]->[term].
-fn fast_of(n: Option<NativeCall>) -> Option<FastPass> {
-    let n = n?;
+fn fast_of(n: &NativeCall) -> Option<FastPass> {
     let each = n.junction().is_some_and(|d| d.is("mba.map") || d.is("mba.keep_some"));
     each.then(|| FAST.get(n.builtin().id).copied().flatten()).flatten()
 }
@@ -617,7 +615,7 @@ pub(crate) fn with_fns_in<R>(p: &tenon_lang::Compiled, names: [&str; 2], f: impl
 
 /// The polish `p` on each element, an element given back as the one of `set` it equals
 /// (`kept`).
-pub(crate) fn polish(cx: &Cx, p: Terms, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn polish<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, p: &P, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
     if past_deadline(0.0) || set.is_empty() {
         return Ok(set);
     }
@@ -626,7 +624,7 @@ pub(crate) fn polish(cx: &Cx, p: Terms, set: Vec<Cand>) -> Result<Vec<Cand>, Err
 }
 
 /// The polish `p` on `c` alone, as a scope of its own, when it makes it smaller.
-fn polish_one(cx: &Cx, p: Terms, c: &Cand) -> Option<Cand> {
+fn polish_one<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, p: &P, c: &Cand) -> Option<Cand> {
     let out = cx.scoped(|| p.call(cx, vec![c.clone()]));
     out.inspect_err(Error::fail).ok()?.into_iter().next().filter(|r| r.size() < c.size())
 }
@@ -674,7 +672,7 @@ pub(crate) fn pre_done(trace: bool, input: Vec<Cand>, set: Vec<Cand>) -> Vec<Can
 
 /// The pre-pass `p` on the term `main`, as a scope of its own: its main rebuild and the others
 /// to union with it; `main` itself when it gives none.
-pub(crate) fn prepass(cx: &Cx, p: Terms, main: &Cand) -> Vec<Cand> {
+pub(crate) fn prepass<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, p: &P, main: &Cand) -> Vec<Cand> {
     if past_deadline(0.0) {
         return vec![main.clone()];
     }
@@ -810,12 +808,12 @@ fn switches(s: SemiSwitches) -> [u64; 9] {
 /// has a switch, gives none without running where the switch is 0 (`linear_mba::switch`).
 macro_rules! passes {
     (
-        each { $($e:ident $(as $label:ident)? ($($ev:ident: $et:ty),*) ($($es:ident),*) |$t:ident, $w:ident| $body:expr;)* }
-        alternatives { $($a:ident [$bit:expr $(, $gate:ident)?] ($($av:ident: $at:ty),*) ($($as_:ident),*) |$at_:ident, $aw:ident| $abody:expr;)* }
-        polish { $($p:ident $short:literal ($($pv:ident: $pt:ty),*) ($($ps:ident),*) |$pt_:ident, $pw:ident| $pbody:expr;)* }
+        each { $($e:ident $(as $label:ident)? ($($ev:ident: $et:ty),*) ($($es:ident: $esty:ident),*) |$t:ident, $w:ident| $body:expr;)* }
+        alternatives { $($a:ident [$bit:expr $(, $gate:ident)?] ($($av:ident: $at:ty),*) ($($as_:ident: $asty:ident),*) |$at_:ident, $aw:ident| $abody:expr;)* }
+        polish { $($p:ident $short:literal ($($pv:ident: $pt:ty),*) ($($ps:ident: $psty:ident),*) |$pt_:ident, $pw:ident| $pbody:expr;)* }
     ) => {
         $(
-            pub(crate) fn $e(cx: &Cx, $($ev: $et,)* $($es: Terms,)* c: &Cand) -> Cand {
+            pub(crate) fn $e<$($esty: Step<Vec<Cand>, Vec<Cand>>),*>(cx: &Cx, $($ev: $et,)* $($es: &$esty,)* c: &Cand) -> Cand {
                 if past_deadline(0.0) {
                     return c.clone();
                 }
@@ -825,7 +823,7 @@ macro_rules! passes {
             }
         )*
         $(
-            pub(crate) fn $a(cx: &Cx, $($av: $at,)* $($as_: Terms,)* c: &Cand) -> Option<Cand> {
+            pub(crate) fn $a<$($asty: Step<Vec<Cand>, Vec<Cand>>),*>(cx: &Cx, $($av: $at,)* $($as_: &$asty,)* c: &Cand) -> Option<Cand> {
                 if past_deadline(0.0) {
                     return Some(c.clone());
                 }
@@ -837,7 +835,7 @@ macro_rules! passes {
             }
         )*
         $(
-            pub(crate) fn $p(cx: &Cx, $($pv: $pt,)* $($ps: Terms,)* c: &Cand) -> Cand {
+            pub(crate) fn $p<$($psty: Step<Vec<Cand>, Vec<Cand>>),*>(cx: &Cx, $($pv: $pt,)* $($ps: &$psty,)* c: &Cand) -> Cand {
                 if past_deadline(0.0) {
                     return c.clone();
                 }
@@ -870,11 +868,12 @@ macro_rules! passes {
         ];
 
         fn register_passes(l: &mut Library) {
-            $(l.typed(concat!("mba.", stringify!($e)), typed!($e));)*
-            $(l.typed(concat!("mba.", stringify!($a)), typed!($a));)*
-            $(l.typed(concat!("mba.", stringify!($p)), typed!($p));)*
+            $(l.typed(concat!("mba.", stringify!($e)), typed!($e::<$(passes!(@terms $esty)),*>));)*
+            $(l.typed(concat!("mba.", stringify!($a)), typed!($a::<$(passes!(@terms $asty)),*>));)*
+            $(l.typed(concat!("mba.", stringify!($p)), typed!($p::<$(passes!(@terms $psty)),*>));)*
         }
     };
+    (@terms $s:ident) => { Terms };
     (@label $e:ident) => { stringify!($e) };
     (@label $e:ident $label:ident) => { $label };
 }
@@ -884,34 +883,34 @@ passes! {
         lowbits (lim: &LowbitsLims) () |t, w| Some(crate::lowbits::simplify(t, w, lim));
         unshift () () |t, w| Some(linear_mba::unshift(t, w));
         tfunc_whole (lim: &TfuncLims) () |t, w| crate::tfunc::replacement(t, w, lim);
-        memo as n (n: &str, k: MemoKey, budget: &Counter, lim: &RegionLims) (p) |t, w| linear_mba::memo(t, w, n, &key(k), budget, lim, p);
-        rewrite_top () (p) |t, w| Some(p.term(t, w));
-        cluster_regions (lim: &WideLims, on: u64) (sub) |t, w| Some(linear_mba::cluster_regions(t, w, false, sub, on, lim));
-        cluster_top (lim: &WideLims, on: u64) (sub) |t, w| Some(linear_mba::cluster_regions(t, w, false, sub, on, lim));
-        relate (lim: &RelateLims, k: MemoKey) (sub) |t, w| Some(linear_mba::relate(t, w, lim, sub, &key(k)));
+        memo as n (n: &str, k: MemoKey, budget: &Counter, lim: &RegionLims) (p: P) |t, w| linear_mba::memo(t, w, n, &key(k), budget, lim, p);
+        rewrite_top () (p: P) |t, w| Some(p.term(t, w));
+        cluster_regions (lim: &WideLims, on: u64) (sub: S) |t, w| Some(linear_mba::cluster_regions(t, w, false, sub, on, lim));
+        cluster_top (lim: &WideLims, on: u64) (sub: S) |t, w| Some(linear_mba::cluster_regions(t, w, false, sub, on, lim));
+        relate (lim: &RelateLims, k: MemoKey) (sub: S) |t, w| Some(linear_mba::relate(t, w, lim, sub, &key(k)));
         tfunc (lim: &TfuncLims) () |t, w| Some(crate::tfunc::simplify(t, w, lim));
         unify_operands (lim: &RelateLims) () |t, w| Some(linear_mba::unify_operands(t, w, lim));
-        recombine () (sub) |t, w| Some(linear_mba::recombine_regions(t, w, false, sub));
-        cut_products (lim: &LowbitsLims) (sub) |t, w| Some(crate::lowbits::cut_products(t, w, lim, sub));
+        recombine () (sub: S) |t, w| Some(linear_mba::recombine_regions(t, w, false, sub));
+        cut_products (lim: &LowbitsLims) (sub: S) |t, w| Some(crate::lowbits::cut_products(t, w, lim, sub));
         shifted_xor () () |t, w| Some(crate::lowbits::shifted_xor(t, w));
         simplify_rebuilt (lim: &LowbitsLims) () |t, w| Some(crate::lowbits::simplify_rebuilt(t, w, lim));
-        halve () (sub) |t, w| Some(linear_mba::halve(t, w, sub));
-        over_const_bitwise () (sub) |t, w| Some(linear_mba::over_const_bitwise(t, w, sub));
-        over_shared_bitwise () (sub) |t, w| Some(linear_mba::over_shared_bitwise(t, w, sub));
-        over_products (lim: &LowbitsLims) (sub) |t, w| Some(crate::lowbits::over_products(t, w, lim, |x| sub.term(x, w)));
-        split_bits (lim: &SplitLims) (sub) |t, w| Some(linear_mba::split_in(t, w, lim, &|x| sub.term(x, w)));
+        halve () (sub: S) |t, w| Some(linear_mba::halve(t, w, sub));
+        over_const_bitwise () (sub: S) |t, w| Some(linear_mba::over_const_bitwise(t, w, sub));
+        over_shared_bitwise () (sub: S) |t, w| Some(linear_mba::over_shared_bitwise(t, w, sub));
+        over_products (lim: &LowbitsLims) (sub: S) |t, w| Some(crate::lowbits::over_products(t, w, lim, |x| sub.term(x, w)));
+        split_bits (lim: &SplitLims) (sub: S) |t, w| Some(linear_mba::split_in(t, w, lim, &|x| sub.term(x, w)));
         drop_identities () () |t, w| Some(linear_mba::drop_identities(t, w));
     }
     alternatives {
-        simba [0] () (p) |t, w| p.alt(t, w);
+        simba [0] () (p: P) |t, w| p.alt(t, w);
         small_blocks [0] (lim: &BlockLims) () |t, w| linear_mba::small_blocks(t, w, lim);
         wide_blocks [WIDE, on] (lim: &BlockLims, on: u64) () |t, w| linear_mba::wide_blocks(t, w, lim);
-        poly_mba [0] (lim: &PolyLims, k: MemoKey, masked: u64) (sub, sub_region) |t, w| crate::poly_mba::simplify_poly(t, w, lim, sub, sub_region, &key(k), masked != 0);
-        drop_unused [0] (lim: &RegionLims) (sub) |t, w| linear_mba::drop_unused_pass(t, w, lim, sub);
-        clustered [CLUSTERED, on] (lim: &WideLims, on: u64) (sub) |t, w| linear_mba::clustered(t, w, lim, sub, on);
-        peel [0] (lim: &WideLims) (sub_region) |t, w| linear_mba::peel(t, w, lim, sub_region);
-        peel_clustered [0] (lim: &WideLims) (sub_region) |t, w| linear_mba::peel(t, w, lim, sub_region);
-        semi_linear [0] (lim: &SemiLims, on: SemiSwitches, max_leaves: u64, budget: &Counter) (sub) |t, w| linear_mba::semi_linear_pass(t, w, lim, sub, &switches(on), max_leaves, budget);
+        poly_mba [0] (lim: &PolyLims, k: MemoKey, masked: u64) (sub: S, sub_region: R) |t, w| crate::poly_mba::simplify_poly(t, w, lim, sub, sub_region, &key(k), masked != 0);
+        drop_unused [0] (lim: &RegionLims) (sub: S) |t, w| linear_mba::drop_unused_pass(t, w, lim, sub);
+        clustered [CLUSTERED, on] (lim: &WideLims, on: u64) (sub: S) |t, w| linear_mba::clustered(t, w, lim, sub, on);
+        peel [0] (lim: &WideLims) (sub_region: R) |t, w| linear_mba::peel(t, w, lim, sub_region);
+        peel_clustered [0] (lim: &WideLims) (sub_region: R) |t, w| linear_mba::peel(t, w, lim, sub_region);
+        semi_linear [0] (lim: &SemiLims, on: SemiSwitches, max_leaves: u64, budget: &Counter) (sub: S) |t, w| linear_mba::semi_linear_pass(t, w, lim, sub, &switches(on), max_leaves, budget);
         rebuild_values [0] (lim: &LinearLims) () |t, w| linear_mba::rebuild_values_pass(t, w, lim);
         common_multiple [0] (lim: &LinearLims) () |t, w| linear_mba::common_multiple_pass(t, w, lim);
         related_leaves [0] (lim: &LinearLims) () |t, w| linear_mba::related_leaves_pass(t, w, lim);
@@ -919,16 +918,16 @@ passes! {
     }
     polish {
         polish_push_not "push_not" () () |t, w| Some(linear_mba::push_not(t, w));
-        polish_join_constants "join_constants" (lim: &PolishLims) (sub) |t, w| Some(linear_mba::join_constants(t, w, false, lim, sub));
-        polish_join_linear "join_linear" (lim: &PolishLims) (sub) |t, w| Some(linear_mba::join_linear(t, w, false, lim, sub));
-        polish_over_const_bitwise "over_const_bitwise" () (sub) |t, w| Some(linear_mba::over_const_bitwise(t, w, sub));
-        polish_over_shared_bitwise "over_shared_bitwise" () (sub) |t, w| Some(linear_mba::over_shared_bitwise(t, w, sub));
-        polish_over_products "over_products" (lim: &LowbitsLims) (sub) |t, w| Some(crate::lowbits::over_products(t, w, lim, |a| sub.term(a, w)));
-        polish_recombine "recombine" (lim: &LowbitsLims) (sub) |t, w| Some(match linear_mba::selectors(t, w, lim).is_empty() {
+        polish_join_constants "join_constants" (lim: &PolishLims) (sub: S) |t, w| Some(linear_mba::join_constants(t, w, false, lim, sub));
+        polish_join_linear "join_linear" (lim: &PolishLims) (sub: S) |t, w| Some(linear_mba::join_linear(t, w, false, lim, sub));
+        polish_over_const_bitwise "over_const_bitwise" () (sub: S) |t, w| Some(linear_mba::over_const_bitwise(t, w, sub));
+        polish_over_shared_bitwise "over_shared_bitwise" () (sub: S) |t, w| Some(linear_mba::over_shared_bitwise(t, w, sub));
+        polish_over_products "over_products" (lim: &LowbitsLims) (sub: S) |t, w| Some(crate::lowbits::over_products(t, w, lim, |a| sub.term(a, w)));
+        polish_recombine "recombine" (lim: &LowbitsLims) (sub: S) |t, w| Some(match linear_mba::selectors(t, w, lim).is_empty() {
             true => linear_mba::recombine_regions(t, w, false, sub),
             false => t.clone(),
         });
-        polish_shift_cases "shift_cases" (lim: &PolishLims) (sub) |t, w| Some(linear_mba::shift_cases(t, w, lim, sub));
+        polish_shift_cases "shift_cases" (lim: &PolishLims) (sub: S) |t, w| Some(linear_mba::shift_cases(t, w, lim, sub));
         polish_decompose "decompose" (lim: &DecLims) () |t, w| Some(linear_mba::decompose_regions(t, w, false, lim));
         polish_factor "factor" () () |t, w| Some(linear_mba::factor_regions(t, w, false));
     }

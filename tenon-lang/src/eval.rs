@@ -27,20 +27,33 @@ pub struct Cx<'a> {
     /// The libraries' states (`with_state`), innermost last; shared by the runs it starts.
     states: Held<'a, RefCell<Vec<(TypeId, Rc<dyn Any>)>>>,
     pub(crate) shared: Held<'a, Shared>,
+    /// The program of an in-process run, whose dictionaries a host function runs (`RunDict`).
+    passes: Option<&'a Compiled>,
+    /// The call of the typed host function given it in process, whose function arguments
+    /// `RunStep` and `RunCond` run.
+    call: Option<&'a super::call::Call<'a>>,
 }
 
 impl Cx<'static> {
     /// The context of a run of code compiled to Rust, no deeper than `max_depth` calls.
     pub fn new(max_depth: u32) -> Cx<'static> {
         let shared = Shared { depth: Cell::new(0), max_depth, values: Default::default(), compiled: true };
-        Cx::of(Held::Own(Rc::new(shared)))
+        Cx { states: Default::default(), shared: Held::Own(Rc::new(shared)), passes: None, call: None }
     }
 }
 
 impl<'a> Cx<'a> {
-    /// The context of a run of its own with no states, sharing `shared`.
-    fn of(shared: Held<'a, Shared>) -> Cx<'a> {
-        Cx { states: Default::default(), shared }
+    /// The context a typed host function is given for the call `c`.
+    #[inline]
+    pub(crate) fn of_call(c: &'a super::call::Call<'a>) -> Cx<'a> {
+        let cx = c.cx();
+        Cx { states: Held::Of(&*cx.states), shared: Held::Of(&*cx.shared), passes: cx.passes, call: Some(c) }
+    }
+
+    /// The call `of_call` gave it.
+    #[inline]
+    pub(crate) fn call(&self) -> &'a super::call::Call<'a> {
+        self.call.expect("the context of a host function's call")
     }
 
     /// `f` with `v` as the innermost state of its type, for this run and the runs it starts.
@@ -382,7 +395,13 @@ impl<'a> Run<'a> {
 
     /// A run of its own with no states, sharing `shared`.
     pub(crate) fn nested(passes: &'a Compiled, shared: Held<'a, Shared>) -> Run<'a> {
-        Run { passes, cx: Cx::of(shared) }
+        Run { passes, cx: Cx { states: Default::default(), shared, passes: Some(passes), call: None } }
+    }
+
+    /// The in-process run whose context is `cx`, its states and what it shares borrowed.
+    pub(crate) fn of_cx(cx: &'a Cx<'_>) -> Run<'a> {
+        let passes = cx.passes.expect("the context of a run in process");
+        Run { passes, cx: Cx { states: Held::Of(&*cx.states), shared: Held::Of(&*cx.shared), passes: Some(passes), call: None } }
     }
 
     #[inline]
@@ -419,17 +438,6 @@ pub(crate) fn no_word_of(e: &str, v: &Value) -> Error {
     let k = kind_of(v);
     Error::new(format!("internal error: {e} gives {k}, no word, which the check should have \
         reported"))
-}
-
-/// `set` without repeats, the first of each kept (`list.distinct`).
-pub(crate) fn distinct(set: Vec<Value>) -> Vec<Value> {
-    let mut out: Vec<Value> = Vec::with_capacity(set.len());
-    for c in set {
-        if !out.iter().any(|o| o.same(&c)) {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// `f` as a scope (a sequence, `scope` or a pipeline run): an assignment inside it ends

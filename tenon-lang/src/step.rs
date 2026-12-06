@@ -1,24 +1,24 @@
 //! The function parameters of typed host functions: `Step` (a function from one value to
 //! another), `Cond` (a condition on a value) and `TailParam` (a `@tail` parameter, which the
-//! result `Tail` has called), and `ArgStep`, `ArgCond`, which a call's function argument is to
-//! them.
+//! result `Tail` has called), and `RunStep`, `RunCond`, which a call's function argument is to
+//! them in a run in process.
 
-use super::call::Call;
 use super::error::Error;
 use super::eval::Cx;
-use super::fun::{Fun, NativeCall};
+use super::fun::NativeCall;
 use super::rep::Data;
-use std::cell::OnceCell;
+use std::marker::PhantomData;
 
-/// A function a host function is given: `call` runs it on `x` in the run of `cx`.
+/// A function a host function is given: `call` runs it on `x` in the run of `cx`, the context
+/// the host function was given.
 pub trait Step<A, B> {
     fn call(&self, cx: &Cx, x: A) -> Result<B, Error>;
     /// Tells functions apart in memo keys (`Fun::id`).
-    fn id(&self) -> Option<u64>;
+    fn id(&self, cx: &Cx) -> Option<u64>;
     /// Its name, or the term written, for errors.
-    fn name(&self) -> String;
+    fn name(&self, cx: &Cx) -> String;
     /// Its body as a call of a built-in, where the code that runs it has one (`Fun::native`).
-    fn native(&self) -> Option<NativeCall<'_>> {
+    fn native<'x>(&self, _: &'x Cx<'x>) -> Option<NativeCall<'x>> {
         None
     }
 }
@@ -26,72 +26,103 @@ pub trait Step<A, B> {
 /// A condition a host function is given: whether it holds for `x`; an error where it fails.
 pub trait Cond<A> {
     fn holds(&self, cx: &Cx, x: &A) -> Result<bool, Error>;
-    fn id(&self) -> Option<u64>;
-    fn name(&self) -> String;
+    fn id(&self, cx: &Cx) -> Option<u64>;
+    fn name(&self, cx: &Cx) -> String;
 }
 
-/// The function argument at a position of a call, as a `Step`.
-pub struct ArgStep<'c> {
-    call: &'c Call<'c>,
-    i: usize,
-    fun: OnceCell<Fun<'c>>,
-}
-
-impl<'c> ArgStep<'c> {
-    #[inline]
-    pub(crate) fn new(call: &'c Call<'c>, i: usize) -> ArgStep<'c> {
-        ArgStep { call, i, fun: OnceCell::new() }
-    }
-
-    fn fun(&self) -> &Fun<'c> {
-        self.fun.get_or_init(|| self.call.fun(self.i))
-    }
-}
-
-impl<A: Data, B: Data> Step<A, B> for ArgStep<'_> {
+impl<A, B, S: Step<A, B> + ?Sized> Step<A, B> for &S {
     #[inline(always)]
-    fn call(&self, _: &Cx, x: A) -> Result<B, Error> {
-        self.call.run(self.i, x.make()).map(B::read)
+    fn call(&self, cx: &Cx, x: A) -> Result<B, Error> {
+        (**self).call(cx, x)
     }
 
-    fn id(&self) -> Option<u64> {
-        self.fun().id()
+    fn id(&self, cx: &Cx) -> Option<u64> {
+        (**self).id(cx)
     }
 
-    fn name(&self) -> String {
-        self.fun().name()
+    fn name(&self, cx: &Cx) -> String {
+        (**self).name(cx)
     }
 
-    fn native(&self) -> Option<NativeCall<'_>> {
-        self.fun().native()
-    }
-}
-
-/// The condition argument at a position of a call, as a `Cond`.
-pub struct ArgCond<'c> {
-    call: &'c Call<'c>,
-    i: usize,
-}
-
-impl<'c> ArgCond<'c> {
-    #[inline]
-    pub(crate) fn new(call: &'c Call<'c>, i: usize) -> ArgCond<'c> {
-        ArgCond { call, i }
+    fn native<'x>(&self, cx: &'x Cx<'x>) -> Option<NativeCall<'x>> {
+        (**self).native(cx)
     }
 }
 
-impl<A: Data> Cond<A> for ArgCond<'_> {
+impl<A, C: Cond<A> + ?Sized> Cond<A> for &C {
     #[inline(always)]
-    fn holds(&self, _: &Cx, x: &A) -> Result<bool, Error> {
-        x.with_value(|v| self.call.test(self.i, v))
+    fn holds(&self, cx: &Cx, x: &A) -> Result<bool, Error> {
+        (**self).holds(cx, x)
     }
 
-    fn id(&self) -> Option<u64> {
-        self.call.fun(self.i).id()
+    fn id(&self, cx: &Cx) -> Option<u64> {
+        (**self).id(cx)
     }
 
-    fn name(&self) -> String {
-        self.call.fun(self.i).name()
+    fn name(&self, cx: &Cx) -> String {
+        (**self).name(cx)
+    }
+}
+
+/// The function argument at a position of the call whose context it is given, as a `Step`: the
+/// type a host function generic in its steps is registered at (`typed!(map::<Value, Value,
+/// RunStep<Value, Value>>)`).
+pub struct RunStep<A, B> {
+    i: usize,
+    _ab: PhantomData<fn(A) -> B>,
+}
+
+impl<A, B> RunStep<A, B> {
+    #[inline]
+    pub(crate) fn new(i: usize) -> RunStep<A, B> {
+        RunStep { i, _ab: PhantomData }
+    }
+}
+
+impl<A: Data, B: Data> Step<A, B> for RunStep<A, B> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx, x: A) -> Result<B, Error> {
+        cx.call().run(self.i, x.make()).map(B::read)
+    }
+
+    fn id(&self, cx: &Cx) -> Option<u64> {
+        cx.call().fun(self.i).id()
+    }
+
+    fn name(&self, cx: &Cx) -> String {
+        cx.call().fun(self.i).name()
+    }
+
+    fn native<'x>(&self, cx: &'x Cx<'x>) -> Option<NativeCall<'x>> {
+        cx.call().fun(self.i).into_native()
+    }
+}
+
+/// The condition argument at a position of the call whose context it is given, as a `Cond`.
+pub struct RunCond<A> {
+    i: usize,
+    _a: PhantomData<fn(&A)>,
+}
+
+impl<A> RunCond<A> {
+    #[inline]
+    pub(crate) fn new(i: usize) -> RunCond<A> {
+        RunCond { i, _a: PhantomData }
+    }
+}
+
+impl<A: Data> Cond<A> for RunCond<A> {
+    #[inline(always)]
+    fn holds(&self, cx: &Cx, x: &A) -> Result<bool, Error> {
+        x.with_value(|v| cx.call().test(self.i, v))
+    }
+
+    fn id(&self, cx: &Cx) -> Option<u64> {
+        cx.call().fun(self.i).id()
+    }
+
+    fn name(&self, cx: &Cx) -> String {
+        cx.call().fun(self.i).name()
     }
 }
 

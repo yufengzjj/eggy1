@@ -19,7 +19,7 @@ pub use crate::types::{Hint, Rep as ParamRep, Sum, Ty};
 pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
 pub(crate) use lower::{Left, Lowered, State};
-pub use lower::{callee, extern_path, foreign_path, lower, lower_with, num, text};
+pub use lower::{callee, extern_path, foreign_path, lower, lower_with, num, rust_trait, text};
 pub use mono::mono;
 pub use own::ownership;
 pub use text::Text;
@@ -433,12 +433,13 @@ pub enum ImplKind {
 pub struct HostFn {
     pub path: String,
     /// `None` where the process has no typed host function for it: a library declared without
-    /// code (`Library::declared`), or code that is not one (`NativeFn::new`).
+    /// code (`Library::declared`).
     pub sig: Option<HostSig>,
 }
 
 /// The parameters of a typed host function (`Typed`), the last one last, each borrowed or
-/// taken, and its result.
+/// taken, and its result: a `Shape::Dict` for each dictionary first, then one for each declared
+/// parameter.
 #[derive(Clone, Debug)]
 pub struct HostSig {
     pub params: Vec<HostParam>,
@@ -453,6 +454,23 @@ pub struct HostSig {
 pub struct HostParam {
     pub shape: Shape,
     pub borrowed: bool,
+}
+
+/// The Rust trait a library declares for a trait (`rust_trait`): its path and its methods.
+#[derive(Clone, Debug)]
+pub struct RustTrait {
+    pub path: String,
+    pub methods: Vec<RustMethod>,
+}
+
+/// A method of a Rust trait: its Rust name, the types of its parameters and its result, in the
+/// trait's variable 0; the Rust method takes each parameter by reference after the context and
+/// gives a `Result` of the result.
+#[derive(Clone, Debug)]
+pub struct RustMethod {
+    pub name: String,
+    pub params: Vec<Ty>,
+    pub result: Ty,
 }
 
 /// A dictionary of a trait.
@@ -491,11 +509,19 @@ impl Program {
     }
 }
 
+impl HostSig {
+    /// The parameters for the declared ones, past the dictionaries.
+    pub fn args(&self) -> &[HostParam] {
+        let d = self.params.iter().take_while(|p| p.shape == Shape::Dict).count();
+        &self.params[d..]
+    }
+}
+
 impl BuiltinCall {
     /// The parameter of the host function that argument `k` (the last parameter's value after
     /// `args`) goes to: one written `...` takes the arguments past those before it.
     pub fn host_param(&self, k: usize) -> Option<&HostParam> {
-        let ps = &self.callee.host.as_ref()?.sig.as_ref()?.params;
+        let ps = self.callee.host.as_ref()?.sig.as_ref()?.args();
         let given = self.args.len() + usize::from(self.last.is_some());
         let Some(m) = ps.iter().position(|p| matches!(p.shape, Shape::Many(_))) else { return ps.get(k) };
         let many = (given + 1).checked_sub(ps.len())?;

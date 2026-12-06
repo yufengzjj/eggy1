@@ -960,13 +960,13 @@ impl<'a> IrFun<'a> {
     }
 
     /// The built-in and junction of the call it is (`Fun::native`).
-    pub(crate) fn native(&self, p: &Compiled) -> Option<(&'static Builtin, Option<&super::defs::Def>)> {
+    pub(crate) fn native(&self, p: &Compiled) -> Option<(&'static Builtin, Option<Arc<super::defs::Def>>)> {
         let n = self.native.get_or_init(|| {
             let (n, own) = self.native_at()?;
             n.vals(p, own)?;
             Some((n.builtin, n.junction.clone()))
         });
-        n.as_ref().map(|(b, j)| (*b, j.as_deref()))
+        n.as_ref().map(|(b, j)| (*b, j.clone()))
     }
 
     /// The call of a built-in it is, and the table of its code.

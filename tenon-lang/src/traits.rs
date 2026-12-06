@@ -20,6 +20,16 @@ pub struct Trait {
     pub seq: u64,
     /// The role its attribute gives it (`Core::of`).
     pub core: Option<Core>,
+    /// The Rust trait its `@rust PATH` declares, which the host functions it constrains take
+    /// dictionaries of (`tenon-lang/docs/host.md` 3), and the Rust name of each method.
+    pub rust: Option<RustTrait>,
+}
+
+/// The Rust trait a registered source declares for a trait: its path and its methods' names.
+#[derive(Clone, Debug)]
+pub struct RustTrait {
+    pub path: String,
+    pub methods: Vec<String>,
 }
 
 /// The roles a registered source gives a trait by an attribute: `@equality` (its method `==`
@@ -367,6 +377,22 @@ impl Dict {
             Value::Str(t) => Ok(t.to_string()),
             v => unreachable!("show gives a text, not {}", super::builtins::shown(&v)),
         }
+    }
+}
+
+impl Dict {
+    /// The method `m` of its trait on the values `vals` and `last`, as a host function's
+    /// dictionary calls it (`RunDict`): `==` of a structural `eq` is `Value::same`, `show` of a
+    /// structural one `builtins::shown`.
+    pub(crate) fn apply(&self, m: usize, vals: &[Value], last: &Value, env: &Run) -> Steps {
+        if self.structural() {
+            match self.0.tr.core {
+                Some(Core::Eq) => return Ok(Value::Word(vals[0].same(last) as u64)),
+                Some(Core::Show) => return Ok(Value::Str(super::builtins::shown(last).into())),
+                _ => {}
+            }
+        }
+        self.run(m, vals, Last::Ref(last), env)
     }
 }
 
@@ -757,14 +783,15 @@ pub fn lookup(w: &str) -> Result<Option<Arc<Trait>>, String> {
 /// implementations `@derive` makes are written by the alias.
 pub fn items_of(m: &str) -> Vec<String> {
     let mut all: Vec<(u64, String)> = super::names::with(|s| {
-        let traits = s.traits.values().filter(|t| t.module == m).map(|t| (t.seq, t.item.clone()));
+        let traits = s.traits.values().filter(|t| t.module == m).map(|t| (t.seq, without_rust(&t.item)));
         traits.chain(s.impls.iter().filter(|i| i.module == m && !i.derived).map(|i| (i.seq, without_rust(&i.item)))).collect()
     });
     all.sort();
     all.into_iter().map(|(_, i)| i).collect()
 }
 
-/// The item `item` without its attributes `@rust PATH`, which only the registry reads.
+/// The item `item` without its attributes `@rust PATH` and `@rust NAME`, which only the registry
+/// and the Rust backend read.
 fn without_rust(item: &str) -> String {
     let mut out = String::with_capacity(item.len());
     let mut rest = item;
@@ -795,8 +822,9 @@ fn next_seq() -> u64 {
 /// trait made before its declarations were read (`registered_trait`).
 pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs, registered: bool) -> Result<(), String> {
     let toks = super::lexer::lex(item)?;
-    let (attrs, name, params, methods) = super::reader::trait_item(&toks)?;
-    if !registered && let Some(a) = attrs.first() {
+    let super::reader::TraitDecl { attrs, rust, name, params, methods } = super::reader::trait_item(&toks)?;
+    let rusts = rust.iter().chain(methods.iter().filter_map(|m| m.rust.as_ref())).map(|_| "rust".to_string());
+    if !registered && let Some(a) = attrs.into_iter().chain(rusts).next() {
         return Err(format!("trait {name}: @{a} is written only in the sources the language and the host register"));
     }
     let own = super::names::own();
@@ -827,7 +855,7 @@ pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs, registered: bool)
     }
     let tr = match registered.then(|| registered_trait(&full)).flatten() {
         Some(t) => t,
-        None => made(name, own.clone(), letter, sigs, item, None),
+        None => made(name, own.clone(), letter, sigs, item, None, None),
     };
     super::names::parsed_mut(|p| p.space.add_trait(&own, tr));
     Ok(())
@@ -884,9 +912,9 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
 }
 
 /// The trait `name` of the module `module` with the methods `sigs`; `core` for the language's.
-fn made(name: String, module: String, letter: char, sigs: Vec<Sig>, item: &str, core: Option<Core>) -> Arc<Trait> {
+fn made(name: String, module: String, letter: char, sigs: Vec<Sig>, item: &str, core: Option<Core>, rust: Option<RustTrait>) -> Arc<Trait> {
     let seq = next_seq();
-    let light = Arc::new(Trait { name: name.clone(), module: module.clone(), letter, methods: Vec::new(), item: item.trim().to_string(), seq, core });
+    let light = Arc::new(Trait { name: name.clone(), module: module.clone(), letter, methods: Vec::new(), item: item.trim().to_string(), seq, core, rust: rust.clone() });
     let methods: Vec<super::builtins::BuiltinRef> = sigs
         .into_iter()
         .enumerate()
@@ -896,7 +924,7 @@ fn made(name: String, module: String, letter: char, sigs: Vec<Sig>, item: &str, 
             super::builtins::made(key, sig, || Impl::Method(k), true)
         })
         .collect();
-    Arc::new(Trait { methods, name, module, letter, item: item.trim().to_string(), seq, core })
+    Arc::new(Trait { methods, name, module, letter, item: item.trim().to_string(), seq, core, rust })
 }
 
 /// The traits the sources the language and the host register declare, made once, before their
@@ -908,9 +936,26 @@ static REGISTERED: std::sync::LazyLock<Vec<Arc<Trait>>> = std::sync::LazyLock::n
         for (n, _, item) in &s.items.traits {
             let read = || -> Result<Arc<Trait>, String> {
                 let toks = super::lexer::lex(item)?;
-                let (attrs, name, params, methods) = super::reader::trait_item(&toks)?;
+                let super::reader::TraitDecl { attrs, rust, name, params, methods } = super::reader::trait_item(&toks)?;
                 let letter = letter_of(&name, &params)?;
                 let sigs = method_sigs(&name, module, letter, &methods, item, true)?;
+                let rust = match rust {
+                    Some(path) => {
+                        let mut names = Vec::new();
+                        for m in &methods {
+                            let n = m.rust.clone().unwrap_or_else(|| m.name.clone());
+                            if !is_rust_name(&n) {
+                                return Err(format!("trait {name}: {n} is no Rust name: write @rust NAME before the method"));
+                            }
+                            names.push(n);
+                        }
+                        Some(RustTrait { path, methods: names })
+                    }
+                    None if let Some(m) = methods.iter().find(|m| m.rust.is_some()) => {
+                        return Err(format!("trait {name}: {} has a Rust name, and the trait no @rust PATH", m.name));
+                    }
+                    None => None,
+                };
                 let core = Core::of(&attrs, &name)?;
                 if let Some(c) = core.filter(|c| !c.fits(&sigs)) {
                     return Err(format!("trait {name}: @{} is on a trait whose one method is (== x:a y:a) num, (< x:a y:a) num or (show x:a) text", c.name()));
@@ -918,13 +963,17 @@ static REGISTERED: std::sync::LazyLock<Vec<Arc<Trait>>> = std::sync::LazyLock::n
                 if let Some(t) = out.iter().find(|t: &&Arc<Trait>| t.core.is_some() && t.core == core) {
                     return Err(format!("@{} is declared on {} and on {name}: one trait has it", core.unwrap().name(), t.name));
                 }
-                Ok(made(name, module.to_string(), letter, sigs, &item.split_whitespace().collect::<Vec<_>>().join(" "), core))
+                Ok(made(name, module.to_string(), letter, sigs, &item.split_whitespace().collect::<Vec<_>>().join(" "), core, rust))
             };
             out.push(read().unwrap_or_else(|e| panic!("the source of {module}, line {n}: {e}")));
         }
     }
     out
 });
+
+fn is_rust_name(n: &str) -> bool {
+    n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
 
 /// The traits the registered sources declare.
 pub(crate) fn registered() -> &'static [Arc<Trait>] {

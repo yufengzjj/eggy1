@@ -78,7 +78,7 @@ fn main main() -> nothing [scope]
     ret %13
   end  # id * 2
   let %15: num = method program.mapper.apply_to#0[num] by i6(%14, 1) on 5  # (apply_to (id * 2) 1 5)
-  do builtin io.print where <print>[?1]{i0, i0, i1, i2}(%3, %9, %10, %15)  # (print (pretty (link ("s", stop))) (pretty (link (1, (link (2, stop))))) (b 3) (apply_to id * 2 1 5))
+  do builtin io.print where <print(cx; &dict->str...) -> nothing>[?1]{i0, i0, i1, i2}(%3, %9, %10, %15)  # (print (pretty (link ("s", stop))) (pretty (link (1, (link (2, stop))))) (b 3) (apply_to id * 2 1 5))
   ret nothing
 
 program owned
@@ -189,5 +189,5 @@ fn main main() -> nothing [scope]
     ret %13
   end  # id * 2
   let %15: num = call f2 (program.mapper num).apply_to(%14, 1, 5) on nothing depth 1  # (apply_to (id * 2) 1 5)
-  do builtin io.print where <print>[nothing]{i0, i0, i1, i2}(%3, %9, %10, %15)  # (print (pretty (link ("s", stop))) (pretty (link (1, (link (2, stop))))) (b 3) (apply_to id * 2 1 5))
+  do builtin io.print where <print(cx; &dict->str...) -> nothing>[nothing]{i0, i0, i1, i2}(%3, %9, %10, %15)  # (print (pretty (link ("s", stop))) (pretty (link (1, (link (2, stop))))) (b 3) (apply_to id * 2 1 5))
   ret nothing

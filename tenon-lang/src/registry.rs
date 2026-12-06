@@ -12,7 +12,6 @@ use super::value::Foreign;
 use std::any::{Any, TypeId};
 use std::sync::{Arc, Mutex, OnceLock};
 
-type Factory = Arc<dyn Fn(&'static Sig) -> Impl + Send + Sync>;
 type OnStart = Arc<dyn Fn(&Start) + Send + Sync>;
 
 /// The Rust type that holds the values of a foreign type.
@@ -36,7 +35,7 @@ pub struct Library {
     sources: Vec<(&'static str, &'static str, &'static str)>,
     opens: Vec<&'static str>,
     types: Vec<RustType>,
-    defs: Vec<(String, Factory)>,
+    defs: Vec<(String, Impl)>,
     on_start: Option<OnStart>,
 }
 
@@ -82,45 +81,36 @@ impl Library {
     /// `T` holds the values of the foreign type `T::NAME`, carried as `obj`; `path` is its Rust
     /// path (`rust_path!`), which the type's `foreign` item declares.
     pub fn foreign<T: Foreign>(&mut self, path: &'static str) -> &mut Library {
-        self.rust_type::<T>(T::NAME, path, Carrier::Obj)
+        self.carried::<T>(T::NAME, path, Carrier::Obj)
     }
 
-    /// `T` holds the values of the foreign type `name` carried as `carrier`.
-    pub(crate) fn rust_type<T: Any>(
-        &mut self,
-        name: &'static str,
-        path: &'static str,
-        carrier: Carrier,
-    ) -> &mut Library {
+    /// `T` holds the values of the foreign type `name`, carried as `carrier`; `path` is its Rust
+    /// path, which the type's `foreign` item declares, the letters of the foreign type standing
+    /// for the Rust types of its parameters (`std::vec::Vec<a>`).
+    pub fn carried<T: Any>(&mut self, name: &'static str, path: &'static str, carrier: Carrier) -> &mut Library {
         self.types.push(RustType { name, id: TypeId::of::<T>(), path, carrier });
-        self
-    }
-
-    /// The code of the `extern` item of full name `full`, made from its declaration.
-    pub(crate) fn define(
-        &mut self,
-        full: &str,
-        f: impl Fn(&'static Sig) -> NativeFn + Send + Sync + 'static,
-    ) -> &mut Library {
-        self.defs.push((full.to_string(), Arc::new(move |sig| Impl::Native(f(sig)))));
-        self
-    }
-
-    /// `define` with code that does not depend on the declaration.
-    pub(crate) fn native(&mut self, full: &str, f: NativeFn) -> &mut Library {
-        self.define(full, move |_| f.clone())
-    }
-
-    /// `native` with code of any kind the language has.
-    pub(crate) fn imp(&mut self, full: &str, imp: Impl) -> &mut Library {
-        self.defs.push((full.to_string(), Arc::new(move |_| imp.clone())));
         self
     }
 
     /// The code of the `extern` item of full name `full`: the typed host function `f`
     /// (`typed!`), whose path the item declares.
     pub fn typed<M>(&mut self, full: &str, f: Named<impl Native<M>>) -> &mut Library {
-        self.native(full, NativeFn::of(f))
+        self.defs.push((full.to_string(), Impl::Native(NativeFn::of(f))));
+        self
+    }
+
+    /// `typed` for a method of `eq` or `show` that does not compare as `Value::same` or write
+    /// as `builtins::shown` does (`Impl::Unstructural`).
+    pub(crate) fn unstructural<M>(&mut self, full: &str, f: Named<impl Native<M>>) -> &mut Library {
+        self.defs.push((full.to_string(), Impl::Unstructural(NativeFn::of(f))));
+        self
+    }
+
+    /// The operator `o` as the code of the `extern` item of full name `full`, evaluated in place
+    /// on words (`Impl::Operator`).
+    pub(crate) fn operator(&mut self, full: &str, o: super::std::Operator) -> &mut Library {
+        self.defs.push((full.to_string(), Impl::Operator(o)));
+        self
     }
 
     /// `f` runs when a program starts, before its first step.
@@ -260,7 +250,7 @@ pub struct Registry {
     names: Vec<&'static str>,
     sources: Vec<Source>,
     opened: Vec<&'static str>,
-    defs: FastMap<String, Factory>,
+    defs: FastMap<String, Impl>,
     /// The modules of the sources of the libraries registered without code.
     declared: Vec<&'static str>,
     paths: Paths,
@@ -292,10 +282,10 @@ impl Registry {
 
     /// The code of the `extern` item declared `sig`.
     pub(crate) fn implementation(&self, sig: &'static Sig) -> Option<Impl> {
-        let Some(f) = self.defs.get(&sig.full()) else {
+        let Some(imp) = self.defs.get(&sig.full()) else {
             return self.declared.contains(&sig.module.as_str()).then_some(Impl::Declared);
         };
-        Some(f(sig))
+        Some(imp.clone())
     }
 
     /// The Rust path the `extern` item declared `sig` declares.
@@ -410,8 +400,8 @@ pub fn check(libs: &[Library]) -> Result<(), Error> {
                 }
                 let sig: &'static Sig = Box::leak(Box::new(sig));
                 let full = sig.full();
-                let (_, f) = lib.defs.iter().find(|(n, _)| *n == full).expect("its code");
-                check_code(sig, &f(sig), &paths).map_err(Error::new)?;
+                let (_, imp) = lib.defs.iter().find(|(n, _)| *n == full).expect("its code");
+                check_code(sig, imp, &paths).map_err(Error::new)?;
             }
         }
     }
@@ -662,25 +652,13 @@ fn read_names(
     Ok(())
 }
 
-/// Checks that what the Rust function a built-in's code on values calls takes and gives fits its
-/// declaration `sig`.
-#[cfg(test)]
-pub(crate) fn check_shaped(sig: &Sig, s: &super::builtins::Shaped) -> Result<(), String> {
-    let params: Vec<&super::types::Param> = sig.params.iter().chain(&sig.last).collect();
-    let fit = params.len() == s.params.len() && s.borrowed >> s.params.len() == 0 && params.iter().zip(&s.params).all(|(p, s)| fits_param(s, p)) && fits(&s.result, &sig.result);
-    match fit {
-        true => Ok(()),
-        false => Err(format!("{}: the shapes registered for its Rust function do not fit it", sig.decl_full())),
-    }
-}
-
 /// Checks that the code of the `extern` item declared `sig` fits it: an operator's runs in
 /// place (`Impl::Operator`) on as many operands as it declares, any other's is native
 /// (`check_rust`) at the Rust path it declares (`paths`).
 fn check_code(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), String> {
     use super::types::Rep;
     let fits = match imp {
-        Impl::Declared => return Ok(()),
+        Impl::Declared => return check_rust(sig, imp, paths),
         Impl::Missing | Impl::Case(_) | Impl::Method(_) => false,
         Impl::Native(_) | Impl::Unstructural(_) => !sig.is_op(),
         Impl::Operator(o) => {
@@ -711,22 +689,35 @@ fn check_code(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), String> {
     check_rust(sig, imp, paths)
 }
 
-/// Checks that the typed host function `imp` runs, where it runs one, is the one at the Rust
-/// path its item declares (`paths`) and takes and gives the carriers, functions, and Rust types of
-/// foreign types, that `sig` declares.
+/// Checks that each trait a constraint of `sig` names declares its Rust trait, and that the
+/// typed host function `imp` runs, where it runs one, is the one at the Rust path its item
+/// declares (`paths`), takes a dictionary for each constraint (but one on the type of a parameter
+/// `x:a...` whose arguments each have a type of their own, which come with theirs) after the
+/// context, then the carriers, functions, and Rust types of foreign types that `sig` declares,
+/// and gives what it declares.
 pub(crate) fn check_rust(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), String> {
+    if let Some((_, t)) = sig.wheres.iter().find(|(_, t)| t.rust.is_none()) {
+        return Err(format!("{}: trait {} declares no Rust trait: write (trait @rust PATH ({} a) ...) in its source", sig.decl_full(), t.full(), t.name));
+    }
     let (Impl::Native(f) | Impl::Unstructural(f)) = imp else { return Ok(()) };
     let Some(typed) = f.typed() else { return Ok(()) };
     let bad = |what: String| Err(format!("{}: {} ({}) {what}", sig.decl_full(), typed.path, typed.sig));
     if let Some(i) = typed.params.iter().position(|s| *s == Shape::Cx) {
         return bad(format!("takes the context as parameter {}: a host function takes it first", i + 1));
     }
-    let declared: Vec<&super::types::Param> = sig.params.iter().chain(&sig.last).collect();
-    if declared.len() != typed.params.len() {
-        return bad(format!("takes {} parameters", typed.params.len()));
+    let each = sig.each();
+    let dicts = sig.wheres.iter().filter(|(v, _)| Some(*v) != each).count();
+    let taken = typed.params.iter().take_while(|s| **s == Shape::Dict).count();
+    if taken != dicts || typed.params[taken..].contains(&Shape::Dict) {
+        return bad(format!("takes {taken} dictionaries right after the context; it takes one for each constraint of the declaration, {dicts}"));
     }
-    let mut params = typed.params.iter().zip(&declared).enumerate();
-    if let Some((i, (s, _))) = params.find(|(_, (s, p))| !fits_param(s, p)) {
+    let given = &typed.params[taken..];
+    let declared: Vec<&super::types::Param> = sig.params.iter().chain(&sig.last).collect();
+    if declared.len() != given.len() {
+        return bad(format!("takes {} parameters", given.len()));
+    }
+    let mut params = given.iter().zip(&declared).enumerate();
+    if let Some((i, (s, _))) = params.find(|(_, (s, p))| !fits_param(s, p, each)) {
         return bad(format!("takes {s} as parameter {}", i + 1));
     }
     let gives = match &typed.result {
@@ -744,12 +735,15 @@ pub(crate) fn check_rust(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), Str
 }
 
 /// Whether a host function's parameter of the shape `s` takes the arguments of `p`: a
-/// parameter written `...` takes them as a slice, a `@tail` one as a `TailParam`.
-fn fits_param(s: &Shape, p: &super::types::Param) -> bool {
+/// parameter written `...` takes them as a slice, a `@tail` one as a `TailParam`, one whose
+/// arguments each have a type of their own (of the variable `each`) as values with their
+/// dictionaries.
+fn fits_param(s: &Shape, p: &super::types::Param, each: Option<u32>) -> bool {
     match (s, p.rep, &p.ty) {
         (Shape::TailParam(a), _, Ty::Fn(x, _)) => p.tail && fits(a, x),
         (Shape::TailParam(_), ..) => false,
         _ if p.tail => false,
+        (Shape::Many(a), super::types::Rep::Many, Ty::Var(v)) if Some(*v) == each => matches!(**a, Shape::Apply(_)),
         (Shape::Many(s), super::types::Rep::Many, t) => fits(s, t),
         (Shape::Many(_), ..) | (_, super::types::Rep::Many, _) => false,
         (s, _, t) => fits(s, t),
@@ -761,6 +755,7 @@ fn fits(s: &Shape, t: &Ty) -> bool {
     let carried = |c: Carrier| matches!(t, Ty::Foreign(e, _) if e.ty().carrier == c);
     match (s, t) {
         (Shape::Any, _) => true,
+        (Shape::Nothing, t) => *t == Ty::Nothing,
         (Shape::Opt(s), t) => t.opt_of().is_some_and(|x| fits(s, x)),
         (Shape::Tuple(ss), Ty::Tuple(ts)) => {
             ss.len() == ts.len() && ss.iter().zip(ts.iter()).all(|(s, t)| fits(s, t))

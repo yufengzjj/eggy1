@@ -36,6 +36,10 @@ struct Gen<'p> {
     dicts: HashMap<(Method, String), String>,
     dict_queue: Vec<(Method, Ty, String)>,
     dict_out: String,
+    /// The type of the dictionary of each trait and Rust type a host function is given, and the
+    /// type of a value with it (`tenon_lang::Apply`) and its result.
+    dict_types: HashMap<(String, String), String>,
+    apply_types: HashMap<(String, String), (String, String)>,
     takes_cx: Vec<bool>,
 }
 
@@ -85,6 +89,8 @@ impl<'p> Gen<'p> {
             dicts: HashMap::new(),
             dict_queue: Vec::new(),
             dict_out: String::new(),
+            dict_types: HashMap::new(),
+            apply_types: HashMap::new(),
             takes_cx: vec![false; p.fns.len()],
         }
     }
@@ -371,6 +377,58 @@ impl<'p> Gen<'p> {
         Ok(())
     }
 
+    /// The zero-sized type that implements the Rust trait of the trait `tr` for the Rust type of
+    /// `t`, each method calling the dictionary function of its method (`dict_fn`).
+    fn dict_type(&mut self, tr: &str, t: &Ty) -> R<String> {
+        let rt = self.rty(t)?;
+        let key = (tr.to_string(), rt.clone());
+        if let Some(n) = self.dict_types.get(&key) {
+            return Ok(n.clone());
+        }
+        let n = format!("D{}", self.dict_types.len());
+        self.dict_types.insert(key, n.clone());
+        let rust = rust_trait(tr).ok_or_else(|| format!("trait {tr} declares no Rust trait"))?;
+        let m = method_of(tr).ok_or_else(|| format!("no dictionary of {tr} for the Rust backend"))?;
+        let f = self.dict_fn(m, t)?;
+        let mut methods = String::new();
+        for rm in &rust.methods {
+            let mut ps = String::new();
+            let mut xs = Vec::new();
+            for (j, p) in rm.params.iter().enumerate() {
+                write!(ps, ", x{j}: &{}", self.rty(&at_type(p, t))?).unwrap();
+                xs.push(format!("x{j}"));
+            }
+            let r = self.rty(&at_type(&rm.result, t))?;
+            writeln!(methods, "    #[inline]\n    fn {}(&self, cx: &Cx{ps}) -> Result<{r}, Error> {{\n        Ok(rt::Back::back({f}(cx, {})?))\n    }}", rm.name, xs.join(", ")).unwrap();
+        }
+        write!(self.dict_out, "pub struct {n};\n\nimpl {}<{rt}> for {n} {{\n{methods}}}\n\n", rust.path).unwrap();
+        Ok(n)
+    }
+
+    /// The type of a reference to a value of type `t` with its dictionary of `tr`
+    /// (`tenon_lang::Apply`), whose `apply` runs the methods of one parameter, and their result's
+    /// Rust type.
+    fn apply_type(&mut self, tr: &str, t: &Ty) -> R<(String, String)> {
+        let rt = self.rty(t)?;
+        let key = (tr.to_string(), rt.clone());
+        if let Some(n) = self.apply_types.get(&key) {
+            return Ok(n.clone());
+        }
+        let d = self.dict_type(tr, t)?;
+        let rust = rust_trait(tr).ok_or_else(|| format!("trait {tr} declares no Rust trait"))?;
+        let ones: Vec<(usize, &RustMethod)> = rust.methods.iter().enumerate().filter(|(_, m)| m.params.len() == 1).collect();
+        let Some((_, first)) = ones.first() else { return Err(format!("trait {tr} has no method of one parameter")) };
+        let r = self.rty(&at_type(&first.result, t))?;
+        let n = format!("P{}", self.apply_types.len());
+        let mut arms = String::new();
+        for (k, m) in &ones {
+            writeln!(arms, "            {k} => <{d} as {}<{rt}>>::{}(&{d}, cx, self.0),", rust.path, m.name).unwrap();
+        }
+        write!(self.dict_out, "pub struct {n}<'a>(pub &'a {rt});\n\nimpl tenon_lang::Apply<{r}> for {n}<'_> {{\n    fn apply(&self, cx: &Cx, k: usize) -> Result<{r}, Error> {{\n        match k {{\n{arms}            _ => unreachable!(\"a method of one parameter\"),\n        }}\n    }}\n}}\n\n").unwrap();
+        self.apply_types.insert(key, (n.clone(), r.clone()));
+        Ok((n, r))
+    }
+
     fn dict_body(&mut self, m: Method, t: &Ty) -> R<String> {
         if t.is_num() {
             return Ok(match m {
@@ -387,18 +445,18 @@ impl<'p> Gen<'p> {
             });
         }
         if let Some(e) = t.elem().filter(|_| t.is_list()) {
-            let d = self.dict_fn(m, e)?;
+            let d = self.dict_type(trait_of(m), e)?;
             return match m {
-                Method::Eq => Ok(format!("    rt::num::eq_list(|a, b| {d}(cx, a, b), a, b)")),
-                Method::Show => Ok(format!("    rt::io::show_list(|v| {d}(cx, v), x)")),
+                Method::Eq => Ok(format!("    Ok(rt::num::eq_list(cx, &{d}, a, b)? != 0)")),
+                Method::Show => Ok(format!("    Ok(rt::io::show_list(cx, &{d}, x)?.to_string())")),
                 Method::Lt => Err("ord of a list".into()),
             };
         }
         if let Some(e) = t.opt_of() {
-            let d = self.dict_fn(m, e)?;
+            let d = self.dict_type(trait_of(m), e)?;
             return match m {
-                Method::Eq => Ok(format!("    rt::num::eq_opt(|a, b| {d}(cx, a, b), a.as_ref(), b.as_ref())")),
-                Method::Show => Ok(format!("    rt::io::show_opt(|v| {d}(cx, v), x.as_ref())")),
+                Method::Eq => Ok(format!("    Ok(rt::num::eq_opt(cx, &{d}, a.as_ref(), b.as_ref())? != 0)")),
+                Method::Show => Ok(format!("    Ok(rt::io::show_opt(cx, &{d}, x.as_ref())?.to_string())")),
                 Method::Lt => Err("ord of an option".into()),
             };
         }
@@ -428,11 +486,7 @@ impl<'p> Gen<'p> {
             }
             return Ok(s);
         }
-        let tr = match m {
-            Method::Eq => "num.eq",
-            Method::Lt => "num.ord",
-            Method::Show => "io.show",
-        };
+        let tr = trait_of(m);
         if foreign_path(t).is_some() {
             let imp = self.p.impls.iter().find(|i| i.tr == tr && head_matches(&i.head, t)).ok_or_else(|| format!("no implementation of {tr} for {}", ty_text(t)))?;
             let Some(MethodImpl::Extern(full)) = imp.methods.first() else { return Err(format!("the implementation of {tr} for {} is no extern", ty_text(t))) };
@@ -1178,111 +1232,7 @@ impl<'f> Fc<'f> {
     // Built-ins.
 
     fn builtin(&mut self, g: &mut Gen, b: &BuiltinCall, ty: &Ty) -> R<String> {
-        let name = b.callee.name.as_str();
-        let last = match &b.last {
-            Some(a) => Some(a.clone()),
-            None => None,
-        };
-        match name {
-            "io.print" => {
-                let cx = self.cx();
-                let mut parts = Vec::new();
-                let shown: Vec<Atom> = match b.args.is_empty() {
-                    true => last.clone().into_iter().collect(),
-                    false => b.args.clone(),
-                };
-                for a in &shown {
-                    let t = atom_ty(self.f, a);
-                    let d = g.dict_fn(Method::Show, &t)?;
-                    let r = self.refer(g, a)?;
-                    parts.push(format!("{d}({cx}, {r})?"));
-                }
-                let pass = match &last {
-                    Some(a) if *ty != Ty::Nothing => self.read(g, a)?,
-                    _ => "()".into(),
-                };
-                Ok(format!("{{ rt::io::print(&[{}].join(\" \")); {pass} }}", parts.iter().map(|p| format!("{p}")).collect::<Vec<_>>().join(", ")))
-            }
-            "io.assert" => {
-                let c = self.read(g, &b.args[0])?;
-                let msg = match b.args.get(1) {
-                    Some(m) => {
-                        let m = self.refer(g, m)?;
-                        format!("&{m}")
-                    }
-                    None => {
-                        let a = last.clone().ok_or("assert without a message or a value")?;
-                        let t = atom_ty(self.f, &a);
-                        let r = self.refer(g, &a)?;
-                        format!("&{}", shown_expr(g, &t, &r)?)
-                    }
-                };
-                let pass = match &last {
-                    Some(a) if *ty != Ty::Nothing => self.read(g, a)?,
-                    _ => "()".into(),
-                };
-                Ok(format!("{{ rt::io::assert({c} != 0, {msg})?; {pass} }}"))
-            }
-            "pipe.union" | "pipe.first" => {
-                let cx = self.cx();
-                let la = last.as_ref().ok_or("union without a list")?;
-                let pa = g.rty(&atom_ty(self.f, la))?;
-                let pr = match name {
-                    "pipe.union" => g.rty(ty)?,
-                    _ => pa.clone(),
-                };
-                let ft = format!("&dyn Fn({pa}) -> Result<{pr}, Error>");
-                let mut fs = Vec::new();
-                for a in &b.args {
-                    let call = self.call_fn(a, "x")?;
-                    fs.push(format!("(&|x| {call}) as {ft}"));
-                }
-                let l = self.read(g, la)?;
-                let fs = format!("&[{}] as &[{ft}]", fs.join(", "));
-                match name {
-                    "pipe.union" => Ok(format!("rt::pipe::union({fs}, {l})?")),
-                    _ => {
-                        let t = atom_ty(self.f, la);
-                        let d = g.dict_fn(Method::Eq, t.elem().ok_or("first of no list")?)?;
-                        Ok(format!("rt::pipe::first(|a, b| {d}({cx}, a, b), {fs}, {l})?"))
-                    }
-                }
-            }
-            "pipe.same" => {
-                let cx = self.cx();
-                let r = self.refer(g, &b.args[0])?;
-                let x = self.refer(g, last.as_ref().ok_or("same without a value")?)?;
-                let t = atom_ty(self.f, &b.args[0]);
-                let d = g.dict_fn(Method::Eq, t.opt_of().ok_or("same of no option")?)?;
-                Ok(format!("(rt::pipe::same(|a, b| {d}({cx}, a, b), ({r}).as_ref(), ({x}).as_ref())? as u64)"))
-            }
-            "list.filter" | "list.any" | "list.all" => {
-                let l = last.as_ref().ok_or("a list function without its list")?;
-                let lt = atom_ty(self.f, l);
-                let et = g.rty(lt.elem().ok_or("a list function on no list")?)?;
-                let call = self.call_fn(&b.args[0], "x.clone()")?;
-                let c = format!("|x: &{et}| Ok({call}? != 0)");
-                Ok(match name {
-                    "list.filter" => format!("rt::list::filter({c}, {})?", self.read(g, l)?),
-                    "list.any" => format!("(rt::list::any({c}, {})? as u64)", self.refer(g, l)?),
-                    _ => format!("(rt::list::all({c}, {})? as u64)", self.refer(g, l)?),
-                })
-            }
-            "list.distinct" => {
-                let cx = self.cx();
-                let l = last.as_ref().ok_or("distinct without its list")?;
-                let lt = atom_ty(self.f, l);
-                let d = g.dict_fn(Method::Eq, lt.elem().ok_or("distinct of no list")?)?;
-                Ok(format!("rt::list::distinct(|a, b| {d}({cx}, a, b), {})?", self.read(g, l)?))
-            }
-            "list.map" | "list.flat_map" | "list.filter_map" => {
-                let l = last.as_ref().ok_or("a list function without its list")?;
-                let call = self.call_fn(&b.args[0], "x")?;
-                let f = name.trim_start_matches("list.");
-                Ok(format!("rt::list::{f}(|x| {call}, {})?", self.read(g, l)?))
-            }
-            _ => self.host_call(g, b, &b.args, last.map(HostLast::Atom), ty),
-        }
+        self.host_call(g, b, &b.args, b.last.clone().map(HostLast::Atom), ty)
     }
 
     /// A call of a host function, its declaration telling each argument's kind: `args` its
@@ -1297,9 +1247,18 @@ impl<'f> Fc<'f> {
         let mut given = Vec::new();
         let mut tails: Vec<(usize, Atom)> = Vec::new();
         let mut many: Option<(usize, Vec<String>)> = None;
+        let (args, last) = match last {
+            Some(HostLast::Atom(a)) if sig.last.is_none() => ([args, std::slice::from_ref(&a)].concat(), None),
+            l => (args.to_vec(), l),
+        };
+        let each = sig.each();
+        for (v, tr) in sig.wheres.iter().filter(|(v, _)| Some(*v) != each) {
+            let t = b.types.get(*v as usize).ok_or_else(|| format!("{} without the type of its constraint", b.callee.name))?;
+            given.push(format!("&{}", g.dict_type(&tr.full(), t)?));
+        }
         for (k, a) in args.iter().enumerate() {
             let p = sig.param(k).ok_or_else(|| format!("{} takes no argument {k}", b.callee.name))?;
-            let e = self.host_arg(g, b, k, p, a, &mut tails)?;
+            let e = self.host_arg(g, b, sig, k, p, a, &mut tails)?;
             match p.rep {
                 ParamRep::Many => match &mut many {
                     Some((_, es)) => es.push(e),
@@ -1308,16 +1267,36 @@ impl<'f> Fc<'f> {
                 _ => given.push(e),
             }
         }
-        if sig.params.iter().any(|p| p.rep == ParamRep::Many) {
+        if let Some(p) = sig.params.iter().find(|p| p.rep == ParamRep::Many) {
             let (at, es) = many.take().unwrap_or((given.len(), Vec::new()));
-            given.insert(at, format!("&[{}][..]", es.join(", ")));
+            let e = match &p.ty {
+                Ty::Fn(..) => {
+                    let mut known = true;
+                    let t = p.ty.map_vars(&mut |v| b.types.get(v as usize).cloned().unwrap_or_else(|| {
+                        known = false;
+                        Ty::Var(v)
+                    }));
+                    if !known {
+                        return Err(format!("{} without the types of its parameter {}", b.callee.name, p.name));
+                    }
+                    let (pa, pr) = g.fn_parts(&t)?;
+                    let obj = match params_of(&p.ty).1.is_num() {
+                        true => format!("dyn tenon_lang::Cond<{pa}>"),
+                        false => format!("dyn tenon_lang::Step<{pa}, {pr}>"),
+                    };
+                    let es: Vec<String> = es.iter().map(|e| format!("{e} as &{obj}")).collect();
+                    format!("&[{}] as &[&{obj}]", es.join(", "))
+                }
+                _ => format!("&[{}][..]", es.join(", ")),
+            };
+            given.insert(at, e);
         }
         if let Some(l) = last {
             let k = args.len();
             let e = match l {
                 HostLast::Atom(a) => {
-                    let p = sig.last.as_ref().or_else(|| sig.param(k)).ok_or_else(|| format!("{} takes no last argument", b.callee.name))?;
-                    self.host_arg(g, b, k, p, &a, &mut tails)?
+                    let p = sig.last.as_ref().ok_or_else(|| format!("{} takes no last argument", b.callee.name))?;
+                    self.host_arg(g, b, sig, k, p, &a, &mut tails)?
                 }
                 HostLast::Expr(v, vt) => {
                     let p = sig.last.as_ref().or_else(|| sig.param(k)).ok_or_else(|| format!("{} takes no last argument", b.callee.name))?;
@@ -1359,10 +1338,22 @@ impl<'f> Fc<'f> {
         Ok(back_expr(ty, &call))
     }
 
-    /// Argument `k` of the host function `b`, `a`, for its declared parameter `p`: a `@tail`
-    /// parameter's number (its closure called after, `tails`), a step or a condition (a
-    /// function giving `num`), a value of a type variable as it is, any other value passed.
-    fn host_arg(&mut self, g: &mut Gen, b: &BuiltinCall, k: usize, p: &tenon_lang::Param, a: &Atom, tails: &mut Vec<(usize, Atom)>) -> R<String> {
+    /// Argument `k` of the host function `b` declared `sig`, `a`, for its declared parameter `p`:
+    /// a `@tail` parameter's number (its closure called after, `tails`), a step or a condition (a
+    /// function giving `num`), a value of a parameter whose arguments each have a type of their
+    /// own with its dictionary (`tenon_lang::Apply`), a value of a type variable as it is, any
+    /// other value passed.
+    #[allow(clippy::too_many_arguments)]
+    fn host_arg(&mut self, g: &mut Gen, b: &BuiltinCall, sig: &tenon_lang::Sig, k: usize, p: &tenon_lang::Param, a: &Atom, tails: &mut Vec<(usize, Atom)>) -> R<String> {
+        if let Ty::Var(v) = p.ty
+            && p.rep == ParamRep::Many
+            && sig.each() == Some(v)
+        {
+            let (_, tr) = sig.wheres.iter().find(|(w, _)| *w == v).ok_or_else(|| format!("{} without the constraint of its arguments", b.callee.name))?;
+            let (n, r) = g.apply_type(&tr.full(), &atom_ty(self.f, a))?;
+            let x = self.refer(g, a)?;
+            return Ok(format!("&{n}({x}) as &dyn tenon_lang::Apply<{r}>"));
+        }
         if p.tail {
             let (pa, _) = g.fn_parts(&atom_ty(self.f, a))?;
             tails.push((k, a.clone()));
@@ -1381,8 +1372,8 @@ impl<'f> Fc<'f> {
             self.closure_depth -= 1;
             let call = call?;
             return Ok(match cond {
-                true => format!("&rt::CondFn(|cx: &Cx, x: &{pa}| -> Result<bool, Error> {{ Ok({call}? != 0) }}, {id}) as &dyn tenon_lang::Cond<{pa}>"),
-                false => format!("&rt::StepFn(|cx: &Cx, x: {pa}| -> Result<{pr}, Error> {{ {call} }}, {id}) as &dyn tenon_lang::Step<{pa}, {pr}>"),
+                true => format!("&rt::CondFn(|cx: &Cx, x: &{pa}| -> Result<bool, Error> {{ Ok({call}? != 0) }}, {id})"),
+                false => format!("&rt::StepFn(|cx: &Cx, x: {pa}| -> Result<{pr}, Error> {{ {call} }}, {id})"),
             });
         }
         if let Ty::Var(_) = p.ty {
@@ -2458,6 +2449,24 @@ fn declared(c: &Callee) -> Option<&'static tenon_lang::Sig> {
     c.id.map(|i| tenon_lang::installed().builtins()[i].sig)
 }
 
+/// The trait whose dictionaries `dict_fn` makes for the method `m`.
+fn trait_of(m: Method) -> &'static str {
+    match m {
+        Method::Eq => "num.eq",
+        Method::Lt => "num.ord",
+        Method::Show => "io.show",
+    }
+}
+
+fn method_of(tr: &str) -> Option<Method> {
+    [Method::Eq, Method::Lt, Method::Show].into_iter().find(|m| trait_of(*m) == tr)
+}
+
+/// `p`, a type in a trait's variable 0, at the type `t`.
+fn at_type(p: &Ty, t: &Ty) -> Ty {
+    p.map_vars(&mut |k| if k == 0 { t.clone() } else { Ty::Var(k) })
+}
+
 fn method_name(m: Method) -> &'static str {
     match m {
         Method::Eq => "eq",
@@ -2472,56 +2481,3 @@ fn short_name(full: &str) -> String {
     full.rsplit('.').next().unwrap_or(full).to_string()
 }
 
-/// The structural text of the value `r` (a reference) of type `t`, as `assert` writes a value
-/// without a message.
-fn shown_expr(g: &mut Gen, t: &Ty, r: &str) -> R<String> {
-    let f = shown_fn(g, t)?;
-    Ok(format!("{f}({r})"))
-}
-
-fn shown_fn(g: &mut Gen, t: &Ty) -> R<String> {
-    let t = t.clone();
-    let rt = g.rty(&t)?;
-    let key = (Method::Show, format!("shown {rt}"));
-    if let Some(n) = g.dicts.get(&key) {
-        return Ok(n.clone());
-    }
-    let n = format!("shown_{}", g.dicts.len());
-    g.dicts.insert(key, n.clone());
-    let body = if t.is_num() {
-        "x.to_string()".to_string()
-    } else if t.is_text() {
-        "x.to_string()".to_string()
-    } else if let Some(e) = t.elem().filter(|_| t.is_list()) {
-        let d = shown_fn(g, e)?;
-        format!("format!(\"[{{}}]\", x.iter().map(|v| {d}(v)).collect::<Vec<_>>().join(\", \"))")
-    } else if let Ty::Tuple(ts) = &t {
-        let mut parts = Vec::new();
-        for (k, x) in ts.iter().enumerate() {
-            parts.push(format!("{}(&x.{k})", shown_fn(g, x)?));
-        }
-        format!("format!(\"({})\", {})", vec!["{}"; parts.len()].join(", "), parts.join(", "))
-    } else if foreign_path(&t).is_some() {
-        "tenon_lang::Foreign::show(x)".to_string()
-    } else if let Some(s) = sum_of(&t) {
-        let s = s.clone();
-        let opt = t.opt_of().is_some();
-        let mut arms = String::new();
-        for (k, (tag, c)) in s.tags.iter().enumerate() {
-            let pat_some = |inner: &str| if opt { format!("Some({inner})") } else { format!("{rt}::V{k}({inner})") };
-            match c {
-                Some(c) => {
-                    let d = shown_fn(g, &unfold(c, &t))?;
-                    writeln!(arms, "{} => format!(\"({} {{}})\", {d}(v)),", pat_some("v"), tag).unwrap();
-                }
-                None if opt => writeln!(arms, "None => {:?}.to_string(),", tag.to_string()).unwrap(),
-                None => writeln!(arms, "{rt}::V{k} => {:?}.to_string(),", tag.to_string()).unwrap(),
-            }
-        }
-        format!("match x {{\n{arms}}}")
-    } else {
-        return Err(format!("the text of a value of {}", ty_text(&t)));
-    };
-    write!(g.dict_out, "fn {n}(x: &{rt}) -> String {{\n{body}\n}}\n\n").unwrap();
-    Ok(n)
-}

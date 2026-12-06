@@ -51,7 +51,7 @@ fn main main() -> [term] [scope]
       let %11: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%10  # id
       ret %11
     end  # id
-    let %13: [term] = builtin pipe.union <union(any->any..., [any]) -> [any]>[term, term](%9, %12) on x%6  # (union id id)
+    let %13: [term] = builtin pipe.union <union(cx; &[any]->[any]..., [any]) -> [any]>[term, term](%9, %12) on x%6  # (union id id)
     ret %13
   end  # (union id id)
   let %15: [term] = call f0 program.laps(2, %14) on %5 depth 1  # (laps 2 (union id id))
@@ -111,7 +111,7 @@ fn main main() -> [term] [scope]
       let %11: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%10  ; moves x%10  # id
       ret %11
     end  # id
-    let %13: [term] = builtin pipe.union <union(any->any..., [any]) -> [any]>[term, term](%9, %12) on x%6  ; moves x%6  # (union id id)
+    let %13: [term] = builtin pipe.union <union(cx; &[any]->[any]..., [any]) -> [any]>[term, term](%9, %12) on x%6  ; moves x%6  # (union id id)
     ret %13
   end  # (union id id)
   let %15: [term] = call f0 program.laps(2, %14) on %5 depth 1  ; moves %5  # (laps 2 (union id id))

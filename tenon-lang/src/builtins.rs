@@ -255,13 +255,6 @@ impl NativeFn {
         NativeFn { run: Arc::new(run), typed: Some(Arc::new(typed)), tail: Some(f) }
     }
 
-    /// `new` for code that takes the value of its last parameter owned.
-    pub(crate) fn owned(
-        f: impl Fn(&Call, Value) -> Result<Value, Error> + Send + Sync + 'static,
-    ) -> NativeFn {
-        NativeFn::new(move |c, last| f(c, last.value()))
-    }
-
     /// `new` for the plain Rust function `typed` that `f` runs.
     pub(crate) fn with_typed(
         f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
@@ -298,9 +291,10 @@ pub struct Typed {
     pub path: &'static str,
     /// `std::any::type_name` of its signature as a `fn` type.
     pub sig: &'static str,
-    /// What it takes, the last parameter last, and what it gives.
+    /// What it takes, the last parameter last, and what it gives: after the context, a
+    /// `Shape::Dict` for each dictionary, then one shape for each declared parameter.
     pub params: Vec<super::rep::Shape>,
-    /// The parameters it borrows rather than takes, by bit, the last parameter last.
+    /// The parameters of `params` it borrows rather than takes, by bit.
     pub borrowed: u32,
     pub result: super::rep::Shape,
     /// It gives a `Result`.
@@ -309,35 +303,11 @@ pub struct Typed {
     pub takes_cx: bool,
 }
 
-/// What the Rust function a built-in's code on values calls takes and gives (std's list and
-/// pipe functions, whose code is not a typed host function), the last parameter last; what the
-/// IR marks ownership by.
-pub(crate) struct Shaped {
-    pub(crate) params: Vec<super::rep::Shape>,
-    /// The parameters it borrows rather than takes, by bit.
-    pub(crate) borrowed: u32,
-    pub(crate) result: super::rep::Shape,
-}
-
 impl Impl {
     pub(crate) fn native(
         f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
     ) -> Impl {
         Impl::Native(NativeFn::new(f))
-    }
-
-    /// `native` for a method of a language trait that is not structural (`Unstructural`).
-    pub(crate) fn unstructural(
-        f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
-    ) -> Impl {
-        Impl::Unstructural(NativeFn { run: Arc::new(f), typed: None, tail: None })
-    }
-
-    /// `native` for code that takes the value of its last parameter owned.
-    pub(crate) fn owned(
-        f: impl Fn(&Call, Value) -> Result<Value, Error> + Send + Sync + 'static,
-    ) -> Impl {
-        Impl::Native(NativeFn::owned(f))
     }
 }
 

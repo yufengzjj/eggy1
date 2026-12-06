@@ -11,6 +11,7 @@ use super::program::Compiled;
 use std::any::Any;
 use std::cell::OnceCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A function argument, resolved where the call that gives it runs.
 pub struct Fun<'a> {
@@ -75,7 +76,13 @@ impl<'a> Fun<'a> {
     /// output and whose value arguments do not read that output.
     #[inline]
     pub fn native(&self) -> Option<NativeCall<'_>> {
-        self.body.native(self.passes).map(|(builtin, junction)| NativeCall { builtin, junction, fun: self })
+        self.body.native(self.passes).map(|(builtin, junction)| NativeCall { builtin, junction, fun: Source::Of(self) })
+    }
+
+    /// `native`, the call holding the function.
+    pub(crate) fn into_native(self) -> Option<NativeCall<'a>> {
+        let (builtin, junction) = self.body.native(self.passes)?;
+        Some(NativeCall { builtin, junction, fun: Source::Own(self) })
     }
 
     /// The error a nested run of the run under way recorded and could not return.
@@ -185,8 +192,14 @@ pub(crate) fn closed(p: &Pipe) -> bool {
 /// The body of a `Fun` that is a call of a built-in (`Fun::native`).
 pub struct NativeCall<'f> {
     builtin: &'static Builtin,
-    junction: Option<&'f Def>,
-    fun: &'f (dyn Values + 'f),
+    junction: Option<Arc<Def>>,
+    fun: Source<'f>,
+}
+
+/// The `Fun` a `NativeCall` is of: borrowed, or its own.
+enum Source<'f> {
+    Of(&'f (dyn Values + 'f)),
+    Own(Fun<'f>),
 }
 
 /// The values of a `Fun`'s call of a built-in, whatever the lifetime of the run it is made in.
@@ -203,7 +216,7 @@ impl<'f> NativeCall<'f> {
 
     /// The `@junction` definition the check chose for the call, where it chose one.
     pub fn junction(&self) -> Option<&Def> {
-        self.junction
+        self.junction.as_deref()
     }
 
     /// `f` on the values of the call's value arguments and its function arguments, one call
@@ -211,7 +224,11 @@ impl<'f> NativeCall<'f> {
     #[inline]
     pub fn with_values<R>(&self, f: impl FnOnce(&[Value], &[Fun<'_>]) -> R) -> Result<R, Error> {
         let (mut f, mut out) = (Some(f), None);
-        self.fun.values(&mut |vs, funs| out = f.take().map(|f| f(vs, funs)))?;
+        let fun: &dyn Values = match &self.fun {
+            Source::Of(f) => *f,
+            Source::Own(f) => f,
+        };
+        fun.values(&mut |vs, funs| out = f.take().map(|f| f(vs, funs)))?;
         Ok(out.expect("the values of the call"))
     }
 }

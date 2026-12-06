@@ -5,6 +5,25 @@
 /// The module `num`.
 pub mod num {
     use super::super::error::Error;
+    use super::super::eval::Cx;
+
+    /// The Rust trait of `eq` (`num.tn`): `eq` is `==`.
+    pub trait Eq<A> {
+        fn eq(&self, cx: &Cx, x: &A, y: &A) -> Result<u64, Error>;
+    }
+
+    /// The Rust trait of `ord`: `lt` is `<`.
+    pub trait Ord<A> {
+        fn lt(&self, cx: &Cx, x: &A, y: &A) -> Result<u64, Error>;
+    }
+
+    /// The Rust trait of `arith`: `+ - * /`.
+    pub trait Arith<A> {
+        fn add(&self, cx: &Cx, x: &A, y: &A) -> Result<A, Error>;
+        fn sub(&self, cx: &Cx, x: &A, y: &A) -> Result<A, Error>;
+        fn mul(&self, cx: &Cx, x: &A, y: &A) -> Result<A, Error>;
+        fn div(&self, cx: &Cx, x: &A, y: &A) -> Result<A, Error>;
+    }
 
     const INF: u64 = u64::MAX;
 
@@ -101,23 +120,25 @@ pub mod num {
         x.as_bytes() < y.as_bytes()
     }
 
-    pub fn eq_list<T>(eq: impl Fn(&T, &T) -> Result<bool, Error>, x: &[T], y: &[T]) -> Result<bool, Error> {
+    #[inline]
+    pub fn eq_list<A, E: Eq<A>>(cx: &Cx, eq: &E, x: &[A], y: &[A]) -> Result<u64, Error> {
         if x.len() != y.len() {
-            return Ok(false);
+            return Ok(0);
         }
         for (a, b) in x.iter().zip(y) {
-            if !eq(a, b)? {
-                return Ok(false);
+            if eq.eq(cx, a, b)? == 0 {
+                return Ok(0);
             }
         }
-        Ok(true)
+        Ok(1)
     }
 
-    pub fn eq_opt<T>(eq: impl Fn(&T, &T) -> Result<bool, Error>, x: Option<&T>, y: Option<&T>) -> Result<bool, Error> {
+    #[inline]
+    pub fn eq_opt<A, E: Eq<A>>(cx: &Cx, eq: &E, x: Option<&A>, y: Option<&A>) -> Result<u64, Error> {
         match (x, y) {
-            (None, None) => Ok(true),
-            (Some(x), Some(y)) => eq(x, y),
-            _ => Ok(false),
+            (None, None) => Ok(1),
+            (Some(x), Some(y)) => eq.eq(cx, x, y),
+            _ => Ok(0),
         }
     }
 }
@@ -125,7 +146,14 @@ pub mod num {
 /// The module `io`.
 pub mod io {
     use super::super::error::Error;
+    use super::super::eval::Cx;
+    use super::super::rep::Apply;
     use std::sync::Arc;
+
+    /// The Rust trait of `show` (`io.tn`).
+    pub trait Show<A> {
+        fn show(&self, cx: &Cx, x: &A) -> Result<Arc<str>, Error>;
+    }
 
     const INF: u64 = u64::MAX;
 
@@ -140,20 +168,29 @@ pub mod io {
         x
     }
 
-    pub fn show_list<T>(show: impl Fn(&T) -> Result<String, Error>, x: &[T]) -> Result<String, Error> {
-        let shown = x.iter().map(show).collect::<Result<Vec<_>, _>>()?;
-        Ok(format!("[{}]", shown.join(", ")))
+    #[inline]
+    pub fn show_list<A, E: Show<A>>(cx: &Cx, show: &E, x: &[A]) -> Result<Arc<str>, Error> {
+        let shown = x.iter().map(|v| show.show(cx, v)).collect::<Result<Vec<_>, _>>()?;
+        Ok(format!("[{}]", shown.join(", ")).into())
     }
 
-    pub fn show_opt<T>(show: impl Fn(&T) -> Result<String, Error>, x: Option<&T>) -> Result<String, Error> {
-        x.map_or_else(|| Ok("none".into()), show)
+    #[inline]
+    pub fn show_opt<A, E: Show<A>>(cx: &Cx, show: &E, x: Option<&A>) -> Result<Arc<str>, Error> {
+        x.map_or_else(|| Ok("none".into()), |v| show.show(cx, v))
     }
 
-    /// Writes the line `line` and a newline where the run's `print` goes.
-    pub fn print(line: &str) {
+    /// Evaluates each argument's `show`, then writes them, separated by spaces, and a newline
+    /// where the run's `print` goes.
+    pub fn print(cx: &Cx, xs: &[&dyn Apply<Arc<str>>]) -> Result<(), Error> {
+        let shown = xs.iter().map(|x| x.apply(cx, 0)).collect::<Result<Vec<_>, _>>()?;
+        if let Some(e) = cx.failed() {
+            return Err(e);
+        }
+        let line = shown.join(" ");
         #[cfg(test)]
-        super::super::builtins::PRINTED.with(|p| p.borrow_mut().push(line.to_string()));
+        super::super::builtins::PRINTED.with(|p| p.borrow_mut().push(line.clone()));
         super::super::eval::printed(&format!("{line}\n"));
+        Ok(())
     }
 
     /// Nothing when `c` holds; else the error `msg`.
@@ -169,30 +206,32 @@ pub mod io {
 pub mod pipe {
     use super::super::error::Error;
     use super::super::eval::Cx;
-    use super::super::step::{Cond, Tail, TailParam};
-    use super::num::eq_list;
+    use super::super::step::{Cond, Step, Tail, TailParam};
+    use super::num::{Eq, eq_list};
 
     pub fn id<T>(x: T) -> T {
         x
     }
 
-    pub fn union<T: Clone, U>(ps: &[impl Fn(Vec<T>) -> Result<Vec<U>, Error>], l: Vec<T>) -> Result<Vec<U>, Error> {
+    #[inline]
+    pub fn union<A: Clone, B, S: Step<Vec<A>, Vec<B>>>(cx: &Cx, ps: &[S], l: Vec<A>) -> Result<Vec<B>, Error> {
         let mut out = Vec::new();
         for p in ps {
-            out.extend(p(l.clone())?);
+            out.extend(p.call(cx, l.clone())?);
         }
         Ok(out)
     }
 
     /// The first result of `ps` on `l` that is not empty and differs from `l`, else `l`; without
     /// `ps`, the empty list.
-    pub fn first<T: Clone>(eq: impl Fn(&T, &T) -> Result<bool, Error>, ps: &[impl Fn(Vec<T>) -> Result<Vec<T>, Error>], l: Vec<T>) -> Result<Vec<T>, Error> {
+    #[inline]
+    pub fn first<A: Clone, E: Eq<A>, S: Step<Vec<A>, Vec<A>>>(cx: &Cx, eq: &E, ps: &[S], l: Vec<A>) -> Result<Vec<A>, Error> {
         if ps.is_empty() {
             return Ok(Vec::new());
         }
         for p in ps {
-            let out = p(l.clone())?;
-            if !out.is_empty() && !eq_list(&eq, &out, &l)? {
+            let out = p.call(cx, l.clone())?;
+            if !out.is_empty() && eq_list(cx, eq, &out, &l)? == 0 {
                 return Ok(out);
             }
         }
@@ -201,7 +240,7 @@ pub mod pipe {
 
     /// `p` on `x` where `c` holds for it, else `q`.
     #[inline]
-    pub fn if_then<A>(cx: &Cx, c: &dyn Cond<A>, p: TailParam<A>, q: TailParam<A>, x: A) -> Result<Tail<A>, Error> {
+    pub fn if_then<A, C: Cond<A>>(cx: &Cx, c: &C, p: TailParam<A>, q: TailParam<A>, x: A) -> Result<Tail<A>, Error> {
         // A local of its own: `&x` escapes into the condition's code, which keeps the whole
         // argument list in memory where `x` is part of it.
         let x = x;
@@ -211,10 +250,11 @@ pub mod pipe {
         }
     }
 
-    pub fn same<T>(eq: impl Fn(&T, &T) -> Result<bool, Error>, r: Option<&T>, x: Option<&T>) -> Result<bool, Error> {
+    #[inline]
+    pub fn same<A, E: Eq<A>>(cx: &Cx, eq: &E, r: Option<&A>, x: Option<&A>) -> Result<u64, Error> {
         match (r, x) {
-            (Some(r), Some(x)) => eq(r, x),
-            _ => Ok(false),
+            (Some(r), Some(x)) => eq.eq(cx, r, x),
+            _ => Ok(0),
         }
     }
 }
@@ -222,33 +262,39 @@ pub mod pipe {
 /// The module `list`.
 pub mod list {
     use super::super::error::Error;
+    use super::super::eval::Cx;
+    use super::super::step::{Cond, Step};
+    use super::num::Eq;
 
     const INF: u64 = u64::MAX;
 
-    pub fn filter<T>(c: impl Fn(&T) -> Result<bool, Error>, mut l: Vec<T>) -> Result<Vec<T>, Error> {
+    #[inline]
+    pub fn filter<A, C: Cond<A>>(cx: &Cx, c: &C, mut l: Vec<A>) -> Result<Vec<A>, Error> {
         let mut failed = None;
-        l.retain(|x| failed.is_none() && c(x).unwrap_or_else(|e| {
+        l.retain(|x| failed.is_none() && c.holds(cx, x).unwrap_or_else(|e| {
             failed = Some(e);
             false
         }));
         failed.map_or(Ok(l), Err)
     }
 
-    pub fn any<T>(c: impl Fn(&T) -> Result<bool, Error>, l: &[T]) -> Result<bool, Error> {
+    #[inline]
+    pub fn any<A, C: Cond<A>>(cx: &Cx, c: &C, l: &[A]) -> Result<bool, Error> {
         for x in l {
-            if c(x)? {
+            if c.holds(cx, x)? {
                 return Ok(true);
             }
         }
         Ok(false)
     }
 
-    pub fn all<T>(c: impl Fn(&T) -> Result<bool, Error>, l: &[T]) -> Result<bool, Error> {
+    #[inline]
+    pub fn all<A, C: Cond<A>>(cx: &Cx, c: &C, l: &[A]) -> Result<bool, Error> {
         if l.is_empty() {
             return Ok(false);
         }
         for x in l {
-            if !c(x)? {
+            if !c.holds(cx, x)? {
                 return Ok(false);
             }
         }
@@ -263,12 +309,13 @@ pub mod list {
         usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get(i).cloned())
     }
 
-    pub fn distinct<T>(eq: impl Fn(&T, &T) -> Result<bool, Error>, l: Vec<T>) -> Result<Vec<T>, Error> {
-        let mut out: Vec<T> = Vec::new();
+    #[inline]
+    pub fn distinct<A, E: Eq<A>>(cx: &Cx, eq: &E, l: Vec<A>) -> Result<Vec<A>, Error> {
+        let mut out: Vec<A> = Vec::new();
         for c in l {
             let mut seen = false;
             for o in &out {
-                if eq(o, &c)? {
+                if eq.eq(cx, o, &c)? != 0 {
                     seen = true;
                     break;
                 }
@@ -280,22 +327,25 @@ pub mod list {
         Ok(out)
     }
 
-    pub fn map<T, U>(f: impl Fn(T) -> Result<U, Error>, l: Vec<T>) -> Result<Vec<U>, Error> {
-        l.into_iter().map(f).collect()
+    #[inline]
+    pub fn map<A, B, S: Step<A, B>>(cx: &Cx, f: &S, l: Vec<A>) -> Result<Vec<B>, Error> {
+        l.into_iter().map(|x| f.call(cx, x)).collect()
     }
 
-    pub fn flat_map<T, U>(f: impl Fn(T) -> Result<Vec<U>, Error>, l: Vec<T>) -> Result<Vec<U>, Error> {
+    #[inline]
+    pub fn flat_map<A, B, S: Step<A, Vec<B>>>(cx: &Cx, f: &S, l: Vec<A>) -> Result<Vec<B>, Error> {
         let mut out = Vec::new();
         for x in l {
-            out.extend(f(x)?);
+            out.extend(f.call(cx, x)?);
         }
         Ok(out)
     }
 
-    pub fn filter_map<T, U>(f: impl Fn(T) -> Result<Option<U>, Error>, l: Vec<T>) -> Result<Vec<U>, Error> {
+    #[inline]
+    pub fn filter_map<A, B, S: Step<A, Option<B>>>(cx: &Cx, f: &S, l: Vec<A>) -> Result<Vec<B>, Error> {
         let mut out = Vec::new();
         for x in l {
-            out.extend(f(x)?);
+            out.extend(f.call(cx, x)?);
         }
         Ok(out)
     }
@@ -532,10 +582,10 @@ mod compiled {
         fn call(&self, cx: &Cx, x: A) -> Result<B, Error> {
             (self.0)(cx, x)
         }
-        fn id(&self) -> Option<u64> {
+        fn id(&self, _: &Cx) -> Option<u64> {
             self.1
         }
-        fn name(&self) -> String {
+        fn name(&self, _: &Cx) -> String {
             "step".into()
         }
     }
@@ -548,10 +598,10 @@ mod compiled {
         fn holds(&self, cx: &Cx, x: &A) -> Result<bool, Error> {
             (self.0)(cx, x)
         }
-        fn id(&self) -> Option<u64> {
+        fn id(&self, _: &Cx) -> Option<u64> {
             self.1
         }
-        fn name(&self) -> String {
+        fn name(&self, _: &Cx) -> String {
             "condition".into()
         }
     }

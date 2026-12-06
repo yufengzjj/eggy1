@@ -2,16 +2,17 @@
 //! tests of such types: their reading, printing, inference and errors.
 
 use crate::Value;
-use crate::builtins::{Impl, shown};
+use crate::builtins::shown;
 use crate::error::Error;
-use crate::eval::Run;
-use crate::traits::Dict;
+use crate::rt::io::Show;
+use crate::rt::num::Eq;
 use crate::run::{Options, run};
 use crate::types::Ty;
 use crate::value::Foreign;
-use crate::Library;
+use crate::{Cx, Library, RunDict};
 use crate::typed;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// Entries in the order their keys were first put; its elements are values of the language.
 #[derive(Clone)]
@@ -30,25 +31,68 @@ impl Foreign for Table {
     }
 }
 
+/// The Rust trait of `weighted`.
+pub(crate) trait Weighted<A> {
+    fn weight(&self, cx: &Cx, x: &A) -> Result<u64, Error>;
+}
+
+crate::run_dict! {
+    impl<A> Weighted<A> {
+        fn weight(x: &A) -> u64;
+    }
+}
+
 fn new_table() -> Table {
     Table(Rc::new(Vec::new()))
 }
 
 /// The place of the key `k` in `t`, keys compared by `eq`, the dictionary of their type.
-fn place(eq: &Dict, k: &Value, t: &Table, env: &Run) -> Result<Option<usize>, Error> {
+fn place<E: Eq<Value>>(cx: &Cx, eq: &E, k: &Value, t: &Table) -> Result<Option<usize>, Error> {
     for (i, (l, _)) in t.0.iter().enumerate() {
-        if eq.eq(env, l, k)? {
+        if eq.eq(cx, l, k)? != 0 {
             return Ok(Some(i));
         }
     }
     Ok(None)
 }
 
-fn table(v: &Value) -> &Table {
-    match v {
-        Value::Obj(o) => o.get::<Table>().expect("a table"),
-        _ => unreachable!("a table"),
+fn put<E: Eq<Value>>(cx: &Cx, eq: &E, k: Value, v: Value, t: &Table) -> Result<Table, Error> {
+    let mut out = (*t.0).clone();
+    match place(cx, eq, &k, t)? {
+        Some(i) => out[i].1 = v,
+        None => out.push((k, v)),
     }
+    Ok(Table(Rc::new(out)))
+}
+
+fn get<E: Eq<Value>>(cx: &Cx, eq: &E, k: Value, t: &Table) -> Result<Option<Value>, Error> {
+    Ok(place(cx, eq, &k, t)?.map(|i| t.0[i].1.clone()))
+}
+
+fn show_table<K: Show<Value>, V: Show<Value>>(cx: &Cx, ks: &K, vs: &V, t: &Table) -> Result<Arc<str>, Error> {
+    let entry = |(k, v): &(Value, Value)| Ok(format!("{}: {}", ks.show(cx, k)?, vs.show(cx, v)?));
+    let entries = t.0.iter().map(entry).collect::<Result<Vec<_>, Error>>()?;
+    Ok(format!("table({})", entries.join(", ")).into())
+}
+
+fn eq_table<K: Eq<Value>, V: Eq<Value>>(cx: &Cx, ks: &K, vs: &V, a: &Table, b: &Table) -> Result<u64, Error> {
+    if a.0.len() != b.0.len() {
+        return Ok(0);
+    }
+    for ((k, v), (l, w)) in a.0.iter().zip(b.0.iter()) {
+        if ks.eq(cx, k, l)? == 0 || vs.eq(cx, v, w)? == 0 {
+            return Ok(0);
+        }
+    }
+    Ok(1)
+}
+
+fn weigh<W: Weighted<Value>>(cx: &Cx, key: &W, t: &Table) -> Result<u64, Error> {
+    let mut sum = 0;
+    for (k, _) in t.0.iter() {
+        sum += key.weight(cx, k)?;
+    }
+    Ok(sum)
 }
 
 fn count(t: &Table) -> usize {
@@ -65,55 +109,13 @@ pub(crate) fn library() -> Library {
     l.source("table", include_str!("table.tn"), "a table for tests");
     l.foreign::<Table>(crate::rust_path!(Table));
     l.typed("table.new_table", typed!(new_table));
-    l.imp("table.put", Impl::native(|c, t| {
-        let t = table(t.get());
-        let mut out = (*t.0).clone();
-        match place(&c.dicts()[0], c.value(0), t, c.env())? {
-            Some(i) => out[i].1 = c.value(1).clone(),
-            None => out.push((c.value(0).clone(), c.value(1).clone())),
-        }
-        Ok(Value::Obj(crate::value::Obj::new(Table(Rc::new(out)))))
-    }));
-    l.imp("table.get", Impl::native(|c, t| {
-        let t = table(t.get());
-        let i = place(&c.dicts()[0], c.value(0), t, c.env())?;
-        Ok(Value::opt(i.map(|i| t.0[i].1.clone())))
-    }));
-    l.imp("table.(show (table k v)).show", Impl::native(|c, t| {
-        let (ds, env) = (c.dicts(), c.env());
-        let entry = |(k, v): &(Value, Value)| {
-            Ok(format!("{}: {}", ds[0].show(env, k)?, ds[1].show(env, v)?))
-        };
-        let entries = table(t.get()).0.iter().map(entry).collect::<Result<Vec<_>, Error>>()?;
-        Ok(Value::Str(format!("table({})", entries.join(", ")).into()))
-    }));
-    l.imp("table.(eq (table k v)).==", Impl::native(|c, y| {
-        let (ds, env) = (c.dicts(), c.env());
-        let (a, b) = (table(c.value(0)), table(y.get()));
-        if a.0.len() != b.0.len() {
-            return Ok(Value::Word(0));
-        }
-        for ((k, v), (l, w)) in a.0.iter().zip(b.0.iter()) {
-            if !ds[0].eq(env, k, l)? || !ds[1].eq(env, v, w)? {
-                return Ok(Value::Word(0));
-            }
-        }
-        Ok(Value::Word(1))
-    }));
+    l.typed("table.put", typed!(put::<RunDict>));
+    l.typed("table.get", typed!(get::<RunDict>));
+    l.typed("table.(show (table k v)).show", typed!(show_table::<RunDict, RunDict>));
+    l.typed("table.(eq (table k v)).==", typed!(eq_table::<RunDict, RunDict>));
     l.typed("table.count", typed!(count));
     l.typed("table.keys", typed!(keys));
-    l.imp("table.(weighted (table k v)).weight", Impl::native(|c, t| {
-        let (key, env) = (c.dicts()[0].clone(), c.env());
-        let t = t.get();
-        let Value::Obj(o) = t else { unreachable!("a table") };
-        let mut sum = 0;
-        for (k, _) in o.get::<Table>().expect("a table").0.iter() {
-            if let Value::Word(n) = key.call(0, Vec::new(), k.clone(), env)? {
-                sum += n;
-            }
-        }
-        Ok(Value::Word(sum))
-    }));
+    l.typed("table.(weighted (table k v)).weight", typed!(weigh::<RunDict>));
     l
 }
 

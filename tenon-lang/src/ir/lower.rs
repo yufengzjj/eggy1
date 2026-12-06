@@ -1375,6 +1375,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             (None, Impl::Method(_)) if !vals.is_empty() => (vals.len() - 1, vals.last().cloned().flatten()),
             (None, _) if sig.gives_nothing() && vals.len() < sig.params.len() => (vals.len(), Some(y.clone())),
             (None, _) if args.is_empty() && sig.gives_nothing() => (0, Some(y.clone())),
+            (None, _) if sig.gives_nothing() && each.is_none() && !vals.is_empty() => (vals.len() - 1, vals.last().cloned().flatten()),
             (None, _) => (vals.len(), None),
         };
         if let (Some(p), Some(l)) = (&sig.last, &last) {
@@ -2345,6 +2346,15 @@ pub fn extern_path(full: &str) -> Option<String> {
     crate::registry::installed().paths().named(module, name)
 }
 
+/// The Rust trait the registered trait of full name `full` declares (`@rust PATH`), with each
+/// method's Rust name and its parameter and result types in the trait's variable 0.
+pub fn rust_trait(full: &str) -> Option<RustTrait> {
+    let t = crate::traits::registered().iter().find(|t| t.full() == full)?;
+    let r = t.rust.as_ref()?;
+    let methods = t.methods.iter().zip(&r.methods).map(|(b, name)| RustMethod { name: name.clone(), params: b.sig.params.iter().chain(&b.sig.last).map(|p| p.ty.clone()).collect(), result: b.sig.result.clone() });
+    Some(RustTrait { path: r.path.clone(), methods: methods.collect() })
+}
+
 /// What a call of the built-in `b` runs.
 pub fn callee(b: &crate::builtins::Builtin) -> Callee {
     let kind = match &b.imp {
@@ -2362,15 +2372,7 @@ pub fn callee(b: &crate::builtins::Builtin) -> Callee {
                 takes_cx: t.takes_cx,
             }),
         }),
-        None => crate::registry::installed().paths().of(b.sig).map(|path| HostFn {
-            path,
-            sig: crate::std::shaped(b.sig).map(|s| HostSig {
-                params: s.params.iter().enumerate().map(|(i, p)| HostParam { shape: p.clone(), borrowed: i < 32 && s.borrowed >> i & 1 != 0 }).collect(),
-                result: s.result.clone(),
-                fallible: true,
-                takes_cx: false,
-            }),
-        }),
+        None => crate::registry::installed().paths().of(b.sig).map(|path| HostFn { path, sig: None }),
     };
     Callee(Arc::new(CalleeInfo { name: full_name(b), id: (b.id != usize::MAX).then_some(b.id), kind, host }))
 }

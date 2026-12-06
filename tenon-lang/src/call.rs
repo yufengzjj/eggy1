@@ -47,11 +47,6 @@ impl<'c> Call<'c> {
         &self.values[i]
     }
 
-    #[inline]
-    pub(crate) fn env(&self) -> &'c Run<'c> {
-        self.env
-    }
-
     /// How many arguments the call writes.
     #[inline]
     pub(crate) fn arg_count(&self) -> usize {
@@ -73,16 +68,6 @@ impl<'c> Call<'c> {
         self.args.run(i, v)
     }
 
-    /// Whether the condition argument `i` is not 0 for `v`; false where it fails, which the
-    /// run then gives.
-    #[inline(always)]
-    pub(crate) fn holds(&self, i: usize, v: &Value) -> bool {
-        self.test(i, v).unwrap_or_else(|e| {
-            super::eval::fail(&e);
-            false
-        })
-    }
-
     /// Whether the condition argument `i` is not 0 for `v`.
     #[inline(always)]
     pub(crate) fn test(&self, i: usize, v: &Value) -> Result<bool, Error> {
@@ -97,10 +82,5 @@ impl<'c> Call<'c> {
     /// declaration's `where`.
     pub(crate) fn dicts(&self) -> Arc<[Dict]> {
         self.env.state::<WhereDicts>().map_or_else(|| Arc::from([]), |w| w.0.clone())
-    }
-
-    /// The error a nested run of the run under way recorded and could not return.
-    pub(crate) fn failed(&self) -> Option<Error> {
-        super::eval::failed()
     }
 }

@@ -7,7 +7,7 @@
 
 # Values that print writes: show x is the text of x. A tuple has it where the type of each
 # position has it, written (a, b, ...).
-(trait @display (show a)
+(trait @display @rust tenon_lang::rt::io::Show (show a)
   # The text of x.
   @pure (show x:a) text)
 
