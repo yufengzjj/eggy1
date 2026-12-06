@@ -1,6 +1,6 @@
 # 语言的模块（std）
 
-语言自己带六个模块：`opt`、`list`、`pipe`、`num`、`io`、`time`，合称 **std**。它们的声明写在 `tenon-lang/src/std/{opt,list,pipe,num,io,time}.tn` 里，Rust 代码在 `tenon-lang/src/std/mod.rs`（`tenon-lang` 的模块 `std` 的库 `std`），`install` 把它放在宿主的库前面；每个程序都打开它们（《[名字和模块](modules.md#modules)》 第 2 节），所以程序写 `filter`、`index` 不用写模块。本文是这些模块的参考：内置函数怎样声明（第 1 节），各模块的外部类型、函数、trait 和实现（第 2–7 节）。签名照 `--show-builtins` 的写法写（全名；它还在每个声明前写一行说明，这里略去）；它们怎样接到管线里（缺的参数、接点、单独写的函数名）是语言的一般规则，见《[求值](evaluation.md)》，本文只写各函数做什么。宿主登记的库见各库的文档，宿主怎样登记见《[宿主怎样登记](host.md)》。
+语言自己带六个模块：`opt`、`list`、`pipe`、`num`、`io`、`time`，合称 **std**。它们的声明写在 `tenon-lang/src/std/{opt,list,pipe,num,io,time}.tn` 里，Rust 代码在 `tenon-lang/src/std/mod.rs`（`tenon-lang` 的模块 `std` 的库 `std`，`tenon_lang::std::library()`），宿主把它同自己的库一起交给 `install`，一般放在第一个（核心不另加它，《[宿主怎样登记](host.md#install)》 第 5 节）；装了它的程序都打开它们（《[名字和模块](modules.md#modules)》 第 2 节），所以程序写 `filter`、`index` 不用写模块。本文是这些模块的参考：内置函数怎样声明（第 1 节），各模块的外部类型、函数、trait 和实现（第 2–7 节）。签名照 `--show-builtins` 的写法写（全名；它还在每个声明前写一行说明，这里略去）；它们怎样接到管线里（缺的参数、接点、单独写的函数名）是语言的一般规则，见《[求值](evaluation.md)》，本文只写各函数做什么。宿主登记的库见各库的文档，宿主怎样登记见《[宿主怎样登记](host.md)》。
 
 例子都先写《[求值](evaluation.md#choosing)》 第 3.2 节的那组接点定义，再写下面几行，`#` 后是程序的值或写到 stderr 的：
 

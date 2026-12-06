@@ -1,6 +1,6 @@
 # 宿主怎样登记
 
-语言（crate `tenon-lang`，目录 `tenon-lang/`）不依赖任何宿主：它的内置函数、外部类型和每个程序都打开的模块，除了它自己的（`std`），都由**宿主**登记。`tenon-lang` 的测试有两个宿主：语言文件的测试和 `tests/host.rs` 登记玩具宿主 `toy`（`tenon-lang/tests/toy/`：`mod.rs` 和源 `sym.tn`、`toy.tn`），要用内部的单元测试登记 `table`（`tenon-lang/src/tests/table.rs`）。本文的例子取自玩具宿主。宿主把自己的源和 Rust 代码做成一个 `Library`，进程开头 `install` 一次；之后 `Program`、`run`、`execute` 读、查、跑的程序都看得见它们。`extern` 一侧的写法（声明、类型、`@pure`、运算符）见《[语言的模块](std.md#declarations)》 第 1 节，本文是 Rust 一侧。
+语言（crate `tenon-lang`，目录 `tenon-lang/`）不依赖任何宿主：它的内置函数、外部类型和每个程序都打开的模块都由**宿主**登记，它自己的（`std`）也由宿主同自己的库一起装上。`tenon-lang` 的测试有两个宿主：语言文件的测试和 `tests/host.rs` 登记玩具宿主 `toy`（`tenon-lang/tests/toy/`：`mod.rs` 和源 `sym.tn`、`toy.tn`），要用内部的单元测试登记 `table`（`tenon-lang/src/tests/table.rs`）。本文的例子取自玩具宿主。宿主把自己的源和 Rust 代码做成一个 `Library`，进程开头 `install` 一次；之后 `Program`、`run`、`execute` 读、查、跑的程序都看得见它们。`extern` 一侧的写法（声明、类型、`@pure`、运算符）见《[语言的模块](std.md#declarations)》 第 1 节，本文是 Rust 一侧。
 
 ## 1. 公开的名字
 
@@ -24,7 +24,7 @@
 
 ## 2. `Library`
 
-`Library::new(name)` 是一个名为 `name` 的空库；下面的方法都返回 `&mut Library`，可以连着写。玩具宿主的（`tenon-lang/tests/toy/mod.rs`，有删节）：
+`Library::new(name)` 是一个名为 `name` 的空库；下面的方法都返回 `&mut Library`，可以连着写。语言自己的模块也是这样一个库，`tenon_lang::std::library()`，宿主要用时同自己的库一起交给 `install`（第 5 节）。玩具宿主的（`tenon-lang/tests/toy/mod.rs`，有删节）：
 
 ```rust
 pub fn library() -> Library {
@@ -197,13 +197,14 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 }
 ```
 
+<a id="install"></a>
 ## 5. `install`、`check` 和一致性检查
 
-`install(libs)` 每个进程一次：在 `libs` 前面放上语言自己的库 `std`（宿主不写它），检查名字和外部类型的路径（下面的前十二条和外部类型的路径），建好登记表（泄漏成 `&'static`），然后按依赖的顺序读各个源：外部类型、trait、类型、`extern` 声明连同代码（核对代码合声明的各条）、序言。宿主的入口先调它，失败时 panic；`tenon-lang` 的语言文件的测试和 `tests/host.rs` 装 `[toy]`，单元测试装 `[table]`。
+`install(libs)` 每个进程一次，装的恰好是 `libs`，按给的次序：核心不另加库，语言自己的库 `std` 也由宿主写出（`install(vec![tenon_lang::std::library(), toy::library()])`，一般放在第一个，它的源先读）。它检查名字和外部类型的路径（下面的前十二条和外部类型的路径），建好登记表（泄漏成 `&'static`），然后按依赖的顺序读各个源：外部类型、trait、类型、`extern` 声明连同代码（核对代码合声明的各条）、序言。宿主的入口先调它，失败时 panic；`tenon-lang` 的语言文件的测试和 `tests/host.rs` 装 `[std, toy]`，单元测试装 `[std, table]`，`tests/bare.rs` 只装一个不含 std 的库（第 5.1 节）。
 
-- 同一组库（按库名的顺序比较）再 `install` 一次什么也不做，给出第一次的结果；另一组报 `the libraries std toy are installed; std cannot be installed too`（前面是已装的，后面是这次的，都含 `std`）。
+- 同一组库（按库名的顺序比较）再 `install` 一次什么也不做，给出第一次的结果；另一组报 `the libraries std toy are installed; std cannot be installed too`（前面是已装的，后面是这次的）。
 - `installed()` 给出登记表 `Registry`；没装时 panic `no libraries are installed: call tenon_lang::install first`。
-- 源里的项读错（`extern` 的声明、`foreign` 项……）在 `install` 时 panic：`the source of sym: line 8: ...`。
+- 源里的项读错（`extern` 的声明、`foreign` 项、`trait` 项……）或打开的模块的源检查出错，`install` 返回错误：`the source of sym: line 8: ...`。
 - 登记表在核对代码之前就设好了，核对失败时表留着，`install` 返回错误。
 
 `check(libs)` 做同样的检查但不安装：名字的检查，再用**已装的**库的类型和 trait 读 `libs` 的 `extern` 声明、核对代码；声明读错报 `the source of t1: line 2: ...`。单元测试 `tenon-lang/src/tests/builtins.rs` 的 `install_reports_*` 用它查每种报错（不是元素的外部类型 `tally` 的一条在 `tenon-lang/tests/host.rs`）。
@@ -236,6 +237,21 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 | 源至多一项 `(rust MODULE)`，一项至多一个 `@rust`，路径用 `::` | `library t: the source of t1: line 2: a source has one (rust MODULE)`、`... @rust is written once`、`... a Rust path is written with ::, not .: host.f` |
 
 形状和类型的对法：`Value`（任何值）配任何类型；`&RunStep<A, B>` 配函数类型 `X->Y`（`A` 对 `X`、`B` 对 `Y`），`&RunCond<A>` 配结果的载体是 `word` 的函数类型 `X->Y`（只看载体，不按名字认 `num`；给出 `word` 的函数两种都能取，看宿主要那个值还是只要真假），`&[RunStep<A, B>]` 配写 `...` 的函数参数，`TailParam<A>` 配 `@tail` 的函数参数 `X->Y`（`A` 对 `X`），`&[&dyn Apply<R>]` 配每个实参各有类型的 `x:a...`；结果 `()` 配没有结果的声明；`u64` 这样的配载体是 `word` 的类型，`&str`、`String` 配 `str` 的，`Vec<T>`、`&[Value]` 配 `seq` 的（元素再对 `T`），`&T`、`T`（`T: Foreign`）配 Rust 类型的 `TypeId` 是 `T` 的外部类型，`Option<A>` 配 `X?`，`(A, B)` 配元组。`word`、`str` 只看载体，不看 `TypeId`。形状写在报错里：`a word`、`a text`、`a sequence of ...`、`a tally`（外部类型的名字）、`none or ...`、`any value`、`a function from ... to ...`、`a condition on ...`、`several of ...`、`the context`、`a @tail parameter on ...`、`a @tail parameter's call on ...`、`a dictionary`、`a value with its dictionary giving ...`、`no value`。
+
+### 5.1 缺的钩子
+
+核心认的写法和角色都由装好的库的源给出：`X?` 是带 `@postfix` 的类型，`[X]` 是带 `@brackets` 的外部类型，字面量的类型由看得见的 `(literal ...)` 项定，写出值用 `@display` 的 trait，`==` 是 `@equality` 的 trait 的方法（《[语言的模块](std.md)》）。没有库给出其中一个时照样装得上，用到它才报错：
+
+| 用到 | 报错 |
+|---|---|
+| 程序写 `X?`（检查错误；登记的源写的是 `install`、`check` 的错误） | `... no installed source declares a type @postfix, which X? writes` |
+| 写 `[X]`（同上） | `... no installed source declares a foreign type @brackets, which [X] writes` |
+| 有类型的宿主函数收或给 `Option`（`install`、`check` 的错误） | `(extern @pure (m.maybe x:w) w): PATH (SIG) takes or gives an Option, and no installed source declares a type @postfix, which X? writes` |
+| 字面量没有看得见的绑定（检查错误） | `no (literal integer ...) is visible: 3 has no type`、`no (literal string ...) is visible: "a" has no type` |
+| 给出要写出的值（检查错误；会话写出一项的值时同样） | `the program writes its value one: no installed source declares a trait @display`、`the session writes its value: ...` |
+| 程序的类型写 `@postfix` | `NAME: @postfix is declared by a registered source` |
+
+`@equality`、`@order` 的 trait 只经它们的方法用到：`==`、`<` 是库用 `(infix ...)` 项声明的运算符，没有库声明时写它们报 `== is no infix operator here: ...`，`where` 写的 trait 没有时报 `unknown trait`。测试 `tenon-lang/tests/bare.rs` 装一个不含 std 的库（一个字载体的类型 `w`、`+`、几个 `extern`，和不打开的模块 `lits`，它写 `(literal integer w)`），跑一个程序，并查上表的每一条；`install` 每个进程一次，所以它是一个单独的测试程序。
 
 ## 6. 运行
 
@@ -324,13 +340,26 @@ fn past() -> bool {
 <a id="build-rs"></a>
 ### 10.2 `build.rs` 的写法和生成的模块
 
-宿主在 `build.rs` 里调 `tenon_rust::build(&Build { library, sources, opens, programs, out })`：
+宿主在 `build.rs` 里调 `tenon_rust::build(Build { libraries, programs, out })`：
 
-- 用 `Library::declared(library)` 登记 `sources`（模块和文件的路径，相对包的根）和 `opens` 并装上（第 2.3 节）：`build.rs` 里不运行宿主的代码，宿主的 crate 也不是 build-dependency；
+```rust
+let toy = tenon_rust::declared("toy", &[("sym", "../../tests/toy/sym.tn"), ("toy", "../../tests/toy/toy.tn")], &["sym"]);
+toy.and_then(|toy| {
+    tenon_rust::build(tenon_rust::Build {
+        libraries: vec![tenon_lang::std::library(), toy],
+        programs: &[("memo", "programs/memo.tn"), ("steps", "programs/steps.tn")],
+        out: "programs.rs",
+    })
+})
+.unwrap_or_else(|e| panic!("{e}"));
+```
+
+- `tenon_rust::declared(name, sources, opens)` 是宿主的库，只登记源：`Library::declared(name)` 登记 `sources`（模块和文件的路径，相对包的根）和 `opens`（第 2.3 节），`build.rs` 里不运行宿主的代码，宿主的 crate 也不是 build-dependency；
+- 按次序装上 `libraries`（`install`，第 5 节；程序用 std 时 `tenon_lang::std::library()` 放在第一个，它的代码就在 `tenon-lang` 里）；
 - 读、查 `programs` 的每个文件（Rust 模块的名字和文件的路径），出错时给出 `PATH: 消息`，`build.rs` 就此失败；
-- 把每个程序写成 `#[allow(ALLOW)] pub mod NAME { ... }`，一起写到 `OUT_DIR/out`；读过的每个文件发出 `cargo:rerun-if-changed`。
+- 把每个程序写成 `#[allow(ALLOW)] pub mod NAME { ... }`，一起写到 `OUT_DIR/out`；读过的每个文件（`declared` 的源和程序）发出 `cargo:rerun-if-changed`。
 
-宿主的 crate 依赖 `tenon-lang`，build-dependency 是 `tenon-rust`，在要放模块的地方写 `include!(concat!(env!("OUT_DIR"), "/OUT"))`。`tenon-lang/tenon-rust/toy-build`（包 `tenon-rust-toy`）是玩具宿主的例子：`build.rs` 编 `programs/*.tn`，`src/lib.rs` 是玩具宿主的代码（`#[path] pub mod toy`）和 `include!`；eggy1 的 `build.rs` 把 `src/command.tn` 编成 `compiled::command`（《[eggy1 的程序](../../docs/mba/program.md#command-line)》 第 3 节）。
+宿主的 crate 依赖 `tenon-lang`，build-dependency 是 `tenon-rust` 和 `tenon-lang`（`std::library()`），在要放模块的地方写 `include!(concat!(env!("OUT_DIR"), "/OUT"))`。`tenon-lang/tenon-rust/toy-build`（包 `tenon-rust-toy`）是玩具宿主的例子：`build.rs` 编 `programs/*.tn`，`src/lib.rs` 是玩具宿主的代码（`#[path] pub mod toy`）和 `include!`；eggy1 的 `build.rs` 把 `src/command.tn` 编成 `compiled::command`（《[eggy1 的程序](../../docs/mba/program.md#command-line)》 第 3 节）。
 
 生成的模块公开的只有这些（各个 `def` 的函数不公开）：
 
