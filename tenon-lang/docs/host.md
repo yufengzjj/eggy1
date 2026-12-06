@@ -4,7 +4,7 @@
 
 ## 1. 公开的名字
 
-`tenon-lang` 的子模块除了 `shell`、`rt`（std 的源声明的 Rust 函数，《[语言的模块](std.md#rt)》 第 1.2 节）、`ir`（检查后的程序的中间形式）和 `testing`（feature `testing`）都是 `pub(crate)`；宿主只用 `tenon-lang/src/lib.rs` 用 `pub use` 公开的名字，写成 `tenon_lang::NAME`（`tenon_lang::Library`、`tenon_lang::Value`），crate 的边界由编译器保证。要用内部的测试放在 `tenon-lang/src/tests/`。std 的 Rust 代码（`tenon-lang/src/std/`）还用核心的一些不公开的接口：扫描测试 `tenon-lang/src/tests/std_surface.rs`（`std_uses_only_the_listed_internals`）列出它们（`INTERNAL`：经路径读的 `MODULE::NAME`，类型的项 `TYPE::NAME`；方法按名字找，接收者的类型写在 std 里时只算那个类型的），std 用到单子以外的、或单子上的不再用时失败；公开的模块（`rt`）里的名字不算。这张单子就是 std 拆成单独的 crate 时要公开的东西。
+`tenon-lang` 的子模块除了 `shell`、`rt`（std 的源声明的 Rust 函数，《[语言的模块](std.md#rt)》 第 1.2 节）、`ir`（检查后的程序的中间形式）和 `testing`（feature `testing`）都是 `pub(crate)`；宿主只用 `tenon-lang/src/lib.rs` 用 `pub use` 公开的名字，写成 `tenon_lang::NAME`（`tenon_lang::Library`、`tenon_lang::Value`），crate 的边界由编译器保证。要用内部的测试放在 `tenon-lang/src/tests/`。std 的 Rust 代码（`tenon-lang/src/std/`）同宿主一样只用公开的名字：扫描测试 `tenon-lang/src/tests/std_surface.rs`（`std_uses_only_the_public_surface`）找 std 用到的不公开的接口（经路径读的 `MODULE::NAME`，类型的项 `TYPE::NAME`；方法按名字找，接收者的类型写在 std 里时只算那个类型的），找到一个就失败；公开的模块（`rt`）里的名字不算。所以 std 拆成单独的 crate 时核心不用再公开什么。
 
 公开的名字按用途分：
 
@@ -284,7 +284,7 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 - `value()`：当前绑定的值。
 - `with(v, f)`：`f` 期间变量是 `v`，同一个只有赋值的序列，之后恢复（测试用）。
 
-`Compiled::global(full)` 也给出 `Global`（命令行、测试）。编译成 Rust 的程序开始时（生成的 `run_with`，第 10.2 节）同样调用已装的库的 `on_start`，`Start::global` 给出它的每个类型里没有函数值的全局变量：存数的读生成代码里的格子，别的经 `rt::Conv` 和值互转（生成的 `value_gI`、`bind_gI`，生成的和类型的 `Conv` 按标签名转），`value()` 给出值，`with` 在 `rt::scope` 里绑定；类型里有函数值的全局变量不给（它的值作不成 `Value`）；进程没有 `install` 时不调用 `on_start`，宿主在运行前自己做它做的事：生成的模块的 `global(full)` 给出同样的 `Global`（`GLOBALS` 是全部，按全名），eggy1 的 `compiled::run` 这样找到 `mba.time_limit`。两条路上 `Global` 的读法相同。玩具宿主读时限和别的变量：
+`Compiled::global(full)` 也给出 `Global`（命令行、测试）。编译成 Rust 的程序开始时（生成的 `run_with`，第 10.2 节）同样调用已装的库的 `on_start`，`Start::global` 给出它的每个类型里没有函数值的全局变量：类型的载体是 `word` 的读生成代码里的格子，别的经 `rt::Conv` 和值互转（生成的 `value_gI`、`bind_gI`，生成的和类型的 `Conv` 按标签名转），`value()` 给出值，`with` 在 `rt::scope` 里绑定；类型里有函数值的全局变量不给（它的值作不成 `Value`）；进程没有 `install` 时不调用 `on_start`，宿主在运行前自己做它做的事：生成的模块的 `global(full)` 给出同样的 `Global`（`GLOBALS` 是全部，按全名），eggy1 的 `compiled::run` 这样找到 `mba.time_limit`。两条路上 `Global` 的读法相同。玩具宿主读时限和别的变量：
 
 ```rust
 fn start(s: &Start) {
@@ -335,7 +335,7 @@ fn past() -> bool {
 
 - `run(cx: &Cx) -> Result<Option<String>, Error>`：`run_with(cx, &Settings::default())`。
 - `run_with(cx, &settings)`：把每个全局变量放回没有绑定的状态，开最外层的作用域，调用已装的库的 `on_start`（`rt::start(&GLOBALS)`，`Start::global` 给出 `GLOBALS` 的；进程没有 `install` 时不调用），从上到下执行程序，给出程序的值照它的类型的 `show` 写出的文本（没有值时 `None`）。
-- `Settings`：每个类型是 `num` 或 `text` 的全局变量一个可以不给的值；`Settings::default()` 什么都不给，`set_num(full, v)`、`set_text(full, v)` 给全名 `full` 的变量一个值，程序没有这个名字和类型的变量时给出 `false`。给了值的变量的定义执行时绑定这个值，右边不求值（《[程序](program.md#run-api)》 第 3 节）。
+- `Settings`：每个类型的载体是 `word` 或 `str` 的全局变量一个可以不给的值；`Settings::default()` 什么都不给，`set_word(full, v)`（`v: u64`）、`set_str(full, v)`（`v: &str`）给全名 `full` 的变量一个值，程序没有这个名字、载体的变量时给出 `false`。给了值的变量的定义执行时绑定这个值，右边不求值（《[程序](program.md#run-api)》 第 3 节）。
 - `GLOBALS`、`global(full)`：宿主读得到的全局变量（类型里没有函数值的），按全名，作 `Global`（第 8 节）。进程没有装这个库时 `on_start` 不运行，宿主在运行前从这里取它要的变量。
 
 运行它：`tenon_lang::rt::run(&options, |cx| m::run_with(cx, &settings))`：`print` 写到 `options.print`（同 `Options`，第 6 节），清掉上次记下的失败，用 `Cx::new(options.max_depth)` 做这次运行的上下文。eggy1 的 `compiled::run` 就这样跑（`mba` 没有装，它自己先找到 `mba.time_limit`）。
@@ -344,20 +344,17 @@ fn past() -> bool {
 
 | Tenon | Rust |
 |---|---|
-| `num` | `u64` |
-| `text` | `Arc<str>` |
-| `[X]` | `Vec<X>` |
+| 外部类型 | 它的 `foreign` 项声明的 Rust 路径（`@rust`），类型参数换成实参的 Rust 类型：std 的 `num` 是 `u64`，`text` 是 `std::sync::Arc<str>`，`[X]` 是 `std::vec::Vec<X>`；宿主的同样（`crate::` 是登记它的 crate） |
 | `X?` | `Option<X>` |
 | 元组（至多 12 个位置） | Rust 的元组 |
 | 别的和类型 | 每种形状一个生成的 `enum`：变体按标签的顺序，带的值放在 `Rc` 里，`#[derive(Clone)]`，生成的 `rt::Same`；同一个类型的各种写法（递归的和类型展开或不展开、互相递归的几个）是同一个 `enum` |
-| 宿主的外部类型 | 它的 `foreign` 项声明的 Rust 路径；只有不带类型参数的 |
 | 函数类型 | `rt::FnVal<A, B>`（`Rc<dyn Fn(&Cx, A) -> Result<B, Error>>`，加上名字和号；几个参数时 `A` 是元组） |
 
 方法调用的字典已知、实现是不收字典的 `extern` 时，生成的代码按那个 `extern` 的路径调用它，同别的内置函数（第 10.6 节；`num` 的 `+` 是 `tenon_lang::rt::num::add(..)`）。别的 `show`、`==` 和 `<` 由生成的代码按类型写成字典函数（`eq_K`、`lt_K`、`show_K`）：`num`、`text` 按结构，列表、`X?` 调用它们的 `extern`（`rt::num::eq_list` 这样，内层的字典是生成的字典类型，第 10.6 节），元组按位置，`@derive` 的和类型照《[trait 和实现](traits.md#builtin-traits)》 第 7 节，`def` 写的方法调用它的实例，外部类型调它的 `extern` 方法；实现是结构化的 `==`（IR 的 `Same`）是 `rt::Same`。
 
 ### 10.4 函数、函数值和号
 
-- 每个不带 `@inline` 的 `def` 按用到的类型各编一个 Rust 函数（类型变量和 `where` 的字典在单态化里换掉），给出 `Result<_, Error>`；值参数按所有权那一遍借用（`&T`）或拿走（`T`），`num` 按值；函数参数是 `&dyn rt::Func<A, B>`；函数体要用上下文时才有第一个参数 `cx: &Cx`。
+- 每个不带 `@inline` 的 `def` 按用到的类型各编一个 Rust 函数（类型变量和 `where` 的字典在单态化里换掉），给出 `Result<_, Error>`；值参数按所有权那一遍借用（`&T`）或拿走（`T`），类型的载体是 `word` 的按值；函数参数是 `&dyn rt::Func<A, B>`；函数体要用上下文时才有第一个参数 `cx: &Cx`。
 - 写在函数参数位置的一步是借用这次运行的局部变量的 Rust 闭包；它会赋值的局部变量放在 `Cell`、`RefCell` 里。函数值（`rt::FnVal`）在造出时复制它读的变量，每次调用都从这些副本开始（《[函数定义](functions.md#function-values)》 第 8 节）。
 - 宿主函数收到的函数参数是生成的闭包 `&rt::StepFn(..)`，宿主函数在它的类型上单态化；`@tail` 的参数是 `rt::tail_param::<A>(k)`；`Step::native(cx)` 是 `None`。
 - **号**（`Step::id`）：照第 4 节 `Fun::id` 的规则（IR 的 `IdRule`，`IfBare` 按同样的"造出时这次运行在代码里还没绑定过局部变量"判断）：哪些有号、哪些相等，两条路相同，号本身不同（编译后的号是 IR 的键，进程里的是进程里的编号），所以按号缓存的东西不在两条路之间共用。部分应用没有号，经转换的函数值是那个函数的号。
@@ -366,7 +363,7 @@ fn past() -> bool {
 
 - **层数**：IR 标出的每一层是一次 `rt::deeper(cx, NAME, ..)`：`def` 的调用按它自己的名字，函数值的应用一层（写成 `(f x)` 的再加一层，名字照写），经函数的转换一层。上限、超过时的错误和剩余栈不够时换栈段都和进程里的相同（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
 - **自尾调用**：函数体是 `'top: loop`，自尾调用把新的实参放好后 `continue 'top`，不算层；这一轮的作用域把保存的全局变量的旧值交给外面的作用域，每个变量只留最老的（同进程里，《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
-- **全局变量**：每个变量一个线程局部的格子（`num` 是 `Cell<u64>`，别的是 `RefCell<Option<T>>`），赋值把被盖住的值记在最里层的作用域（`rt::scope`）里，作用域结束时放回，动态作用域照《[变量与作用域](variables.md)》。
+- **全局变量**：每个变量一个线程局部的格子（类型的载体是 `word` 的是 `Cell<T>`，别的是 `RefCell<Option<T>>`），赋值把被盖住的值记在最里层的作用域（`rt::scope`）里，作用域结束时放回，动态作用域照《[变量与作用域](variables.md)》。
 - **错误**：`assert`、层数和宿主函数自己的失败是 `Error`，`?` 一路传出，由 `run_with` 给出；`print` 写到 `rt::run` 给的去处。
 
 ### 10.6 宿主函数的调用和 Rust 路径
