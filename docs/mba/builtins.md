@@ -34,7 +34,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 ### 2.1 化简库的外部类型
 
-宿主的外部类型：`src/term.tn` 的 `term`，`src/mba.tn` 的 `counter` 和 14 个 `NAME_lims`，都是载体 `obj`（`(foreign term obj)`；声明的写法见《[语言的模块](../../tenon-lang/docs/std.md#foreign-declarations)》 第 1.1 节）。Rust 类型用 `Library::foreign::<T>(path)` 登记（《[宿主怎样登记](../../tenon-lang/docs/host.md)》 第 2.1、7 节）：`same` 是相等，`show` 是写法。宿主在登记的源里给它们写 `(impl (eq term) (extern @pure (== x:term y:term) num))`、`(impl (show term) (extern @pure (show t:term) text))`，Rust 的实现就是 `same`、`show`（`term` 两个都有：结构完全相同时相等（第 3.1 节），写成中缀，常数照最后输出的写法，按这次运行的数值类型；`counter` 和 14 个 `NAME_lims` 只有 `show`，写成 `counter(N)`、`NAME(...)`；都没有 `ord`、`arith`；`mba` 的 `repeat_then`、`repeat` 调用 `same`，取 `[term]`，用 `term` 的实现）。`tenon-lang` 的单元测试另外登记模块 `table`（`tenon-lang/src/tests/table.tn`，`(foreign (table k v) obj)`），只在 `cargo test -p tenon-lang --lib` 里有。
+宿主的外部类型：`src/term.tn` 的 `term`，`src/mba.tn` 的 `counter` 和 14 个 `NAME_lims`，都是载体 `obj`（`(foreign term obj)`；声明的写法见《[语言的模块](../../tenon-lang/docs/std.md#foreign-declarations)》 第 1.1 节）。Rust 类型用 `Library::foreign::<T>(path)` 登记（《[宿主怎样登记](../../tenon-lang/docs/host.md)》 第 2.1、7 节）：`same` 是相等，`show` 是写法。宿主在登记的源里给它们写 `(impl @structural (eq term) (extern @pure (== x:term y:term) num))`、`(impl @structural (show term) (extern @pure (show t:term) text))`，Rust 的实现就是 `same`、`show`，所以标 `@structural`，运行时直接比较、写出（`term` 两个都有：结构完全相同时相等（第 3.1 节），写成中缀，常数照最后输出的写法，按这次运行的数值类型；`counter` 和 14 个 `NAME_lims` 只有 `show`，写成 `counter(N)`、`NAME(...)`；都没有 `ord`、`arith`；`mba` 的 `repeat_then`、`repeat` 调用 `same`，取 `[term]`，用 `term` 的实现）。`tenon-lang` 的单元测试另外登记模块 `table`（`tenon-lang/src/tests/table.tn`，`(foreign (table k v) obj)`），只在 `cargo test -p tenon-lang --lib` 里有。
 
 ### 2.2 用 Rust 写内置函数
 

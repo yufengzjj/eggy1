@@ -31,11 +31,11 @@ l = (list.concat (list.one 1) (list.one 2))     # [1, 2]
 - 参数前可以写属性 `@tail`：内置函数的结果就是调用这个函数参数得到的值，`(extern (if c:a->num @tail p:a->b @tail q:a->b x:a) b)`。实现只给出调用哪一个参数、交给它什么值（给出 `Tail` 的有类型的宿主函数，《[宿主怎样登记](host.md)》 第 3 节），由调用内置函数的代码去调用它，所以调用在尾位置时，选中的参数的实参也在尾位置，在那里调用自己的 `def` 不算层（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。只能写在结果类型就是内置函数的结果类型的函数参数上：写在值参数上报 `f: @tail n: only a function parameter is @tail, and n is a value`，函数参数的结果类型不同报 `f: @tail p: a @tail parameter gives what the function gives, and p gives another type`，别的参数属性报 `f: unknown attribute @tails of a parameter; known: @tail`，trait 的方法的参数不带属性。std 里带它的只有 `if` 的 `p`、`q`。
 - **运算符**：名字是运算符的符号（`+ - * / < <= > >= == != && || !`）的函数只照《[表达式](expressions.md#operators)》 第 1 节写成中缀（`!` 写在前面），不能按名字调用（`(+ 1 2)` 报错）；它们和别的函数一样按名字查找，只有登记的源能用这些符号作名字（`extern`、trait 的方法、`def`，《[名字和模块](modules.md#registered-only)》 第 7 节），所以它们都是模块 `num` 的（第 5 节）。名字是运算符的函数没有最后一个参数（调用写出全部操作数）；`extern` 的运算符的每个操作数是值参数、写一次（`+: an operator declared extern takes values, each written once`）。`@inline` 定义的运算符可以有函数参数，它读所在这一步的值（《[求值](evaluation.md#operator-reading)》 第 5 节）：`&&`、`||` 是 `if` 上的定义，后面的操作数是函数参数，只在 `if` 选中的分支里求值——从左到右，结果一旦确定（`&&` 遇到 0、`||` 遇到非 0）就不再求后面的（短路，来自 `if`，核心没有短路的规则）。运行时，运算符的调用是普通的内置函数调用：`!` 调用它的 `extern`，`&&`、`||` 展开成 `if` 的调用，`== < + - * /` 调用检查给方法定下的实现，字典已知、实现是不收字典的 `extern` 时直接调用它，不经字典。它们的代码是有类型的宿主函数（第 1.2 节）；进程里参数和结果都是字的经字快路径直接在字上算，操作数是字面量、变量或嵌套的这种调用时不分配（《[宿主怎样登记](host.md)》 第 3 节）；`!= > <= >=` 的展开在操作数是字面量、变量或纯的调用时把它们放进函数体，也落在这种调用上。
 - `extern` 只能写在语言和宿主登记的源里，写在导入的文件或管线里报错。赋值不是函数，没有声明。
-- 实现按全名对上声明，经同一个登记表：std 的由模块 `std` 的库 `std` 登记（`list.index`、`pipe.if`、`num.(ord num).<`……，也给出条件是不是 0、`num`、`text` 的名字），宿主的由宿主的库登记（《[宿主怎样登记](host.md)》）。核心只经登记表读代码，不叫 `num`、`text` 的名字。`eq`、`show` 的 `extern` 实现默认是结构化的，不是的由实现自己标成 `Impl::Unstructural`（`num` 的 `show` 把最大的数写成 `inf`）；字面量照它的类型的 `show` 的实现写出，核心经 trait 找这个实现，不按名字；元组的位置用拆开绑定读出，不经内置函数（《[元组](tuples.md#reading)》 第 2 节）。
+- 实现按全名对上声明，经同一个登记表：std 的由模块 `std` 的库 `std` 登记（`list.index`、`pipe.if`、`num.(ord num).<`……，也给出条件是不是 0、`num`、`text` 的名字），宿主的由宿主的库登记（《[宿主怎样登记](host.md)》）。核心只经登记表读代码，不叫 `num`、`text` 的名字。`eq`、`show` 的实现默认不是结构化的，是的由源在 `impl` 项上标 `@structural`（std 标了 `(eq num)`、`(eq text)`、`(eq [a])`、`(eq a?)`、`(show text)`；`num` 的 `show` 把最大的数写成 `inf`，不标，《[trait 和实现](traits.md)》 第 2、7 节）；字面量照它的类型的 `show` 的实现写出，核心经 trait 找这个实现，不按名字；元组的位置用拆开绑定读出，不经内置函数（《[元组](tuples.md#reading)》 第 2 节）。
 
 解析照签名读参数：值参数是一项，读法同赋值的右边（数、字符串、名字、元组、括号里的调用或管线；运算符表达式也是一项，`l | (filter inc > 2)` 是 `l | (filter (inc > 2))`，给出 `[2]`），函数参数 `p:A->B...` 是零个或多个步骤，其他函数参数各是一项（含 `|` 的管线写在括号里，《[词法和语法](syntax.md#precedence)》 第 5 节）。位置、参数个数和类型的检查都照签名做（《[检查与警告](errors.md)》），报错时附上签名。
 
-解析后，每个内置函数的调用（包括 `if` 这些带函数参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；检查时定下的接点（`ast::Joint`：选中的 `@junction` 和 `@convert` 的调用，`ast::RoleCall`）和调用一起降低成 IR（`tenon_lang::ir`），运行时照它把值交给缺的参数：进程里的执行器经 Rust 里的一张分派表（`tenon-lang` 的 `builtins::BUILTINS`，每个声明一项）调用它的实现，编译成 Rust 的代码按声明的 Rust 路径直接调用实现它的 Rust 函数（《[宿主怎样登记](host.md#rust)》 第 10 节）。实现的形状是 `NativeFn`（和只标出不是结构化的 `Impl::Unstructural`）：拿到调用（`Call`：函数参数的实参、值参数求好的值）和声明的最后一个参数的类型的一个值（没有最后一个参数时是 `Value::Nothing`），给出声明的结果类型的值；没有函数参数的内置函数写成普通的 Rust 函数，由 `NativeFn::of` 做成这种形状（《[宿主怎样登记](host.md)》）。运算符的实现也是这样的函数：进程里参数和结果都是字的由 `NativeFn::of` 另外做出在字上算的代码（宿主函数内联进调用的代码，不经函数指针，没有分配），编译后按声明的路径调用 `rt::num` 的函数；两条路读同一份 IR，一步给出一个值，数和文本也一样。`install` 检查每个声明都有实现，每个实现都有声明。
+解析后，每个内置函数的调用（包括 `if` 这些带函数参数的函数、数值函数和运算符）都是“函数 + 参数”的一次应用，`def` 的调用也是同一种应用，应用的是那个 `def`；检查时定下的接点（`ast::Joint`：选中的 `@junction` 和 `@convert` 的调用，`ast::RoleCall`）和调用一起降低成 IR（`tenon_lang::ir`），运行时照它把值交给缺的参数：进程里的执行器经 Rust 里的一张分派表（`tenon-lang` 的 `builtins::BUILTINS`，每个声明一项）调用它的实现，编译成 Rust 的代码按声明的 Rust 路径直接调用实现它的 Rust 函数（《[宿主怎样登记](host.md#rust)》 第 10 节）。实现的形状是 `NativeFn`：拿到调用（`Call`：函数参数的实参、值参数求好的值）和声明的最后一个参数的类型的一个值（没有最后一个参数时是 `Value::Nothing`），给出声明的结果类型的值；没有函数参数的内置函数写成普通的 Rust 函数，由 `NativeFn::of` 做成这种形状（《[宿主怎样登记](host.md)》）。运算符的实现也是这样的函数：进程里参数和结果都是字的由 `NativeFn::of` 另外做出在字上算的代码（宿主函数内联进调用的代码，不经函数指针，没有分配），编译后按声明的路径调用 `rt::num` 的函数；两条路读同一份 IR，一步给出一个值，数和文本也一样。`install` 检查每个声明都有实现，每个实现都有声明。
 
 解析结果（`tenon-lang` 的 `ast::Pipe`）只有这几种节点：应用（内置函数或 `def`；写出的最后一个参数跟在别的参数后面，`(index 0 l)`；参数填不满时是函数值）、字面量（数、名字、字符串）、变量的读（全局变量按下标，局部变量按名字并记下它是值变量还是函数变量，参数按位置）、管线字面量（序列，给出最后一步给出的值，不管是什么类型，`l | ((filter (id > 1)) | distinct)`：前面的步骤作为一个作用域在当前运行里跑完，再在它们的结果上求最后一步）、一种绑定 `x = e`（全局变量和局部的值变量、函数变量都是它；值变量的类型由检查定，《[变量与作用域](variables.md#locals)》 第 5、6 节）和单独写成值的函数（`Pipe::FnValue`，《[函数定义](functions.md#function-values)》 第 8 节）。
 
@@ -58,7 +58,7 @@ l = (list.concat (list.one 1) (list.one 2))     # [1, 2]
 <a id="rt"></a>
 ### 1.2 std 的 Rust 函数
 
-std 的源声明的 Rust 函数和 Rust trait 在公开的模块 `tenon_lang::rt` 里，每个 std 模块一个子模块（`rt::num`、`rt::io`、`rt::list`、`rt::pipe`、`rt::time`）。它们都是有类型的宿主函数（《[宿主怎样登记](host.md)》 第 3 节），声明是多态的就是泛型的，函数参数和约束的字典也是泛型的类型参数：函数参数 `&S`（`S: Step<A, B>`）、`&C`（`C: Cond<A>`）、`&[S]`（`rt::list::map<A, B, S: Step<A, B>>(cx: &Cx, f: &S, l: Vec<A>)`），字典（`rt::list::distinct<A, E: Eq<A>>(cx: &Cx, eq: &E, l: Vec<A>)`，`(impl (eq [a]) ...)` 的 `rt::num::eq_list<A, E: Eq<A>>(cx, eq, x: &[A], y: &[A])`），`print` 收 `&[&dyn Apply<Arc<str>>]`，`assert` 是 `assert(c: bool, msg: &str)`（`msg` 是文本，没写时由上一步的输出填入）。编译成 Rust 的代码按自己的类型和生成的字典类型调用它们，同宿主的函数；进程里它们在 `Value`、`RunDict`、`RunStep`、`RunCond` 上实例化后由 `typed!` 登记（`rt::pipe::id::<Value>`、`rt::list::distinct::<Value, RunDict>`、`rt::list::map::<Value, Value, RunStep<Value, Value>>`）。trait 的 Rust trait 是 `rt::num::Eq`、`Ord`、`Arith`，`rt::io::Show`，std 用 `run_dict!` 为 `RunDict` 实现它们。`(show num)`、`(show a?)` 不是结构化的，std 在 crate 里面标出（`Impl::Unstructural`）。运算符的代码也在这里：`num` 的 `== < + - * /` 的实现是 `rt::num::eq_num`、`less_num`、`add`、`sub`、`mul`、`div`（`u64` 上的普通函数），`!` 是 `rt::num::not`；`&&`、`||` 是 `if`（`rt::pipe::if_then`）上的 `@inline` 定义，没有自己的 Rust 函数。
+std 的源声明的 Rust 函数和 Rust trait 在公开的模块 `tenon_lang::rt` 里，每个 std 模块一个子模块（`rt::num`、`rt::io`、`rt::list`、`rt::pipe`、`rt::time`）。它们都是有类型的宿主函数（《[宿主怎样登记](host.md)》 第 3 节），声明是多态的就是泛型的，函数参数和约束的字典也是泛型的类型参数：函数参数 `&S`（`S: Step<A, B>`）、`&C`（`C: Cond<A>`）、`&[S]`（`rt::list::map<A, B, S: Step<A, B>>(cx: &Cx, f: &S, l: Vec<A>)`），字典（`rt::list::distinct<A, E: Eq<A>>(cx: &Cx, eq: &E, l: Vec<A>)`，`(impl (eq [a]) ...)` 的 `rt::num::eq_list<A, E: Eq<A>>(cx, eq, x: &[A], y: &[A])`），`print` 收 `&[&dyn Apply<Arc<str>>]`，`assert` 是 `assert(c: bool, msg: &str)`（`msg` 是文本，没写时由上一步的输出填入）。编译成 Rust 的代码按自己的类型和生成的字典类型调用它们，同宿主的函数；进程里它们在 `Value`、`RunDict`、`RunStep`、`RunCond` 上实例化后由 `typed!` 登记（`rt::pipe::id::<Value>`、`rt::list::distinct::<Value, RunDict>`、`rt::list::map::<Value, Value, RunStep<Value, Value>>`）。trait 的 Rust trait 是 `rt::num::Eq`、`Ord`、`Arith`，`rt::io::Show`，std 用 `run_dict!` 为 `RunDict` 实现它们。结构化的实现在源里标 `@structural`（`num.tn`、`io.tn`），std 的 Rust 不另标。运算符的代码也在这里：`num` 的 `== < + - * /` 的实现是 `rt::num::eq_num`、`less_num`、`add`、`sub`、`mul`、`div`（`u64` 上的普通函数），`!` 是 `rt::num::not`；`&&`、`||` 是 `if`（`rt::pipe::if_then`）上的 `@inline` 定义，没有自己的 Rust 函数。
 
 <a id="opt"></a>
 ## 2. 模块 opt
@@ -162,10 +162,10 @@ l | (if (any (id > 1)) (map inc) id)            # [2, 3]
 (trait @equality (eq a) @pure (== x:a y:a) num)
 (trait @order (ord a) @pure (< x:a y:a) num)
 (trait (arith a) @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a)
-(impl (eq num) (extern @pure (== x:num y:num) num))
-(impl (eq text) (extern @pure (== x:text y:text) num))
-(impl (eq [a]) (extern @pure (== x:[a] y:[a]) num where a: eq))
-(impl (eq a?) (extern @pure (== x:a? y:a?) num where a: eq))
+(impl @structural (eq num) (extern @pure (== x:num y:num) num))
+(impl @structural (eq text) (extern @pure (== x:text y:text) num))
+(impl @structural (eq [a]) (extern @pure (== x:[a] y:[a]) num where a: eq))
+(impl @structural (eq a?) (extern @pure (== x:a? y:a?) num where a: eq))
 (impl (ord num) (extern @pure (< x:num y:num) num))
 (impl (ord text) (extern @pure (< x:text y:text) num))
 (impl (arith num)
@@ -204,7 +204,7 @@ l | (id != 1)                                         # [0, 1]
 (extern (io.assert c:num msg:text))
 (trait @display (show a) @pure (show x:a) text)
 (impl (show num) (extern @pure (show x:num) text))
-(impl (show text) (extern @pure (show x:text) text))
+(impl @structural (show text) (extern @pure (show x:text) text))
 (impl (show [a]) (extern @pure (show x:[a]) text where a: show))
 (impl (show a?) (extern @pure (show x:a?) text where a: show))
 ```
