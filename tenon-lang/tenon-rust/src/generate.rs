@@ -1,17 +1,17 @@
-//! The IR of a program written as Rust: `num` is `u64`, `text` `Arc<str>`, a list `Vec`, `X?`
-//! `Option`, another sum an `enum` of its own (carried values in `Rc`), a tuple a tuple, a
-//! host's foreign type the Rust type its item declares, a function value `rt::FnVal`; each
+//! The IR of a program written as Rust: a foreign type the Rust type its item declares (`num`
+//! `u64`, `[X]` `std::vec::Vec<X>`), `X?` `Option`, another sum an `enum` of its own (carried
+//! values in `Rc`), a tuple a tuple, a function value `rt::FnVal`; each
 //! function an `fn` returning `Result<_, Error>`, its function parameters `&dyn rt::Func`, its
 //! parameters borrowed or taken as ownership marks them; a function argument a Rust closure
 //! borrowing the locals of the run it is written in, with the number `Step::id` gives (`IdRule`);
-//! global variables thread-local cells bound in `rt::scope`s, those holding numbers listed for
-//! the hosts' `on_start`; a function calling itself in tail position a `loop`. A built-in is
+//! global variables thread-local cells bound in `rt::scope`s, listed for the hosts' `on_start`; a function calling itself in tail position a `loop`. A built-in is
 //! called by the Rust path its item declares (`crate::` the crate the code is built in) through
 //! `rt::host`, its arguments and result made by `rt::Pass` and `rt::Back`, so the code fits any
 //! Rust signature the language takes for the declaration.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use tenon_lang::Carrier;
 use tenon_lang::ir::*;
 
 type R<T> = Result<T, String>;
@@ -95,7 +95,7 @@ impl<'p> Gen<'p> {
                 continue;
             }
             let t = self.rty(&g.ty)?;
-            let word = g.ty.is_num();
+            let word = word(&g.ty);
             let (cell, init, read) = match word {
                 true => (format!("Cell<{t}>"), "Cell::new(u64::MAX)".to_string(), "g.get()".to_string()),
                 false => (format!("RefCell<Option<{t}>>"), "RefCell::new(None)".to_string(), format!("g.borrow().clone().expect(\"{} is read before it is bound\")", g.name)),
@@ -133,7 +133,7 @@ impl<'p> Gen<'p> {
         self.drain_dicts()?;
         let mut reset = String::new();
         for (i, g) in self.p.globals.iter().enumerate() {
-            match (g.ty == Ty::Nothing, g.ty.is_num()) {
+            match (g.ty == Ty::Nothing, word(&g.ty)) {
                 (true, _) => {}
                 (false, true) => writeln!(reset, "    G{i}.with(|g| g.set(u64::MAX));").unwrap(),
                 (false, false) => writeln!(reset, "    G{i}.with(|g| *g.borrow_mut() = None);").unwrap(),
@@ -144,7 +144,7 @@ impl<'p> Gen<'p> {
             if g.ty == Ty::Nothing {
                 continue;
             }
-            if g.ty.is_num() {
+            if word(&g.ty) {
                 read.push(format!("({:?}, rt::global({i}, &G{i}))", g.name));
                 continue;
             }
@@ -160,7 +160,7 @@ impl<'p> Gen<'p> {
         }
         writeln!(globals, "/// The global variables hosts read, by full name.\npub static GLOBALS: [(&str, tenon_lang::Global); {}] = [{}];", read.len(), read.join(", ")).unwrap();
         writeln!(globals, "/// The global variable of full name `name` that hosts read, as `Start::global` gives it.\npub fn global(name: &str) -> Option<tenon_lang::Global> {{\n    GLOBALS.iter().find(|(n, _)| *n == name).map(|(_, g)| *g)\n}}\n").unwrap();
-        globals.push_str(&self.settings());
+        globals.push_str(&self.settings()?);
         let mut out = String::new();
         out.push_str("use tenon_lang::rt::{self, Func, Plain};\nuse tenon_lang::{Cx, Error};\nuse std::cell::{Cell, RefCell};\nuse std::rc::Rc;\nuse std::sync::Arc;\n\n");
         for e in &self.enums {
@@ -178,27 +178,28 @@ impl<'p> Gen<'p> {
         Ok(self.settle(out))
     }
 
-    /// `Settings`: a value of its own for each global variable of type `num` or `text`, which
-    /// its definition binds in place of its right side's.
-    fn settings(&self) -> String {
-        let (mut fields, mut nums, mut texts) = (String::new(), String::new(), String::new());
+    /// `Settings`: a value of its own for each global variable of a type carried by `word` or
+    /// `str`, which its definition binds in place of its right side's.
+    fn settings(&mut self) -> R<String> {
+        let (mut fields, mut words, mut strs) = (String::new(), String::new(), String::new());
         for (i, g) in self.p.globals.iter().enumerate() {
-            let (t, arms) = match (g.ty.is_num(), g.ty.is_text()) {
-                (true, _) => ("u64", &mut nums),
-                (_, true) => ("Arc<str>", &mut texts),
+            let arms = match g.ty.carrier() {
+                Some(Carrier::Word) => &mut words,
+                Some(Carrier::Str) => &mut strs,
                 _ => continue,
             };
+            let t = self.rty(&g.ty)?;
             writeln!(fields, "    g{i}: Option<{t}>,").unwrap();
             writeln!(arms, "            {:?} => self.g{i} = Some(v.into()),", g.name).unwrap();
         }
         let set = |kind: &str, t: &str, arms: &str| {
-            format!("    /// Gives the variable of full name `name` and type {kind} the value `v`; false where the program has none.\n    pub fn set_{kind}(&mut self, name: &str, v: {t}) -> bool {{\n        match name {{\n{arms}            _ => return false,\n        }}\n        true\n    }}\n")
+            format!("    /// Gives the variable of full name `name`, of a type carried by {kind}, the value `v`; false where the program has none.\n    pub fn set_{kind}(&mut self, name: &str, v: {t}) -> bool {{\n        match name {{\n{arms}            _ => return false,\n        }}\n        true\n    }}\n")
         };
-        format!(
+        Ok(format!(
             "/// Values that the definitions of global variables bind in place of their right sides.\n#[derive(Clone, Default)]\npub struct Settings {{\n{fields}}}\n\nimpl Settings {{\n{}{}}}\n\n",
-            set("num", "u64", &nums),
-            set("text", "&str", &texts)
-        )
+            set("word", "u64", &words),
+            set("str", "&str", &strs)
+        ))
     }
 
     /// `text` with the context parameters and arguments put where the functions read it.
@@ -261,11 +262,15 @@ impl<'p> Gen<'p> {
 
     fn render(&mut self, g: &Shapes, n: usize) -> R<String> {
         Ok(match &g.nodes[n] {
-            Node::Leaf(Leaf::Num) => "u64".into(),
-            Node::Leaf(Leaf::Text) => "Arc<str>".into(),
-            Node::Leaf(Leaf::Nothing) => "()".into(),
-            Node::Leaf(Leaf::Foreign(path)) => path.clone(),
-            Node::List(e) => format!("Vec<{}>", self.render(g, *e)?),
+            Node::Nothing => "()".into(),
+            Node::Foreign(t, ks) => {
+                let ks = ks.clone();
+                let mut args = Vec::new();
+                for k in ks {
+                    args.push(self.render(g, k)?);
+                }
+                foreign_path(t, &args).ok_or_else(|| format!("the foreign type {} without a Rust path", ty_text(t)))?
+            }
             Node::Tuple(ts) => {
                 if ts.len() > 12 {
                     return Err(format!("a tuple of {} positions", ts.len()));
@@ -535,7 +540,7 @@ impl<'p> Gen<'p> {
                 for q in &g.params {
                     let pass = self.pass_of(g, q);
                     given.push(match pass {
-                        Pass::Ref if !g.local(q.local).ty.is_num() => args[k].to_string(),
+                        Pass::Ref if !word(&g.local(q.local).ty) => args[k].to_string(),
                         _ => format!("{}.clone()", args[k]),
                     });
                     k += 1;
@@ -559,7 +564,7 @@ impl<'p> Gen<'p> {
         let t = &g.local(q.local).ty;
         match q.kind {
             ParamKind::Fn => Pass::Fn,
-            ParamKind::Value if t.is_num() || q.own == Own::Take || g.loops => Pass::Value,
+            ParamKind::Value if word(t) || q.own == Own::Take || g.loops => Pass::Value,
             ParamKind::Value => Pass::Ref,
         }
     }
@@ -653,7 +658,7 @@ impl<'f> Fc<'f> {
         for (i, l) in f.locals.iter().enumerate() {
             repr[i] = match (&l.ty, l.shared) {
                 (Ty::Fn(..), _) => Repr::FnVal,
-                (t, true) if t.is_num() => Repr::Cell,
+                (t, true) if word(t) => Repr::Cell,
                 (_, true) => Repr::RefCell,
                 _ => Repr::Plain,
             };
@@ -816,7 +821,7 @@ impl<'f> Fc<'f> {
                 let n = self.name(*l);
                 let ty = &self.f.local(*l).ty;
                 match self.repr[*l as usize] {
-                    Repr::Plain if ty.is_num() || *ty == Ty::Nothing => n,
+                    Repr::Plain if word(ty) || *ty == Ty::Nothing => n,
                     Repr::Plain if self.moves.contains(l) && self.uses.get(l).copied().unwrap_or(0) <= 1 => n,
                     Repr::Plain | Repr::Borrowed => format!("{n}.clone()"),
                     Repr::Cell => format!("{n}.get()"),
@@ -975,7 +980,7 @@ impl<'f> Fc<'f> {
             StmtKind::Do(Rhs::Define(gl, b)) => {
                 let v = self.block_expr(g, b)?;
                 let t = &g.p.globals[*gl as usize].ty;
-                match t.is_num() || t.is_text() {
+                match matches!(t.carrier(), Some(Carrier::Word | Carrier::Str)) {
                     true => writeln!(out, "set_g{gl}(match &settings.g{gl} {{\nSome(v) => v.clone(),\nNone => {v}\n}});").unwrap(),
                     false => writeln!(out, "set_g{gl}({v});").unwrap(),
                 }
@@ -1586,7 +1591,7 @@ impl<'f> Fc<'f> {
             let local = self.f.local(*i);
             self.repr[*i as usize] = match &local.ty {
                 Ty::Fn(..) => Repr::FnVal,
-                t if local.shared && t.is_num() => {
+                t if local.shared && word(t) => {
                     writeln!(prelude, "let {n} = Cell::new({n});").unwrap();
                     Repr::Cell
                 }
@@ -1720,7 +1725,7 @@ impl<'f> Fc<'f> {
             let local = self.f.local(*i);
             self.repr[*i as usize] = match &local.ty {
                 Ty::Fn(..) => Repr::FnVal,
-                t if local.shared && t.is_num() => Repr::Cell,
+                t if local.shared && word(t) => Repr::Cell,
                 _ if local.shared => Repr::RefCell,
                 _ => Repr::Plain,
             };
@@ -2151,6 +2156,11 @@ fn params_of(t: &Ty) -> (Vec<&Ty>, &Ty) {
     }
 }
 
+/// Whether values of `t` are carried by `word`.
+fn word(t: &Ty) -> bool {
+    t.carrier() == Some(Carrier::Word)
+}
+
 fn sum_of(t: &Ty) -> Option<&Sum> {
     match t {
         Ty::Sum(s) | Ty::Rec(s) => Some(s),
@@ -2189,21 +2199,13 @@ struct Shapes {
 
 #[derive(Clone, PartialEq)]
 enum Node {
-    Leaf(Leaf),
-    List(usize),
+    Nothing,
+    /// A foreign type and the nodes of its arguments.
+    Foreign(Ty, Vec<usize>),
     Tuple(Vec<usize>),
     Fn(Vec<usize>, usize),
     Sum(Vec<(std::sync::Arc<str>, Option<usize>)>),
     Pending,
-}
-
-#[derive(Clone, PartialEq)]
-enum Leaf {
-    Num,
-    Text,
-    Nothing,
-    /// A host's foreign type, by the Rust path its item declares.
-    Foreign(String),
 }
 
 impl Shapes {
@@ -2215,18 +2217,14 @@ impl Shapes {
     fn build(&mut self, t: &Ty, recs: &mut Vec<usize>) -> R<usize> {
         Ok(match t {
             Ty::Returned(x) => self.build(x, recs)?,
-            Ty::Nothing => self.add(Node::Leaf(Leaf::Nothing)),
-            Ty::Foreign(..) if t.is_num() => self.add(Node::Leaf(Leaf::Num)),
-            Ty::Foreign(..) if t.is_text() => self.add(Node::Leaf(Leaf::Text)),
-            Ty::Foreign(_, args) if t.is_list() => {
-                let e = self.build(&args[0], recs)?;
-                self.add(Node::List(e))
+            Ty::Nothing => self.add(Node::Nothing),
+            Ty::Foreign(_, args) => {
+                let mut ks = Vec::new();
+                for x in args.iter() {
+                    ks.push(self.build(x, recs)?);
+                }
+                self.add(Node::Foreign(t.clone(), ks))
             }
-            Ty::Foreign(_, args) if args.is_empty() => {
-                let path = foreign_path(t).ok_or_else(|| format!("the foreign type {} without a Rust path", ty_text(t)))?;
-                self.add(Node::Leaf(Leaf::Foreign(path)))
-            }
-            Ty::Foreign(..) => return Err(format!("the foreign type {} with parameters", ty_text(t))),
             Ty::Tuple(ts) => {
                 let mut ks = Vec::new();
                 for x in ts.iter() {
@@ -2277,11 +2275,8 @@ impl Shapes {
 
     fn label(&self, n: usize) -> String {
         match &self.nodes[n] {
-            Node::Leaf(Leaf::Num) => "num".into(),
-            Node::Leaf(Leaf::Text) => "text".into(),
-            Node::Leaf(Leaf::Nothing) => "nothing".into(),
-            Node::Leaf(Leaf::Foreign(p)) => format!("foreign {p}"),
-            Node::List(_) => "list".into(),
+            Node::Nothing => "nothing".into(),
+            Node::Foreign(t, _) => format!("foreign {}", t.foreign_name().unwrap_or_default()),
             Node::Tuple(ts) => format!("tuple{}", ts.len()),
             Node::Fn(ps, _) => format!("fn{}", ps.len()),
             Node::Sum(tags) => format!("sum<{}>", tags.iter().map(|(n, c)| format!("{n}{}", if c.is_some() { ":" } else { "" })).collect::<Vec<_>>().join("|")),
@@ -2307,7 +2302,7 @@ impl Shapes {
 
     fn kids(&self, n: usize) -> Vec<usize> {
         match &self.nodes[n] {
-            Node::List(e) => vec![*e],
+            Node::Foreign(_, ks) => ks.clone(),
             Node::Tuple(ts) => ts.clone(),
             Node::Fn(ps, r) => ps.iter().copied().chain([*r]).collect(),
             Node::Sum(tags) => tags.iter().filter_map(|(_, c)| *c).collect(),

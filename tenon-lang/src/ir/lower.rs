@@ -2324,13 +2324,31 @@ fn full_name(b: &crate::builtins::Builtin) -> String {
     }
 }
 
-/// The Rust path the `foreign` item of the foreign type of `t` declares (`crate::` the crate that
-/// registers it), for a type of a host's.
-pub fn foreign_path(t: &Ty) -> Option<String> {
-    match t {
-        Ty::Foreign(e, _) => crate::registry::installed().paths().foreign(e.name()).map(str::to_string),
-        _ => None,
+/// The Rust type the `foreign` item of the foreign type of `t` declares (`crate::` the crate
+/// that registers it), each of its parameters replaced by the Rust type of the same place in
+/// `args` (`std::vec::Vec<a>` with `u64` is `std::vec::Vec<u64>`).
+pub fn foreign_path(t: &Ty, args: &[String]) -> Option<String> {
+    let Ty::Foreign(e, _) = t else { return None };
+    let path = crate::registry::installed().paths().foreign(e.name())?;
+    let params = &e.ty().params;
+    if params.len() != args.len() {
+        return None;
     }
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(path.len());
+    let mut at = 0;
+    while at < path.len() {
+        let rest = &path[at..];
+        let n = rest.find(|c| !ident(c)).unwrap_or(rest.len()).max(rest.chars().next().map_or(0, char::len_utf8));
+        let word = &rest[..n];
+        let segment = path[..at].ends_with("::") || rest[n..].starts_with("::");
+        match params.iter().position(|p| p == word).filter(|_| !segment) {
+            Some(k) => out.push_str(&args[k]),
+            None => out.push_str(word),
+        }
+        at += n;
+    }
+    Some(out)
 }
 
 /// The Rust path the `extern` item of full name `full` declares, a method of an implementation

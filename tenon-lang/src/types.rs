@@ -253,7 +253,7 @@ impl Sum {
 
 impl Ty {
     /// The carrier of its values, for a foreign type.
-    pub(crate) fn carrier(&self) -> Option<Carrier> {
+    pub fn carrier(&self) -> Option<Carrier> {
         match self {
             Ty::Foreign(e, _) => Some(e.ty().carrier),
             _ => None,

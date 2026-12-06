@@ -62,7 +62,7 @@ fn condition_signatures() {
     super::install();
     let ty = |f: &str| get(f).unwrap().params[0].ty.clone();
     for f in ["filter", "any", "all", "if"] {
-        assert_eq!(ty(f), Ty::func(Ty::Var(0), Ty::num()), "{f}");
+        assert_eq!(ty(f), Ty::func(Ty::Var(0), Ty::parse("num").unwrap()), "{f}");
     }
     assert_eq!(get("filter").unwrap().arity(), "2 arguments; | gives the last");
     let sigs = parse("# a\n(extern (x c:text->num p:[text]->[text]... g:[text]) [text])", "").unwrap();
@@ -265,7 +265,7 @@ fn foreign_declarations_and_literals() {
     ] {
         assert_eq!(read(item, &[]).unwrap_err(), msg);
     }
-    assert_eq!((Spelling::Integers.ty(), Spelling::Strings.ty(), Spelling::Brackets.ty()), (Some(Ty::num_ref()), Some(Ty::text_ref()), None));
+    assert_eq!((Spelling::Integers.ty(), Spelling::Strings.ty(), Spelling::Brackets.ty()), (Some(&Ty::parse("num").unwrap()), Some(&Ty::parse("text").unwrap()), None));
     assert_eq!(read("(foreign @brackets (vec a) seq)", &[]).unwrap().decl(), "(foreign @brackets (vec a) seq)");
     assert_eq!(read("(foreign (set a) seq)", foreign_types()).unwrap().spelling, None);
     assert_eq!((Ty::parse("[num]").unwrap(), Ty::parse("[num]").unwrap().to_string()), (Ty::parse("(array num)").unwrap(), "[num]".to_string()));
@@ -279,7 +279,7 @@ fn foreign_declarations_and_literals() {
 /// for every type variable, one argument for a `TYPE...` parameter, the last parameter of `s` the
 /// value the body starts from; infix or prefix where an operator names `s`.
 fn sample(s: &crate::types::Sig) -> String {
-    let nums = vec![Ty::num(); s.vars() as usize];
+    let nums = vec![Ty::parse("num").unwrap(); s.vars() as usize];
     let ty = |p: &crate::types::Param| crate::sums::subst(&p.ty, &nums);
     let mut params: Vec<String> = s.params.iter().enumerate().map(|(i, p)| format!("a{i}:{}", ty(p))).collect();
     let args: Vec<String> = (0..params.len()).map(|i| format!("a{i}")).collect();

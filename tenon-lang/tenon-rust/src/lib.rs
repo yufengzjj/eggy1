@@ -3,8 +3,8 @@
 //! which calls the language's run-time support `tenon_lang::rt` and the hosts' Rust functions.
 //! The generated module has `pub fn run(cx: &Cx) -> Result<Option<String>, Error>`: the
 //! program's value as its `show` writes it, none where it has none; `run_with(cx, &settings)`,
-//! the `Settings` giving global variables of type `num` or `text` values their definitions bind
-//! in place of their right sides; and `global(full)`, a global variable hosts read. A host's
+//! the `Settings` giving global variables of a type carried by `word` or `str` values their
+//! definitions bind in place of their right sides; and `global(full)`, a global variable hosts read. A host's
 //! `build.rs` makes the modules of its programs with `build`.
 
 mod generate;

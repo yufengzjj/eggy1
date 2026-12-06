@@ -17,12 +17,12 @@ pub fn settings(cli: &Cli, expr: &str) -> Option<Settings> {
         return None;
     }
     let mut s = Settings::default();
-    let given = s.set_text("program.expression", &expr.replace(['\n', '\r'], " "))
-        && s.set_text("mba.num_type", &cli.num_type)
-        && s.set_num("mba.restarts", cli.max_restarts as u64)
-        && s.set_num("mba.iter_limit", cli.iter_limit as u64)
-        && (!cli.trace || s.set_num("mba.trace", 1))
-        && cli.time_limit.is_none_or(|ms| s.set_num(TIME_LIMIT, tenon_lang::rt::time::clock().saturating_add(ms)));
+    let given = s.set_str("program.expression", &expr.replace(['\n', '\r'], " "))
+        && s.set_str("mba.num_type", &cli.num_type)
+        && s.set_word("mba.restarts", cli.max_restarts as u64)
+        && s.set_word("mba.iter_limit", cli.iter_limit as u64)
+        && (!cli.trace || s.set_word("mba.trace", 1))
+        && cli.time_limit.is_none_or(|ms| s.set_word(TIME_LIMIT, tenon_lang::rt::time::clock().saturating_add(ms)));
     given.then_some(s)
 }
 

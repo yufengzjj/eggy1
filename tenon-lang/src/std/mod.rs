@@ -2,15 +2,14 @@
 //! Rust code of the built-in functions they declare and of the implementations of their traits,
 //! by full name, typed host functions generic in their dictionaries (`RunDict` in process, which
 //! the Rust traits of `eq`, `ord`, `show` and `arith` are implemented for), and the Rust types of
-//! their foreign types; the types `num` and `text` by name, for the host.
+//! their foreign types.
 
 use super::eval::Value;
 use super::registry::Library;
 use super::rep::Carrier;
 use super::rep::RunDict;
 use super::step::{RunCond, RunStep};
-use super::types::{Elem, Ty, no_args};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 /// The sources of the language's modules, which every program opens, in the order they are
 /// read: `opt` first, since `X?` is written in the others; a source settles the constraints of
@@ -101,32 +100,4 @@ pub fn library() -> Library {
     l.typed("pipe.same", rt!(pipe::same::<Value, RunDict>));
     l.typed("time.clock", rt!(time::clock));
     l
-}
-
-impl Ty {
-    /// The type `num` of the module `num`.
-    #[cfg(test)]
-    pub(crate) fn num() -> Ty {
-        Ty::num_ref().clone()
-    }
-
-    pub(crate) fn num_ref() -> &'static Ty {
-        static NUM: LazyLock<Ty> = LazyLock::new(|| Ty::Foreign(Elem::named("num").expect("the module num declares num"), no_args()));
-        &NUM
-    }
-
-    pub(crate) fn text_ref() -> &'static Ty {
-        static TEXT: LazyLock<Ty> = LazyLock::new(|| Ty::Foreign(Elem::named("text").expect("the module io declares text"), no_args()));
-        &TEXT
-    }
-
-    #[inline]
-    pub fn is_num(&self) -> bool {
-        matches!((self, Ty::num_ref()), (Ty::Foreign(e, _), Ty::Foreign(n, _)) if e == n)
-    }
-
-    #[inline]
-    pub fn is_text(&self) -> bool {
-        matches!((self, Ty::text_ref()), (Ty::Foreign(e, _), Ty::Foreign(n, _)) if e == n)
-    }
 }

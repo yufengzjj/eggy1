@@ -1,17 +1,8 @@
-//! What std's Rust code (`src/std/`) uses of the rest of the crate beyond its public surface
-//! (the names `lib.rs` re-exports with `pub use`): the items that would have to become public
-//! for std to be a crate of its own.
+//! That std's Rust code (`src/std/`) uses nothing of the rest of the crate beyond its public
+//! surface (the names `lib.rs` re-exports with `pub use`), as a crate of its own would.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-
-/// The items std uses that are not public: `MODULE::NAME` reached by a path, `TYPE::NAME` an
-/// item of a type.
-const INTERNAL: &[&str] = &[
-    "Elem::named",
-    "types::Elem",
-    "types::no_args",
-];
 
 /// The names `pub use` lines of `text` re-export.
 fn surface(text: &str) -> BTreeSet<String> {
@@ -185,7 +176,7 @@ fn sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 }
 
 #[test]
-fn std_uses_only_the_listed_internals() {
+fn std_uses_only_the_public_surface() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let public = surface(&std::fs::read_to_string(src.join("lib.rs")).unwrap());
     assert!(public.contains("Value") && public.contains("Cx"), "{public:?}");
@@ -200,10 +191,7 @@ fn std_uses_only_the_listed_internals() {
     for f in &std_files {
         used.extend(internal(&code(&std::fs::read_to_string(f).unwrap()), &public, &defined));
     }
-    let want: BTreeSet<String> = INTERNAL.iter().map(|s| s.to_string()).collect();
-    let new: Vec<&String> = used.difference(&want).collect();
-    let gone: Vec<&String> = want.difference(&used).collect();
-    assert!(new.is_empty() && gone.is_empty(), "std uses internals not in INTERNAL: {new:?}; listed and no longer used: {gone:?}");
+    assert!(used.is_empty(), "std uses internals: {used:?}");
 }
 
 #[test]
