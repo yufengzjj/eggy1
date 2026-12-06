@@ -308,12 +308,6 @@ pub(crate) fn with_values<R>(vals: &mut Vec<Value>, f: impl FnOnce() -> R) -> R 
     r
 }
 
-/// Nanoseconds since the first call in the process, which `clock` gives in ms.
-pub fn epoch_ns() -> u64 {
-    static EPOCH: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
-    EPOCH.elapsed().as_nanos() as u64
-}
-
 /// `s` for as long as the program runs: the name of a variable a source file defines.
 pub(crate) fn intern(s: &str) -> &'static str {
     static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());

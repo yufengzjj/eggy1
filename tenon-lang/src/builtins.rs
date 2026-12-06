@@ -601,9 +601,3 @@ pub(crate) fn shown(v: &Value) -> String {
         Value::Sum(t, Some(v)) => format!("({} {})", super::sums::tag_name(*t), shown(v)),
     }
 }
-
-#[cfg(test)]
-thread_local! {
-    /// The lines `print` wrote on this thread.
-    pub(crate) static PRINTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-}

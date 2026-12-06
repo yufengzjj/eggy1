@@ -53,7 +53,7 @@ pub use eval::{Cx, Value};
 pub use fun::{Fun, NativeCall};
 pub use lexer::quoted;
 pub use program::Compiled;
-pub use registry::{Global, Library, Named, Registry, Start, check, clock_ns, install, installed};
+pub use registry::{Global, Library, Named, Registry, Start, check, install, installed};
 pub use rep::{Apply, Arg, Carrier, Data, DictArgs, EachArg, HostArg, HostRet, Native, Rep, RepRef, Ret, RunApply, RunDict, Shape};
 pub use step::{Cond, RunCond, RunStep, Step, Tail, TailParam};
 pub use run::{Options, Outcome, Ran, execute, execute_then, run};

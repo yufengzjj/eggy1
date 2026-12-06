@@ -524,28 +524,28 @@ fn a_shared_node_is_another_memo_key_where_a_program_redefines_what_it_calls() {
 }
 
 #[test]
-fn print_writes_to_the_sink_of_the_run_and_of_the_runs_it_starts() {
+fn print_writes_to_the_output_of_the_run_and_of_the_runs_it_starts() {
     let (outer, inner) = (read("(print \"outer\" 1)\n2").unwrap(), read("(print \"inner\")\n3").unwrap());
     let lines = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
     let sink = |l: &std::rc::Rc<std::cell::RefCell<String>>| {
         let l = l.clone();
         Some(std::rc::Rc::new(move |t: &str| l.borrow_mut().push_str(t)) as std::rc::Rc<dyn Fn(&str)>)
     };
-    let options = Options { print: sink(&lines), ..Options::default() };
+    let options = Options { output: sink(&lines), ..Options::default() };
     let nested = execute_then(&outer, &options, || execute(&inner, &Options::default()).map(|r| r.written)).unwrap().1;
     assert_eq!(nested.unwrap().as_deref(), Some("3"));
     assert_eq!(lines.borrow().as_str(), "outer 1\ninner\n", "a run started inside a run prints where that run prints");
     let own = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
-    execute_then(&outer, &options, || execute(&inner, &Options { print: sink(&own), ..Options::default() })).unwrap().1.unwrap();
-    assert_eq!((lines.borrow().as_str(), own.borrow().as_str()), ("outer 1\ninner\nouter 1\n", "inner\n"), "a run with a sink of its own prints there");
+    execute_then(&outer, &options, || execute(&inner, &Options { output: sink(&own), ..Options::default() })).unwrap().1.unwrap();
+    assert_eq!((lines.borrow().as_str(), own.borrow().as_str()), ("outer 1\ninner\nouter 1\n", "inner\n"), "a run with an output channel of its own prints there");
 }
 
 #[test]
-fn a_session_prints_where_it_is_told() {
+fn a_session_writes_its_output_where_it_is_told() {
     let mut s = tenon_lang::Session::new(vec![toy::library()]).unwrap();
     let lines = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
     let l = lines.clone();
-    s.set_print(Some(std::rc::Rc::new(move |t: &str| l.borrow_mut().push_str(t))));
+    s.set_output(Some(std::rc::Rc::new(move |t: &str| l.borrow_mut().push_str(t))));
     s.feed("(print 1)").unwrap();
     s.feed("(def (f x:num) (print \"f\" x) |> x)").unwrap();
     s.feed("(f 2)").unwrap();

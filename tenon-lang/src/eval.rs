@@ -92,6 +92,14 @@ impl<'a> Cx<'a> {
     pub fn failed(&self) -> Option<Error> {
         failed()
     }
+
+    /// `text` written to the run's output channel.
+    pub fn output(&self, text: &str) {
+        match OUTPUT.with(|p| p.borrow().clone()) {
+            Some(o) => o(text),
+            None => eprint!("{text}"),
+        }
+    }
 }
 
 /// A value a run owns, or borrows from the run that started it.
@@ -492,33 +500,25 @@ pub(crate) fn clear_failed() {
 const RED_ZONE: usize = 1 << 20;
 const STACK_SEGMENT: usize = 8 << 20;
 
-/// Where the text `print` writes goes: `None` is the process's stderr.
-pub(crate) type Sink = Option<Rc<dyn Fn(&str)>>;
+/// The run's output channel: `None` is the process's stderr.
+pub(crate) type Output = Option<Rc<dyn Fn(&str)>>;
 
 thread_local! {
-    static PRINT: RefCell<Sink> = const { RefCell::new(None) };
+    static OUTPUT: RefCell<Output> = const { RefCell::new(None) };
 }
 
-/// `f` with `print` writing to `sink`; `None` keeps the sink of the run under way.
-pub(crate) fn with_print<R>(sink: Sink, f: impl FnOnce() -> R) -> R {
-    struct Back(Option<Sink>);
+/// `f` with the output channel `out`; `None` keeps the channel of the run under way.
+pub(crate) fn with_output<R>(out: Output, f: impl FnOnce() -> R) -> R {
+    struct Back(Option<Output>);
     impl Drop for Back {
         fn drop(&mut self) {
-            if let Some(s) = self.0.take() {
-                PRINT.with(|p| *p.borrow_mut() = s);
+            if let Some(o) = self.0.take() {
+                OUTPUT.with(|p| *p.borrow_mut() = o);
             }
         }
     }
-    let _back = Back(sink.map(|s| PRINT.with(|p| p.replace(Some(s)))));
+    let _back = Back(out.map(|o| OUTPUT.with(|p| p.replace(Some(o)))));
     f()
-}
-
-/// `text` written where the run under way prints.
-pub(crate) fn printed(text: &str) {
-    match PRINT.with(|p| p.borrow().clone()) {
-        Some(s) => s(text),
-        None => eprint!("{text}"),
-    }
 }
 
 /// What a step of a sequence passes on.

@@ -93,18 +93,18 @@ def test_print_to_sys_stderr(capsys):
     assert out.getvalue() == "b\n"
 
 
-def test_print_callback():
+def test_output_callback():
     lines = []
-    assert tenon.run('(print "a")\n(print "b" 2)\n3', print=lines.append) == 3
+    assert tenon.run('(print "a")\n(print "b" 2)\n3', output=lines.append) == 3
     assert lines == ["a\n", "b 2\n"]
     s = tenon.Session()
     s.feed("(def (f x:num) (print \"f\" x) |> x)")
-    assert s.feed("(f 4)", print=lines.append) == 4
+    assert s.feed("(f 4)", output=lines.append) == 4
     assert lines[-1] == "f 4\n"
 
 
-def test_print_callback_error():
+def test_output_callback_error():
     def fail(text):
         raise KeyError(text)
     with pytest.raises(KeyError):
-        tenon.run('(print "a")\n1', print=fail)
+        tenon.run('(print "a")\n1', output=fail)

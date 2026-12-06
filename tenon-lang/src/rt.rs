@@ -156,16 +156,13 @@ pub mod io {
     }
 
     /// Evaluates each argument's `show`, then writes them, separated by spaces, and a newline
-    /// where the run's `print` goes.
+    /// to the run's output channel.
     pub fn print(cx: &Cx, xs: &[&dyn Apply<Arc<str>>]) -> Result<(), Error> {
         let shown = xs.iter().map(|x| x.apply(cx, 0)).collect::<Result<Vec<_>, _>>()?;
         if let Some(e) = cx.failed() {
             return Err(e);
         }
-        let line = shown.join(" ");
-        #[cfg(test)]
-        super::super::builtins::PRINTED.with(|p| p.borrow_mut().push(line.clone()));
-        super::super::eval::printed(&format!("{line}\n"));
+        cx.output(&format!("{}\n", shown.join(" ")));
         Ok(())
     }
 
@@ -338,7 +335,13 @@ pub mod list {
 /// The module `time`.
 pub mod time {
     pub fn clock() -> u64 {
-        super::super::vars::epoch_ns() / 1_000_000
+        clock_ns() / 1_000_000
+    }
+
+    /// Nanoseconds since the process first read the clock.
+    pub fn clock_ns() -> u64 {
+        static EPOCH: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+        EPOCH.elapsed().as_nanos() as u64
     }
 }
 
@@ -354,10 +357,10 @@ mod compiled {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    /// `f` as a program's run: `print` writing where `options` say, the calls no deeper than
+    /// `f` as a program's run: its output going where `options` say, the calls no deeper than
     /// its `max_depth`.
     pub fn run<R>(options: &Options, f: impl FnOnce(&Cx) -> Result<R, Error>) -> Result<R, Error> {
-        super::super::eval::with_print(options.print.clone(), || {
+        super::super::eval::with_output(options.output.clone(), || {
             super::super::eval::clear_failed();
             f(&Cx::new(options.max_depth))
         })

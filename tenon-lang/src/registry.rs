@@ -868,8 +868,3 @@ pub(crate) fn start_compiled(globals: &'static [(&'static str, Global)]) {
         }
     }
 }
-
-/// Nanoseconds since the process first read the clock, as `clock` gives in milliseconds.
-pub fn clock_ns() -> u64 {
-    super::vars::epoch_ns()
-}

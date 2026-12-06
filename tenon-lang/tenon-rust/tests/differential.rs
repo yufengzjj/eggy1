@@ -81,7 +81,7 @@ fn cases(dir: &Path, found: &mut Found) {
             found.checked += 1;
             let printed = Rc::new(RefCell::new(Vec::new()));
             let sink = printed.clone();
-            let options = Options { print: Some(Rc::new(move |s: &str| sink.borrow_mut().push(s.to_string()))), ..Options::default() };
+            let options = Options { output: Some(Rc::new(move |s: &str| sink.borrow_mut().push(s.to_string()))), ..Options::default() };
             let r = execute(&c, &options).map(|ran| ran.written);
             let expected = outcome(&printed.borrow(), r, toy::memo_hits());
             if src.contains("fast_calls") {
@@ -120,7 +120,7 @@ fn crate_source(cases: &[Case], toy: &Path) -> String {
     for (k, run) in RUNS.iter().enumerate() {
         let printed = Rc::new(RefCell::new(Vec::<String>::new()));
         let sink = printed.clone();
-        let options = tenon_lang::Options { print: Some(Rc::new(move |s: &str| sink.borrow_mut().push(s.to_string()))), ..tenon_lang::Options::default() };
+        let options = tenon_lang::Options { output: Some(Rc::new(move |s: &str| sink.borrow_mut().push(s.to_string()))), ..tenon_lang::Options::default() };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tenon_lang::rt::run(&options, *run)));
         println!("=== {k}");
         for p in printed.borrow().iter() {

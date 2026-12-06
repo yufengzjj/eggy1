@@ -13,7 +13,8 @@ use crate::{linear_mba, minimal, stats};
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::sync::LazyLock;
-use tenon_lang::{Arg, Cond, Cx, Data, Error, Foreign, Fun, Global, Library, NativeCall, RunCond, RunStep, Start, Step, Value, clock_ns, typed};
+use tenon_lang::{Arg, Cond, Cx, Data, Error, Foreign, Fun, Global, Library, NativeCall, RunCond, RunStep, Start, Step, Value, typed};
+use tenon_lang::rt::time::clock_ns;
 
 /// A function on lists of terms a built-in is given in a run in process.
 type Terms = RunStep<Vec<Cand>, Vec<Cand>>;

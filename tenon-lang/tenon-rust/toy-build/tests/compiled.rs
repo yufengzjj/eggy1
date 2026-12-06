@@ -21,7 +21,7 @@ fn outcome(printed: &[String], r: Result<Option<String>, Error>) -> String {
 fn run(f: impl FnOnce(&Options) -> Result<Option<String>, Error>) -> String {
     let printed = Rc::new(RefCell::new(Vec::new()));
     let sink = printed.clone();
-    let options = Options { print: Some(Rc::new(move |s: &str| sink.borrow_mut().push(s.to_string()))), ..Options::default() };
+    let options = Options { output: Some(Rc::new(move |s: &str| sink.borrow_mut().push(s.to_string()))), ..Options::default() };
     let r = f(&options);
     outcome(&printed.borrow(), r)
 }

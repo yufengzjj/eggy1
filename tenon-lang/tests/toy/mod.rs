@@ -8,7 +8,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use tenon_lang::rt::num::INF;
-use tenon_lang::{Cond, Cx, Error, Foreign, Global, Library, RepRef, RunCond, RunStep, Start, Step, Tail, TailParam, Value, clock_ns, typed};
+use tenon_lang::{Cond, Cx, Error, Foreign, Global, Library, RepRef, RunCond, RunStep, Start, Step, Tail, TailParam, Value, typed};
+use tenon_lang::rt::time::clock_ns;
 
 /// A symbol: text that is a value of its own type.
 #[derive(Clone)]

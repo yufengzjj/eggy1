@@ -2,8 +2,8 @@
 //! expectations (`lang_files`), and snapshots of command lines (`golden`).
 //!
 //! A language file holds programs separated by `# ---` lines, each read, checked and run in a
-//! child process of the test, so that what `print` writes to stderr is captured. What a
-//! program gives is compared with the `# expect ...` lines that end it, and each
+//! child process of the test, so that what it writes to its output channel, stderr, is
+//! captured. What a program gives is compared with the `# expect ...` lines that end it, and each
 //! `# expect signature NAME: SIGNATURE` line with the signature the check gave the `def` or the
 //! type of the global variable `NAME`. `UPDATE_GOLDEN=1` rewrites them, keeping the names of the
 //! signature lines.

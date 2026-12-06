@@ -120,8 +120,12 @@ pub(crate) fn library() -> Library {
 }
 
 fn value(source: &str) -> Result<String, String> {
+    value_with(source, &Options::default())
+}
+
+fn value_with(source: &str, options: &Options) -> Result<String, String> {
     let flow = "(import \"tests/lang/imports/flow.tn\")";
-    let ran = run(&format!("(import \"table\")\n{flow}\n{source}"), &Options::default());
+    let ran = run(&format!("(import \"table\")\n{flow}\n{source}"), options);
     let v = ran.map_err(|e| e.to_string())?.value;
     Ok(v.map_or_else(|| "nothing".into(), |v| written(&v)))
 }
@@ -208,8 +212,11 @@ fn inference_through_polymorphic_defs() {
     assert_eq!(c.signature("twice").unwrap(), "(twice k:a v:b t:(table a b)) (table a b) where a: eq");
     assert_eq!(c.signature("size_of").unwrap(), "(size_of t:(table a b)) num");
     assert_eq!(value("(def (f t:(table num text)) (count t))\nnew_table |> (put 1 \"x\") |> f").unwrap(), "1");
-    let t = value("t = (new_table |> (put 1 \"x\"))\n(print t)\n0").map(|_| crate::builtins::PRINTED.with(|p| p.borrow().last().cloned().unwrap()));
-    assert_eq!(t.unwrap(), "table(1: x)");
+    let out = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let o = out.clone();
+    let options = Options { output: Some(std::rc::Rc::new(move |s: &str| o.borrow_mut().push_str(s))), ..Options::default() };
+    value_with("t = (new_table |> (put 1 \"x\"))\n(print t)\n0", &options).unwrap();
+    assert_eq!(*out.borrow(), "table(1: x)\n");
 }
 
 #[test]
