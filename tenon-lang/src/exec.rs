@@ -2008,7 +2008,7 @@ impl<'f> Cc<'f> {
         };
         let dicts = self.dicts(&bc.dicts)?;
         let f = match &b.imp {
-            Impl::Native(f) | Impl::Unstructural(f) => f.clone(),
+            Impl::Native(f) => f.clone(),
             Impl::Declared => {
                 let msg = format!("{} is declared without code, which a program read to be lowered does not run", b.name);
                 return Ok(Ex::V(Box::new(move |_| Err(Error::new(msg.clone())))));
@@ -2401,7 +2401,7 @@ impl<'f> Cc<'f> {
             Conv::Fn { f, dicts, .. } => ConvCode::Fn(Target::new(self.st, *f), self.dicts(dicts)?),
             Conv::Builtin { callee, dicts, .. } => match callee.id.map(|id| &BUILTINS[id]) {
                 Some(b) => match &b.imp {
-                    Impl::Native(f) | Impl::Unstructural(f) => ConvCode::Native(f.clone(), b.constrained, self.dicts(dicts)?),
+                    Impl::Native(f) => ConvCode::Native(f.clone(), b.constrained, self.dicts(dicts)?),
                     _ => return Err(format!("the conversion {} runs in place", callee.name)),
                 },
                 None => ConvCode::Tag(super::sums::tag_id(callee.name.rsplit('.').next().unwrap_or(&callee.name))),
@@ -2454,7 +2454,7 @@ impl MethodAt {
         let Some(imp) = imp else { return MethodAt::Fixed(d) };
         match &imp.methods[m] {
             super::traits::Method::Def { .. } => MethodAt::Def(imp.clone(), subs.into(), OnceLock::new()),
-            super::traits::Method::Extern { sig, imp: Impl::Native(f) | Impl::Unstructural(f) } => {
+            super::traits::Method::Extern { sig, imp: Impl::Native(f) } => {
                 let ctx = imp.context();
                 let mine = sig.wheres.iter().map(|w| subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
                 MethodAt::Native(f.clone(), mine)
@@ -2693,7 +2693,7 @@ impl BuiltinCode {
 /// dictionary.
 fn on_words(imp: &ImplDef, m: usize) -> Option<NativeFn> {
     match &imp.methods[m] {
-        super::traits::Method::Extern { sig, imp: Impl::Native(f) | Impl::Unstructural(f) } if sig.wheres.is_empty() && f.words().is_some() => Some(f.clone()),
+        super::traits::Method::Extern { sig, imp: Impl::Native(f) } if sig.wheres.is_empty() && f.words().is_some() => Some(f.clone()),
         _ => None,
     }
 }
@@ -3005,7 +3005,7 @@ fn branches(b: &Block, uses: &[u32], named: &[bool], out: &mut [bool]) {
     for s in &b.stmts {
         if let StmtKind::Let(_, Rhs::Builtin(bc)) | StmtKind::Do(Rhs::Builtin(bc)) = &s.kind
             && let Some(b) = bc.callee.id.map(|id| &BUILTINS[id])
-            && matches!(&b.imp, Impl::Native(f) | Impl::Unstructural(f) if f.choose().is_some())
+            && matches!(&b.imp, Impl::Native(f) if f.choose().is_some())
         {
             for (k, a) in bc.args.iter().enumerate() {
                 if let Atom::Local(l) = a

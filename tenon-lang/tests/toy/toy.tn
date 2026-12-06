@@ -127,7 +127,7 @@ time_limit = inf
 (foreign @rust crate::toy::Tally tally obj)
 
 # A budget as tally(N), N the count it has left.
-(impl (show tally) (extern @rust crate::toy::show_tally @pure (show t:tally) text))
+(impl @structural (show tally) (extern @rust crate::toy::show_tally @pure (show t:tally) text))
 
 # A tally of n.
 (extern (new_tally n:num) tally)

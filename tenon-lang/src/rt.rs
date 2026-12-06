@@ -564,13 +564,12 @@ mod compiled {
         }
     }
 
-    /// A condition of the run's context as a `Cond`, and its number.
-    pub struct CondFn<F>(pub F, pub Option<u64>);
-
-    impl<A, F: Fn(&Cx, &A) -> Result<bool, Error>> Cond<A> for CondFn<F> {
+    /// A step that gives a word is also a condition: it holds where the word is not 0. The host
+    /// function's parameter type picks which one a call passes.
+    impl<A: Clone, B: Word, F: Fn(&Cx, A) -> Result<B, Error>> Cond<A> for StepFn<F> {
         #[inline]
         fn holds(&self, cx: &Cx, x: &A) -> Result<bool, Error> {
-            (self.0)(cx, x)
+            Ok((self.0)(cx, x.clone())?.word() != 0)
         }
         fn id(&self, _: &Cx) -> Option<u64> {
             self.1

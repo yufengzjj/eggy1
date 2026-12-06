@@ -4,7 +4,7 @@
 use super::*;
 use crate::ast::{self, Cell, Fun, Head, Holds, Pipe, RoleCall, Slot};
 use crate::builtins::{BuiltinRef, Impl};
-use crate::traits::Method;
+use crate::traits::{Core, Method};
 use super::rules::{self, ArgKind};
 use crate::defs::Def;
 use crate::error::Error;
@@ -1278,7 +1278,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let span = self.span(&Pipe::App(Fun::Builtin(b.clone()), args.clone()));
         let a = self.expr(&args[0], x.clone(), false)?;
         let c = self.expr(&args[1], x.clone(), false)?;
-        Ok(self.let_(num(), Rhs::Same(a, c), span))
+        Ok(self.let_(b.sig.result.clone(), Rhs::Same(a, c), span))
     }
 
     /// A call of a built-in fed `x`, its arguments reading `handed` where given (`Built::fed`);
@@ -2349,11 +2349,49 @@ pub fn rust_trait(full: &str) -> Option<RustTrait> {
     Some(RustTrait { path: r.path.clone(), methods: methods.collect() })
 }
 
+/// The role of the registered trait of full name `full`.
+pub fn role_of(full: &str) -> Option<Role> {
+    let t = crate::traits::registered().iter().find(|t| t.full() == full)?;
+    Some(match t.core? {
+        Core::Eq => Role::Eq,
+        Core::Ord => Role::Ord,
+        Core::Show => Role::Show,
+    })
+}
+
+/// The full name of the registered trait of the role `r`.
+pub fn role_trait(r: Role) -> Option<String> {
+    crate::traits::registered().iter().find(|t| role_of(&t.full()) == Some(r)).map(|t| t.full())
+}
+
+/// The declaration of the `extern` method of an implementation of full name `full`.
+pub fn extern_decl(full: &str) -> Option<&'static crate::types::Sig> {
+    crate::traits::method_sig(full)
+}
+
+/// The `extern` methods of the implementations of the trait of full name `full` the sources
+/// read: each one's full name and the type of its first parameter, the implementation's head
+/// in its letters.
+pub fn extern_methods(full: &str) -> Vec<(String, Ty)> {
+    let Some(t) = crate::traits::registered().iter().find(|t| t.full() == full) else { return Vec::new() };
+    crate::traits::extern_methods_of(&t.name).into_iter().filter_map(|s| Some((s.full(), s.params.first().or(s.last.as_ref())?.ty.clone()))).collect()
+}
+
+/// The tags of `X?`, the `@postfix` alias, in order, each with whether it carries a value.
+pub fn opt_tags() -> [(Arc<str>, bool); 2] {
+    let p = crate::sums::postfix();
+    let (v, e) = ((p.value.clone(), true), (p.empty.clone(), false));
+    match p.value_at {
+        0 => [v, e],
+        _ => [e, v],
+    }
+}
+
 /// The parameters and result of the typed host function the `extern` method of an implementation
 /// of full name `full` runs, where the process has one.
 pub fn extern_sig(full: &str) -> Option<HostSig> {
     match crate::registry::installed().code(full)? {
-        Impl::Native(f) | Impl::Unstructural(f) => f.typed().map(host_sig),
+        Impl::Native(f) => f.typed().map(host_sig),
         _ => None,
     }
 }
@@ -2371,7 +2409,7 @@ fn host_sig(t: &crate::builtins::Typed) -> HostSig {
 pub fn callee(b: &crate::builtins::Builtin) -> Callee {
     let kind = match &b.imp {
         Impl::Declared => ImplKind::Declared,
-        Impl::Native(f) | Impl::Unstructural(f) => ImplKind::Native { constrained: b.constrained, tail: f.choose().is_some() },
+        Impl::Native(f) => ImplKind::Native { constrained: b.constrained, tail: f.choose().is_some() },
         _ => ImplKind::Native { constrained: b.constrained, tail: false },
     };
     let host = match b.typed() {

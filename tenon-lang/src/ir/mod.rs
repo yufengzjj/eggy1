@@ -19,7 +19,7 @@ pub use crate::types::{Hint, Rep as ParamRep, Sum, Ty};
 pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
 pub(crate) use lower::{Left, Lowered, State};
-pub use lower::{callee, extern_path, extern_sig, foreign_path, lower, lower_with, num, rust_trait, text};
+pub use lower::{callee, extern_decl, extern_methods, extern_path, extern_sig, foreign_path, lower, lower_with, num, opt_tags, role_of, role_trait, rust_trait, text};
 pub use mono::mono;
 pub use own::ownership;
 pub use text::Text;
@@ -450,6 +450,15 @@ pub struct HostSig {
 pub struct HostParam {
     pub shape: Shape,
     pub borrowed: bool,
+}
+
+/// The role a registered source gives a trait by its attribute: `@equality`, `@order`,
+/// `@display` (`role_of`, `role_trait`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Role {
+    Eq,
+    Ord,
+    Show,
 }
 
 /// The Rust trait a library declares for a trait (`rust_trait`): its path and its methods.

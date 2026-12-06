@@ -260,11 +260,6 @@ impl Ty {
         }
     }
 
-    /// Whether it is the type a registered source declares for the literals `l`.
-    pub(crate) fn is_literal(&self, l: Spelling) -> bool {
-        matches!((self, l.ty()), (Ty::Foreign(e, _), Some(Ty::Foreign(n, _))) if e == n)
-    }
-
     /// `[t]`: the `@brackets` type of `t`.
     pub(crate) fn list(t: Ty) -> Ty {
         Ty::Foreign(Spelling::Brackets.elem().expect("the module list declares a type @brackets"), Arc::new([t]))

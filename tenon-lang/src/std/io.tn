@@ -15,7 +15,7 @@
 (impl (show num) (extern @rust tenon_lang::rt::io::show_num @pure (show x:num) text))
 
 # A text as it is.
-(impl (show text) (extern @rust tenon_lang::rt::io::show_text @pure (show x:text) text))
+(impl @structural (show text) (extern @rust tenon_lang::rt::io::show_text @pure (show x:text) text))
 
 # A list as [x, y, ...].
 (impl (show [a]) (extern @rust tenon_lang::rt::io::show_list @pure (show x:[a]) text where a: show))

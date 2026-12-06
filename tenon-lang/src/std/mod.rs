@@ -78,10 +78,10 @@ pub fn library() -> Library {
     l.typed("num.(eq [a]).==", rt!(num::eq_list::<Value, RunDict>));
     l.typed("num.(eq a?).==", rt!(num::eq_opt::<Value, RunDict>));
     l.typed("num.(ord text).<", rt!(num::less_text));
-    l.unstructural("io.(show num).show", rt!(io::show_num));
+    l.typed("io.(show num).show", rt!(io::show_num));
     l.typed("io.(show text).show", rt!(io::show_text));
     l.typed("io.(show [a]).show", rt!(io::show_list::<Value, RunDict>));
-    l.unstructural("io.(show a?).show", rt!(io::show_opt::<Value, RunDict>));
+    l.typed("io.(show a?).show", rt!(io::show_opt::<Value, RunDict>));
     l.typed("io.print", rt!(io::print));
     l.typed("io.assert", rt!(io::assert));
     l.typed("list.filter", rt!(list::filter::<Value, RunCond<Value>>));

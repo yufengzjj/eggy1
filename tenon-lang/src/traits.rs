@@ -5,6 +5,7 @@
 use super::ast::{Cell, Pipe};
 use super::builtins::Impl;
 use super::error::Error;
+use super::rep::Carrier;
 use super::eval::{Run, Last, Steps, Value};
 use super::types::{Param, Rep, Sig, Ty};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -69,13 +70,13 @@ impl Core {
     }
 
     /// Whether `sigs` are the methods a trait of this role has: for `@equality` and `@order`
-    /// one operator on two values of its type giving the `@integers` type, for `@display` one
-    /// function of a value of its type giving the `@strings` type.
+    /// one operator on two values of its type giving a type carried as `word`, for `@display`
+    /// one function of a value of its type giving a type carried as `str`.
     fn fits(self, sigs: &[Sig]) -> bool {
         let a = Ty::Var(0);
         match (self, sigs) {
-            (Core::Eq | Core::Ord, [s]) => s.last.is_none() && s.params.len() == 2 && s.params.iter().all(|p| p.ty == a) && s.result.is_literal(super::types::Spelling::Integers),
-            (Core::Show, [s]) => s.params.is_empty() && s.last.as_ref().is_some_and(|p| p.ty == a) && s.result.is_literal(super::types::Spelling::Strings),
+            (Core::Eq | Core::Ord, [s]) => s.last.is_none() && s.params.len() == 2 && s.params.iter().all(|p| p.ty == a) && s.result.carrier() == Some(Carrier::Word),
+            (Core::Show, [s]) => s.params.is_empty() && s.last.as_ref().is_some_and(|p| p.ty == a) && s.result.carrier() == Some(Carrier::Str),
             _ => false,
         }
     }
@@ -167,6 +168,8 @@ pub struct ImplDef {
     context: WhereCell,
     /// Made by `@derive` on the alias of its type.
     pub derived: bool,
+    /// Written `@structural`: its `extern` method compares or writes as the carrier does.
+    marked: bool,
     structural: OnceLock<bool>,
     _count: super::live::Counted,
 }
@@ -207,12 +210,11 @@ impl ImplDef {
     }
 
     /// Whether its method does what `Value::same` or `builtins::shown` does where the
-    /// implementations for its letters do: an `extern` of the language's `eq` or `show` its
-    /// implementation does not mark `Impl::Unstructural`, or one `@derive` makes whose tags
-    /// carry such types.
+    /// implementations for its letters do: one its source writes `@structural`, or one `@derive`
+    /// makes whose tags carry such types.
     pub fn structural(self: &Arc<ImplDef>) -> bool {
         *self.structural.get_or_init(|| match &self.methods[..] {
-            [Method::Extern { imp, .. }, ..] => self.tr.core.is_some() && !matches!(imp, Impl::Unstructural(_)),
+            [Method::Extern { .. }] => self.marked,
             [Method::Derived { recipes, .. }] => recipes.get().is_some_and(|rs| rs.iter().flatten().all(|r| r.structural_in(self))),
             _ => false,
         })
@@ -270,7 +272,7 @@ impl Dict {
                 let ctx = imp.context();
                 let mine: Arc<[Dict]> = sig.wheres.iter().map(|w| self.0.subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
                 match run {
-                    Impl::Native(f) | Impl::Unstructural(f) if mine.is_empty() => match f.words() {
+                    Impl::Native(f) if mine.is_empty() => match f.words() {
                         Some(w) if vals.len() < WORDS => {
                             let mut ws = [0; WORDS];
                             for (k, v) in vals.iter().chain([last.get()]).enumerate() {
@@ -280,7 +282,7 @@ impl Dict {
                         }
                         _ => super::exec::call_native(f, env, vals, last),
                     },
-                    Impl::Native(f) | Impl::Unstructural(f) => env.with_state(std::rc::Rc::new(WhereDicts(mine)), || super::exec::call_native(f, env, vals, last)),
+                    Impl::Native(f) => env.with_state(std::rc::Rc::new(WhereDicts(mine)), || super::exec::call_native(f, env, vals, last)),
                     Impl::Declared => Err(Error::new(format!("{} is declared without code, which a program read to be lowered does not run", sig.name))),
                     _ => unreachable!("an extern method is native"),
                 }
@@ -961,7 +963,7 @@ static REGISTERED: std::sync::LazyLock<Vec<Arc<Trait>>> = std::sync::LazyLock::n
                 };
                 let core = Core::of(&attrs, &name)?;
                 if let Some(c) = core.filter(|c| !c.fits(&sigs)) {
-                    return Err(format!("trait {name}: @{} is on a trait whose one method is (== x:a y:a) num, (< x:a y:a) num or (show x:a) text", c.name()));
+                    return Err(format!("trait {name}: @{} is on a trait whose one method is (== x:a y:a) or (< x:a y:a) giving a type carried as word, or (show x:a) giving one carried as str", c.name()));
                 }
                 if let Some(t) = out.iter().find(|t: &&Arc<Trait>| t.core.is_some() && t.core == core) {
                     return Err(format!("@{} is declared on {} and on {name}: one trait has it", core.unwrap().name(), t.name));
@@ -1009,7 +1011,7 @@ pub(crate) fn core(c: Core) -> Arc<Trait> {
 pub(crate) fn show_native(t: &Ty) -> Option<super::builtins::NativeFn> {
     let (imp, _) = find(&core(Core::Show), t)?;
     match imp.methods.first()? {
-        Method::Extern { imp: Impl::Native(f) | Impl::Unstructural(f), .. } => Some(f.clone()),
+        Method::Extern { imp: Impl::Native(f), .. } => Some(f.clone()),
         _ => None,
     }
 }
@@ -1085,7 +1087,7 @@ pub(crate) struct Read {
 /// held from the place `slot` of the program; `registered` where the source may write
 /// `extern` methods; the names of the functions its methods use are added to `used`.
 pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, registered: bool, used: &mut Vec<String>) -> Result<Read, String> {
-    let (tname, head_text) = super::reader::impl_head(&super::lexer::lex(impl_head_part(item))?)?;
+    let (attrs, tname, head_text) = super::reader::impl_head(&super::lexer::lex(impl_head_part(item))?)?;
     let own = super::names::own();
     let tr = match lookup(&tname)? {
         Some(t) => t,
@@ -1097,6 +1099,15 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
     let mut letters = Vec::new();
     let head = Ty::parse_in(&head_text, Some(&mut letters)).map_err(|e| known_in(e, item))?;
     let shown = format!("(impl ({} {head_text}))", tr.shown());
+    let marked = match &attrs[..] {
+        [] => false,
+        [a] if a == "structural" => true,
+        [a] => return Err(format!("{shown}: unknown attribute @{a}; known: @structural")),
+        _ => return Err(format!("{shown}: an impl takes one attribute, @structural")),
+    };
+    if marked && !matches!(tr.core, Some(Core::Eq | Core::Show)) {
+        return Err(format!("{shown}: @structural marks an implementation of a trait @equality or @display, which a run may compare or write by the values' carrier"));
+    }
     let bad = || format!("the type of an impl is a type with distinct letters as its parameters, as in (opt a); found {head_text}");
     let distinct = |ts: &[Ty]| ts.len() == letters.len() && ts.iter().enumerate().all(|(i, t)| *t == Ty::Var(i as u32));
     let module = match &head {
@@ -1158,6 +1169,9 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
             methods.push(extern_method(&sub, &stoks, &sig, &letters, &tr, &head_text)?);
             continue;
         }
+        if marked {
+            return Err(format!("{shown}: @structural marks an implementation whose method is an extern"));
+        }
         let (d, vars) = super::defs::method_definition(&sub, defs, &sig, &shown, used)?;
         let body = d.pipe.clone();
         let what = format!("def ({}) in {shown}", std::iter::once(d.name.as_str()).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.last.as_deref()).collect::<Vec<_>>().join(" "));
@@ -1170,7 +1184,7 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
         out.push((def.clone(), Owner { what, wheres: def.wheres.clone(), obs: d.obs, before: None }));
         methods.push(Method::Def { def, vars, call });
     }
-    let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods, item: item.trim().to_string(), seq, context: WhereCell::default(), derived: false, structural: OnceLock::new(), _count: super::live::Counted::new(super::live::Kind::ImplDef) });
+    let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods, item: item.trim().to_string(), seq, context: WhereCell::default(), derived: false, marked, structural: OnceLock::new(), _count: super::live::Counted::new(super::live::Kind::ImplDef) });
     super::names::parsed_mut(|p| p.space.add_impl(imp.clone()));
     Ok(Read { imp, defs: out })
 }
@@ -1214,10 +1228,11 @@ fn extern_method(sub: &str, toks: &[super::lexer::Tok], sig: &Sig, letters: &[ch
     Ok(Method::Extern { sig, imp })
 }
 
+static SIGS: std::sync::Mutex<Vec<&'static Sig>> = std::sync::Mutex::new(Vec::new());
+
 /// The declaration `s` of a method `extern` in a registered source, for the rest of the process:
 /// the code registered for it takes one so; the same source read again gives the same.
 fn registered_sig(s: Sig) -> &'static Sig {
-    static SIGS: std::sync::Mutex<Vec<&'static Sig>> = std::sync::Mutex::new(Vec::new());
     let mut sigs = SIGS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(&k) = sigs.iter().find(|k| k.name == s.name && k.module == s.module && **k == &s) {
         return k;
@@ -1225,6 +1240,18 @@ fn registered_sig(s: Sig) -> &'static Sig {
     let k = Box::leak(Box::new(s));
     sigs.push(k);
     k
+}
+
+/// The declarations of the `extern` methods of the trait named `name` the sources read, by
+/// their full names.
+pub(crate) fn extern_methods_of(name: &str) -> Vec<&'static Sig> {
+    let head = format!("({name} ");
+    SIGS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|k| k.name.starts_with(&head)).copied().collect()
+}
+
+/// The declaration of the method `extern` of full name `full` a source read.
+pub(crate) fn method_sig(full: &str) -> Option<&'static Sig> {
+    SIGS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|k| k.full() == full).copied()
 }
 
 /// The implementation of the trait the alias item `alias` names `w` after `@derive`, for its
@@ -1258,6 +1285,7 @@ pub(crate) fn derive(w: &str, alias: &str, head: &Ty, letters: &[char], tags: Ve
         seq: next_seq(),
         context: WhereCell::default(),
         derived: true,
+        marked: false,
         structural: OnceLock::new(),
         _count: super::live::Counted::new(super::live::Kind::ImplDef),
     });

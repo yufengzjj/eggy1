@@ -133,12 +133,20 @@ pub(crate) fn trait_item(toks: &[Tok]) -> Result<TraitDecl, String> {
     Ok(TraitDecl { attrs, rust, name, params, methods })
 }
 
-/// The head of the `impl` item `toks` hold, `(impl (TRAIT TYPE) ...)`: the trait's name and the
-/// type as written.
-pub(crate) fn impl_head(toks: &[Tok]) -> Result<(String, String), String> {
+/// The head of the `impl` item `toks` hold, `(impl @ATTR ... (TRAIT TYPE) ...)`: its attributes,
+/// the trait's name and the type as written.
+pub(crate) fn impl_head(toks: &[Tok]) -> Result<(Vec<String>, String, String), String> {
     let mut r = Reader { toks, at: 0, pattern: false };
     let bad = |r: &Reader| format!("expected (impl (TRAIT TYPE) (def ...) ...), found {}", r.found());
-    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "impl") || r.next() != Some(Tok::Open) {
+    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "impl") {
+        return Err(bad(&r));
+    }
+    let mut attrs = Vec::new();
+    while r.peek() == Some(&Tok::At) {
+        r.at += 1;
+        attrs.push(r.name("an attribute after @")?);
+    }
+    if r.next() != Some(Tok::Open) {
         return Err(bad(&r));
     }
     let name = r.name("a trait name after (impl (")?;
@@ -147,7 +155,7 @@ pub(crate) fn impl_head(toks: &[Tok]) -> Result<(String, String), String> {
         ty = format!("{ty} {}", r.type_atom("a type")?);
     }
     r.expect(Tok::Close, ") after the type of the impl")?;
-    Ok((name, ty))
+    Ok((attrs, name, ty))
 }
 
 /// The `extern` declaration `toks` hold.

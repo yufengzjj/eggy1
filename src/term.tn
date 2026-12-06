@@ -34,7 +34,7 @@
 (extern @rust eggy1::builtin_passes::parse_text @pure (parse ty:text s:text) term)
 
 # Terms are equal when they are the same expression in the same numeric type.
-(impl (eq term) (extern @rust eggy1::builtin_passes::eq @pure (== x:term y:term) num))
+(impl @structural (eq term) (extern @rust eggy1::builtin_passes::eq @pure (== x:term y:term) num))
 
 # A term as infix, its constants written as its type prints them.
-(impl (show term) (extern @pure (show t:term) text))
+(impl @structural (show term) (extern @pure (show t:term) text))

@@ -24,16 +24,16 @@
   @pure @rust eq (== x:a y:a) num)
 
 # Numbers are equal when they are the same number.
-(impl (eq num) (extern @rust tenon_lang::rt::num::eq_num @pure (== x:num y:num) num))
+(impl @structural (eq num) (extern @rust tenon_lang::rt::num::eq_num @pure (== x:num y:num) num))
 
 # Texts are equal when they are the same text.
-(impl (eq text) (extern @rust tenon_lang::rt::num::eq_text @pure (== x:text y:text) num))
+(impl @structural (eq text) (extern @rust tenon_lang::rt::num::eq_text @pure (== x:text y:text) num))
 
 # Lists are equal when they have the same length and equal elements, position by position.
-(impl (eq [a]) (extern @rust tenon_lang::rt::num::eq_list @pure (== x:[a] y:[a]) num where a: eq))
+(impl @structural (eq [a]) (extern @rust tenon_lang::rt::num::eq_list @pure (== x:[a] y:[a]) num where a: eq))
 
 # Two nones are equal, a none and a value are not, and two values are as a compares them.
-(impl (eq a?) (extern @rust tenon_lang::rt::num::eq_opt @pure (== x:a? y:a?) num where a: eq))
+(impl @structural (eq a?) (extern @rust tenon_lang::rt::num::eq_opt @pure (== x:a? y:a?) num where a: eq))
 
 # 1 when x does not equal y.
 (def @inline (!= x y) !(x == y))

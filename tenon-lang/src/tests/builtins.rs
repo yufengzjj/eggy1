@@ -216,6 +216,19 @@ fn install_reports_foreign_types_without_their_rust_types() {
 }
 
 #[test]
+fn structural_marks_that_do_not_fit() {
+    super::install();
+    for (source, msg) in [
+        ("(type thing <p | q>)\n(impl @structural (eq thing) (def (== x y) 1))", "(impl (eq thing)): @structural marks an implementation whose method is an extern"),
+        ("(trait (sized a) (size_of x:a) num)\n(impl @structural (sized num) (def (size_of x) x))", "(impl (sized num)): @structural marks an implementation of a trait @equality or @display"),
+        ("(type thing <p | q>)\n(impl @fast (eq thing) (def (== x y) 1))", "(impl (eq thing)): unknown attribute @fast; known: @structural"),
+    ] {
+        let e = crate::run::run(source, &crate::run::Options::default()).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(e.contains(msg), "{source}: {e}");
+    }
+}
+
+#[test]
 fn install_reports_a_module_opened_by_another_library() {
     let e = error(&[lib(F, |l| {
         l.typed("t1.f", typed!(word)).opens("list");

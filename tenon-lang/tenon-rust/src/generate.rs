@@ -33,21 +33,14 @@ struct Gen<'p> {
     p: &'p Program,
     enums: Vec<String>,
     enum_keys: HashMap<String, usize>,
-    dicts: HashMap<(Method, String), String>,
-    dict_queue: Vec<(Method, Ty, String)>,
+    dicts: HashMap<(Role, String), String>,
+    dict_queue: Vec<(Role, Ty, String)>,
     dict_out: String,
     /// The type of the dictionary of each trait and Rust type a host function is given, and the
     /// type of a value with it (`tenon_lang::Apply`) and its result.
     dict_types: HashMap<(String, String), String>,
     apply_types: HashMap<(String, String), (String, String)>,
     takes_cx: Vec<bool>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Method {
-    Eq,
-    Lt,
-    Show,
 }
 
 /// How the Rust code holds a local.
@@ -133,7 +126,7 @@ impl<'p> Gen<'p> {
         let value = match &self.p.value {
             None => "Ok(None)".to_string(),
             Some(_) => {
-                let show = self.dict_fn(Method::Show, &self.p.main.result)?;
+                let show = self.dict_fn(Role::Show, &self.p.main.result)?;
                 format!("Ok(Some({show}(cx, &v)?))")
             }
         };
@@ -348,16 +341,16 @@ impl<'p> Gen<'p> {
 
     // Dictionaries: eq, ord and show of a type, each a function.
 
-    fn dict_fn(&mut self, m: Method, t: &Ty) -> R<String> {
+    fn dict_fn(&mut self, m: Role, t: &Ty) -> R<String> {
         let t = t.clone();
         let rt = self.rty(&t)?;
         if let Some(n) = self.dicts.get(&(m, rt.clone())) {
             return Ok(n.clone());
         }
         let n = format!("{}_{}", match m {
-            Method::Eq => "eq",
-            Method::Lt => "lt",
-            Method::Show => "show",
+            Role::Eq => "eq",
+            Role::Ord => "lt",
+            Role::Show => "show",
         }, self.dicts.len());
         self.dicts.insert((m, rt), n.clone());
         self.dict_queue.push((m, t, n.clone()));
@@ -369,8 +362,8 @@ impl<'p> Gen<'p> {
             let rt = self.rty(&t)?;
             let body = self.dict_body(m, &t)?;
             let text = match m {
-                Method::Eq | Method::Lt => format!("fn {n}(cx: &Cx, a: &{rt}, b: &{rt}) -> Result<bool, Error> {{\n{body}\n}}\n\n"),
-                Method::Show => format!("fn {n}(cx: &Cx, x: &{rt}) -> Result<String, Error> {{\n{body}\n}}\n\n"),
+                Role::Eq | Role::Ord => format!("fn {n}(cx: &Cx, a: &{rt}, b: &{rt}) -> Result<bool, Error> {{\n{body}\n}}\n\n"),
+                Role::Show => format!("fn {n}(cx: &Cx, x: &{rt}) -> Result<String, Error> {{\n{body}\n}}\n\n"),
             };
             self.dict_out.push_str(&text);
         }
@@ -388,7 +381,7 @@ impl<'p> Gen<'p> {
         let n = format!("D{}", self.dict_types.len());
         self.dict_types.insert(key, n.clone());
         let rust = rust_trait(tr).ok_or_else(|| format!("trait {tr} declares no Rust trait"))?;
-        let m = method_of(tr).ok_or_else(|| format!("no dictionary of {tr} for the Rust backend"))?;
+        let m = role_of(tr).ok_or_else(|| format!("no dictionary of {tr} for the Rust backend"))?;
         let f = self.dict_fn(m, t)?;
         let mut methods = String::new();
         for rm in &rust.methods {
@@ -429,37 +422,7 @@ impl<'p> Gen<'p> {
         Ok((n, r))
     }
 
-    fn dict_body(&mut self, m: Method, t: &Ty) -> R<String> {
-        if t.is_num() {
-            return Ok(match m {
-                Method::Eq => "    Ok(rt::num::eq_num(*a, *b))".into(),
-                Method::Lt => "    Ok(rt::num::less_num(*a, *b))".into(),
-                Method::Show => "    Ok(rt::io::show_num(*x).to_string())".into(),
-            });
-        }
-        if t.is_text() {
-            return Ok(match m {
-                Method::Eq => "    Ok(rt::num::eq_text(a, b))".into(),
-                Method::Lt => "    Ok(rt::num::less_text(a, b))".into(),
-                Method::Show => "    Ok(rt::io::show_text(x.clone()).to_string())".into(),
-            });
-        }
-        if let Some(e) = t.elem().filter(|_| t.is_list()) {
-            let d = self.dict_type(trait_of(m), e)?;
-            return match m {
-                Method::Eq => Ok(format!("    Ok(rt::num::eq_list(cx, &{d}, a, b)? != 0)")),
-                Method::Show => Ok(format!("    Ok(rt::io::show_list(cx, &{d}, x)?.to_string())")),
-                Method::Lt => Err("ord of a list".into()),
-            };
-        }
-        if let Some(e) = t.opt_of() {
-            let d = self.dict_type(trait_of(m), e)?;
-            return match m {
-                Method::Eq => Ok(format!("    Ok(rt::num::eq_opt(cx, &{d}, a.as_ref(), b.as_ref())? != 0)")),
-                Method::Show => Ok(format!("    Ok(rt::io::show_opt(cx, &{d}, x.as_ref())?.to_string())")),
-                Method::Lt => Err("ord of an option".into()),
-            };
-        }
+    fn dict_body(&mut self, m: Role, t: &Ty) -> R<String> {
         if let Ty::Tuple(ts) = t {
             let mut ds = Vec::new();
             for x in ts.iter() {
@@ -467,71 +430,84 @@ impl<'p> Gen<'p> {
             }
             let mut s = String::new();
             match m {
-                Method::Eq => {
+                Role::Eq => {
                     for (k, d) in ds.iter().enumerate() {
                         writeln!(s, "    if !{d}(cx, &a.{k}, &b.{k})? {{ return Ok(false); }}").unwrap();
                     }
                     s += "    Ok(true)";
                 }
-                Method::Lt => {
+                Role::Ord => {
                     for (k, d) in ds.iter().enumerate() {
                         writeln!(s, "    if {d}(cx, &a.{k}, &b.{k})? {{ return Ok(true); }}\n    if {d}(cx, &b.{k}, &a.{k})? {{ return Ok(false); }}").unwrap();
                     }
                     s += "    Ok(false)";
                 }
-                Method::Show => {
+                Role::Show => {
                     let parts: Vec<String> = ds.iter().enumerate().map(|(k, d)| format!("{d}(cx, &x.{k})?")).collect();
                     write!(s, "    Ok(format!(\"({})\", {}))", vec!["{}"; parts.len()].join(", "), parts.join(", ")).unwrap();
                 }
             }
             return Ok(s);
         }
-        let tr = trait_of(m);
-        if foreign_path(t).is_some() {
-            let imp = self.p.impls.iter().find(|i| i.tr == tr && head_matches(&i.head, t)).ok_or_else(|| format!("no implementation of {tr} for {}", ty_text(t)))?;
-            let Some(MethodImpl::Extern(full)) = imp.methods.first() else { return Err(format!("the implementation of {tr} for {} is no extern", ty_text(t))) };
+        let tr = trait_of(m)?;
+        let lowered = self.p.impls.iter().find(|i| i.tr == tr && head_matches(&i.head, t)).map(|i| (i.head.clone(), i.methods.first().cloned()));
+        let read = || extern_methods(&tr).into_iter().find(|(_, h)| head_matches(h, t)).map(|(f, h)| (h, Some(MethodImpl::Extern(f))));
+        let (head, first) = lowered.or_else(read).ok_or_else(|| format!("no implementation of {tr} for {}", ty_text(t)))?;
+        if let Some(MethodImpl::Extern(full)) = &first {
             let path = host_path(full)?;
+            let decl = extern_decl(full).ok_or_else(|| format!("the method {full} without a declaration"))?;
+            let mut vars = HashMap::new();
+            matches_ty(&head, t, &mut vars);
+            let mut args = Vec::new();
+            for (v, w) in &decl.wheres {
+                let at = vars.get(v).ok_or_else(|| format!("{full} without the type of its constraint"))?;
+                args.push(format!("&{}", self.dict_type(&w.full(), at)?));
+            }
+            match m {
+                Role::Show => args.push("rt::Pass::pass(x)".into()),
+                _ => args.extend(["rt::Pass::pass(a)".to_string(), "rt::Pass::pass(b)".to_string()]),
+            }
+            let call = format!("rt::Wrap(rt::host(cx, {path}, ({},))).ok()?", args.join(", "));
             return Ok(match m {
-                Method::Show => format!("    let r: Arc<str> = rt::Back::back(rt::Wrap(rt::host(cx, {path}, (rt::Pass::pass(x),))).ok()?);\n    Ok(r.to_string())"),
-                _ => format!("    let r: u64 = rt::Back::back(rt::Wrap(rt::host(cx, {path}, (rt::Pass::pass(a), rt::Pass::pass(b)))).ok()?);\n    Ok(r != 0)"),
+                Role::Show => format!("    let r: Arc<str> = rt::Back::back({call});\n    Ok(r.to_string())"),
+                _ => format!("    let r: u64 = rt::Back::back({call});\n    Ok(r != 0)"),
             });
         }
         let Some(s) = sum_of(t) else { return Err(format!("{} of {}", method_name(m), ty_text(t))) };
-        let imp = self.p.impls.iter().find(|i| i.tr == tr && head_matches(&i.head, t)).ok_or_else(|| format!("no implementation of {tr} for {}", ty_text(t)))?;
         let name = self.rty(t)?;
-        match imp.methods.first() {
+        match first {
             Some(MethodImpl::Derived) => {
                 let mut arms = String::new();
                 for (k, (tag, c)) in s.tags.iter().enumerate() {
                     let ct = c.as_ref().map(|c| unfold(c, t));
                     match (m, ct) {
-                        (Method::Eq, Some(ct)) => {
+                        (Role::Eq, Some(ct)) => {
                             let d = self.dict_fn(m, &ct)?;
                             writeln!(arms, "        ({name}::V{k}(x), {name}::V{k}(y)) => {d}(cx, x, y),").unwrap();
                         }
-                        (Method::Eq, None) => writeln!(arms, "        ({name}::V{k}, {name}::V{k}) => Ok(true),").unwrap(),
-                        (Method::Lt, Some(ct)) => {
+                        (Role::Eq, None) => writeln!(arms, "        ({name}::V{k}, {name}::V{k}) => Ok(true),").unwrap(),
+                        (Role::Ord, Some(ct)) => {
                             let d = self.dict_fn(m, &ct)?;
                             writeln!(arms, "        ({name}::V{k}(x), {name}::V{k}(y)) => {d}(cx, x, y),").unwrap();
                         }
-                        (Method::Lt, None) => {}
-                        (Method::Show, Some(ct)) => {
+                        (Role::Ord, None) => {}
+                        (Role::Show, Some(ct)) => {
                             let d = self.dict_fn(m, &ct)?;
                             writeln!(arms, "        {name}::V{k}(v) => Ok(format!(\"({} {{}})\", {d}(cx, v)?)),", tag).unwrap();
                         }
-                        (Method::Show, None) => writeln!(arms, "        {name}::V{k} => Ok({:?}.to_string()),", tag.to_string()).unwrap(),
+                        (Role::Show, None) => writeln!(arms, "        {name}::V{k} => Ok({:?}.to_string()),", tag.to_string()).unwrap(),
                     }
                 }
                 Ok(match m {
-                    Method::Eq => format!("    match (a, b) {{\n{arms}        _ => Ok(false),\n    }}"),
-                    Method::Lt => {
+                    Role::Eq => format!("    match (a, b) {{\n{arms}        _ => Ok(false),\n    }}"),
+                    Role::Ord => {
                         let names: Vec<String> = s.tags.iter().enumerate().map(|(k, (tag, c))| match c {
                             Some(_) => format!("            {name}::V{k}(_) => {:?},", tag.to_string()),
                             None => format!("            {name}::V{k} => {:?},", tag.to_string()),
                         }).collect();
                         format!("    let tag = |v: &{name}| match v {{\n{}\n        }};\n    match (a, b) {{\n{arms}        _ => Ok(tag(a) < tag(b)),\n    }}", names.join("\n"))
                     }
-                    Method::Show => format!("    match x {{\n{arms}    }}"),
+                    Role::Show => format!("    match x {{\n{arms}    }}"),
                 })
             }
             Some(MethodImpl::Instances(fs)) => {
@@ -551,7 +527,7 @@ impl<'p> Gen<'p> {
                 let g = self.p.function(f);
                 let short = short_name(&g.name);
                 let args: Vec<&str> = match m {
-                    Method::Show => vec!["x"],
+                    Role::Show => vec!["x"],
                     _ => vec!["a", "b"],
                 };
                 let mut given = Vec::new();
@@ -569,7 +545,7 @@ impl<'p> Gen<'p> {
                 }
                 let call = format!("rt::deeper(cx, {short:?}, || f{f}({CX_ARG}{f}{CX_ARG}{}))?", given.join(", "));
                 Ok(match m {
-                    Method::Show => format!("    Ok({call}.to_string())"),
+                    Role::Show => format!("    Ok({call}.to_string())"),
                     _ => format!("    Ok({call} != 0)"),
                 })
             }
@@ -1257,7 +1233,8 @@ impl<'f> Fc<'f> {
                         return Err(format!("{} without the types of its parameter {}", b.callee.name, p.name));
                     }
                     let (pa, pr) = g.fn_parts(&t)?;
-                    let obj = match params_of(&p.ty).1.is_num() {
+                    let cond = host.sig.as_ref().is_some_and(|h| h.params.iter().any(|q| matches!(&q.shape, Shape::Many(s) if matches!(**s, Shape::Cond(_)))));
+                    let obj = match cond {
                         true => format!("dyn tenon_lang::Cond<{pa}>"),
                         false => format!("dyn tenon_lang::Step<{pa}, {pr}>"),
                     };
@@ -1330,10 +1307,11 @@ impl<'f> Fc<'f> {
     }
 
     /// Argument `k` of the host function `b` declared `sig`, `a`, for its declared parameter `p`:
-    /// a `@tail` parameter's number (its closure called after, `tails`), a step or a condition (a
-    /// function giving `num`), a value of a parameter whose arguments each have a type of their
-    /// own with its dictionary (`tenon_lang::Apply`), a value of a type variable as it is, any
-    /// other value passed.
+    /// a `@tail` parameter's number (its closure called after, `tails`), a function as an
+    /// `rt::StepFn` (a `Step`, or a `Cond` where it gives a word, as the host function takes
+    /// it), a value of a parameter whose arguments each have a type of their own with its
+    /// dictionary (`tenon_lang::Apply`), a value of a type variable as it is, any other value
+    /// passed.
     #[allow(clippy::too_many_arguments)]
     fn host_arg(&mut self, g: &mut Gen, b: &BuiltinCall, sig: &tenon_lang::Sig, k: usize, p: &tenon_lang::Param, a: &Atom, tails: &mut Vec<(usize, Atom)>) -> R<String> {
         if let Ty::Var(v) = p.ty
@@ -1354,18 +1332,11 @@ impl<'f> Fc<'f> {
             let t = atom_ty(self.f, a);
             let (pa, pr) = g.fn_parts(&t)?;
             let id = self.id_of(a)?;
-            let cond = params_of(&p.ty).1.is_num();
             self.closure_depth += 1;
-            let call = match cond {
-                true => self.call_fn(a, "x.clone()"),
-                false => self.call_fn(a, "x"),
-            };
+            let call = self.call_fn(a, "x");
             self.closure_depth -= 1;
             let call = call?;
-            return Ok(match cond {
-                true => format!("&rt::CondFn(|cx: &Cx, x: &{pa}| -> Result<bool, Error> {{ Ok({call}? != 0) }}, {id})"),
-                false => format!("&rt::StepFn(|cx: &Cx, x: {pa}| -> Result<{pr}, Error> {{ {call} }}, {id})"),
-            });
+            return Ok(format!("&rt::StepFn(|cx: &Cx, x: {pa}| -> Result<{pr}, Error> {{ {call} }}, {id})"));
         }
         if let Ty::Var(_) = p.ty {
             return self.read(g, a);
@@ -1440,20 +1411,11 @@ impl<'f> Fc<'f> {
         }
         let t = atom_ty(self.f, given[0]);
         let cx = self.cx();
-        Ok(match m.method.as_str() {
-            "==" => {
-                let d = g.dict_fn(Method::Eq, &t)?;
-                format!("({d}({cx}, {}, {})? as u64)", self.refer(g, given[0])?, self.refer(g, given[1])?)
-            }
-            "<" => {
-                let d = g.dict_fn(Method::Lt, &t)?;
-                format!("({d}({cx}, {}, {})? as u64)", self.refer(g, given[0])?, self.refer(g, given[1])?)
-            }
-            "show" => {
-                let d = g.dict_fn(Method::Show, &t)?;
-                format!("Arc::<str>::from({d}({cx}, {})?)", self.refer(g, given[0])?)
-            }
-            o => return Err(format!("the method {} {o} of {}", m.tr, ty_text(&t))),
+        let Some(r) = role_of(&m.tr) else { return Err(format!("the method {} {} of {}", m.tr, m.method, ty_text(&t))) };
+        let d = g.dict_fn(r, &t)?;
+        Ok(match r {
+            Role::Eq | Role::Ord => format!("({d}({cx}, {}, {})? as u64)", self.refer(g, given[0])?, self.refer(g, given[1])?),
+            Role::Show => format!("Arc::<str>::from({d}({cx}, {})?)", self.refer(g, given[0])?),
         })
     }
 
@@ -2403,7 +2365,7 @@ impl Shapes {
 
 /// Whether a sum is `X?`.
 fn is_opt(tags: &[(std::sync::Arc<str>, Option<usize>)]) -> bool {
-    matches!(tags, [(a, None), (b, Some(_))] if &**a == "none" && &**b == "some")
+    tags.len() == 2 && tags.iter().zip(opt_tags()).all(|((n, c), (m, carries))| *n == m && c.is_some() == carries)
 }
 
 /// Whether the head of an implementation, in its letters, matches `t`.
@@ -2450,17 +2412,9 @@ fn declared(c: &Callee) -> Option<&'static tenon_lang::Sig> {
     c.id.map(|i| tenon_lang::installed().builtins()[i].sig)
 }
 
-/// The trait whose dictionaries `dict_fn` makes for the method `m`.
-fn trait_of(m: Method) -> &'static str {
-    match m {
-        Method::Eq => "num.eq",
-        Method::Lt => "num.ord",
-        Method::Show => "io.show",
-    }
-}
-
-fn method_of(tr: &str) -> Option<Method> {
-    [Method::Eq, Method::Lt, Method::Show].into_iter().find(|m| trait_of(*m) == tr)
+/// The trait of the role `m`, whose dictionaries `dict_fn` makes.
+fn trait_of(m: Role) -> R<String> {
+    role_trait(m).ok_or_else(|| format!("no trait has the role of {}", method_name(m)))
 }
 
 /// `p`, a type in a trait's variable 0, at the type `t`.
@@ -2468,11 +2422,11 @@ fn at_type(p: &Ty, t: &Ty) -> Ty {
     p.map_vars(&mut |k| if k == 0 { t.clone() } else { Ty::Var(k) })
 }
 
-fn method_name(m: Method) -> &'static str {
+fn method_name(m: Role) -> &'static str {
     match m {
-        Method::Eq => "eq",
-        Method::Lt => "ord",
-        Method::Show => "show",
+        Role::Eq => "eq",
+        Role::Ord => "ord",
+        Role::Show => "show",
     }
 }
 

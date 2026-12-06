@@ -26,7 +26,7 @@ impl Foreign for Table {
     }
 
     fn show(&self) -> String {
-        let entries: Vec<String> = self.0.iter().map(|(k, v)| format!("{}: {}", shown(k), shown(v))).collect();
+        let entries: Vec<String> = self.0.iter().map(|(k, v)| format!("{}: {}", written(k), written(v))).collect();
         format!("table({})", entries.join(", "))
     }
 }
@@ -123,7 +123,15 @@ fn value(source: &str) -> Result<String, String> {
     let flow = "(import \"tests/lang/imports/flow.tn\")";
     let ran = run(&format!("(import \"table\")\n{flow}\n{source}"), &Options::default());
     let v = ran.map_err(|e| e.to_string())?.value;
-    Ok(v.map_or_else(|| "nothing".into(), |v| shown(&v)))
+    Ok(v.map_or_else(|| "nothing".into(), |v| written(&v)))
+}
+
+/// `v` as std's `show` writes the values these tests give.
+fn written(v: &Value) -> String {
+    match v {
+        Value::Seq(g) => format!("[{}]", g.iter().map(written).collect::<Vec<_>>().join(", ")),
+        v => shown(v),
+    }
 }
 
 fn error(source: &str) -> String {

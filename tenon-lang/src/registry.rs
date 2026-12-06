@@ -99,13 +99,6 @@ impl Library {
         self
     }
 
-    /// `typed` for a method of `eq` or `show` that does not compare as `Value::same` or write
-    /// as `builtins::shown` does (`Impl::Unstructural`).
-    pub(crate) fn unstructural<M>(&mut self, full: &str, f: Named<impl Native<M>>) -> &mut Library {
-        self.defs.push((full.to_string(), Impl::Unstructural(NativeFn::of(f))));
-        self
-    }
-
     /// `f` runs when a program starts, before its first step.
     pub fn on_start(&mut self, f: impl Fn(&Start) + Send + Sync + 'static) -> &mut Library {
         self.on_start = Some(Arc::new(f));
@@ -624,7 +617,7 @@ fn read_names(
         }
     }
     for (n, _, item) in &items.impls {
-        let (tr, head) = impl_head(&lex(super::traits::impl_head_part(item)).map_err(at(*n))?).map_err(at(*n))?;
+        let (_, tr, head) = impl_head(&lex(super::traits::impl_head_part(item)).map_err(at(*n))?).map_err(at(*n))?;
         let tr = super::names::split(&tr).1;
         let subs = super::traits::inner_items(item, 1);
         for sub in subs.iter().filter(|s| s.starts_with("(extern")) {
@@ -655,11 +648,11 @@ fn read_names(
 fn check_code(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), String> {
     let tails = sig.params.iter().any(|p| p.tail);
     match imp {
-        Impl::Native(f) | Impl::Unstructural(f) if tails && f.choose().is_none() => {
+        Impl::Native(f) if tails && f.choose().is_none() => {
             let how = "a parameter is @tail, so its code is a typed host function that gives a Tail";
             return Err(format!("{}: {how}", sig.decl_full()));
         }
-        Impl::Native(f) | Impl::Unstructural(f) if !tails && f.choose().is_some() => {
+        Impl::Native(f) if !tails && f.choose().is_some() => {
             let how = "its code gives a Tail, so a function parameter is @tail";
             return Err(format!("{}: {how}", sig.decl_full()));
         }
@@ -678,7 +671,7 @@ pub(crate) fn check_rust(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), Str
     if let Some((_, t)) = sig.wheres.iter().find(|(_, t)| t.rust.is_none()) {
         return Err(format!("{}: trait {} declares no Rust trait: write (trait @rust PATH ({} a) ...) in its source", sig.decl_full(), t.full(), t.name));
     }
-    let (Impl::Native(f) | Impl::Unstructural(f)) = imp else { return Ok(()) };
+    let Impl::Native(f) = imp else { return Ok(()) };
     let Some(typed) = f.typed() else { return Ok(()) };
     let bad = |what: String| Err(format!("{}: {} ({}) {what}", sig.decl_full(), typed.path, typed.sig));
     if let Some(i) = typed.params.iter().position(|s| *s == Shape::Cx) {
@@ -748,8 +741,8 @@ fn fits(s: &Shape, t: &Ty) -> bool {
             let rust = installed().rust_type(e.name());
             carried(Carrier::Obj) && rust.is_some_and(|r| r.id == *id)
         }
-        (Shape::Step(a, b), Ty::Fn(x, y)) => fits(a, x) && fits(b, y) && !y.is_num(),
-        (Shape::Cond(a), Ty::Fn(x, y)) => fits(a, x) && y.is_num(),
+        (Shape::Step(a, b), Ty::Fn(x, y)) => fits(a, x) && fits(b, y),
+        (Shape::Cond(a), Ty::Fn(x, y)) => fits(a, x) && y.carrier() == Some(Carrier::Word),
         _ => false,
     }
 }

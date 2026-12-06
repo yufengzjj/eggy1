@@ -200,9 +200,6 @@ pub(crate) enum Impl {
     /// parameter's type (`Value::Nothing` without one), giving a value of the declared result
     /// type; `apply` feeds it as the check decided (`ast::Joint`).
     Native(NativeFn),
-    /// Like `Native`, for the method of a language trait (`eq`, `show`) that does not compare
-    /// as `Value::same` or write as `shown` does, which a structural dictionary does instead.
-    Unstructural(NativeFn),
     /// A `case`: its arguments are its branches, then the value it takes apart where written.
     Case(Arc<super::sums::Cases>),
     /// The method at this place of its trait, run by the implementation the call's dictionary
@@ -353,7 +350,7 @@ impl Builtin {
     /// that calls it without making values.
     pub fn typed(&self) -> Option<&Typed> {
         match &self.imp {
-            Impl::Native(f) | Impl::Unstructural(f) => f.typed(),
+            Impl::Native(f) => f.typed(),
             _ => None,
         }
     }
@@ -609,12 +606,12 @@ pub fn resolve(name: &str) -> Option<Pipe> {
 }
 
 /// The value `v` as the implementations of `show` that are structural write it: a word in
-/// decimal, a text as it is, a list as `[a, b, ...]`, an element as its type shows it, a tuple
-/// as `(a, b, ...)`, a value of a sum as its tag or `(TAG VALUE)`.
+/// decimal, a text as it is, a foreign value as its type shows it, a tuple as `(a, b, ...)`, a
+/// value of a sum as its tag or `(TAG VALUE)`.
 pub(crate) fn shown(v: &Value) -> String {
     match v {
         Value::Word(n) => n.to_string(),
-        Value::Seq(g) => format!("[{}]", g.iter().map(shown).collect::<Vec<_>>().join(", ")),
+        Value::Seq(_) => unreachable!("a list is written by its show"),
         Value::Obj(o) => o.show(),
         Value::Nothing => unreachable!("no value is shown"),
         Value::Str(t) => t.to_string(),
