@@ -223,7 +223,7 @@ l |> (id != 1)                                         # [0, 1]
 |---|---|
 | `text` | 文本；`(literal string text io.of_literal)` 让它是字符串字面量的类型 |
 | `of_literal` | 字符串字面量的转换：程序开始时把每个字符串字面量去掉转义后的内容变成文本（`tenon_lang::rt::io::of_literal`，收 `&str`）；参数标 `@literal`，程序不能调用（《[词法和语法](syntax.md#literals)》 第 8 节） |
-| `(print X ...)` | 没有返回值：先按写出的顺序求出各个值，再逐个照它的类型的 `show` 写出（《[trait 和实现](traits.md#builtin-traits)》 第 7 节），用空格隔开、换行结尾写到 stderr，收到的值原样传下。每个值：表达式照 `num` 参数求值，写成数（`inf` 写 `inf`）；文本原样；变量和步骤（调用、括号里的管线）按它的值写（《[值、类型和管线](pipeline.md#equality-printing)》 第 5 节）：列表写成 `[a, b, ...]`，一个元素只写那个元素，none 写 `none`，别名的值照它的 `show`；单独写的函数名照《[求值](evaluation.md#bare-names)》 第 4 节的规则：只少最后一个参数、又有上一步的输出时求值，写出结果（在列表上 `l \| (print inc)` 照接点的规则 map，写 `[2, 3]`）；否则（程序顶层开头没有上一步的输出、还少别的参数）是函数值，函数类型没有 `show`，检查报错（`print writes inc: num->num has no show: function values have no impls`；函数变量、给出函数值或含函数值的值的写法也一样）；别的名字照表达式读，不是变量、函数的名字是未知的名字（`unknown name zzz`） |
+| `(print X ...)` | 没有返回值：先按写出的顺序求出各个值，再逐个照它的类型的 `show` 写出（《[trait 和实现](traits.md#builtin-traits)》 第 7 节），用空格隔开、换行结尾写到运行的输出口（`Cx::output`，《[宿主怎样登记](host.md)》 第 4、6 节；宿主没给时是 stderr），收到的值原样传下。每个值：表达式照 `num` 参数求值，写成数（`inf` 写 `inf`）；文本原样；变量和步骤（调用、括号里的管线）按它的值写（《[值、类型和管线](pipeline.md#equality-printing)》 第 5 节）：列表写成 `[a, b, ...]`，一个元素只写那个元素，none 写 `none`，别名的值照它的 `show`；单独写的函数名照《[求值](evaluation.md#bare-names)》 第 4 节的规则：只少最后一个参数、又有上一步的输出时求值，写出结果（在列表上 `l \| (print inc)` 照接点的规则 map，写 `[2, 3]`）；否则（程序顶层开头没有上一步的输出、还少别的参数）是函数值，函数类型没有 `show`，检查报错（`print writes inc: num->num has no show: function values have no impls`；函数变量、给出函数值或含函数值的值的写法也一样）；别的名字照表达式读，不是变量、函数的名字是未知的名字（`unknown name zzz`） |
 | `(assert C "MSG")` | 没有返回值：求一次 `C`，不是 0 时收到的值原样传下；是 0 时这次运行以错误 `MSG` 结束（运行时错误，和其他错误一样返回，不 panic，《[检查与警告](errors.md#runtime)》） |
 | `show` | trait `show` 的方法：值的写法，`print` 和程序的值用它（《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。`num` 的实现把 `inf` 写成 `inf`；元组的由语言的规则给出，写成 `(a, b, ...)` |
 
@@ -239,4 +239,4 @@ l |> (print "l" l (show 3)) |> (assert (any 1) "empty")    # 写 l [1, 2] 3，�
 (extern (time.clock) num)
 ```
 
-`clock` 是进程开始以来的毫秒数，没有参数，不带 `@pure`（每次读时钟）。程序用它和自己的变量写时限（《[变量与作用域](variables.md#time)》 第 3 节）。
+`clock` 是进程第一次读时钟以来的毫秒数，没有参数，不带 `@pure`（每次读时钟）。程序用它和自己的变量写时限（《[变量与作用域](variables.md#time)》 第 3 节）。时钟是 std 的 Rust：`rt::time::clock` 给毫秒，`rt::time::clock_ns` 给同一个时钟的纳秒，宿主的库用它和自己的时限比（《[宿主怎样登记](host.md)》 第 8 节）；核心没有时钟，也没有截止时间。

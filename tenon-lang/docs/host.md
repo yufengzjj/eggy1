@@ -17,7 +17,7 @@
 | 运行 | `Program`、`Compiled`、`run`、`execute`、`execute_then`、`Options`、`Outcome`、`Ran`；交互式会话 `Session`、`Reply` |
 | 视图 | `Expr`、`Module` |
 | 签名 | `Sig`、`Param`、`Ty` |
-| 文本和时钟 | `quoted`、`clock_ns`；`inf` 的值是 std 的 Rust 常数 `tenon_lang::rt::num::INF` |
+| 文本 | `quoted`；`inf` 的值是 std 的 Rust 常数 `tenon_lang::rt::num::INF`，时钟是 std 的 `tenon_lang::rt::time::clock_ns` |
 | 命令行和测试 | `shell::main`；`testing::{lang_files, LangFiles, golden, Golden}`（feature `testing`） |
 
 宏 `rust_path!`、`typed!`、`run_dict!` 由 `#[macro_export]` 放在 crate 的根上（宿主写 `tenon_lang::typed!`）。
@@ -162,6 +162,7 @@ l.typed("toy.alt", typed!(alt::<Value>)); // (extern (alt k:num @tail p:a->b @ta
 - `state::<T>()`、`with_state(v, f)`：状态栈：最里层的 `T`；`f` 期间把 `Rc<T>` 放在最里层，这次运行和它启动的运行都看得见（玩具宿主的 `scope` 放深一层的 `Depth`，`scopes` 读它）。`Fun::call` 是自己的运行，从空的状态栈开始（`call_with` 放进一个）。
 - `scoped(f)`：`f` 作为一个作用域：里面的赋值到它结束为止（编译成 Rust 的程序里同时开生成的代码的全局变量的作用域 `rt::scope`）。
 - `failed()`：当前运行里嵌套的运行记下、又没能返回的错误（第 6 节 `Error::fail`）。
+- `output(text)`：把 `text` 写到这次运行的输出口（第 6 节 `Options::output`）；std 的 `print` 就是这样写出一行的。
 
 运行号不在语言里：要按运行分开记录的宿主自己记号（mba 的 `regions` 记下它在等哪一个 `best`）。
 
@@ -242,8 +243,8 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 - **`run(source, &options)`**：读、查、跑，给出 `Outcome { value, warnings }`。
 - **`execute(&compiled, &options)`**：跑读好的程序，给出 `Ran { value, written }`：`value` 是最后一个顶层语句的值（最后是定义或赋值时没有），`written` 是它照类型的 `show` 写出的文本。
 - **`execute_then(&compiled, &options, f)`**：同 `execute`，然后在程序最外层的作用域里调用 `f`（全局变量还是程序给的值），给出 `(Ran, f 的结果)`；测试用它在默认程序的变量下调用库的代码。
-- **`Options { max_depth, print }`**：`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）；层数按这次运行数，原生代码里再 `execute` 的运行从 0 数起，`Fun::call` 和它所在的运行合起来数。`print`（`Option<Rc<dyn Fn(&str)>>`）是 `print` 写出的去处：每次 `print` 调用它一次，给出写的一行连同换行（`"a 1
-"`）；`None`（默认）是启动这次运行的运行的去处——原生代码在运行里再 `execute` 的运行写到外面的运行的去处，最外层是进程的 stderr。去处是线程的状态，运行结束时恢复。语言写出的只有 `print`：`assert` 的失败是错误，警告是返回的。宿主要给全局变量设值时把 `NAME = VALUE` 写进程序的源（《[程序](program.md#run-api)》 第 3 节），eggy1 的命令行走闭包编译时就是这样写 `mba.num_type = "u8"` 的；编译成 Rust 的程序用生成的 `Settings`（第 10.2 节）。
+- **`Options { max_depth, output }`**：`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）；层数按这次运行数，原生代码里再 `execute` 的运行从 0 数起，`Fun::call` 和它所在的运行合起来数。`output`（`Option<Rc<dyn Fn(&str)>>`）是这次运行的输出口：宿主函数每次 `Cx::output(text)` 调用它一次，给出 `text`（std 的 `print` 每次给出写的一行连同换行，`"a 1
+"`）；`None`（默认）是启动这次运行的运行的输出口——原生代码在运行里再 `execute` 的运行写到外面的运行的输出口，最外层是进程的 stderr。输出口是线程的状态，运行结束时恢复。核心自己不往输出口写：`assert` 的失败是错误，警告是返回的。宿主要给全局变量设值时把 `NAME = VALUE` 写进程序的源（《[程序](program.md#run-api)》 第 3 节），eggy1 的命令行走闭包编译时就是这样写 `mba.num_type = "u8"` 的；编译成 Rust 的程序用生成的 `Settings`（第 10.2 节）。
 - **编译成 Rust 的程序**：读入、检查在构建时做完，运行时进程不用 `install`；生成的模块给出 `run`、`run_with(cx, &settings)`，在 `rt::run(&options, ..)` 里跑，全局变量的值由 `Settings` 给（第 10.2 节）。
 - **`Error`**：读、查、跑的错误都是它，`run`、`execute`、`install`、`check` 和原生代码都返回 `Result<_, tenon_lang::Error>`。消息是私有的：`Error::new(msg)` 做一个，`message()` 读，`Display` 写出它。`fail()` 把它记成当前运行的错误，给嵌套的运行用：在 `Fun::call` 里失败、又不能返回 `Result` 的代码（只给出 `Option` 的回调）调 `e.fail()`，之后这个运行的每一步都给出这个错误；外层用 `Cx::failed()`、`Fun::failed()` 查。
 
@@ -251,7 +252,7 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 
 读、检查、运行一个程序做出的东西（语法树、检查写下的类型、接点和字典、读程序时做的标签构造函数、`case` 和方法、各处第一次运行时编出的代码）都归持有它们的 `Compiled`、`Session` 或运行：最后一个持有者丢掉时一起释放，反复编译、运行、丢掉程序或往会话里喂项，进程不会按程序增长。每个进程留下的只有登记表、序言和至多 8 个程序开头导入的库（按最近用过的留）；全局变量和标签的名字按名字留，新名字才增加。
 
-- **`Session`**：交互式会话（《[交互式会话](repl.md)》），一个逐项增长的程序，自己不读不写，读行、写出由调用方做。`Session::new(libs)` 装好 `libs`（同 `install`）并开始模块 `program` 里的一个程序；`feed(text)` 把 `text` 的项作为程序的下一项读入、只检查新的、执行它们，给出 `Reply { value, shown, warnings }`（`value` 是它的语句给出的值，定义、导入、赋值没有；`shown` 是照类型的 `show` 写出的文本，文本加引号，函数值和含函数值的值是它的类型；`warnings` 不含交互时没有意义的两种）；出错时给出 `Error`，会话回到这一项之前。`load(path)` 是 `feed` 一个 `(import "PATH")`，读过的文件再读一遍。`set_print(sink)` 设之后读入的项的 `print` 的去处，同 `Options::print`。不改变会话的查询：`type_of(expr)`（不执行，类型的文本）、`info(name)`（函数、内置函数、变量的说明，多行文本）、`browse(m)`（模块 `m` 的列表，`None` 是程序自己的模块）、`show()`（到现在的程序，一项一行，供阅读）、`history()`（读入成功的项，照 `tenon repl` 读的写法，`:save` 写出的）、`complete(prefix)`（以 `prefix` 开头、程序看得见的名字，排好序）。`Session` 里有 `Value`，不跨线程；全局变量的值是它自己的，不影响同一线程上别的运行。
+- **`Session`**：交互式会话（《[交互式会话](repl.md)》），一个逐项增长的程序，自己不读不写，读行、写出由调用方做。`Session::new(libs)` 装好 `libs`（同 `install`）并开始模块 `program` 里的一个程序；`feed(text)` 把 `text` 的项作为程序的下一项读入、只检查新的、执行它们，给出 `Reply { value, shown, warnings }`（`value` 是它的语句给出的值，定义、导入、赋值没有；`shown` 是照类型的 `show` 写出的文本，文本加引号，函数值和含函数值的值是它的类型；`warnings` 不含交互时没有意义的两种）；出错时给出 `Error`，会话回到这一项之前。`load(path)` 是 `feed` 一个 `(import "PATH")`，读过的文件再读一遍。`set_output(out)` 设之后读入的项的输出口，同 `Options::output`。不改变会话的查询：`type_of(expr)`（不执行，类型的文本）、`info(name)`（函数、内置函数、变量的说明，多行文本）、`browse(m)`（模块 `m` 的列表，`None` 是程序自己的模块）、`show()`（到现在的程序，一项一行，供阅读）、`history()`（读入成功的项，照 `tenon repl` 读的写法，`:save` 写出的）、`complete(prefix)`（以 `prefix` 开头、程序看得见的名字，排好序）。`Session` 里有 `Value`，不跨线程；全局变量的值是它自己的，不影响同一线程上别的运行。
 - **`shell::main(libs, args)`**：命令行 `tenon` 的主体：装好 `libs`，按 `args`（不含程序名）运行 `FILE`、`-e SOURCE` 或 `-`（从 stdin 读），或 `repl` 开始交互式会话（《[交互式会话](repl.md)》，在 `Session` 上读行、写出；feature `repl` 打开时终端上有行编辑）；`FILE` 是文件名去掉 `.tn` 的模块，`import` 按它所在的目录找，别的在模块 `program`，按当前目录找；警告和错误写到 stderr（出错时退出码 1，用法不对时 2），程序的值照它的 `show` 写到 stdout。`tenon-lang` 的 bin `tenon` 只装 std；宿主装自己的库的 bin 照此叫 `tenon-库名`，用法相同，同在一个 target 目录里不会互相覆盖。
 - **Python**：crate `tenon-py` 的 `tenon_py::module(m, libs)` 把这些入口做成宿主的 Python 模块（《[Python 绑定](python.md)》）。
 - **`testing`**（feature `testing`）：两个 crate 共用的测试运行器。`lang_files(&LangFiles { dir, libs, show_obj })` 是不用 libtest 的测试的 `main`：`dir` 下每个 `.tn` 的每段程序在一个子进程里读、查、跑，结果和 `# expect` 行比较（`UPDATE_GOLDEN=1` 重写）；`golden(&Golden { dir, root, name, command, cut })` 在 `root` 里跑 `dir/cases.txt` 的每个命令行，和 `dir/out/` 的快照比较；`[repl]` 一组的每行是一个文件，它的行从 stdin 喂给 `repl`。
@@ -300,7 +301,7 @@ fn past() -> bool {
 }
 ```
 
-`clock_ns()` 是进程第一次读时钟以来的纳秒数，语言的 `clock` 给出的是它的毫秒。
+`clock_ns()`（std 的 Rust，`tenon_lang::rt::time::clock_ns`）是进程第一次读时钟以来的纳秒数，语言的 `clock` 给出的是它的毫秒。时间限制是库自己的事：核心没有截止时间，库从它的全局变量读限制、用 std 的时钟比。
 
 ## 9. 视图
 
@@ -338,7 +339,7 @@ fn past() -> bool {
 - `Settings`：每个类型的载体是 `word` 或 `str` 的全局变量一个可以不给的值；`Settings::default()` 什么都不给，`set_word(full, v)`（`v: u64`）、`set_str(full, v)`（`v: &str`）给全名 `full` 的变量一个值，程序没有这个名字、载体的变量时给出 `false`。给了值的变量的定义执行时绑定这个值，右边不求值（《[程序](program.md#run-api)》 第 3 节）。
 - `GLOBALS`、`global(full)`：宿主读得到的全局变量（类型里没有函数值的），按全名，作 `Global`（第 8 节）。进程没有装这个库时 `on_start` 不运行，宿主在运行前从这里取它要的变量。
 
-运行它：`tenon_lang::rt::run(&options, |cx| m::run_with(cx, &settings))`：`print` 写到 `options.print`（同 `Options`，第 6 节），清掉上次记下的失败，用 `Cx::new(options.max_depth)` 做这次运行的上下文。eggy1 的 `compiled::run` 就这样跑（`mba` 没有装，它自己先找到 `mba.time_limit`）。
+运行它：`tenon_lang::rt::run(&options, |cx| m::run_with(cx, &settings))`：输出口是 `options.output`（同 `Options`，第 6 节），清掉上次记下的失败，用 `Cx::new(options.max_depth)` 做这次运行的上下文。eggy1 的 `compiled::run` 就这样跑（`mba` 没有装，它自己先找到 `mba.time_limit`）。
 
 ### 10.3 类型
 
@@ -364,7 +365,7 @@ fn past() -> bool {
 - **层数**：IR 标出的每一层是一次 `rt::deeper(cx, NAME, ..)`：`def` 的调用按它自己的名字，函数值的应用一层（写成 `(f x)` 的再加一层，名字照写），经函数的转换一层。上限、超过时的错误和剩余栈不够时换栈段都和进程里的相同（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
 - **自尾调用**：函数体是 `'top: loop`，自尾调用把新的实参放好后 `continue 'top`，不算层；这一轮的作用域把保存的全局变量的旧值交给外面的作用域，每个变量只留最老的（同进程里，《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
 - **全局变量**：每个变量一个线程局部的格子（类型的载体是 `word` 的是 `rt::WordCell`：程序读写的数，和只有 `Global::word` 读的“有没有值”标记，没有值时 `Global::word` 给出 `None`；别的是 `RefCell<Option<T>>`，`None` 是还没有值，读到它是内部错误），赋值把被盖住的值记在最里层的作用域（`rt::scope`）里，作用域结束时放回，动态作用域照《[变量与作用域](variables.md)》。
-- **错误**：`assert`、层数和宿主函数自己的失败是 `Error`，`?` 一路传出，由 `run_with` 给出；`print` 写到 `rt::run` 给的去处。
+- **错误**：`assert`、层数和宿主函数自己的失败是 `Error`，`?` 一路传出，由 `run_with` 给出；`print` 经 `Cx::output` 写到 `rt::run` 给的输出口。
 
 ### 10.6 宿主函数的调用和 Rust 路径
 

@@ -24,7 +24,7 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | [语言的模块](std.md) | 内置函数的声明和实现、外部类型的声明；std 的模块 `opt`、`list`、`pipe`、`num`、`io`、`time` 的函数、trait 和实现 |
 | [交互式会话](repl.md) | `tenon repl`：逐项增长的程序、只检查新的项、重新定义、出错回退、警告、值的写法；命令；续行、行编辑、Ctrl-C |
 | [宿主怎样登记](host.md) | Rust 一侧：`Library` 的登记、`install`、有类型的宿主函数（`typed!`、`Cx`、`Step`、`Fun`）、外部值、运行入口、命令 `tenon` 的 `shell::main`；编译成 Rust（`tenon-rust`、`tenonc`、`build.rs` 的写法、生成的代码） |
-| [Python 绑定](python.md) | crate `tenon-py`：模块 `tenon`、宿主的模块；`run`、`check`、`Program`、`Session`；值和 Python 的值的转换；警告、`print` |
+| [Python 绑定](python.md) | crate `tenon-py`：模块 `tenon`、宿主的模块；`run`、`check`、`Program`、`Session`；值和 Python 的值的转换；警告、输出口 |
 
 <a id="overview"></a>
 ## 2. 名字、值和函数
