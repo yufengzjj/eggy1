@@ -9,7 +9,7 @@
 
 - 定义：`(def ...)`（《[函数定义](functions.md)》）；`(type ...)`：类型别名和它的标签（《[和类型、case 和类型别名](sums.md#aliases)》 第 2 节），之后的项读在它后面；`(trait ...)`、`(impl ...)`：trait 和它的方法、实现（《[trait 和实现](traits.md)》），trait 之后的项读在它后面；`(def @junction ...)`、`(def @convert ...)`：一步的值怎样交给下一步，核心不带任何这样的定义（《[函数定义](functions.md#junction-defs)》 第 10 节，《[求值](evaluation.md#junctions)》 第 3 节）；`NAME = VALUE`：**定义**全局变量 `NAME`（《[变量与作用域](variables.md#top-level-definitions)》 第 7 节）。
 - `(import "PATH")`：只能写在顶层，解析时处理（不是运行时的函数），读入并打开一个模块，见《[名字和模块](modules.md#import)》 第 3 节；对程序的序列它是没有值的一步，原样传下收到的值，模块自己的语句在那里执行，自成一条序列（《[名字和模块](modules.md#module-statements)》 第 3.1 节）。
-- **语句**：任何步骤或管线（`(print "hello world")`、`1 + 2`、`(1, 2) | (print "a")`）；它的值不管是什么类型，照它的类型的 `show` 写出。
+- **语句**：任何步骤或管线（`(print "hello world")`、`1 + 2`、`(1, 2) |> (print "a")`）；它的值不管是什么类型，照它的类型的 `show` 写出。
 
 顶层的语句连成一条序列，开头没有上一步的输出（导入的模块的语句不在这条序列里）；每条语句怎样接着前一条给出的值走、程序的**结果**是什么，见《[求值](evaluation.md#top-level)》 第 6 节。
 

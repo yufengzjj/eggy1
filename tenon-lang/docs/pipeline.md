@@ -28,7 +28,7 @@
 - **`X?` 的写法**由别名的属性 `@postfix` 标出，`@default F` 只用于提示（语言的源写 `(type @postfix @default else (opt a) ...)`），见《[和类型、case 和类型别名](sums.md#aliases)》 第 2、7 节。
 - 外部类型可以带**类型参数**：登记成 `(foreign (table k v) obj)` 的 `table` 有两个参数，写类型时给出各个参数，写在括号里，参数之间用空白隔开：`(table num text)`、`[(table num text)]`、`(table num text)?`、`(table (table num text) [num])`。参数是任何类型，函数类型要加括号：`(table (num->num) num)`。不带参数的外部类型照旧写名字（`num`；`(num)` 是分组，同 `num`）。类型名不属于模块，哪个登记的源声明的，每个程序都看得见。
 - 参数的个数要和登记的一样，写错时报：`table has 2 type parameters, as in (table k v); found (table num)`；只写名字 `table` 也是这条（`found table`）；`num has no type parameters; found (num text)`。在参数的注解里报成 `type (table num) of parameter t: table has 2 type parameters, ...`。
-- **类型相同**要名字相同、各个参数都相同：`(table num num)` 和 `(table num text)` 是不同的类型，参数不变（没有协变、逆变）。推断按名字和各个参数合一（同元组按位置合一，《[元组](tuples.md)》），参数可以是类型变量：核心和宿主的声明可以写 `(extern (put k:a v:b t:(table a b)) (table a b))`，`def` 的签名照常由推断给出并泛化（`(def (twice k v t) t | (put k v) | (put k v))` 是 `(twice k:a v:b t:(table a b)) (table a b)`）。参数不同的类型接不上时报的是两边的类型（`... gives (table num num); f takes t:(table num text)`）。
+- **类型相同**要名字相同、各个参数都相同：`(table num num)` 和 `(table num text)` 是不同的类型，参数不变（没有协变、逆变）。推断按名字和各个参数合一（同元组按位置合一，《[元组](tuples.md)》），参数可以是类型变量：核心和宿主的声明可以写 `(extern (put k:a v:b t:(table a b)) (table a b))`，`def` 的签名照常由推断给出并泛化（`(def (twice k v t) t |> (put k v) |> (put k v))` 是 `(twice k:a v:b t:(table a b)) (table a b)`）。参数不同的类型接不上时报的是两边的类型（`... gives (table num num); f takes t:(table num text)`）。
 - 在接点上，外部类型的值（带不带参数）同 `num`，由程序读入的接点定义接（《[求值](evaluation.md#junctions)》 第 3 节）：用第 3.2 节的那组定义时给列表参数经 `@convert one` 成为只含它的列表，`[X]` 给它时经 `map` 对每个元素调用。
 - **打印**：类型照写法打印，带参数的写成 `(table num text)`，读回来是同一个类型（签名、报错都这样写）；报错里说一个值时，不带参数的写 `a num`，带参数的写类型 `(table num text)`。
 - `(foreign ...)` 只能写在语言和宿主登记的源里，写在别处报 `foreign types are only declared by the sources the language and the host register`。
@@ -42,7 +42,7 @@
 <a id="pipeline"></a>
 ## 6. 管线和赋值
 
-**管线**是一串步骤（`a | b | c`），`|` 和 `|` 之间可以是任何表达式。最后一个参数怎样填入、值怎样在步骤之间传、一个值怎样交给一个函数，见《[求值](evaluation.md)》 第 1 至 3 节。
+**管线**是一串步骤（`a |> b |> c`），`|>` 和 `|>` 之间可以是任何表达式。最后一个参数怎样填入、值怎样在步骤之间传、一个值怎样交给一个函数，见《[求值](evaluation.md)》 第 1 至 3 节。
 
 赋值（`x = e`）求 `e`（`e` 里没写最后一个参数的调用由上一步的输出填入），在**这一步之后的部分**里绑定 `x`；赋值自己没有值，同 `let x = e in rest` 的绑定（后面的管线是它的作用域），把收到的值原样传下去（《[求值](evaluation.md#passing)》 第 2 节）；`x` 是全局变量时 `e` 是这个变量的类型的值参数（存数的变量就是给出数的表达式），局部变量时 `e` 是一步，`x` 存它给出的值，类型是检查时 `e` 的类型；全局变量的类型由它的定义定（《[变量与作用域](variables.md#locals)》 第 5、6 节）。开关也是这样赋值的变量（`use_cache = 0`，《[变量与作用域](variables.md#switches)》 第 4 节）。语义：
 

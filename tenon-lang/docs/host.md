@@ -54,7 +54,7 @@ pub fn library() -> Library {
 
 ### 2.2 代码
 
-每个 `extern` 项（`impl` 的 `extern` 方法也是）的代码按**全名**登记：`"sym.size"`、`"toy.memo"`、方法写 `"sym.(show sym).show"`、`"toy.(show tally).show"`（模块、`.`、`(TRAIT 类型)`、`.`、方法名）。短名不认：登记 `"f"` 而源声明的是 `t1.f` 时报 `the code of f is registered, and its sources declare no extern f`。
+每个 `extern` 项（`impl` 的 `extern` 方法也是）的代码按**全名**登记：`"sym.size"`、`"toy.memo"`、方法写 `"sym.(show sym).show"`、`"toy.(show tally).show"`（模块、`.`、`(TRAIT 类型)`、`.`、方法名）。短名不认：登记 `"f"` 而源声明的是 `t1.f` 时报 `the code of f is registered, and its sources declare no extern f`。写在操作数前的运算符（`@prefix`，《[函数定义](functions.md#def)》 第 1 节）登记为 `"@prefix num.!"`，同一个模块可以另有同名的中缀运算符 `"num.!"`；运算符的 `extern` 必须写 `@rust PATH`。
 
 - `typed(full, typed!(f))`：有类型的宿主函数 `f`（第 3 节）；`f` 的路径要是它的项声明的 Rust 路径（第 5 节）。这是登记代码的唯一方法，std 也用它，运算符的代码也是（`num` 的 `eq`、`ord`、`arith` 的实现和 `!`）。
 
@@ -170,7 +170,7 @@ l.typed("toy.alt", typed!(alt::<Value>)); // (extern (alt k:num @tail p:a->b @ta
 **`Fun`**：一个函数参数，作成可以反复调用的句柄；宿主从 `NativeCall::with_values`（下面）和 `Compiled::function` 拿到它（crate 里面由调用的 `Call::fun(i)` 做）：
 
 - `call(x)`：在 `x` 上运行它，作为一次单独的运行，深一层；`call_with(x, state)` 运行时把 `state` 放在状态栈的最里层。
-- `id()`：在缓存键里区分函数：一个进程里可能给出不同结果的两个函数从不同号，没变的同一项一直同号（原样交过去的定义在哪里写都是它的号，别的是写出的那一项的号，运行时做的项各有新号；改写了它开头的库或序言里的函数的程序，共有的项在它里面另有号）；读所在运行的变量的函数是 `None`，结果不该缓存；写出的一项读所在运行的变量，而这次运行在代码里它前面还没绑定过局部变量（也没有参数和最后一个参数）时，仍是写出的那一项的号；它前面绑定过的，是 `None`（会话里一次喂入的各项是一次运行，前面喂入的留下的变量算绑定过）；函数值不复制所在运行的变量时有号，复制的是 `None`；它自己先绑定再读的变量不算（序列里前面的赋值、`case` 的分支绑定的名字），展开的 `@inline` 函数体里的也不算，包括调用留给上一步的输出的参数（`(index 0) | (else 0) | list.one` 有 `id`）。
+- `id()`：在缓存键里区分函数：一个进程里可能给出不同结果的两个函数从不同号，没变的同一项一直同号（原样交过去的定义在哪里写都是它的号，别的是写出的那一项的号，运行时做的项各有新号；改写了它开头的库或序言里的函数的程序，共有的项在它里面另有号）；读所在运行的变量的函数是 `None`，结果不该缓存；写出的一项读所在运行的变量，而这次运行在代码里它前面还没绑定过局部变量（也没有参数和最后一个参数）时，仍是写出的那一项的号；它前面绑定过的，是 `None`（会话里一次喂入的各项是一次运行，前面喂入的留下的变量算绑定过）；函数值不复制所在运行的变量时有号，复制的是 `None`；它自己先绑定再读的变量不算（序列里前面的赋值、`case` 的分支绑定的名字），展开的 `@inline` 函数体里的也不算，包括调用留给上一步的输出的参数（`(index 0) |> (else 0) |> list.one` 有 `id`）。
 - `name()`：函数名或写出的项，用于报错。
 - `failed()`：同 `Cx::failed`。
 - `Compiled::function(full)`：程序里全名 `full`、除了最后一个参数没有参数的定义，作成 `Fun`（没有这个定义时 `None`），给程序外面的代码调用，它的调用是自己的运行（层数默认 2000）；在运行里调用（`execute_then`），借着 `Compiled`（宿主的测试由它拿库的源里的定义，像内置函数收到的函数参数那样调用）。
@@ -390,7 +390,7 @@ fn past() -> bool {
 - **每个实参各有类型的 `x:a...`**（`print`）：每个实参一个 `&P1(&x) as &dyn tenon_lang::Apply<R>`，`P1` 是生成的类型（每个（trait，Rust 类型）一个），包着实参的引用，`apply(cx, k)` 调用 `D3` 的第 `k` 个方法；没写实参时是收到的值；
 - 结果经 `rt::Back::back` 换回（`u64` 从 `usize`、`u32`、`bool` 及其 `Option`、`Vec`，`Arc<str>` 从 `String`，元组按位置），结果的类型带类型变量或不读时不换。
 
-没有结果的内置函数（`print`、`assert`）没有声明的最后一个参数：少写参数时 IR 的 `last` 是上一步的输出，填下一个参数（`x | print` 的 `x`）；写全时最后一个参数是写一次的，`last` 是它的实参（`(assert c m)` 的 `m`），是 `x:a...` 的没有 `last`。生成的代码把 `last` 和写出的实参一样交给它的参数。std 的函数是 `tenon_lang::rt` 的泛型函数（《[语言的模块](std.md#rt)》 第 1.2 节）。
+没有结果的内置函数（`print`、`assert`）没有声明的最后一个参数：少写参数时 IR 的 `last` 是上一步的输出，填下一个参数（`x |> print` 的 `x`）；写全时最后一个参数是写一次的，`last` 是它的实参（`(assert c m)` 的 `m`），是 `x:a...` 的没有 `last`。生成的代码把 `last` 和写出的实参一样交给它的参数。std 的函数是 `tenon_lang::rt` 的泛型函数（《[语言的模块](std.md#rt)》 第 1.2 节）。
 
 **Rust 路径和生成的代码所在的 crate**：项声明的路径（`@rust PATH`、`(rust MODULE)` 的 `MODULE::NAME`，《[语言的模块](std.md#rust-paths)》 第 1 节）原样写进生成的代码，所以它要在**编进生成的代码的那个 crate** 里指得到那个函数或类型：
 

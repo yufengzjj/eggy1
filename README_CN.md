@@ -59,7 +59,7 @@ Usage: eggy1 [OPTIONS] [EXPR]
 ```
 mba.max_leaves = 5                 # 限值
 mba.use_relate = 0                 # 关掉一个内部 pass
-(def (mba.prepass_steps g) g | (lowbits lowbits_lims) | rewrite)   # 换一种预处理
+(def (mba.prepass_steps g) g |> (lowbits lowbits_lims) |> rewrite)   # 换一种预处理
 ```
 
 ```bash

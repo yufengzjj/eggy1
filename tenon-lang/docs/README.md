@@ -1,6 +1,6 @@
 # Tenon
 
-Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到一个值，给出一个值，`|` 把它交给下一步；函数只有参数，少写的最后一个参数由上一步的输出填入。列表、`X?`、数、文本、比较和算术、打印由语言的模块 `opt`、`list`、`pipe`、`num`、`io`、`time`（std）给出，一步的值怎样交给下一步由程序或库写的接点定义给出。用这门语言的宿主登记自己的库（内置函数、外部类型、模块）。本文是这门语言的参考：程序、名字和模块、数据模型、语法、求值、变量与作用域、函数定义、元组、和类型、trait、表达式、静态检查、语言的模块（std）的函数。
+Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到一个值，给出一个值，`|>` 把它交给下一步；函数只有参数，少写的最后一个参数由上一步的输出填入。列表、`X?`、数、文本、比较和算术、打印由语言的模块 `opt`、`list`、`pipe`、`num`、`io`、`time`（std）给出，一步的值怎样交给下一步由程序或库写的接点定义给出。用这门语言的宿主登记自己的库（内置函数、外部类型、模块）。本文是这门语言的参考：程序、名字和模块、数据模型、语法、求值、变量与作用域、函数定义、元组、和类型、trait、表达式、静态检查、语言的模块（std）的函数。
 
 这些文档按主题分文件，每条规则只写在一处：主题索引（第 3 节）给出每个主题所在的文件和节，别处用到它时写一行并链过去。宿主一侧（Rust 的登记和运行接口）的文档在《[宿主怎样登记](host.md)》，Python 一侧在《[Python 绑定](python.md)》。
 
@@ -10,8 +10,8 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | 文件 | 内容 |
 |---|---|
 | [程序](program.md) | 程序和顶层项；程序的库、序言和宿主；运行和运行的设定 |
-| [词法和语法](syntax.md) | 词法（名字、数、字符串、注释、记号）；一行一项；文法；类型的写法；优先级；调用还是分组、保留字、参数个数 |
-| [名字和模块](modules.md) | 名字的种类（变量和函数）；模块和全名；`import`、`@qualified` 和打开；导入的模块里的语句；名字解析和歧义；重新定义别的模块的名字；名字的打印；只有登记的源能写的项 |
+| [词法和语法](syntax.md) | 词法（名字、符号串、数、字符串、注释、记号）；一行一项；文法；类型的写法；三层和运算符表达式；调用还是分组、保留字、参数个数；运算符的声明 |
+| [名字和模块](modules.md) | 名字的种类（变量和函数）；模块和全名；`import`、`@qualified` 和打开；导入的模块里的语句；名字解析和歧义；重新定义别的模块的名字；名字的打印；只有登记的源能写的项，运算符名和声明 |
 | [值、类型和管线](pipeline.md) | 值和类型；列表 `[X]`；`X?`；外部类型（`@integers`、`@strings`、`@brackets`、类型参数）；相等和打印；管线和赋值的语义 |
 | [求值](evaluation.md) | 求值的模型；缺的参数；步骤之间传值；接点的规则（`@junction`、`@convert` 的选法）；单独写的函数名；运算符表达式读什么；顶层；元组的传递；部分应用；完整例子 |
 | [变量与作用域](variables.md) | 全局变量的作用域（动态）、值、时间、开关；局部变量（值变量、函数变量、明确赋值）；赋值的右边；顶层定义全局变量 |
@@ -45,11 +45,11 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | Python 绑定：模块 `tenon`、`run`、`Program`、`Session` | [python.md #api](python.md#api) |
 | 值和 Python 的值的转换 | [python.md #values](python.md#values) |
 | 程序的值、顶层的序列、开头没有上一步的输出 | [evaluation.md #top-level](evaluation.md#top-level) |
-| 词法：名字、全名的写法、数、字符串、注释、记号 | [syntax.md #lexical](syntax.md#lexical) |
+| 词法：名字、全名的写法、符号串和运算符名、数、字符串、注释、记号 | [syntax.md #lexical](syntax.md#lexical) |
 | 一行一项、跨行、`;` | [syntax.md #lines](syntax.md#lines) |
 | 文法 | [syntax.md #grammar](syntax.md#grammar) |
 | 类型的写法、类型变量、`unknown type` | [syntax.md #types](syntax.md#types) |
-| 优先级、结合 | [syntax.md #precedence](syntax.md#precedence) |
+| 三层、中缀和前缀、优先级、结合 | [syntax.md #precedence](syntax.md#precedence) |
 | 调用还是分组、保留字、参数个数的报错 | [syntax.md #call-or-group](syntax.md#call-or-group) |
 | 名字的种类（变量、函数）、名字不重复 | [modules.md #names](modules.md#names) |
 | 模块、全名、各模块的成员 | [modules.md #modules](modules.md#modules) |
@@ -58,7 +58,8 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | 名字解析、歧义（`is ambiguous`） | [modules.md #lookup](modules.md#lookup) |
 | 重新定义别的模块的名字（`M.NAME`） | [modules.md #define-in-module](modules.md#define-in-module) |
 | 名字的打印（最短写法） | [modules.md #printing-names](modules.md#printing-names) |
-| `extern`、`foreign` 只在登记的源；运算符的符号作名字 | [modules.md #registered-only](modules.md#registered-only) |
+| `extern`、`foreign` 只在登记的源；运算符名作名字 | [modules.md #registered-only](modules.md#registered-only) |
+| 运算符的声明 `(infix ...)`、`(prefix ...)`，写到之后才生效 | [syntax.md #fixity](syntax.md#fixity) |
 | 值和类型 | [pipeline.md #values](pipeline.md#values) |
 | 列表 `[X]`、`empty` | [pipeline.md #lists](pipeline.md#lists) |
 | `X?`、`none`、`some`、`X??` | [pipeline.md #opt](pipeline.md#opt) |

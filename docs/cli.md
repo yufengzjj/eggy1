@@ -22,7 +22,7 @@
 <a id="program"></a>
 ## 2. --program
 
-`--program FILE` 的文件是普通的程序项（第 3 节），一行一项：变量的定义（`mba.max_leaves = 7`）、函数的定义（`(def (mba.rewrite g) g | P)`、程序自己的 `def`）、`import`。命令行读入的顺序是序言（`(import "mba")` 和第 1 节的定义）、这个文件、化简的语句，所以：
+`--program FILE` 的文件是普通的程序项（第 3 节），一行一项：变量的定义（`mba.max_leaves = 7`）、函数的定义（`(def (mba.rewrite g) g |> P)`、程序自己的 `def`）、`import`。命令行读入的顺序是序言（`(import "mba")` 和第 1 节的定义）、这个文件、化简的语句，所以：
 
 - 文件里 `mba.NAME = VALUE` 在 `mba.tn` 的定义的位置替换它，也替换第 1 节写的（`mba.iter_limit = 6` 替换 `-i` 的，`mba.time_limit = inf` 替换 `--time-limit` 的）；不带模块的 `NAME = VALUE` 定义程序（模块 `program`）自己的变量。值可以是表达式，在那个位置求值，所以不能读它自己定义的名字或在那个位置之后才定义的名字（`mba.iter_limit = iter_limit * 2` 报 `iter_limit = iter_limit * 2 reads iter_limit, the name it defines`）。顶层的定义在表达式之前执行，那时还没有上一步的输出：要按要化简的项算的值写进管线里。
 - `(def (mba.NAME ...) ...)` 重新定义 `mba.tn` 的函数（《[化简库的内置函数](mba/builtins.md)》 第 1 节），所有调用都跑新的定义；`mba.tn` 定义的函数（`first_round`、`later`、`gates`、`rebuild_main`、`rebuild`、`finish`……）都能用。
@@ -76,10 +76,10 @@ use_relate = 1
 max_leaves = 6
 semi_leaves = max_leaves
 rewrites = (new_counter inf)
-(def (later rebuilt:[term]->[term] seen:[term]->[term] g) g | rebuilt | seen | (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "later" iter_limit match_limit ban_length trace)) | seen)
+(def (later rebuilt:[term]->[term] seen:[term]->[term] g) g |> rebuilt |> seen |> (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "later" iter_limit match_limit ban_length trace)) |> seen)
 (def (pipeline g)
-  g | pre_of = empty
-  | ...)
+  g |> pre_of = empty
+  |> ...)
 ```
 
 变量名不能和函数、`def` 名、特征名同名；`mba.prepass_steps = P` 这样给函数赋值报错（`prepass_steps is a function: a source file defines it as (def (prepass_steps ...) ...)`）。

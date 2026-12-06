@@ -8,12 +8,12 @@
 (type (list a) <nil | cons: (a, (list a))>)
 (type result <ok: num | err: text>)
 
-(def (unwrap d x) x | (case (some v) v none d))            # (unwrap d:a x:a?) a
-(def (sum l) l | (case nil 0 (cons (h, t)) h + (sum t)))   # (sum l:(list num)) num
+(def (unwrap d x) x |> (case (some v) v none d))            # (unwrap d:a x:a?) a
+(def (sum l) l |> (case nil 0 (cons (h, t)) h + (sum t)))   # (sum l:(list num)) num
 
 (sum (cons (1, (cons (2, nil)))))                          # 3
-(some 3) | (unwrap 0)                                      # 3
-3 | some | (case some inc none 0)                          # 4
+(some 3) |> (unwrap 0)                                      # 3
+3 |> some |> (case some inc none 0)                          # 4
 ```
 
 `X?` 是模块 `opt` 的别名 `(type @postfix @default else (opt a) <none | some: a>)` 的写法（第 2 节的 `@postfix`），每个程序打开 `opt`，所以上面的 `some`、`none` 是它的标签：`(opt num)` 和 `num?` 是同一个类型，`case` 拆 `(list.index 0 l)` 给出的值，`(some 3)` 能给要 `num?` 的地方。结构相同的别的别名（`(type (maybe a) <none | some: a>)`）也是这个类型：`eq` 和 `show` 的实现（`3`、`none`）都按结构对它成立，只是打印照它的名字写 `(maybe num)`。这一节的例子在 `tests/lang/eval-sum.tn`、`infer-sum.tn`、`parse-sum.tn`、`eval-opt.tn` 里运行。
@@ -21,7 +21,7 @@
 <a id="sum-types"></a>
 ## 1. 和类型的写法和比较
 
-- 写法：`<TAG | TAG: TYPE | ...>`，写在任何能写类型的地方（参数的注解、函数变量的类型、`extern` 的参数和结果、别名的右边）。`TAG` 是一个名字（不带 `.`，不是 `_`），`: TYPE` 是这个选项带的值的类型；带几个值时写元组（`cons: (a, (list a))`），不带值的选项只写标签。`:` 后面的类型读到下一个 `|` 或 `>`：`->` 比 `|` 紧，`<f: num->num | off>` 的 `f` 带一个函数。和可以嵌套（`<x: <y | z>>`），后面可以接 `?`（`<a | b>?`，`X?` 的一种）。
+- 写法：`<TAG | TAG: TYPE | ...>`，写在任何能写类型的地方（参数的注解、函数变量的类型、`extern` 的参数和结果、别名的右边）。`TAG` 是一个名字（不带 `.`，不是 `_`），`: TYPE` 是这个选项带的值的类型；带几个值时写元组（`cons: (a, (list a))`），不带值的选项只写标签。`:` 后面的类型读到下一个 `|>` 或 `>`：`->` 比 `|>` 紧，`<f: num->num | off>` 的 `f` 带一个函数。和可以嵌套（`<x: <y | z>>`），后面可以接 `?`（`<a | b>?`，`X?` 的一种）。
 - 至少一个标签（`<>` 报 `a sum has one or more tags: <>`），一个和里标签不重复（`tag a appears twice in <a | a>`）。
 - `>` 后面紧接 `=` 时两个字符读成一个记号 `>=`：`y:<a | b>= 3` 报 `write a space between > and =`。表达式里的 `<`、`>` 仍是比较，只有类型的位置把 `<` 读成和。
 - **按结构**：两个和是同一个类型，当且仅当标签相同、每个标签带不带值和带的值的类型都相同。**标签的顺序无关**：`<some: a | none>` 和 `<none | some: a>` 是同一个类型。所以两个模块各自定义的结构相同的别名是同一个类型，值可以互相传递。
@@ -60,8 +60,8 @@
   (ok v:num) result
   ```
 
-  所以构造全按调用的规则（《[求值](evaluation.md#missing-args)》 第 1、4、8 节）：`(some 3)` 写全；`x | some`、`x | (some)` 由上一步的输出填入；单独的 `some` 没有上一步的输出时是函数值 `a->a?`，可以存进函数变量（`f:num->(opt num) = some`，类型写作 `num->num?`）、传给函数类型的参数；`none` 是一个值，写在哪里都一样。带元组的写 `(cons (1, nil))` 或 `(1, nil) | cons`。
-- 接点照常（《[求值](evaluation.md#junctions)》 第 3 节）：`ok` 的参数是 `num`，`[num] | ok` 经 `map` 对每个元素调用，给出 `[result]`；`some` 的参数是类型变量，`[num] | some` 在 `apply`、`map`、`keep_some` 之间分不出，报 `some gets [num] by @junction apply and @junction keep_some and @junction map alike: write the type it takes`，写 `(some l)`。没有接点接得上时（`"a" | ok`）是构造子的函数值；写出的参数类型不对时同一般的调用报错：`ok takes v:num; here it gets a text: (ok v:num) result`。
+  所以构造全按调用的规则（《[求值](evaluation.md#missing-args)》 第 1、4、8 节）：`(some 3)` 写全；`x |> some`、`x |> (some)` 由上一步的输出填入；单独的 `some` 没有上一步的输出时是函数值 `a->a?`，可以存进函数变量（`f:num->(opt num) = some`，类型写作 `num->num?`）、传给函数类型的参数；`none` 是一个值，写在哪里都一样。带元组的写 `(cons (1, nil))` 或 `(1, nil) |> cons`。
+- 接点照常（《[求值](evaluation.md#junctions)》 第 3 节）：`ok` 的参数是 `num`，`[num] |> ok` 经 `map` 对每个元素调用，给出 `[result]`；`some` 的参数是类型变量，`[num] |> some` 在 `apply`、`map`、`keep_some` 之间分不出，报 `some gets [num] by @junction apply and @junction keep_some and @junction map alike: write the type it takes`，写 `(some l)`。没有接点接得上时（`"a" |> ok`）是构造子的函数值；写出的参数类型不对时同一般的调用报错：`ok takes v:num; here it gets a text: (ok v:num) result`。
 - 标签要由别名声明：直接写出的和（`r:<ok: num | err: text>`）没有自己的构造子，它的值由结构相同的别名的构造子造出。
 - 这一步里标签不能带函数（`<f: num->num | off>` 报 `tag f carries a function, which a tag does not carry yet: ...`）。
 
@@ -80,24 +80,24 @@
   - `(TAG NAME)`：把带的值绑定到局部变量 `NAME`；
   - `(TAG (a, b, ...))`：带的值是元组时拆开，每个位置绑定一个名字（规则同 `(a, b) = t`，《[元组](tuples.md#binding)》 第 3 节）。
 
-  名字同别的局部变量分两种，由写没写类型定（《[变量与作用域](variables.md#locals)》 第 5 节）：只写名字是值变量；名字后面写函数类型（`(some f:num->num)`、`(some (f:num->num, k))`）是函数变量，存带的函数值，在分支里照函数变量读（`(f 3)`、`3 | f`）。名字后面写的不是函数类型时报 `n:num in (some n:num): a name there takes a type where it holds a function value, as in (some f:num->num)`；带的值是函数而名字没写类型时报 `f holds num->num, a function value: a branch of case binds one where its type is written, as in (TAG f:num->num)`；写的类型和带的值的类型不同时报 `f holds num->num; the value it is bound to is num`。
+  名字同别的局部变量分两种，由写没写类型定（《[变量与作用域](variables.md#locals)》 第 5 节）：只写名字是值变量；名字后面写函数类型（`(some f:num->num)`、`(some (f:num->num, k))`）是函数变量，存带的函数值，在分支里照函数变量读（`(f 3)`、`3 |> f`）。名字后面写的不是函数类型时报 `n:num in (some n:num): a name there takes a type where it holds a function value, as in (some f:num->num)`；带的值是函数而名字没写类型时报 `f holds num->num, a function value: a branch of case binds one where its type is written, as in (TAG f:num->num)`；写的类型和带的值的类型不同时报 `f holds num->num; the value it is bound to is num`。
 
   模式只有这一层，`(some (some v))` 报 `expected a branch of case: TAG, (TAG NAME) or _; found (some (some v))`。`TAG` 只在标签里查找，写法同函数名（可以写 `m.some`），同名的函数（如 `@convert some`）不遮住标签；不是标签的名字报 `inc is no tag: ...`，未知的报 `unknown name somee; did you mean some?`；不带值的标签写了绑定报 `none carries no value: write none, not (none v)`。分支写成元组报 `(a, b) is no branch of case: a case reads a sum; read a tuple by (a, b) = X`（元组用 `(a, b) = X` 拆开，《[元组](tuples.md#binding)》 第 3 节）。`_` 是**默认分支**，管没写出的标签，只能写在最后（`the branch _ of case comes last`）。
 - 第一个带标签的 `PAT` 的别名定下 `case` 拆的类型：别的 `PAT` 的标签要是这个和的标签（结构相同的别名的标签也可以），否则报 `case takes a?; ok is not one of its tags: none some`；同一个标签不能有两个分支（`case has two branches for some`）；只有 `_` 时没有类型可定（`case needs a branch for a tag, which tells the type it takes apart`）。
 - **写全**：每个标签恰有一个分支，或者有 `_`，否则报 `case on a? has no branch for none: write none BODY, or _ BODY`。`_` 一个标签也不管时警告 `the branch _ of case covers no tag: ...`（在 `def` 里前面写出函数名）。
-- **BODY** 是一项，同参数：名字、调用、表达式（`v + 1` 是一项）、字符串、元组、括号里的管线；含 `|` 的管线要加括号：`(some v) (v | inc)`。
-  - 带值的标签的分支在函数类型的位置上，同 `if` 的分支读 `x`：它读这个标签带的值，没写最后一个参数的调用由带的值填入（`x | (case some show none "none")`）；`(TAG NAME)` 另外把它绑定成 `NAME`。
+- **BODY** 是一项，同参数：名字、调用、表达式（`v + 1` 是一项）、字符串、元组、括号里的管线；含 `|>` 的管线要加括号：`(some v) (v |> inc)`。
+  - 带值的标签的分支在函数类型的位置上，同 `if` 的分支读 `x`：它读这个标签带的值，没写最后一个参数的调用由带的值填入（`x |> (case some show none "none")`）；`(TAG NAME)` 另外把它绑定成 `NAME`。
   - 不带值的标签的分支同一个值参数的参数，开头没有上一步的输出：`none d` 的 `d` 是参数 `d` 的值，单独的 `inc` 是函数值。
   - `_` 的分支读被拆的整个值。
-- **只运行选中的分支**，别的分支不求值。分支不是作用域，也不是一次运行；分支里的赋值和绑定只在那个分支里算数（同写在调用的参数里的绑定，《[检查与警告](errors.md)》），所以 `case` 后面读不到它们（`(case (some v) v none 0) | v` 报 `unknown name v`）。每个分支绑定的名字是它自己的，几个分支可以用同一个名字存不同类型的值（`(ok v) v (err v) (v == "e")`）；`@inline` 函数体里的 `case` 在每个调用处各展开一份，各自绑定，所以 `else` 在一个函数体里用几次、拆的类型各不相同也可以。绑定了却没读时照常警告（`variable v is bound and never read`）。打印程序、函数体和报错时，分支绑定的名字照写下的样子写，不写区分各分支、各次展开的改名（`(case (some v) (k v 1) none 0)`，`v holds num, not a text`）。
+- **只运行选中的分支**，别的分支不求值。分支不是作用域，也不是一次运行；分支里的赋值和绑定只在那个分支里算数（同写在调用的参数里的绑定，《[检查与警告](errors.md)》），所以 `case` 后面读不到它们（`(case (some v) v none 0) |> v` 报 `unknown name v`）。每个分支绑定的名字是它自己的，几个分支可以用同一个名字存不同类型的值（`(ok v) v (err v) (v == "e")`）；`@inline` 函数体里的 `case` 在每个调用处各展开一份，各自绑定，所以 `else` 在一个函数体里用几次、拆的类型各不相同也可以。绑定了却没读时照常警告（`variable v is bound and never read`）。打印程序、函数体和报错时，分支绑定的名字照写下的样子写，不写区分各分支、各次展开的改名（`(case (some v) (k v 1) none 0)`，`v holds num, not a text`）。
 - **`case` 给出的值**：各分支给出同一个类型 `R`（不同时报 `the branches of case give num and text`），`case` 给出 `R`。各分支都不给出值时（`print`、`assert`、没有结果的函数），`case` 是没有值的步骤，原样传下收到的值；一部分给出、一部分不给出报 `the branch none of case gives no value, where the others give one`。
-- **接点**：没写出 `X` 时，被拆的值经接点交给 `case`，同交给一个最后参数是这个和的函数（《[求值](evaluation.md#junctions)》 第 3 节）：一个值时拆它，列表时经 `map` 对每个元素拆，和类型的值经 `apply` 直接拆（`(list.index 0 l) | (case (some v) v none 0)`）；拆 `X?` 的 `case` 收到 `X` 时经 `@convert some` 拆它的 `some`（`3 | (case (some v) v none 0)` 给出 3）。没有接点接得上时 `case` 是函数值；写出的 `X` 原样或经一个 `@convert` 交给它，接不上时报 `case takes x:result; here it gets a num: (case ok:num->a err:text->a x:result) a`（签名里分支写成以标签为名的参数）。分支都不给出值时只拆一个值。
-- 它是一个调用，写在哪里都一样：步骤、参数、表达式（`((some 3) | (case (some v) v none 0)) + 1`）、函数类型的位置（`(filter (case (some v) (v > 2) none 0))` 对每个元素拆）。
+- **接点**：没写出 `X` 时，被拆的值经接点交给 `case`，同交给一个最后参数是这个和的函数（《[求值](evaluation.md#junctions)》 第 3 节）：一个值时拆它，列表时经 `map` 对每个元素拆，和类型的值经 `apply` 直接拆（`(list.index 0 l) |> (case (some v) v none 0)`）；拆 `X?` 的 `case` 收到 `X` 时经 `@convert some` 拆它的 `some`（`3 |> (case (some v) v none 0)` 给出 3）。没有接点接得上时 `case` 是函数值；写出的 `X` 原样或经一个 `@convert` 交给它，接不上时报 `case takes x:result; here it gets a num: (case ok:num->a err:text->a x:result) a`（签名里分支写成以标签为名的参数）。分支都不给出值时只拆一个值。
+- 它是一个调用，写在哪里都一样：步骤、参数、表达式（`((some 3) |> (case (some v) v none 0)) + 1`）、函数类型的位置（`(filter (case (some v) (v > 2) none 0))` 对每个元素拆）。
 
 <a id="checking"></a>
 ## 5. 类型检查、相等和写出
 
-- 构造子的签名带类型变量，每个调用照常实例化；`case` 的分支各自读那个标签带的值的类型；`def` 的签名照常推出、推广：`(def (head l) l | (case nil none (cons (h, t)) (some h)))` 是 `(head l:(list a)) a?`。类型由别名带来，推断不需要开放的和。
+- 构造子的签名带类型变量，每个调用照常实例化；`case` 的分支各自读那个标签带的值的类型；`def` 的签名照常推出、推广：`(def (head l) l |> (case nil none (cons (h, t)) (some h)))` 是 `(head l:(list a)) a?`。类型由别名带来，推断不需要开放的和。
 - 写了和类型（直接写出的或别名）的参数接受结构相同的类型的值：`(def (f r:<err: text | ok: num>) ...)` 可以给 `(ok 3)`。
 - 递归类型按结构比较：两个结构相同的递归别名是同一个类型；推断的变量从不代表递归类型的一部分，所以 `(list twice)` 不能给要 `(list num)` 的地方（报两边的类型）。
 - **相等和写出**：别名照它的 `eq`、`show` 的实现比较和写出，通常由 `@derive` 生成（`(type @derive eq @derive show (maybe a) <nothing | just: a>)`，《[trait 和实现](traits.md#derive)》 第 8 节）：`==`、`!=`、`distinct`、`same`、`first` 要 `eq`，`print` 和程序的值要 `show`。没有实现的报 `(a 1) == (a 1): t has no eq: write (impl (eq t) ...)`；带的值没有实现时也没有（`(some inc) == (some inc)` 报 `num->num has no eq: function values have no impls`）。两边的类型不同时照常报 `compares num?? and num?`。`X?` 的 `eq`、`show` 是语言写出的实现（`num`、`io` 两个模块里的 `(impl (eq a?) ...)`、`(impl (show a?) ...)`，《[trait 和实现](traits.md#builtin-traits)》 第 7 节），对结构相同的别名也成立，所以这样的别名不能再 `@derive eq`（`eq (maybe a) is implemented in num and by @derive in program: one impl for a type`）。
@@ -121,5 +121,5 @@
 - `F` 要是读完整个程序后的一个函数，两个参数，先是默认值、后是这个别名的值，给出它带的值：`(F d:a x:(T a)) a` 是它的签名的特例（`T` 是这个别名；`@inline` 的 `def` 没有签名，只查两个参数）。不是函数报 `maybe: @default nope names no function; @default names a function (nope D X) of a default and a value of maybe, giving what X holds, else D`，形状不对报 `maybe: @default pick is (pick d:num x:num) num; ...`。
 - 只写在一个参数的别名上：`(type @default else (two a b) ...)` 报 `two: @default else is on a type of one parameter, whose value the function gives with a default, as in (type @default else (two a) ...)`。
 - 一个别名写一次：`a type has @default once`。
-- `X` 是函数类型时 `else` 也照常用（`(else inc o)`，`o:(num->num)?`，给出 `num->num`）：`else` 的 `d` 是类型变量的值参数，单独写的函数名照《[求值](evaluation.md#bare-names)》 第 4 节规则 2 读，没有上一步的输出时是它的函数值；有上一步的输出、又有接点接得上时由它填入（`1 | (else inc o)` 里 `inc` 由 `1` 填入，报 `the branches of case give num->num and num`）。要在那里给函数，先存进函数变量，或用 `case` 的函数变量拆它。
+- `X` 是函数类型时 `else` 也照常用（`(else inc o)`，`o:(num->num)?`，给出 `num->num`）：`else` 的 `d` 是类型变量的值参数，单独写的函数名照《[求值](evaluation.md#bare-names)》 第 4 节规则 2 读，没有上一步的输出时是它的函数值；有上一步的输出、又有接点接得上时由它填入（`1 |> (else inc o)` 里 `inc` 由 `1` 填入，报 `the branches of case give num->num and num`）。要在那里给函数，先存进函数变量，或用 `case` 的函数变量拆它。
 - 核心不带 `X?` 的接点和转换：值有 `some` 时才调用下一步、把 `X` 作成 `X?` 这类做法，由程序或库写成 `@junction`、`@convert` 定义（《[函数定义](functions.md#junction-defs)》 第 10 节）。

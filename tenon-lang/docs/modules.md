@@ -55,7 +55,7 @@
 被导入的模块的顶层语句是**它自己的一条序列**，不接进导入它的程序的序列：
 
 - 在导入的位置、按写下的顺序执行一次（同一个程序里再导入不再执行，`@qualified` 的导入也执行）：`print` 照常写出，`assert` 照常检查，全局变量照常定义和赋值，和别的语句一样在这时发生。嵌套的导入也一样：被导入的模块再导入的模块，在那个 `import` 的位置执行自己的序列。
-- 这条序列开头没有上一步的输出，同程序的开头（《[求值](evaluation.md#top-level)》 第 6 节），它在读入这个模块时检查，报错时写出导入的文件和这个模块：`m.tn: add gives num->num->num here, where double takes n:num (module m starts with no previous output)`；它的语句给出的值只在这条序列里往下传，不交给导入它的程序的下一步，也不作程序的值。它的顶层局部变量（`x = 2 | (print "a")` 绑定的 `x`）也只在这条序列里，导入它的程序读不到。
+- 这条序列开头没有上一步的输出，同程序的开头（《[求值](evaluation.md#top-level)》 第 6 节），它在读入这个模块时检查，报错时写出导入的文件和这个模块：`m.tn: add gives num->num->num here, where double takes n:num (module m starts with no previous output)`；它的语句给出的值只在这条序列里往下传，不交给导入它的程序的下一步，也不作程序的值。它的顶层局部变量（`x = 2 |> (print "a")` 绑定的 `x`）也只在这条序列里，导入它的程序读不到。
 - 对导入它的程序，`(import ...)` 像赋值一样是没有值的一步：收到的值原样传下（《[求值](evaluation.md#passing)》 第 2 节）。所以 `7`、`(import "m.tn")`、`inc` 三行里 `inc` 得到 7，不管 `m.tn` 的语句给出什么；只有 `(import "m.tn")` 的程序没有值。
 - 关于这条序列的警告是这个模块的，不看导入它的程序写了什么：丢掉值的一步报 `module m: 2 does not read the previous step's output, which is dropped`；序列最后给出、之后没有一步读的值也没人用，报 `module m: 5 gives a value nobody reads`（之后只有不读它的 `print`、`assert`、赋值时也报；这些没有值的步骤自己不报）（《[检查与警告](errors.md#pipeline-warnings)》 第 3.2 节）。导入的模块定义了却没人读的全局变量和没用到的 `def` 不警告：它们是给导入它的程序用的（《[检查与警告](errors.md#library-warnings)》 第 3.1 节）。
 
@@ -74,10 +74,11 @@
 <a id="printing-names"></a>
 ## 6. 打印名字
 
-**打印**用读得回同一个东西的最短写法：名字的模块看得见、别的看得见的模块又没有这个名字时写短名，否则写全名（`index`，程序定义了自己的 `index` 时 `list.index`、`program.index`）。定义的头部（`(def (m.step n) ...)`）照定义的规则：不是本模块的写全名。
+**打印**用读得回同一个东西的最短写法：名字的模块看得见、别的看得见的模块又没有这个名字时写短名，否则写全名（`index`，程序定义了自己的 `index` 时 `list.index`、`program.index`）。运算符名同样：`a + b`，有歧义时 `a num.+ b`；运算符的调用照打印处看得见的声明加括号（《[词法和语法](syntax.md#fixity)》 第 7 节）。定义的头部（`(def (m.step n) ...)`）照定义的规则：不是本模块的写全名。
 
 <a id="registered-only"></a>
-## 7. 只有登记的源能写的项：extern 和运算符名
+## 7. 只有登记的源能写的项：extern；运算符名和声明
 
-- `extern` 只能写在语言和宿主登记的源里，写在别处报 `extern declarations are only read from the sources the language and the host register`。接点和转换是普通的 `def`（`@junction`、`@convert`），任何源都能写（《[函数定义](functions.md#junction-defs)》 第 10 节）。
-- **运算符的符号作名字**：只有登记的源能用 `+ - * / < <= > >= == != && || !` 作名字：`extern` 的名字、trait 的方法名、`def` 名（`(def @inline (> x y) y < x)`）。程序的 `def` 用它报 `def (> x y): > is an operator; only the sources the language and the host register define one`，程序的 trait 用它报 `== is an operator of the language; a trait of a program names its methods`。这些函数只写成中缀（《[词法和语法](syntax.md#grammar)》 第 3 节文法的 `expr`），按一般的名字查找；名字是运算符的函数没有最后一个参数，调用写出全部操作数。
+- `extern` 只能写在语言和宿主登记的源里，写在别处报 `extern declarations are only read from the sources the language and the host register`。名字是运算符名的 `extern` 必须写 `@rust PATH`（符号不是 Rust 名字，`(rust MODULE)` 给不出默认的路径），`install` 查（`extern !: an operator's extern writes @rust PATH, since its symbol is no Rust name`）。接点和转换是普通的 `def`（`@junction`、`@convert`），任何源都能写（《[函数定义](functions.md#junction-defs)》 第 10 节）。
+- **运算符名**（《[词法和语法](syntax.md#lexical)》 第 1 节）是普通的名字，登记的源和程序都能用它作 `extern` 的名字、trait 的方法名、`def` 名（`(def @inline (> x y) y < x)`、`(def (+. a b) ...)`），照一般的规则查找、定义和重新定义（第 4、5 节）：带模块写 `num.+`，重新定义别的模块的运算符写 `(def (m.+. a b) ...)`；程序在自己的模块里定义 `>` 之后，不带模块写 `>` 有歧义（`> is ambiguous: ...`）。同一个模块可以有同名的一个中缀函数和一个前缀函数（`@prefix`，《[函数定义](functions.md#def)》 第 1 节），它们是两个函数，宿主登记前缀的那个的代码时写 `@prefix M.SYM`。这些函数只写成中缀或前缀（《[词法和语法](syntax.md#precedence)》 第 5 节），没有最后一个参数，调用写出全部操作数。
+- **声明项** `(infix ...)`、`(prefix ...)` 登记的源和程序都能写，作用于写它的模块和打开那个模块的源，写到之后才生效（《[词法和语法](syntax.md#fixity)》 第 7 节）；`--show-builtins` 按源的次序列出每个模块的声明项。

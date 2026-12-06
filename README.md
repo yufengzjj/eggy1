@@ -77,7 +77,7 @@ definitions replace those of `src/mba.tn` in place:
 ```
 mba.max_leaves = 5                 # a limit
 mba.use_relate = 0                 # turn an inner pass off
-(def (mba.prepass_steps g) g | (lowbits lowbits_lims) | rewrite)   # another pre-pass
+(def (mba.prepass_steps g) g |> (lowbits lowbits_lims) |> rewrite)   # another pre-pass
 ```
 
 ```bash
