@@ -56,14 +56,14 @@ pub fn library() -> Library {
 
 每个 `extern` 项（`impl` 的 `extern` 方法也是）的代码按**全名**登记：`"sym.size"`、`"toy.memo"`、方法写 `"sym.(show sym).show"`、`"toy.(show tally).show"`（模块、`.`、`(TRAIT 类型)`、`.`、方法名）。短名不认：登记 `"f"` 而源声明的是 `t1.f` 时报 `the code of f is registered, and its sources declare no extern f`。
 
-- `typed(full, typed!(f))`：有类型的宿主函数 `f`（第 3 节）；`f` 的路径要是它的项声明的 Rust 路径（第 5 节）。这是登记代码的唯一方法，std 也用它；crate 里面另有两个只给 std 的：`operator(full, op)`（`num` 的运算符和 `! && ||`，在字上就地算的代码，`Impl::Operator`）和 `unstructural(full, typed!(f))`（同 `typed`，标出不是结构化的 `eq`、`show` 方法，`Impl::Unstructural`：`(show num)`、`(show a?)`）。
+- `typed(full, typed!(f))`：有类型的宿主函数 `f`（第 3 节）；`f` 的路径要是它的项声明的 Rust 路径（第 5 节）。这是登记代码的唯一方法，std 也用它，运算符的代码也是（`num` 的 `eq`、`ord`、`arith` 的实现和 `!`）；crate 里面另有一个只给 std 的：`unstructural(full, typed!(f))`（同 `typed`，标出不是结构化的 `eq`、`show` 方法，`Impl::Unstructural`：`(show num)`、`(show a?)`）。
 
 时限不归语言管：要限时的宿主在自己的函数里查（玩具宿主的 `upper`、`best`、`memo`……、mba 的 pass 和组合子开头 `if past() { return ...; }`，把最后一个参数的值作成结果类型的值给出：原样、它的 `some` 或只有它的列表）。
 - `on_start(f)`：每次程序开始运行、第一步之前调用 `f(&Start)`：进程里运行的（`execute`、`Session` 的每一项，第 6 节），和装了这个库的进程里编译成 Rust 的程序（生成的 `run_with`，第 10 节）；一个库至多一个。玩具宿主在这里找到 `toy.time_limit`、清空它的缓存和计数（第 8 节）。
 
 ### 2.3 只有声明的库
 
-`Library::declared(name)` 是一个只登记源和 `opens` 的库，没有代码、没有外部类型的 Rust 类型：装了它的进程能读入、检查、降低（`tenon_lang::ir`）程序，不能运行。用处是构建时的工具（`build.rs`）在没有宿主代码的进程里读宿主的源。它的每个 `extern`（`impl` 的方法也是）的代码是"只有声明"（运行到时报 `NAME is declared without code, which a program read to be lowered does not run`）；给它登记代码或 Rust 类型是错误（`library mba is declared without code, and the code of mba.f is registered`、`... and a Rust type is registered for term`）。下一节表里依赖代码的检查对它不做：每个 `extern` 都有代码、每个 `foreign` 项都有 Rust 类型、代码合声明（运算符的代码、`@tail` 和给出 `Tail` 的代码、`Typed` 的参数和结果的形状、Rust 路径）。读入时依赖代码的还有一处：`@pure`、没有参数、给出字面量类型的 `extern` 的值在运行前算好（`inf`），只有声明的库的这种调用留在程序里。IR 的内置函数调用（`ir::Callee::host`，`ir::callee(builtin)` 给出一个内置函数的）在这里也有 Rust 路径，取自它的项声明的（`@rust PATH` 或 `(rust MODULE)` 的 `MODULE::NAME`），`build.rs` 不用宿主的代码就知道每个 `extern` 调用哪个函数；参数的形状、借用还是拿走、要不要 `cx` 只有代码才知道，这时 `HostFn::sig` 是 `None`。
+`Library::declared(name)` 是一个只登记源和 `opens` 的库，没有代码、没有外部类型的 Rust 类型：装了它的进程能读入、检查、降低（`tenon_lang::ir`）程序，不能运行。用处是构建时的工具（`build.rs`）在没有宿主代码的进程里读宿主的源。它的每个 `extern`（`impl` 的方法也是）的代码是"只有声明"（运行到时报 `NAME is declared without code, which a program read to be lowered does not run`）；给它登记代码或 Rust 类型是错误（`library mba is declared without code, and the code of mba.f is registered`、`... and a Rust type is registered for term`）。下一节表里依赖代码的检查对它不做：每个 `extern` 都有代码、每个 `foreign` 项都有 Rust 类型、代码合声明（`@tail` 和给出 `Tail` 的代码、`Typed` 的参数和结果的形状、Rust 路径）。读入时依赖代码的还有一处：`@pure`、没有参数、给出字面量类型的 `extern` 的值在运行前算好（`inf`），只有声明的库的这种调用留在程序里。IR 的内置函数调用（`ir::Callee::host`，`ir::callee(builtin)` 给出一个内置函数的）在这里也有 Rust 路径，取自它的项声明的（`@rust PATH` 或 `(rust MODULE)` 的 `MODULE::NAME`），`build.rs` 不用宿主的代码就知道每个 `extern` 调用哪个函数；参数的形状、借用还是拿走、要不要 `cx` 只有代码才知道，这时 `HostFn::sig` 是 `None`。
 
 宏：
 
@@ -110,6 +110,8 @@ l.typed("toy.retry", typed!(retry::<RunCond<Vec<Sym>>, Syms, Syms>));
 l.typed("toy.alt", typed!(alt::<Value>)); // (extern (alt k:num @tail p:a->b @tail q:a->b x:a) b)
                                        // fn alt<A>(k: u64, p: TailParam<A>, q: TailParam<A>, x: A) -> Tail<A>
 ```
+
+**字快路径**（只在进程里）：参数和结果的形状都是字（载体 `word` 的 `u64`、`usize`、`u32`、`bool`）、不取 `cx` 的有类型宿主函数（std 的运算符的实现、`num.inf`），`NativeFn::of` 另外做出它在字上的代码：执行器在调用的每个实参都是值时（方法的调用要字典已知、实现是不收字典的 `extern`），把实参的字代码和宿主函数合成一个闭包，宿主函数内联在里面，不做 `Value`、`Call` 和 `Cx`；字典运行这样的方法时也在字上调用它。执行器不认被调的是哪个函数；编译成 Rust 的代码按声明的路径调用同一个函数，由 rustc 内联（第 10.6 节）。
 
 <a id="dictionaries"></a>
 **字典**：`where` 约束了的 `extern`（`(extern @pure (distinct l:[a]) [a] where a: eq)`）的宿主函数把每个约束要的实现作为**泛型的类型参数**收下，不是运行时的句柄：
@@ -221,7 +223,6 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 | 登记的 Rust 类型有本库的 `foreign` 项 | `library t: Table (table) is registered for the foreign type table, which its sources do not declare` |
 | 载体一致 | `library t: the foreign type table is carried as word; its Rust type Table is carried as obj` |
 | 每个 `foreign` 项都有 Rust 类型 | `library t: the foreign type thing has no Rust type: register it (Library::foreign)` |
-| 代码合声明：运算符的是在字上算的代码，个数对；别的是原生代码 | `(extern @pure (t1.! a:num) num): no code that fits its declaration` |
 | 声明带 `@tail` 参数的代码是给出 `Tail` 的有类型的宿主函数，给出 `Tail` 的代码的声明带 `@tail` 参数；`TailParam` 正对着 `@tail` 参数，`Tail<A>` 的 `A` 合每个 `@tail` 参数的参数类型 | `(extern (t1.plain @tail p:a->a x:a) a): a parameter is @tail, so its code is a typed host function that gives a Tail`、`(extern (t1.tail_first p:a->a x:a) a): its code gives a Tail, so a function parameter is @tail`、`... takes a @tail parameter on any value as parameter 2` |
 | 约束了 `extern`（`impl` 的方法也是）的 trait 都声明 Rust trait（只有声明的库也查） | `(extern ...): trait M.T declares no Rust trait: write (trait @rust PATH (T a) ...) in its source` |
 | 有 `Typed` 的代码紧接着 `cx` 收字典，每个约束一个（每个实参各有类型的 `x:a...` 的约束除外） | `(extern @pure (t1.f l:[a]) [a] where a: eq): tenon_lang::tests::builtins::no_dictionary (...) takes 0 dictionaries right after the context; it takes one for each constraint of the declaration, 1` |
@@ -352,7 +353,7 @@ fn past() -> bool {
 | 宿主的外部类型 | 它的 `foreign` 项声明的 Rust 路径；只有不带类型参数的 |
 | 函数类型 | `rt::FnVal<A, B>`（`Rc<dyn Fn(&Cx, A) -> Result<B, Error>>`，加上名字和号；几个参数时 `A` 是元组） |
 
-`show`、`==` 和 `<` 由生成的代码按类型写成字典函数（`eq_K`、`lt_K`、`show_K`）：`num`、`text` 按结构，列表、`X?` 调用它们的 `extern`（`rt::num::eq_list` 这样，内层的字典是生成的字典类型，第 10.6 节），元组按位置，`@derive` 的和类型照《[trait 和实现](traits.md#builtin-traits)》 第 7 节，`def` 写的方法调用它的实例，外部类型调它的 `extern` 方法；实现是结构化的 `==`（IR 的 `Same`）是 `rt::Same`。
+方法调用的字典已知、实现是不收字典的 `extern` 时，生成的代码按那个 `extern` 的路径调用它，同别的内置函数（第 10.6 节；`num` 的 `+` 是 `tenon_lang::rt::num::add(..)`）。别的 `show`、`==` 和 `<` 由生成的代码按类型写成字典函数（`eq_K`、`lt_K`、`show_K`）：`num`、`text` 按结构，列表、`X?` 调用它们的 `extern`（`rt::num::eq_list` 这样，内层的字典是生成的字典类型，第 10.6 节），元组按位置，`@derive` 的和类型照《[trait 和实现](traits.md#builtin-traits)》 第 7 节，`def` 写的方法调用它的实例，外部类型调它的 `extern` 方法；实现是结构化的 `==`（IR 的 `Same`）是 `rt::Same`。
 
 ### 10.4 函数、函数值和号
 
@@ -370,11 +371,11 @@ fn past() -> bool {
 
 ### 10.6 宿主函数的调用和 Rust 路径
 
-每个内置函数（std 的和每个宿主的）都这样调用：`rt::Wrap(rt::host(cx, PATH, (args,))).ok()?`。`PATH` 是项声明的 Rust 路径，生成的代码只读声明，不读 `Typed`，所以只有声明的库（`build.rs`）也生成得出：
+每个内置函数（std 的和每个宿主的）都这样调用：`rt::Wrap(rt::host(cx, PATH, (args,))).ok()?`。`PATH` 是项声明的 Rust 路径，生成的代码只读声明，所以只有声明的库（`build.rs`）也生成得出；进程里有它的 `Typed`、知道它不取 `&Cx` 时直接调用 `rt::Wrap(PATH(args)).ok()?`，调用它的函数就不为它要 `cx`（运算符的实现都是这样）：
 
 - `rt::host` 按函数的 Rust 签名决定传不传 `&Cx`，`rt::Wrap(..).ok()` 收 `Result` 或别的结果；
 - 值参数经 `rt::Pass::pass` 换成函数要的 Rust 类型（`T` 的引用、复制的 `T`；`usize`、`u32`、`bool` 及其 `Option`、`Vec` 从 `u64`；`&str`、`String` 从 `Arc<str>`；`&[T]` 从 `Vec<T>`；`Option<&T>`；元组按位置）；类型变量的值原样交（拿走）；
-- 函数参数按声明的类型交：`@tail` 的是 `TailParam<A>`，结果是 `num` 的是 `&rt::CondFn(..)`（`C: Cond<A>`），别的是 `&rt::StepFn(..)`（`S: Step<A, B>`），每个实参一个自己的闭包类型，rustc 由它推出类型参数；`p...` 的实参各是一个闭包，没有共同的类型，所以交 `&[e1 as &dyn Step<A, B>, ...] as &[&dyn Step<A, B>]`（`S` 是 `&dyn Step<A, B>`；没写实参时是这个类型的空切片），每个实参一次动态调用（`union`、`first`、`best` 每张列表调一次，不逐个元素）；给出 `Tail` 的，生成的代码再按 `rt::tail_parts` 调用选中的那个参数的实参（在尾位置时仍是尾调用）；
+- 函数参数按声明的类型交：`@tail` 的是 `TailParam<A>`，结果是 `num` 的是 `&rt::CondFn(..)`（`C: Cond<A>`），别的是 `&rt::StepFn(..)`（`S: Step<A, B>`），每个实参一个自己的闭包类型，rustc 由它推出类型参数；`p...` 的实参各是一个闭包，没有共同的类型，所以交 `&[e1 as &dyn Step<A, B>, ...] as &[&dyn Step<A, B>]`（`S` 是 `&dyn Step<A, B>`；没写实参时是这个类型的空切片），每个实参一次动态调用（`union`、`first`、`best` 每张列表调一次，不逐个元素）；只写一个实参时交 `std::slice::from_ref(e1)`，`S` 是它的闭包类型；给出 `Tail` 的，生成的代码再按 `rt::tail_parts` 调用选中的那个参数的实参（在尾位置时仍是尾调用）；
 - **字典**：签名的每个约束（每个实参各有类型的 `x:a...` 的除外）在 `cx` 之后交一个 `&D3`：`D3` 是生成的零大小的类型，每个用到的（trait，Rust 类型）一个，实现那个 trait 的 Rust trait（`trait` 项的 `@rust`，第 3 节），每个方法调用这个类型的字典函数，结果经 `rt::Back::back` 换成方法的结果类型；rustc 由 `&D3` 推出 `E`，单态化、内联：
 
   ```rust

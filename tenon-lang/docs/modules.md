@@ -19,7 +19,7 @@
 |---|---|
 | 步骤 | 任何函数（包括 `def` 定义的）、变量和参数的值，或表达式（《[求值](evaluation.md#passing)》 第 2 节） |
 | `=` 左边 | 变量（全局变量，或局部变量） |
-| 运算符的操作数 | 照运算符的函数的参数的类型读（《[函数定义](functions.md#params)》 第 2 节）：值参数的实参是全局变量、值变量和值参数、调用（包括 `def` 的）、括号里的管线、字面量、函数变量和函数参数（由上一步的输出填入最后一个参数）；`&&`、`||` 后面的操作数是函数参数的实参（一步）。类型由检查给（`==`、`<`、`+ - * /` 两边是同一类型的值，要那个类型有 `eq`、`ord`、`arith`，`!`、`&&`、`||` 要 `num`） |
+| 运算符的操作数 | 照运算符的函数的参数的类型读（《[函数定义](functions.md#params)》 第 2 节）：值参数的实参是全局变量、值变量和值参数、调用（包括 `def` 的）、括号里的管线、字面量、函数变量和函数参数（由上一步的输出填入最后一个参数）；`&&`、`||` 后面的操作数是函数参数的实参（一步，读所在这一步的值）。类型由检查给（`==`、`<`、`+ - * /` 两边是同一类型的值，要那个类型有 `eq`、`ord`、`arith`，`!`、`&&`、`||` 要 `num`） |
 
 函数不建作用域，只有调用是一次运行的函数例外（不带 `@inline` 的 `def`，《[函数定义](functions.md#inline)》 第 4 节）。内置函数不绑定任何变量，所以这不影响什么。
 
@@ -35,7 +35,7 @@
 | `opt` | 别名 `(type @postfix @default else (opt a) <none \| some: a>)`（`X?` 是它的写法，`@default` 见《[和类型、case 和类型别名](sums.md#default)》 第 7 节）和它的标签 `none`、`some`，`@inline` 定义 `else` | 语言（`tenon-lang/src/std/opt.tn`，语言的源里第一个读） |
 | `list` | 外部类型 `array`（`[X]` 是它的写法），`filter`、`any`、`all`、`empty`、`index`、`distinct`、`map`、`flat_map`、`filter_map`、`one`、`concat` | 语言（`tenon-lang/src/std/list.tn`） |
 | `pipe` | `id`、`union`、`first`、`if`、`same` | 语言（`tenon-lang/src/std/pipe.tn`） |
-| `num` | 外部类型 `num`、`inf`，trait `eq`、`ord`、`arith` 和它们的方法 `==`、`<`、`+ - * /`，`@inline` 定义 `!= > <= >=`，`extern` `! && \|\|`（运算符只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`tenon-lang/src/std/num.tn`） |
+| `num` | 外部类型 `num`、`inf`，trait `eq`、`ord`、`arith` 和它们的方法 `==`、`<`、`+ - * /`，`@inline` 定义 `!= > <= >= && \|\|`，`extern` `!`（运算符只写成中缀，不按名字写，`num.+` 读不出来） | 语言（`tenon-lang/src/std/num.tn`） |
 | `io` | `print`、`assert`，trait `show` 和它的方法 `show` | 语言（`tenon-lang/src/std/io.tn`） |
 | `time` | `clock` | 语言（`tenon-lang/src/std/time.tn`） |
 | 宿主的模块 | 宿主登记的源声明、定义的 | 宿主（登记成每个程序都打开的，或由 `import` 读入，《[程序](program.md#library)》 第 2 节） |

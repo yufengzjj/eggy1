@@ -17,9 +17,12 @@ keep = 2
 - **运算符表达式是写成中缀的调用**：`a OP b`（`!a`）是看得见的、名字为 `OP` 的函数的调用，按一般的名字查找（运算符的符号只在登记的源里作名字，所以总是模块 `num` 的），优先级和结合是语法，和类型无关。核心不知道任何运算符的意思，它们都是模块 `num` 写的函数：
   - `==`、`<`、`+ - * /` 是 trait `eq`、`ord`、`arith` 的方法（《[trait 和实现](traits.md#builtin-traits)》 第 7 节），两个操作数是同一类型的值，类型由检查给，调用要那个类型的实现；类型不同报 `"x" < 3 has operands of two types: text and num`；
   - `!= > <= >=` 是 `@inline` 定义：`(def @inline (!= x y) !(x == y))`、`(def @inline (> x y) y < x)`、`(def @inline (<= x y) !(y < x))`、`(def @inline (>= x y) !(x < y))`，即 `a != b` 是 `!(a == b)`，`a > b` 是 `b < a`，`a <= b` 是 `!(b < a)`，`a >= b` 是 `!(a < b)`；操作数仍按写下的先后求值，照写下的样子打印，报错说写下的调用和操作数，不带 `in @inline` 的前缀；
-  - `!`、`&&`、`||` 是 `num` 上的普通 `extern`：`(! a:num) num`、`(&& a:num b:a->num...) num`、`(|| a:num b:a->num...) num`（条件是数）。
+  - `!` 是 `num` 上的普通 `extern`：`(! a:num) num`（条件是数）；
+  - `&&`、`||` 是 `if` 上的 `@inline` 定义：`(def @inline (&& a b) (if (a == 0) 0 (if b 1 0 a) a))`、`(def @inline (|| a b) (if (a == 0) (if b 1 0 a) 1 a))`，`a` 是数，`b` 是函数参数（下面）；短路来自 `if` 只运行选中的分支，核心没有短路的规则。`a && b && c` 是 `(a && b) && c` 两次调用，`||` 同。
 
-  操作数的读法照参数的类型（《[函数定义](functions.md#params)》 第 2 节）：值参数的实参在调用处求一次值；`&&`、`||` 后面的操作数是函数参数，读所在这一步的值（《[求值](evaluation.md#operator-reading)》 第 5 节），它的参数类型 `a` 就是这一步的值的类型。所以表达式里单独写的没写类型的参数是值参数，类型由检查给，只用比较、算术的参数的签名带约束（`(def (lt m n) m < n)` 是 `(lt m:a n:a) num where a: ord`，`(def (add m n) m + n)` 是 `(add m:a n:a) a where a: arith`），字面量定下类型（`(def (f n) n + 1)` 是 `(f n:num) num`），读的时候不定类型。运算符表达式给出它的函数的结果（`inf` 是模块 `num` 的没有参数的函数，给出最大的数，算作 +∞）。操作数里没写最后一个参数的调用读什么（上一步的输出、每个元素、函数参数被给的值），见《[求值](evaluation.md#operator-reading)》 第 5 节。
+  这些方法和 `extern` 的代码都是 std 登记的有类型宿主函数（`tenon_lang::rt::num::add`、`not` 这样，《[语言的模块](std.md#rt)》 第 1.2 节），调用同别的内置函数一样，按项声明的 Rust 路径。核心不知道任何运算：进程里参数和结果都是字的宿主函数经通用的字快路径直接在字上算（《[宿主怎样登记](host.md)》 第 3 节），编译成 Rust 的代码直接调用那个函数。
+
+  操作数的读法照参数的类型（《[函数定义](functions.md#params)》 第 2 节）：值参数的实参在调用处求一次值；`&&`、`||` 后面的操作数是函数参数，读所在这一步的值，不管函数体给它什么（《[求值](evaluation.md#operator-reading)》 第 5 节）。所以表达式里单独写的没写类型的参数是值参数，类型由检查给，只用比较、算术的参数的签名带约束（`(def (lt m n) m < n)` 是 `(lt m:a n:a) num where a: ord`，`(def (add m n) m + n)` 是 `(add m:a n:a) a where a: arith`），字面量定下类型（`(def (f n) n + 1)` 是 `(f n:num) num`），读的时候不定类型。运算符表达式给出它的函数的结果（`inf` 是模块 `num` 的没有参数的函数，给出最大的数，算作 +∞）。操作数里没写最后一个参数的调用读什么（上一步的输出、每个元素、函数参数被给的值），见《[求值](evaluation.md#operator-reading)》 第 5 节。
 - 运算符表达式写在哪里都是一个值：一步（给出它的值）、值参数的实参、函数类型的位置（读那个函数被给的值的一步，《[求值](evaluation.md#operator-reading)》 第 5 节）、赋值的右边。读法只看位置的类型是不是函数类型，不看要的是不是数（《[函数定义](functions.md#params)》 第 2 节）。
 - 值参数（`list.index` 的下标、`else` 的默认值）在调用时、函数运行之前求值（《[函数定义](functions.md#value-params)》 第 2.1 节）。
 - 作条件用时，非 0 为真（`inf` 为真）。
