@@ -35,6 +35,8 @@ pub struct Reply {
     /// The value as the `show` of its type writes it, a text quoted; for a function value, or a
     /// value that holds one, its type.
     pub shown: Option<String>,
+    /// The type of the value.
+    pub ty: Option<Ty>,
     pub warnings: Vec<String>,
 }
 
@@ -109,12 +111,12 @@ impl Session {
         let (value, text) = self.run(from, checked.value.is_some() && !fns, checked.shows)?;
         let shown = match (&checked.value, text) {
             (Some(t), _) if fns => Some(self.prog.passes.in_names(|| t.to_string())),
-            (Some(t), Some(w)) if is_text(t) => Some(crate::quoted(&w)),
+            (Some(t), Some(w)) if self.prog.passes.in_names(|| is_text(t)) => Some(crate::quoted(&w)),
             (Some(_), w) => w,
             (None, _) => None,
         };
-        let value = checked.value.and(value);
-        Ok(Reply { value, shown, warnings })
+        let value = checked.value.as_ref().and(value);
+        Ok(Reply { value, shown, ty: checked.value, warnings })
     }
 
     /// Runs the top-level steps from `from` on; the functions lowered and made for the items
@@ -133,7 +135,7 @@ impl Session {
                     clear_failed();
                     let (left, values) = crate::exec::run_items(p, from, left, values)?;
                     let value = left.first().and_then(|l| l.value.as_ref()).and_then(|_| values.first()?.first().cloned());
-                    let env = crate::eval::Run::new(p, DEFAULT_MAX_DEPTH);
+                    let env = crate::eval::Run::new(p, DEFAULT_MAX_DEPTH, crate::exec::literals(p)?);
                     let w = match write {
                         true => written(&env, value.as_ref(), shows)?,
                         false => None,
@@ -320,7 +322,9 @@ fn replayed(fed: &str) -> String {
     }
 }
 
-/// Whether a value of type `t` is a text, the type literals in quotes have.
+/// Whether a value of type `t` is of the type the `(literal string ...)` item seen binds,
+/// which a literal in quotes writes.
 fn is_text(t: &Ty) -> bool {
-    matches!(t, Ty::Foreign(e, _) if e.ty().spelling == Some(crate::types::Spelling::Strings))
+    use crate::names::{Binds, LitKind};
+    crate::names::with(|s| matches!(s.literal_binding(LitKind::Str, ""), Ok(Some(b)) if matches!(&b.binds, Binds::Strings(x, _) if x == t)))
 }

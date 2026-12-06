@@ -5,7 +5,6 @@ use crate::lexer::{Tok, lex};
 use crate::program::Compiled;
 use crate::source::Program;
 use crate::types::Ty;
-use crate::vars::INF;
 use std::sync::Arc;
 
 /// The program `source` after `(import "table")` and the junctions of the language files,
@@ -30,6 +29,17 @@ pub(super) fn probe(before: &str, input: &str, s: &str) -> Result<(Compiled, Pip
 /// `s` read as the body of `probe` on `input`, without items before it.
 fn read(input: &str, s: &str) -> Pipe {
     probe("", input, s).unwrap_or_else(|e| panic!("{s}: {e}")).1
+}
+
+/// The integer literal `n`, written in decimal.
+fn word(n: u64) -> Pipe {
+    Pipe::Lit(Lit::Word(n, Ty::parse("num").unwrap(), n.to_string().into()))
+}
+
+/// The string literal of content `s` as the program `c` converts it.
+fn text(c: &Compiled, s: &str) -> Pipe {
+    let id = c.globals.literals.iter().position(|l| &*l.text == s).expect("a literal");
+    Pipe::Lit(Lit::Conv(id, Ty::parse("text").unwrap(), crate::lexer::quoted(s).into()))
 }
 
 /// The built-in `name` applied to `args`.
@@ -76,7 +86,7 @@ fn a_def_call_is_an_application() {
     let Pipe::App(Fun::Builtin(b), args) = &p else { panic!("{p:?}") };
     assert_eq!(b.name, "if");
     let Some((f, [two])) = args[0].call() else { panic!("{:?}", args[0]) };
-    assert_eq!((f.def.name.as_str(), two), ("f", &Pipe::Lit(Lit::Word(2))));
+    assert_eq!((f.def.name.as_str(), two), ("f", &word(2)));
     let Some((g, [filter])) = args[1].call() else { panic!("{:?}", args[1]) };
     assert_eq!((g.def.name.as_str(), show(filter).as_str()), ("g", "(filter id)"));
     assert_eq!(c.in_names(|| show(&p)), "(if (f 2) (g (filter id)) id)");
@@ -124,11 +134,11 @@ fn number_pipelines_and_written_last_parameters() {
     let gt = args(&read("(table num num)", "(if (((put 1 2) |> count) > 3) id id)"))[0].clone();
     let Some((o, ops)) = op_written(&gt) else { panic!("{gt:?}") };
     let (">", [Pipe::Seq(steps), three]) = (o.as_str(), &ops[..]) else { panic!("{gt:?}") };
-    let put = app("put", vec![Pipe::Lit(Lit::Word(1)), Pipe::Lit(Lit::Word(2))]);
-    assert_eq!((&steps[..], three), (&[put, app("count", vec![])][..], &Pipe::Lit(Lit::Word(3))), "a pipeline that ends in a number is a sequence");
+    let put = app("put", vec![word(1), word(2)]);
+    assert_eq!((&steps[..], three), (&[put, app("count", vec![])][..], &word(3)), "a pipeline that ends in a number is a sequence");
     let distinct = || app("distinct", vec![]);
     let index = |mut a: Vec<Pipe>| {
-        a.insert(0, Pipe::Lit(Lit::Word(0)));
+        a.insert(0, word(0));
         app("index", a)
     };
     let g = Pipe::Var(Slot::Local("g".into(), Holds::Value));
@@ -150,7 +160,7 @@ fn operators_nest_by_precedence() {
     let Some((o, cs)) = op_written(&ors) else { panic!("{p:?}") };
     assert_eq!(o, "||");
     let n = Pipe::Var(Slot::Local("n".into(), Holds::Value));
-    let three_quarters = op("/", vec![op("*", vec![n, Pipe::Lit(Lit::Word(3))]), Pipe::Lit(Lit::Word(4))]);
+    let three_quarters = op("/", vec![op("*", vec![n, word(3)]), word(4)]);
     assert_eq!(op_written(&cs[0]), Some((">".to_string(), vec![app("id", vec![]), three_quarters])));
     assert_eq!(cs[1], app("id", vec![]));
     let p = read("[num]", "(filter (id + 1 > 2 && !id || id == 3))");
@@ -161,7 +171,7 @@ fn operators_nest_by_precedence() {
     assert!(matches!(op_written(&ands[1]), Some((o, a)) if o == "!" && a.len() == 1));
     let Pipe::App(Fun::Def(gt), gt_args) = &ands[0] else { panic!("{p:?}") };
     assert!(gt.def.inline && gt.def.full() == "num.>", "> is the @inline def of num");
-    assert_eq!(&gt_args[..], &[op("+", vec![app("id", vec![]), Pipe::Lit(Lit::Word(1))]), Pipe::Lit(Lit::Word(2))]);
+    assert_eq!(&gt_args[..], &[op("+", vec![app("id", vec![]), word(1)]), word(2)]);
     assert_eq!(show(&p), "(filter (id + 1 > 2 && !id || id == 3))", "printed infix as written");
     let Pipe::App(Fun::Def(and), _) = &ors[0] else { panic!("{p:?}") };
     assert!(and.def.inline && and.def.full() == "num.&&" && matches!(and.def.params[1].ty, Ty::Fn(..)), "&& is the @inline def of num, its later operand a function");
@@ -180,7 +190,7 @@ fn numbers_and_hyphens() {
     assert_eq!(probe("k = 0", "(table num num)", "id |> (if (k-1 > count-count) id id)").unwrap().1, probe("k = 0", "(table num num)", "id |> (if (k - 1 > count - count) id id)").unwrap().1);
     let p = read("[num]", "(if 1 empty distinct distinct)");
     let resolve = |n: &str| crate::builtins::resolve(n).unwrap();
-    assert_eq!(p, app("if", vec![Pipe::Lit(Lit::Word(1)), resolve("empty"), resolve("distinct"), app("distinct", vec![])]));
+    assert_eq!(p, app("if", vec![word(1), resolve("empty"), resolve("distinct"), app("distinct", vec![])]));
 }
 
 #[test]
@@ -199,12 +209,12 @@ fn assignments() {
         let (c, p) = at(s);
         assert_eq!(p, Pipe::assign(global(&c, "k"), v), "{s}");
     };
-    assign("k = 4", Pipe::Lit(Lit::Word(4)));
-    assign("k = inf", Pipe::Lit(Lit::Word(INF)));
-    assign("k = inf + 1", op("+", vec![Pipe::Lit(Lit::Word(INF)), Pipe::Lit(Lit::Word(1))]));
+    assign("k = 4", word(4));
+    assign("k = 0xffffffffffffffff", Pipe::Lit(Lit::Word(u64::MAX, Ty::parse("num").unwrap(), "0xffffffffffffffff".into())));
+    assert_eq!(show(&at("k = inf + 1").1), "program.k = inf + 1", "inf is a call of std's def, written as it is");
     assign("k = id", app("id", vec![]));
     let (c, p) = at("k = id * 2 + 1 |> id");
-    let rhs = op("+", vec![op("*", vec![app("id", vec![]), Pipe::Lit(Lit::Word(2))]), Pipe::Lit(Lit::Word(1))]);
+    let rhs = op("+", vec![op("*", vec![app("id", vec![]), word(2)]), word(1)]);
     assert_eq!(p, Pipe::Seq(vec![Pipe::assign(global(&c, "k"), rhs), app("id", vec![])]));
     let e = probe(globals, "num", "t = inf").unwrap_err();
     assert!(e.contains("t holds (table num num), so it cannot be bound to num: inf gives num"), "{e}");
@@ -243,9 +253,9 @@ fn nested_assignments_bind_once() {
 #[test]
 fn calls_follow_signatures() {
     let (c, p) = probe("k = 0", "num", "(assert k \"later\")").unwrap();
-    assert_eq!(p, app("assert", vec![Pipe::global(global(&c, "k")), Pipe::Lit(Lit::Str("later".into()))]));
+    assert_eq!(p, app("assert", vec![Pipe::global(global(&c, "k")), text(&c, "later")]));
     let id = || app("id", vec![]);
-    assert_eq!(read("num", "(if (id + 1) id id)"), app("if", vec![op("+", vec![id(), Pipe::Lit(Lit::Word(1))]), id(), id()]));
+    assert_eq!(read("num", "(if (id + 1) id id)"), app("if", vec![op("+", vec![id(), word(1)]), id(), id()]));
     let (c, p) = probe("k = 0", "num", "(if k id id)").unwrap();
     assert_eq!(p, app("if", vec![Pipe::global(global(&c, "k")), id(), id()]), "a global variable in an expression");
 }

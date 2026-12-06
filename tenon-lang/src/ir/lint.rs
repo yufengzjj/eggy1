@@ -108,8 +108,8 @@ impl Lint<'_> {
 
     fn atom_ty(&self, a: &Atom) -> Ty {
         match a {
-            Atom::Num(_) => super::lower::num(),
-            Atom::Text(_) => super::lower::text(),
+            Atom::Lit(i) => self.p.literals.get(*i as usize).map_or(Ty::Nothing, |l| l.ty.clone()),
+            Atom::Word(_, t) => t.clone(),
             Atom::Local(l) => self.f.locals.get(*l as usize).map_or(Ty::Nothing, |x| x.ty.clone()),
             Atom::Nothing => Ty::Nothing,
         }

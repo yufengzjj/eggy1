@@ -49,16 +49,15 @@ eggy1 --show-builtins
 (extern @pure (pipe.same r:a? x:a?) num where a: eq)
 
 # --- module num (the language, which every program opens)
-# Non-negative integers and inf, greater than all of them; the type of integer literals.
-(foreign @integers num word)
+# Non-negative integers and inf, greater than all of them.
+(foreign num word)
+(literal integer num)
 (infix left 1 ||)
 (infix left 2 &&)
 (prefix 3 !)
 (infix none 4 == != < <= > >=)
 (infix left 5 + -)
 (infix left 6 * /)
-# The number greater than every other, which arithmetic takes as +infinity.
-(extern @pure (num.inf) num)
 # 1 when a is 0.
 (extern @prefix @pure (num.! a:num) num)
 (trait @equality (eq a) @pure (== x:a y:a) num)
@@ -77,6 +76,7 @@ eggy1 --show-builtins
   (extern @pure (/ x:num y:num) num))
 # a rule: a tuple has eq and ord where the type of each position has them, compared position by position, ordered by the first position that differs
 # defined by def:
+@inline (num.inf)
 @inline (num.!= x y)
 @inline (num.&& a b)
 @inline (num.|| a b)
@@ -85,8 +85,11 @@ eggy1 --show-builtins
 @inline (num.>= x y)
 
 # --- module io (the language, which every program opens)
-# Texts; the type of the string literals.
-(foreign @strings text str)
+# Texts.
+(foreign text str)
+(literal string text io.of_literal)
+# The text of a string literal, which the program reads when it starts.
+(extern @pure (io.of_literal @literal s) text)
 # The values x written to stderr, each by its show, separated by spaces.
 (extern (io.print x:a...) where a: show)
 # Nothing when c is not 0; else the run ends with the error msg.

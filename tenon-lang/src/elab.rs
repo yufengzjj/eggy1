@@ -570,7 +570,7 @@ impl<'a> Elab<'a> {
     /// previous step's output where there is one.
     fn value_alone(&self, f: Pipe, ty: &Ty) -> Pipe {
         let (ps, r) = ty.params_of();
-        let holes = ps.iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One, tail: false }).collect();
+        let holes = ps.iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One, tail: false, literal: false }).collect();
         Pipe::Apply(Arc::new(Apply { head: Head::Value(f, Vec::new()), holes, takes_previous: self.has_previous, result: r.clone(), feed: Default::default() }))
     }
 
@@ -603,7 +603,7 @@ impl<'a> Elab<'a> {
         if !c.at_close() {
             return Err(format!("{shown} takes {} argument{}: it is {ty}", ps.len(), if ps.len() == 1 { "" } else { "s" }));
         }
-        let holes: Vec<Param> = ps[i..].iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One, tail: false }).collect();
+        let holes: Vec<Param> = ps[i..].iter().map(|t| Param { name: String::new(), ty: (*t).clone(), rep: Rep::One, tail: false, literal: false }).collect();
         let takes_previous = self.has_previous && !holes.is_empty();
         Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes, takes_previous, result: r.clone(), feed: Default::default() })))
     }
@@ -978,9 +978,6 @@ impl<'a> Elab<'a> {
             };
             self.used.push(n.into());
             return Ok(if step { self.lone(p, &self.sig_named(n)) } else { p });
-        }
-        if let Some(l) = super::names::constant(n) {
-            return Ok(Pipe::Lit(l));
         }
         if let Some(s) = get(n).filter(|s| s.gives_nothing()) {
             return self.no_result(n, &s, Vec::new());
@@ -1516,7 +1513,7 @@ impl<'a> Elab<'a> {
             self.use_param(n, some_value())?;
             return Ok(name_read(n.into()));
         }
-        if self.param(n).is_none() && !self.value_var(n) && super::names::constant(n).is_none() {
+        if self.param(n).is_none() && !self.value_var(n) {
             if self.bare_fn(n).is_some_and(|no_last| self.has_previous || no_last) {
                 return self.name_step(n);
             }
@@ -1534,8 +1531,8 @@ impl<'a> Elab<'a> {
             Node::Ops(parts) => return self.expr(&*arranged(parts)?),
             Node::Applied { sym, prefix: false, operands } => self.infix(sym, operands)?,
             Node::Applied { sym, prefix: true, operands } => self.infix(&super::lexer::prefix_key(sym), operands)?,
-            Node::Num(n) => Pipe::Lit(Lit::Word(*n)),
-            Node::Str(t) => Pipe::Lit(Lit::Str((*t).into())),
+            Node::Num(n) => Pipe::Lit(number(n)?),
+            Node::Str(t) => Pipe::Lit(string(t)?),
             Node::Assign(..) => return Err(NO_ASSIGN.into()),
             _ => return self.operand(x, &Ty::Var(ELEM)),
         })
@@ -1659,13 +1656,41 @@ impl<'a> Elab<'a> {
     }
 }
 
+/// The literal the number `n` is, as the `(literal integer ...)` items seen here bind it.
+fn number(n: &super::lexer::Number) -> Result<Lit, String> {
+    use super::names::{Binds, LitKind};
+    let kind = n.suffix().map_or(LitKind::Integer, LitKind::Suffix);
+    let bound = super::names::with(|s| s.literal_binding(kind, &n.written).map(|b| b.map(|b| b.binds.clone())))?;
+    match (bound, n.value) {
+        (Some(Binds::Integers(ty)), Some(v)) => Ok(Lit::Word(v, ty, n.written.as_ref().into())),
+        (Some(Binds::Suffix(_, f, ty)), _) => Ok(converted(n.digits(), f, ty, &n.written)),
+        (_, Some(_)) => Err(format!("no (literal integer ...) is visible: {} has no type", n.written)),
+        (_, None) => Err(format!("unknown literal suffix {} in {}", n.suffix().unwrap_or_default(), n.written)),
+    }
+}
+
+/// The literal the string of content `t` is, as the `(literal string ...)` item seen here binds it.
+fn string(t: &str) -> Result<Lit, String> {
+    let written = super::lexer::quoted(t);
+    match super::names::with(|s| s.literal_binding(super::names::LitKind::Str, &written).map(|b| b.map(|b| b.binds.clone())))? {
+        Some(super::names::Binds::Strings(ty, f)) => Ok(converted(t, f, ty, &written)),
+        _ => Err(format!("no (literal string ...) is visible: {written} has no type")),
+    }
+}
+
+/// The literal written `written` that the function `f` converts from `text` to a value of `ty`
+/// when the program starts.
+fn converted(text: &str, f: String, ty: super::types::Ty, written: &str) -> Lit {
+    let id = super::vars::literal_id(super::ast::Literal { text: text.into(), callee: f.into(), ty: ty.clone() });
+    Lit::Conv(id, ty, written.into())
+}
+
 /// The type of the value `p` gives where its writing gives it: a literal of the type declared
 /// for it, a call written with an operator of the result its declaration gives, where that is
 /// no type variable; `None` for anything else.
 pub(crate) fn written_ty(p: &Pipe) -> Option<Ty> {
     match p {
-        Pipe::Lit(Lit::Word(_)) => super::types::Spelling::Integers.ty().cloned(),
-        Pipe::Lit(Lit::Str(_)) => super::types::Spelling::Strings.ty().cloned(),
+        Pipe::Lit(l) => Some(l.ty().clone()),
         Pipe::App(Fun::Builtin(b), _) if b.sig.is_op() && !b.sig.result.has_vars() => Some(b.sig.result.clone()),
         Pipe::App(Fun::Def(c), _) if c.def.sig.is_op() && !c.def.sig.result.has_vars() => Some(c.def.sig.result.clone()),
         _ => None,

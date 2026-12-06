@@ -253,38 +253,26 @@ fn foreign_declarations_and_literals() {
     super::install();
     use crate::types::{Spelling, foreign_type, foreign_types};
     let read = |item: &str, before: &[crate::types::ForeignType]| foreign_type(item, "m", Some("d".into()), before);
-    assert_eq!(read("(foreign @integers int word)", &[]).unwrap().decl(), "(foreign @integers int word)");
-    assert_eq!(read("(foreign @strings name str)", &[]).unwrap().spelling, Some(Spelling::Strings));
+    assert_eq!(read("(foreign int word)", &[]).unwrap().decl(), "(foreign int word)");
     assert_eq!(read("(foreign count word)", foreign_types()).unwrap().spelling, None);
+    assert_eq!(read("(foreign @brackets (vec a) seq)", foreign_types()).unwrap_err(), "@brackets is declared on array and on vec: one type has it");
     for (item, msg) in [
-        ("(foreign @integers int word)", "@integers is declared on num and on int: one type has it"),
-        ("(foreign @strings name str)", "@strings is declared on text and on name: one type has it"),
-        ("(foreign @brackets (vec a) seq)", "@brackets is declared on array and on vec: one type has it"),
-    ] {
-        assert_eq!(read(item, foreign_types()).unwrap_err(), msg);
-    }
-    for (item, msg) in [
-        ("(foreign @integers int str)", "int: @integers needs the carrier word; found str"),
-        ("(foreign @strings name obj)", "name: @strings needs the carrier str; found obj"),
-        ("(foreign @integers @strings n word)", "n: a type has one spelling; found @integers and @strings"),
-        ("(foreign @brackets @integers (w a) seq)", "w: a type has one spelling; found @brackets and @integers"),
         ("(foreign @brackets (w a) obj)", "w: @brackets needs the carrier seq; found obj"),
         ("(foreign @brackets (w a b) seq)", "w: seq carries the values of the one parameter of a type, as in (array a)"),
-        ("(foreign @integers (w a) word)", "w: @integers is on a type without parameters"),
-        ("(foreign @floats f word)", "f: unknown attribute @floats; known: @integers @strings @brackets"),
+        ("(foreign @integers int word)", "int: unknown attribute @integers; known: @brackets"),
+        ("(foreign @floats f word)", "f: unknown attribute @floats; known: @brackets"),
         ("(foreign w seq)", "w: seq carries the values of the one parameter of a type, as in (array a)"),
         ("(foreign w words)", "w: unknown carrier words; carriers: word str seq obj"),
     ] {
         assert_eq!(read(item, &[]).unwrap_err(), msg);
     }
-    assert_eq!((Spelling::Integers.ty(), Spelling::Strings.ty(), Spelling::Brackets.ty()), (Some(&Ty::parse("num").unwrap()), Some(&Ty::parse("text").unwrap()), None));
+    assert_eq!(Spelling::Brackets.elem().map(|e| e.name()), Some("array"));
     assert_eq!(read("(foreign @brackets (vec a) seq)", &[]).unwrap().decl(), "(foreign @brackets (vec a) seq)");
     assert_eq!(read("(foreign (set a) seq)", foreign_types()).unwrap().spelling, None);
     assert_eq!((Ty::parse("[num]").unwrap(), Ty::parse("[num]").unwrap().to_string()), (Ty::parse("(array num)").unwrap(), "[num]".to_string()));
-    assert_eq!(get("inf").unwrap().decl(), "(extern @pure (inf) num)");
-    assert_eq!(constant(&builtin("num.inf").unwrap()), Some(crate::ast::Lit::Word(u64::MAX)));
-    assert_eq!(constant(&builtin("time.clock").unwrap()), None, "clock is not @pure");
-    assert_eq!(constant(&builtin("list.empty").unwrap()), None, "[a] is no literal type");
+    assert!(get("inf").is_none(), "inf is a def of num");
+    assert_eq!(get("io.of_literal").unwrap().decl(), "(extern @pure (of_literal @literal s) text)");
+    assert!(get("io.of_literal").unwrap().converts_literals() && !get("io.print").unwrap().converts_literals());
 }
 
 /// A def that calls `s` on its parameters `a0`, `a1`, ..., each of its declared type with `num`
@@ -315,13 +303,12 @@ fn sample(s: &crate::types::Sig) -> String {
 #[test]
 fn every_builtin_parses_to_its_application() {
     super::install();
-    for s in all() {
+    for s in all().iter().filter(|s| !s.converts_literals()) {
         let def = sample(s);
         let c = super::syntax::compiled(&def).unwrap_or_else(|e| panic!("{def}: {e}"));
         let d = c.defs.iter().rev().find(|d| d.full() == "program.probe").unwrap();
         match &*d.pipeline {
             crate::ast::Pipe::App(crate::ast::Fun::Builtin(b), _) => assert_eq!(b.sig.full(), s.full(), "{def}"),
-            crate::ast::Pipe::Lit(l) => assert_eq!(Some(l), crate::builtins::constant(&crate::builtins::builtin(&s.full()).unwrap()).as_ref(), "{def} is folded"),
             p => panic!("{def}: {p:?}"),
         }
     }

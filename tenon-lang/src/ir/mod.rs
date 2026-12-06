@@ -19,7 +19,7 @@ pub use crate::types::{Hint, Rep as ParamRep, Sum, Ty};
 pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
 pub(crate) use lower::{Left, Lowered, State};
-pub use lower::{callee, extern_decl, extern_methods, extern_path, extern_sig, foreign_path, lower, lower_with, num, opt_tags, role_of, role_trait, rust_trait, text};
+pub use lower::{callee, extern_decl, extern_methods, extern_path, extern_sig, foreign_path, lower, lower_with, opt_tags, role_of, role_trait, rust_trait};
 pub use mono::mono;
 pub use own::ownership;
 pub use text::Text;
@@ -44,7 +44,21 @@ pub struct Program {
     pub main: FnDef,
     /// The program has a value, written by this dictionary of `show` where the check gave one.
     pub value: Option<Option<DictExpr>>,
+    /// The literals it converts when it starts, by `LitId`, in that order.
+    pub literals: Vec<LitDef>,
     pub(crate) names: Arc<text::Names>,
+}
+
+/// The number of a literal the program converts when it starts.
+pub type LitId = u32;
+
+/// A literal the program converts when it starts: the text the function `callee` reads (a
+/// number's digits, a string's content) and the type of the value it gives.
+#[derive(Clone, Debug)]
+pub struct LitDef {
+    pub text: Arc<str>,
+    pub callee: Callee,
+    pub ty: Ty,
 }
 
 /// What has been done to a program.
@@ -209,8 +223,10 @@ pub enum StmtKind {
 /// An operand: a literal, a local, or no value.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Atom {
-    Num(u64),
-    Text(Arc<str>),
+    /// An integer literal without a suffix, its value a word, of that type.
+    Word(u64, Ty),
+    /// The literal of that number, which the program converts when it starts (`Program::literals`).
+    Lit(LitId),
     Local(LocalId),
     #[default]
     Nothing,

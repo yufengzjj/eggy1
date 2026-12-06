@@ -152,13 +152,28 @@ pub(crate) fn run_program<T>(p: &Compiled, max_depth: u32, f: impl FnOnce() -> T
     super::eval::clear_failed();
     scoped(|| {
         let main = main_code(p)?;
-        let env = Run::new(p, max_depth);
+        let env = Run::new(p, max_depth, literals(p)?);
         let v = with_frame(&main.size, |own, cells| main.body.run(&mut Ctx { own: own, v: &View { env: &env, table: table(p), plain: &[], cells: cells, fns: &[], dicts: None, next: None } }))?;
         failed().map_or(Ok(()), Err)?;
         let value = main.gives.then_some(v);
         let written = super::run::written(&env, value.as_ref(), p.shows.clone())?;
         Ok((super::run::Ran { value, written }, f()))
     })
+}
+
+/// The literals of `p`, each converted by the function its `(literal ...)` item names, in order.
+pub(crate) fn literals(p: &Compiled) -> Result<Rc<[Value]>, Error> {
+    let ls = &p.globals.literals;
+    if ls.is_empty() {
+        return Ok(Rc::from([]));
+    }
+    let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH, Rc::from([]));
+    ls.iter()
+        .map(|l| match super::builtins::builtin(&l.callee).map(|b| b.imp.clone()) {
+            Some(super::builtins::Impl::Native(f)) => f.call(&Call::of_ir(&NoFns, &[], &env), Last::Own(Value::Str(l.text.clone()))),
+            _ => Err(Error::new(format!("{} has no code to convert {}", l.callee, crate::lexer::quoted(&l.text)))),
+        })
+        .collect()
 }
 
 /// The method `m` of the implementation `imp`, a `def`, on the values `vals` (function values
@@ -241,9 +256,10 @@ impl IrArgs for ValFns<'_> {
 /// (`Compiled::function`).
 pub(crate) fn function_of<'p>(p: &'p Compiled, d: &Arc<Def>) -> Result<super::fun::Fun<'p>, Error> {
     let code = p.with_value_of(d, |fd, st| Cc::new(fd, st).function())?.map_err(Error::new)?;
-    let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH);
+    let literals = literals(p)?;
+    let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH, literals.clone());
     let v = with_frame(&code.size, |own, cells| code.body.run(&mut Ctx { own: own, v: &View { env: &env, table: table(p), plain: &[], cells: cells, fns: &[], dicts: None, next: None } }))?;
-    Ok(super::fun::Fun::ir_own(FnRef::Val(fn_of(v)?), p))
+    Ok(super::fun::Fun::ir_own(FnRef::Val(fn_of(v)?), p, literals))
 }
 
 /// Runs the top-level steps of `p` from `from` on, after steps that left in their sequences
@@ -252,7 +268,7 @@ pub(crate) fn function_of<'p>(p: &'p Compiled, d: &Arc<Def>) -> Result<super::fu
 pub(crate) fn run_items(p: &Compiled, from: usize, before: &[ir::Left], values: &[Vec<Value>]) -> Result<(Vec<ir::Left>, Vec<Vec<Value>>), Error> {
     let (code, left) = p.with_items(from, before, |fd, st| Cc::new(fd, st).function())?;
     let code = code.map_err(Error::new)?;
-    let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH);
+    let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH, literals(p)?);
     let v = with_frame(&code.size, |own, cells| {
         for (p, v) in code.params.iter().zip(values.iter().flatten()) {
             if let ParamAt::Value(Some(at)) = p {
@@ -1820,13 +1836,13 @@ impl<'f> Cc<'f> {
     /// taken where `here` binds it and nothing else reads it.
     fn operand(&mut self, a: &Atom, fused: &mut Vec<(LocalId, Ex)>, here: Here) -> R<Ex> {
         let l = match a {
-            Atom::Num(n) => {
+            Atom::Word(n, _) => {
                 let n = *n;
                 return Ok(Ex::W(Box::new(move |_| Ok(n))));
             }
-            Atom::Text(t) => {
-                let t = t.clone();
-                return Ok(Ex::V(Box::new(move |_| Ok(Value::Str(t.clone())))));
+            Atom::Lit(i) => {
+                let i = *i as usize;
+                return Ok(Ex::V(Box::new(move |cx| cx.env.cx.shared.literal(i))));
             }
             Atom::Nothing => return Ok(Ex::V(Box::new(|_| Ok(Value::Nothing)))),
             Atom::Local(l) => *l,
@@ -1884,7 +1900,7 @@ impl<'f> Cc<'f> {
             Rhs::Call(c) => self.call(c, fused, here)?,
             Rhs::Builtin(b) => self.builtin(b, fused, here)?,
             Rhs::Same(a, b) if [a, b].iter().all(|x| match x {
-                Atom::Num(_) => true,
+                Atom::Word(..) => true,
                 Atom::Local(l) => self.local(*l).ty.carrier() == Some(super::rep::Carrier::Word),
                 _ => false,
             }) => {
@@ -2500,54 +2516,58 @@ impl CallCode {
     fn run(&self, cx: &mut Ctx) -> Result<Value, Error> {
         let (code, table) = self.target.code(cx.env.passes, cx.table)?;
         let dicts = self.dicts.eval(cx.dicts);
-        with_frame(&code.size, |own, cells| {
-            let mut pres = Vec::new();
+        with_frame(&code.size, |own, cells| self.in_frame(cx, code, table, dicts, own, cells))
+    }
+
+    // Out of line, so `with_frame`'s arms pass the captures as arguments, not as an aggregate copy that stalls store forwarding.
+    #[inline(never)]
+    fn in_frame(&self, cx: &mut Ctx, code: &FnCode, table: &Arc<Table>, dicts: Option<Arc<[Dict]>>, own: &mut [Value], cells: &[Slot]) -> Result<Value, Error> {
+        let mut pres = Vec::new();
+        for (a, p) in self.args.iter().zip(code.params.iter()) {
+            match (a, p) {
+                (Arg::Val(e), ParamAt::Value(Some(at))) => e.put(cx, own, cells, *at)?,
+                (Arg::Val(e), ParamAt::Value(None)) => drop(e.eval(cx)?),
+                (Arg::Fn(f), ParamAt::Fn(_)) => pres.push(f.pre(cx)?),
+                (Arg::Val(e), ParamAt::Fn(_)) => pres.push(Some(fn_of(e.eval(cx)?)?)),
+                (Arg::Fn(f), ParamAt::Value(s)) => {
+                    let v = Value::Fn(f.value(cx, false)?);
+                    if let Some(at) = s {
+                        put(own, cells, *at, v);
+                    }
+                }
+                (Arg::Branch(_), _) => return Err(Error::new("internal error: a branch passed to a function")),
+            }
+        }
+        match (&self.input, code.input) {
+            (Some(e), Some(at)) => e.put(cx, own, cells, at)?,
+            (Some(e), None) => drop(e.eval(cx)?),
+            (None, _) => {}
+        }
+        let env = cx.env;
+        let view;
+        let mut fns = Vec::new();
+        if !pres.is_empty() {
+            view = cx.view();
+            fns.reserve(pres.len());
+            let mut pres = pres.into_iter();
             for (a, p) in self.args.iter().zip(code.params.iter()) {
-                match (a, p) {
-                    (Arg::Val(e), ParamAt::Value(Some(at))) => e.put(cx, own, cells, *at)?,
-                    (Arg::Val(e), ParamAt::Value(None)) => drop(e.eval(cx)?),
-                    (Arg::Fn(f), ParamAt::Fn(_)) => pres.push(f.pre(cx)?),
-                    (Arg::Val(e), ParamAt::Fn(_)) => pres.push(Some(fn_of(e.eval(cx)?)?)),
-                    (Arg::Fn(f), ParamAt::Value(s)) => {
-                        let v = Value::Fn(f.value(cx, false)?);
-                        if let Some(at) = s {
-                            put(own, cells, *at, v);
-                        }
-                    }
-                    (Arg::Branch(_), _) => return Err(Error::new("internal error: a branch passed to a function")),
+                if let ParamAt::Fn(_) = p {
+                    let pre = pres.next().flatten();
+                    fns.push(match a {
+                        Arg::Fn(f) => f.get(&view, pre),
+                        Arg::Val(_) | Arg::Branch(_) => pre.map_or(FnRef::Gone, FnRef::Val),
+                    });
                 }
             }
-            match (&self.input, code.input) {
-                (Some(e), Some(at)) => e.put(cx, own, cells, at)?,
-                (Some(e), None) => drop(e.eval(cx)?),
-                (None, _) => {}
+        }
+        match self.depth {
+            0 => code.run(env, table, own, cells, &mut fns, dicts),
+            1 => env.deeper(|| code.name.clone(), || code.run(env, table, own, cells, &mut fns, dicts)),
+            k => {
+                let mut once = Some(move || code.run(env, table, own, cells, &mut fns, dicts));
+                deeper_by(env, &code.name, k, &mut || once.take().expect("one call")())
             }
-            let env = cx.env;
-            let view;
-            let mut fns = Vec::new();
-            if !pres.is_empty() {
-                view = cx.view();
-                fns.reserve(pres.len());
-                let mut pres = pres.into_iter();
-                for (a, p) in self.args.iter().zip(code.params.iter()) {
-                    if let ParamAt::Fn(_) = p {
-                        let pre = pres.next().flatten();
-                        fns.push(match a {
-                            Arg::Fn(f) => f.get(&view, pre),
-                            Arg::Val(_) | Arg::Branch(_) => pre.map_or(FnRef::Gone, FnRef::Val),
-                        });
-                    }
-                }
-            }
-            match self.depth {
-                0 => code.run(env, table, own, cells, &mut fns, dicts),
-                1 => env.deeper(|| code.name.clone(), || code.run(env, table, own, cells, &mut fns, dicts)),
-                k => {
-                    let mut once = Some(move || code.run(env, table, own, cells, &mut fns, dicts));
-                    deeper_by(env, &code.name, k, &mut || once.take().expect("one call")())
-                }
-            }
-        })
+        }
     }
 
     /// The call of the function whose body runs, made in tail position: kept for that body's

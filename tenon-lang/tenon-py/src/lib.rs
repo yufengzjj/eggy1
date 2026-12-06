@@ -7,7 +7,8 @@ use pyo3::types::{PyFloat, PyList, PyString, PyTuple};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::OnceLock;
-use tenon_lang::{Compiled, INF, Library, Obj, Options, Value};
+use tenon_lang::rt::num::INF;
+use tenon_lang::{Compiled, Library, Obj, Options, Ty, Value};
 
 pyo3::create_exception!(tenon, Error, PyException, "An error of reading, checking or running a program.");
 
@@ -43,21 +44,29 @@ fn tenon_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     module(m, Vec::new)
 }
 
-/// `v` as a Python value.
-fn to_py(py: Python<'_>, v: &Value) -> PyResult<Py<PyAny>> {
+/// `v`, a value of the type `t` where it is known, as a Python value: std's `inf` of `num` is
+/// `math.inf`.
+fn to_py(py: Python<'_>, v: &Value, t: Option<&Ty>) -> PyResult<Py<PyAny>> {
     Ok(match v {
-        Value::Word(n) if *n == INF => PyFloat::new(py, f64::INFINITY).into_any().unbind(),
+        Value::Word(INF) if t.and_then(Ty::foreign_name) == Some("num") => PyFloat::new(py, f64::INFINITY).into_any().unbind(),
         Value::Word(n) => n.into_pyobject(py)?.into_any().unbind(),
         Value::Str(s) => PyString::new(py, s).into_any().unbind(),
-        Value::Seq(vs) => PyList::new(py, vs.iter().map(|x| to_py(py, x)).collect::<PyResult<Vec<_>>>()?)?.into_any().unbind(),
-        Value::Tuple(vs) => PyTuple::new(py, vs.iter().map(|x| to_py(py, x)).collect::<PyResult<Vec<_>>>()?)?.into_any().unbind(),
+        Value::Seq(vs) => PyList::new(py, vs.iter().map(|x| to_py(py, x, t.and_then(Ty::elem))).collect::<PyResult<Vec<_>>>()?)?.into_any().unbind(),
+        Value::Tuple(vs) => {
+            let ts = t.and_then(Ty::positions);
+            PyTuple::new(py, vs.iter().enumerate().map(|(i, x)| to_py(py, x, ts.and_then(|ts| ts.get(i)))).collect::<PyResult<Vec<_>>>()?)?.into_any().unbind()
+        }
         Value::Sum(_, carried) => {
             let tag = v.tag_name().expect("a value of a sum has a tag");
             match carried {
                 None if Some(&tag) == Value::none().tag_name().as_ref() => py.None(),
-                Some(x) if Some(&tag) == Value::some(Value::Nothing).tag_name().as_ref() => to_py(py, x)?,
+                Some(x) if Some(&tag) == Value::some(Value::Nothing).tag_name().as_ref() => to_py(py, x, t.and_then(Ty::opt_of))?,
                 _ => {
-                    let value = carried.as_deref().map(|x| to_py(py, x)).transpose()?;
+                    let ty = match t {
+                        Some(Ty::Sum(s)) => s.tag(&tag).flatten(),
+                        _ => None,
+                    };
+                    let value = carried.as_deref().map(|x| to_py(py, x, ty)).transpose()?;
                     Py::new(py, Tagged { tag: tag.to_string(), value })?.into_any()
                 }
             }
@@ -124,7 +133,8 @@ impl Program {
         let d = Options::default();
         let options = Options { max_depth: max_depth.unwrap_or(d.max_depth), print: Some(sink(print, &failed)) };
         let ran = after(tenon_lang::execute(&self.compiled, &options).map_err(error), &failed)?;
-        ran.value.map_or_else(|| Ok(py.None()), |v| to_py(py, &v))
+        let ty = self.compiled.value_type();
+        ran.value.map_or_else(|| Ok(py.None()), |v| to_py(py, &v, ty.as_ref()))
     }
 
     /// The type of the program's value, as the language writes it.
@@ -165,7 +175,7 @@ impl Session {
         let r = r.map_err(error)?;
         self.warnings = r.warnings;
         self.shown = r.shown;
-        r.value.map_or_else(|| Ok(py.None()), |v| to_py(py, &v))
+        r.value.map_or_else(|| Ok(py.None()), |v| to_py(py, &v, r.ty.as_ref()))
     }
 }
 

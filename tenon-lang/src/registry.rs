@@ -723,6 +723,7 @@ pub(crate) fn check_rust(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), Str
 /// dictionaries.
 fn fits_param(s: &Shape, p: &super::types::Param, each: Option<u32>) -> bool {
     match (s, p.rep, &p.ty) {
+        _ if p.literal => *s == Shape::Str,
         (Shape::TailParam(a), _, Ty::Fn(x, _)) => p.tail && fits(a, x),
         (Shape::TailParam(_), ..) => false,
         _ if p.tail => false,
@@ -782,7 +783,7 @@ pub struct Global(pub(crate) GlobalAt);
 pub(crate) enum GlobalAt {
     Var(usize),
     /// The variable of that number of compiled code, a number in the cell.
-    Word(usize, &'static std::thread::LocalKey<std::cell::Cell<u64>>),
+    Word(usize, &'static std::thread::LocalKey<super::rt::WordCell>),
     /// The variable of that number of compiled code of another type, read and bound as a value.
     Value(usize, fn() -> super::eval::Value, fn(super::eval::Value)),
 }
@@ -798,7 +799,7 @@ impl std::fmt::Debug for GlobalAt {
 }
 
 impl Global {
-    pub(crate) const fn compiled(i: usize, cell: &'static std::thread::LocalKey<std::cell::Cell<u64>>) -> Global {
+    pub(crate) const fn compiled(i: usize, cell: &'static std::thread::LocalKey<super::rt::WordCell>) -> Global {
         Global(GlobalAt::Word(i, cell))
     }
 
@@ -806,21 +807,25 @@ impl Global {
         Global(GlobalAt::Value(i, read, bind))
     }
 
-    /// The number it holds in the scope under way, `INF` outside any run.
+    /// The number it holds in the scope under way; `None` where it holds none, as outside any
+    /// run.
     #[inline]
-    pub fn word(self) -> u64 {
+    pub fn word(self) -> Option<u64> {
         match self.0 {
             GlobalAt::Var(i) => super::vars::get(i),
-            GlobalAt::Word(_, c) => c.with(std::cell::Cell::get),
-            GlobalAt::Value(_, read, _) => super::rep::word(&read()),
+            GlobalAt::Word(_, c) => c.with(super::rt::WordCell::held),
+            GlobalAt::Value(_, read, _) => match read() {
+                super::eval::Value::Word(n) => Some(n),
+                _ => None,
+            },
         }
     }
 
-    /// The value it holds in the scope under way.
+    /// The value it holds in the scope under way, a placeholder where it holds none.
     pub fn value(self) -> super::eval::Value {
         match self.0 {
             GlobalAt::Var(i) => super::vars::value(i),
-            GlobalAt::Word(..) => super::eval::Value::Word(self.word()),
+            GlobalAt::Word(..) => self.word().map_or(super::eval::Value::Nothing, super::eval::Value::Word),
             GlobalAt::Value(_, read, _) => read(),
         }
     }

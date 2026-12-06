@@ -13,29 +13,21 @@ pub struct ForeignType {
     pub carrier: Carrier,
     pub module: &'static str,
     pub doc: String,
-    /// The spelling it has: the literals it is the type of (`@integers`, `@strings`), or `[X]`
-    /// (`@brackets`).
+    /// The spelling it has: `[X]` (`@brackets`).
     pub spelling: Option<Spelling>,
 }
 
-/// A spelling of the language a foreign type declares its own by an attribute: integer literals
-/// (`@integers`: `3`, carried as `word`), string literals (`@strings`: `"abc"`, carried as
-/// `str`) or `[X]` (`@brackets`: the type of one parameter carried as `seq`).
+/// A spelling of the language a foreign type declares its own by an attribute: `[X]`
+/// (`@brackets`: the type of one parameter carried as `seq`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spelling {
-    Integers,
-    Strings,
     Brackets,
 }
 
 impl Spelling {
-    const ALL: [(Spelling, &'static str, Carrier, usize); 3] = [
-        (Spelling::Integers, "integers", Carrier::Word, 0),
-        (Spelling::Strings, "strings", Carrier::Str, 0),
-        (Spelling::Brackets, "brackets", Carrier::Seq, 1),
-    ];
+    const ALL: [(Spelling, &'static str, Carrier); 1] = [(Spelling::Brackets, "brackets", Carrier::Seq)];
 
-    fn row(self) -> &'static (Spelling, &'static str, Carrier, usize) {
+    fn row(self) -> &'static (Spelling, &'static str, Carrier) {
         Spelling::ALL.iter().find(|r| r.0 == self).unwrap()
     }
 
@@ -52,22 +44,11 @@ impl Spelling {
         Spelling::ALL.iter().find(|r| r.1 == n).map(|r| r.0)
     }
 
-    /// The literals whose values a carrier holds.
-    pub fn of(c: Carrier) -> Option<Spelling> {
-        Spelling::ALL.iter().find(|r| r.2 == c && r.3 == 0).map(|r| r.0)
-    }
-
     /// The foreign type a registered source declares with it.
     #[inline]
     pub fn elem(self) -> Option<Elem> {
-        static ELEMS: LazyLock<[Option<Elem>; 3]> = LazyLock::new(|| Spelling::ALL.map(|r| foreign_types().iter().position(|t| t.spelling == Some(r.0)).map(|i| Elem(i as u8))));
+        static ELEMS: LazyLock<[Option<Elem>; 1]> = LazyLock::new(|| Spelling::ALL.map(|r| foreign_types().iter().position(|t| t.spelling == Some(r.0)).map(|i| Elem(i as u8))));
         ELEMS[self as usize]
-    }
-
-    /// The type of these literals, which a registered source declares.
-    pub fn ty(self) -> Option<&'static Ty> {
-        static TYS: LazyLock<Vec<(Spelling, Ty)>> = LazyLock::new(|| [Spelling::Integers, Spelling::Strings].into_iter().filter_map(|l| l.elem().map(|e| (l, Ty::Foreign(e, no_args())))).collect());
-        TYS.iter().find(|(l, _)| *l == self).map(|(_, t)| t)
     }
 }
 
@@ -129,7 +110,7 @@ pub(crate) fn foreign_type(item: &str, module: &'static str, doc: Option<String>
     };
     let mut spelling = None;
     for a in &attrs {
-        let Some(l) = Spelling::named(a) else { return Err(format!("{name}: unknown attribute @{a}; known: @integers @strings @brackets")) };
+        let Some(l) = Spelling::named(a) else { return Err(format!("{name}: unknown attribute @{a}; known: @brackets")) };
         if let Some(k) = spelling {
             return Err(format!("{name}: a type has one spelling; found @{} and @{a}", Spelling::name(k)));
         }
@@ -138,9 +119,6 @@ pub(crate) fn foreign_type(item: &str, module: &'static str, doc: Option<String>
         }
         if carrier != l.carrier() {
             return Err(format!("{name}: @{a} needs the carrier {}; found {}", l.carrier().name(), carrier.name()));
-        }
-        if l.row().3 == 0 && !params.is_empty() {
-            return Err(format!("{name}: @{a} is on a type without parameters"));
         }
         spelling = Some(l);
     }
@@ -873,10 +851,16 @@ pub struct Param {
     /// `@tail` on a function parameter of an `extern`: the built-in's result is what a call of
     /// it gives (`Tail`).
     pub tail: bool,
+    /// `@literal` on the one parameter of an `extern` that converts literals: it has no type,
+    /// and the host reads the literal's text.
+    pub literal: bool,
 }
 
 impl Param {
     fn shown(&self, names: &mut Vec<u32>) -> String {
+        if self.literal {
+            return format!("@literal {}", self.name);
+        }
         let suffix = match self.rep {
             Rep::One => "",
             Rep::Many => "...",
@@ -984,6 +968,11 @@ pub(crate) fn settled_text(msg: String) -> String {
 }
 
 impl Sig {
+    /// Whether it converts literals: its one parameter is `@literal`, which no program calls.
+    pub fn converts_literals(&self) -> bool {
+        self.last.as_ref().is_some_and(|p| p.literal)
+    }
+
     /// Whether a call written for `self` fits `o`: the same parameter and last parameter types and
     /// result, the names aside.
     pub(crate) fn same_shape(&self, o: &Sig) -> bool {

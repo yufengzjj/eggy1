@@ -14,6 +14,8 @@ def test_values():
     assert tenon.run("(index 5 (one 1))") is None
     assert tenon.run("(index 0 (one 1))") == 1
     assert tenon.run("inf") == math.inf
+    assert tenon.run("(inf, (one inf), (some inf), 0xffffffffffffffff, inf - 1)") == (math.inf, [math.inf], math.inf, math.inf, math.inf)
+    assert tenon.run("0x1f") == 31
     assert tenon.run("x = 3") is None
 
 
@@ -54,6 +56,7 @@ def test_max_depth():
 def test_session():
     s = tenon.Session()
     assert s.feed("20") == 20
+    assert s.feed("inf") == math.inf and s.shown == "inf"
     assert s.feed("(def (inc x) x + 1)") is None
     assert s.feed("(inc 1)") == 2 and s.shown == "2"
     f = s.feed("inc")

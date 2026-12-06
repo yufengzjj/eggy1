@@ -1,8 +1,6 @@
 //! The tokens of Tenon and the helpers that read source text by them: string
 //! literals, comments and parentheses.
 
-use super::vars::INF;
-
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Tok {
     Open,
@@ -12,7 +10,7 @@ pub(crate) enum Tok {
     CloseList,
     /// `|>`, which separates the steps of a pipeline.
     Pipe,
-    Num(u64),
+    Num(Number),
     Name(String),
     /// Names joined by `::`, a Rust path, which only a registered source writes.
     Path(String),
@@ -29,6 +27,62 @@ pub(crate) enum Tok {
     Dot,
     /// `...` after the type of a parameter written one or more times.
     Ellipsis,
+}
+
+/// A number as written: decimal digits, or hex ones after `0x`, then maybe a suffix, a name
+/// that `_` may set apart; its value where it has no suffix.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Number {
+    pub(crate) written: Box<str>,
+    pub(crate) value: Option<u64>,
+}
+
+impl Number {
+    /// The digits, `0x` included, as the function that converts a literal with a suffix reads them.
+    pub(crate) fn digits(&self) -> &str {
+        &self.written[..digits_len(&self.written)]
+    }
+
+    /// The suffix, without the `_` that may set it apart.
+    pub(crate) fn suffix(&self) -> Option<&str> {
+        let rest = &self.written[digits_len(&self.written)..];
+        (!rest.is_empty()).then(|| rest.strip_prefix('_').unwrap_or(rest))
+    }
+}
+
+/// The length of the digits `s` starts with, `0x` included.
+fn digits_len(s: &str) -> usize {
+    match s.strip_prefix("0x") {
+        Some(h) => 2 + h.bytes().take_while(u8::is_ascii_hexdigit).count(),
+        None => s.bytes().take_while(u8::is_ascii_digit).count(),
+    }
+}
+
+/// The number at the start of `s` and the bytes it takes.
+fn number_at(s: &str) -> Result<(Number, usize), String> {
+    let digits = digits_len(s);
+    let len = digits + s[digits..].bytes().take_while(|c| name_char(*c as char)).count();
+    let written = &s[..len];
+    if digits == 2 && s.starts_with("0x") {
+        return Err(format!("{written}: 0x is followed by hex digits"));
+    }
+    let rest = &s[digits..len];
+    if rest.is_empty() {
+        let value = match written.strip_prefix("0x") {
+            Some(h) => u64::from_str_radix(h, 16),
+            None => written.parse(),
+        };
+        let value = value.map_err(|_| format!("number too large: {written}; a number past 18446744073709551615 has the suffix of a wider type"))?;
+        return Ok((Number { written: written.into(), value: Some(value) }, len));
+    }
+    let suffix = rest.strip_prefix('_').unwrap_or(rest);
+    if !rest.starts_with('_') && rest.starts_with(|c: char| c.is_ascii_hexdigit()) {
+        return Err(format!("write {}_{rest}: a suffix that starts with a-f is separated by _", &s[..digits]));
+    }
+    if !super::names::is_part(suffix) {
+        return Err(format!("{written}: a suffix is a name after the digits, and _ does not group digits"));
+    }
+    Ok((Number { written: written.into(), value: None }, len))
 }
 
 /// Whether white space (or the start or end of the text) stands right before and right after a
@@ -137,10 +191,8 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 (sym_tok(&s[i..i + len], spacing), len)
             }
             c if c.is_ascii_digit() => {
-                let len = cs[i..].iter().take_while(|c| c.is_ascii_digit()).count();
-                let n = &s[i..i + len];
-                let v = n.parse().ok().filter(|v| *v != INF).ok_or_else(|| format!("number too large: {n}"))?;
-                (Tok::Num(v), len)
+                let (n, len) = number_at(&s[i..])?;
+                (Tok::Num(n), len)
             }
             c if name_start(c as char) => {
                 let len = name_len(&s[i..])?;
@@ -272,7 +324,7 @@ pub(crate) fn show_tok(t: Option<&Tok>) -> String {
             Tok::OpenList => "[".into(),
             Tok::CloseList => "]".into(),
             Tok::Pipe => "|>".into(),
-            Tok::Num(n) => n.to_string(),
+            Tok::Num(n) => n.written.to_string(),
             Tok::Name(n) | Tok::Path(n) | Tok::Sym(n, _) => n.clone(),
             Tok::Str(t) => quoted(t),
             Tok::Assign => "=".into(),

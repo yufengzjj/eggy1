@@ -209,8 +209,8 @@ pub(crate) fn begin(time_limit: Option<Global>) {
 /// Whether work taking `secs` more would end past the `time_limit` in force.
 fn past(secs: f64) -> bool {
     let Some(g) = TIME_LIMIT_AT.with(|t| t.get()) else { return false };
-    let at = g.word();
-    at != tenon_lang::INF && clock_ns().saturating_add((secs * 1e9) as u64) >= at.saturating_mul(1_000_000)
+    let Some(at) = g.word().filter(|at| *at != tenon_lang::rt::num::INF) else { return false };
+    clock_ns().saturating_add((secs * 1e9) as u64) >= at.saturating_mul(1_000_000)
 }
 
 /// `past`, the step then skipped (`skipped`): a function that builds or chooses terms gives its

@@ -84,6 +84,8 @@ pub(crate) struct Extern {
     pub(crate) name: String,
     pub(crate) params: Vec<(String, String, bool)>,
     pub(crate) tails: Vec<usize>,
+    /// The parameters written `@literal NAME`, without a type.
+    pub(crate) literals: Vec<usize>,
     pub(crate) result: Option<String>,
     /// The constraints after `where`: each letter and the trait names it needs.
     pub(crate) wheres: Vec<(String, Vec<String>)>,
@@ -247,7 +249,7 @@ pub(crate) fn fixity_item(toks: &[Tok]) -> Result<(super::names::Fixity, Vec<Str
         },
     };
     let level = match r.next() {
-        Some(Tok::Num(n)) if n <= 9 => n as u8,
+        Some(Tok::Num(super::lexer::Number { value: Some(n), .. })) if n <= 9 => n as u8,
         _ => {
             r.at -= 1;
             return Err(bad(&r));
@@ -270,6 +272,58 @@ pub(crate) fn fixity_item(toks: &[Tok]) -> Result<(super::names::Fixity, Vec<Str
     r.bump();
     r.end()?;
     Ok((Fixity { assoc, level }, syms))
+}
+
+/// A `(literal ...)` item as written: the type of the literals it binds, written as a name, and
+/// for a suffix or a string the function that converts them, written `MODULE.FN`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum LiteralItem {
+    /// `(literal integer TYPE)`.
+    Integers(String),
+    /// `(literal integer SUFFIX MODULE.FN)`.
+    Suffix(String, String),
+    /// `(literal string TYPE MODULE.FN)`.
+    Strings(String, String),
+}
+
+impl LiteralItem {
+    /// The item as written.
+    pub(crate) fn written(&self) -> String {
+        match self {
+            LiteralItem::Integers(t) => format!("(literal integer {t})"),
+            LiteralItem::Suffix(s, f) => format!("(literal integer {s} {f})"),
+            LiteralItem::Strings(t, f) => format!("(literal string {t} {f})"),
+        }
+    }
+}
+
+/// The `(literal ...)` item `toks` hold.
+pub(crate) fn literal_item(toks: &[Tok]) -> Result<LiteralItem, String> {
+    let shape = "(literal integer TYPE), (literal integer SUFFIX MODULE.FN) or (literal string TYPE MODULE.FN)";
+    let names: Option<Vec<&str>> = match toks {
+        [Tok::Open, inner @ .., Tok::Close] => inner
+            .iter()
+            .map(|t| match t {
+                Tok::Name(n) => Some(n.as_str()),
+                _ => None,
+            })
+            .collect(),
+        _ => None,
+    };
+    let full = |f: &str| match super::names::qualified(f) {
+        Some(_) => Ok(f.to_string()),
+        None => Err(format!("{f}: the function that converts literals is written MODULE.FN")),
+    };
+    let plain = |w: &str, what: &str| match super::names::is_part(w) {
+        true => Ok(w.to_string()),
+        false => Err(format!("{w}: {what} is a name without a module")),
+    };
+    match names.as_deref() {
+        Some(["literal", "integer", t]) => Ok(LiteralItem::Integers(t.to_string())),
+        Some(["literal", "integer", s, f]) => Ok(LiteralItem::Suffix(plain(s, "a suffix")?, full(f)?)),
+        Some(["literal", "string", t, f]) => Ok(LiteralItem::Strings(t.to_string(), full(f)?)),
+        _ => Err(format!("expected {shape}, found {}", toks.iter().map(|t| show_tok(Some(t))).collect::<Vec<_>>().join(" ").replace("( ", "(").replace(" )", ")"))),
+    }
 }
 
 /// The position of the token after the attributes `@ATTR ...` of an item from `at`, a
@@ -670,7 +724,7 @@ impl<'t> Reader<'t> {
     fn atom(&mut self) -> Result<Syn<'t>, String> {
         let at = self.at;
         let node = match self.toks.get(self.at) {
-            Some(Tok::Num(n)) => Node::Num(*n),
+            Some(Tok::Num(n)) => Node::Num(n),
             Some(Tok::Str(s)) => Node::Str(s),
             Some(Tok::Name(n)) if n == "where" => return Err("a program writes no constraints: the check gives them".into()),
             Some(Tok::Name(n)) => Node::Name(n),
@@ -792,11 +846,13 @@ impl<'t> Reader<'t> {
             attrs.remove(i);
             name = prefixed(&name, "extern")?;
         }
-        let mut tails = Vec::new();
+        let (mut tails, mut literals) = (Vec::new(), Vec::new());
         for (i, a) in param_attrs {
             match a.as_str() {
                 "tail" => tails.push(i),
-                a => return Err(format!("{name}: unknown attribute @{a} of a parameter; known: @tail")),
+                "literal" if !params[i].1.is_empty() => return Err(format!("{name}: @literal {}: a @literal parameter has no type; the host reads the literal's text", params[i].0)),
+                "literal" => literals.push(i),
+                a => return Err(format!("{name}: unknown attribute @{a} of a parameter; known: @tail @literal")),
             }
         }
         let result = match self.peek() {
@@ -824,7 +880,7 @@ impl<'t> Reader<'t> {
         }
         self.expect(Tok::Close, || format!(") after the declaration of {name}"))?;
         self.end()?;
-        Ok(Extern { attrs, path, name, params, tails, result, wheres })
+        Ok(Extern { attrs, path, name, params, tails, literals, result, wheres })
     }
 
     /// The attributes `@ATTR ...` of an `extern`, `foreign` or `trait` item or a method, and the
@@ -886,6 +942,10 @@ impl<'t> Reader<'t> {
                 attrs.push((params.len(), self.name("an attribute after @")?));
             }
             let n = self.name(|| format!("a parameter NAME:TYPE or ) in ({name} ...)"))?;
+            if attrs.last().is_some_and(|(i, a)| *i == params.len() && a == "literal") && !self.at_type_sym(":") {
+                params.push((n, String::new(), false));
+                continue;
+            }
             if !self.type_sym(":") {
                 return Err(format!("expected : after {n}, found {}", self.found()));
             }
@@ -994,7 +1054,7 @@ impl<F: FnOnce() -> String> Expected for F {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::{Fun, Head as Applied, Lit, Pipe, Slot};
+    use crate::ast::{Fun, Head as Applied, Pipe, Slot};
     use crate::lexer::lex;
     use crate::source::{Program, items_of, top_assignment};
     use crate::vars::var;
@@ -1047,7 +1107,6 @@ mod tests {
     fn item(x: &Syn) -> Shape {
         match &x.node {
             Node::Num(_) => leaf("N"),
-            Node::Name(n) if crate::names::constant(n).is_some() => leaf("N"),
             Node::Str(_) => leaf("S"),
             Node::Name(n) | Node::Typed(n, _) => leaf(&full_name(n)),
             Node::Ops(_) | Node::Applied { .. } => leaf("E"),
@@ -1091,8 +1150,8 @@ mod tests {
     fn built(p: &Pipe) -> Shape {
         let applied = |f: &str, args: &[Pipe]| call(std::iter::once(leaf(f)).chain(args.iter().map(built)).collect());
         match p {
-            Pipe::Lit(Lit::Word(_)) => leaf("N"),
-            Pipe::Lit(Lit::Str(_)) => leaf("S"),
+            Pipe::Lit(l) if l.written().starts_with('"') => leaf("S"),
+            Pipe::Lit(_) => leaf("N"),
             Pipe::Name(n) => leaf(n),
             Pipe::Var(s) => leaf(&slot(s)),
             p if crate::ast::op_of(p).is_some() => leaf("E"),
@@ -1133,7 +1192,7 @@ mod tests {
         let mut last = std::collections::BTreeMap::new();
         let mut tops = Vec::new();
         for (_, it) in items_of(text).unwrap() {
-            if ["(extern", "(rust", "(foreign", "(type", "(trait", "(impl", "(infix", "(prefix"].iter().any(|h| it.starts_with(h)) {
+            if ["(extern", "(rust", "(foreign", "(type", "(trait", "(impl", "(infix", "(prefix", "(literal"].iter().any(|h| it.starts_with(h)) {
                 continue;
             }
             let toks = lex(&it).unwrap();

@@ -31,8 +31,8 @@ impl<'a> Fun<'a> {
     }
 
     /// The function `f` the code of the IR runs, in runs of its own.
-    pub(crate) fn ir_own(f: FnRef<'a>, passes: &'a Compiled) -> Fun<'a> {
-        let shared = Held::Own(Shared::new(super::run::DEFAULT_MAX_DEPTH));
+    pub(crate) fn ir_own(f: FnRef<'a>, passes: &'a Compiled, literals: std::rc::Rc<[super::eval::Value]>) -> Fun<'a> {
+        let shared = Held::Own(Shared::new(super::run::DEFAULT_MAX_DEPTH, literals));
         Fun { id: f.id(), passes, body: IrFun::new(f), shared, run: OnceCell::new() }
     }
 

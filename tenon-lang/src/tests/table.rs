@@ -181,7 +181,7 @@ fn declarations_with_parameters() {
     assert_eq!(get.decl(), "(extern @pure (get k:a t:(table a b)) b? where a: eq)");
     let t = crate::types::foreign_types().iter().find(|t| t.name == "table").unwrap();
     assert_eq!((t.decl(), t.module), ("(foreign (table k v) obj)".to_string(), "table"));
-    assert_eq!(crate::types::Elem::named("text").unwrap().ty().decl(), "(foreign @strings text str)");
+    assert_eq!(crate::types::Elem::named("text").unwrap().ty().decl(), "(foreign text str)");
 }
 
 #[test]

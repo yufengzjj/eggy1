@@ -229,7 +229,7 @@ pub(super) fn look_both() {
 /// The memo key `mba.memo_key` gives on this thread, for tests that call the passes directly.
 #[cfg(test)]
 pub(crate) fn current_key() -> Key {
-    ["semi_leaves", "use_clustered", "use_wide_blocks", "relate_leaves", "relate_parts"].map(crate::passes::mba_var)
+    ["semi_leaves", "use_clustered", "use_wide_blocks", "relate_leaves", "relate_parts"].map(|n| crate::passes::mba_var(n).expect("a run of mba's program"))
 }
 
 /// A memoized result, valid where the key has the values `key` at the parts in `looked` and

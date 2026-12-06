@@ -22,15 +22,15 @@ fn cand_is_defined_in_the_language() {
 #[test]
 fn run_settings_come_from_the_command_line() {
     let extra = || mba_var("extra");
-    assert_eq!(after(&read("mba.extra = 0").unwrap(), extra), 0);
-    assert_eq!(extra(), tenon_lang::INF, "the bindings of the program end with it");
+    assert_eq!(after(&read("mba.extra = 0").unwrap(), extra), Some(0));
+    assert_eq!(extra(), None, "the bindings of the program end with it");
     let mut cli = crate::Cli { max_restarts: 4, iter_limit: 7, ..Default::default() };
     let counts = |cli: &crate::Cli| after(&crate::cli::parse(cli, None).unwrap().0, || (mba_var("restarts"), mba_var("iter_limit"), extra()));
-    assert_eq!(counts(&cli), (4, 7, 2));
+    assert_eq!(counts(&cli), (Some(4), Some(7), Some(2)));
     cli.program = Some("mba.extra = 9\nmba.restarts = 3".into());
-    assert_eq!(counts(&cli), (3, 7, 9), "--program items replace the definitions of -m and mba.tn");
+    assert_eq!(counts(&cli), (Some(3), Some(7), Some(9)), "--program items replace the definitions of -m and mba.tn");
     cli.program = None;
-    assert_eq!(counts(&cli), (4, 7, 2), "nothing leaks between programs");
+    assert_eq!(counts(&cli), (Some(4), Some(7), Some(2)), "nothing leaks between programs");
 }
 
 #[test]

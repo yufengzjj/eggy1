@@ -3,7 +3,7 @@ use crate::passes::{DEFAULT, after, mba_var};
 
 /// Whether the pass `name` is off on this thread: its switch `mba.use_NAME` is 0.
 fn is_off(name: &str) -> bool {
-    mba_var(&format!("use_{name}")) == 0
+    mba_var(&format!("use_{name}")) == Some(0)
 }
 
 #[test]

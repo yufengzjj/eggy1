@@ -59,7 +59,7 @@ impl Foreign for Counter {
 
     fn show(&self) -> String {
         match self.left() {
-            tenon_lang::INF => "counter(inf)".into(),
+            tenon_lang::rt::num::INF => "counter(inf)".into(),
             n => format!("counter({n})"),
         }
     }

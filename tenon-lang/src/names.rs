@@ -43,6 +43,8 @@ pub struct Space {
     pub(crate) impls: std::sync::Arc<Vec<std::sync::Arc<super::traits::ImplDef>>>,
     /// Each `(infix ...)` and `(prefix ...)` item read, in the order read.
     pub(crate) declared: std::sync::Arc<Vec<Declared>>,
+    /// Each `(literal ...)` item read, in the order read.
+    pub(crate) literals: std::sync::Arc<Vec<LitBinding>>,
     /// Each import that opened a module: the module whose text writes it, the module, and the
     /// place of the import item (`at`).
     pub(crate) opened_at: Vec<(String, String, Place)>,
@@ -94,6 +96,44 @@ pub(crate) struct Declared {
     pub(crate) item: usize,
 }
 
+/// A `(literal ...)` item read: what it binds, as written, its module, the place of its item and
+/// that item's position among the module's declaration items.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LitBinding {
+    pub(crate) binds: Binds,
+    pub(crate) written: String,
+    pub(crate) module: String,
+    pub(crate) at: Place,
+    pub(crate) item: usize,
+}
+
+/// The literals a `(literal ...)` item binds: their type, and for a suffix or a string the full
+/// name of the function that converts them.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Binds {
+    Integers(super::types::Ty),
+    Suffix(String, String, super::types::Ty),
+    Strings(super::types::Ty, String),
+}
+
+/// The kind of literal written: an integer without a suffix, one with this suffix, a string.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LitKind<'a> {
+    Integer,
+    Suffix(&'a str),
+    Str,
+}
+
+impl Binds {
+    fn binds(&self, k: LitKind) -> bool {
+        match (self, k) {
+            (Binds::Integers(_), LitKind::Integer) | (Binds::Strings(..), LitKind::Str) => true,
+            (Binds::Suffix(s, ..), LitKind::Suffix(x)) => s == x,
+            _ => false,
+        }
+    }
+}
+
 impl Default for Space {
     fn default() -> Space {
         Space {
@@ -109,6 +149,7 @@ impl Default for Space {
             methods: Default::default(),
             impls: Default::default(),
             declared: Default::default(),
+            literals: Default::default(),
             opened_at: Vec::new(),
             at: (usize::MAX, 0),
             next_text: 0,
@@ -121,10 +162,50 @@ impl Space {
     /// the module `m` where the item at `at` reads it: its own declarations before that item,
     /// another module's where an import before it opened that module.
     fn declares_here(&self, d: &Declared, m: &str, at: Place) -> bool {
-        match d.module == self.own {
-            true => d.at < at,
-            false => d.module == m && self.opened_at.iter().filter(|(o, n, _)| *o == self.own && *n == m).all(|(_, _, p)| *p <= at),
+        self.seen_from(&d.module, d.at, m, at)
+    }
+
+    /// Whether an item of the module `module` at `item_at` is seen in the module `m` where the
+    /// item at `at` reads it: one of its own module before that item, another module's where an
+    /// import before it opened that module.
+    fn seen_from(&self, module: &str, item_at: Place, m: &str, at: Place) -> bool {
+        match module == self.own {
+            true => item_at < at,
+            false => module == m && self.opened_at.iter().filter(|(o, n, _)| *o == self.own && *n == m).all(|(_, _, p)| *p <= at),
         }
+    }
+
+    /// The `(literal ...)` items that bind literals of the kind `k` where the item read stands:
+    /// the one that does, `None` where none does, an error where two do.
+    pub(crate) fn literal_binding(&self, k: LitKind, written: &str) -> Result<Option<&LitBinding>, String> {
+        let mut seen = self.literals.iter().filter(|b| b.binds.binds(k) && self.visible().any(|m| self.seen_from(&b.module, b.at, m, self.at)));
+        match (seen.next(), seen.next()) {
+            (b, None) => Ok(b),
+            (Some(a), Some(b)) => {
+                let what = match k {
+                    LitKind::Integer => "integer literals are".to_string(),
+                    LitKind::Suffix(x) => format!("the literal suffix {x} is"),
+                    LitKind::Str => "string literals are".to_string(),
+                };
+                Err(format!("{written}: {what} bound twice here: {} {} and {} {}", a.module, a.written, b.module, b.written))
+            }
+            (None, Some(_)) => unreachable!(),
+        }
+    }
+
+    /// Records the `(literal ...)` item read, which binds `binds` and is written `written`.
+    pub(crate) fn bind_literals(&mut self, binds: Binds, written: String) {
+        let item = self.next_item();
+        let b = LitBinding { binds, written, module: self.own.clone(), at: self.at, item };
+        std::sync::Arc::make_mut(&mut self.literals).push(b);
+    }
+
+    /// The position the next declaration item of the module read takes among its declaration
+    /// items.
+    fn next_item(&self) -> usize {
+        let own = |m: &String| *m == self.own;
+        let ops = self.declared.iter().filter(|d| own(&d.module)).map(|d| d.item + 1);
+        ops.chain(self.literals.iter().filter(|b| own(&b.module)).map(|b| b.item + 1)).max().unwrap_or(0)
     }
 
     /// The declarations of `sym` the item read sees, written prefix where `prefix`.
@@ -160,7 +241,7 @@ impl Space {
     /// another declaration of one of them.
     pub(crate) fn declare(&mut self, fixity: Fixity, syms: &[String]) -> Result<(), String> {
         let prefix = fixity.assoc == Assoc::Prefix;
-        let item = self.declared.iter().filter(|d| d.module == self.own).map(|d| d.item + 1).max().unwrap_or(0);
+        let item = self.next_item();
         for sym in syms {
             let new = Declared { module: self.own.clone(), sym: sym.clone(), fixity, at: self.at, item };
             if let Some(d) = self.seen_decls(sym, prefix, self.at).next() {
@@ -194,7 +275,10 @@ impl Space {
                 None => items.push((d.item, d.fixity, vec![&d.sym])),
             }
         }
-        items.iter().map(|(_, f, syms)| f.item(&syms.join(" "))).collect()
+        let mut out: Vec<(usize, String)> = items.iter().map(|(i, f, syms)| (*i, f.item(&syms.join(" ")))).collect();
+        out.extend(self.literals.iter().filter(|b| b.module == m).map(|b| (b.item, b.written.clone())));
+        out.sort_by_key(|(i, _)| *i);
+        out.into_iter().map(|(_, w)| w).collect()
     }
 
     /// Whether the module `m` has been read.
@@ -567,6 +651,10 @@ pub fn resolve(w: &str) -> Option<std::rc::Rc<str>> {
             f
         }),
     };
+    let r = r.and_then(|f| match f {
+        Some(f) if super::builtins::converts_literals(&f) => Err(format!("{} converts literals; a program does not call it", split(&f).1)),
+        f => Ok(f),
+    });
     match r {
         Ok(f) => f,
         Err(e) => {
@@ -610,11 +698,6 @@ pub fn builtin(w: &str) -> Option<super::builtins::BuiltinRef> {
 /// The declaration of the built-in function `w` names.
 pub fn get(w: &str) -> Option<super::builtins::SigOf> {
     super::builtins::get(&resolve(w)?)
-}
-
-/// The literal a call of the built-in function `w` names is folded to (`builtins::constant`).
-pub fn constant(w: &str) -> Option<super::ast::Lit> {
-    super::builtins::constant(&*super::builtins::builtin(&resolve(w)?)?)
 }
 
 /// The step a built-in function `w` names called without arguments is.

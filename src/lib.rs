@@ -1064,7 +1064,7 @@ pub(crate) fn mixed(t: &eval::Term) -> bool {
 /// `MS` of `--time-limit`: a number of milliseconds, or `inf`.
 fn milliseconds(s: &str) -> Result<u64, String> {
     match s {
-        "inf" => Ok(tenon_lang::INF),
+        "inf" => Ok(tenon_lang::rt::num::INF),
         _ => s.parse().map_err(|_| "a number of milliseconds or inf".to_string()),
     }
 }

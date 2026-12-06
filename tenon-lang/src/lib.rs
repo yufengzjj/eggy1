@@ -61,5 +61,4 @@ pub use session::{Reply, Session};
 pub use source::Program;
 pub use types::{Param, Sig, Ty};
 pub use value::{Foreign, Obj};
-pub use vars::INF;
 pub use view::{Expr, Module};

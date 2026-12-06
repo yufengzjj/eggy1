@@ -60,9 +60,9 @@
 
 # ---
 (import "toy")
-(sym "x") |> main |> limit = 18446744073709551615
+(sym "x") |> main |> limit = 18446744073709551616
 
-# expect error: number too large: 18446744073709551615
+# expect error: number too large: 18446744073709551616; a number past 18446744073709551615 has the suffix of a wider type
 
 # ---
 (import "toy")

@@ -1,4 +1,7 @@
 program poly
+literal lit0: text = io.of_literal("n")
+literal lit1: text = io.of_literal(".")
+literal lit2: text = io.of_literal("s")
 impl i0 (io.show text) in io: io.(show text).show
 impl i1 (io.show program.box) in program: f0
 impl i2 (io.show num) in io: io.(show num).show
@@ -27,7 +30,7 @@ fn f2 (program.pretty (program.chain a)).pretty() on l%0: (program.chain a) -> t
   let %1: (program.chain a) = l%0
   let %8: text = case %1
     stop bare =>
-      ret "."
+      ret lit1
     link link%2 =>
       unpack (h%3, t%4) = link%2  # (h, t) = 
       let %5: (program.chain a) = t%4
@@ -38,7 +41,7 @@ fn f2 (program.pretty (program.chain a)).pretty() on l%0: (program.chain a) -> t
   ret %8
 
 fn f3 (program.pretty num).pretty(x%0: num) -> text
-  ret "n"
+  ret lit0
 
 fn f4 (program.mapper num).apply_to(f%0: fn(num) -> num fn, k%1: num, x%2: num) -> num [scope]
   let %3: num = x%2
@@ -63,7 +66,7 @@ fn f5 program.joined(h%0: a) on t%1: (program.chain b) -> text [vars 2; where a:
 
 fn main main() -> nothing [scope]
   let %0: (program.chain text) = tag stop  # stop
-  let %1: (text, (program.chain text)) = tuple("s", %0)  # ("s", stop)
+  let %1: (text, (program.chain text)) = tuple(lit2, %0)  # ("s", stop)
   let %2: (program.chain text) = tag link(%1)  # (link ("s", stop))
   let %3: text = method program.pretty.pretty#0[(program.chain text)] by i4(i3)() on %2  # (pretty (link ("s", stop)))
   let %4: (program.chain num) = tag stop  # stop
@@ -83,6 +86,9 @@ fn main main() -> nothing [scope]
   ret nothing
 
 program owned
+literal lit0: text = io.of_literal("n")
+literal lit1: text = io.of_literal(".")
+literal lit2: text = io.of_literal("s")
 impl i0 (io.show text) in io: io.(show text).show
 impl i1 (io.show program.box) in program: [f3]
 impl i2 (io.show num) in io: io.(show num).show
@@ -96,7 +102,7 @@ fn f0 (program.pretty (program.chain a)).pretty() on l%0: (program.chain text) -
   let %1: (program.chain text) = l%0  ; moves l%0
   let %8: text = case %1
     stop bare =>
-      ret "."
+      ret lit1
     link link%2 =>
       unpack (h%3, t%4) = link%2  ; moves link%2  # (h, t) = 
       let %5: (program.chain text) = t%4
@@ -110,7 +116,7 @@ fn f1 (program.pretty (program.chain a)).pretty() on l%0: (program.chain num) ->
   let %1: (program.chain num) = l%0  ; moves l%0
   let %8: text = case %1
     stop bare =>
-      ret "."
+      ret lit1
     link link%2 =>
       unpack (h%3, t%4) = link%2  ; moves link%2  # (h, t) = 
       let %5: (program.chain num) = t%4
@@ -143,7 +149,7 @@ fn f4 (program.pretty text).pretty() on x%0: text -> text
   ret %1
 
 fn f5 (program.pretty num).pretty(x%0: num borrow) -> text
-  ret "n"
+  ret lit0
 
 fn f6 program.joined(h%0: text take) on t%1: (program.chain text) -> text [of [text, text]]
   let %2: (program.chain text) = t%1
@@ -175,7 +181,7 @@ fn f7 program.joined(h%0: num borrow) on t%1: (program.chain num) -> text [of [n
 
 fn main main() -> nothing [scope]
   let %0: (program.chain text) = tag stop  # stop
-  let %1: (text, (program.chain text)) = tuple("s", %0)  ; moves %0  # ("s", stop)
+  let %1: (text, (program.chain text)) = tuple(lit2, %0)  ; moves %0  # ("s", stop)
   let %2: (program.chain text) = tag link(%1)  ; moves %1  # (link ("s", stop))
   let %3: text = call f0 (program.pretty (program.chain a)).pretty() on %2 depth 1  ; moves %2  # (pretty (link ("s", stop)))
   let %4: (program.chain num) = tag stop  # stop

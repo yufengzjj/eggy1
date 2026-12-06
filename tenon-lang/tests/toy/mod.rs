@@ -7,7 +7,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use tenon_lang::{Cond, Cx, Error, Foreign, Global, INF, Library, RepRef, RunCond, RunStep, Start, Step, Tail, TailParam, Value, clock_ns, typed};
+use tenon_lang::rt::num::INF;
+use tenon_lang::{Cond, Cx, Error, Foreign, Global, Library, RepRef, RunCond, RunStep, Start, Step, Tail, TailParam, Value, clock_ns, typed};
 
 /// A symbol: text that is a value of its own type.
 #[derive(Clone)]
@@ -86,6 +87,15 @@ type Syms = RunStep<Vec<Sym>, Vec<Sym>>;
 
 pub fn sym(s: &str) -> Sym {
     Sym(s.into())
+}
+
+/// The symbol of the digits of a literal with the suffix s, written in decimal: `0x1f_s` is `31`.
+pub fn sym_of(digits: &str) -> Result<Sym, Error> {
+    let n = match digits.strip_prefix("0x") {
+        Some(h) => u32::from_str_radix(h, 16),
+        None => digits.parse(),
+    };
+    n.map(|n| Sym(n.to_string().into())).map_err(|_| Error::new(format!("{digits}: a symbol of digits holds a number up to 4294967295")))
 }
 
 pub fn size(s: &Sym) -> usize {
@@ -324,8 +334,8 @@ pub fn alt<A>(k: u64, p: TailParam<A>, q: TailParam<A>, x: A) -> Tail<A> {
 
 fn past() -> bool {
     let Some(g) = TIME_LIMIT.with(Cell::get) else { return false };
-    let at = g.word();
-    at != INF && clock_ns() >= at.saturating_mul(1_000_000)
+    let Some(at) = g.word().filter(|at| *at != INF) else { return false };
+    clock_ns() >= at.saturating_mul(1_000_000)
 }
 
 fn start(s: &Start) {
@@ -345,6 +355,7 @@ pub fn library() -> Library {
     l.opens("sym");
     l.foreign::<Sym>(tenon_lang::rust_path!(Sym)).foreign::<Tally>(tenon_lang::rust_path!(Tally));
     l.typed("sym.sym", typed!(sym));
+    l.typed("toy.sym_of", typed!(sym_of));
     l.typed("sym.size", typed!(size));
     l.typed("sym.vowels", typed!(vowels));
     l.typed("sym.(eq sym).==", typed!(eq));

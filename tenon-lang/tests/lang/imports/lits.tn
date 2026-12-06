@@ -1,0 +1,3 @@
+# A suffix and a type of string literals, both bound by toy and std already.
+(literal integer s toy.sym_of)
+(literal string sym toy.sym_of)

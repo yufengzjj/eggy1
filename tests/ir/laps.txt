@@ -33,7 +33,7 @@ fn f0 program.laps(n%0: num, p%1: fn([term]) -> [term] fn) on g%2: [term] -> [te
   ret %22
 
 fn main main() -> [term] [scope]
-  let %4: term = builtin term.parse declared <parse_text>("u8") on "x + 0"  # (parse "u8" "x + 0")
+  let %4: term = builtin term.parse declared <parse_text>(lit43) on lit44  # (parse "u8" "x + 0")
   let %5: [term] = convert builtin list.one <one(any) -> [any]>[term] %4  # @convert mba.one
   let %14: fn([term]) -> [term] = closure by_ref id #0(x%6) "(union id id)"
     let %9: fn([term]) -> [term] = closure by_ref id #1(x%7) "id"
@@ -86,7 +86,7 @@ fn f0 program.laps(n%0: num borrow, p%1: fn([term]) -> [term] fn borrow) on g%2:
   ret %22
 
 fn main main() -> [term] [scope]
-  let %4: term = builtin term.parse declared <parse_text>("u8") on "x + 0"  # (parse "u8" "x + 0")
+  let %4: term = builtin term.parse declared <parse_text>(lit43) on lit44  # (parse "u8" "x + 0")
   let %5: [term] = convert builtin list.one <one(any) -> [any]>[term] %4  ; moves %4  # @convert mba.one
   let %14: fn([term]) -> [term] = closure by_ref id #0(x%6) "(union id id)"
     let %9: fn([term]) -> [term] = closure by_ref id #1(x%7) "id"

@@ -613,7 +613,7 @@ fn make_sig(d: &Definition) -> Sig {
     sig.result = d.result.clone();
     if let Some(t) = &d.implicit {
         let name = d.last.clone().unwrap_or_else(|| "x".into());
-        sig.last = Some(Param { name, ty: t.clone(), rep: Rep::One, tail: false });
+        sig.last = Some(Param { name, ty: t.clone(), rep: Rep::One, tail: false, literal: false });
     }
     if d.in_ty == Ty::Nothing {
         sig.last = None;
@@ -654,7 +654,7 @@ pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
         next += 1;
         Ty::Var(next - 1)
     };
-    let mut params: Vec<Param> = h.params.iter().zip(&h.types).map(|(n, t)| Param { name: n.clone(), ty: t.clone().unwrap_or_else(&mut unknown), rep: Rep::One, tail: false }).collect();
+    let mut params: Vec<Param> = h.params.iter().zip(&h.types).map(|(n, t)| Param { name: n.clone(), ty: t.clone().unwrap_or_else(&mut unknown), rep: Rep::One, tail: false, literal: false }).collect();
     let (module, name) = super::names::split(&h.name);
     let module = match module {
         "" => super::names::own(),
@@ -1099,7 +1099,7 @@ impl<'a> Read<'a> {
     if last.is_some() {
         params.pop();
     }
-    let params: Vec<Param> = params.into_iter().map(|u| Param { name: u.name, ty: u.ty.expect("the check gives every parameter its type"), rep: Rep::One, tail: false }).collect();
+    let params: Vec<Param> = params.into_iter().map(|u| Param { name: u.name, ty: u.ty.expect("the check gives every parameter its type"), rep: Rep::One, tail: false, literal: false }).collect();
     let in_ty = if step || !params.is_empty() || expr || before.as_ref().is_some_and(|d| d.step()) { types.last } else { Ty::Nothing };
     let implicit = implicit.map(|_| in_ty.clone());
     used.extend(p.used);
@@ -1151,7 +1151,7 @@ pub fn def_sig(name: &str, params: &[Param]) -> Sig {
         name: name.into(),
         module: String::new(),
         params: params.to_vec(),
-        last: Some(Param { name: "g".into(), ty: Ty::Var(0), rep: Rep::One, tail: false }),
+        last: Some(Param { name: "g".into(), ty: Ty::Var(0), rep: Rep::One, tail: false, literal: false }),
         result: Ty::Var(1),
         pure: false,
         doc: String::new(),

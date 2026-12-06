@@ -25,12 +25,9 @@ pub mod num {
         fn div(&self, cx: &Cx, x: &A, y: &A) -> Result<A, Error>;
     }
 
-    const INF: u64 = u64::MAX;
-
-    #[inline]
-    pub fn inf() -> u64 {
-        INF
-    }
+    /// The value of `inf`, the number greater than every other, which arithmetic takes as
+    /// +infinity.
+    pub const INF: u64 = u64::MAX;
 
     #[inline]
     pub fn eq_num(x: u64, y: u64) -> bool {
@@ -129,7 +126,12 @@ pub mod io {
         fn show(&self, cx: &Cx, x: &A) -> Result<Arc<str>, Error>;
     }
 
-    const INF: u64 = u64::MAX;
+    use super::num::INF;
+
+    /// The text of a string literal.
+    pub fn of_literal(s: &str) -> Arc<str> {
+        s.into()
+    }
 
     pub fn show_num(x: u64) -> Arc<str> {
         match x {
@@ -238,9 +240,7 @@ pub mod list {
     use super::super::error::Error;
     use super::super::eval::Cx;
     use super::super::step::{Cond, Step};
-    use super::num::Eq;
-
-    const INF: u64 = u64::MAX;
+    use super::num::{Eq, INF};
 
     #[inline]
     pub fn filter<A, C: Cond<A>>(cx: &Cx, c: &C, mut l: Vec<A>) -> Result<Vec<A>, Error> {
@@ -868,9 +868,47 @@ mod compiled {
         }
     }
 
+    /// The cell of a global variable of compiled code holding a number: the number, and whether
+    /// the variable holds one, which only hosts read (`Global::word`).
+    pub struct WordCell {
+        value: std::cell::Cell<u64>,
+        bound: std::cell::Cell<bool>,
+    }
+
+    impl WordCell {
+        #[allow(clippy::new_without_default)]
+        pub const fn new() -> WordCell {
+            WordCell { value: std::cell::Cell::new(0), bound: std::cell::Cell::new(false) }
+        }
+
+        #[inline(always)]
+        pub fn get(&self) -> u64 {
+            self.value.get()
+        }
+
+        #[inline(always)]
+        pub fn set(&self, v: u64) {
+            self.value.set(v);
+            self.bound.set(true);
+        }
+
+        /// The number it holds, `None` where it holds none.
+        #[inline]
+        pub fn held(&self) -> Option<u64> {
+            self.bound.get().then(|| self.value.get())
+        }
+
+        /// Puts back what `held` gave.
+        #[inline]
+        pub fn put(&self, v: Option<u64>) {
+            self.value.set(v.unwrap_or(0));
+            self.bound.set(v.is_some());
+        }
+    }
+
     /// The global variable `i` of compiled code holding a number in the cell `cell`, as hosts
     /// read it (`Start::global`).
-    pub const fn global(i: usize, cell: &'static std::thread::LocalKey<std::cell::Cell<u64>>) -> super::super::registry::Global {
+    pub const fn global(i: usize, cell: &'static std::thread::LocalKey<WordCell>) -> super::super::registry::Global {
         super::super::registry::Global::compiled(i, cell)
     }
 
@@ -1085,10 +1123,10 @@ mod compiled {
         }
 
         /// Binds the variable `g` holding a number in `cell` to `v` in the innermost scope.
-        pub fn set_word(g: usize, cell: &'static std::thread::LocalKey<Cell<u64>>, v: u64) {
+        pub fn set_word(g: usize, cell: &'static std::thread::LocalKey<super::WordCell>, v: u64) {
             if keeps(g) {
-                let old = cell.with(Cell::get);
-                keep(g, Box::new(move || cell.with(|c| c.set(old))));
+                let old = cell.with(super::WordCell::held);
+                keep(g, Box::new(move || cell.with(|c| c.put(old))));
             }
             cell.with(|c| c.set(v));
         }

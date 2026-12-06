@@ -44,6 +44,7 @@ pub fn mono(p: &Program) -> Result<Program, Error> {
         fns: m.out.into_iter().map(|f| f.expect("each instance made")).collect(),
         main,
         value: p.value.clone(),
+        literals: p.literals.clone(),
         names: p.names.clone(),
     })
 }
@@ -136,6 +137,15 @@ impl Mono<'_> {
 
     /// The call of the instance of the `def` the method `m` runs, by its concrete dictionary,
     /// on the arguments of `m`, whose locals are `locals`; none for a method of another kind.
+    fn atom_ty(&self, a: &Atom, locals: &[Local]) -> Ty {
+        match a {
+            Atom::Word(_, t) => t.clone(),
+            Atom::Lit(i) => self.p.literals[*i as usize].ty.clone(),
+            Atom::Local(l) => locals[*l as usize].ty.clone(),
+            Atom::Nothing => Ty::Nothing,
+        }
+    }
+
     fn method_call(&mut self, m: &MethodCall, locals: &[Local]) -> Result<Option<Call>, String> {
         let DictExpr::Impl { imp, subs, .. } = &m.dict else { return Ok(None) };
         let info = self.p.impls.get(*imp as usize).ok_or("a dictionary of an unknown implementation")?;
@@ -153,12 +163,7 @@ impl Mono<'_> {
         if args.len() != g.params.len() {
             return Err(format!("{} takes {} arguments; the call of method {} gives {}", g.name, g.params.len(), m.method, args.len()));
         }
-        let atom_ty = |a: &Atom| match a {
-            Atom::Num(_) => super::lower::num(),
-            Atom::Text(_) => super::lower::text(),
-            Atom::Local(l) => locals[*l as usize].ty.clone(),
-            Atom::Nothing => Ty::Nothing,
-        };
+        let atom_ty = |a: &Atom| self.atom_ty(a, locals);
         let mut s = vec![None; g.vars as usize];
         for (q, a) in g.params.iter().zip(&args) {
             super::lower::match_ty(&g.local(q.local).ty, &atom_ty(a), &mut s);

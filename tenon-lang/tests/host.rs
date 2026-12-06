@@ -267,9 +267,10 @@ fn switches_reach_the_runs_started_inside() {
     let g = p.global("toy.use_upper").unwrap();
     let after = |f: &dyn Fn() -> bool| execute_then(&p, &Options::default(), f).unwrap().1;
     assert!(after(&|| {
-        let inner = g.with(Value::Word(0), || g.word() == 0 && after(&|| g.word() == 1) && g.word() == 0);
-        inner && g.word() == 1
+        let inner = g.with(Value::Word(0), || g.word() == Some(0) && after(&|| g.word() == Some(1)) && g.word() == Some(0));
+        inner && g.word() == Some(1)
     }), "a program started inside a binding defines its variables as its source does; the binding is back after it");
+    assert_eq!(g.word(), None, "outside a run a variable holds no value");
 }
 
 #[test]
@@ -479,7 +480,7 @@ fn install_reports_tail_parameters_that_do_not_fit() {
 (extern (f @tail p:a->num x:a) a)", tail, "the source of t1: line 3: f: @tail p: a @tail parameter gives what the function gives, and p gives another type"),
         ("(rust host)
 # f.
-(extern (f @tails p:a->a x:a) a)", tail, "the source of t1: line 3: f: unknown attribute @tails of a parameter; known: @tail"),
+(extern (f @tails p:a->a x:a) a)", tail, "the source of t1: line 3: f: unknown attribute @tails of a parameter; known: @tail @literal"),
         ("(rust host)
 # f.
 (extern (plain @tail p:a->a x:a) a)", |l| {

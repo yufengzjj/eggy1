@@ -8,8 +8,11 @@
 
 (rust tenon_lang::rt::num)
 
-# Non-negative integers and inf, greater than all of them; the type of integer literals.
-(foreign @integers @rust u64 num word)
+# Non-negative integers and inf, greater than all of them.
+(foreign @rust u64 num word)
+
+# The type of the integer literals without a suffix: 3, 0x1f.
+(literal integer num)
 
 # How the operators group: a higher level binds tighter, so a + b * c is a + (b * c), and
 # !a < b is !(a < b); + - * / group from the left, a comparison takes no row.
@@ -21,7 +24,7 @@
 (infix left 6 * /)
 
 # The number greater than every other, which arithmetic takes as +infinity.
-(extern @pure (inf) num)
+(def @inline (inf) 0xffffffffffffffff)
 
 # 1 when a is 0.
 (extern @prefix @rust tenon_lang::rt::num::not @pure (! a:num) num)

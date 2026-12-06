@@ -1,8 +1,6 @@
 //! The tree of Tenon and how it is printed back as source.
 
 use super::defs::Call;
-use super::eval::Value;
-use super::lexer::quoted;
 use super::types::{Param, Ty};
 use super::vars::var;
 use std::fmt;
@@ -14,9 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 /// (the operators too) or defined, is applied by an `App`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pipe {
-    /// A literal of the type declared `@integers` or `@strings`, a string with its escapes
-    /// read; also the value of a call of a `@pure` function without parameters, computed before
-    /// the run (`builtins::constant`), and an argument evaluated in a run.
+    /// A literal, of the type a `(literal ...)` item seen where it is written binds.
     Lit(Lit),
     /// The value variable a built-in binds or reads (`(label t)`).
     Name(String),
@@ -56,29 +52,37 @@ pub enum Pipe {
     Choice(std::sync::Arc<Choice>),
 }
 
-/// A literal: an integer, carried as a word, or a string, carried as a text.
+/// A literal as written (`0x1f`, `3u8`, `"abc"`), with its type.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lit {
-    Word(u64),
-    Str(std::sync::Arc<str>),
+    /// An integer without a suffix, of the type `(literal integer TYPE)` binds, carried as a word.
+    Word(u64, Ty, Arc<str>),
+    /// An integer with a suffix, or a string: the number of the literal the program converts
+    /// when it starts (`Literal`).
+    Conv(usize, Ty, Arc<str>),
 }
 
 impl Lit {
-    pub fn value(&self) -> Value {
+    pub fn ty(&self) -> &Ty {
         match self {
-            Lit::Word(n) => Value::Word(*n),
-            Lit::Str(t) => Value::Str(t.clone()),
+            Lit::Word(_, t, _) | Lit::Conv(_, t, _) => t,
         }
     }
 
-    /// The literal that holds `v`, where its carrier is a word or a text; else `v`.
-    pub fn of(v: Value) -> Result<Lit, Value> {
-        match v {
-            Value::Word(n) => Ok(Lit::Word(n)),
-            Value::Str(t) => Ok(Lit::Str(t)),
-            v => Err(v),
+    pub fn written(&self) -> &str {
+        match self {
+            Lit::Word(_, _, w) | Lit::Conv(_, _, w) => w,
         }
     }
+}
+
+/// A literal a program converts when it starts: the text the function `callee` (a full name)
+/// reads, a number's digits or a string's content, and the type it gives.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Literal {
+    pub text: Arc<str>,
+    pub callee: Arc<str>,
+    pub ty: Ty,
 }
 
 /// The readings of one item, the check picking one by a type (`On`): each read as the item
@@ -1124,7 +1128,7 @@ pub(crate) const ATOM: u8 = 10;
 pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
     use super::names::Assoc;
     let (s, prec) = match e {
-        Pipe::Lit(l @ Lit::Word(_)) => (super::builtins::literal_text(l), ATOM),
+        Pipe::Lit(l) => (l.written().to_string(), ATOM),
         _ if let Some((m, n, args)) = op_of(e) => {
             let prefix = super::lexer::is_prefix(n);
             let fixity = super::names::with(|s| s.fixity(m, n, prefix));
@@ -1254,7 +1258,7 @@ pub fn show(p: &Pipe) -> String {
     match p {
         p if op_of(p).is_some() => show_expr(p, 0),
         Pipe::App(Fun::Builtin(b), args) if let Some(c) = super::sums::cases(b) => super::sums::shown(c, args, &stage),
-        Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(&b.shown(), &args.iter().map(|a| if let Pipe::Lit(Lit::Str(t)) = a { quoted(t) } else { show_expr(a, ATOM) }).collect::<Vec<_>>()),
+        Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(&b.shown(), &args.iter().map(|a| show_expr(a, ATOM)).collect::<Vec<_>>()),
         Pipe::App(Fun::Builtin(b), args) => {
             let shown: Vec<String> = args.iter().enumerate().map(|(i, a)| if b.sig.param(i).is_some_and(|p| p.ty.is_step()) { arg_stage(a) } else { show_fixed(a) }).collect();
             if shown.is_empty() { b.shown() } else { form(&b.shown(), &shown) }
@@ -1287,7 +1291,6 @@ pub fn show(p: &Pipe) -> String {
         }
         Pipe::Var(Slot::Param(_, n, _) | Slot::Local(n, _)) | Pipe::Name(n) => written(n).into(),
         Pipe::Var(Slot::Given(k)) => format!("#{k}"),
-        Pipe::Lit(Lit::Str(t)) => quoted(t),
         Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => format!("{} = {}", written(n), bound(q, show(q))),
         Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) if t.is_step() => format!("{}:{t} = {}", written(n), stage(q)),
         Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) => format!("{}:{t} = {}", written(n), show_assigned(q)),

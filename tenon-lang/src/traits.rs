@@ -897,7 +897,7 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
                 return Err(format!("{}: a method's parameter is written once, not {n}:{t}...", m.name));
             }
             let ty = Ty::parse_in(t, Some(&mut vars)).map_err(|e| known_in(e, item))?;
-            params.push(Param { name: n.clone(), ty, rep: Rep::One, tail: false });
+            params.push(Param { name: n.clone(), ty, rep: Rep::One, tail: false, literal: false });
         }
         let result = match &m.result {
             Some(r) => Ty::parse_in(r, Some(&mut vars)).map_err(|e| known_in(e, item))?,
@@ -1007,6 +1007,7 @@ pub(crate) fn core(c: Core) -> Arc<Trait> {
 }
 
 /// The Rust code of the `extern` implementation of `show` for the type `t`.
+#[cfg(feature = "testing")]
 pub(crate) fn show_native(t: &Ty) -> Option<super::builtins::NativeFn> {
     let (imp, _) = find(&core(Core::Show), t)?;
     match imp.methods.first()? {
@@ -1200,7 +1201,7 @@ fn extern_method(sub: &str, toks: &[super::lexer::Tok], sig: &Sig, letters: &[ch
     let mut vars = letters.to_vec();
     let mut params = Vec::new();
     for (n, t, many) in &e.params {
-        params.push(Param { name: n.clone(), ty: Ty::parse_in(t, Some(&mut vars))?, rep: if *many { Rep::Many } else { Rep::One }, tail: false });
+        params.push(Param { name: n.clone(), ty: Ty::parse_in(t, Some(&mut vars))?, rep: if *many { Rep::Many } else { Rep::One }, tail: false, literal: false });
     }
     let result = match &e.result {
         Some(r) => Ty::parse_in(r, Some(&mut vars))?,

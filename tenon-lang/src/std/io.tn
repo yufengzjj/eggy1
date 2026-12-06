@@ -2,8 +2,14 @@
 
 (rust tenon_lang::rt::io)
 
-# Texts; the type of the string literals.
-(foreign @strings @rust std::sync::Arc<str> text str)
+# Texts.
+(foreign @rust std::sync::Arc<str> text str)
+
+# The type of the string literals: "abc".
+(literal string text io.of_literal)
+
+# The text of a string literal, which the program reads when it starts.
+(extern @pure (of_literal @literal s) text)
 
 # Values that print writes: show x is the text of x. A tuple has it where the type of each
 # position has it, written (a, b, ...).

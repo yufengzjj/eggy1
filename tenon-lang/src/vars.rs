@@ -24,9 +24,6 @@ impl Var {
     }
 }
 
-/// The largest word, the value of every variable until it is assigned.
-pub const INF: u64 = u64::MAX;
-
 /// The modules and names of the variables, in the order the source files first defined them in
 /// this process; each keeps its position.
 static GLOBALS: std::sync::RwLock<Vec<(&'static str, &'static str)>> = std::sync::RwLock::new(Vec::new());
@@ -49,6 +46,20 @@ pub struct Parsed {
     pub vars: Vec<usize>,
     pub types: Vec<Option<Ty>>,
     pub space: super::names::Space,
+    /// The literals the program converts when it starts, by number, in the order first read.
+    pub(crate) literals: std::sync::Arc<Vec<super::ast::Literal>>,
+}
+
+/// The number of the literal `l` in the parse under way, which it records where it is new.
+pub(crate) fn literal_id(l: super::ast::Literal) -> usize {
+    super::names::parsed_mut(|p| match p.literals.iter().position(|x| *x == l) {
+        Some(i) => i,
+        None => {
+            let ls = std::sync::Arc::make_mut(&mut p.literals);
+            ls.push(l);
+            ls.len() - 1
+        }
+    })
 }
 
 thread_local! {
@@ -191,18 +202,17 @@ pub(crate) fn version() -> u64 {
     VERSION.with(|v| v.get())
 }
 
-/// The value of variable `i`, which holds a number; `inf` where it holds none.
-pub fn get(i: usize) -> u64 {
+/// The number variable `i` holds; `None` where it holds none.
+pub fn get(i: usize) -> Option<u64> {
     GLOBAL_VALS.with(|g| match g.borrow().get(i) {
-        Some(Value::Word(n)) => *n,
-        Some(_) => unreachable!("a global variable read as a number holds another value"),
-        None => INF,
+        Some(Value::Word(n)) => Some(*n),
+        _ => None,
     })
 }
 
-/// The value of variable `i`.
+/// The value of variable `i`, a placeholder where it holds none.
 pub fn value(i: usize) -> Value {
-    GLOBAL_VALS.with(|g| g.borrow().get(i).cloned().unwrap_or(Value::Word(INF)))
+    GLOBAL_VALS.with(|g| g.borrow().get(i).cloned().unwrap_or(Value::Nothing))
 }
 
 /// Sets variable `i` outside any binding: a scope that binds it later restores this value.
@@ -211,7 +221,7 @@ pub fn set_value(i: usize, v: Value) {
     GLOBAL_VALS.with(|g| {
         let mut g = g.borrow_mut();
         if i >= g.len() {
-            g.resize(i + 1, Value::Word(INF));
+            g.resize(i + 1, Value::Nothing);
         }
         g[i] = v;
     });

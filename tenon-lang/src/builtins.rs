@@ -4,10 +4,10 @@
 //! checks read the attributes of; the dispatch table `BUILTINS`, which pairs each with its
 //! implementation, the language's modules' (`std`) or the host's.
 
-use super::ast::{Fun, Lit, Pipe};
+use super::ast::{Fun, Pipe};
 use super::call::Call;
 use super::error::Error;
-use super::eval::{Run, Last, Value};
+use super::eval::{Last, Value};
 use super::hash::FastMap;
 use super::types::{Param, Rep, Sig, Ty};
 use std::sync::{Arc, LazyLock};
@@ -56,8 +56,12 @@ fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
     let mut vars = Vec::new();
     let mut params = Vec::new();
     for (i, (n, t, many)) in e.params.iter().enumerate() {
+        if e.literals.contains(&i) {
+            params.push(Param { name: n.clone(), ty: Ty::Nothing, rep: Rep::One, tail: false, literal: true });
+            continue;
+        }
         let ty = Ty::parse_in(t, Some(&mut vars)).map_err(|e| format!("{name}: {e}, in {n}:{t}"))?;
-        params.push(Param { name: n.clone(), ty, rep: if *many { Rep::Many } else { Rep::One }, tail: e.tails.contains(&i) });
+        params.push(Param { name: n.clone(), ty, rep: if *many { Rep::Many } else { Rep::One }, tail: e.tails.contains(&i), literal: e.literals.contains(&i) });
     }
     let result = match &e.result {
         Some(r) => Some(Ty::parse_in(r, Some(&mut vars)).map_err(|e| format!("{name}: {e}"))?),
@@ -72,6 +76,9 @@ fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
         }
     }
     let wheres = super::traits::sorted(wheres);
+    if params.iter().any(|p| p.literal) && (params.len() != 1 || !pure || result.is_none() || super::lexer::is_operator_name(&name)) {
+        return Err(format!("{name}: a function with a @literal parameter is @pure, takes that one parameter and gives a value"));
+    }
     for p in params.iter().filter(|p| p.tail) {
         let n = &p.name;
         match (&p.ty, &result) {
@@ -353,8 +360,6 @@ pub struct Builtin {
     /// its value parameters, not of function parameters or of one whose arguments each have a
     /// type of their own (`Sig::each`), which `print` formats.
     values: u32,
-    /// What `constant` gives, once computed.
-    folded: std::sync::OnceLock<Option<Lit>>,
 }
 
 impl Builtin {
@@ -422,7 +427,6 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
             constrained: !sig.wheres.is_empty(),
             last_at: (sig.last.is_some() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
             values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),
-            folded: Default::default(),
         }
     };
     all().iter().enumerate().map(builtin).collect()
@@ -557,7 +561,6 @@ pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bo
         constrained: !s.wheres.is_empty(),
         last_at: s.last.as_ref().map(|_| s.params.len()),
         values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),
-        folded: Default::default(),
     };
     super::live::made(super::live::Kind::Builtin);
     let m = Arc::new(Made { b, _sig: sig });
@@ -570,45 +573,10 @@ pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
     super::registry::installed().implementation(sig)
 }
 
-/// The value of a call of `b` where it is computed before the run: `b` is `@pure`, has no
-/// parameters and gives the type of the literals of its result's carrier, which the literal
-/// then has too.
-pub(crate) fn constant(b: &Builtin) -> Option<Lit> {
-    let s = b.sig;
-    if !s.pure || !s.params.is_empty() || s.last.is_some() {
-        return None;
-    }
-    b.folded
-        .get_or_init(|| {
-            let literal = |t: &Ty| matches!(t, Ty::Foreign(e, _) if super::types::Spelling::of(e.ty().carrier).and_then(super::types::Spelling::ty) == Some(t));
-            match &b.imp {
-                Impl::Native(f) if literal(&s.result) => alone(f, Value::Nothing).ok().and_then(|v| Lit::of(v).ok()),
-                _ => None,
-            }
-        })
-        .clone()
-}
-
-/// The native function `f` run on `x` without arguments, outside a program.
-pub(crate) fn alone(f: &NativeFn, x: Value) -> Result<Value, Error> {
-    thread_local! {
-        static NONE: super::program::Compiled = super::program::Compiled::default();
-    }
-    NONE.with(|p| f.call(&Call::of_ir(&super::exec::NoFns, &[], &Run::new(p, super::run::DEFAULT_MAX_DEPTH)), Last::Own(x)))
-}
-
-/// The text of the literal `l` in source: a string quoted; an integer as the `show` of the type
-/// declared `@integers` writes it.
-pub(crate) fn literal_text(l: &Lit) -> String {
-    let n = match l {
-        Lit::Str(t) => return super::lexer::quoted(t),
-        Lit::Word(n) => *n,
-    };
-    let shown = super::types::Spelling::Integers.ty().and_then(super::traits::show_native).and_then(|f| match alone(&f, Value::Word(n)) {
-        Ok(Value::Str(s)) => Some(s.to_string()),
-        _ => None,
-    });
-    shown.unwrap_or_else(|| n.to_string())
+/// Whether the built-in of full name `f` converts literals (`Sig::converts_literals`).
+pub(crate) fn converts_literals(f: &str) -> bool {
+    static CONVERTERS: LazyLock<Vec<String>> = LazyLock::new(|| BUILTINS.iter().filter(|b| b.sig.converts_literals()).map(|b| b.sig.full()).collect());
+    CONVERTERS.iter().any(|c| c == f)
 }
 
 /// The step a built-in function `name` called without arguments is.

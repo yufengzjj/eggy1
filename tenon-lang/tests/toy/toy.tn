@@ -13,6 +13,9 @@
 (def @convert (some x) (opt.some x))
 (def @convert (one x) (list.one x))
 
+# A number with the suffix s is the symbol of its digits in decimal: 12s, 0x1f_s.
+(literal integer s toy.sym_of)
+
 keep = 2
 limit = 16
 use_upper = 1
@@ -60,6 +63,9 @@ time_limit = inf
 
 # The built-in functions that make or choose symbols give their last parameter back, as their
 # result type, once the clock is past time_limit: each checks it itself.
+
+# The symbol of the digits of a literal with the suffix s, in decimal.
+(extern @pure (sym_of @literal digits) sym)
 
 # The symbol in capitals.
 (extern (upper s:sym) sym)

@@ -97,11 +97,11 @@ impl<'p> Gen<'p> {
             let t = self.rty(&g.ty)?;
             let word = word(&g.ty);
             let (cell, init, read) = match word {
-                true => (format!("Cell<{t}>"), "Cell::new(u64::MAX)".to_string(), "g.get()".to_string()),
+                true => ("rt::WordCell".to_string(), "rt::WordCell::new()".to_string(), "g.get()".to_string()),
                 false => (format!("RefCell<Option<{t}>>"), "RefCell::new(None)".to_string(), format!("g.borrow().clone().expect(\"{} is read before it is bound\")", g.name)),
             };
             let (take, put) = match word {
-                true => ("g.get()", "g.set(old)"),
+                true => ("g.held()", "g.put(old)"),
                 false => ("g.borrow_mut().take()", "*g.borrow_mut() = old"),
             };
             let set = match word {
@@ -135,9 +135,22 @@ impl<'p> Gen<'p> {
         for (i, g) in self.p.globals.iter().enumerate() {
             match (g.ty == Ty::Nothing, word(&g.ty)) {
                 (true, _) => {}
-                (false, true) => writeln!(reset, "    G{i}.with(|g| g.set(u64::MAX));").unwrap(),
+                (false, true) => writeln!(reset, "    G{i}.with(|g| g.put(None));").unwrap(),
                 (false, false) => writeln!(reset, "    G{i}.with(|g| *g.borrow_mut() = None);").unwrap(),
             }
+        }
+        for (i, l) in self.p.literals.iter().enumerate() {
+            let t = self.rty(&l.ty)?;
+            writeln!(globals, "thread_local! {{ static L{i}: RefCell<Option<{t}>> = const {{ RefCell::new(None) }}; }}").unwrap();
+            writeln!(globals, "fn lit{i}() -> {t} {{ L{i}.with(|l| l.borrow().clone().expect(\"the literals are converted when the program starts\")) }}").unwrap();
+            let host = l.callee.host.as_ref().ok_or_else(|| format!("the built-in {} without a Rust function", l.callee.name))?;
+            let text = format!("{:?}", l.text.to_string());
+            let call = match &host.sig {
+                Some(s) if !s.takes_cx => format!("rt::Wrap({}({text})).ok()?", host.path),
+                _ => format!("rt::Wrap(rt::host(cx, {}, ({text},))).ok()?", host.path),
+            };
+            writeln!(reset, "    let v: {t} = {};
+    L{i}.with(|l| *l.borrow_mut() = Some(v));", back_expr(&l.ty, &call)).unwrap();
         }
         let mut read = Vec::new();
         for (i, g) in self.p.globals.iter().enumerate() {
@@ -631,6 +644,8 @@ impl<'p> Gen<'p> {
 /// What the code of one function needs while it is written.
 struct Fc<'f> {
     f: &'f FnDef,
+    /// The type of each literal of the program.
+    lit_tys: Vec<Ty>,
     repr: Vec<Repr>,
     used_cx: bool,
     closure_depth: u32,
@@ -653,6 +668,15 @@ struct Fc<'f> {
 }
 
 impl<'f> Fc<'f> {
+    fn atom_ty(&self, a: &Atom) -> Ty {
+        match a {
+            Atom::Local(l) => self.f.local(*l).ty.clone(),
+            Atom::Word(_, t) => t.clone(),
+            Atom::Lit(i) => self.lit_tys[*i as usize].clone(),
+            Atom::Nothing => Ty::Nothing,
+        }
+    }
+
     fn new(g: &mut Gen, f: &'f FnDef) -> R<Fc<'f>> {
         let mut repr = vec![Repr::Plain; f.locals.len()];
         for (i, l) in f.locals.iter().enumerate() {
@@ -672,6 +696,7 @@ impl<'f> Fc<'f> {
         }
         let mut fc = Fc {
             f,
+            lit_tys: g.p.literals.iter().map(|l| l.ty.clone()).collect(),
             repr,
             used_cx: false,
             closure_depth: 0,
@@ -814,8 +839,11 @@ impl<'f> Fc<'f> {
     /// The value of `a`, moved where this statement reads it for the last time and once.
     fn read(&mut self, _g: &mut Gen, a: &Atom) -> R<String> {
         Ok(match a {
-            Atom::Num(n) => format!("{n}u64"),
-            Atom::Text(t) => format!("rt::text({:?})", t.to_string()),
+            Atom::Word(n, t) => match _g.rty(t)?.as_str() {
+                "u64" => format!("{n}u64"),
+                r => format!("<{r} as rt::Word>::from_word({n}u64)"),
+            },
+            Atom::Lit(i) => format!("lit{i}()"),
             Atom::Nothing => "()".into(),
             Atom::Local(l) => {
                 let n = self.name(*l);
@@ -1081,7 +1109,7 @@ impl<'f> Fc<'f> {
             Rhs::Convert(c, a) => {
                 let v = self.read(g, a)?;
                 let tmp = self.fresh("c");
-                let e = self.conv_expr(g, c, &tmp, &atom_ty(self.f, a), ty)?;
+                let e = self.conv_expr(g, c, &tmp, &self.atom_ty(a), ty)?;
                 format!("{{ let {tmp} = {v}; {e} }}")
             }
             Rhs::Scope(_) => return Err("a scope outside a binding".into()),
@@ -1324,17 +1352,17 @@ impl<'f> Fc<'f> {
             && sig.each() == Some(v)
         {
             let (_, tr) = sig.wheres.iter().find(|(w, _)| *w == v).ok_or_else(|| format!("{} without the constraint of its arguments", b.callee.name))?;
-            let (n, r) = g.apply_type(&tr.full(), &atom_ty(self.f, a))?;
+            let (n, r) = g.apply_type(&tr.full(), &self.atom_ty(a))?;
             let x = self.refer(g, a)?;
             return Ok(format!("&{n}({x}) as &dyn tenon_lang::Apply<{r}>"));
         }
         if p.tail {
-            let (pa, _) = g.fn_parts(&atom_ty(self.f, a))?;
+            let (pa, _) = g.fn_parts(&self.atom_ty(a))?;
             tails.push((k, a.clone()));
             return Ok(format!("rt::tail_param::<{pa}>({k})"));
         }
         if let Ty::Fn(..) = &p.ty {
-            let t = atom_ty(self.f, a);
+            let t = self.atom_ty(a);
             let (pa, pr) = g.fn_parts(&t)?;
             let id = self.id_of(a)?;
             self.closure_depth += 1;
@@ -1351,7 +1379,7 @@ impl<'f> Fc<'f> {
         if moved && owned {
             return self.read(g, a);
         }
-        Ok(pass_expr(&atom_ty(self.f, a), &self.refer(g, a)?))
+        Ok(pass_expr(&self.atom_ty(a), &self.refer(g, a)?))
     }
 
     /// The function value of the function argument `a` a self tail call gives: what it reads of
@@ -1383,7 +1411,7 @@ impl<'f> Fc<'f> {
         }
         let r = self.block_parts(g, &c.body);
         let conv = match (&c.out, &r) {
-            (Some(conv), Ok((_, ret))) => Some(self.conv_expr(g, conv, &format!("{{ {ret} }}"), &atom_ty(self.f, &c.body.ret), params_of(ty).1)),
+            (Some(conv), Ok((_, ret))) => Some(self.conv_expr(g, conv, &format!("{{ {ret} }}"), &self.atom_ty(&c.body.ret), params_of(ty).1)),
             _ => None,
         };
         self.declared.pop();
@@ -1406,7 +1434,7 @@ impl<'f> Fc<'f> {
             let path = tenon_lang::ir::extern_path(full).ok_or_else(|| format!("the method {full} without a Rust path"))?;
             let mut args = Vec::new();
             for a in &given {
-                args.push(pass_expr(&atom_ty(self.f, a), &self.refer(g, a)?));
+                args.push(pass_expr(&self.atom_ty(a), &self.refer(g, a)?));
             }
             let call = self.host_expr(&path, tenon_lang::ir::extern_sig(full).as_ref(), &args);
             return Ok(match *ty == Ty::Nothing {
@@ -1414,7 +1442,7 @@ impl<'f> Fc<'f> {
                 false => back_expr(ty, &call),
             });
         }
-        let t = atom_ty(self.f, given[0]);
+        let t = self.atom_ty(given[0]);
         let cx = self.cx();
         let Some(r) = role_of(&m.tr) else { return Err(format!("the method {} {} of {}", m.tr, m.method, ty_text(&t))) };
         let d = g.dict_fn(r, &t)?;
@@ -1425,7 +1453,7 @@ impl<'f> Fc<'f> {
     }
 
     fn case(&mut self, g: &mut Gen, c: &'f Case) -> R<String> {
-        let t = atom_ty(self.f, &c.on);
+        let t = self.atom_ty(&c.on);
         let moved = matches!(&c.on, Atom::Local(l) if self.moves.contains(l) && self.repr[*l as usize] == Repr::Plain);
         let on = match moved {
             true => self.read(g, &c.on)?,
@@ -1560,7 +1588,7 @@ impl<'f> Fc<'f> {
         let guards = std::mem::take(&mut self.guards);
         let r = self.block_parts(g, &c.body);
         let conv = match (&c.out, &r) {
-            (Some(conv), Ok((_, ret))) => Some(self.conv_expr(g, conv, &format!("{{ {ret} }}"), &atom_ty(self.f, &c.body.ret), params_of(out).1)),
+            (Some(conv), Ok((_, ret))) => Some(self.conv_expr(g, conv, &format!("{{ {ret} }}"), &self.atom_ty(&c.body.ret), params_of(out).1)),
             _ => None,
         };
         self.guards = guards;
@@ -1753,7 +1781,7 @@ impl<'f> Fc<'f> {
         let guards = std::mem::take(&mut self.guards);
         let r = self.block_parts(g, &c.body);
         let conv = match (&c.out, &r) {
-            (Some(conv), Ok((_, ret))) => Some(self.conv_expr(g, conv, &format!("{{ {ret} }}"), &atom_ty(self.f, &c.body.ret), params_of(ft).1)),
+            (Some(conv), Ok((_, ret))) => Some(self.conv_expr(g, conv, &format!("{{ {ret} }}"), &self.atom_ty(&c.body.ret), params_of(ft).1)),
             _ => None,
         };
         self.guards = guards;
@@ -2126,22 +2154,6 @@ fn local(a: &Atom) -> R<LocalId> {
     }
 }
 
-fn atom_ty(f: &FnDef, a: &Atom) -> Ty {
-    match a {
-        Atom::Local(l) => f.local(*l).ty.clone(),
-        Atom::Num(_) => num_ty(),
-        Atom::Text(_) => text_ty(),
-        Atom::Nothing => Ty::Nothing,
-    }
-}
-
-fn num_ty() -> Ty {
-    tenon_lang::ir::num()
-}
-
-fn text_ty() -> Ty {
-    tenon_lang::ir::text()
-}
 
 /// The parameters of a function type and its result.
 fn params_of(t: &Ty) -> (Vec<&Ty>, &Ty) {

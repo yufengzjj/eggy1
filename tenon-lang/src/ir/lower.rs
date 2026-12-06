@@ -11,7 +11,7 @@ use crate::error::Error;
 use crate::hash::FastMap;
 use crate::program::Compiled;
 use crate::run::Gives;
-use crate::types::{Rep, Spelling};
+use crate::types::Rep;
 use std::sync::Arc;
 
 type R<T> = Result<T, String>;
@@ -331,6 +331,7 @@ impl<'c> Lowering<'c> {
             fns: self.st.fns.into_iter().map(|f| f.expect("every function lowered")).collect(),
             main,
             value,
+            literals: literals(self.c),
             names: self.st.names,
         })
     }
@@ -818,12 +819,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     fn ty(&self, a: &Atom) -> Ty {
-        match a {
-            Atom::Num(_) => num(),
-            Atom::Text(_) => text(),
-            Atom::Local(l) => self.locals[*l as usize].ty.clone(),
-            Atom::Nothing => Ty::Nothing,
-        }
+        atom_ty(a, &self.locals, &self.lw.c.globals.literals)
     }
 
     /// The block `f` lowers, its statements apart.
@@ -1335,8 +1331,8 @@ impl<'a, 'c> Fb<'a, 'c> {
                 None
             } else if ast::gives_tuple(a) {
                 Some(self.tuple(a, read.clone(), false)?)
-            } else if matches!(a, Pipe::Lit(_)) {
-                Some(lit_of(a))
+            } else if let Pipe::Lit(l) = a {
+                Some(lit(l))
             } else {
                 Some(self.step(a, read.clone(), false)?)
             };
@@ -2471,24 +2467,26 @@ fn local_of(a: &Atom) -> LocalId {
 
 fn lit(l: &ast::Lit) -> Atom {
     match l {
-        ast::Lit::Word(n) => Atom::Num(*n),
-        ast::Lit::Str(t) => Atom::Text(t.clone()),
+        ast::Lit::Word(n, t, _) => Atom::Word(*n, t.clone()),
+        ast::Lit::Conv(i, ..) => Atom::Lit(*i as LitId),
     }
 }
 
-fn lit_of(p: &Pipe) -> Atom {
-    match p {
-        Pipe::Lit(l) => lit(l),
-        _ => Atom::Nothing,
+/// The type of the atom `a` in a function whose locals are `locals`, of a program whose literals
+/// are `literals`.
+fn atom_ty(a: &Atom, locals: &[Local], literals: &[ast::Literal]) -> Ty {
+    match a {
+        Atom::Word(_, t) => t.clone(),
+        Atom::Lit(i) => literals.get(*i as usize).map_or(Ty::Nothing, |l| l.ty.clone()),
+        Atom::Local(l) => locals.get(*l as usize).map_or(Ty::Nothing, |x| x.ty.clone()),
+        Atom::Nothing => Ty::Nothing,
     }
 }
 
-pub fn num() -> Ty {
-    Spelling::Integers.ty().cloned().expect("a type of integer literals")
-}
-
-pub fn text() -> Ty {
-    Spelling::Strings.ty().cloned().expect("a type of string literals")
+/// The literals of the parse of `c`, as the program converts them.
+fn literals(c: &Compiled) -> Vec<LitDef> {
+    let callee_of = |f: &str| callee(&crate::builtins::builtin(f).expect("a literal's function is a built-in"));
+    c.globals.literals.iter().map(|l| LitDef { text: l.text.clone(), callee: callee_of(&l.callee), ty: l.ty.clone() }).collect()
 }
 
 /// The type a tag of the sum `whole` carries, a reference to the recursive sum made `whole`.

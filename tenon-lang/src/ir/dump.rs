@@ -29,6 +29,11 @@ fn written(p: &Program, own: Option<&str>) -> String {
             let _ = writeln!(out, "global g{i} {}: {}", g.name, ty_text(&g.ty));
         }
     }
+    if own.is_none() {
+        for (i, l) in p.literals.iter().enumerate() {
+            let _ = writeln!(out, "literal lit{i}: {} = {}({})", ty_text(&l.ty), l.callee.name, crate::lexer::quoted(&l.text));
+        }
+    }
     for (i, m) in p.impls.iter().enumerate() {
         let methods: Vec<String> = m
             .methods
@@ -326,8 +331,8 @@ fn local(f: &FnDef, l: LocalId) -> String {
 
 fn atom(f: &FnDef, a: &Atom) -> String {
     match a {
-        Atom::Num(n) => n.to_string(),
-        Atom::Text(t) => crate::lexer::quoted(t),
+        Atom::Word(n, _) => n.to_string(),
+        Atom::Lit(i) => format!("lit{i}"),
         Atom::Local(l) => local(f, *l),
         Atom::Nothing => "nothing".into(),
     }

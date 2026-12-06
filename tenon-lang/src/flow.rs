@@ -3,11 +3,11 @@
 //! for the run (`ast::Joint`). The same walk infers the types of a function's parameters: a
 //! junction whose rule depends on a type not known yet waits until a later use fixes it.
 
-use super::ast::{Apply, Args, Cell, Choice, Fun, Head, Holds, Lit, On, Pipe, Slot, show_expr};
+use super::ast::{Apply, Args, Cell, Choice, Fun, Head, Holds, On, Pipe, Slot, show_expr};
 use super::builtins::{Builtin, BuiltinRef};
 use super::defs::Call;
 use super::infer::{Allow, At, Fault, Infer, Inst, Kind, Own, Rule, Take, TupleUse};
-use super::types::{Rep, Sig, Spelling, Ty};
+use super::types::{Rep, Sig, Ty};
 
 /// The function a call calls, for the messages of its junctions.
 #[derive(Clone, Copy)]
@@ -347,7 +347,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
         Pipe::Bind(..) => unreachable!("a parameter is not assigned"),
         Pipe::Apply(a) => apply(cx, a, previous),
         Pipe::Choice(c) => previous_choice(cx, c, previous),
-        Pipe::Lit(l) => literal(l),
+        Pipe::Lit(l) => Ok(l.ty().clone()),
         Pipe::Name(_) => Ok(previous.clone()),
         Pipe::FnValue(f) => match &**f {
             Pipe::App(Fun::Builtin(b), args) => {
@@ -973,7 +973,7 @@ fn chosen<'a>(cx: &mut Infer<'a>, c: &'a Choice, decl: Ty, run: impl FnOnce(&mut
 /// `cell` passes a dictionary for its constraints for each.
 fn each_arg<'a>(cx: &mut Infer<'a>, a: &'a Pipe, previous: &Ty, callee: Callee<'a>, i: usize, cell: Cell) -> Result<(), String> {
     let g = match a {
-        Pipe::Lit(l @ Lit::Str(_)) => literal(l)?,
+        Pipe::Lit(l) => l.ty().clone(),
         Pipe::Name(_) => previous.clone(),
         a if a.is_function_value() => step(cx, a, &Ty::Nothing)?,
         a => value_step(cx, a, previous, |cx| format!("{} takes {}", callee.name(), callee.param(cx, i)))?,
@@ -1462,16 +1462,6 @@ fn head<'a>(cx: &mut Infer<'a>, a: &'a Apply, previous: &Ty, reads: Option<&Ty>,
             Ok(())
         }
     }
-}
-
-/// The type of the literal `v`: the type declared `@integers` for an integer, `@strings` for a
-/// string.
-fn literal(l: &Lit) -> Result<Ty, String> {
-    let (l, what) = match l {
-        Lit::Word(_) => (Spelling::Integers, "an integer"),
-        Lit::Str(_) => (Spelling::Strings, "a string"),
-    };
-    l.ty().cloned().ok_or_else(|| format!("{what} literal has no type: no foreign type is declared @{}", l.name()))
 }
 
 /// The type of the global variable at `i`, which its definition gives; one to be found while

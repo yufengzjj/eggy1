@@ -85,8 +85,7 @@ fn signature_names(block: &str) -> Vec<&str> {
 fn shown(files: &LangFiles, v: &Value, t: Option<&Ty>) -> String {
     match (v, t) {
         (Value::Sum(_, x), Some(t)) if let Some(e) = t.opt_of() => x.as_ref().map_or_else(|| "none".into(), |x| shown(files, x, Some(e))),
-        (Value::Word(u64::MAX), _) => "inf".into(),
-        (Value::Word(n), _) => n.to_string(),
+        (Value::Word(n), t) => word_shown(*n, t),
         (Value::Str(t), _) => t.to_string(),
         (Value::Seq(g), t) => format!("[{}]", g.iter().map(|x| shown(files, x, t.and_then(Ty::elem))).collect::<Vec<_>>().join(", ")),
         (Value::Fn(_), _) => "function".into(),
@@ -105,6 +104,19 @@ fn shown(files: &LangFiles, v: &Value, t: Option<&Ty>) -> String {
             format!("({name} {})", shown(files, x, carried))
         }
         (Value::Nothing, _) => unreachable!("no value is a program's value"),
+    }
+}
+
+/// A number of type `t` as the `show` of that type writes it; in decimal where it has none.
+fn word_shown(n: u64, t: Option<&Ty>) -> String {
+    let shown = t.and_then(crate::traits::show_native).map(|f| {
+        let p = crate::Compiled::default();
+        let env = crate::eval::Run::new(&p, crate::run::DEFAULT_MAX_DEPTH, Default::default());
+        f.call(&crate::call::Call::of_ir(&crate::exec::NoFns, &[], &env), crate::eval::Last::Own(Value::Word(n)))
+    });
+    match shown {
+        Some(Ok(Value::Str(s))) => s.to_string(),
+        _ => n.to_string(),
     }
 }
 

@@ -37,7 +37,7 @@ pub struct Cx<'a> {
 impl Cx<'static> {
     /// The context of a run of code compiled to Rust, no deeper than `max_depth` calls.
     pub fn new(max_depth: u32) -> Cx<'static> {
-        let shared = Shared { depth: Cell::new(0), max_depth, values: Default::default(), compiled: true };
+        let shared = Shared { depth: Cell::new(0), max_depth, values: Default::default(), compiled: true, literals: Rc::from([]) };
         Cx { states: Default::default(), shared: Held::Own(Rc::new(shared)), passes: None, call: None }
     }
 }
@@ -137,7 +137,8 @@ impl<T: Default> Default for Held<'_, T> {
 }
 
 /// What a run shares with every run it starts, a function argument's (`fun::Fun`) too: the
-/// nesting of calls and its limit, and the values of the pure arguments of its calls.
+/// nesting of calls and its limit, the values of the pure arguments of its calls, and of the
+/// program's literals.
 pub(crate) struct Shared {
     depth: Cell<u32>,
     max_depth: u32,
@@ -147,11 +148,19 @@ pub(crate) struct Shared {
     values: RefCell<super::hash::FastMap<u64, (u64, Value)>>,
     /// It is the run of code compiled to Rust, whose global variables `rt::scope` keeps.
     compiled: bool,
+    /// The program's literals, converted when it started (`exec::literals`), by number.
+    literals: Rc<[Value]>,
 }
 
 impl Shared {
-    pub(crate) fn new(max_depth: u32) -> Rc<Shared> {
-        Rc::new(Shared { depth: Cell::new(0), max_depth, values: Default::default(), compiled: false })
+    pub(crate) fn new(max_depth: u32, literals: Rc<[Value]>) -> Rc<Shared> {
+        Rc::new(Shared { depth: Cell::new(0), max_depth, values: Default::default(), compiled: false, literals })
+    }
+
+    /// The literal of number `i`.
+    #[inline]
+    pub(crate) fn literal(&self, i: usize) -> Result<Value, Error> {
+        self.literals.get(i).cloned().ok_or_else(|| Error::new(format!("internal error: literal {i} is not converted")))
     }
 
     /// The value kept for the group of statements numbered `key`, if evaluated at the values the
@@ -388,9 +397,10 @@ pub(crate) fn kind_of(v: &Value) -> String {
 }
 
 impl<'a> Run<'a> {
-    /// A run of `passes` that starts no deeper than `max_depth` calls allow.
-    pub(crate) fn new(passes: &'a Compiled, max_depth: u32) -> Run<'a> {
-        Run::nested(passes, Held::Own(Shared::new(max_depth)))
+    /// A run of `passes` that starts no deeper than `max_depth` calls allow, its literals
+    /// `literals`.
+    pub(crate) fn new(passes: &'a Compiled, max_depth: u32, literals: Rc<[Value]>) -> Run<'a> {
+        Run::nested(passes, Held::Own(Shared::new(max_depth, literals)))
     }
 
     /// A run of its own with no states, sharing `shared`.

@@ -375,7 +375,20 @@ impl Compiled {
                 let (fixity, syms) = super::reader::fixity_item(toks)?;
                 return super::names::with_mut(|s| s.declare(fixity, &syms));
             }
-            Some("literal") => return Err("(literal ...) binds literals to types, which this version does not read".into()),
+            Some("literal") => {
+                let lexed;
+                let toks = match toks {
+                    Some(t) => t,
+                    None => {
+                        lexed = lex(item)?;
+                        &lexed
+                    }
+                };
+                let item = super::reader::literal_item(toks)?;
+                let binds = literal_binds(&item)?;
+                super::names::with_mut(|s| s.bind_literals(binds, item.written()));
+                return Ok(());
+            }
             Some("impl") => return self.impl_item(item, defs, lets),
             _ => {}
         }
@@ -1079,4 +1092,42 @@ impl Lets {
     pub(crate) fn registered(&self) -> bool {
         self.importing.last().is_some_and(|i| i.registered)
     }
+}
+
+/// What the `(literal ...)` item `item` binds: its type, which an integer without a suffix has
+/// carried by `word`, and the function that converts the others, a `@pure` `extern` with one
+/// `@literal` parameter, which gives a value of the string type.
+fn literal_binds(item: &super::reader::LiteralItem) -> Result<super::names::Binds, String> {
+    use super::names::Binds;
+    use super::reader::LiteralItem;
+    let w = item.written();
+    let ty = |t: &str| super::types::Ty::parse_in(t, None).map_err(|e| format!("{w}: {e}"));
+    let conv = |f: &str| {
+        let m = super::names::split(f).0;
+        if !super::names::with(|s| s.is_loaded(m) || s.own == m) {
+            return Err(format!("{w}: no module {m}"));
+        }
+        let b = super::builtins::builtin(f).ok_or_else(|| format!("{w}: unknown function {f}"))?;
+        match b.sig.converts_literals() {
+            true => Ok(b.sig.result.clone()),
+            false => Err(format!("{w}: {f} converts no literals: a function that does is a @pure extern with one @literal parameter")),
+        }
+    };
+    Ok(match item {
+        LiteralItem::Integers(t) => {
+            let t = ty(t)?;
+            if t.carrier() != Some(super::rep::Carrier::Word) {
+                return Err(format!("{w}: {t} is not carried by word, as integer literals without a suffix are"));
+            }
+            Binds::Integers(t)
+        }
+        LiteralItem::Suffix(s, f) => Binds::Suffix(s.clone(), f.clone(), conv(f)?),
+        LiteralItem::Strings(t, f) => {
+            let (t, r) = (ty(t)?, conv(f)?);
+            if r != t {
+                return Err(format!("{w}: {f} gives {r}, not {t}"));
+            }
+            Binds::Strings(t, f.clone())
+        }
+    })
 }

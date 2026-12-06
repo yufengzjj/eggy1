@@ -35,8 +35,8 @@ fn mba_global(name: &str) -> tenon_lang::Global {
     DEFAULT.global(&format!("mba.{name}")).expect("a variable of mba")
 }
 
-/// The number the variable `mba.NAME` holds on this thread, `inf` outside a run.
-pub(crate) fn mba_var(name: &str) -> u64 {
+/// The number the variable `mba.NAME` holds on this thread, `None` outside a run.
+pub(crate) fn mba_var(name: &str) -> Option<u64> {
     mba_global(name).word()
 }
 
@@ -55,7 +55,8 @@ pub(crate) fn with_vars<R>(vars: &[(&str, u64)], f: impl FnOnce() -> R) -> R {
 
 mod tests {
     use super::*;
-    use tenon_lang::{INF, RepRef, Value};
+    use tenon_lang::rt::num::INF;
+    use tenon_lang::{RepRef, Value};
 
     fn x() -> Value {
         tenon_lang::Rep::into_value(crate::cand::Cand::new("(Sub (Var \"x\") (Var \"y\"))", "input", crate::cand::TermType::new(64, None)))
@@ -63,14 +64,14 @@ mod tests {
 
     /// Whether the pass `name` is off on this thread: its switch `mba.use_NAME` is 0.
     fn is_off(name: &str) -> bool {
-        mba_var(&format!("use_{name}")) == 0
+        mba_var(&format!("use_{name}")) == Some(0)
     }
 
     /// The value of variable `name` after the program `p`.
     fn after_entry(p: &Compiled, name: &str) -> u64 {
         let full = p.full_names(name).into_iter().find(|f| p.global(f).is_some());
         let g = p.global(&full.expect("a variable")).unwrap();
-        after(p, || g.word())
+        after(p, || g.word()).expect("a number")
     }
 
     /// The program the command line `cli` writes, without a statement.
@@ -86,7 +87,7 @@ mod tests {
             assert!(is_off("semi_peel_shapes"), "a switch not defined again keeps its value in mba.tn");
         });
         assert_eq!(after_entry(&p, "extra"), 5);
-        assert!(!is_off("relate") && mba_var("extra") == INF, "nothing leaks out of a run");
+        assert!(!is_off("relate") && mba_var("extra").is_none(), "nothing leaks out of a run");
         assert!(read("mba.extra = extra + 1").unwrap_err().contains("extra = extra + 1 reads extra, the name it defines"));
         let p = read("mba.keep = 0\nmba.prove_minimal = 0\nmba.restarts = 7\nmba.match_limit = 9").unwrap();
         assert_eq!([after_entry(&p, "keep"), after_entry(&p, "prove_minimal"), after_entry(&p, "restarts")], [0, 0, 7]);
@@ -105,7 +106,7 @@ mod tests {
         };
         assert_eq!(unset(&DEFAULT), ["restarts", "iter_limit", "time_limit"]);
         assert_eq!(unset(&command(&crate::Cli::default())), ["time_limit"], "-m and -i set restarts and iter_limit");
-        assert_eq!(mba_var("max_leaves"), INF, "outside a run every variable is inf");
+        assert_eq!(mba_var("max_leaves"), None, "outside a run no variable holds a value");
     }
 
     #[test]
@@ -157,7 +158,7 @@ mod tests {
 
     #[test]
     fn time_limit_zero_is_a_deadline() {
-        let at = |cli: crate::Cli| after(&command(&cli), || (mba_var("time_limit"), tenon_lang::clock_ns()));
+        let at = |cli: crate::Cli| after(&command(&cli), || (mba_var("time_limit").expect("a number"), tenon_lang::clock_ns()));
         let limit = |ms: u64| crate::Cli { time_limit: Some(ms), ..Default::default() };
         assert_eq!(at(limit(INF)).0, INF);
         let (deadline, now) = at(limit(0));
