@@ -81,10 +81,11 @@ fn signature_names(block: &str) -> Vec<&str> {
     block.lines().filter_map(|l| l.strip_prefix(EXPECT)?.strip_prefix(SIGNATURE)?.split_once(": ").map(|(n, _)| n)).collect()
 }
 
-/// A value of type `t` as the expectations write it: a value of `X?` as its value or `none`.
+/// A value of type `t` as the expectations write it: a value of `X?` as its value or the tag
+/// that carries none.
 fn shown(files: &LangFiles, v: &Value, t: Option<&Ty>) -> String {
     match (v, t) {
-        (Value::Sum(_, x), Some(t)) if let Some(e) = t.opt_of() => x.as_ref().map_or_else(|| "none".into(), |x| shown(files, x, Some(e))),
+        (Value::Sum(_, Some(x)), Some(t)) if let Some(e) = t.opt_of() => shown(files, x, Some(e)),
         (Value::Word(n), t) => word_shown(*n, t),
         (Value::Str(t), _) => t.to_string(),
         (Value::Seq(g), t) => format!("[{}]", g.iter().map(|x| shown(files, x, t.and_then(Ty::elem))).collect::<Vec<_>>().join(", ")),
