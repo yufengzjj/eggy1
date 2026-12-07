@@ -40,7 +40,7 @@ keep = 2
 | `!a` | `a` 为 0 时得 1，否则得 0 |
 | `a && b`、`a \|\| b` | 得 1 或 0；从左到右，结果确定后不再求后面的操作数 |
 
-上面 `+ - * /` 和前缀 `-` 的规则是 `num` 的 `arith` 的实现；`f64` 的照 IEEE 754（除以 0 得 `inf`、`-inf` 或 `nan`，不是错误；前缀的 `-` 只翻转符号，`-0.0` 是负零；和 `nan` 比较时 `== < <= > >=` 得 0，`!=` 得 1，《[语言的模块](std.md#num)》 第 5 节）；`! && ||` 只收 `num`。这些函数声明、定义在模块 `num`（`tenon-lang/src/std/num.tn`）。操作数是值参数，不经接点：`[num]` 没有 `ord`、`arith`，给它报错（`l < l` 报 `l holds [num], not a num`，《[求值](evaluation.md#convert)》 第 3.3 节）；两个操作数的类型不同报 `1 + "x" has operands of two types: num and text`。
+上面 `+ - * /` 和前缀 `-` 的规则是 `num` 的 `arith` 的实现；std 的别的整数类型 `u8 u16 u32 i8 i16 i32 i64` 同样回绕，只是模 2^n，`/` 向 0 截断，除以 0 得全 1（有符号的是 -1），最小值除以 -1 得最小值，有符号的按有符号比较；`f64`、`f32` 的照 IEEE 754（除以 0 得 `inf`、`-inf` 或 `nan`，不是错误；前缀的 `-` 只翻转符号，`-0.0` 是负零；和 `nan` 比较时 `== < <= > >=` 得 0，`!=` 得 1；`f32` 每次运算按单精度舍入，《[语言的模块](std.md#num)》 第 5 节）；`! && ||` 只收 `num`。这些函数声明、定义在模块 `num`（`tenon-lang/src/std/num.tn`）。操作数是值参数，不经接点：`[num]` 没有 `ord`、`arith`，给它报错（`l < l` 报 `l holds [num], not a num`，《[求值](evaluation.md#convert)》 第 3.3 节）；两个操作数的类型不同报 `1 + "x" has operands of two types: num and text`。
 
 <a id="numeric-functions"></a>
 ## 3. 数值函数、else、same、any 和 all

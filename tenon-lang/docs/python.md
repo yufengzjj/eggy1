@@ -37,7 +37,8 @@ crate `tenon-py`（目录 `tenon-lang/tenon-py/`，`tenon-lang` 的工作区成�
 | Tenon | Python |
 |---|---|
 | `num`（载体 `word` 的值） | `int`，0 到 2^64 - 1（`0 - 1` 是 `18446744073709551615`） |
-| `f64`（载体 `float` 的值） | `float`，同一个值：`inf`、`-inf`、`nan`、`-0.0` 也照原样（`inf` 是 `math.inf`，`math.isnan(tenon.run("nan"))`） |
+| `u8 u16 u32 i8 i16 i32 i64` | `int`，它的值：有符号的带符号（`-1i8` 是 `-1`，`255u8` 是 `255`）；核心存的是符号扩展的字，绑定按外部类型的 Rust 类型（`Registry::rust_type` 的 `TypeId` 是 `i8 i16 i32 i64 isize` 之一）把它读成有符号的数，不按名字 |
+| `f64`、`f32`（载体 `float` 的值） | `float`，同一个值：`inf`、`-inf`、`nan`、`-0.0` 也照原样（`inf` 是 `math.inf`，`math.isnan(tenon.run("nan"))`） |
 | `text` | `str` |
 | `[X]` | `list` |
 | 元组 | `tuple` |

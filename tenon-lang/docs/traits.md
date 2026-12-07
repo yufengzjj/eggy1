@@ -157,6 +157,8 @@ METHOD := [@pure] [@rust RNAME] (MNAME PARAM:TYPE ...) RESULT
   |---|---|---|---|---|---|
   | `num` | 同一个数 | 从小到大 | 《[表达式](expressions.md#arithmetic)》 第 2 节的回绕算术 | 十进制 | `core/num.tn`、`core/io.tn` |
   | `f64` | IEEE 754 的 `==`（`nan` 不等于任何值，`0.0` 等于 `-0.0`） | 从 `-inf` 到 `inf`，`nan` 和谁都比不出先后（`<`、`<=` 都是 0） | IEEE 754 | 能读回同一个值的最短的文本（《[语言的模块](std.md#io)》 第 6 节） | 同上 |
+  | `u8 u16 u32 i8 i16 i32 i64` | 同一个数 | 从最小的值（有符号的从最负的）起 | 模 2^n 回绕，`/` 向 0 截断、除以 0 得全 1 | 十进制，负数带 `-` | 结构化的 `eq` |
+  | `f32` | 同 `f64` | 同 `f64` | IEEE 754，单精度舍入 | 能读回同一个 `f32` 的最短的文本 | 同上 |
   | `text` | 同一段文本 | 逐个字节的字典序，前缀在前 | 没有 | 原样 | 同上 |
   | `[a]` | 长度相同、逐个位置按 `a` 的相等，要 `a: eq` | 没有 | 没有 | `[x, y, ...]`，要 `a: show` | 同上 |
   | `a?`（`opt` 的别名，结构相同的别名也是） | 都是 none 为相等，一个是 none 不等，否则按 `a` 的，要 `a: eq` | 没有 | 没有 | 值照 `a` 的写，none 写 `none`，要 `a: show` | 同上 |
@@ -165,7 +167,7 @@ METHOD := [@pure] [@rust RNAME] (MNAME PARAM:TYPE ...) RESULT
   | 别名 | `@derive eq` 或写出的 `impl` | `@derive ord` 或写出的 `impl` | 写出的 `impl` | `@derive show` 或写出的 `impl` | 别名所在的模块 |
   | 函数类型 | 没有，也写不出 | 没有 | 没有 | 没有 | — |
 
-  元组的位置个数不定，写不成有限个 `impl` 项，所以是语言的一条规则；只对 `eq`、`ord`、`show`，程序的 trait 照旧没有元组的实现（`a tuple has no impls`）。`core/num.tn`、`core/io.tn` 各写一行注释说明它。列表、`X?` 先没有 `ord`；`arith` 有 `num`、`f64` 的，程序可以给自己的类型写（`(impl (arith money) (def (+ x y) ...) ...)`），要写出全部五个方法，`ord` 的实现写出 `<` 和 `<=`（缺 `<=` 报 `(impl (ord money)) has no <=: write (def (<= x y) ...)`）。
+  元组的位置个数不定，写不成有限个 `impl` 项，所以是语言的一条规则；只对 `eq`、`ord`、`show`，程序的 trait 照旧没有元组的实现（`a tuple has no impls`）。`core/num.tn`、`core/io.tn` 各写一行注释说明它。列表、`X?` 先没有 `ord`；`arith` 有十个数类型的，程序可以给自己的类型写（`(impl (arith money) (def (+ x y) ...) ...)`），要写出全部五个方法，`ord` 的实现写出 `<` 和 `<=`（缺 `<=` 报 `(impl (ord money)) has no <=: write (def (<= x y) ...)`）。
 - **没有实现**：`(type t <a: num>)` 之后 `(a 1) < (a 1)` 报 `(a 1) < (a 1): t has no ord: write (impl (ord t) ...)`，`>`、`<=`、`>=` 同样；`"a" + "b"` 报 `"a" + "b": text has no arith: write (impl (arith text) ...)`。一个操作数是 `X?` 或列表、而另一个是 `X` 或要的实现在 `X` 上有时，提示写出 `X`：`(o < 3)` 报 `o gives num?, where a num is needed: write (else D o)`，在列表上 map 出 `[num]` 的调用报 `inc takes n:num and gives num; here it gets a list: write (inc X), X one element of it`（`((l |> inc) < 3)`）。
 - **约束**：只用比较、算术的没写类型的参数，类型由检查给，签名带约束：`(def (lt m n) m < n)` 是 `(lt m:a n:a) num where a: ord`，`(def (add m n) m + n)` 是 `(add m:a n:a) a where a: arith`；字面量定下类型：`(def (inc n) n + 1)` 是 `(inc n:num) num`。
 - **用到它们的内置函数**带约束：`(extern @pure (distinct l:[a]) [a] where a: eq)`、`(extern (first p:[a]->[a]... l:[a]) [a] where a: eq)`（"和收到的值不同"逐个元素按 `eq` 比）、`(extern @pure (same r:a? x:a?) num where a: eq)`、`(extern (print x:a...) where a: show)`。它们照约束收实现，写出的实现（不按结构比较的 `eq`）对 `==`、`distinct`、`same`、`first`、列表、`X?`、元组、derive 的和都给出同一个答案。
@@ -173,7 +175,7 @@ METHOD := [@pure] [@rust RNAME] (MNAME PARAM:TYPE ...) RESULT
 - **程序的值**同样照它的类型的 `show` 写出（运行程序时写到 stdout），所以检查整个程序时要它的类型有 `show`。
 - 所以**函数值不能写出**：`print` 和程序的值照值的类型的 `show` 写出（`(extern (print x:a...) where a: show)`），函数类型没有 `show`（同 Haskell 的 `print` 要 `Show`，函数没有）。函数变量、单独写的函数名、部分应用都是函数值，含函数值的列表、元组、`X?`、和类型的值也一样没有 `show`：`(print inc)` 报 `print writes inc: num->num has no show: function values have no impls`，`(print (inc, 1))` 报 `print writes (inc, 1): num->num has no show: function values have no impls`，最后一步给出 `inc` 的程序报 `the program writes its value inc (the program starts with no previous output): num->num has no show: function values have no impls`（《[求值](evaluation.md#bare-names)》 第 4、6 节）。经过类型变量传过去的也在检查时报出：`(def (f x) (print x))` 推出 `(f x:a) where a: show`，之后的 `(f inc)` 报 `f: num->num has no show: function values have no impls`。
 - 类型定不下时同第 4 节的歧义，`print` 的参数、程序的值、比较都没有例外：`empty |> distinct` 报 `distinct needs eq for a type nothing tells: ...`，`empty == empty` 报 `empty == empty needs eq for a type nothing tells: ...`，`(print none)`（`none` 是 `a?` 的标签）报 `print writes none needs show for a type nothing tells: ...`。写出类型的写法：给参数写类型的 `def`（`(def (unset x:(opt num)) x)`，`(print (unset none))`），或让别的步骤定下它（`l |> (filter 0)` 在 `l` 是 `[num]` 时是 `[num]`）。
-- **运行时**：`eq`、`show` 的实现是**结构化的**（标了 `@structural` 的（第 2 节），derive 的，元组的规则，而且所带的实现也是）时，比较和写出只看值的载体，不运行实现的方法：这样的 `==` 检查不给它写实现，按结构比较（`Rhs::Same`）；`distinct`、`same`、`first` 按结构比较，`print` 和程序的值按结构写。别的实现都运行方法。默认不是结构化的，由登记的源标出，核心不按名字认：std 标了 `(eq num)`、`(eq f64)`、`(eq text)`、`(eq [a])`、`(eq a?)`、`(show num)`、`(show text)`；`(show f64)`、`(show [a])`、`(show a?)`（值不写标签）没有标，照它们的方法写。检查定下的字典已知、方法的实现是不收字典的 `extern` 时，调用直接运行那个 `extern` 的代码，不经字典（`num` 的 `<`、`<=`、`+ - * /`、前缀 `-` 的代码是字上的有类型宿主函数，进程里经字快路径直接在字上算，《[宿主怎样登记](host.md)》 第 3 节）。
+- **运行时**：`eq`、`show` 的实现是**结构化的**（标了 `@structural` 的（第 2 节），derive 的，元组的规则，而且所带的实现也是）时，比较和写出只看值的载体，不运行实现的方法：这样的 `==` 检查不给它写实现，按结构比较（`Rhs::Same`）；`distinct`、`same`、`first` 按结构比较，`print` 和程序的值按结构写。别的实现都运行方法。默认不是结构化的，由登记的源标出，核心不按名字认：std 标了十个数类型的 `eq`、`(eq text)`、`(eq [a])`、`(eq a?)`、`(show num)`、`(show text)`；`num` 以外的数类型的 `show`、`(show [a])`、`(show a?)`（值不写标签）没有标，照它们的方法写。检查定下的字典已知、方法的实现是不收字典的 `extern` 时，调用直接运行那个 `extern` 的代码，不经字典（`num` 的 `<`、`<=`、`+ - * /`、前缀 `-` 的代码是字上的有类型宿主函数，进程里经字快路径直接在字上算，《[宿主怎样登记](host.md)》 第 3 节）。
 
 <a id="derive"></a>
 ## 8. `@derive`
