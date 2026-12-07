@@ -505,7 +505,7 @@ pub(crate) struct Ob {
     pub(crate) want: Want,
     pub(crate) args: Vec<Ty>,
     pub(crate) cell: Cell,
-    pub(crate) who: String,
+    pub(crate) who: super::infer::Who,
 }
 
 /// A function whose constraints a source settles: what it is for errors, its constraints, the
@@ -654,7 +654,7 @@ fn write(obs: &[Ob], wheres: &Wheres) -> Result<(), String> {
 }
 
 /// How a call in a run with the constraints `wheres` gets the dictionary of `t` for `ty`.
-fn src(t: &Arc<Trait>, ty: &Ty, wheres: &Wheres, who: &str) -> Result<DictSrc, String> {
+fn src(t: &Arc<Trait>, ty: &Ty, wheres: &Wheres, who: &(impl std::fmt::Display + ?Sized)) -> Result<DictSrc, String> {
     if let Ty::Var(k) = ty {
         return wheres.iter().position(|(j, s)| j == k && s == t).map(|i| DictSrc::Slot(i as u32)).ok_or_else(|| ambiguous(t, who));
     }
@@ -682,7 +682,7 @@ fn needs(ob: &Ob, set: &mut Wheres) -> Result<(), String> {
     }
 }
 
-fn need(t: &Arc<Trait>, ty: &Ty, set: &mut Wheres, who: &str) -> Result<(), String> {
+fn need(t: &Arc<Trait>, ty: &Ty, set: &mut Wheres, who: &(impl std::fmt::Display + ?Sized)) -> Result<(), String> {
     if let Ty::Var(k) = ty {
         if *k >= FREE {
             return Err(ambiguous(t, who));
@@ -698,17 +698,17 @@ fn need(t: &Arc<Trait>, ty: &Ty, set: &mut Wheres, who: &str) -> Result<(), Stri
 }
 
 /// The type the letter `j` of an implementation stands for (`find`), which needs `t`.
-fn letter<'t>(args: &'t [Option<Ty>], j: u32, t: &Trait, who: &str) -> Result<&'t Ty, String> {
+fn letter<'t>(args: &'t [Option<Ty>], j: u32, t: &Trait, who: &(impl std::fmt::Display + ?Sized)) -> Result<&'t Ty, String> {
     args[j as usize].as_ref().ok_or_else(|| ambiguous(t, who))
 }
 
-fn ambiguous(t: &Trait, who: &str) -> String {
+fn ambiguous(t: &Trait, who: &(impl std::fmt::Display + ?Sized)) -> String {
     format!("{who} needs {} for a type nothing tells: write the type of a parameter, as in x:TYPE", t.shown())
 }
 
 /// The implementation of `t` for `ty` and the types its letters stand for there; the error
 /// where there is none.
-fn find_for(t: &Arc<Trait>, ty: &Ty, who: &str) -> Result<(Arc<ImplDef>, Vec<Option<Ty>>), String> {
+fn find_for(t: &Arc<Trait>, ty: &Ty, who: &(impl std::fmt::Display + ?Sized)) -> Result<(Arc<ImplDef>, Vec<Option<Ty>>), String> {
     if let Some(f) = find(t, ty) {
         return Ok(f);
     }
@@ -1012,18 +1012,8 @@ pub(crate) fn core(c: Core) -> Option<Arc<Trait>> {
 }
 
 /// The trait of the role `c`, else the error that `what` needs one.
-pub(crate) fn core_for(c: Core, what: &str) -> Result<Arc<Trait>, String> {
+pub(crate) fn core_for(c: Core, what: &(impl std::fmt::Display + ?Sized)) -> Result<Arc<Trait>, String> {
     core(c).ok_or_else(|| format!("{what}: no installed source declares a trait @{}", c.name()))
-}
-
-/// The Rust code of the `extern` implementation of `show` for the type `t`.
-#[cfg(feature = "testing")]
-pub(crate) fn show_native(t: &Ty) -> Option<super::builtins::NativeFn> {
-    let (imp, _) = find(&core(Core::Show)?, t)?;
-    match imp.methods.first()? {
-        Method::Extern { imp: Impl::Native(f), .. } => Some(f.clone()),
-        _ => None,
-    }
 }
 
 fn known_in(e: String, item: &str) -> String {

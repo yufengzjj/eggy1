@@ -534,7 +534,11 @@ pub fn qualified(w: &str) -> Option<(&str, &str)> {
 
 /// `m.n`.
 pub fn full(m: &str, n: &str) -> String {
-    format!("{m}.{n}")
+    let mut f = String::with_capacity(m.len() + 1 + n.len());
+    f.push_str(m);
+    f.push('.');
+    f.push_str(n);
+    f
 }
 
 /// Whether `f` is `m.n`.

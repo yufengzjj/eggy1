@@ -298,8 +298,8 @@ pub struct Call {
     direct: std::sync::OnceLock<Option<std::sync::Arc<Pipe>>>,
     /// For a call of an `@inline` function named by an operator: `own` with each parameter
     /// named as its operand is written, which the check reads, so that errors name the
-    /// operands.
-    pub operands: std::sync::OnceLock<std::sync::Arc<Pipe>>,
+    /// operands; and those names.
+    pub operands: std::sync::OnceLock<std::sync::Arc<(Pipe, Vec<String>)>>,
     /// For an `@inline` call with a last parameter, whether it was written as its last
     /// argument, `(main r)`, not as the step before it, `r |> main`; only how it prints.
     pub last_written: bool,
@@ -1225,7 +1225,13 @@ pub(crate) fn instance(def: &Def, own: &Arc<Pipe>, args: &[Pipe]) -> Result<Arc<
         return Ok(own.clone());
     }
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let fresh = |g: &str| format!("{g}#{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let fresh = |g: &str| {
+        let mut n = String::with_capacity(g.len() + 8);
+        n.push_str(g);
+        n.push('#');
+        let _ = std::fmt::Write::write_fmt(&mut n, format_args!("{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        n
+    };
     let mut s = Subst { owned: Vec::new(), pipes: vec![None; def.params.len()], values: Vec::new(), runs: true, fresh: false, branches: Default::default() };
     // An `@inline` call shares the caller's variables, so its last and value arguments are
     // bound under names of its own there.

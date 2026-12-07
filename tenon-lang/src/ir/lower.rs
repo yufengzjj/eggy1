@@ -1468,9 +1468,11 @@ impl<'a, 'c> Fb<'a, 'c> {
             Some(_) => None,
             None => self.native(q),
         };
-        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name: self.text(text::Src::Step(q.clone())), value_name: self.text(text::Src::Value(q.clone())), body, out, native };
+        let name = self.text(text::Src::Step(q.clone()));
+        let span = Span { module: self.module.clone(), text: name.clone() };
+        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name, value_name: self.text(text::Src::Value(q.clone())), body, out, native };
         let fty = Ty::function(&ins, ty);
-        Ok(self.let_(fty, Rhs::Closure(Box::new(c)), self.span(q)))
+        Ok(self.let_(fty, Rhs::Closure(Box::new(c)), Some(span)))
     }
 
     fn closure_out(&mut self, out: Option<&RoleCall>, ret: &Atom) -> R<(Option<Conv>, Ty)> {
@@ -2238,7 +2240,8 @@ impl<'a, 'c> Fb<'a, 'c> {
         let body = body?;
         let id = IdRule::None;
         let ty = Ty::function(&tys, self.ty(&body.ret));
-        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, name: self.text(text::Src::Step(Pipe::Apply(a.clone()))), value_name: self.text(text::Src::Step(Pipe::Apply(a.clone()))), body, out: None, native: None };
+        let name = self.text(text::Src::Step(Pipe::Apply(a.clone())));
+        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, value_name: name.clone(), name, body, out: None, native: None };
         Ok(self.let_(ty, Rhs::Closure(Box::new(c)), span))
     }
 

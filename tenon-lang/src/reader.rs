@@ -699,24 +699,25 @@ impl<'t> Reader<'t> {
                 self.bump();
             }
             loose = false;
-            parts.push(OpPart::Operand(std::rc::Rc::new(self.atom()?)));
-            let Some(Tok::Sym(sym, sp)) = self.toks.get(self.at).filter(|_| self.rest.is_none()) else { break };
-            match (sp.before, sp.after) {
-                (true, false) => break,
-                (false, true) => {
-                    let before = show_tok(self.toks.get(self.at - 1));
-                    return Err(format!("write {before} {sym} {}: an infix operator has space on both sides or neither", written_next(self.toks.get(self.at + 1))));
+            let x = self.atom()?;
+            let infix = match self.toks.get(self.at).filter(|_| self.rest.is_none()) {
+                Some(Tok::Sym(sym, sp)) if !(sp.before && !sp.after) => Some((sym, sp)),
+                _ => None,
+            };
+            let Some((sym, sp)) = infix else {
+                if parts.is_empty() {
+                    return Ok(x);
                 }
-                _ => {}
+                parts.push(OpPart::Operand(std::rc::Rc::new(x)));
+                break;
+            };
+            parts.push(OpPart::Operand(std::rc::Rc::new(x)));
+            if !sp.before && sp.after {
+                let before = show_tok(self.toks.get(self.at - 1));
+                return Err(format!("write {before} {sym} {}: an infix operator has space on both sides or neither", written_next(self.toks.get(self.at + 1))));
             }
             parts.push(OpPart::Infix { sym, at: self.at });
             self.bump();
-        }
-        if let [OpPart::Operand(_)] = &parts[..]
-            && let Some(OpPart::Operand(x)) = parts.pop()
-            && let Ok(x) = std::rc::Rc::try_unwrap(x)
-        {
-            return Ok(x);
         }
         Ok(Syn { node: Node::Ops(parts), at })
     }

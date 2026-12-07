@@ -112,8 +112,24 @@ pub(crate) struct Wanted {
     pub(crate) need: Need,
     pub(crate) args: Vec<Ty>,
     pub(crate) cell: Cell,
-    pub(crate) who: String,
+    pub(crate) who: Who,
     pub(crate) body: usize,
+}
+
+/// What a need is of, as its errors write it: a text, or a call written with an operator.
+#[derive(Clone)]
+pub(crate) enum Who {
+    Text(String),
+    Expr(super::ast::Pipe),
+}
+
+impl std::fmt::Display for Who {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Who::Text(t) => f.write_str(t),
+            Who::Expr(p) => f.write_str(&super::ast::show_expr(p, 0)),
+        }
+    }
 }
 
 /// A function of the group whose bodies are checked together, which a call of it inside them
@@ -364,7 +380,7 @@ pub(crate) struct Infer<'a> {
     pub(crate) wanted: Vec<Wanted>,
     /// The call written with an operator whose `@inline` body is under check, as written,
     /// which errors in that body name.
-    pub(crate) infix: Option<(String, String)>,
+    pub(crate) infix: Option<(&'a super::ast::Pipe, &'a str)>,
     /// The operands of that call.
     pub(crate) infix_args: Option<&'a [super::ast::Pipe]>,
     /// What the next junction decided is (`site`).
@@ -529,7 +545,7 @@ impl<'a> Infer<'a> {
         let role = super::select::made(d, Cell::new());
         let n = inst.sig.vars();
         let args = (0..n).map(|k| inst.ty(&Ty::Var(k)).into_owned()).collect();
-        self.want(Need::Def(r.wheres.clone()), args, role.args.cell.clone(), &d.shown());
+        self.want(Need::Def(r.wheres.clone()), args, role.args.cell.clone(), Who::Text(d.shown()));
         role
     }
 
@@ -774,7 +790,7 @@ impl<'a> Infer<'a> {
     /// the expression is a step taking it, fed by a junction at `at` (`why` its error). One
     /// with no such call reads no value.
     pub(crate) fn end_expression(
-        &mut self, previous: &Ty, t: Result<Ty, String>, at: At, what: impl FnOnce() -> String,
+        &mut self, previous: &Ty, t: Result<Ty, String>, at: At, what: impl Fn() -> String + 'a,
         why: impl Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String> + 'a,
     ) -> Result<Ty, String> {
         let (k, reads) = self.exprs.pop().expect("an expression started");
@@ -784,9 +800,8 @@ impl<'a> Infer<'a> {
             self.unify(&p, previous);
             return Ok(t);
         }
-        let shown = what();
         self.readers = reads;
-        self.site(Kind::Expression, None, move || shown.clone());
+        self.site(Kind::Expression, None, what);
         self.junction(Rule::Last, previous, &p, &t, at, Allow::Any, None, why)
     }
 
@@ -1376,7 +1391,7 @@ impl<'a> Infer<'a> {
 
     /// Records what the call `cell` of `f`, of the signature `inst`, needs of the
     /// implementations: those of its constraints.
-    pub(crate) fn wants(&mut self, inst: &Inst, cell: Cell, f: impl FnOnce() -> String) {
+    pub(crate) fn wants(&mut self, inst: &Inst, cell: Cell, f: impl FnOnce() -> Who) {
         let each = inst.sig.each();
         let mut wheres = inst.sig.wheres.iter().filter(|(k, _)| Some(*k) != each).peekable();
         if wheres.peek().is_none() {
@@ -1385,7 +1400,7 @@ impl<'a> Infer<'a> {
         let f = f();
         for (k, t) in wheres {
             let ty = inst.ty(&Ty::Var(*k)).into_owned();
-            self.want(Need::Trait(t.clone()), vec![ty], cell.clone(), &f);
+            self.want(Need::Trait(t.clone()), vec![ty], cell.clone(), f.clone());
         }
     }
 
@@ -1400,13 +1415,13 @@ impl<'a> Infer<'a> {
         }
         let who = who();
         for (_, tr) in wheres {
-            self.want(Need::Trait(tr.clone()), vec![t.clone()], cell.clone(), &who);
+            self.want(Need::Trait(tr.clone()), vec![t.clone()], cell.clone(), Who::Text(who.clone()));
         }
     }
 
     /// Records the need `n` of the call `cell` of `f`.
-    pub(crate) fn want(&mut self, need: Need, args: Vec<Ty>, cell: Cell, f: &str) {
-        self.wanted.push(Wanted { need, args, cell, who: f.to_string(), body: self.body });
+    pub(crate) fn want(&mut self, need: Need, args: Vec<Ty>, cell: Cell, who: Who) {
+        self.wanted.push(Wanted { need, args, cell, who, body: self.body });
         self.trail.push(Undo::Wanted);
     }
 
@@ -1416,14 +1431,14 @@ impl<'a> Infer<'a> {
         let n = inst.sig.vars();
         if n > 0 {
             let args = (0..n).map(|k| inst.ty(&Ty::Var(k)).into_owned()).collect();
-            self.want(Need::Def(d.wheres.clone()), args, cell, &d.shown());
+            self.want(Need::Def(d.wheres.clone()), args, cell, Who::Text(d.shown()));
         }
     }
 
     /// Records that the call `cell` of the function at `j` of the group checked needs what its
     /// constraints need.
     pub(crate) fn wants_own(&mut self, j: usize, cell: Cell, f: &str) {
-        self.want(Need::Own(j), Vec::new(), cell, f);
+        self.want(Need::Own(j), Vec::new(), cell, Who::Text(f.to_string()));
     }
 
     /// The needs of the calls checked, their types with every variable not of a signature: the

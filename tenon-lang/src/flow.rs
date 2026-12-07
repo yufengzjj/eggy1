@@ -6,7 +6,7 @@
 use super::ast::{Apply, Args, Cell, Choice, Fun, Head, Holds, On, Pipe, Slot, show_expr};
 use super::builtins::{Builtin, BuiltinRef};
 use super::defs::Call;
-use super::infer::{Allow, At, Fault, Infer, Inst, Kind, Own, Rule, Take, TupleUse};
+use super::infer::{Allow, At, Fault, Infer, Inst, Kind, Own, Rule, Take, TupleUse, Who};
 use super::types::{Rep, Sig, Ty};
 
 /// The function a call calls, for the messages of its junctions.
@@ -353,7 +353,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
             Pipe::App(Fun::Builtin(b), args) => {
                 let inst = cx.instance(b.sig);
                 if b.constrained {
-                    cx.wants(&inst, args.cell.clone(), || b.shown());
+                    cx.wants(&inst, args.cell.clone(), || Who::Text(b.shown()));
                 }
                 Ok(inst.ty(&fn_type(b.sig)).into_owned())
             }
@@ -572,7 +572,8 @@ fn mapped(cx: &Infer, e: &Pipe, g: &Ty, w: &Ty) -> Option<String> {
 /// their types compared first, so an error names an operand; any other as a call without a
 /// last parameter.
 fn infix_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previous: &Ty, e: &'a Pipe) -> Result<Ty, String> {
-    let (shown, name) = cx.infix.clone().unwrap_or_else(|| (show_expr(e, 0), super::lexer::written_name(b.name).to_string()));
+    let (written, name) = cx.infix.unwrap_or_else(|| (e, super::lexer::written_name(b.name)));
+    let who = Who::Expr(written.clone());
     if super::traits::core(super::traits::Core::Eq).is_some_and(|t| *b == t.methods[0]) {
         let (x, y) = (step(cx, &args[0], previous)?, step(cx, &args[1], previous)?);
         // A side whose type is not known yet takes the other's, once the check tells it.
@@ -580,13 +581,12 @@ fn infix_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previou
             Ty::Var(_) => (x.clone(), y.clone(), true),
             _ => (y.clone(), x.clone(), false),
         };
-        let s2 = shown.clone();
-        cx.site(Kind::Value, None, { let s = shown.clone(); move || s.clone() });
+        cx.site(Kind::Value, None, move || show_expr(written, 0));
         cx.junction(Rule::Arg, &g, &w, &w, At::Nowhere, Allow::AsIs, None, move |cx, _, g, w| Some(match first {
-            true => compares(cx, &s2, args, g, w),
-            false => compares(cx, &s2, args, w, g),
+            true => compares(cx, &show_expr(written, 0), args, g, w),
+            false => compares(cx, &show_expr(written, 0), args, w, g),
         }))?;
-        cx.want(super::infer::Need::Compare, vec![x], args.cell.clone(), &shown);
+        cx.want(super::infer::Need::Compare, vec![x], args.cell.clone(), who);
         return Ok(b.sig.result.clone());
     }
     let [p, q] = &b.sig.params[..] else { return builtin_call(cx, b, args, previous) };
@@ -611,18 +611,17 @@ fn infix_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previou
         Ty::Var(_) => (g0.clone(), g1.clone()),
         _ => (g1.clone(), g0.clone()),
     };
-    let (n2, s2) = (name.clone(), shown.clone());
     let first = matches!(cx.resolve(&g0), Ty::Var(_));
-    cx.site(Kind::Value, None, { let s = shown.clone(); move || s.clone() });
+    cx.site(Kind::Value, None, move || show_expr(written, 0));
     cx.junction(Rule::Arg, &g, &w, &w, At::Nowhere, Allow::AsIs, None, move |cx, _, g, w| Some(match first {
-        true => operands(cx, &n2, &s2, args, g, w),
-        false => operands(cx, &n2, &s2, args, w, g),
+        true => operands(cx, name, &show_expr(written, 0), args, g, w),
+        false => operands(cx, name, &show_expr(written, 0), args, w, g),
     }))?;
-    if let Some(err) = element_has(cx, b, &name, args, &g0) {
+    if let Some(err) = element_has(cx, b, name, args, &g0) {
         return Err(err);
     }
     let inst = cx.instance(b.sig);
-    cx.wants(&inst, args.cell.clone(), || shown);
+    cx.wants(&inst, args.cell.clone(), || who);
     let a = inst.ty(&p.ty).into_owned();
     cx.unify(&a, &g0);
     Ok(inst.result().into_owned())
@@ -772,7 +771,7 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previ
     let own = &args[..written.unwrap_or(args.len())];
     let inst = cx.instance(b.sig);
     if b.constrained {
-        cx.wants(&inst, args.cell.clone(), || b.shown());
+        cx.wants(&inst, args.cell.clone(), || Who::Text(b.shown()));
     }
     let result = inst.result().into_owned();
     let Some(want) = inst.last().map(|t| t.into_owned()) else {
@@ -1193,17 +1192,18 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &'a Pipe, mut types: Vec<T
     let infix = super::lexer::is_operator_name(&d.name);
     let mut own: &'a Pipe = &c.own;
     if let (true, Pipe::App(_, args)) = (infix, at) {
-        let texts: Vec<(String, String)> = d.params.iter().zip(args.iter()).map(|(p, a)| (p.name.clone(), show_expr(a, super::ast::ATOM))).collect();
         let renamed = match c.operands.get() {
             Some(r) => r,
             None => {
-                let r = std::sync::Arc::new(super::defs::renamed(&c.own, texts.clone())?);
+                let texts: Vec<(String, String)> = d.params.iter().zip(args.iter()).map(|(p, a)| (p.name.clone(), show_expr(a, super::ast::ATOM))).collect();
+                let body = super::defs::renamed(&c.own, texts.clone())?;
+                let r = std::sync::Arc::new((body, texts.into_iter().map(|(_, t)| t).collect()));
                 c.operands.get_or_init(|| r)
             }
         };
-        own = renamed;
-        for (n, (_, t)) in names.iter_mut().zip(texts) {
-            *n = t;
+        own = &renamed.0;
+        for (n, t) in names.iter_mut().zip(&renamed.1) {
+            n.clone_from(t);
         }
     }
     let base = cx.params.len();
@@ -1218,7 +1218,7 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &'a Pipe, mut types: Vec<T
     let outer = (cx.base, cx.span);
     (cx.base, cx.span) = (base, span);
     let k = cx.expand((!infix).then_some(at));
-    let outer_infix = std::mem::replace(&mut cx.infix, infix.then(|| (super::ast::show(at), super::lexer::written_name(&d.name).to_string())));
+    let outer_infix = std::mem::replace(&mut cx.infix, infix.then(|| (at, super::lexer::written_name(&d.name))));
     let outer_args = std::mem::replace(&mut cx.infix_args, match (infix, at) {
         (true, Pipe::App(_, args)) => Some(&args[..]),
         _ => None,
@@ -1318,7 +1318,7 @@ fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, previous: &Ty) -> Result<Ty, Stri
         None => None,
     };
     match (&inst, &a.head) {
-        (Some(i), Head::Call { call: Pipe::App(Fun::Builtin(b), args), .. }) if b.constrained => cx.wants(i, args.cell.clone(), || b.shown()),
+        (Some(i), Head::Call { call: Pipe::App(Fun::Builtin(b), args), .. }) if b.constrained => cx.wants(i, args.cell.clone(), || Who::Text(b.shown())),
         (Some(i), Head::Call { call: Pipe::App(Fun::Def(c), args), .. }) if !c.def.inline => wants_call(cx, c, i, matches!(sig, Some((_, true))), args.cell.clone()),
         _ => {}
     }

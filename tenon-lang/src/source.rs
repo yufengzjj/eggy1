@@ -699,11 +699,11 @@ fn module_of(path: &std::path::Path) -> Result<String, String> {
 pub(crate) fn items_of(text: &str) -> Result<Vec<(usize, String)>, String> {
     let (mut form, mut depth, mut start) = (String::new(), 0i32, 0);
     let mut items: Vec<(usize, String)> = Vec::new();
-    let all: Vec<&str> = text.lines().collect();
+    let codes: Vec<&str> = text.lines().map(code_part).collect();
     // The code of the next line with any, which continues an item when it starts with `|>`.
-    let next_code = |n: usize| all[n + 1..].iter().map(|l| code_part(l).trim()).find(|c| !c.is_empty());
-    for (n, line) in all.iter().enumerate() {
-        let code = code_part(line).trim_end();
+    let next_code = |n: usize| codes[n + 1..].iter().map(|c| c.trim()).find(|c| !c.is_empty());
+    for (n, code) in codes.iter().enumerate() {
+        let code = code.trim_end();
         if depth == 0 && code.trim().is_empty() && form.is_empty() {
             continue;
         }
