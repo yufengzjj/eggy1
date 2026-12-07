@@ -34,6 +34,7 @@ pub(crate) mod source;
 pub mod std;
 pub(crate) mod step;
 pub(crate) mod sums;
+pub(crate) mod sym;
 pub(crate) mod syntax;
 #[cfg(test)]
 mod tests;

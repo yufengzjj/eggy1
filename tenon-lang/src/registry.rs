@@ -7,6 +7,7 @@ use super::error::Error;
 use super::hash::FastMap;
 use super::builtins::NativeFn;
 use super::rep::{Carrier, Native, Shape};
+use super::sym::{Full, Sym};
 use super::types::{Sig, Ty};
 use super::value::Foreign;
 use std::any::{Any, TypeId};
@@ -58,7 +59,7 @@ pub struct Library {
     sources: Vec<(&'static str, &'static str, &'static str)>,
     opens: Vec<&'static str>,
     types: Vec<RustType>,
-    defs: Vec<(String, Impl)>,
+    defs: Vec<(Full, Impl)>,
     on_start: Option<OnStart>,
 }
 
@@ -127,7 +128,10 @@ impl Library {
     /// written before its operand): the typed host function `f` (`typed!`), whose path the item
     /// declares.
     pub fn typed<M>(&mut self, full: &str, f: Named<impl Native<M>>) -> &mut Library {
-        let full = full.strip_prefix("@prefix ").map_or_else(|| full.to_string(), super::lexer::prefix_key);
+        let full = match full.strip_prefix("@prefix ") {
+            Some(f) => Full::of_text(&super::lexer::prefix_key(f)),
+            None => Full::of_text(full),
+        };
         self.defs.push((full, Impl::Native(NativeFn::of(f))));
         self
     }
@@ -180,6 +184,10 @@ pub(crate) struct Items {
     pub(crate) impls: Vec<Item>,
     /// The source's `(rust MODULE)`, one at most.
     pub(crate) rust: Vec<Item>,
+    /// The text of each of `externs`, `foreign` and `rust` in the source.
+    pub(crate) extern_spans: Vec<std::ops::Range<usize>>,
+    pub(crate) foreign_spans: Vec<std::ops::Range<usize>>,
+    pub(crate) rust_spans: Vec<std::ops::Range<usize>>,
     /// The `extern` items read (`read_externs`), in order.
     pub(crate) read: Vec<super::reader::Extern>,
     /// For each of `impls`, its tokens and its `extern` methods read, in order, where it lexes.
@@ -190,13 +198,15 @@ pub(crate) struct Items {
 
 type Bucket = fn(&mut Items) -> &mut Vec<Item>;
 
+type Spans = fn(&mut Items) -> Option<&mut Vec<std::ops::Range<usize>>>;
+
 impl Items {
     /// The items of `text`, read once.
     pub(crate) fn of(text: &str) -> Result<Items, String> {
         let mut items = Items::default();
         let mut doc: Option<&str> = None;
         let (mut decl, mut decl_doc) = (String::new(), None);
-        let (mut open, mut depth, mut kept): (Option<usize>, i32, Option<Bucket>) = (None, 0, None);
+        let (mut open, mut depth, mut kept): (Option<usize>, i32, Option<(Bucket, Spans)>) = (None, 0, None);
         let at = |l: &str| l.as_ptr() as usize - text.as_ptr() as usize;
         let mut from = 0;
         for (n, line) in text.lines().enumerate() {
@@ -225,11 +235,14 @@ impl Items {
             }
             let start = open.take().unwrap_or(n);
             depth = 0;
-            if let Some(bucket) = kept.take() {
+            if let Some((bucket, spans)) = kept.take() {
                 let doc = decl_doc.take().filter(|d| !d.is_empty()).map(str::to_string);
                 bucket(&mut items).push((start + 1, doc, std::mem::take(&mut decl)));
-                if items.impls.len() > items.impl_spans.len() {
-                    items.impl_spans.push((n + 1, from..at(line) + line.len()));
+                let span = from..at(line) + line.len();
+                if let Some(s) = spans(&mut items) {
+                    s.push(span);
+                } else if items.impls.len() > items.impl_spans.len() {
+                    items.impl_spans.push((n + 1, span));
                 }
             }
         }
@@ -241,29 +254,46 @@ impl Items {
         Ok(items)
     }
 
-    /// Reads the `extern` items into `read`; an error gives the line of the item.
-    pub(crate) fn read_externs(&mut self) -> Result<(), String> {
-        for (n, _, item) in &self.externs {
+    /// Reads the `extern` items of the source `text` into `read`; an error gives the line of the
+    /// item.
+    pub(crate) fn read_externs(&mut self, text: &'static str) -> Result<(), String> {
+        for ((n, _, item), span) in self.externs.iter().zip(&self.extern_spans) {
             let at = |e: String| format!("line {n}: {e}");
-            let e = super::reader::extern_item(&super::lexer::lex(item).map_err(at)?).map_err(at)?;
+            let e = read_item(text, span.clone(), item, super::reader::extern_item_static, super::reader::extern_item).map_err(at)?;
             self.read.push(e);
         }
         Ok(())
     }
 
-    /// The list an item starting with `code` goes to, by its head.
-    fn bucket(code: &str) -> Option<Bucket> {
+    /// The list an item starting with `code` goes to, by its head, and the list of its text's
+    /// place where it is kept apart from `impl_spans`.
+    fn bucket(code: &str) -> Option<(Bucket, Spans)> {
         let head = code.strip_prefix('(')?;
         let end = head.find(|c: char| c.is_whitespace() || c == '(' || c == ')');
         Some(match &head[..end.unwrap_or(head.len())] {
-            "foreign" => |i| &mut i.foreign,
-            "trait" => |i| &mut i.traits,
-            "type" => |i| &mut i.types,
-            "extern" => |i| &mut i.externs,
-            "impl" => |i| &mut i.impls,
-            "rust" => |i| &mut i.rust,
+            "foreign" => (|i| &mut i.foreign, |i| Some(&mut i.foreign_spans)),
+            "trait" => (|i| &mut i.traits, |_| None),
+            "type" => (|i| &mut i.types, |_| None),
+            "extern" => (|i| &mut i.externs, |i| Some(&mut i.extern_spans)),
+            "impl" => (|i| &mut i.impls, |_| None),
+            "rust" => (|i| &mut i.rust, |i| Some(&mut i.rust_spans)),
             _ => return None,
         })
+    }
+}
+
+/// The item at `span` of the source `text`, whose code on one line is `item`, read by `of_static`
+/// from the text's tokens, or by `of` from the code's where the text does not lex as it does.
+fn read_item<T>(
+    text: &'static str,
+    span: std::ops::Range<usize>,
+    item: &str,
+    of_static: fn(&[super::lexer::Tok<'static>]) -> Result<T, String>,
+    of: fn(&[super::lexer::Tok<'_>]) -> Result<T, String>,
+) -> Result<T, String> {
+    match super::lexer::lex(&text[span]) {
+        Ok(t) => of_static(&t),
+        Err(_) => of(&super::lexer::lex(item)?),
     }
 }
 
@@ -280,7 +310,7 @@ pub struct Registry {
     names: Vec<&'static str>,
     sources: Vec<Source>,
     opened: Vec<&'static str>,
-    defs: FastMap<String, Impl>,
+    defs: FastMap<Full, Impl>,
     /// The modules of the sources of the libraries registered without code.
     declared: Vec<&'static str>,
     paths: Paths,
@@ -310,15 +340,16 @@ impl Registry {
         self.sources.iter().find(|s| s.module == module)
     }
 
-    /// The code of the `extern` item declared `sig`.
     /// The code registered for the `extern` item of full name `full`.
     pub(crate) fn code(&self, full: &str) -> Option<&Impl> {
-        self.defs.get(full)
+        self.defs.get(&Full::find(full)?)
     }
 
-    pub(crate) fn implementation(&self, sig: &'static Sig) -> Option<Impl> {
-        let Some(imp) = self.defs.get(&sig.full()) else {
-            return self.declared.contains(&sig.module.as_str()).then_some(Impl::Declared);
+    /// The code of the `extern` item of full name `full`: `Impl::Declared` in a library declared
+    /// without code.
+    pub(crate) fn implementation(&self, full: Full) -> Option<Impl> {
+        let Some(imp) = self.defs.get(&full) else {
+            return self.declared.contains(&full.module.as_str()).then_some(Impl::Declared);
         };
         Some(imp.clone())
     }
@@ -430,8 +461,8 @@ fn build() -> Result<(), String> {
     super::traits::read_registered()?;
     super::sums::read_postfix().as_ref().map_err(String::clone)?;
     super::builtins::read_table()?;
-    for b in super::builtins::BUILTINS.iter() {
-        check_code(b.sig, &b.imp, &installed().paths)?;
+    for (b, full) in super::builtins::BUILTINS.iter().zip(super::builtins::fulls()) {
+        check_code(b.sig, *full, &b.imp, &installed().paths)?;
     }
     super::source::read_prelude()
 }
@@ -443,15 +474,14 @@ pub fn check(libs: &[Library]) -> Result<(), Error> {
     let mut items = sources.iter();
     for lib in libs {
         for (module, ..) in &lib.sources {
-            let sigs = super::builtins::sigs_of(items.next().expect("the items of each source"), module);
-            for sig in sigs.map_err(|e| Error::new(format!("the source of {module}: {e}")))? {
+            let sigs = super::builtins::sigs_of(items.next().expect("the items of each source"), Sym::of_static(module));
+            for (sig, full) in sigs.map_err(|e| Error::new(format!("the source of {module}: {e}")))? {
                 if lib.declared {
                     continue;
                 }
                 let sig: &'static Sig = Box::leak(Box::new(sig));
-                let full = sig.full();
                 let (_, imp) = lib.defs.iter().find(|(n, _)| *n == full).expect("its code");
-                check_code(sig, imp, &paths).map_err(Error::new)?;
+                check_code(sig, full, imp, &paths).map_err(Error::new)?;
             }
         }
     }
@@ -469,8 +499,8 @@ fn check_names(libs: &[Library]) -> Result<(Vec<Items>, Paths), String> {
     let mut modules: Vec<&str> = Vec::new();
     for lib in libs {
         let name = lib.name;
-        let mut declared: Vec<String> = Vec::new();
-        let mut foreign: Vec<(String, Carrier, Option<String>)> = Vec::new();
+        let mut declared: Vec<Full> = Vec::new();
+        let mut foreign: Vec<(Sym, Carrier, Option<Sym>)> = Vec::new();
         for (module, text, _) in &lib.sources {
             if modules.contains(module) {
                 return Err(format!("library {name}: module {module} has two sources"));
@@ -478,36 +508,36 @@ fn check_names(libs: &[Library]) -> Result<(Vec<Items>, Paths), String> {
             modules.push(module);
             let at = |e: String| format!("library {name}: the source of {module}: {e}");
             let mut items = Items::of(text).map_err(at)?;
-            read_names(module, text, &mut items, &mut declared, &mut foreign, &mut paths).map_err(at)?;
+            read_names(Sym::of_static(module), text, &mut items, &mut declared, &mut foreign, &mut paths).map_err(at)?;
             out.push(items);
         }
         if let Some(m) = lib.opens.iter().find(|m| !lib.sources.iter().any(|(s, ..)| s == *m)) {
             return Err(format!("library {name} opens module {m}, which is none of its sources"));
         }
-        let mut seen: FastMap<&str, ()> = FastMap::with_capacity_and_hasher(declared.len(), Default::default());
-        if let Some(d) = declared.iter().find(|d| seen.insert(d, ()).is_some()) {
-            return Err(format!("library {name}: {} is declared twice", super::lexer::host_name(d)));
+        let mut seen: FastMap<Full, ()> = FastMap::with_capacity_and_hasher(declared.len(), Default::default());
+        if let Some(d) = declared.iter().find(|d| seen.insert(**d, ()).is_some()) {
+            return Err(format!("library {name}: {} is declared twice", super::lexer::host_name(&d.to_string())));
         }
-        let mut coded: FastMap<&str, ()> = FastMap::with_capacity_and_hasher(lib.defs.len(), Default::default());
+        let mut coded: FastMap<Full, ()> = FastMap::with_capacity_and_hasher(lib.defs.len(), Default::default());
         for (n, _) in &lib.defs {
-            let shown = super::lexer::host_name(n);
-            if coded.insert(n, ()).is_some() {
-                return Err(format!("library {name}: the code of {shown} is registered twice"));
+            let shown = || super::lexer::host_name(&n.to_string());
+            if coded.insert(*n, ()).is_some() {
+                return Err(format!("library {name}: the code of {} is registered twice", shown()));
             }
-            if !seen.contains_key(n.as_str()) {
-                let n = &shown;
+            if !seen.contains_key(n) {
+                let n = &shown();
                 let no = format!("its sources declare no extern {n}");
                 return Err(format!("library {name}: the code of {n} is registered, and {no}"));
             }
         }
         if lib.declared && let Some((n, _)) = lib.defs.first() {
-            return Err(format!("library {name} is declared without code, and the code of {} is registered", super::lexer::host_name(n)));
+            return Err(format!("library {name} is declared without code, and the code of {} is registered", super::lexer::host_name(&n.to_string())));
         }
         if lib.declared && let Some(t) = lib.types.first() {
             return Err(format!("library {name} is declared without code, and a Rust type is registered for {}", t.name));
         }
-        if let Some(d) = declared.iter().find(|d| !lib.declared && !coded.contains_key(d.as_str())) {
-            return Err(format!("library {name}: extern {} has no code: register it", super::lexer::host_name(d)));
+        if let Some(d) = declared.iter().find(|d| !lib.declared && !coded.contains_key(*d)) {
+            return Err(format!("library {name}: extern {} has no code: register it", super::lexer::host_name(&d.to_string())));
         }
         for (i, t) in lib.types.iter().enumerate() {
             let (n, path) = (t.name, t.path);
@@ -517,7 +547,7 @@ fn check_names(libs: &[Library]) -> Result<(Vec<Items>, Paths), String> {
             if t.carrier == Carrier::Word && t.in_width.is_none() {
                 return Err(format!("library {name}: {path} ({n}) is carried as word: register it with Library::word"));
             }
-            match foreign.iter().find(|(f, ..)| f == n) {
+            match foreign.iter().find(|(f, ..)| *f == n) {
                 None => {
                     let what = format!("the foreign type {n}, which its sources do not declare");
                     return Err(format!("library {name}: {path} ({n}) is registered for {what}"));
@@ -537,7 +567,7 @@ fn check_names(libs: &[Library]) -> Result<(Vec<Items>, Paths), String> {
                 Some(_) => {}
             }
         }
-        if let Some((t, ..)) = foreign.iter().find(|(n, ..)| !lib.declared && !lib.types.iter().any(|t| t.name == n)) {
+        if let Some((t, ..)) = foreign.iter().find(|(n, ..)| !lib.declared && !lib.types.iter().any(|t| *n == t.name)) {
             let none = "has no Rust type: register it (Library::foreign)";
             return Err(format!("library {name}: the foreign type {t} {none}"));
         }
@@ -588,14 +618,14 @@ pub(crate) fn plain_path(p: &str) -> String {
 /// The Rust paths the registered sources declare, by module: those `@rust` writes, by name, and
 /// the source's `(rust MODULE)`.
 #[derive(Default)]
-pub(crate) struct Paths(FastMap<String, ModulePaths>);
+pub(crate) struct Paths(FastMap<Sym, ModulePaths>);
 
 #[derive(Default)]
 struct ModulePaths {
-    module: Option<String>,
-    written: FastMap<String, String>,
+    module: Option<Sym>,
+    written: FastMap<Sym, Sym>,
     /// The Rust paths of the foreign types it declares, by name.
-    foreign: FastMap<String, String>,
+    foreign: FastMap<Sym, Sym>,
 }
 
 impl Paths {
@@ -608,30 +638,31 @@ impl Paths {
 
     /// `of` for the item `name` of the module `module`.
     pub(crate) fn named(&self, module: &str, name: &str) -> Option<String> {
-        let m = self.0.get(module)?;
-        if let Some(p) = m.written.get(name) {
-            return Some(p.clone());
+        let m = self.0.get(&Sym::find(module)?)?;
+        if let Some(p) = Sym::find(name).and_then(|n| m.written.get(&n)) {
+            return Some(p.to_string());
         }
         let name = method_name(name);
-        m.module.as_deref().filter(|_| is_ident(name)).map(|m| format!("{m}::{name}"))
+        m.module.filter(|_| is_ident(name)).map(|m| format!("{m}::{name}"))
     }
 
     /// The Rust path the `foreign` item of the type `name` declares.
-    pub(crate) fn foreign(&self, name: &str) -> Option<&str> {
-        self.0.values().find_map(|m| m.foreign.get(name)).map(String::as_str)
+    pub(crate) fn foreign(&self, name: &str) -> Option<&'static str> {
+        let name = Sym::find(name)?;
+        self.0.values().find_map(|m| m.foreign.get(&name)).map(|p| p.as_str())
     }
 
-    /// Whether the Rust path the `extern` item declared `sig` declares (`of`) is `registered`:
-    /// else the path it declares, `None` where it declares none.
-    fn check(&self, sig: &Sig, registered: &str) -> Result<(), Option<String>> {
-        let m = self.0.get(sig.module.as_str()).ok_or(None)?;
-        if let Some(p) = m.written.get(sig.name.as_str()) {
-            return if same_path(p, registered) { Ok(()) } else { Err(Some(p.clone())) };
+    /// Whether the Rust path the `extern` item of full name `full` declares (`of`) is
+    /// `registered`: else the path it declares, `None` where it declares none.
+    fn check(&self, full: Full, registered: &str) -> Result<(), Option<String>> {
+        let m = self.0.get(&full.module).ok_or(None)?;
+        if let Some(p) = m.written.get(&full.name) {
+            return if same_path(p, registered) { Ok(()) } else { Err(Some(p.to_string())) };
         }
-        let name = method_name(&sig.name);
-        let module = m.module.as_deref().filter(|_| is_ident(name)).ok_or(None)?;
+        let name = method_name(&full.name);
+        let module = m.module.filter(|_| is_ident(name)).ok_or(None)?;
         let r = without_args(registered).strip_suffix(name).and_then(|r| r.trim_end().strip_suffix("::"));
-        match r.is_some_and(|r| same_path(module, r)) {
+        match r.is_some_and(|r| same_path(&module, r)) {
             true => Ok(()),
             false => Err(Some(format!("{module}::{name}"))),
         }
@@ -661,58 +692,72 @@ fn is_ident(name: &str) -> bool {
 /// full names and those of the `extern` methods of its `impl` items, to `paths` the Rust paths
 /// it writes, and to `foreign` its foreign types with their Rust paths.
 fn read_names(
-    module: &str,
+    module: Sym,
     text: &'static str,
     items: &mut Items,
-    declared: &mut Vec<String>,
-    foreign: &mut Vec<(String, Carrier, Option<String>)>,
+    declared: &mut Vec<Full>,
+    foreign: &mut Vec<(Sym, Carrier, Option<Sym>)>,
     paths: &mut Paths,
 ) -> Result<(), String> {
     use super::lexer::lex;
-    use super::reader::{extern_item, foreign_item, impl_head, rust_item};
+    use super::reader::{extern_item, extern_item_static, foreign_item, foreign_item_static, impl_head, impl_head_static, rust_item, rust_item_static};
     let at = |n: usize| move |e: String| format!("line {n}: {e}");
     if let Some((n, ..)) = items.rust.get(1) {
         return Err(at(*n)("a source has one (rust MODULE)".into()));
     }
-    let module_path = match items.rust.first() {
-        Some((n, _, item)) => Some(rust_item(&lex(item).map_err(at(*n))?).map_err(at(*n))?),
-        None => None,
+    let module_path = match (items.rust.first(), items.rust_spans.first()) {
+        (Some((n, _, item)), Some(span)) => Some(read_item(text, span.clone(), item, rust_item_static, rust_item).map_err(at(*n))?),
+        _ => None,
     };
     let mut own = ModulePaths { module: module_path, written: FastMap::default(), foreign: FastMap::default() };
-    items.read_externs()?;
+    items.read_externs(text)?;
     let symbol = |name: &str| format!("extern {}: an operator's extern writes @rust PATH, since its symbol is no Rust name", super::lexer::written_name(name));
     for e in &mut items.read {
-        declared.push(super::names::full(module, &e.name));
+        declared.push(Full::new(module, e.name));
         if e.path.is_none() && super::lexer::is_operator_name(&e.name) {
             return Err(symbol(&e.name));
         }
         if let Some(p) = e.path.take() {
-            own.written.insert(e.name.clone(), p);
+            own.written.insert(e.name, p);
         }
     }
     for ((n, _, item), (_, span)) in items.impls.iter().zip(&items.impl_spans) {
         let head_part = super::traits::impl_head_part(item);
         let whole = lex(&text[span.clone()]).ok().filter(|_| !head_part.contains('"'));
         let (_, tr, head) = match &whole {
-            Some(t) => impl_head(t),
+            Some(t) => impl_head_static(t),
             None => impl_head(&lex(head_part).map_err(at(*n))?),
         }
         .map_err(at(*n))?;
-        let tr = super::names::split(&tr).1;
-        let subs = super::traits::inner_items(item, 1);
-        let parts = whole.as_deref().map(|t| super::traits::inner_tokens(t, 1)).filter(|p| p.len() == subs.len());
+        let tr = match super::names::qualified(&tr) {
+            Some((_, t)) => Sym::of(t),
+            None => tr,
+        };
+        let spaced = super::traits::spaced(item);
+        // Without a string, the parentheses of the tokens are those of the text.
+        let texts = (whole.is_none() || spaced || item.contains('"')).then(|| super::traits::inner_items(item, 1));
+        let parts = whole.as_deref().map(|t| super::traits::inner_tokens(t, 1)).filter(|p| texts.as_ref().is_none_or(|s| p.len() == s.len()));
+        let count = parts.as_ref().map_or_else(|| texts.as_ref().map_or(0, Vec::len), Vec::len);
         let mut read = Vec::new();
-        for (j, sub) in subs.iter().enumerate().filter(|(_, s)| s.starts_with("(extern")) {
+        for j in 0..count {
+            let is_extern = match (&parts, &texts) {
+                (_, Some(s)) => s[j].starts_with("(extern"),
+                (Some(p), None) => super::traits::starts_extern(p[j]),
+                (None, None) => false,
+            };
+            if !is_extern {
+                continue;
+            }
             let mut e = match &parts {
-                Some(p) => extern_item(p[j]),
-                None => extern_item(&lex(sub).map_err(at(*n))?),
+                Some(p) => extern_item_static(p[j]),
+                None => extern_item(&lex(texts.as_ref().expect("the items as written")[j]).map_err(at(*n))?),
             }
             .map_err(at(*n))?;
             if e.path.is_none() && super::lexer::is_operator_name(&e.name) {
                 return Err(at(*n)(symbol(&e.name)));
             }
-            let name = format!("({tr} {head}).{}", e.name);
-            declared.push(super::names::full(module, &name));
+            let name = Sym::of_fmt(format_args!("({tr} {head}).{}", e.name));
+            declared.push(Full::new(module, name));
             if let Some(p) = e.path.take() {
                 own.written.insert(name, p);
             }
@@ -721,23 +766,23 @@ fn read_names(
         let keep = parts.is_some();
         items.impl_read.push(whole.filter(|_| keep).map(|t| (t, read)));
     }
-    for (n, _, item) in &items.foreign {
-        let f = foreign_item(&lex(item).map_err(at(*n))?).map_err(at(*n))?;
+    for ((n, _, item), span) in items.foreign.iter().zip(&items.foreign_spans) {
+        let f = read_item(text, span.clone(), item, foreign_item_static, foreign_item).map_err(at(*n))?;
         let unknown = || at(*n)(format!("{}: unknown carrier {}", f.name, f.carrier));
         let carrier = Carrier::named(&f.carrier).ok_or_else(unknown)?;
-        let path = f.path.or_else(|| own.module.as_ref().filter(|_| is_ident(&f.name)).map(|m| format!("{m}::{}", f.name)));
-        if let Some(p) = &path {
-            own.foreign.insert(f.name.clone(), p.clone());
+        let path = f.path.or_else(|| own.module.filter(|_| is_ident(&f.name)).map(|m| Sym::of_fmt(format_args!("{m}::{}", f.name))));
+        if let Some(p) = path {
+            own.foreign.insert(f.name, p);
         }
         foreign.push((f.name, carrier, path));
     }
-    paths.0.insert(module.to_string(), own);
+    paths.0.insert(module, own);
     Ok(())
 }
 
 /// Checks that the code of the `extern` item declared `sig` fits it: it gives a `Tail` where a
 /// parameter is `@tail`, and runs a typed host function as `check_rust` checks.
-fn check_code(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), String> {
+fn check_code(sig: &Sig, full: Full, imp: &Impl, paths: &Paths) -> Result<(), String> {
     let tails = sig.params.iter().any(|p| p.tail);
     match imp {
         Impl::Native(f) if tails && f.choose().is_none() => {
@@ -750,7 +795,7 @@ fn check_code(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), String> {
         }
         _ => {}
     }
-    check_rust(sig, imp, paths)
+    check_rust(sig, full, imp, paths)
 }
 
 /// Checks that each trait a constraint of `sig` names declares its Rust trait, and that the
@@ -759,7 +804,7 @@ fn check_code(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), String> {
 /// `x:a...` whose arguments each have a type of their own, which come with theirs) after the
 /// context, then the carriers, functions, and Rust types of foreign types that `sig` declares,
 /// and gives what it declares.
-pub(crate) fn check_rust(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), String> {
+pub(crate) fn check_rust(sig: &Sig, full: Full, imp: &Impl, paths: &Paths) -> Result<(), String> {
     if let Some((_, t)) = sig.wheres.iter().find(|(_, t)| t.rust.is_none()) {
         return Err(format!("{}: trait {} declares no Rust trait: write (trait @rust PATH ({} a) ...) in its source", sig.decl_full(), t.full(), t.name));
     }
@@ -794,7 +839,7 @@ pub(crate) fn check_rust(sig: &Sig, imp: &Impl, paths: &Paths) -> Result<(), Str
     if !gives {
         return bad(format!("gives {}", typed.result));
     }
-    match paths.check(sig, typed.path) {
+    match paths.check(full, typed.path) {
         Ok(()) => Ok(()),
         Err(None) => bad("is registered, and its item declares no Rust path: write (rust MODULE) in its source or @rust PATH on it".into()),
         Err(Some(p)) => bad(format!("is registered, and its item declares the Rust path {p}")),

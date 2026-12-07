@@ -9,6 +9,7 @@ use super::call::Call;
 use super::error::Error;
 use super::eval::{Last, Value};
 use super::hash::FastMap;
+use super::sym::{Full, Sym};
 use super::types::{Param, Rep, Sig, Ty};
 use std::sync::{Arc, LazyLock};
 
@@ -16,27 +17,26 @@ use std::sync::{Arc, LazyLock};
 /// `(extern [@ATTR ...] (NAME PARAM:TYPE ... LAST:TYPE) RESULT)`, each after a comment line
 /// that describes it; the other items are read with the module's definitions.
 #[cfg(test)]
-pub fn parse(text: &str, module: &str) -> Result<Vec<Sig>, String> {
+pub fn parse(text: &'static str, module: &'static str) -> Result<Vec<Sig>, String> {
     let mut items = super::registry::Items::of(text)?;
-    items.read_externs()?;
-    sigs_of(&items, module)
+    items.read_externs(text)?;
+    Ok(sigs_of(&items, Sym::of_static(module))?.into_iter().map(|(s, _)| s).collect())
 }
 
 /// The declarations of the `extern` items of `items`, read (`Items::read_externs`), of the module
-/// `module` (`parse`).
-pub(crate) fn sigs_of(items: &super::registry::Items, module: &str) -> Result<Vec<Sig>, String> {
-    let mut out: Vec<Sig> = Vec::new();
+/// `module` (`parse`), each with its full name.
+pub(crate) fn sigs_of(items: &super::registry::Items, module: Sym) -> Result<Vec<(Sig, Full)>, String> {
+    let mut out: Vec<(Sig, Full)> = Vec::new();
     for ((n, doc, _), decl) in items.externs.iter().zip(&items.read) {
         let at = |e: String| format!("line {n}: {e}");
         let mut sig = one(decl, module).map_err(at)?;
-        sig.module = module.to_string();
         let write = "write one comment line right before it";
         let undescribed = || at(format!("{} has no description: {write}", sig.name));
         sig.doc = doc.clone().ok_or_else(undescribed)?;
-        if out.iter().any(|s| s.name == sig.name) {
+        if out.iter().any(|(_, f)| f.name == decl.name) {
             return Err(at(format!("{} is declared twice", sig.name)));
         }
-        out.push(sig);
+        out.push((sig, Full::new(module, decl.name)));
     }
     Ok(out)
 }
@@ -44,8 +44,8 @@ pub(crate) fn sigs_of(items: &super::registry::Items, module: &str) -> Result<Ve
 /// The declaration `e` of the module `module`, as the language's reader read it, its types with
 /// the type variables of the declaration (`a`, `b`, ...), its constraints naming the traits the
 /// registered sources declare.
-fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
-    let name = e.name.clone();
+fn one(e: &super::reader::Extern, module: Sym) -> Result<Sig, String> {
+    let name = e.name;
     let mut pure = false;
     for a in &e.attrs {
         match a.as_str() {
@@ -57,11 +57,11 @@ fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
     let mut params = Vec::new();
     for (i, (n, t, many)) in e.params.iter().enumerate() {
         if e.literals.contains(&i) {
-            params.push(Param { name: n.clone(), ty: Ty::Nothing, rep: Rep::One, tail: false, literal: true });
+            params.push(Param { name: n.to_string(), ty: Ty::Nothing, rep: Rep::One, tail: false, literal: true });
             continue;
         }
         let ty = Ty::parse_in(t, Some(&mut vars)).map_err(|e| format!("{name}: {e}, in {n}:{t}"))?;
-        params.push(Param { name: n.clone(), ty, rep: if *many { Rep::Many } else { Rep::One }, tail: e.tails.contains(&i), literal: e.literals.contains(&i) });
+        params.push(Param { name: n.to_string(), ty, rep: if *many { Rep::Many } else { Rep::One }, tail: e.tails.contains(&i), literal: e.literals.contains(&i) });
     }
     let result = match &e.result {
         Some(r) => Some(Ty::parse_in(r, Some(&mut vars)).map_err(|e| format!("{name}: {e}"))?),
@@ -71,7 +71,7 @@ fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
     for (v, ts) in &e.wheres {
         let Some(k) = vars.iter().position(|c| v.len() == 1 && v.starts_with(*c)) else { return Err(format!("{name}: unknown type {v} in where")) };
         for t in ts {
-            let t = super::traits::registered_named(t, module).ok_or_else(|| format!("{name}: unknown trait {t}"))?;
+            let t = super::traits::registered_named(t, &module).ok_or_else(|| format!("{name}: unknown trait {t}"))?;
             wheres.push((k as u32, t));
         }
     }
@@ -87,7 +87,7 @@ fn one(e: &super::reader::Extern, module: &str) -> Result<Sig, String> {
             _ => return Err(format!("{name}: @tail {n}: only a function parameter is @tail, and {n} is a value")),
         }
     }
-    let sig = |params, last, result| Sig { name: name.clone(), params, last, result, pure, doc: String::new(), module: String::new(), wheres: wheres.clone(), settles: Default::default() };
+    let sig = |params, last, result| Sig { name: name.to_string(), params, last, result, pure, doc: String::new(), module: module.to_string(), wheres: wheres.clone(), settles: Default::default() };
     let Some(result) = result else {
         let s = sig(params, None, Ty::Nothing);
         let each = s.each().map(|_| s.params.len() - 1);
@@ -142,11 +142,17 @@ pub(crate) fn operands(name: &str, n: usize) -> Result<(), String> {
 
 /// Every declaration, in the order of the sources, and the position of each by its full name,
 /// and by its name where no other module declares it.
-static TABLE: LazyLock<Result<(Vec<Sig>, FastMap<String, usize>), String>> = LazyLock::new(|| {
+type Table = (Vec<Sig>, Vec<Full>, FastMap<String, usize>);
+
+static TABLE: LazyLock<Result<Table, String>> = LazyLock::new(|| {
     let mut sigs = Vec::new();
+    let mut fulls = Vec::new();
     for s in super::registry::installed().sources() {
         let module = s.module;
-        sigs.extend(sigs_of(&s.items, module).map_err(|e| format!("the source of {module}: {e}"))?);
+        for (sig, full) in sigs_of(&s.items, Sym::of_static(module)).map_err(|e| format!("the source of {module}: {e}"))? {
+            sigs.push(sig);
+            fulls.push(full);
+        }
     }
     let mut index: FastMap<String, usize> = FastMap::default();
     index.extend(sigs.iter().enumerate().map(|(i, s)| (s.full(), i)));
@@ -157,7 +163,7 @@ static TABLE: LazyLock<Result<(Vec<Sig>, FastMap<String, usize>), String>> = Laz
             index.insert(s.name.clone(), i);
         }
     }
-    Ok((sigs, index))
+    Ok((sigs, fulls, index))
 });
 
 /// The declarations of the installed sources, or the error of reading them.
@@ -165,8 +171,13 @@ pub(crate) fn read_table() -> Result<(), String> {
     TABLE.as_ref().map(|_| ()).map_err(String::clone)
 }
 
-fn table() -> &'static (Vec<Sig>, FastMap<String, usize>) {
+fn table() -> &'static Table {
     TABLE.as_ref().expect("install reads the declarations")
+}
+
+/// The full name of each of `all`.
+pub(crate) fn fulls() -> &'static [Full] {
+    &table().1
 }
 
 /// The modules that declare a built-in function `n`.
@@ -209,7 +220,7 @@ impl std::ops::Deref for SigOf {
 
 /// The position of the built-in function `name` (`get`) in `all`.
 pub fn index(name: &str) -> Option<usize> {
-    table().1.get(name).copied()
+    table().2.get(name).copied()
 }
 
 /// The names of the built-in functions a call writes by name, for error messages.
@@ -422,7 +433,7 @@ impl std::fmt::Debug for Builtin {
 
 /// Every built-in function, in the order of the sources, with its implementation.
 pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
-    let imp = |sig: &'static Sig| implementation(sig).unwrap_or(Impl::Missing);
+    let imp = |id: usize| implementation(fulls()[id]).unwrap_or(Impl::Missing);
     let builtin = |(id, sig): (usize, &'static Sig)| {
         let each = sig.each().map(|_| sig.params.len() - 1);
         let value = |i: usize| sig.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..))) && each.is_none_or(|e| i < e);
@@ -431,7 +442,7 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
             module: sig.module.as_str(),
             sig,
             id,
-            imp: imp(sig),
+            imp: imp(id),
             constrained: !sig.wheres.is_empty(),
             last_at: (sig.last.is_some() && sig.params.iter().all(|p| p.rep == super::types::Rep::One)).then_some(sig.params.len()),
             values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),
@@ -576,9 +587,9 @@ pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bo
     BuiltinRef::made(m)
 }
 
-/// The Rust code of the built-in function `sig`, registered by its full name.
-pub(crate) fn implementation(sig: &'static Sig) -> Option<Impl> {
-    super::registry::installed().implementation(sig)
+/// The Rust code of the built-in function of full name `full`.
+pub(crate) fn implementation(full: Full) -> Option<Impl> {
+    super::registry::installed().implementation(full)
 }
 
 /// Whether the built-in of full name `f` converts literals (`Sig::converts_literals`).

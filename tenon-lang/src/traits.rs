@@ -8,6 +8,7 @@ use super::error::Error;
 use super::lexer::Tok;
 use super::rep::Carrier;
 use super::eval::{Run, Last, Steps, Value};
+use super::sym::{Full, Sym};
 use super::types::{Param, Rep, Sig, Ty};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -53,10 +54,10 @@ impl Core {
     const NAMES: [(Core, &'static str); 3] = [(Core::Eq, "equality"), (Core::Ord, "order"), (Core::Show, "display")];
 
     /// The role the attributes `attrs` of the trait `name` give it.
-    fn of(attrs: &[String], name: &str) -> Result<Option<Core>, String> {
+    fn of(attrs: &[Sym], name: &str) -> Result<Option<Core>, String> {
         let mut out = None;
         for a in attrs {
-            let Some((c, _)) = Core::NAMES.iter().find(|(_, n)| n == a) else {
+            let Some((c, _)) = Core::NAMES.iter().find(|(_, n)| *a == *n) else {
                 let known: Vec<String> = Core::NAMES.iter().map(|(_, n)| format!("@{n}")).collect();
                 return Err(format!("unknown attribute @{a}; known: {}", known.join(" ")));
             };
@@ -849,7 +850,7 @@ fn next_seq() -> u64 {
 pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs, registered: bool) -> Result<(), String> {
     let toks = super::lexer::lex(item)?;
     let super::reader::TraitDecl { attrs, rust, name, params, methods } = super::reader::trait_item(&toks)?;
-    let rusts = rust.iter().chain(methods.iter().filter_map(|m| m.rust.as_ref())).map(|_| "rust".to_string());
+    let rusts = rust.iter().chain(methods.iter().filter_map(|m| m.rust.as_ref())).map(|_| Sym::of_static("rust"));
     if !registered && let Some(a) = attrs.into_iter().chain(rusts).next() {
         return Err(format!("trait {name}: @{a} is written only in the sources the language and the host register"));
     }
@@ -885,17 +886,17 @@ pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs, registered: bool)
     }
     let tr = match known {
         Some(t) => t,
-        None => made(name, own.clone(), letter, sigs, item, None, None),
+        None => made(name.to_string(), own.clone(), letter, sigs, item, None, None),
     };
     super::names::parsed_mut(|p| p.space.add_trait(&own, tr));
     Ok(())
 }
 
 /// The letter of the trait `name` whose head writes the parameters `params`.
-fn letter_of(name: &str, params: &[String]) -> Result<char, String> {
+fn letter_of(name: &str, params: &[Sym]) -> Result<char, String> {
     let letter = match params {
         [p] if p.len() == 1 && p.as_bytes()[0].is_ascii_lowercase() => p.chars().next().unwrap(),
-        _ => return Err(format!("{name}: the parameter of a trait is one letter, as in ({name} a); found ({name} {})", params.join(" "))),
+        _ => return Err(format!("{name}: the parameter of a trait is one letter, as in ({name} a); found ({name} {})", params.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(" "))),
     };
     if super::types::Elem::named(name).is_some() {
         return Err(format!("trait {name} has the name of a type"));
@@ -911,7 +912,7 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
         if methods[..i].iter().any(|n| n.name == m.name) {
             return Err(format!("{name} has two methods named {}", m.name));
         }
-        if let Some(a) = m.attrs.iter().find(|a| *a != "pure") {
+        if let Some(a) = m.attrs.iter().find(|a| **a != "pure") {
             return Err(format!("a method is @pure or has no attribute; found @{a}"));
         }
         let op = super::lexer::is_operator_name(&m.name);
@@ -922,7 +923,7 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
                 return Err(format!("{}: a method's parameter is written once, not {n}:{t}...", m.name));
             }
             let ty = Ty::parse_in(t, Some(&mut vars)).map_err(|e| known_in(e, item))?;
-            params.push(Param { name: n.clone(), ty, rep: Rep::One, tail: false, literal: false });
+            params.push(Param { name: n.to_string(), ty, rep: Rep::One, tail: false, literal: false });
         }
         let result = match &m.result {
             Some(r) => Ty::parse_in(r, Some(&mut vars)).map_err(|e| known_in(e, item))?,
@@ -935,7 +936,7 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
             super::builtins::operands(&m.name, params.len()).map_err(|e| format!("{}: {e}", super::lexer::written_name(&m.name)))?;
         }
         let last = if op { None } else { params.pop() };
-        built.push(Sig { name: m.name.clone(), module: module.to_string(), params, last, result, pure: m.attrs.iter().any(|a| a == "pure"), doc: format!("A method of {name}."), wheres: Vec::new(), settles: Default::default() });
+        built.push(Sig { name: m.name.to_string(), module: module.to_string(), params, last, result, pure: m.attrs.iter().any(|a| *a == "pure"), doc: format!("A method of {name}."), wheres: Vec::new(), settles: Default::default() });
     }
     Ok(built)
 }
@@ -965,20 +966,20 @@ static REGISTERED: std::sync::LazyLock<Result<Vec<Arc<Trait>>, String>> = std::s
         for (n, _, item) in &s.items.traits {
             let read = || -> Result<Arc<Trait>, String> {
                 let toks = super::lexer::lex(item)?;
-                let super::reader::TraitDecl { attrs, rust, name, params, methods } = super::reader::trait_item(&toks)?;
+                let super::reader::TraitDecl { attrs, rust, name, params, methods } = super::reader::trait_item_static(&toks)?;
                 let letter = letter_of(&name, &params)?;
                 let sigs = method_sigs(&name, module, letter, &methods, item)?;
                 let rust = match rust {
                     Some(path) => {
                         let mut names = Vec::new();
                         for m in &methods {
-                            let n = m.rust.clone().unwrap_or_else(|| m.name.clone());
+                            let n = m.rust.unwrap_or(m.name);
                             if !is_rust_name(&n) {
                                 return Err(format!("trait {name}: {n} is no Rust name: write @rust NAME before the method"));
                             }
-                            names.push(n);
+                            names.push(n.to_string());
                         }
-                        Some(RustTrait { path, methods: names })
+                        Some(RustTrait { path: path.to_string(), methods: names })
                     }
                     None if let Some(m) = methods.iter().find(|m| m.rust.is_some()) => {
                         return Err(format!("trait {name}: {} has a Rust name, and the trait no @rust PATH", m.name));
@@ -992,7 +993,7 @@ static REGISTERED: std::sync::LazyLock<Result<Vec<Arc<Trait>>, String>> = std::s
                 if let Some(t) = out.iter().find(|t: &&Arc<Trait>| t.core.is_some() && t.core == core) {
                     return Err(format!("@{} is declared on {} and on {name}: one trait has it", core.unwrap().name(), t.name));
                 }
-                Ok(made(name, module.to_string(), letter, sigs, &item.split_whitespace().collect::<Vec<_>>().join(" "), core, rust))
+                Ok(made(name.to_string(), module.to_string(), letter, sigs, &item.split_whitespace().collect::<Vec<_>>().join(" "), core, rust))
             };
             out.push(read().map_err(|e| format!("the source of {module}, line {n}: {e}"))?);
         }
@@ -1101,6 +1102,18 @@ pub(crate) fn inner_items(item: &str, skip: usize) -> Vec<&str> {
     out
 }
 
+/// Whether white space follows a `(` in `item`; where none does, a sub-item's text starts with
+/// `(extern` where its tokens do (`starts_extern`).
+pub(crate) fn spaced(item: &str) -> bool {
+    item.as_bytes().windows(2).any(|w| w[0] == b'(' && w[1].is_ascii_whitespace())
+}
+
+/// Whether the tokens `toks` of a sub-item start `(extern`, as its text does where it is not
+/// `spaced`.
+pub(crate) fn starts_extern(toks: &[Tok<'_>]) -> bool {
+    matches!(toks.get(1), Some(Tok::Name(n) | Tok::Path(n) | Tok::Sym(n, _)) if n.starts_with("extern"))
+}
+
 /// The tokens of the items `inner_items` finds in the item lexed as `toks`.
 pub(crate) fn inner_tokens<'a, 's>(toks: &'a [Tok<'s>], skip: usize) -> Vec<&'a [Tok<'s>]> {
     let (mut out, mut depth, mut start, mut seen) = (Vec::new(), 0i32, 0, 0);
@@ -1164,7 +1177,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
     let shown = || shown_text.get_or_init(|| format!("(impl ({} {head_text}))", tr.shown())).as_str();
     let marked = match &attrs[..] {
         [] => false,
-        [a] if a == "structural" => true,
+        [a] if *a == "structural" => true,
         [a] => return Err(format!("{}: unknown attribute @{a}; known: @structural", shown())),
         _ => return Err(format!("{}: an impl takes one attribute, @structural", shown())),
     };
@@ -1193,10 +1206,9 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
     let texts = std::cell::OnceCell::new();
     let text = |j: usize| texts.get_or_init(|| inner_items(item, 1))[j];
     let parts = toks.map(|t| inner_tokens(t, 1));
-    // A sub-item's text starts with `(extern` where its first token does, unless white space follows a `(`.
-    let spaced = item.match_indices('(').any(|(i, _)| item.as_bytes().get(i + 1).is_some_and(u8::is_ascii_whitespace));
+    let spaced = spaced(item);
     let is_extern = |j: usize, stoks: &[Tok<'_>]| match parts.is_some() && !spaced {
-        true => matches!(stoks.get(1), Some(Tok::Name(n) | Tok::Path(n) | Tok::Sym(n, _)) if n.starts_with("extern")),
+        true => starts_extern(stoks),
         false => text(j).starts_with("(extern"),
     };
     let mut read = toks.filter(|_| registered && parts.is_some()).and_then(super::registry::impl_externs).map(|r| r.iter());
@@ -1243,17 +1255,14 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
             };
             return Err(format!("{} has no {name}: write (def {attr}({name} {}) ...)", shown(), ps.join(" ")));
         };
-        let on = |t: &Ty| super::sums::subst(t, std::slice::from_ref(&head));
-        let param = |p: &Param| Param { name: p.name.clone(), ty: on(&p.ty), rep: p.rep, tail: p.tail, literal: p.literal };
-        let s = &b.sig;
-        let sig = Sig { name: s.name.clone(), module: s.module.clone(), params: s.params.iter().map(param).collect(), last: s.last.as_ref().map(param), result: on(&s.result), pure: s.pure, doc: s.doc.clone(), wheres: Vec::new(), settles: s.settles.clone() };
         if is_extern(j, &stoks) {
             if !registered {
                 return Err(super::lexer::NO_EXTERN.into());
             }
-            methods.push(extern_method(|| text(j), &stoks, read, &sig, &letters, &tr, &head_text, &own)?);
+            methods.push(extern_method(|| text(j), &stoks, read, b.sig, &head, &letters, &tr, head_text, &own)?);
             continue;
         }
+        let sig = instance(b.sig, &head);
         if marked {
             return Err(format!("{}: @structural marks an implementation whose method is an extern", shown()));
         }
@@ -1274,10 +1283,18 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
     Ok(Read { imp, defs: out })
 }
 
+/// The signature `s` of a method of a trait for the type `head`.
+fn instance(s: &Sig, head: &Ty) -> Sig {
+    let on = |t: &Ty| super::sums::subst(t, std::slice::from_ref(head));
+    let param = |p: &Param| Param { name: p.name.clone(), ty: on(&p.ty), rep: p.rep, tail: p.tail, literal: p.literal };
+    Sig { name: s.name.clone(), module: s.module.clone(), params: s.params.iter().map(param).collect(), last: s.last.as_ref().map(param), result: on(&s.result), pure: s.pure, doc: s.doc.clone(), wheres: Vec::new(), settles: s.settles.clone() }
+}
+
 /// The `extern` method whose text `sub` gives, lexed `toks`, `read` where `install` read it, of
-/// the implementation of `tr` for `head`, whose signature is to be `sig`, its letters `letters`.
+/// the implementation of `tr` for `head_ty`, written `head`, whose signature is to be `trait_sig`
+/// for it, its letters `letters`.
 #[allow(clippy::too_many_arguments)]
-fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Tok<'_>], read: Option<&super::reader::Extern>, sig: &Sig, letters: &[char], tr: &Trait, head: &str, own: &str) -> Result<Method, String> {
+fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Tok<'_>], read: Option<&super::reader::Extern>, trait_sig: &Sig, head_ty: &Ty, letters: &[char], tr: &Trait, head: Sym, own: &str) -> Result<Method, String> {
     let parsed;
     let e = match read {
         Some(e) => e,
@@ -1292,7 +1309,7 @@ fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Tok<'_>], read: Option<&
     let mut vars = letters.to_vec();
     let mut params = Vec::new();
     for (n, t, many) in &e.params {
-        params.push(Param { name: n.clone(), ty: Ty::parse_in(t, Some(&mut vars))?, rep: if *many { Rep::Many } else { Rep::One }, tail: false, literal: false });
+        params.push(Param { name: n.to_string(), ty: Ty::parse_in(t, Some(&mut vars))?, rep: if *many { Rep::Many } else { Rep::One }, tail: false, literal: false });
     }
     let result = match &e.result {
         Some(r) => Ty::parse_in(r, Some(&mut vars))?,
@@ -1307,29 +1324,31 @@ fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Tok<'_>], read: Option<&
             wheres.push((k as u32, t));
         }
     }
-    let name = format!("({} {head}).{}", tr.name, e.name);
-    let got = Sig { name, module: own.to_string(), params, last, result, pure: e.attrs.iter().any(|a| a == "pure"), doc: String::new(), wheres: sorted(wheres), settles: Default::default() };
-    if !got.same_shape(sig) {
-        return Err(format!("{}: the method {} of ({} {head}) is declared {sig}", sub(), e.name, tr.name));
+    let name = Sym::of_fmt(format_args!("({} {head}).{}", tr.name, e.name));
+    let full = Full::new(Sym::of(own), name);
+    let got = Sig { name: name.to_string(), module: own.to_string(), params, last, result, pure: e.attrs.iter().any(|a| *a == "pure"), doc: String::new(), wheres: sorted(wheres), settles: Default::default() };
+    if !got.same_shape_on(trait_sig, std::slice::from_ref(head_ty)) {
+        return Err(format!("{}: the method {} of ({} {head}) is declared {}", sub(), e.name, tr.name, instance(trait_sig, head_ty)));
     }
-    if sig.pure && !got.pure {
+    if trait_sig.pure && !got.pure {
         return Err(format!("(impl ({} {head})): {} is @pure in {}, and its extern is not", tr.name, e.name, tr.name));
     }
-    let sig = registered_sig(got);
-    let imp = super::builtins::implementation(sig).ok_or_else(|| format!("{}: no implementation", sig.full()))?;
-    super::registry::check_rust(sig, &imp, super::registry::installed().paths())?;
+    let sig = registered_sig(got, name);
+    let imp = super::builtins::implementation(full).ok_or_else(|| format!("{}: no implementation", sig.full()))?;
+    super::registry::check_rust(sig, full, &imp, super::registry::installed().paths())?;
     Ok(Method::Extern { sig, imp })
 }
 
 static SIGS: std::sync::Mutex<Vec<&'static Sig>> = std::sync::Mutex::new(Vec::new());
 
-static SIGS_NAMED: std::sync::LazyLock<std::sync::Mutex<super::hash::FastMap<String, Vec<&'static Sig>>>> = std::sync::LazyLock::new(Default::default);
+static SIGS_NAMED: std::sync::LazyLock<std::sync::Mutex<super::hash::FastMap<Sym, Vec<&'static Sig>>>> = std::sync::LazyLock::new(Default::default);
 
-/// The declaration `s` of a method `extern` in a registered source, for the rest of the process:
-/// the code registered for it takes one so; the same source read again gives the same.
-fn registered_sig(s: Sig) -> &'static Sig {
+/// The declaration `s`, named `name`, of a method `extern` in a registered source, for the rest
+/// of the process: the code registered for it takes one so; the same source read again gives the
+/// same.
+fn registered_sig(s: Sig, name: Sym) -> &'static Sig {
     let mut named = SIGS_NAMED.lock().unwrap_or_else(|e| e.into_inner());
-    let same = named.entry(s.name.clone()).or_default();
+    let same = named.entry(name).or_default();
     if let Some(&k) = same.iter().find(|k| k.module == s.module && **k == &s) {
         return k;
     }

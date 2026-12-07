@@ -103,7 +103,7 @@ static FOREIGN: LazyLock<Result<Vec<ForeignType>, String>> = LazyLock::new(|| {
 pub(crate) fn foreign_type(item: &str, module: &'static str, doc: Option<String>, before: &[ForeignType]) -> Result<ForeignType, String> {
     let super::reader::ForeignItem { attrs, name, params, carrier, .. } = super::reader::foreign_item(&super::lexer::lex(item)?)?;
     let doc = doc.ok_or_else(|| format!("{name} has no description: write one comment line right before it"))?;
-    if before.iter().any(|t| t.name == name) {
+    if before.iter().any(|t| name == t.name.as_str()) {
         return Err(format!("type {name} is declared twice"));
     }
     if let Some(p) = params.iter().enumerate().find(|(i, p)| !(p.len() == 1 && p.as_bytes()[0].is_ascii_lowercase()) || params[..*i].contains(p)).map(|(_, p)| p) {
@@ -128,7 +128,7 @@ pub(crate) fn foreign_type(item: &str, module: &'static str, doc: Option<String>
         }
         spelling = Some(l);
     }
-    Ok(ForeignType { name, params, carrier, module, doc, spelling })
+    Ok(ForeignType { name: name.to_string(), params: params.iter().map(|p| p.to_string()).collect(), carrier, module, doc, spelling })
 }
 
 /// A foreign type, by its place in `foreign_types`.
@@ -983,8 +983,22 @@ impl Sig {
     /// Whether a call written for `self` fits `o`: the same parameter and last parameter types and
     /// result, the names aside.
     pub(crate) fn same_shape(&self, o: &Sig) -> bool {
-        let shape = |p: &Param| (p.ty.clone(), p.rep);
-        self.params.iter().map(shape).eq(o.params.iter().map(shape)) && self.last.as_ref().map(shape) == o.last.as_ref().map(shape) && self.result == o.result
+        self.same_shape_on(o, &[])
+    }
+
+    /// `same_shape` against `o` with its type variables standing for `args`.
+    pub(crate) fn same_shape_on(&self, o: &Sig, args: &[Ty]) -> bool {
+        let on = |t: &Ty, u: &Ty| match t.has_vars() && !args.is_empty() {
+            true => super::sums::subst(t, args) == *u,
+            false => t == u,
+        };
+        let same = |p: &Param, q: &Param| p.rep == q.rep && on(&q.ty, &p.ty);
+        let lasts = match (&self.last, &o.last) {
+            (Some(p), Some(q)) => same(p, q),
+            (None, None) => true,
+            _ => false,
+        };
+        self.params.len() == o.params.len() && self.params.iter().zip(&o.params).all(|(p, q)| same(p, q)) && lasts && on(&o.result, &self.result)
     }
 
     /// The type variable of its last `TYPE...` parameter where no other parameter and not the
