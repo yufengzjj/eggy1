@@ -1,7 +1,7 @@
 //! The IR of a program written as Rust: a foreign type the Rust type its item declares (`num`
 //! `u64`, `[X]` `std::vec::Vec<X>`), `X?` `Option`, another sum an `enum` of its own (carried
 //! values in `Rc`), a tuple a tuple, a function value `rt::FnVal`; each
-//! function an `fn` returning `Result<_, Error>`, its function parameters `&dyn rt::Func`, its
+//! function an `fn` returning `Result<_, Error>`, its function parameters generic `&F: rt::Func`, its
 //! parameters borrowed or taken as ownership marks them; a function argument a Rust closure
 //! borrowing the locals of the run it is written in, with the number `Step::id` gives (`IdRule`);
 //! global variables thread-local cells bound in `rt::scope`s, listed for the hosts' `on_start`; a function calling itself in tail position a `loop`. A built-in is
@@ -41,6 +41,11 @@ struct Gen<'p> {
     dict_types: HashMap<(String, String), String>,
     apply_types: HashMap<(String, String), (String, String)>,
     takes_cx: Vec<bool>,
+    /// For each function, the functions taking function parameters that it calls and that call it
+    /// back, itself included where it calls itself: a function argument whose Rust type is made
+    /// from the caller's type parameters is passed to them as `&dyn rt::Func`, so the instances
+    /// rustc makes stay finitely many.
+    cycles: Vec<HashSet<FnId>>,
 }
 
 /// How the Rust code holds a local.
@@ -53,7 +58,7 @@ enum Repr {
     /// A `Cell` or `RefCell`: function arguments bind it.
     Cell,
     RefCell,
-    /// `&dyn rt::Func`.
+    /// A reference to an `rt::Func`: a function parameter.
     FnRef,
     /// A Rust closure, called directly.
     ByRef,
@@ -85,6 +90,7 @@ impl<'p> Gen<'p> {
             dict_types: HashMap::new(),
             apply_types: HashMap::new(),
             takes_cx: vec![false; p.fns.len()],
+            cycles: cycles(p),
         }
     }
 
@@ -586,13 +592,16 @@ impl<'p> Gen<'p> {
     /// the run's context.
     fn function(&mut self, f: &'p FnDef, me: Option<FnId>) -> R<(String, bool)> {
         let mut fc = Fc::new(self, f)?;
+        fc.me = me;
         let mut sig = String::new();
+        let mut generics = Vec::new();
         for q in &f.params {
             let t = &f.local(q.local).ty;
             let ty = match self.pass_of(f, q) {
                 Pass::Fn => {
                     let (a, b) = self.fn_parts(t)?;
-                    format!("&dyn rt::Func<{a}, {b}>")
+                    generics.push(format!("F{}: rt::Func<{a}, {b}> + ?Sized", q.local));
+                    format!("&F{}", q.local)
                 }
                 Pass::Value => self.rty(t)?,
                 Pass::Ref => format!("&{}", self.rty(t)?),
@@ -613,7 +622,7 @@ impl<'p> Gen<'p> {
             if q.kind == ParamKind::Fn && me.is_some_and(|i| gives_new(&f.body, i, k, q.local)) {
                 fc.repr[q.local as usize] = Repr::FnArg;
                 let (a, b) = self.fn_parts(&f.local(q.local).ty)?;
-                writeln!(body, "let mut l{0}: rt::FnArg<'_, {a}, {b}> = rt::FnArg::Given(l{0});", q.local).unwrap();
+                writeln!(body, "let mut l{0}: rt::FnArg<'_, F{0}, {a}, {b}> = rt::FnArg::Given(l{0});", q.local).unwrap();
             }
         }
         for q in &f.params {
@@ -636,7 +645,11 @@ impl<'p> Gen<'p> {
             None if fc.used_cx => "cx: &Cx, settings: &Settings, ".into(),
             None => "settings: &Settings, ".into(),
         };
-        let text = format!("fn {name}({cx_param}{sig}) -> Result<{result}, Error> {{\n{body}}}\n\n");
+        let generics = match generics.is_empty() {
+            true => String::new(),
+            false => format!("<{}>", generics.join(", ")),
+        };
+        let text = format!("fn {name}{generics}({cx_param}{sig}) -> Result<{result}, Error> {{\n{body}}}\n\n");
         Ok((text, fc.used_cx))
     }
 }
@@ -644,6 +657,8 @@ impl<'p> Gen<'p> {
 /// What the code of one function needs while it is written.
 struct Fc<'f> {
     f: &'f FnDef,
+    /// The number of the function, none for the top level.
+    me: Option<FnId>,
     /// The type of each literal of the program.
     lit_tys: Vec<Ty>,
     repr: Vec<Repr>,
@@ -696,6 +711,7 @@ impl<'f> Fc<'f> {
         }
         let mut fc = Fc {
             f,
+            me: None,
             lit_tys: g.p.literals.iter().map(|l| l.ty.clone()).collect(),
             repr,
             used_cx: false,
@@ -891,13 +907,19 @@ impl<'f> Fc<'f> {
         })
     }
 
-    /// `a` as a `&dyn rt::Func` argument.
-    fn fn_arg(&mut self, a: &Atom) -> R<String> {
+    /// `a` as the argument of a function parameter, `&dyn rt::Func` where `erase` and its Rust
+    /// type is made from the type parameters of the function written.
+    fn fn_arg(&mut self, g: &mut Gen, a: &Atom, erase: bool) -> R<String> {
         let Atom::Local(l) = a else { return Err("a function argument that is no local".into()) };
         let n = self.name(*l);
         Ok(match self.repr[*l as usize] {
             Repr::FnRef => n,
-            Repr::Frozen | Repr::FnVal | Repr::FnArg => format!("&{n}"),
+            Repr::FnVal => format!("&{n}"),
+            Repr::Frozen | Repr::FnArg if erase => {
+                let (pa, pr) = g.fn_parts(&self.f.local(*l).ty)?;
+                format!("&{n} as &dyn rt::Func<{pa}, {pr}>")
+            }
+            Repr::Frozen | Repr::FnArg => format!("&{n}"),
             r => return Err(format!("the function argument {n} held as {r:?}")),
         })
     }
@@ -1196,9 +1218,10 @@ impl<'f> Fc<'f> {
             return Ok(format!("{{\n{sets}continue 'top\n}}"));
         }
         let mut args = Vec::new();
+        let erase = self.me.is_some_and(|me| g.cycles[me as usize].contains(&c.f));
         for (q, a) in h.params.iter().zip(&c.args) {
             args.push(match g.pass_of(h, q) {
-                Pass::Fn => self.fn_arg(a)?,
+                Pass::Fn => self.fn_arg(g, a, erase)?,
                 Pass::Value => self.read(g, a)?,
                 Pass::Ref => self.refer(g, a)?,
             });
@@ -2033,6 +2056,52 @@ fn count_atoms(s: &Stmt, out: &mut HashMap<LocalId, u32>) {
     match &s.kind {
         StmtKind::Let(_, r) | StmtKind::Do(r) => rhs_atoms(r, &mut add),
         StmtKind::SetGlobal(_, a) | StmtKind::Unpack(_, a) => add(a),
+    }
+}
+
+/// `Gen::cycles` of the program `p`.
+fn cycles(p: &Program) -> Vec<HashSet<FnId>> {
+    let generic = |f: &FnDef| f.params.iter().any(|q| q.kind == ParamKind::Fn);
+    let calls: Vec<HashSet<FnId>> = p
+        .fns
+        .iter()
+        .map(|f| {
+            let mut out = HashSet::new();
+            if generic(f) {
+                calls_in(&f.body, &mut out);
+                out.retain(|&h| generic(p.function(h)));
+            }
+            out
+        })
+        .collect();
+    let reach: Vec<HashSet<FnId>> = (0..calls.len())
+        .map(|i| {
+            let mut seen = HashSet::new();
+            let mut todo: Vec<FnId> = calls[i].iter().copied().collect();
+            while let Some(h) = todo.pop() {
+                if seen.insert(h) {
+                    todo.extend(calls[h as usize].iter().copied());
+                }
+            }
+            seen
+        })
+        .collect();
+    (0..calls.len()).map(|i| calls[i].iter().copied().filter(|&h| reach[h as usize].contains(&(i as FnId))).collect()).collect()
+}
+
+/// The functions `b` calls, inside its blocks too, self tail calls left out.
+fn calls_in(b: &Block, out: &mut HashSet<FnId>) {
+    for s in &b.stmts {
+        if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
+            if let Rhs::Call(c) = r
+                && !matches!(c.tail, Tail::Loop { .. })
+            {
+                out.insert(c.f);
+            }
+            for blk in rhs_blocks(r) {
+                calls_in(blk, out);
+            }
+        }
     }
 }
 

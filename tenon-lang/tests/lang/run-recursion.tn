@@ -109,3 +109,16 @@
 (deep 2000 0)
 
 # expect error: recursion deeper than 2000 calls in pred, the run's limit
+
+# ---
+# Recursion giving a def a new function argument made of its own function parameter: nest outside
+# tail position, ping and pong through each other, walk both in a self tail call and outside it.
+(def @junction (apply step x) (step x))
+(def (nest f:num->num n:num) (if (n == 0) (f 0) ((nest (f |> (id + n)) (n - 1)) + 1) 0))
+(def (ping f:num->num n:num) (if (n == 0) (f 1) ((pong (f |> (id + 1)) (n - 1)) * 2) 0))
+(def (pong f:num->num n:num) (ping (f |> (id * 3)) n))
+(def (walk f:num->num n:num acc:num) (if (n == 0) (acc + (f 0)) (walk (f |> (id + 1)) (n - 1) (acc + (walk f 0 0))) 0))
+(nest (id * 2) 5) |> (print id (ping (id + 0) 3)) |> (walk (id * 2) 4 0)
+
+# expect stderr: 20 528
+# expect value: 10

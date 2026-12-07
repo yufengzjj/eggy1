@@ -170,12 +170,12 @@ impl<A, B, F: Fn(&Cx, A) -> Result<B, Error>, G: Fn() -> FnVal<A, B>> Func<A, B>
 
 /// The function parameter of a `def` that calls itself in tail position giving it new
 /// arguments: the caller's argument, or one such a call made, which keeps what it reads.
-pub enum FnArg<'a, A, B> {
-    Given(&'a dyn Func<A, B>),
+pub enum FnArg<'a, F: ?Sized, A, B> {
+    Given(&'a F),
     Made(FnVal<A, B>),
 }
 
-impl<A, B> Func<A, B> for FnArg<'_, A, B> {
+impl<A, B, F: Func<A, B> + ?Sized> Func<A, B> for FnArg<'_, F, A, B> {
     #[inline]
     fn call(&self, cx: &Cx, x: A) -> Result<B, Error> {
         match self {
