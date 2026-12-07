@@ -330,7 +330,20 @@ fn past() -> bool {
 <a id="rust"></a>
 ## 10. 编译成 Rust
 
-读完、检查完的固定程序可以编译成 Rust 源码，和宿主的 Rust 一起编译：crate `tenon-rust`（目录 `tenon-lang/tenon-rust/`，库 `tenon_rust` 和命令 `tenonc`；它依赖 `tenon-lang`，`tenon-lang` 不依赖它）。它读的 IR（`tenon_lang::ir`）和进程里运行的是同一份：接点、转换、捕获、所有权、算层的调用、自尾调用、`Fun::id` 的规则都在降低时定下，两条路一样；生成的代码里没有 `Value`，值是各自的 Rust 类型，内置函数按项声明的 Rust 路径直接调用。运行时才给出的程序（重定义、`tenon -e`、`repl`、`Session`、Python 的 `run`）只在进程里运行（第 10.7 节）。
+读完、检查完的固定程序可以编译成 Rust 源码，和宿主的 Rust 一起编译：crate `tenon-rust`（目录 `tenon-lang/tenon-rust/`，库 `tenon_rust` 和命令 `tenonc`；它依赖 `tenon-lang`，`tenon-lang` 不依赖它）。它读的 IR（`tenon_lang::ir`）和进程里运行的是同一份：降低（`ir::lower`）把检查完的程序变成带类型的多态 A-normal form，接点、转换、`@inline` 的展开、捕获、算层的调用、自尾调用、`Fun::id` 的规则都只在这里定下，两条路一样；生成的代码里没有 `Value`，值是各自的 Rust 类型，内置函数按项声明的 Rust 路径直接调用。运行时才给出的程序（重定义、`tenon -e`、`repl`、`Session`、Python 的 `run`）只在进程里运行（第 10.7 节）。
+
+两条路从降低出来的 IR 起分开：
+
+| | 进程里（闭包编译） | 编译成 Rust |
+|---|---|---|
+| 读的 IR | 多态的 IR，不单态化 | `ir::compile`：降低之后再做单态化（`ir::mono`）和所有权（`ir::ownership`）两遍，每遍后 `ir::lint` |
+| 什么时候降低 | 一个函数第一次被调用时降低它（所以启动不贵） | 一次降低顶层和从它够得着的全部函数 |
+| 类型变量和 `where` 的字典 | 运行时传字典；字典已知的方法调用直接调方法的代码 | 每个（函数，类型）一个实例，字典在实例里换成具体的 |
+| 值 | `Value`（按载体 `word`、`str`、`seq`、`obj`），数在帧里按字存 | 各自的 Rust 类型（第 10.3 节） |
+| 借用和转移 | 不用所有权那一遍 | 按所有权那一遍的推断传 `&T` 或 `T`，移走最后一次使用 |
+| 产出 | 闭包，存在程序的代码表里 | Rust 源码，交给 rustc |
+
+所以一条语言规则改在降低里，两条路一起变；单态化和所有权只影响生成的 Rust 怎样写，不改语义。
 
 ### 10.1 `tenonc` 和 `tenon_rust` 的函数
 
